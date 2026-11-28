@@ -3,7 +3,7 @@
  *
  * WHY. macOS Safari 18.1 rejects `decodeAudioData` on our `_stems/play/*.opus`
  * files (Ogg container, Opus codec), so every stem failed and the player showed
- * UNDECODABLE_MESSAGE while the chord grid rendered. iPhone Safari and every
+ * UNDECODABLE_MESSAGE while the rest of the page rendered. iPhone Safari and every
  * Chromium/Firefox decode them natively. This module is the second attempt the
  * engine makes for a stem whose native decode REJECTED — it is never chosen by
  * user-agent, only by an observed failure (engine.ts `load()`).

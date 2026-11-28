@@ -430,3 +430,43 @@ test('the decoder is never imported statically from app code', () => {
   // And the initial-bundle half does not pull the demuxer in either.
   assert.doesNotMatch(readFileSync(join(root, 'lib/play/opus-fallback.ts'), 'utf8'), /from\s+['"]\.\/ogg-opus/);
 });
+
+// ─── PR #544 R1: OpusHead output gain and the packet-error boundary ─────────
+
+/** mono.opus with the OpusHead output gain (int16 LE, 1/256 dB) set to `db`. */
+function withOutputGain(db) {
+  const bytes = new Uint8Array(monoOpusBytes());
+  const at = Buffer.from(bytes).indexOf('OpusHead');
+  assert.ok(at >= 0, 'fixture has an OpusHead');
+  new DataView(bytes.buffer).setInt16(at + 16, Math.round(db * 256), true);
+  assert.equal(demuxOggOpus(bytes).head.outputGainDb, db, 'demuxer reads the patched gain');
+  return bytes.buffer;
+}
+
+test('OpusHead output gain scales the amplitude by 10^(dB/20) against the 0 dB decode', async () => {
+  const decode = (bytes) =>
+    decodeOggOpusMono(bytes, new FakeCtx(), fakeDecoder({ channels: 2, value: () => 0.4 }));
+  const ref = (await decode(withOutputGain(0))).getChannelData(0)[100];
+  assert.ok(Math.abs(ref - 0.4) < 1e-6, `0 dB is unity, got ${ref}`);
+  for (const db of [6, -6]) {
+    const got = (await decode(withOutputGain(db))).getChannelData(0)[100];
+    const want = ref * Math.pow(10, db / 20); // +6 dB -> x1.995, -6 dB -> x0.501
+    assert.ok(Math.abs(got / ref - want / ref) < 1e-5, `${db} dB: ratio ${got / ref}, want ${want / ref}`);
+  }
+});
+
+test('packet errors: exactly half is tolerated, one more than half is refused', async () => {
+  // Truncated at a page boundary (the demuxer keeps whole pages): 50 packets,
+  // so "half" is an integer and the `>` vs `>=` boundary is observable.
+  const cut = () => {
+    const b = new Uint8Array(monoOpusBytes()).slice(0, 9050);
+    assert.equal(demuxOggOpus(b).packets.length, 50, 'fixture cut yields 50 packets');
+    return b.buffer;
+  };
+  const half = await decodeOggOpusMono(cut(), new FakeCtx(), fakeDecoder({ channels: 1, errorsPerBatch: 25 }));
+  assert.ok(half.length > 0, '25 errors in 50 packets is still audio');
+  await assert.rejects(
+    decodeOggOpusMono(cut(), new FakeCtx(), fakeDecoder({ channels: 1, errorsPerBatch: 26 })),
+    /Opus decoder failed on 26 of 50 packets/,
+  );
+});

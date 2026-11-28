@@ -37,6 +37,7 @@ env var:
 | Value | Status |
 |-------|--------|
 | `klangio` (default)  | `KlangioChordSource` — shipped in PR-Y1.1. |
+| `btc`                | `BtcChordSource` — self-hosted BTC model, opt-in backup (#509, #528). Free: no quota, never reads or writes the per-job ledger. |
 | `replicate`          | Reserved for a hosted model via Replicate. Deferred to PR-Y1.2+. |
 | `internal`           | Own-trained model. Deferred to PR-Y1.4+. |
 | *(empty string)*     | **Disables** chord recognition — the pipeline logs `chords_skipped_disabled` and continues. Use for Gate-2 fixture runs. |
@@ -135,6 +136,7 @@ repair is a confident wrong chord.
 | `end <= start` | drop (`end_not_after_start`) | can't tell which bound is wrong; zero duration is meaningless |
 | `end <= 0` | drop (`negative_end`) | entirely before the track |
 | `start < 0 < end` | clamp start to 0 (repair) | rounding noise at t=0 |
+| Every kept time on Klangio's 10/108 s frame grid | re-stamp each time by its frame index onto 2048/22050 s frames (#524, #525; not counted as a repair) | served times run ~0.31% early (~0.9 s by 300 s); any off-grid time means the whole response passes through unchanged, so it is never corrected twice |
 | Out of order | stable sort by start (repair) | order is recoverable |
 | Overlap | trim earlier `end` to later `start` (repair) | timeline needs disjoint segments |
 | Same start as predecessor | drop later (`duplicate_start`) | ambiguous; keep first |
@@ -144,7 +146,8 @@ repair is a confident wrong chord.
 Observability: every parse emits one `klangio_parse_summary` event (level `WARNING` if any
 row was dropped or repaired or `x_fraction >= 0.30`, else `INFO`) with `rows_total`,
 `rows_kept`, `rows_dropped_malformed`, `dropped_by_reason`, `labels_mapped_to_x`,
-`x_fraction`, `segments_repaired`, `repaired_by_kind`, `bad_row_samples`, `x_label_samples`.
+`x_fraction`, `segments_repaired`, `repaired_by_kind`, `bad_row_samples`, `x_label_samples`,
+`time_clock` (`frame_10_108_restamped` or `passthrough`).
 A high `x_fraction` means a bad stem choice or a vocabulary mismatch.
 
 ## Spend protection
@@ -156,9 +159,10 @@ Startup tier: $99/mo, 500 included requests, $0.20 each beyond. Overage is real 
 2026-11-05: no `Idempotency-Key` header or request-id parameter on any endpoint, no
 `GET /job` or `/jobs`; jobs are reachable only by the `job_id` returned from the POST).
 A retried POST after a lost response would create a second billed job that nothing could
-detect, so `POST /chord-recognition` is sent exactly once. Any failure (5xx, 429,
-timeout) surfaces as `ChordSubmitNoAnswer`, a `ChordProviderError` ("not retried: a billed job may exist");
-the caller decides whether to resubmit. The failed attempt still counts against the quota.
+detect, so `POST /chord-recognition` is sent exactly once. A 5xx, 429 or a transport error /
+timeout after connecting surfaces as `ChordSubmitNoAnswer`, a `ChordProviderError` ("not retried: a billed job may exist");
+one that never connected is `ChordSubmitNotSent` (K-1, claim released). The caller decides
+whether to resubmit. The failed attempt still counts against the quota.
 
 **Idempotent per job (reaper requeues).** A job that finishes chord recognition and then
 dies in extract/upload (OOM) is requeued by the reaper up to 2 times, re-running the whole

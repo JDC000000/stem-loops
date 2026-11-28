@@ -65,6 +65,8 @@ export async function decodeOggOpusMono(
   bytes: ArrayBuffer,
   ctx: AudioContext,
   makeDecoder: OpusDecoderFactory,
+  /** Packets per `decodeFrames` call. Injected by tests to cross batch boundaries. */
+  batchPackets: number = DECODE_BATCH_PACKETS,
 ): Promise<AudioBuffer> {
   const demuxed = demuxOggOpus(new Uint8Array(bytes));
   const { head, packets } = demuxed;
@@ -91,8 +93,9 @@ export async function decodeOggOpusMono(
     const out = mono.getChannelData(0);
     let written = 0;
     let errors = 0;
-    for (let p = 0; p < packets.length && written < length; p += DECODE_BATCH_PACKETS) {
-      const batch = packets.slice(p, p + DECODE_BATCH_PACKETS).map((pk) => pk.data);
+    const step = Number.isInteger(batchPackets) && batchPackets > 0 ? batchPackets : DECODE_BATCH_PACKETS;
+    for (let p = 0; p < packets.length && written < length; p += step) {
+      const batch = packets.slice(p, p + step).map((pk) => pk.data);
       const res = decoder.decodeFrames(batch);
       errors += res.errors.length;
       const chans = res.channelData;

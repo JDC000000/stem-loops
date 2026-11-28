@@ -470,3 +470,23 @@ test('packet errors: exactly half is tolerated, one more than half is refused', 
     /Opus decoder failed on 26 of 50 packets/,
   );
 });
+
+// ─── PR #544 R2: batch boundaries ───────────────────────────────────────────
+
+test('real WASM decode in batches of 8 is sample-identical to one batch (no packet lost at a boundary)', async () => {
+  const demux = demuxOggOpus(new Uint8Array(monoOpusBytes()));
+  assert.ok(demux.packets.length > 8 * 2 && demux.packets.length % 8 !== 0, 'fixture crosses several batches and ends mid-batch');
+  const one = await decodeOggOpusMono(monoOpusBytes(), new FakeCtx(), wasmOpusDecoderFactory, demux.packets.length);
+  const eight = await decodeOggOpusMono(monoOpusBytes(), new FakeCtx(), wasmOpusDecoderFactory, 8);
+  assert.equal(eight.length, one.length);
+  const a = one.getChannelData(0);
+  const b = eight.getChannelData(0);
+  let firstDiff = -1;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) {
+      firstDiff = i;
+      break;
+    }
+  }
+  assert.equal(firstDiff, -1, `batched decode diverges at sample ${firstDiff}`);
+});

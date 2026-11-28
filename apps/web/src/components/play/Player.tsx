@@ -87,6 +87,7 @@ import {
 import { playbackProfile, readDeviceSignals } from '@/lib/play/device-support';
 import { createWakeLock } from '@/lib/play/wake-lock';
 import { createPlayEngine } from '@/lib/play/engine';
+import { createOpusFallback } from '@/lib/play/opus-fallback';
 import { engineCountLatencySec } from '@/lib/play/count-in';
 import { readSpeed, soundTouchStretch, writeSpeed } from '@/lib/play/stretch';
 import {
@@ -491,6 +492,9 @@ export default function Player({
 
     const engine = createPlayEngine({
       decodeSampleRate: profile.decodeSampleRate,
+      // #541: a stem whose native decode fails (macOS Safari + Ogg/Opus) is
+      // retried through a WASM Opus decoder, imported only on that failure.
+      fallbackDecode: createOpusFallback(),
       ...(output ? { createOutput: output.createOutput } : {}),
       // Phase C C1 (Beta): slow-down with pitch kept. Only browsers with
       // AudioWorklet get it; the module is fetched on the first slow speed.

@@ -202,6 +202,7 @@ import {
   type StemState,
   type TransportStatus,
 } from './types.ts';
+import type { FallbackDecode } from './opus-fallback.ts';
 
 /** Seconds of lead time given to a scheduled start, so all six land together. */
 const START_LEAD_SEC = 0.05;
@@ -281,6 +282,14 @@ export interface PlayEngineOptions {
    * ever accepts 1. See `StretchProvider` and stretch.ts.
    */
   readonly stretch?: StretchProvider;
+  /**
+   * #541: second-chance decode for a stem whose `decodeAudioData` REJECTED (or
+   * resolved empty) — macOS Safari 18.1 refuses Ogg/Opus. Called per failed
+   * stem only, never on a stem that decoded natively, so the happy path pays
+   * nothing. The browser one is `createOpusFallback()` (opus-fallback.ts).
+   * Absent: a failed stem stays `encode_failed`, as before.
+   */
+  readonly fallbackDecode?: FallbackDecode;
 }
 
 /**
@@ -463,6 +472,7 @@ export class WebAudioPlayEngine implements PlayEngine {
   private readonly decodeRate: number;
   private readonly createOutput: OutputFactory | null;
   private readonly stretchProvider: StretchProvider | null;
+  private readonly fallbackDecode: FallbackDecode | null;
 
   // ── slow-down (Phase C C1) ─────────────────────────────────────────────────
   /** Rate the sources run at now. Position advances `rate` song-seconds per context second. */
@@ -541,6 +551,7 @@ export class WebAudioPlayEngine implements PlayEngine {
     const r = options.decodeSampleRate;
     this.decodeRate = isFiniteNumber(r) && r > 0 ? r : PLAYBACK_SAMPLE_RATE;
     this.createOutput = typeof options.createOutput === 'function' ? options.createOutput : null;
+    this.fallbackDecode = typeof options.fallbackDecode === 'function' ? options.fallbackDecode : null;
     const st = options.stretch;
     this.stretchProvider =
       st && typeof st.create === 'function' && typeof st.register === 'function' && typeof st.latencySec === 'function'
@@ -799,8 +810,20 @@ export class WebAudioPlayEngine implements PlayEngine {
         // `decodeAudioData` detaches the ArrayBuffer it is given, so decode a
         // copy — the loader's bytes stay usable and `load()` is re-runnable.
         // The copy is ~2.5 MB per stem, nothing beside the PCM it becomes.
-        const decoded = await ctx.decodeAudioData(source.bytes.slice(0));
+        let decoded: AudioBuffer | null = null;
+        try {
+          decoded = await ctx.decodeAudioData(source.bytes.slice(0));
+        } catch {
+          decoded = null;
+        }
         if (myLoad !== this.loadId || this.disposed) return;
+        // #541: the native decode failed (macOS Safari rejects Ogg/Opus).
+        // Detected by the outcome, never by user agent, and only THIS stem is
+        // retried. The fallback reads `source.bytes` without detaching it.
+        if ((!decoded || decoded.length === 0) && this.fallbackDecode) {
+          decoded = await this.fallbackDecode(source.bytes, ctx);
+          if (myLoad !== this.loadId || this.disposed) return;
+        }
         if (!decoded || decoded.length === 0) {
           availability = 'encode_failed';
         } else {

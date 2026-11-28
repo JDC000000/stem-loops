@@ -420,6 +420,22 @@ def test_klangio_is_never_constructed(guard):
     bcb._KLANGIO_CONSTRUCTED = 0
 
 
+def test_guarded_factory_passes_non_klangio_providers_through(guard):
+    """Under the guard, a non-Klangio provider builds normally and is not counted."""
+    from worker import chord_source
+    from worker.chord_providers.btc import BtcChordSource
+
+    src = chord_source.get_chord_source("btc")
+    assert isinstance(src, BtcChordSource)
+    assert bcb._KLANGIO_CONSTRUCTED == 0
+    bcb.assert_no_klangio()  # still clean after the pass-through
+
+    with pytest.raises(bcb.KlangioForbidden):
+        chord_source.get_chord_source("klangio")
+    assert bcb._KLANGIO_CONSTRUCTED == 1
+    bcb._KLANGIO_CONSTRUCTED = 0
+
+
 def test_main_installs_the_guard_and_drops_the_api_key(monkeypatch, capsys):
     monkeypatch.setenv("KLANGIO_API_KEY", "not-a-real-key")
     installed = []

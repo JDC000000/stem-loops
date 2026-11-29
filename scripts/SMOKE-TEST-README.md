@@ -39,7 +39,7 @@ override path with `SMOKE_ENV_FILE`). Shell values win.
 | `SUPABASE_SERVICE_ROLE_KEY` | yes | Supabase dashboard > Project Settings > API Keys > the secret key labelled `service` (description: `service_role`; click Reveal), or `vercel env pull .env.staging --environment=preview`. Also mints the test user's session — see "How step 3b signs in" below. |
 | `STRIPE_SECRET_KEY` | recommended | Stripe sandbox > Developers > API keys (`sk_test_...`). Enables session verification (mode, CAD, amount) and Stripe cleanup. Without it those parts are skipped. |
 | `STAGING_BASE_URL` | no | Default `https://stem-loops-staging.vercel.app` |
-| `VERCEL_AUTOMATION_BYPASS_SECRET` | only if staging has deployment protection | Vercel project > Settings > Deployment Protection |
+| `VERCEL_AUTOMATION_BYPASS_SECRET` | required for any `*.vercel.app` URL (updated 2026-11-29: Deployment Protection is ON for `stem-loops-web`, `all_except_custom_domains`; only stem-loops.com and www are public) | Vercel project > Settings > Deployment Protection |
 
 The app authenticates by `@supabase/ssr` cookie only, so the script still has
 to obtain a session as the test user; it does that over the Admin API rather
@@ -262,7 +262,7 @@ output says `build VERIFIED (dpl_...)` or `build NOT verified`. Treat
    ENV='Production%20%E2%80%93%20stem-loops-web'
    gh api "repos/JDC000000/stem-loops/deployments?environment=$ENV&per_page=1" --jq '.[0] | .sha, .id'
    gh api repos/JDC000000/stem-loops/deployments/<id>/statuses \
-     --jq '.[0] | .state, .environment_url'      # want: success, https://stem-loops-<hash>-jdci-nc.vercel.app
+     --jq '.[0] | .state, .environment_url'      # want: success, https://stem-loops-<hash>-jdci-nc.vercel.app (updated 2026-11-29: vercel.app aliases now redirect to a Vercel login; the smoke must target https://stem-loops.com or www only)
    ```
    Check that `.sha` is the merge commit and the state is `success`.
 2. Get the expected deployment id. **The GitHub record has no `dpl_` id.** It
@@ -280,7 +280,7 @@ output says `build VERIFIED (dpl_...)` or `build NOT verified`. Treat
 
    Fetching the deployment URL directly from the agent sandbox does not work:
    the egress proxy refuses `*.vercel.app` (CONNECT 403).
-3. Run `EXPECT_DPL=dpl_... node scripts/smoke_prod_web.mjs`.
+3. Run `EXPECT_DPL=dpl_... node scripts/smoke_prod_web.mjs` (updated 2026-11-29: `SMOKE_BASE_URL` must be https://stem-loops.com or www, never a `*.vercel.app` preview URL; the example in the script header at `scripts/smoke_prod_web.mjs:9` is stale, see PR Residue).
    - Exit `0`: all checks PASS or SKIP, and at least one ran.
    - Exit `1`: any FAIL, including a dpl mismatch, or zero checks ran.
    - Exit `2`: unusable `SMOKE_BASE_URL`, `EXPECT_DPL`, `SMOKE_TIMEOUT_MS` or

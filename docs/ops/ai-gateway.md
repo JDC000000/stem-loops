@@ -74,7 +74,7 @@ Rules:
 
 ### Vercel
 
-Set in the Vercel project settings for `stem-loops` (staging and prod
+Set in the Vercel project settings for `stem-loops-web` (the live project; `stem-loops` is dead; updated 2026-11-29) (staging and prod
 projects) under *Settings → Environment Variables*, scoped to `Preview`
 and `Production` environments. Key: `ANTHROPIC_BASE_URL`, value: the
 endpoint URL above.

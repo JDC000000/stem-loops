@@ -71,8 +71,8 @@ def _wav(path: Path, secs: float, sr: int = 8000) -> Path:
         (1800, 300.0, None),  # 30 min: the proven full fetch, unchanged
         (600, 300.0, None),
         (200, 300.0, None),  # under the cap: nothing to cut
-        (None, 300.0, None),  # unknown length: as before
-        (float("nan"), 300.0, None),
+        (None, 300.0, 300.0),  # #511: unknown length is cut too (test_511_unknown_length_cut)
+        (float("nan"), 300.0, 300.0),
         (2400, None, None),  # no cap passed: nothing to cut to
         (2400, 0.0, None),
         (2400, -5.0, None),
@@ -140,7 +140,7 @@ def test_a_very_long_video_is_cut_at_download_in_the_same_proxied_run(fake_downl
     assert fake_download["timeouts"] == [pytest.approx(ytdlp_client.TIMEOUT_CEILING_S)]
 
 
-@pytest.mark.parametrize("declared", [None, 200, 600, 1800, 2160])
+@pytest.mark.parametrize("declared", [200, 600, 1800, 2160])  # None: #511, cut
 def test_every_video_whose_full_fetch_fits_keeps_the_full_fetch(fake_download, declared):
     ytdlp_client.set_declared_duration(declared, 300.0)
     fake_download["script"] = ["ok"]
@@ -197,7 +197,7 @@ def test_download_audio_arms_the_cut_and_reports_the_source_length(chain, monkey
     assert ytdlp_client.download_trim_sec() is None  # never carried into the next job
 
 
-@pytest.mark.parametrize("declared", [None, 120.0, 1800.0])
+@pytest.mark.parametrize("declared", [120.0, 1800.0])  # None: #511, cut
 def test_download_audio_does_not_cut_what_fits(chain, monkeypatch, declared):
     monkeypatch.setattr(downloader.ytdlp_client, "probe_metadata", _probe(declared))
     meta: dict = {}

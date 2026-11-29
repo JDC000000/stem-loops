@@ -216,6 +216,9 @@ FFMPEG_DECODE_TIMEOUT_SEC_DEFAULT = 120.0
 # frames / rate, so a cut at exactly the cap can read a hair either side of it. Anything
 # more than this past the cap means `-t` did not hold, and the job fails closed.
 TRIM_TOLERANCE_SEC = 0.05
+# #511 R1 N3: how far past the cap a file cut at download (length unknown) may measure and
+# still be the cut's own overshoot (container frame rounding, ~ms) rather than an uncut file.
+CUT_OVERSHOOT_SEC = 1.0
 
 
 def _env_positive_float(name: str, default: float) -> float:
@@ -431,7 +434,7 @@ def _prepare_upload_source(job_id: str, upload_r2_key: str) -> tuple[str, dict |
 
 
 def _trim_link_source(
-    job_id: str, path: str, source_sec: float | None = None
+    job_id: str, path: str, source_sec: float | None = None, cut_at_download: bool = False
 ) -> tuple[str, dict | None]:
     """Cut a fetched LINK track to its first ``MAX_UPLOAD_DURATION_SEC`` seconds, on bytes we
     hold, before it is staged for Replicate. Returns ``(path_to_stage, trim_detail)``.
@@ -453,11 +456,17 @@ def _trim_link_source(
     (``download_audio``'s ``meta["download_trimmed_from_sec"]``). The file is then measured and
     re-cut exactly as above, but it is reported as trimmed from ``source_sec``: its own length
     no longer says the song was longer.
+
+    ``cut_at_download`` (#511): yt-dlp cut the file at download although its length was
+    UNKNOWN (``source_sec`` None). A file that reaches the cap was then (very likely) cut: it is
+    reported as trimmed from a length we cannot state. A shorter one was the whole song.
     """
     max_sec = _max_upload_duration_sec()
     measured = _probe_duration_sec(path)
     if measured is not None and measured <= max_sec:
         if source_sec is None:
+            if cut_at_download and measured >= max_sec - TRIM_TOLERANCE_SEC:
+                return path, _trim_detail(job_id, "youtube", None, measured, max_sec)
             return path, None
         return path, _trim_detail(job_id, "youtube", source_sec, measured, max_sec)
 
@@ -503,6 +512,14 @@ def _trim_link_source(
         # was cut, so there is nothing to tell the user. Stage the re-encoded (readable) copy.
         return out, None
     reported = measured if source_sec is None else source_sec
+    if (
+        cut_at_download
+        and source_sec is None
+        and (measured is None or measured <= max_sec + CUT_OVERSHOOT_SEC)
+    ):
+        # R1 N3: a small overshoot is the CUT file's own length, never the song's. A file far
+        # past the cap was evidently not cut, so its measured length still is the song's.
+        reported = None
     return out, _trim_detail(job_id, "youtube", reported, used, max_sec)
 
 
@@ -1863,9 +1880,10 @@ async def _run_pipeline(job_id: str) -> None:
                 raise YoutubeInputDisabledError("YouTube ingestion is disabled on this worker")
             link_meta: dict = {}
             # QK-1 review F2 (#477): fetch + trim + R2 staging run with nothing else bumping
-            # updated_at, and their paper worst case (probe 15 + 2 x (live 15 + bound 120 +
-            # kill waits 15) + 2 + trim 30+120+30 + the R2 PUT, bounded since #491) is past the
-            # reaper's 300 s stale window. Heartbeated like every other long stage; a hang
+            # updated_at, and their paper worst case (probe 15 + N x (live 15 + bound 120 +
+            # kill waits 15) + (N-1) x 2 + trim 30+120+30 + the R2 PUT, bounded since #491;
+            # N = YTDLP_MAX_ATTEMPTS, default 2; an unknown length's last run is bound 30, #511)
+            # is past the reaper's 300 s stale window. Heartbeated like every other long stage; a hang
             # here is still cut by the consumer's per-job wall deadline.
             async with _stage_heartbeat(job_id):
                 dl_result, _source = await asyncio.to_thread(
@@ -1889,6 +1907,8 @@ async def _run_pipeline(job_id: str) -> None:
                         job_id,
                         dl_result,
                         link_meta.get("download_trimmed_from_sec"),
+                        # #511: the key alone (value None) = cut at download, length unknown
+                        cut_at_download="download_trimmed_from_sec" in link_meta,
                     )
                     audio_src = await _stage_link_input(job_id, staged)
                 else:

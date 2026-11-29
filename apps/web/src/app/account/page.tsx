@@ -72,11 +72,11 @@ export default async function AccountPage() {
             </p>
             {/* Two independent fixes meet on this line, and both are needed.
 
-                LABEL (#233): "Monthly allowance used", not "Tracks this month".
+                LABEL (#233): "Monthly allowance used", not "Songs this month".
                 jobs_used counts units of the MONTHLY ALLOWANCE spent, and since
                 #233 a credit-funded upload no longer spends one -- so for a
                 credit buyer this numerator stays 0 however many tracks they
-                convert. Called "Tracks this month" it would lie to exactly the
+                convert. Called "Songs this month" it would lie to exactly the
                 users who paid. Credits spent are shown in the Credits section.
                 NOT renamed on the wire: jobs_used is a public field of
                 GET /api/entitlements. A true per-month track count needs its

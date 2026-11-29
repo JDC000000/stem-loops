@@ -143,7 +143,7 @@ export const UNDECODABLE_MESSAGE =
  * and false of a fresh one, and the route cannot tell the two apart.
  */
 export const NO_STEMS_MESSAGE =
-  'Play along is not available for this track — no play-along audio was kept for it.';
+  'Play along is not available for this song — no play-along audio was kept for it.';
 
 /**
  * `state: 'encode_failed'` — the stems were separated and uploaded for download,

@@ -214,3 +214,45 @@ test('#512: SEO-AIO-PLAN.md states our free limit in songs (§2 A3, §4.0 rule, 
   assert.match(plan, /\| Free limits \| \*\*5 songs a calendar month\*\*/);
   assert.doesNotMatch(plan, /\d+ tracks a month|\| Free limits \| \*\*\d+ tracks/);
 });
+
+// ── #554: tester-facing "track" leftovers (QA-02, 24A prod QA 2026-11-29) ───────────────
+// The beta copy rule is "songs" (#512/#530). Noun-only: numbers, limits and plan names are
+// pinned unchanged. "track" meaning a lane (the chord track, the mixer's CSS track) stays.
+
+const SAYS_554 = [
+  // [file, the new sentence that must be there, the old sentence that must not]
+  ['app/(landing)/terms/page.tsx', 'A longer song is trimmed on our end to its', 'A longer track is trimmed'],
+  ['components/loops/LoopsIntro.tsx', /A longer\s+song is trimmed to its first \{MAX_TRACK_MIN\}/, /A longer\s+track is trimmed/],
+  ['components/landing/ToolForm.tsx', "setLive('Still checking that song, one moment.');", 'checking that track'],
+  ['components/landing/ToolForm.tsx', "? 'Checking the song\\u2026'", 'Checking the track'],
+  ['lib/upload-duration.ts', '`This song is longer than ${MAX_UPLOAD_MIN} minutes \\u2014 we\\u2019ll use the first ${MAX_UPLOAD_MIN} minutes.`', 'This track is longer'],
+  ['app/account/page.tsx', 'not "Songs this month"', 'Tracks this month'],
+  ['lib/job-label.ts', "return { text: 'Your song', isSource: false };", 'Your track'],
+  ['components/play/Mixer.tsx', "'Unavailable — this stem was not produced for this song.'", 'not produced for this track'],
+  ['components/play/Transport.tsx', "hint: 'No song loaded'", 'No track loaded'],
+  ['components/play/Player.tsx', "'Play along is not available for this song — no play-along audio was kept for it.'", 'not available for this track —'],
+];
+
+for (const [rel, now, was] of SAYS_554) {
+  test(`#554: ${rel} says "song": ${String(now).slice(0, 60)}`, () => {
+    const src = read(rel);
+    if (typeof now === 'string') assert.ok(src.includes(now), `${rel} lost: ${now}`);
+    else assert.match(src, now);
+    if (typeof was === 'string') assert.ok(!src.includes(was), `${rel} still says: ${was}`);
+    else assert.doesNotMatch(src, was);
+  });
+}
+
+test('#554: the chord-unavailable lines say "song", with the minute cap unchanged', async () => {
+  const src = read('components/ChordOverlay.helpers.ts');
+  const body = src.slice(src.indexOf('export function unavailableMessage'), src.indexOf('export function completedJobStatus') + 1200);
+  assert.ok(body.length > 1200, 'unavailableMessage / completedJobStatus not found');
+  const strings = [...body.matchAll(/(['`])((?:\\.|(?!\1)[^\\\n])*)\1/g)].map((m) => m[2]);
+  assert.ok(strings.some((x) => x === 'Chords aren\\u2019t available for this song: chord detection supports songs up to ${MAX_TRACK_MIN} minutes. Your stems and loops are unaffected.'));
+  assert.ok(strings.some((x) => x === 'Chords aren\\u2019t available for this song: it\\u2019s too short for chord detection. Your stems and loops are unaffected.'));
+  assert.ok(strings.some((x) => x.startsWith('Chord detection didn\\u2019t return a result for this song. This is usually on our end rather than your song,')));
+  assert.ok(strings.some((x) => x.startsWith('Chord detection wasn\\u2019t run for this song.')));
+  assert.ok(strings.some((x) => x.startsWith('No chords are available for this song. Chord detection works on songs up to ${MAX_TRACK_MIN} minutes')));
+  assert.ok(strings.includes('No chords were detected in this song.'));
+  for (const x of strings) assert.doesNotMatch(x, /\btracks?\b/i, `a chord-status line still says track: ${x}`);
+});

@@ -51,25 +51,57 @@ class _Cursor:
 
 
 class FakeConn:
-    """Records statements. A non-SELECT reaching it would be a guard failure."""
+    """Models psycopg 3 (non-autocommit) plus the server's read-only state.
 
-    def __init__(self, rows, read_only="on"):
+    Like the real driver it emits ``BEGIN`` (``BEGIN READ ONLY`` when ``read_only`` is set)
+    before the first statement and ``ROLLBACK`` on rollback, so ``executed`` is the exact
+    sequence the server sees. ``SHOW transaction_read_only`` reports the CURRENT
+    transaction, fixed at BEGIN from the session default, or by a ``SET TRANSACTION READ
+    ONLY`` inside it; ``SET SESSION CHARACTERISTICS`` changes only the default (PG 16
+    semantics). ``honours_options=False`` is the Supabase pooler: the startup ``options``
+    never reach the server. ``show`` forces the SHOW answer. A non-SELECT reaching it other
+    than the setup statements is a guard failure.
+    """
+
+    def __init__(self, rows, show=None, honours_options=True):
         self.rows = rows
-        self.read_only = read_only
+        self.show = show
+        self.honours_options = honours_options
         self.executed: list[str] = []
         self.connect_kwargs: dict = {}
         self.closed = False
+        self.autocommit = False
+        self.read_only = None
+        self._in_tx = False
+        self._tx_ro = False
+        self._default_ro = False
+
+    def connect(self, dsn, **kw):
+        self.connect_kwargs = kw
+        opts = kw.get("options") or ""
+        self._default_ro = self.honours_options and "default_transaction_read_only=on" in opts
+        return self
 
     def execute(self, sql, params=None):
+        if not self._in_tx and not self.autocommit:
+            self.executed.append("BEGIN READ ONLY" if self.read_only else "BEGIN")
+            self._in_tx = True
+            self._tx_ro = bool(self.read_only) or self._default_ro
         self.executed.append(sql)
-        if sql.startswith("SHOW transaction_read_only"):
-            return _Cursor([(self.read_only,)])
-        if sql.startswith("SET SESSION"):
+        if sql == "SET TRANSACTION READ ONLY":
+            self._tx_ro = True
             return _Cursor([])
+        if sql == "SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY":
+            self._default_ro = True
+            return _Cursor([])
+        if sql.startswith("SHOW transaction_read_only"):
+            return _Cursor([(self.show or ("on" if self._tx_ro else "off"),)])
         return _Cursor(self.rows)
 
     def rollback(self):
-        pass
+        if self._in_tx:
+            self.executed.append("ROLLBACK")
+            self._in_tx = False
 
     def close(self):
         self.closed = True
@@ -300,27 +332,158 @@ def test_write_sql_raises_before_reaching_the_connection(sql):
     assert conn.executed == []
 
 
-def test_connect_read_only_sets_and_verifies_the_session():
-    conn = FakeConn([])
+# The statement sequence psycopg 3.3 sent to a real PG 16 for connect_read_only + JOBS_SQL +
+# close (log_statement=all), with the fix. Before the fix it was BEGIN / SET SESSION
+# CHARACTERISTICS AS TRANSACTION READ ONLY / SHOW transaction_read_only / ROLLBACK, and with
+# the startup options dropped (pooler) the SHOW answered "off": ReadOnlyViolation.
+REAL_DRIVER_SEQUENCE = [
+    "BEGIN READ ONLY",  # psycopg, conn.read_only = True; never routed through the guard
+    "SET TRANSACTION READ ONLY",  # the script: db.setup
+    "SHOW transaction_read_only",  # the script: db.query
+    bcb.JOBS_SQL,  # the script: db.query (sent as an unnamed prepared execute)
+    "ROLLBACK",  # psycopg, conn.rollback() in close(); never routed through the guard
+]
 
-    def connect(dsn, **kw):
-        conn.connect_kwargs = kw
-        return conn
 
-    db = bcb.connect_read_only("postgresql://fake/db", connect=connect)
+@pytest.mark.parametrize("honours_options", [True, False], ids=["direct", "pooler"])
+def test_connect_read_only_sends_the_real_driver_sequence(honours_options):
+    conn = FakeConn([], honours_options=honours_options)
+    db = bcb.connect_read_only("postgresql://fake/db?sslmode=require", connect=conn.connect)
     assert "default_transaction_read_only=on" in conn.connect_kwargs["options"]
-    assert conn.executed[:2] == [
-        "SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY",
-        "SHOW transaction_read_only",
-    ]
+    assert conn.autocommit is False and conn.read_only is True
     assert db.query(bcb.JOBS_SQL, ("x",)) == []
-
-
-def test_connect_refuses_a_session_that_is_not_read_only():
-    conn = FakeConn([], read_only="off")
-    with pytest.raises(bcb.ReadOnlyViolation):
-        bcb.connect_read_only("postgresql://fake/db", connect=lambda d, **k: conn)
+    db.close()
+    assert conn.executed == REAL_DRIVER_SEQUENCE
     assert conn.closed
+
+
+def test_the_guard_admits_exactly_the_script_statements_of_the_real_sequence():
+    script_side = REAL_DRIVER_SEQUENCE[1:-1]
+    bcb.check_setup_sql(script_side[0])
+    for sql in script_side[1:]:
+        bcb.check_read_only_sql(sql)
+    # the driver's own BEGIN/ROLLBACK would be refused by both checks: they must (and do)
+    # bypass ReadOnlyDb, which the sequence test above proves by passing at all
+    for sql in (REAL_DRIVER_SEQUENCE[0], REAL_DRIVER_SEQUENCE[-1]):
+        with pytest.raises(bcb.ReadOnlyViolation):
+            bcb.check_read_only_sql(sql)
+        with pytest.raises(bcb.ReadOnlyViolation):
+            bcb.check_setup_sql(sql)
+
+
+def test_prod_failure_reproduced_old_session_setup_on_a_pooler_is_not_read_only():
+    """The pre-fix setup, on a connection whose startup options were dropped: the SET
+    SESSION lands inside psycopg's implicit read-WRITE transaction, so SHOW says off."""
+    conn = FakeConn([], honours_options=False).connect(
+        "dsn", options="-c default_transaction_read_only=on"
+    )
+    conn.execute("SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY")
+    assert conn.execute("SHOW transaction_read_only").fetchall() == [("off",)]
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SET default_transaction_read_only = off",
+        "SET TRANSACTION READ WRITE",
+        "SET SESSION CHARACTERISTICS AS TRANSACTION READ WRITE",
+        "SET TRANSACTION READ ONLY; INSERT INTO jobs (id) VALUES ('x')",
+        "SET TRANSACTION READ ONLY; COMMIT",
+        "set transaction read only",
+        " SET TRANSACTION READ ONLY",
+        "INSERT INTO jobs (id) VALUES ('x')",
+        "COMMIT",
+        "BEGIN",
+        "RESET ALL",
+    ],
+)
+def test_setup_allows_only_its_exact_statements(sql):
+    conn = FakeConn([])
+    db = bcb.ReadOnlyDb(conn)
+    with pytest.raises(bcb.ReadOnlyViolation) as err:
+        db.setup(sql)
+    assert err.value.code == "setup_refused"
+    assert conn.executed == []
+
+
+def test_setup_list_is_exactly_one_read_only_statement():
+    assert bcb.SESSION_SETUP_SQL == ("SET TRANSACTION READ ONLY",)
+
+
+@pytest.mark.parametrize("show", ["off", "false"])
+def test_connect_refuses_a_session_that_is_not_read_only(show):
+    conn = FakeConn([], show=show)
+    with pytest.raises(bcb.ReadOnlyViolation) as err:
+        bcb.connect_read_only("postgresql://fake/db", connect=conn.connect)
+    assert err.value.code == "session_not_read_only"
+    assert conn.closed
+    assert conn.executed[-1] == "ROLLBACK"
+
+
+def test_connect_closes_when_setup_raises():
+    class Broken(FakeConn):
+        def execute(self, sql, params=None):
+            raise RuntimeError("server gone")
+
+    conn = Broken([])
+    with pytest.raises(RuntimeError):
+        bcb.connect_read_only("postgresql://fake/db", connect=conn.connect)
+    assert conn.closed
+
+
+def test_end_to_end_through_a_pooler_connection(guard, capsys):
+    """The prod shape: startup options dropped. The whole run completes, read-only."""
+    h = _standard_harness()
+    conn = FakeConn(h.conn.rows, honours_options=False)
+    deps = h.deps()
+    deps.db = bcb.connect_read_only("postgresql://fake/db?sslmode=require", connect=conn.connect)
+    assert bcb.main([], deps=deps) == 0
+    out = capsys.readouterr().out.strip().splitlines()
+    assert out[-1].startswith("summary songs=3 ")
+    assert conn.executed[:3] == REAL_DRIVER_SEQUENCE[:3]
+    assert conn.executed[3:] == [bcb.JOBS_SQL]  # nothing else ever reached the connection
+    assert conn._tx_ro is True
+    assert bcb._KLANGIO_CONSTRUCTED == 0
+
+
+def test_fatal_read_only_violation_prints_its_fixed_code(guard, capsys):
+    conn = FakeConn([], show="off")
+
+    class Deny:
+        def query(self, *_a, **_k):
+            bcb.connect_read_only("postgresql://fake/db", connect=conn.connect)
+
+    rc = bcb.main([], deps=bcb.Deps(db=Deny(), r2=None, chooser=len, prober=len, preferred="x"))
+    err = capsys.readouterr().err
+    assert rc == 2
+    assert "fatal error_class=ReadOnlyViolation code=session_not_read_only" in err
+
+
+def test_fatal_refused_sql_prints_code_sql_refused(guard, capsys):
+    class Deny:
+        def query(self, *_a, **_k):
+            bcb.ReadOnlyDb(FakeConn([])).query("DELETE FROM jobs")
+
+    rc = bcb.main([], deps=bcb.Deps(db=Deny(), r2=None, chooser=len, prober=len, preferred="x"))
+    err = capsys.readouterr().err
+    assert rc == 2
+    assert "fatal error_class=ReadOnlyViolation code=sql_refused" in err
+
+
+@pytest.mark.parametrize("how", ["call", "setattr"])
+def test_fatal_refused_r2_prints_code_r2_refused(guard, capsys, how):
+    class Deny:
+        def query(self, *_a, **_k):
+            r2 = bcb.ReadOnlyR2(FakeS3({}), "bucket")
+            if how == "call":
+                r2.client.put_object(Bucket="bucket", Key="k", Body=b"x")
+            else:
+                r2.client._client = object()
+
+    rc = bcb.main([], deps=bcb.Deps(db=Deny(), r2=None, chooser=len, prober=len, preferred="x"))
+    err = capsys.readouterr().err
+    assert rc == 2
+    assert "fatal error_class=ReadOnlyViolation code=r2_refused" in err
 
 
 @pytest.mark.parametrize(

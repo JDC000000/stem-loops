@@ -173,8 +173,17 @@ def test_download_checks_audio_sha256(tmp_path, monkeypatch, matches):
 
 
 class _BrokenResponse(_FakeResponse):
+    """Yields one chunk, records which cache files exist at that moment (what a hard kill,
+    with no cleanup, would leave behind), then breaks."""
+
+    def __init__(self, body: bytes, cache_dir: Path, mid_stream: list):
+        super().__init__(body)
+        self._cache_dir = cache_dir
+        self._mid_stream = mid_stream
+
     def iter_bytes(self, _n):
         yield self._body
+        self._mid_stream.extend(sorted(p.name for p in self._cache_dir.iterdir()))
         raise OSError("connection reset mid-stream")
 
 
@@ -184,10 +193,11 @@ def test_stream_broken_after_the_first_chunk_leaves_no_cached_audio(tmp_path, mo
     import httpx  # noqa: PLC0415
 
     body = b"RIFF-first-chunk"
+    mid_stream: list[str] = []
 
     @contextmanager
     def stream(*_a, **_k):
-        yield _BrokenResponse(body)
+        yield _BrokenResponse(body, tmp_path, mid_stream)
 
     monkeypatch.setenv("CHORD_EVAL_FETCH", "1")
     monkeypatch.setattr(httpx, "stream", stream)
@@ -199,6 +209,8 @@ def test_stream_broken_after_the_first_chunk_leaves_no_cached_audio(tmp_path, mo
     assert not (tmp_path / "swd-x.audio").exists()
     assert not (tmp_path / "swd-x.part").exists()
     assert list(tmp_path.iterdir()) == []
+    # bytes in flight live only in <id>.part, never in <id>.audio, even before cleanup runs
+    assert mid_stream == ["swd-x.part"]
     # and the next run (fetch off) sees no cache entry at all
     monkeypatch.delenv("CHORD_EVAL_FETCH")
     assert chord_eval._download_if_missing(row, tmp_path) is None

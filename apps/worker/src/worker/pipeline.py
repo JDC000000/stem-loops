@@ -431,7 +431,7 @@ def _prepare_upload_source(job_id: str, upload_r2_key: str) -> tuple[str, dict |
 
 
 def _trim_link_source(
-    job_id: str, path: str, source_sec: float | None = None
+    job_id: str, path: str, source_sec: float | None = None, cut_at_download: bool = False
 ) -> tuple[str, dict | None]:
     """Cut a fetched LINK track to its first ``MAX_UPLOAD_DURATION_SEC`` seconds, on bytes we
     hold, before it is staged for Replicate. Returns ``(path_to_stage, trim_detail)``.
@@ -453,11 +453,17 @@ def _trim_link_source(
     (``download_audio``'s ``meta["download_trimmed_from_sec"]``). The file is then measured and
     re-cut exactly as above, but it is reported as trimmed from ``source_sec``: its own length
     no longer says the song was longer.
+
+    ``cut_at_download`` (#511): yt-dlp cut the file at download although its length was
+    UNKNOWN (``source_sec`` None). A file that reaches the cap was then (very likely) cut: it is
+    reported as trimmed from a length we cannot state. A shorter one was the whole song.
     """
     max_sec = _max_upload_duration_sec()
     measured = _probe_duration_sec(path)
     if measured is not None and measured <= max_sec:
         if source_sec is None:
+            if cut_at_download and measured >= max_sec - TRIM_TOLERANCE_SEC:
+                return path, _trim_detail(job_id, "youtube", None, measured, max_sec)
             return path, None
         return path, _trim_detail(job_id, "youtube", source_sec, measured, max_sec)
 
@@ -1889,6 +1895,8 @@ async def _run_pipeline(job_id: str) -> None:
                         job_id,
                         dl_result,
                         link_meta.get("download_trimmed_from_sec"),
+                        # #511: the key alone (value None) = cut at download, length unknown
+                        cut_at_download="download_trimmed_from_sec" in link_meta,
                     )
                     audio_src = await _stage_link_input(job_id, staged)
                 else:

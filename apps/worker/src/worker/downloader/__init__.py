@@ -197,7 +197,8 @@ def _fetch(
     # QK-1: each yt-dlp attempt's wall-clock bound grows with this length (unknown -> as before).
     # #491: the cap goes with it, so a video too long for its full fetch to fit the ceiling is
     # cut at download (ytdlp_client.download_trim_sec). The caller is told the true length,
-    # because the bytes it then holds are already cut and cannot show it.
+    # because the bytes it then holds are already cut and cannot show it. #511: an UNKNOWN
+    # length is cut too; the key is then present with None (cut, from a length nobody read).
     ytdlp_client.set_declared_duration(declared, max_duration_sec)
     if meta is not None and ytdlp_client.download_trim_sec(declared, max_duration_sec) is not None:
         meta["download_trimmed_from_sec"] = declared

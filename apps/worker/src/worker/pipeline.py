@@ -509,6 +509,8 @@ def _trim_link_source(
         # was cut, so there is nothing to tell the user. Stage the re-encoded (readable) copy.
         return out, None
     reported = measured if source_sec is None else source_sec
+    if cut_at_download and source_sec is None:
+        reported = None  # R1 N3: `measured` is the CUT file's length, never the song's
     return out, _trim_detail(job_id, "youtube", reported, used, max_sec)
 
 
@@ -1869,9 +1871,10 @@ async def _run_pipeline(job_id: str) -> None:
                 raise YoutubeInputDisabledError("YouTube ingestion is disabled on this worker")
             link_meta: dict = {}
             # QK-1 review F2 (#477): fetch + trim + R2 staging run with nothing else bumping
-            # updated_at, and their paper worst case (probe 15 + 2 x (live 15 + bound 120 +
-            # kill waits 15) + 2 + trim 30+120+30 + the R2 PUT, bounded since #491) is past the
-            # reaper's 300 s stale window. Heartbeated like every other long stage; a hang
+            # updated_at, and their paper worst case (probe 15 + N x (live 15 + bound 120 +
+            # kill waits 15) + (N-1) x 2 + trim 30+120+30 + the R2 PUT, bounded since #491;
+            # N = YTDLP_MAX_ATTEMPTS, default 2; an unknown length's last run is bound 30, #511)
+            # is past the reaper's 300 s stale window. Heartbeated like every other long stage; a hang
             # here is still cut by the consumer's per-job wall deadline.
             async with _stage_heartbeat(job_id):
                 dl_result, _source = await asyncio.to_thread(

@@ -763,6 +763,13 @@ def fetch_audio_file(youtube_url: str) -> str:
     # session id lives in the string, so every request of the attempt keeps one exit IP.
     # pipeline._trim_link_source still measures (and, if it overshot, re-cuts) the result.
     trim_sec = download_trim_sec()
+    if trim_sec is not None and not _declared(None) and not stall_cut:
+        # #511 R1 B1: for an UNKNOWN length the cut is used only on attempts that have another
+        # attempt after them. The FINAL one is the pre-#511 full fetch with the flat TIMEOUT,
+        # so a normal song whose probe failed can never do worse than before, while the
+        # section path is still unproven through the proxy. A known >36-min video is cut on
+        # every attempt, as since #504.
+        trim_sec = None
     if trim_sec is not None:
         cmd += ["--download-sections", f"*0-{trim_sec:g}"]
     cf = _pick_cookie_file()

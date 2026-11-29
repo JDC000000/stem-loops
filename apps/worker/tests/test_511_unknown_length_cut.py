@@ -132,6 +132,7 @@ def test_an_unknown_length_cut_that_times_out_stays_download_timeout(monkeypatch
         lambda cmd, t, d: ytdlp_client.DownloadRun(ytdlp_client.TIMED_OUT, None, "", None),
     )
     ytdlp_client.set_declared_duration(None, 300.0)
+    ytdlp_client.begin_attempt(stall_cut=True)  # a non-final attempt: the cut one
     with pytest.raises(DownloadTimeoutError) as ei:
         ytdlp_client.fetch_audio_file(URL)
     assert not isinstance(ei.value, FetchProxyFailedError)
@@ -219,7 +220,8 @@ def test_an_unknown_length_cut_that_overshot_is_recut_and_reported(monkeypatch, 
     src = str(_wav(tmp_path / "overshot.wav", 3.5))
     path, trim = pipeline._trim_link_source(JOB, src, None, cut_at_download=True)
     assert path != src
-    assert trim == {"trimmed": True, "source_sec": 3.5, "used_sec": 3.0}
+    # R1 fable N3: 3.5 s is the CUT file's length, not the song's: the source stays unknown
+    assert trim == {"trimmed": True, "source_sec": None, "used_sec": 3.0}
 
 
 def test_pipeline_reports_an_unknown_length_cut_as_trimmed(monkeypatch, tmp_path):
@@ -261,3 +263,153 @@ def test_pipeline_reports_an_unknown_length_cut_as_trimmed(monkeypatch, tmp_path
         "completed",
         {"trimmed": True, "source_sec": None, "used_sec": 3.0},
     ) in events
+
+
+# ------------------------------------------------------------- R1 B1: final attempt falls back
+
+
+def test_the_final_unknown_length_attempt_is_the_old_full_fetch(fake_download, tmp_path):
+    """R1 fable B1: the section path is unproven through the proxy, so the LAST attempt for an
+    unknown length is the pre-#511 full fetch with the flat TIMEOUT (a normal song whose probe
+    failed can never do worse than before)."""
+    (tmp_path / "nPHIZw7HZq4.wav").write_bytes(b"RIFF")
+    ytdlp_client.set_declared_duration(None, 300.0)
+    ytdlp_client.begin_attempt(stall_cut=False)  # final attempt
+    with pytest.raises(DownloadTimeoutError):  # the fake times a full fetch out
+        ytdlp_client.fetch_audio_file(URL)
+    (cmd,) = fake_download["cmds"]
+    assert _section_args(cmd) is None
+    assert fake_download["timeouts"] == [pytest.approx(30.0)]
+    assert fake_download["deadlines"] == [None]  # the final attempt is never stall-cut (B-1)
+
+
+def test_a_known_long_video_is_still_cut_on_its_final_attempt(fake_download):
+    ytdlp_client.set_declared_duration(2400, 300.0)
+    ytdlp_client.begin_attempt(stall_cut=False)
+    ytdlp_client.fetch_audio_file(URL)
+    (cmd,) = fake_download["cmds"]
+    assert _section_args(cmd) == ["--download-sections", "*0-300"]
+    assert fake_download["timeouts"] == [pytest.approx(ytdlp_client.TIMEOUT_CEILING_S)]
+
+
+@pytest.fixture
+def logged(monkeypatch):
+    rows: list = []
+    monkeypatch.setattr(downloader, "log_structured", lambda lvl, ev, **kw: rows.append((ev, kw)))
+    return rows
+
+
+def _path_log(rows):
+    return [
+        (kw["attempt"], kw["of"], kw["path"], kw["outcome"])
+        for ev, kw in rows
+        if ev == "ytdlp_unknown_length_cut"
+    ]
+
+
+def test_cut_fails_then_the_full_fetch_fallback_succeeds(
+    monkeypatch, gates, fake_download, logged, tmp_path
+):
+    """Unknown length, 2 attempts: the cut run times out, the final full fetch converts the song
+    (here a normal song: the fake full fetch succeeds)."""
+    _probe_times_out(monkeypatch)
+    monkeypatch.setattr(downloader, "YTDLP_MAX_ATTEMPTS", 2)
+    runs: list = []
+
+    def run(cmd, timeout_s, deadline):
+        runs.append((_section_args(cmd), timeout_s, deadline))
+        if _section_args(cmd) is not None:
+            return ytdlp_client.DownloadRun(ytdlp_client.TIMED_OUT, None, "", None)
+        (tmp_path / "nPHIZw7HZq4.wav").write_bytes(b"RIFF")
+        return ytdlp_client.DownloadRun(ytdlp_client.EXITED, 0, "", time.monotonic())
+
+    monkeypatch.setattr(ytdlp_client, "_run_download", run)
+    meta: dict = {}
+    path, source = downloader.download_audio(URL, JOB, 300.0, meta=meta)
+    assert (path, source) == (str(tmp_path / "nPHIZw7HZq4.wav"), "ytdlp")
+    assert runs == [
+        (["--download-sections", "*0-300"], pytest.approx(ytdlp_client.TIMEOUT_CEILING_S), None),
+        (None, pytest.approx(30.0), None),
+    ]
+    # the full file is NOT marked as cut: the pipeline measures and trims it as before #511
+    assert "download_trimmed_from_sec" not in meta
+    assert _path_log(logged) == [
+        (1, 2, "cut", "DOWNLOAD_TIMEOUT"),
+        (2, 2, "full_fetch_fallback", "ok"),
+    ]
+
+
+def test_cut_succeeds_and_is_marked_trimmed(monkeypatch, gates, fake_download, logged):
+    _probe_times_out(monkeypatch)
+    monkeypatch.setattr(downloader, "YTDLP_MAX_ATTEMPTS", 2)
+    meta: dict = {}
+    downloader.download_audio(URL, JOB, 300.0, meta=meta)
+    assert meta["download_trimmed_from_sec"] is None
+    assert _path_log(logged) == [(1, 2, "cut", "ok")]
+
+
+@pytest.mark.parametrize(
+    ("attempts", "paths"),
+    [
+        (2, ["cut", "full_fetch_fallback"]),
+        (3, ["cut", "cut", "full_fetch_fallback"]),
+    ],
+)
+def test_worst_case_attempt_count_and_bounds(
+    monkeypatch, gates, fake_download, logged, attempts, paths
+):
+    """Every run times out: exactly YTDLP_MAX_ATTEMPTS runs, the cut ones at the ceiling and the
+    final one at the flat TIMEOUT; the job fails DOWNLOAD_TIMEOUT (not ours), Cobalt untried."""
+    _probe_times_out(monkeypatch)
+    monkeypatch.setattr(downloader, "YTDLP_MAX_ATTEMPTS", attempts)
+    monkeypatch.setattr(
+        ytdlp_client,
+        "_run_download",
+        lambda cmd, t, d: (
+            fake_download["cmds"].append(cmd)
+            or fake_download["timeouts"].append(t)
+            or ytdlp_client.DownloadRun(ytdlp_client.TIMED_OUT, None, "", None)
+        ),
+    )
+    meta: dict = {}
+    with pytest.raises(DownloadTimeoutError) as ei:
+        downloader.download_audio(URL, JOB, 300.0, meta=meta)
+    assert ei.value.error_code not in job_failure.OUR_FAULT_CODES
+    assert len(fake_download["cmds"]) == attempts
+    cut = [_section_args(c) is not None for c in fake_download["cmds"]]
+    assert cut == [p == "cut" for p in paths]
+    ceiling = ytdlp_client.TIMEOUT_CEILING_S
+    assert fake_download["timeouts"] == [
+        pytest.approx(ceiling if p == "cut" else 30.0) for p in paths
+    ]
+    # paper worst case of the yt-dlp runs alone: (N-1) x ceiling + TIMEOUT
+    assert sum(fake_download["timeouts"]) == pytest.approx((attempts - 1) * ceiling + 30.0)
+    assert [p for _a, _o, p, _r in _path_log(logged)] == paths
+    assert "download_trimmed_from_sec" not in meta
+
+
+def test_a_known_long_video_is_unchanged_and_not_logged_as_unknown(
+    monkeypatch, gates, fake_download, logged
+):
+    monkeypatch.setattr(
+        downloader.ytdlp_client,
+        "probe_metadata",
+        lambda _u: ytdlp_client.LinkMetadata(duration_sec=2400.0, title="t"),
+    )
+    monkeypatch.setattr(downloader, "YTDLP_MAX_ATTEMPTS", 2)
+    monkeypatch.setattr(
+        ytdlp_client,
+        "_run_download",
+        lambda cmd, t, d: (
+            fake_download["cmds"].append(cmd)
+            or ytdlp_client.DownloadRun(ytdlp_client.TIMED_OUT, None, "", None)
+        ),
+    )
+    meta: dict = {}
+    with pytest.raises(DownloadTimeoutError):
+        downloader.download_audio(URL, JOB, 300.0, meta=meta)
+    assert [_section_args(c) for c in fake_download["cmds"]] == [
+        ["--download-sections", "*0-300"]
+    ] * 2  # both attempts cut, as since #504
+    assert meta["download_trimmed_from_sec"] == 2400.0
+    assert _path_log(logged) == []

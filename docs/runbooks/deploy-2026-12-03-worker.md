@@ -29,7 +29,7 @@ what is specific to this batch.
   `target=worker`; the ledger must not list them as shipped.
 - No migration. No open PR adds a file under `apps/worker/migrations/` (as of 2026-11-28: all
   open PRs checked, #501–#521; only #501 #504 #509 #516 touch `apps/worker/`). Repo last =
-  `045_v3_jobs_retry_of.sql`; 43 files = 43 prod rows (2026-11-29), so compare counts as well as the last name. Re-check in §1 step 5.
+  `045_v3_jobs_retry_of.sql`; 43 files = 43 prod rows (2026-11-29), so compare counts as well as the last name. Re-check in §1 step 5. (updated 2026-11-29)
 
 ## 0 · Authority (check before anything else)
 

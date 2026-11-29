@@ -20,7 +20,7 @@ promote, dispatch workflows, merge, or post on #414.
 **AGENTS.md divergence (known).** AGENTS.md "Worker deploy" (D-7) still says: dispatch
 `target=worker` only, then check `/health` and the fetch canary within 10 min. A2 is the
 later, narrower text: the check is the job-based check in §1, and `/health` is not it. `/health` is the Fly worker URL `https://stem-loops.fly.dev/health`, not a web route (updated 2026-11-29). Until
-AGENTS.md is aligned (#444 merged 2026-11-25T16:22Z without aligning D-7; D-7 is now aligned by this change, updated 2026-11-29, so the divergence is closed once this lands), follow A2 and this runbook; where the two differ,
+AGENTS.md is aligned (#444 merged 2026-11-25T16:22Z; AGENTS.md D-7's post-deploy check (/health + fetch canary in 10 min) still differs from A2's job-based check, tracked in #564; updated 2026-11-29), follow A2 and this runbook; where the two differ,
 do the stricter of them (e.g. also probe `/health`; it can only add a failure).
 
 ## 1 · When to roll back

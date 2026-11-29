@@ -415,7 +415,9 @@ call and do not attempt to route around a denial.
 
 **A2 activation:** A2 needs all five steps of the "A2 activation record" in the Project file. That table is the only status record (the A2 row's "activation steps below" means that table); this repo copy cannot activate A2, and no edit here changes its status. Never `gh run rerun` (or 're-run failed jobs' on) a deploy.yml run: an old run uses its old workflow file and skips the current guard. A red gate means wait for main CI and dispatch again. Step 1 Jon row: LEDGER-22A row 39 (#445). Step 3 may be dispatched by 22A (G-1).
 
-**A2 status: NOT ACTIVE.** Until active, deploys are Jon's. In this file that means: web deploys are Vercel-on-merge (J1a) and no one dispatches them (updated 2026-11-29). **J1a = Jon's 11-28 approval (LEDGER-24A L9): Vercel rebuilds production web on every v3/main merge.**, and the worker deploy follows only the existing D-7 path in M-SA "After each merge" (main session, `target=worker`, under its existing rules). A2 does not loosen D-7, and the D-7 paragraph is unchanged whether or not A2 is active.
+**A2 status: NOT ACTIVE.** Until active, deploys are Jon's. In this file that means: web deploys are Vercel-on-merge (J1a) and no one dispatches them (updated 2026-11-29), and the worker deploy follows only the existing D-7 path in M-SA "After each merge" (main session, `target=worker`, under its existing rules). A2 does not loosen D-7, and the D-7 paragraph is unchanged whether or not A2 is active.
+
+**J1a** = Jon's 11-28 approval (LEDGER-24A L9): Vercel rebuilds production web on every v3/main merge (updated 2026-11-29).
 
 **Still Jon-only:** payments/renewals (Klangio un-cancel), Stripe live (January), secret/env values, prod DB writes and prod migrations (credit grants, demo keys), sending emails or invites, device checks, any other scheduled-task change, rulesets, CODEOWNERS.
 

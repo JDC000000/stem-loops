@@ -126,6 +126,7 @@ async function measure(browser, built, width, c, extraCss = '') {
       return {
         wm: box(wm),
         wmFont: getComputedStyle(wm).fontSize,
+        wmPad: parseFloat(getComputedStyle(wm).paddingRight) + parseFloat(getComputedStyle(wm).paddingLeft),
         wmClipped: wm.scrollWidth > wm.clientWidth + 0.5,
         brand: box(document.querySelector('.sin-brand')),
         items: items.map((e) => ({ text: e.textContent, ...box(e) })),
@@ -186,7 +187,7 @@ for (const [font, extra] of [['system font', ''], ['wider labels', WIDER]]) {
         const ref = await measure(browser, shipped, 360, c, extra);
         const m = await measure(browser, shipped, width, c, extra);
         assert.equal(m.wmFont, ref.wmFont, `${c.name}: wordmark font-size ${m.wmFont} at ${width}px, ${ref.wmFont} at 360px`);
-        assert.ok(Math.abs(m.wm.w - ref.wm.w) <= 0.5, `${c.name}: wordmark ${m.wm.w}px wide at ${width}px, ${ref.wm.w}px at 360px`);
+        assert.ok(Math.abs((m.wm.w - m.wmPad) - (ref.wm.w - ref.wmPad)) <= 0.5, `${c.name}: wordmark text box ${m.wm.w - m.wmPad}px wide at ${width}px, ${ref.wm.w - ref.wmPad}px at 360px (padding excluded: the #553 block drops the 8px right padding on purpose)`);
       }
     });
   }

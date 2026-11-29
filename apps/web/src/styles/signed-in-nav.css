@@ -180,6 +180,24 @@
   .sin-item.sin-outlined { margin-left: 2px; }
 }
 
+/* #553: small phones (320-359px, iPhone SE / mini class). The three phone items need ~199px
+   (signed out) / ~210px (Account) and the 20px wordmark 118px, more than the 288px a 320px
+   viewport leaves, so .sin-brand (min-width: 0) shrank under the wordmark and the first pill
+   sat on top of it ("stem-loop"). Measured in real Chromium at 320: wordmark right edge 133.6px,
+   first pill left 114.8px (Sign in) / 104.4px (Account). In this band only: the wordmark keeps
+   its brand size (M3) and stops shrinking, the item padding goes 10px -> 6px (every item still
+   >= 44x44: min-height / min-width are untouched) and the slack around the items goes, which
+   gives back 38px, so the bar stays one row. If a wider system font still does not fit, the
+   nav wraps under the wordmark instead of covering it. 360px and wider: no change. */
+@media (max-width: 359px) {
+  .sin-inner { flex-wrap: wrap; }
+  .sin-brand { flex-shrink: 0; }
+  .sin-wordmark { padding-right: 0; }
+  .sin-nav { gap: 0; }
+  .sin-item { padding: 0 6px; }
+  .sin-item.sin-outlined { margin-left: 0; }
+}
+
 /* Forced colours drop the selected fill, so the current item keeps a system-colour edge
    (aria-current carries it for assistive technology either way). */
 @media (forced-colors: active) {

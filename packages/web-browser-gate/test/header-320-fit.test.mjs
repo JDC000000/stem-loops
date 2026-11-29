@@ -1,0 +1,197 @@
+// REAL-BROWSER GATE (#553): the site header's nav never covers the wordmark.
+//
+// At 320px the three phone items (Play · Songs · Sign in / Account) plus the 20px wordmark
+// were wider than the bar, .sin-brand (min-width: 0) shrank under the wordmark and the first
+// pill sat on it: wordmark right edge 133.6px, first pill left 114.8px (Sign in) / 104.4px
+// (Account), the wordmark read "stem-loop". The fix is the `@media (max-width: 359px)` block
+// in apps/web/src/styles/signed-in-nav.css that follows the "#553:" comment.
+//
+// WHAT IT CHECKS, in real Chromium with the real SignedInNav and the real CSS (globals.css +
+// landing.css, so both the landing gutter and the app gutter are covered), signed out and
+// signed in, on / and /loops (the product tag stacks under the wordmark there):
+//   * at 320 and 340: the wordmark is not clipped, its box does not intersect any nav item,
+//     every item is >= 44x44, and every item is inside the viewport. Run twice: in the system
+//     font stack the site ships, and with a wider face (Inter, labels at 16px) that cannot fit
+//     one row, to prove the wrap fallback, not just one font's metrics;
+//   * at 360, 390 and 1280: every header box is IDENTICAL to the same tree rendered with the
+//     #553 block cut out of the stylesheet, i.e. the fix changes nothing at 360px and wider.
+//
+// It FAILS (does not skip) when Chromium, the component or the #553 block is missing.
+// Measurements print with CHORD_GATE_LOG=1.
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { readFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const require = createRequire(import.meta.url);
+const { chromium } = require('playwright');
+const esbuild = require('esbuild');
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const WEB = resolve(process.env.CHORD_GATE_SRC ?? join(HERE, '../../../apps/web'));
+const LOG = process.env.CHORD_GATE_LOG === '1';
+const NAV_CSS = join(WEB, 'src/styles/signed-in-nav.css');
+const MARK = '/* #553:';
+
+const FONT_DIR = join(dirname(require.resolve('@fontsource/inter/package.json')), 'files');
+const INTER =
+  [400, 600, 700]
+    .map((w) => `@font-face{font-family:GateInter;font-weight:${w};src:url(data:font/woff2;base64,${readFileSync(join(FONT_DIR, `inter-latin-${w}-normal.woff2`)).toString('base64')}) format('woff2')}`)
+    .join('') + '.sin-bar,.sin-bar *{font-family:GateInter,sans-serif !important}';
+// A wider face than any this box or CI has (SF Pro on an iPhone SE is wider than Arial /
+// Liberation Sans): Inter with the item labels at 16px. The row cannot fit, so this pass
+// proves the wrap fallback (nav under the wordmark, never over it), not one font's metrics.
+const WIDER = INTER + '.sin-item{font-size:16px !important}';
+
+/** signed-in-nav.css with the #553 media block (marker comment + the @media that follows) removed. */
+function withoutFix(src) {
+  const at = src.indexOf(MARK);
+  assert.ok(at >= 0, `the ${MARK} block is missing from signed-in-nav.css`);
+  const open = src.indexOf('{', src.indexOf('@media', at));
+  let depth = 0;
+  let end = open;
+  for (; end < src.length; end++) {
+    if (src[end] === '{') depth++;
+    else if (src[end] === '}' && --depth === 0) break;
+  }
+  return src.slice(0, at) + src.slice(end + 1);
+}
+
+async function bundle({ strip }) {
+  const res = await esbuild.build({
+    stdin: {
+      contents: `
+        import React from 'react';
+        import { createRoot } from 'react-dom/client';
+        import SignedInNav from './src/components/chrome/SignedInNav.tsx';
+        import './src/app/globals.css';
+        import './src/styles/landing.css';
+        createRoot(document.getElementById('root')).render(
+          React.createElement('div', { className: window.__landing ? 'sl-root' : '' },
+            React.createElement(SignedInNav, { signedIn: window.__signed })));
+      `,
+      resolveDir: WEB,
+      loader: 'js',
+      sourcefile: 'header-gate-entry.js',
+    },
+    bundle: true,
+    write: false,
+    outdir: 'out',
+    format: 'iife',
+    jsx: 'automatic',
+    tsconfig: join(WEB, 'tsconfig.json'),
+    define: { 'process.env.NODE_ENV': '"production"' },
+    loader: { '.woff2': 'dataurl', '.woff': 'dataurl', '.svg': 'dataurl', '.png': 'dataurl' },
+    logLevel: 'silent',
+    plugins: [
+      {
+        name: 'header-gate',
+        setup(b) {
+          b.onResolve({ filter: /^next\/navigation$/ }, () => ({ path: 'next-navigation', namespace: 'gate-stub' }));
+          b.onLoad({ filter: /.*/, namespace: 'gate-stub' }, () => ({ contents: 'export function usePathname() { return window.__path; }', loader: 'js' }));
+          if (strip) b.onLoad({ filter: /signed-in-nav\.css$/ }, (a) => ({ contents: withoutFix(readFileSync(a.path, 'utf8')), loader: 'css' }));
+        },
+      },
+    ],
+  });
+  const js = res.outputFiles.find((f) => f.path.endsWith('.js'));
+  const css = res.outputFiles.find((f) => f.path.endsWith('.css'));
+  assert.ok(js && css, 'esbuild produced no JS/CSS for SignedInNav');
+  return { js: js.text, css: css.text };
+}
+
+async function measure(browser, built, width, c, extraCss = '') {
+  const ctx = await browser.newContext({ viewport: { width, height: 700 } });
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(String(e)));
+  try {
+    await page.setContent(
+      `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${built.css}</style><style>${extraCss}</style></head>` +
+        `<body style="margin:0"><div id="root"></div><script>window.__path=${JSON.stringify(c.path)};window.__signed=${JSON.stringify(c.signed)};window.__landing=${c.landing};</script>` +
+        `<script>${built.js}</script></body></html>`,
+    );
+    await page.waitForSelector('.sin-item', { timeout: 30000 });
+    await page.evaluate(() => document.fonts.ready);
+    const m = await page.evaluate(() => {
+      const box = (e) => {
+        const r = e.getBoundingClientRect();
+        return { l: r.left, t: r.top, r: r.right, b: r.bottom, w: r.width, h: r.height };
+      };
+      const wm = document.querySelector('.sin-wordmark');
+      const items = [...document.querySelectorAll('.sin-item')].filter((e) => getComputedStyle(e).display !== 'none');
+      return {
+        wm: box(wm),
+        wmClipped: wm.scrollWidth > wm.clientWidth + 0.5,
+        brand: box(document.querySelector('.sin-brand')),
+        items: items.map((e) => ({ text: e.textContent, ...box(e) })),
+        bar: box(document.querySelector('.sin-bar')),
+        vw: innerWidth,
+      };
+    });
+    assert.deepEqual(errors, [], `page errors: ${errors.join('; ')}`);
+    return m;
+  } finally {
+    await ctx.close();
+  }
+}
+
+const CASES = [null, true].flatMap((signed) =>
+  [true, false].flatMap((landing) => ['/', '/loops'].map((path) => ({ signed, landing, path, name: `${signed ? 'signed in' : 'signed out'}, ${landing ? 'landing' : 'app'} gutter, ${path}` }))),
+);
+const overlaps = (a, b) => a.r > b.l + 0.5 && a.l < b.r - 0.5 && a.b > b.t + 0.5 && a.t < b.b - 0.5;
+
+let browser;
+let shipped;
+let baseline;
+test.before(async () => {
+  browser = await chromium.launch();
+  shipped = await bundle({ strip: false });
+  baseline = await bundle({ strip: true });
+  assert.notEqual(shipped.css, baseline.css, 'cutting the #553 block changed nothing: the gate would be vacuous');
+});
+test.after(async () => {
+  await browser?.close();
+});
+
+for (const [font, extra] of [['system font', ''], ['wider labels', WIDER]]) {
+  for (const width of [320, 340]) {
+    test(`${width}px, ${font}: no nav item covers the wordmark`, async () => {
+      let wrapped = 0;
+      for (const c of CASES) {
+        const m = await measure(browser, shipped, width, c, extra);
+        if (LOG) console.log(JSON.stringify({ width, font, case: c.name, wm: m.wm, items: m.items.map((i) => [i.text, i.l, i.t, i.w, i.h]) }));
+        assert.equal(m.items.length, 3, `${c.name}: expected the three phone items`);
+        assert.equal(m.wmClipped, false, `${c.name}: wordmark clipped`);
+        assert.ok(m.brand.w >= m.wm.w - 0.5, `${c.name}: brand ${m.brand.w}px narrower than the wordmark ${m.wm.w}px`);
+        for (const it of m.items) {
+          assert.ok(!overlaps(m.wm, it), `${c.name}: "${it.text}" [${it.l}..${it.r}] covers the wordmark [${m.wm.l}..${m.wm.r}]`);
+          assert.ok(it.w >= 44 - 0.01 && it.h >= 44 - 0.01, `${c.name}: "${it.text}" is ${it.w}x${it.h}, under 44x44`);
+          assert.ok(it.l >= -0.5 && it.r <= m.vw + 0.5, `${c.name}: "${it.text}" is off-screen`);
+        }
+        if (m.items.some((it) => it.t >= m.wm.b - 0.5)) wrapped++;
+      }
+    });
+  }
+}
+
+test('system font, 320px: the bar stays one row (the trim, not the wrap fallback, does the work)', async () => {
+  for (const c of CASES) {
+    const m = await measure(browser, shipped, 320, c);
+    assert.ok(m.items.every((it) => it.t < m.wm.b), `${c.name}: nav wrapped under the wordmark`);
+    assert.ok(m.bar.h <= 66, `${c.name}: bar is ${m.bar.h}px tall`);
+  }
+});
+
+for (const width of [360, 390, 1280]) {
+  test(`${width}px: the header is identical with and without the #553 block`, async () => {
+    for (const c of CASES) {
+      const a = await measure(browser, shipped, width, c);
+      const b = await measure(browser, baseline, width, c);
+      assert.deepEqual(a, b, `${c.name}: header layout changed at ${width}px`);
+    }
+  });
+}

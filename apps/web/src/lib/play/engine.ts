@@ -206,6 +206,12 @@ import type { FallbackDecode } from './opus-fallback.ts';
 
 /** Seconds of lead time given to a scheduled start, so all six land together. */
 const START_LEAD_SEC = 0.05;
+/**
+ * #545 (iOS idle/lock): how long a started run may wait for its context to
+ * reach 'running' before the engine stops claiming 'playing'. WebKit can leave
+ * a context 'interrupted' after resume(), with the promise pending for good.
+ */
+export const RESUME_WATCH_MS = 1500;
 /** Click-free fade in/out at a start or stop, in seconds. */
 const FADE_SEC = 0.005;
 /** Time constant for `setTargetAtTime` on a live mix change. */
@@ -508,12 +514,27 @@ export class WebAudioPlayEngine implements PlayEngine {
   private endTimer: ReturnType<typeof setTimeout> | null = null;
 
   private ctx: AudioContext | null = null;
+  /** #545: the last start's context never ran (iOS); the next Play rebuilds it. */
+  private audioBlocked = false;
+  private resumeWatch: ReturnType<typeof setTimeout> | null = null;
   /** Where every GainNode connects. Created once with the context. */
   private output: AudioNode | null = null;
   /** `onAudioStateChange` subscribers; fired on the context's 'statechange'. */
   private readonly audioStateListeners = new Set<(state: string) => void>();
   private readonly onCtxStateChange = () => {
     const state = String(this.ctx?.state ?? 'closed');
+    // #545: the snapshot follows the context. Running again clears the
+    // "tap to resume" flag; leaving 'running' mid-run arms the watch, so the
+    // engine never sits on 'playing' over a context that is not running.
+    if (state === 'running') {
+      this.clearResumeWatch();
+      if (this.audioBlocked) {
+        this.audioBlocked = false;
+        this.emit();
+      }
+    } else if (this.status === 'playing') {
+      this.armResumeWatch();
+    }
     for (const l of Array.from(this.audioStateListeners)) {
       try {
         l(state);
@@ -984,20 +1005,126 @@ export class WebAudioPlayEngine implements PlayEngine {
     }
     if (from >= this.durationSec) from = 0;
 
-    // 'suspended' (autoplay policy, Chrome) and 'interrupted' (iOS: a call or
-    // another app took the audio session) both need a resume; play() is always
-    // called from a user gesture, which is what iOS requires for it to stick.
-    const st = this.ctx.state as string;
-    if (st === 'suspended' || st === 'interrupted') void Promise.resolve(this.ctx.resume()).catch(() => {});
+    // #545: a context that a previous Play could not wake (WebKit leaves it
+    // 'interrupted' after idle or a lock; only a reload used to help) is
+    // replaced HERE, inside the tap: a context created in a gesture runs.
+    if (this.audioBlocked || (this.ctx.state as string) === 'closed') this.rebuildContext();
+    // Any state but 'running' ('suspended': autoplay / idle; 'interrupted':
+    // iOS) is resumed SYNCHRONOUSLY, in this call stack: play() is always
+    // called from the tap, which is what iOS requires for it to stick.
+    this.kickContext();
     this.startVoices(from);
     this.status = 'playing';
     this.startFrameLoop();
     this.emit();
+    if ((this.ctx?.state as string) !== 'running') this.armResumeWatch();
+  }
+
+  /** resume() a non-running context now; a synchronous throw is retried once. */
+  private kickContext(): void {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    const st = ctx.state as string;
+    if (st === 'running' || st === 'closed') return;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        void Promise.resolve(ctx.resume()).catch(() => {
+          // Refused: say so now instead of waiting for the watch.
+          if (this.ctx === ctx && this.status === 'playing' && (ctx.state as string) !== 'running') this.blockAudio();
+        });
+        return;
+      } catch {
+        /* retried once on this same gesture */
+      }
+    }
+  }
+
+  private armResumeWatch(): void {
+    if (this.resumeWatch || this.disposed) return;
+    this.resumeWatch = setTimeout(() => {
+      this.resumeWatch = null;
+      if (this.disposed || this.status !== 'playing') return;
+      if ((this.ctx?.state as string) === 'running') return;
+      this.blockAudio();
+    }, RESUME_WATCH_MS);
+  }
+
+  private clearResumeWatch(): void {
+    if (this.resumeWatch) clearTimeout(this.resumeWatch);
+    this.resumeWatch = null;
+  }
+
+  /**
+   * #545: the context would not run. Stop claiming 'playing': rest at the
+   * position the frozen clock says, flag it, and let the next Play (a fresh
+   * gesture) rebuild the context.
+   */
+  private blockAudio(): void {
+    this.clearResumeWatch();
+    if (this.status !== 'playing') return;
+    this.pausedAt = this.livePosition();
+    this.stopVoices();
+    this.status = 'ready';
+    this.audioBlocked = true;
+    this.emit();
+  }
+
+  /**
+   * #545: replace a context that will not run with a new one, keeping the
+   * decoded buffers (an AudioBuffer is not tied to its context), the mix and
+   * the position. Stretch nodes belong to the old context: released, and
+   * re-prepared for a remembered slow speed exactly as after a load.
+   */
+  private rebuildContext(): void {
+    const old = this.ctx;
+    this.clearResumeWatch();
+    let ctx: AudioContext;
+    try {
+      ctx = this.openContext();
+    } catch {
+      return; // keep the old one; the resume below still gets its chance
+    }
+    this.teardownAudioGraph();
+    this.releaseStretch();
+    this.stretchState = 'none';
+    this.rate = 1;
+    try {
+      (old as { removeEventListener?: (t: string, cb: () => void) => void } | null)?.removeEventListener?.(
+        'statechange',
+        this.onCtxStateChange,
+      );
+    } catch {
+      /* ignore */
+    }
+    try {
+      void Promise.resolve(old?.close()).catch(() => {});
+    } catch {
+      /* already closed */
+    }
+    this.ctx = ctx;
+    this.output = this.openOutput(ctx);
+    try {
+      (ctx as { addEventListener?: (t: string, cb: () => void) => void }).addEventListener?.(
+        'statechange',
+        this.onCtxStateChange,
+      );
+    } catch {
+      /* ignore */
+    }
+    for (const name of Array.from(this.buffers.keys())) {
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(this.targetGain(name), ctx.currentTime);
+      g.connect(this.output ?? ctx.destination);
+      this.gains.set(name, g);
+    }
+    this.audioBlocked = false;
+    if (this.wantRate !== 1) void this.prepareStretch();
   }
 
   pause(): void {
     if (this.disposed) return;
     if (this.status !== 'playing') return;
+    this.clearResumeWatch();
     this.pausedAt = this.livePosition();
     this.stopVoices();
     this.status = 'ready';
@@ -1143,6 +1270,7 @@ export class WebAudioPlayEngine implements PlayEngine {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.clearResumeWatch();
     this.stopFrameLoop();
     this.teardownAudioGraph();
     this.releaseStretch();
@@ -1524,6 +1652,7 @@ export class WebAudioPlayEngine implements PlayEngine {
       playbackRate: this.rate,
       speedPending: this.wantRate !== this.rate,
       ...(this.wantRate !== this.rate ? { pendingRate: this.wantRate } : {}),
+      ...(this.audioBlocked ? { audioBlocked: true } : {}),
     });
     if (snapshotsEqual(prev, next)) return prev;
     this.snapshot = next;
@@ -1601,6 +1730,7 @@ function snapshotsEqual(a: EngineSnapshot, b: EngineSnapshot): boolean {
   if (a.status !== b.status || a.durationSec !== b.durationSec) return false;
   if ((a.playbackRate ?? 1) !== (b.playbackRate ?? 1) || !!a.speedPending !== !!b.speedPending) return false;
   if (a.pendingRate !== b.pendingRate) return false;
+  if (!!a.audioBlocked !== !!b.audioBlocked) return false;
   if (Math.abs(a.positionSec - b.positionSec) >= POSITION_EPSILON_SEC) return false;
   if ((a.loop === null) !== (b.loop === null)) return false;
   if (a.loop && b.loop) {

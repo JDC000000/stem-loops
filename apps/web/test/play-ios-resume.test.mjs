@@ -1,0 +1,280 @@
+// #545 (second half): on a real iPhone, after a pause or an idle spell (screen
+// lock, nothing playing), Play did not start the song again; only a reload did.
+//
+// iOS WebKit moves the AudioContext to 'suspended' or 'interrupted' while it is
+// idle. resume() only takes when called synchronously inside the tap, and an
+// interrupted context may never resume at all (the promise stays pending or
+// rejects). The engine set 'playing' regardless, so the button showed Pause
+// over silence, and nothing ever replaced the stuck context: a reload was the
+// only way to get a fresh one. These fakes model exactly that.
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+
+import * as Engine from '../src/lib/play/engine.ts';
+
+const { WebAudioPlayEngine } = Engine;
+// Exported by the fix; 1500 ms before it, so this file runs (and fails) on the base.
+const RESUME_WATCH_MS = Engine.RESUME_WATCH_MS ?? 1500;
+import { PLAYABLE_STEMS } from '../src/lib/play/types.ts';
+import { createBackgroundOutput } from '../src/lib/play/background-audio.ts';
+
+const SONG_SEC = 20;
+
+// ─── gesture model ───────────────────────────────────────────────────────────
+// `tap(fn)` runs fn as a user gesture: only calls made SYNCHRONOUSLY inside it
+// count as "in the gesture", like iOS's transient activation.
+let inGesture = false;
+function tap(fn) {
+  inGesture = true;
+  try {
+    fn();
+  } finally {
+    inGesture = false;
+  }
+}
+
+const param = (value = 1) => ({
+  value,
+  setValueAtTime(v) { this.value = v; return this; },
+  linearRampToValueAtTime(v) { this.value = v; return this; },
+  setTargetAtTime(v) { this.value = v; return this; },
+  cancelScheduledValues() { return this; },
+});
+const node = (extra = {}) => ({ outs: [], connect(d) { this.outs.push(d); return d; }, disconnect() {}, ...extra });
+const monoBuffer = (sec, rate = 8000) => {
+  const length = Math.round(sec * rate);
+  const d = new Float32Array(length);
+  return { numberOfChannels: 1, length, sampleRate: rate, duration: length / rate, getChannelData: () => d };
+};
+
+/**
+ * An iOS-like AudioContext. resume() works only inside a gesture and only when
+ * `stuck` is false; a stuck ('interrupted' for good) context leaves the promise
+ * pending, or rejects it when `rejects` is set.
+ */
+class IosCtx {
+  constructor({ sampleRate }) {
+    this.sampleRate = sampleRate;
+    this.currentTime = 1;
+    this.state = 'running';
+    this.destination = { kind: 'destination' };
+    this.sources = [];
+    this.resumes = [];
+    this.stuck = false;
+    this.rejects = false;
+    this.listeners = [];
+  }
+  addEventListener(t, cb) { if (t === 'statechange') this.listeners.push(cb); }
+  removeEventListener(t, cb) { this.listeners = this.listeners.filter((x) => x !== cb); }
+  setState(s) { this.state = s; for (const cb of this.listeners) cb(); }
+  createGain() { return node({ gain: param(1) }); }
+  createMediaStreamDestination() { return node({ kind: 'stream-dest', stream: { id: 'ms' } }); }
+  createBufferSource() {
+    const s = node({
+      buffer: null, loop: false, loopStart: 0, loopEnd: 0, onended: null, playbackRate: { value: 1 },
+      started: null, stops: [],
+      start(when, offset) { s.started = { when, offset }; },
+      stop(when) { s.stops.push(when); },
+    });
+    this.sources.push(s);
+    return s;
+  }
+  createBuffer(ch, length, sampleRate) { return monoBuffer(length / sampleRate, sampleRate); }
+  async decodeAudioData() { return monoBuffer(SONG_SEC); }
+  resume() {
+    this.resumes.push(inGesture);
+    if (this.state === 'running') return Promise.resolve();
+    if (this.state === 'closed') return Promise.reject(new Error('InvalidStateError'));
+    if (!inGesture || this.stuck) {
+      return this.rejects ? Promise.reject(Object.assign(new Error('NotAllowedError'), { name: 'NotAllowedError' })) : new Promise(() => {});
+    }
+    this.setState('running');
+    return Promise.resolve();
+  }
+  close() { this.state = 'closed'; return Promise.resolve(); }
+  live() { return this.sources.filter((s) => s.started && s.stops.length === 0); }
+  /** Audible = sources running on a running context. */
+  sounding() { return this.state === 'running' && this.live().length === PLAYABLE_STEMS.length; }
+}
+
+/** An iOS-like <audio>: play() outside a gesture rejects with NotAllowedError. */
+function iosElement() {
+  const listeners = { pause: [] };
+  const el = {
+    srcObject: null, paused: true, plays: [],
+    setAttribute() {},
+    addEventListener(t, cb) { (listeners[t] ??= []).push(cb); },
+    removeEventListener(t, cb) { listeners[t] = (listeners[t] ?? []).filter((x) => x !== cb); },
+    play() {
+      el.plays.push(inGesture);
+      if (!inGesture) return Promise.reject(Object.assign(new Error('NotAllowedError'), { name: 'NotAllowedError' }));
+      el.paused = false;
+      return Promise.resolve();
+    },
+    pause() {
+      const was = el.paused;
+      el.paused = true;
+      if (!was) queueMicrotask(() => { for (const cb of listeners.pause ?? []) cb(); });
+    },
+    /** The OS pauses it (idle, lock): a real 'pause' event. */
+    osPause() { el.paused = true; for (const cb of listeners.pause ?? []) cb(); },
+  };
+  return el;
+}
+
+const settle = () => new Promise((r) => setTimeout(r, 0));
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function rig({ phone = false } = {}) {
+  const ctxs = [];
+  const els = [];
+  let engine = null;
+  const output = phone
+    ? createBackgroundOutput(
+        { createElement: () => { const e = iosElement(); els.push(e); return e; } },
+        { onExternalPause: () => engine?.pause() },
+      )
+    : null;
+  engine = new WebAudioPlayEngine({
+    createAudioContext: (o) => { const c = new IosCtx(o); ctxs.push(c); return c; },
+    scheduleFrame: () => () => {},
+    ...(output ? { createOutput: output.createOutput } : {}),
+  });
+  await engine.load(PLAYABLE_STEMS.map((name) => ({ name, bytes: new ArrayBuffer(8) })));
+  // Player.tsx: leaving 'playing' pauses the element.
+  let wasPlaying = false;
+  engine.subscribe((s) => {
+    const playing = s.status === 'playing';
+    if (wasPlaying && !playing) output?.pause();
+    wasPlaying = playing;
+  });
+  // Player.tsx onPlay: element first, then the engine, inside the tap.
+  const onPlay = () => tap(() => { output?.play(); engine.play(); });
+  const onPause = () => tap(() => { engine.pause(); output?.pause(); });
+  const ctx = () => ctxs[ctxs.length - 1];
+  const el = () => els[els.length - 1];
+  return { engine, output, ctxs, els, ctx, el, onPlay, onPause, done: () => { output?.dispose(); engine.dispose(); } };
+}
+
+test('#545 iOS: pause -> context goes interrupted -> Play resumes it inside the tap, with sound', async () => {
+  const r = await rig();
+  r.onPlay();
+  assert.ok(r.ctx().sounding());
+  r.ctx().currentTime += 4.05; // 50 ms start lead
+  r.onPause();
+  await settle(); // the element's queued 'pause' event, as a browser dispatches it
+  r.ctx().setState('interrupted'); // idle / lock
+  r.onPlay();
+  assert.equal(r.ctx().resumes.at(-1), true, 'resume() was called synchronously in the tap');
+  assert.equal(r.ctx().state, 'running');
+  assert.equal(r.engine.getSnapshot().status, 'playing');
+  assert.ok(r.ctx().sounding(), 'six stems sounding on a running context');
+  assert.equal(r.ctx().live()[0].started.offset, 4, 'from where it was paused');
+  r.done();
+});
+
+test('#545 iOS: idle with the context suspended (never played) -> Play works', async () => {
+  const r = await rig();
+  r.ctx().setState('suspended');
+  r.onPlay();
+  assert.deepEqual(r.ctx().resumes, [true]);
+  assert.equal(r.engine.getSnapshot().status, 'playing');
+  assert.ok(r.ctx().sounding());
+  r.done();
+});
+
+test('#545 iOS phone route: element paused by the OS -> Play calls el.play() synchronously, sound back', async () => {
+  const r = await rig({ phone: true });
+  assert.equal(r.output.routed, true);
+  r.onPlay();
+  assert.equal(r.el().paused, false);
+  r.el().osPause(); // the OS takes the element: engine pauses (onExternalPause)
+  await settle();
+  assert.equal(r.engine.getSnapshot().status, 'ready');
+  r.ctx().setState('interrupted');
+  const before = r.el().plays.length;
+  r.onPlay();
+  assert.deepEqual(r.el().plays.slice(before), [true], 'el.play() inside the gesture');
+  await settle();
+  assert.equal(r.el().paused, false);
+  assert.equal(r.output.routed, true, 'still on the background route (no fallback)');
+  assert.equal(r.engine.getSnapshot().status, 'playing');
+  assert.ok(r.ctx().sounding());
+  r.done();
+});
+
+test('#545 iOS: resume rejects -> a visible "tap to resume" state, never a silent playing', async () => {
+  const r = await rig();
+  r.onPlay();
+  r.ctx().currentTime += 3.05;
+  r.onPause();
+  await settle(); // the element's queued 'pause' event, as a browser dispatches it
+  r.ctx().setState('interrupted');
+  r.ctx().stuck = true;
+  r.ctx().rejects = true;
+  r.onPlay();
+  await settle();
+  const s = r.engine.getSnapshot();
+  assert.notEqual(s.status, 'playing', 'not playing over a context that is not running');
+  assert.equal(s.status, 'ready');
+  assert.equal(s.audioBlocked, true, 'the UI is told');
+  assert.equal(r.ctx().live().length, 0, 'no voices left scheduled on the dead context');
+  assert.equal(s.positionSec, 3);
+  r.done();
+});
+
+test('#545 iOS: resume never settles (stuck interrupted) -> the watch drops playing, next Play rebuilds the context', async () => {
+  const r = await rig({ phone: true });
+  r.onPlay();
+  r.ctx().currentTime += 2.05;
+  r.onPause();
+  await settle(); // the element's queued 'pause' event, as a browser dispatches it
+  const first = r.ctx();
+  first.setState('interrupted');
+  first.stuck = true; // WebKit: the promise stays pending
+  r.onPlay();
+  assert.equal(r.engine.getSnapshot().status, 'playing', 'inside the watch window it may still say playing');
+  await sleep(RESUME_WATCH_MS + 50);
+  assert.equal(r.engine.getSnapshot().status, 'ready');
+  assert.equal(r.engine.getSnapshot().audioBlocked, true);
+  assert.equal(r.el().paused, true, 'the element was paused with the engine');
+  // The next tap: a fresh context, created in the gesture (what a reload did).
+  r.onPlay();
+  assert.equal(r.ctxs.length, 2, 'a new AudioContext');
+  assert.equal(first.state, 'closed', 'the stuck one is closed');
+  assert.notEqual(r.ctx(), first);
+  assert.equal(r.engine.getSnapshot().status, 'playing');
+  assert.equal(r.engine.getSnapshot().audioBlocked, undefined);
+  assert.ok(r.ctx().sounding(), 'sounding on the new context');
+  assert.ok(Math.abs(r.ctx().live()[0].started.offset - 2) < 1e-9, 'same position');
+  assert.equal(r.els.length, 2, 'the phone route was rebuilt on the new context');
+  assert.equal(r.el().paused, false, 'and its element started in the same tap');
+  assert.equal(r.el().plays.at(-1), true);
+  assert.equal(r.output.routed, true);
+  await settle();
+  assert.equal(r.engine.getSnapshot().status, 'playing', 'the old element does not pause the new run');
+  r.done();
+});
+
+test('#545 iOS: the context leaves running mid-song and never returns -> not stuck on playing', async () => {
+  const r = await rig();
+  r.onPlay();
+  r.ctx().stuck = true;
+  r.ctx().setState('interrupted'); // a call / Siri while playing
+  await sleep(RESUME_WATCH_MS + 50);
+  assert.equal(r.engine.getSnapshot().status, 'ready');
+  assert.equal(r.engine.getSnapshot().audioBlocked, true);
+  r.done();
+});
+
+test('#545 iOS: a short interruption that resumes clears itself (no false block)', async () => {
+  const r = await rig();
+  r.onPlay();
+  r.ctx().setState('interrupted');
+  r.ctx().setState('running');
+  await sleep(RESUME_WATCH_MS + 50);
+  assert.equal(r.engine.getSnapshot().status, 'playing');
+  assert.equal(r.engine.getSnapshot().audioBlocked, undefined);
+  r.done();
+});

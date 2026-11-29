@@ -459,6 +459,33 @@ def test_fatal_read_only_violation_prints_its_fixed_code(guard, capsys):
     assert "fatal error_class=ReadOnlyViolation code=session_not_read_only" in err
 
 
+def test_fatal_refused_sql_prints_code_sql_refused(guard, capsys):
+    class Deny:
+        def query(self, *_a, **_k):
+            bcb.ReadOnlyDb(FakeConn([])).query("DELETE FROM jobs")
+
+    rc = bcb.main([], deps=bcb.Deps(db=Deny(), r2=None, chooser=len, prober=len, preferred="x"))
+    err = capsys.readouterr().err
+    assert rc == 2
+    assert "fatal error_class=ReadOnlyViolation code=sql_refused" in err
+
+
+@pytest.mark.parametrize("how", ["call", "setattr"])
+def test_fatal_refused_r2_prints_code_r2_refused(guard, capsys, how):
+    class Deny:
+        def query(self, *_a, **_k):
+            r2 = bcb.ReadOnlyR2(FakeS3({}), "bucket")
+            if how == "call":
+                r2.client.put_object(Bucket="bucket", Key="k", Body=b"x")
+            else:
+                r2.client._client = object()
+
+    rc = bcb.main([], deps=bcb.Deps(db=Deny(), r2=None, chooser=len, prober=len, preferred="x"))
+    err = capsys.readouterr().err
+    assert rc == 2
+    assert "fatal error_class=ReadOnlyViolation code=r2_refused" in err
+
+
 @pytest.mark.parametrize(
     "op", ["put_object", "delete_object", "upload_file", "copy_object", "delete_objects"]
 )

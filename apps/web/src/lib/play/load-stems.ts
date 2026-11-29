@@ -15,9 +15,15 @@
  *  1. REACTIVE, not timer-driven. We do not schedule refreshes off
  *     `expires_in_sec` (it is advisory, and a client timer cannot know the
  *     server clock). A download answering 403 (what R2 returns for an expired
- *     signature) is the trigger. A pre-emptive timer would save nothing anyway:
- *     all six downloads start in the same tick, and R2 checks the signature at
- *     request start, so either they are all still valid or they all 403.
+ *     signature) is the trigger. A pre-emptive timer would save little: at
+ *     most STEM_FETCH_CONCURRENCY downloads start together (#551), R2 checks the
+ *     signature at request start, and the whole load normally finishes in
+ *     seconds against a 900 s TTL.
+ *     ONE clock-based exception, and only on the RETRY path (#551, note 6): a
+ *     transient failure retried after the URLs are probably past their TTL
+ *     refreshes the manifest first. On iOS an R2 403 without CORS headers
+ *     surfaces as a bare network TypeError, so a 403 cannot be relied on to
+ *     announce an expiry there.
  *  2. On 403, re-fetch the MANIFEST (never reuse a dead URL) and retry that stem
  *     with its fresh URL. Single-flight: if all six stems 403 together, ONE
  *     manifest request serves them all. TWO guards do that and both are
@@ -62,6 +68,30 @@
  *     already known dead, twice, against a route that is already failing, is
  *     the worse trade.
  *
+ *  6. TRANSIENT FAILURES ARE RETRIED, WITH BACKOFF, AT LIMITED CONCURRENCY
+ *     (#551; Sentry G and F: iOS Safari and Chrome iOS, 4-6 of 6 stems failing
+ *     at the network layer or mid-body). A `fetch` rejection (TypeError), a body
+ *     read that throws, and a 500/502/503/504 are retried up to
+ *     MAX_STEM_ATTEMPTS fetches per stem, sleeping
+ *     RETRY_BASE_MS * 2^(n-1) * U[0.5, 1) between them (exponential, jittered,
+ *     and cut short by an abort). No other 4xx is retried: 404 and an empty or
+ *     over-cap body are facts, 429 is the store asking us to stop. 403 keeps
+ *     its own bounded path (notes 2-3). Before a transient retry, if the
+ *     manifest is older than `expires_in_sec - PRESIGN_SAFETY_SEC` by the
+ *     client clock, the URL list is refreshed through the same single-flight,
+ *     budgeted `refresh` as the 403 path, so it can never loop. A failed
+ *     refresh there is recorded (note 5) and the retry still goes ahead on the
+ *     old URL, because the clock is a guess and the URL may be fine.
+ *     A failure is counted in `stemFailures` ONCE per stem, as its FINAL
+ *     outcome; `retries` counts the extra attempts. Nothing here reports to
+ *     Sentry: the caller reports one zero-source outcome per page load
+ *     (report-failure.ts), after every retry has run.
+ *     At most STEM_FETCH_CONCURRENCY (3) stem GETs are in flight. Six parallel
+ *     ~2.5 MB GETs is the pattern that failed on iOS; three keeps two waves
+ *     (~2x one stem's time on a fast link, about the same on a link that the
+ *     six were already saturating) and halves the bodies being buffered at
+ *     once. It is a judgement, not a device measurement: no iOS was available.
+ *
  * Failure model: a stem that is absent, 404s, 429s, errors, exceeds
  * MAX_STEM_BYTES or returns an empty body is `missing`, never an exception. Only
  * manifest-level problems, abort, and a nameable failure with zero stems loaded
@@ -70,8 +100,9 @@
  *
  * KNOWN RESIDUES (accepted, not oversights)
  * -----------------------------------------
- *  - No retry on a stem 5xx or network error — straight to `missing`. Only 403
- *    is retried, because only 403 has a known and bounded cure.
+ *  - Retries do not wait for `navigator.onLine` or for the page to become
+ *    visible again; a phone that stays offline through ~1.5 s of backoff still
+ *    ends at `missing` and the player's "Try again" button.
  *  - No per-request timeout. A stem download that hangs forever hangs the load.
  *    `AbortSignal` is the lever and composing a deadline into it is a caller
  *    obligation (`AbortSignal.any([signal, AbortSignal.timeout(ms)])`).
@@ -89,15 +120,12 @@
  *    for exactly that).
  *  - Equivalent mutants, measured and listed so nobody re-derives them. Each is
  *    unobservable, and that is a property of the code, not a gap in the tests:
- *      * `if (refreshFail.current) return` inside `refresh`. Deleting it changes
- *        nothing because `if (generation > seen) return` on the line above
- *        catches the same callers first: all six downloads sample `seen` in the
- *        same tick, so once a refresh has completed — successfully or not —
- *        `generation` has already advanced past every stem's `seen`. (An earlier
- *        revision of this comment blamed the guard in `download`; that was the
- *        wrong mechanism.) Kept because a future change to how `seen` is sampled
- *        would otherwise silently re-open refreshing against a route that has
- *        already refused us.
+ *      * (No longer equivalent, #551.) `if (refreshFail.current) return` inside
+ *        `refresh` used to be shadowed by `generation > seen`, because all six
+ *        downloads sampled `seen` in the same tick. Under the concurrency limit
+ *        a later stem samples `seen` AFTER a failed refresh, so this guard is
+ *        what stops it re-hammering a route that has already refused us. It
+ *        has a test now.
  *      * `refreshFail.current ??= e` vs `=` inside `note`: unreachable, because
  *        the first recorded failure stops every later refresh and every later
  *        403 retry, so a second record cannot happen.
@@ -119,6 +147,17 @@ import { PLAYABLE_STEMS } from './types.ts';
 import type { LoadedStems, StemName, StemSource } from './types.ts';
 
 export const MAX_MANIFEST_REFRESHES = 2;
+
+/** Stem GETs in flight at once (strategy note 6). */
+export const STEM_FETCH_CONCURRENCY = 3;
+/** Fetches per stem for a TRANSIENT failure: the first try plus two retries (note 6). */
+export const MAX_STEM_ATTEMPTS = 3;
+/** Backoff base. Retry n sleeps RETRY_BASE_MS * 2^(n-1) * U[0.5, 1): ~250-500 ms, then ~500-1000 ms. */
+export const RETRY_BASE_MS = 500;
+/** A manifest this close to its `expires_in_sec` (by the client clock) is treated as expired before a retry. */
+export const PRESIGN_SAFETY_SEC = 60;
+/** Stem statuses that are worth a retry. Every other non-OK status is final (403 has its own path). */
+const RETRYABLE_STATUSES: ReadonlySet<number> = new Set([500, 502, 503, 504]);
 
 /**
  * Hard per-stem byte cap, enforced on `Content-Length` AND on bytes actually
@@ -257,6 +296,12 @@ export interface StemFailureSummary {
   readonly body: number;
   /** Origins only (scheme + host) of the URLs that were offered: no path, no query, no signature. */
   readonly storageOrigins: readonly string[];
+  /**
+   * Extra stem fetches made after a transient failure (#551), across all stems,
+   * whether or not they then succeeded. The counts above are FINAL outcomes, one
+   * per failed stem, never one per attempt.
+   */
+  readonly retries: number;
 }
 
 export interface LoadStemsOptions {
@@ -265,6 +310,12 @@ export interface LoadStemsOptions {
   readonly fetch?: typeof fetch;
   /** Prefix for the manifest route, e.g. an origin. Default: same-origin. */
   readonly baseUrl?: string;
+  /** Injected for tests; defaults to RETRY_BASE_MS. */
+  readonly retryBaseMs?: number;
+  /** Injected for tests (jitter source); defaults to Math.random. */
+  readonly random?: () => number;
+  /** Injected for tests (presign age); defaults to Date.now. */
+  readonly now?: () => number;
 }
 
 const STEM_SET: ReadonlySet<string> = new Set(PLAYABLE_STEMS);
@@ -274,7 +325,13 @@ const STEM_SET: ReadonlySet<string> = new Set(PLAYABLE_STEMS);
  * (first wins) and bad URLs are dropped; an unknown or absent `state` is `null`,
  * never a guess.
  */
-type ParsedManifest = { urls: Map<StemName, string>; state: StemManifestState | null; freeRepaste: boolean };
+type ParsedManifest = {
+  urls: Map<StemName, string>;
+  state: StemManifestState | null;
+  freeRepaste: boolean;
+  /** `expires_in_sec` when it is a finite positive number, else null (never trusted up front: note 4). */
+  expiresInSec: number | null;
+};
 
 function parseManifest(body: unknown): ParsedManifest {
   if (typeof body !== 'object' || body === null || !Array.isArray((body as { stems?: unknown }).stems)) {
@@ -292,7 +349,9 @@ function parseManifest(body: unknown): ParsedManifest {
   const state =
     typeof rawState === 'string' && MANIFEST_STATES.has(rawState) ? (rawState as StemManifestState) : null;
   const freeRepaste = (body as { free_repaste?: unknown }).free_repaste === true;
-  return { urls, state, freeRepaste };
+  const rawExp = (body as { expires_in_sec?: unknown }).expires_in_sec;
+  const expiresInSec = typeof rawExp === 'number' && Number.isFinite(rawExp) && rawExp > 0 ? rawExp : null;
+  return { urls, state, freeRepaste, expiresInSec };
 }
 
 /**
@@ -396,6 +455,9 @@ async function readBoundedBody(res: Response): Promise<ArrayBuffer | null> {
 
 export async function loadStems(jobId: string, opts: LoadStemsOptions = {}): Promise<LoadStemsResult> {
   const doFetch = opts.fetch ?? globalThis.fetch;
+  const retryBaseMs = opts.retryBaseMs ?? RETRY_BASE_MS;
+  const random = opts.random ?? Math.random;
+  const now = opts.now ?? Date.now;
   const outer = opts.signal;
   const throwIfAborted = () => {
     if (outer?.aborted) throw new StemLoadError('ABORTED', 'Stem loading was cancelled');
@@ -441,6 +503,10 @@ export async function loadStems(jobId: string, opts: LoadStemsOptions = {}): Pro
   try {
     const first = await fetchManifest();
     let current = first.urls;
+    // When the URLs in `current` were handed to us, and for how long the route
+    // said they live. Only read on the transient-retry path (note 6).
+    let issuedAt = now();
+    let expiresInSec = first.expiresInSec;
     let manifestState = first.state;
     let freeRepaste = first.freeRepaste;
     let generation = 0;
@@ -471,6 +537,8 @@ export async function loadStems(jobId: string, opts: LoadStemsOptions = {}): Pro
         try {
           const next = await fetchManifest();
           current = next.urls;
+          issuedAt = now();
+          expiresInSec = next.expiresInSec;
           manifestState = next.state;
           freeRepaste = next.freeRepaste;
         } catch (e) {
@@ -499,27 +567,101 @@ export async function loadStems(jobId: string, opts: LoadStemsOptions = {}): Pro
     }
 
     // Counts only, and never a URL (presigned signature). Feeds `stemFailures`.
-    const fail = { network: 0, http: 0, body: 0, statuses: new Set<number>() };
+    // Each failed stem is counted ONCE, by its final outcome (note 6).
+    const fail = { network: 0, http: 0, body: 0, retries: 0, statuses: new Set<number>() };
     const failHttp = (status: number) => {
       fail.http += 1;
       fail.statuses.add(status);
     };
 
+    // Abortable sleep: an abort ends the wait at once, and the caller re-checks.
+    const backoff = (n: number): Promise<void> =>
+      new Promise<void>((resolve) => {
+        if (ctl.signal.aborted) return resolve();
+        const ms = retryBaseMs * 2 ** (n - 1) * (0.5 + 0.5 * random());
+        const done = () => {
+          clearTimeout(timer);
+          ctl.signal.removeEventListener('abort', done);
+          resolve();
+        };
+        const timer = setTimeout(done, ms);
+        ctl.signal.addEventListener('abort', done, { once: true });
+      });
+
+    // By the client clock, the URLs in `current` are at or near their TTL.
+    const presignMayHaveExpired = () =>
+      expiresInSec !== null && now() - issuedAt >= (expiresInSec - PRESIGN_SAFETY_SEC) * 1000;
+
+    /**
+     * One GET of one stem, classified. `done` is final (bytes, or null = missing,
+     * already counted); `forbidden` is a 403; `transient` is worth a retry and is
+     * NOT counted yet, because only the final attempt is (note 6).
+     */
+    type Attempt =
+      | { kind: 'done'; bytes: ArrayBuffer | null }
+      | { kind: 'forbidden' }
+      | { kind: 'transient'; cause: 'network' | 'body' | 'http'; status?: number };
+
+    const attemptOnce = async (url: string): Promise<Attempt> => {
+      let res: Response;
+      try {
+        res = await doFetch(url, { signal: ctl.signal });
+      } catch {
+        // Network-level rejection: no HTTP response existed. A browser reports a
+        // CORS or CSP block exactly like this, and so does iOS dropping the
+        // connection. An abort is not a failure (the caller re-checks it).
+        if (ctl.signal.aborted) return { kind: 'done', bytes: null };
+        return { kind: 'transient', cause: 'network' };
+      }
+      if (res.status === 403) return { kind: 'forbidden' };
+      if (res.status === 429) {
+        // The object store itself rate-limited us. The stem is still
+        // `missing`, but a load where a rate limit demonstrably happened must
+        // not report `refreshFailure: null` — that was a constructible case of
+        // "too many requests" degrading silently. Never retried: it is the store
+        // asking us to stop.
+        const ra = Number(res.headers?.get?.('retry-after'));
+        note(
+          new StemLoadError('RATE_LIMITED', 'Too many requests, try again shortly', {
+            status: 429,
+            retryAfterSec: Number.isFinite(ra) && ra > 0 ? ra : undefined,
+          }),
+        );
+        return { kind: 'done', bytes: null };
+      }
+      if (!res.ok) {
+        if (RETRYABLE_STATUSES.has(res.status)) {
+          await res.body?.cancel?.().catch(() => {});
+          return { kind: 'transient', cause: 'http', status: res.status };
+        }
+        failHttp(res.status); // 404 etc: same as a missing stem, never retried
+        return { kind: 'done', bytes: null };
+      }
+      try {
+        const bytes = await readBoundedBody(res);
+        if (bytes === null) fail.body += 1; // empty or over the cap: a fact, not retried
+        return { kind: 'done', bytes };
+      } catch {
+        if (ctl.signal.aborted) return { kind: 'done', bytes: null };
+        return { kind: 'transient', cause: 'body' }; // truncated transfer, reset mid-body, etc.
+      }
+    };
+
     const download = async (stem: StemName): Promise<ArrayBuffer | null> => {
       let seen = generation;
-      for (let attempt = 0; attempt <= MAX_MANIFEST_REFRESHES; attempt++) {
+      let forbidden = 0; // 403 answers so far (the note 2-3 path)
+      let transient = 0; // transient failures so far (the note 6 path)
+      for (;;) {
         const url = current.get(stem);
         if (!url) return null; // absent from the (refreshed) manifest
-        let res: Response;
-        try {
-          res = await doFetch(url, { signal: ctl.signal });
-        } catch {
-          // Network-level rejection: no HTTP response existed. A browser reports a
-          // CORS or CSP block exactly like this. An abort is not a failure.
-          if (!ctl.signal.aborted) fail.network += 1;
-          return null; // aborts are re-checked by the caller
-        }
-        if (res.status === 403) {
+        const r = await attemptOnce(url);
+        if (r.kind === 'done') return r.bytes;
+        if (r.kind === 'forbidden') {
+          forbidden += 1;
+          if (forbidden > MAX_MANIFEST_REFRESHES) {
+            failHttp(403); // refresh budget spent while still 403
+            return null;
+          }
           await refresh(seen);
           if (refreshFail.current || ctl.signal.aborted) {
             if (!ctl.signal.aborted) failHttp(403);
@@ -528,41 +670,41 @@ export async function loadStems(jobId: string, opts: LoadStemsOptions = {}): Pro
           seen = generation;
           continue;
         }
-        if (res.status === 429) {
-          // The object store itself rate-limited us. The stem is still
-          // `missing`, but a load where a rate limit demonstrably happened must
-          // not report `refreshFailure: null` — that was a constructible case of
-          // "too many requests" degrading silently.
-          const ra = Number(res.headers?.get?.('retry-after'));
-          note(
-            new StemLoadError('RATE_LIMITED', 'Too many requests, try again shortly', {
-              status: 429,
-              retryAfterSec: Number.isFinite(ra) && ra > 0 ? ra : undefined,
-            }),
-          );
+        transient += 1;
+        if (transient >= MAX_STEM_ATTEMPTS) {
+          if (r.cause === 'network') fail.network += 1;
+          else if (r.cause === 'body') fail.body += 1;
+          else failHttp(r.status ?? 0);
           return null;
         }
-        if (!res.ok) {
-          failHttp(res.status); // 404 etc: same as a missing stem
-          return null;
-        }
-        try {
-          const body = await readBoundedBody(res);
-          if (body === null) fail.body += 1;
-          return body;
-        } catch {
-          if (!ctl.signal.aborted) fail.body += 1;
-          return null; // truncated transfer, body already consumed, etc.
-        }
+        fail.retries += 1;
+        await backoff(transient);
+        if (ctl.signal.aborted) return null;
+        // On iOS an expired-signature 403 can arrive as a bare TypeError, so
+        // before retrying a URL that is probably past its TTL, get a fresh one.
+        // Same single-flight, budgeted refresh as the 403 path: it cannot loop.
+        // Unlike that path, a failed refresh does not end this stem: the clock
+        // was a guess, so the old URL still gets its retry.
+        if (generation === seen && presignMayHaveExpired()) await refresh(seen);
+        if (ctl.signal.aborted) return null;
+        seen = generation;
       }
-      failHttp(403);
-      return null; // refresh budget spent while still 403
-    }
+    };
 
-    // Parallel, and emitted in PLAYABLE_STEMS order.
-    const results = await Promise.all(
-      PLAYABLE_STEMS.map(async (name) => ({ name, bytes: current.has(name) ? await download(name) : null })),
-    );
+    // At most STEM_FETCH_CONCURRENCY at a time (note 6), and emitted in
+    // PLAYABLE_STEMS order whatever order they finish in. Workers stop taking
+    // new stems once the load is aborted.
+    const queue = PLAYABLE_STEMS.filter((name) => current.has(name));
+    const bytesByStem = new Map<StemName, ArrayBuffer | null>();
+    let nextIndex = 0;
+    const worker = async () => {
+      while (nextIndex < queue.length && !ctl.signal.aborted) {
+        const name = queue[nextIndex++];
+        bytesByStem.set(name, await download(name));
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(STEM_FETCH_CONCURRENCY, queue.length) }, worker));
+    const results = PLAYABLE_STEMS.map((name) => ({ name, bytes: bytesByStem.get(name) ?? null }));
 
     throwIfAborted();
 
@@ -608,6 +750,7 @@ export async function loadStems(jobId: string, opts: LoadStemsOptions = {}): Pro
         httpStatuses: Array.from(fail.statuses).sort((a, b) => a - b),
         body: fail.body,
         storageOrigins: Array.from(origins).sort(),
+        retries: fail.retries,
       },
     };
   } catch (e) {

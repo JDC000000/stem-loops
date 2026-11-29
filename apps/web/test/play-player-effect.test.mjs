@@ -270,6 +270,19 @@ async function mountPlayer(server, body, props = {}, setup = null) {
       phase: () => dom.find('[data-testid="player"]')?.getAttribute('data-phase') ?? null,
       retry: () => dom.find('[data-testid="player-retry"]'),
       reports: () => globalThis.__stemFetchReports,
+      /**
+       * #551: a transient stem failure (network TypeError, 5xx) is now retried
+       * with real backoff (~1.5 s worst case per stem, two waves of three), so
+       * the two settles above no longer reach the outcome. Advance the window's
+       * real timers until the effect leaves `loading`, or fail loudly.
+       */
+      untilLoaded: async (maxMs = 15000) => {
+        const t0 = Date.now();
+        while (dom.find('[data-testid="player"]')?.getAttribute('data-phase') === 'loading') {
+          assert.ok(Date.now() - t0 < maxMs, 'the load never left `loading`');
+          await dom.advance(50);
+        }
+      },
       get requests() {
         return requests;
       },
@@ -378,8 +391,12 @@ test('every stem GET rejecting (the CORS signature) is a NETWORK sentence, and i
       () => new TypeError('Failed to fetch'),
     ),
     async (p) => {
+      await p.untilLoaded();
       assert.equal(p.phase(), 'load-error');
       assert.equal(p.banner(), FETCH_NETWORK_MESSAGE);
+      // #551: every stem got MAX_STEM_ATTEMPTS (3) GETs before giving up, and the
+      // existing error UI and ONE report followed; not one report per attempt.
+      assert.equal(p.requests.filter((h) => !isManifest(h)).length, PLAYABLE_STEMS.length * 3, 'each stem retried to 3 attempts');
       assert.notEqual(p.banner(), NO_STEMS_MESSAGE);
       assert.ok(p.retry(), 'a network failure is worth retrying, so the button must be offered');
 
@@ -388,6 +405,7 @@ test('every stem GET rejecting (the CORS signature) is a NETWORK sentence, and i
       assert.equal(r.reason, 'FETCH_NETWORK');
       assert.equal(r.summary.network, PLAYABLE_STEMS.length, 'the count of network failures did not reach the report');
       assert.equal(r.summary.listed, PLAYABLE_STEMS.length);
+      assert.equal(r.summary.retries, PLAYABLE_STEMS.length * 2, 'the report carries the retry count');
       assert.deepEqual(r.summary.storageOrigins, [STEM_ORIGIN], 'the owner needs the origin to fix the CORS rule');
       // and never a presigned signature
       assert.doesNotMatch(JSON.stringify(r), /REDACTED|sig=/, 'a presigned signature reached the reporter');
@@ -442,6 +460,7 @@ test('the four zero-stem sentences are four DIFFERENT sentences', async () => {
     await mountPlayer(
       router(() => ({ body: manifest(state, stem ? PLAYABLE_STEMS : []) }), stem ?? undefined),
       async (p) => {
+        await p.untilLoaded();
         const b = p.banner();
         assert.ok(b, `${state} rendered no banner at all`);
         assert.equal(seen.has(b), false, `two zero-stem outcomes render the SAME sentence: ${b}`);

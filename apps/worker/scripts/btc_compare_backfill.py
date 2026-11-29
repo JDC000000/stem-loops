@@ -22,10 +22,16 @@ No job id, user, title, link or e-mail is printed or logged, and no traceback: a
 counted category (exception CLASS names only). Column header goes to stderr.
 
 Safety:
-  * DB: one connection opened with ``default_transaction_read_only=on`` plus
-    ``SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY``, verified with
-    ``SHOW transaction_read_only`` before any query; every statement must be a single
-    SELECT/SHOW (anything else raises ``ReadOnlyViolation`` before it reaches the server).
+  * DB: one connection, ONE transaction for the whole run, read-only three ways: psycopg
+    opens it with ``BEGIN READ ONLY`` (``conn.read_only``), the script's only setup
+    statement ``SET TRANSACTION READ ONLY`` runs first inside it, and the startup option
+    ``default_transaction_read_only=on`` is still sent. ``SHOW transaction_read_only`` must
+    then say ``on`` before any query. Every query must be a single SELECT/SHOW (anything else
+    raises ``ReadOnlyViolation`` before it reaches the server); setup statements are an
+    exact-match list, not a pattern. The run never commits; ``close`` rolls back.
+    Why not a session setting alone: the Supabase pooler does not apply the startup
+    ``options``, and a ``SET SESSION ...`` issued inside psycopg's implicit transaction does
+    not change THAT transaction, so prod's ``SHOW`` said ``off`` (24A, #414).
   * R2: the client is wrapped so ONLY ``get_object`` is reachable; put/delete/copy/upload
     and everything else raise ``ReadOnlyViolation``. Use a read-only R2 token anyway.
   * Klangio: never called. ``KlangioChordSource`` construction and
@@ -76,7 +82,14 @@ BTC_TIMEOUT_SEC = 180.0  # a 300 s song is ~2.5 s of BTC on 2 cores; this only c
 
 
 class ReadOnlyViolation(RuntimeError):
-    """Something tried to write (or could have written) to the DB or R2."""
+    """Something tried to write (or could have written) to the DB or R2.
+
+    ``code`` is a fixed category (never data), printed on a fatal exit so an operator can
+    tell a refused statement from a session that would not go read-only."""
+
+    def __init__(self, message: str, code: str = "refused") -> None:
+        super().__init__(message)
+        self.code = code
 
 
 class KlangioForbidden(RuntimeError):
@@ -154,14 +167,30 @@ _WRITE_WORD = re.compile(
 
 def check_read_only_sql(sql: str) -> None:
     if not _SINGLE_READ.match(sql) or _WRITE_WORD.search(sql):
-        raise ReadOnlyViolation("only a single plain SELECT/SHOW is allowed")
+        raise ReadOnlyViolation("only a single plain SELECT/SHOW is allowed", "sql_refused")
+
+
+# The ONLY non-SELECT statements this script sends itself, matched exactly (no pattern: a
+# "SET ..." allowance would also admit "SET default_transaction_read_only = off").
+SESSION_SETUP_SQL = ("SET TRANSACTION READ ONLY",)
+VERIFY_SQL = "SHOW transaction_read_only"
+
+
+def check_setup_sql(sql: str) -> None:
+    if sql not in SESSION_SETUP_SQL:
+        raise ReadOnlyViolation("not a session setup statement", "setup_refused")
 
 
 class ReadOnlyDb:
-    """A psycopg connection reachable only through ``query`` (SELECT/SHOW)."""
+    """A psycopg connection reachable only through ``query`` (SELECT/SHOW) and ``setup``
+    (the exact statements in ``SESSION_SETUP_SQL``)."""
 
     def __init__(self, conn: Any) -> None:
         self._conn = conn
+
+    def setup(self, sql: str) -> None:
+        check_setup_sql(sql)
+        self._conn.execute(sql)
 
     def query(self, sql: str, params: Sequence | None = None) -> list[tuple]:
         check_read_only_sql(sql)
@@ -180,12 +209,20 @@ def connect_read_only(dsn: str, connect: Callable[..., Any] | None = None) -> Re
 
         connect = psycopg.connect
     conn = connect(dsn, options="-c default_transaction_read_only=on", connect_timeout=10)
-    conn.execute("SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY")
     db = ReadOnlyDb(conn)
-    rows = db.query("SHOW transaction_read_only")
+    try:
+        conn.autocommit = False  # one transaction for the run: never commit, roll back
+        conn.read_only = True  # psycopg sends BEGIN READ ONLY before the first statement
+        for sql in SESSION_SETUP_SQL:
+            db.setup(sql)
+        rows = db.query(VERIFY_SQL)
+    except BaseException:
+        with contextlib.suppress(Exception):
+            db.close()
+        raise
     if not rows or str(rows[0][0]).lower() != "on":
         db.close()
-        raise ReadOnlyViolation("the DB session is not read-only")
+        raise ReadOnlyViolation("the DB session is not read-only", "session_not_read_only")
     return db
 
 
@@ -206,11 +243,11 @@ class _GetOnlyClient:
 
     def __getattr__(self, name: str) -> Any:
         if name not in self._ALLOWED:
-            raise ReadOnlyViolation("R2 access is GET-only")
+            raise ReadOnlyViolation("R2 access is GET-only", "r2_refused")
         return getattr(self._client, name)
 
     def __setattr__(self, name: str, value: Any) -> None:
-        raise ReadOnlyViolation("R2 access is GET-only")
+        raise ReadOnlyViolation("R2 access is GET-only", "r2_refused")
 
 
 def _is_missing(exc: Exception) -> bool:
@@ -457,7 +494,8 @@ def main(argv: list[str] | None = None, deps: Deps | None = None) -> int:
     except BaseException as exc:  # noqa: BLE001 — no traceback: it could carry ids or links
         if isinstance(exc, SystemExit):
             raise
-        print(f"fatal error_class={type(exc).__name__}", file=sys.stderr)
+        code = f" code={exc.code}" if isinstance(exc, ReadOnlyViolation) else ""
+        print(f"fatal error_class={type(exc).__name__}{code}", file=sys.stderr)
         return 2
     finally:
         if db is not None:

@@ -48,8 +48,8 @@
 // sign-out is not cut short). Past it the route stops waiting, reports once to Sentry (an error
 // of its own, no token), clears the cookies and returns the 303 exactly as when every call times
 // out; the abandoned block catches its own errors and changes nothing the response depends on.
-// The route's real bound is therefore ~7 s plus the cookie clear. Not covered here: middleware.ts
-// runs getUser() on this path before the route, unbounded (tracked separately).
+// The route's real bound is therefore ~7 s plus the cookie clear. middleware.ts makes no Supabase
+// call on this path (#534), so nothing ahead of the route can hold it either.
 //
 // SL-HISTORY IS CLEARED TOO (#486). The signed `sl-history` cookie mirrors this browser's
 // anonymous song history and is never scoped to a user (components/chrome/SignedInChrome.tsx).

@@ -197,9 +197,17 @@ def _fetch(
     # QK-1: each yt-dlp attempt's wall-clock bound grows with this length (unknown -> as before).
     # #491: the cap goes with it, so a video too long for its full fetch to fit the ceiling is
     # cut at download (ytdlp_client.download_trim_sec). The caller is told the true length,
-    # because the bytes it then holds are already cut and cannot show it.
+    # because the bytes it then holds are already cut and cannot show it. #511: an UNKNOWN
+    # length is cut too; the key is then present with None (cut, from a length nobody read).
     ytdlp_client.set_declared_duration(declared, max_duration_sec)
-    if meta is not None and ytdlp_client.download_trim_sec(declared, max_duration_sec) is not None:
+    armed = ytdlp_client.download_trim_sec(declared, max_duration_sec) is not None
+    # #511 R1 B1: an UNKNOWN length is cut on every attempt but the last, which falls back to
+    # the full fetch (ytdlp_client.fetch_audio_file). Each such attempt is logged with its
+    # path and outcome, so prod shows which path converted the song. Only a successful CUT
+    # marks the result as cut (key present, value None); a full-fetch result is measured and
+    # trimmed by the pipeline exactly as before #511.
+    unknown_cut = armed and declared is None
+    if meta is not None and armed and not unknown_cut:
         meta["download_trimmed_from_sec"] = declared
 
     attempt_no = 0
@@ -214,9 +222,12 @@ def _fetch(
         # #320 / review B-1: only an attempt with another one after it may be cut early.
         ytdlp_client.begin_attempt(stall_cut=attempt < YTDLP_MAX_ATTEMPTS)
         t0 = time.monotonic()
+        cut_path = "cut" if attempt < YTDLP_MAX_ATTEMPTS else "full_fetch_fallback"
         try:
             path = ytdlp_client.fetch_audio_file(fetch_url)
         except Exception as e:
+            if unknown_cut:
+                _log_unknown_length_cut(job_id, attempt, cut_path, _outcome(e))
             fetch_gates.log_attempt(
                 job_id=job_id,
                 attempt=attempt_no,
@@ -261,6 +272,10 @@ def _fetch(
             nbytes=_size(path),
             ytdlp_ver=fetch_gates.ytdlp_version(),
         )
+        if unknown_cut:
+            _log_unknown_length_cut(job_id, attempt, cut_path, "ok")
+            if meta is not None and cut_path == "cut":
+                meta["download_trimmed_from_sec"] = None  # cut, from a length nobody read
         if attempt > 1:
             log_structured("INFO", "ytdlp_recovered_on_retry", attempt=attempt)
         return path, "ytdlp"
@@ -306,6 +321,21 @@ def _fetch(
 
     # 3/4. typed error -> the user is offered "drop the file" (never behind a switch).
     raise last_exc if last_exc is not None else DownloadBlockedError("no fetch path available")
+
+
+def _log_unknown_length_cut(job_id: str | None, attempt: int, path: str, outcome: str) -> None:
+    """#511 R1 B1: one line per yt-dlp attempt of an unknown-length link with a cap: which
+    path ran (``cut`` = ``--download-sections``, ``full_fetch_fallback`` = the final attempt's
+    pre-#511 full fetch) and how it ended (``ok`` or the error code)."""
+    log_structured(
+        "INFO",
+        "ytdlp_unknown_length_cut",
+        job_id=job_id,
+        attempt=attempt,
+        of=YTDLP_MAX_ATTEMPTS,
+        path=path,
+        outcome=outcome,
+    )
 
 
 def _ytdlp_path() -> str:

@@ -48,9 +48,12 @@ uploads `jobs/<job_id>/play.chords.json` to R2 (bucket private;
 Content-Type `application/json`, Cache-Control `private, max-age=0`). The
 web overlay reads it via a 5-minute signed URL minted by
 `GET /api/jobs/<id>/play-chords`. Failures NEVER fail the job — chords are
-an optional overlay feature; a missing JSON degrades the Y1 UI only. All
-failures go to Sentry + a `chords_failed` (recognition) or
-`play_chords_upload_failed` (R2) structured log.
+an optional overlay feature; a missing JSON degrades the Y1 UI only. Provider
+failures go to Sentry + a `chords_failed` log and R2 upload failures to Sentry +
+`play_chords_upload_failed`; quota (`chords_skipped_quota`) and an uncertain submit
+(`chords_skipped_submit_uncertain`) also reach Sentry, but an open submit breaker
+(`chords_skipped_provider_paused`, INFO) and a drain abandon (`chords_abandoned_for_drain`)
+send no per-job Sentry event (`pipeline.py:1443-1450`, `:1472-1511` @ 2a4baf1).
 
 ## Stem routing
 
@@ -104,7 +107,8 @@ available stems; `chords_complete` also carries `stem`. Alert if
   throttle (`KLANGIO_MIN_REQUEST_INTERVAL_SEC`, default 0.5). Results are
   deleted by Klangio after 30 days.
 - **Retries:** only the idempotent GETs (status / result) are retried: 429 and
-  5xx with exponential backoff + jitter, cap 60s, 5 attempts max;
+  5xx (and transport errors) with exponential backoff + jitter, cap 60s, 5 retries
+  max, i.e. 6 attempts (`klangio.py:919-920` @ 2a4baf1);
   `Retry-After` is honoured. **The submit POST is never retried** (see
   "Spend protection").
 - **402 (quota exceeded):** terminal — raises `ChordQuotaExceeded`. This is
@@ -169,7 +173,8 @@ dies in extract/upload (OOM) is requeued by the reaper up to 2 times, re-running
 pipeline. Before stem selection and before the provider call (the quota is reserved inside
 `recognize()`, so a skipped call never increments it), `_maybe_run_chord_recognition` GETs
 `jobs/<id>/play.chords.json`. It is reused (log `chords_reused_existing_artifact`, zero
-provider calls) only if it is a JSON object with a non-empty `segments` list. A missing,
+provider calls) only if it is a JSON object with a `segments` list; an empty list counts as
+a valid, already-paid result and is reused too (`pipeline.py:1089-1091`, `:1113-1114` @ 2a4baf1). A missing,
 zero-byte, non-JSON or segment-less object is regenerated and overwritten in place (log
 `chords_existing_artifact_invalid`), so a bad object can never leave a job permanently
 chord-less. A non-404 R2 error on the check fails open (`chords_reuse_check_failed`): at
@@ -333,8 +338,8 @@ web loader maps `reason` to a specific message:
 | reason | written when |
 |--------|--------------|
 | `too_long` | probed duration > `CHORDS_MAX_AUDIO_SEC` (no provider call, no ffmpeg mix). Since 2026-11-14 inputs are trimmed to `MAX_UPLOAD_DURATION_SEC` (= 300 s), so this only fires if that knob is raised above `CHORDS_MAX_AUDIO_SEC`, or on jobs from before the change |
-| `provider_failed` | the provider/quota step raised after we tried |
-| `not_attempted` | no harmonic stem to analyse |
+| `provider_failed` | the provider step raised: an uncertain submit (ledger claim held), an unanswered submit, or any other provider error (`pipeline.py:1494-1518` @ 2a4baf1) |
+| `not_attempted` | no harmonic stem to analyse, the monthly quota cap / HTTP 402, or the submit breaker is open. Nothing is sent for a missing stem, the local quota cap or an open breaker; HTTP 402 is Klangio's answer to a request that was sent (`klangio.py:943-947`) (`pipeline.py:1409`, `:1477-1493` @ 2a4baf1) |
 
 `CHORDS_PROVIDER=''` (disabled) writes nothing. A track under the provider's minimum length
 currently surfaces as `provider_failed`.

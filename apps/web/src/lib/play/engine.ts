@@ -213,6 +213,12 @@ const FADE_TC = 0.012;
 /** How long after the fade-out a stopped source is actually stopped. */
 const STOP_LAG_SEC = FADE_SEC + 0.01;
 /**
+ * #545: context seconds past a run's computed end after which it is treated as
+ * over even if no source reported 'ended'. Generous, so the real `onended`
+ * (and a stretched run's deferred one) always wins when it does arrive.
+ */
+const END_GRACE_SEC = 0.5;
+/**
  * Position changes smaller than this do not produce a new snapshot object.
  * Snapshot identity therefore stays stable within a frame, which is what
  * `useSyncExternalStore` requires of a clock-derived snapshot.
@@ -958,6 +964,15 @@ export class WebAudioPlayEngine implements PlayEngine {
 
   play(): void {
     if (this.disposed || !this.ctx) return;
+    // #545: a run whose 'ended' never reached us is over; Play restarts it.
+    // QUIETLY: no 'ended' snapshot between the stale run and the new one. A
+    // subscriber that sees playing -> ended pauses the phone route's <audio>
+    // element (Player.tsx), and that element was started by this very tap.
+    if (this.overrun()) {
+      this.stopVoices();
+      this.pausedAt = this.durationSec;
+      this.status = 'ended';
+    }
     if (this.status === 'playing') return;
     if (this.status !== 'ready' && this.status !== 'ended') return;
     if (this.buffers.size === 0) return;
@@ -1310,10 +1325,7 @@ export class WebAudioPlayEngine implements PlayEngine {
         const finish = () => {
           this.endTimer = null;
           if (this.disposed || run !== this.runId) return;
-          this.stopFrameLoop();
-          this.pausedAt = this.durationSec;
-          this.status = 'ended';
-          this.emit();
+          this.markEnded();
         };
         // Through the stretch pipeline the last `latency` of the song is still
         // to be heard when the sources end. Say 'ended' only once it has been,
@@ -1332,6 +1344,40 @@ export class WebAudioPlayEngine implements PlayEngine {
     this.startOffset = offset;
     this.pausedAt = offset;
     if (stretched) this.drainUntil = Number.POSITIVE_INFINITY; // sounding through the pipeline
+  }
+
+  /** The run is over: the transport rests at the end. */
+  private markEnded(): void {
+    this.stopFrameLoop();
+    this.pausedAt = this.durationSec;
+    this.status = 'ended';
+    this.emit();
+  }
+
+  /**
+   * #545: end a run whose clock is past the end of the song when no source
+   * has said so. `onended` (and the stretched run's timer after it) is the
+   * normal signal, but when it never reaches the page the engine used to stay
+   * 'playing' at position == duration for good: the Transport showed Pause
+   * over a silent bar and `play()` was a no-op, so only a reload helped.
+   * Run from the frame loop and from `play()`. A loop never runs out, and a
+   * suspended context's clock does not move, so neither can trip this.
+   */
+  private endIfOverrun(): void {
+    if (!this.overrun()) return;
+    this.stopVoices();
+    this.markEnded();
+  }
+
+  /** True when playing, not looping, and the clock is past the run's end plus the grace. */
+  private overrun(): boolean {
+    const ctx = this.ctx;
+    if (!ctx || this.status !== 'playing' || this.loop) return false;
+    const rate = this.rate > 0 ? this.rate : 1;
+    // `startCtxTime` is where `startOffset` is HEARD, so this is when the
+    // last sample is heard, at either speed.
+    const endsAt = this.startCtxTime + (this.durationSec - this.startOffset) / rate;
+    return ctx.currentTime >= endsAt + END_GRACE_SEC;
   }
 
   private stopVoices(): void {
@@ -1502,6 +1548,8 @@ export class WebAudioPlayEngine implements PlayEngine {
     const step = () => {
       this.cancelFrame = null;
       if (this.disposed || this.status !== 'playing') return;
+      this.endIfOverrun();
+      if (this.status !== 'playing') return;
       this.emit();
       if (this.status === 'playing') this.cancelFrame = this.scheduleFrame(step);
     };

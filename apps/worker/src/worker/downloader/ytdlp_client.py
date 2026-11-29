@@ -263,8 +263,14 @@ def download_trim_sec(
     over the cap, and ``bound_is_fit`` False: past 36 min at the shipped values) is cut at
     download. Its full fetch failed DOWNLOAD_TIMEOUT every time, against Jon's rule (a long song
     is converted from its first 5 minutes, never refused). Every other video keeps the proven
-    full fetch + ``pipeline._trim_link_source``. None for an unknown length, no cap, or a cap
-    that is not a positive finite number."""
+    full fetch + ``pipeline._trim_link_source``. None for no cap, or a cap that is not a
+    positive finite number.
+
+    #511: an UNKNOWN length (gate 0c's probe timed out or read nothing) with a cap set is cut
+    too. Before, it got the full fetch inside the flat TIMEOUT, so a long video whose probe
+    timed out (prod job 78941e02, 1 h 49 min) failed DOWNLOAD_TIMEOUT on every attempt. The cut
+    is harmless for a song under the cap (the section is the whole song), and the bytes are
+    still measured and, if need be, re-cut by ``pipeline._trim_link_source``."""
     d = _declared(declared_sec)
     if max_sec is None:
         max_sec = getattr(_attempt, "max_sec", None)
@@ -272,8 +278,10 @@ def download_trim_sec(
         cap = float(max_sec) if max_sec is not None else 0.0
     except (TypeError, ValueError):
         return None
-    if not d or not (cap > 0 and math.isfinite(cap)):
+    if not (cap > 0 and math.isfinite(cap)):
         return None
+    if not d:
+        return cap
     if d <= cap or bound_is_fit(d):
         return None
     return cap
@@ -755,6 +763,13 @@ def fetch_audio_file(youtube_url: str) -> str:
     # session id lives in the string, so every request of the attempt keeps one exit IP.
     # pipeline._trim_link_source still measures (and, if it overshot, re-cuts) the result.
     trim_sec = download_trim_sec()
+    if trim_sec is not None and not _declared(None) and not stall_cut:
+        # #511 R1 B1: for an UNKNOWN length the cut is used only on attempts that have another
+        # attempt after them. The FINAL one is the pre-#511 full fetch with the flat TIMEOUT,
+        # so a normal song whose probe failed can never do worse than before, while the
+        # section path is still unproven through the proxy. A known >36-min video is cut on
+        # every attempt, as since #504.
+        trim_sec = None
     if trim_sec is not None:
         cmd += ["--download-sections", f"*0-{trim_sec:g}"]
     cf = _pick_cookie_file()
@@ -770,7 +785,10 @@ def fetch_audio_file(youtube_url: str) -> str:
     # the ceiling for such a video, and bound_is_fit() is False for it: a timeout stays
     # DOWNLOAD_TIMEOUT exactly as before (no new refund route).
     deadline = first_byte_deadline_s() if stall_cut and trim_sec is None else None
-    timeout_s = attempt_timeout_s()
+    # #511: a cut run always gets the ceiling. For a known >36-min video attempt_timeout_s()
+    # already is the ceiling; for an unknown length it would be the flat TIMEOUT, too short
+    # for the extraction of a long video plus a section download that shows no progress.
+    timeout_s = attempt_timeout_s() if trim_sec is None else max(float(TIMEOUT), TIMEOUT_CEILING_S)
     ours_if_cut = bound_is_fit()
     r = _run_download(cmd, timeout_s, deadline)
     if r.first_byte_at is not None:

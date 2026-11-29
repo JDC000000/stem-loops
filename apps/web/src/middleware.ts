@@ -176,6 +176,16 @@ function applySecurityHeaders(response: NextResponse): void {
 
 // ──────────────────────── session refresh ────────────────────────
 
+/**
+ * The one path that skips the session refresh (#534). The sign-out route reads the session itself,
+ * inside its own 7 s deadline (#514), and clears the auth cookies whatever Supabase does. Running
+ * the unbounded `getUser()` here first would hold sign-out for as long as Supabase hangs, before
+ * that deadline even starts. Exact match only: every other path, `/api/auth/*` included, still
+ * refreshes. Nothing else is skipped: the security headers are still stamped, and the CSRF
+ * (same-origin) check lives in the route, not here. Exported for the unit test only.
+ */
+export const SIGNOUT_PATH = '/api/auth/signout';
+
 export async function middleware(request: NextRequest) {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
@@ -185,7 +195,8 @@ export async function middleware(request: NextRequest) {
   // return null and callers will handle it. This is intentional: a
   // middleware that throws takes down the whole site. Security headers
   // still get stamped so the fallback response is not header-naked.
-  if (!url || !anonKey) {
+  // Sign-out takes the same path: no Supabase client, no network call (#534).
+  if (!url || !anonKey || request.nextUrl.pathname === SIGNOUT_PATH) {
     const bare = NextResponse.next({ request });
     applySecurityHeaders(bare);
     return bare;

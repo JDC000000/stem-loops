@@ -80,10 +80,11 @@ async function loadMiddleware({ ssrThrows = false } = {}) {
   return await import(dataUrl(js) + '#' + Math.random());
 }
 
-function makeReq() {
+function makeReq(path = '/') {
   const headers = new Map();
   const cookies = new Map();
   return {
+    nextUrl: new URL(`https://stem-loops.com${path}`),
     cookies: {
       get: (n) => (cookies.has(n) ? { name: n, value: cookies.get(n) } : undefined),
       getAll: () => [...cookies.entries()].map(([name, value]) => ({ name, value })),

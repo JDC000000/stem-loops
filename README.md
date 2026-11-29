@@ -2,7 +2,7 @@
 
 Turn any YouTube song into bar-aligned, BPM-detected loops. Drums, bass, vocals, guitar, keys.
 
-Live at [stem-loops.com](https://stem-loops.com).
+Live at [stem-loops.com](https://stem-loops.com) (updated 2026-11-29).
 
 ## Context for contributors (and agents)
 

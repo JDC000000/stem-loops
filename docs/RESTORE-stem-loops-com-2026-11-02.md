@@ -8,8 +8,8 @@ Git tags: `stem-loops-com-2026-11-02` (main `c3f6a911`, the website and the work
 
 | Part | Where it runs | Exact id |
 |---|---|---|
-| Website (stem-loops.com, www, stem-loops-web.vercel.app (private since 2026-11-29 by Deployment Protection; public = stem-loops.com and www only)) | Vercel project `stem-loops-web` (root `apps/web`, Next.js), team `jdci-nc` | deployment `dpl_CbpmufrEWUtc6t9esMf7psrc5e3t`, commit `c3f6a911ab64fae7cce60c90d9185c641fe14471` (READY, production) |
-| Worker (stems, loops, uploads; historic snapshot: current worker image is `deployment-01M8MJNCRBNR3074APA71SWVRC` (`13e80e0`) as of 2026-11-29) | Fly app `stem-loops`, region `iad`, 1 machine | release v23 (2026-10-13), image `registry.fly.io/stem-loops:deployment-01M4HZX3RQSSZ59749ZBQD99JS`, digest `sha256:2d62754e834c5124dbb8c22551c403cdb648239cae1bac1c1544fdd066f2872a` |
+| Website (stem-loops.com, www, stem-loops-web.vercel.app (private since 2026-11-29 by Deployment Protection; public = stem-loops.com and www only; updated 2026-11-29)) | Vercel project `stem-loops-web` (root `apps/web`, Next.js), team `jdci-nc` | deployment `dpl_CbpmufrEWUtc6t9esMf7psrc5e3t`, commit `c3f6a911ab64fae7cce60c90d9185c641fe14471` (READY, production) |
+| Worker (stems, loops, uploads; historic snapshot: current worker image is `deployment-01M8MJNCRBNR3074APA71SWVRC` (`13e80e0`) as of 2026-11-29; updated 2026-11-29) | Fly app `stem-loops`, region `iad`, 1 machine | release v23 (2026-10-13), image `registry.fly.io/stem-loops:deployment-01M4HZX3RQSSZ59749ZBQD99JS`, digest `sha256:2d62754e834c5124dbb8c22551c403cdb648239cae1bac1c1544fdd066f2872a` |
 | Database | Supabase project `qthrhamfljhifhfwvvwj` (Postgres) | schema = migrations `001` to `007` in `apps/worker/migrations/` |
 | Audio storage | Cloudflare R2 (bucket from `R2_BUCKET_NAME`) | 24 h retention; no permanent user files |
 | Stem separation | Replicate (Demucs; model from `REPLICATE_DEMUCS_MODEL` / `REPLICATE_MODEL_VERSION`) | external API |

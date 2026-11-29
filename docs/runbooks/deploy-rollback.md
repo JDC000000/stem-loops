@@ -8,19 +8,19 @@ this repo. This runbook documents; it grants nothing. Subagents never deploy, ro
 promote, dispatch workflows, merge, or post on #414.
 
 **Who may do what.**
-- **Real worker deploys:** Jon, until A2 is recorded active (all five activation steps in the
+- **Real worker deploys** (updated 2026-11-29): Jon, until A2 is recorded active (all five activation steps in the
   approvals file). After that, a B-session orchestrator may dispatch `deploy.yml` with `target=worker` (A2).
   **Web is not dispatched (updated 2026-11-29):** Vercel git integration rebuilds production on every merge (J1a).
 - **A sessions never run a real deploy.** 22A's only dispatch is G-1: `deploy.yml` with
   `gate_only=true` (gate job only; deploy jobs do not run):
-  `gh workflow run deploy.yml --ref v3/main -f target=worker -f gate_only=true`. `gate_only` and
+  `gh workflow run deploy.yml --ref v3/main -f target=worker -f gate_only=true` (updated 2026-11-29). `gate_only` and
   environment `production` (both deploy jobs) are on `v3/main` since #445 (4c371ac).
 - **Fast path:** Jon's, with one exception (A2b(b), §2).
 
 **AGENTS.md divergence (known).** AGENTS.md "Worker deploy" (D-7) still says: dispatch
 `target=worker` only, then check `/health` and the fetch canary within 10 min. A2 is the
 later, narrower text: the check is the job-based check in §1, and `/health` is not it. `/health` is the Fly worker URL `https://stem-loops.fly.dev/health`, not a web route (updated 2026-11-29). Until
-AGENTS.md is aligned (that fix is #444's; re-check whether #444 landed and delete this paragraph if so), follow A2 and this runbook; where the two differ,
+AGENTS.md is aligned (#444 merged 2026-11-25T16:22Z without aligning D-7; D-7 is now aligned by this change, updated 2026-11-29, so the divergence is closed once this lands), follow A2 and this runbook; where the two differ,
 do the stricter of them (e.g. also probe `/health`; it can only add a failure).
 
 ## 1 · When to roll back
@@ -32,7 +32,7 @@ Run the post-deploy check after every dispatch (A2 (3)). The deploy **failed** i
 | Deploy jobs | `CI green gate (deployed SHA on v3/main)` and `Deploy Worker to Fly.io` if it ran: `success`. Web has no deploy.yml job to check (updated 2026-11-29) |
 | Deployed SHA | the deploy run's `head_sha` equals the `v3/main` head you dispatched |
 | Real job | a job created **after** the deploy reached `done` with `jobs/<id>/play.chords.json` in R2, within 30 min (A3 read-only SELECT) |
-| Web live (after a web-affecting merge) | GitHub deployment `Production - stem-loops-web` is `success` for the merge SHA, with its Vercel dpl id (see `scripts/SMOKE-TEST-README.md`, post-merge section), and the dashboard shows it **Current**, not Staged (updated 2026-11-29) |
+| Web live (after a web-affecting merge) | GitHub deployment `Production – stem-loops-web` is `success` for the merge SHA, with its Vercel dpl id (see `scripts/SMOKE-TEST-README.md`, post-merge section), and the dashboard shows it **Current**, not Staged (updated 2026-11-29) |
 
 - Idle queue: not a failure. While A2 is active, A2b(a) allows one fixed public demo song
   as a smoke job (≤ 2/day, recorded in the ledger). Otherwise the ledger row says
@@ -86,7 +86,7 @@ fly status --app stem-loops && fly logs --app stem-loops   # one Machine; job cl
    held for Jon: code and schema must be reconciled by him.
 2. Two non-author reviews confirm it is an exact revert (same bar as the original: protected
    and money PRs need the same reviewers and scores). Merge only through
-   `scripts/session-merge.sh`, the only merge path (it wraps `or4-merge.sh`; updated 2026-11-29) (`DRY_RUN=1` first), with a #414 claim (A1).
+   `scripts/session-merge.sh`, the only merge path (it wraps `or4-merge.sh`; updated 2026-11-29) (the wrapper runs the dry run itself; do not set `DRY_RUN`), with a #414 claim (A1).
 3. Wait until `v3/main` CI is **complete and green** on the revert's merge SHA (~25 min).
 4. In a DEPLOY window (§4), the deployer (Jon, or a B session under A2) dispatches a **new**
    run from `v3/main`: `gh workflow run deploy.yml --ref v3/main -f target=worker`
@@ -102,7 +102,7 @@ fly status --app stem-loops && fly logs --app stem-loops   # one Machine; job cl
 
 ## 4 · Deploy windows and the #414 DEPLOY claim
 
-- Windows 11:00 and 16:00 Vancouver (= 18:00Z and 23:00Z). Post on #414: `DEPLOY <session> <sha7> until <YYYY-MM-DDTHH:MMZ>`.
+- Windows 11:00 and 16:00 Vancouver (= 18:00Z and 23:00Z; updated 2026-11-29). Post on #414: `DEPLOY <session> <sha7> until <YYYY-MM-DDTHH:MMZ>`.
   No merges by either session until its `RELEASE`. Then: main CI complete on the head → dispatch.
 - One deploy in flight. Never with a pending migration (A3 SELECT of applied vs repo list).
 - Freeze (updated 2026-11-29): `apps/**` from 2026-11-30T01:00Z to 2026-12-03T01:00Z (blockers only); no deploys in that window except a tester-blocking fix, Jon told first.

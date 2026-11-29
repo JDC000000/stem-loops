@@ -965,7 +965,14 @@ export class WebAudioPlayEngine implements PlayEngine {
   play(): void {
     if (this.disposed || !this.ctx) return;
     // #545: a run whose 'ended' never reached us is over; Play restarts it.
-    this.endIfOverrun();
+    // QUIETLY: no 'ended' snapshot between the stale run and the new one. A
+    // subscriber that sees playing -> ended pauses the phone route's <audio>
+    // element (Player.tsx), and that element was started by this very tap.
+    if (this.overrun()) {
+      this.stopVoices();
+      this.pausedAt = this.durationSec;
+      this.status = 'ended';
+    }
     if (this.status === 'playing') return;
     if (this.status !== 'ready' && this.status !== 'ended') return;
     if (this.buffers.size === 0) return;
@@ -1357,15 +1364,20 @@ export class WebAudioPlayEngine implements PlayEngine {
    * suspended context's clock does not move, so neither can trip this.
    */
   private endIfOverrun(): void {
+    if (!this.overrun()) return;
+    this.stopVoices();
+    this.markEnded();
+  }
+
+  /** True when playing, not looping, and the clock is past the run's end plus the grace. */
+  private overrun(): boolean {
     const ctx = this.ctx;
-    if (!ctx || this.status !== 'playing' || this.loop) return;
+    if (!ctx || this.status !== 'playing' || this.loop) return false;
     const rate = this.rate > 0 ? this.rate : 1;
     // `startCtxTime` is where `startOffset` is HEARD, so this is when the
     // last sample is heard, at either speed.
     const endsAt = this.startCtxTime + (this.durationSec - this.startOffset) / rate;
-    if (ctx.currentTime < endsAt + END_GRACE_SEC) return;
-    this.stopVoices();
-    this.markEnded();
+    return ctx.currentTime >= endsAt + END_GRACE_SEC;
   }
 
   private stopVoices(): void {

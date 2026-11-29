@@ -23,7 +23,7 @@ import ts from 'typescript';
 
 import { WebAudioPlayEngine } from '../src/lib/play/engine.ts';
 import { PLAYABLE_STEMS } from '../src/lib/play/types.ts';
-import { playbackStateFor, wireMediaSession } from '../src/lib/play/background-audio.ts';
+import { createBackgroundOutput, playbackStateFor, wireMediaSession } from '../src/lib/play/background-audio.ts';
 
 // The Transport's own affordance table decides what the button calls in each
 // state, so the tests press the button exactly as the UI does. Transpiled the
@@ -74,6 +74,7 @@ class Ctx {
     this.decodes = 0;
   }
   createGain() { return node({ gain: param(1) }); }
+  createMediaStreamDestination() { return node({ kind: 'stream-dest', stream: { id: 'ms' } }); }
   createConstantSource() { return node({ offset: { value: 0 }, start() {}, stop() {} }); }
   createBufferSource() {
     const ctx = this;
@@ -118,7 +119,7 @@ function fakeStretch(latency = 0.121) {
 const settle = () => new Promise((r) => setTimeout(r, 0));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function rig({ stretch = false, nativeFails = false, fallback = false } = {}) {
+async function rig({ stretch = false, nativeFails = false, fallback = false, output = null } = {}) {
   let ctx = null;
   const frames = [];
   const fallbackCalls = [];
@@ -130,6 +131,7 @@ async function rig({ stretch = false, nativeFails = false, fallback = false } = 
       return () => { f.cancelled = true; };
     },
     ...(stretch ? { stretch: fakeStretch() } : {}),
+    ...(output ? { createOutput: output.createOutput } : {}),
     ...(fallback
       ? {
           fallbackDecode: async (bytes, c) => {
@@ -382,4 +384,181 @@ test('#545 no false end: inside the grace, while looping, or with the clock stop
   assert.equal(c.engine.getSnapshot().status, 'playing');
   assert.deepEqual(c.ctx.live(), firstC, 'the 75% run is left alone');
   c.engine.dispose();
+});
+
+// ─── R1 of PR #547 ───────────────────────────────────────────────────────────
+
+/** A fake <audio> element: 'pause' events are dispatched later, as a browser does. */
+function fakeElement() {
+  const listeners = { pause: [] };
+  const el = {
+    srcObject: null,
+    paused: true,
+    calls: [],
+    setAttribute() {},
+    addEventListener(t, cb) { (listeners[t] ??= []).push(cb); },
+    removeEventListener(t, cb) { listeners[t] = (listeners[t] ?? []).filter((x) => x !== cb); },
+    play() { el.calls.push('play'); el.paused = false; return Promise.resolve(); },
+    pause() {
+      el.calls.push('pause');
+      const was = el.paused;
+      el.paused = true;
+      if (!was) queueMicrotask(() => { for (const cb of listeners.pause ?? []) cb(); });
+    },
+  };
+  return el;
+}
+
+/**
+ * The phone route wired the way Player.tsx wires it: the REAL
+ * createBackgroundOutput, the engine subscription that pauses the element on
+ * leaving 'playing' (Player.tsx:556-561), and the lock screen's onPlay
+ * (Player.tsx:519-523: element first, then the engine).
+ */
+async function phoneRig(opts = {}) {
+  const el = fakeElement();
+  let r = null;
+  const output = createBackgroundOutput(
+    { createElement: () => el },
+    { onExternalPause: () => r?.engine.pause() },
+  );
+  r = await rig({ ...opts, output });
+  const { engine } = r;
+  assert.equal(output.routed, true, 'the mix goes through the element');
+  const statuses = [];
+  let wasPlaying = false;
+  engine.subscribe((snap) => {
+    statuses.push(snap.status);
+    const playing = snap.status === 'playing';
+    if (wasPlaying && !playing) output.pause();
+    wasPlaying = playing;
+  });
+  const handlers = {};
+  const ms = { playbackState: 'none', setActionHandler: (a, h) => { handlers[a] = h; }, setPositionState() {} };
+  const onPlay = () => { output.play(); engine.play(); };
+  const wiring = wireMediaSession(
+    { navigator: { mediaSession: ms } },
+    {
+      title: 't',
+      onPlay,
+      onPause: () => { engine.pause(); output.pause(); },
+      onSeek: (x) => engine.seek(x),
+      getPosition: () => engine.getSnapshot().positionSec,
+      getDuration: () => engine.getSnapshot().durationSec,
+    },
+  );
+  engine.subscribe((snap) => wiring.update(snap));
+  const done = () => { wiring.dispose(); output.dispose(); engine.dispose(); };
+  return { ...r, el, output, statuses, handlers, ms, onPlay, done };
+}
+
+test('#545 R1-B1: lock-screen Play after a lost ended restarts WITH SOUND on the phone route', async () => {
+  const p = await phoneRig();
+  p.onPlay();
+  assert.equal(p.el.paused, false);
+  p.ctx.currentTime += 0.05 + SONG_SEC + 1; // locked screen: no frame ran, no 'ended' came
+  p.statuses.length = 0;
+  p.handlers.play();
+  assertRestartedFromZero(p.engine, p.ctx, 'lock-screen play after a lost ended');
+  assert.equal(p.el.paused, false, 'the <audio> element the tap started is still playing');
+  assert.ok(!p.statuses.includes('ended'), `no intermediate ended is published: ${p.statuses}`);
+  await settle();
+  assert.equal(p.el.paused, false, 'and it stays playing once queued pause events have run');
+  assert.equal(p.ms.playbackState, 'playing');
+  p.done();
+});
+
+test('#545 R1-B1: the same at 75%', async () => {
+  const p = await phoneRig({ stretch: true });
+  await slowTo(p.engine, 0.75);
+  p.onPlay();
+  p.ctx.currentTime += 1 + SONG_SEC / 0.75 + 1;
+  p.handlers.play();
+  assertRestartedFromZero(p.engine, p.ctx, '75% lock-screen play after a lost ended');
+  await settle();
+  assert.equal(p.el.paused, false);
+  p.done();
+});
+
+test('#545 R1-B1: phone route control paths: a normal ended, and a visible page whose frame ended the run', async () => {
+  // The ended arrives; then lock-screen Play.
+  const a = await phoneRig();
+  a.onPlay();
+  a.ctx.currentTime += 0.05 + SONG_SEC;
+  for (const s of a.ctx.live()) s.end();
+  assert.equal(a.engine.getSnapshot().status, 'ended');
+  await settle();
+  assert.equal(a.el.paused, true, 'ended pauses the element');
+  a.handlers.play();
+  assertRestartedFromZero(a.engine, a.ctx, 'lock-screen play after ended');
+  await settle();
+  assert.equal(a.el.paused, false);
+  a.done();
+
+  // Visible page, lost ended: the frame loop ends the run (element paused),
+  // then the on-screen Replay (seek(0) + onPlay) starts it again with sound.
+  const b = await phoneRig();
+  b.onPlay();
+  b.ctx.currentTime += 0.05 + SONG_SEC + 1;
+  b.runFrames(1);
+  assert.equal(b.engine.getSnapshot().status, 'ended');
+  await settle();
+  assert.equal(b.el.paused, true);
+  const s = b.engine.getSnapshot();
+  assert.equal(affordanceFor(s.status, s.durationSec).action, 'replay');
+  b.engine.seek(0);
+  b.onPlay();
+  assertRestartedFromZero(b.engine, b.ctx, 'on-screen Replay');
+  await settle();
+  assert.equal(b.el.paused, false);
+  b.done();
+});
+
+/** Context time the newest run is HEARD from (its `when` plus the pipeline latency). */
+const heardAt = (ctx, latency = 0) => ctx.live()[0].started.when + latency;
+
+test('#545 R1-B2: a lost ended in a run started MID-SONG ends at its own end, not one measured from 0', async () => {
+  // rate 1, resumed at 5 s: the run is heard until heardAt + 15 s.
+  const a = await rig();
+  a.engine.play();
+  a.ctx.currentTime += 0.05 + 5;
+  a.engine.pause();
+  a.engine.play();
+  assert.equal(a.ctx.live()[0].started.offset, 5);
+  const endA = heardAt(a.ctx) + (SONG_SEC - 5);
+  a.ctx.currentTime = endA + 0.45;
+  a.runFrames(1);
+  assert.equal(a.engine.getSnapshot().status, 'playing', 'inside the grace');
+  a.ctx.currentTime = endA + 0.55;
+  a.runFrames(1);
+  assert.equal(a.engine.getSnapshot().status, 'ended', 'just past end + grace');
+  a.engine.dispose();
+
+  // 75%, seeked to 12 s: 8 song-seconds = 10.67 context seconds after it is heard.
+  const b = await rig({ stretch: true });
+  await slowTo(b.engine, 0.75);
+  b.engine.seek(12);
+  b.engine.play();
+  assert.equal(b.ctx.live()[0].started.offset, 12);
+  const endB = heardAt(b.ctx, 0.121) + (SONG_SEC - 12) / 0.75;
+  b.ctx.currentTime = endB + 0.45;
+  b.runFrames(1);
+  assert.equal(b.engine.getSnapshot().status, 'playing', '75%: inside the grace');
+  b.ctx.currentTime = endB + 0.55;
+  b.runFrames(1);
+  assert.equal(b.engine.getSnapshot().status, 'ended', '75%: just past end + grace');
+  b.engine.play();
+  assertRestartedFromZero(b.engine, b.ctx, '75% mid-song');
+  b.engine.dispose();
+});
+
+test('#545 R1-N3: a stopped clock (suspended context) never ends a run, however many frames run', async () => {
+  const { engine, ctx, runFrames } = await rig();
+  engine.play();
+  ctx.currentTime += 0.05 + SONG_SEC - 0.2;
+  ctx.state = 'suspended';
+  runFrames(50);
+  assert.equal(engine.getSnapshot().status, 'playing');
+  assert.equal(ctx.live().length, PLAYABLE_STEMS.length);
+  engine.dispose();
 });

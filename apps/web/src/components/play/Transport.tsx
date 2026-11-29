@@ -84,8 +84,13 @@ export interface Affordance {
   readonly tone: 'normal' | 'busy' | 'error';
 }
 
-export function affordanceFor(status: TransportStatus, durationSec: number): Affordance {
+export function affordanceFor(status: TransportStatus, durationSec: number, audioBlocked = false): Affordance {
   const hasDuration = sanitizeSec(durationSec) > 0;
+  // #545: iOS would not let the sound start (idle / lock). Never a silent
+  // 'playing': the button says what the next tap does.
+  if (audioBlocked && status === 'ready' && hasDuration) {
+    return { action: 'play', buttonLabel: 'Tap to resume sound', seekable: true, hint: 'Sound was interrupted. Tap Play to resume.', tone: 'busy' };
+  }
   switch (status) {
     case 'loading':
       return { action: null, buttonLabel: 'Play (loading)', seekable: false, hint: 'Loading stems…', tone: 'busy' };
@@ -229,6 +234,8 @@ export function pctOf(sec: number, durationSec: number): number {
 export type LoopButtonState = 'on' | 'off' | 'disabled';
 
 export interface PlayerTransportProps extends TransportProps {
+  /** #545: the engine's `audioBlocked` (iOS would not start the sound). */
+  readonly audioBlocked?: boolean;
   /** Section starts (seconds), drawn as ticks on the seek line. */
   readonly ticks?: readonly number[];
   /** Each tick's section colour slot (same index as `ticks`; SectionLoop's data-tone). */
@@ -287,9 +294,10 @@ export function Transport({
   onToggleLoop,
   mix = null,
   speedLabel = null,
+  audioBlocked = false,
 }: PlayerTransportProps) {
   const dur = sanitizeSec(durationSec);
-  const aff = affordanceFor(status, dur);
+  const aff = affordanceFor(status, dur, audioBlocked);
 
   const [override, setOverride] = useState<number | null>(null);
   const holding = useRef(false);

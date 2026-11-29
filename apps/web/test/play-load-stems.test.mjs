@@ -236,13 +236,21 @@ test('abort mid-flight: rejects ABORTED, in-flight downloads receive the abort, 
         });
       }),
   });
-  const p = loadStems(JOB, { fetch: fn, signal: ac.signal });
+  // Count EVERY call, including ones made with an already-aborted signal: an
+  // injected fetch need not honour that, so the loader must not make them.
+  let fetchCalls = 0;
+  const counted = (url, init) => {
+    fetchCalls += 1;
+    return fn(url, init);
+  };
+  const p = loadStems(JOB, { fetch: counted, signal: ac.signal });
   await new Promise((r) => setTimeout(r, 10));
   ac.abort();
   await assert.rejects(p, (e) => e instanceof StemLoadError && e.code === 'ABORTED');
   // #551: only STEM_FETCH_CONCURRENCY were in flight; the rest never started.
   assert.equal(sawAbort, STEM_FETCH_CONCURRENCY);
   assert.equal(calls.stems.length, STEM_FETCH_CONCURRENCY, 'no queued stem starts after the abort');
+  assert.equal(fetchCalls, 1 + STEM_FETCH_CONCURRENCY, 'manifest + the first wave, and no call at all after the abort');
 });
 
 test('already-aborted signal: rejects ABORTED without touching the network', async () => {

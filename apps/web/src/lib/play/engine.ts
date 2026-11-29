@@ -1088,6 +1088,13 @@ export class WebAudioPlayEngine implements PlayEngine {
     this.releaseStretch();
     this.stretchState = 'none';
     this.rate = 1;
+    // Every time held on the OLD context's clock is meaningless on the new
+    // one, whose clock starts near 0 (PR #562 R1 F1: a stale drainUntil put
+    // the stretched restart minutes in the future). Song-time fields
+    // (pausedAt, startOffset) carry over; timers went with stopVoices and
+    // releaseStretch above.
+    this.drainUntil = 0;
+    this.startCtxTime = 0;
     try {
       (old as { removeEventListener?: (t: string, cb: () => void) => void } | null)?.removeEventListener?.(
         'statechange',
@@ -1148,6 +1155,8 @@ export class WebAudioPlayEngine implements PlayEngine {
     }
 
     this.stopVoices();
+    // A new run gets a full watch window of its own (or none if running).
+    this.clearResumeWatch();
     if (target >= this.durationSec) {
       // Seeking to (or past) the end while playing lands on the end.
       this.status = 'ended';
@@ -1158,6 +1167,7 @@ export class WebAudioPlayEngine implements PlayEngine {
     this.status = 'playing';
     this.startFrameLoop();
     this.emit();
+    if ((this.ctx?.state as string) !== 'running') this.armResumeWatch();
   }
 
   // ── mixer ──────────────────────────────────────────────────────────────────
@@ -1476,6 +1486,7 @@ export class WebAudioPlayEngine implements PlayEngine {
 
   /** The run is over: the transport rests at the end. */
   private markEnded(): void {
+    this.clearResumeWatch();
     this.stopFrameLoop();
     this.pausedAt = this.durationSec;
     this.status = 'ended';

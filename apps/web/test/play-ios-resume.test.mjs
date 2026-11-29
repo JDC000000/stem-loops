@@ -18,6 +18,26 @@ const { WebAudioPlayEngine } = Engine;
 const RESUME_WATCH_MS = Engine.RESUME_WATCH_MS ?? 1500;
 import { PLAYABLE_STEMS } from '../src/lib/play/types.ts';
 import { createBackgroundOutput } from '../src/lib/play/background-audio.ts';
+import { readFileSync, writeFileSync, mkdirSync, mkdtempSync } from 'node:fs';
+import { join, dirname } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import ts from 'typescript';
+
+// Transport.tsx's pure affordance table, transpiled as play-replay-after-end does.
+const WEB = join(dirname(fileURLToPath(import.meta.url)), '..');
+const cache = join(WEB, 'node_modules/.cache');
+mkdirSync(cache, { recursive: true });
+const tdir = mkdtempSync(join(cache, 'ios-resume-545-'));
+writeFileSync(join(tdir, 'css.mjs'), 'export default new Proxy({}, { get: (_, k) => String(k) });');
+writeFileSync(
+  join(tdir, 'Transport.mjs'),
+  ts
+    .transpileModule(readFileSync(join(WEB, 'src/components/play/Transport.tsx'), 'utf8'), {
+      compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
+    })
+    .outputText.replace(/from ['"]\.\/Transport\.module\.css['"]/, "from './css.mjs'"),
+);
+const { affordanceFor } = await import(pathToFileURL(join(tdir, 'Transport.mjs')).href);
 
 const SONG_SEC = 20;
 
@@ -40,6 +60,7 @@ const param = (value = 1) => ({
   linearRampToValueAtTime(v) { this.value = v; return this; },
   setTargetAtTime(v) { this.value = v; return this; },
   cancelScheduledValues() { return this; },
+  cancelAndHoldAtTime() { return this; },
 });
 const node = (extra = {}) => ({ outs: [], connect(d) { this.outs.push(d); return d; }, disconnect() {}, ...extra });
 const monoBuffer = (sec, rate = 8000) => {
@@ -82,6 +103,8 @@ class IosCtx {
       started: null, stops: [],
       start(when, offset) { s.started = { when, offset }; },
       stop(when) { s.stops.push(when); },
+      /** The buffer ran out. */
+      end() { if (typeof s.onended === 'function') s.onended(new Event('ended')); },
     });
     this.sources.push(s);
     return s;
@@ -369,5 +392,113 @@ test('#545 PR #562 R1: Play on a closed context rebuilds it inside the tap', asy
   assert.ok(r.ctx().sounding());
   assert.ok(Math.abs(r.ctx().live()[0].started.offset - 2) < 1e-9, 'same position');
   assert.equal(r.el().paused, false, 'new element started in the tap');
+  r.done();
+});
+
+// ─── PR #562 R1 (fable) ──────────────────────────────────────────────────────
+
+test('#545 PR #562 R1 F1/F2: rebuild at 75% after a long session: stretched restart on the NEW clock, new stretch nodes', async () => {
+  const ctxs = [];
+  const made = [];
+  const stretch = {
+    released: 0,
+    async register() {},
+    create: (c) => { const n = node({ playbackRate: param(1), ctx: c }); made.push(n); return n; },
+    ready: () => Promise.resolve(),
+    latencySec: (r) => (r === 1 ? 0 : 0.1),
+    release() { stretch.released++; },
+  };
+  const engine = new WebAudioPlayEngine({
+    createAudioContext: (o) => { const c = new IosCtx(o); ctxs.push(c); return c; },
+    scheduleFrame: () => () => {},
+    stretch,
+  });
+  engine.setPlaybackRate(0.75);
+  await engine.load(PLAYABLE_STEMS.map((name) => ({ name, bytes: new ArrayBuffer(8) })));
+  await sleep(5);
+  assert.equal(engine.getSnapshot().playbackRate, 0.75);
+  const c0 = ctxs[0];
+  c0.currentTime = 120; // two minutes on the page
+  tap(() => engine.play());
+  c0.currentTime += 8;
+  tap(() => engine.pause());
+  c0.currentTime += 60;
+  c0.stuck = true;
+  c0.setState('interrupted');
+  tap(() => engine.play());
+  await sleep(RESUME_WATCH_MS + 100);
+  assert.equal(engine.getSnapshot().audioBlocked, true);
+  tap(() => engine.play()); // the rebuild tap
+  assert.equal(ctxs.length, 2);
+  const c1 = ctxs[1];
+  assert.ok(stretch.released >= PLAYABLE_STEMS.length, `old stretch nodes released (${stretch.released})`);
+  await sleep(5); // the stretch nodes become ready; applyRate restarts the run
+  const snap = engine.getSnapshot();
+  assert.equal(snap.playbackRate, 0.75);
+  assert.equal(snap.status, 'playing');
+  const live = c1.live();
+  assert.equal(live.length, PLAYABLE_STEMS.length);
+  for (const v of live) {
+    assert.ok(v.started.when - c1.currentTime < 0.5, `starts now on the new clock: when=${v.started.when} now=${c1.currentTime}`);
+    const st = v.outs[0];
+    assert.equal(st?.ctx, c1, 'through a stretch node created on the NEW context');
+  }
+  engine.dispose();
+});
+
+test('#545 PR #562 R1 F3: affordanceFor shows "Tap to resume sound" only for ready + blocked', () => {
+  const a = affordanceFor('ready', 200, true);
+  assert.equal(a.action, 'play');
+  assert.equal(a.buttonLabel, 'Tap to resume sound');
+  assert.equal(a.hint, 'Sound was interrupted. Tap Play to resume.');
+  assert.notEqual(a.tone, 'normal', 'the hint is rendered (Transport shows it for non-normal tones)');
+  assert.equal(affordanceFor('ready', 200, false).buttonLabel, 'Play');
+  assert.equal(affordanceFor('ready', 200).buttonLabel, 'Play');
+  assert.equal(affordanceFor('playing', 200, true).buttonLabel, 'Pause');
+  assert.equal(affordanceFor('ended', 200, true).buttonLabel, 'Replay');
+});
+
+/** A run on a context whose resume stays pending: the watch is armed. */
+async function pendingRig() {
+  const r = await rig();
+  r.ctx().state = 'suspended';
+  r.ctx().stuck = true;
+  return r;
+}
+
+test('#545 PR #562 R1 M1: pause() clears the watch; Play again gets a full window', async () => {
+  const r = await pendingRig();
+  r.onPlay();
+  await sleep(RESUME_WATCH_MS - 500);
+  r.onPause();
+  r.onPlay(); // watch must start over here
+  await sleep(700); // past the FIRST watch's deadline
+  assert.equal(r.engine.getSnapshot().status, 'playing', 'the old watch did not fire early');
+  await sleep(RESUME_WATCH_MS);
+  assert.equal(r.engine.getSnapshot().audioBlocked, true, 'the new watch still works');
+  r.done();
+});
+
+test('#545 PR #562 R1: the song ending clears the watch; Replay gets a full window', async () => {
+  const r = await pendingRig();
+  r.onPlay();
+  await sleep(RESUME_WATCH_MS - 500);
+  for (const v of r.ctx().live()) v.end();
+  assert.equal(r.engine.getSnapshot().status, 'ended');
+  r.onPlay();
+  await sleep(700);
+  assert.equal(r.engine.getSnapshot().status, 'playing', 'no early block from the ended run');
+  r.done();
+});
+
+test('#545 PR #562 R1: a seek while playing restarts the watch', async () => {
+  const r = await pendingRig();
+  r.onPlay();
+  await sleep(RESUME_WATCH_MS - 500);
+  r.engine.seek(5);
+  await sleep(700);
+  assert.equal(r.engine.getSnapshot().status, 'playing', 'no early block after the seek');
+  await sleep(RESUME_WATCH_MS);
+  assert.equal(r.engine.getSnapshot().audioBlocked, true);
   r.done();
 });

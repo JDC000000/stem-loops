@@ -339,7 +339,7 @@ web loader maps `reason` to a specific message:
 |--------|--------------|
 | `too_long` | probed duration > `CHORDS_MAX_AUDIO_SEC` (no provider call, no ffmpeg mix). Since 2026-11-14 inputs are trimmed to `MAX_UPLOAD_DURATION_SEC` (= 300 s), so this only fires if that knob is raised above `CHORDS_MAX_AUDIO_SEC`, or on jobs from before the change |
 | `provider_failed` | the provider step raised: an uncertain submit (ledger claim held), an unanswered submit, or any other provider error (`pipeline.py:1494-1518` @ 2a4baf1) |
-| `not_attempted` | no harmonic stem to analyse, the monthly quota cap / HTTP 402, or the submit breaker is open — nothing sent (`pipeline.py:1409`, `:1477-1493` @ 2a4baf1) |
+| `not_attempted` | no harmonic stem to analyse, the monthly quota cap / HTTP 402, or the submit breaker is open. Nothing is sent for a missing stem, the local quota cap or an open breaker; HTTP 402 is Klangio's answer to a request that was sent (`klangio.py:943-947`) (`pipeline.py:1409`, `:1477-1493` @ 2a4baf1) |
 
 `CHORDS_PROVIDER=''` (disabled) writes nothing. A track under the provider's minimum length
 currently surfaces as `provider_failed`.

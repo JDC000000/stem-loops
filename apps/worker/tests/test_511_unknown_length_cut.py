@@ -224,6 +224,17 @@ def test_an_unknown_length_cut_that_overshot_is_recut_and_reported(monkeypatch, 
     assert trim == {"trimmed": True, "source_sec": None, "used_sec": 3.0}
 
 
+def test_a_cut_that_did_not_hold_reports_the_measured_length(monkeypatch, tmp_path):
+    """A file far past the cap was evidently NOT cut (yt-dlp ignored the section, or a fake
+    returned the full file, as in test_link_money_path_e2e case C): its own length IS the
+    song's, so it is reported, as before #511. Only a small overshoot is the cut's own."""
+    monkeypatch.setenv("MAX_UPLOAD_DURATION_SEC", "3")
+    src = str(_wav(tmp_path / "uncut.wav", 5.0))
+    path, trim = pipeline._trim_link_source(JOB, src, None, cut_at_download=True)
+    assert path != src
+    assert trim == {"trimmed": True, "source_sec": 5.0, "used_sec": 3.0}
+
+
 def test_pipeline_reports_an_unknown_length_cut_as_trimmed(monkeypatch, tmp_path):
     monkeypatch.setenv("MAX_UPLOAD_DURATION_SEC", "3")
     src = str(_wav(tmp_path / "cut.wav", 3.0))

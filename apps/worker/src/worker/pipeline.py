@@ -216,6 +216,9 @@ FFMPEG_DECODE_TIMEOUT_SEC_DEFAULT = 120.0
 # frames / rate, so a cut at exactly the cap can read a hair either side of it. Anything
 # more than this past the cap means `-t` did not hold, and the job fails closed.
 TRIM_TOLERANCE_SEC = 0.05
+# #511 R1 N3: how far past the cap a file cut at download (length unknown) may measure and
+# still be the cut's own overshoot (container frame rounding, ~ms) rather than an uncut file.
+CUT_OVERSHOOT_SEC = 1.0
 
 
 def _env_positive_float(name: str, default: float) -> float:
@@ -509,8 +512,14 @@ def _trim_link_source(
         # was cut, so there is nothing to tell the user. Stage the re-encoded (readable) copy.
         return out, None
     reported = measured if source_sec is None else source_sec
-    if cut_at_download and source_sec is None:
-        reported = None  # R1 N3: `measured` is the CUT file's length, never the song's
+    if (
+        cut_at_download
+        and source_sec is None
+        and (measured is None or measured <= max_sec + CUT_OVERSHOOT_SEC)
+    ):
+        # R1 N3: a small overshoot is the CUT file's own length, never the song's. A file far
+        # past the cap was evidently not cut, so its measured length still is the song's.
+        reported = None
     return out, _trim_detail(job_id, "youtube", reported, used, max_sec)
 
 

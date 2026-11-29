@@ -176,19 +176,29 @@ class _BrokenResponse(_FakeResponse):
     """Yields one chunk, records which cache files exist at that moment (what a hard kill,
     with no cleanup, would leave behind), then breaks."""
 
-    def __init__(self, body: bytes, cache_dir: Path, mid_stream: list):
+    def __init__(self, body: bytes, cache_dir: Path, mid_stream: list, exc: BaseException):
         super().__init__(body)
         self._cache_dir = cache_dir
         self._mid_stream = mid_stream
+        self._exc = exc
 
     def iter_bytes(self, _n):
         yield self._body
         self._mid_stream.extend(sorted(p.name for p in self._cache_dir.iterdir()))
-        raise OSError("connection reset mid-stream")
+        raise self._exc
 
 
+@pytest.mark.parametrize(
+    "exc",
+    # KeyboardInterrupt is a BaseException, not an Exception: Ctrl-C mid-download must
+    # also clean up <id>.part (PR #548 R1).
+    [OSError("connection reset mid-stream"), KeyboardInterrupt("ctrl-c mid-stream")],
+    ids=["oserror", "keyboardinterrupt"],
+)
 @pytest.mark.parametrize("pinned", [True, False])
-def test_stream_broken_after_the_first_chunk_leaves_no_cached_audio(tmp_path, monkeypatch, pinned):
+def test_stream_broken_after_the_first_chunk_leaves_no_cached_audio(
+    tmp_path, monkeypatch, pinned, exc
+):
     """#540: a download that dies part-way must not leave a truncated <id>.audio."""
     import httpx  # noqa: PLC0415
 
@@ -197,14 +207,14 @@ def test_stream_broken_after_the_first_chunk_leaves_no_cached_audio(tmp_path, mo
 
     @contextmanager
     def stream(*_a, **_k):
-        yield _BrokenResponse(body, tmp_path, mid_stream)
+        yield _BrokenResponse(body, tmp_path, mid_stream, exc)
 
     monkeypatch.setenv("CHORD_EVAL_FETCH", "1")
     monkeypatch.setattr(httpx, "stream", stream)
     row = {"fma_id_or_jamendo_id": "swd-x", "url": "https://example.invalid/x.wav"}
     if pinned:
         row["audio_sha256"] = hashlib.sha256(body).hexdigest()
-    with pytest.raises(OSError, match="mid-stream"):
+    with pytest.raises(type(exc), match="mid-stream"):
         chord_eval._download_if_missing(row, tmp_path)
     assert not (tmp_path / "swd-x.audio").exists()
     assert not (tmp_path / "swd-x.part").exists()

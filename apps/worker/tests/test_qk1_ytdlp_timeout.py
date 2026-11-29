@@ -304,10 +304,21 @@ def test_no_cap_means_no_probe_and_the_old_bound(fake_download, gates, monkeypat
 
 
 def test_unreadable_length_keeps_the_old_bound(fake_download, gates, monkeypatch):
+    # Without a cap there is no cut, so an unreadable length keeps the flat TIMEOUT.
+    monkeypatch.setattr(ytdlp_client, "probe_metadata", _probe(None))
+    fake_download["script"] = ["ok"]
+    downloader.download_audio(URL, JOB)
+    assert fake_download["timeouts"] == [30.0]
+
+
+def test_unreadable_length_with_a_cap_is_cut_with_the_ceiling_bound(
+    fake_download, gates, monkeypatch
+):
+    # #511: with the cap set, an unreadable length is cut at download and bounded by the ceiling.
     monkeypatch.setattr(ytdlp_client, "probe_metadata", _probe(None))
     fake_download["script"] = ["ok"]
     downloader.download_audio(URL, JOB, max_duration_sec=300.0)
-    assert fake_download["timeouts"] == [30.0]
+    assert fake_download["timeouts"] == [pytest.approx(ytdlp_client.TIMEOUT_CEILING_S)]
 
 
 # ------------------------------------------------------------------- alerting
@@ -354,7 +365,7 @@ def test_link_fetch_trim_and_staging_run_inside_the_stage_heartbeat(monkeypatch,
     monkeypatch.setattr(pipeline, "_stage_heartbeat", tracking_heartbeat)
     monkeypatch.setattr(pipeline, "download_audio", fake_download)
     monkeypatch.setattr(
-        pipeline, "_trim_link_source", lambda j, p, s=None: order.append("trim") or (p, None)
+        pipeline, "_trim_link_source", lambda j, p, s=None, **kw: order.append("trim") or (p, None)
     )
     monkeypatch.setattr(pipeline, "upload_input", lambda j, p: order.append("stage") or "https://x")
     monkeypatch.setattr(

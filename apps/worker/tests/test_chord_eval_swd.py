@@ -107,6 +107,25 @@ def test_sha256_values_match_files_and_verification_record():
             assert _sha(cached) == row["audio_sha256"]
 
 
+# #537: audio licence per ChoCo partitions/schubert-winterreise/ann_release_metadata.csv @5fe168f
+# (column Label): HU33 = Public Domain, SC06 = Creative Commons with no version (kept pending).
+AUDIO_LICENCE = {"HU33": ("Public Domain", "verified"), "SC06": ("Creative Commons", "pending")}
+
+
+def test_audio_licences_are_the_choco_release_metadata_values():
+    ver = _verification()
+    for row in _swd_rows():
+        lic, status = AUDIO_LICENCE[row["fma_id_or_jamendo_id"][-4:].upper()]
+        entry = ver[row["fma_id_or_jamendo_id"]]
+        assert row["license"].startswith(lic) and row["verification_status"] == status
+        found = entry["license_found"]
+        assert found["audio_licence"] == row["license"] and entry["new_status"] == status
+        assert found["audio_licence_source"] == f"ChoCo ann_release_metadata.csv @{CHOCO[:7]}"
+    summary = json.loads(VERIFICATION.read_text(encoding="utf-8"))["summary"]
+    assert summary["pending"] == len(summary["still_pending_rows"])
+    assert summary["verified"] + summary["pending"] == summary["total_rows"]
+
+
 def test_relative_ground_truth_resolves_under_apps_worker(tmp_path):
     rel = chord_eval.resolve_ground_truth("tests/fixtures/swd/x.lab")
     assert rel == chord_eval._REPO_WORKER_ROOT / "tests/fixtures/swd/x.lab"
@@ -151,6 +170,81 @@ def test_download_checks_audio_sha256(tmp_path, monkeypatch, matches):
             chord_eval._download_if_missing(row, tmp_path)
         assert not target.exists()
         assert not (tmp_path / "swd-x.part").exists()
+
+
+class _BrokenResponse(_FakeResponse):
+    def iter_bytes(self, _n):
+        yield self._body
+        raise OSError("connection reset mid-stream")
+
+
+@pytest.mark.parametrize("pinned", [True, False])
+def test_stream_broken_after_the_first_chunk_leaves_no_cached_audio(tmp_path, monkeypatch, pinned):
+    """#540: a download that dies part-way must not leave a truncated <id>.audio."""
+    import httpx  # noqa: PLC0415
+
+    body = b"RIFF-first-chunk"
+
+    @contextmanager
+    def stream(*_a, **_k):
+        yield _BrokenResponse(body)
+
+    monkeypatch.setenv("CHORD_EVAL_FETCH", "1")
+    monkeypatch.setattr(httpx, "stream", stream)
+    row = {"fma_id_or_jamendo_id": "swd-x", "url": "https://example.invalid/x.wav"}
+    if pinned:
+        row["audio_sha256"] = hashlib.sha256(body).hexdigest()
+    with pytest.raises(OSError, match="mid-stream"):
+        chord_eval._download_if_missing(row, tmp_path)
+    assert not (tmp_path / "swd-x.audio").exists()
+    assert not (tmp_path / "swd-x.part").exists()
+    assert list(tmp_path.iterdir()) == []
+    # and the next run (fetch off) sees no cache entry at all
+    monkeypatch.delenv("CHORD_EVAL_FETCH")
+    assert chord_eval._download_if_missing(row, tmp_path) is None
+
+
+def test_cached_audio_with_a_matching_sha_is_reused_without_fetching(tmp_path, monkeypatch):
+    import httpx  # noqa: PLC0415
+
+    body = b"RIFF-cached"
+    target = tmp_path / "swd-x.audio"
+    target.write_bytes(body)
+
+    def no_network(*_a, **_k):
+        raise AssertionError("must not fetch")
+
+    monkeypatch.setenv("CHORD_EVAL_FETCH", "1")
+    monkeypatch.setattr(httpx, "stream", no_network)
+    row = {"fma_id_or_jamendo_id": "swd-x", "audio_sha256": hashlib.sha256(body).hexdigest()}
+    assert chord_eval._download_if_missing(row, tmp_path) == target
+    assert target.read_bytes() == body
+    unpinned = {"fma_id_or_jamendo_id": "swd-x"}
+    assert chord_eval._download_if_missing(unpinned, tmp_path) == target
+
+
+@pytest.mark.parametrize("fetch", [False, True])
+def test_cached_audio_with_a_wrong_sha_is_dropped(tmp_path, monkeypatch, fetch):
+    """A truncated or replaced cache file is never trusted when the row pins its sha."""
+    import httpx  # noqa: PLC0415
+
+    good = b"RIFF-the-real-bytes"
+    target = tmp_path / "swd-x.audio"
+    target.write_bytes(good[:5])  # truncated leftover
+    row = {
+        "fma_id_or_jamendo_id": "swd-x",
+        "url": "https://example.invalid/x.wav",
+        "audio_sha256": hashlib.sha256(good).hexdigest(),
+    }
+    monkeypatch.setattr(httpx, "stream", _fake_stream(good))
+    if fetch:
+        monkeypatch.setenv("CHORD_EVAL_FETCH", "1")
+        assert chord_eval._download_if_missing(row, tmp_path) == target
+        assert target.read_bytes() == good
+    else:
+        monkeypatch.delenv("CHORD_EVAL_FETCH", raising=False)
+        assert chord_eval._download_if_missing(row, tmp_path) is None
+        assert not target.exists()
 
 
 def test_run_eval_resolves_a_relative_ground_truth_lab(tmp_path, monkeypatch):

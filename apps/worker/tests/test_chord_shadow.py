@@ -229,6 +229,30 @@ def test_bounds_are_sane():
     assert cs.SHADOW_MAX_AUDIO_SEC >= 300
 
 
+# #538: job_events.detail is jsonb, so the payload must be strict JSON (no NaN / Infinity).
+NON_FINITE = {"ok": False, "error_class": "ValueError"}
+
+
+def test_nan_duration_gives_the_ok_false_payload():
+    out = cs.shadow_compare("j", "/a.wav", _klangio(), float("nan"), runner=lambda *_a: _btc_data())
+    assert out == {"chords_shadow": NON_FINITE}
+    json.dumps(out, allow_nan=False)
+
+
+@pytest.mark.parametrize("bad", [float("inf"), float("-inf"), float("nan")])
+def test_non_finite_majmin_gives_the_ok_false_payload(monkeypatch, bad):
+    monkeypatch.setattr(cs, "majmin_agreement", lambda *_a: bad)
+    out = cs.shadow_compare("j", "/a.wav", _klangio(), 4.0, runner=lambda *_a: _btc_data())
+    assert out == {"chords_shadow": NON_FINITE}
+    json.dumps(out, allow_nan=False)
+
+
+def test_finite_payload_is_unchanged_by_the_strict_check():
+    out = cs.shadow_compare("j", "/a.wav", _klangio(), 4.0, runner=lambda *_a: _btc_data())
+    assert out["chords_shadow"]["ok"] is True
+    assert json.loads(json.dumps(out, allow_nan=False)) == out
+
+
 # ------------------------------------------------------------------ the hook
 
 
@@ -332,6 +356,17 @@ def test_even_a_broken_shadow_module_cannot_fail_the_hook(hook, monkeypatch):
     assert shadow == {}
 
 
+def test_nan_probe_duration_leaves_the_job_result_identical(hook, monkeypatch):
+    run, uploads = hook
+    baseline = run()
+    base_body = uploads[-1]
+    monkeypatch.setattr(pipeline, "_probe_duration_sec", lambda _p: float("nan"))
+    shadow: dict = {}
+    assert run(shadow) == baseline
+    assert uploads[-1] == base_body, "play.chords.json stays Klangio's"
+    assert shadow == {"chords_shadow": NON_FINITE}
+
+
 def test_klangio_failure_means_no_shadow(hook):
     run, _ = hook
     run.provider.recognize.side_effect = RuntimeError("klangio down")
@@ -421,6 +456,31 @@ def test_flag_on_with_nothing_to_report_adds_nothing(monkeypatch):
     monkeypatch.setenv("CHORDS_SHADOW_BTC", "true")
     seen = _drive_hook(monkeypatch, lambda *a, shadow_out=None: {"chords": "ok", "reason": None})
     assert _extracting(seen) == [{"chords": "ok"}]
+
+
+@pytest.mark.parametrize("case", ["nan_duration", "inf_majmin"])
+def test_flag_on_non_finite_shadow_keeps_the_job_and_writes_strict_json(monkeypatch, case):
+    monkeypatch.setenv("CHORDS_SHADOW_BTC", "1")
+    monkeypatch.setattr(cs, "run_btc_child", lambda *_a: _btc_data())
+    duration = 4.0
+    if case == "nan_duration":
+        duration = float("nan")
+    else:
+        monkeypatch.setattr(cs, "majmin_agreement", lambda *_a: float("inf"))
+
+    def hook_fn(job_id, *a, shadow_out=None):
+        pipeline._run_chord_shadow(job_id, "klangio", _klangio(), "/a.wav", duration, shadow_out)
+        return {"chords": "ok", "reason": None}
+
+    seen = _drive_hook(monkeypatch, hook_fn)
+    assert seen["failed"] == [] and seen["status"][-1] == "done"
+    assert ("record", 1) in seen["calls"] and ("stems", 6) in seen["calls"]
+    rows = _extracting(seen)
+    assert rows == [{"chords": "ok", "chords_shadow": NON_FINITE}]
+    # what the extracting row insert receives is valid strict JSON
+    assert json.loads(json.dumps(rows[0], allow_nan=False)) == rows[0]
+    for _s, _p, d in seen["events"]:
+        json.dumps(d, allow_nan=False)
 
 
 # ------------------------------------------------------------------ the real child

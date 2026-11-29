@@ -68,7 +68,13 @@ class IosCtx {
   addEventListener(t, cb) { if (t === 'statechange') this.listeners.push(cb); }
   removeEventListener(t, cb) { this.listeners = this.listeners.filter((x) => x !== cb); }
   setState(s) { this.state = s; for (const cb of this.listeners) cb(); }
-  createGain() { return node({ gain: param(1) }); }
+  createGain() {
+    // `set` records only setValueAtTime: the value a gain is CREATED with
+    // (startVoices' fade ramps to the target later, which would hide it).
+    const g = node({ gain: { ...param(1), sets: [], setValueAtTime(v) { this.sets.push(v); this.value = v; return this; } } });
+    (this.gains ??= []).push(g);
+    return g;
+  }
   createMediaStreamDestination() { return node({ kind: 'stream-dest', stream: { id: 'ms' } }); }
   createBufferSource() {
     const s = node({
@@ -308,5 +314,60 @@ test('#545 iOS: a context that runs again without a statechange event is not blo
   await sleep(RESUME_WATCH_MS + 50);
   assert.equal(r.engine.getSnapshot().status, 'playing');
   assert.equal(r.engine.getSnapshot().audioBlocked, undefined);
+  r.done();
+});
+
+test('#545 PR #562 R1: a rebuild keeps the mix (gain, mute, solo) on the new gain nodes', async () => {
+  const r = await rig();
+  r.engine.setGain('drums', 0.3);
+  r.engine.setGain('bass', 0.6);
+  r.engine.setMute('vocals', true);
+  r.onPlay();
+  r.ctx().currentTime += 1.05;
+  r.onPause();
+  await settle();
+  const first = r.ctx();
+  first.setState('interrupted');
+  first.stuck = true;
+  first.rejects = true;
+  r.onPlay();
+  await settle();
+  assert.equal(r.engine.getSnapshot().audioBlocked, true);
+  r.onPlay(); // the rebuild tap
+  assert.equal(r.ctxs.length, 2);
+  const created = r.ctx().gains.filter((g) => g.gain.sets.length > 0).map((g) => g.gain.sets[0]);
+  assert.equal(created.length, PLAYABLE_STEMS.length, 'one gain per stem on the new context');
+  const want = PLAYABLE_STEMS.map((n) => (n === 'drums' ? 0.3 : n === 'bass' ? 0.6 : n === 'vocals' ? 0 : 1));
+  assert.deepEqual(created, want, 'each new gain starts at the current mix, not at 1');
+  r.engine.pause();
+  // Solo survives a rebuild too: only the soloed stem is open.
+  r.engine.setSolo('guitar', true);
+  r.ctx().setState('interrupted');
+  r.ctx().stuck = true;
+  r.ctx().rejects = true;
+  r.onPlay();
+  await settle();
+  r.onPlay();
+  assert.equal(r.ctxs.length, 3);
+  const solo = r.ctx().gains.filter((g) => g.gain.sets.length > 0).map((g) => g.gain.sets[0]);
+  assert.deepEqual(solo, PLAYABLE_STEMS.map((n) => (n === 'guitar' ? 1 : 0)), 'solo kept');
+  r.done();
+});
+
+test('#545 PR #562 R1: Play on a closed context rebuilds it inside the tap', async () => {
+  const r = await rig({ phone: true });
+  r.onPlay();
+  r.ctx().currentTime += 2.05;
+  r.onPause();
+  await settle();
+  const first = r.ctx();
+  first.state = 'closed'; // e.g. the OS tore it down; resume() would reject
+  r.onPlay();
+  assert.equal(r.ctxs.length, 2, 'a new AudioContext');
+  assert.notEqual(r.ctx(), first);
+  assert.equal(r.engine.getSnapshot().status, 'playing');
+  assert.ok(r.ctx().sounding());
+  assert.ok(Math.abs(r.ctx().live()[0].started.offset - 2) < 1e-9, 'same position');
+  assert.equal(r.el().paused, false, 'new element started in the tap');
   r.done();
 });

@@ -278,3 +278,35 @@ test('#545 iOS: a short interruption that resumes clears itself (no false block)
   assert.equal(r.engine.getSnapshot().audioBlocked, undefined);
   r.done();
 });
+
+test('#545 iOS: blocked, then the interruption ends on its own -> flag cleared, next Play reuses the context', async () => {
+  const r = await rig();
+  r.onPlay();
+  r.ctx().rejects = true;
+  r.ctx().stuck = true;
+  r.onPause();
+  await settle();
+  r.ctx().setState('interrupted');
+  r.onPlay();
+  await settle();
+  assert.equal(r.engine.getSnapshot().audioBlocked, true);
+  r.ctx().stuck = false;
+  r.ctx().setState('running'); // the OS gives the session back
+  assert.equal(r.engine.getSnapshot().audioBlocked, undefined, 'the hint goes away');
+  r.onPlay();
+  assert.equal(r.ctxs.length, 1, 'no needless rebuild');
+  assert.ok(r.ctx().sounding());
+  r.done();
+});
+
+test('#545 iOS: a context that runs again without a statechange event is not blocked by the watch', async () => {
+  const r = await rig();
+  r.ctx().state = 'suspended';
+  r.ctx().stuck = true; // the tap's resume() does nothing visible ...
+  r.onPlay();
+  r.ctx().state = 'running'; // ... then it runs, with no event (older engines)
+  await sleep(RESUME_WATCH_MS + 50);
+  assert.equal(r.engine.getSnapshot().status, 'playing');
+  assert.equal(r.engine.getSnapshot().audioBlocked, undefined);
+  r.done();
+});

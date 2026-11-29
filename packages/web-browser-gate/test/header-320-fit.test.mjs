@@ -125,6 +125,7 @@ async function measure(browser, built, width, c, extraCss = '') {
       const items = [...document.querySelectorAll('.sin-item')].filter((e) => getComputedStyle(e).display !== 'none');
       return {
         wm: box(wm),
+        wmFont: getComputedStyle(wm).fontSize,
         wmClipped: wm.scrollWidth > wm.clientWidth + 0.5,
         brand: box(document.querySelector('.sin-brand')),
         items: items.map((e) => ({ text: e.textContent, ...box(e) })),
@@ -173,6 +174,19 @@ for (const [font, extra] of [['system font', ''], ['wider labels', WIDER]]) {
           assert.ok(it.l >= -0.5 && it.r <= m.vw + 0.5, `${c.name}: "${it.text}" is off-screen`);
         }
         if (m.items.some((it) => it.t >= m.wm.b - 0.5)) wrapped++;
+      }
+    });
+  }
+}
+
+for (const [font, extra] of [['system font', ''], ['wider labels', WIDER]]) {
+  for (const width of [320, 340]) {
+    test(`${width}px, ${font}: the wordmark is the same size as at 360px`, async () => {
+      for (const c of CASES) {
+        const ref = await measure(browser, shipped, 360, c, extra);
+        const m = await measure(browser, shipped, width, c, extra);
+        assert.equal(m.wmFont, ref.wmFont, `${c.name}: wordmark font-size ${m.wmFont} at ${width}px, ${ref.wmFont} at 360px`);
+        assert.ok(Math.abs(m.wm.w - ref.wm.w) <= 0.5, `${c.name}: wordmark ${m.wm.w}px wide at ${width}px, ${ref.wm.w}px at 360px`);
       }
     });
   }

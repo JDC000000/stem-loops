@@ -79,9 +79,19 @@ if "/files" in path and "/pulls/" in path:
 HEAD, MERGE, BASE_SHA, UPD = "a" * 40, "b" * 40, st.get("main_head", "c" * 40), "d" * 40
 merged = os.path.exists(st_path + ".merged")
 # v2.0: the v3/main head (BASE_SHA before the fake gate merges, MERGE after) and its check-runs
+REQ = ["Lint", "Tests", "Types drift check", "Fixture pipeline (stub)", "RLS gate (SL-B26 #1)", "Web build", "Browser journeys (real Chromium)",
+       "Worker tests (PG 17 = production parity)", "Migrations on a Supabase-like Postgres (PG 16)", "Migrations on a Supabase-like Postgres (PG 17)"]
+if path == R + "rules/branches/v3/main" and method == "GET":
+    if st.get("fail_rules"): fail("HTTP 403: Resource not accessible by integration")
+    ctx = st.get("rules_contexts", REQ)
+    out([{"type": "deletion"}, {"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": x} for x in ctx]}}])
 if path == R + "git/ref/heads/v3/main" and method == "GET":
     if st.get("fail_main_ref"): fail("HTTP 404: Not Found")
+    if st.get("move_main_after_dry") and os.path.exists(st_path + ".gate.log") and not merged:
+        out({"object": {"sha": "f" * 40}})
     out({"object": {"sha": MERGE if merged else BASE_SHA}})
+if path == R + "pulls/500" and method == "GET" and "pr_title" in st and not (st.get("tail") or st.get("prep") or st.get("ready_ok")):
+    out({"title": st["pr_title"]})
 if "/check-runs" in path:
     sha = path.split("/commits/")[1].split("/")[0]
     st.setdefault("ci_reads", []).append(sha)
@@ -100,12 +110,19 @@ if "/check-runs" in path:
         else:
             kind = st.get("base_ci", "green")
     if kind == "error": fail("HTTP 404: Not Found")
-    runs = [{"status": "completed", "conclusion": "success"} for _ in range(12)]
+    runs = [{"name": n, "status": "completed", "conclusion": "success"} for n in REQ + ["Alphabet drift check", "Python syntax (compileall)"]]
     if kind == "red": runs[3]["conclusion"] = "failure"
     if kind == "unknown": runs[3] = {"status": "in_progress", "conclusion": None}
     if kind == "red_partial": runs[3]["conclusion"] = "failure"; runs[5] = {"status": "in_progress", "conclusion": None}
-    if kind == "few": runs = runs[:4]
-    out({"check_runs": runs})
+    if kind == "few": runs = runs[:4]                      # 4 runs, all green: not enough (names + floor)
+    if kind == "no_browser": runs[6]["name"] = "Browser journeys (renamed)"   # 12 green runs, a required name missing
+    if kind == "browser_skipped": runs[6]["conclusion"] = "skipped"
+    if kind == "two": runs = [runs[0], runs[6]]           # with rules_contexts = those two: names ok, count floor fails
+    if kind in ("paged", "paged_red"):                     # 150 runs over two pages; a failure only on page 2
+        runs = runs + [{"name": f"extra {i}", "status": "completed", "conclusion": "success"} for i in range(138)]
+        if kind == "paged_red": runs[140]["conclusion"] = "failure"
+    pg = int(path.split("page=")[-1]) if "&page=" in path else 1
+    out({"total_count": len(runs), "check_runs": runs[100 * (pg - 1):100 * pg]})
 if st.get("prep"):  # v2.0 prepare mode: update-branch moves the head from HEAD to UPD
     if path == R + "pulls/500" and method == "GET": out({"head": {"sha": st.get("pr_head", HEAD)}})
     if path.startswith(R + "compare/v3/main..."): out({"behind_by": st.get("behind", 0)})
@@ -118,7 +135,7 @@ if st.get("prep"):  # v2.0 prepare mode: update-branch moves the head from HEAD 
 if st.get("tail"):
     if path.endswith("/ccr/ready_for_review") and method == "POST": out({"draft": False})
     if path == R + "pulls/500" and method == "GET":
-        out({"head": {"sha": HEAD}, "merged": merged, "merge_commit_sha": MERGE if merged else None})
+        out({"head": {"sha": HEAD}, "merged": merged, "merge_commit_sha": MERGE if merged else None, "title": st.get("pr_title", "scripts: x")})
     if path.startswith(R + "compare/v3/main..."): out({"behind_by": st.get("behind_after_wait", 0) if HEAD in st.get("ci_reads", []) else 0})
     if path == R + "issues/500/comments" and method == "POST":
         st.setdefault("pr_posts", []).append(fields["body"]); out({"id": 1})
@@ -546,6 +563,9 @@ class TailBase(Harness):
 
     def go(self, extra=None, **st):
         # v2.0: these tests keep the foreground main-CI watch (MAINCI_WATCH=fg); BackgroundWatch covers the default
+        for ext in (".merged", ".gate.log", ".git.log"):  # each go() starts unmerged
+            if os.path.exists(self.state + ext):
+                os.remove(self.state + ext)
         return self.run_sm("23B", self.NOW, tail=True, extra={"MAINCI_WATCH": "fg", **(extra or {})}, **st)
 
 
@@ -835,10 +855,22 @@ class MainGateClaim(Harness):
         self.assertEqual(self.run_sm("23A", self.NOW, cm, args=["ack", "70"]).returncode, 2)
 
     def test_redfix_waives_only_the_head(self):
-        self.assertClaimed(self.run_sm("23A", self.NOW, base_ci="red", extra={"REDFIX": C40}))
-        self.assertRefused(self.run_sm("23A", self.NOW, base_ci="red", extra={"REDFIX": E40}), rc=15)
+        rv = 'Revert "x (#600)"'
+        self.assertClaimed(self.run_sm("23A", self.NOW, base_ci="red", pr_title=rv, extra={"REDFIX": C40}))
+        self.assertRefused(self.run_sm("23A", self.NOW, base_ci="red", pr_title=rv, extra={"REDFIX": E40}), rc=15)
         cm = [c(70, at("14:00"), f"MAINCI 23B {C40} RED failure")]
-        self.assertClaimed(self.run_sm("23A", self.NOW, cm, extra={"REDFIX": C40}))
+        self.assertClaimed(self.run_sm("23A", self.NOW, cm, pr_title="fix(main-red): y", extra={"REDFIX": C40}))
+
+    def test_redfix_needs_fix_or_revert_title(self):
+        for title in ("scripts: x", "fix(web): y", "revert x", " Revert x", "Reverts x", "fix(main): z"):
+            with self.subTest(title=title):
+                p = self.run_sm("23A", self.NOW, base_ci="red", pr_title=title, extra={"REDFIX": C40})
+                self.assertRefused(p, rc=15, text="REDFIX refused")
+        # the guard applies whenever REDFIX is set, even if main is green
+        self.assertRefused(self.run_sm("23A", self.NOW, pr_title="scripts: x", extra={"REDFIX": C40}), rc=15, text="REDFIX refused")
+
+    def test_redfix_title_unreadable(self):
+        self.assertRefused(self.run_sm("23A", self.NOW, base_ci="red", extra={"REDFIX": C40}), rc=11, text="title unreadable")
 
     def test_redfix_must_be_full_sha(self):
         for v in ("ccccccc", "yes", C40.upper()):
@@ -893,13 +925,69 @@ class MainGateMerge(TailBase):
         self.assertNotMerged(p, 15, "v3/main ccccccc RED")
 
     def test_redfix_merges_onto_red_head(self):
-        p = self.go(base_ci="red", extra={"REDFIX": C40})
+        p = self.go(base_ci="red", pr_title='Revert "x"', extra={"REDFIX": C40})
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertIn("REDFIX", p.stdout)
         self.assertEqual(len(self.side(".gate.log")), 2)
 
     def test_redfix_still_waits_for_complete_ci(self):
-        self.assertNotMerged(self.go(base_ci="unknown", extra={"REDFIX": C40}), 14, "v3/main ccccccc CI not green")
+        self.assertNotMerged(self.go(base_ci="unknown", pr_title='Revert "x"', extra={"REDFIX": C40}), 14, "v3/main ccccccc CI not green")
+
+    def test_redfix_partial_red_not_waived(self):
+        # v2.1 (R1 haiku #3): a red head with runs still in progress is not complete: REDFIX waits, then exit 14
+        self.assertNotMerged(self.go(base_ci="red_partial", pr_title='Revert "x"', extra={"REDFIX": C40}), 14,
+                             "v3/main ccccccc CI not complete for REDFIX")
+        # ... and once it completes red, the waiver applies
+        p = self.go(base_ci_seq=["red_partial", "red_partial", "red"], pr_title='Revert "x"', extra={"REDFIX": C40})
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+
+    def test_redfix_other_sha_at_merge_step(self):
+        # R1 sonnet surviving mutant: the merge-step waiver must compare REDFIX with the head, not just check it is set
+        rv = 'Revert "x"'
+        p = self.go(base_ci_seq=["green", "red"], pr_title=rv, extra={"REDFIX": E40})
+        self.assertNotMerged(p, 15, "v3/main ccccccc RED")
+        p = self.go(inject_on_pr_ci=f"MAINCI 23A {C40} RED failure", pr_title=rv, extra={"REDFIX": E40})
+        self.assertNotMerged(p, 15, "v3/main ccccccc RED")
+
+    def test_four_green_runs_do_not_pass(self):
+        # R1 haiku #1: a count heuristic is not "green": 4 all-green runs, a missing required name, a skipped required check
+        for kind in ("few", "no_browser", "browser_skipped"):
+            with self.subTest(kind=kind):
+                for ext in (".merged", ".gate.log", ".git.log"):
+                    if os.path.exists(self.state + ext):
+                        os.remove(self.state + ext)
+                self.assertNotMerged(self.go(base_ci_seq=["green", kind], extra={"BASE_WAIT_SECS": "60"}), 14, "v3/main ccccccc CI not green")
+                p = self.go(pr_ci=kind)
+                self.assertEqual(p.returncode, 6, p.stdout + p.stderr)
+                self.assertEqual(self.side(".gate.log"), [])
+
+    def test_count_floor_kept_when_ruleset_is_small(self):
+        st = dict(rules_contexts=["Lint", "Browser journeys (real Chromium)"])
+        self.assertNotMerged(self.go(base_ci_seq=["green", "two"], extra={"BASE_WAIT_SECS": "60"}, **st), 14, "v3/main ccccccc CI not green")
+        self.assertEqual(self.go(**st).returncode, 0)
+
+    def test_browser_journeys_required_even_if_ruleset_omits_it(self):
+        p = self.go(base_ci_seq=["green", "no_browser"], rules_contexts=["Lint"], extra={"BASE_WAIT_SECS": "60"})
+        self.assertNotMerged(p, 14, "v3/main ccccccc CI not green")
+
+    def test_ruleset_unreadable_uses_named_fallback(self):
+        self.assertEqual(self.go(fail_rules=True).returncode, 0)
+        p = self.go(fail_rules=True, base_ci_seq=["green", "no_browser"], extra={"BASE_WAIT_SECS": "60"})
+        self.assertNotMerged(p, 14, "v3/main ccccccc CI not green")
+
+    def test_all_pages_read(self):
+        self.assertEqual(self.go(base_ci="paged").returncode, 0)
+        self.assertNotMerged(self.go(base_ci_seq=["green", "paged_red"]), 15, "v3/main ccccccc RED")
+
+    def test_main_moves_before_real_gate(self):
+        # R1 haiku #4 (TOCTOU): v3/main is re-read right before the real gate; a moved head RELEASEs + exit 14, no real run
+        p = self.go(move_main_after_dry=True)
+        self.assertEqual(p.returncode, 14, p.stdout + p.stderr)
+        self.assertEqual(self.posts[-1], "RELEASE 23B #500 not merged (v3/main moved ccccccc → fffffff after the base gate; re-run)")
+        gl = self.side(".gate.log")
+        self.assertEqual(len(gl), 1, gl)
+        self.assertTrue(gl[0].startswith("DRY_RUN=1 "), gl)
+        self.assertFalse(os.path.exists(self.state + ".merged"))
 
     def test_behind_after_wait(self):
         self.assertNotMerged(self.go(behind_after_wait=1), 5, "behind v3/main")
@@ -1001,10 +1089,16 @@ class Watch(Harness):
         self.w(main_ci="green")
         self.assertClaimed(self.run_sm("23B", at("17:00"), cm + self.st["comments"][-1:], main_head=B40, main_ci="green"), tag="23B")
 
+    def test_four_green_runs_are_not_green(self):
+        p = self.w(main_ci="few")
+        self.assertEqual(p.returncode, 10, p.stdout + p.stderr)
+        self.assertTrue(self.posts[0].startswith(f"MAINCI 23A {B40} unknown 4"), self.posts)
+
     def test_unknown(self):
         p = self.w(main_ci="unknown")
         self.assertEqual(p.returncode, 10, p.stdout + p.stderr)
-        self.assertEqual(self.posts, [f"MAINCI 23A {B40} unknown 12"])
+        self.assertEqual(len(self.posts), 1, self.posts)  # v2.1 detail names the required checks not yet green
+        self.assertEqual(self.posts[0], f"MAINCI 23A {B40} unknown 12 missing:Fixture_pipeline_(stub)")
 
     def test_usage(self):
         for argv in (["watch"], ["watch", "bbbbbbb"], ["watch", B40, "x"]):

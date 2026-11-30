@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
-# session-merge.sh v2.0 (2026-11-30, 25A, Jon LEDGER-25A row 83, M7): (1) main CI is watched in the BACKGROUND after the merge: the run
+# session-merge.sh v2.1 (2026-11-30, 25A, AG2 R1 fixes): "green" = every required check of the v3/main ruleset (REST rules/branches/v3/main;
+#   named fallback list if unreadable; "Browser journeys (real Chromium)" always) present by name with conclusion success, plus the ≥10-run
+#   floor, all check-run pages read; REDFIX needs a PR title starting "Revert " or "fix(main-red)" (else exit 15) and a COMPLETE red head
+#   (else exit 14); v3/main is re-read right before the real gate and a moved head RELEASEs + exit 14 (TOCTOU).
+#   v2.0 (2026-11-30, 25A, Jon LEDGER-25A row 83, M7): (1) main CI is watched in the BACKGROUND after the merge: the run
 #   RELEASEs at once, then a detached `watch <merge sha>` records "MAINCI <tag> <sha> green|RED|unknown <detail>" on #414 and in
 #   $BASE/mainci.log. Every NEW claim (both sessions) re-derives "is main red" from GitHub (check-runs of the current v3/main head) plus
 #   those records, and refuses while it is RED (exit 15). Pending/unknown main CI does not block the claim; it blocks the MERGE step: under
@@ -31,7 +35,8 @@
 #   ignored so old commands keep working; it never waived a DEPLOY slot, the freeze or a live claim) · BLOCKER=<issue no.> to merge an apps/** PR after the freeze ·
 #   ACK_SINCE=<ISO time> cutoff for the unread-note guard (default: the oldest comment of the two-page window) ·
 #   REDFIX=<full sha> (v2.0) the CURRENT v3/main head whose RED CI this fix/revert PR repairs (M-5): waives that head's red at the claim
-#   and the merge step only, and still needs the head's CI complete · MAINCI_WATCH=bg|fg (default bg) · BASE_WAIT_SECS (default CI_WATCH_SECS).
+#   and the merge step only; the merge step waives it only once the head's CI is complete (v2.1), and the PR title must start with
+#   "Revert " or "fix(main-red)" (v2.1, else exit 15) · MAINCI_WATCH=bg|fg (default bg) · BASE_WAIT_SECS (default CI_WATCH_SECS).
 # Tags: 23A/23B-style or Jon ("DEPLOY Jon <sha7> until …" ended by "RELEASE DEPLOY Jon …" or "RELEASE Jon …"). Untagged CLAIM/DEPLOY
 #   lines count as another session's and last until their "until"; a RELEASE without a session tag releases nothing.
 # Protocol (see the CONFIG section): an A or a B session may claim at any time (v1.5), but refuses a window touching a DEPLOY slot and another session's live CLAIM/DEPLOY
@@ -52,7 +57,7 @@
 #   MERGES, AGENTS.md M-5; fg/watch only) · 10 main CI unknown/timeout after merge (fg/watch only, or the background watch could not
 #   start) · 11 #414 / v3/main head unreadable or a #414 post failed · 12 merged but our RELEASE post failed (post it by hand) ·
 #   13 unread NOTE/PROTOCOL/QUEUE on #414 (ACK it first) · 14 (v2.0) v3/main head CI not complete+green at the merge step (pending,
-#   unreadable or wait timed out; RELEASEd, not merged: re-run) · 15 (v2.0) v3/main RED: claim refused, or merge step refused after a
+#   unreadable or wait timed out, REDFIX head not complete, or v3/main moved before the real gate; RELEASEd, not merged: re-run) · 15 (v2.0) v3/main RED: claim refused, or merge step refused after a
 #   RELEASE — STOP ALL MERGES (M-5); only the fix/revert PR runs, with REDFIX=<head sha>.
 # A trap releases our claim on any exit; kill -9 or a box restart cannot be trapped: after a restart read #414 and release by hand.
 # The trap's "INFO <tag> #P window abandoned" post is neither a protocol line nor an unread-note line (needs no ACK).
@@ -97,18 +102,38 @@ recent(){ local f; f=$(firstlines) || return 1; grep -E '^[^|]*\|(CLAIM|RELEASE|
 # post a #414 line once; on an ambiguous error, read back before retrying (no double CLAIM/RELEASE/ACK)
 post414(){ local body=$1 i; for i in 1 2 3; do gh api -X POST repos/$R/issues/414/comments -f body="$body" --jq .id >/dev/null 2>"$TMP/p.err" && return 0
   sleep 10; firstlines 2>/dev/null | cut -d'|' -f2- | grep -qxF -- "$body" && return 0; done; cat "$TMP/p.err" >&2; return 1; }
-cistate(){ # → "green N" | "red …" | "unknown …"  (waits up to CI_WATCH_SECS for every run to complete)
-  local S=$1 o i; for i in $(seq 1 $(( CI_WATCH_SECS / 20 ))); do o=$(g "repos/$R/commits/$S/check-runs?per_page=100" --jq '"\([.check_runs[]|select(.status!="completed")]|length) \(.check_runs|length)"') || { sleep 20; continue; }
-    set -- $o; [ "$1" = 0 ] && [ "$2" -ge 10 ] && break; sleep 20; done
-  o=$(g "repos/$R/commits/$S/check-runs?per_page=100" --jq '[.check_runs[]|{s:.status,c:(.conclusion//"none")}] as $r | if ($r|length)<10 or ([$r[]|select(.s!="completed")]|length)>0 then "unknown \($r|length)" elif ([$r[]|select(.c!="success" and .c!="skipped" and .c!="neutral")]|length)>0 then "red " + ([$r[]|.c]|unique|join(",")) else "green \($r|length)" end') || o="unknown read-error"
+# v2.1 required checks: the contexts of the v3/main ruleset's required_status_checks (REST rules/branches/v3/main), plus "Browser journeys
+# (real Chromium)" always; if the ruleset is unreadable or lists none, this named fallback list (= the ruleset on 2026-11-30).
+REQ_FALLBACK=("Lint" "Tests" "Types drift check" "Fixture pipeline (stub)" "RLS gate (SL-B26 #1)" "Web build" "Browser journeys (real Chromium)"
+  "Worker tests (PG 17 = production parity)" "Migrations on a Supabase-like Postgres (PG 16)" "Migrations on a Supabase-like Postgres (PG 17)")
+req_checks(){ local r; [ -s "$TMP/req.json" ] && return 0
+  r=$(g repos/$R/rules/branches/v3/main --jq '.[]|select(.type=="required_status_checks")|.parameters.required_status_checks[].context' 2>/dev/null) || r=""
+  if [ -z "$r" ]; then r=$(printf '%s\n' "${REQ_FALLBACK[@]}"); fi
+  printf '%s\nBrowser journeys (real Chromium)\n' "$r" | grep -v '^$' | jq -R . | jq -sc 'unique' > "$TMP/req.json"; }
+runs_of(){ # $1 sha → $TMP/cr.json = every check-run of the commit (per_page=100, all pages); rc 1 on a read error
+  local p=1 n; rm -f "$TMP"/crp.*.json
+  while :; do g "repos/$R/commits/$1/check-runs?per_page=100&page=$p" --jq '.check_runs' > "$TMP/crp.$p.json" || return 1
+    n=$(jq 'length' "$TMP/crp.$p.json") || return 1; [ "$n" -lt 100 ] && break; p=$((p+1)); [ "$p" -gt 20 ] && return 1; done
+  jq -s 'add' "$TMP"/crp.*.json > "$TMP/cr.json"; }
+ci_once(){ # ONE read, no wait → "green N" (≥10 runs, none running, every required check present by name with conclusion success, no
+  # failing run) | "red <conclusions>" (complete: none running, ≥10 runs, every required name present) | "red-partial <conclusions>"
+  # (a completed failing run while CI is not complete) | "pending N [missing:…]" | "unknown read-error"
+  local o; req_checks && runs_of "$1" || { echo "unknown read-error"; return; }
+  o=$(jq -r --slurpfile req "$TMP/req.json" '$req[0] as $q | [.[]|{n:.name,s:.status,c:(.conclusion//"none")}] as $r
+    | ([$r[]|select(.s=="completed" and .c!="success" and .c!="skipped" and .c!="neutral")]) as $bad
+    | ([$r[]|select(.s!="completed")]|length) as $run
+    | ($q - [$r[]|select(.s=="completed" and .c=="success")|.n]) as $miss
+    | ($q - [$r[]|select(.s=="completed")|.n]) as $absent
+    | (($r|length)>=10 and $run==0 and ($absent|length)==0) as $complete
+    | if ($bad|length)>0 then (if $complete then "red " else "red-partial " end) + ([$r[]|select(.s=="completed")|.c]|unique|join(","))
+      elif ($r|length)<10 or $run>0 or ($miss|length)>0 then "pending \($r|length)" + (if ($miss|length)>0 then " missing:" + ($miss|join(";")|gsub(" ";"_")) else "" end)
+      else "green \($r|length)" end' "$TMP/cr.json") && [ -n "$o" ] || o="unknown read-error"
+  echo "$o"; }
+cistate(){ # → "green N" | "red …" | "red-partial …" | "unknown …"  (waits up to CI_WATCH_SECS for CI to be complete)
+  local S=$1 o i; for i in $(seq 1 $(( CI_WATCH_SECS / 20 ))); do o=$(ci_once "$S"); [[ "$o" == green* || "$o" == "red "* ]] && break; sleep 20; done
+  o=$(ci_once "$S"); case "$o" in pending*) o="unknown ${o#pending }";; esac
   echo "$o"; }
 # ---- v2.0 main-CI gate helpers ----
-ci_once(){ # ONE read, no wait → "red <conclusions>" (any completed failing run, even while others run) | "pending N" | "green N" | "unknown read-error"
-  local o; o=$(g "repos/$R/commits/$1/check-runs?per_page=100" --jq '[.check_runs[]|{s:.status,c:(.conclusion//"none")}] as $r
-    | ([$r[]|select(.s=="completed" and .c!="success" and .c!="skipped" and .c!="neutral")]) as $bad
-    | if ($bad|length)>0 then "red " + ([$r[]|select(.s=="completed")|.c]|unique|join(","))
-      elif ($r|length)<10 or ([$r[]|select(.s!="completed")]|length)>0 then "pending \($r|length)" else "green \($r|length)" end') && [ -n "$o" ] || o="unknown read-error"
-  echo "$o"; }
 main_head(){ local s; s=$(g repos/$R/git/ref/heads/v3/main --jq .object.sha) && [[ "$s" =~ ^[0-9a-f]{40}$ ]] && echo "$s"; }
 # MAINCI records, oldest first, as "epoch sha STATE": #414 first lines "MAINCI <tag> <sha40> green|RED|unknown …" + $BASE/mainci.log
 mainci_records(){ local f ca ln; f=$(firstlines) || return 1
@@ -266,6 +291,9 @@ shared_warn
 notes_gate pre
 why=$(protocol_block) && { log "protocol: $why"; exit 3; }
 # v2.0 main-CI gate at the claim: re-derived from GitHub (+ MAINCI records) every time; RED refuses, pending/unknown is left to the merge step
+# v2.1: REDFIX is only for a fix/revert PR: its title must start with "Revert " or "fix(main-red)"
+if [ -n "${REDFIX:-}" ]; then T=$(g repos/$R/pulls/$P --jq .title) || { log "#$P title unreadable"; exit 11; }
+  [[ "$T" == "Revert "* || "$T" == "fix(main-red)"* ]] || { log "REDFIX refused: #$P title must start with \"Revert \" or \"fix(main-red)\" (is: $T)"; exit 15; }; fi
 MH=$(main_head) || { log "v3/main head unreadable"; exit 11; }
 MS=$(ci_once "$MH"); why=$(main_red "$MH" "$MS"); rc=$?
 [ $rc -eq 2 ] && { log "cannot read #414"; exit 11; }
@@ -291,9 +319,12 @@ UE=$(epoch "${U/Z/:00Z}"); n=$(( (UE - 300 - $(now)) / 20 )); cap=$(( ${BASE_WAI
 MS="unknown not-read"
 for i in $(seq 0 $n); do [ "$i" -gt 0 ] && sleep 20
   MH2=$(main_head) || { MS="unknown head-unreadable"; continue; }; MH=$MH2
-  MS=$(ci_once "$MH"); [[ "$MS" == green* || "$MS" == red* ]] && break; done
+  MS=$(ci_once "$MH"); [[ "$MS" == green* || "$MS" == "red "* ]] && break
+  [[ "$MS" == red-partial* ]] && [ "${REDFIX:-}" != "$MH" ] && break; done   # REDFIX: a red head must be COMPLETE before it is waived
 case "$MS" in
-  red*) if [ "${REDFIX:-}" = "$MH" ]; then log "REDFIX: v3/main ${MH:0:7} CI $MS — waived for this fix/revert PR only (M-5)"
+  red-partial*) if [ "${REDFIX:-}" = "$MH" ]; then fin "not merged (v3/main ${MH:0:7} CI not complete for REDFIX: $MS)"; exit 14; fi
+        log "MAIN RED — stop all merges (M-5): v3/main ${MH:0:7} CI $MS"; fin "not merged (v3/main ${MH:0:7} RED)"; exit 15;;
+  "red "*) if [ "${REDFIX:-}" = "$MH" ]; then log "REDFIX: v3/main ${MH:0:7} CI $MS — waived for this fix/revert PR only (M-5)"
         else log "MAIN RED — stop all merges (M-5): v3/main ${MH:0:7} CI $MS"; fin "not merged (v3/main ${MH:0:7} RED)"; exit 15; fi;;
   green*) why=$(main_red "$MH" "$MS"); rc=$?
         [ $rc -eq 2 ] && { fin "not merged (#414 unreadable)"; log "cannot read #414"; exit 11; }
@@ -319,6 +350,9 @@ DRY_RUN=1 JON_ROW=$JR JON_PR=$P bash "$GATE" $P "$RV1" $RS "$RV2" > $DR 2>&1; dr
 { [ "$drc" = 0 ] && grep -qxF "DRY_RUN fail=0 (no merge)" $DR; } || { fin "not merged (DRY_RUN rc=$drc)"; exit 7; }
 (echo '```'; cat $DR; echo '```') > "$TMP/dr$P.md"
 for f in "$RV1" "$RV2" "$TMP/dr$P.md"; do gh api -X POST repos/$R/issues/$P/comments -F body=@"$f" --jq .id >/dev/null || { fin "not merged (could not post $(basename "$f") on the PR)"; exit 7; }; done
+# v2.1 TOCTOU: the head this PR merges onto must still be the one whose CI was checked, right before the real gate (PUT merge)
+MH3=$(main_head) || MH3="unreadable"
+[ "$MH3" = "$MH" ] || { fin "not merged (v3/main moved ${MH:0:7} → ${MH3:0:7} after the base gate; re-run)"; exit 14; }
 JON_ROW=$JR JON_PR=$P bash "$GATE" $P "$RV1" $RS "$RV2" 2>&1 | tail -3
 M=$(g repos/$R/pulls/$P --jq 'if .merged then .merge_commit_sha else "" end') || { fin "merge state UNKNOWN (PR read failed; check #$P by hand)"; exit 8; }
 [ -n "$M" ] || { fin "not merged (gate/PUT)"; exit 8; }

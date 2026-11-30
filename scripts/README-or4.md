@@ -247,8 +247,15 @@ SESSION_TAG=25A scripts/session-merge.sh 602 <sha602> r1.md r2.md      # short c
   `RED` and the head is not yet green. A later `MAINCI … green` for the same sha clears (b): after a runner-error job is re-run green,
   run `watch <head sha>` once. Pending/unknown main CI does **not** block the claim (the claim is what lets the pipelined PR wait); it
   blocks the merge (fail closed).
+- **"Green" (v2.1):** every required check of the `v3/main` ruleset (`gh api repos/JDC000000/stem-loops/rules/branches/v3/main`, contexts of
+  `required_status_checks`; a named fallback list in the script if unreadable; `Browser journeys (real Chromium)` always) is present **by
+  name** with conclusion `success`, at least 10 check-runs exist (floor), none is still running and none failed. Every page of
+  check-runs is read (`per_page=100&page=N`). PR CI, the merge-step base gate and `watch` all use this rule.
 - **Fix/revert of a red main (M-5):** `REDFIX=<full sha of the red v3/main head>` waives that head's RED at the claim and at the merge
-  step for that one run; any other sha is refused (exit 15); the head's CI must still be complete.
+  step for that one run; any other sha is refused (exit 15). v2.1: the PR title must start with `Revert ` or `fix(main-red)` (else exit 15),
+  and the merge step waives only a **complete** red (runs still in progress: it waits, then exit 14).
+- **TOCTOU (v2.1):** `v3/main` is re-read right before the real gate run (the PUT merge); if it moved since the base gate, the run
+  RELEASEs and exits 14 (re-run).
 - The background watch is a detached copy of the script (`$BASE/mainci/watch-<sha>.sh`, log `…/watch-<sha>.log`). It dies at a box
   restart or the 2-hour limit (SL1/SL8); nothing depends on it finishing: GitHub check-runs are re-read at every claim and merge step.
 
@@ -280,11 +287,11 @@ SESSION_TAG=25A scripts/session-merge.sh 602 <sha602> r1.md r2.md      # short c
   merge: behind main after the base wait) · 6 PR CI not green · 7 DRY_RUN fail or gate fetch failed · 8 merge failed · 9 main CI RED
   (`watch` / fg; stop all merges, M-5) · 10 main CI unknown (`watch` / fg, or the background watch could not start: run `watch` by hand) ·
   11 #414 / v3/main head unreadable or a #414 post failed · 12 merged but RELEASE post failed (post by hand) · 13 unread #414 note ·
-  **14** v3/main head CI not complete+green at the merge step (RELEASEd, not merged; re-run) · **15** v3/main RED (claim refused, or
+  **14** v3/main head CI not complete+green at the merge step, REDFIX head red but not complete, or v3/main moved before the real gate (RELEASEd, not merged; re-run) · **15** v3/main RED (claim refused, or
   merge step refused after RELEASE): STOP ALL MERGES (M-5); only the fix/revert PR runs, with `REDFIX`.
 - #414 pages are written to files, never argv; every #414 post reads back after an error before retrying (no double CLAIM/RELEASE/ACK);
   a trap RELEASEs the claim on any exit (not on kill -9 or a restart: release by hand).
 - Tests: `python3 -m pytest scripts/test_session_merge.py -q` (offline; `gh`, `date`, `sleep` stubbed via PATH; claims at any time for A and B,
   DEPLOY slots (half-open edges), `ALLOW_WINDOW` ignored, live/untagged claims, unread notes + ACK, `ack` 5xx read-back, freeze with/without `apps/`, `packages/` or root-lockfile files, freeze end, protocol expiry,
-  shared-file warning, CI watch length; v2.0: main-RED claim gate from GitHub / #414 / local records, REDFIX, merge-step base wait,
+  shared-file warning, CI watch length; v2.0: main-RED claim gate from GitHub / #414 / local records, REDFIX (+ title guard, completeness), merge-step base wait, required checks by name + count floor + pagination, TOCTOU re-read,
   `prepare` (no claim, no post), `watch`, background watch). Not yet run by ci.yml (it lists other `scripts/test_*.py`).

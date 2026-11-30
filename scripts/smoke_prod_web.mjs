@@ -7,8 +7,10 @@
 //
 //   EXPECT_DPL=dpl_... node scripts/smoke_prod_web.mjs     # https://stem-loops.com
 //   EXPECT_DPL=dpl_... SMOKE_BASE_URL=https://www.stem-loops.com node scripts/smoke_prod_web.mjs
-// Only https://stem-loops.com and https://www.stem-loops.com are public: Vercel Deployment
-// Protection is ON for stem-loops-web, so a *.vercel.app URL answers with a Vercel login, not the app.
+// Usable targets are https://stem-loops.com and https://www.stem-loops.com. The script accepts any
+// http(s) origin (normBase does not block *.vercel.app), but Vercel Deployment Protection is ON for
+// stem-loops-web, so a *.vercel.app target fails at the Vercel login redirect. EXPECT_DPL is required
+// either way.
 //
 // BUILD IDENTITY: every HTML page Next serves carries the Vercel deployment id on its asset URLs
 // (`?dpl=dpl_...`). The script FAILs if a page carries none, or the pages disagree, or any page

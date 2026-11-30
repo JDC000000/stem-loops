@@ -171,12 +171,13 @@ const inside = (b, w, h) => !!b && b.top >= -0.5 && b.left >= -0.5 && b.bottom <
 const fmt = (b) => (b ? `${Math.round(b.top)}-${Math.round(b.bottom)}` : 'none');
 /**
  * Sibling targets that cover each other (#596): every pair of named boxes whose intersection is
- * more than `tol` px on BOTH axes. Empty boxes (display:none, 0x0) are skipped, so a hidden
- * label cannot be reported, and touching edges (0 px) are not an overlap. Returns one line per
+ * more than `tol` px on BOTH axes. Missing boxes (null) are skipped; an empty box (display:none,
+ * 0x0) can never be reported, as its intersection is <= 0 px on one axis; touching edges (0 px)
+ * are not an overlap. Returns one line per
  * pair: "+" and "Reset" overlap by 2.8x44.0px.
  */
 const overlapPairs = (boxes, tol = 0.5) => {
-  const live = boxes.filter((b) => !!b && b.right - b.left > 0 && b.bottom - b.top > 0);
+  const live = boxes.filter(Boolean);
   const out = [];
   for (let i = 0; i < live.length; i++) {
     for (let j = i + 1; j < live.length; j++) {

@@ -1,0 +1,225 @@
+// Sharding of the browser journeys across CI runners (journeys/shard.mjs, journeys/aggregate.mjs).
+// Pure + node built-ins only: NO playwright import, so the CI aggregator job runs this file with
+// plain `node --test` before it judges the shards (it has no pnpm install).
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { MAIN_JOURNEYS, IOS_JOURNEYS, selectJourneys } from '../journeys/engine.mjs';
+import {
+  aggregateShards,
+  DEFAULT_JOURNEY_WEIGHT_S,
+  JOURNEY_WEIGHTS_S,
+  parseShard,
+  partitionJourneys,
+  shardOf,
+} from '../journeys/shard.mjs';
+
+const ALL = [...MAIN_JOURNEYS];
+const AGG = fileURLToPath(new URL('../journeys/aggregate.mjs', import.meta.url));
+const RUN = fileURLToPath(new URL('../journeys/run.mjs', import.meta.url));
+
+test('parseShard: unset/blank = no sharding; "i/N" parses; anything else throws', () => {
+  assert.equal(parseShard(undefined), null);
+  assert.equal(parseShard(''), null);
+  assert.equal(parseShard('  '), null);
+  assert.deepEqual(parseShard('1/2'), { index: 1, total: 2 });
+  assert.deepEqual(parseShard(' 2/2 '), { index: 2, total: 2 });
+  assert.deepEqual(parseShard('1/1'), { index: 1, total: 1 });
+  for (const bad of ['0/2', '3/2', '1/0', '2', '1/2/3', 'a/b', '-1/2', '1.5/2', '01/2', '1 / 2']) {
+    assert.throws(() => parseShard(bad), /JOURNEY_SHARD/, bad);
+  }
+});
+
+test('every journey lands in exactly one shard, for every N from 1 to the suite size', () => {
+  for (let n = 1; n <= ALL.length; n++) {
+    const shards = partitionJourneys(ALL, n);
+    assert.equal(shards.length, n);
+    const flat = shards.flat();
+    assert.equal(flat.length, ALL.length, `N=${n}: total count`);
+    assert.deepEqual([...flat].sort(), [...ALL].sort(), `N=${n}: union is the suite`);
+    assert.equal(new Set(flat).size, ALL.length, `N=${n}: no duplicates`);
+    for (const s of shards) {
+      assert.ok(s.length > 0, `N=${n}: no empty shard`);
+      // suite order kept inside a shard
+      assert.deepEqual(s, ALL.filter((id) => s.includes(id)));
+    }
+  }
+});
+
+test('N=1 is the whole suite, in order; a shard count above the suite size throws', () => {
+  assert.deepEqual(partitionJourneys(ALL, 1), [ALL]);
+  assert.deepEqual(shardOf(ALL, { index: 1, total: 1 }), ALL);
+  assert.throws(() => partitionJourneys(ALL, ALL.length + 1), /non-empty shards/);
+  assert.throws(() => partitionJourneys(ALL, 0), /positive integer/);
+  assert.throws(() => partitionJourneys(['a', 'a'], 1), /unique/);
+});
+
+test('a journey with no measured weight is still placed (default weight), exactly once', () => {
+  const ids = [...ALL, 'j99-new'];
+  assert.equal(Object.hasOwn(JOURNEY_WEIGHTS_S, 'j99-new'), false);
+  assert.ok(DEFAULT_JOURNEY_WEIGHT_S > 0);
+  for (let n = 1; n <= 4; n++) assert.equal(partitionJourneys(ids, n).flat().filter((x) => x === 'j99-new').length, 1);
+});
+
+test('every main-suite journey has a measured weight (add one when you add a journey)', () => {
+  for (const id of ALL) assert.ok(Object.hasOwn(JOURNEY_WEIGHTS_S, id), id);
+});
+
+test('the CI split (N=2) is balanced within 10% on the measured weights, and deterministic', () => {
+  const shards = partitionJourneys(ALL, 2);
+  const load = shards.map((s) => s.reduce((a, id) => a + JOURNEY_WEIGHTS_S[id], 0));
+  const sum = load[0] + load[1];
+  assert.ok(Math.max(...load) <= (sum / 2) * 1.1, `loads ${load}`);
+  assert.deepEqual(partitionJourneys(ALL, 2), shards);
+  // j1 and j3 are the two long journeys: they must not share a runner.
+  assert.notEqual(shards.findIndex((s) => s.includes('j1-first-run')), shards.findIndex((s) => s.includes('j3-job-states')));
+});
+
+test('selectJourneys with a shard: that shard only, NOT partial; prefixes + shard throws', () => {
+  const s1 = selectJourneys('main', [], { index: 1, total: 2 });
+  const s2 = selectJourneys('main', [], { index: 2, total: 2 });
+  assert.equal(s1.partial, false);
+  assert.equal(s2.partial, false);
+  assert.deepEqual(s1.selected, partitionJourneys(ALL, 2)[0]);
+  assert.deepEqual(s2.selected, partitionJourneys(ALL, 2)[1]);
+  assert.deepEqual([...s1.selected, ...s2.selected].sort(), [...ALL].sort());
+  assert.deepEqual(selectJourneys('main', [], { index: 1, total: 1 }).selected, ALL);
+  assert.deepEqual(selectJourneys('main').selected, ALL);
+  assert.equal(selectJourneys('main').shard, null);
+  assert.equal(selectJourneys('main', ['j1']).partial, true);
+  assert.throws(() => selectJourneys('main', ['j1'], { index: 1, total: 2 }), /cannot be combined/);
+  assert.deepEqual(selectJourneys('ios', [], { index: 1, total: 1 }).selected, [...IOS_JOURNEYS]);
+});
+
+// ---- aggregateShards -------------------------------------------------------------------------
+const pass = (id) => ({ id, verdict: 'PASS', steps: [] });
+const greenSummaries = (n) =>
+  partitionJourneys(ALL, n).map((ids, k) => ({ partial: false, suite: 'main', shard: { index: k + 1, total: n }, results: ids.map(pass) }));
+
+test('aggregate: all shards green and complete -> ok', () => {
+  for (const n of [1, 2, 3, 4]) {
+    const r = aggregateShards(ALL, n, greenSummaries(n));
+    assert.equal(r.ok, true, `N=${n}: ${r.problems}`);
+    assert.equal(r.rows.length, ALL.length);
+  }
+  const partialPass = greenSummaries(2);
+  partialPass[0].results[0].verdict = 'PASS (partial: not-reached steps)';
+  assert.equal(aggregateShards(ALL, 2, partialPass).ok, true);
+});
+
+test('aggregate: ONE failing journey on ONE shard fails the whole', () => {
+  for (const k of [0, 1]) {
+    const s = greenSummaries(2);
+    s[k].results[s[k].results.length - 1].verdict = 'FAIL';
+    const r = aggregateShards(ALL, 2, s);
+    assert.equal(r.ok, false);
+    assert.match(r.problems.join('\n'), /FAIL/);
+  }
+  const s = greenSummaries(2);
+  s[1].results[0].verdict = 'NOT RUN';
+  assert.equal(aggregateShards(ALL, 2, s).ok, false);
+});
+
+test('aggregate: a missing shard summary, or too few/too many, fails', () => {
+  const s = greenSummaries(2);
+  s[1] = null;
+  assert.match(aggregateShards(ALL, 2, s).problems.join('\n'), /no summary\.json/);
+  assert.equal(aggregateShards(ALL, 2, greenSummaries(2).slice(0, 1)).ok, false);
+  assert.equal(aggregateShards(ALL, 2, [...greenSummaries(2), greenSummaries(2)[0]]).ok, false);
+  assert.equal(aggregateShards(ALL, 2, undefined).ok, false);
+});
+
+test('aggregate: a journey that ran nowhere fails (dropped from its shard)', () => {
+  const s = greenSummaries(2);
+  s[0].results.pop();
+  const r = aggregateShards(ALL, 2, s);
+  assert.equal(r.ok, false);
+  assert.match(r.problems.join('\n'), /ran 0 times/);
+});
+
+test('aggregate: a shard that ignored JOURNEY_SHARD (ran the whole suite) fails', () => {
+  const s = greenSummaries(2);
+  s[0] = { partial: false, suite: 'main', shard: null, results: ALL.map(pass) };
+  const r = aggregateShards(ALL, 2, s);
+  assert.equal(r.ok, false);
+  assert.match(r.problems.join('\n'), /JOURNEY_SHARD was not applied/);
+  assert.match(r.problems.join('\n'), /ran 2 times/);
+});
+
+test('aggregate: wrong shard label, a partial run, or a foreign journey fails', () => {
+  let s = greenSummaries(2);
+  s[1].shard = { index: 1, total: 2 };
+  assert.equal(aggregateShards(ALL, 2, s).ok, false);
+  s = greenSummaries(2);
+  s[0].partial = true;
+  assert.match(aggregateShards(ALL, 2, s).problems.join('\n'), /PARTIAL/);
+  s = greenSummaries(2);
+  s[0].results.push(pass('j99-stranger'));
+  assert.match(aggregateShards(ALL, 2, s).problems.join('\n'), /not in the suite/);
+  s = greenSummaries(2);
+  const moved = s[0].results.shift();
+  s[1].results.push(moved);
+  assert.match(aggregateShards(ALL, 2, s).problems.join('\n'), /assignment is/);
+});
+
+// ---- aggregate.mjs CLI (what the required CI job runs) -------------------------------------
+function layout(n, summaries, { retried = [] } = {}) {
+  const dir = mkdtempSync(join(tmpdir(), 'journey-agg-'));
+  summaries.forEach((s, k) => {
+    const d = join(dir, `browser-journeys-evidence-shard-${k + 1}-of-${n}`);
+    mkdirSync(d, { recursive: true });
+    if (s) writeFileSync(join(d, 'summary.json'), JSON.stringify(s));
+    if (retried[k]) {
+      mkdirSync(join(d, 'attempt-2'), { recursive: true });
+      writeFileSync(join(d, 'attempt-2', 'summary.json'), JSON.stringify(retried[k]));
+    }
+  });
+  return dir;
+}
+const cli = (args) => spawnSync(process.execPath, [AGG, ...args], { encoding: 'utf8' });
+
+test('aggregate.mjs: green shards -> exit 0 and a summary.md; needs-result other than success -> exit 1', () => {
+  const dir = layout(2, greenSummaries(2));
+  assert.equal(cli(['--total', '2', '--dir', dir, '--needs-result', 'success']).status, 0);
+  assert.match(readFileSync(join(dir, 'summary.md'), 'utf8'), /GREEN/);
+  for (const r of ['failure', 'cancelled', 'skipped', '']) {
+    assert.equal(cli(['--total', '2', '--dir', dir, '--needs-result', r]).status, 1, r);
+  }
+});
+
+test('aggregate.mjs: a red shard -> exit 1; a missing shard dir -> exit 1; bad usage -> exit 2', () => {
+  const red = greenSummaries(2);
+  red[1].results[0].verdict = 'FAIL';
+  assert.equal(cli(['--total', '2', '--dir', layout(2, red), '--needs-result', 'success']).status, 1);
+  assert.equal(cli(['--total', '2', '--dir', layout(2, [greenSummaries(2)[0], null]), '--needs-result', 'success']).status, 1);
+  assert.equal(cli(['--total', '3', '--dir', layout(2, greenSummaries(2)), '--needs-result', 'success']).status, 1);
+  assert.equal(cli(['--dir', '/tmp']).status, 2);
+});
+
+test('aggregate.mjs: a retried shard is judged on attempt 2 (red then green = green; green attempt 1 never masks a red attempt 2)', () => {
+  const g = greenSummaries(2);
+  const red1 = structuredClone(g[0]);
+  red1.results[0].verdict = 'FAIL';
+  let dir = layout(2, [red1, g[1]], { retried: [g[0]] });
+  let out = cli(['--total', '2', '--dir', dir, '--needs-result', 'success']);
+  assert.equal(out.status, 0, out.stdout);
+  assert.match(readFileSync(join(dir, 'summary.md'), 'utf8'), /RETRIED/);
+  dir = layout(2, [red1, g[1]], { retried: [red1] });
+  assert.equal(cli(['--total', '2', '--dir', dir, '--needs-result', 'success']).status, 1);
+});
+
+test('run.mjs reads JOURNEY_SHARD and records the shard in summary.json', () => {
+  const src = readFileSync(RUN, 'utf8');
+  assert.match(src, /parseShard\(process\.env\.JOURNEY_SHARD\)/);
+  assert.match(src, /selectJourneys\(suite, process\.argv\.slice\(2\), shard\)/);
+  assert.match(src, /JSON\.stringify\(\{ partial, suite, shard, results \}/);
+  // a malformed JOURNEY_SHARD aborts before any browser or stack is touched
+  const r = spawnSync(process.execPath, ['-e', `import('${new URL('../journeys/shard.mjs', import.meta.url)}').then(m=>m.parseShard(process.env.JOURNEY_SHARD))`], {
+    env: { ...process.env, JOURNEY_SHARD: 'x' }, encoding: 'utf8',
+  });
+  assert.notEqual(r.status, 0);
+});

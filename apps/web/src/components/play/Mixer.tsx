@@ -194,7 +194,7 @@ export function unavailableText(availability: StemAvailability, present: boolean
   if (availability === 'encode_failed') return 'Unavailable — this stem failed to encode.';
   if (availability === 'unavailable') {
     return present
-      ? 'Unavailable — this stem was not produced for this track.'
+      ? 'Unavailable — this stem was not produced for this song.'
       : 'Unavailable — no audio was loaded for this stem.';
   }
   // Defensive: an availability value this build does not know about is still

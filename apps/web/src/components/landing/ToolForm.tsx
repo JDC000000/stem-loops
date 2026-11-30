@@ -438,7 +438,7 @@ export function ToolForm({ deps = browserDeps }: { deps?: ToolFormDeps } = {}) {
     if (checking) {
       // The duration probe for the current pick has not come back yet. Say so rather than
       // starting a job we are about to have an answer about.
-      setLive('Still checking that track, one moment.');
+      setLive('Still checking that song, one moment.');
       return;
     }
     const t = text.trim();
@@ -572,7 +572,7 @@ export function ToolForm({ deps = browserDeps }: { deps?: ToolFormDeps } = {}) {
   const ctaLabel = phase.kind === 'busy'
     ? phase.label
     : checking
-      ? 'Checking the track\u2026'
+      ? 'Checking the song\u2026'
       : phase.kind === 'failed'
         ? (phase.final ? 'Separate and play' : 'Try again')
         : 'Separate and play';

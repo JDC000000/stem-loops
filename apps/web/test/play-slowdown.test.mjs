@@ -997,21 +997,23 @@ for (const rate of [0.9, 0.75]) {
     assert.equal(engine.getSnapshot().status, 'ended');
   });
 
-  test(`#550 @${rate}: loop 0–4 cleared just after the wrap, PAUSED in the window, then Play: every voice starts at offset 0 (never negative, which WebAudio throws on)`, async () => {
-    const { engine, ctx, when, L } = await loopedRun(rate, { startSec: 0, endSec: 4 });
-    ctx.currentTime = when + 4 / rate + L / 2;
-    engine.setLoop(null);
-    ctx.currentTime += L / 4; // still inside the window
-    engine.pause();
-    assert.equal(engine.getSnapshot().positionSec, 0);
-    ctx.currentTime += 1;
-    const mark = ctx.log.length;
-    engine.play();
-    const starts = ctx.log.slice(mark).filter((e) => e.type === 'start');
-    assert.equal(starts.length, 6, 'six voices started');
-    assert.ok(starts.every((e) => e.offset === 0), `offsets ${starts.map((e) => e.offset)}`);
-    assert.equal(engine.getSnapshot().status, 'playing');
-  });
+  for (const pauseAhead of [0.03, 0.004]) {
+    test(`#550 @${rate}: loop 0–4 cleared just after the wrap, PAUSED in the window (clock at -${pauseAhead}), then Play: every voice starts at offset 0 (never negative, which WebAudio throws on)`, async () => {
+      const { engine, ctx, when, heardAt, L } = await loopedRun(rate, { startSec: 0, endSec: 4 });
+      ctx.currentTime = when + 4 / rate + L / 2;
+      engine.setLoop(null);
+      ctx.currentTime = heardAt + (4 - pauseAhead) / rate; // still inside the window
+      engine.pause();
+      assert.equal(engine.getSnapshot().positionSec, 0);
+      ctx.currentTime += 1;
+      const mark = ctx.log.length;
+      engine.play();
+      const starts = ctx.log.slice(mark).filter((e) => e.type === 'start');
+      assert.equal(starts.length, 6, 'six voices started');
+      assert.ok(starts.every((e) => e.offset === 0), `offsets ${starts.map((e) => e.offset)}`);
+      assert.equal(engine.getSnapshot().status, 'playing');
+    });
+  }
 
   test(`#550 @${rate}: loop CHANGED 20–24 -> 20–28 just after the sources wrap, cleared later: the playhead follows the audio and the song end is not cut`, async () => {
     const { engine, ctx, tick, when, heardAt, L, span } = await loopedRun(rate);

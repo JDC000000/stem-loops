@@ -815,8 +815,8 @@ class MainGateClaim(Harness):
                 self.assertEqual(self.posts, [])
 
     def test_red_check_after_protocol_and_notes(self):
-        # protocol refusals and unread notes keep their exit codes
-        self.assertRefused(self.run_sm("23A", at("14:00"), base_ci="red"), rc=3)
+        # protocol refusals (here a DEPLOY slot) and unread notes keep their exit codes
+        self.assertRefused(self.run_sm("23B", at("18:10"), base_ci="red"), rc=3, text="DEPLOY slot")
         self.assertRefused(self.run_sm("23A", self.NOW, [c(77, at("14:50"), "NOTE 23B x")], base_ci="red"), rc=13)
 
 

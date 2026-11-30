@@ -2064,28 +2064,30 @@ test('#551 production defaults: no opts.random uses Math.random, no opts.now use
     });
     const { delays } = await captureDelays(() => loadStems(JOB, { fetch: a.fn }));
     assert.deepEqual(delays, [500 * 0.75], 'jitter comes from Math.random');
-    Math.random = () => 0;
+    const seq = [0.37, 0.999];
+    Math.random = () => seq.shift() ?? 0.5;
     n = 0;
     const a2 = makeFetch({
       manifests: [json(manifest(['drums']))],
-      stem: (s) => (n++ === 0 ? Promise.reject(new TypeError('Load failed')) : new Response(bytesFor(s), { status: 200 })),
+      stem: (s) => (n++ < 2 ? Promise.reject(new TypeError('Load failed')) : new Response(bytesFor(s), { status: 200 })),
     });
-    assert.deepEqual((await captureDelays(() => loadStems(JOB, { fetch: a2.fn }))).delays, [250], 'a second value: not a constant');
+    const d2 = (await captureDelays(() => loadStems(JOB, { fetch: a2.fn }))).delays;
+    assert.ok(d2.length === 2 && near(d2[0], 342.5) && near(d2[1], 999.5), `Math.random read on every retry: ${d2}`);
     let t = 1_700_000_000_000;
     Date.now = () => t;
     let m = 0;
     const b = makeFetch({
       manifests: [json(manifest(['drums'], {}, 0)), json(manifest(['drums'], {}, 1))],
-      stem: (s, gen) => (gen === 0 && m++ === 0 ? ((t += 900_000), Promise.reject(new TypeError('Load failed'))) : new Response(bytesFor(s), { status: 200 })),
+      stem: (s, gen) => (gen === 0 && m++ === 0 ? ((t += 840_000), Promise.reject(new TypeError('Load failed'))) : new Response(bytesFor(s), { status: 200 })),
     });
     const out = await loadStems(JOB, { fetch: b.fn, retryBaseMs: 0 });
     assert.equal(out.sources.length, 1);
     assert.equal(b.calls.manifest, 2, 'Date.now (ms) drove the retry-path presign refresh');
-    // 800 s on a 900 s TTL is still fresh in ms: no refresh (a seconds/ms mix-up would refresh).
+    // 839.999 s on a 900 s TTL (threshold 840 s) is still fresh in ms: no refresh.
     m = 0;
     const c = makeFetch({
       manifests: [json(manifest(['drums'], {}, 0)), json(manifest(['drums'], {}, 1))],
-      stem: (s) => (m++ === 0 ? ((t += 800_000), Promise.reject(new TypeError('Load failed'))) : new Response(bytesFor(s), { status: 200 })),
+      stem: (s) => (m++ === 0 ? ((t += 839_999), Promise.reject(new TypeError('Load failed'))) : new Response(bytesFor(s), { status: 200 })),
     });
     await loadStems(JOB, { fetch: c.fn, retryBaseMs: 0 });
     assert.equal(c.calls.manifest, 1, 'a fresh manifest is left alone under the default clock');

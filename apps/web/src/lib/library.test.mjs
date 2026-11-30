@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   listedSongs, filterSongs, sortSongs, bpmKey, searchFold, readLastOpened, recordLastOpened, stateChip,
-  LIBRARY_NOTE_SIGNED_IN, LIBRARY_NOTE_SIGNED_OUT, REMAKE_LABEL, AUDIO_EXPIRED, LAST_OPENED_KEY,
+  LIBRARY_NOTE_SIGNED_IN, LIBRARY_NOTE_SIGNED_OUT, REMAKE_LABEL, AUDIO_EXPIRED, LAST_OPENED_KEY, SORT_LABELS,
 } from './library.ts';
 
 const NOW = Date.parse('2026-11-15T12:00:00Z');
@@ -46,9 +46,8 @@ test('the library row wins over the same id in this browser; newest first; expir
 
 test('notes: Free\'s 24 hours stays exact; the paid library names both terms', () => {
   assert.equal(LIBRARY_NOTE_SIGNED_OUT, 'Files are deleted after 24 hours.');
-  // Phase B, B1 (PB-1): on Free the AUDIO goes at 24 h; the song stays in the library.
-  assert.match(LIBRARY_NOTE_SIGNED_IN, /^On Free, a song’s audio, stems, loops and chord file are deleted 24 hours after you start it\. Its title, BPM and key stay in your library until you remove the song or delete your account, and you can re-make it\./);
-  assert.match(LIBRARY_NOTE_SIGNED_IN, /while you are subscribed, and for 30 days after your plan ends\.$/);
+  // Design audit 2026-11-30, #1: one line. PB-1: Free's 24 h stays exact; the full policy is on /help and /pricing.
+  assert.equal(LIBRARY_NOTE_SIGNED_IN, 'On Free, audio is deleted after 24 hours. You can re-make any song.');
   assert.doesNotMatch(LIBRARY_NOTE_SIGNED_IN + LIBRARY_NOTE_SIGNED_OUT, /on our side|forever|unlimited/i);
 });
 
@@ -152,7 +151,7 @@ test('search filters 200 rows in well under 300 ms', () => {
   assert.ok(ms < 300, `5 searches over 200 rows took ${ms.toFixed(1)} ms`);
 });
 
-test('sort: Recent = last opened (else created), Newest = created, A–Z = title', () => {
+test('sort: Recent = last opened (else created), A–Z = title; no Newest (design audit #11)', () => {
   const [a, b, c] = ['aaaaaaaa-0000-4000-8000-00000000000a', 'bbbbbbbb-0000-4000-8000-00000000000b', 'cccccccc-0000-4000-8000-00000000000c'];
   const songs = listedSongs(
     [
@@ -164,11 +163,14 @@ test('sort: Recent = last opened (else created), Newest = created, A–Z = title
     [{ entry_id: E1, youtube_url: 'https://youtu.be/x', title: 'Kiwi', created_at: iso(NOW - 4 * D) }],
   );
   const ids = (mode, opened) => sortSongs(songs, mode, opened).map((s) => s.id ?? s.entryId);
-  assert.deepEqual(ids('newest'), [c, b, a, E1]);
   assert.deepEqual(ids('recent', {}), [c, b, a, E1], 'nothing opened: Recent = created');
   assert.deepEqual(ids('recent', { [a]: NOW - H }), [a, c, b, E1], 'the song opened an hour ago comes first');
   assert.deepEqual(ids('recent', { [a]: NOW - 10 * D }), [c, b, a, E1], 'an open older than creation never sinks a row');
   assert.deepEqual(ids('az'), [b, E1, c, a]);
+  assert.deepEqual(Object.keys(SORT_LABELS), ['recent', 'az']);
+  assert.deepEqual(Object.values(SORT_LABELS), ['Recent', 'A–Z']);
+  // An unknown mode (an old 'newest') falls through to Recent, never throws.
+  assert.deepEqual(ids('newest', { [a]: NOW - H }), [a, c, b, E1]);
 });
 
 test('last opened: round-trips through storage, ignores junk, keeps the newest 200', () => {

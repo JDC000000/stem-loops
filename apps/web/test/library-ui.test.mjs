@@ -5,7 +5,7 @@
 //
 // AC 9:  an expired row: title 16 px, "BPM · key" 13 px, "Audio expired", Re-make with the copy
 //        "Re-make · uses 1 of your songs" (one tap -> the job page), no amber, no lime.
-// AC 10: search (title; artist for demo rows only), sort control (Recent / Newest / A–Z).
+// AC 10: search (title; artist for demo rows only), sort control (Recent / A–Z; design audit #11 dropped Newest).
 // AC 11: Remove asks first, then deletes the entry (DELETE /api/library/:entryId).
 // Q3:    an upload offers "Upload again", never Re-make.
 import { test } from 'node:test';
@@ -191,20 +191,46 @@ test('AC 10: search narrows the list; no match says so', async () => {
   });
 });
 
-test('AC 10: the sort control has Recent (default) / Newest / A–Z, one pressed, neutral selected state', async () => {
+// Design audit 2026-11-30, #1 and #11: the header is one line, and the search has no visible
+// label; the placeholder says it and aria-label keeps its accessible name.
+test('audit #1 #11: one-line retention note; search box named "Search your songs" with no visible label', async () => {
+  await withDom(async (dom) => {
+    const f = stubFetch(() => [200, LIBRARY]);
+    try {
+      await mountPage(dom);
+      assert.equal(
+        dom.find('[data-testid="history-retention-note"]').textContent,
+        'On Free, audio is deleted after 24 hours. You can re-make any song.',
+      );
+      const tools = dom.find('[data-testid="library-tools"]');
+      assert.equal(tools.querySelectorAll('label').length, 0, 'no visible <label>');
+      assert.doesNotMatch(tools.textContent, /Search your songs/, 'the label text is not shown as text');
+      const box = dom.find('[data-testid="library-search"]');
+      assert.equal(box.getAttribute('aria-label'), 'Search your songs');
+      assert.equal(box.getAttribute('placeholder'), 'Search your songs');
+      assert.equal(box.getAttribute('type'), 'search');
+    } finally {
+      f.restore();
+    }
+  });
+});
+
+test('AC 10 / audit #11: the sort control has Recent (default) / A–Z only, one pressed, neutral selected state', async () => {
   await withDom(async (dom) => {
     const f = stubFetch(() => [200, LIBRARY]);
     try {
       await mountPage(dom);
       const btns = [...dom.find('[data-testid="library-sort"]').querySelectorAll('button')];
-      assert.deepEqual(btns.map((b) => b.textContent), ['Recent', 'Newest', 'A–Z']);
-      assert.deepEqual(btns.map((b) => b.getAttribute('aria-pressed')), ['true', 'false', 'false']);
+      assert.deepEqual(btns.map((b) => b.textContent), ['Recent', 'A–Z']);
+      assert.deepEqual(btns.map((b) => b.getAttribute('aria-pressed')), ['true', 'false']);
       assert.match(btns[0].style.background, /#222|rgb\(34, 34, 34\)/);
       assert.match(btns[0].style.border, /2px solid (#fff|rgb\(255, 255, 255\)|white)/);
-      await dom.act(() => btns[2].click());
+      await dom.act(() => btns[1].click());
       const titles = [...dom.window.document.querySelectorAll('[data-testid="song-title"]')].map((t) => t.textContent);
       assert.deepEqual(titles, ['band take', 'Never Gonna', 'Offline cover']);
-      assert.equal(btns[2].getAttribute('aria-pressed'), 'true');
+      assert.deepEqual(btns.map((b) => b.getAttribute('aria-pressed')), ['false', 'true']);
+      await dom.act(() => btns[0].click());
+      assert.deepEqual(btns.map((b) => b.getAttribute('aria-pressed')), ['true', 'false']);
     } finally {
       f.restore();
     }

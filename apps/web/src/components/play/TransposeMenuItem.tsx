@@ -5,6 +5,9 @@
 import styles from './Player.module.css';
 import { MAX_TRANSPOSE, MIN_TRANSPOSE, transposeSummary } from '@/lib/play/transpose';
 
+/** The reset's name (and its label outside the compact menu). */
+const RESET_NAME = 'Back to original chords';
+
 export function TransposeMenuItem({ value, onChange }: { value: number; onChange: (n: number) => void }) {
   return (
     <div className={styles.menuGroup} role="group" aria-labelledby="player-transpose" data-testid="transpose-group">
@@ -49,11 +52,11 @@ export function TransposeMenuItem({ value, onChange }: { value: number; onChange
           className={styles.segment}
           onClick={() => onChange(0)}
           data-testid="transpose-reset"
-          aria-label="Back to original chords"
+          aria-label={RESET_NAME}
         >
           {/* QA-03 (#555): on a short phone the compact ⋯ menu shows the short word, in the
               stepper's row, so the menu still fits a 568px screen while transposed. */}
-          <span className={styles.resetLong}>Back to original chords</span>
+          <span className={styles.resetLong}>{RESET_NAME}</span>
           <span className={styles.resetShort} aria-hidden="true">
             Reset
           </span>

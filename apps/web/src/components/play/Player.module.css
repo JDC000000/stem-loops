@@ -659,8 +659,8 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 6px;
-    padding: 2px 4px;
-    margin: 1px 0;
+    padding: 3px 6px;
+    margin: 2px 0;
   }
   .menuGroup > .menuLabel {
     flex: 0 0 4.6em;
@@ -670,7 +670,6 @@
   .menuGroup > .segmented,
   .menuGroup > .stepper { flex: 1 1 auto; min-width: 0; }
   .menuGroup .segment { padding: 0 6px; }
-  .menuGroup .stepper { gap: 4px; }
   /* "Back to original chords" (only while transposed) sits in the stepper's row as
      "Reset" (its accessible name stays the long one), so transposing adds no row. */
   .menuGroup > .segment { flex: 0 0 auto; }

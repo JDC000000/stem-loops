@@ -227,8 +227,8 @@ SESSION_TAG=23B scripts/session-merge.sh ack <comment-id>...                    
   inside an A block (15:00–17:00Z, 21:00–22:00Z); a **B** session only when its window touches no A block; **both** refuse a window touching
   a DEPLOY slot (18:00–18:30Z, 23:00–23:30Z) and any other session's live CLAIM/DEPLOY (untagged lines count as another session's).
   Freeze: any session's PR with an `apps/` or `packages/` file or a root lockfile (`pnpm-lock.yaml`, `package-lock.json`, `yarn.lock`,
-  `uv.lock`, `poetry.lock`, `requirements*.txt`; `FROZEN_RE`, v1.3, audit F-V1 ii) from 2026-11-30T01:00Z (Sun 11-29 18:00 Vancouver; v1.2, Jon L12) until 2026-12-03T01:00Z (`FREEZE_AT`, `FREEZE_END`; the beta no-deploy
-  window ends 12-02 18:00 Vancouver) unless `BLOCKER=<issue>`; a listing of 100+ files counts as apps (fail closed).
+  `uv.lock`, `poetry.lock`, `requirements*.txt`; `FROZEN_RE`, v1.3, audit F-V1 ii) from 2026-11-30T01:00Z (Sun 11-29 18:00 Vancouver; v1.2, Jon L12) until 2026-11-30T17:00Z (`FREEZE_AT`, `FREEZE_END`; v1.4: ended early at Jon's request, 11-30 09:52 Vancouver,
+  LEDGER-25A row 69, Mon 10:00 Vancouver; was 12-03T01:00Z) unless `BLOCKER=<issue>`; a listing of 100+ files counts as apps (fail closed).
 - **Shared files (v1.1):** before claiming, prints `WARNING: open PR #N also changes: <files>` for every other open PR that changes a file this
   PR changes. A warning only: it never refuses, and an unreadable listing is reported (`WARN shared-file check skipped …`) and skipped.
 - **CI watch:** PR CI and main CI after the merge are each awaited up to `CI_WATCH_SECS` = 2400 s (40 min; was 30 min) before `unknown`.

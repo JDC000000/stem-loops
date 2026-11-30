@@ -219,6 +219,60 @@ test('design audit #13: the All chords sheet shows no "Ready" pill once the char
   });
 });
 
+test('design audit #13: the status pill on the All chords sheet is shown for Unavailable and Loading, and only Ready hides it', async () => {
+  const React = (await import('react')).default;
+  const { ChordOverlay } = await loadChordOverlay();
+  // One mount per chord result; `fetchImpl` decides which result the loader reaches.
+  const pillFor = async (fetchImpl) => {
+    let out;
+    await withDom(async (dom) => {
+      const hadFetch = Object.prototype.hasOwnProperty.call(globalThis, 'fetch');
+      const realFetch = globalThis.fetch;
+      globalThis.fetch = fetchImpl;
+      try {
+        await dom.mount(React.createElement(ChordOverlay, { jobId: 'demo', view: 'chart', beatGrid: GRID, sections: SECTIONS, positionSec: null }));
+        await dom.act();
+        await dom.act();
+        const pill = dom.find('[data-testid="completed-job-pill"]');
+        const message = dom.find('[data-testid="completed-job-message"]');
+        out = {
+          pill: pill ? pill.textContent : null,
+          aria: pill ? pill.getAttribute('aria-label') : null,
+          state: message ? message.dataset.state : null,
+          timeline: dom.find('[data-testid="chord-timeline"]') !== null,
+        };
+      } finally {
+        if (hadFetch) globalThis.fetch = realFetch;
+        else delete globalThis.fetch;
+        await dom.unmountAll();
+      }
+    });
+    return out;
+  };
+
+  // Unavailable: the envelope API answers 404 with a recorded reason (the loader's "never" state).
+  const unavailable = await pillFor(async () => ({ ok: false, status: 404, json: async () => ({ reason: 'too_short' }) }));
+  assert.equal(unavailable.state, 'unavailable', 'the loader reached the unavailable state');
+  assert.equal(unavailable.pill, 'Unavailable', 'the Unavailable pill stays: it is the error indicator on this sheet');
+  assert.equal(unavailable.aria, 'Chord data status: unavailable');
+  assert.equal(unavailable.timeline, false);
+
+  // Ready with chords: no pill at all.
+  const ready = await pillFor(async (url) =>
+    String(url).includes('/play-chords')
+      ? { ok: true, status: 200, json: async () => ({ signed_url: '/signed', expires_in_sec: 60 }) }
+      : { ok: true, status: 200, json: async () => PAYLOAD },
+  );
+  assert.equal(ready.timeline, true, 'the chart is there');
+  assert.equal(ready.pill, null, 'Ready shows no pill');
+
+  // Loading: a fetch that never answers keeps the Loading pill.
+  const loading = await pillFor(() => new Promise(() => {}));
+  assert.equal(loading.state, 'loading');
+  assert.equal(loading.pill, 'Loading');
+  assert.equal(loading.aria, 'Chord data status: loading');
+});
+
 test('the duplicate "Now" label is gone: the stage names no "Now" above the chord', async () => {
   await withDom(async (dom) => {
     const m = await mount(dom, { positionSec: 30, playing: true });

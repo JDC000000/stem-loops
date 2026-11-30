@@ -968,18 +968,51 @@ test('H1 (DOM): a tap never leaves the song silent — muting the last audible p
 });
 
 test('D5 (DOM): a hold shorter than 500 ms is a tap, not a solo (the threshold is 500 ms)', async () => {
+  // Deterministic: no wall clock. The pill's timers are captured, so the test reads the
+  // delay the long-press asked for and decides itself whether that timer ever fires.
   await withDom(async (dom) => {
     setMedia(false);
     const calls = [];
     await dom.mount(React.createElement(MixEcho, { calls }));
-    const gtr = () => dom.find('[data-testid="part-pills"] button[data-stem="guitar"]');
-    await dom.pointer('pointerdown', gtr(), { pointerType: 'touch', clientX: 5, clientY: 5 });
-    await dom.advance(450);
-    assert.deepEqual(calls, [], 'no solo before 500 ms');
-    await dom.pointer('pointerup', gtr(), { pointerType: 'touch', clientX: 5, clientY: 5 });
-    await dom.act(() => gtr().dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 })));
-    assert.deepEqual(calls, [['gain', 'guitar', 0.3]], 'released before the threshold: a tap');
-    await dom.unmountAll();
+    const realSet = globalThis.setTimeout;
+    const realClear = globalThis.clearTimeout;
+    const timers = new Map();
+    let nextId = 1;
+    globalThis.setTimeout = (fn, ms, ...args) => {
+      const id = nextId++;
+      timers.set(id, { fn: () => fn(...args), ms, cleared: false });
+      return id;
+    };
+    globalThis.clearTimeout = (id) => {
+      const t = timers.get(id);
+      if (t) t.cleared = true;
+      else realClear(id);
+    };
+    try {
+      const gtr = () => dom.find('[data-testid="part-pills"] button[data-stem="guitar"]');
+      // 1. A press asks for exactly one 500 ms timer; released before it fires, it is cancelled and the release is a tap.
+      await dom.pointer('pointerdown', gtr(), { pointerType: 'touch', clientX: 5, clientY: 5 });
+      const press = [...timers.entries()];
+      assert.deepEqual(press.map(([, t]) => t.ms), [500], 'the long-press threshold is 500 ms');
+      assert.deepEqual(calls, [], 'no solo while the press timer is pending');
+      await dom.pointer('pointerup', gtr(), { pointerType: 'touch', clientX: 5, clientY: 5 });
+      assert.equal(press[0][1].cleared, true, 'release before 500 ms cancels the long-press');
+      await dom.act(() => gtr().dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 })));
+      assert.deepEqual(calls, [['gain', 'guitar', 0.3]], 'released before the threshold: a tap');
+
+      // 2. The same press whose 500 ms timer DOES fire is a solo (so step 1 is about the threshold, not a dead timer).
+      calls.length = 0;
+      timers.clear();
+      await dom.pointer('pointerdown', gtr(), { pointerType: 'touch', clientX: 5, clientY: 5 });
+      const [[, held]] = [...timers.entries()];
+      assert.equal(held.ms, 500);
+      await dom.act(() => held.fn());
+      assert.deepEqual(calls, [['solo', 'guitar', true], ['gain', 'guitar', 1]], 'held to the threshold: a solo (at 100%, from the 30% the tap left)');
+    } finally {
+      globalThis.setTimeout = realSet;
+      globalThis.clearTimeout = realClear;
+      await dom.unmountAll();
+    }
   });
 });
 

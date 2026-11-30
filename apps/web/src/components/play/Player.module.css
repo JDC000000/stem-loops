@@ -677,6 +677,13 @@
      gate's would otherwise push Reset under the stepper and the menu off a 568px screen
      (gate: "Capo 6 with a wider font", 318px wide). */
   .menuGroup[data-testid='transpose-group'] { flex-wrap: nowrap; }
+  /* #596: with nowrap the row's only give was the stepper shrinking under its content, so
+     at "Capo 6" with a ~8% wider font (318px) "+" ran 2.8px into "Reset" and the stepper
+     spilled 9px past its box. 8px less between the stepper's cells (the value is centred
+     text, so its own cell keeps the space) and 2px less padding each side of Reset leave
+     ~3px of room there (Reset stays >= 44px wide; gate: "Capo 6 with a wider font"). */
+  .menuGroup[data-testid='transpose-group'] > .stepper { gap: 2px; }
+  .menuGroup[data-testid='transpose-group'] > .segment { padding: 0 4px; }
   .resetLong { display: none; }
   .resetShort { display: inline; }
   .beta { margin-left: 0; }

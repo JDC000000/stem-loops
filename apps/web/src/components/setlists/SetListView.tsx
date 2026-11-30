@@ -655,7 +655,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
             const shift = dragged && drag && !drag.reduced ? { transform: `translateY(${drag.dy}px)` } : undefined;
             if (it.item_id === pendingId) {
               return (
-                <li key={it.item_id} className={`${styles.row} ${styles.removedRow}`} data-item={it.item_id} data-testid="set-item-removed">
+                <li key={it.item_id} className={styles.row} data-item={it.item_id} data-testid="set-item-removed">
                   <span className={styles.removedText} id={`removed-${it.item_id}`}>
                     Removed “{it.title}”.
                   </span>

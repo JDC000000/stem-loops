@@ -104,7 +104,6 @@
   /* Never wider than the title column: in Edit mode at 320 px "Audio expired" ran under the ↑
      button (design audit #7 gate). The label inside (.chipText) shortens with an ellipsis. */
   max-width: 100%;
-  overflow: hidden;
 }
 
 .dim {
@@ -381,11 +380,8 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* A song just taken out: its row stays in place, with Undo where × was, until the DELETE is sent. */
-.removedRow {
-  justify-content: space-between;
-  padding-left: 12px;
-}
+/* A song just taken out: its row stays in place until the DELETE is sent. The text takes the
+   free width, so Undo sits at the row's right edge, exactly where × was. */
 .removedText {
   flex: 1 1 auto;
   min-width: 0;

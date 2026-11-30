@@ -217,6 +217,7 @@ for (const [w, h] of [[390, 844], [320, 568]]) {
       if (JSON.stringify(u.removed) !== JSON.stringify(['Removed “Creep”.Undo'])) f.push(`${tag}: after × and a second tap, removed rows are ${JSON.stringify(u.removed)}`);
       if (u.rows !== 2) f.push(`${tag}: after × and a second tap, ${u.rows} song rows are left, want 2`);
       if (!u.undo || u.undo.w < 44 || u.undo.h < 44) f.push(`${tag}: Undo is ${JSON.stringify(u.undo)}`);
+      else if (Math.abs(u.undo.r - (xBox.x + xBox.width)) > 1) f.push(`${tag}: Undo is not where × was (right edge ${u.undo.r.toFixed(1)} vs ${(xBox.x + xBox.width).toFixed(1)})`);
       else if (u.undo.x < u.row.x - 0.5 || u.undo.r > u.row.r + 0.5 || u.undo.y < u.row.y - 0.5 || u.undo.b > u.row.b + 0.5) f.push(`${tag}: Undo sticks out of its row`);
       if (u.docOver > 0) f.push(`${tag}: with Undo shown the page scrolls sideways by ${u.docOver}px`);
       await page.screenshot({ path: process.env.SET_LIST_SHOTS ? join(process.env.SET_LIST_SHOTS, `${tag}-undo.png`) : undefined });

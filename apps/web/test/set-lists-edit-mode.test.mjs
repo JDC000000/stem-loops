@@ -194,7 +194,8 @@ test('#7 Undo puts the song back in its place with no request; focus returns to 
       await dom.act();
       await dom.act(() => edit(dom).click());
       await dom.act(() => rows(dom)[1].querySelector('[data-remove]').click());
-      await dom.act(() => dom.find('[data-testid="set-undo"]').click()); // keyboard Enter: a click with detail 0
+      // A single mouse click or tap (detail 1) is an Undo.
+      await dom.act(() => dom.find('[data-testid="set-undo"]').dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true, detail: 1 })));
       assert.deepEqual(rows(dom).map((r) => r.dataset.item), [ID(0), ID(1), ID(2)]);
       assert.equal(dom.find('[data-testid="set-notice"]').textContent, 'Put Creep back.');
       assert.equal(active(dom).getAttribute('aria-label'), 'Take Creep out of this list');
@@ -279,11 +280,41 @@ test('#7 a second × sends the first take-out at once (one at a time); Done send
       assert.equal(t.jobs[0].cancelled, true);
       assert.deepEqual([...dom.findAll('[data-testid="set-item-removed"]')].map((r) => r.dataset.item), [ID(2)]);
       assert.equal(active(dom), dom.find('[data-testid="set-undo"]'));
+      assert.equal(dom.find('[data-testid="set-notice"]').textContent, '', 'the earlier result line is cleared while Undo is offered');
+      // The first song's timer firing late (it was cancelled) does not send the second one early.
+      await dom.act(() => t.jobs[0].fn());
+      await dom.act();
+      assert.deepEqual(deletes(f).map((c) => c.body.item_id), [ID(0)]);
+      assert.ok(dom.find('[data-testid="set-item-removed"]'), 'my-take.wav is still offered for Undo');
       await dom.act(() => edit(dom).click()); // Done
       await dom.act();
       assert.deepEqual(deletes(f).map((c) => c.body.item_id), [ID(0), ID(2)], 'Done sent the pending one');
       assert.equal(dom.find('[data-testid="set-item-removed"]'), null);
       assert.equal(dom.find('[data-testid="set-notice"]').textContent, 'Took my-take.wav out of this list. The song is still in your library.');
+    } finally {
+      f.restore();
+      await dom.unmountAll();
+    }
+  });
+});
+
+test('#7 two fast × on a second song while a first is being sent: each song is deleted once, no false error', async () => {
+  await withDom(async (dom) => {
+    const f = stubServer(items3());
+    const t = timers();
+    try {
+      await dom.mount(React.createElement(SetListView, { id: LIST, schedule: t.schedule }));
+      await dom.act();
+      await dom.act(() => edit(dom).click());
+      await dom.act(() => rows(dom)[0].querySelector('[data-remove]').click()); // Wonderwall pending
+      const x = rows(dom)[0].querySelector('[data-remove]'); // Creep
+      await dom.act(() => { x.click(); x.click(); }); // the second lands while Wonderwall's DELETE is in flight
+      await dom.act();
+      assert.equal(t.jobs.length, 2, 'one Undo window per song');
+      for (const j of t.jobs) await dom.act(() => j.fn());
+      await dom.act();
+      assert.deepEqual(deletes(f).map((c) => c.body.item_id), [ID(0), ID(1)]);
+      assert.equal(dom.find('[data-testid="set-notice"]').textContent, 'Took Creep out of this list. The song is still in your library.');
     } finally {
       f.restore();
       await dom.unmountAll();

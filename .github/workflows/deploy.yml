@@ -158,11 +158,12 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      # F-F4 (platform audit v1.2, s25a): exact flyctl version, not the action's default
-      # "latest" (the binary runs with FLY_API_TOKEN). 0.5.19 is the version the green
-      # worker deploys of 2026-11-29 installed (runs 46282237570, 46311194723). Bump deliberately.
       - uses: superfly/flyctl-actions/setup-flyctl@fc53c09e1bc3be6f54706524e3b82c4f462f77be  # 1.5
         with:
+          # F-F4 (platform audit v1.2, s25a): exact flyctl version, not the action's default
+          # "latest" (the binary runs with FLY_API_TOKEN). 0.5.19 is the version the green
+          # worker deploys of 2026-11-29 installed (runs 46282237570, 46311194723). Bump
+          # deliberately, together with EXPECTED_DEPLOY_WORKER in scripts/test_ci_green_gate.py.
           version: 0.5.19
       - name: Deploy to Fly.io
         # --ha=false: this app must stay at ONE Machine (FOR UPDATE SKIP LOCKED makes

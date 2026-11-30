@@ -95,7 +95,7 @@ jobs:
     steps:
       - name: Check out v3/main (the pack only; no credentials kept)
         # actions/checkout v4.4.0, pinned by commit (same pin as auto-merge.yml).
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
           sparse-checkout: docs/m2
@@ -300,7 +300,7 @@ jobs:
       - name: Upload the review as an artifact
         if: always() && steps.pack.outcome == 'success'
         # actions/upload-artifact v4.6.2, pinned by commit.
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: m2-g0-review
           path: ${{ runner.temp }}/g0/

@@ -253,8 +253,8 @@ SESSION_TAG=25A scripts/session-merge.sh 602 <sha602> r1.md r2.md      # short c
   restart or the 2-hour limit (SL1/SL8); nothing depends on it finishing: GitHub check-runs are re-read at every claim and merge step.
 
 - **Protocol** (one marked CONFIG section in the script; `PROTOCOL 2026-11-28` (v1.1, Jon L6, LEDGER-24A row 10), valid to 2026-12-19T00:00Z = 2026-12-18 17:00 Vancouver,
-  after which every claim is refused until the section is renewed by PR): an **A** session claims only when its whole 40-min window fits
-  inside an A block (15:00–17:00Z, 21:00–22:00Z); a **B** session only when its window touches no A block; **both** refuse a window touching
+  after which every claim is refused until the section is renewed by PR): an **A** or a **B** session may claim **at any time** (v1.5, LEDGER-25A row 83:
+  the separate A/B merge time blocks are gone) **except** that **both** refuse a window touching
   a DEPLOY slot (18:00–18:30Z, 23:00–23:30Z) and any other session's live CLAIM/DEPLOY (untagged lines count as another session's).
   Freeze: any session's PR with an `apps/` or `packages/` file or a root lockfile (`pnpm-lock.yaml`, `package-lock.json`, `yarn.lock`,
   `uv.lock`, `poetry.lock`, `requirements*.txt`; `FROZEN_RE`, v1.3, audit F-V1 ii) from 2026-11-30T01:00Z (Sun 11-29 18:00 Vancouver; v1.2, Jon L12) until 2026-11-30T17:00Z (`FREEZE_AT`, `FREEZE_END`; v1.4: ended early at Jon's request, 11-30 09:52 Vancouver,
@@ -272,7 +272,7 @@ SESSION_TAG=25A scripts/session-merge.sh 602 <sha602> r1.md r2.md      # short c
   `ack` them, or, once they are read, run with `ACK_SINCE=<ISO time of adoption>` (e.g. `ACK_SINCE=2026-11-25T23:00:00Z`) so only later notes count.
 - The dry run passes only if the gate exits 0 **and** prints the exact line `DRY_RUN fail=0 (no merge)`.
 - **Env:** `SESSION_TAG` (required, `^[0-9]{2}[AB]$`) · `BASE` (default `/home/claude/s23`) · `JON_ROW` (default 95) ·
-  `ALLOW_WINDOW=<#414 comment id>` where the other session agreed (waives only the A/B block rule, never a DEPLOY slot, the freeze or a live claim) ·
+  `ALLOW_WINDOW` (**obsolete since v1.5**: accepted with any value so old commands keep working, ignored, never required; there is no A/B block rule left to waive) ·
   `BLOCKER=<issue>` · `ACK_SINCE=<ISO time>` (note cutoff; default = oldest comment in the two-page window) · v2.0: `REDFIX=<sha>` ·
   `MAINCI_WATCH=bg|fg` (default bg) · `BASE_WAIT_SECS` (merge-step wait cap, default `CI_WATCH_SECS`).
 - **Exit codes:** 0 merged, background watch started (fg: and main CI green; `ack`/`prepare`/`watch`: done, green) · 2 usage ·
@@ -284,7 +284,7 @@ SESSION_TAG=25A scripts/session-merge.sh 602 <sha602> r1.md r2.md      # short c
   merge step refused after RELEASE): STOP ALL MERGES (M-5); only the fix/revert PR runs, with `REDFIX`.
 - #414 pages are written to files, never argv; every #414 post reads back after an error before retrying (no double CLAIM/RELEASE/ACK);
   a trap RELEASEs the claim on any exit (not on kill -9 or a restart: release by hand).
-- Tests: `python3 -m pytest scripts/test_session_merge.py -q` (offline; `gh`, `date`, `sleep` stubbed via PATH; A/B block boundaries,
-  DEPLOY slots, live/untagged claims, unread notes + ACK, `ack` 5xx read-back, freeze with/without `apps/`, `packages/` or root-lockfile files, freeze end, protocol expiry,
+- Tests: `python3 -m pytest scripts/test_session_merge.py -q` (offline; `gh`, `date`, `sleep` stubbed via PATH; claims at any time for A and B,
+  DEPLOY slots (half-open edges), `ALLOW_WINDOW` ignored, live/untagged claims, unread notes + ACK, `ack` 5xx read-back, freeze with/without `apps/`, `packages/` or root-lockfile files, freeze end, protocol expiry,
   shared-file warning, CI watch length; v2.0: main-RED claim gate from GitHub / #414 / local records, REDFIX, merge-step base wait,
   `prepare` (no claim, no post), `watch`, background watch). Not yet run by ci.yml (it lists other `scripts/test_*.py`).

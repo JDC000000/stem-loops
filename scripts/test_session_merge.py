@@ -276,43 +276,53 @@ class Usage(Harness):
         self.assertRefused(p, rc=11)
 
 
-class ABlocks(Harness):
-    """A claims only when [now, now+40m] fits inside 15:00-17:00Z or 21:00-22:00Z."""
+class AnyTime(Harness):
+    """v1.5 (LEDGER-25A row 83): no A/B blocks. An A or a B session may claim at any time when no other CLAIM is live and
+    [now, now+40m] touches no DEPLOY slot. These are the former A-block (15-17Z, 21-22Z) and former B-only times."""
+    FORMER_A_BLOCK = ("15:00", "15:30", "16:20", "16:59", "21:00", "21:20", "21:30", "21:59")
+    FORMER_OUTSIDE = ("14:20", "14:21", "14:59", "16:21", "17:00", "17:20", "18:30", "20:21", "20:59", "22:00", "22:20", "23:30", "03:00")
 
-    def test_allowed(self):
-        for hhmm in ("15:00", "15:30", "16:20", "21:00", "21:20"):
+    def test_a_claims_at_any_time(self):
+        for hhmm in self.FORMER_A_BLOCK + self.FORMER_OUTSIDE:
             with self.subTest(hhmm=hhmm):
                 self.assertClaimed(self.run_sm("23A", at(hhmm)))
 
-    def test_refused(self):
-        for hhmm in ("14:59", "16:21", "16:59", "17:00", "20:59", "21:21", "21:59", "22:00", "03:00"):
-            with self.subTest(hhmm=hhmm):
-                self.assertRefused(self.run_sm("23A", at(hhmm)), text="outside every A block")
-
-    def test_one_second_past_fit(self):
-        self.assertRefused(self.run_sm("23A", at("16:20") + 1))
-        self.assertRefused(self.run_sm("23A", at("15:00") - 1))
-
-
-class BBlocks(Harness):
-    """B claims only when [now, now+40m] touches no A block."""
-
-    def test_allowed(self):
-        for hhmm in ("14:20", "17:00", "17:20", "18:30", "20:20", "22:00", "22:20", "23:30", "03:00"):
+    def test_b_claims_at_any_time_including_former_a_blocks(self):
+        for hhmm in self.FORMER_A_BLOCK + self.FORMER_OUTSIDE:
             with self.subTest(hhmm=hhmm):
                 self.assertClaimed(self.run_sm("23B", at(hhmm)), tag="23B")
 
-    def test_refused_a_block(self):
-        for hhmm in ("14:21", "15:00", "16:59", "20:21", "21:30", "21:59"):
-            with self.subTest(hhmm=hhmm):
-                self.assertRefused(self.run_sm("23B", at(hhmm)), text="A block")
+    def test_no_a_block_text_in_any_refusal(self):
+        for tag, hhmm in (("23A", "18:10"), ("23B", "18:10"), ("23A", "23:10"), ("23B", "17:21")):
+            with self.subTest(tag=tag, hhmm=hhmm):
+                p = self.run_sm(tag, at(hhmm))
+                self.assertRefused(p, text="DEPLOY slot")
+                self.assertNotIn("A block", p.stdout + p.stderr)
 
-    def test_allow_window_waives_block_only(self):
-        self.assertClaimed(self.run_sm("23B", at("15:30"), extra={"ALLOW_WINDOW": "4242"}), tag="23B")
-        self.assertRefused(self.run_sm("23B", at("18:10"), extra={"ALLOW_WINDOW": "4242"}), text="DEPLOY slot")
+    def test_other_live_claim_still_blocks_at_former_a_times(self):
+        cm = [c(1, at("15:20"), "CLAIM 23A #400 until 2026-11-26T16:00Z")]
+        self.assertRefused(self.run_sm("23B", at("15:30"), cm), text="OTHER LIVE")
+        cm = [c(1, at("21:20"), "CLAIM 23B #400 until 2026-11-26T22:00Z")]
+        self.assertRefused(self.run_sm("23A", at("21:30"), cm), text="OTHER LIVE")
+        cm = [c(1, at("17:00"), "CLAIM 23A #400 until 2026-11-26T17:40Z")]
+        self.assertRefused(self.run_sm("23B", at("17:10"), cm), text="OTHER LIVE")
 
-    def test_allow_window_must_be_numeric(self):
-        self.assertEqual(self.run_sm("23B", at("15:30"), extra={"ALLOW_WINDOW": "yes"}).returncode, 2)
+    def test_claim_ok_once_other_claim_released_at_former_a_time(self):
+        cm = [c(1, at("15:20"), "CLAIM 23A #400 until 2026-11-26T16:00Z"), c(2, at("15:25"), "RELEASE 23A #400 merged abc1234")]
+        self.assertClaimed(self.run_sm("23B", at("15:30"), cm), tag="23B")
+        cm = [c(1, at("21:20"), "CLAIM 23B #400 until 2026-11-26T22:00Z"), c(2, at("21:25"), "RELEASE 23B #400 merged abc1234")]
+        self.assertClaimed(self.run_sm("23A", at("21:30"), cm))
+
+    def test_allow_window_is_obsolete_and_ignored(self):
+        # still accepted (old commands keep working), any value, never required, never changes an outcome
+        for val in ("4242", "yes", ""):
+            with self.subTest(val=val):
+                self.assertClaimed(self.run_sm("23B", at("15:30"), extra={"ALLOW_WINDOW": val}), tag="23B")
+                self.assertClaimed(self.run_sm("23A", at("14:00"), extra={"ALLOW_WINDOW": val}))
+                self.assertRefused(self.run_sm("23B", at("18:10"), extra={"ALLOW_WINDOW": val}), text="DEPLOY slot")
+                self.assertRefused(self.run_sm("23A", at("18:10"), extra={"ALLOW_WINDOW": val}), text="DEPLOY slot")
+        cm = [c(1, at("15:20"), "CLAIM 23A #400 until 2026-11-26T16:00Z")]
+        self.assertRefused(self.run_sm("23B", at("15:30"), cm, extra={"ALLOW_WINDOW": "4242"}), text="OTHER LIVE")
 
 
 class DeploySlots(Harness):
@@ -321,13 +331,19 @@ class DeploySlots(Harness):
             with self.subTest(hhmm=hhmm):
                 self.assertRefused(self.run_sm("23B", at(hhmm)), text="DEPLOY slot")
 
-    def test_a_refused_even_with_allow_window(self):
-        for hhmm in ("17:21", "18:00", "18:29", "23:10"):
+    def test_a_refused(self):
+        # v1.5: A is no longer limited to its blocks, but a window touching a DEPLOY slot is still refused (with or without ALLOW_WINDOW)
+        for hhmm in ("17:21", "18:00", "18:29", "22:21", "23:00", "23:29", "23:10"):
             with self.subTest(hhmm=hhmm):
+                self.assertRefused(self.run_sm("23A", at(hhmm)), text="DEPLOY slot")
                 self.assertRefused(self.run_sm("23A", at(hhmm), extra={"ALLOW_WINDOW": "4242"}), text="DEPLOY slot")
 
-    def test_a_allow_window_outside_slots(self):
-        self.assertClaimed(self.run_sm("23A", at("19:00"), extra={"ALLOW_WINDOW": "4242"}))
+    def test_slot_edges_are_half_open(self):
+        # window [now, now+40m) vs slot [18:00, 18:30): 17:20 ends exactly at the slot start (ok); 18:30 starts at its end (ok)
+        for tag in ("23A", "23B"):
+            for hhmm in ("17:20", "18:30", "22:20", "23:30"):
+                with self.subTest(tag=tag, hhmm=hhmm):
+                    self.assertClaimed(self.run_sm(tag, at(hhmm)), tag=tag)
 
     def test_slot_across_midnight_boundary(self):
         # 23B at 22:51 → window ends 23:31, touching the 23:00 slot of the same day
@@ -634,7 +650,7 @@ class Tail(TailBase):
 class Freeze(Harness):
     # v1.4 (Jon, LEDGER-25A row 69): the freeze ends early, at 2026-11-30T17:00Z (Mon 10:00 Vancouver): frozen in [11-30T01:00Z, 11-30T17:00Z).
     # Frozen times are chosen so the freeze is the ONLY possible refusal (protocol_block checks window_bad before frozen()):
-    #   B 11-30T02:00Z (window 02:00-02:40Z touches no A block / DEPLOY slot); A 11-30T15:00Z (window 15:00-15:40Z inside the 15-17Z A block).
+    #   B 11-30T02:00Z (window 02:00-02:40Z touches no DEPLOY slot); A 11-30T15:00Z (window 15:00-15:40Z touches no DEPLOY slot).
     FROZEN_B = ts("2026-11-30T02:00:00Z")
     FROZEN_A = ts("2026-11-30T15:00:00Z")
     FREEZE_END_TS = ts("2026-11-30T17:00:00Z")
@@ -703,7 +719,7 @@ class Freeze(Harness):
     def test_freeze_ends(self):
         # v1.4 (Jon, LEDGER-25A row 69): frozen in [11-30T01:00Z, 11-30T17:00Z). 17:00:00Z is the first open second; later days claim.
         self.assertRefused(self.run_sm("23B", ts("2026-11-30T16:00:00Z"), extra={"ALLOW_WINDOW": "1"}), text="freeze")
-        # last frozen second: a B window at 16:59:59Z touches the 15-17Z A block, so ALLOW_WINDOW waives that and leaves only the freeze
+        # last frozen second (ALLOW_WINDOW is obsolete and ignored since v1.5; it must not matter here)
         self.assertRefused(self.run_sm("23B", ts("2026-11-30T16:59:59Z"), extra={"ALLOW_WINDOW": "1"}), text="freeze")
         self.assertClaimed(self.run_sm("23B", self.FREEZE_END_TS), tag="23B")  # first open second (a '-le' comparison would refuse here)
         self.assertClaimed(self.run_sm("23B", self.FREEZE_END_TS, extra={"ALLOW_WINDOW": "1"}), tag="23B")
@@ -716,7 +732,7 @@ class Freeze(Harness):
 
     def test_freeze_window_inside(self):
         self.assertRefused(self.run_sm("23B", ts("2026-11-30T12:00:00Z")), text="freeze")
-        self.assertRefused(self.run_sm("23A", ts("2026-11-30T16:20:00Z")), text="freeze")  # last A start whose window fits the A block
+        self.assertRefused(self.run_sm("23A", ts("2026-11-30T16:20:00Z")), text="freeze")  # last start whose window ends at the freeze end
 
     def test_protocol_expired(self):
         self.assertRefused(self.run_sm("23B", ts("2026-12-19T00:00:00Z"), files=["docs/x.md"]), text="expired")

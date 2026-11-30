@@ -10,8 +10,11 @@
 //     at most two lines; the row number is visible; every row is a >= 44 px target;
 //   * "Edit" is on the first screen and >= 44 px tall;
 //   * after "Edit" (keyboard: focus + Enter), focus is still on the button, which now reads
-//     "Done"; every row has a >= 44x44 handle and ↑ ↓ × buttons inside the row, and a status
-//     chip never runs under the ↑ button;
+//     "Done"; every row has a >= 44x44 handle and ↑ ↓ × buttons inside the row; no title is a
+//     link; a status chip never runs under the ↑ button, and a clipped chip label ends in a real
+//     ellipsis (at 320 it must be clipped, so the check is not vacuous);
+//   * × then a second tap on the same spot leaves exactly one "Removed …" row with a >= 44 px
+//     Undo inside it and no other song gone; Undo by keyboard puts the song back;
 //   * after "Done" the controls are gone and focus is still on the button;
 //   * the page never scrolls sideways.
 // It FAILS (never skips) when Chromium or the page is missing.
@@ -88,6 +91,17 @@ const measure = () => {
       buttons: [...li.querySelectorAll('button')].map((b) => ({ text: b.textContent, ...box(b) })),
       handle: handle ? box(handle) : null,
       chip: chip ? box(chip) : null,
+      chipClip: chip ? (() => {
+        const t = chip.firstElementChild;
+        const tcs = t ? getComputedStyle(t) : null;
+        return {
+          chipOverflows: chip.scrollWidth > chip.clientWidth + 1,
+          textClipped: !!t && t.scrollWidth > t.clientWidth + 1,
+          textOverflow: tcs?.textOverflow ?? null,
+          overflow: tcs?.overflowX ?? null,
+        };
+      })() : null,
+      links: li.querySelectorAll('a').length,
     };
   });
   const edit = document.querySelector('[data-testid="set-edit"]');
@@ -164,6 +178,15 @@ for (const [w, h] of [[390, 844], [320, 568]]) {
           if (b.x < x.row.x - 0.5 || b.r > x.row.r + 0.5) f.push(`${tag}: edit mode: "${x.title}" ${b.text} sticks out of its row`);
         }
         if (x.chip && x.buttons.length && x.chip.r > x.buttons[0].x + 0.5) f.push(`${tag}: edit mode: "${x.title}" status chip runs under the ↑ button (${x.chip.r.toFixed(1)} > ${x.buttons[0].x.toFixed(1)})`);
+        if (x.links) f.push(`${tag}: edit mode: "${x.title}" is still a link`);
+        if (x.chipClip) {
+          // The label must shorten with a real ellipsis: the element that clips is the one with
+          // text-overflow: ellipsis (review R1 of #611: the inline-flex chip hard-clipped).
+          if (x.chipClip.chipOverflows) f.push(`${tag}: edit mode: "${x.title}" chip clips its label itself (no ellipsis possible)`);
+          if (x.chipClip.textClipped && (x.chipClip.textOverflow !== 'ellipsis' || x.chipClip.overflow !== 'hidden'))
+            f.push(`${tag}: edit mode: "${x.title}" chip label is clipped without an ellipsis (${JSON.stringify(x.chipClip)})`);
+          if (w === 320 && !x.chipClip.textClipped) f.push(`${tag}: edit mode: "${x.title}" chip label was expected to need the ellipsis at 320 (check is vacuous)`);
+        }
         if (!x.handle || x.handle.w < 44 || x.handle.h < 44) f.push(`${tag}: edit mode: "${x.title}" handle ${JSON.stringify(x.handle)}`);
         if (x.row.r > w + 0.5) f.push(`${tag}: edit mode: "${x.title}" row ends at ${x.row.r.toFixed(1)}px`);
       }
@@ -171,7 +194,40 @@ for (const [w, h] of [[390, 844], [320, 568]]) {
       const editLines = e.rows.find((x) => x.title === RICK)?.lines;
       await page.screenshot({ path: process.env.SET_LIST_SHOTS ? join(process.env.SET_LIST_SHOTS, `${tag}-edit.png`) : undefined });
 
+      // × then a second tap on the same spot: Undo now sits where × was and the list does not
+      // shift, so the second tap never takes out another song (review R1 of #611).
+      const xBox = await page.locator('[data-testid="set-item"]').nth(1).locator('[data-remove]').boundingBox();
+      await page.touchscreen.tap(xBox.x + xBox.width / 2, xBox.y + xBox.height / 2);
+      await page.waitForSelector('[data-testid="set-undo"]', { timeout: 5000 });
+      await page.touchscreen.tap(xBox.x + xBox.width / 2, xBox.y + xBox.height / 2);
+      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+      const u = await page.evaluate(() => {
+        const ph = document.querySelector('[data-testid="set-item-removed"]');
+        const b = document.querySelector('[data-testid="set-undo"]');
+        const pr = ph?.getBoundingClientRect();
+        const br = b?.getBoundingClientRect();
+        return {
+          removed: [...document.querySelectorAll('[data-testid="set-item-removed"]')].map((e) => e.textContent),
+          rows: document.querySelectorAll('[data-testid="set-item"]').length,
+          undo: br ? { w: br.width, h: br.height, x: br.x, r: br.right, y: br.y, b: br.bottom } : null,
+          row: pr ? { x: pr.x, r: pr.right, y: pr.y, b: pr.bottom } : null,
+          docOver: document.scrollingElement.scrollWidth - innerWidth,
+        };
+      });
+      if (JSON.stringify(u.removed) !== JSON.stringify(['Removed “Creep”.Undo'])) f.push(`${tag}: after × and a second tap, removed rows are ${JSON.stringify(u.removed)}`);
+      if (u.rows !== 2) f.push(`${tag}: after × and a second tap, ${u.rows} song rows are left, want 2`);
+      if (!u.undo || u.undo.w < 44 || u.undo.h < 44) f.push(`${tag}: Undo is ${JSON.stringify(u.undo)}`);
+      else if (u.undo.x < u.row.x - 0.5 || u.undo.r > u.row.r + 0.5 || u.undo.y < u.row.y - 0.5 || u.undo.b > u.row.b + 0.5) f.push(`${tag}: Undo sticks out of its row`);
+      if (u.docOver > 0) f.push(`${tag}: with Undo shown the page scrolls sideways by ${u.docOver}px`);
+      await page.screenshot({ path: process.env.SET_LIST_SHOTS ? join(process.env.SET_LIST_SHOTS, `${tag}-undo.png`) : undefined });
+      // Undo from the keyboard puts it back.
+      await page.focus('[data-testid="set-undo"]');
+      await page.keyboard.press('Enter');
+      await page.waitForSelector('[data-testid="set-undo"]', { state: 'detached', timeout: 5000 });
+      if ((await page.locator('[data-testid="set-item"]').count()) !== 3) f.push(`${tag}: Undo did not put the song back`);
+
       // Done.
+      await page.focus('[data-testid="set-edit"]');
       await page.keyboard.press('Enter');
       await page.waitForSelector('[data-testid="set-drag"]', { state: 'detached', timeout: 5000 });
       const d = await page.evaluate(measure);

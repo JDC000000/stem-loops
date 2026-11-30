@@ -40,12 +40,17 @@ function stubServer(initial, { isDemo = false, deleteStatus = 200 } = {}) {
   globalThis.fetch = async (url, init = {}) => {
     const method = init.method ?? 'GET';
     const body = init.body ? JSON.parse(init.body) : null;
-    calls.push({ url: String(url), method, body });
+    calls.push({ url: String(url), method, body, keepalive: init.keepalive === true });
     let status = 200;
     let out = { ok: true };
     if (method === 'DELETE') {
-      status = deleteStatus;
+      const there = items.some((it) => it.item_id === body.item_id);
+      status = there ? deleteStatus : 404;
       if (status === 200) items = items.filter((it) => it.item_id !== body.item_id);
+    } else if (method === 'PUT') {
+      const byId = new Map(items.map((it) => [it.item_id, it]));
+      if (body.order.length !== items.length || !body.order.every((x) => byId.has(x))) status = 409;
+      else items = body.order.map((x, position) => ({ ...byId.get(x), position }));
     } else if (method === 'GET') {
       out = { list: { id: isDemo ? 'demo' : LIST, name: isDemo ? 'Demo set' : 'JAMS', is_demo: isDemo, items } };
     }
@@ -55,6 +60,18 @@ function stubServer(initial, { isDemo = false, deleteStatus = 200 } = {}) {
 }
 
 const rows = (dom) => [...dom.findAll('[data-testid="set-item"]')];
+/** An injected Undo timer: records each request; `fire()` runs the latest one. */
+function timers() {
+  const jobs = [];
+  const schedule = (fn, ms) => {
+    const job = { fn, ms, cancelled: false };
+    jobs.push(job);
+    return () => { job.cancelled = true; };
+  };
+  return { jobs, schedule, last: () => jobs[jobs.length - 1] };
+}
+const deletes = (f) => f.calls.filter((c) => c.method === 'DELETE');
+const ID = (i) => items3()[i].item_id;
 const edit = (dom) => dom.find('[data-testid="set-edit"]');
 const active = (dom) => dom.window.document.activeElement;
 
@@ -132,34 +149,257 @@ test('#7 Edit → Done: controls appear and go; focus stays on the one button; a
   });
 });
 
-test('#7 taking songs out: the result line stays; focus goes to the × in its place, else the last ×, else Done', async () => {
+test('#7 × turns the row into "Removed …" + Undo in place (focus on Undo); nothing is deleted until the Undo window ends', async () => {
   await withDom(async (dom) => {
     const f = stubServer(items3());
+    const t = timers();
     try {
-      await dom.mount(React.createElement(SetListView, { id: LIST }));
+      await dom.mount(React.createElement(SetListView, { id: LIST, schedule: t.schedule }));
       await dom.act();
       await dom.act(() => edit(dom).click());
-      const x = (i) => rows(dom)[i].querySelector('[data-remove]');
-      const label = () => active(dom).getAttribute('aria-label');
-      // Take out the last: no row in its place, so the new last row's × (Creep).
-      await dom.act(() => x(2).click());
+      await dom.act(() => rows(dom)[0].querySelector('[data-remove]').click());
+      const ph = dom.find('[data-testid="set-item-removed"]');
+      assert.equal(ph.dataset.item, ID(0));
+      assert.equal(ph.textContent, 'Removed “Wonderwall”.Undo');
+      assert.equal(dom.find('[data-testid="set-items"]').children[0], ph, 'in the same place');
+      const u = dom.find('[data-testid="set-undo"]');
+      assert.equal(active(dom), u, 'focus is on Undo, not on another ×');
+      assert.equal(u.getAttribute('type'), 'button');
+      assert.equal(dom.window.document.getElementById(u.getAttribute('aria-describedby')).textContent, 'Removed “Wonderwall”.');
+      assert.deepEqual(rows(dom).map((r) => r.dataset.item), [ID(1), ID(2)]);
+      assert.equal(deletes(f).length, 0, 'nothing deleted yet');
+      assert.deepEqual(t.jobs.map((j) => j.ms), [6000]);
+      // The window ends: one DELETE, the row goes, the result line, focus moves from Undo to Done.
+      await dom.act(() => t.last().fn());
       await dom.act();
-      assert.deepEqual(f.calls.filter((c) => c.method === 'DELETE').map((c) => [c.url, c.body]), [[`/api/set-lists/${LIST}/songs`, { item_id: items3()[2].item_id }]]);
+      assert.deepEqual(deletes(f).map((c) => [c.url, c.body, c.keepalive]), [[`/api/set-lists/${LIST}/songs`, { item_id: ID(0) }, false]]);
+      assert.equal(dom.find('[data-testid="set-item-removed"]'), null);
+      assert.deepEqual(rows(dom).map((r) => r.textContent.replace(/[↑↓×]/g, '')), ['1CreepAudio expired', '2my-take.wav']);
+      assert.equal(dom.find('[data-testid="set-notice"]').textContent, 'Took Wonderwall out of this list. The song is still in your library.');
+      assert.equal(active(dom), edit(dom));
+      assert.equal(edit(dom).textContent, 'Done');
+    } finally {
+      f.restore();
+      await dom.unmountAll();
+    }
+  });
+});
+
+test('#7 Undo puts the song back in its place with no request; focus returns to its ×; the timer then does nothing', async () => {
+  await withDom(async (dom) => {
+    const f = stubServer(items3());
+    const t = timers();
+    try {
+      await dom.mount(React.createElement(SetListView, { id: LIST, schedule: t.schedule }));
+      await dom.act();
+      await dom.act(() => edit(dom).click());
+      await dom.act(() => rows(dom)[1].querySelector('[data-remove]').click());
+      await dom.act(() => dom.find('[data-testid="set-undo"]').click()); // keyboard Enter: a click with detail 0
+      assert.deepEqual(rows(dom).map((r) => r.dataset.item), [ID(0), ID(1), ID(2)]);
+      assert.equal(dom.find('[data-testid="set-notice"]').textContent, 'Put Creep back.');
+      assert.equal(active(dom).getAttribute('aria-label'), 'Take Creep out of this list');
+      assert.equal(t.last().cancelled, true, 'the Undo timer is cancelled');
+      await dom.act(() => t.last().fn()); // even if it fired late
+      await dom.act();
+      assert.equal(f.calls.filter((c) => c.method !== 'GET').length, 0, 'no request at all');
+      assert.equal(rows(dom).length, 3);
+    } finally {
+      f.restore();
+      await dom.unmountAll();
+    }
+  });
+});
+
+test('#7 keyboard: Enter, Enter on × never takes out a second song (the second Enter is Undo); a third is the same song again', async () => {
+  await withDom(async (dom) => {
+    const f = stubServer(items3());
+    const t = timers();
+    try {
+      await dom.mount(React.createElement(SetListView, { id: LIST, schedule: t.schedule }));
+      await dom.act();
+      await dom.act(() => edit(dom).click());
+      const x = rows(dom)[0].querySelector('[data-remove]');
+      x.focus();
+      for (let k = 0; k < 3; k += 1) await dom.act(() => active(dom).click()); // Enter on whatever has focus
+      assert.deepEqual([...dom.findAll('[data-testid="set-item-removed"]')].map((r) => r.dataset.item), [ID(0)], 'only Wonderwall, pending');
+      assert.deepEqual(rows(dom).map((r) => r.dataset.item), [ID(1), ID(2)]);
+      assert.equal(active(dom), dom.find('[data-testid="set-undo"]'));
+      await dom.act(() => t.last().fn());
+      await dom.act();
+      assert.deepEqual(deletes(f).map((c) => c.body.item_id), [ID(0)]);
+      assert.equal(dom.find('[data-testid="set-notice"]').textContent, 'Took Wonderwall out of this list. The song is still in your library.');
+    } finally {
+      f.restore();
+      await dom.unmountAll();
+    }
+  });
+});
+
+test('#7 double click / double tap on ×: one take-out, one DELETE, no false error', async () => {
+  await withDom(async (dom) => {
+    const f = stubServer(items3());
+    const t = timers();
+    try {
+      await dom.mount(React.createElement(SetListView, { id: LIST, schedule: t.schedule }));
+      await dom.act();
+      await dom.act(() => edit(dom).click());
+      const x = rows(dom)[1].querySelector('[data-remove]');
+      // Two activations before any re-render (a fast double click in one task).
+      await dom.act(() => { x.click(); x.click(); });
+      assert.equal(t.jobs.length, 1, 'the repeat is ignored');
+      // The second click of a double click or tap lands on Undo, where × was: detail 2, not an Undo.
+      const u = dom.find('[data-testid="set-undo"]');
+      await dom.act(() => u.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true, detail: 2 })));
+      assert.ok(dom.find('[data-testid="set-item-removed"]'), 'still taken out');
+      assert.equal(t.last().cancelled, false);
+      await dom.act(() => t.last().fn());
+      await dom.act();
+      assert.deepEqual(deletes(f).map((c) => c.body.item_id), [ID(1)], 'exactly one DELETE');
+      assert.equal(dom.find('[data-testid="set-notice"]').textContent, 'Took Creep out of this list. The song is still in your library.');
+      assert.deepEqual(rows(dom).map((r) => r.dataset.item), [ID(0), ID(2)], 'no other song touched');
+    } finally {
+      f.restore();
+      await dom.unmountAll();
+    }
+  });
+});
+
+test('#7 a second × sends the first take-out at once (one at a time); Done sends a pending one', async () => {
+  await withDom(async (dom) => {
+    const f = stubServer(items3());
+    const t = timers();
+    try {
+      await dom.mount(React.createElement(SetListView, { id: LIST, schedule: t.schedule }));
+      await dom.act();
+      await dom.act(() => edit(dom).click());
+      await dom.act(() => rows(dom)[0].querySelector('[data-remove]').click()); // Wonderwall pending
+      await dom.act(() => rows(dom)[1].querySelector('[data-remove]').click()); // my-take.wav
+      await dom.act();
+      assert.deepEqual(deletes(f).map((c) => c.body.item_id), [ID(0)], 'the first was sent when the second began');
+      assert.equal(t.jobs[0].cancelled, true);
+      assert.deepEqual([...dom.findAll('[data-testid="set-item-removed"]')].map((r) => r.dataset.item), [ID(2)]);
+      assert.equal(active(dom), dom.find('[data-testid="set-undo"]'));
+      await dom.act(() => edit(dom).click()); // Done
+      await dom.act();
+      assert.deepEqual(deletes(f).map((c) => c.body.item_id), [ID(0), ID(2)], 'Done sent the pending one');
+      assert.equal(dom.find('[data-testid="set-item-removed"]'), null);
       assert.equal(dom.find('[data-testid="set-notice"]').textContent, 'Took my-take.wav out of this list. The song is still in your library.');
-      assert.equal(label(), 'Take Creep out of this list');
-      // Take out the first: focus goes to the × now first (Creep).
-      await dom.act(() => x(0).click());
+    } finally {
+      f.restore();
+      await dom.unmountAll();
+    }
+  });
+});
+
+test('#7 Move while a take-out is pending: DELETE first, then one PUT of the order without that song', async () => {
+  await withDom(async (dom) => {
+    const f = stubServer(items3());
+    const t = timers();
+    try {
+      await dom.mount(React.createElement(SetListView, { id: LIST, schedule: t.schedule }));
       await dom.act();
-      assert.equal(active(dom), x(0));
-      assert.equal(label(), 'Take Creep out of this list');
-      // The first again (same index twice running): the only one left goes, focus goes to Done,
-      // which stays while editing an empty list.
-      await dom.act(() => x(0).click());
+      await dom.act(() => edit(dom).click());
+      await dom.act(() => rows(dom)[0].querySelector('[data-remove]').click()); // Wonderwall pending
+      await dom.act(() => rows(dom)[1].querySelector('[data-move="up"]').click()); // my-take.wav up
+      await dom.act();
+      assert.deepEqual(f.calls.filter((c) => c.method !== 'GET').map((c) => [c.method, c.body]), [
+        ['DELETE', { item_id: ID(0) }],
+        ['PUT', { order: [ID(2), ID(1)] }],
+      ]);
+      assert.deepEqual(rows(dom).map((r) => r.dataset.item), [ID(2), ID(1)]);
+      assert.equal(dom.find('[data-testid="set-notice"]').textContent, 'Moved my-take.wav up.');
+      assert.equal(active(dom).closest('[data-testid="set-item"]').dataset.item, ID(2), 'focus follows the moved song');
+      // ↑ on Creep while my-take.wav (above it) is pending: the DELETE goes; Creep is then first,
+      // so the move has nowhere to go and sends no PUT.
+      await dom.act(() => rows(dom)[0].querySelector('[data-remove]').click()); // my-take.wav pending
+      await dom.act(() => rows(dom)[0].querySelector('[data-move="up"]').click()); // Creep
+      await dom.act();
+      assert.deepEqual(f.calls.filter((c) => c.method !== 'GET').map((c) => c.method), ['DELETE', 'PUT', 'DELETE']);
+    } finally {
+      f.restore();
+      await dom.unmountAll();
+    }
+  });
+});
+
+test('#7 a drag that starts while a take-out is pending sends the take-out and does not start', async () => {
+  await withDom(async (dom) => {
+    const f = stubServer(items3());
+    const t = timers();
+    try {
+      await dom.mount(React.createElement(SetListView, { id: LIST, schedule: t.schedule }));
+      await dom.act();
+      await dom.act(() => edit(dom).click());
+      await dom.act(() => rows(dom)[0].querySelector('[data-remove]').click());
+      const h = rows(dom)[0].querySelector('[data-testid="set-drag"]');
+      await dom.pointer('pointerdown', h, { clientX: 20, clientY: 126 });
+      await dom.act();
+      assert.equal(dom.findAll('[data-drag="true"]').length, 0, 'no drag');
+      assert.deepEqual(deletes(f).map((c) => c.body.item_id), [ID(0)]);
+      assert.equal(dom.find('[data-testid="set-item-removed"]'), null);
+    } finally {
+      f.restore();
+      await dom.unmountAll();
+    }
+  });
+});
+
+test('#7 a pending take-out is sent with keepalive when the page goes away (pagehide, unmount)', async () => {
+  await withDom(async (dom) => {
+    const f = stubServer(items3());
+    const t = timers();
+    try {
+      await dom.mount(React.createElement(SetListView, { id: LIST, schedule: t.schedule }));
+      await dom.act();
+      await dom.act(() => edit(dom).click());
+      await dom.act(() => rows(dom)[0].querySelector('[data-remove]').click());
+      await dom.act(() => dom.window.dispatchEvent(new dom.window.Event('pagehide')));
+      assert.deepEqual(deletes(f).map((c) => [c.body.item_id, c.keepalive]), [[ID(0), true]]);
+      assert.equal(t.jobs[0].cancelled, true);
+      await dom.act(() => rows(dom)[0].querySelector('[data-remove]').click()); // Creep (Wonderwall's row is still shown as removed)
+      await dom.unmountAll();
+      assert.deepEqual(deletes(f).map((c) => [c.body.item_id, c.keepalive]), [[ID(0), true], [ID(1), true]], 'unmount sent it too');
+    } finally {
+      f.restore();
+      await dom.unmountAll();
+    }
+  });
+});
+
+test('#7 a refused DELETE says so and the song comes back as the server has it', async () => {
+  await withDom(async (dom) => {
+    const f = stubServer(items3(), { deleteStatus: 500 });
+    const t = timers();
+    try {
+      await dom.mount(React.createElement(SetListView, { id: LIST, schedule: t.schedule }));
+      await dom.act();
+      await dom.act(() => edit(dom).click());
+      await dom.act(() => rows(dom)[1].querySelector('[data-remove]').click());
+      await dom.act(() => t.last().fn());
+      await dom.act();
+      assert.equal(rows(dom).length, 3);
+      assert.equal(dom.find('[data-testid="set-notice"]').textContent, 'We could not take that song out. Please try again.');
+    } finally {
+      f.restore();
+      await dom.unmountAll();
+    }
+  });
+});
+
+test('#7 the last song out: Done stays while editing the empty list; Done then moves focus to Rename', async () => {
+  await withDom(async (dom) => {
+    const f = stubServer(items3().slice(0, 1));
+    const t = timers();
+    try {
+      await dom.mount(React.createElement(SetListView, { id: LIST, schedule: t.schedule }));
+      await dom.act();
+      await dom.act(() => edit(dom).click());
+      await dom.act(() => rows(dom)[0].querySelector('[data-remove]').click());
+      await dom.act(() => t.last().fn());
       await dom.act();
       assert.ok(dom.find('[data-testid="set-empty"]'));
       assert.equal(active(dom), edit(dom));
       assert.equal(edit(dom).textContent, 'Done');
-      // Done on the empty list hides the button; focus goes to Rename, never <body>.
       await dom.act(() => edit(dom).click());
       assert.equal(edit(dom), null, 'no Edit on an empty list');
       assert.equal(active(dom).textContent, 'Rename');
@@ -170,18 +410,45 @@ test('#7 taking songs out: the result line stays; focus goes to the × in its pl
   });
 });
 
-test('#7 a refused take-out keeps the song, says so, and keeps focus on its ×', async () => {
+test('#7 production timer (nothing injected): Undo waits 6000 ms on setTimeout and Undo clears it', async () => {
   await withDom(async (dom) => {
-    const f = stubServer(items3(), { deleteStatus: 500 });
+    const f = stubServer(items3());
+    const realSet = globalThis.setTimeout;
+    const realClear = globalThis.clearTimeout;
+    const set = [];
+    const cleared = [];
+    globalThis.setTimeout = (fn, ms, ...a) => { const h = realSet(fn, ms, ...a); if (ms === 6000) set.push(h); return h; };
+    globalThis.clearTimeout = (h) => { cleared.push(h); return realClear(h); };
     try {
       await dom.mount(React.createElement(SetListView, { id: LIST }));
       await dom.act();
       await dom.act(() => edit(dom).click());
-      await dom.act(() => rows(dom)[1].querySelector('[data-remove]').click());
+      await dom.act(() => rows(dom)[0].querySelector('[data-remove]').click());
+      assert.equal(set.length, 1, 'one 6000 ms timer');
+      await dom.act(() => dom.find('[data-testid="set-undo"]').click());
+      assert.ok(cleared.includes(set[0]), 'Undo cleared it');
+      assert.equal(deletes(f).length, 0);
+    } finally {
+      globalThis.setTimeout = realSet;
+      globalThis.clearTimeout = realClear;
+      f.restore();
+      await dom.unmountAll();
+    }
+  });
+});
+
+test('#7 in Edit mode a title is text, not a link (a stray tap cannot leave mid-edit); Done brings the links back', async () => {
+  await withDom(async (dom) => {
+    const f = stubServer(items3());
+    try {
+      await dom.mount(React.createElement(SetListView, { id: LIST }));
       await dom.act();
-      assert.equal(rows(dom).length, 3);
-      assert.equal(dom.find('[data-testid="set-notice"]').textContent, 'We could not take that song out. Please try again.');
-      assert.equal(active(dom).getAttribute('aria-label'), 'Take Creep out of this list');
+      assert.deepEqual(rows(dom).map((r) => r.querySelector('a')?.getAttribute('href') ?? null), [`/jobs/j1?set=${LIST}`, null, `/jobs/j3?set=${LIST}`]);
+      await dom.act(() => edit(dom).click());
+      assert.equal(dom.find('[data-testid="set-items"] a'), null, 'no links while editing');
+      assert.deepEqual(rows(dom).map((r) => r.textContent.replace(/[↑↓×]/g, '')), ['1Wonderwall', '2CreepAudio expired', '3my-take.wav']);
+      await dom.act(() => edit(dom).click());
+      assert.deepEqual(rows(dom).map((r) => r.querySelector('a')?.getAttribute('href') ?? null), [`/jobs/j1?set=${LIST}`, null, `/jobs/j3?set=${LIST}`]);
     } finally {
       f.restore();
       await dom.unmountAll();

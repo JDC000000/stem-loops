@@ -102,11 +102,9 @@
   font-size: var(--text-12);
   white-space: nowrap;
   /* Never wider than the title column: in Edit mode at 320 px "Audio expired" ran under the ↑
-     button (design audit #7 gate). It shortens with an ellipsis instead. */
+     button (design audit #7 gate). The label inside (.chipText) shortens with an ellipsis. */
   max-width: 100%;
-  box-sizing: border-box;
   overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .dim {
@@ -374,4 +372,24 @@
   clip: rect(0 0 0 0);
   white-space: nowrap;
   border: 0;
+}
+/* The label inside a status chip: the element that clips, so the ellipsis really shows
+   (text-overflow does nothing on the inline-flex chip itself; review R1 of #611). */
+.chipText {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* A song just taken out: its row stays in place, with Undo where × was, until the DELETE is sent. */
+.removedRow {
+  justify-content: space-between;
+  padding-left: 12px;
+}
+.removedText {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--text-muted);
+  font-size: var(--text-md);
+  overflow-wrap: anywhere;
 }

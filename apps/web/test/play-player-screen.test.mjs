@@ -812,6 +812,40 @@ test('design audit #6 (DOM, phone): the Mix sheet is six rows of name, M, S, sli
   });
 });
 
+test('design audit #6 (DOM, phone): a mute alone, or a solo alone (every level still 100%), makes Reset available, and Reset undoes it; M and S say their state', async () => {
+  await withDom(async (dom) => {
+    setMedia(false);
+    const calls = [];
+    await dom.mount(React.createElement(MixEcho, { calls }));
+    await dom.act(() => dom.find('[data-testid="transport-mix"]').click());
+    const sheet = dom.find('[data-testid="mix-sheet"]');
+    const reset = dom.find('[data-testid="mix-reset"]');
+    const btn = (label) => sheet.querySelector(`button[aria-label="${label}"]`);
+    // Mute only: no slider touched.
+    assert.equal(btn('Mute Keys').getAttribute('aria-pressed'), 'false');
+    await dom.act(() => btn('Mute Keys').click());
+    assert.equal(btn('Mute Keys').getAttribute('aria-pressed'), 'true');
+    assert.equal(reset.getAttribute('aria-disabled'), null, 'a mute alone is something to reset');
+    calls.length = 0;
+    await dom.act(() => reset.click());
+    assert.deepEqual(calls, [['mute', 'keys', false]]);
+    assert.equal(btn('Mute Keys').getAttribute('aria-pressed'), 'false');
+    assert.equal(reset.getAttribute('aria-disabled'), 'true');
+    // Solo only: no slider touched.
+    assert.equal(btn('Solo Guitar').getAttribute('aria-pressed'), 'false');
+    await dom.act(() => btn('Solo Guitar').click());
+    assert.equal(btn('Solo Guitar').getAttribute('aria-pressed'), 'true', 'the phone Solo button says it is on');
+    assert.equal(reset.getAttribute('aria-disabled'), null, 'a solo alone is something to reset');
+    calls.length = 0;
+    await dom.act(() => reset.click());
+    assert.deepEqual(calls, [['solo', 'guitar', false]]);
+    assert.equal(btn('Solo Guitar').getAttribute('aria-pressed'), 'false');
+    assert.equal(reset.getAttribute('aria-disabled'), 'true');
+    assert.equal(dom.find('[data-testid="transport-mix"] .mixState').textContent, 'Full song');
+    await dom.unmountAll();
+  });
+});
+
 test('design audit #6 (DOM, phone): Reset also undoes what the pills did (a lowered level, a mute)', async () => {
   await withDom(async (dom) => {
     setMedia(false);

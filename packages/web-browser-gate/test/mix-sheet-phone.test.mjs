@@ -141,6 +141,9 @@ const MEASURE = () => {
       boxes: parts.map((b) => [Math.round(b.left), Math.round(b.top), Math.round(b.w), Math.round(b.h)]),
       right: Math.max(...parts.map((b) => b.right)),
       minH: Math.min(...controls.map((c) => c.getBoundingClientRect().height)),
+      // M and S boxes, and the slider's width (design audit #6 review: widths pinned too).
+      toggles: controls.filter((c) => c.tagName === 'BUTTON').map((c) => [c.getBoundingClientRect().width, c.getBoundingClientRect().height]),
+      sliderW: controls.find((c) => c.tagName === 'INPUT')?.getBoundingClientRect().width ?? 0,
       // every visible text node in the row, so a "%" readout cannot hide anywhere
       text: [...row.querySelectorAll('*')].filter((el) => shown(el) && el.children.length === 0 && !el.closest('[aria-hidden="true"]')).map((el) => el.textContent).join('|'),
     };
@@ -174,6 +177,9 @@ function assertSheet(m, tag) {
     assert.ok(!r.nameClipped, `${tag} ${r.stem}: "${r.name}" clipped`);
     assert.ok(r.right <= m.sheet.right + 0.5, `${tag} ${r.stem}: right edge ${r.right} past the sheet ${m.sheet.right}`);
     assert.ok(r.minH >= 44, `${tag} ${r.stem}: a control ${r.minH}px tall`);
+    for (const [bw, bh] of r.toggles) assert.ok(bw >= 44 && bh >= 44, `${tag} ${r.stem}: M/S ${bw}x${bh}, want >= 44x44`);
+    // 320 wide leaves the slider 104 px (measured); 100 is the floor at any phone width.
+    assert.ok(r.sliderW >= 100, `${tag} ${r.stem}: slider ${r.sliderW}px wide, want >= 100`);
     assert.doesNotMatch(r.text, /%/, `${tag} ${r.stem}: "${r.text}"`);
   }
   assert.equal(m.resets, 1, `${tag}: one Reset`);
@@ -234,6 +240,43 @@ test('design audit #6: Reset in the sheet puts the REAL engine back to the full 
     const reset = page.locator('[data-testid="mix-reset"]');
     assert.equal(await page.getByRole('button', { name: 'Reset mix', exact: true }).count(), 1, 'its accessible name is "Reset mix"');
     assert.equal(await reset.getAttribute('aria-disabled'), 'true', 'nothing to reset yet');
+    // The unavailable look is real paint: the disabled tokens, not the live ones.
+    const look = () => page.evaluate(() => {
+      const r = document.querySelector('[data-testid="mix-reset"]');
+      const cs = getComputedStyle(r);
+      const probe = document.createElement('span');
+      document.body.append(probe);
+      const tok = (v, prop) => { probe.style[prop] = `var(${v})`; const out = getComputedStyle(probe)[prop]; probe.style[prop] = ''; return out; };
+      const want = { disabled: tok('--text-disabled', 'color'), primary: tok('--text-primary', 'color'), subtle: tok('--border-subtle', 'color'), control: tok('--border-control', 'color') };
+      probe.remove();
+      return { color: cs.color, border: cs.borderTopColor, cursor: cs.cursor, want };
+    });
+    const off = await look();
+    assert.notEqual(off.want.disabled, off.want.primary, 'the two tokens differ, so the check can tell them apart');
+    assert.deepEqual([off.color, off.border, off.cursor], [off.want.disabled, off.want.subtle, 'default'], `clean Reset looks unavailable: ${JSON.stringify(off)}`);
+    // Keyboard focus (Tab away and back, so :focus-visible applies) shows the ring.
+    await page.focus('[data-testid="mix-reset"]');
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Shift+Tab');
+    const ring = await page.evaluate(() => { const r = document.activeElement; const cs = getComputedStyle(r); return { id: r.dataset.testid, style: cs.outlineStyle, width: cs.outlineWidth }; });
+    assert.deepEqual(ring, { id: 'mix-reset', style: 'solid', width: '2px' }, 'keyboard focus ring on Reset');
+    // A mute alone (no slider moved) makes Reset live, and Reset unmutes it in the engine.
+    await page.tap('[data-testid="mix-sheet"] button[aria-label="Mute Keys"]');
+    await page.waitForFunction(() => window.__gains().keys < 0.02, null, { timeout: 5_000 });
+    assert.equal(await reset.getAttribute('aria-disabled'), null, 'a mute alone is something to reset');
+    const on = await look();
+    assert.deepEqual([on.color, on.border, on.cursor], [on.want.primary, on.want.control, 'pointer'], `live Reset looks live: ${JSON.stringify(on)}`);
+    await page.tap('[data-testid="mix-reset"]');
+    await page.waitForFunction(() => window.__gains().keys > 0.95, null, { timeout: 5_000 });
+    assert.equal(await reset.getAttribute('aria-disabled'), 'true');
+    // A solo alone, too.
+    await page.tap('[data-testid="mix-sheet"] button[aria-label="Solo Guitar"]');
+    await page.waitForFunction(() => window.__gains().bass < 0.02, null, { timeout: 5_000 });
+    assert.equal(await page.locator('[data-testid="mix-sheet"] button[aria-label="Solo Guitar"]').getAttribute('aria-pressed'), 'true');
+    assert.equal(await reset.getAttribute('aria-disabled'), null, 'a solo alone is something to reset');
+    await page.tap('[data-testid="mix-reset"]');
+    await page.waitForFunction(() => Object.values(window.__gains()).every((v) => v > 0.95), null, { timeout: 5_000 });
+    assert.equal(await page.locator('[data-testid="mix-sheet"] button[aria-label="Solo Guitar"]').getAttribute('aria-pressed'), 'false');
     await page.tap('[data-testid="mix-sheet"] button[aria-label="Mute Drums"]');
     await page.tap('[data-testid="mix-sheet"] button[aria-label="Solo Vocals"]');
     // A slider moved by keyboard (a real key event on the real range input).

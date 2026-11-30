@@ -116,18 +116,34 @@ const SEEN = `(sel) => {
       if (b.left < ar.left - 0.5 || b.right > ar.right + 0.5 || b.top < ar.top - 0.5 || b.bottom > ar.bottom + 0.5)
         return { ok: false, why: 'text clipped by <' + a.tagName.toLowerCase() + '>' };
   }
-  // R3 (#609): NOTHING COVERS IT. At the middle of every rendered line of every text run, the
-  // topmost element is the note or something inside it (a box laid over the text, or the note
-  // sent behind its parent's background with z-index:-1, fails).
-  for (const t of texts) {
-    const tr = document.createRange();
-    tr.selectNodeContents(t);
-    for (const b of tr.getClientRects()) {
-      if (b.width < 1 || b.height < 1) continue;
-      const hitEl = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
-      if (!hitEl || !(hitEl === el || el.contains(hitEl)))
-        return { ok: false, why: 'text "' + t.data.trim().slice(0, 30) + '" covered by <' + (hitEl ? hitEl.tagName.toLowerCase() + (hitEl.className ? '.' + String(hitEl.className).split(' ')[0] : '') : 'nothing') + '>' };
+  // R3 (#609): NOTHING COVERS IT. R4: at points every 3 px across, and at 30/50/70 % down, every
+  // rendered line of every text run, the topmost element must be the text's OWN element or one of
+  // its ancestors, and inside the note. So a box laid over the text from outside, the note sent
+  // behind its parent's background with z-index:-1, and a child element inside the note covering
+  // all or part of a line (it hit-tests as itself, which does not contain the text) all fail.
+  // pointer-events:none is overridden for the probe, so a cover cannot hide from the hit test.
+  const pe = document.createElement('style');
+  pe.textContent = '*, *::before, *::after { pointer-events: auto !important; }';
+  document.head.appendChild(pe);
+  try {
+    for (const t of texts) {
+      const tr = document.createRange();
+      tr.selectNodeContents(t);
+      for (const b of tr.getClientRects()) {
+        if (b.width < 1 || b.height < 1) continue;
+        const xs = [];
+        for (let x = b.left + 1; x < b.right - 1; x += 3) xs.push(x);
+        xs.push(b.right - 1);
+        for (const fy of [0.3, 0.5, 0.7])
+          for (const x of xs) {
+            const hitEl = document.elementFromPoint(x, b.top + b.height * fy);
+            if (!hitEl || !(hitEl === el || el.contains(hitEl)) || !hitEl.contains(t))
+              return { ok: false, why: 'text "' + t.data.trim().slice(0, 30) + '" covered at x=' + Math.round(x - b.left) + ' of ' + Math.round(b.width) + ' by <' + (hitEl ? hitEl.tagName.toLowerCase() + (hitEl.className ? '.' + String(hitEl.className).split(' ')[0] : '') : 'nothing') + '>' };
+          }
+      }
     }
+  } finally {
+    pe.remove();
   }
   // A ::before/::after hit-tests as its own element, so a painted pseudo laid over the text is
   // checked here: none on the note or inside it may be taken out of flow with a background.
@@ -268,6 +284,34 @@ for (const [w, h] of [[390, 844], [360, 800]]) {
       if (m.firstRow > FIRST_ROW_MAX) f.push(`${tag}: the first song starts ${m.firstRow.toFixed(0)}px below the heading, want <= ${FIRST_ROW_MAX}`);
       if (m.docOver > 0) f.push(`${tag}: the page scrolls sideways by ${m.docOver}px`);
       console.log(`# ${tag} /history first row at +${m.firstRow.toFixed(0)}px, note ${m.noteLines} line(s)`);
+      // R4 (#609, haiku P1/P2): pinned. An opaque child INSIDE the note, laid over all or part of
+      // the text, must fail SEEN. Each cover is added to the real note, probed, then removed.
+      for (const [name, css] of [
+        ['P2 full', 'left:0;top:0;width:100%;height:100%'],
+        ['P1 left 40%', 'left:0;top:0;width:40%;height:100%'],
+        ['P3 right 12%', 'right:0;top:0;width:12%;height:100%'],
+        ['P4 middle 6%, pointer-events:none', 'left:47%;top:0;width:6%;height:100%;pointer-events:none'],
+      ]) {
+        const why = await page.evaluate(async ([SEENSRC, css]) => {
+          const note = document.querySelector('[data-testid="history-retention-note"]');
+          const old = note.style.position;
+          note.style.position = 'relative';
+          const s = document.createElement('span');
+          s.setAttribute('aria-hidden', 'true');
+          s.style.cssText = 'position:absolute;background:#0d0d0d;' + css;
+          note.appendChild(s);
+          try {
+            const r = (0, eval)(`(${SEENSRC})`)('[data-testid="history-retention-note"]');
+            return r.ok ? null : r.why;
+          } finally {
+            s.remove();
+            note.style.position = old;
+          }
+        }, [SEEN, css]);
+        if (!why || !/covered/.test(why)) f.push(`${tag}: ${name} cover inside the note is not caught (${why ?? 'passes'})`);
+      }
+      const clean = await seen(page, '[data-testid="history-retention-note"]');
+      if (!clean.ok) f.push(`${tag}: after the pinned covers were removed, the note is not seen (${clean.why})`);
       assert.deepEqual(errors, [], 'the page threw');
       if (f.length) assert.fail(`GATE-FAIL ${f.length}:\n  ${f.join('\n  ')}`);
     } finally {

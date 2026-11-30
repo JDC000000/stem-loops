@@ -294,6 +294,25 @@ test('EXPECT_DPL unset (audit F-V1 i): config error, exit 2, no GET sent, messag
   });
 });
 
+test('EXPECT_DPL is the LAST config check: a bad URL, timeout or deadline is still named first', async () => {
+  for (const [opts, want] of [
+    [{ base: null }, /SMOKE_BASE_URL is not an http\(s\) origin/],
+    [{ timeoutMs: 0 }, /SMOKE_TIMEOUT_MS must be an integer/],
+    [{ deadlineMs: -5 }, /SMOKE_DEADLINE_MS must be an integer/],
+  ]) {
+    const { results, code } = await runSmoke({ base: 'http://127.0.0.1:9', expectDpl: '', log: quiet, ...opts });
+    assert.equal(code, 2, JSON.stringify(opts));
+    assert.equal(results.length, 1);
+    assert.match(results[0].detail, want, JSON.stringify(opts));
+    assert.doesNotMatch(results[0].detail, /EXPECT_DPL/);
+  }
+  // subprocess: an unusable SMOKE_BASE_URL with EXPECT_DPL unset names the URL, not EXPECT_DPL
+  const r = await runScript(SCRIPT, { SMOKE_BASE_URL: 'ftp://stem-loops.com' });
+  assert.equal(r.code, 2, r.out);
+  assert.match(r.out, /FAIL {2}config: SMOKE_BASE_URL is not an http\(s\) origin/);
+  assert.doesNotMatch(r.out, /EXPECT_DPL is required/);
+});
+
 test('build identity detail carries the buildId', async () => {
   await withStub({}, async (base) => {
     const { results } = await run(base);

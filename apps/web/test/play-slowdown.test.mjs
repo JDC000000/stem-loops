@@ -1055,3 +1055,69 @@ for (const rate of [0.9, 0.75]) {
     assert.ok(Math.abs(engine.getSnapshot().positionSec - 26) < 1e-6, `got ${engine.getSnapshot().positionSec}`);
   });
 }
+
+// ─── #550 R2: a change on a later pass, a loop at 0 kept on, a run not started at the loop head ──
+
+for (const rate of [0.9, 0.75]) {
+  test(`#550 @${rate}: loop CHANGED 20–24 -> 20–28 just after the sources wrap on PASS 3: the wrap is counted after the rebase, the song end is not cut`, async () => {
+    const { engine, ctx, tick, when, heardAt, L, span } = await loopedRun(rate);
+    ctx.currentTime = when + (3 * span) / rate + L / 2;
+    engine.setLoop({ startSec: 20, endSec: 28 });
+    const heardWrap = heardAt + (3 * span) / rate;
+    ctx.currentTime = heardWrap + 2 / rate;
+    tick();
+    assert.ok(Math.abs(engine.getSnapshot().positionSec - 22) < 1e-6, `heard 22 (got ${engine.getSnapshot().positionSec})`);
+    engine.setLoop(null);
+    const trueEnd = heardWrap + 40 / rate;
+    ctx.currentTime = trueEnd + END_GRACE - 0.01;
+    tick();
+    assert.equal(engine.getSnapshot().status, 'playing', 'not cut');
+    ctx.currentTime = trueEnd + END_GRACE + 0.01;
+    tick();
+    assert.equal(engine.getSnapshot().status, 'ended');
+  });
+
+  test(`#550 @${rate}: loop 0–4 CHANGED to 0–8 in the window (loop stays on): never below 0, a pause there restarts at offset 0, and it loops 0–8`, async () => {
+    const { engine, ctx, tick, when, heardAt, L } = await loopedRun(rate, { startSec: 0, endSec: 4 });
+    ctx.currentTime = when + 4 / rate + L / 2;
+    engine.setLoop({ startSec: 0, endSec: 8 });
+    assert.equal(engine.getSnapshot().positionSec, 0, 'clamped with the loop on');
+    const heardWrap = heardAt + 4 / rate;
+    for (const [dt, want] of [[2, 2], [9, 1]]) {
+      ctx.currentTime = heardWrap + dt / rate;
+      tick();
+      assert.ok(Math.abs(engine.getSnapshot().positionSec - want) < 1e-6, `${dt}: ${want} (got ${engine.getSnapshot().positionSec})`);
+    }
+    // Same change again on a fresh run, paused inside the window: Play starts at 0, never negative.
+    const b = await loopedRun(rate, { startSec: 0, endSec: 4 });
+    b.ctx.currentTime = b.when + 4 / rate + L / 2;
+    b.engine.setLoop({ startSec: 0, endSec: 8 });
+    b.ctx.currentTime = b.heardAt + (4 - 0.004) / rate;
+    b.engine.pause();
+    b.ctx.currentTime += 1;
+    const mark = b.ctx.log.length;
+    b.engine.play();
+    const starts = b.ctx.log.slice(mark).filter((e) => e.type === 'start');
+    assert.equal(starts.length, 6);
+    assert.ok(starts.every((e) => e.offset === 0), `offsets ${starts.map((e) => e.offset)}`);
+  });
+
+  test(`#550 @${rate}: loop 0–4 set on a run that started at 2 (not the loop head), cleared in the window: reads 0, not the run's start`, async () => {
+    const r = await frameRig();
+    r.engine.play();
+    await slowTo(r.engine, rate);
+    r.engine.seek(2);
+    const ctx = r.ctx();
+    const s = ctx.log.filter((e) => e.type === 'start').at(-1);
+    assert.equal(s.offset, 2);
+    const L = SOUNDTOUCH_LATENCY_SEC[rate];
+    r.engine.setLoop({ startSec: 0, endSec: 4 });
+    assert.equal(ctx.log.filter((e) => e.type === 'start').at(-1), s, 'native loop, no restart');
+    ctx.currentTime = s.when + 2 / rate + L / 2; // sources wrapped 4 -> 0, heard just short of 4
+    r.engine.setLoop(null);
+    assert.equal(r.engine.getSnapshot().positionSec, 0);
+    ctx.currentTime = s.when + L + 2 / rate + 1;
+    r.tick();
+    assert.ok(Math.abs(r.engine.getSnapshot().positionSec - rate) < 1e-6, `got ${r.engine.getSnapshot().positionSec}`);
+  });
+}

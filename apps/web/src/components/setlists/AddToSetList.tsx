@@ -38,6 +38,9 @@ function useSetLists(jobId: string, active: boolean) {
   return { state, load };
 }
 
+// KPI board: set_list_add (imported here, away from the imports at the top of the file).
+import { practiceEvents } from '@/lib/practice-events';
+
 async function addTo(listId: string, jobId: string): Promise<boolean> {
   try {
     const res = await fetch(`/api/set-lists/${encodeURIComponent(listId)}/songs`, {
@@ -45,6 +48,7 @@ async function addTo(listId: string, jobId: string): Promise<boolean> {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ job_id: jobId }),
     });
+    if (res.ok) practiceEvents.setListAdd(); // KPI board; no props (lib/practice-events.ts)
     return res.ok;
   } catch {
     return false;

@@ -98,6 +98,7 @@ import {
   type ZeroSourceReason,
 } from '@/lib/play/load-stems';
 import { reportStemFetchFailure } from '@/lib/play/report-failure';
+import { demoFlag, practiceEvents } from '@/lib/practice-events';
 import { type BeatGrid, beatGridFromLoops, deriveSections, type SectionLoopRow } from '@/lib/play/sections';
 import type {
   EngineSnapshot,
@@ -553,8 +554,11 @@ export default function Player({
     // Engine → element and lock screen. In the subscription rather than a React
     // effect so a `playing → ended` edge is seen exactly as the engine emits it.
     let wasPlaying = false;
+    // KPI board: play_start / play_minutes from the engine's own clock (lib/practice-events.ts).
+    const practice = practiceEvents.heartbeat(demoFlag(jobId), () => engine.getSnapshot());
     const unsubscribe = engine.subscribe((s) => {
       setSnapshot(s);
+      practice.sample(s);
       setSpeedAvailable(!!engine.canChangeSpeed); // false once the worklet fails
       media?.update(s);
       const playing = s.status === 'playing';
@@ -637,6 +641,7 @@ export default function Player({
       clearResample();
       unsubscribeState?.();
       unsubscribe();
+      practice.stop();
       media?.dispose();
       engine.dispose();
       output?.dispose();
@@ -705,9 +710,15 @@ export default function Player({
   );
   const onSeek = useCallback((positionSec: number) => engineRef.current?.seek(positionSec), []);
   const onGain = useCallback((stem: StemName, gain: number) => engineRef.current?.setGain(stem, gain), []);
-  const onMute = useCallback((stem: StemName, muted: boolean) => engineRef.current?.setMute(stem, muted), []);
+  const onMute = useCallback((stem: StemName, muted: boolean) => {
+    engineRef.current?.setMute(stem, muted);
+    practiceEvents.mute(stem, muted);
+  }, []);
   const onSolo = useCallback((stem: StemName, soloed: boolean) => engineRef.current?.setSolo(stem, soloed), []);
-  const onLoop = useCallback((region: LoopRegion | null) => engineRef.current?.setLoop(region), []);
+  const onLoop = useCallback((region: LoopRegion | null) => {
+    engineRef.current?.setLoop(region);
+    practiceEvents.loopSet(region);
+  }, []);
   const onRetry = useCallback(() => setAttempt((n) => n + 1), []);
   const onSpeed = useCallback(
     (rate: number) => {
@@ -715,6 +726,7 @@ export default function Player({
       if (!engine?.setPlaybackRate) return;
       engine.setPlaybackRate(rate);
       writeSpeed(jobId, rate);
+      practiceEvents.speed(rate);
       if (engine.canChangeSpeed === false) setSpeedAvailable(false);
     },
     [jobId],

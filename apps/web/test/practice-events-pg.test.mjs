@@ -109,6 +109,106 @@ test('DB: migration 046 re-applied twice is a no-op (idempotent): same policies,
   assert.ok(!/\bDROP\b/i.test(MIGRATION.replace(/^--.*$/gm, '')), 'no DROP statement of any kind');
 });
 
+/** Everything 046 sets, read through `c` (a client, so it sees the transaction's own state). */
+async function shapeOf(c) {
+  const rows = async (q, p) => (await c.query(q, p)).rows;
+  const priv = async (role, obj, kind, p) =>
+    (await c.query(`SELECT has_${kind}_privilege($1, $2, $3) AS g`, [role, obj, p])).rows[0].g;
+  const grants = {};
+  for (const role of ['anon', 'authenticated', 'stemloops_app']) {
+    grants[role] = {};
+    for (const p of ['SELECT', 'INSERT', 'UPDATE', 'DELETE']) grants[role][p] = await priv(role, 'public.practice_events', 'table', p);
+    grants[role].seq = await priv(role, 'public.practice_events_id_seq', 'sequence', 'USAGE');
+  }
+  return {
+    columns: await rows(`SELECT column_name, data_type, is_nullable, column_default FROM information_schema.columns
+      WHERE table_schema = 'public' AND table_name = 'practice_events' ORDER BY ordinal_position`),
+    constraints: await rows(`SELECT conname, contype, confdeltype, pg_get_constraintdef(oid) AS def FROM pg_constraint
+      WHERE conrelid = 'public.practice_events'::regclass ORDER BY conname`),
+    indexes: await rows(`SELECT indexname, indexdef FROM pg_indexes WHERE schemaname = 'public' AND tablename = 'practice_events' ORDER BY indexname`),
+    rls: (await rows(`SELECT relrowsecurity FROM pg_class WHERE oid = 'public.practice_events'::regclass`))[0].relrowsecurity,
+    policies: await rows(`SELECT policyname, roles::text[] AS roles, cmd, qual, with_check FROM pg_policies
+      WHERE schemaname = 'public' AND tablename = 'practice_events' ORDER BY policyname`),
+    grants,
+  };
+}
+
+test('DB: 046 on a FRESH table (Supabase-style default ALL grants), then re-applied: the exact shape, unchanged', { skip }, async () => {
+  const c = await pool.connect();
+  try {
+    await c.query('BEGIN');
+    // Everything below is rolled back: the real table comes back untouched.
+    await c.query('DROP TABLE public.practice_events');
+    await c.query('ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO anon, authenticated');
+    await c.query('ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON SEQUENCES TO anon, authenticated');
+    await c.query(MIGRATION);
+    const first = await shapeOf(c);
+    await c.query(MIGRATION);
+    await c.query(MIGRATION);
+    assert.deepEqual(await shapeOf(c), first, 'idempotent: a re-apply changes nothing');
+
+    assert.deepEqual(first.columns.map((x) => [x.column_name, x.data_type, x.is_nullable]), [
+      ['id', 'bigint', 'NO'], ['created_at', 'timestamp with time zone', 'NO'], ['user_id', 'uuid', 'YES'],
+      ['anon_hash', 'text', 'YES'], ['name', 'text', 'NO'], ['prop', 'text', 'YES'],
+    ]);
+    assert.match(first.columns[0].column_default, /^nextval\('practice_events_id_seq'::regclass\)$/);
+    assert.equal(first.columns[1].column_default, 'now()');
+    const con = Object.fromEntries(first.constraints.map((x) => [x.conname, x]));
+    assert.equal(con.practice_events_pkey.def, 'PRIMARY KEY (id)');
+    assert.equal(con.practice_events_prop_len.def, 'CHECK (((prop IS NULL) OR (char_length(prop) <= 16)))');
+    assert.match(con.practice_events_name_check.def, /^CHECK \(\(name = ANY \(ARRAY\['play_start'::text, 'play_minutes'::text, 'loop_set'::text, 'speed_change'::text, 'part_mute'::text, 'chords_view'::text, 'set_list_add'::text\]\)\)\)$/);
+    const fk = first.constraints.filter((x) => x.contype === 'f');
+    assert.deepEqual(fk.map((x) => [x.confdeltype, x.def]), [['n', 'FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL']]);
+    assert.deepEqual(first.constraints.length, 4);
+    assert.deepEqual(first.indexes.map((x) => x.indexdef.replace(/^.* USING /, '')), [
+      'btree (created_at)', 'btree (name, created_at)', 'btree (id)', 'btree (user_id) WHERE (user_id IS NOT NULL)',
+    ]);
+    assert.equal(first.rls, true);
+    assert.deepEqual(first.policies.filter((x) => x.policyname !== 'cowork_ro_read'), [
+      { policyname: 'stemloops_app_all', roles: ['stemloops_app'], cmd: 'ALL', qual: 'true', with_check: 'true' },
+    ]);
+    const none = { SELECT: false, INSERT: false, UPDATE: false, DELETE: false, seq: false };
+    assert.deepEqual(first.grants.anon, none, 'the REVOKE takes away Supabase\'s default ALL');
+    assert.deepEqual(first.grants.authenticated, none);
+    // The server role writes and reads (UPDATE / DELETE may come from its default privileges, 011).
+    for (const k of ['SELECT', 'INSERT', 'seq']) assert.equal(first.grants.stemloops_app[k], true, `stemloops_app ${k}`);
+  } finally {
+    await c.query('ROLLBACK').catch(() => {});
+    c.release();
+  }
+  assert.ok((await pool.query(`SELECT to_regclass('public.practice_events') AS t`)).rows[0].t, 'the real table is back');
+});
+
+test('DB: re-applying 046 over drift restores it: Supabase-style ALL grants to anon/authenticated, RLS off, policy or server grant gone', { skip }, async () => {
+  // Supabase grants anon and authenticated ALL on every new public table by default; the
+  // REVOKE in 046 is what takes that away. Simulate it, and the other drift, then re-apply.
+  await pool.query('GRANT ALL ON public.practice_events TO anon, authenticated');
+  await pool.query('GRANT ALL ON SEQUENCE public.practice_events_id_seq TO anon, authenticated');
+  await pool.query('ALTER TABLE public.practice_events DISABLE ROW LEVEL SECURITY');
+  await pool.query('DROP POLICY stemloops_app_all ON public.practice_events');
+  await pool.query('REVOKE ALL ON public.practice_events FROM stemloops_app');
+  await pool.query('REVOKE ALL ON SEQUENCE public.practice_events_id_seq FROM stemloops_app');
+  await pool.query(MIGRATION);
+  for (const role of ['anon', 'authenticated']) {
+    for (const priv of ['SELECT', 'INSERT', 'UPDATE', 'DELETE']) {
+      const g = await pool.query('SELECT has_table_privilege($1, $2, $3) AS g', [role, 'public.practice_events', priv]);
+      assert.equal(g.rows[0].g, false, `${role} ${priv}`);
+    }
+    const q = await pool.query(`SELECT has_sequence_privilege($1, 'public.practice_events_id_seq', 'USAGE') AS g`, [role]);
+    assert.equal(q.rows[0].g, false, `${role} sequence`);
+  }
+  const rls = await pool.query(`SELECT relrowsecurity FROM pg_class WHERE oid = 'public.practice_events'::regclass`);
+  assert.equal(rls.rows[0].relrowsecurity, true);
+  const pol = (await pool.query(`SELECT roles::text[] AS roles, cmd, qual, with_check FROM pg_policies WHERE tablename = 'practice_events' AND policyname = 'stemloops_app_all'`)).rows;
+  assert.deepEqual(pol, [{ roles: ['stemloops_app'], cmd: 'ALL', qual: 'true', with_check: 'true' }]);
+  for (const priv of ['SELECT', 'INSERT']) {
+    const g = await pool.query(`SELECT has_table_privilege('stemloops_app', 'public.practice_events', $1) AS g`, [priv]);
+    assert.equal(g.rows[0].g, true, `stemloops_app ${priv}`);
+  }
+  const q = await pool.query(`SELECT has_sequence_privilege('stemloops_app', 'public.practice_events_id_seq', 'USAGE') AS g`);
+  assert.equal(q.rows[0].g, true);
+});
+
 test('DB: columns, CHECKs (7 names, prop <= 16), user_id FK ON DELETE SET NULL', { skip }, async () => {
   const cols = (await pool.query(`SELECT column_name, data_type, is_nullable, column_default FROM information_schema.columns
      WHERE table_schema = 'public' AND table_name = 'practice_events' ORDER BY ordinal_position`)).rows;

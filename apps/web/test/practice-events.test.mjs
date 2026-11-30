@@ -579,6 +579,7 @@ test('queuePracticeEvent sends the one prop value (or null) and drops a two-prop
   assert.equal(PQ.practiceQueue.size(), before + 2);
   PE.queuePracticeEvent('part_mute', { part: 'bass', demo: 'no' });
   PE.queuePracticeEvent('part_mute', { part: 'My Song.mp3' });
+  PE.queuePracticeEvent('loop_set', { a: 'x', b: 'y' }); // two props on a no-prop event: not sent as "none"
   assert.equal(PQ.practiceQueue.size(), before + 2, 'two props, or a value off the list: dropped');
   const sent = [];
   const saved = Object.getOwnPropertyDescriptor(globalThis, 'navigator');

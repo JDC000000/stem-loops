@@ -33,7 +33,7 @@ export default async function AccountPage() {
     planCode: ent.ok ? ent.data.plan_code : null,
   });
 
-  const usage = ent.ok ? usageParts(ent.data.jobs_used, ent.data.jobs_quota, ent.data.period_end) : null;
+  const usage = ent.ok ? usageParts(ent.data.jobs_used, ent.data.jobs_quota, ent.data.period_end, ent.data.plan_code) : null;
 
   return (
     <main style={{ minHeight: 'var(--page-min-h)', padding: '24px 16px', maxWidth: 720, margin: '0 auto', boxSizing: 'border-box' }}>
@@ -48,8 +48,8 @@ export default async function AccountPage() {
               <strong>{({ free: 'Free', pro: 'Pro', studio: 'Studio' } as Record<string, string>)[ent.data.plan_code] ?? ent.data.plan_code}</strong>
             </p>
             {/* "monthly songs", not "songs this month" (a credit-funded song does not spend the monthly
-                allowance, #233), and a period that has ended is shown as the next song will find it:
-                0 used. The date is added in the browser's time zone. lib/account-usage.ts. */}
+                allowance, #233). A Free period that has ended is shown as the next song will find it (0 used);
+                a paid row is shown as the gate enforces it (stored, undated). The date is added in the browser's time zone. lib/account-usage.ts. */}
             {usage && <UsageLine style={muted} head={usageHead(usage)} resetsAt={usage.resetsAt} />}
           </>
         ) : (

@@ -15,12 +15,18 @@
 // date in the past. The gates treat that row as fresh (isPeriodStale: `period_end <= now`), and
 // the next song starts a calendar month (date_trunc('month', now()), the DB's UTC) at 1 used. So a
 // stale row is shown the way the next song will find it: 0 used, resetting at the start of the
-// next UTC month. This holds for Free, for a past_due subscriber inside grace (the webhook leaves
-// the row alone) and for anyone whose period lapsed. A period that has not ended is shown as
-// stored (Pro / Studio / trial: the webhook writes a new period and zeroes jobs_used together).
+// next UTC month. That holds ONLY where the gate treats a stale row as fresh, which is the Free
+// plan (checkMonthlyQuota / the free branch of enforceEntitlement). A Pro or Studio subscriber
+// inside the 7-day past_due grace still has a stale row (the webhook leaves it alone) and the PAID
+// gate tests the STORED count (`jobs_used < jobs_quota`, no isPeriodStale), so someone who used the
+// whole allowance is refused: that row must read "50 of 50", with no reset date (the stored date
+// is in the past and the roll is not coming). So `planCode` decides, and only 'free' rolls; any
+// other value (paid, or unknown) shows the stored count and drops the date: true, or left off.
+// A period that has not ended is shown as stored (Pro / Studio / trial: the webhook writes a new
+// period and zeroes jobs_used together).
 //
-// THE DATE IS THE USER'S OWN. The reset instant is stored in UTC ("2026-12-01T00:00Z" is 30 Nov
-// 16:00 in Vancouver), so the page shows the sentence without a date and the browser adds
+// THE DATE IS THE USER'S OWN. The reset instant is stored in UTC ("2026-12-01T00:00Z" is the evening of 30 Nov
+// in Vancouver), so the page shows the sentence without a date and the browser adds
 // "· resets <date>" in its own time zone (components/UsageLine.tsx).
 //
 // No "(unlimited)" branch (#210): migration 034 gives every plan a real monthly number (5 / 50 /
@@ -36,18 +42,24 @@ export function nextPeriodStart(now: number): string {
   return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1)).toISOString();
 }
 
-/** What the plan section should say, given the stored row and the clock. */
+/** What the plan section should say, given the stored row, the clock and the EFFECTIVE plan
+ *  (`plan_code` of GET /api/entitlements, which is the plan the gates enforce). */
 export function usageParts(
   used: number | null | undefined,
   quota: number | null | undefined,
   periodEnd: string | null | undefined,
+  planCode: string | null | undefined,
   now: number = Date.now(),
 ): UsageParts {
   const q = typeof quota === 'number' ? quota : null;
   const end = periodEnd ? Date.parse(periodEnd) : NaN;
   if (!Number.isFinite(end)) return { used: used ?? 0, quota: q, resetsAt: null };
-  // Same test as isPeriodStale(): the boundary instant itself is already a new period.
-  if (end <= now) return { used: 0, quota: q, resetsAt: nextPeriodStart(now) };
+  // Same test as isPeriodStale(): the boundary instant itself is already a new period. Only Free's
+  // gate treats it so; a stale paid row is enforced as stored, so it is shown as stored, undated.
+  if (end <= now) {
+    if (planCode !== 'free') return { used: used ?? 0, quota: q, resetsAt: null };
+    return { used: 0, quota: q, resetsAt: nextPeriodStart(now) };
+  }
   return { used: used ?? 0, quota: q, resetsAt: new Date(end).toISOString() };
 }
 
@@ -75,8 +87,8 @@ export function usageLine(
   used: number | null | undefined,
   quota: number | null | undefined,
   periodEnd: string | null | undefined,
-  opts: { now?: number; timeZone?: string } = {},
+  opts: { now?: number; timeZone?: string; planCode?: string | null } = {},
 ): string {
-  const p = usageParts(used, quota, periodEnd, opts.now);
+  const p = usageParts(used, quota, periodEnd, opts.planCode, opts.now);
   return usageHead(p) + resetsClause(p.resetsAt, opts.timeZone);
 }

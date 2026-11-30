@@ -27,6 +27,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import ts from 'typescript';
 import React from 'react';
 import { withDom, setNativeValue } from './helpers/dom.mjs';
+import { withTZ } from './helpers/with-tz.mjs';
 
 const WEB = join(dirname(fileURLToPath(import.meta.url)), '..');
 // The LoopResults recorder writes here. Created at module scope, OUTSIDE any
@@ -567,11 +568,55 @@ test('#12 two untitled "YouTube song" rows are told apart: the added time is sho
     const when = rows.map((r) => r.querySelector('[data-testid="lp-song-when"]').textContent.replace(/\s+/g, ' ').trim());
     // The coarse part is the same for both (that was the defect) ...
     assert.ok(when.every((w) => w.startsWith('split 3 hours ago · ')), when.join(' | '));
-    // ... the added time is what differs, to the minute, in the visitor's zone.
-    const time = (ms) => new Date(ms).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
-    assert.equal(when[0], `split 3 hours ago · ${time(A)}`);
-    assert.equal(when[1], `split 3 hours ago · ${time(B)}`);
+    // ... the added time is what differs, to the minute, in the visitor's own zone (pinned, not the machine's).
     assert.notEqual(when[0], when[1]);
     assert.match(when[0], /· [A-Z][a-z]{2} \d{1,2}, \d{1,2}:\d{2}\s?[AP]M$/);
+  });
+  // 2026-11-14T08:50Z and 08:20Z, as three visitors in three zones read them (fixed offsets, so the
+  // strings are literal and the same on a UTC runner and on a laptop).
+  const flat = (t) => t.replace(/\s+/g, ' ').trim();
+  for (const [zone, wantA, wantB] of [
+    ['Asia/Kolkata', 'Nov 14, 2:20 PM', 'Nov 14, 1:50 PM'],
+    ['Pacific/Honolulu', 'Nov 13, 10:50 PM', 'Nov 13, 10:20 PM'],
+    ['UTC', 'Nov 14, 8:50 AM', 'Nov 14, 8:20 AM'],
+  ]) {
+    await withTZ(zone, () =>
+      withDom(async (dom) => {
+        await dom.mount(React.createElement(LoopsView, { deps: libraryDeps(deps, lib) }));
+        await settle(dom);
+        const when = dom.findAll('[data-testid="lp-song"]').map((r) => flat(r.querySelector('[data-testid="lp-song-when"]').textContent));
+        assert.deepEqual(when, [`split 3 hours ago · ${wantA}`, `split 3 hours ago · ${wantB}`], zone);
+      }),
+    );
+  }
+});
+
+test('"split N ago" and "loops close in N": hours up to 47, days from 48 (a paid library holds songs for weeks)', async () => {
+  const LoopsView = await loadLoopsView();
+  const MIN = 60 * 1000;
+  const { deps } = harness({ songs: [] });
+  const ids = ['d1', 'd2', 'd3', 'd4', 'd5', 'd6'].map((p, i) => `${p}${'0'.repeat(6)}-0000-4000-8000-00000000000${i}`);
+  const cases = [
+    // [age of the song, time left, "split ..." , "loops close ..."]
+    [(47 * 60 + 59) * MIN, (47 * 60 + 59) * MIN, 'split 47 hours ago', 'loops close in 47 hours'],
+    [48 * 60 * MIN, 48 * 60 * MIN, 'split 2 days ago', 'loops close in 2 days'],
+    [50 * 60 * MIN, 30 * 60 * MIN, 'split 2 days ago', 'loops close in 30 hours'],
+    [24 * 60 * MIN, 24 * 60 * MIN, 'split 24 hours ago', 'loops close in 24 hours'],
+    [(23 * 60 + 59) * MIN, 25 * 60 * MIN, 'split 23 hours ago', 'loops close in 25 hours'],
+    [10 * 24 * 60 * MIN, 40 * 24 * 60 * MIN, 'split 10 days ago', 'loops close in 40 days'],
+  ];
+  const lib = { kind: 'ok', songs: cases.map(([age, left], i) => ({ id: ids[i], at: NOW - age, expiresAtMs: NOW + left, label: `song ${i}` })) };
+  await withDom(async (dom) => {
+    await dom.mount(React.createElement(LoopsView, { deps: libraryDeps(deps, lib) }));
+    await settle(dom);
+    const rows = dom.findAll('[data-testid="lp-song"]');
+    assert.equal(rows.length, cases.length);
+    cases.forEach(([, , split, closes], i) => {
+      const row = rows.find((r) => r.querySelector('.lp-song-id').textContent === `song ${i}`);
+      assert.ok(row, `song ${i}`);
+      const text = row.textContent.replace(/\s+/g, ' ');
+      assert.ok(text.includes(`${split} ·`), `${split} | ${text}`);
+      assert.ok(text.includes(closes), `${closes} | ${text}`);
+    });
   });
 });

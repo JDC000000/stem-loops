@@ -12,11 +12,13 @@ import ts from 'typescript';
 import React from 'react';
 import { usageLine, usageParts, usageHead, nextPeriodStart, localDate, resetsClause } from '../src/lib/account-usage.ts';
 import { withDom } from './helpers/dom.mjs';
+import { withTZ } from './helpers/with-tz.mjs';
 
 const WEB = join(dirname(fileURLToPath(import.meta.url)), '..');
 const strip = (f) => readFileSync(join(WEB, f), 'utf8').replace(/\{\/\*[\s\S]*?\*\/\}|\/\/[^\n]*/g, '');
 const at = (iso) => Date.parse(iso);
 const U = { timeZone: 'UTC' };
+const FREE = { planCode: 'free' };
 const VAN = { timeZone: 'America/Vancouver' };
 
 test('a current period is shown as stored: used of quota, "monthly songs used", the reset date', () => {
@@ -29,10 +31,10 @@ test('Free, period ended and no song since (the common case): 0 used, resetting 
   // A Free user used 5 of 5 in November and opens /account on 3 December. The gates treat the row
   // as fresh and the next song rolls it; the line must not say "5 of 5 ... resets 2026-12-01".
   const now = at('2026-12-03T10:00:00Z');
-  assert.equal(usageLine(5, 5, '2026-12-01T00:00:00Z', { now, ...U }), '0 of 5 monthly songs used · resets 2027-01-01');
-  assert.deepEqual(usageParts(5, 5, '2026-12-01T00:00:00Z', now), { used: 0, quota: 5, resetsAt: '2027-01-01T00:00:00.000Z' });
+  assert.equal(usageLine(5, 5, '2026-12-01T00:00:00Z', { now, ...U, ...FREE }), '0 of 5 monthly songs used · resets 2027-01-01');
+  assert.deepEqual(usageParts(5, 5, '2026-12-01T00:00:00Z', 'free', now), { used: 0, quota: 5, resetsAt: '2027-01-01T00:00:00.000Z' });
   // mid-year, and the year turn
-  assert.equal(usageLine(2, 5, '2026-06-01T00:00:00Z', { now: at('2026-06-20T00:00:00Z'), ...U }), '0 of 5 monthly songs used · resets 2026-07-01');
+  assert.equal(usageLine(2, 5, '2026-06-01T00:00:00Z', { now: at('2026-06-20T00:00:00Z'), ...U, ...FREE }), '0 of 5 monthly songs used · resets 2026-07-01');
   assert.equal(nextPeriodStart(at('2026-12-31T23:59:59Z')), '2027-01-01T00:00:00.000Z');
   assert.equal(nextPeriodStart(at('2027-01-01T00:00:00Z')), '2027-02-01T00:00:00.000Z');
 });
@@ -42,15 +44,99 @@ test('the boundary: end === now is already a new period (the same test the gates
   const now = at(end);
   // the gates' own test, read from source (the module pulls in the database): `end <= now`
   assert.match(strip('src/lib/billing/entitlements.ts'), /export function isPeriodStale[\s\S]*?return Number\.isFinite\(end\) && end <= now;/);
-  assert.equal(usageParts(4, 5, end, now).used, 0, 'at the boundary instant');
-  assert.equal(usageParts(4, 5, end, now - 1).used, 4, 'one millisecond before');
-  assert.equal(usageParts(4, 5, end, now - 1).resetsAt, end);
-  assert.equal(usageParts(4, 5, end, now).resetsAt, '2027-01-01T00:00:00.000Z');
+  assert.equal(usageParts(4, 5, end, 'free', now).used, 0, 'at the boundary instant');
+  assert.equal(usageParts(4, 5, end, 'free', now - 1).used, 4, 'one millisecond before');
+  assert.equal(usageParts(4, 5, end, 'free', now - 1).resetsAt, end);
+  assert.equal(usageParts(4, 5, end, 'free', now).resetsAt, '2027-01-01T00:00:00.000Z');
 });
 
-test('past_due subscriber inside grace: the row was left alone by the webhook, its period is past', () => {
+test('a stale row on a PAID plan (past_due inside grace) is shown as the paid gate enforces it: stored count, no date', () => {
+  // The webhook leaves the row alone while the card fails, and the paid gate tests the STORED
+  // jobs_used (no isPeriodStale), so a subscriber who used the whole allowance last period is
+  // REFUSED. "0 of 50 used" would be false. The stored date is in the past, so it is left off.
   const now = at('2026-11-30T09:00:00Z');
-  assert.equal(usageLine(37, 50, '2026-11-20T00:00:00Z', { now, ...U }), '0 of 50 monthly songs used · resets 2026-12-01');
+  const ended = '2026-11-27T00:00:00Z';
+  for (const plan of ['pro', 'studio']) {
+    assert.equal(usageLine(50, 50, ended, { now, ...U, planCode: plan }), '50 of 50 monthly songs used', plan);
+    assert.equal(usageLine(37, 50, ended, { now, ...U, planCode: plan }), '37 of 50 monthly songs used', plan);
+    assert.deepEqual(usageParts(50, 50, ended, plan, now), { used: 50, quota: 50, resetsAt: null }, plan);
+  }
+  // the boundary instant is stale for the paid plan too, and is shown the same way
+  assert.deepEqual(usageParts(50, 50, ended, 'pro', at(ended)), { used: 50, quota: 50, resetsAt: null });
+  // an unknown plan makes no claim of a reset either
+  for (const plan of [undefined, null, '', 'enterprise', 'Free']) {
+    assert.deepEqual(usageParts(5, 5, ended, plan, now), { used: 5, quota: 5, resetsAt: null }, String(plan));
+  }
+  // a paid row whose period has NOT ended is shown as stored, with its own date
+  assert.equal(usageLine(50, 50, '2026-12-14T09:30:00Z', { now, ...U, planCode: 'pro' }), '50 of 50 monthly songs used · resets 2026-12-14');
+});
+
+test('the paid gate really does test the stored count with no stale escape (what the line above relies on)', () => {
+  const src = strip('src/lib/billing/entitlements.ts');
+  for (const action of ['start_job_upload', 'start_job_youtube']) {
+    const from = src.indexOf(`case '${action}'`);
+    assert.ok(from > 0, action);
+    const paid = src.slice(from, src.indexOf("'quota exhausted'", from) + 20); // the pro/studio branch, up to its refusal
+    assert.ok(paid.includes('quota exhausted'), action);
+    assert.match(paid, /plan_code === 'pro' \|\| snap\.plan_code === 'studio'/, action);
+    assert.match(paid, /snap\.jobs_used < snap\.jobs_quota/, action);
+    assert.doesNotMatch(paid, /isPeriodStale/, `${action}: a stale escape for paid plans would make the line above false`);
+  }
+  // and the Free gate keeps its escape
+  assert.match(src, /if \(isPeriodStale\(snap\.period_end\)\) return \{ allowed: true, snapshot: snap \};/);
+});
+
+test('a Free row stale by MORE than a month resets at the next month start after NOW, never in the past', () => {
+  // Free user idle since September (period_end 2026-10-01) opens /account on 30 Nov: the next song
+  // rolls to a calendar month that starts 2026-11-01 and ends 2026-12-01. "resets 2026-11-01"
+  // (the month after the STORED end) would be a date already gone.
+  const now = at('2026-11-30T10:00:00Z');
+  assert.equal(usageLine(5, 5, '2026-10-01T00:00:00Z', { now, ...U, ...FREE }), '0 of 5 monthly songs used · resets 2026-12-01');
+  assert.equal(usageParts(5, 5, '2026-01-01T00:00:00Z', 'free', now).resetsAt, '2026-12-01T00:00:00.000Z');
+  assert.equal(usageParts(5, 5, '2025-12-01T00:00:00Z', 'free', at('2026-02-10T00:00:00Z')).resetsAt, '2026-03-01T00:00:00.000Z');
+});
+
+test('the default clock is the real one: usageParts called with no `now` (as the account page calls it)', () => {
+  // far past: stale under the real clock; the reset is the next UTC month start AFTER today
+  const stale = usageParts(5, 5, '2000-01-01T00:00:00Z', 'free');
+  assert.equal(stale.used, 0);
+  const r = new Date(stale.resetsAt);
+  assert.ok(r.getTime() > Date.now(), 'the reset is in the future');
+  assert.ok(r.getTime() - Date.now() <= 32 * 24 * 3600 * 1000, 'and no further than the next month start');
+  assert.equal(stale.resetsAt, r.toISOString());
+  assert.equal(r.getUTCDate(), 1);
+  assert.equal(r.getUTCHours() + r.getUTCMinutes() + r.getUTCSeconds() + r.getUTCMilliseconds(), 0);
+  // far future: not stale under the real clock, shown as stored with its own date
+  assert.deepEqual(usageParts(3, 5, '2999-06-15T12:00:00Z', 'free'), { used: 3, quota: 5, resetsAt: '2999-06-15T12:00:00.000Z' });
+  assert.deepEqual(usageParts(3, 50, '2999-06-15T12:00:00Z', 'pro'), { used: 3, quota: 50, resetsAt: '2999-06-15T12:00:00.000Z' });
+  // and through usageLine
+  assert.equal(usageLine(3, 5, '2999-06-15T12:00:00Z', { ...U }), '3 of 5 monthly songs used · resets 2999-06-15');
+});
+
+test('nextPeriodStart is the UTC month start whatever zone the machine is in (a UTC runner would hide a local-getter bug)', async () => {
+  // 2026-12-01T05:00Z is still 30 Nov in Honolulu (UTC-10): a local-month reading says "December", UTC says "January".
+  await withTZ('Pacific/Honolulu', () => {
+    assert.equal(new Date('2026-12-01T05:00:00Z').getMonth(), 10, 'the zone really is in effect');
+    assert.equal(nextPeriodStart(at('2026-12-01T05:00:00Z')), '2027-01-01T00:00:00.000Z');
+    assert.equal(nextPeriodStart(at('2026-12-31T12:00:00Z')), '2027-01-01T00:00:00.000Z');
+    assert.equal(usageParts(5, 5, '2026-12-01T00:00:00Z', 'free', at('2026-12-01T05:00:00Z')).resetsAt, '2027-01-01T00:00:00.000Z');
+  });
+  // 2026-11-30T12:00Z is already 1 Dec 01:00 in Auckland (UTC+13): local says "January", UTC says "December".
+  await withTZ('Pacific/Auckland', () => {
+    assert.equal(new Date('2026-11-30T12:00:00Z').getMonth(), 11, 'the zone really is in effect');
+    assert.equal(nextPeriodStart(at('2026-11-30T12:00:00Z')), '2026-12-01T00:00:00.000Z');
+    assert.equal(nextPeriodStart(at('2026-12-31T12:00:00Z')), '2027-01-01T00:00:00.000Z');
+  });
+  await withTZ('UTC', () => {
+    assert.equal(nextPeriodStart(at('2026-11-30T12:00:00Z')), '2026-12-01T00:00:00.000Z');
+  });
+});
+
+test('the date defaults to the machine\'s own zone (resetsClause with no zone), whatever that zone is', async () => {
+  await withTZ('Pacific/Honolulu', () => assert.equal(resetsClause('2026-12-01T00:00:00.000Z'), ' · resets 2026-11-30'));
+  await withTZ('Asia/Kolkata', () => assert.equal(resetsClause('2026-12-01T00:00:00.000Z'), ' · resets 2026-12-01'));
+  await withTZ('Pacific/Kiritimati', () => assert.equal(resetsClause('2026-11-30T10:00:00.000Z'), ' · resets 2026-12-01'));
+  await withTZ('UTC', () => assert.equal(resetsClause('2026-12-01T00:00:00.000Z'), ' · resets 2026-12-01'));
 });
 
 test('trial and credit buyers: a current period reads as stored, and credits never move the count', () => {
@@ -84,7 +170,7 @@ test('time zone: the reset instant is a UTC midnight; the date is the reader\'s 
   assert.equal(localDate('2026-11-30T18:29:59Z', 'Asia/Kolkata'), '2026-11-30');
   assert.equal(localDate('2026-11-30T18:30:00Z', 'Asia/Kolkata'), '2026-12-01');
   // a stale row's next reset follows the same rule
-  assert.equal(usageLine(5, 5, '2026-12-01T00:00:00Z', { now: at('2026-12-03T10:00:00Z'), timeZone: 'America/Vancouver' }), '0 of 5 monthly songs used · resets 2026-12-31');
+  assert.equal(usageLine(5, 5, '2026-12-01T00:00:00Z', { now: at('2026-12-03T10:00:00Z'), timeZone: 'America/Vancouver', ...FREE }), '0 of 5 monthly songs used · resets 2026-12-31');
 });
 
 test('missing pieces: no quota drops "of N", no or bad period keeps the stored count and drops the date', () => {
@@ -106,7 +192,7 @@ test('missing pieces: no quota drops "of N", no or bad period keeps the stored c
 test('the account page builds the line from usageParts over the entitlements, and has no Recent jobs / jobs query', () => {
   const src = strip('src/app/account/page.tsx');
   assert.match(src, /import \{ usageParts, usageHead \} from '@\/lib\/account-usage';/);
-  assert.match(src, /usageParts\(ent\.data\.jobs_used, ent\.data\.jobs_quota, ent\.data\.period_end\)/);
+  assert.match(src, /usageParts\(ent\.data\.jobs_used, ent\.data\.jobs_quota, ent\.data\.period_end, ent\.data\.plan_code\)/);
   assert.match(src, /<UsageLine style=\{muted\} head=\{usageHead\(usage\)\} resetsAt=\{usage\.resetsAt\} \/>/);
   assert.doesNotMatch(src, /Period ends|Monthly allowance used|Recent jobs|aria-label="Recent|recentJobs|db\.query|JOB_RETAINED|usageLine/);
 });
@@ -125,13 +211,16 @@ test('UsageLine: the server sends the sentence only; the browser adds the date i
   const { renderToStaticMarkup } = await import('react-dom/server');
   const html = renderToStaticMarkup(React.createElement(UsageLine, { head: '3 of 5 monthly songs used', resetsAt: '2026-12-01T00:00:00.000Z' }));
   assert.match(html, />3 of 5 monthly songs used<\/p>/, 'the server markup must not carry a UTC date');
-  await withDom(async (dom) => {
-    await dom.mount(React.createElement(UsageLine, { head: '3 of 5 monthly songs used', resetsAt: '2026-12-01T00:00:00.000Z' }));
-    await dom.act(async () => {});
-    const want = `3 of 5 monthly songs used${resetsClause('2026-12-01T00:00:00.000Z')}`;
-    assert.equal(dom.find('[data-testid="usage-line"]').textContent, want);
-    assert.match(want, / · resets \d{4}-\d{2}-\d{2}$/);
-  });
+  // The visitor's zone decides the date, whatever zone this machine (or CI runner) is in.
+  for (const [zone, date] of [['Pacific/Honolulu', '2026-11-30'], ['Asia/Kolkata', '2026-12-01'], ['UTC', '2026-12-01'], ['Pacific/Kiritimati', '2026-12-01']]) {
+    await withTZ(zone, () =>
+      withDom(async (dom) => {
+        await dom.mount(React.createElement(UsageLine, { head: '3 of 5 monthly songs used', resetsAt: '2026-12-01T00:00:00.000Z' }));
+        await dom.act(async () => {});
+        assert.equal(dom.find('[data-testid="usage-line"]').textContent, `3 of 5 monthly songs used · resets ${date}`, zone);
+      }),
+    );
+  }
   await withDom(async (dom) => {
     await dom.mount(React.createElement(UsageLine, { head: '3 monthly songs used', resetsAt: null }));
     await dom.act(async () => {});

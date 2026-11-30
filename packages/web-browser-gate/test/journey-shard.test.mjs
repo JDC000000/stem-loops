@@ -68,6 +68,13 @@ test('a journey with no measured weight is still placed (default weight), exactl
   for (let n = 1; n <= 4; n++) assert.equal(partitionJourneys(ids, n).flat().filter((x) => x === 'j99-new').length, 1);
 });
 
+test('PINNED: the shipped N=2 split (ties resolve in suite order)', () => {
+  assert.deepEqual(partitionJourneys(ALL, 2), [
+    ['j2-anonymous', 'j3-job-states', 'j5-account', 'j6-pricing', 'j8-a11y', 'j10-link-signin-first'],
+    ['j1-first-run', 'j4-capacity', 'j7-mobile', 'j9-demo-signed-out', 'j11-library', 'j12-set-lists', 'j13-retry'],
+  ]);
+});
+
 test('every main-suite journey has a measured weight (add one when you add a journey)', () => {
   for (const id of ALL) assert.ok(Object.hasOwn(JOURNEY_WEIGHTS_S, id), id);
 });

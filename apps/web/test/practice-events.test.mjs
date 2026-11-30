@@ -118,6 +118,32 @@ test('play_minutes: one event per COMPLETED minute of playback, {demo} only, and
   assert.equal(count(h, 'play_minutes'), 2);
   e.play(1);
   assert.equal(count(h, 'play_minutes'), 3, 'three completed minutes');
+  assert.equal(count(h, 'play_start'), 1, 'three minutes of continuous play is ONE start');
+});
+
+test('one late sample that covers two minutes sends both', () => {
+  const h = harness();
+  const e = engine(h);
+  e.start();
+  e.play(120, 120);
+  assert.equal(count(h, 'play_minutes'), 2);
+});
+
+test('a seek while paused is not credited when play resumes', () => {
+  const h = harness();
+  const e = engine(h);
+  e.start();
+  e.play(50);
+  e.pause();
+  h.advance(30_000);
+  e.s.positionSec += 30; // the seek bar moved while paused
+  e.feed();
+  h.advance(1000);
+  e.start();
+  e.play(9);
+  assert.equal(count(h, 'play_minutes'), 0, '59 s really played');
+  e.play(1);
+  assert.equal(count(h, 'play_minutes'), 1);
 });
 
 test('play_minutes carries demo: yes for a demo song (by catalog prefix); the job id never leaves', () => {
@@ -198,6 +224,7 @@ test('an absent or bad rate reads as 1', () => {
     const e = engine(h);
     e.start();
     for (let i = 0; i < 60; i++) {
+      if (i === 59) assert.equal(count(h, 'play_minutes'), 0, `rate ${r}: early minute`);
       h.advance(1000);
       e.s.positionSec += 1;
       e.hb.sample({ ...e.s, playbackRate: r });
@@ -246,6 +273,8 @@ test('the loop fold: a wrap inside the loop is credited end-to-start; a jump fro
   assert.equal(creditOfJump(30, 11), 0, 'from outside the loop: a seek back, not a wrap');
   assert.equal(creditOfJump(12, 5), 0, 'to outside the loop: a seek back, not a wrap');
   assert.equal(creditOfJump(12, 13), 1, 'forward inside the loop: the plain difference');
+  assert.equal(creditOfJump(12, 9), 0, 'back to just before the loop: not a wrap (folding would credit 1)');
+  assert.equal(creditOfJump(15, 13), 0, 'from just after the loop: not a wrap (folding would credit 2)');
 });
 
 test('every credit is clamped to the wall time + 0.25 s: a wrap in a short sample, and a slack that is really there', () => {

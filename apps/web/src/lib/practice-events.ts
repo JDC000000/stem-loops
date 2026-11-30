@@ -105,7 +105,8 @@ export function createPracticeEvents(deps: PracticeDeps = {}) {
   const playStart = (demo: DemoFlag) => {
     const t = now();
     if (lastPlayStart !== null && t - lastPlayStart < PLAY_START_GAP_MS) return;
-    if (emit('play_start', { demo }, PER_EVENT_CAP)) lastPlayStart = t;
+    emit('play_start', { demo }, PER_EVENT_CAP);
+    lastPlayStart = t;
   };
   const chordsSeen = new Set<string>();
 
@@ -129,7 +130,7 @@ export function createPracticeEvents(deps: PracticeDeps = {}) {
           const r = s.playbackRate;
           const rate = typeof r === 'number' && Number.isFinite(r) && r > 0 ? r : 1;
           const wall = (at - prev.at) / 1000;
-          const credit = Math.max(0, Math.min(song / rate, wall + CLOCK_SLACK_SEC));
+          const credit = Math.min(song / rate, wall + CLOCK_SLACK_SEC);
           if (credit > 0) {
             if (!started) {
               started = true;

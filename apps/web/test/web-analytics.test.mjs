@@ -269,6 +269,8 @@ test('trackEvent DROPS an event whose props are off the allowlist (an id, a URL,
   assert.deepEqual(globalThis.__va, []);
   assert.equal(lib.allowedProps('demo_play', { song: 'lucky-ticket' }), true);
   assert.equal(lib.allowedProps('constructor', {}), false);
+  assert.equal(lib.allowedProps('part_mute', { toString: 'drums' }), false, 'an inherited key is not an allowed key');
+  assert.equal(lib.allowedProps('part_mute', { part: 'drums' }), true);
 });
 
 test('trackEvent never throws (ad blocker / script missing must not break a flow)', async () => {

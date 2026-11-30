@@ -126,7 +126,7 @@ test('terms: the sentence states what holds at any cap, and does not promise a r
   const page = await renderPage(TERMS);
   // 2026-11-14: the truth is now a TRIM. "Longer tracks are not supported" was replaced because
   // a longer track IS now converted -- its first part is.
-  assertSays(assert, page, 'A longer track is trimmed on our end', 'terms');
+  assertSays(assert, page, 'A longer song is trimmed on our end', 'terms');
   // "supported", not "accepted", and no "refused before separation runs". An earlier cut said
   // the latter, unconditionally, and it was false three ways: (a) for a link whose length
   // could not be read the run still reached Replicate (fixed in the worker since, but the

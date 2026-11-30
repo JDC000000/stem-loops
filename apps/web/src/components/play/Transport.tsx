@@ -104,7 +104,7 @@ export function affordanceFor(status: TransportStatus, durationSec: number, audi
       return { action: hasDuration ? 'play' : null, buttonLabel: 'Play', seekable: hasDuration, hint: null, tone: 'normal' };
     case 'idle':
     default:
-      return { action: null, buttonLabel: 'Play (nothing loaded)', seekable: false, hint: 'No track loaded', tone: 'normal' };
+      return { action: null, buttonLabel: 'Play (nothing loaded)', seekable: false, hint: 'No song loaded', tone: 'normal' };
   }
 }
 

@@ -9,7 +9,7 @@
  * 5 minutes of the song"). Before that, this probe declined a >5 min file in the browser.
  *
  * Now it only lets the form TELL the visitor, before they submit, that a long track will be
- * trimmed: "This track is longer than 5 minutes — we'll use the first 5 minutes." The file
+ * trimmed: "This song is longer than 5 minutes — we'll use the first 5 minutes." The file
  * is never removed and submit is never blocked by the result.
  *
  * `validateUpload` (upload.ts) is given a filename and a byte count, because that is all
@@ -61,11 +61,11 @@ export const MAX_UPLOAD_MIN = Math.round(MAX_UPLOAD_DURATION_SEC / 60);
 
 /**
  * The pre-submit note for a verdict, or null when there is nothing to say.
- * "This track is longer than 5 minutes — we'll use the first 5 minutes."
+ * "This song is longer than 5 minutes — we'll use the first 5 minutes."
  */
 export function trimNotice(verdict: DurationVerdict): string | null {
   if (!verdict.trim) return null;
-  return `This track is longer than ${MAX_UPLOAD_MIN} minutes \u2014 we\u2019ll use the first ${MAX_UPLOAD_MIN} minutes.`;
+  return `This song is longer than ${MAX_UPLOAD_MIN} minutes \u2014 we\u2019ll use the first ${MAX_UPLOAD_MIN} minutes.`;
 }
 
 /** Browser bits the probe needs, injectable so the fail-open paths are testable. */

@@ -1,0 +1,46 @@
+.page {
+  max-width: 40rem;
+  margin: 0 auto;
+  padding: 1rem max(1rem, env(safe-area-inset-left)) 3rem;
+  font-family: var(--font-jbm), ui-monospace, monospace;
+  color: #eee;
+  background: #0d0d0d;
+}
+
+.page h1 {
+  font-size: 1.4rem;
+  margin: 0.5rem 0;
+}
+
+.page h2 {
+  font-size: 1.05rem;
+  margin: 1.5rem 0 0.5rem;
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.95rem;
+}
+
+.table th,
+.table td {
+  padding: 0.4rem 0.3rem;
+  border-bottom: 1px solid #2a2a2a;
+  text-align: left;
+}
+
+.table td {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.note {
+  color: #9a9a9a;
+  font-size: 0.85rem;
+}
+
+.page a {
+  color: #8ab4ff;
+}

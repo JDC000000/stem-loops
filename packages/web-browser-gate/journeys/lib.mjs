@@ -20,10 +20,13 @@
 //   JOURNEY_STACK_CMD    command taking `worker [K=V..]` | `stopworker` | `ctl <json>` (fault injection)
 //   JOURNEY_EVIDENCE_DIR where screenshots and result JSON go
 //   JOURNEY_AUDIO        path to a ~40 s audio file to upload
+//   JOURNEY_BROWSER      chromium (default) | webkit — see engine.mjs (webkit = iPhone 15 profile)
+//   JOURNEY_SUITE        main | ios — which journey list run.mjs runs (default: ios on webkit)
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { chromium } from 'playwright';
+import { chromium, devices, webkit } from 'playwright';
+import { emulationOptions, launchOptions, resolveEngine } from './engine.mjs';
 
 export const BASE = process.env.JOURNEY_BASE_URL ?? 'http://127.0.0.1:3104';
 export const EVIDENCE = process.env.JOURNEY_EVIDENCE_DIR ?? join(process.cwd(), 'journey-evidence');
@@ -72,14 +75,14 @@ export function mintUser(tag) {
   return { cookies, user_id: out.user_id, email };
 }
 
+/** The engine this run uses (JOURNEY_BROWSER; default chromium). Throws on an unknown value. */
+export const ENGINE = resolveEngine(process.env);
+const BROWSER_TYPES = { chromium, webkit };
+
 let browser = null;
 export async function getBrowser() {
   if (!browser) {
-    browser = await chromium.launch({
-      headless: true,
-      // Lets an AudioContext start in a headless run; a real user's click does the same.
-      args: ['--autoplay-policy=no-user-gesture-required'],
-    });
+    browser = await BROWSER_TYPES[ENGINE].launch(launchOptions(ENGINE));
   }
   return browser;
 }
@@ -90,17 +93,15 @@ export async function closeBrowser() {
 
 /**
  * A fresh context. `user` (from mintUser) signs it in by cookie; omit for anonymous.
- * Records every console error and failed/5xx response for the result file.
+ * `iphone: true` uses the iPhone 15 profile (UA, viewport, DPR, touch) instead of the
+ * viewport options. Records every console error and failed/5xx response for the result file.
  */
-export async function newContext({ user = null, viewport = { width: 1280, height: 900 }, deviceScaleFactor = 1, isMobile = false, hasTouch = false } = {}) {
+export async function newContext({ user = null, iphone = false, viewport, deviceScaleFactor, isMobile, hasTouch } = {}) {
   const b = await getBrowser();
   const ctx = await b.newContext({
     baseURL: BASE,
     bypassCSP: true, // see header: loopback mock hosts only
-    viewport,
-    deviceScaleFactor,
-    isMobile,
-    hasTouch,
+    ...emulationOptions({ iphone, devices, viewport, deviceScaleFactor, isMobile, hasTouch }),
     acceptDownloads: true,
     extraHTTPHeaders: { 'x-forwarded-for': nextClientIp() },
   });

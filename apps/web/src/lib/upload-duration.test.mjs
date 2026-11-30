@@ -52,7 +52,7 @@ test('the pre-submit note: shown only for a long track, and names the cap from t
   assert.equal(MAX_UPLOAD_MIN, 5);
   assert.equal(
     trimNotice(durationVerdict(372)),
-    'This track is longer than 5 minutes \u2014 we\u2019ll use the first 5 minutes.',
+    'This song is longer than 5 minutes \u2014 we\u2019ll use the first 5 minutes.',
   );
   assert.equal(trimNotice(durationVerdict(MAX_UPLOAD_DURATION_SEC)), null);
   assert.equal(trimNotice(durationVerdict(120)), null);

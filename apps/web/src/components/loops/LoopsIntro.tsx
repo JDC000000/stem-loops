@@ -92,7 +92,7 @@ export default function LoopsIntro() {
               <dt>Source</dt>
               <dd>
                 The first {MAX_TRACK_MIN}&nbsp;minutes of the song. A longer
-                track is trimmed to its first {MAX_TRACK_MIN}
+                song is trimmed to its first {MAX_TRACK_MIN}
                 &nbsp;minutes when it is split, so its loops come from that
                 part.
               </dd>

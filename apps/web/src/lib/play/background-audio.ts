@@ -157,6 +157,37 @@ export function createBackgroundOutput(
   return {
     createOutput(ctx: AudioContext): AudioNode {
       const c = ctx as unknown as StreamCapableContext;
+      // #545: the engine rebuilds its context when iOS will not resume the old
+      // one; the previous element and bus belong to that context. Let them go
+      // quietly (not an external pause), and keep `want`.
+      if (element || bus) {
+        const old = element;
+        if (old) {
+          old.removeEventListener?.('pause', onElementPause);
+          selfPausing = true;
+          try {
+            old.pause();
+          } catch {
+            /* ignore */
+          }
+          selfPausing = false;
+          try {
+            old.srcObject = null;
+          } catch {
+            /* ignore */
+          }
+        }
+        for (const n of [bus, streamDest]) {
+          try {
+            n?.disconnect();
+          } catch {
+            /* ignore */
+          }
+        }
+        element = null;
+        streamDest = null;
+        routed = false;
+      }
       destination = c.destination;
       bus = c.createGain();
       const el = typeof doc?.createElement === 'function' ? doc.createElement('audio') : null;
@@ -175,6 +206,9 @@ export function createBackgroundOutput(
         element = el;
         streamDest = dest;
         routed = true;
+        // Rebuilt inside the tap that wanted sound (#545): start it now, in
+        // the same gesture, since the caller's play() went to the old element.
+        if (want && !disposed) startElement();
       } catch {
         try {
           bus.disconnect();

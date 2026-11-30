@@ -64,7 +64,7 @@ export function shortSource(raw: string): string {
 
 /**
  * The processing page's <h1>: the title when known, else the upload's file
- * name, else the link's short host/ID form, else "Your track". `isSource` is
+ * name, else the link's short host/ID form, else "Your song". `isSource` is
  * true for the host/ID form, which the page draws smaller.
  */
 export function processingHeading(j: Omit<JobLabelFields, 'id'>): { text: string; isSource: boolean } {
@@ -72,5 +72,5 @@ export function processingHeading(j: Omit<JobLabelFields, 'id'>): { text: string
   if (t) return { text: t, isSource: false };
   const url = nonBlank(j.youtube_url);
   if (url) return { text: shortSource(url), isSource: true };
-  return { text: 'Your track', isSource: false };
+  return { text: 'Your song', isSource: false };
 }

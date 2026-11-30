@@ -86,7 +86,7 @@ export default function TermsPage() {
             <h2>What it can and cannot do</h2>
             <ul>
               <li>
-                We use the first {MAX_TRACK_MIN}&nbsp;minutes of any song. A longer track is trimmed on our end to its
+                We use the first {MAX_TRACK_MIN}&nbsp;minutes of any song. A longer song is trimmed on our end to its
                 first {MAX_TRACK_MIN}&nbsp;minutes, which is where{' '}
                 {chords ? 'the chord track and the player both stop.' : 'the player stops.'}
               </li>

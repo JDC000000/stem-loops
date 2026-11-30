@@ -213,6 +213,12 @@ test('#596 overlapPairs: finds sibling targets that cover each other, and nothin
   assert.deepEqual(overlapPairs([null, b('a', 0, 10), undefined]), []);
   assert.deepEqual(overlapPairs([b('a', 0, 10), b('b', 5, 15), b('c', 12, 20)]), ['"a" and "b" overlap by 5.0x44.0px', '"b" and "c" overlap by 3.0x44.0px']);
   assert.deepEqual(overlapPairs([b('a', 0, 10)]), [], 'a box does not overlap itself');
+  // #593 R4: the y axis has the same 0.5px tolerance as x (0.5 is clean, 0.25 too, 0.625 is reported) ...
+  assert.deepEqual(overlapPairs([b('a', 0, 100, 0, 44), b('b', 0, 100, 43.5, 88)]), [], 'a 0.5px vertical overlap (the tolerance) is not an overlap');
+  assert.deepEqual(overlapPairs([b('a', 0, 100, 0, 44), b('b', 0, 100, 43.75, 88)]), [], 'a 0.25px vertical overlap is within the tolerance');
+  assert.deepEqual(overlapPairs([b('a', 0, 100, 0, 44), b('b', 0, 100, 43.375, 88)]), ['"a" and "b" overlap by 100.0x0.6px']);
+  // ... and every pair is compared, not only neighbours in the list.
+  assert.deepEqual(overlapPairs([b('a', 0, 10), b('b', 20, 30), b('c', 5, 15)]), ['"a" and "c" overlap by 5.0x44.0px'], 'non-adjacent boxes are compared');
 });
 
 let browser;

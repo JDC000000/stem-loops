@@ -179,6 +179,10 @@ test('AC 10: search narrows the list; no match says so', async () => {
     try {
       await mountPage(dom);
       const box = dom.find('[data-testid="library-search"]');
+      // R2 (#609, A5): the box is enabled and editable; typing filters (below).
+      assert.equal(box.disabled, false, 'the search box is disabled');
+      assert.equal(box.readOnly, false, 'the search box is read-only');
+      assert.equal(box.getAttribute('aria-disabled'), null);
       await dom.act(() => setNativeValue(box, 'never'));
       const titles = () => [...dom.window.document.querySelectorAll('[data-testid="song-title"]')].map((t) => t.textContent);
       assert.deepEqual(titles(), ['Never Gonna']);
@@ -236,6 +240,34 @@ for (const [name, handler] of [
     });
   });
 }
+
+// R2 (#609, O3): a slow session. While GET /api/library is still pending, the page has not
+// learned the visitor is signed in, so it shows the signed-out note; once a 200 arrives it
+// switches to the signed-in note.
+test('R2 #609: while the library read is pending the note is the signed-out one; after a 200, the signed-in one', async () => {
+  await withDom(async (dom) => {
+    const real = globalThis.fetch;
+    let answer;
+    const pending = new Promise((r) => { answer = r; });
+    globalThis.fetch = () => pending;
+    try {
+      await mountPage(dom);
+      const note = () => dom.find('[data-testid="history-retention-note"]').textContent;
+      assert.equal(note(), 'Files are deleted after 24 hours.', 'pending: the signed-in note was shown before the read finished');
+      await dom.act(() => new Promise((r) => setTimeout(r, 0)));
+      assert.equal(note(), 'Files are deleted after 24 hours.', 'still pending: the note changed');
+      await dom.act(async () => {
+        answer({ ok: true, status: 200, json: async () => LIBRARY });
+        await pending;
+      });
+      await dom.act(() => new Promise((r) => setTimeout(r, 0)));
+      await dom.act();
+      assert.equal(note(), 'On Free, audio is deleted after 24 hours. Download what you want to keep.');
+    } finally {
+      globalThis.fetch = real;
+    }
+  });
+});
 
 test('AC 10 / audit #11: the sort control has Recent (default) / A–Z only, one pressed, neutral selected state', async () => {
   await withDom(async (dom) => {

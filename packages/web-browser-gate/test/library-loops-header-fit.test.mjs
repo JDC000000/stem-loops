@@ -37,7 +37,7 @@ const LOOPS_INTRO_MAX_WORDS = 46;
 // R1 (#609): a retention line must be SEEN, not only be in the DOM. In the page: the element and
 // every ancestor are rendered (display, visibility, opacity, not hidden/aria-hidden), it has a
 // non-zero box, its text paints in a colour that differs from the background behind it, and it
-// renders at least one line.
+// renders at least one line. R2: and it is on screen and not clipped (see the end of SEEN).
 const SEEN = `(sel) => {
   const el = document.querySelector(sel);
   if (!el) return { ok: false, why: 'missing' };
@@ -62,6 +62,29 @@ const SEEN = `(sel) => {
   const [c1, c2] = [rgb(cs.color), rgb(bg)];
   const diff = c1.length === 3 && c2.length === 3 ? Math.max(...c1.map((v, i) => Math.abs(v - c2[i]))) : 255;
   if (diff < 60) return { ok: false, why: 'text ' + cs.color + ' on ' + bg };
+  // R2 (#609): ON SCREEN and NOT CLIPPED. From the top of the page, every rendered piece of the
+  // note's text must sit inside the viewport and inside every ancestor that clips (overflow other
+  // than visible), and the note must not overflow its own box. This catches left:-9999px,
+  // text-indent:-9999px and a few-pixel sliver with overflow:hidden.
+  window.scrollTo(0, 0);
+  const rng = document.createRange();
+  rng.selectNodeContents(el);
+  const boxes = [...rng.getClientRects()].filter((b) => b.width > 0 && b.height > 0);
+  if (!boxes.length) return { ok: false, why: 'no rendered text' };
+  const W = document.documentElement.clientWidth, H = innerHeight;
+  for (const b of boxes)
+    if (b.left < -0.5 || b.right > W + 0.5 || b.top < -0.5 || b.bottom > H + 0.5)
+      return { ok: false, why: 'text off screen at ' + [b.left, b.top, b.right, b.bottom].map(Math.round).join(',') };
+  for (let a = el; a && a !== document.documentElement; a = a.parentElement) {
+    const ac = getComputedStyle(a);
+    if (ac.overflowX === 'visible' && ac.overflowY === 'visible') continue;
+    const ar = a.getBoundingClientRect();
+    for (const b of boxes)
+      if (b.left < ar.left - 0.5 || b.right > ar.right + 0.5 || b.top < ar.top - 0.5 || b.bottom > ar.bottom + 0.5)
+        return { ok: false, why: 'text clipped by <' + a.tagName.toLowerCase() + '>' };
+  }
+  if (el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1)
+    return { ok: false, why: 'overflows its box ' + el.scrollWidth + 'x' + el.scrollHeight + ' in ' + el.clientWidth + 'x' + el.clientHeight };
   return { ok: true, lines, text: el.innerText };
 }`;
 async function seen(page, sel) {
@@ -153,6 +176,13 @@ for (const [w, h] of [[390, 844], [360, 800]]) {
       await page.waitForSelector('li a[href^="/jobs/"]', { timeout: 30000 });
       const box = page.getByRole('searchbox', { name: 'Search your songs', exact: true });
       assert.equal(await box.count(), 1, 'no search box named "Search your songs"');
+      // R2 (#609, A5): the box is enabled, editable and filters the list as you type.
+      assert.equal(await box.isEnabled(), true, 'the search box is disabled');
+      assert.equal(await box.isEditable(), true, 'the search box is not editable');
+      await box.fill('song 2');
+      await page.waitForFunction(() => document.querySelectorAll('li a[href^="/jobs/"]').length === 1, null, { timeout: 10000 });
+      await box.fill('');
+      await page.waitForFunction(() => document.querySelectorAll('li a[href^="/jobs/"]').length === 3, null, { timeout: 10000 });
       const m = await page.evaluate(() => {
         const note = document.querySelector('[data-testid="history-retention-note"]');
         const cs = getComputedStyle(note);

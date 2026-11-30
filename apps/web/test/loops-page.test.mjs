@@ -453,6 +453,24 @@ for (const [name, mk] of [
   });
 }
 
+// R2 (#609, V10): nothing is said between "Pick a song" and the songs. The picker section holds
+// exactly the heading, the list (or the empty state) and the paste form, with no WAV or naming copy.
+for (const [name, songs] of [['with songs', SONGS], ['no songs', []]]) {
+  test(`R2 #609: the picker section (${name}) is the heading, the list and the paste form only`, async () => {
+    const LoopsView = await loadLoopsView();
+    const { deps } = harness({ songs });
+    await withDom(async (dom) => {
+      await dom.mount(React.createElement(LoopsView, { deps }));
+      await settle(dom);
+      const sec = dom.find('section.lp-songs');
+      const kids = [...sec.children].map((c) => c.tagName.toLowerCase() + (c.getAttribute('data-testid') ? `#${c.getAttribute('data-testid')}` : c.className ? `.${c.className}` : ''));
+      assert.deepEqual(kids, ['h2.lp-h2', songs.length ? 'ul#lp-song-list' : 'p#lp-no-songs', 'form.lp-paste']);
+      assert.equal(sec.querySelector('h2').textContent.trim(), 'Pick a song');
+      assert.doesNotMatch(sec.textContent, /WAV|named by|24-bit|bars?\b/i);
+    });
+  });
+}
+
 // R1 (#609): the "Download what you want to keep" note stays on the page once a song is picked,
 // which is when the user is about to download: a song with loops to cut, an all-cut song, and a
 // closed (swept) song, both preselected and picked from the list.

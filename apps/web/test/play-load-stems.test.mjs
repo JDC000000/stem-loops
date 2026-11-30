@@ -58,6 +58,58 @@ function makeFetch({ manifests, stem = (n) => new Response(bytesFor(n), { status
 const names = (xs) => xs.map((x) => x.name ?? x);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+/**
+ * Runs `fn` with every timer of > 0 ms it arms RECORDED (the requested delay)
+ * and fired at once. The backoff tests assert the exact delays the loader asks
+ * for instead of measuring wall time, so they cannot flake on a loaded box.
+ */
+async function captureDelays(fn) {
+  const real = globalThis.setTimeout;
+  const delays = [];
+  globalThis.setTimeout = (cb, ms, ...a) => {
+    if (ms > 0) delays.push(ms);
+    return real(cb, 0, ...a);
+  };
+  try {
+    return { value: await fn(), delays };
+  } finally {
+    globalThis.setTimeout = real;
+  }
+}
+/** Counts timers of >= 1 s that get armed (real timers, real delays). */
+function longTimers() {
+  const real = globalThis.setTimeout;
+  let n = 0;
+  globalThis.setTimeout = (cb, ms, ...a) => {
+    if (ms >= 1000) n += 1;
+    return real(cb, ms, ...a);
+  };
+  return { count: () => n, restore: () => (globalThis.setTimeout = real) };
+}
+/** Event-driven wait: spin on the check queue (no wall-clock deadline) until `pred()` holds. */
+const until = async (pred) => {
+  for (let i = 0; !pred(); i++) {
+    if (i > 1e6) throw new Error('until(): condition never held');
+    await new Promise((r) => setImmediate(r));
+  }
+};
+const deferred = () => {
+  let resolve;
+  const promise = new Promise((r) => (resolve = r));
+  return { promise, resolve };
+};
+const near = (a, b) => Math.abs(a - b) < 1e-9;
+/** Wraps a makeFetch double so EVERY call is counted, including ones made on an aborted signal. */
+const counting = (fn) => {
+  const raw = { manifest: 0, stems: 0 };
+  const wrapped = async (url, init) => {
+    if (String(url).endsWith(MANIFEST_PATH)) raw.manifest += 1;
+    else raw.stems += 1;
+    return fn(url, init);
+  };
+  return { wrapped, raw };
+};
+
 test('happy path: 6/6 loaded, nothing missing, bytes match per stem', async () => {
   const { fn, calls } = makeFetch({ manifests: [json(manifest(PLAYABLE_STEMS))] });
   const out = await loadStems(JOB, { fetch: fn });
@@ -1407,25 +1459,24 @@ test('#551 a persistent 5xx ends as FETCH_HTTP with the status, after the retrie
   assert.equal(calls.stems.length, 6 * MAX_STEM_ATTEMPTS);
 });
 
-test('#551 backoff is exponential and jittered within [0.5, 1) of the step', async () => {
+test('#551 backoff is exponential and jittered within [0.5, 1) of the step (exact requested delays)', async () => {
   const run = async (rnd) => {
-    const at = [];
     const { fn } = makeFetch({
       manifests: [json(manifest(['drums']))],
       stem: () => {
-        at.push(performance.now());
         throw new TypeError('Load failed');
       },
     });
-    await loadStems(JOB, { fetch: fn, retryBaseMs: 40, random: () => rnd });
-    return [at[1] - at[0], at[2] - at[1]];
+    return (await captureDelays(() => loadStems(JOB, { fetch: fn, retryBaseMs: 40, random: () => rnd }))).delays;
   };
-  const [lo1, lo2] = await run(0); // 20 ms, then 40 ms
-  assert.ok(lo1 >= 18 && lo1 < 38, `first wait ${lo1}`);
-  assert.ok(lo2 >= 38, `second wait ${lo2} doubles`);
-  const [hi1, hi2] = await run(0.999); // ~40 ms, then ~80 ms
-  assert.ok(hi1 >= 38, `first wait ${hi1} at the top of the jitter`);
-  assert.ok(hi2 >= 78, `second wait ${hi2}`);
+  // step n = 40 * 2^(n-1) * (0.5 + 0.5 * random)
+  const lo = await run(0);
+  assert.equal(lo.length, MAX_STEM_ATTEMPTS - 1, `two sleeps: ${lo}`);
+  assert.ok(near(lo[0], 20) && near(lo[1], 40), `bottom of the jitter: ${lo}`);
+  const hi = await run(0.999);
+  assert.ok(near(hi[0], 40 * 0.9995) && near(hi[1], 80 * 0.9995), `top of the jitter stays below 1x the step: ${hi}`);
+  const mid = await run(0.5);
+  assert.ok(near(mid[0], 30) && near(mid[1], 60), `middle: ${mid}`);
 });
 
 test('#551 an abort during backoff ends the load at once: ABORTED, and no further GET', async () => {
@@ -1438,28 +1489,23 @@ test('#551 an abort during backoff ends the load at once: ABORTED, and no furthe
   });
   const timers = () => process.getActiveResourcesInfo().filter((r) => r === 'Timeout').length;
   const before = timers();
-  const t0 = performance.now();
-  const p = loadStems(JOB, { fetch: fn, signal: ac.signal, retryBaseMs: 10_000 });
-  await sleep(10);
-  ac.abort();
-  await assert.rejects(p, (e) => e instanceof StemLoadError && e.code === 'ABORTED');
-  assert.ok(performance.now() - t0 < 1000, 'the 5-10 s backoff was cut short');
+  const long = longTimers();
+  try {
+    const t0 = performance.now();
+    const p = loadStems(JOB, { fetch: fn, signal: ac.signal, retryBaseMs: 10_000 });
+    await until(() => long.count() >= STEM_FETCH_CONCURRENCY); // all three are sleeping 5-10 s
+    ac.abort();
+    await assert.rejects(p, (e) => e instanceof StemLoadError && e.code === 'ABORTED');
+    // Not a timing bound: an uncut backoff takes at least 5 s, so 4 s of slack.
+    assert.ok(performance.now() - t0 < 4000, 'the 5-10 s backoff was cut short');
+  } finally {
+    long.restore();
+  }
   assert.equal(timers(), before, 'the aborted backoff timers were cleared, not left to fire 5-10 s later');
   assert.equal(calls.stems.length, STEM_FETCH_CONCURRENCY, 'nothing retried or started after the abort');
 });
 
 // ── #551 R1 review: pins for the mutants that survived the first round ─────────
-
-/** Wraps a makeFetch double so EVERY call is counted, including ones made on an aborted signal. */
-const counting = (fn) => {
-  const raw = { manifest: 0, stems: 0 };
-  const wrapped = async (url, init) => {
-    if (String(url).endsWith(MANIFEST_PATH)) raw.manifest += 1;
-    else raw.stems += 1;
-    return fn(url, init);
-  };
-  return { wrapped, raw };
-};
 
 test('#551 sources are emitted in PLAYABLE_STEMS order, not completion order (first stem finishes LAST)', async () => {
   // drums is first in the queue and the slowest; the others finish in reverse.
@@ -1755,20 +1801,23 @@ test('#551 but a 403 whose refresh fails IS blamed: zero sources then throws the
 
 test('#551 the shipped backoff base is 500 ms, and it is what an un-injected load sleeps', async () => {
   assert.equal(RETRY_BASE_MS, 500);
-  const at = [];
-  const { fn } = makeFetch({
-    manifests: [json(manifest(['drums']))],
-    stem: (n) => {
-      at.push(performance.now());
-      if (at.length === 1) throw new TypeError('Load failed');
-      return new Response(bytesFor(n), { status: 200 });
-    },
-  });
-  // random() = 0 -> the bottom of the jitter: RETRY_BASE_MS * 0.5 = 250 ms.
-  const out = await loadStems(JOB, { fetch: fn, random: () => 0 });
-  assert.equal(out.sources.length, 1);
-  const gap = at[1] - at[0];
-  assert.ok(gap >= 240 && gap < 450, `first retry waited ${gap} ms`);
+  for (const [rnd, want] of [
+    [0, 250],
+    [0.999, 500 * 0.9995],
+  ]) {
+    let n = 0;
+    const { fn } = makeFetch({
+      manifests: [json(manifest(['drums']))],
+      stem: (s) => {
+        if (n++ === 0) throw new TypeError('Load failed');
+        return new Response(bytesFor(s), { status: 200 });
+      },
+    });
+    const { value: out, delays } = await captureDelays(() => loadStems(JOB, { fetch: fn, random: () => rnd }));
+    assert.equal(out.sources.length, 1);
+    assert.equal(delays.length, 1);
+    assert.ok(near(delays[0], want), `random ${rnd}: slept ${delays[0]} ms, want ${want}`);
+  }
 });
 
 test('#551 an abort during backoff on a probably-expired presign starts no manifest refresh', async () => {
@@ -1782,11 +1831,15 @@ test('#551 an abort during backoff on a probably-expired presign starts no manif
     },
   });
   const { wrapped, raw } = counting(base.fn);
-  const p = loadStems(JOB, { fetch: wrapped, signal: ac.signal, retryBaseMs: 10_000, now: () => clock });
-  await sleep(10);
-  ac.abort();
-  await assert.rejects(p, (e) => e instanceof StemLoadError && e.code === 'ABORTED');
-  await sleep(5);
+  const long = longTimers();
+  try {
+    const p = loadStems(JOB, { fetch: wrapped, signal: ac.signal, retryBaseMs: 10_000, now: () => clock });
+    await until(() => long.count() >= STEM_FETCH_CONCURRENCY);
+    ac.abort();
+    await assert.rejects(p, (e) => e instanceof StemLoadError && e.code === 'ABORTED');
+  } finally {
+    long.restore();
+  }
   assert.equal(raw.manifest, 1, 'no refresh request was even attempted after the abort');
   assert.equal(raw.stems, STEM_FETCH_CONCURRENCY);
 });
@@ -1794,27 +1847,35 @@ test('#551 an abort during backoff on a probably-expired presign starts no manif
 test('#551 an abort while a retry-path refresh is in flight makes no further stem request', async () => {
   const ac = new AbortController();
   let clock = 0;
+  const refreshEntered = deferred();
+  const refreshGate = deferred();
+  const othersGate = deferred();
   const base = makeFetch({
     manifests: [
       json(manifest(PLAYABLE_STEMS, {}, 0)),
       async () => {
-        await sleep(20);
+        refreshEntered.resolve();
+        await refreshGate.promise;
         return json(manifest(PLAYABLE_STEMS, {}, 1));
       },
     ],
-    stem: (n) => {
-      if (n !== 'drums') return sleep(200).then(() => new Response(bytesFor(n), { status: 200 }));
+    stem: async (n) => {
+      if (n !== 'drums') {
+        await othersGate.promise;
+        return new Response(bytesFor(n), { status: 200 });
+      }
       clock = 900_000;
       throw new TypeError('Load failed');
     },
   });
   const { wrapped, raw } = counting(base.fn);
   const p = loadStems(JOB, { fetch: wrapped, signal: ac.signal, retryBaseMs: 0, now: () => clock });
-  await sleep(10); // drums has failed and the refresh is in flight
+  await refreshEntered.promise; // drums failed, backed off, and its refresh is in flight
   assert.equal(raw.manifest, 2);
   ac.abort();
+  refreshGate.resolve(); // the refresh now SUCCEEDS, after the abort
+  othersGate.resolve();
   await assert.rejects(p, (e) => e instanceof StemLoadError && e.code === 'ABORTED');
-  await sleep(30); // let the refresh settle
   assert.equal(raw.stems, STEM_FETCH_CONCURRENCY, 'drums is not re-requested after the abort');
 });
 
@@ -1836,11 +1897,157 @@ test('#551 an abort raised while a 5xx body is being cancelled skips the backoff
       ),
   });
   const { wrapped, raw } = counting(base.fn);
-  const t0 = performance.now();
-  await assert.rejects(
-    loadStems(JOB, { fetch: wrapped, signal: ac.signal, retryBaseMs: 10_000 }),
-    (e) => e instanceof StemLoadError && e.code === 'ABORTED',
-  );
-  assert.ok(performance.now() - t0 < 1000, 'the 5-10 s backoff never started');
+  const long = longTimers();
+  try {
+    await assert.rejects(
+      loadStems(JOB, { fetch: wrapped, signal: ac.signal, retryBaseMs: 10_000 }),
+      (e) => e instanceof StemLoadError && e.code === 'ABORTED',
+    );
+  } finally {
+    long.restore();
+  }
+  assert.equal(long.count(), 0, 'the 5-10 s backoff timer was never armed');
   assert.equal(raw.stems, 1);
+});
+
+
+// ── #551 R2 review: pins for the remaining survivors ──────────────────────────
+
+test('#551 a budget-spent 403 after an unblamed refresh failure is FETCH_HTTP (reportable), not a throw', async () => {
+  // Stale clock, the retry-path refresh offline, every stem: TypeError, TypeError, 403.
+  // The 403 arrives with the attempt budget spent, so it never asks for a refresh:
+  // the refresh failure blames nothing and the stems' own outcome stands.
+  let clock = 0;
+  const tries = new Map();
+  const { fn, calls } = makeFetch({
+    manifests: [
+      () => json(manifest(PLAYABLE_STEMS)),
+      () => {
+        throw new TypeError('Load failed');
+      },
+    ],
+    stem: (n) => {
+      clock = 10_000_000;
+      tries.set(n, (tries.get(n) ?? 0) + 1);
+      if (tries.get(n) <= 2) throw new TypeError('Load failed');
+      return new Response('expired', { status: 403 });
+    },
+  });
+  const out = await loadStems(JOB, { fetch: fn, retryBaseMs: 0, now: () => clock });
+  assert.deepEqual(out.sources, []);
+  assert.equal(zeroSourceReason(out), 'FETCH_HTTP');
+  assert.equal(out.stemFailures.http, 6);
+  assert.deepEqual(out.stemFailures.httpStatuses, [403]);
+  assert.equal(out.refreshFailure?.code, 'MANIFEST_FAILED');
+  assert.equal(calls.manifest, 2);
+});
+
+test('#551 a transient retry after a 403 waits the SECOND step: the backoff exponent counts every attempt', async () => {
+  // One shared budget (R1): attempt 1 was a 403, attempt 2 a TypeError, so the
+  // sleep before attempt 3 is step 2 = base * 2 * jitter.
+  let n = 0;
+  const { fn, calls } = makeFetch({
+    manifests: [json(manifest(['drums'], {}, 0)), json(manifest(['drums'], {}, 1))],
+    stem: (s) => {
+      n += 1;
+      if (n === 1) return new Response('expired', { status: 403 });
+      if (n === 2) throw new TypeError('Load failed');
+      return new Response(bytesFor(s), { status: 200 });
+    },
+  });
+  const { value: out, delays } = await captureDelays(() => loadStems(JOB, { fetch: fn, retryBaseMs: 200, random: () => 0 }));
+  assert.equal(out.sources.length, 1);
+  assert.equal(calls.manifest, 2);
+  assert.deepEqual(delays, [200], 'one sleep, of 200 * 2^(2-1) * 0.5');
+});
+
+test('#551 concurrent stems on a short TTL share the retry-path refresh: a stem that sampled the OLD generation does not refresh again', async () => {
+  // expires_in_sec 30 is inside the 60 s margin, so every manifest looks stale.
+  // drums fails, refreshes (gen 1) and retries; only THEN does bass fail. bass
+  // sampled generation 0 at its start, so refresh(seen=0) is already satisfied.
+  const drumsOnGen1 = deferred();
+  const tries = new Map();
+  const { fn, calls } = makeFetch({
+    manifests: [json(manifest(['drums', 'bass'], { expires_in_sec: 30 }, 0)), json(manifest(['drums', 'bass'], { expires_in_sec: 30 }, 1)), json(manifest(['drums', 'bass'], { expires_in_sec: 30 }, 2))],
+    stem: async (n, gen) => {
+      tries.set(n, (tries.get(n) ?? 0) + 1);
+      if (n === 'drums' && gen === 1) drumsOnGen1.resolve();
+      if (tries.get(n) === 1) {
+        if (n === 'bass') await drumsOnGen1.promise;
+        throw new TypeError('Load failed');
+      }
+      return new Response(bytesFor(n), { status: 200 });
+    },
+  });
+  const out = await loadStems(JOB, { fetch: fn, retryBaseMs: 0, now: () => 0 });
+  assert.deepEqual(names(out.sources), ['drums', 'bass']);
+  assert.equal(calls.manifest, 2, 'one refresh for both stems');
+  assert.deepEqual(calls.stems.filter((c) => c.name === 'bass').map((c) => c.gen), [0, 1]);
+});
+
+test('#551 a 5xx body whose cancel() rejects is still retried: the load neither throws nor loses the stem', async () => {
+  const tries = new Map();
+  const { fn } = makeFetch({
+    manifests: [json(manifest(PLAYABLE_STEMS))],
+    stem: (n) => {
+      tries.set(n, (tries.get(n) ?? 0) + 1);
+      if (tries.get(n) === 1) {
+        return new Response(
+          new ReadableStream({
+            pull(c) {
+              c.enqueue(new Uint8Array(8));
+            },
+            cancel() {
+              throw new TypeError('stream already errored');
+            },
+          }),
+          { status: 503 },
+        );
+      }
+      return new Response(bytesFor(n), { status: 200 });
+    },
+  });
+  const out = await loadStems(JOB, { fetch: fn, retryBaseMs: 0 });
+  assert.deepEqual(names(out.sources), [...PLAYABLE_STEMS]);
+  assert.equal(out.stemFailures.retries, 6);
+});
+
+test('#551 the zero-source boundary: ONE loaded stem plus a failed 403 refresh returns that stem', async () => {
+  const { fn, calls } = makeFetch({
+    manifests: [json(manifest(PLAYABLE_STEMS)), json({ error: 'boom' }, 502)],
+    stem: (n) => (n === 'drums' ? new Response(bytesFor(n), { status: 200 }) : new Response('expired', { status: 403 })),
+  });
+  const out = await loadStems(JOB, { fetch: fn, retryBaseMs: 0 });
+  assert.deepEqual(names(out.sources), ['drums'], 'one stem is a playable result, not a throw');
+  assert.deepEqual(out.missing, ['bass', 'guitar', 'keys', 'vocals', 'other']);
+  assert.equal(out.refreshFailure?.code, 'MANIFEST_FAILED');
+  assert.equal(calls.manifest, 2);
+  // Each 403 stem that the failed refresh left missing is counted once, as a 403.
+  assert.equal(out.stemFailures.http, 5);
+  assert.deepEqual(out.stemFailures.httpStatuses, [403]);
+});
+
+test('#551 a stem that STARTS after a refresh samples the new generation: its own 403 gets its own refresh', async () => {
+  // drums (wave 1) 403s on gen 0 and refreshes to gen 1. bass and guitar are held,
+  // so drums' worker goes on to keys, vocals, other on gen-1 URLs. other 403s on
+  // gen 1: it must refresh straight away (gen 2), never re-GET the dead gen-1 URL.
+  const held = deferred();
+  let otherCalls = 0;
+  const { fn, calls } = makeFetch({
+    manifests: [json(manifest(PLAYABLE_STEMS, {}, 0)), json(manifest(PLAYABLE_STEMS, {}, 1)), json(manifest(PLAYABLE_STEMS, {}, 2))],
+    stem: async (n, gen) => {
+      if (n === 'bass' || n === 'guitar') await held.promise;
+      if (n === 'drums' && gen === 0) return new Response('expired', { status: 403 });
+      if (n === 'other') {
+        otherCalls += 1;
+        if (otherCalls === 2) held.resolve();
+        if (gen === 1) return new Response('expired', { status: 403 });
+      }
+      return new Response(bytesFor(n), { status: 200 });
+    },
+  });
+  const out = await loadStems(JOB, { fetch: fn, retryBaseMs: 0 });
+  assert.deepEqual(out.missing, []);
+  assert.deepEqual(calls.stems.filter((c) => c.name === 'other').map((c) => c.gen), [1, 2]);
+  assert.equal(calls.manifest, 3);
 });

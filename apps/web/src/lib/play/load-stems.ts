@@ -698,6 +698,8 @@ export async function loadStems(jobId: string, opts: LoadStemsOptions = {}): Pro
           return null;
         }
         fail.retries += 1;
+        // `attempts` counts every GET, 403s included, so a transient retry that
+        // follows a 403 sleeps the second step, not the first.
         await backoff(attempts);
         if (ctl.signal.aborted) return null;
         // On iOS an expired-signature 403 can arrive as a bare TypeError, so

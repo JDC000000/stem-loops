@@ -203,6 +203,7 @@ async function withPageRows(rows, body) {
     return await body();
   } finally {
     globalThis.__ds.rows = ROWS;
+    globalThis.__ds.throws = false;
     pageDs.clearDemoJobsCache();
   }
 }

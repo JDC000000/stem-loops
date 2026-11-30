@@ -44,9 +44,10 @@ export const END_LEAD_SEC = 3;
  * Self-contained (it runs in the page); test/jw1-probe.test.mjs runs it against fakes.
  */
 export const AUDIO_PROBE = () => {
-  // The largest analyser window: 0.68 s at 48 kHz, 1.37 s at the player's 24 kHz. Shorter than
-  // ADVANCE_WAIT_MS, so the second sample of each pair reads only signal played after the tap.
-  const TAP_FFT = 32768;
+  // Analyser window: 0.34 s at 48 kHz, 0.68 s at the player's 24 kHz. Each snapshot reports it in
+  // seconds of the context's own clock (tapSec), and the judge requires the second sample of a
+  // pair to come at least that much context time after the first, so its window is fresh.
+  const TAP_FFT = 16384;
   const st = { ctxs: [], active: 0, started: 0, els: [], links: [] };
   window.__jw = st;
   for (const name of ['AudioContext', 'webkitAudioContext']) {
@@ -89,9 +90,9 @@ export const AUDIO_PROBE = () => {
       const link = kind ? { node: this, target, kind } : null;
       if (link) st.links.push(link);
       const r = origConnect.call(this, target, ...a);
-      // #589: a level tap on the node that feeds THIS stream. It hangs off the same node, so it
-      // reads exactly the signal that node sends into the MediaStream (after its gain); an
-      // analyser is pulled by the graph without being wired to the speakers.
+      // #589: a level tap on the node AND output that feed this stream, so it reads exactly the
+      // signal sent into the MediaStream (after the node's gain; a splitter's other outputs are
+      // not read). An analyser is pulled by the graph without being wired to the speakers.
       if (kind === 'stream') {
         try {
           const tap = this.context.createAnalyser();
@@ -100,7 +101,7 @@ export const AUDIO_PROBE = () => {
           } catch {
             /* keep the default window */
           }
-          origConnect.call(this, tap);
+          origConnect.call(this, tap, ...a.slice(0, 1)); // the SAME output the link uses
           link.tap = tap;
         } catch {
           /* no tap: peak reads NaN and the audible check fails */
@@ -137,6 +138,7 @@ export const SNAPSHOT = () => {
   // #589: is that <audio> actually audible? Its own mute/volume, the stream's audio track, and
   // the signal level on the node(s) feeding exactly that element's stream (never another node).
   let peak = NaN;
+  let tapSec = NaN;
   for (const l of mine) {
     if (!el || l.target.stream !== el.srcObject || typeof l.tap?.getFloatTimeDomainData !== 'function') continue;
     const buf = new Float32Array(l.tap.fftSize);
@@ -144,6 +146,8 @@ export const SNAPSHOT = () => {
     let m = 0;
     for (const v of buf) if (Math.abs(v) > m) m = Math.abs(v);
     peak = Number.isNaN(peak) ? m : Math.max(peak, m);
+    const w = l.tap.fftSize / l.tap.context.sampleRate;
+    tapSec = Number.isNaN(tapSec) ? w : Math.max(tapSec, w);
   }
   const tracks = el ? el.srcObject.getAudioTracks() : null; // el's srcObject is a fed MediaStream
   return {
@@ -164,6 +168,7 @@ export const SNAPSHOT = () => {
     elVolume: el ? el.volume : NaN,
     trackOn: tracks ? tracks.some((k) => k.enabled === true && k.readyState === 'live') : null,
     peak,
+    tapSec,
     elCount: st.els.length,
     time: (document.querySelector('[data-testid="transport-time"]')?.textContent ?? '').replace(/\s+/g, ' ').trim(),
   };

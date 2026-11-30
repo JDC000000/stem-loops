@@ -16,20 +16,32 @@ function fakeBrowser() {
     constructor() { this.tracks = [{ kind: 'audio', enabled: true, readyState: 'live' }]; }
     getAudioTracks() { return this.tracks; }
   }
+  // `level` is what output 0 carries; `outLevels[i]` overrides output i (a splitter). connect()
+  // records (target, output, input) and returns a token, not its target, so a wrapper must pass
+  // the real return value through.
   class AudioNode extends EventTargetish {
-    constructor(ctx) { super(); this.context = ctx; this.out = []; this.level = 0; }
-    connect(t) { this.out.push(t); if (t instanceof AnalyserNode) t.srcs.push(this); return t; }
+    constructor(ctx) { super(); this.context = ctx; this.out = []; this.conns = []; this.level = 0; }
+    connect(t, output = 0, input = 0) {
+      this.out.push(t);
+      this.conns.push({ t, output, input });
+      if (t instanceof AnalyserNode) t.srcs.push({ node: this, output });
+      this.lastRet = { connectedTo: t };
+      return this.lastRet;
+    }
     disconnect(t) { this.out = t ? this.out.filter((x) => x !== t) : []; }
+    levelOf(output) { return this.outLevels ? this.outLevels[output] ?? 0 : output === 0 ? this.level : 0; }
   }
-  // A fake analyser: its window is silence except the LAST sample, which is −(sum of the levels
-  // of the nodes wired into it) — so a reader must scan the whole window and take |x|.
+  // A fake analyser: its window is silence except ONE sample (at ctx.peakAt: 'last' by default,
+  // or 'first' / 'mid'), which is −(sum of the levels on the outputs wired into it) — so a reader
+  // must scan the whole window and take |x|.
   class AnalyserNode extends AudioNode {
     constructor(ctx) { super(ctx); this.fftSize = 2048; this.srcs = []; this.reads = 0; }
     getFloatTimeDomainData(buf) {
       assert.equal(buf.length, this.fftSize, 'the buffer is the analyser window');
       this.reads += 1;
       buf.fill(0);
-      buf[buf.length - 1] = -this.srcs.filter((s) => s.out.includes(this)).reduce((a, s) => a + s.level, 0);
+      const at = { first: 0, mid: buf.length >> 1, last: buf.length - 1 }[this.context.peakAt ?? 'last'];
+      buf[at] = -this.srcs.filter((s) => s.node.out.includes(this)).reduce((a, s) => a + s.node.levelOf(s.output), 0);
     }
   }
   class MediaStreamAudioDestinationNode extends AudioNode {
@@ -39,7 +51,7 @@ function fakeBrowser() {
     start() { this.startedReal = (this.startedReal ?? 0) + 1; }
   }
   class AudioContext {
-    constructor() { this.state = 'running'; this.currentTime = 0; this.destination = new AudioNode(this); }
+    constructor() { this.state = 'running'; this.currentTime = 0; this.sampleRate = 24000; this.destination = new AudioNode(this); }
     createGain() { return new AudioNode(this); }
     createBufferSource() { return new AudioBufferSourceNode(this); }
     createMediaStreamDestination() { return new MediaStreamAudioDestinationNode(this); }
@@ -257,10 +269,11 @@ function phoneRoute(level = 0.4) {
 test('#589 SNAPSHOT: reads the element\'s muted/volume, the track, and the peak on the node feeding its stream', () => {
   install();
   const { ctx, bus, dest, el, ret } = phoneRoute(0.4);
-  assert.equal(ret, dest, 'the real connect still runs and its return value is passed through');
+  assert.equal(ret?.connectedTo, dest, "the real connect still runs and ITS return value (the fake's token) is passed through");
+  assert.notEqual(ret, dest);
   assert.equal(ctx.analysers.length, 1, 'one tap for the one stream link');
   const tap = ctx.analysers[0];
-  assert.equal(tap.fftSize, 32768, 'the widest window');
+  assert.equal(tap.fftSize, 16384, 'the 0.68 s window at 24 kHz');
   assert.deepEqual(bus.out, [dest, tap], 'the tap hangs off the bus that feeds the stream');
   let s = SNAPSHOT();
   assert.equal(s.route, 'element', 'the tap is not a route link');
@@ -269,6 +282,7 @@ test('#589 SNAPSHOT: reads the element\'s muted/volume, the track, and the peak 
   assert.equal(s.trackOn, true);
   assert.ok(Math.abs(s.peak - 0.4) < 1e-6, `|negative last sample| is the peak: ${s.peak}`);
   assert.equal(tap.reads, 1);
+  assert.equal(s.tapSec, 16384 / 24000, 'the window in seconds of the context clock');
   el.muted = true;
   el.volume = 0.25;
   s = SNAPSHOT();
@@ -391,7 +405,9 @@ test('#589: a tap whose fftSize cannot be set keeps its default window and is st
     return a;
   };
   phoneRoute(0.3);
-  assert.ok(Math.abs(SNAPSHOT().peak - 0.3) < 1e-6);
+  const s = SNAPSHOT();
+  assert.ok(Math.abs(s.peak - 0.3) < 1e-6);
+  assert.equal(s.tapSec, 2048 / 24000, 'tapSec is the window actually used');
 });
 
 test('#589: without the probe the audible fields are empty (never a vacuous pass)', () => {
@@ -403,4 +419,98 @@ test('#589: without the probe the audible fields are empty (never a vacuous pass
   assert.equal(s.trackOn, null);
   assert.ok(Number.isNaN(s.peak));
   assert.ok(Number.isNaN(s.elVolume));
+});
+
+// ─── #592 R1: output index, whole window, every feeder, the element's own track ─────────────
+
+test('#592 M: the tap reads the SAME output the link uses (a splitter whose output 1 is silent fails)', () => {
+  install();
+  const ctx = new window.AudioContext();
+  const sp = ctx.createGain(); // stands for a ChannelSplitter
+  sp.outLevels = [0.9, 0];
+  const dest = ctx.createMediaStreamDestination();
+  sp.connect(dest, 1, 0);
+  assert.deepEqual(sp.conns[0], { t: dest, output: 1, input: 0 }, 'output and input reach the real connect');
+  const tap = ctx.analysers[0];
+  assert.deepEqual(sp.conns[1], { t: tap, output: 1, input: 0 }, 'the tap is on output 1');
+  const el = document.createElement('audio');
+  el.srcObject = dest.stream;
+  assert.equal(SNAPSHOT().peak, 0, 'output 0 is loud but feeds nothing');
+  sp.outLevels = [0, 0.6];
+  assert.ok(Math.abs(SNAPSHOT().peak - 0.6) < 1e-6);
+});
+
+test('#592: connect(dest) with no index keeps the defaults (output 0) for the link and the tap', () => {
+  install();
+  const { bus } = phoneRoute(0.4);
+  assert.deepEqual(bus.conns.map((c) => c.output), [0, 0]);
+  assert.ok(Math.abs(SNAPSHOT().peak - 0.4) < 1e-6);
+});
+
+test('#592: the peak is found anywhere in the window — first sample, middle, last', () => {
+  for (const at of ['first', 'mid', 'last']) {
+    install();
+    const { ctx } = phoneRoute(0.45);
+    ctx.peakAt = at;
+    assert.ok(Math.abs(SNAPSHOT().peak - 0.45) < 1e-6, at);
+  }
+});
+
+test('#592: of several feeders of the element\'s stream, the LOUDEST is read whatever the order', () => {
+  install();
+  const { ctx, dest } = phoneRoute(0.1); // first feeder: quiet
+  const b2 = ctx.createGain();
+  b2.level = 0.8; // second feeder: loud
+  b2.connect(dest);
+  const b3 = ctx.createGain();
+  b3.level = 0.3; // third, in between
+  b3.connect(dest);
+  assert.ok(Math.abs(SNAPSHOT().peak - 0.8) < 1e-6);
+});
+
+test("#592: trackOn is read from the ELEMENT's own stream, not another fed stream", () => {
+  install();
+  const ctx = new window.AudioContext();
+  const other = ctx.createMediaStreamDestination(); // fed first, no element plays it
+  ctx.createGain().connect(other);
+  const mine = ctx.createMediaStreamDestination();
+  const bus = ctx.createGain();
+  bus.level = 0.5;
+  bus.connect(mine);
+  const el = document.createElement('audio');
+  el.srcObject = mine.stream;
+  mine.stream.tracks[0].enabled = false; // the element's track off, the other stream's on
+  assert.equal(SNAPSHOT().trackOn, false);
+  mine.stream.tracks[0].enabled = true;
+  other.stream.tracks[0].enabled = false; // and the reverse
+  assert.equal(SNAPSHOT().trackOn, true);
+});
+
+test('#592: one audible track is enough even when it is not the first', () => {
+  install();
+  const { dest } = phoneRoute();
+  dest.stream.tracks[0].enabled = false;
+  dest.stream.tracks.push({ kind: 'audio', enabled: true, readyState: 'live' });
+  assert.equal(SNAPSHOT().trackOn, true);
+});
+
+test('#592: tapSec is NaN without a readable tap, and the widest window of several feeders', () => {
+  install();
+  const ctx = new window.AudioContext();
+  ctx.createGain().connect(ctx.createMediaStreamDestination());
+  assert.ok(Number.isNaN(SNAPSHOT().tapSec), 'no element');
+  const f = install();
+  const Base = Object.getPrototypeOf(f.window.AudioContext);
+  const orig = Base.prototype.createAnalyser;
+  let n = 0;
+  Base.prototype.createAnalyser = function () {
+    const a = orig.call(this);
+    if (n++ === 0) Object.defineProperty(a, 'fftSize', { get: () => 32768, set: () => {} }); // FIRST tap: wider
+    return a;
+  };
+  const { ctx: c2, dest } = phoneRoute(0.2);
+  const b2 = c2.createGain();
+  b2.level = 0.2;
+  b2.connect(dest);
+  assert.equal(SNAPSHOT().tapSec, 32768 / 24000, 'the wider window wins, not the last one read');
 });

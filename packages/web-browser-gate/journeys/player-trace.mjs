@@ -16,6 +16,7 @@
 //   trackOn       its stream has an audio track that is enabled and live (null without one)
 //   peak          max |sample| over the last analyser window on the node feeding that stream
 //                 (NaN when there is no element, no feeder or no tap)
+//   tapSec        that analyser window in seconds of the context clock (fftSize / sampleRate)
 //   at            Date.now() in the page when the snapshot was taken
 //
 // Phases, in order: play0/play1 (playing, ADVANCE_WAIT_MS apart), paused0/paused1, idle (after
@@ -47,7 +48,7 @@ const n = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : NaN);
 const moved = (a, b, key) => n(b?.[key]) - n(a?.[key]);
 const fmt = (s) =>
   s
-    ? `label=${s.label} pos=${n(s.pos).toFixed(2)} ctx=${s.ctxState}@${n(s.ctxTime).toFixed(2)} active=${s.active} started=${s.started} route=${s.route} el=${s.elPaused === false ? 'playing' : s.elPaused === true ? 'paused' : 'none'}@${n(s.elTime).toFixed(2)} muted=${s.elMuted} vol=${s.elVolume} track=${s.trackOn} peak=${n(s.peak).toFixed(3)}`
+    ? `label=${s.label} pos=${n(s.pos).toFixed(2)} ctx=${s.ctxState}@${n(s.ctxTime).toFixed(2)} active=${s.active} started=${s.started} route=${s.route} el=${s.elPaused === false ? 'playing' : s.elPaused === true ? 'paused' : 'none'}@${n(s.elTime).toFixed(2)} muted=${s.elMuted} vol=${s.elVolume} track=${s.trackOn} peak=${n(s.peak).toFixed(3)}/${n(s.tapSec).toFixed(2)}s`
     : 'missing';
 
 /** True when both the seek position and the AudioContext clock moved by at least MIN_ADVANCE_SEC. */
@@ -66,14 +67,24 @@ export function soundingOnPhoneRoute(a, b) {
   );
 }
 
-/** One snapshot of the phone route is audible: unmuted, volume up, track on, signal above MIN_PEAK. */
-export function audibleAt(s) {
-  return !!s && s.elMuted === false && n(s.elVolume) >= MIN_EL_VOLUME && s.trackOn === true && n(s.peak) > MIN_PEAK;
+/** One snapshot of the phone route's element is open: unmuted, volume up, an enabled live track. */
+export function elementAudible(s) {
+  return s?.elMuted === false && n(s.elVolume) >= MIN_EL_VOLUME && s.trackOn === true;
 }
 
-/** #589: the phone route is audible at both samples a and b (not only "playing"). */
+/**
+ * #589: the phone route is audible across a and b. The element is open at both samples. The
+ * signal level is judged at b ONLY: a's analyser window can still hold audio from before the
+ * tap (at Replay it holds the song's tail), so a's peak is ignored on purpose. b's window must
+ * be fresh: the context clock moved at least one window (b.tapSec) since a, which itself is
+ * after the tap. Then b's peak must exceed MIN_PEAK.
+ */
 export function audibleBetween(a, b) {
-  return audibleAt(a) && audibleAt(b);
+  return (
+    elementAudible(a) && elementAudible(b) &&
+    n(b?.tapSec) > 0 && moved(a, b, 'ctxTime') >= n(b?.tapSec) &&
+    n(b?.peak) > MIN_PEAK
+  );
 }
 
 /**

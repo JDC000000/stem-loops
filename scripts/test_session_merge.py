@@ -118,6 +118,7 @@ if "/check-runs" in path:
     if kind == "no_browser": runs[6]["name"] = "Browser journeys (renamed)"   # 12 green runs, a required name missing
     if kind == "browser_skipped": runs[6]["conclusion"] = "skipped"
     if kind == "two": runs = [runs[0], runs[6]]           # with rules_contexts = those two: names ok, count floor fails
+    if kind == "two_red": runs = [dict(runs[0], conclusion="failure"), runs[6]]
     if kind in ("paged", "paged_red"):                     # 150 runs over two pages; a failure only on page 2
         runs = runs + [{"name": f"extra {i}", "status": "completed", "conclusion": "success"} for i in range(138)]
         if kind == "paged_red": runs[140]["conclusion"] = "failure"
@@ -940,6 +941,12 @@ class MainGateMerge(TailBase):
         # ... and once it completes red, the waiver applies
         p = self.go(base_ci_seq=["red_partial", "red_partial", "red"], pr_title='Revert "x"', extra={"REDFIX": C40})
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+
+    def test_redfix_red_below_count_floor_is_not_complete(self):
+        # the >=10-run floor also defines a COMPLETE red: 2 completed runs (all required names present) is still partial
+        p = self.go(base_ci="two_red", rules_contexts=["Lint", "Browser journeys (real Chromium)"], pr_title='Revert "x"',
+                    extra={"REDFIX": C40, "BASE_WAIT_SECS": "60"})
+        self.assertNotMerged(p, 14, "v3/main ccccccc CI not complete for REDFIX")
 
     def test_redfix_other_sha_at_merge_step(self):
         # R1 sonnet surviving mutant: the merge-step waiver must compare REDFIX with the head, not just check it is set

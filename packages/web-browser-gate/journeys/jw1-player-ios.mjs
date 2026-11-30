@@ -16,6 +16,9 @@
 // the sound, so a context that runs while the element sits paused is silence and fails. An
 // init script wraps the AudioContext constructor, AudioBufferSourceNode.start,
 // AudioNode.connect/disconnect and document.createElement to see them; the app is unchanged.
+// #589: at Play, resume and Replay the phone route must also be AUDIBLE: the element is not
+// muted and its volume is up, the stream's audio track is enabled and live, and an AnalyserNode
+// tapped on the node feeding that element's stream reads a peak above a small threshold.
 // The first check is which engine actually launched (browserType name + version), so a
 // Chromium run can never be read as a WebKit result.
 //
@@ -41,6 +44,9 @@ export const END_LEAD_SEC = 3;
  * Self-contained (it runs in the page); test/jw1-probe.test.mjs runs it against fakes.
  */
 export const AUDIO_PROBE = () => {
+  // The largest analyser window: 0.68 s at 48 kHz, 1.37 s at the player's 24 kHz. Shorter than
+  // ADVANCE_WAIT_MS, so the second sample of each pair reads only signal played after the tap.
+  const TAP_FFT = 32768;
   const st = { ctxs: [], active: 0, started: 0, els: [], links: [] };
   window.__jw = st;
   for (const name of ['AudioContext', 'webkitAudioContext']) {
@@ -80,8 +86,27 @@ export const AUDIO_PROBE = () => {
     N.prototype.connect = function (target, ...a) {
       const MSD = window.MediaStreamAudioDestinationNode;
       const kind = MSD && target instanceof MSD ? 'stream' : target && target === this.context?.destination ? 'dest' : null;
-      if (kind) st.links.push({ node: this, target, kind });
-      return origConnect.call(this, target, ...a);
+      const link = kind ? { node: this, target, kind, tap: null } : null;
+      if (link) st.links.push(link);
+      const r = origConnect.call(this, target, ...a);
+      // #589: a level tap on the node that feeds THIS stream. It hangs off the same node, so it
+      // reads exactly the signal that node sends into the MediaStream (after its gain); an
+      // analyser is pulled by the graph without being wired to the speakers.
+      if (kind === 'stream') {
+        try {
+          const tap = this.context.createAnalyser();
+          try {
+            tap.fftSize = TAP_FFT;
+          } catch {
+            /* keep the default window */
+          }
+          origConnect.call(this, tap);
+          link.tap = tap;
+        } catch {
+          /* no tap: peak reads NaN and the audible check fails */
+        }
+      }
+      return r;
     };
     N.prototype.disconnect = function (...a) {
       st.links = st.links.filter((l) => l.node !== this || (a.length > 0 && a[0] !== l.target));
@@ -109,6 +134,18 @@ export const SNAPSHOT = () => {
   const fed = mine.filter((l) => l.kind === 'stream').map((l) => l.target.stream);
   const streamEls = st.els.filter((e) => e.srcObject && fed.includes(e.srcObject));
   const el = streamEls[streamEls.length - 1] ?? null;
+  // #589: is that <audio> actually audible? Its own mute/volume, the stream's audio track, and
+  // the signal level on the node(s) feeding exactly that element's stream (never another node).
+  let peak = NaN;
+  for (const l of mine) {
+    if (!el || l.kind !== 'stream' || l.target.stream !== el.srcObject || typeof l.tap?.getFloatTimeDomainData !== 'function') continue;
+    const buf = new Float32Array(l.tap.fftSize);
+    l.tap.getFloatTimeDomainData(buf);
+    let m = 0;
+    for (const v of buf) if (Math.abs(v) > m) m = Math.abs(v);
+    peak = Number.isNaN(peak) ? m : Math.max(peak, m);
+  }
+  const tracks = el && typeof el.srcObject?.getAudioTracks === 'function' ? el.srcObject.getAudioTracks() : null;
   return {
     at: Date.now(),
     label: document.querySelector('[data-testid="transport-play"]')?.getAttribute('aria-label') ?? null,
@@ -123,6 +160,10 @@ export const SNAPSHOT = () => {
     elSrc: !!el,
     elPaused: el ? el.paused : null,
     elTime: el ? el.currentTime : NaN,
+    elMuted: el ? el.muted : null,
+    elVolume: el ? el.volume : NaN,
+    trackOn: tracks ? tracks.some((k) => k.enabled === true && k.readyState === 'live') : null,
+    peak,
     elCount: st.els.length,
     time: (document.querySelector('[data-testid="transport-time"]')?.textContent ?? '').replace(/\s+/g, ' ').trim(),
   };

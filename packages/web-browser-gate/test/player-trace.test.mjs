@@ -6,10 +6,14 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
   advancing,
+  audibleAt,
+  audibleBetween,
   engineCheck,
   IDLE_MIN_MS,
   judgePlayerTrace,
   MAX_FROZEN_SEC,
+  MIN_EL_VOLUME,
+  MIN_PEAK,
   playingBetween,
   RESUME_FWD_SEC,
   soundingOnPhoneRoute,
@@ -17,7 +21,7 @@ import {
 
 const S = (o) => ({
   at: 0, label: 'Pause', pos: 0, dur: 40, ctxState: 'running', ctxTime: 0, active: 6, started: 6, ctxCount: 1,
-  route: 'element', elSrc: true, elPaused: false, elTime: 0, ...o,
+  route: 'element', elSrc: true, elPaused: false, elTime: 0, elMuted: false, elVolume: 1, trackOn: true, peak: 1.23, ...o, // #589 values from the local run
 });
 // The real Chromium trace from the T1a R2 local run, rounded.
 const GOOD = () => ({
@@ -33,7 +37,7 @@ const GOOD = () => ({
   replay0: S({ at: 14600, pos: 0.24, ctxTime: 17.14, started: 24, elTime: 7.37 }),
   replay1: S({ at: 16100, pos: 1.76, ctxTime: 18.65, started: 24, elTime: 8.88 }),
 });
-const CHECKS = 9;
+const CHECKS = 12;
 const failing = (t) => judgePlayerTrace(t).filter((r) => !r.ok).map((r) => r.name);
 /** Exactly the checks matching `re` fail (at least one). */
 const only = (t, re) => {
@@ -310,7 +314,74 @@ test('jw1 wiring: engine check first, every verdict recorded, real audio probed,
   assert.match(src, /await sleep\(IDLE_MS\);/);
   assert.equal((src.match(/await waitLabel\(page, 'Pause'\);/g) ?? []).length, 3, 'Play, resume, Replay each wait for Pause');
   assert.equal((src.match(/await waitLabel\(page, 'Play'\);/g) ?? []).length, 1);
+  // #589: the second sample of each pair is ADVANCE_WAIT_MS (1.5 s) after the first, longer than
+  // the 32768-sample tap window even at 24 kHz (1.37 s), so its peak is signal played after the tap.
+  assert.match(src, /const ADVANCE_WAIT_MS = 1500;/);
+  assert.match(src, /const TAP_FFT = 32768;/);
   // Both catch blocks record a FAIL; never 'info' (an abort must not read as NOT RUN).
   assert.match(src, /j\.step\('aborted', 'fail',/);
   assert.match(src, /j\.step\('journey aborted', 'fail',/);
+});
+
+// ─── #589: the phone route must be AUDIBLE, not only "playing" ─────────────────────────────
+
+test('#589 thresholds are pinned: peak floor 0.01 (−40 dBFS), element volume ≥ 0.5', () => {
+  assert.equal(MIN_PEAK, 0.01);
+  assert.equal(MIN_EL_VOLUME, 0.5);
+});
+
+test('audibleAt: every term — unmuted, volume ≥ 0.5, track on, peak > 0.01 — and its boundary', () => {
+  assert.equal(audibleAt(S()), true);
+  assert.equal(audibleAt(S({ elMuted: true })), false, 'muted <audio>');
+  assert.equal(audibleAt(S({ elMuted: null })), false, 'no element: muted unknown');
+  assert.equal(audibleAt(S({ elMuted: undefined })), false, 'muted not read');
+  assert.equal(audibleAt(S({ elVolume: 0 })), false, 'volume 0');
+  assert.equal(audibleAt(S({ elVolume: 0.49 })), false, 'volume just under the floor');
+  assert.equal(audibleAt(S({ elVolume: 0.5 })), true, 'volume at the floor');
+  assert.equal(audibleAt(S({ elVolume: NaN })), false, 'volume not read');
+  assert.equal(audibleAt(S({ elVolume: undefined })), false);
+  assert.equal(audibleAt(S({ trackOn: false })), false, 'track disabled / ended');
+  assert.equal(audibleAt(S({ trackOn: null })), false, 'no track read');
+  assert.equal(audibleAt(S({ trackOn: 1 })), false, 'only a real true counts');
+  assert.equal(audibleAt(S({ peak: 0 })), false, 'bus gain 0: no signal');
+  assert.equal(audibleAt(S({ peak: 0.01 })), false, 'peak AT the floor is not above it');
+  assert.equal(audibleAt(S({ peak: 0.0101 })), true, 'just above the floor');
+  assert.equal(audibleAt(S({ peak: NaN })), false, 'no analyser tap (vacuity guard)');
+  assert.equal(audibleAt(S({ peak: undefined })), false, 'peak not read');
+  assert.equal(audibleAt(S({ peak: Infinity })), false, 'a non-finite peak is not a reading');
+  assert.equal(audibleAt(null), false);
+  assert.equal(audibleAt(undefined), false);
+});
+
+test('audibleBetween: both samples must be audible', () => {
+  assert.equal(audibleBetween(S(), S()), true);
+  assert.equal(audibleBetween(S({ peak: 0 }), S()), false, 'first sample silent');
+  assert.equal(audibleBetween(S(), S({ peak: 0 })), false, 'second sample silent');
+  assert.equal(audibleBetween(S(), null), false);
+  assert.equal(audibleBetween(undefined, S()), false);
+});
+
+// The four silent-phone app mutants of #589, at each of the three points, at either sample.
+const SILENT = { muted: { elMuted: true }, volume0: { elVolume: 0 }, trackDisabled: { trackOn: false }, busGain0: { peak: 0 }, noTap: { peak: NaN } };
+for (const [point, a, b, re] of [
+  ['Play', 'play0', 'play1', /^Play: the phone route is audible/],
+  ['Resume', 'resume0', 'resume1', /^Resume after idle: the phone route is audible/],
+  ['Replay', 'replay0', 'replay1', /^Replay after the end: the phone route is audible/],
+]) {
+  test(`#589 ${point}: muted, volume 0, track disabled, bus gain 0 or no tap fail ONLY the ${point} audible check`, () => {
+    for (const [name, patch] of Object.entries(SILENT)) {
+      for (const k of [a, b]) {
+        const t = GOOD();
+        t[k] = { ...t[k], ...patch };
+        only(t, re);
+        assert.ok(failing(t).length === 1, `${name}@${k}`);
+      }
+    }
+  });
+}
+
+test('#589: the audible checks look only at Play/Resume/Replay samples (paused, idle and ended samples are not judged for level)', () => {
+  const t = GOOD();
+  for (const k of ['paused0', 'paused1', 'idle', 'ended']) t[k] = { ...t[k], elMuted: true, elVolume: 0, trackOn: false, peak: 0 };
+  passes(t);
 });

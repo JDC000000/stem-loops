@@ -12,6 +12,10 @@
 //   route         'element' (mix → MediaStream → <audio>, the phone route) | 'destination'
 //                 (mix straight to ctx.destination: the silent fallback) | 'none'
 //   elSrc, elPaused, elTime   the phone route's <audio>: has a MediaStream, paused, currentTime
+//   elMuted, elVolume         that <audio>'s muted flag and volume (null / NaN without one)
+//   trackOn       its stream has an audio track that is enabled and live (null without one)
+//   peak          max |sample| over the last analyser window on the node feeding that stream
+//                 (NaN when there is no element, no feeder or no tap)
 //   at            Date.now() in the page when the snapshot was taken
 //
 // Phases, in order: play0/play1 (playing, ADVANCE_WAIT_MS apart), paused0/paused1, idle (after
@@ -34,11 +38,16 @@ export const SEEK_LEAD_MIN_SEC = 1.5;
 /** Slack allowed between the remaining song length and the AudioContext time it took to play out. */
 export const RUNOUT_SLACK_SEC = 0.5;
 
+/** #589: the feeder's signal peak must exceed this (−40 dBFS; the stack's stems peak near 1). */
+export const MIN_PEAK = 0.01;
+/** #589: the element's volume must be at least this (the app never lowers it: 1). */
+export const MIN_EL_VOLUME = 0.5;
+
 const n = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : NaN);
 const moved = (a, b, key) => n(b?.[key]) - n(a?.[key]);
 const fmt = (s) =>
   s
-    ? `label=${s.label} pos=${n(s.pos).toFixed(2)} ctx=${s.ctxState}@${n(s.ctxTime).toFixed(2)} active=${s.active} started=${s.started} route=${s.route} el=${s.elPaused === false ? 'playing' : s.elPaused === true ? 'paused' : 'none'}@${n(s.elTime).toFixed(2)}`
+    ? `label=${s.label} pos=${n(s.pos).toFixed(2)} ctx=${s.ctxState}@${n(s.ctxTime).toFixed(2)} active=${s.active} started=${s.started} route=${s.route} el=${s.elPaused === false ? 'playing' : s.elPaused === true ? 'paused' : 'none'}@${n(s.elTime).toFixed(2)} muted=${s.elMuted} vol=${s.elVolume} track=${s.trackOn} peak=${n(s.peak).toFixed(3)}`
     : 'missing';
 
 /** True when both the seek position and the AudioContext clock moved by at least MIN_ADVANCE_SEC. */
@@ -55,6 +64,16 @@ export function soundingOnPhoneRoute(a, b) {
     a.elPaused === false && b.elPaused === false &&
     moved(a, b, 'elTime') >= MIN_ADVANCE_SEC
   );
+}
+
+/** One snapshot of the phone route is audible: unmuted, volume up, track on, signal above MIN_PEAK. */
+export function audibleAt(s) {
+  return !!s && s.elMuted === false && n(s.elVolume) >= MIN_EL_VOLUME && s.trackOn === true && n(s.peak) > MIN_PEAK;
+}
+
+/** #589: the phone route is audible at both samples a and b (not only "playing"). */
+export function audibleBetween(a, b) {
+  return audibleAt(a) && audibleAt(b);
 }
 
 /**
@@ -91,6 +110,9 @@ export function judgePlayerTrace(t = {}) {
   check('Play: transport says Pause, the position AND the AudioContext clock advance, voices start, the phone-route <audio> plays',
     playingBetween(t.play0, t.play1), `${fmt(t.play0)} → ${fmt(t.play1)}`);
 
+  check('Play: the phone route is audible — <audio> unmuted with volume up, track enabled, signal peak above the floor (#589)',
+    audibleBetween(t.play0, t.play1), `${fmt(t.play0)} → ${fmt(t.play1)}`);
+
   const pausedFrozen = !!t.paused0 && !!t.paused1 && Math.abs(moved(t.paused0, t.paused1, 'pos')) <= MAX_FROZEN_SEC;
   check('Pause: transport says Play, the position stops, no voice is left sounding',
     t.paused1?.label === 'Play' && pausedFrozen && n(t.paused1?.active) === 0, `${fmt(t.paused0)} → ${fmt(t.paused1)}`);
@@ -107,6 +129,8 @@ export function judgePlayerTrace(t = {}) {
     `paused at ${from.toFixed(2)}; ${fmt(t.resume0)}`);
   check('Resume after idle: truly playing on the phone route (never a silent "Pause" — #562)',
     playingBetween(t.resume0, t.resume1), `${fmt(t.resume0)} → ${fmt(t.resume1)}`);
+  check('Resume after idle: the phone route is audible — unmuted, volume up, track enabled, signal peak (#589)',
+    audibleBetween(t.resume0, t.resume1), `${fmt(t.resume0)} → ${fmt(t.resume1)}`);
 
   const remaining = n(t.seek?.dur) - n(t.seek?.pos);
   const ranFor = moved(t.seek, t.ended, 'ctxTime');
@@ -122,6 +146,8 @@ export function judgePlayerTrace(t = {}) {
     fmt(t.replay0));
   check('Replay after the end: truly playing — Pause, clocks advance, the phone-route <audio> plays (#545)',
     playingBetween(t.replay0, t.replay1), `${fmt(t.replay0)} → ${fmt(t.replay1)}`);
+  check('Replay after the end: the phone route is audible — unmuted, volume up, track enabled, signal peak (#589)',
+    audibleBetween(t.replay0, t.replay1), `${fmt(t.replay0)} → ${fmt(t.replay1)}`);
 
   return out;
 }

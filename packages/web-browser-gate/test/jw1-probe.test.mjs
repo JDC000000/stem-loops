@@ -12,11 +12,25 @@ function fakeBrowser() {
     addEventListener(t, f) { (this.l[t] ??= []).push(f); }
     fire(t) { for (const f of this.l[t] ?? []) f(); }
   }
-  class MediaStream {}
+  class MediaStream {
+    constructor() { this.tracks = [{ kind: 'audio', enabled: true, readyState: 'live' }]; }
+    getAudioTracks() { return this.tracks; }
+  }
   class AudioNode extends EventTargetish {
-    constructor(ctx) { super(); this.context = ctx; this.out = []; }
-    connect(t) { this.out.push(t); return t; }
+    constructor(ctx) { super(); this.context = ctx; this.out = []; this.level = 0; }
+    connect(t) { this.out.push(t); if (t instanceof AnalyserNode) t.srcs.push(this); return t; }
     disconnect(t) { this.out = t ? this.out.filter((x) => x !== t) : []; }
+  }
+  // A fake analyser: its window is silence except the LAST sample, which is −(sum of the levels
+  // of the nodes wired into it) — so a reader must scan the whole window and take |x|.
+  class AnalyserNode extends AudioNode {
+    constructor(ctx) { super(ctx); this.fftSize = 2048; this.srcs = []; this.reads = 0; }
+    getFloatTimeDomainData(buf) {
+      assert.equal(buf.length, this.fftSize, 'the buffer is the analyser window');
+      this.reads += 1;
+      buf.fill(0);
+      buf[buf.length - 1] = -this.srcs.filter((s) => s.out.includes(this)).reduce((a, s) => a + s.level, 0);
+    }
   }
   class MediaStreamAudioDestinationNode extends AudioNode {
     constructor(ctx) { super(ctx); this.stream = new MediaStream(); }
@@ -29,13 +43,14 @@ function fakeBrowser() {
     createGain() { return new AudioNode(this); }
     createBufferSource() { return new AudioBufferSourceNode(this); }
     createMediaStreamDestination() { return new MediaStreamAudioDestinationNode(this); }
+    createAnalyser() { const a = new AnalyserNode(this); (this.analysers ??= []).push(a); return a; }
   }
   const els = {};
   const document = {
-    createElement(tag) { return { tag, srcObject: null, paused: true, currentTime: 0 }; },
+    createElement(tag) { return { tag, srcObject: null, paused: true, currentTime: 0, muted: false, volume: 1 }; },
     querySelector(sel) { return els[sel] ?? null; },
   };
-  const window = { AudioContext, AudioBufferSourceNode, AudioNode, MediaStreamAudioDestinationNode, MediaStream };
+  const window = { AudioContext, AudioBufferSourceNode, AudioNode, AnalyserNode, MediaStreamAudioDestinationNode, MediaStream };
   return { window, document, els };
 }
 
@@ -222,4 +237,157 @@ test('SNAPSHOT.at is the page clock (Date.now) at the time of the snapshot', () 
   const before = Date.now();
   const s = SNAPSHOT();
   assert.ok(s.at >= before && s.at <= Date.now(), String(s.at));
+});
+
+// ─── #589: audible — element mute/volume, the stream's track, and the feeder's signal level ──
+
+/** The app's phone route: bus → MediaStreamDestination → <audio>.srcObject. */
+function phoneRoute(level = 0.4) {
+  const ctx = new window.AudioContext();
+  const bus = ctx.createGain();
+  bus.level = level;
+  const dest = ctx.createMediaStreamDestination();
+  const ret = bus.connect(dest);
+  const el = document.createElement('audio');
+  el.srcObject = dest.stream;
+  el.paused = false;
+  return { ctx, bus, dest, el, ret };
+}
+
+test('#589 SNAPSHOT: reads the element\'s muted/volume, the track, and the peak on the node feeding its stream', () => {
+  install();
+  const { ctx, bus, dest, el, ret } = phoneRoute(0.4);
+  assert.equal(ret, dest, 'the real connect still runs and its return value is passed through');
+  assert.equal(ctx.analysers.length, 1, 'one tap for the one stream link');
+  const tap = ctx.analysers[0];
+  assert.equal(tap.fftSize, 32768, 'the widest window');
+  assert.deepEqual(bus.out, [dest, tap], 'the tap hangs off the bus that feeds the stream');
+  let s = SNAPSHOT();
+  assert.equal(s.route, 'element', 'the tap is not a route link');
+  assert.equal(s.elMuted, false);
+  assert.equal(s.elVolume, 1);
+  assert.equal(s.trackOn, true);
+  assert.ok(Math.abs(s.peak - 0.4) < 1e-6, `|negative last sample| is the peak: ${s.peak}`);
+  assert.equal(tap.reads, 1);
+  el.muted = true;
+  el.volume = 0.25;
+  s = SNAPSHOT();
+  assert.equal(s.elMuted, true);
+  assert.equal(s.elVolume, 0.25);
+  bus.level = 0; // bus gain 0
+  assert.equal(SNAPSHOT().peak, 0);
+});
+
+test('#589 SNAPSHOT: trackOn needs an audio track that is BOTH enabled and live', () => {
+  install();
+  const { dest } = phoneRoute();
+  const [k] = dest.stream.tracks;
+  k.enabled = false;
+  assert.equal(SNAPSHOT().trackOn, false, 'disabled');
+  k.enabled = true;
+  k.readyState = 'ended';
+  assert.equal(SNAPSHOT().trackOn, false, 'stopped');
+  k.readyState = 'live';
+  k.enabled = 'yes';
+  assert.equal(SNAPSHOT().trackOn, false, 'only enabled === true');
+  k.enabled = true;
+  dest.stream.tracks.push({ kind: 'audio', enabled: false, readyState: 'live' });
+  assert.equal(SNAPSHOT().trackOn, true, 'one audible track is enough');
+  dest.stream.tracks.length = 0;
+  assert.equal(SNAPSHOT().trackOn, false, 'no audio track');
+});
+
+test('#589 SNAPSHOT: no matched element → elMuted null, elVolume NaN, trackOn null, peak NaN', () => {
+  install();
+  const ctx = new window.AudioContext();
+  const bus = ctx.createGain();
+  bus.level = 0.9;
+  bus.connect(ctx.createMediaStreamDestination()); // fed, but no element plays it
+  const s = SNAPSHOT();
+  assert.equal(s.elMuted, null);
+  assert.ok(Number.isNaN(s.elVolume));
+  assert.equal(s.trackOn, null);
+  assert.ok(Number.isNaN(s.peak), 'a tap with no element to tie it to is never read');
+});
+
+test('#589 SNAPSHOT: the peak is read ONLY from the node feeding the element\'s stream', () => {
+  install();
+  const { ctx } = phoneRoute(0); // the element's stream: silent bus
+  const loud = ctx.createGain(); // a loud node on a second stream that no element plays
+  loud.level = 0.9;
+  loud.connect(ctx.createMediaStreamDestination());
+  const s = SNAPSHOT();
+  assert.equal(s.route, 'element');
+  assert.equal(s.elSrc, true);
+  assert.equal(s.peak, 0, 'the loud second stream is not read');
+});
+
+test('#589 SNAPSHOT: the feeder of an OLDER context is never read after a rebuild', () => {
+  install();
+  const old = phoneRoute(0.9);
+  old.el.srcObject = old.dest.stream;
+  const ctx = new window.AudioContext();
+  const bus = ctx.createGain();
+  bus.level = 0;
+  // an element of the new context that (wrongly) plays the OLD stream: not the new mix's stream
+  const el = document.createElement('audio');
+  el.srcObject = old.dest.stream;
+  bus.connect(ctx.createMediaStreamDestination());
+  const s = SNAPSHOT();
+  assert.equal(s.elSrc, false);
+  assert.ok(Number.isNaN(s.peak));
+});
+
+test('#589 SNAPSHOT: two nodes feeding the same stream → the larger peak; a dropped link is not read', () => {
+  install();
+  const { ctx, bus, dest } = phoneRoute(0.2);
+  const b2 = ctx.createGain();
+  b2.level = 0.5;
+  b2.connect(dest);
+  assert.ok(Math.abs(SNAPSHOT().peak - 0.5) < 1e-6);
+  b2.disconnect(dest); // the link goes; its tap stays wired but must not be read
+  assert.ok(Math.abs(SNAPSHOT().peak - 0.2) < 1e-6);
+  bus.disconnect();
+  assert.ok(Number.isNaN(SNAPSHOT().peak), 'nothing feeds the stream any more');
+});
+
+test('#589 vacuity: no createAnalyser, a throwing one, or a tap that cannot read → peak NaN, route still tracked', () => {
+  for (const breakIt of [
+    (C) => { delete C.prototype.createAnalyser; },
+    (C) => { C.prototype.createAnalyser = () => { throw new Error('no analyser'); }; },
+    (C) => { const orig = C.prototype.createAnalyser; C.prototype.createAnalyser = function () { const a = orig.call(this); a.getFloatTimeDomainData = undefined; return a; }; },
+  ]) {
+    const f = install();
+    breakIt(Object.getPrototypeOf(f.window.AudioContext)); // the real (fake) class under the probe's subclass
+    const { el } = phoneRoute(0.8);
+    const s = SNAPSHOT();
+    assert.equal(s.route, 'element');
+    assert.equal(s.elSrc, true);
+    assert.equal(s.elPaused, el.paused);
+    assert.ok(Number.isNaN(s.peak), String(s.peak));
+  }
+});
+
+test('#589: a tap whose fftSize cannot be set keeps its default window and is still read', () => {
+  const f = install();
+  const Base = Object.getPrototypeOf(f.window.AudioContext);
+  const orig = Base.prototype.createAnalyser;
+  Base.prototype.createAnalyser = function () {
+    const a = orig.call(this);
+    Object.defineProperty(a, 'fftSize', { get: () => 2048, set: () => { throw new Error('IndexSizeError'); } });
+    return a;
+  };
+  phoneRoute(0.3);
+  assert.ok(Math.abs(SNAPSHOT().peak - 0.3) < 1e-6);
+});
+
+test('#589: without the probe the audible fields are empty (never a vacuous pass)', () => {
+  const f = fakeBrowser();
+  globalThis.window = f.window;
+  globalThis.document = f.document;
+  const s = SNAPSHOT();
+  assert.equal(s.elMuted, null);
+  assert.equal(s.trackOn, null);
+  assert.ok(Number.isNaN(s.peak));
+  assert.ok(Number.isNaN(s.elVolume));
 });

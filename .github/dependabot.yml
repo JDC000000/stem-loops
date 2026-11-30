@@ -1,0 +1,68 @@
+# Dependabot version updates (platform audit v1.2 F-G6, s25a).
+#
+# - Version-update PRs only, weekly, grouped per ecosystem, at most 2 open per
+#   ecosystem. Nothing here enables auto-merge: a Dependabot PR is an ordinary PR
+#   and goes through the same review and merge rules as any other (AGENTS.md M-SA).
+# - github-actions: every `uses:` in .github/workflows is pinned to a commit SHA
+#   with a version comment; Dependabot bumps the SHA and the comment together.
+# - npm: one pnpm workspace rooted at / (pnpm-lock.yaml covers apps/web and
+#   packages/*). apps/worker/spikes/** is not covered on purpose (spike code).
+# - pip: apps/worker (requirements.txt, requirements-dev.txt, pyproject.toml) and
+#   apps/training (pyproject.toml). apps/worker/spikes/** is not covered.
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "06:00"
+      timezone: "America/Vancouver"
+    open-pull-requests-limit: 2
+    commit-message:
+      prefix: "chore(deps-actions)"
+    groups:
+      github-actions:
+        patterns: ["*"]
+
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "06:00"
+      timezone: "America/Vancouver"
+    open-pull-requests-limit: 2
+    commit-message:
+      prefix: "chore(deps-npm)"
+    groups:
+      npm-minor-patch:
+        update-types: ["minor", "patch"]
+
+  - package-ecosystem: "pip"
+    directory: "/apps/worker"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "06:00"
+      timezone: "America/Vancouver"
+    open-pull-requests-limit: 2
+    commit-message:
+      prefix: "chore(deps-worker)"
+    groups:
+      worker-pip-minor-patch:
+        update-types: ["minor", "patch"]
+
+  - package-ecosystem: "pip"
+    directory: "/apps/training"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "06:00"
+      timezone: "America/Vancouver"
+    open-pull-requests-limit: 2
+    commit-message:
+      prefix: "chore(deps-training)"
+    groups:
+      training-pip-minor-patch:
+        update-types: ["minor", "patch"]

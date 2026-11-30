@@ -20,16 +20,17 @@ what is specific to this batch.
 
 **Not part of this deploy:**
 - **`CHORDS_PROVIDER=btc` is Jon's switch and is NOT flipped here.** Prod stays on `klangio`
-  (the default; `fly.toml` and secrets are untouched by #509). Jon's command, if and when he
+  (the default; `fly.toml` and secrets are untouched by #509). `CHORDS_SHADOW_BTC=1` is already set in prod (BTC runs in shadow; updated 2026-11-29; baseline moved to its own bullet, updated 2026-11-30). Jon's command, if and when he
   decides: `fly secrets set CHORDS_PROVIDER=btc -a stem-loops` (restarts the worker; drain
   rules apply). Nobody else runs it.
+- **Baseline (2026-11-29 21:16Z; updated 2026-11-30):** current worker image `deployment-01M8MJNCRBNR3074APA71SWVRC` = `13e80e0`.
 - Web: #509 also allowlists provider `btc` in `apps/web` (`api/chord-edits`). That only matters
-  once BTC is switched on; a web deploy is Jon's (A2 not active) and is not in this plan.
+  once BTC is switched on; web deploys are Vercel-on-merge (J1a) and are not part of this plan (updated 2026-11-29).
 - Web-only PRs merged in the same window (#503 #506 #507 #508 #510) are **not** deployed by
   `target=worker`; the ledger must not list them as shipped.
 - No migration. No open PR adds a file under `apps/worker/migrations/` (as of 2026-11-28: all
   open PRs checked, #501–#521; only #501 #504 #509 #516 touch `apps/worker/`). Repo last =
-  `045_v3_jobs_retry_of.sql`. Re-check in §1 step 5.
+  `045_v3_jobs_retry_of.sql`; 43 files = 43 prod rows (2026-11-29), so compare counts as well as the last name. Re-check in §1 step 5. (updated 2026-11-29)
 
 ## 0 · Authority (check before anything else)
 
@@ -107,7 +108,7 @@ DEPLOY 24A <sha7> until 2026-12-03T19:30Z
 ## 3 · Dispatch (18:00Z, foreground)
 
 Real input names in `deploy.yml`: `target` (choice `all | web | worker`, default **`all`**, so
-it must be given) and `gate_only` (boolean, default false).
+it must be given) and `gate_only` (boolean, default false). Never pass `target=all` or `web`: web ships by merge (updated 2026-11-29).
 
 ```bash
 R=JDC000000/stem-loops

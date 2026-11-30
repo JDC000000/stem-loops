@@ -147,3 +147,12 @@ test('SNAPSHOT without the probe installed reports nothing usable (never a vacuo
   assert.ok(Number.isNaN(s.active));
   assert.equal(s.route, 'none');
 });
+
+test('SNAPSHOT: a mix wired to BOTH the stream and ctx.destination reads "destination" (it bypasses the <audio>)', () => {
+  install();
+  const ctx = new window.AudioContext();
+  const bus = ctx.createGain();
+  bus.connect(ctx.createMediaStreamDestination());
+  bus.connect(ctx.destination);
+  assert.equal(SNAPSHOT().route, 'destination');
+});

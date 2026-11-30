@@ -92,7 +92,8 @@ class ShardedJourneysTest(unittest.TestCase):
     def test_aggregator_judges_evidence_and_needs_result(self):
         self.assertIn("NEEDS_RESULT: ${{ needs.browser-journeys-shard.result }}", self.agg)
         m = re.search(
-            r'node packages/web-browser-gate/journeys/aggregate\.mjs --total ([0-9]+) --dir "\$AGG_DIR" --needs-result "\$NEEDS_RESULT"\n'
+            r'node packages/web-browser-gate/journeys/aggregate\.mjs --total ([0-9]+) --dir "\$AGG_DIR" --needs-result "\$NEEDS_RESULT" \\\n'
+            r'\s+--sha "\$GITHUB_SHA" --run-attempt "\$GITHUB_RUN_ATTEMPT"\n'
             r"\s+rc=\$\?\n(?:.*\n)*?\s+exit \$rc",
             self.agg,
         )
@@ -110,7 +111,9 @@ class ShardedJourneysTest(unittest.TestCase):
         self.assertEqual(self.matrix, list(range(1, self.n + 1)))
         self.assertEqual(key(self.shard, "name"), f"Browser journeys shard ${{{{ matrix.shard }}}}/{self.n} (real Chromium)")
         self.assertRegex(self.shard, rf"\n\s+JOURNEY_SHARD: \$\{{\{{ matrix\.shard \}}\}}/{self.n}\n")
-        self.assertIn(f"name: browser-journeys-evidence-shard-${{{{ matrix.shard }}}}-of-{self.n}\n", self.shard)
+        self.assertIn(
+            f"name: browser-journeys-evidence-shard-${{{{ matrix.shard }}}}-of-{self.n}-attempt-${{{{ github.run_attempt }}}}\n", self.shard
+        )
         self.assertRegex(self.shard, r"\n\s+fail-fast: false\n")
 
     def test_no_shard_check_run_can_carry_a_required_name(self):
@@ -140,11 +143,26 @@ class ShardedJourneysTest(unittest.TestCase):
             dup = sorted({k for k in ks if ks.count(k) > 1})
             self.assertEqual(dup, [], f"job {jid} repeats {dup}")
 
+    def test_timeouts_and_permissions_are_pinned(self):
+        # Raising a timeout or widening/deleting permissions on either job must be a deliberate edit here.
+        self.assertEqual(key(self.shard, "timeout-minutes"), "25")
+        self.assertEqual(key(self.agg, "timeout-minutes"), "5")
+        for jid, body in ((SHARD_ID, self.shard), (AGG_ID, self.agg)):
+            m = re.search(r"^    permissions:[ ]*\n((?:      .*\n)+)", body + "\n", re.M)
+            self.assertIsNotNone(m, f"{jid} has no job-level permissions block")
+            entries = [re.sub(r"\s*#.*$", "", l).strip() for l in m.group(1).splitlines()]
+            self.assertEqual([e for e in entries if e], ["contents: read"], f"{jid} permissions")
+
+    def test_combined_evidence_upload_overwrites_on_rerun(self):
+        block = self.agg.split("name: Upload combined evidence", 1)[1]
+        self.assertIn("name: browser-journeys-evidence\n", block)
+        self.assertRegex(block, r"\n\s+overwrite: true\n")
+
     def test_aggregate_artifact_dir_name_matches_shard_artifact_name(self):
         here = os.path.join(ROOT, "packages", "web-browser-gate", "journeys", "aggregate.mjs")
         with open(here, encoding="utf-8") as f:
             src = f.read()
-        self.assertIn("`browser-journeys-evidence-shard-${i}-of-${n}`", src)
+        self.assertIn("/^browser-journeys-evidence-shard-([0-9]+)-of-([0-9]+)-attempt-([0-9]+)$/", src)
 
 
 if __name__ == "__main__":

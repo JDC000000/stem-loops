@@ -15,7 +15,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { resolveSuite, runExitCode, selectJourneys } from './engine.mjs';
-import { parseShard } from './shard.mjs';
+import { parseShard, runIdentity } from './shard.mjs';
 import { closeBrowser, ENGINE, EVIDENCE } from './lib.mjs';
 
 // The journey lists live in engine.mjs: `main` (the real-Chromium CI suite, unchanged) and
@@ -82,6 +82,6 @@ const md = [
   ]),
 ].join('\n');
 writeFileSync(join(EVIDENCE, 'summary.md'), md);
-writeFileSync(join(EVIDENCE, 'summary.json'), JSON.stringify({ partial, suite, shard, results }, null, 2));
+writeFileSync(join(EVIDENCE, 'summary.json'), JSON.stringify({ partial, suite, shard, ...runIdentity(process.env), results }, null, 2));
 console.log(`\n${results.length} journeys, ${failed.length} failed${partial ? ' (PARTIAL RUN)' : ''}${shard ? ` (shard ${shardLabel})` : ''}. Summary: ${join(EVIDENCE, 'summary.md')}`);
 process.exit(runExitCode(results, partial));

@@ -12,11 +12,14 @@ import { MAIN_JOURNEYS, IOS_JOURNEYS, selectJourneys } from '../journeys/engine.
 import {
   aggregateShards,
   DEFAULT_JOURNEY_WEIGHT_S,
+  isPassingVerdict,
   JOURNEY_WEIGHTS_S,
   parseShard,
   partitionJourneys,
+  runIdentity,
   shardOf,
 } from '../journeys/shard.mjs';
+import { runExitCode } from '../journeys/engine.mjs';
 
 const ALL = [...MAIN_JOURNEYS];
 const AGG = fileURLToPath(new URL('../journeys/aggregate.mjs', import.meta.url));
@@ -97,8 +100,11 @@ test('selectJourneys with a shard: that shard only, NOT partial; prefixes + shar
 
 // ---- aggregateShards -------------------------------------------------------------------------
 const pass = (id) => ({ id, verdict: 'PASS', steps: [] });
-const greenSummaries = (n) =>
-  partitionJourneys(ALL, n).map((ids, k) => ({ partial: false, suite: 'main', shard: { index: k + 1, total: n }, results: ids.map(pass) }));
+const SHA = 'a'.repeat(40);
+const greenSummaries = (n, attempt = 1) =>
+  partitionJourneys(ALL, n).map((ids, k) => ({
+    partial: false, suite: 'main', shard: { index: k + 1, total: n }, sha: SHA, run_attempt: attempt, results: ids.map(pass),
+  }));
 
 test('aggregate: all shards green and complete -> ok', () => {
   for (const n of [1, 2, 3, 4]) {
@@ -167,10 +173,10 @@ test('aggregate: wrong shard label, a partial run, or a foreign journey fails', 
 });
 
 // ---- aggregate.mjs CLI (what the required CI job runs) -------------------------------------
-function layout(n, summaries, { retried = [] } = {}) {
-  const dir = mkdtempSync(join(tmpdir(), 'journey-agg-'));
+function layout(n, summaries, { retried = [], attempt = 1, dir = mkdtempSync(join(tmpdir(), 'journey-agg-')) } = {}) {
   summaries.forEach((s, k) => {
-    const d = join(dir, `browser-journeys-evidence-shard-${k + 1}-of-${n}`);
+    if (!s && !retried[k]) return; // a shard job that did not run in this attempt uploads nothing
+    const d = join(dir, `browser-journeys-evidence-shard-${k + 1}-of-${n}-attempt-${attempt}`);
     mkdirSync(d, { recursive: true });
     if (s) writeFileSync(join(d, 'summary.json'), JSON.stringify(s));
     if (retried[k]) {
@@ -181,6 +187,7 @@ function layout(n, summaries, { retried = [] } = {}) {
   return dir;
 }
 const cli = (args) => spawnSync(process.execPath, [AGG, ...args], { encoding: 'utf8' });
+const OK_ARGS = (dir, attempt = 1) => ['--total', '2', '--dir', dir, '--needs-result', 'success', '--sha', SHA, '--run-attempt', String(attempt)];
 
 test('aggregate.mjs: green shards -> exit 0 and a summary.md; needs-result other than success -> exit 1', () => {
   const dir = layout(2, greenSummaries(2));
@@ -218,10 +225,139 @@ test('run.mjs reads JOURNEY_SHARD and records the shard in summary.json', () => 
   assert.equal((src.match(/\bshard = /g) ?? []).length, 1, 'shard is assigned once, from JOURNEY_SHARD');
   // (at runtime the aggregator also catches it: a summary without the shard label fails aggregateShards)
   assert.match(src, /selectJourneys\(suite, process\.argv\.slice\(2\), shard\)/);
-  assert.match(src, /JSON\.stringify\(\{ partial, suite, shard, results \}/);
+  assert.match(src, /JSON\.stringify\(\{ partial, suite, shard, \.\.\.runIdentity\(process\.env\), results \}/);
   // a malformed JOURNEY_SHARD aborts before any browser or stack is touched
   const r = spawnSync(process.execPath, ['-e', `import('${new URL('../journeys/shard.mjs', import.meta.url)}').then(m=>m.parseShard(process.env.JOURNEY_SHARD))`], {
     env: { ...process.env, JOURNEY_SHARD: 'x' }, encoding: 'utf8',
   });
   assert.notEqual(r.status, 0);
+});
+
+// ---- AG2 round 1 (s25a): gaps found by review mutants ------------------------------------------
+test('aggregate: a summary with NO `partial` field is rejected (only partial === false counts)', () => {
+  const s = greenSummaries(2);
+  delete s[0].partial;
+  const r = aggregateShards(ALL, 2, s);
+  assert.equal(r.ok, false);
+  assert.match(r.problems.join('\n'), /PARTIAL run \(or no `partial` field\)/);
+  for (const v of [null, 0, '', 'false', undefined]) {
+    const t = greenSummaries(2);
+    t[1].partial = v;
+    assert.equal(aggregateShards(ALL, 2, t).ok, false, String(v));
+  }
+});
+
+test('aggregate: a shard label with the right index but the wrong TOTAL is rejected', () => {
+  const s = greenSummaries(2);
+  s[0].shard = { index: 1, total: 3 };
+  const r = aggregateShards(ALL, 2, s);
+  assert.equal(r.ok, false);
+  assert.match(r.problems.join('\n'), /summary says shard 1\/3/);
+  const t = greenSummaries(2);
+  t[1].shard = { index: 2, total: 1 };
+  assert.equal(aggregateShards(ALL, 2, t).ok, false);
+});
+
+test('runIdentity: GITHUB_SHA / GITHUB_RUN_ATTEMPT recorded; nulls outside Actions', () => {
+  assert.deepEqual(runIdentity({ GITHUB_SHA: SHA, GITHUB_RUN_ATTEMPT: '3' }), { sha: SHA, run_attempt: 3 });
+  assert.deepEqual(runIdentity({}), { sha: null, run_attempt: null });
+  assert.deepEqual(runIdentity({ GITHUB_SHA: ' ', GITHUB_RUN_ATTEMPT: 'x' }), { sha: null, run_attempt: null });
+  assert.deepEqual(runIdentity({ GITHUB_RUN_ATTEMPT: '0' }), { sha: null, run_attempt: null });
+  assert.match(readFileSync(RUN, 'utf8'), /\.\.\.runIdentity\(process\.env\)/);
+});
+
+test('aggregate: a summary from another commit, or with no sha, is rejected when the run sha is given', () => {
+  const s = greenSummaries(2);
+  assert.equal(aggregateShards(ALL, 2, s, undefined, { sha: SHA }).ok, true);
+  s[1].sha = 'b'.repeat(40);
+  assert.match(aggregateShards(ALL, 2, s, undefined, { sha: SHA }).problems.join('\n'), /is for commit b{40}, not this run's/);
+  const t = greenSummaries(2);
+  delete t[0].sha;
+  assert.equal(aggregateShards(ALL, 2, t, undefined, { sha: SHA }).ok, false);
+});
+
+test('aggregate: run_attempt must be an integer in 1..this run attempt', () => {
+  assert.equal(aggregateShards(ALL, 2, greenSummaries(2, 2), undefined, { runAttempt: 2 }).ok, true);
+  assert.equal(aggregateShards(ALL, 2, greenSummaries(2, 1), undefined, { runAttempt: 2 }).ok, true);
+  assert.equal(aggregateShards(ALL, 2, greenSummaries(2, 3), undefined, { runAttempt: 2 }).ok, false);
+  for (const a of [0, null, '1', 1.5]) {
+    const s = greenSummaries(2);
+    s[0].run_attempt = a;
+    assert.equal(aggregateShards(ALL, 2, s, undefined, { runAttempt: 2 }).ok, false, String(a));
+  }
+});
+
+test('aggregate.mjs: --sha mismatch fails; bad --sha / --run-attempt is a usage error', () => {
+  const dir = layout(2, greenSummaries(2));
+  assert.equal(cli(OK_ARGS(dir)).status, 0);
+  const other = cli(['--total', '2', '--dir', dir, '--needs-result', 'success', '--sha', 'c'.repeat(40), '--run-attempt', '1']);
+  assert.equal(other.status, 1);
+  assert.match(other.stdout, /not this run's c{40}/);
+  assert.equal(cli(['--total', '2', '--dir', dir, '--sha', 'nothex']).status, 2);
+  assert.equal(cli(['--total', '2', '--dir', dir, '--run-attempt', '0']).status, 2);
+});
+
+test('aggregate.mjs: the LATEST run attempt per shard is judged (a red re-run is never masked by an older green artifact)', () => {
+  // attempt 1: both shards green. attempt 2 ("Re-run failed jobs"): shard 2 re-ran and went red.
+  const dir = layout(2, greenSummaries(2, 1), { attempt: 1 });
+  const red2 = greenSummaries(2, 2)[1];
+  red2.results[0].verdict = 'FAIL';
+  layout(2, [null, red2], { attempt: 2, dir });
+  const out = cli(OK_ARGS(dir, 2));
+  assert.equal(out.status, 1, out.stdout);
+  assert.match(out.stdout, /shard 2\/2: judged run attempt 2; older attempt\(s\) 1 ignored/);
+  // and a green re-run over a red first attempt is green
+  const dir2 = layout(2, [greenSummaries(2, 1)[0], red2], { attempt: 1 });
+  layout(2, [null, greenSummaries(2, 2)[1]], { attempt: 2, dir: dir2 });
+  // dir2 attempt-1 shard 2 summary says run_attempt 2 (red2) -- irrelevant: attempt 2 is judged
+  const o2 = cli(OK_ARGS(dir2, 2));
+  assert.equal(o2.status, 0, o2.stdout);
+});
+
+test('aggregate.mjs: an artifact from a LATER attempt than --run-attempt is ignored, and a summary/artifact attempt mismatch fails', () => {
+  const dir = layout(2, greenSummaries(2, 1), { attempt: 1 });
+  layout(2, greenSummaries(2, 3), { attempt: 3, dir });
+  const out = cli(OK_ARGS(dir, 1));
+  assert.equal(out.status, 0, out.stdout);
+  assert.match(out.stdout, /ignored browser-journeys-evidence-shard-1-of-2-attempt-3/);
+  // artifact says attempt 2, summary says attempt 1: a copied/stale summary
+  const bad = layout(2, greenSummaries(2, 1), { attempt: 2 });
+  const o2 = cli(OK_ARGS(bad, 2));
+  assert.equal(o2.status, 1);
+  assert.match(o2.stdout, /does not match its artifact's attempt 2/);
+  // an un-suffixed (pre-attempt) artifact name is not a shard result
+  const legacy = mkdtempSync(join(tmpdir(), 'journey-agg-'));
+  for (const [k, s] of greenSummaries(2).entries()) {
+    mkdirSync(join(legacy, `browser-journeys-evidence-shard-${k + 1}-of-2`));
+    writeFileSync(join(legacy, `browser-journeys-evidence-shard-${k + 1}-of-2`, 'summary.json'), JSON.stringify(s));
+  }
+  assert.equal(cli(OK_ARGS(legacy)).status, 1);
+});
+
+// PINNED BEHAVIOUR -- a decision for Jon, NOT changed by sharding. The single-runner job exited 0
+// (engine.mjs runExitCode) on any verdict starting "PASS", including
+// "PASS (partial: not-reached steps)". The aggregator accepts exactly the same set. Changing it
+// changes what the REQUIRED check means: do it deliberately, by editing this test.
+test('PINNED: "PASS (partial: not-reached steps)" is accepted, exactly as runExitCode accepts it', () => {
+  const verdicts = ['PASS', 'PASS (partial: not-reached steps)', 'FAIL', 'NOT RUN', '', 'pass', undefined, 'PASSED'];
+  for (const v of verdicts) {
+    assert.equal(isPassingVerdict(v), runExitCode([{ verdict: v }], false) === 0, String(v));
+  }
+  assert.equal(isPassingVerdict('PASS (partial: not-reached steps)'), true);
+  const s = greenSummaries(2);
+  for (const sh of s) for (const r of sh.results) r.verdict = 'PASS (partial: not-reached steps)';
+  assert.equal(aggregateShards(ALL, 2, s).ok, true);
+  const dir = layout(2, s);
+  const out = cli(OK_ARGS(dir));
+  assert.equal(out.status, 0);
+  assert.match(out.stdout, /Accepted verdicts: `PASS` and `PASS \(partial: not-reached steps\)`/);
+  assert.match(out.stdout, /\*\*Accepted with not-reached steps \(13\):\*\*/);
+});
+
+test('aggregate.mjs: an EMPTY latest-attempt artifact (uploaded, no summary) fails -- never falls back to an older attempt', () => {
+  const dir = layout(2, greenSummaries(2, 1), { attempt: 1 });
+  mkdirSync(join(dir, 'browser-journeys-evidence-shard-2-of-2-attempt-2'));
+  const out = cli(OK_ARGS(dir, 2));
+  assert.equal(out.status, 1);
+  assert.match(out.stdout, /shard 2\/2: no summary\.json/);
 });

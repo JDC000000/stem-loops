@@ -1074,17 +1074,20 @@ jobs:
         run: |
           set -uo pipefail
           if packages/web-browser-gate/stack/journeys.sh; then exit 0; fi
-          echo "::warning title=Browser journeys flaked::Attempt 1 was RED and is being re-run once. If this job ends green, the suite FLAKED: compare .evidence/summary.md (attempt 1) with .evidence/attempt-2/summary.md in the browser-journeys-evidence-shard-${{ matrix.shard }}-of-2 artifact (also inside the combined browser-journeys-evidence artifact) before dismissing it."
+          echo "::warning title=Browser journeys flaked::Attempt 1 was RED and is being re-run once. If this job ends green, the suite FLAKED: compare .evidence/summary.md (attempt 1) with .evidence/attempt-2/summary.md in the browser-journeys-evidence-shard-${{ matrix.shard }}-of-2-attempt-${{ github.run_attempt }} artifact (also inside the combined browser-journeys-evidence artifact) before dismissing it."
           JOURNEY_EVIDENCE_DIR="$GITHUB_WORKSPACE/packages/web-browser-gate/.evidence/attempt-2" \
             packages/web-browser-gate/stack/journeys.sh
       - name: Upload evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          # One artifact per shard (names must be unique within a run). The
-          # aggregator downloads all of them and re-uploads them together as
-          # browser-journeys-evidence (the name the comments above refer to).
-          name: browser-journeys-evidence-shard-${{ matrix.shard }}-of-2
+          # One artifact per shard AND run attempt: names must be unique within a
+          # run, and "Re-run failed jobs" keeps the earlier attempt's artifacts on
+          # it (re-uploading the same name would fail the re-run). The aggregator
+          # judges each shard's LATEST attempt, checks its sha and run_attempt, and
+          # re-uploads everything as browser-journeys-evidence (the name the
+          # comments above refer to).
+          name: browser-journeys-evidence-shard-${{ matrix.shard }}-of-2-attempt-${{ github.run_attempt }}
           path: packages/web-browser-gate/.evidence/
           # WITHOUT THIS, THE ARTIFACT DOES NOT EXIST. upload-artifact@v4 excludes
           # dot-prefixed paths unless told otherwise, and this path is `.evidence/`.
@@ -1112,7 +1115,9 @@ jobs:
     #   * green only when needs.browser-journeys-shard.result is success AND
     #     journeys/aggregate.mjs finds every shard's summary.json (attempt 2's if
     #     it retried) covering exactly its assigned journeys, every journey of the
-    #     suite exactly once, all PASS. The evidence check does not trust the
+    #     suite exactly once, all PASS, each summary recording this run's
+    #     GITHUB_SHA and an attempt no later than this one (the latest artifact
+    #     attempt per shard is judged). The evidence check does not trust the
     #     needs result alone: with continue-on-error on the shard job, a red shard
     #     need not show up there.
     #   * continue-on-error: true, as the single job had: a red journey makes THIS
@@ -1150,7 +1155,8 @@ jobs:
         run: |
           set -uo pipefail
           mkdir -p "$AGG_DIR"
-          node packages/web-browser-gate/journeys/aggregate.mjs --total 2 --dir "$AGG_DIR" --needs-result "$NEEDS_RESULT"
+          node packages/web-browser-gate/journeys/aggregate.mjs --total 2 --dir "$AGG_DIR" --needs-result "$NEEDS_RESULT" \
+            --sha "$GITHUB_SHA" --run-attempt "$GITHUB_RUN_ATTEMPT"
           rc=$?
           cat "$AGG_DIR/summary.md" >> "$GITHUB_STEP_SUMMARY" || true
           exit $rc
@@ -1158,9 +1164,11 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          # shard-i evidence under browser-journeys-evidence-shard-<i>-of-2/,
-          # plus the aggregate summary.md.
+          # shard-i evidence under browser-journeys-evidence-shard-<i>-of-2-attempt-<a>/,
+          # plus the aggregate summary.md. overwrite: a re-run of this job replaces
+          # the combined copy (the per-shard artifacts stay).
           name: browser-journeys-evidence
+          overwrite: true
           path: ${{ runner.temp }}/journeys/
           include-hidden-files: true
           if-no-files-found: warn

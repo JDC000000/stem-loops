@@ -1436,12 +1436,15 @@ test('#551 an abort during backoff ends the load at once: ABORTED, and no furthe
       throw new TypeError('Load failed');
     },
   });
+  const timers = () => process.getActiveResourcesInfo().filter((r) => r === 'Timeout').length;
+  const before = timers();
   const t0 = performance.now();
   const p = loadStems(JOB, { fetch: fn, signal: ac.signal, retryBaseMs: 10_000 });
   await sleep(10);
   ac.abort();
   await assert.rejects(p, (e) => e instanceof StemLoadError && e.code === 'ABORTED');
   assert.ok(performance.now() - t0 < 1000, 'the 5-10 s backoff was cut short');
+  assert.equal(timers(), before, 'the aborted backoff timers were cleared, not left to fire 5-10 s later');
   assert.equal(calls.stems.length, STEM_FETCH_CONCURRENCY, 'nothing retried or started after the abort');
 });
 

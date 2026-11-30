@@ -132,7 +132,7 @@ test('#7 Edit → Done: controls appear and go; focus stays on the one button; a
   });
 });
 
-test('#7 taking songs out: the result line stays; focus goes to the × in its place, then the last ×, then Done', async () => {
+test('#7 taking songs out: the result line stays; focus goes to the × in its place, else the last ×, else Done', async () => {
   await withDom(async (dom) => {
     const f = stubServer(items3());
     try {
@@ -140,18 +140,20 @@ test('#7 taking songs out: the result line stays; focus goes to the × in its pl
       await dom.act();
       await dom.act(() => edit(dom).click());
       const x = (i) => rows(dom)[i].querySelector('[data-remove]');
-      // Take out the first: focus goes to Creep's ×, now first.
+      const label = () => active(dom).getAttribute('aria-label');
+      // Take out the last: no row in its place, so the new last row's × (Creep).
+      await dom.act(() => x(2).click());
+      await dom.act();
+      assert.deepEqual(f.calls.filter((c) => c.method === 'DELETE').map((c) => [c.url, c.body]), [[`/api/set-lists/${LIST}/songs`, { item_id: items3()[2].item_id }]]);
+      assert.equal(dom.find('[data-testid="set-notice"]').textContent, 'Took my-take.wav out of this list. The song is still in your library.');
+      assert.equal(label(), 'Take Creep out of this list');
+      // Take out the first: focus goes to the × now first (Creep).
       await dom.act(() => x(0).click());
       await dom.act();
-      assert.deepEqual(f.calls.filter((c) => c.method === 'DELETE').map((c) => [c.url, c.body]), [[`/api/set-lists/${LIST}/songs`, { item_id: items3()[0].item_id }]]);
-      assert.equal(dom.find('[data-testid="set-notice"]').textContent, 'Took Wonderwall out of this list. The song is still in your library.');
       assert.equal(active(dom), x(0));
-      assert.equal(active(dom).getAttribute('aria-label'), 'Take Creep out of this list');
-      // Take out the last: no row in its place, so the new last row's ×.
-      await dom.act(() => x(1).click());
-      await dom.act();
-      assert.equal(active(dom).getAttribute('aria-label'), 'Take Creep out of this list');
-      // Take out the only one left: focus goes to Done, which stays while editing an empty list.
+      assert.equal(label(), 'Take Creep out of this list');
+      // The first again (same index twice running): the only one left goes, focus goes to Done,
+      // which stays while editing an empty list.
       await dom.act(() => x(0).click());
       await dom.act();
       assert.ok(dom.find('[data-testid="set-empty"]'));
@@ -240,6 +242,9 @@ test('#7 the mode line is visually hidden, and Edit/Done is a neutral 44px contr
   const css = read('src/components/setlists/SetLists.module.css');
   const sr = css.match(/\n\.srOnly \{([^}]*)\}/)[1];
   for (const rule of [/position: absolute;/, /width: 1px;/, /height: 1px;/, /overflow: hidden;/, /clip: rect\(0 0 0 0\);/]) assert.match(sr, rule);
+  const head = css.match(/\n\.headActions \{([^}]*)\}/)[1];
+  assert.match(head, /display: flex;/);
+  assert.match(head, /gap: var\(--space-2\);/, 'Rename and Edit do not touch');
   const sec = css.match(/\n\.secondary \{([^}]*)\}/)[1];
   assert.match(sec, /min-height: var\(--touch-min\);/);
   assert.doesNotMatch(css, /#a3e635|--accent/);

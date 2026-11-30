@@ -535,7 +535,8 @@ export function SetListView({ id }: SetListViewProps) {
           {list.items.map((it, i) => {
             const dragged = drag?.from === i;
             const landing = drag && !dragged && drag.to === i ? (drag.to < drag.from ? 'before' : 'after') : undefined;
-            const draggable = editing && editable && list.items.length > 1;
+            // Edit mode exists only on an editable list (no Edit button otherwise), so `editing` implies it.
+            const draggable = editing && list.items.length > 1;
             const shift = dragged && drag && !drag.reduced ? { transform: `translateY(${drag.dy}px)` } : undefined;
             const label = itemStateLabel(it.state);
             const playable = it.state === 'ready' && !!it.job_id;
@@ -588,7 +589,7 @@ export function SetListView({ id }: SetListViewProps) {
                 ) : (
                   <span className={styles.rowLink}>{body}</span>
                 )}
-                {editing && editable ? (
+                {editing ? (
                   <>
                     <button
                       type="button"

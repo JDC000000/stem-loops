@@ -37,6 +37,8 @@ export const MAIN_JOURNEYS = Object.freeze([
 export const IOS_JOURNEYS = Object.freeze([
   // #545: play, pause, idle, resume, play to the end, Replay after the end.
   'jw1-player-ios',
+  // #605: the practice-event heartbeat in the engine subscription, and the pagehide beacon.
+  'jw2-practice-events-ios',
 ]);
 
 export const SUITES = Object.freeze({ main: MAIN_JOURNEYS, ios: IOS_JOURNEYS });

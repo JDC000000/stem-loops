@@ -219,3 +219,13 @@ test('sentryIssuesUrl: org slug from SENTRY_ORG only; nothing else reaches the h
 test('the pending practice seam answers null', async () => {
   assert.equal(await kpi.pendingPracticeSource(new Date()), null);
 });
+
+test('loadKpis with its production defaults (now, practice seam) and no users: share is null, not NaN', async () => {
+  const { db } = await import(graph.url('lib/db.ts'));
+  const k = await kpi.loadKpis(db);
+  assert.equal(k.activation.users, 0);
+  assert.equal(k.activation.share, null);
+  assert.equal(k.practice.weeklyPractisingUsers, null);
+  assert.ok(!Number.isNaN(Date.parse(k.now)), `now is not an ISO time: ${k.now}`);
+  assert.equal(new Date(k.now).toISOString(), k.now);
+});

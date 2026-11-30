@@ -48,7 +48,9 @@
 // puts the song back in its place with no request at all, because nothing was deleted yet; this
 // also works for an expired or unavailable song, which has no job the add API could re-add.
 // Only one take-out is pending or in flight at a time; a repeat on the same × is ignored, and
-// the second click of a double click or double tap does not count as Undo.
+// the second click of a double click or double tap does not count as Undo. Once a take-out is
+// sent (page going away included) its row is gone and no Undo is offered for it; a page restored
+// from the back/forward cache reloads the list. While a DELETE is in flight, ↑ ↓, drag and × wait.
 //
 // A row whose song cannot play says why: "Audio expired" (a link: paste it again and the row
 // plays the new one), "Unavailable" (an upload or a demo song that is gone), "Processing".
@@ -343,12 +345,16 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
 
   const toggleEditing = () => {
     cancelDrag();
+    // A pending take-out goes now; commitRemoval drops the row synchronously (before its await),
+    // so `latest` already holds the list without it.
     if (pendingRef.current) void commitRemoval();
     const next = !editing;
     setEditing(next);
     setModeLine(next ? 'Editing. Move songs or take them out, then choose Done.' : 'Done editing.');
-    // Leaving Edit mode on an empty list hides the button: keep focus on the page's next control.
-    if (!next && itemCount === 0) renameButton.current?.focus();
+    // Leaving Edit mode on a list that is (now) empty hides the button: keep focus on the page's
+    // next control. Read the count after the commit, not the render's itemCount (review R2 of #611:
+    // Done on a one-song list with a take-out pending left focus on <body>).
+    if (!next && (latest.current?.items.length ?? 0) === 0) renameButton.current?.focus();
   };
 
   const write = async (url: string, method: string, body?: unknown, keepalive = false): Promise<Response | null> => {
@@ -392,16 +398,18 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
     pendingRef.current = null;
     p.cancel();
     const body = { item_id: p.item.item_id };
-    if (away) {
-      void write(`${api}/songs`, 'DELETE', body, true);
-      return null;
-    }
     setPendingId(null);
     const cur = latest.current;
     const next = cur ? { ...cur, items: cur.items.filter((x) => x.item_id !== p.item.item_id).map((it, position) => ({ ...it, position })) } : null;
     if (next) {
       latest.current = next;
       setState({ kind: 'ok', list: next });
+    }
+    if (away) {
+      // Sent: the row leaves with no Undo (if the page survives, e.g. a back/forward-cache
+      // restore, an Undo could not take the DELETE back; review R2 of #611). pageshow re-syncs.
+      void write(`${api}/songs`, 'DELETE', body, true);
+      return null;
     }
     setBusy(true);
     const res = await write(`${api}/songs`, 'DELETE', body);
@@ -416,16 +424,25 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
   };
 
   // The page going away (tab closed, link followed) sends a pending take-out with keepalive.
+  // A page restored from the back/forward cache (pageshow, persisted) reloads the list as the
+  // server has it, so a keepalive DELETE that failed brings its song back and nothing is stale.
   const commitRef = useRef(commitRemoval);
   commitRef.current = commitRemoval;
+  const loadRef = useRef(load);
+  loadRef.current = load;
   useEffect(() => {
     const win = globalThis.window;
     const onHide = () => {
       if (pendingRef.current) void commitRef.current(true);
     };
+    const onShow = (e: Event) => {
+      if ((e as PageTransitionEvent).persisted) void loadRef.current();
+    };
     win?.addEventListener('pagehide', onHide);
+    win?.addEventListener('pageshow', onShow);
     return () => {
       win?.removeEventListener('pagehide', onHide);
+      win?.removeEventListener('pageshow', onShow);
       onHide();
     };
   }, []);
@@ -552,8 +569,10 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
     setBusy(true);
     const res = await write(api, 'PATCH', { name: checked.name });
     setBusy(false);
-    if (res?.ok && list) {
-      setState({ kind: 'ok', list: { ...list, name: checked.name } });
+    if (res?.ok) {
+      // Merge into the list as it is NOW, not as this render saw it: a take-out sent while the
+      // PATCH was in flight must stay out (review R2 of #611).
+      setState((s) => (s.kind === 'ok' ? { kind: 'ok', list: { ...s.list, name: checked.name } } : s));
       setRename(false);
       return;
     }

@@ -15,7 +15,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { buildModuleGraph } from './helpers/module-graph.mjs';
-import { withDom } from './helpers/dom.mjs';
+import { withDom, setNativeValue } from './helpers/dom.mjs';
 
 const WEB = join(dirname(fileURLToPath(import.meta.url)), '..');
 const read = (p) => readFileSync(join(WEB, p), 'utf8');
@@ -32,7 +32,7 @@ const items3 = () => [
 ];
 
 /** fetch stub over a server-side list: GET returns it, DELETE takes the item out of it. */
-function stubServer(initial, { isDemo = false, deleteStatus = 200 } = {}) {
+function stubServer(initial, { isDemo = false, deleteStatus = 200, hold = {} } = {}) {
   const had = Object.prototype.hasOwnProperty.call(globalThis, 'fetch');
   const real = globalThis.fetch;
   const calls = [];
@@ -41,6 +41,8 @@ function stubServer(initial, { isDemo = false, deleteStatus = 200 } = {}) {
     const method = init.method ?? 'GET';
     const body = init.body ? JSON.parse(init.body) : null;
     calls.push({ url: String(url), method, body, keepalive: init.keepalive === true });
+    // `hold[method]`: a promise the reply waits on (the server applies the change after it).
+    if (hold[method]) await hold[method];
     let status = 200;
     let out = { ok: true };
     if (method === 'DELETE') {
@@ -60,6 +62,12 @@ function stubServer(initial, { isDemo = false, deleteStatus = 200 } = {}) {
 }
 
 const rows = (dom) => [...dom.findAll('[data-testid="set-item"]')];
+/** A promise and its resolve, to hold a request open. */
+function gate() {
+  let open;
+  const promise = new Promise((r) => { open = r; });
+  return { promise, open };
+}
 /** An injected Undo timer: records each request; `fire()` runs the latest one. */
 function timers() {
   const jobs = [];
@@ -98,6 +106,8 @@ test('#7 default: each row is number, title and status only; no handle, no ↑ �
       assert.equal(dom.find('[data-testid="set-items"]').id, 'set-items-list', 'aria-controls names the list');
       assert.equal(dom.find('[data-testid="set-items"]').dataset.editing, undefined);
       assert.equal(dom.find('[data-testid="set-mode-line"]').textContent, '', 'nothing is announced before a switch');
+      const notice = dom.find('[data-testid="set-notice"]');
+      assert.deepEqual([notice.getAttribute('role'), notice.getAttribute('aria-live')], ['status', 'polite'], 'results are announced politely as a status');
       // Rename, "Delete list" and the keep-songs sentence are not behind Edit.
       assert.ok([...dom.findAll('button')].some((x) => x.textContent === 'Rename'));
       assert.ok(dom.find('[data-testid="set-delete"]'));
@@ -387,9 +397,172 @@ test('#7 a pending take-out is sent with keepalive when the page goes away (page
       await dom.act(() => dom.window.dispatchEvent(new dom.window.Event('pagehide')));
       assert.deepEqual(deletes(f).map((c) => [c.body.item_id, c.keepalive]), [[ID(0), true]]);
       assert.equal(t.jobs[0].cancelled, true);
-      await dom.act(() => rows(dom)[0].querySelector('[data-remove]').click()); // Creep (Wonderwall's row is still shown as removed)
+      // Sent: Wonderwall's row is gone and no Undo is offered for it (review R2 of #611).
+      assert.equal(dom.find('[data-testid="set-item-removed"]'), null);
+      assert.equal(dom.find('[data-testid="set-undo"]'), null);
+      await dom.act(() => rows(dom)[0].querySelector('[data-remove]').click()); // Creep
       await dom.unmountAll();
       assert.deepEqual(deletes(f).map((c) => [c.body.item_id, c.keepalive]), [[ID(0), true], [ID(1), true]], 'unmount sent it too');
+    } finally {
+      f.restore();
+      await dom.unmountAll();
+    }
+  });
+});
+
+test('#7 remove → pagehide → back/forward-cache pageshow: no Undo, the song is gone, the list is re-synced', async () => {
+  await withDom(async (dom) => {
+    const f = stubServer(items3());
+    const t = timers();
+    try {
+      await dom.mount(React.createElement(SetListView, { id: LIST, schedule: t.schedule }));
+      await dom.act();
+      await dom.act(() => edit(dom).click());
+      await dom.act(() => rows(dom)[0].querySelector('[data-remove]').click());
+      assert.ok(dom.find('[data-testid="set-undo"]'), 'Undo is offered before the page goes');
+      await dom.act(() => dom.window.dispatchEvent(new dom.window.Event('pagehide')));
+      await dom.act();
+      assert.deepEqual(deletes(f).map((c) => [c.body.item_id, c.keepalive]), [[ID(0), true]]);
+      // The page survived (bfcache): nothing may offer to take the sent DELETE back.
+      assert.equal(dom.find('[data-testid="set-item-removed"]'), null, 'no "Removed" row after the DELETE went');
+      assert.equal(dom.find('[data-testid="set-undo"]'), null, 'no Undo after the DELETE went');
+      assert.deepEqual(rows(dom).map((r) => r.dataset.item), [ID(1), ID(2)], 'the song is shown as gone');
+      const gets = () => f.calls.filter((c) => c.method === 'GET').length;
+      const before = gets();
+      const show = (persisted) => { const e = new dom.window.Event('pageshow'); Object.defineProperty(e, 'persisted', { value: persisted }); return e; };
+      await dom.act(() => dom.window.dispatchEvent(show(false)));
+      await dom.act();
+      assert.equal(gets(), before, 'a plain pageshow (first load) does not reload');
+      await dom.act(() => dom.window.dispatchEvent(show(true)));
+      await dom.act();
+      assert.equal(gets(), before + 1, 'a page restored from the cache re-syncs with the server');
+      assert.deepEqual(rows(dom).map((r) => r.dataset.item), [ID(1), ID(2)], 'still gone after the re-sync');
+      assert.equal(dom.find('[data-testid="set-undo"]'), null);
+      assert.equal(deletes(f).length, 1, 'one DELETE in all');
+    } finally {
+      f.restore();
+      await dom.unmountAll();
+    }
+  });
+});
+
+test('#7 a bfcache restore after a keepalive DELETE that never arrived brings the song back from the server', async () => {
+  await withDom(async (dom) => {
+    const f = stubServer(items3(), { deleteStatus: 500 });
+    const t = timers();
+    try {
+      await dom.mount(React.createElement(SetListView, { id: LIST, schedule: t.schedule }));
+      await dom.act();
+      await dom.act(() => edit(dom).click());
+      await dom.act(() => rows(dom)[0].querySelector('[data-remove]').click());
+      await dom.act(() => dom.window.dispatchEvent(new dom.window.Event('pagehide')));
+      await dom.act();
+      assert.equal(rows(dom).length, 2);
+      const e = new dom.window.Event('pageshow');
+      Object.defineProperty(e, 'persisted', { value: true });
+      await dom.act(() => dom.window.dispatchEvent(e));
+      await dom.act();
+      assert.deepEqual(rows(dom).map((r) => r.dataset.item), items3().map((it) => it.item_id), 'the server still has it, so it is shown');
+    } finally {
+      f.restore();
+      await dom.unmountAll();
+    }
+  });
+});
+
+test('#7 a rename in flight when the Undo window ends: the removed song stays gone and the new name shows', async () => {
+  await withDom(async (dom) => {
+    const g = gate();
+    const f = stubServer(items3(), { hold: { PATCH: g.promise } });
+    const t = timers();
+    try {
+      await dom.mount(React.createElement(SetListView, { id: LIST, schedule: t.schedule }));
+      await dom.act();
+      await dom.act(() => edit(dom).click());
+      await dom.act(() => rows(dom)[0].querySelector('[data-remove]').click()); // Wonderwall pending
+      await dom.act(() => [...dom.findAll('button')].find((b) => b.textContent === 'Rename').click());
+      const input = dom.find('#rename-set-name');
+      assert.ok(input, 'the rename sheet is open');
+      await dom.act(async () => { setNativeValue(input, 'Friday gig'); });
+      await dom.act(() => input.closest('form').requestSubmit());
+      assert.equal(f.calls.filter((c) => c.method === 'PATCH').length, 1, 'the PATCH is in flight');
+      await dom.act(() => t.last().fn()); // the Undo window ends while the PATCH is held
+      await dom.act();
+      assert.deepEqual(deletes(f).map((c) => c.body.item_id), [ID(0)]);
+      assert.deepEqual(rows(dom).map((r) => r.dataset.item), [ID(1), ID(2)]);
+      await dom.act(() => g.open());
+      await dom.act();
+      assert.equal(dom.find('[data-testid="set-name"]').textContent, 'Friday gig');
+      assert.deepEqual(rows(dom).map((r) => r.dataset.item), [ID(1), ID(2)], 'the stale list did not come back');
+    } finally {
+      f.restore();
+      await dom.unmountAll();
+    }
+  });
+});
+
+test('#7 while a take-out DELETE is in flight, ↑ ↓, × and a drag wait (no PUT, no new take-out); afterwards they work', async () => {
+  await withDom(async (dom) => {
+    const g = gate();
+    const f = stubServer(items3(), { hold: { DELETE: g.promise } });
+    const t = timers();
+    try {
+      await dom.mount(React.createElement(SetListView, { id: LIST, schedule: t.schedule }));
+      await dom.act();
+      await dom.act(() => edit(dom).click());
+      await dom.act(() => rows(dom)[0].querySelector('[data-remove]').click()); // Wonderwall pending
+      await dom.act(() => t.last().fn()); // the DELETE goes out and is held
+      await dom.act();
+      assert.equal(deletes(f).length, 1);
+      assert.deepEqual(rows(dom).map((r) => r.dataset.item), [ID(1), ID(2)]);
+      // ↓ on Creep: the server still has Wonderwall, so a PUT now would be refused (409).
+      await dom.act(() => rows(dom)[0].querySelector('[data-move="down"]').click());
+      await dom.act(() => rows(dom)[1].querySelector('[data-move="up"]').click());
+      await dom.act();
+      assert.equal(f.calls.filter((c) => c.method === 'PUT').length, 0, 'no order is sent mid-DELETE');
+      const x = rows(dom)[0].querySelector('[data-remove]');
+      assert.equal(x.disabled, true, '× is disabled mid-DELETE');
+      await dom.act(() => x.click());
+      assert.equal(dom.find('[data-testid="set-item-removed"]'), null, 'no new take-out mid-DELETE');
+      rows(dom).forEach((r, i) => dom.stubRect(r, { top: 100 + 60 * i, height: 52, left: 0, width: 360 }));
+      await dom.pointer('pointerdown', rows(dom)[0].querySelector('[data-testid="set-drag"]'), { clientX: 20, clientY: 126 });
+      await dom.act();
+      assert.equal(dom.findAll('[data-drag="true"]').length, 0, 'no drag mid-DELETE');
+      await dom.pointer('pointerup', rows(dom)[0].querySelector('[data-testid="set-drag"]'), { clientX: 20, clientY: 126 });
+      await dom.act(() => g.open());
+      await dom.act();
+      assert.equal(dom.find('[data-testid="set-notice"]').textContent, 'Took Wonderwall out of this list. The song is still in your library.');
+      assert.equal(rows(dom)[0].querySelector('[data-remove]').disabled, false);
+      await dom.act(() => rows(dom)[0].querySelector('[data-move="down"]').click());
+      await dom.act();
+      assert.deepEqual(f.calls.filter((c) => c.method === 'PUT').map((c) => c.body.order), [[ID(2), ID(1)]]);
+      assert.equal(dom.find('[data-testid="set-notice"]').textContent, 'Moved Creep down.');
+    } finally {
+      g.open();
+      f.restore();
+      await dom.unmountAll();
+    }
+  });
+});
+
+test('#7 Done on a one-song list with a take-out pending: the DELETE goes and focus lands on Rename, not <body>', async () => {
+  await withDom(async (dom) => {
+    const f = stubServer(items3().slice(0, 1));
+    const t = timers();
+    try {
+      await dom.mount(React.createElement(SetListView, { id: LIST, schedule: t.schedule }));
+      await dom.act();
+      await dom.act(() => edit(dom).click());
+      await dom.act(() => rows(dom)[0].querySelector('[data-remove]').click());
+      assert.ok(dom.find('[data-testid="set-undo"]'));
+      edit(dom).focus(); // Tab from Undo to Done
+      await dom.act(() => edit(dom).click());
+      await dom.act();
+      assert.deepEqual(deletes(f).map((c) => c.body.item_id), [ID(0)]);
+      assert.ok(dom.find('[data-testid="set-empty"]'));
+      assert.equal(edit(dom), null, 'no Edit on the now empty list');
+      assert.notEqual(active(dom), dom.window.document.body, 'focus is not lost to <body>');
+      assert.equal(active(dom).textContent, 'Rename');
     } finally {
       f.restore();
       await dom.unmountAll();

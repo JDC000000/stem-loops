@@ -16,7 +16,9 @@
 //   * × then a second tap on the same spot leaves exactly one "Removed …" row with a >= 44 px
 //     Undo inside it and no other song gone; Undo by keyboard puts the song back;
 //   * after "Done" the controls are gone and focus is still on the button;
-//   * the page never scrolls sideways.
+//   * the page never scrolls sideways;
+//   * (separate case, 320x568) Rename and Edit wrap at 200 % page zoom, and a long title with no
+//     spaces in the "Removed …" row breaks inside its column, never under Undo.
 // It FAILS (never skips) when Chromium or the page is missing.
 
 import { test } from 'node:test';
@@ -243,6 +245,98 @@ for (const [w, h] of [[390, 844], [320, 568]]) {
     assert.deepEqual(f, []);
   });
 }
+
+// Two layout rules only a narrow phone shows (review R2 of #611, mutants C3 and C5):
+//   * `.headActions { flex-wrap: wrap }`: Rename and Edit/Done wrap instead of running off the
+//     screen. At 320 px they fit side by side at 100 %, so the check runs at Chrome-on-Android's
+//     accessibility Page zoom of 200 % (CSS zoom 2 on <html>; a 160 CSS px layout), where they do not.
+//   * `.removedText { overflow-wrap: anywhere }`: a long title with no spaces (a file name) in the
+//     "Removed …" row breaks inside its column; it never runs under Undo or off the row.
+const LONG_FILE = 'my-very-long-upload-file-name-with-no-spaces-at-all-2026-11-30-final-mix.wav';
+test('#7 @ 320x568: Rename and Edit/Done wrap at 200 % page zoom; a long unbroken title in the Removed row stays in its row', async () => {
+  assert.ok(browser && built, 'setup test did not run or failed');
+  const ctx = await browser.newContext({ viewport: { width: 320, height: 568 }, isMobile: true, hasTouch: true });
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(String(e)));
+  const items = [ITEMS[0], { ...ITEMS[2], item_id: 'a0000000-0000-4000-8000-000000000004', title: LONG_FILE }];
+  await page.route('**/*', async (route) => {
+    const u = new URL(route.request().url());
+    if (u.hostname !== 'gate.test') return route.abort();
+    if (u.pathname === '/')
+      return route.fulfill({ contentType: 'text/html', body:
+        '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
+        '<link rel="stylesheet" href="/out.css"></head><body><div id="root"></div><script src="/out.js"></script></body></html>' });
+    if (u.pathname === '/out.js') return route.fulfill({ contentType: 'text/javascript', body: built.js });
+    if (u.pathname === '/out.css') return route.fulfill({ contentType: 'text/css', body: built.css });
+    if (u.pathname === `/api/set-lists/${LIST}` && route.request().method() === 'GET')
+      return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ list: { id: LIST, name: 'JAMS', is_demo: false, items } }) });
+    return route.fulfill({ status: 404, body: '' });
+  });
+  const f = [];
+  const settle = () => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  try {
+    await page.goto('http://gate.test/');
+    await page.waitForSelector('[data-testid="set-item"]', { timeout: 30000 });
+    await page.evaluate(() => document.fonts.ready);
+
+    // C5: Edit, × on the long file name; the Removed row's text breaks inside its column.
+    await page.focus('[data-testid="set-edit"]');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('[data-testid="set-drag"]', { timeout: 5000 });
+    await page.locator(`[data-item="${items[1].item_id}"] [data-remove]`).click();
+    await page.waitForSelector('[data-testid="set-undo"]', { timeout: 5000 });
+    await settle();
+    const rm = await page.evaluate(() => {
+      const li = document.querySelector('[data-testid="set-item-removed"]');
+      const t = li.querySelector('[class*="removedText"]');
+      const b = li.querySelector('[data-testid="set-undo"]');
+      const lr = li.getBoundingClientRect();
+      const br = b.getBoundingClientRect();
+      const range = document.createRange();
+      range.selectNodeContents(t);
+      const ink = range.getBoundingClientRect();
+      return {
+        text: t.textContent,
+        textOver: t.scrollWidth - t.clientWidth,
+        inkRight: ink.right,
+        undoX: br.x,
+        rowRight: lr.right,
+        undoInRow: br.x >= lr.x - 0.5 && br.right <= lr.right + 0.5,
+        docOver: document.scrollingElement.scrollWidth - innerWidth,
+      };
+    });
+    if (rm.text !== `Removed “${LONG_FILE}”.`) f.push(`removed row reads ${JSON.stringify(rm.text)}`);
+    if (rm.textOver > 1) f.push(`the long title overflows its column by ${rm.textOver}px (no break inside the word)`);
+    if (rm.inkRight > rm.undoX + 0.5) f.push(`the long title runs under Undo (text ends ${rm.inkRight.toFixed(1)}, Undo starts ${rm.undoX.toFixed(1)})`);
+    if (!rm.undoInRow) f.push('Undo sticks out of the Removed row');
+    if (rm.docOver > 0) f.push(`with the long Removed row the page scrolls sideways by ${rm.docOver}px`);
+
+    // C3: Undo, Done, then 200 % page zoom in read mode.
+    await page.locator('[data-testid="set-undo"]').click();
+    await page.focus('[data-testid="set-edit"]');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('[data-testid="set-drag"]', { state: 'detached', timeout: 5000 });
+    await page.evaluate(() => { document.documentElement.style.zoom = '2'; });
+    await settle();
+    const hd = await page.evaluate(() => {
+      const box = document.querySelector('[class*="headActions"]');
+      return {
+        buttons: [...box.querySelectorAll('button')].map((b) => { const r = b.getBoundingClientRect(); return { text: b.textContent, r: r.right, y: r.y }; }),
+        boxOver: box.scrollWidth - box.clientWidth,
+        docOver: document.scrollingElement.scrollWidth - document.scrollingElement.clientWidth,
+      };
+    });
+    if (JSON.stringify(hd.buttons.map((b) => b.text)) !== JSON.stringify(['Rename', 'Edit'])) f.push(`head buttons are ${JSON.stringify(hd.buttons.map((b) => b.text))}`);
+    if (hd.boxOver > 1) f.push(`at 200 % zoom Rename and Edit overflow their box by ${hd.boxOver}px (they must wrap)`);
+    if (hd.buttons.length === 2 && Math.abs(hd.buttons[0].y - hd.buttons[1].y) < 1) f.push('at 200 % zoom Rename and Edit are still side by side (expected to wrap; check is vacuous otherwise)');
+    if (hd.docOver > 0) f.push(`at 200 % zoom the read-mode page scrolls sideways by ${hd.docOver}px`);
+    if (errors.length) f.push(`page errors: ${errors.join(' | ')}`);
+  } finally {
+    await ctx.close();
+  }
+  assert.deepEqual(f, []);
+});
 
 test('close Chromium', async () => {
   await browser?.close();

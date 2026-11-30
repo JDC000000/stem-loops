@@ -23,7 +23,6 @@ export const REPLAY_START_MAX_SEC = 2;
 export const RESUME_BACK_SEC = 0.25;
 export const RESUME_FWD_SEC = 1.5;
 
-const BLOCKED = 'Tap to resume sound';
 const n = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : NaN);
 const moved = (a, b, key) => n(b?.[key]) - n(a?.[key]);
 const fmt = (s) => (s ? `label=${s.label} pos=${n(s.pos).toFixed(2)} ctx=${s.ctxState}@${n(s.ctxTime).toFixed(2)} active=${s.active} started=${s.started}` : 'missing');
@@ -33,7 +32,10 @@ export function advancing(a, b) {
   return moved(a, b, 'pos') >= MIN_ADVANCE_SEC && moved(a, b, 'ctxTime') >= MIN_ADVANCE_SEC;
 }
 
-/** True when the player is truthfully playing across a and b: Pause shown, clocks moving, running context, voices on. */
+/**
+ * True when the player is truthfully playing across a and b: Pause shown on both (so never
+ * "Tap to resume sound", #562's blocked state), clocks moving, running context, voices on.
+ */
 export function playingBetween(a, b) {
   return (
     !!a && !!b &&
@@ -66,7 +68,7 @@ export function judgePlayerTrace(t = {}) {
     r0 >= from - RESUME_BACK_SEC && r0 <= from + RESUME_FWD_SEC && n(t.resume0?.started) > n(t.idle?.started),
     `paused at ${from.toFixed(2)}; ${fmt(t.resume0)}`);
   check('Resume after idle: truly playing (never a silent "Pause" over a frozen clock — #562)',
-    playingBetween(t.resume0, t.resume1) && t.resume1?.label !== BLOCKED, `${fmt(t.resume0)} → ${fmt(t.resume1)}`);
+    playingBetween(t.resume0, t.resume1), `${fmt(t.resume0)} → ${fmt(t.resume1)}`);
 
   check('Play to the end: the transport offers Replay, at the end, with no voice left',
     !!t.ended && t.ended.label === 'Replay' && n(t.ended.pos) >= n(t.ended.dur) - 0.5 && n(t.ended.active) === 0,
@@ -76,7 +78,7 @@ export function judgePlayerTrace(t = {}) {
     n(t.replay0?.pos) <= REPLAY_START_MAX_SEC && n(t.replay0?.started) > n(t.ended?.started),
     fmt(t.replay0));
   check('Replay after the end: truly playing — Pause, position and AudioContext clock advance (#545)',
-    playingBetween(t.replay0, t.replay1) && t.replay1?.label !== BLOCKED, `${fmt(t.replay0)} → ${fmt(t.replay1)}`);
+    playingBetween(t.replay0, t.replay1), `${fmt(t.replay0)} → ${fmt(t.replay1)}`);
 
   return out;
 }

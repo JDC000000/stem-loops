@@ -1,0 +1,192 @@
+// REAL-BROWSER GATE: set list rows on a phone (design audit #7, 2026-11-30).
+//
+// Before: every row of an account's own list carried a drag handle plus three 44 px buttons
+// (↑ ↓ ×). They took more than half the row at 390 wide, so "Rick Astley - Never Gonna Give You
+// Up" wrapped to three lines. Now the rows are read-only until "Edit".
+// This renders the REAL SetListView (src/components/setlists/SetListView.tsx) with the real CSS
+// in real Chromium, its GET /api/set-lists/<id> answered here, at 390x844 and 320x568 (touch),
+// and checks that:
+//   * by default a row has no button and no handle; the long title takes most of the row and
+//     at most two lines; the row number is visible; every row is a >= 44 px target;
+//   * "Edit" is on the first screen and >= 44 px tall;
+//   * after "Edit" (keyboard: focus + Enter), focus is still on the button, which now reads
+//     "Done"; every row has a >= 44x44 handle and ↑ ↓ × buttons inside the row, and a status
+//     chip never runs under the ↑ button;
+//   * after "Done" the controls are gone and focus is still on the button;
+//   * the page never scrolls sideways.
+// It FAILS (never skips) when Chromium or the page is missing.
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const require = createRequire(import.meta.url);
+const { chromium } = require('playwright');
+const esbuild = require('esbuild');
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const WEB = resolve(process.env.CHORD_GATE_SRC ?? join(HERE, '../../../apps/web'));
+const LIST = '3f2b8c1e-5a4d-4e6f-8a9b-0c1d2e3f4a5b';
+const RICK = 'Rick Astley - Never Gonna Give You Up';
+const ITEMS = [
+  { item_id: 'a0000000-0000-4000-8000-000000000001', position: 0, source: 'link', title: RICK, state: 'ready', job_id: 'j1' },
+  { item_id: 'a0000000-0000-4000-8000-000000000002', position: 1, source: 'link', title: 'Creep', state: 'expired', job_id: null },
+  { item_id: 'a0000000-0000-4000-8000-000000000003', position: 2, source: 'upload', title: 'my-take.wav', state: 'ready', job_id: 'j3' },
+];
+
+let browser;
+let built;
+test('Chromium launches and the real SetListView bundles', async () => {
+  const res = await esbuild.build({
+    stdin: {
+      contents: `
+        import React from 'react';
+        import { createRoot } from 'react-dom/client';
+        import { SetListView } from './src/components/setlists/SetListView.tsx';
+        import './src/app/globals.css';
+        createRoot(document.getElementById('root')).render(React.createElement(SetListView, { id: ${JSON.stringify(LIST)} }));`,
+      resolveDir: WEB,
+      loader: 'js',
+    },
+    bundle: true,
+    write: false,
+    outdir: 'out',
+    format: 'iife',
+    jsx: 'automatic',
+    tsconfig: join(WEB, 'tsconfig.json'),
+    define: { 'process.env.NODE_ENV': '"production"' },
+    loader: { '.woff2': 'dataurl', '.woff': 'dataurl', '.svg': 'dataurl', '.png': 'dataurl' },
+    logLevel: 'silent',
+  });
+  const js = res.outputFiles.find((f) => f.path.endsWith('.js'));
+  assert.ok(js, 'esbuild produced no JS');
+  built = { js: js.text, css: res.outputFiles.find((f) => f.path.endsWith('.css'))?.text ?? '' };
+  browser = await chromium.launch();
+  assert.ok(browser.isConnected());
+});
+
+/** Measure every row: title lines and width, buttons, handle, row number. */
+const measure = () => {
+  const rows = [...document.querySelectorAll('[data-testid="set-item"]')].map((li) => {
+    const t = li.querySelector('[class*="rowTitle"]');
+    const cs = getComputedStyle(t);
+    const lh = parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.2;
+    const lr = li.getBoundingClientRect();
+    const tr = t.getBoundingClientRect();
+    const pos = li.querySelector('[class*="pos"]');
+    const handle = li.querySelector('[data-testid="set-drag"]');
+    const chip = li.querySelector('[data-testid="set-item-state"]');
+    const box = (el) => { const r = el.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height, r: r.right, b: r.bottom }; };
+    return {
+      title: t.textContent,
+      lines: Math.round(tr.height / lh),
+      titleW: tr.width,
+      row: box(li),
+      posVisible: !!pos && getComputedStyle(pos).display !== 'none' && pos.getBoundingClientRect().width > 0,
+      buttons: [...li.querySelectorAll('button')].map((b) => ({ text: b.textContent, ...box(b) })),
+      handle: handle ? box(handle) : null,
+      chip: chip ? box(chip) : null,
+    };
+  });
+  const edit = document.querySelector('[data-testid="set-edit"]');
+  return {
+    rows,
+    edit: edit ? { text: edit.textContent, focused: document.activeElement === edit, ...(() => { const r = edit.getBoundingClientRect(); return { h: r.height, b: r.bottom }; })() } : null,
+    docOver: document.scrollingElement.scrollWidth - innerWidth,
+    vh: innerHeight,
+  };
+};
+
+for (const [w, h] of [[390, 844], [320, 568]]) {
+  test(`#7 set list rows @ ${w}x${h}: read-only by default (title at most 2 lines); Edit shows 44px controls; focus stays on Edit/Done`, async () => {
+    assert.ok(browser && built, 'setup test did not run or failed');
+    const ctx = await browser.newContext({ viewport: { width: w, height: h }, isMobile: true, hasTouch: true });
+    const page = await ctx.newPage();
+    const errors = [];
+    page.on('pageerror', (e) => errors.push(String(e)));
+    await page.route('**/*', async (route) => {
+      const u = new URL(route.request().url());
+      if (u.hostname !== 'gate.test') return route.abort();
+      if (u.pathname === '/')
+        return route.fulfill({ contentType: 'text/html', body:
+          '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
+          '<link rel="stylesheet" href="/out.css"></head><body><div id="root"></div><script src="/out.js"></script></body></html>' });
+      if (u.pathname === '/out.js') return route.fulfill({ contentType: 'text/javascript', body: built.js });
+      if (u.pathname === '/out.css') return route.fulfill({ contentType: 'text/css', body: built.css });
+      if (u.pathname === `/api/set-lists/${LIST}` && route.request().method() === 'GET')
+        return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ list: { id: LIST, name: 'JAMS', is_demo: false, items: ITEMS } }) });
+      return route.fulfill({ status: 404, body: '' });
+    });
+    const f = [];
+    const tag = `${w}x${h}`;
+    try {
+      await page.goto('http://gate.test/');
+      await page.waitForSelector('[data-testid="set-item"]', { timeout: 30000 });
+      await page.evaluate(() => document.fonts.ready);
+      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+
+      // Read mode.
+      const r = await page.evaluate(measure);
+      if (r.rows.length !== 3) f.push(`${tag}: ${r.rows.length} rows rendered, want 3`);
+      const rick = r.rows.find((x) => x.title === RICK);
+      if (!rick) f.push(`${tag}: the long title is not listed`);
+      else {
+        if (rick.lines > 2) f.push(`${tag}: read mode: "${RICK}" runs to ${rick.lines} lines, want at most 2`);
+        if (rick.titleW < rick.row.w * 0.6) f.push(`${tag}: read mode: the title gets ${rick.titleW.toFixed(0)}px of a ${rick.row.w.toFixed(0)}px row`);
+      }
+      for (const x of r.rows) {
+        if (x.buttons.length) f.push(`${tag}: read mode: "${x.title}" has buttons ${JSON.stringify(x.buttons.map((b) => b.text))}`);
+        if (x.handle) f.push(`${tag}: read mode: "${x.title}" has a drag handle`);
+        if (!x.posVisible) f.push(`${tag}: read mode: "${x.title}" shows no row number`);
+        if (x.row.h < 44) f.push(`${tag}: read mode: "${x.title}" row is ${x.row.h.toFixed(1)}px tall`);
+      }
+      if (!r.edit || r.edit.text !== 'Edit') f.push(`${tag}: no "Edit" button (${JSON.stringify(r.edit)})`);
+      else {
+        if (r.edit.h < 44) f.push(`${tag}: "Edit" is ${r.edit.h.toFixed(1)}px tall`);
+        if (r.edit.b > r.vh) f.push(`${tag}: "Edit" is below the first screen (bottom ${r.edit.b.toFixed(0)} of ${r.vh})`);
+      }
+      if (r.docOver > 0) f.push(`${tag}: read mode: the page scrolls sideways by ${r.docOver}px`);
+      await page.screenshot({ path: process.env.SET_LIST_SHOTS ? join(process.env.SET_LIST_SHOTS, `${tag}-read.png`) : undefined });
+
+      // Edit mode, from the keyboard.
+      await page.focus('[data-testid="set-edit"]');
+      await page.keyboard.press('Enter');
+      await page.waitForSelector('[data-testid="set-drag"]', { timeout: 5000 });
+      const e = await page.evaluate(measure);
+      if (!e.edit || e.edit.text !== 'Done' || !e.edit.focused) f.push(`${tag}: after Edit, want focus on "Done" (${JSON.stringify(e.edit)})`);
+      for (const x of e.rows) {
+        const texts = x.buttons.map((b) => b.text).join('');
+        if (texts !== '↑↓×') f.push(`${tag}: edit mode: "${x.title}" buttons are "${texts}", want ↑↓×`);
+        for (const b of x.buttons) {
+          if (b.w < 44 || b.h < 44) f.push(`${tag}: edit mode: "${x.title}" ${b.text} is ${b.w.toFixed(1)}x${b.h.toFixed(1)}`);
+          if (b.x < x.row.x - 0.5 || b.r > x.row.r + 0.5) f.push(`${tag}: edit mode: "${x.title}" ${b.text} sticks out of its row`);
+        }
+        if (x.chip && x.buttons.length && x.chip.r > x.buttons[0].x + 0.5) f.push(`${tag}: edit mode: "${x.title}" status chip runs under the ↑ button (${x.chip.r.toFixed(1)} > ${x.buttons[0].x.toFixed(1)})`);
+        if (!x.handle || x.handle.w < 44 || x.handle.h < 44) f.push(`${tag}: edit mode: "${x.title}" handle ${JSON.stringify(x.handle)}`);
+        if (x.row.r > w + 0.5) f.push(`${tag}: edit mode: "${x.title}" row ends at ${x.row.r.toFixed(1)}px`);
+      }
+      if (e.docOver > 0) f.push(`${tag}: edit mode: the page scrolls sideways by ${e.docOver}px`);
+      const editLines = e.rows.find((x) => x.title === RICK)?.lines;
+      await page.screenshot({ path: process.env.SET_LIST_SHOTS ? join(process.env.SET_LIST_SHOTS, `${tag}-edit.png`) : undefined });
+
+      // Done.
+      await page.keyboard.press('Enter');
+      await page.waitForSelector('[data-testid="set-drag"]', { state: 'detached', timeout: 5000 });
+      const d = await page.evaluate(measure);
+      if (!d.edit || d.edit.text !== 'Edit' || !d.edit.focused) f.push(`${tag}: after Done, want focus on "Edit" (${JSON.stringify(d.edit)})`);
+      if (d.rows.some((x) => x.buttons.length || x.handle)) f.push(`${tag}: after Done, a row still has controls`);
+      if (errors.length) f.push(`${tag}: page errors: ${errors.join(' | ')}`);
+      // For the PR body: how many lines the long title takes in each mode.
+      process.stdout.write(`# ${tag}: "${RICK}" read=${rick?.lines} lines, edit=${editLines} lines\n`);
+    } finally {
+      await ctx.close();
+    }
+    assert.deepEqual(f, []);
+  });
+}
+
+test('close Chromium', async () => {
+  await browser?.close();
+});

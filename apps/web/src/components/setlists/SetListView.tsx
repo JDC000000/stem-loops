@@ -31,6 +31,15 @@
 // bottom zone sits above the iOS home-indicator safe area (env(safe-area-inset-bottom)). The root layout opts in with viewport-fit=cover (#360), so that
 // inset is real on iOS, and the page body pads by it too.
 //
+// Edit mode (design audit #7, 2026-11-30): a set list is read on stage far more often than it is
+// edited, so by default a row shows only its number, title and status. "Edit" (an account's own
+// list with at least one song) switches every row to the drag handle and ↑ ↓ × buttons; "Done"
+// switches back. It is one button whose text changes, so focus stays on it both ways; a hidden
+// polite line says which mode the list is in, and the button's aria-controls names the list.
+// ↑/↓ stay the keyboard and assistive-tech path to reorder, inside Edit mode. Taking a song out
+// moves focus to the × of the song now in its place (else the last row's, else "Done"). Leaving
+// Edit mode cancels a drag in progress. The Demo set has no Edit.
+//
 // A row whose song cannot play says why: "Audio expired" (a link: paste it again and the row
 // plays the new one), "Unavailable" (an upload or a demo song that is gone), "Processing".
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -137,6 +146,13 @@ export function SetListView({ id }: SetListViewProps) {
   const [formError, setFormError] = useState<string | null>(null);
   const deleteButton = useRef<HTMLButtonElement | null>(null);
   const renameButton = useRef<HTMLButtonElement | null>(null);
+  const editButton = useRef<HTMLButtonElement | null>(null);
+  /** Edit mode: reorder and remove controls are shown only while true (design audit #7). */
+  const [editing, setEditing] = useState(false);
+  /** What the hidden polite line says about the mode ('' until the first switch). */
+  const [modeLine, setModeLine] = useState('');
+  /** After a song is taken out: the row index whose × takes focus once the list reloads. */
+  const [removeFocus, setRemoveFocus] = useState<number | null>(null);
   /** After a move, focus stays on the same song's button in its new place. */
   const refocus = useRef<{ item: string; dir: 'up' | 'down' } | null>(null);
   const listRef = useRef<HTMLOListElement | null>(null);
@@ -282,6 +298,27 @@ export function SetListView({ id }: SetListViewProps) {
 
   const list = state.kind === 'ok' ? state.list : null;
   const editable = !!list && !list.is_demo;
+  const itemCount = list?.items.length ?? 0;
+
+  // After a song is taken out, focus goes to the × now at its place (or the last one), else to
+  // the Edit/Done button, so a keyboard user is never dropped on <body>.
+  useEffect(() => {
+    if (removeFocus === null) return;
+    setRemoveFocus(null);
+    const doc = globalThis.document;
+    const buttons = doc ? Array.from(doc.querySelectorAll<HTMLButtonElement>('[data-testid="set-item"] [data-remove]')) : [];
+    const el = buttons[Math.min(removeFocus, buttons.length - 1)] ?? editButton.current;
+    el?.focus();
+  }, [removeFocus]);
+
+  const toggleEditing = () => {
+    cancelDrag();
+    const next = !editing;
+    setEditing(next);
+    setModeLine(next ? 'Editing. Move songs or take them out, then choose Done.' : 'Done editing.');
+    // Leaving Edit mode on an empty list hides the button: keep focus on the page's next control.
+    if (!next && itemCount === 0) renameButton.current?.focus();
+  };
 
   const write = async (url: string, method: string, body?: unknown): Promise<Response | null> => {
     try {
@@ -378,6 +415,7 @@ export function SetListView({ id }: SetListViewProps) {
     if (res?.ok) setNotice(`Took ${it.title} out of this list. The song is still in your library.`);
     else if (res) setNotice('We could not take that song out. Please try again.');
     await load();
+    setRemoveFocus(list.items.findIndex((x) => x.item_id === it.item_id));
   };
 
   const doDelete = async () => {
@@ -443,20 +481,39 @@ export function SetListView({ id }: SetListViewProps) {
           {list.name}
         </h1>
         {editable ? (
-          <button
-            ref={renameButton}
-            type="button"
-            className={styles.secondary}
-            onClick={() => {
-              setName(list.name);
-              setFormError(null);
-              setRename(true);
-            }}
-          >
-            Rename
-          </button>
+          <div className={styles.headActions}>
+            <button
+              ref={renameButton}
+              type="button"
+              className={styles.secondary}
+              onClick={() => {
+                setName(list.name);
+                setFormError(null);
+                setRename(true);
+              }}
+            >
+              Rename
+            </button>
+            {itemCount > 0 || editing ? (
+              <button
+                ref={editButton}
+                type="button"
+                className={styles.secondary}
+                data-testid="set-edit"
+                aria-controls="set-items-list"
+                onClick={toggleEditing}
+              >
+                {editing ? 'Done' : 'Edit'}
+              </button>
+            ) : null}
+          </div>
         ) : null}
       </div>
+      {editable ? (
+        <p className={styles.srOnly} aria-live="polite" data-testid="set-mode-line">
+          {modeLine}
+        </p>
+      ) : null}
       {list.is_demo ? <p className={styles.note}>Three songs to try. This set can’t be changed.</p> : null}
       <p className={styles.status} role="status" aria-live="polite" data-testid="set-notice">
         {notice ?? ''}
@@ -467,11 +524,18 @@ export function SetListView({ id }: SetListViewProps) {
           No songs yet. Open a song and choose ⋯ then “Add to set list…”.
         </p>
       ) : (
-        <ol className={styles.list} data-testid="set-items" ref={listRef} data-dragging={drag ? 'true' : undefined}>
+        <ol
+          id="set-items-list"
+          className={styles.list}
+          data-testid="set-items"
+          ref={listRef}
+          data-dragging={drag ? 'true' : undefined}
+          data-editing={editing ? 'true' : undefined}
+        >
           {list.items.map((it, i) => {
             const dragged = drag?.from === i;
             const landing = drag && !dragged && drag.to === i ? (drag.to < drag.from ? 'before' : 'after') : undefined;
-            const draggable = editable && list.items.length > 1;
+            const draggable = editing && editable && list.items.length > 1;
             const shift = dragged && drag && !drag.reduced ? { transform: `translateY(${drag.dy}px)` } : undefined;
             const label = itemStateLabel(it.state);
             const playable = it.state === 'ready' && !!it.job_id;
@@ -524,7 +588,7 @@ export function SetListView({ id }: SetListViewProps) {
                 ) : (
                   <span className={styles.rowLink}>{body}</span>
                 )}
-                {editable ? (
+                {editing && editable ? (
                   <>
                     <button
                       type="button"
@@ -549,6 +613,7 @@ export function SetListView({ id }: SetListViewProps) {
                     <button
                       type="button"
                       className={styles.iconBtn}
+                      data-remove=""
                       aria-label={`Take ${it.title} out of this list`}
                       disabled={busy}
                       onClick={() => remove(it)}

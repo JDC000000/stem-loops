@@ -125,6 +125,7 @@ test('AC 8: Move up / Move down are keyboard-operable buttons; the order is sent
     try {
       await dom.mount(React.createElement(SetListView, { id: LIST }));
       await dom.act();
+      await dom.act(() => dom.find('[data-testid="set-edit"]').click()); // design audit #7: Move lives in Edit mode
       const rows = () => [...dom.findAll('[data-testid="set-item"]')];
       assert.deepEqual(rows().map((r) => r.dataset.state), ['ready', 'expired', 'ready']);
       assert.equal(rows()[1].querySelector('[data-testid="set-item-state"]').textContent, 'Audio expired');

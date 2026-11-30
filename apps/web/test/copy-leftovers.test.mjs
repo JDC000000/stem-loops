@@ -256,3 +256,71 @@ test('#554: the chord-unavailable lines say "song", with the minute cap unchange
   assert.ok(strings.includes('No chords were detected in this song.'));
   for (const x of strings) assert.doesNotMatch(x, /\btracks?\b/i, `a chord-status line still says track: ${x}`);
 });
+
+// ── #561: the tester-visible "track" #554 left (Player errors, media title, JobView, trim, loops) ──
+// Noun-only. Each entry is [file, a sentence that must be there, text that must be gone].
+// ENCODE_FAILED_MESSAGE keeps "add the track again" until #560 (which edits play-player-effect.test.mjs,
+// the test that pins it) merges: that phrase is tracked in the #561 follow-up, so it is NOT guarded here.
+
+const SAYS_561 = [
+  ['components/play/Player.tsx', "'This browser could not decode this song’s audio. '", 'decode this track'],
+  ['components/play/Player.tsx', "'We separated this song but could not prepare its audio for play along. ' +\n  'To retry, add the song again on the home page with the same stems and loop length. '", 'add the track again on the home page with'],
+  ['components/play/Player.tsx', "'To retry, add the track again on the home page. It counts as a new song.'", 'It counts as a new track'],
+  ['components/play/Player.tsx', "holds this song’s audio, so play along ", 'holds this track'],
+  ['components/play/Player.tsx', "'Our storage would not hand over this song’s audio files, so play along cannot start. '", 'hand over this track'],
+  ['components/play/Player.tsx', "'This song’s audio files arrived empty or incomplete, so play along cannot start. '", 'This track’s audio files'],
+  ['components/play/Player.tsx', "'We could not load the audio for this song. Reload the page to try again.'", 'audio for this track'],
+  ['components/play/Player.tsx', "'Our server could not start play along for this song. This is on our end, not your connection. '", 'start play along for this track'],
+  ['components/play/Player.tsx', "NOT_FOUND: 'This song is no longer available. On Free, files are deleted after 24 hours.'", 'This track is no longer'],
+  ['components/play/Player.tsx', '${list} ${verb} not available for this song. Every other stem still plays.', 'not available for this track. Every'],
+  ['components/play/Player.tsx', "MEDIA_FALLBACK_TITLE = 'Your song';", "'Your track'"],
+  ['app/jobs/[id]/JobView.tsx', "so we don't know where your song is. \"", 'know where your track is'],
+  ['app/jobs/[id]/JobView.tsx', "'song is. It may well be fine, and this is our fault, not your connection. '", "'track is. It may well"],
+  ['app/jobs/[id]/JobView.tsx', '`Your song has been waiting in line for more than', 'Your track has been waiting'],
+  ['app/jobs/[id]/JobView.tsx', '`Your song stopped making progress more than', 'Your track stopped making'],
+  ['app/jobs/[id]/JobView.tsx', 'or start over with the song.', 'start over with the track'],
+  ['lib/input-trim.ts', 'return `Using the first ${used} of this song.`;', 'of this track'],
+  ['lib/input-trim.ts', 'of a ${clock(Math.ceil(sourceSec))} song.`', '} track.`'],
+];
+
+for (const [rel, now, was] of SAYS_561) {
+  test(`#561: ${rel} says "song": ${now.replace(/\s+/g, ' ').slice(0, 56)}`, () => {
+    const src = read(rel);
+    assert.ok(src.includes(now), `${rel} lost: ${now}`);
+    assert.ok(!src.includes(was), `${rel} still says: ${was}`);
+  });
+}
+
+test('#561: the loops-closed explanations say a restart "counts as a new song", all three', () => {
+  const src = read('lib/loops/availability.ts');
+  assert.equal(src.split('It counts as a new song.').length - 1, 3);
+  assert.doesNotMatch(src, /new track/);
+});
+
+test('#561: no tester-visible string in the player, job page, trim note or loops copy says "track" for the song', () => {
+  // A string literal / template line with the word, outside comments. "chord track" (a lane) is allowed;
+  // the one known exception is the ENCODE_FAILED_MESSAGE phrase above, pinned to its own line.
+  for (const rel of ['components/play/Player.tsx', 'app/jobs/[id]/JobView.tsx', 'lib/input-trim.ts', 'lib/loops/availability.ts']) {
+    const lines = read(rel).split('\n');
+    lines.forEach((line, i) => {
+      if (/^\s*(\/\/|\*|\/\*)/.test(line)) return;
+      if (!/\btracks?\b/i.test(line)) return;
+      if (/chord track/i.test(line)) return;
+      if (rel === 'components/play/Player.tsx' && line.includes("add the track again on the home page. It counts as a new song.")) return;
+      assert.fail(`${rel}:${i + 1} still says "track": ${line.trim()}`);
+    });
+  }
+});
+
+test('#561: the trim note and the player strings, rendered', async () => {
+  const { trimNote } = await import(dataUrl(toJs(read('lib/input-trim.ts'))));
+  assert.equal(trimNote(300, 372), 'Using the first 5:00 of a 6:12 song.');
+  assert.equal(trimNote(300, null), 'Using the first 5:00 of this song.');
+  const js = toJs(read('lib/loops/availability.ts')).replace(/from ['"]\.\.\/retention\.ts['"]/, `from '${dataUrl('export const RETENTION_MS = {};')}'`);
+  const { LOOPS_CLOSED_COPY } = await import(dataUrl(js) + '#561');
+  assert.equal(Object.values(LOOPS_CLOSED_COPY).length, 3);
+  for (const v of Object.values(LOOPS_CLOSED_COPY)) {
+    assert.doesNotMatch(v, /\btrack\b/i);
+    assert.match(v, /It counts as a new song\./);
+  }
+});

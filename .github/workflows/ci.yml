@@ -836,9 +836,6 @@ jobs:
     permissions:
       contents: read  # F-G4 (s25a): checkout only; no step writes
     timeout-minutes: 25
-    # permissions: deliberately NOT set here yet -- #568 adds `contents: read` to
-    # this job (its hunk lands here on merge); setting it in both makes a silent
-    # duplicate key (scripts/test_browser_journeys_shards.py catches that).
     strategy:
       # Every shard always runs to the end: one red shard must not cancel the
       # other's evidence.

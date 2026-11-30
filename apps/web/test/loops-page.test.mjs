@@ -158,7 +158,12 @@ test('nothing is auto-selected: the list renders and no job is fetched until a s
   });
 });
 
-test('24h: the list marks a song older than 24 hours as closed and a fresh one with its time left', async () => {
+// Jon, 2026-11-30: no per-song deletion countdown anywhere ("loops close in 22 hours" was one:
+// the loops window closes when the song's audio is deleted). The row says open or closed only.
+const clockText = (row) => row.querySelector('.lp-song-clock')?.textContent;
+const NO_COUNTDOWN = /close in|deleted|\bin \d[\d,]* (days?|hours?|minutes?)\b|in under a minute/i;
+
+test('24h: the list marks a song older than 24 hours as closed and a fresh one open, with no time left shown', async () => {
   const LoopsView = await loadLoopsView();
   const { deps } = harness({ songs: SONGS });
   await withDom(async (dom) => {
@@ -166,10 +171,12 @@ test('24h: the list marks a song older than 24 hours as closed and a fresh one w
     await settle(dom);
     const [fresh, old] = dom.findAll('[data-testid="lp-song"]');
     assert.equal(fresh.getAttribute('data-open'), 'true');
-    assert.match(fresh.textContent, /loops close in 22 hours/);
+    assert.equal(clockText(fresh), 'loops open');
+    assert.doesNotMatch(fresh.textContent, NO_COUNTDOWN);
     assert.match(fresh.textContent, /split 2 hours ago/);
     assert.equal(old.getAttribute('data-open'), 'false');
-    assert.match(old.textContent, /loops closed/);
+    assert.equal(clockText(old), 'loops closed');
+    assert.doesNotMatch(old.textContent, NO_COUNTDOWN);
     assert.match(old.textContent, /split 30 hours ago/);
   });
 });
@@ -369,7 +376,8 @@ test('library: a subscriber\'s song older than 24 hours is listed OPEN, by the s
     const paid = rows.find((r) => r.textContent.includes('my-song.mp3'));
     assert.ok(paid, 'the library entry is labelled by its file name');
     assert.equal(paid.getAttribute('data-open'), 'true');
-    assert.match(paid.textContent, /loops close in 40 days/);
+    assert.equal(clockText(paid), 'loops open', 'a paid song 40 days from deletion says only "loops open"');
+    assert.doesNotMatch(paid.textContent, NO_COUNTDOWN);
     // Free's browser-only old song keeps its 24-hour clock.
     const old = rows.find((r) => r.textContent.includes(OLD.slice(0, 8)));
     assert.equal(old.getAttribute('data-open'), 'false');

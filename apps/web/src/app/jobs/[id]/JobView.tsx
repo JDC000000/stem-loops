@@ -25,7 +25,7 @@ import Link from 'next/link';
 import type { Job } from '@stem-loops/types';
 import { JobProgress } from '@/components/JobProgress';
 import Player from '@/components/play/Player';
-import { formatExpiresIn, isDemoRow } from '@/lib/retention';
+import { isDemoRow } from '@/lib/retention';
 import { jobLabel } from '@/lib/job-label';
 import { ProcessingHeading } from '@/components/ProcessingHeading';
 import {
@@ -115,22 +115,18 @@ export function backLink(signedIn: boolean): { href: string; label: string } {
 }
 
 /**
- * The player's Song info lines: the trim note and the deletion time, in neutral
- * text. A demo song (is_demo, migration 040, #289) is kept until 2099, so its
- * countdown is not shown ("deleted in ~27,000 days").
+ * The player's Song info lines: the trim note and the plan sentence, in neutral text.
+ * No per-song deletion countdown (Jon, 2026-11-30: "We don't need that detail"); the
+ * job's `expires_at` is still returned by the API and still drives retention.
  */
-export function songInfoLines(job: Job, now: number = Date.now()): string[] {
+export function songInfoLines(job: Job): string[] {
   const lines: string[] = [];
   const trim = jobTrimNote(job);
   if (trim) lines.push(trim);
-  // A demo song says what it is; the plan sentence below stays (it describes the visitor's
-  // own songs), only the countdown is hidden for a demo.
+  // A demo song (is_demo, migration 040, #289) says what it is; the plan sentence below
+  // stays (it describes the visitor's own songs).
   if (isDemoRow(job)) lines.push(DEMO_SONG_INFO);
-  const expires = job.expires_at ? new Date(job.expires_at).getTime() : NaN;
-  lines.push(
-    'On Free, files are deleted after 24 hours; on Pro and Studio they stay in your library.' +
-      (Number.isFinite(expires) && !isDemoRow(job) ? ` This song’s audio is deleted ${formatExpiresIn(expires, now)}.` : ''),
-  );
+  lines.push('On Free, files are deleted after 24 hours; on Pro and Studio they stay in your library.');
   return lines;
 }
 

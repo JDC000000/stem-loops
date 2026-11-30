@@ -45,11 +45,9 @@ import { useCallback, useEffect, useState } from 'react';
 import type { Job } from '@stem-loops/types';
 import { LoopResults } from '@/components/LoopResults';
 import { getStoredHistoryEntries } from '@/lib/history';
-import { formatExpiresIn } from '@/lib/retention';
 import { jobLabel } from '@/lib/job-label';
 import {
   LOOPS_CLOSED_COPY,
-  LOOPS_WINDOW_MS,
   expiresAtMsOf,
   jobIdFrom,
   loopsWindowOpen,
@@ -165,10 +163,6 @@ export function songFromLibrary(r: LibrarySongWire): SongEntry {
     label: jobLabel(r),
   };
 }
-
-/** When a listed song's loops close: the server's deadline, else 24 h from `at`. */
-const closesAt = (s: SongEntry) =>
-  typeof s.expiresAtMs === 'number' && Number.isFinite(s.expiresAtMs) ? s.expiresAtMs : s.at + LOOPS_WINDOW_MS;
 
 type View =
   | { readonly kind: 'none' }
@@ -338,7 +332,8 @@ export default function LoopsView({
                     <span className="lp-song-id">{s.label || shortId(s.id)}</span>
                     <span className="lp-song-when">split {ago(now - s.at)}</span>
                     <span className={`lp-song-clock${open ? '' : ' lp-song-closed'}`}>
-                      {open ? `loops close ${formatExpiresIn(closesAt(s), now)}` : 'loops closed'}
+                      {/* No countdown to the song's deletion (Jon, 2026-11-30): open or closed only. */}
+                      {open ? 'loops open' : 'loops closed'}
                     </span>
                   </button>
                 </li>

@@ -20,7 +20,7 @@ what is specific to this batch.
 
 **Not part of this deploy:**
 - **`CHORDS_PROVIDER=btc` is Jon's switch and is NOT flipped here.** Prod stays on `klangio`
-  (the default; `fly.toml` and secrets are untouched by #509). `CHORDS_SHADOW_BTC=1` is already set in prod (BTC runs in shadow; updated 2026-11-29). Jon's command, if and when he
+  (the default; `fly.toml` and secrets are untouched by #509). `CHORDS_SHADOW_BTC=1` is already set in prod (BTC runs in shadow; updated 2026-11-29; baseline moved to its own bullet, updated 2026-11-30). Jon's command, if and when he
   decides: `fly secrets set CHORDS_PROVIDER=btc -a stem-loops` (restarts the worker; drain
   rules apply). Nobody else runs it.
 - **Baseline (2026-11-29 21:16Z; updated 2026-11-30):** current worker image `deployment-01M8MJNCRBNR3074APA71SWVRC` = `13e80e0`.

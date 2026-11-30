@@ -414,6 +414,33 @@ test('every stem GET rejecting (the CORS signature) is a NETWORK sentence, and i
   );
 });
 
+test('#551 stale presign + every stem offline + the refresh offline too is STILL the network sentence, reported once', async () => {
+  // R1 (fable): with the retry-path presign refresh, this case used to THROW
+  // MANIFEST_FAILED, so the page said "stems service" and sent no report. An
+  // expires_in_sec inside the safety margin makes every manifest look stale at
+  // once, so the first transient retry refreshes, and that refresh fails too.
+  let manifests = 0;
+  await mountPlayer(
+    router(
+      () => {
+        manifests += 1;
+        if (manifests > 1) return new TypeError('Failed to fetch');
+        return { body: { ...manifest('ready'), expires_in_sec: 30 } };
+      },
+      () => new TypeError('Failed to fetch'),
+    ),
+    async (p) => {
+      await p.untilLoaded();
+      assert.equal(manifests, 2, 'the stale-presign refresh really ran, and failed');
+      assert.equal(p.phase(), 'load-error');
+      assert.equal(p.banner(), FETCH_NETWORK_MESSAGE);
+      assert.equal(p.reports().length, 1, 'the offline phone must still be reported, once');
+      assert.equal(p.reports()[0].reason, 'FETCH_NETWORK');
+      assert.equal(p.reports()[0].summary.network, PLAYABLE_STEMS.length);
+    },
+  );
+});
+
 test('every stem GET answering 404 is an HTTP sentence, distinct from the network one', async () => {
   await mountPlayer(
     router(

@@ -72,7 +72,8 @@
  *     (#551; Sentry G and F: iOS Safari and Chrome iOS, 4-6 of 6 stems failing
  *     at the network layer or mid-body). A `fetch` rejection (TypeError), a body
  *     read that throws, and a 500/502/503/504 are retried up to
- *     MAX_STEM_ATTEMPTS fetches per stem, sleeping
+ *     MAX_STEM_ATTEMPTS fetches per stem (one budget shared with the 403 path,
+ *     so no mix of 403s and transient failures exceeds it), sleeping
  *     RETRY_BASE_MS * 2^(n-1) * U[0.5, 1) between them (exponential, jittered,
  *     and cut short by an abort). No other 4xx is retried: 404 and an empty or
  *     over-cap body are facts, 429 is the store asking us to stop. 403 keeps
@@ -133,9 +134,9 @@
  *        it: the final `throwIfAborted()` runs before the zero-source rule, so
  *        the recorded value could never be read. Skipped anyway, because
  *        `refreshFailure` describes a DEGRADED load and an aborted one is not.
- *      * dropping the `current.has(name)` pre-check in the `Promise.all`:
+ *      * dropping the `current.has(name)` filter that builds the worker `queue`:
  *        `download` re-reads `current.get(stem)` and returns null for a miss,
- *        so the pre-check only avoids entering the loop.
+ *        so the filter only avoids entering the loop.
  *    Two more were removed rather than documented, because they were dead
  *    machinery rather than defence: the `fatal`/`fail()` pair and its
  *    `if (fatal) throw fatal` sites. With note 5 in place `fail()` was reachable
@@ -150,7 +151,11 @@ export const MAX_MANIFEST_REFRESHES = 2;
 
 /** Stem GETs in flight at once (strategy note 6). */
 export const STEM_FETCH_CONCURRENCY = 3;
-/** Fetches per stem for a TRANSIENT failure: the first try plus two retries (note 6). */
+/**
+ * GETs per stem, for ANY mix of 403s and transient failures: the first try plus
+ * two more (note 6). Equal to 1 + MAX_MANIFEST_REFRESHES, so an all-403 stem
+ * still gets exactly one GET per manifest generation.
+ */
 export const MAX_STEM_ATTEMPTS = 3;
 /** Backoff base. Retry n sleeps RETRY_BASE_MS * 2^(n-1) * U[0.5, 1): ~250-500 ms, then ~500-1000 ms. */
 export const RETRY_BASE_MS = 500;
@@ -523,6 +528,16 @@ export async function loadStems(jobId: string, opts: LoadStemsOptions = {}): Pro
     const note = (e: StemLoadError) => {
       refreshFail.current ??= e;
     };
+    /**
+     * True once a stem ended `missing` BECAUSE of the recorded failure: its 403
+     * refresh failed, or the store answered it 429. A refresh that failed on the
+     * transient-retry path (note 6) is recorded but blames nothing: that stem
+     * still got its retry, so its own final outcome is the truth. Only a blamed
+     * failure may turn a zero-source load into a throw (THE ZERO-SOURCE RULE),
+     * so "offline phone, stale presign, refresh also offline" still returns
+     * FETCH_NETWORK and is reported once, as it was before #551.
+     */
+    let blamed = false;
 
     // Single-flight refresh. Returns once `generation` has advanced past `seen`
     // or the budget is spent (the caller's stem then becomes missing).
@@ -594,8 +609,8 @@ export async function loadStems(jobId: string, opts: LoadStemsOptions = {}): Pro
 
     /**
      * One GET of one stem, classified. `done` is final (bytes, or null = missing,
-     * already counted); `forbidden` is a 403; `transient` is worth a retry and is
-     * NOT counted yet, because only the final attempt is (note 6).
+     * already counted); `forbidden` is a 403; `transient` is worth a retry. Neither
+     * is counted yet, because only a stem's final attempt is (note 6).
      */
     type Attempt =
       | { kind: 'done'; bytes: ArrayBuffer | null }
@@ -627,6 +642,7 @@ export async function loadStems(jobId: string, opts: LoadStemsOptions = {}): Pro
             retryAfterSec: Number.isFinite(ra) && ra > 0 ? ra : undefined,
           }),
         );
+        blamed = true;
         return { kind: 'done', bytes: null };
       }
       if (!res.ok) {
@@ -649,43 +665,47 @@ export async function loadStems(jobId: string, opts: LoadStemsOptions = {}): Pro
 
     const download = async (stem: StemName): Promise<ArrayBuffer | null> => {
       let seen = generation;
-      let forbidden = 0; // 403 answers so far (the note 2-3 path)
-      let transient = 0; // transient failures so far (the note 6 path)
+      // ONE budget for every reason a GET did not finish the stem: a 403 and a
+      // transient failure spend the same counter, so no interleaving of the two
+      // can make more than MAX_STEM_ATTEMPTS GETs for a stem (R1: it used to be 5).
+      let attempts = 0;
       for (;;) {
         const url = current.get(stem);
         if (!url) return null; // absent from the (refreshed) manifest
         const r = await attemptOnce(url);
         if (r.kind === 'done') return r.bytes;
+        attempts += 1;
         if (r.kind === 'forbidden') {
-          forbidden += 1;
-          if (forbidden > MAX_MANIFEST_REFRESHES) {
-            failHttp(403); // refresh budget spent while still 403
+          if (attempts >= MAX_STEM_ATTEMPTS) {
+            failHttp(403); // attempt budget spent while still 403
             return null;
           }
           await refresh(seen);
           if (refreshFail.current || ctl.signal.aborted) {
-            if (!ctl.signal.aborted) failHttp(403);
+            if (!ctl.signal.aborted) {
+              failHttp(403);
+              blamed = true; // this stem is missing BECAUSE the refresh failed
+            }
             return null;
           }
           seen = generation;
           continue;
         }
-        transient += 1;
-        if (transient >= MAX_STEM_ATTEMPTS) {
+        if (attempts >= MAX_STEM_ATTEMPTS) {
           if (r.cause === 'network') fail.network += 1;
           else if (r.cause === 'body') fail.body += 1;
           else failHttp(r.status ?? 0);
           return null;
         }
         fail.retries += 1;
-        await backoff(transient);
+        await backoff(attempts);
         if (ctl.signal.aborted) return null;
         // On iOS an expired-signature 403 can arrive as a bare TypeError, so
         // before retrying a URL that is probably past its TTL, get a fresh one.
         // Same single-flight, budgeted refresh as the 403 path: it cannot loop.
         // Unlike that path, a failed refresh does not end this stem: the clock
         // was a guess, so the old URL still gets its retry.
-        if (generation === seen && presignMayHaveExpired()) await refresh(seen);
+        if (presignMayHaveExpired()) await refresh(seen);
         if (ctl.signal.aborted) return null;
         seen = generation;
       }
@@ -716,7 +736,8 @@ export async function loadStems(jobId: string, opts: LoadStemsOptions = {}): Pro
     }
     // THE ZERO-SOURCE RULE, stated once so the code, this comment and the tests
     // agree:
-    //   nothing loaded AND a nameable failure  -> throw it. Something broke that
+    //   nothing loaded AND a nameable failure that made a stem missing (a
+    //     failed 403 refresh, a stem 429: `blamed`) -> throw it. Something broke that
     //     we can put a code on, and the caller needs that code plus
     //     `retryAfterSec` to decide when to come back.
     //   nothing loaded AND no nameable failure -> RETURN `{ sources: [],
@@ -725,8 +746,13 @@ export async function loadStems(jobId: string, opts: LoadStemsOptions = {}): Pro
     //     bounded 403 retries ran out against a healthy manifest route). That is
     //     a job state, not a load error, so it stays a successful result —
     //     `engine.ts` maps it to PLAY_NO_STEMS.
+    //   nothing loaded AND only an UNBLAMED failure (a clock-guessed refresh
+    //     on the retry path failed, and every stem then failed on its own) ->
+    //     RETURN with `refreshFailure` set, so `zeroSourceReason` names the
+    //     stems' own failure (FETCH_NETWORK on an offline phone) and the
+    //     player reports it once, exactly as before #551.
     const failed = refreshFail.current;
-    if (failed && sources.length === 0) throw failed;
+    if (failed && blamed && sources.length === 0) throw failed;
     const origins = new Set<string>();
     current.forEach((u) => {
       try {

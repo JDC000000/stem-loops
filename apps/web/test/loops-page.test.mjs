@@ -33,7 +33,7 @@ const WEB = join(dirname(fileURLToPath(import.meta.url)), '..');
 // withDom(), so the harness's global-pollution check does not see it appear.
 globalThis.__loopResultsMounts = [];
 const real = (p) => pathToFileURL(join(WEB, p)).href;
-async function loadLoopsView() {
+async function loadLoopsModule() {
   const cache = join(WEB, 'node_modules/.cache');
   mkdirSync(cache, { recursive: true });
   const outDir = mkdtempSync(join(cache, 'loops-view-'));
@@ -75,8 +75,9 @@ async function loadLoopsView() {
   assert.deepEqual(unknown, [], `LoopsView imports ${unknown.join(', ')}, which this loader does not map`);
   const out = join(outDir, 'LoopsView.mjs');
   writeFileSync(out, js);
-  return (await import(pathToFileURL(out).href)).default;
+  return import(pathToFileURL(out).href);
 }
+const loadLoopsView = async () => (await loadLoopsModule()).default;
 
 // ── fixtures: literal times, never recomputed with the module's helpers ────
 const NOW = Date.parse('2026-11-14T12:00:00.000Z');
@@ -433,6 +434,8 @@ test('copy: the page states Free\'s exact 24 hours and the paid library, per pla
     await dom.mount(React.createElement(LoopsView, { deps: libraryDeps(deps, { kind: 'ok', songs: [] }) }));
     await settle(dom);
     const note = dom.find('[data-testid="lp-window-note"]').textContent.replace(/\s+/g, ' ');
+    assert.match(note, /^Loops are cut only when you ask, while the song is kept\. On Free/);
+    assert.match(note, /After that the song's audio is deleted on our end and there is nothing left to cut from\.$/);
     assert.match(note, /On Free that is 24 hours after you split it\./);
     assert.match(note, /On Pro and Studio it is as long as the song is in your library\./);
     const foot = dom.find('.lp-foot').textContent.replace(/\s+/g, ' ');
@@ -485,3 +488,106 @@ for (const chordsOff of [false, true]) {
     });
   });
 }
+
+// R2 (PR #602): with no countdown, "loops open" is the only signal, so an idle page must flip it to
+// "loops closed" at the deadline. One timer, to the next closing moment; a fake clock, no sleeps.
+function timerDeps(base, clock) {
+  const timers = [];
+  const deps = {
+    ...base,
+    now: () => clock.ms,
+    setTimer: (fn, ms) => {
+      const t = { fn, ms, live: true };
+      timers.push(t);
+      return () => {
+        t.live = false;
+      };
+    },
+  };
+  const live = () => timers.filter((t) => t.live);
+  return { deps, live };
+}
+const fire = async (dom, t) => {
+  t.live = false;
+  await dom.act(() => t.fn());
+  await settle(dom);
+};
+const SOON = 'dddddddd-4444-4444-8444-444444444444'; // split 23h ago: closes 1h from NOW
+
+test('idle page: "loops open" flips to "loops closed" at the closing moment, one timer at a time', async () => {
+  const LoopsView = await loadLoopsView();
+  const { deps: base } = harness();
+  const clock = { ms: NOW };
+  const songs = [
+    { id: FRESH, at: NOW - 2 * HOUR }, // closes NOW + 22h
+    { id: SOON, at: NOW - 23 * HOUR }, // closes NOW + 1h
+    { id: OLD, at: NOW - 30 * HOUR }, // already closed: no timer for it
+  ];
+  const { deps, live } = timerDeps({ ...base, listSongs: () => songs }, clock);
+  await withDom(async (dom) => {
+    await dom.mount(React.createElement(LoopsView, { deps }));
+    await settle(dom);
+    const row = (id) => dom.findAll('[data-testid="lp-song"]').find((r) => r.textContent.includes(id.slice(0, 8)));
+    assert.deepEqual(live().map((t) => t.ms), [HOUR], 'one timer, to the NEXT closing moment');
+    assert.equal(clockText(row(SOON)), 'loops open');
+
+    // A timer that fires a millisecond early changes nothing and re-arms for that millisecond.
+    clock.ms = NOW + HOUR - 1;
+    await fire(dom, live()[0]);
+    assert.equal(clockText(row(SOON)), 'loops open');
+    assert.deepEqual(live().map((t) => t.ms), [1]);
+
+    clock.ms = NOW + HOUR;
+    await fire(dom, live()[0]);
+    assert.equal(clockText(row(SOON)), 'loops closed', 'still "loops open" past the deadline');
+    assert.equal(row(SOON).getAttribute('data-open'), 'false');
+    assert.doesNotMatch(row(SOON).textContent, NO_COUNTDOWN);
+    assert.equal(clockText(row(FRESH)), 'loops open');
+    assert.deepEqual(live().map((t) => t.ms), [21 * HOUR], 'then one timer to the next song');
+
+    clock.ms = NOW + 22 * HOUR;
+    await fire(dom, live()[0]);
+    assert.equal(clockText(row(FRESH)), 'loops closed');
+    assert.deepEqual(live(), [], 'every song closed: no timer left');
+  });
+});
+
+test('idle page: the timer is cancelled on unmount', async () => {
+  const LoopsView = await loadLoopsView();
+  const { deps: base } = harness({ songs: SONGS });
+  const { deps, live } = timerDeps(base, { ms: NOW });
+  await withDom(async (dom) => {
+    await dom.mount(React.createElement(LoopsView, { deps }));
+    await settle(dom);
+    assert.deepEqual(live().map((t) => t.ms), [22 * HOUR]);
+    await dom.unmountAll();
+    assert.deepEqual(live(), [], 'a timer outlived the page');
+  });
+});
+
+test('idle page: a deadline past setTimeout\'s ceiling is reached in capped steps', async () => {
+  const LoopsView = await loadLoopsView();
+  const { deps: base } = harness();
+  const lib = { kind: 'ok', songs: [{ id: PAID_OLD, at: NOW - 10 * 24 * HOUR, expiresAtMs: NOW + 40 * 24 * HOUR }] };
+  const { deps, live } = timerDeps(libraryDeps(base, lib), { ms: NOW });
+  await withDom(async (dom) => {
+    await dom.mount(React.createElement(LoopsView, { deps }));
+    await settle(dom);
+    // 40 days is past 2^31 - 1 ms; an uncapped setTimeout would fire at once, and keep firing.
+    assert.deepEqual(live().map((t) => t.ms), [2 ** 31 - 1]);
+  });
+});
+
+test('idle page: the production timer (no setTimer injected) is setTimeout, and its cancel clears it', async (t) => {
+  const { scheduleTimer, MAX_TIMER_MS } = await loadLoopsModule();
+  assert.equal(MAX_TIMER_MS, 2 ** 31 - 1);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const ran = [];
+  scheduleTimer(() => ran.push('a'), 1000);
+  const cancel = scheduleTimer(() => ran.push('b'), 1000);
+  cancel();
+  t.mock.timers.tick(999);
+  assert.deepEqual(ran, []);
+  t.mock.timers.tick(1);
+  assert.deepEqual(ran, ['a'], 'the timer did not run at its delay, or the cancel did not clear it');
+});

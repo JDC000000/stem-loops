@@ -50,6 +50,7 @@ import {
   LOOPS_CLOSED_COPY,
   expiresAtMsOf,
   jobIdFrom,
+  loopsWindowEnd,
   loopsWindowOpen,
   type LoopsClosedReason,
 } from '@/lib/loops/availability';
@@ -99,6 +100,17 @@ export interface LoopsViewDeps {
   /** Keep the address bar on /loops?job=<id> so the view can be bookmarked. */
   setUrl(id: string | null): void;
   now(): number;
+  /** Run `fn` once after `ms`; returns a cancel. Absent: setTimeout (scheduleTimer). */
+  setTimer?(fn: () => void, ms: number): () => void;
+}
+
+/** setTimeout's ceiling: a longer delay fires at once, so a later deadline is reached in steps. */
+export const MAX_TIMER_MS = 2 ** 31 - 1;
+
+/** The production timer behind `deps.setTimer`. */
+export function scheduleTimer(fn: () => void, ms: number): () => void {
+  const id = setTimeout(fn, ms);
+  return () => clearTimeout(id);
 }
 
 export const productionDeps: LoopsViewDeps = {
@@ -285,6 +297,21 @@ export default function LoopsView({
       ac.abort();
     };
   }, [jobId, songs, deps, attempt, libraryKind]);
+
+  // An idle page must not keep saying "loops open" past the deadline: one timer, to the next
+  // song's closing moment, re-renders the list then (and is cancelled on change or unmount).
+  const [tick, setTick] = useState(0);
+  useEffect(() => {
+    if (!songs) return;
+    const nowMs = deps.now();
+    let next: number | null = null;
+    for (const s of songs) {
+      const end = loopsWindowEnd({ expiresAtMs: s.expiresAtMs, createdAtMs: s.at });
+      if (end !== null && end > nowMs && (next === null || end < next)) next = end;
+    }
+    if (next === null) return;
+    return (deps.setTimer ?? scheduleTimer)(() => setTick((t) => t + 1), Math.min(next - nowMs, MAX_TIMER_MS));
+  }, [songs, deps, tick]);
 
   const now = deps.now();
   const list = songs ?? [];

@@ -3,9 +3,10 @@
 // test moves by hand (status, position, rate, loop); the wall clock, the settle timers and
 // the heartbeat tick are captured, never slept on, so every case is deterministic.
 //
-// What leaves the page is pinned separately (test/web-analytics.test.mjs: the closed
-// allowlist, and trackEvent dropping anything off it). Here every recorded event is ALSO
-// checked against that allowlist, so a new call that sends an id would fail in both places.
+// What leaves the page is pinned separately (test/practice-queue.test.mjs: the queue and the
+// beacon; test/events-route.test.mjs: the route refusing anything off the closed list in
+// lib/practice-allowlist.ts). Here every recorded event is ALSO checked against that list, so
+// a new call that sends an id would fail in both places.
 import { test, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -17,12 +18,10 @@ import { WEB } from './helpers/billing-harness.mjs';
 const graph = buildModuleGraph({
   name: 'practice-events',
   entries: ['lib/practice-events.ts'],
-  packages: {
-    '@vercel/analytics': `export function track(name, props) { (globalThis.__pe ??= []).push([name, props]); }`,
-  },
 });
 const PE = await import(graph.url('lib/practice-events.ts'));
-const AN = await import(graph.url('lib/analytics.ts'));
+const AL = await import(graph.url('lib/practice-allowlist.ts'));
+const PQ = await import(graph.url('lib/practice-queue.ts'));
 
 const DEMO_ID = '9c5ba587-0000-4000-8000-000000000000'; // lucky-ticket's prefix
 const OWN_ID = '3f2b9c1e-8a7d-4e2f-9b1c-0d5e6f7a8b9c';
@@ -35,7 +34,8 @@ function harness() {
   let t = 1_000_000;
   const pe = PE.createPracticeEvents({
     track: (name, props) => {
-      assert.ok(AN.allowedProps(name, props), `off-allowlist: ${name} ${JSON.stringify(props)}`);
+      const v = Object.values(props);
+      assert.ok(v.length <= 1 && AL.isAllowedEvent(name, v.length ? v[0] : null), `off-allowlist: ${name} ${JSON.stringify(props)}`);
       sent.push([name, props]);
     },
     now: () => t,
@@ -183,6 +183,19 @@ test('hidden with the audio stopped (status still "playing", context suspended) 
   assert.equal(count(h, 'play_minutes'), 0);
   e.play(30);
   assert.equal(count(h, 'play_minutes'), 1);
+});
+
+test('frozen INSIDE a loop (status "playing", context suspended) does not count: a zero step is not a wrap', () => {
+  for (const at of [11, 10, 13.999, 14]) {
+    const h = harness();
+    const e = engine(h);
+    e.s.loop = { startSec: 10, endSec: 14 };
+    e.s.positionSec = at;
+    e.start();
+    e.idle(600); // ten minutes with the position frozen at `at`
+    assert.equal(count(h, 'play_minutes'), 0, `frozen at ${at}`);
+    assert.equal(count(h, 'play_start'), 0, `frozen at ${at}: audio never started`);
+  }
 });
 
 test('hidden AND playing counts, read by the tick alone (no engine frames while hidden)', () => {
@@ -511,20 +524,28 @@ test('chords_view is capped at 20 songs per page', () => {
 
 // ─── production defaults (nothing injected) ─────────────────────────────────
 
-test('production defaults: real trackEvent, Date.now, setTimeout and setInterval (mocked timers, no sleeping)', () => {
+test('production defaults: the real page queue and sendBeacon, Date.now, setTimeout and setInterval (mocked timers, no sleeping)', () => {
+  const beacons = [];
+  const saved = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  Object.defineProperty(globalThis, 'navigator', {
+    value: { sendBeacon: (url, body) => { beacons.push([url, JSON.parse(body)]); return true; } },
+    configurable: true,
+  });
   mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: 5_000_000 });
+  const q = PQ.practiceQueue;
+  const total = () => beacons.reduce((n, [, b]) => n + b.events.length, 0) + q.size();
   try {
-    globalThis.__pe = [];
+    assert.equal(total(), 0);
     const pe = PE.createPracticeEvents();
     pe.speed(0.9);
     mock.timers.tick(1499);
-    assert.deepEqual(globalThis.__pe, []);
+    assert.equal(total(), 0);
     mock.timers.tick(1);
-    assert.deepEqual(globalThis.__pe, [['speed_change', { rate: '90' }]]);
+    assert.equal(total(), 1, 'the settle fired and the default sender queued it');
     pe.speed(0.75);
     pe.speed(1); // the default setTimer's canceller really clears the first
     mock.timers.tick(1500);
-    assert.deepEqual(globalThis.__pe.slice(1), [['speed_change', { rate: '100' }]]);
+    assert.equal(total(), 2);
 
     const s = { status: 'playing', positionSec: 0, playbackRate: 1, loop: null };
     const hb = pe.heartbeat('no', () => ({ ...s }));
@@ -532,14 +553,59 @@ test('production defaults: real trackEvent, Date.now, setTimeout and setInterval
       s.positionSec += 1;
       mock.timers.tick(1000); // the default tick (setInterval 1000) samples; Date.now moves with it
     }
-    assert.deepEqual(globalThis.__pe.slice(2), [['play_start', { demo: 'no' }], ['play_minutes', { demo: 'no' }]]);
+    assert.equal(total(), 4);
     hb.stop();
     s.positionSec += 600;
-    mock.timers.tick(600_000);
-    assert.equal(globalThis.__pe.length, 4, 'the default canceller really stops the tick');
+    mock.timers.tick(600_000); // also every 30 s flush of the queue
+    assert.equal(q.size(), 0, 'the default flush tick sent everything');
+    assert.ok(beacons.every(([url]) => url === '/api/events'));
+    assert.deepEqual(beacons.flatMap(([, b]) => b.events), [
+      { name: 'speed_change', prop: '90' },
+      { name: 'speed_change', prop: '100' },
+      { name: 'play_start', prop: 'no' },
+      { name: 'play_minutes', prop: 'no' },
+    ], 'the default canceller really stops the tick (no more minutes after stop)');
   } finally {
     mock.timers.reset();
+    if (saved) Object.defineProperty(globalThis, 'navigator', saved);
+    else delete globalThis.navigator;
   }
+});
+
+test('queuePracticeEvent sends the one prop value (or null) and drops a two-prop event', () => {
+  const before = PQ.practiceQueue.size();
+  PE.queuePracticeEvent('loop_set', {});
+  PE.queuePracticeEvent('part_mute', { part: 'bass' });
+  assert.equal(PQ.practiceQueue.size(), before + 2);
+  PE.queuePracticeEvent('part_mute', { part: 'bass', demo: 'no' });
+  PE.queuePracticeEvent('part_mute', { part: 'My Song.mp3' });
+  assert.equal(PQ.practiceQueue.size(), before + 2, 'two props, or a value off the list: dropped');
+  const sent = [];
+  const saved = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  Object.defineProperty(globalThis, 'navigator', { value: { sendBeacon: (u, b) => { sent.push(JSON.parse(b)); return true; } }, configurable: true });
+  try {
+    PQ.practiceQueue.flush();
+  } finally {
+    if (saved) Object.defineProperty(globalThis, 'navigator', saved);
+    else delete globalThis.navigator;
+  }
+  assert.deepEqual(sent.flatMap((b) => b.events).slice(-2), [{ name: 'loop_set', prop: null }, { name: 'part_mute', prop: 'bass' }]);
+});
+
+test('the heartbeat never throws into the engine subscription: a throwing sender, a throwing reader', () => {
+  let t = 0;
+  let tick = null;
+  const pe = PE.createPracticeEvents({
+    track: () => { throw new Error('sender down'); },
+    now: () => t,
+    setTimer: () => () => {},
+    setTick: (cb) => { tick = cb; return () => {}; },
+  });
+  const hb = pe.heartbeat('no', () => { throw new Error('engine gone'); });
+  hb.sample({ status: 'playing', positionSec: 0, playbackRate: 1, loop: null });
+  t += 1000;
+  assert.doesNotThrow(() => hb.sample({ status: 'playing', positionSec: 1, playbackRate: 1, loop: null }), 'play_start would throw');
+  assert.doesNotThrow(() => tick());
 });
 
 test('the page singleton is a real tracker', () => {

@@ -1,0 +1,70 @@
+// POST /api/events — practice events for the KPI board, stored in OUR OWN database
+// (public.practice_events, migration 046). The page sends them with navigator.sendBeacon
+// (lib/practice-queue.ts), which never reads the answer, so every answer is an empty body:
+// nothing is echoed back.
+//
+// Body: `{ "events": [ { "name": "<event>", "prop": "<word>" | null }, ... ] }`, 1 to 20
+// events, every one on the closed list in lib/practice-allowlist.ts. Anything off it refuses
+// the whole batch.
+//
+// WHO: the account comes from the server session (getUser) ONLY. The body has no user field
+// and a body that carries one is refused (exact keys). Signed out, the row gets a one-week
+// anonymous hash instead (lib/practice-events-server.ts), never a user id.
+//
+// ORDER: same-origin guard (CSRF; lib/same-origin) → body size and shape → per-IP-hash limit
+// (before the session is read) → session → per-user limit → INSERT.
+//
+// Answers: 204 stored (or silently not stored: the table does not exist yet, or the database
+// failed; never a user-visible error) · 400 bad body · 403 cross-origin · 413 too large ·
+// 429 over a limit. Every answer is private, no-store.
+import { NextRequest, NextResponse } from 'next/server';
+import * as Sentry from '@sentry/nextjs';
+import { getUser } from '@/lib/auth/supabase';
+import { clientIp, hashIp } from '@/lib/client-ip';
+import { admitEventsIp, admitEventsUser } from '@/lib/events-rate-limit';
+import { parseEventBatch } from '@/lib/practice-allowlist';
+import { insertPracticeEvents, practiceAnonHash } from '@/lib/practice-events-server';
+import { crossOriginRefusal } from '@/lib/same-origin';
+
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+
+/** 20 events of the longest name and prop are under 1 KB; 4 KB is generous and bounded. */
+export const MAX_BODY_CHARS = 4096;
+
+const NO_STORE = { 'Cache-Control': 'private, no-store' } as const;
+const answer = (status: number) => new NextResponse(null, { status, headers: NO_STORE });
+
+export async function POST(req: NextRequest) {
+  if (crossOriginRefusal(req)) return answer(403);
+  try {
+    let text: string;
+    try {
+      text = await req.text();
+    } catch {
+      return answer(400);
+    }
+    if (text.length > MAX_BODY_CHARS) return answer(413);
+    let body: unknown;
+    try {
+      body = JSON.parse(text);
+    } catch {
+      return answer(400);
+    }
+    const events = parseEventBatch(body);
+    if (!events) return answer(400);
+
+    const ip = clientIp(req);
+    if (!admitEventsIp(hashIp(ip))) return answer(429);
+    const user = await getUser();
+    const userId = user?.user_id ?? null;
+    if (userId !== null && !admitEventsUser(userId)) return answer(429);
+
+    await insertPracticeEvents(userId, userId === null ? practiceAnonHash(ip) : null, events);
+    return answer(204);
+  } catch (err) {
+    // Fail closed and silent: nothing stored, nothing shown. The beacon never reads this.
+    Sentry.captureException(err);
+    return answer(204);
+  }
+}

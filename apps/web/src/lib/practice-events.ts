@@ -1,9 +1,12 @@
 // Practice events for the KPI board (north star: weekly practising users, i.e. a
 // visitor with at least one play session of 5+ minutes in a week).
 //
-// Every event goes through trackEvent (lib/analytics.ts), whose typed allowlist and
-// runtime value check keep the props closed and categorical: no user id, job id, URL,
-// song name or file name ever leaves this module. The job id is read here ONLY to
+// Every event goes to OUR OWN database (table practice_events, migration 046) through the
+// page queue (lib/practice-queue.ts -> POST /api/events). Not Vercel Analytics: Hobby records
+// no custom events, and the KPI board and the admin page must be able to query them.
+// The closed list in lib/practice-allowlist.ts keeps each event to one short fixed word (or
+// none): no user id, job id, URL, song name or file name ever leaves this module, and the
+// route refuses anything off that list again. The job id is read here ONLY to
 // answer "is this a demo song?" (demo-catalog prefix) and to remember, in memory, which
 // songs already sent chords_view on this page. It is never sent.
 //
@@ -20,8 +23,8 @@
 // seconds by the playback rate, folded across loop wraps, and never more than the wall
 // time between two samples (so a seek forward is not credited as playing). Paused,
 // ended, or hidden with the context stopped: the position does not move, nothing counts.
-import { trackEvent, type AnalyticsEvents } from '@/lib/analytics';
 import { demoForJobId } from '@/lib/demo-catalog';
+import { practiceQueue } from '@/lib/practice-queue';
 import { PLAYABLE_STEMS, type LoopRegion, type StemName } from '@/lib/play/types';
 
 export const HEARTBEAT_SEC = 60;
@@ -37,7 +40,29 @@ export const CLOCK_SLACK_SEC = 0.25;
 export type DemoFlag = 'yes' | 'no';
 export const demoFlag = (jobId: string): DemoFlag => (demoForJobId(jobId) ? 'yes' : 'no');
 
-const RATE_PROP: ReadonlyMap<number, AnalyticsEvents['speed_change']['rate']> = new Map([
+/** Each event's props as the call sites build them: at most one key, one fixed word. */
+export interface PracticeProps {
+  play_start: { demo: DemoFlag };
+  play_minutes: { demo: DemoFlag };
+  loop_set: Record<string, never>;
+  speed_change: { rate: '100' | '90' | '75' };
+  part_mute: { part: StemName };
+  chords_view: { mode: 'simple' | 'detailed' };
+  set_list_add: Record<string, never>;
+}
+export type PracticeTrack = <K extends keyof PracticeProps>(name: K, props: PracticeProps[K]) => void;
+
+/**
+ * The production sender: the one prop's value (or null) onto the page queue. An event with
+ * more than one prop is dropped (none is built that way; the allowlist allows one).
+ */
+export const queuePracticeEvent: PracticeTrack = (name, props) => {
+  const values = Object.values(props);
+  if (values.length > 1) return;
+  practiceQueue.enqueue(name, values.length === 1 ? values[0] : null);
+};
+
+const RATE_PROP: ReadonlyMap<number, PracticeProps['speed_change']['rate']> = new Map([
   [1, '100'],
   [0.9, '90'],
   [0.75, '75'],
@@ -59,7 +84,7 @@ export interface Heartbeat {
 }
 
 export interface PracticeDeps {
-  readonly track?: typeof trackEvent;
+  readonly track?: PracticeTrack;
   /** Milliseconds; only differences are used. */
   readonly now?: () => number;
   readonly setTimer?: (cb: () => void, ms: number) => () => void;
@@ -67,7 +92,7 @@ export interface PracticeDeps {
 }
 
 export function createPracticeEvents(deps: PracticeDeps = {}) {
-  const track = deps.track ?? trackEvent;
+  const track = deps.track ?? queuePracticeEvent;
   const now = deps.now ?? (() => Date.now());
   const setTimer =
     deps.setTimer ??
@@ -83,7 +108,7 @@ export function createPracticeEvents(deps: PracticeDeps = {}) {
     });
 
   const sent = new Map<string, number>();
-  function emit<K extends keyof AnalyticsEvents>(name: K, props: AnalyticsEvents[K], cap: number): boolean {
+  function emit<K extends keyof PracticeProps>(name: K, props: PracticeProps[K], cap: number): boolean {
     const n = sent.get(name) ?? 0;
     if (n >= cap) return false;
     sent.set(name, n + 1);
@@ -116,37 +141,49 @@ export function createPracticeEvents(deps: PracticeDeps = {}) {
       let playedSec = 0;
       let minutes = 0;
       let started = false;
+      // Runs inside the engine's subscription (Player.tsx): it must never throw into the audio
+      // path, whatever a sender or a snapshot does.
       const sample = (s: HeartbeatSample) => {
-        const at = now();
-        const playing = s.status === 'playing';
-        const pos = s.positionSec;
-        if (!Number.isFinite(pos)) return;
-        if (prev && prev.playing) {
-          let song = pos - prev.pos;
-          const loop = s.loop;
-          if (song < 0 && loop && prev.pos >= loop.startSec && prev.pos <= loop.endSec && pos >= loop.startSec && pos < loop.endSec) {
-            song += loop.endSec - loop.startSec;
-          }
-          const r = s.playbackRate;
-          const rate = typeof r === 'number' && Number.isFinite(r) && r > 0 ? r : 1;
-          const wall = (at - prev.at) / 1000;
-          const credit = Math.min(song / rate, wall + CLOCK_SLACK_SEC);
-          if (credit > 0) {
-            if (!started) {
-              started = true;
-              playStart(demo);
+        try {
+          const at = now();
+          const playing = s.status === 'playing';
+          const pos = s.positionSec;
+          if (!Number.isFinite(pos)) return;
+          if (prev && prev.playing) {
+            let song = pos - prev.pos;
+            const loop = s.loop;
+            if (song < 0 && loop && prev.pos >= loop.startSec && prev.pos <= loop.endSec && pos >= loop.startSec && pos < loop.endSec) {
+              song += loop.endSec - loop.startSec;
             }
-            playedSec += credit;
-            while (playedSec >= (minutes + 1) * HEARTBEAT_SEC) {
-              minutes += 1;
-              emit('play_minutes', { demo }, MINUTES_CAP);
+            const r = s.playbackRate;
+            const rate = typeof r === 'number' && Number.isFinite(r) && r > 0 ? r : 1;
+            const wall = (at - prev.at) / 1000;
+            const credit = Math.min(song / rate, wall + CLOCK_SLACK_SEC);
+            if (credit > 0) {
+              if (!started) {
+                started = true;
+                playStart(demo);
+              }
+              playedSec += credit;
+              while (playedSec >= (minutes + 1) * HEARTBEAT_SEC) {
+                minutes += 1;
+                emit('play_minutes', { demo }, MINUTES_CAP);
+              }
             }
           }
+          if (!playing) started = false;
+          prev = { pos, at, playing };
+        } catch {
+          // Analytics must never break playback.
         }
-        if (!playing) started = false;
-        prev = { pos, at, playing };
       };
-      let stopTick: (() => void) | null = setTick(() => sample(read()), HEARTBEAT_TICK_MS);
+      let stopTick: (() => void) | null = setTick(() => {
+        try {
+          sample(read());
+        } catch {
+          // A reader that throws (a disposed engine) skips this tick.
+        }
+      }, HEARTBEAT_TICK_MS);
       return {
         sample,
         stop() {
@@ -171,7 +208,7 @@ export function createPracticeEvents(deps: PracticeDeps = {}) {
         if (muted) emit('part_mute', { part }, PER_EVENT_CAP);
       });
     },
-    chordsView(jobId: string, mode: AnalyticsEvents['chords_view']['mode']) {
+    chordsView(jobId: string, mode: PracticeProps['chords_view']['mode']) {
       if (chordsSeen.has(jobId)) return;
       chordsSeen.add(jobId);
       emit('chords_view', { mode }, PER_EVENT_CAP);

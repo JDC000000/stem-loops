@@ -34,13 +34,10 @@ const withReact = (js) =>
 
 // The real lib/sentry-options.ts (import-free): the same UUID mask Sentry uses.
 const SENTRY_OPTIONS = dataUrl(toJs(read('src/lib/sentry-options.ts')));
-// The real lib/demo-catalog.ts (import-free): demo_play's allowed slugs.
-const DEMO_CATALOG = dataUrl(toJs(read('src/lib/demo-catalog.ts')));
 const libJs = (vercelStub) =>
   toJs(read('src/lib/analytics.ts'))
     .replace(/from ['"]@vercel\/analytics['"]/, `from '${vercelStub}'`)
-    .replace(/from ['"]@\/lib\/sentry-options['"]/, `from '${SENTRY_OPTIONS}'`)
-    .replace(/from ['"]@\/lib\/demo-catalog['"]/, `from '${DEMO_CATALOG}'`);
+    .replace(/from ['"]@\/lib\/sentry-options['"]/, `from '${SENTRY_OPTIONS}'`);
 
 /** lib/analytics.ts with `@vercel/analytics` replaced by a recorder (globalThis.__va). */
 async function loadAnalyticsLib({ trackThrows = false } = {}) {
@@ -198,79 +195,6 @@ test('trackEvent forwards exactly the closed props; signup sends none', async ()
     ['song_added', { source: 'link' }],
     ['signup', undefined],
   ]);
-});
-
-// KPI board practice events (lib/practice-events.ts decides WHEN; this pins WHAT may leave).
-test('trackEvent forwards every practice event with its one closed prop (or none)', async () => {
-  globalThis.__va = [];
-  const lib = await loadAnalyticsLib();
-  lib.trackEvent('play_start', { demo: 'yes' });
-  lib.trackEvent('play_minutes', { demo: 'no' });
-  lib.trackEvent('loop_set', {});
-  lib.trackEvent('speed_change', { rate: '75' });
-  lib.trackEvent('part_mute', { part: 'vocals' });
-  lib.trackEvent('chords_view', { mode: 'detailed' });
-  lib.trackEvent('set_list_add', {});
-  assert.deepEqual(globalThis.__va, [
-    ['play_start', { demo: 'yes' }],
-    ['play_minutes', { demo: 'no' }],
-    ['loop_set', undefined],
-    ['speed_change', { rate: '75' }],
-    ['part_mute', { part: 'vocals' }],
-    ['chords_view', { mode: 'detailed' }],
-    ['set_list_add', undefined],
-  ]);
-});
-
-test('the allowlist is closed: exact event names, each prop a short fixed word; no value can be an id or a URL', async () => {
-  const lib = await loadAnalyticsLib();
-  assert.deepEqual(Object.keys(lib.EVENT_PROPS).sort(), [
-    'chords_view', 'demo_play', 'loop_set', 'part_mute', 'play_minutes', 'play_start',
-    'set_list_add', 'signup', 'song_added', 'speed_change',
-  ]);
-  const { PLAYABLE_STEMS } = await import(dataUrl(toJs(read('src/lib/play/types.ts'))));
-  assert.deepEqual(lib.EVENT_PROPS.part_mute.part, [...PLAYABLE_STEMS], 'part_mute must be exactly the six fixed stem names');
-  assert.deepEqual(lib.EVENT_PROPS.speed_change.rate, ['100', '90', '75']);
-  assert.deepEqual(lib.EVENT_PROPS.chords_view.mode, ['simple', 'detailed']);
-  for (const e of ['play_start', 'play_minutes']) assert.deepEqual(lib.EVENT_PROPS[e].demo, ['yes', 'no']);
-  for (const e of ['loop_set', 'set_list_add', 'signup']) assert.deepEqual(lib.EVENT_PROPS[e], {});
-  for (const [name, props] of Object.entries(lib.EVENT_PROPS)) {
-    // Vercel Pro records at most 2 properties per custom event.
-    assert.ok(Object.keys(props).length <= 2, `${name} has more than 2 props`);
-    for (const [k, values] of Object.entries(props)) {
-      assert.ok(Array.isArray(values) && values.length > 0 && values.length <= 10, `${name}.${k} is not a small closed set`);
-      for (const v of values) {
-        assert.equal(typeof v, 'string');
-        // A short lowercase word (or a percent): no slash, dot, colon, @, no 8+ hex/digit run.
-        assert.match(v, /^[a-z0-9-]{1,20}$/, `${name}.${k}=${v} could carry a URL or a name`);
-        assert.doesNotMatch(v, /[0-9a-f]{8}|\d{4}/i, `${name}.${k}=${v} could carry an id`);
-      }
-    }
-  }
-});
-
-test('trackEvent DROPS an event whose props are off the allowlist (an id, a URL, a name, an extra key, a missing key)', async () => {
-  globalThis.__va = [];
-  const lib = await loadAnalyticsLib();
-  const id = '3f2b9c1e-8a7d-4e2f-9b1c-0d5e6f7a8b9c';
-  lib.trackEvent('play_start', { demo: id });
-  lib.trackEvent('play_minutes', { demo: 'https://stem-loops.com/jobs/x' });
-  lib.trackEvent('part_mute', { part: 'My Song.mp3' });
-  lib.trackEvent('speed_change', { rate: '50' });
-  lib.trackEvent('chords_view', { mode: 'simple', job: id });
-  lib.trackEvent('loop_set', { job: id });
-  lib.trackEvent('set_list_add', { list: 'JAMS' });
-  lib.trackEvent('play_start', {});
-  lib.trackEvent('demo_play', { song: id });
-  lib.trackEvent('song_added', { source: 'file', name: 'x.mp3' });
-  lib.trackEvent('not_an_event', {});
-  lib.trackEvent('toString', {});
-  lib.trackEvent('part_mute', { toString: 'drums' });
-  assert.deepEqual(globalThis.__va, []);
-  assert.equal(lib.allowedProps('demo_play', { song: 'lucky-ticket' }), true);
-  assert.equal(lib.allowedProps('constructor', {}), false);
-  assert.equal(lib.allowedProps('part_mute', { toString: 'drums' }), false, 'an inherited key is not an allowed key');
-  assert.equal(lib.allowedProps('part_mute', { part: 'drums' }), true);
 });
 
 test('trackEvent never throws (ad blocker / script missing must not break a flow)', async () => {

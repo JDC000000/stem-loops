@@ -356,6 +356,7 @@ const PLAYER_MESSAGES_561 = {
   GENERIC_LOAD_MESSAGE: 'We could not load the audio for this song. Reload the page to try again.',
   MANIFEST_SERVER_ERROR_MESSAGE:
     'Our server could not start play along for this song. This is on our end, not your connection. Try again in a moment.',
+  MANIFEST_UNREACHABLE_MESSAGE: 'We could not reach our servers to start play along. Check your connection and try again.',
   MEDIA_FALLBACK_TITLE: 'Your song',
 };
 for (const [name, text] of Object.entries(PLAYER_MESSAGES_561)) {
@@ -368,6 +369,8 @@ test('#561: Player.tsx NOT_FOUND and the degraded-stem line are whole sentences'
   const src = read('components/play/Player.tsx');
   assert.ok(src.includes("NOT_FOUND: 'This song is no longer available. On Free, files are deleted after 24 hours.',"));
   assert.ok(src.includes('return `${list} ${verb} not available for this song. Every other stem still plays.`;'));
+  assert.ok(src.includes(`: \`\${pretty.slice(0, -1).join(', ')} and \${pretty[pretty.length - 1]}\`;`), 'the plural joiner');
+  assert.ok(src.includes('"You\'re sending requests too fast. Wait a minute and reload.",'));
 });
 
 test('#561: JobView.tsx trouble and stall messages are whole sentences', () => {
@@ -382,6 +385,7 @@ test('#561: JobView.tsx trouble and stall messages are whole sentences', () => {
     ': `Your song stopped making progress more than ${minutes(ACTIVE_STALL_MS)} minutes ago.`}{\' \'}',
     'It may still finish, so you can check again, or start over with the song.',
     "<h1 style={{ margin: '0 0 8px', fontSize: 'var(--text-xl)' }}>This is taking too long</h1>",
+    "<h1 style={{ margin: '0 0 8px', fontSize: 'var(--text-xl)' }}>We can&apos;t get an update right now</h1>",
   ];
   for (const l of lines) assert.ok(src.includes(l), `JobView.tsx lost: ${l}`);
 });

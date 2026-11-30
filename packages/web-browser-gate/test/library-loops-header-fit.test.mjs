@@ -55,13 +55,46 @@ const SEEN = `(sel) => {
   const lines = Math.round(r.height / lh);
   if (lines < 1) return { ok: false, why: 'lines ' + lines };
   if (parseFloat(cs.fontSize) < 10) return { ok: false, why: 'font ' + cs.fontSize };
-  let bg = 'rgba(0, 0, 0, 0)';
-  for (let a = el; a; a = a.parentElement) { const b = getComputedStyle(a).backgroundColor; if (b && b !== 'rgba(0, 0, 0, 0)' && b !== 'transparent') { bg = b; break; } }
-  if (bg === 'rgba(0, 0, 0, 0)') bg = getComputedStyle(document.documentElement).backgroundColor;
-  const rgb = (c) => (c.match(/[\\d.]+/g) || []).slice(0, 3).map(Number);
-  const [c1, c2] = [rgb(cs.color), rgb(bg)];
-  const diff = c1.length === 3 && c2.length === 3 ? Math.max(...c1.map((v, i) => Math.abs(v - c2[i]))) : 255;
-  if (diff < 60) return { ok: false, why: 'text ' + cs.color + ' on ' + bg };
+  // R3 (#609): EVERY TEXT RUN PAINTS. For each text node in the note (so a <strong> lead counts on
+  // its own), the colour that actually fills the glyphs (-webkit-text-fill-color, which follows
+  // \`color\` unless set) is read WITH its alpha, multiplied by every ancestor's opacity and any
+  // filter: opacity(), blended over the background behind it, and must still differ from that
+  // background by >= 60 in some channel. Any other filter, any clip-path, or a clip on the way up
+  // fails outright. Colours are resolved through a 1x1 canvas, so rgb(), rgba(), oklch() etc. all
+  // parse the same way. The hit test after the on-screen check catches a box painted over the text.
+  const cv = document.createElement('canvas'); cv.width = cv.height = 1;
+  const cx = cv.getContext('2d', { willReadFrequently: true });
+  const rgba = (c) => { cx.clearRect(0, 0, 1, 1); cx.fillStyle = '#000'; cx.fillStyle = c; cx.fillRect(0, 0, 1, 1); const d = cx.getImageData(0, 0, 1, 1).data; return [d[0], d[1], d[2], d[3] / 255]; };
+  const texts = [];
+  const tw = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  for (let t = tw.nextNode(); t; t = tw.nextNode()) if (t.data.trim()) texts.push(t);
+  if (!texts.length) return { ok: false, why: 'no text' };
+  for (const t of texts) {
+    const p = t.parentElement;
+    const tag = '<' + p.tagName.toLowerCase() + '> "' + t.data.trim().slice(0, 30) + '"';
+    let alpha = 1;
+    for (let a = p; a && a.nodeType === 1; a = a.parentElement) {
+      const ac = getComputedStyle(a);
+      if (ac.display === 'none' || ac.visibility !== 'visible') return { ok: false, why: 'not rendered: ' + tag };
+      alpha *= parseFloat(ac.opacity);
+      if (ac.clipPath && ac.clipPath !== 'none') return { ok: false, why: 'clip-path ' + ac.clipPath + ' on <' + a.tagName.toLowerCase() + '>' };
+      if (ac.clip && ac.clip !== 'auto' && ac.position !== 'static' && ac.position !== 'relative') return { ok: false, why: 'clip ' + ac.clip + ' on <' + a.tagName.toLowerCase() + '>' };
+      if (ac.filter && ac.filter !== 'none') {
+        const rest = ac.filter.replace(/opacity\\(([\\d.]+)(%?)\\)/g, (_, n, pc) => { alpha *= pc ? Number(n) / 100 : Number(n); return ''; }).trim();
+        if (rest) return { ok: false, why: 'filter ' + ac.filter + ' on <' + a.tagName.toLowerCase() + '>' };
+      }
+    }
+    const pc = getComputedStyle(p);
+    let bg = null;
+    for (let a = p; a; a = a.parentElement) { const b = rgba(getComputedStyle(a).backgroundColor); if (b[3] > 0) { bg = b; break; } }
+    if (!bg) bg = rgba(getComputedStyle(document.documentElement).backgroundColor);
+    if (bg[3] === 0) bg = [255, 255, 255, 1];
+    const fill = rgba(pc.webkitTextFillColor || pc.color);
+    const a = fill[3] * alpha;
+    const seenRgb = fill.slice(0, 3).map((v, i) => v * a + bg[i] * (1 - a));
+    const diff = Math.max(...seenRgb.map((v, i) => Math.abs(v - bg[i])));
+    if (diff < 60) return { ok: false, why: 'text ' + tag + ' paints ' + pc.color + ' fill ' + (pc.webkitTextFillColor || '-') + ' x alpha ' + alpha.toFixed(2) + ' on rgb(' + bg.slice(0, 3).join(', ') + ')' };
+  }
   // R2 (#609): ON SCREEN and NOT CLIPPED. From the top of the page, every rendered piece of the
   // note's text must sit inside the viewport and inside every ancestor that clips (overflow other
   // than visible), and the note must not overflow its own box. This catches left:-9999px,
@@ -82,6 +115,19 @@ const SEEN = `(sel) => {
     for (const b of boxes)
       if (b.left < ar.left - 0.5 || b.right > ar.right + 0.5 || b.top < ar.top - 0.5 || b.bottom > ar.bottom + 0.5)
         return { ok: false, why: 'text clipped by <' + a.tagName.toLowerCase() + '>' };
+  }
+  // R3 (#609): NOTHING COVERS IT. At the middle of every rendered line of every text run, the
+  // topmost element is the note or something inside it (a box laid over the text, or the note
+  // sent behind its parent's background with z-index:-1, fails).
+  for (const t of texts) {
+    const tr = document.createRange();
+    tr.selectNodeContents(t);
+    for (const b of tr.getClientRects()) {
+      if (b.width < 1 || b.height < 1) continue;
+      const hitEl = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
+      if (!hitEl || !(hitEl === el || el.contains(hitEl)))
+        return { ok: false, why: 'text "' + t.data.trim().slice(0, 30) + '" covered by <' + (hitEl ? hitEl.tagName.toLowerCase() + (hitEl.className ? '.' + String(hitEl.className).split(' ')[0] : '') : 'nothing') + '>' };
+    }
   }
   if (el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1)
     return { ok: false, why: 'overflows its box ' + el.scrollWidth + 'x' + el.scrollHeight + ' in ' + el.clientWidth + 'x' + el.clientHeight };

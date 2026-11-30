@@ -1,22 +1,30 @@
-// Server-side gate for the Jon-only admin pages.
+// Server-side gate for the Jon-only admin pages (defence in depth: src/middleware.ts already
+// turns every non-admin request under /admin into the app's ordinary missing-path 404 before
+// this page module, or its stylesheet, is ever reached).
 //
-// getAdminUser() resolves the VERIFIED session user (lib/auth/supabase getUser, which
-// round-trips to Supabase; never getSession) and returns it only when its email is on the
-// ADMIN_EMAILS allowlist. Every other outcome is null, and the caller answers 404 (never 403,
-// never a redirect to /login), so the page's existence is not disclosed:
-//   signed out, unverified session, Supabase error, env var missing/blank, email not listed.
+// getAdminUser() asks Supabase for the VERIFIED session user (`auth.getUser()`, which
+// round-trips to Supabase; never getSession) and passes it only when its AUTH email is
+// confirmed and on the ADMIN_EMAILS allowlist (isAdminAuthUser). user_metadata (display
+// name, full name, anything else the user can write) is never read. Every other outcome is
+// null, and the caller answers 404 (never 403, never a redirect to /login):
+//   signed out, unverified session, unconfirmed email, Supabase error, env var missing/blank,
+//   email not listed.
 // Server-only: no 'use client' module may import this file (test/admin-kpi-bundle.test.mjs).
-import { getUser, type AuthenticatedUser } from '@/lib/auth/supabase';
-import { isAdminEmail } from './allowlist';
+import { createServerClient } from '@/lib/auth/supabase';
+import { isAdminAuthUser } from './allowlist';
 
-export async function getAdminUser(): Promise<AuthenticatedUser | null> {
-  let user: AuthenticatedUser | null;
+/** The admin's opaque id only: no email or name is handed to the page. */
+export type AdminUser = { user_id: string };
+
+export async function getAdminUser(): Promise<AdminUser | null> {
   try {
-    user = await getUser();
+    const supabase = await createServerClient();
+    const { data, error } = await supabase.auth.getUser();
+    const user = error ? null : data?.user ?? null;
+    if (!user) return null;
+    return isAdminAuthUser(user) ? { user_id: user.id } : null;
   } catch {
     // Supabase unreachable or its public env missing: same answer as signed out.
     return null;
   }
-  if (!user) return null;
-  return isAdminEmail(user.email) ? user : null;
 }

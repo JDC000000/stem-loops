@@ -52,6 +52,8 @@ function importsOf(file) {
   for (const m of src.matchAll(/^\s*import\s+(?!type\s)(?:[^'"]*?\sfrom\s*)?['"]([^'"]+)['"]/gm)) specs.push(m[1]);
   for (const m of src.matchAll(/^\s*export\s+(?!type\s)[^'"]*?\sfrom\s*['"]([^'"]+)['"]/gm)) specs.push(m[1]);
   for (const m of src.matchAll(/import\(\s*['"]([^'"]+)['"]\s*\)/g)) specs.push(m[1]);
+  // A template-literal dynamic import without interpolation is the same import (R1 fable B5).
+  for (const m of src.matchAll(/import\(\s*`([^`$]+)`\s*\)/g)) specs.push(m[1]);
   return specs.map((s) => resolveSpec(s, file)).filter(Boolean);
 }
 

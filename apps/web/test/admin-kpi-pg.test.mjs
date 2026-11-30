@@ -50,6 +50,7 @@ if (!skip) {
   globalThis.__kpiPool = pool;
   globalThis.__kpiStatements = [];
   globalThis.__kpiTxState = [];
+  globalThis.__kpiTimeouts = [];
   // The real tx shape of lib/db.ts, plus a probe: right after loadKpis' first statement it
   // reads the transaction's own read-only flag and isolation level.
   const dbStub = `export const db = { tx: async (fn) => {
@@ -57,18 +58,22 @@ if (!skip) {
       try {
         await c.query('BEGIN');
         let first = true;
+        let n = 0;
         const r = await fn({ query: async (t, p) => {
           globalThis.__kpiStatements.push(t);
           const res = await c.query(t, p);
-          if (first) {
-            first = false;
+          n++;
+          if (n === 1) {
             const ro = await c.query('SHOW transaction_read_only');
             const iso = await c.query('SHOW transaction_isolation');
             globalThis.__kpiTxState.push([ro.rows[0].transaction_read_only, iso.rows[0].transaction_isolation]);
           }
+          if (n === 2) globalThis.__kpiTimeouts.push((await c.query('SHOW statement_timeout')).rows[0].statement_timeout);
           return res;
         } });
         await c.query('COMMIT');
+        // SET LOCAL: the pooled connection goes back with the server default.
+        globalThis.__kpiTimeouts.push((await c.query('SHOW statement_timeout')).rows[0].statement_timeout);
         return r;
       } catch (e) { await c.query('ROLLBACK').catch(() => {}); throw e; } finally { c.release(); }
     } };`;
@@ -77,7 +82,8 @@ if (!skip) {
     entries: ['lib/admin/kpi.ts', 'app/admin/kpi/page.tsx'],
     overrides: {
       'lib/db.ts': dbStub,
-      'lib/auth/supabase.ts': 'export const getUser = async () => globalThis.__kpiUser ?? null;',
+      'lib/auth/supabase.ts': `export const createServerClient = async () => ({ auth: {
+        getUser: async () => ({ data: { user: globalThis.__kpiUser ?? null }, error: null }) } });`,
     },
     packages: {
       'next/navigation': `export function notFound() { const e = new Error('NEXT_NOT_FOUND'); e.digest = 'NEXT_NOT_FOUND'; throw e; }`,
@@ -338,14 +344,39 @@ test('errors: failed songs in 7 d by error code, most frequent first', opt, asyn
   ]);
 });
 
-test('every statement runs in ONE read-only repeatable-read transaction opened first', opt, async () => {
+test('every statement runs in ONE read-only repeatable-read transaction opened first, with a 5 s LOCAL statement timeout', opt, async () => {
   globalThis.__kpiStatements = [];
   globalThis.__kpiTxState = [];
+  globalThis.__kpiTimeouts = [];
   await load();
   assert.equal(globalThis.__kpiStatements[0], kpi.READ_ONLY_TX);
+  assert.equal(globalThis.__kpiStatements[1], kpi.STATEMENT_TIMEOUT_SQL);
   assert.deepEqual(globalThis.__kpiTxState, [['on', 'repeatable read']]);
-  for (const s of globalThis.__kpiStatements) {
-    assert.match(s.trim(), /^(SET TRANSACTION|SELECT|WITH)\b/, `a non-read statement: ${s.slice(0, 60)}`);
+  assert.deepEqual(globalThis.__kpiTimeouts, ['5s', '0'], 'statement_timeout is 5 s inside the transaction and unset after it');
+  for (const s of globalThis.__kpiStatements.slice(2)) {
+    assert.match(s.trim(), /^(SELECT|WITH)\b/, `a non-read statement: ${s.slice(0, 60)}`);
+    // Counts only: no statement even names a personal or content column.
+    assert.doesNotMatch(s, /\b(email|title|youtube_url|original_filename|upload_r2_key|client_fingerprint|display_name|name)\b/,
+      `a statement names a personal/content column: ${s.slice(0, 80)}`);
+  }
+});
+
+test('statement timeout (real Postgres, production default): a blocked aggregate fails with 57014 after 5 s, no hang', opt, async () => {
+  // Another session holds klangio_usage (a table only this suite and the worker's own tests use)
+  // in ACCESS EXCLUSIVE mode, so KLANGIO_SQL waits on the lock; statement_timeout counts lock waits.
+  const holder = await pool.connect();
+  try {
+    await holder.query('BEGIN');
+    await holder.query('LOCK TABLE public.klangio_usage IN ACCESS EXCLUSIVE MODE');
+    globalThis.__kpiStatements = [];
+    const err = await kpi.loadKpis(kpiDb(), N).then(() => null, (e) => e);
+    assert.ok(err, 'loadKpis finished while the table was locked: no statement timeout');
+    assert.equal(err.code, kpi.QUERY_CANCELED, `expected 57014, got ${err.code} ${err.message}`);
+    assert.equal(kpi.isStatementTimeout(err), true);
+    assert.match(globalThis.__kpiStatements.at(-1), /klangio_usage/, 'the statement that timed out is the blocked one');
+  } finally {
+    await holder.query('ROLLBACK');
+    holder.release();
   }
 });
 
@@ -359,7 +390,7 @@ test('practice: the default seam answers null ("pending events"); an injected so
 });
 
 test('the admin page renders the real aggregates and no email, title, link or file name', opt, async () => {
-  globalThis.__kpiUser = { user_id: 'x', email: 'kpi-admin@example.test' };
+  globalThis.__kpiUser = { id: 'x', email: 'kpi-admin@example.test', email_confirmed_at: '2026-01-01T00:00:00Z' };
   const prev = process.env.ADMIN_EMAILS;
   process.env.ADMIN_EMAILS = 'kpi-admin@example.test';
   try {
@@ -382,3 +413,233 @@ test('the admin page renders the real aggregates and no email, title, link or fi
 async function load() {
   return kpi.loadKpis(kpiDb(), N);
 }
+
+// ═══ boundary scenarios (R2): each in its own era, inside a transaction that is ROLLED BACK ═══
+//
+// Each scenario inserts its rows inside one open transaction on one connection and reads the
+// figures there (through the real SQL of loadKpis; only the SET TRANSACTION is skipped, since
+// the transaction already wrote), so nothing is ever committed and no other suite can see a row.
+// `now` is the first instant of a year 2001+, far from N and from every other suite's rows
+// (dated today); each figure is asserted as the change the scenario's rows make (after - before),
+// so the committed N fixtures above do not enter. Offsets put a row EXACTLY at each edge and
+// strictly inside / outside each width: 0 (= now), -23.5 h, -24 h, -24.5 h, -6.5 d, -7 d,
+// -7.5 d and +1 ms. Expected values are worked out by hand in each test.
+
+const EDGES = { now: 0, h23_5: -23.5 * H, h24: -24 * H, h24_5: -24.5 * H, d6_5: -6.5 * D, d7: -7 * D, d7_5: -7.5 * D, future: 1 };
+const IN_24H = ['now', 'h23_5'];
+const IN_7D = ['now', 'h23_5', 'h24', 'h24_5', 'd6_5'];
+const UP_TO_NOW = Object.keys(EDGES).filter((k) => k !== 'future');
+
+async function scenario(year, build) {
+  const T = new Date(Date.UTC(year, 0, 1));
+  const c = await pool.connect();
+  try {
+    await c.query('BEGIN');
+    const db = { tx: async (fn) => fn({ query: (t, p) => (t === kpi.READ_ONLY_TX ? { rows: [] } : c.query(t, p)) }) };
+    const before = await kpi.loadKpis(db, T);
+    const ctx = await build(fixtures(c, T));
+    const after = await kpi.loadKpis(db, T);
+    return { before, after, ctx };
+  } finally {
+    await c.query('ROLLBACK');
+    c.release();
+  }
+}
+
+/** Row builders on connection `c`, times in ms relative to `T`. Same shapes as the N fixtures. */
+function fixtures(c, T) {
+  const at = (ms) => new Date(T.getTime() + ms).toISOString();
+  const F = {
+    at,
+    async user(createdMs) {
+      const id = randomUUID();
+      await c.query('INSERT INTO auth.users (id, email) VALUES ($1, $2)', [id, `${EMAIL_PREFIX}s-${id}@example.test`]);
+      await c.query('UPDATE public.users SET created_at = $2 WHERE id = $1', [id, at(createdMs)]);
+      return id;
+    },
+    async job({ kind = 'link', status = 'done', createdMs, expiresMs = 400 * D, owner = null, code = null, purged = false }) {
+      const id = randomUUID();
+      const link = kind === 'link';
+      await c.query(
+        `INSERT INTO jobs (id, youtube_url, input_kind, upload_r2_key, requested_stems, loop_length_bars, status, error_code,
+                           client_ip_hash, client_fingerprint, user_id, title, original_filename, is_demo, created_at, expires_at)
+         VALUES ($1, $2, $3, $4, ARRAY['drums'], 4, $5, $6, $7, '', $8, $9, $10, false, $11, $12)`,
+        [id, link ? `https://www.youtube.com/watch?v=${id.slice(0, 11)}` : null, link ? 'youtube' : 'upload',
+         link ? null : `uploads/${id}`, status, code, purged ? 'purged' : 'admin-kpi', owner, SECRET_TITLE,
+         link ? null : 'secret-file.mp3', at(createdMs), at(expiresMs)],
+      );
+      return id;
+    },
+    event: (jobId, stage, phase, ms) =>
+      c.query('INSERT INTO job_events (job_id, stage, phase, created_at) VALUES ($1, $2, $3, $4)', [jobId, stage, phase, at(ms)]),
+    entry: (owner, kind, ms) => c.query(
+      `INSERT INTO public.library_entries (user_id, input_kind, youtube_url, original_filename, title, first_created_at)
+       VALUES ($1, $2, $3, $4, $5, $6)`,
+      [owner, kind === 'link' ? 'youtube' : 'upload', kind === 'link' ? `https://youtu.be/${randomUUID().slice(0, 11)}` : null,
+       kind === 'link' ? null : 'secret-file.mp3', SECRET_TITLE, at(ms)]),
+    plan: (code, price, active) => c.query(
+      `INSERT INTO public.plans (code, display_name, price_cad_cents, monthly_job_quota, services, active)
+       VALUES ($1, $1, $2, 1, ARRAY['stems'], $3)`, [code, price, active]),
+    sub: (u, plan, status, ms) => c.query(
+      `INSERT INTO public.subscriptions (user_id, provider, provider_subscription_id, plan_code, status,
+         current_period_start, current_period_end, created_at)
+       VALUES ($1, 'stripe', $2, $3, $4, $5, $6, $7)`,
+      [u, `sub_${randomUUID()}`, plan, status, at(-10 * D), at(20 * D), at(ms)]),
+    debit: (j, u, ms, { trial = false, restored = false } = {}) => c.query(
+      `INSERT INTO public.job_allowance_debits (job_id, user_id, trial_song, created_at, restored_at, allowance_restored, trial_restored)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+      [j, u, trial, at(ms), restored ? at(ms + 1) : null, restored ? true : null, restored ? trial : null]),
+    list: async (u, ms) => (await c.query(
+      'INSERT INTO public.set_lists (user_id, name, created_at) VALUES ($1, $2, $3) RETURNING id', [u, `S${ms}`, at(ms)])).rows[0].id,
+    song: (l, pos, ms) => c.query(
+      `INSERT INTO public.set_list_songs (set_list_id, source, position, title, added_at) VALUES ($1, 'upload', $2, $3, $4)`,
+      [l, pos, SECRET_TITLE, at(ms)]),
+    lr: (j, status, cut, ms) => c.query(
+      'INSERT INTO public.loop_requests (job_id, status, loops_cut, created_at) VALUES ($1, $2, $3, $4)', [j, status, cut, at(ms)]),
+    chord: (u, j, ms) => c.query(
+      `INSERT INTO public.chord_edits (user_id, job_id, track_hash, provider, provider_version, start_sec, end_sec,
+                                       original_label, corrected_label, alphabet_sha, created_at)
+       VALUES ($1, $2, $3, 'klangio', 'v1', 1, 2, 'C', 'D', $3, $4)`, [u, j, shaHex, at(ms)]),
+  };
+  return F;
+}
+
+const delta = (a, b) => (typeof a === 'number' ? a - b : Object.fromEntries(Object.keys(a).map((k) => [k, delta(a[k], b[k])])));
+
+test('edges: users, first week, set lists, set-list songs, loop requests, loops cut, chord edits, debits, errors', opt, async () => {
+  const { before, after } = await scenario(2001, async (F) => {
+    const old = await F.user(-400 * D);                       // owns the dated rows below; not new
+    const jobFor = {};
+    let pos = 0;
+    const list0 = await F.list(old, -400 * D);                // all-time +1 (its songs are dated below)
+    const cuts = { now: 1, h23_5: 2, h24: 4, h24_5: 8, d6_5: 16, d7: 32, d7_5: 64, future: 128 };
+    for (const [k, ms] of Object.entries(EDGES)) {
+      await F.user(ms);
+      const j = await F.job({ status: 'failed', createdMs: ms, code: 'EDGE_CODE' });
+      jobFor[k] = j;
+      await F.debit(j, old, ms, { trial: k === 'd6_5', restored: k === 'h24_5' });
+      await F.list(old, ms);
+      await F.song(list0, pos++, ms);
+      await F.lr(j, 'done', cuts[k], ms);
+      await F.chord(old, j, ms);
+    }
+    await F.lr(jobFor.h23_5, 'failed', 256, -H);              // failed loop request: counted, loops not
+    // UNION ALL: a second failed link song with the SAME created_at as another (d6_5).
+    await F.job({ status: 'failed', createdMs: EDGES.d6_5, code: 'EDGE_CODE' });
+  });
+  // old + one user per edge up to now (the +1 ms one has not signed up yet).
+  assert.deepEqual(delta(after.users, before.users), { total: 1 + UP_TO_NOW.length, new24h: IN_24H.length, new7d: IN_7D.length });
+  assert.equal(after.activation.inFirstWeek - before.activation.inFirstWeek, IN_7D.length);
+  assert.equal(after.activation.users - before.activation.users, 1 + UP_TO_NOW.length);
+  assert.equal(after.activation.activated - before.activation.activated, 0);
+  assert.deepEqual(delta(after.usage, before.usage), {
+    setListsTotal: 1 + UP_TO_NOW.length,   // list0 + one per edge up to now
+    setLists7d: IN_7D.length,
+    setListSongsTotal: UP_TO_NOW.length,
+    loopRequests7d: IN_7D.length + 1,
+    loopsCut7d: 1 + 2 + 4 + 8 + 16,
+    chordEditsTotal: UP_TO_NOW.length,
+    chordEdits7d: IN_7D.length,
+  });
+  const cost = delta(
+    { debits24h: after.cost.debits24h, debits7d: after.cost.debits7d, trial: after.cost.trialDebits7d, restored: after.cost.restored7d },
+    { debits24h: before.cost.debits24h, debits7d: before.cost.debits7d, trial: before.cost.trialDebits7d, restored: before.cost.restored7d },
+  );
+  assert.deepEqual(cost, { debits24h: IN_24H.length, debits7d: IN_7D.length, trial: 1, restored: 1 }, 'of 5 debits in 7 d, 1 trial and 1 restored');
+  assert.deepEqual(after.errors.failed7dByCode.find((e) => e.code === 'EDGE_CODE'), { code: 'EDGE_CODE', count: IN_7D.length + 1 });
+  // Songs: 6 failed link songs in 7 d (incl. the same-timestamp twin), 2 in 24 h.
+  assert.deepEqual(delta(after.songs['7d'].byFinal, before.songs['7d'].byFinal), { done: 0, failed: 6, expired: 0, in_flight: 0 });
+  assert.deepEqual(delta(after.songs['24h'].bySource, before.songs['24h'].bySource), { link: 2, file: 0 });
+});
+
+test('edges: songs by window (jobs and library entries), median time to done (asymmetric samples, retried job)', opt, async () => {
+  // Done songs at every edge, completion `secs` after creation. The h23_5 job also has an
+  // EARLIER completion event (a retried upload): the median must use the LAST one.
+  const SECS = { now: 10, h23_5: 30, h24: 1000, h24_5: 50, d6_5: 70, d7: 5000, d7_5: 9000, future: 7000 };
+  const { before, after } = await scenario(2002, async (F) => {
+    const owner = await F.user(-400 * D);
+    for (const [k, ms] of Object.entries(EDGES)) {
+      const j = await F.job({ kind: 'file', status: 'done', createdMs: ms });
+      await F.event(j, 'uploading', 'completed', ms + SECS[k] * 1000);
+      if (k === 'h23_5') await F.event(j, 'uploading', 'completed', ms + 5000);
+      await F.entry(owner, 'link', ms);                      // swept songs: expired, by edge
+    }
+  });
+  assert.equal(before.songs['24h'].medianSecondsToDone, null, 'the era is empty before the scenario');
+  // 24 h: samples now=10, h23_5=30 -> 20.  7 d: 10, 30, 1000, 50, 70 -> 50.
+  assert.equal(after.songs['24h'].medianSecondsToDone, 20);
+  assert.equal(after.songs['7d'].medianSecondsToDone, 50);
+  assert.deepEqual(delta(after.songs['24h'], before.songs['24h']), {
+    created: 4, bySource: { link: 2, file: 2 }, byFinal: { done: 2, failed: 0, expired: 2, in_flight: 0 },
+    failureRate: 0, medianSecondsToDone: 20,
+  });
+  assert.deepEqual(delta(after.songs['7d'].byFinal, before.songs['7d'].byFinal), { done: 5, failed: 0, expired: 5, in_flight: 0 });
+  assert.deepEqual(delta(after.songs['7d'].bySource, before.songs['7d'].bySource), { link: 5, file: 5 });
+});
+
+test('expired vs in flight, and the library de-duplication matches on user AND created_at', opt, async () => {
+  const { before, after } = await scenario(2003, async (F) => {
+    const a = await F.user(-400 * D);
+    const b = await F.user(-400 * D);
+    const other = await F.user(-400 * D);
+    const shell = await F.user(-400 * D);
+    // a: a live song at -2 d and a swept one at -3 d: the entry is NOT the live song's (other created_at).
+    await F.job({ status: 'done', createdMs: -2 * D, owner: a });
+    await F.entry(a, 'link', -3 * D);
+    // b's swept song shares its created_at with OTHER's live song: still b's own song.
+    await F.job({ status: 'done', createdMs: -4 * D, owner: other });
+    await F.entry(b, 'file', -4 * D);
+    // an anonymised shell and its own library entry: one expired song.
+    await F.job({ status: 'done', createdMs: -5 * D, owner: shell, purged: true });
+    await F.entry(shell, 'link', -5 * D);
+    // songs still in flight past their retention (and one anonymised): in flight, never expired.
+    await F.job({ status: 'queued', createdMs: -3 * D, expiresMs: -2 * D });
+    await F.job({ status: 'separating', createdMs: -3 * D, purged: true });
+  });
+  assert.deepEqual(delta(after.songs['7d'].byFinal, before.songs['7d'].byFinal), { done: 2, failed: 0, expired: 3, in_flight: 2 });
+  assert.equal(after.songs['7d'].created - before.songs['7d'].created, 7);
+  assert.deepEqual(delta(after.songs['7d'].bySource, before.songs['7d'].bySource), { link: 6, file: 1 });
+});
+
+test('activation edges: 7 days after signup exactly, 6.5 / 7.5 days, library entries, a retried completion', opt, async () => {
+  const S = -30 * D; // every user signs up 30 days before now
+  const { before, after } = await scenario(2004, async (F) => {
+    const done = async (u, completionMs, extraMs) => {
+      const j = await F.job({ status: 'done', createdMs: S + D, owner: u });
+      await F.event(j, 'uploading', 'completed', S + completionMs);
+      if (extraMs !== undefined) await F.event(j, 'uploading', 'completed', S + extraMs);
+    };
+    await done(await F.user(S), 6.5 * D);              // activated
+    await done(await F.user(S), 7.5 * D);              // not
+    await done(await F.user(S), 7 * D);                // activated (exactly 7 d)
+    await done(await F.user(S), 8 * D, 6 * D);         // last completion 8 d: not (first one 6 d)
+    await F.entry(await F.user(S), 'link', S + 7 * D);       // activated (exactly 7 d)
+    await F.entry(await F.user(S), 'link', S + 6.5 * D);     // activated
+    await F.entry(await F.user(S), 'link', S + 7.5 * D);     // not
+  });
+  assert.equal(after.activation.users - before.activation.users, 7);
+  assert.equal(after.activation.activated - before.activation.activated, 4);
+  assert.equal(after.activation.inFirstWeek - before.activation.inFirstWeek, 0);
+});
+
+test('plans: active plans only, by price then code; live = active, trialing, past_due created by now', opt, async () => {
+  const { before, after } = await scenario(2005, async (F) => {
+    await F.plan('aa-kpi-dear', 99_999_999, true);    // first by code, last by price
+    await F.plan('zz-kpi-cheap', 1, true);             // last by code, second by price
+    await F.plan('ab-kpi-off', 2, false);              // inactive: never listed
+    const u = async () => F.user(-400 * D);
+    await F.sub(await u(), 'aa-kpi-dear', 'trialing', -D);
+    await F.sub(await u(), 'aa-kpi-dear', 'active', 0);          // exactly now: live
+    await F.sub(await u(), 'aa-kpi-dear', 'past_due', -2 * D);
+    await F.sub(await u(), 'aa-kpi-dear', 'active', 1);          // after now: not
+    await F.sub(await u(), 'aa-kpi-dear', 'canceled', -D);
+    await F.sub(await u(), 'aa-kpi-dear', 'incomplete', -D);
+    await F.sub(await u(), 'aa-kpi-dear', 'paused', -D);
+    await F.sub(await u(), 'ab-kpi-off', 'active', -D);
+  });
+  const codes = before.cost.plans.map((p) => p.code);
+  assert.deepEqual(codes.slice(0, 3), ['free', 'pro', 'studio']);
+  assert.deepEqual(after.cost.plans.map((p) => p.code), ['free', 'zz-kpi-cheap', ...codes.slice(1), 'aa-kpi-dear']);
+  assert.deepEqual(after.cost.plans.at(-1), { code: 'aa-kpi-dear', liveSubscriptions: 3 });
+  assert.deepEqual(after.cost.plans[1], { code: 'zz-kpi-cheap', liveSubscriptions: 0 });
+});

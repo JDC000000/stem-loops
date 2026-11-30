@@ -56,6 +56,16 @@ function SongsTable({ w }: { w: { '24h': SongWindow; '7d': SongWindow } }) {
   );
 }
 
+/** What the page shows when a statement hit the statement timeout (Postgres 57014). */
+export function KpiTimedOut({ seconds }: { seconds: number }) {
+  return (
+    <main className={styles.page}>
+      <h1>Beta KPIs</h1>
+      <p data-kpi="timeout">Timed out: the figures took longer than {seconds} s. Reload to try again.</p>
+    </main>
+  );
+}
+
 export function KpiView({ k, sentryUrl }: { k: Kpis; sentryUrl: string | null }) {
   return (
     <main className={styles.page}>

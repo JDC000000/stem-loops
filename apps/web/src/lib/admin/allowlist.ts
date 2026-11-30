@@ -37,3 +37,30 @@ export function isAdminEmail(
   if (!want) return false;
   return parseAdminEmails(raw).includes(want);
 }
+
+/**
+ * The only fields of a VERIFIED Supabase auth user (from `auth.getUser()`) the gate reads.
+ * `email` is the account's auth email, which the user cannot set without Supabase confirming
+ * it; `user_metadata` (name, full_name, any "email" in it) is user-writable from the browser
+ * and is NEVER consulted.
+ */
+export type AdminGateUser = { email?: unknown; email_confirmed_at?: unknown } | null | undefined;
+
+/**
+ * True only for a verified auth user whose email is CONFIRMED (`email_confirmed_at` set) and on
+ * the allowlist. An unconfirmed address never passes, whatever the project's "Confirm email"
+ * setting is: otherwise anyone could register a listed address that has no account yet.
+ *
+ * DRIFT: src/middleware.ts keeps an import-free copy (`adminSessionAllowed`); the two are
+ * compared over a matrix in test/admin-kpi-gate.test.mjs.
+ */
+export function isAdminAuthUser(
+  user: AdminGateUser,
+  raw: string | undefined = process.env[ADMIN_EMAILS_ENV],
+): boolean {
+  if (!user) return false;
+  const confirmed = user.email_confirmed_at;
+  if (typeof confirmed !== 'string' || confirmed.trim() === '') return false;
+  // isAdminEmail refuses anything that is not a string.
+  return isAdminEmail(user.email as string | null | undefined, raw);
+}

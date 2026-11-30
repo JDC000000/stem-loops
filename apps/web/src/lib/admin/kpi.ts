@@ -5,6 +5,10 @@
 // write would fail in Postgres). No statement returns an email, a song title, a link, a file
 // name or a user id: only counts, medians, plan codes, error codes and klangio cycle dates.
 //
+// Bounded: SET LOCAL statement_timeout (STATEMENT_TIMEOUT_MS) right after the SET TRANSACTION, so a
+// slow aggregate or a lock wait fails with 57014 and the page says "Timed out" instead of
+// holding one of the shared pool's connections for as long as the query runs.
+//
 // Every window is relative to `now` (a parameter, so tests are deterministic): "24h" means
 // now - 24 h < created_at <= now, "7d" means now - 7 days < created_at <= now.
 //
@@ -22,6 +26,17 @@ type Query = (text: string, params?: unknown[]) => Promise<{ rows: any[] }>;
 export type KpiDb = { tx: <T>(fn: (c: { query: Query }) => Promise<T>) => Promise<T> };
 
 export const READ_ONLY_TX = 'SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY';
+/** Every statement of the page's transaction is cancelled after this long (Postgres 57014). */
+export const STATEMENT_TIMEOUT_MS = 5000;
+/** Second statement of the transaction: SET LOCAL, so the pooled connection gets it back unset. */
+export const STATEMENT_TIMEOUT_SQL = `SET LOCAL statement_timeout = ${STATEMENT_TIMEOUT_MS}`;
+/** Postgres `query_canceled`: what a statement past statement_timeout fails with. */
+export const QUERY_CANCELED = '57014';
+
+/** True for the error a statement cancelled by statement_timeout throws. */
+export function isStatementTimeout(e: unknown): boolean {
+  return typeof e === 'object' && e !== null && (e as { code?: unknown }).code === QUERY_CANCELED;
+}
 export const PURGED_MARKER = 'purged';
 
 export type Window = '24h' | '7d';
@@ -261,6 +276,7 @@ export async function loadKpis(
   const p = [now.toISOString()];
   const base = await database.tx(async (c) => {
     await c.query(READ_ONLY_TX);
+    await c.query(STATEMENT_TIMEOUT_SQL);
     const users = (await c.query(USERS_SQL, p)).rows[0];
     const songs = (await c.query(SONGS_SQL, p)).rows;
     const median = (await c.query(MEDIAN_SQL, p)).rows[0];

@@ -1,10 +1,14 @@
-// /admin/kpi — the Jon-only gate. EXECUTES the real page module (real lib/admin/gate.ts and
+// /admin/kpi — the Jon-only gate in the page (defence in depth behind src/middleware.ts, see
+// admin-kpi-middleware.test.mjs). EXECUTES the real page module (real lib/admin/gate.ts and
 // lib/admin/allowlist.ts, reading the live ADMIN_EMAILS env; nothing injected) with only the
-// session (getUser), the database and next/navigation stubbed. No DB, no network.
+// Supabase server client (its auth.getUser()), the database and next/navigation stubbed. No DB,
+// no network.
 //
-// Contract: signed out, signed in but not on the allowlist, and ANYONE while ADMIN_EMAILS is
-// missing or blank get notFound() (Next's 404), and the database is never touched. The admin
-// gets the page (HTTP 200) built from the aggregates. Never 403, never a /login redirect.
+// Contract: signed out, signed in but not on the allowlist, an UNCONFIRMED email, a user whose
+// user_metadata / display name claims the admin address, and ANYONE while ADMIN_EMAILS is missing
+// or blank get notFound() (Next's 404), and the database is never touched. The admin (verified,
+// confirmed, listed) gets the page built from the aggregates; a statement timeout renders
+// "Timed out". Never 403, never a /login redirect.
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
@@ -23,16 +27,25 @@ const graph = buildModuleGraph({
   name: 'admin-kpi-gate',
   entries: ['app/admin/kpi/page.tsx', 'lib/admin/allowlist.ts', 'lib/admin/kpi.ts'],
   overrides: {
-    'lib/auth/supabase.ts': `export const getUser = async () => {
-        globalThis.__getUserCalls++;
-        if (globalThis.__userThrows) throw new Error('supabase down');
-        return globalThis.__user;
+    // The VERIFIED user, as supabase-js auth.getUser() returns it (raw User: email,
+    // email_confirmed_at, user_metadata). Nothing else of lib/auth/supabase is used by the gate.
+    'lib/auth/supabase.ts': `export const createServerClient = async () => {
+        if (globalThis.__clientThrows) throw new Error('NEXT_PUBLIC_SUPABASE_URL is not set');
+        return { auth: { getUser: async () => {
+          globalThis.__getUserCalls++;
+          if (globalThis.__userThrows) throw new Error('supabase down');
+          return globalThis.__authResult ?? { data: { user: globalThis.__user }, error: null };
+        } } };
       };`,
     // Any query: zero rows / a row whose every column is 0. Records that the DB was reached.
     'lib/db.ts': `const ZERO = new Proxy({}, { get: (_t, k) => (k === 'then' ? undefined : 0) });
       export const db = { tx: async (fn) => {
         globalThis.__txCalls++;
-        return fn({ query: async (t) => { globalThis.__queries.push(t); return { rows: [ZERO] }; } });
+        return fn({ query: async (t) => {
+          globalThis.__queries.push(t);
+          if (globalThis.__queryError && globalThis.__queries.length === 3) throw globalThis.__queryError;
+          return { rows: [ZERO] };
+        } });
       } };`,
   },
   packages: {
@@ -44,6 +57,7 @@ const graph = buildModuleGraph({
   },
 });
 const page = await import(graph.url('app/admin/kpi/page.tsx'));
+const gate = await import(graph.url('lib/admin/gate.ts'));
 const allow = await import(graph.url('lib/admin/allowlist.ts'));
 const kpi = await import(graph.url('lib/admin/kpi.ts'));
 
@@ -52,7 +66,10 @@ beforeEach(() => {
   savedEnv = process.env.ADMIN_EMAILS;
   globalThis.__getUserCalls = 0;
   globalThis.__userThrows = false;
+  globalThis.__clientThrows = false;
+  globalThis.__authResult = null;
   globalThis.__user = null;
+  globalThis.__queryError = null;
   globalThis.__txCalls = 0;
   globalThis.__queries = [];
   globalThis.__notFound = 0;
@@ -63,7 +80,8 @@ afterEach(() => {
   else process.env.ADMIN_EMAILS = savedEnv;
 });
 
-const signedIn = (email) => ({ user_id: 'u-1', email });
+const CONFIRMED = '2026-01-01T00:00:00Z';
+const signedIn = (email, extra = {}) => ({ id: 'u-1', email, email_confirmed_at: CONFIRMED, user_metadata: {}, ...extra });
 
 async function expect404() {
   await assert.rejects(() => page.default(), (e) => e.digest === 'NEXT_NOT_FOUND', 'expected notFound() (404)');
@@ -111,10 +129,42 @@ test('near-miss emails are not admins (no prefix, suffix or domain match)', asyn
   }
 });
 
-test('Supabase failing (getUser throws): 404, not a 500', async () => {
+test('Supabase failing (getUser throws, the client cannot be built, or it answers an error): 404, not a 500', async () => {
   process.env.ADMIN_EMAILS = ADMIN;
   globalThis.__userThrows = true;
   await expect404();
+  globalThis.__userThrows = false;
+  globalThis.__clientThrows = true;
+  globalThis.__notFound = 0;
+  await expect404();
+  globalThis.__clientThrows = false;
+  globalThis.__authResult = { data: { user: signedIn(ADMIN) }, error: { message: 'bad_jwt' } };
+  globalThis.__notFound = 0;
+  await expect404();
+});
+
+test('SPOOF: a non-admin whose user_metadata name / full_name / email and display_name are the admin address: 404', async () => {
+  process.env.ADMIN_EMAILS = ADMIN;
+  globalThis.__user = signedIn('tester@example.test', {
+    display_name: ADMIN,
+    user_metadata: { name: ADMIN, full_name: ADMIN, email: ADMIN, display_name: ADMIN },
+  });
+  await expect404();
+});
+
+test('UNCONFIRMED: the allowlisted email with no email_confirmed_at (null, missing, blank, not a string): 404', async () => {
+  process.env.ADMIN_EMAILS = ADMIN;
+  for (const c of [null, undefined, '', '  ', 0, true]) {
+    globalThis.__user = signedIn(ADMIN, { email_confirmed_at: c, confirmed_at: CONFIRMED });
+    globalThis.__notFound = 0;
+    await expect404();
+  }
+});
+
+test('getAdminUser hands the page the user id only: no email, no name', async () => {
+  process.env.ADMIN_EMAILS = ADMIN;
+  globalThis.__user = signedIn(ADMIN, { user_metadata: { name: 'Jon' } });
+  assert.deepEqual(await gate.getAdminUser(), { user_id: 'u-1' });
 });
 
 // ═══ the admin ═══════════════════════════════════════════════════════════════
@@ -126,6 +176,7 @@ test('the admin gets the page (200): one read-only transaction, the KPI sections
   assert.equal(globalThis.__notFound, 0);
   assert.equal(globalThis.__txCalls, 1);
   assert.equal(globalThis.__queries[0], kpi.READ_ONLY_TX);
+  assert.equal(globalThis.__queries[1], kpi.STATEMENT_TIMEOUT_SQL, 'the statement timeout is the second statement');
   const html = renderToStaticMarkup(el);
   for (const h of ['Users', 'Songs', 'Activation', 'Weekly practising users', 'Usage', 'Cost and quota', 'Errors']) {
     assert.match(html, new RegExp(`<h2>${h}</h2>`), `missing section ${h}`);
@@ -151,6 +202,35 @@ test('force-dynamic, never cached, and noindex/nofollow', () => {
   assert.equal(page.revalidate, 0);
   assert.equal(page.metadata?.robots?.index, false);
   assert.equal(page.metadata?.robots?.follow, false);
+  assert.equal(page.metadata?.robots?.nocache, true);
+});
+
+// ═══ statement timeout ═══════════════════════════════════════════════════════
+
+test('a statement cancelled by statement_timeout (57014) renders "Timed out", not a hang or a 500', async () => {
+  process.env.ADMIN_EMAILS = ADMIN;
+  globalThis.__user = signedIn(ADMIN);
+  globalThis.__queryError = Object.assign(new Error('canceling statement due to statement timeout'), { code: '57014' });
+  const html = renderToStaticMarkup(await page.default());
+  assert.match(html, /<p data-kpi="timeout">Timed out: the figures took longer than 5 s\. Reload to try again\.<\/p>/);
+  assert.match(html, /<h1>Beta KPIs<\/h1>/);
+  assert.doesNotMatch(html, /<h2>/, 'no figures with a timed-out load');
+});
+
+test('any other database error is NOT swallowed as a timeout', async () => {
+  process.env.ADMIN_EMAILS = ADMIN;
+  globalThis.__user = signedIn(ADMIN);
+  globalThis.__queryError = Object.assign(new Error('relation does not exist'), { code: '42P01' });
+  await assert.rejects(() => page.default(), /relation does not exist/);
+});
+
+test('statement timeout constants: SET LOCAL, 5000 ms; isStatementTimeout matches 57014 only', () => {
+  assert.equal(kpi.STATEMENT_TIMEOUT_MS, 5000);
+  assert.equal(kpi.STATEMENT_TIMEOUT_SQL, 'SET LOCAL statement_timeout = 5000');
+  assert.equal(kpi.isStatementTimeout({ code: '57014' }), true);
+  for (const e of [{ code: '57P01' }, { code: 57014 }, new Error('57014'), null, undefined, '57014']) {
+    assert.equal(kpi.isStatementTimeout(e), false, String(e?.code ?? e));
+  }
 });
 
 // ═══ the pure helpers ════════════════════════════════════════════════════════
@@ -160,6 +240,16 @@ test('parseAdminEmails: splits on commas and whitespace, lower-cases, drops toke
   assert.deepEqual(allow.parseAdminEmails(undefined), []);
   assert.deepEqual(allow.parseAdminEmails(null), []);
   assert.deepEqual(allow.parseAdminEmails(''), []);
+});
+
+test('isAdminAuthUser: confirmed + listed only; user_metadata never read', () => {
+  assert.equal(allow.isAdminAuthUser({ email: 'a@x.test', email_confirmed_at: CONFIRMED }, 'a@x.test'), true);
+  assert.equal(allow.isAdminAuthUser({ email: 'a@x.test', email_confirmed_at: null }, 'a@x.test'), false);
+  assert.equal(allow.isAdminAuthUser({ email: 'a@x.test', email_confirmed_at: ' ' }, 'a@x.test'), false);
+  assert.equal(allow.isAdminAuthUser({ email: 'b@x.test', email_confirmed_at: CONFIRMED, user_metadata: { email: 'a@x.test' } }, 'a@x.test'), false);
+  assert.equal(allow.isAdminAuthUser({ email: 42, email_confirmed_at: CONFIRMED }, '42@x'), false);
+  assert.equal(allow.isAdminAuthUser(null, 'a@x.test'), false);
+  assert.equal(allow.isAdminAuthUser(undefined, 'a@x.test'), false);
 });
 
 test('isAdminEmail: explicit raw, non-string and blank emails', () => {

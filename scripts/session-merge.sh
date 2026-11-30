@@ -1,5 +1,10 @@
 #!/usr/bin/env bash
-# session-merge.sh v1.2 (2026-11-28, 24A, Jon L12 = LEDGER-24A row 67: FREEZE_AT moved to 2026-11-30T01:00Z, so apps/** merges are
+# session-merge.sh v1.5 (2026-11-30, 25A, Jon, LEDGER-25A row 83): the separate A/B merge time blocks are gone (A_BLOCKS removed): an A or a B session may claim at any time when no other
+#   CLAIM/DEPLOY is live and the 40-min window touches no DEPLOY slot. ALLOW_WINDOW is obsolete: still accepted (any value), ignored, never required. Freeze, ack, claim lock, gates, exit codes unchanged.
+#   v1.4 (2026-11-30, 25A, Jon, LEDGER-25A row 69): FREEZE_END = 2026-11-30T17:00Z (the apps/** freeze ended early at Jon's request; mechanism, FREEZE_AT and BLOCKER unchanged).
+#   v1.3 (2026-11-30, 25A, platform audit F-V1 ii): the freeze also covers packages/** and root lockfiles (web builds
+#   from @stem-loops/types; a packages/ or pnpm-lock.yaml merge ships a changed web build). FREEZE_AT/FREEZE_END unchanged.
+#   v1.2 (2026-11-28, 24A, Jon L12 = LEDGER-24A row 67: FREEZE_AT moved to 2026-11-30T01:00Z, so apps/** merges are
 #   open until Sun 11-29 18:00 Vancouver and frozen until Wed 12-02 18:00). v1.1 (2026-11-28, session 24A, Jon L6 = LEDGER-24A row 10: PROTOCOL 2026-11-28 valid to 12-19T00:00Z, freeze end
 #   12-03T01:00Z, CI watch 40 min, shared-file warning). v1.0 (2026-11-25, session 23A) — ONE gated merge for an A or a B session. Port of merge1-B.sh v2.5 (22B for 23B+,
 # sha256 fd91a6a5…c45c0a) with the #414 protocol made symmetric and an unread-note ACK guard. Run it in the FOREGROUND.
@@ -9,15 +14,14 @@
 #   Two different review files are required (standing approval A1). It wraps the canonical gate (scripts/or4-merge.sh, re-fetched from
 #   v3/main right before DRY_RUN) and adds NO merge route and loosens no gate check.
 # Env: SESSION_TAG (required, ^[0-9]{2}[AB]$) · BASE (default /home/claude/s23) · JON_ROW (default 95 = M-SA D-6 row; set Jon's own row
-#   for a PR that needs one) · ALLOW_WINDOW=<#414 comment id> where the OTHER session agreed to let this one claim across the A/B block
-#   rule (it never waives a DEPLOY slot, the freeze or a live claim) · BLOCKER=<issue no.> to merge an apps/** PR after the freeze ·
+#   for a PR that needs one) · ALLOW_WINDOW=<anything> OBSOLETE since v1.5 (there is no A/B block rule left to waive; accepted and
+#   ignored so old commands keep working; it never waived a DEPLOY slot, the freeze or a live claim) · BLOCKER=<issue no.> to merge an apps/** PR after the freeze ·
 #   ACK_SINCE=<ISO time> cutoff for the unread-note guard (default: the oldest comment of the two-page window).
 # Tags: 23A/23B-style or Jon ("DEPLOY Jon <sha7> until …" ended by "RELEASE DEPLOY Jon …" or "RELEASE Jon …"). Untagged CLAIM/DEPLOY
 #   lines count as another session's and last until their "until"; a RELEASE without a session tag releases nothing.
-# Protocol (see the CONFIG section): an A session may claim only when its whole 40-min claim window fits inside an A block; a B session
-#   only when its window touches no A block; both refuse a window touching a DEPLOY slot and another session's live CLAIM/DEPLOY
+# Protocol (see the CONFIG section): an A or a B session may claim at any time (v1.5), but refuses a window touching a DEPLOY slot and another session's live CLAIM/DEPLOY
 #   (live until its "until", or 40 min after posting if none; 120 min if the "until" cannot be parsed — fail closed) unless that
-#   session posted a later RELEASE. Freeze: any session's PR with an apps/ file, from FREEZE_AT until FREEZE_END, unless BLOCKER= is set.
+#   session posted a later RELEASE. Freeze: any session's PR with an apps/ or packages/ file or a root lockfile (FROZEN_RE), from FREEZE_AT until FREEZE_END, unless BLOCKER= is set.
 # Shared files (v1.1): before claiming, prints "WARNING: open PR #N also changes: <files>" for every other open PR sharing a changed file
 #   (a warning only; never refuses; the gate's overlap guard still applies).
 # Unread-note guard: before claiming (and again before the gate), every #414 comment of the last two pages whose first line starts with
@@ -38,10 +42,9 @@ set -uo pipefail
 # All times UTC, "HH:MM HH:MM" = [start, end) on every day.
 PROTOCOL_ID="PROTOCOL 2026-11-28"
 PROTOCOL_VALID_TO=2026-12-19T00:00:00Z
-A_BLOCKS=("15:00 17:00" "21:00 22:00")      # A merge blocks: 08:00–10:00 and 14:00–15:00 Vancouver
 DEPLOY_SLOTS=("18:00 18:30" "23:00 23:30")  # DEPLOY slots from 11:00 and 16:00 Vancouver, kept clear for 30 min
-FREEZE_AT=2026-11-30T01:00:00Z              # apps/** freeze: Sun 2026-11-29 18:00 Vancouver (Jon L12, LEDGER-24A row 67; was 11-27 23:00Z) …
-FREEZE_END=2026-12-03T01:00:00Z             # … to Wed 2026-12-02 18:00 Vancouver, the end of the beta no-deploy window: [FREEZE_AT, FREEZE_END)
+FREEZE_AT=2026-11-30T01:00:00Z              # apps/**, packages/** + root lockfile freeze: Sun 2026-11-29 18:00 Vancouver (Jon L12, LEDGER-24A row 67; was 11-27 23:00Z) …
+FREEZE_END=2026-11-30T17:00:00Z             # … ended early at Jon's request, 11-30 09:52 Vancouver, LEDGER-25A row 69 (Mon 10:00 Vancouver; was 12-03T01:00Z): [FREEZE_AT, FREEZE_END)
 CLAIM_SECS=2400                             # a claim lasts 40 min
 CI_WATCH_SECS=2400                          # wait up to 40 min for PR / main CI to complete (Chromium e2e takes 20–25 min)
 # ============================================================================================================
@@ -92,7 +95,6 @@ P=$1; RS=$2
 RV1=$(realpath -e "$3") && RV2=$(realpath -e "$4") || { echo "review file missing"; exit 2; }
 [ "$RV1" != "$RV2" ] || { echo "two different review files are required (A1)"; exit 2; }
 [[ "$RS" =~ ^[0-9a-f]{40}$ ]] || { echo "reviewed sha must be the full 40-hex SHA"; exit 2; }
-[ -z "${ALLOW_WINDOW:-}" ] || [[ "$ALLOW_WINDOW" =~ ^[0-9]+$ ]] || { echo "ALLOW_WINDOW must be a #414 comment id"; exit 2; }
 [ -z "${BLOCKER:-}" ] || [[ "$BLOCKER" =~ ^[0-9]+$ ]] || { echo "BLOCKER must be an issue number"; exit 2; }
 CUT=""; if [ -n "${ACK_SINCE:-}" ]; then CUT=$(date -u -d "$ACK_SINCE" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null) || { echo "ACK_SINCE is not a date: $ACK_SINCE"; exit 2; }; fi
 mkdir -p "$BASE/reviews"; touch "$L"
@@ -133,17 +135,15 @@ other_live(){ # prints the first live CLAIM/DEPLOY of another session, if any
       [ "$t" -le "$(expiry "$ca" "$ln")" ] && { echo "$ln"; return 0; };; esac; done <<<"$lines"
   return 1; }
 window_bad(){ # $1 start, $2 end (epochs, [start,end)) → prints why the window is not ours to use; rc 0 = refused
-  local s0=$1 e0=$2 d day s e w inside=0; d=$(date -u -d "@$s0" +%F)
+  local s0=$1 e0=$2 d day s e w; d=$(date -u -d "@$s0" +%F)
   [ "$s0" -lt "$(epoch $PROTOCOL_VALID_TO)" ] || { echo "$PROTOCOL_ID expired at $PROTOCOL_VALID_TO (renew the CONFIG section by PR)"; return 0; }
   for day in "$(date -u -d "$d -1 day" +%F)" "$d" "$(date -u -d "$d +1 day" +%F)"; do
     for w in "${DEPLOY_SLOTS[@]}"; do set -- $w; s=$(epoch "${day}T$1:00Z"); e=$(epoch "${day}T$2:00Z")
       [ "$s0" -lt "$e" ] && [ "$e0" -gt "$s" ] && { echo "DEPLOY slot ${day}T$1Z–$2Z"; return 0; }; done
-    for w in "${A_BLOCKS[@]}"; do set -- $w; s=$(epoch "${day}T$1:00Z"); e=$(epoch "${day}T$2:00Z")
-      if [ "$SIDE" = B ]; then [ -z "${ALLOW_WINDOW:-}" ] && [ "$s0" -lt "$e" ] && [ "$e0" -gt "$s" ] && { echo "A block ${day}T$1Z–$2Z"; return 0; }
-      else [ "$s0" -ge "$s" ] && [ "$e0" -le "$e" ] && inside=1; fi; done; done
-  [ "$SIDE" = A ] && [ "$inside" = 0 ] && [ -z "${ALLOW_WINDOW:-}" ] && { echo "outside every A block (${A_BLOCKS[*]} UTC)"; return 0; }
+  done
   return 1; }
-# the freeze covers apps/** only (WORKPLAN §3): a PR with no apps/ file (e.g. docs/perf, packages/) is not frozen
+# the freeze covers apps/**, packages/** and root lockfiles (v1.3, audit F-V1 ii): a PR with none of them (e.g. docs/, scripts/) is not frozen
+FROZEN_RE='^(apps/|packages/)|^(package-lock\\.json|pnpm-lock\\.yaml|yarn\\.lock|uv\\.lock|poetry\\.lock|requirements[^/]*\\.txt)$'
 frozen(){ local t; t=$(now); [ "$t" -ge "$(epoch $FREEZE_AT)" ] && [ "$t" -lt "$(epoch $FREEZE_END)" ] && [ -z "${BLOCKER:-}" ] && [ "${APPS_FILES:-1}" != 0 ]; }
 # shared-file WARNING (never a refusal): names every other open PR that changes a file this PR changes. Unreadable listings are
 # reported and skipped; the gate's own overlap/hot-file guard (or4-merge.sh) still runs at DRY_RUN.
@@ -156,7 +156,7 @@ shared_warn(){ local mine others n f s
     [ -n "$s" ] && log "WARNING: open PR #$n also changes: $s"; done
   return 0; }
 protocol_block(){ local t; t=$(now); window_bad "$t" $((t+CLAIM_SECS)) && return 0
-  frozen && { echo "apps/** freeze since $FREEZE_AT (set BLOCKER=<issue>)"; return 0; }; return 1; }
+  frozen && { echo "apps/**, packages/** + root lockfile freeze since $FREEZE_AT (set BLOCKER=<issue>)"; return 0; }; return 1; }
 CLAIMED=0; DONE=0; TAKEN=0
 cleanup(){ if [ "$CLAIMED" = 1 ] && [ "$DONE" = 0 ]; then
     if [ "$TAKEN" = 1 ]; then post414 "INFO $ME #$P window abandoned (another session's claim is live; this is not a RELEASE)"; else post414 "RELEASE $ME #$P not merged (aborted)"; fi; fi
@@ -171,7 +171,7 @@ notes_gate(){ # $1 = "pre" (before claim) or "held" (claim held: release first);
     [ "$1" = held ] && fin "not merged (unread #414 note)"; exit 13; }
   return 0; }
 
-APPS_FILES=$(g "repos/$R/pulls/$P/files?per_page=100" --jq 'if length>=100 then 1 else [.[].filename|select(startswith("apps/"))]|length end') || APPS_FILES=1
+APPS_FILES=$(g "repos/$R/pulls/$P/files?per_page=100" --jq "if length>=100 then 1 else [.[].filename|select(test(\"$FROZEN_RE\"))]|length end") || APPS_FILES=1
 [[ "$APPS_FILES" =~ ^[0-9]+$ ]] || APPS_FILES=1
 shared_warn
 notes_gate pre

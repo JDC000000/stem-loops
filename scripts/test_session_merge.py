@@ -71,6 +71,8 @@ if path.startswith(R + "pulls?state=open") and method == "GET" and "open_prs" in
     out([{"number": n} for n in st["open_prs"]])
 if "/files" in path and "/pulls/" in path:
     n = path.split("/pulls/")[1].split("/")[0]
+    if "files_raw" in st:  # a listing call that "succeeds" with non-numeric output (jq bypassed)
+        save(); sys.stdout.write(st["files_raw"]); sys.exit(0)
     if n in st.get("pr_files", {}):
         out([{"filename": f} for f in st["pr_files"][n]])
     out([{"filename": f} for f in st.get("files", [])])
@@ -653,6 +655,14 @@ class Freeze(Harness):
     def test_files_listing_capped_fails_closed(self):
         many = [f"docs/{i}.md" for i in range(100)]
         self.assertRefused(self.run_sm("23B", at("17:00", self.AFTER), files=many), text="freeze")
+
+    def test_unreadable_listing_fails_closed(self):
+        # the listing line this freeze widening rewrote: a failed call (jq error on a null filename) counts as frozen ...
+        self.assertRefused(self.run_sm("23B", at("17:00", self.AFTER), files=[None]), text="freeze")
+        # ... and so does a call that exits 0 with a non-numeric answer (the numeric guard)
+        for raw in ("", "null", "abc", "-1"):
+            with self.subTest(raw=raw):
+                self.assertRefused(self.run_sm("23B", at("17:00", self.AFTER), files_raw=raw), text="freeze")
 
     def test_freeze_ends(self):
         # frozen in [11-27T23:00Z, 12-03T01:00Z): 00:50Z on 12-03 is frozen, 01:00Z and later are not (B windows clear of blocks/slots)

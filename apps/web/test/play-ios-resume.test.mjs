@@ -621,3 +621,138 @@ test('#565 M4: the old context\'s ready() RESOLVING after a rebuild does not app
   for (const v of c1.live()) assert.equal(v.outs[0]?.ctx, c1);
   engine.dispose();
 });
+
+// ─── PR #578 R1: the rest of prepareStretch's guards, and kickContext's ─────
+/** register()/ready() per context are held until the test settles them. */
+async function heldStretchRig({ holdReady = false } = {}) {
+  const ctxs = [];
+  const made = [];
+  const reg = new Map(); // ctx -> { res, rej }
+  const rdy = new Map(); // ctx -> [{ res, rej }]
+  const stretch = {
+    released: [],
+    register: (c) => new Promise((res, rej) => reg.set(c, { res, rej })),
+    create: (c) => { const n = node({ playbackRate: param(1), ctx: c }); made.push(n); return n; },
+    ready: (n) => holdReady
+      ? new Promise((res, rej) => { const l = rdy.get(n.ctx) ?? []; l.push({ res, rej }); rdy.set(n.ctx, l); })
+      : Promise.resolve(),
+    latencySec: (r) => (r === 1 ? 0 : 0.1),
+    release(n) { stretch.released.push(n); },
+  };
+  const engine = new WebAudioPlayEngine({
+    createAudioContext: (o) => { const c = new IosCtx(o); ctxs.push(c); return c; },
+    scheduleFrame: () => () => {},
+    stretch,
+  });
+  await engine.load(PLAYABLE_STEMS.map((name) => ({ name, bytes: new ArrayBuffer(8) })));
+  return { engine, stretch, ctxs, made, reg, rdy };
+}
+
+/** Block audio on c0, pick 0.75 (old prepare held), then the rebuild tap. */
+async function blockPickRebuild(r) {
+  const c0 = r.ctxs[0];
+  tap(() => r.engine.play());
+  tap(() => r.engine.pause());
+  c0.stuck = true;
+  c0.setState('interrupted');
+  tap(() => r.engine.play());
+  await sleep(RESUME_WATCH_MS + 100);
+  assert.equal(r.engine.getSnapshot().audioBlocked, true);
+  r.engine.setPlaybackRate(0.75);
+  await settle();
+  assert.ok(r.reg.has(c0), 'old register() pending');
+  tap(() => r.engine.play());
+  assert.equal(r.ctxs.length, 2);
+  const c1 = r.ctxs[1];
+  await settle();
+  assert.ok(r.reg.has(c1), 'new register() pending');
+  return { c0, c1 };
+}
+
+function assertStretchedOn(r, c1) {
+  const snap = r.engine.getSnapshot();
+  assert.equal(snap.status, 'playing');
+  assert.equal(snap.playbackRate, 0.75);
+  const live = c1.live();
+  assert.equal(live.length, PLAYABLE_STEMS.length);
+  for (const v of live) {
+    assert.equal(v.outs[0]?.ctx, c1, 'voice feeds a stretch node on the new context');
+    assert.ok(!r.stretch.released.includes(v.outs[0]), 'and that node is live');
+  }
+}
+
+test('#578 R1: a genuine ready() failure on the current context releases the built nodes and stops offering slow-down', async () => {
+  const r = await heldStretchRig({ holdReady: true });
+  const c0 = r.ctxs[0];
+  tap(() => r.engine.play());
+  r.engine.setPlaybackRate(0.75);
+  await settle();
+  r.reg.get(c0).res();
+  await settle();
+  const built = r.made.filter((n) => n.ctx === c0);
+  assert.equal(built.length, PLAYABLE_STEMS.length, 'nodes built before warming');
+  r.rdy.get(c0)[0].rej(new Error('worklet failed to warm'));
+  await sleep(5);
+  for (const n of built) assert.ok(r.stretch.released.includes(n), 'every built stretch node is released');
+  assert.equal(r.engine.canChangeSpeed, false);
+  const snap = r.engine.getSnapshot();
+  assert.equal(snap.playbackRate, 1);
+  assert.equal(snap.status, 'playing', 'normal speed keeps playing');
+  for (const v of c0.live()) assert.ok(!built.includes(v.outs[0]), 'voices bypass the released nodes');
+  r.engine.dispose();
+});
+
+test('#578 R1 F1: the OLD register() resolving after a rebuild builds nothing; the new context builds its own nodes', async () => {
+  const r = await heldStretchRig();
+  const { c0, c1 } = await blockPickRebuild(r);
+  r.reg.get(c0).res();
+  await sleep(5);
+  assert.equal(r.made.filter((n) => n.ctx === c0).length, 0, 'no stretch node created on the replaced context');
+  assert.equal(r.engine.getSnapshot().playbackRate, 1, 'still waiting for the new context');
+  r.reg.get(c1).res();
+  await sleep(5);
+  assert.equal(r.made.filter((n) => n.ctx === c1).length, PLAYABLE_STEMS.length);
+  assertStretchedOn(r, c1);
+  r.engine.dispose();
+});
+
+test('#578 R1 F2: the OLD register() rejecting while the new prepare is pending keeps the 0.75 pick', async () => {
+  const r = await heldStretchRig();
+  const { c0, c1 } = await blockPickRebuild(r);
+  r.reg.get(c0).rej(new Error('addModule on a closed context'));
+  await sleep(5);
+  let snap = r.engine.getSnapshot();
+  assert.equal(snap.status, 'playing');
+  assert.equal(snap.playbackRate, 1);
+  assert.equal(snap.speedPending, true, 'the 0.75 pick is still pending');
+  assert.equal(r.engine.canChangeSpeed, true);
+  r.reg.get(c1).res();
+  await sleep(5);
+  assertStretchedOn(r, c1);
+  r.engine.dispose();
+});
+
+test('#578 R1 F4: a late resume() rejection from the replaced context does not block the new one', async () => {
+  const r = await rig();
+  const c0 = r.ctx();
+  r.onPlay();
+  r.onPause();
+  let rejectOld = null;
+  c0.stuck = true;
+  c0.setState('interrupted');
+  c0.resume = function () { this.resumes.push(inGesture); return new Promise((_, rej) => { rejectOld = rej; }); };
+  r.onPlay();
+  await sleep(RESUME_WATCH_MS + 100);
+  assert.equal(r.engine.getSnapshot().audioBlocked, true);
+  assert.ok(rejectOld, 'old resume() pending');
+  r.onPlay(); // rebuild
+  assert.equal(r.ctxs.length, 2);
+  assert.ok(r.ctx().sounding());
+  rejectOld(Object.assign(new Error('NotAllowedError'), { name: 'NotAllowedError' }));
+  await sleep(5);
+  const snap = r.engine.getSnapshot();
+  assert.equal(snap.status, 'playing');
+  assert.ok(!snap.audioBlocked, 'the new, running context is not blocked');
+  assert.ok(r.ctx().sounding());
+  r.done();
+});

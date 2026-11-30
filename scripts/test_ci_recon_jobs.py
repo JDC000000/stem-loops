@@ -17,6 +17,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 CI = HERE.parent / ".github" / "workflows" / "ci.yml"
+SECRET_EXPR = re.compile(r"\$\{\{[^}]*\bsecrets\b")  # any expression reading secrets: dot, bracket or toJSON(secrets)
 SECRETS = ("STRIPE_SECRET_KEY", "STRIPE_PRICE_CREDITS_20", "STRIPE_PRICE_CREDITS_60", "STRIPE_PRICE_CREDITS_180")
 
 
@@ -75,10 +76,19 @@ class ReconJobs(unittest.TestCase):
 
     def test_pr_job_maps_no_secret_and_no_environment(self):
         c = code(self.pr)
-        self.assertNotIn("secrets.", c)
+        self.assertNotRegex(c, SECRET_EXPR)
         for s in SECRETS + ("DATABASE_URL",):
             self.assertNotRegex(c, re.compile(r"^\s+" + s + r":", re.M), s)
         self.assertNotRegex(c, re.compile(r"^\s+environment:", re.M), "the PR job must not reference an environment")
+
+    def test_only_the_stripe_job_can_see_a_stripe_secret(self):
+        # #576 R1 fable B1: no workflow-level secret mapping (it would reach every job, the PR job included), and no
+        # job but the push-only Stripe job reads any secret (GITHUB_TOKEN excepted: check-tsd-refs uses it)
+        text = CI.read_text()
+        self.assertNotRegex(code(text.split("\njobs:\n", 1)[0]), SECRET_EXPR, "no workflow-level secret mapping")
+        users = sorted(k for k, v in jobs(text).items()
+                       if SECRET_EXPR.search(code(v).replace("${{ secrets.GITHUB_TOKEN }}", "")))
+        self.assertEqual(users, ["credit-pack-price-recon-stripe"])
 
     def test_pr_job_runs_on_pull_request_only(self):
         self.assertRegex(code(self.pr), re.compile(r"^    if: github\.event_name == 'pull_request'\s*$", re.M))

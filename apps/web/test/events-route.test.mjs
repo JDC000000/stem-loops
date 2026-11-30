@@ -175,6 +175,9 @@ test('bad bodies: 400, nothing stored, the session never read', async () => {
     ['events not an array', { body: { events: ev('loop_set', null) } }],
     ['unknown name', { body: batch(ev('signup', null)) }],
     ['inherited name', { body: batch(ev('toString', null)) }],
+    ['inherited name with a word', { body: batch(ev('toString', 'yes')) }],
+    ['inherited constructor', { body: batch(ev('constructor', 'no')) }],
+    ['__proto__ as a name', { raw: true, body: '{"events":[{"name":"__proto__","prop":"yes"}]}' }],
     ['an id as a prop', { body: batch(ev('play_start', id)) }],
     ['a URL as a prop', { body: batch(ev('play_minutes', 'https://stem-loops.com/jobs/x')) }],
     ['a file name as a part', { body: batch(ev('part_mute', 'My Song.mp3')) }],
@@ -288,6 +291,16 @@ test('the limiter is bounded: at 10 000 live keys a new key evicts the OLDEST wi
   assert.equal(RL.admitEventsIp('k9999', t), false);
 });
 
+test('a key whose window RESTARTS moves to the newest end: eviction takes the truly oldest live window', () => {
+  const t0 = 7_000_000;
+  RL.admitEventsIp('k0', t0);
+  for (let i = 1; i < 10_000; i++) RL.admitEventsIp(`k${i}`, t0 + 30_000);
+  assert.equal(RL.admitEventsIp('k0', t0 + 60_000), true, 'k0 expired: a new window (count 1), now the newest');
+  assert.equal(RL.admitEventsIp('fresh', t0 + 60_000), true, 'at capacity: evicts the oldest live window, k1');
+  for (let i = 0; i < 29; i++) assert.equal(RL.admitEventsIp('k0', t0 + 60_000), true, `k0 #${i + 2}`);
+  assert.equal(RL.admitEventsIp('k0', t0 + 60_000), false, 'k0 kept its restarted window (it was not evicted)');
+});
+
 // ─── no table, DB faults, auth faults: silent ───────────────────────────────
 
 test('the table does not exist yet (42P01): 204, nothing to Sentry, nothing shown', async () => {
@@ -355,6 +368,14 @@ test('the database repeats the list: migration 046 CHECKs exactly these 7 names 
   const names = sql.match(/CHECK \(name IN \(([^)]*)\)\)/)[1].match(/'([a-z_]+)'/g).map((s) => s.slice(1, -1));
   assert.deepEqual(names, AL.PRACTICE_EVENT_NAMES);
   assert.match(sql, /CHECK \(prop IS NULL OR char_length\(prop\) <= 16\)/);
+});
+
+test('isAllowedEvent: only OWN event names; an inherited one is never on the list (and never throws)', () => {
+  for (const n of ['toString', 'constructor', 'hasOwnProperty', 'valueOf', '__proto__']) {
+    for (const p of [null, 'yes', 'x']) assert.equal(AL.isAllowedEvent(n, p), false, `${n} ${p}`);
+  }
+  assert.equal(AL.isAllowedEvent(42, 'yes'), false);
+  assert.equal(AL.isAllowedEvent('play_start', 'yes'), true);
 });
 
 test('parseEventBatch returns fresh {name, prop} objects (nothing else carried through)', () => {

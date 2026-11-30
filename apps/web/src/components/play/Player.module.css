@@ -186,6 +186,9 @@
   overscroll-behavior: contain;
 }
 
+/* The transpose reset's two labels: the long one except in the compact menu (QA-03). */
+.resetShort { display: none; }
+
 .menuItem {
   min-height: var(--touch-min, 44px);
   padding: 0 12px;
@@ -641,21 +644,23 @@
   line-height: 1;
 }
 
-/* ── QA-03 (#555): the ⋯ menu on short phones (320x568 up to 375x667) ──────────
+/* ── QA-03 (#555): the ⋯ menu on short phones (320x568 up to 360x740) ──────────
+   Below 760px tall: the full menu, transposed, with a last-used set list, is ~660px
+   under a ~63px header, so it would not fit.
    Each group (Chords, Speed, Capo / transpose) puts its label BESIDE its 44px pills
    instead of above them, and the count-in note is read to screen readers only
    (aria-describedby still names it) unless the toggle is disabled, when it says
    why. Every target stays 44px tall; nothing is removed. */
-@media (max-height: 699px) {
+@media (max-height: 759px) {
   /* A set width, so a group's pills sit beside its label instead of wrapping under it. */
-  .menu { width: min(296px, calc(100vw - 16px)); box-sizing: border-box; }
+  .menu { width: min(304px, calc(100vw - 16px)); box-sizing: border-box; padding: 4px; }
   .menuGroup {
     flex-direction: row;
     flex-wrap: wrap;
     align-items: center;
     gap: 6px;
-    padding: 3px 6px;
-    margin: 2px 0;
+    padding: 2px 4px;
+    margin: 1px 0;
   }
   .menuGroup > .menuLabel {
     flex: 0 0 4.6em;
@@ -664,9 +669,13 @@
   }
   .menuGroup > .segmented,
   .menuGroup > .stepper { flex: 1 1 auto; min-width: 0; }
-  /* "Back to original chords" (only while transposed) takes its own row. */
   .menuGroup .segment { padding: 0 6px; }
-  .menuGroup > .segment { flex: 1 0 100%; }
+  .menuGroup .stepper { gap: 4px; }
+  /* "Back to original chords" (only while transposed) sits in the stepper's row as
+     "Reset" (its accessible name stays the long one), so transposing adds no row. */
+  .menuGroup > .segment { flex: 0 0 auto; }
+  .resetLong { display: none; }
+  .resetShort { display: inline; }
   .beta { margin-left: 0; }
   .countInItem { padding-bottom: 0; }
   .countInItem:not(:has(button:disabled)) > .menuLabel {

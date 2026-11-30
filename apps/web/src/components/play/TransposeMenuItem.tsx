@@ -49,8 +49,14 @@ export function TransposeMenuItem({ value, onChange }: { value: number; onChange
           className={styles.segment}
           onClick={() => onChange(0)}
           data-testid="transpose-reset"
+          aria-label="Back to original chords"
         >
-          Back to original chords
+          {/* QA-03 (#555): on a short phone the compact ⋯ menu shows the short word, in the
+              stepper's row, so the menu still fits a 568px screen while transposed. */}
+          <span className={styles.resetLong}>Back to original chords</span>
+          <span className={styles.resetShort} aria-hidden="true">
+            Reset
+          </span>
         </button>
       ) : null}
     </div>

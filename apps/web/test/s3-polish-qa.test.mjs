@@ -156,6 +156,24 @@ test('QA-04 /history signed out: no GET /api/library, no console error, "Sign in
   });
 });
 
+// Jon's rule: users never lose their songs. Signed out, /history still lists THIS browser's
+// songs (localStorage) — the early return for "no session cookie" must come after they are read.
+test('QA-04 /history signed out WITH songs on this browser: they are listed, nothing is requested', async () => {
+  const ID = 'bbbbbbbb-0000-4000-8000-00000000000b';
+  await withDom(async (dom) => {
+    dom.window.localStorage.setItem('stem-loops-history', JSON.stringify([{ id: ID, at: Date.now() - 60_000 }]));
+    const w = await watch(() => [401, {}], async () => {
+      await dom.mount(React.createElement(HistoryPage));
+      await settle(dom);
+      assert.ok(dom.find(`a[href="/jobs/${ID}"]`), "this browser's song is listed signed out");
+      assert.equal(dom.find('[data-testid="history-sign-in"]'), null, 'not the empty "Sign in" state');
+      await dom.unmountAll();
+    });
+    assert.deepEqual(w.calls, []);
+    assert.deepEqual(w.errors, []);
+  });
+});
+
 test('QA-04 /history with a session cookie reads the library', async () => {
   await withDom(async (dom) => {
     dom.window.document.cookie = SESSION;
@@ -246,19 +264,22 @@ test('QA-09 Transport: ⟲ is named (aria-label and title) for the song once end
   assert.match(end, /aria-label="Back to the start of the song"/);
   assert.match(end, /title="Back to the start of the song"/);
   assert.match(restartOf(tr({ status: 'ended', positionSec: 120, loopBand: { startSec: 9, endSec: 66 } })), /aria-label="Back to the start of this section"/);
+  const endLoop = restartOf(tr({ status: 'ended', positionSec: 120, loopBand: { startSec: 9, endSec: 66 } }));
+  assert.match(endLoop, /title="Back to the start of this section"/, 'ended with a loop on: the tooltip names the section too');
   assert.match(restartOf(tr({ status: 'playing', positionSec: 50 })), /aria-label="Back to the start of this section"[^>]*title="Back to the start of this section"|title="Back to the start of this section"[^>]*aria-label="Back to the start of this section"/);
 });
 
 test('QA-09 through the player: at the end, ⟲ seeks to 0 and says so; mid-song it still goes to the section start', async () => {
   const STEMS = ['drums', 'bass', 'guitar', 'keys', 'vocals', 'other'];
-  const props = (status, positionSec, seeks) => ({
+  const props = (status, positionSec, seeks, loop = null) => ({
     jobId: 'job-1', phase: { kind: 'ready' }, sections: SECS, title: 'Lucky Ticket', bpm: 100, musicalKey: 'A major',
     snapshot: {
-      status, positionSec, durationSec: 120, loop: null, degraded: null, error: null,
+      status, positionSec, durationSec: 120, loop, degraded: null, error: null,
       stems: STEMS.map((name) => ({ name, availability: 'ready', gain: 1, muted: false, soloed: false, effectivelySilent: false })),
     },
-    onPlay() {}, onPause() {}, onSeek: (t) => seeks.push(t), onGain() {}, onMute() {}, onSolo() {}, onLoop() {},
+    onPlay() {}, onPause() {}, onSeek: (t) => seeks.push(t), onGain() {}, onMute() {}, onSolo() {}, onLoop: (r) => loops.push(r),
   });
+  const loops = [];
   globalThis.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
   try {
     await withDom(async (dom) => {
@@ -272,6 +293,15 @@ test('QA-09 through the player: at the end, ⟲ seeks to 0 and says so; mid-song
       await dom.mount(React.createElement(Player.PlayerView, props('ready', 120, seeks)));
       await dom.act(() => dom.find('[data-testid="transport-restart"]').click());
       assert.deepEqual(seeks, [0, 66], 'paused at the end but not ended: the section rule');
+      await dom.unmountAll();
+      // Ended with a loop on (the screen's run matches the engine's loop, Part 2 → Part 3):
+      // the loop wins — ⟲ goes to its start and is named for the section.
+      await dom.mount(React.createElement(Player.PlayerView, props('ended', 120, seeks, { startSec: 9, endSec: 66 })));
+      const r = dom.find('[data-testid="transport-restart"]');
+      assert.equal(r.getAttribute('aria-label'), 'Back to the start of this section');
+      assert.equal(r.getAttribute('title'), 'Back to the start of this section');
+      await dom.act(() => r.click());
+      assert.deepEqual(seeks, [0, 66, 9], 'ended inside a loop: the loop start, not 0:00');
       await dom.unmountAll();
     });
   } finally {

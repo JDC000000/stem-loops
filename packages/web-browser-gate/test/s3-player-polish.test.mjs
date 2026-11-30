@@ -52,7 +52,7 @@ async function bundle() {
         createRoot(document.getElementById('root')).render(React.createElement(PlayerView, {
           jobId: 'polish-gate', phase: { kind: 'ready' }, snapshot: o.snap, sections,
           lightAudio: o.light, onSpeed: noop,
-          bpm: 102, musicalKey: 'A major', title: o.title, artist: o.artist,
+          bpm: o.bpm, musicalKey: o.bpm === null ? null : 'A major', title: o.title, artist: o.artist,
           onPlay: noop, onPause: noop, onSeek: noop, onGain: noop, onMute: noop, onSolo: noop, onLoop: noop,
         }));
       `,
@@ -90,7 +90,7 @@ async function bundle() {
  * `hintSeen`: the first-run strip hint already dismissed; `signedIn`: a session cookie and a
  * set list, so the ⋯ menu also has "Add to <last list>".
  */
-async function open(browser, built, [width, height], { light = false, hintSeen = false, signedIn = false, touch = width < 1024, artist = ARTIST } = {}) {
+async function open(browser, built, [width, height], { light = false, hintSeen = false, signedIn = false, touch = width < 1024, artist = ARTIST, bpm = 102, chords = true, loop = null } = {}) {
   const ctx = await browser.newContext({ viewport: { width, height }, isMobile: touch, hasTouch: touch });
   await ctx.addInitScript(([seenLight, seenHint]) => {
     try {
@@ -105,9 +105,9 @@ async function open(browser, built, [width, height], { light = false, hintSeen =
   const snap = {
     status: 'ready', positionSec: 10, durationSec: LUCKY.duration_sec,
     stems: STEMS.map((name) => ({ name, availability: 'ready', gain: 1, muted: false, soloed: false, effectivelySilent: false })),
-    loop: null, degraded: null, error: null,
+    loop, degraded: null, error: null,
   };
-  const opts = { snap, rows: LUCKY.rows, light, title: TITLE, artist };
+  const opts = { snap, rows: LUCKY.rows, light, title: TITLE, artist, bpm };
   await page.route('http://gate.test/**', async (route) => {
     const u = new URL(route.request().url());
     if (u.pathname === '/')
@@ -120,6 +120,7 @@ async function open(browser, built, [width, height], { light = false, hintSeen =
       });
     if (u.pathname === '/out.js') return route.fulfill({ contentType: 'text/javascript', body: built.js });
     if (u.pathname === '/out.css') return route.fulfill({ contentType: 'text/css', body: built.css });
+    if (u.pathname.endsWith('/play-chords') && !chords) return route.fulfill({ status: 404, contentType: 'application/json', body: '{}' });
     if (u.pathname.endsWith('/play-chords')) return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ signed_url: '/signed.json', expires_in_sec: 60 }) });
     if (u.pathname === '/signed.json') return route.fulfill({ contentType: 'application/json', body: JSON.stringify(CHORDS) });
     if (u.pathname === '/api/set-lists')
@@ -128,7 +129,7 @@ async function open(browser, built, [width, height], { light = false, hintSeen =
   });
   await page.goto('http://gate.test/');
   await page.waitForSelector('[data-testid="section-strip"] button', { timeout: 30000 });
-  await page.waitForSelector('[data-testid="phone-chords"] [data-testid^="phone-slot-"]', { timeout: 30000 });
+  if (chords) await page.waitForSelector('[data-testid="phone-chords"] [data-testid^="phone-slot-"]', { timeout: 30000 });
   await settle(page);
   return { ctx, page, errors };
 }
@@ -177,39 +178,81 @@ test('setup: bundle PlayerView and launch Chromium', async () => {
 });
 
 // ── QA-03: the ⋯ menu at 320x568 ─────────────────────────────────────────────────────────
-for (const vp of [[320, 568], [375, 667]]) {
-  test(`QA-03 ⋯ menu @ ${vp[0]}x${vp[1]}, every item a song can have: all on screen, no scroll inside the menu, each item >= 44px tall`, async () => {
+// Every state that changes what the menu holds: all items (signed in, a last-used list, chords,
+// speed, capo, count-in, rename); transposed (+ "Back to original chords"), at the widest value
+// ("Capo 6"); count-in on; no tempo (count-in disabled, its note shown, no BPM chip) while
+// transposed; no chords (no chord items); a loop on. Every item inside the screen, no scroll
+// inside the menu, every target >= 44px tall.
+const MENU_STATES = [
+  { name: 'all items' },
+  { name: 'transposed +1', act: ['transpose-up'] },
+  { name: 'Capo 6', act: Array(6).fill('transpose-down') },
+  { name: 'count-in on', act: ['count-in-toggle'] },
+  { name: 'no tempo (count-in disabled) + transposed', bpm: null, act: ['transpose-up'] },
+  { name: 'no chords', chords: false },
+  { name: 'a loop on', loop: { startSec: LUCKY.rows[1] ? Number(LUCKY.rows[1].start_sec) : 20, endSec: LUCKY.rows[2] ? Number(LUCKY.rows[2].start_sec) : 40 } },
+];
+for (const vp of [[320, 568], [375, 667], [360, 740]]) {
+  test(`QA-03 ⋯ menu @ ${vp[0]}x${vp[1]}, in every state a song can have: all on screen, no scroll inside the menu, each item >= 44px tall`, async () => {
     assert.ok(browser && built, 'setup test did not run or failed');
-    const { ctx, page, errors } = await open(browser, built, vp, { signedIn: true });
-    try {
-      await page.click('[data-testid="player-more"]');
-      await page.waitForSelector('[data-testid="player-add-last"]', { timeout: 10000 });
-      await settle(page);
-      const m = await page.evaluate(() => {
-        const menu = document.getElementById('player-menu');
-        const r = menu.getBoundingClientRect();
-        const items = [...menu.querySelectorAll('button, a[href]')].map((el) => {
-          const b = el.getBoundingClientRect();
-          return { name: (el.getAttribute('aria-label') || el.textContent).trim().slice(0, 24), top: b.top, bottom: b.bottom, left: b.left, right: b.right, h: b.height };
+    const f = [];
+    const log = [];
+    for (const st of MENU_STATES) {
+      const { ctx, page, errors } = await open(browser, built, vp, { signedIn: true, bpm: st.bpm === undefined ? 102 : st.bpm, chords: st.chords !== false, loop: st.loop ?? null });
+      const tag = `${st.name} @ ${vp.join('x')}`;
+      try {
+        await page.click('[data-testid="player-more"]');
+        await page.waitForSelector('[data-testid="player-add-last"]', { timeout: 10000 });
+        if (st.chords !== false) await page.waitForSelector('[data-testid="transpose-group"]', { timeout: 10000 });
+        for (const t of st.act ?? []) await page.click(`[data-testid="${t}"]`);
+        await settle(page);
+        const m = await page.evaluate(() => {
+          const menu = document.getElementById('player-menu');
+          const box = (el) => { const b = el.getBoundingClientRect(); return { top: b.top, bottom: b.bottom, left: b.left, right: b.right, h: b.height, w: b.width }; };
+          const items = [...menu.querySelectorAll('button, a[href]')].map((el) => ({ name: (el.getAttribute('aria-label') || el.textContent).trim().slice(0, 24), ...box(el) }));
+          const note = document.getElementById('player-count-in-note');
+          const reset = document.querySelector('[data-testid="transpose-reset"]');
+          const down = document.querySelector('[data-testid="transpose-down"]');
+          return {
+            ...box(menu), scroll: menu.scrollHeight - menu.clientHeight, items, w: innerWidth, h: innerHeight,
+            note: note ? { ...box(note), text: note.textContent } : null,
+            reset: reset ? { ...box(reset), name: reset.getAttribute('aria-label'), text: reset.innerText.trim() } : null,
+            downTop: down ? down.getBoundingClientRect().top : null,
+            countIn: document.querySelector('[data-testid="count-in-toggle"]')?.getAttribute('aria-pressed') ?? null,
+          };
         });
-        return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, height: r.height, scroll: menu.scrollHeight - menu.clientHeight, items, w: innerWidth, h: innerHeight };
-      });
-      const f = [];
-      const names = m.items.map((i) => i.name);
-      for (const want of ['See all chords', 'Simple', '100%', 'Lower by one semitone', 'Song info', 'Count-in', 'Rename parts', 'Add to Friday gig', 'Add to set list…', 'Send feedback'])
-        if (!names.some((n) => n.startsWith(want))) f.push(`the menu has no "${want}" item, so this case does not test what it names`);
-      if (m.scroll > 0) f.push(`the menu scrolls by ${m.scroll}px`);
-      for (const i of m.items) {
-        if (!inside(i, m.w, m.h)) f.push(`"${i.name}" is outside the ${m.w}x${m.h} screen (${Math.round(i.top)}-${Math.round(i.bottom)}, x ${Math.round(i.left)}-${Math.round(i.right)})`);
-        if (i.h + 0.02 < 44) f.push(`"${i.name}" is ${i.h.toFixed(1)}px tall`);
+        log.push(`${tag}: menu ${Math.round(m.top)}-${Math.round(m.bottom)} (${Math.round(m.bottom - m.top)}px), ${m.items.length} items`);
+        const names = m.items.map((i) => i.name);
+        const want = ['Song info', 'Count-in', 'Rename parts', 'Add to Friday gig', 'Add to set list…', 'Send feedback'];
+        if (st.chords !== false) want.push('See all chords', 'Simple', '100%', 'Lower by one semitone');
+        for (const x of want) if (!names.some((n) => n.startsWith(x))) f.push(`${tag}: no "${x}" item, so this case does not test what it names`);
+        if (st.chords === false && names.some((n) => n.startsWith('See all chords'))) f.push(`${tag}: chord items shown with no chords`);
+        if (m.scroll > 0) f.push(`${tag}: the menu scrolls by ${m.scroll}px`);
+        for (const i of m.items) {
+          if (!inside(i, m.w, m.h)) f.push(`${tag}: "${i.name}" is outside the screen (${Math.round(i.top)}-${Math.round(i.bottom)}, x ${Math.round(i.left)}-${Math.round(i.right)})`);
+          if (i.h + 0.02 < 44) f.push(`${tag}: "${i.name}" is ${i.h.toFixed(1)}px tall`);
+        }
+        const transposed = (st.act ?? []).some((a) => a.startsWith('transpose'));
+        if (transposed) {
+          if (!m.reset) f.push(`${tag}: no "Back to original chords" while transposed`);
+          else {
+            if (m.reset.name !== 'Back to original chords') f.push(`${tag}: the reset is named "${m.reset.name}"`);
+            if (m.reset.text !== 'Reset') f.push(`${tag}: the compact reset reads "${m.reset.text}", want "Reset"`);
+            if (Math.abs(m.reset.top - m.downTop) > 1) f.push(`${tag}: the reset is not in the stepper's row (${Math.round(m.reset.top)} vs ${Math.round(m.downTop)})`);
+            if (m.reset.w < 44) f.push(`${tag}: the reset is ${m.reset.w.toFixed(1)}px wide`);
+          }
+        }
+        if (st.bpm === null) {
+          if (!m.note || m.note.h < 10 || !inside(m.note, m.w, m.h)) f.push(`${tag}: the count-in toggle is disabled but its note ("why") is not shown (${m.note ? `${m.note.h.toFixed(1)}px` : 'none'})`);
+        } else if (m.note && m.note.h > 2) f.push(`${tag}: the count-in note shows (${m.note.h.toFixed(1)}px) although the toggle works`);
+        if (st.name === 'count-in on' && m.countIn !== 'true') f.push(`${tag}: count-in did not turn on`);
+        if (errors.length) f.push(`${tag}: page errors: ${errors.join(' | ')}`);
+      } finally {
+        await ctx.close();
       }
-      if (errors.length) f.push(`page errors: ${errors.join(' | ')}`);
-      const log = `menu ${Math.round(m.top)}-${Math.round(m.bottom)} (${Math.round(m.height)}px, x ${Math.round(m.left)}-${Math.round(m.right)}), ${m.items.length} items`;
-      if (LOG) console.log(`# ${vp.join('x')}: ${log}`);
-      if (f.length) assert.fail(`GATE-FAIL ${f.length} @ ${vp.join('x')}:\n  ${f.join('\n  ')}\n  # ${log}`);
-    } finally {
-      await ctx.close();
     }
+    if (LOG) for (const l of log) console.log(`# ${l}`);
+    if (f.length) assert.fail(`GATE-FAIL ${f.length}:\n  ${f.join('\n  ')}\n${log.map((l) => '  # ' + l).join('\n')}`);
   });
 }
 
@@ -221,6 +264,8 @@ const STATES = [
 ];
 const PHONES = [[320, 568], [360, 800], [390, 844]];
 const DESKTOPS = [[1280, 800], [1280, 720], [1280, 600]];
+// Tablets and small windows (768-1023 wide) use the phone layout, centred: QA-06 must hold there too.
+const TABLETS = [[768, 1024], [820, 1180], [1023, 768], [1000, 600]];
 
 for (const vp of PHONES) {
   test(`QA-03 + QA-05 @ ${vp[0]}x${vp[1]}: Play fully on screen with no scroll, and the artist shown in full, in every first-visit state`, async () => {
@@ -251,7 +296,7 @@ for (const vp of PHONES) {
   });
 }
 
-for (const vp of [...PHONES, ...DESKTOPS]) {
+for (const vp of [...PHONES, ...TABLETS, ...DESKTOPS]) {
   test(`QA-06 @ ${vp[0]}x${vp[1]}: the first-run hint and the "+N more" cue never cover the chord area`, async () => {
     assert.ok(browser && built, 'setup test did not run or failed');
     const f = [];

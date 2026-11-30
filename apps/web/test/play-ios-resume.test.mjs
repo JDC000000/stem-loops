@@ -574,3 +574,50 @@ for (const failOn of ['register', 'ready']) {
     engine.dispose();
   });
 }
+
+test('#565 M4: the old context\'s ready() RESOLVING after a rebuild does not apply 75% before the new nodes are warm', async () => {
+  const ctxs = [];
+  const pending = new Map(); // ctx -> resolvers of its ready() calls
+  const stretch = {
+    released: [],
+    register: () => Promise.resolve(),
+    create: (c) => node({ playbackRate: param(1), ctx: c }),
+    ready(n) {
+      return new Promise((res) => { const l = pending.get(n.ctx) ?? []; l.push(res); pending.set(n.ctx, l); });
+    },
+    latencySec: (r) => (r === 1 ? 0 : 0.1),
+    release(n) { stretch.released.push(n); },
+  };
+  const engine = new WebAudioPlayEngine({
+    createAudioContext: (o) => { const c = new IosCtx(o); ctxs.push(c); return c; },
+    scheduleFrame: () => () => {},
+    stretch,
+  });
+  await engine.load(PLAYABLE_STEMS.map((name) => ({ name, bytes: new ArrayBuffer(8) })));
+  const c0 = ctxs[0];
+  tap(() => engine.play());
+  tap(() => engine.pause());
+  c0.stuck = true;
+  c0.setState('interrupted');
+  tap(() => engine.play());
+  await sleep(RESUME_WATCH_MS + 100);
+  engine.setPlaybackRate(0.75);
+  await settle();
+  assert.equal(pending.get(c0)?.length, PLAYABLE_STEMS.length, 'old nodes warming');
+  tap(() => engine.play()); // rebuild
+  const c1 = ctxs[1];
+  await settle();
+  assert.equal(pending.get(c1)?.length, PLAYABLE_STEMS.length, 'new nodes warming');
+  for (const res of pending.get(c0)) res();
+  await sleep(5);
+  let snap = engine.getSnapshot();
+  assert.equal(snap.playbackRate, 1, 'still at 100% while the new nodes warm');
+  assert.equal(snap.speedPending, true);
+  for (const res of pending.get(c1)) res();
+  await sleep(5);
+  snap = engine.getSnapshot();
+  assert.equal(snap.playbackRate, 0.75);
+  assert.equal(snap.status, 'playing');
+  for (const v of c1.live()) assert.equal(v.outs[0]?.ctx, c1);
+  engine.dispose();
+});

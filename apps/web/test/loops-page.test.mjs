@@ -33,7 +33,7 @@ const WEB = join(dirname(fileURLToPath(import.meta.url)), '..');
 // withDom(), so the harness's global-pollution check does not see it appear.
 globalThis.__loopResultsMounts = [];
 const real = (p) => pathToFileURL(join(WEB, p)).href;
-async function loadLoopsView() {
+async function loadLoopsModule() {
   const cache = join(WEB, 'node_modules/.cache');
   mkdirSync(cache, { recursive: true });
   const outDir = mkdtempSync(join(cache, 'loops-view-'));
@@ -75,8 +75,9 @@ async function loadLoopsView() {
   assert.deepEqual(unknown, [], `LoopsView imports ${unknown.join(', ')}, which this loader does not map`);
   const out = join(outDir, 'LoopsView.mjs');
   writeFileSync(out, js);
-  return (await import(pathToFileURL(out).href)).default;
+  return await import(pathToFileURL(out).href);
 }
+const loadLoopsView = async () => (await loadLoopsModule()).default;
 
 // ── fixtures: literal times, never recomputed with the module's helpers ────
 const NOW = Date.parse('2026-11-14T12:00:00.000Z');
@@ -371,7 +372,8 @@ test('library: a subscriber\'s song older than 24 hours is listed OPEN, by the s
     assert.equal(paid.getAttribute('data-open'), 'true');
     assert.match(paid.textContent, /loops close in 40 days/);
     // Free's browser-only old song keeps its 24-hour clock.
-    const old = rows.find((r) => r.textContent.includes(OLD.slice(0, 8)));
+    // (the browser's own entries carry no label, so they read "Your song"; the closed one is the old one)
+    const old = rows.find((r) => r.getAttribute('data-open') === 'false' && r.textContent.includes('Your song'));
     assert.equal(old.getAttribute('data-open'), 'false');
   });
 });
@@ -477,3 +479,67 @@ for (const chordsOff of [false, true]) {
     });
   });
 }
+
+// ── design audit #12: no raw URL, video ID or id slice in the picker or its heading ──
+const YT_ID = 'dQw4w9WgXcQ';
+
+test('#12 picker: a song with no label reads "Your song", never a slice of its id', async () => {
+  const LoopsView = await loadLoopsView();
+  const { deps } = harness({ songs: SONGS });
+  await withDom(async (dom) => {
+    await dom.mount(React.createElement(LoopsView, { deps }));
+    await settle(dom);
+    const rows = dom.findAll('[data-testid="lp-song"]');
+    assert.equal(rows.length, 2);
+    for (const r of rows) {
+      assert.equal(r.querySelector('.lp-song-id').textContent, 'Your song');
+      assert.doesNotMatch(r.textContent, /aaaaaaaa|bbbbbbbb|…/);
+    }
+  });
+});
+
+test('#12 songFromLibrary: a link song with no title is "YouTube song", a titled one keeps its title', async () => {
+  const { songFromLibrary } = await loadLoopsModule();
+  const at = '2026-11-14T10:00:00.000Z';
+  const base = { id: FRESH, created_at: at, expires_at: '2026-11-15T10:00:00.000Z' };
+  for (const url of [`https://www.youtube.com/watch?v=${YT_ID}`, `https://youtu.be/${YT_ID}`]) {
+    const label = songFromLibrary({ ...base, youtube_url: url }).label;
+    assert.equal(label, 'YouTube song', url);
+    assert.doesNotMatch(label, /https?:|youtu|dQw4/);
+  }
+  assert.equal(songFromLibrary({ ...base, title: 'Lucky Ticket', youtube_url: `https://youtu.be/${YT_ID}` }).label, 'Lucky Ticket');
+  assert.equal(songFromLibrary({ ...base, original_filename: 'my-song.mp3' }).label, 'my-song.mp3');
+  assert.equal(songFromLibrary(base).label, 'Your song', 'no title, file or link: never the id');
+});
+
+test('#12 heading: the picked song is named by title, file or "YouTube song"; "Your song" while it loads; never an id', async () => {
+  const LoopsView = await loadLoopsView();
+  const picked = async (job) => {
+    const { deps } = harness({ songs: [{ id: FRESH, at: NOW - 2 * HOUR }], jobs: { [FRESH]: { kind: 'ok', job } } });
+    let text = '';
+    await withDom(async (dom) => {
+      await dom.mount(React.createElement(LoopsView, { deps }));
+      await settle(dom);
+      await dom.act(() => dom.findAll('[data-testid="lp-song"]')[0].click());
+      await settle(dom);
+      text = dom.find('#lp-job-h').textContent;
+    });
+    return text;
+  };
+  const job = doneJob(FRESH, [loopRow('a', false)]);
+  assert.equal(await picked({ ...job, title: 'Lucky Ticket' }), 'Lucky Ticket');
+  assert.equal(await picked(job), 'a-song.mp3');
+  assert.equal(await picked({ ...job, original_filename: null, youtube_url: `https://www.youtube.com/watch?v=${YT_ID}` }), 'YouTube song');
+  assert.equal(await picked({ ...job, original_filename: null }), 'Your song');
+  // While the song is still loading there is nothing to name it by yet.
+  const never = { listSongs: () => [{ id: FRESH, at: NOW - 2 * HOUR }], fetchJob: () => new Promise(() => {}), fetchStemsState: async () => 'ready', setUrl() {}, now: () => NOW };
+  await withDom(async (dom) => {
+    await dom.mount(React.createElement(LoopsView, { deps: never }));
+    await settle(dom);
+    await dom.act(() => dom.findAll('[data-testid="lp-song"]')[0].click());
+    await settle(dom);
+    const h = dom.find('#lp-job-h').textContent;
+    assert.equal(h, 'Your song');
+    assert.doesNotMatch(h, /aaaaaaaa|…/);
+  });
+});

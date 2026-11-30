@@ -215,12 +215,17 @@ test('terms and the landing state the same thing about length', async () => {
   // while `/terms` said "not accepted" full stop. One of the two was false and they were
   // never compared, so the contradiction sat in public across two pages.
   const minutes = Math.floor(MAX_TRACK_SEC / 60);
-  for (const [label, page] of [['terms', await renderPage(TERMS)], ['landing', await landingPage()]]) {
-    assertSays(assert, page, `the first ${minutes} minutes of any song`, label);
-    assertSays(assert, page, 'trimmed on our end', label);
+  const terms = await renderPage(TERMS);
+  assertSays(assert, terms, `the first ${minutes} minutes of any song`, 'terms');
+  assertSays(assert, terms, 'trimmed on our end', 'terms');
+  // Design audit #9: the landing's tool note no longer states the cap (one line of small print).
+  // If the landing says a length at all it must be the same one, so the two pages cannot disagree.
+  const landing = await landingPage();
+  for (const m of JSON.stringify(landing).matchAll(/the first (\d+)(?:\s|&nbsp;|\\u00a0)*minutes/g)) {
+    assert.equal(Number(m[1]), minutes, 'the landing states a different cap from /terms');
   }
-  // A4 (home page diet): the landing states the cap and the trim in the tool's own note; the
-  // "where the chord track and the player both stop" detail is on /terms (switched, DB-17).
+  // A4 (home page diet): the "where the chord track and the player both stop" detail is on
+  // /terms (switched, DB-17).
   assertSays(assert, await renderPage(TERMS), 'the chord track and the player both stop', 'terms');
 });
 

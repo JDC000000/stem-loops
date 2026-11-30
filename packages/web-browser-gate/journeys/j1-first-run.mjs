@@ -34,7 +34,7 @@ export default async function run() {
       await sleep(300);
     }
     j.check('job page shows the pipeline states, ends at the player', seen[seen.length - 1] === 'PLAYER', seen.join(' → '));
-    j.check('at least one in-flight stage label seen', seen.some((s) => /Queued|Downloading|Separating|Extracting|Uploading/.test(s)), seen.join(' → '));
+    j.check('the in-flight status line "Processing…" was seen (design audit #8: one line, no stage names)', seen.some((s) => s === 'Processing…'), seen.join(' → '));
 
     // Player loads 6 stems
     await page.waitForSelector('[data-testid="player"][data-phase="ready"], [data-testid="player"][data-phase="load-error"], [data-testid="player"][data-phase="no-stems"]', { timeout: 60_000 }).catch(() => {});
@@ -166,12 +166,13 @@ export default async function run() {
     const zdl = await Promise.all([page.waitForEvent('download', { timeout: 120_000 }), zip.click()]).then(([d]) => d, () => null);
     j.check('"Download All (ZIP)" produces a .zip', !!zdl && /\.zip$/.test(zdl.suggestedFilename()), zdl ? `${zdl.suggestedFilename()} after ${Math.round((Date.now() - zt0) / 1000)} s` : `no download in 120 s; url=${page.url().slice(0, 80)} zipButtons=${await zip.count()} button="${await zip.innerText({ timeout: 2000 }).catch(() => '')}"`);
     if (!zdl) await j.shot(page, 'zip-failed');
-    // the account page lists this job; a tester recognises it by its file name
-    await page.goto('/account');
-    const recent = (await page.locator('section[aria-label="Recent jobs"]').innerText().catch(() => '')).replace(/\s+/g, ' ');
+    // the song library lists this song; a tester recognises it by its title (design audit #10: the
+    // account page's "Recent jobs" list is gone, so this reads /history instead)
+    await page.goto('/history');
+    const recent = (await page.locator('main').innerText().catch(() => '')).replace(/\s+/g, ' ');
     // Slice 1b (P5.1): the label is the stored TITLE (file name without ".mp3"), not the id and
     // not the original_filename fallback — see recent-label.mjs (review round 2, SF-4).
-    j.check('account "Recent jobs" lists the upload by its title (file name without .mp3; not its id)',
+    j.check('song library (/history) lists the upload by its title (file name without .mp3; not its id)',
       recentListsUploadByTitle(recent, jobId), recent.slice(0, 200));
     j.note(`job ${jobId}, user ${user.user_id}`);
   } catch (e) {

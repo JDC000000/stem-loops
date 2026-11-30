@@ -204,9 +204,21 @@ test('home form: no stem picker on phones — no toggle, the chips hidden below 
   assert.match(TOOL_SRC, /const sendStems = isPhone\(\) \? \[\.\.\.STEM_ORDER\] : orderedStems;/);
 });
 
-test('home form: the tool note is true: the cap, the trim, the account rule, the rights line', () => {
-  const note = FORM.match(/<p class="hint cta-note">([\s\S]*?)<\/p>/)?.[1].replace(/<[^>]*>/g, ' ').replace(/[\s ]+/g, ' ').trim();
-  assert.equal(note, 'Uses the first 5 minutes of any song; a longer one is trimmed on our end. Free account to play your own songs. Use audio you have the rights to.');
+test('home form: one line of small print under the button: the account rule and the rights line', () => {
+  // Design audit #9: it was three sentences (the 5-minute trim, the account rule, the rights line).
+  const notes = [...FORM.matchAll(/<p class="hint cta-note">([\s\S]*?)<\/p>/g)];
+  assert.equal(notes.length, 1, 'exactly one note under the button');
+  const note = notes[0][1].replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+  assert.equal(note, 'Free account to play your own songs. Use audio you have the rights to.');
+  assert.doesNotMatch(FORM, /trimmed on our end|Uses the first/, 'the trim sentence is back under the button');
+});
+
+test('home form: no helper line under the input while YouTube links work (the label, placeholder and file link say it)', () => {
+  assert.ok(FORM.includes('id="source"'), 'sanity: the YouTube-enabled form rendered');
+  assert.doesNotMatch(FORM, /id="source-help"|A public YouTube link, or an audio or video file|up to 200/);
+  assert.match(FORM, /Link or file/);
+  // The 200 MB cap is said where it bites: on the error for a file that is too large.
+  assert.match(TOOL_SRC, /large: \['That file is over the 200 MB limit\./);
 });
 
 test('home FAQ: the link allowance is disclosed, true to the code (every signed-in link job is metered)', () => {
@@ -534,7 +546,7 @@ test('mounted S1: a link refused for quota (402) shows the server sentence and o
   });
   assert.equal(r.posts.length, 1);
   assert.deepEqual(r.assigns, []);
-  assert.match(r.error, /We couldn’t start that job\./);
+  assert.match(r.error, /We couldn’t start that song\./);
   assert.match(r.error, /You've used all your free songs this month\. Your allowance resets at the start of next month\./);
   assert.doesNotMatch(r.error, /on our end/);
   assert.doesNotMatch(cta, /Try again/, 'a 402 cannot pass by pressing again');

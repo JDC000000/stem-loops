@@ -135,7 +135,7 @@ export default async function run() {
     const page = await ctx.newPage();
     try {
       await page.goto(`/jobs/${theirs}`);
-      const notFound = await page.getByText("We couldn't find that job.").waitFor({ timeout: 20_000 }).then(() => true, () => false);
+      const notFound = await page.getByText("We couldn't find that song.").waitFor({ timeout: 20_000 }).then(() => true, () => false);
       await sleep(1000);
       j.check('another user\'s failed job: "couldn\'t find", and no retry button',
         notFound && (await page.locator('[data-testid="job-retry"]').count()) === 0);

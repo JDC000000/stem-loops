@@ -79,13 +79,31 @@ def _load_manifest(path: Path) -> list[dict[str, Any]]:
     return songs
 
 
+def _file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
 def _download_if_missing(row: dict[str, Any], cache_dir: Path) -> Path | None:
-    """Fetch the audio for ``row`` into ``cache_dir`` iff CHORD_EVAL_FETCH=1."""
+    """Fetch the audio for ``row`` into ``cache_dir`` iff CHORD_EVAL_FETCH=1.
+
+    Bytes are streamed into ``<id>.part`` and only renamed to ``<id>.audio`` once the whole
+    body (and its pinned sha, if any) checks out, so a stream broken mid-way never leaves a
+    truncated ``<id>.audio`` (#540). A cached file whose pinned ``audio_sha256`` no longer
+    matches is dropped and treated as missing."""
     url = row.get("url", "")
     manifest_id = row.get("fma_id_or_jamendo_id", "unknown")
     target = cache_dir / f"{manifest_id}.audio"
+    # A row that pins its audio (``audio_sha256``) is only cached when the bytes match, so a
+    # moved or replaced upstream file can never be scored as if it were the pinned one.
+    expected = row.get("audio_sha256")
     if target.exists():
-        return target
+        if not expected or _file_sha256(target) == expected:
+            return target
+        target.unlink()
     if os.environ.get("CHORD_EVAL_FETCH") != "1":
         return None
     import httpx  # noqa: PLC0415 — lazy so pytest collection doesn't force it
@@ -93,18 +111,18 @@ def _download_if_missing(row: dict[str, Any], cache_dir: Path) -> Path | None:
     cache_dir.mkdir(parents=True, exist_ok=True)
     partial = target.with_suffix(".part")
     digest = hashlib.sha256()
-    with httpx.stream("GET", url, follow_redirects=True, timeout=120) as r:
-        r.raise_for_status()
-        with open(partial, "wb") as f:
-            for chunk in r.iter_bytes(1 << 20):
-                digest.update(chunk)
-                f.write(chunk)
-    # A row that pins its audio (``audio_sha256``) is only cached when the bytes match, so a
-    # moved or replaced upstream file can never be scored as if it were the pinned one.
-    expected = row.get("audio_sha256")
-    if expected and digest.hexdigest() != expected:
+    try:
+        with httpx.stream("GET", url, follow_redirects=True, timeout=120) as r:
+            r.raise_for_status()
+            with open(partial, "wb") as f:
+                for chunk in r.iter_bytes(1 << 20):
+                    digest.update(chunk)
+                    f.write(chunk)
+        if expected and digest.hexdigest() != expected:
+            raise ValueError("audio_sha256 mismatch")
+    except BaseException:
         partial.unlink(missing_ok=True)
-        raise ValueError("audio_sha256 mismatch")
+        raise
     partial.replace(target)
     return target
 

@@ -23,6 +23,9 @@ Nothing here calls Klangio or touches its ledger, quota or breaker.
     "error_class": <class name>}}``: no message text, so nothing user- or path-derived lands
     in job_events. The caller merges the returned dict into the EXISTING extracting/completed
     row's detail (B-8c pattern: no new row, stage or phase; the web API drops ``detail``).
+  * The ok:true payload is checked with ``json.dumps(allow_nan=False)`` before it is
+    returned (#538): a NaN/Infinity anywhere becomes ``{"ok": False, "error_class":
+    "ValueError"}`` instead of a non-JSON number in the row detail.
   * Agreement is time-weighted MajMin (and sevenths) in [0, 1], the mir_eval
     ``chord.majmin`` / ``chord.sevenths`` definitions re-implemented in pure Python (mir_eval
     is dev-only). Klangio is the reference. The payload carries numbers and provider versions
@@ -242,6 +245,10 @@ def shadow_compare(
             "klangio_version": str(getattr(klangio_result, "provider_version", ""))[:64],
             "btc_version": str(data.get("provider_version") or "")[:64],
         }
+        # #538: the payload lands in job_events.detail (jsonb), which rejects NaN/Infinity.
+        # Strict JSON or nothing: a non-finite number raises ValueError here and the except
+        # below turns it into the ok:false payload, so the row insert always gets valid JSON.
+        json.dumps(payload, allow_nan=False)
         log_structured(
             "INFO",
             "chords_shadow_complete",

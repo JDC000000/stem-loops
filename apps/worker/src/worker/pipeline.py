@@ -1492,9 +1492,12 @@ def _maybe_run_chord_recognition(
         log_structured("WARN", "chords_abandoned_for_drain", job_id=job_id)
         return None  # B-8c: no marker at all; the rerun's extracting/completed row has it
     except ChordQuotaExceeded as exc:
-        # Klangio monthly cap (klangio._reserve_quota) or a 402: NO request was sent for this
-        # track, so do not tell the user detection "failed for this track" -- that invites a
-        # retry that costs another credit and hits the same cap until the cycle resets.
+        # Two sources. Our own monthly cap (klangio._reserve_quota): NO request was sent. A
+        # 402: the request WAS sent and Klangio answered that the plan's quota is exhausted
+        # (the quota slot stays counted and the job's ledger claim is kept, as for any
+        # answered submit). Either way no recognition ran and the cause is the account, not
+        # the song, so do not tell the user detection "failed for this track" -- that invites
+        # a retry that costs another credit and hits the same cap until the cycle resets.
         # 'not_attempted' is the truthful existing reason. Ops still see it: ERROR
         # klangio_quota (provider), this WARN, and Sentry.
         log_structured("WARN", "chords_skipped_quota", job_id=job_id, error=str(exc)[:200])

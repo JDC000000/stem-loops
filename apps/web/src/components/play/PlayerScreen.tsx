@@ -909,6 +909,7 @@ export function PlayerScreen(props: ScreenProps) {
               {desktop ? null : <PartPills stems={snapshot.stems} onGain={onGain} onMute={onMute} onSolo={onSolo} reasonId={notice?.testId === 'player-degraded' ? 'player-notice-text' : null} />}
               <Transport
                 status={snapshot.status}
+                audioBlocked={!!snapshot.audioBlocked}
                 positionSec={snapshot.positionSec}
                 durationSec={snapshot.durationSec}
                 onPlay={onPlayCounted}

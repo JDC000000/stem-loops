@@ -208,6 +208,12 @@ export interface EngineSnapshot {
   readonly speedPending?: boolean;
   /** #448: the requested speed while `speedPending`; absent otherwise. */
   readonly pendingRate?: number;
+  /**
+   * #545: the last Play could not get sound out (iOS left the AudioContext
+   * 'interrupted' / resume() refused). Status is 'ready', never 'playing'; the
+   * next Play rebuilds the context inside the tap. Absent = false.
+   */
+  readonly audioBlocked?: boolean;
 }
 
 /**

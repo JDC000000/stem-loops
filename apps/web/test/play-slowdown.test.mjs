@@ -774,16 +774,17 @@ async function loopedRun(rate) {
 }
 
 for (const rate of [1, 0.9, 0.75]) {
-  test(`#550 @${rate}: a loop cleared just after the sources wrap plays on to the TRUE song end, then the overrun stop ends it`, async () => {
+  for (const [passes, frac] of [[1, 0.5], [1, 0.05], [1, 0.95], [3, 0.5]]) {
+  test(`#550 @${rate}: a loop cleared just after the sources wrap (pass ${passes}, ${frac}·latency in) plays on to the TRUE song end, then the overrun stop ends it`, async () => {
     const { engine, ctx, tick, when, heardAt, L, span } = await loopedRun(rate);
-    // The sources reach the loop end (and wrap to 20) at when + span/rate; what
-    // is heard wraps L later. Clear inside that window (100%: just after the wrap).
-    const srcWrap = when + span / rate;
-    ctx.currentTime = srcWrap + (L > 0 ? L / 2 : 0.01);
+    // The sources reach the loop end (and wrap to 20) at when + passes·span/rate;
+    // what is heard wraps L later. Clear inside that window (100%: just after the wrap).
+    const srcWrap = when + (passes * span) / rate;
+    ctx.currentTime = srcWrap + (L > 0 ? L * frac : 0.01);
     engine.setLoop(null);
     assert.ok(ctx.live().every((s) => s.loop === false), 'sources stop looping');
-    // The heard position wraps at heardAt + span/rate and then runs 20 -> 60.
-    const trueEnd = heardAt + span / rate + (60 - 20) / rate;
+    // The heard position wraps at heardAt + passes·span/rate and then runs 20 -> 60.
+    const trueEnd = heardAt + (passes * span) / rate + (60 - 20) / rate;
     // Right up to the true end (and through the grace) the run keeps playing.
     for (const t of [trueEnd - 10, trueEnd - 1, trueEnd - 0.01, trueEnd + END_GRACE - 0.01]) {
       ctx.currentTime = t;
@@ -797,6 +798,7 @@ for (const rate of [1, 0.9, 0.75]) {
     assert.equal(engine.getSnapshot().positionSec, 60);
     assert.ok(ctx.live().length === 0 || ctx.sources.every((s) => s.stops.length > 0), 'voices stopped');
   });
+  }
 
   test(`#550 @${rate}: after that clear the playhead follows the heard audio (back at the loop start, then straight on)`, async () => {
     const { engine, ctx, tick, when, heardAt, L, span } = await loopedRun(rate);
@@ -876,5 +878,39 @@ for (const rate of [0.9, 0.75]) {
     ctx.currentTime = trueEnd + END_GRACE + 0.01;
     tick();
     assert.equal(engine.getSnapshot().status, 'ended');
+  });
+}
+
+test('#550 @1: a loop cleared EXACTLY on the wrap (source at the loop end) counts the wrap: the run plays 20 -> 60, not cut', async () => {
+  const { engine, ctx, tick, when } = await loopedRun(1);
+  ctx.currentTime = when + 4;
+  assert.equal(ctx.currentTime - when, 4, 'exact in floating point, so the playhead reads exactly 24');
+  engine.setLoop(null);
+  const trueEnd = when + 4 + 40;
+  ctx.currentTime = trueEnd + END_GRACE - 0.01;
+  tick();
+  assert.equal(engine.getSnapshot().status, 'playing', 'not cut 4 s early');
+  ctx.currentTime = trueEnd + END_GRACE + 0.01;
+  tick();
+  assert.equal(engine.getSnapshot().status, 'ended');
+});
+
+for (const rate of [0.9, 0.75]) {
+  test(`#550 @${rate}: cleared just BEFORE the sources wrap (heard within one latency of the end): no wrap counted, ends on time`, async () => {
+    const { engine, ctx, tick, when, heardAt, L } = await loopedRun(rate);
+    // Sources at 24 - 0.05·L·rate: about to wrap, but not yet (close enough that
+    // the other speed's latency would say "wrapped"). Heard 24 - 1.05·L·rate.
+    ctx.currentTime = when + 4 / rate - 0.05 * L;
+    engine.setLoop(null);
+    const trueEnd = heardAt + 40 / rate; // straight on: 20 -> 60 with no jump
+    ctx.currentTime = heardAt + 4 / rate + 1;
+    tick();
+    assert.ok(Math.abs(engine.getSnapshot().positionSec - (24 + rate)) < 1e-6, `got ${engine.getSnapshot().positionSec}`);
+    ctx.currentTime = trueEnd + END_GRACE - 0.01;
+    tick();
+    assert.equal(engine.getSnapshot().status, 'playing');
+    ctx.currentTime = trueEnd + END_GRACE + 0.01;
+    tick();
+    assert.equal(engine.getSnapshot().status, 'ended', 'the real overrun stop, on time');
   });
 }

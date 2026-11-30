@@ -287,6 +287,23 @@ test('total deadline: a statement gets only what is left of the budget, and none
   ], 'DEBITS_SQL (and everything after it) must not run once the budget is spent');
 });
 
+test('total deadline boundaries: exactly 4999 left is lowered, 5000 is not; fractions round UP (0.4 runs with 1 ms, 4999.4 is not lowered)', async () => {
+  const { db } = await import(graph.url('lib/db.ts'));
+  // deadline = 0 + 10000. Before each aggregate: left 5000 (not lowered), exactly 4999 (lowered to
+  // 4999), 4999.4 (ceil 5000: not lowered; round would give 4999), 0.4 (ceil 1: SET 1 and it runs;
+  // round would give 0 = spent), then 0 = spent.
+  const clock = scripted([0, 5000, 5001, 5000.6, 9999.6, 10000]);
+  const err = await kpi.loadKpis(db, new Date(0), undefined, clock).then(() => null, (e) => e);
+  assert.equal(err?.code, kpi.QUERY_CANCELED, 'the load finished past its total deadline');
+  assert.deepEqual(globalThis.__queries, [
+    kpi.READ_ONLY_TX, kpi.STATEMENT_TIMEOUT_SQL,
+    kpi.USERS_SQL,
+    'SET LOCAL statement_timeout = 4999', kpi.SONGS_SQL,
+    kpi.MEDIAN_SQL,
+    'SET LOCAL statement_timeout = 1', kpi.ACTIVATION_SQL,
+  ], 'left 4999 must be lowered to 4999; 4999.4 must not be lowered; 0.4 must run with 1 ms');
+});
+
 test('total deadline: EACH of the nine aggregates is behind the budget (spent just before it: it never runs)', async () => {
   const { db } = await import(graph.url('lib/db.ts'));
   for (const [i, name] of AGGREGATES.entries()) {

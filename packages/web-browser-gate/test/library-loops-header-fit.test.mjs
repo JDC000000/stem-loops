@@ -291,13 +291,31 @@ for (const [w, h] of [[390, 844], [360, 800]]) {
         ['P1 left 40%', 'left:0;top:0;width:40%;height:100%'],
         ['P3 right 12%', 'right:0;top:0;width:12%;height:100%'],
         ['P4 middle 6%, pointer-events:none', 'left:47%;top:0;width:6%;height:100%;pointer-events:none'],
+        // P5: a band over the top 40 % of the first line only (misses its middle); P6: 2 px at
+        // the right end of the first line. Both are placed from the line's measured box.
+        ['P5 top band of line 1', 'BAND'],
+        ['P6 right 1.5px of line 1', 'EDGE'],
+        // P7: no child; the note itself is sent behind its painted parent (z-index:-1). The top
+        // element is then the parent, which contains the text but is not inside the note.
+        ['P7 note behind its parent', 'BEHIND'],
       ]) {
         const why = await page.evaluate(async ([SEENSRC, css]) => {
           const note = document.querySelector('[data-testid="history-retention-note"]');
           const old = note.style.position;
           note.style.position = 'relative';
+          const par = note.parentElement, oldBg = par.style.background;
+          if (css === 'BEHIND') { note.style.zIndex = '-1'; par.style.background = '#0d0d0d'; css = 'display:none'; }
           const s = document.createElement('span');
           s.setAttribute('aria-hidden', 'true');
+          if (css === 'BAND' || css === 'EDGE') {
+            const tr = document.createRange();
+            tr.selectNodeContents(note.firstChild);
+            const l1 = tr.getClientRects()[0];
+            const n = note.getBoundingClientRect();
+            css = css === 'BAND'
+              ? `left:0;width:100%;top:${l1.top - n.top}px;height:${l1.height * 0.4}px`
+              : `left:${l1.right - n.left - 1.5}px;width:1.5px;top:${l1.top - n.top}px;height:${l1.height}px`;
+          }
           s.style.cssText = 'position:absolute;background:#0d0d0d;' + css;
           note.appendChild(s);
           try {
@@ -306,6 +324,8 @@ for (const [w, h] of [[390, 844], [360, 800]]) {
           } finally {
             s.remove();
             note.style.position = old;
+            note.style.zIndex = '';
+            par.style.background = oldBg;
           }
         }, [SEEN, css]);
         if (!why || !/covered/.test(why)) f.push(`${tag}: ${name} cover inside the note is not caught (${why ?? 'passes'})`);

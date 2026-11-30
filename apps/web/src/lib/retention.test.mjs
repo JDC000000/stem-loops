@@ -43,6 +43,8 @@ test('JOB_RETAINED_UNTIL_SQL: Free 24 h is expires_at; paid adds 30 days; past_d
   assert.ok(sql.includes(`interval '${PAID_RETENTION_GRACE_DAYS} days'`));
   assert.ok(sql.includes("s.current_period_start + interval '7 days'"));
   assert.ok(sql.includes("s.plan_code IN ('pro','studio')"));
+  // Only a job still on its Free 24 h window (expires_at = created_at + 24 h) is extended by a plan.
+  assert.ok(sql.includes(`AND jobs.expires_at = jobs.created_at + interval '${RETENTION_HOURS} hours'`));
 });
 
 // ── demo songs (V3 Slice 0, migration 040) ──

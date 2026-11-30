@@ -132,6 +132,14 @@ class ShardedJourneysTest(unittest.TestCase):
         self.assertEqual(key(s, "continue-on-error"), "true")
         self.assertIn("JOURNEY_AXE: ${{ steps.axe.outputs.path }}", s)
 
+    def test_no_job_repeats_a_job_level_key(self):
+        # PyYAML silently keeps the LAST of two duplicate keys, so a merge that adds `permissions:` a second time
+        # parses fine here and is only an actionlint error. Check every job, as text.
+        for jid, body in self.jobs.items():
+            ks = re.findall(r"^    ([A-Za-z0-9_-]+):", body, re.M)
+            dup = sorted({k for k in ks if ks.count(k) > 1})
+            self.assertEqual(dup, [], f"job {jid} repeats {dup}")
+
     def test_aggregate_artifact_dir_name_matches_shard_artifact_name(self):
         here = os.path.join(ROOT, "packages", "web-browser-gate", "journeys", "aggregate.mjs")
         with open(here, encoding="utf-8") as f:

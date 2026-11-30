@@ -169,6 +169,50 @@ const SCREEN = () => {
 const overlaps = (a, b) => !!a && !!b && a.right > b.left + 0.5 && a.left < b.right - 0.5 && a.bottom > b.top + 0.5 && a.top < b.bottom - 0.5;
 const inside = (b, w, h) => !!b && b.top >= -0.5 && b.left >= -0.5 && b.bottom <= h + 0.5 && b.right <= w + 0.5;
 const fmt = (b) => (b ? `${Math.round(b.top)}-${Math.round(b.bottom)}` : 'none');
+/**
+ * Sibling targets that cover each other (#596): every pair of named boxes whose intersection is
+ * more than `tol` px on BOTH axes. Empty boxes (display:none, 0x0) are skipped, so a hidden
+ * label cannot be reported, and touching edges (0 px) are not an overlap. Returns one line per
+ * pair: "+" and "Reset" overlap by 2.8x44.0px.
+ */
+const overlapPairs = (boxes, tol = 0.5) => {
+  const live = boxes.filter((b) => !!b && b.right - b.left > 0 && b.bottom - b.top > 0);
+  const out = [];
+  for (let i = 0; i < live.length; i++) {
+    for (let j = i + 1; j < live.length; j++) {
+      const a = live[i];
+      const b = live[j];
+      const dx = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+      const dy = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+      if (dx > tol && dy > tol) out.push(`"${a.name}" and "${b.name}" overlap by ${dx.toFixed(1)}x${dy.toFixed(1)}px`);
+    }
+  }
+  return out;
+};
+
+// The helper itself, on made-up boxes (no browser): it must find a 2.8px overlap and must not
+// report touching, tolerance-sized, stacked, side-by-side-in-other-rows or empty boxes.
+test('#596 overlapPairs: finds sibling targets that cover each other, and nothing else', () => {
+  const b = (name, left, right, top = 0, bottom = 44) => ({ name, left, right, top, bottom });
+  // The measured "Capo 6" row at 318x568 with an ~8% wider font: + 198.1-242.1, Reset 239.3-299.0.
+  assert.deepEqual(overlapPairs([b('−', 86.2, 130.2), b('Capo 6', 136.2, 192.1), b('+', 198.1, 242.1), b('Reset', 239.3, 299)]), ['"+" and "Reset" overlap by 2.8x44.0px']);
+  // The same row at this box's font: 6px between + and Reset.
+  assert.deepEqual(overlapPairs([b('−', 86.2, 130.2), b('Capo 6', 136.2, 187.3), b('+', 193.3, 237.3), b('Reset', 243.3, 299)]), []);
+  assert.deepEqual(overlapPairs([b('a', 0, 10), b('b', 10, 20)]), [], 'touching edges are not an overlap');
+  assert.deepEqual(overlapPairs([b('a', 0, 10), b('b', 9.5, 20)]), [], '0.5px (the tolerance) is not an overlap');
+  assert.deepEqual(overlapPairs([b('a', 0, 10), b('b', 9.4, 20)]), ['"a" and "b" overlap by 0.6x44.0px']);
+  assert.deepEqual(overlapPairs([b('a', 0, 10), b('b', 8, 20)], 3), [], 'a wider tolerance is honoured');
+  assert.deepEqual(overlapPairs([b('a', 0, 100, 0, 44), b('b', 0, 100, 44, 88)]), [], 'stacked rows do not overlap');
+  assert.deepEqual(overlapPairs([b('a', 0, 100, 0, 44), b('b', 0, 100, 43, 88)]), ['"a" and "b" overlap by 100.0x1.0px']);
+  assert.deepEqual(overlapPairs([b('a', 0, 40, 0, 44), b('b', 60, 100, 0, 44)]), [], 'side by side with a gap');
+  assert.deepEqual(overlapPairs([b('a', 0, 40, 0, 44), b('b', 30, 100, 50, 94)]), [], 'overlapping columns in different rows');
+  assert.deepEqual(overlapPairs([b('outer', 0, 100), b('inner', 20, 30, 10, 20)]), ['"outer" and "inner" overlap by 10.0x10.0px'], 'one inside the other');
+  assert.deepEqual(overlapPairs([b('hidden', 50, 50, 0, 0), b('a', 0, 100)]), [], 'an empty box is skipped');
+  assert.deepEqual(overlapPairs([b('flat', 0, 100, 20, 20), b('a', 0, 100)]), [], 'a zero-height box is skipped');
+  assert.deepEqual(overlapPairs([null, b('a', 0, 10), undefined]), []);
+  assert.deepEqual(overlapPairs([b('a', 0, 10), b('b', 5, 15), b('c', 12, 20)]), ['"a" and "b" overlap by 5.0x44.0px', '"b" and "c" overlap by 3.0x44.0px']);
+  assert.deepEqual(overlapPairs([b('a', 0, 10)]), [], 'a box does not overlap itself');
+});
 
 let browser;
 let built;
@@ -216,12 +260,20 @@ for (const vp of [[318, 568], [320, 568], [375, 667], [360, 740]]) {
           const reset = document.querySelector('[data-testid="transpose-reset"]');
           const down = document.querySelector('[data-testid="transpose-down"]');
           const val = document.querySelector('[data-testid="transpose-value"]');
+          // The value's drawn text: its own text nodes only (not the screen-reader " semitones",
+          // which is clipped to 1px but still lays out its text).
+          let valText = null;
+          if (val) {
+            const rs = [...val.childNodes].filter((n) => n.nodeType === 3 && n.textContent.trim()).flatMap((n) => { const rg = document.createRange(); rg.selectNodeContents(n); return [...rg.getClientRects()]; });
+            if (rs.length) valText = { name: 'transpose value', left: Math.min(...rs.map((r) => r.left)), right: Math.max(...rs.map((r) => r.right)), top: Math.min(...rs.map((r) => r.top)), bottom: Math.max(...rs.map((r) => r.bottom)) };
+          }
           return {
             ...box(menu), scroll: menu.scrollHeight - menu.clientHeight, items, w: innerWidth, h: innerHeight,
             note: note ? { ...box(note), text: note.textContent } : null,
             reset: reset ? { ...box(reset), name: reset.getAttribute('aria-label'), text: reset.innerText.trim() } : null,
             downTop: down ? down.getBoundingClientRect().top : null,
-            value: val ? { text: val.innerText.trim(), clientW: val.clientWidth, scrollW: val.scrollWidth } : null,
+            value: val ? { text: val.innerText.trim(), stepperOver: val.parentElement.scrollWidth - val.parentElement.clientWidth } : null,
+            valText,
             countIn: document.querySelector('[data-testid="count-in-toggle"]')?.getAttribute('aria-pressed') ?? null,
           };
         });
@@ -232,6 +284,7 @@ for (const vp of [[318, 568], [320, 568], [375, 667], [360, 740]]) {
         for (const x of want) if (!names.some((n) => n.startsWith(x))) f.push(`${tag}: no "${x}" item, so this case does not test what it names`);
         if (st.chords === false && names.some((n) => n.startsWith('See all chords'))) f.push(`${tag}: chord items shown with no chords`);
         if (m.scroll > 0) f.push(`${tag}: the menu scrolls by ${m.scroll}px`);
+        for (const o of overlapPairs([...m.items, m.valText])) f.push(`${tag}: ${o}`);
         for (const i of m.items) {
           if (!inside(i, m.w, m.h)) f.push(`${tag}: "${i.name}" is outside the screen (${Math.round(i.top)}-${Math.round(i.bottom)}, x ${Math.round(i.left)}-${Math.round(i.right)})`);
           if (i.h + 0.02 < 44) f.push(`${tag}: "${i.name}" is ${i.h.toFixed(1)}px tall`);
@@ -244,7 +297,9 @@ for (const vp of [[318, 568], [320, 568], [375, 667], [360, 740]]) {
             if (m.reset.text !== 'Reset') f.push(`${tag}: the compact reset reads "${m.reset.text}", want "Reset"`);
             if (Math.abs(m.reset.top - m.downTop) > 1) f.push(`${tag}: the reset is not in the stepper's row (${Math.round(m.reset.top)} vs ${Math.round(m.downTop)})`);
             if (m.reset.w < 44) f.push(`${tag}: the reset is ${m.reset.w.toFixed(1)}px wide`);
-            if (!m.value || m.value.scrollW > m.value.clientW + 0.5) f.push(`${tag}: the transpose value "${m.value?.text}" is clipped (${m.value?.clientW}/${m.value?.scrollW}px)`);
+            // The value cell grows with its text, so the value's own box never clips: what spills
+            // is the stepper (− value +), past its box and into Reset (#596).
+            if (!m.value || m.value.stepperOver > 0.5) f.push(`${tag}: the transpose value "${m.value?.text}" does not fit: the stepper overflows its box by ${m.value?.stepperOver}px`);
           }
         }
         if (st.bpm === null) {
@@ -263,7 +318,8 @@ for (const vp of [[318, 568], [320, 568], [375, 667], [360, 740]]) {
 
 // A phone font a little wider than this box's (#593 R2: the "Capo 6" row had ~1px of room):
 // letter-spacing stands in for it (0.8px on 11 characters: about 9px, ~8% wider than this box's font). The row must stay one line (Reset beside +), inside the
-// menu, the value unclipped, and the menu must still fit 318x568 with no scroll.
+// menu, the value unclipped (the stepper inside its box), no target covering another (−, the
+// value, +, Reset: #596), and the menu must still fit 318x568 with no scroll.
 test('QA-03 ⋯ menu @ 318x568, "Capo 6" with a wider font: one row, nothing clipped, menu fits', async () => {
   assert.ok(browser && built, 'setup test did not run or failed');
   const SPACING = Number(process.env.POLISH_GATE_SPACING ?? 0.8);
@@ -280,16 +336,28 @@ test('QA-03 ⋯ menu @ 318x568, "Capo 6" with a wider font: one row, nothing cli
       const group = q('transpose-group');
       const val = document.querySelector('[data-testid="transpose-value"]');
       const fb = q('menu-send-feedback');
-      return { reset: q('transpose-reset'), up: q('transpose-up'), group, valText: val.innerText.trim(), valClip: val.scrollWidth - val.clientWidth, scroll: menu.scrollHeight - menu.clientHeight, fbBottom: fb.bottom, h: innerHeight };
+      const rg = document.createRange();
+      rg.selectNodeContents(val);
+      const named = (name, r) => ({ name, left: r.left, right: r.right, top: r.top, bottom: r.bottom });
+      const stepper = val.parentElement;
+      return {
+        reset: q('transpose-reset'), up: q('transpose-up'), group, valText: val.innerText.trim(),
+        // The value cell grows with its text (its scrollWidth always equals its clientWidth), so
+        // "clipped" is measured where the overflow goes: the stepper past its own box (#596).
+        stepperOver: stepper.scrollWidth - stepper.clientWidth,
+        row: [named('−', q('transpose-down')), named('Capo 6 (text)', rg.getBoundingClientRect()), named('+', q('transpose-up')), named('Reset', q('transpose-reset'))],
+        scroll: menu.scrollHeight - menu.clientHeight, fbBottom: fb.bottom, h: innerHeight,
+      };
     });
     const f = [];
     if (m.valText !== 'Capo 6') f.push(`the value reads "${m.valText}"`);
     if (Math.abs(m.reset.top - m.up.top) > 1) f.push(`Reset wrapped under the stepper (${Math.round(m.reset.top)} vs ${Math.round(m.up.top)})`);
     if (m.reset.right > m.group.right + 0.5) f.push(`Reset runs out of its row (${m.reset.right.toFixed(1)} > ${m.group.right.toFixed(1)})`);
-    if (m.valClip > 0.5) f.push(`"Capo 6" is clipped by ${m.valClip}px`);
+    if (m.stepperOver > 0.5) f.push(`"Capo 6" does not fit: the stepper (− value +) overflows its box by ${m.stepperOver}px`);
+    for (const o of overlapPairs(m.row)) f.push(o);
     if (m.scroll > 0 || m.fbBottom > m.h + 0.5) f.push(`the menu scrolls (${m.scroll}px) / "Send feedback" ends at ${Math.round(m.fbBottom)}`);
     if (errors.length) f.push(`page errors ${errors.join(' | ')}`);
-    if (LOG) console.log(`# spacing ${SPACING}: reset ${m.reset.left.toFixed(1)}-${m.reset.right.toFixed(1)}, group right ${m.group.right.toFixed(1)}, clip ${m.valClip}`);
+    if (LOG) console.log(`# spacing ${SPACING}: reset ${m.reset.left.toFixed(1)}-${m.reset.right.toFixed(1)}, group right ${m.group.right.toFixed(1)}, stepper overflow ${m.stepperOver}, row ${m.row.map((b) => `${b.name} ${b.left.toFixed(1)}-${b.right.toFixed(1)}`).join(', ')}`);
     if (f.length) assert.fail(`GATE-FAIL ${f.length}:\n  ${f.join('\n  ')}`);
   } finally {
     await ctx.close();
@@ -321,6 +389,7 @@ for (const vp of [[360, 760], [390, 844], [1280, 800]]) {
       if (m.name !== 'Reset to original chords') f.push(`the reset is named "${m.name}"`);
       if (m.resetTop < m.downBottom - 0.5) f.push('the reset is not on its own row under the stepper (the compact layout is applied)');
       if (m.scroll > 0) f.push(`the menu scrolls by ${m.scroll}px`);
+      for (const o of overlapPairs(m.items)) f.push(o);
       for (const i of m.items) if (!inside(i, m.w, m.h)) f.push(`"${i.name}" is outside the screen`);
       if (errors.length) f.push(`page errors ${errors.join(' | ')}`);
       if (f.length) assert.fail(`GATE-FAIL ${f.length} @ ${vp.join('x')}:\n  ${f.join('\n  ')}`);

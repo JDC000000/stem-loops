@@ -696,6 +696,8 @@ test('countdownState: the plain-list mode still counts beats on the measured gri
   assert.equal(countdownState(seq, null, null, null, null, 10).kind, 'none');
   assert.equal(countdownText(countdownState(seq, null, null, { inSec: 12.3 }, null, 10)), '');
   assert.equal(countdownText(countdownState(seq, null, null, null, null, 10)), '');
+  // Words only for the beats kind: a time countdown never reads out a number, whatever it carries.
+  assert.equal(countdownText({ kind: 'time', beatsLeft: 3, filled: 1, fraction: 0.2, secLeft: 1.5, lastBeat: false }), '');
 });
 
 // ── #379: the countdown follows the local bar length on a drifting track ──

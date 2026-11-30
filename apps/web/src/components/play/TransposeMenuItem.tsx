@@ -5,8 +5,11 @@
 import styles from './Player.module.css';
 import { MAX_TRANSPOSE, MIN_TRANSPOSE, transposeSummary } from '@/lib/play/transpose';
 
-/** The reset's name (and its label outside the compact menu). */
-const RESET_NAME = 'Back to original chords';
+/**
+ * The reset's accessible name, and its label outside the compact menu. It starts with the
+ * compact label "Reset", so the name contains the visible text (WCAG 2.5.3, #593 review).
+ */
+const RESET_NAME = 'Reset to original chords';
 
 export function TransposeMenuItem({ value, onChange }: { value: number; onChange: (n: number) => void }) {
   return (

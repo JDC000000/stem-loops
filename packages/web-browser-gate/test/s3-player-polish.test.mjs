@@ -179,7 +179,7 @@ test('setup: bundle PlayerView and launch Chromium', async () => {
 
 // ── QA-03: the ⋯ menu at 320x568 ─────────────────────────────────────────────────────────
 // Every state that changes what the menu holds: all items (signed in, a last-used list, chords,
-// speed, capo, count-in, rename); transposed (+ "Back to original chords"), at the widest value
+// speed, capo, count-in, rename); transposed (+ "Reset to original chords"), at the widest value
 // ("Capo 6"); count-in on; no tempo (count-in disabled, its note shown, no BPM chip) while
 // transposed; no chords (no chord items); a loop on. Every item inside the screen, no scroll
 // inside the menu, every target >= 44px tall.
@@ -192,7 +192,9 @@ const MENU_STATES = [
   { name: 'no chords', chords: false },
   { name: 'a loop on', loop: { startSec: LUCKY.rows[1] ? Number(LUCKY.rows[1].start_sec) : 20, endSec: LUCKY.rows[2] ? Number(LUCKY.rows[2].start_sec) : 40 } },
 ];
-for (const vp of [[320, 568], [375, 667], [360, 740]]) {
+// 318 wide: 2px under the narrowest phone, so the "Capo 6" row is checked with room to spare
+// for a phone font a little wider than this box's (#593 R2).
+for (const vp of [[318, 568], [320, 568], [375, 667], [360, 740]]) {
   test(`QA-03 ⋯ menu @ ${vp[0]}x${vp[1]}, in every state a song can have: all on screen, no scroll inside the menu, each item >= 44px tall`, async () => {
     assert.ok(browser && built, 'setup test did not run or failed');
     const f = [];
@@ -213,11 +215,13 @@ for (const vp of [[320, 568], [375, 667], [360, 740]]) {
           const note = document.getElementById('player-count-in-note');
           const reset = document.querySelector('[data-testid="transpose-reset"]');
           const down = document.querySelector('[data-testid="transpose-down"]');
+          const val = document.querySelector('[data-testid="transpose-value"]');
           return {
             ...box(menu), scroll: menu.scrollHeight - menu.clientHeight, items, w: innerWidth, h: innerHeight,
             note: note ? { ...box(note), text: note.textContent } : null,
             reset: reset ? { ...box(reset), name: reset.getAttribute('aria-label'), text: reset.innerText.trim() } : null,
             downTop: down ? down.getBoundingClientRect().top : null,
+            value: val ? { text: val.innerText.trim(), clientW: val.clientWidth, scrollW: val.scrollWidth } : null,
             countIn: document.querySelector('[data-testid="count-in-toggle"]')?.getAttribute('aria-pressed') ?? null,
           };
         });
@@ -234,12 +238,13 @@ for (const vp of [[320, 568], [375, 667], [360, 740]]) {
         }
         const transposed = (st.act ?? []).some((a) => a.startsWith('transpose'));
         if (transposed) {
-          if (!m.reset) f.push(`${tag}: no "Back to original chords" while transposed`);
+          if (!m.reset) f.push(`${tag}: no "Reset to original chords" while transposed`);
           else {
-            if (m.reset.name !== 'Back to original chords') f.push(`${tag}: the reset is named "${m.reset.name}"`);
+            if (m.reset.name !== 'Reset to original chords') f.push(`${tag}: the reset is named "${m.reset.name}"`);
             if (m.reset.text !== 'Reset') f.push(`${tag}: the compact reset reads "${m.reset.text}", want "Reset"`);
             if (Math.abs(m.reset.top - m.downTop) > 1) f.push(`${tag}: the reset is not in the stepper's row (${Math.round(m.reset.top)} vs ${Math.round(m.downTop)})`);
             if (m.reset.w < 44) f.push(`${tag}: the reset is ${m.reset.w.toFixed(1)}px wide`);
+            if (!m.value || m.value.scrollW > m.value.clientW + 0.5) f.push(`${tag}: the transpose value "${m.value?.text}" is clipped (${m.value?.clientW}/${m.value?.scrollW}px)`);
           }
         }
         if (st.bpm === null) {
@@ -253,6 +258,75 @@ for (const vp of [[320, 568], [375, 667], [360, 740]]) {
     }
     if (LOG) for (const l of log) console.log(`# ${l}`);
     if (f.length) assert.fail(`GATE-FAIL ${f.length}:\n  ${f.join('\n  ')}\n${log.map((l) => '  # ' + l).join('\n')}`);
+  });
+}
+
+// A phone font a little wider than this box's (#593 R2: the "Capo 6" row had ~1px of room):
+// letter-spacing stands in for it (0.8px on 11 characters: about 9px, ~8% wider than this box's font). The row must stay one line (Reset beside +), inside the
+// menu, the value unclipped, and the menu must still fit 318x568 with no scroll.
+test('QA-03 ⋯ menu @ 318x568, "Capo 6" with a wider font: one row, nothing clipped, menu fits', async () => {
+  assert.ok(browser && built, 'setup test did not run or failed');
+  const SPACING = Number(process.env.POLISH_GATE_SPACING ?? 0.8);
+  const { ctx, page, errors } = await open(browser, built, [318, 568], { signedIn: true });
+  try {
+    await page.click('[data-testid="player-more"]');
+    await page.waitForSelector('[data-testid="transpose-group"]', { timeout: 10000 });
+    for (let i = 0; i < 6; i++) await page.click('[data-testid="transpose-down"]');
+    await page.addStyleTag({ content: `#player-menu [data-testid="transpose-group"] button, #player-menu [data-testid="transpose-value"] { letter-spacing: ${SPACING}px; }` });
+    await settle(page);
+    const m = await page.evaluate(() => {
+      const q = (t) => document.querySelector(`[data-testid="${t}"]`).getBoundingClientRect();
+      const menu = document.getElementById('player-menu');
+      const group = q('transpose-group');
+      const val = document.querySelector('[data-testid="transpose-value"]');
+      const fb = q('menu-send-feedback');
+      return { reset: q('transpose-reset'), up: q('transpose-up'), group, valText: val.innerText.trim(), valClip: val.scrollWidth - val.clientWidth, scroll: menu.scrollHeight - menu.clientHeight, fbBottom: fb.bottom, h: innerHeight };
+    });
+    const f = [];
+    if (m.valText !== 'Capo 6') f.push(`the value reads "${m.valText}"`);
+    if (Math.abs(m.reset.top - m.up.top) > 1) f.push(`Reset wrapped under the stepper (${Math.round(m.reset.top)} vs ${Math.round(m.up.top)})`);
+    if (m.reset.right > m.group.right + 0.5) f.push(`Reset runs out of its row (${m.reset.right.toFixed(1)} > ${m.group.right.toFixed(1)})`);
+    if (m.valClip > 0.5) f.push(`"Capo 6" is clipped by ${m.valClip}px`);
+    if (m.scroll > 0 || m.fbBottom > m.h + 0.5) f.push(`the menu scrolls (${m.scroll}px) / "Send feedback" ends at ${Math.round(m.fbBottom)}`);
+    if (errors.length) f.push(`page errors ${errors.join(' | ')}`);
+    if (LOG) console.log(`# spacing ${SPACING}: reset ${m.reset.left.toFixed(1)}-${m.reset.right.toFixed(1)}, group right ${m.group.right.toFixed(1)}, clip ${m.valClip}`);
+    if (f.length) assert.fail(`GATE-FAIL ${f.length}:\n  ${f.join('\n  ')}`);
+  } finally {
+    await ctx.close();
+  }
+});
+
+// The full menu (760px tall and up: most phones in portrait, desktop) keeps the long label on
+// its own row under the stepper: never "Reset", never both labels ("…chordsReset").
+for (const vp of [[360, 760], [390, 844], [1280, 800]]) {
+  test(`QA-03 ⋯ menu @ ${vp[0]}x${vp[1]} (full layout), transposed: the reset reads "Reset to original chords" on its own row, all on screen, no scroll`, async () => {
+    assert.ok(browser && built, 'setup test did not run or failed');
+    const { ctx, page, errors } = await open(browser, built, vp, { signedIn: true });
+    try {
+      await page.click('[data-testid="player-more"]');
+      await page.waitForSelector('[data-testid="player-add-last"]', { timeout: 10000 });
+      await page.waitForSelector('[data-testid="transpose-group"]', { timeout: 10000 });
+      for (let i = 0; i < 6; i++) await page.click('[data-testid="transpose-down"]');
+      await settle(page);
+      const m = await page.evaluate(() => {
+        const menu = document.getElementById('player-menu');
+        const reset = document.querySelector('[data-testid="transpose-reset"]').getBoundingClientRect();
+        const down = document.querySelector('[data-testid="transpose-down"]').getBoundingClientRect();
+        const r = document.querySelector('[data-testid="transpose-reset"]');
+        const items = [...menu.querySelectorAll('button, a[href]')].map((el) => { const b = el.getBoundingClientRect(); return { name: el.textContent.trim().slice(0, 24), top: b.top, bottom: b.bottom, left: b.left, right: b.right }; });
+        return { text: r.innerText.trim(), name: r.getAttribute('aria-label'), resetTop: reset.top, downBottom: down.bottom, scroll: menu.scrollHeight - menu.clientHeight, items, w: innerWidth, h: innerHeight };
+      });
+      const f = [];
+      if (m.text !== 'Reset to original chords') f.push(`the reset reads "${m.text}"`);
+      if (m.name !== 'Reset to original chords') f.push(`the reset is named "${m.name}"`);
+      if (m.resetTop < m.downBottom - 0.5) f.push('the reset is not on its own row under the stepper (the compact layout is applied)');
+      if (m.scroll > 0) f.push(`the menu scrolls by ${m.scroll}px`);
+      for (const i of m.items) if (!inside(i, m.w, m.h)) f.push(`"${i.name}" is outside the screen`);
+      if (errors.length) f.push(`page errors ${errors.join(' | ')}`);
+      if (f.length) assert.fail(`GATE-FAIL ${f.length} @ ${vp.join('x')}:\n  ${f.join('\n  ')}`);
+    } finally {
+      await ctx.close();
+    }
   });
 }
 

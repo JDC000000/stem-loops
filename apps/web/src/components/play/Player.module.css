@@ -186,7 +186,8 @@
   overscroll-behavior: contain;
 }
 
-/* The transpose reset's two labels: the long one except in the compact menu (QA-03). */
+/* The transpose reset's two labels: the long one except in the compact menu (QA-03).
+   Pinned at 390x844 and 1280x800 (full menu: the long label only). */
 .resetShort { display: none; }
 
 .menuItem {
@@ -670,9 +671,12 @@
   .menuGroup > .segmented,
   .menuGroup > .stepper { flex: 1 1 auto; min-width: 0; }
   .menuGroup .segment { padding: 0 6px; }
-  /* "Back to original chords" (only while transposed) sits in the stepper's row as
-     "Reset" (its accessible name stays the long one), so transposing adds no row. */
-  .menuGroup > .segment { flex: 0 0 auto; }
+  /* "Reset to original chords" (only while transposed) sits in the stepper's row as
+     "Reset" (its accessible name stays the long one), so transposing adds no row. The
+     row never wraps: at "Capo 6" (the widest value) a phone font a little wider than the
+     gate's would otherwise push Reset under the stepper and the menu off a 568px screen
+     (gate: "Capo 6 with a wider font", 318px wide). */
+  .menuGroup[data-testid='transpose-group'] { flex-wrap: nowrap; }
   .resetLong { display: none; }
   .resetShort { display: inline; }
   .beta { margin-left: 0; }

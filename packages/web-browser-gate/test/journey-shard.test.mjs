@@ -214,7 +214,9 @@ test('aggregate.mjs: a retried shard is judged on attempt 2 (red then green = gr
 
 test('run.mjs reads JOURNEY_SHARD and records the shard in summary.json', () => {
   const src = readFileSync(RUN, 'utf8');
-  assert.match(src, /parseShard\(process\.env\.JOURNEY_SHARD\)/);
+  assert.match(src, /^const shard = parseShard\(process\.env\.JOURNEY_SHARD\);$/m);
+  assert.equal((src.match(/\bshard = /g) ?? []).length, 1, 'shard is assigned once, from JOURNEY_SHARD');
+  // (at runtime the aggregator also catches it: a summary without the shard label fails aggregateShards)
   assert.match(src, /selectJourneys\(suite, process\.argv\.slice\(2\), shard\)/);
   assert.match(src, /JSON\.stringify\(\{ partial, suite, shard, results \}/);
   // a malformed JOURNEY_SHARD aborts before any browser or stack is touched

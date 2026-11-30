@@ -369,13 +369,25 @@ test('statement timeout (real Postgres, production default): a blocked aggregate
     await holder.query('BEGIN');
     await holder.query('LOCK TABLE public.klangio_usage IN ACCESS EXCLUSIVE MODE');
     globalThis.__kpiStatements = [];
-    const err = await kpi.loadKpis(kpiDb(), N).then(() => null, (e) => e);
+    globalThis.__kpiTimeouts = [];
+    let settled = false;
+    const pending = kpi.loadKpis(kpiDb(), N).then(() => null, (e) => e).finally(() => { settled = true; });
+    // No wall clock: wait (event loop turns) until the transaction's 2nd statement has run and the
+    // probe has read its statement_timeout. Without a timeout the blocked statement would wait for
+    // ever, so fail fast instead of hanging.
+    while (!settled && globalThis.__kpiTimeouts.length === 0) await new Promise((r) => setImmediate(r));
+    if (globalThis.__kpiTimeouts[0] !== '5s') {
+      await holder.query('ROLLBACK');
+      await pending;
+      assert.fail(`statement_timeout inside the KPI transaction is ${globalThis.__kpiTimeouts[0]}, not 5s: it would hang`);
+    }
+    const err = await pending;
     assert.ok(err, 'loadKpis finished while the table was locked: no statement timeout');
     assert.equal(err.code, kpi.QUERY_CANCELED, `expected 57014, got ${err.code} ${err.message}`);
     assert.equal(kpi.isStatementTimeout(err), true);
     assert.match(globalThis.__kpiStatements.at(-1), /klangio_usage/, 'the statement that timed out is the blocked one');
   } finally {
-    await holder.query('ROLLBACK');
+    await holder.query('ROLLBACK').catch(() => {});
     holder.release();
   }
 });

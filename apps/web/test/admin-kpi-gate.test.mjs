@@ -240,6 +240,7 @@ test('parseAdminEmails: splits on commas and whitespace, lower-cases, drops toke
   assert.deepEqual(allow.parseAdminEmails(undefined), []);
   assert.deepEqual(allow.parseAdminEmails(null), []);
   assert.deepEqual(allow.parseAdminEmails(''), []);
+  assert.deepEqual(allow.parseAdminEmails(42), [], 'a non-string value is "no list", never a throw');
 });
 
 test('isAdminAuthUser: confirmed + listed only; user_metadata never read', () => {

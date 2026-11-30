@@ -24,14 +24,11 @@ export function parseAdminEmails(raw: string | undefined | null): string[] {
 }
 
 /**
- * True only when `email` is on the allowlist. Comparison is exact after trim + lower-case
- * (no prefix, suffix or domain matching). `raw` defaults to the live env value, read at call
- * time (never at module load: `next build` has no runtime env).
+ * True only when `email` is on the allowlist `raw` (the ADMIN_EMAILS value; the caller passes
+ * it, see isAdminAuthUser). Comparison is exact after trim + lower-case (no prefix, suffix or
+ * domain matching).
  */
-export function isAdminEmail(
-  email: string | null | undefined,
-  raw: string | undefined = process.env[ADMIN_EMAILS_ENV],
-): boolean {
+export function isAdminEmail(email: string | null | undefined, raw: string | undefined): boolean {
   if (typeof email !== 'string') return false;
   const want = email.trim().toLowerCase();
   if (!want) return false;
@@ -56,6 +53,7 @@ export type AdminGateUser = { email?: unknown; email_confirmed_at?: unknown } | 
  */
 export function isAdminAuthUser(
   user: AdminGateUser,
+  // The live env value, read at call time (never at module load: `next build` has no runtime env).
   raw: string | undefined = process.env[ADMIN_EMAILS_ENV],
 ): boolean {
   if (!user) return false;

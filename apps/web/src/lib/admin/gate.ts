@@ -21,8 +21,8 @@ export async function getAdminUser(): Promise<AdminUser | null> {
     const supabase = await createServerClient();
     const { data, error } = await supabase.auth.getUser();
     const user = error ? null : data?.user ?? null;
-    if (!user) return null;
-    return isAdminAuthUser(user) ? { user_id: user.id } : null;
+    // isAdminAuthUser(null) is false: no user, no admin.
+    return isAdminAuthUser(user) ? { user_id: (user as { id: string }).id } : null;
   } catch {
     // Supabase unreachable or its public env missing: same answer as signed out.
     return null;

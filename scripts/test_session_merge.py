@@ -76,28 +76,52 @@ if "/files" in path and "/pulls/" in path:
     if n in st.get("pr_files", {}):
         out([{"filename": f} for f in st["pr_files"][n]])
     out([{"filename": f} for f in st.get("files", [])])
+HEAD, MERGE, BASE_SHA, UPD = "a" * 40, "b" * 40, st.get("main_head", "c" * 40), "d" * 40
+merged = os.path.exists(st_path + ".merged")
+# v2.0: the v3/main head (BASE_SHA before the fake gate merges, MERGE after) and its check-runs
+if path == R + "git/ref/heads/v3/main" and method == "GET":
+    if st.get("fail_main_ref"): fail("HTTP 404: Not Found")
+    out({"object": {"sha": MERGE if merged else BASE_SHA}})
+if "/check-runs" in path:
+    sha = path.split("/commits/")[1].split("/")[0]
+    st.setdefault("ci_reads", []).append(sha)
+    adv = st.pop("advance_on_pr_ci", 0) if sha in (HEAD, UPD) else 0
+    if adv:
+        ck = os.environ["FAKE_CLOCK"]; t0 = int(open(ck).read()); open(ck, "w").write(str(t0 + adv))
+    inj = st.pop("inject_on_pr_ci", None) if sha in (HEAD, UPD) else None
+    if inj:
+        st["comments"].append({"id": 9000 + len(st["comments"]), "created_at": "2026-11-26T17:05:00Z", "body": inj})
+    if sha in (HEAD, UPD): kind = st.get("pr_ci", "green")
+    elif sha == MERGE: kind = st.get("main_ci", "green")
+    else:  # the pre-merge v3/main head: base_ci_seq is consumed one read at a time (its last value sticks), else base_ci
+        seq = st.get("base_ci_seq")
+        if seq:
+            kind = seq.pop(0) if len(seq) > 1 else seq[0]
+        else:
+            kind = st.get("base_ci", "green")
+    if kind == "error": fail("HTTP 404: Not Found")
+    runs = [{"status": "completed", "conclusion": "success"} for _ in range(12)]
+    if kind == "red": runs[3]["conclusion"] = "failure"
+    if kind == "unknown": runs[3] = {"status": "in_progress", "conclusion": None}
+    if kind == "red_partial": runs[3]["conclusion"] = "failure"; runs[5] = {"status": "in_progress", "conclusion": None}
+    if kind == "few": runs = runs[:4]
+    out({"check_runs": runs})
+if st.get("prep"):  # v2.0 prepare mode: update-branch moves the head from HEAD to UPD
+    if path == R + "pulls/500" and method == "GET": out({"head": {"sha": st.get("pr_head", HEAD)}})
+    if path.startswith(R + "compare/v3/main..."): out({"behind_by": st.get("behind", 0)})
+    if path.startswith(R + "compare/"):
+        a, b = path[len(R + "compare/"):].split("...")
+        out({"status": "identical" if a == b else st.get("rs_status", "ahead")})
+    if path == R + "pulls/500/update-branch" and method == "PUT":
+        if not st.get("ub_noop"): st["pr_head"] = UPD; st["behind"] = 0
+        out({"message": "Updating pull request branch."})
 if st.get("tail"):
-    HEAD, MERGE = "a" * 40, "b" * 40
-    merged = os.path.exists(st_path + ".merged")
     if path.endswith("/ccr/ready_for_review") and method == "POST": out({"draft": False})
     if path == R + "pulls/500" and method == "GET":
         out({"head": {"sha": HEAD}, "merged": merged, "merge_commit_sha": MERGE if merged else None})
-    if path.startswith(R + "compare/v3/main..."): out({"behind_by": 0})
+    if path.startswith(R + "compare/v3/main..."): out({"behind_by": st.get("behind_after_wait", 0) if HEAD in st.get("ci_reads", []) else 0})
     if path == R + "issues/500/comments" and method == "POST":
         st.setdefault("pr_posts", []).append(fields["body"]); out({"id": 1})
-    if "/check-runs" in path:
-        sha = path.split("/commits/")[1].split("/")[0]
-        adv = st.pop("advance_on_pr_ci", 0) if sha == HEAD else 0
-        if adv:
-            ck = os.environ["FAKE_CLOCK"]; t0 = int(open(ck).read()); open(ck, "w").write(str(t0 + adv))
-        inj = st.pop("inject_on_pr_ci", None) if sha == HEAD else None
-        if inj:
-            st["comments"].append({"id": 9000 + len(st["comments"]), "created_at": "2026-11-26T17:05:00Z", "body": inj})
-        kind = st.get("pr_ci", "green") if sha == HEAD else st.get("main_ci", "green")
-        runs = [{"status": "completed", "conclusion": "success"} for _ in range(12)]
-        if kind == "red": runs[3]["conclusion"] = "failure"
-        if kind == "unknown": runs[3] = {"status": "in_progress", "conclusion": None}
-        out({"check_runs": runs})
 if st.get("ready_ok"):
     if path.endswith("/ccr/ready_for_review") and method == "POST": out({"draft": False})
     if path == R + "pulls/500" and method == "GET": out({"head": {"sha": "a" * 40}})
@@ -191,7 +215,8 @@ class Harness(unittest.TestCase):
             json.dump(state, f)
         with open(self.clock, "w") as f:
             f.write(str(now))
-        env = {k: v for k, v in os.environ.items() if k not in ("ALLOW_WINDOW", "BLOCKER", "ACK_SINCE", "JON_ROW")}
+        env = {k: v for k, v in os.environ.items()
+               if k not in ("ALLOW_WINDOW", "BLOCKER", "ACK_SINCE", "JON_ROW", "REDFIX", "MAINCI_WATCH", "BASE_WAIT_SECS")}
         env.update(PATH=self.bin + os.pathsep + env["PATH"], GH_STATE=self.state, FAKE_CLOCK=self.clock, REAL_DATE=REAL_DATE,
                    BASH_ENV=self.bash_env, TEST_CLONE=self.clone,
                    SESSION_TAG=tag, BASE=os.path.join(self.tmp, "base"))
@@ -498,19 +523,24 @@ class UndraftOrder(Harness):
         self.assertEqual(self.posts[-1], "RELEASE 23A #500 not merged (update-branch)")
 
 
-class Tail(Harness):
+class TailBase(Harness):
     """End-to-end past the un-draft: B session at 17:00Z on 2026-11-26 (claim window 17:00-17:40Z)."""
     NOW = at("17:00")
     PR_TAIL = ["VERDICT body r1", "VERDICT body r2"]
 
-    def go(self, **st):
-        return self.run_sm("23B", self.NOW, tail=True, **st)
+    def go(self, extra=None, **st):
+        # v2.0: these tests keep the foreground main-CI watch (MAINCI_WATCH=fg); BackgroundWatch covers the default
+        return self.run_sm("23B", self.NOW, tail=True, extra={"MAINCI_WATCH": "fg", **(extra or {})}, **st)
+
+
+class Tail(TailBase):
 
     def test_happy_path(self):
         p = self.go()
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertEqual(self.posts[0][:20], "CLAIM 23B #500 until")
-        self.assertEqual(self.posts[-1], "RELEASE 23B #500 merged bbbbbbb")
+        self.assertEqual(self.posts[-2], "RELEASE 23B #500 merged bbbbbbb")
+        self.assertEqual(self.posts[-1], "MAINCI 23B " + "b" * 40 + " green 12")
         gl = self.side(".gate.log")
         self.assertEqual(len(gl), 2, gl)
         self.assertTrue(gl[0].startswith("DRY_RUN=1 JON_ROW=95 JON_PR=500 500 "), gl)
@@ -578,7 +608,8 @@ class Tail(Harness):
         p = self.go(main_ci="red")
         self.assertEqual(p.returncode, 9, p.stdout + p.stderr)
         self.assertIn("MAIN RED", p.stdout)
-        self.assertEqual(self.posts[-1], "RELEASE 23B #500 merged bbbbbbb")
+        self.assertEqual(self.posts[-2], "RELEASE 23B #500 merged bbbbbbb")
+        self.assertTrue(self.posts[-1].startswith("MAINCI 23B " + "b" * 40 + " RED"), self.posts)
 
     def test_main_ci_unknown(self):
         p = self.go(main_ci="unknown")
@@ -705,6 +736,283 @@ class SharedFiles(Harness):
         p = self.run_sm("23B", self.NOW, comments=[c(7, at("16:00"), "NOTE 23A hold")], open_prs=[500, 501], pr_files={"501": ["apps/web/x.ts"]})
         self.assertRefused(p, rc=13)
         self.assertIn("WARNING: open PR #501 also changes: apps/web/x.ts", p.stdout)
+
+
+C40, B40, E40 = "c" * 40, "b" * 40, "e" * 40
+
+
+class MainGateClaim(Harness):
+    """v2.0: every new claim reads the v3/main head and its check-runs on GitHub, plus MAINCI records (#414 lines, $BASE/mainci.log)."""
+    NOW = at("15:00")
+
+    def local(self, *lines):
+        os.makedirs(os.path.join(self.tmp, "base"), exist_ok=True)
+        with open(os.path.join(self.tmp, "base", "mainci.log"), "w") as f:
+            f.write("".join(x + "\n" for x in lines))
+
+    def test_github_red_refuses_claim(self):
+        for kind in ("red", "red_partial"):
+            with self.subTest(kind=kind):
+                p = self.run_sm("23A", self.NOW, base_ci=kind)
+                self.assertRefused(p, rc=15, text="MAIN RED")
+                self.assertIn("ccccccc", p.stdout)
+
+    def test_github_red_refuses_b_too(self):
+        self.assertRefused(self.run_sm("23B", at("17:00"), base_ci="red"), rc=15)
+
+    def test_pending_or_unreadable_ci_allows_claim(self):
+        # fail closed at the MERGE step (exit 14), not at the claim: the claim is what lets the pipelined PR wait for main CI
+        for kind in ("unknown", "few", "error"):
+            with self.subTest(kind=kind):
+                self.assertClaimed(self.run_sm("23A", self.NOW, base_ci=kind))
+
+    def test_head_unreadable_refuses(self):
+        self.assertRefused(self.run_sm("23A", self.NOW, fail_main_ref=True), rc=11, text="v3/main head unreadable")
+
+    def test_414_red_record_for_head_refuses_even_if_github_green(self):
+        for tag in ("23B", "23A", "Jon"):
+            with self.subTest(tag=tag):
+                cm = [c(70, at("14:00"), f"MAINCI {tag} {C40} RED failure")]
+                self.assertRefused(self.run_sm("23A", self.NOW, cm), rc=15, text="MAINCI")
+
+    def test_414_later_green_record_clears(self):
+        cm = [c(70, at("14:00"), f"MAINCI 23B {C40} RED failure"), c(71, at("14:30"), f"MAINCI 23B {C40} green 12")]
+        self.assertClaimed(self.run_sm("23A", self.NOW, cm))
+
+    def test_414_red_older_sha_blocks_until_head_green(self):
+        cm = [c(70, at("14:00"), f"MAINCI 23B {E40} RED failure")]
+        self.assertRefused(self.run_sm("23A", self.NOW, cm, base_ci="unknown"), rc=15, text="eeeeeee")
+        self.assertClaimed(self.run_sm("23A", self.NOW, cm, base_ci="green"))
+
+    def test_local_red_record_refuses(self):
+        self.local(f"{at('14:00')} {C40} RED failure")
+        self.assertRefused(self.run_sm("23A", self.NOW), rc=15, text="MAINCI")
+
+    def test_local_later_green_clears(self):
+        self.local(f"{at('14:00')} {C40} RED failure", f"{at('14:10')} {C40} green 12")
+        self.assertClaimed(self.run_sm("23A", self.NOW))
+
+    def test_414_green_after_local_red_clears(self):
+        # records from both sources are merged by time: the latest one for the head decides
+        self.local(f"{at('14:00')} {C40} RED failure")
+        self.assertClaimed(self.run_sm("23A", self.NOW, [c(71, at("14:30"), f"MAINCI 23B {C40} green 12")]))
+
+    def test_mainci_lines_are_not_notes(self):
+        cm = [c(70, at("14:00"), f"MAINCI 23B {E40} green 12")]
+        self.assertClaimed(self.run_sm("23A", self.NOW, cm))
+        self.assertEqual(self.run_sm("23A", self.NOW, cm, args=["ack", "70"]).returncode, 2)
+
+    def test_redfix_waives_only_the_head(self):
+        self.assertClaimed(self.run_sm("23A", self.NOW, base_ci="red", extra={"REDFIX": C40}))
+        self.assertRefused(self.run_sm("23A", self.NOW, base_ci="red", extra={"REDFIX": E40}), rc=15)
+        cm = [c(70, at("14:00"), f"MAINCI 23B {C40} RED failure")]
+        self.assertClaimed(self.run_sm("23A", self.NOW, cm, extra={"REDFIX": C40}))
+
+    def test_redfix_must_be_full_sha(self):
+        for v in ("ccccccc", "yes", C40.upper()):
+            with self.subTest(v=v):
+                self.assertEqual(self.run_sm("23A", self.NOW, base_ci="red", extra={"REDFIX": v}).returncode, 2)
+                self.assertEqual(self.posts, [])
+
+    def test_red_check_after_protocol_and_notes(self):
+        # protocol refusals and unread notes keep their exit codes
+        self.assertRefused(self.run_sm("23A", at("14:00"), base_ci="red"), rc=3)
+        self.assertRefused(self.run_sm("23A", self.NOW, [c(77, at("14:50"), "NOTE 23B x")], base_ci="red"), rc=13)
+
+
+class MainGateMerge(TailBase):
+    """v2.0: the merge step (under the live claim) waits for the v3/main head's CI; only green (or REDFIX on a red head) merges."""
+
+    def assertNotMerged(self, p, rc, release_prefix):
+        self.assertEqual(p.returncode, rc, p.stdout + p.stderr)
+        self.assertTrue(self.posts[0].startswith("CLAIM 23B #500 until"), self.posts)
+        self.assertTrue(self.posts[-1].startswith("RELEASE 23B #500 not merged (" + release_prefix), self.posts)
+        self.assertEqual(self.side(".gate.log"), [])
+        self.assertEqual(self.side(".git.log"), [])
+
+    def test_pending_then_green_merges(self):
+        p = self.go(base_ci_seq=["green", "unknown", "unknown", "green"])
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(len(self.side(".gate.log")), 2)
+
+    def test_pending_timeout_not_merged(self):
+        p = self.go(base_ci_seq=["green", "unknown"])
+        self.assertNotMerged(p, 14, "v3/main ccccccc CI not green")
+        reads = [x for x in self.st["ci_reads"] if x == C40]
+        # bounded by the own claim: (2400 s - 300 s) / 20 s = 105 polls after the claim-time read, plus that read
+        self.assertLessEqual(len(reads), 108, len(reads))
+        self.assertGreaterEqual(len(reads), 100, len(reads))
+
+    def test_ci_unreadable_at_merge_step(self):
+        self.assertNotMerged(self.go(base_ci_seq=["green", "error"]), 14, "v3/main ccccccc CI not green")
+
+    def test_base_turns_red(self):
+        for kind in ("red", "red_partial"):
+            with self.subTest(kind=kind):
+                for ext in (".merged", ".gate.log", ".git.log"):
+                    if os.path.exists(self.state + ext):
+                        os.remove(self.state + ext)
+                p = self.go(base_ci_seq=["green", kind])
+                self.assertNotMerged(p, 15, "v3/main ccccccc RED")
+                self.assertIn("MAIN RED", p.stdout)
+
+    def test_red_record_posted_during_wait(self):
+        p = self.go(inject_on_pr_ci=f"MAINCI 23A {C40} RED failure")
+        self.assertNotMerged(p, 15, "v3/main ccccccc RED")
+
+    def test_redfix_merges_onto_red_head(self):
+        p = self.go(base_ci="red", extra={"REDFIX": C40})
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("REDFIX", p.stdout)
+        self.assertEqual(len(self.side(".gate.log")), 2)
+
+    def test_redfix_still_waits_for_complete_ci(self):
+        self.assertNotMerged(self.go(base_ci="unknown", extra={"REDFIX": C40}), 14, "v3/main ccccccc CI not green")
+
+    def test_behind_after_wait(self):
+        self.assertNotMerged(self.go(behind_after_wait=1), 5, "behind v3/main")
+
+
+class Prepare(Harness):
+    """v2.0 `prepare <pr> <reviewed_sha>`: update-branch + wait for PR CI with no claim, no #414 read or post, no un-draft, no gate."""
+
+    def prep(self, now=at("15:00"), args=None, **st):
+        return self.run_sm("23A", now, args=args or ["prepare", "500", SHA], prep=True, **st)
+
+    def assertQuiet(self):
+        self.assertEqual(self.posts, [])
+        self.assertFalse(any(m == "POST" for m, _ in self.st["calls"]), self.st["calls"])
+        self.assertFalse(any("issues/414" in x for _, x in self.st["calls"]), self.st["calls"])
+        self.assertEqual(self.side(".gate.log"), [])
+        self.assertEqual(self.side(".git.log"), [])
+
+    def test_up_to_date_green(self):
+        p = self.prep()
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("PREPARED #500 head " + "a" * 40, p.stdout)
+        self.assertQuiet()
+        self.assertFalse(any("update-branch" in x for _, x in self.st["calls"]))
+
+    def test_behind_updates_then_waits(self):
+        p = self.prep(behind=1)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("PREPARED #500 head " + "d" * 40, p.stdout)
+        self.assertIn("d" * 40, self.st["ci_reads"])
+        self.assertTrue(any(m == "PUT" and x.endswith("pulls/500/update-branch") for m, x in self.st["calls"]))
+        self.assertFalse(any(m == "POST" for m, _ in self.st["calls"]))
+
+    def test_head_is_reviewed_sha(self):
+        self.assertEqual(self.prep(pr_head=SHA).returncode, 0)
+
+    def test_pr_ci_not_green(self):
+        for kind in ("red", "unknown"):
+            with self.subTest(kind=kind):
+                p = self.prep(pr_ci=kind)
+                self.assertEqual(p.returncode, 6, p.stdout + p.stderr)
+                self.assertQuiet()
+
+    def test_update_branch_noop(self):
+        p = self.prep(behind=1, ub_noop=True)
+        self.assertEqual(p.returncode, 5, p.stdout + p.stderr)
+        self.assertQuiet()
+
+    def test_head_not_descendant_of_reviewed_sha(self):
+        for status in ("diverged", "behind"):
+            with self.subTest(status=status):
+                p = self.prep(behind=1, rs_status=status)
+                self.assertEqual(p.returncode, 5, p.stdout + p.stderr)
+                self.assertIn("not the reviewed sha", p.stdout)
+                self.assertFalse(any("update-branch" in x for _, x in self.st["calls"]))
+
+    def test_needs_no_window_and_ignores_freeze(self):
+        self.assertEqual(self.prep(now=at("03:00")).returncode, 0)
+        self.assertEqual(self.prep(now=at("17:00", "2026-12-01")).returncode, 0)
+        self.assertQuiet()
+
+    def test_usage(self):
+        for argv in (["prepare", "x", SHA], ["prepare", "500", SHA[:7]], ["prepare", "500"], ["prepare", "500", SHA, "extra"]):
+            with self.subTest(argv=argv):
+                self.assertEqual(self.prep(args=argv).returncode, 2)
+                self.assertEqual(self.posts, [])
+
+
+class Watch(Harness):
+    """v2.0 `watch <sha>`: waits for that commit's CI, appends "epoch sha STATE detail" to $BASE/mainci.log, posts one MAINCI line."""
+
+    def w(self, **st):
+        return self.run_sm("23A", at("15:00"), args=["watch", B40], **st)
+
+    def local(self):
+        p = os.path.join(self.tmp, "base", "mainci.log")
+        return open(p).read().splitlines() if os.path.exists(p) else []
+
+    def test_green(self):
+        p = self.w()
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(self.posts, [f"MAINCI 23A {B40} green 12"])
+        self.assertTrue(self.local()[-1].endswith(f" {B40} green 12"), self.local())
+
+    def test_red_records_and_blocks_next_claim(self):
+        p = self.w(main_ci="red")
+        self.assertEqual(p.returncode, 9, p.stdout + p.stderr)
+        self.assertIn("MAIN RED", p.stdout)
+        self.assertEqual(self.posts, [f"MAINCI 23A {B40} RED failure,success"])
+        self.assertIn(f" {B40} RED ", self.local()[-1])
+        cm = self.st["comments"]
+        # GitHub now says green (e.g. a runner-error job was re-run): the recorded RED still blocks, from #414 alone ...
+        os.remove(os.path.join(self.tmp, "base", "mainci.log"))
+        self.assertRefused(self.run_sm("23B", at("17:00"), cm, main_head=B40, main_ci="green"), rc=15)
+        # ... and from the local record alone
+        self.w(main_ci="red")
+        self.assertRefused(self.run_sm("23B", at("17:00"), [], main_head=B40, main_ci="green"), rc=15)
+        # a later watch that reads green clears it
+        self.w(main_ci="green")
+        self.assertClaimed(self.run_sm("23B", at("17:00"), cm + self.st["comments"][-1:], main_head=B40, main_ci="green"), tag="23B")
+
+    def test_unknown(self):
+        p = self.w(main_ci="unknown")
+        self.assertEqual(p.returncode, 10, p.stdout + p.stderr)
+        self.assertEqual(self.posts, [f"MAINCI 23A {B40} unknown 12"])
+
+    def test_usage(self):
+        for argv in (["watch"], ["watch", "bbbbbbb"], ["watch", B40, "x"]):
+            with self.subTest(argv=argv):
+                self.assertEqual(self.run_sm("23A", at("15:00"), args=argv).returncode, 2)
+                self.assertEqual(self.posts, [])
+
+
+class BackgroundWatch(TailBase):
+    """v2.0 default: RELEASE right after the merge, then a detached `watch <merge sha>` records main CI."""
+
+    def bg(self, **st):
+        p = self.run_sm("23B", self.NOW, tail=True, **st)
+        deadline = __import__("time").time() + 30
+        while __import__("time").time() < deadline:
+            try:
+                with open(self.state) as f:
+                    stt = json.load(f)
+                if any(x.startswith("MAINCI ") for x in stt.get("posts", [])):
+                    self.st = stt
+                    self.posts = stt["posts"]
+                    break
+            except (ValueError, OSError):
+                pass
+            __import__("time").sleep(0.2)
+        return p
+
+    def test_release_first_then_background_record(self):
+        p = self.bg()
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("background", p.stdout)
+        i = self.posts.index("RELEASE 23B #500 merged bbbbbbb")
+        self.assertEqual(self.posts[i + 1:], [f"MAINCI 23B {B40} green 12"])
+        self.assertTrue(os.path.exists(os.path.join(self.tmp, "base", "mainci", f"watch-{B40}.log")))
+
+    def test_background_red_blocks_next_claim(self):
+        p = self.bg(main_ci="red")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)  # the merge itself succeeded; the watch reports RED durably
+        self.assertTrue(self.posts[-1].startswith(f"MAINCI 23B {B40} RED"), self.posts)
+        self.assertRefused(self.run_sm("23A", at("15:00"), self.st["comments"], main_head=B40, main_ci="green"), rc=15)
 
 
 if __name__ == "__main__":

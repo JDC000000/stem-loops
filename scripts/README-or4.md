@@ -220,7 +220,37 @@ It adds **no merge route** and loosens no gate check: every merge still goes thr
 ```sh
 SESSION_TAG=23A scripts/session-merge.sh <pr> <reviewed_sha_full> <review-1.md> <review-2.md>   # two different review files (A1)
 SESSION_TAG=23B scripts/session-merge.sh ack <comment-id>...                                   # post one "ACK 23B <id>,<id>" line on #414
+SESSION_TAG=23A scripts/session-merge.sh prepare <pr> <reviewed_sha_full>                        # v2.0: update-branch + PR CI, no claim
+SESSION_TAG=23A scripts/session-merge.sh watch <sha_full>                                        # v2.0: record a commit's main CI (MAINCI)
 ```
+
+**v2.0 (25A, Jon LEDGER-25A row 83, M7): background main-CI watch + pipelined prepare.**
+
+| | v1.3 (before) | v2.0 (after) |
+|---|---|---|
+| Claim held through | update-branch → PR CI (10–20 min) → DRY_RUN → merge → RELEASE → main-CI watch (≤ 40 min) | (prepared PR) base-CI wait → DRY_RUN → merge → RELEASE; main CI is watched detached |
+| Next PR's update-branch + PR CI | only after the previous run exits | `prepare <pr> <sha>` any time (no claim, no #414 read/post, no un-draft, no gate, no window/freeze check) |
+| Main CI after a merge | foreground, exit 9 RED / 10 unknown | detached `watch <merge sha>`: appends `epoch sha STATE detail` to `$BASE/mainci.log`, posts `MAINCI <tag> <sha> green\|RED\|unknown <detail>` on #414; run exits 0 after RELEASE (`MAINCI_WATCH=fg` = old behaviour) |
+| "Main is red" at a new claim | operator memory | re-derived every claim: GitHub check-runs of the current `v3/main` head **and** MAINCI records (#414 two-page window + local log); RED → **exit 15**, nothing posted |
+| Merge onto pending main | possible (watch ran after RELEASE) | refused: under the live claim the run waits (≤ claim − 5 min, `BASE_WAIT_SECS`) for the head's CI to be complete and green; pending / unreadable / timeout → RELEASE + **exit 14** |
+
+Operator loop (one session; both sessions use the same commands):
+
+```sh
+SESSION_TAG=25A scripts/session-merge.sh 601 <sha601> r1.md r2.md      # merges, RELEASEs, starts the background watch on the merge sha
+SESSION_TAG=25A scripts/session-merge.sh prepare 602 <sha602>          # meanwhile: update-branch + PR CI for the next PR (no claim)
+SESSION_TAG=25A scripts/session-merge.sh 602 <sha602> r1.md r2.md      # short claim: waits for #601's main CI green, then DRY_RUN + merge
+```
+
+- **Main RED rule** (claim and merge step): RED when (a) the head's check-runs have any completed run that is not success/skipped/neutral
+  (even while others still run), (b) the latest MAINCI record for the head says `RED`, or (c) the latest MAINCI record of any sha says
+  `RED` and the head is not yet green. A later `MAINCI … green` for the same sha clears (b): after a runner-error job is re-run green,
+  run `watch <head sha>` once. Pending/unknown main CI does **not** block the claim (the claim is what lets the pipelined PR wait); it
+  blocks the merge (fail closed).
+- **Fix/revert of a red main (M-5):** `REDFIX=<full sha of the red v3/main head>` waives that head's RED at the claim and at the merge
+  step for that one run; any other sha is refused (exit 15); the head's CI must still be complete.
+- The background watch is a detached copy of the script (`$BASE/mainci/watch-<sha>.sh`, log `…/watch-<sha>.log`). It dies at a box
+  restart or the 2-hour limit (SL1/SL8); nothing depends on it finishing: GitHub check-runs are re-read at every claim and merge step.
 
 - **Protocol** (one marked CONFIG section in the script; `PROTOCOL 2026-11-28` (v1.1, Jon L6, LEDGER-24A row 10), valid to 2026-12-19T00:00Z = 2026-12-18 17:00 Vancouver,
   after which every claim is refused until the section is renewed by PR): an **A** session claims only when its whole 40-min window fits
@@ -231,7 +261,7 @@ SESSION_TAG=23B scripts/session-merge.sh ack <comment-id>...                    
   window ends 12-02 18:00 Vancouver) unless `BLOCKER=<issue>`; a listing of 100+ files counts as apps (fail closed).
 - **Shared files (v1.1):** before claiming, prints `WARNING: open PR #N also changes: <files>` for every other open PR that changes a file this
   PR changes. A warning only: it never refuses, and an unreadable listing is reported (`WARN shared-file check skipped …`) and skipped.
-- **CI watch:** PR CI and main CI after the merge are each awaited up to `CI_WATCH_SECS` = 2400 s (40 min; was 30 min) before `unknown`.
+- **CI watch:** PR CI (and, in `watch` / `MAINCI_WATCH=fg`, main CI) is awaited up to `CI_WATCH_SECS` = 2400 s (40 min) before `unknown`.
 - **Unread-note guard:** before claiming and again before the gate, every comment of #414's last two pages whose first line starts with
   `NOTE`, `PROTOCOL` or `QUEUE` (case-insensitive, after markdown markup), posted at/after the cutoff, not by this session (first-line
   token 2 is exactly the own tag: write notes as `NOTE <author-tag> …`, e.g. `NOTE 23B hold #500`; `NOTE 23B: …` is not exempt for 23B) and not covered by an `ACK <own tag> <id>[,<id>…]` line (any line of any comment) stops the run with **exit 13**,
@@ -243,12 +273,18 @@ SESSION_TAG=23B scripts/session-merge.sh ack <comment-id>...                    
 - The dry run passes only if the gate exits 0 **and** prints the exact line `DRY_RUN fail=0 (no merge)`.
 - **Env:** `SESSION_TAG` (required, `^[0-9]{2}[AB]$`) · `BASE` (default `/home/claude/s23`) · `JON_ROW` (default 95) ·
   `ALLOW_WINDOW=<#414 comment id>` where the other session agreed (waives only the A/B block rule, never a DEPLOY slot, the freeze or a live claim) ·
-  `BLOCKER=<issue>` · `ACK_SINCE=<ISO time>` (note cutoff; default = oldest comment in the two-page window).
-- **Exit codes:** 0 merged and main CI green (`ack`: posted) · 2 usage · 3 window busy / protocol / freeze · 4 un-draft refused ·
-  5 update-branch · 6 PR CI not green · 7 DRY_RUN fail or gate fetch failed · 8 merge failed · 9 main CI RED (stop all merges, M-5) ·
-  10 main CI unknown · 11 #414 unreadable or a #414 post failed · 12 merged but RELEASE post failed (post by hand) · 13 unread #414 note.
+  `BLOCKER=<issue>` · `ACK_SINCE=<ISO time>` (note cutoff; default = oldest comment in the two-page window) · v2.0: `REDFIX=<sha>` ·
+  `MAINCI_WATCH=bg|fg` (default bg) · `BASE_WAIT_SECS` (merge-step wait cap, default `CI_WATCH_SECS`).
+- **Exit codes:** 0 merged, background watch started (fg: and main CI green; `ack`/`prepare`/`watch`: done, green) · 2 usage ·
+  3 window busy / protocol / freeze · 4 un-draft refused · 5 update-branch (prepare: also head is not the reviewed sha or a descendant;
+  merge: behind main after the base wait) · 6 PR CI not green · 7 DRY_RUN fail or gate fetch failed · 8 merge failed · 9 main CI RED
+  (`watch` / fg; stop all merges, M-5) · 10 main CI unknown (`watch` / fg, or the background watch could not start: run `watch` by hand) ·
+  11 #414 / v3/main head unreadable or a #414 post failed · 12 merged but RELEASE post failed (post by hand) · 13 unread #414 note ·
+  **14** v3/main head CI not complete+green at the merge step (RELEASEd, not merged; re-run) · **15** v3/main RED (claim refused, or
+  merge step refused after RELEASE): STOP ALL MERGES (M-5); only the fix/revert PR runs, with `REDFIX`.
 - #414 pages are written to files, never argv; every #414 post reads back after an error before retrying (no double CLAIM/RELEASE/ACK);
   a trap RELEASEs the claim on any exit (not on kill -9 or a restart: release by hand).
 - Tests: `python3 -m pytest scripts/test_session_merge.py -q` (offline; `gh`, `date`, `sleep` stubbed via PATH; A/B block boundaries,
   DEPLOY slots, live/untagged claims, unread notes + ACK, `ack` 5xx read-back, freeze with/without `apps/`, `packages/` or root-lockfile files, freeze end, protocol expiry,
-  shared-file warning, CI watch length).
+  shared-file warning, CI watch length; v2.0: main-RED claim gate from GitHub / #414 / local records, REDFIX, merge-step base wait,
+  `prepare` (no claim, no post), `watch`, background watch). Not yet run by ci.yml (it lists other `scripts/test_*.py`).

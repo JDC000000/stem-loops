@@ -93,4 +93,6 @@ test('j14 compares headers with headerDiff, outside /admin flagged by path', () 
   assert.match(j14, /import \{ headerDiff \} from '\.\/admin-404-headers\.mjs';/);
   assert.match(j14, /headerDiff\(admin\.headers, miss\.headers, \{ outsideAdmin: !path\.startsWith\('\/admin\/'\) \}\)/);
   assert.match(j14, /headers: h,/);
+  assert.match(j14, /if \(hdrs\.length\) diff\.push\(`headers \[\$\{hdrs\.join\(', '\)\}\]`\);\n\s+j\.check\([^\n]*diff\.length === 0,/,
+    'a header difference must fail the j14 check');
 });

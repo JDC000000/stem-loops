@@ -287,6 +287,19 @@ test('total deadline: a statement gets only what is left of the budget, and none
   ], 'DEBITS_SQL (and everything after it) must not run once the budget is spent');
 });
 
+test('total deadline: EACH of the nine aggregates is behind the budget (spent just before it: it never runs)', async () => {
+  const { db } = await import(graph.url('lib/db.ts'));
+  for (const [i, name] of AGGREGATES.entries()) {
+    globalThis.__queries = [];
+    let reads = 0;
+    // Read 1 sets the deadline; reads 2..i+1 are the aggregates before `name`; then the budget is spent.
+    const clock = () => (++reads <= i + 1 ? 0 : kpi.TOTAL_DEADLINE_MS);
+    const err = await kpi.loadKpis(db, new Date(0), undefined, clock).then(() => null, (e) => e);
+    assert.equal(err?.code, kpi.QUERY_CANCELED, `${name}: ran past a spent budget`);
+    assert.deepEqual(globalThis.__queries.slice(2), AGGREGATES.slice(0, i).map((n) => kpi[n]), `${name} ran after the budget was spent`);
+  }
+});
+
 test('total deadline with the production clock (nothing injected): Date.now drives the budget', async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: 0 });
   try {

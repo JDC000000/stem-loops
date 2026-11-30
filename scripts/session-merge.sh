@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# session-merge.sh v1.2 (2026-11-28, 24A, Jon L12 = LEDGER-24A row 67: FREEZE_AT moved to 2026-11-30T01:00Z, so apps/** merges are
+# session-merge.sh v1.3 (2026-11-30, 25A, platform audit F-V1 ii): the freeze also covers packages/** and root lockfiles (web builds
+#   from @stem-loops/types; a packages/ or pnpm-lock.yaml merge ships a changed web build). FREEZE_AT/FREEZE_END unchanged.
+#   v1.2 (2026-11-28, 24A, Jon L12 = LEDGER-24A row 67: FREEZE_AT moved to 2026-11-30T01:00Z, so apps/** merges are
 #   open until Sun 11-29 18:00 Vancouver and frozen until Wed 12-02 18:00). v1.1 (2026-11-28, session 24A, Jon L6 = LEDGER-24A row 10: PROTOCOL 2026-11-28 valid to 12-19T00:00Z, freeze end
 #   12-03T01:00Z, CI watch 40 min, shared-file warning). v1.0 (2026-11-25, session 23A) — ONE gated merge for an A or a B session. Port of merge1-B.sh v2.5 (22B for 23B+,
 # sha256 fd91a6a5…c45c0a) with the #414 protocol made symmetric and an unread-note ACK guard. Run it in the FOREGROUND.
@@ -17,7 +19,7 @@
 # Protocol (see the CONFIG section): an A session may claim only when its whole 40-min claim window fits inside an A block; a B session
 #   only when its window touches no A block; both refuse a window touching a DEPLOY slot and another session's live CLAIM/DEPLOY
 #   (live until its "until", or 40 min after posting if none; 120 min if the "until" cannot be parsed — fail closed) unless that
-#   session posted a later RELEASE. Freeze: any session's PR with an apps/ file, from FREEZE_AT until FREEZE_END, unless BLOCKER= is set.
+#   session posted a later RELEASE. Freeze: any session's PR with an apps/ or packages/ file or a root lockfile (FROZEN_RE), from FREEZE_AT until FREEZE_END, unless BLOCKER= is set.
 # Shared files (v1.1): before claiming, prints "WARNING: open PR #N also changes: <files>" for every other open PR sharing a changed file
 #   (a warning only; never refuses; the gate's overlap guard still applies).
 # Unread-note guard: before claiming (and again before the gate), every #414 comment of the last two pages whose first line starts with
@@ -143,7 +145,8 @@ window_bad(){ # $1 start, $2 end (epochs, [start,end)) → prints why the window
       else [ "$s0" -ge "$s" ] && [ "$e0" -le "$e" ] && inside=1; fi; done; done
   [ "$SIDE" = A ] && [ "$inside" = 0 ] && [ -z "${ALLOW_WINDOW:-}" ] && { echo "outside every A block (${A_BLOCKS[*]} UTC)"; return 0; }
   return 1; }
-# the freeze covers apps/** only (WORKPLAN §3): a PR with no apps/ file (e.g. docs/perf, packages/) is not frozen
+# the freeze covers apps/**, packages/** and root lockfiles (v1.3, audit F-V1 ii): a PR with none of them (e.g. docs/, scripts/) is not frozen
+FROZEN_RE='^(apps/|packages/)|^(package-lock\\.json|pnpm-lock\\.yaml|yarn\\.lock|uv\\.lock|poetry\\.lock|requirements[^/]*\\.txt)$'
 frozen(){ local t; t=$(now); [ "$t" -ge "$(epoch $FREEZE_AT)" ] && [ "$t" -lt "$(epoch $FREEZE_END)" ] && [ -z "${BLOCKER:-}" ] && [ "${APPS_FILES:-1}" != 0 ]; }
 # shared-file WARNING (never a refusal): names every other open PR that changes a file this PR changes. Unreadable listings are
 # reported and skipped; the gate's own overlap/hot-file guard (or4-merge.sh) still runs at DRY_RUN.
@@ -156,7 +159,7 @@ shared_warn(){ local mine others n f s
     [ -n "$s" ] && log "WARNING: open PR #$n also changes: $s"; done
   return 0; }
 protocol_block(){ local t; t=$(now); window_bad "$t" $((t+CLAIM_SECS)) && return 0
-  frozen && { echo "apps/** freeze since $FREEZE_AT (set BLOCKER=<issue>)"; return 0; }; return 1; }
+  frozen && { echo "apps/**, packages/** + root lockfile freeze since $FREEZE_AT (set BLOCKER=<issue>)"; return 0; }; return 1; }
 CLAIMED=0; DONE=0; TAKEN=0
 cleanup(){ if [ "$CLAIMED" = 1 ] && [ "$DONE" = 0 ]; then
     if [ "$TAKEN" = 1 ]; then post414 "INFO $ME #$P window abandoned (another session's claim is live; this is not a RELEASE)"; else post414 "RELEASE $ME #$P not merged (aborted)"; fi; fi
@@ -171,7 +174,7 @@ notes_gate(){ # $1 = "pre" (before claim) or "held" (claim held: release first);
     [ "$1" = held ] && fin "not merged (unread #414 note)"; exit 13; }
   return 0; }
 
-APPS_FILES=$(g "repos/$R/pulls/$P/files?per_page=100" --jq 'if length>=100 then 1 else [.[].filename|select(startswith("apps/"))]|length end') || APPS_FILES=1
+APPS_FILES=$(g "repos/$R/pulls/$P/files?per_page=100" --jq "if length>=100 then 1 else [.[].filename|select(test(\"$FROZEN_RE\"))]|length end") || APPS_FILES=1
 [[ "$APPS_FILES" =~ ^[0-9]+$ ]] || APPS_FILES=1
 shared_warn
 notes_gate pre

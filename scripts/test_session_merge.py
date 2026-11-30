@@ -605,9 +605,36 @@ class Freeze(Harness):
         self.assertRefused(self.run_sm("23B", at("17:00", self.AFTER)), text="freeze")
         self.assertRefused(self.run_sm("23A", at("15:00", self.AFTER)), text="freeze")
 
-    def test_no_apps_files_not_frozen(self):
-        self.assertClaimed(self.run_sm("23B", at("17:00", self.AFTER), files=["packages/ui/a.ts", "docs/x.md"]), tag="23B")
+    def test_no_frozen_files_not_frozen(self):
+        # v1.3 (audit F-V1 ii): packages/** and root lockfiles are frozen too; docs/scripts-only PRs still are not
+        self.assertClaimed(self.run_sm("23B", at("17:00", self.AFTER), files=["docs/x.md"]), tag="23B")
         self.assertClaimed(self.run_sm("23A", at("15:00", self.AFTER), files=["scripts/x.sh"]))
+
+    def test_packages_only_frozen(self):
+        # web imports @stem-loops/types (apps/web/package.json), so a packages/** merge ships a changed web build
+        self.assertRefused(self.run_sm("23B", at("17:00", self.AFTER), files=["packages/types/src/generated.ts"]), text="freeze")
+        self.assertRefused(self.run_sm("23A", at("15:00", self.AFTER), files=["docs/x.md", "packages/ui/a.ts"]), text="freeze")
+
+    def test_root_lockfile_only_frozen(self):
+        for lf in ("pnpm-lock.yaml", "package-lock.json", "yarn.lock", "uv.lock", "poetry.lock", "requirements.txt",
+                   "requirements-dev.txt"):
+            with self.subTest(lf=lf):
+                self.assertRefused(self.run_sm("23B", at("17:00", self.AFTER), files=[lf]), text="freeze")
+
+    def test_lookalikes_not_frozen(self):
+        # the match is exact: a prefix must be a top-level directory, a lockfile must be at the repo root
+        for f in ("packagesx/a.ts", "docs/packages/a.md", "docs/pnpm-lock.yaml", "pnpm-lock.yaml.bak", "scripts/requirements.txt",
+                  "myapps/a.ts", "requirements.md"):
+            with self.subTest(f=f):
+                self.assertClaimed(self.run_sm("23B", at("17:00", self.AFTER), files=[f]), tag="23B")
+
+    def test_blocker_lifts_packages_and_lockfile_freeze(self):
+        self.assertClaimed(self.run_sm("23B", at("17:00", self.AFTER), files=["packages/types/a.ts", "pnpm-lock.yaml"],
+                                       extra={"BLOCKER": "123"}), tag="23B")
+
+    def test_packages_and_lockfile_open_outside_freeze(self):
+        self.assertClaimed(self.run_sm("23B", ts("2026-11-30T00:59:59Z"), files=["packages/types/a.ts", "pnpm-lock.yaml"]), tag="23B")
+        self.assertClaimed(self.run_sm("23B", ts("2026-12-03T01:00:00Z"), files=["packages/types/a.ts", "pnpm-lock.yaml"]), tag="23B")
 
     def test_blocker_lifts_freeze(self):
         self.assertClaimed(self.run_sm("23B", at("17:00", self.AFTER), extra={"BLOCKER": "123"}), tag="23B")

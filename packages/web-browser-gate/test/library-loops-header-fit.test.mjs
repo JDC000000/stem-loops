@@ -129,6 +129,15 @@ const SEEN = `(sel) => {
         return { ok: false, why: 'text "' + t.data.trim().slice(0, 30) + '" covered by <' + (hitEl ? hitEl.tagName.toLowerCase() + (hitEl.className ? '.' + String(hitEl.className).split(' ')[0] : '') : 'nothing') + '>' };
     }
   }
+  // A ::before/::after hit-tests as its own element, so a painted pseudo laid over the text is
+  // checked here: none on the note or inside it may be taken out of flow with a background.
+  for (const x of [el, ...el.querySelectorAll('*')])
+    for (const ps of ['::before', '::after']) {
+      const pcs = getComputedStyle(x, ps);
+      if (pcs.content === 'none' || pcs.content === 'normal') continue;
+      if ((pcs.position === 'absolute' || pcs.position === 'fixed') && rgba(pcs.backgroundColor)[3] > 0)
+        return { ok: false, why: ps + ' of <' + x.tagName.toLowerCase() + '> paints over the text' };
+    }
   if (el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1)
     return { ok: false, why: 'overflows its box ' + el.scrollWidth + 'x' + el.scrollHeight + ' in ' + el.clientWidth + 'x' + el.clientHeight };
   return { ok: true, lines, text: el.innerText };

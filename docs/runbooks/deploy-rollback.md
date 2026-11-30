@@ -86,7 +86,7 @@ fly status --app stem-loops && fly logs --app stem-loops   # one Machine; job cl
    held for Jon: code and schema must be reconciled by him.
 2. Two non-author reviews confirm it is an exact revert (same bar as the original: protected
    and money PRs need the same reviewers and scores). Merge only through
-   `scripts/session-merge.sh`, the only merge path (it wraps `or4-merge.sh`; updated 2026-11-29) (the wrapper runs the dry run itself; do not set `DRY_RUN`), with a #414 claim (A1).
+   `scripts/session-merge.sh`, the only merge path (it wraps `or4-merge.sh`; updated 2026-11-29) (the wrapper runs the dry run itself; do not set `DRY_RUN` yourself; direct `or4-merge.sh` use is not a merge path; updated 2026-11-30), with a #414 claim (A1).
 3. Wait until `v3/main` CI is **complete and green** on the revert's merge SHA (~25 min).
 4. In a DEPLOY window (§4), the deployer (Jon, or a B session under A2) dispatches a **new**
    run from `v3/main`: `gh workflow run deploy.yml --ref v3/main -f target=worker`
@@ -102,7 +102,7 @@ fly status --app stem-loops && fly logs --app stem-loops   # one Machine; job cl
 
 ## 4 · Deploy windows and the #414 DEPLOY claim
 
-- Windows 11:00 and 16:00 Vancouver (= 18:00Z and 23:00Z; updated 2026-11-29). Post on #414: `DEPLOY <session> <sha7> until <YYYY-MM-DDTHH:MMZ>`.
+- Windows 18:00Z and 23:00Z (= 11:00 and 16:00 Vancouver, UTC−7 per the session clock, 2026-11-29; updated 2026-11-30). Post on #414: `DEPLOY <session> <sha7> until <YYYY-MM-DDTHH:MMZ>`.
   No merges by either session until its `RELEASE`. Then: main CI complete on the head → dispatch.
 - One deploy in flight. Never with a pending migration (A3 SELECT of applied vs repo list).
 - Freeze (updated 2026-11-29): `apps/**` from 2026-11-30T01:00Z to 2026-12-03T01:00Z (blockers only); no deploys in that window except a tester-blocking fix, Jon told first.

@@ -223,11 +223,12 @@ SESSION_TAG=23B scripts/session-merge.sh ack <comment-id>...                    
 ```
 
 - **Protocol** (one marked CONFIG section in the script; `PROTOCOL 2026-11-28` (v1.1, Jon L6, LEDGER-24A row 10), valid to 2026-12-19T00:00Z = 2026-12-18 17:00 Vancouver,
-  after which every claim is refused until the section is renewed by PR): an **A** session claims only when its whole 40-min window fits
-  inside an A block (15:00–17:00Z, 21:00–22:00Z); a **B** session only when its window touches no A block; **both** refuse a window touching
+  after which every claim is refused until the section is renewed by PR): an **A** or a **B** session may claim **at any time** (v1.5, LEDGER-25A row 83:
+  the separate A/B merge time blocks are gone) **except** that **both** refuse a window touching
   a DEPLOY slot (18:00–18:30Z, 23:00–23:30Z) and any other session's live CLAIM/DEPLOY (untagged lines count as another session's).
-  Freeze: any session's PR with an `apps/` file from 2026-11-30T01:00Z (Sun 11-29 18:00 Vancouver; v1.2, Jon L12) until 2026-12-03T01:00Z (`FREEZE_AT`, `FREEZE_END`; the beta no-deploy
-  window ends 12-02 18:00 Vancouver) unless `BLOCKER=<issue>`; a listing of 100+ files counts as apps (fail closed).
+  Freeze: any session's PR with an `apps/` or `packages/` file or a root lockfile (`pnpm-lock.yaml`, `package-lock.json`, `yarn.lock`,
+  `uv.lock`, `poetry.lock`, `requirements*.txt`; `FROZEN_RE`, v1.3, audit F-V1 ii) from 2026-11-30T01:00Z (Sun 11-29 18:00 Vancouver; v1.2, Jon L12) until 2026-11-30T17:00Z (`FREEZE_AT`, `FREEZE_END`; v1.4: ended early at Jon's request, 11-30 09:52 Vancouver,
+  LEDGER-25A row 69, Mon 10:00 Vancouver; was 12-03T01:00Z) unless `BLOCKER=<issue>`; a listing of 100+ files counts as apps (fail closed).
 - **Shared files (v1.1):** before claiming, prints `WARNING: open PR #N also changes: <files>` for every other open PR that changes a file this
   PR changes. A warning only: it never refuses, and an unreadable listing is reported (`WARN shared-file check skipped …`) and skipped.
 - **CI watch:** PR CI and main CI after the merge are each awaited up to `CI_WATCH_SECS` = 2400 s (40 min; was 30 min) before `unknown`.
@@ -241,13 +242,13 @@ SESSION_TAG=23B scripts/session-merge.sh ack <comment-id>...                    
   `ack` them, or, once they are read, run with `ACK_SINCE=<ISO time of adoption>` (e.g. `ACK_SINCE=2026-11-25T23:00:00Z`) so only later notes count.
 - The dry run passes only if the gate exits 0 **and** prints the exact line `DRY_RUN fail=0 (no merge)`.
 - **Env:** `SESSION_TAG` (required, `^[0-9]{2}[AB]$`) · `BASE` (default `/home/claude/s23`) · `JON_ROW` (default 95) ·
-  `ALLOW_WINDOW=<#414 comment id>` where the other session agreed (waives only the A/B block rule, never a DEPLOY slot, the freeze or a live claim) ·
+  `ALLOW_WINDOW` (**obsolete since v1.5**: accepted with any value so old commands keep working, ignored, never required; there is no A/B block rule left to waive) ·
   `BLOCKER=<issue>` · `ACK_SINCE=<ISO time>` (note cutoff; default = oldest comment in the two-page window).
 - **Exit codes:** 0 merged and main CI green (`ack`: posted) · 2 usage · 3 window busy / protocol / freeze · 4 un-draft refused ·
   5 update-branch · 6 PR CI not green · 7 DRY_RUN fail or gate fetch failed · 8 merge failed · 9 main CI RED (stop all merges, M-5) ·
   10 main CI unknown · 11 #414 unreadable or a #414 post failed · 12 merged but RELEASE post failed (post by hand) · 13 unread #414 note.
 - #414 pages are written to files, never argv; every #414 post reads back after an error before retrying (no double CLAIM/RELEASE/ACK);
   a trap RELEASEs the claim on any exit (not on kill -9 or a restart: release by hand).
-- Tests: `python3 -m pytest scripts/test_session_merge.py -q` (offline; `gh`, `date`, `sleep` stubbed via PATH; A/B block boundaries,
-  DEPLOY slots, live/untagged claims, unread notes + ACK, `ack` 5xx read-back, freeze with/without `apps/` files, freeze end, protocol expiry,
+- Tests: `python3 -m pytest scripts/test_session_merge.py -q` (offline; `gh`, `date`, `sleep` stubbed via PATH; claims at any time for A and B,
+  DEPLOY slots (half-open edges), `ALLOW_WINDOW` ignored, live/untagged claims, unread notes + ACK, `ack` 5xx read-back, freeze with/without `apps/`, `packages/` or root-lockfile files, freeze end, protocol expiry,
   shared-file warning, CI watch length).

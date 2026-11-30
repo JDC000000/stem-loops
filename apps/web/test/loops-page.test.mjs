@@ -543,3 +543,35 @@ test('#12 heading: the picked song is named by title, file or "YouTube song"; "Y
     assert.doesNotMatch(h, /aaaaaaaa|…/);
   });
 });
+
+test('#12 two untitled "YouTube song" rows are told apart: the added time is shown to the minute', async () => {
+  const LoopsView = await loadLoopsView();
+  const MIN = 60 * 1000;
+  const A = NOW - (3 * 60 + 10) * MIN;
+  const B = NOW - (3 * 60 + 40) * MIN;
+  const { deps } = harness({ songs: [] });
+  const lib = {
+    kind: 'ok',
+    songs: [
+      { id: FRESH, at: A, expiresAtMs: NOW + 20 * HOUR, label: 'YouTube song' },
+      { id: OLD, at: B, expiresAtMs: NOW + 20 * HOUR, label: 'YouTube song' },
+    ],
+  };
+  await withDom(async (dom) => {
+    await dom.mount(React.createElement(LoopsView, { deps: libraryDeps(deps, lib) }));
+    await settle(dom);
+    const rows = dom.findAll('[data-testid="lp-song"]');
+    assert.equal(rows.length, 2);
+    const names = rows.map((r) => r.querySelector('.lp-song-id').textContent);
+    assert.deepEqual(names, ['YouTube song', 'YouTube song']);
+    const when = rows.map((r) => r.querySelector('[data-testid="lp-song-when"]').textContent.replace(/\s+/g, ' ').trim());
+    // The coarse part is the same for both (that was the defect) ...
+    assert.ok(when.every((w) => w.startsWith('split 3 hours ago · ')), when.join(' | '));
+    // ... the added time is what differs, to the minute, in the visitor's zone.
+    const time = (ms) => new Date(ms).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+    assert.equal(when[0], `split 3 hours ago · ${time(A)}`);
+    assert.equal(when[1], `split 3 hours ago · ${time(B)}`);
+    assert.notEqual(when[0], when[1]);
+    assert.match(when[0], /· [A-Z][a-z]{2} \d{1,2}, \d{1,2}:\d{2}\s?[AP]M$/);
+  });
+});

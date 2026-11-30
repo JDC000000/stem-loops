@@ -12,6 +12,8 @@ export default async function run() {
   const page = await ctx.newPage();
   try {
     await page.goto('/account');
+    // The reset date is added by the browser in its own time zone after mount (UsageLine): wait for it.
+    await page.locator('[data-testid="usage-line"]').filter({ hasText: 'resets' }).waitFor({ timeout: 15_000 }).catch(() => {});
     let t = (await j.text(page, 'account-fresh')).replace(/\s+/g, ' ');
     await j.shot(page, 'account-fresh');
     j.check('shows the signed-in email', t.includes(user.email), user.email);

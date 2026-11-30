@@ -4,7 +4,8 @@ import { getUser } from '@/lib/auth/supabase';
 import { serverGet, type CreditsBalance, type Entitlements } from '@/lib/billing/server-fetch';
 import BillingButton from '@/components/BillingButton';
 import AccountActions from '@/components/AccountActions';
-import { usageLine } from '@/lib/account-usage';
+import { usageParts, usageHead } from '@/lib/account-usage';
+import UsageLine from '@/components/UsageLine';
 import { hasPortalSubscription, showManageSubscription } from '@/lib/billing/portal-eligibility';
 
 export const metadata: Metadata = { title: 'Account', robots: { index: false, follow: false } };
@@ -32,6 +33,8 @@ export default async function AccountPage() {
     planCode: ent.ok ? ent.data.plan_code : null,
   });
 
+  const usage = ent.ok ? usageParts(ent.data.jobs_used, ent.data.jobs_quota, ent.data.period_end) : null;
+
   return (
     <main style={{ minHeight: 'var(--page-min-h)', padding: '24px 16px', maxWidth: 720, margin: '0 auto', boxSizing: 'border-box' }}>
       <h1 style={{ fontSize: 'var(--text-2xl)', margin: 0, color: 'var(--text-primary)' }}>Account</h1>
@@ -44,10 +47,10 @@ export default async function AccountPage() {
             <p style={{ margin: '0 0 4px', color: 'var(--text-primary)' }}>
               <strong>{({ free: 'Free', pro: 'Pro', studio: 'Studio' } as Record<string, string>)[ent.data.plan_code] ?? ent.data.plan_code}</strong>
             </p>
-            {/* The usage line says "monthly songs", not "songs this month": a credit-funded song
-                does not spend the monthly allowance (#233), so the count would lie to the users
-                who paid. lib/account-usage.ts has the full reasoning and no "(unlimited)" branch. */}
-            <p style={muted}>{usageLine(ent.data.jobs_used, ent.data.jobs_quota, ent.data.period_end)}</p>
+            {/* "monthly songs", not "songs this month" (a credit-funded song does not spend the monthly
+                allowance, #233), and a period that has ended is shown as the next song will find it:
+                0 used. The date is added in the browser's time zone. lib/account-usage.ts. */}
+            {usage && <UsageLine style={muted} head={usageHead(usage)} resetsAt={usage.resetsAt} />}
           </>
         ) : (
           <p style={muted}>Plan details are temporarily unavailable.</p>

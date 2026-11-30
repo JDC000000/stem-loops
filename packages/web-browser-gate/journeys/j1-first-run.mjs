@@ -169,6 +169,9 @@ export default async function run() {
     // the song library lists this song; a tester recognises it by its title (design audit #10: the
     // account page's "Recent jobs" list is gone, so this reads /history instead)
     await page.goto('/history');
+    // /history is client-rendered: the signed-out shell shows until /api/library answers. Wait for
+    // the first row (the upload is in the list), not for a fixed time.
+    await page.locator('[data-testid="song-title"]').first().waitFor({ timeout: 30_000 }).catch(() => {});
     const recent = (await page.locator('main').innerText().catch(() => '')).replace(/\s+/g, ' ');
     // Slice 1b (P5.1): the label is the stored TITLE (file name without ".mp3"), not the id and
     // not the original_filename fallback — see recent-label.mjs (review round 2, SF-4).

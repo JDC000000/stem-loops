@@ -179,6 +179,11 @@ type View =
   | { readonly kind: 'failed'; readonly job: LoadedJob }
   | { readonly kind: 'ready'; readonly job: LoadedJob; readonly closed: LoopsClosedReason | null };
 
+/** "Nov 30, 3:40 PM" in the visitor's own zone: to the minute, so two songs that share a name
+ *  ("YouTube song") are told apart by when they were added, not by the coarse "3 hours ago". */
+export const addedAtLabel = (ms: number): string =>
+  new Date(ms).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+
 /** A song with nothing to name it by. Never a slice of its id (design audit #12). */
 const UNNAMED_SONG = 'Your song';
 
@@ -336,7 +341,9 @@ export default function LoopsView({
                     onClick={() => pick(s.id)}
                   >
                     <span className="lp-song-id">{s.label || UNNAMED_SONG}</span>
-                    <span className="lp-song-when">split {ago(now - s.at)}</span>
+                    <span className="lp-song-when" data-testid="lp-song-when">
+                      split {ago(now - s.at)} · {addedAtLabel(s.at)}
+                    </span>
                     <span className={`lp-song-clock${open ? '' : ' lp-song-closed'}`}>
                       {open ? `loops close ${formatExpiresIn(closesAt(s), now)}` : 'loops closed'}
                     </span>

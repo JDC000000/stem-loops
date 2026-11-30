@@ -218,9 +218,11 @@ test('terms and the landing state the same thing about length', async () => {
   const terms = await renderPage(TERMS);
   assertSays(assert, terms, `the first ${minutes} minutes of any song`, 'terms');
   assertSays(assert, terms, 'trimmed on our end', 'terms');
-  // Design audit #9: the landing's tool note no longer states the cap (one line of small print).
-  // If the landing says a length at all it must be the same one, so the two pages cannot disagree.
+  // The landing's tool note says the cap before the song is spent ("Long songs: we use the first 5
+  // minutes."), and it must be the same figure /terms gives. (The "trimmed on our end" wording lives
+  // on /terms only.)
   const landing = await landingPage();
+  assertSays(assert, landing, `we use the first ${minutes} minutes`, 'landing');
   for (const m of JSON.stringify(landing).matchAll(/the first (\d+)(?:\s|&nbsp;|\\u00a0)*minutes/g)) {
     assert.equal(Number(m[1]), minutes, 'the landing states a different cap from /terms');
   }

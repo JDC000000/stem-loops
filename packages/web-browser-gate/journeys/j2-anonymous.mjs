@@ -48,6 +48,10 @@ export default async function run() {
       const owner = sql(`SELECT coalesce(user_id::text,'NULL') FROM jobs WHERE id='${jid}'`);
       j.step('job ownership after signing in', 'info', `jobs.user_id = ${owner} (signed-in user ${user.user_id}); the song library lists only own songs`);
       await page.goto('/history');
+      // Client-rendered: wait for the signed-in library (heading "Your song library", rows or none)
+      // before reading, or the signed-out shell is what gets read.
+      await page.getByText('Your song library').waitFor({ timeout: 30_000 }).catch(() => {});
+      await page.locator('[data-testid="song-title"]').first().waitFor({ timeout: 5_000 }).catch(() => {});
       const lib = await j.text(page, 'library-after-anon');
       // Fact, not a pass/fail: the job stays user_id NULL, so it is reachable only by its link / the history cookie.
       j.step('the anonymous job is NOT attached to the account that signs in after it (not in the song library)', 'info', `listed=${(await page.locator(`a[href="/jobs/${jid}"]`).count()) > 0}; ${lib.replace(/\s+/g, ' ').slice(0, 200)}`);

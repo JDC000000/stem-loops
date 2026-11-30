@@ -204,13 +204,15 @@ test('home form: no stem picker on phones — no toggle, the chips hidden below 
   assert.match(TOOL_SRC, /const sendStems = isPhone\(\) \? \[\.\.\.STEM_ORDER\] : orderedStems;/);
 });
 
-test('home form: one line of small print under the button: the account rule and the rights line', () => {
-  // Design audit #9: it was three sentences (the 5-minute trim, the account rule, the rights line).
+test('home form: one short note under the button: the 5-minute rule before the spend, the account rule, the rights line', () => {
+  // Design audit #9 shortened it; R1 kept the pre-spend length rule in a few words (a link's only
+  // other trim notice is on the song page, after the song is spent).
   const notes = [...FORM.matchAll(/<p class="hint cta-note">([\s\S]*?)<\/p>/g)];
   assert.equal(notes.length, 1, 'exactly one note under the button');
   const note = notes[0][1].replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
-  assert.equal(note, 'Free account to play your own songs. Use audio you have the rights to.');
-  assert.doesNotMatch(FORM, /trimmed on our end|Uses the first/, 'the trim sentence is back under the button');
+  assert.equal(note, 'Long songs: we use the first 5 minutes. Free account to play your own songs. Use audio you have the rights to.');
+  assert.doesNotMatch(FORM, /trimmed on our end|Uses the first/, 'the long-form trim sentence is back under the button');
+  assert.match(TOOL_SRC, /Long songs: we use the first \{MAX_TRACK_MIN\}&nbsp;minutes\./, 'the cap is not fed by the binding');
 });
 
 test('mounted: a started song says "song", never "job": the done panel, its link and the steps list', async () => {

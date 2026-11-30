@@ -28,9 +28,11 @@ import {
   NONCE_PARAM, RESUME_PARAM,
 } from '@/lib/pending-link';
 import { hasSessionCookie } from '@/components/chrome/SignedInNav';
-import { PLAYABLE_STEMS } from '@/lib/play/types';
+import { MAX_TRACK_SEC, PLAYABLE_STEMS } from '@/lib/play/types';
 import { isFinalStartRefusal, startRefusalMessage } from '@/lib/error-copy';
 import { Ic } from './Icons';
+
+const MAX_TRACK_MIN = Math.floor(MAX_TRACK_SEC / 60);
 
 /** The mixer order (lib/play/types.ts). A phone always asks for all six. */
 const STEM_ORDER: readonly string[] = PLAYABLE_STEMS;
@@ -814,12 +816,13 @@ export function ToolForm({ deps = browserDeps }: { deps?: ToolFormDeps } = {}) {
       </div>
 
       <p className="hint cta-note">
-        {/* Design audit #9: one line of small print. The rights sentence is legal and stays. The
-            5-minute trim is no longer said here: a long file shows its own notice when it is picked
-            (#picked-notice), a long link is told on its song page (TrimNote), and /terms and the
-            page descriptions still state the cap. A signed-out LINK signs in first
+        {/* Design audit #9 cut the small print to a line, and R1 put back the one sentence that must
+            come BEFORE the song is spent: a long link or a file the browser cannot measure is trimmed
+            to MAX_TRACK_MIN minutes, and its only other notice (the picked-file notice, the song
+            page's TrimNote) comes after the choice or after the spend. Wording is short on purpose.
+            The rights sentence is legal and stays. A signed-out LINK signs in first
             (lib/pending-link.ts), and the demo songs need no account. */}
-        Free account to play your own songs. Use audio you have the rights to.
+        Long songs: we use the first {MAX_TRACK_MIN}&nbsp;minutes. Free account to play your own songs. Use audio you have the rights to.
       </p>
     </form>
   );

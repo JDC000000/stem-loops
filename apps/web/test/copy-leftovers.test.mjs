@@ -226,7 +226,7 @@ const SAYS_554 = [
   ['components/landing/ToolForm.tsx', "setLive('Still checking that song, one moment.');", 'checking that track'],
   ['components/landing/ToolForm.tsx', "? 'Checking the song\\u2026'", 'Checking the track'],
   ['lib/upload-duration.ts', '`This song is longer than ${MAX_UPLOAD_MIN} minutes \\u2014 we\\u2019ll use the first ${MAX_UPLOAD_MIN} minutes.`', 'This track is longer'],
-  ['lib/account-usage.ts', '`${n} of ${quota} monthly songs used`', 'Tracks this month'],
+  ['lib/account-usage.ts', '`${p.used} of ${p.quota} monthly songs used`', 'Tracks this month'],
   ['lib/job-label.ts', "return { text: 'Your song', isSource: false };", 'Your track'],
   ['components/play/Mixer.tsx', "'Unavailable — this stem was not produced for this song.'", 'not produced for this track'],
   ['components/play/Transport.tsx', "hint: 'No song loaded'", 'No track loaded'],

@@ -95,7 +95,7 @@ for (const [w, h] of VIEWPORTS) {
     try {
       await serve(page, job,
         '<main style="max-width:960px;margin:0 auto;padding:48px var(--sl-gutter,16px) 96px;font-family:var(--font-sans);display:flex;flex-direction:column;align-items:center;gap:28px"><div id="root" style="display:contents"></div></main>',
-        `<script>window.__job=${JSON.stringify(JOB('separating', 43))};</script>`);
+        `<script>window.__job=${JSON.stringify(JOB('separating', 61))};</script>`);
       await page.waitForSelector('[role="progressbar"]', { timeout: 30000 });
       await page.waitForTimeout(1500); // a ticking counter would have changed the text by now
       const m = await page.evaluate(() => {
@@ -112,14 +112,14 @@ for (const [w, h] of VIEWPORTS) {
           fill: bar.firstElementChild.getBoundingClientRect().width / bar.getBoundingClientRect().width,
         };
       });
-      assert.deepEqual(m.text, ['Lucky Ticket', 'Processing…', '43%'], 'the page shows more than the heading and ONE status line with its percentage');
+      assert.deepEqual(m.text, ['Lucky Ticket', 'Processing…', '61%'], 'the page shows more than the heading and ONE status line with its percentage');
       assert.ok(m.row.h <= m.lineHeight * 1.2, `the status row is ${m.row.h}px tall: it wrapped to two lines (line height ${m.lineHeight})`);
       assert.ok(Math.abs(m.say.t - m.pct.t) < 3, 'the percentage is not on the same line as the status');
       assert.ok(m.pct.l > m.say.r, 'the percentage should be to the right of the status');
       assert.ok(m.bar.t >= m.row.b - 1, 'the bar sits under the status line');
       assert.ok(m.bar.l >= -0.5 && m.bar.r <= m.vw + 0.5, `the bar runs off the ${m.vw}px screen`);
       assert.ok(m.bar.h >= 8, 'the bar is not drawn');
-      assert.ok(Math.abs(m.fill - 0.43) < 0.02, `the fill is ${m.fill}, not the 43% shown`);
+      assert.ok(Math.abs(m.fill - 0.61) < 0.02, `the fill is ${m.fill}, not the 61% shown`);
       assert.equal(m.docOver, 0, 'the page scrolls sideways');
       assert.deepEqual(errors, [], 'the page threw');
     } finally {

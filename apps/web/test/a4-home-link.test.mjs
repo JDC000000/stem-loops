@@ -213,6 +213,32 @@ test('home form: one line of small print under the button: the account rule and 
   assert.doesNotMatch(FORM, /trimmed on our end|Uses the first/, 'the trim sentence is back under the button');
 });
 
+test('mounted: a started song says "song", never "job": the done panel, its link and the steps list', async () => {
+  let panel = '';
+  let steps = null;
+  let link = '';
+  const r = await mountForm({
+    cookie: true,
+    after: async (dom) => {
+      await submit(dom, 'https://youtu.be/dQw4w9WgXcQ');
+      panel = dom.find('#job').textContent.replace(/\s+/g, ' ').trim();
+      steps = dom.find('#job-stages')?.getAttribute('aria-label');
+      link = dom.find('.job-actions a')?.textContent ?? '';
+    },
+  });
+  assert.equal(r.posts.length, 1);
+  assert.match(panel, /Song started/);
+  assert.match(panel, /Opening your song\. The player opens there when the last stage finishes\./);
+  assert.equal(link.trim(), 'Open your song');
+  assert.equal(steps, 'Steps');
+  assert.doesNotMatch(panel, /\bjobs?\b/i);
+});
+
+test('the busy line says "Starting your song…" on all three paths (file sent, link, link after sign-in)', () => {
+  assert.equal((TOOL_SRC.match(/Starting your song…/g) ?? []).length, 3);
+  assert.doesNotMatch(TOOL_SRC, /Starting your job|start that job|Job started|Open your job|the job page|Job stages/);
+});
+
 test('home form: no helper line under the input while YouTube links work (the label, placeholder and file link say it)', () => {
   assert.ok(FORM.includes('id="source"'), 'sanity: the YouTube-enabled form rendered');
   assert.doesNotMatch(FORM, /id="source-help"|A public YouTube link, or an audio or video file|up to 200/);

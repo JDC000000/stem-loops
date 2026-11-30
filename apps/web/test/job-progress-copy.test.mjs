@@ -36,7 +36,7 @@ const job = (status, extra = {}) => ({
 });
 
 test('the one status line is "Processing…" at every stage, with the percentage beside it', () => {
-  for (const [status, pct] of [['queued', 0], ['downloading', 8], ['separating', 43], ['extracting', 80], ['uploading', 95]]) {
+  for (const [status, pct] of [['queued', 3], ['downloading', 12], ['separating', 61], ['extracting', 77], ['uploading', 98]]) {
     const html = render(job(status, { events: [{ stage: status, phase: 'started', pct, created_at: new Date(NOW - 39_000).toISOString() }] }));
     assert.equal(textOf(html), `Processing…|${pct}%`, status);
     assert.equal((html.match(/Processing…/g) ?? []).length, 2, `${status}: the line and the bar's name, once each`);
@@ -53,15 +53,15 @@ test('no stage name and no seconds counter, whatever the stage and however old i
 });
 
 test('the bar stays: role=progressbar, 0-100, its value is the percentage shown, named "Processing…"', () => {
-  const html = render(job('separating', { events: [{ stage: 'separating', phase: 'progress', pct: 43, created_at: new Date(NOW).toISOString() }] }));
+  const html = render(job('separating', { events: [{ stage: 'separating', phase: 'progress', pct: 61, created_at: new Date(NOW).toISOString() }] }));
   assert.match(html, /role="progressbar"/);
   assert.match(html, /aria-valuemin="0"/);
   assert.match(html, /aria-valuemax="100"/);
-  assert.match(html, /aria-valuenow="43"/);
+  assert.match(html, /aria-valuenow="61"/);
   assert.match(html, /aria-label="Processing…"/);
-  assert.match(html, /class="jp-progress-fill is-stems"[^>]*style="width:43%/);
+  assert.match(html, /class="jp-progress-fill is-stems"[^>]*style="width:61%/);
   assert.match(html, /<span aria-live="polite">Processing…<\/span>/);
-  assert.match(textOf(html), /43%/);
+  assert.match(textOf(html), /61%/);
 });
 
 test('with no percentage reported yet, the page shows the middle of the stage band, as before', () => {

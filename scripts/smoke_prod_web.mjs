@@ -6,7 +6,9 @@
 // scripts/SMOKE-TEST-README.md ("Post-merge production web smoke").
 //
 //   EXPECT_DPL=dpl_... node scripts/smoke_prod_web.mjs     # https://stem-loops.com
-//   EXPECT_DPL=dpl_... SMOKE_BASE_URL=https://<preview>.vercel.app node scripts/smoke_prod_web.mjs
+//   EXPECT_DPL=dpl_... SMOKE_BASE_URL=https://www.stem-loops.com node scripts/smoke_prod_web.mjs
+// Only https://stem-loops.com and https://www.stem-loops.com are public: Vercel Deployment
+// Protection is ON for stem-loops-web, so a *.vercel.app URL answers with a Vercel login, not the app.
 //
 // BUILD IDENTITY: every HTML page Next serves carries the Vercel deployment id on its asset URLs
 // (`?dpl=dpl_...`). The script FAILs if a page carries none, or the pages disagree, or any page

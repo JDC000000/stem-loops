@@ -281,7 +281,7 @@ last line of the output says `build VERIFIED (dpl_...)` or `build NOT verified`;
 
    Fetching the deployment URL directly from the agent sandbox does not work:
    the egress proxy refuses `*.vercel.app` (CONNECT 403).
-3. Run `EXPECT_DPL=dpl_... node scripts/smoke_prod_web.mjs` (updated 2026-11-29: `SMOKE_BASE_URL` must be https://stem-loops.com or www, never a `*.vercel.app` preview URL; the example in the script header at `scripts/smoke_prod_web.mjs:9` is stale and needs a code fix).
+3. Run `EXPECT_DPL=dpl_... node scripts/smoke_prod_web.mjs` (updated 2026-11-29: `SMOKE_BASE_URL` must be https://stem-loops.com or www, never a `*.vercel.app` preview URL; the script header example uses www).
    - Exit `0`: all checks PASS or SKIP, and at least one ran.
    - Exit `1`: any FAIL, including a dpl mismatch, or zero checks ran.
    - Exit `2`: unusable `SMOKE_BASE_URL`, `SMOKE_TIMEOUT_MS` or
@@ -314,8 +314,10 @@ HTML GETs carry `?smoke=<ts>`. Vercel's CDN still answers static pages from
 cache with it (`x-vercel-cache: HIT` was observed), so the dpl check, not the
 query, is what catches a stale build.
 
-`SMOKE_BASE_URL` points the script at another origin, such as a preview URL.
-`EXPECT_DPL` is still required there: pass that preview deployment's own `dpl_` id.
+`SMOKE_BASE_URL` (default `https://stem-loops.com`) may be set only to
+`https://stem-loops.com` or `https://www.stem-loops.com`. Vercel Deployment
+Protection is ON for `stem-loops-web`, so a `*.vercel.app` preview URL redirects
+to a Vercel login and is not a usable target. `EXPECT_DPL` is required either way.
 
 When checkout is re-enabled in January, the "checkout hidden" and terms checks
 are expected to FAIL. Update them in the same change.

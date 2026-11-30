@@ -90,12 +90,12 @@ async function bundle() {
  * `hintSeen`: the first-run strip hint already dismissed; `signedIn`: a session cookie and a
  * set list, so the ⋯ menu also has "Add to <last list>".
  */
-async function open(browser, built, [width, height], { light = false, hintSeen = false, signedIn = false, touch = width < 1024 } = {}) {
+async function open(browser, built, [width, height], { light = false, hintSeen = false, signedIn = false, touch = width < 1024, artist = ARTIST } = {}) {
   const ctx = await browser.newContext({ viewport: { width, height }, isMobile: touch, hasTouch: touch });
   await ctx.addInitScript(([seenLight, seenHint]) => {
     try {
       if (seenLight) localStorage.setItem('sl.play.lightNoteSeen.v1', '1');
-      if (seenHint) localStorage.setItem('sl.play.stripHintSeen.v1', '1');
+      if (seenHint) localStorage.setItem('sl.play.sectionHintSeen.v1', '1');
     } catch { /* none */ }
   }, [!light, hintSeen]);
   if (signedIn) await ctx.addCookies([{ name: 'sb-gate-auth-token', value: 'x', url: 'http://gate.test/' }]);
@@ -107,7 +107,7 @@ async function open(browser, built, [width, height], { light = false, hintSeen =
     stems: STEMS.map((name) => ({ name, availability: 'ready', gain: 1, muted: false, soloed: false, effectivelySilent: false })),
     loop: null, degraded: null, error: null,
   };
-  const opts = { snap, rows: LUCKY.rows, light, title: TITLE, artist: ARTIST };
+  const opts = { snap, rows: LUCKY.rows, light, title: TITLE, artist };
   await page.route('http://gate.test/**', async (route) => {
     const u = new URL(route.request().url());
     if (u.pathname === '/')
@@ -256,13 +256,14 @@ for (const vp of [...PHONES, ...DESKTOPS]) {
     assert.ok(browser && built, 'setup test did not run or failed');
     const f = [];
     const log = [];
-    for (const s of STATES.filter((x) => !x.hintSeen)) {
+    for (const s of STATES) {
       const { ctx, page, errors } = await open(browser, built, vp, s);
       try {
         const m = await page.evaluate(SCREEN);
         const tag = `${s.name} @ ${vp.join('x')}`;
         log.push(`${tag}: chords ${fmt(m.chords)}, hint ${fmt(m.hint)}, cue ${fmt(m.more)}, ${m.slots.length} slots, last slot ${fmt(m.slots[m.slots.length - 1])}`);
-        if (!m.hint) f.push(`${tag}: no first-run hint, so this case does not test what it names`);
+        if (!s.hintSeen && !m.hint) f.push(`${tag}: no first-run hint, so this case does not test what it names`);
+        if (s.hintSeen && m.hint) f.push(`${tag}: the first-run hint shows although it was seen`);
         if (!m.chords || m.slots.length === 0) f.push(`${tag}: no chord cells measured`);
         for (const [what, b] of [['first-run hint', m.hint], ['"+N more" cue', m.more]]) {
           if (!b) continue;
@@ -280,6 +281,62 @@ for (const vp of [...PHONES, ...DESKTOPS]) {
     if (f.length) assert.fail(`GATE-FAIL ${f.length}:\n  ${f.join('\n  ')}\n${log.map((l) => '  # ' + l).join('\n')}`);
   });
 }
+
+// QA-05, the other side: a name longer than the whole line is cut with an ellipsis INSIDE the
+// screen (it never pushes the header wider than the phone), and the screen still fits.
+test('QA-05 @ 320x568: an artist longer than the line is ellipsised on its own line, inside the screen', async () => {
+  assert.ok(browser && built, 'setup test did not run or failed');
+  const long = 'The Extraordinarily Long Named Orchestra of Somewhere';
+  const { ctx, page, errors } = await open(browser, built, [320, 568], { artist: long, hintSeen: true });
+  try {
+    const m = await page.evaluate(SCREEN);
+    const hscroll = await page.evaluate(() => document.querySelector('[data-testid="player"]').scrollWidth - innerWidth);
+    const f = [];
+    if (!m.artist) f.push('the artist is not in the header');
+    else {
+      if (!(m.artist.scrollW > m.artist.clientW)) f.push(`the long name is not cut (${m.artist.clientW}/${m.artist.scrollW}px), so this case does not test what it names`);
+      if (!inside(m.artist.box, m.innerW, m.innerH)) f.push(`the artist box runs off the screen (right ${Math.round(m.artist.box?.right)} of ${m.innerW})`);
+    }
+    if (hscroll > 0) f.push(`the player scrolls sideways by ${hscroll}px`);
+    if (m.playerScroll > 0) f.push(`the player screen scrolls by ${m.playerScroll}px`);
+    if (errors.length) f.push(`page errors ${errors.join(' | ')}`);
+    if (f.length) assert.fail(`GATE-FAIL ${f.length}:\n  ${f.join('\n  ')}`);
+  } finally {
+    await ctx.close();
+  }
+});
+
+// QA-03 backstop: on a screen too short even for the compact menu (320x480: a phone with the
+// keyboard up), the menu stops at the screen's bottom and scrolls inside itself, so
+// "Send feedback" is still reachable without scrolling the player.
+test('QA-03 ⋯ menu @ 320x480: it ends inside the screen and scrolls inside itself to "Send feedback"', async () => {
+  assert.ok(browser && built, 'setup test did not run or failed');
+  const { ctx, page, errors } = await open(browser, built, [320, 480], { signedIn: true });
+  try {
+    await page.click('[data-testid="player-more"]');
+    await page.waitForSelector('[data-testid="player-add-last"]', { timeout: 10000 });
+    await settle(page);
+    const m = await page.evaluate(async () => {
+      const menu = document.getElementById('player-menu');
+      const before = menu.getBoundingClientRect();
+      const scrolls = menu.scrollHeight - menu.clientHeight;
+      menu.scrollTop = menu.scrollHeight;
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const fb = document.querySelector('[data-testid="menu-send-feedback"]').getBoundingClientRect();
+      const player = document.querySelector('[data-testid="player"]');
+      return { bottom: before.bottom, scrolls, fb: { top: fb.top, bottom: fb.bottom, left: fb.left, right: fb.right }, h: innerHeight, w: innerWidth, playerTop: player.scrollTop };
+    });
+    const f = [];
+    if (m.bottom > m.h + 0.5) f.push(`the menu ends at ${Math.round(m.bottom)}, below the ${m.h}px screen`);
+    if (!(m.scrolls > 0)) f.push('the menu does not scroll inside itself, so this case does not test what it names');
+    if (!inside(m.fb, m.w, m.h)) f.push(`"Send feedback" is not reachable (${Math.round(m.fb.top)}-${Math.round(m.fb.bottom)} of ${m.h})`);
+    if (m.playerTop !== 0) f.push(`the player screen scrolled (${m.playerTop}px)`);
+    if (errors.length) f.push(`page errors ${errors.join(' | ')}`);
+    if (f.length) assert.fail(`GATE-FAIL ${f.length}:\n  ${f.join('\n  ')}`);
+  } finally {
+    await ctx.close();
+  }
+});
 
 // ── QA-08: "Part 1 · 0:00" on desktop ────────────────────────────────────────────────────
 for (const vp of DESKTOPS.slice(0, 1)) {

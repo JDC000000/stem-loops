@@ -250,9 +250,9 @@ for (const [w, h] of [[390, 844], [320, 568]]) {
 //   * `.headActions { flex-wrap: wrap }`: Rename and Edit/Done wrap instead of running off the
 //     screen. At 320 px they fit side by side at 100 %, so the check runs at Chrome-on-Android's
 //     accessibility Page zoom of 200 % (CSS zoom 2 on <html>; a 160 CSS px layout), where they do not.
-//   * `.removedText { overflow-wrap: anywhere }`: a long title with no spaces (a file name) in the
+//   * `.removedText { overflow-wrap: anywhere }`: a long title with no spaces or hyphens (a file name) in the
 //     "Removed …" row breaks inside its column; it never runs under Undo or off the row.
-const LONG_FILE = 'my-very-long-upload-file-name-with-no-spaces-at-all-2026-11-30-final-mix.wav';
+const LONG_FILE = 'my_very_long_upload_file_name_with_no_spaces_or_hyphens_at_all_final_mix.wav';
 test('#7 @ 320x568: Rename and Edit/Done wrap at 200 % page zoom; a long unbroken title in the Removed row stays in its row', async () => {
   assert.ok(browser && built, 'setup test did not run or failed');
   const ctx = await browser.newContext({ viewport: { width: 320, height: 568 }, isMobile: true, hasTouch: true });

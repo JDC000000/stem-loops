@@ -71,6 +71,8 @@ if path.startswith(R + "pulls?state=open") and method == "GET" and "open_prs" in
     out([{"number": n} for n in st["open_prs"]])
 if "/files" in path and "/pulls/" in path:
     n = path.split("/pulls/")[1].split("/")[0]
+    if "files_raw" in st:  # a listing call that "succeeds" with non-numeric output (jq bypassed)
+        save(); sys.stdout.write(st["files_raw"]); sys.exit(0)
     if n in st.get("pr_files", {}):
         out([{"filename": f} for f in st["pr_files"][n]])
     out([{"filename": f} for f in st.get("files", [])])
@@ -599,18 +601,50 @@ class Tail(Harness):
 
 
 class Freeze(Harness):
-    AFTER = "2026-12-01"  # inside the v1.2 freeze [11-30T01:00Z, 12-03T01:00Z)
+    # v1.4 (Jon, LEDGER-25A row 69): the freeze ends early, at 2026-11-30T17:00Z (Mon 10:00 Vancouver): frozen in [11-30T01:00Z, 11-30T17:00Z).
+    # Frozen times are chosen so the freeze is the ONLY possible refusal (protocol_block checks window_bad before frozen()):
+    #   B 11-30T02:00Z (window 02:00-02:40Z touches no A block / DEPLOY slot); A 11-30T15:00Z (window 15:00-15:40Z inside the 15-17Z A block).
+    FROZEN_B = ts("2026-11-30T02:00:00Z")
+    FROZEN_A = ts("2026-11-30T15:00:00Z")
+    FREEZE_END_TS = ts("2026-11-30T17:00:00Z")
 
     def test_apps_frozen_for_both(self):
-        self.assertRefused(self.run_sm("23B", at("17:00", self.AFTER)), text="freeze")
-        self.assertRefused(self.run_sm("23A", at("15:00", self.AFTER)), text="freeze")
+        self.assertRefused(self.run_sm("23B", self.FROZEN_B), text="freeze")
+        self.assertRefused(self.run_sm("23A", self.FROZEN_A), text="freeze")
 
-    def test_no_apps_files_not_frozen(self):
-        self.assertClaimed(self.run_sm("23B", at("17:00", self.AFTER), files=["packages/ui/a.ts", "docs/x.md"]), tag="23B")
-        self.assertClaimed(self.run_sm("23A", at("15:00", self.AFTER), files=["scripts/x.sh"]))
+    def test_no_frozen_files_not_frozen(self):
+        # v1.3 (audit F-V1 ii): packages/** and root lockfiles are frozen too; docs/scripts-only PRs still are not
+        self.assertClaimed(self.run_sm("23B", self.FROZEN_B, files=["docs/x.md"]), tag="23B")
+        self.assertClaimed(self.run_sm("23A", self.FROZEN_A, files=["scripts/x.sh"]))
+
+    def test_packages_only_frozen(self):
+        # web imports @stem-loops/types (apps/web/package.json), so a packages/** merge ships a changed web build
+        self.assertRefused(self.run_sm("23B", self.FROZEN_B, files=["packages/types/src/generated.ts"]), text="freeze")
+        self.assertRefused(self.run_sm("23A", self.FROZEN_A, files=["docs/x.md", "packages/ui/a.ts"]), text="freeze")
+
+    def test_root_lockfile_only_frozen(self):
+        for lf in ("pnpm-lock.yaml", "package-lock.json", "yarn.lock", "uv.lock", "poetry.lock", "requirements.txt",
+                   "requirements-dev.txt"):
+            with self.subTest(lf=lf):
+                self.assertRefused(self.run_sm("23B", self.FROZEN_B, files=[lf]), text="freeze")
+
+    def test_lookalikes_not_frozen(self):
+        # the match is exact: a prefix must be a top-level directory, a lockfile must be at the repo root
+        for f in ("packagesx/a.ts", "docs/packages/a.md", "docs/pnpm-lock.yaml", "pnpm-lock.yaml.bak", "scripts/requirements.txt",
+                  "myapps/a.ts", "requirements.md"):
+            with self.subTest(f=f):
+                self.assertClaimed(self.run_sm("23B", self.FROZEN_B, files=[f]), tag="23B")
+
+    def test_blocker_lifts_packages_and_lockfile_freeze(self):
+        self.assertClaimed(self.run_sm("23B", self.FROZEN_B, files=["packages/types/a.ts", "pnpm-lock.yaml"],
+                                       extra={"BLOCKER": "123"}), tag="23B")
+
+    def test_packages_and_lockfile_open_outside_freeze(self):
+        self.assertClaimed(self.run_sm("23B", ts("2026-11-30T00:59:59Z"), files=["packages/types/a.ts", "pnpm-lock.yaml"]), tag="23B")
+        self.assertClaimed(self.run_sm("23B", self.FREEZE_END_TS, files=["packages/types/a.ts", "pnpm-lock.yaml"]), tag="23B")
 
     def test_blocker_lifts_freeze(self):
-        self.assertClaimed(self.run_sm("23B", at("17:00", self.AFTER), extra={"BLOCKER": "123"}), tag="23B")
+        self.assertClaimed(self.run_sm("23B", self.FROZEN_B, extra={"BLOCKER": "123"}), tag="23B")
 
     def test_freeze_boundary(self):
         # v1.2 (Jon L12): frozen from 01:00Z on 11-30 (Sun 18:00 Vancouver). 01:00:00Z is the first frozen second; 00:59:59Z is open.
@@ -625,14 +659,33 @@ class Freeze(Harness):
 
     def test_files_listing_capped_fails_closed(self):
         many = [f"docs/{i}.md" for i in range(100)]
-        self.assertRefused(self.run_sm("23B", at("17:00", self.AFTER), files=many), text="freeze")
+        self.assertRefused(self.run_sm("23B", self.FROZEN_B, files=many), text="freeze")
+
+    def test_unreadable_listing_fails_closed(self):
+        # the listing line this freeze widening rewrote: a failed call (jq error on a null filename) counts as frozen ...
+        self.assertRefused(self.run_sm("23B", self.FROZEN_B, files=[None]), text="freeze")
+        # ... and so does a call that exits 0 with a non-numeric answer (the numeric guard)
+        for raw in ("", "null", "abc", "-1"):
+            with self.subTest(raw=raw):
+                self.assertRefused(self.run_sm("23B", self.FROZEN_B, files_raw=raw), text="freeze")
 
     def test_freeze_ends(self):
-        # frozen in [11-27T23:00Z, 12-03T01:00Z): 00:50Z on 12-03 is frozen, 01:00Z and later are not (B windows clear of blocks/slots)
-        self.assertRefused(self.run_sm("23B", ts("2026-12-03T00:50:00Z")), text="freeze")
-        self.assertRefused(self.run_sm("23B", ts("2026-12-03T00:59:59Z")), text="freeze")  # last frozen second (R1 fable mutant 00:55Z)
-        self.assertClaimed(self.run_sm("23B", ts("2026-12-03T01:00:00Z")), tag="23B")
-        self.assertClaimed(self.run_sm("23A", at("15:00", "2026-12-03")))
+        # v1.4 (Jon, LEDGER-25A row 69): frozen in [11-30T01:00Z, 11-30T17:00Z). 17:00:00Z is the first open second; later days claim.
+        self.assertRefused(self.run_sm("23B", ts("2026-11-30T16:00:00Z"), extra={"ALLOW_WINDOW": "1"}), text="freeze")
+        # last frozen second: a B window at 16:59:59Z touches the 15-17Z A block, so ALLOW_WINDOW waives that and leaves only the freeze
+        self.assertRefused(self.run_sm("23B", ts("2026-11-30T16:59:59Z"), extra={"ALLOW_WINDOW": "1"}), text="freeze")
+        self.assertClaimed(self.run_sm("23B", self.FREEZE_END_TS), tag="23B")  # first open second (a '-le' comparison would refuse here)
+        self.assertClaimed(self.run_sm("23B", self.FREEZE_END_TS, extra={"ALLOW_WINDOW": "1"}), tag="23B")
+        self.assertClaimed(self.run_sm("23B", ts("2026-11-30T17:00:01Z")), tag="23B")
+        self.assertClaimed(self.run_sm("23B", at("17:00", "2026-12-01")), tag="23B")
+        self.assertClaimed(self.run_sm("23A", at("15:00", "2026-12-01")))
+        self.assertClaimed(self.run_sm("23B", at("17:00", "2026-12-02")), tag="23B")
+        self.assertClaimed(self.run_sm("23A", at("15:00", "2026-12-02")))
+        self.assertClaimed(self.run_sm("23B", ts("2026-12-03T00:59:59Z")), tag="23B")  # the old 12-03T01:00Z end no longer freezes
+
+    def test_freeze_window_inside(self):
+        self.assertRefused(self.run_sm("23B", ts("2026-11-30T12:00:00Z")), text="freeze")
+        self.assertRefused(self.run_sm("23A", ts("2026-11-30T16:20:00Z")), text="freeze")  # last A start whose window fits the A block
 
     def test_protocol_expired(self):
         self.assertRefused(self.run_sm("23B", ts("2026-12-19T00:00:00Z"), files=["docs/x.md"]), text="expired")

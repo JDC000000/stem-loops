@@ -358,7 +358,7 @@ test('`encode_failed` is a FAULT with its own sentence, not the calm note', asyn
       assert.equal(p.phase(), 'load-error', 'an encode failure is being rendered as "no stems were kept"');
       assert.equal(p.banner(), ENCODE_FAILED_MESSAGE);
       assert.notEqual(p.banner(), NO_STEMS_MESSAGE);
-      assert.match(p.banner(), /add the track again/, 'the user is not told how to retry');
+      assert.match(p.banner(), /add the song again/, 'the user is not told how to retry');
       assert.equal(p.retry(), null, 'a reload cannot fix an encode failure, so no retry is offered');
       assert.deepEqual(p.reports(), [], 'the worker reports encode failures once per job, not per page view');
       // the banner is an alert, not a status pill

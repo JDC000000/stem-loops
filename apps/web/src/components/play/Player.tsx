@@ -153,7 +153,7 @@ export const NO_STEMS_MESSAGE =
  */
 export const ENCODE_FAILED_MESSAGE =
   'We separated this song but could not prepare its audio for play along. ' +
-  'To retry, add the track again on the home page. It counts as a new song.';
+  'To retry, add the song again on the home page. It counts as a new song.';
 
 /**
  * #494 item 1 (Jon, 11-26): the same fault when the stems route says `free_repaste`

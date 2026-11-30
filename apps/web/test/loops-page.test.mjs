@@ -453,6 +453,39 @@ for (const [name, mk] of [
   });
 }
 
+// R1 (#609): the "Download what you want to keep" note stays on the page once a song is picked,
+// which is when the user is about to download: a song with loops to cut, an all-cut song, and a
+// closed (swept) song, both preselected and picked from the list.
+for (const [name, opts, pick] of [
+  ['ready, preselected', { songs: SONGS, jobs: { [FRESH]: { kind: 'ok', job: doneJob(FRESH, [loopRow('a', false)]) } } }, null],
+  ['all cut, preselected', { songs: SONGS, jobs: { [FRESH]: { kind: 'ok', job: doneJob(FRESH, [loopRow('a', true)]) } } }, null],
+  ['closed (swept), preselected', { songs: [{ id: FRESH, at: NOW - 23 * HOUR }] }, null],
+  ['ready, picked from the list', { songs: SONGS, jobs: { [FRESH]: { kind: 'ok', job: doneJob(FRESH, [loopRow('a', false)]) } } }, 0],
+  ['old song, picked from the list', { songs: SONGS }, 1],
+]) {
+  test(`R1 #609: with a song open (${name}) the intro note is still on the page, exact`, async () => {
+    const LoopsView = await loadLoopsView();
+    const { deps } = harness(opts);
+    await withDom(async (dom) => {
+      await dom.mount(React.createElement(LoopsView, { deps, initialJobId: pick === null ? FRESH : undefined }));
+      await settle(dom);
+      if (pick !== null) {
+        await dom.act(() => dom.findAll('[data-testid="lp-song"]')[pick].click());
+        await settle(dom);
+      }
+      assert.ok(dom.find('[data-testid="lp-closed"]') || dom.find('[data-testid="cut-loops"]') || dom.find('.lp-results, [data-testid="loop-results"]'), 'no song view opened');
+      const note = dom.find('[data-testid="lp-window-note"]');
+      assert.ok(note, 'the note left the page once a song was open');
+      assert.equal(note.textContent.replace(/\s+/g, ' ').trim(), INTRO_NOTE);
+      for (let el = note; el; el = el.parentElement) {
+        assert.equal(el.hidden, false, `<${el.tagName.toLowerCase()}> around the note is hidden`);
+        assert.doesNotMatch(el.getAttribute('style') ?? '', /display:\s*none|visibility:\s*hidden/);
+        assert.notEqual(el.getAttribute('aria-hidden'), 'true');
+      }
+    });
+  });
+}
+
 // DB-17 / QA C-12 review MF-2: the "no steady beat" note is a switched surface. Rendered, both ways,
 // with the switch passed as the page passes it (app/loops/page.tsx: chordsShown={chordsLineShown()}).
 for (const chordsOff of [false, true]) {

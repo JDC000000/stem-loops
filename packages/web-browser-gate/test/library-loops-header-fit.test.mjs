@@ -34,6 +34,40 @@ const FIRST_ROW_MAX = 330;
 const PICK_MAX = 225;
 const LOOPS_INTRO_MAX_WORDS = 46;
 
+// R1 (#609): a retention line must be SEEN, not only be in the DOM. In the page: the element and
+// every ancestor are rendered (display, visibility, opacity, not hidden/aria-hidden), it has a
+// non-zero box, its text paints in a colour that differs from the background behind it, and it
+// renders at least one line.
+const SEEN = `(sel) => {
+  const el = document.querySelector(sel);
+  if (!el) return { ok: false, why: 'missing' };
+  for (let a = el; a && a.nodeType === 1; a = a.parentElement) {
+    const cs = getComputedStyle(a);
+    if (cs.display === 'none') return { ok: false, why: 'display:none on <' + a.tagName.toLowerCase() + '>' };
+    if (cs.visibility !== 'visible') return { ok: false, why: 'visibility ' + cs.visibility };
+    if (parseFloat(cs.opacity) < 0.5) return { ok: false, why: 'opacity ' + cs.opacity };
+    if (a.hidden || a.getAttribute('aria-hidden') === 'true') return { ok: false, why: 'hidden attribute' };
+  }
+  const r = el.getBoundingClientRect();
+  if (r.width < 1 || r.height < 1) return { ok: false, why: 'box ' + r.width + 'x' + r.height };
+  const cs = getComputedStyle(el);
+  const lh = parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.2;
+  const lines = Math.round(r.height / lh);
+  if (lines < 1) return { ok: false, why: 'lines ' + lines };
+  if (parseFloat(cs.fontSize) < 10) return { ok: false, why: 'font ' + cs.fontSize };
+  let bg = 'rgba(0, 0, 0, 0)';
+  for (let a = el; a; a = a.parentElement) { const b = getComputedStyle(a).backgroundColor; if (b && b !== 'rgba(0, 0, 0, 0)' && b !== 'transparent') { bg = b; break; } }
+  if (bg === 'rgba(0, 0, 0, 0)') bg = getComputedStyle(document.documentElement).backgroundColor;
+  const rgb = (c) => (c.match(/[\\d.]+/g) || []).slice(0, 3).map(Number);
+  const [c1, c2] = [rgb(cs.color), rgb(bg)];
+  const diff = c1.length === 3 && c2.length === 3 ? Math.max(...c1.map((v, i) => Math.abs(v - c2[i]))) : 255;
+  if (diff < 60) return { ok: false, why: 'text ' + cs.color + ' on ' + bg };
+  return { ok: true, lines, text: el.innerText };
+}`;
+async function seen(page, sel) {
+  return page.evaluate(`(${SEEN})(${JSON.stringify(sel)})`);
+}
+
 async function bundle(contents) {
   const res = await esbuild.build({
     stdin: { contents, resolveDir: WEB, loader: 'js' },
@@ -66,7 +100,7 @@ function songs() {
   }));
 }
 
-async function open(browser, built, w, h, api) {
+async function open(browser, built, w, h, api, extra = {}) {
   const ctx = await browser.newContext({ viewport: { width: w, height: h }, isMobile: true, hasTouch: true });
   // A session cookie, so a page that reads the library only when one may exist (QA-04) still reads it.
   await ctx.addCookies([{ name: 'sb-gate-auth-token', value: 'x', domain: 'gate.test', path: '/' }]);
@@ -83,6 +117,7 @@ async function open(browser, built, w, h, api) {
     if (u.pathname === '/out.js') return route.fulfill({ contentType: 'text/javascript', body: built.js });
     if (u.pathname === '/out.css') return route.fulfill({ contentType: 'text/css', body: built.css });
     if (u.pathname === '/api/library') return route.fulfill({ contentType: 'application/json', body: JSON.stringify(api) });
+    if (u.pathname in extra) return route.fulfill({ contentType: 'application/json', body: JSON.stringify(extra[u.pathname]) });
     return route.fulfill({ status: 404, body: '' });
   });
   await page.goto('http://gate.test/');
@@ -137,8 +172,10 @@ for (const [w, h] of [[390, 844], [360, 800]]) {
       });
       const tag = `${w}x${h}`;
       const f = [];
-      if (m.note !== 'On Free, audio is deleted after 24 hours. You can re-make any song.') f.push(`${tag}: note reads "${m.note}"`);
+      if (m.note !== 'On Free, audio is deleted after 24 hours. Download what you want to keep.') f.push(`${tag}: note reads "${m.note}"`);
       if (m.noteLines > 2) f.push(`${tag}: the note runs to ${m.noteLines} lines, want at most 2`);
+      const v = await seen(page, '[data-testid="history-retention-note"]');
+      if (!v.ok) f.push(`${tag}: the retention note is not visible (${v.why})`);
       if (m.labels !== 0) f.push(`${tag}: ${m.labels} visible <label> in the tools`);
       if (m.visibleText !== 'Recent\nA–Z' && m.visibleText !== 'RecentA–Z' && m.visibleText !== 'Recent A–Z') f.push(`${tag}: the tools show "${m.visibleText}" (want only the two pills)`);
       if (m.placeholder !== 'Search your songs') f.push(`${tag}: placeholder is "${m.placeholder}"`);
@@ -155,7 +192,13 @@ for (const [w, h] of [[390, 844], [360, 800]]) {
 
   test(`#15 /loops @ ${w}x${h}: a ~40-word intro that keeps "Download what you want to keep"`, async () => {
     assert.ok(browser && loops, 'setup test did not run or failed');
-    const { ctx, page, errors } = await open(browser, loops, w, h, { songs: [], entries: [], truncated: false });
+    const now = Date.now();
+    const id = 'dddddddd-0000-4000-8000-00000000000d';
+    const song = { id, title: 'Loop song', youtube_url: null, original_filename: null, created_at: new Date(now - 3600e3).toISOString(), expires_at: new Date(now + 20 * 3600e3).toISOString() };
+    const job = { id, status: 'done', bpm: 120, musical_key: 'C major', original_filename: 'loop-song.mp3', title: 'Loop song', created_at: song.created_at, expires_at: song.expires_at,
+      loops: [{ id: 'l1', stem: 'drums', start_sec: 0, end_sec: 8, cut_at: null }] };
+    const { ctx, page, errors } = await open(browser, loops, w, h, { songs: [song], entries: [], truncated: false },
+      { [`/api/jobs/${id}`]: job, [`/api/jobs/${id}/stems`]: { state: 'ready' } });
     try {
       await page.waitForSelector('#lp-songs-h', { timeout: 30000 });
       const m = await page.evaluate(() => {
@@ -173,6 +216,15 @@ for (const [w, h] of [[390, 844], [360, 800]]) {
       if (!/Download what you want to keep\./.test(m.intro)) f.push(`${tag}: the intro lost "Download what you want to keep." (${m.intro})`);
       if (m.words > LOOPS_INTRO_MAX_WORDS) f.push(`${tag}: the intro is ${m.words} words, want <= ${LOOPS_INTRO_MAX_WORDS}`);
       if (m.pick > PICK_MAX) f.push(`${tag}: "Pick a song" starts ${m.pick.toFixed(0)}px below the heading, want <= ${PICK_MAX}`);
+      const v = await seen(page, '[data-testid="lp-window-note"]');
+      if (!v.ok) f.push(`${tag}: the /loops note is not visible (${v.why})`);
+      else if (!/Download what you want to keep\./.test(v.text)) f.push(`${tag}: the visible note lacks the keep line`);
+      // Pick the song: the note must still be seen while its loops are on screen.
+      await page.locator('[data-testid="lp-song"]').first().click();
+      await page.waitForSelector('[data-testid="cut-loops"]', { timeout: 30000 });
+      const after = await seen(page, '[data-testid="lp-window-note"]');
+      if (!after.ok) f.push(`${tag}: with a song picked, the /loops note is not visible (${after.why})`);
+      else if (!/Download what you want to keep\./.test(after.text)) f.push(`${tag}: with a song picked, the visible note lacks the keep line`);
       if (m.docOver > 0) f.push(`${tag}: the page scrolls sideways by ${m.docOver}px`);
       console.log(`# ${tag} /loops "Pick a song" at +${m.pick.toFixed(0)}px, intro ${m.words} words`);
       assert.deepEqual(errors, [], 'the page threw');

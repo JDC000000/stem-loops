@@ -200,7 +200,7 @@ test('audit #1 #11: one-line retention note; search box named "Search your songs
       await mountPage(dom);
       assert.equal(
         dom.find('[data-testid="history-retention-note"]').textContent,
-        'On Free, audio is deleted after 24 hours. You can re-make any song.',
+        'On Free, audio is deleted after 24 hours. Download what you want to keep.',
       );
       const tools = dom.find('[data-testid="library-tools"]');
       assert.equal(tools.querySelectorAll('label').length, 0, 'no visible <label>');
@@ -214,6 +214,28 @@ test('audit #1 #11: one-line retention note; search box named "Search your songs
     }
   });
 });
+
+// R1 (#609), both directions: only a signed-in library read shows the signed-in note. A signed-out
+// visitor (401) or a failed read (5xx, or the fetch throwing) gets the signed-out note, never the
+// signed-in one, so an anonymous song (no library row, #344) is never shown signed-in copy.
+for (const [name, handler] of [
+  ['signed out (401)', () => [401, { error: 'AUTH_REQUIRED' }]],
+  ['library unreadable (500)', () => [500, {}]],
+  ['fetch throws', () => { throw new Error('offline'); }],
+]) {
+  test(`R1 #609: ${name} shows only the signed-out note`, async () => {
+    await withDom(async (dom) => {
+      const f = stubFetch(handler);
+      try {
+        await mountPage(dom);
+        assert.equal(dom.find('[data-testid="history-retention-note"]').textContent, 'Files are deleted after 24 hours.');
+        assert.doesNotMatch(dom.window.document.body.textContent, /Download what you want to keep|re-?make any/i);
+      } finally {
+        f.restore();
+      }
+    });
+  });
+}
 
 test('AC 10 / audit #11: the sort control has Recent (default) / A–Z only, one pressed, neutral selected state', async () => {
   await withDom(async (dom) => {

@@ -9,7 +9,7 @@
 // is deleted a song stays as an EXPIRED row (title, BPM · key, "Audio expired") with a Re-make
 // (a link: one tap, uses one of your songs) or "Upload again" (an upload). Search on title
 // (and artist, for the demo songs only); sort by Recent (last opened on this browser, else
-// created) / Newest / A–Z.
+// created) / A–Z (design audit #11 dropped Newest).
 //
 // Pure and free of `@/` imports so src/lib/library.test.mjs can load it directly.
 import { jobLabel, shortSource } from './job-label.ts';
@@ -250,5 +250,5 @@ export const REMOVE_NOTE = 'Its link, title, BPM and key are deleted. This can�
  * exact (PB-1). One line only: the full policy (what is kept, Pro and Studio's 30 days) is on
  * /help (components/landing/faq.tsx) and /pricing (lib/pricing-copy.ts RETENTION).
  */
-export const LIBRARY_NOTE_SIGNED_IN = 'On Free, audio is deleted after 24 hours. You can re-make any song.';
+export const LIBRARY_NOTE_SIGNED_IN = 'On Free, audio is deleted after 24 hours. Download what you want to keep.';
 export const LIBRARY_NOTE_SIGNED_OUT = 'Files are deleted after 24 hours.';

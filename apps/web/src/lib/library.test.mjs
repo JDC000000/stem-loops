@@ -47,8 +47,10 @@ test('the library row wins over the same id in this browser; newest first; expir
 test('notes: Free\'s 24 hours stays exact; the paid library names both terms', () => {
   assert.equal(LIBRARY_NOTE_SIGNED_OUT, 'Files are deleted after 24 hours.');
   // Design audit 2026-11-30, #1: one line. PB-1: Free's 24 h stays exact; the full policy is on /help and /pricing.
-  assert.equal(LIBRARY_NOTE_SIGNED_IN, 'On Free, audio is deleted after 24 hours. You can re-make any song.');
+  assert.equal(LIBRARY_NOTE_SIGNED_IN, 'On Free, audio is deleted after 24 hours. Download what you want to keep.');
   assert.doesNotMatch(LIBRARY_NOTE_SIGNED_IN + LIBRARY_NOTE_SIGNED_OUT, /on our side|forever|unlimited/i);
+  // R1 (#609): no re-make promise. Re-make fails for uploads, a Free user out of songs and dead links.
+  assert.doesNotMatch(LIBRARY_NOTE_SIGNED_IN + LIBRARY_NOTE_SIGNED_OUT, /re-?make|any song/i);
 });
 
 // ── demo songs (V3 Slice 0, migration 040) ──

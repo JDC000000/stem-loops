@@ -1799,7 +1799,7 @@ test('#551 but a 403 whose refresh fails IS blamed: zero sources then throws the
   await assert.rejects(loadStems(JOB, { fetch: fn, retryBaseMs: 0, now: () => clock }), (e) => e.code === 'MANIFEST_FAILED');
 });
 
-test('#551 the shipped backoff base is 500 ms, and it is what an un-injected load sleeps', async () => {
+test('#551 the shipped backoff base is 500 ms (retryBaseMs not passed; random injected)', async () => {
   assert.equal(RETRY_BASE_MS, 500);
   for (const [rnd, want] of [
     [0, 250],
@@ -2050,4 +2050,32 @@ test('#551 a stem that STARTS after a refresh samples the new generation: its ow
   assert.deepEqual(out.missing, []);
   assert.deepEqual(calls.stems.filter((c) => c.name === 'other').map((c) => c.gen), [1, 2]);
   assert.equal(calls.manifest, 3);
+});
+
+test('#551 production defaults: no opts.random uses Math.random, no opts.now uses Date.now (ms)', async () => {
+  const realRandom = Math.random;
+  const realNow = Date.now;
+  try {
+    Math.random = () => 0.5;
+    let n = 0;
+    const a = makeFetch({
+      manifests: [json(manifest(['drums']))],
+      stem: (s) => (n++ === 0 ? Promise.reject(new TypeError('Load failed')) : new Response(bytesFor(s), { status: 200 })),
+    });
+    const { delays } = await captureDelays(() => loadStems(JOB, { fetch: a.fn }));
+    assert.deepEqual(delays, [500 * 0.75], 'jitter comes from Math.random');
+    let t = 1_700_000_000_000;
+    Date.now = () => t;
+    let m = 0;
+    const b = makeFetch({
+      manifests: [json(manifest(['drums'], {}, 0)), json(manifest(['drums'], {}, 1))],
+      stem: (s, gen) => (gen === 0 && m++ === 0 ? ((t += 900_000), Promise.reject(new TypeError('Load failed'))) : new Response(bytesFor(s), { status: 200 })),
+    });
+    const out = await loadStems(JOB, { fetch: b.fn, retryBaseMs: 0 });
+    assert.equal(out.sources.length, 1);
+    assert.equal(b.calls.manifest, 2, 'Date.now (ms) drove the retry-path presign refresh');
+  } finally {
+    Math.random = realRandom;
+    Date.now = realNow;
+  }
 });

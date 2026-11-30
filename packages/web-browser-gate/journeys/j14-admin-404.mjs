@@ -4,11 +4,14 @@
 // closed). For a signed-out visitor and a signed-in non-admin, every request shape Next answers
 // differently (a document GET, an RSC GET, an RSC prefetch) must get exactly what a path with no
 // route gets: same status, same content type, same cache header, the same bytes (so the same
-// stylesheets), and no KPI text. Before the fix, `RSC: 1` on /admin/kpi answered 200 and the
+// stylesheets), the same response HEADERS (journeys/admin-404-headers.mjs says which may differ,
+// and why: outside /admin, Next's `x-middleware-rewrite`, which every /admin/* path carries alike),
+// and no KPI text. Before the fix, `RSC: 1` on /admin/kpi answered 200 and the
 // 404 document linked the page's own stylesheet (PR #603 R1, fable F2).
 // src/middleware.ts rewrites /admin/** for non-admins; its unit test is
 // apps/web/test/admin-kpi-middleware.test.mjs.
 import { Journey, mintUser, newContext } from './lib.mjs';
+import { headerDiff } from './admin-404-headers.mjs';
 
 export const id = 'j14-admin-404';
 
@@ -22,7 +25,8 @@ const MODES = [
  * route-less path, so /admin/kpi must equal /admin/no-such-page byte for byte: which admin pages
  * exist is not disclosed. Outside /admin the one difference allowed is the document's `urlParts`
  * (Next echoes the path it rendered: `_admin-not-found` for every /admin path, the request's own
- * path elsewhere); the RSC answers and everything else, stylesheets included, must be identical.
+ * path elsewhere), plus the `x-middleware-rewrite` header every /admin/* path carries; the RSC
+ * answers and everything else, stylesheets and the other headers included, must be identical.
  */
 const MISSING = [['/admin/no-such-page', (b) => b], ['/no-such-page-j14', (b) => b.replace(/(\\?"urlParts\\?":)\[[^\]]*\]/g, '$1[]')]];
 const stylesheets = (b) => [...new Set(b.match(/\/_next\/static\/css\/[^"\\]+\.css/g) ?? [])].sort().join(' ');
@@ -30,7 +34,7 @@ const stylesheets = (b) => [...new Set(b.match(/\/_next\/static\/css\/[^"\\]+\.c
 async function fetchShape(ctx, path, headers) {
   const r = await ctx.request.get(path, { headers, maxRedirects: 0 });
   const h = r.headers();
-  return { status: r.status(), type: h['content-type'] ?? '', cache: h['cache-control'] ?? '', body: await r.text() };
+  return { status: r.status(), type: h['content-type'] ?? '', cache: h['cache-control'] ?? '', headers: h, body: await r.text() };
 }
 
 export default async function run() {
@@ -50,8 +54,11 @@ export default async function run() {
           const a = { ...admin, body: norm(admin.body), css: stylesheets(admin.body) };
           const m = { ...miss, body: norm(miss.body), css: stylesheets(miss.body) };
           const diff = ['status', 'type', 'cache', 'css', 'body'].filter((k) => a[k] !== m[k]);
-          j.check(`${who}, ${mode}: /admin/kpi = ${path} (status, type, cache, stylesheets, bytes)`, diff.length === 0,
-            diff.length ? `differs in ${diff.join(', ')}; lengths ${a.body.length}/${m.body.length}` : `${a.body.length} bytes`);
+          const hdrs = headerDiff(admin.headers, miss.headers, { outsideAdmin: !path.startsWith('/admin/') });
+          if (hdrs.length) diff.push(`headers [${hdrs.join(', ')}]`);
+          j.check(`${who}, ${mode}: /admin/kpi = ${path} (status, type, cache, stylesheets, bytes, headers)`, diff.length === 0,
+            diff.length ? `differs in ${diff.join(', ')}; lengths ${a.body.length}/${m.body.length}`
+              : `${a.body.length} bytes; headers ${Object.keys(admin.headers).sort().join(',')}`);
         }
       }
       // What a person sees: the ordinary 404 page, nothing else.

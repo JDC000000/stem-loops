@@ -7,7 +7,8 @@
 //
 // Bounded: SET LOCAL statement_timeout (STATEMENT_TIMEOUT_MS) right after the SET TRANSACTION, so a
 // slow aggregate or a lock wait fails with 57014 and the page says "Timed out" instead of
-// holding one of the shared pool's connections for as long as the query runs.
+// holding one of the shared pool's connections for as long as the query runs. The nine
+// aggregates together also share one TOTAL_DEADLINE_MS budget (see below).
 //
 // Every window is relative to `now` (a parameter, so tests are deterministic): "24h" means
 // now - 24 h < created_at <= now, "7d" means now - 7 days < created_at <= now.
@@ -32,6 +33,21 @@ export const STATEMENT_TIMEOUT_MS = 5000;
 export const STATEMENT_TIMEOUT_SQL = `SET LOCAL statement_timeout = ${STATEMENT_TIMEOUT_MS}`;
 /** Postgres `query_canceled`: what a statement past statement_timeout fails with. */
 export const QUERY_CANCELED = '57014';
+/**
+ * TOTAL budget for the nine aggregates. statement_timeout alone is per statement, so nine slow
+ * statements could hold a pooled connection for 9 x 5 s. Before each aggregate the remaining
+ * budget is checked: none left, the load fails with 57014 without running it; less than
+ * STATEMENT_TIMEOUT_MS left, that statement's timeout is lowered to what is left (SET LOCAL), so
+ * Postgres itself cancels it at the deadline. A fast load never issues the extra SET.
+ */
+export const TOTAL_DEADLINE_MS = 10000;
+
+/** The error loadKpis throws when the total budget is spent: the same code Postgres uses. */
+export function deadlineError(): Error & { code: string } {
+  return Object.assign(new Error(`KPI load exceeded its ${TOTAL_DEADLINE_MS} ms total deadline`), {
+    code: QUERY_CANCELED,
+  });
+}
 
 /** True for the error a statement cancelled by statement_timeout throws. */
 export function isStatementTimeout(e: unknown): boolean {
@@ -268,24 +284,36 @@ export function summariseSongs(
 
 // ─── loader ─────────────────────────────────────────────────────────────────────────────
 
+/** Milliseconds on a monotonic-enough clock; injectable so the deadline is testable without sleeping. */
+export type Clock = () => number;
+
 export async function loadKpis(
   database: KpiDb,
   now: Date = new Date(),
   practice: PracticeSource = pendingPracticeSource,
+  clock: Clock = Date.now,
 ): Promise<Kpis> {
   const p = [now.toISOString()];
   const base = await database.tx(async (c) => {
     await c.query(READ_ONLY_TX);
     await c.query(STATEMENT_TIMEOUT_SQL);
-    const users = (await c.query(USERS_SQL, p)).rows[0];
-    const songs = (await c.query(SONGS_SQL, p)).rows;
-    const median = (await c.query(MEDIAN_SQL, p)).rows[0];
-    const act = (await c.query(ACTIVATION_SQL, p)).rows[0];
-    const usage = (await c.query(USAGE_SQL, p)).rows[0];
-    const debits = (await c.query(DEBITS_SQL, p)).rows[0];
-    const klangio = (await c.query(KLANGIO_SQL, p)).rows;
-    const plans = (await c.query(PLANS_SQL, p)).rows;
-    const errors = (await c.query(ERRORS_SQL, p)).rows;
+    const deadline = clock() + TOTAL_DEADLINE_MS;
+    /** One aggregate, inside what is left of the total budget. */
+    const agg = async (sql: string) => {
+      const left = Math.ceil(deadline - clock());
+      if (left <= 0) throw deadlineError();
+      if (left < STATEMENT_TIMEOUT_MS) await c.query(`SET LOCAL statement_timeout = ${left}`);
+      return c.query(sql, p);
+    };
+    const users = (await agg(USERS_SQL)).rows[0];
+    const songs = (await agg(SONGS_SQL)).rows;
+    const median = (await agg(MEDIAN_SQL)).rows[0];
+    const act = (await agg(ACTIVATION_SQL)).rows[0];
+    const usage = (await agg(USAGE_SQL)).rows[0];
+    const debits = (await agg(DEBITS_SQL)).rows[0];
+    const klangio = (await agg(KLANGIO_SQL)).rows;
+    const plans = (await agg(PLANS_SQL)).rows;
+    const errors = (await agg(ERRORS_SQL)).rows;
     return { users, songs, median, act, usage, debits, klangio, plans, errors };
   });
   const { users, songs, median, act, usage, debits, klangio, plans, errors } = base;

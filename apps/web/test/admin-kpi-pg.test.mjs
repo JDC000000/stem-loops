@@ -348,7 +348,10 @@ test('every statement runs in ONE read-only repeatable-read transaction opened f
   globalThis.__kpiStatements = [];
   globalThis.__kpiTxState = [];
   globalThis.__kpiTimeouts = [];
-  await load();
+  // A frozen clock: however slow this box is, the total deadline never lowers a timeout here, so
+  // the statement list is exactly the transaction's two SETs and the nine aggregates.
+  await kpi.loadKpis(kpiDb(), N, undefined, () => 0);
+  assert.equal(globalThis.__kpiStatements.length, 11);
   assert.equal(globalThis.__kpiStatements[0], kpi.READ_ONLY_TX);
   assert.equal(globalThis.__kpiStatements[1], kpi.STATEMENT_TIMEOUT_SQL);
   assert.deepEqual(globalThis.__kpiTxState, [['on', 'repeatable read']]);
@@ -386,6 +389,29 @@ test('statement timeout (real Postgres, production default): a blocked aggregate
     assert.equal(err.code, kpi.QUERY_CANCELED, `expected 57014, got ${err.code} ${err.message}`);
     assert.equal(kpi.isStatementTimeout(err), true);
     assert.match(globalThis.__kpiStatements.at(-1), /klangio_usage/, 'the statement that timed out is the blocked one');
+  } finally {
+    await holder.query('ROLLBACK').catch(() => {});
+    holder.release();
+  }
+});
+
+test('total deadline (real Postgres): the lowered SET LOCAL is accepted mid-transaction and cancels a blocked aggregate', opt, async () => {
+  // KLANGIO_SQL waits on a lock (as above). The clock leaves 250 ms of the total budget before it,
+  // so loadKpis lowers that statement's timeout to 250 ms and Postgres cancels it with 57014.
+  const holder = await pool.connect();
+  try {
+    await holder.query('BEGIN');
+    await holder.query('LOCK TABLE public.klangio_usage IN ACCESS EXCLUSIVE MODE');
+    globalThis.__kpiStatements = [];
+    globalThis.__kpiTimeouts = [];
+    let reads = 0;
+    // Read 1 sets the deadline (0 + 10000); reads 2-7 are the six aggregates before KLANGIO_SQL.
+    const clock = () => (++reads <= 7 ? 0 : kpi.TOTAL_DEADLINE_MS - 250);
+    const err = await kpi.loadKpis(kpiDb(), N, undefined, clock).then(() => null, (e) => e);
+    assert.ok(err, 'loadKpis finished while the table was locked');
+    assert.equal(err.code, kpi.QUERY_CANCELED, `expected 57014, got ${err.code} ${err.message}`);
+    assert.deepEqual(globalThis.__kpiStatements.slice(-2).map((t) => t.trim().split('\n')[0]),
+      ['SET LOCAL statement_timeout = 250', kpi.KLANGIO_SQL.trim().split('\n')[0]]);
   } finally {
     await holder.query('ROLLBACK').catch(() => {});
     holder.release();

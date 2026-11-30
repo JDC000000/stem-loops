@@ -43,7 +43,8 @@ const graph = buildModuleGraph({
         globalThis.__txCalls++;
         return fn({ query: async (t) => {
           globalThis.__queries.push(t);
-          if (globalThis.__queryError && globalThis.__queries.length === 3) throw globalThis.__queryError;
+          if (globalThis.__queryError && globalThis.__queries.length === (globalThis.__failAt ?? 3)) throw globalThis.__queryError;
+          if (globalThis.__onQuery) globalThis.__onQuery(globalThis.__queries.length);
           return { rows: [ZERO] };
         } });
       } };`,
@@ -70,6 +71,8 @@ beforeEach(() => {
   globalThis.__authResult = null;
   globalThis.__user = null;
   globalThis.__queryError = null;
+  globalThis.__failAt = null;
+  globalThis.__onQuery = null;
   globalThis.__txCalls = 0;
   globalThis.__queries = [];
   globalThis.__notFound = 0;
@@ -215,6 +218,103 @@ test('a statement cancelled by statement_timeout (57014) renders "Timed out", no
   assert.match(html, /<p data-kpi="timeout">Timed out: the figures took longer than 5 s\. Reload to try again\.<\/p>/);
   assert.match(html, /<h1>Beta KPIs<\/h1>/);
   assert.doesNotMatch(html, /<h2>/, 'no figures with a timed-out load');
+});
+
+/** The nine aggregates, in the order loadKpis runs them (statements 3 to 11 of the transaction). */
+const AGGREGATES = ['USERS_SQL', 'SONGS_SQL', 'MEDIAN_SQL', 'ACTIVATION_SQL', 'USAGE_SQL', 'DEBITS_SQL', 'KLANGIO_SQL', 'PLANS_SQL', 'ERRORS_SQL'];
+const TIMED_OUT = /<p data-kpi="timeout">Timed out: the figures took longer than 5 s\. Reload to try again\.<\/p>/;
+
+test('a 57014 on EACH of the nine aggregates renders "Timed out": none is swallowed or retried', async () => {
+  process.env.ADMIN_EMAILS = ADMIN;
+  globalThis.__user = signedIn(ADMIN);
+  for (const [i, name] of AGGREGATES.entries()) {
+    globalThis.__queries = [];
+    globalThis.__failAt = i + 3;
+    globalThis.__queryError = Object.assign(new Error('canceling statement due to statement timeout'), { code: '57014' });
+    const html = renderToStaticMarkup(await page.default());
+    assert.match(html, TIMED_OUT, `${name}: a timeout there did not reach the page`);
+    assert.doesNotMatch(html, /<h2>/, `${name}: figures rendered after a timeout`);
+    assert.equal(globalThis.__queries.length, i + 3, `${name}: statements ran after the timed-out one (or it was retried)`);
+    assert.equal(globalThis.__queries.at(-1), kpi[name], `statement ${i + 3} is not ${name}`);
+  }
+});
+
+test('any other database error on EACH aggregate propagates (no per-statement catch)', async () => {
+  process.env.ADMIN_EMAILS = ADMIN;
+  globalThis.__user = signedIn(ADMIN);
+  for (const [i, name] of AGGREGATES.entries()) {
+    globalThis.__queries = [];
+    globalThis.__failAt = i + 3;
+    globalThis.__queryError = Object.assign(new Error(`boom at ${name}`), { code: '42P01' });
+    await assert.rejects(() => page.default(), new RegExp(`boom at ${name}`));
+    assert.equal(globalThis.__queries.length, i + 3, `${name}: statements ran after the failing one`);
+  }
+});
+
+// ═══ total deadline ══════════════════════════════════════════════════════════
+
+/** A clock that answers the given readings in turn (the first sets the deadline). */
+const scripted = (readings) => {
+  const r = [...readings];
+  return () => {
+    assert.ok(r.length > 0, 'the clock was read more often than expected');
+    return r.shift();
+  };
+};
+
+test('total deadline: 10 s for the nine aggregates; a fast load issues no extra SET (exactly 11 statements)', async () => {
+  assert.equal(kpi.TOTAL_DEADLINE_MS, 10000);
+  const { db } = await import(graph.url('lib/db.ts'));
+  await kpi.loadKpis(db, new Date(0), undefined, () => 1000);
+  assert.deepEqual(globalThis.__queries, [kpi.READ_ONLY_TX, kpi.STATEMENT_TIMEOUT_SQL, ...AGGREGATES.map((n) => kpi[n])]);
+});
+
+test('total deadline: a statement gets only what is left of the budget, and none at all once it is spent', async () => {
+  const { db } = await import(graph.url('lib/db.ts'));
+  // deadline = 0 + 10000. Before each aggregate: left 10000, 5000 (not lowered: equal to the
+  // statement timeout), ceil(4999.5) = 5000 (not lowered), 4000, ceil(0.5) = 1, then 0 = spent.
+  const clock = scripted([0, 0, 5000, 5000.5, 6000, 9999.5, 10000]);
+  const err = await kpi.loadKpis(db, new Date(0), undefined, clock).then(() => null, (e) => e);
+  assert.ok(err, 'the load finished past its total deadline');
+  assert.equal(err.code, kpi.QUERY_CANCELED);
+  assert.equal(kpi.isStatementTimeout(err), true, 'the page would not render "Timed out" for a spent budget');
+  assert.match(err.message, /10000 ms total deadline/);
+  assert.deepEqual(globalThis.__queries, [
+    kpi.READ_ONLY_TX, kpi.STATEMENT_TIMEOUT_SQL,
+    kpi.USERS_SQL, kpi.SONGS_SQL, kpi.MEDIAN_SQL,
+    'SET LOCAL statement_timeout = 4000', kpi.ACTIVATION_SQL,
+    'SET LOCAL statement_timeout = 1', kpi.USAGE_SQL,
+  ], 'DEBITS_SQL (and everything after it) must not run once the budget is spent');
+});
+
+test('total deadline with the production clock (nothing injected): Date.now drives the budget', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 0 });
+  try {
+    const { db } = await import(graph.url('lib/db.ts'));
+    // 6 s pass during MEDIAN_SQL (statement 5): ACTIVATION gets 4000 ms; 4 s more during it: spent.
+    globalThis.__onQuery = (n) => { if (n === 5) t.mock.timers.tick(6000); if (n === 7) t.mock.timers.tick(4000); };
+    const err = await kpi.loadKpis(db).then(() => null, (e) => e);
+    assert.equal(err?.code, kpi.QUERY_CANCELED, 'the default clock is not Date.now: no deadline');
+    assert.deepEqual(globalThis.__queries.slice(2), [
+      kpi.USERS_SQL, kpi.SONGS_SQL, kpi.MEDIAN_SQL, 'SET LOCAL statement_timeout = 4000', kpi.ACTIVATION_SQL,
+    ]);
+  } finally {
+    t.mock.timers.reset();
+  }
+});
+
+test('a spent total budget renders "Timed out" on the page', async (t) => {
+  process.env.ADMIN_EMAILS = ADMIN;
+  globalThis.__user = signedIn(ADMIN);
+  t.mock.timers.enable({ apis: ['Date'], now: 0 });
+  try {
+    globalThis.__onQuery = (n) => { if (n === 3) t.mock.timers.tick(kpi.TOTAL_DEADLINE_MS); };
+    const html = renderToStaticMarkup(await page.default());
+    assert.match(html, TIMED_OUT);
+    assert.equal(globalThis.__queries.length, 3, 'aggregates ran after the budget was spent');
+  } finally {
+    t.mock.timers.reset();
+  }
 });
 
 test('any other database error is NOT swallowed as a timeout', async () => {

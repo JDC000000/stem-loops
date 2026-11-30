@@ -6,10 +6,34 @@ on:
   pull_request:
     branches: [main, v3/main]
 
+# F-G4 (platform audit v1.2, s25a): least privilege. Every job also declares its
+# own `permissions:` block, so this default only covers a job added later without
+# one. No job in this file writes (no labels, comments, statuses, deployments or
+# pushes); artifacts and cache use the runtime token, not GITHUB_TOKEN scopes.
+permissions:
+  contents: read
+
+# F-G10 (platform audit v1.2, s25a): cancel SUPERSEDED pull_request runs only.
+# - pull_request: one group per PR number, cancel-in-progress true, so a new push
+#   to the PR cancels the run for the OLD head. The new head's run is never the
+#   one cancelled, so the merge gate (which treats a cancelled check-run on the
+#   CURRENT head as a failure) is unaffected.
+# - push (v3/main, main): the group is the run id, unique per run, so a main run
+#   never shares a group, is never queued behind another run and is never
+#   cancelled. (A shared per-ref group with cancel-in-progress false would still
+#   let a newer queued run cancel an older PENDING one; deploy.yml's green gate
+#   needs every main SHA's CI to complete.)
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   types-drift:
     name: Types drift check
     runs-on: ubuntu-latest
+    timeout-minutes: 10  # F-G10 (s25a): ~3x+ the slowest recent v3/main run of this job
+    permissions:
+      contents: read  # F-G4 (s25a): checkout only; no step writes
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
@@ -38,6 +62,9 @@ jobs:
   alphabet-drift:
     name: Alphabet drift check
     runs-on: ubuntu-latest
+    timeout-minutes: 5  # F-G10 (s25a): ~3x+ the slowest recent v3/main run of this job
+    permissions:
+      contents: read  # F-G4 (s25a): checkout only; no step writes
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
@@ -57,6 +84,9 @@ jobs:
   lint:
     name: Lint
     runs-on: ubuntu-latest
+    timeout-minutes: 15  # F-G10 (s25a): ~3x+ the slowest recent v3/main run of this job
+    permissions:
+      contents: read  # F-G4 (s25a): checkout only; no step writes
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
@@ -117,6 +147,8 @@ jobs:
   test:
     name: Tests
     runs-on: ubuntu-latest
+    permissions:
+      contents: read  # F-G4 (s25a): checkout only; no step writes
     # Bounded, because a hung test is otherwise a 6-hour runner (the default) rather than a
     # red check: this job has no pytest-timeout. The real-R2 tests start an in-process S3
     # server, and a server that cannot bind used to wait for ever. The suite takes about two
@@ -201,6 +233,9 @@ jobs:
     # two in step, or replace both with a composite action.
     name: "Worker tests (PG 17 = production parity)"
     runs-on: ubuntu-latest
+    timeout-minutes: 20  # F-G10 (s25a): ~3x+ the slowest recent v3/main run of this job
+    permissions:
+      contents: read  # F-G4 (s25a): checkout only; no step writes
     services:
       postgres:
         # PINNED by digest, 2026-11-12. The floating `postgres:17-alpine` tag was
@@ -259,6 +294,9 @@ jobs:
   fixture-pipeline:
     name: Fixture pipeline (stub)
     runs-on: ubuntu-latest
+    timeout-minutes: 15  # F-G10 (s25a): ~3x+ the slowest recent v3/main run of this job
+    permissions:
+      contents: read  # F-G4 (s25a): checkout only; no step writes
     services:
       postgres:
         # PINNED by digest, 2026-11-12. The floating `postgres:16-alpine` tag was
@@ -343,6 +381,9 @@ jobs:
   rls-gate:
     name: "RLS gate (SL-B26 #1)"
     runs-on: ubuntu-latest
+    timeout-minutes: 10  # F-G10 (s25a): ~3x+ the slowest recent v3/main run of this job
+    permissions:
+      contents: read  # F-G4 (s25a): checkout only; no step writes
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
@@ -363,6 +404,7 @@ jobs:
     # needed on this job.
     name: "Python syntax (compileall) + repo-wide merge markers"
     runs-on: ubuntu-latest
+    timeout-minutes: 15  # F-G10 (s25a): ~3x+ the slowest recent v3/main run of this job
     permissions:
       contents: read
     steps:
@@ -445,6 +487,8 @@ jobs:
     # this workflow file (so edits to this job are self-validated).
     name: "Training tests (pytest, CPU torch)"
     runs-on: ubuntu-latest
+    permissions:
+      contents: read  # F-G4 (s25a): checkout only; no step writes
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -508,6 +552,7 @@ jobs:
     # nothing to validate.
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
+    timeout-minutes: 5  # F-G10 (s25a): ~3x+ the slowest recent v3/main run of this job
     # Blocking as of session 7 (2026-11-05): noise-tuning period ended clean,
     # TSD-ref typos now fail PRs. See claude/session-7-handover.md §6.
     permissions:
@@ -530,6 +575,9 @@ jobs:
   credit-pack-price-recon:
     name: "Credit pack price recon (audit M5)"
     runs-on: ubuntu-latest
+    timeout-minutes: 10  # F-G10 (s25a): ~3x+ the slowest recent v3/main run of this job
+    permissions:
+      contents: read  # F-G4 (s25a): checkout only; no step writes
     # Audit F-G3 step 1 (PLATFORM-AUDIT v1.2). PULL REQUESTS GET NO STRIPE SECRET.
     # Any PR branch could run code in this job, so on pull_request no secret is
     # mapped: the script always exits 3 ("NOT CHECKED") here, and the step turns
@@ -562,6 +610,9 @@ jobs:
   credit-pack-price-recon-stripe:
     name: "Credit pack price recon vs Stripe (audit M5, ci-stripe)"
     runs-on: ubuntu-latest
+    timeout-minutes: 10  # F-G10 (s25a): ~3x+ the slowest recent v3/main run of this job
+    permissions:
+      contents: read  # F-G4 (s25a): checkout only; no step writes
     # Audit F-G3 step 1: the only job that maps the Stripe secrets. Push to
     # v3/main only, never pull_request: once Jon restricts the ci-stripe
     # environment to v3/main (step 2), a PR run referencing it would fail.
@@ -634,6 +685,9 @@ jobs:
   web-build:
     name: Web build
     runs-on: ubuntu-latest
+    timeout-minutes: 15  # F-G10 (s25a): ~3x+ the slowest recent v3/main run of this job
+    permissions:
+      contents: read  # F-G4 (s25a): checkout only; no step writes
     # Added 2026-11-05 as a PRECONDITION for widening fast-path auto-merge to
     # apps/web/src/ (L2.3). Before this job, NO CI job built apps/web:
     # `Lint` runs eslint, `Types drift check` runs tsc --noEmit, `Tests` runs
@@ -669,6 +723,8 @@ jobs:
   chord-chip-browser-gate:
     name: Chord chip fit (real Chromium)
     runs-on: ubuntu-latest
+    permissions:
+      contents: read  # F-G4 (s25a): checkout only; no step writes
     timeout-minutes: 45  # #333: the chord-stage sweeps (3 demos x 4 phones x 2 views, every 0.37 s) take ~25 min
     # The chord overlay is the product's differentiator and its gate in
     # apps/web/test/chord-default-zoom.test.mjs runs in happy-dom, which has no
@@ -770,6 +826,8 @@ jobs:
   browser-journeys:
     name: Browser journeys (real Chromium)
     runs-on: ubuntu-latest
+    permissions:
+      contents: read  # F-G4 (s25a): checkout only; no step writes
     timeout-minutes: 25
     # ADVISORY. continue-on-error is BACK, deliberately, after being removed
     # earlier in this same PR. Read the "WHY THIS IS STILL ADVISORY" block below
@@ -1025,6 +1083,9 @@ jobs:
   supabase-prelude-migrations:
     name: Migrations on a Supabase-like Postgres (PG ${{ matrix.pg }})
     runs-on: ubuntu-latest
+    timeout-minutes: 15  # F-G10 (s25a): ~3x+ the slowest recent v3/main run of this job
+    permissions:
+      contents: read  # F-G4 (s25a): checkout only; no step writes
     strategy:
       # Both legs always run. A 17 failure must not hide the 16 result, and a 16
       # failure must not hide 17 — 17 is the version production actually runs.

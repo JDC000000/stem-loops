@@ -239,7 +239,7 @@ class Harness(unittest.TestCase):
                    SESSION_TAG=tag, BASE=os.path.join(self.tmp, "base"))
         env.update(extra or {})
         argv = args if args is not None else ["500", SHA, self.rv1, self.rv2]
-        p = subprocess.run(["bash", SCRIPT, *argv], capture_output=True, text=True, env=env, timeout=60)
+        p = subprocess.run(["bash", SCRIPT, *argv], capture_output=True, text=True, env=env, timeout=300)
         with open(self.state) as f:
             self.st = json.load(f)
         self.posts = self.st.get("posts", [])

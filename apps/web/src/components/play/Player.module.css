@@ -309,13 +309,6 @@
   position: relative; /* the count-in numbers sit over the stage */
 }
 
-/* QA-05 x QA-03 (#555): on short portrait screens (320x568) the header can be a line
-   taller (the artist on its own line), so the stage gives back 10px of its own
-   padding and gap; the chord floor below is unchanged and the screen still fits. */
-@media (max-height: 599px) {
-  .stage { padding-top: 8px; gap: 8px; }
-}
-
 /* QA-06 (#555): the strip's first-run hint and its "+N more" cue sit on the strip's
    top edge, 18px above it (SectionLoop.module.css .first / .more), and used to cover
    the bottom of the last chord line. While either is shown the stage keeps 20px under

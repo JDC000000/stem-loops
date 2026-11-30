@@ -725,3 +725,108 @@ for (const rate of [0.9, 0.75]) {
     assert.ok(Math.abs(heardAt - t - (ENGINE_LEAD_SEC + engine.stretchLatencySec())) < EPS, 'heard where the count put the downbeat');
   });
 }
+
+// ─── #550: clearing a loop just after the SOURCE wraps, at 90% / 75% ─────────
+//
+// Through the stretch pipeline the sources run `latency` ahead of what is heard.
+// A loop cleared in that window, after the sources wrapped to the loop start but
+// before the heard position did, used to leave the clock running on past the loop
+// end: positionSec was a whole span ahead for the rest of the song, and
+// endIfOverrun() (#545) stopped the run span/rate - grace before the true end
+// (4.83 s for a 4 s loop at 75%). The frame loop is driven by hand here; the fake
+// sources never fire `onended`, so only the overrun check can end a run.
+
+const END_GRACE = 0.5; // END_GRACE_SEC in engine.ts
+
+async function frameRig() {
+  let frame = null;
+  let ctx = null;
+  const engine = new WebAudioPlayEngine({
+    createAudioContext: (o) => (ctx = new Ctx(o)),
+    scheduleFrame: (cb) => {
+      frame = cb;
+      return () => {
+        if (frame === cb) frame = null;
+      };
+    },
+    stretch: fakeStretch(),
+  });
+  await engine.load(PLAYABLE_STEMS.map((name) => ({ name, bytes: new ArrayBuffer(8) })));
+  const tick = () => {
+    const f = frame;
+    frame = null;
+    f?.();
+  };
+  return { engine, ctx: () => ctx, tick };
+}
+
+/** Play at `rate`, loop 20–24 (jumps to 20). Returns the run's heard-at, latency and span. */
+async function loopedRun(rate) {
+  const r = await frameRig();
+  r.engine.play();
+  if (rate !== 1) await slowTo(r.engine, rate);
+  r.engine.setLoop({ startSec: 20, endSec: 24 });
+  const ctx = r.ctx();
+  const when = ctx.log.filter((e) => e.type === 'start').at(-1).when;
+  const L = rate === 1 ? 0 : SOUNDTOUCH_LATENCY_SEC[rate];
+  assert.equal(r.engine.stretchLatencySec(), L);
+  return { ...r, ctx, when, heardAt: when + L, L, span: 4 };
+}
+
+for (const rate of [1, 0.9, 0.75]) {
+  test(`#550 @${rate}: a loop cleared just after the sources wrap plays on to the TRUE song end, then the overrun stop ends it`, async () => {
+    const { engine, ctx, tick, when, heardAt, L, span } = await loopedRun(rate);
+    // The sources reach the loop end (and wrap to 20) at when + span/rate; what
+    // is heard wraps L later. Clear inside that window (100%: just after the wrap).
+    const srcWrap = when + span / rate;
+    ctx.currentTime = srcWrap + (L > 0 ? L / 2 : 0.01);
+    engine.setLoop(null);
+    assert.ok(ctx.live().every((s) => s.loop === false), 'sources stop looping');
+    // The heard position wraps at heardAt + span/rate and then runs 20 -> 60.
+    const trueEnd = heardAt + span / rate + (60 - 20) / rate;
+    // Right up to the true end (and through the grace) the run keeps playing.
+    for (const t of [trueEnd - 10, trueEnd - 1, trueEnd - 0.01, trueEnd + END_GRACE - 0.01]) {
+      ctx.currentTime = t;
+      tick();
+      assert.equal(engine.getSnapshot().status, 'playing', `still playing ${(t - trueEnd).toFixed(2)} s from the true end`);
+    }
+    // A lost `onended` is still caught: past the end plus the grace, the run ends.
+    ctx.currentTime = trueEnd + END_GRACE + 0.01;
+    tick();
+    assert.equal(engine.getSnapshot().status, 'ended');
+    assert.equal(engine.getSnapshot().positionSec, 60);
+    assert.ok(ctx.live().length === 0 || ctx.sources.every((s) => s.stops.length > 0), 'voices stopped');
+  });
+
+  test(`#550 @${rate}: after that clear the playhead follows the heard audio (back at the loop start, then straight on)`, async () => {
+    const { engine, ctx, tick, when, heardAt, L, span } = await loopedRun(rate);
+    ctx.currentTime = when + span / rate + (L > 0 ? L / 2 : 0.01);
+    engine.setLoop(null);
+    const heardWrap = heardAt + span / rate;
+    for (const dt of [0.5, 10]) {
+      ctx.currentTime = heardWrap + dt;
+      tick();
+      const pos = engine.getSnapshot().positionSec;
+      assert.ok(Math.abs(pos - (20 + dt * rate)) < 1e-6, `${dt} s after the heard wrap: ${20 + dt * rate} (got ${pos})`);
+    }
+  });
+
+  test(`#550 @${rate}: a loop cleared BEFORE the sources wrap runs straight on (no span added), and the overrun stop ends it on time`, async () => {
+    const { engine, ctx, tick, when, heardAt, L, span } = await loopedRun(rate);
+    // Sources at 22 (heard a little behind): nothing has wrapped yet.
+    ctx.currentTime = when + 2 / rate;
+    const p = engine.getSnapshot().positionSec;
+    engine.setLoop(null);
+    assert.ok(Math.abs(engine.getSnapshot().positionSec - p) < 1e-9, 'clearing does not move the playhead');
+    const trueEnd = heardAt + (60 - 20) / rate;
+    ctx.currentTime = heardAt + 10;
+    tick();
+    assert.ok(Math.abs(engine.getSnapshot().positionSec - (20 + 10 * rate)) < 1e-6);
+    ctx.currentTime = trueEnd + END_GRACE - 0.01;
+    tick();
+    assert.equal(engine.getSnapshot().status, 'playing', 'not before the end + grace');
+    ctx.currentTime = trueEnd + END_GRACE + 0.01;
+    tick();
+    assert.equal(engine.getSnapshot().status, 'ended', `ends on time (L=${L}, span=${span})`);
+  });
+}

@@ -830,3 +830,51 @@ for (const rate of [1, 0.9, 0.75]) {
     assert.equal(engine.getSnapshot().status, 'ended', `ends on time (L=${L}, span=${span})`);
   });
 }
+
+/** Paused at 23.98 inside loop 20–24 at `rate`, then Play: the run starts 0.02 s before the loop end. */
+async function nearEndRun(rate) {
+  const r = await loopedRun(rate);
+  r.engine.pause();
+  r.engine.seek(23.98);
+  const mark = r.ctx.log.length;
+  r.engine.play();
+  const when = r.ctx.log.slice(mark).filter((e) => e.type === 'start').at(-1).when;
+  assert.ok(when > r.ctx.currentTime, 'a start lead');
+  return { ...r, when, heardAt: when + r.L };
+}
+
+for (const rate of [0.9, 0.75]) {
+  test(`#550 @${rate}: cleared in the start lead BEFORE the sources start (they cannot have wrapped): straight on, ends on time`, async () => {
+    const { engine, ctx, tick, heardAt } = await nearEndRun(rate);
+    engine.setLoop(null); // now < when: nothing has played, 23.98 + L·rate would be past 24 if the lead were ignored
+    const trueEnd = heardAt + (60 - 23.98) / rate;
+    ctx.currentTime = trueEnd - 1;
+    tick();
+    assert.ok(Math.abs(engine.getSnapshot().positionSec - (60 - rate)) < 1e-6, `got ${engine.getSnapshot().positionSec}`);
+    ctx.currentTime = trueEnd + END_GRACE - 0.01;
+    tick();
+    assert.equal(engine.getSnapshot().status, 'playing');
+    ctx.currentTime = trueEnd + END_GRACE + 0.01;
+    tick();
+    assert.equal(engine.getSnapshot().status, 'ended');
+  });
+
+  test(`#550 @${rate}: cleared in the start lead AFTER the sources started and wrapped (not yet heard): the wrap is counted`, async () => {
+    const { engine, ctx, tick, when, heardAt, L } = await nearEndRun(rate);
+    ctx.currentTime = when + L * 0.9; // sources at 23.98 + 0.9·L·rate > 24: wrapped; nothing heard yet
+    assert.ok(23.98 + 0.9 * L * rate > 24);
+    engine.setLoop(null);
+    // Heard: 23.98 -> 24, then 20 -> 60.
+    const heardWrap = heardAt + 0.02 / rate;
+    const trueEnd = heardWrap + 40 / rate;
+    ctx.currentTime = heardWrap + 10;
+    tick();
+    assert.ok(Math.abs(engine.getSnapshot().positionSec - (20 + 10 * rate)) < 1e-6, `got ${engine.getSnapshot().positionSec}`);
+    ctx.currentTime = trueEnd + END_GRACE - 0.01;
+    tick();
+    assert.equal(engine.getSnapshot().status, 'playing', 'not cut');
+    ctx.currentTime = trueEnd + END_GRACE + 0.01;
+    tick();
+    assert.equal(engine.getSnapshot().status, 'ended');
+  });
+}

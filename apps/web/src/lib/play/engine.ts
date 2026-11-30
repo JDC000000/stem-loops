@@ -1211,6 +1211,23 @@ export class WebAudioPlayEngine implements PlayEngine {
       // region is still installed (QA C-01): otherwise the unwrapped counter is
       // read with no loop to fold it and reports wraps × span too far ahead.
       this.rebaseClock();
+      // #550: through the stretch pipeline the sources run `latency` ahead of
+      // what is heard. If they have already wrapped to the loop start, they
+      // play on from THERE: the heard position finishes this pass and jumps
+      // back. Count that wrap now, or the clock (and endIfOverrun) runs a span
+      // ahead and the song is cut span/rate early. The playhead reads the loop
+      // start a little early (under `latency`) instead of a span too far for
+      // the rest of the run. At 100% the latency is 0 and nothing changes.
+      // In the start lead (no rebase) the sources began at startCtxTime -
+      // latency, so only the time since then counts (negative: not started).
+      const old = this.loop;
+      const ctx = this.ctx;
+      if (ctx && this.status === 'playing') {
+        const sourceAhead = (ctx.currentTime - this.startCtxTime + this.latencyAt(this.rate)) * this.rate;
+        if (this.startOffset + sourceAhead >= old.endSec) {
+          this.startOffset -= old.endSec - old.startSec;
+        }
+      }
       this.loop = null;
       for (const src of Array.from(this.voices.values())) src.loop = false;
       this.emit();

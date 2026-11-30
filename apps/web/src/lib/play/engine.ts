@@ -673,7 +673,9 @@ export class WebAudioPlayEngine implements PlayEngine {
         else if (this.rate === 1) this.scheduleUnlink();
         this.emit();
       } catch {
-        if (this.disposed) return;
+        // A rejection from a context a rebuild already replaced (#565): the
+        // stretch nodes and state now belong to the new context's prepare.
+        if (this.disposed || this.ctx !== ctx) return;
         // No slow-down on this device; normal speed is untouched.
         this.stretchState = 'failed';
         this.wantRate = this.rate;

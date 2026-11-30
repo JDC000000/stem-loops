@@ -1,5 +1,5 @@
 // JW1 — iPhone player path (#545, #547, #562): a signed-out visitor on the iPhone 15 profile
-// opens the demo song and
+// opens the demo song (/jobs/<demo id>, signed out) and
 //
 //   Play → Pause → idle IDLE_MS → Play (resume) → play to the end → Replay
 //
@@ -102,11 +102,14 @@ export const SNAPSHOT = () => {
   const ctx = st.ctxs[st.ctxs.length - 1];
   const seek = document.querySelector('[data-testid="transport-seek"]');
   const MS = window.MediaStream;
-  const streamEls = st.els.filter((e) => e.srcObject && (!MS || e.srcObject instanceof MS));
-  const el = streamEls[streamEls.length - 1] ?? null;
   const mine = st.links.filter((l) => l.node.context === ctx);
   const toStream = mine.some((l) => l.kind === 'stream');
   const toDest = mine.some((l) => l.kind === 'dest');
+  // The watched <audio> must play the stream the newest context's mix actually feeds — not
+  // just any MediaStream (an element on a second, unfed stream is silence).
+  const fed = mine.filter((l) => l.kind === 'stream').map((l) => l.target.stream);
+  const streamEls = st.els.filter((e) => e.srcObject && (!MS || e.srcObject instanceof MS) && fed.includes(e.srcObject));
+  const el = streamEls[streamEls.length - 1] ?? null;
   return {
     at: Date.now(),
     label: document.querySelector('[data-testid="transport-play"]')?.getAttribute('aria-label') ?? null,
@@ -172,7 +175,10 @@ export default async function run() {
     const label = () => play.getAttribute('aria-label');
     const t = {};
     try {
-      await page.goto(`/demo/${demoId}`);
+      // /jobs/<id>, not /demo/<id>: /demo resolves through the CACHED demo list, so a demo just
+      // made on a fresh database (CI) 404s there until the cache expires. /jobs/<demo id> opens
+      // the same player signed out through the uncached isDemoJob gate (j9 checks both routes).
+      await page.goto(`/jobs/${demoId}`);
       await page
         .waitForSelector('[data-testid="player"][data-phase="ready"], [data-testid="player"][data-phase="load-error"], [data-testid="player"][data-phase="no-stems"]', { timeout: 60_000 })
         .catch(() => {});

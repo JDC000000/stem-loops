@@ -156,3 +156,70 @@ test('SNAPSHOT: a mix wired to BOTH the stream and ctx.destination reads "destin
   bus.connect(ctx.destination);
   assert.equal(SNAPSHOT().route, 'destination');
 });
+
+test('SNAPSHOT (R2 G): an <audio> on a second, unfed MediaStream is not the phone route', () => {
+  install();
+  const ctx = new window.AudioContext();
+  const bus = ctx.createGain();
+  bus.connect(ctx.createMediaStreamDestination());
+  const el = document.createElement('audio');
+  el.srcObject = ctx.createMediaStreamDestination().stream; // nothing feeds this one
+  el.paused = false;
+  el.currentTime = 4;
+  const s = SNAPSHOT();
+  assert.equal(s.route, 'element', 'the mix still feeds a stream');
+  assert.equal(s.elSrc, false);
+  assert.equal(s.elPaused, null);
+  assert.ok(Number.isNaN(s.elTime));
+});
+
+test('SNAPSHOT: of two elements on the fed stream, the NEWEST is read, and its paused flag is read as is', () => {
+  install();
+  const ctx = new window.AudioContext();
+  const dest = ctx.createMediaStreamDestination();
+  ctx.createGain().connect(dest);
+  const first = document.createElement('audio');
+  first.srcObject = dest.stream;
+  first.paused = false;
+  first.currentTime = 9;
+  const newest = document.createElement('audio');
+  newest.srcObject = dest.stream;
+  newest.paused = true;
+  newest.currentTime = 2;
+  const s = SNAPSHOT();
+  assert.equal(s.elSrc, true);
+  assert.equal(s.elPaused, true);
+  assert.equal(s.elTime, 2);
+  newest.paused = false;
+  assert.equal(SNAPSHOT().elPaused, false);
+});
+
+test("SNAPSHOT after a #562 rebuild: the old context's element and links are ignored", () => {
+  install();
+  const old = new window.AudioContext();
+  const oldDest = old.createMediaStreamDestination();
+  old.createGain().connect(oldDest);
+  const oldEl = document.createElement('audio');
+  oldEl.srcObject = oldDest.stream;
+  oldEl.paused = false;
+  const ctx = new window.AudioContext();
+  const s = SNAPSHOT();
+  assert.equal(s.route, 'none');
+  assert.equal(s.elSrc, false);
+  const dest = ctx.createMediaStreamDestination();
+  ctx.createGain().connect(dest);
+  const el = document.createElement('audio');
+  el.srcObject = dest.stream;
+  el.paused = false;
+  el.currentTime = 1.25;
+  const t = SNAPSHOT();
+  assert.equal(t.route, 'element');
+  assert.equal(t.elTime, 1.25);
+});
+
+test('SNAPSHOT.at is the page clock (Date.now) at the time of the snapshot', () => {
+  install();
+  const before = Date.now();
+  const s = SNAPSHOT();
+  assert.ok(s.at >= before && s.at <= Date.now(), String(s.at));
+});

@@ -135,6 +135,9 @@ test('run.mjs picks its list from resolveSuite/selectJourneys (no private copy o
   const run = src('run.mjs');
   assert.match(run, /process\.exit\(runExitCode\(results, partial\)\);/);
   assert.equal((run.match(/process\.exit\(/g) ?? []).length, 1);
+  // a journey that throws is a FAIL, never a PASS (and so exits 1 through runExitCode)
+  assert.match(run, /\} catch \(e\) \{\n\s+results\.push\(\{ id, verdict: 'FAIL', steps: \[\{ name: 'crashed', status: 'fail',/);
+  assert.equal((run.match(/verdict: '/g) ?? []).length, 1, 'run.mjs writes no other verdict');
   assert.match(run, /const suite = resolveSuite\(process\.env, ENGINE\);/);
   assert.match(run, /selectJourneys\(suite, process\.argv\.slice\(2\)\)/);
   assert.doesNotMatch(run, /const ALL = \[/);

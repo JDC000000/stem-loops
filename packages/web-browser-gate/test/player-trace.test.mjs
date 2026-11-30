@@ -298,6 +298,9 @@ test('jw1 wiring: engine check first, every verdict recorded, real audio probed,
   assert.match(src, /await ctx\.addInitScript\(AUDIO_PROBE\);/);
   assert.match(src, /const snap = \(page\) => page\.evaluate\(SNAPSHOT\);/);
   assert.match(src, /newContext\(\{ iphone: true \}\)/);
+  // the uncached signed-out player route (/demo/<id> reads a cached demo list: a fresh demo 404s)
+  assert.match(src, /await page\.goto\(`\/jobs\/\$\{demoId\}`\);/);
+  assert.doesNotMatch(src, /page\.goto\(`\/demo\//);
   for (const phase of ['play0', 'play1', 'paused0', 'paused1', 'idle', 'resume0', 'resume1', 'seek', 'ended', 'replay0', 'replay1']) {
     assert.match(src, new RegExp(`t\\.${phase} = await snap\\(page\\);`), phase);
   }

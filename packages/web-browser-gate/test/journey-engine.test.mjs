@@ -12,6 +12,7 @@ import {
   MAIN_JOURNEYS,
   resolveEngine,
   resolveSuite,
+  runExitCode,
   selectJourneys,
 } from '../journeys/engine.mjs';
 
@@ -107,8 +108,33 @@ test('lib.mjs launches the engine resolveEngine picks, with launchOptions, and n
   assert.doesNotMatch(lib, /chromium\.launch\(/);
 });
 
-test('run.mjs picks its list from resolveSuite/selectJourneys (no private copy of the list)', () => {
+test('runExitCode: 0 only for a whole-suite run whose every verdict is a PASS', () => {
+  const P = { verdict: 'PASS' };
+  assert.equal(runExitCode([P], false), 0);
+  assert.equal(runExitCode([P, { verdict: 'PASS (partial: not-reached steps)' }], false), 0);
+  assert.equal(runExitCode([P], true), 1, 'a subset run is never green');
+  assert.equal(runExitCode([P, { verdict: 'FAIL' }], false), 1);
+  assert.equal(runExitCode([{ verdict: 'NOT RUN' }], false), 1, 'a journey that never ran (no browser) is not green');
+  assert.equal(runExitCode([P, { verdict: 'NOT RUN' }], false), 1);
+  assert.equal(runExitCode([{}], false), 1);
+  assert.equal(runExitCode([], false), 1);
+  assert.equal(runExitCode(undefined, false), 1);
+});
+
+test('run.mjs exits non-zero for an unknown suite or engine (spawned)', async () => {
+  const { spawnSync } = await import('node:child_process');
+  const run = new URL('../journeys/run.mjs', import.meta.url).pathname;
+  for (const env of [{ JOURNEY_SUITE: 'bogus' }, { JOURNEY_BROWSER: 'firefox' }]) {
+    const r = spawnSync(process.execPath, [run], { env: { PATH: process.env.PATH, JOURNEY_EVIDENCE_DIR: '/tmp/t1a-spawn-ev', JOURNEY_AUDIO: '/dev/null', ...env }, encoding: 'utf8', timeout: 30_000 });
+    assert.notEqual(r.status, 0, JSON.stringify(env));
+    assert.match(r.stderr, /must be one of/);
+  }
+});
+
+test('run.mjs picks its list from resolveSuite/selectJourneys (no private copy of the list) and exits by runExitCode', () => {
   const run = src('run.mjs');
+  assert.match(run, /process\.exit\(runExitCode\(results, partial\)\);/);
+  assert.equal((run.match(/process\.exit\(/g) ?? []).length, 1);
   assert.match(run, /const suite = resolveSuite\(process\.env, ENGINE\);/);
   assert.match(run, /selectJourneys\(suite, process\.argv\.slice\(2\)\)/);
   assert.doesNotMatch(run, /const ALL = \[/);

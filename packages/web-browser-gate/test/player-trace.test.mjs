@@ -1,43 +1,57 @@
 // T1a: JW1's verdicts (journeys/player-trace.mjs). Each check must FAIL on the misbehaviour it
-// names — including the #545 shapes: Replay that does nothing, and a silent "Pause" over a
-// frozen AudioContext (#562).
+// names — including the #545 shapes (Replay that does nothing; Replay with the phone-route
+// <audio> left paused) and #562's silent "Pause" over a frozen AudioContext.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { advancing, judgePlayerTrace, playingBetween } from '../journeys/player-trace.mjs';
+import {
+  advancing,
+  engineCheck,
+  IDLE_MIN_MS,
+  judgePlayerTrace,
+  MAX_FROZEN_SEC,
+  playingBetween,
+  RESUME_FWD_SEC,
+  soundingOnPhoneRoute,
+} from '../journeys/player-trace.mjs';
 
-const S = (o) => ({ label: 'Pause', pos: 0, dur: 40, ctxState: 'running', ctxTime: 0, active: 6, started: 6, ctxCount: 1, ...o });
-// The real Chromium trace from the T1a local run, rounded.
-const GOOD = () => ({
-  play0: S({ pos: 0.37, ctxTime: 1.72 }),
-  play1: S({ pos: 1.88, ctxTime: 3.24 }),
-  paused0: S({ label: 'Play', pos: 2.18, ctxTime: 4.04, active: 0 }),
-  paused1: S({ label: 'Play', pos: 2.18, ctxTime: 5.05, active: 0 }),
-  idle: S({ label: 'Play', pos: 2.18, ctxTime: 10.04, active: 0 }),
-  resume0: S({ pos: 2.52, ctxTime: 10.49, started: 12 }),
-  resume1: S({ pos: 4.02, ctxTime: 11.99, started: 12 }),
-  ended: S({ label: 'Replay', pos: 40, ctxTime: 15.82, active: 0, started: 18 }),
-  replay0: S({ pos: 0.33, ctxTime: 16.39, started: 24 }),
-  replay1: S({ pos: 1.87, ctxTime: 17.9, started: 24 }),
+const S = (o) => ({
+  at: 0, label: 'Pause', pos: 0, dur: 40, ctxState: 'running', ctxTime: 0, active: 6, started: 6, ctxCount: 1,
+  route: 'element', elSrc: true, elPaused: false, elTime: 0, ...o,
 });
-const verdicts = (t) => Object.fromEntries(judgePlayerTrace(t).map((r) => [r.name, r.ok]));
+// The real Chromium trace from the T1a R2 local run, rounded.
+const GOOD = () => ({
+  play0: S({ at: 0, pos: 0.26, ctxTime: 2.93, elTime: 0.32 }),
+  play1: S({ at: 1500, pos: 1.77, ctxTime: 4.44, elTime: 1.83 }),
+  paused0: S({ at: 2300, label: 'Play', pos: 1.99, ctxTime: 4.97, active: 0, elPaused: true, elTime: 2.03 }),
+  paused1: S({ at: 3300, label: 'Play', pos: 1.99, ctxTime: 5.97, active: 0, elPaused: true, elTime: 2.03 }),
+  idle: S({ at: 8304, label: 'Play', pos: 1.99, ctxTime: 10.98, active: 0, elPaused: true, elTime: 2.03 }),
+  resume0: S({ at: 8700, pos: 2.25, ctxTime: 11.33, started: 12, elTime: 2.35 }),
+  resume1: S({ at: 10200, pos: 3.75, ctxTime: 12.84, started: 12, elTime: 3.86 }),
+  seek: S({ at: 10210, pos: 37, ctxTime: 12.85, started: 12, elTime: 3.87 }),
+  ended: S({ at: 14100, label: 'Replay', pos: 40, ctxTime: 16.66, active: 0, started: 18, elPaused: true, elTime: 7.06 }),
+  replay0: S({ at: 14600, pos: 0.24, ctxTime: 17.14, started: 24, elTime: 7.37 }),
+  replay1: S({ at: 16100, pos: 1.76, ctxTime: 18.65, started: 24, elTime: 8.88 }),
+});
+const CHECKS = 9;
 const failing = (t) => judgePlayerTrace(t).filter((r) => !r.ok).map((r) => r.name);
+/** Exactly the checks matching `re` fail (at least one). */
 const only = (t, re) => {
   const f = failing(t);
   assert.ok(f.length > 0, 'expected a failure');
   for (const name of f) assert.match(name, re, `unexpected failing check: ${name}`);
 };
+const passes = (t) => assert.deepEqual(failing(t), []);
 
-test('the real local trace passes every check (8 checks)', () => {
+test(`the real local trace passes every check (${CHECKS} checks)`, () => {
   const r = judgePlayerTrace(GOOD());
-  assert.equal(r.length, 8);
-  assert.deepEqual(r.filter((x) => !x.ok), []);
+  assert.equal(r.length, CHECKS);
+  passes(GOOD());
 });
 
 test('an empty trace fails every check (a journey that aborted early never passes)', () => {
-  const r = judgePlayerTrace({});
-  assert.equal(r.length, 8);
-  assert.equal(r.filter((x) => x.ok).length, 0);
+  assert.equal(judgePlayerTrace({}).filter((x) => x.ok).length, 0);
+  assert.equal(judgePlayerTrace().length, CHECKS);
   assert.equal(judgePlayerTrace().every((x) => !x.ok), true);
 });
 
@@ -49,47 +63,103 @@ test('advancing needs BOTH the seek position and the AudioContext clock to move 
   assert.equal(advancing(S({ pos: NaN }), S({ pos: 5, ctxTime: 5 })), false);
 });
 
-test('playingBetween: Pause on both, running context, voices on, advancing', () => {
-  const a = S({ pos: 0, ctxTime: 0 });
-  const b = S({ pos: 1.5, ctxTime: 1.5 });
+test('soundingOnPhoneRoute: mix wired to the <audio>, which has a stream, plays and advances ≥ 0.8 s', () => {
+  const a = S({ elTime: 0 });
+  const b = S({ elTime: 0.8 });
+  assert.equal(soundingOnPhoneRoute(a, b), true);
+  assert.equal(soundingOnPhoneRoute(a, S({ elTime: 0.79 })), false, 'element clock frozen');
+  assert.equal(soundingOnPhoneRoute(S({ elPaused: true }), b), false, 'paused at the first sample');
+  assert.equal(soundingOnPhoneRoute(a, S({ elTime: 0.8, elPaused: true })), false, 'paused at the second sample');
+  assert.equal(soundingOnPhoneRoute(a, S({ elTime: 0.8, elPaused: null })), false, 'no element');
+  assert.equal(soundingOnPhoneRoute(a, S({ elTime: 0.8, elSrc: false })), false, 'no MediaStream on the element');
+  assert.equal(soundingOnPhoneRoute(a, S({ elTime: 0.8, route: 'destination' })), false, 'silent fallback to ctx.destination');
+  assert.equal(soundingOnPhoneRoute(a, S({ elTime: 0.8, route: 'none' })), false);
+  assert.equal(soundingOnPhoneRoute(null, b), false);
+  assert.equal(soundingOnPhoneRoute(a, undefined), false);
+});
+
+test('playingBetween: Pause on both, running context, voices on, advancing, phone route sounding', () => {
+  const a = S({ pos: 0, ctxTime: 0, elTime: 0 });
+  const b = S({ pos: 1.5, ctxTime: 1.5, elTime: 1.5 });
   assert.equal(playingBetween(a, b), true);
   assert.equal(playingBetween(S({ ...a, label: 'Play' }), b), false);
   assert.equal(playingBetween(a, S({ ...b, label: 'Replay' })), false);
+  assert.equal(playingBetween(a, S({ ...b, label: 'Tap to resume sound' })), false);
   assert.equal(playingBetween(a, S({ ...b, ctxState: 'interrupted' })), false);
   assert.equal(playingBetween(a, S({ ...b, ctxState: 'suspended' })), false);
   assert.equal(playingBetween(a, S({ ...b, active: 0 })), false);
+  assert.equal(playingBetween(a, S({ ...b, elPaused: true })), false);
+  assert.equal(playingBetween(a, S({ ...b, route: 'destination' })), false);
   assert.equal(playingBetween(null, b), false);
   assert.equal(playingBetween(a, undefined), false);
 });
 
-test('Play that never sounds (clock frozen while the button says Pause) fails the Play check', () => {
-  const t = GOOD();
-  t.play1 = S({ pos: 0.37, ctxTime: 1.72 });
-  only(t, /^Play:/);
+test('Play check: each wrong term at Play fails it — frozen clock, label, context state, no voice, silent element', () => {
+  const variants = [
+    { play1: { pos: 0.26, ctxTime: 2.93, elTime: 0.32 } },
+    { play0: { label: 'Play' } },
+    { play1: { label: 'Tap to resume sound' } },
+    { play1: { ctxState: 'suspended' } },
+    { play1: { ctxState: 'interrupted' } },
+    { play1: { active: 0 } },
+    { play0: { elPaused: true } },
+    { play1: { elTime: 0.32 } },
+    { play1: { route: 'destination' } },
+  ];
+  for (const v of variants) {
+    const t = GOOD();
+    for (const [k, patch] of Object.entries(v)) t[k] = { ...t[k], ...patch };
+    only(t, /^Play:/);
+  }
 });
 
-test('Pause that keeps playing, or leaves a voice sounding, fails the Pause check', () => {
+test('Pause that keeps playing, leaves a voice sounding, or still says Pause fails the Pause check', () => {
   const t = GOOD();
   t.paused1 = { ...t.paused1, pos: 3.2 };
   t.idle = { ...t.idle, pos: 3.2 };
   t.resume0 = { ...t.resume0, pos: 3.4 };
   t.resume1 = { ...t.resume1, pos: 4.9 };
-  assert.ok(failing(t).some((n) => /^Pause:/.test(n)));
+  only(t, /^Pause:/);
   const u = GOOD();
   u.paused1 = { ...u.paused1, active: 1 };
-  assert.ok(failing(u).some((n) => /^Pause:/.test(n)));
+  only(u, /^Pause:/);
   const w = GOOD();
   w.paused1 = { ...w.paused1, label: 'Pause' };
-  assert.ok(failing(w).some((n) => /^Pause:/.test(n)));
+  only(w, /^Pause:/);
 });
 
-test('the player moving or changing while idle fails the Idle check', () => {
-  const t = GOOD();
-  t.idle = { ...t.idle, pos: 2.5 };
-  assert.ok(failing(t).some((n) => /^Idle/.test(n)));
-  const u = GOOD();
-  u.idle = { ...u.idle, label: 'Tap to resume sound' };
-  only(u, /^Idle/);
+test('MAX_FROZEN boundary: drift of ≤ 0.05 s while paused is still "frozen", 0.06 s is not', () => {
+  assert.equal(MAX_FROZEN_SEC, 0.05);
+  const ok = GOOD();
+  ok.paused1 = { ...ok.paused1, pos: 1.99 + 0.04 };
+  ok.idle = { ...ok.idle, pos: 1.99 + 0.04 };
+  passes(ok);
+  const bad = GOOD();
+  bad.paused1 = { ...bad.paused1, pos: 1.99 + 0.06 };
+  bad.idle = { ...bad.idle, pos: 1.99 + 0.06 };
+  only(bad, /^Pause:/);
+});
+
+test('Idle: moving, a voice left sounding, a changed button, or too short an idle fails the Idle check', () => {
+  const moved = GOOD();
+  moved.idle = { ...moved.idle, pos: 2.5 };
+  assert.ok(failing(moved).some((n) => /^Idle/.test(n)));
+  const voice = GOOD();
+  voice.idle = { ...voice.idle, active: 1 };
+  only(voice, /^Idle/);
+  const label = GOOD();
+  label.idle = { ...label.idle, label: 'Tap to resume sound' };
+  only(label, /^Idle/);
+  const short = GOOD();
+  short.idle = { ...short.idle, at: short.paused1.at + 50 };
+  only(short, /^Idle/);
+  assert.equal(IDLE_MIN_MS, 4500);
+  const edge = GOOD();
+  edge.idle = { ...edge.idle, at: edge.paused1.at + IDLE_MIN_MS };
+  passes(edge);
+  const under = GOOD();
+  under.idle = { ...under.idle, at: under.paused1.at + IDLE_MIN_MS - 1 };
+  only(under, /^Idle/);
 });
 
 test('resume that restarts from 0, jumps ahead, or starts no new voice fails the resume-position check', () => {
@@ -104,30 +174,69 @@ test('resume that restarts from 0, jumps ahead, or starts no new voice fails the
   const w = GOOD();
   w.resume0 = { ...w.resume0, started: 6 };
   only(w, /^Resume after idle: continues/);
-  const edge = GOOD();
-  edge.resume0 = { ...edge.resume0, pos: 2.18 - 0.25 };
-  edge.resume1 = { ...edge.resume1, pos: 2.18 - 0.25 + 1.5 };
-  assert.deepEqual(failing(edge), []);
 });
 
-test('#562 shape: resume says Pause over a frozen / interrupted context → the resume-playing check fails', () => {
+test('resume window edges: paused − 0.25 s and paused + 1.5 s pass; just outside each fails', () => {
+  assert.equal(RESUME_FWD_SEC, 1.5);
+  const at = (p) => {
+    const t = GOOD();
+    t.resume0 = { ...t.resume0, pos: p };
+    t.resume1 = { ...t.resume1, pos: p + 1.5 };
+    return t;
+  };
+  passes(at(1.99 - 0.25));
+  passes(at(1.99 + 1.2));
+  passes(at(1.99 + 1.5));
+  only(at(1.99 - 0.26), /^Resume after idle: continues/);
+  only(at(1.99 + 1.51), /^Resume after idle: continues/);
+});
+
+test('#562 shape: resume says Pause over a frozen / interrupted context, or the element stays paused → resume-playing fails', () => {
   const t = GOOD();
-  t.resume1 = { ...t.resume1, pos: 2.52, ctxTime: 10.49, ctxState: 'interrupted' };
+  t.resume1 = { ...t.resume1, pos: 2.25, ctxTime: 11.33, ctxState: 'interrupted' };
   only(t, /^Resume after idle: truly playing/);
   const u = GOOD();
   u.resume1 = { ...u.resume1, label: 'Tap to resume sound' };
   only(u, /^Resume after idle: truly playing/);
+  const el = GOOD();
+  el.resume0 = { ...el.resume0, elPaused: true, elTime: 2.03 };
+  el.resume1 = { ...el.resume1, elPaused: true, elTime: 2.03 };
+  only(el, /^Resume after idle: truly playing/);
+});
+
+test('run-out: a seek that lands at (or within 1.5 s of) the end, or an end reached without playing, fails', () => {
+  const atEnd = GOOD();
+  atEnd.seek = { ...atEnd.seek, pos: 40 };
+  only(atEnd, /^Play to the end: the seek lands/);
+  const near = GOOD();
+  near.seek = { ...near.seek, pos: 38.6 };
+  only(near, /^Play to the end: the seek lands/);
+  const edge = GOOD();
+  edge.seek = { ...edge.seek, pos: 38.5 };
+  passes(edge);
+  const jumped = GOOD(); // Replay shown, but the AudioContext barely ran after the seek
+  jumped.ended = { ...jumped.ended, ctxTime: jumped.seek.ctxTime + 1 };
+  only(jumped, /^Play to the end: the seek lands/);
+  const replaySeek = GOOD();
+  replaySeek.seek = { ...replaySeek.seek, label: 'Replay' };
+  only(replaySeek, /^Play to the end: the seek lands/);
+  const slack = GOOD();
+  slack.ended = { ...slack.ended, ctxTime: slack.seek.ctxTime + 3 - 0.5 };
+  passes(slack);
+  const under = GOOD();
+  under.ended = { ...under.ended, ctxTime: slack.seek.ctxTime + 3 - 0.51 };
+  only(under, /^Play to the end: the seek lands/);
 });
 
 test('not reaching the end (no Replay, short of the end, or voices left) fails the end check', () => {
   for (const patch of [{ label: 'Play' }, { label: 'Pause' }, { pos: 39 }, { active: 2 }]) {
     const t = GOOD();
     t.ended = { ...t.ended, ...patch };
-    assert.ok(failing(t).some((n) => /^Play to the end/.test(n)), JSON.stringify(patch));
+    only(t, /^Play to the end: the transport offers Replay/);
   }
   const edge = GOOD();
   edge.ended = { ...edge.ended, pos: 39.5 };
-  assert.deepEqual(failing(edge), []);
+  passes(edge);
 });
 
 test('#545 shape: Replay after the end does nothing → both replay checks fail', () => {
@@ -141,6 +250,13 @@ test('#545 shape: Replay after the end does nothing → both replay checks fail'
   for (const n of f) assert.match(n, /^Replay after the end/);
 });
 
+test('#545 element shape: Replay restarts the engine but the phone-route <audio> stays paused → fails', () => {
+  const t = GOOD();
+  t.replay0 = { ...t.replay0, elPaused: true, elTime: 7.06 };
+  t.replay1 = { ...t.replay1, elPaused: true, elTime: 7.06 };
+  only(t, /^Replay after the end: truly playing/);
+});
+
 test('Replay that plays from where it was, starts no voice, or is silent fails a replay check', () => {
   const far = GOOD();
   far.replay0 = { ...far.replay0, pos: 2.1 };
@@ -150,7 +266,7 @@ test('Replay that plays from where it was, starts no voice, or is silent fails a
   noVoice.replay0 = { ...noVoice.replay0, started: 18 };
   only(noVoice, /^Replay after the end restarts/);
   const silent = GOOD();
-  silent.replay1 = { ...silent.replay1, pos: 0.33, ctxTime: 16.39 };
+  silent.replay1 = { ...silent.replay1, pos: 0.24, ctxTime: 17.14 };
   only(silent, /^Replay after the end: truly playing/);
   const blocked = GOOD();
   blocked.replay1 = { ...blocked.replay1, label: 'Tap to resume sound' };
@@ -158,17 +274,40 @@ test('Replay that plays from where it was, starts no voice, or is silent fails a
   const edge = GOOD();
   edge.replay0 = { ...edge.replay0, pos: 2 };
   edge.replay1 = { ...edge.replay1, pos: 3.5 };
-  assert.deepEqual(failing(edge), []);
+  passes(edge);
 });
 
-test('jw1 records every judgePlayerTrace verdict and probes the real audio objects', () => {
+test('engineCheck: passes only when the launched browser is the one asked for', () => {
+  assert.equal(engineCheck('webkit', { name: 'webkit', version: '26.0' }).ok, true);
+  assert.match(engineCheck('webkit', { name: 'webkit', version: '26.0' }).detail, /ran=webkit 26\.0/);
+  assert.equal(engineCheck('webkit', { name: 'chromium', version: '158' }).ok, false);
+  assert.equal(engineCheck('chromium', { name: 'chromium' }).ok, true);
+  assert.equal(engineCheck('webkit', {}).ok, false);
+  assert.equal(engineCheck('webkit').ok, false);
+  assert.equal(engineCheck('webkit', null).ok, false);
+  assert.equal(engineCheck(undefined, { name: undefined }).ok, false);
+  assert.match(engineCheck('webkit', { name: 'webkit' }).name, /webkit/);
+});
+
+test('jw1 wiring: engine check first, every verdict recorded, real audio probed, waits bounded, idle and lead pinned', () => {
   const src = readFileSync(new URL('../journeys/jw1-player-ios.mjs', import.meta.url), 'utf8');
-  assert.match(src, /import \{ judgePlayerTrace \} from '\.\/player-trace\.mjs';/);
+  assert.match(src, /import \{ engineCheck, judgePlayerTrace \} from '\.\/player-trace\.mjs';/);
   assert.match(src, /for \(const r of judgePlayerTrace\(t\)\) j\.check\(r\.name, r\.ok, r\.detail\);/);
+  assert.match(src, /const ran = \{ name: browser\.browserType\(\)\.name\(\), version: browser\.version\(\) \};/);
+  assert.match(src, /const ec = engineCheck\(ENGINE, ran\);\n\s+j\.check\(ec\.name, ec\.ok, ec\.detail\);/);
   assert.match(src, /await ctx\.addInitScript\(AUDIO_PROBE\);/);
+  assert.match(src, /const snap = \(page\) => page\.evaluate\(SNAPSHOT\);/);
   assert.match(src, /newContext\(\{ iphone: true \}\)/);
-  for (const phase of ['play0', 'play1', 'paused0', 'paused1', 'idle', 'resume0', 'resume1', 'ended', 'replay0', 'replay1']) {
+  for (const phase of ['play0', 'play1', 'paused0', 'paused1', 'idle', 'resume0', 'resume1', 'seek', 'ended', 'replay0', 'replay1']) {
     assert.match(src, new RegExp(`t\\.${phase} = await snap\\(page\\);`), phase);
   }
-  assert.match(src, /ctxTime: ctx \? ctx\.currentTime : NaN/);
+  assert.match(src, /export const IDLE_MS = 5000;/);
+  assert.match(src, /export const END_LEAD_SEC = 3;/);
+  assert.match(src, /const target = Math\.max\(0, dur - END_LEAD_SEC\);\n\s+await seekTo\(page, target\);/);
+  assert.match(src, /await sleep\(IDLE_MS\);/);
+  assert.equal((src.match(/await waitLabel\(page, 'Pause'\);/g) ?? []).length, 3, 'Play, resume, Replay each wait for Pause');
+  assert.equal((src.match(/await waitLabel\(page, 'Play'\);/g) ?? []).length, 1);
+  // Both catch blocks record a FAIL; never 'info' (an abort must not read as NOT RUN).
+  assert.match(src, /j\.step\('aborted', 'fail',/);
+  assert.match(src, /j\.step\('journey aborted', 'fail',/);
 });

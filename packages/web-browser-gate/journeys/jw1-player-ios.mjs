@@ -8,30 +8,40 @@
 // (JOURNEY_SUITE=ios) it runs the same steps with the iPhone viewport/UA, which proves the
 // journey's own logic but says nothing about WebKit.
 //
-// Every verdict is about REAL player state, decided by player-trace.mjs from snapshots of:
-// the transport's label and seek bar, the newest AudioContext's state and currentTime (the
-// audio clock), and the AudioBufferSourceNodes started and still sounding. An init script
-// wraps the AudioContext constructor and AudioBufferSourceNode.start to see them; nothing in
-// the app is changed.
+// Every verdict is decided by player-trace.mjs from snapshots of: the transport's label and
+// seek bar; the newest AudioContext's state and currentTime (the audio clock); the
+// AudioBufferSourceNodes started and still sounding; the OUTPUT ROUTE (is the mix wired to a
+// MediaStream destination, or straight to ctx.destination?); and the phone route's <audio>
+// element (srcObject, paused, currentTime) — on the iPhone profile that element is what makes
+// the sound, so a context that runs while the element sits paused is silence and fails. An
+// init script wraps the AudioContext constructor, AudioBufferSourceNode.start,
+// AudioNode.connect/disconnect and document.createElement to see them; the app is unchanged.
+// The first check is which engine actually launched (browserType name + version), so a
+// Chromium run can never be read as a WebKit result.
 //
 // "Play to the end" seeks to END_LEAD_SEC before the end through the seek bar's own
-// input/commit path, then lets the song play out on its own clock.
+// input/commit path, then the song must run out on its own clock (asserted: the AudioContext
+// clock moves at least the remaining song length between the seek and the end).
 //
 // SETUP. The newest processed demo song (is_demo, done) is reused; if there is none, one is
 // made exactly as j9 does (makeDemo). Needs the loopback stack (stack/up.sh).
 import { makeDemo } from './j9-demo-signed-out.mjs';
-import { judgePlayerTrace } from './player-trace.mjs';
-import { ENGINE, Journey, newContext, sleep, sql } from './lib.mjs';
+import { engineCheck, judgePlayerTrace } from './player-trace.mjs';
+import { ENGINE, getBrowser, Journey, newContext, sleep, sql } from './lib.mjs';
 
 export const id = 'jw1-player-ios';
 
 const ADVANCE_WAIT_MS = 1500;
-const IDLE_MS = 5000;
-const END_LEAD_SEC = 3;
+export const IDLE_MS = 5000;
+export const END_LEAD_SEC = 3;
 
-/** Init script: see every AudioContext and every voice the engine starts. */
+/**
+ * Init script: see every AudioContext, every voice the engine starts, every <audio> element
+ * the page creates, and where the mix is wired (MediaStream → <audio>, or ctx.destination).
+ * Self-contained (it runs in the page); test/jw1-probe.test.mjs runs it against fakes.
+ */
 export const AUDIO_PROBE = () => {
-  const st = { ctxs: [], active: 0, started: 0 };
+  const st = { ctxs: [], active: 0, started: 0, els: [], links: [] };
   window.__jw = st;
   for (const name of ['AudioContext', 'webkitAudioContext']) {
     const Orig = window[name];
@@ -62,26 +72,67 @@ export const AUDIO_PROBE = () => {
       return origStart.apply(this, a);
     };
   }
+  // Output route: which nodes feed a MediaStream destination, and which feed the speakers directly.
+  const N = window.AudioNode;
+  if (N) {
+    const origConnect = N.prototype.connect;
+    const origDisconnect = N.prototype.disconnect;
+    N.prototype.connect = function (target, ...a) {
+      const MSD = window.MediaStreamAudioDestinationNode;
+      const kind = MSD && target instanceof MSD ? 'stream' : target && target === this.context?.destination ? 'dest' : null;
+      if (kind) st.links.push({ node: this, target, kind });
+      return origConnect.call(this, target, ...a);
+    };
+    N.prototype.disconnect = function (...a) {
+      st.links = st.links.filter((l) => l.node !== this || (a.length > 0 && a[0] !== l.target));
+      return origDisconnect.apply(this, a);
+    };
+  }
+  const origCreate = document.createElement;
+  document.createElement = function (tag, ...a) {
+    const el = origCreate.call(this, tag, ...a);
+    if (String(tag).toLowerCase() === 'audio') st.els.push(el);
+    return el;
+  };
 };
 
-async function snap(page) {
-  return page.evaluate(() => {
-    const st = window.__jw ?? { ctxs: [], active: NaN, started: NaN };
-    const ctx = st.ctxs[st.ctxs.length - 1];
-    const seek = document.querySelector('[data-testid="transport-seek"]');
-    return {
-      label: document.querySelector('[data-testid="transport-play"]')?.getAttribute('aria-label') ?? null,
-      pos: seek ? Number(seek.value) : NaN,
-      dur: seek ? Number(seek.max) : NaN,
-      ctxState: ctx?.state ?? null,
-      ctxTime: ctx ? ctx.currentTime : NaN,
-      active: st.active,
-      started: st.started,
-      ctxCount: st.ctxs.length,
-      time: (document.querySelector('[data-testid="transport-time"]')?.textContent ?? '').replace(/\s+/g, ' ').trim(),
-    };
-  });
-}
+/** Snapshot of the player, the newest AudioContext, its route and the phone route's <audio>. Self-contained (page.evaluate). */
+export const SNAPSHOT = () => {
+  const st = window.__jw ?? { ctxs: [], active: NaN, started: NaN, els: [], links: [] };
+  const ctx = st.ctxs[st.ctxs.length - 1];
+  const seek = document.querySelector('[data-testid="transport-seek"]');
+  const MS = window.MediaStream;
+  const streamEls = st.els.filter((e) => e.srcObject && (!MS || e.srcObject instanceof MS));
+  const el = streamEls[streamEls.length - 1] ?? null;
+  const mine = st.links.filter((l) => l.node.context === ctx);
+  const toStream = mine.some((l) => l.kind === 'stream');
+  const toDest = mine.some((l) => l.kind === 'dest');
+  return {
+    at: Date.now(),
+    label: document.querySelector('[data-testid="transport-play"]')?.getAttribute('aria-label') ?? null,
+    pos: seek ? Number(seek.value) : NaN,
+    dur: seek ? Number(seek.max) : NaN,
+    ctxState: ctx?.state ?? null,
+    ctxTime: ctx ? ctx.currentTime : NaN,
+    active: st.active,
+    started: st.started,
+    ctxCount: st.ctxs.length,
+    route: toDest ? 'destination' : toStream ? 'element' : 'none',
+    elSrc: !!el,
+    elPaused: el ? el.paused : null,
+    elTime: el ? el.currentTime : NaN,
+    elCount: st.els.length,
+    time: (document.querySelector('[data-testid="transport-time"]')?.textContent ?? '').replace(/\s+/g, ' ').trim(),
+  };
+};
+
+const snap = (page) => page.evaluate(SNAPSHOT);
+
+/** Bounded wait for the transport label; the sample after it is taken either way (the judge decides). */
+const waitLabel = (page, want, timeout = 6_000) =>
+  page
+    .waitForFunction((w) => document.querySelector('[data-testid="transport-play"]')?.getAttribute('aria-label') === w, want, { timeout })
+    .catch(() => {});
 
 async function findOrMakeDemo(j) {
   const existing = sql(`SELECT id FROM jobs WHERE is_demo AND status='done' ORDER BY created_at DESC LIMIT 1`);
@@ -108,6 +159,10 @@ export default async function run() {
   try {
     const demoId = await findOrMakeDemo(j);
     if (!demoId) return j.result(log);
+    const browser = await getBrowser();
+    const ran = { name: browser.browserType().name(), version: browser.version() };
+    const ec = engineCheck(ENGINE, ran);
+    j.check(ec.name, ec.ok, ec.detail);
     const c = await newContext({ iphone: true });
     log = c.log;
     const ctx = c.ctx;
@@ -131,8 +186,8 @@ export default async function run() {
 
       // 1. Play
       await play.tap();
-      await page.waitForFunction(() => document.querySelector('[data-testid="transport-play"]')?.getAttribute('aria-label') === 'Pause', null, { timeout: 5_000 }).catch(() => {});
-      await sleep(400);
+      await waitLabel(page, 'Pause');
+      await sleep(300);
       t.play0 = await snap(page);
       await sleep(ADVANCE_WAIT_MS);
       t.play1 = await snap(page);
@@ -140,7 +195,8 @@ export default async function run() {
 
       // 2. Pause
       await play.tap();
-      await sleep(500);
+      await waitLabel(page, 'Play');
+      await sleep(300);
       t.paused0 = await snap(page);
       await sleep(1000);
       t.paused1 = await snap(page);
@@ -151,14 +207,20 @@ export default async function run() {
 
       // 4. Resume
       await play.tap();
-      await sleep(400);
+      await waitLabel(page, 'Pause');
+      await sleep(300);
       t.resume0 = await snap(page);
       await sleep(ADVANCE_WAIT_MS);
       t.resume1 = await snap(page);
 
-      // 5. Play to the end
+      // 5. Play to the end: seek END_LEAD_SEC before it, then the song runs out on its own clock
       const dur = t.resume1.dur;
-      await seekTo(page, Math.max(0, dur - END_LEAD_SEC));
+      const target = Math.max(0, dur - END_LEAD_SEC);
+      await seekTo(page, target);
+      await page
+        .waitForFunction((v) => Number(document.querySelector('[data-testid="transport-seek"]')?.value) >= v - 0.5, target, { timeout: 3_000 })
+        .catch(() => {});
+      t.seek = await snap(page);
       const deadline = Date.now() + (END_LEAD_SEC + 10) * 1000;
       while (Date.now() < deadline && (await label()) !== 'Replay') await sleep(250);
       await sleep(500); // let the last voices' `ended` events land
@@ -167,7 +229,8 @@ export default async function run() {
 
       // 6. Replay after the end (#545)
       await play.tap();
-      await sleep(400);
+      await waitLabel(page, 'Pause');
+      await sleep(300);
       t.replay0 = await snap(page);
       await sleep(ADVANCE_WAIT_MS);
       t.replay1 = await snap(page);
@@ -178,6 +241,7 @@ export default async function run() {
     } finally {
       j.note(`trace: ${JSON.stringify(t)}`);
       for (const r of judgePlayerTrace(t)) j.check(r.name, r.ok, r.detail);
+      j.step('route and engine under test', 'info', `engine=${ran.name} ${ran.version}; route=${t.play1?.route ?? 'unknown'}`);
       await ctx.close();
     }
   } catch (e) {

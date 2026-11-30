@@ -100,3 +100,15 @@ export function emulationOptions({ iphone = false, devices = null, viewport, dev
     hasTouch: hasTouch ?? false,
   };
 }
+
+/**
+ * run.mjs's exit code. 0 only when the whole suite was selected, at least one journey ran, and
+ * every verdict is a PASS ('PASS' or 'PASS (partial: not-reached steps)', as the main suite has
+ * always allowed). A FAIL, a crash, or a NOT RUN (a journey that recorded neither a pass nor a
+ * fail — e.g. a browser that never launched) is 1: a gate that did not run is not green.
+ */
+export function runExitCode(results, partial) {
+  if (partial) return 1;
+  if (!Array.isArray(results) || results.length === 0) return 1;
+  return results.every((r) => typeof r?.verdict === 'string' && r.verdict.startsWith('PASS')) ? 0 : 1;
+}

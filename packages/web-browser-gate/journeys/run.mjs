@@ -8,11 +8,12 @@
 //
 // Needs a running LOCAL stack and the JOURNEY_* environment described in lib.mjs.
 // Writes <JOURNEY_EVIDENCE_DIR>/summary.json and summary.md. Exit code 0 only when every
-// selected journey ran and none failed; a subset run says "PARTIAL RUN" in the summary.
+// selected journey ran and none failed; a subset run says "PARTIAL RUN" in the summary. A
+// journey that is NOT RUN (no pass, no fail) also exits 1 (engine.mjs runExitCode).
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { resolveSuite, selectJourneys } from './engine.mjs';
+import { resolveSuite, runExitCode, selectJourneys } from './engine.mjs';
 import { closeBrowser, ENGINE, EVIDENCE } from './lib.mjs';
 
 // The journey lists live in engine.mjs: `main` (the real-Chromium CI suite, unchanged) and
@@ -52,7 +53,7 @@ for (const id of selected) {
 }
 await closeBrowser();
 
-const failed = results.filter((r) => r.verdict.startsWith('FAIL'));
+const failed = results.filter((r) => !r.verdict.startsWith('PASS'));
 const md = [
   `# Browser journeys — ${new Date().toISOString()}`,
   '',
@@ -78,4 +79,4 @@ const md = [
 writeFileSync(join(EVIDENCE, 'summary.md'), md);
 writeFileSync(join(EVIDENCE, 'summary.json'), JSON.stringify({ partial, results }, null, 2));
 console.log(`\n${results.length} journeys, ${failed.length} failed${partial ? ' (PARTIAL RUN)' : ''}. Summary: ${join(EVIDENCE, 'summary.md')}`);
-process.exit(failed.length || partial ? 1 : 0);
+process.exit(runExitCode(results, partial));

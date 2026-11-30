@@ -289,8 +289,10 @@ for (const [w, h] of [[390, 844], [360, 800]]) {
       for (const [name, css] of [
         ['P2 full', 'left:0;top:0;width:100%;height:100%'],
         ['P1 left 40%', 'left:0;top:0;width:40%;height:100%'],
-        ['P3 right 12%', 'right:0;top:0;width:12%;height:100%'],
-        ['P4 middle 6%, pointer-events:none', 'left:47%;top:0;width:6%;height:100%;pointer-events:none'],
+        // P3/P4 are placed on line 1's measured text box (LINE:from:width as fractions of it), so
+        // they cover text whatever the font metrics (CI fonts differ from this box's).
+        ['P3 right 12% of line 1', 'LINE:0.88:0.12'],
+        ['P4 middle 6% of line 1, pointer-events:none', 'LINE:0.47:0.06:pe'],
         // P5: a band over the top 40 % of the first line only (misses its middle); P6: 2 px at
         // the right end of the first line. Both are placed from the line's measured box.
         ['P5 top band of line 1', 'BAND'],
@@ -307,12 +309,15 @@ for (const [w, h] of [[390, 844], [360, 800]]) {
           if (css === 'BEHIND') { note.style.zIndex = '-1'; par.style.background = '#0d0d0d'; css = 'display:none'; }
           const s = document.createElement('span');
           s.setAttribute('aria-hidden', 'true');
-          if (css === 'BAND' || css === 'EDGE') {
+          if (css === 'BAND' || css === 'EDGE' || css.startsWith('LINE:')) {
             const tr = document.createRange();
             tr.selectNodeContents(note.firstChild);
             const l1 = tr.getClientRects()[0];
             const n = note.getBoundingClientRect();
-            css = css === 'BAND'
+            const [, fx, fw, pe] = css.split(':');
+            css = css.startsWith('LINE:')
+              ? `left:${l1.left - n.left + l1.width * Number(fx)}px;width:${l1.width * Number(fw)}px;top:${l1.top - n.top}px;height:${l1.height}px` + (pe ? ';pointer-events:none' : '')
+              : css === 'BAND'
               ? `left:0;width:100%;top:${l1.top - n.top}px;height:${l1.height * 0.4}px`
               : `left:${l1.right - n.left - 1.5}px;width:1.5px;top:${l1.top - n.top}px;height:${l1.height}px`;
           }

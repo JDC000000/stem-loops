@@ -101,14 +101,13 @@ export const SNAPSHOT = () => {
   const st = window.__jw ?? { ctxs: [], active: NaN, started: NaN, els: [], links: [] };
   const ctx = st.ctxs[st.ctxs.length - 1];
   const seek = document.querySelector('[data-testid="transport-seek"]');
-  const MS = window.MediaStream;
   const mine = st.links.filter((l) => l.node.context === ctx);
   const toStream = mine.some((l) => l.kind === 'stream');
   const toDest = mine.some((l) => l.kind === 'dest');
   // The watched <audio> must play the stream the newest context's mix actually feeds — not
   // just any MediaStream (an element on a second, unfed stream is silence).
   const fed = mine.filter((l) => l.kind === 'stream').map((l) => l.target.stream);
-  const streamEls = st.els.filter((e) => e.srcObject && (!MS || e.srcObject instanceof MS) && fed.includes(e.srcObject));
+  const streamEls = st.els.filter((e) => e.srcObject && fed.includes(e.srcObject));
   const el = streamEls[streamEls.length - 1] ?? null;
   return {
     at: Date.now(),

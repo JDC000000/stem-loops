@@ -528,34 +528,64 @@ jobs:
   credit-pack-price-recon:
     name: "Credit pack price recon (audit M5)"
     runs-on: ubuntu-latest
-    # Repo secrets are unavailable to fork PRs; skip rather than fail there.
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    # Audit F-G3 step 1 (PLATFORM-AUDIT v1.2). PULL REQUESTS GET NO STRIPE SECRET.
+    # Any PR branch could run code in this job, so on pull_request no secret is
+    # mapped: the script always exits 3 ("NOT CHECKED") here, and the step turns
+    # that, and only that, into an honest ::warning:: (no price compared). Exit 1
+    # (drift) and 2 (broken seed) still fail. This is the same effect as
+    # RECON_ALLOW_UNCONFIGURED "1", hard-coded, because that switch must stay
+    # declared exactly once ("0", in the job below):
+    # apps/worker/tests/test_check_credit_pack_prices.py pins that.
+    # The real comparison runs on push to v3/main in credit-pack-price-recon-stripe
+    # below, which is the only job that maps the Stripe secrets.
+    if: github.event_name == 'pull_request'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.11'
+      - name: Install deps (pinned; versions CI resolved at 14da125)
+        run: pip install 'stripe==17.1.0' 'psycopg[binary]==3.3.9'
+      - name: Credit pack price recon (no secrets on PRs; NOT a price check)
+        # Deliberately NO env mapping of STRIPE_* or DATABASE_URL here.
+        run: |
+          rc=0
+          python scripts/check_credit_pack_prices.py || rc=$?
+          if [ "$rc" -eq 3 ]; then
+            echo "::warning title=Credit pack price recon NOT RUN on PRs::pull_request runs get no Stripe secret (audit F-G3); no prices were compared. The comparison runs on push to v3/main (credit-pack-price-recon-stripe, environment ci-stripe)."
+            exit 0
+          fi
+          exit "$rc"
+
+  credit-pack-price-recon-stripe:
+    name: "Credit pack price recon vs Stripe (audit M5, ci-stripe)"
+    runs-on: ubuntu-latest
+    # Audit F-G3 step 1: the only job that maps the Stripe secrets. Push to
+    # v3/main only, never pull_request: once Jon restricts the ci-stripe
+    # environment to v3/main (step 2), a PR run referencing it would fail.
+    # Until step 2, `environment: ci-stripe` is created on first use and the
+    # repo-level secrets still resolve, so this stays green; step 2 moves the 4
+    # secrets into ci-stripe (and swaps to a restricted prices:read key).
+    # ORDER: merge this and see it green on v3/main BEFORE moving the secrets.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/v3/main'
+    environment: ci-stripe
     env:
       # THE ONE POLICY SWITCH for this job. Owner decision (Jon).
-      #
-      # The script exits 3 ("NOT CHECKED") when STRIPE_SECRET_KEY or any
-      # STRIPE_PRICE_CREDITS_* secret is unset/empty: nothing was compared.
-      #   "0" (default) -> exit 3 fails the job. An unconfigured gate is RED, so
-      #                    a green tick always means prices were actually compared.
-      #                    CAUTION: if those repo secrets are not set, this is red
-      #                    on every PR until they are added.
-      #   "1"           -> exit 3 (and ONLY exit 3) becomes a ::warning:: and the
-      #                    job passes. Prices were NOT checked; the warning says so.
-      #                    It never forgives exit 1 (drift) or exit 2 (broken
-      #                    seed, or Stripe/DB lookup failure).
-      # Flip to "1" only to knowingly run unguarded until the secrets exist.
+      #   "0" (default) -> exit 3 (secrets unset/empty: nothing compared) fails the
+      #                    job, so a green tick always means prices were compared.
+      #   "1"           -> exit 3 (and ONLY exit 3) becomes a ::warning:: and passes.
       RECON_ALLOW_UNCONFIGURED: "0"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: '3.11'
-      - name: Install deps
-        run: pip install stripe psycopg[binary]
+      - name: Install deps (pinned; versions CI resolved at 14da125)
+        run: pip install 'stripe==17.1.0' 'psycopg[binary]==3.3.9'
       - name: Reconcile credit_packs prices with Stripe unit_amount
         # Default `--source auto` catches the actual M5 scenario (live DB
         # price edits drifting from Stripe) when DATABASE_URL_CREDIT_PACKS_RO
-        # is wired as a repo secret. Falls back to migration 020 seed when
+        # is wired as a secret. Falls back to migration 020 seed when
         # the env var is absent. Exit codes: see the script docstring and the
         # RECON_ALLOW_UNCONFIGURED switch above (only exit 3 is ever forgiven).
         run: |

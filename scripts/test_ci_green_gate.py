@@ -839,6 +839,8 @@ EXPECTED_DEPLOY_WORKER = [
     "with:",
     "persist-credentials: false",
     "- uses: superfly/flyctl-actions/setup-flyctl@fc53c09e1bc3be6f54706524e3b82c4f462f77be  # 1.5",
+    "with:",
+    "version: 0.5.19",  # F-F4 (s25a): exact flyctl version, not the action's default "latest"
     "- name: Deploy to Fly.io",
     "run: cd apps/worker && flyctl deploy --remote-only --ha=false",
     "env:",

@@ -157,25 +157,78 @@ test('P1.1: the notice bar sits at the top of the stage; error > degraded > load
   assert.doesNotMatch(ssr(), /player-notice/, 'nothing to say, no bar');
 });
 
-test('P1.1: the one-time light-audio note is a dismissible hint, and always lives in Song info with the detected-facts caveat', async () => {
-  const h = decode(ssr({ lightAudio: true }));
-  assert.match(h, /data-testid="player-light-audio"/);
-  assert.match(h, /aria-label="Dismiss"/);
-  const css = read('src/components/play/Player.module.css');
-  assert.match(css, /\.dismiss\s*\{[^}]*width:\s*44px;[^}]*height:\s*44px/);
+const LIGHT_SENTENCE = 'On this device the player loads lighter audio so all six stems fit, so it can sound a little less bright than on a computer.';
+const DETECTED = 'Tempo and key are detected automatically and can be off.';
+async function openSongInfo(dom) {
+  await dom.act(() => dom.find('[data-testid="player-more"]').click());
+  await dom.act(() => [...dom.findAll('#player-menu button')].find((b) => b.textContent === 'Song info').click());
+  return dom.find('[data-testid="info-sheet"]');
+}
+const infoParas = (sheet) => [...sheet.querySelectorAll('p')].map((p) => p.textContent);
+
+test('design audit #4: no first-visit light-audio notice on a phone; the notice slot stays for real problems', () => {
+  const light = decode(ssr({ lightAudio: true }));
+  assert.doesNotMatch(light, /player-notice|player-light-audio|aria-label="Dismiss"|Phones get lighter audio|Details in Song info/);
+  assert.match(light, /data-view="stage"/, 'the stage renders');
+  // The slot itself is kept for real problems, light path or not.
+  const deg = decode(ssr({ lightAudio: true, snapshot: snap({ degraded: { missing: ['other'] } }) }));
+  assert.match(deg, /data-testid="player-notice"[^>]*><p class="noticeText" role="status" data-testid="player-degraded"/);
+  const err = decode(ssr({ lightAudio: true, phase: { kind: 'load-error', message: 'Boom.', retryable: true }, onRetry: noop }));
+  assert.match(err, /data-testid="player-notice"[^>]*><p class="noticeText" role="alert"[^>]*>Boom\.<\/p><button[^>]*data-testid="player-retry"/);
+  // The hint's code is gone: no dismiss button style, no remembered flag, no export.
+  assert.doesNotMatch(read('src/components/play/Player.module.css'), /\.dismiss\b|\.infoTitle\b/);
+  const src = read('src/components/play/PlayerScreen.tsx');
+  assert.doesNotMatch(src, /LIGHT_AUDIO_HINT|lightNoteSeen|LIGHT_NOTE_SEEN_KEY|player-light-audio/);
+  assert.equal(Player.LIGHT_AUDIO_HINT, undefined);
+});
+
+test('design audit #4: the phone note is one plain sentence in Song info (no "mono, 24 kHz"), only on the light path', async () => {
   await withDom(async (dom) => {
     setMedia(false);
+    // A stale flag from the old dismissible hint changes nothing.
+    dom.window.localStorage.setItem('sl.play.lightNoteSeen.v1', '1');
     await dom.mount(React.createElement(Player.PlayerView, viewProps({ lightAudio: true })));
-    assert.ok(dom.find('[data-testid="player-light-audio"]'));
-    await dom.act(() => dom.find('[aria-label="Dismiss"]').click());
-    assert.equal(dom.find('[data-testid="player-light-audio"]'), null);
-    assert.equal(dom.window.localStorage.getItem('sl.play.lightNoteSeen.v1'), '1');
-    // Song info, from the ⋯ menu.
-    await dom.act(() => dom.find('[data-testid="player-more"]').click());
-    await dom.act(() => [...dom.findAll('#player-menu button')].find((b) => b.textContent === 'Song info').click());
-    const info = dom.find('[data-testid="info-sheet"]').textContent;
-    assert.match(info, /Tempo and key are detected automatically and can be off\./);
-    assert.match(info, /lighter audio/);
+    assert.equal(dom.find('[data-testid="player-notice"]'), null, 'no notice bar on a playable phone');
+    const sheet = await openSongInfo(dom);
+    assert.equal(sheet.querySelector('[data-testid="song-info-detected"]').textContent, `${DETECTED} ${LIGHT_SENTENCE}`);
+    assert.doesNotMatch(sheet.textContent, /mono|kHz|24/);
+    await dom.unmountAll();
+  });
+  await withDom(async (dom) => {
+    setMedia(false);
+    await dom.mount(React.createElement(Player.PlayerView, viewProps({ lightAudio: false })));
+    const sheet = await openSongInfo(dom);
+    assert.equal(sheet.querySelector('[data-testid="song-info-detected"]').textContent, DETECTED, 'desktop path: no lighter-audio sentence');
+    await dom.unmountAll();
+  });
+});
+
+test('design audit #5: Song info is two lines at most: the detected caveat, then the song\'s own lines; no repeated title or BPM/key', async () => {
+  const TRIM = 'Using the first 5:00 of a 6:12 song.';
+  const PLAN = 'On Free, files are deleted after 24 hours; on Pro and Studio they stay in your library.';
+  await withDom(async (dom) => {
+    setMedia(false);
+    await dom.mount(React.createElement(Player.PlayerView, viewProps({ lightAudio: true, songInfo: [TRIM, PLAN] })));
+    const sheet = await openSongInfo(dom);
+    assert.deepEqual(infoParas(sheet), [`${DETECTED} ${LIGHT_SENTENCE}`, `${TRIM} ${PLAN}`]);
+    assert.equal(sheet.querySelectorAll('[data-testid="song-info-line"]').length, 1);
+    assert.doesNotMatch(sheet.textContent, /Lucky Ticket|102 BPM|BPM|A# major|A♯/, 'the header above already says these');
+    // The header still has them.
+    assert.match(dom.find('[data-testid="player-facts"]').textContent, /102 BPM/);
+    await dom.unmountAll();
+  });
+  await withDom(async (dom) => {
+    setMedia(false);
+    await dom.mount(React.createElement(Player.PlayerView, viewProps({ songInfo: [] })));
+    const sheet = await openSongInfo(dom);
+    assert.deepEqual(infoParas(sheet), [DETECTED], 'no song lines: one line, no empty paragraph');
+    assert.equal(sheet.querySelector('[data-testid="song-info-line"]'), null);
+    await dom.unmountAll();
+  });
+  await withDom(async (dom) => {
+    setMedia(false);
+    await dom.mount(React.createElement(Player.PlayerView, viewProps({ songInfo: [TRIM] })));
+    assert.deepEqual(infoParas(await openSongInfo(dom)), [DETECTED, TRIM]);
     await dom.unmountAll();
   });
 });
@@ -983,7 +1036,7 @@ test('44px targets on every new control (CSS)', () => {
   for (const sel of ['.restart', '.loop', '.mix']) assert.ok(px(rule(t, sel), 'height') >= 44, sel);
   assert.ok(px(rule(t, '.play'), 'height') >= 44);
   const p = css('Player.module.css');
-  for (const sel of ['.back', '.more', '.dismiss']) assert.ok(px(rule(p, sel), 'height') >= 44, sel);
+  for (const sel of ['.back', '.more']) assert.ok(px(rule(p, sel), 'height') >= 44, sel);
   for (const [f, sel] of [['Player.module.css', '.menuItem'], ['Player.module.css', '.retry'], ['Presets.module.css', '.change'], ['SectionLoop.module.css', '.chip'], ['PartPills.module.css', '.pill']])
     assert.match(rule(css(f), sel), /(min-)?height:\s*var\(--touch-min, 44px\)/, `${f} ${sel}`);
   const m = css('MixSheet.module.css');
@@ -1274,19 +1327,6 @@ test('D6: chords are Simple by default; ⋯ → Chords: Simple / Detailed switch
 test('J4: the stage knows when audio is playing (cells are never interactive under a strumming hand)', () => {
   assert.match(ssr({ snapshot: snap({ status: 'playing' }) }), /data-view="stage"[^>]*data-playing="true"/);
   assert.match(ssr(), /data-view="stage"[^>]*data-playing="false"/);
-});
-
-test('light-audio hint: a returning visitor who dismissed it never sees it again; it stays in Song info', async () => {
-  await withDom(async (dom) => {
-    setMedia(false);
-    dom.window.localStorage.setItem('sl.play.lightNoteSeen.v1', '1');
-    await dom.mount(React.createElement(Player.PlayerView, viewProps({ lightAudio: true })));
-    assert.equal(dom.find('[data-testid="player-light-audio"]'), null);
-    await dom.act(() => dom.find('[data-testid="player-more"]').click());
-    await dom.act(() => [...dom.findAll('#player-menu button')].find((b) => b.textContent === 'Song info').click());
-    assert.match(dom.find('[data-testid="info-sheet"]').textContent, /lighter audio/);
-    await dom.unmountAll();
-  });
 });
 
 // ═══ Set lists (#322; Phase B, B2) ══════════════════════════════════════════

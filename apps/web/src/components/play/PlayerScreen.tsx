@@ -78,14 +78,6 @@ export const DEFAULT_BACK = Object.freeze({ href: '/history', label: 'Back to so
 /** Song info (P1.5): the one honest caveat about the detected facts. */
 export const DETECTED_NOTE = 'Tempo and key are detected automatically and can be off.';
 export const NO_CHORDS_LINE = 'No chords for this song.';
-/**
- * The one-time hint on a phone (P1.1 notice bar; copy rules: two short
- * sentences, no implementation names). The full note, with the detail, lives
- * in Song info (P1.5 / P7).
- */
-export const LIGHT_AUDIO_HINT = 'Phones get lighter audio so all six stems fit. Details in Song info.';
-/** The one-time light-audio hint is remembered here once dismissed. */
-export const LIGHT_NOTE_SEEN_KEY = 'sl.play.lightNoteSeen.v1';
 /** The one-time "Tap to jump · hold to loop" hint (D4) is remembered here once the strip is used. */
 export const STRIP_HINT_SEEN_KEY = 'sl.play.sectionHintSeen.v1';
 /** P1.4 rule 4 (desktop): two columns, the mixer always visible. Rule 1 (short) wins first. */
@@ -464,15 +456,10 @@ export function PlayerScreen(props: ScreenProps) {
     return () => globalThis.document?.removeEventListener('pointerdown', onDoc);
   }, [menuOpen]);
 
-  // ── the one-time light-audio hint (P1.1 notice bar; then Song info) ────────
-  // false until the stored flag is read: the flag is read in this component's
-  // mount effect, which runs before Player's (children first) sets lightAudio,
-  // so a returning visitor never sees the note flash.
-  const [lightSeen, setLightSeen] = useState(false);
-  useEffect(() => setLightSeen(readFlag(LIGHT_NOTE_SEEN_KEY)), []);
-  const notice: Notice | null =
-    banner ?? (playable && lightAudio && !lightSeen ? { tone: 'notice', text: LIGHT_AUDIO_HINT, testId: 'player-light-audio' } : null);
-  const dismissible = !banner && notice !== null;
+  // ── the notice bar: real problems only (a missing stem, a load error) ──────
+  // Design audit #4 (2026-11-30): the phone's lighter audio is no longer a
+  // first-visit notice; it is one plain sentence in Song info.
+  const notice: Notice | null = banner;
 
   // ── Simple / Detailed chords (Phase A, D6) ─────────────────────────────────
   // Simple until the stored choice is read (after mount, so the server render
@@ -836,19 +823,6 @@ export function PlayerScreen(props: ScreenProps) {
                     Try again
                   </button>
                 ) : null}
-                {dismissible ? (
-                  <button
-                    type="button"
-                    className={styles.dismiss}
-                    aria-label="Dismiss"
-                    onClick={() => {
-                      setLightSeen(true);
-                      writeFlag(LIGHT_NOTE_SEEN_KEY);
-                    }}
-                  >
-                    {'×'}
-                  </button>
-                ) : null}
               </div>
             ) : null}
             {countBeat !== null ? (
@@ -1053,15 +1027,16 @@ export function PlayerScreen(props: ScreenProps) {
           </button>
         </div>
         <div className={styles.sheetBody}>
-          <p className={styles.infoTitle}>{songTitle}</p>
-          {facts ? <p className={styles.info}>{facts.text}</p> : null}
-          <p className={styles.info}>{DETECTED_NOTE}</p>
-          {lightAudio ? <p className={styles.info}>{LIGHT_AUDIO_NOTE}</p> : null}
-          {songInfo.map((line) => (
-            <p key={line} className={styles.info} data-testid="song-info-line">
-              {line}
+          {/* Design audit #5: two lines at most. The title and BPM/key are in the
+              header right above, so they are not repeated here. */}
+          <p className={styles.info} data-testid="song-info-detected">
+            {lightAudio ? `${DETECTED_NOTE} ${LIGHT_AUDIO_NOTE}` : DETECTED_NOTE}
+          </p>
+          {songInfo.length > 0 ? (
+            <p className={styles.info} data-testid="song-info-line">
+              {songInfo.join(' ')}
             </p>
-          ))}
+          ) : null}
         </div>
       </Sheet>
     </section>

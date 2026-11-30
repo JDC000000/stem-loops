@@ -895,7 +895,9 @@ export const ChordOverlay: FC<ChordOverlayProps> = ({
         {isCompletedJobMode ? (
           // Completed-job mode owns no start/stop — the timeline is prebaked.
           // Render a status pill while the fetch is in flight so the empty
-          // chip row doesn't look like a no-op.
+          // chip row doesn't look like a no-op. No pill once the chords are
+          // ready (design audit #13): the chart itself says so.
+          completedStatus.pill === 'Ready' ? null : (
           <span
             style={providerPillStyle}
             data-testid="completed-job-pill"
@@ -903,6 +905,7 @@ export const ChordOverlay: FC<ChordOverlayProps> = ({
           >
             {completedStatus.pill}
           </span>
+          )
         ) : state.phase !== 'capturing' ? (
           <button
             type="button"
@@ -1736,12 +1739,14 @@ function useReducedMotion(): boolean {
  * The countdown to the next chord, under Now (Phase A, J5): four segments that
  * light (neutral #e0e0e0 on #737373; amber is the current chord's only), one per beat, over the last four beats of the current
  * chord (all four lit = the last beat), and "3 beats" in 20px words. With no
- * beat grid it is a time bar to the change and "1.2 s". Reduced motion: the
+ * beat grid it is a time bar to the change, full width, with no words
+ * (design audit #14). Reduced motion: the
  * time bar is drawn as the same four discrete segments; nothing transitions.
  * Hidden from screen readers: the sr-only Now line says "Next in 3 beats".
  */
 const Countdown: FC<{ cd: CountdownState; reduceMotion: boolean }> = ({ cd, reduceMotion }) => {
   const continuous = cd.kind === 'time' && !reduceMotion;
+  const cdText = countdownText(cd);
   const pct = `${(cd.fraction * 100).toFixed(1)}%`;
   return (
     <div
@@ -1774,9 +1779,12 @@ const Countdown: FC<{ cd: CountdownState; reduceMotion: boolean }> = ({ cd, redu
           })}
         </span>
       )}
-      <span data-testid="phone-countdown-text" style={countdownTextStyle}>
-        {countdownText(cd)}
-      </span>
+      {/* Bar only when there is no beat grid (design audit #14): no text slot, so the bar runs full width. */}
+      {cdText ? (
+        <span data-testid="phone-countdown-text" style={countdownTextStyle}>
+          {cdText}
+        </span>
+      ) : null}
     </div>
   );
 };

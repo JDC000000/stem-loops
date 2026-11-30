@@ -778,7 +778,7 @@ export interface PlayerViewProps {
   readonly sections: readonly LoopRegion[];
   /** The job's beat grid, for the phone chord view's bars. */
   readonly beatGrid?: BeatGrid | null;
-  /** True on the phone / low-memory path: LIGHT_AUDIO_NOTE once as a hint, and always in Song info. */
+  /** True on the phone / low-memory path: LIGHT_AUDIO_NOTE in Song info (no notice bar, design audit #4). */
   readonly lightAudio?: boolean;
   /** Phone route only: how far to hold the chord playhead behind the engine clock while playing. */
   readonly chordLatencySec?: number;
@@ -825,7 +825,7 @@ export interface PlayerViewProps {
   readonly onBack?: () => void;
 }
 
-export { DEFAULT_BACK, DETECTED_NOTE, LIGHT_AUDIO_HINT, NO_CHORDS_LINE } from './PlayerScreen';
+export { DEFAULT_BACK, DETECTED_NOTE, NO_CHORDS_LINE } from './PlayerScreen';
 
 /**
  * The whole render, with no hooks and no engine — every phase is therefore

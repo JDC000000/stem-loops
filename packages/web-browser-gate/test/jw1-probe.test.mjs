@@ -514,3 +514,61 @@ test('#592: tapSec is NaN without a readable tap, and the widest window of sever
   b2.connect(dest);
   assert.equal(SNAPSHOT().tapSec, 32768 / 24000, 'the wider window wins, not the last one read');
 });
+
+// ─── #592 R2: sample rates, the element's own stream whatever the feed order, input index ───
+
+test('#592 R2: tapSec uses the context\'s own sampleRate (48 kHz, 44.1 kHz, 8 kHz), never an assumed 24 kHz', () => {
+  for (const rate of [48000, 44100, 8000]) {
+    install();
+    const { ctx } = phoneRoute(0.4);
+    ctx.sampleRate = rate;
+    assert.equal(SNAPSHOT().tapSec, 16384 / rate, `${rate} Hz`);
+  }
+});
+
+test('#592 R2: of two feeders with different windows, the widest wins when it is read SECOND too', () => {
+  const f = install();
+  const Base = Object.getPrototypeOf(f.window.AudioContext);
+  const orig = Base.prototype.createAnalyser;
+  let n = 0;
+  Base.prototype.createAnalyser = function () {
+    const a = orig.call(this);
+    if (n++ === 1) Object.defineProperty(a, 'fftSize', { get: () => 32768, set: () => {} }); // SECOND tap: wider
+    return a;
+  };
+  const { ctx, dest } = phoneRoute(0.2);
+  const b2 = ctx.createGain();
+  b2.level = 0.2;
+  b2.connect(dest);
+  assert.equal(SNAPSHOT().tapSec, 32768 / 24000);
+});
+
+test("#592 R2: trackOn is the element's own stream when it was fed FIRST and another stream LAST", () => {
+  install();
+  const ctx = new window.AudioContext();
+  const mine = ctx.createMediaStreamDestination();
+  const bus = ctx.createGain();
+  bus.level = 0.5;
+  bus.connect(mine); // the element's stream, fed first
+  const other = ctx.createMediaStreamDestination();
+  ctx.createGain().connect(other); // fed last, no element plays it
+  const el = document.createElement('audio');
+  el.srcObject = mine.stream;
+  mine.stream.tracks[0].enabled = false; // only the OTHER stream is live
+  assert.equal(SNAPSHOT().trackOn, false);
+  mine.stream.tracks[0].enabled = true;
+  other.stream.tracks[0].readyState = 'ended'; // and the reverse
+  assert.equal(SNAPSHOT().trackOn, true);
+});
+
+test('#592 R2: the real connect gets the output AND input index of every call', () => {
+  install();
+  const ctx = new window.AudioContext();
+  const g = ctx.createGain();
+  const merger = ctx.createGain(); // stands for a ChannelMerger
+  g.connect(merger, 1, 1);
+  assert.deepEqual(g.conns[0], { t: merger, output: 1, input: 1 });
+  const dest = ctx.createMediaStreamDestination();
+  g.connect(dest, 1, 0);
+  assert.deepEqual(g.conns[1], { t: dest, output: 1, input: 0 });
+});

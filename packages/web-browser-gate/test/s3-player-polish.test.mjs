@@ -311,6 +311,36 @@ test('#596 finding-builders: overlaps (incl. the value text) and stepper overflo
   assert.deepEqual(menuFindings('t', st, menu({ value: { text: 'Capo 6', stepperOver: 9 } })), ['t: the transpose value "Capo 6" does not fit: the stepper overflows its box by 9px']);
   assert.deepEqual(menuFindings('t', st, menu({ valText: null })), ['t: no transpose value text measured']);
   assert.deepEqual(menuFindings('t', { name: 'no chords', chords: false }, menu({ valText: null, items: items().filter((i) => !['See all chords', 'Simple', '100%', 'Lower by one semitone'].includes(i.name)) })), [], 'no chords: no value text is expected');
+  // #593 R6: every other check, one broken field at a time -> exactly its line.
+  const noChords = { name: 'no chords', chords: false };
+  const chordless = () => items().filter((i) => !['See all chords', 'Simple', '100%', 'Lower by one semitone'].includes(i.name));
+  assert.deepEqual(menuFindings('t', st, menu({ items: items().filter((i) => i.name !== 'Rename parts') })), ['t: no "Rename parts" item, so this case does not test what it names']);
+  assert.deepEqual(menuFindings('t', noChords, menu({ valText: null })), ['t: chord items shown with no chords']);
+  assert.deepEqual(menuFindings('t', noChords, menu({ valText: null, items: chordless() })), []);
+  assert.deepEqual(menuFindings('t', st, menu({ scroll: 5 })), ['t: the menu scrolls by 5px']);
+  const out = items();
+  out[0] = box('Song info', 10, -5, 100);
+  assert.deepEqual(menuFindings('t', st, menu({ items: out })), ['t: "Song info" is outside the screen (10-54, x -5-100)']);
+  const low = items();
+  low[0] = box('Song info', 10, 10, 290, 40);
+  assert.deepEqual(menuFindings('t', st, menu({ items: low })), ['t: "Song info" is 40.0px tall']);
+  assert.deepEqual(menuFindings('t', st, menu({ reset: null })), ['t: no "Reset to original chords" while transposed']);
+  assert.deepEqual(menuFindings('t', { name: 'all items' }, menu({ reset: null })), [], 'not transposed: no reset expected');
+  assert.deepEqual(menuFindings('t', st, menu({ reset: { ...menu().reset, name: 'Reset' } })), ['t: the reset is named "Reset"']);
+  assert.deepEqual(menuFindings('t', st, menu({ reset: { ...menu().reset, text: 'Reset to original chords' } })), ['t: the compact reset reads "Reset to original chords", want "Reset"']);
+  assert.deepEqual(menuFindings('t', st, menu({ downTop: 240 })), ["t: the reset is not in the stepper's row (286 vs 240)"]);
+  assert.deepEqual(menuFindings('t', st, menu({ reset: { ...menu().reset, w: 40 } })), ['t: the reset is 40.0px wide']);
+  assert.deepEqual(menuFindings('t', st, menu({ value: null })), ['t: the transpose value "undefined" does not fit: the stepper overflows its box by undefinedpx']);
+  const noTempo = { name: 'no tempo', bpm: null };
+  const note = { ...box('note', 100, 10, 290, 16) };
+  assert.deepEqual(menuFindings('t', noTempo, menu({ note })), []);
+  assert.deepEqual(menuFindings('t', noTempo, menu({ note: null })), ['t: the count-in toggle is disabled but its note ("why") is not shown (none)']);
+  assert.deepEqual(menuFindings('t', noTempo, menu({ note: { ...note, h: 8 } })), ['t: the count-in toggle is disabled but its note ("why") is not shown (8.0px)']);
+  assert.deepEqual(menuFindings('t', noTempo, menu({ note: { ...note, bottom: 600 } })), ['t: the count-in toggle is disabled but its note ("why") is not shown (16.0px)']);
+  assert.deepEqual(menuFindings('t', { name: 'all items' }, menu({ note: { ...note, h: 3 } })), ['t: the count-in note shows (3.0px) although the toggle works']);
+  assert.deepEqual(menuFindings('t', { name: 'all items' }, menu({ note: { ...note, h: 1 } })), [], 'a 1px screen-reader-only note is hidden');
+  assert.deepEqual(menuFindings('t', { name: 'count-in on' }, menu()), ['t: count-in did not turn on']);
+  assert.deepEqual(menuFindings('t', { name: 'count-in on' }, menu({ countIn: 'true' })), []);
 
   const named = (name, left, right) => ({ name, left, right, top: 286, bottom: 330 });
   const capo = (over = {}) => ({
@@ -321,12 +351,24 @@ test('#596 finding-builders: overlaps (incl. the value text) and stepper overflo
   assert.deepEqual(capoFindings(capo()), []);
   assert.deepEqual(capoFindings(capo({ stepperOver: 9 })), ['"Capo 6" does not fit: the stepper (− value +) overflows its box by 9px']);
   assert.deepEqual(capoFindings(capo({ row: [named('−', 86.2, 130.2), named('Capo 6 (text)', 136.2, 192.1), named('+', 198.1, 242.1), named('Reset', 239.3, 299)] })), ['"+" and "Reset" overlap by 2.8x44.0px']);
+  assert.deepEqual(capoFindings(capo({ valText: 'Capo 5' })), ['the value reads "Capo 5"']);
+  assert.deepEqual(capoFindings(capo({ reset: { top: 334, right: 299 } })), ['Reset wrapped under the stepper (334 vs 286)']);
+  assert.deepEqual(capoFindings(capo({ reset: { top: 286, right: 306 } })), ['Reset runs out of its row (306.0 > 305.0)']);
+  assert.deepEqual(capoFindings(capo({ scroll: 4 })), ['the menu scrolls (4px) / "Send feedback" ends at 560']);
+  assert.deepEqual(capoFindings(capo({ fbBottom: 570 })), ['the menu scrolls (0px) / "Send feedback" ends at 570']);
 
   const full = (over = {}) => ({ text: 'Reset to original chords', name: 'Reset to original chords', resetTop: 400, downBottom: 380, scroll: 0, items: items(), w: 390, h: 844, ...over });
   assert.deepEqual(fullFindings(full()), []);
   const ov = items();
   ov[5] = { ...ov[4], name: 'Raise by one semitone', left: 250, right: 300 };
   assert.deepEqual(fullFindings(full({ items: ov })), ['"Lower by one semitone" and "Raise by one semitone" overlap by 40.0x44.0px']);
+  assert.deepEqual(fullFindings(full({ text: 'Reset' })), ['the reset reads "Reset"']);
+  assert.deepEqual(fullFindings(full({ name: 'Reset' })), ['the reset is named "Reset"']);
+  assert.deepEqual(fullFindings(full({ resetTop: 370 })), ['the reset is not on its own row under the stepper (the compact layout is applied)']);
+  assert.deepEqual(fullFindings(full({ scroll: 3 })), ['the menu scrolls by 3px']);
+  const wide = items();
+  wide[0] = box('Song info', 10, 10, 400);
+  assert.deepEqual(fullFindings(full({ items: wide })), ['"Song info" is outside the screen']);
 });
 
 let browser;

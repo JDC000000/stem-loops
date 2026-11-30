@@ -691,7 +691,8 @@
 }
 
 /* ── rows: the phone Mix sheet (design v1.4, P1.3) ───────────────────────────
-   One 52px row per stem: dot · name · M · S · horizontal slider · %. The sheet
+   One 52px row per stem: dot · name · M · S · horizontal slider (no % readout:
+   design audit #6). The sheet
    owns the surface, so the rows use their OWN classes (.mixerRows, .row*) rather
    than overriding the column ones: the cascade gate in play-mixer.test.mjs
    resolves selectors by exact match and refuses a compound override. Every
@@ -751,7 +752,10 @@
   outline-offset: 2px;
 }
 .hfader {
-  flex: 1 1 auto;
+  /* Basis 0, not auto (design audit #6): a range input's intrinsic width
+     (~130px) made the slider wrap under the name at 320 wide, doubling the row.
+     It now takes what is left of the one line; a note still wraps (100%). */
+  flex: 1 1 0;
   min-width: 0;
   height: 44px;
   margin: 0;
@@ -762,15 +766,6 @@
 .hfader:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
-}
-.rowReadout {
-  width: 36px;
-  flex-shrink: 0;
-  text-align: right;
-  font-family: var(--font-mono);
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-  color: var(--text-label);
 }
 .rowNote {
   flex-basis: 100%;

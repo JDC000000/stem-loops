@@ -88,7 +88,7 @@ const MEASURE = () => {
 };
 
 // Phones (Slice 1a): the stems live in the Mix sheet. Open it and measure its
-// controls (presets, M, S, the level sliders, Close) like everything else.
+// controls (Reset, M, S, the level sliders, Close) like everything else.
 async function openMix(page) {
   await page.locator('[data-testid="transport-mix"]').click().catch(() => {});
   await page.locator('[data-testid="mix-sheet-backdrop"]:not([hidden])').waitFor({ timeout: 10_000 }).catch(() => {});
@@ -158,6 +158,10 @@ export default async function run() {
     await openMix(page);
     const mix390 = await page.locator('[data-testid="mix-sheet"] button[aria-label^="Mute "]').count();
     j.check('390: the Mix sheet opens with a Mute button per stem', mix390 === 6, `${mix390} Mute buttons`);
+    // Design audit #6 (2026-11-30): phones get no presets row, one Reset instead.
+    const presets390 = await page.locator('[data-testid="mix-sheet"] [data-preset]').count();
+    const reset390 = await page.locator('[data-testid="mix-sheet"] [data-testid="mix-reset"]').count();
+    j.check('390: the Mix sheet has no presets and one Reset (design audit #6)', presets390 === 0 && reset390 === 1, `${presets390} preset buttons, ${reset390} Reset`);
     await checkView(j, page, '390-player-mix');
     await closeSheet(page);
     // Slice 1a: the full chord chart is a sheet (⋯ → "See all chords").

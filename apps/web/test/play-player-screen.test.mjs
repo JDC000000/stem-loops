@@ -201,16 +201,17 @@ test('P1.2: no aria-live anywhere on the screen (DECISION.md:44 — a chord a se
 
 // ═══ P1.2 — no chords ═══════════════════════════════════════════════════════
 
-test('P1.2 no chords: the section name large, bar/beat, "No chords for this song.", the presets in the stage', () => {
+test('P1.2 no chords: the section name large, bar/beat, "No chords for this song.", and no presets (design audit #6)', () => {
   globalThis.__noChords = true;
   try {
     const h = decode(ssr({ beatGrid: { beatSec: 0.5, anchorSec: 0, measured: true }, snapshot: snap({ positionSec: 13.1 }) }));
     assert.match(h, /data-testid="no-chords-section">Part 2<\/span>/, 'D2: neutral section names');
     assert.match(h, /data-testid="no-chords-bar">bar 3 \/ 19 · beat 1<\/span>/);
     assert.match(h, /No chords for this song\./);
-    assert.match(h, /data-testid="stage-presets"/);
-    assert.ok(h.indexOf('stage-presets') < h.indexOf('section-strip'), 'the presets are IN the stage');
-    assert.match(h, /Mute my part[\s\S]*Solo my part[\s\S]*Full song/);
+    // Design audit #6 (Jon, 2026-11-30): phones show no presets, here or in the Mix sheet.
+    const stage = h.slice(h.indexOf('data-testid="no-chords"'), h.indexOf('data-testid="section-strip"'));
+    assert.match(stage, /No chords for this song\./, 'the slice really is the stage');
+    assert.doesNotMatch(h, /stage-presets|data-preset=|Practice presets|Mute my part|Solo my part|Which part do you play/);
     assert.doesNotMatch(h, /No vocals|Drums \+ bass/, 'Phase A D5: those two presets are gone');
     assert.doesNotMatch(h, /completed-job-message/, 'a song with no chords needs no reason line');
     // Chords UNAVAILABLE: the provider's reason is kept (never "failed for this track").
@@ -491,8 +492,12 @@ test('P1.3 + D5: the Mix sheet is a NON-MODAL dialog (no aria-modal, no scrim, h
   const css = read('src/components/play/MixSheet.module.css');
   assert.match(css, /\.list\s*\{[^}]*overflow-y:\s*auto/, 'the stem list scrolls');
   assert.match(css, /\.head\s*\{[^}]*flex-shrink:\s*0/, 'the header is pinned');
-  assert.match(read('src/components/play/Presets.module.css'), /\.root\s*\{[^}]*flex-shrink:\s*0/, 'the presets are pinned');
-  assert.match(read('src/components/play/Presets.module.css'), /\.grid\s*\{[^}]*grid-template-columns:\s*repeat\(3, minmax\(0, 1fr\)\)/, 'three presets in one row');
+  assert.match(css, /\.tools\s*\{[^}]*flex-shrink:\s*0/, 'Reset is pinned under the header (design audit #6)');
+  // Design audit #6: in the sheet, Reset comes after the header and before the rows; no presets.
+  assert.ok(sheet.indexOf('id="mix-title"') < sheet.indexOf('data-testid="mix-reset"'));
+  assert.ok(sheet.indexOf('data-testid="mix-reset"') < sheet.indexOf('class="list"'));
+  assert.doesNotMatch(sheet, /data-preset=|mix-presets|Practice presets/);
+  assert.doesNotMatch(read('src/components/play/MixSheet.tsx'), /from '\.\/Presets'/, 'the sheet no longer imports the presets');
 });
 
 test('P1.3 (DOM): Mix opens the sheet, focus moves in, Escape closes it and focus returns to Mix; the header shows Now/Next and play/pause', async () => {
@@ -534,19 +539,18 @@ test('focus trap: Tab past the last control wraps to the first, Shift+Tab before
   assert.equal(trapTarget([], 'a', false), null);
 });
 
-test('DB-13 (a) (DOM): the first "Mute my part" asks "Which part do you play?" (Guitar pre-selected), remembers it, then is one tap', async () => {
+test('DB-13 (a) (DOM, desktop column; phones have no presets since design audit #6): the first "Mute my part" asks "Which part do you play?" (Guitar pre-selected), remembers it, then is one tap', async () => {
   await withDom(async (dom) => {
-    setMedia(false);
+    setMedia(true);
     const mutes = [];
     const onMute = (stem, m) => mutes.push([stem, m]);
     await dom.mount(React.createElement(Player.PlayerView, viewProps({ onMute })));
-    await dom.act(() => dom.find('[data-testid="transport-mix"]').click());
-    const mine = () => dom.find('[data-testid="mix-presets"] button[data-preset="mine"]');
+    const mine = () => dom.find('[data-testid="desk-presets"] button[data-preset="mine"]');
     await dom.act(() => mine().click());
     assert.deepEqual(mutes, [], 'nothing muted before the answer');
-    const sheet = dom.find('[data-testid="mix-sheet"]');
+    const sheet = dom.find('aside[aria-labelledby="mix-h"]');
     assert.match(sheet.textContent, /Which part do you play\?/);
-    const parts = [...sheet.querySelectorAll('[aria-labelledby="mix-presets-ask"] button[aria-pressed]')];
+    const parts = [...sheet.querySelectorAll('[aria-labelledby="desk-presets-ask"] button[aria-pressed]')];
     assert.deepEqual(parts.map((b) => b.textContent), ['Guitar', 'Bass', 'Keys', 'Drums', 'Vocals']);
     assert.equal(parts[0].getAttribute('aria-pressed'), 'true', 'Guitar pre-selected');
     await dom.act(() => parts[1].click());
@@ -557,10 +561,9 @@ test('DB-13 (a) (DOM): the first "Mute my part" asks "Which part do you play?" (
     // A later visit: the part is read back; one tap mutes it.
     mutes.length = 0;
     await dom.mount(React.createElement(Player.PlayerView, viewProps({ onMute })));
-    await dom.act(() => dom.find('[data-testid="transport-mix"]').click());
     await dom.act(() => mine().click());
     assert.deepEqual(mutes, [['bass', true]]);
-    assert.match(dom.find('[data-testid="mix-sheet"]').textContent, /Your part: Bass\./);
+    assert.match(dom.find('aside[aria-labelledby="mix-h"]').textContent, /Your part: Bass\./);
     await dom.unmountAll();
   });
 });
@@ -756,42 +759,101 @@ test('D5 (DOM): a missing stem is a disabled pill with a reason; tapping it does
   });
 });
 
-test('D5 (DOM): presets — "Solo my part" asks once (Guitar pre-selected) then solos; "Full song" undoes a pill level', async () => {
+test('design audit #6 (DOM, phone): the Mix sheet is six rows of name, M, S, slider and one Reset; no presets, no helper text, no % readouts', async () => {
   await withDom(async (dom) => {
     setMedia(false);
     const calls = [];
     await dom.mount(React.createElement(MixEcho, { calls }));
-    const gtr = () => dom.find('[data-testid="part-pills"] button[data-stem="guitar"]');
     await dom.act(() => dom.find('[data-testid="transport-mix"]').click());
-    const preset = (id) => dom.find(`[data-testid="mix-presets"] button[data-preset="${id}"]`);
-    assert.deepEqual(dom.findAll('[data-testid="mix-presets"] button[data-preset]').map((b) => b.textContent), ['Mute my part', 'Solo my part', 'Full song']);
-    await dom.act(() => preset('solo').click());
     const sheet = dom.find('[data-testid="mix-sheet"]');
-    assert.match(sheet.textContent, /Which part do you play\?/);
-    await dom.act(() => [...sheet.querySelectorAll('button')].find((b) => b.textContent === 'Solo guitar').click());
+    // Gone: the presets row, its legend ("Practice presets · Custom") and its "Your part" note.
+    assert.equal(sheet.querySelector('fieldset'), null, 'no presets fieldset');
+    assert.equal(sheet.querySelector('[data-preset]'), null);
+    assert.doesNotMatch(sheet.textContent, /Practice presets|Custom|Mute my part|Solo my part|Full song|Your part|Which part do you play/);
+    // Six rows, in mixer order; each is exactly: name, M, S, one slider. No "%" text.
+    const rows = [...sheet.querySelectorAll('[data-layout="rows"][data-stem]')];
+    assert.deepEqual(rows.map((r) => r.dataset.stem), STEMS);
+    for (const r of rows) {
+      assert.deepEqual([...r.querySelectorAll('button')].map((b) => b.textContent), ['M', 'S'], r.dataset.stem);
+      assert.equal(r.querySelectorAll('input[type="range"]').length, 1, r.dataset.stem);
+      assert.equal(r.textContent, `${r.getAttribute('aria-label')}MS`, `${r.dataset.stem}: name, M, S and nothing else visible`);
+    }
+    assert.doesNotMatch(sheet.textContent.replace(/Each fader sets[^.]*\./, ''), /%/, 'no percent readouts');
+    assert.equal(sheet.querySelector('input[aria-label="Guitar level"]').getAttribute('aria-valuetext'), '100 percent', 'the level is still spoken');
+    // One Reset, named "Reset mix", unavailable while nothing is changed.
+    const reset = dom.find('[data-testid="mix-reset"]');
+    assert.equal(sheet.querySelectorAll('[data-testid="mix-reset"]').length, 1);
+    assert.equal(reset.textContent, 'Reset mix');
+    assert.equal(reset.disabled, false, 'never `disabled`: focus must not drop to <body> after the reset');
+    assert.equal(reset.getAttribute('aria-disabled'), 'true', 'nothing to reset yet');
+    await dom.act(() => reset.click());
+    assert.deepEqual(calls, [], 'a clean mix: Reset does nothing');
+    // Change the mix from the sheet: lower bass, mute drums, solo vocals.
+    const fader = sheet.querySelector('input[aria-label="Bass level"]');
+    await dom.act(() => {
+      Object.getOwnPropertyDescriptor(Object.getPrototypeOf(fader), 'value').set.call(fader, '30');
+      fader.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+    });
+    await dom.act(() => fader.dispatchEvent(new dom.window.Event('blur')));
+    await dom.nextFrame(); // the Mixer sends a drag on the next animation frame
+    await dom.act(() => sheet.querySelector('button[aria-label="Mute Drums"]').click());
+    await dom.act(() => sheet.querySelector('button[aria-label="Solo Vocals"]').click());
+    assert.equal(reset.getAttribute('aria-disabled'), null, 'something to reset');
+    assert.equal(dom.find('[data-testid="transport-mix"] .mixState').textContent, 'Vocals solo');
+    calls.length = 0;
+    reset.focus();
+    await dom.act(() => reset.click());
+    // Reset = the old "Full song": solos off, levels to 100%, mutes off; stem by stem in mixer order.
+    assert.deepEqual(calls, [['mute', 'drums', false], ['gain', 'bass', 1], ['solo', 'vocals', false]]);
+    assert.equal(dom.find('[data-testid="transport-mix"] .mixState').textContent, 'Full song');
+    assert.equal(reset.getAttribute('aria-disabled'), 'true');
+    assert.equal(dom.document.activeElement, reset, 'focus stays on Reset');
+    await dom.unmountAll();
+  });
+});
+
+test('design audit #6 (DOM, phone): Reset also undoes what the pills did (a lowered level, a mute)', async () => {
+  await withDom(async (dom) => {
+    setMedia(false);
+    const calls = [];
+    await dom.mount(React.createElement(MixEcho, { calls }));
+    const pill = (stem) => dom.find(`[data-testid="part-pills"] button[data-stem="${stem}"]`);
+    await dom.act(() => pill('guitar').click()); // guitar 30%
+    await dom.act(() => pill('keys').click()); // keys 30%
+    await dom.act(() => pill('keys').click()); // keys muted
+    await dom.act(() => dom.find('[data-testid="transport-mix"]').click());
+    calls.length = 0;
+    await dom.act(() => dom.find('[data-testid="mix-reset"]').click());
+    assert.deepEqual(calls, [['gain', 'guitar', 1], ['gain', 'keys', 1], ['mute', 'keys', false]]);
+    for (const st of ['guitar', 'keys']) assert.equal(pill(st).getAttribute('aria-pressed'), 'false', `${st} pill back to full`);
+    assert.equal(dom.find('[data-testid="transport-mix"] .mixState').textContent, 'Full song');
+    await dom.unmountAll();
+  });
+});
+
+test('D5 (DOM, desktop column; kept there by design audit #6): presets — "Solo my part" asks once (Guitar pre-selected) then solos; "Mute my part"; "Full song"', async () => {
+  await withDom(async (dom) => {
+    setMedia(true);
+    const calls = [];
+    await dom.mount(React.createElement(MixEcho, { calls }));
+    const aside = dom.find('aside[aria-labelledby="mix-h"]');
+    const preset = (id) => dom.find(`[data-testid="desk-presets"] button[data-preset="${id}"]`);
+    assert.deepEqual(dom.findAll('[data-testid="desk-presets"] button[data-preset]').map((b) => b.textContent), ['Mute my part', 'Solo my part', 'Full song']);
+    assert.equal(dom.find('[data-testid="mix-reset"]'), null, 'desktop has its presets, not the phone Reset');
+    await dom.act(() => preset('solo').click());
+    assert.match(aside.textContent, /Which part do you play\?/);
+    await dom.act(() => [...aside.querySelectorAll('button')].find((b) => b.textContent === 'Solo guitar').click());
     assert.deepEqual(calls, [['solo', 'guitar', true]]);
     assert.equal(preset('solo').getAttribute('aria-pressed'), 'true');
-    assert.equal(gtr().textContent, 'Gtr solo');
-    await dom.act(() => dom.find('[data-testid="mix-sheet"] button.close').click());
-    // Full song: the solo is cleared and a lowered level comes back to 100%.
-    await dom.act(() => dom.find('[data-testid="part-pills"] button[data-stem="guitar"]').click()); // ends the solo
-    await dom.act(() => dom.find('[data-testid="part-pills"] button[data-stem="bass"]').click()); // bass 30%
-    await dom.act(() => dom.find('[data-testid="part-pills"] button[data-stem="guitar"]').click()); // guitar 30%
-    await dom.act(() => dom.find('[data-testid="transport-mix"]').click());
+    // "Mute my part" sets mutes and clears the solo (P1.3).
     calls.length = 0;
-    // "Mute my part" sets mutes and leaves levels (P1.3): guitar muted, bass stays 30%.
     await dom.act(() => preset('mine').click());
-    assert.deepEqual(calls, [['mute', 'guitar', true]]);
+    assert.deepEqual(calls, [['solo', 'guitar', false], ['mute', 'guitar', true]]);
     assert.equal(preset('mine').getAttribute('aria-pressed'), 'true');
-    // "Solo my part" brings the part to 100% as well as soloing it (M5).
-    calls.length = 0;
-    await dom.act(() => preset('solo').click());
-    assert.deepEqual(calls, [['solo', 'guitar', true], ['gain', 'guitar', 1], ['mute', 'guitar', false]]);
     calls.length = 0;
     await dom.act(() => preset('full').click());
-    assert.deepEqual(calls.map(String).sort(), [['gain', 'bass', 1], ['solo', 'guitar', false]].map(String).sort());
+    assert.deepEqual(calls, [['mute', 'guitar', false]]);
     assert.equal(preset('full').getAttribute('aria-pressed'), 'true');
-    assert.equal(dom.find('[data-testid="transport-mix"] .mixState').textContent, 'Full song');
     await dom.unmountAll();
   });
 });

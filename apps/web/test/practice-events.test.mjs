@@ -368,7 +368,58 @@ test('stop() ends the tick (and is safe twice); the tick reads through the given
   assert.equal(h.ticks[0].live, false);
 });
 
+test('R2 H1: a sample whose PREVIOUS snapshot was not playing credits nothing, even if this one is playing', () => {
+  const h = harness();
+  const e = engine(h);
+  e.pause(); // paused at 0
+  h.advance(30_000);
+  e.s.positionSec = 30; // seeked while paused, and play resumes in the same snapshot
+  e.start(); // prev paused -> this playing: 0 credit
+  assert.equal(count(h, 'play_start'), 0);
+  e.play(30); // 30 s really played
+  assert.equal(count(h, 'play_minutes'), 0, 'only 30 s were played; the paused gap is not practice');
+  assert.equal(count(h, 'play_start'), 1);
+  e.play(30);
+  assert.equal(count(h, 'play_minutes'), 1);
+});
+
+test('R2 H2: slowed down, the clamp is on AUDIO seconds: forward seeks at 75% credit 1.25 s each, not 1.25 / 0.75', () => {
+  const h = harness();
+  const e = engine(h);
+  e.s.playbackRate = 0.75;
+  e.start();
+  const seekStep = () => { h.advance(1000); e.s.positionSec += 10; e.feed(); };
+  for (let i = 0; i < 37; i++) seekStep(); // 46.25 s (1.25 each); 37 x 1.667 would be 61.7
+  assert.equal(count(h, 'play_minutes'), 0);
+  for (let i = 0; i < 11; i++) seekStep(); // 48 x 1.25 = 60
+  assert.equal(count(h, 'play_minutes'), 1);
+});
+
+test('R2 H17: the CLOSING sample (ended, paused) is clamped too: a seek to the end while playing credits at most the wall time', () => {
+  for (const status of ['ended', 'paused']) {
+    const h = harness();
+    const e = engine(h);
+    e.start();
+    e.play(58);
+    h.advance(1000);
+    e.hb.sample({ ...e.s, status, positionSec: 240 }); // 182 s of song in 1 s of wall time
+    assert.equal(count(h, 'play_minutes'), 0, `${status}: 58 + 1.25 s, not 58 + 182`);
+  }
+});
+
 // ─── play_start ─────────────────────────────────────────────────────────────
+
+test('R2 H13: the 60 s play_start gap is per PAGE: a new heartbeat (next song, Retry) 1 s later is the same session', () => {
+  const h = harness();
+  const a = engine(h);
+  a.start(); a.play(1);
+  a.hb.stop();
+  const b = engine(h); // the next song on the same page
+  b.start(); b.play(1);
+  assert.equal(count(h, 'play_start'), 1);
+  b.pause(); b.idle(59); b.start(); b.play(1); // 61 s after the first
+  assert.equal(count(h, 'play_start'), 2);
+});
 
 test('play_start fires when audio REALLY starts, not on the tap (a refused or primed play sends nothing)', () => {
   const h = harness();
@@ -485,6 +536,23 @@ test('set_list_add: a burst of adds is one event; no props', () => {
   h.pe.setListAdd();
   h.settle();
   assert.deepEqual(h.sent, [['set_list_add', {}]]);
+});
+
+test('R2 H3/H4: each debounced control settles under its OWN key: loop, speed, a part and set list in one window all arrive', () => {
+  const h = harness();
+  h.pe.loopSet({ startSec: 1, endSec: 5 });
+  h.pe.speed(0.9);
+  h.pe.mute('drums', true);
+  h.pe.mute('bass', true);
+  h.pe.setListAdd();
+  h.settle();
+  assert.deepEqual(h.sent, [
+    ['loop_set', {}],
+    ['speed_change', { rate: '90' }],
+    ['part_mute', { part: 'drums' }],
+    ['part_mute', { part: 'bass' }],
+    ['set_list_add', {}],
+  ]);
 });
 
 test('each debounced event is capped at 20 per page', () => {

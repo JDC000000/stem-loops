@@ -34,6 +34,8 @@ export const PRACTICE_EVENT_NAMES = Object.keys(PRACTICE_EVENT_PROPS) as Practic
 
 /** The most events one POST /api/events may carry (the page flushes in batches of this size). */
 export const MAX_EVENTS_PER_BATCH = 20;
+/** POST /api/events body cap: 20 events of the longest name and prop are under 1 KB; 4 KB is generous and bounded. */
+export const MAX_BODY_CHARS = 4096;
 /** The longest prop the database accepts (CHECK in migration 046). Every listed value is shorter. */
 export const MAX_PROP_LEN = 16;
 

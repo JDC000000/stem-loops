@@ -22,15 +22,14 @@ import * as Sentry from '@sentry/nextjs';
 import { getUser } from '@/lib/auth/supabase';
 import { clientIp, hashIp } from '@/lib/client-ip';
 import { admitEventsIp, admitEventsUser } from '@/lib/events-rate-limit';
-import { parseEventBatch } from '@/lib/practice-allowlist';
+import { MAX_BODY_CHARS, parseEventBatch } from '@/lib/practice-allowlist';
 import { insertPracticeEvents, practiceAnonHash } from '@/lib/practice-events-server';
 import { crossOriginRefusal } from '@/lib/same-origin';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
-
-/** 20 events of the longest name and prop are under 1 KB; 4 KB is generous and bounded. */
-export const MAX_BODY_CHARS = 4096;
+// A route file may export only HTTP handlers and route config (next build refuses anything
+// else), so the body cap lives in lib/practice-allowlist.ts.
 
 const NO_STORE = { 'Cache-Control': 'private, no-store' } as const;
 const answer = (status: number) => new NextResponse(null, { status, headers: NO_STORE });

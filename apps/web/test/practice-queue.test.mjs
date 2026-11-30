@@ -164,3 +164,16 @@ test('production default without sendBeacon (old browser, server render): nothin
 test('the page singleton is a real queue', () => {
   for (const k of ['enqueue', 'flush', 'size']) assert.equal(typeof PQ.practiceQueue[k], 'function', k);
 });
+
+test('a near-miss prop (a listed word with something around it) is dropped before it is queued (R2 A1)', () => {
+  const h = harness();
+  for (const [name, prop] of [
+    ['play_start', 'no-3f2b9c1e'], ['play_minutes', 'yes1'], ['play_start', 'xno'],
+    ['speed_change', '75x'], ['speed_change', '1000'], ['part_mute', 'drums/abc'], ['part_mute', 'kickdrums'],
+    ['chords_view', 'simple!'], ['chords_view', 'detail'], ['play_start', ''],
+  ]) h.q.enqueue(name, prop);
+  assert.equal(h.q.size(), 0);
+  assert.equal(h.ticks.length, 0, 'nothing queued, so no tick started');
+  h.q.enqueue('part_mute', 'drums');
+  assert.equal(h.q.size(), 1, 'the exact word is still queued');
+});

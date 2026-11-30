@@ -165,6 +165,15 @@ test('the anonymous hash is keyed with IP_HASH_KEY (not a bare hash anyone can r
 
 // ─── validation (all before the session and the database) ───────────────────
 
+/** A listed word with something added before, after or around it, or re-cased: all OFF the list. */
+const NEAR_MISS_PROPS = [
+  ['play_start', 'no-3f2b9c1e'], ['play_start', 'yes1'], ['play_start', 'xno'], ['play_start', ''], ['play_start', 'Yes'],
+  ['play_minutes', 'yes-0d5e6f7a'], ['play_minutes', 'nope'], ['play_minutes', 'ayes'],
+  ['speed_change', '75x'], ['speed_change', '1000'], ['speed_change', '9'], ['speed_change', ' 90'],
+  ['part_mute', 'drums/abc'], ['part_mute', 'kickdrums'], ['part_mute', 'drum'], ['part_mute', 'bass '],
+  ['chords_view', 'simple!'], ['chords_view', 'nosimple'], ['chords_view', 'detail'],
+];
+
 test('bad bodies: 400, nothing stored, the session never read', async () => {
   const id = '3f2b9c1e-8a7d-4e2f-9b1c-0d5e6f7a8b9c';
   const cases = [
@@ -190,6 +199,9 @@ test('bad bodies: 400, nothing stored, the session never read', async () => {
     ['event is null', { body: { events: [null] } }],
     ['event is an array', { body: { events: [['loop_set', null]] } }],
     ['one bad event spoils the batch', { body: batch(ev('loop_set', null), ev('play_start', id)) }],
+    // R2 A1: a listed word with anything around it is off the list (EXACT match, not a prefix,
+    // suffix or substring). Each still fits the DB's 16 characters, so only this check stops it.
+    ...NEAR_MISS_PROPS.map(([name, prop]) => [`near miss ${name} ${JSON.stringify(prop)}`, { body: batch(ev(name, prop)) }]),
   ];
   for (const [label, c] of cases) {
     const r = await route.POST(req(c.body, { raw: !!c.raw }));
@@ -200,8 +212,13 @@ test('bad bodies: 400, nothing stored, the session never read', async () => {
   assert.equal(ev0().getUser, 0);
 });
 
+test('the route file exports only a handler and route config (next build refuses any other export)', () => {
+  // R2: `export const MAX_BODY_CHARS` here broke `next build` ("not a valid Route export field").
+  assert.deepEqual(Object.keys(route).sort(), ['POST', 'dynamic', 'runtime']);
+});
+
 test('a body over 4096 characters is 413 before it is parsed; 4096 is read', async () => {
-  assert.equal(route.MAX_BODY_CHARS, 4096);
+  assert.equal(AL.MAX_BODY_CHARS, 4096);
   const pad = (n) => JSON.stringify(batch(ev('loop_set', null))).replace('{', '{' + ' '.repeat(n));
   const base = pad(0).length;
   assert.equal((await route.POST(req(pad(4096 - base), { raw: true }))).status, 204);
@@ -376,6 +393,17 @@ test('isAllowedEvent: only OWN event names; an inherited one is never on the lis
   }
   assert.equal(AL.isAllowedEvent(42, 'yes'), false);
   assert.equal(AL.isAllowedEvent('play_start', 'yes'), true);
+});
+
+test('isAllowedEvent: a prop must EQUAL a listed word (R2 A1: no prefix, suffix, substring or case match)', () => {
+  for (const [name, prop] of NEAR_MISS_PROPS) {
+    assert.ok(prop.length <= AL.MAX_PROP_LEN, 'each near miss fits the DB column, so only the list stops it');
+    assert.equal(AL.isAllowedEvent(name, prop), false, `${name} ${JSON.stringify(prop)}`);
+    assert.equal(AL.parseEventBatch(batch(ev(name, prop))), null, `${name} ${JSON.stringify(prop)}`);
+  }
+  for (const [name, values] of Object.entries(AL.PRACTICE_EVENT_PROPS)) {
+    for (const v of values ?? [null]) assert.equal(AL.isAllowedEvent(name, v), true, `${name} ${v}`);
+  }
 });
 
 test('parseEventBatch returns fresh {name, prop} objects (nothing else carried through)', () => {

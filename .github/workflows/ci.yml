@@ -530,15 +530,15 @@ jobs:
     runs-on: ubuntu-latest
     # Audit F-G3 step 1 (PLATFORM-AUDIT v1.2). PULL REQUESTS GET NO STRIPE SECRET.
     # Any PR branch could run code in this job, so on pull_request no secret is
-    # mapped: the script exits 3 ("NOT CHECKED") and RECON_ALLOW_UNCONFIGURED "1"
-    # turns that, and only that, into an honest ::warning:: (no price compared).
+    # mapped: the script always exits 3 ("NOT CHECKED") here, and the step turns
+    # that, and only that, into an honest ::warning:: (no price compared). Exit 1
+    # (drift) and 2 (broken seed) still fail. This is the same effect as
+    # RECON_ALLOW_UNCONFIGURED "1", hard-coded, because that switch must stay
+    # declared exactly once ("0", in the job below):
+    # apps/worker/tests/test_check_credit_pack_prices.py pins that.
     # The real comparison runs on push to v3/main in credit-pack-price-recon-stripe
     # below, which is the only job that maps the Stripe secrets.
     if: github.event_name == 'pull_request'
-    env:
-      # "1" -> exit 3 (and ONLY exit 3) becomes a ::warning:: and the job passes.
-      #        It never forgives exit 1 (drift) or exit 2 (broken seed, lookup failure).
-      RECON_ALLOW_UNCONFIGURED: "1"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
@@ -551,7 +551,7 @@ jobs:
         run: |
           rc=0
           python scripts/check_credit_pack_prices.py || rc=$?
-          if [ "$rc" -eq 3 ] && [ "$RECON_ALLOW_UNCONFIGURED" = "1" ]; then
+          if [ "$rc" -eq 3 ]; then
             echo "::warning title=Credit pack price recon NOT RUN on PRs::pull_request runs get no Stripe secret (audit F-G3); no prices were compared. The comparison runs on push to v3/main (credit-pack-price-recon-stripe, environment ci-stripe)."
             exit 0
           fi

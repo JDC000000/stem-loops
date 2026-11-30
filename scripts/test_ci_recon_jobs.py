@@ -1,7 +1,8 @@
 """Pins the audit F-G3 step 1 shape of the two credit-pack recon jobs in .github/workflows/ci.yml.
 
 Plain-text parse (stdlib only: the CI step that runs scripts/test_*.py installs nothing and allows no skips).
-- credit-pack-price-recon (pull_request only): maps NO secret, RECON_ALLOW_UNCONFIGURED "1", references no environment.
+- credit-pack-price-recon (pull_request only): maps NO secret, references no environment, forgives exit 3 (only) itself; it does
+  not declare RECON_ALLOW_UNCONFIGURED, which stays declared exactly once ("0"; apps/worker/tests/test_check_credit_pack_prices.py).
 - credit-pack-price-recon-stripe (push to v3/main only): environment ci-stripe, the 4 Stripe secrets, RECON_ALLOW_UNCONFIGURED "0".
 - both pin their pip install with ==.
 The run blocks are executed under bash with a stub `python` to prove that only exit 3 is forgiven, and only on the PR job.
@@ -82,8 +83,9 @@ class ReconJobs(unittest.TestCase):
     def test_pr_job_runs_on_pull_request_only(self):
         self.assertRegex(code(self.pr), re.compile(r"^    if: github\.event_name == 'pull_request'\s*$", re.M))
 
-    def test_pr_job_forgives_unconfigured(self):
-        self.assertEqual(env_value(self.pr, "RECON_ALLOW_UNCONFIGURED"), "1")
+    def test_switch_declared_once_in_the_stripe_job(self):
+        self.assertIsNone(env_value(self.pr, "RECON_ALLOW_UNCONFIGURED"))
+        self.assertEqual(len(re.findall(r"^\s+RECON_ALLOW_UNCONFIGURED:", code(CI.read_text()), re.M)), 1)
 
     def test_stripe_job_never_on_pull_request(self):
         m = re.search(r"^    if: (.*)$", code(self.st), re.M)
@@ -107,25 +109,36 @@ class ReconJobs(unittest.TestCase):
             pkgs = re.findall(r"'([^']+)'", lines[0])
             self.assertEqual(sorted(pkgs), ["psycopg[binary]==3.3.9", "stripe==17.1.0"], (name, lines[0]))
 
-    def _run(self, job, rc, allow):
+    def _run(self, job, rc, allow=""):
         (block,) = run_blocks(job)
         with tempfile.TemporaryDirectory() as d:
             stub = Path(d) / "python"
             stub.write_text(f"#!/usr/bin/env bash\nexit {rc}\n")
             stub.chmod(0o755)
-            env = {"PATH": f"{d}:{os.environ['PATH']}", "RECON_ALLOW_UNCONFIGURED": allow}
+            env = {"PATH": f"{d}:{os.environ['PATH']}"}
+            if allow is not None:
+                env["RECON_ALLOW_UNCONFIGURED"] = allow
             return subprocess.run(["bash", "-e", "-c", block], env=env, capture_output=True, text=True)
 
-    def test_run_blocks_forgive_only_exit_3_when_allowed(self):
-        for job, allow in ((self.pr, env_value(self.pr, "RECON_ALLOW_UNCONFIGURED")),
-                           (self.st, env_value(self.st, "RECON_ALLOW_UNCONFIGURED"))):
+    def test_pr_run_block_forgives_only_exit_3(self):
+        # whatever the switch says (unset, "0", "1"): the PR job forgives 3 and nothing else
+        for allow in (None, "0", "1"):
             for rc in (0, 1, 2, 3):
                 with self.subTest(allow=allow, rc=rc):
-                    p = self._run(job, rc, allow)
-                    want = 0 if rc == 0 or (rc == 3 and allow == "1") else rc
-                    self.assertEqual(p.returncode, want, p.stdout + p.stderr)
-                    if rc == 3 and allow == "1":
-                        self.assertIn("::warning title=Credit pack price recon NOT RUN", p.stdout)
+                    p = self._run(self.pr, rc, allow)
+                    self.assertEqual(p.returncode, 0 if rc in (0, 3) else rc, p.stdout + p.stderr)
+                    if rc == 3:
+                        self.assertIn("::warning title=Credit pack price recon NOT RUN on PRs", p.stdout)
+
+    def test_stripe_run_block_as_shipped_forgives_nothing(self):
+        allow = env_value(self.st, "RECON_ALLOW_UNCONFIGURED")
+        for rc in (0, 1, 2, 3):
+            with self.subTest(rc=rc):
+                self.assertEqual(self._run(self.st, rc, allow).returncode, rc)
+        # and the switch still means what it says: "1" forgives exit 3 only
+        for rc, want in ((3, 0), (1, 1), (2, 2)):
+            with self.subTest(allow="1", rc=rc):
+                self.assertEqual(self._run(self.st, rc, "1").returncode, want)
 
 
 if __name__ == "__main__":

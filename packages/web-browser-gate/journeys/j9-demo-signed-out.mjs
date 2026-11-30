@@ -21,7 +21,7 @@ const VIEWPORTS = [
   { width: 360, height: 800 },
 ];
 
-async function makeDemo(j) {
+export async function makeDemo(j) {
   const system = mintUser('j9-demo-system');
   const { ctx } = await newContext({ user: system });
   const page = await ctx.newPage();

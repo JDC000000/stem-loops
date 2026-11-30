@@ -404,7 +404,9 @@ jobs:
         # unittest exits 0 on "Ran 0 tests"). Raise the floor when tests are added.
         # #465 F1: floor 236 = 241 tests on v3/main at 2026-11-25 minus 5 (agent_readonly_guard 13,
         # chord_chip_path_gate 22, ci_green_gate 91, or4_merge 104, settings_deny 11).
-        timeout-minutes: 5
+        # 5 -> 10 min (session-merge v2.1, Jon LEDGER-25A row 83 covers ci.yml): unittest discover also runs
+        # scripts/test_session_merge.py (~124 offline tests incl. full 121-poll CI-watch timeouts), which hit 5 min.
+        timeout-minutes: 10
         run: |
           set -euo pipefail
           for f in scripts/test_or4_merge.py scripts/test_chord_chip_path_gate.py \

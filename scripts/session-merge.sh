@@ -114,7 +114,7 @@ runs_of(){ # $1 sha → $TMP/cr.json = every check-run of the commit (per_page=1
   local p=1 n; rm -f "$TMP"/crp.*.json
   while :; do g "repos/$R/commits/$1/check-runs?per_page=100&page=$p" --jq '.check_runs' > "$TMP/crp.$p.json" || return 1
     n=$(jq 'length' "$TMP/crp.$p.json") || return 1; [ "$n" -lt 100 ] && break; p=$((p+1)); [ "$p" -gt 20 ] && return 1; done
-  jq -s 'add' "$TMP"/crp.*.json > "$TMP/cr.json"; }
+  if [ "$p" = 1 ]; then cp "$TMP/crp.1.json" "$TMP/cr.json"; else jq -s 'add' "$TMP"/crp.*.json > "$TMP/cr.json"; fi; }
 ci_once(){ # ONE read, no wait → "green N" (≥10 runs, none running, every required check present by name with conclusion success, no
   # failing run) | "red <conclusions>" (complete: none running, ≥10 runs, every required name present) | "red-partial <conclusions>"
   # (a completed failing run while CI is not complete) | "pending N [missing:…]" | "unknown read-error"

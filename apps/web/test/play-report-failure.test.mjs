@@ -36,6 +36,7 @@ const SUMMARY = {
   httpStatuses: [],
   body: 0,
   storageOrigins: ['https://acct.r2.cloudflarestorage.com'],
+  retries: 12,
 };
 
 test('reports a FETCH_NETWORK failure once, under a fixed fingerprint, with counts and origins only', async () => {
@@ -47,6 +48,7 @@ test('reports a FETCH_NETWORK failure once, under a fixed fingerprint, with coun
     assert.equal(calls[0].ctx.level, 'error');
     assert.equal(calls[0].ctx.extra.listed, 6);
     assert.equal(calls[0].ctx.extra.network, 6);
+    assert.equal(calls[0].ctx.extra.retries, 12, '#551: the retry count reaches the one report');
     assert.deepEqual(calls[0].ctx.extra.storageOrigins, ['https://acct.r2.cloudflarestorage.com']);
     assert.equal(logs.length, 1, 'the console line exists whether or not a DSN is configured');
     assert.match(logs[0], /FETCH_NETWORK/);

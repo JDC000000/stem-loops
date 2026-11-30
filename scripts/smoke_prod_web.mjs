@@ -6,13 +6,14 @@
 // scripts/SMOKE-TEST-README.md ("Post-merge production web smoke").
 //
 //   EXPECT_DPL=dpl_... node scripts/smoke_prod_web.mjs     # https://stem-loops.com
-//   SMOKE_BASE_URL=https://<preview>.vercel.app node scripts/smoke_prod_web.mjs
+//   EXPECT_DPL=dpl_... SMOKE_BASE_URL=https://<preview>.vercel.app node scripts/smoke_prod_web.mjs
 //
 // BUILD IDENTITY: every HTML page Next serves carries the Vercel deployment id on its asset URLs
-// (`?dpl=dpl_...`). The script FAILs if a page carries none, or the pages disagree, and, when
-// EXPECT_DPL is set, unless every page carries exactly that id. Without EXPECT_DPL a green run
-// proves the site is up and consistent, NOT that it is the merge commit's build; the Total line
-// says so. The site exposes no git SHA, so EXPECT_SHA alone can only SKIP.
+// (`?dpl=dpl_...`). The script FAILs if a page carries none, or the pages disagree, or any page
+// carries an id other than EXPECT_DPL. EXPECT_DPL is REQUIRED (platform audit F-V1 i): unset or
+// empty is a config error (exit 2) before any GET, because a run without it would prove only that
+// the site is up and consistent, not that it serves the merge commit's build. There is no opt-out.
+// The site exposes no git SHA, so EXPECT_SHA can only SKIP and never replaces EXPECT_DPL.
 //
 // READ-ONLY BY CONSTRUCTION: every request is a GET with no credential, no cookie and no body.
 // No sign-in, no POST, no job creation, no spend. The one helper that talks to the network
@@ -20,7 +21,8 @@
 //
 // Dependencies: none (global fetch). Node >= 18.
 // Exit codes: 0 all PASS/SKIP (and at least one check ran), 1 any FAIL or zero checks ran,
-// 2 bad configuration (SMOKE_BASE_URL, EXPECT_DPL, SMOKE_TIMEOUT_MS or SMOKE_DEADLINE_MS unusable).
+// 2 bad configuration (SMOKE_BASE_URL, SMOKE_TIMEOUT_MS or SMOKE_DEADLINE_MS unusable, or EXPECT_DPL
+//   unset, empty or not a dpl_ id).
 //
 // Bounds: per-request timeout 15 s (SMOKE_TIMEOUT_MS), overall deadline 100 s
 // (SMOKE_DEADLINE_MS): no request is given longer than what is left of the deadline, and a check
@@ -176,6 +178,9 @@ export async function runSmoke({
     return configError(`SMOKE_TIMEOUT_MS must be an integer 1..${MAX_TIMEOUT_MS}`);
   if (!Number.isInteger(deadlineMs) || deadlineMs < 1 || deadlineMs > MAX_DEADLINE_MS)
     return configError(`SMOKE_DEADLINE_MS must be an integer 1..${MAX_DEADLINE_MS}`);
+  // Last config check, so a bad URL or bound is still named first. No opt-out (audit F-V1 i).
+  if (!expectDpl)
+    return configError('EXPECT_DPL is required: set it to the Vercel deployment id (dpl_...) of the merge commit (SMOKE-TEST-README.md, step 2)');
   // `only` is a list of check-name prefixes (tests only; no env var reaches it).
   const want = (name) => !only || only.some((o) => name.startsWith(o));
   const t0 = Date.now();
@@ -239,7 +244,7 @@ export async function runSmoke({
     }
   }
 
-  log(`stem-loops production web smoke (read-only GETs)\n  target: ${base}\n  expect: ${expectDpl || '(EXPECT_DPL unset: build identity NOT verified)'}${expectSha ? ` / sha ${clean(expectSha)}` : ''}\n`);
+  log(`stem-loops production web smoke (read-only GETs)\n  target: ${base}\n  expect: ${expectDpl}${expectSha ? ` / sha ${clean(expectSha)}` : ''}\n`);
 
   // Every HTML page's deployment id(s), for the build-identity check.
   const builds = []; // { path, dpls: string[], buildId }
@@ -384,11 +389,8 @@ export async function runSmoke({
     must(ids.length === 1, `pages disagree on the deployment: ${builds.map((b) => `${b.path}=${b.dpls[0]}`).join(', ')}`);
     observedDpl = ids[0];
     const bid = [...new Set(builds.map((b) => b.buildId).filter(Boolean))].join(',') || '(none seen)';
-    if (expectDpl) {
-      must(observedDpl === expectDpl, `serving ${observedDpl}, expected ${expectDpl} (stale or failed build?)`);
-      return `all ${builds.length} page(s) on ${observedDpl} = EXPECT_DPL (buildId ${bid})`;
-    }
-    return `all ${builds.length} page(s) on ${observedDpl} (buildId ${bid}); EXPECT_DPL unset, so NOT compared`;
+    must(observedDpl === expectDpl, `serving ${observedDpl}, expected ${expectDpl} (stale or failed build?)`);
+    return `all ${builds.length} page(s) on ${observedDpl} = EXPECT_DPL (buildId ${bid})`;
   });
 
   if (expectSha && want('deployed SHA')) {
@@ -404,7 +406,7 @@ export async function runSmoke({
   }
   const verified = expectDpl && observedDpl === expectDpl;
   log(`\nTotal: ${c('PASS')} PASS, ${c('FAIL')} FAIL, ${c('SKIP')} SKIP; ${requests} GET(s) in ${((Date.now() - t0) / 1000).toFixed(1)} s` +
-    `; build ${verified ? `VERIFIED (${expectDpl})` : expectDpl ? 'NOT verified (EXPECT_DPL mismatch or unread)' : 'NOT verified (set EXPECT_DPL)'}`);
+    `; build ${verified ? `VERIFIED (${expectDpl})` : 'NOT verified (EXPECT_DPL mismatch or unread)'}`);
   return { results, code: c('FAIL') ? 1 : 0 };
 }
 

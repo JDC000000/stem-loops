@@ -1311,6 +1311,7 @@ const item = (i, state, job) => ({ item_id: `i${i}`, position: i, source: 'demo'
 test('B2: the ⋯ menu offers "Add to <last-used list>" (one tap adds this song) and "Add to set list…"', async () => {
   await withDom(async (dom) => {
     setMedia(false);
+    dom.window.document.cookie = 'sb-test-auth-token=x'; // signed in: QA-04 (#555) reads set lists only with a session cookie
     const f = stubFetch((url, init) =>
       url.startsWith('/api/set-lists?job=') ? [200, { lists: [{ id: LIST_ID, name: 'JAMS', song_count: 2, updated_at: '2026-11-22T00:00:00Z', has_job: false }] }]
         : init.method === 'POST' ? [201, { item_id: 'x', added: true }] : [404, {}]);
@@ -1338,6 +1339,7 @@ test('B2: the ⋯ menu offers "Add to <last-used list>" (one tap adds this song)
 test('B2: "Add to set list…" opens a checklist (ticked where the song already is); signed out it says to sign in', async () => {
   await withDom(async (dom) => {
     setMedia(false);
+    dom.window.document.cookie = 'sb-test-auth-token=x'; // signed in: QA-04 (#555) reads set lists only with a session cookie
     let signedIn = true;
     const f = stubFetch((url) => (!signedIn ? [401, {}] : url.startsWith('/api/set-lists?job=')
       ? [200, { lists: [{ id: LIST_ID, name: 'JAMS', song_count: 1, updated_at: 'x', has_job: true }, { id: 'b', name: 'Gig', song_count: 0, updated_at: 'x', has_job: false }] }]

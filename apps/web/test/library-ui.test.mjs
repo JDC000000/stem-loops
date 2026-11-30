@@ -17,6 +17,9 @@ import { fileURLToPath } from 'node:url';
 import { buildModuleGraph } from './helpers/module-graph.mjs';
 import { setNativeValue, withDom } from './helpers/dom.mjs';
 
+/** A Supabase session cookie. Without one the page shows signed out and makes no request (QA-04, #555). */
+const SESSION_COOKIE = 'sb-test-auth-token=x';
+
 const WEB = join(dirname(fileURLToPath(import.meta.url)), '..');
 const read = (p) => readFileSync(join(WEB, p), 'utf8');
 
@@ -65,6 +68,7 @@ function stubAssign(dom) {
   return { went, restore: () => { loc.assign = real; } };
 }
 async function mountPage(dom) {
+  dom.window.document.cookie = SESSION_COOKIE; // signed in: QA-04 (#555) reads only with a session cookie
   await dom.mount(React.createElement(HistoryPage));
   await dom.act(() => new Promise((r) => setTimeout(r, 0)));
   await dom.act();

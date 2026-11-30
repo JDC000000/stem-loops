@@ -11,6 +11,7 @@ import {
   type ListedSong,
 } from '@/lib/library';
 import { LibraryList } from '@/components/library/LibraryList';
+import { mayBeSignedIn } from '@/lib/session-hint';
 
 type LibraryState =
   | { kind: 'loading' }
@@ -30,6 +31,12 @@ export default function HistoryPage() {
 
   useEffect(() => {
     setBrowser(getHistoryEntries());
+    // QA-04 (#555): signed out (no session cookie), this browser's songs only, and no
+    // GET /api/library that could only answer 401.
+    if (!mayBeSignedIn()) {
+      setLib({ kind: 'signed_out' });
+      return undefined;
+    }
     const ac = new AbortController();
     (async () => {
       try {

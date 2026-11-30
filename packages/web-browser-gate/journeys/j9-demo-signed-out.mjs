@@ -174,6 +174,26 @@ export default async function run() {
       await page.goto(`/demo/${demoId}`);
       const ok = await page.waitForSelector('[data-testid="player"]', { timeout: 30_000 }).then(() => true, () => false);
       j.check('/demo/<id> opens the player signed out', ok && !page.url().includes('/login'), page.url());
+
+      // QA-04 (#555): signed out, the ⋯ menu (set lists), /history and /sets make no
+      // owner-scoped read: each could only answer 401, which the browser logs as an error.
+      const owned = [];
+      const onOwned = (rq) => {
+        const path = new URL(rq.url()).pathname;
+        if (path === '/api/set-lists' || path === '/api/library') owned.push(`${rq.method()} ${path}`);
+      };
+      page.on('request', onOwned);
+      await page.locator('[data-testid="player-more"]').click().catch(() => {});
+      const menu = await page.locator('[data-testid="player-add-to-set"]').waitFor({ timeout: 10_000 }).then(() => true, () => false);
+      await sleep(500);
+      await page.goto('/history');
+      const hist = await page.locator('[data-testid="history-sign-in"], [data-testid="song-title"]').first().waitFor({ timeout: 15_000 }).then(() => true, () => false);
+      await page.goto('/sets');
+      const sets = await page.locator('[data-testid="sets-demo"]').waitFor({ timeout: 15_000 }).then(() => true, () => false);
+      await sleep(500);
+      page.off('request', onOwned);
+      j.check('QA-04 signed out: the ⋯ menu, /history and /sets render', menu && hist && sets, `menu ${menu}, /history ${hist}, /sets ${sets}`);
+      j.check('QA-04 signed out: no GET /api/set-lists or /api/library (no 401 in the console)', owned.length === 0, owned.join(', ') || 'none');
       await page.goto(`/jobs/${demoId}`);
       const ok2 = await page.waitForSelector('[data-testid="player"]', { timeout: 30_000 }).then(() => true, () => false);
       j.check('/jobs/<demo id> opens the player signed out (no /login redirect)', ok2 && !page.url().includes('/login'), page.url());

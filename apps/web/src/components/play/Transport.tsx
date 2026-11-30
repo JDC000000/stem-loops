@@ -218,6 +218,13 @@ export function describeTarget(el: EventTarget | null): TargetInfo | null {
 
 /** "⟲": back to the start of the section (or loop) being played (D4, Jon 2026-11-21). */
 export const RESTART_LABEL = 'Back to the start of this section';
+/** "⟲" once the song has ended and no loop is on: it goes to 0:00 (QA-09, #555). */
+export const RESTART_SONG_LABEL = 'Back to the start of the song';
+
+/** ⟲'s name: the song's start once it has ended (no loop band), else this section's. */
+export function restartLabel(status: TransportStatus, looping: boolean): string {
+  return status === 'ended' && !looping ? RESTART_SONG_LABEL : RESTART_LABEL;
+}
 
 /** The seek line's readout under the bar: "0:53" and "-2:41". */
 export function remainingText(positionSec: number, durationSec: number): string {
@@ -462,8 +469,8 @@ export function Transport({
           <button
             type="button"
             className={s.restart}
-            aria-label={RESTART_LABEL}
-            title={RESTART_LABEL}
+            aria-label={restartLabel(status, loopBand !== null)}
+            title={restartLabel(status, loopBand !== null)}
             disabled={!aff.seekable}
             onClick={onRestart}
             data-testid="transport-restart"

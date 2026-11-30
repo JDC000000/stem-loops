@@ -278,6 +278,17 @@ test('#589 SNAPSHOT: reads the element\'s muted/volume, the track, and the peak 
   assert.equal(SNAPSHOT().peak, 0);
 });
 
+test('#589: only a link INTO a MediaStream destination gets a tap (speakers and plain nodes do not)', () => {
+  install();
+  const ctx = new window.AudioContext();
+  const g = ctx.createGain();
+  g.connect(ctx.destination);
+  g.connect(ctx.createGain());
+  assert.equal(ctx.analysers?.length ?? 0, 0);
+  g.connect(ctx.createMediaStreamDestination());
+  assert.equal(ctx.analysers.length, 1);
+});
+
 test('#589 SNAPSHOT: trackOn needs an audio track that is BOTH enabled and live', () => {
   install();
   const { dest } = phoneRoute();
@@ -340,14 +351,16 @@ test('#589 SNAPSHOT: the feeder of an OLDER context is never read after a rebuil
 
 test('#589 SNAPSHOT: two nodes feeding the same stream → the larger peak; a dropped link is not read', () => {
   install();
-  const { ctx, bus, dest } = phoneRoute(0.2);
+  const { ctx, bus, dest } = phoneRoute(0.5);
   const b2 = ctx.createGain();
-  b2.level = 0.5;
+  b2.level = 0.2;
   b2.connect(dest);
-  assert.ok(Math.abs(SNAPSHOT().peak - 0.5) < 1e-6);
-  b2.disconnect(dest); // the link goes; its tap stays wired but must not be read
-  assert.ok(Math.abs(SNAPSHOT().peak - 0.2) < 1e-6);
-  bus.disconnect();
+  assert.ok(Math.abs(SNAPSHOT().peak - 0.5) < 1e-6, 'the larger, not the last');
+  b2.level = 0.7;
+  bus.disconnect(dest); // that link goes; its tap stays wired but must not be read
+  bus.level = 0.9;
+  assert.ok(Math.abs(SNAPSHOT().peak - 0.7) < 1e-6);
+  b2.disconnect();
   assert.ok(Number.isNaN(SNAPSHOT().peak), 'nothing feeds the stream any more');
 });
 

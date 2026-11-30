@@ -340,6 +340,8 @@ test('audibleAt: every term — unmuted, volume ≥ 0.5, track on, peak > 0.01 �
   assert.equal(audibleAt(S({ elVolume: 0.5 })), true, 'volume at the floor');
   assert.equal(audibleAt(S({ elVolume: NaN })), false, 'volume not read');
   assert.equal(audibleAt(S({ elVolume: undefined })), false);
+  assert.equal(audibleAt(S({ elVolume: Infinity })), false, 'a non-finite volume is not a reading');
+  assert.equal(audibleAt(S({ elVolume: '1' })), false, 'only a number counts');
   assert.equal(audibleAt(S({ trackOn: false })), false, 'track disabled / ended');
   assert.equal(audibleAt(S({ trackOn: null })), false, 'no track read');
   assert.equal(audibleAt(S({ trackOn: 1 })), false, 'only a real true counts');

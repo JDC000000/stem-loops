@@ -86,7 +86,7 @@ export const AUDIO_PROBE = () => {
     N.prototype.connect = function (target, ...a) {
       const MSD = window.MediaStreamAudioDestinationNode;
       const kind = MSD && target instanceof MSD ? 'stream' : target && target === this.context?.destination ? 'dest' : null;
-      const link = kind ? { node: this, target, kind, tap: null } : null;
+      const link = kind ? { node: this, target, kind } : null;
       if (link) st.links.push(link);
       const r = origConnect.call(this, target, ...a);
       // #589: a level tap on the node that feeds THIS stream. It hangs off the same node, so it
@@ -138,14 +138,14 @@ export const SNAPSHOT = () => {
   // the signal level on the node(s) feeding exactly that element's stream (never another node).
   let peak = NaN;
   for (const l of mine) {
-    if (!el || l.kind !== 'stream' || l.target.stream !== el.srcObject || typeof l.tap?.getFloatTimeDomainData !== 'function') continue;
+    if (!el || l.target.stream !== el.srcObject || typeof l.tap?.getFloatTimeDomainData !== 'function') continue;
     const buf = new Float32Array(l.tap.fftSize);
     l.tap.getFloatTimeDomainData(buf);
     let m = 0;
     for (const v of buf) if (Math.abs(v) > m) m = Math.abs(v);
     peak = Number.isNaN(peak) ? m : Math.max(peak, m);
   }
-  const tracks = el && typeof el.srcObject?.getAudioTracks === 'function' ? el.srcObject.getAudioTracks() : null;
+  const tracks = el ? el.srcObject.getAudioTracks() : null; // el's srcObject is a fed MediaStream
   return {
     at: Date.now(),
     label: document.querySelector('[data-testid="transport-play"]')?.getAttribute('aria-label') ?? null,

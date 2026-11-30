@@ -62,6 +62,8 @@ async function render(rows) {
       href: li.querySelector('a')?.getAttribute('href'),
       text: li.textContent,
       thumb: li.querySelector('img[data-testid="song-thumb"]'),
+      // Empty, childless <span>s: the countdown's old meta line rendered with nothing in it.
+      emptySpans: [...li.querySelectorAll('span')].filter((x) => x.children.length === 0 && x.textContent === '').length,
     }));
   });
 }
@@ -106,6 +108,11 @@ test('/history signed in: no row shows "deleted in …" (demo, Free 24 h, paid 2
   assert.match(byHref[`/jobs/${LEGACY}`], /Old row/);
   for (const id of [DEMO, MINE, FREE, LEGACY]) {
     assert.doesNotMatch(byHref[`/jobs/${id}`], COUNTDOWN, `row ${id} shows a deletion countdown: ${byHref[`/jobs/${id}`]}`);
+  }
+  // A ready row with no BPM/key and no chip has no meta line left at all (not an empty one
+  // that only held the countdown).
+  for (const item of items.filter((i) => i.href === `/jobs/${FREE}` || i.href === `/jobs/${LEGACY}`)) {
+    assert.equal(item.emptySpans, 0, `${item.href}: an empty meta line is left where the countdown was`);
   }
 });
 

@@ -169,7 +169,8 @@ export async function POST(request: NextRequest) {
         stems !== undefined &&
         (!Array.isArray(stems) ||
           stems.length === 0 ||
-          !stems.every((s: unknown) => VALID_STEMS.has(s as string)))
+          !stems.every((s: unknown) => VALID_STEMS.has(s as string)) ||
+          new Set(stems).size !== stems.length)
       ) {
         return NextResponse.json(
           { error_code: 'UPLOAD_INVALID', message: 'stems must be a non-empty list of supported stems.' },
@@ -488,7 +489,8 @@ export async function POST(request: NextRequest) {
       stems !== undefined &&
       (!Array.isArray(stems) ||
         stems.length === 0 ||
-        !stems.every((s: unknown) => VALID_STEMS.has(s as string)))
+        !stems.every((s: unknown) => VALID_STEMS.has(s as string)) ||
+        new Set(stems).size !== stems.length)
     ) {
       return NextResponse.json(
         { error_code: 'DOWNLOAD_INVALID_URL', message: 'stems must be a non-empty list of supported stems.' },

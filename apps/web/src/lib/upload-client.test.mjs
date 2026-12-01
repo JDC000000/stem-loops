@@ -1,0 +1,169 @@
+// putToR2 retry/status handling (#682). Fake XMLHttpRequest, injected zero-delay backoff; one
+// test injects nothing and drives the production setTimeout default with node's mock timers.
+// upload-client.ts imports '@/lib/error-copy' (itself import-free), so both are transpiled
+// into data: URLs like the other loader-based tests.
+import { test, beforeEach, afterEach, mock } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import ts from 'typescript';
+
+const LIB = dirname(fileURLToPath(import.meta.url));
+const toUrl = (src) =>
+  'data:text/javascript;base64,' +
+  Buffer.from(
+    ts.transpileModule(src, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText,
+  ).toString('base64');
+const ERR_URL = toUrl(readFileSync(join(LIB, 'error-copy.ts'), 'utf8'));
+const { UPLOAD_STORAGE_REJECTED_MSG } = await import(ERR_URL);
+const clientSrc = readFileSync(join(LIB, 'upload-client.ts'), 'utf8').replace(/from ['"]@\/lib\/error-copy['"]/, `from '${ERR_URL}'`);
+const { putToR2 } = await import(toUrl(clientSrc));
+
+const NETWORK_MSG_RE = /^Upload failed after 3 tries\. This is usually a browser extension\/ad-blocker/;
+
+// Scripted outcomes, one per XHR send: a number is an HTTP status, 'error' fires onerror.
+let script;
+let sends;
+class FakeXHR {
+  constructor() { this.upload = {}; this.readyState = 4; this.status = 0; this.statusText = ''; this.responseText = ''; }
+  open() {}
+  setRequestHeader() {}
+  send() {
+    const outcome = script[sends++];
+    queueMicrotask(() => {
+      if (this.upload.onprogress) this.upload.onprogress({ lengthComputable: true, loaded: 50, total: 100 });
+      if (outcome === 'error') return this.onerror();
+      this.status = outcome;
+      this.responseText = '<Error><Code>SlowDown</Code></Error>';
+      this.onload();
+    });
+  }
+}
+const realXHR = globalThis.XMLHttpRequest;
+const realErr = console.error;
+const realInfo = console.info;
+beforeEach(() => {
+  sends = 0;
+  globalThis.XMLHttpRequest = FakeXHR;
+  console.error = () => {};
+  console.info = () => {};
+});
+afterEach(() => {
+  globalThis.XMLHttpRequest = realXHR;
+  console.error = realErr;
+  console.info = realInfo;
+});
+
+const file = { size: 10 };
+function run(outcomes, withDelay = true) {
+  script = outcomes;
+  const progress = [];
+  const delays = [];
+  const delay = async (ms) => { delays.push(ms); };
+  const p = putToR2('https://x.invalid/put', file, 'audio/mpeg', (n) => progress.push(n), withDelay ? delay : undefined);
+  return { p, progress, delays };
+}
+
+test('success on first attempt: one send, no backoff, no reset', async () => {
+  const { p, progress, delays } = run([200]);
+  await p;
+  assert.equal(sends, 1);
+  assert.deepEqual(delays, []);
+  assert.deepEqual(progress, [50]);
+});
+
+test('503 then 200 resolves after exactly 2 attempts with 1.5s backoff', async () => {
+  const { p, delays } = run([503, 200]);
+  await p;
+  assert.equal(sends, 2);
+  assert.deepEqual(delays, [1500]);
+});
+
+for (const status of [500, 502, 504]) {
+  test(`${status} is retried then resolves`, async () => {
+    const { p } = run([status, 200]);
+    await p;
+    assert.equal(sends, 2);
+  });
+}
+
+test('503 x3 rejects with the friendly message after exactly 3 attempts, backoff 1.5s then 3s', async () => {
+  const { p, delays } = run([503, 503, 503]);
+  await assert.rejects(p, (e) => {
+    assert.equal(e.message, UPLOAD_STORAGE_REJECTED_MSG);
+    assert.doesNotMatch(e.message, /ad-blocker|503|<Error>|cloudflare|SlowDown/i);
+    return true;
+  });
+  assert.equal(sends, 3);
+  assert.deepEqual(delays, [1500, 3000]);
+});
+
+test('503, 502, 200 uses the third attempt', async () => {
+  const { p } = run([503, 502, 200]);
+  await p;
+  assert.equal(sends, 3);
+});
+
+for (const status of [403, 404, 400, 501, 301]) {
+  test(`${status} is NOT retried: 1 attempt, friendly message, no backoff`, async () => {
+    const { p, delays, progress } = run([status, 200]);
+    await assert.rejects(p, (e) => e.message === UPLOAD_STORAGE_REJECTED_MSG);
+    assert.equal(sends, 1);
+    assert.deepEqual(delays, []);
+    assert.deepEqual(progress, [50]); // no reset
+  });
+}
+
+test('network error is retried 3 times, then the network/ad-blocker message', async () => {
+  const { p, delays } = run(['error', 'error', 'error']);
+  await assert.rejects(p, (e) => NETWORK_MSG_RE.test(e.message) && e.message !== UPLOAD_STORAGE_REJECTED_MSG);
+  assert.equal(sends, 3);
+  assert.deepEqual(delays, [1500, 3000]);
+});
+
+test('network error then 200 resolves', async () => {
+  const { p } = run(['error', 200]);
+  await p;
+  assert.equal(sends, 2);
+});
+
+test('network error then a 5xx x2 ends with the friendly message (last error wins)', async () => {
+  const { p } = run(['error', 503, 503]);
+  await assert.rejects(p, (e) => e.message === UPLOAD_STORAGE_REJECTED_MSG);
+  assert.equal(sends, 3);
+});
+
+test('progress resets to 0 between attempts (not after the last)', async () => {
+  const { p, progress } = run([503, 503, 503]);
+  await assert.rejects(p);
+  assert.deepEqual(progress, [50, 0, 50, 0, 50]);
+});
+
+test('production default backoff (nothing injected) uses setTimeout 1500 then 3000', async () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    script = [503, 503, 200];
+    let done = false;
+    const p = putToR2('https://x.invalid/put', file, 'audio/mpeg', () => {}).then(() => { done = true; });
+    const flush = async () => { for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r)); };
+    await flush();
+    assert.equal(sends, 1);
+    mock.timers.tick(1499);
+    await flush();
+    assert.equal(sends, 1);
+    mock.timers.tick(1);
+    await flush();
+    assert.equal(sends, 2);
+    mock.timers.tick(2999);
+    await flush();
+    assert.equal(sends, 2);
+    mock.timers.tick(1);
+    await flush();
+    await p;
+    assert.equal(sends, 3);
+    assert.ok(done);
+  } finally {
+    mock.timers.reset();
+  }
+});

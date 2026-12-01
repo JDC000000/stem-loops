@@ -2,11 +2,15 @@
 // landing form keeps the same retry/diagnostics behaviour). Client-only: uses XHR.
 import { UPLOAD_STORAGE_REJECTED_MSG } from '@/lib/error-copy';
 
-type UploadErr = Error & { retriable?: boolean };
+type UploadErr = Error & { retriable?: boolean; storageRejected?: boolean };
+
+// Statuses R2/S3 document as transient; everything else non-2xx is definitive.
+const RETRIABLE_STATUSES = new Set([500, 502, 503, 504]);
 
 // One PUT attempt to R2. Logs real XHR detail (status/statusText/readyState) to the
-// console so a failure is diagnosable, and tags network/timeout errors as retriable
-// while a definitive 4xx/5xx storage rejection is not.
+// console so a failure is diagnosable, and tags network/timeout errors and transient
+// storage statuses (500/502/503/504, e.g. R2 503 SlowDown) as retriable while any other
+// storage rejection (4xx such as an expired presign 403, or other statuses) is not.
 function putOnce(uploadUrl: string, file: File, contentType: string, onProgress: (pct: number) => void, attempt: number): Promise<void> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
@@ -24,7 +28,8 @@ function putOnce(uploadUrl: string, file: File, contentType: string, onProgress:
       const body = (xhr.responseText || '').slice(0, 300);
       console.error('[upload] storage rejected PUT', { attempt, status: xhr.status, statusText: xhr.statusText, readyState: xhr.readyState, body });
       const err: UploadErr = new Error(UPLOAD_STORAGE_REJECTED_MSG);
-      err.retriable = false; // definitive server response — retrying won't help
+      err.storageRejected = true;
+      err.retriable = RETRIABLE_STATUSES.has(xhr.status); // 4xx and other statuses: retrying won't help
       reject(err);
     };
     // status 0 + no body = network/CORS/DNS failure (browser hides the detail).
@@ -46,10 +51,12 @@ function putOnce(uploadUrl: string, file: File, contentType: string, onProgress:
 
 // Upload the file directly to R2 via the presigned PUT URL, with progress.
 // Large real files (50-100MB+) over a real residential connection have more surface
-// for a transient drop, so retry network/timeout failures with backoff (a definitive
-// 4xx/5xx storage rejection is NOT retried). The presign is valid ~15 min, so re-PUTs
+// for a transient drop, so retry network/timeout failures and transient 5xx with backoff (a definitive
+// 4xx or other-status storage rejection is NOT retried; 500/502/503/504 are). The presign is valid ~15 min, so re-PUTs
 // to the same URL are fine. Final failure surfaces a specific, actionable message.
-export async function putToR2(uploadUrl: string, file: File, contentType: string, onProgress: (pct: number) => void): Promise<void> {
+const defaultDelay = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+export async function putToR2(uploadUrl: string, file: File, contentType: string, onProgress: (pct: number) => void, delay: (ms: number) => Promise<void> = defaultDelay): Promise<void> {
   const MAX_ATTEMPTS = 3;
   let lastErr: UploadErr | undefined;
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
@@ -61,10 +68,10 @@ export async function putToR2(uploadUrl: string, file: File, contentType: string
       lastErr = e as UploadErr;
       if (!lastErr.retriable || attempt === MAX_ATTEMPTS) break;
       onProgress(0); // reset the progress bar for the retry
-      await new Promise((r) => setTimeout(r, 1500 * attempt)); // backoff: 1.5s, 3s
+      await delay(1500 * attempt); // backoff: 1.5s, 3s
     }
   }
-  if (lastErr?.retriable) {
+  if (lastErr?.retriable && !lastErr.storageRejected) {
     throw new Error(
       'Upload failed after 3 tries. This is usually a browser extension/ad-blocker blocking r2.cloudflarestorage.com, or a dropped connection — try disabling extensions or switching networks.',
     );

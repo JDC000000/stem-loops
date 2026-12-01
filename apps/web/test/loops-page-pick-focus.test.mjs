@@ -232,3 +232,20 @@ test('production default (nothing injected): focuses the heading without scrolli
     }
   });
 });
+
+test('an invalid paste while a song is already open does not reveal again', async () => {
+  const LoopsView = await loadLoopsView();
+  const { calls, deps } = harness();
+  await withDom(async (dom) => {
+    await dom.mount(React.createElement(LoopsView, { deps }));
+    await settle(dom);
+    await dom.act(() => dom.findAll('[data-testid="lp-song"]')[0].click());
+    await settle(dom);
+    assert.equal(calls.reveal.length, 1);
+    await dom.act(() => setNativeValue(dom.find('#lp-paste-input'), 'not a link'));
+    await dom.act(() => dom.find('form.lp-paste').dispatchEvent(new dom.window.Event('submit', { bubbles: true, cancelable: true })));
+    await settle(dom);
+    assert.ok(dom.find('#lp-paste-error'));
+    assert.equal(calls.reveal.length, 1, 'an invalid paste moved focus');
+  });
+});

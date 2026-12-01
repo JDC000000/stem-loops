@@ -16,6 +16,7 @@ from types import SimpleNamespace
 import pytest
 
 from worker import loop_cutter
+from worker.shutdown import drain
 
 REQ, JOB = "11111111-0000-4000-8000-000000000001", "22222222-0000-4000-8000-000000000002"
 
@@ -131,6 +132,60 @@ def test_default_restart_is_the_consumer_hook(monkeypatch):
     monkeypatch.setattr(consumer, "_restart_process", lambda: called.append(1))
     loop_cutter._default_restart()
     assert called == [1]
+
+
+# ── the drain budget (QA-63) ────────────────────────────────────────────────
+
+
+@pytest.fixture
+def drained(monkeypatch):
+    drain.reset()
+    monkeypatch.setenv("WORKER_DRAIN_SECONDS", "0.05")
+    yield drain
+    drain.reset()
+
+
+def test_drain_budget_expiry_requeues_without_failing_or_restarting(db, hang, drained):
+    restart, calls = _restart_recorder(hang)
+
+    async def run():
+        asyncio.get_running_loop().call_later(0.02, drained.request, "SIGTERM")
+        try:
+            return await loop_cutter.claim_and_cut(restart=restart, wall_seconds=60)
+        finally:
+            hang.set()  # free the stuck thread, else asyncio.run waits 300 s to join it
+
+    assert asyncio.run(run()) is True
+    assert db.row == {"status": "queued", "code": None, "loops": 0}
+    assert calls == []  # the process is exiting anyway; no wall-timeout restart
+
+
+def test_drain_requeue_does_not_overwrite_a_closed_request(db, monkeypatch, hang, drained):
+    def reaped_then_uncut(_j):
+        db.row.update(status="failed", code="REAPED", loops=None)
+        return ["drums"]
+
+    monkeypatch.setattr(loop_cutter, "_uncut_stems", reaped_then_uncut)
+
+    async def run():
+        asyncio.get_running_loop().call_later(0.02, drained.request, "SIGTERM")
+        try:
+            return await loop_cutter.claim_and_cut(wall_seconds=60)
+        finally:
+            hang.set()
+
+    asyncio.run(run())
+    assert db.row == {"status": "failed", "code": "REAPED", "loops": None}
+
+
+def test_cut_finishing_inside_the_drain_budget_is_done(db, monkeypatch, drained):
+    async def fake_cut(_j):
+        drained.request("SIGTERM")
+        return 3
+
+    monkeypatch.setattr(loop_cutter, "_cut_request", fake_cut)
+    assert asyncio.run(loop_cutter.claim_and_cut(wall_seconds=60)) is True
+    assert db.row == {"status": "done", "code": None, "loops": 3}
 
 
 # ── unchanged behaviour ─────────────────────────────────────────────────────

@@ -50,6 +50,7 @@ import sentry_sdk
 from . import tmpdirs
 from .logger import log_structured
 from .pipeline import cut_recorded_loops
+from .shutdown import drain
 from .storage.r2_uploader import download_object, stem_download_r2_key
 
 DATABASE_URL = os.environ.get("DATABASE_URL", "")
@@ -108,7 +109,8 @@ async def claim_and_cut(
     is closed 'failed'/INTERNAL_ERROR (only if still 'running') and `restart` ends the process:
     the hung worker thread cannot be killed. `restart` and `wall_seconds` are injection points
     for tests; by default consumer._restart_process and the env/default budget are used.
-    Drain is NOT bounded here (known residue of #670).
+    Also bounded by the drain budget like jobs: once SIGTERM's budget runs out the request goes
+    back to 'queued' (not failed) for the next worker.
     """
     async with await psycopg.AsyncConnection.connect(DATABASE_URL) as conn:
         row = await (await conn.execute("""
@@ -130,13 +132,18 @@ async def claim_and_cut(
     log_structured("INFO", "loop_request_claimed", request_id=request_id, job_id=job_id)
     budget = _cut_wall_timeout() if wall_seconds is None else wall_seconds
     deadline = asyncio.timeout(budget)
+    drain_cap = drain.budget()
     try:
         # Every scratch dir this creates is removed when the scope ends — the
         # retained stem WAVs are user audio and must not survive the cut.
         with tmpdirs.job_scope():
-            async with deadline:
+            async with deadline, drain_cap:
                 cut = await _cut_request(job_id)
     except TimeoutError as exc:
+        if drain_cap.expired():  # DRAIN (QA-63): out of drain budget, hand the request back
+            log_structured("WARN", "loop_request_released_for_drain", request_id=request_id)
+            await _close_if_running(request_id, "queued", 0)
+            return True
         if not deadline.expired():  # raised BY the cut (e.g. socket.timeout): ordinary failure
             return await _fail_request(request_id, job_id, exc)
         log_structured(

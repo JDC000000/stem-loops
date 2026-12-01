@@ -49,13 +49,13 @@ function putOnce(uploadUrl: string, file: File, contentType: string, onProgress:
   });
 }
 
+const defaultDelay = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
 // Upload the file directly to R2 via the presigned PUT URL, with progress.
 // Large real files (50-100MB+) over a real residential connection have more surface
 // for a transient drop, so retry network/timeout failures and transient 5xx with backoff (a definitive
 // 4xx or other-status storage rejection is NOT retried; 500/502/503/504 are). The presign is valid ~15 min, so re-PUTs
 // to the same URL are fine. Final failure surfaces a specific, actionable message.
-const defaultDelay = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
-
 export async function putToR2(uploadUrl: string, file: File, contentType: string, onProgress: (pct: number) => void, delay: (ms: number) => Promise<void> = defaultDelay): Promise<void> {
   const MAX_ATTEMPTS = 3;
   let lastErr: UploadErr | undefined;

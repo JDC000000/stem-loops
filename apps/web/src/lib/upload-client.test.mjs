@@ -22,7 +22,7 @@ const { putToR2 } = await import(toUrl(clientSrc));
 
 const NETWORK_MSG_RE = /^Upload failed after 3 tries\. This is usually a browser extension\/ad-blocker/;
 
-// Scripted outcomes, one per XHR send: a number is an HTTP status, 'error' fires onerror.
+// Scripted outcomes, one per XHR send: a number is an HTTP status, 'error' fires onerror, 'throw' makes send() throw synchronously.
 let script;
 let sends;
 class FakeXHR {
@@ -31,6 +31,7 @@ class FakeXHR {
   setRequestHeader() {}
   send() {
     const outcome = script[sends++];
+    if (outcome === 'throw') throw new Error('InvalidStateError: bad state');
     queueMicrotask(() => {
       if (this.upload.onprogress) this.upload.onprogress({ lengthComputable: true, loaded: 50, total: 100 });
       if (outcome === 'error') return this.onerror();
@@ -114,6 +115,26 @@ for (const status of [403, 404, 400, 501, 301]) {
     assert.deepEqual(progress, [50]); // no reset
   });
 }
+
+test('status sweep 100..599 (excluding 2xx): retried iff 500/502/503/504, else exactly 1 send', async () => {
+  const RETRIED = new Set([500, 502, 503, 504]);
+  for (let status = 100; status <= 599; status++) {
+    if (status >= 200 && status < 300) continue;
+    const retried = RETRIED.has(status);
+    sends = 0;
+    const { p, delays } = run([status, status, status, 200]);
+    await assert.rejects(p, (e) => e.message === UPLOAD_STORAGE_REJECTED_MSG, `status ${status}`);
+    assert.equal(sends, retried ? 3 : 1, `status ${status} send count`);
+    assert.deepEqual(delays, retried ? [1500, 3000] : [], `status ${status} backoff`);
+  }
+});
+
+test('synchronous send() throw: 1 send, no backoff, not the network/ad-blocker message', async () => {
+  const { p, delays } = run(['throw', 200, 200]);
+  await assert.rejects(p, (e) => /InvalidStateError/.test(e.message) && !NETWORK_MSG_RE.test(e.message) && !/ad-blocker/.test(e.message));
+  assert.equal(sends, 1);
+  assert.deepEqual(delays, []);
+});
 
 test('network error is retried 3 times, then the network/ad-blocker message', async () => {
   const { p, delays } = run(['error', 'error', 'error']);

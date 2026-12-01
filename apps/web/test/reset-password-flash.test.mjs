@@ -179,7 +179,9 @@ test('Dismiss removes the banner', async () => {
     const btn = dom.find('button[aria-label="Dismiss"]');
     assert.ok(btn, 'a Dismiss button is on the banner');
     await dom.act(async () => { btn.click(); });
-    assert.equal(dom.find('[role="status"]'), null);
+    // Compare a primitive: a failing assert.equal on a DOM element makes node inspect the whole
+    // happy-dom graph (2+ GB, SIGKILL, no test name).
+    assert.equal(dom.find('[role="status"]') === null, true, 'banner should be gone after Dismiss');
   });
 });
 

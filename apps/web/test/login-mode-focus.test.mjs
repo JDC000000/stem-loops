@@ -16,6 +16,9 @@ const { React, Form } = await loadLoginFormComponent();
 const mountForm = (dom, props = {}) => dom.mount(React.createElement(Form, props));
 const h1 = (dom) => dom.find('h1');
 const active = () => globalThis.document.activeElement;
+// Identity checks via assert.ok: a failed assert.equal on two happy-dom elements tries to print
+// both whole DOM trees, which takes tens of seconds and hides the real failure behind a timeout.
+const isFocused = (el, what) => assert.ok(active() === el, `${what}: focus is on <${active()?.tagName}>, not where expected`);
 const buttonByText = (dom, text) => dom.findAll('button').find((b) => b.textContent === text);
 const press = (dom, button, label = 'button') => {
   assert.ok(button, `${label} is not on the screen`);
@@ -54,10 +57,10 @@ for (const [name, props, label, title] of CASES) {
       const seen = recordH1Focus();
       const btn = buttonByText(dom, label);
       btn.focus();
-      assert.equal(active(), btn, 'harness: the button has focus before the press');
+      isFocused(btn, 'harness: the button has focus before the press');
       await press(dom, btn, label);
       assert.equal(h1(dom).textContent, title);
-      assert.equal(active(), h1(dom), 'focus is not on the heading');
+      isFocused(h1(dom), 'heading');
       assert.deepEqual(seen, [title], 'the heading took focus once, already showing the new title');
     });
   });
@@ -80,10 +83,10 @@ test('the error "Sign in" button moves focus to the heading, which already reads
       signIn.focus();
       await press(dom, signIn);
       assert.equal(h1(dom).textContent, 'Sign in');
-      assert.equal(active(), h1(dom));
+      isFocused(h1(dom), 'heading');
       assert.deepEqual(seen, ['Sign in']);
-      assert.equal(dom.find('[role="alert"]'), null, 'the error is still on screen');
-      assert.equal(dom.find('[data-testid="signup-sign-in"]'), null, 'the Sign in button is still offered');
+      assert.ok(dom.find('[role="alert"]') === null, 'the error is still on screen');
+      assert.ok(dom.find('[data-testid="signup-sign-in"]') === null, 'the Sign in button is still offered');
     });
   } finally {
     globalThis.fetch = realFetch;
@@ -95,8 +98,7 @@ for (const initialMode of ['signin', 'signup', 'reset']) {
     await withDom(async (dom) => {
       const seen = recordH1Focus();
       await mountForm(dom, { initialMode });
-      assert.notEqual(active(), h1(dom));
-      assert.equal(active(), globalThis.document.body);
+      isFocused(globalThis.document.body, 'first render');
       assert.deepEqual(seen, []);
     });
   });
@@ -106,7 +108,7 @@ test('first render with an initialError does not move focus', async () => {
   await withDom(async (dom) => {
     const seen = recordH1Focus();
     await mountForm(dom, { initialError: 'auth_signin_link_failed' });
-    assert.equal(active(), globalThis.document.body);
+    isFocused(globalThis.document.body, 'first render');
     assert.deepEqual(seen, []);
   });
 });
@@ -118,7 +120,7 @@ test('typing in a field does not move focus to the heading', async () => {
     const email = dom.find('input[type="email"]');
     email.focus();
     await dom.act(async () => { typeInto(email, 'jon@example.com'); });
-    assert.equal(active(), email);
+    isFocused(email, 'email field');
     assert.deepEqual(seen, []);
   });
 });
@@ -130,8 +132,8 @@ test('the "Use email instead" toggle does not move focus to the heading', async 
     const toggle = buttonByText(dom, 'Use email instead');
     toggle.focus();
     await press(dom, toggle, 'Use email instead');
-    assert.equal(buttonByText(dom, 'Hide email options'), toggle, 'harness: the toggle opened the email options');
-    assert.equal(active(), toggle);
+    assert.ok(buttonByText(dom, 'Hide email options') === toggle, 'harness: the toggle opened the email options');
+    isFocused(toggle, 'toggle');
     assert.deepEqual(seen, []);
   });
 });
@@ -149,7 +151,7 @@ test('a failed submit does not move focus to the heading', async () => {
       await submit(dom);
       await dom.act(async () => {});
       assert.ok(dom.find('[role="alert"]'), 'harness: the failed sign-in shows an error');
-      assert.equal(active(), email);
+      isFocused(email, 'email field');
       assert.deepEqual(seen, []);
     });
   } finally {
@@ -157,31 +159,33 @@ test('a failed submit does not move focus to the heading', async () => {
   }
 });
 
-test('a client validation error does not move focus to the heading', async () => {
-  await withDom(async (dom) => {
-    await mountForm(dom, { initialMode: 'signup' });
-    await dom.act(async () => { typeInto(dom.find('input[type="email"]'), 'jon@example.com'); });
-    await dom.act(async () => { typeInto(dom.find('input[autocomplete="new-password"]'), 'short'); });
-    const seen = recordH1Focus();
-    const email = dom.find('input[type="email"]');
-    email.focus();
-    await submit(dom);
-    assert.ok(dom.find('[role="alert"]'), 'harness: the weak password shows an error');
-    assert.equal(active(), email);
-    assert.deepEqual(seen, []);
+for (const [what, address, pw] of [['a bad address', 'jon..x@example.com', 'correct-horse-9'], ['a weak password', 'jon@example.com', 'short']]) {
+  test(`a client validation error (${what}) does not move focus to the heading`, async () => {
+    await withDom(async (dom) => {
+      await mountForm(dom, { initialMode: 'signup' });
+      await dom.act(async () => { typeInto(dom.find('input[type="email"]'), address); });
+      await dom.act(async () => { typeInto(dom.find('input[autocomplete="new-password"]'), pw); });
+      const seen = recordH1Focus();
+      const email = dom.find('input[type="email"]');
+      email.focus();
+      await submit(dom);
+      assert.ok(dom.find('[role="alert"]'), `harness: ${what} shows an error`);
+      isFocused(email, 'email field');
+      assert.deepEqual(seen, []);
+    });
   });
-});
+}
 
 test('a second mode change moves focus to the heading again', async () => {
   await withDom(async (dom) => {
     await mountForm(dom);
     const seen = recordH1Focus();
     await press(dom, buttonByText(dom, 'Forgot password?'), 'Forgot password?');
-    assert.equal(active(), h1(dom));
+    isFocused(h1(dom), 'heading');
     dom.find('input[type="email"]').focus();
     await press(dom, buttonByText(dom, 'Back to sign in'), 'Back to sign in');
     assert.equal(h1(dom).textContent, 'Sign in');
-    assert.equal(active(), h1(dom));
+    isFocused(h1(dom), 'heading');
     assert.deepEqual(seen, ['Reset password', 'Sign in']);
   });
 });
@@ -194,7 +198,7 @@ test('after a mode change, later re-renders do not pull focus back to the headin
     const email = dom.find('input[type="email"]');
     email.focus();
     await dom.act(async () => { typeInto(email, 'jon@example.com'); });
-    assert.equal(active(), email);
+    isFocused(email, 'email field');
     assert.deepEqual(seen, []);
   });
 });

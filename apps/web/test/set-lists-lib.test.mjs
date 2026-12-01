@@ -612,6 +612,23 @@ test('add: video_id uses the row value only when it is exactly 11 URL-safe chars
   done();
 });
 
+test('add: video_id length boundary: 10 and 12 chars and 11 with an illegal char are rejected, 11 valid is kept', async () => {
+  const ins = (vid) => [LIST, JOB, 'link', YT, vid, 'Song', 0];
+  // Link job: a rejected row id falls back to the id derived from the link.
+  for (const bad of ['abcDEF_-12', 'abcDEF_-1234', 'abcDEF_-12.', 'abcDEF 1234']) {
+    scriptAdd({ job: jobRow({ video_id: bad }), insert: ins('dQw4w9WgXcQ') });
+    await lib.addSongToSetList(OWNER, LIST, JOB);
+  }
+  scriptAdd({ job: jobRow({ video_id: 'abcDEF_-123' }), insert: ins('abcDEF_-123') });
+  await lib.addSongToSetList(OWNER, LIST, JOB);
+  // Upload job (no link): a rejected row id falls back to null.
+  for (const bad of ['abcDEF_-12', 'abcDEF_-1234', 'abcDEF_-12.', 'abcDEF 1234']) {
+    scriptAdd({ job: jobRow({ youtube_url: null, video_id: bad }), url: null, insert: [LIST, JOB, 'upload', null, null, 'Song', 0] });
+    await lib.addSongToSetList(OWNER, LIST, JOB);
+  }
+  done();
+});
+
 test('add: a demo job keeps the row video_id (not derived), url param stays null', async () => {
   scriptAdd({ job: jobRow({ is_demo: true, video_id: 'abcDEF_-123' }), url: null, insert: [LIST, JOB, 'demo', null, 'abcDEF_-123', 'Song', 0] });
   await lib.addSongToSetList(OWNER, LIST, JOB);
@@ -780,7 +797,7 @@ test('reorder: stale when the list has items and the order is empty; and when th
   done();
 });
 
-test('reorder: duplicate + missing at equal length (A,A against A,B,C is length 2 vs 3) is stale', async () => {
+test('reorder: duplicate + missing at equal length (A,A,A against A,B,C is length 3 vs 3) is stale', async () => {
   lockOk();
   expect('tx', CUR_RE, [LIST], cur(ITEM_A, ITEM_B, ITEM_C));
   assert.equal((await lib.reorderSetList(OWNER, LIST, [ITEM_A, ITEM_A, ITEM_A])).reason, 'stale');

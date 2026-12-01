@@ -166,6 +166,9 @@ test('shouldShowLoadError: every failure shown unless our abort', () => {
   assert.equal(shouldShowLoadError(new AuditionLoadError('http', 403), live), true);
   assert.equal(shouldShowLoadError(new AuditionLoadError('decode'), live), true);
   assert.equal(shouldShowLoadError(new TypeError('x')), true);
+  for (const name of ['NotAllowedError', 'InvalidStateError', 'AbortError']) {
+    assert.equal(shouldShowLoadError(new DOMException('x', name), live), true, `${name} with live signal`);
+  }
   assert.equal(shouldShowLoadError(new DOMException('a', 'AbortError'), dead.signal), false);
   assert.equal(shouldShowLoadError(new AuditionLoadError('http', 403), dead.signal), false);
 });

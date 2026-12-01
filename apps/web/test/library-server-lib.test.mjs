@@ -131,20 +131,20 @@ test('liveJobParams is [userId, url, IN_FLIGHT_STATUSES]', () => {
   assert.deepEqual(lib.liveJobParams(USER, URL_), [USER, URL_, IN_FLIGHT]);
 });
 
-test('the SQL texts are scoped to the caller and carry the right placeholders', () => {
-  const byUrl = norm(lib.LIVE_JOB_BY_URL_SQL);
-  assert.match(byUrl, /jobs\.user_id = \$1::uuid AND jobs\.youtube_url = \$2 AND /);
-  assert.ok(byUrl.includes(lib.liveJobPredicate('$3')));
-  assert.match(byUrl, /ORDER BY jobs\.created_at DESC LIMIT 1$/);
-  const sel = norm(lib.LIVE_JOB_BY_URL_AND_SELECTION_SQL);
-  assert.match(sel, /jobs\.user_id = \$1::uuid AND jobs\.youtube_url = \$2 AND /);
-  assert.ok(sel.includes(lib.liveJobPredicate('$3')));
-  assert.ok(sel.includes('NOT (jobs.id = ANY($7::uuid[]))'));
-  assert.ok(sel.includes('jobs.loop_length_bars = $5::int'));
-  assert.ok(sel.includes('THEN $6::text[] ELSE jobs.requested_stems END'));
-  assert.ok(sel.includes('ORDER BY s) = $4::text[]'));
-  assert.match(sel, /ORDER BY jobs\.created_at DESC LIMIT 1$/);
-  assert.match(sel, /^SELECT jobs\.id::text AS id, jobs\.status FROM jobs/);
+test('the SQL texts are pinned exactly (owner scoping, selection match, skip list, ordering)', () => {
+  const live = lib.liveJobPredicate('$3');
+  assert.equal(
+    norm(lib.LIVE_JOB_BY_URL_SQL),
+    `SELECT jobs.id::text AS id FROM jobs WHERE jobs.user_id = $1::uuid AND jobs.youtube_url = $2 AND ${live} ORDER BY jobs.created_at DESC LIMIT 1`,
+  );
+  assert.equal(
+    norm(lib.LIVE_JOB_BY_URL_AND_SELECTION_SQL),
+    `SELECT jobs.id::text AS id, jobs.status FROM jobs WHERE jobs.user_id = $1::uuid AND jobs.youtube_url = $2 AND ${live} ` +
+      `AND NOT (jobs.id = ANY($7::uuid[])) AND jobs.loop_length_bars = $5::int ` +
+      `AND ARRAY(SELECT DISTINCT s FROM unnest(CASE WHEN COALESCE(cardinality(jobs.requested_stems), 0) = 0 ` +
+      `THEN $6::text[] ELSE jobs.requested_stems END) AS u(s) ORDER BY s) = $4::text[] ` +
+      `ORDER BY jobs.created_at DESC LIMIT 1`,
+  );
 });
 
 test('LINK_DEDUPE_LOCK_SQL is a transaction-scoped advisory lock on link-dedupe:<user>:<url>', () => {
@@ -199,15 +199,17 @@ test('findLiveJobForPaste passes copies, not the caller arrays', async () => {
 
 // ─── pasteHooks.findExisting ──────────────────────────────────────────────────────────────
 
-test('paste findExisting: in-flight hit is reused without probing', async () => {
-  const probe = probeOf({});
-  const db = fakeDb(pasteScript([flying('J1')]));
-  const h = lib.pasteHooks({ probe });
-  assert.equal(await h.findExisting(db, ctx()), 'J1');
-  assert.deepEqual(probe.calls, []);
-  assert.equal(db.log.length, 1);
-  assert.deepEqual(h.repasteSources(), []);
-});
+for (const status of [...IN_FLIGHT, 'done']) {
+  test(`paste findExisting: a ${status} hit ${status === 'done' ? 'is probed once' : 'is reused without probing'}`, async () => {
+    const probe = probeOf({ J1: true });
+    const db = fakeDb(pasteScript([{ id: 'J1', status }]));
+    const h = lib.pasteHooks({ probe });
+    assert.equal(await h.findExisting(db, ctx()), 'J1');
+    assert.deepEqual(probe.calls, status === 'done' ? ['J1'] : []);
+    assert.equal(db.log.length, 1);
+    assert.deepEqual(h.repasteSources(), []);
+  });
+}
 
 test('paste findExisting: no hit means null, no probe, no repaste sources', async () => {
   const probe = probeOf({});
@@ -293,8 +295,8 @@ test('paste findExisting: a skipped job followed by an in-flight job reuses the 
   assert.deepEqual(h.repasteSources(), []);
 });
 
-test('paste findExisting: NO skip cap, 6 unplayable done jobs then a playable one is reused (#494 item 3)', async () => {
-  const ids = ['U1', 'U2', 'U3', 'U4', 'U5', 'U6'];
+test('paste findExisting: NO skip cap, 40 unplayable done jobs then a playable one is reused (#494 item 3)', async () => {
+  const ids = Array.from({ length: 40 }, (_, i) => `U${i + 1}`);
   const verdicts = { OK: true };
   for (const id of ids) verdicts[id] = false;
   const probe = probeOf(verdicts);
@@ -302,8 +304,8 @@ test('paste findExisting: NO skip cap, 6 unplayable done jobs then a playable on
   const h = lib.pasteHooks({ probe });
   assert.equal(await h.findExisting(db, ctx()), 'OK');
   assert.deepEqual(probe.calls, [...ids, 'OK']);
-  assert.equal(db.log.length, 7);
-  assert.deepEqual(db.log[6].params[6], ids);
+  assert.equal(db.log.length, 41);
+  assert.deepEqual(db.log[40].params[6], ids);
 });
 
 test('paste findExisting forwards the request selection to the lookup', async () => {

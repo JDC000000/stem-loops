@@ -11,6 +11,9 @@ from __future__ import annotations
 import asyncio
 import inspect
 import json
+import re
+import sqlite3
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -243,3 +246,168 @@ def test_fail_job_docstring_no_longer_claims_it_retries_itself():
     doc = inspect.getdoc(job_failure.fail_job)
     assert "so a refund that errored earlier is retried" not in doc
     assert "_retry_failed_refunds" in doc
+
+
+# --- behavioural pins for the sweep SELECT, the connection lifecycle and the rollback guard ---
+
+
+def _pg_to_sqlite(sql: str, params: dict) -> tuple[str, dict]:
+    """Run the real _REFUND_RETRY_SELECT text on SQLite: only the three Postgres-only idioms
+    it uses are rewritten (ANY/ALL over a bound list, ::casts, now() - interval). Anything left
+    over fails loudly, so the stand-in cannot silently stop executing the real predicate."""
+    bound: dict = {}
+
+    def expand(op):
+        def sub(m):
+            name = m.group(1)
+            names = []
+            for i, v in enumerate(params[name]):
+                bound[f"{name}_{i}"] = v
+                names.append(f":{name}_{i}")
+            return f"{op} ({', '.join(names)})"
+
+        return sub
+
+    sql = re.sub(r"=\s*ANY\(%\((\w+)\)s\)", expand("IN"), sql)
+    sql = re.sub(r"<>\s*ALL\(%\((\w+)\)s\)", expand("NOT IN"), sql)
+    sql = re.sub(r"now\(\)\s*-\s*%\(window\)s::interval", ":cutoff", sql)
+    sql = sql.replace("::text", "")
+    sql = re.sub(r"%\((\w+)\)s", r":\1", sql)
+    assert "::" not in sql and "now()" not in sql and "ANY(" not in sql and "ALL(" not in sql
+    assert params["window"] == "7 days"
+    cutoff = datetime.now(timezone.utc) - timedelta(days=7)
+    bound["cutoff"] = cutoff.strftime("%Y-%m-%d %H:%M:%S")
+    bound["provider"] = params["provider"]
+    bound["limit"] = params["limit"]
+    return sql, bound
+
+
+class _SqlConn(_Conn):
+    """A connection whose execute() really evaluates the SELECT against seeded tables."""
+
+    def __init__(self, db):
+        super().__init__([])
+        self.db = db
+
+    async def execute(self, sql, params=None):
+        self.selects.append((sql, params))
+        q, bound = _pg_to_sqlite(sql, params)
+        return _Cur([tuple(r) for r in self.db.execute(q, bound).fetchall()])
+
+
+def _ago(**kw) -> str:
+    t = datetime.now(timezone.utc) - timedelta(**kw)
+    return t.strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _seed():
+    db = sqlite3.connect(":memory:")
+    db.executescript(
+        """
+        CREATE TABLE jobs (id TEXT, status TEXT, error_code TEXT,
+                           replicate_prediction_id TEXT, updated_at TEXT);
+        CREATE TABLE credit_consumption (job_id TEXT);
+        CREATE TABLE credit_adjustments (provider TEXT, provider_event_id TEXT);
+        """
+    )
+
+    def job(jid, status="failed", code=None, pred=None, ago=None, cc=True, refunded=False):
+        db.execute(
+            "INSERT INTO jobs VALUES (?,?,?,?,?)",
+            (jid, status, code, pred, _ago(**(ago or {"hours": 1}))),
+        )
+        if cc:
+            db.execute("INSERT INTO credit_consumption VALUES (?)", (jid,))
+        if refunded:
+            db.execute("INSERT INTO credit_adjustments VALUES (?,?)", (reaper.REFUND_PROVIDER, jid))
+
+    # owed (must be selected), with distinct ages so the order is observable
+    job("ours_paid_old", code="SEPARATION_FAILED", pred="p", ago={"days": 3})
+    job("ours_paid_new", code="UPLOAD_FAILED", pred="p", ago={"minutes": 5})
+    job("no_pred_userfault", code="BAD_AUDIO", pred=None, ago={"hours": 2})
+    job("no_pred_nocode", code=None, pred=None, ago={"days": 1})
+    # never owed / not candidates
+    job("user_paid", code="EXTRACTION_FAILED", pred="p")
+    job("too_long", code="UPLOAD_TOO_LONG", pred=None)
+    job("done", status="done", code=None, pred=None)
+    job("running", status="separating", code=None, pred=None)
+    job("outside_window", code="SEPARATION_FAILED", pred="p", ago={"days": 8})
+    job("already_refunded", code="SEPARATION_FAILED", pred="p", refunded=True)
+    job("link_no_cc", code="SEPARATION_FAILED", pred="p", cc=False)
+    return db
+
+
+def test_select_picks_exactly_the_owed_unrefunded_jobs_newest_first(monkeypatch):
+    seen: list[str] = []
+
+    async def refund(c, job_id):
+        seen.append(job_id)
+        return True
+
+    _patch(monkeypatch, refund)
+    conn = _SqlConn(_seed())
+    assert asyncio.run(reaper._retry_failed_refunds(conn)) == (4, 4)
+    assert seen == ["ours_paid_new", "no_pred_userfault", "no_pred_nocode", "ours_paid_old"]
+
+
+def test_select_limit_keeps_the_newest_candidates(monkeypatch):
+    seen: list[str] = []
+
+    async def refund(c, job_id):
+        seen.append(job_id)
+        return True
+
+    _patch(monkeypatch, refund)
+    monkeypatch.setattr(reaper, "REFUND_RETRY_LIMIT", 2)
+    asyncio.run(reaper._retry_failed_refunds(_SqlConn(_seed())))
+    assert seen == ["ours_paid_new", "no_pred_userfault"]
+
+
+class _OpenTrackingConn:
+    def __init__(self):
+        self.open = False
+
+    async def execute(self, sql, params=None):
+        return _Cur([])
+
+    async def commit(self):
+        pass
+
+    async def __aenter__(self):
+        self.open = True
+        return self
+
+    async def __aexit__(self, *a):
+        self.open = False
+        return False
+
+
+def test_sweep_runs_while_the_connection_is_still_open(monkeypatch):
+    conn = _OpenTrackingConn()
+    calls: list[tuple[object, bool]] = []
+
+    async def connect(url):
+        return conn
+
+    async def sweep(c):
+        calls.append((c, c.open))
+        return 0, 0
+
+    monkeypatch.setattr(reaper.psycopg.AsyncConnection, "connect", connect)
+    monkeypatch.setattr(reaper, "_retry_failed_refunds", sweep)
+    asyncio.run(reaper.reap_stale_jobs())
+    assert calls == [(conn, True)]
+    assert conn.open is False
+
+
+def test_rollback_failure_on_a_lost_connection_does_not_escape(monkeypatch, captured):
+    class _Lost(_Conn):
+        async def rollback(self):
+            self.log.append("rollback")
+            raise Boom("connection lost")
+
+    conn = _Lost([], select_error=Boom("select"))
+    _patch(monkeypatch, None)
+    assert asyncio.run(reaper._retry_failed_refunds(conn)) == (0, 0)
+    assert conn.log == ["rollback"]
+    assert len(captured) == 1 and str(captured[0]) == "select"  # rollback error not re-reported

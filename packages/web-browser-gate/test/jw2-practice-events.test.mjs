@@ -9,7 +9,8 @@ import { fileURLToPath } from 'node:url';
 process.env.JOURNEY_BASE_URL ??= 'http://127.0.0.1:3104';
 const { BEACON_PROBE, judgePracticeEvents, PRACTICE_PROPS } = await import('../journeys/jw2-practice-events-ios.mjs');
 
-const DEMO = '9c5ba587-0000-4000-8000-000000000000';
+// A random uuid, NOT a catalog prefix: the journey's demo song is whatever row the stack flags is_demo.
+const DEMO = 'e41c7a02-5b6d-4f08-9a13-7c2d8e0b64f1';
 const body = (...events) => JSON.stringify({ events });
 const good = () => ({
   beacons: [{ url: '/api/events', body: body({ name: 'play_start', prop: 'yes' }), ok: true }],
@@ -79,6 +80,21 @@ test('judge: each broken condition fails its own check', () => {
     const f = failing(t);
     assert.ok(f.some((n) => n.startsWith(want)), `${want}: failed=${JSON.stringify(f)}`);
   }
+});
+
+test('judge: ONE bad beacon among good ones fails its check, whichever position it takes (every, not some)', () => {
+  const ok = () => ({ url: '/api/events', body: body({ name: 'play_minutes', prop: 'yes' }), ok: true });
+  const first = good().beacons[0];
+  for (const order of ['bad-first', 'bad-last']) {
+    const place = (bad) => (order === 'bad-first' ? [bad, ok()] : [ok(), bad]);
+    const refused = place({ ...ok(), ok: false });
+    assert.ok(failing({ ...good(), beacons: refused }).some((n) => n.startsWith('the browser accepted the beacon')), `${order}: refused beacon`);
+    const leaky = place({ ...ok(), body: body({ name: 'play_minutes', prop: 'yes' }) + ' ' + DEMO });
+    assert.ok(failing({ ...good(), beacons: leaky }).some((n) => n.startsWith('no body carries the job id')), `${order}: job id in one body`);
+    const bodyless = place({ ...ok(), body: null });
+    assert.ok(failing({ ...good(), beacons: bodyless }).some((n) => n.startsWith('no body carries the job id')), `${order}: one body is not text`);
+  }
+  assert.deepEqual(failing({ ...good(), beacons: [first, { ...first }] }), [], 'all good beacons pass');
 });
 
 test('the journey repeats the app closed list exactly (apps/web/src/lib/practice-allowlist.ts)', () => {

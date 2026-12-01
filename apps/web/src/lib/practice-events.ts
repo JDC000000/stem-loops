@@ -6,9 +6,9 @@
 // no custom events, and the KPI board and the admin page must be able to query them.
 // The closed list in lib/practice-allowlist.ts keeps each event to one short fixed word (or
 // none): no user id, job id, URL, song name or file name ever leaves this module, and the
-// route refuses anything off that list again. The job id is read here ONLY to
-// answer "is this a demo song?" (demo-catalog prefix) and to remember, in memory, which
-// songs already sent chords_view on this page. It is never sent.
+// route refuses anything off that list again. Whether a song is a demo comes from the job row's
+// is_demo; the job id is read here ONLY to remember, in memory, which songs already sent
+// chords_view on this page. It is never sent.
 //
 // Flood control, per page load (this module's singleton is page-scoped):
 //   • play_minutes  one per completed minute of AUDIO actually played, capped at 60.
@@ -23,7 +23,7 @@
 // seconds by the playback rate, folded across loop wraps, and never more than the wall
 // time between two samples (so a seek forward is not credited as playing). Paused,
 // ended, or hidden with the context stopped: the position does not move, nothing counts.
-import { demoForJobId } from '@/lib/demo-catalog';
+import { isDemoRow } from '@/lib/retention';
 import { practiceQueue } from '@/lib/practice-queue';
 import { PLAYABLE_STEMS, type LoopRegion, type StemName } from '@/lib/play/types';
 
@@ -38,7 +38,8 @@ export const HEARTBEAT_TICK_MS = 1000;
 export const CLOCK_SLACK_SEC = 0.25;
 
 export type DemoFlag = 'yes' | 'no';
-export const demoFlag = (jobId: string): DemoFlag => (demoForJobId(jobId) ? 'yes' : 'no');
+/** 'yes' for a demo song: the job row's own `is_demo` (lib/retention.ts isDemoRow), the one definition of a demo song. */
+export const demoFlag = (row: { is_demo?: boolean | null } | null | undefined): DemoFlag => (isDemoRow(row) ? 'yes' : 'no');
 
 /** Each event's props as the call sites build them: at most one key, one fixed word. */
 export interface PracticeProps {

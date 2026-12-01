@@ -146,13 +146,14 @@ test('a seek while paused is not credited when play resumes', () => {
   assert.equal(count(h, 'play_minutes'), 1);
 });
 
-test('play_minutes carries demo: yes for a demo song (by catalog prefix); the job id never leaves', () => {
-  assert.equal(PE.demoFlag(DEMO_ID), 'yes');
-  assert.equal(PE.demoFlag(DEMO_ID.toUpperCase()), 'yes');
-  assert.equal(PE.demoFlag(OWN_ID), 'no');
-  assert.equal(PE.demoFlag('9c5ba587'), 'no', 'a bare prefix is not a demo id');
+test('play_minutes carries demo: yes for a demo song (the job row is_demo, not a catalog prefix); the job id never leaves', () => {
+  assert.equal(PE.demoFlag({ is_demo: true }), 'yes');
+  assert.equal(PE.demoFlag({ is_demo: false }), 'no');
+  assert.equal(PE.demoFlag({}), 'no', 'absent on an older body');
+  assert.equal(PE.demoFlag(null), 'no');
+  assert.equal(PE.demoFlag({ is_demo: 'true' }), 'no', 'only boolean true');
   const h = harness();
-  const e = engine(h, PE.demoFlag(DEMO_ID));
+  const e = engine(h, PE.demoFlag({ is_demo: true }));
   e.start();
   e.play(60);
   assert.deepEqual(h.sent, [['play_start', { demo: 'yes' }], ['play_minutes', { demo: 'yes' }]]);
@@ -689,10 +690,16 @@ const src = (rel) => withoutComments(readFileSync(join(WEB, 'src', rel), 'utf8')
 
 test('Player feeds the heartbeat from the engine subscription and its own snapshot reader, and stops it on cleanup', () => {
   const p = src('components/play/Player.tsx');
-  assert.match(p, /const practice = practiceEvents\.heartbeat\(demoFlag\(jobId\), \(\) => engine\.getSnapshot\(\)\);/);
+  assert.match(p, /const practice = practiceEvents\.heartbeat\(demoFlag\(\{ is_demo: isDemo \}\), \(\) => engine\.getSnapshot\(\)\);/);
   assert.match(p, /engine\.subscribe\(\(s\) => \{\n\s+setSnapshot\(s\);\n\s+practice\.sample\(s\);/);
   assert.match(p, /\n\s+unsubscribe\(\);\n\s+practice\.stop\(\);/);
   assert.ok(p.indexOf('const practice = practiceEvents.heartbeat') > p.indexOf('const engine = createPlayEngine'));
+});
+
+test('the demo flag comes from the job row: JobView passes isDemoRow(job) to Player; no catalog list in the module', () => {
+  assert.match(src('app/jobs/[id]/JobView.tsx'), /jobId=\{job\.id\}\n\s+isDemo=\{isDemoRow\(job\)\}/);
+  assert.match(src('components/play/Player.tsx'), /isDemo = false,/);
+  assert.ok(!/demo-catalog/.test(src('lib/practice-events.ts')), 'a catalog prefix list misses the journey demo song');
 });
 
 test('Player reports the user controls AFTER handing them to the engine: mute, loop, speed', () => {

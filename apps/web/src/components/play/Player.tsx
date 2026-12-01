@@ -407,6 +407,8 @@ const IDLE_SNAPSHOT: EngineSnapshot = Object.freeze({
 
 export interface PlayerProps {
   readonly jobId: string;
+  /** The job row's is_demo (isDemoRow): only feeds the practice events' demo flag. */
+  readonly isDemo?: boolean;
   /**
    * The job's `loops` rows, used only to derive loopable sections (Story 4.5).
    * Absent or empty simply means no section chips.
@@ -452,6 +454,7 @@ export default function Player({
   songInfo,
   loopsHref,
   onBack,
+  isDemo = false,
 }: PlayerProps) {
   const [phase, setPhase] = useState<Phase>({ kind: 'idle' });
   const [snapshot, setSnapshot] = useState<EngineSnapshot>(IDLE_SNAPSHOT);
@@ -555,7 +558,7 @@ export default function Player({
     // effect so a `playing → ended` edge is seen exactly as the engine emits it.
     let wasPlaying = false;
     // KPI board: play_start / play_minutes from the engine's own clock (lib/practice-events.ts).
-    const practice = practiceEvents.heartbeat(demoFlag(jobId), () => engine.getSnapshot());
+    const practice = practiceEvents.heartbeat(demoFlag({ is_demo: isDemo }), () => engine.getSnapshot());
     const unsubscribe = engine.subscribe((s) => {
       setSnapshot(s);
       practice.sample(s);
@@ -649,7 +652,7 @@ export default function Player({
       outputRef.current = null;
       setSnapshot(IDLE_SNAPSHOT);
     };
-  }, [enabled, jobId, attempt]);
+  }, [enabled, jobId, attempt, isDemo]);
 
   // Callbacks go through the ref, so they are referentially stable for the
   // lifetime of the component. Mixer's `Channel` memo and Transport's latest-ref

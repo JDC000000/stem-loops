@@ -224,19 +224,21 @@ def test_wall_deadline_restarts_even_when_marking_the_job_failed_raises(monkeypa
     import psycopg
 
     monkeypatch.setenv("JOB_WALL_TIMEOUT_SECONDS", "0.1")
-    db, failed, restarts = _FakeDB(), [], []
+    db, failed, restarts, order = _FakeDB(), [], [], []
 
     async def job(_job_id):
         await asyncio.sleep(30)
 
     async def mark_failed_db_down(job_id, code, msg):
+        order.append("mark_failed")
         raise psycopg.OperationalError("connection refused")
 
     _wire(monkeypatch, db, job, failed)
     monkeypatch.setattr(consumer, "mark_failed", mark_failed_db_down)
-    monkeypatch.setattr(consumer, "_restart_process", lambda: restarts.append(1))
+    monkeypatch.setattr(consumer, "_restart_process", lambda: (restarts.append(1), order.append("restart")))
     assert asyncio.run(consumer.claim_and_run()) is True
     assert restarts == [1]
+    assert order == ["mark_failed", "restart"]  # restart only after the failure write is tried
     assert failed == [] and db.releases() == []
 
 

@@ -350,8 +350,17 @@ export function createClickSink(): ClickSink {
     schedule(offsetSec, accent) {
       const c = open();
       if (!c) return;
+      // iOS Safari parks a context in 'interrupted' after a call/Siri (#695), not only
+      // 'suspended': resume from anything that is neither running nor closed. A resume
+      // that throws or rejects must not stop the click from being scheduled.
+      if (c.state !== 'running' && c.state !== 'closed') {
+        try {
+          void Promise.resolve(c.resume()).catch(() => {});
+        } catch {
+          /* resume is best-effort */
+        }
+      }
       try {
-        if (c.state === 'suspended') void Promise.resolve(c.resume()).catch(() => {});
         const t = c.currentTime + CLICK_LEAD_SEC + offsetSec;
         const osc = c.createOscillator();
         const gain = c.createGain();

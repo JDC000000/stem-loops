@@ -233,10 +233,10 @@ function withStateCtx(state, resume, fn) {
   const real = globalThis.AudioContext;
   const made = [];
   class Ctx {
-    constructor() { this.state = state; this.currentTime = 0; this.destination = {}; this.resumed = 0; this.oscs = 0; made.push(this); }
+    constructor() { this.state = state; this.currentTime = 0; this.destination = {}; this.resumed = 0; this.oscs = 0; this.started = 0; this.stopped = 0; this.closedCalls = 0; made.push(this); }
     resume() { this.resumed += 1; return resume(); }
-    close() { return Promise.resolve(); }
-    createOscillator() { this.oscs += 1; return { frequency: {}, connect() {}, start() {}, stop() {} }; }
+    close() { this.closedCalls += 1; return Promise.resolve(); }
+    createOscillator() { this.oscs += 1; const c = this; return { frequency: {}, connect() {}, start() { c.started += 1; }, stop() { c.stopped += 1; } }; }
     createGain() { return { gain: { setValueAtTime() {}, exponentialRampToValueAtTime() {} }, connect() {} }; }
   }
   globalThis.AudioContext = Ctx;
@@ -274,6 +274,29 @@ test('click sink: a resume() that throws or rejects does not stop the click', as
       assert.equal(made[0].resumed, 1);
       assert.equal(made[0].oscs, 1, 'click scheduled');
       await new Promise((r) => setImmediate(r));
+    });
+  }
+});
+
+test('click sink: after resume() rejects or throws, the SAME context is kept, open, and the next click is started on it', async () => {
+  const fails = [() => Promise.reject(new Error('async')), () => { throw new Error('sync'); }];
+  for (const f of fails) {
+    await withStateCtx('interrupted', f, async (made) => {
+      const sink = createClickSink();
+      sink.schedule(0, true);
+      for (let i = 0; i < 5; i++) await Promise.resolve();
+      await new Promise((r) => setImmediate(r));
+      sink.schedule(0.5, false);
+      assert.equal(made.length, 1, 'no new context after the failure');
+      assert.equal(made[0].closedCalls, 0, 'not closed');
+      assert.equal(made[0].oscs, 2, 'second click created');
+      assert.equal(made[0].started, 2, 'second click started on the same context');
+      assert.equal(made[0].stopped, 0, 'no live click stopped by the failure');
+      assert.equal(made[0].resumed, 2, 'resume is still attempted on the next call');
+      await new Promise((r) => setImmediate(r));
+      sink.schedule(1, false);
+      assert.equal(made.length, 1);
+      assert.equal(made[0].started, 3);
     });
   }
 });

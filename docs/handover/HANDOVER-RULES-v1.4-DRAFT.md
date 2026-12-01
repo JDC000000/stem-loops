@@ -53,7 +53,7 @@ Review file format (unchanged): line 1 `VERDICT: PASS <n> HEAD <sha7>`; line 2 `
 - Open a draft PR: `gh api repos/JDC000000/stem-loops/pulls -f title=... -f head=<branch> -f base=v3/main -F draft=true -F body=@<file>`
 
 ### Model availability
-Fable is rate-limited until Fri 2026-12-04 1pm Vancouver. From then: opus-authored PRs get sonnet + fable reviewers; sonnet-authored PRs get opus + fable.
+Fable is rate-limited until Fri 2026-12-04 1pm Vancouver, and haiku stands in until then (sonnet-authored PRs get opus + haiku; opus-authored PRs get sonnet + haiku). From then fable is available again (sonnet-authored: opus + fable; opus-authored: sonnet + fable, with haiku or fable acceptable per HANDOVER-26A).
 
 ### Credits-bridge / Mac memory limits
 - One subagent at a time.

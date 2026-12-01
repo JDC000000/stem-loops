@@ -246,8 +246,9 @@ export function effectivePlanCode(args: {
 
 /** The calendar-month billing period (UTC) that contains `now`, as ISO strings
  *  (`toISOString()` format, what a timestamptz column serialises to). Mirrors
- *  rollPeriodIfStale()'s `date_trunc('month', now())` .. `+ interval '1 month'`.
- *  Date.UTC rolls month 12 into January of the next year. */
+ *  rollPeriodIfStale()'s `date_trunc('month', now())` .. `+ interval '1 month'`
+ *  (which follows the DB session TimeZone; this is hard UTC). Date.UTC rolls
+ *  month 12 into January of the next year. */
 export function currentCalendarPeriod(now: number): { period_start: string; period_end: string } {
   const d = new Date(now);
   const y = d.getUTCFullYear();
@@ -258,7 +259,24 @@ export function currentCalendarPeriod(now: number): { period_start: string; peri
   };
 }
 
-async function readSnapshot(userId: string, now: number = Date.now()): Promise<EntitlementSnapshot> {
+/** DISPLAY-ONLY view of a snapshot (#667). When the stored period has ended
+ *  (isPeriodStale: end <= now; null / unparseable are not stale) the stored
+ *  jobs_used belongs to that ended period, so report an unspent allowance in
+ *  the current UTC calendar month instead. Pure: returns a new object, never
+ *  mutates the input, never touches the DB or the cache.
+ *
+ *  NOT for gates. enforceEntitlement / checkMonthlyQuota read the RAW
+ *  snapshot from getEntitlementSnapshot(); applying this there would hand a
+ *  past_due-in-grace Pro user (stale period_end, 50/50 used) a fresh
+ *  allowance. Only GET /api/entitlements and the account page call this. */
+export function presentEntitlementSnapshot<
+  T extends { period_start?: string | null; period_end?: string | null; jobs_used?: number },
+>(snap: T, now: number = Date.now()): T {
+  if (!isPeriodStale(snap.period_end ?? null, now)) return snap;
+  return { ...snap, ...currentCalendarPeriod(now), jobs_used: 0 };
+}
+
+async function readSnapshot(userId: string): Promise<EntitlementSnapshot> {
   const [entRes, balRes, trialRes] = await Promise.all([
     db.query<EntitlementRow>(
       `SELECT e.plan_code, e.period_start, e.period_end, e.jobs_used,
@@ -295,7 +313,7 @@ async function readSnapshot(userId: string, now: number = Date.now()): Promise<E
         periodEnd: entRow.period_end,
         subStatus: entRow.sub_status,
         subPeriodStart: entRow.sub_period_start,
-        now,
+        now: Date.now(),
       })
     : 'free';
 
@@ -323,26 +341,15 @@ async function readSnapshot(userId: string, now: number = Date.now()): Promise<E
 
   let trial_songs_remaining: number | null = null;
   const trialRow = trialRes.rows[0];
-  if (trialRow && new Date(trialRow.expires_at).getTime() > now) {
+  if (trialRow && new Date(trialRow.expires_at).getTime() > Date.now()) {
     trial_songs_remaining = Math.max(0, 3 - trialRow.songs_used);
   }
 
-  // DISPLAY correction only (#667), read-only: when the stored period has
-  // ended, the stored jobs_used belongs to it, so report an unspent allowance
-  // in the current calendar month instead of a past end date. The row is still
-  // rolled only by rollPeriodIfStale() in the jobs-INSERT tx. The gates see a
-  // stale period as allowed, and a rolled snapshot (0 used, future end) is
-  // allowed too, so their outcome is unchanged. A null period_end is not stale.
-  const stale = isPeriodStale(entRow?.period_end ?? null, now);
-  const period = stale
-    ? currentCalendarPeriod(now)
-    : { period_start: entRow?.period_start ?? null, period_end: entRow?.period_end ?? null };
-
   return {
     plan_code: plan.code,
-    period_start: period.period_start,
-    period_end: period.period_end,
-    jobs_used: stale ? 0 : (entRow?.jobs_used ?? 0),
+    period_start: entRow?.period_start ?? null,
+    period_end: entRow?.period_end ?? null,
+    jobs_used: entRow?.jobs_used ?? 0,
     jobs_quota: plan.monthly_job_quota,
     services: plan.services ?? [],
     export: { stems: plan.export_stems, wav24: plan.export_wav24 },
@@ -353,14 +360,12 @@ async function readSnapshot(userId: string, now: number = Date.now()): Promise<E
 
 /** Load a user's entitlement snapshot, honoring the 30-second cache.
  *  Throws EntitlementError('ENTITLEMENT_UNAVAILABLE') on DB failure. */
-export async function getEntitlementSnapshot(
-  userId: string,
-  now: number = Date.now(),
-): Promise<EntitlementSnapshot> {
+export async function getEntitlementSnapshot(userId: string): Promise<EntitlementSnapshot> {
+  const now = Date.now();
   const cached = cacheGet(userId, now);
   if (cached) return cached;
   try {
-    const snapshot = await readSnapshot(userId, now);
+    const snapshot = await readSnapshot(userId);
     cacheSet(userId, snapshot, now);
     return snapshot;
   } catch (err) {

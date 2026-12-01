@@ -160,8 +160,16 @@ async def claim_and_run() -> bool:
             await release_for_drain(job_id)
         elif deadline.expired():
             log_structured("ERROR", "job_wall_timeout", job_id=job_id, budget_s=budget)
-            await mark_failed(job_id, "INTERNAL_ERROR", JOB_WALL_TIMEOUT_MESSAGE)
-            _restart_process()
+            try:
+                await mark_failed(job_id, "INTERNAL_ERROR", JOB_WALL_TIMEOUT_MESSAGE)
+            except Exception as mark_err:  # noqa: BLE001 — the restart below must still happen
+                # DB down is a likely cause of the hang; the reaper recovers the job (#674).
+                log_structured(
+                    "ERROR", "job_wall_timeout_mark_failed_error", job_id=job_id,
+                    error=str(mark_err)[:200],
+                )
+            finally:
+                _restart_process()
         else:  # a TimeoutError raised BY the pipeline (e.g. socket.timeout), not our deadline
             log_structured("ERROR", "unhandled_exception", job_id=job_id, error=str(e)[:200])
             err = InternalError()

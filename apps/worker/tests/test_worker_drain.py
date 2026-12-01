@@ -219,6 +219,27 @@ def test_wall_deadline_is_still_a_failure_not_a_release(monkeypatch):
     assert db.releases() == []
 
 
+def test_wall_deadline_restarts_even_when_marking_the_job_failed_raises(monkeypatch):
+    """#674: the DB being down (a likely cause of the hang) must not skip the restart."""
+    import psycopg
+
+    monkeypatch.setenv("JOB_WALL_TIMEOUT_SECONDS", "0.1")
+    db, failed, restarts = _FakeDB(), [], []
+
+    async def job(_job_id):
+        await asyncio.sleep(30)
+
+    async def mark_failed_db_down(job_id, code, msg):
+        raise psycopg.OperationalError("connection refused")
+
+    _wire(monkeypatch, db, job, failed)
+    monkeypatch.setattr(consumer, "mark_failed", mark_failed_db_down)
+    monkeypatch.setattr(consumer, "_restart_process", lambda: restarts.append(1))
+    assert asyncio.run(consumer.claim_and_run()) is True
+    assert restarts == [1]
+    assert failed == [] and db.releases() == []
+
+
 def test_pipeline_timeout_error_is_still_a_failure(monkeypatch):
     """A TimeoutError raised BY the pipeline while draining is the pipeline's, not ours."""
     db, failed = _FakeDB(), []

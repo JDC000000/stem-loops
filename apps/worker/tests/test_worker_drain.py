@@ -236,8 +236,12 @@ def test_wall_deadline_restarts_even_when_marking_the_job_failed_raises(monkeypa
     _wire(monkeypatch, db, job, failed)
     monkeypatch.setattr(consumer, "mark_failed", mark_failed_db_down)
     monkeypatch.setattr(consumer, "_restart_process", lambda: (restarts.append(1), order.append("restart")))
+    logged = []
+    monkeypatch.setattr(consumer, "log_structured", lambda level, event, **kw: logged.append((event, kw)))
     assert asyncio.run(consumer.claim_and_run()) is True
     assert restarts == [1]
+    errs = [kw for event, kw in logged if event == "job_wall_timeout_mark_failed_error"]
+    assert len(errs) == 1 and errs[0]["job_id"] == "job-1" and "connection refused" in errs[0]["error"]
     assert order == ["mark_failed", "restart"]  # restart only after the failure write is tried
     assert failed == [] and db.releases() == []
 

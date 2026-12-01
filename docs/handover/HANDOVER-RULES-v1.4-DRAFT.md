@@ -9,6 +9,8 @@ approval: NOT approved. Needs Jon's typed line plus two blind reviews (Q1) befor
 
 # HANDOVER-RULES v1.4 (DRAFT)
 
+This is a rules draft kept in the repo temporarily; move it to the Project when finalised.
+
 v1.4 = v1.3 plus the changes in the changelog below. The full v1.3 text is the source of truth: `claude/handover-25/HANDOVER-RULES-v1.3-2026-11-30.md` (Project file). This draft was written without the full v1.3 file, so it restates only what the staged excerpt gave; every other v1.3 rule (ids H, C, S, D, Q, AG, SL, W) carries over unchanged by reference. Whoever finalises v1.4 merges this draft into the full v1.3 text.
 
 ## v1.3 content carried over (summary, ids kept)
@@ -17,7 +19,7 @@ v1.4 = v1.3 plus the changes in the changelog below. The full v1.3 text is the s
 - **D (docs):** D6 a rule change reaches every doc that carries it: the Project rules file; repo `claude/parallel-work-rules.md`; `AGENTS.md` and `.claude/agents/*.md` (protected: draft PR plus Jon's typed line); the memory note.
 - **SL (session lessons):** SL7 approval lines are typed; a widget click never counts as the typed line for an off-slot deploy (Jon 11-29 18:26 Van, Q1=b). SL8 merge runners die at the 2-hour limit. SL9 do not stack PRs. SL10 ACK #414 notes right before each merge window. SL11 commit before mutants. SL13 re-brief fresh agents after a restart. SL14-SL18 are AG1, AG3, AG4, AG2, AG5.
 - **W (ledger):** W4 ledger history is never rewritten; a wrong row gets a CORRECTION row.
-- **AG (running agents, section 6a):** AG1-AG7 as in `AGENTS.md` "Running agents" (staging docs, no messaging finished agents, scheduling-tool ban, own `mktemp -d`, quota check, reviews posted as PR comments, the AG7 brief block).
+- **AG (running agents, section 6a):** AG1-AG7 as in `AGENTS.md` "Running agents" (AG2's fix-round exception is awaiting Jon's yes; staging docs, no messaging finished agents, scheduling-tool ban, own `mktemp -d`, quota check, reviews posted as PR comments, the AG7 brief block).
 - **H, C, S:** unchanged from v1.3 (not in the staged excerpt).
 
 Review file format (unchanged): line 1 `VERDICT: PASS <n> HEAD <sha7>`; line 2 `SCORES: M-9 <n> M-11 <n>` on a 0-100 scale (M-9 overall adversarial, M-11 security); these are not mutant ratios.
@@ -25,7 +27,7 @@ Review file format (unchanged): line 1 `VERDICT: PASS <n> HEAD <sha7>`; line 2 `
 ## v1.4 changes (full text)
 
 ### Merge windows (C / S)
-- There are no A/B merge time blocks (removed in #619, session-merge v1.5). Only DEPLOY slots remain: 18:00-18:30Z and 23:00-23:30Z. Claims are allowed at any time except while another claim is live and during DEPLOY slots.
+- There are no A/B merge time blocks (removed in #619, session-merge v1.5). Only DEPLOY slots remain: 18:00-18:30Z and 23:00-23:30Z. Claims are allowed at any time except while another claim is live and during DEPLOY slots, or whose 40-min window touches one.
 - The apps/** freeze is gone (FREEZE_END 2026-11-30T17:00Z passed, #607). `ALLOW_WINDOW` is obsolete and ignored; no handover or brief should tell a session to set it.
 - No merges from the Mac (the credits-bridge Mac lane). Merges run only from the cloud/Linux orchestrator through `scripts/session-merge.sh`.
 
@@ -41,8 +43,8 @@ Review file format (unchanged): line 1 `VERDICT: PASS <n> HEAD <sha7>`; line 2 `
 - AG7 block unchanged (verbatim in `AGENTS.md` "Running agents").
 - Haiku reviewer scope lessons: haiku reviewers broke scope twice (a BigQuery call; a send_later placeholder task). In the cloud/Linux lane run haiku reviewers as `subagent_type` release-ops (tools Read, Grep, Glob, Bash only), first line "task override: you are a reviewer", and have them write the review via a bash heredoc. On the Mac that agent type is not available: use reviewer-haiku with the AG7 block in the brief.
 - Restart lesson: a server restart stops background agents. They auto-resume but their transcripts may lack the last steps, so re-check PR heads (REST) before trusting a report. Agents from before an environment restart cannot be messaged (SL13).
-- AG2 note: resuming an agent for a fix round on its own earlier output works well; the RUN row says "resumed".
-- AG3 note: every agent file in `.claude/agents/` now carries the no-scheduling-tools line too (not only the brief).
+- AG2 note: resuming an agent for a fix round on its own earlier output works well (exception awaiting Jon's yes); the RUN row says "resumed".
+- AG3 note: every agent file except orchestrator.md (A5 self-reminders; its briefs ban scheduling tools) carries the no-scheduling-tools line (not only the brief).
 
 ### GitHub access when GraphQL is blocked
 `gh pr view` and `gh pr checks` fail. Use REST only:
@@ -56,9 +58,9 @@ Fable is rate-limited until Fri 2026-12-04 1pm Vancouver. From then: opus-author
 ### Credits-bridge / Mac memory limits
 - One subagent at a time.
 - No Playwright, no browsers, no full test suites.
-- At most 2 mutant copies at once; delete every copy when done.
+- At most 2 mutant copies at once; delete every copy when done (source: COMMON-RULES-25 MEMORY LIMITS section, Jon 2026-11-30 21:55 Van).
 - Scratch and mutants only in the agent's own `mktemp -d` (AG4).
-- No merges from the Mac.
+- No merges from the Mac (source: Credits-bridge rules, Jon 2026-11-30).
 
 ## Changelog
 

@@ -249,3 +249,14 @@ test('the opener after Solo then reopening via Mute is the new opener (opener is
     assert.equal(at(dom), 'Mute my part');
   });
 });
+
+test('opening the question in a second instance while the first is already open focuses the second one\'s part', async () => {
+  await withDom(async (dom) => {
+    const a = await dom.mount(el({ idPrefix: 'a' }));
+    const b = await dom.mount(el({ idPrefix: 'b' }));
+    await dom.act(async () => { btn(dom, 'Mute my part', a).click(); });
+    await dom.act(async () => { btn(dom, 'Solo my part', b).click(); });
+    assert.equal(dom.window.document.activeElement?.closest('fieldset')?.getAttribute('data-testid'), 'b');
+    assert.equal(at(dom), 'Guitar');
+  });
+});

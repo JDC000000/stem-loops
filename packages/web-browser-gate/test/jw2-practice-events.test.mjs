@@ -97,6 +97,20 @@ test('judge: ONE bad beacon among good ones fails its check, whichever position 
   assert.deepEqual(failing({ ...good(), beacons: [first, { ...first }] }), [], 'all good beacons pass');
 });
 
+test('judge: boundaries (empty beacon list, missing demo id, wrong single key, 20 vs 21 events, mixed events)', () => {
+  const names = (t) => failing(t);
+  assert.ok(names({ ...good(), beacons: [] }).some((n) => n.startsWith('the browser accepted the beacon')), 'no beacon is not an accepted beacon');
+  assert.ok(names({ ...good(), demoId: '' }).some((n) => n.startsWith('no body carries the job id')), 'no demo id cannot prove the id is absent');
+  const one = { name: 'play_minutes', prop: 'yes' };
+  const wrongKey = { ...good(), beacons: [{ url: '/api/events', body: JSON.stringify({ evts: [{ name: 'play_start', prop: 'yes' }] }), ok: true }] };
+  assert.ok(names(wrongKey).some((n) => n.startsWith('each body is exactly')), 'a single key that is not "events"');
+  const many = (n) => ({ ...good(), beacons: [{ url: '/api/events', body: body({ name: 'play_start', prop: 'yes' }, ...Array(n - 1).fill(one)), ok: true }] });
+  assert.deepEqual(names(many(20)), [], '20 events is the most a body may carry');
+  assert.ok(names(many(21)).some((n) => n.startsWith('each body is exactly')), '21 events is too many');
+  const mixed = { ...good(), beacons: [{ url: '/api/events', body: body({ name: 'play_start', prop: 'yes' }, one, { name: 'loop_set', prop: null }), ok: true }] };
+  assert.deepEqual(names(mixed), [], 'a play_start "yes" among other events still counts');
+});
+
 test('the journey repeats the app closed list exactly (apps/web/src/lib/practice-allowlist.ts)', () => {
   const src = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../../../apps/web/src/lib/practice-allowlist.ts'), 'utf8');
   const block = src.slice(src.indexOf('PRACTICE_EVENT_PROPS = {'), src.indexOf('} as const;'));

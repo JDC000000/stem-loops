@@ -287,8 +287,11 @@ def test_claim_and_cut_uses_the_default_budget_when_nothing_injected(db, monkeyp
     "raw", ["abc", "0", "-5", "inf", "-inf", "nan", "900", "901", "1e9", "0.0"]
 )
 def test_invalid_or_out_of_range_env_falls_back(monkeypatch, raw):
+    logged = []
+    monkeypatch.setattr(loop_cutter, "log_structured", lambda *a, **k: logged.append((a, k)))
     monkeypatch.setenv("LOOP_CUT_WALL_SECONDS", raw)
     assert loop_cutter._cut_wall_timeout() == 600.0
+    assert logged == [(("WARN", "env_float_invalid"), {"name": "LOOP_CUT_WALL_SECONDS"})]
 
 
 @pytest.mark.parametrize("raw,want", [("42", 42.0), (" 120 ", 120.0), ("899", 899.0), ("", 600.0)])

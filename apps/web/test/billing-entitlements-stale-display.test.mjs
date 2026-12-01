@@ -24,10 +24,11 @@ const USER = '11111111-1111-1111-1111-111111111111';
 
 const PLANS = {
   free: { code: 'free', monthly_job_quota: 5, services: ['youtube'], export_stems: false, export_wav24: false },
+  pro: { code: 'pro', monthly_job_quota: 100000, services: [], export_stems: true, export_wav24: false },
 };
 
 let seq = 0;
-async function load(entRow, { credits = 0 } = {}) {
+async function load(entRow, { credits = 0, trial = null } = {}) {
   const key = `__stale_${++seq}`;
   globalThis[key] = { writes: 0 };
   const stub = dataUrl(`
@@ -36,7 +37,7 @@ async function load(entRow, { credits = 0 } = {}) {
       if (!/^\\s*SELECT/i.test(sql)) { s.writes++; throw new Error('unexpected write ' + sql); }
       if (/FROM entitlements/.test(sql)) return { rows: ${JSON.stringify(entRow)} ? [${JSON.stringify(entRow)}] : [] };
       if (/v_credit_balance/.test(sql)) return { rows: [{ credits_remaining: ${credits} }] };
-      if (/trial_grants/.test(sql)) return { rows: [] };
+      if (/trial_grants/.test(sql)) return { rows: ${JSON.stringify(trial)} ? [${JSON.stringify(trial)}] : [] };
       if (/FROM plans/.test(sql)) return { rows: [${JSON.stringify(PLANS)}[p[0]]] };
       throw new Error('unexpected sql ' + sql);
     } };
@@ -198,4 +199,59 @@ test('enforceEntitlement: stale exhausted free period is allowed; non-stale exha
     () => cur.mod.enforceEntitlement('start_job_upload', USER),
     (e) => e.code === 'FREE_MONTHLY_QUOTA_EXHAUSTED' || e.errorCopyKey === 'FREE_MONTHLY_QUOTA_EXHAUSTED',
   );
+});
+
+// ---- gaps found by mutation testing -----------------------------------------
+
+test('stale period with jobs_used already 0 still gets the rolled dates', async () => {
+  const { mod } = await load(row({ jobs_used: 0 }));
+  const snap = await mod.getEntitlementSnapshot(USER, at('2026-11-15T00:00:00.000Z'));
+  assert.equal(snap.jobs_used, 0);
+  assert.equal(snap.period_start, '2026-11-01T00:00:00.000Z');
+  assert.equal(snap.period_end, '2026-12-01T00:00:00.000Z');
+});
+
+test('the period is computed in UTC whatever the process time zone is', async () => {
+  const prev = process.env.TZ;
+  try {
+    for (const tz of ['Pacific/Auckland', 'America/Los_Angeles']) {
+      process.env.TZ = tz;
+      const { mod } = await load(row({ period_end: '2027-01-01T00:00:00.000Z' }));
+      // Midnight UTC on Jan 1 is already Jan 1 in Auckland but Dec 31 in LA.
+      const snap = await mod.getEntitlementSnapshot(USER, at('2027-01-01T00:00:00.000Z'));
+      assert.equal(snap.period_start, '2027-01-01T00:00:00.000Z', tz);
+      assert.equal(snap.period_end, '2027-02-01T00:00:00.000Z', tz);
+      const dec = await load(row({ period_end: '2026-12-01T00:00:00.000Z' }));
+      const d = await dec.mod.getEntitlementSnapshot(USER, at('2026-12-31T23:30:00.000Z'));
+      assert.equal(d.period_start, '2026-12-01T00:00:00.000Z', tz);
+      assert.equal(d.period_end, '2027-01-01T00:00:00.000Z', tz);
+      const n = await load(row({ period_end: '2026-12-01T00:00:00.000Z' }));
+      const m = await n.mod.getEntitlementSnapshot(USER, at('2026-12-01T00:30:00.000Z'));
+      assert.equal(m.period_start, '2026-12-01T00:00:00.000Z', tz);
+    }
+  } finally {
+    if (prev === undefined) delete process.env.TZ; else process.env.TZ = prev;
+  }
+});
+
+test('injected now also drives the paid-plan expiry (active sub past period_end is free)', async () => {
+  const r = row({ plan_code: 'pro', period_start: '2999-01-01T00:00:00.000Z', period_end: '2999-02-01T00:00:00.000Z', jobs_used: 7, sub_status: 'active', sub_period_start: '2999-01-01T00:00:00.000Z' });
+  const live = await load(r);
+  assert.equal((await live.mod.getEntitlementSnapshot(USER, at('2999-01-15T00:00:00.000Z'))).plan_code, 'pro');
+  const past = await load(r);
+  const snap = await past.mod.getEntitlementSnapshot(USER, at('3000-01-15T00:00:00.000Z'));
+  assert.equal(snap.plan_code, 'free');
+  assert.equal(snap.jobs_used, 0);
+  assert.equal(snap.period_start, '3000-01-01T00:00:00.000Z');
+});
+
+test('injected now also drives trial expiry', async () => {
+  const trial = { songs_used: 1, expires_at: '2026-11-20T00:00:00.000Z' };
+  const a = await load(row(), { trial });
+  assert.equal((await a.mod.getEntitlementSnapshot(USER, at('2026-11-15T00:00:00.000Z'))).trial_songs_remaining, 2);
+  const b = await load(row(), { trial });
+  assert.equal((await b.mod.getEntitlementSnapshot(USER, at('2026-11-25T00:00:00.000Z'))).trial_songs_remaining, null);
+  const far = { songs_used: 1, expires_at: '2999-01-01T00:00:00.000Z' };
+  const c = await load(row(), { trial: far });
+  assert.equal((await c.mod.getEntitlementSnapshot(USER, at('3000-01-01T00:00:00.000Z'))).trial_songs_remaining, null);
 });

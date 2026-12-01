@@ -140,7 +140,7 @@ function makeFake() {
           if (s.source === 'upload') return j.id === s.job_id && (!uploadOwned || j.user_id === p[1]);
           return j.id === s.job_id && (!demoOnly || j.is_demo);
         }).filter((j) => (j.status === 'done' && j.retained) || p[2].includes(j.status))
-          .sort((a, b) => b.created_at - a.created_at);
+          .sort((a, b) => (/ORDER BY jobs\.created_at ASC/.test(q) ? a.created_at - b.created_at : b.created_at - a.created_at));
         const live = cands[0] ?? null;
         return { item_id: s.item_id, position: s.position, source: s.source, title: s.title, live_id: live?.id ?? null, live_status: live?.status ?? null,
           // Only when the statement really selects the job's title (so a dropped column goes red).
@@ -681,4 +681,43 @@ test('#664: a very long live title is clipped to 300 characters', async () => {
   fake.st.songs[0].title = null;
   j.title = 'y'.repeat(500);
   assert.equal((await titleOf(A, id)).length, 300);
+});
+
+const noLoneSurrogate = (s) => !/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(s);
+const astral = (n) => 'a'.repeat(299) + '\u{1F3B5}' + 'b'.repeat(n);
+
+test('#664: live title cut at 300 code points never splits an astral character', async () => {
+  const id = await newList(A);
+  const j = linkJob(A, 'cccccccccc6', { title: 'x' });
+  await add(A, id, j.id);
+  fake.st.songs[0].title = null;
+  j.title = astral(20);
+  const t = await titleOf(A, id);
+  assert.equal(Array.from(t).length, 300);
+  assert.ok(noLoneSurrogate(t));
+  assert.equal(t, 'a'.repeat(299) + '\u{1F3B5}');
+});
+
+test('#664: saved title cut at 300 code points never splits an astral character', async () => {
+  const id = await newList(A);
+  const j = linkJob(A, 'cccccccccc7', { title: 'x' });
+  await add(A, id, j.id);
+  fake.st.songs[0].title = astral(20);
+  const t = await titleOf(A, id);
+  assert.equal(Array.from(t).length, 300);
+  assert.ok(noLoneSurrogate(t));
+  assert.equal(t, 'a'.repeat(299) + '\u{1F3B5}');
+});
+
+test('#664: with two link jobs for one URL the NEWER job supplies the live title and id', async () => {
+  const id = await newList(A);
+  const older = linkJob(A, 'cccccccccc8', { status: 'done', title: 'Older title' });
+  await add(A, id, older.id);
+  const newer = linkJob(A, 'cccccccccc8', { status: 'separating', title: 'Newer title' });
+  assert.ok(newer.created_at > older.created_at);
+  fake.st.songs[0].title = null;
+  const it = (await detail(A, id)).body.list.items[0];
+  assert.equal(it.title, 'Newer title');
+  assert.equal(it.state, 'processing');
+  assert.equal(it.job_id ?? it.jobId, newer.id);
 });

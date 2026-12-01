@@ -266,3 +266,72 @@ def test_budget_stays_below_a_lowered_stale_threshold(monkeypatch):
     assert loop_cutter._cut_wall_timeout() == 200.0
     monkeypatch.setenv("LOOP_CUT_WALL_SECONDS", "250")
     assert loop_cutter._cut_wall_timeout() == 250.0
+
+
+# ── mutant-driven additions ─────────────────────────────────────────────────
+
+
+def test_nothing_queued_returns_false_and_cuts_nothing(db, monkeypatch):
+    async def no_row(self, sql, params=None):
+        return SimpleNamespace(fetchone=_none)
+
+    async def _none():
+        return None
+
+    cut = []
+
+    async def fake_cut(_j):
+        cut.append(1)
+        return 1
+
+    monkeypatch.setattr(loop_cutter, "_cut_request", fake_cut)
+    real_connect = db.connect
+
+    def connect(*a, **k):
+        conn_coro = real_connect(*a, **k)
+
+        async def _c():
+            conn = await conn_coro
+            conn.execute = lambda sql, params=None: no_row(conn, sql, params)
+            return conn
+
+        return _c()
+
+    monkeypatch.setattr(loop_cutter.psycopg.AsyncConnection, "connect", connect)
+    assert asyncio.run(loop_cutter.claim_and_cut(wall_seconds=60)) is False
+    assert cut == []
+    assert db.row["status"] == "queued"
+
+
+def test_cut_runs_inside_a_tmpdir_job_scope(db, monkeypatch):
+    events = []
+
+    class Scope:
+        def __enter__(self):
+            events.append("enter")
+
+        def __exit__(self, *_e):
+            events.append("exit")
+            return False
+
+    async def fake_cut(_j):
+        events.append("cut")
+        return 1
+
+    monkeypatch.setattr(loop_cutter.tmpdirs, "job_scope", lambda: Scope())
+    monkeypatch.setattr(loop_cutter, "_cut_request", fake_cut)
+    asyncio.run(loop_cutter.claim_and_cut(wall_seconds=60))
+    assert events == ["enter", "cut", "exit"]
+
+
+def test_default_equal_to_stale_is_pulled_strictly_below(monkeypatch):
+    monkeypatch.setattr(loop_cutter, "STALE_SECONDS", 600)  # == LOOP_CUT_WALL_DEFAULT
+    assert loop_cutter._cut_wall_timeout() == 400.0
+
+
+def test_blank_env_is_unset_not_invalid(monkeypatch):
+    warned = []
+    monkeypatch.setattr(loop_cutter, "log_structured", lambda *a, **k: warned.append(a))
+    monkeypatch.setenv("LOOP_CUT_WALL_SECONDS", "   ")
+    assert loop_cutter._cut_wall_timeout() == 600.0
+    assert warned == []

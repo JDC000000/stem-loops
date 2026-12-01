@@ -6,8 +6,11 @@
 // STRING (the row label / button text), never as an element: a failing assert.equal on a DOM
 // element makes node inspect the whole happy-dom graph.
 //
-// CANNOT COVER: a real browser (where a disabled control really drops focus to <body>; happy-dom
-// models that too, see the "disabled" contrast test), a screen reader announcement, or a device.
+// CANNOT COVER: a real browser (where a control that becomes disabled really drops focus to <body>),
+// a screen reader announcement, or a device. happy-dom does NOT blur a control that becomes
+// disabled, so the focus and Escape asserts alone cannot fail for the reason in #723. The
+// `hasAttribute('disabled') === false` asserts are what stand in for the browser's focus fixup:
+// they fail if `disabled` is put back on a checkbox or on the Create button.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rmSync } from 'node:fs';
@@ -58,6 +61,7 @@ async function setup(dom, lists = LISTS.map((l) => ({ ...l }))) {
   const f = stubFetch(lists);
   const messages = [];
   let closed = 0;
+  dom.window.document.cookie = 'sb-test-auth-token=x'; // signed in: open PR #593 makes load() read only with a session cookie
   await dom.mount(React.createElement(SetListPicker, {
     jobId: JOB, open: true, onClose: () => { closed += 1; }, onMessage: (t) => messages.push(t),
   }));
@@ -237,12 +241,19 @@ test('a toggle while create is busy is ignored, and a create while a toggle is b
       await dom.act(() => { createBtn(dom).click(); });
       await space(dom, box(dom, 'Gig'));
       assert.equal(f.calls.filter((c) => c.startsWith('POST') || c.startsWith('DELETE')).length, 1, 'only the create request');
+      for (const n of ['JAMS', 'Gig']) assert.equal(box(dom, n).getAttribute('aria-disabled'), 'true', `${n} box says unavailable while a create is busy`);
       await dom.act(() => f.settle('POST /api/set-lists', 500, { message: 'no' }));
       await dom.act();
+      for (const n of ['JAMS', 'Gig']) assert.notEqual(box(dom, n).getAttribute('aria-disabled'), 'true', `${n} box available after the create settles`);
       await space(dom, box(dom, 'Gig'));
+      assert.equal(createBtn(dom).getAttribute('aria-disabled'), 'true', 'Create and add says unavailable while a toggle is busy');
       await dom.act(() => { createBtn(dom).click(); });
       assert.equal(f.count('POST /api/set-lists'), 1, 'create ignored while a toggle is busy');
       assert.deepEqual(f.pendingKeys(), [`POST ${SONGS('b')}`]);
+      f.server.lists = [mkList('a', 'JAMS', true), mkList('b', 'Gig', true)];
+      await dom.act(() => f.settle(`POST ${SONGS('b')}`, 200, {}));
+      await dom.act();
+      assert.notEqual(createBtn(dom).getAttribute('aria-disabled'), 'true', 'Create and add available after the toggle settles');
     } finally { f.restore(); await dom.unmountAll(); }
   });
 });
@@ -258,6 +269,32 @@ test('a failed create shows the server message and frees the button', async () =
       assert.notEqual(createBtn(dom).getAttribute('aria-disabled'), 'true');
       await dom.act(() => { createBtn(dom).click(); });
       assert.equal(f.count('POST /api/set-lists'), 2, 'free again');
+    } finally { f.restore(); await dom.unmountAll(); }
+  });
+});
+
+test('an invalid name submitted while a create is pending is ignored: no alert, no second POST, none after it settles', async () => {
+  await withDom(async (dom) => {
+    const { f } = await setup(dom);
+    try {
+      await dom.act(() => { createBtn(dom).click(); });
+      assert.deepEqual(f.pendingKeys(), ['POST /api/set-lists']);
+      await dom.act(() => {
+        const input = dom.find('#add-set-new');
+        const set = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), 'value').set;
+        set.call(input, '');
+        input.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+      });
+      assert.equal(dom.find('#add-set-new').value, '', 'the name field is cleared');
+      await dom.act(() => { dom.find('form').dispatchEvent(new dom.window.Event('submit', { bubbles: true, cancelable: true })); });
+      assert.equal(dom.findAll('[role="alert"]').length, 0, 'no validation error for an ignored submit');
+      assert.equal(f.count('POST /api/set-lists'), 1);
+      await dom.act(() => f.settle('POST /api/set-lists', 201, { list: mkList('n', 'Set list 1', false) }));
+      await dom.act();
+      f.server.lists = [...LISTS, mkList('n', 'Set list 1', true)];
+      await dom.act(() => f.settle(`POST ${SONGS('n')}`, 200, {}));
+      await dom.act();
+      assert.equal(dom.findAll('[role="alert"]').length, 0, 'still no alert after the create settles');
     } finally { f.restore(); await dom.unmountAll(); }
   });
 });

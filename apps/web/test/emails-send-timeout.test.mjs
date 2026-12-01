@@ -1,6 +1,6 @@
 // sendEmail time bound (#730). One call has a TOTAL budget (SEND_BUDGET_MS)
-// across both attempts, the body reads and the retry pause. Tests use tiny
-// budgets or a fake clock; none waits seconds.
+// across both attempts, the body reads and the retry pause. Tests use a fake
+// clock and mock timers; none waits and none asserts on wall-clock time.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -87,7 +87,61 @@ const fakeClock = () => {
 };
 const timedOutMsg = /timed out/;
 
-test('production defaults: SEND_BUDGET_MS is 5000 and a signal is passed with no seam', async () => {
+/** Let queued microtasks and immediates run. setImmediate is not mocked. */
+const flush = async () => {
+  for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r));
+};
+/** Records every setTimeout delay and every handle passed to clearTimeout. */
+function spyTimers() {
+  const realSet = globalThis.setTimeout;
+  const realClear = globalThis.clearTimeout;
+  const set = [];
+  const cleared = new Set();
+  globalThis.setTimeout = (fn, ms, ...a) => {
+    const h = realSet(fn, ms, ...a);
+    set.push({ h, ms });
+    return h;
+  };
+  globalThis.clearTimeout = (h) => {
+    cleared.add(h);
+    return realClear(h);
+  };
+  return {
+    set,
+    cleared,
+    delays: () => set.map((x) => x.ms),
+    allCleared: () => set.length > 0 && set.every((x) => cleared.has(x.h)),
+    restore: () => {
+      globalThis.setTimeout = realSet;
+      globalThis.clearTimeout = realClear;
+    },
+  };
+}
+/**
+ * Start sendEmail under mock timers, prove it has NOT settled one tick before
+ * the budget and HAS settled at the budget. Deterministic: no real waiting, and
+ * if the bound is missing the assertion on `settled` fails (no hang).
+ */
+async function runToTimeout(t, sendEmail, budgetMs) {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let settled = false;
+  let result;
+  sendEmail(INPUT, { budgetMs }).then((v) => {
+    settled = true;
+    result = v;
+  });
+  await flush();
+  assert.equal(settled, false, 'not settled before the budget');
+  t.mock.timers.tick(budgetMs - 1);
+  await flush();
+  assert.equal(settled, false, 'not settled one ms before the budget');
+  t.mock.timers.tick(1);
+  await flush();
+  assert.equal(settled, true, 'settled once the budget elapsed');
+  return result;
+}
+
+test('SEND_BUDGET_MS is 5000 and a signal is passed with no seam', async () => {
   const s = setup();
   try {
     const calls = [];
@@ -107,46 +161,112 @@ test('production defaults: SEND_BUDGET_MS is 5000 and a signal is passed with no
   }
 });
 
-test('hanging fetch that honours the signal: times out, ok:false, no throw, one attempt', async () => {
+test('default budget in force is 5000 ms: timer delays and the retry boundary, no budgetMs injected', async () => {
+  const s = setup();
+  const spy = spyTimers();
+  try {
+    const { sendEmail } = await loadResend();
+    // Case A: attempt 1 uses 3999 ms; 1001 left > 1000 pause, so it retries.
+    const a = fakeClock();
+    let n = 0;
+    globalThis.fetch = async () => {
+      n++;
+      if (n === 1) {
+        a.t += 3999;
+        return bad(503);
+      }
+      return ok();
+    };
+    const ra = await sendEmail(INPUT, { now: a.now, sleep: a.sleep });
+    assert.equal(n, 2);
+    assert.equal(ra.ok, true);
+    assert.deepEqual(spy.delays(), [5000, 1], 'attempt 1 gets 5000, attempt 2 the remaining 1 ms');
+    // Case B: attempt 1 uses 4000 ms; exactly the pause is left, so no retry.
+    const b = fakeClock();
+    let m = 0;
+    globalThis.fetch = async () => {
+      m++;
+      b.t += 4000;
+      return bad(503);
+    };
+    const rb = await sendEmail(INPUT, { now: b.now, sleep: b.sleep });
+    assert.equal(m, 1);
+    assert.equal(rb.ok, false);
+    assert.match(rb.error, /timed out after 5000ms budget/);
+  } finally {
+    spy.restore();
+    s.restore();
+  }
+});
+
+test('every budget timer is cleared: success, 4xx, retry', { timeout: 5000 }, async () => {
+  const s = setup();
+  const spy = spyTimers();
+  try {
+    const { sendEmail } = await loadResend();
+    const c = fakeClock();
+    globalThis.fetch = async () => ok();
+    await sendEmail(INPUT, { now: c.now, sleep: c.sleep });
+    assert.equal(spy.set.length, 1);
+    assert.ok(spy.allCleared(), 'cleared after a successful send');
+
+    spy.set.length = 0;
+    spy.cleared.clear();
+    globalThis.fetch = async () => bad(422);
+    await sendEmail(INPUT, { now: c.now, sleep: c.sleep });
+    assert.equal(spy.set.length, 1);
+    assert.ok(spy.allCleared(), 'cleared after a 4xx');
+
+    spy.set.length = 0;
+    spy.cleared.clear();
+    const seq = [bad(503), ok()];
+    globalThis.fetch = async () => seq.shift();
+    await sendEmail(INPUT, { now: c.now, sleep: c.sleep });
+    assert.equal(spy.set.length, 2);
+    assert.ok(spy.allCleared(), 'both timers cleared after a retry');
+  } finally {
+    spy.restore();
+    s.restore();
+  }
+});
+
+test('hanging fetch that honours the signal: times out, ok:false, no throw, one attempt', { timeout: 5000 }, async (t) => {
   const s = setup();
   try {
     const calls = [];
     globalThis.fetch = abortOnly(calls);
     const { sendEmail } = await loadResend();
-    const t0 = Date.now();
-    const r = await sendEmail(INPUT, { budgetMs: 40 });
+    const r = await runToTimeout(t, sendEmail, 40);
     assert.equal(r.ok, false);
     assert.match(r.error, timedOutMsg);
     assert.equal(calls.length, 1, 'timeout is terminal, no retry');
     assert.equal(calls[0].signal.aborted, true);
-    assert.ok(Date.now() - t0 < 500);
   } finally {
     s.restore();
   }
 });
 
-test('fetch that never settles and ignores the signal: still bounded', async () => {
+test('fetch that never settles and ignores the signal: still bounded', { timeout: 5000 }, async (t) => {
   const s = setup();
   try {
     const calls = [];
     globalThis.fetch = never(calls);
     const { sendEmail } = await loadResend();
-    const t0 = Date.now();
-    const r = await sendEmail(INPUT, { budgetMs: 40 });
+    const r = await runToTimeout(t, sendEmail, 40);
     assert.equal(r.ok, false);
     assert.match(r.error, timedOutMsg);
-    assert.ok(Date.now() - t0 < 500);
+    assert.equal(calls[0].signal.aborted, true);
   } finally {
     s.restore();
   }
 });
 
-test('timeout path logs and captures to Sentry', async () => {
+test('timeout path logs and captures to Sentry', { timeout: 5000 }, async (t) => {
   const s = setup();
   try {
     globalThis.fetch = never([]);
     const { sendEmail } = await loadResend();
-    await sendEmail(INPUT, { budgetMs: 30 });
+    await runToTimeout(t, sendEmail, 30);
     assert.equal(globalThis.__sentry.length, 1);
     assert.match(globalThis.__sentry[0][0].message, timedOutMsg);
     assert.deepEqual(globalThis.__sentry[0][1].tags, { subsystem: 'emails', template: 'welcome' });
@@ -156,41 +276,39 @@ test('timeout path logs and captures to Sentry', async () => {
   }
 });
 
-test('timeout path never throws even if Sentry throws', async () => {
+test('timeout path never throws even if Sentry throws', { timeout: 5000 }, async (t) => {
   const s = setup();
   try {
     globalThis.fetch = never([]);
     const { sendEmail } = await loadResend();
     // Sentry stub is a data URL; make it throw via a poisoned global push.
     globalThis.__sentry = { push() { throw new Error('sentry down'); } };
-    const r = await sendEmail(INPUT, { budgetMs: 30 });
+    const r = await runToTimeout(t, sendEmail, 30);
     assert.equal(r.ok, false);
   } finally {
     s.restore();
   }
 });
 
-test('body read of a 2xx that never finishes is inside the bound', async () => {
+test('body read of a 2xx that never finishes is inside the bound', { timeout: 5000 }, async (t) => {
   const s = setup();
   try {
     globalThis.fetch = async () => ok({ json: () => new Promise(() => {}) });
     const { sendEmail } = await loadResend();
-    const t0 = Date.now();
-    const r = await sendEmail(INPUT, { budgetMs: 40 });
+    const r = await runToTimeout(t, sendEmail, 40);
     assert.equal(r.ok, false);
     assert.match(r.error, timedOutMsg);
-    assert.ok(Date.now() - t0 < 500);
   } finally {
     s.restore();
   }
 });
 
-test('body read of a 4xx that never finishes is inside the bound', async () => {
+test('body read of a 4xx that never finishes is inside the bound', { timeout: 5000 }, async (t) => {
   const s = setup();
   try {
     globalThis.fetch = async () => ({ ...bad(422), text: () => new Promise(() => {}) });
     const { sendEmail } = await loadResend();
-    const r = await sendEmail(INPUT, { budgetMs: 40 });
+    const r = await runToTimeout(t, sendEmail, 40);
     assert.equal(r.ok, false);
     assert.match(r.error, timedOutMsg);
   } finally {
@@ -198,7 +316,7 @@ test('body read of a 4xx that never finishes is inside the bound', async () => {
   }
 });
 
-test('budget is shared: attempt 2 gets only what attempt 1 and the pause left', async () => {
+test('budget is shared: attempt 2 gets only what attempt 1 and the pause left', { timeout: 5000 }, async (t) => {
   const s = setup();
   try {
     const c = fakeClock();
@@ -214,14 +332,27 @@ test('budget is shared: attempt 2 gets only what attempt 1 and the pause left', 
       return new Promise((_, rej) => init.signal.addEventListener('abort', () => rej(new Error('x'))));
     };
     const { sendEmail } = await loadResend();
-    const t0 = Date.now();
-    // budget 1130, attempt 1 100, pause 1000 => 30 ms left for attempt 2.
-    const r = await sendEmail(INPUT, { budgetMs: 1130, now: c.now, sleep: c.sleep });
-    assert.equal(n, 2);
-    assert.equal(r.ok, false);
-    assert.match(r.error, timedOutMsg);
-    assert.equal(signals[1].aborted, true);
-    assert.ok(Date.now() - t0 < 500, 'attempt 2 aborted at ~30 ms, not a fresh full budget');
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const spy = spyTimers();
+    try {
+      let result;
+      // budget 1130, attempt 1 100, pause 1000 => 30 ms left for attempt 2.
+      sendEmail(INPUT, { budgetMs: 1130, now: c.now, sleep: c.sleep }).then((v) => (result = v));
+      await flush();
+      assert.equal(n, 2);
+      assert.deepEqual(spy.delays(), [1130, 30], 'attempt 2 timer is the remaining 30, not a fresh budget');
+      t.mock.timers.tick(29);
+      await flush();
+      assert.equal(signals[1].aborted, false);
+      assert.equal(result, undefined);
+      t.mock.timers.tick(1);
+      await flush();
+      assert.equal(signals[1].aborted, true);
+      assert.equal(result.ok, false);
+      assert.match(result.error, timedOutMsg);
+    } finally {
+      spy.restore();
+    }
   } finally {
     s.restore();
   }
@@ -298,6 +429,30 @@ test('pause that overshoots the budget: no retry with zero budget left', async (
       },
     });
     assert.equal(n, 1, 'no second fetch with zero budget left');
+    assert.equal(r.ok, false);
+    assert.match(r.error, timedOutMsg);
+  } finally {
+    s.restore();
+  }
+});
+
+test('pause leaves exactly 0 ms: no second fetch, timed out', async () => {
+  const s = setup();
+  try {
+    const c = fakeClock();
+    let n = 0;
+    globalThis.fetch = async () => (n++, bad(503));
+    const { sendEmail } = await loadResend();
+    const r = await sendEmail(INPUT, {
+      budgetMs: 1500,
+      now: c.now,
+      sleep: async (ms) => {
+        c.slept.push(ms);
+        c.t += ms + 500; // clock lands exactly on the deadline
+      },
+    });
+    assert.equal(c.t, 1500);
+    assert.equal(n, 1, 'no second fetch with exactly 0 ms left');
     assert.equal(r.ok, false);
     assert.match(r.error, timedOutMsg);
   } finally {
@@ -393,12 +548,12 @@ test('within budget: network error retried once, then ok:false with the network 
   }
 });
 
-test('timeout result is never ok:true', async () => {
+test('timeout result is never ok:true', { timeout: 5000 }, async (t) => {
   const s = setup();
   try {
     globalThis.fetch = never([]);
     const { sendEmail } = await loadResend();
-    const r = await sendEmail(INPUT, { budgetMs: 20 });
+    const r = await runToTimeout(t, sendEmail, 20);
     assert.strictEqual(r.ok, false);
     assert.equal(r.id, undefined);
   } finally {

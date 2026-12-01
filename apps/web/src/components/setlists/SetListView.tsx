@@ -145,6 +145,9 @@ const scrollPageBy = (win: Window, top: number): void => {
 /** How long Undo is offered after × before the DELETE is sent. */
 export const UNDO_MS = 6000;
 
+/** After Undo, a × tap on the same song within this window is the tail of a double tap, not a take-out. */
+export const UNDO_TAP_GUARD_MS = 500;
+
 /** Run `fn` after `ms`; returns a cancel. The default is setTimeout (tests capture the delay). */
 export type Schedule = (fn: () => void, ms: number) => () => void;
 const timeoutSchedule: Schedule = (fn, ms) => {
@@ -166,7 +169,13 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
   const [confirm, setConfirm] = useState(false);
   const [rename, setRename] = useState(false);
   const [name, setName] = useState('');
-  const [busy, setBusy] = useState(false);
+  // Busy is tracked per operation, never in one shared flag: a rename that finishes while a song
+  // DELETE is in flight must not re-enable the DELETE's guards (review R3 of #611, P2). Song
+  // writes (order PUT, take-out DELETE) are counted; rename and delete-list have their own.
+  const [songOps, setSongOps] = useState(0);
+  const [renaming, setRenaming] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const busy = songOps > 0; // a song write is in flight: ↑ ↓ × and drag wait
   const [formError, setFormError] = useState<string | null>(null);
   const deleteButton = useRef<HTMLButtonElement | null>(null);
   const renameButton = useRef<HTMLButtonElement | null>(null);
@@ -375,9 +384,9 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
   const saveOrder = async (current: SetListDetail, order: SetListItem[], done: string) => {
     // Optimistic: the list moves at once; a refusal reloads it as the server has it.
     setState({ kind: 'ok', list: { ...current, items: order.map((it, position) => ({ ...it, position })) } });
-    setBusy(true);
+    setSongOps((n) => n + 1);
     const res = await write(`${api}/songs`, 'PUT', { order: order.map((it) => it.item_id) });
-    setBusy(false);
+    setSongOps((n) => n - 1);
     if (!res?.ok) {
       const b = (await res?.json().catch(() => ({}))) as { message?: string } | undefined;
       if (res) setNotice(b?.message ?? 'We could not move that song. Please try again.');
@@ -411,9 +420,9 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
       void write(`${api}/songs`, 'DELETE', body, true);
       return null;
     }
-    setBusy(true);
+    setSongOps((n) => n + 1);
     const res = await write(`${api}/songs`, 'DELETE', body);
-    setBusy(false);
+    setSongOps((n) => n - 1);
     if (res?.ok) {
       setNotice(`Took ${p.item.title} out of this list. The song is still in your library.`);
       return next;
@@ -516,8 +525,18 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
     void saveOrder(list, reorderItem(list.items, d.from, to), `Moved ${item.title} to position ${to + 1}.`);
   };
 
-  const remove = async (it: SetListItem) => {
+  /** The song Undo just put back, and when: a second tap of a double tap on Undo lands on this song's × (P1). */
+  const undoneRef = useRef<{ item: string; at: number } | null>(null);
+
+  const remove = async (it: SetListItem, e?: React.MouseEvent<HTMLButtonElement>) => {
     if (!list || busy || removingRef.current) return;
+    // The second click of a double click or double tap on Undo lands on the × that took its place:
+    // it is not a new take-out (review R3 of #611, P1). Enter and Space report detail 0.
+    if (e && e.detail > 1) return;
+    // A pointer click (detail 1) right after Undo, on the same song, is the same tail where the
+    // browser does not count the second tap. Keyboard activation (detail 0) is deliberate: allowed.
+    const u = undoneRef.current;
+    if (e && e.detail > 0 && u && u.item === it.item_id && Date.now() - u.at < UNDO_TAP_GUARD_MS) return;
     if (pendingRef.current?.item.item_id === it.item_id) return; // a repeat on the same ×
     removingRef.current = true;
     try {
@@ -547,13 +566,14 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
     p.cancel();
     setPendingId(null);
     setNotice(`Put ${p.item.title} back.`);
+    undoneRef.current = { item: p.item.item_id, at: Date.now() };
     focusNext.current = { kind: 'remove', item: p.item.item_id };
   };
 
   const doDelete = async () => {
-    setBusy(true);
+    setDeleting(true);
     const res = await write(api, 'DELETE');
-    setBusy(false);
+    setDeleting(false);
     if (res && (res.status === 204 || res.ok)) {
       globalThis.location?.assign('/sets');
       return;
@@ -566,9 +586,9 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
     e.preventDefault();
     const checked = checkSetListName(name);
     if (!checked.ok) return setFormError(checked.message);
-    setBusy(true);
+    setRenaming(true);
     const res = await write(api, 'PATCH', { name: checked.name });
-    setBusy(false);
+    setRenaming(false);
     if (res?.ok) {
       // Merge into the list as it is NOW, not as this render saw it: a take-out sent while the
       // PATCH was in flight must stay out (review R2 of #611).
@@ -769,7 +789,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
                       data-remove=""
                       aria-label={`Take ${it.title} out of this list`}
                       disabled={busy}
-                      onClick={() => remove(it)}
+                      onClick={(e) => remove(it, e)}
                     >
                       ×
                     </button>
@@ -798,7 +818,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
           <p className={styles.note} style={{ margin: 0 }}>
             {DELETE_LIST_NOTE} Every song stays in your song library.
           </p>
-          <button type="button" className={styles.danger} disabled={busy} onClick={doDelete} data-testid="set-delete-confirm">
+          <button type="button" className={styles.danger} disabled={deleting} onClick={doDelete} data-testid="set-delete-confirm">
             Delete list
           </button>
           <button type="button" className={styles.secondary} data-autofocus onClick={() => setConfirm(false)}>
@@ -821,7 +841,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
               {formError}
             </p>
           ) : null}
-          <button type="submit" disabled={busy} style={{ ...buttonBase, ...primaryButton }}>
+          <button type="submit" disabled={renaming} style={{ ...buttonBase, ...primaryButton }}>
             Save
           </button>
         </form>

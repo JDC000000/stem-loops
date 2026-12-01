@@ -51,7 +51,11 @@ test('Chromium launches and the real SetListView bundles', async () => {
         import { createRoot } from 'react-dom/client';
         import { SetListView } from './src/components/setlists/SetListView.tsx';
         import './src/app/globals.css';
-        createRoot(document.getElementById('root')).render(React.createElement(SetListView, { id: ${JSON.stringify(LIST)} }));`,
+        // The Undo window never ends here (review R3 of #611): the real 6 s timer made this gate
+        // flake (1 run in 5) when a slow run let it fire mid-check. The production setTimeout
+        // default is pinned in apps/web/test/set-lists-edit-mode.test.mjs ("production timer").
+        const NEVER = () => () => {};
+        createRoot(document.getElementById('root')).render(React.createElement(SetListView, { id: ${JSON.stringify(LIST)}, schedule: NEVER }));`,
       resolveDir: WEB,
       loader: 'js',
     },

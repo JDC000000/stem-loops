@@ -720,3 +720,131 @@ test('#7 the mode line is visually hidden, and Edit/Done is a neutral 44px contr
   assert.match(sec, /min-height: var\(--touch-min\);/);
   assert.doesNotMatch(css, /#a3e635|--accent/);
 });
+
+const click = (dom, el, detail) => el.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true, detail }));
+const withNow = async (start, fn) => {
+  const real = Date.now;
+  let now = start;
+  Date.now = () => now;
+  try {
+    await fn((ms) => { now += ms; });
+  } finally {
+    Date.now = real;
+  }
+};
+
+test('#7 review R3 P1: a double tap on Undo is one Undo; the second tap lands on × and does not take the song out again', async () => {
+  await withDom(async (dom) => {
+    const f = stubServer(items3());
+    const t = timers();
+    try {
+      await dom.mount(React.createElement(SetListView, { id: LIST, schedule: t.schedule }));
+      await dom.act();
+      await dom.act(() => edit(dom).click());
+      await dom.act(() => click(dom, rows(dom)[1].querySelector('[data-remove]'), 1));
+      await dom.act(() => click(dom, dom.find('[data-testid="set-undo"]'), 1)); // tap 1 of the double tap: Undo
+      assert.equal(rows(dom).length, 3);
+      // Tap 2 (detail 2) lands on the × that took Undo's place.
+      await dom.act(() => click(dom, rows(dom)[1].querySelector('[data-remove]'), 2));
+      assert.equal(dom.find('[data-testid="set-item-removed"]'), null, 'not taken out again');
+      assert.equal(rows(dom).length, 3);
+      assert.equal(t.jobs.length, 1, 'only the first take-out ever scheduled a DELETE');
+      assert.equal(f.calls.filter((c) => c.method !== 'GET').length, 0);
+    } finally {
+      f.restore();
+      await dom.unmountAll();
+    }
+  });
+});
+
+test('#7 review R3 P1: where the second tap is not counted (detail 1), a × tap right after Undo is still ignored; later, or by keyboard, it works', async () => {
+  await withDom(async (dom) => {
+    const f = stubServer(items3());
+    const t = timers();
+    try {
+      await withNow(1_000_000, async (advance) => {
+        await dom.mount(React.createElement(SetListView, { id: LIST, schedule: t.schedule }));
+        await dom.act();
+        await dom.act(() => edit(dom).click());
+        const x = () => rows(dom)[1].querySelector('[data-remove]');
+        await dom.act(() => click(dom, x(), 1));
+        await dom.act(() => click(dom, dom.find('[data-testid="set-undo"]'), 1));
+        advance(100);
+        await dom.act(() => click(dom, x(), 1)); // too soon: the tail of the double tap
+        assert.equal(dom.find('[data-testid="set-item-removed"]'), null, 'ignored within the window');
+        // Another song's × is not blocked by it.
+        await dom.act(() => click(dom, rows(dom)[0].querySelector('[data-remove]'), 1));
+        assert.equal(dom.find('[data-testid="set-item-removed"]').dataset.item, ID(0));
+        await dom.act(() => click(dom, dom.find('[data-testid="set-undo"]'), 1));
+        advance(2000);
+        await dom.act(() => click(dom, x(), 1)); // a deliberate tap later
+        assert.equal(dom.find('[data-testid="set-item-removed"]').dataset.item, ID(1), 'allowed after the window');
+      });
+    } finally {
+      f.restore();
+      await dom.unmountAll();
+    }
+  });
+});
+
+test('#7 review R3 P2: a rename that finishes while a take-out DELETE is in flight does not re-enable ↑ ↓ × (per-operation busy)', async () => {
+  await withDom(async (dom) => {
+    const gDel = gate();
+    const gRen = gate();
+    const f = stubServer(items3(), { hold: { DELETE: gDel.promise, PATCH: gRen.promise } });
+    const t = timers();
+    try {
+      await dom.mount(React.createElement(SetListView, { id: LIST, schedule: t.schedule }));
+      await dom.act();
+      await dom.act(() => edit(dom).click());
+      await dom.act(() => rows(dom)[0].querySelector('[data-remove]').click()); // Wonderwall pending
+      await dom.act(() => t.last().fn()); // DELETE out and held
+      await dom.act();
+      await dom.act(() => [...dom.findAll('button')].find((b) => b.textContent === 'Rename').click());
+      const input = dom.find('#rename-set-name');
+      await dom.act(async () => { setNativeValue(input, 'Friday gig'); });
+      await dom.act(() => input.closest('form').requestSubmit());
+      await dom.act(() => gRen.open()); // the rename finishes first
+      await dom.act();
+      assert.equal(dom.find('[data-testid="set-name"]').textContent, 'Friday gig');
+      assert.equal(deletes(f).length, 1, 'the DELETE is still held');
+      assert.equal(rows(dom)[0].querySelector('[data-remove]').disabled, true, '× stays disabled');
+      await dom.act(() => rows(dom)[0].querySelector('[data-move="down"]').click());
+      await dom.act();
+      assert.equal(f.calls.filter((c) => c.method === 'PUT').length, 0, 'no order PUT mid-DELETE');
+      await dom.act(() => gDel.open());
+      await dom.act();
+      assert.equal(rows(dom)[0].querySelector('[data-remove]').disabled, false);
+    } finally {
+      gDel.open();
+      gRen.open();
+      f.restore();
+      await dom.unmountAll();
+    }
+  });
+});
+
+test('#7 review R3 P2: a held DELETE does not disable Save in the rename sheet, and a held rename does not disable ×', async () => {
+  await withDom(async (dom) => {
+    const gRen = gate();
+    const f = stubServer(items3(), { hold: { PATCH: gRen.promise } });
+    const t = timers();
+    try {
+      await dom.mount(React.createElement(SetListView, { id: LIST, schedule: t.schedule }));
+      await dom.act();
+      await dom.act(() => edit(dom).click());
+      await dom.act(() => [...dom.findAll('button')].find((b) => b.textContent === 'Rename').click());
+      const input = dom.find('#rename-set-name');
+      await dom.act(async () => { setNativeValue(input, 'Friday gig'); });
+      const save = input.closest('form').querySelector('button[type="submit"]');
+      assert.equal(save.disabled, false);
+      await dom.act(() => input.closest('form').requestSubmit());
+      assert.equal(save.disabled, true, 'Save waits for its own PATCH');
+      assert.equal(rows(dom)[0].querySelector('[data-remove]').disabled, false, '× does not wait for a rename');
+    } finally {
+      gRen.open();
+      f.restore();
+      await dom.unmountAll();
+    }
+  });
+});

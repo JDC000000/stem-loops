@@ -238,6 +238,24 @@ def test_non_json_200_is_retried_then_succeeds(env, monkeypatch):
     assert clock.sleeps == [2.0, 4.0], "same backoff as transport errors"
 
 
+def test_truncated_multibyte_200_is_retried_then_succeeds(env, monkeypatch):
+    # httpx r.json() raises UnicodeDecodeError (a ValueError, not a JSONDecodeError) here, so
+    # this pins the breadth of `except ValueError`.
+    truncated = b'{"status": "succ\xe2\x82'
+    with pytest.raises(UnicodeDecodeError):
+        httpx.Response(200, content=truncated).json()
+    clock, booked = env
+    logs: list[tuple] = []
+    monkeypatch.setattr(rc, "log_structured", lambda *a, **k: logs.append((a, k)))
+    fake = _install(monkeypatch, [truncated, OK_DONE])
+    stems, _ = rc.poll_until_done("job-1", "pred-1")
+    assert stems == {"drums": "https://r/d.wav", "keys": "https://r/p.wav"}
+    assert fake.cancels == [] and booked == []
+    assert clock.sleeps == [2.0]
+    retry = [k for a, k in logs if a[1] == "replicate_poll_transient_retry"]
+    assert retry and retry[0]["reason"] == "poll_bad_body"
+
+
 def test_bad_body_logs_poll_bad_body_reason(env, monkeypatch):
     logs: list[tuple] = []
     monkeypatch.setattr(rc, "log_structured", lambda *a, **k: logs.append((a, k)))

@@ -40,7 +40,8 @@ export function makeContextProvider<C extends { state: string }>(create: () => C
 // decode failure. An abort from `signal` is rethrown untouched (not a load error).
 export async function loadLoopBuffer(url: string, deps: LoadDeps, signal?: AbortSignal) {
   const ctx = deps.getContext();
-  if (ctx.state === 'suspended') await ctx.resume();
+  // 'suspended' or WebKit's 'interrupted' (call, Siri, lock screen): resume unless running.
+  if (ctx.state !== 'running') await ctx.resume();
   const resp = await deps.fetch(url, { signal });
   if (!resp.ok) throw new AuditionLoadError('http', resp.status);
   const data = await resp.arrayBuffer();
@@ -50,4 +51,11 @@ export async function loadLoopBuffer(url: string, deps: LoadDeps, signal?: Abort
   } catch {
     throw new AuditionLoadError('decode');
   }
+}
+
+// Whether a failed load should show AUDITION_LOAD_ERROR. Every failure (network error,
+// context creation, resume rejection, http, decode) is shown, except when our own
+// AbortController aborted the load (superseded click / stop / unmount): that is silent.
+export function shouldShowLoadError(_error: unknown, signal?: { aborted: boolean }): boolean {
+  return !signal?.aborted;
 }

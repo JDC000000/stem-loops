@@ -12,7 +12,7 @@
 // clicking several loops faster than decode time let 2-3 slip past the guard and play
 // simultaneously. The unmount-cleanup half (below) already worked and is preserved.
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AuditionLoadError, AUDITION_LOAD_ERROR, loadLoopBuffer, makeContextProvider } from '@/lib/audition-load';
+import { AUDITION_LOAD_ERROR, loadLoopBuffer, makeContextProvider, shouldShowLoadError } from '@/lib/audition-load';
 
 let activeStop: (() => void) | null = null;
 let activeLoad: AbortController | null = null;
@@ -82,9 +82,9 @@ export function useAudition(signedUrl: string | null | undefined) {
       loadRef.current = null;
       setPlaying(true);
     } catch (e) {
-      // Aborted (superseded by a later click): silent. HTTP/decode failure: surface it.
+      // Aborted by us (superseded/stop/unmount): silent. Any other failure: surface it.
       setPlaying(false);
-      if (e instanceof AuditionLoadError && !ctrl.signal.aborted) setError(AUDITION_LOAD_ERROR);
+      if (shouldShowLoadError(e, ctrl.signal)) setError(AUDITION_LOAD_ERROR);
     } finally {
       setLoading(false);
     }

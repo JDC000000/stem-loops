@@ -2,7 +2,7 @@
 // Audition load: non-ok / decode failure -> typed error (#634); one shared context (#633).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { loadLoopBuffer, makeContextProvider, AuditionLoadError, AUDITION_LOAD_ERROR } from './audition-load.ts';
+import { loadLoopBuffer, makeContextProvider, AuditionLoadError, AUDITION_LOAD_ERROR, shouldShowLoadError } from './audition-load.ts';
 
 const okResp = { ok: true, status: 200, arrayBuffer: async () => new ArrayBuffer(8) };
 const ctxWith = (over = {}) => ({ state: 'running', resume: async () => {}, decodeAudioData: async () => 'BUF', ...over });
@@ -82,4 +82,90 @@ test('closed context is recreated; suspended is kept', () => {
   assert.equal(n, 2);
   assert.notEqual(second, first);
   assert.equal(get(), second);
+});
+
+const tick = () => new Promise((r) => setTimeout(r, 5));
+
+test('resume is awaited before fetch starts (async resume)', async () => {
+  const order = [];
+  const sus = ctxWith({ state: 'suspended', resume: async () => { await tick(); order.push('resumed'); } });
+  await loadLoopBuffer('u', { fetch: async () => { order.push('fetch'); return okResp; }, getContext: () => sus });
+  assert.deepEqual(order, ['resumed', 'fetch']);
+});
+
+for (const state of ['suspended', 'interrupted', 'closed']) {
+  test(`${state} context is resumed before use`, async () => {
+    let resumed = 0;
+    await loadLoopBuffer('u', { fetch: async () => okResp, getContext: () => ctxWith({ state, resume: async () => { resumed++; } }) });
+    assert.equal(resumed, 1);
+  });
+}
+
+test('resume rejection propagates raw and fetch is never called', async () => {
+  const boom = new Error('resume failed');
+  let fetched = false;
+  await assert.rejects(
+    loadLoopBuffer('u', { fetch: async () => { fetched = true; return okResp; }, getContext: () => ctxWith({ state: 'interrupted', resume: async () => { throw boom; } }) }),
+    (e) => e === boom,
+  );
+  assert.equal(fetched, false);
+});
+
+test('getContext throwing propagates raw', async () => {
+  const boom = new Error('ctx cap');
+  await assert.rejects(loadLoopBuffer('u', { fetch: async () => okResp, getContext: () => { throw boom; } }), (e) => e === boom);
+});
+
+for (const status of [404, 500, 401]) {
+  test(`status ${status} is an http error carrying that status`, async () => {
+    const fetch = async () => ({ ok: false, status, arrayBuffer: async () => new ArrayBuffer(0) });
+    await assert.rejects(loadLoopBuffer('u', { fetch, getContext: () => ctxWith() }), (e) => {
+      assert.ok(e instanceof AuditionLoadError);
+      assert.equal(e.kind, 'http');
+      assert.equal(e.status, status);
+      return true;
+    });
+  });
+}
+
+test('error name is AuditionLoadError for http and decode', () => {
+  assert.equal(new AuditionLoadError('http', 403).name, 'AuditionLoadError');
+  assert.equal(new AuditionLoadError('decode').name, 'AuditionLoadError');
+  assert.equal(new AuditionLoadError('decode').message, AUDITION_LOAD_ERROR);
+});
+
+test('arrayBuffer body failure is rethrown raw, not a decode error', async () => {
+  const boom = new TypeError('body dropped');
+  const fetch = async () => ({ ok: true, status: 200, arrayBuffer: async () => { throw boom; } });
+  await assert.rejects(loadLoopBuffer('u', { fetch, getContext: () => ctxWith() }), (e) => e === boom);
+});
+
+test('decode is given the fetched body', async () => {
+  const body = new ArrayBuffer(3);
+  let got;
+  const ctx = ctxWith({ decodeAudioData: async (d) => { got = d; return 'B'; } });
+  await loadLoopBuffer('u', { fetch: async () => ({ ok: true, status: 200, arrayBuffer: async () => body }), getContext: () => ctx });
+  assert.equal(got, body);
+});
+
+test('interrupted context is kept, not recreated', () => {
+  let n = 0;
+  const get = makeContextProvider(() => { n++; return { state: 'running' }; });
+  const first = get();
+  first.state = 'interrupted';
+  assert.equal(get(), first);
+  assert.equal(n, 1);
+});
+
+test('shouldShowLoadError: every failure shown unless our abort', () => {
+  const live = new AbortController().signal;
+  const dead = new AbortController();
+  dead.abort();
+  assert.equal(shouldShowLoadError(new TypeError('Failed to fetch'), live), true);
+  assert.equal(shouldShowLoadError(new Error('resume'), live), true);
+  assert.equal(shouldShowLoadError(new AuditionLoadError('http', 403), live), true);
+  assert.equal(shouldShowLoadError(new AuditionLoadError('decode'), live), true);
+  assert.equal(shouldShowLoadError(new TypeError('x')), true);
+  assert.equal(shouldShowLoadError(new DOMException('a', 'AbortError'), dead.signal), false);
+  assert.equal(shouldShowLoadError(new AuditionLoadError('http', 403), dead.signal), false);
 });

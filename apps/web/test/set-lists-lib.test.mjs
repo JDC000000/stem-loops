@@ -370,8 +370,8 @@ test('toItem: title trimmed; blank/null -> "Untitled song"; position coerced to 
 });
 
 test('toItem: ready/processing with a null live_id gives job_id null', () => {
-  assert.equal(lib.toItem(mk({ live_id: null })).job_id, null);
-  assert.equal(lib.toItem(mk({ live_id: null, live_status: 'queued' })).job_id, null);
+  assert.deepEqual([lib.toItem(mk({ live_id: null })).state, lib.toItem(mk({ live_id: null })).job_id], ['ready', null]);
+  assert.deepEqual([lib.toItem(mk({ live_id: null, live_status: 'queued' })).state, lib.toItem(mk({ live_id: null, live_status: 'queued' })).job_id], ['processing', null]);
 });
 
 // ------------------------------------------------------------------ getDemoSet

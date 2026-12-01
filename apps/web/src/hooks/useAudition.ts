@@ -12,15 +12,19 @@
 // clicking several loops faster than decode time let 2-3 slip past the guard and play
 // simultaneously. The unmount-cleanup half (below) already worked and is preserved.
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { AuditionLoadError, AUDITION_LOAD_ERROR, loadLoopBuffer, makeContextProvider } from '@/lib/audition-load';
 
 let activeStop: (() => void) | null = null;
 let activeLoad: AbortController | null = null;
+// ONE AudioContext shared by every card (#633): browsers cap live contexts, and a
+// per-hook context leaked one per card. Lazily created, recreated if closed.
+const getSharedContext = makeContextProvider(() => new AudioContext());
 
 export function useAudition(signedUrl: string | null | undefined) {
   const [playing, setPlaying] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const srcRef = useRef<AudioBufferSourceNode | null>(null);
-  const ctxRef = useRef<AudioContext | null>(null);
   const loadRef = useRef<AbortController | null>(null);
 
   const stop = useCallback(() => {
@@ -56,12 +60,13 @@ export function useAudition(signedUrl: string | null | undefined) {
     activeLoad = ctrl;
     loadRef.current = ctrl;
     setLoading(true);
+    setError(null);
     try {
-      const ctx = ctxRef.current ?? new AudioContext();
-      ctxRef.current = ctx;
-      if (ctx.state === 'suspended') await ctx.resume();
-      const resp = await fetch(signedUrl, { signal: ctrl.signal });
-      const buf = await ctx.decodeAudioData(await resp.arrayBuffer());
+      const { ctx, buffer: buf } = await loadLoopBuffer(
+        signedUrl,
+        { fetch: (u, init) => fetch(u, init), getContext: getSharedContext },
+        ctrl.signal,
+      );
       // A later click may have superseded this load while we were decoding — bail so we
       // never start a second simultaneous player.
       if (activeLoad !== ctrl) return;
@@ -76,9 +81,10 @@ export function useAudition(signedUrl: string | null | undefined) {
       activeLoad = null;
       loadRef.current = null;
       setPlaying(true);
-    } catch {
-      // Aborted (superseded by a later click) or a network/decode error — just don't play.
+    } catch (e) {
+      // Aborted (superseded by a later click): silent. HTTP/decode failure: surface it.
       setPlaying(false);
+      if (e instanceof AuditionLoadError && !ctrl.signal.aborted) setError(AUDITION_LOAD_ERROR);
     } finally {
       setLoading(false);
     }
@@ -88,5 +94,5 @@ export function useAudition(signedUrl: string | null | undefined) {
   // so a looping source can never be orphaned. `stop` is stable, so this runs on unmount.
   useEffect(() => stop, [stop]);
 
-  return { playing, loading, toggle, stop };
+  return { playing, loading, error, toggle, stop };
 }

@@ -591,3 +591,49 @@ test('idle page: the production timer (no setTimer injected) is setTimeout, and 
   t.mock.timers.tick(1);
   assert.deepEqual(ran, ['a'], 'the timer did not run at its delay, or the cancel did not clear it');
 });
+
+// R3 (PR #602): every test above injects `setTimer`, so the default seam (`deps.setTimer ?? scheduleTimer`)
+// in LoopsView itself was never run. Here nothing is injected: the page's own global setTimeout, replaced
+// inside the harness by a manual queue (withDom installs the window's timers, so node's mock clock cannot
+// reach them), must flip the idle page. No sleeps, no wall-clock bounds.
+test('idle page: with NO setTimer injected, the mounted view flips "loops open" to "loops closed" via the default setTimeout', async () => {
+  const LoopsView = await loadLoopsView();
+  const { deps: base } = harness();
+  const clock = { ms: NOW };
+  const deps = { ...base, listSongs: () => [{ id: SOON, at: NOW - 23 * HOUR }], now: () => clock.ms };
+  assert.equal('setTimer' in deps, false, 'this test must exercise the default seam');
+  await withDom(async (dom) => {
+    // React's scheduler captures setTimeout when it first loads: load it before the swap.
+    await dom.act(() => {});
+    const queue = [];
+    const savedSet = Object.getOwnPropertyDescriptor(globalThis, 'setTimeout');
+    const savedClear = Object.getOwnPropertyDescriptor(globalThis, 'clearTimeout');
+    Object.defineProperty(globalThis, 'setTimeout', {
+      ...savedSet,
+      value: (fn, ms) => queue.push({ fn, ms, live: true }),
+    });
+    Object.defineProperty(globalThis, 'clearTimeout', {
+      ...savedClear,
+      value: (id) => {
+        if (queue[id - 1]) queue[id - 1].live = false;
+      },
+    });
+    const live = () => queue.filter((q) => q.live);
+    try {
+      await dom.mount(React.createElement(LoopsView, { deps }));
+      await settle(dom);
+      const row = () => dom.findAll('[data-testid="lp-song"]').find((r) => r.textContent.includes(SOON.slice(0, 8)));
+      assert.equal(clockText(row()), 'loops open');
+      assert.deepEqual(live().map((q) => q.ms), [HOUR], 'the default seam armed one timer, to the closing moment');
+
+      clock.ms = NOW + HOUR;
+      await fire(dom, live()[0]);
+      assert.equal(clockText(row()), 'loops closed', 'the default timer never flipped the page');
+      assert.equal(row().getAttribute('data-open'), 'false');
+      assert.deepEqual(live(), [], 'every song closed: no timer left');
+    } finally {
+      Object.defineProperty(globalThis, 'setTimeout', savedSet);
+      Object.defineProperty(globalThis, 'clearTimeout', savedClear);
+    }
+  });
+});

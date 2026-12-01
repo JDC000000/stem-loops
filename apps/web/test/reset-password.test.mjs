@@ -6,6 +6,7 @@
 //         at /auth/callback?type=recovery&next=/account/reset-password
 //       - invalid email → 400 inline error (no Supabase call)
 //       - supabase error → still 200 ok:true (anti-enumeration) + Sentry capture
+//       - same-origin guard, per-IP limit and per-address window (issue #662)
 //   • POST /api/auth/reset-password-confirm
 //       - short/weak password → 400 inline error
 //       - no session (unauth) → 401 + no updateUser call
@@ -37,6 +38,11 @@ const dataUrl = (js) => 'data:text/javascript;base64,' + Buffer.from(js).toStrin
 const rulesUrl = dataUrl(
   toJs(readFileSync(join(WEB, 'src/lib/auth/password-rules.ts'), 'utf8')),
 );
+// One limiter module for the whole file, so tests can reset it through the same instance.
+const limitUrl = dataUrl(toJs(readFileSync(join(WEB, 'src/lib/auth/reset-request-limit.ts'), 'utf8')));
+const limit = await import(limitUrl);
+const clientIpStub = dataUrl(`
+  export function clientIp(req) { return req.headers.get('x-forwarded-for') ?? '0.0.0.0'; }`);
 
 function nextStub() {
   return dataUrl(`
@@ -103,7 +109,10 @@ async function loadRoute(src, opts) {
     .replace(/from ['"]next\/server['"]/g, `from '${nextStub()}'`)
     .replace(/from ['"]@sentry\/nextjs['"]/g, `from '${sentryStub()}'`)
     .replace(/from ['"]@\/lib\/auth\/supabase['"]/g, `from '${supabaseStub(opts)}'`)
-    .replace(/from ['"]@\/lib\/auth\/password-rules['"]/g, `from '${rulesUrl}'`);
+    .replace(/from ['"]@\/lib\/auth\/password-rules['"]/g, `from '${rulesUrl}'`)
+    .replace(/from ['"]@\/lib\/client-ip['"]/g, `from '${clientIpStub}'`)
+    .replace(/from ['"]@\/lib\/auth\/reset-request-limit['"]/g, `from '${limitUrl}'`);
+  limit._resetResetRequestLimits();
   globalThis.__supabaseCalls = { resetPasswordForEmail: [], updateUser: [], signOut: [], getUser: 0 };
   globalThis.__sentryCaptures = [];
   return await import(dataUrl(js) + '#' + Math.random());
@@ -208,6 +217,7 @@ test('reset-password-request: malformed JSON body → 400 (not 500)', async () =
   const req = {
     nextUrl: new URL('https://stem-loops.com/api/auth/reset-password-request'),
     json: async () => { throw new SyntaxError('bad json'); },
+    headers: sameOriginHeaders(),
   };
   const res = await mod.POST(req);
   assert.equal(res.status, 400);
@@ -306,4 +316,169 @@ test('reset-password-confirm: revoke failure does not fail the reset, but is rep
   const res = await mod.POST(makeReq('https://x/api/auth/reset-password-confirm', { password: 'correcthorse1battery' }));
   assert.equal(res.status, 200);
   assert.equal(globalThis.__sentryCaptures.length, 1);
+});
+
+// ---------- /api/auth/reset-password-request: guard and limits (issue #662) ----------
+
+const REQ_URL = 'https://stem-loops.com/api/auth/reset-password-request';
+const sent = () => globalThis.__supabaseCalls.resetPasswordForEmail;
+let ipSeq = 0;
+const freshIp = () => `198.51.100.${++ipSeq}`;
+// Headers-backed request. A `json` spy records whether the body was ever read.
+function guardReq(body, { origin = 'https://stem-loops.com', host = 'stem-loops.com', ip = freshIp() } = {}) {
+  const h = new Headers({ 'x-forwarded-for': ip });
+  if (origin !== null) h.set('origin', origin);
+  if (host !== null) h.set('host', host);
+  const req = {
+    nextUrl: new URL(REQ_URL),
+    headers: h,
+    bodyReads: 0,
+    json: async () => {
+      req.bodyReads += 1;
+      if (body === undefined) throw new Error('no body');
+      return body;
+    },
+  };
+  return req;
+}
+let mailSeq = 0;
+const mail = () => ({ email: `user${++mailSeq}@example.com` });
+
+for (const [name, opts] of [
+  ['no Origin', { origin: null }],
+  ['Origin: null', { origin: 'null' }],
+  ['cross-site Origin', { origin: 'https://evil.example' }],
+]) {
+  test(`reset-password-request: ${name} → 403 BAD_ORIGIN, no-store, Supabase not called, body not read`, async () => {
+    const mod = await loadRoute(REQ_SRC);
+    const req = guardReq(mail(), opts);
+    const res = await mod.POST(req);
+    assert.equal(res.status, 403);
+    assert.equal(res.body.ok, false);
+    assert.equal(res.body.error_code, 'BAD_ORIGIN');
+    assert.equal(typeof res.body.message, 'string');
+    assert.equal(res.headers.get('Cache-Control'), 'no-store');
+    assert.equal(sent().length, 0);
+    assert.equal(req.bodyReads, 0, 'guard runs before the body is parsed');
+  });
+}
+
+test('reset-password-request: cross-origin requests are refused before they count against the IP', async () => {
+  const mod = await loadRoute(REQ_SRC);
+  const ip = '203.0.113.70';
+  for (let i = 0; i < 10; i++) {
+    assert.equal((await mod.POST(guardReq(mail(), { ip, origin: 'https://evil.example' }))).status, 403);
+  }
+  assert.equal((await mod.POST(guardReq(mail(), { ip }))).status, 200);
+});
+
+test('reset-password-request: the 6th request from one IP → 429 RATE_LIMITED + Retry-After, body not read, Supabase not called', async () => {
+  const mod = await loadRoute(REQ_SRC);
+  const ip = '203.0.113.50';
+  for (let i = 0; i < limit.RESET_IP_LIMIT; i++) {
+    assert.equal((await mod.POST(guardReq(mail(), { ip }))).status, 200, `request ${i + 1}`);
+  }
+  assert.equal(sent().length, 5);
+  const req = guardReq(mail(), { ip });
+  const res = await mod.POST(req);
+  assert.equal(res.status, 429);
+  assert.deepEqual(res.body, {
+    ok: false,
+    error_code: 'RATE_LIMITED',
+    message: 'Too many tries. Wait a few minutes and try again.',
+  });
+  const ra = res.headers.get('Retry-After');
+  assert.match(ra, /^[1-9][0-9]*$/);
+  assert.equal(res.headers.get('Cache-Control'), 'no-store');
+  assert.equal(req.bodyReads, 0, 'limiter runs before the body is parsed');
+  assert.equal(sent().length, 5);
+  // A different IP is still admitted.
+  assert.equal((await mod.POST(guardReq(mail(), { ip: '203.0.113.51' }))).status, 200);
+  assert.equal(sent().length, 6);
+});
+
+test('reset-password-request: the IP limit counts requests with an invalid email too', async () => {
+  const mod = await loadRoute(REQ_SRC);
+  const ip = '203.0.113.55';
+  for (let i = 0; i < limit.RESET_IP_LIMIT; i++) {
+    assert.equal((await mod.POST(guardReq({ email: 'nope' }, { ip }))).status, 400);
+  }
+  assert.equal((await mod.POST(guardReq(mail(), { ip }))).status, 429);
+});
+
+test('reset-password-request: IP window re-admits after it expires (production Date.now default, clock moved, no sleeps)', async () => {
+  const mod = await loadRoute(REQ_SRC);
+  const realNow = Date.now;
+  let t = 5_000_000;
+  Date.now = () => t;
+  try {
+    const ip = '203.0.113.56';
+    for (let i = 0; i < limit.RESET_IP_LIMIT; i++) await mod.POST(guardReq(mail(), { ip }));
+    t += limit.RESET_IP_WINDOW_MS - 1;
+    assert.equal((await mod.POST(guardReq(mail(), { ip }))).status, 429);
+    t += 1;
+    assert.equal((await mod.POST(guardReq(mail(), { ip }))).status, 200);
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+test('reset-password-request: second request for the same address inside 60 s → same 200 ok:true, Supabase called once in total', async () => {
+  const mod = await loadRoute(REQ_SRC);
+  const first = await mod.POST(guardReq({ email: 'alice@example.com' }));
+  const second = await mod.POST(guardReq({ email: 'alice@example.com' }));
+  assert.equal(first.status, 200);
+  assert.equal(second.status, 200);
+  assert.deepEqual(second.body, first.body);
+  assert.deepEqual(second.body, { ok: true });
+  assert.equal(second.headers.get('Cache-Control'), 'no-store');
+  assert.equal(sent().length, 1);
+});
+
+test('reset-password-request: the address key ignores case and surrounding whitespace', async () => {
+  const mod = await loadRoute(REQ_SRC);
+  await mod.POST(guardReq({ email: 'Alice@Example.com' }));
+  const res = await mod.POST(guardReq({ email: '  alice@example.COM  ' }));
+  assert.equal(res.status, 200);
+  assert.deepEqual(res.body, { ok: true });
+  assert.equal(sent().length, 1);
+  assert.equal(sent()[0].email, 'Alice@Example.com');
+});
+
+test('reset-password-request: a different address still sends inside the first one\'s window', async () => {
+  const mod = await loadRoute(REQ_SRC);
+  await mod.POST(guardReq({ email: 'alice@example.com' }));
+  await mod.POST(guardReq({ email: 'bob@example.com' }));
+  assert.deepEqual(sent().map((c) => c.email), ['alice@example.com', 'bob@example.com']);
+});
+
+test('reset-password-request: an invalid email does not consume the per-address window', async () => {
+  const mod = await loadRoute(REQ_SRC);
+  const bad = await mod.POST(guardReq({ email: 'a@b' }));
+  assert.equal(bad.status, 400);
+  const good = await mod.POST(guardReq({ email: 'a@b.co' }));
+  assert.equal(good.status, 200);
+  assert.equal(sent().length, 1);
+  // And the shape check still runs for an address that is inside its window.
+  const again = await mod.POST(guardReq({ email: 'a@b.co' }));
+  assert.equal(again.status, 200);
+  assert.equal(sent().length, 1);
+});
+
+test('reset-password-request: a Supabase error still answers 200 ok:true and spends the address window', async () => {
+  const mod = await loadRoute(REQ_SRC, { resetResult: { error: { name: 'AuthApiError', message: 'rate limit exceeded' } } });
+  const a = await mod.POST(guardReq({ email: 'alice@example.com' }));
+  assert.equal(a.status, 200);
+  assert.deepEqual(a.body, { ok: true });
+  assert.equal(globalThis.__sentryCaptures.length, 1);
+  const b = await mod.POST(guardReq({ email: 'alice@example.com' }));
+  assert.deepEqual(b.body, { ok: true });
+  assert.equal(sent().length, 1);
+});
+
+test('reset-password-request: a 6th request with no injected clock uses the real Date.now (production default)', async () => {
+  const mod = await loadRoute(REQ_SRC);
+  const ip = '203.0.113.99';
+  for (let i = 0; i < 5; i++) assert.equal((await mod.POST(guardReq(mail(), { ip }))).status, 200);
+  assert.equal((await mod.POST(guardReq(mail(), { ip }))).status, 429);
 });

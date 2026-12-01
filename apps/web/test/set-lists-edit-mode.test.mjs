@@ -831,22 +831,31 @@ test('#7 review R3 P2: a rename that finishes while a take-out DELETE is in flig
 test('#7 review R3 P2: a held DELETE does not disable Save in the rename sheet, and a held rename does not disable ×', async () => {
   await withDom(async (dom) => {
     const gRen = gate();
-    const f = stubServer(items3(), { hold: { PATCH: gRen.promise } });
+    const gDel = gate();
+    const f = stubServer(items3(), { hold: { PATCH: gRen.promise, DELETE: gDel.promise } });
     const t = timers();
     try {
       await dom.mount(React.createElement(SetListView, { id: LIST, schedule: t.schedule }));
       await dom.act();
       await dom.act(() => edit(dom).click());
+      await dom.act(() => rows(dom)[0].querySelector('[data-remove]').click());
+      await dom.act(() => t.last().fn()); // the take-out DELETE goes out and is held
+      await dom.act();
+      assert.equal(deletes(f).length, 1);
+      assert.equal(rows(dom)[0].querySelector('[data-remove]').disabled, true, 'song busy');
       await dom.act(() => [...dom.findAll('button')].find((b) => b.textContent === 'Rename').click());
       const input = dom.find('#rename-set-name');
       await dom.act(async () => { setNativeValue(input, 'Friday gig'); });
       const save = input.closest('form').querySelector('button[type="submit"]');
-      assert.equal(save.disabled, false);
+      assert.equal(save.disabled, false, 'a held DELETE does not disable Save');
+      await dom.act(() => gDel.open()); // the DELETE finishes; now hold a rename instead
+      await dom.act();
       await dom.act(() => input.closest('form').requestSubmit());
       assert.equal(save.disabled, true, 'Save waits for its own PATCH');
       assert.equal(rows(dom)[0].querySelector('[data-remove]').disabled, false, '× does not wait for a rename');
     } finally {
       gRen.open();
+      gDel.open();
       f.restore();
       await dom.unmountAll();
     }
@@ -867,8 +876,9 @@ test('#7 review R3 P1: the post-Undo × guard is exactly UNDO_TAP_GUARD_MS; a co
           await dom.act(() => click(dom, x(), 1));
           await dom.act(() => click(dom, dom.find('[data-testid="set-undo"]'), 1));
         };
+        assert.equal(UNDO_TAP_GUARD_MS, 500, 'the guard is 500 ms');
         await takeOutAndUndo();
-        advance(UNDO_TAP_GUARD_MS - 1);
+        advance(499);
         await dom.act(() => click(dom, x(), 1));
         assert.equal(dom.find('[data-testid="set-item-removed"]'), null, 'still inside the window');
         advance(1); // exactly UNDO_TAP_GUARD_MS after Undo
@@ -928,6 +938,67 @@ test('#7 review R3 P2: Delete list in the confirm sheet waits for its own DELETE
       assert.equal(dom.find('[data-testid="set-delete-confirm"]').disabled, false, 'usable again after a refusal');
     } finally {
       g.open();
+      f.restore();
+      await dom.unmountAll();
+    }
+  });
+});
+
+test('#7 review R4: an order PUT counts as a song operation; after a move, a held take-out DELETE still disables × and ↑ ↓', async () => {
+  await withDom(async (dom) => {
+    const gDel = gate();
+    const f = stubServer(items3(), { hold: { DELETE: gDel.promise } });
+    const t = timers();
+    try {
+      await dom.mount(React.createElement(SetListView, { id: LIST, schedule: t.schedule }));
+      await dom.act();
+      await dom.act(() => edit(dom).click());
+      await dom.act(() => rows(dom)[0].querySelector('[data-move="down"]').click()); // one PUT, answered
+      await dom.act();
+      const puts = () => f.calls.filter((c) => c.method === 'PUT');
+      assert.equal(puts().length, 1);
+      await dom.act(() => rows(dom)[0].querySelector('[data-remove]').click());
+      await dom.act(() => t.last().fn()); // the DELETE goes out and is held
+      await dom.act();
+      assert.equal(deletes(f).length, 1);
+      assert.equal(rows(dom)[0].querySelector('[data-remove]').disabled, true, '× disabled mid-DELETE after a move');
+      await dom.act(() => rows(dom)[0].querySelector('[data-move="down"]').click());
+      await dom.act();
+      assert.equal(puts().length, 1, 'no second PUT mid-DELETE');
+      await dom.act(() => gDel.open());
+      await dom.act();
+      assert.equal(rows(dom)[0].querySelector('[data-remove]').disabled, false, 'usable after the DELETE');
+    } finally {
+      gDel.open();
+      f.restore();
+      await dom.unmountAll();
+    }
+  });
+});
+
+test('#7 review R4: while an order PUT is in flight, × and ↑ ↓ wait; afterwards they work', async () => {
+  await withDom(async (dom) => {
+    const gPut = gate();
+    const f = stubServer(items3(), { hold: { PUT: gPut.promise } });
+    const t = timers();
+    try {
+      await dom.mount(React.createElement(SetListView, { id: LIST, schedule: t.schedule }));
+      await dom.act();
+      await dom.act(() => edit(dom).click());
+      await dom.act(() => rows(dom)[0].querySelector('[data-move="down"]').click()); // PUT held
+      await dom.act();
+      const puts = () => f.calls.filter((c) => c.method === 'PUT');
+      assert.equal(puts().length, 1);
+      assert.equal(rows(dom)[0].querySelector('[data-remove]').disabled, true, '× waits for the PUT');
+      await dom.act(() => rows(dom)[1].querySelector('[data-move="up"]').click());
+      await dom.act(() => rows(dom)[0].querySelector('[data-move="down"]').click());
+      await dom.act();
+      assert.equal(puts().length, 1, 'no second PUT while one is in flight');
+      await dom.act(() => gPut.open());
+      await dom.act();
+      assert.equal(rows(dom)[0].querySelector('[data-remove]').disabled, false, '× usable after the PUT');
+    } finally {
+      gPut.open();
       f.restore();
       await dom.unmountAll();
     }

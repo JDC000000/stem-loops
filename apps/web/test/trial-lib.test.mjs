@@ -205,6 +205,10 @@ test('consumeTrialInTx: cap boundary on the returned row (songs_used 2 -> 1 left
 test('consumeTrialInTx: update rowCount must be exactly 1 to count as ok', async () => {
   queue.push(res([{}], 1), res([row(1)], 0), res([row(3)], 1));
   assert.deepEqual(await trial.consumeTrialInTx(client, USER), { ok: false, reason: 'exhausted' });
+  queue.push(res([{}], 1), res([row(1)], 2), res([row(3)], 1));
+  assert.deepEqual(await trial.consumeTrialInTx(client, USER), { ok: false, reason: 'exhausted' });
+  queue.push(res([{}], 1), res([row(1)], null), res([row(3)], 1));
+  assert.deepEqual(await trial.consumeTrialInTx(client, USER), { ok: false, reason: 'exhausted' });
 });
 
 test('consumeTrialInTx: zero-row update + no row -> no_grant', async () => {

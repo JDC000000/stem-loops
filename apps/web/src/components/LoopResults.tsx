@@ -87,6 +87,7 @@ export function LoopResults({
   const cutStarted = useRef<number | null>(null);
   const [stem, setStem] = useState<string>('all');
   const [zipping, setZipping] = useState(false);
+  const [zipError, setZipError] = useState<string | null>(null);
   const [cutting, setCutting] = useState(false);
   const [cutError, setCutError] = useState<string | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -169,9 +170,12 @@ export function LoopResults({
   }, [deps, job.id, closedReason]);
 
   async function onZip() {
+    setZipError(null);
     setZipping(true);
     try {
       await deps.zip(cutLoops, title);
+    } catch {
+      setZipError('Could not build the ZIP. Try again.');
     } finally {
       setZipping(false);
     }
@@ -240,6 +244,11 @@ export function LoopResults({
           {cutting
             ? `Cutting ${pending} 24-bit ${pending === 1 ? 'WAV' : 'WAVs'} from this song’s stems. This takes a moment.`
             : `${pending} ${pending === 1 ? 'loop is' : 'loops are'} ready to cut. Press the button to make 24-bit WAVs you can download.`}
+        </p>
+      )}
+      {zipError && (
+        <p role="alert" data-testid="zip-error" style={{ margin: '12px 0 0', color: 'var(--status-failed)', fontSize: 14 }}>
+          {zipError}
         </p>
       )}
       {cutError && (

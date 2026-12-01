@@ -126,7 +126,7 @@ async function runToTimeout(t, sendEmail, budgetMs) {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   let settled = false;
   let result;
-  sendEmail(INPUT, { budgetMs }).then((v) => {
+  sendEmail(INPUT, { budgetMs, now: () => 0 }).then((v) => {
     settled = true;
     result = v;
   });

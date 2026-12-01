@@ -73,17 +73,20 @@ export function LoopCard({ loop }: { loop: LoopWithUrl }) {
           onClick={toggle}
           disabled={loading || !loop.signed_url}
           aria-pressed={playing}
+          aria-label={loading ? 'Loading loop' : undefined}
         >
           {loading ? '…' : playing ? '⏸ Stop' : '▶ Play'}
         </button>
-        <a
-          className="btn-download-wav"
-          href={loop.signed_url ?? '#'}
-          download={loop.filename}
-          aria-disabled={!loop.signed_url}
-        >
-          ⬇ WAV
-        </a>
+        {loop.signed_url ? (
+          <a className="btn-download-wav" href={loop.signed_url} download={loop.filename}>
+            ⬇ WAV
+          </a>
+        ) : (
+          // No file to give (demo song for a non-owner, or signing failed): not a link, not focusable.
+          <span className="btn-download-wav" role="link" aria-disabled="true">
+            ⬇ WAV
+          </span>
+        )}
         <span className="drag-handle" title="Drag into your DAW" aria-hidden>
           ⠿
         </span>

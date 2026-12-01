@@ -260,3 +260,43 @@ test('opening the question in a second instance while the first is already open 
     assert.equal(at(dom), 'Guitar');
   });
 });
+
+test('reopening the SAME question after Cancel takes focus again, and closes back to its opener', async () => {
+  await withDom(async (dom) => {
+    await dom.mount(el());
+    await press(dom, 'Mute my part');
+    assert.equal(at(dom), 'Guitar');
+    await press(dom, 'Cancel');
+    assert.equal(at(dom), 'Mute my part');
+    await press(dom, 'Mute my part');
+    assert.equal(at(dom), 'Guitar', 'second open of the same preset takes focus again');
+    await press(dom, 'Cancel');
+    assert.equal(at(dom), 'Mute my part');
+  });
+});
+
+// A parent that remembers the part (as PlayerScreen does), so "Change" is rendered right after Confirm.
+const Parent = () => {
+  const [part, setPart] = React.useState(null);
+  return React.createElement(Presets, { stems: stems(), part, onPreset() {}, onPart: setPart });
+};
+
+test('Confirm from Mute my part with a parent that stores the part: focus returns to Mute my part, not Change', async () => {
+  await withDom(async (dom) => {
+    await dom.mount(React.createElement(Parent));
+    await press(dom, 'Mute my part');
+    await press(dom, 'Mute guitar');
+    assert.equal(btn(dom, 'Change') !== null, true, 'Change is rendered after the part is remembered');
+    assert.equal(at(dom), 'Mute my part');
+  });
+});
+
+test('Confirm from Solo my part with a parent that stores the part: focus returns to Solo my part, not Change', async () => {
+  await withDom(async (dom) => {
+    await dom.mount(React.createElement(Parent));
+    await press(dom, 'Solo my part');
+    await press(dom, 'Solo guitar');
+    assert.equal(btn(dom, 'Change') !== null, true, 'Change is rendered after the part is remembered');
+    assert.equal(at(dom), 'Solo my part');
+  });
+});

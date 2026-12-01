@@ -46,6 +46,7 @@ test('Retry-After: whole seconds, rounded up, never below 1; 1 for an unknown IP
   assert.equal(limit.resetIpRetryAfterSec('x', t0 + 1), 600);
   assert.equal(limit.resetIpRetryAfterSec('x', t0 + 599_000), 1);
   assert.equal(limit.resetIpRetryAfterSec('x', t0 + 700_000), 1);
+  assert.equal(limit.resetIpRetryAfterSec('x', t0 + 600), 600, '599.4 s left rounds UP (not to nearest)');
 });
 
 test('address: one per 60 s (59.999 s refused, 60 s admitted); key trims and lower-cases', () => {
@@ -73,11 +74,19 @@ test('address: no injected clock uses the real Date.now (second call inside 60 s
   assert.equal(limit.admitResetEmail('real@x.com'), false);
 });
 
-test('IP: no injected clock uses the real Date.now', () => {
-  for (let i = 0; i < 5; i++) assert.equal(limit.admitResetIp('real'), true);
-  assert.equal(limit.admitResetIp('real'), false);
-  const ra = limit.resetIpRetryAfterSec('real');
-  assert.ok(ra >= 599 && ra <= 600, `Retry-After ${ra}`);
+test('IP: no injected clock uses the real Date.now (stubbed, so no wall-clock race)', () => {
+  const realNow = Date.now;
+  let t = 7_000_000;
+  Date.now = () => t;
+  try {
+    for (let i = 0; i < 5; i++) assert.equal(limit.admitResetIp('real'), true);
+    assert.equal(limit.admitResetIp('real'), false);
+    assert.equal(limit.resetIpRetryAfterSec('real'), 600);
+    t += 1_000;
+    assert.equal(limit.resetIpRetryAfterSec('real'), 599);
+  } finally {
+    Date.now = realNow;
+  }
 });
 
 test('bound: at MAX_KEYS the oldest address is evicted, newer ones are kept', () => {
@@ -127,4 +136,45 @@ test('Retry-After: with no injected clock it counts down from the real Date.now'
   } finally {
     Date.now = realNow;
   }
+});
+
+const fillIps = (t0) => {
+  for (let i = 0; i < limit.RESET_MAX_KEYS; i++) for (let j = 0; j < 5; j++) limit.admitResetIp(`ip${i}`, t0);
+};
+const fillEmails = (t0) => {
+  for (let i = 0; i < limit.RESET_MAX_KEYS; i++) limit.admitResetEmail(`u${i}@x.com`, t0);
+};
+
+test('bound IP: a window restart moves the IP to the newest position (delete before re-insert)', () => {
+  const t0 = 1_000_000;
+  const t1 = t0 + limit.RESET_IP_WINDOW_MS;
+  fillIps(t0);
+  for (let j = 0; j < 5; j++) assert.equal(limit.admitResetIp('ip0', t1), true);
+  assert.equal(limit.admitResetIp('fresh', t1), true);
+  assert.equal(limit.admitResetIp('ip0', t1), false, 'restarted ip0 is newest, so it is kept and still limited');
+  assert.equal(limit.admitResetIp('ip1', t1), true, 'ip1 was the oldest and was evicted');
+});
+
+test('bound IP: a window restart of an existing IP evicts nobody (bound only on a new key)', () => {
+  const t0 = 1_000_000;
+  fillIps(t0);
+  assert.equal(limit.admitResetIp('ip5', t0 + limit.RESET_IP_WINDOW_MS), true);
+  assert.equal(limit.admitResetIp('ip0', t0), false, 'ip0 is still tracked and limited');
+});
+
+test('bound address: a re-admit moves the address to the newest position (delete before re-insert)', () => {
+  const t0 = 1_000_000;
+  const t1 = t0 + limit.RESET_EMAIL_WINDOW_MS;
+  fillEmails(t0);
+  assert.equal(limit.admitResetEmail('u0@x.com', t1), true);
+  assert.equal(limit.admitResetEmail('new@x.com', t1), true);
+  assert.equal(limit.admitResetEmail('u0@x.com', t1 + 1), false, 'renewed u0 is newest, so it is kept');
+  assert.equal(limit.admitResetEmail('u1@x.com', t1 + 1), true, 'u1 was the oldest and was evicted');
+});
+
+test('bound address: re-admitting an existing address evicts nobody (bound only on a new key)', () => {
+  const t0 = 1_000_000;
+  fillEmails(t0);
+  assert.equal(limit.admitResetEmail('u5@x.com', t0 + limit.RESET_EMAIL_WINDOW_MS), true);
+  assert.equal(limit.admitResetEmail('u0@x.com', t0 + 1), false, 'u0 is still tracked');
 });

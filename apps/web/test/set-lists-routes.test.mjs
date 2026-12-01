@@ -142,7 +142,9 @@ function makeFake() {
         }).filter((j) => (j.status === 'done' && j.retained) || p[2].includes(j.status))
           .sort((a, b) => b.created_at - a.created_at);
         const live = cands[0] ?? null;
-        return { item_id: s.item_id, position: s.position, source: s.source, title: s.title, live_id: live?.id ?? null, live_status: live?.status ?? null };
+        return { item_id: s.item_id, position: s.position, source: s.source, title: s.title, live_id: live?.id ?? null, live_status: live?.status ?? null,
+          // Only when the statement really selects the job's title (so a dropped column goes red).
+          ...(/jobs\.status, jobs\.title FROM jobs/.test(q) && /r\.title AS live_title/.test(q) ? { live_title: live?.title ?? null } : {}) };
       });
       return R(rows);
     }
@@ -621,4 +623,62 @@ test('bad ids and bodies are refused before any query', async () => {
   as(A);
   assert.equal((await songs.POST(req(undefined), ctx(id))).status, 400);
   assert.deepEqual(fake.st.statements, []);
+});
+
+// ═══ #664: the title falls back to the live job's when the saved one is blank ═══
+
+async function titleOf(owner, listId) {
+  return (await detail(owner, listId)).body.list.items[0].title;
+}
+
+test('#664: a song added with no title shows the live job title once the worker writes it', async () => {
+  const id = await newList(A);
+  const j = linkJob(A, 'cccccccccc1', { status: 'separating', title: null });
+  await add(A, id, j.id);
+  assert.equal(fake.st.songs[0].title, null);
+  assert.equal(await titleOf(A, id), 'Untitled song');
+  j.title = 'Real Title';
+  assert.equal(await titleOf(A, id), 'Real Title');
+});
+
+test('#664: a saved title wins over a different live title', async () => {
+  const id = await newList(A);
+  const j = linkJob(A, 'cccccccccc2', { title: 'Saved' });
+  await add(A, id, j.id);
+  j.title = 'Renamed live';
+  assert.equal(await titleOf(A, id), 'Saved');
+});
+
+test('#664: a whitespace-only saved title falls back to the live title (trimmed)', async () => {
+  const id = await newList(A);
+  const j = linkJob(A, 'cccccccccc3', { title: 'x' });
+  await add(A, id, j.id);
+  fake.st.songs[0].title = '   ';
+  j.title = '  Live  ';
+  assert.equal(await titleOf(A, id), 'Live');
+  fake.st.songs[0].title = '  Saved  ';
+  assert.equal(await titleOf(A, id), 'Saved');
+});
+
+test('#664: both blank, or no live job (expired), gives "Untitled song"', async () => {
+  const id = await newList(A);
+  const j = linkJob(A, 'cccccccccc4', { title: 'x' });
+  await add(A, id, j.id);
+  fake.st.songs[0].title = '  ';
+  j.title = '   ';
+  assert.equal(await titleOf(A, id), 'Untitled song');
+  j.title = 'Gone';
+  fake.st.jobs = fake.st.jobs.filter((x) => x !== j);
+  fake.st.songs[0].job_id = null;
+  const it = (await detail(A, id)).body.list.items[0];
+  assert.deepEqual([it.state, it.title], ['expired', 'Untitled song']);
+});
+
+test('#664: a very long live title is clipped to 300 characters', async () => {
+  const id = await newList(A);
+  const j = linkJob(A, 'cccccccccc5', { title: 'x' });
+  await add(A, id, j.id);
+  fake.st.songs[0].title = null;
+  j.title = 'y'.repeat(500);
+  assert.equal((await titleOf(A, id)).length, 300);
 });

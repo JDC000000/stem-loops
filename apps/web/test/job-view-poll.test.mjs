@@ -656,6 +656,54 @@ test('default props: the lapsed panel keeps polling at SLOW_POLL_MS, and the job
   );
 });
 
+// #641 (opus R1 B1): the lapsed panel must come down on EVERY outcome that is not another
+// 404, not only on a healthy job. Each of these leaves it up under a narrower clear.
+const NF = () => ({ status: 404, body: { error_code: 'NOT_FOUND' } });
+const lapse = async (p) => {
+  await p.advance(BACKOFF_POLL_MS * (SIGNED_IN_MISSING_CONFIRMATIONS - 1));
+  assert.ok(p.has(LAPSED), 'setup: panel should be up');
+};
+
+test('default props: the session coming back to a FAILED job clears the lapsed panel and stops', async () => {
+  await drive(NF, async (p) => {
+    await lapse(p);
+    p.serve(() => ({ body: job('failed', { error_message_user: 'That file could not be read.' }) }));
+    await p.advance(SLOW_POLL_MS);
+    assert.equal(p.has(LAPSED), false, 'lapsed panel stuck over a failed job');
+    assert.match(p.text(), /That file could not be read\./);
+    const at = p.fetchCount;
+    await p.advance(5 * SLOW_POLL_MS);
+    assert.equal(p.fetchCount, at, 'terminal job kept polling');
+  });
+});
+
+test('default props: a 5xx after the lapsed panel clears it (the run is broken) and keeps retrying', async () => {
+  await drive(NF, async (p) => {
+    await lapse(p);
+    p.serve(() => ({ status: 500, body: { error_code: 'X' } }));
+    await p.advance(SLOW_POLL_MS);
+    assert.equal(p.has(LAPSED), false, 'lapsed panel left up after a 5xx');
+    const at = p.fetchCount;
+    await p.advance(BACKOFF_POLL_MS);
+    assert.equal(p.fetchCount, at + 1, 'polling stopped after the 5xx');
+  });
+});
+
+test('default props: a STALLED job after the lapsed panel clears it and keeps polling', async () => {
+  await drive(NF, async (p) => {
+    await lapse(p);
+    p.serve((_n, now) => ({
+      body: job('queued', { updated_at: new Date(SERVER_NOW + now - QUEUED_STALL_MS - MIN).toISOString() }),
+    }));
+    await p.advance(SLOW_POLL_MS);
+    assert.equal(p.has(LAPSED), false, 'lapsed panel left up over a stalled job');
+    assert.ok(p.has(STALLED));
+    const at = p.fetchCount;
+    await p.advance(SLOW_POLL_MS);
+    assert.equal(p.fetchCount, at + 1, 'polling stopped under the stall panel');
+  });
+});
+
 test('default props: 404s must be CONSECUTIVE: a good poll in between resets the count', async () => {
   await drive(
     (n) => (n === 3 ? { body: job('separating') } : { status: 404, body: { error_code: 'NOT_FOUND' } }),

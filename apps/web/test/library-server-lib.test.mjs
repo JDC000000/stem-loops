@@ -512,3 +512,10 @@ test('removeOwnedEntry: false for rowCount 0, null or undefined; 42P01 false; ot
   const boom = Object.assign(new Error('boom'), { code: '23503' });
   await assert.rejects(() => lib.removeOwnedEntry(fakeDb(() => { throw boom; }), USER, ENTRY), (e) => e === boom);
 });
+
+test('remake findExisting looks up with the ctx user (not the hook user)', async () => {
+  const OTHER = '55555555-5555-5555-5555-555555555555';
+  const db = fakeDb();
+  await lib.remakeHooks(ENTRY, USER).findExisting(db, { userId: OTHER, canonicalUrl: URL_ });
+  assert.deepEqual(db.log[0].params, [OTHER, URL_, IN_FLIGHT]);
+});

@@ -432,6 +432,56 @@ test('paste findExisting logs a warning (with the job id) for each skipped job',
   assert.deepEqual(warns[0][1], { jobId: 'A' });
 });
 
+// Records console.warn calls made while `fn` runs (kills the "warn unconditionally" mutant).
+async function warnsDuring(fn) {
+  const warns = [];
+  const realWarn = console.warn;
+  console.warn = (...a) => warns.push(a);
+  try {
+    await fn();
+  } finally {
+    console.warn = realWarn;
+  }
+  return warns;
+}
+
+test('paste findExisting: no warning for a reused playable done hit (probe true)', async () => {
+  const warns = await warnsDuring(async () => {
+    const h = lib.pasteHooks({ probe: probeOf({ D1: true }) });
+    assert.equal(await h.findExisting(fakeDb(pasteScript([done('D1')])), ctx()), 'D1');
+  });
+  assert.equal(warns.length, 0);
+});
+
+test('paste findExisting: no warning when the probe could not tell (null, reused)', async () => {
+  const warns = await warnsDuring(async () => {
+    const h = lib.pasteHooks({ probe: probeOf({ D1: null }) });
+    assert.equal(await h.findExisting(fakeDb(pasteScript([done('D1')])), ctx()), 'D1');
+  });
+  assert.equal(warns.length, 0);
+});
+
+test('paste findExisting: no warning for an in-flight hit', async () => {
+  const warns = await warnsDuring(async () => {
+    const h = lib.pasteHooks({ probe: probeOf({}) });
+    assert.equal(await h.findExisting(fakeDb(pasteScript([{ id: 'Q1', status: 'queued' }])), ctx()), 'Q1');
+  });
+  assert.equal(warns.length, 0);
+});
+
+test('CHARACTERIZATION: a hit with an unknown status (neither done nor in flight) is reused without probing', async () => {
+  const probe = probeOf({ W1: false });
+  const db = fakeDb(pasteScript([{ id: 'W1', status: 'weird' }]));
+  const h = lib.pasteHooks({ probe });
+  const warns = await warnsDuring(async () => {
+    assert.equal(await h.findExisting(db, ctx()), 'W1');
+  });
+  assert.deepEqual(probe.calls, []);
+  assert.equal(db.log.length, 1);
+  assert.deepEqual(h.repasteSources(), []);
+  assert.equal(warns.length, 0);
+});
+
 // ─── remakeHooks ──────────────────────────────────────────────────────────────────────────
 
 test('remake beforeInsert: entry row FOR UPDATE [entryId, userId], then the lock, then the lookup', async () => {

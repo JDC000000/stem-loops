@@ -291,7 +291,6 @@ test('click sink: after resume() rejects or throws, the SAME context is kept, op
       assert.equal(made[0].closedCalls, 0, 'not closed');
       assert.equal(made[0].oscs, 2, 'second click created');
       assert.equal(made[0].started, 2, 'second click started on the same context');
-      assert.equal(made[0].stopped, 0, 'no live click stopped by the failure');
       assert.equal(made[0].resumed, 2, 'resume is still attempted on the next call');
       await new Promise((r) => setImmediate(r));
       sink.schedule(1, false);

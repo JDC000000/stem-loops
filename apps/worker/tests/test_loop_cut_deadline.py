@@ -188,6 +188,44 @@ def test_cut_finishing_inside_the_drain_budget_is_done(db, monkeypatch, drained)
     assert db.row == {"status": "done", "code": None, "loops": 3}
 
 
+def test_wall_expiry_during_unexpired_drain_fails_and_restarts(db, hang, drained, monkeypatch):
+    monkeypatch.setenv("WORKER_DRAIN_SECONDS", "60")  # requested, budget nowhere near spent
+    restart, calls = _restart_recorder(hang)
+
+    async def run():
+        drained.request("SIGTERM")
+        return await loop_cutter.claim_and_cut(restart=restart, wall_seconds=0.05)
+
+    assert asyncio.run(run()) is True
+    assert db.row == {"status": "failed", "code": "INTERNAL_ERROR", "loops": 0}
+    assert calls == [1]
+
+
+def test_cut_raised_timeout_during_unexpired_drain_is_a_plain_fail(db, drained, monkeypatch):
+    monkeypatch.setenv("WORKER_DRAIN_SECONDS", "60")
+
+    async def boom(_j):
+        drained.request("SIGTERM")
+        raise TimeoutError("socket timed out")
+
+    monkeypatch.setattr(loop_cutter, "_cut_request", boom)
+    restart, calls = _restart_recorder()
+    assert asyncio.run(loop_cutter.claim_and_cut(restart=restart, wall_seconds=60)) is True
+    assert db.row == {"status": "failed", "code": "INTERNAL_ERROR", "loops": 0}
+    assert calls == []
+
+
+def test_restart_still_runs_when_the_close_raises(db, hang, monkeypatch):
+    async def broken_close(*_a, **_k):
+        raise RuntimeError("db blip")
+
+    monkeypatch.setattr(loop_cutter, "_close_if_running", broken_close)
+    restart, calls = _restart_recorder(hang)
+    with pytest.raises(RuntimeError, match="db blip"):
+        asyncio.run(loop_cutter.claim_and_cut(restart=restart, wall_seconds=0.05))
+    assert calls == [1]
+
+
 # ── unchanged behaviour ─────────────────────────────────────────────────────
 
 

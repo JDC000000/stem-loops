@@ -149,8 +149,10 @@ async def claim_and_cut(
         log_structured(
             "ERROR", "loop_cut_wall_timeout", request_id=request_id, job_id=job_id, budget_s=budget
         )
-        await _close_if_running(request_id, "failed", 0, error_code="INTERNAL_ERROR")
-        (restart or _default_restart)()
+        try:
+            await _close_if_running(request_id, "failed", 0, error_code="INTERNAL_ERROR")
+        finally:  # a DB blip must not skip the restart: the hung thread still holds a slot
+            (restart or _default_restart)()
         return True
     except Exception as exc:  # noqa: BLE001 — isolate the failure, never crash the loop
         return await _fail_request(request_id, job_id, exc)

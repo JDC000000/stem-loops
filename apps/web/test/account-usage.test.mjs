@@ -227,3 +227,39 @@ test('UsageLine: the server sends the sentence only; the browser adds the date i
     assert.equal(dom.find('[data-testid="usage-line"]').textContent, '3 monthly songs used');
   });
 });
+
+test('R3: a stale Free row with nothing used still rolls (the credit buyer: jobs_used stays 0)', () => {
+  const now = at('2026-11-30T10:00:00Z');
+  for (const used of [0, null, undefined]) {
+    assert.deepEqual(usageParts(used, 5, '2026-11-01T00:00:00Z', 'free', now), { used: 0, quota: 5, resetsAt: '2026-12-01T00:00:00.000Z' }, String(used));
+  }
+  assert.equal(usageLine(0, 5, '2026-11-01T00:00:00Z', { now, ...U, ...FREE }), '0 of 5 monthly songs used · resets 2026-12-01');
+});
+
+test('R3: null / undefined used reads 0 on the undated and the stale paid / unknown paths', () => {
+  const now = at('2026-11-30T10:00:00Z');
+  assert.equal(usageLine(null, 5, null, { now }), '0 of 5 monthly songs used');
+  assert.equal(usageLine(undefined, 5, 'garbage', { now }), '0 of 5 monthly songs used');
+  assert.deepEqual(usageParts(null, 5, null, 'free', now), { used: 0, quota: 5, resetsAt: null });
+  for (const plan of ['pro', 'studio', 'weird', null, undefined]) {
+    assert.deepEqual(usageParts(null, 50, '2026-11-01T00:00:00Z', plan, now), { used: 0, quota: 50, resetsAt: null }, String(plan));
+    assert.equal(usageLine(undefined, 50, '2026-11-01T00:00:00Z', { now, planCode: plan }), '0 of 50 monthly songs used', String(plan));
+  }
+});
+
+test('R3: the default clock is Date.now() itself (stubbed, so an offset clock cannot pass)', () => {
+  const real = Date.now;
+  try {
+    Date.now = () => at('2026-11-30T10:00:00Z');
+    // ended 2 h from the stubbed now: not stale; a clock a day ahead would call it stale
+    assert.deepEqual(usageParts(3, 5, '2026-11-30T12:00:00Z', 'free'), { used: 3, quota: 5, resetsAt: '2026-11-30T12:00:00.000Z' });
+    // ended 2 h before the stubbed now: stale; a clock a day behind would call it fresh
+    assert.deepEqual(usageParts(3, 5, '2026-11-30T08:00:00Z', 'free'), { used: 0, quota: 5, resetsAt: '2026-12-01T00:00:00.000Z' });
+    // and the reset is computed from the stubbed clock, not a later one
+    Date.now = () => at('2026-11-30T23:59:00Z');
+    assert.equal(usageParts(3, 5, '2026-11-30T08:00:00Z', 'free').resetsAt, '2026-12-01T00:00:00.000Z');
+    assert.equal(usageParts(3, 5, '2026-11-30T23:59:30Z', 'free').resetsAt, '2026-11-30T23:59:30.000Z');
+  } finally {
+    Date.now = real;
+  }
+});

@@ -13,7 +13,7 @@ import inspect
 import json
 import re
 import sqlite3
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -275,7 +275,7 @@ def _pg_to_sqlite(sql: str, params: dict) -> tuple[str, dict]:
     sql = re.sub(r"%\((\w+)\)s", r":\1", sql)
     assert "::" not in sql and "now()" not in sql and "ANY(" not in sql and "ALL(" not in sql
     assert params["window"] == "7 days"
-    cutoff = datetime.now(timezone.utc) - timedelta(days=7)
+    cutoff = datetime.now(UTC) - timedelta(days=7)
     bound["cutoff"] = cutoff.strftime("%Y-%m-%d %H:%M:%S")
     bound["provider"] = params["provider"]
     bound["limit"] = params["limit"]
@@ -296,7 +296,7 @@ class _SqlConn(_Conn):
 
 
 def _ago(**kw) -> str:
-    t = datetime.now(timezone.utc) - timedelta(**kw)
+    t = datetime.now(UTC) - timedelta(**kw)
     return t.strftime("%Y-%m-%d %H:%M:%S")
 
 

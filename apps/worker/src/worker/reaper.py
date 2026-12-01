@@ -52,6 +52,7 @@ stake, and a credit-funded one is refunded.
 
 from __future__ import annotations
 
+import contextlib
 import os
 
 import psycopg
@@ -186,10 +187,8 @@ async def _retry_failed_refunds(conn: psycopg.AsyncConnection) -> tuple[int, int
 
 
 async def _safe_rollback(conn: psycopg.AsyncConnection) -> None:
-    try:
+    with contextlib.suppress(Exception):
         await conn.rollback()
-    except Exception:  # noqa: BLE001
-        pass
 
 
 async def reap_stale_jobs() -> dict[str, int]:

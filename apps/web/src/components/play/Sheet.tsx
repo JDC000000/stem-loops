@@ -58,7 +58,8 @@ export interface SheetProps {
  * starts inside the sheet and ends on the backdrop does not) and the click
  * target is the backdrop itself, not a child. A click with no preceding
  * pointerdown on the backdrop (a synthetic click from assistive tech, a
- * script) does NOT close it; Escape and Close remain for those users. On a short landscape screen it is a right-side panel
+ * script) does NOT close it. Escape always works; each caller supplies its own
+ * close button (not every sheet has one). On a short landscape screen it is a right-side panel
  * (Sheet.module.css). With `modal={false}` it is the non-modal variant (see
  * the prop).
  */
@@ -143,6 +144,10 @@ export function Sheet({ open, onClose, labelledBy, children, keepMounted = false
         // Pointerdown from the backdrop or from anything inside the sheet (it
         // bubbles): remember whether this press started on the backdrop itself.
         pressedBackdrop.current = e.target === e.currentTarget;
+      }}
+      onPointerCancel={() => {
+        // A press that became a scroll or long-press sends no click: disarm.
+        pressedBackdrop.current = false;
       }}
       onClick={(e) => {
         const armed = pressedBackdrop.current;

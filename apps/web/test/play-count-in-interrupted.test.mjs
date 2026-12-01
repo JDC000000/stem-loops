@@ -31,7 +31,7 @@ function withCtx(state, resume, fn) {
   try { fn(made); } finally { if (real) globalThis.AudioContext = real; else delete globalThis.AudioContext; }
 }
 
-for (const state of ['suspended', 'interrupted']) {
+for (const state of ['suspended', 'interrupted', 'some-future-state']) {
   test(`state '${state}': resume() once per schedule, click still scheduled`, () => {
     withCtx(state, () => Promise.resolve(), (made) => {
       const sink = createClickSink();

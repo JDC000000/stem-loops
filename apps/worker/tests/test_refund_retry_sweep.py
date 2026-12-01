@@ -302,14 +302,12 @@ def _ago(**kw) -> str:
 
 def _seed():
     db = sqlite3.connect(":memory:")
-    db.executescript(
-        """
+    db.executescript("""
         CREATE TABLE jobs (id TEXT, status TEXT, error_code TEXT,
                            replicate_prediction_id TEXT, updated_at TEXT);
         CREATE TABLE credit_consumption (job_id TEXT);
         CREATE TABLE credit_adjustments (provider TEXT, provider_event_id TEXT);
-        """
-    )
+        """)
 
     def job(jid, status="failed", code=None, pred=None, ago=None, cc=True, refunded=False):
         db.execute(

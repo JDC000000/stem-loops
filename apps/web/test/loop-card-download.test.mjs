@@ -95,6 +95,7 @@ function assertDeadWav(dom) {
   assert.equal(el.hasAttribute('tabindex'), false, 'must not be in the Tab order');
   assert.notEqual(el.tagName, 'A');
   assert.notEqual(el.tagName, 'BUTTON');
+  assert.equal(el.getAttribute('role'), 'link', 'a disabled link, not a button');
 }
 
 test('with a signed_url the WAV control is the same download link', async () => {

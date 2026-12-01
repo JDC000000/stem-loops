@@ -619,12 +619,16 @@ test('#659: the 204 carries exactly one Set-Cookie that expires sl-history (Path
   assert.equal(typeof header, 'string', 'no Set-Cookie on the 204: sl-history would outlive the account');
   const a = attrs(header);
   assert.equal(a[0], 'sl-history=', 'empty value, exact cookie name');
-  assert.ok(a.includes('Path=/'), 'Path must match the Path the cookie was set with');
-  assert.ok(a.includes('Max-Age=0'));
   const expires = a.find((x) => x.startsWith('Expires='));
   assert.ok(expires && new Date(expires.slice(8)).getTime() === 0, 'Expires must be the epoch');
-  assert.ok(a.includes('HttpOnly') && a.includes('SameSite=Lax'));
-  assert.ok(!a.includes('Secure'), 'Secure only in production');
+  // EXACT attribute set: a Domain= or Partitioned cookie is a different cookie from the host-only
+  // one the setter makes, so the browser would keep sl-history (the #659 bug).
+  assert.deepEqual(
+    a.slice(1).filter((x) => !x.startsWith('Expires=')).sort(),
+    ['HttpOnly', 'Max-Age=0', 'Path=/', 'SameSite=Lax'],
+    'no attribute may be added or dropped (no Domain, no Partitioned, no Secure outside production)',
+  );
+  assert.equal(a.length, 6, 'exactly name + Expires + four attributes');
 });
 
 test('#659: the expiring Path and flags match what api/history/set-cookie sets the cookie with', async () => {
@@ -640,7 +644,13 @@ test('#659: the expiring Path and flags match what api/history/set-cookie sets t
 test('#659: in production (no injection, the real default) the expiring cookie is also Secure', async () => {
   const prod = await withNodeEnv('production', async () => (await loadRoute()).DELETE(DEL_REQ()));
   assert.equal(prod.status, 204);
-  assert.ok(attrs(prod.headers.get('set-cookie')).includes('Secure'));
+  const pa = attrs(prod.headers.get('set-cookie'));
+  assert.equal(pa[0], 'sl-history=');
+  assert.deepEqual(
+    pa.slice(1).filter((x) => !x.startsWith('Expires=')).sort(),
+    ['HttpOnly', 'Max-Age=0', 'Path=/', 'SameSite=Lax', 'Secure'],
+    'production adds exactly Secure',
+  );
   const dev = await withNodeEnv(undefined, async () => (await loadRoute()).DELETE(DEL_REQ()));
   assert.ok(!attrs(dev.headers.get('set-cookie')).includes('Secure'), 'unset NODE_ENV is not production');
 });

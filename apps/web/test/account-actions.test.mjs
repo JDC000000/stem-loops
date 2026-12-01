@@ -496,7 +496,7 @@ async function deleteViaForm({ status = 204, fetchThrows = false, removeItemThro
       const store = dom.window.localStorage;
       for (const [k, v] of [...DEL_KEYS, ['sl.theme', 'dark']]) store.setItem(k, v);
       if (removeItemThrows) store.removeItem = () => { throw new Error('blocked'); };
-          dom.window.location.assign = (to) => out.assigned.push(to);
+      dom.window.location.assign = (to) => out.assigned.push(to);
       globalThis.fetch = async (u, init) => {
         out.fetches.push([u, init.method, init.body]);
         if (fetchThrows) throw new TypeError('offline');

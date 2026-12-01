@@ -244,9 +244,10 @@ def test_wall_deadline_restarts_even_if_mark_failed_raises(monkeypatch):
     _wall_timeout_with_failing_mark(monkeypatch, OSError("x" * 500), restarts, logs)
     assert asyncio.run(consumer.claim_and_run()) is True
     assert restarts == [1]
-    errs = [kw for _l, ev, kw in logs if ev == "job_wall_timeout_fail_error"]
+    errs = [(lvl, kw) for lvl, ev, kw in logs if ev == "job_wall_timeout_fail_error"]
     assert len(errs) == 1
-    assert errs[0]["job_id"] == "job-1" and errs[0]["error"] == "x" * 200
+    assert errs[0][0] == "ERROR"
+    assert errs[0][1]["job_id"] == "job-1" and errs[0][1]["error"] == "x" * 200
 
 
 def test_wall_deadline_restart_runs_once_after_mark_failed_succeeds(monkeypatch):
@@ -259,7 +260,10 @@ def test_wall_deadline_restart_runs_once_after_mark_failed_succeeds(monkeypatch)
 
     _wire(monkeypatch, _FakeDB(), job, [])
 
-    async def ok(_job_id, _code, _msg):
+    calls = []
+
+    async def ok(job_id, code, msg):
+        calls.append((job_id, code, msg))
         order.append("failed")
 
     monkeypatch.setattr(consumer, "mark_failed", ok)
@@ -272,6 +276,7 @@ def test_wall_deadline_restart_runs_once_after_mark_failed_succeeds(monkeypatch)
     )
     assert asyncio.run(consumer.claim_and_run()) is True
     assert order == ["failed", "restart"]
+    assert calls == [("job-1", "INTERNAL_ERROR", consumer.JOB_WALL_TIMEOUT_MESSAGE)]
     assert "job_wall_timeout_fail_error" not in logs
 
 

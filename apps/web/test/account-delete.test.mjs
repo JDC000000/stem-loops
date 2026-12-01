@@ -72,13 +72,16 @@ const sentryStub = () =>
 // Records tx lifecycle as ['tx','begin'|'commit'|'rollback'] so tests can assert
 // that a failure inside the erase+cancel transaction rolls it back.
 // opts.errors maps a statement regex source -> { code, message } to throw.
-function dbStub(subIds, errors = {}, customerId = null) {
+function dbStub(subIds, errors = {}, customerId = null, demoOwned = false) {
   return dataUrl(`
     const errors = ${JSON.stringify(errors)};
     const run = async (text, params) => {
       globalThis.__ad.calls.push(['query', text, params]);
       for (const [re, e] of Object.entries(errors)) {
         if (new RegExp(re).test(text)) throw Object.assign(new Error(e.message), { code: e.code });
+      }
+      if (${demoOwned} && /FROM public\\.jobs WHERE user_id = [$]1::uuid AND is_demo = true/.test(text)) {
+        return { rows: [{ '?column?': 1 }], rowCount: 1 };
       }
       if (/FROM public\\.customers_billing/.test(text)) {
         const c = ${JSON.stringify(customerId)};
@@ -112,21 +115,24 @@ function dbStub(subIds, errors = {}, customerId = null) {
 const nextStub = () =>
   dataUrl(`
     export class NextResponse {
-      constructor(body, init = {}) { this.body = body; this.status = init.status ?? 200; }
-      static json(body, init = {}) { return { status: init.status ?? 200, body }; }
+      constructor(body, init = {}) {
+        this.body = body; this.status = init.status ?? 200;
+        this.headers = new Map(Object.entries(init.headers ?? {}).map(([k, v]) => [k.toLowerCase(), v]));
+      }
+      static json(body, init = {}) { return new NextResponse(body, init); }
     }
     export class NextRequest {}
   `);
 
 async function loadRoute({
   user = USER, subIds = [], cancelError = null, deleteFails = false, dbErrors = {},
-  customerId = null, result = null, expireError = null, expired = [],
+  customerId = null, result = null, expireError = null, expired = [], demo = false,
 } = {}) {
   let js = toJs(readFileSync(SRC, 'utf8'));
   js = js
     .replace(/from ['"]@\/lib\/auth\/supabase['"]/g, `from '${authStub(user, { deleteFails })}'`)
     .replace(/from ['"]@\/lib\/billing['"]/g, `from '${billingStub({ cancelError, result, expireError, expired })}'`)
-    .replace(/from ['"]@\/lib\/db['"]/g, `from '${dbStub(subIds, dbErrors, customerId)}'`)
+    .replace(/from ['"]@\/lib\/db['"]/g, `from '${dbStub(subIds, dbErrors, customerId, demo)}'`)
     .replace(/from ['"]@sentry\/nextjs['"]/g, `from '${sentryStub()}'`)
     .replace(SAME_ORIGIN_IMPORT_RE, `from '${SAME_ORIGIN_URL}'`)
     .replace(/from ['"]next\/server['"]/g, `from '${nextStub()}'`);
@@ -588,4 +594,74 @@ test('L-1: the erase transaction sets lock_timeout and statement_timeout FIRST, 
   assert.deepEqual(q[2], ['5s', '10s']);
   assert.ok(!/idle_in_transaction/.test(readFileSync(SRC, 'utf8').match(/set_config\('lock_timeout'.*\n.*/)?.[0] ?? ''),
     'no idle-in-tx timeout: the Stripe step idles the transaction');
+});
+
+// ── #659: the 204 expires the sl-history cookie; nothing else does ──────────────────────────────
+//
+// sl-history mirrors this browser's song history (api/history/set-cookie). Deleting the account
+// must take it with it, as sign-out does (#486). The cookie is httpOnly, so only a Set-Cookie
+// can remove it, and a browser replaces a cookie only for the same name AND Path (no Domain here).
+
+const SET_COOKIE_SRC = readFileSync(join(WEB, 'src/app/api/history/set-cookie/route.ts'), 'utf8');
+const DEL_REQ = () => makeReq({ confirm_email: USER.email });
+const withNodeEnv = async (value, fn) => {
+  const prev = process.env.NODE_ENV;
+  if (value === undefined) delete process.env.NODE_ENV; else process.env.NODE_ENV = value;
+  try { return await fn(); } finally { if (prev === undefined) delete process.env.NODE_ENV; else process.env.NODE_ENV = prev; }
+};
+const attrs = (header) => header.split(';').map((a) => a.trim());
+
+test('#659: the 204 carries exactly one Set-Cookie that expires sl-history (Path=/, past Expires, Max-Age=0)', async () => {
+  const res = await withNodeEnv('test', async () => (await loadRoute()).DELETE(DEL_REQ()));
+  assert.equal(res.status, 204);
+  assert.equal(res.body, null);
+  const header = res.headers.get('set-cookie');
+  assert.equal(typeof header, 'string', 'no Set-Cookie on the 204: sl-history would outlive the account');
+  const a = attrs(header);
+  assert.equal(a[0], 'sl-history=', 'empty value, exact cookie name');
+  assert.ok(a.includes('Path=/'), 'Path must match the Path the cookie was set with');
+  assert.ok(a.includes('Max-Age=0'));
+  const expires = a.find((x) => x.startsWith('Expires='));
+  assert.ok(expires && new Date(expires.slice(8)).getTime() === 0, 'Expires must be the epoch');
+  assert.ok(a.includes('HttpOnly') && a.includes('SameSite=Lax'));
+  assert.ok(!a.includes('Secure'), 'Secure only in production');
+});
+
+test('#659: the expiring Path and flags match what api/history/set-cookie sets the cookie with', async () => {
+  const set = SET_COOKIE_SRC.match(/res\.cookies\.set\('sl-history',[\s\S]*?\{([\s\S]*?)\}\)/)[1];
+  assert.match(set, /path:\s*'\/'/, 'the setter changed its Path: update the expiry too');
+  assert.match(set, /httpOnly:\s*true/);
+  assert.match(set, /sameSite:\s*'lax'/);
+  assert.match(set, /secure:\s*process\.env\.NODE_ENV === 'production'/);
+  const res = await withNodeEnv('test', async () => (await loadRoute()).DELETE(DEL_REQ()));
+  assert.ok(attrs(res.headers.get('set-cookie')).includes('Path=/'));
+});
+
+test('#659: in production (no injection, the real default) the expiring cookie is also Secure', async () => {
+  const prod = await withNodeEnv('production', async () => (await loadRoute()).DELETE(DEL_REQ()));
+  assert.equal(prod.status, 204);
+  assert.ok(attrs(prod.headers.get('set-cookie')).includes('Secure'));
+  const dev = await withNodeEnv(undefined, async () => (await loadRoute()).DELETE(DEL_REQ()));
+  assert.ok(!attrs(dev.headers.get('set-cookie')).includes('Secure'), 'unset NODE_ENV is not production');
+});
+
+test('#659: every refusal and failure leaves sl-history alone (no Set-Cookie), and nothing local may be forgotten', async () => {
+  const origin = { origin: 'https://evil.example', host: 'stem-loops.com' };
+  const cases = [
+    ['401 no session', { user: null }, DEL_REQ(), 401],
+    ['403 cross-origin', {}, makeReq({ confirm_email: USER.email }, origin), 403],
+    ['400 email mismatch', {}, makeReq({ confirm_email: 'x@y.co' }), 400],
+    ['409 demo account', { demo: true }, DEL_REQ(), 409],
+    ['502 stripe refused', { subIds: ['sub_1'], customerId: 'cus_1', cancelError: { code: 'x' } }, DEL_REQ(), 502],
+    ['502 checkout expiry refused', { customerId: 'cus_1', expireError: { code: 'x' } }, DEL_REQ(), 502],
+    ['500 erasure failed', { dbErrors: { 'delete_chord_edits_for_user': { code: '42501', message: 'denied' } } }, DEL_REQ(), 500],
+    ['500 audit row failed', { dbErrors: { 'INSERT INTO public\\.usage_events': { code: 'XX000', message: 'x' } } }, DEL_REQ(), 500],
+    ['500 auth delete failed', { deleteFails: true }, DEL_REQ(), 500],
+  ];
+  for (const [label, opts, req, status] of cases) {
+    const mod = await loadRoute(opts);
+    const res = await mod.DELETE(req);
+    assert.equal(res.status, status, label);
+    assert.equal(res.headers.has('set-cookie'), false, `${label}: the cookie was expired though the account still exists`);
+  }
 });

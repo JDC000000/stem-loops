@@ -629,7 +629,7 @@ test('default props: after the confirmations the panel names sign-in, links back
     async (p) => {
       await p.advance(BACKOFF_POLL_MS * (SIGNED_IN_MISSING_CONFIRMATIONS - 1));
       assert.ok(p.has(LAPSED));
-      assert.match(p.text(), /signed out/);
+      assert.match(p.text(), /You may have been signed out, or the job may have expired/);
       assert.match(p.text(), /sign in again/i);
       assert.doesNotMatch(p.text(), /On Free, files are deleted/);
       const a = p.dom.find('[data-testid="job-session-lapsed"] a');

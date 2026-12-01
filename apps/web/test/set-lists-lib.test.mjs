@@ -137,6 +137,8 @@ test('listSetLists: owner-scoped SQL, params [owner, jobId], no has_job without 
   assert.match(sql, /WHERE l\.user_id = \$1::uuid ORDER BY l\.updated_at DESC, l\.created_at DESC$/);
   assert.match(sql, /SELECT j\.youtube_url FROM public\.jobs j WHERE j\.id = \$2::uuid AND j\.user_id = \$1::uuid/);
   assert.match(sql, /s\.job_id = \$2::uuid OR \(s\.source = 'link' AND s\.youtube_url = \(/);
+  // pin the EXISTS scoping: without s.set_list_id = l.id, has_job leaks across lists and users
+  assert.ok(sql.includes('ELSE EXISTS ( SELECT 1 FROM public.set_list_songs s WHERE s.set_list_id = l.id AND (s.job_id = $2::uuid OR'));
   assert.equal(txCalls, 0);
   done();
 });
@@ -295,6 +297,8 @@ test('getSetList: items query is owner-scoped, carries the live-job predicate, p
   const out = await lib.getSetList(OWNER, LIST);
   assert.deepEqual(out, { id: LIST, name: 'Gig', is_demo: false, items: [] });
   const sql = log[1].sql;
+  // the live id must come from the matched live job, not the saved snapshot job_id
+  assert.ok(sql.includes('LEFT JOIN LATERAL ( SELECT jobs.id::text AS id, jobs.status FROM jobs WHERE CASE s.source WHEN'));
   assert.ok(sql.includes("WHEN 'link' THEN jobs.user_id = $2::uuid AND jobs.youtube_url = s.youtube_url"));
   assert.ok(sql.includes("WHEN 'upload' THEN jobs.id = s.job_id AND jobs.user_id = $2::uuid"));
   assert.ok(sql.includes('ELSE jobs.id = s.job_id AND jobs.is_demo END'));
@@ -408,6 +412,19 @@ test('getDemoSet: a missing demo job is an unavailable row (set never disappears
   const none = await lib.getDemoSet();
   assert.deepEqual(none.items.map((i) => i.state), ['unavailable', 'unavailable', 'unavailable']);
   assert.deepEqual(none.items.map((i) => i.position), [0, 1, 2]);
+});
+
+test('getDemoSet: an off-catalog job listed first never stands in for a missing catalog song', async () => {
+  demoJobs = [
+    { slug: 'not-in-the-set', id: 'job-other' },
+    { slug: 'offline', id: 'job-offline' },
+  ];
+  const out = await lib.getDemoSet();
+  assert.deepEqual(out.items.map((i) => [i.item_id, i.state, i.job_id]), [
+    ['im-asking-you', 'unavailable', null],
+    ['offline', 'ready', 'job-offline'],
+    ['lucky-ticket', 'unavailable', null],
+  ]);
 });
 
 test('getDemoSet: a failing demo read propagates', async () => {

@@ -22,7 +22,7 @@ const read = (p) => readFileSync(join(WEB, p), 'utf8');
 
 const graph = buildModuleGraph({ name: 'set-lists-edit-mode', entries: ['components/setlists/SetListView.tsx'] });
 const React = (await import('react')).default;
-const { SetListView } = await import(graph.url('components/setlists/SetListView.tsx'));
+const { SetListView, UNDO_TAP_GUARD_MS } = await import(graph.url('components/setlists/SetListView.tsx'));
 
 const LIST = '3f2b8c1e-5a4d-4e6f-8a9b-0c1d2e3f4a5b';
 const items3 = () => [
@@ -32,7 +32,7 @@ const items3 = () => [
 ];
 
 /** fetch stub over a server-side list: GET returns it, DELETE takes the item out of it. */
-function stubServer(initial, { isDemo = false, deleteStatus = 200, hold = {} } = {}) {
+function stubServer(initial, { isDemo = false, deleteStatus = 200, hold = {}, patchStatus = 200, listDeleteStatus = 500 } = {}) {
   const had = Object.prototype.hasOwnProperty.call(globalThis, 'fetch');
   const real = globalThis.fetch;
   const calls = [];
@@ -45,7 +45,11 @@ function stubServer(initial, { isDemo = false, deleteStatus = 200, hold = {} } =
     if (hold[method]) await hold[method];
     let status = 200;
     let out = { ok: true };
-    if (method === 'DELETE') {
+    if (method === 'DELETE' && body === null) {
+      status = listDeleteStatus; // DELETE of the whole list (no body)
+    } else if (method === 'PATCH') {
+      status = patchStatus;
+    } else if (method === 'DELETE') {
       const there = items.some((it) => it.item_id === body.item_id);
       status = there ? deleteStatus : 404;
       if (status === 200) items = items.filter((it) => it.item_id !== body.item_id);
@@ -843,6 +847,87 @@ test('#7 review R3 P2: a held DELETE does not disable Save in the rename sheet, 
       assert.equal(rows(dom)[0].querySelector('[data-remove]').disabled, false, '× does not wait for a rename');
     } finally {
       gRen.open();
+      f.restore();
+      await dom.unmountAll();
+    }
+  });
+});
+
+test('#7 review R3 P1: the post-Undo × guard is exactly UNDO_TAP_GUARD_MS; a counted second tap (detail 2) is ignored at any time', async () => {
+  await withDom(async (dom) => {
+    const f = stubServer(items3());
+    const t = timers();
+    try {
+      await withNow(2_000_000, async (advance) => {
+        await dom.mount(React.createElement(SetListView, { id: LIST, schedule: t.schedule }));
+        await dom.act();
+        await dom.act(() => edit(dom).click());
+        const x = () => rows(dom)[1].querySelector('[data-remove]');
+        const takeOutAndUndo = async () => {
+          await dom.act(() => click(dom, x(), 1));
+          await dom.act(() => click(dom, dom.find('[data-testid="set-undo"]'), 1));
+        };
+        await takeOutAndUndo();
+        advance(UNDO_TAP_GUARD_MS - 1);
+        await dom.act(() => click(dom, x(), 1));
+        assert.equal(dom.find('[data-testid="set-item-removed"]'), null, 'still inside the window');
+        advance(1); // exactly UNDO_TAP_GUARD_MS after Undo
+        await dom.act(() => click(dom, x(), 1));
+        assert.ok(dom.find('[data-testid="set-item-removed"]'), 'allowed once the window has passed');
+        await dom.act(() => click(dom, dom.find('[data-testid="set-undo"]'), 1));
+        advance(10_000);
+        await dom.act(() => click(dom, x(), 2)); // a counted second tap, long after Undo
+        assert.equal(dom.find('[data-testid="set-item-removed"]'), null, 'detail 2 is never a take-out');
+      });
+    } finally {
+      f.restore();
+      await dom.unmountAll();
+    }
+  });
+});
+
+test('#7 review R3 P2: a refused rename re-enables Save (its own flag is cleared)', async () => {
+  await withDom(async (dom) => {
+    const f = stubServer(items3(), { patchStatus: 400 });
+    const t = timers();
+    try {
+      await dom.mount(React.createElement(SetListView, { id: LIST, schedule: t.schedule }));
+      await dom.act();
+      await dom.act(() => [...dom.findAll('button')].find((b) => b.textContent === 'Rename').click());
+      const input = dom.find('#rename-set-name');
+      await dom.act(async () => { setNativeValue(input, 'Friday gig'); });
+      await dom.act(() => input.closest('form').requestSubmit());
+      await dom.act();
+      assert.equal(input.closest('form').querySelector('button[type="submit"]').disabled, false);
+      assert.equal(dom.find('[data-testid="set-name"]').textContent, 'JAMS', 'the name did not change');
+    } finally {
+      f.restore();
+      await dom.unmountAll();
+    }
+  });
+});
+
+test('#7 review R3 P2: Delete list in the confirm sheet waits for its own DELETE, then is usable again after a refusal', async () => {
+  await withDom(async (dom) => {
+    const g = gate();
+    const f = stubServer(items3(), { hold: { DELETE: g.promise }, listDeleteStatus: 500 });
+    const t = timers();
+    try {
+      await dom.mount(React.createElement(SetListView, { id: LIST, schedule: t.schedule }));
+      await dom.act();
+      await dom.act(() => dom.find('[data-testid="set-delete"]').click());
+      const confirm = dom.find('[data-testid="set-delete-confirm"]');
+      assert.equal(confirm.disabled, false);
+      await dom.act(() => confirm.click());
+      assert.equal(f.calls.filter((c) => c.method === 'DELETE').length, 1);
+      assert.equal(confirm.disabled, true, 'disabled while the list DELETE is in flight');
+      await dom.act(() => g.open());
+      await dom.act();
+      assert.equal(dom.find('[data-testid="set-notice"]').textContent, 'We could not delete that set list. Please try again.');
+      await dom.act(() => dom.find('[data-testid="set-delete"]').click());
+      assert.equal(dom.find('[data-testid="set-delete-confirm"]').disabled, false, 'usable again after a refusal');
+    } finally {
+      g.open();
       f.restore();
       await dom.unmountAll();
     }

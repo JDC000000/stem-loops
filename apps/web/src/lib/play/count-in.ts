@@ -351,7 +351,14 @@ export function createClickSink(): ClickSink {
       const c = open();
       if (!c) return;
       try {
-        if (c.state === 'suspended') void Promise.resolve(c.resume()).catch(() => {});
+        // iOS leaves a context 'interrupted' (call, Siri); resume unless running or closed (as engine.ts kickContext).
+        if (c.state !== 'running' && c.state !== 'closed') {
+          try {
+            void Promise.resolve(c.resume()).catch(() => {});
+          } catch {
+            /* a resume that throws must not drop the click */
+          }
+        }
         const t = c.currentTime + CLICK_LEAD_SEC + offsetSec;
         const osc = c.createOscillator();
         const gain = c.createGain();

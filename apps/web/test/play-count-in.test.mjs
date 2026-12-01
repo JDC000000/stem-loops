@@ -195,13 +195,19 @@ test('timing in the controller: at 120 BPM with 0.2 s route latency play() is ca
 
 // ═══ one click context (F2) ══════════════════════════════════════════════════
 
-function fakeAudio() {
+function fakeAudio(startState = 'suspended', resumeMode = 'ok') {
   const made = [];
   class Ctx {
-    constructor() { this.state = 'suspended'; this.currentTime = 0; this.destination = {}; this.closed = false; this.resumed = 0; made.push(this); }
-    resume() { this.resumed += 1; this.state = 'running'; return Promise.resolve(); }
+    constructor() { this.state = startState; this.currentTime = 0; this.destination = {}; this.closed = false; this.resumed = 0; this.oscs = 0; made.push(this); }
+    resume() {
+      this.resumed += 1;
+      if (resumeMode === 'throw') throw new Error('resume threw');
+      if (resumeMode === 'reject') return Promise.reject(new Error('resume rejected'));
+      this.state = 'running';
+      return Promise.resolve();
+    }
     close() { this.closed = true; this.state = 'closed'; return Promise.resolve(); }
-    createOscillator() { return { frequency: {}, connect() {}, start() {}, stop() {} }; }
+    createOscillator() { this.oscs += 1; return { frequency: {}, connect() {}, start() {}, stop() {} }; }
     createGain() { return { gain: { setValueAtTime() {}, exponentialRampToValueAtTime() {} }, connect() {} }; }
   }
   return { made, Ctx };
@@ -226,6 +232,64 @@ test('click sink: ONE AudioContext, opened and resumed synchronously by the firs
     assert.equal(made.filter((c) => !c.closed).length, 1, 'never more than one alive');
   } finally {
     if (real) globalThis.AudioContext = real; else delete globalThis.AudioContext;
+  }
+});
+
+/** Run `fn` with a fake AudioContext that starts in `state`; returns the made contexts. */
+async function withClickCtx(state, mode, fn) {
+  const real = globalThis.AudioContext;
+  const { made, Ctx } = fakeAudio(state, mode);
+  globalThis.AudioContext = Ctx;
+  try {
+    await fn(made);
+  } finally {
+    if (real) globalThis.AudioContext = real; else delete globalThis.AudioContext;
+  }
+}
+
+test('click sink: an iOS "interrupted" context is resumed once by the first click', async () => {
+  await withClickCtx('interrupted', 'ok', async (made) => {
+    const sink = createClickSink();
+    sink.schedule(0, true);
+    assert.equal(made[0].resumed, 1);
+    for (const o of [0.5, 1, 1.5]) sink.schedule(o, false);
+    assert.equal(made[0].resumed, 1, 'running after the resume: not resumed again');
+    assert.equal(made[0].oscs, 4);
+  });
+});
+
+test('click sink: a "suspended" context is still resumed', async () => {
+  await withClickCtx('suspended', 'ok', async (made) => {
+    createClickSink().schedule(0, true);
+    assert.equal(made[0].resumed, 1);
+  });
+});
+
+test('click sink: a "running" context is not resumed', async () => {
+  await withClickCtx('running', 'ok', async (made) => {
+    const sink = createClickSink();
+    sink.schedule(0, true); sink.schedule(0.5, false);
+    assert.equal(made[0].resumed, 0);
+    assert.equal(made[0].oscs, 2);
+  });
+});
+
+test('click sink: a "closed" context is not resumed', async () => {
+  await withClickCtx('closed', 'ok', async (made) => {
+    createClickSink().schedule(0, true);
+    assert.equal(made[0].resumed, 0);
+  });
+});
+
+test('click sink: resume() that throws or rejects does not break schedule()', async () => {
+  for (const mode of ['throw', 'reject']) {
+    await withClickCtx('interrupted', mode, async (made) => {
+      const sink = createClickSink();
+      assert.doesNotThrow(() => sink.schedule(0, true), mode);
+      assert.equal(made[0].resumed, 1, mode);
+      assert.equal(made[0].oscs, 1, `${mode}: the click is still scheduled`);
+      await new Promise((r) => setTimeout(r, 0)); // a rejection must be swallowed, not unhandled
+    });
   }
 });
 

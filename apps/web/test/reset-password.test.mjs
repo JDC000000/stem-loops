@@ -445,6 +445,13 @@ test('reset-password-request: the address key ignores case and surrounding white
   assert.equal(sent()[0].email, 'Alice@Example.com');
 });
 
+test('reset-password-request: Supabase receives the trimmed address', async () => {
+  const mod = await loadRoute(REQ_SRC);
+  await mod.POST(guardReq({ email: '  carol@example.com  ' }));
+  assert.equal(sent().length, 1);
+  assert.equal(sent()[0].email, 'carol@example.com');
+});
+
 test('reset-password-request: a different address still sends inside the first one\'s window', async () => {
   const mod = await loadRoute(REQ_SRC);
   await mod.POST(guardReq({ email: 'alice@example.com' }));

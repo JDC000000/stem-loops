@@ -76,7 +76,8 @@ test('address: no injected clock uses the real Date.now (second call inside 60 s
 test('IP: no injected clock uses the real Date.now', () => {
   for (let i = 0; i < 5; i++) assert.equal(limit.admitResetIp('real'), true);
   assert.equal(limit.admitResetIp('real'), false);
-  assert.ok(limit.resetIpRetryAfterSec('real') >= 599);
+  const ra = limit.resetIpRetryAfterSec('real');
+  assert.ok(ra >= 599 && ra <= 600, `Retry-After ${ra}`);
 });
 
 test('bound: at MAX_KEYS the oldest address is evicted, newer ones are kept', () => {
@@ -98,4 +99,32 @@ test('bound: at MAX_KEYS the oldest IP is evicted, newer ones are kept', () => {
 test('the limiter file stays import-free (so it shares no state with the resend limiter)', async () => {
   const src = readFileSync(join(WEB, 'src/lib/auth/reset-request-limit.ts'), 'utf8');
   assert.doesNotMatch(src, /^\s*import\s/m, 'must stay import-free');
+});
+
+test('address: with no injected clock, a moved Date.now re-admits after 60 s and not before', () => {
+  const realNow = Date.now;
+  let t = 9_000_000;
+  Date.now = () => t;
+  try {
+    assert.equal(limit.admitResetEmail('moved@x.com'), true);
+    t += 59_999;
+    assert.equal(limit.admitResetEmail('moved@x.com'), false);
+    t += 1;
+    assert.equal(limit.admitResetEmail('moved@x.com'), true);
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+test('Retry-After: with no injected clock it counts down from the real Date.now', () => {
+  const realNow = Date.now;
+  let t = 9_000_000;
+  Date.now = () => t;
+  try {
+    limit.admitResetIp('cd');
+    t += 300_000;
+    assert.equal(limit.resetIpRetryAfterSec('cd'), 300);
+  } finally {
+    Date.now = realNow;
+  }
 });

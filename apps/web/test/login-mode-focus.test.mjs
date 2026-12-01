@@ -93,6 +93,33 @@ test('the error "Sign in" button moves focus to the heading, which already reads
   }
 });
 
+test('after the error "Sign in" button is used, a later unrelated sign-up validation error does not offer Sign in again', async () => {
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async () => ({ ok: false, status: 200, json: async () => ({ ok: false, error: SERVER, sign_in: true }) });
+  try {
+    await withDom(async (dom) => {
+      await mountForm(dom, { initialMode: 'signup' });
+      await dom.act(async () => { typeInto(dom.find('input[type="email"]'), 'jon@example.com'); });
+      await dom.act(async () => { typeInto(dom.find('input[autocomplete="new-password"]'), 'correct-horse-9'); });
+      await submit(dom);
+      await dom.act(async () => {});
+      await press(dom, dom.find('[data-testid="signup-sign-in"]'), 'error Sign in button');
+      assert.equal(h1(dom).textContent, 'Sign in');
+      await press(dom, buttonByText(dom, 'New here? Create account'), 'New here? Create account');
+      assert.equal(h1(dom).textContent, 'Create account');
+      await dom.act(async () => { typeInto(dom.find('input[type="email"]'), 'jon@example.com'); });
+      await dom.act(async () => { typeInto(dom.find('input[autocomplete="new-password"]'), 'short'); });
+      await submit(dom);
+      const alert = dom.find('[role="alert"]');
+      assert.ok(alert, 'harness: the weak password shows a validation error');
+      assert.ok(!alert.textContent.includes('already have an account'), 'harness: this is the validation error, not the server one');
+      assert.ok(dom.find('[data-testid="signup-sign-in"]') === null, 'a stale Sign in button is offered beside an unrelated validation error');
+    });
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
 for (const initialMode of ['signin', 'signup', 'reset']) {
   test(`first render in ${initialMode} mode does not move focus`, async () => {
     await withDom(async (dom) => {

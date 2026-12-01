@@ -93,29 +93,42 @@ test('the error "Sign in" button moves focus to the heading, which already reads
   }
 });
 
-test('after the error "Sign in" button is used, a later unrelated sign-up validation error does not offer Sign in again', async () => {
+// Typing, any submit and every other error path already reset offerSignIn, so the only way an error
+// can appear in sign-up mode AFTER the error Sign in button was used, without something else
+// clearing the flag first, is one that arrives late: the /login?code= check (no session) resolves
+// after the visitor has pressed Sign in and come back to Create account. Held open here with a
+// deferred getSession, so there is no timing: the test decides when it resolves.
+test('after the error "Sign in" button is used, a later unrelated error in sign-up mode does not offer Sign in again', async () => {
   const realFetch = globalThis.fetch;
   globalThis.fetch = async () => ({ ok: false, status: 200, json: async () => ({ ok: false, error: SERVER, sign_in: true }) });
+  let release;
+  globalThis.__loginStub = { session: () => new Promise((resolve) => { release = resolve; }) };
   try {
     await withDom(async (dom) => {
+      globalThis.window.history.pushState({}, '', '/login?code=dead');
       await mountForm(dom, { initialMode: 'signup' });
       await dom.act(async () => { typeInto(dom.find('input[type="email"]'), 'jon@example.com'); });
       await dom.act(async () => { typeInto(dom.find('input[autocomplete="new-password"]'), 'correct-horse-9'); });
       await submit(dom);
       await dom.act(async () => {});
+      assert.ok(dom.find('[data-testid="signup-sign-in"]'), 'harness: the sign-up reply offers the Sign in button');
       await press(dom, dom.find('[data-testid="signup-sign-in"]'), 'error Sign in button');
       assert.equal(h1(dom).textContent, 'Sign in');
       await press(dom, buttonByText(dom, 'New here? Create account'), 'New here? Create account');
       assert.equal(h1(dom).textContent, 'Create account');
-      await dom.act(async () => { typeInto(dom.find('input[type="email"]'), 'jon@example.com'); });
-      await dom.act(async () => { typeInto(dom.find('input[autocomplete="new-password"]'), 'short'); });
-      await submit(dom);
-      const alert = dom.find('[role="alert"]');
-      assert.ok(alert, 'harness: the weak password shows a validation error');
-      assert.ok(!alert.textContent.includes('already have an account'), 'harness: this is the validation error, not the server one');
-      assert.ok(dom.find('[data-testid="signup-sign-in"]') === null, 'a stale Sign in button is offered beside an unrelated validation error');
+      const alerts = () => dom.findAll('[role="alert"]').map((a) => a.textContent);
+      const before = alerts();
+      assert.ok(dom.find('[data-testid="signup-sign-in"]') === null, 'harness: no Sign in button before the late error');
+      assert.equal(typeof release, 'function', 'harness: the link check is waiting for a session');
+      await dom.act(async () => { release(null); });
+      await dom.act(async () => {});
+      const added = alerts().filter((t) => !before.includes(t));
+      assert.equal(added.length, 1, 'harness: the failed link check shows one new error');
+      assert.ok(!added[0].includes('already have an account'), 'harness: this is the link error, not the sign-up one');
+      assert.ok(dom.find('[data-testid="signup-sign-in"]') === null, 'a stale Sign in button is offered beside an unrelated error');
     });
   } finally {
+    delete globalThis.__loginStub;
     globalThis.fetch = realFetch;
   }
 });

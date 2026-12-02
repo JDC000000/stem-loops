@@ -203,6 +203,32 @@ test('a thrown fetch (offline) shows the offline error, keeps the form and does 
   }));
 });
 
+test('while the request is in flight the button is disabled and reads "Sending…", so a second press cannot send twice', async () => {
+  // The reply is held open by a promise the test controls: no timers.
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  let calls = 0;
+  const held = async () => {
+    calls += 1;
+    await gate;
+    return { ok: false, status: 400, json: async () => ({ message: 'Enter a valid email.' }) };
+  };
+  await withFetch(held, () => withDom(async (dom) => {
+    await mountForm(dom);
+    await typeEmail(dom, EMAIL);
+    assert.equal(dom.find('button[type="submit"]').disabled, false, 'harness: enabled before sending');
+    await submit(dom);
+    const button = dom.find('button[type="submit"]');
+    assert.equal(calls, 1, 'harness: the request has started');
+    assert.equal(button.disabled, true, 'the submit button is disabled while the request is in flight');
+    assert.equal(button.textContent, 'Sending…');
+    assert.equal(dom.find('[role="alert"]'), null, 'no error is shown while sending');
+    await dom.act(async () => { release(); });
+    await dom.act(async () => {});
+    canSendAgain(dom);
+  }));
+});
+
 test('focus moves once: later re-renders of the sent view do not pull it back to the heading', async () => {
   // A parent with its own state re-renders the real form (same props, same state) on each press.
   function Parent() {

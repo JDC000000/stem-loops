@@ -19,12 +19,17 @@ export function progressPct(status: string, events: ReadonlyArray<ProgressEvent>
   if (status === 'done') return 100;
   if (!Object.hasOwn(STAGE_BANDS, status)) return 0;
   const [lo, hi] = STAGE_BANDS[status];
-  // Events arrive oldest first: the newest usable one for this stage is the last match.
+  // Events arrive oldest first. Walk back from the newest and STOP at the first event of
+  // another stage: the worker sets the status before it writes that stage's events, so a
+  // newer event of another stage means this stage has not reported in THIS run. Anything
+  // older is a previous run's (a requeued song keeps its old events) and must not be shown.
+  // A same-stage event without a figure (the separation cost rows) is skipped, not a stop.
   const list = events ?? [];
   let latest: ProgressEvent | null = null;
   for (let i = list.length - 1; i >= 0; i--) {
     const e = list[i];
-    if (e.stage === status && e.pct != null && Number.isFinite(e.pct)) {
+    if (e.stage !== status) break;
+    if (e.pct != null && Number.isFinite(e.pct)) {
       latest = e;
       break;
     }

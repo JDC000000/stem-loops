@@ -132,11 +132,41 @@ test('fractional pct gives an integer and does not round up to the band end', ()
 test('newest wins within a stage (events arrive oldest first)', () => {
   assert.equal(progressPct('separating', [ev('separating', 'progress', 20), ev('separating', 'progress', 50)]), 50);
   assert.equal(progressPct('separating', [ev('separating', 'progress', 50), ev('separating', 'progress', 20)]), 20);
-  // a later event of another stage does not hide this stage's figure
-  assert.equal(
-    progressPct('separating', [ev('separating', 'progress', 50), ev('extracting', 'started', 70)]),
-    50,
-  );
+});
+
+test('a newer event of another stage hides an older figure of this stage (it is a previous run)', () => {
+  // The worker sets the status before it writes the stage's events, so this stage has not
+  // reported in the current run: the band start, not the old figure.
+  assert.equal(progressPct('separating', [ev('separating', 'progress', 50), ev('extracting', 'started', 70)]), 15);
+  assert.equal(progressPct('separating', [ev('separating', 'completed', 100), ev('downloading', 'completed', 100)]), 15);
+  assert.equal(progressPct('extracting', [ev('extracting', 'completed', 100), ev('separating', 'completed', 100)]), 70);
+  assert.equal(progressPct('uploading', [ev('uploading', 'completed', 100), ev('extracting', 'completed', 100)]), 90);
+  // an event with no stage at all is also "another stage"
+  assert.equal(progressPct('separating', [ev('separating', 'progress', 50), ev(undefined, 'started', 60)]), 15);
+});
+
+test('a same-stage event with no figure (separation cost row) is skipped, older same-stage figure is used', () => {
+  assert.equal(progressPct('separating', [ev('separating', 'started', 15), ev('separating', 'cost', null)]), 15);
+  assert.equal(progressPct('separating', [ev('separating', 'progress', 40), ev('separating', 'cost', null), ev('separating', 'cost', NaN)]), 40);
+  // ...but the walk still stops at another stage behind the figureless rows
+  assert.equal(progressPct('separating', [ev('separating', 'progress', 40), ev('downloading', 'completed', 100), ev('separating', 'cost', null)]), 15);
+});
+
+test('a requeued song: the old run reached uploading; every poll of the second run only goes up', () => {
+  const run = [];
+  for (const s of STAGES) run.push(ev(s, 'started', STARTED[s]), ev(s, 'completed', 100));
+  const old = run.slice(0, 7); // died in uploading, after its started event
+  const seen = [progressPct('queued', old)];
+  const events = [...old];
+  for (const s of STAGES) {
+    seen.push(progressPct(s, events)); // status set, this run's started not written yet
+    events.push(ev(s, 'started', STARTED[s]));
+    seen.push(progressPct(s, events));
+    events.push(ev(s, 'completed', 100));
+    seen.push(progressPct(s, events)); // completed written, status not moved on yet
+  }
+  seen.push(progressPct('done', events));
+  assert.deepEqual(seen, [0, 0, 0, 15, 15, 15, 70, 70, 70, 90, 90, 90, 100, 100]);
 });
 
 test('events of other stages are ignored', () => {

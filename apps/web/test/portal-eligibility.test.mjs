@@ -236,3 +236,23 @@ test('showManageSubscription: null falls back to paid-plan rule', () => {
   assert.equal(typeof f(null), 'boolean');
   assert.equal(typeof f(undefined), 'boolean');
 });
+
+// Only the exact string 'free' is unpaid in the fallback: no case folding,
+// trimming, prefix/substring match, or extra unpaid codes.
+test('showManageSubscription: null fallback is case-sensitive, so FREE is paid', () => {
+  assert.equal(mod.showManageSubscription({ hasPortalSubscription: null, planCode: 'FREE' }), true);
+});
+
+test('showManageSubscription: null fallback does not trim, so " free" is paid', () => {
+  assert.equal(mod.showManageSubscription({ hasPortalSubscription: null, planCode: ' free' }), true);
+  assert.equal(mod.showManageSubscription({ hasPortalSubscription: null, planCode: 'free ' }), true);
+});
+
+test('showManageSubscription: null fallback is exact match, so free_trial is paid', () => {
+  assert.equal(mod.showManageSubscription({ hasPortalSubscription: null, planCode: 'free_trial' }), true);
+  assert.equal(mod.showManageSubscription({ hasPortalSubscription: null, planCode: 'not_free' }), true);
+});
+
+test('showManageSubscription: null fallback treats trial as paid (only free is unpaid)', () => {
+  assert.equal(mod.showManageSubscription({ hasPortalSubscription: null, planCode: 'trial' }), true);
+});

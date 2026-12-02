@@ -92,3 +92,12 @@ test('the component hands progressPct the whole event list, not just its newest 
   // The newest of two figures wins.
   assert.equal(shown('extracting', [ev('extracting', 'progress', 75), ev('extracting', 'progress', 80)]), 80);
 });
+test('the stop rule reaches the screen: other-stage rows are passed through, with or without a figure', () => {
+  // A requeued song at the separating gap: the old run finished separating, the new run has
+  // only its downloading rows. The bar reads the band start, not the old run's 70.
+  assert.equal(shown('separating', [...sep, ...dl]), 15);
+  // A newer row of another stage with no figure is still a stop.
+  assert.equal(shown('separating', [ev('separating', 'progress', 40), ev('extracting', 'cost', null)]), 15);
+  // So is a newer row with no stage and no figure.
+  assert.equal(shown('separating', [ev('separating', 'progress', 40), ev(null, 'requeued', null)]), 15);
+});

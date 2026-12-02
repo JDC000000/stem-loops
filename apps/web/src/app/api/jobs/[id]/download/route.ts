@@ -7,6 +7,7 @@ import { r2 } from '@/lib/r2';
 import { getUser } from '@/lib/auth/supabase';
 import { decideJobAccess } from '@/lib/job-access';
 import { EntitlementError, enforceEntitlement } from '@/lib/billing/entitlements';
+import { entitlementMessage } from '@/lib/error-copy';
 import { mintStemDownloadUrl } from '@/lib/stem-urls';
 import {
   PLAYABLE_STEMS,
@@ -56,8 +57,10 @@ function bad(error_code: string, message: string, status: number): NextResponse 
 // "absent"); an anonymous job (`user_id` NULL) is addressed by its link, and the CALLER's
 // plan is what is checked.
 //
-// NO LEAK. A denial returns the denied action's error_code and the entitlement layer's own
-// message — facts about the CALLER's plan only. No snapshot, plan code or user id is echoed.
+// NO LEAK. A denial returns the denied action's error_code and entitlementMessage(code,
+// detail): fixed copy from error-copy.ts, never the thrown message (which can be database
+// text). The one plan fact it states is the Studio-only sentence. No snapshot, plan code or
+// user id is echoed.
 export async function GET(request: NextRequest, { params }: { params: { id: string } }) {
   if (!UUID_RE.test(params.id)) return bad('NOT_FOUND', 'Job not found', 404);
   try {
@@ -89,7 +92,7 @@ export async function GET(request: NextRequest, { params }: { params: { id: stri
       await enforceEntitlement('export_stems', user.user_id);
     } catch (err) {
       if (err instanceof EntitlementError) {
-        return bad(err.code, err.message, err.status);
+        return bad(err.code, entitlementMessage(err.code, err.message), err.status);
       }
       throw err;
     }

@@ -28,7 +28,34 @@ test('known and unknown addresses are indistinguishable to the caller (no enumer
   assert.doesNotMatch(known, /no account|not found|create/i);
 });
 
-test('other errors propagate', async () => {
-  const err = { code: 'over_email_send_rate_limit', message: 'rate limited' };
+test('a rate-limited REGISTERED address gets exactly the success and unknown-address line', async () => {
+  const limited = await sendMagicLink(
+    client({ error: { code: 'over_email_send_rate_limit', status: 429, message: 'email rate limit exceeded' } }), 'known@b.co', 'u');
+  const ok = await sendMagicLink(client({ error: null }), 'known@b.co', 'u');
+  const unknown = await sendMagicLink(client({ error: { code: 'otp_disabled' } }), 'new@b.co', 'u');
+  assert.equal(limited, ok);
+  assert.equal(limited, unknown);
+  assert.equal(limited, MAGIC_LINK_SENT);
+  assert.match(limited, /wait a minute before asking again\.$/);
+  assert.doesNotMatch(limited, /\u2014/);
+});
+
+test('over_request_rate_limit (per IP, not per address) still propagates, same object', async () => {
+  const err = { code: 'over_request_rate_limit', status: 429, message: 'rate limited' };
+  await assert.rejects(sendMagicLink(client({ error: err }), 'a@b.co', 'u'), (e) => e === err);
+});
+
+test('a 429 with a different code still propagates', async () => {
+  const err = { code: 'something_else', status: 429, message: 'nope' };
+  await assert.rejects(sendMagicLink(client({ error: err }), 'a@b.co', 'u'), (e) => e === err);
+});
+
+test('a 429 with no code still propagates', async () => {
+  const err = { status: 429, message: 'Too many requests' };
+  await assert.rejects(sendMagicLink(client({ error: err }), 'a@b.co', 'u'), (e) => e === err);
+});
+
+test('an error with only a message still propagates', async () => {
+  const err = { message: 'boom' };
   await assert.rejects(sendMagicLink(client({ error: err }), 'a@b.co', 'u'), (e) => e === err);
 });

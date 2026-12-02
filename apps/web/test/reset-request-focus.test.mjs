@@ -261,6 +261,21 @@ test('a retry after a failed send clears the old error, and posts the trimmed ad
   }));
 });
 
+test('a failed reply with no message shows the plain fallback line; the email field is a required email input', async () => {
+  await withFetch(async () => ({ ok: false, status: 500, json: async () => { throw new SyntaxError('not json'); } }), () => withDom(async (dom) => {
+    await mountForm(dom);
+    const input = dom.find('input');
+    assert.equal(input.getAttribute('type'), 'email');
+    assert.equal(input.required, true);
+    assert.equal(input.getAttribute('autocomplete'), 'email');
+    await typeEmail(dom, EMAIL);
+    await submit(dom);
+    await dom.act(async () => {});
+    assert.equal(dom.find('[role="alert"]')?.textContent, "We couldn't send a reset link. Please try again.");
+    canSendAgain(dom);
+  }));
+});
+
 test('focus moves once: later re-renders of the sent view do not pull it back to the heading', async () => {
   // A parent with its own state re-renders the real form (same props, same state) on each press.
   function Parent() {

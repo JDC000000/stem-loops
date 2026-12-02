@@ -215,3 +215,13 @@ test('the browser-step path (onChange without pointer, e.g. VoiceOver) still com
   await fire(150);
   assert.deepEqual(seeks, [70]);
 }));
+
+test('a key press does not set "holding": an onChange without pointer right after it still restarts the burst timer', () => run(async ({ seeks, cap, input, key, fire }, dom) => {
+  await key('ArrowRight');
+  const el = input();
+  const set = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value').set;
+  await dom.act(async () => { set.call(el, '70'); el.dispatchEvent(new dom.window.Event('input', { bubbles: true })); });
+  assert.equal(cap.timers.filter((t) => t.delay === 150).length, 2, 'onChange took the keyboard branch');
+  await fire(150);
+  assert.deepEqual(seeks, [70]);
+}));

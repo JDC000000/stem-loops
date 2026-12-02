@@ -721,8 +721,20 @@ test('D5 (DOM): keyboard — Enter/Space are a tap (button), S toggles solo; a s
     assert.equal(gtr().textContent, 'Gtr muted');
     calls.length = 0;
     // Ctrl/Cmd/Alt+S belong to the browser (save page): never a solo.
-    for (const mod of [{ ctrlKey: true }, { metaKey: true }, { altKey: true }]) await dom.keydown('s', { target: gtr(), ...mod });
+    for (const mod of [{ ctrlKey: true }, { metaKey: true }, { altKey: true }]) {
+      const ev = await dom.keydown('s', { target: gtr(), ...mod });
+      assert.equal(ev.defaultPrevented, false, 'a modified S is left to the browser (not preventDefault-ed)');
+    }
     assert.deepEqual(calls, [], 'a modified S is not a solo');
+    // Only S is the solo key: another letter does nothing and is not preventDefault-ed.
+    const other = await dom.keydown('x', { target: gtr() });
+    assert.deepEqual(calls, [], 'a non-S key is not a solo');
+    assert.equal(other.defaultPrevented, false);
+    // The shortcut follows the letter typed (e.key), not the physical key (e.code): on a
+    // layout where S sits elsewhere, the physical QWERTY-S key typing another letter is inert.
+    const physical = await dom.keydown('o', { target: gtr(), code: 'KeyS' });
+    assert.deepEqual(calls, [], 'the physical S key typing another letter is not a solo');
+    assert.equal(physical.defaultPrevented, false);
     await dom.keydown('s', { target: gtr() });
     // Solo = "listen just to this part": unmuted and at 100%, in one op (solo, gain, mute).
     assert.deepEqual(calls, [['solo', 'guitar', true], ['gain', 'guitar', 1], ['mute', 'guitar', false]]);
@@ -730,6 +742,11 @@ test('D5 (DOM): keyboard — Enter/Space are a tap (button), S toggles solo; a s
     calls.length = 0;
     await dom.keydown('S', { target: gtr() });
     assert.deepEqual(calls, [['solo', 'guitar', false]]);
+    calls.length = 0;
+    // ...and the letter s typed from a different physical key is the solo key.
+    const typed = await dom.keydown('s', { target: gtr(), code: 'KeyO' });
+    assert.equal(typed.defaultPrevented, true);
+    assert.deepEqual(calls, [['solo', 'guitar', true]], 's typed from another physical key solos');
     await dom.unmountAll();
   });
 });

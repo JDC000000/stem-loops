@@ -101,3 +101,25 @@ test('the stop rule reaches the screen: other-stage rows are passed through, wit
   // So is a newer row with no stage and no figure.
   assert.equal(shown('separating', [ev('separating', 'progress', 40), ev(null, 'requeued', null)]), 15);
 });
+test('the component passes its status and the very same event list to progressPct, and shows what it returns', async () => {
+  // Same real component, with lib/job-progress swapped for a spy. Checking the list by
+  // identity rules out every slice or filter of it, whatever its size.
+  const spyDir = join(dir, 'spy');
+  mkdirSync(spyDir);
+  writeFileSync(
+    join(spyDir, 'job-progress.mjs'),
+    `export const calls = [];\nexport function progressPct(...args) { calls.push(args); return 37; }\n`,
+  );
+  writeFileSync(join(spyDir, 'JobProgress.mjs'), readFileSync(join(dir, 'JobProgress.mjs'), 'utf8'));
+  const spied = await import(pathToFileURL(join(spyDir, 'JobProgress.mjs')).href);
+  const { calls } = await import(pathToFileURL(join(spyDir, 'job-progress.mjs')).href);
+  const events = Array.from({ length: 40 }, () => ev('separating', 'cost', null));
+  const html = renderToStaticMarkup(createElement(spied.JobProgress, { job: { id: 'j', status: 'extracting', events } }));
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].length, 2);
+  assert.equal(calls[0][0], 'extracting');
+  assert.equal(calls[0][1], events, 'the same array, not a copy, slice or filter');
+  assert.match(html, /aria-valuenow="37"/);
+  assert.match(html, />37%</);
+  assert.ok(html.includes('width:37%'));
+});

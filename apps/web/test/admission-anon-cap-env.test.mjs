@@ -138,6 +138,7 @@ test('blank values ("", "   ") are the silent default, not a typo', async () => 
 const BAD = [
   '0', '-3', '2.5', 'ten', '$10', '1e3', '0x10', '+4', '12abc', '00', '-0', 'NaN', 'Infinity', '1_000',
   '4 5',
+  '5.0', '3.', '.5', '5,0', // decimal-looking: integral-valued, so isSafeInteger alone would accept them
   String(Number.MAX_SAFE_INTEGER + 1), // 9007199254740992
   '99999999999999999999',
 ];
@@ -150,6 +151,19 @@ test('bad values fall back to the default for every knob, never NaN or 0', async
       process.env[k.name] = bad;
       const v = mod[k.fn]();
       assert.equal(v, k.def, `${k.name}=${JSON.stringify(bad)} must fall back to ${k.def}`);
+    }
+  }
+});
+
+test('every bad value warns (fresh instance per value) and names the variable', async () => {
+  for (const k of KNOBS) {
+    for (const bad of BAD) {
+      const mod = await freshAdmission();
+      warns.length = 0;
+      process.env[k.name] = bad;
+      assert.equal(mod[k.fn](), k.def, `${k.name}=${JSON.stringify(bad)}`);
+      assert.equal(warns.length, 1, `${k.name}=${JSON.stringify(bad)} must warn`);
+      assert.ok(warns[0].includes(k.name), warns[0]);
     }
   }
 });

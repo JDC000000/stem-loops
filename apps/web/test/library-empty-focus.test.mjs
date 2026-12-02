@@ -171,3 +171,13 @@ test('production default deps (fetch stubbed): remove the only row -> DELETE, em
     globalThis.fetch = real;
   }
 });
+
+test('a library with only a live (unremovable) row and a search with no match says no match, not empty library', async () => {
+  const live = { ...song(9, 'Live Tune'), key: 'job-9', id: 'job-9', entryId: null, source: 'library', state: 'ready' };
+  await withDom(async (dom) => {
+    await mount(dom, [live], deps(async () => true));
+    await dom.act(() => setNativeValue(q(dom, 'library-search'), 'zzz'));
+    assert.match(q(dom, 'library-no-match').textContent, /No songs match “zzz”\./);
+    assert.equal(q(dom, 'library-empty') === null, true);
+  });
+});

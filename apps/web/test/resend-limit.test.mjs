@@ -300,6 +300,40 @@ test('IP bound: an existing IP at the cap evicts nobody (new window or same wind
   assert.equal(hasIp(m, 'ip0'), true);
 });
 
+test('IP bound: a same-window admitted call does NOT refresh position (oldest is still evicted)', async () => {
+  const m = await load();
+  fillIps(m, 0);
+  assert.equal(m.admitResendIp('ip0', 10), true); // same window, count 2: position must not move
+  assert.equal(m.admitResendIp('fresh', 20), true);
+  assert.equal(hasIp(m, 'ip0'), false, 'ip0 is still the oldest and is evicted');
+  assert.equal(hasIp(m, 'ip1'), true);
+  assert.equal(hasIp(m, 'ip2'), true);
+  assert.equal(m.admitResendIp('fresh2', 20), true);
+  assert.equal(hasIp(m, 'ip1'), false, 'ip1 is next oldest');
+  assert.equal(hasIp(m, 'ip2'), true);
+  // ip0 forgot its count: it starts a fresh window and gets a full allowance again.
+  for (let i = 0; i < 5; i++) assert.equal(m.admitResendIp('ip0', 30), true, `fresh ip0 request ${i + 1}`);
+  assert.equal(m.admitResendIp('ip0', 30), false);
+});
+
+test('IP bound: a REFUSED call does NOT refresh position (oldest is still evicted)', async () => {
+  const m = await load();
+  fillIps(m, 0);
+  for (let i = 0; i < 4; i++) assert.equal(m.admitResendIp('ip0', 10), true); // count 5
+  assert.equal(m.admitResendIp('ip0', 10), false); // refused
+  assert.equal(m.admitResendIp('fresh', 20), true);
+  assert.equal(hasIp(m, 'ip0'), false, 'ip0 is still the oldest and is evicted');
+  assert.equal(hasIp(m, 'ip1'), true);
+  assert.equal(m.admitResendIp('fresh2', 20), true);
+  assert.equal(hasIp(m, 'ip1'), false, 'ip1 is next oldest');
+  assert.equal(hasIp(m, 'ip2'), true);
+  // Others keep their counts: ip2 has used 1 of 5, so exactly 4 more are admitted.
+  for (let i = 0; i < 4; i++) assert.equal(m.admitResendIp('ip2', 30), true);
+  assert.equal(m.admitResendIp('ip2', 30), false);
+  // The evicted ip0 starts fresh.
+  assert.equal(m.admitResendIp('ip0', 30), true);
+});
+
 // ---------------------------------------------------------------- eviction: email map
 
 const fillEmails = (m, now) => {

@@ -1,9 +1,8 @@
-// Direct tests for src/lib/retention.ts: the Free 24 h window, the signed-URL TTL
-// (presignTtlSec, fails closed), the "deleted in ..." wording (formatExpiresIn), the demo
-// flag, and structural pins on JOB_RETAINED_UNTIL_SQL. Deterministic: nowMs is injected
-// everywhere except the two default-parameter checks, which use dates far from any clock.
+// Tests for src/lib/retention.ts, complementing src/lib/retention.test.mjs: boundary cases,
+// the default nowMs pinned with mock timers (non-whole-second clock), and an exact golden
+// copy of JOB_RETAINED_UNTIL_SQL alongside readable structural pins. Otherwise nowMs is injected.
 // Run: node --experimental-strip-types --test test/retention.test.mjs
-import { test } from 'node:test';
+import { test, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
@@ -95,10 +94,21 @@ test('presignTtlSec: Date and ISO string agree', () => {
   assert.equal(presignTtlSec(new Date(NOW + 5 * HOUR).toISOString(), NOW), 18_000);
 });
 
-test('presignTtlSec: default nowMs is the wall clock (no injected clock)', () => {
-  assert.equal(presignTtlSec(new Date('2000-01-01T00:00:00Z')), 60);
-  assert.equal(presignTtlSec(new Date('2099-12-31T00:00:00Z')), RETENTION_SEC);
-  assert.equal(presignTtlSec('2099-12-31T00:00:00Z'), RETENTION_SEC);
+test('presignTtlSec: default nowMs is exactly the wall clock (mock timers, non-whole-second now)', () => {
+  const CLOCK = Date.UTC(2030, 5, 15, 12, 0, 0) + 500; // .5 s past a whole second
+  mock.timers.enable({ apis: ['Date'], now: CLOCK });
+  try {
+    assert.equal(Date.now(), CLOCK);
+    assert.equal(presignTtlSec(new Date(CLOCK + 90_900)), 90);
+    assert.equal(presignTtlSec(new Date(CLOCK + 62_600)), 62); // Date ms kept (not Date.parse(String))
+    assert.equal(presignTtlSec(new Date(CLOCK + 2 * HOUR)), 7200);
+    assert.equal(presignTtlSec(new Date(CLOCK + 5 * HOUR + 400).toISOString()), 18000);
+    assert.equal(presignTtlSec(new Date(CLOCK + 100 * SEC)), 100); // +1 s / -1 h skew would differ
+    assert.equal(presignTtlSec(new Date(CLOCK - HOUR)), 60);
+    assert.equal(presignTtlSec(new Date(CLOCK + 30 * 24 * HOUR)), RETENTION_SEC);
+  } finally {
+    mock.timers.reset();
+  }
 });
 
 // ---- formatExpiresIn ----
@@ -137,11 +147,20 @@ test('formatExpiresIn: 48 h threshold switches to days (floor)', () => {
   assert.equal(formatExpiresIn(NOW + 30 * 24 * HOUR, NOW), 'in 30 days');
 });
 
-test('formatExpiresIn: default nowMs is the wall clock (no injected clock)', () => {
-  assert.equal(formatExpiresIn(0), 'expired');
-  assert.equal(formatExpiresIn(HOUR), 'expired'); // 1 h after the epoch: expired against the real clock, not against 0
-  assert.match(formatExpiresIn(Date.UTC(2099, 11, 31)), /^in \d+ days$/);
-  assert.notEqual(formatExpiresIn(Date.UTC(2099, 11, 31)), 'expired');
+test('formatExpiresIn: default nowMs is exactly the wall clock (mock timers)', () => {
+  const CLOCK = Date.UTC(2030, 5, 15, 12, 0, 0) + 500;
+  mock.timers.enable({ apis: ['Date'], now: CLOCK });
+  try {
+    assert.equal(formatExpiresIn(CLOCK), 'expired');
+    assert.equal(formatExpiresIn(CLOCK + 3 * HOUR), 'in 3 hours');
+    assert.equal(formatExpiresIn(CLOCK + 90 * SEC), 'in 1 minute');
+    assert.equal(formatExpiresIn(CLOCK + 30 * SEC), 'in under a minute');
+    assert.equal(formatExpiresIn(CLOCK - HOUR), 'expired');
+    assert.equal(formatExpiresIn(CLOCK + 2 * 24 * HOUR), 'in 2 days');
+    assert.equal(formatExpiresIn(CLOCK + 24 * HOUR + 30 * MIN), 'in 24 hours');
+  } finally {
+    mock.timers.reset();
+  }
 });
 
 // ---- isDemoRow ----
@@ -199,4 +218,29 @@ test('JOB_RETAINED_UNTIL_SQL: past_due 7 days equals PAST_DUE_GRACE_MS in entitl
   const m = src.match(/export const PAST_DUE_GRACE_MS = (\d+) \* 24 \* 3600 \* 1000;/);
   assert.ok(m, 'PAST_DUE_GRACE_MS not found in expected form');
   assert.ok(JOB_RETAINED_UNTIL_SQL.includes(`current_period_start + interval '${m[1]} days'`));
+});
+
+// Golden copy of JOB_RETAINED_UNTIL_SQL. The worker (apps/worker/tests/test_paid_retention.py)
+// pins the same text against cleanup.py RETAINED_UNTIL_SQL, so a change here is deliberate and
+// must be made in all three places. Exact equality, so ADDED branches/clauses fail too
+// (an extra WHEN, an inner ELSE, an OR that breaks the AND chain).
+const GOLDEN_JOB_RETAINED_UNTIL_SQL =
+  "(CASE WHEN jobs.is_demo THEN '2099-12-31T00:00:00Z'::timestamptz ELSE " +
+  "GREATEST(jobs.expires_at, (" +
+  "SELECT MAX(p.paid_until) + interval '30 days' FROM (" +
+  "SELECT CASE" +
+  " WHEN s.status IN ('active','trialing') THEN s.current_period_end" +
+  " WHEN s.status = 'past_due' THEN s.current_period_start + interval '7 days'" +
+  " WHEN s.status IN ('canceled','paused') THEN LEAST(s.current_period_end, s.updated_at)" +
+  " END AS paid_until" +
+  " FROM public.subscriptions s" +
+  " WHERE s.user_id = jobs.user_id AND s.plan_code IN ('pro','studio')" +
+  ") p" +
+  " WHERE p.paid_until >= jobs.created_at" +
+  " AND jobs.expires_at = jobs.created_at + interval '24 hours'" +
+  " AND jobs.client_ip_hash <> 'purged'" +
+  ")) END)";
+
+test('JOB_RETAINED_UNTIL_SQL: exact golden text (additions fail, not just removals)', () => {
+  assert.equal(JOB_RETAINED_UNTIL_SQL, GOLDEN_JOB_RETAINED_UNTIL_SQL);
 });

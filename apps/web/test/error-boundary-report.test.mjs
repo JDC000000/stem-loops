@@ -132,6 +132,18 @@ test('error.tsx: renders no error text, digest or stack; message is an alert; ac
     const link = host.querySelector('a');
     assert.equal(link.getAttribute('href'), '/');
     assert.match(link.textContent, /Start a new song/);
+    // Colours here come from the app stylesheet, never from a literal: the link takes .jp-back
+    // (stem-color.css), the button .jp-primary, and the message the --text-primary token.
+    assert.equal(link.className, 'jp-back');
+    assert.equal(link.style.color, '', 'home link sets no inline colour (it would override .jp-back)');
+    assert.equal(button.className, 'jp-primary');
+    assert.equal(button.style.color, '');
+    assert.equal(button.style.background, '');
+    assert.equal(button.style.backgroundColor, '');
+    assert.equal(alert.style.color, 'var(--text-primary)');
+    const css = src('src/styles/stem-color.css');
+    assert.match(css, /^\.jp-back \{ color: var\(--text-muted\);/m);
+    assert.match(css, /^\.jp-primary \{ background: var\(--accent\); color: var\(--accent-text\);/m);
   });
 });
 
@@ -187,6 +199,9 @@ test('global-error.tsx: html lang, branded title, alert, home link, one report p
       assert.deepEqual(rgb(link.style.color), rgb(button.style.backgroundColor || button.style.background));
       assert.ok(contrast(link.style.color, pageBg) >= 4.5, 'home link is readable on the page background');
       assert.equal(link.style.fontSize, '16px');
+      // the label sits in the middle of its 44px box
+      assert.equal(link.style.display, 'inline-flex');
+      assert.equal(link.style.alignItems, 'center');
       assert.ok(contrast(alert.style.color, pageBg) >= 4.5, 'message is readable on the page background');
       await dom.act(() => { button.click(); });
       assert.equal(resets, 1);

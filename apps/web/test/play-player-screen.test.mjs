@@ -761,6 +761,24 @@ test('D5 (DOM): a held S (key auto-repeat) solos once; repeats are swallowed but
   });
 });
 
+test('D5 (DOM): any keydown on a pill ends a pending long-press swallow, so the next pointer click is a tap (#763)', async () => {
+  await withDom(async (dom) => {
+    setMedia(false);
+    const calls = [];
+    await dom.mount(React.createElement(MixEcho, { calls }));
+    const gtr = () => dom.find('[data-testid="part-pills"] button[data-stem="guitar"]');
+    await dom.pointer('pointerdown', gtr(), { pointerType: 'touch', clientX: 5, clientY: 5 });
+    await dom.advance(550);
+    await dom.pointer('pointerup', gtr(), { pointerType: 'touch', clientX: 5, clientY: 5 });
+    assert.deepEqual(calls, [['solo', 'guitar', true]], 'the long-press soloed');
+    calls.length = 0;
+    await dom.keydown('x', { target: gtr() });
+    await dom.act(() => gtr().dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 })));
+    assert.notDeepEqual(calls, [], 'the keydown cleared the swallow: this click is a tap, not a swallowed release');
+    await dom.unmountAll();
+  });
+});
+
 test('D5 (DOM): a missing stem is a disabled pill with a reason; tapping it does nothing', async () => {
   await withDom(async (dom) => {
     setMedia(false);

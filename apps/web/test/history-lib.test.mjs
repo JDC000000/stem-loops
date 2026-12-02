@@ -128,6 +128,17 @@ test('getHistoryEntries: a future-dated entry is kept', () => {
   assert.deepEqual(getHistoryEntries(NOW), [{ id: 'future', at: NOW + 5000 }]);
 });
 
+test('getHistoryEntries: far-future entries (clock skew, at >= now + retention) are kept, never treated as expired', () => {
+  const far = [
+    { id: 'f-1', at: NOW + RETENTION_MS - 1 },
+    { id: 'f-exact', at: NOW + RETENTION_MS },
+    { id: 'f-far', at: NOW + 10 * RETENTION_MS },
+  ];
+  browser({ stored: far });
+  assert.deepEqual(getHistoryEntries(NOW), far);
+  assert.deepEqual(getHistory(), far.map((e) => e.id));
+});
+
 test('getHistoryEntries: injected now is used; default now is Date.now()', () => {
   browser({ stored: [{ id: 'a', at: NOW }] });
   assert.equal(getHistoryEntries(NOW + RETENTION_MS - 1).length, 1);

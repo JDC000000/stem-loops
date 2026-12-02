@@ -41,6 +41,13 @@ test('presignTtlSec: null and undefined fail closed to 60', () => {
   assert.equal(presignTtlSec(undefined, NOW), 60);
 });
 
+test('presignTtlSec: null/undefined are rejected explicitly, not read as the epoch', () => {
+  // new Date(null) is the epoch (0). With a clock before 1970 that would be a positive TTL.
+  assert.equal(presignTtlSec(null, -1_000_000), 60);
+  assert.equal(presignTtlSec(undefined, -1_000_000), 60);
+  assert.equal(presignTtlSec(new Date(0), -1_000_000), 1000);
+});
+
 test('presignTtlSec: unparseable / invalid input fails closed to 60', () => {
   assert.equal(presignTtlSec('garbage', NOW), 60);
   assert.equal(presignTtlSec('', NOW), 60);
@@ -103,6 +110,7 @@ test('formatExpiresIn: zero and negative -> expired', () => {
 
 test('formatExpiresIn: under a minute', () => {
   assert.equal(formatExpiresIn(NOW + 1, NOW), 'in under a minute');
+  assert.equal(formatExpiresIn(NOW + 0.5, NOW), 'in under a minute');
   assert.equal(formatExpiresIn(NOW + 59_999, NOW), 'in under a minute');
 });
 
@@ -131,6 +139,7 @@ test('formatExpiresIn: 48 h threshold switches to days (floor)', () => {
 
 test('formatExpiresIn: default nowMs is the wall clock (no injected clock)', () => {
   assert.equal(formatExpiresIn(0), 'expired');
+  assert.equal(formatExpiresIn(HOUR), 'expired'); // 1 h after the epoch: expired against the real clock, not against 0
   assert.match(formatExpiresIn(Date.UTC(2099, 11, 31)), /^in \d+ days$/);
   assert.notEqual(formatExpiresIn(Date.UTC(2099, 11, 31)), 'expired');
 });

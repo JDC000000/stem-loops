@@ -180,8 +180,9 @@ test('after a failed upload both buttons work again and aria-disabled is gone', 
 test('landing.css dims the picked-file buttons while aria-disabled="true"', () => {
   const css = readFileSync(join(WEB, 'src/styles/landing.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
   const rule = css.match(/\.picked \.btn\[aria-disabled="true"\]\s*\{([^}]*)\}/)?.[1] ?? '';
-  // Visibly dimmed, not just "below 1": 0.95 would pass a looser check and look live.
+  // The exact dim is pinned: a looser check let 0.95 (looks live) and then 0.3 / 0.6 through.
+  // Changing the look means changing this number on purpose.
   const opacity = Number(rule.match(/opacity:\s*([0-9.]+)\s*(?:;|$)/)?.[1] ?? NaN);
-  assert.ok(opacity >= 0.3 && opacity <= 0.6, `opacity ${opacity} is not a clear dim (0.3 to 0.6)`);
+  assert.equal(opacity, 0.45);
   assert.match(rule, /cursor:\s*not-allowed/);
 });

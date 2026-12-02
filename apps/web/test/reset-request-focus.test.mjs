@@ -229,6 +229,38 @@ test('while the request is in flight the button is disabled and reads "Sendingâ€
   }));
 });
 
+test('a retry after a failed send clears the old error, and posts the trimmed address to the reset endpoint', async () => {
+  // First reply fails; the second is held open by a promise the test controls: no timers.
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const calls = [];
+  const impl = async (url, init) => {
+    calls.push({ url, init });
+    if (calls.length === 1) return { ok: false, status: 400, json: async () => ({ message: 'Enter a valid email.' }) };
+    await gate;
+    return { ok: true, status: 200, json: async () => ({ ok: true }) };
+  };
+  await withFetch(impl, () => withDom(async (dom) => {
+    await mountForm(dom);
+    await typeEmail(dom, `  ${EMAIL} `);
+    await submit(dom);
+    await dom.act(async () => {});
+    assert.equal(dom.find('[role="alert"]')?.textContent, 'Enter a valid email.', 'harness: the first send fails');
+    await submit(dom);
+    assert.equal(calls.length, 2, 'harness: the retry has started');
+    assert.equal(dom.find('[role="alert"]'), null, 'the old error is gone while the retry is in flight');
+    for (const { url, init } of calls) {
+      assert.equal(url, '/api/auth/reset-password-request');
+      assert.equal(init.method, 'POST');
+      assert.equal(init.headers['Content-Type'], 'application/json');
+      assert.deepEqual(JSON.parse(init.body), { email: EMAIL });
+    }
+    await dom.act(async () => { release(); });
+    await dom.act(async () => {});
+    assert.equal(h1(dom).textContent, 'Check your email');
+  }));
+});
+
 test('focus moves once: later re-renders of the sent view do not pull it back to the heading', async () => {
   // A parent with its own state re-renders the real form (same props, same state) on each press.
   function Parent() {

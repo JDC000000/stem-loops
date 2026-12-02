@@ -87,7 +87,6 @@ for (const [k, want] of STEPS) {
     assert.match(input().getAttribute('aria-valuetext'), new RegExp(`^${Math.floor(want / 60)}:${String(want % 60).padStart(2, '0')} of 1:40$`));
     assert.deepEqual(seeks, [], 'no seek before the delay');
     assert.equal(cap.live(150).length, 1);
-    assert.equal(cap.timers.find((t) => t.delay === 150).delay, 150);
     await fire(150);
     assert.deepEqual(seeks, [want]);
   }));
@@ -125,6 +124,25 @@ test('3 presses before React re-renders (one act) still add up to +15', () => ru
   assert.equal(Number(input().value), 65);
   await fire(150);
   assert.deepEqual(seeks, [65]);
+}));
+
+const burst = (dom, input, keys) => dom.act(async () => {
+  for (const k of keys) input().dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
+});
+
+test('End then ArrowLeft in one burst (one act) gives duration - 5, not the unclamped end', () => run(async ({ seeks, fire, input }, dom) => {
+  await burst(dom, input, ['End', 'ArrowLeft']);
+  assert.equal(Number(input().value), DUR - 5);
+  assert.match(input().getAttribute('aria-valuetext'), /^1:35 of 1:40$/);
+  await fire(150);
+  assert.deepEqual(seeks, [DUR - 5]);
+}));
+
+test('Home then ArrowRight in one burst (one act) from a non-zero position gives 5, not position + 5', () => run(async ({ seeks, fire, input }, dom) => {
+  await burst(dom, input, ['Home', 'ArrowRight']);
+  assert.equal(Number(input().value), 5);
+  await fire(150);
+  assert.deepEqual(seeks, [5]);
 }));
 
 test('the base is the pending override, not the stale position prop', () => run(async ({ seeks, key, fire, input, rerender }) => {

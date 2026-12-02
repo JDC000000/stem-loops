@@ -445,3 +445,20 @@ test('wiring: JobView no longer has the bare one-shot fetch of /retry', () => {
   assert.doesNotMatch(src, /\.catch\(\(\) => \{\}\)/);
   assert.match(src, /loadRetryInfo\(id,/);
 });
+
+// Review R1 (opus): every stub wait above resolves at once, so `void wait(...)` in place of
+// `await wait(...)` passed. Here the test holds the wait open: no second request until it ends.
+test('loadRetryInfo: the next request is not sent until the wait has finished', async () => {
+  const { fetchImpl, calls } = script(res(500, {}), res(200, ELIGIBLE));
+  const waits = [];
+  let release;
+  const wait = (ms) => new Promise((resolve) => { waits.push(ms); release = resolve; });
+  const p = L.loadRetryInfo('j1', { fetchImpl, wait });
+  for (let i = 0; i < 20; i++) await Promise.resolve(); // let the first answer and the wait call land
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(waits, [1000]);
+  assert.equal(calls.length, 1, 'still waiting: only the first request so far');
+  release();
+  assert.deepEqual(await p, ELIGIBLE);
+  assert.equal(calls.length, 2);
+});

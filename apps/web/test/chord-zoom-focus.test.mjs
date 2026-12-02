@@ -27,10 +27,23 @@ const PAYLOAD = JSON.parse(readFileSync(join(HERE, 'fixtures/play-chords-3m33s.j
 const CONTAINER_PX = 872;
 const MAX_PRESSES = 40;
 
+/**
+ * A sparse verse and a dense bridge (the shape chord-default-zoom.test.mjs uses): its zoom
+ * ceiling is far above the floor, so before the chart is measured only `!measured` can make
+ * the buttons unavailable (on the 3:33 fixture the floor and ceiling happen to coincide at
+ * zero width and hide that term).
+ */
+const WIDE_RANGE_PAYLOAD = {
+  segments: [
+    ...Array.from({ length: 60 }, (_, i) => ({ start_sec: i * 4, end_sec: (i + 1) * 4, label: i % 2 ? 'G:maj' : 'C:maj' })),
+    ...Array.from({ length: 55 }, (_, i) => ({ start_sec: 240 + i * 0.4, end_sec: 240 + (i + 1) * 0.4, label: i % 2 ? 'A:min' : 'F:maj' })),
+  ].map((seg) => ({ ...seg, confidence: 1 })),
+};
+
 const ID = { out: 'zoom-out', in: 'zoom-in', reset: 'zoom-reset', slider: 'zoom-slider' };
 
 /** Mount the real ChordOverlay in a container of `containerPx`, then run `body(d)`. */
-async function withOverlay(containerPx, body) {
+async function withOverlay(containerPx, body, payload = PAYLOAD) {
   await withDom(async (dom) => {
     const React = (await import('react')).default;
     const { ChordOverlay } = await loadChordOverlay();
@@ -53,7 +66,7 @@ async function withOverlay(containerPx, body) {
       if (String(url).includes('/play-chords')) {
         return { ok: true, status: 200, json: async () => ({ signed_url: '/signed', expires_in_sec: 60 }) };
       }
-      return { ok: true, status: 200, json: async () => PAYLOAD };
+      return { ok: true, status: 200, json: async () => payload };
     };
     try {
       await dom.mount(React.createElement(ChordOverlay, { jobId: 'fixture-job' }));
@@ -226,4 +239,30 @@ test('the unavailable look is applied only while unavailable', async () => {
     assert.equal(look('in').opacity, '', 'Zoom in still looks unavailable after zooming out');
     assert.equal(look('in').cursor, 'pointer');
   });
+});
+
+test('unmeasured chart on a wide-range song: Zoom in and Zoom out are unavailable and inert', async () => {
+  // Here the floor and ceiling alone would leave both buttons usable, so the
+  // `!measured` term is the only thing that makes them unavailable.
+  await withOverlay(
+    0,
+    async (d) => {
+      const before = pps(d);
+      for (const k of ['in', 'out']) {
+        assert.equal(ariaDisabled(btn(d, k)), 'true', `${k} is available before the chart is measured`);
+        assert.equal(btn(d, k).style.opacity, '0.4', `${k} does not look unavailable before the chart is measured`);
+        await press(d, k);
+      }
+      assert.equal(pps(d), before, 'a zoom button acted before the chart was measured');
+    },
+    WIDE_RANGE_PAYLOAD,
+  );
+  // The same song once measured: both are available.
+  await withOverlay(
+    CONTAINER_PX,
+    async (d) => {
+      for (const k of ['in', 'out']) assert.equal(ariaDisabled(btn(d, k)), null, `${k} is unavailable on a measured wide-range song`);
+    },
+    WIDE_RANGE_PAYLOAD,
+  );
 });

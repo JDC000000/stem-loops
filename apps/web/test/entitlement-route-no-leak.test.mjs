@@ -40,7 +40,7 @@ const expected = (code) => {
 
 function assertClean(body, label) {
   const s = JSON.stringify(body);
-  for (const bad of [MARKER, '5432', 'relation', 'role', 'plans table', 'SQLSTATE', '10.0.0.12']) {
+  for (const bad of [MARKER, '5432', 'relation', 'stemloops_app', 'plans table', 'SQLSTATE', '10.0.0.12']) {
     assert.ok(!s.includes(bad), `${label}: "${bad}" reached the body: ${s}`);
   }
 }
@@ -106,6 +106,7 @@ const dbStub = dataUrl(`
     if (/v_credit_balance/.test(text)) return { rows: [{ credits_remaining: 0 }], rowCount: 1 };
     if (/trial_grants/.test(text)) return { rows: [], rowCount: 0 };
     if (/FROM plans/.test(text)) {
+      if (st.mode === 'throwplans') throw new Error(st.dbError);
       if (st.mode === 'noplan') return { rows: [], rowCount: 0 };
       return { rows: [PLANS[params?.[0] ?? 'free']], rowCount: 1 };
     }
@@ -206,6 +207,15 @@ test('/api/entitlements, signed out: unchanged 200 anonymous envelope', async ()
   assert.equal(res.body.jobs_quota, 5);
   assert.deepEqual(res.body.export, { stems: false, wav24: false });
   assert.equal(res.body.error, undefined);
+});
+
+test('/api/entitlements, signed out and the plans read throws: 503 fixed text, no database text, no-store', async () => {
+  arrange({ user: null, mode: 'throwplans' });
+  const res = await (await loadEnt()).GET({});
+  assert.equal(res.status, 503);
+  assert.equal(res.headers['Cache-Control'], 'no-store');
+  assert.deepEqual(res.body, { error: 'Entitlements unavailable.', code: 'ENTITLEMENT_UNAVAILABLE' });
+  assertClean(res.body, 'signed-out db failure');
 });
 
 // ───────────── 3. GET /api/jobs/:id/download ─────────────

@@ -133,6 +133,7 @@ test('fast failure paths keep their codes and clear the timer', async () => {
   const cases = [
     [async () => ({ ok: false, status: 503, json: async () => ({}) }), ['http-503']],
     [async () => okJson({ success: false, 'error-codes': ['invalid-input-response', 7] }), ['invalid-input-response']],
+    [async () => okJson({ success: 'true' }), []],
     [async () => { throw new Error('boom'); }, ['network-error']],
     [async () => ({ ok: true, status: 200, json: async () => { throw new Error('bad json'); } }), ['network-error']],
   ];

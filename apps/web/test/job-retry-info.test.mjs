@@ -97,6 +97,13 @@ test('loadRetryInfo: URL and cache: no-store', async () => {
   assert.equal(s.calls[0].init.cache, 'no-store');
 });
 
+test('loadRetryInfo: the signal goes to fetch too, so an unmount cancels the request', async () => {
+  const s = script(res(200, ELIGIBLE));
+  const ctl = new AbortController();
+  await L.loadRetryInfo('a', { signal: ctl.signal, fetchImpl: s.fetchImpl, wait: waiter().wait });
+  assert.equal(s.calls[0].init.signal, ctl.signal);
+});
+
 test('loadRetryInfo: error then info asks again after the first wait', async () => {
   const s = script(res(503, null), res(200, ELIGIBLE));
   const w = waiter();
@@ -261,7 +268,7 @@ test('default wait: exhausting with the default wait uses 1000, 2000, 4000', asy
   assert.deepEqual(delays, [1000, 2000, 4000]);
 });
 
-test('defaultWait: abort ends it early and clears the timer; already-aborted never sets one', async () => {
+test('defaultWait: abort ends it early and clears the timer; already-aborted never sets one', { timeout: 3000 }, async () => {
   const origT = globalThis.setTimeout;
   const origC = globalThis.clearTimeout;
   let set = 0;

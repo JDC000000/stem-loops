@@ -229,7 +229,10 @@ test('while the request is in flight the button is disabled and reads "Sendingâ€
   }));
 });
 
-test('a retry after a failed send clears the old error, and posts the trimmed address to the reset endpoint', async () => {
+test('a retry after a failed send clears the old error, and posts the address as JSON to the reset endpoint', async () => {
+  // The spaces typed round the address never reach the component: an email input strips them
+  // itself (HTML value sanitization; happy-dom does the same). So this test does not pin the
+  // component's own email.trim(): removing it changes nothing here or in a browser.
   // First reply fails; the second is held open by a promise the test controls: no timers.
   let release;
   const gate = new Promise((resolve) => { release = resolve; });

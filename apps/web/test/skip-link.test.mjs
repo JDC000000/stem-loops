@@ -46,6 +46,10 @@ function fakeMain({ tabindex = null, scroll = true } = {}) {
   return { main, calls, attrs };
 }
 
+test("SkipLink.tsx starts with 'use client' (it passes an onClick, and server components mount it)", () => {
+  assert.match(read('src/components/chrome/SkipLink.tsx'), /^'use client';/);
+});
+
 test('a button (no href, not a link) with the right text', async () => {
   const html = await toMarkup(React.createElement((await skipMod()).default));
   assert.equal(html.match(SKIP)?.length, 1, html);
@@ -148,17 +152,29 @@ test('wired: clicking the rendered link focuses the real <main>', async () => {
 
 test('CSS: off-screen until :focus, readable, main outline suppressed, loaded on every route', () => {
   const css = read('src/styles/signed-in-nav.css');
-  const rule = css.match(/\.sin-skip\s*\{([^}]*)\}/)?.[1] ?? '';
-  assert.match(rule, /position:\s*absolute/);
-  assert.match(rule, /top:\s*-64px/);
-  assert.match(rule, /border:\s*0/);
-  assert.match(rule, /font:\s*inherit/);
-  assert.match(rule, /cursor:\s*pointer/);
-  assert.match(css, /\.sin-skip:focus-visible\s*\{\s*outline:\s*2px solid/);
-  assert.match(rule, /background:\s*var\(--text-primary,\s*#fff\)/);
-  assert.match(rule, /color:\s*var\(--text-inverse,\s*#0d0d0d\)/);
-  assert.match(css, /\.sin-skip:focus\s*\{\s*top:\s*var\(--space-2,\s*8px\);\s*\}/);
-  assert.match(css, /main\[tabindex="-1"\]:focus\s*\{\s*outline:\s*none;\s*\}/);
+  const norm = (t) => t.replace(/\s+/g, ' ').trim();
+  const rule = css.match(/(?:^|[}/])\s*\.sin-skip\s*\{([^}]*)\}/)?.[1] ?? '';
+  const decls = norm(rule).split(';').map((d) => d.trim()).filter(Boolean);
+  // Every declaration, in order: deleting or changing any one fails.
+  assert.deepEqual(decls, [
+    'position: absolute',
+    'left: var(--space-2, 8px)',
+    'top: -64px',
+    'z-index: 400',
+    'background: var(--text-primary, #fff)',
+    'color: var(--text-inverse, #0d0d0d)',
+    'padding: var(--space-3, 12px) var(--space-4, 16px)',
+    'border-radius: var(--radius-md, 4px)',
+    'border: 0',
+    'font: inherit',
+    'font-weight: 600',
+    'line-height: 1.25',
+    'cursor: pointer',
+  ]);
+  const rules = (sel) => [...css.matchAll(new RegExp(`(?:^|[}/])\\s*${sel}\\s*\\{([^}]*)\\}`, 'g'))].map((m) => norm(m[1]));
+  assert.deepEqual(rules('\\.sin-skip:focus'), ['top: var(--space-2, 8px);']);
+  assert.deepEqual(rules('\\.sin-skip:focus-visible'), ['outline: 2px solid var(--accent, #a3e635); outline-offset: 2px;']);
+  assert.deepEqual(rules('main\\[tabindex="-1"\\]:focus'), ['outline: none;']);
   assert.ok(css.indexOf('.sin-skip') < css.indexOf('.sin-bar {'), 'near the top, before the bar rules');
   // Not hidden with the bar in the full-screen player: the selector list for that rule excludes it.
   const fs = css.match(/body:has\(\[data-player-fullscreen\]\)[^{]*\{/g) ?? [];

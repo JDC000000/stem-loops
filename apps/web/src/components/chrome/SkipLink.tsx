@@ -2,8 +2,8 @@
 // "Skip to content": the first tab stop on every page that renders the top bar
 // (#745). It moves focus past the bar to the page's <main>.
 //
-// It is a <button>, not a link: there is no real #main fragment target (pages do
-// not carry an id="main", and must not be forced to), so this is an ACTION
+// It is a <button>, not a link: there is no real #main fragment target (the signed-in
+// pages' <main> carry no id, and must not be forced to), so this is an ACTION
 // (focus <main>), not navigation. With no <main> it does nothing.
 
 type FocusTarget = {

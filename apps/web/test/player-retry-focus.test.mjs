@@ -466,3 +466,24 @@ test('the pending flag is cleared after a failed retry too', async () => {
     assert.equal(active(p), body(p));
   });
 });
+
+test('retry ends in the calm no-stems note: focus stays on the notice text and the flag is cleared', async () => {
+  await mountPlayer(FAIL, async (p) => {
+    const g = gated(router(() => ({ body: manifest('unavailable', []) })));
+    p.serve(g.server);
+    await p.click('[data-testid="player-retry"]');
+    await release(p, g);
+    assert.equal(p.phase(), 'no-stems');
+    assert.equal(active(p), p.dom.find(NOTICE));
+    // flag cleared: a later press-less load (new job) does not pull focus back
+    p.dom.find(NOTICE).blur();
+    const g2 = gated(FAIL);
+    p.serve(g2.server);
+    await p.dom.rerender(p.host, React.createElement(Player.default, { jobId: 'job-effect-2', enabled: true }));
+    await p.settle();
+    assert.equal(p.phase(), 'loading');
+    assert.equal(active(p), body(p));
+    await release(p, g2);
+    assert.equal(active(p), body(p));
+  });
+});

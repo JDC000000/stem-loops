@@ -59,6 +59,15 @@ test('opts.timeoutMs overrides the delay', async () => {
   assert.equal(t.scheduled[0].ms, 123);
 });
 
+test('opts.timeoutMs of 0 is honoured (requested delay is exactly 0, not the 5000 default)', async () => {
+  const t = fakeTimers();
+  globalThis.fetch = async () => okJson({ success: true });
+  await verifyHcaptchaToken('tok', undefined, { ...t, timeoutMs: 0 });
+  assert.equal(t.scheduled.length, 1);
+  assert.equal(t.scheduled[0].ms, 0);
+  assert.notEqual(t.scheduled[0].ms, HCAPTCHA_TIMEOUT_MS);
+});
+
 test('fetch never settles -> timeout', async () => {
   const t = fakeTimers();
   globalThis.fetch = () => new Promise(() => {});
@@ -175,7 +184,7 @@ test('late rejection after timeout is swallowed (no unhandled rejection)', async
   assert.deepEqual(unhandled, []);
 });
 
-test('production default seam: does not fire before 5000 ms, fires at 5000 ms, no pending timer after', async (ctx) => {
+test('production default seam: does not fire before 5000 ms, fires at 5000 ms', async (ctx) => {
   ctx.mock.timers.enable({ apis: ['setTimeout'] });
   globalThis.fetch = () => new Promise(() => {});
   let done = false;

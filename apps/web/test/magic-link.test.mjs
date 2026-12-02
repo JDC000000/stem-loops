@@ -59,3 +59,21 @@ test('an error with only a message still propagates', async () => {
   const err = { message: 'boom' };
   await assert.rejects(sendMagicLink(client({ error: err }), 'a@b.co', 'u'), (e) => e === err);
 });
+
+// The fold is keyed on the error CODE. The auth server words this error in more than one way
+// ("email rate limit exceeded", "For security purposes, you can only request this after N
+// seconds."), so a fold keyed on the text would let the #773 difference back in unseen.
+test('the per-address limit is recognised by its code, whatever the message says', async () => {
+  const ok = await sendMagicLink(client({ error: null }), 'a@b.co', 'u');
+  for (const message of ['For security purposes, you can only request this after 42 seconds.', 'anything else', '', undefined]) {
+    const err = { code: 'over_email_send_rate_limit', status: 429, message };
+    assert.equal(await sendMagicLink(client({ error: err }), 'a@b.co', 'u'), ok, String(message));
+  }
+});
+
+test('the rate-limit wording under another code, or under no code, still propagates', async () => {
+  for (const code of ['over_request_rate_limit', 'unexpected_failure', undefined]) {
+    const err = { code, status: 429, message: 'email rate limit exceeded' };
+    await assert.rejects(sendMagicLink(client({ error: err }), 'a@b.co', 'u'), (e) => e === err, String(code));
+  }
+});

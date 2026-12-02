@@ -24,7 +24,9 @@ async function screenAfter(result) {
   globalThis.__loginStub = { reset: async (email, opts) => { calls.push({ email, opts }); return result; } };
   try {
     let out;
+    let origin;
     await withDom(async (dom) => {
+      origin = globalThis.location.origin;
       await dom.mount(React.createElement(Form, { initialMode: 'reset' }));
       await dom.act(async () => { typeInto(dom.find('input[type="email"]'), 'jon@example.com'); });
       await submit(dom);
@@ -33,7 +35,7 @@ async function screenAfter(result) {
         statuses: dom.findAll('[role="status"]').map((n) => n.textContent),
       };
     });
-    return { ...out, calls };
+    return { ...out, calls, origin };
   } finally {
     delete globalThis.__loginStub;
   }
@@ -50,7 +52,13 @@ test('reset: a rate-limited registered address shows the same screen as success'
   assert.deepEqual(rl.statuses, ok.statuses);
   assert.equal(rl.calls.length, 1);
   assert.equal(rl.calls[0].email, 'jon@example.com');
-  assert.match(rl.calls[0].opts.redirectTo, /^http/);
+  // The email must lead to the set-new-password page through the server callback: not the
+  // /login return address the one-time link uses, and not the bare site address.
+  assert.match(rl.origin, /^https?:\/\/[^/]+$/);
+  assert.deepEqual(rl.calls[0].opts, {
+    redirectTo: `${rl.origin}/auth/callback?type=recovery&next=%2Faccount%2Freset-password`,
+  });
+  assert.deepEqual(ok.calls[0].opts, rl.calls[0].opts);
 });
 
 test('reset: the per-IP limit still shows the rate-limit alert', async () => {

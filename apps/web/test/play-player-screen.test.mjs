@@ -757,6 +757,19 @@ test('D5 (DOM): a held S (key auto-repeat) solos once; repeats are swallowed but
     assert.equal(gtr().textContent, 'Gtr solo');
     await dom.keydown('s', { target: gtr() });
     assert.deepEqual(calls, [['solo', 'guitar', false]], 'a fresh press un-solos once');
+    calls.length = 0;
+    // A real capital S comes with Shift held (the cases above are Caps Lock): Shift+S is
+    // still the solo key, and a held Shift+S still solos once.
+    const shifted = await dom.keydown('S', { target: gtr(), shiftKey: true });
+    assert.equal(shifted.defaultPrevented, true);
+    assert.deepEqual(calls, [['solo', 'guitar', true]], 'Shift+S solos');
+    calls.length = 0;
+    for (let i = 0; i < 3; i += 1) {
+      const ev = await dom.keydown('S', { target: gtr(), shiftKey: true, repeat: true });
+      assert.equal(ev.defaultPrevented, true, 'a Shift+S repeat is still preventDefault-ed');
+    }
+    assert.deepEqual(calls, [], 'no call from a held Shift+S');
+    assert.equal(gtr().textContent, 'Gtr solo');
     await dom.unmountAll();
   });
 });

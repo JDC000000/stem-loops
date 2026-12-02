@@ -84,6 +84,9 @@ test('no events at all renders the band start', () => {
 test('the component hands progressPct the whole event list, not just its newest or oldest part', () => {
   // A figureless cost row after a figure: only the full list gives 40.
   assert.equal(shown('separating', [ev('separating', 'started', 15), ev('separating', 'progress', 40), ev('separating', 'cost', null)]), 40);
+  // Many cost rows after the figure (a long separation writes several): still 40.
+  const costs = Array.from({ length: 12 }, () => ev('separating', 'cost', null));
+  assert.equal(shown('separating', [ev('separating', 'progress', 40), ...costs]), 40);
   // A single event with a figure that is not the band start.
   assert.equal(shown('separating', [ev('separating', 'progress', 40)]), 40);
   // The newest of two figures wins.

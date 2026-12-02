@@ -487,3 +487,109 @@ test('retry ends in the calm no-stems note: focus stays on the notice text and t
     assert.equal(active(p), body(p));
   });
 });
+
+const NOSTEMS_OR_ENCODE = router(() => ({ body: manifest('encode_failed', []) }));
+const reload = (p, props) =>
+  p.dom.rerender(p.host, React.createElement(Player.default, { jobId: 'job-effect-2', enabled: true, ...props }));
+
+test('user left the notice text for <body> mid-load, retry ends with no button: focus returns to the notice text', async () => {
+  await mountPlayer(FAIL, async (p) => {
+    const g = gated(NOSTEMS_OR_ENCODE);
+    p.serve(g.server);
+    await p.click('[data-testid="player-retry"]');
+    active(p).blur();
+    assert.equal(active(p), body(p));
+    await release(p, g);
+    assert.equal(p.retry(), null);
+    assert.equal(active(p), p.dom.find(NOTICE));
+  });
+});
+
+test('a notice text the USER focused (not us) is not treated as ours on a later press', async () => {
+  await mountPlayer(FAIL, async (p) => {
+    const g = gated(NOSTEMS_OR_ENCODE);
+    p.serve(g.server);
+    await p.click('[data-testid="player-retry"]');
+    await release(p, g);
+    assert.equal(active(p), p.dom.find(NOTICE)); // ours, and the retry has settled
+    const g2 = gated(FAIL);
+    p.serve(g2.server);
+    await reload(p); // no press
+    await p.settle();
+    await release(p, g2);
+    assert.equal(p.phase(), 'load-error');
+    const text = p.dom.find(NOTICE);
+    assert.equal(active(p), text, 'precondition: focus is still on the notice text');
+    const g3 = gated(FAIL);
+    p.serve(g3.server);
+    await p.click('[data-testid="player-retry"]'); // focus is on the text, not <body>
+    await release(p, g3);
+    assert.equal(p.phase(), 'load-error');
+    assert.equal(active(p), text, 'a second press moved focus the user had put on the notice text');
+  });
+});
+
+test('retry ends in `unsupported`: focus on the notice text, and the flag is cleared', async () => {
+  await mountPlayer(FAIL, async (p) => {
+    const realCtx = globalThis.AudioContext;
+    const realWebkit = globalThis.webkitAudioContext;
+    try {
+      globalThis.AudioContext = undefined;
+      globalThis.webkitAudioContext = undefined;
+      await p.click('[data-testid="player-retry"]');
+      assert.equal(p.phase(), 'unsupported');
+      assert.equal(active(p), p.dom.find(NOTICE));
+    } finally {
+      globalThis.AudioContext = realCtx;
+      if (realWebkit === undefined) delete globalThis.webkitAudioContext;
+      else globalThis.webkitAudioContext = realWebkit;
+    }
+    p.dom.find(NOTICE).blur();
+    const g = gated(FAIL);
+    p.serve(g.server);
+    await reload(p);
+    await p.settle();
+    assert.equal(p.phase(), 'loading');
+    assert.equal(active(p), body(p), 'a press-less load took focus: the flag outlived `unsupported`');
+    await release(p, g);
+  });
+});
+
+test('a gap with no player (idle) is not a settle: the retry is still honoured when loading resumes', async () => {
+  await mountPlayer(FAIL, async (p) => {
+    const g = gated(FAIL);
+    p.serve(g.server);
+    await p.click('[data-testid="player-retry"]');
+    await reload(p, { enabled: false });
+    await p.settle();
+    assert.equal(p.phase(), 'idle');
+    const g2 = gated(FAIL);
+    p.serve(g2.server);
+    await reload(p);
+    await p.settle();
+    assert.equal(p.phase(), 'loading');
+    assert.equal(active(p), p.dom.find(NOTICE));
+    await release(p, g2);
+  });
+});
+
+test('retry succeeds but there is no Play button to find: nothing is thrown and nothing moves', async () => {
+  await mountPlayer(FAIL, async (p) => {
+    const doc = p.dom.window.document;
+    const realQuery = doc.querySelector;
+    const g = gated(OK);
+    p.serve(g.server);
+    await p.click('[data-testid="player-retry"]');
+    try {
+      doc.querySelector = function (sel, ...r) {
+        return sel === '[data-testid="transport-play"]' ? null : realQuery.call(this, sel, ...r);
+      };
+      await release(p, g);
+    } finally {
+      delete doc.querySelector;
+      if (doc.querySelector !== realQuery) doc.querySelector = realQuery;
+    }
+    assert.equal(p.phase(), 'ready');
+    assert.equal(active(p), body(p));
+  }, {}, fakeAudio);
+});

@@ -208,3 +208,18 @@ test('cookies() is read only after a host is found (no host short-circuits)', as
   await serverGet('/p');
   assert.equal(cookiesRead, false);
 });
+
+// Characterization: `??` only falls through on null/undefined, not on an empty string.
+test('empty x-forwarded-host is not replaced by host (?? not ||)', async () => {
+  hdrs = { 'x-forwarded-host': '', host: 'example.com' };
+  stubFetch(() => okRes({}));
+  assert.deepEqual(await serverGet('/p'), { ok: false, status: 0 });
+  assert.equal(calls.length, 0);
+});
+
+test('empty x-forwarded-proto is not replaced by the default (?? not ||)', async () => {
+  hdrs = { host: 'example.com', 'x-forwarded-proto': '' };
+  stubFetch(() => okRes({}));
+  await serverGet('/p');
+  assert.equal(calls[0].url, '://example.com/p');
+});

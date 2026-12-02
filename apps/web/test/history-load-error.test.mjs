@@ -64,6 +64,9 @@ function assertErrorNoSongs(dom) {
   assert.equal(a.getAttribute('href'), '/history');
   assert.equal(a.textContent, 'Try again');
   assert.equal(a.style.minHeight, 'var(--touch-min)');
+  // min-height does nothing on an inline box: the 44 px target needs inline-flex.
+  assert.equal(a.style.display, 'inline-flex');
+  assert.equal(dom.findAll('[role="status"]').length, 1, 'one status region only (the link is not announced as a status)');
   assert.equal(s.contains(a), false, 'the retry link is outside the status region');
 }
 
@@ -157,6 +160,8 @@ test('unmount while the request is in flight aborts it and shows no error', asyn
       await dom.act();
       assert.equal(text(dom).includes('We could not load your library'), false, 'no error while loading');
       assert.equal(retry(dom) === null, true, 'no retry link while loading');
+      assert.equal(text(dom).includes('No songs yet'), false, 'no "No songs yet" while loading');
+      assert.equal(startLink(dom) === null, true, 'no "Start a new song" link while loading');
       assert.equal(signal.aborted, false);
       await dom.unmountAll();
       assert.equal(signal.aborted, true, 'unmount aborts the request');

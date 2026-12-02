@@ -150,7 +150,9 @@ test('mintSignedUrl: cut keeps the FIRST 200 chars', async () => {
   assert.equal(dispo(await mintGet('k', s)), `attachment; filename="${'a'.repeat(100)}${'b'.repeat(100)}"`);
 });
 
-test('mintSignedUrl: sanitise happens before the cut (bad char at positions 200 and 201)', async () => {
+test('mintSignedUrl: bad char at positions 200 and 201 (sanitise/cut order)', async () => {
+  // Note: replace() is 1 char -> 1 char, so sanitise-then-cut and cut-then-sanitise are
+  // observably identical; this pins the output at the boundary, not the order itself.
   const at200 = 'a'.repeat(199) + '"' + 'tail';
   assert.equal(dispo(await mintGet('k', at200)), `attachment; filename="${'a'.repeat(199)}_"`);
   const at201 = 'a'.repeat(200) + '"' + 'tail';

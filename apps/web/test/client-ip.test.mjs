@@ -198,3 +198,29 @@ test('env and console.warn are restored after each case', async () => {
   assert.equal(console.warn, warn);
   for (const k of ENV_KEYS) assert.equal(process.env[k], before[k], k);
 });
+
+test('TRUSTED_PROXY_HOPS is fixed at module load, later env changes are ignored', async () => {
+  const chain = xff('a, b, c');
+  const prev = process.env.TRUSTED_PROXY_HOPS;
+  try {
+    // loaded with 2, env later 1 -> still 'b'
+    assert.equal(
+      await withEnv({ TRUSTED_PROXY_HOPS: '2' }, (m) => {
+        process.env.TRUSTED_PROXY_HOPS = '1';
+        return m.clientIp(chain);
+      }),
+      'b',
+    );
+    // loaded with 1, env later 2 -> still 'c'
+    assert.equal(
+      await withEnv({ TRUSTED_PROXY_HOPS: '1' }, (m) => {
+        process.env.TRUSTED_PROXY_HOPS = '2';
+        return m.clientIp(chain);
+      }),
+      'c',
+    );
+  } finally {
+    if (prev === undefined) delete process.env.TRUSTED_PROXY_HOPS;
+    else process.env.TRUSTED_PROXY_HOPS = prev;
+  }
+});

@@ -81,3 +81,11 @@ test('no events at all renders the band start', () => {
   const html = renderToStaticMarkup(createElement(JobProgress, { job: { id: 'j', status: 'separating' } }));
   assert.match(html, /aria-valuenow="15"/);
 });
+test('the component hands progressPct the whole event list, not just its newest or oldest part', () => {
+  // A figureless cost row after a figure: only the full list gives 40.
+  assert.equal(shown('separating', [ev('separating', 'started', 15), ev('separating', 'progress', 40), ev('separating', 'cost', null)]), 40);
+  // A single event with a figure that is not the band start.
+  assert.equal(shown('separating', [ev('separating', 'progress', 40)]), 40);
+  // The newest of two figures wins.
+  assert.equal(shown('extracting', [ev('extracting', 'progress', 75), ev('extracting', 'progress', 80)]), 80);
+});

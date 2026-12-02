@@ -734,6 +734,33 @@ test('D5 (DOM): keyboard — Enter/Space are a tap (button), S toggles solo; a s
   });
 });
 
+test('D5 (DOM): a held S (key auto-repeat) solos once; repeats are swallowed but not acted on (#763)', async () => {
+  await withDom(async (dom) => {
+    setMedia(false);
+    const calls = [];
+    await dom.mount(React.createElement(MixEcho, { calls }));
+    const gtr = () => dom.find('[data-testid="part-pills"] button[data-stem="guitar"]');
+    // A repeat-only S on a never-pressed pill does nothing (but is still preventDefault-ed).
+    const lone = await dom.keydown('s', { target: gtr(), repeat: true });
+    assert.deepEqual(calls, [], 'repeat-only S does nothing');
+    assert.equal(lone.defaultPrevented, true);
+    assert.notEqual(gtr().textContent, 'Gtr solo');
+    const first = await dom.keydown('s', { target: gtr() });
+    assert.equal(first.defaultPrevented, true);
+    assert.deepEqual(calls, [['solo', 'guitar', true]], 'first press solos once (part was not muted)');
+    calls.length = 0;
+    for (const key of ['s', 's', 'S', 'S']) {
+      const ev = await dom.keydown(key, { target: gtr(), repeat: true });
+      assert.equal(ev.defaultPrevented, true, 'a repeat is still preventDefault-ed');
+    }
+    assert.deepEqual(calls, [], 'no call from auto-repeat, either case');
+    assert.equal(gtr().textContent, 'Gtr solo');
+    await dom.keydown('s', { target: gtr() });
+    assert.deepEqual(calls, [['solo', 'guitar', false]], 'a fresh press un-solos once');
+    await dom.unmountAll();
+  });
+});
+
 test('D5 (DOM): a missing stem is a disabled pill with a reason; tapping it does nothing', async () => {
   await withDom(async (dom) => {
     setMedia(false);

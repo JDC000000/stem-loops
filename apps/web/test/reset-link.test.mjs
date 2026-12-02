@@ -3,6 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { sendResetLink, RESET_LINK_SENT } from '../src/lib/auth/reset-link.ts';
+import { MAGIC_LINK_SENT } from '../src/lib/auth/magic-link.ts';
 
 const client = (result) => {
   const calls = [];
@@ -46,4 +47,10 @@ test('a 429 with no code still propagates', async () => {
 test('an error with only a message still propagates', async () => {
   const err = { message: 'boom' };
   await assert.rejects(sendResetLink(client({ error: err }), 'a@b.co', 'u'), (e) => e === err);
+});
+
+test('exact copy, and both neutral lines end with the same wait sentence', () => {
+  const wait = 'If you asked a moment ago, wait a minute before asking again.';
+  assert.equal(RESET_LINK_SENT, `If that email has an account, a reset link is on its way. ${wait}`);
+  assert.equal(MAGIC_LINK_SENT, `If an account exists for that address, a sign-in link is on its way. ${wait}`);
 });

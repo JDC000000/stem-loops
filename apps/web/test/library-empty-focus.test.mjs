@@ -101,6 +101,24 @@ test('successful remove of the last row: focus is on the note beside the empty-l
   });
 });
 
+test('removing the last row while a search that matches it is typed: empty-library text, not no-match; focus on the note', async () => {
+  await withDom(async (dom) => {
+    await mount(dom, ONE, deps(async () => true));
+    await dom.act(() => setNativeValue(q(dom, 'library-search'), 'never'));
+    assert.ok(rowRemove(dom, 1), 'row matches the search and is listed');
+    await openAndConfirm(dom, 1);
+    const empty = q(dom, 'library-empty');
+    assert.ok(empty, 'empty-library sentence shown');
+    assert.match(empty.textContent, /^No songs left in your library\. Start a new song →$/);
+    assert.equal(empty.querySelector('a').getAttribute('href'), '/');
+    assert.equal(q(dom, 'library-no-match') === null, true, 'no no-match text');
+    assert.doesNotMatch(dom.document.body.textContent, /No songs match/);
+    const note = q(dom, 'library-removed-note');
+    assert.equal(note.textContent, 'Removed “Never Gonna” from your library.');
+    assert.equal(dom.document.activeElement === note, true, 'focus is on the note');
+  });
+});
+
 test('Keep it returns focus to the row Remove button and leaves no note', async () => {
   await withDom(async (dom) => {
     await mount(dom, TWO, deps(async () => true));

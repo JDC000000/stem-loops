@@ -1,0 +1,219 @@
+// Run: pnpm --filter web test
+//
+// Issue #760: after "Send reset link" succeeds the form is removed, so the focused button vanished
+// and focus dropped to <body>; the "Check your email" view was not announced. Focus now moves to
+// that view's h1 once, after the commit (so it already reads "Check your email"). It must never
+// move on first render, typing, a validation error, a failed or offline submit, or a later
+// re-render. REAL ResetPasswordRequestForm, happy-dom, real React effects and events, stubbed fetch.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync, writeFileSync, mkdirSync, mkdtempSync } from 'node:fs';
+import { join, dirname } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import ts from 'typescript';
+import { withDom } from './helpers/dom.mjs';
+
+const WEB = join(dirname(fileURLToPath(import.meta.url)), '..');
+const read = (p) => readFileSync(join(WEB, p), 'utf8');
+const toJs = (src) =>
+  ts.transpileModule(src, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText;
+
+const cache = join(WEB, 'node_modules/.cache');
+mkdirSync(cache, { recursive: true });
+const dir = mkdtempSync(join(cache, 'reset-request-focus-'));
+const put = (name, code) => { writeFileSync(join(dir, name), code); return './' + name; };
+const errorsMod = put('login-errors.mjs', toJs(read('src/lib/auth/login-errors.ts')));
+const stylesMod = put('form-styles.mjs', toJs(read('src/lib/ui/form-styles.ts')));
+const rulesMod = put('password-rules.mjs', toJs(read('src/lib/auth/password-rules.ts')));
+put('ResetPasswordRequestForm.mjs', toJs(read('src/components/ResetPasswordRequestForm.tsx'))
+  .replace(/from ['"]@\/lib\/auth\/login-errors['"]/g, `from '${errorsMod}'`)
+  .replace(/from ['"]@\/lib\/ui\/form-styles['"]/g, `from '${stylesMod}'`)
+  .replace(/from ['"]@\/lib\/auth\/password-rules['"]/g, `from '${rulesMod}'`));
+const Form = (await import(pathToFileURL(join(dir, 'ResetPasswordRequestForm.mjs')).href)).default;
+const React = (await import('react')).default;
+
+const mountForm = (dom) => dom.mount(React.createElement(Form));
+const h1 = (dom) => dom.find('h1');
+const active = () => globalThis.document.activeElement;
+// assert.ok, not assert.equal: a failed equal on two happy-dom elements prints whole DOM trees.
+const isFocused = (el, what) => assert.ok(active() === el, `${what}: focus is on <${active()?.tagName}>, not where expected`);
+function typeInto(input, value) {
+  const set = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), 'value').set;
+  set.call(input, value);
+  input.dispatchEvent(new input.ownerDocument.defaultView.Event('input', { bubbles: true }));
+}
+const submit = (dom) => dom.act(async () => {
+  const form = dom.find('form');
+  form.dispatchEvent(new form.ownerDocument.defaultView.Event('submit', { bubbles: true, cancelable: true }));
+});
+const typeEmail = (dom, v) => dom.act(async () => { typeInto(dom.find('input[type="email"]'), v); });
+/** Text of every h1 at the moment it receives focus. */
+function recordH1Focus() {
+  const seen = [];
+  globalThis.document.addEventListener('focus', (e) => {
+    if (e.target.tagName === 'H1') seen.push(e.target.textContent);
+  }, true);
+  return seen;
+}
+/** Run body with fetch replaced; always restore. */
+async function withFetch(impl, body) {
+  const real = globalThis.fetch;
+  globalThis.fetch = impl;
+  try { await body(); } finally { globalThis.fetch = real; }
+}
+const ok = async () => ({ ok: true, status: 200, json: async () => ({ ok: true }) });
+const EMAIL = 'jon@example.com';
+
+async function sendOk(dom) {
+  await typeEmail(dom, EMAIL);
+  const button = dom.find('button[type="submit"]');
+  button.focus();
+  await submit(dom);
+  await dom.act(async () => {});
+}
+
+test('after a 2xx reply focus is on the h1, which already reads "Check your email", once', async () => {
+  await withFetch(ok, () => withDom(async (dom) => {
+    await mountForm(dom);
+    const seen = recordH1Focus();
+    await sendOk(dom);
+    assert.equal(h1(dom).textContent, 'Check your email');
+    isFocused(h1(dom), 'heading');
+    assert.deepEqual(seen, ['Check your email']);
+  }));
+});
+
+test('the "Check your email" heading has tabindex -1 (focusable by script, not a Tab stop)', async () => {
+  await withFetch(ok, () => withDom(async (dom) => {
+    await mountForm(dom);
+    await sendOk(dom);
+    assert.equal(h1(dom).getAttribute('tabindex'), '-1');
+  }));
+});
+
+test('the sent view keeps its role="status" paragraph and the "Back to sign in" link', async () => {
+  await withFetch(ok, () => withDom(async (dom) => {
+    await mountForm(dom);
+    await sendOk(dom);
+    const status = dom.find('p[role="status"]');
+    assert.ok(status, 'the status paragraph is gone');
+    assert.ok(status.textContent.includes(EMAIL));
+    const link = dom.find('a[href="/login"]');
+    assert.ok(link && link.textContent === 'Back to sign in', 'the Back to sign in link is gone');
+  }));
+});
+
+test('first render does not move focus', async () => {
+  await withDom(async (dom) => {
+    const seen = recordH1Focus();
+    await mountForm(dom);
+    isFocused(globalThis.document.body, 'first render');
+    assert.deepEqual(seen, []);
+    assert.equal(h1(dom).textContent, 'Reset password');
+  });
+});
+
+test('the form-view "Reset password" heading is never focused, through typing, errors and sending', async () => {
+  await withFetch(ok, () => withDom(async (dom) => {
+    await mountForm(dom);
+    const seen = recordH1Focus();
+    await typeEmail(dom, 'not-an-email');
+    await submit(dom);
+    await sendOkFrom(dom);
+    assert.ok(!seen.includes('Reset password'), `Reset password heading took focus: ${JSON.stringify(seen)}`);
+    assert.deepEqual(seen, ['Check your email']);
+  }));
+});
+async function sendOkFrom(dom) {
+  await typeEmail(dom, EMAIL);
+  await submit(dom);
+  await dom.act(async () => {});
+}
+
+test('typing does not move focus', async () => {
+  await withDom(async (dom) => {
+    await mountForm(dom);
+    const seen = recordH1Focus();
+    const email = dom.find('input[type="email"]');
+    email.focus();
+    await dom.act(async () => { typeInto(email, EMAIL); });
+    isFocused(email, 'email field');
+    assert.deepEqual(seen, []);
+  });
+});
+
+test('a client validation error does not move focus', async () => {
+  let calls = 0;
+  await withFetch(async () => { calls += 1; return ok(); }, () => withDom(async (dom) => {
+    await mountForm(dom);
+    await typeEmail(dom, 'not-an-email');
+    const seen = recordH1Focus();
+    const email = dom.find('input[type="email"]');
+    email.focus();
+    await submit(dom);
+    assert.ok(dom.find('[role="alert"]'), 'harness: a bad address shows an error');
+    assert.equal(calls, 0, 'harness: nothing was sent');
+    isFocused(email, 'email field');
+    assert.deepEqual(seen, []);
+    assert.equal(h1(dom).textContent, 'Reset password');
+  }));
+});
+
+test('a non-ok reply shows the error, keeps the form and does not move focus', async () => {
+  await withFetch(async () => ({ ok: false, status: 400, json: async () => ({ message: 'Enter a valid email.' }) }), () => withDom(async (dom) => {
+    await mountForm(dom);
+    await typeEmail(dom, EMAIL);
+    const seen = recordH1Focus();
+    const button = dom.find('button[type="submit"]');
+    button.focus();
+    await submit(dom);
+    await dom.act(async () => {});
+    assert.equal(dom.find('[role="alert"]')?.textContent, 'Enter a valid email.');
+    assert.ok(dom.find('form'), 'the form stays');
+    assert.equal(h1(dom).textContent, 'Reset password');
+    isFocused(button, 'submit button');
+    assert.deepEqual(seen, []);
+  }));
+});
+
+test('a thrown fetch (offline) shows the offline error, keeps the form and does not move focus', async () => {
+  await withFetch(async () => { throw new TypeError('Failed to fetch'); }, () => withDom(async (dom) => {
+    await mountForm(dom);
+    await typeEmail(dom, EMAIL);
+    const seen = recordH1Focus();
+    const button = dom.find('button[type="submit"]');
+    button.focus();
+    await submit(dom);
+    await dom.act(async () => {});
+    assert.ok(dom.find('[role="alert"]'), 'harness: offline shows an error');
+    assert.ok(dom.find('form'), 'the form stays');
+    assert.equal(h1(dom).textContent, 'Reset password');
+    isFocused(button, 'submit button');
+    assert.deepEqual(seen, []);
+  }));
+});
+
+test('focus moves once: later re-renders of the sent view do not pull it back to the heading', async () => {
+  // A parent with its own state re-renders the real form (same props, same state) on each press.
+  function Parent() {
+    const [n, setN] = React.useState(0);
+    return React.createElement('div', null,
+      React.createElement('button', { 'data-testid': 'poke', onClick: () => setN(n + 1) }, `poke ${n}`),
+      React.createElement(Form));
+  }
+  await withFetch(ok, () => withDom(async (dom) => {
+    await dom.mount(React.createElement(Parent));
+    await sendOk(dom);
+    isFocused(h1(dom), 'heading');
+    const seen = recordH1Focus();
+    const poke = dom.find('[data-testid="poke"]');
+    poke.focus();
+    isFocused(poke, 'harness: the parent button has focus');
+    await dom.act(async () => { poke.click(); });
+    await dom.act(async () => { poke.click(); });
+    assert.equal(poke.textContent, 'poke 2', 'harness: the parent re-rendered twice');
+    assert.equal(h1(dom).textContent, 'Check your email');
+    isFocused(poke, 'parent button');
+    assert.deepEqual(seen, []);
+  }));
+});

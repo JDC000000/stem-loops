@@ -1,0 +1,83 @@
+// The REAL JobProgress component, rendered, on the stage-gap fixtures of #765.
+// Harness: transpile the real component (and the real lib/job-progress.ts) into
+// node_modules/.cache, render with real React; effects do not run in a static render.
+import { test, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync, writeFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { join, dirname } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import ts from 'typescript';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { createElement } from 'react';
+
+const WEB = join(dirname(fileURLToPath(import.meta.url)), '..');
+const toJs = (src) =>
+  ts.transpileModule(src, {
+    compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
+  }).outputText;
+
+const cache = join(WEB, 'node_modules/.cache');
+mkdirSync(cache, { recursive: true });
+const dir = mkdtempSync(join(cache, 'job-progress-render-'));
+after(() => rmSync(dir, { recursive: true, force: true }));
+
+writeFileSync(join(dir, 'job-progress.mjs'), toJs(readFileSync(join(WEB, 'src/lib/job-progress.ts'), 'utf8')));
+writeFileSync(
+  join(dir, 'JobProgress.mjs'),
+  toJs(readFileSync(join(WEB, 'src/components/JobProgress.tsx'), 'utf8')).replace(
+    /from ['"]@\/lib\/job-progress['"]/g,
+    `from './job-progress.mjs'`,
+  ),
+);
+const { JobProgress } = await import(pathToFileURL(join(dir, 'JobProgress.mjs')).href);
+
+const ev = (stage, phase, pct) => ({ stage, phase, pct });
+function shown(status, events) {
+  const html = renderToStaticMarkup(createElement(JobProgress, { job: { id: 'j', status, events } }));
+  const now = html.match(/aria-valuenow="(\d+)"/);
+  const text = html.match(/>(\d+)%</);
+  assert.ok(now && text, html);
+  assert.equal(now[1], text[1], 'bar and text agree');
+  assert.ok(html.includes(`width:${now[1]}%`), 'fill width agrees');
+  return Number(now[1]);
+}
+
+const dl = [ev('downloading', 'started', 0), ev('downloading', 'completed', 100)];
+const sep = [...dl, ev('separating', 'started', 15), ev('separating', 'completed', 100)];
+const ext = [...sep, ev('extracting', 'started', 70), ev('extracting', 'completed', 100)];
+
+test('gap 1: downloading completed, then separating with only old events', () => {
+  assert.equal(shown('downloading', dl), 15);
+  assert.equal(shown('separating', dl), 15);
+});
+test('gap 2: separating completed, then extracting with only old events', () => {
+  assert.equal(shown('separating', sep), 70);
+  assert.equal(shown('extracting', sep), 70);
+});
+test('gap 3: extracting completed, then uploading with only old events', () => {
+  assert.equal(shown('extracting', ext), 90);
+  assert.equal(shown('uploading', ext), 90);
+});
+test('each stage started value', () => {
+  assert.equal(shown('downloading', [ev('downloading', 'started', 0)]), 0);
+  assert.equal(shown('separating', [ev('separating', 'started', 15)]), 15);
+  assert.equal(shown('extracting', [ev('extracting', 'started', 70)]), 70);
+  assert.equal(shown('uploading', [ev('uploading', 'started', 90)]), 90);
+});
+test('queued with stale events from a dead run shows 0%', () => {
+  assert.equal(shown('queued', [ev('downloading', 'started', 0), ev('separating', 'started', 15)]), 0);
+  assert.equal(shown('queued', ext), 0);
+});
+test('a rerun shows 0%, not the old 15%', () => {
+  assert.equal(shown('downloading', [...dl, ev('separating', 'started', 15), ev('downloading', 'started', 0)]), 0);
+});
+test('failed 0%, done 100%, uploading completed 100%', () => {
+  assert.equal(shown('failed', ext), 0);
+  assert.equal(shown('done', []), 100);
+  assert.equal(shown('done', ext), 100);
+  assert.equal(shown('uploading', [...ext, ev('uploading', 'started', 90), ev('uploading', 'completed', 100)]), 100);
+});
+test('no events at all renders the band start', () => {
+  const html = renderToStaticMarkup(createElement(JobProgress, { job: { id: 'j', status: 'separating' } }));
+  assert.match(html, /aria-valuenow="15"/);
+});

@@ -189,6 +189,7 @@ test('presignPut: SignedHeaders is exactly content-length;host (content-type is 
   // content-type out of SignedHeaders, so the code comment "bound to content-type AND
   // content-length" is only true for content-length. Pinned as-is so a change is noticed.
   const u = await mintPut('jobs/abc/input.mp3', 'audio/mpeg', 1234);
+  // see #750; when #750 is fixed, invert these two assertions (content-type then appears in X-Amz-SignedHeaders and changes the signature)
   assert.deepEqual(param(u, 'X-Amz-SignedHeaders').split(';'), ['content-length', 'host']);
 });
 
@@ -202,7 +203,42 @@ test('presignPut: contentLength changes the signature; contentType does not (sam
     assert.equal(sig(again), sig(base), 'same inputs, same instant: deterministic');
     assert.notEqual(sig(len), sig(base), 'content-length is bound');
     // characterisation (see SignedHeaders test): content-type is not part of the signature
+    // see #750; when #750 is fixed, invert these two assertions (content-type then appears in X-Amz-SignedHeaders and changes the signature)
     assert.equal(sig(typ), sig(base), 'content-type is not bound today');
+  });
+});
+
+// ---------- known-answer signatures ----------
+// Golden values were computed once from r2.ts, then re-derived independently with a scratch
+// script that builds the same URL straight from @aws-sdk (S3Client + getSignedUrl) with the same
+// fake creds, bucket, key and pinned date. They bind the signing key, bucket, key, expiry and
+// (for PUT) the signed content-length VALUE, which the "differs" tests above cannot.
+const GOLDEN_GET_SIG = 'ed2bc89551cd55074d9209d23012ba294f40633915e7edde0f32ee58cf99058b';
+const GOLDEN_PUT_SIG = 'd45394ca38c8944274031db9726f1bcc756da784d9566f596e6e8d6f3d75db04';
+
+test('known answer: GET signature under a pinned Date', async () => {
+  await withFixedDate(async () => {
+    const u = await mintGet('jobs/abc/stems/vocals.wav');
+    assert.equal(param(u, 'X-Amz-Date'), '20260102T030405Z');
+    assert.equal(param(u, 'X-Amz-Signature'), GOLDEN_GET_SIG);
+  });
+});
+
+test('known answer: PUT signature (ContentLength 1234) under a pinned Date', async () => {
+  await withFixedDate(async () => {
+    const u = await mintPut('jobs/abc/input.mp3', 'audio/mpeg', 1234);
+    assert.equal(param(u, 'X-Amz-Signature'), GOLDEN_PUT_SIG);
+  });
+});
+
+test('presignPut: signed content-length equals the argument (golden for 1234, other lengths differ from it)', async () => {
+  await withFixedDate(async () => {
+    for (const n of [1233, 1235, 1234 * 2]) {
+      const u = await mintPut('jobs/abc/input.mp3', 'audio/mpeg', n);
+      assert.notEqual(param(u, 'X-Amz-Signature'), GOLDEN_PUT_SIG, `length ${n} must not sign like 1234`);
+    }
+    const u = await mintPut('jobs/abc/input.mp3', 'audio/mpeg', 1234);
+    assert.equal(param(u, 'X-Amz-Signature'), GOLDEN_PUT_SIG);
   });
 });
 
@@ -247,6 +283,14 @@ test('MINIO_ENDPOINT unset: R2 account host, not path-style', async () => {
   const u = parse(await withBucket(() => mod.mintSignedUrl('jobs/abc/x.wav')));
   assert.equal(u.host, `${BUCKET}.${ACCOUNT}.r2.cloudflarestorage.com`);
   assert.ok(!u.pathname.startsWith(`/${BUCKET}/`));
+});
+
+// Latent bug, see #751: `MINIO_ENDPOINT ?? <r2 host>` treats '' as set, so URLs go to the AWS
+// default host. Desired behaviour is asserted and SKIPPED (not pinned as correct); un-skip when fixed.
+test('MINIO_ENDPOINT empty string falls back to the R2 account host', { skip: 'latent bug #751' }, async () => {
+  const { mod } = await loadR2({ MINIO_ENDPOINT: '' });
+  const u = parse(await withBucket(() => mod.mintSignedUrl('jobs/abc/x.wav')));
+  assert.equal(u.host, `${BUCKET}.${ACCOUNT}.r2.cloudflarestorage.com`);
 });
 
 test('credential scope: auto region, s3 service, access key id from env', async () => {

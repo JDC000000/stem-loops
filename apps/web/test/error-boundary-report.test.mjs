@@ -34,6 +34,26 @@ const noLeak = (html) => {
   }
 };
 
+// WCAG 2.x contrast ratio of two CSS colours (#rrggbb or rgb(r, g, b)).
+const rgb = (c) => {
+  const hex = c.trim().match(/^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i);
+  if (hex) return hex.slice(1).map((x) => parseInt(x, 16));
+  const fn = c.trim().match(/^rgb\(\s*(\d+),\s*(\d+),\s*(\d+)\s*\)$/);
+  assert.ok(fn, `unreadable colour "${c}"`);
+  return fn.slice(1).map(Number);
+};
+const luminance = (c) => {
+  const [r, g, b] = rgb(c).map((v) => {
+    const x = v / 255;
+    return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+};
+const contrast = (a, b) => {
+  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
+};
+
 let dir, ErrorPage, GlobalErrorPage, React;
 const calls = [];
 
@@ -158,6 +178,16 @@ test('global-error.tsx: html lang, branded title, alert, home link, one report p
       assert.equal(link.getAttribute('href'), '/');
       assert.ok(Number(link.style.minHeight.replace('px', '')) >= 44, 'link hit area is at least 44px tall');
       const button = [...doc.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Try again');
+      // This page has no stylesheet, so the link's own inline colour must be readable on the page:
+      // the same lime as the Try again button, at least 4.5:1 (WCAG AA text) on the body background.
+      assert.ok(doc.body.style.background || doc.body.style.backgroundColor, 'body sets its background inline');
+      const pageBg = doc.body.style.backgroundColor || doc.body.style.background;
+      assert.deepEqual(rgb(pageBg), [13, 13, 13]);
+      assert.deepEqual(rgb(link.style.color), [163, 230, 53]);
+      assert.deepEqual(rgb(link.style.color), rgb(button.style.backgroundColor || button.style.background));
+      assert.ok(contrast(link.style.color, pageBg) >= 4.5, 'home link is readable on the page background');
+      assert.equal(link.style.fontSize, '16px');
+      assert.ok(contrast(alert.style.color, pageBg) >= 4.5, 'message is readable on the page background');
       await dom.act(() => { button.click(); });
       assert.equal(resets, 1);
     } finally {

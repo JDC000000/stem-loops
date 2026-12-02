@@ -7,7 +7,7 @@
 // re-render. REAL ResetPasswordRequestForm, happy-dom, real React effects and events, stubbed fetch.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync, mkdirSync, mkdtempSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import ts from 'typescript';
@@ -21,6 +21,8 @@ const toJs = (src) =>
 const cache = join(WEB, 'node_modules/.cache');
 mkdirSync(cache, { recursive: true });
 const dir = mkdtempSync(join(cache, 'reset-request-focus-'));
+// Remove this run's build folder on exit, so runs do not pile up in the shared cache.
+process.on('exit', () => rmSync(dir, { recursive: true, force: true }));
 const put = (name, code) => { writeFileSync(join(dir, name), code); return './' + name; };
 const errorsMod = put('login-errors.mjs', toJs(read('src/lib/auth/login-errors.ts')));
 const stylesMod = put('form-styles.mjs', toJs(read('src/lib/ui/form-styles.ts')));
@@ -60,6 +62,12 @@ async function withFetch(impl, body) {
   const real = globalThis.fetch;
   globalThis.fetch = impl;
   try { await body(); } finally { globalThis.fetch = real; }
+}
+/** After a failed send the button must be usable again (busy is cleared), or nobody can retry. */
+function canSendAgain(dom) {
+  const button = dom.find('button[type="submit"]');
+  assert.equal(button.disabled, false, 'the submit button is enabled again after a failed send');
+  assert.equal(button.textContent, 'Send reset link');
 }
 const ok = async () => ({ ok: true, status: 200, json: async () => ({ ok: true }) });
 const EMAIL = 'jon@example.com';
@@ -170,6 +178,7 @@ test('a non-ok reply shows the error, keeps the form and does not move focus', a
     await dom.act(async () => {});
     assert.equal(dom.find('[role="alert"]')?.textContent, 'Enter a valid email.');
     assert.ok(dom.find('form'), 'the form stays');
+    canSendAgain(dom);
     assert.equal(h1(dom).textContent, 'Reset password');
     isFocused(button, 'submit button');
     assert.deepEqual(seen, []);
@@ -187,6 +196,7 @@ test('a thrown fetch (offline) shows the offline error, keeps the form and does 
     await dom.act(async () => {});
     assert.ok(dom.find('[role="alert"]'), 'harness: offline shows an error');
     assert.ok(dom.find('form'), 'the form stays');
+    canSendAgain(dom);
     assert.equal(h1(dom).textContent, 'Reset password');
     isFocused(button, 'submit button');
     assert.deepEqual(seen, []);

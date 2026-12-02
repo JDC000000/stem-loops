@@ -26,7 +26,7 @@ export default function ResetPasswordRequestForm() {
 
   // Sending removes the form, so the focused button vanishes and focus would drop to <body> with
   // nothing announced. When the view changes to "sent" (never on first render), focus the new
-  // heading once the commit has put "Check your email" in it. Same approach as LoginForm (#729).
+  // heading once the commit has put "Check your email" in it.
   const sentHeadingRef = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     if (sent) sentHeadingRef.current?.focus();

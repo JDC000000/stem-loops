@@ -56,6 +56,9 @@ export function reportStemFetchFailure(reason: StemFetchReason, f: StemFailureSu
     httpStatuses: [...f.httpStatuses],
     body: f.body,
     storageOrigins: [...f.storageOrigins],
+    // #551: extra attempts the loader made after transient failures. This event
+    // is sent once, AFTER every retry has run, never once per attempt.
+    retries: f.retries,
     pageOrigin: pageOrigin(),
   };
   console.error(`play-along: stem fetch failed (${reason})`, JSON.stringify(extra));

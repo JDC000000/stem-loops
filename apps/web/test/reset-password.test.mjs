@@ -427,8 +427,6 @@ test('#722 confirm: missing or garbled amr → 403', async () => {
     { amr: [{ timestamp: NOW_S }] },
     { amr: [{ method: 'password', timestamp: 'now' }] },
     { amr: [{ method: 'password', timestamp: String(NOW_S) }] },
-    { amr: [{ method: 'password', timestamp: NaN }] },
-    { amr: [{ method: 'password', timestamp: Infinity }] },
     { amr: [{ method: 42, timestamp: NOW_S }] },
     { amr: [{ method: 'Recovery', timestamp: NOW_S - 7200 }] }, // methods are matched exactly
     { amr: [{ method: 'oauth', timestamp: NOW_S - 7200 }] },
@@ -504,4 +502,9 @@ test('#722 gate: evaluatePasswordChange(amr, nowMs) is a pure function of its ar
   assert.deepEqual(g.evaluatePasswordChange(at(99999, 'recovery'), now), { allowed: true, via: 'recovery-link' });
   assert.deepEqual(g.evaluatePasswordChange(at(99999, 'otp'), now), { allowed: true, via: 'recovery-link' });
   assert.deepEqual(g.evaluatePasswordChange(undefined, now), { allowed: false });
+  // Non-finite timestamps cannot travel through JSON, so they are pinned here, not via the route.
+  for (const timestamp of [Infinity, -Infinity, NaN]) {
+    assert.deepEqual(g.evaluatePasswordChange([{ method: 'password', timestamp }], now), { allowed: false }, String(timestamp));
+  }
+  assert.deepEqual(g.evaluatePasswordChange([{ method: 'password', timestamp: Infinity }, { method: 'password', timestamp: now / 1000 - 60 }], now), { allowed: true, via: 'fresh-sign-in' });
 });

@@ -221,7 +221,7 @@ test('getVerifiedAuthClaims() returns the verified amr, untouched', async () => 
 test('getVerifiedAuthClaims() returns { amr: undefined } when the verified token has no amr (caller fails closed)', async () => {
   const mod = await loadAuthModule({
     userResult: { data: { user: null }, error: null },
-    claimsResult: { data: { claims: { sub: 'u1' } }, error: null },
+    claimsResult: { data: { claims: { sub: 'u1', user_metadata: { amr: [{ method: 'recovery', timestamp: 1 }] } } }, error: null },
   });
   assert.deepEqual(await mod.getVerifiedAuthClaims(), { amr: undefined });
 });

@@ -141,3 +141,12 @@ test('page: production clock default — nothing injected', async () => {
   const stale = await render({ user: ME, claims: { amr: [{ method: 'password', timestamp: nowS - 7200 }] } }, { realClock: true });
   assert.ok(stale.includes(EMAIL) && !stale.includes(SET));
 });
+
+test('page: signed out never shows the set form, even when verifiable fresh or recovery claims exist', async () => {
+  for (const claims of [ago('password', 60), ago('recovery', 4 * 24 * 3600)]) {
+    const html = await render({ user: null, claims });
+    assert.ok(html.includes(EMAIL));
+    assert.ok(!html.includes(SET));
+    assert.ok(!html.includes(NOTE));
+  }
+});

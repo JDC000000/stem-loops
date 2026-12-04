@@ -487,6 +487,44 @@ test('#722 confirm: production clock default — nothing injected, real Date.now
   assert.equal(no.status, 403);
 });
 
+test('#722 confirm: latest-entry decision does not depend on array position (both orders)', async () => {
+  const stalePw = { method: 'password', timestamp: NOW_S - 2 * 3600 };
+  const oldRecovery = { method: 'recovery', timestamp: NOW_S - 3 * 24 * 3600 };
+  // Newest entry is a stale password, whichever way the array is ordered: refused.
+  assertRefused(await confirmWith({ amr: [stalePw, oldRecovery] }));
+  assertRefused(await confirmWith({ amr: [oldRecovery, stalePw] }));
+  // Recovery is the newest entry, whichever way the array is ordered: allowed.
+  const newRecovery = { method: 'recovery', timestamp: NOW_S - 3600 };
+  const olderPw = { method: 'password', timestamp: NOW_S - 3 * 24 * 3600 };
+  assert.equal((await confirmWith({ amr: [newRecovery, olderPw] })).status, 200);
+  assert.equal((await confirmWith({ amr: [olderPw, newRecovery] })).status, 200);
+});
+
+test('#722 confirm: tied latest entries are order-independent; one second apart is NOT a tie', async () => {
+  const t = NOW_S - 3600;
+  assert.equal((await confirmWith({ amr: [{ method: 'recovery', timestamp: t }, { method: 'password', timestamp: t }] })).status, 200);
+  assert.equal((await confirmWith({ amr: [{ method: 'password', timestamp: t }, { method: 'recovery', timestamp: t }] })).status, 200);
+  // Recovery one second older than a stale password: the password is the latest, refused (both orders).
+  assertRefused(await confirmWith({ amr: [{ method: 'recovery', timestamp: t - 1 }, { method: 'password', timestamp: t }] }));
+  assertRefused(await confirmWith({ amr: [{ method: 'password', timestamp: t }, { method: 'recovery', timestamp: t - 1 }] }));
+});
+
+test('#722 confirm: methods match exactly: totp / prefixed / suffixed names are not link sessions', async () => {
+  for (const method of ['totp', 'recovery_x', 'xrecovery', 'otp_x', 'xotp', 'magiclink', 'password', 'sso/saml']) {
+    assertRefused(await confirmWith({ amr: [{ method, timestamp: NOW_S - 7200 }] }));
+  }
+});
+
+test('#722 confirm: a zero timestamp is stale, not "now"', async () => {
+  assertRefused(await confirmWith({ amr: [{ method: 'password', timestamp: 0 }] }));
+});
+
+test('#722 confirm: amr in any other claim field (app_metadata, nested) is never read', async () => {
+  const fresh = [{ method: 'recovery', timestamp: NOW_S }];
+  assertRefused(await confirmWith({ app_metadata: { amr: fresh } }));
+  assertRefused(await confirmWith({ amr: undefined, app_metadata: { amr: fresh }, user_metadata: { amr: fresh } }));
+});
+
 // ---------- the gate itself (injectable clock, no Date at all) ----------
 
 test('#722 gate: evaluatePasswordChange(amr, nowMs) is a pure function of its arguments', async () => {
@@ -507,4 +545,37 @@ test('#722 gate: evaluatePasswordChange(amr, nowMs) is a pure function of its ar
     assert.deepEqual(g.evaluatePasswordChange([{ method: 'password', timestamp }], now), { allowed: false }, String(timestamp));
   }
   assert.deepEqual(g.evaluatePasswordChange([{ method: 'password', timestamp: Infinity }, { method: 'password', timestamp: now / 1000 - 60 }], now), { allowed: true, via: 'fresh-sign-in' });
+});
+
+test('#722 gate: sub-second edge, method matching, zero timestamp, ties and future timestamps', async () => {
+  const g = await import(gateUrl);
+  const now = 1_000_000_000_000;
+  const ts = now / 1000 - 900;
+  // 15:00.000 allowed, 15:00.001 refused (the window is exact, not rounded to seconds).
+  assert.deepEqual(g.evaluatePasswordChange([{ method: 'password', timestamp: ts }], now), { allowed: true, via: 'fresh-sign-in' });
+  assert.deepEqual(g.evaluatePasswordChange([{ method: 'password', timestamp: ts }], now + 1), { allowed: false });
+  assert.deepEqual(g.evaluatePasswordChange([{ method: 'password', timestamp: ts }], ts * 1000 + 900_001), { allowed: false });
+  // Exact method names only.
+  for (const method of ['totp', 'recovery_x', 'xrecovery', 'otp_x', 'xotp', 'Otp', 'RECOVERY']) {
+    assert.deepEqual(g.evaluatePasswordChange([{ method, timestamp: 1 }], now), { allowed: false }, method);
+  }
+  // A zero timestamp is a real (very old) timestamp, not "now".
+  assert.deepEqual(g.evaluatePasswordChange([{ method: 'password', timestamp: 0 }], now), { allowed: false });
+  // Ties: both orders; one second apart is not a tie.
+  const t = now / 1000 - 3600;
+  const rec = { method: 'recovery', timestamp: t };
+  const pw = { method: 'password', timestamp: t };
+  assert.equal(g.evaluatePasswordChange([rec, pw], now).allowed, true);
+  assert.equal(g.evaluatePasswordChange([pw, rec], now).allowed, true);
+  assert.equal(g.evaluatePasswordChange([{ ...rec, timestamp: t - 1 }, pw], now).allowed, false);
+  assert.equal(g.evaluatePasswordChange([pw, { ...rec, timestamp: t - 1 }], now).allowed, false);
+  // Array position never decides "latest".
+  const stale = { method: 'password', timestamp: now / 1000 - 7200 };
+  const oldRec = { method: 'recovery', timestamp: now / 1000 - 3 * 86400 };
+  assert.equal(g.evaluatePasswordChange([stale, oldRec], now).allowed, false);
+  assert.equal(g.evaluatePasswordChange([oldRec, stale], now).allowed, false);
+  // Current, deliberate behaviour: a timestamp in the future (any distance) counts as fresh.
+  // Only signature-verified tokens reach here, so this needs clock skew; it is pinned, not endorsed.
+  assert.deepEqual(g.evaluatePasswordChange([{ method: 'password', timestamp: now / 1000 + 86400 }], now), { allowed: true, via: 'fresh-sign-in' });
+  assert.deepEqual(g.evaluatePasswordChange([{ method: 'password', timestamp: now / 1000 + 120 }], now), { allowed: true, via: 'fresh-sign-in' });
 });

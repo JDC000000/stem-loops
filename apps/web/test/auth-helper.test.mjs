@@ -41,7 +41,7 @@ function stubSsrModule(userResult, claimsResult) {
       return {
         auth: {
           getUser: async () => (${JSON.stringify(userResult)}),
-          getClaims: async () => { globalThis.__claimsCalls = (globalThis.__claimsCalls ?? 0) + 1; return (${JSON.stringify(claimsResult ?? null)}); },
+          getClaims: async (...args) => { globalThis.__claimsCalls = (globalThis.__claimsCalls ?? 0) + 1; globalThis.__claimsArgs = args; return (${JSON.stringify(claimsResult ?? null)}); },
         },
       };
     }
@@ -216,6 +216,8 @@ test('getVerifiedAuthClaims() returns the verified amr, untouched', async () => 
   globalThis.__claimsCalls = 0;
   assert.deepEqual(await mod.getVerifiedAuthClaims(), { amr });
   assert.equal(globalThis.__claimsCalls, 1);
+  // Called bare: no token override and no allowExpired option.
+  assert.deepEqual(globalThis.__claimsArgs, []);
 });
 
 test('getVerifiedAuthClaims() returns { amr: undefined } when the verified token has no amr (caller fails closed)', async () => {
@@ -240,4 +242,13 @@ test('getVerifiedAuthClaims() returns null when there are no claims (signed out)
     claimsResult: { data: null, error: null },
   });
   assert.equal(await mod.getVerifiedAuthClaims(), null);
+});
+
+test('getVerifiedAuthClaims() never reads amr from app_metadata or user_metadata', async () => {
+  const fresh = [{ method: 'recovery', timestamp: 1_700_000_000 }];
+  const mod = await loadAuthModule({
+    userResult: { data: { user: null }, error: null },
+    claimsResult: { data: { claims: { sub: 'u1', app_metadata: { amr: fresh }, user_metadata: { amr: fresh } } }, error: null },
+  });
+  assert.deepEqual(await mod.getVerifiedAuthClaims(), { amr: undefined });
 });

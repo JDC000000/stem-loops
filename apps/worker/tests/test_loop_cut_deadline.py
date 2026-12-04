@@ -134,6 +134,48 @@ def test_default_restart_is_the_consumer_hook(monkeypatch):
     assert called == [1]
 
 
+def test_production_default_restart_runs_when_nothing_is_injected(db, hang, monkeypatch):
+    """No `restart=`: the wall branch must reach consumer._restart_process, after the close."""
+    from worker import consumer
+
+    seen = []
+
+    def fake_restart_process():
+        seen.append(dict(db.row))
+        hang.set()
+
+    monkeypatch.setattr(consumer, "_restart_process", fake_restart_process)
+    assert asyncio.run(loop_cutter.claim_and_cut(wall_seconds=0.05)) is True
+    assert seen == [{"status": "failed", "code": "INTERNAL_ERROR", "loops": 0}]
+
+
+@pytest.fixture
+def logged(monkeypatch):
+    out: list[tuple] = []
+    monkeypatch.setattr(loop_cutter, "log_structured", lambda *a, **k: out.append((a, k)))
+    return out
+
+
+def test_wall_expiry_logs_the_timeout_at_error(db, hang, logged):
+    restart, _ = _restart_recorder(hang)
+    asyncio.run(loop_cutter.claim_and_cut(restart=restart, wall_seconds=0.05))
+    hits = [(a, k) for a, k in logged if a[1] == "loop_cut_wall_timeout"]
+    assert len(hits) == 1
+    assert hits[0][0][0] == "ERROR"
+    assert hits[0][1]["request_id"] == REQ and hits[0][1]["budget_s"] == 0.05
+
+
+def test_ordinary_failure_logs_loop_request_failed_at_error(db, monkeypatch, logged):
+    def boom(_j):
+        raise ValueError("bad wav")
+
+    monkeypatch.setattr(loop_cutter, "_uncut_stems", boom)
+    asyncio.run(loop_cutter.claim_and_cut(wall_seconds=5))
+    hits = [(a, k) for a, k in logged if a[1] == "loop_request_failed"]
+    assert len(hits) == 1 and hits[0][0][0] == "ERROR"
+    assert hits[0][1]["error_type"] == "ValueError" and hits[0][1]["error"] == "bad wav"
+
+
 # ── the drain budget (QA-63) ────────────────────────────────────────────────
 
 
@@ -145,7 +187,7 @@ def drained(monkeypatch):
     drain.reset()
 
 
-def test_drain_budget_expiry_requeues_without_failing_or_restarting(db, hang, drained):
+def test_drain_budget_expiry_requeues_without_failing_or_restarting(db, hang, drained, logged):
     restart, calls = _restart_recorder(hang)
 
     async def run():
@@ -158,6 +200,9 @@ def test_drain_budget_expiry_requeues_without_failing_or_restarting(db, hang, dr
     assert asyncio.run(run()) is True
     assert db.row == {"status": "queued", "code": None, "loops": 0}
     assert calls == []  # the process is exiting anyway; no wall-timeout restart
+    hits = [(a, k) for a, k in logged if a[1] == "loop_request_released_for_drain"]
+    assert len(hits) == 1 and hits[0][0][0] == "WARN" and hits[0][1]["request_id"] == REQ
+    assert not [1 for a, _k in logged if a[1] in ("loop_request_failed", "loop_cut_wall_timeout")]
 
 
 def test_drain_requeue_does_not_overwrite_a_closed_request(db, monkeypatch, hang, drained):

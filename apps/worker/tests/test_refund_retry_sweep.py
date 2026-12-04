@@ -127,7 +127,7 @@ def test_one_job_raising_is_logged_sentried_and_does_not_stop_the_rest(
 
     async def refund(c, job_id):
         if job_id == "a":
-            raise Boom("blip")
+            raise Boom("b" * 500)
         return True
 
     _patch(monkeypatch, refund)
@@ -136,23 +136,26 @@ def test_one_job_raising_is_logged_sentried_and_does_not_stop_the_rest(
     (ev,) = _events(capsys)
     assert ev["level"] == "ERROR" and ev["event"] == "reaper_refund_retry_error"
     assert json.loads(ev["detail"])["job_id"] == "a"
+    assert json.loads(ev["detail"])["error"] == "b" * 200  # cut to 200 chars
     # a's savepoint rolled back, b's released, and the batch still committed
     assert conn.log == ["savepoint", "rollback_to", "savepoint", "restore:b:reaper_refund_retry",
                         "release", "commit"]  # fmt: skip
 
 
 def test_select_error_never_raises_and_rolls_back(monkeypatch, captured, capsys):
-    conn = _Conn([], select_error=Boom("select"))
+    conn = _Conn([], select_error=Boom("s" * 500))
     _patch(monkeypatch, None)
     assert asyncio.run(reaper._retry_failed_refunds(conn)) == (0, 0)
     assert conn.log == ["rollback"]
     assert len(captured) == 1
     (ev,) = _events(capsys)
-    assert ev["event"] == "reaper_refund_retry_error"
+    assert ev["event"] == "reaper_refund_retry_error" and ev["level"] == "ERROR"
+    detail = json.loads(ev["detail"])
+    assert detail["job_id"] is None and detail["error"] == "s" * 200
 
 
-def test_commit_error_never_raises_and_reports_nothing_refunded(monkeypatch, captured):
-    conn = _Conn(["a"], commit_error=Boom("commit"))
+def test_commit_error_never_raises_and_reports_nothing_refunded(monkeypatch, captured, capsys):
+    conn = _Conn(["a"], commit_error=Boom("c" * 500))
 
     async def refund(c, job_id):
         return True
@@ -160,6 +163,10 @@ def test_commit_error_never_raises_and_reports_nothing_refunded(monkeypatch, cap
     _patch(monkeypatch, refund)
     assert asyncio.run(reaper._retry_failed_refunds(conn)) == (1, 0)
     assert len(captured) == 1
+    (ev,) = _events(capsys)
+    assert ev["event"] == "reaper_refund_retry_error" and ev["level"] == "ERROR"
+    detail = json.loads(ev["detail"])
+    assert detail["job_id"] is None and detail["error"] == "c" * 200
 
 
 def test_select_is_bounded_and_keyed_on_the_refund_row(monkeypatch):
@@ -409,3 +416,38 @@ def test_rollback_failure_on_a_lost_connection_does_not_escape(monkeypatch, capt
     assert asyncio.run(reaper._retry_failed_refunds(conn)) == (0, 0)
     assert conn.log == ["rollback"]
     assert len(captured) == 1 and str(captured[0]) == "select"  # rollback error not re-reported
+
+
+def test_sweep_runs_after_the_last_commit_and_before_the_connection_closes(monkeypatch):
+    """The sweep must not share a transaction with the expired-queued failures and refunds: if
+    its SELECT errors, _safe_rollback would throw that work away (C-06). Order is pinned."""
+    order: list[str] = []
+
+    class _C:
+        async def execute(self, sql, params=None):
+            order.append("execute")
+            return _Cur([])
+
+        async def commit(self):
+            order.append("commit")
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            order.append("close")
+            return False
+
+    async def connect(url):
+        return _C()
+
+    async def sweep(conn):
+        order.append("sweep")
+        return 0, 0
+
+    monkeypatch.setattr(reaper.psycopg.AsyncConnection, "connect", connect)
+    monkeypatch.setattr(reaper, "_retry_failed_refunds", sweep)
+    asyncio.run(reaper.reap_stale_jobs())
+    assert order == [
+        "execute", "commit", "execute", "commit", "execute", "commit", "sweep", "close"
+    ]  # fmt: skip

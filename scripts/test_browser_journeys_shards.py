@@ -239,6 +239,58 @@ class ShardedJourneysTest(unittest.TestCase):
         self.assertIn("name: browser-journeys-evidence\n", block)
         self.assertRegex(block, r"\n\s+overwrite: true\n")
 
+    # ---- PR #612 R5 fix round (fable FAIL 90, F1 + F2) ----
+
+    def test_verdict_step_is_exactly_aggregate_then_its_exit_code(self):
+        # F1: this step IS the required check. Line by line, so nothing (rc=0, a trap, a swallowed exit) can sit
+        # between aggregate.mjs and `exit $rc`; and its keys are exactly env + run (no if, continue-on-error,
+        # shell override, working-directory, ...). Test text from fable R5 F1, plus the `- name:` line.
+        st = step(self.agg, "All shards ran their full share and every journey passed")
+        self.assertEqual(st.split("\n")[0], "      - name: All shards ran their full share and every journey passed")
+        self.assertEqual(run_block(st), [
+            "set -uo pipefail",
+            'mkdir -p "$AGG_DIR"',
+            f'node packages/web-browser-gate/journeys/aggregate.mjs --total {self.n} --dir "$AGG_DIR" --needs-result "$NEEDS_RESULT" \\',
+            '  --sha "$GITHUB_SHA" --run-attempt "$GITHUB_RUN_ATTEMPT"',
+            "rc=$?",
+            'cat "$AGG_DIR/summary.md" >> "$GITHUB_STEP_SUMMARY" || true',
+            "exit $rc",
+        ])
+        self.assertEqual(sorted(re.findall(r"^        ([a-z-]+):", st, re.M)), ["env", "run"])
+
+    def test_no_shell_default_can_swallow_the_verdict(self):
+        # F1 follow-on: a `defaults: run: shell:` at workflow or job level would override the verdict step's shell
+        # as surely as a step-level `shell:`. The aggregator's job-level keys are pinned exactly, and the workflow
+        # has no top-level `defaults:`.
+        self.assertIsNone(re.search(r"^defaults:", self.text, re.M))
+        ks = re.findall(r"^    ([A-Za-z0-9_-]+):", self.agg, re.M)
+        self.assertEqual(
+            ks, ["name", "needs", "if", "continue-on-error", "runs-on", "timeout-minutes", "permissions", "steps"]
+        )
+
+    def test_each_shard_attempt_creates_its_evidence_dir_right_after_checkout(self):
+        # F2 (orchestrator 26A chose fable option a): a shard attempt that fails in setup must still upload an
+        # artifact named for THIS run attempt, so a re-run never falls back to an older green attempt -- the
+        # aggregator is RED on a latest-attempt artifact with no summary.json (journey-shard.test.mjs).
+        sts = steps(self.shard)
+        self.assertTrue(sts[0].startswith("      - uses: actions/checkout@"), sts[0])
+        mark = sts[1]
+        self.assertEqual(mark.split("\n")[0], "      - name: Mark this attempt's evidence dir")
+        self.assertEqual(run_block(mark), [
+            "mkdir -p packages/web-browser-gate/.evidence",
+            'echo "run_attempt=$GITHUB_RUN_ATTEMPT sha=$GITHUB_SHA started=$(date -u +%Y-%m-%dT%H:%M:%SZ)"'
+            " > packages/web-browser-gate/.evidence/shard-started.txt",
+        ])
+        self.assertEqual(sorted(re.findall(r"^        ([a-z-]+):", mark, re.M)), ["run"])
+        names = [re.search(r"name: (.*)$", s.split("\n")[0]) for s in sts]
+        names = [m.group(1) if m else None for m in names]
+        self.assertLess(names.index("Mark this attempt's evidence dir"), names.index("Install deps (pnpm, worker, mocks, ffmpeg, psql)"))
+        # the directory it creates is exactly what the if: always() upload uploads, under this attempt's name
+        up = step(self.shard, "Upload evidence")
+        self.assertRegex(up, r"\n          path: packages/web-browser-gate/\.evidence/\n")
+        self.assertEqual(step_key(up, "if"), "always()")
+        self.assertEqual(sts[-1], up)
+
     def test_aggregate_artifact_dir_name_matches_shard_artifact_name(self):
         here = os.path.join(ROOT, "packages", "web-browser-gate", "journeys", "aggregate.mjs")
         with open(here, encoding="utf-8") as f:

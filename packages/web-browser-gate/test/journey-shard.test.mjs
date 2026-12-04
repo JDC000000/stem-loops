@@ -421,6 +421,25 @@ test('STRICT: ONE shard cancelled -> RED (no evidence from it, or green-looking 
   redOut(strict(layout(2, greenSummaries(2)), 'cancelled'), /result is "cancelled", not "success"/);
 });
 
+// PR #612 R5 F2 (option a): ci.yml's "Mark this attempt's evidence dir" step writes
+// .evidence/shard-started.txt right after checkout, so a shard attempt that fails in SETUP still
+// uploads an artifact named for this attempt -- with the marker and no summary.json.
+test('STRICT: a re-run shard that fails in setup (marker only, no summary.json) -> RED, never the older green attempt', () => {
+  for (const k of [0, 1]) {
+    const dir = layout(2, greenSummaries(2, 1), { attempt: 1 });
+    const d = join(dir, `browser-journeys-evidence-shard-${k + 1}-of-2-attempt-2`);
+    mkdirSync(d);
+    writeFileSync(join(d, 'shard-started.txt'), `run_attempt=2 sha=${SHA} started=2026-12-04T00:00:00Z\n`);
+    // the other shard re-ran green in attempt 2 ("Re-run all jobs")
+    layout(2, greenSummaries(2, 2).map((s, j) => (j === k ? null : s)), { attempt: 2, dir });
+    for (const needs of ['success', 'failure']) {
+      const out = cli(['--total', '2', '--dir', dir, '--needs-result', needs, '--sha', SHA, '--run-attempt', '2']);
+      redOut(out, new RegExp(`shard ${k + 1}/2: no summary\\.json`));
+      assert.match(out.stdout, new RegExp(`shard ${k + 1}/2: judged run attempt 2; older attempt\\(s\\) 1 ignored`));
+    }
+  }
+});
+
 test('STRICT: shards skipped -> RED (needs.result skipped, no artifacts)', () => {
   redOut(strict(layout(2, [null, null]), 'skipped'), /result is "skipped", not "success"/);
   redOut(strict(layout(2, greenSummaries(2)), 'skipped'), /result is "skipped"/);

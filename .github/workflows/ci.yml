@@ -1023,6 +1023,18 @@ jobs:
           - 55432:5432
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Mark this attempt's evidence dir
+        # FIRST step after checkout, on purpose (PR #612 R5 F2, option a). Without it a shard that
+        # fails in setup (deps, Chromium, up.sh, axe) has no .evidence/, the if: always() upload
+        # creates NO artifact, and on a re-run (run_attempt >= 2) the aggregator would judge that
+        # shard's OLDER green attempt. With it, every attempt that reaches the upload uploads an
+        # artifact named for THIS attempt; with no summary.json in it the aggregator is RED (an
+        # empty latest-attempt artifact never falls back). Pinned by
+        # scripts/test_browser_journeys_shards.py. Residual (see PR #612 STRICT): a runner that dies
+        # before this step, or an upload that fails.
+        run: |
+          mkdir -p packages/web-browser-gate/.evidence
+          echo "run_attempt=$GITHUB_RUN_ATTEMPT sha=$GITHUB_SHA started=$(date -u +%Y-%m-%dT%H:%M:%SZ)" > packages/web-browser-gate/.evidence/shard-started.txt
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '22'
@@ -1119,7 +1131,8 @@ jobs:
     #     it retried) covering exactly its assigned journeys, every journey of the
     #     suite exactly once, all PASS, each summary recording this run's
     #     GITHUB_SHA and an attempt no later than this one (the latest artifact
-    #     attempt per shard is judged). The evidence check does not trust the
+    #     attempt per shard is judged; every shard attempt that gets past checkout
+    #     uploads one, see "Mark this attempt's evidence dir"). The evidence check does not trust the
     #     needs result alone: with continue-on-error on the shard job, a red shard
     #     need not show up there.
     #   * continue-on-error: true, as the single job had: a red journey makes THIS

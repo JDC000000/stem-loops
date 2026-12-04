@@ -145,7 +145,14 @@ def test_production_default_restart_runs_when_nothing_is_injected(db, hang, monk
         hang.set()
 
     monkeypatch.setattr(consumer, "_restart_process", fake_restart_process)
-    assert asyncio.run(loop_cutter.claim_and_cut(wall_seconds=0.05)) is True
+    # Backstop: if the restart is never called (the bug), free the thread so the test FAILS on
+    # the assertion below instead of hanging asyncio.run's thread join.
+    backstop = threading.Timer(1.0, hang.set)
+    backstop.start()
+    try:
+        assert asyncio.run(loop_cutter.claim_and_cut(wall_seconds=0.05)) is True
+    finally:
+        backstop.cancel()
     assert seen == [{"status": "failed", "code": "INTERNAL_ERROR", "loops": 0}]
 
 

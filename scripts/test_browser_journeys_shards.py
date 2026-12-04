@@ -66,6 +66,47 @@ def strip_comments(job):
     return "\n".join(l for l in job.split("\n") if not l.lstrip().startswith("#"))
 
 
+def steps(job):
+    """[step text] for every step of a job (6-space `- ` items under `steps:`), in order."""
+    body = job.split("\n    steps:\n", 1)[1]
+    out, buf = [], None
+    for line in body.split("\n"):
+        if re.match(r"^\S|^    \S", line):
+            break
+        if line.startswith("      - "):
+            if buf is not None:
+                out.append("\n".join(buf))
+            buf = [line]
+        elif buf is not None:
+            buf.append(line)
+    if buf is not None:
+        out.append("\n".join(buf))
+    return out
+
+
+def step(job, name):
+    """The one step whose `name:` is exactly `name` (fails loudly on zero or several)."""
+    hits = [st for st in steps(job) if re.search(rf"^      [- ] name: {re.escape(name)}\s*$", st, re.M)]
+    assert len(hits) == 1, f"expected exactly one step named {name!r}, found {len(hits)}"
+    return hits[0]
+
+
+def step_key(st, k):
+    """Value of a step-level (8-space, or on the `- ` line) key, or None. Comments are stripped."""
+    m = re.search(rf"^      [- ] {re.escape(k)}:[ ]*(.*?)\s*(?:#.*)?$", st, re.M)
+    return m.group(1).strip().strip("'\"") if m else None
+
+
+def run_block(st):
+    """Lines of a step's `run: |` block, de-indented, trailing blanks dropped."""
+    m = re.search(r"^        run: \|\n((?:(?:          .*)?\n?)+)", st + "\n", re.M)
+    assert m, "step has no `run: |` block"
+    lines = [l[10:] for l in m.group(1).split("\n")]
+    while lines and not lines[-1].strip():
+        lines.pop()
+    return lines
+
+
 class ShardedJourneysTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -134,6 +175,46 @@ class ShardedJourneysTest(unittest.TestCase):
         self.assertIn("include-hidden-files: true", s)
         self.assertEqual(key(s, "continue-on-error"), "true")
         self.assertIn("JOURNEY_AXE: ${{ steps.axe.outputs.path }}", s)
+
+    # ---- 26C fix round (fable FAIL 89, B1..B5): properties the body and the header above say are kept ----
+
+    def test_B1_shard_evidence_upload_runs_always(self):
+        # a RED shard must still upload: its screenshots and both attempts' summaries are the diagnosis, and
+        # without them the aggregate can only say "no summary.json" instead of naming the failed journey
+        up = step(self.shard, "Upload evidence")
+        self.assertEqual(step_key(up, "if"), "always()")
+        self.assertIn("uses: actions/upload-artifact@", up)
+        self.assertRegex(up, r"\n          path: packages/web-browser-gate/\.evidence/\n")
+
+    def test_B2_combined_evidence_upload_runs_always(self):
+        # the combined browser-journeys-evidence artifact matters most on a RED verdict
+        up = step(self.agg, "Upload combined evidence")
+        self.assertEqual(step_key(up, "if"), "always()")
+        self.assertIn("uses: actions/upload-artifact@", up)
+        self.assertRegex(up, r"\n          name: browser-journeys-evidence\n")
+
+    def test_B3_aggregator_is_continue_on_error_as_the_single_job_was(self):
+        # a red journey makes the required check-run `failure` without turning the workflow run red
+        # (auto-merge.yml keys on the run conclusion); changing that must be a deliberate edit here
+        self.assertEqual(key(self.agg, "continue-on-error"), "true")
+
+    def test_B4_B5_exactly_one_retry_and_it_is_announced_as_a_warning(self):
+        st = step(self.shard, "Run this shard's journeys (one retry on red; both attempts kept as evidence)")
+        lines = run_block(st)
+        self.assertEqual(len(lines), 5, lines)
+        self.assertEqual(lines[0], "set -uo pipefail")
+        self.assertEqual(lines[1], "if packages/web-browser-gate/stack/journeys.sh; then exit 0; fi")
+        # B4: a GitHub annotation (::warning ...::), not a plain echo of the same text
+        self.assertRegex(lines[2], r'^echo "::warning title=Browser journeys flaked::Attempt 1 was RED and is being re-run once\. [^"]+"$')
+        # B5: ONE retry, into attempt-2/, and nothing after it (its exit code is the step's)
+        self.assertEqual(
+            lines[3], 'JOURNEY_EVIDENCE_DIR="$GITHUB_WORKSPACE/packages/web-browser-gate/.evidence/attempt-2" \\'
+        )
+        self.assertEqual(lines[4], "  packages/web-browser-gate/stack/journeys.sh")
+        # and no other step of the shard job runs the suite again
+        self.assertEqual(self.shard.count("stack/journeys.sh"), 2)
+        self.assertEqual(step_key(st, "if"), None)
+        self.assertEqual(step_key(st, "continue-on-error"), None)
 
     def test_no_job_repeats_a_job_level_key(self):
         # PyYAML silently keeps the LAST of two duplicate keys, so a merge that adds `permissions:` a second time

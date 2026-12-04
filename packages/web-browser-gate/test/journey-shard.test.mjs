@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -367,4 +367,65 @@ test('aggregate.mjs: an EMPTY latest-attempt artifact (uploaded, no summary) fai
   const out = cli(OK_ARGS(dir, 2));
   assert.equal(out.status, 1);
   assert.match(out.stdout, /shard 2\/2: no summary\.json/);
+});
+
+// ---- STRICT shard semantics (Jon, 2026-12-04) -------------------------------------------------
+// The required check is green ONLY when every shard ran and passed. One shard that failed, was
+// cancelled, was skipped, or left no summary.json makes the whole check RED -- never a partial pass
+// on the shards that did report. These run the CLI exactly as ci.yml does (sha + run attempt given).
+const strict = (dir, needs) => cli(['--total', '2', '--dir', dir, '--needs-result', needs, '--sha', SHA, '--run-attempt', '1']);
+const redOut = (out, re) => {
+  assert.equal(out.status, 1, out.stdout + out.stderr);
+  assert.match(out.stdout, /— RED/);
+  assert.doesNotMatch(out.stdout, /— GREEN/);
+  if (re) assert.match(out.stdout, re);
+};
+
+test('STRICT: all shards ran and passed -> GREEN, exit 0', () => {
+  const out = strict(layout(2, greenSummaries(2)), 'success');
+  assert.equal(out.status, 0, out.stdout);
+  assert.match(out.stdout, /— GREEN/);
+});
+
+test('STRICT: ONE shard missing (no artifact at all) -> RED, even with needs.result success and the other shard green', () => {
+  for (const k of [0, 1]) {
+    const s = greenSummaries(2);
+    s[k] = null;
+    redOut(strict(layout(2, s), 'success'), new RegExp(`shard ${k + 1}/2: no summary\\.json`));
+  }
+});
+
+test('STRICT: ONE shard uploaded but produced no summary.json -> RED', () => {
+  for (const k of [0, 1]) {
+    const dir = layout(2, greenSummaries(2));
+    rmSync(join(dir, `browser-journeys-evidence-shard-${k + 1}-of-2-attempt-1`, 'summary.json'));
+    redOut(strict(dir, 'success'), new RegExp(`shard ${k + 1}/2: no summary\\.json`));
+  }
+});
+
+test('STRICT: ONE shard failed -> RED, whatever needs.result says (shard job is continue-on-error)', () => {
+  for (const k of [0, 1]) {
+    const s = greenSummaries(2);
+    s[k].results[0].verdict = 'FAIL';
+    for (const needs of ['success', 'failure']) redOut(strict(layout(2, s), needs), /FAIL/);
+  }
+});
+
+test('STRICT: ONE shard cancelled -> RED (no evidence from it, or green-looking evidence from the other only)', () => {
+  for (const k of [0, 1]) {
+    const s = greenSummaries(2);
+    s[k] = null; // cancelled before its if: always() upload ran
+    redOut(strict(layout(2, s), 'cancelled'), /result is "cancelled"/);
+  }
+  // even if every summary that exists is green, a cancelled shard job is never a pass
+  redOut(strict(layout(2, greenSummaries(2)), 'cancelled'), /result is "cancelled", not "success"/);
+});
+
+test('STRICT: shards skipped -> RED (needs.result skipped, no artifacts)', () => {
+  redOut(strict(layout(2, [null, null]), 'skipped'), /result is "skipped", not "success"/);
+  redOut(strict(layout(2, greenSummaries(2)), 'skipped'), /result is "skipped"/);
+  // and a skipped shard whose result somehow reads success still has no summary
+  const s = greenSummaries(2);
+  s[1] = null;
+  redOut(strict(layout(2, s), 'success'), /shard 2\/2: no summary\.json/);
 });

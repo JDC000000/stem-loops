@@ -451,3 +451,48 @@ def test_sweep_runs_after_the_last_commit_and_before_the_connection_closes(monke
     assert order == [
         "execute", "commit", "execute", "commit", "execute", "commit", "sweep", "close"
     ]  # fmt: skip
+
+
+_MSG = "".join(f"{i:03d}" for i in range(200))  # 600 chars, no two 200-char windows equal
+
+
+def test_error_is_cut_from_the_front_on_every_branch(monkeypatch, captured, capsys):
+    async def refund(c, job_id):
+        if job_id == "a":
+            raise Boom(_MSG)
+        return True
+
+    _patch(monkeypatch, refund)
+    asyncio.run(reaper._retry_failed_refunds(_Conn(["a"])))
+    asyncio.run(reaper._retry_failed_refunds(_Conn([], select_error=Boom(_MSG))))
+    asyncio.run(reaper._retry_failed_refunds(_Conn(["b"], commit_error=Boom(_MSG))))
+    evs = _events(capsys)
+    assert [json.loads(e["detail"])["error"] for e in evs] == [_MSG[:200]] * 3
+
+
+@pytest.mark.parametrize("where", ["select", "job", "commit", "rollback"])
+def test_cancellation_is_never_swallowed(monkeypatch, captured, where):
+    class _C(_Conn):
+        async def execute(self, sql, params=None):
+            if where == "select":
+                raise asyncio.CancelledError
+            if where == "rollback":
+                raise Boom("select")
+            return _Cur([("a",)])
+
+        async def commit(self):
+            if where == "commit":
+                raise asyncio.CancelledError
+
+        async def rollback(self):
+            raise asyncio.CancelledError
+
+    async def refund(c, job_id):
+        if where == "job":
+            raise asyncio.CancelledError
+        return True
+
+    _patch(monkeypatch, refund)
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(reaper._retry_failed_refunds(_C([])))
+    assert len(captured) == (1 if where == "rollback" else 0)

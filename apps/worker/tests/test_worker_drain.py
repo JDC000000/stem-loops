@@ -238,10 +238,15 @@ def _wall_timeout_with_failing_mark(monkeypatch, exc, restarts, logs):
     )
 
 
-def test_wall_deadline_restarts_even_if_mark_failed_raises(monkeypatch):
-    """#692: a fail write that raises (DB down) must not skip the restart."""
+@pytest.mark.parametrize("exc_type", [OSError, RuntimeError])
+def test_wall_deadline_restarts_even_if_mark_failed_raises(monkeypatch, exc_type):
+    """#692: a fail write that raises (DB down) must not skip the restart.
+
+    A real DB failure (psycopg.OperationalError) is not an OSError, so a non-OSError type is
+    pinned too: the log line must be written for any Exception, not just OSError.
+    """
     restarts, logs = [], []
-    _wall_timeout_with_failing_mark(monkeypatch, OSError("x" * 500), restarts, logs)
+    _wall_timeout_with_failing_mark(monkeypatch, exc_type("x" * 500), restarts, logs)
     assert asyncio.run(consumer.claim_and_run()) is True
     assert restarts == [1]
     errs = [(lvl, kw) for lvl, ev, kw in logs if ev == "job_wall_timeout_fail_error"]

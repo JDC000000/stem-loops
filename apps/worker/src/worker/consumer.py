@@ -84,8 +84,9 @@ def _restart_process() -> None:
     memory (six stems' arrays) and its ability to act -- an abandoned chord thread can still
     submit a PAID Klangio request for a job that was just failed and refunded. A few such
     hangs exhaust the default executor and every later job times out while the worker looks
-    alive. Exiting reclaims all of it. The job is already failed and refunded (committed), and
-    the worker runs one job at a time, so nothing else is in flight. `os._exit`, not
+    alive. Exiting reclaims all of it. The job is normally already failed and refunded (committed);
+    if that fail write itself raised it is left for the reaper (see `job_wall_timeout_fail_error`).
+    The worker runs one job at a time, so nothing else is in flight. `os._exit`, not
     `sys.exit`: interpreter shutdown joins executor threads, i.e. would wait on the hang.
     """
     log_structured("ERROR", "worker_exit_after_wall_timeout", exit_code=RESTART_EXIT_CODE)

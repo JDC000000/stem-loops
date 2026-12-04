@@ -33,7 +33,7 @@ const dataUrl = (js) => 'data:text/javascript;base64,' + Buffer.from(js).toStrin
 // Minimal stand-in for `createServerClient` — the real SDK's shape
 // matters only in that `supabase.auth.getUser()` must return a
 // `{ data: { user }, error }` object.
-function stubSsrModule(userResult) {
+function stubSsrModule(userResult, claimsResult) {
   return dataUrl(`
     export function createBrowserClient() { return { __browser: true }; }
     export function createServerClient(_url, _key, _opts) {
@@ -41,6 +41,7 @@ function stubSsrModule(userResult) {
       return {
         auth: {
           getUser: async () => (${JSON.stringify(userResult)}),
+          getClaims: async () => { globalThis.__claimsCalls = (globalThis.__claimsCalls ?? 0) + 1; return (${JSON.stringify(claimsResult ?? null)}); },
         },
       };
     }
@@ -61,9 +62,9 @@ function stubNextHeadersModule() {
 // Rewrite the TS source so imports resolve to our stubs (we're running
 // outside Next, so `@supabase/ssr` and `next/headers` can't be loaded
 // normally and we don't WANT them to be — that's the point of the mock).
-async function loadAuthModule({ userResult }) {
+async function loadAuthModule({ userResult, claimsResult }) {
   let js = toJs(readFileSync(SRC, 'utf8'));
-  const ssrStub = stubSsrModule(userResult);
+  const ssrStub = stubSsrModule(userResult, claimsResult);
   const headersStub = stubNextHeadersModule();
   js = js
     .replace(/from ['"]@supabase\/ssr['"]/g, `from '${ssrStub}'`)
@@ -203,4 +204,40 @@ test('AuthenticatedUser type keeps the exported shape stable', async () => {
   assert.match(typesSrc, /display_name\?:\s*string/);
   // No Supabase imports leaked into the public types.
   assert.doesNotMatch(typesSrc, /@supabase/);
+});
+
+// #722: getVerifiedAuthClaims() reads `amr` from getClaims() (signature-verified), nothing else.
+test('getVerifiedAuthClaims() returns the verified amr, untouched', async () => {
+  const amr = [{ method: 'recovery', timestamp: 1_700_000_000 }];
+  const mod = await loadAuthModule({
+    userResult: { data: { user: null }, error: null },
+    claimsResult: { data: { claims: { sub: 'u1', amr, user_metadata: { amr: 'forged' } }, header: {}, signature: 's' }, error: null },
+  });
+  globalThis.__claimsCalls = 0;
+  assert.deepEqual(await mod.getVerifiedAuthClaims(), { amr });
+  assert.equal(globalThis.__claimsCalls, 1);
+});
+
+test('getVerifiedAuthClaims() returns { amr: undefined } when the verified token has no amr (caller fails closed)', async () => {
+  const mod = await loadAuthModule({
+    userResult: { data: { user: null }, error: null },
+    claimsResult: { data: { claims: { sub: 'u1' } }, error: null },
+  });
+  assert.deepEqual(await mod.getVerifiedAuthClaims(), { amr: undefined });
+});
+
+test('getVerifiedAuthClaims() returns null on a verification error, even if claims are present', async () => {
+  const mod = await loadAuthModule({
+    userResult: { data: { user: null }, error: null },
+    claimsResult: { data: { claims: { amr: [{ method: 'recovery', timestamp: 1 }] } }, error: { message: 'invalid JWT' } },
+  });
+  assert.equal(await mod.getVerifiedAuthClaims(), null);
+});
+
+test('getVerifiedAuthClaims() returns null when there are no claims (signed out)', async () => {
+  const mod = await loadAuthModule({
+    userResult: { data: { user: null }, error: null },
+    claimsResult: { data: null, error: null },
+  });
+  assert.equal(await mod.getVerifiedAuthClaims(), null);
 });

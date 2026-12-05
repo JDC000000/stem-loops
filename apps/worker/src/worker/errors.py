@@ -118,19 +118,19 @@ class VideoBlocklistedError(DownloadPrivateError):
 
 class SeparationFailedError(StemLoopsError):
     error_code = "SEPARATION_FAILED"
-    user_message = "Stem separation failed for this track. Try a different song."
+    user_message = "Stem separation failed for this song. Try a different song."
 
 
 class ExtractionFailedError(StemLoopsError):
     error_code = "EXTRACTION_FAILED"
     user_message = (
-        "This track is too short or has no steady beat. Try a longer track with a clear beat."
+        "This song is too short or has no steady beat. Try a longer song with a clear beat."
     )
 
 
 class UploadFailedError(StemLoopsError):
     error_code = "UPLOAD_FAILED"
-    user_message = "We separated your stems but couldn't save them. Add the track again to retry."
+    user_message = "We separated your stems but couldn't save them. Add the song again to retry."
 
 
 class UploadInvalidError(StemLoopsError):
@@ -166,12 +166,12 @@ class UploadTooLongError(StemLoopsError):
     """
 
     error_code = "UPLOAD_TOO_LONG"
-    user_message = "That track is too long. Trim it to a shorter length and upload it again."
+    user_message = "That song is too long. Trim it to a shorter length and upload it again."
     # The with-a-limit wording. A subclass overrides only the SENTENCE; the number is always
     # formatted by _human_limit from the cap in force, so no subclass can reintroduce a
     # hard-coded figure here.
     limit_template = (
-        "That track is too long. The maximum length is {limit}. Trim it and upload it again."
+        "That song is too long. The maximum length is {limit}. Trim it and upload it again."
     )
 
     def __init__(self, detail: str | None = None, *, max_seconds: float | None = None):

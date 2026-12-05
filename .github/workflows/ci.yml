@@ -11,7 +11,8 @@ on:
   # ruleset can turn the queue on. merge_group refs are created by GitHub in
   # this repo (never from a fork). Jobs gated `github.event_name ==
   # 'pull_request'` (advisories, TSD refs, PR recon) and the push-only
-  # ci-stripe job are SKIPPED on merge_group; no required job has an `if:`.
+  # ci-stripe job are SKIPPED on merge_group; no required job has an
+  # event-dependent `if:` (the journeys aggregator's is `if: always()`).
   # scripts/test_ci_merge_group.py pins all of this.
   merge_group:
     types: [checks_requested]

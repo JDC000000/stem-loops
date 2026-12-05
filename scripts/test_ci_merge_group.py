@@ -1,24 +1,28 @@
 """Pins the merge-queue prep of the workflows (R2b option (a), Jon LEDGER-26B row 16, PR-MQ1).
 
 Before ruleset 26478884 can turn GitHub's merge queue on, every REQUIRED status check must report on the queue's
-merge_group refs (refs/heads/gh-readonly-queue/v3/main/pr-N-<sha>), or every queue entry waits forever. What this
-file checks, across EVERY workflow in .github/workflows/:
+merge_group refs (refs/heads/gh-readonly-queue/v3/main/pr-N-<sha>). A missing trigger makes every queue entry wait
+forever; worse, a required job SKIPPED by its `if:` counts as passing for the queue, so the entry merges without that
+check (and the deploy gate then refuses the SHA). What this file checks, across EVERY workflow in .github/workflows/:
 
   * every context in scripts/ci_green_gate.py REQUIRED_CONTEXTS is the name of a job (matrix names expanded as a
     wildcard), so the checks below are not vacuous;
   * every workflow holding such a job is triggered by `merge_group: types: [checks_requested]`, and ci.yml keeps
     its push and pull_request triggers;
-  * on merge_group, each required job and every job it `needs` (transitively) RUNS: its job-level `if:` (absent,
-    or evaluated below) is true, and no step of it is gated on the event or the ref;
-  * no job that reads a secret, github.token or an `environment:` newly runs on merge_group: it runs there only
-    if it already ran on push to v3/main. (merge_group refs are created by GitHub inside this repo, never from a
-    fork, so a merge_group run gets the same secrets as push; the push-only ci-stripe recon stays push-only);
-  * ci.yml's concurrency never cancels a merge_group run and never shares its group with another run;
+  * on merge_group, each required job and every job it `needs` (transitively; inline, flow or block lists) RUNS:
+    its job-level `if:` (absent, or evaluated below) is true; its body (steps' `if:` in any scalar style, `env:`,
+    `run:`) never reads the event, the ref or the actor (github.event*/ref*/head_ref/base_ref/actor, GITHUB_EVENT_*,
+    GITHUB_REF*, ...), so no step or shell gate can skip work on the queue; and it has no job-level `concurrency:`;
+  * no job that reads a secret, github.token, an `environment:` or `secrets: inherit` runs on merge_group at all,
+    even if it runs on push (queue code is not yet merged; F-G3 keeps the Stripe secrets on push to v3/main);
+  * ci.yml's workflow concurrency never cancels a merge_group run and never shares its group with another run;
   * auto-merge.yml's post-CI path does not start on a merge_group CI run, and deploy.yml stays dispatch-only.
 
 `if:` expressions are evaluated by a small GitHub-expression evaluator (==, !=, &&, ||, !, parentheses,
-always/success/contains/startsWith/format, `.*.` object filters). An unknown function or context fails the test,
-so a new kind of condition cannot be read as "runs" by accident.
+always/success/contains/startsWith/format, `.*.` object filters), with GitHub's loose equality (mismatched types are
+compared as numbers, so `github.head_ref != ''` is false when head_ref is null or ''). An unknown function, context,
+`github.<key>` or any key of inputs/needs/vars/env/matrix/steps/runner raises, so a new kind of condition cannot be
+read as "runs" by accident.
 
 Stdlib only (CI runs scripts/test_*.py with plain unittest); workflows are read as text, like
 scripts/test_browser_journeys_shards.py. Run: python3 -m unittest scripts/test_ci_merge_group.py
@@ -33,7 +37,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WF_DIR = os.path.join(ROOT, ".github", "workflows")
 REPO = "JDC000000/stem-loops"
 QUEUE_REF = "refs/heads/gh-readonly-queue/v3/main/pr-1-" + "a" * 40
-SECRET_RE = re.compile(r"\$\{\{[^}]*\b(secrets\b|github\.token\b)|^    environment:", re.M)
+SECRET_RE = re.compile(r"\$\{\{[^}]*\b(secrets\b|github\.token\b)|^    (environment|secrets):", re.M)
+EVENT_RE = re.compile(r"github\.(event|ref|head_ref|base_ref|actor|triggering_actor)\w*|GITHUB_(EVENT_NAME|EVENT_PATH|REF|REF_NAME|REF_TYPE|HEAD_REF|BASE_REF|ACTOR)\b")
 
 
 def load_gate():
@@ -121,14 +126,21 @@ def job_key(job, k):
 
 
 def needs(job):
-    v = job_key(job, "needs")
-    if not v:
-        return []
-    return [x.strip() for x in v.strip("[]").split(",") if x.strip()]
-
-
-def step_ifs(job):
-    return re.findall(r"^      [- ] if:[ ]*(.*?)\s*$", job, re.M)
+    """Ids a job `needs`: inline scalar, flow list (one or several lines) or block list. Fails closed."""
+    lines = job.split("\n")
+    for i, line in enumerate(lines):
+        m = re.match(r"^    needs:(.*)$", line)
+        if not m:
+            continue
+        v = m.group(1)
+        for l2 in lines[i + 1:]:
+            if l2.strip() and not l2.startswith("      "):
+                break
+            v += " " + l2
+        ids = re.findall(r"[A-Za-z0-9_-]*[A-Za-z0-9_]", v)
+        assert ids, f"cannot parse needs: {v!r}"
+        return ids
+    return []
 
 
 # ---------------------------------------------------------------- GitHub expression evaluator (fail closed)
@@ -155,6 +167,8 @@ def tokenize(s):
 
 
 def truthy(v):
+    if isinstance(v, float) and v != v:
+        return False  # NaN is falsy in GitHub expressions
     return v not in (None, False, 0, "")
 
 
@@ -162,6 +176,10 @@ def resolve(path, ctx):
     parts = path.split(".")
     if parts[0] not in ctx:
         raise ExprError(f"unknown context {parts[0]!r}")
+    if parts[0] == "github" and len(parts) > 1 and parts[1] not in ctx["github"]:
+        raise ExprError(f"unknown github.{parts[1]} (add it to gh_ctx with its real merge_group value)")
+    if parts[0] != "github" and len(parts) > 1:
+        raise ExprError(f"{path}: the value of {parts[0]}.* is not modelled (fail closed)")
     cur = [ctx[parts[0]]]
     star = False
     for p in parts[1:]:
@@ -181,10 +199,23 @@ def resolve(path, ctx):
     return cur[0]
 
 
+def gh_num(v):
+    if v is None or v is False or v == "":
+        return 0.0
+    if v is True:
+        return 1.0
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return float("nan")
+
+
 def gh_eq(a, b):
     if isinstance(a, str) and isinstance(b, str):
         return a.lower() == b.lower()
-    return a == b
+    if type(a) is type(b):
+        return a == b
+    return gh_num(a) == gh_num(b)  # GitHub coerces mismatched types to numbers: null == '' and null == false are true
 
 
 def evaluate(expr, ctx):
@@ -287,14 +318,16 @@ def evaluate(expr, ctx):
     return v
 
 
-def gh_ctx(event_name, ref, run_id="111", event=None):
+def gh_ctx(event_name, ref, run_id="111", event=None, head_ref="", base_ref=""):
     return {
-        "github": {"event_name": event_name, "ref": ref, "repository": REPO, "run_id": run_id, "event": event or {}},
+        "github": {"event_name": event_name, "ref": ref, "repository": REPO, "run_id": run_id, "event": event or {},
+                   "ref_name": re.sub(r"^refs/(heads|tags|pull)/", "", ref), "ref_type": "branch", "head_ref": head_ref,
+                   "base_ref": base_ref, "repository_owner": REPO.split("/")[0], "workflow": "CI", "sha": "b" * 40},
         "inputs": {}, "needs": {}, "matrix": {}, "steps": {}, "env": {}, "vars": {}, "runner": {},
     }
 
 
-MERGE_GROUP = gh_ctx("merge_group", QUEUE_REF, event={"merge_group": {"base_ref": "refs/heads/v3/main"}})
+MERGE_GROUP = gh_ctx("merge_group", QUEUE_REF, event={"merge_group": {"base_ref": "refs/heads/v3/main", "head_ref": QUEUE_REF, "head_sha": "b" * 40, "base_sha": "c" * 40}})
 PUSH_V3 = gh_ctx("push", "refs/heads/v3/main")
 
 
@@ -372,12 +405,19 @@ class MergeGroupTest(unittest.TestCase):
     def test_required_jobs_have_no_event_or_ref_gated_steps(self):
         for wf, jid in self.req_jobs:
             js = self.wfs[wf][2]
-            for j in [jid] + needs(js[jid]):
-                for cond in step_ifs(js[j]):
-                    self.assertNotRegex(cond, r"github\.(event_name|event\b|ref\b|head_ref|base_ref)", f"{wf}:{j} step if: {cond}")
+            seen, todo = set(), [jid]
+            while todo:
+                j = todo.pop()
+                if j in seen:
+                    continue
+                seen.add(j)
+                body = "\n".join(l for l in js[j].split("\n") if not re.match(r"^    (if|name):", l))
+                self.assertNotRegex(body, EVENT_RE, f"{wf}:{j} reads the event or ref in a step (if:, env: or run:)")
+                self.assertIsNone(job_key(js[j], "concurrency"), f"{wf}:{j} job-level concurrency can cancel a queue entry's run")
+                todo.extend(needs(js[j]))
 
     # -- secrets
-    def test_no_secret_job_newly_runs_on_merge_group(self):
+    def test_no_secret_job_runs_on_merge_group(self):
         checked = 0
         for wf, (_, trig, js) in self.wfs.items():
             if "merge_group" not in trig:
@@ -386,9 +426,7 @@ class MergeGroupTest(unittest.TestCase):
                 if not SECRET_RE.search(body):
                     continue
                 checked += 1
-                if job_runs(body, MERGE_GROUP):
-                    self.assertIn("push", trig, f"{wf}:{jid} reads secrets and runs on merge_group, but the workflow never ran on push")
-                    self.assertTrue(job_runs(body, PUSH_V3), f"{wf}:{jid} reads secrets and NEWLY runs on merge_group")
+                self.assertFalse(job_runs(body, MERGE_GROUP), f"{wf}:{jid} reads a secret, the token or an environment and runs on merge_group")
         self.assertGreaterEqual(checked, 3, "expected ci-stripe, TSD refs and shared-files to be checked")
 
     def test_ci_stripe_recon_is_push_to_v3_main_only(self):
@@ -438,6 +476,25 @@ class MergeGroupTest(unittest.TestCase):
         self.assertFalse(evaluate("github.event_name == 'pull_request'", MERGE_GROUP))
         self.assertTrue(evaluate("!(github.ref == 'refs/heads/v3/main') && always()", MERGE_GROUP))
         self.assertEqual(evaluate("format('a-{0}', github.run_id)", MERGE_GROUP), "a-111")
+        # unknown github.* keys and unmodelled contexts raise instead of reading as null
+        for bad in ("github.no_such_key", "!github.no_such_key", "vars.QUEUE != 'on'", "needs.x.result == 'success'"):
+            with self.assertRaises(ExprError, msg=bad):
+                evaluate(bad, MERGE_GROUP)
+        # GitHub loose equality: null/'' /false/0 compare equal across types; same-type compares stay strict
+        self.assertFalse(evaluate("github.head_ref != ''", MERGE_GROUP))
+        self.assertFalse(evaluate("github.event.pull_request.number != ''", MERGE_GROUP))
+        self.assertTrue(evaluate("github.event.pull_request == false", MERGE_GROUP))
+        self.assertTrue(evaluate("github.event.merge_group.head_sha != ''", MERGE_GROUP))
+        self.assertTrue(evaluate("startsWith(github.ref_name, 'gh-readonly-queue/')", MERGE_GROUP))
+        self.assertFalse(evaluate("'1' == 'true'", MERGE_GROUP))
+        self.assertTrue(evaluate("'1' == 1", MERGE_GROUP))
+        # needs: every YAML shape parses, an empty value fails closed
+        self.assertEqual(needs("    needs: a\n    runs-on: x"), ["a"])
+        self.assertEqual(needs("    needs: [a, b-c]\n"), ["a", "b-c"])
+        self.assertEqual(needs("    needs: [a,\n            b]\n    steps:"), ["a", "b"])
+        self.assertEqual(needs("    needs:\n      - a\n\n      - b_2\n    runs-on: x"), ["a", "b_2"])
+        with self.assertRaises(AssertionError):
+            needs("    needs:\n    runs-on: x")
 
 
 if __name__ == "__main__":

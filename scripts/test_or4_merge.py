@@ -1183,9 +1183,16 @@ class Hardening(unittest.TestCase):
     def test_main_unmoved_runs_immediately_before_put(self):
         with open(SCRIPT) as f:
             lines = [ln for ln in f.read().splitlines() if ln.strip() and not ln.lstrip().startswith("#")]
-        i = next(k for k, ln in enumerate(lines) if "gh api -X PUT" in ln)
-        self.assertEqual(lines[i - 1].strip(), 'main_unmoved "$apimain" || exit 1')
-        self.assertIn('[ $fail = 0 ] || { echo "NOT MERGED"; exit 1; }', lines[i - 2])
+        # v3.7: exactly two PUTs: ccr/auto_merge (MERGE_MODE=queue) inside an if-block that starts right after main_unmoved and always
+        # exits, then the REST merge PUT right after that block
+        q, r = [k for k, ln in enumerate(lines) if "gh api -X PUT" in ln]
+        self.assertIn("/ccr/auto_merge -f merge_method=squash", lines[q]); self.assertIn("/merge -f merge_method=squash", lines[r])
+        self.assertTrue(lines[q - 1].strip().startswith('if [ "${MERGE_MODE:-rest}" = queue ]; then'), lines[q - 1])
+        self.assertEqual(lines[q - 2].strip(), 'main_unmoved "$apimain" || exit 1')
+        self.assertIn('[ $fail = 0 ] || { echo "NOT MERGED"; exit 1; }', lines[q - 3])
+        self.assertEqual(r - q, 3, lines[q:r + 1])
+        self.assertTrue(lines[q + 1].strip().startswith('echo "ENQUEUED') and lines[q + 1].rstrip().endswith("; exit 0"), lines[q + 1])
+        self.assertEqual(lines[q + 2].strip(), "fi")
 
     def test_or4_repo_guard_precedes_any_command(self):
         with open(SCRIPT) as f:

@@ -8,7 +8,7 @@ import { join } from 'node:path';
 
 process.env.JOURNEY_BASE_URL ??= 'http://127.0.0.1:3104';
 process.env.JOURNEY_EVIDENCE_DIR ??= mkdtempSync(join(tmpdir(), 'diag-'));
-const { attachLog, stripUrl, Journey } = await import('../journeys/lib.mjs');
+const { attachLog, stripUrl, redactQueries, Journey } = await import('../journeys/lib.mjs');
 const { makeDemo } = await import('../journeys/j9-demo-signed-out.mjs');
 
 const failedReq = (method, url, errorText) => ({ method: () => method, url: () => url, failure: () => (errorText === undefined ? null : { errorText }) });
@@ -68,4 +68,16 @@ test('makeDemo: an upload timeout keeps the log, shoots the page, saves its text
   assert.deepEqual(r.setup_log.failed, log.failed);
   assert.deepEqual(r.failed_requests, []);
   assert.ok(r.notes.some((n) => /makeDemo failed: Error: TimeoutError/.test(n)));
+});
+
+test('console and pageerror text lose presigned query strings (public evidence)', () => {
+  const page = new EventEmitter();
+  const log = { console: [], http: [], failed: [] };
+  attachLog(page, log);
+  const u = 'http://127.0.0.1:54322/b/_input.mp3?X-Amz-Credential=test%2Fx&X-Amz-Signature=SECRET';
+  page.emit('console', { type: () => 'error', text: () => `Refused to connect to ${u} because CSP` });
+  page.emit('pageerror', new Error(`XMLHttpRequest cannot load ${u}`));
+  assert.deepEqual(log.console, ['Refused to connect to http://127.0.0.1:54322/b/_input.mp3? because CSP', 'pageerror: Error: XMLHttpRequest cannot load http://127.0.0.1:54322/b/_input.mp3?']);
+  assert.ok(!JSON.stringify(log).includes('SECRET'));
+  assert.equal(redactQueries('no url here?x=1'), 'no url here?x=1');
 });

@@ -121,11 +121,16 @@ export function stripUrl(raw) {
   }
 }
 
+/** Console text can quote a presigned URL (WebKit does); drop every query string before it is kept. */
+export function redactQueries(text) {
+  return String(text).replace(/(https?:\/\/[^\s"'?#]*)\?[^\s"']*/g, '$1?');
+}
+
 export function attachLog(page, log) {
   page.on('console', (m) => {
-    if (m.type() === 'error') log.console.push(m.text().slice(0, 300));
+    if (m.type() === 'error') log.console.push(redactQueries(m.text()).slice(0, 300));
   });
-  page.on('pageerror', (e) => log.console.push(`pageerror: ${String(e).slice(0, 300)}`));
+  page.on('pageerror', (e) => log.console.push(`pageerror: ${redactQueries(String(e)).slice(0, 300)}`));
   page.on('response', (r) => {
     if (r.status() >= 400) log.http.push(`${r.status()} ${r.request().method()} ${r.url().replace(/X-Amz-[^&]+/g, '')}`.slice(0, 200));
   });

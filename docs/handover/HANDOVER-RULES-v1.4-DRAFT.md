@@ -31,13 +31,19 @@ Review file format (unchanged): line 1 `VERDICT: PASS <n> HEAD <sha7>`; line 2 `
 - The apps/** freeze is gone (FREEZE_END 2026-11-30T17:00Z passed, #607). `ALLOW_WINDOW` is obsolete and ignored; no handover or brief should tell a session to set it.
 - No merges from the Mac (the credits-bridge Mac lane). Merges run only from the cloud/Linux orchestrator through `scripts/session-merge.sh`.
 
-### Merge gate v2 commands (PENDING #625, not yet on main; do not rely on until #625 merges)
-- `session-merge.sh prepare <pr> <sha>`: no claim; update-branch plus PR CI.
-- `session-merge.sh watch <sha>`: background main-CI watch that posts `MAINCI <tag> <sha> green|RED|unknown` on #414. MAINCI lines need no ACK.
-- Exit 14: main CI not green yet, or the head moved (rerun). Exit 15: main is RED, STOP ALL MERGES.
-- `REDFIX=<full head sha>` only for PRs titled "Revert " or "fix(main-red)".
-- Env: `MAINCI_WATCH`, `BASE_WAIT_SECS`.
-- Until #625 merges, v1.5 behaviour (foreground watch) is current.
+### Merge gate v2 commands (session-merge.sh v2.1, on `v3/main` since #625)
+- `session-merge.sh prepare <pr> <sha>`: no claim, no #414 post; update-branch if behind plus PR CI. Exit 0 green, 5 update-branch / head is not the reviewed sha or a descendant, 6 PR CI, 11 GitHub unreadable.
+- `session-merge.sh watch <sha>`: waits for that commit's CI and posts `MAINCI <tag> <sha> green|RED|unknown <detail>` on #414 (also appended to `$BASE/mainci.log`). Exit 0 green, 9 RED, 10 unknown/timeout, 11 MAINCI post failed. MAINCI lines need no ACK. The merge run starts it detached and RELEASEs at once.
+- Exit 14: `v3/main` head CI not complete+green at the merge step (pending, unreadable or wait timed out, REDFIX head not complete, or `v3/main` moved before the real gate; RELEASEd, not merged: re-run). Exit 15: `v3/main` RED: claim refused, or merge step refused after a RELEASE; STOP ALL MERGES (M-5); only the fix/revert PR runs, with `REDFIX=<head sha>`.
+- `REDFIX=<full head sha>` waives the red of the current `v3/main` head for the M-5 fix/revert PR only; the PR title must start with "Revert " or "fix(main-red)" (else exit 15).
+- Env: `MAINCI_WATCH=bg|fg` (default bg; fg keeps the v1.x foreground watch, exit 9/10), `BASE_WAIT_SECS` (default `CI_WATCH_SECS`).
+
+### Tightenings from session 26A (source: LEDGER-26A)
+- **Ledger times:** a ledger row's time comes from `date -u` run inside the same command that writes the row, never an estimate (26A rows 14 and 20 were corrections for estimated times).
+- **Shared clone, explicit SHAs:** parallel agents sharing one clone use explicit SHAs (`git archive <sha>`, `git worktree add <path> <sha>`), never `FETCH_HEAD`: concurrent fetches overwrite it (26A reviewers hit this).
+- **Author worktrees:** authors work in their own `git worktree` under `mktemp -d`, not in the shared clone.
+- **Truncation tests:** tests for string truncation use non-uniform strings (e.g. `"a"*200 + "b"*300`); uniform strings let a `[:200]` to `[-200:]` mutant survive (26A: #693, #698).
+- **Typed per-session grants:** a per-session typed Jon line (e.g. N2, LEDGER-25A row 139, which let 26A dispatch the worker deploy 12-04..12-06) can grant that session an action AGENTS.md otherwise reserves. Record it in the ledger and name it in the deploy VERIFY row. It does not change the standing AGENTS.md D-7/A2 deploy-owner rule; loosening that rule needs Jon's own line.
 
 ### Running agents (AG)
 - AG7 block unchanged (verbatim in `AGENTS.md` "Running agents").
@@ -64,5 +70,5 @@ Fable is rate-limited until Fri 2026-12-04 1pm Vancouver, and haiku stands in un
 
 ## Changelog
 
-- **v1.4 (2026-12-01, DRAFT, 26C):** A/B merge time blocks removed (#619, session-merge v1.5), only DEPLOY slots 18:00-18:30Z and 23:00-23:30Z; apps/** freeze gone (#607), `ALLOW_WINDOW` obsolete; haiku reviewer scope lessons (release-ops on Linux, reviewer-haiku plus AG7 block on Mac); GraphQL-blocked REST commands; server-restart lesson; fable availability from 12-04; gate v2 commands (`prepare`, `watch`, MAINCI, exit 14/15, `REDFIX`) recorded as PENDING #625; credits-bridge/Mac memory limits (one subagent at a time, no Playwright/browsers/full suites, max 2 mutant copies, delete copies); no merges from the Mac. Needs Jon's typed line and two reviews.
+- **v1.4 (2026-12-01, DRAFT, 26C):** A/B merge time blocks removed (#619, session-merge v1.5), only DEPLOY slots 18:00-18:30Z and 23:00-23:30Z; apps/** freeze gone (#607), `ALLOW_WINDOW` obsolete; haiku reviewer scope lessons (release-ops on Linux, reviewer-haiku plus AG7 block on Mac); GraphQL-blocked REST commands; server-restart lesson; fable availability from 12-04; gate v2 commands (`prepare`, `watch`, MAINCI, exit 14/15, `REDFIX`) recorded as current (session-merge v2.1, #625); 26A tightenings (ledger times from `date -u`, explicit SHAs not FETCH_HEAD, author worktrees, non-uniform truncation tests, typed per-session grants; source LEDGER-26A); credits-bridge/Mac memory limits (one subagent at a time, no Playwright/browsers/full suites, max 2 mutant copies, delete copies); no merges from the Mac. Needs Jon's typed line and two reviews.
 - **v1.3 (2026-11-30, 25A):** see the v1.3 file.

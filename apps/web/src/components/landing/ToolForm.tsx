@@ -32,9 +32,10 @@ import { MAX_TRACK_SEC, PLAYABLE_STEMS } from '@/lib/play/types';
 import { isFinalStartRefusal, startRefusalMessage } from '@/lib/error-copy';
 import { Ic } from './Icons';
 
+const MAX_TRACK_MIN = Math.floor(MAX_TRACK_SEC / 60);
+
 /** The mixer order (lib/play/types.ts). A phone always asks for all six. */
 const STEM_ORDER: readonly string[] = PLAYABLE_STEMS;
-const MAX_TRACK_MIN = Math.floor(MAX_TRACK_SEC / 60);
 /** Below the landing's 760px breakpoint there is no stem picker: every stem is sent. */
 const PHONE_QUERY = '(max-width: 759px)';
 
@@ -367,7 +368,7 @@ export function ToolForm({ deps = browserDeps }: { deps?: ToolFormDeps } = {}) {
           setPhase({ kind: 'failed', head: 'The upload didn’t finish.', body: e instanceof Error ? e.message : 'Please try again.' });
           return false;
         }
-        setPhase({ kind: 'busy', ...base, now: null, done: 'sending', pct: 100, label: 'Starting…', msg: 'File sent. Starting your job…' });
+        setPhase({ kind: 'busy', ...base, now: null, done: 'sending', pct: 100, label: 'Starting…', msg: 'File sent. Starting your song…' });
         const job = await postJson<{ id: string }>('/api/jobs', {
           jobId: pres.jobId,
           uploadKey: pres.key,
@@ -376,7 +377,7 @@ export function ToolForm({ deps = browserDeps }: { deps?: ToolFormDeps } = {}) {
         }, deps.fetch);
         jobId = job.id;
       } else {
-        setPhase({ kind: 'busy', ...base, now: null, pct: 100, label: 'Starting…', msg: 'Starting your job…' });
+        setPhase({ kind: 'busy', ...base, now: null, pct: 100, label: 'Starting…', msg: 'Starting your song…' });
         const job = await postJson<{ id: string; existing?: boolean }>('/api/jobs', { url: canonicalUrl, stems: sendStems }, deps.fetch);
         jobId = job.id;
         existing = job.existing === true;
@@ -394,7 +395,7 @@ export function ToolForm({ deps = browserDeps }: { deps?: ToolFormDeps } = {}) {
     } catch (e) {
       setPhase({
         kind: 'failed',
-        head: 'We couldn’t start that job.',
+        head: 'We couldn’t start that song.',
         body: e instanceof Error ? e.message : 'Something went wrong. Please try again.',
         final: e instanceof ApiError && e.final,
       });
@@ -422,7 +423,7 @@ export function ToolForm({ deps = browserDeps }: { deps?: ToolFormDeps } = {}) {
    * storage that will not keep the link: FAIL CLOSED with a retry; never an anonymous link job.
    */
   async function submitLink(canonical: string, sendStems: readonly string[]) {
-    setPhase({ kind: 'busy', isFile: false, done: null, now: null, pct: 0, label: 'Starting…', msg: 'Starting your job…' });
+    setPhase({ kind: 'busy', isFile: false, done: null, now: null, pct: 0, label: 'Starting…', msg: 'Starting your song…' });
     const signedIn = await signedInNow(deps);
     if (signedIn === true) {
       await runJob(canonical, sendStems);
@@ -724,11 +725,14 @@ export function ToolForm({ deps = browserDeps }: { deps?: ToolFormDeps } = {}) {
           {file && notice ? notice : ''}
         </p>
         <p className="sr-only" id="picked-live" aria-live="polite">{live}</p>
-        <p className="hint" id="source-help">
-          {YOUTUBE_INPUT_ENABLED
-            ? 'A public YouTube link, or an audio or video file up to 200\u00a0MB.'
-            : 'YouTube links are paused right now. Upload an audio or video file up to 200\u00a0MB.'}
-        </p>
+        {/* Design audit #9: no helper under the input while YouTube links work (the label, the
+            placeholder and "Or choose a file" say it; the 200 MB cap is in the "too large" error).
+            The pause notice stays: it is state, not small print. */}
+        {!YOUTUBE_INPUT_ENABLED && (
+          <p className="hint" id="source-help">
+            YouTube links are paused right now. Upload an audio or video file.
+          </p>
+        )}
         <p className="error" id="source-error" role="alert" hidden={!errText}>
           <Ic name="alert" />
           <span>
@@ -803,7 +807,7 @@ export function ToolForm({ deps = browserDeps }: { deps?: ToolFormDeps } = {}) {
       </button>
 
       <div className="job" id="job" hidden={phase.kind === 'idle'}>
-        <ol className="job-stages mono" id="job-stages" aria-label="Job stages" hidden={phase.kind === 'done'}>
+        <ol className="job-stages mono" id="job-stages" aria-label="Steps" hidden={phase.kind === 'done'}>
           {STAGES.map((s, i) => {
             const isFile = phase.kind === 'busy' && phase.isFile;
             const cur = phase.kind === 'busy' && phase.now ? STAGES.indexOf(phase.now) : -1;
@@ -835,12 +839,12 @@ export function ToolForm({ deps = browserDeps }: { deps?: ToolFormDeps } = {}) {
             <>
               <p className="job-h">
                 <Ic name="done" />
-                Job started
+                Song started
               </p>
-              <p>Opening the job page. The player opens there when the last stage finishes.</p>
+              <p>Opening your song. The player opens there when the last stage finishes.</p>
               <div className="job-actions">
                 <a className="btn btn-secondary" href={`/jobs/${phase.jobId}`} ref={jobLinkRef}>
-                  Open your job
+                  Open your song
                 </a>
                 <button type="button" className="btn btn-ghost" onClick={cutAnother}>
                   Start a new song
@@ -852,10 +856,13 @@ export function ToolForm({ deps = browserDeps }: { deps?: ToolFormDeps } = {}) {
       </div>
 
       <p className="hint cta-note">
-        {/* C-14: no processing-time figure (see FAQ.time in faq.tsx for why). The length cap is
-            MAX_TRACK_SEC (lib/play/types.ts). A4: true on a phone and a computer alike; a signed-out
-            LINK signs in first (lib/pending-link.ts), and the demo songs need no account. */}
-        Uses the first {MAX_TRACK_MIN}&nbsp;minutes of any song; a longer one is trimmed on our end. Free account to play your own songs. Use audio you have the rights to.
+        {/* Design audit #9 cut the small print to a line, and R1 put back the one sentence that must
+            come BEFORE the song is spent: a long link or a file the browser cannot measure is trimmed
+            to MAX_TRACK_MIN minutes, and its only other notice (the picked-file notice, the song
+            page's TrimNote) comes after the choice or after the spend. Wording is short on purpose.
+            The rights sentence is legal and stays. A signed-out LINK signs in first
+            (lib/pending-link.ts), and the demo songs need no account. */}
+        Long songs: we use the first {MAX_TRACK_MIN}&nbsp;minutes. Free account to play your own songs. Use audio you have the rights to.
       </p>
     </form>
   );

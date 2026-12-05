@@ -27,13 +27,14 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import ts from 'typescript';
 import React from 'react';
 import { withDom, setNativeValue } from './helpers/dom.mjs';
+import { withTZ } from './helpers/with-tz.mjs';
 
 const WEB = join(dirname(fileURLToPath(import.meta.url)), '..');
 // The LoopResults recorder writes here. Created at module scope, OUTSIDE any
 // withDom(), so the harness's global-pollution check does not see it appear.
 globalThis.__loopResultsMounts = [];
 const real = (p) => pathToFileURL(join(WEB, p)).href;
-async function loadLoopsView() {
+async function loadLoopsModule() {
   const cache = join(WEB, 'node_modules/.cache');
   mkdirSync(cache, { recursive: true });
   const outDir = mkdtempSync(join(cache, 'loops-view-'));
@@ -75,8 +76,9 @@ async function loadLoopsView() {
   assert.deepEqual(unknown, [], `LoopsView imports ${unknown.join(', ')}, which this loader does not map`);
   const out = join(outDir, 'LoopsView.mjs');
   writeFileSync(out, js);
-  return (await import(pathToFileURL(out).href)).default;
+  return await import(pathToFileURL(out).href);
 }
+const loadLoopsView = async () => (await loadLoopsModule()).default;
 
 // ── fixtures: literal times, never recomputed with the module's helpers ────
 const NOW = Date.parse('2026-11-14T12:00:00.000Z');
@@ -371,7 +373,8 @@ test('library: a subscriber\'s song older than 24 hours is listed OPEN, by the s
     assert.equal(paid.getAttribute('data-open'), 'true');
     assert.match(paid.textContent, /loops close in 40 days/);
     // Free's browser-only old song keeps its 24-hour clock.
-    const old = rows.find((r) => r.textContent.includes(OLD.slice(0, 8)));
+    // (the browser's own entries carry no label, so they read "Your song"; the closed one is the old one)
+    const old = rows.find((r) => r.getAttribute('data-open') === 'false' && r.textContent.includes('Your song'));
     assert.equal(old.getAttribute('data-open'), 'false');
   });
 });
@@ -477,3 +480,143 @@ for (const chordsOff of [false, true]) {
     });
   });
 }
+
+// ── design audit #12: no raw URL, video ID or id slice in the picker or its heading ──
+const YT_ID = 'dQw4w9WgXcQ';
+
+test('#12 picker: a song with no label reads "Your song", never a slice of its id', async () => {
+  const LoopsView = await loadLoopsView();
+  const { deps } = harness({ songs: SONGS });
+  await withDom(async (dom) => {
+    await dom.mount(React.createElement(LoopsView, { deps }));
+    await settle(dom);
+    const rows = dom.findAll('[data-testid="lp-song"]');
+    assert.equal(rows.length, 2);
+    for (const r of rows) {
+      assert.equal(r.querySelector('.lp-song-id').textContent, 'Your song');
+      assert.doesNotMatch(r.textContent, /aaaaaaaa|bbbbbbbb|…/);
+    }
+  });
+});
+
+test('#12 songFromLibrary: a link song with no title is "YouTube song", a titled one keeps its title', async () => {
+  const { songFromLibrary } = await loadLoopsModule();
+  const at = '2026-11-14T10:00:00.000Z';
+  const base = { id: FRESH, created_at: at, expires_at: '2026-11-15T10:00:00.000Z' };
+  for (const url of [`https://www.youtube.com/watch?v=${YT_ID}`, `https://youtu.be/${YT_ID}`]) {
+    const label = songFromLibrary({ ...base, youtube_url: url }).label;
+    assert.equal(label, 'YouTube song', url);
+    assert.doesNotMatch(label, /https?:|youtu|dQw4/);
+  }
+  assert.equal(songFromLibrary({ ...base, title: 'Lucky Ticket', youtube_url: `https://youtu.be/${YT_ID}` }).label, 'Lucky Ticket');
+  assert.equal(songFromLibrary({ ...base, original_filename: 'my-song.mp3' }).label, 'my-song.mp3');
+  assert.equal(songFromLibrary(base).label, 'Your song', 'no title, file or link: never the id');
+});
+
+test('#12 heading: the picked song is named by title, file or "YouTube song"; "Your song" while it loads; never an id', async () => {
+  const LoopsView = await loadLoopsView();
+  const picked = async (job) => {
+    const { deps } = harness({ songs: [{ id: FRESH, at: NOW - 2 * HOUR }], jobs: { [FRESH]: { kind: 'ok', job } } });
+    let text = '';
+    await withDom(async (dom) => {
+      await dom.mount(React.createElement(LoopsView, { deps }));
+      await settle(dom);
+      await dom.act(() => dom.findAll('[data-testid="lp-song"]')[0].click());
+      await settle(dom);
+      text = dom.find('#lp-job-h').textContent;
+    });
+    return text;
+  };
+  const job = doneJob(FRESH, [loopRow('a', false)]);
+  assert.equal(await picked({ ...job, title: 'Lucky Ticket' }), 'Lucky Ticket');
+  assert.equal(await picked(job), 'a-song.mp3');
+  assert.equal(await picked({ ...job, original_filename: null, youtube_url: `https://www.youtube.com/watch?v=${YT_ID}` }), 'YouTube song');
+  assert.equal(await picked({ ...job, original_filename: null }), 'Your song');
+  // While the song is still loading there is nothing to name it by yet.
+  const never = { listSongs: () => [{ id: FRESH, at: NOW - 2 * HOUR }], fetchJob: () => new Promise(() => {}), fetchStemsState: async () => 'ready', setUrl() {}, now: () => NOW };
+  await withDom(async (dom) => {
+    await dom.mount(React.createElement(LoopsView, { deps: never }));
+    await settle(dom);
+    await dom.act(() => dom.findAll('[data-testid="lp-song"]')[0].click());
+    await settle(dom);
+    const h = dom.find('#lp-job-h').textContent;
+    assert.equal(h, 'Your song');
+    assert.doesNotMatch(h, /aaaaaaaa|…/);
+  });
+});
+
+test('#12 two untitled "YouTube song" rows are told apart: the added time is shown to the minute', async () => {
+  const LoopsView = await loadLoopsView();
+  const MIN = 60 * 1000;
+  const A = NOW - (3 * 60 + 10) * MIN;
+  const B = NOW - (3 * 60 + 40) * MIN;
+  const { deps } = harness({ songs: [] });
+  const lib = {
+    kind: 'ok',
+    songs: [
+      { id: FRESH, at: A, expiresAtMs: NOW + 20 * HOUR, label: 'YouTube song' },
+      { id: OLD, at: B, expiresAtMs: NOW + 20 * HOUR, label: 'YouTube song' },
+    ],
+  };
+  await withDom(async (dom) => {
+    await dom.mount(React.createElement(LoopsView, { deps: libraryDeps(deps, lib) }));
+    await settle(dom);
+    const rows = dom.findAll('[data-testid="lp-song"]');
+    assert.equal(rows.length, 2);
+    const names = rows.map((r) => r.querySelector('.lp-song-id').textContent);
+    assert.deepEqual(names, ['YouTube song', 'YouTube song']);
+    const when = rows.map((r) => r.querySelector('[data-testid="lp-song-when"]').textContent.replace(/\s+/g, ' ').trim());
+    // The coarse part is the same for both (that was the defect) ...
+    assert.ok(when.every((w) => w.startsWith('split 3 hours ago · ')), when.join(' | '));
+    // ... the added time is what differs, to the minute, in the visitor's own zone (pinned, not the machine's).
+    assert.notEqual(when[0], when[1]);
+    assert.match(when[0], /· [A-Z][a-z]{2} \d{1,2}, \d{1,2}:\d{2}\s?[AP]M$/);
+  });
+  // 2026-11-14T08:50Z and 08:20Z, as three visitors in three zones read them (fixed offsets, so the
+  // strings are literal and the same on a UTC runner and on a laptop).
+  const flat = (t) => t.replace(/\s+/g, ' ').trim();
+  for (const [zone, wantA, wantB] of [
+    ['Asia/Kolkata', 'Nov 14, 2:20 PM', 'Nov 14, 1:50 PM'],
+    ['Pacific/Honolulu', 'Nov 13, 10:50 PM', 'Nov 13, 10:20 PM'],
+    ['UTC', 'Nov 14, 8:50 AM', 'Nov 14, 8:20 AM'],
+  ]) {
+    await withTZ(zone, () =>
+      withDom(async (dom) => {
+        await dom.mount(React.createElement(LoopsView, { deps: libraryDeps(deps, lib) }));
+        await settle(dom);
+        const when = dom.findAll('[data-testid="lp-song"]').map((r) => flat(r.querySelector('[data-testid="lp-song-when"]').textContent));
+        assert.deepEqual(when, [`split 3 hours ago · ${wantA}`, `split 3 hours ago · ${wantB}`], zone);
+      }),
+    );
+  }
+});
+
+test('"split N ago" and "loops close in N": hours up to 47, days from 48 (a paid library holds songs for weeks)', async () => {
+  const LoopsView = await loadLoopsView();
+  const MIN = 60 * 1000;
+  const { deps } = harness({ songs: [] });
+  const ids = ['d1', 'd2', 'd3', 'd4', 'd5', 'd6'].map((p, i) => `${p}${'0'.repeat(6)}-0000-4000-8000-00000000000${i}`);
+  const cases = [
+    // [age of the song, time left, "split ..." , "loops close ..."]
+    [(47 * 60 + 59) * MIN, (47 * 60 + 59) * MIN, 'split 47 hours ago', 'loops close in 47 hours'],
+    [48 * 60 * MIN, 48 * 60 * MIN, 'split 2 days ago', 'loops close in 2 days'],
+    [50 * 60 * MIN, 30 * 60 * MIN, 'split 2 days ago', 'loops close in 30 hours'],
+    [24 * 60 * MIN, 24 * 60 * MIN, 'split 24 hours ago', 'loops close in 24 hours'],
+    [(23 * 60 + 59) * MIN, 25 * 60 * MIN, 'split 23 hours ago', 'loops close in 25 hours'],
+    [10 * 24 * 60 * MIN, 40 * 24 * 60 * MIN, 'split 10 days ago', 'loops close in 40 days'],
+  ];
+  const lib = { kind: 'ok', songs: cases.map(([age, left], i) => ({ id: ids[i], at: NOW - age, expiresAtMs: NOW + left, label: `song ${i}` })) };
+  await withDom(async (dom) => {
+    await dom.mount(React.createElement(LoopsView, { deps: libraryDeps(deps, lib) }));
+    await settle(dom);
+    const rows = dom.findAll('[data-testid="lp-song"]');
+    assert.equal(rows.length, cases.length);
+    cases.forEach(([, , split, closes], i) => {
+      const row = rows.find((r) => r.querySelector('.lp-song-id').textContent === `song ${i}`);
+      assert.ok(row, `song ${i}`);
+      const text = row.textContent.replace(/\s+/g, ' ');
+      assert.ok(text.includes(`${split} ·`), `${split} | ${text}`);
+      assert.ok(text.includes(closes), `${closes} | ${text}`);
+    });
+  });
+});

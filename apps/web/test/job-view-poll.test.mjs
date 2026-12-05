@@ -317,7 +317,9 @@ test('the harness really runs the effect: a healthy job reaches the page from a 
     async (p) => {
       assert.equal(p.fetchCount, 1, 'the effect did not call fetch on mount');
       assert.ok(p.has(PROGRESS), 'a healthy job does not render progress');
-      assert.match(p.text(), /Processing…/);
+      // Design audit #8: the one status line belongs to JobProgress (stubbed here, tested in
+      // job-progress-copy.test.mjs); the page adds no second "Processing…" of its own.
+      assert.doesNotMatch(p.text(), /Processing…/);
       await p.advance(POLL_MS);
       assert.equal(p.fetchCount, 2, 'the effect did not re-arm its timer at POLL_MS');
       await p.advance(5 * POLL_MS);
@@ -503,7 +505,7 @@ test('THE BETA BLOCKER: a job queued 21 minutes behind one other job is left alo
     async (p) => {
       await p.advance(21 * MIN);
       assert.equal(p.has(STALLED), false, 'a healthy queued job is being called stalled');
-      assert.match(p.text(), /Processing…/, 'a healthy queued job should still show progress');
+      assert.ok(p.has(PROGRESS), 'a healthy queued job should still show progress');
       await p.advance(60 * MIN);
       assert.equal(p.has(STALLED), false, 'still healthy at 81 minutes: one job ahead can take 74');
     },
@@ -591,7 +593,8 @@ test('a 404 stops the poll and says the job is gone', async () => {
   await drive(
     () => ({ status: 404, body: { error_code: 'NOT_FOUND' } }),
     async (p) => {
-      assert.match(p.text(), /find that job/);
+      assert.match(p.text(), /We couldn't find that song\./);
+      assert.doesNotMatch(p.text(), /\bjob\b/i, 'a missing song still says job');
       assert.equal(p.has(UNREACHABLE), false, 'a 404 is "gone", not "unreachable"');
       const at = p.fetchCount;
       await p.advance(20 * SLOW_POLL_MS);

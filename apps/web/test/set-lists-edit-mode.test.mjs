@@ -367,6 +367,27 @@ test('#7 Move while a take-out is pending: DELETE first, then one PUT of the ord
   });
 });
 
+test('#7 Move DOWN while the take-out below is pending: the DELETE goes, no PUT to nowhere, no "Moved" line', async () => {
+  await withDom(async (dom) => {
+    const f = stubServer(items3().slice(0, 2)); // Wonderwall, Creep
+    const t = timers();
+    try {
+      await dom.mount(React.createElement(SetListView, { id: LIST, schedule: t.schedule }));
+      await dom.act();
+      await dom.act(() => edit(dom).click());
+      await dom.act(() => rows(dom)[1].querySelector('[data-remove]').click()); // Creep pending
+      await dom.act(() => rows(dom)[0].querySelector('[data-move="down"]').click()); // Wonderwall down: Creep is last, then gone
+      await dom.act();
+      assert.deepEqual(f.calls.filter((c) => c.method !== 'GET').map((c) => [c.method, c.body]), [['DELETE', { item_id: ID(1) }]]);
+      assert.deepEqual(rows(dom).map((r) => r.dataset.item), [ID(0)]);
+      assert.equal(dom.find('[data-testid="set-notice"]').textContent, 'Took Creep out of this list. The song is still in your library.');
+    } finally {
+      f.restore();
+      await dom.unmountAll();
+    }
+  });
+});
+
 test('#7 a drag that starts while a take-out is pending sends the take-out and does not start', async () => {
   await withDom(async (dom) => {
     const f = stubServer(items3());

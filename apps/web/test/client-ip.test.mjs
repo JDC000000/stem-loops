@@ -85,6 +85,13 @@ test('numeric-prefix hops use parseInt semantics', async () => {
   assert.equal(await ipOf({ TRUSTED_PROXY_HOPS: '2abc' }, xff('a, b, c')), 'b');
 });
 
+test('hops are parsed as base 10 (a two-digit value is not read in a smaller base)', async () => {
+  const chain = xff('a, b, c, d, e, f, g, h, i, j, k');
+  // base 10: hops=10 -> 10th from the right = 'b'; base 9 would give 9 -> 'c'; base 16 would give 16 -> fallthrough
+  assert.equal(await ipOf({ TRUSTED_PROXY_HOPS: '10' }, chain), 'b');
+  assert.equal(await ipOf({ TRUSTED_PROXY_HOPS: '11' }, chain), 'a');
+});
+
 test('XFF shorter than hops falls through to x-real-ip', async () => {
   const r = xff('a, b', { 'x-real-ip': '4.4.4.4' });
   assert.equal(await ipOf({ TRUSTED_PROXY_HOPS: '3' }, r), '4.4.4.4');

@@ -6,7 +6,7 @@
 // no sleeps. resend-confirmation-route.test.mjs covers the limiter through the route; this file
 // pins the boundaries, Retry-After rounding, key normalisation, clock skew and the 10_000-key bound.
 
-import { test } from 'node:test';
+import { test, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
@@ -418,4 +418,26 @@ test('each load gets its own empty module state', async () => {
   const b = await load();
   assert.equal(b.admitResendEmail('a@x.com', 0), true);
   assert.equal(b.resendIpRetryAfterSec('1.1.1.1', 0), 1);
+});
+
+// ---------------------------------------------------------------- default clock
+
+test('default clock: with no `now` argument all three entry points use Date.now()', async () => {
+  const m = await load();
+  const clock = mock.method(Date, 'now', () => 9_000_000);
+  try {
+    for (let i = 0; i < 5; i++) assert.equal(m.admitResendIp('9.9.9.9'), true);
+    assert.equal(m.admitResendIp('9.9.9.9'), false);
+    assert.equal(m.resendIpRetryAfterSec('9.9.9.9'), 600);
+    assert.equal(m.admitResendEmail('a@b.c'), true);
+    assert.equal(m.admitResendEmail('a@b.c'), false);
+    clock.mock.mockImplementation(() => 9_000_000 + EMAIL_WINDOW - 1);
+    assert.equal(m.admitResendEmail('a@b.c'), false);
+    clock.mock.mockImplementation(() => 9_000_000 + EMAIL_WINDOW);
+    assert.equal(m.admitResendEmail('a@b.c'), true);
+    clock.mock.mockImplementation(() => 9_000_000 + WINDOW);
+    assert.equal(m.admitResendIp('9.9.9.9'), true, 'IP window reset at +WINDOW');
+  } finally {
+    clock.mock.restore();
+  }
 });

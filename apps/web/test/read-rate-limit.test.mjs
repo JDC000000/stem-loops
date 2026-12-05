@@ -1,7 +1,7 @@
 // Pins apps/web/src/lib/read-rate-limit.ts (per-IP job-read limiter, JOB_READ_RATE_LIMIT).
 // Deterministic: explicit `now`, no wall clock, no sleeps.
 
-import { test, beforeEach, afterEach } from 'node:test';
+import { test, beforeEach, afterEach, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
@@ -226,4 +226,21 @@ test('a reset at capacity does not evict other live keys', () => {
   assert.equal(lib.admitJobRead('A', 60_000), true);
   assert.equal(lib.admitJobRead('f0', 60_000), false);
   assert.equal(lib.admitJobRead('f1', 60_000), false);
+});
+
+test('default clock: with no `now` argument the window is anchored to Date.now()', () => {
+  process.env.JOB_READ_RATE_LIMIT = '1';
+  const clock = mock.method(Date, 'now', () => 5_000_000);
+  try {
+    assert.equal(lib.admitJobRead('d'), true);
+    assert.equal(lib.admitJobRead('d'), false);
+    assert.equal(lib.jobReadRetryAfterSec('d'), 60);
+    clock.mock.mockImplementation(() => 5_000_000 + 59_999);
+    assert.equal(lib.admitJobRead('d'), false, 'still the same window at +59_999');
+    assert.equal(lib.jobReadRetryAfterSec('d'), 1);
+    clock.mock.mockImplementation(() => 5_000_000 + 60_000);
+    assert.equal(lib.admitJobRead('d'), true, 'new window at +60_000');
+  } finally {
+    clock.mock.restore();
+  }
 });

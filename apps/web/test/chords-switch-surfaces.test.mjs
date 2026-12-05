@@ -348,6 +348,8 @@ test('numeric claims: every hour and day figure on /help, /terms, /privacy, llms
 // NEW song, gate it on the switch; if it renders a job's own chord data or a disclosure, update the
 // count and say why in the reason.
 const ALLOW = {
+  'src/app/admin/kpi/KpiView.tsx': [2, 'Jon-only /admin/kpi: "Chord edits" count labels, admin copy, no promise to a user'],
+  'src/lib/admin/kpi.ts': [4, 'Jon-only /admin/kpi aggregates: the chord_edits table name in SQL and field names, no copy'],
   // the player and its chord track: render THE JOB'S OWN chord data, or "No chords for this song."
   'src/components/ChordOverlay.tsx': [27, 'player chord track: testids, aria-labels and pickers for the job\'s own chords'],
   'src/components/ChordOverlay.helpers.ts': [26, 'player chord track helpers: labels for the job\'s own chord runs ("No chord", "Unknown chord", kind === \'chord\'); +1 QW-9 not_attempted copy, shown only on a job with no chords'],

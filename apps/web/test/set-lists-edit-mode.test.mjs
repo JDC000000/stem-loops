@@ -367,6 +367,27 @@ test('#7 Move while a take-out is pending: DELETE first, then one PUT of the ord
   });
 });
 
+test('#7 Move UP while the pending take-out is refused: no PUT, the error line stays', async () => {
+  await withDom(async (dom) => {
+    const f = stubServer(items3(), { deleteStatus: 500 });
+    const t = timers();
+    try {
+      await dom.mount(React.createElement(SetListView, { id: LIST, schedule: t.schedule }));
+      await dom.act();
+      await dom.act(() => edit(dom).click());
+      await dom.act(() => rows(dom)[0].querySelector('[data-remove]').click());
+      await dom.act(() => rows(dom)[1].querySelector('[data-move="up"]').click());
+      await dom.act();
+      await dom.act();
+      assert.deepEqual(f.calls.filter((c) => c.method !== 'GET').map((c) => c.method), ['DELETE']);
+      assert.equal(dom.find('[data-testid="set-notice"]').textContent, 'We could not take that song out. Please try again.');
+    } finally {
+      f.restore();
+      await dom.unmountAll();
+    }
+  });
+});
+
 test('#7 Move DOWN while the take-out below is pending: the DELETE goes, no PUT to nowhere, no "Moved" line', async () => {
   await withDom(async (dom) => {
     const f = stubServer(items3().slice(0, 2)); // Wonderwall, Creep

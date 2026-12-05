@@ -364,7 +364,7 @@ jobs:
         # the token that MERGES, so a moved tag would be code execution with
         # merge rights. Resolved with `git ls-remote` on 2026-11-22; v2 and
         # v2.2.2 point at the same commit, so this is a no-op for behaviour.
-        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           app-id: ${{ secrets.APP_ID }}
           private-key: ${{ secrets.APP_PRIVATE_KEY }}
@@ -522,7 +522,7 @@ jobs:
       - name: Remove labels and comment
         # Pinned to a full commit SHA (§11 R5). v7 and v7.1.0 point at the
         # same commit (git ls-remote, 2026-11-22), so behaviour is unchanged.
-        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
             const { owner, repo } = context.repo;

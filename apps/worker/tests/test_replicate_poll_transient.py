@@ -279,15 +279,27 @@ def test_bad_body_log_entry_is_warn_with_pred_id_and_error_capped_at_120(env, mo
     ]
 
 
-def test_non_value_error_on_the_poll_get_propagates_at_once(env, monkeypatch):
+@pytest.mark.parametrize("exc_type", [RuntimeError, KeyError, TypeError, AttributeError])
+def test_non_value_error_on_the_poll_get_propagates_at_once(env, monkeypatch, exc_type):
     # Pins the upper breadth of the bad-body clause: only ValueError is a bad body. Any other
     # exception from the GET (a code bug, a missing token's KeyError) must surface on the first
     # GET, not be retried for the whole budget as poll_bad_body.
     clock, booked = env
-    fake = _install(monkeypatch, [RuntimeError("boom"), OK_DONE])
-    with pytest.raises(RuntimeError, match="boom"):
+    fake = _install(monkeypatch, [exc_type("boom"), OK_DONE])
+    with pytest.raises(exc_type, match="boom"):
         rc.poll_until_done("job-1", "pred-1")
     assert fake.gets == 1
+    assert clock.sleeps == []
+    assert fake.cancels == [] and booked == []
+
+
+def test_missing_replicate_token_surfaces_at_once_not_as_a_bad_body(env, monkeypatch):
+    clock, booked = env
+    monkeypatch.delenv("REPLICATE_API_TOKEN")
+    fake = _install(monkeypatch, [OK_DONE])
+    with pytest.raises(KeyError, match="REPLICATE_API_TOKEN"):
+        rc.poll_until_done("job-1", "pred-1")
+    assert fake.gets == 0, "_headers() raises before the GET is sent"
     assert clock.sleeps == []
     assert fake.cancels == [] and booked == []
 

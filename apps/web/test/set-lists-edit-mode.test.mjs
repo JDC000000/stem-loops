@@ -594,6 +594,32 @@ test('#7 a refused DELETE says so and the song comes back as the server has it',
   });
 });
 
+test('#7 a second × while the first take-out is refused: the second song stays, the error line stays, the first comes back', async () => {
+  await withDom(async (dom) => {
+    const f = stubServer(items3(), { deleteStatus: 500 });
+    const t = timers();
+    try {
+      await dom.mount(React.createElement(SetListView, { id: LIST, schedule: t.schedule }));
+      await dom.act();
+      await dom.act(() => edit(dom).click());
+      await dom.act(() => rows(dom)[0].querySelector('[data-remove]').click()); // Wonderwall pending
+      assert.deepEqual(rows(dom).map((r) => r.textContent.includes('Creep')), [true, false]);
+      await dom.act(() => rows(dom)[0].querySelector('[data-remove]').click()); // × on Creep: sends Wonderwall, refused
+      await dom.act();
+      assert.deepEqual(deletes(f).map((c) => c.body.item_id), [ID(0)], 'only the first take-out was sent');
+      assert.equal(dom.find('[data-testid="set-item-removed"]'), null, 'Creep did not go pending');
+      assert.equal(t.jobs.length, 1, 'no Undo timer for Creep');
+      assert.equal(rows(dom).length, 3, 'the list reloaded with Wonderwall back');
+      assert.ok(rows(dom).some((r) => r.textContent.includes('Wonderwall')));
+      assert.ok(rows(dom).some((r) => r.textContent.includes('Creep')));
+      assert.equal(dom.find('[data-testid="set-notice"]').textContent, 'We could not take that song out. Please try again.');
+    } finally {
+      f.restore();
+      await dom.unmountAll();
+    }
+  });
+});
+
 test('#7 the last song out: Done stays while editing the empty list; Done then moves focus to Rename', async () => {
   await withDom(async (dom) => {
     const f = stubServer(items3().slice(0, 1));

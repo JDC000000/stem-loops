@@ -12,6 +12,7 @@ why: JON D-6, 2026-11-23 19:50 Vancouver (LEDGER-19A row 95) and JON D-7, 2026-1
 # Parallel work rules v3.6.4
 
 **Standing rules from Jon**
+- JON 2026-12-05 (LEDGER-26B row 16, 09:16 Van): open PRs at or below ~15 per session, new feature work only after a merge lands (R1); reviewers are two non-haiku models different from the author, haiku only for read-only checklists (R3). Pointer only: full text in `docs/handover/HANDOVER-RULES-v1.4-DRAFT.md` (Quality bar). COMMON-RULES (canonical copy lives only in the Project, `claude/handover-25/COMMON-RULES-25.md`, not in this repo): add the same two rules there. Conflicts with §2 rule 6/8 and AGENTS.md M-SA condition 1 are listed as residue in the PR that added this line; Jon's line wins.
 - JON 2026-11-23 11:03: always run the most parallel work these rules allow; end every cycle with one line on how Jon could unlock more.
 - **JON D-6 2026-11-23 19:50: the orchestrator self-approves merges. Never ask Jon to approve a merge.**
 - **JON D-7, 2026-11-23 ~20:45 Vancouver, LEDGER-19A row 110: "M-SA scope + SA-2 money rules" (one rule for both sessions; folds 19B's SA-2 v1.2.1).** Conditions 6–7, the worker deploy and the FYI line below come from SA-2.

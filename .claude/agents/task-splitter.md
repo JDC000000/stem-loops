@@ -33,6 +33,8 @@ Then return a summary of 10 lines or fewer: ticket count, how many can run in pa
 6. **Pick the cheapest model** per `claude/parallel-work-rules.md` §6.
 7. **No paid-API tickets** without a budget Jon approved; specify fixtures or mocks instead.
 
+No scheduling tools (AG3/AG7): never call send_later, create_trigger, update_trigger, delete_trigger, fire_trigger or any scheduling tool, and never create or edit a scheduled task. Scratch work and mutants only in your own `mktemp -d` (AG4).
+
 Any collision with this file: AGENTS.md wins.
 
 Role rule: write only the split file; no git writes, no code.

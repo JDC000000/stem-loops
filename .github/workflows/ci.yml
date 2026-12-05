@@ -453,7 +453,7 @@ jobs:
           set -euo pipefail
           for f in scripts/test_or4_merge.py scripts/test_chord_chip_path_gate.py \
                    scripts/test_ci_green_gate.py scripts/test_agent_readonly_guard.py \
-                   scripts/test_settings_deny.py; do
+                   scripts/test_settings_deny.py scripts/test_browser_journeys_shards.py; do
             [ -f "$f" ] || { echo "missing $f"; exit 1; }
           done
           python -I -u -m unittest discover -v -s scripts -p 'test_*.py' 2>&1 | tee "$RUNNER_TEMP/ut.log"
@@ -823,12 +823,27 @@ jobs:
         env:
           CHORD_GATE_LOG: "1"
 
-  browser-journeys:
-    name: Browser journeys (real Chromium)
+  browser-journeys-shard:
+    # SHARDED (s25a, Jon LEDGER-25A row 83 item 6). This job runs the journeys
+    # split across 2 parallel runners (matrix.shard); the job further down named
+    # "Browser journeys (real Chromium)" -- the REQUIRED status context (ruleset
+    # 26478884, scripts/ci_green_gate.py REQUIRED_CONTEXTS) -- aggregates them and
+    # is green only when every shard ran its full share and every journey passed.
+    # The shard check-runs are deliberately NOT named like the required context.
+    # Split: packages/web-browser-gate/journeys/shard.mjs (measured per-journey
+    # weights; every journey on exactly one shard). Keep the 2 here, the matrix
+    # list and the aggregator's --total in step: scripts/test_browser_journeys_shards.py.
+    name: Browser journeys shard ${{ matrix.shard }}/2 (real Chromium)
     runs-on: ubuntu-latest
     permissions:
       contents: read  # F-G4 (s25a): checkout only; no step writes
     timeout-minutes: 25
+    strategy:
+      # Every shard always runs to the end: one red shard must not cancel the
+      # other's evidence.
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     # ADVISORY. continue-on-error is BACK, deliberately, after being removed
     # earlier in this same PR. Read the "WHY THIS IS STILL ADVISORY" block below
     # before taking it out again -- the evidence against promoting is from this
@@ -949,7 +964,8 @@ jobs:
     # from starting. Adding the context to the v3/main ruleset (v3-main-
     # protection, id 26478884) is a repository setting no PR can make, and what
     # IT adds is a hold on a human pressing merge by hand. The exact context
-    # string is this job's name: "Browser journeys (real Chromium)".
+    # string is the AGGREGATOR job's name: "Browser journeys (real Chromium)"
+    # (job id browser-journeys, below; since sharding, not this job's name).
     #
     # DO NOT ADD THE CONTEXT TO THE RULESET YET. The retry above is a bridge, not
     # a feature, and this is what stops it becoming permanent. Add the context
@@ -963,6 +979,8 @@ jobs:
     #         # 1 = no retry, 2 = retried
     #         gh api repos/JDC000000/stem-loops/actions/jobs/<id>/logs \
     #           | grep -c 'journeys, [0-9]* failed'
+    #       (SHARDED: run either command on EACH shard job of the run; the run
+    #       counts as "retry fired" if it fired on any shard.)
     #
     #         # 0 = no retry, 1 = retried
     #         gh api repos/JDC000000/stem-loops/check-runs/<id>/annotations \
@@ -1005,6 +1023,18 @@ jobs:
           - 55432:5432
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Mark this attempt's evidence dir
+        # FIRST step after checkout, on purpose (PR #612 R5 F2, option a). Without it a shard that
+        # fails in setup (deps, Chromium, up.sh, axe) has no .evidence/, the if: always() upload
+        # creates NO artifact, and on a re-run (run_attempt >= 2) the aggregator would judge that
+        # shard's OLDER green attempt. With it, every attempt that reaches the upload uploads an
+        # artifact named for THIS attempt; with no summary.json in it the aggregator is RED (an
+        # empty latest-attempt artifact never falls back). Pinned by
+        # scripts/test_browser_journeys_shards.py. Residual (see PR #612 STRICT): a runner that dies
+        # before this step, or an upload that fails.
+        run: |
+          mkdir -p packages/web-browser-gate/.evidence
+          echo "run_attempt=$GITHUB_RUN_ATTEMPT sha=$GITHUB_SHA started=$(date -u +%Y-%m-%dT%H:%M:%SZ)" > packages/web-browser-gate/.evidence/shard-started.txt
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '22'
@@ -1037,9 +1067,12 @@ jobs:
           test -s "$AXE"
           echo "axe-core: $AXE"
           echo "path=$AXE" >> "$GITHUB_OUTPUT"
-      - name: Run all journeys (one retry on red; both attempts kept as evidence)
+      - name: Run this shard's journeys (one retry on red; both attempts kept as evidence)
         env:
           JOURNEY_AXE: ${{ steps.axe.outputs.path }}
+          # shard.mjs parseShard: "i/N". run.mjs runs only this shard's share,
+          # records {shard} in summary.json, and the aggregator checks it.
+          JOURNEY_SHARD: ${{ matrix.shard }}/2
         # Mitigation for #286, not a fix for it; the ruleset condition in this job's
         # comment is what keeps it temporary.
         # A retry is a hiding place, so this one is loud: the ::warning:: survives
@@ -1050,18 +1083,25 @@ jobs:
         # RUN") regardless of verdict, so a subset retry would need its summary
         # parsed to be read at all -- more code to be wrong in, on a gate. The
         # suite is re-runnable: every journey mints its own user (Date.now-keyed)
-        # and j4 computes capacity from the live in-flight count.
+        # and j4 computes capacity from the live in-flight count. Sharded, the
+        # retry re-runs THIS SHARD only (JOURNEY_SHARD stays set), not the suite.
         run: |
           set -uo pipefail
           if packages/web-browser-gate/stack/journeys.sh; then exit 0; fi
-          echo "::warning title=Browser journeys flaked::Attempt 1 was RED and is being re-run once. If this job ends green, the suite FLAKED: compare .evidence/summary.md (attempt 1) with .evidence/attempt-2/summary.md in the browser-journeys-evidence artifact before dismissing it."
+          echo "::warning title=Browser journeys flaked::Attempt 1 was RED and is being re-run once. If this job ends green, the suite FLAKED: compare .evidence/summary.md (attempt 1) with .evidence/attempt-2/summary.md in the browser-journeys-evidence-shard-${{ matrix.shard }}-of-2-attempt-${{ github.run_attempt }} artifact (also inside the combined browser-journeys-evidence artifact) before dismissing it."
           JOURNEY_EVIDENCE_DIR="$GITHUB_WORKSPACE/packages/web-browser-gate/.evidence/attempt-2" \
             packages/web-browser-gate/stack/journeys.sh
       - name: Upload evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: browser-journeys-evidence
+          # One artifact per shard AND run attempt: names must be unique within a
+          # run, and "Re-run failed jobs" keeps the earlier attempt's artifacts on
+          # it (re-uploading the same name would fail the re-run). The aggregator
+          # judges each shard's LATEST attempt, checks its sha and run_attempt, and
+          # re-uploads everything as browser-journeys-evidence (the name the
+          # comments above refer to).
+          name: browser-journeys-evidence-shard-${{ matrix.shard }}-of-2-attempt-${{ github.run_attempt }}
           path: packages/web-browser-gate/.evidence/
           # WITHOUT THIS, THE ARTIFACT DOES NOT EXIST. upload-artifact@v4 excludes
           # dot-prefixed paths unless told otherwise, and this path is `.evidence/`.
@@ -1078,6 +1118,75 @@ jobs:
           # has, the screenshots and result.json that would have diagnosed the
           # file-chooser race (#286) were discarded.
           include-hidden-files: true
+
+  browser-journeys:
+    # THE REQUIRED CHECK. Its name is a required status context of ruleset
+    # 26478884 and of scripts/ci_green_gate.py; do not rename it, and do not give
+    # any other job this name (scripts/test_browser_journeys_shards.py pins both).
+    # It runs no browser: it judges the shards of browser-journeys-shard.
+    #   * if: always() -- a skipped job reads as PASSING for a required context,
+    #     so this job must run (and fail) when a shard failed or was cancelled.
+    #   * green only when needs.browser-journeys-shard.result is success AND
+    #     journeys/aggregate.mjs finds every shard's summary.json (attempt 2's if
+    #     it retried) covering exactly its assigned journeys, every journey of the
+    #     suite exactly once, all PASS, each summary recording this run's
+    #     GITHUB_SHA and an attempt no later than this one (the latest artifact
+    #     attempt per shard is judged; every shard attempt that gets past checkout
+    #     uploads one, see "Mark this attempt's evidence dir"). The evidence check does not trust the
+    #     needs result alone: with continue-on-error on the shard job, a red shard
+    #     need not show up there.
+    #   * continue-on-error: true, as the single job had: a red journey makes THIS
+    #     check-run `failure` (what the ruleset, the merge gate and the deploy gate
+    #     read) without also turning the workflow run's conclusion red. See the
+    #     "WHAT PROMOTION WOULD ACTUALLY CHANGE" block above.
+    name: Browser journeys (real Chromium)
+    needs: browser-journeys-shard
+    if: always()
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read  # F-G4 (s25a): checkout only; artifacts use the runtime token
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+      - name: Shard selector unit tests (no install; node built-ins only)
+        run: node --test packages/web-browser-gate/test/journey-shard.test.mjs
+      - name: Download every shard's evidence
+        # actions/download-artifact v4.3.0, pinned by commit. Each artifact lands
+        # in its own directory named after it. A shard that uploaded nothing is
+        # simply absent here, and aggregate.mjs fails on the missing summary.
+        continue-on-error: true  # zero matches must not skip the verdict below
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: browser-journeys-evidence-shard-*
+          path: ${{ runner.temp }}/journeys
+      - name: All shards ran their full share and every journey passed
+        env:
+          NEEDS_RESULT: ${{ needs.browser-journeys-shard.result }}
+          AGG_DIR: ${{ runner.temp }}/journeys
+        run: |
+          set -uo pipefail
+          mkdir -p "$AGG_DIR"
+          node packages/web-browser-gate/journeys/aggregate.mjs --total 2 --dir "$AGG_DIR" --needs-result "$NEEDS_RESULT" \
+            --sha "$GITHUB_SHA" --run-attempt "$GITHUB_RUN_ATTEMPT"
+          rc=$?
+          cat "$AGG_DIR/summary.md" >> "$GITHUB_STEP_SUMMARY" || true
+          exit $rc
+      - name: Upload combined evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          # shard-i evidence under browser-journeys-evidence-shard-<i>-of-2-attempt-<a>/,
+          # plus the aggregate summary.md. overwrite: a re-run of this job replaces
+          # the combined copy (the per-shard artifacts stay).
+          name: browser-journeys-evidence
+          overwrite: true
+          path: ${{ runner.temp }}/journeys/
+          include-hidden-files: true
+          if-no-files-found: warn
 
 
   supabase-prelude-migrations:

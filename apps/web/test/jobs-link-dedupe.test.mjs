@@ -348,8 +348,12 @@ test('R2 MF-1: same URL, DIFFERENT stems → a new job, charged normally', async
 test('R2 MF-1: the SAME selection in another order (or all six spelt out = the default) is a hit', async () => {
   reset();
   const first = await paste(CANON, { stems: ['drums', 'bass'] });
-  const again = await paste(CANON, { stems: ['bass', 'drums', 'bass'] });
+  const again = await paste(CANON, { stems: ['bass', 'drums'] });
   assert.deepEqual([again.status, again.body], [200, HIT(first.body.id)]);
+  // #726 (Jon, 2026-12-05): a REPEATED name is refused 400 before the dedupe lookup, never folded into a hit.
+  const repeated = await paste(CANON, { stems: ['bass', 'drums', 'bass'] });
+  assert.equal(repeated.status, 400, JSON.stringify(repeated.body));
+  assert.equal(repeated.body.error_code, 'DOWNLOAD_INVALID_URL');
   reset();
   const dflt = await paste(CANON);
   const spelt = await paste(CANON, { stems: [...ALL].reverse() });

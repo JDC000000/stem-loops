@@ -1,8 +1,12 @@
 // /account/reset-password — two states driven by whether the viewer has
-// a Supabase recovery session cookie:
+// a Supabase session that may change the password:
 //
 //   1. UNAUTHENTICATED  → "Request reset" form (email in, success message).
-//   2. AUTHENTICATED    → "Set new password" form (new password + confirm).
+//   2. SIGNED IN, session from a recovery link OR latest sign-in <= 15 min
+//      old (lib/auth/password-change.ts, issue #722)
+//                       → "Set new password" form (new password + confirm).
+//   3. SIGNED IN, anything else
+//                       → the same "Request reset" form plus a one-line reason.
 //
 // The link in the recovery email points at `/auth/callback?type=recovery&
 // next=/account/reset-password`; the callback exchanges the code for a
@@ -16,6 +20,8 @@
 
 import type { Metadata } from 'next';
 import { getUser } from '@/lib/auth/supabase';
+import { canChangePassword } from '@/lib/auth/password-change';
+import { RECENT_SIGN_IN_PAGE_NOTE } from '@/lib/auth/password-change-gate';
 import ResetPasswordRequestForm from '@/components/ResetPasswordRequestForm';
 import ResetPasswordSetForm from '@/components/ResetPasswordSetForm';
 
@@ -24,6 +30,7 @@ export const dynamic = 'force-dynamic';
 
 export default async function ResetPasswordPage() {
   const user = await getUser();
+  const mayChange = user ? await canChangePassword() : false;
   return (
     <main
       style={{
@@ -34,7 +41,18 @@ export default async function ResetPasswordPage() {
         boxSizing: 'border-box',
       }}
     >
-      {user ? <ResetPasswordSetForm /> : <ResetPasswordRequestForm />}
+      {mayChange ? (
+        <ResetPasswordSetForm />
+      ) : (
+        <>
+          {user ? (
+            <p role="note" data-testid="reset-needs-email" style={{ margin: '0 0 16px', fontSize: 14 }}>
+              {RECENT_SIGN_IN_PAGE_NOTE}
+            </p>
+          ) : null}
+          <ResetPasswordRequestForm />
+        </>
+      )}
     </main>
   );
 }

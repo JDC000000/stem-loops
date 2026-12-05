@@ -541,21 +541,21 @@ test('JobView no longer stores a response body it did not check: no bare `setJob
 });
 
 // ── input trim (2026-11-14): a long track is cut to its first 5:00, and the page says so ──
-test('a trimmed done job says "Using the first 5:00 of a 6:12 track." in the player\'s Song info', () => {
+test('a trimmed done job says "Using the first 5:00 of a 6:12 song." in the player\'s Song info', () => {
   // Slice 1a: nothing renders around the full-screen player; the note is the
   // first Song info line instead (the player renders songInfo lines).
   renderJob({ ...DONE_JOB, input_trim_used_sec: 300, input_trim_source_sec: 372 });
-  assert.equal(globalThis.__playerProps.songInfo[0], 'Using the first 5:00 of a 6:12 track.');
+  assert.equal(globalThis.__playerProps.songInfo[0], 'Using the first 5:00 of a 6:12 song.');
 });
 
 test('a trimmed job whose original length is unknown still says it was trimmed', () => {
   renderJob({ ...DONE_JOB, input_trim_used_sec: 300, input_trim_source_sec: null });
-  assert.equal(globalThis.__playerProps.songInfo[0], 'Using the first 5:00 of this track.');
+  assert.equal(globalThis.__playerProps.songInfo[0], 'Using the first 5:00 of this song.');
 });
 
 test('a trimmed job still processing shows the note too', () => {
   const html = renderJob({ ...DONE_JOB, status: 'separating', input_trim_used_sec: 300, input_trim_source_sec: 612 });
-  assert.match(html, /Using the first 5:00 of a 10:12 track\./);
+  assert.match(html, /Using the first 5:00 of a 10:12 song\./);
 });
 
 test('an untouched job renders no trim note', () => {

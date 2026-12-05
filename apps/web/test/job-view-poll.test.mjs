@@ -768,6 +768,29 @@ test('default props: a 404 retracts a stale unreachable panel, so ONE later 5xx 
   );
 });
 
+test('default props: stalled, then a signed-in 404: the stall panel stays', async () => {
+  await drive(
+    () => ({ body: job('queued') }),
+    async (p) => {
+      await p.advance(QUEUED_STALL_MS + MIN);
+      assert.ok(p.has(STALLED), 'setup: stall panel should be up');
+      p.serve(NF);
+      const before = p.fetchCount;
+      for (let i = 0; i < 31 && p.fetchCount === before; i++) await p.advance(1000); // to the first 404 only
+      assert.equal(p.fetchCount, before + 1, 'setup: exactly one 404 so far');
+      assert.ok(p.has(STALLED), 'one 404 dropped the stall panel');
+      assert.equal(p.has(PROGRESS), false, 'a progress bar over a stalled job is the lie this replaced');
+      assert.equal(p.has(LAPSED), false, 'said "lapsed" after one 404');
+      await p.advance(BACKOFF_POLL_MS); // 404 #2
+      assert.equal(p.fetchCount, before + 2, 'setup: exactly two 404s so far');
+      assert.ok(p.has(STALLED), 'two 404s dropped the stall panel');
+      assert.equal(p.has(PROGRESS), false);
+      await p.advance(BACKOFF_POLL_MS * (SIGNED_IN_MISSING_CONFIRMATIONS - 2));
+      assert.ok(p.has(LAPSED), 'the confirmed 404 run did not reach the lapsed panel');
+    },
+  );
+});
+
 test('default props: a new id starts a fresh 404 run, so the old lapsed panel does not carry over', async () => {
   await drive(NF, async (p) => {
     await lapse(p);

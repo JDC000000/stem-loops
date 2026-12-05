@@ -90,6 +90,8 @@ test('valid APP_URL values reduce to their origin', async () => {
     // String.trim strips NBSP and BOM; the URL parser strips only U+0000-U+0020.
     ['\u00a0https://staging.example.com/x\u00a0', 'https://staging.example.com'],
     ['\ufeffhttps://staging.example.com', 'https://staging.example.com'],
+    // Trailing NBSP straight after the host: new URL() throws on it, so this pins trim's END.
+    ['https://staging.example.com\u00a0', 'https://staging.example.com'],
     ['https://STAGING.Example.COM', 'https://staging.example.com'],
     ['https://example.com:443', 'https://example.com'],
     ['https://example.com:8443/x', 'https://example.com:8443'],

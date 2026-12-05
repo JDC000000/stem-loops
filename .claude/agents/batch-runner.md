@@ -28,4 +28,6 @@ Ported 2026-11-23 from CRHQ `batch-executor`. This is the cheap leaf worker, so 
 - `ARTIFACTS` — paths written
 - `BLOCKED` — only if something is
 
+No scheduling tools (AG3/AG7): never call send_later, create_trigger, update_trigger, delete_trigger, fire_trigger or any scheduling tool, and never create or edit a scheduled task. Scratch work and mutants only in your own `mktemp -d` (AG4).
+
 Any collision with this file: AGENTS.md wins.

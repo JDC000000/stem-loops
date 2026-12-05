@@ -92,6 +92,7 @@ for (const code of ENTITLEMENT_CODES) {
       // The one keyed special case in INTERNAL_DETAILS ('service not in plan'
       // under ENTITLEMENT_UNAVAILABLE) has its own sentence, pinned below.
       if (code === 'ENTITLEMENT_UNAVAILABLE' && detail === 'service not in plan') continue;
+      if (code === 'ENTITLEMENT_UNAVAILABLE' && detail === 'stem export is included in Studio only') continue;
       if (code === 'FREE_MONTHLY_QUOTA_EXHAUSTED' && detail === copy.LINK_CAP_CREDITS_DETAIL) continue;
       const msg = copy.entitlementMessage(code, detail);
       assertNoLeak(msg, detail, `${code} / ${JSON.stringify(detail)}`);

@@ -13,6 +13,7 @@ import {
 } from '@/lib/auth/login-errors';
 import { forgetEmail, recallEmail, rememberEmail } from '@/lib/auth/remembered-email';
 import { sendMagicLink } from '@/lib/auth/magic-link';
+import { sendResetLink } from '@/lib/auth/reset-link';
 import { navigationGrace, trackEvent } from '@/lib/analytics';
 import { fieldStyle, buttonBase, primaryButton, secondaryButton, secondaryEmphasisButton, textButton } from '@/lib/ui/form-styles';
 import { clearPendingLink, hasPendingLink, isPendingReturnTo, resumeNonce } from '@/lib/pending-link';
@@ -207,9 +208,7 @@ export default function LoginForm({
     void run(mode, async () => {
       const supabase = createBrowserClient();
       if (mode === 'reset') {
-        const { error: err } = await supabase.auth.resetPasswordForEmail(email, { redirectTo: recoveryUrl() });
-        if (err) throw err;
-        return 'If that email has an account, a reset link is on its way.';
+        return sendResetLink(supabase, email, recoveryUrl());
       }
       if (mode === 'signup') {
         // Signup goes through the server route so the hCaptcha token is

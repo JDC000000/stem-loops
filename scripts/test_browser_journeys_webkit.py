@@ -146,6 +146,13 @@ class WebKitJourneysJobTest(unittest.TestCase):
             self.text,
         )
 
+    def test_this_file_is_a_named_file_of_the_script_unit_tests_step(self):
+        # the Tests job fails when a named file is missing, so deleting this pin is a visible edit to ci.yml
+        tests = H.strip_comments(self.jobs["python-syntax-and-markers"])
+        st = H.step(tests, "Script unit tests (scripts/test_*.py, stdlib unittest)")
+        loop = st.split("for f in ", 1)[1].split("; do", 1)[0]
+        self.assertIn("scripts/test_browser_journeys_webkit.py", loop.split())
+
     def test_no_step_continues_on_error(self):
         self.assertNotIn("continue-on-error", self.job)
 

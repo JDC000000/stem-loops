@@ -1331,6 +1331,7 @@ class QueueMode(TailBase):
                 self.assertEqual(len(self.amc("DELETE")), 1)
                 self.assertEqual(self.posts[-1], f"RELEASE 23B #500 not merged (queue: {why}; auto-merge disabled)")
                 self.assertEqual(self.st["qpolls"], 3)
+                self.assertEqual(self.sleeps(), ["20"] * 2)   # ends at the 3rd poll (auto_merge was seen non-null on polls 1-2)
 
     def test_merged_during_delete_counts_as_merged(self):
         p = self.go({**Q, "QUEUE_WAIT_SECS": "40"}, queue="merge_on_delete")

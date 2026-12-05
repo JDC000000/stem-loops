@@ -815,6 +815,7 @@ test('D5 + M3 (DOM): the non-modal Mix sheet makes what it covers inert (no Tab 
     assert.equal(ev.defaultPrevented, false, 'no focus trap in a non-modal sheet');
     // A tap on the backdrop layer does not close it (it passes through in CSS).
     await dom.pointer('pointerdown', backdrop, {});
+    await dom.act(() => backdrop.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true, cancelable: true })));
     assert.equal(backdrop.hidden, false);
     // M3: the player body (stage, pills, chips, transport) is inert while the sheet is open;
     // the header (back, ⋯) and the sheet are not.

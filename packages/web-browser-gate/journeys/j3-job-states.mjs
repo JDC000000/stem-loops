@@ -99,7 +99,7 @@ export default async function run() {
     const dReady = await page.locator('[data-testid="player"][data-phase="ready"]').waitFor({ timeout: 60_000 }).then(() => true, () => false);
     const degraded = await page.locator('[data-testid="player-degraded"]').innerText().catch(() => '');
     const chans = await page.locator('section[aria-label="Stem mixer"] input[type="range"]:not([disabled])').count();
-    j.check('degraded (one stem fails to load): player loads, says a stem is missing, 5 faders live', dReady && /not available for this track/.test(degraded) && chans === 5, `ready=${dReady} live faders=${chans} notice="${degraded}"`);
+    j.check('degraded (one stem fails to load): player loads, says a stem is missing, 5 faders live', dReady && /not available for this song/.test(degraded) && chans === 5, `ready=${dReady} live faders=${chans} notice="${degraded}"`);
     await j.shot(page, 'degraded-stem-load-404');
     await page.unroute(otherOpus);
 

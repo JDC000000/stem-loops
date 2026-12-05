@@ -16,7 +16,8 @@ check (and the deploy gate then refuses the SHA). What this file checks, across 
     the workflow-level `env:`/`defaults:`, so no step or shell gate can skip work on the queue; and it has no job-level
     `concurrency:`. This is a text denylist: a shell gate on git state (e.g. `git rev-parse --abbrev-ref HEAD`) is
     not visible to it;
-  * no job that reads a secret (secrets.X, secrets[...], toJSON(secrets), inside format() too), github.token, an
+  * no job that reads a secret (secrets.X, secrets[...], toJSON(secrets), inside format() too), github.token or
+    toJSON(github) (which holds the token), an
     `environment:` or `secrets: inherit` runs on merge_group at all,
     even if it runs on push (queue code is not yet merged; F-G3 keeps the Stripe secrets on push to v3/main);
   * ci.yml's workflow concurrency never cancels a merge_group run and never shares its group with another run;
@@ -28,10 +29,19 @@ compared as numbers, so `github.head_ref != ''` is false when head_ref is null o
 `github.<key>`, unmodelled `github.event.<key>` (only the payload's own keys, plus the event objects that are null on
 the event under test, such as pull_request on merge_group), unmodelled `github.event.merge_group.<key>`, or any key of
 inputs/needs/vars/env/matrix/steps/runner raises, so a new kind of condition cannot be read as "runs" by accident.
-Quoted (`"if":`) and spaced (`if :`) YAML keys are normalised before parsing.
+Quoted (`"if":`) and spaced (`if :`) YAML keys are normalised before parsing. Context names are matched without case
+(GitHub's are case-insensitive), in the evaluator and in both denylists.
 
-Stdlib only (CI runs scripts/test_*.py with plain unittest); workflows are read as text, like
-scripts/test_browser_journeys_shards.py. Run: python3 -m unittest scripts/test_ci_merge_group.py
+The workflow-level checks (event/ref in `env:`/`defaults:`, any secret or `toJSON(github)`) run on everything outside
+the `jobs:` block, wherever it is written (`outside_jobs`). `jobs()` fails closed: a job must be `  job-id:` alone on
+its line (block style); a flow-style job, a 0-3-space line that is not a job id, a job-level line that is not a key,
+or a duplicate id raises, and the job ids found must equal the `  id:` lines of the raw text (so a column-0 comment or a
+trailing comment cannot hide a job). A required job (or one it needs) may not call a reusable workflow (`uses:`).
+
+Stdlib only: the job that runs scripts/test_*.py (python-syntax-and-markers) installs no packages, so PyYAML is not
+importable there and the workflows are parsed as text.
+
+Like scripts/test_browser_journeys_shards.py. Run: python3 -m unittest scripts/test_ci_merge_group.py
 """
 import glob
 import importlib.util
@@ -43,8 +53,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WF_DIR = os.path.join(ROOT, ".github", "workflows")
 REPO = "JDC000000/stem-loops"
 QUEUE_REF = "refs/heads/gh-readonly-queue/v3/main/pr-1-" + "a" * 40
-SECRET_RE = re.compile(r"\bsecrets\s*[.\[),]|\bgithub\s*(\.\s*token\b|\[\s*['\"]token)|^    (environment|secrets):", re.M)
-EVENT_RE = re.compile(r"github\.(event|ref|head_ref|base_ref|actor|triggering_actor|workflow_ref|workflow_sha)\w*|[(,]\s*github\s*[),]|\bgithub\s*\[|GITHUB_(EVENT_NAME|EVENT_PATH|REF|REF_NAME|REF_TYPE|REF_PROTECTED|HEAD_REF|BASE_REF|ACTOR|TRIGGERING_ACTOR|WORKFLOW_REF|WORKFLOW_SHA)\b")
+SECRET_RE = re.compile(r"\bsecrets\s*[.\[),]|\bgithub\s*(\.\s*token\b|\[\s*['\"]token)|[(,]\s*github\s*[),]|^    (environment|secrets):", re.M | re.I)
+EVENT_RE = re.compile(r"github\s*\.\s*(\*|(event|ref|head_ref|base_ref|actor|triggering_actor|workflow_ref|workflow_sha)\w*)|[(,]\s*github\s*[),]|\bgithub\s*\[|GITHUB_(EVENT|REF|HEAD_REF|BASE_REF|ACTOR|TRIGGERING_ACTOR|WORKFLOW_REF|WORKFLOW_SHA)\w*", re.I)
 NULL_EVENT_KEYS = ("pull_request", "workflow_run", "merge_group", "issue", "review", "label", "inputs")  # absent (null) unless the payload under test holds them
 
 
@@ -88,6 +98,11 @@ def top_block(text, k):
     return None
 
 
+def outside_jobs(text):
+    """The workflow without its `jobs:` block (comments stripped): what applies to every job, wherever it is written."""
+    return re.sub(r"(?ms)^jobs:[ \t]*\n.*?(?=^\S|\Z)", "", strip_comments(text))
+
+
 def triggers(text):
     """{event: block text} for the 2-space keys under `on:`."""
     block = top_block(strip_comments(text), "on")
@@ -104,20 +119,37 @@ def triggers(text):
 
 
 def jobs(text):
-    """{job_id: job text (comments stripped)} for every top-level job under `jobs:`."""
-    block = top_block(text, "jobs")
-    out, cur, buf = {}, None, []
+    """{job_id: job text (comments stripped)} for every top-level job under `jobs:`. Fails closed on any other shape."""
+    block = top_block(strip_comments(text), "jobs")
+    assert block is not None, "workflow has no block-style `jobs:`"
+    out, cur = {}, None
     for line in block.split("\n"):
         m = re.match(r"^  ([A-Za-z0-9_-]+):\s*$", line)
         if m:
-            if cur:
-                out[cur] = strip_comments("\n".join(buf))
-            cur, buf = m.group(1), []
-        else:
-            buf.append(line)
-    if cur:
-        out[cur] = strip_comments("\n".join(buf))
-    return out
+            cur = m.group(1)
+            assert cur not in out, f"duplicate job id {cur!r}"
+            out[cur] = []
+            continue
+        assert not re.match(r"^ {0,3}\S", line), f"cannot parse job header {line!r}: write `  job-id:` alone on its line"
+        assert not re.match(r"^    (?![A-Za-z_-]+:(\s|$))\S", line), f"cannot parse job-level key {line!r}"
+        if line.strip():
+            assert cur is not None, f"job text before the first `  job-id:` line: {line!r}"
+            out[cur].append(line)
+    # Cross-check against the RAW text: every `  id:` line under `jobs:` (to the next column-0 line that is not a
+    # comment) is one job, so a comment, a trailing comment or a flow-style job can never hide one.
+    raw, inside = [], False
+    for line in text.split("\n"):
+        if re.match(r"^jobs:[ \t]*(#.*)?$", line):
+            inside = True
+            continue
+        if inside and re.match(r"^[^\s#]", line):
+            inside = False
+        if inside:
+            m = re.match(r"^  ([A-Za-z0-9_-]+):", line)
+            if m:
+                raw.append(m.group(1))
+    assert sorted(raw) == sorted(out), f"jobs() found {sorted(out)}, the raw text has {sorted(raw)}"
+    return {k: "\n".join(v) for k, v in out.items()}
 
 
 def job_key(job, k):
@@ -190,7 +222,7 @@ def truthy(v):
 
 
 def resolve(path, ctx):
-    parts = path.split(".")
+    parts = path.lower().split(".")  # context and property names are case-insensitive in GitHub expressions
     if parts[0] not in ctx:
         raise ExprError(f"unknown context {parts[0]!r}")
     if parts[0] == "github" and len(parts) > 1 and parts[1] not in ctx["github"]:
@@ -437,8 +469,9 @@ class MergeGroupTest(unittest.TestCase):
                 body = "\n".join(l for l in js[j].split("\n") if not re.match(r"^    (if|name):", l))
                 self.assertNotRegex(body, EVENT_RE, f"{wf}:{j} reads the event or ref in a step (if:, env: or run:)")
                 self.assertIsNone(job_key(js[j], "concurrency"), f"{wf}:{j} job-level concurrency can cancel a queue entry's run")
+                self.assertIsNone(job_key(js[j], "uses"), f"{wf}:{j} calls a reusable workflow; its inner `if:`s are not checked here")
                 todo.extend(needs(js[j]))
-            head = strip_comments(self.wfs[wf][0]).split("\njobs:", 1)[0]
+            head = outside_jobs(self.wfs[wf][0])
             for k in ("env", "defaults"):
                 self.assertNotRegex(top_block(head, k) or "", EVENT_RE, f"{wf}: workflow-level {k}: reads the event or ref")
             self.assertNotRegex(head, r"(?m)^(env|defaults):[ \t]*\S", f"{wf}: write workflow-level env/defaults as a block")
@@ -449,6 +482,7 @@ class MergeGroupTest(unittest.TestCase):
         for wf, (_, trig, js) in self.wfs.items():
             if "merge_group" not in trig:
                 continue
+            self.assertNotRegex(outside_jobs(self.wfs[wf][0]), SECRET_RE, f"{wf}: a secret or the token outside `jobs:` reaches every job on merge_group")
             for jid, body in js.items():
                 if not SECRET_RE.search(body):
                     continue
@@ -533,6 +567,20 @@ class MergeGroupTest(unittest.TestCase):
         self.assertEqual(needs("    needs:\n      - a\n\n      - b_2\n    runs-on: x"), ["a", "b_2"])
         with self.assertRaises(AssertionError):
             needs("    needs:\n    runs-on: x")
+        # jobs(): comments are dropped, every other shape fails closed, nothing is folded into the previous job
+        ok = "on:\n  push:\njobs:\n  a:\n    if: false\n# col-0 comment\n  b:   # note\n    runs-on: x\n  # c\nenv:\n  E: 1\n"
+        self.assertEqual(jobs(ok), {"a": "    if: false", "b": "    runs-on: x"})
+        for bad in ("jobs:\n  a:\n    if: false\n  b: {runs-on: x}\n", "jobs:\n  a:\n    if: false\n  b: &x\n    runs-on: x\n",
+                    "jobs:\n    a:\n      runs-on: x\n", "jobs:\n  a:\n    <<: *x\n", "jobs:\n  a:\n    x: 1\n  a:\n    y: 2\n",
+                    "jobs: {a: {runs-on: x}}\n", "on:\n  push:\n"):
+            with self.assertRaises(AssertionError, msg=bad):
+                jobs(bad)
+        self.assertEqual(outside_jobs(ok), "on:\n  push:\nenv:\n  E: 1\n")
+        for s in ("${{ Secrets.X }}", "${{ toJSON(github) }}", "${{ GITHUB.TOKEN }}"):
+            self.assertRegex(s, SECRET_RE)
+        for s in ("GitHub.Event_Name", "contains(github.*, 'x')", "$GITHUB_ACTOR_ID", "$GITHUB_EVENT_PATH", "github . ref"):
+            self.assertRegex(s, EVENT_RE)
+        self.assertTrue(evaluate("GitHub.Event_Name == 'merge_group'", MERGE_GROUP))
 
 
 if __name__ == "__main__":

@@ -488,9 +488,7 @@ def poll_until_done(job_id: str, pred_id: str, progress_cb=None) -> tuple[dict, 
         except ValueError as e:
             # 200 with a non-JSON body (proxy/CDN error page, truncated body): transient.
             transient = "poll_bad_body"
-            log_structured(
-                "WARN", "replicate_poll_bad_body", pred_id=pred_id, error=str(e)[:120]
-            )
+            log_structured("WARN", "replicate_poll_bad_body", pred_id=pred_id, error=str(e)[:120])
 
         if transient is not None:
             now = time.monotonic()

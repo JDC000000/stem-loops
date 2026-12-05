@@ -266,6 +266,19 @@ def test_bad_body_logs_poll_bad_body_reason(env, monkeypatch):
     assert retry and retry[0]["reason"] == "poll_bad_body"
 
 
+def test_bad_body_log_entry_is_warn_with_pred_id_and_error_capped_at_120(env, monkeypatch):
+    # Pins the exact replicate_poll_bad_body entry: level, pred_id, and the 120-char cap on the
+    # error text (a long ValueError, raised where r.json() would raise it).
+    logs: list[tuple] = []
+    monkeypatch.setattr(rc, "log_structured", lambda *a, **k: logs.append((a, k)))
+    _install(monkeypatch, [ValueError("E" * 300), OK_DONE])
+    rc.poll_until_done("job-1", "pred-1")
+    entries = [(a, k) for a, k in logs if a[1] == "replicate_poll_bad_body"]
+    assert entries == [
+        (("WARN", "replicate_poll_bad_body"), {"pred_id": "pred-1", "error": "E" * 120})
+    ]
+
+
 def test_persistent_bad_body_is_a_retryable_timeout_like_transport_errors(env, monkeypatch):
     clock, booked = env
     fake = _install(monkeypatch, [BAD_BODY])

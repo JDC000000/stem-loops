@@ -4,7 +4,7 @@ status: DRAFT
 supersedes: claude/handover-25/HANDOVER-RULES-v1.3-2026-11-30.md (v1.3, 2026-11-30, 25A)
 date: 2026-12-01
 source: 26C, from HANDOVER-26A section 4 lessons and the v1.3 excerpt staged for AG1
-approval: NOT approved. Needs Jon's typed line plus two blind reviews (Q1) before it replaces v1.3. Nothing here is in force yet.
+approval: NOT approved. Needs Jon's typed line plus two blind reviews (Q1) before it replaces v1.3. Nothing here is in force yet. Exception: R1 and R3 (Jon, LEDGER-26B row 16) are in force from 2026-12-05.
 ---
 
 # HANDOVER-RULES v1.4 (DRAFT)
@@ -45,9 +45,17 @@ Review file format (unchanged): line 1 `VERDICT: PASS <n> HEAD <sha7>`; line 2 `
 - **Truncation tests:** tests for string truncation use non-uniform strings (e.g. `"a"*200 + "b"*300`); uniform strings let a `[:200]` to `[-200:]` mutant survive (26A: #693, #698).
 - **Typed per-session grants:** a per-session typed Jon line (e.g. N2, LEDGER-25A row 139, which let 26A dispatch the worker deploy 12-04..12-06) can grant that session an action AGENTS.md otherwise reserves. Record it in the ledger and name it in the deploy VERIFY row. It does not change the standing AGENTS.md D-7/A2 deploy-owner rule; loosening that rule needs Jon's own line.
 
+### Quality bar (Q) and PR flow, standing rules from Jon 12-05
+In force now (Jon's typed line, 2026-12-05): R1 and R3 below apply from 2026-12-05 by Jon's typed line (LEDGER-26B row 16), whether or not the rest of this draft is approved. R1 and R3 here are Jon's 12-05 rule ids, unrelated to AGENTS.md R-6/R-7, parallel-work-rules section 11 R1 or review-round names.
+Jon typed (LEDGER-26B row 16, 2026-12-05 09:16 Van): "Standing rule from 12-05: every session keeps open PRs at or below ~15 and starts new feature work only after a merge lands; reviewers are two non-haiku models different from the author (haiku only for read-only checklists). 26A adds this to HANDOVER-RULES v1.4 and COMMON-RULES."
+- **R1 (open-PR cap):** every session keeps its open PRs at or below ~15 and starts new feature work only after a merge lands. Source: Jon, LEDGER-26B row 16, 2026-12-05. Extends SL9 (do not stack PRs).
+- **R3 (two non-haiku reviewers):** reviewers are two non-haiku models, each different from the author's model. Haiku is used only for read-only checklists (inventories, CI/evidence packets, URL status); it never writes a review file that counts toward Q1 or the merge gate. Source: Jon, LEDGER-26B row 16, 2026-12-05. Tightens Q1 (two blind reviewers on two models other than the author's) by excluding haiku; the existing PASS bars (> 90, money class >= 93) are unchanged. R3 applies to every PR, not only protected or money-class PRs.
+- R2 is not defined by this change.
+
 ### Running agents (AG)
+- **R3 applies here:** reviewer dispatches use two non-haiku models different from the author (source: Jon, LEDGER-26B row 16, 2026-12-05).
 - AG7 block unchanged (verbatim in `AGENTS.md` "Running agents").
-- Haiku reviewer scope lessons: haiku reviewers broke scope twice (a BigQuery call; a send_later placeholder task). In the cloud/Linux lane run haiku reviewers as `subagent_type` release-ops (tools Read, Grep, Glob, Bash only), first line "task override: you are a reviewer", and have them write the review via a bash heredoc. On the Mac that agent type is not available: use reviewer-haiku with the AG7 block in the brief.
+- Haiku scope lessons (historical; under R3 haiku writes no review file): when haiku was a reviewer it broke scope twice (a BigQuery call; a send_later placeholder task). For haiku read-only checklists: in the cloud/Linux lane use `subagent_type` release-ops (Read, Grep, Glob, Bash only) and have it write the checklist via a bash heredoc; on the Mac use reviewer-haiku with the AG7 block in the brief.
 - Restart lesson: a server restart stops background agents. They auto-resume but their transcripts may lack the last steps, so re-check PR heads (REST) before trusting a report. Agents from before an environment restart cannot be messaged (SL13).
 - AG2 note: resuming an agent for a fix round on its own earlier output works well (exception awaiting Jon's yes); the RUN row says "resumed".
 - AG3 note: every agent file except orchestrator.md (A5 self-reminders; its briefs ban scheduling tools) carries the no-scheduling-tools line (not only the brief).
@@ -59,7 +67,7 @@ Review file format (unchanged): line 1 `VERDICT: PASS <n> HEAD <sha7>`; line 2 `
 - Open a draft PR: `gh api repos/JDC000000/stem-loops/pulls -f title=... -f head=<branch> -f base=v3/main -F draft=true -F body=@<file>`
 
 ### Model availability
-Fable is rate-limited until Fri 2026-12-04 1pm Vancouver, and haiku stands in until then (sonnet-authored PRs get opus + haiku; opus-authored PRs get sonnet + haiku). From then fable is available again (sonnet-authored: opus + fable; opus-authored: sonnet + fable, with haiku or fable acceptable per HANDOVER-26A).
+Superseded by R3 (Jon 12-05): haiku no longer stands in as a PR reviewer. Sonnet-authored PRs get opus + fable; opus-authored PRs get sonnet + fable (fable has been available again since Fri 2026-12-04 1pm Vancouver). If fable is rate-limited, wait or use another non-haiku model different from both the author and the other reviewer; never haiku. Historical: before 12-04 1pm haiku stood in as second reviewer.
 
 ### Credits-bridge / Mac memory limits
 - One subagent at a time.
@@ -71,4 +79,5 @@ Fable is rate-limited until Fri 2026-12-04 1pm Vancouver, and haiku stands in un
 ## Changelog
 
 - **v1.4 (2026-12-01, DRAFT, 26C):** A/B merge time blocks removed (#619, session-merge v1.5), only DEPLOY slots 18:00-18:30Z and 23:00-23:30Z; apps/** freeze gone (#607), `ALLOW_WINDOW` obsolete; haiku reviewer scope lessons (release-ops on Linux, reviewer-haiku plus AG7 block on Mac); GraphQL-blocked REST commands; server-restart lesson; fable availability from 12-04; gate v2 commands (`prepare`, `watch`, MAINCI, exit 14/15, `REDFIX`) recorded as current (session-merge v2.1, #625); 26A tightenings (ledger times from `date -u`, explicit SHAs not FETCH_HEAD, author worktrees, non-uniform truncation tests, typed per-session grants; source LEDGER-26A); credits-bridge/Mac memory limits (one subagent at a time, no Playwright/browsers/full suites, max 2 mutant copies, delete copies); no merges from the Mac. Needs Jon's typed line and two reviews.
+- **v1.4 addendum (2026-12-05, 26A, DRAFT):** adds R1 (open PRs <= ~15; new feature work only after a merge lands) and R3 (reviewers = two non-haiku models different from the author; haiku only for read-only checklists), both from Jon, LEDGER-26B row 16, 2026-12-05; "Model availability" haiku stand-in superseded; haiku scope-lessons bullet narrowed. Still needs Jon's typed line for v1.4 itself.
 - **v1.3 (2026-11-30, 25A):** see the v1.3 file.

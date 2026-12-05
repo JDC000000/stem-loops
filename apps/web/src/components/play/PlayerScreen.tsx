@@ -35,7 +35,7 @@ import { readTranspose, transposeBadge, writeTranspose } from '@/lib/play/transp
 import { TransposeMenuItem } from './TransposeMenuItem';
 import { LIGHT_AUDIO_NOTE } from '@/lib/play/device-support';
 import { songFacts } from '@/lib/play/notation';
-import { type Part, type PresetId, presetOps, readPart, writePart, mixStateLabel } from '@/lib/play/presets';
+import { type Part, type PresetId, type PresetOp, presetOps, resetOps, readPart, writePart, mixStateLabel } from '@/lib/play/presets';
 import {
   NO_RUN,
   RUN_HINT,
@@ -433,13 +433,16 @@ export function PlayerScreen(props: ScreenProps) {
     setPart(p);
     writePart(p);
   };
-  const onPreset = (id: PresetId, p: Part) => {
-    for (const op of presetOps(id, p, snapshot.stems)) {
+  const applyOps = (ops: readonly PresetOp[]) => {
+    for (const op of ops) {
       if (op.soloed !== undefined) onSolo(op.stem, op.soloed);
       if (op.gain !== undefined) onGain(op.stem, op.gain);
       if (op.muted !== undefined) onMute(op.stem, op.muted);
     }
   };
+  // Presets are desktop-only since design audit #6; phones get one Reset.
+  const onPreset = (id: PresetId, p: Part) => applyOps(presetOps(id, p, snapshot.stems));
+  const onReset = () => applyOps(resetOps(snapshot.stems));
   const desktop = useMedia(DESKTOP_QUERY);
   const [mixOpen, setMixOpen] = useState(false);
   const mixButton = useRef<HTMLButtonElement | null>(null);
@@ -569,11 +572,10 @@ export function PlayerScreen(props: ScreenProps) {
   const playing = snapshot.status === 'playing';
   const togglePlay = () => (playing ? onPause() : onPlayCounted());
 
-  const presets = (idPrefix: string) => (
-    <Presets stems={snapshot.stems} part={part} onPreset={onPreset} onPart={onPart} idPrefix={idPrefix} />
-  );
-
-  // P1.2: no chords -> the section name large, bar/beat, one line, the presets.
+  // P1.2: no chords -> the section name large, bar/beat, one line. Design audit
+  // #6 (2026-11-30): no presets here any more (they were phone-only here, and
+  // phones have none now); the Mix sheet, and the pills where they show, mix.
+  // Desktop keeps its presets in the mixer column.
   const emptyStage = (reason: string | null) => (
     <div className={styles.noChords} data-testid="no-chords">
       <span className={styles.stageLabel}>Now playing</span>
@@ -593,7 +595,6 @@ export function PlayerScreen(props: ScreenProps) {
           {reason}
         </p>
       ) : null}
-      {playable && !desktop ? <div className={styles.noChordsPresets}>{presets('stage-presets')}</div> : null}
     </div>
   );
 
@@ -949,7 +950,7 @@ export function PlayerScreen(props: ScreenProps) {
             <h2 id="mix-h" className={styles.asideTitle}>
               Mix
             </h2>
-            {presets('desk-presets')}
+            <Presets stems={snapshot.stems} part={part} onPreset={onPreset} onPart={onPart} idPrefix="desk-presets" />
             <div className={styles.asideMixer}>
               {/* Story 2.7: `jobId` is what makes the Mixer remember this job's
                   fader positions, mutes and solos for the session. */}
@@ -982,9 +983,7 @@ export function PlayerScreen(props: ScreenProps) {
           onGain={onGain}
           onMute={onMute}
           onSolo={onSolo}
-          part={part}
-          onPreset={onPreset}
-          onPart={onPart}
+          onReset={onReset}
           nowNext={nowNext}
           whereText={nowNext ? null : whereText}
           playing={playing}

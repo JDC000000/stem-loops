@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 
 import {
   DEFAULT_PART, PARTS, PART_QUESTION, PART_STORAGE_KEY, PRESET_NAMES, PRESET_ORDER,
-  activePreset, mixStateLabel, parsePart, presetBlocked, presetOps, readPart, writePart,
+  activePreset, mixStateLabel, parsePart, presetBlocked, presetOps, readPart, resetOps, writePart,
 } from '../src/lib/play/presets.ts';
 
 const NAMES = ['drums', 'bass', 'guitar', 'keys', 'vocals', 'other'];
@@ -122,4 +122,24 @@ test('the part is remembered in localStorage, and storage failing never throws',
   assert.doesNotThrow(() => writePart('bass', getterThrows));
   assert.equal(readPart(null), null);
   for (const v of ['other', 'GUITAR', '', null, 7]) assert.equal(parsePart(v), null, String(v));
+});
+
+test('design audit #6: the phone Reset is exactly "Full song", for any remembered part; empty once reset; missing stems untouched', () => {
+  const base = stems({ keys: { soloed: true, gain: 0.3 }, drums: { muted: true, gain: 0.7 }, bass: { gain: 0.55 }, vocals: { muted: true } });
+  for (const p of PARTS) assert.deepEqual(resetOps(base), presetOps('full', p, base), p);
+  assert.deepEqual(resetOps(base), [
+    { stem: 'drums', gain: 1 }, { stem: 'drums', muted: false },
+    { stem: 'bass', gain: 1 },
+    { stem: 'keys', soloed: false }, { stem: 'keys', gain: 1 },
+    { stem: 'vocals', muted: false },
+  ]);
+  const after = apply(base, resetOps(base));
+  assert.ok(after.every((s) => !s.muted && !s.soloed && s.gain === 1));
+  assert.deepEqual(resetOps(after), [], 'nothing left to reset');
+  assert.deepEqual(resetOps(stems()), [], 'a fresh mix has nothing to reset');
+  // A gain that rounds to 100% counts as full (the faders show whole percent).
+  assert.deepEqual(resetOps(stems({ bass: { gain: 0.996 } })), []);
+  assert.deepEqual(resetOps(stems({ bass: { gain: 0.994 } })), [{ stem: 'bass', gain: 1 }]);
+  const gone = stems({ guitar: { availability: 'unavailable', muted: true, gain: 0 } });
+  assert.deepEqual(resetOps(gone), [], 'an unavailable stem is never touched');
 });

@@ -145,8 +145,9 @@ const scrollPageBy = (win: Window, top: number): void => {
 /** How long Undo is offered after × before the DELETE is sent. */
 export const UNDO_MS = 6000;
 
-/** After Undo, a × tap on the same song within this window is the tail of a double tap, not a take-out. */
-export const UNDO_TAP_GUARD_MS = 500;
+/** After Undo, a second × press on the same song within this window (ms) is the tail of a double tap, not a take-out.
+ *  A time window, not a tap size: the tap-size floor lives only in components/tapTarget.ts (QA-73). */
+export const UNDO_REPEAT_GUARD_MS = 500;
 
 /** Run `fn` after `ms`; returns a cancel. The default is setTimeout (tests capture the delay). */
 export type Schedule = (fn: () => void, ms: number) => () => void;
@@ -536,7 +537,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
     // A pointer click (detail 1) right after Undo, on the same song, is the same tail where the
     // browser does not count the second tap. Keyboard activation (detail 0) is deliberate: allowed.
     const u = undoneRef.current;
-    if (e && e.detail > 0 && u && u.item === it.item_id && Date.now() - u.at < UNDO_TAP_GUARD_MS) return;
+    if (e && e.detail > 0 && u && u.item === it.item_id && Date.now() - u.at < UNDO_REPEAT_GUARD_MS) return;
     if (pendingRef.current?.item.item_id === it.item_id) return; // a repeat on the same ×
     removingRef.current = true;
     try {

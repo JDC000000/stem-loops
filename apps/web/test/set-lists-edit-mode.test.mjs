@@ -22,7 +22,7 @@ const read = (p) => readFileSync(join(WEB, p), 'utf8');
 
 const graph = buildModuleGraph({ name: 'set-lists-edit-mode', entries: ['components/setlists/SetListView.tsx'] });
 const React = (await import('react')).default;
-const { SetListView, UNDO_TAP_GUARD_MS } = await import(graph.url('components/setlists/SetListView.tsx'));
+const { SetListView, UNDO_REPEAT_GUARD_MS } = await import(graph.url('components/setlists/SetListView.tsx'));
 
 const LIST = '3f2b8c1e-5a4d-4e6f-8a9b-0c1d2e3f4a5b';
 const items3 = () => [
@@ -862,7 +862,7 @@ test('#7 review R3 P2: a held DELETE does not disable Save in the rename sheet, 
   });
 });
 
-test('#7 review R3 P1: the post-Undo × guard is exactly UNDO_TAP_GUARD_MS; a counted second tap (detail 2) is ignored at any time', async () => {
+test('#7 review R3 P1: the post-Undo × guard is exactly UNDO_REPEAT_GUARD_MS; a counted second tap (detail 2) is ignored at any time', async () => {
   await withDom(async (dom) => {
     const f = stubServer(items3());
     const t = timers();
@@ -876,12 +876,12 @@ test('#7 review R3 P1: the post-Undo × guard is exactly UNDO_TAP_GUARD_MS; a co
           await dom.act(() => click(dom, x(), 1));
           await dom.act(() => click(dom, dom.find('[data-testid="set-undo"]'), 1));
         };
-        assert.equal(UNDO_TAP_GUARD_MS, 500, 'the guard is 500 ms');
+        assert.equal(UNDO_REPEAT_GUARD_MS, 500, 'the guard is 500 ms');
         await takeOutAndUndo();
         advance(499);
         await dom.act(() => click(dom, x(), 1));
         assert.equal(dom.find('[data-testid="set-item-removed"]'), null, 'still inside the window');
-        advance(1); // exactly UNDO_TAP_GUARD_MS after Undo
+        advance(1); // exactly UNDO_REPEAT_GUARD_MS after Undo
         await dom.act(() => click(dom, x(), 1));
         assert.ok(dom.find('[data-testid="set-item-removed"]'), 'allowed once the window has passed');
         await dom.act(() => click(dom, dom.find('[data-testid="set-undo"]'), 1));

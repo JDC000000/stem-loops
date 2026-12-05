@@ -1,5 +1,19 @@
 #!/usr/bin/env bash
-# session-merge.sh v2.1 (2026-11-30, 25A, AG2 R1 fixes): "green" = every required check of the v3/main ruleset (REST rules/branches/v3/main;
+# session-merge.sh v2.2 (2026-12-05, 26A, R2b MQ2; Jon approved R2b option (a) GitHub merge queue, LEDGER-26B row 16): opt-in
+#   MERGE_MODE=queue (default MERGE_MODE=rest = v2.1 behaviour, byte-for-byte the same calls). In queue mode every v2.1 pre-merge step runs
+#   unchanged (claim, ACK guard, PR CI, base gate, DRY_RUN of the canonical gate = reviews/SCORES/money bar, patch-id identity, JON_ROW,
+#   protected paths; deploy slots, v3/main TOCTOU re-read); then, INSTEAD of the gate's real run (its REST PUT merge), the gate runs a
+#   SECOND DRY_RUN (same checks, right before the enqueue; must be clean, else exit 7), v3/main is re-read once more (moved → exit 14), and
+#   auto-merge is enabled with `PUT repos/$R/pulls/<pr>/ccr/auto_merge -f merge_method=squash` (the CCR REST route; GraphQL is blocked
+#   here; squash = the gate's REST merge_method). The PR is then polled (REST GET, every 20 s, QUEUE_WAIT_SECS, default 2700 = 45 min)
+#   until merged → RELEASE "merged <sha7>" + the v2.0 main-CI watch as today; closed / dequeued (auto_merge null while open) / head moved
+#   → DELETE ccr/auto_merge, RELEASE, exit 17; timeout → DELETE ccr/auto_merge, RELEASE, exit 16. Enable error → DELETE (best effort),
+#   RELEASE, exit 8. Any other exit while enqueued (signal, error) DELETEs ccr/auto_merge in the trap before the RELEASE.
+#   The #414 CLAIM stays (advisory: the queue serialises merges; the 45-min wait may outlive the 40-min claim).
+#   FLIP THE DEFAULT (after Jon enables the merge queue in the v3/main ruleset; PR-MQ1 #806 adds the merge_group CI triggers): a one-line
+#   PR setting DEFAULT_MERGE_MODE=queue in the CONFIG section below. MERGE_MODE=rest on the command line keeps the REST route (it fails at
+#   the gate's PUT once the ruleset requires the queue).
+# v2.1 (2026-11-30, 25A, AG2 R1 fixes): "green" = every required check of the v3/main ruleset (REST rules/branches/v3/main;
 #   named fallback list if unreadable; "Browser journeys (real Chromium)" always) present by name with conclusion success, plus the ≥10-run
 #   floor, all check-run pages read; REDFIX needs a PR title starting "Revert " or "fix(main-red)" (else exit 15) and a COMPLETE red head
 #   (else exit 14); v3/main is re-read right before the real gate and a moved head RELEASEs + exit 14 (TOCTOU).
@@ -29,9 +43,10 @@
 #        SESSION_TAG=23A|23B session-merge.sh ack <comment-id>…      (orchestrators only: posts ONE "ACK <tag> <id>,<id>…" line on #414;
 #          every id must be a NOTE/PROTOCOL/QUEUE comment of #414's last two pages, else exit 2 and nothing is posted)
 #   Two different review files are required (standing approval A1). It wraps the canonical gate (scripts/or4-merge.sh, re-fetched from
-#   v3/main right before DRY_RUN) and adds NO merge route and loosens no gate check.
+#   v3/main right before DRY_RUN) and adds NO merge route and loosens no gate check (v2.2 MERGE_MODE=queue: the merge is done by GitHub's
+#   merge queue after `ccr/auto_merge`, enabled only once the gate's DRY_RUN is clean twice; the ruleset's required checks still apply).
 # Env: SESSION_TAG (required, ^[0-9]{2}[AB]$) · BASE (default /home/claude/s23) · JON_ROW (default 95 = M-SA D-6 row; set Jon's own row
-#   for a PR that needs one) · ALLOW_WINDOW=<anything> OBSOLETE since v1.5 (there is no A/B block rule left to waive; accepted and
+#   for a PR that needs one) · MERGE_MODE=rest|queue (v2.2; default DEFAULT_MERGE_MODE) · QUEUE_WAIT_SECS (v2.2; default 2700) · ALLOW_WINDOW=<anything> OBSOLETE since v1.5 (there is no A/B block rule left to waive; accepted and
 #   ignored so old commands keep working; it never waived a DEPLOY slot, the freeze or a live claim) · BLOCKER=<issue no.> to merge an apps/** PR after the freeze ·
 #   ACK_SINCE=<ISO time> cutoff for the unread-note guard (default: the oldest comment of the two-page window) ·
 #   REDFIX=<full sha> (v2.0) the CURRENT v3/main head whose RED CI this fix/revert PR repairs (M-5): waives that head's red at the claim
@@ -58,7 +73,9 @@
 #   start) · 11 #414 / v3/main head unreadable or a #414 post failed · 12 merged but our RELEASE post failed (post it by hand) ·
 #   13 unread NOTE/PROTOCOL/QUEUE on #414 (ACK it first) · 14 (v2.0) v3/main head CI not complete+green at the merge step (pending,
 #   unreadable or wait timed out, REDFIX head not complete, or v3/main moved before the real gate; RELEASEd, not merged: re-run) · 15 (v2.0) v3/main RED: claim refused, or merge step refused after a
-#   RELEASE — STOP ALL MERGES (M-5); only the fix/revert PR runs, with REDFIX=<head sha>.
+#   RELEASE — STOP ALL MERGES (M-5); only the fix/revert PR runs, with REDFIX=<head sha>. · 16 (v2.2, queue) not merged within
+#   QUEUE_WAIT_SECS: auto-merge disabled (DELETE ccr/auto_merge), RELEASEd · 17 (v2.2, queue) dequeued / closed / head moved while queued:
+#   auto-merge disabled, RELEASEd. (8 also covers "auto-merge enable failed" in queue mode.)
 # A trap releases our claim on any exit; kill -9 or a box restart cannot be trapped: after a restart read #414 and release by hand.
 # The trap's "INFO <tag> #P window abandoned" post is neither a protocol line nor an unread-note line (needs no ACK).
 # Never edit or replace this file while a run is in progress.
@@ -74,6 +91,7 @@ FREEZE_AT=2026-11-30T01:00:00Z              # apps/**, packages/** + root lockfi
 FREEZE_END=2026-11-30T17:00:00Z             # … ended early at Jon's request, 11-30 09:52 Vancouver, LEDGER-25A row 69 (Mon 10:00 Vancouver; was 12-03T01:00Z): [FREEZE_AT, FREEZE_END)
 CLAIM_SECS=2400                             # a claim lasts 40 min
 CI_WATCH_SECS=2400                          # wait up to 40 min for PR / main CI to complete (Chromium e2e takes 20–25 min)
+DEFAULT_MERGE_MODE=rest                     # v2.2: flip to queue by PR only AFTER Jon enables the merge queue in the v3/main ruleset
 # ============================================================================================================
 
 R=JDC000000/stem-loops
@@ -210,6 +228,8 @@ RV1=$(realpath -e "$3") && RV2=$(realpath -e "$4") || { echo "review file missin
 [ -z "${REDFIX:-}" ] || [[ "$REDFIX" =~ ^[0-9a-f]{40}$ ]] || { echo "REDFIX must be the full 40-hex sha of the red v3/main head"; exit 2; }
 [ -z "${BASE_WAIT_SECS:-}" ] || [[ "$BASE_WAIT_SECS" =~ ^[0-9]+$ ]] || { echo "BASE_WAIT_SECS must be a number of seconds"; exit 2; }
 [[ "${MAINCI_WATCH:-bg}" =~ ^(bg|fg)$ ]] || { echo "MAINCI_WATCH must be bg or fg"; exit 2; }
+MM=${MERGE_MODE:-$DEFAULT_MERGE_MODE}; [[ "$MM" =~ ^(rest|queue)$ ]] || { echo "MERGE_MODE must be rest or queue"; exit 2; }
+QW=${QUEUE_WAIT_SECS:-2700}; [[ "$QW" =~ ^[0-9]+$ ]] || { echo "QUEUE_WAIT_SECS must be a number of seconds"; exit 2; }
 CUT=""; if [ -n "${ACK_SINCE:-}" ]; then CUT=$(date -u -d "$ACK_SINCE" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null) || { echo "ACK_SINCE is not a date: $ACK_SINCE"; exit 2; }; fi
 mkdir -p "$BASE/reviews"; touch "$L"
 
@@ -271,8 +291,11 @@ shared_warn(){ local mine others n f s
   return 0; }
 protocol_block(){ local t; t=$(now); window_bad "$t" $((t+CLAIM_SECS)) && return 0
   frozen && { echo "apps/**, packages/** + root lockfile freeze since $FREEZE_AT (set BLOCKER=<issue>)"; return 0; }; return 1; }
-CLAIMED=0; DONE=0; TAKEN=0
-cleanup(){ if [ "$CLAIMED" = 1 ] && [ "$DONE" = 0 ]; then
+CLAIMED=0; DONE=0; TAKEN=0; QUEUED=0
+# v2.2: disable auto-merge (leave the merge queue); rc 0 = DELETE accepted
+q_off(){ g -X DELETE repos/$R/pulls/$P/ccr/auto_merge >/dev/null && { QUEUED=0; return 0; }; return 1; }
+cleanup(){ if [ "$QUEUED" = 1 ]; then q_off || log "DELETE ccr/auto_merge FAILED — disable auto-merge on #$P by hand"; fi
+  if [ "$CLAIMED" = 1 ] && [ "$DONE" = 0 ]; then
     if [ "$TAKEN" = 1 ]; then post414 "INFO $ME #$P window abandoned (another session's claim is live; this is not a RELEASE)"; else post414 "RELEASE $ME #$P not merged (aborted)"; fi; fi
   rm -rf "$TMP"; }
 trap cleanup EXIT
@@ -353,9 +376,37 @@ for f in "$RV1" "$RV2" "$TMP/dr$P.md"; do gh api -X POST repos/$R/issues/$P/comm
 # v2.1 TOCTOU: the head this PR merges onto must still be the one whose CI was checked, right before the real gate (PUT merge)
 MH3=$(main_head) || MH3="unreadable"
 [ "$MH3" = "$MH" ] || { fin "not merged (v3/main moved ${MH:0:7} → ${MH3:0:7} after the base gate; re-run)"; exit 14; }
+if [ "$MM" = rest ]; then
 JON_ROW=$JR JON_PR=$P bash "$GATE" $P "$RV1" $RS "$RV2" 2>&1 | tail -3
 M=$(g repos/$R/pulls/$P --jq 'if .merged then .merge_commit_sha else "" end') || { fin "merge state UNKNOWN (PR read failed; check #$P by hand)"; exit 8; }
 [ -n "$M" ] || { fin "not merged (gate/PUT)"; exit 8; }
+else   # v2.2 queue mode: the gate's real run (REST PUT merge) is replaced by a second clean DRY_RUN + main re-read + ccr/auto_merge
+  DR2=$BASE/reviews/PR$P-DRYRUN2.txt
+  DRY_RUN=1 JON_ROW=$JR JON_PR=$P bash "$GATE" $P "$RV1" $RS "$RV2" > $DR2 2>&1; drc=$?; tail -3 $DR2
+  { [ "$drc" = 0 ] && grep -qxF "DRY_RUN fail=0 (no merge)" $DR2; } || { fin "not merged (pre-enqueue DRY_RUN rc=$drc)"; exit 7; }
+  MH4=$(main_head) || MH4="unreadable"
+  [ "$MH4" = "$MH" ] || { fin "not merged (v3/main moved ${MH:0:7} → ${MH4:0:7} before the enqueue; re-run)"; exit 14; }
+  log "MERGE_MODE=queue: enabling auto-merge (merge_method=squash) on #$P head ${H:0:7}"
+  QUEUED=1   # set before the PUT: an ambiguous error may still have enabled it, so every exit path DELETEs
+  g -X PUT repos/$R/pulls/$P/ccr/auto_merge -f merge_method=squash >/dev/null || {
+    q_off || log "DELETE ccr/auto_merge FAILED — disable auto-merge on #$P by hand"; fin "not merged (auto-merge enable failed)"; exit 8; }
+  M=""; why=""
+  for i in $(seq 0 $(( QW / 20 ))); do [ "$i" -gt 0 ] && sleep 20
+    s=$(g repos/$R/pulls/$P --jq '"\(.state) \(.merged) \(.merge_commit_sha // "-") \(.head.sha) \(if .auto_merge == null then "off" else "on" end)"') || continue
+    read -r qs qm qc qh qa <<<"$s"
+    [ "$qm" = true ] && { M=$qc; break; }
+    [ "$qs" = open ] || { why="closed without merge"; break; }
+    [ "$qh" = "$H" ] || { why="head moved ${H:0:7} → ${qh:0:7} while queued"; break; }
+    [ "$qa" = on ] || { why="dequeued (auto-merge off)"; break; }
+  done
+  if [ -z "$M" ] || [ "$M" = - ]; then
+    M=""; rq=17; [ -n "$why" ] || { why="not merged within ${QW}s (QUEUE_WAIT_SECS)"; rq=16; }
+    off="auto-merge disabled"; q_off || { off="DELETE ccr/auto_merge FAILED: disable auto-merge by hand"; log "$off"; }
+    M=$(g repos/$R/pulls/$P --jq 'if .merged then .merge_commit_sha else "" end') || M=""   # merged between the last poll and the DELETE?
+    [ -n "$M" ] || { log "queue: $why"; fin "not merged (queue: $why; $off)"; exit $rq; }
+  fi
+  QUEUED=0
+fi
 fin "merged ${M:0:7}"
 if [ "${MAINCI_WATCH:-bg}" = fg ]; then   # v1.x behaviour: watch main CI in the foreground after the RELEASE
   sleep 30; watch_main "$M"; wrc=$?

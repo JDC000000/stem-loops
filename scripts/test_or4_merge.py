@@ -319,7 +319,7 @@ class GateWiring(unittest.TestCase):
             env = dict(os.environ, PATH=shim + ":" + os.environ["PATH"], OR4_REPO=clone, OR4_TEST="1", DRY_RUN="1", SHIM_H=head,
                        SHIM_CMP=cmp_out, SHIM_MAIN=amain or main, SHIM_LABELS=labels, ALLOW_BEHIND="1",
                        SHIM_PUT=put_log, SHIM_CNT=cnt, SHIM_MOVED=moved or "", SHIM_TITLE=title, SHIM_PRJSON=prjson)
-            for k in ("JON_ROW", "JON_PR", "OR4_LIB", "MAX_BEHIND", "MONEY"):
+            for k in ("JON_ROW", "JON_PR", "OR4_LIB", "MAX_BEHIND", "MONEY", "MERGE_MODE"):
                 env.pop(k, None)
             script = SCRIPT
             if real:   # real-merge path: no DRY_RUN/OR4_TEST/OR4_REPO; the hard-coded clone path is swapped for the temp clone in a COPY
@@ -370,6 +370,36 @@ class GateWiring(unittest.TestCase):
         self.assertIn(f"-f sha={self.head}", self.put_args)
         self.assertIn("merge_method=squash", self.put_args)
         self.assertIn(f"pulls/{self.PR}/merge", self.put_args)
+
+    # ---- v3.7 (R2b MQ2): MERGE_MODE=queue enables auto-merge via the CCR REST route instead of the REST merge ----
+    def test_queue_mode_enables_auto_merge_not_rest_merge(self):
+        r, _, _ = self.run_gate([], real=True, MERGE_MODE="queue")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn(f"pulls/{self.PR}/ccr/auto_merge", self.put_args or "")
+        self.assertIn("merge_method=squash", self.put_args)
+        self.assertNotIn(f"pulls/{self.PR}/merge ", self.put_args + " ")
+        self.assertIn("ENQUEUED", r.stdout); self.assertNotIn("merged_at merged_by", r.stdout)
+
+    def test_queue_mode_put_error_and_main_moved(self):
+        r, _, _ = self.run_gate([], real=True, MERGE_MODE="queue", SHIM_PUTFAIL="1")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr); self.assertIn("auto-merge enable failed, NOT enqueued", r.stdout)
+        r, _, _ = self.run_gate([], real=True, MERGE_MODE="queue", SHIM_MOVED="9" * 40)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr); self.assertIsNone(self.put_args, "PUT happened after main moved")
+
+    def test_queue_mode_failed_check_no_put_and_dry_run_unchanged(self):
+        r, _, _ = self.run_gate(["pr.txt"], real=True, MERGE_MODE="queue")   # overlap FAIL
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr); self.assertIn("NOT MERGED", r.stdout); self.assertIsNone(self.put_args)
+        r, _, _ = self.run_gate([], MERGE_MODE="queue")
+        self.assertIn("DRY_RUN fail=0", r.stdout, r.stdout); self.assertIsNone(self.put_args)
+        r, _, _ = self.run_gate([], real=True, MERGE_MODE="rest")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr); self.assertIn(f"pulls/{self.PR}/merge", self.put_args)
+
+    def test_merge_mode_strict_values(self):
+        for bad in ("", "Queue", "auto", " queue"):
+            with self.subTest(bad=bad):
+                r, _, _ = self.run_gate([], real=True, MERGE_MODE=bad)
+                self.assertEqual(r.returncode, 1); self.assertEqual(r.stdout.strip(), "FAIL: MERGE_MODE must be rest or queue")
+                self.assertIsNone(self.put_args)
 
     def test_main_moves_before_put_fails_without_put(self):
         """M09: main moves between the snapshot and the pre-PUT re-check: FAIL 'main moved; re-run', exit 1, NO PUT."""

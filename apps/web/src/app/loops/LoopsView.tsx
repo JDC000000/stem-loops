@@ -41,7 +41,7 @@
  * library, it is not theirs to keep (anonymous) or it is already deleted.
  */
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Job } from '@stem-loops/types';
 import { LoopResults } from '@/components/LoopResults';
 import { getStoredHistoryEntries } from '@/lib/history';
@@ -101,6 +101,18 @@ export interface LoopsViewDeps {
   /** Keep the address bar on /loops?job=<id> so the view can be bookmarked. */
   setUrl(id: string | null): void;
   now(): number;
+  /**
+   * After the USER picks a song: scroll the result heading into view and move
+   * focus to it (#709). The result sits below the whole list, so on a phone the
+   * tap otherwise looks like it did nothing. Optional: absent uses the real DOM.
+   */
+  revealJob?(heading: HTMLElement): void;
+}
+
+/** Real DOM: focus without scrolling, then an instant scroll (no smooth, so reduced motion is honoured). */
+export function revealJobHeading(heading: HTMLElement): void {
+  heading.focus({ preventScroll: true });
+  heading.scrollIntoView({ block: 'start' });
 }
 
 /**
@@ -165,6 +177,7 @@ export const productionDeps: LoopsViewDeps = {
     }
   },
   now: () => Date.now(),
+  revealJob: revealJobHeading,
 };
 
 /** The fields of GET /api/library's rows this page reads. */
@@ -251,13 +264,28 @@ export default function LoopsView({
     };
   }, [deps]);
 
+  // Bumped only by a user pick (song button, valid paste). The effect below
+  // keys on it alone, so first load from ?job=, "Try again" and view changes
+  // never move focus or scroll.
+  const [revealTick, setRevealTick] = useState(0);
+  const jobHeadingRef = useRef<HTMLHeadingElement>(null);
+
   const pick = useCallback(
     (id: string | null) => {
       setJobId(id);
       deps.setUrl(id);
+      if (id) setRevealTick((n) => n + 1);
     },
     [deps],
   );
+
+  const revealRef = useRef(deps.revealJob ?? productionDeps.revealJob ?? revealJobHeading);
+  revealRef.current = deps.revealJob ?? productionDeps.revealJob ?? revealJobHeading;
+  useEffect(() => {
+    if (revealTick === 0) return;
+    const h = jobHeadingRef.current;
+    if (h) revealRef.current(h);
+  }, [revealTick]);
 
   useEffect(() => {
     if (!jobId) {
@@ -408,7 +436,7 @@ export default function LoopsView({
       {jobId && (
         <section className="lp-job" aria-labelledby="lp-job-h" data-testid="lp-job" data-view={view.kind}>
           <div className="lp-job-head">
-            <h2 id="lp-job-h" className="lp-h2">
+            <h2 id="lp-job-h" className="lp-h2" tabIndex={-1} ref={jobHeadingRef}>
               {view.kind === 'ready' || view.kind === 'processing' || view.kind === 'failed'
                 ? view.job.original_filename || shortId(jobId)
                 : shortId(jobId)}

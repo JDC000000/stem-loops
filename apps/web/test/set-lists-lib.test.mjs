@@ -293,12 +293,12 @@ test('getSetList: not the caller\'s list -> null after ONE statement (no items r
 
 test('getSetList: items query is owner-scoped, carries the live-job predicate, params [list, owner, in-flight]', async () => {
   expect('db', LIST_LOOKUP_RE, [LIST, OWNER], res([{ id: LIST, name: 'Gig' }]));
-  expect('db', /^SELECT s\.item_id::text AS item_id, s\.position, s\.source, s\.title, r\.id AS live_id, r\.status AS live_status FROM public\.set_list_songs s LEFT JOIN LATERAL \(/, [LIST, OWNER, IN_FLIGHT_STATUSES], res([]));
+  expect('db', /^SELECT s\.item_id::text AS item_id, s\.position, s\.source, s\.title, r\.id AS live_id, r\.status AS live_status, r\.title AS live_title FROM public\.set_list_songs s LEFT JOIN LATERAL \(/, [LIST, OWNER, IN_FLIGHT_STATUSES], res([]));
   const out = await lib.getSetList(OWNER, LIST);
   assert.deepEqual(out, { id: LIST, name: 'Gig', is_demo: false, items: [] });
   const sql = log[1].sql;
   // the live id must come from the matched live job, not the saved snapshot job_id
-  assert.ok(sql.includes('LEFT JOIN LATERAL ( SELECT jobs.id::text AS id, jobs.status FROM jobs WHERE CASE s.source WHEN'));
+  assert.ok(sql.includes('LEFT JOIN LATERAL ( SELECT jobs.id::text AS id, jobs.status, jobs.title FROM jobs WHERE CASE s.source WHEN'));
   assert.ok(sql.includes("WHEN 'link' THEN jobs.user_id = $2::uuid AND jobs.youtube_url = s.youtube_url"));
   assert.ok(sql.includes("WHEN 'upload' THEN jobs.id = s.job_id AND jobs.user_id = $2::uuid"));
   assert.ok(sql.includes('ELSE jobs.id = s.job_id AND jobs.is_demo END'));

@@ -304,6 +304,46 @@ def test_missing_replicate_token_surfaces_at_once_not_as_a_bad_body(env, monkeyp
     assert fake.cancels == [] and booked == []
 
 
+def _real_decoding_error() -> httpx.DecodingError:
+    """The error httpx itself raises for a 200 whose gzip body is corrupt (no network)."""
+
+    def corrupt_gzip_200(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, headers={"Content-Encoding": "gzip"}, content=b"not gzip")
+
+    with httpx.Client(transport=httpx.MockTransport(corrupt_gzip_200)) as client:
+        try:
+            client.get(URL)
+        except httpx.DecodingError as e:
+            return e
+    raise AssertionError("httpx no longer raises DecodingError for a corrupt gzip 200")
+
+
+@pytest.mark.parametrize(
+    "make_exc",
+    [
+        pytest.param(_real_decoding_error, id="DecodingError-corrupt-gzip-200"),
+        pytest.param(lambda: httpx.TooManyRedirects("boom"), id="TooManyRedirects"),
+        pytest.param(lambda: OSError("boom"), id="OSError"),
+    ],
+)
+def test_non_transport_request_errors_on_the_poll_get_propagate_at_once(env, monkeypatch, make_exc):
+    # Pins the clause against the httpx / OS widenings: `except (ValueError,
+    # httpx.RequestError)`, `httpx.HTTPError` and `OSError` would all retry these as
+    # poll_bad_body. None of them is a ValueError or a TransportError, so today they surface on
+    # the first GET. (Whether a corrupt compressed 200 should be poll_bad_body is #687's call;
+    # this pins the current behaviour until that decision.)
+    exc = make_exc()
+    assert not isinstance(exc, (ValueError, httpx.TransportError))
+    clock, booked = env
+    fake = _install(monkeypatch, [exc, OK_DONE])
+    with pytest.raises(type(exc)) as raised:
+        rc.poll_until_done("job-1", "pred-1")
+    assert raised.value is exc
+    assert fake.gets == 1
+    assert clock.sleeps == []
+    assert fake.cancels == [] and booked == []
+
+
 def test_persistent_bad_body_is_a_retryable_timeout_like_transport_errors(env, monkeypatch):
     clock, booked = env
     fake = _install(monkeypatch, [BAD_BODY])

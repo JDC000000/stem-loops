@@ -15,6 +15,12 @@
 
 export const PASSWORD_MIN_LENGTH = 10;
 
+/** The Supabase auth server refuses a password longer than 72 BYTES (UTF-8), not 72 characters,
+ *  with HTTP 400 `validation_failed`. We say so up front instead of showing a vague failure. */
+export const PASSWORD_MAX_BYTES = 72;
+
+export const PASSWORD_TOO_LONG_MSG = `Password is too long. Use ${PASSWORD_MAX_BYTES} characters or fewer (accented letters and emoji count as more than one).`;
+
 /** The rule, as shown under every new-password field BEFORE anyone types (Slice 1b). Worded
  *  from the same constant validatePassword() enforces, so the hint and the check agree. */
 export const PASSWORD_RULE_TEXT = `At least ${PASSWORD_MIN_LENGTH} characters, with a letter and a digit.`;
@@ -26,6 +32,7 @@ export function validatePassword(raw: unknown): string | null {
   if (raw.length < PASSWORD_MIN_LENGTH) {
     return `Password must be at least ${PASSWORD_MIN_LENGTH} characters.`;
   }
+  if (new TextEncoder().encode(raw).length > PASSWORD_MAX_BYTES) return PASSWORD_TOO_LONG_MSG;
   if (!/[A-Za-z]/.test(raw)) return 'Password must include a letter.';
   if (!/[0-9]/.test(raw)) return 'Password must include a digit.';
   return null;

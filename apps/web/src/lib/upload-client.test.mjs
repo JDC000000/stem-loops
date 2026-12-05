@@ -25,11 +25,13 @@ const NETWORK_MSG_RE = /^Upload failed after 3 tries\. This is usually a browser
 // Scripted outcomes, one per XHR send: a number is an HTTP status, 'error' fires onerror, 'throw' makes send() throw synchronously.
 let script;
 let sends;
+let requests; // one entry per send(): { method, url, headers, body }, so the request itself is pinned (fable N1)
 class FakeXHR {
-  constructor() { this.upload = {}; this.readyState = 4; this.status = 0; this.statusText = ''; this.responseText = ''; }
-  open() {}
-  setRequestHeader() {}
-  send() {
+  constructor() { this.upload = {}; this.readyState = 4; this.status = 0; this.statusText = ''; this.responseText = ''; this.req = { headers: {} }; }
+  open(method, url) { this.req.method = method; this.req.url = url; }
+  setRequestHeader(name, value) { this.req.headers[name] = value; }
+  send(body) {
+    requests.push({ ...this.req, body, nargs: arguments.length });
     const outcome = script[sends++];
     if (outcome === 'throw') throw new Error('InvalidStateError: bad state');
     queueMicrotask(() => {
@@ -46,6 +48,7 @@ const realErr = console.error;
 const realInfo = console.info;
 beforeEach(() => {
   sends = 0;
+  requests = [];
   globalThis.XMLHttpRequest = FakeXHR;
   console.error = () => {};
   console.info = () => {};
@@ -153,6 +156,29 @@ test('network error then a 5xx x2 ends with the friendly message (last error win
   const { p } = run(['error', 503, 503]);
   await assert.rejects(p, (e) => e.message === UPLOAD_STORAGE_REJECTED_MSG);
   assert.equal(sends, 3);
+});
+
+test('every attempt is a PUT of the same file to the presigned URL with the presigned Content-Type', async () => {
+  const { p } = run([503, 'error', 200]);
+  await p;
+  assert.equal(requests.length, 3);
+  for (const r of requests) {
+    assert.equal(r.method, 'PUT');
+    assert.equal(r.url, 'https://x.invalid/put');
+    assert.deepEqual(r.headers, { 'Content-Type': 'audio/mpeg' });
+    assert.equal(r.nargs, 1);
+    assert.strictEqual(r.body, file);
+  }
+});
+
+// Fable N3: the last error decides the message. 503, 503, then a network error ends with the
+// network/ad-blocker text although storage answered twice. Pinned as-is; whether that copy is
+// right for a mixed sequence is a UX question tracked as residue, not changed here.
+test('503, 503, network error: 3 sends, ends with the network/ad-blocker message (last error wins)', async () => {
+  const { p, delays } = run([503, 503, 'error']);
+  await assert.rejects(p, (e) => NETWORK_MSG_RE.test(e.message) && e.message !== UPLOAD_STORAGE_REJECTED_MSG);
+  assert.equal(sends, 3);
+  assert.deepEqual(delays, [1500, 3000]);
 });
 
 test('progress resets to 0 between attempts (not after the last)', async () => {

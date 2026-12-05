@@ -67,21 +67,21 @@ test('the LAST downloading/completed wins (a reaper rerun emits a fresh one)', (
 });
 
 test('trimNote words it as m:ss, the way the brief asked', () => {
-  assert.equal(trimNote(300, 372), 'Using the first 5:00 of a 6:12 track.');
-  assert.equal(trimNote(299.98, 612), 'Using the first 5:00 of a 10:12 track.'); // a cut can read a hair short
-  assert.equal(trimNote(300, 3600), 'Using the first 5:00 of a 60:00 track.');
-  assert.equal(trimNote(300, null), 'Using the first 5:00 of this track.');
-  // The source rounds UP, so a 300.4 s original never reads "the first 5:00 of a 5:00 track".
-  assert.equal(trimNote(300, 300.4), 'Using the first 5:00 of a 5:01 track.');
+  assert.equal(trimNote(300, 372), 'Using the first 5:00 of a 6:12 song.');
+  assert.equal(trimNote(299.98, 612), 'Using the first 5:00 of a 10:12 song.'); // a cut can read a hair short
+  assert.equal(trimNote(300, 3600), 'Using the first 5:00 of a 60:00 song.');
+  assert.equal(trimNote(300, null), 'Using the first 5:00 of this song.');
+  // The source rounds UP, so a 300.4 s original never reads "the first 5:00 of a 5:00 song".
+  assert.equal(trimNote(300, 300.4), 'Using the first 5:00 of a 5:01 song.');
   // A source that is somehow not longer than what was used is not named at all.
-  assert.equal(trimNote(300, 120), 'Using the first 5:00 of this track.');
+  assert.equal(trimNote(300, 120), 'Using the first 5:00 of this song.');
 });
 
 test('jobTrimNote is null for an untouched job and worded for a trimmed one', () => {
   assert.equal(jobTrimNote({}), null);
   assert.equal(jobTrimNote({ input_trim_used_sec: null, input_trim_source_sec: null }), null);
-  assert.equal(jobTrimNote({ input_trim_used_sec: 300, input_trim_source_sec: 372 }), 'Using the first 5:00 of a 6:12 track.');
-  assert.equal(jobTrimNote({ input_trim_used_sec: 300, input_trim_source_sec: null }), 'Using the first 5:00 of this track.');
+  assert.equal(jobTrimNote({ input_trim_used_sec: 300, input_trim_source_sec: 372 }), 'Using the first 5:00 of a 6:12 song.');
+  assert.equal(jobTrimNote({ input_trim_used_sec: 300, input_trim_source_sec: null }), 'Using the first 5:00 of this song.');
 });
 
 // ─────────────────────── the REAL route over a fake db ───────────────────────

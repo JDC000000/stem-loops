@@ -110,11 +110,12 @@ class WebKitJourneysJobTest(unittest.TestCase):
 
     def test_run_step_is_journeys_then_its_exit_code(self):
         st = H.step(self.job, RUN_STEP)
-        self.assertEqual(H.run_block(st), [
+        # comment lines inside the block are not commands; drop them before comparing
+        self.assertEqual([l for l in H.run_block(st) if not l.lstrip().startswith("#")], [
             "set -uo pipefail",
             f'export JOURNEY_EVIDENCE_DIR="$GITHUB_WORKSPACE/{EVIDENCE}"',
-            "packages/web-browser-gate/stack/journeys.sh",
-            "rc=$?",
+            "rc=0",
+            "packages/web-browser-gate/stack/journeys.sh || rc=$?",
             'cat "$JOURNEY_EVIDENCE_DIR/summary.md" >> "$GITHUB_STEP_SUMMARY" || true',
             "exit $rc",
         ])

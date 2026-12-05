@@ -1266,8 +1266,12 @@ jobs:
         run: |
           set -uo pipefail
           export JOURNEY_EVIDENCE_DIR="$GITHUB_WORKSPACE/packages/web-browser-gate/.evidence/webkit"
-          packages/web-browser-gate/stack/journeys.sh
-          rc=$?
+          # `|| rc=$?`, not a bare `rc=$?` on the next line: GitHub runs this as
+          # `bash -e {0}` and `set -uo pipefail` does not clear -e, so a bare
+          # `rc=$?` is never reached on red (job 145477882492) and the summary
+          # below is skipped. The step's exit code is still journeys.sh's.
+          rc=0
+          packages/web-browser-gate/stack/journeys.sh || rc=$?
           cat "$JOURNEY_EVIDENCE_DIR/summary.md" >> "$GITHUB_STEP_SUMMARY" || true
           exit $rc
       - name: Upload evidence

@@ -25,7 +25,7 @@
 # cryptography, ...: 38 further packages in a clean dry run) still resolve to whatever is
 # newest, because constraints-prod.txt describes the production image and moto is not in
 # it. Freezing those needs a separate constraints file generated from a known-good install.
-moto[s3,server]==5.2.5
+moto[s3,server]==5.2.6
 
 # mir_eval scores chord predictions against a reference .lab in the chord eval harness
 # (src/worker/chord_eval.py, `python -m worker.chord_eval`) and its tests

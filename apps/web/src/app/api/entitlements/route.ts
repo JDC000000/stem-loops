@@ -23,6 +23,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getUser } from '@/lib/auth/supabase';
 import {
   getEntitlementSnapshot,
+  presentEntitlementSnapshot,
   EntitlementError,
   type EntitlementSnapshot,
 } from '@/lib/billing/entitlements';
@@ -79,8 +80,9 @@ async function anonymousEnvelope(): Promise<EntitlementSnapshot> {
 export async function GET(_req: NextRequest) {
   const user = await getUser();
   try {
+    // Display-only correction (#667): gates elsewhere read the raw snapshot.
     const snapshot = user
-      ? await getEntitlementSnapshot(user.user_id)
+      ? presentEntitlementSnapshot(await getEntitlementSnapshot(user.user_id))
       : await anonymousEnvelope();
     return NextResponse.json(snapshot, { headers: NO_STORE });
   } catch (err) {

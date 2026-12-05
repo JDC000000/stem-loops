@@ -244,6 +244,38 @@ export function effectivePlanCode(args: {
   return 'free';
 }
 
+/** The calendar-month billing period (UTC) that contains `now`, as ISO strings
+ *  (`toISOString()` format, what a timestamptz column serialises to). Mirrors
+ *  rollPeriodIfStale()'s `date_trunc('month', now())` .. `+ interval '1 month'`
+ *  (which follows the DB session TimeZone; this is hard UTC). Date.UTC rolls
+ *  month 12 into January of the next year. */
+export function currentCalendarPeriod(now: number): { period_start: string; period_end: string } {
+  const d = new Date(now);
+  const y = d.getUTCFullYear();
+  const m = d.getUTCMonth();
+  return {
+    period_start: new Date(Date.UTC(y, m, 1)).toISOString(),
+    period_end: new Date(Date.UTC(y, m + 1, 1)).toISOString(),
+  };
+}
+
+/** DISPLAY-ONLY view of a snapshot (#667). When the stored period has ended
+ *  (isPeriodStale: end <= now; null / unparseable are not stale) the stored
+ *  jobs_used belongs to that ended period, so report an unspent allowance in
+ *  the current UTC calendar month instead. Pure: returns a new object, never
+ *  mutates the input, never touches the DB or the cache.
+ *
+ *  NOT for gates. enforceEntitlement / checkMonthlyQuota read the RAW
+ *  snapshot from getEntitlementSnapshot(); applying this there would hand a
+ *  past_due-in-grace Pro user (stale period_end, 50/50 used) a fresh
+ *  allowance. Only GET /api/entitlements and the account page call this. */
+export function presentEntitlementSnapshot<
+  T extends { period_start?: string | null; period_end?: string | null; jobs_used?: number },
+>(snap: T, now: number = Date.now()): T {
+  if (!isPeriodStale(snap.period_end ?? null, now)) return snap;
+  return { ...snap, ...currentCalendarPeriod(now), jobs_used: 0 };
+}
+
 async function readSnapshot(userId: string): Promise<EntitlementSnapshot> {
   const [entRes, balRes, trialRes] = await Promise.all([
     db.query<EntitlementRow>(

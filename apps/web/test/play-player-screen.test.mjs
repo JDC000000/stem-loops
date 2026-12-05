@@ -745,7 +745,7 @@ test('D5 (DOM): a missing stem is a disabled pill with a reason; tapping it does
     assert.equal(keys.textContent, 'Keys n/a');
     // The reason is the player's notice bar (review M1): no second note under the row.
     assert.equal(keys.getAttribute('aria-describedby'), 'player-notice-text');
-    assert.match(dom.find('#player-notice-text').textContent, /^Keys is not available for this track\./);
+    assert.match(dom.find('#player-notice-text').textContent, /^Keys is not available for this song\./);
     assert.equal(dom.find('[data-testid="part-pills-note"]'), null);
     await dom.act(() => keys.click());
     await dom.pointer('pointerdown', keys, { pointerType: 'touch', clientX: 5, clientY: 5 });
@@ -815,6 +815,7 @@ test('D5 + M3 (DOM): the non-modal Mix sheet makes what it covers inert (no Tab 
     assert.equal(ev.defaultPrevented, false, 'no focus trap in a non-modal sheet');
     // A tap on the backdrop layer does not close it (it passes through in CSS).
     await dom.pointer('pointerdown', backdrop, {});
+    await dom.act(() => backdrop.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true, cancelable: true })));
     assert.equal(backdrop.hidden, false);
     // M3: the player body (stage, pills, chips, transport) is inert while the sheet is open;
     // the header (back, ⋯) and the sheet are not.

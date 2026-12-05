@@ -12,7 +12,7 @@ import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   loadStripeProvider, loadWebhookRoute, makeState, envelope, deliver, sign,
-  subscriptionFixture,
+  subscriptionFixture, creditSessionFixture, stripeSession, PRICE,
 } from './helpers/billing-harness.mjs';
 
 const USER = '11111111-1111-1111-1111-111111111111';
@@ -113,6 +113,42 @@ for (const [label, key, eventLive] of [
         return true;
       },
     );
+  });
+}
+
+// The guard must run BEFORE _dispatch. checkout.session.completed is the event whose
+// dispatch reads Stripe (checkout.sessions.retrieve), so a dispatch-first order would
+// show up as an extra call with the wrong-mode key and could replace the mismatch error.
+const creditEvent = (livemode) => {
+  const s = stripeSession(h, creditSessionFixture({ metadata: { user_id: USER, pack_code: 'credits_20', price_id: PRICE.credits_20 } }));
+  return { ...envelope('checkout.session.completed', s), livemode };
+};
+
+test('control: a matching-mode checkout.session.completed DOES read Stripe (so the no-read assertions below can fail)', async () => {
+  setKey(FAKE.sk_test);
+  const n0 = h.calls.length;
+  await direct(creditEvent(false));
+  assert.ok(h.calls.length > n0, 'dispatch of checkout.session.completed reads Stripe');
+});
+
+for (const [label, key, eventLive] of [
+  ['test event vs sk_live_ key', FAKE.sk_live, false],
+  ['live event vs sk_test_ key', FAKE.sk_test, true],
+]) {
+  test(`mismatch before dispatch: checkout.session.completed, ${label} -> BillingModeMismatchError, no Stripe read`, async () => {
+    setKey(key);
+    const n0 = h.calls.length;
+    await assert.rejects(() => direct(creditEvent(eventLive)), (err) => {
+      assert.equal(err.name, 'BillingModeMismatchError');
+      assert.equal(err.message, `event livemode=${eventLive} but STRIPE_SECRET_KEY is a ${eventLive ? 'test' : 'live'} key`);
+      return true;
+    });
+    assert.equal(h.calls.length, n0, 'no Stripe read before the mismatch throw');
+    const res = await viaRoute(creditEvent(eventLive));
+    assert.equal(res.status, 500);
+    assert.deepEqual(res.body, { error: 'mode_mismatch' });
+    assert.equal(h.calls.length, n0, 'route made no Stripe read either');
+    assert.equal(state.credit_purchases.length, 0);
   });
 }
 

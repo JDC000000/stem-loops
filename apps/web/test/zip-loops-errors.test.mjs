@@ -1,0 +1,262 @@
+/**
+ * Loop-pack ZIP failure handling (issue #676).
+ *
+ * - lib/zipLoops.ts throws on a non-ok loop fetch, so an error body is never zipped as a .wav,
+ *   and sanitises the title used for the download filename.
+ * - LoopResults.onZip shows a role=alert message when the zip fails, clears it on the next
+ *   click, and re-enables the button.
+ * The last test uses NO injected deps: the default seam (real downloadLoopPack) runs.
+ */
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync, writeFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { join, dirname } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import ts from 'typescript';
+import React from 'react';
+import JSZip from 'jszip';
+import { withDom } from './helpers/dom.mjs';
+import { downloadLoopPack, safeZipName } from '../src/lib/zipLoops.ts';
+
+const WEB = join(dirname(fileURLToPath(import.meta.url)), '..');
+
+/** Stub fetch / URL.createObjectURL / document.createElement('a'); returns what happened. */
+function stubBrowser(responder) {
+  const seen = { fetched: [], blobs: [], clicks: [], downloads: [] };
+  const saved = {
+    fetch: globalThis.fetch,
+    create: URL.createObjectURL,
+    revoke: URL.revokeObjectURL,
+    doc: Object.getOwnPropertyDescriptor(globalThis, 'document'),
+  };
+  globalThis.fetch = async (url) => {
+    seen.fetched.push(url);
+    return responder(url);
+  };
+  URL.createObjectURL = (b) => {
+    seen.blobs.push(b);
+    return 'blob:x';
+  };
+  URL.revokeObjectURL = () => {};
+  if (!globalThis.document) {
+    Object.defineProperty(globalThis, 'document', {
+      configurable: true,
+      writable: true,
+      value: {
+        createElement: () => {
+          const a = {
+            click() {
+              seen.clicks.push(1);
+              seen.downloads.push(a.download);
+            },
+            remove() {},
+          };
+          return a;
+        },
+        body: { appendChild() {} },
+      },
+    });
+    seen.ownDoc = true;
+  }
+  seen.restore = () => {
+    globalThis.fetch = saved.fetch;
+    URL.createObjectURL = saved.create;
+    URL.revokeObjectURL = saved.revoke;
+    if (seen.ownDoc) delete globalThis.document;
+  };
+  return seen;
+}
+
+// jszip under node cannot read a node Blob (it can in a browser), so the fake body is bytes.
+const okResp = (body) => ({ ok: true, status: 200, blob: async () => new TextEncoder().encode(body) });
+const loops = [
+  { signed_url: 'https://s/a', filename: 'a.wav' },
+  { signed_url: 'https://s/b', filename: 'b.wav' },
+  { signed_url: null, filename: 'skipped.wav' },
+];
+
+test('ok path: every signed loop is zipped under its filename and the download fires', async () => {
+  const seen = stubBrowser((u) => okResp(`wav:${u}`));
+  try {
+    await downloadLoopPack(loops, 'My Song');
+    assert.deepEqual(seen.fetched.sort(), ['https://s/a', 'https://s/b']);
+    assert.equal(seen.clicks.length, 1);
+    assert.deepEqual(seen.downloads, ['My Song-loops.zip']);
+    const z = await JSZip.loadAsync(await seen.blobs[0].arrayBuffer());
+    assert.deepEqual(Object.keys(z.files).sort(), ['a.wav', 'b.wav']);
+    assert.equal(await z.file('a.wav').async('string'), 'wav:https://s/a');
+  } finally {
+    seen.restore();
+  }
+});
+
+for (const status of [403, 404, 500]) {
+  test(`non-ok fetch (${status}) rejects and nothing is zipped or downloaded`, async () => {
+    const seen = stubBrowser((u) =>
+      u.endsWith('/b') ? new Response('<Error>Expired</Error>', { status }) : okResp('wav'),
+    );
+    try {
+      await assert.rejects(downloadLoopPack(loops, 'S'), new RegExp(`loop fetch failed: ${status}`));
+      assert.equal(seen.blobs.length, 0, 'no zip blob was built');
+      assert.equal(seen.clicks.length, 0, 'no download was triggered');
+    } finally {
+      seen.restore();
+    }
+  });
+}
+
+test('a rejected fetch (offline) rejects and nothing is downloaded', async () => {
+  const seen = stubBrowser(() => {
+    throw new TypeError('network');
+  });
+  try {
+    await assert.rejects(downloadLoopPack(loops, 'S'), /network/);
+    assert.equal(seen.clicks.length, 0);
+  } finally {
+    seen.restore();
+  }
+});
+
+test('safeZipName strips path, reserved and control characters', () => {
+  assert.equal(safeZipName('AC/DC'), 'ACDC');
+  assert.equal(safeZipName('a\\b'), 'ab');
+  assert.equal(safeZipName('a:b*c?d"e<f>g|h'), 'abcdefgh');
+  assert.equal(safeZipName('a\u0000b\u001fc\u007fd\ne'), 'abcde');
+  assert.equal(safeZipName('  Hello World  '), 'Hello World');
+  assert.equal(safeZipName('Plain'), 'Plain');
+  assert.equal(safeZipName('é 歌'), 'é 歌');
+});
+
+test('safeZipName falls back to "loops" when nothing is left', () => {
+  assert.equal(safeZipName(''), 'loops');
+  assert.equal(safeZipName('///'), 'loops');
+  assert.equal(safeZipName('  '), 'loops');
+  assert.equal(safeZipName(undefined), 'loops');
+  assert.equal(safeZipName(null), 'loops');
+});
+
+test('the download filename uses the sanitised title', async () => {
+  const seen = stubBrowser(() => okResp('w'));
+  try {
+    await downloadLoopPack(loops, 'a/b:c');
+    assert.deepEqual(seen.downloads, ['abc-loops.zip']);
+    seen.downloads.length = 0;
+    await downloadLoopPack(loops, '//');
+    assert.deepEqual(seen.downloads, ['loops-loops.zip']);
+  } finally {
+    seen.restore();
+  }
+});
+
+/** The real LoopResults. realZip=true keeps the REAL zipLoops import (the default seam). */
+async function loadLoopResults() {
+  const cache = join(WEB, 'node_modules/.cache');
+  mkdirSync(cache, { recursive: true });
+  const outDir = mkdtempSync(join(cache, 'zip-errors-'));
+  const compile = (src) =>
+    ts.transpileModule(src, {
+      compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
+    }).outputText;
+  const cardFile = join(outDir, 'card.mjs');
+  writeFileSync(
+    cardFile,
+    `import { jsx } from 'react/jsx-runtime'; export const LoopCard = () => jsx('div', {});`,
+  );
+  const zipFile = join(outDir, 'zipLoops.mjs');
+  writeFileSync(zipFile, compile(readFileSync(join(WEB, 'src/lib/zipLoops.ts'), 'utf8')));
+  const js = compile(readFileSync(join(WEB, 'src/components/LoopResults.tsx'), 'utf8'))
+    .replace(/from ['"]@\/components\/LoopCard['"]/g, `from '${pathToFileURL(cardFile).href}'`)
+    .replace(/from ['"]@\/lib\/zipLoops['"]/g, `from '${pathToFileURL(zipFile).href}'`)
+    .replace(
+      /from ['"]@\/lib\/loops\/availability['"]/g,
+      `from '${pathToFileURL(join(WEB, 'src/lib/loops/availability.ts')).href}'`,
+    );
+  const out = join(outDir, 'LoopResults.mjs');
+  writeFileSync(out, js);
+  const mod = await import(pathToFileURL(out).href);
+  return { mod, cleanup: () => rmSync(outDir, { recursive: true, force: true }) };
+}
+
+const cutLoop = (id) => ({
+  id, stem: 'drums', section_label: 'verse', energy_class: 'mid', start_sec: 0, end_sec: 8,
+  start_bar: 0, bar_count: 4, r2_key: `k/${id}`, filename: `${id}.wav`, created_at: 'now',
+  cut_at: '2026-11-11T00:00:00.000Z', signed_url: `https://signed/${id}`,
+});
+const job = {
+  id: '33333333-3333-4333-8333-333333333333', status: 'done', bpm: 120, musical_key: 'C major',
+  title: 'A Song', created_at: 'now', updated_at: 'now', expires_at: 'later', loops: [cutLoop('a')],
+};
+
+test('onZip failure shows the alert, re-enables the button, and clears on the next click', async () => {
+  const { mod, cleanup } = await loadLoopResults();
+  try {
+    let fail = true;
+    let calls = 0;
+    const deps = {
+      requestCut: async () => {},
+      refresh: async () => {},
+      zip: async () => {
+        calls += 1;
+        if (fail) throw new Error('boom');
+      },
+    };
+    await withDom(async (dom) => {
+      await dom.mount(React.createElement(mod.LoopResults, { job, deps }));
+      assert.ok(!dom.find('[data-testid="zip-error"]'), 'no message before any click');
+      await dom.act(() => dom.find('[data-testid="zip-loops"]').click());
+      const err = dom.find('[data-testid="zip-error"]');
+      assert.ok(err, 'message shown');
+      assert.equal(err.getAttribute('role'), 'alert');
+      assert.equal(err.textContent, 'Could not build the ZIP. Try again.');
+      const btn = dom.find('[data-testid="zip-loops"]');
+      assert.equal(btn.disabled, false, 'button re-enabled');
+      assert.equal(btn.textContent, 'Download all (ZIP)');
+
+      fail = false;
+      await dom.act(() => btn.click());
+      assert.equal(calls, 2);
+      assert.ok(!dom.find('[data-testid="zip-error"]'), 'cleared by the next click');
+      await dom.unmountAll();
+    });
+  } finally {
+    cleanup();
+  }
+});
+
+test('default seam (no deps injected): a 403 loop fetch surfaces the message and zips nothing', async () => {
+  const { mod, cleanup } = await loadLoopResults();
+  const seen = stubBrowser(() => new Response('<Error>AccessDenied</Error>', { status: 403 }));
+  try {
+    await withDom(async (dom) => {
+      await dom.mount(React.createElement(mod.LoopResults, { job }));
+      await dom.act(() => dom.find('[data-testid="zip-loops"]').click());
+      assert.deepEqual(seen.fetched, ['https://signed/a']);
+      assert.equal(dom.find('[data-testid="zip-error"]')?.textContent, 'Could not build the ZIP. Try again.');
+      assert.equal(seen.blobs.length, 0);
+      await dom.unmountAll();
+    });
+  } finally {
+    seen.restore();
+    cleanup();
+  }
+});
+
+test('default seam (no deps injected): an ok fetch downloads a zip and shows no message', async () => {
+  const { mod, cleanup } = await loadLoopResults();
+  const seen = stubBrowser(() => okResp('wav'));
+  try {
+    await withDom(async (dom) => {
+      await dom.mount(React.createElement(mod.LoopResults, { job }));
+      await dom.act(() => dom.find('[data-testid="zip-loops"]').click());
+      for (let i = 0; i < 100 && !seen.blobs.length; i += 1) {
+        await dom.act(() => new Promise((r) => setTimeout(r, 10)));
+      }
+      assert.equal(seen.blobs.length, 1);
+      assert.ok(!dom.find('[data-testid="zip-error"]'));
+      await dom.unmountAll();
+    });
+  } finally {
+    seen.restore();
+    cleanup();
+  }
+});

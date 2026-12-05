@@ -30,6 +30,7 @@
 // cookie.
 import { getUser } from '@/lib/auth/supabase';
 import SignedInNav from './SignedInNav';
+import SkipLink from './SkipLink';
 
 export default async function SignedInChrome() {
   // The repo's one authenticated-read pattern (app/jobs/[id]/page.tsx:32).
@@ -59,5 +60,10 @@ export default async function SignedInChrome() {
     signedIn = false;
   }
 
-  return <SignedInNav signedIn={signedIn} />;
+  return (
+    <>
+      <SkipLink />
+      <SignedInNav signedIn={signedIn} />
+    </>
+  );
 }

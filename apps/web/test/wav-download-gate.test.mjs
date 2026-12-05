@@ -135,6 +135,8 @@ async function loadRoute(rel) {
     .replace(DEMO_RATE_IMPORT_RE, `from '${DEMO_RATE_URL}'`)
     .replace(/from ['"]@\/lib\/auth\/supabase['"]/g, `from '${authStub}'`)
     .replace(/from ['"]@\/lib\/billing\/entitlements['"]/g, `from '${entitlementsUrl}'`)
+    // The download route sends entitlementMessage() (#740): the REAL copy module.
+    .replace(/from ['"]@\/lib\/error-copy['"]/g, `from '${real('src/lib/error-copy.ts')}'`)
     .replace(/from ['"]@\/lib\/stem-urls['"]/g, `from '${stemUrlsStub}'`)
     .replace(/from ['"]@\/lib\/admission['"]/g, `from '${admissionStub}'`)
     .replace(/from ['"]@\/lib\/client-ip['"]/g, `from '${clientIpStub}'`)

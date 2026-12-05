@@ -1,7 +1,7 @@
 ---
 name: parallel-work-rules
-version: v3.6.4
-date: 2026-11-25
+version: v3.6.5
+date: 2026-12-05
 author: session 19A orchestrator (Claude Opus 5.5); v3.6 and v3.6.1 edits by session 20A, v3.6.2 by session 21A, v3.6.3 and v3.6.4 by session 22A
 source: repo copy of Project claude/handover-19/PARALLEL-WORK-RULES-v3.5-2026-11-24.md, plus D-7 (SA-2 v1.2.1: Project claude/handover-19/19B/MERGE-AUTHORITY-SA2-v1.2.1-2026-11-24.md)
 supersedes: v3.4.2 (Project) and v3.4.3 (repo claude/parallel-work-rules.md, PR #388)
@@ -9,10 +9,10 @@ precedence: Jon's explicit decisions (ledger `JON` rows) > AGENTS.md > this file
 why: JON D-6, 2026-11-23 19:50 Vancouver (LEDGER-19A row 95) and JON D-7, 2026-11-23 ~20:45 Vancouver (LEDGER-19A row 110, "M-SA scope + SA-2 money rules"). D-6 verbatim: "Update your merge rules. Do a review of all the times you've asked me this session to merge and update the rules so you can self-approve. Update all documentation, stop asking me to merge. Update the rules. Learn from this session." Evidence: claude/handover-19/MERGE-ASK-REVIEW-19A-2026-11-24.md.
 ---
 
-# Parallel work rules v3.6.4
+# Parallel work rules v3.6.5
 
 **Standing rules from Jon**
-- JON 2026-12-05 (LEDGER-26B row 16, 09:16 Van): open PRs at or below ~15 per session, new feature work only after a merge lands (R1); reviewers are two non-haiku models different from the author, haiku only for read-only checklists (R3). Pointer only: full text in `docs/handover/HANDOVER-RULES-v1.4-DRAFT.md` (Quality bar). COMMON-RULES (canonical copy lives only in the Project, `claude/handover-25/COMMON-RULES-25.md`, not in this repo): add the same two rules there. Conflicts with §2 rule 6/8 and AGENTS.md M-SA condition 1 are listed as residue in the PR that added this line; Jon's line wins.
+- JON 2026-12-05 (LEDGER-26B row 16, 09:16 Van): open PRs at or below ~15 per session, new feature work only after a merge lands (R1); reviewers are two non-haiku models different from the author, haiku only for read-only checklists (R3). Pointer only: full text in `docs/handover/HANDOVER-RULES-v1.4-DRAFT.md` (Quality bar). COMMON-RULES (canonical copy lives only in the Project, `claude/handover-25/COMMON-RULES-25.md`, not in this repo): add the same two rules there. Conflicts with §1 conditions 1-2, §2 rules 4 (code-reviewer row), 6 (fable second-review clause) and 8, AGENTS.md M-SA conditions 1-2 and `.claude/agents/orchestrator.md` step 4 are listed as residue in the PR that added this line; Jon's line wins.
 - JON 2026-11-23 11:03: always run the most parallel work these rules allow; end every cycle with one line on how Jon could unlock more.
 - **JON D-6 2026-11-23 19:50: the orchestrator self-approves merges. Never ask Jon to approve a merge.**
 - **JON D-7, 2026-11-23 ~20:45 Vancouver, LEDGER-19A row 110: "M-SA scope + SA-2 money rules" (one rule for both sessions; folds 19B's SA-2 v1.2.1).** Conditions 6–7, the worker deploy and the FYI line below come from SA-2.
@@ -82,6 +82,7 @@ why: JON D-6, 2026-11-23 19:50 Vancouver (LEDGER-19A row 95) and JON D-7, 2026-1
 | L7 | A test override (OR4_REPO) nearly became a bypass | test hooks must fail closed outside test mode |
 
 ## Changelog
+- **v3.6.5 (2026-12-05, docs only; JON LEDGER-26B row 16, #804):** pointer bullet for R1/R3. No rule removed.
 - **v3.6.4 (2026-11-25, docs only; #444, JON LEDGER-22A rows 27–28, 37–41):** pointer bullet to Jon's standing approvals (A1, A2, A3, A5; repo copy in AGENTS.md M-8), scoped to the sentences it excepts; §2.10 polling note excepts A5 self-reminders; the D-7 worker deploy says A sessions do not use that path (22A, tightening, mirrors AGENTS.md). No rule removed.
 - **v3.6.3 (2026-11-25, docs + agent read-only enforcement, tightening only; #389 residue):** §2 rule 4 gains the roster table that `docs/agent-registry.md` and `orchestrator.md` pointed to, and records that all 8 agent types passed O-6 (S21A). Rule 3 no longer says `isolation: worktree` is simply denied while 6 agent files set it: the orchestrator-created worktree in the brief always wins. Rule 13 names the orchestrator cycle log as a session note (Project ledger, not the repo); `orchestrator.md` step 6 and anti-goal 1 follow. `code-reviewer` and `security` are read-only by frontmatter (`disallowedTools` + a PreToolUse Bash hook, `scripts/agent_readonly_guard.py`, which fails closed on any unresolved shell expansion or redirect next to git/gh/curl/wget or inline interpreter code, blocks outright any command naming such a program (quotes and backslashes removed) next to `$(`, `${`, a backtick, `<<<`, an unquoted heredoc, eval/trap/source or `bash -c`, exempting only a `cat > file <<'EOF'` body, and matches programs by basename incl. git's dashed programs such as `git-push`; #442, #446), not only by prose; JON approval LEDGER-22A row 8; `.claude/settings.json` unchanged (its rules are global and cannot target one agent). Rule 9a (gate v3.3, D-1…D-5 pending), the other #389 item, was already removed by the v3.5 rewrite; §1 condition 4's "Rule 9b" keeps its v3.4.x name for the delta review. §1 is unchanged.
 - **v3.6.2 + #430 (2026-11-25, docs only, alignment):** gate references say v3.6.2 (condition 3 requires ≥ v3.6.2; §2 "one merge gate"); condition 6 says the #406 example paths are now in `MONEY_RE` (still a floor); the enforced list describes v3.6.2's counted VERDICT/SCORES shapes; the process list names only the shapes v3.6.2 still misses.

@@ -184,6 +184,12 @@ export function entitlementMessage(code: string, detail?: string): string {
   if (code === 'ENTITLEMENT_UNAVAILABLE' && detail === 'service not in plan') {
     return SERVICE_NOT_IN_PLAN_MSG;
   }
+  // GET /api/jobs/:id/download on a plan without stem export. The sentence is
+  // fixed text, so it is matched by equality, never by includes(): database
+  // text that merely contains it must still fall through to ERROR_COPY.
+  if (code === 'ENTITLEMENT_UNAVAILABLE' && detail === 'stem export is included in Studio only') {
+    return 'stem export is included in Studio only';
+  }
   if (code === 'FREE_MONTHLY_QUOTA_EXHAUSTED' && detail === LINK_CAP_CREDITS_DETAIL) {
     return LINK_CAP_CREDITS_MSG;
   }

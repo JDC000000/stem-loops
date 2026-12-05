@@ -59,15 +59,15 @@ function clock(totalSec: number): string {
 }
 
 /**
- * The one-line note for the job page, e.g. "Using the first 5:00 of a 6:12 track."
+ * The one-line note for the job page, e.g. "Using the first 5:00 of a 6:12 song."
  *
  * The used length is ROUNDED (a cut can read 299.98 s), the source length is rounded UP so
- * a 300.4 s original never reads as "the first 5:00 of a 5:00 track".
+ * a 300.4 s original never reads as "the first 5:00 of a 5:00 song".
  */
 export function trimNote(usedSec: number, sourceSec: number | null): string {
   const used = clock(Math.round(usedSec));
-  if (sourceSec === null || !(sourceSec > usedSec)) return `Using the first ${used} of this track.`;
-  return `Using the first ${used} of a ${clock(Math.ceil(sourceSec))} track.`;
+  if (sourceSec === null || !(sourceSec > usedSec)) return `Using the first ${used} of this song.`;
+  return `Using the first ${used} of a ${clock(Math.ceil(sourceSec))} song.`;
 }
 
 /** The note for a job JSON as served by GET /api/jobs/:id, or null if it was not trimmed. */

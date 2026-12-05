@@ -1,0 +1,203 @@
+/**
+ * LoopCard WAV control (issue #702) -- the REAL component, mounted in happy-dom.
+ *
+ * Bug: with no signed_url the "WAV" control was still an <a href="#" download>: tappable,
+ * in the Tab order, jumped the page to the top and (with a filename) saved the HTML page as
+ * <name>.wav. aria-disabled and a colour change do not stop an anchor. Now: no usable URL
+ * means a plain non-link element with no href, no download and no tabindex.
+ *
+ * Replaced at the import seam: useAudition (so loading/playing can be set), wave-colors and
+ * the css import. wavesurfer.js is only imported when waveform_peaks has length; none is passed.
+ * Not covered here: layout, real taps, screen readers (helpers/dom.mjs header).
+ */
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync, writeFileSync, mkdirSync, mkdtempSync } from 'node:fs';
+import { join, dirname } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import ts from 'typescript';
+import React from 'react';
+import { withDom } from './helpers/dom.mjs';
+
+const WEB = join(dirname(fileURLToPath(import.meta.url)), '..');
+
+async function loadLoopCard() {
+  const cache = join(WEB, 'node_modules/.cache');
+  mkdirSync(cache, { recursive: true });
+  const outDir = mkdtempSync(join(cache, 'loop-card-'));
+  const stub = (name, src) => {
+    const f = join(outDir, `${name}.mjs`);
+    writeFileSync(f, src);
+    return pathToFileURL(f).href;
+  };
+  // The audition state comes from globalThis.__audition so each test can set it.
+  const audUrl = stub('use-audition', `export const useAudition = () => globalThis.__audition;`);
+  const waveUrl = stub(
+    'wave-colors',
+    `export const onWaveTokensChange = () => () => {}; export const resolveWaveColors = () => ({});`,
+  );
+  const cssUrl = stub('empty-css', ``);
+
+  const js = ts
+    .transpileModule(readFileSync(join(WEB, 'src/components/LoopCard.tsx'), 'utf8'), {
+      compilerOptions: {
+        module: ts.ModuleKind.ESNext,
+        target: ts.ScriptTarget.ES2022,
+        jsx: ts.JsxEmit.ReactJSX,
+      },
+    })
+    .outputText.replace(/from ['"]@\/hooks\/useAudition['"]/g, `from '${audUrl}'`)
+    .replace(/from ['"]@\/lib\/wave-colors['"]/g, `from '${waveUrl}'`)
+    .replace(/import ['"]@\/styles\/loop-card\.css['"]/g, `import '${cssUrl}'`);
+  assert.ok(!/from ['"]@\//.test(js) && !/import ['"]@\//.test(js), 'an @/ import was not stubbed');
+
+  const out = join(outDir, 'LoopCard.mjs');
+  writeFileSync(out, js);
+  return await import(pathToFileURL(out).href);
+}
+
+const loop = (over = {}) => ({
+  id: 'l1',
+  stem: 'drums',
+  section_label: 'verse',
+  energy_class: 'mid',
+  bpm: 120,
+  musical_key: 'C major',
+  filename: 'verse_drums.wav',
+  signed_url: 'https://signed.example/verse_drums.wav?sig=1',
+  ...over,
+});
+
+function setAudition(over = {}) {
+  globalThis.__audition = { playing: false, loading: false, toggle: () => {}, ...over };
+}
+
+async function render(l) {
+  const { LoopCard } = await loadLoopCard();
+  return LoopCard && React.createElement(LoopCard, { loop: l });
+}
+
+/** The WAV control: whatever element in the action row carries the class. */
+const wav = (dom) => dom.find('.action-row .btn-download-wav');
+
+/** Shared "this is not a live control" assertions for the no-URL cases. */
+function assertDeadWav(dom) {
+  const card = dom.find('.loop-card');
+  assert.equal(card.querySelectorAll('a[href]').length, 0, 'no link may remain in the card');
+  assert.equal(card.querySelectorAll('[download]').length, 0, 'nothing may carry a download attribute');
+  const el = wav(dom);
+  assert.ok(el, 'the greyed WAV control must still be shown');
+  assert.equal(el.getAttribute('aria-disabled'), 'true');
+  assert.match(el.textContent, /WAV/);
+  assert.equal(el.hasAttribute('href'), false);
+  assert.equal(el.hasAttribute('download'), false);
+  assert.equal(el.hasAttribute('tabindex'), false, 'must not be in the Tab order');
+  assert.notEqual(el.tagName, 'A');
+  assert.notEqual(el.tagName, 'BUTTON');
+  assert.equal(el.getAttribute('role'), 'link', 'a disabled link, not a button');
+}
+
+test('with a signed_url the WAV control is the same download link', async () => {
+  setAudition();
+  const el = await render(loop());
+  await withDom(async (dom) => {
+    await dom.mount(el);
+    const a = wav(dom);
+    assert.equal(a.tagName, 'A');
+    assert.equal(a.getAttribute('href'), 'https://signed.example/verse_drums.wav?sig=1');
+    assert.equal(a.getAttribute('download'), 'verse_drums.wav');
+    assert.notEqual(a.getAttribute('aria-disabled'), 'true');
+    await dom.unmountAll();
+  });
+});
+
+test('null signed_url with a filename (signing failed): not a link, not focusable', async () => {
+  setAudition();
+  const el = await render(loop({ signed_url: null }));
+  await withDom(async (dom) => {
+    await dom.mount(el);
+    assertDeadWav(dom);
+    await dom.unmountAll();
+  });
+});
+
+test('null signed_url and no filename (demo song, non-owner): same dead control', async () => {
+  setAudition();
+  const el = await render(loop({ signed_url: null, filename: undefined }));
+  await withDom(async (dom) => {
+    await dom.mount(el);
+    assertDeadWav(dom);
+    await dom.unmountAll();
+  });
+});
+
+test('undefined signed_url is treated as no URL', async () => {
+  setAudition();
+  const el = await render(loop({ signed_url: undefined }));
+  await withDom(async (dom) => {
+    await dom.mount(el);
+    assertDeadWav(dom);
+    await dom.unmountAll();
+  });
+});
+
+test('an empty-string signed_url is treated as no URL', async () => {
+  setAudition();
+  const el = await render(loop({ signed_url: '' }));
+  await withDom(async (dom) => {
+    await dom.mount(el);
+    assertDeadWav(dom);
+    await dom.unmountAll();
+  });
+});
+
+test('loading: Play has an accessible name and is disabled', async () => {
+  setAudition({ loading: true });
+  const el = await render(loop());
+  await withDom(async (dom) => {
+    await dom.mount(el);
+    const play = dom.find('.play-btn');
+    assert.ok((play.getAttribute('aria-label') ?? '').trim().length > 0, 'the "…" button needs a name');
+    assert.equal(play.disabled, true);
+    await dom.unmountAll();
+  });
+});
+
+test('not loading: no aria-label, the visible text names the button', async () => {
+  for (const [playing, text] of [
+    [false, '▶ Play'],
+    [true, '⏸ Stop'],
+  ]) {
+    setAudition({ playing });
+    const el = await render(loop());
+    await withDom(async (dom) => {
+      await dom.mount(el);
+      const play = dom.find('.play-btn');
+      assert.equal(play.hasAttribute('aria-label'), false);
+      assert.equal(play.textContent.trim(), text);
+      assert.equal(play.disabled, false);
+      assert.equal(play.getAttribute('aria-pressed'), String(playing));
+      await dom.unmountAll();
+    });
+  }
+});
+
+test('Play stays disabled when there is no URL (unchanged)', async () => {
+  setAudition();
+  const el = await render(loop({ signed_url: null }));
+  await withDom(async (dom) => {
+    await dom.mount(el);
+    assert.equal(dom.find('.play-btn').disabled, true);
+    await dom.unmountAll();
+  });
+});
+
+test('CSS: the 44px touch-target rule covers the .btn-download-wav class, not only anchors', () => {
+  const css = readFileSync(join(WEB, 'src/styles/loop-card.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  const m = css.match(/([^{}]*)\{([^}]*min-height:\s*44px[^}]*)\}/);
+  assert.ok(m, '44px rule not found');
+  assert.match(m[1], /(^|,)\s*\.btn-download-wav\s*(,|$)/, 'the span needs the class selector');
+  assert.match(m[2], /min-width:\s*44px/);
+  assert.match(css, /\.btn-download-wav\[aria-disabled="true"\]\s*\{[^}]*cursor:\s*not-allowed/);
+});

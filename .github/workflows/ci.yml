@@ -5,6 +5,16 @@ on:
     branches: [main, v3/main]
   pull_request:
     branches: [main, v3/main]
+  # Merge queue prep (R2b option (a), Jon LEDGER-26B row 16, PR-MQ1). Every
+  # required context of ruleset 26478884 is a job in THIS file, so the queue's
+  # gh-readonly-queue/<base>/pr-N-<sha> refs need this trigger before the
+  # ruleset can turn the queue on. merge_group refs are created by GitHub in
+  # this repo (never from a fork). Jobs gated `github.event_name ==
+  # 'pull_request'` (advisories, TSD refs, PR recon) and the push-only
+  # ci-stripe job are SKIPPED on merge_group; no required job has an `if:`.
+  # scripts/test_ci_merge_group.py pins all of this.
+  merge_group:
+    types: [checks_requested]
 
 # F-G4 (platform audit v1.2, s25a): least privilege. Every job also declares its
 # own `permissions:` block, so this default only covers a job added later without
@@ -23,6 +33,12 @@ permissions:
 #   cancelled. (A shared per-ref group with cancel-in-progress false would still
 #   let a newer queued run cancel an older PENDING one; deploy.yml's green gate
 #   needs every main SHA's CI to complete.)
+# - merge_group: same `run-<run_id>` group as push, cancel-in-progress false, so
+#   one queue entry's run can never cancel (or queue behind) another's, nor the
+#   v3/main push run on the same SHA. (github.ref, refs/heads/gh-readonly-queue/
+#   v3/main/pr-N-<sha>, is also unique per queue entry, but the run id needs no
+#   assumption about how GitHub names queue refs.) Runs of a group the queue
+#   abandons just finish on a deleted ref and gate nothing.
 concurrency:
   group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -446,6 +462,7 @@ jobs:
         # unittest exits 0 on "Ran 0 tests"). Raise the floor when tests are added.
         # #465 F1: floor 236 = 241 tests on v3/main at 2026-11-25 minus 5 (agent_readonly_guard 13,
         # chord_chip_path_gate 22, ci_green_gate 91, or4_merge 104, settings_deny 11).
+        # PR-MQ1 (s26a): floor 441 = 446 tests on this branch at 2026-12-05 minus 5 (test_ci_merge_group 11).
         # 5 -> 10 min (session-merge v2.1, Jon LEDGER-25A row 83 covers ci.yml): unittest discover also runs
         # scripts/test_session_merge.py (~124 offline tests incl. full 121-poll CI-watch timeouts), which hit 5 min.
         timeout-minutes: 10
@@ -453,13 +470,14 @@ jobs:
           set -euo pipefail
           for f in scripts/test_or4_merge.py scripts/test_chord_chip_path_gate.py \
                    scripts/test_ci_green_gate.py scripts/test_agent_readonly_guard.py \
-                   scripts/test_settings_deny.py scripts/test_browser_journeys_shards.py; do
+                   scripts/test_settings_deny.py scripts/test_browser_journeys_shards.py \
+                   scripts/test_ci_merge_group.py; do
             [ -f "$f" ] || { echo "missing $f"; exit 1; }
           done
           python -I -u -m unittest discover -v -s scripts -p 'test_*.py' 2>&1 | tee "$RUNNER_TEMP/ut.log"
           [ "$(grep -cE '^Ran [0-9]+ tests? in ' "$RUNNER_TEMP/ut.log")" = 1 ] || { echo "expected exactly one unittest summary line"; exit 1; }
           n=$(sed -nE 's/^Ran ([0-9]+) tests? in .*/\1/p' "$RUNNER_TEMP/ut.log")
-          [ "${n:-0}" -ge 236 ] || { echo "only ${n:-0} tests ran (floor 236)"; exit 1; }
+          [ "${n:-0}" -ge 441 ] || { echo "only ${n:-0} tests ran (floor 441)"; exit 1; }
           [ "$(tail -n 1 "$RUNNER_TEMP/ut.log")" = "OK" ] || { echo "final line is not a bare OK (failures, skips, expected failures or unexpected successes)"; exit 1; }
           if grep -qE '^(OK|FAILED) \(.*(skipped|expected failures|unexpected successes)=' "$RUNNER_TEMP/ut.log"; then echo "skips, expected failures and unexpected successes are not allowed"; exit 1; fi
       - name: compileall packages/types

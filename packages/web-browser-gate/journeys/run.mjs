@@ -3,34 +3,28 @@
 //
 //   node journeys/run.mjs                 # every journey, in order
 //   node journeys/run.mjs j1 j5           # a subset, by id prefix
+//   JOURNEY_BROWSER=webkit node journeys/run.mjs      # the iPhone (WebKit) suite
+//   JOURNEY_SUITE=ios node journeys/run.mjs           # the iPhone suite on Chromium (logic proof)
+//   JOURNEY_SHARD=1/2 node journeys/run.mjs           # CI: this runner's shard of the suite (shard.mjs)
 //
 // Needs a running LOCAL stack and the JOURNEY_* environment described in lib.mjs.
 // Writes <JOURNEY_EVIDENCE_DIR>/summary.json and summary.md. Exit code 0 only when every
-// selected journey ran and none failed; a subset run says "PARTIAL RUN" in the summary.
+// selected journey ran and none failed; a subset run says "PARTIAL RUN" in the summary. A
+// journey that is NOT RUN (no pass, no fail) also exits 1 (engine.mjs runExitCode).
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { closeBrowser, EVIDENCE } from './lib.mjs';
+import { resolveSuite, runExitCode, selectJourneys } from './engine.mjs';
+import { parseShard, runIdentity } from './shard.mjs';
+import { closeBrowser, ENGINE, EVIDENCE } from './lib.mjs';
 
-const ALL = [
-  'j1-first-run',
-  'j2-anonymous',
-  'j3-job-states',
-  'j4-capacity',
-  'j5-account',
-  'j6-pricing',
-  'j7-mobile',
-  'j8-a11y',
-  // Slice 2a: a signed-out visitor plays a demo song at 390×844 and 360×800.
-  'j9-demo-signed-out',
-  'j10-link-signin-first',
-  'j11-library',
-  'j12-set-lists',
-  'j13-retry',
-];
-
-const want = process.argv.slice(2);
-const selected = want.length ? ALL.filter((id) => want.some((w) => id.startsWith(w))) : ALL;
+// The journey lists live in engine.mjs: `main` (the real-Chromium CI suite, unchanged) and
+// `ios` (iPhone-profile player journeys; the default suite when JOURNEY_BROWSER=webkit).
+const suite = resolveSuite(process.env, ENGINE);
+const shard = parseShard(process.env.JOURNEY_SHARD);
+const { selected, partial } = selectJourneys(suite, process.argv.slice(2), shard);
+const shardLabel = shard ? `${shard.index}/${shard.total}` : null;
+console.log(`engine=${ENGINE} suite=${suite}${shard ? ` shard=${shardLabel}` : ''} journeys=${selected.join(',') || '(none)'}`);
 mkdirSync(EVIDENCE, { recursive: true });
 
 if (!process.env.JOURNEY_AUDIO || !existsSync(process.env.JOURNEY_AUDIO)) {
@@ -63,12 +57,13 @@ for (const id of selected) {
 }
 await closeBrowser();
 
-const partial = selected.length !== ALL.length;
-const failed = results.filter((r) => r.verdict.startsWith('FAIL'));
+const failed = results.filter((r) => !r.verdict.startsWith('PASS'));
 const md = [
   `# Browser journeys — ${new Date().toISOString()}`,
   '',
-  partial ? `**PARTIAL RUN** (${selected.join(', ')}) — not a full result.` : 'Full run.',
+  partial ? `**PARTIAL RUN** (${selected.join(', ')}) — not a full result.`
+    : shard ? `Shard ${shardLabel} of a full run (${selected.join(', ')}); the "Browser journeys (real Chromium)" job checks the shards add up.` : 'Full run.',
+  `Engine: ${ENGINE}; suite: ${suite}.`,
   'CSP bypassed for loopback mock hosts (`bypassCSP: true`); session by cookie injection; signup and the login form not exercised (hCaptcha fails closed).',
   '',
   '| journey | verdict | pass | fail | not reached |',
@@ -87,6 +82,6 @@ const md = [
   ]),
 ].join('\n');
 writeFileSync(join(EVIDENCE, 'summary.md'), md);
-writeFileSync(join(EVIDENCE, 'summary.json'), JSON.stringify({ partial, results }, null, 2));
-console.log(`\n${results.length} journeys, ${failed.length} failed${partial ? ' (PARTIAL RUN)' : ''}. Summary: ${join(EVIDENCE, 'summary.md')}`);
-process.exit(failed.length || partial ? 1 : 0);
+writeFileSync(join(EVIDENCE, 'summary.json'), JSON.stringify({ partial, suite, shard, ...runIdentity(process.env), results }, null, 2));
+console.log(`\n${results.length} journeys, ${failed.length} failed${partial ? ' (PARTIAL RUN)' : ''}${shard ? ` (shard ${shardLabel})` : ''}. Summary: ${join(EVIDENCE, 'summary.md')}`);
+process.exit(runExitCode(results, partial));

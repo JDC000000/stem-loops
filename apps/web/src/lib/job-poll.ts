@@ -192,6 +192,17 @@ export const QUEUED_STALL_MS = Math.max(
   Math.ceil((ONE_JOB_WORST_CASE_S * QUEUED_STALL_MARGIN) / 300) * 300 * 1000,
 );
 
+/**
+ * A signed-in page that gets a 404 cannot tell "the job is gone" from "my session
+ * lapsed": `GET /api/jobs/:id` answers the same 404 for both (it must not reveal
+ * that a job exists to someone who may not read it), and the job may well still be
+ * running. So a signed-in page needs this many CONSECUTIVE 404s before it says
+ * anything, then says "you may be signed out" (never just "expired") and keeps
+ * polling slowly. A signed-out page (a demo song) has no session to lapse and
+ * stops at the first 404, as before.
+ */
+export const SIGNED_IN_MISSING_CONFIRMATIONS = 3;
+
 export type Stall = 'queued' | 'active';
 
 const TERMINAL_STATUSES = new Set(['done', 'failed']);
@@ -243,9 +254,20 @@ export async function readPoll(res: Response): Promise<PollOutcome> {
   return { kind: 'job', job: body as Job, serverNowMs: Number.isFinite(date) ? date : null };
 }
 
-export type PollStep =
-  /** The job is gone (404): show the not-found panel. */
+export type PollStep = PollStepKind & {
+  /** Consecutive 404s so far (0 after any other outcome); feed it back in as `misses`. */
+  readonly misses: number;
+};
+type PollStepKind =
+  /** The job is gone (404) on a signed-out page: show the not-found panel and stop. */
   | { readonly action: 'missing'; readonly failures: number }
+  /** A signed-in 404 not yet repeated enough to believe: ask again soon. */
+  | { readonly action: 'recheck'; readonly failures: number }
+  /**
+   * A signed-in page has had `SIGNED_IN_MISSING_CONFIRMATIONS` 404s in a row: the job is
+   * gone OR the session lapsed. Say both, offer sign-in, and keep asking slowly.
+   */
+  | { readonly action: 'sessionLapsed'; readonly failures: number }
   /** A failed poll that has not yet used up its allowance: wait, ask again. */
   | { readonly action: 'retry'; readonly failures: number; readonly status: number | null }
   /**
@@ -268,19 +290,30 @@ export type PollStep =
  * "fetch, call this, apply the answer". `failures` is the count of consecutive
  * failed polls BEFORE this outcome; a good outcome resets it.
  */
-export function nextPollStep(outcome: PollOutcome, failures: number, clientNowMs: number): PollStep {
-  if (outcome.kind === 'missing') return { action: 'missing', failures: 0 };
+export function nextPollStep(
+  outcome: PollOutcome,
+  failures: number,
+  clientNowMs: number,
+  signedIn = false,
+  misses = 0,
+): PollStep {
+  if (outcome.kind === 'missing') {
+    if (!signedIn) return { action: 'missing', failures: 0, misses: 0 };
+    const m = misses + 1;
+    return { action: m >= SIGNED_IN_MISSING_CONFIRMATIONS ? 'sessionLapsed' : 'recheck', failures: 0, misses: m };
+  }
   if (outcome.kind === 'error') {
     const n = failures + 1;
     return {
+      misses: 0,
       action: n >= MAX_CONSECUTIVE_FAILURES ? 'unreachable' : 'retry',
       failures: n,
       status: outcome.status,
     };
   }
   const job = outcome.job;
-  if (TERMINAL_STATUSES.has(job.status)) return { action: 'terminal', failures: 0, job };
+  if (TERMINAL_STATUSES.has(job.status)) return { action: 'terminal', failures: 0, misses: 0, job };
   const stall = jobStall(job, outcome.serverNowMs ?? clientNowMs);
-  if (stall) return { action: 'stalled', failures: 0, job, stall };
-  return { action: 'continue', failures: 0, job };
+  if (stall) return { action: 'stalled', failures: 0, misses: 0, job, stall };
+  return { action: 'continue', failures: 0, misses: 0, job };
 }

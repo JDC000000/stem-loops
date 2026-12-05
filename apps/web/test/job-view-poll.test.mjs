@@ -137,7 +137,7 @@ const UNRESOLVED = [...jobViewJs.matchAll(/from ['"]([^'"]+)['"]/g)]
 
 const React = (await import('react')).default;
 const JobView = (await import(pathToFileURL(join(dir, 'JobView.mjs')).href)).default;
-const { MAX_CONSECUTIVE_FAILURES, POLL_MS, BACKOFF_POLL_MS, SLOW_POLL_MS, QUEUED_STALL_MS } =
+const { SIGNED_IN_MISSING_CONFIRMATIONS, MAX_CONSECUTIVE_FAILURES, POLL_MS, BACKOFF_POLL_MS, SLOW_POLL_MS, QUEUED_STALL_MS } =
   await import(pathToFileURL(join(dir, 'job-poll.mjs')).href);
 
 // ─── the stubbed server ──────────────────────────────────────────────────────
@@ -238,7 +238,7 @@ function makeClock() {
  * fires its first `fetch` during mount: a test that set it inside the body
  * would be asserting against whatever the previous test left behind.
  */
-async function drive(serve, body) {
+async function drive(serve, body, props = {}) {
   return withDom(async (dom) => {
     // Load React (and the scheduler, which captures `setTimeout` at module
     // evaluation) while the REAL timers are still installed.
@@ -263,7 +263,7 @@ async function drive(serve, body) {
     Object.defineProperty(globalThis, 'setTimeout', { ...savedSet, value: (fn, ms) => clock.set(fn, ms) });
     Object.defineProperty(globalThis, 'clearTimeout', { ...savedClear, value: (id) => clock.clear(id) });
     try {
-      const host = await dom.mount(React.createElement(JobView, { id: 'job-poll-1' }));
+      const host = await dom.mount(React.createElement(JobView, { id: 'job-poll-1', ...props }));
       await settle();
       const api = {
         dom,
@@ -301,6 +301,7 @@ const MIN = 60_000;
 const STALLED = '[data-testid="job-stalled"]';
 const UNREACHABLE = '[data-testid="job-unreachable"]';
 const PLAYER = '[data-testid="player"]';
+const LAPSED = '[data-testid="job-session-lapsed"]';
 const PROGRESS = '[data-testid="job-progress"]';
 
 // ═══ the harness, pinned first ═══════════════════════════════════════════════
@@ -587,15 +588,146 @@ test('a done job stops the poll for good: nothing keeps asking about a finished 
   );
 });
 
-test('a 404 stops the poll and says the job is gone', async () => {
+test('a signed-OUT page (demo) stops at the first 404 and says the job is gone', async () => {
   await drive(
     () => ({ status: 404, body: { error_code: 'NOT_FOUND' } }),
     async (p) => {
       assert.match(p.text(), /find that job/);
       assert.equal(p.has(UNREACHABLE), false, 'a 404 is "gone", not "unreachable"');
-      const at = p.fetchCount;
+      assert.equal(p.has(LAPSED), false);
+      assert.equal(p.fetchCount, 1, 'a signed-out 404 was re-asked');
       await p.advance(20 * SLOW_POLL_MS);
-      assert.equal(p.fetchCount, at, 'a 404 job is still being polled');
+      assert.equal(p.fetchCount, 1, 'a 404 job is still being polled');
+    },
+    { signedIn: false },
+  );
+});
+
+// #641. Production defaults: NO props injected, so signedIn is JobView's own default.
+test('default props: a 404 is NOT final: rechecked at BACKOFF_POLL_MS, no expiry text yet', async () => {
+  await drive(
+    () => ({ status: 404, body: { error_code: 'NOT_FOUND' } }),
+    async (p) => {
+      assert.equal(p.fetchCount, 1);
+      assert.equal(p.has(LAPSED), false, 'said something after one 404');
+      assert.doesNotMatch(p.text(), /find that job/);
+      await p.advance(BACKOFF_POLL_MS - 1);
+      assert.equal(p.fetchCount, 1, 'rechecked early');
+      await p.advance(1);
+      assert.equal(p.fetchCount, 2, 'did not recheck at BACKOFF_POLL_MS');
+      assert.equal(p.has(LAPSED), false, 'said something after two 404s');
+      await p.advance(BACKOFF_POLL_MS);
+      assert.equal(p.fetchCount, SIGNED_IN_MISSING_CONFIRMATIONS);
+      assert.equal(p.has(LAPSED), true, 'no sign-in prompt after the confirmations');
+    },
+  );
+});
+
+test('default props: after the confirmations the panel names sign-in, links back to the job, never calls it expired as fact', async () => {
+  await drive(
+    () => ({ status: 404, body: { error_code: 'NOT_FOUND' } }),
+    async (p) => {
+      await p.advance(BACKOFF_POLL_MS * (SIGNED_IN_MISSING_CONFIRMATIONS - 1));
+      assert.ok(p.has(LAPSED));
+      assert.match(p.text(), /You may have been signed out, or the job may have expired/);
+      assert.match(p.text(), /sign in again/i);
+      assert.doesNotMatch(p.text(), /On Free, files are deleted/);
+      const a = p.dom.find('[data-testid="job-session-lapsed"] a');
+      assert.equal(a.getAttribute('href'), '/login?return_to=%2Fjobs%2Fjob-poll-1');
+    },
+  );
+});
+
+test('default props: the lapsed panel keeps polling at SLOW_POLL_MS, and the job appearing clears it', async () => {
+  await drive(
+    () => ({ status: 404, body: { error_code: 'NOT_FOUND' } }),
+    async (p) => {
+      await p.advance(BACKOFF_POLL_MS * (SIGNED_IN_MISSING_CONFIRMATIONS - 1));
+      const at = p.fetchCount;
+      await p.advance(SLOW_POLL_MS - 1);
+      assert.equal(p.fetchCount, at, 'polled before SLOW_POLL_MS');
+      await p.advance(1);
+      assert.equal(p.fetchCount, at + 1, 'stopped polling under the lapsed panel');
+      p.serve(() => ({ body: job('separating') }));
+      await p.advance(SLOW_POLL_MS);
+      assert.equal(p.has(LAPSED), false, 'panel not retracted when the job came back');
+      assert.ok(p.has(PROGRESS));
+    },
+  );
+});
+
+// #641 (opus R1 B1): the lapsed panel must come down on EVERY outcome that is not another
+// 404, not only on a healthy job. Each of these leaves it up under a narrower clear.
+const NF = () => ({ status: 404, body: { error_code: 'NOT_FOUND' } });
+const lapse = async (p) => {
+  await p.advance(BACKOFF_POLL_MS * (SIGNED_IN_MISSING_CONFIRMATIONS - 1));
+  assert.ok(p.has(LAPSED), 'setup: panel should be up');
+};
+
+test('default props: the session coming back to a FAILED job clears the lapsed panel and stops', async () => {
+  await drive(NF, async (p) => {
+    await lapse(p);
+    p.serve(() => ({ body: job('failed', { error_message_user: 'That file could not be read.' }) }));
+    await p.advance(SLOW_POLL_MS);
+    assert.equal(p.has(LAPSED), false, 'lapsed panel stuck over a failed job');
+    assert.match(p.text(), /That file could not be read\./);
+    const at = p.fetchCount;
+    await p.advance(5 * SLOW_POLL_MS);
+    assert.equal(p.fetchCount, at, 'terminal job kept polling');
+  });
+});
+
+test('default props: a 5xx after the lapsed panel clears it (the run is broken) and keeps retrying', async () => {
+  await drive(NF, async (p) => {
+    await lapse(p);
+    p.serve(() => ({ status: 500, body: { error_code: 'X' } }));
+    await p.advance(SLOW_POLL_MS);
+    assert.equal(p.has(LAPSED), false, 'lapsed panel left up after a 5xx');
+    const at = p.fetchCount;
+    await p.advance(BACKOFF_POLL_MS);
+    assert.equal(p.fetchCount, at + 1, 'polling stopped after the 5xx');
+  });
+});
+
+test('default props: a STALLED job after the lapsed panel clears it and keeps polling', async () => {
+  await drive(NF, async (p) => {
+    await lapse(p);
+    p.serve((_n, now) => ({
+      body: job('queued', { updated_at: new Date(SERVER_NOW + now - QUEUED_STALL_MS - MIN).toISOString() }),
+    }));
+    await p.advance(SLOW_POLL_MS);
+    assert.equal(p.has(LAPSED), false, 'lapsed panel left up over a stalled job');
+    assert.ok(p.has(STALLED));
+    const at = p.fetchCount;
+    await p.advance(SLOW_POLL_MS);
+    assert.equal(p.fetchCount, at + 1, 'polling stopped under the stall panel');
+  });
+});
+
+test('default props: 404s must be CONSECUTIVE: a good poll in between resets the count', async () => {
+  await drive(
+    (n) => (n === 3 ? { body: job('separating') } : { status: 404, body: { error_code: 'NOT_FOUND' } }),
+    async (p) => {
+      await p.advance(BACKOFF_POLL_MS * 2); // 404, 404, job (3rd fetch)
+      assert.equal(p.fetchCount, 3);
+      p.serve(() => ({ status: 404, body: { error_code: 'NOT_FOUND' } }));
+      await p.advance(POLL_MS); // 404 #1 after the reset
+      await p.advance(BACKOFF_POLL_MS); // 404 #2
+      assert.equal(p.has(LAPSED), false, 'count was not reset by the healthy poll');
+      await p.advance(BACKOFF_POLL_MS); // 404 #3
+      assert.equal(p.has(LAPSED), true);
+    },
+  );
+});
+
+test('default props: a 5xx between 404s also breaks the run', async () => {
+  const seq = [404, 404, 500, 404, 404];
+  await drive(
+    (n) => ({ status: seq[n - 1] ?? 404, body: { error_code: 'X' } }),
+    async (p) => {
+      await p.advance(BACKOFF_POLL_MS * 4);
+      assert.equal(p.fetchCount, 5);
+      assert.equal(p.has(LAPSED), false, 'a 500 did not reset the 404 run');
     },
   );
 });

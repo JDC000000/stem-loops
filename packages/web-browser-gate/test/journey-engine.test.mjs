@@ -103,7 +103,9 @@ test('lib.mjs launches the engine resolveEngine picks, with launchOptions, and n
   assert.match(lib, /import \{ chromium, devices, webkit \} from 'playwright';/);
   assert.match(lib, /export const ENGINE = resolveEngine\(process\.env\);/);
   assert.match(lib, /const BROWSER_TYPES = \{ chromium, webkit \};/);
-  assert.match(lib, /BROWSER_TYPES\[ENGINE\]\.launch\(launchOptions\(ENGINE\)\)/);
+  assert.match(lib, /export async function getBrowser\(engine = ENGINE\)/);
+  assert.match(lib, /BROWSER_TYPES\[engine\]\.launch\(launchOptions\(engine\)\)/);
+  assert.match(lib, /hasTouch, engine = ENGINE \} = \{\}\) \{\n  const b = await getBrowser\(engine\);/);
   assert.match(lib, /\.\.\.emulationOptions\(\{ iphone, devices, viewport, deviceScaleFactor, isMobile, hasTouch \}\)/);
   assert.doesNotMatch(lib, /chromium\.launch\(/);
 });

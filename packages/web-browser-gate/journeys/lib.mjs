@@ -79,16 +79,19 @@ export function mintUser(tag) {
 export const ENGINE = resolveEngine(process.env);
 const BROWSER_TYPES = { chromium, webkit };
 
-let browser = null;
-export async function getBrowser() {
-  if (!browser) {
-    browser = await BROWSER_TYPES[ENGINE].launch(launchOptions(ENGINE));
+// One launched browser per engine. A run uses ENGINE; a journey may ask for another engine for
+// setup only (#789: jw1 seeds its demo song through Chromium, then plays it on WebKit).
+const browsers = new Map();
+export async function getBrowser(engine = ENGINE) {
+  if (!browsers.has(engine)) {
+    browsers.set(engine, await BROWSER_TYPES[engine].launch(launchOptions(engine)));
   }
-  return browser;
+  return browsers.get(engine);
 }
 export async function closeBrowser() {
-  if (browser) await browser.close();
-  browser = null;
+  const open = [...browsers.values()];
+  browsers.clear();
+  for (const b of open) await b.close();
 }
 
 /**
@@ -96,8 +99,8 @@ export async function closeBrowser() {
  * `iphone: true` uses the iPhone 15 profile (UA, viewport, DPR, touch) instead of the
  * viewport options. Records every console error and failed/5xx response for the result file.
  */
-export async function newContext({ user = null, iphone = false, viewport, deviceScaleFactor, isMobile, hasTouch } = {}) {
-  const b = await getBrowser();
+export async function newContext({ user = null, iphone = false, viewport, deviceScaleFactor, isMobile, hasTouch, engine = ENGINE } = {}) {
+  const b = await getBrowser(engine);
   const ctx = await b.newContext({
     baseURL: BASE,
     bypassCSP: true, // see header: loopback mock hosts only
@@ -106,18 +109,38 @@ export async function newContext({ user = null, iphone = false, viewport, device
     extraHTTPHeaders: { 'x-forwarded-for': nextClientIp() },
   });
   if (user) await ctx.addCookies(user.cookies);
-  const log = { console: [], http: [] };
+  const log = { console: [], http: [], failed: [] };
   ctx.on('page', (p) => attachLog(p, log));
   return { ctx, log };
 }
 
-function attachLog(page, log) {
+/** `scheme://host/path` only: no query string (presigned signatures), no fragment, no credentials. */
+export function stripUrl(raw) {
+  try {
+    const u = new URL(raw);
+    return `${u.protocol}//${u.host}${u.pathname}`.slice(0, 200);
+  } catch {
+    return String(raw).split(/[?#]/)[0].slice(0, 200);
+  }
+}
+
+/** Console text can quote a presigned URL (WebKit does); drop every query string before it is kept. */
+export function redactQueries(text) {
+  return String(text).replace(/(https?:\/\/[^\s"'?#]*)\?[^\s"']*/g, '$1?');
+}
+
+export function attachLog(page, log) {
   page.on('console', (m) => {
-    if (m.type() === 'error') log.console.push(m.text().slice(0, 300));
+    if (m.type() === 'error') log.console.push(redactQueries(m.text()).slice(0, 300));
   });
-  page.on('pageerror', (e) => log.console.push(`pageerror: ${String(e).slice(0, 300)}`));
+  page.on('pageerror', (e) => log.console.push(`pageerror: ${redactQueries(String(e)).slice(0, 300)}`));
   page.on('response', (r) => {
     if (r.status() >= 400) log.http.push(`${r.status()} ${r.request().method()} ${r.url().replace(/X-Amz-[^&]+/g, '')}`.slice(0, 200));
+  });
+  // Status-0 failures (CORS, reset, abort) never produce a response event. Method + URL without
+  // its query string + Playwright's failure text only: no body, headers or cookies.
+  page.on('requestfailed', (req) => {
+    (log.failed ??= []).push(`${req.method()} ${stripUrl(req.url())} — ${String(req.failure()?.errorText ?? 'unknown').slice(0, 120)}`);
   });
 }
 
@@ -192,6 +215,8 @@ export class Journey {
       notes: this.notes,
       console_errors: log?.console ?? [],
       http_errors: log?.http ?? [],
+      failed_requests: log?.failed ?? [],
+      ...(this.setupLog ? { setup_log: this.setupLog } : {}),
     };
     writeFileSync(join(this.dir, 'result.json'), JSON.stringify(r, null, 2));
     return r;

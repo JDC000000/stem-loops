@@ -27,12 +27,21 @@
 // clock moves at least the remaining song length between the seek and the end).
 //
 // SETUP. The newest processed demo song (is_demo, done) is reused; if there is none, one is
-// made exactly as j9 does (makeDemo). Needs the loopback stack (stack/up.sh).
+// made exactly as j9 does (makeDemo), but through a CHROMIUM context whatever the run's engine
+// (#789: Playwright WebKit ignores bypassCSP, so the browser PUT to the loopback storage mock is
+// CSP-blocked there; production is unaffected, and jw1 tests the player, not upload). Only the
+// player steps run on the engine under test. Needs the loopback stack (stack/up.sh).
 import { makeDemo } from './j9-demo-signed-out.mjs';
 import { engineCheck, judgePlayerTrace } from './player-trace.mjs';
 import { ENGINE, getBrowser, Journey, newContext, sleep, sql } from './lib.mjs';
 
 export const id = 'jw1-player-ios';
+
+/** The engine that seeds the demo song (upload + worker), independent of the engine under test. */
+export const SEED_ENGINE = 'chromium';
+
+/** newContext for makeDemo's upload: always SEED_ENGINE. `mk` is injectable for tests. */
+export const seedContext = (opts = {}, mk = newContext) => mk({ ...opts, engine: SEED_ENGINE });
 
 const ADVANCE_WAIT_MS = 1500;
 export const IDLE_MS = 5000;
@@ -188,7 +197,8 @@ async function findOrMakeDemo(j) {
     j.step('setup: reuse the processed demo song', 'info', existing);
     return existing;
   }
-  return makeDemo(j);
+  j.step(`setup: no demo song yet; seeding one through ${SEED_ENGINE}`, 'info', `engine under test: ${ENGINE}`);
+  return makeDemo(j, { newContext: seedContext });
 }
 
 async function seekTo(page, sec) {

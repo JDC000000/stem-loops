@@ -453,7 +453,8 @@ jobs:
           set -euo pipefail
           for f in scripts/test_or4_merge.py scripts/test_chord_chip_path_gate.py \
                    scripts/test_ci_green_gate.py scripts/test_agent_readonly_guard.py \
-                   scripts/test_settings_deny.py scripts/test_browser_journeys_shards.py; do
+                   scripts/test_settings_deny.py scripts/test_browser_journeys_shards.py \
+                   scripts/test_browser_journeys_webkit.py; do
             [ -f "$f" ] || { echo "missing $f"; exit 1; }
           done
           python -I -u -m unittest discover -v -s scripts -p 'test_*.py' 2>&1 | tee "$RUNNER_TEMP/ut.log"
@@ -1187,6 +1188,104 @@ jobs:
           path: ${{ runner.temp }}/journeys/
           include-hidden-files: true
           if-no-files-found: warn
+
+  browser-journeys-webkit:
+    # T1b for #579 (#583; Jon LEDGER-25A row 66, re-affirmed row 115). Runs the
+    # iPhone suite (engine.mjs IOS_JOURNEYS = jw1-player-ios, #545) on Playwright
+    # WebKit with the iPhone 15 device profile (engine.mjs IPHONE_DEVICE):
+    # JOURNEY_BROWSER=webkit picks the engine, JOURNEY_SUITE=ios the suite. It is
+    # NOT a real iPhone (no iOS audio session, no lock screen); do not quote a
+    # pass here as one.
+    #
+    # NOT REQUIRED: this name is not a context of ruleset 26478884 and not in
+    # scripts/ci_green_gate.py REQUIRED_CONTEXTS, and it must not share a name
+    # or an artifact pattern with "Browser journeys (real Chromium)" or its
+    # shards (scripts/test_browser_journeys_webkit.py pins all of this).
+    # NOT HARMLESS WHEN RED EITHER: the deploy guard (ci_green_gate.py rule 3),
+    # or4-merge.sh and auto-merge.yml read EVERY check-run on a SHA, so a red
+    # run here holds merges and deploys. continue-on-error would not change that
+    # (it hides only the workflow run's conclusion; the check-run stays
+    # `failure`) and #583 does not ask for it. Decision tracked in #787.
+    #
+    # No retry: #583 specifies none. journeys.sh exits 0 only when every check
+    # passed; a WebKit that is missing or never launches is NOT RUN, which is 1
+    # (engine.mjs runExitCode). On a fresh DB jw1 makes the demo song itself
+    # (makeDemo) through a Chromium context (#789: WebKit ignores bypassCSP), so only the player steps run on WebKit.
+    name: Browser journeys (WebKit, iPhone 15 profile)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read  # F-G4 (s25a): checkout only; no step writes; artifacts use the runtime token
+    services:
+      postgres:
+        # Same pinned digest as browser-journeys-shard; bump both together.
+        image: postgres:17-alpine@sha256:e5d2edd28b1f8d40a0a6c0c9cdc545b19b56a0d5d88f94bc11a97d970d4700d0
+        env:
+          POSTGRES_USER: stemloops
+          POSTGRES_PASSWORD: stemloops
+          POSTGRES_DB: stemloops
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 55432:5432
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Mark this attempt's evidence dir
+        # First step after checkout, as on the shards: an attempt that fails in
+        # setup (deps, WebKit install, up.sh) still uploads an artifact for THIS
+        # attempt, so its absence is never mistaken for "nothing ran".
+        run: |
+          mkdir -p packages/web-browser-gate/.evidence/webkit
+          echo "run_attempt=$GITHUB_RUN_ATTEMPT sha=$GITHUB_SHA started=$(date -u +%Y-%m-%dT%H:%M:%SZ)" > packages/web-browser-gate/.evidence/webkit/webkit-started.txt
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+      - name: Install deps (pnpm, worker, mocks, ffmpeg, psql)
+        run: |
+          pnpm install --frozen-lockfile
+          pip install -r apps/worker/requirements.txt -r apps/worker/requirements-dev.txt -c apps/worker/constraints-prod.txt moto[server] boto3
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg postgresql-client
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+      - name: Install WebKit (engine under test) and Chromium (seeds the demo song, #789)
+        run: pnpm --filter @stem-loops/web-browser-gate exec playwright install --with-deps webkit chromium
+      - name: Bring up the loopback stack (prelude + migrations, mocks, worker, next build + start)
+        run: packages/web-browser-gate/stack/up.sh
+      - name: Run the iPhone suite (jw1) on WebKit with the iPhone 15 profile
+        env:
+          JOURNEY_BROWSER: webkit
+          JOURNEY_SUITE: ios
+        run: |
+          set -uo pipefail
+          export JOURNEY_EVIDENCE_DIR="$GITHUB_WORKSPACE/packages/web-browser-gate/.evidence/webkit"
+          # `|| rc=$?`, not a bare `rc=$?` on the next line: GitHub runs this as
+          # `bash -e {0}` and `set -uo pipefail` does not clear -e, so a bare
+          # `rc=$?` is never reached on red (job 145477882492) and the summary
+          # below is skipped. The step's exit code is still journeys.sh's.
+          rc=0
+          packages/web-browser-gate/stack/journeys.sh || rc=$?
+          cat "$JOURNEY_EVIDENCE_DIR/summary.md" >> "$GITHUB_STEP_SUMMARY" || true
+          exit $rc
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          # Unique per run attempt (a re-run keeps the earlier attempt's artifact),
+          # and deliberately NOT matching the aggregator's download pattern
+          # browser-journeys-evidence-shard-*.
+          name: browser-journeys-webkit-evidence-attempt-${{ github.run_attempt }}
+          path: packages/web-browser-gate/.evidence/webkit/
+          # upload-artifact@v4 skips dot-prefixed paths without this, and the
+          # path is under .evidence/ (see the shard job's Upload evidence step).
+          include-hidden-files: true
 
 
   supabase-prelude-migrations:

@@ -745,7 +745,7 @@ test('D5 (DOM): a missing stem is a disabled pill with a reason; tapping it does
     assert.equal(keys.textContent, 'Keys n/a');
     // The reason is the player's notice bar (review M1): no second note under the row.
     assert.equal(keys.getAttribute('aria-describedby'), 'player-notice-text');
-    assert.match(dom.find('#player-notice-text').textContent, /^Keys is not available for this track\./);
+    assert.match(dom.find('#player-notice-text').textContent, /^Keys is not available for this song\./);
     assert.equal(dom.find('[data-testid="part-pills-note"]'), null);
     await dom.act(() => keys.click());
     await dom.pointer('pointerdown', keys, { pointerType: 'touch', clientX: 5, clientY: 5 });

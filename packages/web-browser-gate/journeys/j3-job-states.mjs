@@ -120,7 +120,7 @@ export default async function run() {
     // failedJobMessage: only SEPARATION_FAILED is overridden by ERROR_COPY). Worker copy:
     // apps/worker/src/worker/errors.py UploadFailedError.user_message. A credit-funded upload
     // gets no "didn't count" sentence (that is the link-job allowance, QA-64).
-    const PARTIAL_COPY = "We separated your stems but couldn't save them. Add the track again to retry.";
+    const PARTIAL_COPY = "We separated your stems but couldn't save them. Add the song again to retry.";
     const pMsg = (await page.locator('.jp-failed p').first().innerText().catch(() => '')).replace(/\s+/g, ' ').trim();
     const tp = await panelText(page);
     const uploadAgain = await page.locator('[data-testid="job-upload-again"]').count();

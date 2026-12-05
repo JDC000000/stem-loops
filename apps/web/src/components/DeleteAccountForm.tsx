@@ -5,8 +5,7 @@
 
 import { useState, type FormEvent } from 'react';
 import { createBrowserClient } from '@/lib/auth/supabase';
-import { clearBufferedEdits } from '@/chord/edit-collector';
-import { clearPendingLink } from '@/lib/pending-link';
+import { forgetLocalUserState } from '@/lib/forget-local-state';
 import { fieldStyle, buttonBase } from '@/lib/ui/form-styles';
 
 const input = fieldStyle;
@@ -39,19 +38,14 @@ export default function DeleteAccountForm({ email }: { email: string }) {
         setBusy(false);
         return;
       }
-      // Auth user is gone; clear the now-dead session cookies locally and
-      // drop any buffered chord edits so they can't be flushed under the
-      // next user's session (security audit §3 M3).
+      // Auth user is gone: drop what this browser holds for it (buffered chord edits, so they
+      // can't be flushed under the next user's session, security audit §3 M3; a saved link; the
+      // song history, #659). Same clear as sign-out; it never throws. The route has expired the
+      // httpOnly sl-history cookie.
       try {
-        clearBufferedEdits();
+        forgetLocalUserState();
       } catch {
-        /* non-fatal; buffer is best-effort anyway */
-      }
-      // A link saved for a sign-in round trip (lib/pending-link.ts) must not outlive the account.
-      try {
-        clearPendingLink(window.localStorage);
-      } catch {
-        /* blocked storage holds nothing */
+        /* non-fatal; every step is best-effort anyway */
       }
       try {
         await createBrowserClient().auth.signOut({ scope: 'local' });

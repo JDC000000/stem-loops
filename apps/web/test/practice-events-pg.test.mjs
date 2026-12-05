@@ -52,6 +52,10 @@ if (!skip) {
   RL = await import(graph.url('lib/events-rate-limit.ts'));
 }
 
+// Every privilege PostgreSQL knows on a table, and on a sequence. anon and authenticated must hold none.
+const TABLE_PRIVS = ['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER'];
+const SEQ_PRIVS = ['USAGE', 'SELECT', 'UPDATE'];
+
 const EMAIL_PREFIX = 'test-web-practice-events-';
 const IPS = ['192.0.2.201', '192.0.2.202'];
 async function cleanup() {
@@ -117,8 +121,9 @@ async function shapeOf(c) {
   const grants = {};
   for (const role of ['anon', 'authenticated', 'stemloops_app']) {
     grants[role] = {};
-    for (const p of ['SELECT', 'INSERT', 'UPDATE', 'DELETE']) grants[role][p] = await priv(role, 'public.practice_events', 'table', p);
+    for (const p of TABLE_PRIVS) grants[role][p] = await priv(role, 'public.practice_events', 'table', p);
     grants[role].seq = await priv(role, 'public.practice_events_id_seq', 'sequence', 'USAGE');
+    for (const p of SEQ_PRIVS.slice(1)) grants[role]['seq' + p] = await priv(role, 'public.practice_events_id_seq', 'sequence', p);
   }
   return {
     columns: await rows(`SELECT column_name, data_type, is_nullable, column_default FROM information_schema.columns
@@ -167,7 +172,7 @@ test('DB: 046 on a FRESH table (Supabase-style default ALL grants), then re-appl
     assert.deepEqual(first.policies.filter((x) => x.policyname !== 'cowork_ro_read'), [
       { policyname: 'stemloops_app_all', roles: ['stemloops_app'], cmd: 'ALL', qual: 'true', with_check: 'true' },
     ]);
-    const none = { SELECT: false, INSERT: false, UPDATE: false, DELETE: false, seq: false };
+    const none = Object.fromEntries([...TABLE_PRIVS, 'seq', 'seqSELECT', 'seqUPDATE'].map((k) => [k, false]));
     assert.deepEqual(first.grants.anon, none, 'the REVOKE takes away Supabase\'s default ALL');
     assert.deepEqual(first.grants.authenticated, none);
     // The server role writes and reads (UPDATE / DELETE may come from its default privileges, 011).
@@ -190,12 +195,14 @@ test('DB: re-applying 046 over drift restores it: Supabase-style ALL grants to a
   await pool.query('REVOKE ALL ON SEQUENCE public.practice_events_id_seq FROM stemloops_app');
   await pool.query(MIGRATION);
   for (const role of ['anon', 'authenticated']) {
-    for (const priv of ['SELECT', 'INSERT', 'UPDATE', 'DELETE']) {
+    for (const priv of TABLE_PRIVS) {
       const g = await pool.query('SELECT has_table_privilege($1, $2, $3) AS g', [role, 'public.practice_events', priv]);
       assert.equal(g.rows[0].g, false, `${role} ${priv}`);
     }
-    const q = await pool.query(`SELECT has_sequence_privilege($1, 'public.practice_events_id_seq', 'USAGE') AS g`, [role]);
-    assert.equal(q.rows[0].g, false, `${role} sequence`);
+    for (const priv of SEQ_PRIVS) {
+      const q = await pool.query(`SELECT has_sequence_privilege($1, 'public.practice_events_id_seq', $2) AS g`, [role, priv]);
+      assert.equal(q.rows[0].g, false, `${role} sequence ${priv}`);
+    }
   }
   const rls = await pool.query(`SELECT relrowsecurity FROM pg_class WHERE oid = 'public.practice_events'::regclass`);
   assert.equal(rls.rows[0].relrowsecurity, true);
@@ -236,9 +243,13 @@ test('DB: RLS on; no client policy; anon and authenticated can neither SELECT no
   for (const role of ['anon', 'authenticated']) {
     const exists = (await pool.query('SELECT 1 FROM pg_roles WHERE rolname = $1', [role])).rowCount > 0;
     assert.ok(exists, `${role} exists (migration 012 stubs it)`);
-    for (const priv of ['SELECT', 'INSERT', 'UPDATE', 'DELETE']) {
+    for (const priv of TABLE_PRIVS) {
       const g = await pool.query('SELECT has_table_privilege($1, $2, $3) AS g', [role, 'public.practice_events', priv]);
       assert.equal(g.rows[0].g, false, `${role} ${priv}`);
+    }
+    for (const priv of SEQ_PRIVS) {
+      const q = await pool.query(`SELECT has_sequence_privilege($1, 'public.practice_events_id_seq', $2) AS g`, [role, priv]);
+      assert.equal(q.rows[0].g, false, `${role} sequence ${priv}`);
     }
     // Even granted on purpose, RLS with no policy for the role would still return nothing.
     await assert.rejects(asRole(role, (c) => c.query('SELECT * FROM public.practice_events')), { code: '42501' }, `${role} SELECT`);

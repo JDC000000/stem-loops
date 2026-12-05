@@ -14,11 +14,13 @@ check (and the deploy gate then refuses the SHA). What this file checks, across 
     `run:`) never reads the event, the ref, the actor or the workflow ref (github.event*/ref*/head_ref/base_ref/
     actor/workflow_ref, toJSON(github), github[...], GITHUB_EVENT_*, GITHUB_REF*, GITHUB_WORKFLOW_REF, ...), nor does
     the workflow-level `env:`/`defaults:`, so no step or shell gate can skip work on the queue; and it has no job-level
-    `concurrency:`. This is a text denylist: a shell gate on git state (e.g. `git rev-parse --abbrev-ref HEAD`) is
-    not visible to it;
-  * no job that reads a secret (secrets.X, secrets[...], toJSON(secrets), inside format() too), github.token or
-    toJSON(github) (which holds the token), an
-    `environment:` or `secrets: inherit` runs on merge_group at all,
+    `concurrency:`. This is a text denylist: a shell gate that does not name a `GITHUB_*` variable (git state such
+    as `git rev-parse --abbrev-ref HEAD`, `env | grep gh-readonly-queue`, ...) is not visible to it;
+  * no job that reads a secret (secrets.X, secrets[...], toJSON(secrets), inside format() too), github.token,
+    toJSON(github) or github.* (which hold the token), an `environment:`, `secrets: inherit`, or calls a reusable
+    workflow (job-level `uses:`, whose called jobs get the token and their own environments) runs on merge_group at
+    all, and no `${{ }}` holding a secret sits in a comment (GitHub expands it inside `run:` text, where `#` is not
+    a YAML comment),
     even if it runs on push (queue code is not yet merged; F-G3 keeps the Stripe secrets on push to v3/main);
   * ci.yml's workflow concurrency never cancels a merge_group run and never shares its group with another run;
   * auto-merge.yml's post-CI path does not start on a merge_group CI run, and deploy.yml stays dispatch-only.
@@ -35,7 +37,8 @@ Quoted (`"if":`) and spaced (`if :`) YAML keys are normalised before parsing. Co
 The workflow-level checks (event/ref in `env:`/`defaults:`, any secret or `toJSON(github)`) run on everything outside
 the `jobs:` block, wherever it is written (`outside_jobs`). `jobs()` fails closed: a job must be `  job-id:` alone on
 its line (block style); a flow-style job, a 0-3-space line that is not a job id, a job-level line that is not a key,
-or a duplicate id raises, and the job ids found must equal the `  id:` lines of the raw text (so a column-0 comment or a
+a job whose first key is not indented exactly 4 spaces, or a duplicate id raises (so `    steps:` followed by
+`    - run:` at the same indent, valid YAML, is refused: indent the list items), and the job ids found must equal the `  id:` lines of the raw text (so a column-0 comment or a
 trailing comment cannot hide a job). A required job (or one it needs) may not call a reusable workflow (`uses:`).
 
 Stdlib only: the job that runs scripts/test_*.py (python-syntax-and-markers) installs no packages, so PyYAML is not
@@ -53,7 +56,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WF_DIR = os.path.join(ROOT, ".github", "workflows")
 REPO = "JDC000000/stem-loops"
 QUEUE_REF = "refs/heads/gh-readonly-queue/v3/main/pr-1-" + "a" * 40
-SECRET_RE = re.compile(r"\bsecrets\s*[.\[),]|\bgithub\s*(\.\s*token\b|\[\s*['\"]token)|[(,]\s*github\s*[),]|^    (environment|secrets):", re.M | re.I)
+SECRET_RE = re.compile(r"\bsecrets\s*[.\[),]|\bgithub\s*(\.\s*token\b|\[\s*['\"]token)|\bgithub\s*\.\s*\*|[(,]\s*github\s*[),]|^    (environment|secrets|uses):", re.M | re.I)
 EVENT_RE = re.compile(r"github\s*\.\s*(\*|(event|ref|head_ref|base_ref|actor|triggering_actor|workflow_ref|workflow_sha)\w*)|[(,]\s*github\s*[),]|\bgithub\s*\[|GITHUB_(EVENT|REF|HEAD_REF|BASE_REF|ACTOR|TRIGGERING_ACTOR|WORKFLOW_REF|WORKFLOW_SHA)\w*", re.I)
 NULL_EVENT_KEYS = ("pull_request", "workflow_run", "merge_group", "issue", "review", "label", "inputs")  # absent (null) unless the payload under test holds them
 
@@ -134,6 +137,7 @@ def jobs(text):
         assert not re.match(r"^    (?![A-Za-z_-]+:(\s|$))\S", line), f"cannot parse job-level key {line!r}"
         if line.strip():
             assert cur is not None, f"job text before the first `  job-id:` line: {line!r}"
+            assert out[cur] or re.match(r"^    \S", line), f"job {cur!r}: indent its keys by 4 spaces, got {line!r}"
             out[cur].append(line)
     # Cross-check against the RAW text: every `  id:` line under `jobs:` (to the next column-0 line that is not a
     # comment) is one job, so a comment, a trailing comment or a flow-style job can never hide one.
@@ -482,6 +486,8 @@ class MergeGroupTest(unittest.TestCase):
         for wf, (_, trig, js) in self.wfs.items():
             if "merge_group" not in trig:
                 continue
+            n = lambda t: sum(1 for e in re.findall(r"\$\{\{.*?\}\}", t, re.S) if SECRET_RE.search(e))
+            self.assertEqual(n(self.wfs[wf][0]), n(strip_comments(self.wfs[wf][0])), f"{wf}: a secret expression sits in a comment; GitHub still expands it inside run: text, delete it")
             self.assertNotRegex(outside_jobs(self.wfs[wf][0]), SECRET_RE, f"{wf}: a secret or the token outside `jobs:` reaches every job on merge_group")
             for jid, body in js.items():
                 if not SECRET_RE.search(body):

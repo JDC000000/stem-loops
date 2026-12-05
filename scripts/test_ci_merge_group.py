@@ -11,9 +11,13 @@ check (and the deploy gate then refuses the SHA). What this file checks, across 
     its push and pull_request triggers;
   * on merge_group, each required job and every job it `needs` (transitively; inline, flow or block lists) RUNS:
     its job-level `if:` (absent, or evaluated below) is true; its body (steps' `if:` in any scalar style, `env:`,
-    `run:`) never reads the event, the ref or the actor (github.event*/ref*/head_ref/base_ref/actor, GITHUB_EVENT_*,
-    GITHUB_REF*, ...), so no step or shell gate can skip work on the queue; and it has no job-level `concurrency:`;
-  * no job that reads a secret, github.token, an `environment:` or `secrets: inherit` runs on merge_group at all,
+    `run:`) never reads the event, the ref, the actor or the workflow ref (github.event*/ref*/head_ref/base_ref/
+    actor/workflow_ref, toJSON(github), github[...], GITHUB_EVENT_*, GITHUB_REF*, GITHUB_WORKFLOW_REF, ...), nor does
+    the workflow-level `env:`/`defaults:`, so no step or shell gate can skip work on the queue; and it has no job-level
+    `concurrency:`. This is a text denylist: a shell gate on git state (e.g. `git rev-parse --abbrev-ref HEAD`) is
+    not visible to it;
+  * no job that reads a secret (secrets.X, secrets[...], toJSON(secrets), inside format() too), github.token, an
+    `environment:` or `secrets: inherit` runs on merge_group at all,
     even if it runs on push (queue code is not yet merged; F-G3 keeps the Stripe secrets on push to v3/main);
   * ci.yml's workflow concurrency never cancels a merge_group run and never shares its group with another run;
   * auto-merge.yml's post-CI path does not start on a merge_group CI run, and deploy.yml stays dispatch-only.
@@ -21,8 +25,10 @@ check (and the deploy gate then refuses the SHA). What this file checks, across 
 `if:` expressions are evaluated by a small GitHub-expression evaluator (==, !=, &&, ||, !, parentheses,
 always/success/contains/startsWith/format, `.*.` object filters), with GitHub's loose equality (mismatched types are
 compared as numbers, so `github.head_ref != ''` is false when head_ref is null or ''). An unknown function, context,
-`github.<key>` or any key of inputs/needs/vars/env/matrix/steps/runner raises, so a new kind of condition cannot be
-read as "runs" by accident.
+`github.<key>`, unmodelled `github.event.<key>` (only the payload's own keys, plus the event objects that are null on
+the event under test, such as pull_request on merge_group), unmodelled `github.event.merge_group.<key>`, or any key of
+inputs/needs/vars/env/matrix/steps/runner raises, so a new kind of condition cannot be read as "runs" by accident.
+Quoted (`"if":`) and spaced (`if :`) YAML keys are normalised before parsing.
 
 Stdlib only (CI runs scripts/test_*.py with plain unittest); workflows are read as text, like
 scripts/test_browser_journeys_shards.py. Run: python3 -m unittest scripts/test_ci_merge_group.py
@@ -37,8 +43,9 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WF_DIR = os.path.join(ROOT, ".github", "workflows")
 REPO = "JDC000000/stem-loops"
 QUEUE_REF = "refs/heads/gh-readonly-queue/v3/main/pr-1-" + "a" * 40
-SECRET_RE = re.compile(r"\$\{\{[^}]*\b(secrets\b|github\.token\b)|^    (environment|secrets):", re.M)
-EVENT_RE = re.compile(r"github\.(event|ref|head_ref|base_ref|actor|triggering_actor)\w*|GITHUB_(EVENT_NAME|EVENT_PATH|REF|REF_NAME|REF_TYPE|HEAD_REF|BASE_REF|ACTOR)\b")
+SECRET_RE = re.compile(r"\bsecrets\s*[.\[),]|\bgithub\s*(\.\s*token\b|\[\s*['\"]token)|^    (environment|secrets):", re.M)
+EVENT_RE = re.compile(r"github\.(event|ref|head_ref|base_ref|actor|triggering_actor|workflow_ref|workflow_sha)\w*|[(,]\s*github\s*[),]|\bgithub\s*\[|GITHUB_(EVENT_NAME|EVENT_PATH|REF|REF_NAME|REF_TYPE|REF_PROTECTED|HEAD_REF|BASE_REF|ACTOR|TRIGGERING_ACTOR|WORKFLOW_REF|WORKFLOW_SHA)\b")
+NULL_EVENT_KEYS = ("pull_request", "workflow_run", "merge_group", "issue", "review", "label", "inputs")  # absent (null) unless the payload under test holds them
 
 
 def load_gate():
@@ -54,6 +61,16 @@ def strip_comments(text):
         if line.lstrip().startswith("#"):
             continue
         out.append(re.sub(r"\s+#\s.*$", "", line))
+    return "\n".join(out)
+
+
+def normalise_keys(text):
+    """`"if":`, `'needs':` and `if :` are the same YAML keys as `if:`; rewrite them so every parser below sees them."""
+    out = []
+    for line in text.split("\n"):
+        line = re.sub(r"""^(\s*(?:- )?)(["'])([\w-]+)\2[ \t]*:(?=\s|$)""", r"\1\3:", line)
+        line = re.sub(r"^(\s*(?:- )?[\w-]+)[ \t]+:(?=\s|$)", r"\1:", line)
+        out.append(line)
     return "\n".join(out)
 
 
@@ -178,6 +195,12 @@ def resolve(path, ctx):
         raise ExprError(f"unknown context {parts[0]!r}")
     if parts[0] == "github" and len(parts) > 1 and parts[1] not in ctx["github"]:
         raise ExprError(f"unknown github.{parts[1]} (add it to gh_ctx with its real merge_group value)")
+    if parts[:2] == ["github", "event"] and len(parts) > 2:
+        ev = ctx["github"]["event"]
+        if parts[2] not in ev and parts[2] not in NULL_EVENT_KEYS:
+            raise ExprError(f"{path}: github.event.{parts[2]} is not modelled (add its real value to the payload)")
+        if parts[2] == "merge_group" and "merge_group" in ev and len(parts) > 3 and parts[3] not in ev["merge_group"]:
+            raise ExprError(f"{path}: merge_group.{parts[3]} is not modelled")
     if parts[0] != "github" and len(parts) > 1:
         raise ExprError(f"{path}: the value of {parts[0]}.* is not modelled (fail closed)")
     cur = [ctx[parts[0]]]
@@ -327,7 +350,7 @@ def gh_ctx(event_name, ref, run_id="111", event=None, head_ref="", base_ref=""):
     }
 
 
-MERGE_GROUP = gh_ctx("merge_group", QUEUE_REF, event={"merge_group": {"base_ref": "refs/heads/v3/main", "head_ref": QUEUE_REF, "head_sha": "b" * 40, "base_sha": "c" * 40}})
+MERGE_GROUP = gh_ctx("merge_group", QUEUE_REF, event={"action": "checks_requested", "merge_group": {"base_ref": "refs/heads/v3/main", "head_ref": QUEUE_REF, "head_sha": "b" * 40, "base_sha": "c" * 40}})
 PUSH_V3 = gh_ctx("push", "refs/heads/v3/main")
 
 
@@ -346,7 +369,7 @@ def load_workflows():
     out = {}
     for path in sorted(glob.glob(os.path.join(WF_DIR, "*.yml")) + glob.glob(os.path.join(WF_DIR, "*.yaml"))):
         with open(path, encoding="utf-8") as f:
-            text = f.read()
+            text = normalise_keys(f.read())
         out[os.path.basename(path)] = (text, triggers(text), jobs(text))
     return out
 
@@ -415,6 +438,10 @@ class MergeGroupTest(unittest.TestCase):
                 self.assertNotRegex(body, EVENT_RE, f"{wf}:{j} reads the event or ref in a step (if:, env: or run:)")
                 self.assertIsNone(job_key(js[j], "concurrency"), f"{wf}:{j} job-level concurrency can cancel a queue entry's run")
                 todo.extend(needs(js[j]))
+            head = strip_comments(self.wfs[wf][0]).split("\njobs:", 1)[0]
+            for k in ("env", "defaults"):
+                self.assertNotRegex(top_block(head, k) or "", EVENT_RE, f"{wf}: workflow-level {k}: reads the event or ref")
+            self.assertNotRegex(head, r"(?m)^(env|defaults):[ \t]*\S", f"{wf}: write workflow-level env/defaults as a block")
 
     # -- secrets
     def test_no_secret_job_runs_on_merge_group(self):
@@ -434,6 +461,7 @@ class MergeGroupTest(unittest.TestCase):
         self.assertEqual(job_key(st, "environment"), "ci-stripe")
         self.assertFalse(job_runs(st, MERGE_GROUP))
         self.assertTrue(job_runs(st, PUSH_V3))
+        self.assertFalse(job_runs(st, gh_ctx("push", "refs/heads/main")))
         self.assertFalse(job_runs(st, gh_ctx("pull_request", "refs/pull/1/merge")))
 
     # -- concurrency
@@ -459,7 +487,7 @@ class MergeGroupTest(unittest.TestCase):
         _, trig, js = self.wfs["auto-merge.yml"]
         self.assertNotIn("merge_group", trig)
         for event, want in (("merge_group", False), ("push", False), ("pull_request", True)):
-            ev = {"workflow_run": {"event": event, "conclusion": "success", "head_repository": {"full_name": REPO}}}
+            ev = {"action": "completed", "workflow_run": {"event": event, "conclusion": "success", "head_repository": {"full_name": REPO}}}
             ctx = gh_ctx("workflow_run", "refs/heads/v3/main", event=ev)
             self.assertEqual(job_runs(js["enable-auto-merge"], ctx), want, event)
             self.assertFalse(job_runs(js["drop-stale-review"], ctx), event)
@@ -477,7 +505,9 @@ class MergeGroupTest(unittest.TestCase):
         self.assertTrue(evaluate("!(github.ref == 'refs/heads/v3/main') && always()", MERGE_GROUP))
         self.assertEqual(evaluate("format('a-{0}', github.run_id)", MERGE_GROUP), "a-111")
         # unknown github.* keys and unmodelled contexts raise instead of reading as null
-        for bad in ("github.no_such_key", "!github.no_such_key", "vars.QUEUE != 'on'", "needs.x.result == 'success'"):
+        for bad in ("github.no_such_key", "!github.no_such_key", "vars.QUEUE != 'on'", "needs.x.result == 'success'",
+                    "github.event.sender.type != 'Bot'", "github.event.repository.full_name == github.repository",
+                    "!github.event.merge_group.head_commit"):
             with self.assertRaises(ExprError, msg=bad):
                 evaluate(bad, MERGE_GROUP)
         # GitHub loose equality: null/'' /false/0 compare equal across types; same-type compares stay strict
@@ -485,6 +515,14 @@ class MergeGroupTest(unittest.TestCase):
         self.assertFalse(evaluate("github.event.pull_request.number != ''", MERGE_GROUP))
         self.assertTrue(evaluate("github.event.pull_request == false", MERGE_GROUP))
         self.assertTrue(evaluate("github.event.merge_group.head_sha != ''", MERGE_GROUP))
+        self.assertTrue(evaluate("github.event.action == 'checks_requested'", MERGE_GROUP))
+        # quoted and spaced keys are the same keys; secret and event spellings are seen
+        self.assertEqual(normalise_keys("    \"if\": x\n    'needs' : [a]\n      - \"run\": y\n    if : z"),
+                         "    if: x\n    needs: [a]\n      - run: y\n    if: z")
+        for s in ("${{ format('https://{0}@h', secrets.T) }}", "${{ toJSON(secrets) }}", "${{ secrets['T'] }}", "${{ github.token }}"):
+            self.assertRegex(s, SECRET_RE)
+        for s in ("${{ toJSON(github) }}", "${{ github['event_name'] }}", "$GITHUB_WORKFLOW_REF", "github.workflow_ref"):
+            self.assertRegex(s, EVENT_RE)
         self.assertTrue(evaluate("startsWith(github.ref_name, 'gh-readonly-queue/')", MERGE_GROUP))
         self.assertFalse(evaluate("'1' == 'true'", MERGE_GROUP))
         self.assertTrue(evaluate("'1' == 1", MERGE_GROUP))

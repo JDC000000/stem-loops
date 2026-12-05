@@ -279,6 +279,19 @@ def test_bad_body_log_entry_is_warn_with_pred_id_and_error_capped_at_120(env, mo
     ]
 
 
+def test_non_value_error_on_the_poll_get_propagates_at_once(env, monkeypatch):
+    # Pins the upper breadth of the bad-body clause: only ValueError is a bad body. Any other
+    # exception from the GET (a code bug, a missing token's KeyError) must surface on the first
+    # GET, not be retried for the whole budget as poll_bad_body.
+    clock, booked = env
+    fake = _install(monkeypatch, [RuntimeError("boom"), OK_DONE])
+    with pytest.raises(RuntimeError, match="boom"):
+        rc.poll_until_done("job-1", "pred-1")
+    assert fake.gets == 1
+    assert clock.sleeps == []
+    assert fake.cancels == [] and booked == []
+
+
 def test_persistent_bad_body_is_a_retryable_timeout_like_transport_errors(env, monkeypatch):
     clock, booked = env
     fake = _install(monkeypatch, [BAD_BODY])
@@ -304,18 +317,35 @@ def test_persistent_bad_body_across_every_attempt_cancels(env, monkeypatch):
     assert len(booked) == 1 and booked[0][3] == "poll_budget_exhausted"
 
 
-@pytest.mark.parametrize("metrics", [None, {}, {"predict_time": None}])
+@pytest.mark.parametrize(
+    ("metrics", "predict_time"),
+    [(None, 0), ({}, 0), ({"predict_time": None}, 0), ({"predict_time": 10.0}, 10.0)],
+)
 def test_succeeded_with_null_or_empty_metrics_returns_stems_and_books_success(
-    env, monkeypatch, metrics
+    env, monkeypatch, metrics, predict_time
 ):
     clock, _ = env
     booked_success: list[tuple] = []
     monkeypatch.setattr(rc, "_book_success", lambda *a: booked_success.append(a) or 0.0)
+    logs: list[tuple] = []
+    monkeypatch.setattr(rc, "log_structured", lambda *a, **k: logs.append((a, k)))
     body = {"status": "succeeded", "output": OK_DONE["output"], "metrics": metrics}
     _install(monkeypatch, [body])
     stems, _ = rc.poll_until_done("job-1", "pred-1")
     assert stems == {"drums": "https://r/d.wav", "keys": "https://r/p.wav"}
     assert len(booked_success) == 1 and booked_success[0][:2] == ("job-1", "pred-1")
+    # The separation_complete log carries the cost/latency from metrics.predict_time (0 when
+    # metrics or predict_time is null/missing).
+    done = [k for a, k in logs if a == ("INFO", "separation_complete")]
+    assert done == [
+        {
+            "job_id": "job-1",
+            "cost_usd": round(predict_time * rc.REPLICATE_USD_PER_SECOND, 4),
+            "latency_ms": int(predict_time * 1000),
+        }
+    ]
+    if predict_time:
+        assert done[0]["latency_ms"] == 10_000 and done[0]["cost_usd"] > 0
 
 
 # ------------------------------------------------------------------ counter reset

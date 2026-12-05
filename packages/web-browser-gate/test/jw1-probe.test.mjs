@@ -572,3 +572,14 @@ test('#592 R2: the real connect gets the output AND input index of every call', 
   g.connect(dest, 1, 0);
   assert.deepEqual(g.conns[1], { t: dest, output: 1, input: 0 });
 });
+
+test('jw1 seeds its demo song through chromium whatever the engine under test (#789)', async () => {
+  const { SEED_ENGINE, seedContext } = await import('../journeys/jw1-player-ios.mjs');
+  assert.equal(SEED_ENGINE, 'chromium');
+  const seen = [];
+  const r = await seedContext({ user: { id: 'u' } }, async (o) => { seen.push(o); return 'ctx'; });
+  assert.equal(r, 'ctx');
+  assert.deepEqual(seen, [{ user: { id: 'u' }, engine: 'chromium' }]);
+  await seedContext(undefined, async (o) => { seen.push(o); });
+  assert.deepEqual(seen[1], { engine: 'chromium' });
+});

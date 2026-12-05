@@ -79,16 +79,19 @@ export function mintUser(tag) {
 export const ENGINE = resolveEngine(process.env);
 const BROWSER_TYPES = { chromium, webkit };
 
-let browser = null;
-export async function getBrowser() {
-  if (!browser) {
-    browser = await BROWSER_TYPES[ENGINE].launch(launchOptions(ENGINE));
+// One launched browser per engine. A run uses ENGINE; a journey may ask for another engine for
+// setup only (#789: jw1 seeds its demo song through Chromium, then plays it on WebKit).
+const browsers = new Map();
+export async function getBrowser(engine = ENGINE) {
+  if (!browsers.has(engine)) {
+    browsers.set(engine, await BROWSER_TYPES[engine].launch(launchOptions(engine)));
   }
-  return browser;
+  return browsers.get(engine);
 }
 export async function closeBrowser() {
-  if (browser) await browser.close();
-  browser = null;
+  const open = [...browsers.values()];
+  browsers.clear();
+  for (const b of open) await b.close();
 }
 
 /**
@@ -96,8 +99,8 @@ export async function closeBrowser() {
  * `iphone: true` uses the iPhone 15 profile (UA, viewport, DPR, touch) instead of the
  * viewport options. Records every console error and failed/5xx response for the result file.
  */
-export async function newContext({ user = null, iphone = false, viewport, deviceScaleFactor, isMobile, hasTouch } = {}) {
-  const b = await getBrowser();
+export async function newContext({ user = null, iphone = false, viewport, deviceScaleFactor, isMobile, hasTouch, engine = ENGINE } = {}) {
+  const b = await getBrowser(engine);
   const ctx = await b.newContext({
     baseURL: BASE,
     bypassCSP: true, // see header: loopback mock hosts only

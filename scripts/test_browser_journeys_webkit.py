@@ -91,11 +91,12 @@ class WebKitJourneysJobTest(unittest.TestCase):
         self.assertRegex(st, r"\n          JOURNEY_BROWSER: webkit\n")
         self.assertRegex(st, r"\n          JOURNEY_SUITE: ios\n")
         self.assertNotIn("JOURNEY_SHARD", self.job)
-        self.assertNotIn("chromium", self.job.lower())
+        # #789: the only Chromium in this job is the install that seeds jw1's demo song.
+        self.assertEqual(self.job.lower().count("playwright install"), 1)
 
-    def test_installs_webkit_only(self):
-        st = H.step(self.job, "Install WebKit and its system libraries")
-        self.assertEqual(H.step_key(st, "run"), "pnpm --filter @stem-loops/web-browser-gate exec playwright install --with-deps webkit")
+    def test_installs_webkit_and_chromium_for_seeding(self):
+        st = H.step(self.job, "Install WebKit (engine under test) and Chromium (seeds the demo song, #789)")
+        self.assertEqual(H.step_key(st, "run"), "pnpm --filter @stem-loops/web-browser-gate exec playwright install --with-deps webkit chromium")
         self.assertEqual(self.job.count("playwright install"), 1)
 
     def test_device_profile_is_iphone_15_and_suite_is_jw1(self):
@@ -166,7 +167,7 @@ class WebKitJourneysJobTest(unittest.TestCase):
         self.assertRegex(self.job, r"\n          - 55432:5432\n")
         names = [re.search(r"name: (.*)$", s.split("\n")[0]) for s in self.steps]
         names = [m.group(1) if m else None for m in names]
-        self.assertLess(names.index("Install WebKit and its system libraries"),
+        self.assertLess(names.index("Install WebKit (engine under test) and Chromium (seeds the demo song, #789)"),
                         names.index("Bring up the loopback stack (prelude + migrations, mocks, worker, next build + start)"))
         self.assertLess(names.index("Bring up the loopback stack (prelude + migrations, mocks, worker, next build + start)"),
                         names.index(RUN_STEP))

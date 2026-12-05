@@ -1210,7 +1210,7 @@ jobs:
     # No retry: #583 specifies none. journeys.sh exits 0 only when every check
     # passed; a WebKit that is missing or never launches is NOT RUN, which is 1
     # (engine.mjs runExitCode). On a fresh DB jw1 makes the demo song itself
-    # (makeDemo), so this also runs upload + worker under WebKit.
+    # (makeDemo) through a Chromium context (#789: WebKit ignores bypassCSP), so only the player steps run on WebKit.
     name: Browser journeys (WebKit, iPhone 15 profile)
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -1255,8 +1255,8 @@ jobs:
           sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg postgresql-client
         env:
           PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
-      - name: Install WebKit and its system libraries
-        run: pnpm --filter @stem-loops/web-browser-gate exec playwright install --with-deps webkit
+      - name: Install WebKit (engine under test) and Chromium (seeds the demo song, #789)
+        run: pnpm --filter @stem-loops/web-browser-gate exec playwright install --with-deps webkit chromium
       - name: Bring up the loopback stack (prelude + migrations, mocks, worker, next build + start)
         run: packages/web-browser-gate/stack/up.sh
       - name: Run the iPhone suite (jw1) on WebKit with the iPhone 15 profile

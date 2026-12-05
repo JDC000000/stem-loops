@@ -52,12 +52,19 @@ stake, and a credit-funded one is refunded.
 
 from __future__ import annotations
 
+import contextlib
 import os
 
 import psycopg
 import sentry_sdk
 
-from .job_failure import refund_if_owed, restore_allowance_isolated
+from .job_failure import (
+    NEVER_REFUNDED_CODES,
+    OUR_FAULT_CODES,
+    REFUND_PROVIDER,
+    refund_if_owed,
+    restore_allowance_isolated,
+)
 from .logger import log_structured
 
 DATABASE_URL = os.environ.get("DATABASE_URL", "")
@@ -79,6 +86,28 @@ _EXPIRED_QUEUED_MESSAGE = (
     "If this used a credit, it has been returned."
 )
 _FAIL_CODE = "INTERNAL_ERROR"
+
+# Refund retry sweep (#697). fail_job commits the failure first and refunds in a second
+# transaction; if that errors once (DB blip) nothing revisits the job. Bounded: only jobs
+# that failed within the window, at most the limit per sweep.
+REFUND_RETRY_WINDOW = "7 days"
+REFUND_RETRY_LIMIT = 50
+# Same "who is owed" predicate as job_failure.REFUND_SQL (policy unchanged; REFUND_SQL still
+# decides), repeated here only so the LIMIT is not used up by failed jobs that are never owed.
+_REFUND_RETRY_SELECT = """
+SELECT j.id
+  FROM jobs j
+  JOIN credit_consumption cc ON cc.job_id = j.id
+ WHERE j.status = 'failed'
+   AND j.updated_at > now() - %(window)s::interval
+   AND (j.error_code = ANY(%(our_fault_codes)s) OR j.replicate_prediction_id IS NULL)
+   AND COALESCE(j.error_code, '') <> ALL(%(never_refunded_codes)s)
+   AND NOT EXISTS (
+         SELECT 1 FROM credit_adjustments ca
+          WHERE ca.provider = %(provider)s AND ca.provider_event_id = cc.job_id::text)
+ ORDER BY j.updated_at DESC
+ LIMIT %(limit)s
+"""
 
 
 async def _fail_and_refund_each(
@@ -113,10 +142,61 @@ async def _fail_and_refund_each(
     return failed, refunded
 
 
+async def _retry_failed_refunds(conn: psycopg.AsyncConnection) -> tuple[int, int]:
+    """Re-run refund_if_owed (and the isolated allowance restore) for recently failed jobs
+    whose credit_consumption row has no refund row. Each job in its own savepoint. NEVER
+    raises: errors are logged (``reaper_refund_retry_error``) and sent to Sentry per job.
+    Returns (candidates, refunded)."""
+    candidates = refunded = 0
+    try:
+        rows = await (
+            await conn.execute(
+                _REFUND_RETRY_SELECT,
+                {
+                    "window": REFUND_RETRY_WINDOW,
+                    "our_fault_codes": list(OUR_FAULT_CODES),
+                    "never_refunded_codes": list(NEVER_REFUNDED_CODES),
+                    "provider": REFUND_PROVIDER,
+                    "limit": REFUND_RETRY_LIMIT,
+                },
+            )
+        ).fetchall()
+    except Exception as exc:  # noqa: BLE001 — the sweep must never break the reaper
+        log_structured("ERROR", "reaper_refund_retry_error", job_id=None, error=str(exc)[:200])
+        sentry_sdk.capture_exception(exc)
+        await _safe_rollback(conn)
+        return 0, 0
+    for (job_id,) in rows:
+        candidates += 1
+        try:
+            async with conn.transaction():
+                refunded += await refund_if_owed(conn, str(job_id))
+                await restore_allowance_isolated(conn, str(job_id), stage="reaper_refund_retry")
+        except Exception as exc:  # noqa: BLE001 — one bad row must not stop the others
+            log_structured(
+                "ERROR", "reaper_refund_retry_error", job_id=str(job_id), error=str(exc)[:200]
+            )
+            sentry_sdk.capture_exception(exc)
+    try:
+        await conn.commit()
+    except Exception as exc:  # noqa: BLE001
+        log_structured("ERROR", "reaper_refund_retry_error", job_id=None, error=str(exc)[:200])
+        sentry_sdk.capture_exception(exc)
+        return candidates, 0
+    return candidates, refunded
+
+
+async def _safe_rollback(conn: psycopg.AsyncConnection) -> None:
+    with contextlib.suppress(Exception):
+        await conn.rollback()
+
+
 async def reap_stale_jobs() -> dict[str, int]:
     """Re-queue stale orphans with exponential backoff (bounded to MAX_ATTEMPTS), fail (and
     refund) those that have exhausted their attempts, and fail (and refund) jobs still queued
-    past their expiry. Returns {'requeued','failed','expired_queued'}."""
+    past their expiry. Then retries refunds that
+    errored after a job failed (#697). Returns {'requeued','failed','expired_queued',
+    'refund_retried'}."""
     async with await psycopg.AsyncConnection.connect(DATABASE_URL) as conn:
         # Requeue: attempts left AND stale beyond this attempt's exponential backoff window.
         # Its own transaction, so a refund problem below can never hold up a requeue.
@@ -185,8 +265,16 @@ async def reap_stale_jobs() -> dict[str, int]:
         refunded += expired_refunded
         await conn.commit()
 
-    result = {"requeued": len(requeued), "failed": failed, "expired_queued": expired}
-    if result["requeued"] or result["failed"] or result["expired_queued"]:
+        # Retry refunds that errored after their failure committed (#697). Never raises.
+        _, retried = await _retry_failed_refunds(conn)
+
+    result = {
+        "requeued": len(requeued),
+        "failed": failed,
+        "expired_queued": expired,
+        "refund_retried": retried,
+    }
+    if retried or result["requeued"] or result["failed"] or result["expired_queued"]:
         log_structured(
             "WARN",
             "reaper_swept",

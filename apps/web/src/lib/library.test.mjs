@@ -55,7 +55,7 @@ test('notes: Free\'s 24 hours stays exact; the paid library names both terms', (
 // ── demo songs (V3 Slice 0, migration 040) ──
 // A demo row's expires_at is the far-future DEMO_RETAINED_UNTIL. It must be LISTED (a finite
 // date: lib/library.ts drops a non-finite one, which is why the SQL does not return
-// 'infinity') and flagged isDemo so /history shows no "deleted in ~27,000 days".
+// 'infinity') and flagged isDemo.
 test('a demo row (is_demo, expires 2099-12-31) is listed, flagged isDemo; others are not', async () => {
   const { DEMO_RETAINED_UNTIL } = await import('./retention.ts');
   const out = listedSongs(

@@ -1213,6 +1213,7 @@ export class WebAudioPlayEngine implements PlayEngine {
       // region is still installed (QA C-01): otherwise the unwrapped counter is
       // read with no loop to fold it and reports wraps × span too far ahead.
       this.rebaseClock();
+      this.countSourceWrap();
       this.loop = null;
       for (const src of Array.from(this.voices.values())) src.loop = false;
       this.emit();
@@ -1233,6 +1234,7 @@ export class WebAudioPlayEngine implements PlayEngine {
     // stays inside leaves the sources running, so nothing else rebases the
     // clock; without this the unwrapped counter is re-folded by the NEW span.
     this.rebaseClock();
+    this.countSourceWrap(); // #550: before the old region is replaced
     this.loop = region.label === undefined ? { startSec, endSec } : { startSec, endSec, label: region.label };
     // A hair of tolerance at the head: the playhead is derived from a float
     // clock, and dropping a loop exactly on the beat must not read as "outside".
@@ -1603,7 +1605,31 @@ export class WebAudioPlayEngine implements PlayEngine {
     this.startCtxTime = ctx.currentTime;
   }
 
-  /** Position derived from the clock, wrapped by the loop region. */
+  /**
+   * #550: through the stretch pipeline the sources run `latency` ahead of what
+   * is heard. When the loop is cleared or changed after they wrapped on the
+   * CURRENT region but before the heard position did, they play on from the
+   * loop start: the heard position finishes this pass and then jumps back.
+   * Count that wrap in the clock base now (call right after `rebaseClock()`,
+   * while the old region is still installed), or the clock and
+   * `endIfOverrun()` run a span ahead and the song end is cut by span/rate.
+   * The playhead may then read up to one latency before the loop start
+   * (clamped at 0 by `livePosition()`). At 100% the latency is 0. In the start
+   * lead (no rebase) the sources began at startCtxTime - latency, so only the
+   * time since then counts (negative: not started yet). The latency is the
+   * PLAYING rate's: a pending slow-down is not in the pipeline yet.
+   */
+  private countSourceWrap(): void {
+    const ctx = this.ctx;
+    const loop = this.loop;
+    if (!ctx || !loop || this.status !== 'playing') return;
+    const sourceAhead = (ctx.currentTime - this.startCtxTime + this.latencyAt(this.rate)) * this.rate;
+    if (this.startOffset + sourceAhead >= loop.endSec) {
+      this.startOffset -= loop.endSec - loop.startSec;
+    }
+  }
+
+  /** Position derived from the clock, wrapped by the loop region; never below 0. */
   private livePosition(): number {
     const ctx = this.ctx;
     if (!ctx || this.status !== 'playing') return this.pausedAt;
@@ -1617,6 +1643,7 @@ export class WebAudioPlayEngine implements PlayEngine {
         return loop.startSec + ((raw - loop.startSec) % span);
       }
     }
+    if (raw < 0) return 0; // #550: a wrap counted early on a loop at 0
     return raw > this.durationSec ? this.durationSec : raw;
   }
 

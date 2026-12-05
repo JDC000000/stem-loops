@@ -14,6 +14,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Sheet } from '@/components/play/Sheet';
 import { fieldStyle } from '@/lib/ui/form-styles';
 import { canAddList, checkSetListName, defaultSetListName, type SetListSummary } from '@/lib/set-lists';
+import { mayBeSignedIn } from '@/lib/session-hint';
 import styles from './SetLists.module.css';
 
 type Lists = { kind: 'loading' } | { kind: 'ok'; lists: SetListSummary[] } | { kind: 'signed_out' } | { kind: 'error' };
@@ -22,6 +23,8 @@ type Lists = { kind: 'loading' } | { kind: 'ok'; lists: SetListSummary[] } | { k
 function useSetLists(jobId: string, active: boolean) {
   const [state, setState] = useState<Lists>({ kind: 'loading' });
   const load = useCallback(async () => {
+    // QA-04 (#555): no session cookie, no request (it could only be a 401 and a console error).
+    if (!mayBeSignedIn()) return setState({ kind: 'signed_out' });
     try {
       const res = await fetch(`/api/set-lists?job=${encodeURIComponent(jobId)}`, { cache: 'no-store' });
       if (res.status === 401) return setState({ kind: 'signed_out' });

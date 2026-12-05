@@ -413,9 +413,10 @@ export function PlayerScreen(props: ScreenProps) {
   };
   const runOn = shown.on && !!shown.run;
   const band = runOn ? snapshot.loop : null;
-  // ⟲ back to the start of this section (the loop's start while looping); play state is kept.
+  // ⟲ back to the start of this section (the loop's start while looping; the song's start
+  // once it has ended, QA-09); play state is kept.
   const onRestart = () => {
-    const to = restartTarget(sections, runOn ? snapshot.loop : null, snapshot.positionSec);
+    const to = restartTarget(sections, runOn ? snapshot.loop : null, snapshot.positionSec, snapshot.status === 'ended');
     // Count-in only when it is playing (a paused ⟲ just moves the playhead).
     if (countInReady && playingNow) counted(() => onSeek(to), onPlay);
     else onSeek(to);

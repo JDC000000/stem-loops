@@ -31,9 +31,16 @@ function demoPage(d: DemoSong): PublicPage {
 
 export const demoPages = (): PublicPage[] => DEMO_SONGS.map(demoPage);
 
+/**
+ * The title of a slug that is not a demo. Such a slug is a 404 (app/demo/[slug]/page.tsx calls
+ * notFound()), and Next keeps THIS metadata on the 404, so it says what the page says: the same
+ * title as app/not-found.tsx (QA-07, #555: it used to read "Play along: demo song").
+ */
+export const DEMO_NOT_FOUND_TITLE = 'Page not found';
+
 /** Metadata for /demo/<slug>: the SEO-06 builder for a catalog slug; noindex for anything else. */
 export function demoMetadata(slug: string): Metadata {
   const song = demoBySlug(slug);
-  if (!song) return { title: 'Play along: demo song', robots: { index: false, follow: false } };
+  if (!song) return { title: DEMO_NOT_FOUND_TITLE, robots: { index: false, follow: false } };
   return pageMetadata(demoPage(song));
 }

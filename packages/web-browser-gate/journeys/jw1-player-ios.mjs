@@ -277,6 +277,10 @@ export default async function run() {
       await sleep(500); // let the last voices' `ended` events land
       t.ended = await snap(page);
       await j.shot(page, '02-ended', { fullPage: false });
+      // QA-09 (#555): at the end, ⟲ goes to the song's start and says so (the seek itself is
+      // pinned in apps/web/test/s3-polish-qa.test.mjs; tapping it here would change step 6).
+      const restartName = await page.locator('[data-testid="transport-restart"]').getAttribute('aria-label').catch(() => null);
+      j.check('QA-09: at the end, ⟲ is "Back to the start of the song"', restartName === 'Back to the start of the song', `label=${restartName} after ${t.ended?.label}`);
 
       // 6. Replay after the end (#545)
       await play.tap();

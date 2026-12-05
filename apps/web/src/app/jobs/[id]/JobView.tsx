@@ -27,6 +27,7 @@ import { JobProgress } from '@/components/JobProgress';
 import Player from '@/components/play/Player';
 import { formatExpiresIn, isDemoRow } from '@/lib/retention';
 import { jobLabel } from '@/lib/job-label';
+import { loadRetryInfo } from '@/lib/job-retry-info';
 import { ProcessingHeading } from '@/components/ProcessingHeading';
 import {
   failedJobMessage,
@@ -238,16 +239,11 @@ export default function JobView({
   const isFailed = job?.status === 'failed';
   useEffect(() => {
     if (!isLinkJob) return;
-    let stopped = false;
-    fetch(`/api/jobs/${id}/retry`, { cache: 'no-store' })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((b) => {
-        if (!stopped && b && typeof b.action === 'string') setRetryInfo(b as RetryInfo);
-      })
-      .catch(() => {});
-    return () => {
-      stopped = true;
-    };
+    const ctl = new AbortController();
+    loadRetryInfo(id, { signal: ctl.signal }).then((b) => {
+      if (!ctl.signal.aborted && b) setRetryInfo(b as RetryInfo);
+    });
+    return () => ctl.abort();
   }, [id, isLinkJob, isFailed, retryCheck]);
 
   // B3: a cooldown says when it ends; ask again then (once per cooldown answer).

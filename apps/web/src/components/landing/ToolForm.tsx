@@ -158,6 +158,9 @@ async function postJson<T>(url: string, body: unknown, f: typeof fetch = fetch):
   return json as T;
 }
 
+/** Said (not shown) when Replace or Remove is pressed while the file is being sent. */
+const BUSY_FILE_NOTE = 'You can\u2019t change the file while it\u2019s being sent.';
+
 export function ToolForm({ deps = browserDeps }: { deps?: ToolFormDeps } = {}) {
   // No loop length here (2026-11-15): Download loops is its own product (/loops), and the Play
   // along form neither sells nor configures it. The job gets the API's default loop length
@@ -682,7 +685,20 @@ export function ToolForm({ deps = browserDeps }: { deps?: ToolFormDeps } = {}) {
             <span className="picked-name" id="picked-name">{file?.name}</span>
             <span className="mono" id="picked-meta">{file ? fmtSize(file.size) : ''}</span>
           </span>
-          <button type="button" className="btn btn-ghost" id="picked-replace" ref={replaceRef} onClick={() => fileRef.current?.click()}>
+          <button
+            type="button"
+            className="btn btn-ghost"
+            id="picked-replace"
+            ref={replaceRef}
+            aria-disabled={busy ? 'true' : undefined}
+            onClick={() => {
+              if (busy) {
+                setLive(BUSY_FILE_NOTE);
+                return;
+              }
+              fileRef.current?.click();
+            }}
+          >
             Replace
           </button>
           <button
@@ -690,7 +706,12 @@ export function ToolForm({ deps = browserDeps }: { deps?: ToolFormDeps } = {}) {
             className="btn btn-icon"
             id="picked-clear"
             aria-label="Remove file"
+            aria-disabled={busy ? 'true' : undefined}
             onClick={() => {
+              if (busy) {
+                setLive(BUSY_FILE_NOTE);
+                return;
+              }
               void setFile(null);
               setLive('File removed');
               focusNext.current = 'source';

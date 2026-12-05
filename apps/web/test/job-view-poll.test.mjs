@@ -791,6 +791,24 @@ test('default props: stalled, then a signed-in 404: the stall panel stays', asyn
   );
 });
 
+test('default props: stalled, lapsed, then one 5xx: the stall panel stays and no progress bar', async () => {
+  await drive(
+    () => ({ body: job('queued') }),
+    async (p) => {
+      await p.advance(QUEUED_STALL_MS + MIN);
+      assert.ok(p.has(STALLED), 'setup: stall panel should be up');
+      p.serve(NF);
+      await p.advance(BACKOFF_POLL_MS * SIGNED_IN_MISSING_CONFIRMATIONS);
+      assert.ok(p.has(LAPSED), 'setup: lapsed panel should be up');
+      p.serve(() => ({ status: 500, body: { error_code: 'X' } }));
+      await p.advance(SLOW_POLL_MS);
+      assert.equal(p.has(LAPSED), false, 'lapsed panel left up after a 5xx');
+      assert.ok(p.has(STALLED), 'a 5xx after the lapse dropped the stall panel');
+      assert.equal(p.has(PROGRESS), false, 'a progress bar over a stalled job');
+    },
+  );
+});
+
 test('default props: a new id starts a fresh 404 run, so the old lapsed panel does not carry over', async () => {
   await drive(NF, async (p) => {
     await lapse(p);

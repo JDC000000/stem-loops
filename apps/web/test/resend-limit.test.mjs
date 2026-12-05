@@ -441,3 +441,10 @@ test('default clock: with no `now` argument all three entry points use Date.now(
     clock.mock.restore();
   }
 });
+
+test('email window resets when the next send arrives later than exactly +EMAIL_WINDOW', async () => {
+  const m = await load();
+  assert.equal(m.admitResendEmail('late@x.com', 0), true);
+  assert.equal(m.admitResendEmail('late@x.com', EMAIL_WINDOW - 1), false);
+  assert.equal(m.admitResendEmail('late@x.com', EMAIL_WINDOW + 1), true);
+});

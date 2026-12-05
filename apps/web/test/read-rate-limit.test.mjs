@@ -244,3 +244,18 @@ test('default clock: with no `now` argument the window is anchored to Date.now()
     clock.mock.restore();
   }
 });
+
+test('a window also resets when the next read arrives long after the window end', () => {
+  process.env.JOB_READ_RATE_LIMIT = '1';
+  assert.equal(lib.admitJobRead('k', 0), true);
+  assert.equal(lib.admitJobRead('k', 60_001), true);
+  assert.equal(lib.admitJobRead('k', 60_001 + 500_000), true);
+});
+
+test('prune drops windows that expired long ago, not only at the exact boundary', () => {
+  process.env.JOB_READ_RATE_LIMIT = '1';
+  lib.admitJobRead('live', 30_000);
+  for (let i = 0; i < MAX_KEYS - 1; i++) lib.admitJobRead('e' + i, 0);
+  assert.equal(lib.admitJobRead('new', 70_000), true);
+  assert.equal(lib.admitJobRead('live', 70_000), false, 'live window must survive');
+});

@@ -231,3 +231,7 @@ test('TRUSTED_PROXY_HOPS is fixed at module load, later env changes are ignored'
     else process.env.TRUSTED_PROXY_HOPS = prev;
   }
 });
+
+test('TRUSTED_PROXY_HOPS is parsed base 10: a hex string is not read as 2', async () => {
+  assert.equal(await ipOf({ TRUSTED_PROXY_HOPS: '0x2' }, xff('a, b, c')), 'c');
+});

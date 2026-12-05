@@ -1,0 +1,174 @@
+// /history when GET /api/library fails (#776): the REAL page in happy-dom, fetch stubbed.
+// With no songs on this browser, a load error must not say "No songs yet" (it reads as a lost
+// library) nor "Showing the songs on this browser" (there is no list), and must offer a plain
+// "Try again" link. With local songs the page is unchanged. Layout is out of reach here (no
+// layout engine); this was not checked in a real browser.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+
+import { buildModuleGraph } from './helpers/module-graph.mjs';
+import { withDom } from './helpers/dom.mjs';
+
+const emptyGraph = buildModuleGraph({
+  name: 'history-load-error-empty',
+  entries: ['app/history/page.tsx'],
+  overrides: { 'lib/history.ts': 'export const getHistoryEntries = () => [];' },
+});
+const LOCAL_ID = 'cccccccc-0000-4000-8000-000000000001';
+const oneGraph = buildModuleGraph({
+  name: 'history-load-error-one',
+  entries: ['app/history/page.tsx'],
+  overrides: {
+    'lib/history.ts': `export const getHistoryEntries = () => [{ id: '${LOCAL_ID}', at: Date.now() }];`,
+  },
+});
+const React = (await import('react')).default;
+const EmptyPage = (await import(emptyGraph.url('app/history/page.tsx'))).default;
+const OnePage = (await import(oneGraph.url('app/history/page.tsx'))).default;
+
+const SHORT = 'We could not load your library just now. This is on our end.';
+const LONG = `${SHORT} Showing the songs on this browser.`;
+
+function stubFetch(handler) {
+  const real = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, init = {}) => {
+    calls.push({ url: String(url), signal: init.signal });
+    const r = handler(String(url), init);
+    if (r instanceof Error) throw r;
+    const [status, body] = r;
+    return { ok: status >= 200 && status < 300, status, json: async () => body };
+  };
+  return { calls, restore: () => { globalThis.fetch = real; } };
+}
+async function mountPage(dom, Page) {
+  await dom.mount(React.createElement(Page));
+  await dom.act(() => new Promise((r) => setTimeout(r, 0)));
+  await dom.act();
+}
+const text = (dom) => dom.window.document.body.textContent;
+const status = (dom) => dom.find('[role="status"]');
+const retry = (dom) => dom.find('[data-testid="history-retry"]');
+const startLink = (dom) => dom.findAll('a').find((a) => /Start a new song/.test(a.textContent)) ?? null;
+
+function assertErrorNoSongs(dom) {
+  const s = status(dom);
+  assert.ok(s, 'the error paragraph has role="status"');
+  assert.equal(s.textContent, SHORT, 'exact short sentence');
+  assert.equal(text(dom).includes('Showing the songs on this browser'), false);
+  assert.equal(text(dom).includes('No songs yet'), false);
+  assert.equal(startLink(dom) === null, true, 'no "Start a new song" link');
+  const a = retry(dom);
+  assert.ok(a, 'the retry link is shown');
+  assert.equal(a.tagName, 'A');
+  assert.equal(a.getAttribute('href'), '/history');
+  assert.equal(a.textContent, 'Try again');
+  assert.equal(a.style.minHeight, 'var(--touch-min)');
+  // min-height does nothing on an inline box: the 44 px target needs inline-flex.
+  assert.equal(a.style.display, 'inline-flex');
+  assert.equal(dom.findAll('[role="status"]').length, 1, 'one status region only (the link is not announced as a status)');
+  assert.equal(s.contains(a), false, 'the retry link is outside the status region');
+}
+
+test('500 with no local songs: short error sentence, Try again, no "No songs yet"', async () => {
+  await withDom(async (dom) => {
+    const f = stubFetch(() => [500, {}]);
+    try {
+      await mountPage(dom, EmptyPage);
+      assertErrorNoSongs(dom);
+    } finally {
+      f.restore();
+    }
+  });
+});
+
+test('network failure (fetch throws) with no local songs: same as a 500', async () => {
+  await withDom(async (dom) => {
+    const f = stubFetch(() => new TypeError('Failed to fetch'));
+    try {
+      await mountPage(dom, EmptyPage);
+      assertErrorNoSongs(dom);
+    } finally {
+      f.restore();
+    }
+  });
+});
+
+test('500 with one local song: full sentence, the list, no Try again, no "No songs yet"', async () => {
+  await withDom(async (dom) => {
+    const f = stubFetch(() => [500, {}]);
+    try {
+      await mountPage(dom, OnePage);
+      const s = status(dom);
+      assert.ok(s, 'the error paragraph has role="status"');
+      assert.equal(s.textContent, LONG);
+      assert.ok(dom.find(`a[href="/jobs/${LOCAL_ID}"]`), 'the local song is listed');
+      assert.equal(retry(dom) === null, true, 'no retry link when songs are shown');
+      assert.equal(text(dom).includes('No songs yet'), false);
+    } finally {
+      f.restore();
+    }
+  });
+});
+
+test('200 with zero songs: "No songs yet" and the start link; no error, no retry', async () => {
+  await withDom(async (dom) => {
+    const f = stubFetch(() => [200, { songs: [], entries: [], truncated: false }]);
+    try {
+      await mountPage(dom, EmptyPage);
+      assert.match(text(dom), /No songs yet\./);
+      const a = startLink(dom);
+      assert.ok(a, 'the Start a new song link shows');
+      assert.equal(a.getAttribute('href'), '/');
+      assert.equal(status(dom) === null, true, 'no error paragraph');
+      assert.equal(text(dom).includes('We could not load your library'), false);
+      assert.equal(retry(dom) === null, true, 'no retry link');
+    } finally {
+      f.restore();
+    }
+  });
+});
+
+test('401 with no local songs: "Sign in to see your library."; no error, no retry, no "No songs yet"', async () => {
+  await withDom(async (dom) => {
+    const f = stubFetch(() => [401, {}]);
+    try {
+      await mountPage(dom, EmptyPage);
+      assert.match(dom.find('[data-testid="history-sign-in"]').textContent, /Sign in to see your library\./);
+      assert.equal(status(dom) === null, true, 'no error paragraph');
+      assert.equal(text(dom).includes('We could not load your library'), false);
+      assert.equal(retry(dom) === null, true, 'no retry link');
+      assert.equal(text(dom).includes('No songs yet'), false);
+    } finally {
+      f.restore();
+    }
+  });
+});
+
+test('unmount while the request is in flight aborts it and shows no error', async () => {
+  await withDom(async (dom) => {
+    let signal;
+    const real = globalThis.fetch;
+    globalThis.fetch = (url, init = {}) => {
+      signal = init.signal;
+      return new Promise((_, reject) => {
+        init.signal.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
+      });
+    };
+    try {
+      await dom.mount(React.createElement(EmptyPage));
+      await dom.act();
+      assert.equal(text(dom).includes('We could not load your library'), false, 'no error while loading');
+      assert.equal(retry(dom) === null, true, 'no retry link while loading');
+      assert.equal(text(dom).includes('No songs yet'), false, 'no "No songs yet" while loading');
+      assert.equal(startLink(dom) === null, true, 'no "Start a new song" link while loading');
+      assert.equal(signal.aborted, false);
+      await dom.unmountAll();
+      assert.equal(signal.aborted, true, 'unmount aborts the request');
+      await dom.act(() => new Promise((r) => setTimeout(r, 0)));
+      assert.equal(text(dom).includes('We could not load your library'), false, 'an aborted fetch is not shown as an error');
+    } finally {
+      globalThis.fetch = real;
+    }
+  });
+});

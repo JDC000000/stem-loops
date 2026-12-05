@@ -1,5 +1,6 @@
 // Header + footer shared by the landing, /help, /terms, /privacy and the 404.
 import SignedInNav from '@/components/chrome/SignedInNav';
+import SkipLink from '@/components/chrome/SkipLink';
 import { ToInputLink } from './ToInputLink';
 import { Ic } from './Icons';
 
@@ -14,8 +15,14 @@ import { Ic } from './Icons';
  * `showHistory` / `showSignIn` props are gone; the sign-in link it carried is now the
  * nav's own last item (still owed to V3-J9's "a sign-in affordance on the landing page").
  */
-export function SiteHeader() {
-  return <SignedInNav signedIn={null} />;
+export function SiteHeader({ skip = true }: { skip?: boolean } = {}) {
+  // The landing passes skip={false}: it has its own "Skip to the tool" link, and a page gets exactly one.
+  return (
+    <>
+      {skip ? <SkipLink /> : null}
+      <SignedInNav signedIn={null} />
+    </>
+  );
 }
 
 export function SiteFooter({ onLanding = false }: { onLanding?: boolean }) {

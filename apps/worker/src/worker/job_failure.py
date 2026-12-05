@@ -222,9 +222,11 @@ async def fail_job(database_url: str, job_id: str, error_code: str, user_message
 
     Two transactions on purpose (the pipeline's original semantics): the failure is committed
     first, so a refund problem can never leave the job looking alive. The refund step runs
-    even when the job was already failed, so a refund that errored earlier is retried; it is
-    idempotent and decided from the stored row. A refund error is logged and sent to Sentry,
-    never raised.
+    even when the job was already failed, but that only helps if something calls fail_job
+    again for the job; nothing does. If the refund errors here (logged ``credit_refund_failed``,
+    sent to Sentry, never raised), the retry is the reaper's bounded sweep of recently failed
+    jobs (reaper._retry_failed_refunds, issue #697). The refund is idempotent and decided from
+    the stored row.
 
     The allowance restore (QA-64) runs in the FAILING transaction, in its own savepoint, so
     the "didn't count" sentence is committed together with the failure and the job page never

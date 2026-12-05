@@ -28,6 +28,7 @@ import tomllib
 import types
 from pathlib import Path
 
+import psycopg
 import pytest
 import uvicorn
 
@@ -217,6 +218,95 @@ def test_wall_deadline_is_still_a_failure_not_a_release(monkeypatch):
     assert asyncio.run(consumer.claim_and_run()) is True
     assert failed == [("job-1", "INTERNAL_ERROR")] and restarts == [1]
     assert db.releases() == []
+
+
+def _wall_timeout_with_failing_mark(monkeypatch, exc, restarts, logs):
+    monkeypatch.setenv("JOB_WALL_TIMEOUT_SECONDS", "0.1")
+    db = _FakeDB()
+
+    async def job(_job_id):
+        await asyncio.sleep(30)
+
+    _wire(monkeypatch, db, job, [])
+
+    async def failing(_job_id, _code, _msg):
+        raise exc
+
+    monkeypatch.setattr(consumer, "mark_failed", failing)
+    monkeypatch.setattr(consumer, "_restart_process", lambda: restarts.append(1))
+    monkeypatch.setattr(
+        consumer, "log_structured", lambda level, event, **kw: logs.append((level, event, kw))
+    )
+
+
+class _Boom(Exception):
+    """A direct Exception subclass: no narrower `except` clause can name it."""
+
+
+@pytest.mark.parametrize(
+    ("exc", "logged"),
+    [
+        (OSError("x" * 500), "x" * 200),
+        (psycopg.OperationalError("x" * 200 + "y" * 300), "x" * 200),
+        (_Boom("a" * 200 + "b" * 300), "a" * 200),
+        (_Boom("short"), "short"),
+    ],
+    ids=["OSError-long", "OperationalError-long", "non-builtin-long", "non-builtin-short"],
+)
+def test_wall_deadline_restarts_even_if_mark_failed_raises(monkeypatch, exc, logged):
+    """#692: a fail write that raises (DB down) must not skip the restart.
+
+    The log line must be written for any Exception (psycopg.OperationalError is the real DB-down
+    type), and must carry the FIRST 200 chars (head differs from tail), not the tail.
+    """
+    restarts, logs = [], []
+    _wall_timeout_with_failing_mark(monkeypatch, exc, restarts, logs)
+    assert asyncio.run(consumer.claim_and_run()) is True
+    assert restarts == [1]
+    errs = [(lvl, kw) for lvl, ev, kw in logs if ev == "job_wall_timeout_fail_error"]
+    assert len(errs) == 1
+    assert errs[0][0] == "ERROR"
+    assert errs[0][1]["job_id"] == "job-1" and errs[0][1]["error"] == logged
+
+
+def test_wall_deadline_restart_runs_once_after_mark_failed_succeeds(monkeypatch):
+    """The normal path: fail first, then restart exactly once, no error logged."""
+    monkeypatch.setenv("JOB_WALL_TIMEOUT_SECONDS", "0.1")
+    order, logs = [], []
+
+    async def job(_job_id):
+        await asyncio.sleep(30)
+
+    _wire(monkeypatch, _FakeDB(), job, [])
+
+    calls = []
+
+    async def ok(job_id, code, msg):
+        calls.append((job_id, code, msg))
+        order.append("failed")
+
+    monkeypatch.setattr(consumer, "mark_failed", ok)
+    monkeypatch.setattr(consumer, "_restart_process", lambda: order.append("restart"))
+    real = consumer.log_structured
+    monkeypatch.setattr(
+        consumer,
+        "log_structured",
+        lambda level, event, **kw: logs.append(event) or real(level, event, **kw),
+    )
+    assert asyncio.run(consumer.claim_and_run()) is True
+    assert order == ["failed", "restart"]
+    assert calls == [("job-1", "INTERNAL_ERROR", consumer.JOB_WALL_TIMEOUT_MESSAGE)]
+    assert "job_wall_timeout_fail_error" not in logs
+
+
+def test_wall_deadline_never_swallows_cancellation_from_mark_failed(monkeypatch):
+    """A CancelledError out of mark_failed propagates, and the restart still happens."""
+    restarts, logs = [], []
+    _wall_timeout_with_failing_mark(monkeypatch, asyncio.CancelledError(), restarts, logs)
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(consumer.claim_and_run())
+    assert restarts == [1]
+    assert not [1 for _l, ev, _k in logs if ev == "job_wall_timeout_fail_error"]
 
 
 def test_pipeline_timeout_error_is_still_a_failure(monkeypatch):

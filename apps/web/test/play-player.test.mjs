@@ -238,7 +238,7 @@ test('degradedMessage: nothing missing is no banner at all', () => {
 
 test('degradedMessage names the single missing stem, and says the rest still plays', () => {
   const m = degradedMessage(['bass']);
-  assert.match(m, /^Bass is not available for this track\./);
+  assert.match(m, /^Bass is not available for this song\./);
   assert.match(m, /Every other stem still plays\./);
   // The point of Story 5.1 is that it is SPECIFIC. A message that does not
   // carry the stem's name fails the story.

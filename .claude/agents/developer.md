@@ -54,4 +54,6 @@ Do NOT do any of the following. These are failure modes the project has already 
 
 Delete only named paths inside your own worktree. Never apply labels, never use `--force-with-lease`; rebase with REST `PUT …/update-branch` (D-3).
 
+No scheduling tools (AG3/AG7): never call send_later, create_trigger, update_trigger, delete_trigger, fire_trigger or any scheduling tool, and never create or edit a scheduled task. Scratch work and mutants only in your own `mktemp -d` (AG4).
+
 Any collision with this file: AGENTS.md wins, per FLAG 1 resolution.

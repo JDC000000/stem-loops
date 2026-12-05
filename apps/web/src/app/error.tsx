@@ -1,10 +1,19 @@
 'use client';
 
-// Global error boundary. NEVER renders the raw error or any stack trace (PRD §6.1).
-export default function GlobalError({ reset }: { error: Error; reset: () => void }) {
+import * as Sentry from '@sentry/nextjs';
+import { useEffect } from 'react';
+
+// Route error boundary. NEVER renders the raw error, its message, digest or any stack trace (PRD §6.1).
+// In production React only console.errors an error a boundary caught and the browser Sentry config has
+// no console capture, so report it here. Sentry.captureException is a no-op if no DSN is configured.
+export default function GlobalError({ error, reset }: { error: Error & { digest?: string }; reset: () => void }) {
+  useEffect(() => {
+    Sentry.captureException(error);
+  }, [error]);
+
   return (
     <main style={{ padding: 24, display: 'flex', flexDirection: 'column', gap: 16, maxWidth: 560 }}>
-      <p style={{ color: 'var(--text-primary)', fontSize: 18, margin: 0 }}>
+      <p role="alert" style={{ color: 'var(--text-primary)', fontSize: 18, margin: 0 }}>
         Something went wrong on our end. We&apos;ve logged it — please try again.
       </p>
       <button

@@ -484,6 +484,28 @@ test('(a) our-fault, allowance restored → 1 unit + 1 debit row; quota and burs
     'BEGIN', 'LOCK_RESTORE', 'INSERT', 'rollPeriodIfStale', 'bumpJobsUsedWithinQuota', 'recordAllowanceDebit', 'CLAIM_RESTORE', 'MARK_RETRIED', 'COMMIT']);
 }));
 
+test('#726: a retry of a parent stored with a repeated stems list is refused 400, nothing spent or inserted', withYoutube(async () => {
+  for (const stems of [['drums', 'drums'], ['drums', 'bass', 'drums'], ['drums', 'bass', 'vocals', 'guitar', 'keys', 'other', 'drums']]) {
+    const w = W0({ restore: RESTORED, jobsUsed: 2, parent: { requested_stems: stems } });
+    const r = await post(w);
+    assert.equal(r.status, 400, JSON.stringify(stems));
+    assert.deepEqual(r.body, { error_code: 'DOWNLOAD_INVALID_URL', message: 'stems must be a non-empty list of supported stems.' });
+    assert.deepEqual(counts(w), { jobs: 1, jobsUsed: 2, songsUsed: null, debits: 0, burst: 0 }, 'no job, unit, debit or burst row');
+    assert.equal(child(w), undefined);
+    assert.deepEqual(w.st.log, [], 'no gate, lock, INSERT, restore claim or retried mark');
+    assert.equal(w.st.jobs.get(PARENT).retried_at, null, 'the parent is not marked retried');
+  }
+}));
+
+test('#726: a retry of a parent stored with a normal stems list still goes through, stems unchanged', withYoutube(async () => {
+  for (const stems of [['drums', 'bass'], ['other'], ['keys', 'drums', 'other', 'bass', 'guitar', 'vocals']]) {
+    const w = W0({ restore: RESTORED, parent: { requested_stems: [...stems] } });
+    const r = await post(w);
+    assert.equal(r.status, 201, JSON.stringify(stems));
+    assert.deepEqual(child(w).requested_stems, stems, 'same list, same order');
+  }
+}));
+
 test('(a, paid) Pro: the unit is metered with bumpJobsUsed, as a paid link', withYoutube(async () => {
   const w = W0({ restore: RESTORED, plan: 'pro', jobsUsed: 40 });
   assert.equal((await post(w)).status, 201);

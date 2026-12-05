@@ -71,31 +71,75 @@ if path.startswith(R + "pulls?state=open") and method == "GET" and "open_prs" in
     out([{"number": n} for n in st["open_prs"]])
 if "/files" in path and "/pulls/" in path:
     n = path.split("/pulls/")[1].split("/")[0]
+    if "files_raw" in st:  # a listing call that "succeeds" with non-numeric output (jq bypassed)
+        save(); sys.stdout.write(st["files_raw"]); sys.exit(0)
     if n in st.get("pr_files", {}):
         out([{"filename": f} for f in st["pr_files"][n]])
     out([{"filename": f} for f in st.get("files", [])])
+HEAD, MERGE, BASE_SHA, UPD = "a" * 40, "b" * 40, st.get("main_head", "c" * 40), "d" * 40
+merged = os.path.exists(st_path + ".merged")
+# v2.0: the v3/main head (BASE_SHA before the fake gate merges, MERGE after) and its check-runs
+REQ = ["Lint", "Tests", "Types drift check", "Fixture pipeline (stub)", "RLS gate (SL-B26 #1)", "Web build", "Browser journeys (real Chromium)",
+       "Worker tests (PG 17 = production parity)", "Migrations on a Supabase-like Postgres (PG 16)", "Migrations on a Supabase-like Postgres (PG 17)"]
+if path == R + "rules/branches/v3/main" and method == "GET":
+    if st.get("fail_rules"): fail("HTTP 403: Resource not accessible by integration")
+    ctx = st.get("rules_contexts", REQ)
+    out([{"type": "deletion"}, {"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": x} for x in ctx]}}])
+if path == R + "git/ref/heads/v3/main" and method == "GET":
+    if st.get("fail_main_ref"): fail("HTTP 404: Not Found")
+    if st.get("move_main_after_dry") and os.path.exists(st_path + ".gate.log") and not merged:
+        out({"object": {"sha": "f" * 40}})
+    out({"object": {"sha": MERGE if merged else BASE_SHA}})
+if path == R + "pulls/500" and method == "GET" and "pr_title" in st and not (st.get("tail") or st.get("prep") or st.get("ready_ok")):
+    out({"title": st["pr_title"]})
+if "/check-runs" in path:
+    sha = path.split("/commits/")[1].split("/")[0]
+    st.setdefault("ci_reads", []).append(sha)
+    adv = st.pop("advance_on_pr_ci", 0) if sha in (HEAD, UPD) else 0
+    if adv:
+        ck = os.environ["FAKE_CLOCK"]; t0 = int(open(ck).read()); open(ck, "w").write(str(t0 + adv))
+    inj = st.pop("inject_on_pr_ci", None) if sha in (HEAD, UPD) else None
+    if inj:
+        st["comments"].append({"id": 9000 + len(st["comments"]), "created_at": "2026-11-26T17:05:00Z", "body": inj})
+    if sha in (HEAD, UPD): kind = st.get("pr_ci", "green")
+    elif sha == MERGE: kind = st.get("main_ci", "green")
+    else:  # the pre-merge v3/main head: base_ci_seq is consumed one read at a time (its last value sticks), else base_ci
+        seq = st.get("base_ci_seq")
+        if seq:
+            kind = seq.pop(0) if len(seq) > 1 else seq[0]
+        else:
+            kind = st.get("base_ci", "green")
+    if kind == "error": fail("HTTP 404: Not Found")
+    runs = [{"name": n, "status": "completed", "conclusion": "success"} for n in REQ + ["Alphabet drift check", "Python syntax (compileall)"]]
+    if kind == "red": runs[3]["conclusion"] = "failure"
+    if kind == "unknown": runs[3] = {"status": "in_progress", "conclusion": None}
+    if kind == "red_partial": runs[3]["conclusion"] = "failure"; runs[5] = {"status": "in_progress", "conclusion": None}
+    if kind == "few": runs = runs[:4]                      # 4 runs, all green: not enough (names + floor)
+    if kind == "no_browser": runs[6]["name"] = "Browser journeys (renamed)"   # 12 green runs, a required name missing
+    if kind == "browser_skipped": runs[6]["conclusion"] = "skipped"
+    if kind == "two": runs = [runs[0], runs[6]]           # with rules_contexts = those two: names ok, count floor fails
+    if kind == "two_red": runs = [dict(runs[0], conclusion="failure"), runs[6]]
+    if kind in ("paged", "paged_red"):                     # 150 runs over two pages; a failure only on page 2
+        runs = runs + [{"name": f"extra {i}", "status": "completed", "conclusion": "success"} for i in range(138)]
+        if kind == "paged_red": runs[140]["conclusion"] = "failure"
+    pg = int(path.split("page=")[-1]) if "&page=" in path else 1
+    out({"total_count": len(runs), "check_runs": runs[100 * (pg - 1):100 * pg]})
+if st.get("prep"):  # v2.0 prepare mode: update-branch moves the head from HEAD to UPD
+    if path == R + "pulls/500" and method == "GET": out({"head": {"sha": st.get("pr_head", HEAD)}})
+    if path.startswith(R + "compare/v3/main..."): out({"behind_by": st.get("behind", 0)})
+    if path.startswith(R + "compare/"):
+        a, b = path[len(R + "compare/"):].split("...")
+        out({"status": "identical" if a == b else st.get("rs_status", "ahead")})
+    if path == R + "pulls/500/update-branch" and method == "PUT":
+        if not st.get("ub_noop"): st["pr_head"] = UPD; st["behind"] = 0
+        out({"message": "Updating pull request branch."})
 if st.get("tail"):
-    HEAD, MERGE = "a" * 40, "b" * 40
-    merged = os.path.exists(st_path + ".merged")
     if path.endswith("/ccr/ready_for_review") and method == "POST": out({"draft": False})
     if path == R + "pulls/500" and method == "GET":
-        out({"head": {"sha": HEAD}, "merged": merged, "merge_commit_sha": MERGE if merged else None})
-    if path.startswith(R + "compare/v3/main..."): out({"behind_by": 0})
+        out({"head": {"sha": HEAD}, "merged": merged, "merge_commit_sha": MERGE if merged else None, "title": st.get("pr_title", "scripts: x")})
+    if path.startswith(R + "compare/v3/main..."): out({"behind_by": st.get("behind_after_wait", 0) if HEAD in st.get("ci_reads", []) else 0})
     if path == R + "issues/500/comments" and method == "POST":
         st.setdefault("pr_posts", []).append(fields["body"]); out({"id": 1})
-    if "/check-runs" in path:
-        sha = path.split("/commits/")[1].split("/")[0]
-        adv = st.pop("advance_on_pr_ci", 0) if sha == HEAD else 0
-        if adv:
-            ck = os.environ["FAKE_CLOCK"]; t0 = int(open(ck).read()); open(ck, "w").write(str(t0 + adv))
-        inj = st.pop("inject_on_pr_ci", None) if sha == HEAD else None
-        if inj:
-            st["comments"].append({"id": 9000 + len(st["comments"]), "created_at": "2026-11-26T17:05:00Z", "body": inj})
-        kind = st.get("pr_ci", "green") if sha == HEAD else st.get("main_ci", "green")
-        runs = [{"status": "completed", "conclusion": "success"} for _ in range(12)]
-        if kind == "red": runs[3]["conclusion"] = "failure"
-        if kind == "unknown": runs[3] = {"status": "in_progress", "conclusion": None}
-        out({"check_runs": runs})
 if st.get("ready_ok"):
     if path.endswith("/ccr/ready_for_review") and method == "POST": out({"draft": False})
     if path == R + "pulls/500" and method == "GET": out({"head": {"sha": "a" * 40}})
@@ -189,13 +233,14 @@ class Harness(unittest.TestCase):
             json.dump(state, f)
         with open(self.clock, "w") as f:
             f.write(str(now))
-        env = {k: v for k, v in os.environ.items() if k not in ("ALLOW_WINDOW", "BLOCKER", "ACK_SINCE", "JON_ROW")}
+        env = {k: v for k, v in os.environ.items()
+               if k not in ("ALLOW_WINDOW", "BLOCKER", "ACK_SINCE", "JON_ROW", "REDFIX", "MAINCI_WATCH", "BASE_WAIT_SECS")}
         env.update(PATH=self.bin + os.pathsep + env["PATH"], GH_STATE=self.state, FAKE_CLOCK=self.clock, REAL_DATE=REAL_DATE,
                    BASH_ENV=self.bash_env, TEST_CLONE=self.clone,
                    SESSION_TAG=tag, BASE=os.path.join(self.tmp, "base"))
         env.update(extra or {})
         argv = args if args is not None else ["500", SHA, self.rv1, self.rv2]
-        p = subprocess.run(["bash", SCRIPT, *argv], capture_output=True, text=True, env=env, timeout=60)
+        p = subprocess.run(["bash", SCRIPT, *argv], capture_output=True, text=True, env=env, timeout=300)
         with open(self.state) as f:
             self.st = json.load(f)
         self.posts = self.st.get("posts", [])
@@ -249,43 +294,53 @@ class Usage(Harness):
         self.assertRefused(p, rc=11)
 
 
-class ABlocks(Harness):
-    """A claims only when [now, now+40m] fits inside 15:00-17:00Z or 21:00-22:00Z."""
+class AnyTime(Harness):
+    """v1.5 (LEDGER-25A row 83): no A/B blocks. An A or a B session may claim at any time when no other CLAIM is live and
+    [now, now+40m] touches no DEPLOY slot. These are the former A-block (15-17Z, 21-22Z) and former B-only times."""
+    FORMER_A_BLOCK = ("15:00", "15:30", "16:20", "16:59", "21:00", "21:20", "21:30", "21:59")
+    FORMER_OUTSIDE = ("14:20", "14:21", "14:59", "16:21", "17:00", "17:20", "18:30", "20:21", "20:59", "22:00", "22:20", "23:30", "03:00")
 
-    def test_allowed(self):
-        for hhmm in ("15:00", "15:30", "16:20", "21:00", "21:20"):
+    def test_a_claims_at_any_time(self):
+        for hhmm in self.FORMER_A_BLOCK + self.FORMER_OUTSIDE:
             with self.subTest(hhmm=hhmm):
                 self.assertClaimed(self.run_sm("23A", at(hhmm)))
 
-    def test_refused(self):
-        for hhmm in ("14:59", "16:21", "16:59", "17:00", "20:59", "21:21", "21:59", "22:00", "03:00"):
-            with self.subTest(hhmm=hhmm):
-                self.assertRefused(self.run_sm("23A", at(hhmm)), text="outside every A block")
-
-    def test_one_second_past_fit(self):
-        self.assertRefused(self.run_sm("23A", at("16:20") + 1))
-        self.assertRefused(self.run_sm("23A", at("15:00") - 1))
-
-
-class BBlocks(Harness):
-    """B claims only when [now, now+40m] touches no A block."""
-
-    def test_allowed(self):
-        for hhmm in ("14:20", "17:00", "17:20", "18:30", "20:20", "22:00", "22:20", "23:30", "03:00"):
+    def test_b_claims_at_any_time_including_former_a_blocks(self):
+        for hhmm in self.FORMER_A_BLOCK + self.FORMER_OUTSIDE:
             with self.subTest(hhmm=hhmm):
                 self.assertClaimed(self.run_sm("23B", at(hhmm)), tag="23B")
 
-    def test_refused_a_block(self):
-        for hhmm in ("14:21", "15:00", "16:59", "20:21", "21:30", "21:59"):
-            with self.subTest(hhmm=hhmm):
-                self.assertRefused(self.run_sm("23B", at(hhmm)), text="A block")
+    def test_no_a_block_text_in_any_refusal(self):
+        for tag, hhmm in (("23A", "18:10"), ("23B", "18:10"), ("23A", "23:10"), ("23B", "17:21")):
+            with self.subTest(tag=tag, hhmm=hhmm):
+                p = self.run_sm(tag, at(hhmm))
+                self.assertRefused(p, text="DEPLOY slot")
+                self.assertNotIn("A block", p.stdout + p.stderr)
 
-    def test_allow_window_waives_block_only(self):
-        self.assertClaimed(self.run_sm("23B", at("15:30"), extra={"ALLOW_WINDOW": "4242"}), tag="23B")
-        self.assertRefused(self.run_sm("23B", at("18:10"), extra={"ALLOW_WINDOW": "4242"}), text="DEPLOY slot")
+    def test_other_live_claim_still_blocks_at_former_a_times(self):
+        cm = [c(1, at("15:20"), "CLAIM 23A #400 until 2026-11-26T16:00Z")]
+        self.assertRefused(self.run_sm("23B", at("15:30"), cm), text="OTHER LIVE")
+        cm = [c(1, at("21:20"), "CLAIM 23B #400 until 2026-11-26T22:00Z")]
+        self.assertRefused(self.run_sm("23A", at("21:30"), cm), text="OTHER LIVE")
+        cm = [c(1, at("17:00"), "CLAIM 23A #400 until 2026-11-26T17:40Z")]
+        self.assertRefused(self.run_sm("23B", at("17:10"), cm), text="OTHER LIVE")
 
-    def test_allow_window_must_be_numeric(self):
-        self.assertEqual(self.run_sm("23B", at("15:30"), extra={"ALLOW_WINDOW": "yes"}).returncode, 2)
+    def test_claim_ok_once_other_claim_released_at_former_a_time(self):
+        cm = [c(1, at("15:20"), "CLAIM 23A #400 until 2026-11-26T16:00Z"), c(2, at("15:25"), "RELEASE 23A #400 merged abc1234")]
+        self.assertClaimed(self.run_sm("23B", at("15:30"), cm), tag="23B")
+        cm = [c(1, at("21:20"), "CLAIM 23B #400 until 2026-11-26T22:00Z"), c(2, at("21:25"), "RELEASE 23B #400 merged abc1234")]
+        self.assertClaimed(self.run_sm("23A", at("21:30"), cm))
+
+    def test_allow_window_is_obsolete_and_ignored(self):
+        # still accepted (old commands keep working), any value, never required, never changes an outcome
+        for val in ("4242", "yes", ""):
+            with self.subTest(val=val):
+                self.assertClaimed(self.run_sm("23B", at("15:30"), extra={"ALLOW_WINDOW": val}), tag="23B")
+                self.assertClaimed(self.run_sm("23A", at("14:00"), extra={"ALLOW_WINDOW": val}))
+                self.assertRefused(self.run_sm("23B", at("18:10"), extra={"ALLOW_WINDOW": val}), text="DEPLOY slot")
+                self.assertRefused(self.run_sm("23A", at("18:10"), extra={"ALLOW_WINDOW": val}), text="DEPLOY slot")
+        cm = [c(1, at("15:20"), "CLAIM 23A #400 until 2026-11-26T16:00Z")]
+        self.assertRefused(self.run_sm("23B", at("15:30"), cm, extra={"ALLOW_WINDOW": "4242"}), text="OTHER LIVE")
 
 
 class DeploySlots(Harness):
@@ -294,13 +349,19 @@ class DeploySlots(Harness):
             with self.subTest(hhmm=hhmm):
                 self.assertRefused(self.run_sm("23B", at(hhmm)), text="DEPLOY slot")
 
-    def test_a_refused_even_with_allow_window(self):
-        for hhmm in ("17:21", "18:00", "18:29", "23:10"):
+    def test_a_refused(self):
+        # v1.5: A is no longer limited to its blocks, but a window touching a DEPLOY slot is still refused (with or without ALLOW_WINDOW)
+        for hhmm in ("17:21", "18:00", "18:29", "22:21", "23:00", "23:29", "23:10"):
             with self.subTest(hhmm=hhmm):
+                self.assertRefused(self.run_sm("23A", at(hhmm)), text="DEPLOY slot")
                 self.assertRefused(self.run_sm("23A", at(hhmm), extra={"ALLOW_WINDOW": "4242"}), text="DEPLOY slot")
 
-    def test_a_allow_window_outside_slots(self):
-        self.assertClaimed(self.run_sm("23A", at("19:00"), extra={"ALLOW_WINDOW": "4242"}))
+    def test_slot_edges_are_half_open(self):
+        # window [now, now+40m) vs slot [18:00, 18:30): 17:20 ends exactly at the slot start (ok); 18:30 starts at its end (ok)
+        for tag in ("23A", "23B"):
+            for hhmm in ("17:20", "18:30", "22:20", "23:30"):
+                with self.subTest(tag=tag, hhmm=hhmm):
+                    self.assertClaimed(self.run_sm(tag, at(hhmm)), tag=tag)
 
     def test_slot_across_midnight_boundary(self):
         # 23B at 22:51 → window ends 23:31, touching the 23:00 slot of the same day
@@ -496,19 +557,27 @@ class UndraftOrder(Harness):
         self.assertEqual(self.posts[-1], "RELEASE 23A #500 not merged (update-branch)")
 
 
-class Tail(Harness):
+class TailBase(Harness):
     """End-to-end past the un-draft: B session at 17:00Z on 2026-11-26 (claim window 17:00-17:40Z)."""
     NOW = at("17:00")
     PR_TAIL = ["VERDICT body r1", "VERDICT body r2"]
 
-    def go(self, **st):
-        return self.run_sm("23B", self.NOW, tail=True, **st)
+    def go(self, extra=None, **st):
+        # v2.0: these tests keep the foreground main-CI watch (MAINCI_WATCH=fg); BackgroundWatch covers the default
+        for ext in (".merged", ".gate.log", ".git.log"):  # each go() starts unmerged
+            if os.path.exists(self.state + ext):
+                os.remove(self.state + ext)
+        return self.run_sm("23B", self.NOW, tail=True, extra={"MAINCI_WATCH": "fg", **(extra or {})}, **st)
+
+
+class Tail(TailBase):
 
     def test_happy_path(self):
         p = self.go()
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertEqual(self.posts[0][:20], "CLAIM 23B #500 until")
-        self.assertEqual(self.posts[-1], "RELEASE 23B #500 merged bbbbbbb")
+        self.assertEqual(self.posts[-2], "RELEASE 23B #500 merged bbbbbbb")
+        self.assertEqual(self.posts[-1], "MAINCI 23B " + "b" * 40 + " green 12")
         gl = self.side(".gate.log")
         self.assertEqual(len(gl), 2, gl)
         self.assertTrue(gl[0].startswith("DRY_RUN=1 JON_ROW=95 JON_PR=500 500 "), gl)
@@ -576,7 +645,8 @@ class Tail(Harness):
         p = self.go(main_ci="red")
         self.assertEqual(p.returncode, 9, p.stdout + p.stderr)
         self.assertIn("MAIN RED", p.stdout)
-        self.assertEqual(self.posts[-1], "RELEASE 23B #500 merged bbbbbbb")
+        self.assertEqual(self.posts[-2], "RELEASE 23B #500 merged bbbbbbb")
+        self.assertTrue(self.posts[-1].startswith("MAINCI 23B " + "b" * 40 + " RED"), self.posts)
 
     def test_main_ci_unknown(self):
         p = self.go(main_ci="unknown")
@@ -599,18 +669,50 @@ class Tail(Harness):
 
 
 class Freeze(Harness):
-    AFTER = "2026-12-01"  # inside the v1.2 freeze [11-30T01:00Z, 12-03T01:00Z)
+    # v1.4 (Jon, LEDGER-25A row 69): the freeze ends early, at 2026-11-30T17:00Z (Mon 10:00 Vancouver): frozen in [11-30T01:00Z, 11-30T17:00Z).
+    # Frozen times are chosen so the freeze is the ONLY possible refusal (protocol_block checks window_bad before frozen()):
+    #   B 11-30T02:00Z (window 02:00-02:40Z touches no DEPLOY slot); A 11-30T15:00Z (window 15:00-15:40Z touches no DEPLOY slot).
+    FROZEN_B = ts("2026-11-30T02:00:00Z")
+    FROZEN_A = ts("2026-11-30T15:00:00Z")
+    FREEZE_END_TS = ts("2026-11-30T17:00:00Z")
 
     def test_apps_frozen_for_both(self):
-        self.assertRefused(self.run_sm("23B", at("17:00", self.AFTER)), text="freeze")
-        self.assertRefused(self.run_sm("23A", at("15:00", self.AFTER)), text="freeze")
+        self.assertRefused(self.run_sm("23B", self.FROZEN_B), text="freeze")
+        self.assertRefused(self.run_sm("23A", self.FROZEN_A), text="freeze")
 
-    def test_no_apps_files_not_frozen(self):
-        self.assertClaimed(self.run_sm("23B", at("17:00", self.AFTER), files=["packages/ui/a.ts", "docs/x.md"]), tag="23B")
-        self.assertClaimed(self.run_sm("23A", at("15:00", self.AFTER), files=["scripts/x.sh"]))
+    def test_no_frozen_files_not_frozen(self):
+        # v1.3 (audit F-V1 ii): packages/** and root lockfiles are frozen too; docs/scripts-only PRs still are not
+        self.assertClaimed(self.run_sm("23B", self.FROZEN_B, files=["docs/x.md"]), tag="23B")
+        self.assertClaimed(self.run_sm("23A", self.FROZEN_A, files=["scripts/x.sh"]))
+
+    def test_packages_only_frozen(self):
+        # web imports @stem-loops/types (apps/web/package.json), so a packages/** merge ships a changed web build
+        self.assertRefused(self.run_sm("23B", self.FROZEN_B, files=["packages/types/src/generated.ts"]), text="freeze")
+        self.assertRefused(self.run_sm("23A", self.FROZEN_A, files=["docs/x.md", "packages/ui/a.ts"]), text="freeze")
+
+    def test_root_lockfile_only_frozen(self):
+        for lf in ("pnpm-lock.yaml", "package-lock.json", "yarn.lock", "uv.lock", "poetry.lock", "requirements.txt",
+                   "requirements-dev.txt"):
+            with self.subTest(lf=lf):
+                self.assertRefused(self.run_sm("23B", self.FROZEN_B, files=[lf]), text="freeze")
+
+    def test_lookalikes_not_frozen(self):
+        # the match is exact: a prefix must be a top-level directory, a lockfile must be at the repo root
+        for f in ("packagesx/a.ts", "docs/packages/a.md", "docs/pnpm-lock.yaml", "pnpm-lock.yaml.bak", "scripts/requirements.txt",
+                  "myapps/a.ts", "requirements.md"):
+            with self.subTest(f=f):
+                self.assertClaimed(self.run_sm("23B", self.FROZEN_B, files=[f]), tag="23B")
+
+    def test_blocker_lifts_packages_and_lockfile_freeze(self):
+        self.assertClaimed(self.run_sm("23B", self.FROZEN_B, files=["packages/types/a.ts", "pnpm-lock.yaml"],
+                                       extra={"BLOCKER": "123"}), tag="23B")
+
+    def test_packages_and_lockfile_open_outside_freeze(self):
+        self.assertClaimed(self.run_sm("23B", ts("2026-11-30T00:59:59Z"), files=["packages/types/a.ts", "pnpm-lock.yaml"]), tag="23B")
+        self.assertClaimed(self.run_sm("23B", self.FREEZE_END_TS, files=["packages/types/a.ts", "pnpm-lock.yaml"]), tag="23B")
 
     def test_blocker_lifts_freeze(self):
-        self.assertClaimed(self.run_sm("23B", at("17:00", self.AFTER), extra={"BLOCKER": "123"}), tag="23B")
+        self.assertClaimed(self.run_sm("23B", self.FROZEN_B, extra={"BLOCKER": "123"}), tag="23B")
 
     def test_freeze_boundary(self):
         # v1.2 (Jon L12): frozen from 01:00Z on 11-30 (Sun 18:00 Vancouver). 01:00:00Z is the first frozen second; 00:59:59Z is open.
@@ -625,14 +727,33 @@ class Freeze(Harness):
 
     def test_files_listing_capped_fails_closed(self):
         many = [f"docs/{i}.md" for i in range(100)]
-        self.assertRefused(self.run_sm("23B", at("17:00", self.AFTER), files=many), text="freeze")
+        self.assertRefused(self.run_sm("23B", self.FROZEN_B, files=many), text="freeze")
+
+    def test_unreadable_listing_fails_closed(self):
+        # the listing line this freeze widening rewrote: a failed call (jq error on a null filename) counts as frozen ...
+        self.assertRefused(self.run_sm("23B", self.FROZEN_B, files=[None]), text="freeze")
+        # ... and so does a call that exits 0 with a non-numeric answer (the numeric guard)
+        for raw in ("", "null", "abc", "-1"):
+            with self.subTest(raw=raw):
+                self.assertRefused(self.run_sm("23B", self.FROZEN_B, files_raw=raw), text="freeze")
 
     def test_freeze_ends(self):
-        # frozen in [11-27T23:00Z, 12-03T01:00Z): 00:50Z on 12-03 is frozen, 01:00Z and later are not (B windows clear of blocks/slots)
-        self.assertRefused(self.run_sm("23B", ts("2026-12-03T00:50:00Z")), text="freeze")
-        self.assertRefused(self.run_sm("23B", ts("2026-12-03T00:59:59Z")), text="freeze")  # last frozen second (R1 fable mutant 00:55Z)
-        self.assertClaimed(self.run_sm("23B", ts("2026-12-03T01:00:00Z")), tag="23B")
-        self.assertClaimed(self.run_sm("23A", at("15:00", "2026-12-03")))
+        # v1.4 (Jon, LEDGER-25A row 69): frozen in [11-30T01:00Z, 11-30T17:00Z). 17:00:00Z is the first open second; later days claim.
+        self.assertRefused(self.run_sm("23B", ts("2026-11-30T16:00:00Z"), extra={"ALLOW_WINDOW": "1"}), text="freeze")
+        # last frozen second (ALLOW_WINDOW is obsolete and ignored since v1.5; it must not matter here)
+        self.assertRefused(self.run_sm("23B", ts("2026-11-30T16:59:59Z"), extra={"ALLOW_WINDOW": "1"}), text="freeze")
+        self.assertClaimed(self.run_sm("23B", self.FREEZE_END_TS), tag="23B")  # first open second (a '-le' comparison would refuse here)
+        self.assertClaimed(self.run_sm("23B", self.FREEZE_END_TS, extra={"ALLOW_WINDOW": "1"}), tag="23B")
+        self.assertClaimed(self.run_sm("23B", ts("2026-11-30T17:00:01Z")), tag="23B")
+        self.assertClaimed(self.run_sm("23B", at("17:00", "2026-12-01")), tag="23B")
+        self.assertClaimed(self.run_sm("23A", at("15:00", "2026-12-01")))
+        self.assertClaimed(self.run_sm("23B", at("17:00", "2026-12-02")), tag="23B")
+        self.assertClaimed(self.run_sm("23A", at("15:00", "2026-12-02")))
+        self.assertClaimed(self.run_sm("23B", ts("2026-12-03T00:59:59Z")), tag="23B")  # the old 12-03T01:00Z end no longer freezes
+
+    def test_freeze_window_inside(self):
+        self.assertRefused(self.run_sm("23B", ts("2026-11-30T12:00:00Z")), text="freeze")
+        self.assertRefused(self.run_sm("23A", ts("2026-11-30T16:20:00Z")), text="freeze")  # last start whose window ends at the freeze end
 
     def test_protocol_expired(self):
         self.assertRefused(self.run_sm("23B", ts("2026-12-19T00:00:00Z"), files=["docs/x.md"]), text="expired")
@@ -668,6 +789,360 @@ class SharedFiles(Harness):
         p = self.run_sm("23B", self.NOW, comments=[c(7, at("16:00"), "NOTE 23A hold")], open_prs=[500, 501], pr_files={"501": ["apps/web/x.ts"]})
         self.assertRefused(p, rc=13)
         self.assertIn("WARNING: open PR #501 also changes: apps/web/x.ts", p.stdout)
+
+
+C40, B40, E40 = "c" * 40, "b" * 40, "e" * 40
+
+
+class MainGateClaim(Harness):
+    """v2.0: every new claim reads the v3/main head and its check-runs on GitHub, plus MAINCI records (#414 lines, $BASE/mainci.log)."""
+    NOW = at("15:00")
+
+    def local(self, *lines):
+        os.makedirs(os.path.join(self.tmp, "base"), exist_ok=True)
+        with open(os.path.join(self.tmp, "base", "mainci.log"), "w") as f:
+            f.write("".join(x + "\n" for x in lines))
+
+    def test_github_red_refuses_claim(self):
+        for kind in ("red", "red_partial"):
+            with self.subTest(kind=kind):
+                p = self.run_sm("23A", self.NOW, base_ci=kind)
+                self.assertRefused(p, rc=15, text="MAIN RED")
+                self.assertIn("ccccccc", p.stdout)
+
+    def test_github_red_refuses_b_too(self):
+        self.assertRefused(self.run_sm("23B", at("17:00"), base_ci="red"), rc=15)
+
+    def test_pending_or_unreadable_ci_allows_claim(self):
+        # fail closed at the MERGE step (exit 14), not at the claim: the claim is what lets the pipelined PR wait for main CI
+        for kind in ("unknown", "few", "error"):
+            with self.subTest(kind=kind):
+                self.assertClaimed(self.run_sm("23A", self.NOW, base_ci=kind))
+
+    def test_head_unreadable_refuses(self):
+        self.assertRefused(self.run_sm("23A", self.NOW, fail_main_ref=True), rc=11, text="v3/main head unreadable")
+
+    def test_414_red_record_for_head_refuses_even_if_github_green(self):
+        for tag in ("23B", "23A", "Jon"):
+            with self.subTest(tag=tag):
+                cm = [c(70, at("14:00"), f"MAINCI {tag} {C40} RED failure")]
+                self.assertRefused(self.run_sm("23A", self.NOW, cm), rc=15, text="MAINCI")
+
+    def test_414_later_green_record_clears(self):
+        cm = [c(70, at("14:00"), f"MAINCI 23B {C40} RED failure"), c(71, at("14:30"), f"MAINCI 23B {C40} green 12")]
+        self.assertClaimed(self.run_sm("23A", self.NOW, cm))
+
+    def test_414_red_older_sha_blocks_until_head_green(self):
+        cm = [c(70, at("14:00"), f"MAINCI 23B {E40} RED failure")]
+        self.assertRefused(self.run_sm("23A", self.NOW, cm, base_ci="unknown"), rc=15, text="eeeeeee")
+        self.assertClaimed(self.run_sm("23A", self.NOW, cm, base_ci="green"))
+
+    def test_local_red_record_refuses(self):
+        self.local(f"{at('14:00')} {C40} RED failure")
+        self.assertRefused(self.run_sm("23A", self.NOW), rc=15, text="MAINCI")
+
+    def test_local_later_green_clears(self):
+        self.local(f"{at('14:00')} {C40} RED failure", f"{at('14:10')} {C40} green 12")
+        self.assertClaimed(self.run_sm("23A", self.NOW))
+
+    def test_414_green_after_local_red_clears(self):
+        # records from both sources are merged by time: the latest one for the head decides
+        self.local(f"{at('14:00')} {C40} RED failure")
+        self.assertClaimed(self.run_sm("23A", self.NOW, [c(71, at("14:30"), f"MAINCI 23B {C40} green 12")]))
+
+    def test_mainci_lines_are_not_notes(self):
+        cm = [c(70, at("14:00"), f"MAINCI 23B {E40} green 12")]
+        self.assertClaimed(self.run_sm("23A", self.NOW, cm))
+        self.assertEqual(self.run_sm("23A", self.NOW, cm, args=["ack", "70"]).returncode, 2)
+
+    def test_redfix_waives_only_the_head(self):
+        rv = 'Revert "x (#600)"'
+        self.assertClaimed(self.run_sm("23A", self.NOW, base_ci="red", pr_title=rv, extra={"REDFIX": C40}))
+        self.assertRefused(self.run_sm("23A", self.NOW, base_ci="red", pr_title=rv, extra={"REDFIX": E40}), rc=15)
+        cm = [c(70, at("14:00"), f"MAINCI 23B {C40} RED failure")]
+        self.assertClaimed(self.run_sm("23A", self.NOW, cm, pr_title="fix(main-red): y", extra={"REDFIX": C40}))
+
+    def test_redfix_needs_fix_or_revert_title(self):
+        for title in ("scripts: x", "fix(web): y", "revert x", " Revert x", "Reverts x", "fix(main): z"):
+            with self.subTest(title=title):
+                p = self.run_sm("23A", self.NOW, base_ci="red", pr_title=title, extra={"REDFIX": C40})
+                self.assertRefused(p, rc=15, text="REDFIX refused")
+        # the guard applies whenever REDFIX is set, even if main is green
+        self.assertRefused(self.run_sm("23A", self.NOW, pr_title="scripts: x", extra={"REDFIX": C40}), rc=15, text="REDFIX refused")
+
+    def test_redfix_title_unreadable(self):
+        self.assertRefused(self.run_sm("23A", self.NOW, base_ci="red", extra={"REDFIX": C40}), rc=11, text="title unreadable")
+
+    def test_redfix_must_be_full_sha(self):
+        for v in ("ccccccc", "yes", C40.upper()):
+            with self.subTest(v=v):
+                self.assertEqual(self.run_sm("23A", self.NOW, base_ci="red", extra={"REDFIX": v}).returncode, 2)
+                self.assertEqual(self.posts, [])
+
+    def test_red_check_after_protocol_and_notes(self):
+        # protocol refusals (here a DEPLOY slot) and unread notes keep their exit codes
+        self.assertRefused(self.run_sm("23B", at("18:10"), base_ci="red"), rc=3, text="DEPLOY slot")
+        self.assertRefused(self.run_sm("23A", self.NOW, [c(77, at("14:50"), "NOTE 23B x")], base_ci="red"), rc=13)
+
+
+class MainGateMerge(TailBase):
+    """v2.0: the merge step (under the live claim) waits for the v3/main head's CI; only green (or REDFIX on a red head) merges."""
+
+    def assertNotMerged(self, p, rc, release_prefix):
+        self.assertEqual(p.returncode, rc, p.stdout + p.stderr)
+        self.assertTrue(self.posts[0].startswith("CLAIM 23B #500 until"), self.posts)
+        self.assertTrue(self.posts[-1].startswith("RELEASE 23B #500 not merged (" + release_prefix), self.posts)
+        self.assertEqual(self.side(".gate.log"), [])
+        self.assertEqual(self.side(".git.log"), [])
+
+    def test_pending_then_green_merges(self):
+        p = self.go(base_ci_seq=["green", "unknown", "unknown", "green"])
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(len(self.side(".gate.log")), 2)
+
+    def test_pending_timeout_not_merged(self):
+        p = self.go(base_ci_seq=["green", "unknown"])
+        self.assertNotMerged(p, 14, "v3/main ccccccc CI not green")
+        reads = [x for x in self.st["ci_reads"] if x == C40]
+        # bounded by the own claim: (2400 s - 300 s) / 20 s = 105 polls after the claim-time read, plus that read
+        self.assertLessEqual(len(reads), 108, len(reads))
+        self.assertGreaterEqual(len(reads), 100, len(reads))
+
+    def test_ci_unreadable_at_merge_step(self):
+        self.assertNotMerged(self.go(base_ci_seq=["green", "error"], extra={"BASE_WAIT_SECS": "60"}), 14, "v3/main ccccccc CI not green")
+
+    def test_base_turns_red(self):
+        for kind in ("red", "red_partial"):
+            with self.subTest(kind=kind):
+                for ext in (".merged", ".gate.log", ".git.log"):
+                    if os.path.exists(self.state + ext):
+                        os.remove(self.state + ext)
+                p = self.go(base_ci_seq=["green", kind])
+                self.assertNotMerged(p, 15, "v3/main ccccccc RED")
+                self.assertIn("MAIN RED", p.stdout)
+
+    def test_red_record_posted_during_wait(self):
+        p = self.go(inject_on_pr_ci=f"MAINCI 23A {C40} RED failure")
+        self.assertNotMerged(p, 15, "v3/main ccccccc RED")
+
+    def test_redfix_merges_onto_red_head(self):
+        p = self.go(base_ci="red", pr_title='Revert "x"', extra={"REDFIX": C40})
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("REDFIX", p.stdout)
+        self.assertEqual(len(self.side(".gate.log")), 2)
+
+    def test_redfix_still_waits_for_complete_ci(self):
+        self.assertNotMerged(self.go(base_ci="unknown", pr_title='Revert "x"', extra={"REDFIX": C40, "BASE_WAIT_SECS": "60"}), 14,
+                             "v3/main ccccccc CI not green")
+
+    def test_redfix_partial_red_not_waived(self):
+        # v2.1 (R1 haiku #3): a red head with runs still in progress is not complete: REDFIX waits, then exit 14
+        self.assertNotMerged(self.go(base_ci="red_partial", pr_title='Revert "x"', extra={"REDFIX": C40, "BASE_WAIT_SECS": "60"}), 14,
+                             "v3/main ccccccc CI not complete for REDFIX")
+        # ... and once it completes red, the waiver applies
+        p = self.go(base_ci_seq=["red_partial", "red_partial", "red"], pr_title='Revert "x"', extra={"REDFIX": C40})
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+
+    def test_redfix_red_below_count_floor_is_not_complete(self):
+        # the >=10-run floor also defines a COMPLETE red: 2 completed runs (all required names present) is still partial
+        p = self.go(base_ci="two_red", rules_contexts=["Lint", "Browser journeys (real Chromium)"], pr_title='Revert "x"',
+                    extra={"REDFIX": C40, "BASE_WAIT_SECS": "60"})
+        self.assertNotMerged(p, 14, "v3/main ccccccc CI not complete for REDFIX")
+
+    def test_redfix_other_sha_at_merge_step(self):
+        # R1 sonnet surviving mutant: the merge-step waiver must compare REDFIX with the head, not just check it is set
+        rv = 'Revert "x"'
+        p = self.go(base_ci_seq=["green", "red"], pr_title=rv, extra={"REDFIX": E40})
+        self.assertNotMerged(p, 15, "v3/main ccccccc RED")
+        p = self.go(inject_on_pr_ci=f"MAINCI 23A {C40} RED failure", pr_title=rv, extra={"REDFIX": E40})
+        self.assertNotMerged(p, 15, "v3/main ccccccc RED")
+
+    def test_four_green_runs_do_not_pass(self):
+        # R1 haiku #1: a count heuristic is not "green": 4 all-green runs, a missing required name, a skipped required check
+        for kind in ("few", "no_browser", "browser_skipped"):
+            with self.subTest(kind=kind):
+                for ext in (".merged", ".gate.log", ".git.log"):
+                    if os.path.exists(self.state + ext):
+                        os.remove(self.state + ext)
+                self.assertNotMerged(self.go(base_ci_seq=["green", kind], extra={"BASE_WAIT_SECS": "60"}), 14, "v3/main ccccccc CI not green")
+        # PR CI uses the same rule (one kind only: each PR-CI timeout is a full 121-poll watch; CI step budget is 5 min)
+        p = self.go(pr_ci="few")
+        self.assertEqual(p.returncode, 6, p.stdout + p.stderr)
+        self.assertEqual(self.side(".gate.log"), [])
+
+    def test_count_floor_kept_when_ruleset_is_small(self):
+        st = dict(rules_contexts=["Lint", "Browser journeys (real Chromium)"])
+        self.assertNotMerged(self.go(base_ci_seq=["green", "two"], extra={"BASE_WAIT_SECS": "60"}, **st), 14, "v3/main ccccccc CI not green")
+        self.assertEqual(self.go(**st).returncode, 0)
+
+    def test_browser_journeys_required_even_if_ruleset_omits_it(self):
+        p = self.go(base_ci_seq=["green", "no_browser"], rules_contexts=["Lint"], extra={"BASE_WAIT_SECS": "60"})
+        self.assertNotMerged(p, 14, "v3/main ccccccc CI not green")
+
+    def test_ruleset_unreadable_uses_named_fallback(self):
+        self.assertEqual(self.go(fail_rules=True).returncode, 0)
+        p = self.go(fail_rules=True, base_ci_seq=["green", "no_browser"], extra={"BASE_WAIT_SECS": "60"})
+        self.assertNotMerged(p, 14, "v3/main ccccccc CI not green")
+
+    def test_all_pages_read(self):
+        self.assertEqual(self.go(base_ci="paged").returncode, 0)
+        self.assertNotMerged(self.go(base_ci_seq=["green", "paged_red"]), 15, "v3/main ccccccc RED")
+
+    def test_main_moves_before_real_gate(self):
+        # R1 haiku #4 (TOCTOU): v3/main is re-read right before the real gate; a moved head RELEASEs + exit 14, no real run
+        p = self.go(move_main_after_dry=True)
+        self.assertEqual(p.returncode, 14, p.stdout + p.stderr)
+        self.assertEqual(self.posts[-1], "RELEASE 23B #500 not merged (v3/main moved ccccccc → fffffff after the base gate; re-run)")
+        gl = self.side(".gate.log")
+        self.assertEqual(len(gl), 1, gl)
+        self.assertTrue(gl[0].startswith("DRY_RUN=1 "), gl)
+        self.assertFalse(os.path.exists(self.state + ".merged"))
+
+    def test_behind_after_wait(self):
+        self.assertNotMerged(self.go(behind_after_wait=1), 5, "behind v3/main")
+
+
+class Prepare(Harness):
+    """v2.0 `prepare <pr> <reviewed_sha>`: update-branch + wait for PR CI with no claim, no #414 read or post, no un-draft, no gate."""
+
+    def prep(self, now=at("15:00"), args=None, **st):
+        return self.run_sm("23A", now, args=args or ["prepare", "500", SHA], prep=True, **st)
+
+    def assertQuiet(self):
+        self.assertEqual(self.posts, [])
+        self.assertFalse(any(m == "POST" for m, _ in self.st["calls"]), self.st["calls"])
+        self.assertFalse(any("issues/414" in x for _, x in self.st["calls"]), self.st["calls"])
+        self.assertEqual(self.side(".gate.log"), [])
+        self.assertEqual(self.side(".git.log"), [])
+
+    def test_up_to_date_green(self):
+        p = self.prep()
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("PREPARED #500 head " + "a" * 40, p.stdout)
+        self.assertQuiet()
+        self.assertFalse(any("update-branch" in x for _, x in self.st["calls"]))
+
+    def test_behind_updates_then_waits(self):
+        p = self.prep(behind=1)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("PREPARED #500 head " + "d" * 40, p.stdout)
+        self.assertIn("d" * 40, self.st["ci_reads"])
+        self.assertTrue(any(m == "PUT" and x.endswith("pulls/500/update-branch") for m, x in self.st["calls"]))
+        self.assertFalse(any(m == "POST" for m, _ in self.st["calls"]))
+
+    def test_head_is_reviewed_sha(self):
+        self.assertEqual(self.prep(pr_head=SHA).returncode, 0)
+
+    def test_pr_ci_not_green(self):
+        for kind in ("red", "unknown"):
+            with self.subTest(kind=kind):
+                p = self.prep(pr_ci=kind)
+                self.assertEqual(p.returncode, 6, p.stdout + p.stderr)
+                self.assertQuiet()
+
+    def test_update_branch_noop(self):
+        p = self.prep(behind=1, ub_noop=True)
+        self.assertEqual(p.returncode, 5, p.stdout + p.stderr)
+        self.assertQuiet()
+
+    def test_head_not_descendant_of_reviewed_sha(self):
+        for status in ("diverged", "behind"):
+            with self.subTest(status=status):
+                p = self.prep(behind=1, rs_status=status)
+                self.assertEqual(p.returncode, 5, p.stdout + p.stderr)
+                self.assertIn("not the reviewed sha", p.stdout)
+                self.assertFalse(any("update-branch" in x for _, x in self.st["calls"]))
+
+    def test_needs_no_window_and_ignores_freeze(self):
+        self.assertEqual(self.prep(now=at("03:00")).returncode, 0)
+        self.assertEqual(self.prep(now=ts("2026-11-30T10:00:00Z")).returncode, 0)  # inside [FREEZE_AT, FREEZE_END) (v1.4)
+        self.assertQuiet()
+
+    def test_usage(self):
+        for argv in (["prepare", "x", SHA], ["prepare", "500", SHA[:7]], ["prepare", "500"], ["prepare", "500", SHA, "extra"]):
+            with self.subTest(argv=argv):
+                self.assertEqual(self.prep(args=argv).returncode, 2)
+                self.assertEqual(self.posts, [])
+
+
+class Watch(Harness):
+    """v2.0 `watch <sha>`: waits for that commit's CI, appends "epoch sha STATE detail" to $BASE/mainci.log, posts one MAINCI line."""
+
+    def w(self, **st):
+        return self.run_sm("23A", at("15:00"), args=["watch", B40], **st)
+
+    def local(self):
+        p = os.path.join(self.tmp, "base", "mainci.log")
+        return open(p).read().splitlines() if os.path.exists(p) else []
+
+    def test_green(self):
+        p = self.w()
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(self.posts, [f"MAINCI 23A {B40} green 12"])
+        self.assertTrue(self.local()[-1].endswith(f" {B40} green 12"), self.local())
+
+    def test_red_records_and_blocks_next_claim(self):
+        p = self.w(main_ci="red")
+        self.assertEqual(p.returncode, 9, p.stdout + p.stderr)
+        self.assertIn("MAIN RED", p.stdout)
+        self.assertEqual(self.posts, [f"MAINCI 23A {B40} RED failure,success"])
+        self.assertIn(f" {B40} RED ", self.local()[-1])
+        cm = self.st["comments"]
+        # GitHub now says green (e.g. a runner-error job was re-run): the recorded RED still blocks, from #414 alone ...
+        os.remove(os.path.join(self.tmp, "base", "mainci.log"))
+        self.assertRefused(self.run_sm("23B", at("17:00"), cm, main_head=B40, main_ci="green"), rc=15)
+        # ... and from the local record alone
+        self.w(main_ci="red")
+        self.assertRefused(self.run_sm("23B", at("17:00"), [], main_head=B40, main_ci="green"), rc=15)
+        # a later watch that reads green clears it
+        self.w(main_ci="green")
+        self.assertClaimed(self.run_sm("23B", at("17:00"), cm + self.st["comments"][-1:], main_head=B40, main_ci="green"), tag="23B")
+
+    def test_unknown(self):
+        p = self.w(main_ci="unknown")
+        self.assertEqual(p.returncode, 10, p.stdout + p.stderr)
+        self.assertEqual(len(self.posts), 1, self.posts)  # v2.1 detail names the required checks not yet green
+        self.assertEqual(self.posts[0], f"MAINCI 23A {B40} unknown 12 missing:Fixture_pipeline_(stub)")
+
+    def test_usage(self):
+        for argv in (["watch"], ["watch", "bbbbbbb"], ["watch", B40, "x"]):
+            with self.subTest(argv=argv):
+                self.assertEqual(self.run_sm("23A", at("15:00"), args=argv).returncode, 2)
+                self.assertEqual(self.posts, [])
+
+
+class BackgroundWatch(TailBase):
+    """v2.0 default: RELEASE right after the merge, then a detached `watch <merge sha>` records main CI."""
+
+    def bg(self, **st):
+        p = self.run_sm("23B", self.NOW, tail=True, **st)
+        deadline = __import__("time").time() + 30
+        while __import__("time").time() < deadline:
+            try:
+                with open(self.state) as f:
+                    stt = json.load(f)
+                if any(x.startswith("MAINCI ") for x in stt.get("posts", [])):
+                    self.st = stt
+                    self.posts = stt["posts"]
+                    break
+            except (ValueError, OSError):
+                pass
+            __import__("time").sleep(0.2)
+        return p
+
+    def test_release_first_then_background_record(self):
+        p = self.bg()
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("background", p.stdout)
+        i = self.posts.index("RELEASE 23B #500 merged bbbbbbb")
+        self.assertEqual(self.posts[i + 1:], [f"MAINCI 23B {B40} green 12"])
+        self.assertTrue(os.path.exists(os.path.join(self.tmp, "base", "mainci", f"watch-{B40}.log")))
+
+    def test_background_red_blocks_next_claim(self):
+        p = self.bg(main_ci="red")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)  # the merge itself succeeded; the watch reports RED durably
+        self.assertTrue(self.posts[-1].startswith(f"MAINCI 23B {B40} RED"), self.posts)
+        self.assertRefused(self.run_sm("23A", at("15:00"), self.st["comments"], main_head=B40, main_ci="green"), rc=15)
 
 
 if __name__ == "__main__":

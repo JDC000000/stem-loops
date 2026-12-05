@@ -99,7 +99,7 @@ export default async function run() {
     const dReady = await page.locator('[data-testid="player"][data-phase="ready"]').waitFor({ timeout: 60_000 }).then(() => true, () => false);
     const degraded = await page.locator('[data-testid="player-degraded"]').innerText().catch(() => '');
     const chans = await page.locator('section[aria-label="Stem mixer"] input[type="range"]:not([disabled])').count();
-    j.check('degraded (one stem fails to load): player loads, says a stem is missing, 5 faders live', dReady && /not available for this track/.test(degraded) && chans === 5, `ready=${dReady} live faders=${chans} notice="${degraded}"`);
+    j.check('degraded (one stem fails to load): player loads, says a stem is missing, 5 faders live', dReady && /not available for this song/.test(degraded) && chans === 5, `ready=${dReady} live faders=${chans} notice="${degraded}"`);
     await j.shot(page, 'degraded-stem-load-404');
     await page.unroute(otherOpus);
 
@@ -120,7 +120,7 @@ export default async function run() {
     // failedJobMessage: only SEPARATION_FAILED is overridden by ERROR_COPY). Worker copy:
     // apps/worker/src/worker/errors.py UploadFailedError.user_message. A credit-funded upload
     // gets no "didn't count" sentence (that is the link-job allowance, QA-64).
-    const PARTIAL_COPY = "We separated your stems but couldn't save them. Add the track again to retry.";
+    const PARTIAL_COPY = "We separated your stems but couldn't save them. Add the song again to retry.";
     const pMsg = (await page.locator('.jp-failed p').first().innerText().catch(() => '')).replace(/\s+/g, ' ').trim();
     const tp = await panelText(page);
     const uploadAgain = await page.locator('[data-testid="job-upload-again"]').count();

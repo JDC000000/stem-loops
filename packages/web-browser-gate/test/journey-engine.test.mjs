@@ -140,7 +140,7 @@ test('run.mjs picks its list from resolveSuite/selectJourneys (no private copy o
   assert.match(run, /\} catch \(e\) \{\n\s+results\.push\(\{ id, verdict: 'FAIL', steps: \[\{ name: 'crashed', status: 'fail',/);
   assert.equal((run.match(/verdict: '/g) ?? []).length, 1, 'run.mjs writes no other verdict');
   assert.match(run, /const suite = resolveSuite\(process\.env, ENGINE\);/);
-  assert.match(run, /selectJourneys\(suite, process\.argv\.slice\(2\)\)/);
+  assert.match(run, /selectJourneys\(suite, process\.argv\.slice\(2\), shard\)/);
   assert.doesNotMatch(run, /const ALL = \[/);
 });
 

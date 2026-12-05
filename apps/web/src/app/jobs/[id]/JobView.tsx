@@ -402,10 +402,10 @@ export default function JobView({
           <h1 style={{ margin: '0 0 8px', fontSize: 'var(--text-xl)' }}>We can&apos;t get an update right now</h1>
           <p style={{ margin: 0 }}>
             {trouble.status === null
-              ? "This page couldn't reach the server for the last few tries, so we don't know where your track is. " +
+              ? "This page couldn't reach the server for the last few tries, so we don't know where your song is. " +
                 'It may well be fine. Check your connection and try again.'
               : `Our server answered the last few tries with an error (${trouble.status}), so we don't know where your ` +
-                'track is. It may well be fine, and this is our fault, not your connection. ' +
+                'song is. It may well be fine, and this is our fault, not your connection. ' +
                 'We are still checking in the background.'}
           </p>
           <button
@@ -456,9 +456,9 @@ export default function JobView({
           <h1 style={{ margin: '0 0 8px', fontSize: 'var(--text-xl)' }}>This is taking too long</h1>
           <p style={{ margin: 0 }}>
             {trouble.stall === 'queued'
-              ? `Your track has been waiting in line for more than ${minutes(QUEUED_STALL_MS)} minutes and nothing has picked it up.`
-              : `Your track stopped making progress more than ${minutes(ACTIVE_STALL_MS)} minutes ago.`}{' '}
-            It may still finish, so you can check again, or start over with the track.
+              ? `Your song has been waiting in line for more than ${minutes(QUEUED_STALL_MS)} minutes and nothing has picked it up.`
+              : `Your song stopped making progress more than ${minutes(ACTIVE_STALL_MS)} minutes ago.`}{' '}
+            It may still finish, so you can check again, or start over with the song.
           </p>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center', marginTop: 16 }}>
             <button
@@ -493,8 +493,8 @@ export default function JobView({
 }
 
 /**
- * One line telling the visitor their track was trimmed, e.g. "Using the first 5:00 of a 6:12
- * track." Renders nothing for a track that was not (lib/input-trim.ts; the worker records the
+ * One line telling the visitor their song was trimmed, e.g. "Using the first 5:00 of a 6:12
+ * song." Renders nothing for a song that was not (lib/input-trim.ts; the worker records the
  * trim on the downloading/completed job event and GET /api/jobs/:id exposes it).
  */
 function TrimNote({ job }: { job: Job }) {

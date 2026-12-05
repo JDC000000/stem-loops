@@ -134,7 +134,7 @@ export const UNSUPPORTED_BROWSER_MESSAGE =
  * first step and Chrome is the one we have tested.
  */
 export const UNDECODABLE_MESSAGE =
-  'This browser could not decode this track’s audio. ' +
+  'This browser could not decode this song’s audio. ' +
   'Update it to the latest version, or open this page in Chrome.';
 
 /**
@@ -149,12 +149,12 @@ export const NO_STEMS_MESSAGE =
 /**
  * `state: 'encode_failed'` — the stems were separated and uploaded for download,
  * and converting them for playback failed. A fault, not a fallback, and NOT a
- * reload-fixes-it one: it will answer the same until the track is submitted again.
+ * reload-fixes-it one: it will answer the same until the song is submitted again.
  * This is the copy when a re-paste WILL be charged (or that is not known): no promise.
  */
 export const ENCODE_FAILED_MESSAGE =
-  'We separated this track but could not prepare its audio for play along. ' +
-  'To retry, add the track again on the home page. It counts as a new track.';
+  'We separated this song but could not prepare its audio for play along. ' +
+  'To retry, add the song again on the home page. It counts as a new song.';
 
 /**
  * #494 item 1 (Jon, 11-26): the same fault when the stems route says `free_repaste`
@@ -162,28 +162,28 @@ export const ENCODE_FAILED_MESSAGE =
  * the re-paste of the same selection). Shown ONLY then.
  */
 export const ENCODE_FAILED_FREE_RETRY_MESSAGE =
-  'We separated this track but could not prepare its audio for play along. ' +
-  'To retry, add the track again on the home page with the same stems and loop length. ' +
+  'We separated this song but could not prepare its audio for play along. ' +
+  'To retry, add the song again on the home page with the same stems and loop length. ' +
   'That retry is on us: it does not use up another song.';
 
 /** Stems were offered and the browser never got a response (CORS / CSP / offline). */
 export const FETCH_NETWORK_MESSAGE =
-  'Your browser could not reach the storage that holds this track’s audio, so play along ' +
+  'Your browser could not reach the storage that holds this song’s audio, so play along ' +
   'cannot start. Check your connection and try again. If it keeps happening on a working ' +
   'connection, the fault is on our end.';
 
 /** Stems were offered and storage answered with an error status. */
 export const FETCH_HTTP_MESSAGE =
-  'Our storage would not hand over this track’s audio files, so play along cannot start. ' +
+  'Our storage would not hand over this song’s audio files, so play along cannot start. ' +
   'Try again in a moment.';
 
 /** Stems were offered, storage answered 200, and the bytes were unusable. */
 export const FETCH_BODY_MESSAGE =
-  'This track’s audio files arrived empty or incomplete, so play along cannot start. ' +
+  'This song’s audio files arrived empty or incomplete, so play along cannot start. ' +
   'Try again.';
 
 export const GENERIC_LOAD_MESSAGE =
-  'We could not load the audio for this track. Reload the page to try again.';
+  'We could not load the audio for this song. Reload the page to try again.';
 
 /**
  * The manifest request never produced a response at all — `fetch` rejected.
@@ -203,14 +203,14 @@ export const MANIFEST_UNREACHABLE_MESSAGE =
  * `StemLoadError.status`, so the split costs nothing but saying it.
  */
 export const MANIFEST_SERVER_ERROR_MESSAGE =
-  'Our server could not start play along for this track. This is on our end, not your connection. ' +
+  'Our server could not start play along for this song. This is on our end, not your connection. ' +
   'Try again in a moment.';
 
 const LOAD_MESSAGES: Record<StemLoadErrorCode, string> = {
   RATE_LIMITED:
     // F72: the stems manifest is throttled per client only (checkStemListRate); capacity is a separate code.
     "You're sending requests too fast. Wait a minute and reload.",
-  NOT_FOUND: 'This track is no longer available. On Free, files are deleted after 24 hours.',
+  NOT_FOUND: 'This song is no longer available. On Free, files are deleted after 24 hours.',
   MANIFEST_FAILED: MANIFEST_UNREACHABLE_MESSAGE,
   MANIFEST_INVALID: GENERIC_LOAD_MESSAGE,
   ABORTED: GENERIC_LOAD_MESSAGE,
@@ -279,7 +279,7 @@ export function degradedMessage(missing: readonly StemName[] | null | undefined)
       ? pretty[0]
       : `${pretty.slice(0, -1).join(', ')} and ${pretty[pretty.length - 1]}`;
   const verb = pretty.length === 1 ? 'is' : 'are';
-  return `${list} ${verb} not available for this track. Every other stem still plays.`;
+  return `${list} ${verb} not available for this song. Every other stem still plays.`;
 }
 
 /**
@@ -435,7 +435,7 @@ export interface PlayerProps {
 /** Lock-screen artwork. The app icon; it exists in /public. */
 export const MEDIA_ARTWORK_URL = '/apple-touch-icon.png';
 export const MEDIA_ARTIST = 'stem-loops';
-export const MEDIA_FALLBACK_TITLE = 'Your track';
+export const MEDIA_FALLBACK_TITLE = 'Your song';
 /**
  * When to re-read the route latency after a start, in ms. Chromium was probed
  * reporting outputLatency 0 in the tap and 0.032 by +200 ms after a resume.

@@ -409,7 +409,7 @@ class MergeGroupTest(unittest.TestCase):
         trig = self.wfs["ci.yml"][1]
         self.assertEqual(sorted(trig), ["merge_group", "pull_request", "push"])
         for ev in ("push", "pull_request"):
-            self.assertIn("branches: [main, v3/main]", trig[ev])
+            self.assertEqual(re.sub(r"\s+", " ", trig[ev].strip()), "branches: [main, v3/main]", f"{ev}: no paths/other filters")
 
     # -- required jobs run on merge_group
     def test_required_jobs_and_their_needs_run_on_merge_group(self):

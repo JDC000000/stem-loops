@@ -570,10 +570,12 @@ class MergeGroupTest(unittest.TestCase):
         # jobs(): comments are dropped, every other shape fails closed, nothing is folded into the previous job
         ok = "on:\n  push:\njobs:\n  a:\n    if: false\n# col-0 comment\n  b:   # note\n    runs-on: x\n  # c\nenv:\n  E: 1\n"
         self.assertEqual(jobs(ok), {"a": "    if: false", "b": "    runs-on: x"})
-        for bad in ("jobs:\n  a:\n    if: false\n  b: {runs-on: x}\n", "jobs:\n  a:\n    if: false\n  b: &x\n    runs-on: x\n",
-                    "jobs:\n    a:\n      runs-on: x\n", "jobs:\n  a:\n    <<: *x\n", "jobs:\n  a:\n    x: 1\n  a:\n    y: 2\n",
-                    "jobs: {a: {runs-on: x}}\n", "on:\n  push:\n"):
-            with self.assertRaises(AssertionError, msg=bad):
+        for bad, why in (("jobs:\n  a:\n    if: false\n  b: {runs-on: x}\n", "job header"),
+                         ("jobs:\n  a:\n    if: false\n  b: &x\n    runs-on: x\n", "job header"),
+                         ("jobs:\n    a:\n      runs-on: x\n", "before the first"), ("jobs:\n  a:\n    <<: *x\n", "job-level key"),
+                         ("jobs:\n  a:\n    x: 1\n  a:\n    y: 2\n", "duplicate"), ("jobs: {a: {runs-on: x}}\n", "no block-style"),
+                         ("on:\n  push:\n", "no block-style")):
+            with self.assertRaisesRegex(AssertionError, why, msg=bad):
                 jobs(bad)
         self.assertEqual(outside_jobs(ok), "on:\n  push:\nenv:\n  E: 1\n")
         for s in ("${{ Secrets.X }}", "${{ toJSON(github) }}", "${{ GITHUB.TOKEN }}"):

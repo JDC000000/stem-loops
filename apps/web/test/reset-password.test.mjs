@@ -471,6 +471,17 @@ test('reset-password-request: second request for the same address inside 60 s â†
   assert.equal(sent().length, 1);
 });
 
+test('reset-password-request: the address window re-opens after RESET_EMAIL_WINDOW_MS on the route\'s own clock (pinned Date, ticked, no sleeps)', async () => {
+  const mod = await loadRoute(REQ_SRC); // nothing injected into the limiter: it reads Date.now()
+  await mod.POST(guardReq({ email: 'frank@example.com' }));
+  mock.timers.tick(limit.RESET_EMAIL_WINDOW_MS - 1);
+  await mod.POST(guardReq({ email: 'frank@example.com' }));
+  assert.equal(sent().length, 1, 'still inside the window 1 ms before it ends');
+  mock.timers.tick(1);
+  await mod.POST(guardReq({ email: 'frank@example.com' }));
+  assert.equal(sent().length, 2, 'sent again once the window has passed');
+});
+
 test('reset-password-request: the address key ignores case and surrounding whitespace', async () => {
   const mod = await loadRoute(REQ_SRC);
   await mod.POST(guardReq({ email: 'Alice@Example.com' }));

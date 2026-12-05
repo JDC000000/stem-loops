@@ -21,22 +21,32 @@ const VIEWPORTS = [
   { width: 360, height: 800 },
 ];
 
-export async function makeDemo(j) {
-  const system = mintUser('j9-demo-system');
-  const { ctx } = await newContext({ user: system });
+export async function makeDemo(j, { newContext: mkContext = newContext, upload = uploadViaLanding, mint = mintUser } = {}) {
+  const system = mint('j9-demo-system');
+  const { ctx, log } = await mkContext({ user: system });
   const page = await ctx.newPage();
   try {
-    const jobId = await uploadViaLanding(page, j);
+    const jobId = await upload(page, j);
     let status = '';
     for (let i = 0; i < 90 && !['done', 'failed'].includes(status); i += 1) {
       await sleep(2000);
       status = sql(`SELECT status FROM jobs WHERE id='${jobId}'`);
     }
-    if (!j.check('setup: the demo song is processed by the worker', status === 'done', `status=${status}`)) return null;
+    if (!j.check('setup: the demo song is processed by the worker', status === 'done', `status=${status}`)) {
+      j.setupLog = log;
+      return null;
+    }
     sql(`UPDATE jobs SET is_demo = false WHERE is_demo AND id <> '${jobId}'`);
     sql(`UPDATE jobs SET is_demo = true WHERE id = '${jobId}'`);
     j.step('setup: flagged is_demo, owned by the demo system account', 'info', `${jobId} owner=${sql(`SELECT user_id FROM jobs WHERE id='${jobId}'`)}`);
     return jobId;
+  } catch (e) {
+    // #789: keep the context's log and the page state, so a stalled upload leaves evidence.
+    j.setupLog = log;
+    j.note(`makeDemo failed: ${String(e).slice(0, 300)}`);
+    await j.shot(page, 'makedemo-timeout');
+    await j.text(page, 'makedemo-timeout');
+    throw e;
   } finally {
     await ctx.close();
   }

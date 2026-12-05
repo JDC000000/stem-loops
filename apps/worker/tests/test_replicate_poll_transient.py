@@ -71,6 +71,8 @@ class FakeReplicate:
         req = httpx.Request("GET", url)
         if isinstance(item, Exception):
             raise item
+        if isinstance(item, bytes):  # 200 with a raw (possibly non-JSON) body
+            return httpx.Response(200, content=item, request=req)
         if isinstance(item, dict):
             return httpx.Response(200, json=item, request=req)
         status, headers = item if isinstance(item, tuple) else (item, {})
@@ -221,6 +223,181 @@ def test_sustained_transport_errors_are_a_retryable_timeout(env, monkeypatch):
         rc.poll_until_done("job-1", "pred-1")
     assert caught.value.failure_reason == "poll_transient_exhausted"
     assert fake.cancels == []
+
+
+# ------------------------------------------------------------------ bad body / null metrics
+BAD_BODY = b"<html>502</html>"
+
+
+def test_non_json_200_is_retried_then_succeeds(env, monkeypatch):
+    clock, booked = env
+    fake = _install(monkeypatch, [BAD_BODY, b"", OK_DONE])
+    stems, _ = rc.poll_until_done("job-1", "pred-1")
+    assert stems == {"drums": "https://r/d.wav", "keys": "https://r/p.wav"}
+    assert fake.cancels == [] and booked == []
+    assert clock.sleeps == [2.0, 4.0], "same backoff as transport errors"
+
+
+def test_truncated_multibyte_200_is_retried_then_succeeds(env, monkeypatch):
+    # httpx r.json() raises UnicodeDecodeError (a ValueError, not a JSONDecodeError) here, so
+    # this pins the breadth of `except ValueError`.
+    truncated = b'{"status": "succ\xe2\x82'
+    with pytest.raises(UnicodeDecodeError):
+        httpx.Response(200, content=truncated).json()
+    clock, booked = env
+    logs: list[tuple] = []
+    monkeypatch.setattr(rc, "log_structured", lambda *a, **k: logs.append((a, k)))
+    fake = _install(monkeypatch, [truncated, OK_DONE])
+    stems, _ = rc.poll_until_done("job-1", "pred-1")
+    assert stems == {"drums": "https://r/d.wav", "keys": "https://r/p.wav"}
+    assert fake.cancels == [] and booked == []
+    assert clock.sleeps == [2.0]
+    retry = [k for a, k in logs if a[1] == "replicate_poll_transient_retry"]
+    assert retry and retry[0]["reason"] == "poll_bad_body"
+
+
+def test_bad_body_logs_poll_bad_body_reason(env, monkeypatch):
+    logs: list[tuple] = []
+    monkeypatch.setattr(rc, "log_structured", lambda *a, **k: logs.append((a, k)))
+    _install(monkeypatch, [BAD_BODY, OK_DONE])
+    rc.poll_until_done("job-1", "pred-1")
+    assert any(a[1] == "replicate_poll_bad_body" for a, _ in logs)
+    retry = [k for a, k in logs if a[1] == "replicate_poll_transient_retry"]
+    assert retry and retry[0]["reason"] == "poll_bad_body"
+
+
+def test_bad_body_log_entry_is_warn_with_pred_id_and_error_capped_at_120(env, monkeypatch):
+    # Pins the exact replicate_poll_bad_body entry: level, pred_id, and the 120-char cap on the
+    # error text (a long ValueError, raised where r.json() would raise it).
+    logs: list[tuple] = []
+    monkeypatch.setattr(rc, "log_structured", lambda *a, **k: logs.append((a, k)))
+    _install(monkeypatch, [ValueError("E" * 300), OK_DONE])
+    rc.poll_until_done("job-1", "pred-1")
+    entries = [(a, k) for a, k in logs if a[1] == "replicate_poll_bad_body"]
+    assert entries == [
+        (("WARN", "replicate_poll_bad_body"), {"pred_id": "pred-1", "error": "E" * 120})
+    ]
+
+
+@pytest.mark.parametrize("exc_type", [RuntimeError, KeyError, TypeError, AttributeError])
+def test_non_value_error_on_the_poll_get_propagates_at_once(env, monkeypatch, exc_type):
+    # Pins the upper breadth of the bad-body clause: only ValueError is a bad body. Any other
+    # exception from the GET (a code bug, a missing token's KeyError) must surface on the first
+    # GET, not be retried for the whole budget as poll_bad_body.
+    clock, booked = env
+    fake = _install(monkeypatch, [exc_type("boom"), OK_DONE])
+    with pytest.raises(exc_type, match="boom"):
+        rc.poll_until_done("job-1", "pred-1")
+    assert fake.gets == 1
+    assert clock.sleeps == []
+    assert fake.cancels == [] and booked == []
+
+
+def test_missing_replicate_token_surfaces_at_once_not_as_a_bad_body(env, monkeypatch):
+    clock, booked = env
+    monkeypatch.delenv("REPLICATE_API_TOKEN")
+    fake = _install(monkeypatch, [OK_DONE])
+    with pytest.raises(KeyError, match="REPLICATE_API_TOKEN"):
+        rc.poll_until_done("job-1", "pred-1")
+    assert fake.gets == 0, "_headers() raises before the GET is sent"
+    assert clock.sleeps == []
+    assert fake.cancels == [] and booked == []
+
+
+def _real_decoding_error() -> httpx.DecodingError:
+    """The error httpx itself raises for a 200 whose gzip body is corrupt (no network)."""
+
+    def corrupt_gzip_200(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, headers={"Content-Encoding": "gzip"}, content=b"not gzip")
+
+    with httpx.Client(transport=httpx.MockTransport(corrupt_gzip_200)) as client:
+        try:
+            client.get(URL)
+        except httpx.DecodingError as e:
+            return e
+    raise AssertionError("httpx no longer raises DecodingError for a corrupt gzip 200")
+
+
+@pytest.mark.parametrize(
+    "make_exc",
+    [
+        pytest.param(_real_decoding_error, id="DecodingError-corrupt-gzip-200"),
+        pytest.param(lambda: httpx.TooManyRedirects("boom"), id="TooManyRedirects"),
+        pytest.param(lambda: OSError("boom"), id="OSError"),
+    ],
+)
+def test_non_transport_request_errors_on_the_poll_get_propagate_at_once(env, monkeypatch, make_exc):
+    # Pins the clause against the httpx / OS widenings: `except (ValueError,
+    # httpx.RequestError)`, `httpx.HTTPError` and `OSError` would all retry these as
+    # poll_bad_body. None of them is a ValueError or a TransportError, so today they surface on
+    # the first GET. (Whether a corrupt compressed 200 should be poll_bad_body is #687's call;
+    # this pins the current behaviour until that decision.)
+    exc = make_exc()
+    assert not isinstance(exc, (ValueError, httpx.TransportError))
+    clock, booked = env
+    fake = _install(monkeypatch, [exc, OK_DONE])
+    with pytest.raises(type(exc)) as raised:
+        rc.poll_until_done("job-1", "pred-1")
+    assert raised.value is exc
+    assert fake.gets == 1
+    assert clock.sleeps == []
+    assert fake.cancels == [] and booked == []
+
+
+def test_persistent_bad_body_is_a_retryable_timeout_like_transport_errors(env, monkeypatch):
+    clock, booked = env
+    fake = _install(monkeypatch, [BAD_BODY])
+    with pytest.raises(rc.SeparationTimeout) as caught:
+        rc.poll_until_done("job-1", "pred-1")
+    assert not isinstance(caught.value, SeparationFailedError)
+    assert caught.value.failure_reason == "poll_transient_exhausted"
+    assert fake.cancels == [] and booked == []
+    assert clock.sleeps == [2.0, 4.0, 8.0, 8.0] and fake.gets == 5
+
+
+def test_persistent_bad_body_across_every_attempt_cancels(env, monkeypatch):
+    _clock, booked = env
+    fake = _install(monkeypatch, [BAD_BODY])
+    for _ in range(rc.SEPARATION_MAX_ATTEMPTS - 1):
+        with pytest.raises(rc.SeparationTimeout):
+            rc.poll_until_done("job-1", "pred-1")
+        assert fake.cancels == []
+    with pytest.raises(SeparationFailedError) as caught:
+        rc.poll_until_done("job-1", "pred-1")
+    assert caught.value.failure_reason == "poll_budget_exhausted"
+    assert len(fake.cancels) == 1 and fake.cancels[0].endswith("/predictions/pred-1/cancel")
+    assert len(booked) == 1 and booked[0][3] == "poll_budget_exhausted"
+
+
+@pytest.mark.parametrize(
+    ("metrics", "predict_time"),
+    [(None, 0), ({}, 0), ({"predict_time": None}, 0), ({"predict_time": 10.0}, 10.0)],
+)
+def test_succeeded_with_null_or_empty_metrics_returns_stems_and_books_success(
+    env, monkeypatch, metrics, predict_time
+):
+    clock, _ = env
+    booked_success: list[tuple] = []
+    monkeypatch.setattr(rc, "_book_success", lambda *a: booked_success.append(a) or 0.0)
+    logs: list[tuple] = []
+    monkeypatch.setattr(rc, "log_structured", lambda *a, **k: logs.append((a, k)))
+    body = {"status": "succeeded", "output": OK_DONE["output"], "metrics": metrics}
+    _install(monkeypatch, [body])
+    stems, _ = rc.poll_until_done("job-1", "pred-1")
+    assert stems == {"drums": "https://r/d.wav", "keys": "https://r/p.wav"}
+    assert len(booked_success) == 1 and booked_success[0][:2] == ("job-1", "pred-1")
+    # The separation_complete log carries the cost/latency from metrics.predict_time (0 when
+    # metrics or predict_time is null/missing).
+    done = [k for a, k in logs if a == ("INFO", "separation_complete")]
+    assert done == [
+        {
+            "job_id": "job-1",
+            "cost_usd": round(predict_time * rc.REPLICATE_USD_PER_SECOND, 4),
+            "latency_ms": int(predict_time * 1000),
+        }
+    ]
+    if predict_time:
+        assert done[0]["latency_ms"] == 10_000 and done[0]["cost_usd"] > 0
 
 
 # ------------------------------------------------------------------ counter reset

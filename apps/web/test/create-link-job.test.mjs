@@ -220,6 +220,8 @@ test('bad input → 400 with the same copy, before any hook or gate', withYoutub
     [{ stems: [] }, 'stems must be a non-empty list of supported stems.'],
     [{ stems: ['piano'] }, 'stems must be a non-empty list of supported stems.'],
     [{ stems: 'drums' }, 'stems must be a non-empty list of supported stems.'],
+    [{ stems: ['drums', 'drums'] }, 'stems must be a non-empty list of supported stems.'],
+    [{ stems: ['drums', 'bass', 'vocals', 'guitar', 'keys', 'other', 'drums'] }, 'stems must be a non-empty list of supported stems.'],
   ];
   for (const [extra, message] of cases) {
     const w = world({ trialLeft: 1 });

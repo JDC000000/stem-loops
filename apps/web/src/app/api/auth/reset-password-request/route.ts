@@ -1,6 +1,15 @@
 // POST /api/auth/reset-password-request — kicks off the password reset flow.
 //
 // Body: { email: string }
+//
+// Order (mirrors /api/auth/resend-confirmation, issue #662):
+//   1. same-origin guard -> 403 BAD_ORIGIN;
+//   2. per-IP limit (lib/auth/reset-request-limit.ts) -> 429 RATE_LIMITED + Retry-After,
+//      before the body is parsed;
+//   3. email shape -> 400 RESET_INVALID_EMAIL (structural only; does not use the address window);
+//   4. per-address window: inside it Supabase is NOT called and the reply is the same 200 as a send;
+//   5. the Supabase call, always answered 200.
+//
 // Response: always `{ ok: true }` on anything that looks valid, so an
 // attacker can't use this endpoint to enumerate registered addresses.
 // Shape-invalid input gets a 400 with a generic code — that's not an
@@ -18,6 +27,13 @@ import { NextResponse, type NextRequest } from 'next/server';
 import * as Sentry from '@sentry/nextjs';
 import { createServerClient } from '@/lib/auth/supabase';
 import { validateEmail } from '@/lib/auth/password-rules';
+import { BAD_ORIGIN, crossOriginRefusal } from '@/lib/same-origin';
+import { clientIp } from '@/lib/client-ip';
+import {
+  admitResetEmail,
+  admitResetIp,
+  resetIpRetryAfterSec,
+} from '@/lib/auth/reset-request-limit';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -34,7 +50,25 @@ function buildRedirectTo(request: NextRequest): string {
   return url.toString();
 }
 
+const NO_STORE = { 'Cache-Control': 'no-store' };
+
 export async function POST(request: NextRequest) {
+  const originRefusal = crossOriginRefusal(request);
+  if (originRefusal) {
+    return NextResponse.json(
+      { ok: false, error_code: BAD_ORIGIN, message: originRefusal },
+      { status: 403, headers: NO_STORE },
+    );
+  }
+
+  const ip = clientIp(request);
+  if (!admitResetIp(ip)) {
+    return NextResponse.json(
+      { ok: false, error_code: 'RATE_LIMITED', message: 'Too many tries. Wait a few minutes and try again.' },
+      { status: 429, headers: { ...NO_STORE, 'Retry-After': String(resetIpRetryAfterSec(ip)) } },
+    );
+  }
+
   const body = await request.json().catch(() => null);
   const emailError = validateEmail(body?.email);
   if (emailError) {
@@ -47,6 +81,11 @@ export async function POST(request: NextRequest) {
     );
   }
   const email = String(body.email).trim();
+
+  // Inside the per-address window: send nothing and answer exactly like a send.
+  if (!admitResetEmail(email)) {
+    return NextResponse.json({ ok: true }, { status: 200, headers: NO_STORE });
+  }
 
   try {
     const supabase = await createServerClient();

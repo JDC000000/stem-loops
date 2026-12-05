@@ -51,6 +51,7 @@ import {
   BACKOFF_POLL_MS,
   POLL_MS,
   QUEUED_STALL_MS,
+  SIGNED_IN_MISSING_CONFIRMATIONS,
   SLOW_POLL_MS,
   nextPollStep,
   readPoll,
@@ -192,7 +193,10 @@ export default function JobView({
       const step = nextPollStep(outcome, failures, Date.now(), signedIn, misses);
       failures = step.failures;
       misses = step.misses;
-      if (step.misses === 0) setSessionLapsed(false);
+      // Below the confirmations (any non-404, or a fresh run after a new id / Try again) the panel is down.
+      if (step.misses < SIGNED_IN_MISSING_CONFIRMATIONS) setSessionLapsed(false);
+      // The server just ANSWERED (404), so an earlier "can't get an update" claim is stale.
+      if (step.misses > 0) setTrouble((t) => (t?.kind === 'unreachable' ? null : t));
       switch (step.action) {
         case 'missing':
           setMissing(true);
@@ -408,7 +412,7 @@ export default function JobView({
         >
           <h1 style={{ margin: 0, fontSize: 'var(--text-xl)', color: 'var(--text-primary)' }}>We can&apos;t show that job right now.</h1>
           <p style={{ margin: 0, color: 'var(--text-muted)' }}>
-            You may have been signed out, or the job may have expired. If you were signed out, your track keeps
+            You may have been signed out, or the job may have expired. If you were signed out, your song keeps
             processing: sign in again to see it.
           </p>
           <a href={`/login?return_to=${encodeURIComponent(`/jobs/${id}`)}`}>Sign in again</a>

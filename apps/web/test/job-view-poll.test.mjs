@@ -278,6 +278,10 @@ async function drive(serve, body, props = {}) {
         get fetchCount() {
           return fetches.length;
         },
+        get fetches() {
+          return fetches;
+        },
+        settle,
         advance: (ms) => clock.advance(dom, ms, settle),
         click: async (sel) => {
           const el = dom.find(sel);
@@ -730,6 +734,53 @@ test('default props: a 5xx between 404s also breaks the run', async () => {
       assert.equal(p.has(LAPSED), false, 'a 500 did not reset the 404 run');
     },
   );
+});
+
+// 26C fable second opinion (#646), items 2-4 and the #561 copy rule.
+test('default props: the lapsed panel is an ALERT and says the song keeps processing', async () => {
+  await drive(NF, async (p) => {
+    await lapse(p);
+    const panel = p.dom.find(LAPSED);
+    assert.equal(panel.getAttribute('role'), 'alert', 'the lapsed panel is not announced');
+    assert.match(p.text(), /your song keeps processing/);
+    assert.doesNotMatch(p.text(), /track/);
+  });
+});
+
+test('default props: a 404 retracts a stale unreachable panel, so ONE later 5xx does not bring it back', async () => {
+  await drive(
+    () => ({ status: 500 }),
+    async (p) => {
+      for (let i = 0; i < MAX_CONSECUTIVE_FAILURES - 1; i++) await p.advance(BACKOFF_POLL_MS);
+      assert.ok(p.has(UNREACHABLE), 'setup: unreachable panel should be up');
+      p.serve(NF);
+      await p.advance(SLOW_POLL_MS); // 404 #1: the server answered
+      assert.equal(p.has(UNREACHABLE), false, 'unreachable panel kept up after the server answered 404');
+      await p.advance(BACKOFF_POLL_MS * (SIGNED_IN_MISSING_CONFIRMATIONS - 1));
+      assert.ok(p.has(LAPSED), 'setup: lapsed panel should be up');
+      p.serve(() => ({ status: 500 }));
+      await p.advance(SLOW_POLL_MS); // one 5xx: run broken, lapsed panel down
+      assert.equal(p.has(LAPSED), false);
+      assert.equal(p.has(UNREACHABLE), false, 'one 5xx brought the stale unreachable panel back');
+      for (let i = 0; i < MAX_CONSECUTIVE_FAILURES - 1; i++) await p.advance(BACKOFF_POLL_MS);
+      assert.ok(p.has(UNREACHABLE), 'a fresh run of 5xx no longer reaches the unreachable panel');
+    },
+  );
+});
+
+test('default props: a new id starts a fresh 404 run, so the old lapsed panel does not carry over', async () => {
+  await drive(NF, async (p) => {
+    await lapse(p);
+    const at = p.fetchCount;
+    await p.dom.rerender(p.host, React.createElement(JobView, { id: 'job-poll-2' }));
+    await p.settle();
+    assert.equal(p.fetchCount, at + 1, 'the new id was not fetched');
+    assert.match(p.fetches.at(-1), /job-poll-2/);
+    assert.equal(p.has(LAPSED), false, 'lapsed panel carried over to a new id after ONE 404');
+    await p.advance(BACKOFF_POLL_MS * (SIGNED_IN_MISSING_CONFIRMATIONS - 1));
+    assert.ok(p.has(LAPSED), 'the new id never reached the lapsed panel');
+    assert.equal(p.dom.find(`${LAPSED} a`).getAttribute('href'), '/login?return_to=%2Fjobs%2Fjob-poll-2');
+  });
 });
 
 test('a failed job renders its own reason and stops', async () => {

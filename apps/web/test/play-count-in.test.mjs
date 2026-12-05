@@ -229,6 +229,77 @@ test('click sink: ONE AudioContext, opened and resumed synchronously by the firs
   }
 });
 
+function withStateCtx(state, resume, fn) {
+  const real = globalThis.AudioContext;
+  const made = [];
+  class Ctx {
+    constructor() { this.state = state; this.currentTime = 0; this.destination = {}; this.resumed = 0; this.oscs = 0; this.started = 0; this.stopped = 0; this.closedCalls = 0; made.push(this); }
+    resume() { this.resumed += 1; return resume(); }
+    close() { this.closedCalls += 1; return Promise.resolve(); }
+    createOscillator() { this.oscs += 1; const c = this; return { frequency: {}, connect() {}, start() { c.started += 1; }, stop() { c.stopped += 1; } }; }
+    createGain() { return { gain: { setValueAtTime() {}, exponentialRampToValueAtTime() {} }, connect() {} }; }
+  }
+  globalThis.AudioContext = Ctx;
+  try { return fn(made); } finally { if (real) globalThis.AudioContext = real; else delete globalThis.AudioContext; }
+}
+
+test('click sink: an interrupted (iOS) or suspended context is resumed on every schedule call', () => {
+  for (const st of ['interrupted', 'suspended']) {
+    withStateCtx(st, () => Promise.resolve(), (made) => {
+      const sink = createClickSink();
+      sink.schedule(0, true); sink.schedule(0.5, false);
+      assert.equal(made[0].resumed, 2, st);
+      assert.equal(made[0].oscs, 2, st);
+    });
+  }
+});
+
+test('click sink: a running or closed context is never resumed, and the click is still attempted', () => {
+  for (const st of ['running', 'closed']) {
+    withStateCtx(st, () => Promise.resolve(), (made) => {
+      const sink = createClickSink();
+      sink.schedule(0, true);
+      assert.equal(made[0].resumed, 0, st);
+      assert.equal(made[0].oscs, 1, st);
+    });
+  }
+});
+
+test('click sink: a resume() that throws or rejects does not stop the click', async () => {
+  const fails = [() => { throw new Error('sync'); }, () => Promise.reject(new Error('async'))];
+  for (const f of fails) {
+    await withStateCtx('interrupted', f, async (made) => {
+      const sink = createClickSink();
+      sink.schedule(0, true);
+      assert.equal(made[0].resumed, 1);
+      assert.equal(made[0].oscs, 1, 'click scheduled');
+      await new Promise((r) => setImmediate(r));
+    });
+  }
+});
+
+test('click sink: after resume() rejects or throws, the SAME context is kept, open, and the next click is started on it', async () => {
+  const fails = [() => Promise.reject(new Error('async')), () => { throw new Error('sync'); }];
+  for (const f of fails) {
+    await withStateCtx('interrupted', f, async (made) => {
+      const sink = createClickSink();
+      sink.schedule(0, true);
+      for (let i = 0; i < 5; i++) await Promise.resolve();
+      await new Promise((r) => setImmediate(r));
+      sink.schedule(0.5, false);
+      assert.equal(made.length, 1, 'no new context after the failure');
+      assert.equal(made[0].closedCalls, 0, 'not closed');
+      assert.equal(made[0].oscs, 2, 'second click created');
+      assert.equal(made[0].started, 2, 'second click started on the same context');
+      assert.equal(made[0].resumed, 2, 'resume is still attempted on the next call');
+      await new Promise((r) => setImmediate(r));
+      sink.schedule(1, false);
+      assert.equal(made.length, 1);
+      assert.equal(made[0].started, 3);
+    });
+  }
+});
+
 test('cancel() reports onCancel for an active count only (not on completion)', () => {
   const clock = fakeClock();
   let cancels = 0;

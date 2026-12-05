@@ -42,6 +42,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+from collections.abc import Callable
 
 import psycopg
 import sentry_sdk
@@ -49,6 +50,7 @@ import sentry_sdk
 from . import tmpdirs
 from .logger import log_structured
 from .pipeline import cut_recorded_loops
+from .shutdown import drain
 from .storage.r2_uploader import download_object, stem_download_r2_key
 
 DATABASE_URL = os.environ.get("DATABASE_URL", "")
@@ -59,14 +61,56 @@ DATABASE_URL = os.environ.get("DATABASE_URL", "")
 # six stem downloads is seconds, not minutes.
 STALE_SECONDS = int(os.environ.get("LOOP_CUT_STALE_SECONDS", "900"))
 
+# Wall-clock deadline for one cut (issue #670). The cut runs inline in `poll_loop`, so a hung
+# R2 download (botocore's read timeout is per read; a trickling connection never trips it)
+# would stall every claim, the reaper and the retention sweep. It MUST stay below
+# STALE_SECONDS, otherwise the staleness reaper could close a request this worker is still
+# legitimately cutting.
+LOOP_CUT_WALL_DEFAULT = 600.0
 
-async def claim_and_cut() -> bool:
+
+def _cut_wall_timeout() -> float:
+    """LOOP_CUT_WALL_SECONDS, or the default when unset/invalid/<=0/inf/nan/>= STALE_SECONDS.
+
+    Mirrors consumer._job_wall_timeout, plus the upper bound against STALE_SECONDS.
+    """
+    default = LOOP_CUT_WALL_DEFAULT
+    if not default < STALE_SECONDS:  # STALE lowered by env: stay strictly below it
+        default = STALE_SECONDS * 2 / 3
+    raw = os.environ.get("LOOP_CUT_WALL_SECONDS", "").strip()
+    try:
+        value = float(raw) if raw else default
+    except ValueError:
+        value = 0.0
+    if not 0 < value < STALE_SECONDS:  # also rejects nan and inf
+        log_structured("WARN", "env_float_invalid", name="LOOP_CUT_WALL_SECONDS")
+        return default
+    return value
+
+
+def _default_restart() -> None:
+    # Imported lazily: consumer imports this module, so a top-level import would be circular.
+    from .consumer import _restart_process
+
+    _restart_process()
+
+
+async def claim_and_cut(
+    restart: Callable[[], None] | None = None, wall_seconds: float | None = None
+) -> bool:
     """Claim one queued loop request and cut it. True if a request was claimed.
 
     Mirrors consumer.claim_and_run: a single UPDATE … WHERE id = (SELECT …
     FOR UPDATE SKIP LOCKED LIMIT 1) RETURNING, committed before any slow work
     starts, so the row is marked 'running' and out of every other worker's reach
     for the whole of the cut rather than only for the claiming transaction.
+
+    The cut has a wall-clock deadline (`_cut_wall_timeout`, issue #670). On expiry the request
+    is closed 'failed'/INTERNAL_ERROR (only if still 'running') and `restart` ends the process:
+    the hung worker thread cannot be killed. `restart` and `wall_seconds` are injection points
+    for tests; by default consumer._restart_process and the env/default budget are used.
+    Also bounded by the drain budget like jobs: once SIGTERM's budget runs out the request goes
+    back to 'queued' (not failed) for the next worker.
     """
     async with await psycopg.AsyncConnection.connect(DATABASE_URL) as conn:
         row = await (await conn.execute("""
@@ -86,28 +130,51 @@ async def claim_and_cut() -> bool:
 
     request_id, job_id = str(row[0]), str(row[1])
     log_structured("INFO", "loop_request_claimed", request_id=request_id, job_id=job_id)
+    budget = _cut_wall_timeout() if wall_seconds is None else wall_seconds
+    deadline = asyncio.timeout(budget)
+    drain_cap = drain.budget()
     try:
         # Every scratch dir this creates is removed when the scope ends — the
         # retained stem WAVs are user audio and must not survive the cut.
         with tmpdirs.job_scope():
-            cut = await _cut_request(job_id)
-    except Exception as exc:  # noqa: BLE001 — isolate the failure, never crash the loop
+            async with deadline, drain_cap:
+                cut = await _cut_request(job_id)
+    except TimeoutError as exc:
+        if drain_cap.expired():  # DRAIN (QA-63): out of drain budget, hand the request back
+            log_structured("WARN", "loop_request_released_for_drain", request_id=request_id)
+            await _close_if_running(request_id, "queued", 0)
+            return True
+        if not deadline.expired():  # raised BY the cut (e.g. socket.timeout): ordinary failure
+            return await _fail_request(request_id, job_id, exc)
         log_structured(
-            "ERROR",
-            "loop_request_failed",
-            request_id=request_id,
-            job_id=job_id,
-            error_type=type(exc).__name__,
-            error=str(exc)[:200],
+            "ERROR", "loop_cut_wall_timeout", request_id=request_id, job_id=job_id, budget_s=budget
         )
-        # Worth reporting: a request that fell through `cut_recorded_loops`'s own
-        # per-loop skips is something nobody anticipated.
-        sentry_sdk.capture_exception(exc)
-        await _close(request_id, "failed", 0, error_code="INTERNAL_ERROR")
+        try:
+            await _close_if_running(request_id, "failed", 0, error_code="INTERNAL_ERROR")
+        finally:  # a DB blip must not skip the restart: the hung thread still holds a slot
+            (restart or _default_restart)()
         return True
+    except Exception as exc:  # noqa: BLE001 — isolate the failure, never crash the loop
+        return await _fail_request(request_id, job_id, exc)
 
     await _close(request_id, "done", cut)
     log_structured("INFO", "loop_request_done", request_id=request_id, job_id=job_id, loops=cut)
+    return True
+
+
+async def _fail_request(request_id: str, job_id: str, exc: Exception) -> bool:
+    log_structured(
+        "ERROR",
+        "loop_request_failed",
+        request_id=request_id,
+        job_id=job_id,
+        error_type=type(exc).__name__,
+        error=str(exc)[:200],
+    )
+    # Worth reporting: a request that fell through `cut_recorded_loops`'s own
+    # per-loop skips is something nobody anticipated.
+    sentry_sdk.capture_exception(exc)
+    await _close(request_id, "failed", 0, error_code="INTERNAL_ERROR")
     return True
 
 
@@ -163,6 +230,19 @@ async def _close(
         await conn.execute(
             "UPDATE loop_requests SET status=%s, loops_cut=%s, error_code=%s, updated_at=now() "
             "WHERE id=%s",
+            (status, loops_cut, error_code, request_id),
+        )
+        await conn.commit()
+
+
+async def _close_if_running(
+    request_id: str, status: str, loops_cut: int, error_code: str | None = None
+) -> None:
+    """As `_close`, but a no-op unless the row is still 'running' (the reaper may have got there)."""
+    async with await psycopg.AsyncConnection.connect(DATABASE_URL) as conn:
+        await conn.execute(
+            "UPDATE loop_requests SET status=%s, loops_cut=%s, error_code=%s, updated_at=now() "
+            "WHERE id=%s AND status='running'",
             (status, loops_cut, error_code, request_id),
         )
         await conn.commit()

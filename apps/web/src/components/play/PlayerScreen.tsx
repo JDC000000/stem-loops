@@ -73,6 +73,7 @@ import { SetListNext } from '@/components/setlists/SetListNext';
 import { FEEDBACK_URL } from '@/components/landing/legal';
 import setStyles from '@/components/setlists/SetLists.module.css';
 import { isSetId, setHref } from '@/lib/set-lists';
+import { practiceEvents } from '@/lib/practice-events';
 
 export const DEFAULT_BACK = Object.freeze({ href: '/history', label: 'Back to song library' });
 /** Song info (P1.5): the one honest caveat about the detected facts. */
@@ -499,6 +500,10 @@ export function PlayerScreen(props: ScreenProps) {
   };
   const [hasChords, setHasChords] = useState(false);
   const onHasChords = useCallback((v: boolean) => setHasChords(v), []);
+  // KPI board: chords were shown for this song (once per song per page; lib/practice-events.ts).
+  useEffect(() => {
+    if (hasChords) practiceEvents.chordsView(jobId, chordMode);
+  }, [hasChords, chordMode, jobId]);
   const badge = hasChords ? transposeBadge(transpose) : '';
 
   // ── set lists (#322, Phase B B2) ───────────────────────────────────────────

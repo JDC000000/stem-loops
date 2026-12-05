@@ -453,6 +453,9 @@ export function PlayerScreen(props: ScreenProps) {
   const [renameOpen, setRenameOpen] = useState(false);
   const menuButton = useRef<HTMLButtonElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
+  // #742: the control that opened "All chords" (the ⋯ button for the menu item, whose own
+  // button is unmounted by the same click; the aside button otherwise).
+  const chartOpener = useRef<HTMLElement | null>(null);
   useEffect(() => {
     if (!menuOpen) return;
     const first = menuRef.current?.querySelector<HTMLElement>('button, a');
@@ -698,6 +701,7 @@ export function PlayerScreen(props: ScreenProps) {
                   type="button"
                   className={styles.menuItem}
                   onClick={() => {
+                    chartOpener.current = menuButton.current;
                     setMenuOpen(false);
                     setChartOpen(true);
                   }}
@@ -953,7 +957,14 @@ export function PlayerScreen(props: ScreenProps) {
             </div>
             {/* #498: gated like the ⋯ chord items (#496): no chords, no empty chord sheet. */}
             {hasChords ? (
-              <button type="button" className={styles.asideButton} onClick={() => setChartOpen(true)}>
+              <button
+                type="button"
+                className={styles.asideButton}
+                onClick={(e) => {
+                  chartOpener.current = e.currentTarget;
+                  setChartOpen(true);
+                }}
+              >
                 Show all chords
               </button>
             ) : null}
@@ -986,7 +997,7 @@ export function PlayerScreen(props: ScreenProps) {
         open={chartOpen}
         onClose={() => setChartOpen(false)}
         labelledBy="chart-title"
-        returnFocus={() => (desktop ? null : menuButton.current)}
+        returnFocus={() => (chartOpener.current?.isConnected ? chartOpener.current : menuButton.current)}
         testId="chart-sheet"
       >
         <div className={styles.sheetHead}>

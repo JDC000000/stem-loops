@@ -101,7 +101,7 @@ async function withStub(overrides, fn) {
 
 const quiet = () => {};
 const run = (base, opts = {}) =>
-  runSmoke({ base, expectSha: '', expectDpl: '', timeoutMs: 2000, deadlineMs: 20_000, retryDelayMs: 10, log: quiet, ...opts });
+  runSmoke({ base, expectSha: '', expectDpl: DPL, timeoutMs: 2000, deadlineMs: 20_000, retryDelayMs: 10, log: quiet, ...opts });
 const byName = (results, prefix) => results.find((r) => r.name.startsWith(prefix));
 const failsOnly = (results) => results.filter((r) => r.status === 'FAIL').map((r) => r.name);
 // 8 page/posture checks (home, headers, pricing, checkout, login, help, terms, privacy), demo list,
@@ -280,17 +280,47 @@ test('EXPECT_DPL mismatch (stale or failed build): FAIL, exit 1, NOT verified', 
   });
 });
 
-test('EXPECT_DPL unset: build check PASSes on consistency only and the Total line says NOT verified', async () => {
-  await withStub({}, async (base) => {
-    const lines = [];
-    const { results } = await run(base, { log: (l) => lines.push(l) });
-    assert.match(byName(results, 'build identity').detail, /EXPECT_DPL unset, so NOT compared/);
-    assert.match(byName(results, 'build identity').detail, /buildId TestBuild_1/);
-    assert.match(lines.at(-1), /build NOT verified \(set EXPECT_DPL\)/);
+test('EXPECT_DPL unset (audit F-V1 i): config error, exit 2, no GET sent, message says it is required', async () => {
+  await withStub({}, async (base, seen) => {
+    for (const expectDpl of ['', undefined]) {
+      const lines = [];
+      const { results, code } = await run(base, { expectDpl, log: (l) => lines.push(l) });
+      assert.equal(code, 2, String(expectDpl));
+      assert.deepEqual(results.map((r) => [r.name, r.status]), [['config', 'FAIL']]);
+      assert.match(results[0].detail, /EXPECT_DPL is required/);
+      assert.match(lines.join('\n'), /FAIL {2}config: EXPECT_DPL is required/);
+    }
+    assert.equal(seen.length, 0, 'a GET was sent without EXPECT_DPL');
   });
 });
 
-test('EXPECT_SHA set: SKIP with the no-SHA reason; exit stays 0; build still NOT verified', async () => {
+test('EXPECT_DPL is the LAST config check: a bad URL, timeout or deadline is still named first', async () => {
+  for (const [opts, want] of [
+    [{ base: null }, /SMOKE_BASE_URL is not an http\(s\) origin/],
+    [{ timeoutMs: 0 }, /SMOKE_TIMEOUT_MS must be an integer/],
+    [{ deadlineMs: -5 }, /SMOKE_DEADLINE_MS must be an integer/],
+  ]) {
+    const { results, code } = await runSmoke({ base: 'http://127.0.0.1:9', expectDpl: '', log: quiet, ...opts });
+    assert.equal(code, 2, JSON.stringify(opts));
+    assert.equal(results.length, 1);
+    assert.match(results[0].detail, want, JSON.stringify(opts));
+    assert.doesNotMatch(results[0].detail, /EXPECT_DPL/);
+  }
+  // subprocess: an unusable SMOKE_BASE_URL with EXPECT_DPL unset names the URL, not EXPECT_DPL
+  const r = await runScript(SCRIPT, { SMOKE_BASE_URL: 'ftp://stem-loops.com' });
+  assert.equal(r.code, 2, r.out);
+  assert.match(r.out, /FAIL {2}config: SMOKE_BASE_URL is not an http\(s\) origin/);
+  assert.doesNotMatch(r.out, /EXPECT_DPL is required/);
+});
+
+test('build identity detail carries the buildId', async () => {
+  await withStub({}, async (base) => {
+    const { results } = await run(base);
+    assert.match(byName(results, 'build identity').detail, /buildId TestBuild_1/);
+  });
+});
+
+test('EXPECT_SHA set: SKIP with the no-SHA reason; exit stays 0; only EXPECT_DPL verifies the build', async () => {
   await withStub({}, async (base) => {
     const lines = [];
     const { results, code } = await run(base, { expectSha: '75ea4e9abcdef', log: (l) => lines.push(l) });
@@ -298,7 +328,11 @@ test('EXPECT_SHA set: SKIP with the no-SHA reason; exit stays 0; build still NOT
     const r = byName(results, 'deployed SHA');
     assert.equal(r.status, 'SKIP');
     assert.equal(r.detail, NO_SHA_REASON);
-    assert.match(lines.at(-1), /1 SKIP.*NOT verified/);
+    assert.match(lines.at(-1), new RegExp(`1 SKIP.*build VERIFIED \\(${DPL}\\)`));
+    // EXPECT_SHA cannot stand in for EXPECT_DPL
+    const alone = await run(base, { expectSha: '75ea4e9abcdef', expectDpl: '' });
+    assert.equal(alone.code, 2);
+    assert.match(alone.results[0].detail, /EXPECT_DPL is required/);
   });
 });
 
@@ -396,9 +430,10 @@ test('config errors exit 2 and never echo the rejected value', async () => {
     { timeoutMs: Number.NaN },
     { deadlineMs: -5 },
     { deadlineMs: 1e9 },
+    { expectDpl: '' },
   ]) {
     const lines = [];
-    const { code } = await runSmoke({ base: 'http://127.0.0.1:9', log: (l) => lines.push(l), ...opts });
+    const { code } = await runSmoke({ base: 'http://127.0.0.1:9', expectDpl: DPL, log: (l) => lines.push(l), ...opts });
     assert.equal(code, 2, JSON.stringify(opts));
     assert.ok(!lines.join('\n').includes('not-a-dpl'), 'echoed EXPECT_DPL');
   }
@@ -448,14 +483,25 @@ test('subprocess: SMOKE_BASE_URL override (trailing slash) is the target; EXPECT
 
 test('subprocess: one failure gives exit 1; bad config gives exit 2', async () => {
   await withStub({ '/terms': [500, {}, ''] }, async (base) => {
-    const r = await runScript(SCRIPT, { SMOKE_BASE_URL: base, SMOKE_TIMEOUT_MS: '2000' });
+    const r = await runScript(SCRIPT, { SMOKE_BASE_URL: base, SMOKE_TIMEOUT_MS: '2000', EXPECT_DPL: DPL });
     assert.equal(r.code, 1, r.out);
     assert.match(r.out, /FAIL {2}terms \/terms: GET \/terms: HTTP 500/);
   });
-  for (const env of [{ SMOKE_BASE_URL: 'ftp://stem-loops.com' }, { EXPECT_DPL: 'abc' }, { SMOKE_TIMEOUT_MS: '1e13' }]) {
+  for (const env of [{ SMOKE_BASE_URL: 'ftp://stem-loops.com', EXPECT_DPL: DPL }, { EXPECT_DPL: 'abc' }, { SMOKE_TIMEOUT_MS: '1e13', EXPECT_DPL: DPL }]) {
     const bad = await runScript(SCRIPT, env);
     assert.equal(bad.code, 2, `${JSON.stringify(env)}: ${bad.out}`);
   }
+});
+
+test('subprocess: EXPECT_DPL unset or empty -> exit 2 with a clear message, no GET', async () => {
+  await withStub({}, async (base, seen) => {
+    for (const env of [{ SMOKE_BASE_URL: base }, { SMOKE_BASE_URL: base, EXPECT_DPL: '' }]) {
+      const r = await runScript(SCRIPT, { SMOKE_TIMEOUT_MS: '2000', ...env });
+      assert.equal(r.code, 2, r.out);
+      assert.match(r.out, /FAIL {2}config: EXPECT_DPL is required/);
+    }
+    assert.equal(seen.length, 0);
+  });
 });
 
 test('subprocess through a SYMLINKED path still runs every check (R1 B1): dead target -> exit 1', async () => {
@@ -466,13 +512,13 @@ test('subprocess through a SYMLINKED path still runs every check (R1 B1): dead t
     const fileLink = join(dir, 'smoke.mjs');
     symlinkSync(SCRIPT, fileLink); // and a symlinked file
     for (const script of [join(linkDir, 'smoke_prod_web.mjs'), fileLink]) {
-      const r = await runScript(script, { SMOKE_BASE_URL: 'http://127.0.0.1:9', SMOKE_TIMEOUT_MS: '500', SMOKE_DEADLINE_MS: '5000' });
+      const r = await runScript(script, { SMOKE_BASE_URL: 'http://127.0.0.1:9', SMOKE_TIMEOUT_MS: '500', SMOKE_DEADLINE_MS: '5000', EXPECT_DPL: DPL });
       assert.equal(r.code, 1, `${script}: ${r.out}`);
       assert.match(r.out, /FAIL {2}home \//);
       assert.match(r.out, /Total: 0 PASS, \d+ FAIL/);
     }
     await withStub({}, async (base) => {
-      const r = await runScript(join(linkDir, 'smoke_prod_web.mjs'), { SMOKE_BASE_URL: base, SMOKE_TIMEOUT_MS: '2000' });
+      const r = await runScript(join(linkDir, 'smoke_prod_web.mjs'), { SMOKE_BASE_URL: base, SMOKE_TIMEOUT_MS: '2000', EXPECT_DPL: DPL });
       assert.equal(r.code, 0, r.out);
       assert.match(r.out, new RegExp(`Total: ${N_CHECKS} PASS`));
     });

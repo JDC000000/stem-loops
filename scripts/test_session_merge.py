@@ -18,7 +18,7 @@ SHA = "0123456789abcdef0123456789abcdef01234567"
 REAL_DATE = subprocess.run(["bash", "-c", "command -v date"], capture_output=True, text=True).stdout.strip()
 
 GH_STUB = r'''#!/usr/bin/env python3
-import json, os, subprocess, sys
+import json, os, signal, subprocess, sys
 st_path = os.environ["GH_STATE"]
 st = json.load(open(st_path))
 a = sys.argv[1:]
@@ -87,6 +87,9 @@ if path == R + "rules/branches/v3/main" and method == "GET":
     out([{"type": "deletion"}, {"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": x} for x in ctx]}}])
 if path == R + "git/ref/heads/v3/main" and method == "GET":
     if st.get("fail_main_ref"): fail("HTTP 404: Not Found")
+    if st.get("fail_main_after_dry2") and os.path.exists(st_path + ".gate.log") and len(open(st_path + ".gate.log").read().splitlines()) >= 2 \
+            and not merged:
+        fail("HTTP 404: Not Found")
     if st.get("move_main_after_dry") and os.path.exists(st_path + ".gate.log") and not merged:
         out({"object": {"sha": "f" * 40}})
     if st.get("move_main_after_dry2") and os.path.exists(st_path + ".gate.log") and len(open(st_path + ".gate.log").read().splitlines()) >= 2 \
@@ -144,11 +147,17 @@ if st.get("tail"):
         if st.get("q_enable_fail"): fail("HTTP 422: auto-merge refused")
         st["auto"] = True; out({"enabled": True})
     if path == R + "pulls/500/ccr/auto_merge" and method == "DELETE":
-        st["q_deletes"] = st.get("q_deletes", 0) + 1; st["auto"] = False
+        st["q_deletes"] = st.get("q_deletes", 0) + 1
+        if st.get("q_delete_fail"): fail("HTTP 422: cannot disable auto-merge")
+        st["auto"] = False
         if st.get("queue") == "merge_on_delete": open(st_path + ".merged", "w").close()
         out({})
     if path == R + "pulls/500" and method == "GET":
         head, state, q = HEAD, "open", st.get("queue")
+        gl = open(st_path + ".gate.log").read().splitlines() if os.path.exists(st_path + ".gate.log") else []
+        if not st.get("auto") and not st.get("q_puts") and len(gl) >= 2:   # the pre-PUT head re-read (v2.2.1)
+            if st.get("fail_pr_before_put"): fail("HTTP 404: Not Found")
+            if st.get("move_head_before_put"): head = UPD
         if st.get("auto") and q:
             st["qpolls"] = st.get("qpolls", 0) + 1
             if st["qpolls"] >= 3:
@@ -156,12 +165,35 @@ if st.get("tail"):
                 if q == "dequeue": st["auto"] = False
                 if q == "close": st["closed"] = True
                 if q == "move_head": st["moved_head"] = True
+            # on_poll {"<n>": {...}}: at poll n, merge the dict into the state; "_clock" sets the fake clock, "_inject" adds a #414
+            # comment, "_kill" SIGTERMs the session-merge.sh run (its outermost bash), "_fail" makes this read fail (HTTP 404)
+            ev = st.get("on_poll", {}).pop(str(st["qpolls"]), None) or {}
+            for k, v in ev.items():
+                if not k.startswith("_"): st[k] = v
+            if "_clock" in ev: open(os.environ["FAKE_CLOCK"], "w").write(str(ev["_clock"]))
+            if "_inject" in ev:
+                st["comments"].append({"id": 9500 + len(st["comments"]), "created_at": "2026-11-26T17:05:00Z", "body": ev["_inject"]})
+            if "_kill" in ev:
+                pid, top = os.getppid(), None
+                while pid > 1:   # the run and its subshells share one cmdline; the first ancestor without it ends the chain
+                    try:
+                        if b"session-merge.sh" in open(f"/proc/{pid}/cmdline", "rb").read(): top = pid
+                        elif top: break
+                        pid = int(open(f"/proc/{pid}/stat").read().rsplit(")", 1)[1].split()[1])
+                    except OSError:
+                        break
+                os.kill(top, signal.SIGTERM)
+            if "_fail" in ev: fail("HTTP 404: Not Found")
         if st.get("closed"): state = "closed"
         if st.get("moved_head"): head = UPD
         merged = os.path.exists(st_path + ".merged")
-        out({"head": {"sha": head}, "merged": merged, "merge_commit_sha": MERGE if merged else ("e" * 40 if state == "open" else None),
+        auto = bool(st.get("auto"))
+        if auto and st.get("auto_null_polls", 0) >= st.get("qpolls", 0): auto = False   # REST auto_merge null for the first n polls
+        msha = MERGE if merged else ("e" * 40 if state == "open" else None)
+        if merged and st.get("null_sha_reads", 0) > 0: st["null_sha_reads"] -= 1; msha = None
+        out({"head": {"sha": head}, "merged": merged, "merge_commit_sha": msha,
              "title": st.get("pr_title", "scripts: x"), "state": "closed" if merged else state,
-             "auto_merge": {"merge_method": "squash"} if st.get("auto") else None})
+             "auto_merge": {"merge_method": "squash"} if auto else None})
     if path.startswith(R + "compare/v3/main..."): out({"behind_by": st.get("behind_after_wait", 0) if HEAD in st.get("ci_reads", []) else 0})
     if path == R + "issues/500/comments" and method == "POST":
         st.setdefault("pr_posts", []).append(fields["body"]); out({"id": 1})
@@ -176,6 +208,13 @@ fail("HTTP 422: stub refuses " + method + " " + path)
 DATE_STUB = '''#!/usr/bin/env bash
 for x in "$@"; do case "$x" in -d|-d*|--date*) exec "$REAL_DATE" "$@";; esac; done
 exec "$REAL_DATE" -d "@$(cat "$FAKE_CLOCK")" "$@"
+'''
+
+# sleep never sleeps: it logs its argument (v2.2.1 tests count the queue poll interval) and, with SLEEP_ADV=1, advances the fake clock
+SLEEP_STUB = '''#!/bin/sh
+[ -n "${GH_STATE:-}" ] && echo "$1" >> "$GH_STATE.sleep.log"
+[ -n "${SLEEP_ADV:-}" ] && echo $(( $(cat "$FAKE_CLOCK") + ${1%.*} )) > "$FAKE_CLOCK"
+exit 0
 '''
 
 GIT_STUB = '''#!/usr/bin/env bash
@@ -221,7 +260,7 @@ class Harness(unittest.TestCase):
         self.tmp = tempfile.mkdtemp()
         b = os.path.join(self.tmp, "bin")
         os.mkdir(b)
-        for name, body in (("gh", GH_STUB), ("date", DATE_STUB), ("sleep", "#!/bin/sh\nexit 0\n"), ("git", GIT_STUB)):
+        for name, body in (("gh", GH_STUB), ("date", DATE_STUB), ("sleep", SLEEP_STUB), ("git", GIT_STUB)):
             p = os.path.join(b, name)
             with open(p, "w") as f:
                 f.write(body)
@@ -262,7 +301,7 @@ class Harness(unittest.TestCase):
             f.write(str(now))
         env = {k: v for k, v in os.environ.items()
                if k not in ("ALLOW_WINDOW", "BLOCKER", "ACK_SINCE", "JON_ROW", "REDFIX", "MAINCI_WATCH", "BASE_WAIT_SECS",
-                            "MERGE_MODE", "QUEUE_WAIT_SECS")}
+                            "MERGE_MODE", "QUEUE_WAIT_SECS", "OR4_REPO", "OR4_TEST", "OR4_LIB", "SLEEP_ADV")}
         env.update(PATH=self.bin + os.pathsep + env["PATH"], GH_STATE=self.state, FAKE_CLOCK=self.clock, REAL_DATE=REAL_DATE,
                    BASH_ENV=self.bash_env, TEST_CLONE=self.clone,
                    SESSION_TAG=tag, BASE=os.path.join(self.tmp, "base"))
@@ -592,7 +631,7 @@ class TailBase(Harness):
 
     def go(self, extra=None, **st):
         # v2.0: these tests keep the foreground main-CI watch (MAINCI_WATCH=fg); BackgroundWatch covers the default
-        for ext in (".merged", ".gate.log", ".git.log", ".dry2", ".dry2rc"):  # each go() starts unmerged
+        for ext in (".merged", ".gate.log", ".git.log", ".dry2", ".dry2rc", ".sleep.log"):  # each go() starts unmerged
             if os.path.exists(self.state + ext):
                 os.remove(self.state + ext)
         return self.run_sm("23B", self.NOW, tail=True, extra={"MAINCI_WATCH": "fg", **(extra or {})}, **st)
@@ -1204,7 +1243,10 @@ class QueueMode(TailBase):
         c = self.calls(); put = self.amc("PUT")[0]
         last = lambda pred: max(i for i, x in enumerate(c) if pred(x))
         self.assertLess(last(lambda x: x == "POST repos/JDC000000/stem-loops/issues/500/comments"), put)   # reviews + DRY_RUN posted
-        self.assertLess(last(lambda x: x == "GET repos/JDC000000/stem-loops/git/ref/heads/v3/main"), put)  # main re-read last
+        c = c[:put]   # v2.2.1: the poll re-reads #414 / v3/main after the PUT; only the pre-PUT order matters here
+        self.assertLess(last(lambda x: x == "GET repos/JDC000000/stem-loops/git/ref/heads/v3/main"), put)  # main re-read
+        self.assertEqual(c[-1], "GET repos/JDC000000/stem-loops/pulls/500")   # v2.2.1: the PR head re-read is the last call before the PUT
+        self.assertLess(last(lambda x: x == "GET repos/JDC000000/stem-loops/git/ref/heads/v3/main"), len(c) - 1)
         self.assertLess(last(lambda x: "/check-runs" in x and "c" * 40 in x), put)                     # base gate
         self.assertLess(last(lambda x: x.startswith("GET repos/JDC000000/stem-loops/issues/414/comments")), put)  # ACK guard
         self.assertLess(c.index("POST repos/JDC000000/stem-loops/pulls/500/ccr/ready_for_review"), put)
@@ -1252,16 +1294,33 @@ class QueueMode(TailBase):
                 self.assertEqual(self.posts[-2], "RELEASE 23B #500 merged bbbbbbb")
 
     def test_timeout_deletes_and_exits_16(self):
-        p = self.go(Q, queue="stay")
+        # QUEUE_WAIT_SECS=100: 6 polls, 5 sleeps of exactly 20 s (the default 2700 is pinned by test_default_wait_pinned_by_slot_edge)
+        p = self.go({**Q, "QUEUE_WAIT_SECS": "100"}, queue="stay")
         self.assertEqual(p.returncode, 16, p.stdout + p.stderr)
         self.assertEqual(len(self.amc("DELETE")), 1)
         self.assertLess(self.amc("PUT")[0], self.amc("DELETE")[0])
-        self.assertEqual(self.posts[-1], "RELEASE 23B #500 not merged (queue: not merged within 2700s (QUEUE_WAIT_SECS); auto-merge disabled)")
-        self.assertEqual(self.st["qpolls"], 2700 // 20 + 1)          # 136 polls while enqueued (the post-DELETE re-read is not)
-        p = self.go({**Q, "QUEUE_WAIT_SECS": "100"}, queue="stay")
+        self.assertEqual(self.posts[-1], "RELEASE 23B #500 not merged (queue: not merged within 100s (QUEUE_WAIT_SECS); auto-merge disabled)")
+        self.assertEqual(self.st["qpolls"], 6)          # polls while enqueued (the post-DELETE re-read is not)
+        self.assertEqual(self.sleeps(), ["20"] * 5)
+        p = self.go({**Q, "QUEUE_WAIT_SECS": "60"}, queue="stay")
         self.assertEqual(p.returncode, 16, p.stdout + p.stderr)
-        self.assertEqual(self.st["qpolls"], 6)
-        self.assertIn("within 100s", self.posts[-1])
+        self.assertEqual((self.st["qpolls"], self.sleeps()), (4, ["20"] * 3))
+        self.assertIn("within 60s", self.posts[-1])
+
+    def sleeps(self):
+        # sleeps after the PUT (the queue poll); the tail's other sleeps (claim 3 s, fg watch 30 s) come before / after the poll
+        return [x for x in self.side(".sleep.log") if x == "20"]
+
+    def test_default_wait_pinned_by_slot_edge(self):
+        # the default wait 2700 s + 60 s from 17:14:00 ends exactly at the 18:00Z DEPLOY slot ([start, end): allowed); 1 s later it crosses
+        self.NOW = at("17:14")
+        p = self.go(Q, queue="merge")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.NOW = at("17:14") + 1
+        p = self.go(Q, queue="merge")
+        self.assertEqual(p.returncode, 3, p.stdout + p.stderr)
+        self.assertEqual(self.amc("PUT"), [])
+        self.assertEqual(self.posts[-1], "RELEASE 23B #500 not merged (queue wait would cross: DEPLOY slot 2026-11-26T18:00Z–18:30Z)")
 
     def test_dequeued_closed_or_head_moved_exit_17(self):
         for q, why in (("dequeue", "dequeued (auto-merge off)"), ("close", "closed without merge"),
@@ -1291,11 +1350,171 @@ class QueueMode(TailBase):
                 self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
                 self.assertEqual(self.posts, [])
 
+    # ---- v2.2.1 (R1 fixes) ----
+    def assertAborted(self, p, rc, why, deletes=1):
+        self.assertEqual(p.returncode, rc, p.stdout + p.stderr)
+        self.assertEqual(len(self.amc("DELETE")), deletes, self.calls())
+        self.assertLess(self.amc("PUT")[0], self.amc("DELETE")[0])
+        self.assertEqual(self.posts[-1], f"RELEASE 23B #500 not merged (queue: {why}; auto-merge disabled)")
+
+    def test_trap_deletes_when_killed_mid_poll(self):
+        p = self.go(Q, queue="stay", on_poll={"2": {"_kill": 1}})
+        self.assertEqual(p.returncode, -15, p.stdout + p.stderr)   # bash runs the EXIT trap, then dies of the SIGTERM
+        self.assertEqual(len(self.amc("DELETE")), 1, self.calls())
+        self.assertLess(self.amc("PUT")[0], self.amc("DELETE")[0])
+        self.assertEqual(self.posts[-1], "RELEASE 23B #500 not merged (aborted)")
+        c = self.calls()
+        self.assertLess(self.amc("DELETE")[0], max(i for i, x in enumerate(c) if x == "POST repos/JDC000000/stem-loops/issues/414/comments"))
+
+    def test_delete_failure_exits_18_and_trap_retries(self):
+        p = self.go({**Q, "QUEUE_WAIT_SECS": "40"}, queue="stay", q_delete_fail=True)
+        self.assertEqual(p.returncode, 18, p.stdout + p.stderr)
+        self.assertEqual(self.posts[-1], "RELEASE 23B #500 not merged (queue: not merged within 40s (QUEUE_WAIT_SECS); "
+                                         "DELETE ccr/auto_merge FAILED: disable auto-merge by hand)")
+        self.assertEqual(len(self.amc("DELETE")), 2)   # the explicit DELETE, then the trap's (QUEUED stays 1)
+        self.assertIn("DELETE ccr/auto_merge FAILED", p.stdout + p.stderr)
+        # enable failed AND the DELETE failed: the PR may be enqueued → 18, not 8
+        p = self.go(Q, queue="merge", q_enable_fail=True, q_delete_fail=True)
+        self.assertEqual(p.returncode, 18, p.stdout + p.stderr)
+        self.assertEqual(self.posts[-1], "RELEASE 23B #500 not merged (auto-merge enable failed; DELETE ccr/auto_merge FAILED: "
+                                         "disable auto-merge by hand)")
+        # N4: a refused DELETE on a closed PR leaves nothing enqueued → 17, one DELETE
+        p = self.go(Q, queue="close", q_delete_fail=True)
+        self.assertAborted(p, 17, "closed without merge")
+
+    def test_poll_read_error_is_skipped(self):
+        p = self.go(Q, queue="merge", on_poll={"1": {"_fail": 1}})
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(self.posts[-2], "RELEASE 23B #500 merged bbbbbbb")
+        self.assertEqual(self.amc("DELETE"), [])
+
+    def test_no_put_when_main_unreadable_before_enqueue(self):
+        p = self.go(Q, queue="merge", fail_main_after_dry2=True)
+        self.assertEqual(p.returncode, 14, p.stdout + p.stderr)
+        self.assertEqual(self.amc("PUT"), [])
+        self.assertEqual(self.posts[-1], "RELEASE 23B #500 not merged (v3/main head unreadable before the enqueue)")
+
+    def test_pr_head_reread_right_before_put(self):
+        p = self.go(Q, queue="merge", move_head_before_put=True)
+        self.assertEqual(p.returncode, 17, p.stdout + p.stderr)
+        self.assertEqual(self.amc("PUT") + self.amc("DELETE"), [])
+        self.assertEqual(self.posts[-1], "RELEASE 23B #500 not merged (PR head moved aaaaaaa → ddddddd before the enqueue)")
+        p = self.go(Q, queue="merge", fail_pr_before_put=True)
+        self.assertEqual(p.returncode, 11, p.stdout + p.stderr)
+        self.assertEqual(self.amc("PUT"), [])
+        self.assertEqual(self.posts[-1], "RELEASE 23B #500 not merged (PR head unreadable before the enqueue)")
+
+    def test_or4_test_seam_refused_in_queue_mode(self):
+        for env in ({"OR4_TEST": "1"}, {"OR4_REPO": "/tmp/x", "OR4_TEST": "1"}, {"OR4_LIB": "1"}):
+            with self.subTest(env=env):
+                p = self.go({**Q, **env}, queue="merge")
+                self.assertEqual(p.returncode, 7, p.stdout + p.stderr)
+                self.assertEqual(self.amc("PUT"), [])
+                self.assertEqual(len(self.side(".gate.log")), 1)   # refused before DRY_RUN 2
+                self.assertEqual(self.posts[-1], "RELEASE 23B #500 not merged (OR4_REPO/OR4_TEST/OR4_LIB set: test seam refused in queue mode)")
+
+    def test_merge_mode_values_strict(self):
+        for v in ("restful", "queuex", "xqueue", "rest ", ""):
+            with self.subTest(v=v):
+                p = self.go({"MERGE_MODE": v}, queue="merge")
+                self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+                self.assertEqual(self.posts, [])
+
+    def test_queue_runs_keep_jon_row_and_redfix(self):
+        p = self.go({**Q, "JON_ROW": "140"}, queue="merge")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        gl = self.side(".gate.log")
+        self.assertEqual(len(gl), 2, gl)
+        self.assertTrue(all(x.startswith("DRY_RUN=1 JON_ROW=140 JON_PR=500 500 ") for x in gl), gl)
+        # REDFIX: a red base is waived at the claim, the merge step AND every poll; still queue (two DRY_RUNs, one PUT)
+        p = self.go({**Q, "REDFIX": "c" * 40, "JON_ROW": "140"}, queue="merge", base_ci="red", pr_title='Revert "x"')
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        gl = self.side(".gate.log")
+        self.assertEqual(len(gl), 2, gl)
+        self.assertTrue(all(x.startswith("DRY_RUN=1 JON_ROW=140 JON_PR=500 500 ") for x in gl), gl)
+        self.assertEqual(len(self.amc("PUT")), 1)
+        self.assertEqual(self.posts[-2], "RELEASE 23B #500 merged bbbbbbb")
+
+    def test_auto_merge_null_before_first_seen(self):
+        # N1: null on the first polls is not a dequeue (GitHub may set it late); merged at poll 3 → 0
+        p = self.go(Q, queue="merge", auto_null_polls=2)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(self.amc("DELETE"), [])
+        # never seen non-null: a dequeue from poll QNULL_POLLS (index 3 = the 4th poll) on
+        p = self.go(Q, queue="stay", auto_null_polls=99)
+        self.assertAborted(p, 17, "dequeued (auto-merge off)")
+        self.assertEqual(self.st["qpolls"], 4)
+
+    def test_merged_without_merge_sha(self):
+        p = self.go(Q, queue="merge", null_sha_reads=1)      # the re-read finds it
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(self.posts[-2], "RELEASE 23B #500 merged bbbbbbb")
+        p = self.go(Q, queue="merge", null_sha_reads=99)
+        self.assertEqual(p.returncode, 10, p.stdout + p.stderr)
+        self.assertEqual(self.amc("DELETE"), [])
+        self.assertTrue(self.posts[-1].startswith("RELEASE 23B #500 merged (merge sha unreadable; run: "), self.posts)
+
+    def test_enqueue_refused_when_wait_crosses_protocol(self):
+        p = self.go({**Q, "QUEUE_WAIT_SECS": "3600"}, queue="merge")
+        self.assertEqual(p.returncode, 3, p.stdout + p.stderr)
+        self.assertEqual(self.amc("PUT"), [])
+        self.assertIn("queue wait would cross: DEPLOY slot", self.posts[-1])
+        self.NOW = ts("2026-12-18T23:30:00Z")   # claim ok (after the 23:00 slot); the 45-min wait crosses PROTOCOL_VALID_TO
+        p = self.go(Q, queue="merge")
+        self.assertEqual(p.returncode, 3, p.stdout + p.stderr)
+        self.assertEqual(self.amc("PUT"), [])
+        self.assertEqual(self.posts[-1], "RELEASE 23B #500 not merged (queue wait would cross: PROTOCOL 2026-11-28 expiry at 2026-12-19T00:00:00Z)")
+
+    def test_every_poll_rechecks_the_protocol(self):
+        cases = [
+            ({"_clock": at("18:00")}, 3, "protocol while queued: DEPLOY slot 2026-11-26T18:00Z–18:30Z"),
+            ({"_clock": ts("2026-12-19T00:00:00Z")}, 3, "protocol while queued: PROTOCOL 2026-11-28 expired at 2026-12-19T00:00:00Z "
+                                                         "(renew the CONFIG section by PR)"),
+            ({"_clock": ts("2026-11-30T02:00:00Z")}, 3, "freeze while queued"),
+            ({"_inject": "NOTE 23A hold merges"}, 13, "unread #414 note while queued"),
+            ({"base_ci": "red"}, 15, "v3/main ccccccc RED while queued"),
+            ({"_inject": f"MAINCI 23A {'c' * 40} RED x"}, 15, "v3/main ccccccc RED while queued"),
+            ({"fail_414": True}, 11, "#414 unreadable while queued"),
+            ({"fail_main_ref": True}, 11, "v3/main head unreadable while queued"),
+        ]
+        for ev, rc, why in cases:
+            with self.subTest(ev=ev):
+                p = self.go(Q, queue="stay", on_poll={"2": ev})
+                self.assertAborted(p, rc, why)
+                self.assertEqual(self.st["qpolls"], 2)
+
+    def test_claim_renewed_while_queued(self):
+        # claim until 17:40Z; at 17:39 (< 2 min left) a new CLAIM is posted, capped at the queue deadline + 60 s (17:00 + 2700 + 60)
+        p = self.go(Q, queue="merge", on_poll={"2": {"_clock": at("17:39")}})
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        claims = [x for x in self.posts if x.startswith("CLAIM ")]
+        self.assertEqual(claims, ["CLAIM 23B #500 until 2026-11-26T17:40Z", "CLAIM 23B #500 until 2026-11-26T17:46:00Z"])
+        # renewal refused when another session's claim is live
+        p = self.go(Q, queue="stay", on_poll={"2": {"_clock": at("17:39"), "_inject": "CLAIM 23A #600 until 18:30Z"}})
+        self.assertAborted(p, 3, "claim not renewed, another is live: CLAIM 23A #600 until 18:30Z")
+        # no renewal when the claim outlasts the wait (17:00 + 100 s); the 17:39 clock is past the deadline → timeout after that poll
+        p = self.go({**Q, "QUEUE_WAIT_SECS": "100"}, queue="stay", on_poll={"2": {"_clock": at("17:39")}})
+        self.assertEqual(p.returncode, 16, p.stdout + p.stderr)
+        self.assertEqual(len([x for x in self.posts if x.startswith("CLAIM ")]), 1)
+        self.assertEqual(self.st["qpolls"], 2)
+
+    def test_clock_advancing_sleep_renews_claim_and_stops_at_deadline(self):
+        # SLEEP_ADV: every sleep advances the fake clock (the claim's 3 s too: the PUT is at 17:00:03). Poll 2 jumps to 17:38:23 (claim
+        # until 17:40Z: < 2 min left) → one renewal (until 17:46:03Z = deadline + 60 s); the wait then ends at the 17:45:03Z deadline
+        # (20 more sleeps), not after QW/20 + 1 polls
+        p = self.go({**Q, "SLEEP_ADV": "1"}, queue="stay", on_poll={"2": {"_clock": at("17:38") + 23}})
+        self.assertEqual(p.returncode, 16, p.stdout + p.stderr)
+        claims = [x for x in self.posts if x.startswith("CLAIM ")]
+        self.assertEqual(claims, ["CLAIM 23B #500 until 2026-11-26T17:40Z", "CLAIM 23B #500 until 2026-11-26T17:46:03Z"])
+        self.assertEqual(self.st["qpolls"], 21)
+        self.assertEqual(self.sleeps(), ["20"] * 21)
+        self.assertEqual(len(self.amc("DELETE")), 1)
+
     def test_header_documents_v22(self):
         src = open(SCRIPT).read()
         self.assertIn("session-merge.sh v2.2", src.splitlines()[1])
         self.assertIn("DEFAULT_MERGE_MODE=rest ", src)
-        for x in ("16 (v2.2, queue)", "17 (v2.2, queue)", "FLIP THE DEFAULT"):
+        for x in ("16 (v2.2, queue)", "17 (v2.2, queue)", "18 (v2.2.1, queue) not merged and DELETE ccr/auto_merge FAILED", "FLIP THE DEFAULT"):
             self.assertIn(x, src)
 
 

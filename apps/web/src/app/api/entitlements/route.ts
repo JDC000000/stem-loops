@@ -27,6 +27,7 @@ import {
   type EntitlementSnapshot,
 } from '@/lib/billing/entitlements';
 import { db } from '@/lib/db';
+import { entitlementMessage } from '@/lib/error-copy';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -85,7 +86,7 @@ export async function GET(_req: NextRequest) {
   } catch (err) {
     if (err instanceof EntitlementError) {
       return NextResponse.json(
-        { error: err.message, code: err.errorCopyKey },
+        { error: entitlementMessage(err.code, err.message), code: err.errorCopyKey },
         { status: err.status, headers: NO_STORE },
       );
     }

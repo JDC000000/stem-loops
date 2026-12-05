@@ -12,6 +12,8 @@
 // Chromium with JOURNEY_SUITE=ios runs the iPhone journeys with the same iPhone 15 viewport/UA
 // on Chromium's engine: that proves the journeys' own logic where WebKit is not installed.
 
+import { shardOf } from './shard.mjs';
+
 export const ENGINES = Object.freeze(['chromium', 'webkit']);
 export const IPHONE_DEVICE = 'iPhone 15';
 
@@ -59,12 +61,22 @@ export function resolveSuite(env = {}, engine = resolveEngine(env)) {
   return v;
 }
 
-/** Ids to run: the suite filtered by the CLI's id prefixes (none = the whole suite). */
-export function selectJourneys(suite, prefixes = []) {
+/**
+ * Ids to run: the suite filtered by the CLI's id prefixes (none = the whole suite), or -- with
+ * `shard` ({ index, total } from shard.mjs parseShard(JOURNEY_SHARD)) -- that shard's share of
+ * the whole suite. A shard is NOT partial: it is one runner's part of a full CI run, and the
+ * aggregator (shard.mjs aggregateShards) is what checks the parts add up to the whole. Prefixes
+ * and a shard together are ambiguous and throw.
+ */
+export function selectJourneys(suite, prefixes = [], shard = null) {
   const all = SUITES[suite];
   if (!all) throw new Error(`unknown suite "${suite}"`);
+  if (shard) {
+    if (prefixes.length) throw new Error('JOURNEY_SHARD and journey id prefixes cannot be combined');
+    return { all: [...all], selected: shardOf([...all], shard), partial: false, shard };
+  }
   const selected = prefixes.length ? all.filter((id) => prefixes.some((w) => id.startsWith(w))) : [...all];
-  return { all: [...all], selected, partial: selected.length !== all.length };
+  return { all: [...all], selected, partial: selected.length !== all.length, shard: null };
 }
 
 /** browserType.launch() options. Chromium keeps its exact pre-T1a flags. */

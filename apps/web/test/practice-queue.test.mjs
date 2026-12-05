@@ -1,6 +1,7 @@
 // The page queue for the practice events (lib/practice-queue.ts): synchronous enqueue, closed
-// list, batches of 20 by navigator.sendBeacon to /api/events on pagehide and every 30 s, bounded,
-// and never throwing. Timers, the beacon and pagehide are captured, never slept on.
+// list, batches of 20 by navigator.sendBeacon to /api/events on pagehide, on the page becoming
+// hidden and every 30 s, bounded, and never throwing. Timers, the beacon and the page hooks are
+// captured, never slept on.
 import { test, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildModuleGraph } from './helpers/module-graph.mjs';
@@ -118,7 +119,7 @@ test('enqueue never throws, even if starting the tick fails', () => {
   assert.doesNotThrow(() => q.enqueue('loop_set', null));
 });
 
-test('production defaults: navigator.sendBeacon, setInterval 30 s, window pagehide (nothing injected)', () => {
+test('production defaults: navigator.sendBeacon, setInterval 30 s, window pagehide, document hidden (nothing injected)', () => {
   const beacons = [];
   const listeners = [];
   const savedNav = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
@@ -126,7 +127,9 @@ test('production defaults: navigator.sendBeacon, setInterval 30 s, window pagehi
     value: { sendBeacon: (url, body) => { beacons.push([url, JSON.parse(body)]); return true; } },
     configurable: true,
   });
+  const docListeners = [];
   globalThis.window = { addEventListener: (type, cb) => listeners.push([type, cb]) };
+  globalThis.document = { visibilityState: 'visible', addEventListener: (type, cb) => docListeners.push([type, cb]) };
   mock.timers.enable({ apis: ['setInterval'] });
   try {
     const q = PQ.createPracticeQueue();
@@ -139,9 +142,21 @@ test('production defaults: navigator.sendBeacon, setInterval 30 s, window pagehi
     q.enqueue('loop_set', null);
     listeners[0][1]();
     assert.deepEqual(beacons[1], ['/api/events', { events: [{ name: 'loop_set', prop: null }] }]);
+    // The page going out of sight flushes too (iOS may never fire pagehide for a discarded tab).
+    assert.deepEqual(docListeners.map(([t]) => t), ['visibilitychange']);
+    q.enqueue('chords_view', 'simple');
+    docListeners[0][1](); // still visible (e.g. coming back): nothing sent
+    assert.equal(beacons.length, 2);
+    assert.equal(q.size(), 1);
+    globalThis.document.visibilityState = 'hidden';
+    docListeners[0][1]();
+    assert.deepEqual(beacons[2], ['/api/events', { events: [{ name: 'chords_view', prop: 'simple' }] }]);
+    assert.equal(q.size(), 0);
+    assert.equal(listeners.length + docListeners.length, 2, 'one hook each, on the first event only');
   } finally {
     mock.timers.reset();
     delete globalThis.window;
+    delete globalThis.document;
     if (savedNav) Object.defineProperty(globalThis, 'navigator', savedNav);
     else delete globalThis.navigator;
   }

@@ -10,10 +10,12 @@
 //   • ip:<hash>   every caller, signed in or not (the session cookie is attacker-controlled,
 //                 so a signed-in caller is never exempt from the IP cap);
 //   • user:<id>   signed-in callers, from the server session only.
-// The page sends a beacon every 30 s at most plus one on pagehide, so a tab is ~2-3 per
-// minute. 30 per IP per minute leaves room for several tabs and a shared NAT; 12 per user
-// per minute for several tabs of one account. The IP window is checked first, before the
-// session is read (so a flood never reaches Supabase Auth); then the user window.
+// The page sends a beacon every 30 s at most plus one when it is hidden or goes away (only
+// when events are waiting), so a tab is ~2-3 per minute. 30 per IP per minute leaves room for
+// several tabs and a shared NAT; 12 per user per minute for several tabs of one account. The
+// IP window is checked first, before the route reads the session (so a refused POST adds no
+// getUser call of its own; the site middleware still refreshes a session cookie on every
+// request, as for every route); then the user window.
 //
 // Pure and import-free so route tests can load it through a data-URL transpile.
 

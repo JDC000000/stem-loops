@@ -1,5 +1,8 @@
 // The page side of the practice events: a small in-memory queue, sent to OUR OWN database
-// through POST /api/events with navigator.sendBeacon, on `pagehide` and every 30 s.
+// through POST /api/events with navigator.sendBeacon, on `pagehide`, when the page becomes
+// hidden (`visibilitychange`), and every 30 s. iOS Safari often fires neither pagehide nor the
+// interval for a tab that is backgrounded and later discarded, so "hidden" is the last moment
+// the page is sure to run (26C fable note); a page that comes back just queues again.
 //
 // Why a beacon: it is fire-and-forget. Nothing here is awaited, nothing here reads a
 // response, and every call is wrapped so it can never throw into its caller. The player
@@ -25,7 +28,10 @@ export interface PracticeQueueDeps {
   readonly beacon?: (url: string, body: string) => boolean;
   /** Start the periodic flush; returns a canceller. Default: setInterval. */
   readonly setTick?: (cb: () => void, ms: number) => () => void;
-  /** Call `cb` when the page is being hidden for good. Default: window `pagehide`. */
+  /**
+   * Call `cb` when the page is going away or out of sight. Default: window `pagehide`, and
+   * document `visibilitychange` when the document is then `hidden`.
+   */
   readonly onPageHide?: (cb: () => void) => void;
 }
 
@@ -41,6 +47,11 @@ const defaultSetTick = (cb: () => void, ms: number) => {
 
 const defaultOnPageHide = (cb: () => void) => {
   if (typeof window !== 'undefined') window.addEventListener('pagehide', cb);
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') cb();
+    });
+  }
 };
 
 export function createPracticeQueue(deps: PracticeQueueDeps = {}) {

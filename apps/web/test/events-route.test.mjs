@@ -347,6 +347,34 @@ test('a session read that fails stores nothing (fail closed) and answers 204', a
   assert.equal(ev0().queries.length, 0);
 });
 
+test('EVERY answer is private, no-store with an empty body: 400, 403, 413, 429, and the 204s of no-table / DB error / auth error (26C fable R11)', async () => {
+  const check = (r, status, label) => {
+    assert.equal(r.status, status, label);
+    assert.equal(r.body, null, label);
+    assert.equal(r.headers.get('Cache-Control'), 'private, no-store', label);
+  };
+  check(await post(batch(ev('signup', null))), 400, 'bad body');
+  check(await route.POST(req('{events:', { raw: true })), 400, 'not json');
+  check(await route.POST({ headers: new Headers({ host: HOST, origin: `https://${HOST}` }), text: async () => { throw new Error('aborted'); } }), 400, 'unreadable body');
+  check(await post(batch(ev('loop_set', null)), { origin: 'https://evil.example' }), 403, 'cross-origin');
+  check(await route.POST(req('x'.repeat(4097), { raw: true })), 413, 'too large');
+  ev0().fail = Object.assign(new Error('no table'), { code: '42P01' });
+  check(await post(batch(ev('loop_set', null))), 204, 'no table');
+  ev0().fail = Object.assign(new Error('fk'), { code: '23503' });
+  check(await post(batch(ev('loop_set', null))), 204, 'db error');
+  ev0().fail = null;
+  ev0().userThrows = true;
+  check(await post(batch(ev('loop_set', null))), 204, 'auth error');
+  ev0().userThrows = false;
+  ev0().user = USER;
+  for (let i = 0; i < 12; i++) check(await post(batch(ev('loop_set', null)), { ip: `10.9.0.${i}` }), 204, `user #${i + 1}`);
+  check(await post(batch(ev('loop_set', null)), { ip: '10.9.1.1' }), 429, 'user window');
+  ev0().user = null;
+  RL._resetEventsWindows();
+  for (let i = 0; i < 30; i++) await post(batch(ev('loop_set', null)));
+  check(await post(batch(ev('loop_set', null))), 429, 'ip window');
+});
+
 // ─── the closed list ────────────────────────────────────────────────────────
 
 test('the closed list: exactly the 7 events; each prop one short fixed word that cannot carry an id or a URL', () => {

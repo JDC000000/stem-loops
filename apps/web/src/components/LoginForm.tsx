@@ -44,6 +44,8 @@ export default function LoginForm({
   // (not the email field: on a phone that opens the keyboard). Never on mount or any other render.
   const headingRef = useRef<HTMLHeadingElement>(null);
   const focusHeadingNext = useRef(false);
+  // Every mode change the person asks for must go through switchMode: a bare setMode elsewhere
+  // (e.g. a future automatic change) deliberately does NOT move focus.
   function switchMode(next: Mode) {
     focusHeadingNext.current = true;
     setMode(next);

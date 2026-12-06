@@ -29,6 +29,12 @@ const MODES = [
  * answers and everything else, stylesheets and the other headers included, must be identical.
  */
 const MISSING = [['/admin/no-such-page', (b) => b], ['/no-such-page-j14', (b) => b.replace(/(\\?"urlParts\\?":)\[[^\]]*\]/g, '$1[]')]];
+/**
+ * /admin/kpi and its encoded spellings (#603 R8, fable S1): Next's production router looks a path
+ * up again after decodeURIComponent, so each must be rewritten by the middleware (gate 1) and
+ * answer byte for byte like /admin/no-such-page, never reach the page module.
+ */
+const ADMIN_PATHS = ['/admin/kpi', '/%61dmin/kpi', '/admin%2Fkpi', '/%2Fadmin/kpi'];
 const stylesheets = (b) => [...new Set(b.match(/\/_next\/static\/css\/[^"\\]+\.css/g) ?? [])].sort().join(' ');
 
 async function fetchShape(ctx, path, headers) {
@@ -45,10 +51,10 @@ export default async function run() {
   const log = { console: [], http: [] };
   try {
     for (const [who, ctx] of [['signed out', anon.ctx], ['signed in, not the admin', signed.ctx]]) {
-      for (const [mode, headers] of MODES) {
-        const admin = await fetchShape(ctx, '/admin/kpi', headers);
-        j.check(`${who}, ${mode}: /admin/kpi is a 404`, admin.status === 404, `HTTP ${admin.status}`);
-        j.check(`${who}, ${mode}: no KPI text`, !/Beta KPIs|Allowance debits|Activation/.test(admin.body), admin.body.slice(0, 120));
+      for (const [mode, headers] of MODES) for (const target of ADMIN_PATHS) {
+        const admin = await fetchShape(ctx, target, headers);
+        j.check(`${who}, ${mode}: ${target} is a 404`, admin.status === 404, `HTTP ${admin.status}`);
+        j.check(`${who}, ${mode}: ${target}: no KPI text`, !/Beta KPIs|Allowance debits|Activation/.test(admin.body), admin.body.slice(0, 120));
         for (const [path, norm] of MISSING) {
           const miss = await fetchShape(ctx, path, headers);
           const a = { ...admin, body: norm(admin.body), css: stylesheets(admin.body) };
@@ -56,7 +62,7 @@ export default async function run() {
           const diff = ['status', 'type', 'cache', 'css', 'body'].filter((k) => a[k] !== m[k]);
           const hdrs = headerDiff(admin.headers, miss.headers, { outsideAdmin: !path.startsWith('/admin/') });
           if (hdrs.length) diff.push(`headers [${hdrs.join(', ')}]`);
-          j.check(`${who}, ${mode}: /admin/kpi = ${path} (status, type, cache, stylesheets, bytes, headers)`, diff.length === 0,
+          j.check(`${who}, ${mode}: ${target} = ${path} (status, type, cache, stylesheets, bytes, headers)`, diff.length === 0,
             diff.length ? `differs in ${diff.join(', ')}; lengths ${a.body.length}/${m.body.length}`
               : `${a.body.length} bytes; headers ${Object.keys(admin.headers).sort().join(',')}`);
         }

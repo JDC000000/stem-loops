@@ -3,7 +3,8 @@
 // GATE, twice, both server-side and before any query:
 //   1. src/middleware.ts: every request under /admin from anyone but the admin is rewritten to a
 //      path with no route, so it gets exactly the response of any other missing path (status,
-//      body, stylesheets, RSC payload). This module, and its CSS, never run for them.
+//      body, stylesheets, RSC payload). The path is matched raw and percent-decoded
+//      (`/%61dmin/kpi`, `/admin%2Fkpi`: isAdminPath). This module, and its CSS, never run for them.
 //   2. here: getAdminUser() again (verified Supabase session, CONFIRMED auth email on the
 //      ADMIN_EMAILS allowlist), notFound() otherwise, in case the middleware is ever bypassed.
 // Never 403 and never a /login redirect.

@@ -96,3 +96,13 @@ test('j14 compares headers with headerDiff, outside /admin flagged by path', () 
   assert.match(j14, /if \(hdrs\.length\) diff\.push\(`headers \[\$\{hdrs\.join\(', '\)\}\]`\);\n\s+j\.check\([^\n]*diff\.length === 0,/,
     'a header difference must fail the j14 check');
 });
+
+test('j14 also asks for the encoded spellings of /admin/kpi, each compared like /admin/kpi (#603 R8, fable S1)', () => {
+  const j14 = readFileSync(new URL('../journeys/j14-admin-404.mjs', import.meta.url), 'utf8');
+  const m = j14.match(/const ADMIN_PATHS = (\[[^\]]*\]);/);
+  assert.ok(m, 'ADMIN_PATHS list missing');
+  assert.deepEqual(JSON.parse(m[1].replace(/'/g, '"')), ['/admin/kpi', '/%61dmin/kpi', '/admin%2Fkpi', '/%2Fadmin/kpi']);
+  assert.match(j14, /for \(const \[mode, headers\] of MODES\) for \(const target of ADMIN_PATHS\) \{\n\s+const admin = await fetchShape\(ctx, target, headers\);/);
+  assert.match(j14, /j\.check\(`\$\{who\}, \$\{mode\}: \$\{target\} is a 404`, admin\.status === 404,/);
+  assert.match(j14, /j\.check\(`\$\{who\}, \$\{mode\}: \$\{target\} = \$\{path\}/);
+});

@@ -45,8 +45,10 @@ export type AdminGateUser = { email?: unknown; email_confirmed_at?: unknown } | 
 
 /**
  * True only for a verified auth user whose email is CONFIRMED (`email_confirmed_at` set) and on
- * the allowlist. An unconfirmed address never passes, whatever the project's "Confirm email"
- * setting is: otherwise anyone could register a listed address that has no account yet.
+ * the allowlist. An unconfirmed address (no `email_confirmed_at`) never passes. That only means
+ * "owns the address" while the project's Supabase "Confirm email" setting is ON (Jon confirmed
+ * it ON in prod 2026-12-06; #651): with it OFF, GoTrue sets `email_confirmed_at` at sign-up, so
+ * anyone could register a listed address that has no account yet and pass.
  *
  * DRIFT: src/middleware.ts keeps an import-free copy (`adminSessionAllowed`); the two are
  * compared over a matrix in test/admin-kpi-gate.test.mjs.

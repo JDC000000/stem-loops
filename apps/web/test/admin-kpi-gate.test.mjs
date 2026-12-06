@@ -188,6 +188,27 @@ test('the admin gets the page (200): one read-only transaction, the KPI sections
   assert.doesNotMatch(html, new RegExp(ADMIN.replace('.', '\\.')), "the admin's email reached the page");
 });
 
+test('the page hands sentryIssuesUrl() to the view: the Errors section links to Sentry when SENTRY_ORG is set (fable R8 B2)', async () => {
+  const saved = process.env.SENTRY_ORG;
+  try {
+    process.env.ADMIN_EMAILS = ADMIN;
+    globalThis.__user = signedIn(ADMIN);
+    process.env.SENTRY_ORG = 'Stem-Loops';
+    const html = renderToStaticMarkup(await page.default());
+    assert.equal(globalThis.__notFound, 0);
+    assert.ok(html.includes(`href="${kpi.sentryIssuesUrl('Stem-Loops').replace(/&/g, '&amp;')}"`), 'no Sentry link on the page');
+    assert.match(html, /href="https:\/\/stem-loops\.sentry\.io\/issues\/\?query=is%3Aunresolved&amp;statsPeriod=7d"/);
+    assert.match(html, />Open Sentry issues</);
+    delete process.env.SENTRY_ORG;
+    const unset = renderToStaticMarkup(await page.default());
+    assert.doesNotMatch(unset, /sentry\.io/);
+    assert.match(unset, /SENTRY_ORG is not set/);
+  } finally {
+    if (saved === undefined) delete process.env.SENTRY_ORG;
+    else process.env.SENTRY_ORG = saved;
+  }
+});
+
 test('the allowlist is trimmed, case-insensitive and takes several addresses', async () => {
   process.env.ADMIN_EMAILS = ` other@example.test,\n JON.Admin@Example.TEST  third@example.test`;
   globalThis.__user = signedIn('jon.admin@example.test');
@@ -379,6 +400,9 @@ test('isAdminAuthUser: confirmed + listed only; user_metadata never read', () =>
   assert.equal(allow.isAdminAuthUser({ email: 'a@x.test', email_confirmed_at: ' ' }, 'a@x.test'), false);
   assert.equal(allow.isAdminAuthUser({ email: 'b@x.test', email_confirmed_at: CONFIRMED, user_metadata: { email: 'a@x.test' } }, 'a@x.test'), false);
   assert.equal(allow.isAdminAuthUser({ email: 42, email_confirmed_at: CONFIRMED }, '42@x'), false);
+  // A non-string email is never stringified into a match (Af3, fable R8).
+  assert.equal(allow.isAdminAuthUser({ email: ['a@x.test'], email_confirmed_at: CONFIRMED }, 'a@x.test'), false);
+  assert.equal(allow.isAdminEmail(['a@x.test'], 'a@x.test'), false);
   assert.equal(allow.isAdminAuthUser(null, 'a@x.test'), false);
   assert.equal(allow.isAdminAuthUser(undefined, 'a@x.test'), false);
 });

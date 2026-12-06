@@ -194,9 +194,43 @@ export const SIGNOUT_PATH = '/api/auth/signout';
 
 // ──────────────────────── admin gate (/admin) ────────────────────────
 
-/** True for `/admin` and every path under it (exact segment: `/administrator` is not one). */
+const underAdmin = (p: string): boolean => p === '/admin' || p.startsWith('/admin/');
+
+/** `p` with `\` read as `/`, empty and `.` segments dropped and `..` applied (never above `/`). */
+function squashPath(p: string): string {
+  const out: string[] = [];
+  for (const seg of p.replace(/\\/g, '/').split('/')) {
+    if (seg === '' || seg === '.') continue;
+    if (seg === '..') out.pop();
+    else out.push(seg);
+  }
+  return '/' + out.join('/');
+}
+
+/**
+ * True for `/admin` and every path under it (exact segment: `/administrator` is not one), read
+ * the way a router might read it (#603 R8, fable S1): the request path is percent-decoded again
+ * and again until it stops changing, and at each step tested after `squashPath`. Next's
+ * production router looks a path up again after `decodeURIComponent` when the raw form matches no
+ * route, so `/%61dmin/kpi`, `/admin%2Fkpi` and `/%2Fadmin/kpi` must hit this gate too. A path
+ * whose FIRST decoding throws (malformed escapes) is treated as an admin path (denied: a missing
+ * path for non-admins); if only a later decoding throws, the readings so far decide. Matching is
+ * case-sensitive, as Next's routes are. Each decoding that changes the string shortens it, so the
+ * loop ends.
+ */
 export function isAdminPath(pathname: string): boolean {
-  return pathname === '/admin' || pathname.startsWith('/admin/');
+  let p = pathname;
+  for (;;) {
+    if (underAdmin(squashPath(p))) return true;
+    let next: string;
+    try {
+      next = decodeURIComponent(p);
+    } catch {
+      return p === pathname;
+    }
+    if (next === p) return false;
+    p = next;
+  }
 }
 
 /**

@@ -204,6 +204,12 @@ test('the admin (verified, confirmed, listed) passes through, case- and space-in
   await expectPassed();
   await expectPassed('/admin');
   await expectPassed('/admin/no-such-page'); // the admin sees the real 404 for a real missing path
+
+  // Commas with no space (fable R8 B1): admin first, and admin last.
+  for (const raw of [`${ADMIN},other@example.test`, `other@example.test,${ADMIN}`, `a@x.test,${ADMIN},b@x.test`]) {
+    process.env.ADMIN_EMAILS = raw;
+    await expectPassed();
+  }
 });
 
 test('ADMIN_EMAILS is read per request, never at module load', async () => {
@@ -233,6 +239,49 @@ test('non-admin paths are never rewritten, signed out (/, /administrator, /admin
   assert.equal(mw.isAdminPath('/admins'), false);
 });
 
+// #603 R8 (fable S1): Next's production router looks a path up again after decodeURIComponent,
+// so encoded spellings of /admin/kpi must hit gate 1 as well, not only the page's gate 2.
+const ENCODED_ADMIN = ['/%61dmin/kpi', '/admin%2Fkpi', '/%2Fadmin/kpi', '/%2561dmin/kpi', '/%2Fadmin%2Fkpi',
+  '/%5Cadmin/kpi', '/%2e/admin/kpi', '/x/%2e%2e/admin/kpi', '/x/%2E%2E%2Fadmin', '/admin%5Ckpi', '/%61dmin'];
+test('encoded spellings of /admin (decoded, repeated, slashes squashed, dot segments applied): rewritten for a non-admin', async () => {
+  for (const p of ENCODED_ADMIN) {
+    assert.equal(mw.isAdminPath(p), true, p);
+    globalThis.__mw.rewrites = [];
+    globalThis.__mw.user = null;
+    await expectDenied(p);
+    globalThis.__mw.user = user('tester@example.test');
+    await expectDenied(p);
+  }
+});
+test('encoded spellings of /admin: the admin passes through (no rewrite)', async () => {
+  globalThis.__mw.user = user(ADMIN);
+  for (const p of ENCODED_ADMIN) await expectPassed(p);
+});
+test('a path whose first decoding throws is denied; one that only throws later is decided by what decoded', async () => {
+  for (const p of ['/%E0', '/%E0%A4%A/admin', '/x%']) {
+    assert.equal(mw.isAdminPath(p), true, p);
+    globalThis.__mw.rewrites = [];
+    await expectDenied(p);
+  }
+  // '/jobs/100%25' decodes once to '/jobs/100%', whose decoding throws: not an admin path.
+  for (const p of ['/jobs/100%25', '/play/%2525']) assert.equal(mw.isAdminPath(p), false, p);
+  assert.equal(mw.isAdminPath('/admin/100%25'), true);
+  assert.equal((await mw.middleware(makeReq('/jobs/100%25'))).kind, 'next');
+});
+test('encoded non-admin paths stay untouched (decoded readings that are not /admin, case kept)', async () => {
+  for (const p of ['/%61dministrator', '/x%2Fadmin', '/%41dmin/kpi', '/jobs/%2e%2e', '/%2e%2e/%2e%2e/history', '/admins%2Fkpi', '/%2Fadminx']) {
+    assert.equal(mw.isAdminPath(p), false, p);
+    assert.equal((await mw.middleware(makeReq(p))).kind, 'next', p);
+  }
+  assert.deepEqual(globalThis.__mw.rewrites, []);
+  // Direct inputs the URL parser never hands over, for the squash itself.
+  assert.equal(mw.isAdminPath('//admin'), true);
+  assert.equal(mw.isAdminPath('/admin/..'), false, "'..' is applied: this reads as /");
+  assert.equal(mw.isAdminPath('/../admin'), true, "'..' never climbs above /");
+  assert.equal(mw.isAdminPath('/x/./../admin/kpi'), true);
+  assert.equal(mw.isAdminPath('\\admin\\kpi'), true);
+});
+
 test('ADMIN_DENIED_PATH has no route: no page or route under src/app answers it, and it is outside /admin', () => {
   assert.match(mw.ADMIN_DENIED_PATH, /^\/_[a-z-]+$/, 'one private-looking segment');
   assert.equal(mw.isAdminPath(mw.ADMIN_DENIED_PATH), false);
@@ -260,9 +309,10 @@ test('ADMIN_DENIED_PATH has no route: no page or route under src/app answers it,
 test('drift: middleware adminSessionAllowed === allowlist isAdminAuthUser over a matrix', () => {
   // raw = undefined means "ADMIN_EMAILS unset" in both (the allowlist's default reads the env).
   delete process.env.ADMIN_EMAILS;
-  const emails = [ADMIN, 'JON.ADMIN@EXAMPLE.TEST', ` ${ADMIN} `, 'other@example.test', 'jon', '', null, undefined, 42];
+  const emails = [ADMIN, 'JON.ADMIN@EXAMPLE.TEST', ` ${ADMIN} `, 'other@example.test', 'jon', '', null, undefined, 42, [ADMIN]];
   const confirmed = [CONFIRMED, null, undefined, '', ' ', 0, true];
-  const raws = [ADMIN, `x@y.test, ${ADMIN.toUpperCase()}`, `${ADMIN}\tz@z.test`, 'jon', '*', '', '  ', undefined, ',,'];
+  // Comma-only lists (no space: the usual way to write the variable), admin first and last (fable R8 B1).
+  const raws = [ADMIN, `x@y.test, ${ADMIN.toUpperCase()}`, `${ADMIN}\tz@z.test`, `z@z.test,${ADMIN}`, `${ADMIN},z@z.test`, 'jon', '*', '', '  ', undefined, ',,'];
   let n = 0;
   for (const e of emails) for (const c of confirmed) for (const r of raws) {
     const u = { email: e, email_confirmed_at: c, user_metadata: { name: ADMIN } };

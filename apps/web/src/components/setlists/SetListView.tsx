@@ -31,6 +31,27 @@
 // bottom zone sits above the iOS home-indicator safe area (env(safe-area-inset-bottom)). The root layout opts in with viewport-fit=cover (#360), so that
 // inset is real on iOS, and the page body pads by it too.
 //
+// Edit mode (design audit #7, 2026-11-30): a set list is read on stage far more often than it is
+// edited, so by default a row shows only its number, title and status. "Edit" (an account's own
+// list with at least one song) switches every row to the drag handle and ↑ ↓ × buttons; "Done"
+// switches back. It is one button whose text changes, so focus stays on it both ways; a hidden
+// polite line says which mode the list is in, and the button's aria-controls names the list.
+// ↑/↓ stay the keyboard and assistive-tech path to reorder, inside Edit mode. In Edit mode a title
+// is plain text, not a link, so a stray tap cannot leave the page mid-edit. Leaving Edit mode
+// cancels a drag in progress. The Demo set has no Edit.
+//
+// Take out + Undo (review R1 of #611): × does not delete at once. The row turns in place into
+// "Removed “<title>”." with an Undo button where the × was, and focus moves to Undo, so a second
+// Enter or a second tap on the same spot never reaches another song's × (the list does not shift
+// under the finger). The DELETE is sent when UNDO_MS passes, or at once when another song is
+// taken out, a song is moved or dragged, Done is chosen, or the page goes away (keepalive). Undo
+// puts the song back in its place with no request at all, because nothing was deleted yet; this
+// also works for an expired or unavailable song, which has no job the add API could re-add.
+// Only one take-out is pending or in flight at a time; a repeat on the same × is ignored, and
+// the second click of a double click or double tap does not count as Undo. Once a take-out is
+// sent (page going away included) its row is gone and no Undo is offered for it; a page restored
+// from the back/forward cache reloads the list. While a DELETE is in flight, ↑ ↓, drag and × wait.
+//
 // A row whose song cannot play says why: "Audio expired" (a link: paste it again and the row
 // plays the new one), "Unavailable" (an upload or a demo song that is gone), "Processing".
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -121,11 +142,27 @@ const scrollPageBy = (win: Window, top: number): void => {
   }
 };
 
+/** How long Undo is offered after × before the DELETE is sent. */
+export const UNDO_MS = 6000;
+
+/** After Undo, a second × press on the same song within this window (ms) is the tail of a double tap, not a take-out.
+ *  A time window, not a tap size: the tap-size floor lives only in components/tapTarget.ts (QA-73). */
+export const UNDO_REPEAT_GUARD_MS = 500;
+
+/** Run `fn` after `ms`; returns a cancel. The default is setTimeout (tests capture the delay). */
+export type Schedule = (fn: () => void, ms: number) => () => void;
+const timeoutSchedule: Schedule = (fn, ms) => {
+  const t = setTimeout(fn, ms);
+  return () => clearTimeout(t);
+};
+
 export interface SetListViewProps {
   readonly id: string;
+  /** Injectable timer for the Undo window (default: setTimeout). */
+  readonly schedule?: Schedule;
 }
 
-export function SetListView({ id }: SetListViewProps) {
+export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps) {
   const isDemo = id === DEMO_SET_ID;
   const api = isDemo ? '/api/set-lists/demo' : `/api/set-lists/${encodeURIComponent(id)}`;
   const [state, setState] = useState<State>({ kind: 'loading' });
@@ -133,10 +170,30 @@ export function SetListView({ id }: SetListViewProps) {
   const [confirm, setConfirm] = useState(false);
   const [rename, setRename] = useState(false);
   const [name, setName] = useState('');
-  const [busy, setBusy] = useState(false);
+  // Busy is tracked per operation, never in one shared flag: a rename that finishes while a song
+  // DELETE is in flight must not re-enable the DELETE's guards (review R3 of #611, P2). Song
+  // writes (order PUT, take-out DELETE) are counted; rename and delete-list have their own.
+  const [songOps, setSongOps] = useState(0);
+  const [renaming, setRenaming] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const busy = songOps > 0; // a song write is in flight: ↑ ↓ × and drag wait
   const [formError, setFormError] = useState<string | null>(null);
   const deleteButton = useRef<HTMLButtonElement | null>(null);
   const renameButton = useRef<HTMLButtonElement | null>(null);
+  const editButton = useRef<HTMLButtonElement | null>(null);
+  /** Edit mode: reorder and remove controls are shown only while true (design audit #7). */
+  const [editing, setEditing] = useState(false);
+  /** What the hidden polite line says about the mode ('' until the first switch). */
+  const [modeLine, setModeLine] = useState('');
+  /** The song taken out but not yet deleted (Undo is offered in its row). */
+  const [pendingId, setPendingId] = useState<string | null>(null);
+  const pendingRef = useRef<{ item: SetListItem; cancel: () => void } | null>(null);
+  /** True from × until the take-out is pending: a repeat in the same tick is ignored. */
+  const removingRef = useRef(false);
+  /** Where focus goes after the next render: Undo, a song's ×, or the Edit/Done button. */
+  const focusNext = useRef<{ kind: 'undo' } | { kind: 'remove'; item: string } | { kind: 'edit' } | null>(null);
+  /** The list as last rendered or as a take-out just left it (async paths read this, not a closure). */
+  const latest = useRef<SetListDetail | null>(null);
   /** After a move, focus stays on the same song's button in its new place. */
   const refocus = useRef<{ item: string; dir: 'up' | 'down' } | null>(null);
   const listRef = useRef<HTMLOListElement | null>(null);
@@ -270,10 +327,21 @@ export function SetListView({ id }: SetListViewProps) {
   }, [load]);
 
   useEffect(() => {
+    const doc = globalThis.document;
+    const f = focusNext.current;
+    if (f) {
+      focusNext.current = null;
+      const el =
+        f.kind === 'undo'
+          ? doc?.querySelector<HTMLButtonElement>('[data-testid="set-undo"]')
+          : f.kind === 'remove'
+            ? doc?.querySelector<HTMLButtonElement>(`[data-item="${f.item}"] [data-remove]`)
+            : null;
+      (el ?? editButton.current)?.focus();
+    }
     const r = refocus.current;
     if (!r) return;
     refocus.current = null;
-    const doc = globalThis.document;
     const el =
       doc?.querySelector<HTMLButtonElement>(`[data-item="${r.item}"] [data-move="${r.dir}"]:not(:disabled)`) ??
       doc?.querySelector<HTMLButtonElement>(`[data-item="${r.item}"] [data-move]:not(:disabled)`);
@@ -281,14 +349,31 @@ export function SetListView({ id }: SetListViewProps) {
   });
 
   const list = state.kind === 'ok' ? state.list : null;
+  latest.current = list;
   const editable = !!list && !list.is_demo;
+  const itemCount = list?.items.length ?? 0;
 
-  const write = async (url: string, method: string, body?: unknown): Promise<Response | null> => {
+  const toggleEditing = () => {
+    cancelDrag();
+    // A pending take-out goes now; commitRemoval drops the row synchronously (before its await),
+    // so `latest` already holds the list without it.
+    if (pendingRef.current) void commitRemoval();
+    const next = !editing;
+    setEditing(next);
+    setModeLine(next ? 'Editing. Move songs or take them out, then choose Done.' : 'Done editing.');
+    // Leaving Edit mode on a list that is (now) empty hides the button: keep focus on the page's
+    // next control. Read the count after the commit, not the render's itemCount (review R2 of #611:
+    // Done on a one-song list with a take-out pending left focus on <body>).
+    if (!next && (latest.current?.items.length ?? 0) === 0) renameButton.current?.focus();
+  };
+
+  const write = async (url: string, method: string, body?: unknown, keepalive = false): Promise<Response | null> => {
     try {
       return await fetch(url, {
         method,
         headers: { 'content-type': 'application/json' },
         body: body === undefined ? undefined : JSON.stringify(body),
+        ...(keepalive ? { keepalive: true } : {}),
       });
     } catch {
       setNotice('We could not reach stem-loops. Check your connection and try again.');
@@ -300,9 +385,9 @@ export function SetListView({ id }: SetListViewProps) {
   const saveOrder = async (current: SetListDetail, order: SetListItem[], done: string) => {
     // Optimistic: the list moves at once; a refusal reloads it as the server has it.
     setState({ kind: 'ok', list: { ...current, items: order.map((it, position) => ({ ...it, position })) } });
-    setBusy(true);
+    setSongOps((n) => n + 1);
     const res = await write(`${api}/songs`, 'PUT', { order: order.map((it) => it.item_id) });
-    setBusy(false);
+    setSongOps((n) => n - 1);
     if (!res?.ok) {
       const b = (await res?.json().catch(() => ({}))) as { message?: string } | undefined;
       if (res) setNotice(b?.message ?? 'We could not move that song. Please try again.');
@@ -312,17 +397,88 @@ export function SetListView({ id }: SetListViewProps) {
     }
   };
 
-  const move = async (i: number, dir: 'up' | 'down') => {
+  /**
+   * Send the pending take-out now (the row goes at once). `away`: the page is going, so the
+   * DELETE is sent with keepalive and nothing else is done. Returns the list without the song,
+   * or null when the DELETE was refused (the list is then reloaded as the server has it).
+   */
+  const commitRemoval = async (away = false): Promise<SetListDetail | null> => {
+    const p = pendingRef.current;
+    if (!p) return latest.current;
+    pendingRef.current = null;
+    p.cancel();
+    const body = { item_id: p.item.item_id };
+    setPendingId(null);
+    const cur = latest.current;
+    const next = cur ? { ...cur, items: cur.items.filter((x) => x.item_id !== p.item.item_id).map((it, position) => ({ ...it, position })) } : null;
+    if (next) {
+      latest.current = next;
+      setState({ kind: 'ok', list: next });
+    }
+    if (away) {
+      // Sent: the row leaves with no Undo (if the page survives, e.g. a back/forward-cache
+      // restore, an Undo could not take the DELETE back; review R2 of #611). pageshow re-syncs.
+      void write(`${api}/songs`, 'DELETE', body, true);
+      return null;
+    }
+    setSongOps((n) => n + 1);
+    const res = await write(`${api}/songs`, 'DELETE', body);
+    setSongOps((n) => n - 1);
+    if (res?.ok) {
+      setNotice(`Took ${p.item.title} out of this list. The song is still in your library.`);
+      return next;
+    }
+    if (res) setNotice('We could not take that song out. Please try again.');
+    await load();
+    return null;
+  };
+
+  // The page going away (tab closed, link followed) sends a pending take-out with keepalive.
+  // A page restored from the back/forward cache (pageshow, persisted) reloads the list as the
+  // server has it, so a keepalive DELETE that failed brings its song back and nothing is stale.
+  const commitRef = useRef(commitRemoval);
+  commitRef.current = commitRemoval;
+  const loadRef = useRef(load);
+  loadRef.current = load;
+  useEffect(() => {
+    const win = globalThis.window;
+    const onHide = () => {
+      if (pendingRef.current) void commitRef.current(true);
+    };
+    const onShow = (e: Event) => {
+      if ((e as PageTransitionEvent).persisted) void loadRef.current();
+    };
+    win?.addEventListener('pagehide', onHide);
+    win?.addEventListener('pageshow', onShow);
+    return () => {
+      win?.removeEventListener('pagehide', onHide);
+      win?.removeEventListener('pageshow', onShow);
+      onHide();
+    };
+  }, []);
+
+  const move = async (itemId: string, dir: 'up' | 'down') => {
     if (!list || busy) return;
-    const order = moveItem(list.items, i, dir === 'up' ? -1 : 1);
-    const item = list.items[i];
+    // A pending take-out is sent first: the order PUT names every song the server has.
+    const cur = pendingRef.current ? await commitRemoval() : latest.current;
+    if (!cur) return;
+    const i = cur.items.findIndex((x) => x.item_id === itemId);
+    const j = i + (dir === 'up' ? -1 : 1);
+    if (i < 0 || j < 0 || j >= cur.items.length) return; // nowhere to go (after a take-out was sent)
+    const order = moveItem(cur.items, i, dir === 'up' ? -1 : 1);
+    const item = cur.items[i];
     refocus.current = { item: item.item_id, dir };
-    await saveOrder(list, order, `Moved ${item.title} ${dir}.`);
+    await saveOrder(cur, order, `Moved ${item.title} ${dir}.`);
   };
 
   const onDragStart = (i: number, e: ReactPointerEvent<HTMLSpanElement>) => {
     if (!list || busy || dragInfo.current) return;
     if (e.pointerType === 'mouse' && e.button !== 0) return;
+    if (pendingRef.current) {
+      // Send the pending take-out first; the next drag starts on the list without it.
+      void commitRemoval();
+      return;
+    }
     e.preventDefault();
     const rows = listRef.current ? Array.from(listRef.current.querySelectorAll<HTMLElement>('[data-testid="set-item"]')) : [];
     const mids = rows.map((r) => {
@@ -370,20 +526,55 @@ export function SetListView({ id }: SetListViewProps) {
     void saveOrder(list, reorderItem(list.items, d.from, to), `Moved ${item.title} to position ${to + 1}.`);
   };
 
-  const remove = async (it: SetListItem) => {
-    if (!list || busy) return;
-    setBusy(true);
-    const res = await write(`${api}/songs`, 'DELETE', { item_id: it.item_id });
-    setBusy(false);
-    if (res?.ok) setNotice(`Took ${it.title} out of this list. The song is still in your library.`);
-    else if (res) setNotice('We could not take that song out. Please try again.');
-    await load();
+  /** The song Undo just put back, and when: a second tap of a double tap on Undo lands on this song's × (P1). */
+  const undoneRef = useRef<{ item: string; at: number } | null>(null);
+
+  const remove = async (it: SetListItem, e?: React.MouseEvent<HTMLButtonElement>) => {
+    if (!list || busy || removingRef.current) return;
+    // The second click of a double click or double tap on Undo lands on the × that took its place:
+    // it is not a new take-out (review R3 of #611, P1). Enter and Space report detail 0.
+    if (e && e.detail > 1) return;
+    // A pointer click (detail 1) right after Undo, on the same song, is the same tail where the
+    // browser does not count the second tap. Keyboard activation (detail 0) is deliberate: allowed.
+    const u = undoneRef.current;
+    if (e && e.detail > 0 && u && u.item === it.item_id && Date.now() - u.at < UNDO_REPEAT_GUARD_MS) return;
+    if (pendingRef.current?.item.item_id === it.item_id) return; // a repeat on the same ×
+    removingRef.current = true;
+    try {
+      // One take-out at a time: an earlier one is sent before this one starts.
+      if (pendingRef.current && !(await commitRemoval())) return;
+      const cancel = schedule(() => {
+        if (pendingRef.current?.item.item_id !== it.item_id) return;
+        // Undo is going away: if it has focus, focus moves to Done (never to another ×).
+        if (globalThis.document?.activeElement?.getAttribute('data-testid') === 'set-undo') focusNext.current = { kind: 'edit' };
+        void commitRemoval();
+      }, UNDO_MS);
+      pendingRef.current = { item: it, cancel };
+      setPendingId(it.item_id);
+      setNotice(null);
+      focusNext.current = { kind: 'undo' };
+    } finally {
+      removingRef.current = false;
+    }
+  };
+
+  const undo = (e: React.MouseEvent<HTMLButtonElement>) => {
+    // The second click of a double click or double tap on × lands here: it is not an Undo.
+    if (e.detail > 1) return;
+    const p = pendingRef.current;
+    if (!p) return;
+    pendingRef.current = null;
+    p.cancel();
+    setPendingId(null);
+    setNotice(`Put ${p.item.title} back.`);
+    undoneRef.current = { item: p.item.item_id, at: Date.now() };
+    focusNext.current = { kind: 'remove', item: p.item.item_id };
   };
 
   const doDelete = async () => {
-    setBusy(true);
+    setDeleting(true);
     const res = await write(api, 'DELETE');
-    setBusy(false);
+    setDeleting(false);
     if (res && (res.status === 204 || res.ok)) {
       globalThis.location?.assign('/sets');
       return;
@@ -396,11 +587,13 @@ export function SetListView({ id }: SetListViewProps) {
     e.preventDefault();
     const checked = checkSetListName(name);
     if (!checked.ok) return setFormError(checked.message);
-    setBusy(true);
+    setRenaming(true);
     const res = await write(api, 'PATCH', { name: checked.name });
-    setBusy(false);
-    if (res?.ok && list) {
-      setState({ kind: 'ok', list: { ...list, name: checked.name } });
+    setRenaming(false);
+    if (res?.ok) {
+      // Merge into the list as it is NOW, not as this render saw it: a take-out sent while the
+      // PATCH was in flight must stay out (review R2 of #611).
+      setState((s) => (s.kind === 'ok' ? { kind: 'ok', list: { ...s.list, name: checked.name } } : s));
       setRename(false);
       return;
     }
@@ -443,20 +636,39 @@ export function SetListView({ id }: SetListViewProps) {
           {list.name}
         </h1>
         {editable ? (
-          <button
-            ref={renameButton}
-            type="button"
-            className={styles.secondary}
-            onClick={() => {
-              setName(list.name);
-              setFormError(null);
-              setRename(true);
-            }}
-          >
-            Rename
-          </button>
+          <div className={styles.headActions}>
+            <button
+              ref={renameButton}
+              type="button"
+              className={styles.secondary}
+              onClick={() => {
+                setName(list.name);
+                setFormError(null);
+                setRename(true);
+              }}
+            >
+              Rename
+            </button>
+            {itemCount > 0 || editing ? (
+              <button
+                ref={editButton}
+                type="button"
+                className={styles.secondary}
+                data-testid="set-edit"
+                aria-controls="set-items-list"
+                onClick={toggleEditing}
+              >
+                {editing ? 'Done' : 'Edit'}
+              </button>
+            ) : null}
+          </div>
         ) : null}
       </div>
+      {editable ? (
+        <p className={styles.srOnly} aria-live="polite" data-testid="set-mode-line">
+          {modeLine}
+        </p>
+      ) : null}
       {list.is_demo ? <p className={styles.note}>Three songs to try. This set can’t be changed.</p> : null}
       <p className={styles.status} role="status" aria-live="polite" data-testid="set-notice">
         {notice ?? ''}
@@ -467,12 +679,38 @@ export function SetListView({ id }: SetListViewProps) {
           No songs yet. Open a song and choose ⋯ then “Add to set list…”.
         </p>
       ) : (
-        <ol className={styles.list} data-testid="set-items" ref={listRef} data-dragging={drag ? 'true' : undefined}>
+        <ol
+          id="set-items-list"
+          className={styles.list}
+          data-testid="set-items"
+          ref={listRef}
+          data-dragging={drag ? 'true' : undefined}
+          data-editing={editing ? 'true' : undefined}
+        >
           {list.items.map((it, i) => {
             const dragged = drag?.from === i;
             const landing = drag && !dragged && drag.to === i ? (drag.to < drag.from ? 'before' : 'after') : undefined;
-            const draggable = editable && list.items.length > 1;
+            // Edit mode exists only on an editable list (no Edit button otherwise), so `editing` implies it.
+            const draggable = editing && list.items.length > 1;
             const shift = dragged && drag && !drag.reduced ? { transform: `translateY(${drag.dy}px)` } : undefined;
+            if (it.item_id === pendingId) {
+              return (
+                <li key={it.item_id} className={styles.row} data-item={it.item_id} data-testid="set-item-removed">
+                  <span className={styles.removedText} id={`removed-${it.item_id}`}>
+                    Removed “{it.title}”.
+                  </span>
+                  <button
+                    type="button"
+                    className={styles.secondary}
+                    data-testid="set-undo"
+                    aria-describedby={`removed-${it.item_id}`}
+                    onClick={undo}
+                  >
+                    Undo
+                  </button>
+                </li>
+              );
+            }
             const label = itemStateLabel(it.state);
             const playable = it.state === 'ready' && !!it.job_id;
             const body = (
@@ -484,7 +722,7 @@ export function SetListView({ id }: SetListViewProps) {
                   <span className={`${styles.rowTitle} ${playable ? '' : styles.dim}`}>{it.title}</span>
                   {label ? (
                     <span className={styles.chip} data-testid="set-item-state" data-state={it.state}>
-                      {label}
+                      <span className={styles.chipText}>{label}</span>
                     </span>
                   ) : null}
                 </span>
@@ -517,14 +755,14 @@ export function SetListView({ id }: SetListViewProps) {
                     }}
                   />
                 ) : null}
-                {playable ? (
+                {playable && !editing ? (
                   <a className={styles.rowLink} href={playHref(it.job_id as string, list.id)}>
                     {body}
                   </a>
                 ) : (
                   <span className={styles.rowLink}>{body}</span>
                 )}
-                {editable ? (
+                {editing ? (
                   <>
                     <button
                       type="button"
@@ -532,7 +770,7 @@ export function SetListView({ id }: SetListViewProps) {
                       data-move="up"
                       aria-label={`Move ${it.title} up`}
                       disabled={i === 0}
-                      onClick={() => move(i, 'up')}
+                      onClick={() => move(it.item_id, 'up')}
                     >
                       ↑
                     </button>
@@ -542,16 +780,17 @@ export function SetListView({ id }: SetListViewProps) {
                       data-move="down"
                       aria-label={`Move ${it.title} down`}
                       disabled={i === list.items.length - 1}
-                      onClick={() => move(i, 'down')}
+                      onClick={() => move(it.item_id, 'down')}
                     >
                       ↓
                     </button>
                     <button
                       type="button"
                       className={styles.iconBtn}
+                      data-remove=""
                       aria-label={`Take ${it.title} out of this list`}
                       disabled={busy}
-                      onClick={() => remove(it)}
+                      onClick={(e) => remove(it, e)}
                     >
                       ×
                     </button>
@@ -580,7 +819,7 @@ export function SetListView({ id }: SetListViewProps) {
           <p className={styles.note} style={{ margin: 0 }}>
             {DELETE_LIST_NOTE} Every song stays in your song library.
           </p>
-          <button type="button" className={styles.danger} disabled={busy} onClick={doDelete} data-testid="set-delete-confirm">
+          <button type="button" className={styles.danger} disabled={deleting} onClick={doDelete} data-testid="set-delete-confirm">
             Delete list
           </button>
           <button type="button" className={styles.secondary} data-autofocus onClick={() => setConfirm(false)}>
@@ -603,7 +842,7 @@ export function SetListView({ id }: SetListViewProps) {
               {formError}
             </p>
           ) : null}
-          <button type="submit" disabled={busy} style={{ ...buttonBase, ...primaryButton }}>
+          <button type="submit" disabled={renaming} style={{ ...buttonBase, ...primaryButton }}>
             Save
           </button>
         </form>

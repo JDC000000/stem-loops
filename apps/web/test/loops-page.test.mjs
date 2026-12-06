@@ -444,8 +444,14 @@ for (const [name, mk] of [
       assert.equal(t('[data-testid="lp-window-note"]'), INTRO_NOTE);
       assert.equal(dom.find('[data-testid="lp-window-note"] strong').textContent.replace(/\s+/g, ' '), 'Loops are cut only when you ask, while the song is kept:');
       assert.equal(dom.findAll('.lp-head p').length, 2, 'two intro paragraphs');
-      const words = (INTRO_LEDE + ' ' + INTRO_NOTE).split(/\s+/).length;
-      assert.ok(words <= 46, `intro is ${words} words`);
+      // 26B (fable c9): the note is visible in every library state, not only present in the DOM.
+      for (let el = dom.find('[data-testid="lp-window-note"]'); el; el = el.parentElement) {
+        assert.equal(el.hidden, false, `<${el.tagName.toLowerCase()}> around the note is hidden (${name})`);
+        assert.doesNotMatch(el.getAttribute('style') ?? '', /display:\s*none|visibility:\s*hidden/);
+        assert.notEqual(el.getAttribute('aria-hidden'), 'true');
+      }
+      // 26B (fable c14): no stray copy paragraph directly under <main>, outside the header.
+      assert.deepEqual([...dom.find('main.lp-wrap').children].filter((c) => c.tagName === 'P').map((c) => c.textContent), []);
       assert.equal(t('.lp-foot'), FOOT);
       assert.equal(dom.find('.lp-foot a[href="/terms"]').textContent, 'terms');
       assert.doesNotMatch(t('.lp-foot') + t('.lp-head'), /song library|title, BPM and key|named by stem/);

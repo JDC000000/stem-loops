@@ -115,6 +115,8 @@ export function LibraryList({ songs, deps = browserLibraryDeps }: { songs: Liste
   const [confirm, setConfirm] = useState<ListedSong | null>(null);
   const [removeError, setRemoveError] = useState<string | null>(null);
   const opener = useRef<HTMLElement | null>(null);
+  const note = useRef<HTMLParagraphElement | null>(null);
+  const [removedNote, setRemovedNote] = useState('');
 
   useEffect(() => setOpened(deps.lastOpened()), [deps]);
 
@@ -122,6 +124,8 @@ export function LibraryList({ songs, deps = browserLibraryDeps }: { songs: Liste
     () => sortSongs(filterSongs(songs.filter((s) => !(s.entryId && removed.has(s.entryId))), query), sort, opened),
     [songs, removed, query, sort, opened],
   );
+
+  const libraryEmpty = useMemo(() => songs.every((s) => s.entryId && removed.has(s.entryId)), [songs, removed]);
 
   async function remake(s: ListedSong) {
     if (!s.entryId || busy) return;
@@ -142,6 +146,7 @@ export function LibraryList({ songs, deps = browserLibraryDeps }: { songs: Liste
     setRemoveError(null);
     if (await deps.remove(s.entryId)) {
       setRemoved((prev) => new Set(prev).add(s.entryId as string));
+      setRemovedNote(`Removed “${s.label}” from your library.`);
       setConfirm(null);
     } else {
       setRemoveError('We could not remove that song. Please try again.');
@@ -189,7 +194,21 @@ export function LibraryList({ songs, deps = browserLibraryDeps }: { songs: Liste
         </div>
       </div>
 
-      {shown.length === 0 ? (
+      <p
+        ref={note}
+        role="status"
+        tabIndex={-1}
+        data-testid="library-removed-note"
+        style={{ color: 'var(--text-muted)', fontSize: 14, margin: '0 0 8px', outline: 'none' }}
+      >
+        {removedNote}
+      </p>
+
+      {shown.length === 0 && libraryEmpty ? (
+        <p style={{ color: 'var(--text-muted)' }} data-testid="library-empty">
+          No songs left in your library. <a href="/">Start a new song →</a>
+        </p>
+      ) : shown.length === 0 ? (
         <p style={{ color: 'var(--text-muted)' }} role="status" data-testid="library-no-match">
           No songs match “{query.trim()}”.
         </p>
@@ -207,6 +226,7 @@ export function LibraryList({ songs, deps = browserLibraryDeps }: { songs: Liste
                 onRemove={(el) => {
                   opener.current = el;
                   setRemoveError(null);
+                  setRemovedNote('');
                   setConfirm(s);
                 }}
               />
@@ -221,7 +241,7 @@ export function LibraryList({ songs, deps = browserLibraryDeps }: { songs: Liste
         open={confirm !== null}
         onClose={() => setConfirm(null)}
         labelledBy="library-remove-title"
-        returnFocus={() => opener.current}
+        returnFocus={() => (opener.current?.isConnected ? opener.current : note.current)}
         testId="library-remove-sheet"
       >
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12, padding: '4px 4px 8px' }}>

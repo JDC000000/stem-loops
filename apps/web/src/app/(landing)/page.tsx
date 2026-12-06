@@ -77,7 +77,7 @@ export default function HomePage() {
       <a className="skip" href="#tool">
         Skip to the tool
       </a>
-      <SiteHeader />
+      <SiteHeader skip={false} />
       <main id="main">
         {/* 1. HERO: the promise, then the tool, then the one demo */}
         <section className="hero" aria-labelledby="h1">

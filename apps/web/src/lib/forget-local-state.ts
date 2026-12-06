@@ -1,0 +1,26 @@
+// What this browser holds for the user who is leaving: buffered player edits, a link saved for
+// a sign-in round trip, and the song history (lib/history.ts). Shared by sign-out
+// (components/AccountActions.tsx, #486) and account deletion (components/DeleteAccountForm.tsx,
+// #659). Each step is best-effort and independent: blocked storage holds nothing, and one
+// failure must not skip the next. The httpOnly `sl-history` cookie is cleared by the routes.
+import { clearBufferedEdits } from '@/chord/edit-collector';
+import { clearPendingLink } from '@/lib/pending-link';
+import { clearHistory } from '@/lib/history';
+
+export function forgetLocalUserState(): void {
+  try {
+    clearBufferedEdits();
+  } catch {
+    /* best-effort */
+  }
+  try {
+    clearPendingLink(window.localStorage);
+  } catch {
+    /* blocked storage holds nothing */
+  }
+  try {
+    clearHistory();
+  } catch {
+    /* blocked storage holds nothing */
+  }
+}

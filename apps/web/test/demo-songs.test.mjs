@@ -191,6 +191,22 @@ const pageFile = put(
     .replace(/from ['"]\.\.\/\.\.\/jobs\/\[id\]\/JobView['"]/g, `from '${viewMod}'`),
 );
 const demoPage = await import(pathToFileURL(join(dir, pageFile.slice(2))).href);
+// The page's own demo-songs module (a file URL, so a separate instance from `ds`): its 60 s list
+// cache must be cleared whenever a test changes the rows it reads.
+const pageDs = await import(pathToFileURL(join(dir, 'ds.mjs')).href);
+const IM_ASKING = '32f99278-2222-4222-8222-222222222222'; // the catalog's 'im-asking-you' prefix
+/** Run `body` with the page reading `rows` (cache cleared before and after). */
+async function withPageRows(rows, body) {
+  globalThis.__ds.rows = rows;
+  pageDs.clearDemoJobsCache();
+  try {
+    return await body();
+  } finally {
+    globalThis.__ds.rows = ROWS;
+    globalThis.__ds.throws = false;
+    pageDs.clearDemoJobsCache();
+  }
+}
 
 test('/demo/<slug>: a catalog slug renders the player for that demo job, signed out', async () => {
   const el = await demoPage.default({ params: { slug: 'lucky-ticket' } });
@@ -221,8 +237,11 @@ test('/demo/<slug> metadata: catalog slugs indexable, SEO-06 complete, canonical
   const demoUrls = sitemap().map((e) => e.url).filter((u) => u.includes('/demo/'));
   assert.equal(demoUrls.length, DEMO_SONGS.length);
   const titles = new Set();
+  // Every catalog song with a playable row (#595: one without a row is a 404; see below).
+  const ALL = [...ROWS, { id: IM_ASKING, title: 'im_asking', bpm: 128, musical_key: 'A minor', is_demo: true, user_id: 'u' }];
+  await withPageRows(ALL, async () => {
   for (const d of DEMO_SONGS) {
-    const m = demoPage.generateMetadata({ params: { slug: d.slug } });
+    const m = await demoPage.generateMetadata({ params: { slug: d.slug } });
     assert.notEqual(m.robots?.index, false, `${d.slug} is noindex but listed in the sitemap`);
     assert.ok(m.title.includes(d.title), d.slug);
     assert.ok(`${m.title} · stem-loops`.length <= 60, `${d.slug}: title over 60 characters`);
@@ -237,12 +256,58 @@ test('/demo/<slug> metadata: catalog slugs indexable, SEO-06 complete, canonical
     assert.ok(m.twitter?.images?.length, `${d.slug}: twitter image`);
     titles.add(m.title);
   }
+  });
   assert.equal(titles.size, DEMO_SONGS.length, 'demo titles are unique');
   for (const slug of ['nope', ORDINARY, 'Lucky-Ticket']) {
-    const m = demoPage.generateMetadata({ params: { slug } });
+    const m = await demoPage.generateMetadata({ params: { slug } });
     assert.equal(m.robots.index, false, slug);
     assert.equal(m.alternates, undefined, slug);
   }
+});
+
+// #595: a catalog slug with no playable demo row 404s (the page calls notFound()), so its tab
+// title must be the 404 page's, not "Play along to <song>", and it stays noindex. The title is
+// read from app/not-found.tsx itself, so the two cannot drift apart.
+const notFoundTitle = /title:\s*'([^']+)'/.exec(readFileSync(P('src/app/not-found.tsx'), 'utf8'))?.[1];
+
+test('#595 /demo/<catalog slug> with no playable row: 404 AND the title "Page not found", noindex', async () => {
+  assert.equal(notFoundTitle, 'Page not found', 'app/not-found.tsx title moved');
+  // ROWS has no row for the catalog's 'im-asking-you'.
+  await withPageRows(ROWS, async () => {
+    await assert.rejects(() => demoPage.default({ params: { slug: 'im-asking-you' } }), (e) => e.digest === 'NEXT_NOT_FOUND');
+    const m = await demoPage.generateMetadata({ params: { slug: 'im-asking-you' } });
+    assert.equal(m.title, notFoundTitle);
+    assert.equal(m.robots?.index, false);
+    assert.equal(m.robots?.follow, false);
+    assert.equal(m.alternates, undefined, 'a 404 carries no canonical');
+    assert.equal(m.openGraph, undefined, 'a 404 carries no Open Graph card');
+  });
+  // The same slug WITH a row is the playable demo page, titled for its song.
+  const ALL = [...ROWS, { id: IM_ASKING, title: 'im_asking', bpm: 128, musical_key: 'A minor', is_demo: true, user_id: 'u' }];
+  await withPageRows(ALL, async () => {
+    assert.equal((await demoPage.default({ params: { slug: 'im-asking-you' } })).props.id, IM_ASKING);
+    const m = await demoPage.generateMetadata({ params: { slug: 'im-asking-you' } });
+    assert.match(m.title, /^Play along to I.m Asking You$/);
+    assert.notEqual(m.robots?.index, false);
+  });
+});
+
+test('#595 every slug the page 404s gets the 404 title; every slug it renders does not', async () => {
+  await withPageRows(ROWS, async () => {
+    for (const slug of ['nope', ORDINARY, 'im-asking-you', 'lucky-ticket', 'LUCKY-TICKET', LOCAL]) {
+      const renders = await demoPage.default({ params: { slug } }).then(() => true, (e) => (assert.equal(e.digest, 'NEXT_NOT_FOUND'), false));
+      const m = await demoPage.generateMetadata({ params: { slug } });
+      assert.equal(m.title === notFoundTitle, !renders, `${slug}: renders=${renders} title=${m.title}`);
+    }
+  });
+});
+
+test('#595 a database fault in the metadata read is not turned into a 404 title (it fails like the page)', async () => {
+  await withPageRows(ROWS, async () => {
+    globalThis.__ds.throws = true;
+    await assert.rejects(() => demoPage.generateMetadata({ params: { slug: 'lucky-ticket' } }), /db down/);
+    await assert.rejects(() => demoPage.default({ params: { slug: 'lucky-ticket' } }), /db down/);
+  });
 });
 
 // ── the read-only demo limiter (QA B-17: no write on GET) ────────────────────────────

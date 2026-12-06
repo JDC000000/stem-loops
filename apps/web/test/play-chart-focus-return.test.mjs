@@ -1,0 +1,231 @@
+// #742: where focus goes when the "All chords" sheet closes. Harness copied from play-player-screen.test.mjs.
+// Verified in happy-dom only, not a browser.
+// (original header follows)
+// The play-along SCREEN (design v1.4, P1.1–P1.4, P2.1; Slice 1a):
+// components/play/PlayerScreen.tsx, reached through PlayerView, rendered from
+// the REAL module graph (test/helpers/module-graph.mjs). Only ChordOverlay is
+// stubbed (it pulls onnxruntime-web): the stub reports which view it was asked
+// for and, when told the song has no chords, renders the `emptyStage` it was
+// handed — which is exactly what the real overlay does (ChordOverlay.tsx,
+// view="stage").
+//
+// What this cannot cover: layout and paint (no layout engine). The 100svh
+// screen, the sheet and the desktop columns are measured in real Chromium by
+// packages/web-browser-gate (player-text-size, chord-phone-view).
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { buildModuleGraph } from './helpers/module-graph.mjs';
+import { withDom } from './helpers/dom.mjs';
+
+const WEB = join(dirname(fileURLToPath(import.meta.url)), '..');
+const read = (p) => readFileSync(join(WEB, p), 'utf8');
+
+const graph = buildModuleGraph({
+  name: 'play-chart-focus-return',
+  entries: ['components/play/Player.tsx', 'components/play/Sheet.tsx', 'app/jobs/[id]/JobView.tsx'],
+  overrides: {
+    'components/ChordOverlay.tsx': `import { createElement, useEffect } from 'react';
+      export const ChordOverlay = (props) => {
+        useEffect(() => {
+          if (props.onNowNext && globalThis.__nowNext) props.onNowNext(globalThis.__nowNext);
+        }, [props.onNowNext]);
+        useEffect(() => {
+          if (props.onHasChords) props.onHasChords(!globalThis.__noChords);
+        }, [props.onHasChords]);
+        if (props.view === 'stage' && globalThis.__noChords)
+          return typeof props.emptyStage === 'function' ? props.emptyStage(globalThis.__noChordsReason ?? null) : props.emptyStage;
+        return createElement('div', { 'data-testid': 'chord-overlay', 'data-view': String(props.view), 'data-position': String(props.positionSec), 'data-simplify': String(props.simplify), 'data-transpose': String(props.transpose), 'data-key': String(props.musicalKey), 'data-playing': String(props.playing) });
+      };
+      export default ChordOverlay;`,
+    'lib/play/report-failure.ts': 'export function reportStemFetchFailure() {}',
+    'components/JobProgress.tsx': "export function JobProgress() { return null; }",
+  },
+  packages: {
+    'next/link': "import { createElement } from 'react'; export default function Link(p) { return createElement('a', p); }",
+  },
+});
+
+const React = (await import('react')).default;
+const { renderToStaticMarkup } = await import('react-dom/server');
+const Player = await import(graph.url('components/play/Player.tsx'));
+const Sheet = await import(graph.url('components/play/Sheet.tsx'));
+const JobViewMod = await import(graph.url('app/jobs/[id]/JobView.tsx'));
+
+const STEMS = ['drums', 'bass', 'guitar', 'keys', 'vocals', 'other'];
+const SECTIONS = [
+  { startSec: 0, endSec: 9, label: 'intro' },
+  { startSec: 9, endSec: 47, label: 'verse' },
+  { startSec: 47, endSec: 66, label: 'chorus' },
+  { startSec: 66, endSec: 104, label: 'verse' },
+];
+const snap = (over = {}) => ({
+  status: 'ready',
+  positionSec: 20,
+  durationSec: 120,
+  stems: STEMS.map((name) => ({ name, availability: 'ready', gain: 0.8, muted: false, soloed: false, effectivelySilent: false })),
+  loop: null,
+  degraded: null,
+  error: null,
+  ...over,
+});
+const noop = () => {};
+const viewProps = (over = {}) => ({
+  jobId: 'job-1', phase: { kind: 'ready' }, snapshot: snap(), sections: SECTIONS,
+  onPlay: noop, onPause: noop, onSeek: noop, onGain: noop, onMute: noop, onSolo: noop, onLoop: noop,
+  title: 'Lucky Ticket', bpm: 101.6, musicalKey: 'A# major',
+  ...over,
+});
+
+
+/** A controllable desktop query: `setDesktop(v)` fires the registered change listeners, like a resize. */
+function installMedia(initial) {
+  const state = { desktop: initial, listeners: new Set() };
+  globalThis.matchMedia = () => ({
+    get matches() { return state.desktop; },
+    addEventListener: (_t, f) => state.listeners.add(f),
+    removeEventListener: (_t, f) => state.listeners.delete(f),
+  });
+  state.set = (v) => { state.desktop = v; for (const f of [...state.listeners]) f(); };
+  return state;
+}
+
+// Compare by identity and print a short description: assert.equal on two DOM nodes
+// builds an enormous diff and hangs the run when it fails.
+const describe = (el) => (el ? `${el.tagName}${el.dataset?.testid ? '[' + el.dataset.testid + ']' : ''} "${(el.textContent || '').slice(0, 30)}"` : String(el));
+function focusIs(dom, want, msg = '') {
+  const got = dom.document.activeElement;
+  assert.ok(got === want, `focus is on ${describe(got)}, want ${describe(want)} ${msg}`);
+}
+const more = (dom) => dom.find('[data-testid="player-more"]');
+const asideBtn = (dom) => [...dom.find('aside[aria-labelledby="mix-h"]').querySelectorAll('button')].find((b) => b.textContent === 'Show all chords');
+const menuItem = (dom, label) => [...dom.findAll('#player-menu button')].find((b) => b.textContent === label);
+const chartOpen = (dom) => dom.find('[data-testid="chart-sheet-backdrop"]')?.hidden === false || !!dom.find('[data-testid="chart-sheet"]');
+
+/** Keyboard path: Enter on ⋯ opens the menu, then Enter (click) on the focused item. */
+async function openFromMenu(dom, label) {
+  const m = more(dom);
+  m.focus();
+  await dom.act(() => m.click());
+  const item = menuItem(dom, label);
+  assert.ok(item, `menu has "${label}"`);
+  item.focus();
+  await dom.act(() => item.click());
+}
+const closeSheet = (dom, id) => [...dom.find(`[data-testid="${id}"]`).querySelectorAll('button')].find((b) => b.textContent === 'Close');
+
+test('#742 desktop: "See all chords" from the ⋯ menu, Escape -> focus on the ⋯ button', async () => {
+  await withDom(async (dom) => {
+    installMedia(true);
+    await dom.mount(React.createElement(Player.PlayerView, viewProps()));
+    assert.equal(dom.find('[data-testid="player"]').dataset.layout, 'desktop');
+    await openFromMenu(dom, 'See all chords');
+    assert.ok(dom.find('[data-testid="chart-sheet"]'), 'chord sheet open');
+    assert.ok(dom.document.activeElement !== dom.document.body, 'focus is inside the sheet');
+    await dom.keydown('Escape', { target: dom.document.activeElement });
+    assert.equal(dom.find('[data-testid="chart-sheet"]'), null, 'closed');
+    focusIs(dom, more(dom), '');
+    await dom.unmountAll();
+  });
+});
+
+test('#742 desktop: "See all chords" from the ⋯ menu, Close button -> focus on the ⋯ button', async () => {
+  await withDom(async (dom) => {
+    installMedia(true);
+    await dom.mount(React.createElement(Player.PlayerView, viewProps()));
+    await openFromMenu(dom, 'See all chords');
+    const close = closeSheet(dom, 'chart-sheet');
+    assert.ok(close);
+    close.focus();
+    await dom.act(() => close.click());
+    assert.equal(dom.find('[data-testid="chart-sheet"]'), null, 'closed');
+    focusIs(dom, more(dom), '');
+    await dom.unmountAll();
+  });
+});
+
+test('#742 desktop: opened from the aside "Show all chords" -> focus returns to that button (unchanged)', async () => {
+  await withDom(async (dom) => {
+    installMedia(true);
+    await dom.mount(React.createElement(Player.PlayerView, viewProps()));
+    const btn = asideBtn(dom);
+    btn.focus();
+    await dom.act(() => btn.click());
+    assert.ok(dom.find('[data-testid="chart-sheet"]'));
+    await dom.keydown('Escape', { target: dom.document.activeElement });
+    assert.equal(dom.find('[data-testid="chart-sheet"]'), null);
+    focusIs(dom, btn, '');
+    assert.ok(dom.document.activeElement !== more(dom), 'not on the ⋯ button');
+    await dom.unmountAll();
+  });
+});
+
+test('#742 phone: "See all chords" from the ⋯ menu -> focus returns to the ⋯ button (unchanged)', async () => {
+  await withDom(async (dom) => {
+    installMedia(false);
+    await dom.mount(React.createElement(Player.PlayerView, viewProps()));
+    assert.equal(dom.find('[data-testid="player"]').dataset.layout, 'phone');
+    await openFromMenu(dom, 'See all chords');
+    assert.ok(dom.find('[data-testid="chart-sheet"]'));
+    await dom.keydown('Escape', { target: dom.document.activeElement });
+    assert.equal(dom.find('[data-testid="chart-sheet"]'), null);
+    focusIs(dom, more(dom), '');
+    await dom.unmountAll();
+  });
+});
+
+test('#742 isConnected: opened from the aside button, layout turns to phone while open (button gone) -> focus goes to ⋯', async () => {
+  await withDom(async (dom) => {
+    const media = installMedia(true);
+    await dom.mount(React.createElement(Player.PlayerView, viewProps()));
+    const btn = asideBtn(dom);
+    btn.focus();
+    await dom.act(() => btn.click());
+    assert.ok(dom.find('[data-testid="chart-sheet"]'));
+    await dom.act(() => media.set(false));
+    assert.equal(btn.isConnected, false, 'the aside button left the page');
+    assert.equal(dom.find('[data-testid="player"]').dataset.layout, 'phone');
+    assert.ok(dom.find('[data-testid="chart-sheet"]'), 'sheet still open');
+    await dom.keydown('Escape', { target: dom.document.activeElement });
+    assert.equal(dom.find('[data-testid="chart-sheet"]'), null);
+    focusIs(dom, more(dom), '');
+    await dom.unmountAll();
+  });
+});
+
+test('#742 opener is per open: aside open + close, then ⋯ menu open + close on desktop -> ⋯ (not the aside button)', async () => {
+  await withDom(async (dom) => {
+    installMedia(true);
+    await dom.mount(React.createElement(Player.PlayerView, viewProps()));
+    const btn = asideBtn(dom);
+    btn.focus();
+    await dom.act(() => btn.click());
+    await dom.keydown('Escape', { target: dom.document.activeElement });
+    focusIs(dom, btn, '');
+    await openFromMenu(dom, 'See all chords');
+    await dom.keydown('Escape', { target: dom.document.activeElement });
+    focusIs(dom, more(dom), 'the menu opened this one, so ⋯, not the aside button');
+    // and the other way round
+    btn.focus();
+    await dom.act(() => btn.click());
+    await dom.keydown('Escape', { target: dom.document.activeElement });
+    focusIs(dom, btn, 'aside again after a menu open');
+    await dom.unmountAll();
+  });
+});
+
+test('#742 guard: Song info from the ⋯ menu on desktop still returns to ⋯', async () => {
+  await withDom(async (dom) => {
+    installMedia(true);
+    await dom.mount(React.createElement(Player.PlayerView, viewProps()));
+    await openFromMenu(dom, 'Song info');
+    assert.ok(dom.find('[data-testid="info-sheet"]'));
+    await dom.keydown('Escape', { target: dom.document.activeElement });
+    assert.equal(dom.find('[data-testid="info-sheet"]'), null);
+    focusIs(dom, more(dom), '');
+    await dom.unmountAll();
+  });
+});

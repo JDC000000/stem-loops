@@ -214,3 +214,204 @@ test('#512: SEO-AIO-PLAN.md states our free limit in songs (§2 A3, §4.0 rule, 
   assert.match(plan, /\| Free limits \| \*\*5 songs a calendar month\*\*/);
   assert.doesNotMatch(plan, /\d+ tracks a month|\| Free limits \| \*\*\d+ tracks/);
 });
+
+// ── #554: tester-facing "track" leftovers (QA-02, 24A prod QA 2026-11-29) ───────────────
+// The beta copy rule is "songs" (#512/#530). Noun-only: numbers, limits and plan names are
+// pinned unchanged. "track" meaning a lane (the chord track, the mixer's CSS track) stays.
+
+const SAYS_554 = [
+  // [file, the new sentence that must be there, the old sentence that must not]
+  ['app/(landing)/terms/page.tsx', 'A longer song is trimmed on our end to its', 'A longer track is trimmed'],
+  ['components/loops/LoopsIntro.tsx', /A longer\s+song is trimmed to its first \{MAX_TRACK_MIN\}/, /A longer\s+track is trimmed/],
+  ['components/landing/ToolForm.tsx', "setLive('Still checking that song, one moment.');", 'checking that track'],
+  ['components/landing/ToolForm.tsx', "? 'Checking the song\\u2026'", 'Checking the track'],
+  ['lib/upload-duration.ts', '`This song is longer than ${MAX_UPLOAD_MIN} minutes \\u2014 we\\u2019ll use the first ${MAX_UPLOAD_MIN} minutes.`', 'This track is longer'],
+  ['app/account/page.tsx', 'not "Songs this month"', 'Tracks this month'],
+  ['lib/job-label.ts', "return { text: 'Your song', isSource: false };", 'Your track'],
+  ['components/play/Mixer.tsx', "'Unavailable — this stem was not produced for this song.'", 'not produced for this track'],
+  ['components/play/Transport.tsx', "hint: 'No song loaded'", 'No track loaded'],
+  ['components/play/Player.tsx', "'Play along is not available for this song — no play-along audio was kept for it.'", 'not available for this track —'],
+];
+
+for (const [rel, now, was] of SAYS_554) {
+  test(`#554: ${rel} says "song": ${String(now).slice(0, 60)}`, () => {
+    const src = read(rel);
+    if (typeof now === 'string') assert.ok(src.includes(now), `${rel} lost: ${now}`);
+    else assert.match(src, now);
+    if (typeof was === 'string') assert.ok(!src.includes(was), `${rel} still says: ${was}`);
+    else assert.doesNotMatch(src, was);
+  });
+}
+
+test('#554: the chord-unavailable lines say "song", with the minute cap unchanged', async () => {
+  const src = read('components/ChordOverlay.helpers.ts');
+  const body = src.slice(src.indexOf('export function unavailableMessage'), src.indexOf('export function completedJobStatus') + 1200);
+  assert.ok(body.length > 1200, 'unavailableMessage / completedJobStatus not found');
+  const strings = [...body.matchAll(/(['`])((?:\\.|(?!\1)[^\\\n])*)\1/g)].map((m) => m[2]);
+  assert.ok(strings.some((x) => x === 'Chords aren\\u2019t available for this song: chord detection supports songs up to ${MAX_TRACK_MIN} minutes. Your stems and loops are unaffected.'));
+  assert.ok(strings.some((x) => x === 'Chords aren\\u2019t available for this song: it\\u2019s too short for chord detection. Your stems and loops are unaffected.'));
+  assert.ok(strings.some((x) => x.startsWith('Chord detection didn\\u2019t return a result for this song. This is usually on our end rather than your song,')));
+  assert.ok(strings.some((x) => x.startsWith('Chord detection wasn\\u2019t run for this song.')));
+  assert.ok(strings.some((x) => x.startsWith('No chords are available for this song. Chord detection works on songs up to ${MAX_TRACK_MIN} minutes')));
+  assert.ok(strings.includes('No chords were detected in this song.'));
+  for (const x of strings) assert.doesNotMatch(x, /\btracks?\b/i, `a chord-status line still says track: ${x}`);
+});
+
+// ── #561: the tester-visible "track" #554 left (Player errors, media title, JobView, trim, loops) ──
+// Noun-only. Each entry is [file, a sentence that must be there, text that must be gone].
+
+const SAYS_561 = [
+  ['components/play/Player.tsx', "'This browser could not decode this song’s audio. '", 'decode this track'],
+  ['components/play/Player.tsx', "'We separated this song but could not prepare its audio for play along. ' +\n  'To retry, add the song again on the home page with the same stems and loop length. '", 'add the track again on the home page with'],
+  ['components/play/Player.tsx', "'To retry, add the song again on the home page. It counts as a new song.'", 'It counts as a new track'],
+  ['components/play/Player.tsx', "holds this song’s audio, so play along ", 'holds this track'],
+  ['components/play/Player.tsx', "'Our storage would not hand over this song’s audio files, so play along cannot start. '", 'hand over this track'],
+  ['components/play/Player.tsx', "'This song’s audio files arrived empty or incomplete, so play along cannot start. '", 'This track’s audio files'],
+  ['components/play/Player.tsx', "'We could not load the audio for this song. Reload the page to try again.'", 'audio for this track'],
+  ['components/play/Player.tsx', "'Our server could not start play along for this song. This is on our end, not your connection. '", 'start play along for this track'],
+  ['components/play/Player.tsx', "NOT_FOUND: 'This song is no longer available. On Free, files are deleted after 24 hours.'", 'This track is no longer'],
+  ['components/play/Player.tsx', '${list} ${verb} not available for this song. Every other stem still plays.', 'not available for this track. Every'],
+  ['components/play/Player.tsx', "MEDIA_FALLBACK_TITLE = 'Your song';", "'Your track'"],
+  ['app/jobs/[id]/JobView.tsx', "so we don't know where your song is. \"", 'know where your track is'],
+  ['app/jobs/[id]/JobView.tsx', "'song is. It may well be fine, and this is our fault, not your connection. '", "'track is. It may well"],
+  ['app/jobs/[id]/JobView.tsx', '`Your song has been waiting in line for more than', 'Your track has been waiting'],
+  ['app/jobs/[id]/JobView.tsx', '`Your song stopped making progress more than', 'Your track stopped making'],
+  ['app/jobs/[id]/JobView.tsx', 'or start over with the song.', 'start over with the track'],
+  ['lib/input-trim.ts', 'return `Using the first ${used} of this song.`;', 'of this track'],
+  ['lib/input-trim.ts', 'of a ${clock(Math.ceil(sourceSec))} song.`', '} track.`'],
+];
+
+for (const [rel, now, was] of SAYS_561) {
+  test(`#561: ${rel} says "song": ${now.replace(/\s+/g, ' ').slice(0, 56)}`, () => {
+    const src = read(rel);
+    assert.ok(src.includes(now), `${rel} lost: ${now}`);
+    assert.ok(!src.includes(was), `${rel} still says: ${was}`);
+  });
+}
+
+test('#561: the loops-closed explanations say a restart "counts as a new song", all three', () => {
+  const src = read('lib/loops/availability.ts');
+  assert.equal(src.split('It counts as a new song.').length - 1, 3);
+  assert.doesNotMatch(src, /new track/);
+});
+
+test('#561: no tester-visible string in the player, job page, trim note or loops copy says "track" for the song', () => {
+  // A string literal / template line with the word, outside comments. "chord track" (a lane) is allowed;
+  for (const rel of ['components/play/Player.tsx', 'app/jobs/[id]/JobView.tsx', 'lib/input-trim.ts', 'lib/loops/availability.ts']) {
+    const lines = read(rel).split('\n');
+    lines.forEach((line, i) => {
+      if (/^\s*(\/\/|\*|\/\*)/.test(line)) return;
+      if (!/\btracks?\b/i.test(line)) return;
+      if (/chord track/i.test(line)) return;
+      assert.fail(`${rel}:${i + 1} still says "track": ${line.trim()}`);
+    });
+  }
+});
+
+test('#561: the trim note and the player strings, rendered', async () => {
+  const { trimNote } = await import(dataUrl(toJs(read('lib/input-trim.ts'))));
+  assert.equal(trimNote(300, 372), 'Using the first 5:00 of a 6:12 song.');
+  assert.equal(trimNote(300, null), 'Using the first 5:00 of this song.');
+  const js = toJs(read('lib/loops/availability.ts')).replace(/from ['"]\.\.\/retention\.ts['"]/, `from '${dataUrl('export const RETENTION_MS = {};')}'`);
+  const { LOOPS_CLOSED_COPY } = await import(dataUrl(js) + '#561');
+  assert.equal(Object.values(LOOPS_CLOSED_COPY).length, 3);
+  for (const v of Object.values(LOOPS_CLOSED_COPY)) {
+    assert.doesNotMatch(v, /\btrack\b/i);
+    assert.match(v, /It counts as a new song\./);
+  }
+});
+
+// ── #561 round 2: whole-sentence pins (R1 mutants hit the sentences NEXT to the changed noun) ──
+// Each message is read from the source with the TypeScript parser and compared in full, so a
+// dropped or reworded sentence ("Try again in a moment." -> "Try again later.") goes red too.
+
+const constText = (rel, name) => {
+  const sf = ts.createSourceFile(rel, read(rel), ts.ScriptTarget.ES2022, true, ts.ScriptKind.TSX);
+  const ev = (n) => {
+    if (ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n)) return n.text;
+    if (ts.isParenthesizedExpression(n)) return ev(n.expression);
+    if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.PlusToken) return ev(n.left) + ev(n.right);
+    throw new Error(`${rel}: ${name} is not a plain string`);
+  };
+  let out;
+  sf.forEachChild((st) => {
+    if (!ts.isVariableStatement(st)) return;
+    for (const d of st.declarationList.declarations) if (d.name.getText() === name) out = ev(d.initializer);
+  });
+  assert.ok(out !== undefined, `${rel} has no const ${name}`);
+  return out;
+};
+
+const PLAYER_MESSAGES_561 = {
+  UNDECODABLE_MESSAGE: 'This browser could not decode this song’s audio. Update it to the latest version, or open this page in Chrome.',
+  NO_STEMS_MESSAGE: 'Play along is not available for this song — no play-along audio was kept for it.',
+  ENCODE_FAILED_MESSAGE:
+    'We separated this song but could not prepare its audio for play along. To retry, add the song again on the home page. It counts as a new song.',
+  ENCODE_FAILED_FREE_RETRY_MESSAGE:
+    'We separated this song but could not prepare its audio for play along. To retry, add the song again on the home page with the same stems and loop length. That retry is on us: it does not use up another song.',
+  FETCH_NETWORK_MESSAGE:
+    'Your browser could not reach the storage that holds this song’s audio, so play along cannot start. Check your connection and try again. If it keeps happening on a working connection, the fault is on our end.',
+  FETCH_HTTP_MESSAGE: 'Our storage would not hand over this song’s audio files, so play along cannot start. Try again in a moment.',
+  FETCH_BODY_MESSAGE: 'This song’s audio files arrived empty or incomplete, so play along cannot start. Try again.',
+  GENERIC_LOAD_MESSAGE: 'We could not load the audio for this song. Reload the page to try again.',
+  MANIFEST_SERVER_ERROR_MESSAGE:
+    'Our server could not start play along for this song. This is on our end, not your connection. Try again in a moment.',
+  MANIFEST_UNREACHABLE_MESSAGE: 'We could not reach our servers to start play along. Check your connection and try again.',
+  MEDIA_FALLBACK_TITLE: 'Your song',
+};
+for (const [name, text] of Object.entries(PLAYER_MESSAGES_561)) {
+  test(`#561: Player.tsx ${name} is exactly: ${text.slice(0, 48)}…`, () => {
+    assert.equal(constText('components/play/Player.tsx', name), text);
+  });
+}
+
+test('#561: Player.tsx NOT_FOUND and the degraded-stem line are whole sentences', () => {
+  const src = read('components/play/Player.tsx');
+  assert.ok(src.includes("NOT_FOUND: 'This song is no longer available. On Free, files are deleted after 24 hours.',"));
+  assert.ok(src.includes('return `${list} ${verb} not available for this song. Every other stem still plays.`;'));
+  assert.ok(src.includes(`: \`\${pretty.slice(0, -1).join(', ')} and \${pretty[pretty.length - 1]}\`;`), 'the plural joiner');
+  assert.ok(src.includes('"You\'re sending requests too fast. Wait a minute and reload.",'));
+});
+
+test('#561: JobView.tsx trouble and stall messages are whole sentences', () => {
+  const src = read('app/jobs/[id]/JobView.tsx');
+  const lines = [
+    `? "This page couldn't reach the server for the last few tries, so we don't know where your song is. " +`,
+    `'It may well be fine. Check your connection and try again.'`,
+    ": `Our server answered the last few tries with an error (${trouble.status}), so we don't know where your ` +",
+    `'song is. It may well be fine, and this is our fault, not your connection. ' +`,
+    `'We are still checking in the background.'}`,
+    '? `Your song has been waiting in line for more than ${minutes(QUEUED_STALL_MS)} minutes and nothing has picked it up.`',
+    ': `Your song stopped making progress more than ${minutes(ACTIVE_STALL_MS)} minutes ago.`}{\' \'}',
+    'It may still finish, so you can check again, or start over with the song.',
+    "<h1 style={{ margin: '0 0 8px', fontSize: 'var(--text-xl)' }}>This is taking too long</h1>",
+    "<h1 style={{ margin: '0 0 8px', fontSize: 'var(--text-xl)' }}>We can&apos;t get an update right now</h1>",
+  ];
+  for (const l of lines) assert.ok(src.includes(l), `JobView.tsx lost: ${l}`);
+});
+
+test('#561: the loops-closed explanations are whole sentences', async () => {
+  const js = toJs(read('lib/loops/availability.ts')).replace(/from ['"]\.\.\/retention\.ts['"]/, `from '${dataUrl('export const RETENTION_MS = {};')}'`);
+  const { LOOPS_CLOSED_COPY } = await import(dataUrl(js) + '#561-whole');
+  assert.equal(
+    LOOPS_CLOSED_COPY.expired,
+    'Loops can only be cut while a song is kept: within 24 hours of splitting it on Free, or while it is in your Pro or Studio library. This song is past that, so its audio has been deleted on our end. To get its loops, start the song again. It counts as a new song.',
+  );
+  assert.equal(
+    LOOPS_CLOSED_COPY.not_found,
+    'We could not find that song. On Free, a song’s audio is deleted 24 hours after it is split, so it may be older than that, or the link may be wrong. To get its loops, start the song again. It counts as a new song.',
+  );
+  assert.equal(
+    LOOPS_CLOSED_COPY.no_stems,
+    'This song’s stems were not kept, so its loops cannot be cut. To get its loops, start the song again. It counts as a new song.',
+  );
+});
+
+test('#561: the chord timeline hint says "Whole song", and the browser journey asserts the same noun', () => {
+  const src = read('components/ChordOverlay.tsx');
+  assert.ok(src.includes('`Whole song (${formatTime(dur)}) shown · zoom in for detail`'));
+  assert.ok(!src.includes('Whole track'));
+  const j3 = readFileSync(join(WEB, '..', '..', 'packages', 'web-browser-gate', 'journeys', 'j3-job-states.mjs'), 'utf8');
+  assert.ok(j3.includes('/not available for this song/.test(degraded)'), 'j3 degraded-stem journey pins the new sentence');
+  assert.ok(!j3.includes('not available for this track'));
+});

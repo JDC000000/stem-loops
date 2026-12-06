@@ -238,7 +238,7 @@ test('degradedMessage: nothing missing is no banner at all', () => {
 
 test('degradedMessage names the single missing stem, and says the rest still plays', () => {
   const m = degradedMessage(['bass']);
-  assert.match(m, /^Bass is not available for this track\./);
+  assert.match(m, /^Bass is not available for this song\./);
   assert.match(m, /Every other stem still plays\./);
   // The point of Story 5.1 is that it is SPECIFIC. A message that does not
   // carry the stem's name fails the story.
@@ -327,7 +327,7 @@ test('hasWebAudio: a scope without one is not, and nothing throws on a bad scope
 // ═══ Story 6.4 — "no stems" is a fallback, not an error ══════════════════════
 
 test('the no-stems copy says play along is not available, without calling it a failure or pointing at the loops product', () => {
-  assert.match(NO_STEMS_MESSAGE, /^Play along is not available for this track/);
+  assert.match(NO_STEMS_MESSAGE, /^Play along is not available for this song/);
   assert.doesNotMatch(NO_STEMS_MESSAGE, /loops/i, 'Phase A Story 9: the player does not route to the loops product');
   for (const alarming of ['error', 'failed', 'went wrong', 'sorry']) {
     assert.ok(

@@ -84,8 +84,13 @@ export interface Affordance {
   readonly tone: 'normal' | 'busy' | 'error';
 }
 
-export function affordanceFor(status: TransportStatus, durationSec: number): Affordance {
+export function affordanceFor(status: TransportStatus, durationSec: number, audioBlocked = false): Affordance {
   const hasDuration = sanitizeSec(durationSec) > 0;
+  // #545: iOS would not let the sound start (idle / lock). Never a silent
+  // 'playing': the button says what the next tap does.
+  if (audioBlocked && status === 'ready' && hasDuration) {
+    return { action: 'play', buttonLabel: 'Tap to resume sound', seekable: true, hint: 'Sound was interrupted. Tap Play to resume.', tone: 'busy' };
+  }
   switch (status) {
     case 'loading':
       return { action: null, buttonLabel: 'Play (loading)', seekable: false, hint: 'Loading stems…', tone: 'busy' };
@@ -99,7 +104,7 @@ export function affordanceFor(status: TransportStatus, durationSec: number): Aff
       return { action: hasDuration ? 'play' : null, buttonLabel: 'Play', seekable: hasDuration, hint: null, tone: 'normal' };
     case 'idle':
     default:
-      return { action: null, buttonLabel: 'Play (nothing loaded)', seekable: false, hint: 'No track loaded', tone: 'normal' };
+      return { action: null, buttonLabel: 'Play (nothing loaded)', seekable: false, hint: 'No song loaded', tone: 'normal' };
   }
 }
 
@@ -229,6 +234,8 @@ export function pctOf(sec: number, durationSec: number): number {
 export type LoopButtonState = 'on' | 'off' | 'disabled';
 
 export interface PlayerTransportProps extends TransportProps {
+  /** #545: the engine's `audioBlocked` (iOS would not start the sound). */
+  readonly audioBlocked?: boolean;
   /** Section starts (seconds), drawn as ticks on the seek line. */
   readonly ticks?: readonly number[];
   /** Each tick's section colour slot (same index as `ticks`; SectionLoop's data-tone). */
@@ -287,9 +294,10 @@ export function Transport({
   onToggleLoop,
   mix = null,
   speedLabel = null,
+  audioBlocked = false,
 }: PlayerTransportProps) {
   const dur = sanitizeSec(durationSec);
-  const aff = affordanceFor(status, dur);
+  const aff = affordanceFor(status, dur, audioBlocked);
 
   const [override, setOverride] = useState<number | null>(null);
   const holding = useRef(false);
@@ -422,6 +430,28 @@ export function Transport({
                 if (keyTimer.current) clearTimeout(keyTimer.current);
                 keyTimer.current = setTimeout(commit, KEY_COMMIT_MS);
               }
+            }}
+            onKeyDown={(e) => {
+              // Arrows step 5 s, PageUp/PageDown 15 s, Home/End: the browser's own step for
+              // step="any" depends on the song length, so we own the keys. Unhandled keys
+              // (Tab, Space, ctrl/meta/alt combos) return null and are left alone.
+              if (!aff.seekable) return;
+              // Base = the position being shown, including a pending override. Presses inside
+              // one burst can arrive before React re-renders, so the override is also written
+              // to `latest` synchronously below.
+              const base = latest.current.override ?? shown;
+              const target = keySeekTarget(e.key, base, dur, {
+                ctrlKey: e.ctrlKey, metaKey: e.metaKey, altKey: e.altKey,
+              });
+              if (target === null) return;
+              e.preventDefault(); // else the browser's step also fires onChange
+              latest.current.override = target;
+              setOverride(target);
+              // A commit's settle timer would clear the override mid-burst.
+              if (settleTimer.current) clearTimeout(settleTimer.current);
+              settleTimer.current = null;
+              if (keyTimer.current) clearTimeout(keyTimer.current);
+              keyTimer.current = setTimeout(commit, KEY_COMMIT_MS);
             }}
             onPointerUp={commit}
             onPointerCancel={commit}

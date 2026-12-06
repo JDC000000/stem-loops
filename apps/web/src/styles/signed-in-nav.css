@@ -23,6 +23,30 @@
  * which passes, but this is primary navigation.
  */
 
+/* "Skip to content" button (SkipLink.tsx, #745): off-screen until focused, then pinned top-left above the
+   bar. Same look as the landing's `.skip`. Off-screen (not display:none) so it stays a tab stop; it
+   is NOT hidden under [data-player-fullscreen] (it jumps to <main>, still useful there) and while
+   unfocused it sits above the viewport, so it cannot cover the player. */
+.sin-skip {
+  position: absolute;
+  left: var(--space-2, 8px);
+  top: -64px;
+  z-index: 400;
+  background: var(--text-primary, #fff);
+  color: var(--text-inverse, #0d0d0d);
+  padding: var(--space-3, 12px) var(--space-4, 16px);
+  border-radius: var(--radius-md, 4px);
+  border: 0;
+  font: inherit;
+  font-weight: 600;
+  line-height: 1.25;
+  cursor: pointer;
+}
+.sin-skip:focus { top: var(--space-2, 8px); }
+.sin-skip:focus-visible { outline: 2px solid var(--accent, #a3e635); outline-offset: 2px; }
+/* A focused <main tabindex="-1"> (the skip link's target) must not wear the page-wide focus ring. */
+main[tabindex="-1"]:focus { outline: none; }
+
 .sin-bar {
   background: var(--bg-page, #0d0d0d);
   border-bottom: 1px solid var(--border-default, #2a2a2a);

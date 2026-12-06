@@ -54,7 +54,7 @@ test('the main suite is exactly the pre-T1a list plus j14, in order; jw1 is only
     'j7-mobile', 'j8-a11y', 'j9-demo-signed-out', 'j10-link-signin-first', 'j11-library',
     'j12-set-lists', 'j13-retry', 'j14-admin-404',
   ]);
-  assert.deepEqual([...IOS_JOURNEYS], ['jw1-player-ios']);
+  assert.deepEqual([...IOS_JOURNEYS], ['jw1-player-ios', 'jw2-practice-events-ios']);
 });
 
 test('selectJourneys: whole suite is not partial; a prefix subset is; unknown suite throws', () => {
@@ -65,9 +65,10 @@ test('selectJourneys: whole suite is not partial; a prefix subset is; unknown su
   assert.deepEqual(sub.selected, ['j1-first-run', 'j5-account', 'j10-link-signin-first', 'j11-library', 'j12-set-lists', 'j13-retry', 'j14-admin-404']);
   assert.equal(sub.partial, true);
   const ios = selectJourneys('ios');
-  assert.deepEqual(ios.selected, ['jw1-player-ios']);
+  assert.deepEqual(ios.selected, ['jw1-player-ios', 'jw2-practice-events-ios']);
   assert.equal(ios.partial, false);
-  assert.equal(selectJourneys('ios', ['jw1']).partial, false);
+  assert.equal(selectJourneys('ios', ['jw1']).partial, true);
+  assert.equal(selectJourneys('ios', ['jw1', 'jw2']).partial, false);
   assert.throws(() => selectJourneys('nope'), /unknown suite/);
 });
 
@@ -139,7 +140,7 @@ test('run.mjs picks its list from resolveSuite/selectJourneys (no private copy o
   assert.match(run, /\} catch \(e\) \{\n\s+results\.push\(\{ id, verdict: 'FAIL', steps: \[\{ name: 'crashed', status: 'fail',/);
   assert.equal((run.match(/verdict: '/g) ?? []).length, 1, 'run.mjs writes no other verdict');
   assert.match(run, /const suite = resolveSuite\(process\.env, ENGINE\);/);
-  assert.match(run, /selectJourneys\(suite, process\.argv\.slice\(2\)\)/);
+  assert.match(run, /selectJourneys\(suite, process\.argv\.slice\(2\), shard\)/);
   assert.doesNotMatch(run, /const ALL = \[/);
 });
 

@@ -359,6 +359,8 @@ const ALLOW = {
   'src/components/play/TransposeMenuItem.tsx': [1, 'the ⋯ "Capo / transpose" stepper (Phase C, C4): a display shift of the job\'s own chords, no promise about new songs'],
   'src/lib/play/transpose.ts': [0, 'comments only (the Capo / transpose display layer, Phase C C4)'],
   'src/lib/play/simplify-chords.ts': [0, 'comments only (the Simple chord display layer, Phase A D6)'],
+  'src/lib/practice-allowlist.ts': [0, 'the chords_view practice event name (KPI board, our own DB): an identifier, never shown to a visitor'],
+  'src/lib/practice-events.ts': [2, 'the chords_view practice event name (KPI board): stored in our own DB, never shown to a visitor'],
   'src/lib/library.ts': [1, 'a DELETION disclosure, not a promise: the library note says the chord file goes at 24 hours with the audio (Phase B, PB-1)'],
   'src/lib/play/chord-mode.ts': [1, 'the stored Simple / Detailed chord-view choice (Phase A, D6): a storage key, no promise'],
   'src/components/play/MixSheet.tsx': [0, 'comments only'],
@@ -394,7 +396,7 @@ const ALLOW = {
   // disclosures and plumbing
   'src/app/account/delete/page.tsx': [1, 'DISCLOSURE: "Any chord corrections you saved" among what deletion removes'],
   'src/components/DeleteAccountForm.tsx': [0, 'imports the chord edit collector to clear it: code'],
-  'src/components/AccountActions.tsx': [0, 'imports the chord edit collector to clear it on sign-out: code'],
+  'src/lib/forget-local-state.ts': [0, 'imports the chord edit collector to clear it on sign-out and account deletion (#659): code'],
   'src/app/account/layout.tsx': [0, 'comment only'],
   'src/app/jobs/[id]/JobView.tsx': [0, 'comments only (the player owns the chord track)'],
   'src/app/jobs/[id]/page.tsx': [0, 'comment only (names the play-chords route)'],

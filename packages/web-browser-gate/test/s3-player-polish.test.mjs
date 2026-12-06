@@ -315,6 +315,8 @@ test('#596 finding-builders: overlaps (incl. the value text) and stepper overflo
   const noChords = { name: 'no chords', chords: false };
   const chordless = () => items().filter((i) => !['See all chords', 'Simple', '100%', 'Lower by one semitone'].includes(i.name));
   assert.deepEqual(menuFindings('t', st, menu({ items: items().filter((i) => i.name !== 'Rename parts') })), ['t: no "Rename parts" item, so this case does not test what it names']);
+  // 26B (fable R7 survivor): a chord state must list the chord items too.
+  assert.deepEqual(menuFindings('t', st, menu({ items: items().filter((i) => i.name !== 'Simple') })), ['t: no "Simple" item, so this case does not test what it names']);
   assert.deepEqual(menuFindings('t', noChords, menu({ valText: null })), ['t: chord items shown with no chords']);
   assert.deepEqual(menuFindings('t', noChords, menu({ valText: null, items: chordless() })), []);
   assert.deepEqual(menuFindings('t', st, menu({ scroll: 5 })), ['t: the menu scrolls by 5px']);

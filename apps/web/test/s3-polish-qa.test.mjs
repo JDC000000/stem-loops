@@ -2,7 +2,7 @@
 //   QA-04  signed out (no session cookie): the player's ⋯ menu, /history and /sets make NO
 //          request to /api/set-lists or /api/library (each could only answer 401, which the
 //          browser logs as a console error), and still show their signed-out state.
-//   QA-07  /demo/<not a demo> is a 404 whose title is the 404's title, not "Play along: demo song".
+//   QA-07  /demo/<not a demo> is a 404 whose title is the 404's title (one constant), not "Play along: demo song".
 //   QA-09  at the end of the song, ⟲ goes to 0:00 and is named for it.
 // The layout items (QA-03, QA-05, QA-06, QA-08) are in real Chromium:
 // packages/web-browser-gate/test/s3-player-polish.test.mjs.
@@ -218,13 +218,21 @@ test('QA-04 /sets with a session cookie reads the lists', async () => {
 // ═══ QA-07 ═══════════════════════════════════════════════════════════════════════════════
 
 test('QA-07 /demo/<not a demo>: the 404 keeps the 404 page\'s own title (noindex), never "Play along: demo song"', async () => {
+  // Since #598 (#595) the page's generateMetadata titles EVERY slug it 404s (resolveDemo fails);
+  // the behaviour through the page is pinned in demo-songs.test.mjs ("#595 every slug the page
+  // 404s ..."). Here: that title is ONE constant, equal to app/not-found.tsx's, used by the page.
   const { demoMetadata, DEMO_NOT_FOUND_TITLE } = await import(pathToFileURL(join(WEB, 'src/lib/seo/demo-pages.ts')).href);
   const notFoundTitle = read('src/app/not-found.tsx').match(/title:\s*'([^']+)'/)?.[1];
   assert.equal(notFoundTitle, 'Page not found');
   assert.equal(DEMO_NOT_FOUND_TITLE, notFoundTitle);
-  for (const slug of ['nope', 'Lucky-Ticket', '']) {
+  const page = read('src/app/demo/[slug]/page.tsx');
+  assert.match(page, /if \(!\(await resolveDemo\(params\.slug\)\)\) return \{ title: DEMO_NOT_FOUND_TITLE, robots: \{ index: false, follow: false \} \};/);
+  assert.doesNotMatch(page, /'Page not found'|"Page not found"/, 'a second copy of the 404 title in the page');
+  // demoMetadata runs only for a slug that RENDERS: a demo reached by its job id or a case
+  // variant is a real page, so it is noindex but NOT titled as a 404.
+  for (const slug of ['Lucky-Ticket', '32f99278-0000-4000-8000-000000000000']) {
     const m = demoMetadata(slug);
-    assert.equal(m.title, notFoundTitle, slug);
+    assert.equal(m.title, 'Play along: demo song', slug);
     assert.deepEqual(m.robots, { index: false, follow: false }, slug);
   }
   assert.equal(demoMetadata('lucky-ticket').title, 'Play along to Lucky Ticket', 'a catalog slug keeps its title');

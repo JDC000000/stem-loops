@@ -3,6 +3,7 @@ import { redirect } from 'next/navigation';
 import { getUser } from '@/lib/auth/supabase';
 import { db } from '@/lib/db';
 import { JOB_RETAINED_UNTIL_SQL } from '@/lib/retention';
+import { presentEntitlementSnapshot } from '@/lib/billing/entitlements';
 import { serverGet, type CreditsBalance, type Entitlements } from '@/lib/billing/server-fetch';
 import BillingButton from '@/components/BillingButton';
 import AccountActions from '@/components/AccountActions';
@@ -47,12 +48,14 @@ export default async function AccountPage() {
   const user = await getUser();
   if (!user) redirect('/login?return_to=/account');
 
-  const [ent, bal, jobs, billingCustomer] = await Promise.all([
+  const [entRaw, bal, jobs, billingCustomer] = await Promise.all([
     serverGet<Entitlements>('/api/entitlements'),
     serverGet<CreditsBalance>('/api/billing/credits/balance'),
     recentJobs(user.user_id),
     hasPortalSubscription(user.user_id),
   ]);
+  // Display-only correction (#667); idempotent on the route's already-presented data.
+  const ent = entRaw.ok ? { ...entRaw, data: presentEntitlementSnapshot(entRaw.data) } : entRaw;
   const showPortal = showManageSubscription({
     hasPortalSubscription: billingCustomer,
     planCode: ent.ok ? ent.data.plan_code : null,

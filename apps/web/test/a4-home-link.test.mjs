@@ -513,8 +513,11 @@ test('/login: a different user signing in (not this round trip) or a sign-out cl
 });
 
 test('account deletion signs out and clears the saved link too', () => {
+  // #659: the form clears through the shared lib/forget-local-state.ts (same clear as sign-out),
+  // before it signs out; that helper is what clears the saved link.
   const src = code('src/components/DeleteAccountForm.tsx');
-  assert.match(src, /clearPendingLink\(window\.localStorage\);[\s\S]*auth\.signOut\(\{ scope: 'local' \}\)/);
+  assert.match(src, /forgetLocalUserState\(\);[\s\S]*auth\.signOut\(\{ scope: 'local' \}\)/);
+  assert.match(code('src/lib/forget-local-state.ts'), /clearPendingLink\(window\.localStorage\);/);
 });
 
 // ── Beta QA S1/S2 (QW-1): a refused start shows the server's reason ─────────────────────────

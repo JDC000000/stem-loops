@@ -22,6 +22,7 @@ import ts from 'typescript';
 import { SAME_ORIGIN_URL, SAME_ORIGIN_IMPORT_RE, sameOriginHeaders } from './helpers/same-origin.mjs';
 import { compile, navigationStub, authStub, toMarkup } from './helpers/render-chrome.mjs';
 import { renderPage } from './helpers/render-landing-page.mjs';
+import { withDom, setNativeValue } from './helpers/dom.mjs';
 
 const WEB = join(dirname(fileURLToPath(import.meta.url)), '..');
 const ROUTE_SRC = join(WEB, 'src/app/api/auth/signout/route.ts');
@@ -465,4 +466,95 @@ test('/help carries the Send feedback mailto (rendered)', async () => {
   const hrefs = [...html.matchAll(/<a\b[^>]*href="([^"]*)"[^>]*>Send feedback<\/a>/g)].map((m) => m[1].replace(/&amp;/g, '&'));
   assert.deepEqual(hrefs, [FEEDBACK]);
   assert.match(html, /<h2>Feedback<\/h2>/);
+});
+
+// ── 4. Account deletion forgets this browser's state too (#659) ─────────────────────────────
+//
+// The REAL DeleteAccountForm is mounted in a DOM and the REAL forgetLocalUserState runs against
+// a real-shaped localStorage (nothing from src/ is stubbed except the Supabase browser client,
+// which would need a session). Only the network is faked: fetch answers `status` (or throws).
+
+const DEL_EMAIL = 'jon@example.com';
+const DEL_KEYS = [
+  ['stem-loops-chord-edit-buffer:u1', '[{"x":1}]'],
+  ['sl.pendingLink', '{}'],
+  ['stem-loops-history', '[{"id":"x","at":1}]'],
+];
+
+/** Mount the form, type the email, submit. Resolves with what the page did. */
+async function deleteViaForm({ status = 204, fetchThrows = false, removeItemThrows = false } = {}) {
+  const [url] = compile(['components/DeleteAccountForm.tsx'], {
+    '@/lib/auth/supabase':
+      'export const createBrowserClient = () => ({ auth: { signOut: async (o) => { globalThis.__del.signOut.push(o); } } });\n',
+  });
+  const { default: Form } = await import(`${url}?${Math.random()}`);
+  const out = { fetches: [], signOut: [], assigned: [], alert: null };
+  globalThis.__del = out;
+  await withDom(async (dom) => {
+    const realFetch = globalThis.fetch;
+    try {
+      const store = dom.window.localStorage;
+      for (const [k, v] of [...DEL_KEYS, ['sl.theme', 'dark']]) store.setItem(k, v);
+      if (removeItemThrows) store.removeItem = () => { throw new Error('blocked'); };
+      dom.window.location.assign = (to) => out.assigned.push(to);
+      globalThis.fetch = async (u, init) => {
+        out.fetches.push([u, init.method, init.body]);
+        if (fetchThrows) throw new TypeError('offline');
+        return { status, json: async () => (status === 204 ? {} : { error: 'Nope' }) };
+      };
+      await dom.mount(React.createElement(Form, { email: DEL_EMAIL }));
+      await dom.act(() => setNativeValue(dom.find('input[type="email"]'), DEL_EMAIL));
+      await dom.act(async () => {
+        dom.find('form').dispatchEvent(new dom.window.Event('submit', { bubbles: true, cancelable: true }));
+      });
+      await dom.act(() => new Promise((r) => setTimeout(r, 0)));
+      out.alert = dom.document.querySelector('[role="alert"]')?.textContent ?? null;
+      out.remaining = [...Array(store.length).keys()].map((i) => store.key(i)).sort();
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  });
+  return out;
+}
+
+test('DeleteAccountForm (#659): a 204 clears buffered edits, the pending link and the song history, keeps bystanders, then goes home', async () => {
+  const r = await deleteViaForm();
+  assert.deepEqual(r.fetches, [['/api/users/me', 'DELETE', JSON.stringify({ confirm_email: DEL_EMAIL })]]);
+  assert.deepEqual(r.remaining, ['sl.theme'], 'history (#659), buffered edits or the pending link survived deletion');
+  assert.deepEqual(r.signOut, [{ scope: 'local' }]);
+  assert.deepEqual(r.assigned, ['/?flash=account_deleted']);
+  assert.equal(r.alert, null);
+});
+
+test('DeleteAccountForm (#659): a non-204 answer clears NOTHING and shows the server message; no sign-out, no redirect', async () => {
+  for (const status of [400, 409, 500, 502]) {
+    const r = await deleteViaForm({ status });
+    assert.deepEqual(r.remaining, ['sl.theme', ...DEL_KEYS.map(([k]) => k)].sort(), `${status}: local state was cleared for an account that still exists`);
+    assert.equal(r.alert, 'Nope', String(status));
+    assert.deepEqual(r.signOut, [], String(status));
+    assert.deepEqual(r.assigned, [], String(status));
+  }
+});
+
+test('DeleteAccountForm (#659): a network failure clears nothing and offers a retry', async () => {
+  const r = await deleteViaForm({ fetchThrows: true });
+  assert.deepEqual(r.remaining, ['sl.theme', ...DEL_KEYS.map(([k]) => k)].sort());
+  assert.match(r.alert, /couldn't delete your account/);
+  assert.deepEqual(r.assigned, []);
+});
+
+test('DeleteAccountForm (#659): blocked storage is non-fatal — the sign-out and redirect still happen', async () => {
+  const r = await deleteViaForm({ removeItemThrows: true });
+  assert.deepEqual(r.signOut, [{ scope: 'local' }]);
+  assert.deepEqual(r.assigned, ['/?flash=account_deleted']);
+  assert.equal(r.alert, null);
+});
+
+test('DeleteAccountForm (#659): it uses the shared forgetLocalUserState, the one sign-out uses (no partial copy)', () => {
+  const form = readFileSync(join(WEB, 'src/components/DeleteAccountForm.tsx'), 'utf8');
+  const actions = readFileSync(join(WEB, 'src/components/AccountActions.tsx'), 'utf8');
+  const lib = "from '@/lib/forget-local-state'";
+  assert.ok(form.includes(lib) && actions.includes(lib), 'both must import the same module');
+  assert.match(form, /\bforgetLocalUserState\(\)/);
+  assert.doesNotMatch(form, /clearBufferedEdits|clearPendingLink/, 'a partial clear crept back into the delete form');
 });

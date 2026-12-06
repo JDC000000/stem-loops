@@ -107,7 +107,7 @@ export function PartPills({ stems, onGain, onMute, onSolo, reasonId = null }: Pa
     clearSwallow();
     if ((e.key === 's' || e.key === 'S') && !e.altKey && !e.ctrlKey && !e.metaKey) {
       e.preventDefault();
-      run(longPressOps(s, stems));
+      if (!e.repeat) run(longPressOps(s, stems));
     }
   };
 

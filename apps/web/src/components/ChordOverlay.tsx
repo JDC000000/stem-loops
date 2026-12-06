@@ -1176,7 +1176,7 @@ export const ChordOverlay: FC<ChordOverlayProps> = ({
                 ? `${formatTime(dur)} total · ${wrapped.split ? 'up to ' : ''}${Math.round(rowWidthPx / pps)}s per row · zoom for more or less per row`
                 : scrollInfo.total - scrollInfo.client > 1
                   ? `Showing ${stripVisibleSec(strip, scrollInfo.left, scrollInfo.client).map(formatTime).join('–')} of ${formatTime(dur)} · scroll sideways or zoom out`
-                  : `Whole track (${formatTime(dur)}) shown · zoom in for detail`}
+                  : `Whole song (${formatTime(dur)}) shown · zoom in for detail`}
               {/* The chords that are too short to name AT THIS ZOOM, and
                   whether zooming in reaches them. Without this the raised
                   ceiling is a capability nothing tells the user about: the

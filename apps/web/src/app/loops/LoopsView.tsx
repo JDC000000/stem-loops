@@ -113,9 +113,29 @@ export function scheduleTimer(fn: () => void, ms: number): () => void {
   return () => clearTimeout(id);
 }
 
+/**
+ * #594 (same class as QA-04, #555): may this browser hold a Supabase session? False only when
+ * the cookie is readable and has no `sb-<ref>-auth-token` (or `.0`/`.1` chunk) with a value. A
+ * HINT, never an auth decision: GET /api/library checks the session itself, and a stale cookie
+ * still gets its 401 and the signed-out list. Unreadable cookie: true, so the server decides.
+ * TODO(#594): once #593 merges, replace this with `mayBeSignedIn` from `@/lib/session-hint`
+ * (the same regex and the same unreadable = true rule); inline here so this PR does not stack
+ * on #593.
+ */
+export function mayHaveSession(read: () => string = () => document.cookie): boolean {
+  try {
+    return /(?:^|;\s*)sb-[^=;]+-auth-token(?:\.\d+)?=[^;]/.test(read());
+  } catch {
+    return true;
+  }
+}
+
 export const productionDeps: LoopsViewDeps = {
   listSongs: () => getStoredHistoryEntries(),
   listLibrary: async (signal) => {
+    // #594: signed out, the library can only answer 401, which the browser logs as a console
+    // error. This browser's songs are still listed (listSongs, read separately).
+    if (!mayHaveSession()) return { kind: 'signed_out' };
     try {
       const res = await fetch('/api/library', { cache: 'no-store', signal });
       if (res.status === 401) return { kind: 'signed_out' };

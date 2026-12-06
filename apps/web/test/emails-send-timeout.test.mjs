@@ -664,3 +664,215 @@ test('network error twice: reported once (console.error + Sentry with the origin
     s.restore();
   }
 });
+
+// ---- 26B round 2: production defaults, what a timeout reports, log levels ----
+
+test('production defaults (no now, no sleep, no budget injected): 503 then hang shares one 5000 ms budget', async (t) => {
+  const s = setup();
+  const errs = [];
+  console.error = (m) => errs.push(String(m));
+  try {
+    let n = 0;
+    globalThis.fetch = async (url, init) => {
+      n++;
+      if (n === 1) return bad(503);
+      return new Promise(() => {}); // ignores the signal
+    };
+    const { sendEmail } = await loadResend();
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+    const spy = spyTimers();
+    try {
+      let result;
+      sendEmail(INPUT).then((v) => (result = v));
+      await flush();
+      // Default sleep: the 1000 ms pause is a real (mocked) timer, so attempt 2 has not started.
+      assert.equal(n, 1, 'attempt 2 waits for the default pause');
+      assert.deepEqual(spy.delays(), [5000, 1000]);
+      t.mock.timers.tick(1000);
+      await flush();
+      assert.equal(n, 2);
+      // Default clock: 1000 ms elapsed, so attempt 2 gets 4000, not a fresh 5000.
+      assert.deepEqual(spy.delays(), [5000, 1000, 4000]);
+      t.mock.timers.tick(3999);
+      await flush();
+      assert.equal(result, undefined);
+      t.mock.timers.tick(1);
+      await flush();
+      assert.equal(result.ok, false);
+      assert.equal(result.status, 503);
+      assert.equal(
+        result.error,
+        'resend send timed out after 5000ms budget (last error: resend 503: err)',
+      );
+      assert.deepEqual(errs, [
+        '[emails] send resend send timed out after 5000ms budget (last error: resend 503: err) tag=welcome',
+      ]);
+    } finally {
+      spy.restore();
+    }
+  } finally {
+    s.restore();
+  }
+});
+
+/** Assert a timed-out result after a 503 first attempt keeps status, last error, log and Sentry. */
+function assertTimedOutAfter503(r, s) {
+  const error = 'resend send timed out after 1130ms budget (last error: resend 503: err)';
+  assert.equal(r.ok, false);
+  assert.equal(r.status, 503);
+  assert.equal(r.error, error);
+  assert.ok(s.logs.some((l) => l === `[emails] send ${error} tag=welcome`));
+  assert.equal(globalThis.__sentry.length, 1);
+  assert.equal(globalThis.__sentry[0][0].message, error);
+}
+
+test('timeout at the catch site after a 503: status, last error, log and Sentry are kept', async (t) => {
+  const s = setup();
+  try {
+    const c = fakeClock();
+    let n = 0;
+    globalThis.fetch = async () => {
+      n++;
+      return n === 1 ? bad(503) : new Promise(() => {});
+    };
+    const { sendEmail } = await loadResend();
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    let result;
+    sendEmail(INPUT, { budgetMs: 1130, now: c.now, sleep: c.sleep }).then((v) => (result = v));
+    await flush();
+    t.mock.timers.tick(130);
+    await flush();
+    assertTimedOutAfter503(result, s);
+  } finally {
+    s.restore();
+  }
+});
+
+test('timeout at the top-of-loop guard after a 503: status, last error, log and Sentry are kept', async () => {
+  const s = setup();
+  try {
+    const c = fakeClock();
+    let n = 0;
+    globalThis.fetch = async () => {
+      n++;
+      return bad(503);
+    };
+    const { sendEmail } = await loadResend();
+    // The pause fits (1130 - 0 > 1000), but the sleep overshoots, so attempt 2 has no time left.
+    const r = await sendEmail(INPUT, {
+      budgetMs: 1130,
+      now: c.now,
+      sleep: async (ms) => {
+        c.t += ms + 500;
+      },
+    });
+    assert.equal(n, 1);
+    assertTimedOutAfter503(r, s);
+  } finally {
+    s.restore();
+  }
+});
+
+test('timeout at the pause check after a 503: status, last error, log and Sentry are kept', async () => {
+  const s = setup();
+  try {
+    const c = fakeClock();
+    globalThis.fetch = async () => {
+      c.t += 200;
+      return bad(503);
+    };
+    const { sendEmail } = await loadResend();
+    // 1130 - 200 = 930 left, pause 1000 does not fit.
+    const r = await sendEmail(INPUT, { budgetMs: 1130, now: c.now, sleep: c.sleep });
+    assert.deepEqual(c.slept, []);
+    assertTimedOutAfter503(r, s);
+  } finally {
+    s.restore();
+  }
+});
+
+test('timeout after a network error keeps the message and has no status', async () => {
+  const s = setup();
+  try {
+    const c = fakeClock();
+    globalThis.fetch = async () => {
+      c.t += 200;
+      throw new TypeError('fetch failed');
+    };
+    const { sendEmail } = await loadResend();
+    const r = await sendEmail(INPUT, { budgetMs: 1130, now: c.now, sleep: c.sleep });
+    assert.equal(r.ok, false);
+    assert.equal(r.status, undefined);
+    assert.equal(r.error, 'resend send timed out after 1130ms budget (last error: fetch failed)');
+  } finally {
+    s.restore();
+  }
+});
+
+test('log levels: network error twice is console.error (not warn); 5xx twice is console.warn (not error)', async () => {
+  const s = setup();
+  const errs = [];
+  const warns = [];
+  console.error = (m) => errs.push(String(m));
+  console.warn = (m) => warns.push(String(m));
+  try {
+    const c = fakeClock();
+    globalThis.fetch = async () => {
+      throw new TypeError('fetch failed');
+    };
+    const { sendEmail } = await loadResend();
+    await sendEmail(INPUT, { now: c.now, sleep: c.sleep });
+    assert.deepEqual(warns, []);
+    assert.deepEqual(errs, ['[emails] send network error fetch failed tag=welcome']);
+    errs.length = 0;
+    globalThis.fetch = async () => bad(500);
+    await sendEmail(INPUT, { now: c.now, sleep: c.sleep });
+    assert.deepEqual(errs, []);
+    assert.deepEqual(warns, ['[emails] send failed resend 500: err tag=welcome']);
+  } finally {
+    s.restore();
+  }
+});
+
+test('a 2xx whose body is not JSON is still ok:true and is sent once', async () => {
+  const s = setup();
+  try {
+    let n = 0;
+    globalThis.fetch = async () => {
+      n++;
+      return ok({
+        json: async () => {
+          throw new SyntaxError('bad json');
+        },
+      });
+    };
+    const { sendEmail } = await loadResend();
+    const r = await sendEmail(INPUT, { now: () => 0, sleep: async () => {} });
+    assert.deepEqual(r, { ok: true, id: undefined, status: 200 });
+    assert.equal(n, 1);
+  } finally {
+    s.restore();
+  }
+});
+
+test('a non-2xx whose body cannot be read keeps its status and is not treated as a network error', async () => {
+  const s = setup();
+  try {
+    let n = 0;
+    globalThis.fetch = async () => {
+      n++;
+      return {
+        ...bad(422),
+        text: async () => {
+          throw new Error('stream reset');
+        },
+      };
+    };
+    const { sendEmail } = await loadResend();
+    const r = await sendEmail(INPUT, { now: () => 0, sleep: async () => {} });
+    assert.deepEqual(r, { ok: false, status: 422, error: 'resend 422: ' });
+    assert.equal(n, 1);
+  } finally {
+    s.restore();
+  }
+});

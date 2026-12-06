@@ -444,6 +444,12 @@ for (const [name, mk] of [
       assert.equal(t('[data-testid="lp-window-note"]'), INTRO_NOTE);
       assert.equal(dom.find('[data-testid="lp-window-note"] strong').textContent.replace(/\s+/g, ' '), 'Loops are cut only when you ask, while the song is kept:');
       assert.equal(dom.findAll('.lp-head p').length, 2, 'two intro paragraphs');
+      // 26B (fable f15): the lede is shown too, not only present in the DOM.
+      for (let el = dom.find('.lp-lede'); el; el = el.parentElement) {
+        assert.equal(el.hidden, false, `<${el.tagName.toLowerCase()}> around the lede is hidden (${name})`);
+        assert.doesNotMatch(el.getAttribute('style') ?? '', /display:\s*none|visibility:\s*hidden/);
+        assert.notEqual(el.getAttribute('aria-hidden'), 'true');
+      }
       // 26B (fable c9): the note is visible in every library state, not only present in the DOM.
       for (let el = dom.find('[data-testid="lp-window-note"]'); el; el = el.parentElement) {
         assert.equal(el.hidden, false, `<${el.tagName.toLowerCase()}> around the note is hidden (${name})`);

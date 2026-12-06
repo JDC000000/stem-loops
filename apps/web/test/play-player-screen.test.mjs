@@ -921,6 +921,63 @@ test('design audit #6 (DOM, phone): a mute alone, or a solo alone (every level s
   });
 });
 
+test('design audit #6 (DOM, phone): a lowered level alone (slider, or one pill tap; no mute, no solo) makes Reset available, and Reset brings it back to 100% (26C fable B1)', async () => {
+  await withDom(async (dom) => {
+    setMedia(false);
+    const calls = [];
+    await dom.mount(React.createElement(MixEcho, { calls }));
+    await dom.act(() => dom.find('[data-testid="transport-mix"]').click());
+    const sheet = dom.find('[data-testid="mix-sheet"]');
+    const reset = dom.find('[data-testid="mix-reset"]');
+    assert.equal(reset.getAttribute('aria-disabled'), 'true', 'a fresh mix: nothing to reset');
+    // 1. One slider moved, nothing else touched.
+    const fader = sheet.querySelector('input[aria-label="Bass level"]');
+    await dom.act(() => {
+      Object.getOwnPropertyDescriptor(Object.getPrototypeOf(fader), 'value').set.call(fader, '40');
+      fader.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+    });
+    await dom.act(() => fader.dispatchEvent(new dom.window.Event('blur')));
+    await dom.nextFrame(); // the Mixer sends a drag on the next animation frame
+    assert.equal(reset.getAttribute('aria-disabled'), null, 'a lowered level alone is something to reset');
+    calls.length = 0;
+    await dom.act(() => reset.click());
+    assert.deepEqual(calls, [['gain', 'bass', 1]]);
+    assert.equal(reset.getAttribute('aria-disabled'), 'true');
+    assert.equal(fader.getAttribute('aria-valuetext'), '100 percent');
+    // 2. One pill tap (that part to 30%), nothing else touched.
+    await dom.act(() => dom.find('[data-testid="part-pills"] button[data-stem="guitar"]').click());
+    assert.equal(reset.getAttribute('aria-disabled'), null, 'a pill-lowered level alone is something to reset');
+    calls.length = 0;
+    await dom.act(() => reset.click());
+    assert.deepEqual(calls, [['gain', 'guitar', 1]]);
+    assert.equal(reset.getAttribute('aria-disabled'), 'true');
+    await dom.unmountAll();
+  });
+});
+
+test('design audit #6 (DOM, phone): an unavailable stem\'s row is its name, M, S and its note; no level readout or dash; M, S and slider disabled (26C fable F1)', async () => {
+  await withDom(async (dom) => {
+    setMedia(false);
+    const calls = [];
+    await dom.mount(React.createElement(MixEcho, { calls, unavailable: ['keys'] }));
+    await dom.act(() => dom.find('[data-testid="transport-mix"]').click());
+    const sheet = dom.find('[data-testid="mix-sheet"]');
+    const row = sheet.querySelector('[data-layout="rows"][data-stem="keys"]');
+    const note = row.querySelector('p');
+    assert.match(note.textContent, /^Unavailable — /);
+    assert.equal(row.textContent, `KeysMS${note.textContent}`, 'name, M, S, the note; nothing else');
+    for (const b of row.querySelectorAll('button')) assert.equal(b.disabled, true, b.getAttribute('aria-label'));
+    const slider = row.querySelector('input[type="range"]');
+    assert.equal(slider.disabled, true);
+    assert.equal(slider.getAttribute('aria-valuetext'), 'Unavailable');
+    assert.equal(slider.getAttribute('aria-describedby'), note.id);
+    // A ready row next to it is unchanged: name, M, S only.
+    const gtr = sheet.querySelector('[data-layout="rows"][data-stem="guitar"]');
+    assert.equal(gtr.textContent, 'GuitarMS');
+    await dom.unmountAll();
+  });
+});
+
 test('design audit #6 (DOM, phone): Reset also undoes what the pills did (a lowered level, a mute)', async () => {
   await withDom(async (dom) => {
     setMedia(false);

@@ -160,8 +160,9 @@ export default async function run() {
     j.check('390: the Mix sheet opens with a Mute button per stem', mix390 === 6, `${mix390} Mute buttons`);
     // Design audit #6 (2026-11-30): phones get no presets row, one Reset instead.
     const presets390 = await page.locator('[data-testid="mix-sheet"] [data-preset]').count();
-    const reset390 = await page.locator('[data-testid="mix-sheet"] [data-testid="mix-reset"]').count();
-    j.check('390: the Mix sheet has no presets and one Reset (design audit #6)', presets390 === 0 && reset390 === 1, `${presets390} preset buttons, ${reset390} Reset`);
+    // :visible (26C fable F7): the sheet stays mounted while closed, so count only a Reset on screen.
+    const reset390 = await page.locator('[data-testid="mix-sheet"] [data-testid="mix-reset"]:visible').count();
+    j.check('390: the Mix sheet has no presets and one Reset (design audit #6)', presets390 === 0 && reset390 === 1, `${presets390} preset buttons, ${reset390} visible Reset`);
     await checkView(j, page, '390-player-mix');
     await closeSheet(page);
     // Slice 1a: the full chord chart is a sheet (⋯ → "See all chords").

@@ -260,6 +260,16 @@ test('design audit #6: Reset in the sheet puts the REAL engine back to the full 
     await page.keyboard.press('Shift+Tab');
     const ring = await page.evaluate(() => { const r = document.activeElement; const cs = getComputedStyle(r); return { id: r.dataset.testid, style: cs.outlineStyle, width: cs.outlineWidth }; });
     assert.deepEqual(ring, { id: 'mix-reset', style: 'solid', width: '2px' }, 'keyboard focus ring on Reset');
+    // A lowered level alone (26C fable B1): one slider, no mute, no solo, makes Reset live,
+    // and Reset puts that level back to 100% in the engine.
+    await page.focus('[data-testid="mix-sheet"] input[aria-label="Bass level"]');
+    for (let i = 0; i < 5; i++) await page.keyboard.press('PageDown');
+    await page.waitForFunction(() => window.__snap.stems.find((s) => s.name === 'bass').gain < 0.95, null, { timeout: 5_000 });
+    assert.ok((await page.evaluate(() => window.__snap.stems.filter((s) => s.muted || s.soloed).length)) === 0, 'no mute, no solo');
+    assert.equal(await reset.getAttribute('aria-disabled'), null, 'a lowered level alone is something to reset');
+    await page.tap('[data-testid="mix-reset"]');
+    await page.waitForFunction(() => window.__snap.stems.find((s) => s.name === 'bass').gain === 1 && window.__gains().bass > 0.95, null, { timeout: 5_000 });
+    assert.equal(await reset.getAttribute('aria-disabled'), 'true');
     // A mute alone (no slider moved) makes Reset live, and Reset unmutes it in the engine.
     await page.tap('[data-testid="mix-sheet"] button[aria-label="Mute Keys"]');
     await page.waitForFunction(() => window.__gains().keys < 0.02, null, { timeout: 5_000 });

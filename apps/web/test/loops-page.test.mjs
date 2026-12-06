@@ -517,15 +517,16 @@ test('idle page: "loops open" flips to "loops closed" at the closing moment, one
   const { deps: base } = harness();
   const clock = { ms: NOW };
   const songs = [
-    { id: FRESH, at: NOW - 2 * HOUR }, // closes NOW + 22h
-    { id: SOON, at: NOW - 23 * HOUR }, // closes NOW + 1h
-    { id: OLD, at: NOW - 30 * HOUR }, // already closed: no timer for it
+    // Labelled, and found by label: an unlabelled row's id slice is design-audit wording (#613).
+    { id: FRESH, at: NOW - 2 * HOUR, label: `song ${FRESH}` }, // closes NOW + 22h
+    { id: SOON, at: NOW - 23 * HOUR, label: `song ${SOON}` }, // closes NOW + 1h
+    { id: OLD, at: NOW - 30 * HOUR, label: `song ${OLD}` }, // already closed: no timer for it
   ];
   const { deps, live } = timerDeps({ ...base, listSongs: () => songs }, clock);
   await withDom(async (dom) => {
     await dom.mount(React.createElement(LoopsView, { deps }));
     await settle(dom);
-    const row = (id) => dom.findAll('[data-testid="lp-song"]').find((r) => r.textContent.includes(id.slice(0, 8)));
+    const row = (id) => dom.findAll('[data-testid="lp-song"]').find((r) => r.querySelector('.lp-song-id').textContent === `song ${id}`);
     assert.deepEqual(live().map((t) => t.ms), [HOUR], 'one timer, to the NEXT closing moment');
     assert.equal(clockText(row(SOON)), 'loops open');
 
@@ -598,7 +599,7 @@ test('idle page: with NO setTimer injected, the mounted view flips "loops open" 
   const LoopsView = await loadLoopsView();
   const { deps: base } = harness();
   const clock = { ms: NOW };
-  const deps = { ...base, listSongs: () => [{ id: SOON, at: NOW - 23 * HOUR }], now: () => clock.ms };
+  const deps = { ...base, listSongs: () => [{ id: SOON, at: NOW - 23 * HOUR, label: `song ${SOON}` }], now: () => clock.ms };
   assert.equal('setTimer' in deps, false, 'this test must exercise the default seam');
   await withDom(async (dom) => {
     // React's scheduler captures setTimeout when it first loads: load it before the swap.
@@ -620,7 +621,7 @@ test('idle page: with NO setTimer injected, the mounted view flips "loops open" 
     try {
       await dom.mount(React.createElement(LoopsView, { deps }));
       await settle(dom);
-      const row = () => dom.findAll('[data-testid="lp-song"]').find((r) => r.textContent.includes(SOON.slice(0, 8)));
+      const row = () => dom.findAll('[data-testid="lp-song"]').find((r) => r.querySelector('.lp-song-id').textContent === `song ${SOON}`);
       assert.equal(clockText(row()), 'loops open');
       assert.deepEqual(live().map((q) => q.ms), [HOUR], 'the default seam armed one timer, to the closing moment');
 

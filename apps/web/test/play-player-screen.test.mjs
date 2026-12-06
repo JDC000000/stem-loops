@@ -218,6 +218,10 @@ test('P1.2 no chords: the section name large, bar/beat, "No chords for this song
     globalThis.__noChordsReason = 'Chord detection didn\u2019t return a result for this track. This is usually on our end rather than your song.';
     const u = decode(ssr());
     assert.match(u, /No chords for this song\.<\/p><p class="noChordsReason" role="status" data-testid="completed-job-message">Chord detection didn’t return a result/);
+    // Not playable (e.g. audio still loading): the same stage, still no presets (26B fable N10).
+    const np = decode(ssr({ playable: false }));
+    assert.match(np, /No chords for this song\./, 'really the no-chords stage');
+    assert.doesNotMatch(np, /stage-presets|data-preset=|Practice presets|Mute my part|Solo my part/, 'no presets when not playable');
   } finally {
     globalThis.__noChords = false;
     globalThis.__noChordsReason = null;
@@ -944,12 +948,41 @@ test('design audit #6 (DOM, phone): a lowered level alone (slider, or one pill t
     assert.deepEqual(calls, [['gain', 'bass', 1]]);
     assert.equal(reset.getAttribute('aria-disabled'), 'true');
     assert.equal(fader.getAttribute('aria-valuetext'), '100 percent');
+    // 1b. Still no "%" text once a level is below 100 (the row is name, M, S only).
+    await dom.act(() => {
+      Object.getOwnPropertyDescriptor(Object.getPrototypeOf(fader), 'value').set.call(fader, '40');
+      fader.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+    });
+    await dom.nextFrame();
+    assert.equal(sheet.querySelector('[data-layout="rows"][data-stem="bass"]').textContent, 'BassMS', 'no % readout below 100 either');
+    await dom.act(() => reset.click());
+    assert.equal(reset.getAttribute('aria-disabled'), 'true');
     // 2. One pill tap (that part to 30%), nothing else touched.
     await dom.act(() => dom.find('[data-testid="part-pills"] button[data-stem="guitar"]').click());
     assert.equal(reset.getAttribute('aria-disabled'), null, 'a pill-lowered level alone is something to reset');
     calls.length = 0;
     await dom.act(() => reset.click());
     assert.deepEqual(calls, [['gain', 'guitar', 1]]);
+    assert.equal(reset.getAttribute('aria-disabled'), 'true');
+    await dom.unmountAll();
+  });
+});
+
+test('design audit #6 (DOM, phone): Reset covers the last stem (Other) alone, and ignores a part remembered from before (26B fable N12, N7)', async () => {
+  await withDom(async (dom) => {
+    setMedia(false);
+    dom.window.localStorage.setItem('sl.play.part.v1', 'bass'); // phones may still hold one from the old presets
+    const calls = [];
+    await dom.mount(React.createElement(MixEcho, { calls }));
+    await dom.act(() => dom.find('[data-testid="transport-mix"]').click());
+    const sheet = dom.find('[data-testid="mix-sheet"]');
+    const reset = dom.find('[data-testid="mix-reset"]');
+    assert.equal(reset.getAttribute('aria-disabled'), 'true');
+    await dom.act(() => sheet.querySelector('button[aria-label="Mute Other"]').click());
+    assert.equal(reset.getAttribute('aria-disabled'), null, 'a change on Other alone is something to reset');
+    calls.length = 0;
+    await dom.act(() => reset.click());
+    assert.deepEqual(calls, [['mute', 'other', false]], 'Other is restored; nothing else is touched (no "Solo my part")');
     assert.equal(reset.getAttribute('aria-disabled'), 'true');
     await dom.unmountAll();
   });

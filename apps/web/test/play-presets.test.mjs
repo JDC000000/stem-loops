@@ -125,14 +125,17 @@ test('the part is remembered in localStorage, and storage failing never throws',
 });
 
 test('design audit #6: the phone Reset is exactly "Full song", for any remembered part; empty once reset; missing stems untouched', () => {
-  const base = stems({ keys: { soloed: true, gain: 0.3 }, drums: { muted: true, gain: 0.7 }, bass: { gain: 0.55 }, vocals: { muted: true } });
+  const base = stems({ keys: { soloed: true, gain: 0.3 }, drums: { muted: true, gain: 0.7 }, bass: { gain: 0.55 }, vocals: { muted: true }, other: { muted: true, gain: 0.4 } });
   for (const p of PARTS) assert.deepEqual(resetOps(base), presetOps('full', p, base), p);
   assert.deepEqual(resetOps(base), [
     { stem: 'drums', gain: 1 }, { stem: 'drums', muted: false },
     { stem: 'bass', gain: 1 },
     { stem: 'keys', soloed: false }, { stem: 'keys', gain: 1 },
     { stem: 'vocals', muted: false },
+    { stem: 'other', gain: 1 }, { stem: 'other', muted: false },
   ]);
+  // The LAST stem (Other) is covered on its own: a mix whose only change is on Other is not clean.
+  assert.deepEqual(resetOps(stems({ other: { gain: 0.4 } })), [{ stem: 'other', gain: 1 }]);
   const after = apply(base, resetOps(base));
   assert.ok(after.every((s) => !s.muted && !s.soloed && s.gain === 1));
   assert.deepEqual(resetOps(after), [], 'nothing left to reset');

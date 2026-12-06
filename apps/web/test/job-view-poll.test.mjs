@@ -90,8 +90,7 @@ const linkMod = put(
 const retentionRealMod = put('retention-real.mjs', toJs(read('src/lib/retention.ts')));
 const retentionMod = put(
   'retention.mjs',
-  `export const formatExpiresIn = () => 'in 24 hours';
-   export { isDemoRow } from '${retentionRealMod}';`,
+  `export { isDemoRow } from '${retentionRealMod}';`,
 );
 const chordOverlayMod = put(
   'ChordOverlay.mjs',

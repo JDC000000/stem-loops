@@ -91,7 +91,7 @@
   --status-failed:     #ff5f5f;
   --status-failed-bg:  rgba(255, 95, 95, 0.08);  /* the tint follows the hue (M21) */
   /* NEVER on the player (/jobs/[id]): this orange is indistinguishable from --chord-now's
-     amber for colour-blind users, so the player's "deleted in …" line stays neutral
+     amber for colour-blind users, so the player's Song info lines stay neutral
      (test/brand-tokens.test.mjs pins this). */
   --status-expiry:     #fb923c;  /* warning orange: expiring soon */
   --status-expiry-bg:  rgba(251, 146, 60, 0.08);

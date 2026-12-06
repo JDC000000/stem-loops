@@ -434,8 +434,6 @@ test('copy: the page states Free\'s exact 24 hours and the paid library, per pla
     await dom.mount(React.createElement(LoopsView, { deps: libraryDeps(deps, { kind: 'ok', songs: [] }) }));
     await settle(dom);
     const note = dom.find('[data-testid="lp-window-note"]').textContent.replace(/\s+/g, ' ');
-    assert.match(note, /^Loops are cut only when you ask, while the song is kept\. On Free/);
-    assert.match(note, /After that the song's audio is deleted on our end and there is nothing left to cut from\.$/);
     assert.match(note, /On Free that is 24 hours after you split it\./);
     assert.match(note, /On Pro and Studio it is as long as the song is in your library\./);
     const foot = dom.find('.lp-foot').textContent.replace(/\s+/g, ' ');

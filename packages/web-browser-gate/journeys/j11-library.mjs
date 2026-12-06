@@ -66,6 +66,8 @@ async function walk(j, vp, user) {
     j.check(`${tag}: no sideways scroll`, m.hscroll <= 0, String(m.hscroll));
     // Jon, 2026-11-30: no per-song deletion countdown on any row ("deleted in 356 days"). The
     // page's plan note ("… are deleted 24 hours after you start it") is not a countdown and stays.
+    // A regression guard only: the rows seeded here are expired and never showed a countdown; the
+    // live-row claim is carried by test/history-demo-row.test.mjs (fable 26C note).
     const libText = await page.locator('main').innerText();
     j.check(`${tag}: no "deleted in" countdown on the library`, !/\bdeleted in\b/i.test(libText), (libText.match(/.{0,40}deleted.{0,40}/i) ?? [''])[0]);
     const up = page.locator(`[data-testid="library-entry"][data-entry="${ids.upload}"]`);

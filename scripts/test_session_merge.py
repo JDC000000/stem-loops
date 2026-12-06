@@ -1428,29 +1428,36 @@ class QueueMode(TailBase):
         self.assertIn("runs in the background", h15.p.stdout)   # line 498: the bg watch STARTED and the RELEASE post failed: 12, never 0
 
     def test_merge_tail_table(self):
-        # Round 7: ONE table over the whole post-merge tail (session-merge.sh lines 471-499), queue AND rest mode, same setup.
-        # Expected values come from the header (Exit list, lines 85-97) and the tail's code, never from a run:
-        #   no merge sha (queue only, line 475): RELEASE "merged (merge sha unreadable …)", no watch, no MAINCI; 19 > 12 > 10
+        # Round 7: ONE table over the whole tail after the merge call (session-merge.sh lines 427-429 rest, 471-499 both modes), queue
+        # AND rest mode, same setup. Expected values come from the header (Exit list, lines 85-97) and the tail's code, never from a run:
+        #   rest, gate PUT did not merge (429): RELEASE "not merged (gate/PUT)", exit 8; PR re-read failed (428): RELEASE "merge state
+        #     UNKNOWN …", exit 8 (not merged: a failed RELEASE post does not make it 12)
+        #   no merge sha (queue only, 475-477): RELEASE "merged (merge sha unreadable …)", no watch, no MAINCI; 19 > 12 > 10
         #   fg watch (480-485): RELEASE "merged <sha7>", MAINCI from the foreground watch; 9 (RED) > 19 > 12 > 0 green / 10 unknown
         #   bg watch started (490-491, 497-499): RELEASE, MAINCI later from the detached watch; 19 > 12 > 0
         #   bg watch could not start (494-495): RELEASE, no MAINCI; 19 > 12 > 10
         # A moved head (19) and an unreadable merge sha exist only in queue mode: rest mode merges by the gate's sha-pinned PUT and
-        # reads the merge sha in the same GET as `merged` (line 428), so those cells are queue-only (rows: queue 24, rest 10).
+        # reads the merge sha in the same GET as `merged` (line 428). Queue not-merged exits (8/16/17/18) are pinned by the tests above.
+        # rows: queue 2 moved x (5 watches + 1 no-sha) x 2 RELEASE = 24; rest (5 watches + 2 not merged) x 2 RELEASE = 14
         HM = " BUT HEAD MOVED aaaaaaa → ddddddd: unreviewed commits merged, revert (M-5)"
         MAINCI = {"green": f"MAINCI 23B {B40} green 12", "red": f"MAINCI 23B {B40} RED failure,success",
                   "unknown": f"MAINCI 23B {B40} unknown 12 missing:Fixture_pipeline_(stub)"}
-        rows = []
+        WATCHES = ("fg-green", "fg-red", "fg-unknown", "bg-start", "bg-nostart")
+        rows = []   # (mode, moved, merge outcome, RELEASE post ok, watch)
         for mode in ("queue", "rest"):
             for moved in ((False, True) if mode == "queue" else (False,)):
-                for sha_ok in ((True, False) if mode == "queue" else (True,)):
-                    for rel_ok in (True, False):
-                        # no merge sha: the run exits before either watch (line 477); one row per cell, default bg
-                        for watch in (("fg-green", "fg-red", "fg-unknown", "bg-start", "bg-nostart") if sha_ok else ("bg-start",)):
-                            rows.append((mode, moved, sha_ok, rel_ok, watch))
+                for rel_ok in (True, False):
+                    rows += [(mode, moved, "sha", rel_ok, w) for w in WATCHES]
+                    # the run exits before either watch: one row per cell, default bg
+                    rows += [(mode, moved, o, rel_ok, "bg") for o in (("nosha",) if mode == "queue" else ("put-refused", "read-failed"))]
 
-        def expect(mode, moved, sha_ok, rel_ok, watch):   # → (exit code, RELEASE line, MAINCI line or None)
+        def expect(mode, moved, merged, rel_ok, watch):   # → (exit code, RELEASE line, MAINCI line or None)
             tail = HM if moved else ""
-            if not sha_ok:
+            if merged == "put-refused":
+                return 8, "RELEASE 23B #500 not merged (gate/PUT)", None
+            if merged == "read-failed":
+                return 8, "RELEASE 23B #500 merge state UNKNOWN (PR read failed; check #500 by hand)", None
+            if merged == "nosha":
                 return 19 if moved else 12 if not rel_ok else 10, \
                     f"RELEASE 23B #500 merged (merge sha unreadable; run: {SCRIPT} watch <merge sha>){tail}", None
             rel = f"RELEASE 23B #500 merged bbbbbbb{tail}"
@@ -1462,24 +1469,32 @@ class QueueMode(TailBase):
             return 19 if moved else 12 if not rel_ok else (0 if watch == "bg-start" else 10), rel, \
                 (MAINCI["green"] if watch == "bg-start" else None)
 
-        def job(mode, moved, sha_ok, rel_ok, watch):
-            st = {"queue": "merge"} if mode == "queue" else {}
+        def job(mode, moved, merged, rel_ok, watch):
+            st, files = ({"queue": "merge"} if mode == "queue" else {}), {}
             if moved:
                 st["on_poll"] = {"3": {"moved_head": True}}
-            if not sha_ok:
+            if merged == "nosha":
                 st["null_sha_reads"] = 99
+            if merged == "read-failed":
+                st["fail_pr_before_put"] = True   # rest mode: the stub fails the PR read after the real gate run (line 428)
+            if merged == "put-refused":
+                files[".gate.sh"] = FAKE_GATE.replace('touch "$GH_STATE.merged"; echo "merged"', 'echo "merge refused"')
             if not rel_ok:
                 st["fail_release_post"] = True
             if watch.startswith("fg-"):
                 st["main_ci"] = watch[3:]
             # bg-nostart: $BASE/mainci is a file, so the watch script cannot be copied (line 490 fails)
-            return ({"MERGE_MODE": mode, "MAINCI_WATCH": watch[:2]}, st, None, {}, ["base/mainci"] if watch == "bg-nostart" else [])
+            return ({"MERGE_MODE": mode, "MAINCI_WATCH": watch[:2]}, st, None, files, ["base/mainci"] if watch == "bg-nostart" else [])
 
-        hs = self.fan([job(*r) for r in rows])
+        # the fg-unknown rows are the slow ones (121 check-run reads of the merge commit): start them first (shorter makespan)
+        order = sorted(range(len(rows)), key=lambda i: rows[i][4] != "fg-unknown")
+        hs = [None] * len(rows)
+        for i, h in zip(order, self.fan([job(*rows[i]) for i in order])):
+            hs[i] = h
         deadline = __import__("time").time() + 60   # the detached watches post their MAINCI line after the run has exited
         for r, h in zip(rows, hs):
             rc, rel, mainci = expect(*r)
-            if r[2] and r[4] == "bg-start":
+            if r[2] == "sha" and r[4] == "bg-start":
                 while __import__("time").time() < deadline:
                     try:
                         with open(h.state) as f:
@@ -1490,22 +1505,22 @@ class QueueMode(TailBase):
                     except (ValueError, OSError):
                         pass
                     __import__("time").sleep(0.2)
-            with self.subTest(mode=r[0], moved=r[1], sha_ok=r[2], rel_ok=r[3], watch=r[4]):
+            with self.subTest(mode=r[0], moved=r[1], merged=r[2], rel_ok=r[3], watch=r[4]):
                 out = h.p.stdout + h.p.stderr
                 self.assertEqual(h.p.returncode, rc, out)
                 self.assertTrue(h.posts[0].startswith("CLAIM 23B #500 until "), h.posts)
                 self.assertEqual(h.posts[1:], ([rel] if r[3] else []) + ([mainci] if mainci else []), out)
                 self.assertEqual(rel in h.st.get("release_attempts", []), not r[3], h.st.get("release_attempts"))
                 self.assertEqual("RELEASE POST FAILED" in out, not r[3], out)
-                self.assertEqual("runs in the background" in out, r[2] and r[4] == "bg-start", out)
-                self.assertEqual("could not start the background watch" in out, r[2] and r[4] == "bg-nostart", out)
+                self.assertEqual("runs in the background" in out, r[2] == "sha" and r[4] == "bg-start", out)
+                self.assertEqual("could not start the background watch" in out, r[2] == "sha" and r[4] == "bg-nostart", out)
                 if r[0] == "rest":
                     self.assertEqual(len(h.side(".gate.log")), 2)   # exactly one real (REST) gate run
                     self.assertEqual(h.amc("PUT"), [])
                 else:
                     self.assertEqual(len(h.amc("PUT")), 1)
                     self.assertTrue(all(x.startswith("DRY_RUN=1 ") for x in h.side(".gate.log")), h.side(".gate.log"))
-        self.assertEqual(len(rows), 34)
+        self.assertEqual(len(rows), 38)
 
     def test_enable_failure_deletes_and_exits_8(self):
         p = self.go(Q, queue="merge", q_enable_fail=True)

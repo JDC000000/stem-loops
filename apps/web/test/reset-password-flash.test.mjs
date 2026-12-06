@@ -54,7 +54,7 @@ const GOOD = 'correct horse 9';
 
 /** Mount the form, type the two passwords, submit once. Returns what happened. */
 async function submitForm({ password = GOOD, confirm = GOOD, fetchImpl }) {
-  const out = { assigned: [], fetches: [], alert: null, status: null };
+  const out = { assigned: [], fetches: [], alert: null, status: null, button: null };
   await withDom(async (dom) => {
     Object.defineProperty(dom.window.location, 'assign', { configurable: true, value: (u) => { out.assigned.push(u); } });
     const realFetch = globalThis.fetch;
@@ -69,6 +69,8 @@ async function submitForm({ password = GOOD, confirm = GOOD, fetchImpl }) {
       });
       out.alert = dom.find('[role="alert"]')?.textContent ?? null;
       out.status = dom.find('[role="status"]')?.textContent ?? null;
+      const b = dom.find('button[type="submit"]');
+      out.button = b ? { text: b.textContent, disabled: b.disabled } : null;
     } finally {
       globalThis.fetch = realFetch;
     }
@@ -82,6 +84,7 @@ test('a successful submit posts the password then navigates to exactly /account?
   const r = await submitForm({ fetchImpl: ok });
   assert.equal(r.fetches.length, 1, 'the password was posted once');
   assert.equal(r.fetches[0][0], '/api/auth/reset-password-confirm');
+  assert.equal(r.fetches[0][1].method, 'POST');
   assert.deepEqual(JSON.parse(r.fetches[0][1].body), { password: GOOD });
   assert.deepEqual(r.assigned, ['/account?flash=password_updated']);
   assert.equal(r.alert, null);
@@ -93,6 +96,9 @@ test('a non-ok response shows its message and does not navigate', async () => {
   assert.equal(r.fetches.length, 1);
   assert.deepEqual(r.assigned, []);
   assert.equal(r.alert, 'Link expired.');
+  // After a failure the user can try again: not stuck on "Saving…" (busy) or "Saved" (done).
+  assert.deepEqual(r.button, { text: 'Set new password', disabled: false });
+  assert.equal(r.status, null, 'no success line after a failure');
 });
 
 test('a non-ok response with an unreadable body falls back to the generic message and does not navigate', async () => {
@@ -120,16 +126,19 @@ test('a thrown fetch shows an error and does not navigate', async () => {
   assert.equal(r.fetches.length, 1);
   assert.deepEqual(r.assigned, []);
   assert.ok(r.alert, 'an error is shown');
+  assert.deepEqual(r.button, { text: 'Set new password', disabled: false });
 });
 
 /** Mount FlashBanner at `url`; returns what shows and what replaceState was told. */
 async function bannerAt(url, after) {
-  const out = { calls: [], statusText: null, finalUrl: null };
+  const out = { calls: [], statusText: null, message: null, finalUrl: null };
   await withDom(async (dom) => {
     const real = dom.window.history.replaceState.bind(dom.window.history);
     dom.window.history.replaceState = (...a) => { out.calls.push(a); return real(...a); };
     await dom.mount(React.createElement(Banner));
     out.statusText = dom.find('[role="status"]')?.textContent ?? null;
+    // The message alone (the banner's <span>, without the × of Dismiss), pinned exactly.
+    out.message = dom.find('[role="status"] > span')?.textContent ?? null;
     out.finalUrl = dom.window.location.pathname + dom.window.location.search + dom.window.location.hash;
     if (after) await after(dom, out);
   }, { url });
@@ -140,20 +149,20 @@ const ORIGIN = 'http://localhost:3000';
 
 test('?flash=password_updated shows "Password updated" in a status element; the flash param is gone, other params and the hash stay', async () => {
   const r = await bannerAt(`${ORIGIN}/account?a=1&flash=password_updated&b=2#section`);
-  assert.match(r.statusText, /^Password updated/);
+  assert.equal(r.message, 'Password updated');
   assert.equal(r.finalUrl, '/account?a=1&b=2#section');
   assert.equal(r.calls.length, 1);
 });
 
 test('?flash=password_updated alone leaves a clean /account address', async () => {
   const r = await bannerAt(`${ORIGIN}/account?flash=password_updated`);
-  assert.match(r.statusText, /^Password updated/);
+  assert.equal(r.message, 'Password updated');
   assert.equal(r.finalUrl, '/account');
 });
 
 test('?flash=account_deleted still shows "Account deleted"', async () => {
   const r = await bannerAt(`${ORIGIN}/?flash=account_deleted`);
-  assert.match(r.statusText, /^Account deleted/);
+  assert.equal(r.message, 'Account deleted');
   assert.equal(r.finalUrl, '/');
 });
 
@@ -173,9 +182,16 @@ test('no flash param: nothing rendered and replaceState is not called', async ()
   assert.equal(r.finalUrl, '/account?x=1#h');
 });
 
+test('an empty ?flash= is left alone: nothing rendered and replaceState is not called', async () => {
+  const r = await bannerAt(`${ORIGIN}/account?flash=#h`);
+  assert.equal(r.statusText, null);
+  assert.equal(r.calls.length, 0);
+  assert.equal(r.finalUrl, '/account?flash=#h');
+});
+
 test('Dismiss removes the banner', async () => {
   await bannerAt(`${ORIGIN}/account?flash=password_updated`, async (dom, out) => {
-    assert.match(out.statusText, /Password updated/);
+    assert.equal(out.message, 'Password updated');
     const btn = dom.find('button[aria-label="Dismiss"]');
     assert.ok(btn, 'a Dismiss button is on the banner');
     await dom.act(async () => { btn.click(); });
@@ -191,6 +207,6 @@ test('the address the form sends the user to is one FlashBanner shows a message 
   const target = r.assigned[0];
   assert.ok(target.startsWith('/account?'), 'it lands on /account');
   const b = await bannerAt(ORIGIN + target);
-  assert.ok(b.statusText && b.statusText.replace('×', '').trim().length > 0, `FlashBanner shows nothing for ${target}`);
+  assert.equal(b.message, 'Password updated', `FlashBanner does not say "Password updated" for ${target}`);
   assert.equal(b.finalUrl, '/account', 'and the param is stripped afterwards');
 });

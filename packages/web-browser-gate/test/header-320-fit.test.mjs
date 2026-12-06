@@ -129,7 +129,7 @@ async function measure(browser, built, width, c, extraCss = '') {
         wmPad: parseFloat(getComputedStyle(wm).paddingRight) + parseFloat(getComputedStyle(wm).paddingLeft),
         wmClipped: wm.scrollWidth > wm.clientWidth + 0.5,
         brand: box(document.querySelector('.sin-brand')),
-        items: items.map((e) => ({ text: e.textContent, ...box(e) })),
+        items: items.map((e) => ({ text: e.textContent, pad: getComputedStyle(e).paddingLeft + ' ' + getComputedStyle(e).paddingRight, ...box(e) })),
         bar: box(document.querySelector('.sin-bar')),
         vw: innerWidth,
       };
@@ -198,6 +198,21 @@ test('system font, 320px: the bar stays one row (the trim, not the wrap fallback
     const m = await measure(browser, shipped, 320, c);
     assert.ok(m.items.every((it) => it.t < m.wm.b), `${c.name}: nav wrapped under the wordmark`);
     assert.ok(m.bar.h <= 66, `${c.name}: bar is ${m.bar.h}px tall`);
+    // The block removes the 2px nav gap and the 2px outlined margin: the pills sit edge to edge.
+    // Without this the dropped `.sin-nav { gap: 0 }` / `margin-left: 0` still fit and survived.
+    for (let i = 1; i < m.items.length; i++) {
+      const gap = m.items[i].l - m.items[i - 1].r;
+      assert.ok(Math.abs(gap) <= 0.5, `${c.name}: "${m.items[i - 1].text}" and "${m.items[i].text}" are ${gap}px apart, expected 0 in the 320px band`);
+    }
+  }
+});
+
+test('the 320px band is exactly max-width 359px: 6px item padding at 359px and at 320px, the 10px phone padding at 360px', async () => {
+  for (const c of CASES) {
+    for (const [width, pad] of [[320, '6px 6px'], [359, '6px 6px'], [360, '10px 10px']]) {
+      const m = await measure(browser, shipped, width, c);
+      for (const it of m.items) assert.equal(it.pad, pad, `${c.name}: "${it.text}" padding at ${width}px`);
+    }
   }
 });
 

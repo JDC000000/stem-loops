@@ -117,14 +117,19 @@ test('getContext throwing propagates raw', async () => {
 });
 
 for (const status of [404, 500, 401]) {
-  test(`status ${status} is an http error carrying that status`, async () => {
-    const fetch = async () => ({ ok: false, status, arrayBuffer: async () => new ArrayBuffer(0) });
-    await assert.rejects(loadLoopBuffer('u', { fetch, getContext: () => ctxWith() }), (e) => {
+  test(`status ${status} is an http error carrying that status, and never reads or decodes the body`, async () => {
+    let decoded = false;
+    let read = false;
+    const fetch = async () => ({ ok: false, status, arrayBuffer: async () => { read = true; return new ArrayBuffer(0); } });
+    const ctx = ctxWith({ decodeAudioData: async () => { decoded = true; return 'x'; } });
+    await assert.rejects(loadLoopBuffer('u', { fetch, getContext: () => ctx }), (e) => {
       assert.ok(e instanceof AuditionLoadError);
       assert.equal(e.kind, 'http');
       assert.equal(e.status, status);
       return true;
     });
+    assert.equal(decoded, false, `${status}: no decode`);
+    assert.equal(read, false, `${status}: body not read`);
   });
 }
 
@@ -171,4 +176,10 @@ test('shouldShowLoadError: every failure shown unless our abort', () => {
   }
   assert.equal(shouldShowLoadError(new DOMException('a', 'AbortError'), dead.signal), false);
   assert.equal(shouldShowLoadError(new AuditionLoadError('http', 403), dead.signal), false);
+});
+
+test('the load error copy is exact, and every AuditionLoadError carries it', () => {
+  assert.equal(AUDITION_LOAD_ERROR, "Couldn't load this loop. Refresh the page.");
+  assert.equal(new AuditionLoadError('http', 403).message, AUDITION_LOAD_ERROR);
+  assert.equal(new AuditionLoadError('decode').message, AUDITION_LOAD_ERROR);
 });

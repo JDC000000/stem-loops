@@ -1,23 +1,29 @@
 #!/usr/bin/env bash
-# session-merge.sh v2.2.1 (2026-12-05, 26A, R2b MQ2 + R1 fixes; Jon approved R2b option (a) GitHub merge queue, LEDGER-26B row 16): opt-in
+# session-merge.sh v2.2.2 (2026-12-05, 26A, R2b MQ2 + R1/R2 fixes; Jon approved R2b option (a) GitHub merge queue, LEDGER-26B row 16): opt-in
 #   MERGE_MODE=queue (default MERGE_MODE=rest = v2.1 behaviour, byte-for-byte the same calls). In queue mode every v2.1 pre-merge step runs
 #   unchanged (claim, ACK guard, PR CI, base gate, DRY_RUN of the canonical gate = reviews/SCORES/money bar, patch-id identity, JON_ROW,
 #   protected paths; deploy slots, v3/main TOCTOU re-read); then, INSTEAD of the gate's real run (its REST PUT merge), the gate runs a
 #   SECOND DRY_RUN (same checks, right before the enqueue; must be clean, else exit 7), v3/main is re-read once more (moved → exit 14), and
 #   auto-merge is enabled with `PUT repos/$R/pulls/<pr>/ccr/auto_merge -f merge_method=squash` (the CCR REST route; GraphQL is blocked
-#   here; squash = the gate's REST merge_method). The PR is then polled (REST GET, every 20 s, QUEUE_WAIT_SECS, default 2700 = 45 min)
-#   and until the deadline now + QUEUE_WAIT_SECS, whichever ends first) until merged → RELEASE "merged <sha7>" + the v2.0 main-CI watch as today; closed / dequeued / head moved → DELETE ccr/auto_merge,
-#   RELEASE, exit 17; timeout → DELETE ccr/auto_merge, RELEASE, exit 16. Enable error → DELETE (best effort), RELEASE, exit 8. Any other
-#   exit while enqueued (signal, error) DELETEs ccr/auto_merge in the trap before the RELEASE. A DELETE that fails (and the PR is not
-#   closed) ends in exit 18 and the trap DELETEs once more.
+#   here; squash = the gate's REST merge_method). The PR is then polled (REST GET every 20 s) until it ends or the deadline
+#   now + QUEUE_WAIT_SECS (default 2700 = 45 min; at most QUEUE_WAIT_SECS/20 + 1 polls) passes: merged → RELEASE "merged <sha7>" + the
+#   v2.0 main-CI watch as today; closed / dequeued / head moved → DELETE ccr/auto_merge, RELEASE, exit 17; timeout → DELETE
+#   ccr/auto_merge, RELEASE, exit 16. Enable error → DELETE (best effort), RELEASE, exit 8. Any other exit while enqueued (signal,
+#   error) DELETEs ccr/auto_merge in the trap before the RELEASE. A DELETE that fails (and the PR is not closed) ends in exit 18 and
+#   the trap DELETEs once more.
 #   v2.2.1 (R1 fixes): right before the PUT: OR4_REPO/OR4_TEST/OR4_LIB set → exit 7; v3/main unreadable → 14; the wait [now, now +
 #   QUEUE_WAIT_SECS + 60 s) touches a DEPLOY slot or PROTOCOL_VALID_TO → exit 3; the PR head is re-read and must still be the checked head
 #   (moved → 17, unreadable → 11; ccr/auto_merge takes no sha pin that we can verify, #807). EVERY poll while enqueued re-checks the
 #   DEPLOY slot / protocol validity and the freeze (→ 3), unread NOTE/PROTOCOL/QUEUE (→ 13), v3/main RED (→ 15, REDFIX head waived),
 #   #414 / v3/main unreadable (→ 11), and renews our #414 CLAIM when < 2 min is left (a new "CLAIM <tag> #<pr> until <ISO>" line, never
 #   past the queue deadline + 60 s; another live claim → 3); each failure DELETEs ccr/auto_merge and RELEASEs with that exit code.
+#   v2.2.2 (R2 fixes): every poll also refuses another session's live CLAIM/DEPLOY (v2.1's last pre-PUT check; → 3), a poll whose
+#   PR read fails still runs those re-checks, a DELETE that fails in the trap is named in the RELEASE, a merge whose head is no longer
+#   the checked head RELEASEs "merged <sha7> BUT HEAD MOVED …" and exits 19; QUEUE_WAIT_SECS must be 0 or 1-6 digits without a
+#   leading 0 (else exit 2; unset or empty = the default 2700).
 #   "auto_merge null" counts as a dequeue only after it was seen non-null once, or from poll QNULL_POLLS (3) on (#807 item 2b).
-#   A PR read error during a poll is skipped (the next poll re-reads). MERGE_MODE set but empty is a usage error (exit 2).
+#   A PR read error during a poll skips only the PR checks (the protocol re-checks still run; the next poll re-reads the PR).
+#   MERGE_MODE set but empty is a usage error (exit 2).
 #   Merged with no merge sha yet: re-read once, still none → RELEASE "merged (merge sha unreadable …)", exit 10 (run `watch` by hand).
 #   FLIP THE DEFAULT (after Jon enables the merge queue in the v3/main ruleset; PR-MQ1 #806 adds the merge_group CI triggers): a one-line
 #   PR setting DEFAULT_MERGE_MODE=queue in the CONFIG section below. MERGE_MODE=rest on the command line keeps the REST route (it fails at
@@ -86,7 +92,9 @@
 #   QUEUE_WAIT_SECS: auto-merge disabled (DELETE ccr/auto_merge), RELEASEd · 17 (v2.2, queue) dequeued / closed / head moved while queued:
 #   auto-merge disabled, RELEASEd; also "PR head moved right before the enqueue" (no PUT). (8 also covers "auto-merge enable failed" in queue mode;
 #   3 / 11 / 13 / 15 also end a queue wait, after the DELETE.) · 18 (v2.2.1, queue) not merged and DELETE ccr/auto_merge FAILED: the PR
-#   may still be enqueued, disable auto-merge by hand (gh api -X DELETE repos/<R>/pulls/<pr>/ccr/auto_merge, or the PR page), RELEASEd.
+#   may still be enqueued, disable auto-merge by hand (gh api -X DELETE repos/<R>/pulls/<pr>/ccr/auto_merge, or the PR page), RELEASEd. ·
+#   19 (v2.2.2, queue) MERGED, but the merged PR head is not the head whose CI / DRY_RUNs / reviews were checked: unreviewed commits are on
+#   v3/main, revert them (RELEASE "merged <sha7> BUT HEAD MOVED …"; the main-CI watch still runs; 9 still wins).
 # A trap releases our claim on any exit; kill -9 or a box restart cannot be trapped: after a restart read #414 and release by hand.
 # The trap's "INFO <tag> #P window abandoned" post is neither a protocol line nor an unread-note line (needs no ACK).
 # Never edit or replace this file while a run is in progress.
@@ -241,7 +249,7 @@ RV1=$(realpath -e "$3") && RV2=$(realpath -e "$4") || { echo "review file missin
 [ -z "${BASE_WAIT_SECS:-}" ] || [[ "$BASE_WAIT_SECS" =~ ^[0-9]+$ ]] || { echo "BASE_WAIT_SECS must be a number of seconds"; exit 2; }
 [[ "${MAINCI_WATCH:-bg}" =~ ^(bg|fg)$ ]] || { echo "MAINCI_WATCH must be bg or fg"; exit 2; }
 MM=${MERGE_MODE-$DEFAULT_MERGE_MODE}; [[ "$MM" =~ ^(rest|queue)$ ]] || { echo "MERGE_MODE must be rest or queue"; exit 2; }
-QW=${QUEUE_WAIT_SECS:-2700}; [[ "$QW" =~ ^[0-9]+$ ]] || { echo "QUEUE_WAIT_SECS must be a number of seconds"; exit 2; }
+QW=${QUEUE_WAIT_SECS:-2700}; [[ "$QW" =~ ^(0|[1-9][0-9]{0,5})$ ]] || { echo "QUEUE_WAIT_SECS must be a number of seconds"; exit 2; }
 CUT=""; if [ -n "${ACK_SINCE:-}" ]; then CUT=$(date -u -d "$ACK_SINCE" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null) || { echo "ACK_SINCE is not a date: $ACK_SINCE"; exit 2; }; fi
 mkdir -p "$BASE/reviews"; touch "$L"
 
@@ -303,13 +311,13 @@ shared_warn(){ local mine others n f s
   return 0; }
 protocol_block(){ local t; t=$(now); window_bad "$t" $((t+CLAIM_SECS)) && return 0
   frozen && { echo "apps/**, packages/** + root lockfile freeze since $FREEZE_AT (set BLOCKER=<issue>)"; return 0; }; return 1; }
-CLAIMED=0; DONE=0; TAKEN=0; QUEUED=0
+CLAIMED=0; DONE=0; TAKEN=0; QUEUED=0; HEADMOVED=
 # v2.2: disable auto-merge (leave the merge queue); rc 0 = DELETE accepted, or (R1 fable N4) refused on a PR that is already closed/merged
 q_off(){ local s; g -X DELETE repos/$R/pulls/$P/ccr/auto_merge >/dev/null && { QUEUED=0; return 0; }
   s=$(g repos/$R/pulls/$P --jq .state) && [ "$s" = closed ] && { QUEUED=0; return 0; }; return 1; }
 QNULL_POLLS=3   # v2.2.1: polls before an auto_merge that was never seen non-null counts as a dequeue (R1 fable N1)
 # v2.2.1 (R1 fable B1): every poll while enqueued re-checks what v2.1 re-checks right before its PUT merge: DEPLOY slot / protocol
-# validity, freeze, unread NOTE/PROTOCOL/QUEUE, v3/main RED (M-5; REDFIX head waived), and our claim (renewed with < 2 min left, never past
+# validity, freeze, unread NOTE/PROTOCOL/QUEUE, another session's live CLAIM/DEPLOY (v2.2.2), v3/main RED (M-5; REDFIX head waived), and our claim (renewed with < 2 min left, never past
 # the queue deadline + 60 s, which the enqueue check kept clear of DEPLOY slots). rc 0 ok, else the exit code; QWHY = why.
 QWHY=""
 queue_check(){ local t w u rc o ne nu
@@ -321,21 +329,21 @@ queue_check(){ local t w u rc o ne nu
   [ $rc -eq 2 ] && { PAGES_OK=0; QWHY="#414 unreadable while queued"; return 11; }
   [ $rc -eq 0 ] && { PAGES_OK=0; log "UNREAD #414 notes (read them, then: SESSION_TAG=$ME $0 ack <id…>):"; printf '%s\n' "$u" | tr '\t' ' ' | sed 's/^/  /'
     QWHY="unread #414 note while queued"; return 13; }
+  o=$(other_live); rc=$?; [ $rc -eq 2 ] && { PAGES_OK=0; QWHY="#414 unreadable while queued"; return 11; }   # v2.2.2 (R2 fable B2)
+  [ $rc -eq 0 ] && { PAGES_OK=0; QWHY="another CLAIM/DEPLOY is live while queued: $o"; return 3; }
   QMH=$(main_head) || { PAGES_OK=0; QWHY="v3/main head unreadable while queued"; return 11; }
   o=$(main_red "$QMH" "$(ci_once "$QMH")"); rc=$?; PAGES_OK=0
   [ $rc -eq 2 ] && { QWHY="#414 unreadable while queued"; return 11; }
   if [ $rc -eq 0 ] && [ "${REDFIX:-}" != "$QMH" ]; then log "MAIN RED — stop all merges (M-5): $o"; QWHY="v3/main ${QMH:0:7} RED while queued"; return 15; fi
-  if [ "$t" -ge $(( UE - 120 )) ] && [ "$UE" -lt $(( QEND + 60 )) ]; then
-    o=$(other_live); rc=$?; [ $rc -eq 2 ] && { QWHY="#414 unreadable at the claim renewal"; return 11; }
-    [ $rc -eq 0 ] && { QWHY="claim not renewed, another is live: $o"; return 3; }
+  if [ "$t" -ge $(( UE - 120 )) ] && [ "$UE" -lt $(( QEND + 60 )) ]; then   # no other live CLAIM/DEPLOY: checked above
     ne=$(( t + CLAIM_SECS )); [ "$ne" -gt $(( QEND + 60 )) ] && ne=$(( QEND + 60 ))
     nu=$(date -u -d "@$ne" +%Y-%m-%dT%H:%M:%SZ)
     post414 "CLAIM $ME #$P until $nu" || { QWHY="claim renewal post failed"; return 11; }
     UE=$ne; U=$nu; log "claim renewed until $nu (queued)"; fi
   return 0; }
-cleanup(){ if [ "$QUEUED" = 1 ]; then q_off || log "DELETE ccr/auto_merge FAILED — disable auto-merge on #$P by hand"; fi
+cleanup(){ local qf=""; if [ "$QUEUED" = 1 ]; then q_off || { qf="; DELETE ccr/auto_merge FAILED: the PR may still be enqueued, disable auto-merge by hand"; log "DELETE ccr/auto_merge FAILED — disable auto-merge on #$P by hand"; }; fi
   if [ "$CLAIMED" = 1 ] && [ "$DONE" = 0 ]; then
-    if [ "$TAKEN" = 1 ]; then post414 "INFO $ME #$P window abandoned (another session's claim is live; this is not a RELEASE)"; else post414 "RELEASE $ME #$P not merged (aborted)"; fi; fi
+    if [ "$TAKEN" = 1 ]; then post414 "INFO $ME #$P window abandoned (another session's claim is live; this is not a RELEASE)"; else post414 "RELEASE $ME #$P not merged (aborted$qf)"; fi; fi
   rm -rf "$TMP"; }
 trap cleanup EXIT
 RELFAIL=0
@@ -438,35 +446,41 @@ else   # v2.2 queue mode: the gate's real run (REST PUT merge) is replaced by a 
   g -X PUT repos/$R/pulls/$P/ccr/auto_merge -f merge_method=squash >/dev/null || {
     off="auto-merge enable failed"; q_off || { off="$off; DELETE ccr/auto_merge FAILED: disable auto-merge by hand"; log "$off"; }
     fin "not merged ($off)"; [ "$QUEUED" = 0 ] || exit 18; exit 8; }
-  M=""; why=""; rq=17; SEEN_ON=0; MERGED=0
+  M=""; why=""; rq=17; SEEN_ON=0; MERGED=0; qh=$H
   # bounded by BOTH QW/20 + 1 polls and the deadline QEND (real polls take longer than 20 s; the enqueue check cleared [QT0, QEND+60))
   for i in $(seq 0 $(( QW / 20 ))); do if [ "$i" -gt 0 ]; then sleep 20; [ "$(now)" -lt "$QEND" ] || break; fi
-    s=$(g repos/$R/pulls/$P --jq '"\(.state) \(.merged) \(.merge_commit_sha // "-") \(.head.sha) \(if .auto_merge == null then "off" else "on" end)"') || continue
-    read -r qs qm qc qh qa <<<"$s"
-    [ "$qm" = true ] && { MERGED=1; M=$qc; break; }
-    [ "$qs" = open ] || { why="closed without merge"; break; }
-    [ "$qh" = "$H" ] || { why="head moved ${H:0:7} → ${qh:0:7} while queued"; break; }
-    # R1 fable N1: auto_merge null counts as a dequeue only once it was seen non-null, or from poll QNULL_POLLS on (#807 item 2b)
-    if [ "$qa" = on ]; then SEEN_ON=1; elif [ "$SEEN_ON" = 1 ] || [ "$i" -ge "$QNULL_POLLS" ]; then why="dequeued (auto-merge off)"; break; fi
+    if s=$(g repos/$R/pulls/$P --jq '"\(.state) \(.merged) \(.merge_commit_sha // "-") \(.head.sha) \(if .auto_merge == null then "off" else "on" end)"'); then
+      read -r qs qm qc qh qa <<<"$s"
+      [ "$qm" = true ] && { MERGED=1; M=$qc; break; }
+      [ "$qs" = open ] || { why="closed without merge"; break; }
+      [ "$qh" = "$H" ] || { why="head moved ${H:0:7} → ${qh:0:7} while queued"; break; }
+      # R1 fable N1: auto_merge null counts as a dequeue only once it was seen non-null, or from poll QNULL_POLLS on (#807 item 2b)
+      if [ "$qa" = on ]; then SEEN_ON=1; elif [ "$SEEN_ON" = 1 ] || [ "$i" -ge "$QNULL_POLLS" ]; then why="dequeued (auto-merge off)"; break; fi
+    else log "queue poll $i: PR read failed; the protocol re-checks still run, the next poll re-reads the PR"; fi   # R2 fable N-a
     queue_check; qrc=$?; [ "$qrc" = 0 ] || { why=$QWHY; rq=$qrc; break; }
   done
   if [ "$MERGED" = 0 ]; then
     [ -n "$why" ] || { why="not merged within ${QW}s (QUEUE_WAIT_SECS)"; rq=16; }
     off="auto-merge disabled"; q_off || { off="DELETE ccr/auto_merge FAILED: disable auto-merge by hand"; log "$off"; }
-    M=$(g repos/$R/pulls/$P --jq 'if .merged then (.merge_commit_sha // "-") else "" end') || M=""   # merged between the last poll and the DELETE?
+    s=$(g repos/$R/pulls/$P --jq 'if .merged then "\(.merge_commit_sha // "-") \(.head.sha)" else "" end') || s=""   # merged between the last poll and the DELETE?
+    read -r M qh2 <<<"$s"; [ -n "$M" ] && qh=$qh2
     if [ -z "$M" ]; then log "queue: $why"; fin "not merged (queue: $why; $off)"
       [ "$QUEUED" = 0 ] || exit 18   # R1 fable B4: the DELETE failed, the PR may still be enqueued
       exit $rq; fi
   fi
   QUEUED=0
+  # R2 fable N-c: merged, but not at the checked head (commits pushed while queued): say so, exit 19 after the RELEASE + watch
+  [ "$qh" = "$H" ] || { HEADMOVED="${H:0:7} → ${qh:0:7}"; log "MERGED WITH A MOVED HEAD $HEADMOVED: unreviewed commits on v3/main, revert (M-5)"; }
   # R1 fable N2: merged, but the merge sha was not set yet: re-read it once; still missing → RELEASE + exit 10 (no main-CI watch)
   [ "$M" = - ] && { M=$(g repos/$R/pulls/$P --jq '.merge_commit_sha // ""') || M=""; [[ "$M" =~ ^[0-9a-f]{40}$ ]] || {
-    fin "merged (merge sha unreadable; run: $0 watch <merge sha>)"; [ "$RELFAIL" = 1 ] && exit 12; exit 10; }; }
+    fin "merged (merge sha unreadable; run: $0 watch <merge sha>)${HEADMOVED:+ BUT HEAD MOVED $HEADMOVED: unreviewed commits merged, revert (M-5)}"
+    [ -n "$HEADMOVED" ] && exit 19; [ "$RELFAIL" = 1 ] && exit 12; exit 10; }; }
 fi
-fin "merged ${M:0:7}"
+fin "merged ${M:0:7}${HEADMOVED:+ BUT HEAD MOVED $HEADMOVED: unreviewed commits merged, revert (M-5)}"
 if [ "${MAINCI_WATCH:-bg}" = fg ]; then   # v1.x behaviour: watch main CI in the foreground after the RELEASE
   sleep 30; watch_main "$M"; wrc=$?
   [ $wrc -eq 9 ] && exit 9
+  [ -n "$HEADMOVED" ] && exit 19
   [ "$RELFAIL" = 1 ] && { log "merged, but the RELEASE is missing on #414 (exit 12)"; exit 12; }
   case $wrc in 0) exit 0;; 10) exit 10;; *) exit 11;; esac
 fi
@@ -478,7 +492,8 @@ if cp "$TMP/self.sh" "$WS" && SESSION_TAG=$ME BASE=$BASE setsid -f nohup bash "$
   log "next PR: $0 prepare <pr> <sha> may run now; every new claim refuses while v3/main is RED (exit 15) and every merge step waits for it to be green"
 else
   log "could not start the background watch — run it by hand now: SESSION_TAG=$ME BASE=$BASE $0 watch $M"
-  [ "$RELFAIL" = 1 ] && exit 12; exit 10
+  [ -n "$HEADMOVED" ] && exit 19; [ "$RELFAIL" = 1 ] && exit 12; exit 10
 fi
+[ -n "$HEADMOVED" ] && exit 19
 [ "$RELFAIL" = 1 ] && { log "merged, but the RELEASE is missing on #414 (exit 12)"; exit 12; }
 exit 0

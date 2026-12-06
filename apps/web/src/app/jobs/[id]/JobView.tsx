@@ -384,6 +384,7 @@ export default function JobView({
       <main>
         <Player
           jobId={job.id}
+          isDemo={isDemoRow(job)}
           loops={job.loops}
           enabled
           title={labels.title}

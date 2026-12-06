@@ -54,7 +54,7 @@ test('the main suite is exactly the pre-T1a list, in order; jw1 is only in the i
     'j7-mobile', 'j8-a11y', 'j9-demo-signed-out', 'j10-link-signin-first', 'j11-library',
     'j12-set-lists', 'j13-retry',
   ]);
-  assert.deepEqual([...IOS_JOURNEYS], ['jw1-player-ios']);
+  assert.deepEqual([...IOS_JOURNEYS], ['jw1-player-ios', 'jw2-practice-events-ios']);
 });
 
 test('selectJourneys: whole suite is not partial; a prefix subset is; unknown suite throws', () => {
@@ -65,9 +65,10 @@ test('selectJourneys: whole suite is not partial; a prefix subset is; unknown su
   assert.deepEqual(sub.selected, ['j1-first-run', 'j5-account', 'j10-link-signin-first', 'j11-library', 'j12-set-lists', 'j13-retry']);
   assert.equal(sub.partial, true);
   const ios = selectJourneys('ios');
-  assert.deepEqual(ios.selected, ['jw1-player-ios']);
+  assert.deepEqual(ios.selected, ['jw1-player-ios', 'jw2-practice-events-ios']);
   assert.equal(ios.partial, false);
-  assert.equal(selectJourneys('ios', ['jw1']).partial, false);
+  assert.equal(selectJourneys('ios', ['jw1']).partial, true);
+  assert.equal(selectJourneys('ios', ['jw1', 'jw2']).partial, false);
   assert.throws(() => selectJourneys('nope'), /unknown suite/);
 });
 

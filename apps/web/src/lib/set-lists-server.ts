@@ -144,6 +144,8 @@ type ItemRow = {
   position: number;
   source: SetListItemSource;
   title: string | null;
+  /** The live job's title (the worker writes it after the song was added); fallback only. */
+  live_title?: string | null;
   live_id: string | null;
   live_status: string | null;
 };
@@ -161,7 +163,8 @@ export function toItem(r: ItemRow): SetListItem {
     item_id: r.item_id,
     position: Number(r.position),
     source: r.source,
-    title: r.title?.trim() || 'Untitled song',
+    // The saved title wins; a song added while still processing saved none, so fall back to the live one.
+    title: clipTitle(r.title) ?? clipTitle(r.live_title) ?? 'Untitled song',
     state,
     job_id: state === 'ready' || state === 'processing' ? r.live_id : null,
   };
@@ -176,10 +179,10 @@ export async function getSetList(ownerId: string, listId: string): Promise<SetLi
   if (list.rows.length === 0) return null;
   const items = await db.query<ItemRow>(
     `SELECT s.item_id::text AS item_id, s.position, s.source, s.title,
-            r.id AS live_id, r.status AS live_status
+            r.id AS live_id, r.status AS live_status, r.title AS live_title
        FROM public.set_list_songs s
        LEFT JOIN LATERAL (
-         SELECT jobs.id::text AS id, jobs.status
+         SELECT jobs.id::text AS id, jobs.status, jobs.title
            FROM jobs
           WHERE CASE s.source
                   WHEN 'link'   THEN jobs.user_id = $2::uuid AND jobs.youtube_url = s.youtube_url

@@ -724,8 +724,20 @@ test('D5 (DOM): keyboard — Enter/Space are a tap (button), S toggles solo; a s
     assert.equal(gtr().textContent, 'Gtr muted');
     calls.length = 0;
     // Ctrl/Cmd/Alt+S belong to the browser (save page): never a solo.
-    for (const mod of [{ ctrlKey: true }, { metaKey: true }, { altKey: true }]) await dom.keydown('s', { target: gtr(), ...mod });
+    for (const mod of [{ ctrlKey: true }, { metaKey: true }, { altKey: true }]) {
+      const ev = await dom.keydown('s', { target: gtr(), ...mod });
+      assert.equal(ev.defaultPrevented, false, 'a modified S is left to the browser (not preventDefault-ed)');
+    }
     assert.deepEqual(calls, [], 'a modified S is not a solo');
+    // Only S is the solo key: another letter does nothing and is not preventDefault-ed.
+    const other = await dom.keydown('x', { target: gtr() });
+    assert.deepEqual(calls, [], 'a non-S key is not a solo');
+    assert.equal(other.defaultPrevented, false);
+    // The shortcut follows the letter typed (e.key), not the physical key (e.code): on a
+    // layout where S sits elsewhere, the physical QWERTY-S key typing another letter is inert.
+    const physical = await dom.keydown('o', { target: gtr(), code: 'KeyS' });
+    assert.deepEqual(calls, [], 'the physical S key typing another letter is not a solo');
+    assert.equal(physical.defaultPrevented, false);
     await dom.keydown('s', { target: gtr() });
     // Solo = "listen just to this part": unmuted and at 100%, in one op (solo, gain, mute).
     assert.deepEqual(calls, [['solo', 'guitar', true], ['gain', 'guitar', 1], ['mute', 'guitar', false]]);
@@ -733,6 +745,69 @@ test('D5 (DOM): keyboard — Enter/Space are a tap (button), S toggles solo; a s
     calls.length = 0;
     await dom.keydown('S', { target: gtr() });
     assert.deepEqual(calls, [['solo', 'guitar', false]]);
+    calls.length = 0;
+    // ...and the letter s typed from a different physical key is the solo key.
+    const typed = await dom.keydown('s', { target: gtr(), code: 'KeyO' });
+    assert.equal(typed.defaultPrevented, true);
+    assert.deepEqual(calls, [['solo', 'guitar', true]], 's typed from another physical key solos');
+    await dom.unmountAll();
+  });
+});
+
+test('D5 (DOM): a held S (key auto-repeat) solos once; repeats are swallowed but not acted on (#763)', async () => {
+  await withDom(async (dom) => {
+    setMedia(false);
+    const calls = [];
+    await dom.mount(React.createElement(MixEcho, { calls }));
+    const gtr = () => dom.find('[data-testid="part-pills"] button[data-stem="guitar"]');
+    // A repeat-only S on a never-pressed pill does nothing (but is still preventDefault-ed).
+    const lone = await dom.keydown('s', { target: gtr(), repeat: true });
+    assert.deepEqual(calls, [], 'repeat-only S does nothing');
+    assert.equal(lone.defaultPrevented, true);
+    assert.notEqual(gtr().textContent, 'Gtr solo');
+    const first = await dom.keydown('s', { target: gtr() });
+    assert.equal(first.defaultPrevented, true);
+    assert.deepEqual(calls, [['solo', 'guitar', true]], 'first press solos once (part was not muted)');
+    calls.length = 0;
+    for (const key of ['s', 's', 'S', 'S']) {
+      const ev = await dom.keydown(key, { target: gtr(), repeat: true });
+      assert.equal(ev.defaultPrevented, true, 'a repeat is still preventDefault-ed');
+    }
+    assert.deepEqual(calls, [], 'no call from auto-repeat, either case');
+    assert.equal(gtr().textContent, 'Gtr solo');
+    await dom.keydown('s', { target: gtr() });
+    assert.deepEqual(calls, [['solo', 'guitar', false]], 'a fresh press un-solos once');
+    calls.length = 0;
+    // A real capital S comes with Shift held (the cases above are Caps Lock): Shift+S is
+    // still the solo key, and a held Shift+S still solos once.
+    const shifted = await dom.keydown('S', { target: gtr(), shiftKey: true });
+    assert.equal(shifted.defaultPrevented, true);
+    assert.deepEqual(calls, [['solo', 'guitar', true]], 'Shift+S solos');
+    calls.length = 0;
+    for (let i = 0; i < 3; i += 1) {
+      const ev = await dom.keydown('S', { target: gtr(), shiftKey: true, repeat: true });
+      assert.equal(ev.defaultPrevented, true, 'a Shift+S repeat is still preventDefault-ed');
+    }
+    assert.deepEqual(calls, [], 'no call from a held Shift+S');
+    assert.equal(gtr().textContent, 'Gtr solo');
+    await dom.unmountAll();
+  });
+});
+
+test('D5 (DOM): any keydown on a pill ends a pending long-press swallow, so the next pointer click is a tap (#763)', async () => {
+  await withDom(async (dom) => {
+    setMedia(false);
+    const calls = [];
+    await dom.mount(React.createElement(MixEcho, { calls }));
+    const gtr = () => dom.find('[data-testid="part-pills"] button[data-stem="guitar"]');
+    await dom.pointer('pointerdown', gtr(), { pointerType: 'touch', clientX: 5, clientY: 5 });
+    await dom.advance(550);
+    await dom.pointer('pointerup', gtr(), { pointerType: 'touch', clientX: 5, clientY: 5 });
+    assert.deepEqual(calls, [['solo', 'guitar', true]], 'the long-press soloed');
+    calls.length = 0;
+    await dom.keydown('x', { target: gtr() });
+    await dom.act(() => gtr().dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 })));
+    assert.notDeepEqual(calls, [], 'the keydown cleared the swallow: this click is a tap, not a swallowed release');
     await dom.unmountAll();
   });
 });
@@ -748,7 +823,7 @@ test('D5 (DOM): a missing stem is a disabled pill with a reason; tapping it does
     assert.equal(keys.textContent, 'Keys n/a');
     // The reason is the player's notice bar (review M1): no second note under the row.
     assert.equal(keys.getAttribute('aria-describedby'), 'player-notice-text');
-    assert.match(dom.find('#player-notice-text').textContent, /^Keys is not available for this track\./);
+    assert.match(dom.find('#player-notice-text').textContent, /^Keys is not available for this song\./);
     assert.equal(dom.find('[data-testid="part-pills-note"]'), null);
     await dom.act(() => keys.click());
     await dom.pointer('pointerdown', keys, { pointerType: 'touch', clientX: 5, clientY: 5 });
@@ -911,6 +986,7 @@ test('D5 + M3 (DOM): the non-modal Mix sheet makes what it covers inert (no Tab 
     assert.equal(ev.defaultPrevented, false, 'no focus trap in a non-modal sheet');
     // A tap on the backdrop layer does not close it (it passes through in CSS).
     await dom.pointer('pointerdown', backdrop, {});
+    await dom.act(() => backdrop.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true, cancelable: true })));
     assert.equal(backdrop.hidden, false);
     // M3: the player body (stage, pills, chips, transport) is inert while the sheet is open;
     // the header (back, ⋯) and the sheet are not.

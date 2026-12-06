@@ -183,3 +183,18 @@ test('the load error copy is exact, and every AuditionLoadError carries it', () 
   assert.equal(new AuditionLoadError('http', 403).message, AUDITION_LOAD_ERROR);
   assert.equal(new AuditionLoadError('decode').message, AUDITION_LOAD_ERROR);
 });
+
+test('getContext is called once; the resumed context decodes and is returned', async () => {
+  const made = [];
+  const getContext = () => {
+    const c = { state: 'suspended', resumed: 0, decoded: 0,
+      resume: async () => { c.resumed++; }, decodeAudioData: async () => { c.decoded++; return 'B'; } };
+    made.push(c);
+    return c;
+  };
+  const out = await loadLoopBuffer('u', { fetch: async () => okResp, getContext });
+  assert.equal(made.length, 1);
+  assert.equal(out.ctx, made[0]);
+  assert.equal(made[0].resumed, 1);
+  assert.equal(made[0].decoded, 1);
+});

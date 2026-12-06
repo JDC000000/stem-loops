@@ -1244,7 +1244,7 @@ class QueueMode(TailBase):
         return [x for x in self.side(".sleep.log") if x == "20"]
 
     def fan(self, jobs):
-        """jobs: (extra env, state[, now[, {file ext: text}]]). Each job runs in a NEW harness of this class (own temp dir, stubs, clock),
+        """jobs: (extra env, state[, now[, {file ext: text}[, empty files to create under the harness temp dir]]]). Each job runs in a NEW harness of this class (own temp dir, stubs, clock),
         all at once on a thread pool; returns those harnesses, each with .p = its run. Assert on the returned harness (h.st, h.posts)."""
         def one(job):
             extra, st = job[0], job[1]
@@ -1253,6 +1253,9 @@ class QueueMode(TailBase):
             for ext, text in (job[3] if len(job) > 3 else {}).items():
                 with open(h.state + ext, "w") as f:
                     f.write(text)
+            for x in (job[4] if len(job) > 4 else ()):
+                os.makedirs(os.path.dirname(os.path.join(h.tmp, x)), exist_ok=True)
+                open(os.path.join(h.tmp, x), "w").close()
             h.p = h.run_sm("23B", job[2] if len(job) > 2 and job[2] is not None else self.NOW, tail=True,
                            extra={"MAINCI_WATCH": "fg", **extra}, **st)
             return h
@@ -1365,16 +1368,32 @@ class QueueMode(TailBase):
 
     def test_merged_with_moved_head_exits_19(self):
         # R2 fable N-c: merged, but the merged head is not the checked one → the RELEASE says so, the watch still runs, exit 19
-        moved = "merged bbbbbbb BUT HEAD MOVED aaaaaaa → ddddddd: unreviewed commits merged, revert (M-5)"
-        h, h2 = self.fan([(Q, {"queue": "merge", "on_poll": {"3": {"moved_head": True}}}),
-                          # head moved at poll 3 (→ DELETE) and the PR merged meanwhile: found by the re-read after the DELETE
-                          ({**Q, "QUEUE_WAIT_SECS": "40"}, {"queue": "merge_on_delete", "on_poll": {"3": {"moved_head": True}}})])
+        tail = " BUT HEAD MOVED aaaaaaa → ddddddd: unreviewed commits merged, revert (M-5)"
+        mv = {"on_poll": {"3": {"moved_head": True}}}
+        h, h2, h3, h4, h5 = self.fan([
+            (Q, {"queue": "merge", **mv}),
+            # head moved at poll 3 (→ DELETE) and the PR merged meanwhile: found by the re-read after the DELETE
+            ({**Q, "QUEUE_WAIT_SECS": "40"}, {"queue": "merge_on_delete", **mv}),
+            # default background watch: started, still 19
+            ({**Q, "MAINCI_WATCH": "bg"}, {"queue": "merge", **mv}),
+            # background watch cannot start ($BASE/mainci is a file, so its script cannot be copied): 19 wins over 10
+            ({**Q, "MAINCI_WATCH": "bg"}, {"queue": "merge", **mv}, None, {}, ["base/mainci"]),
+            # merged with no readable merge sha: 19 wins over 10
+            (Q, {"queue": "merge", "null_sha_reads": 99, **mv})])
         for x in (h, h2):
             self.assertEqual(x.p.returncode, 19, x.p.stdout + x.p.stderr)
-            self.assertEqual(x.posts[-2], f"RELEASE 23B #500 {moved}")
+            self.assertEqual(x.posts[-2], f"RELEASE 23B #500 merged bbbbbbb{tail}")
             self.assertEqual(x.posts[-1], f"MAINCI 23B {B40} green 12")
         self.assertEqual(h.amc("DELETE"), [])
         self.assertEqual(len(h2.amc("DELETE")), 1)
+        for x in (h3, h4):
+            self.assertEqual(x.p.returncode, 19, x.p.stdout + x.p.stderr)
+            self.assertIn(f"RELEASE 23B #500 merged bbbbbbb{tail}", x.posts)
+        self.assertIn("runs in the background", h3.p.stdout)
+        self.assertIn("could not start the background watch", h4.p.stdout)
+        self.assertEqual(h5.p.returncode, 19, h5.p.stdout + h5.p.stderr)
+        self.assertTrue(h5.posts[-1].startswith("RELEASE 23B #500 merged (merge sha unreadable; run: ") and h5.posts[-1].endswith(tail),
+                        h5.posts)
 
     def test_enable_failure_deletes_and_exits_8(self):
         p = self.go(Q, queue="merge", q_enable_fail=True)

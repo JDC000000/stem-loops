@@ -84,7 +84,16 @@ if "/files" in path and "/pulls/" in path:
         save(); sys.stdout.write(st["files_raw"]); sys.exit(0)
     if n in st.get("pr_files", {}):
         out([{"filename": f} for f in st["pr_files"][n]])
-    out([{"filename": f} for f in st.get("files", [])])
+    # v2.3 R4: pages (per_page / page as asked); an entry may be a dict (renames); files_n = n generated docs files; after the PR CI
+    # read of the head (the pre-gate re-read) "files2" replaces the list and "files_fail_late" fails every read
+    late = "a" * 40 in st.get("ci_reads", [])
+    st["files_reads"] = st.get("files_reads", 0) + 1
+    if late and st.get("files_fail_late"): fail("HTTP 404: Not Found")
+    ff = st["files2"] if late and "files2" in st else ([f"docs/{i}.md" for i in range(st["files_n"])] if "files_n" in st else st.get("files", []))
+    q = dict(x.split("=", 1) for x in (path.split("?", 1) + [""])[1].split("&") if "=" in x)
+    pg, per = int(q.get("page", "1")), int(q.get("per_page", "30"))
+    if pg in st.get("files_fail_pages", []): fail("HTTP 404: Not Found")
+    out([f if isinstance(f, dict) else {"filename": f} for f in ff[per * (pg - 1):per * pg]])
 HEAD, MERGE, BASE_SHA, UPD = "a" * 40, "b" * 40, st.get("main_head", "c" * 40), "d" * 40
 merged = os.path.exists(st_path + ".merged")
 # v2.0: the v3/main head (BASE_SHA before the fake gate merges, MERGE after) and its check-runs
@@ -201,10 +210,13 @@ if st.get("tail"):
         if auto and st.get("auto_null_polls", 0) >= st.get("qpolls", 0): auto = False   # REST auto_merge null for the first n polls
         msha = MERGE if merged else ("e" * 40 if state == "open" else None)
         if merged and st.get("null_sha_reads", 0) > 0: st["null_sha_reads"] -= 1; msha = None
-        out({"head": {"sha": head}, "merged": merged, "merge_commit_sha": msha,
+        nf = len(st["files2"] if "files2" in st else st.get("files", []))
+        if jqx and "changed_files" in jqx and "class_head" in st: head = st["class_head"]   # only the v2.3 R4 pre-gate re-read
+        out({"head": {"sha": head}, "changed_files": st.get("changed_files", nf), "merged": merged, "merge_commit_sha": msha,
              "title": st.get("pr_title", "scripts: x"), "state": "closed" if merged else state,
              "auto_merge": {"merge_method": "squash"} if auto else None})
-    if path.startswith(R + "compare/v3/main..."): out({"behind_by": st.get("behind_after_wait", 0) if HEAD in st.get("ci_reads", []) else 0})
+    if path.startswith(R + "compare/v3/main..."):
+        out({"behind_by": st.get("behind_tail", st.get("behind_after_wait", 0) if HEAD in st.get("ci_reads", []) else 0)})
     if path == R + "issues/500/comments" and method == "POST":
         st.setdefault("pr_posts", []).append(fields["body"]); out({"id": 1})
 if st.get("ready_ok"):
@@ -305,7 +317,7 @@ class Harness(unittest.TestCase):
         with open(p) as f:
             return f.read().splitlines()
 
-    def run_sm(self, tag, now, comments=(), files=("apps/web/x.ts",), args=None, extra=None, **st):
+    def run_sm(self, tag, now, comments=(), files=("apps/worker/x.py",), args=None, extra=None, **st):   # v2.3: worker = v2.2.2 rules
         state = {"comments": [dict(c) for c in comments], "files": list(files)}
         state.update(st)
         with open(self.state, "w") as f:
@@ -866,9 +878,9 @@ class SharedFiles(Harness):
         self.assertIn("WARN shared-file check skipped (open PRs unreadable)", p.stdout)
 
     def test_warning_before_unread_note_exit(self):
-        p = self.run_sm("23B", self.NOW, comments=[c(7, at("16:00"), "NOTE 23A hold")], open_prs=[500, 501], pr_files={"501": ["apps/web/x.ts"]})
+        p = self.run_sm("23B", self.NOW, comments=[c(7, at("16:00"), "NOTE 23A hold")], open_prs=[500, 501], pr_files={"501": ["apps/worker/x.py"]})
         self.assertRefused(p, rc=13)
-        self.assertIn("WARNING: open PR #501 also changes: apps/web/x.ts", p.stdout)
+        self.assertIn("WARNING: open PR #501 also changes: apps/worker/x.py", p.stdout)
 
 
 C40, B40, E40 = "c" * 40, "b" * 40, "e" * 40
@@ -1232,10 +1244,8 @@ Q = {"MERGE_MODE": "queue"}
 AM = "repos/JDC000000/stem-loops/pulls/500/ccr/auto_merge"
 
 
-class QueueMode(TailBase):
-    """v2.2 MERGE_MODE=queue: every v2.1 check, a second clean DRY_RUN, a v3/main re-read, then PUT ccr/auto_merge (never the gate's
-    real REST run); the PR is polled until merged / closed / dequeued / head moved / QUEUE_WAIT_SECS, DELETE ccr/auto_merge on failure.
-    R2 (CI runtime): a test with several end-to-end runs starts them together via fan(), each in its own fresh harness (shared setUp)."""
+class QueueBase(TailBase):
+    """Helpers only (no tests): QueueMode and R2R4 share them."""
 
     def calls(self):
         return [f"{m} {x}" for m, x in self.st["calls"]]
@@ -1251,7 +1261,9 @@ class QueueMode(TailBase):
         """jobs: (extra env, state[, now[, {file ext: text}[, empty files to create under the harness temp dir]]]). Each job runs in a NEW harness of this class (own temp dir, stubs, clock),
         all at once on a thread pool; returns those harnesses, each with .p = its run. Assert on the returned harness (h.st, h.posts)."""
         def one(job):
-            extra, st = job[0], job[1]
+            extra, st = job[0], dict(job[1])
+            pre, tag = st.pop("_pre", False), st.pop("_tag", "23B")   # v2.3: "_pre" = a pre-claim run (no tail stub), "_tag" = session
+            if not pre: st["tail"] = True
             h = type(self)(self._testMethodName)
             h.setUp()
             for ext, text in (job[3] if len(job) > 3 else {}).items():
@@ -1260,7 +1272,7 @@ class QueueMode(TailBase):
             for x in (job[4] if len(job) > 4 else ()):
                 os.makedirs(os.path.dirname(os.path.join(h.tmp, x)), exist_ok=True)
                 open(os.path.join(h.tmp, x), "w").close()
-            h.p = h.run_sm("23B", job[2] if len(job) > 2 and job[2] is not None else self.NOW, tail=True,
+            h.p = h.run_sm(tag, job[2] if len(job) > 2 and job[2] is not None else self.NOW,
                            extra={"MAINCI_WATCH": "fg", **extra}, **st)
             return h
         with ThreadPoolExecutor(max_workers=FAN) as ex:
@@ -1271,6 +1283,12 @@ class QueueMode(TailBase):
         self.assertEqual(len(self.amc("DELETE")), deletes, self.calls())
         self.assertLess(self.amc("PUT")[0], self.amc("DELETE")[0])
         self.assertEqual(self.posts[-1], f"RELEASE 23B #500 not merged (queue: {why}; auto-merge disabled)")
+
+
+class QueueMode(QueueBase):
+    """v2.2 MERGE_MODE=queue: every v2.1 check, a second clean DRY_RUN, a v3/main re-read, then PUT ccr/auto_merge (never the gate's
+    real REST run); the PR is polled until merged / closed / dequeued / head moved / QUEUE_WAIT_SECS, DELETE ccr/auto_merge on failure.
+    R2 (CI runtime): a test with several end-to-end runs starts them together via fan(), each in its own fresh harness (shared setUp)."""
 
     def test_merged_releases_and_watches(self):
         p = self.go(Q, queue="merge")
@@ -1297,7 +1315,7 @@ class QueueMode(TailBase):
 
     def test_no_put_when_a_check_fails(self):
         cases = [({"pr_ci": "red"}, 6), ({"inject_on_pr_ci": "NOTE 23A hold merges"}, 13), ({"move_main_after_dry": True}, 14),
-                 ({"move_main_after_dry2": True}, 14), ({"base_ci_seq": ["green", "red"]}, 15), ({"behind_after_wait": 1}, 5)]
+                 ({"move_main_after_dry2": True}, 14), ({"base_ci_seq": ["green", "red"]}, 15)]
         for (st, rc), h in zip(cases, self.fan([(Q, {"queue": "merge", **st}) for st, _ in cases])):
             with self.subTest(st=st):
                 self.assertEqual(h.p.returncode, rc, h.p.stdout + h.p.stderr)
@@ -1640,11 +1658,193 @@ class QueueMode(TailBase):
 
     def test_header_documents_v22(self):
         src = open(SCRIPT).read()
-        self.assertIn("session-merge.sh v2.2", src.splitlines()[1])
+        self.assertIn("session-merge.sh v2.3 ", src.splitlines()[1])   # v2.3 (MQ3); the v2.2.x text stays below it
         self.assertIn("DEFAULT_MERGE_MODE=rest ", src)
         for x in ("16 (v2.2, queue)", "17 (v2.2, queue)", "18 (v2.2.1, queue) not merged and DELETE ccr/auto_merge FAILED",
-                  "19 (v2.2.2, queue) MERGED, but the merged PR head is not the head", "FLIP THE DEFAULT"):
+                  "19 (v2.2.2, queue) MERGED, but the merged PR head is not the head", "FLIP THE DEFAULT",
+                  "R2 (MERGE_MODE=queue only)", "R4 (both modes)", "No new exit code", "5 update-branch (v2.3: MERGE_MODE=rest only"):
             self.assertIn(x, src)
+
+
+# v2.2.2's exact call sequence of a rest-mode merge of a worker PR (the TailBase happy path), recorded from 022aa88 (MQ2 head)
+V222_REST = """GET pulls/500/files?per_page=100|GET pulls/500/files?per_page=100|GET pulls?state=open&per_page=100|GET issues/414
+GET issues/414/comments?per_page=100&page=1|GET git/ref/heads/v3/main|GET rules/branches/v3/main|GET commits/C/check-runs?per_page=100&page=1
+GET issues/414|GET issues/414/comments?per_page=100&page=1|GET issues/414|GET issues/414/comments?per_page=100&page=1|POST issues/414/comments
+GET issues/414|GET issues/414/comments?per_page=100&page=1|POST pulls/500/ccr/ready_for_review|GET pulls/500|GET compare/v3/main...A
+GET commits/A/check-runs?per_page=100&page=1|GET commits/A/check-runs?per_page=100&page=1|GET git/ref/heads/v3/main
+GET commits/C/check-runs?per_page=100&page=1|GET issues/414|GET issues/414/comments?per_page=100&page=1|GET compare/v3/main...A
+GET issues/414|GET issues/414/comments?per_page=100&page=1|GET issues/414|GET issues/414/comments?per_page=100&page=1|POST issues/500/comments
+POST issues/500/comments|POST issues/500/comments|GET git/ref/heads/v3/main|GET pulls/500|POST issues/414/comments
+GET commits/B/check-runs?per_page=100&page=1|GET commits/B/check-runs?per_page=100&page=1|POST issues/414/comments"""
+DEP = "DEPLOY Jon abc1234 until 18:50Z"
+SLOT18 = "DEPLOY slot 2026-11-26T18:00Z–18:30Z"
+
+
+class R2R4(QueueBase):
+    """v2.3 (MQ3, AGENTS.md Merge flow v1.0): R2 = no behind check / update-branch in MERGE_MODE=queue (rest unchanged); R4 = DEPLOY
+    slots and posted DEPLOY lines refuse only worker-class PRs (apps/worker/** or a root lockfile, by the full paged files list incl.
+    rename sources; unreadable / malformed / capped / count mismatch / moved head = worker). Runs fan out (CI runtime)."""
+    WEB_RN = {"filename": "apps/web/b.ts", "previous_filename": "apps/web/a.ts", "status": "renamed"}
+    INTO = {"filename": "apps/worker/src/a.py", "previous_filename": "apps/web/a.py", "status": "renamed"}
+    OUTOF = {"filename": "apps/web/a.py", "previous_filename": "apps/worker/src/a.py", "status": "renamed"}
+
+    def test_rest_mode_calls_are_v222_plus_the_r4_reads(self):
+        # rest mode, worker PR: the same calls as v2.2.2 in the same order; the only differences are the R4 reads: the freeze listing
+        # is page 1 of the classification read (&page=1 added) and the pre-gate re-read (PR changed_files + files page 1) after the
+        # base gate's behind check; a behind PR still takes rest mode's update-branch (the tail stub refuses it → exit 5)
+        exp = [x.replace("/A", "/" + "a" * 40).replace("...A", "..." + "a" * 40).replace("/C/", "/" + C40 + "/").replace("/B/", "/" + B40 + "/")
+               for x in V222_REST.replace("\n", "|").split("|")]
+        exp[0] += "&page=1"
+        exp[25:25] = ["GET pulls/500", "GET pulls/500/files?per_page=100&page=1"]
+        h, h2 = self.fan([({}, {}), ({}, {"behind_tail": 1})])
+        self.assertEqual(h.p.returncode, 0, h.p.stdout + h.p.stderr)
+        self.assertEqual([x.replace("repos/JDC000000/stem-loops/", "") for x in h.calls()], exp)
+        self.assertIn("R4 class: worker (touches apps/worker/x.py)", h.p.stdout)
+        self.assertEqual(h2.p.returncode, 5, h2.p.stdout + h2.p.stderr)
+        self.assertEqual(h2.posts[-1], "RELEASE 23B #500 not merged (update-branch)")
+        self.assertIn("PUT repos/JDC000000/stem-loops/pulls/500/update-branch", h2.calls())
+
+    def test_r2_queue_never_behind_checks_or_updates(self):
+        # queue: 3 behind before and 1 behind after the base wait → still enqueued and merged, never a compare / update-branch call;
+        # rest: the same "behind after the base wait" is still exit 5 (v2.2.2)
+        q, q2, r = self.fan([(Q, {"queue": "merge", "behind_tail": 3}), (Q, {"queue": "merge", "behind_after_wait": 1}),
+                             ({}, {"behind_after_wait": 1})])
+        for h in (q, q2):
+            self.assertEqual(h.p.returncode, 0, h.p.stdout + h.p.stderr)
+            self.assertEqual(h.posts[-2], "RELEASE 23B #500 merged bbbbbbb")
+            self.assertFalse([x for x in h.calls() if "update-branch" in x or "/compare/" in x], h.calls())
+            self.assertIn("MERGE_MODE=queue: no behind check / update-branch, R2", h.p.stdout)
+        self.assertEqual(r.p.returncode, 5, r.p.stdout + r.p.stderr)
+        self.assertEqual(r.posts[-1], "RELEASE 23B #500 not merged (behind v3/main ccccccc after the base wait: 1; re-run)")
+
+    def test_r2_prepare(self):
+        pq = {"_pre": True, "_tag": "23A", "prep": True, "behind": 2}
+        jobs = [(Q, pq), ({}, dict(pq)), ({"MERGE_MODE": "bogus"}, pq), ({"MERGE_MODE": ""}, pq), (Q, {**pq, "rs_status": "behind"})]
+        hs = [self._prep_run(j) for j in jobs]   # prepare runs are short: no fan needed
+        q, rest, bad, empty, nd = hs
+        self.assertEqual(q.p.returncode, 0, q.p.stdout + q.p.stderr)
+        self.assertFalse([x for x in q.calls() if "update-branch" in x or "/compare/v3/main" in x], q.calls())
+        self.assertIn("PREPARED #500 head " + "a" * 40, q.p.stdout)
+        self.assertEqual(rest.p.returncode, 0, rest.p.stdout + rest.p.stderr)
+        self.assertIn("PUT repos/JDC000000/stem-loops/pulls/500/update-branch", rest.calls())   # rest: unchanged (v2.0)
+        self.assertIn("PREPARED #500 head " + "d" * 40, rest.p.stdout)
+        for h in (bad, empty):
+            self.assertEqual(h.p.returncode, 2, h.p.stdout + h.p.stderr)
+            self.assertIn("MERGE_MODE must be rest or queue", h.p.stdout)
+            self.assertEqual(h.st.get("calls", []), [])
+        self.assertEqual(nd.p.returncode, 5, nd.p.stdout + nd.p.stderr)   # head not a descendant of the reviewed sha: still refused
+
+    def _prep_run(self, job):
+        h = type(self)(self._testMethodName); h.setUp()
+        st = {k: v for k, v in job[1].items() if not k.startswith("_")}
+        h.p = h.run_sm("23A", at("15:00"), args=["prepare", "500", SHA], extra=job[0], **st)
+        return h
+
+    def test_r4_claim_in_a_slot_by_class(self):
+        web = [["apps/web/x.ts"], ["docs/x.md"], ["scripts/session-merge.sh"], [self.WEB_RN],
+               ["apps/worker2/x.py", "apps/workers.md", "docs/apps/worker/x.md", "apps/Worker/x.py", "x/pnpm-lock.yaml", "apps/worker"]]
+        worker = [(["apps/worker/src/x.py"], "touches apps/worker/src/x.py"), (["pnpm-lock.yaml"], "touches pnpm-lock.yaml"),
+                  (["docs/a.md", "apps/worker/migrations/1.sql"], "touches apps/worker/migrations/1.sql"),
+                  ([self.INTO], "touches apps/worker/src/a.py"), ([self.OUTOF], "touches apps/worker/src/a.py"),
+                  ([{"filename": "a.md", "status": "renamed"}], "files page 1 malformed"),
+                  ([{"filename": "a.md", "previous_filename": 5}], "files page 1 malformed"), ([None], "files page 1 malformed")]
+        big = [f"docs/{i}.md" for i in range(150)]
+        jobs = [({}, {"_pre": True, "files": f}, at(t)) for f in web for t in ("18:10",)]
+        jobs += [({}, {"_pre": True, "files": ["apps/web/x.ts"]}, at(t)) for t in ("17:21", "23:10", "22:51")]
+        jobs += [({}, {"_pre": True, "files": big}, at("18:10")), ({}, {"_pre": True, "files_n": 100}, at("18:10"))]
+        nweb = len(jobs)
+        jobs += [({}, {"_pre": True, "files": f}, at("23:10")) for f, _ in worker]
+        wx = [(big[:120] + ["apps/worker/x.py"] + big[120:], "touches apps/worker/x.py"), (big, "files page 2 unreadable"),
+              (["docs/a.md"], "files page 1 unreadable"), (None, "3000+ files listed (the files API lists at most 3000)"),
+              ("null", "files page 1 malformed")]
+        jobs += [({}, {"_pre": True, "files": big[:120] + ["apps/worker/x.py"] + big[120:]}, at("18:10")),
+                 ({}, {"_pre": True, "files": big, "files_fail_pages": [2]}, at("18:10")),
+                 ({}, {"_pre": True, "files_fail_pages": [1]}, at("18:10")),
+                 ({}, {"_pre": True, "files_n": 3000}, at("18:10")),
+                 ({}, {"_pre": True, "files_raw": "null"}, at("18:10"))]
+        hs = self.fan(jobs)
+        for h in hs[:nweb]:
+            with self.subTest(files=str(h.st.get("files", h.st.get("files_n")))[:80]):
+                h.assertClaimed(h.p, tag="23B")
+                self.assertIn("R4 class: web/docs (", h.p.stdout)
+        self.assertIn("150 files, none under apps/worker/", hs[nweb - 2].p.stdout)     # both pages read
+        self.assertEqual(hs[nweb - 2].st["files_reads"], 3)                             # pages 1+2, then the shared-file read
+        self.assertIn("R4 class: web/docs (100 files", hs[nweb - 1].p.stdout)           # a full page 1 → page 2 (empty) read
+        for (f, why), h in zip(worker + wx, hs[nweb:]):
+            with self.subTest(files=str(f)[:80], why=why):
+                h.assertRefused(h.p, text="DEPLOY slot")
+                self.assertIn(f"R4 class: worker ({why})", h.p.stdout)
+        self.assertEqual(hs[nweb + len(worker)].st["files_reads"], 3)   # pages 1-2 (stops at the worker hit) + the shared-file read
+        self.assertEqual(hs[nweb + len(worker) + 3].st["files_reads"], 31)   # 30 full pages, no 31st page + the shared-file read
+
+    def test_r4_posted_deploy_by_class(self):
+        cm = [c(1, at("16:55"), DEP)]
+        jobs = [({}, {"_pre": True, "files": ["apps/web/x.ts"], "comments": cm}),
+                ({}, {"_pre": True, "files": ["docs/x.md"], "comments": [c(1, at("16:55"), "DEPLOY until 17:50Z")]}),
+                ({}, {"_pre": True, "comments": cm}),
+                ({}, {"_pre": True, "files": ["docs/x.md"], "files_fail_pages": [1], "comments": cm}),
+                ({}, {"_pre": True, "files": ["apps/web/x.ts"], "comments": [c(1, at("16:55"), "CLAIM 23A #600 until 17:50Z")]})]
+        web, web2, wk, unread, claim = self.fan(jobs)
+        for h in (web, web2):
+            h.assertClaimed(h.p, tag="23B")
+        for h, line in ((wk, DEP), (unread, DEP), (claim, "CLAIM 23A #600 until 17:50Z")):
+            h.assertRefused(h.p, text="OTHER LIVE: " + line)
+
+    def test_r4_rest_merge_in_a_slot_and_the_pregate_reread(self):
+        t, t17 = at("18:05"), at("17:00")
+        wk = ["apps/web/x.ts", "apps/worker/x.py"]
+        jobs = [({}, {"files": ["apps/web/x.ts"]}, t),
+                ({}, {"files": ["apps/web/x.ts"], "files2": wk}, t),
+                ({}, {"files": ["apps/web/x.ts"], "files_fail_late": True}, t),
+                ({}, {"files": ["apps/web/x.ts"], "changed_files": 2}, t),
+                ({}, {"files": ["apps/web/x.ts"], "class_head": "d" * 40}, t),
+                ({}, {"files": ["apps/web/x.ts"], "inject_on_pr_ci": DEP}, t),
+                ({}, {"files": ["apps/web/x.ts"], "files2": wk, "inject_on_pr_ci": DEP}, t17),
+                ({}, {"inject_on_pr_ci": DEP}, t17)]
+        ok, late, err, cnt, mv, dep, late_dep, wk_dep = self.fan(jobs)
+        for h in (ok, dep):
+            self.assertEqual(h.p.returncode, 0, h.p.stdout + h.p.stderr)
+            self.assertEqual(h.posts[-2], "RELEASE 23B #500 merged bbbbbbb")
+            self.assertEqual(len(h.side(".gate.log")), 2)
+        for h, why in ((late, "touches apps/worker/x.py"), (err, "files page 1 unreadable"), (cnt, "listed 1 files, the PR has changed_files=2"),
+                       (mv, "PR head/changed_files unreadable or head moved")):
+            with self.subTest(why=why):
+                self.assertEqual(h.p.returncode, 3, h.p.stdout + h.p.stderr)
+                self.assertEqual(h.posts[-1], f"RELEASE 23B #500 not merged (now: {SLOT18})")
+                self.assertIn(f"R4 class: worker ({why})", h.p.stdout)
+                self.assertEqual(h.side(".gate.log"), [])
+        for h in (late_dep, wk_dep):   # the re-read class (or the worker class) also feeds the pre-gate DEPLOY-line check
+            self.assertEqual(h.p.returncode, 3, h.p.stdout + h.p.stderr)
+            self.assertIn("window taken: " + DEP, h.p.stdout)
+            self.assertEqual(h.side(".gate.log"), [])
+
+    def test_r4_queue_enqueue_and_polls_by_class(self):
+        late = at("17:14") + 1   # the 2700 s wait + 60 s crosses the 18:00Z slot (worker: exit 3, test_default_wait_pinned_by_slot_edge)
+        w = {**Q, "QUEUE_WAIT_SECS": "100"}
+        web = ["apps/web/x.ts"]; wk = ["apps/web/x.ts", "apps/worker/x.py"]
+        jobs = [(Q, {"queue": "merge", "files": web}, late),
+                (Q, {"queue": "merge", "files": web, "files2": wk}, late),
+                (Q, {"queue": "merge", "files": wk, "files2": web}, late),   # the re-read never lowers the class (worker stays worker)
+                # web: starts 17:30 (claim and the 2700 s wait cross the 18:00Z slot), poll 2 runs at 18:05 inside it, poll 3 merges
+                (Q, {"queue": "merge", "files": web, "on_poll": {"2": {"_clock": at("18:05")}}}, at("17:30")),
+                (w, {"queue": "stay", "files": web, "files2": wk, "on_poll": {"2": {"_clock": at("18:00")}}}),
+                (w, {"queue": "merge", "files": web, "on_poll": {"2": {"_inject": DEP}}}),
+                (w, {"queue": "stay", "files": web, "files2": wk, "on_poll": {"2": {"_inject": DEP}}})]
+        ok, late_wk, stay_wk, poll_ok, poll_wk, dep_ok, dep_wk = self.fan(jobs)
+        for h in (ok, poll_ok, dep_ok):
+            self.assertEqual(h.p.returncode, 0, h.p.stdout + h.p.stderr)
+            self.assertEqual(h.posts[-2], "RELEASE 23B #500 merged bbbbbbb")
+            self.assertEqual(len(h.amc("PUT")), 1)
+        for h in (late_wk, stay_wk):
+            self.assertEqual(h.p.returncode, 3, h.p.stdout + h.p.stderr)
+            self.assertEqual(h.amc("PUT"), [])
+            self.assertEqual(h.posts[-1], f"RELEASE 23B #500 not merged (queue wait would cross: {SLOT18})")
+        self.assertIn("R4 class: worker (touches apps/worker/x.py): DEPLOY slots", stay_wk.p.stdout.split("base v3/main")[-1])
+        poll_wk.assertAborted(poll_wk.p, 3, f"protocol while queued: {SLOT18}")
+        dep_wk.assertAborted(dep_wk.p, 3, f"another CLAIM/DEPLOY is live while queued: {DEP}")
+        for h in (poll_wk, dep_wk):
+            self.assertEqual(h.st["qpolls"], 2)
+            self.assertEqual(h.st["files_reads"], 3)   # pre-claim class + shared-file read + ONE pre-gate re-read: never per poll
 
 
 if __name__ == "__main__":

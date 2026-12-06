@@ -18,6 +18,12 @@ test('passes the email and redirectTo through unchanged', async () => {
   assert.deepEqual(c.calls[0].opts, { redirectTo: 'https://x/auth/callback?next=/y' });
 });
 
+test('passes the email through untouched, surrounding spaces included (no trim)', async () => {
+  const c = client({ error: null });
+  await sendResetLink(c, ' a@b.co\u00a0', 'u');
+  assert.equal(c.calls[0].email, ' a@b.co\u00a0');
+});
+
 test('success, a rate-limited registered address and an unknown address read the same', async () => {
   const ok = await sendResetLink(client({ error: null }), 'a@b.co', 'u');
   const limited = await sendResetLink(

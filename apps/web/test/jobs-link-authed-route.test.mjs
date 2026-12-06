@@ -165,6 +165,8 @@ test('signed-in link: bad stems / bars / url are still 400s, before any gate', a
   for (const [body, message] of [
     [{ url: URL_OK, stems: ['piano'] }, 'stems must be a non-empty list of supported stems.'],
     [{ url: URL_OK, stems: [] }, 'stems must be a non-empty list of supported stems.'],
+    [{ url: URL_OK, stems: ['drums', 'drums'] }, 'stems must be a non-empty list of supported stems.'],
+    [{ url: URL_OK, stems: ['drums', 'bass', 'vocals', 'guitar', 'keys', 'other', 'bass'] }, 'stems must be a non-empty list of supported stems.'],
     [{ url: URL_OK, loop_length_bars: 3 }, 'loop_length_bars must be 1, 2, 4, or 8'],
     [{ url: 'https://example.com/v' }, 'That doesn’t look like a YouTube video link. Paste a full youtube.com or youtu.be link.'],
     [{}, 'url is required'],

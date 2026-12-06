@@ -1,14 +1,22 @@
 // POST /api/auth/reset-password-confirm — finalises the password reset.
 //
 // Body: { password: string }
-// Preconditions: caller must have a valid Supabase recovery session cookie
-// (set by `/auth/callback` after the user clicks the recovery email link).
-// Without it `supabase.auth.updateUser` returns an auth error and we 401.
+// Preconditions: caller must have a verified Supabase session (`getUser()`),
+// AND that session must be either
+//   (a) one that came from a password-recovery email link (set by
+//       `/auth/callback` after the user clicks it), or
+//   (b) one whose most recent sign-in is 15 minutes old or less.
+// Both are read from the VERIFIED token's `amr` claim (`getClaims()`), never
+// from user_metadata or an unverified cookie; see lib/auth/password-change-gate.ts.
+// A signed-in session that is neither (or whose claims cannot be verified) is
+// refused with 403 and told to ask for a reset email. A cross-origin request
+// is refused first (403 BAD_ORIGIN).
 //
 // Response:
-//   • 200 { ok: true }                          — password updated
+//   • 200 { ok: true }                          — password updated; other sessions revoked
 //   • 400 { ok: false, error_code: RESET_INVALID_PASSWORD, message }
 //   • 401 { ok: false, error_code: UNAUTHENTICATED, message }
+//   • 403 { ok: false, error_code: BAD_ORIGIN | RECENT_SIGN_IN_REQUIRED, message }
 //   • 500 { ok: false, error_code: INTERNAL_ERROR, message }
 //
 // Caching: forced dynamic. Runtime: nodejs.
@@ -18,6 +26,8 @@ import * as Sentry from '@sentry/nextjs';
 import { createServerClient, getUser } from '@/lib/auth/supabase';
 import { validatePassword } from '@/lib/auth/password-rules';
 import { BAD_ORIGIN, crossOriginRefusal } from '@/lib/same-origin';
+import { canChangePassword } from '@/lib/auth/password-change';
+import { RECENT_SIGN_IN_MESSAGE, RECENT_SIGN_IN_REQUIRED } from '@/lib/auth/password-change-gate';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -49,6 +59,15 @@ export async function POST(request: NextRequest) {
     return NextResponse.json(
       { ok: false, error_code: 'UNAUTHENTICATED', message: 'Open the reset link again to continue.' },
       { status: 401, headers: { 'Cache-Control': 'no-store' } },
+    );
+  }
+
+  // Recovery link or fresh sign-in only (issue #722). Fixed copy, no detail
+  // about which condition failed.
+  if (!(await canChangePassword())) {
+    return NextResponse.json(
+      { ok: false, error_code: RECENT_SIGN_IN_REQUIRED, message: RECENT_SIGN_IN_MESSAGE },
+      { status: 403, headers: { 'Cache-Control': 'no-store' } },
     );
   }
 

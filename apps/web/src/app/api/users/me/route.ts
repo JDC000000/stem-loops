@@ -8,7 +8,10 @@
 //   this is the server-side check that cannot be bypassed.
 //
 // Responses:
-//   204 — account deleted (session cookies are now dead; client redirects)
+//   204 — account deleted (session cookies are now dead; client redirects). The
+//       response also expires the `sl-history` cookie (#659): it mirrors this
+//       browser's song history and must not outlive the account. Only the 204
+//       carries it; every refusal and failure leaves the cookie alone.
 //   400 EMAIL_MISMATCH / INVALID_BODY
 //   401 UNAUTHENTICATED
 //   403 BAD_ORIGIN — Origin header present and not same-origin (CSRF guard;
@@ -171,6 +174,25 @@ function alertDeletionRefused(
   } catch {
     // never let reporting change the answer
   }
+}
+
+/** The anonymous history mirror (api/history/set-cookie). Cleared with the account (#659),
+ *  as sign-out does (#486). */
+const HISTORY_COOKIE = 'sl-history';
+
+/** Set-Cookie value that makes the browser drop `sl-history`. The attributes match the ones
+ *  api/history/set-cookie sets it with (Path=/, HttpOnly, SameSite=Lax, Secure in production):
+ *  a cookie is replaced only by a Set-Cookie with the same name, Path and Domain (none here). */
+function expiredHistoryCookie(): string {
+  return [
+    `${HISTORY_COOKIE}=`,
+    'Path=/',
+    'Expires=Thu, 01 Jan 1970 00:00:00 GMT',
+    'Max-Age=0',
+    'HttpOnly',
+    'SameSite=Lax',
+    ...(process.env.NODE_ENV === 'production' ? ['Secure'] : []),
+  ].join('; ');
 }
 
 function err(status: number, code: string, message: string) {
@@ -377,7 +399,7 @@ export async function DELETE(req: NextRequest) {
     // 6. Delete the auth user; the DB cascades the rest.
     await deleteAuthUser(user.user_id);
 
-    return new NextResponse(null, { status: 204 });
+    return new NextResponse(null, { status: 204, headers: { 'Set-Cookie': expiredHistoryCookie() } });
   } catch (e) {
     console.error('[users/me DELETE] failed:', e instanceof Error ? e.message : 'unknown');
     return err(500, 'DELETE_FAILED', 'We could not delete your account. Please try again.');

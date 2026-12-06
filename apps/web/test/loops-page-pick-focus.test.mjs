@@ -196,7 +196,7 @@ test('"Try again" re-fetch does not reveal', async () => {
   });
 });
 
-test('production default (nothing injected): focuses the heading without scrolling, then scrolls it to the start, instantly', async () => {
+test('production default (nothing injected): focuses the heading without scrolling, then scrolls it to the start (no smooth behaviour passed)', async () => {
   const LoopsView = await loadLoopsView();
   const { deps } = harness({ reveal: 'none' });
   assert.equal(deps.revealJob, undefined);
@@ -220,9 +220,10 @@ test('production default (nothing injected): focuses the heading without scrolli
       await dom.act(() => dom.findAll('[data-testid="lp-song"]')[0].click());
       await settle(dom);
       heading = dom.find('#lp-job-h');
-      assert.deepEqual(seen.filter((s) => s[1] === 'lp-job-h').map((s) => s[0]), ['focus', 'scroll']);
-      assert.deepEqual(seen[0][2], { preventScroll: true });
-      assert.deepEqual(seen[1][2], { block: 'start' });
+      const onHeading = seen.filter((s) => s[1] === 'lp-job-h');
+      assert.deepEqual(onHeading.map((s) => s[0]), ['focus', 'scroll']);
+      assert.deepEqual(onHeading[0][2], { preventScroll: true });
+      assert.deepEqual(onHeading[1][2], { block: 'start' });
       assert.equal(heading.ownerDocument.activeElement, heading, 'focus is not on the heading');
     } finally {
       for (const [k, d] of [['focus', origFocus], ['scrollIntoView', origScroll]]) {
@@ -247,5 +248,61 @@ test('an invalid paste while a song is already open does not reveal again', asyn
     await settle(dom);
     assert.ok(dom.find('#lp-paste-error'));
     assert.equal(calls.reveal.length, 1, 'an invalid paste moved focus');
+  });
+});
+
+/** Submit a pasted job link through the real paste form. */
+async function paste(dom, text) {
+  await dom.act(() => setNativeValue(dom.find('#lp-paste-input'), text));
+  await dom.act(() => dom.find('form.lp-paste').dispatchEvent(new dom.window.Event('submit', { bubbles: true, cancelable: true })));
+  await settle(dom);
+}
+
+test('the library answering after a paste pick does not reveal again (26C fable F1/F2)', async () => {
+  const LoopsView = await loadLoopsView();
+  const { calls, deps } = harness();
+  let answer;
+  deps.listLibrary = () => new Promise((r) => { answer = r; });
+  await withDom(async (dom) => {
+    await dom.mount(React.createElement(LoopsView, { deps }));
+    await settle(dom);
+    await paste(dom, `https://stem-loops.com/jobs/${A}`);
+    assert.equal(calls.reveal.length, 1);
+    assert.equal(typeof answer, 'function', 'the library request is still pending');
+    await dom.act(async () => answer({ kind: 'ok', songs: [] }));
+    await settle(dom);
+    assert.equal(calls.reveal.length, 1, 'the library answer moved focus again');
+  });
+});
+
+test('pasting the link of the song already open reveals it again', async () => {
+  const LoopsView = await loadLoopsView();
+  const { calls, deps } = harness();
+  await withDom(async (dom) => {
+    await dom.mount(React.createElement(LoopsView, { deps }));
+    await settle(dom);
+    await paste(dom, `https://stem-loops.com/jobs/${A}`);
+    await paste(dom, `https://stem-loops.com/jobs/${A}`);
+    assert.equal(calls.reveal.length, 2);
+  });
+});
+
+test('a new deps.revealJob passed while mounted is the one the next pick uses, and the swap alone reveals nothing', async () => {
+  const LoopsView = await loadLoopsView();
+  const { calls, deps } = harness();
+  const second = [];
+  await withDom(async (dom) => {
+    const host = await dom.mount(React.createElement(LoopsView, { deps }));
+    await settle(dom);
+    await dom.act(() => dom.findAll('[data-testid="lp-song"]')[0].click());
+    await settle(dom);
+    assert.equal(calls.reveal.length, 1);
+    await dom.rerender(host, React.createElement(LoopsView, { deps: { ...deps, revealJob: (h) => second.push(h) } }));
+    await settle(dom);
+    assert.equal(second.length, 0, 'swapping deps revealed');
+    await dom.act(() => dom.findAll('[data-testid="lp-song"]')[1].click());
+    await settle(dom);
+    assert.equal(calls.reveal.length, 1, 'the old reveal function was used');
+    assert.deepEqual(second, [dom.find('#lp-job-h')]);
   });
 });

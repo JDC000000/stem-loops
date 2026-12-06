@@ -109,7 +109,12 @@ export interface LoopsViewDeps {
   revealJob?(heading: HTMLElement): void;
 }
 
-/** Real DOM: focus without scrolling, then an instant scroll (no smooth, so reduced motion is honoured). */
+/**
+ * Real DOM: focus without scrolling, then scroll the heading to the top. No
+ * `behavior` is passed, so the page's CSS `scroll-behavior` decides (instant
+ * on /loops; smooth only if a global sheet such as landing.css is still in the
+ * document, and that sheet turns smooth off under reduced motion).
+ */
 export function revealJobHeading(heading: HTMLElement): void {
   heading.focus({ preventScroll: true });
   heading.scrollIntoView({ block: 'start' });
@@ -177,7 +182,6 @@ export const productionDeps: LoopsViewDeps = {
     }
   },
   now: () => Date.now(),
-  revealJob: revealJobHeading,
 };
 
 /** The fields of GET /api/library's rows this page reads. */
@@ -264,8 +268,9 @@ export default function LoopsView({
     };
   }, [deps]);
 
-  // Bumped only by a user pick (song button, valid paste). The effect below
-  // keys on it alone, so first load from ?job=, "Try again" and view changes
+  // Bumped only by a user pick (song button, valid paste). The reveal effect
+  // below keys on it alone (not on songs, library, view or job id), so first
+  // load from ?job=, "Try again", the library answering late and view changes
   // never move focus or scroll.
   const [revealTick, setRevealTick] = useState(0);
   const jobHeadingRef = useRef<HTMLHeadingElement>(null);
@@ -279,8 +284,13 @@ export default function LoopsView({
     [deps],
   );
 
-  const revealRef = useRef(deps.revealJob ?? productionDeps.revealJob ?? revealJobHeading);
-  revealRef.current = deps.revealJob ?? productionDeps.revealJob ?? revealJobHeading;
+  // The latest reveal function, kept in a ref (updated in an effect, not during
+  // render) so the reveal effect does not re-run when `deps` changes.
+  // Set from `deps` by the first effect below on mount, before the reveal effect runs.
+  const revealRef = useRef<(heading: HTMLElement) => void>(revealJobHeading);
+  useEffect(() => {
+    revealRef.current = deps.revealJob ?? revealJobHeading;
+  }, [deps]);
   useEffect(() => {
     if (revealTick === 0) return;
     const h = jobHeadingRef.current;

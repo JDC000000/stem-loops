@@ -2,7 +2,7 @@
 // validatePassword must say "too long" first, on the client and in both routes, so nobody sees
 // a vague failure. Sign-in does not use validatePassword (no one is locked out).
 
-import { test, beforeEach } from 'node:test';
+import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';

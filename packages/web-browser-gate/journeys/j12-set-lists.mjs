@@ -2,7 +2,8 @@
 //
 //   signed in: /sets → "+ New set list" → "Create" (prefilled "Set list 1") → the empty list
 //   → a processed song → ⋯ → "Add to Set list 1" (one tap) → a second song the same way
-//   → /sets/<id> shows both (nav: Songs is the current section, aria-current="true") → Move down /
+//   → /sets/<id> shows both (nav: Songs is the current section, aria-current="true"), read-only
+//   (design audit #7: no handle, no ↑ ↓ × until "Edit") → Edit → Move down /
 //   Move up → drag song 1 below song 2 and back with the mouse, then again with real TOUCH events
 //   (the page must not scroll; the order must persist) (B2 follow-up: one PUT per drop) → open song 1 → "Next song ›" (one tap)
 //   → song 2, last in the list: no Next → delete the list (confirm says songs are kept)
@@ -70,6 +71,19 @@ async function walk(j, vp, user, songs) {
     await page.goto(`/sets/${listId}`);
     await page.locator('[data-testid="set-item"]').nth(1).waitFor({ timeout: 15_000 });
     j.check(`${tag}: the list shows both songs`, (await page.locator('[data-testid="set-item"]').count()) === 2);
+    // Design audit #7: rows are read-only until "Edit"; Edit/Done keeps focus.
+    const editControls = async () => (await page.locator('[data-move], [data-remove], [data-testid="set-drag"]').count());
+    j.check(`${tag}: by default the rows have no handle and no ↑ ↓ ×`, (await editControls()) === 0, String(await editControls()));
+    await j.shot(page, `${tag}-02b-read-only-rows`, { fullPage: false });
+    const enterEdit = async () => {
+      await page.locator('[data-testid="set-edit"]').waitFor({ timeout: 10_000 });
+      await page.locator('[data-testid="set-edit"]').focus();
+      await page.keyboard.press('Enter');
+      await page.locator('[data-testid="set-drag"]').first().waitFor({ timeout: 10_000 });
+    };
+    await enterEdit();
+    const doneFocus = await page.evaluate(() => [document.activeElement?.getAttribute('data-testid'), document.activeElement?.textContent]);
+    j.check(`${tag}: Edit shows the controls and focus stays on "Done"`, JSON.stringify(doneFocus) === JSON.stringify(['set-edit', 'Done']), JSON.stringify(doneFocus));
     const box = await page.locator('[data-move="down"]').first().boundingBox();
     j.check(`${tag}: Move down is at least 44×44`, box && box.width >= 44 && box.height >= 44, JSON.stringify(box));
     const first = await page.locator('[data-testid="set-item"]').first().getAttribute('data-item');
@@ -113,6 +127,7 @@ async function walk(j, vp, user, songs) {
     await page.locator('[data-testid="set-item"]').nth(1).waitFor({ timeout: 15_000 });
     j.check(`${tag}: the dragged order is saved`, (await page.locator('[data-testid="set-item"]').nth(1).getAttribute('data-item')) === first);
     await j.shot(page, `${tag}-03c-after-drop`, { fullPage: false });
+    await enterEdit(); // a reload starts read-only again
     await dragTo(1, 0, null);
     j.check(`${tag}: dragging it back restored the order`, (await page.locator('[data-testid="set-item"]').first().getAttribute('data-item')) === first);
 
@@ -151,9 +166,12 @@ async function walk(j, vp, user, songs) {
       await page.reload();
       await page.locator('[data-testid="set-item"]').nth(1).waitFor({ timeout: 15_000 });
       j.check(`${tag}: touch: the new order persists after a reload`, (await page.locator('[data-testid="set-item"]').nth(1).getAttribute('data-item')) === first);
+      await enterEdit(); // a reload starts read-only again
       await dragTo(1, 0, null);
       j.check(`${tag}: touch: dragging back restored the order`, (await page.locator('[data-testid="set-item"]').first().getAttribute('data-item')) === first);
     }
+    await page.locator('[data-testid="set-edit"]').tap(); // Done
+    j.check(`${tag}: Done hides the controls again`, (await editControls()) === 0, String(await editControls()));
 
     await page.locator('[data-testid="set-item"] a').first().tap();
     await page.locator('[data-testid="set-next"]').waitFor({ timeout: 20_000 });

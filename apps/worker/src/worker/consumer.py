@@ -84,8 +84,9 @@ def _restart_process() -> None:
     memory (six stems' arrays) and its ability to act -- an abandoned chord thread can still
     submit a PAID Klangio request for a job that was just failed and refunded. A few such
     hangs exhaust the default executor and every later job times out while the worker looks
-    alive. Exiting reclaims all of it. The job is already failed and refunded (committed), and
-    the worker runs one job at a time, so nothing else is in flight. `os._exit`, not
+    alive. Exiting reclaims all of it. The job is normally already failed and refunded (committed);
+    if that fail write itself raised it is left for the reaper (see `job_wall_timeout_fail_error`).
+    The worker runs one job at a time, so nothing else is in flight. `os._exit`, not
     `sys.exit`: interpreter shutdown joins executor threads, i.e. would wait on the hang.
     """
     log_structured("ERROR", "worker_exit_after_wall_timeout", exit_code=RESTART_EXIT_CODE)
@@ -160,8 +161,17 @@ async def claim_and_run() -> bool:
             await release_for_drain(job_id)
         elif deadline.expired():
             log_structured("ERROR", "job_wall_timeout", job_id=job_id, budget_s=budget)
-            await mark_failed(job_id, "INTERNAL_ERROR", JOB_WALL_TIMEOUT_MESSAGE)
-            _restart_process()
+            # The restart must happen even if the fail write raises (DB down is a likely
+            # companion of a hung stage): it is what reclaims the hung thread (#692).
+            # `except Exception` does not catch CancelledError; `finally` still restarts.
+            try:
+                await mark_failed(job_id, "INTERNAL_ERROR", JOB_WALL_TIMEOUT_MESSAGE)
+            except Exception as fail_err:  # noqa: BLE001 — the reaper rescues the job
+                log_structured(
+                    "ERROR", "job_wall_timeout_fail_error", job_id=job_id, error=str(fail_err)[:200]
+                )
+            finally:
+                _restart_process()
         else:  # a TimeoutError raised BY the pipeline (e.g. socket.timeout), not our deadline
             log_structured("ERROR", "unhandled_exception", job_id=job_id, error=str(e)[:200])
             err = InternalError()

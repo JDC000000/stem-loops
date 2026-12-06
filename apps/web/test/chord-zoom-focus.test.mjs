@@ -287,3 +287,25 @@ test('a chart that opens at the floor: a click on the unavailable Zoom out sets 
     assert.equal(ariaDisabled(btn(d, 'reset')), 'true', 'Zoom out set a zoom while unavailable: Reset turned available');
   }, SPARSE_PAYLOAD);
 });
+
+/**
+ * A short clip (four 2 s chords at 872 px): the whole track fits, so floor = ceiling = default
+ * = 80 px/sec and the chart opens at the ceiling with no zoom set. A click on the unavailable
+ * Zoom in must not set a zoom either: Reset would turn available for a zoom the user never
+ * chose (fable and sonnet reviews of 0cfefd1b, mutant I8 "Zoom in guard without the ceiling term").
+ */
+const SHORT_CLIP_PAYLOAD = {
+  segments: ['C:maj', 'G:maj', 'A:min', 'F:maj'].map((label, i) => ({ start_sec: i * 2, end_sec: (i + 1) * 2, label, confidence: 1 })),
+};
+
+test('a short clip that opens at the ceiling: a click on the unavailable Zoom in sets no zoom', async () => {
+  await withOverlay(CONTAINER_PX, async (d) => {
+    assert.equal(ariaDisabled(btn(d, 'in')), 'true', 'precondition: the chart opens at the ceiling');
+    assert.equal(ariaDisabled(btn(d, 'out')), 'true', 'precondition: floor = ceiling');
+    assert.equal(ariaDisabled(btn(d, 'reset')), 'true', 'precondition: no zoom is set');
+    const before = pps(d);
+    await press(d, 'in');
+    assert.equal(pps(d), before);
+    assert.equal(ariaDisabled(btn(d, 'reset')), 'true', 'Zoom in set a zoom while unavailable: Reset turned available');
+  }, SHORT_CLIP_PAYLOAD);
+});

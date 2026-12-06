@@ -235,6 +235,14 @@ test('design audit #5: Song info is two lines at most: the detected caveat, then
     assert.deepEqual(infoParas(await openSongInfo(dom)), [DETECTED, TRIM]);
     await dom.unmountAll();
   });
+  await withDom(async (dom) => {
+    // A trimmed demo song has three lines (trim note, demo line, plan sentence): all three show.
+    const DEMO = 'This is a demo song.';
+    setMedia(false);
+    await dom.mount(React.createElement(Player.PlayerView, viewProps({ songInfo: [TRIM, DEMO, PLAN] })));
+    assert.deepEqual(infoParas(await openSongInfo(dom)), [DETECTED, `${TRIM} ${DEMO} ${PLAN}`]);
+    await dom.unmountAll();
+  });
 });
 
 test('P1.1: viewportFit "cover" is set on /jobs/[id] and, since #360, the root layout (every page pads by the insets)', () => {

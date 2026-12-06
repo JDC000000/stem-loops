@@ -22,6 +22,10 @@
 // whole allowance is refused: that row must read "50 of 50", with no reset date (the stored date
 // is in the past and the roll is not coming). So `planCode` decides, and only 'free' rolls; any
 // other value (paid, or unknown) shows the stored count and drops the date: true, or left off.
+// The one exception to "shown the way the next song will find it": a stale PAID row UNDER quota
+// ("37 of 50"). The paid gate lets that song in and bumpJobsUsed rolls the row to 1, so the
+// line understates what is left; it is kept because it is what the paid gate reads and errs
+// towards less, never more (R3 advisory, decided in the PR body).
 // A period that has not ended is shown as stored (Pro / Studio / trial: the webhook writes a new
 // period and zeroes jobs_used together).
 //

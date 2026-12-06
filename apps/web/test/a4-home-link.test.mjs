@@ -249,6 +249,13 @@ test('home form: no helper line under the input while YouTube links work (the la
   assert.match(TOOL_SRC, /large: \['That file is over the 200 MB limit\./);
 });
 
+test('home form (26B, fable note 1): every aria-describedby id it renders exists in the form', () => {
+  const ids = new Set([...FORM.matchAll(/\sid="([^"]+)"/g)].map((m) => m[1]));
+  const refs = [...FORM.matchAll(/aria-describedby="([^"]+)"/g)].flatMap((m) => m[1].split(/\s+/));
+  assert.ok(refs.includes('source-error'), 'sanity: the input is described by its error line');
+  assert.deepEqual(refs.filter((r) => !ids.has(r)), [], 'aria-describedby points at an id that is not rendered');
+});
+
 test('home FAQ: the link allowance is disclosed, true to the code (every signed-in link job is metered)', () => {
   const yt = HOME.html.match(/<details id="faq-youtube">([\s\S]*?)<\/details>/)?.[1] ?? '';
   assert.match(yt.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' '), /A song you add from a link uses 1 of your monthly songs\./);
@@ -553,8 +560,11 @@ test('/login: a different user signing in (not this round trip) or a sign-out cl
 });
 
 test('account deletion signs out and clears the saved link too', () => {
+  // #659: the form clears through the shared lib/forget-local-state.ts (same clear as sign-out),
+  // before it signs out; that helper is what clears the saved link.
   const src = code('src/components/DeleteAccountForm.tsx');
-  assert.match(src, /clearPendingLink\(window\.localStorage\);[\s\S]*auth\.signOut\(\{ scope: 'local' \}\)/);
+  assert.match(src, /forgetLocalUserState\(\);[\s\S]*auth\.signOut\(\{ scope: 'local' \}\)/);
+  assert.match(code('src/lib/forget-local-state.ts'), /clearPendingLink\(window\.localStorage\);/);
 });
 
 // ── Beta QA S1/S2 (QW-1): a refused start shows the server's reason ─────────────────────────

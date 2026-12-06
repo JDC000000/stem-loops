@@ -18,11 +18,12 @@ const WEB = join(dirname(fileURLToPath(import.meta.url)), '..');
 const cache = join(WEB, 'node_modules/.cache');
 mkdirSync(cache, { recursive: true });
 const dir = mkdtempSync(join(cache, 'job-progress-copy-'));
+const toJs = (src) =>
+  ts.transpileModule(src, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText;
+// The REAL progressPct (lib/job-progress.ts, no imports of its own) beside the component.
+writeFileSync(join(dir, 'job-progress.mjs'), toJs(readFileSync(join(WEB, 'src/lib/job-progress.ts'), 'utf8')));
 const SRC = readFileSync(join(WEB, 'src/components/JobProgress.tsx'), 'utf8');
-writeFileSync(
-  join(dir, 'JobProgress.mjs'),
-  ts.transpileModule(SRC, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText,
-);
+writeFileSync(join(dir, 'JobProgress.mjs'), toJs(SRC).replace(/from ['"]@\/lib\/job-progress['"]/g, "from './job-progress.mjs'"));
 const { JobProgress } = await import(pathToFileURL(join(dir, 'JobProgress.mjs')).href);
 
 const STAGE_NAMES = /Queued|Fetching|Downloading|Separating|Extracting|Finding bars|sections|Saving|Uploading|stems?\b/i;
@@ -36,9 +37,10 @@ const job = (status, extra = {}) => ({
 });
 
 test('the one status line is "Processing…" at every stage, with the percentage beside it', () => {
-  for (const [status, pct] of [['queued', 3], ['downloading', 12], ['separating', 61], ['extracting', 77], ['uploading', 98]]) {
+  // The figure is lib/job-progress.ts's (v3/main): queued has no band and reads 0.
+  for (const [status, pct, shown] of [['queued', 3, 0], ['downloading', 12, 12], ['separating', 61, 61], ['extracting', 77, 77], ['uploading', 98, 98]]) {
     const html = render(job(status, { events: [{ stage: status, phase: 'started', pct, created_at: new Date(NOW - 39_000).toISOString() }] }));
-    assert.equal(textOf(html), `Processing…|${pct}%`, status);
+    assert.equal(textOf(html), `Processing…|${shown}%`, status);
     assert.equal((html.match(/Processing…/g) ?? []).length, 2, `${status}: the line and the bar's name, once each`);
   }
 });
@@ -64,9 +66,10 @@ test('the bar stays: role=progressbar, 0-100, its value is the percentage shown,
   assert.match(textOf(html), /61%/);
 });
 
-test('with no percentage reported yet, the page shows the middle of the stage band, as before', () => {
-  assert.match(render({ id: 'j', status: 'separating', events: [] }), /aria-valuenow="43"/); // (15 + 70) / 2, rounded
-  assert.match(render({ id: 'j', status: 'downloading', events: [] }), /aria-valuenow="8"/); // (0 + 15) / 2 = 7.5, rounded
+test('with no percentage reported yet, the page shows the start of the stage band (lib/job-progress.ts)', () => {
+  assert.match(render({ id: 'j', status: 'separating', events: [] }), /aria-valuenow="15"/);
+  assert.match(render({ id: 'j', status: 'extracting', events: [] }), /aria-valuenow="70"/);
+  assert.match(render({ id: 'j', status: 'downloading', events: [] }), /aria-valuenow="0"/);
   assert.match(render({ id: 'j', status: 'queued' }), /aria-valuenow="0"/);
 });
 

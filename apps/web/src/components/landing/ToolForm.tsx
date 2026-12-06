@@ -159,6 +159,9 @@ async function postJson<T>(url: string, body: unknown, f: typeof fetch = fetch):
   return json as T;
 }
 
+/** Said (not shown) when Replace or Remove is pressed while the file is being sent. */
+const BUSY_FILE_NOTE = 'You can\u2019t change the file while it\u2019s being sent.';
+
 export function ToolForm({ deps = browserDeps }: { deps?: ToolFormDeps } = {}) {
   // No loop length here (2026-11-15): Download loops is its own product (/loops), and the Play
   // along form neither sells nor configures it. The job gets the API's default loop length
@@ -430,6 +433,7 @@ export function ToolForm({ deps = browserDeps }: { deps?: ToolFormDeps } = {}) {
     const nonce = newNonce();
     if (!savePendingLink(deps.storage(), canonical, nonce)) return failClosed('storage_blocked');
     setPhase({ kind: 'busy', isFile: false, done: null, now: null, pct: 0, label: 'Opening sign-in…', msg: 'Sign in and your song starts straight away.' });
+    leftForSignIn.current = true;
     deps.assign(pendingSignInHref(nonce));
   }
 
@@ -535,6 +539,24 @@ export function ToolForm({ deps = browserDeps }: { deps?: ToolFormDeps } = {}) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Back from /login can restore this page from the back/forward cache with its state intact:
+  // still "Opening sign-in…", every control refusing to act, and no mount effect to settle the
+  // saved link. A persisted `pageshow` while we are in that left-for-sign-in state only undoes
+  // it (a normal first load, or an upload or job start in flight, is never touched).
+  const leftForSignIn = useRef(false);
+  useEffect(() => {
+    const onPageShow = (e: PageTransitionEvent) => {
+      if (!e.persisted || !leftForSignIn.current) return;
+      leftForSignIn.current = false;
+      setPhase({ kind: 'idle' });
+      const back = takePendingLink(deps.storage(), null);
+      if (back) setText(back);
+      setLive('Your link is back in the box.');
+    };
+    window.addEventListener('pageshow', onPageShow);
+    return () => window.removeEventListener('pageshow', onPageShow);
+  }, [deps]);
+
   async function onPaste() {
     if (busy) return;
     let t = '';
@@ -606,7 +628,7 @@ export function ToolForm({ deps = browserDeps }: { deps?: ToolFormDeps } = {}) {
             autoCapitalize="off"
             spellCheck={false}
             placeholder={narrow ? 'YouTube link' : 'Paste a YouTube link'}
-            aria-describedby="source-help source-error"
+            aria-describedby="source-error"
             aria-invalid={err ? true : undefined}
             value={text}
             onChange={(e) => {
@@ -625,7 +647,6 @@ export function ToolForm({ deps = browserDeps }: { deps?: ToolFormDeps } = {}) {
               className="btn btn-secondary btn-field btn-paste"
               hidden={!canPaste}
               disabled={busy}
-              aria-describedby="source-help"
               onClick={() => void onPaste()}
             >
               Paste
@@ -664,7 +685,20 @@ export function ToolForm({ deps = browserDeps }: { deps?: ToolFormDeps } = {}) {
             <span className="picked-name" id="picked-name">{file?.name}</span>
             <span className="mono" id="picked-meta">{file ? fmtSize(file.size) : ''}</span>
           </span>
-          <button type="button" className="btn btn-ghost" id="picked-replace" ref={replaceRef} onClick={() => fileRef.current?.click()}>
+          <button
+            type="button"
+            className="btn btn-ghost"
+            id="picked-replace"
+            ref={replaceRef}
+            aria-disabled={busy ? 'true' : undefined}
+            onClick={() => {
+              if (busy) {
+                setLive(BUSY_FILE_NOTE);
+                return;
+              }
+              fileRef.current?.click();
+            }}
+          >
             Replace
           </button>
           <button
@@ -672,7 +706,12 @@ export function ToolForm({ deps = browserDeps }: { deps?: ToolFormDeps } = {}) {
             className="btn btn-icon"
             id="picked-clear"
             aria-label="Remove file"
+            aria-disabled={busy ? 'true' : undefined}
             onClick={() => {
+              if (busy) {
+                setLive(BUSY_FILE_NOTE);
+                return;
+              }
               void setFile(null);
               setLive('File removed');
               focusNext.current = 'source';

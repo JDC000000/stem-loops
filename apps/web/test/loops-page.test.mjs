@@ -591,19 +591,20 @@ test('#12 two untitled "YouTube song" rows are told apart: the added time is sho
   }
 });
 
-test('"split N ago" and "loops close in N": hours up to 47, days from 48 (a paid library holds songs for weeks)', async () => {
+test('"split N ago": hours up to 47, days from 48 (a paid library holds songs for weeks)', async () => {
   const LoopsView = await loadLoopsView();
   const MIN = 60 * 1000;
   const { deps } = harness({ songs: [] });
   const ids = ['d1', 'd2', 'd3', 'd4', 'd5', 'd6'].map((p, i) => `${p}${'0'.repeat(6)}-0000-4000-8000-00000000000${i}`);
   const cases = [
-    // [age of the song, time left, "split ..." , "loops close ..."]
-    [(47 * 60 + 59) * MIN, (47 * 60 + 59) * MIN, 'split 47 hours ago', 'loops close in 47 hours'],
-    [48 * 60 * MIN, 48 * 60 * MIN, 'split 2 days ago', 'loops close in 2 days'],
-    [50 * 60 * MIN, 30 * 60 * MIN, 'split 2 days ago', 'loops close in 30 hours'],
-    [24 * 60 * MIN, 24 * 60 * MIN, 'split 24 hours ago', 'loops close in 24 hours'],
-    [(23 * 60 + 59) * MIN, 25 * 60 * MIN, 'split 23 hours ago', 'loops close in 25 hours'],
-    [10 * 24 * 60 * MIN, 40 * 24 * 60 * MIN, 'split 10 days ago', 'loops close in 40 days'],
+    // [age of the song, time left, "split ..."]. The time-left wording is #602's (no countdown,
+    // Jon 2026-11-30); here only that each row is still open.
+    [(47 * 60 + 59) * MIN, (47 * 60 + 59) * MIN, 'split 47 hours ago'],
+    [48 * 60 * MIN, 48 * 60 * MIN, 'split 2 days ago'],
+    [50 * 60 * MIN, 30 * 60 * MIN, 'split 2 days ago'],
+    [24 * 60 * MIN, 24 * 60 * MIN, 'split 24 hours ago'],
+    [(23 * 60 + 59) * MIN, 25 * 60 * MIN, 'split 23 hours ago'],
+    [10 * 24 * 60 * MIN, 40 * 24 * 60 * MIN, 'split 10 days ago'],
   ];
   const lib = { kind: 'ok', songs: cases.map(([age, left], i) => ({ id: ids[i], at: NOW - age, expiresAtMs: NOW + left, label: `song ${i}` })) };
   await withDom(async (dom) => {
@@ -611,12 +612,12 @@ test('"split N ago" and "loops close in N": hours up to 47, days from 48 (a paid
     await settle(dom);
     const rows = dom.findAll('[data-testid="lp-song"]');
     assert.equal(rows.length, cases.length);
-    cases.forEach(([, , split, closes], i) => {
+    cases.forEach(([, , split], i) => {
       const row = rows.find((r) => r.querySelector('.lp-song-id').textContent === `song ${i}`);
       assert.ok(row, `song ${i}`);
       const text = row.textContent.replace(/\s+/g, ' ');
       assert.ok(text.includes(`${split} ·`), `${split} | ${text}`);
-      assert.ok(text.includes(closes), `${closes} | ${text}`);
+      assert.equal(row.getAttribute('data-open'), 'true', `song ${i} is open`);
     });
   });
 });

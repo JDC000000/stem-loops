@@ -54,6 +54,12 @@ function noteAllowanceDebitRecorded(recorded: boolean): void {
   );
 }
 
+// #639: Postgres unique_violation on the jobs primary key (default constraint name jobs_pkey).
+function isJobsPkeyViolation(err: unknown): boolean {
+  const e = err as { code?: unknown; constraint?: unknown } | null;
+  return !!e && e.code === '23505' && e.constraint === 'jobs_pkey';
+}
+
 // The authed link path's dependencies: this route's own imports, handed to
 // lib/jobs/create-link-job.ts (which has no runtime imports of its own). Built per request so
 // every call reads the current bindings.
@@ -169,7 +175,8 @@ export async function POST(request: NextRequest) {
         stems !== undefined &&
         (!Array.isArray(stems) ||
           stems.length === 0 ||
-          !stems.every((s: unknown) => VALID_STEMS.has(s as string)))
+          !stems.every((s: unknown) => VALID_STEMS.has(s as string)) ||
+          new Set(stems).size !== stems.length)
       ) {
         return NextResponse.json(
           { error_code: 'UPLOAD_INVALID', message: 'stems must be a non-empty list of supported stems.' },
@@ -396,6 +403,29 @@ export async function POST(request: NextRequest) {
             { status: err.status },
           );
         }
+        // #639: a repeated jobId (client retry after a proxy timeout) raises 23505 on the
+        // jobs primary key. The tx has already rolled back, so nothing was charged for THIS
+        // request. Same owner -> 200 with the row's real status; anyone else gets the same
+        // generic 400 as an unknown upload reference, so the id's existence is not leaked.
+        if (isJobsPkeyViolation(err)) {
+          const existing = await db.query(
+            'SELECT user_id, client_ip_hash, status FROM jobs WHERE id = $1',
+            [jobId],
+          );
+          const row = existing.rows[0];
+          const sameOwner =
+            !!row &&
+            (user
+              ? row.user_id === user.user_id
+              : row.user_id == null && row.client_ip_hash === clientIpHash);
+          if (sameOwner) {
+            return NextResponse.json({ id: jobId, status: row.status }, { status: 200 });
+          }
+          return NextResponse.json(
+            { error_code: 'UPLOAD_INVALID', message: 'Missing or invalid upload reference.' },
+            { status: 400 },
+          );
+        }
         throw err;
       }
       if (!inserted.rowCount) {
@@ -488,7 +518,8 @@ export async function POST(request: NextRequest) {
       stems !== undefined &&
       (!Array.isArray(stems) ||
         stems.length === 0 ||
-        !stems.every((s: unknown) => VALID_STEMS.has(s as string)))
+        !stems.every((s: unknown) => VALID_STEMS.has(s as string)) ||
+        new Set(stems).size !== stems.length)
     ) {
       return NextResponse.json(
         { error_code: 'DOWNLOAD_INVALID_URL', message: 'stems must be a non-empty list of supported stems.' },

@@ -1740,25 +1740,51 @@ class R2R4(QueueBase):
         h.p = h.run_sm("23A", at("15:00"), args=["prepare", "500", SHA], extra=job[0], **st)
         return h
 
+    def test_r4_class_rule_on_one_page(self):
+        # the classification rule itself (WORKER_RE + CLASS_JQ, read from the script) on one files page, without a run (CI runtime);
+        # the end-to-end runs below pin paging, read errors, the slot and DEPLOY checks
+        with open(SCRIPT) as fh:
+            src = fh.read()
+        rx = src.split("\nWORKER_RE='", 1)[1].split("'", 1)[0]
+        prog = src.split("\nCLASS_JQ='", 1)[1].split("'\n", 1)[0]
+        def cls(page):
+            r = subprocess.run(["jq", "-r", "--arg", "re", rx, prog], input=json.dumps(page), capture_output=True, text=True)
+            return r.stdout.rstrip("\n").split("\t") if r.returncode == 0 else "error"
+        f = lambda *xs: [x if isinstance(x, dict) else {"filename": x} for x in xs]
+        web = [f("apps/web/x.ts"), f("docs/x.md", "scripts/session-merge.sh", "packages/types/a.ts"), [self.WEB_RN], f(),
+               f("apps/worker2/x.py", "apps/workers.md", "docs/apps/worker/x.md", "apps/Worker/x.py", "apps/worker", "xapps/worker/a"),
+               f("x/pnpm-lock.yaml", "apps/web/package-lock.json", "pnpm-lock.yaml.bak", "requirements/x.txt", "docs/uv.lock"),
+               f({"filename": "a.md", "previous_filename": None, "status": "modified"})]
+        for page in web:
+            with self.subTest(page=page):
+                self.assertEqual(cls(page), [str(len(page)), ""])
+        worker = [(f("apps/worker/src/x.py"), "apps/worker/src/x.py"), (f("docs/a.md", "apps/worker/migrations/1.sql"), "apps/worker/migrations/1.sql"),
+                  ([self.INTO], "apps/worker/src/a.py"), ([self.OUTOF], "apps/worker/src/a.py"),
+                  (f({"filename": "a.md", "previous_filename": "apps/worker/b.md", "status": "copied"}), "apps/worker/b.md")]
+        worker += [(f("docs/a.md", lf), lf) for lf in ("package-lock.json", "pnpm-lock.yaml", "yarn.lock", "uv.lock", "poetry.lock",
+                                                         "requirements.txt", "requirements-prod.txt")]
+        for page, hit in worker:
+            with self.subTest(page=page):
+                self.assertEqual(cls(page), [str(len(page)), hit])
+        for bad in (None, {}, "x", [1], [None], f(None), [{"name": "a"}], f({"filename": 5}), f({"filename": "a.md", "status": "renamed"}),
+                    f({"filename": "a.md", "previous_filename": None, "status": "renamed"}), f({"filename": "a.md", "previous_filename": 5}),
+                    f({"filename": "a.md", "previous_filename": ["apps/worker/x"]})):
+            with self.subTest(bad=bad):
+                self.assertEqual(cls(bad), "error")
+
     def test_r4_claim_in_a_slot_by_class(self):
-        web = [["apps/web/x.ts"], ["docs/x.md"], ["scripts/session-merge.sh"], [self.WEB_RN],
-               ["apps/worker2/x.py", "apps/workers.md", "docs/apps/worker/x.md", "apps/Worker/x.py", "x/pnpm-lock.yaml", "apps/worker"]]
-        worker = [(["apps/worker/src/x.py"], "touches apps/worker/src/x.py"), (["pnpm-lock.yaml"], "touches pnpm-lock.yaml"),
-                  (["docs/a.md", "apps/worker/migrations/1.sql"], "touches apps/worker/migrations/1.sql"),
-                  ([self.INTO], "touches apps/worker/src/a.py"), ([self.OUTOF], "touches apps/worker/src/a.py"),
-                  ([{"filename": "a.md", "status": "renamed"}], "files page 1 malformed"),
-                  ([{"filename": "a.md", "previous_filename": 5}], "files page 1 malformed"), ([None], "files page 1 malformed")]
         big = [f"docs/{i}.md" for i in range(150)]
-        jobs = [({}, {"_pre": True, "files": f}, at(t)) for f in web for t in ("18:10",)]
-        jobs += [({}, {"_pre": True, "files": ["apps/web/x.ts"]}, at(t)) for t in ("17:21", "23:10", "22:51")]
-        jobs += [({}, {"_pre": True, "files": big}, at("18:10")), ({}, {"_pre": True, "files_n": 100}, at("18:10"))]
+        jobs = [({}, {"_pre": True, "files": ["apps/web/x.ts"]}, at(t)) for t in ("17:21", "18:10", "23:10")]
+        jobs += [({}, {"_pre": True, "files": [self.WEB_RN]}, at("18:10")),
+                 ({}, {"_pre": True, "files": big}, at("18:10")), ({}, {"_pre": True, "files_n": 100}, at("18:10"))]
         nweb = len(jobs)
+        worker = [(["apps/worker/src/x.py"], "touches apps/worker/src/x.py"), (["pnpm-lock.yaml"], "touches pnpm-lock.yaml"),
+                  ([self.OUTOF], "touches apps/worker/src/a.py"), ([{"filename": "a.md", "status": "renamed"}], "files page 1 malformed"),
+                  (big[:120] + ["apps/worker/x.py"] + big[120:], "touches apps/worker/x.py")]
         jobs += [({}, {"_pre": True, "files": f}, at("23:10")) for f, _ in worker]
-        wx = [(big[:120] + ["apps/worker/x.py"] + big[120:], "touches apps/worker/x.py"), (big, "files page 2 unreadable"),
-              (["docs/a.md"], "files page 1 unreadable"), (None, "3000+ files listed (the files API lists at most 3000)"),
-              ("null", "files page 1 malformed")]
-        jobs += [({}, {"_pre": True, "files": big[:120] + ["apps/worker/x.py"] + big[120:]}, at("18:10")),
-                 ({}, {"_pre": True, "files": big, "files_fail_pages": [2]}, at("18:10")),
+        wx = [(big, "files page 2 unreadable"), (["docs/a.md"], "files page 1 unreadable"),
+              (None, "3000+ files listed (the files API lists at most 3000)"), ("null", "files page 1 malformed")]
+        jobs += [({}, {"_pre": True, "files": big, "files_fail_pages": [2]}, at("18:10")),
                  ({}, {"_pre": True, "files_fail_pages": [1]}, at("18:10")),
                  ({}, {"_pre": True, "files_n": 3000}, at("18:10")),
                  ({}, {"_pre": True, "files_raw": "null"}, at("18:10"))]
@@ -1774,8 +1800,8 @@ class R2R4(QueueBase):
             with self.subTest(files=str(f)[:80], why=why):
                 h.assertRefused(h.p, text="DEPLOY slot")
                 self.assertIn(f"R4 class: worker ({why})", h.p.stdout)
-        self.assertEqual(hs[nweb + len(worker)].st["files_reads"], 3)   # pages 1-2 (stops at the worker hit) + the shared-file read
-        self.assertEqual(hs[nweb + len(worker) + 3].st["files_reads"], 31)   # 30 full pages, no 31st page + the shared-file read
+        self.assertEqual(hs[nweb + len(worker) - 1].st["files_reads"], 3)   # pages 1-2 (stops at the worker hit) + the shared-file read
+        self.assertEqual(hs[nweb + len(worker) + 2].st["files_reads"], 31)   # 30 full pages, no 31st page + the shared-file read
 
     def test_r4_posted_deploy_by_class(self):
         cm = [c(1, at("16:55"), DEP)]
@@ -1799,9 +1825,8 @@ class R2R4(QueueBase):
                 ({}, {"files": ["apps/web/x.ts"], "changed_files": 2}, t),
                 ({}, {"files": ["apps/web/x.ts"], "class_head": "d" * 40}, t),
                 ({}, {"files": ["apps/web/x.ts"], "inject_on_pr_ci": DEP}, t),
-                ({}, {"files": ["apps/web/x.ts"], "files2": wk, "inject_on_pr_ci": DEP}, t17),
-                ({}, {"inject_on_pr_ci": DEP}, t17)]
-        ok, late, err, cnt, mv, dep, late_dep, wk_dep = self.fan(jobs)
+                ({}, {"files": ["apps/web/x.ts"], "files2": wk, "inject_on_pr_ci": DEP}, t17)]
+        ok, late, err, cnt, mv, dep, late_dep = self.fan(jobs)
         for h in (ok, dep):
             self.assertEqual(h.p.returncode, 0, h.p.stdout + h.p.stderr)
             self.assertEqual(h.posts[-2], "RELEASE 23B #500 merged bbbbbbb")
@@ -1813,10 +1838,10 @@ class R2R4(QueueBase):
                 self.assertEqual(h.posts[-1], f"RELEASE 23B #500 not merged (now: {SLOT18})")
                 self.assertIn(f"R4 class: worker ({why})", h.p.stdout)
                 self.assertEqual(h.side(".gate.log"), [])
-        for h in (late_dep, wk_dep):   # the re-read class (or the worker class) also feeds the pre-gate DEPLOY-line check
-            self.assertEqual(h.p.returncode, 3, h.p.stdout + h.p.stderr)
-            self.assertIn("window taken: " + DEP, h.p.stdout)
-            self.assertEqual(h.side(".gate.log"), [])
+        # the re-read class also feeds the pre-gate DEPLOY-line check (web at the claim, worker at the re-read)
+        self.assertEqual(late_dep.p.returncode, 3, late_dep.p.stdout + late_dep.p.stderr)
+        self.assertIn("window taken: " + DEP, late_dep.p.stdout)
+        self.assertEqual(late_dep.side(".gate.log"), [])
 
     def test_r4_queue_enqueue_and_polls_by_class(self):
         late = at("17:14") + 1   # the 2700 s wait + 60 s crosses the 18:00Z slot (worker: exit 3, test_default_wait_pinned_by_slot_edge)

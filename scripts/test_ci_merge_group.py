@@ -14,7 +14,10 @@ check (and the deploy gate then refuses the SHA). What this file checks, across 
     `run:`) never reads the event, the ref, the actor or the workflow ref (github.event*/ref*/head_ref/base_ref/
     actor/workflow_ref, toJSON(github), github[...], GITHUB_EVENT_*, GITHUB_REF*, GITHUB_WORKFLOW_REF, ...), nor does
     the workflow-level `env:`/`defaults:`, so no step or shell gate can skip work on the queue; and it has no job-level
-    `concurrency:`. This is a text denylist: a shell gate that does not name a `GITHUB_*` variable (git state such
+    `concurrency:`. One exception, pinned exactly: job `changes` (the R6 path filter, a need of the gated
+    journeys and PG 17 worker jobs) passes `EVENT_NAME: ${{ github.event_name }}` to scripts/ci_changes.py, which
+    runs everything for any event but pull_request (test_path_filter_runs_everything_on_merge_group_and_push).
+    This is a text denylist: a shell gate that does not name a `GITHUB_*` variable (git state such
     as `git rev-parse --abbrev-ref HEAD`, `env | grep gh-readonly-queue`, ...) is not visible to it;
   * no job that reads a secret (secrets.X, secrets[...], toJSON(secrets), inside format() too), github.token,
     toJSON(github) or github.* (which hold the token), an `environment:`, `secrets: inherit`, or calls a reusable
@@ -58,6 +61,12 @@ REPO = "JDC000000/stem-loops"
 QUEUE_REF = "refs/heads/gh-readonly-queue/v3/main/pr-1-" + "a" * 40
 SECRET_RE = re.compile(r"\bsecrets\s*[.\[),]|\bgithub\s*(\.\s*token\b|\[\s*['\"]token)|\bgithub\s*\.\s*\*|[(,]\s*github\s*[),]|^    (environment|secrets|uses):", re.M | re.I)
 EVENT_RE = re.compile(r"github\s*\.\s*(\*|(event|ref|head_ref|base_ref|actor|triggering_actor|workflow_ref|workflow_sha)\w*)|[(,]\s*github\s*[),]|\bgithub\s*\[|GITHUB_(EVENT|REF|HEAD_REF|BASE_REF|ACTOR|TRIGGERING_ACTOR|WORKFLOW_REF|WORKFLOW_SHA)\w*", re.I)
+# R6 path filter (scripts/ci_changes.py). The ONE exception to "a required job's needs never read the event": job
+# `changes` of ci.yml passes github.event_name to scripts/ci_changes.py on exactly this line, and that script runs
+# everything for any event but pull_request (merge_group included). Pinned below and in scripts/test_ci_path_filter.py.
+PATH_FILTER_JOB = ("ci.yml", "changes")
+PATH_FILTER_EVENT_LINE = "          EVENT_NAME: ${{ github.event_name }}"
+PATH_FILTER_RUN_LINE = "        run: python3 -I scripts/ci_changes.py"
 NULL_EVENT_KEYS = ("pull_request", "workflow_run", "merge_group", "issue", "review", "label", "inputs")  # absent (null) unless the payload under test holds them
 
 
@@ -471,6 +480,12 @@ class MergeGroupTest(unittest.TestCase):
                     continue
                 seen.add(j)
                 body = "\n".join(l for l in js[j].split("\n") if not re.match(r"^    (if|name):", l))
+                if (wf, j) == PATH_FILTER_JOB:
+                    lines = body.split("\n")
+                    self.assertEqual(lines.count(PATH_FILTER_EVENT_LINE), 1, f"{wf}:{j} must pass the event name exactly once")
+                    self.assertEqual(lines.count(PATH_FILTER_RUN_LINE), 1, f"{wf}:{j} must run scripts/ci_changes.py")
+                    self.assertEqual(len(re.findall(r"^\s+(- )?run:", body, re.M)), 1, f"{wf}:{j} runs exactly one command")
+                    body = "\n".join(l for l in lines if l != PATH_FILTER_EVENT_LINE)
                 self.assertNotRegex(body, EVENT_RE, f"{wf}:{j} reads the event or ref in a step (if:, env: or run:)")
                 self.assertIsNone(job_key(js[j], "concurrency"), f"{wf}:{j} job-level concurrency can cancel a queue entry's run")
                 self.assertIsNone(job_key(js[j], "uses"), f"{wf}:{j} calls a reusable workflow; its inner `if:`s are not checked here")
@@ -479,6 +494,24 @@ class MergeGroupTest(unittest.TestCase):
             for k in ("env", "defaults"):
                 self.assertNotRegex(top_block(head, k) or "", EVENT_RE, f"{wf}: workflow-level {k}: reads the event or ref")
             self.assertNotRegex(head, r"(?m)^(env|defaults):[ \t]*\S", f"{wf}: write workflow-level env/defaults as a block")
+
+    # -- R6 path filter: the merge queue always runs every suite
+    def test_path_filter_runs_everything_on_merge_group_and_push(self):
+        spec = importlib.util.spec_from_file_location("ci_changes", os.path.join(ROOT, "scripts", "ci_changes.py"))
+        cc = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cc)
+        worker_only, web_only, docs_only = ["apps/worker/src/worker/x.py"], ["apps/web/src/x.ts"], ["docs/x.md"]
+        for ev in ("merge_group", "push", "MERGE_GROUP", "pull_request_target", "workflow_dispatch", "", None):
+            for changed in (worker_only, web_only, docs_only, None, []):
+                self.assertEqual(cc.decide(ev, changed), {"web": True, "worker": True}, (ev, changed))
+        # pull_request is the only filtered event (and the filter is not vacuous)
+        self.assertEqual(cc.decide("pull_request", worker_only), {"web": False, "worker": True})
+        # the job that feeds the filter is a need of the gated required jobs, and runs on merge_group
+        js = self.wfs["ci.yml"][2]
+        self.assertIsNone(job_key(js["changes"], "if"))
+        for jid in ("worker-tests-pg17", "browser-journeys-shard", "browser-journeys"):
+            self.assertIn("changes", needs(js[jid]), jid)
+            self.assertTrue(job_runs(js[jid], MERGE_GROUP), jid)
 
     # -- secrets
     def test_no_secret_job_runs_on_merge_group(self):

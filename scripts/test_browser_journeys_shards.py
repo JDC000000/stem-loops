@@ -5,7 +5,7 @@ scripts/ci_green_gate.py). Since sharding it is the name of an AGGREGATOR job th
 the matrix job `browser-journeys-shard`. What must not drift, and what this file checks:
 
   * exactly one job carries the required name, it is job `browser-journeys`, and the name is in REQUIRED_CONTEXTS;
-  * the aggregator needs the shard job, runs `if: always()` (a skipped required check reads as passing), passes
+  * the aggregator needs `changes` and the shard job, runs `if: always()` (a skipped required check reads as passing), passes
     needs.browser-journeys-shard.result into journeys/aggregate.mjs, and fails when that script fails;
   * the shard count N agrees everywhere: matrix list 1..N, JOURNEY_SHARD "<shard>/N", the job name, the artifact
     name, and the aggregator's --total N;
@@ -27,6 +27,9 @@ CI_YML = os.path.join(ROOT, ".github", "workflows", "ci.yml")
 REQUIRED_NAME = "Browser journeys (real Chromium)"
 AGG_ID = "browser-journeys"
 SHARD_ID = "browser-journeys-shard"
+# R6 path filter (scripts/ci_changes.py, scripts/test_ci_path_filter.py): every real step of both jobs runs
+# unless job `changes` said exactly web=false; step_key() strips the trailing quote, hence the .strip().
+WEB_GATE = "needs.changes.outputs.web != 'false'".strip("'\"")
 
 
 def load_gate():
@@ -126,7 +129,7 @@ class ShardedJourneysTest(unittest.TestCase):
         self.assertIn(REQUIRED_NAME, load_gate().REQUIRED_CONTEXTS)
 
     def test_aggregator_needs_shards_and_always_runs(self):
-        self.assertEqual(key(self.agg, "needs"), SHARD_ID)
+        self.assertEqual(key(self.agg, "needs"), f"[changes, {SHARD_ID}]")
         self.assertEqual(key(self.agg, "if"), "always()")
         self.assertIsNone(re.search(r"^\s+strategy:", self.agg, re.M), "the aggregator must be ONE check-run")
 
@@ -142,10 +145,10 @@ class ShardedJourneysTest(unittest.TestCase):
         self.assertEqual(int(m.group(1)), self.n, "aggregator --total != matrix size")
         self.assertIn("pattern: browser-journeys-evidence-shard-*", self.agg)
         self.assertIn("node --test packages/web-browser-gate/test/journey-shard.test.mjs", self.agg)
-        # the verdict step itself must never be skipped or allowed to fail silently
+        # the verdict step itself must never be skipped (except by the R6 path gate) or allowed to fail silently
         verdict = self.agg.split("All shards ran their full share", 1)[1].split("- name:", 1)[0]
         self.assertNotIn("continue-on-error", verdict)
-        self.assertNotIn("if:", verdict)
+        self.assertEqual(re.findall(r"if:.*", verdict), ["if: needs.changes.outputs.web != 'false'"])
 
     def test_shard_count_agrees_everywhere(self):
         self.assertIn(self.n, (2, 3, 4))
@@ -182,14 +185,14 @@ class ShardedJourneysTest(unittest.TestCase):
         # a RED shard must still upload: its screenshots and both attempts' summaries are the diagnosis, and
         # without them the aggregate can only say "no summary.json" instead of naming the failed journey
         up = step(self.shard, "Upload evidence")
-        self.assertEqual(step_key(up, "if"), "always()")
+        self.assertEqual(step_key(up, "if"), f"always() && {WEB_GATE}")
         self.assertIn("uses: actions/upload-artifact@", up)
         self.assertRegex(up, r"\n          path: packages/web-browser-gate/\.evidence/\n")
 
     def test_B2_combined_evidence_upload_runs_always(self):
         # the combined browser-journeys-evidence artifact matters most on a RED verdict
         up = step(self.agg, "Upload combined evidence")
-        self.assertEqual(step_key(up, "if"), "always()")
+        self.assertEqual(step_key(up, "if"), f"always() && {WEB_GATE}")
         self.assertIn("uses: actions/upload-artifact@", up)
         self.assertRegex(up, r"\n          name: browser-journeys-evidence\n")
 
@@ -213,7 +216,7 @@ class ShardedJourneysTest(unittest.TestCase):
         self.assertEqual(lines[4], "  packages/web-browser-gate/stack/journeys.sh")
         # and no other step of the shard job runs the suite again
         self.assertEqual(self.shard.count("stack/journeys.sh"), 2)
-        self.assertEqual(step_key(st, "if"), None)
+        self.assertEqual(step_key(st, "if"), WEB_GATE)
         self.assertEqual(step_key(st, "continue-on-error"), None)
 
     def test_no_job_repeats_a_job_level_key(self):
@@ -256,7 +259,8 @@ class ShardedJourneysTest(unittest.TestCase):
             'cat "$AGG_DIR/summary.md" >> "$GITHUB_STEP_SUMMARY" || true',
             "exit $rc",
         ])
-        self.assertEqual(sorted(re.findall(r"^        ([a-z-]+):", st, re.M)), ["env", "run"])
+        self.assertEqual(sorted(re.findall(r"^        ([a-z-]+):", st, re.M)), ["env", "if", "run"])
+        self.assertEqual(step_key(st, "if"), WEB_GATE)
 
     def test_no_shell_default_can_swallow_the_verdict(self):
         # F1 follow-on: a `defaults: run: shell:` at workflow or job level would override the verdict step's shell
@@ -273,22 +277,26 @@ class ShardedJourneysTest(unittest.TestCase):
         # artifact named for THIS run attempt, so a re-run never falls back to an older green attempt -- the
         # aggregator is RED on a latest-attempt artifact with no summary.json (journey-shard.test.mjs).
         sts = steps(self.shard)
-        self.assertTrue(sts[0].startswith("      - uses: actions/checkout@"), sts[0])
-        mark = sts[1]
+        # sts[0] is the R6 no-op (runs only when web=false); the real path starts at checkout
+        self.assertEqual(sts[0].split("\n")[0], "      - name: No web path changed (R6 path filter; reporting success)")
+        self.assertEqual(step_key(sts[0], "if"), "needs.changes.outputs.web == 'false")
+        self.assertTrue(sts[1].startswith("      - uses: actions/checkout@"), sts[1])
+        mark = sts[2]
         self.assertEqual(mark.split("\n")[0], "      - name: Mark this attempt's evidence dir")
         self.assertEqual(run_block(mark), [
             "mkdir -p packages/web-browser-gate/.evidence",
             'echo "run_attempt=$GITHUB_RUN_ATTEMPT sha=$GITHUB_SHA started=$(date -u +%Y-%m-%dT%H:%M:%SZ)"'
             " > packages/web-browser-gate/.evidence/shard-started.txt",
         ])
-        self.assertEqual(sorted(re.findall(r"^        ([a-z-]+):", mark, re.M)), ["run"])
+        self.assertEqual(sorted(re.findall(r"^        ([a-z-]+):", mark, re.M)), ["if", "run"])
+        self.assertEqual(step_key(mark, "if"), WEB_GATE)
         names = [re.search(r"name: (.*)$", s.split("\n")[0]) for s in sts]
         names = [m.group(1) if m else None for m in names]
         self.assertLess(names.index("Mark this attempt's evidence dir"), names.index("Install deps (pnpm, worker, mocks, ffmpeg, psql)"))
         # the directory it creates is exactly what the if: always() upload uploads, under this attempt's name
         up = step(self.shard, "Upload evidence")
         self.assertRegex(up, r"\n          path: packages/web-browser-gate/\.evidence/\n")
-        self.assertEqual(step_key(up, "if"), "always()")
+        self.assertEqual(step_key(up, "if"), f"always() && {WEB_GATE}")
         self.assertEqual(sts[-1], up)
 
     def test_aggregate_artifact_dir_name_matches_shard_artifact_name(self):

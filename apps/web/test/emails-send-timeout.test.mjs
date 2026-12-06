@@ -266,11 +266,14 @@ test('timeout path logs and captures to Sentry', async (t) => {
   try {
     globalThis.fetch = never([]);
     const { sendEmail } = await loadResend();
-    await runToTimeout(t, sendEmail, 30);
+    const r = await runToTimeout(t, sendEmail, 30);
+    // First-attempt hang: no earlier error, so no "(last error: ...)" suffix.
+    const exact = 'resend send timed out after 30ms budget';
+    assert.equal(r.error, exact);
     assert.equal(globalThis.__sentry.length, 1);
-    assert.match(globalThis.__sentry[0][0].message, timedOutMsg);
+    assert.equal(globalThis.__sentry[0][0].message, exact);
     assert.deepEqual(globalThis.__sentry[0][1].tags, { subsystem: 'emails', template: 'welcome' });
-    assert.ok(s.logs.some((l) => /timed out/.test(l) && l.includes('tag=welcome')));
+    assert.ok(s.logs.includes(`[emails] send ${exact} tag=welcome`));
   } finally {
     s.restore();
   }
@@ -572,8 +575,12 @@ test('budgetMs of 0 is honoured (?? not ||): no fetch, timed out at once', async
     const { sendEmail } = await loadResend();
     const r = await sendEmail(INPUT, { budgetMs: 0, now: c.now, sleep: c.sleep });
     assert.equal(r.ok, false);
-    assert.match(r.error, /timed out after 0ms budget/);
+    const exact = 'resend send timed out after 0ms budget';
+    assert.equal(r.error, exact);
     assert.equal(n, 0);
+    assert.equal(globalThis.__sentry.length, 1);
+    assert.equal(globalThis.__sentry[0][0].message, exact);
+    assert.ok(s.logs.includes(`[emails] send ${exact} tag=welcome`));
   } finally {
     s.restore();
   }

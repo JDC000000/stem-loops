@@ -39,6 +39,22 @@ export default function LoginForm({
 }: { returnTo?: string; initialError?: string; initialMode?: Mode }) {
   const rawDest = sanitizeReturnTo(returnTo, '/account');
   const [mode, setMode] = useState<Mode>(initialMode);
+  // The button that changes the mode unmounts when pressed, so focus would drop to <body> and the
+  // new form would not be announced. After a mode change the person asked for, focus the heading
+  // (not the email field: on a phone that opens the keyboard). Never on mount or any other render.
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const focusHeadingNext = useRef(false);
+  // Every mode change the person asks for must go through switchMode: a bare setMode elsewhere
+  // (e.g. a future automatic change) deliberately does NOT move focus.
+  function switchMode(next: Mode) {
+    focusHeadingNext.current = true;
+    setMode(next);
+  }
+  useEffect(() => {
+    if (!focusHeadingNext.current) return;
+    focusHeadingNext.current = false;
+    headingRef.current?.focus();
+  }, [mode]);
   // A4 (2026-11-21): Google is the first and largest option; every email path (password, sign-up,
   // reset, one-time link) is folded under "Use email instead". It starts OPEN when the visitor is
   // already on an email path: sign-up or reset mode, or an error that is about email/password.
@@ -292,7 +308,7 @@ export default function LoginForm({
       {error && <p role="alert" style={{ color: 'var(--status-failed, #f66)', margin: 0, fontSize: 14 }}>{error}</p>}
       {error && offerSignIn && mode === 'signup' && (
         <button type="button" style={linkBtn} data-testid="signup-sign-in"
-          onClick={() => { setError(null); setOfferSignIn(false); setMode('signin'); }}>
+          onClick={() => { setError(null); setOfferSignIn(false); switchMode('signin'); }}>
           Sign in
         </button>
       )}
@@ -322,7 +338,7 @@ export default function LoginForm({
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-      <h1 style={{ fontSize: 'var(--text-2xl)', margin: 0, color: 'var(--text-primary)' }}>{title}</h1>
+      <h1 ref={headingRef} tabIndex={-1} style={{ fontSize: 'var(--text-2xl)', margin: 0, color: 'var(--text-primary)' }}>{title}</h1>
 
       {/* /login cannot tell a new visitor from a returning one whose session lapsed: both are
           sent here from /jobs/[id] with the same return_to. So say both paths; never guess.
@@ -433,19 +449,19 @@ export default function LoginForm({
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0 8px', fontSize: 14, color: 'var(--text-muted)' }}>
         {mode === 'signin' && (
           <>
-            <button type="button" style={linkBtn} onClick={() => setMode('reset')}>Forgot password?</button>
+            <button type="button" style={linkBtn} onClick={() => switchMode('reset')}>Forgot password?</button>
           </>
         )}
         {mode === 'signup' && (
-          <button type="button" style={linkBtn} onClick={() => setMode('signin')}>Already have an account? Sign in</button>
+          <button type="button" style={linkBtn} onClick={() => switchMode('signin')}>Already have an account? Sign in</button>
         )}
         {mode === 'reset' && (
-          <button type="button" style={linkBtn} onClick={() => setMode('signin')}>Back to sign in</button>
+          <button type="button" style={linkBtn} onClick={() => switchMode('signin')}>Back to sign in</button>
         )}
       </div>
 
       {mode === 'signin' && (
-        <button type="button" onClick={() => setMode('signup')}
+        <button type="button" onClick={() => switchMode('signup')}
           style={{ ...btn, ...secondaryEmphasisButton }}>
           New here? Create account
         </button>

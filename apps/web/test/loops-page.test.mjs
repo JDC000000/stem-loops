@@ -551,6 +551,24 @@ test('idle page: "loops open" flips to "loops closed" at the closing moment, one
   });
 });
 
+test('idle page with a song OPEN: the list still flips "loops open" to "loops closed" at the deadline', async () => {
+  const LoopsView = await loadLoopsView();
+  const { deps: base } = harness();
+  const clock = { ms: NOW };
+  const songs = [{ id: SOON, at: NOW - 23 * HOUR, label: `song ${SOON}` }]; // closes NOW + 1h
+  const { deps, live } = timerDeps({ ...base, listSongs: () => songs }, clock);
+  await withDom(async (dom) => {
+    await dom.mount(React.createElement(LoopsView, { deps, initialJobId: SOON }));
+    await settle(dom);
+    const row = () => dom.find('[data-testid="lp-song"]');
+    assert.equal(clockText(row()), 'loops open');
+    assert.deepEqual(live().map((t) => t.ms), [HOUR], 'a timer is armed even while a song is open');
+    clock.ms = NOW + HOUR;
+    await fire(dom, live()[0]);
+    assert.equal(clockText(row()), 'loops closed', 'the open pane left the list saying "loops open" past the deadline');
+  });
+});
+
 test('idle page: the timer is cancelled on unmount', async () => {
   const LoopsView = await loadLoopsView();
   const { deps: base } = harness({ songs: SONGS });

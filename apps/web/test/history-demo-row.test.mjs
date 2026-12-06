@@ -126,11 +126,16 @@ test('/history signed out (GET /api/library 401): a browser-only entry shows no 
     const items = await withDom(async (dom) => {
       const host = await dom.mount(React.createElement(HistoryPage));
       await dom.act(() => new Promise((r) => setTimeout(r, 0)));
-      return [...host.querySelectorAll('li')].map((li) => ({ href: li.querySelector('a')?.getAttribute('href'), text: li.textContent }));
+      return [...host.querySelectorAll('li')].map((li) => ({
+        href: li.querySelector('a')?.getAttribute('href'),
+        text: li.textContent,
+        emptySpans: [...li.querySelectorAll('span')].filter((x) => x.children.length === 0 && x.textContent === '').length,
+      }));
     });
     const row = items.find((i) => i.href === `/jobs/${BROWSER}`);
     assert.ok(row, `the browser-only entry is listed: ${JSON.stringify(items)}`);
     assert.doesNotMatch(row.text, COUNTDOWN, `a signed-out browser row shows a countdown: ${row.text}`);
+    assert.equal(row.emptySpans, 0, 'a signed-out browser row keeps an empty meta line where the countdown was');
   } finally {
     libraryStatus = 200;
     delete globalThis.__browserHistory;

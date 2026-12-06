@@ -73,6 +73,7 @@ import { SetListNext } from '@/components/setlists/SetListNext';
 import { FEEDBACK_URL } from '@/components/landing/legal';
 import setStyles from '@/components/setlists/SetLists.module.css';
 import { isSetId, setHref } from '@/lib/set-lists';
+import { practiceEvents } from '@/lib/practice-events';
 
 export const DEFAULT_BACK = Object.freeze({ href: '/history', label: 'Back to song library' });
 /** Song info (P1.5): the one honest caveat about the detected facts. */
@@ -495,6 +496,9 @@ export function PlayerScreen(props: ScreenProps) {
   const [renameOpen, setRenameOpen] = useState(false);
   const menuButton = useRef<HTMLButtonElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
+  // #742: the control that opened "All chords" (the ⋯ button for the menu item, whose own
+  // button is unmounted by the same click; the aside button otherwise).
+  const chartOpener = useRef<HTMLElement | null>(null);
   useEffect(() => {
     if (!menuOpen) return;
     const first = menuRef.current?.querySelector<HTMLElement>('button, a');
@@ -538,6 +542,10 @@ export function PlayerScreen(props: ScreenProps) {
   };
   const [hasChords, setHasChords] = useState(false);
   const onHasChords = useCallback((v: boolean) => setHasChords(v), []);
+  // KPI board: chords were shown for this song (once per song per page; lib/practice-events.ts).
+  useEffect(() => {
+    if (hasChords) practiceEvents.chordsView(jobId, chordMode);
+  }, [hasChords, chordMode, jobId]);
   const badge = hasChords ? transposeBadge(transpose) : '';
 
   // ── set lists (#322, Phase B B2) ───────────────────────────────────────────
@@ -740,6 +748,7 @@ export function PlayerScreen(props: ScreenProps) {
                   type="button"
                   className={styles.menuItem}
                   onClick={() => {
+                    chartOpener.current = menuButton.current;
                     setMenuOpen(false);
                     setChartOpen(true);
                   }}
@@ -996,7 +1005,14 @@ export function PlayerScreen(props: ScreenProps) {
             </div>
             {/* #498: gated like the ⋯ chord items (#496): no chords, no empty chord sheet. */}
             {hasChords ? (
-              <button type="button" className={styles.asideButton} onClick={() => setChartOpen(true)}>
+              <button
+                type="button"
+                className={styles.asideButton}
+                onClick={(e) => {
+                  chartOpener.current = e.currentTarget;
+                  setChartOpen(true);
+                }}
+              >
                 Show all chords
               </button>
             ) : null}
@@ -1029,7 +1045,7 @@ export function PlayerScreen(props: ScreenProps) {
         open={chartOpen}
         onClose={() => setChartOpen(false)}
         labelledBy="chart-title"
-        returnFocus={() => (desktop ? null : menuButton.current)}
+        returnFocus={() => (chartOpener.current?.isConnected ? chartOpener.current : menuButton.current)}
         testId="chart-sheet"
       >
         <div className={styles.sheetHead}>

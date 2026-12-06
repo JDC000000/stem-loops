@@ -39,14 +39,14 @@ class FakeXHR {
 }
 globalThis.XMLHttpRequest = FakeXHR;
 
-async function run(steps) {
+async function run(steps, delay) {
   script = [...steps];
   puts = 0;
   const logged = [];
   const orig = console.error;
   console.error = (...a) => logged.push(a);
   try {
-    await putToR2('https://acct.r2.cloudflarestorage.com/bucket/k?X-Amz-Signature=x', { size: 1 }, 'audio/mpeg', () => {});
+    await putToR2('https://acct.r2.cloudflarestorage.com/bucket/k?X-Amz-Signature=x', { size: 1 }, 'audio/mpeg', () => {}, delay);
     return { err: null, logged };
   } catch (e) {
     return { err: e, logged };
@@ -58,7 +58,8 @@ async function run(steps) {
 for (const [status, statusText, body] of [
   [403, 'Forbidden', XML],
   [400, 'Bad Request', '<Error><Code>ExpiredRequest</Code></Error>'],
-  [500, 'Internal Server Error', ''],
+  // #682: 500/502/503/504 are retried first (test below); 501 is a definitive 5xx.
+  [501, 'Not Implemented', ''],
 ]) {
   test(`QW-3: HTTP ${status} from storage → the friendly line, no XML / status / host; raw body logged`, async () => {
     const { err, logged } = await run([{ status, statusText, body }]);
@@ -72,6 +73,20 @@ for (const [status, statusText, body] of [
     assert.equal(entry[1].body, body.slice(0, 300));
   });
 }
+
+test('QW-3 + #682: HTTP 500 three times → retried, then the same friendly line; each raw answer logged', async () => {
+  const delays = [];
+  const steps = [0, 1, 2].map(() => ({ status: 500, statusText: 'Internal Server Error', body: XML }));
+  const { err, logged } = await run(steps, async (ms) => { delays.push(ms); });
+  assert.ok(err instanceof Error);
+  assert.equal(err.message, UPLOAD_STORAGE_REJECTED_MSG);
+  assert.doesNotMatch(err.message, /<|HTTP|\d{3}|Storage rejected|cloudflarestorage|Code|ad-blocker/);
+  assert.equal(puts, 3, 'a transient 5xx is retried up to 3 PUTs');
+  assert.deepEqual(delays, [1500, 3000]);
+  const entries = logged.filter((a) => a[0] === '[upload] storage rejected PUT');
+  assert.deepEqual(entries.map((a) => [a[1].attempt, a[1].status]), [[1, 500], [2, 500], [3, 500]]);
+  assert.equal(entries[2][1].body, XML.slice(0, 300));
+});
 
 test('QW-3: the copy is one short sentence from error-copy.ts', () => {
   assert.equal(UPLOAD_STORAGE_REJECTED_MSG, 'Choose the file again and retry.');

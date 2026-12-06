@@ -12,6 +12,7 @@ import {
   MAX_CONSECUTIVE_FAILURES,
   POLL_MS,
   QUEUED_STALL_MS,
+  SIGNED_IN_MISSING_CONFIRMATIONS,
   SLOW_POLL_MS,
   jobStall,
   nextPollStep,
@@ -153,7 +154,7 @@ test('a success in the middle resets the count', () => {
 test('terminal statuses stop; missing stops; a healthy job continues', () => {
   assert.equal(nextPollStep(okJob({ status: 'done' }), 0, NOW).action, 'terminal');
   assert.equal(nextPollStep(okJob({ status: 'failed' }), 0, NOW).action, 'terminal');
-  assert.equal(nextPollStep({ kind: 'missing' }, 3, NOW).action, 'missing');
+  assert.deepEqual(nextPollStep({ kind: 'missing' }, 3, NOW), { action: 'missing', failures: 0, misses: 0 });
   assert.equal(nextPollStep(okJob({ status: 'separating' }), 0, NOW).action, 'continue');
 });
 
@@ -257,4 +258,33 @@ test('the stall comparison is strictly greater-than: AT the threshold a job is s
   assert.equal(jobStall({ status: 'queued', updated_at: ago(QUEUED_STALL_MS + 1) }, NOW), 'queued', 'queued, 1 ms past');
   assert.equal(jobStall({ status: 'separating', updated_at: ago(ACTIVE_STALL_MS) }, NOW), null, 'active, exactly at');
   assert.equal(jobStall({ status: 'separating', updated_at: ago(ACTIVE_STALL_MS + 1) }, NOW), 'active', 'active, 1 ms past');
+});
+
+// #641: a signed-in 404 may be a lapsed session, not a missing job.
+const MISSING = { kind: 'missing' };
+test('SIGNED_IN_MISSING_CONFIRMATIONS is 3', () => {
+  assert.equal(SIGNED_IN_MISSING_CONFIRMATIONS, 3);
+});
+test('signed in: 404s recheck until the Nth consecutive, then sessionLapsed', () => {
+  const s1 = nextPollStep(MISSING, 0, NOW, true, 0);
+  assert.deepEqual(s1, { action: 'recheck', failures: 0, misses: 1 });
+  const s2 = nextPollStep(MISSING, 0, NOW, true, s1.misses);
+  assert.deepEqual(s2, { action: 'recheck', failures: 0, misses: 2 });
+  const s3 = nextPollStep(MISSING, 0, NOW, true, s2.misses);
+  assert.deepEqual(s3, { action: 'sessionLapsed', failures: 0, misses: 3 });
+  assert.deepEqual(nextPollStep(MISSING, 0, NOW, true, 3), { action: 'sessionLapsed', failures: 0, misses: 4 });
+});
+test('signed in: 404 resets the failure count, as before', () => {
+  assert.equal(nextPollStep(MISSING, 4, NOW, true, 0).failures, 0);
+});
+test('signed out (and the default) : the first 404 is final', () => {
+  assert.deepEqual(nextPollStep(MISSING, 0, NOW, false, 0), { action: 'missing', failures: 0, misses: 0 });
+  assert.equal(nextPollStep(MISSING, 0, NOW).action, 'missing');
+  assert.equal(nextPollStep(MISSING, 0, NOW, false, 5).misses, 0);
+});
+test('any non-404 outcome zeroes misses', () => {
+  assert.equal(nextPollStep(okJob({ status: 'separating' }), 0, NOW, true, 2).misses, 0);
+  assert.equal(nextPollStep(okJob({ status: 'done' }), 0, NOW, true, 2).misses, 0);
+  assert.equal(nextPollStep(okJob({ status: 'queued', updated_at: ago(QUEUED_STALL_MS + 1000) }), 0, NOW, true, 2).misses, 0);
+  assert.equal(nextPollStep({ kind: 'error', status: 500 }, 0, NOW, true, 2).misses, 0);
 });

@@ -2,14 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import type { Job } from '@stem-loops/types';
-
-// Stage bands → overall progress %. separating is the heavy stage.
-const STAGE_BANDS: Record<string, [number, number]> = {
-  downloading: [0, 15],
-  separating: [15, 70],
-  extracting: [70, 90],
-  uploading: [90, 100],
-};
+import { progressPct } from '@/lib/job-progress';
 
 // From "separating" on, the song exists as stems: the bar shows the stem key from then.
 const STEM_STAGES = new Set(['separating', 'extracting', 'uploading', 'done']);
@@ -39,9 +32,7 @@ const STAGE_LABEL: Record<string, string> = {
 
 export function JobProgress({ job }: { job: Job }) {
   const events = job.events ?? [];
-  const band = STAGE_BANDS[job.status] ?? (job.status === 'done' ? [100, 100] : [0, 0]);
-  const latestPct = [...events].reverse().find((e) => e.pct != null)?.pct ?? null;
-  const pct = job.status === 'done' ? 100 : latestPct ?? Math.round((band[0] + band[1]) / 2);
+  const pct = progressPct(job.status, events);
 
   // Live elapsed time for the current stage's most recent `started` event.
   const startedAt = [...events]

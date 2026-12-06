@@ -61,4 +61,6 @@ A three-lens report:
 - `§6.2 / §6.3` (TSD) — error codes and state machine; closed sets.
 - PRD `§10` — the handoff rules the author claims to have followed.
 
+No scheduling tools (AG3/AG7): never call send_later, create_trigger, update_trigger, delete_trigger, fire_trigger or any scheduling tool, and never create or edit a scheduled task. Scratch work and mutants only in your own `mktemp -d` (AG4).
+
 Any collision with this file: AGENTS.md wins.

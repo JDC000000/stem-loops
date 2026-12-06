@@ -617,3 +617,50 @@ test('a timeout is logged with console.error (not warn); a 4xx with console.warn
     s.restore();
   }
 });
+
+test('5xx twice: one pause only, reported once (log + Sentry), not a timeout', async () => {
+  const s = setup();
+  try {
+    const c = fakeClock();
+    globalThis.fetch = async () => bad(500);
+    const { sendEmail } = await loadResend();
+    const r = await sendEmail(INPUT, { now: c.now, sleep: c.sleep });
+    assert.equal(r.ok, false);
+    assert.equal(r.error, 'resend 500: err');
+    assert.deepEqual(c.slept, [1000]);
+    assert.equal(globalThis.__sentry.length, 1);
+    assert.equal(globalThis.__sentry[0][0].message, 'resend 500: err');
+    assert.ok(s.logs.some((l) => l === '[emails] send failed resend 500: err tag=welcome'));
+  } finally {
+    s.restore();
+  }
+});
+
+test('a long error body is cut to 500 characters in the error', async () => {
+  const s = setup();
+  try {
+    globalThis.fetch = async () => ({ ...bad(422), text: async () => 'x'.repeat(800) });
+    const { sendEmail } = await loadResend();
+    const r = await sendEmail(INPUT, { now: () => 0, sleep: async () => {} });
+    assert.equal(r.error, `resend 422: ${'x'.repeat(500)}`);
+  } finally {
+    s.restore();
+  }
+});
+
+test('network error twice: reported once (console.error + Sentry with the original error)', async () => {
+  const s = setup();
+  try {
+    const c = fakeClock();
+    const boom = new TypeError('fetch failed');
+    globalThis.fetch = async () => { throw boom; };
+    const { sendEmail } = await loadResend();
+    const r = await sendEmail(INPUT, { now: c.now, sleep: c.sleep });
+    assert.deepEqual(r, { ok: false, error: 'fetch failed' });
+    assert.equal(globalThis.__sentry.length, 1);
+    assert.equal(globalThis.__sentry[0][0], boom);
+    assert.ok(s.logs.some((l) => l === '[emails] send network error fetch failed tag=welcome'));
+  } finally {
+    s.restore();
+  }
+});

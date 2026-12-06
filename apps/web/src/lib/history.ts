@@ -71,7 +71,7 @@ export function addToHistory(jobId: string): void {
 /**
  * Forget this browser's song history (#486). Called on sign-out (components/AccountActions.tsx):
  * the list is per-browser, never per-user, so on a shared machine the next person would inherit
- * it. The signed `sl-history` cookie mirror is httpOnly and is cleared by /api/auth/signout.
+ * it. The signed `sl-history` cookie mirror is httpOnly and is cleared by /api/auth/signout and /api/users/me (#659).
  */
 export function clearHistory(): void {
   if (typeof window === 'undefined') return;

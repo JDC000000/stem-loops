@@ -20,7 +20,7 @@ export const PAID_RETENTION_GRACE_DAYS = 30;
  * When a job's retention REALLY ends: `jobs.expires_at` (24 h), pushed later by the owner's
  * Pro/Studio subscription. A SQL scalar over the `jobs` row in scope (the query must read
  * `FROM jobs`, unaliased). Every job route gates on `${JOB_RETAINED_UNTIL_SQL} > now()` and
- * returns it AS expires_at, so a page's countdown, the loops window and the signed-URL TTLs
+ * returns it AS expires_at, so the loops window and the signed-URL TTLs
  * all follow the same deadline the worker's sweep deletes on.
  *
  * paid_until per subscription (same semantics as effectivePlanCode in billing/entitlements.ts):
@@ -42,8 +42,7 @@ export const PAID_RETENTION_GRACE_DAYS = 30;
  * number Infinity, `new Date(Infinity)` is NaN, lib/library.ts drops a row with a
  * non-finite expiry, and the stems/download routes fail closed to 1-second signed URLs.
  * With a finite date every expiry path works unchanged (stems: 900 s cap; presignTtlSec:
- * 24 h cap). The UI hides "deleted in …" for a demo (isDemoRow; it would read
- * "in ~27,000 days").
+ * 24 h cap). The UI shows no per-song deletion countdown for any song (Jon, 2026-11-30).
  *
  * DO NOT EDIT WITHOUT apps/worker/src/worker/cleanup.py RETAINED_UNTIL_SQL.
  */
@@ -92,16 +91,4 @@ export function presignTtlSec(expiresAt: Date | string | null | undefined, nowMs
   if (!Number.isFinite(t)) return MIN_PRESIGN_SEC;
   const remaining = Math.floor((t - nowMs) / 1000);
   return Math.min(RETENTION_SEC, Math.max(MIN_PRESIGN_SEC, remaining));
-}
-
-/** "in 12 days" (48 h or more) / "in 5 hours" / "in 12 minutes" / "in under a minute" / "expired". */
-export function formatExpiresIn(expiresAtMs: number, nowMs: number = Date.now()): string {
-  const ms = expiresAtMs - nowMs;
-  if (ms <= 0) return 'expired';
-  const min = Math.floor(ms / 60000);
-  if (min < 1) return 'in under a minute';
-  if (min < 60) return `in ${min} minute${min === 1 ? '' : 's'}`;
-  const h = Math.floor(min / 60);
-  if (h >= 48) return `in ${Math.floor(h / 24)} days`;
-  return `in ${h} hour${h === 1 ? '' : 's'}`;
 }

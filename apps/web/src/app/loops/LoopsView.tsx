@@ -45,13 +45,12 @@ import { useCallback, useEffect, useState } from 'react';
 import type { Job } from '@stem-loops/types';
 import { LoopResults } from '@/components/LoopResults';
 import { getStoredHistoryEntries } from '@/lib/history';
-import { formatExpiresIn } from '@/lib/retention';
 import { jobLabel } from '@/lib/job-label';
 import {
   LOOPS_CLOSED_COPY,
-  LOOPS_WINDOW_MS,
   expiresAtMsOf,
   jobIdFrom,
+  loopsWindowEnd,
   loopsWindowOpen,
   type LoopsClosedReason,
 } from '@/lib/loops/availability';
@@ -101,6 +100,17 @@ export interface LoopsViewDeps {
   /** Keep the address bar on /loops?job=<id> so the view can be bookmarked. */
   setUrl(id: string | null): void;
   now(): number;
+  /** Run `fn` once after `ms`; returns a cancel. Absent: setTimeout (scheduleTimer). */
+  setTimer?(fn: () => void, ms: number): () => void;
+}
+
+/** setTimeout's ceiling: a longer delay fires at once, so a later deadline is reached in steps. */
+export const MAX_TIMER_MS = 2 ** 31 - 1;
+
+/** The production timer behind `deps.setTimer`. */
+export function scheduleTimer(fn: () => void, ms: number): () => void {
+  const id = setTimeout(fn, ms);
+  return () => clearTimeout(id);
 }
 
 /**
@@ -185,10 +195,6 @@ export function songFromLibrary(r: LibrarySongWire): SongEntry {
     label: jobLabel(r),
   };
 }
-
-/** When a listed song's loops close: the server's deadline, else 24 h from `at`. */
-const closesAt = (s: SongEntry) =>
-  typeof s.expiresAtMs === 'number' && Number.isFinite(s.expiresAtMs) ? s.expiresAtMs : s.at + LOOPS_WINDOW_MS;
 
 type View =
   | { readonly kind: 'none' }
@@ -312,6 +318,21 @@ export default function LoopsView({
     };
   }, [jobId, songs, deps, attempt, libraryKind]);
 
+  // An idle page must not keep saying "loops open" past the deadline: one timer, to the next
+  // song's closing moment, re-renders the list then (and is cancelled on change or unmount).
+  const [tick, setTick] = useState(0);
+  useEffect(() => {
+    if (!songs) return;
+    const nowMs = deps.now();
+    let next: number | null = null;
+    for (const s of songs) {
+      const end = loopsWindowEnd({ expiresAtMs: s.expiresAtMs, createdAtMs: s.at });
+      if (end !== null && end > nowMs && (next === null || end < next)) next = end;
+    }
+    if (next === null) return;
+    return (deps.setTimer ?? scheduleTimer)(() => setTick((t) => t + 1), Math.min(next - nowMs, MAX_TIMER_MS));
+  }, [songs, deps, tick]);
+
   const now = deps.now();
   const list = songs ?? [];
 
@@ -358,7 +379,8 @@ export default function LoopsView({
                     <span className="lp-song-id">{s.label || shortId(s.id)}</span>
                     <span className="lp-song-when">split {ago(now - s.at)}</span>
                     <span className={`lp-song-clock${open ? '' : ' lp-song-closed'}`}>
-                      {open ? `loops close ${formatExpiresIn(closesAt(s), now)}` : 'loops closed'}
+                      {/* No countdown to the song's deletion (Jon, 2026-11-30): open or closed only. */}
+                      {open ? 'loops open' : 'loops closed'}
                     </span>
                   </button>
                 </li>

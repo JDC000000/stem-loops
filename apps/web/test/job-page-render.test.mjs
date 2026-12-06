@@ -565,27 +565,37 @@ test('an untouched job renders no trim note', () => {
   }
 });
 
-// ── demo songs (V3 Slice 0, migration 040): kept until 2099, so no countdown ──
-// The retention stub's formatExpiresIn returns 'in 24 hours'; the demo gate is the REAL
-// isDemoRow. A regular job with an expiry shows the countdown (so the negative below is
-// discriminating); a demo job with the SAME expiry shows none, and keeps the plan sentence.
-test('a job with an expiry says "This song’s audio is deleted in …"; a demo song (is_demo) does not', () => {
-  // Slice 1a: the line is the player's neutral Song info text (JobView's
-  // songInfoLines -> the Player's `songInfo` prop), so it is asserted there.
-  const expires_at = '2099-12-31T00:00:00Z';
-  const info = (job) => {
-    const html = renderJob(job);
+// ── no per-song deletion countdown (Jon, 2026-11-30: "remove 'deleted in 356 days' from every song") ──
+// The retention stub above still exports formatExpiresIn -> 'in 24 hours' as a TRAP: if JobView
+// ever imports it again, its output reads "in 24 hours" and the negatives below go red. Every
+// kind of song (Free 24 h, a paid library 40 days out, a demo kept to 2099, no expiry at all),
+// signed in and signed out, keeps the plan sentence and shows no countdown.
+test('no song shows "This song’s audio is deleted in …", signed in or out, Free, paid or demo', () => {
+  const H = 3600 * 1000;
+  const iso = (ms) => new Date(Date.now() + ms).toISOString();
+  const info = (job, signedIn) => {
+    globalThis.__playerProps = null;
+    shim.__seed([job, false, undefined]);
+    const html = renderToStaticMarkup(React.createElement(JobView, { id: job.id, signedIn }));
     assert.match(html, /data-testid="player"/, 'the job still reaches the done branch');
-    return globalThis.__playerProps.songInfo.join('\n');
+    assert.equal(globalThis.__playerProps.back.href, signedIn ? '/history' : '/', 'the signedIn prop reached JobView');
+    return { lines: globalThis.__playerProps.songInfo.join('\n'), html };
   };
-  assert.match(info({ ...DONE_JOB, expires_at }), /This song’s audio is deleted in 24 hours\./, 'the countdown must render for a regular job');
-  for (const job of [{ ...DONE_JOB, expires_at, is_demo: true }]) {
-    const lines = info(job);
-    assert.doesNotMatch(lines, /This song(’s audio)? is deleted/, 'a demo song must not read "deleted in ~27,000 days"');
-    assert.match(lines, /On Free, files are deleted after 24 hours/, 'only the countdown is hidden');
+  const jobs = [
+    ['free (24 h)', { ...DONE_JOB, expires_at: iso(23 * H) }],
+    ['paid (40 days)', { ...DONE_JOB, expires_at: iso(40 * 24 * H), is_demo: false }],
+    ['demo (2099)', { ...DONE_JOB, expires_at: '2099-12-31T00:00:00Z', is_demo: true }],
+    ['no expires_at', { ...DONE_JOB, expires_at: null }],
+  ];
+  for (const [name, job] of jobs) {
+    for (const signedIn of [true, false]) {
+      const { lines, html } = info(job, signedIn);
+      const ctx = `${name}, signed ${signedIn ? 'in' : 'out'}`;
+      assert.doesNotMatch(lines, /is deleted|deleted in|in 24 hours|\bin \d+ (days?|hours?|minutes?)\b|expired/i, `${ctx}: Song info has a countdown: ${lines}`);
+      assert.doesNotMatch(html, /deleted in|in 24 hours/i, `${ctx}: the page has a countdown`);
+      assert.match(lines, /On Free, files are deleted after 24 hours; on Pro and Studio they stay in your library\.$/, `${ctx}: the plan sentence stays, unchanged and last`);
+    }
   }
-  // is_demo: false (every job the API returns that is not a demo) keeps the countdown.
-  assert.match(info({ ...DONE_JOB, expires_at, is_demo: false }), /This song’s audio is deleted in 24 hours\./);
 });
 
 // ── P5.1 (Slice 1b): the song's title names it in the player and while it processes ──

@@ -16,7 +16,6 @@ import {
   DEMO_RETAINED_UNTIL,
   isDemoRow,
   presignTtlSec,
-  formatExpiresIn,
 } from '../src/lib/retention.ts';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -111,57 +110,8 @@ test('presignTtlSec: default nowMs is exactly the wall clock (mock timers, non-w
   }
 });
 
-// ---- formatExpiresIn ----
-test('formatExpiresIn: zero and negative -> expired', () => {
-  assert.equal(formatExpiresIn(NOW, NOW), 'expired');
-  assert.equal(formatExpiresIn(NOW - 1, NOW), 'expired');
-  assert.equal(formatExpiresIn(NOW - 5 * HOUR, NOW), 'expired');
-});
-
-test('formatExpiresIn: under a minute', () => {
-  assert.equal(formatExpiresIn(NOW + 1, NOW), 'in under a minute');
-  assert.equal(formatExpiresIn(NOW + 0.5, NOW), 'in under a minute');
-  assert.equal(formatExpiresIn(NOW + 59_999, NOW), 'in under a minute');
-});
-
-test('formatExpiresIn: minutes, singular and plural', () => {
-  assert.equal(formatExpiresIn(NOW + 60_000, NOW), 'in 1 minute');
-  assert.equal(formatExpiresIn(NOW + 119_999, NOW), 'in 1 minute');
-  assert.equal(formatExpiresIn(NOW + 2 * MIN, NOW), 'in 2 minutes');
-  assert.equal(formatExpiresIn(NOW + 59 * MIN + 59 * SEC, NOW), 'in 59 minutes');
-});
-
-test('formatExpiresIn: hours, singular and plural', () => {
-  assert.equal(formatExpiresIn(NOW + 60 * MIN, NOW), 'in 1 hour');
-  assert.equal(formatExpiresIn(NOW + 119 * MIN, NOW), 'in 1 hour');
-  assert.equal(formatExpiresIn(NOW + 2 * HOUR, NOW), 'in 2 hours');
-  assert.equal(formatExpiresIn(NOW + 24 * HOUR, NOW), 'in 24 hours');
-  assert.equal(formatExpiresIn(NOW + 47 * HOUR + 59 * MIN, NOW), 'in 47 hours');
-});
-
-test('formatExpiresIn: 48 h threshold switches to days (floor)', () => {
-  assert.equal(formatExpiresIn(NOW + 48 * HOUR, NOW), 'in 2 days');
-  assert.equal(formatExpiresIn(NOW + 49 * HOUR, NOW), 'in 2 days');
-  assert.equal(formatExpiresIn(NOW + 71 * HOUR, NOW), 'in 2 days');
-  assert.equal(formatExpiresIn(NOW + 72 * HOUR, NOW), 'in 3 days');
-  assert.equal(formatExpiresIn(NOW + 30 * 24 * HOUR, NOW), 'in 30 days');
-});
-
-test('formatExpiresIn: default nowMs is exactly the wall clock (mock timers)', () => {
-  const CLOCK = Date.UTC(2030, 5, 15, 12, 0, 0) + 500;
-  mock.timers.enable({ apis: ['Date'], now: CLOCK });
-  try {
-    assert.equal(formatExpiresIn(CLOCK), 'expired');
-    assert.equal(formatExpiresIn(CLOCK + 3 * HOUR), 'in 3 hours');
-    assert.equal(formatExpiresIn(CLOCK + 90 * SEC), 'in 1 minute');
-    assert.equal(formatExpiresIn(CLOCK + 30 * SEC), 'in under a minute');
-    assert.equal(formatExpiresIn(CLOCK - HOUR), 'expired');
-    assert.equal(formatExpiresIn(CLOCK + 2 * 24 * HOUR), 'in 2 days');
-    assert.equal(formatExpiresIn(CLOCK + 24 * HOUR + 30 * MIN), 'in 24 hours');
-  } finally {
-    mock.timers.reset();
-  }
-});
+// formatExpiresIn was removed (#602, Jon 2026-11-30: no per-song deletion countdown);
+// src/lib/retention.test.mjs pins that it is no longer exported.
 
 // ---- isDemoRow ----
 test('isDemoRow: only is_demo === true', () => {

@@ -462,7 +462,7 @@ test('demo: GET /api/jobs/:id serves a demo song past its expires_at; expiry rea
   const res = await call(routes.job, DEMO);
   assert.equal(res.status, 200, `demo answered ${res.status}: ${JSON.stringify(res.body).slice(0, 200)}`);
   assert.equal(new Date(res.body.expires_at).toISOString(), '2099-12-31T00:00:00.000Z');
-  assert.equal(res.body.is_demo, true, 'the player needs is_demo to hide "deleted in"');
+  assert.equal(res.body.is_demo, true, 'the player needs is_demo for the demo title and Song info line');
   // Slice 2a review F1: this fixture demo has no owner (user_id NULL) and the caller is signed
   // out, so its cut loop is NOT signed (it would be a 24 h WAV download). The owner's signed
   // loop URL is covered in demo-route-rules.test.mjs.

@@ -33,7 +33,7 @@ const WEB = join(dirname(fileURLToPath(import.meta.url)), '..');
 // withDom(), so the harness's global-pollution check does not see it appear.
 globalThis.__loopResultsMounts = [];
 const real = (p) => pathToFileURL(join(WEB, p)).href;
-async function loadLoopsView() {
+async function loadLoopsModule() {
   const cache = join(WEB, 'node_modules/.cache');
   mkdirSync(cache, { recursive: true });
   const outDir = mkdtempSync(join(cache, 'loops-view-'));
@@ -75,8 +75,9 @@ async function loadLoopsView() {
   assert.deepEqual(unknown, [], `LoopsView imports ${unknown.join(', ')}, which this loader does not map`);
   const out = join(outDir, 'LoopsView.mjs');
   writeFileSync(out, js);
-  return (await import(pathToFileURL(out).href)).default;
+  return import(pathToFileURL(out).href);
 }
+const loadLoopsView = async () => (await loadLoopsModule()).default;
 
 // ── fixtures: literal times, never recomputed with the module's helpers ────
 const NOW = Date.parse('2026-11-14T12:00:00.000Z');
@@ -158,7 +159,12 @@ test('nothing is auto-selected: the list renders and no job is fetched until a s
   });
 });
 
-test('24h: the list marks a song older than 24 hours as closed and a fresh one with its time left', async () => {
+// Jon, 2026-11-30: no per-song deletion countdown anywhere ("loops close in 22 hours" was one:
+// the loops window closes when the song's audio is deleted). The row says open or closed only.
+const clockText = (row) => row.querySelector('.lp-song-clock')?.textContent;
+const NO_COUNTDOWN = /close in|deleted|\bin \d[\d,]* (days?|hours?|minutes?)\b|in under a minute/i;
+
+test('24h: the list marks a song older than 24 hours as closed and a fresh one open, with no time left shown', async () => {
   const LoopsView = await loadLoopsView();
   const { deps } = harness({ songs: SONGS });
   await withDom(async (dom) => {
@@ -166,10 +172,12 @@ test('24h: the list marks a song older than 24 hours as closed and a fresh one w
     await settle(dom);
     const [fresh, old] = dom.findAll('[data-testid="lp-song"]');
     assert.equal(fresh.getAttribute('data-open'), 'true');
-    assert.match(fresh.textContent, /loops close in 22 hours/);
+    assert.equal(clockText(fresh), 'loops open');
+    assert.doesNotMatch(fresh.textContent, NO_COUNTDOWN);
     assert.match(fresh.textContent, /split 2 hours ago/);
     assert.equal(old.getAttribute('data-open'), 'false');
-    assert.match(old.textContent, /loops closed/);
+    assert.equal(clockText(old), 'loops closed');
+    assert.doesNotMatch(old.textContent, NO_COUNTDOWN);
     assert.match(old.textContent, /split 30 hours ago/);
   });
 });
@@ -369,7 +377,8 @@ test('library: a subscriber\'s song older than 24 hours is listed OPEN, by the s
     const paid = rows.find((r) => r.textContent.includes('my-song.mp3'));
     assert.ok(paid, 'the library entry is labelled by its file name');
     assert.equal(paid.getAttribute('data-open'), 'true');
-    assert.match(paid.textContent, /loops close in 40 days/);
+    assert.equal(clockText(paid), 'loops open', 'a paid song 40 days from deletion says only "loops open"');
+    assert.doesNotMatch(paid.textContent, NO_COUNTDOWN);
     // Free's browser-only old song keeps its 24-hour clock.
     const old = rows.find((r) => r.textContent.includes(OLD.slice(0, 8)));
     assert.equal(old.getAttribute('data-open'), 'false');
@@ -477,3 +486,171 @@ for (const chordsOff of [false, true]) {
     });
   });
 }
+
+// R2 (PR #602): with no countdown, "loops open" is the only signal, so an idle page must flip it to
+// "loops closed" at the deadline. One timer, to the next closing moment; a fake clock, no sleeps.
+function timerDeps(base, clock) {
+  const timers = [];
+  const deps = {
+    ...base,
+    now: () => clock.ms,
+    setTimer: (fn, ms) => {
+      const t = { fn, ms, live: true };
+      timers.push(t);
+      return () => {
+        t.live = false;
+      };
+    },
+  };
+  const live = () => timers.filter((t) => t.live);
+  return { deps, live };
+}
+const fire = async (dom, t) => {
+  t.live = false;
+  await dom.act(() => t.fn());
+  await settle(dom);
+};
+const SOON = 'dddddddd-4444-4444-8444-444444444444'; // split 23h ago: closes 1h from NOW
+
+test('idle page: "loops open" flips to "loops closed" at the closing moment, one timer at a time', async () => {
+  const LoopsView = await loadLoopsView();
+  const { deps: base } = harness();
+  const clock = { ms: NOW };
+  const songs = [
+    // Labelled, and found by label: an unlabelled row's id slice is design-audit wording (#613).
+    { id: FRESH, at: NOW - 2 * HOUR, label: `song ${FRESH}` }, // closes NOW + 22h
+    { id: SOON, at: NOW - 23 * HOUR, label: `song ${SOON}` }, // closes NOW + 1h
+    { id: OLD, at: NOW - 30 * HOUR, label: `song ${OLD}` }, // already closed: no timer for it
+  ];
+  const { deps, live } = timerDeps({ ...base, listSongs: () => songs }, clock);
+  await withDom(async (dom) => {
+    await dom.mount(React.createElement(LoopsView, { deps }));
+    await settle(dom);
+    const row = (id) => dom.findAll('[data-testid="lp-song"]').find((r) => r.querySelector('.lp-song-id').textContent === `song ${id}`);
+    assert.deepEqual(live().map((t) => t.ms), [HOUR], 'one timer, to the NEXT closing moment');
+    assert.equal(clockText(row(SOON)), 'loops open');
+
+    // A timer that fires a millisecond early changes nothing and re-arms for that millisecond.
+    clock.ms = NOW + HOUR - 1;
+    await fire(dom, live()[0]);
+    assert.equal(clockText(row(SOON)), 'loops open');
+    assert.deepEqual(live().map((t) => t.ms), [1]);
+
+    clock.ms = NOW + HOUR;
+    await fire(dom, live()[0]);
+    assert.equal(clockText(row(SOON)), 'loops closed', 'still "loops open" past the deadline');
+    assert.equal(row(SOON).getAttribute('data-open'), 'false');
+    assert.doesNotMatch(row(SOON).textContent, NO_COUNTDOWN);
+    assert.equal(clockText(row(FRESH)), 'loops open');
+    assert.deepEqual(live().map((t) => t.ms), [21 * HOUR], 'then one timer to the next song');
+
+    clock.ms = NOW + 22 * HOUR;
+    await fire(dom, live()[0]);
+    assert.equal(clockText(row(FRESH)), 'loops closed');
+    assert.deepEqual(live(), [], 'every song closed: no timer left');
+  });
+});
+
+test('idle page with a song OPEN: the list still flips "loops open" to "loops closed" at the deadline', async () => {
+  const LoopsView = await loadLoopsView();
+  const { deps: base } = harness();
+  const clock = { ms: NOW };
+  const songs = [{ id: SOON, at: NOW - 23 * HOUR, label: `song ${SOON}` }]; // closes NOW + 1h
+  const { deps, live } = timerDeps({ ...base, listSongs: () => songs }, clock);
+  await withDom(async (dom) => {
+    await dom.mount(React.createElement(LoopsView, { deps, initialJobId: SOON }));
+    await settle(dom);
+    const row = () => dom.find('[data-testid="lp-song"]');
+    assert.equal(clockText(row()), 'loops open');
+    assert.deepEqual(live().map((t) => t.ms), [HOUR], 'a timer is armed even while a song is open');
+    clock.ms = NOW + HOUR;
+    await fire(dom, live()[0]);
+    assert.equal(clockText(row()), 'loops closed', 'the open pane left the list saying "loops open" past the deadline');
+  });
+});
+
+test('idle page: the timer is cancelled on unmount', async () => {
+  const LoopsView = await loadLoopsView();
+  const { deps: base } = harness({ songs: SONGS });
+  const { deps, live } = timerDeps(base, { ms: NOW });
+  await withDom(async (dom) => {
+    await dom.mount(React.createElement(LoopsView, { deps }));
+    await settle(dom);
+    assert.deepEqual(live().map((t) => t.ms), [22 * HOUR]);
+    await dom.unmountAll();
+    assert.deepEqual(live(), [], 'a timer outlived the page');
+  });
+});
+
+test('idle page: a deadline past setTimeout\'s ceiling is reached in capped steps', async () => {
+  const LoopsView = await loadLoopsView();
+  const { deps: base } = harness();
+  const lib = { kind: 'ok', songs: [{ id: PAID_OLD, at: NOW - 10 * 24 * HOUR, expiresAtMs: NOW + 40 * 24 * HOUR }] };
+  const { deps, live } = timerDeps(libraryDeps(base, lib), { ms: NOW });
+  await withDom(async (dom) => {
+    await dom.mount(React.createElement(LoopsView, { deps }));
+    await settle(dom);
+    // 40 days is past 2^31 - 1 ms; an uncapped setTimeout would fire at once, and keep firing.
+    assert.deepEqual(live().map((t) => t.ms), [2 ** 31 - 1]);
+  });
+});
+
+test('idle page: the production timer (no setTimer injected) is setTimeout, and its cancel clears it', async (t) => {
+  const { scheduleTimer, MAX_TIMER_MS } = await loadLoopsModule();
+  assert.equal(MAX_TIMER_MS, 2 ** 31 - 1);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const ran = [];
+  scheduleTimer(() => ran.push('a'), 1000);
+  const cancel = scheduleTimer(() => ran.push('b'), 1000);
+  cancel();
+  t.mock.timers.tick(999);
+  assert.deepEqual(ran, []);
+  t.mock.timers.tick(1);
+  assert.deepEqual(ran, ['a'], 'the timer did not run at its delay, or the cancel did not clear it');
+});
+
+// R3 (PR #602): every test above injects `setTimer`, so the default seam (`deps.setTimer ?? scheduleTimer`)
+// in LoopsView itself was never run. Here nothing is injected: the page's own global setTimeout, replaced
+// inside the harness by a manual queue (withDom installs the window's timers, so node's mock clock cannot
+// reach them), must flip the idle page. No sleeps, no wall-clock bounds.
+test('idle page: with NO setTimer injected, the mounted view flips "loops open" to "loops closed" via the default setTimeout', async () => {
+  const LoopsView = await loadLoopsView();
+  const { deps: base } = harness();
+  const clock = { ms: NOW };
+  const deps = { ...base, listSongs: () => [{ id: SOON, at: NOW - 23 * HOUR, label: `song ${SOON}` }], now: () => clock.ms };
+  assert.equal('setTimer' in deps, false, 'this test must exercise the default seam');
+  await withDom(async (dom) => {
+    // React's scheduler captures setTimeout when it first loads: load it before the swap.
+    await dom.act(() => {});
+    const queue = [];
+    const savedSet = Object.getOwnPropertyDescriptor(globalThis, 'setTimeout');
+    const savedClear = Object.getOwnPropertyDescriptor(globalThis, 'clearTimeout');
+    Object.defineProperty(globalThis, 'setTimeout', {
+      ...savedSet,
+      value: (fn, ms) => queue.push({ fn, ms, live: true }),
+    });
+    Object.defineProperty(globalThis, 'clearTimeout', {
+      ...savedClear,
+      value: (id) => {
+        if (queue[id - 1]) queue[id - 1].live = false;
+      },
+    });
+    const live = () => queue.filter((q) => q.live);
+    try {
+      await dom.mount(React.createElement(LoopsView, { deps }));
+      await settle(dom);
+      const row = () => dom.findAll('[data-testid="lp-song"]').find((r) => r.querySelector('.lp-song-id').textContent === `song ${SOON}`);
+      assert.equal(clockText(row()), 'loops open');
+      assert.deepEqual(live().map((q) => q.ms), [HOUR], 'the default seam armed one timer, to the closing moment');
+
+      clock.ms = NOW + HOUR;
+      await fire(dom, live()[0]);
+      assert.equal(clockText(row()), 'loops closed', 'the default timer never flipped the page');
+      assert.equal(row().getAttribute('data-open'), 'false');
+      assert.deepEqual(live(), [], 'every song closed: no timer left');
+    } finally {
+      Object.defineProperty(globalThis, 'setTimeout', savedSet);
+      Object.defineProperty(globalThis, 'clearTimeout', savedClear);
+    }
+  });
+});

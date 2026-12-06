@@ -9,7 +9,7 @@
 // is deleted a song stays as an EXPIRED row (title, BPM · key, "Audio expired") with a Re-make
 // (a link: one tap, uses one of your songs) or "Upload again" (an upload). Search on title
 // (and artist, for the demo songs only); sort by Recent (last opened on this browser, else
-// created) / Newest / A–Z.
+// created) / A–Z (design audit #11 dropped Newest).
 //
 // Pure and free of `@/` imports so src/lib/library.test.mjs can load it directly.
 import { jobLabel, shortSource } from './job-label.ts';
@@ -185,18 +185,19 @@ export function filterSongs(songs: readonly ListedSong[], query: string): Listed
   return songs.filter((s) => words.every((w) => s.searchText.includes(w)));
 }
 
-export type SortMode = 'recent' | 'newest' | 'az';
-export const SORT_LABELS: Readonly<Record<SortMode, string>> = { recent: 'Recent', newest: 'Newest', az: 'A–Z' };
+// Design audit 2026-11-30, #11: no "Newest" (by created) beside Recent (by last opened); a user
+// could not tell the two apart.
+export type SortMode = 'recent' | 'az';
+export const SORT_LABELS: Readonly<Record<SortMode, string>> = { recent: 'Recent', az: 'A–Z' };
 
 /**
  * Recent: by when the song was last OPENED on this browser (the /jobs/[id] marker), falling
- * back to when it was made, newest first. Newest: by when it was made. A–Z: by title.
+ * back to when it was made, newest first. A–Z: by title.
  * Expired rows have no job id, so for them Recent is when they were made.
  */
 export function sortSongs(songs: readonly ListedSong[], mode: SortMode, lastOpened: Readonly<Record<string, number>> = {}): ListedSong[] {
   const out = songs.slice();
   if (mode === 'az') return out.sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: 'base' }) || b.createdAtMs - a.createdAtMs);
-  if (mode === 'newest') return out.sort((a, b) => b.createdAtMs - a.createdAtMs);
   const at = (s: ListedSong) => {
     const opened = s.id ? lastOpened[s.id] : undefined;
     return typeof opened === 'number' && Number.isFinite(opened) ? Math.max(opened, s.createdAtMs) : s.createdAtMs;
@@ -244,7 +245,10 @@ export const UPLOAD_AGAIN_LABEL = 'Upload again';
 export const UPLOAD_AGAIN_MSG = 'This song was an upload. Upload the file again to play it.';
 export const REMOVE_NOTE = 'Its link, title, BPM and key are deleted. This can’t be undone.';
 
-/** The retention sentence under the page heading. Free's 24 h stays exact (PB-1). */
-export const LIBRARY_NOTE_SIGNED_IN =
-  'On Free, a song’s audio, stems, loops and chord file are deleted 24 hours after you start it. Its title, BPM and key stay in your library until you remove the song or delete your account, and you can re-make it. On Pro and Studio, songs you start while signed in keep their audio while you are subscribed, and for 30 days after your plan ends.';
+/**
+ * The retention line under the page heading (design audit 2026-11-30, #1). Free's 24 h stays
+ * exact (PB-1). One line only: the full policy (what is kept, Pro and Studio's 30 days) is on
+ * /help (components/landing/faq.tsx) and /pricing (lib/pricing-copy.ts RETENTION).
+ */
+export const LIBRARY_NOTE_SIGNED_IN = 'On Free, audio is deleted after 24 hours. Download what you want to keep.';
 export const LIBRARY_NOTE_SIGNED_OUT = 'Files are deleted after 24 hours.';

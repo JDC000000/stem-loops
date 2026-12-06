@@ -189,7 +189,8 @@ test('#594 /loops signed out: no GET /api/library, no console error; this browse
         const rows = dom.findAll('[data-testid="lp-song"]');
         assert.equal(rows.length, 1, "this browser's song is listed signed out");
         assert.match(rows[0].textContent, /aaaaaaaa/);
-        assert.doesNotMatch(dom.find('.lp-foot').textContent, /stay in your song library/, 'signed-out footer');
+        // #609 (#15): the footer is the rights line only, in every state; no library promise (#344).
+        assert.equal(dom.find('.lp-foot').textContent.replace(/\s+/g, ' ').trim(), 'Splitting a song does not change who owns it; see the terms.', 'signed-out footer');
         await dom.unmountAll();
       });
       assert.deepEqual(w.calls, []);
@@ -213,7 +214,9 @@ test('#594 /loops signed in (session cookie): the library is read and its songs 
         const lib = rows.find((r) => r.textContent.includes('My Library Song'));
         assert.ok(lib, "the signed-in user's library song is listed");
         assert.equal(lib.getAttribute('data-open'), 'true', 'by the server deadline');
-        assert.match(dom.find('.lp-foot').textContent, /stay in your song library/, 'signed-in footer');
+        // #609 (#15): the library read is proven by the library row above; the footer makes no
+        // library promise in any state.
+        assert.equal(dom.find('.lp-foot').textContent.replace(/\s+/g, ' ').trim(), 'Splitting a song does not change who owns it; see the terms.', 'signed-in footer');
         await dom.unmountAll();
       });
       assert.deepEqual(w.calls.map((c) => c.url), ['/api/library']);

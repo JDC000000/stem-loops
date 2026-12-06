@@ -174,8 +174,12 @@ for (const [font, extra] of [['system font', ''], ['wider labels', WIDER]]) {
           assert.ok(it.w >= 44 - 0.01 && it.h >= 44 - 0.01, `${c.name}: "${it.text}" is ${it.w}x${it.h}, under 44x44`);
           assert.ok(it.l >= -0.5 && it.r <= m.vw + 0.5, `${c.name}: "${it.text}" is off-screen`);
         }
-        if (m.items.some((it) => it.t >= m.wm.b - 0.5)) wrapped++;
+        assert.ok(m.items.every((it) => it.t >= m.wm.t - 0.5), `${c.name}: a nav item sits above the wordmark (wrap-reverse)`);
+        if (m.items.every((it) => it.t >= m.wm.b - 0.5)) wrapped++;
       }
+      // Wider labels cannot fit beside the wordmark: the nav must wrap BELOW it (wrap-reverse would put it above).
+      // At 320px the wider labels do not fit beside it in some cases (6 of 8 today); at 340px they all fit.
+      if (font === 'wider labels' && width === 320) assert.ok(wrapped > 0, `320px, wider labels: the nav never wrapped under the wordmark (${wrapped}/${CASES.length})`);
     });
   }
 }
@@ -212,6 +216,7 @@ test('the 320px band is exactly max-width 359px: 6px item padding at 359px and a
     for (const [width, pad] of [[320, '6px 6px'], [359, '6px 6px'], [360, '10px 10px']]) {
       const m = await measure(browser, shipped, width, c);
       for (const it of m.items) assert.equal(it.pad, pad, `${c.name}: "${it.text}" padding at ${width}px`);
+      assert.equal(m.wmPad, width === 360 ? 8 : 0, `${c.name}: wordmark horizontal padding at ${width}px`);
     }
   }
 });

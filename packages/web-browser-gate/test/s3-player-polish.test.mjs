@@ -452,9 +452,14 @@ for (const vp of [[318, 568], [320, 568], [375, 667], [360, 740]]) {
 // letter-spacing stands in for it (0.8px on 11 characters: about 9px, ~8% wider than this box's font). The row must stay one line (Reset beside +), inside the
 // menu, the value unclipped (the stepper inside its box), no target covering another (−, the
 // value, +, Reset: #596), and the menu must still fit 318x568 with no scroll.
-test('QA-03 ⋯ menu @ 318x568, "Capo 6" with a wider font: one row, nothing clipped, menu fits', async () => {
+// 1.1px (#593 R8, fable B1): since the #596 fold the row fits at 0.8px even when it may wrap,
+// so 0.8px no longer pins the row's no-wrap rule. At 1.1px (~10% wider) a wrapping row drops
+// Reset to a second line (measured: Reset at x 19-76 under the stepper); with no-wrap it stays
+// beside + with ~6px to spare. 1.2px overflows the stepper by 1px, so 1.1 is the widest case.
+const CAPO_SPACINGS = process.env.POLISH_GATE_SPACING ? [Number(process.env.POLISH_GATE_SPACING)] : [0.8, 1.1];
+for (const SPACING of CAPO_SPACINGS) {
+test(`QA-03 ⋯ menu @ 318x568, "Capo 6" with a wider font (${SPACING}px letter-spacing): one row, nothing clipped, menu fits`, async () => {
   assert.ok(browser && built, 'setup test did not run or failed');
-  const SPACING = Number(process.env.POLISH_GATE_SPACING ?? 0.8);
   const { ctx, page, errors } = await open(browser, built, [318, 568], { signedIn: true });
   try {
     await page.click('[data-testid="player-more"]');
@@ -489,6 +494,7 @@ test('QA-03 ⋯ menu @ 318x568, "Capo 6" with a wider font: one row, nothing cli
     await ctx.close();
   }
 });
+}
 
 // The full menu (760px tall and up: most phones in portrait, desktop) keeps the long label on
 // its own row under the stepper: never "Reset", never both labels ("…chordsReset").

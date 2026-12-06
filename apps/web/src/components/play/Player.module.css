@@ -675,7 +675,7 @@
      "Reset" (its accessible name stays the long one), so transposing adds no row. The
      row never wraps: at "Capo 6" (the widest value) a phone font a little wider than the
      gate's would otherwise push Reset under the stepper and the menu off a 568px screen
-     (gate: "Capo 6 with a wider font", 318px wide). */
+     (gate: "Capo 6 with a wider font", 318px wide, the 1.1px case). */
   .menuGroup[data-testid='transpose-group'] { flex-wrap: nowrap; }
   /* #596: with nowrap the row's only give was the stepper shrinking under its content, so
      at "Capo 6" with a ~8% wider font (318px) "+" ran 2.8px into "Reset" and the stepper

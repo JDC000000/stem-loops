@@ -1,0 +1,347 @@
+// REAL-BROWSER GATE: set list rows on a phone (design audit #7, 2026-11-30).
+//
+// Before: every row of an account's own list carried a drag handle plus three 44 px buttons
+// (↑ ↓ ×). They took more than half the row at 390 wide, so "Rick Astley - Never Gonna Give You
+// Up" wrapped to three lines. Now the rows are read-only until "Edit".
+// This renders the REAL SetListView (src/components/setlists/SetListView.tsx) with the real CSS
+// in real Chromium, its GET /api/set-lists/<id> answered here, at 390x844 and 320x568 (touch),
+// and checks that:
+//   * by default a row has no button and no handle; the long title takes most of the row and
+//     at most two lines; the row number is visible; every row is a >= 44 px target;
+//   * "Edit" is on the first screen and >= 44 px tall;
+//   * after "Edit" (keyboard: focus + Enter), focus is still on the button, which now reads
+//     "Done"; every row has a >= 44x44 handle and ↑ ↓ × buttons inside the row; no title is a
+//     link; a status chip never runs under the ↑ button, and a clipped chip label ends in a real
+//     ellipsis (at 320 it must be clipped, so the check is not vacuous);
+//   * × then a second tap on the same spot leaves exactly one "Removed …" row with a >= 44 px
+//     Undo inside it and no other song gone; Undo by keyboard puts the song back;
+//   * after "Done" the controls are gone and focus is still on the button;
+//   * the page never scrolls sideways;
+//   * (separate case, 320x568) Rename and Edit wrap at 200 % page zoom, and a long title with no
+//     spaces in the "Removed …" row breaks inside its column, never under Undo.
+// It FAILS (never skips) when Chromium or the page is missing.
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const require = createRequire(import.meta.url);
+const { chromium } = require('playwright');
+const esbuild = require('esbuild');
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const WEB = resolve(process.env.CHORD_GATE_SRC ?? join(HERE, '../../../apps/web'));
+const LIST = '3f2b8c1e-5a4d-4e6f-8a9b-0c1d2e3f4a5b';
+const RICK = 'Rick Astley - Never Gonna Give You Up';
+const ITEMS = [
+  { item_id: 'a0000000-0000-4000-8000-000000000001', position: 0, source: 'link', title: RICK, state: 'ready', job_id: 'j1' },
+  { item_id: 'a0000000-0000-4000-8000-000000000002', position: 1, source: 'link', title: 'Creep', state: 'expired', job_id: null },
+  { item_id: 'a0000000-0000-4000-8000-000000000003', position: 2, source: 'upload', title: 'my-take.wav', state: 'ready', job_id: 'j3' },
+];
+
+let browser;
+let built;
+test('Chromium launches and the real SetListView bundles', async () => {
+  const res = await esbuild.build({
+    stdin: {
+      contents: `
+        import React from 'react';
+        import { createRoot } from 'react-dom/client';
+        import { SetListView } from './src/components/setlists/SetListView.tsx';
+        import './src/app/globals.css';
+        // The Undo window never ends here (review R3 of #611): the real 6 s timer made this gate
+        // flake (1 run in 5) when a slow run let it fire mid-check. The production setTimeout
+        // default is pinned in apps/web/test/set-lists-edit-mode.test.mjs ("production timer").
+        const NEVER = () => () => {};
+        createRoot(document.getElementById('root')).render(React.createElement(SetListView, { id: ${JSON.stringify(LIST)}, schedule: NEVER }));`,
+      resolveDir: WEB,
+      loader: 'js',
+    },
+    bundle: true,
+    write: false,
+    outdir: 'out',
+    format: 'iife',
+    jsx: 'automatic',
+    tsconfig: join(WEB, 'tsconfig.json'),
+    define: { 'process.env.NODE_ENV': '"production"' },
+    loader: { '.woff2': 'dataurl', '.woff': 'dataurl', '.svg': 'dataurl', '.png': 'dataurl' },
+    logLevel: 'silent',
+  });
+  const js = res.outputFiles.find((f) => f.path.endsWith('.js'));
+  assert.ok(js, 'esbuild produced no JS');
+  built = { js: js.text, css: res.outputFiles.find((f) => f.path.endsWith('.css'))?.text ?? '' };
+  browser = await chromium.launch();
+  assert.ok(browser.isConnected());
+});
+
+/** Measure every row: title lines and width, buttons, handle, row number. */
+const measure = () => {
+  const rows = [...document.querySelectorAll('[data-testid="set-item"]')].map((li) => {
+    const t = li.querySelector('[class*="rowTitle"]');
+    const cs = getComputedStyle(t);
+    const lh = parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.2;
+    const lr = li.getBoundingClientRect();
+    const tr = t.getBoundingClientRect();
+    const pos = li.querySelector('[class*="pos"]');
+    const handle = li.querySelector('[data-testid="set-drag"]');
+    const chip = li.querySelector('[data-testid="set-item-state"]');
+    const box = (el) => { const r = el.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height, r: r.right, b: r.bottom }; };
+    return {
+      title: t.textContent,
+      lines: Math.round(tr.height / lh),
+      titleW: tr.width,
+      row: box(li),
+      posVisible: !!pos && getComputedStyle(pos).display !== 'none' && pos.getBoundingClientRect().width > 0,
+      buttons: [...li.querySelectorAll('button')].map((b) => ({ text: b.textContent, ...box(b) })),
+      handle: handle ? box(handle) : null,
+      chip: chip ? box(chip) : null,
+      chipClip: chip ? (() => {
+        const t = chip.firstElementChild;
+        const tcs = t ? getComputedStyle(t) : null;
+        return {
+          chipOverflows: chip.scrollWidth > chip.clientWidth + 1,
+          textClipped: !!t && t.scrollWidth > t.clientWidth + 1,
+          textOverflow: tcs?.textOverflow ?? null,
+          overflow: tcs?.overflowX ?? null,
+        };
+      })() : null,
+      links: li.querySelectorAll('a').length,
+    };
+  });
+  const edit = document.querySelector('[data-testid="set-edit"]');
+  return {
+    rows,
+    edit: edit ? { text: edit.textContent, focused: document.activeElement === edit, ...(() => { const r = edit.getBoundingClientRect(); return { h: r.height, b: r.bottom }; })() } : null,
+    docOver: document.scrollingElement.scrollWidth - innerWidth,
+    vh: innerHeight,
+  };
+};
+
+for (const [w, h] of [[390, 844], [320, 568]]) {
+  test(`#7 set list rows @ ${w}x${h}: read-only by default (title at most 2 lines); Edit shows 44px controls; focus stays on Edit/Done`, async () => {
+    assert.ok(browser && built, 'setup test did not run or failed');
+    const ctx = await browser.newContext({ viewport: { width: w, height: h }, isMobile: true, hasTouch: true });
+    const page = await ctx.newPage();
+    const errors = [];
+    page.on('pageerror', (e) => errors.push(String(e)));
+    await page.route('**/*', async (route) => {
+      const u = new URL(route.request().url());
+      if (u.hostname !== 'gate.test') return route.abort();
+      if (u.pathname === '/')
+        return route.fulfill({ contentType: 'text/html', body:
+          '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
+          '<link rel="stylesheet" href="/out.css"></head><body><div id="root"></div><script src="/out.js"></script></body></html>' });
+      if (u.pathname === '/out.js') return route.fulfill({ contentType: 'text/javascript', body: built.js });
+      if (u.pathname === '/out.css') return route.fulfill({ contentType: 'text/css', body: built.css });
+      if (u.pathname === `/api/set-lists/${LIST}` && route.request().method() === 'GET')
+        return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ list: { id: LIST, name: 'JAMS', is_demo: false, items: ITEMS } }) });
+      return route.fulfill({ status: 404, body: '' });
+    });
+    const f = [];
+    const tag = `${w}x${h}`;
+    try {
+      await page.goto('http://gate.test/');
+      await page.waitForSelector('[data-testid="set-item"]', { timeout: 30000 });
+      await page.evaluate(() => document.fonts.ready);
+      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+
+      // Read mode.
+      const r = await page.evaluate(measure);
+      if (r.rows.length !== 3) f.push(`${tag}: ${r.rows.length} rows rendered, want 3`);
+      const rick = r.rows.find((x) => x.title === RICK);
+      if (!rick) f.push(`${tag}: the long title is not listed`);
+      else {
+        if (rick.lines > 2) f.push(`${tag}: read mode: "${RICK}" runs to ${rick.lines} lines, want at most 2`);
+        if (rick.titleW < rick.row.w * 0.6) f.push(`${tag}: read mode: the title gets ${rick.titleW.toFixed(0)}px of a ${rick.row.w.toFixed(0)}px row`);
+      }
+      for (const x of r.rows) {
+        if (x.buttons.length) f.push(`${tag}: read mode: "${x.title}" has buttons ${JSON.stringify(x.buttons.map((b) => b.text))}`);
+        if (x.handle) f.push(`${tag}: read mode: "${x.title}" has a drag handle`);
+        if (!x.posVisible) f.push(`${tag}: read mode: "${x.title}" shows no row number`);
+        if (x.row.h < 44) f.push(`${tag}: read mode: "${x.title}" row is ${x.row.h.toFixed(1)}px tall`);
+      }
+      if (!r.edit || r.edit.text !== 'Edit') f.push(`${tag}: no "Edit" button (${JSON.stringify(r.edit)})`);
+      else {
+        if (r.edit.h < 44) f.push(`${tag}: "Edit" is ${r.edit.h.toFixed(1)}px tall`);
+        if (r.edit.b > r.vh) f.push(`${tag}: "Edit" is below the first screen (bottom ${r.edit.b.toFixed(0)} of ${r.vh})`);
+      }
+      if (r.docOver > 0) f.push(`${tag}: read mode: the page scrolls sideways by ${r.docOver}px`);
+      await page.screenshot({ path: process.env.SET_LIST_SHOTS ? join(process.env.SET_LIST_SHOTS, `${tag}-read.png`) : undefined });
+
+      // Edit mode, from the keyboard.
+      await page.focus('[data-testid="set-edit"]');
+      await page.keyboard.press('Enter');
+      await page.waitForSelector('[data-testid="set-drag"]', { timeout: 5000 });
+      const e = await page.evaluate(measure);
+      if (!e.edit || e.edit.text !== 'Done' || !e.edit.focused) f.push(`${tag}: after Edit, want focus on "Done" (${JSON.stringify(e.edit)})`);
+      for (const x of e.rows) {
+        const texts = x.buttons.map((b) => b.text).join('');
+        if (texts !== '↑↓×') f.push(`${tag}: edit mode: "${x.title}" buttons are "${texts}", want ↑↓×`);
+        for (const b of x.buttons) {
+          if (b.w < 44 || b.h < 44) f.push(`${tag}: edit mode: "${x.title}" ${b.text} is ${b.w.toFixed(1)}x${b.h.toFixed(1)}`);
+          if (b.x < x.row.x - 0.5 || b.r > x.row.r + 0.5) f.push(`${tag}: edit mode: "${x.title}" ${b.text} sticks out of its row`);
+        }
+        if (x.chip && x.buttons.length && x.chip.r > x.buttons[0].x + 0.5) f.push(`${tag}: edit mode: "${x.title}" status chip runs under the ↑ button (${x.chip.r.toFixed(1)} > ${x.buttons[0].x.toFixed(1)})`);
+        if (x.links) f.push(`${tag}: edit mode: "${x.title}" is still a link`);
+        if (x.chipClip) {
+          // The label must shorten with a real ellipsis: the element that clips is the one with
+          // text-overflow: ellipsis (review R1 of #611: the inline-flex chip hard-clipped).
+          if (x.chipClip.chipOverflows) f.push(`${tag}: edit mode: "${x.title}" chip clips its label itself (no ellipsis possible)`);
+          if (x.chipClip.textClipped && (x.chipClip.textOverflow !== 'ellipsis' || x.chipClip.overflow !== 'hidden'))
+            f.push(`${tag}: edit mode: "${x.title}" chip label is clipped without an ellipsis (${JSON.stringify(x.chipClip)})`);
+          if (w === 320 && !x.chipClip.textClipped) f.push(`${tag}: edit mode: "${x.title}" chip label was expected to need the ellipsis at 320 (check is vacuous)`);
+        }
+        if (!x.handle || x.handle.w < 44 || x.handle.h < 44) f.push(`${tag}: edit mode: "${x.title}" handle ${JSON.stringify(x.handle)}`);
+        if (x.row.r > w + 0.5) f.push(`${tag}: edit mode: "${x.title}" row ends at ${x.row.r.toFixed(1)}px`);
+      }
+      if (e.docOver > 0) f.push(`${tag}: edit mode: the page scrolls sideways by ${e.docOver}px`);
+      const editLines = e.rows.find((x) => x.title === RICK)?.lines;
+      await page.screenshot({ path: process.env.SET_LIST_SHOTS ? join(process.env.SET_LIST_SHOTS, `${tag}-edit.png`) : undefined });
+
+      // × then a second tap on the same spot: Undo now sits where × was and the list does not
+      // shift, so the second tap never takes out another song (review R1 of #611).
+      const xBox = await page.locator('[data-testid="set-item"]').nth(1).locator('[data-remove]').boundingBox();
+      await page.touchscreen.tap(xBox.x + xBox.width / 2, xBox.y + xBox.height / 2);
+      await page.waitForSelector('[data-testid="set-undo"]', { timeout: 5000 });
+      await page.touchscreen.tap(xBox.x + xBox.width / 2, xBox.y + xBox.height / 2);
+      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+      const u = await page.evaluate(() => {
+        const ph = document.querySelector('[data-testid="set-item-removed"]');
+        const b = document.querySelector('[data-testid="set-undo"]');
+        const pr = ph?.getBoundingClientRect();
+        const br = b?.getBoundingClientRect();
+        return {
+          removed: [...document.querySelectorAll('[data-testid="set-item-removed"]')].map((e) => e.textContent),
+          rows: document.querySelectorAll('[data-testid="set-item"]').length,
+          undo: br ? { w: br.width, h: br.height, x: br.x, r: br.right, y: br.y, b: br.bottom } : null,
+          row: pr ? { x: pr.x, r: pr.right, y: pr.y, b: pr.bottom } : null,
+          docOver: document.scrollingElement.scrollWidth - innerWidth,
+        };
+      });
+      if (JSON.stringify(u.removed) !== JSON.stringify(['Removed “Creep”.Undo'])) f.push(`${tag}: after × and a second tap, removed rows are ${JSON.stringify(u.removed)}`);
+      if (u.rows !== 2) f.push(`${tag}: after × and a second tap, ${u.rows} song rows are left, want 2`);
+      if (!u.undo || u.undo.w < 44 || u.undo.h < 44) f.push(`${tag}: Undo is ${JSON.stringify(u.undo)}`);
+      else if (Math.abs(u.undo.r - (xBox.x + xBox.width)) > 1) f.push(`${tag}: Undo is not where × was (right edge ${u.undo.r.toFixed(1)} vs ${(xBox.x + xBox.width).toFixed(1)})`);
+      else if (u.undo.x < u.row.x - 0.5 || u.undo.r > u.row.r + 0.5 || u.undo.y < u.row.y - 0.5 || u.undo.b > u.row.b + 0.5) f.push(`${tag}: Undo sticks out of its row`);
+      if (u.docOver > 0) f.push(`${tag}: with Undo shown the page scrolls sideways by ${u.docOver}px`);
+      await page.screenshot({ path: process.env.SET_LIST_SHOTS ? join(process.env.SET_LIST_SHOTS, `${tag}-undo.png`) : undefined });
+      // Undo from the keyboard puts it back.
+      await page.focus('[data-testid="set-undo"]');
+      await page.keyboard.press('Enter');
+      await page.waitForSelector('[data-testid="set-undo"]', { state: 'detached', timeout: 5000 });
+      if ((await page.locator('[data-testid="set-item"]').count()) !== 3) f.push(`${tag}: Undo did not put the song back`);
+
+      // Done.
+      await page.focus('[data-testid="set-edit"]');
+      await page.keyboard.press('Enter');
+      await page.waitForSelector('[data-testid="set-drag"]', { state: 'detached', timeout: 5000 });
+      const d = await page.evaluate(measure);
+      if (!d.edit || d.edit.text !== 'Edit' || !d.edit.focused) f.push(`${tag}: after Done, want focus on "Edit" (${JSON.stringify(d.edit)})`);
+      if (d.rows.some((x) => x.buttons.length || x.handle)) f.push(`${tag}: after Done, a row still has controls`);
+      if (errors.length) f.push(`${tag}: page errors: ${errors.join(' | ')}`);
+      // For the PR body: how many lines the long title takes in each mode.
+      process.stdout.write(`# ${tag}: "${RICK}" read=${rick?.lines} lines, edit=${editLines} lines\n`);
+    } finally {
+      await ctx.close();
+    }
+    assert.deepEqual(f, []);
+  });
+}
+
+// Two layout rules only a narrow phone shows (review R2 of #611, mutants C3 and C5):
+//   * `.headActions { flex-wrap: wrap }`: Rename and Edit/Done wrap instead of running off the
+//     screen. At 320 px they fit side by side at 100 %, so the check runs at Chrome-on-Android's
+//     accessibility Page zoom of 200 % (CSS zoom 2 on <html>; a 160 CSS px layout), where they do not.
+//   * `.removedText { overflow-wrap: anywhere }`: a long title with no spaces or hyphens (a file name) in the
+//     "Removed …" row breaks inside its column; it never runs under Undo or off the row.
+const LONG_FILE = 'my_very_long_upload_file_name_with_no_spaces_or_hyphens_at_all_final_mix.wav';
+test('#7 @ 320x568: Rename and Edit/Done wrap at 200 % page zoom; a long unbroken title in the Removed row stays in its row', async () => {
+  assert.ok(browser && built, 'setup test did not run or failed');
+  const ctx = await browser.newContext({ viewport: { width: 320, height: 568 }, isMobile: true, hasTouch: true });
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(String(e)));
+  const items = [ITEMS[0], { ...ITEMS[2], item_id: 'a0000000-0000-4000-8000-000000000004', title: LONG_FILE }];
+  await page.route('**/*', async (route) => {
+    const u = new URL(route.request().url());
+    if (u.hostname !== 'gate.test') return route.abort();
+    if (u.pathname === '/')
+      return route.fulfill({ contentType: 'text/html', body:
+        '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
+        '<link rel="stylesheet" href="/out.css"></head><body><div id="root"></div><script src="/out.js"></script></body></html>' });
+    if (u.pathname === '/out.js') return route.fulfill({ contentType: 'text/javascript', body: built.js });
+    if (u.pathname === '/out.css') return route.fulfill({ contentType: 'text/css', body: built.css });
+    if (u.pathname === `/api/set-lists/${LIST}` && route.request().method() === 'GET')
+      return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ list: { id: LIST, name: 'JAMS', is_demo: false, items } }) });
+    return route.fulfill({ status: 404, body: '' });
+  });
+  const f = [];
+  const settle = () => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  try {
+    await page.goto('http://gate.test/');
+    await page.waitForSelector('[data-testid="set-item"]', { timeout: 30000 });
+    await page.evaluate(() => document.fonts.ready);
+
+    // C5: Edit, × on the long file name; the Removed row's text breaks inside its column.
+    await page.focus('[data-testid="set-edit"]');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('[data-testid="set-drag"]', { timeout: 5000 });
+    await page.locator(`[data-item="${items[1].item_id}"] [data-remove]`).click();
+    await page.waitForSelector('[data-testid="set-undo"]', { timeout: 5000 });
+    await settle();
+    const rm = await page.evaluate(() => {
+      const li = document.querySelector('[data-testid="set-item-removed"]');
+      const t = li.querySelector('[class*="removedText"]');
+      const b = li.querySelector('[data-testid="set-undo"]');
+      const lr = li.getBoundingClientRect();
+      const br = b.getBoundingClientRect();
+      const range = document.createRange();
+      range.selectNodeContents(t);
+      const ink = range.getBoundingClientRect();
+      return {
+        text: t.textContent,
+        textOver: t.scrollWidth - t.clientWidth,
+        inkRight: ink.right,
+        undoX: br.x,
+        rowRight: lr.right,
+        undoInRow: br.x >= lr.x - 0.5 && br.right <= lr.right + 0.5,
+        docOver: document.scrollingElement.scrollWidth - innerWidth,
+      };
+    });
+    if (rm.text !== `Removed “${LONG_FILE}”.`) f.push(`removed row reads ${JSON.stringify(rm.text)}`);
+    if (rm.textOver > 1) f.push(`the long title overflows its column by ${rm.textOver}px (no break inside the word)`);
+    if (rm.inkRight > rm.undoX + 0.5) f.push(`the long title runs under Undo (text ends ${rm.inkRight.toFixed(1)}, Undo starts ${rm.undoX.toFixed(1)})`);
+    if (!rm.undoInRow) f.push('Undo sticks out of the Removed row');
+    if (rm.docOver > 0) f.push(`with the long Removed row the page scrolls sideways by ${rm.docOver}px`);
+
+    // C3: Undo, Done, then 200 % page zoom in read mode.
+    await page.locator('[data-testid="set-undo"]').click();
+    await page.focus('[data-testid="set-edit"]');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('[data-testid="set-drag"]', { state: 'detached', timeout: 5000 });
+    await page.evaluate(() => { document.documentElement.style.zoom = '2'; });
+    await settle();
+    const hd = await page.evaluate(() => {
+      const box = document.querySelector('[class*="headActions"]');
+      return {
+        buttons: [...box.querySelectorAll('button')].map((b) => { const r = b.getBoundingClientRect(); return { text: b.textContent, r: r.right, y: r.y }; }),
+        boxOver: box.scrollWidth - box.clientWidth,
+        docOver: document.scrollingElement.scrollWidth - document.scrollingElement.clientWidth,
+      };
+    });
+    if (JSON.stringify(hd.buttons.map((b) => b.text)) !== JSON.stringify(['Rename', 'Edit'])) f.push(`head buttons are ${JSON.stringify(hd.buttons.map((b) => b.text))}`);
+    if (hd.boxOver > 1) f.push(`at 200 % zoom Rename and Edit overflow their box by ${hd.boxOver}px (they must wrap)`);
+    if (hd.buttons.length === 2 && Math.abs(hd.buttons[0].y - hd.buttons[1].y) < 1) f.push('at 200 % zoom Rename and Edit are still side by side (expected to wrap; check is vacuous otherwise)');
+    if (hd.docOver > 0) f.push(`at 200 % zoom the read-mode page scrolls sideways by ${hd.docOver}px`);
+    if (errors.length) f.push(`page errors: ${errors.join(' | ')}`);
+  } finally {
+    await ctx.close();
+  }
+  assert.deepEqual(f, []);
+});
+
+test('close Chromium', async () => {
+  await browser?.close();
+});

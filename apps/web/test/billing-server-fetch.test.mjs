@@ -223,3 +223,36 @@ test('empty x-forwarded-proto is not replaced by the default (?? not ||)', async
   await serverGet('/p');
   assert.equal(calls[0].url, '://example.com/p');
 });
+
+// ── 26B fix round: survivors of the re-derived mutant set (trim, encodeURI, ok vs status) ──
+
+test('header and cookie values are used verbatim (no trimming; the HTTP layer already trims)', async () => {
+  hdrs = { 'x-forwarded-host': ' fwd.example.com ', 'x-forwarded-proto': ' https ' };
+  cookieStr = 'sb=abc ';
+  stubFetch(() => okRes({}));
+  await serverGet('/api/x');
+  assert.equal(calls[0].url, ' https :// fwd.example.com /api/x');
+  assert.deepEqual(calls[0].init.headers, { cookie: 'sb=abc ' });
+});
+
+test('a whitespace-only host is not treated as "no host" (only null/empty short-circuits)', async () => {
+  hdrs = { host: '  ' };
+  stubFetch(() => okRes({ ok: 1 }));
+  assert.deepEqual(await serverGet('/api/x'), { ok: true, data: { ok: 1 } });
+  assert.equal(calls.length, 1);
+});
+
+test('the path is appended raw, not re-encoded (percent-escapes and spaces untouched)', async () => {
+  stubFetch(() => okRes({}));
+  await serverGet('/api/x?next=%2Faccount&q=a b');
+  assert.equal(calls[0].url, 'https://example.com/api/x?next=%2Faccount&q=a b');
+});
+
+test('success is decided by res.ok, not by the status code (non-ok 3xx and ok with odd status)', async () => {
+  let jsonRead = false;
+  stubFetch(() => ({ ok: false, status: 304, json: async () => { jsonRead = true; return {}; } }));
+  assert.deepEqual(await serverGet('/api/x'), { ok: false, status: 304 });
+  assert.equal(jsonRead, false);
+  stubFetch(() => ({ ok: true, status: 499, json: async () => ({ d: 1 }) }));
+  assert.deepEqual(await serverGet('/api/x'), { ok: true, data: { d: 1 } });
+});

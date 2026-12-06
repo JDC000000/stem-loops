@@ -77,6 +77,8 @@ test('PINNED: the shipped N=2 split (ties resolve in suite order)', () => {
 
 test('every main-suite journey has a measured weight (add one when you add a journey)', () => {
   for (const id of ALL) assert.ok(Object.hasOwn(JOURNEY_WEIGHTS_S, id), id);
+  // A measured run takes time: whole seconds, rounded up, never 0 (26B: j14 at 0 kept the split).
+  for (const [id, w] of Object.entries(JOURNEY_WEIGHTS_S)) assert.ok(Number.isInteger(w) && w >= 1, `${id}: ${w}`);
 });
 
 test('the CI split (N=2) is balanced within 10% on the measured weights, and deterministic', () => {

@@ -481,7 +481,7 @@ async function checkStripHintAndCentre(page, song, f, ctx) {
   const before = p.atC ? Number(/^chord-chip-(\d+)/.exec(p.atC)[1]) : null;
   const btn = await page.evaluate(() => {
     const s = document.querySelector('[data-testid="chart-sheet"]');
-    return s.querySelector('[data-testid="zoom-in"]').disabled ? 'zoom-out' : 'zoom-in';
+    return s.querySelector('[data-testid="zoom-in"]').getAttribute('aria-disabled') === 'true' ? 'zoom-out' : 'zoom-in';
   });
   await page.click(`[data-testid="chart-sheet"] [data-testid="${btn}"]`);
   await page.waitForFunction((b) => document.querySelector('[data-testid="chart-sheet"] [data-testid="chord-timeline"]').dataset.pxPerSec !== b, p.pps, { timeout: 10000 });

@@ -118,10 +118,12 @@ function stubFetch(handler) {
   return { calls, restore: () => { if (had) globalThis.fetch = real; else delete globalThis.fetch; } };
 }
 
-/** Mount a 3-song list and lay its rows out 60px apart (row i: top 100 + 60i, height 52). */
+/** Mount a 3-song list, switch it to Edit mode (design audit #7: the handles live there), and
+ *  lay its rows out 60px apart (row i: top 100 + 60i, height 52). */
 async function mountList(dom) {
   await dom.mount(React.createElement(SetListView, { id: LIST }));
   await dom.act();
+  await dom.act(() => dom.find('[data-testid="set-edit"]').click());
   const rows = () => dom.findAll('[data-testid="set-item"]');
   rows().forEach((r, i) => dom.stubRect(r, { top: 100 + 60 * i, height: 52, left: 0, width: 360 }));
   return { rows, handle: (i) => rows()[i].querySelector('[data-testid="set-drag"]') };
@@ -316,7 +318,7 @@ test('the handle is 44px, never scrolls the page on touch, and the dragged row i
   assert.doesNotMatch(css, /#a3e635|--accent|--chord-now/, 'no lime and no amber on the set-list page');
 });
 
-test('the Demo set and a one-song list have no drag handle; Move buttons stay on editable lists', async () => {
+test('the Demo set and a one-song list have no drag handle; Move buttons stay on editable lists (in Edit mode)', async () => {
   await withDom(async (dom) => {
     const f = stubFetch((url) =>
       url.includes('/demo')
@@ -330,6 +332,7 @@ test('the Demo set and a one-song list have no drag handle; Move buttons stay on
       await dom.unmountAll();
       await dom.mount(React.createElement(SetListView, { id: LIST }));
       await dom.act();
+      await dom.act(() => dom.find('[data-testid="set-edit"]').click());
       assert.equal(dom.findAll('[data-testid="set-drag"]').length, 0, 'one song: nothing to reorder');
       assert.equal(dom.findAll('[data-move]').length, 2, 'Move up / Move down are still there');
     } finally {

@@ -112,6 +112,12 @@ test('localhost check is a prefix match (not contains, not equals)', async () =>
   hdrs = { host: 'localhost.example.com' };
   await serverGet('/p');
   assert.equal(calls[1].url, 'http://localhost.example.com/p');
+  hdrs = { host: 'localhos.example.com' };
+  await serverGet('/p');
+  assert.equal(calls[2].url, 'https://localhos.example.com/p');
+  hdrs = { host: 'local.example.com' };
+  await serverGet('/p');
+  assert.equal(calls[3].url, 'https://local.example.com/p');
 });
 
 test('the proto default is decided by the chosen (forwarded) host', async () => {

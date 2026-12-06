@@ -872,8 +872,8 @@ export function PlayerView(props: PlayerViewProps) {
   const chordPosition = chordPositionFor(phase, snapshot, chordLatencySec);
 
   // ONE notice bar at the top of the stage (P1.1): the most important first —
-  // error > degraded > loading. Hints (the one-time light-audio note) are
-  // PlayerScreen's, below these. Errors keep role="alert", notices "status".
+  // error > degraded > loading. This is the only source of the notice slot
+  // (design audit #4: no first-visit hint). Errors keep role="alert", notices "status".
   const banner: Notice | null = (() => {
     if (phase.kind === 'unsupported') return { tone: 'notice', text: phase.message };
     if (phase.kind === 'no-stems') return { tone: 'notice', text: NO_STEMS_MESSAGE };

@@ -168,7 +168,11 @@ const infoParas = (sheet) => [...sheet.querySelectorAll('p')].map((p) => p.textC
 
 test('design audit #4: no first-visit light-audio notice on a phone; the notice slot stays for real problems', () => {
   const light = decode(ssr({ lightAudio: true }));
-  assert.doesNotMatch(light, /player-notice|player-light-audio|aria-label="Dismiss"|Phones get lighter audio|Details in Song info/);
+  // 26C fable F1: a regex assert on the whole SSR page hangs while building its failure message;
+  // `includes` fails fast and names the string that came back.
+  for (const gone of ['player-notice', 'player-light-audio', 'aria-label="Dismiss"', 'Phones get lighter audio', 'Details in Song info']) {
+    assert.equal(light.includes(gone), false, `light path SSR still contains ${gone}`);
+  }
   assert.match(light, /data-view="stage"/, 'the stage renders');
   // The slot itself is kept for real problems, light path or not.
   const deg = decode(ssr({ lightAudio: true, snapshot: snap({ degraded: { missing: ['other'] } }) }));
@@ -1052,10 +1056,16 @@ test('D5 (DOM): a hold shorter than 500 ms is a tap, not a solo (the threshold i
     await dom.mount(React.createElement(MixEcho, { calls }));
     const realSet = globalThis.setTimeout;
     const realClear = globalThis.clearTimeout;
+    // 26C fable F3: only a 500 ms request is captured; every other delay goes to the real
+    // timer, so a scheduler timer in this window still runs (and shows up in `asked`
+    // as an extra delay, failing loudly instead of hanging).
     const timers = new Map();
+    const asked = [];
     let nextId = 1;
     globalThis.setTimeout = (fn, ms, ...args) => {
-      const id = nextId++;
+      asked.push(ms);
+      if (ms !== 500) return realSet(fn, ms, ...args);
+      const id = `pill-${nextId++}`;
       timers.set(id, { fn: () => fn(...args), ms, cleared: false });
       return id;
     };
@@ -1068,8 +1078,8 @@ test('D5 (DOM): a hold shorter than 500 ms is a tap, not a solo (the threshold i
       const gtr = () => dom.find('[data-testid="part-pills"] button[data-stem="guitar"]');
       // 1. A press asks for exactly one 500 ms timer; released before it fires, it is cancelled and the release is a tap.
       await dom.pointer('pointerdown', gtr(), { pointerType: 'touch', clientX: 5, clientY: 5 });
+      assert.deepEqual(asked, [500], 'the long-press threshold is 500 ms');
       const press = [...timers.entries()];
-      assert.deepEqual(press.map(([, t]) => t.ms), [500], 'the long-press threshold is 500 ms');
       assert.deepEqual(calls, [], 'no solo while the press timer is pending');
       await dom.pointer('pointerup', gtr(), { pointerType: 'touch', clientX: 5, clientY: 5 });
       assert.equal(press[0][1].cleared, true, 'release before 500 ms cancels the long-press');
@@ -1079,6 +1089,7 @@ test('D5 (DOM): a hold shorter than 500 ms is a tap, not a solo (the threshold i
       // 2. The same press whose 500 ms timer DOES fire is a solo (so step 1 is about the threshold, not a dead timer).
       calls.length = 0;
       timers.clear();
+      asked.length = 0;
       await dom.pointer('pointerdown', gtr(), { pointerType: 'touch', clientX: 5, clientY: 5 });
       const [[, held]] = [...timers.entries()];
       assert.equal(held.ms, 500);

@@ -120,7 +120,7 @@ test('picking a song reveals the result heading once, and the heading is inside 
     await dom.act(() => dom.findAll('[data-testid="lp-song"]')[0].click());
     await settle(dom);
     assert.equal(calls.reveal.length, 1);
-    assert.equal(calls.reveal[0], dom.find('#lp-job-h'));
+    assert.equal(calls.reveal[0] === dom.find('#lp-job-h'), true, 'reveal was not called with the result heading');
     assert.ok(dom.find('[data-testid="lp-job"]').contains(calls.reveal[0]));
     // a different song reveals again
     await dom.act(() => dom.findAll('[data-testid="lp-song"]')[1].click());
@@ -178,6 +178,19 @@ test('first load from ?job= does not reveal (no jump, no focus steal)', async ()
   });
 });
 
+test('after a ?job= load, tapping that same song reveals', async () => {
+  const LoopsView = await loadLoopsView();
+  const { calls, deps } = harness();
+  await withDom(async (dom) => {
+    await dom.mount(React.createElement(LoopsView, { deps, initialJobId: A }));
+    await settle(dom);
+    assert.equal(calls.reveal.length, 0);
+    await dom.act(() => dom.findAll('[data-testid="lp-song"]')[0].click());
+    await settle(dom);
+    assert.equal(calls.reveal.length, 1);
+  });
+});
+
 test('"Try again" re-fetch does not reveal', async () => {
   const LoopsView = await loadLoopsView();
   const { calls, deps } = harness({ fetchKind: 'error' });
@@ -224,7 +237,7 @@ test('production default (nothing injected): focuses the heading without scrolli
       assert.deepEqual(onHeading.map((s) => s[0]), ['focus', 'scroll']);
       assert.deepEqual(onHeading[0][2], { preventScroll: true });
       assert.deepEqual(onHeading[1][2], { block: 'start' });
-      assert.equal(heading.ownerDocument.activeElement, heading, 'focus is not on the heading');
+      assert.equal(heading.ownerDocument.activeElement === heading, true, 'focus is not on the heading');
     } finally {
       for (const [k, d] of [['focus', origFocus], ['scrollIntoView', origScroll]]) {
         if (d) Object.defineProperty(proto, k, d);
@@ -303,6 +316,7 @@ test('a new deps.revealJob passed while mounted is the one the next pick uses, a
     await dom.act(() => dom.findAll('[data-testid="lp-song"]')[1].click());
     await settle(dom);
     assert.equal(calls.reveal.length, 1, 'the old reveal function was used');
-    assert.deepEqual(second, [dom.find('#lp-job-h')]);
+    assert.equal(second.length, 1, 'the new reveal function was not called exactly once');
+    assert.equal(second[0] === dom.find('#lp-job-h'), true, 'the new reveal function was not called with the result heading');
   });
 });

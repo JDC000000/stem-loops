@@ -1418,6 +1418,14 @@ class QueueMode(TailBase):
         for x in (h10, h11):
             self.assertEqual(x.p.returncode, 19, x.p.stdout + x.p.stderr)
 
+    def test_merged_unmoved_head_keeps_12_and_10(self):
+        # R5 fable F05/F06/F08: with NO moved head, a failed RELEASE post still exits 12 on the bg-watch-cannot-start (line 495)
+        # and merge-sha-unreadable (line 477) paths, and a bg watch that cannot start exits 10, never 0
+        nw = [{**Q, "MAINCI_WATCH": "bg"}, {"queue": "merge", "fail_release_post": True}, None, {}, ["base/mainci"]]
+        h12, h13, h14 = self.fan([tuple(nw), (Q, {"queue": "merge", "null_sha_reads": 99, "fail_release_post": True}),
+                                  (nw[0], {"queue": "merge"}, None, {}, ["base/mainci"])])
+        self.assertEqual([x.p.returncode for x in (h12, h13, h14)], [12, 12, 10], h12.p.stdout + h13.p.stdout + h14.p.stdout)
+
     def test_enable_failure_deletes_and_exits_8(self):
         p = self.go(Q, queue="merge", q_enable_fail=True)
         self.assertEqual(p.returncode, 8, p.stdout + p.stderr)

@@ -39,7 +39,10 @@ while i < len(a):
     elif x == "--jq": jqx = a[i + 1]; i += 2
     else: path = x; i += 1
 st.setdefault("calls", []).append([method, path])
-def save(): json.dump(st, open(st_path, "w"))
+def save():   # R4 fable R4-2: atomic, so a detached bg watch rewriting the state never leaves run_sm a half-written file
+    t = "%s.tmp.%d" % (st_path, os.getpid())
+    with open(t, "w") as f: json.dump(st, f)
+    os.replace(t, st_path)
 def out(obj):
     save()
     s = json.dumps(obj)
@@ -1408,6 +1411,12 @@ class QueueMode(TailBase):
         self.assertTrue(h6.posts[-1].startswith("MAINCI 23B " + "b" * 40 + " RED"), h6.posts)
         for x in (h7, h8, h9):
             self.assertEqual(x.p.returncode, 19, x.p.stdout + x.p.stderr)
+        # R4 fable Q07/Q08, sonnet E/F: 19 also wins over 12 on the bg-watch-cannot-start (line 495) and the merge-sha-unreadable
+        # (line 477) paths when the RELEASE post fails
+        h10, h11 = self.fan([({**Q, "MAINCI_WATCH": "bg"}, {"queue": "merge", "fail_release_post": True, **mv}, None, {}, ["base/mainci"]),
+                             (Q, {"queue": "merge", "null_sha_reads": 99, "fail_release_post": True, **mv})])
+        for x in (h10, h11):
+            self.assertEqual(x.p.returncode, 19, x.p.stdout + x.p.stderr)
 
     def test_enable_failure_deletes_and_exits_8(self):
         p = self.go(Q, queue="merge", q_enable_fail=True)
@@ -1560,6 +1569,8 @@ class QueueMode(TailBase):
             ({"_inject": f"MAINCI 23A {'c' * 40} RED x"}, 15, "v3/main ccccccc RED while queued"),
             ({"fail_414": True}, 11, "#414 unreadable while queued"),
             ({"fail_main_ref": True}, 11, "v3/main head unreadable while queued"),
+            # R4 fable Q09: the main-head-unreadable return (line 334) resets PAGES_OK too
+            ({"fail_main_ref": True, "post_5xx_once": True}, 11, "v3/main head unreadable while queued"),
             # R2 fable B2: v2.1 re-checks another session's live CLAIM/DEPLOY right before its PUT; queue mode does it every poll
             ({"_inject": "DEPLOY Jon abc1234 until 17:50Z"}, 3, "another CLAIM/DEPLOY is live while queued: DEPLOY Jon abc1234 until 17:50Z"),
             ({"_inject": "CLAIM 23A #600 until 17:50Z"}, 3, "another CLAIM/DEPLOY is live while queued: CLAIM 23A #600 until 17:50Z"),

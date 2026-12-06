@@ -232,10 +232,11 @@ async function mountPlayer(server, body, props = {}, setup = null) {
        * the two settles above no longer reach the outcome. Advance the window's
        * real timers until the effect leaves `loading`, or fail loudly.
        */
-      untilLoaded: async (maxMs = 15000) => {
-        const t0 = Date.now();
+      // Bounded by simulated time (300 x 50 ms = 15 s of fake clock), never wall-clock.
+      untilLoaded: async (maxSteps = 300) => {
+        let steps = 0;
         while (dom.find('[data-testid="player"]')?.getAttribute('data-phase') === 'loading') {
-          assert.ok(Date.now() - t0 < maxMs, 'the load never left `loading`');
+          assert.ok(steps++ < maxSteps, 'the load never left `loading`');
           await dom.advance(50);
         }
       },
@@ -255,6 +256,10 @@ async function mountPlayer(server, body, props = {}, setup = null) {
     try {
       return await body(api);
     } finally {
+      // A failed assertion before `release` would leave a gate pending and stall
+      // the file; let every open load go so the failure reports at once.
+      for (const g of openGates) g.release();
+      openGates.clear();
       undo?.();
     }
   });
@@ -269,10 +274,13 @@ const OK = router(() => ({ body: manifest('ready') }), () => ({ status: 200, byt
 const NOTICE = '#player-notice-text';
 
 /** A load the test holds open, then lets go of: no clock involved. */
+const openGates = new Set();
 function gated(answer) {
   let release;
   const open = new Promise((r) => { release = r; });
-  return { release, server: (href, n) => open.then(() => answer(href, n)) };
+  const g = { release: () => { openGates.delete(g); release(); }, server: (href, n) => open.then(() => answer(href, n)) };
+  openGates.add(g);
+  return g;
 }
 const fakeAudio = () => {
   globalThis.__audioMode = 'fake';
@@ -592,4 +600,85 @@ test('retry succeeds but there is no Play button to find: nothing is thrown and 
     assert.equal(p.phase(), 'ready');
     assert.equal(active(p), body(p));
   }, {}, fakeAudio);
+});
+
+// ═══ 26B fix round: review findings (preventScroll, open modal sheet) ═══════════
+
+/** Record the options of every focus() call made inside the page. */
+function spyFocus(p) {
+  const proto = p.dom.window.HTMLElement.prototype;
+  const real = proto.focus;
+  const calls = [];
+  proto.focus = function (opts) {
+    calls.push({ el: this, opts });
+    return real.call(this, opts);
+  };
+  return { calls, restore: () => { proto.focus = real; } };
+}
+
+test('every focus move passes preventScroll (the page must not jump on a phone)', async () => {
+  await mountPlayer(FAIL, async (p) => {
+    const spy = spyFocus(p);
+    try {
+      const g = gated(FAIL);
+      p.serve(g.server);
+      await p.click('[data-testid="player-retry"]');
+      const text = p.dom.find(NOTICE);
+      assert.equal(active(p), text);
+      await release(p, g);
+      assert.equal(active(p), p.retry());
+      const moves = spy.calls.filter((c) => c.el === text || c.el === p.retry());
+      assert.equal(moves.length, 2, 'expected one move to the text and one to the new button');
+      for (const c of moves) assert.deepEqual(c.opts, { preventScroll: true });
+    } finally {
+      spy.restore();
+    }
+  });
+  await mountPlayer(FAIL, async (p) => {
+    const spy = spyFocus(p);
+    try {
+      const g = gated(OK);
+      p.serve(g.server);
+      await p.click('[data-testid="player-retry"]');
+      await release(p, g);
+      assert.equal(p.phase(), 'ready');
+      const play = p.dom.find('[data-testid="transport-play"]');
+      assert.equal(active(p), play);
+      const moves = spy.calls.filter((c) => c.el === play);
+      assert.equal(moves.length, 1);
+      assert.deepEqual(moves[0].opts, { preventScroll: true });
+    } finally {
+      spy.restore();
+    }
+  }, {}, fakeAudio);
+});
+
+test('an open modal sheet blocks every move (loading and ready), even with focus on <body>', async () => {
+  await mountPlayer(FAIL, async (p) => {
+    const doc = p.dom.window.document;
+    const sheet = doc.createElement('div');
+    sheet.setAttribute('role', 'dialog');
+    sheet.setAttribute('aria-modal', 'true');
+    doc.body.appendChild(sheet);
+    const g = gated(OK);
+    p.serve(g.server);
+    await p.click('[data-testid="player-retry"]');
+    assert.equal(p.phase(), 'loading');
+    assert.equal(active(p), body(p), 'focus moved to the notice text behind a modal sheet');
+    await release(p, g);
+    assert.equal(p.phase(), 'ready');
+    assert.equal(active(p), body(p), 'focus moved to Play behind a modal sheet');
+  }, {}, fakeAudio);
+  // aria-modal="false" is not a modal: the move still happens
+  await mountPlayer(FAIL, async (p) => {
+    const doc = p.dom.window.document;
+    const sheet = doc.createElement('div');
+    sheet.setAttribute('aria-modal', 'false');
+    doc.body.appendChild(sheet);
+    const g = gated(FAIL);
+    p.serve(g.server);
+    await p.click('[data-testid="player-retry"]');
+    assert.equal(active(p), p.dom.find(NOTICE));
+    await release(p, g);
+  });
 });

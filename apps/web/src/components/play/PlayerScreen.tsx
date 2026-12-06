@@ -288,12 +288,17 @@ export function PlayerScreen(props: ScreenProps) {
   useEffect(() => {
     if (!retryPending.current) return;
     const active = document.activeElement;
-    const free = !active || active === document.body || (focusedNotice.current !== null && active === focusedNotice.current);
+    // An open modal sheet (chart/info) traps Tab but does not make the player
+    // inert: if focus fell to <body> inside it, do not pull focus behind it.
+    const modalOpen = document.querySelector('[aria-modal="true"]') !== null;
+    const free =
+      !modalOpen &&
+      (!active || active === document.body || (focusedNotice.current !== null && active === focusedNotice.current));
     const text = noticeTextRef.current;
     const toText = () => {
       if (!free || !text) return;
       text.setAttribute('tabindex', '-1'); // focusable by script, not in the Tab order
-      text.focus();
+      text.focus({ preventScroll: true });
       focusedNotice.current = text;
     };
     if (phaseKind === 'loading') {
@@ -302,10 +307,10 @@ export function PlayerScreen(props: ScreenProps) {
     }
     if (phaseKind === 'ready') {
       const play = document.querySelector<HTMLElement>('[data-testid="transport-play"]');
-      if (free && play) play.focus();
+      if (free && play) play.focus({ preventScroll: true });
     } else if (phaseKind === 'load-error' || phaseKind === 'no-stems' || phaseKind === 'unsupported') {
       const btn = retryBtnRef.current;
-      if (free && btn) btn.focus();
+      if (free && btn) btn.focus({ preventScroll: true });
       else toText();
     } else {
       return; // any other phase (idle): the retry has not settled yet

@@ -172,6 +172,23 @@ export async function getUser(): Promise<AuthenticatedUser | null> {
 }
 
 /**
+ * The VERIFIED authentication-method claim (`amr`) of the current session's
+ * access token, or `null` when the claims cannot be verified.
+ *
+ * Uses `supabase.auth.getClaims()`, which checks the token signature (JWKS)
+ * or falls back to the Auth server; it does not trust the cookie, and it never
+ * reads `user_metadata`. Used for "was this session started from a recovery
+ * link / how long ago did the user sign in" decisions (issue #722). `amr` is
+ * returned untouched (type `unknown`) so the caller parses it defensively.
+ */
+export async function getVerifiedAuthClaims(): Promise<{ amr: unknown } | null> {
+  const supabase = await createServerClient();
+  const { data, error } = await supabase.auth.getClaims();
+  if (error || !data?.claims) return null;
+  return { amr: data.claims.amr };
+}
+
+/**
  * Permanently deletes a Supabase Auth user via the Admin API
  * (`auth.admin.deleteUser`) — V3 account deletion (TSD §6.3, RGPD).
  *

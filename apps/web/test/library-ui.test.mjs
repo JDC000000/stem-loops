@@ -195,6 +195,18 @@ test('AC 10: search narrows the list; no match says so', async () => {
   });
 });
 
+// 26B fix round (#609, d4): the note must not be hidden in the DOM. Neither it nor any ancestor
+// may carry `hidden`, `aria-hidden="true"` or an inline `display:none` / `visibility:hidden`.
+function assertShown(el, what) {
+  for (let n = el; n && n.nodeType === 1; n = n.parentElement) {
+    const tag = n.tagName.toLowerCase();
+    assert.equal(n.hidden, false, `${what}: <${tag}> is hidden`);
+    assert.notEqual(n.getAttribute('aria-hidden'), 'true', `${what}: <${tag}> is aria-hidden`);
+    assert.notEqual(n.style.display, 'none', `${what}: <${tag}> is display:none`);
+    assert.notEqual(n.style.visibility, 'hidden', `${what}: <${tag}> is visibility:hidden`);
+  }
+}
+
 // Design audit 2026-11-30, #1 and #11: the header is one line, and the search has no visible
 // label; the placeholder says it and aria-label keeps its accessible name.
 test('audit #1 #11: one-line retention note; search box named "Search your songs" with no visible label', async () => {
@@ -202,10 +214,9 @@ test('audit #1 #11: one-line retention note; search box named "Search your songs
     const f = stubFetch(() => [200, LIBRARY]);
     try {
       await mountPage(dom);
-      assert.equal(
-        dom.find('[data-testid="history-retention-note"]').textContent,
-        'On Free, audio is deleted after 24 hours. Download what you want to keep.',
-      );
+      const note = dom.find('[data-testid="history-retention-note"]');
+      assert.equal(note.textContent, 'On Free, audio is deleted after 24 hours. Download what you want to keep.');
+      assertShown(note, 'signed-in /history note');
       const tools = dom.find('[data-testid="library-tools"]');
       assert.equal(tools.querySelectorAll('label').length, 0, 'no visible <label>');
       assert.doesNotMatch(tools.textContent, /Search your songs/, 'the label text is not shown as text');
@@ -232,7 +243,9 @@ for (const [name, handler] of [
       const f = stubFetch(handler);
       try {
         await mountPage(dom);
-        assert.equal(dom.find('[data-testid="history-retention-note"]').textContent, 'Files are deleted after 24 hours.');
+        const note = dom.find('[data-testid="history-retention-note"]');
+        assert.equal(note.textContent, 'Files are deleted after 24 hours.');
+        assertShown(note, 'signed-out /history note');
         assert.doesNotMatch(dom.window.document.body.textContent, /Download what you want to keep|re-?make any/i);
       } finally {
         f.restore();

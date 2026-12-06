@@ -54,9 +54,10 @@ export default function ResetPasswordSetForm() {
         return;
       }
       setDone(true);
-      // Redirect to /account where the user lands on the normal signed-in
-      // view with a ?reset=success so the page can render a toast.
-      window.location.assign('/account?reset=success');
+      // Redirect to /account with ?flash=password_updated: FlashBanner (root
+      // layout) shows "Password updated" once and strips the param. The key
+      // must be one FlashBanner's MESSAGES knows.
+      window.location.assign('/account?flash=password_updated');
     } catch (e) {
       // QA A-08: an offline submit says so (lib/auth/login-errors.ts), never "Failed to fetch".
       setError(authErrorMessage(e, "We couldn't update your password. Please try again."));

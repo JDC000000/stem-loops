@@ -158,7 +158,7 @@ test('loading: Play has an accessible name and is disabled', async () => {
   await withDom(async (dom) => {
     await dom.mount(el);
     const play = dom.find('.play-btn');
-    assert.ok((play.getAttribute('aria-label') ?? '').trim().length > 0, 'the "…" button needs a name');
+    assert.equal(play.getAttribute('aria-label'), 'Loading loop', 'the "…" button needs a name');
     assert.equal(play.disabled, true);
     await dom.unmountAll();
   });

@@ -167,6 +167,26 @@ class EndToEndTest(unittest.TestCase):
         # git not runnable
         self.assertIsNone(cc.changed_files(cwd="/nonexistent/dir/for/r6"))
 
+    def test_partial_diff_from_a_failing_git_is_not_trusted(self):
+        # a git that prints a path and then fails (truncated object, shallow-clone miss) must not filter
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as tmp:
+            fake = os.path.join(tmp, "git")
+            with open(fake, "w", encoding="utf-8") as f:
+                f.write('#!/bin/sh\ncase "$1" in rev-list) echo a b c ;; diff) printf "docs/a.md\\0"; exit 1 ;; esac\n')
+            os.chmod(fake, 0o755)
+            with mock.patch.dict(os.environ, {"PATH": tmp + os.pathsep + os.environ["PATH"]}):
+                self.assertIsNone(cc.changed_files(cwd=tmp))
+                with open(fake, "w", encoding="utf-8") as f:
+                    f.write('#!/bin/sh\ncase "$1" in rev-list) echo a b c ;; diff) printf "docs/a.md\\0" ;; esac\n')
+                self.assertEqual(cc.changed_files(cwd=tmp), ["docs/a.md"])  # non-vacuous: the shim is what ran
+
+    def test_any_exception_runs_everything(self):
+        from unittest import mock
+        for target in ("changed_files", "decide"):
+            with tempfile.TemporaryDirectory() as tmp, mock.patch.object(cc, target, side_effect=RuntimeError("boom")):
+                self.assertEqual(run_main(tmp), (0, {"web": "true", "worker": "true"}), target)
+
     def test_missing_github_output_fails_the_job(self):
         with tempfile.TemporaryDirectory() as tmp:
             pr_merge_repo(tmp, lambda t: write(t, "apps/worker/a.py", "y\n"))

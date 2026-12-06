@@ -55,8 +55,10 @@ jobs:
     # Fail closed, all in scripts/ci_changes.py: only a pull_request build with
     # a computable merge-commit diff is filtered. push and merge_group run
     # everything (the queue judges the real merged tree). Root files,
-    # .github/, scripts/, supabase/, fixtures/, packages/types/ and any path
-    # not listed there trigger BOTH. A gated job runs its real steps unless the
+    # .github/, scripts/, supabase/, fixtures/, packages/types/, apps/worker/,
+    # apps/training/, the web paths the worker tests read (api/, lib/, chord/,
+    # test/) and any path not listed there trigger BOTH: the journeys skip
+    # only docs-only changes, the PG 17 job only web-UI and docs changes. A gated job runs its real steps unless the
     # output is exactly 'false', so a failed or empty `changes` runs everything.
     # The ONE event read a required job's needs may make (EVENT_NAME below) is
     # allowed and pinned by scripts/test_ci_merge_group.py; the decision itself
@@ -317,7 +319,7 @@ jobs:
     steps:
       - name: No worker path changed (R6 path filter; reporting success)
         if: needs.changes.outputs.worker == 'false'
-        run: echo "No changed path can affect the worker (scripts/ci_changes.py). The full suite runs on push and in the merge queue."
+        run: echo "Only web UI or docs paths changed (scripts/ci_changes.py). The full suite runs on push and in the merge queue."
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         if: needs.changes.outputs.worker != 'false'
       - name: Assert the server really is 17 before trusting a green result
@@ -513,7 +515,7 @@ jobs:
         # chord_chip_path_gate 22, ci_green_gate 91, or4_merge 104, settings_deny 11).
         # PR-MQ1 (s26a): floor 441 = 446 tests on this branch at 2026-12-05 minus 5 (test_ci_merge_group 11).
         # R6 path filter (s26a): floor 462 = 467 tests on this branch at 2026-12-06 minus 5 (test_ci_path_filter 20,
-        # test_ci_merge_group 12).
+        # test_ci_merge_group 12). #826 fix round 1: floor 469 = 474 minus 5 (test_ci_path_filter 27).
         # 5 -> 10 min (session-merge v2.1, Jon LEDGER-25A row 83 covers ci.yml): unittest discover also runs
         # scripts/test_session_merge.py (~124 offline tests incl. full 121-poll CI-watch timeouts), which hit 5 min.
         timeout-minutes: 10
@@ -528,7 +530,7 @@ jobs:
           python -I -u -m unittest discover -v -s scripts -p 'test_*.py' 2>&1 | tee "$RUNNER_TEMP/ut.log"
           [ "$(grep -cE '^Ran [0-9]+ tests? in ' "$RUNNER_TEMP/ut.log")" = 1 ] || { echo "expected exactly one unittest summary line"; exit 1; }
           n=$(sed -nE 's/^Ran ([0-9]+) tests? in .*/\1/p' "$RUNNER_TEMP/ut.log")
-          [ "${n:-0}" -ge 462 ] || { echo "only ${n:-0} tests ran (floor 462)"; exit 1; }
+          [ "${n:-0}" -ge 469 ] || { echo "only ${n:-0} tests ran (floor 469)"; exit 1; }
           [ "$(tail -n 1 "$RUNNER_TEMP/ut.log")" = "OK" ] || { echo "final line is not a bare OK (failures, skips, expected failures or unexpected successes)"; exit 1; }
           if grep -qE '^(OK|FAILED) \(.*(skipped|expected failures|unexpected successes)=' "$RUNNER_TEMP/ut.log"; then echo "skips, expected failures and unexpected successes are not allowed"; exit 1; fi
       - name: compileall packages/types
@@ -1099,7 +1101,7 @@ jobs:
     steps:
       - name: No web path changed (R6 path filter; reporting success)
         if: needs.changes.outputs.web == 'false'
-        run: echo "No changed path can affect the browser journeys (scripts/ci_changes.py). The full suite runs on push and in the merge queue."
+        run: echo "Only docs paths changed (scripts/ci_changes.py). The full suite runs on push and in the merge queue."
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         if: needs.changes.outputs.web != 'false'
       - name: Mark this attempt's evidence dir
@@ -1243,7 +1245,7 @@ jobs:
         env:
           NEEDS_RESULT: ${{ needs.browser-journeys-shard.result }}
         run: |
-          echo "No changed path can affect the browser journeys (scripts/ci_changes.py). The full suite runs on push and in the merge queue."
+          echo "Only docs paths changed (scripts/ci_changes.py). The full suite runs on push and in the merge queue."
           test "$NEEDS_RESULT" = "success" || { echo "::error::shard job result is '$NEEDS_RESULT', expected success"; exit 1; }
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         if: needs.changes.outputs.web != 'false'

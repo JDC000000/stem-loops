@@ -1,12 +1,15 @@
 """Pins the R6 path filter of .github/workflows/ci.yml (Jon: 26B's #414 note 7459493685).
 
-Browser journeys run their real steps only when a change can affect web code, and the PG 17 worker tests only when
-it can affect worker code. Both are REQUIRED contexts of ruleset 26478884, so neither job may ever be skipped (a
+Browser journeys run their real steps unless a change is docs-only, and the PG 17 worker tests unless it is web-UI or
+docs only (fix round 1 of #826: worker and training changes run the journeys too, because the journey stack runs the
+real worker; web paths the worker tests read or execute run the PG 17 job too). Both are REQUIRED contexts of ruleset 26478884, so neither job may ever be skipped (a
 skipped required check reads as passing): each always runs and, when its suite is untouched, runs one no-op step that
 reports success under the same check-run name. What this file checks:
 
   * scripts/ci_changes.py decides (unit + end to end in throwaway git repos shaped like GitHub's PR test merge):
-    - a worker-only diff skips the journeys (web=false) and keeps the worker tests, and the reverse for web-only;
+    - a web-UI-only diff skips the PG 17 job (worker=false), a docs-only diff skips both; nothing else skips;
+    - every web file the worker tests open (scanned from apps/worker/tests) and every web file holding SQL runs both;
+    - a submodule pointer change is listed even under `ignore = all`; a diff is never limited by pathspec;
     - an unknown diff runs everything: a path outside the listed prefixes, a root file, .github/, scripts/,
       supabase/, fixtures/, packages/types/, a single-parent HEAD, an empty diff, no git repo, an unset event;
     - merge_group and push run everything, whatever the diff;
@@ -96,15 +99,86 @@ def run_main(cwd, event="pull_request", output=True):
     return rc, dict(l.split("=", 1) for l in text.split("\n") if l)
 
 
+WEB_DIR_RE = re.compile(r"""["'](?:apps/)?web/([^"'\n]+)["']""")
+
+
+def worker_test_web_reads():
+    """Every apps/web path a worker test builds (`... / "web" / "src" / ...` chains are joined first), plus the web
+    files the mutation manifest names (relative to apps/web; test_mutation_manifest opens them)."""
+    found = set()
+    tests = os.path.join(ROOT, "apps", "worker", "tests")
+    for d, _, fs in os.walk(tests):
+        for f in fs:
+            if not f.endswith(".py"):
+                continue
+            with open(os.path.join(d, f), encoding="utf-8") as fh:
+                src = re.sub(r"""["']\s*/\s*["']""", "/", fh.read())
+            for m in WEB_DIR_RE.finditer(src):
+                found.add("apps/web/" + m.group(1))
+            if f == "manifest.py":
+                for m in re.finditer(r"""["']((?:src|test)/[^"'\n:]+\.(?:ts|tsx|mjs))""", src):
+                    found.add("apps/web/" + m.group(1))
+    return found
+
+
 class DecideTest(unittest.TestCase):
-    def test_worker_only_skips_journeys_web_only_skips_worker(self):
-        self.assertEqual(cc.decide("pull_request", ["apps/worker/src/worker/pipeline.py", "apps/training/x.py"]),
-                         {"web": False, "worker": True})
+    def test_single_path_classes(self):
+        for p, want in (("apps/web/src/app/page.tsx", {"web"}), ("apps/web/src/components/x.tsx", {"web"}),
+                        ("apps/web/x.ts", {"web"}), ("packages/web-browser-gate/journeys/j1.mjs", {"web"}),
+                        ("packages/web-browser-gate/stack/up.sh", {"web"}),
+                        ("apps/worker/x.py", {"web", "worker"}),
+                        ("apps/worker/src/worker/migrate.py", {"web", "worker"}),
+                        ("apps/worker/tests/fixtures/supabase_prelude.sql", {"web", "worker"}),
+                        ("apps/worker/migrations/090_x.sql", {"web", "worker"}),
+                        ("apps/training/model/alphabet.py", {"web", "worker"}),
+                        ("apps/web/src/app/api/users/me/route.ts", {"web", "worker"}),
+                        ("apps/web/src/lib/billing/entitlements.ts", {"web", "worker"}),
+                        ("apps/web/src/chord/play-chords-loader.ts", {"web", "worker"}),
+                        ("apps/web/test/account-delete.test.mjs", {"web", "worker"}),
+                        ("apps/web/src/app/account/page.tsx", {"web", "worker"}),
+                        ("apps/web/src/app/pricing/page.tsx", {"web", "worker"}),
+                        ("docs/a.md", set()), ("claude/a.md", set())):
+            self.assertEqual(cc.classify(p), want, p)
+        self.assertEqual((cc.NONE_PREFIXES, cc.WEB_PREFIXES), (("docs/", "claude/"), ("apps/web/", "packages/web-browser-gate/")))
+        self.assertEqual(cc.BOTH_PREFIXES, ("apps/worker/", "apps/training/", "apps/web/src/app/api/", "apps/web/src/lib/",
+                                            "apps/web/src/chord/", "apps/web/test/", "apps/web/src/app/account/page.tsx",
+                                            "apps/web/src/app/pricing/page.tsx"))
+        self.assertFalse(hasattr(cc, "WORKER_PREFIXES"), "a worker-only class would skip journeys that run the real worker")
+
+    def test_every_web_file_the_worker_tests_read_runs_the_pg17_job(self):
+        reads = worker_test_web_reads()
+        for must in ("apps/web/src/app/api/users/me/route.ts", "apps/web/src/lib/billing/entitlements.ts",
+                     "apps/web/src/lib/retention.ts", "apps/web/src/app/api/jobs/route.ts",
+                     "apps/web/src/app/api/jobs/[id]/download/route.ts",
+                     "apps/web/src/app/api/users/me/claim-jobs/route.ts", "apps/web/src/lib/error-copy.ts",
+                     "apps/web/src/chord/play-chords-loader.ts", "apps/web/test/library-route.test.mjs"):
+            self.assertIn(must, reads, "scanner is not vacuous")
+        for p in sorted(reads):
+            self.assertIn("worker", cc.classify(p), p)
+
+    def test_every_web_file_with_sql_runs_the_pg17_job(self):
+        n = 0
+        for top in ("src", "test"):
+            for d, _, fs in os.walk(os.path.join(ROOT, "apps", "web", top)):
+                for f in fs:
+                    path = os.path.join(d, f)
+                    with open(path, encoding="utf-8", errors="replace") as fh:
+                        src = fh.read()
+                    if re.search(r"\.query\s*[(<]|\bsql`|\b(SELECT|UPDATE|INSERT INTO|DELETE FROM)\s+[\w.*]", src):
+                        n += 1
+                        rel = os.path.relpath(path, ROOT).replace(os.sep, "/")
+                        self.assertIn("worker", cc.classify(rel), rel)
+        self.assertGreater(n, 20, "scanner is not vacuous")
+
+    def test_what_still_skips(self):
+        self.assertEqual(cc.decide("pull_request", ["apps/worker/src/worker/pipeline.py", "apps/training/x.py"]), ALL)
         self.assertEqual(cc.decide("pull_request", ["apps/web/src/app/page.tsx", "packages/web-browser-gate/j.mjs"]),
                          {"web": True, "worker": False})
         self.assertEqual(cc.decide("pull_request", ["docs/a.md", "claude/b.md"]), {"web": False, "worker": False})
         self.assertEqual(cc.decide("pull_request", ["docs/a.md", "apps/web/x.ts"]), {"web": True, "worker": False})
         self.assertEqual(cc.decide("pull_request", ["apps/web/x.ts", "apps/worker/y.py"]), ALL)
+        self.assertEqual(cc.decide("pull_request", ["docs/a.md", "apps/worker/y.py"]), ALL)
+        self.assertEqual(cc.decide("pull_request", ["apps/web/x.ts", "apps/web/src/lib/db.ts"]), ALL)
 
     def test_shared_root_and_unknown_paths_trigger_both(self):
         for p in ("package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", ".npmrc", "Makefile", "AGENTS.md",
@@ -116,6 +190,7 @@ class DecideTest(unittest.TestCase):
             self.assertEqual(cc.classify(p), {"web", "worker"}, p)
             self.assertEqual(cc.decide("pull_request", ["apps/web/x.ts", p]), ALL, p)
             self.assertEqual(cc.decide("pull_request", ["apps/worker/x.py", p]), ALL, p)
+            self.assertEqual(cc.decide("pull_request", ["docs/x.md", p]), ALL, p)
 
     def test_unknown_diff_and_non_pr_events_run_everything(self):
         for changed in (None, []):
@@ -130,18 +205,61 @@ class EndToEndTest(unittest.TestCase):
             pr_merge_repo(tmp, change, merge)
             return run_main(tmp, event)
 
-    def test_worker_only_pr(self):
-        self.assertEqual(self.scenario(lambda t: write(t, "apps/worker/a.py", "y\n")), (0, {"web": "false", "worker": "true"}))
+    def test_worker_only_pr_runs_both(self):
+        self.assertEqual(self.scenario(lambda t: write(t, "apps/worker/a.py", "y\n")), (0, {"web": "true", "worker": "true"}))
 
-    def test_web_only_pr(self):
+    def test_mixed_pr_with_an_unlisted_path_runs_both(self):
+        # kills a diff limited by pathspec (only the listed trees): the root / .github / scripts side must be seen
+        for extra in ("package.json", ".github/workflows/x.yml", "scripts/x.py", "pnpm-lock.yaml"):
+            for main_path in ("apps/worker/a.py", "apps/web/a.ts", "docs/a.md"):
+                def change(t, extra=extra, main_path=main_path):
+                    write(t, main_path, "y\n")
+                    write(t, extra, "{}\n")
+                self.assertEqual(self.scenario(change), (0, {"web": "true", "worker": "true"}), (main_path, extra))
+
+    def test_submodule_pointer_change_is_seen_under_ignore_all(self):
+        def change(t):
+            write(t, "docs/a.md", "y\n")
+            write(t, ".gitmodules", '[submodule "v"]\n\tpath = apps/web/vendor\n\turl = ./v\n\tignore = all\n')
+            git(t, "add", ".gitmodules", "docs/a.md")
+            git(t, "update-index", "--add", "--cacheinfo", "160000," + "1" * 40 + ",apps/web/vendor")
+
+        def bump(t):
+            write(t, "docs/a.md", "z\n")
+            git(t, "add", "docs/a.md")
+            git(t, "update-index", "--add", "--cacheinfo", "160000," + "2" * 40 + ",apps/web/vendor")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            # base already has the submodule (and .gitmodules with ignore = all); the PR only bumps the gitlink
+            git(tmp, "init", "-q", "-b", "base")
+            for rel in ("apps/web/a.ts", "apps/worker/a.py", "README.md"):
+                write(tmp, rel)
+            git(tmp, "add", "-A")
+            change(tmp)
+            git(tmp, "commit", "-qm", "base")
+            git(tmp, "checkout", "-qb", "pr")
+            bump(tmp)
+            git(tmp, "commit", "-qm", "pr")
+            git(tmp, "checkout", "-q", "base")
+            write(tmp, "unrelated-base-side.txt")
+            git(tmp, "add", "unrelated-base-side.txt")
+            git(tmp, "commit", "-qm", "base moved")
+            git(tmp, "merge", "-q", "--no-ff", "--no-edit", "pr")
+            self.assertIn("apps/web/vendor", cc.changed_files(cwd=tmp))
+            self.assertEqual(run_main(tmp), (0, {"web": "true", "worker": "false"}))
+
+    def test_web_ui_only_pr(self):
         self.assertEqual(self.scenario(lambda t: write(t, "apps/web/a.ts", "y\n")), (0, {"web": "true", "worker": "false"}))
+        self.assertEqual(self.scenario(lambda t: write(t, "apps/web/src/lib/x.ts", "y\n")), (0, {"web": "true", "worker": "true"}))
 
     def test_docs_only_pr(self):
         self.assertEqual(self.scenario(lambda t: write(t, "docs/a.md", "y\n")), (0, {"web": "false", "worker": "false"}))
 
     def test_rename_lists_both_sides(self):
-        self.assertEqual(self.scenario(lambda t: git(t, "mv", "apps/web/a.ts", "apps/worker/moved.ts")),
-                         (0, {"web": "true", "worker": "true"}))
+        self.assertEqual(self.scenario(lambda t: git(t, "mv", "apps/web/a.ts", "docs/moved.ts")),
+                         (0, {"web": "true", "worker": "false"}))
+        self.assertEqual(self.scenario(lambda t: git(t, "mv", "docs/a.md", "apps/web/moved.md")),
+                         (0, {"web": "true", "worker": "false"}))
 
     def test_deletion_counts(self):
         self.assertEqual(self.scenario(lambda t: os.remove(os.path.join(t, "apps/web/a.ts"))),
@@ -247,6 +365,15 @@ class WorkflowWiringTest(unittest.TestCase):
             sts = shards.steps(self.jobs[jid])
             other = "worker" if k == "web" else "web"
             self.assertNotIn(f"needs.changes.outputs.{other}", self.jobs[jid], jid)
+            # no real step may be softened. By design: the shard job's job-level continue-on-error (the aggregator
+            # judges) and the aggregator's evidence download (zero matches must not skip the verdict)
+            soft = [i for i, st in enumerate(sts) if "continue-on-error" in st]
+            if jid == "browser-journeys":
+                self.assertEqual([sts[i].split("\n")[0] for i in soft], ["      - name: Download every shard's evidence"])
+            else:
+                self.assertEqual(soft, [], jid)
+            if jid == "worker-tests-pg17":
+                self.assertNotIn("continue-on-error", self.jobs[jid], jid)
             conds = [raw_if(s) for s in sts]
             self.assertNotIn(None, conds, f"{jid}: every step must carry the path gate")
             noops = [i for i, c in enumerate(conds) if c == f"needs.changes.outputs.{k} == 'false'"]
@@ -270,18 +397,32 @@ class WorkflowWiringTest(unittest.TestCase):
                                capture_output=True, text=True)
             self.assertEqual(p.returncode, rc, (result, p.stdout, p.stderr))
 
-    def test_worker_only_pr_skips_journeys_but_reports(self):
-        # end to end: the decision for a worker-only PR, fed to the aggregator's (required) step gates
+    def gate(self, out):
+        """{job id: True if its real steps run, False if only its no-op does}, for a `changes` output dict."""
+        res = {}
+        for jid, (k, _) in GATED.items():
+            ran = [step_runs(raw_if(s), k, out.get(k)) for s in shards.steps(self.jobs[jid])]
+            self.assertEqual(ran[0], not any(ran[1:]), jid)
+            res[jid] = any(ran[1:])
+        return res
+
+    def test_docs_only_pr_skips_both_but_reports(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pr_merge_repo(tmp, lambda t: write(t, "docs/a.md", "y\n"))
+            _, out = run_main(tmp)
+        self.assertEqual(self.gate(out), {j: False for j in GATED})
+
+    def test_web_ui_only_pr_skips_pg17_but_reports(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pr_merge_repo(tmp, lambda t: write(t, "apps/web/a.ts", "y\n"))
+            _, out = run_main(tmp)
+        self.assertEqual(self.gate(out), {"worker-tests-pg17": False, "browser-journeys-shard": True, "browser-journeys": True})
+
+    def test_worker_only_pr_runs_the_journeys(self):
         with tempfile.TemporaryDirectory() as tmp:
             pr_merge_repo(tmp, lambda t: write(t, "apps/worker/a.py", "y\n"))
             _, out = run_main(tmp)
-        for jid in ("browser-journeys-shard", "browser-journeys"):
-            ran = [step_runs(raw_if(s), "web", out.get("web")) for s in shards.steps(self.jobs[jid])]
-            self.assertEqual(ran[0], True, jid)
-            self.assertFalse(any(ran[1:]), jid)
-        ran = [step_runs(raw_if(s), "worker", out.get("worker")) for s in shards.steps(self.jobs["worker-tests-pg17"])]
-        self.assertEqual(ran[0], False)
-        self.assertTrue(all(ran[1:]))
+        self.assertEqual(self.gate(out), {j: True for j in GATED})
 
 
 if __name__ == "__main__":

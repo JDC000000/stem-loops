@@ -9,13 +9,19 @@ Fail closed. Everything runs (`web=true`, `worker=true`) unless ALL of these hol
   * EVENT_NAME is exactly `pull_request`. push (v3/main, main), merge_group and any other or unknown event
     run everything: the merge queue is the last line of defence and judges the real merged tree;
   * HEAD is a two-parent commit (the pull_request checkout is GitHub's test merge, so HEAD^1 is the base);
-  * `git diff -z --no-renames --name-only HEAD^1 HEAD` exits 0 and lists at least one path.
+  * `git diff -z --no-renames --ignore-submodules=none --name-only HEAD^1 HEAD` exits 0 (submodule pointer
+    changes are listed even when .gitmodules says `ignore = all`) and lists at least one path.
 Then each changed path is classified (first match wins, `--no-renames` lists both sides of a move):
   * NONE_PREFIXES (docs only)            -> neither suite;
-  * WEB_PREFIXES                         -> browser journeys;
-  * WORKER_PREFIXES                      -> worker tests;
+  * BOTH_PREFIXES                        -> BOTH. The worker and training trees (the journey stack starts the
+    REAL worker, loads its prelude and runs worker.migrate; the worker tests load apps/training), and every
+    web path the PG 17 worker tests read or execute (apps/web/src/app/api/, src/lib/, src/chord/, test/) or
+    that holds SQL served by the production (PG 17) database (account and pricing pages). Checked before WEB;
+  * WEB_PREFIXES (the rest of apps/web/ and the journey gate)  -> browser journeys only;
   * anything else, including every root file (package.json, pnpm-lock.yaml, ...), .github/, scripts/,
     supabase/, fixtures/, packages/types/ and any path not listed -> BOTH.
+So a worker-only decision no longer exists: the PG 17 job is skipped only for web-UI-only and docs-only
+changes, the journeys only for docs-only changes.
 Any exception anywhere also yields everything.
 
 Stdlib only. Run as `python3 -I scripts/ci_changes.py` (the workflow does). Pinned by
@@ -29,8 +35,17 @@ import subprocess
 import sys
 
 NONE_PREFIXES: tuple[str, ...] = ("docs/", "claude/")
+BOTH_PREFIXES: tuple[str, ...] = (
+    "apps/worker/",
+    "apps/training/",
+    "apps/web/src/app/api/",
+    "apps/web/src/lib/",
+    "apps/web/src/chord/",
+    "apps/web/test/",
+    "apps/web/src/app/account/page.tsx",
+    "apps/web/src/app/pricing/page.tsx",
+)
 WEB_PREFIXES: tuple[str, ...] = ("apps/web/", "packages/web-browser-gate/")
-WORKER_PREFIXES: tuple[str, ...] = ("apps/worker/", "apps/training/")
 
 ALL = {"web": True, "worker": True}
 
@@ -41,10 +56,10 @@ def classify(path: str) -> set[str]:
         return {"web", "worker"}
     if path.startswith(NONE_PREFIXES):
         return set()
+    if path.startswith(BOTH_PREFIXES):
+        return {"web", "worker"}
     if path.startswith(WEB_PREFIXES):
         return {"web"}
-    if path.startswith(WORKER_PREFIXES):
-        return {"worker"}
     return {"web", "worker"}
 
 
@@ -69,7 +84,7 @@ def changed_files(cwd: str | None = None) -> list[str] | None:
         if parents.returncode != 0 or len(parents.stdout.split()) != 3:
             return None
         diff = subprocess.run(
-            ["git", "diff", "-z", "--no-renames", "--name-only", "HEAD^1", "HEAD"],
+            ["git", "diff", "-z", "--no-renames", "--ignore-submodules=none", "--name-only", "HEAD^1", "HEAD"],
             cwd=cwd,
             capture_output=True,
             check=False,

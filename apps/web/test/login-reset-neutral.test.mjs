@@ -7,6 +7,7 @@ import { withDom } from './helpers/dom.mjs';
 import { loadLoginFormComponent } from './helpers/render-login-form.mjs';
 import { RESET_LINK_SENT } from '../src/lib/auth/reset-link.ts';
 
+const TYPED = 'Jon@Example.com'; // mixed case: a transform of the address at the call site must fail
 const { React, Form } = await loadLoginFormComponent();
 
 function typeInto(input, value) {
@@ -28,7 +29,7 @@ async function screenAfter(result) {
     await withDom(async (dom) => {
       origin = globalThis.location.origin;
       await dom.mount(React.createElement(Form, { initialMode: 'reset' }));
-      await dom.act(async () => { typeInto(dom.find('input[type="email"]'), 'jon@example.com'); });
+      await dom.act(async () => { typeInto(dom.find('input[type="email"]'), TYPED); });
       await submit(dom);
       out = {
         alerts: dom.findAll('[role="alert"]').map((n) => n.textContent),
@@ -51,7 +52,7 @@ test('reset: a rate-limited registered address shows the same screen as success'
   assert.deepEqual(rl.alerts, ok.alerts);
   assert.deepEqual(rl.statuses, ok.statuses);
   assert.equal(rl.calls.length, 1);
-  assert.equal(rl.calls[0].email, 'jon@example.com');
+  assert.equal(rl.calls[0].email, TYPED);
   // The email must lead to the set-new-password page through the server callback: not the
   // /login return address the one-time link uses, and not the bare site address.
   assert.match(rl.origin, /^https?:\/\/[^/]+$/);

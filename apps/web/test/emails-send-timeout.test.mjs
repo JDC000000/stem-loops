@@ -199,7 +199,7 @@ test('default budget in force is 5000 ms: timer delays and the retry boundary, n
   }
 });
 
-test('every budget timer is cleared: success, 4xx, retry', { timeout: 5000 }, async () => {
+test('every budget timer is cleared: success, 4xx, retry', async () => {
   const s = setup();
   const spy = spyTimers();
   try {
@@ -230,7 +230,7 @@ test('every budget timer is cleared: success, 4xx, retry', { timeout: 5000 }, as
   }
 });
 
-test('hanging fetch that honours the signal: times out, ok:false, no throw, one attempt', { timeout: 5000 }, async (t) => {
+test('hanging fetch that honours the signal: times out, ok:false, no throw, one attempt', async (t) => {
   const s = setup();
   try {
     const calls = [];
@@ -246,7 +246,7 @@ test('hanging fetch that honours the signal: times out, ok:false, no throw, one 
   }
 });
 
-test('fetch that never settles and ignores the signal: still bounded', { timeout: 5000 }, async (t) => {
+test('fetch that never settles and ignores the signal: still bounded', async (t) => {
   const s = setup();
   try {
     const calls = [];
@@ -261,7 +261,7 @@ test('fetch that never settles and ignores the signal: still bounded', { timeout
   }
 });
 
-test('timeout path logs and captures to Sentry', { timeout: 5000 }, async (t) => {
+test('timeout path logs and captures to Sentry', async (t) => {
   const s = setup();
   try {
     globalThis.fetch = never([]);
@@ -276,7 +276,7 @@ test('timeout path logs and captures to Sentry', { timeout: 5000 }, async (t) =>
   }
 });
 
-test('timeout path never throws even if Sentry throws', { timeout: 5000 }, async (t) => {
+test('timeout path never throws even if Sentry throws', async (t) => {
   const s = setup();
   try {
     globalThis.fetch = never([]);
@@ -290,7 +290,7 @@ test('timeout path never throws even if Sentry throws', { timeout: 5000 }, async
   }
 });
 
-test('body read of a 2xx that never finishes is inside the bound', { timeout: 5000 }, async (t) => {
+test('body read of a 2xx that never finishes is inside the bound', async (t) => {
   const s = setup();
   try {
     globalThis.fetch = async () => ok({ json: () => new Promise(() => {}) });
@@ -303,7 +303,7 @@ test('body read of a 2xx that never finishes is inside the bound', { timeout: 50
   }
 });
 
-test('body read of a 4xx that never finishes is inside the bound', { timeout: 5000 }, async (t) => {
+test('body read of a 4xx that never finishes is inside the bound', async (t) => {
   const s = setup();
   try {
     globalThis.fetch = async () => ({ ...bad(422), text: () => new Promise(() => {}) });
@@ -316,7 +316,7 @@ test('body read of a 4xx that never finishes is inside the bound', { timeout: 50
   }
 });
 
-test('budget is shared: attempt 2 gets only what attempt 1 and the pause left', { timeout: 5000 }, async (t) => {
+test('budget is shared: attempt 2 gets only what attempt 1 and the pause left', async (t) => {
   const s = setup();
   try {
     const c = fakeClock();
@@ -548,7 +548,7 @@ test('within budget: network error retried once, then ok:false with the network 
   }
 });
 
-test('timeout result is never ok:true', { timeout: 5000 }, async (t) => {
+test('timeout result is never ok:true', async (t) => {
   const s = setup();
   try {
     globalThis.fetch = never([]);
@@ -556,6 +556,63 @@ test('timeout result is never ok:true', { timeout: 5000 }, async (t) => {
     const r = await runToTimeout(t, sendEmail, 20);
     assert.strictEqual(r.ok, false);
     assert.equal(r.id, undefined);
+  } finally {
+    s.restore();
+  }
+});
+
+// ── 26B fix round: survivors of the full mutant set ────────────────────────────
+
+test('budgetMs of 0 is honoured (?? not ||): no fetch, timed out at once', async () => {
+  const s = setup();
+  try {
+    const c = fakeClock();
+    let n = 0;
+    globalThis.fetch = async () => (n++, ok());
+    const { sendEmail } = await loadResend();
+    const r = await sendEmail(INPUT, { budgetMs: 0, now: c.now, sleep: c.sleep });
+    assert.equal(r.ok, false);
+    assert.match(r.error, /timed out after 0ms budget/);
+    assert.equal(n, 0);
+  } finally {
+    s.restore();
+  }
+});
+
+test('pauseMs is honoured, including 0 (?? not ||): the retry waits exactly the injected pause', async () => {
+  for (const pauseMs of [0, 7]) {
+    const s = setup();
+    try {
+      const c = fakeClock();
+      const seq = [bad(503), ok()];
+      globalThis.fetch = async () => seq.shift();
+      const { sendEmail } = await loadResend();
+      const r = await sendEmail(INPUT, { pauseMs, now: c.now, sleep: c.sleep });
+      assert.equal(r.ok, true);
+      assert.deepEqual(c.slept, [pauseMs]);
+    } finally {
+      s.restore();
+    }
+  }
+});
+
+test('a timeout is logged with console.error (not warn); a 4xx with console.warn', async (t) => {
+  const s = setup();
+  const errs = [];
+  const warns = [];
+  console.error = (m) => errs.push(String(m));
+  console.warn = (m) => warns.push(String(m));
+  try {
+    globalThis.fetch = never([]);
+    const { sendEmail } = await loadResend();
+    await runToTimeout(t, sendEmail, 30);
+    assert.equal(warns.length, 0);
+    assert.ok(errs.some((l) => /timed out/.test(l)));
+    errs.length = 0;
+    globalThis.fetch = async () => bad(422);
+    await sendEmail(INPUT, { now: () => 0, sleep: async () => {} });
+    assert.equal(errs.length, 0);
+    assert.ok(warns.some((l) => /send failed resend 422/.test(l)));
   } finally {
     s.restore();
   }

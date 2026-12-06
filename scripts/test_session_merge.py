@@ -1396,6 +1396,18 @@ class QueueMode(TailBase):
         self.assertEqual(h5.p.returncode, 19, h5.p.stdout + h5.p.stderr)
         self.assertTrue(h5.posts[-1].startswith("RELEASE 23B #500 merged (merge sha unreadable; run: ") and h5.posts[-1].endswith(tail),
                         h5.posts)
+        # R3 fable B1 / sonnet N8b, exit precedence with a moved head: main CI RED → 9 still wins over 19; 19 wins over 10 (main CI
+        # unknown) and over 12 (RELEASE post failed), in the fg and the bg watch
+        h6, h7, h8, h9 = self.fan([
+            (Q, {"queue": "merge", "main_ci": "red", **mv}),
+            (Q, {"queue": "merge", "main_ci": "unknown", **mv}),
+            (Q, {"queue": "merge", "fail_release_post": True, **mv}),
+            ({**Q, "MAINCI_WATCH": "bg"}, {"queue": "merge", "fail_release_post": True, **mv})])
+        self.assertEqual(h6.p.returncode, 9, h6.p.stdout + h6.p.stderr)
+        self.assertIn(f"RELEASE 23B #500 merged bbbbbbb{tail}", h6.posts)
+        self.assertTrue(h6.posts[-1].startswith("MAINCI 23B " + "b" * 40 + " RED"), h6.posts)
+        for x in (h7, h8, h9):
+            self.assertEqual(x.p.returncode, 19, x.p.stdout + x.p.stderr)
 
     def test_enable_failure_deletes_and_exits_8(self):
         p = self.go(Q, queue="merge", q_enable_fail=True)
@@ -1551,12 +1563,16 @@ class QueueMode(TailBase):
             # R2 fable B2: v2.1 re-checks another session's live CLAIM/DEPLOY right before its PUT; queue mode does it every poll
             ({"_inject": "DEPLOY Jon abc1234 until 17:50Z"}, 3, "another CLAIM/DEPLOY is live while queued: DEPLOY Jon abc1234 until 17:50Z"),
             ({"_inject": "CLAIM 23A #600 until 17:50Z"}, 3, "another CLAIM/DEPLOY is live while queued: CLAIM 23A #600 until 17:50Z"),
+            # R3 fable B1 / R26: the other-live return resets PAGES_OK, so a POST retry after a 5xx does not post a second RELEASE
+            ({"_inject": "CLAIM 23A #601 until 17:50Z", "post_5xx_once": True}, 3,
+             "another CLAIM/DEPLOY is live while queued: CLAIM 23A #601 until 17:50Z"),
         ]
         hs = self.fan([({**Q, "QUEUE_WAIT_SECS": "100"}, {"queue": "stay", "on_poll": {"2": ev}}) for ev, _, _ in cases])
         for (ev, rc, why), h in zip(cases, hs):
             with self.subTest(ev=ev):
                 h.assertAborted(h.p, rc, why)
                 self.assertEqual(h.st["qpolls"], 2)
+                self.assertEqual(len([x for x in h.posts if x.startswith("RELEASE ")]), 1, h.posts)
 
     def test_claim_renewed_while_queued(self):
         renew = {"_clock": at("17:39")}

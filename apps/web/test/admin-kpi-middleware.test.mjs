@@ -242,7 +242,8 @@ test('non-admin paths are never rewritten, signed out (/, /administrator, /admin
 // #603 R8 (fable S1): Next's production router looks a path up again after decodeURIComponent,
 // so encoded spellings of /admin/kpi must hit gate 1 as well, not only the page's gate 2.
 const ENCODED_ADMIN = ['/%61dmin/kpi', '/admin%2Fkpi', '/%2Fadmin/kpi', '/%2561dmin/kpi', '/%2Fadmin%2Fkpi',
-  '/%5Cadmin/kpi', '/%2e/admin/kpi', '/x/%2e%2e/admin/kpi', '/x/%2E%2E%2Fadmin', '/admin%5Ckpi', '/%61dmin'];
+  '/%5Cadmin/kpi', '/%2e/admin/kpi', '/x/%2e%2e/admin/kpi', '/x/%2E%2E%2Fadmin', '/admin%5Ckpi', '/%61dmin',
+  '/%252561dmin/kpi', '/%25252561dmin/kpi'];
 test('encoded spellings of /admin (decoded, repeated, slashes squashed, dot segments applied): rewritten for a non-admin', async () => {
   for (const p of ENCODED_ADMIN) {
     assert.equal(mw.isAdminPath(p), true, p);
@@ -280,6 +281,42 @@ test('encoded non-admin paths stay untouched (decoded readings that are not /adm
   assert.equal(mw.isAdminPath('/../admin'), true, "'..' never climbs above /");
   assert.equal(mw.isAdminPath('/x/./../admin/kpi'), true);
   assert.equal(mw.isAdminPath('\\admin\\kpi'), true);
+  // '..' drops ONE segment, not all of them (#603 R2, fable B2).
+  assert.equal(mw.isAdminPath('/a/b/../admin'), false, 'reads as /a/admin');
+  assert.equal(mw.isAdminPath('/%61dmin/x%2F..'), true, 'reads as /admin');
+});
+
+// #603 R2 (fable perf note): at most ADMIN_DECODE_ROUNDS decodings; a path still changing after
+// that is denied. Levels of %25 nesting: '%61' is 1, '%2561' is 2, ... (each level = one decoding).
+const nested = (levels, tail) => '/%' + '25'.repeat(levels - 1) + tail;
+test('decode rounds are capped at 4: deeper nesting is denied, never cleared', async () => {
+  assert.equal(mw.ADMIN_DECODE_ROUNDS, 4);
+  assert.equal(nested(4, '61dmin/kpi'), '/%25252561dmin/kpi');
+  assert.equal(mw.isAdminPath(nested(4, '61dmin/kpi')), true, '4 levels: decoded to /admin/kpi');
+  assert.equal(mw.isAdminPath(nested(5, '61dmin/kpi')), true, '5 levels: past the cap, denied');
+  // Non-admin targets tell the cap apart from decoding on: 4 levels decode to /Abc (cleared) ...
+  assert.equal(mw.isAdminPath(nested(4, '41bc')), false, '4 levels, not admin');
+  assert.equal(mw.isAdminPath(nested(3, '41bc')), false, '3 levels, not admin');
+  // ... 5 levels still change after round 4, so they are denied even though they read /Abc.
+  assert.equal(mw.isAdminPath(nested(5, '41bc')), true, '5 levels: past the cap, denied');
+  globalThis.__mw.rewrites = [];
+  globalThis.__mw.user = null;
+  await expectDenied(nested(5, '41bc'));
+  assert.equal((await mw.middleware(makeReq(nested(4, '41bc')))).kind, 'next');
+});
+test('a long hostile path costs at most 5 decodings (no wall clock: decodeURIComponent is counted)', () => {
+  const real = globalThis.decodeURIComponent;
+  let calls = 0;
+  globalThis.decodeURIComponent = (s) => { calls += 1; return real(s); };
+  try {
+    assert.equal(mw.isAdminPath(nested(20000, '41bc')), true);
+    assert.equal(calls, mw.ADMIN_DECODE_ROUNDS + 1);
+    calls = 0;
+    assert.equal(mw.isAdminPath('/jobs/' + 'a/'.repeat(20000)), false);
+    assert.equal(calls, 1, 'an unencoded path: one decoding, unchanged');
+  } finally {
+    globalThis.decodeURIComponent = real;
+  }
 });
 
 test('ADMIN_DENIED_PATH has no route: no page or route under src/app answers it, and it is outside /admin', () => {

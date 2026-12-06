@@ -209,18 +209,20 @@ function squashPath(p: string): string {
 
 /**
  * True for `/admin` and every path under it (exact segment: `/administrator` is not one), read
- * the way a router might read it (#603 R8, fable S1): the request path is percent-decoded again
- * and again until it stops changing, and at each step tested after `squashPath`. Next's
+ * the way a router might read it (#603 R8, fable S1): the request path is percent-decoded until it
+ * stops changing, at most ADMIN_DECODE_ROUNDS times, and at each step tested after `squashPath`. Next's
  * production router looks a path up again after `decodeURIComponent` when the raw form matches no
  * route, so `/%61dmin/kpi`, `/admin%2Fkpi` and `/%2Fadmin/kpi` must hit this gate too. A path
  * whose FIRST decoding throws (malformed escapes) is treated as an admin path (denied: a missing
  * path for non-admins); if only a later decoding throws, the readings so far decide. Matching is
- * case-sensitive, as Next's routes are. Each decoding that changes the string shortens it, so the
- * loop ends.
+ * case-sensitive, as Next's routes are. This runs before auth on every matched path, so the
+ * rounds are capped (#603 R2, fable: unbounded nesting was quadratic): a path that still changes
+ * on the decoding after the last round is treated as an admin path (denied), never as cleared.
  */
+export const ADMIN_DECODE_ROUNDS = 4;
 export function isAdminPath(pathname: string): boolean {
   let p = pathname;
-  for (;;) {
+  for (let round = 0; ; round++) {
     if (underAdmin(squashPath(p))) return true;
     let next: string;
     try {
@@ -229,6 +231,7 @@ export function isAdminPath(pathname: string): boolean {
       return p === pathname;
     }
     if (next === p) return false;
+    if (round === ADMIN_DECODE_ROUNDS) return true;
     p = next;
   }
 }

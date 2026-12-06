@@ -438,6 +438,28 @@ export function Transport({
                 keyTimer.current = setTimeout(commit, KEY_COMMIT_MS);
               }
             }}
+            onKeyDown={(e) => {
+              // Arrows step 5 s, PageUp/PageDown 15 s, Home/End: the browser's own step for
+              // step="any" depends on the song length, so we own the keys. Unhandled keys
+              // (Tab, Space, ctrl/meta/alt combos) return null and are left alone.
+              if (!aff.seekable) return;
+              // Base = the position being shown, including a pending override. Presses inside
+              // one burst can arrive before React re-renders, so the override is also written
+              // to `latest` synchronously below.
+              const base = latest.current.override ?? shown;
+              const target = keySeekTarget(e.key, base, dur, {
+                ctrlKey: e.ctrlKey, metaKey: e.metaKey, altKey: e.altKey,
+              });
+              if (target === null) return;
+              e.preventDefault(); // else the browser's step also fires onChange
+              latest.current.override = target;
+              setOverride(target);
+              // A commit's settle timer would clear the override mid-burst.
+              if (settleTimer.current) clearTimeout(settleTimer.current);
+              settleTimer.current = null;
+              if (keyTimer.current) clearTimeout(keyTimer.current);
+              keyTimer.current = setTimeout(commit, KEY_COMMIT_MS);
+            }}
             onPointerUp={commit}
             onPointerCancel={commit}
             onBlur={() => {

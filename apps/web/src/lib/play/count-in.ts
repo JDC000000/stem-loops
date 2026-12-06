@@ -351,7 +351,15 @@ export function createClickSink(): ClickSink {
       const c = open();
       if (!c) return;
       try {
-        if (c.state === 'suspended') void Promise.resolve(c.resume()).catch(() => {});
+        // Any state but 'running' ('suspended', or iOS 'interrupted' after a call/Siri) is
+        // resumed; a closed context cannot be. A resume() failure must not drop the click.
+        if ((c.state as string) !== 'running' && (c.state as string) !== 'closed') {
+          try {
+            void Promise.resolve(c.resume()).catch(() => {});
+          } catch {
+            /* resume threw synchronously: still schedule the click */
+          }
+        }
         const t = c.currentTime + CLICK_LEAD_SEC + offsetSec;
         const osc = c.createOscillator();
         const gain = c.createGain();

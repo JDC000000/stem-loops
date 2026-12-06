@@ -41,6 +41,9 @@ function useSetLists(jobId: string, active: boolean) {
   return { state, load };
 }
 
+// KPI board: set_list_add (imported here, away from the imports at the top of the file).
+import { practiceEvents } from '@/lib/practice-events';
+
 async function addTo(listId: string, jobId: string): Promise<boolean> {
   try {
     const res = await fetch(`/api/set-lists/${encodeURIComponent(listId)}/songs`, {
@@ -48,6 +51,7 @@ async function addTo(listId: string, jobId: string): Promise<boolean> {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ job_id: jobId }),
     });
+    if (res.ok) practiceEvents.setListAdd(); // KPI board; no props (lib/practice-events.ts)
     return res.ok;
   } catch {
     return false;
@@ -136,7 +140,10 @@ export function SetListPicker({ jobId, open, onClose, returnFocus, onMessage }: 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, state.kind]);
 
+  // While a save is in flight the controls say "unavailable" (aria-disabled) but are NOT `disabled`:
+  // a disabled control drops keyboard focus to <body>, outside the sheet, so Escape and Tab stop working.
   const toggle = async (l: SetListSummary) => {
+    if (busy !== null) return;
     setBusy(l.id);
     const ok = l.has_job ? await takeOut(l.id, jobId) : await addTo(l.id, jobId);
     setBusy(null);
@@ -146,6 +153,7 @@ export function SetListPicker({ jobId, open, onClose, returnFocus, onMessage }: 
 
   const create = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (busy !== null) return;
     const checked = checkSetListName(name);
     if (!checked.ok) return setError(checked.message);
     setBusy('new');
@@ -199,7 +207,7 @@ export function SetListPicker({ jobId, open, onClose, returnFocus, onMessage }: 
             {lists.length === 0 ? <p className={styles.status}>No set lists yet. Make your first one below.</p> : null}
             {lists.map((l) => (
               <label key={l.id} className={styles.check} data-testid="add-set-row">
-                <input type="checkbox" checked={l.has_job === true} disabled={busy !== null} onChange={() => toggle(l)} />
+                <input type="checkbox" checked={l.has_job === true} aria-disabled={busy !== null} onChange={() => toggle(l)} />
                 <span>{l.name}</span>
               </label>
             ))}
@@ -214,7 +222,7 @@ export function SetListPicker({ jobId, open, onClose, returnFocus, onMessage }: 
                     {error}
                   </p>
                 ) : null}
-                <button type="submit" className={styles.secondary} disabled={busy !== null} data-testid="add-set-create">
+                <button type="submit" className={styles.secondary} aria-disabled={busy !== null} data-testid="add-set-create">
                   Create and add
                 </button>
               </form>

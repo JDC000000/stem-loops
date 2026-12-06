@@ -20,9 +20,7 @@
 // PHONE: the row wraps (flex-wrap) and every control is >= 44x44 (--h-control), so nothing
 // overflows at 320px. test/account-actions.test.mjs reads both off the rendered markup.
 import type { CSSProperties } from 'react';
-import { clearBufferedEdits } from '@/chord/edit-collector';
-import { clearPendingLink } from '@/lib/pending-link';
-import { clearHistory } from '@/lib/history';
+import { forgetLocalUserState } from '@/lib/forget-local-state';
 import { FEEDBACK_URL } from '@/components/landing/legal';
 import { buttonBase, secondaryButton } from '@/lib/ui/form-styles';
 
@@ -51,23 +49,7 @@ const signOutButton: CSSProperties = {
   fontSize: 14,
 };
 
-export function forgetLocalUserState(): void {
-  try {
-    clearBufferedEdits();
-  } catch {
-    /* best-effort */
-  }
-  try {
-    clearPendingLink(window.localStorage);
-  } catch {
-    /* blocked storage holds nothing */
-  }
-  try {
-    clearHistory();
-  } catch {
-    /* blocked storage holds nothing */
-  }
-}
+export { forgetLocalUserState };
 
 export default function AccountActions() {
   return (

@@ -1,5 +1,10 @@
 #!/usr/bin/env bash
-# or4-merge.sh <pr> <review-file> <reviewed-sha> [<review-file-2>] — OR-4 gate v3.6.2 (S21): ONE gate for 19A and 19B.
+# or4-merge.sh <pr> <review-file> <reviewed-sha> [<review-file-2>] — OR-4 gate v3.7 (S21): ONE gate for 19A and 19B.
+# v3.7 (2026-12-05, 26A R2b MQ2, Jon LEDGER-26B row 16; no check removed or loosened): MERGE_MODE=rest|queue (unset = rest; anything else
+#   FAILS before any network call). queue: every check and the pre-PUT main re-check run as before, then instead of the REST PUT merge the
+#   gate enables auto-merge (PUT pulls/<pr>/ccr/auto_merge -f merge_method=squash; GitHub's merge queue merges) and exits 0 = ENQUEUED,
+#   NOT merged: the caller polls the PR and DELETEs ccr/auto_merge on a timeout. session-merge.sh v2.2 does not use this path (it
+#   enqueues itself after a second DRY_RUN); it is for a standalone gate run once the ruleset requires the queue.
 # v3.6.2 (TIGHTENING ONLY; #413, R1 reviews of #411/#410): (1) MONEY_RE also covers apps/web/src/lib/library-server.ts, apps/web/src/app/jobs/[id]/page.tsx,
 #   apps/web/src/app/jobs/[id]/JobView.tsx, apps/web/src/lib/emails/dispatch.ts and apps/web/src/lib/emails/resend.ts; (2) VERDICT/SCORES line counting FAILS CLOSED:
 #   a line is COUNTED if, after any prefix of non-letters (indent, tab, NBSP, `>`, `**`, `#`, `|`, `- `, `1.`, `2)`, backticks, bytes >= 0x80), `[x]` boxes and short labels
@@ -225,6 +230,7 @@ fi
 if [ -n "${DRY_RUN+x}" ] && [ "$DRY_RUN" != 0 ] && [ "$DRY_RUN" != 1 ]; then echo "FAIL: DRY_RUN must be 0 or 1"; exit 1; fi
 if [ -n "${MONEY+x}" ] && [ "$MONEY" != 0 ] && [ "$MONEY" != 1 ]; then echo "FAIL: MONEY must be 0 or 1"; exit 1; fi
 if [ -n "${ALLOW_BEHIND+x}" ] && [ "$ALLOW_BEHIND" != 0 ] && [ "$ALLOW_BEHIND" != 1 ]; then echo "FAIL: ALLOW_BEHIND must be 0 or 1"; exit 1; fi
+if [ -n "${MERGE_MODE+x}" ] && [ "$MERGE_MODE" != rest ] && [ "$MERGE_MODE" != queue ]; then echo "FAIL: MERGE_MODE must be rest or queue"; exit 1; fi
 PR=$1; REVIEW=$2; REVIEWED=$3; REVIEW2=${4:-}; R=repos/JDC000000/stem-loops; REPO=/home/claude/stem-loops; fail=0
 # v3.4 R3: OR4_REPO (test clone) is honoured ONLY with DRY_RUN=1 AND OR4_TEST=1; otherwise set => refuse (fail closed, never ignored).
 if [ -n "${OR4_REPO:-}" ]; then
@@ -285,6 +291,10 @@ st=$(gh api "$R/commits/$H/status" --jq '[.statuses[]|select(.state!="success")]
 if [ "${DRY_RUN:-0}" = 1 ]; then echo "DRY_RUN fail=$fail (no merge)"; exit $fail; fi
 [ $fail = 0 ] || { echo "NOT MERGED"; exit 1; }
 main_unmoved "$apimain" || exit 1
+if [ "${MERGE_MODE:-rest}" = queue ]; then   # v3.7: enqueue (auto-merge) instead of the REST merge; exit 0 = ENQUEUED, not merged
+  q_out=$(gh api -X PUT $R/pulls/$PR/ccr/auto_merge -f merge_method=squash 2>&1) || { echo "FAIL: auto-merge enable failed, NOT enqueued: $q_out"; exit 1; }
+  echo "ENQUEUED #$PR head $H (auto-merge on; NOT merged yet). Poll the PR; to leave the queue: gh api -X DELETE $R/pulls/$PR/ccr/auto_merge"; exit 0
+fi
 put_out=$(gh api -X PUT $R/pulls/$PR/merge -f merge_method=squash -f sha="$H" --jq '"merged=\(.merged) sha=\(.sha)"' 2>&1) \
   || { echo "FAIL: merge PUT failed, NOT merged: $put_out"; exit 1; }
 echo "$put_out"

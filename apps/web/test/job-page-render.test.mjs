@@ -368,10 +368,10 @@ test('a failed job renders its own box and mounts no player', () => {
 
 // W4 overnight browser journey j3 (2026-11-12): with the Replicate mock answering
 // `failed` — a provider outage, nothing to do with the song — the failed box read
-// "Stem separation failed for this track. Try a different song." That is the worker's
+// "Stem separation failed for this song. Try a different song." That is the worker's
 // stored sentence (errors.py), rendered verbatim, and it sends the user off to change
 // songs over our outage. For SEPARATION_FAILED only, the box speaks from ERROR_COPY.
-const WORKER_SEPARATION_SENTENCE = 'Stem separation failed for this track. Try a different song.';
+const WORKER_SEPARATION_SENTENCE = 'Stem separation failed for this song. Try a different song.';
 const SEPARATION_BOX =
   "Splitting the song didn't finish, because of a problem on our end, not your song. Add the same song again in a few minutes.";
 
@@ -418,13 +418,13 @@ const WORKER_SENTENCE_CASES = [
   ['LinkUnmeasurableError', 'INTERNAL_ERROR', "We couldn't check how long that video is, so we didn't process it. Try another link, or upload the audio file instead."],
   ['VideoBlocklistedError', 'DOWNLOAD_PRIVATE', "This video isn't available here. You can upload your own audio file instead."],
   ['reaper poison', 'INTERNAL_ERROR', 'Processing failed after repeated attempts. Please try again.'],
-  ['ExtractionFailedError (audit F29)', 'EXTRACTION_FAILED', 'This track is too short or has no steady beat. Try a longer track with a clear beat.'],
-  ['UploadFailedError (audit F42)', 'UPLOAD_FAILED', "We separated your stems but couldn't save them. Add the track again to retry."],
+  ['ExtractionFailedError (audit F29)', 'EXTRACTION_FAILED', 'This song is too short or has no steady beat. Try a longer song with a clear beat.'],
+  ['UploadFailedError (audit F42)', 'UPLOAD_FAILED', "We separated your stems but couldn't save them. Add the song again to retry."],
   ['DownloadAgeRestrictedError (audit F80)', 'DOWNLOAD_AGE_RESTRICTED', "This video is age-restricted, so we can't use it."],
   ['DownloadInvalidUrlError (audit F76)', 'DOWNLOAD_INVALID_URL', "That doesn't look like a YouTube link. Paste a full youtube.com or youtu.be link."],
   ['DownloadTimeoutError', 'DOWNLOAD_TIMEOUT', "We couldn't reach that video in time. Check the link and try again."],
   ['FetchProxyFailedError (QA-61)', 'FETCH_PROXY_FAILED', 'Something went wrong on our end fetching this video. Try again later.'],
-  ['code the web map does not know', 'UPLOAD_TOO_LONG', 'That track is too long. Trim it to a shorter length and upload it again.'],
+  ['code the web map does not know', 'UPLOAD_TOO_LONG', 'That song is too long. Trim it to a shorter length and upload it again.'],
 ];
 
 for (const [label, code, sentence] of WORKER_SENTENCE_CASES) {
@@ -543,21 +543,21 @@ test('JobView no longer stores a response body it did not check: no bare `setJob
 });
 
 // ── input trim (2026-11-14): a long track is cut to its first 5:00, and the page says so ──
-test('a trimmed done job says "Using the first 5:00 of a 6:12 track." in the player\'s Song info', () => {
+test('a trimmed done job says "Using the first 5:00 of a 6:12 song." in the player\'s Song info', () => {
   // Slice 1a: nothing renders around the full-screen player; the note is the
   // first Song info line instead (the player renders songInfo lines).
   renderJob({ ...DONE_JOB, input_trim_used_sec: 300, input_trim_source_sec: 372 });
-  assert.equal(globalThis.__playerProps.songInfo[0], 'Using the first 5:00 of a 6:12 track.');
+  assert.equal(globalThis.__playerProps.songInfo[0], 'Using the first 5:00 of a 6:12 song.');
 });
 
 test('a trimmed job whose original length is unknown still says it was trimmed', () => {
   renderJob({ ...DONE_JOB, input_trim_used_sec: 300, input_trim_source_sec: null });
-  assert.equal(globalThis.__playerProps.songInfo[0], 'Using the first 5:00 of this track.');
+  assert.equal(globalThis.__playerProps.songInfo[0], 'Using the first 5:00 of this song.');
 });
 
 test('a trimmed job still processing shows the note too', () => {
   const html = renderJob({ ...DONE_JOB, status: 'separating', input_trim_used_sec: 300, input_trim_source_sec: 612 });
-  assert.match(html, /Using the first 5:00 of a 10:12 track\./);
+  assert.match(html, /Using the first 5:00 of a 10:12 song\./);
 });
 
 test('an untouched job renders no trim note', () => {

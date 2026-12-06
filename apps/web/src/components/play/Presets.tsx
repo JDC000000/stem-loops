@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { StemState } from '@/lib/play/types';
 import {
   DEFAULT_PART,
@@ -45,6 +45,28 @@ export function Presets({ stems, part, onPreset, onPart, legend = 'Practice pres
   // Which part preset the question is for; 'mine' when "Change" opened it.
   const [asking, setAsking] = useState<'mine' | 'solo' | null>(null);
   const [choice, setChoice] = useState<Part>(part ?? DEFAULT_PART);
+  // Focus follows the question (#720): the control that opened it is unmounted while it is
+  // open, so focus is handed to the pre-selected part on open and back to the opener on close.
+  const rootRef = useRef<HTMLFieldSetElement>(null);
+  const changeRef = useRef<HTMLButtonElement | null>(null);
+  const opener = useRef<PresetId | 'change'>('mine');
+  const prevAsking = useRef<'mine' | 'solo' | null>(null);
+  useEffect(() => {
+    const was = prevAsking.current;
+    prevAsking.current = asking;
+    if (was === asking) return;
+    const root = rootRef.current;
+    if (!root) return;
+    if (asking) {
+      root.querySelector<HTMLElement>('[data-autofocus]')?.focus();
+      return;
+    }
+    const target =
+      opener.current === 'change'
+        ? changeRef.current
+        : root.querySelector<HTMLElement>(`[data-preset="${opener.current}"]`);
+    (target ?? root.querySelector<HTMLElement>('[data-preset]'))?.focus();
+  }, [asking]);
   const active = activePreset(stems, part);
   // Both part presets act on the same stem, so they are blocked together.
   const blockedPart = presetBlocked('mine', part, stems);
@@ -52,6 +74,7 @@ export function Presets({ stems, part, onPreset, onPart, legend = 'Practice pres
   const pick = (id: PresetId) => {
     if (isPartPreset(id) && !part) {
       setChoice(DEFAULT_PART);
+      opener.current = id;
       setAsking(id);
       return;
     }
@@ -59,7 +82,7 @@ export function Presets({ stems, part, onPreset, onPart, legend = 'Practice pres
   };
 
   return (
-    <fieldset className={styles.root} data-testid={`${idPrefix}`}>
+    <fieldset ref={rootRef} className={styles.root} data-testid={`${idPrefix}`}>
       <legend className={styles.legend}>
         {legend}
         {active === 'custom' ? ' · Custom' : ''}
@@ -133,8 +156,10 @@ export function Presets({ stems, part, onPreset, onPart, legend = 'Practice pres
               <button
                 type="button"
                 className={styles.change}
+                ref={changeRef}
                 onClick={() => {
                   setChoice(part);
+                  opener.current = 'change';
                   setAsking('mine');
                 }}
               >

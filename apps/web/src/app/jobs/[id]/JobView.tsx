@@ -52,6 +52,7 @@ import {
   BACKOFF_POLL_MS,
   POLL_MS,
   QUEUED_STALL_MS,
+  SIGNED_IN_MISSING_CONFIRMATIONS,
   SLOW_POLL_MS,
   nextPollStep,
   readPoll,
@@ -172,11 +173,15 @@ export default function JobView({
   const [retryBusy, setRetryBusy] = useState(false);
   // Bumped when a RATE_LIMITED cooldown ends, so the box asks again instead of staying stale.
   const [retryCheck, setRetryCheck] = useState(0);
+  // LAST on purpose (tests seed useState positionally).
+  // Signed-in 404s that stayed 404 (session lapsed, or job gone): see SIGNED_IN_MISSING_CONFIRMATIONS.
+  const [sessionLapsed, setSessionLapsed] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     let stopped = false;
     let failures = 0;
+    let misses = 0;
 
     async function poll() {
       let outcome: PollOutcome;
@@ -186,11 +191,24 @@ export default function JobView({
         outcome = { kind: 'error', status: null };
       }
       if (stopped) return;
-      const step = nextPollStep(outcome, failures, Date.now());
+      const step = nextPollStep(outcome, failures, Date.now(), signedIn, misses);
       failures = step.failures;
+      misses = step.misses;
+      // Below the confirmations (any non-404, or a fresh run after a new id / Try again) the panel is down.
+      if (step.misses < SIGNED_IN_MISSING_CONFIRMATIONS) setSessionLapsed(false);
+      // The server just ANSWERED (404), so an earlier "can't get an update" claim is stale.
+      if (step.misses > 0) setTrouble((t) => (t?.kind === 'unreachable' ? null : t));
       switch (step.action) {
         case 'missing':
           setMissing(true);
+          return;
+        case 'recheck':
+          timer.current = setTimeout(poll, BACKOFF_POLL_MS);
+          return;
+        case 'sessionLapsed':
+          // SAY SO, DO NOT STOP: the job may still be running behind a lapsed session.
+          setSessionLapsed(true);
+          timer.current = setTimeout(poll, SLOW_POLL_MS);
           return;
         case 'retry':
           // NEVER store a failed poll as the job: a 5xx envelope has no `status`,
@@ -232,7 +250,7 @@ export default function JobView({
       stopped = true;
       if (timer.current) clearTimeout(timer.current);
     };
-  }, [id, attempt]);
+  }, [id, attempt, signedIn]);
 
   // B3: ask once per (job, failed?) whether this LINK job may be retried and what it retries.
   const isLinkJob = !!job && !!job.youtube_url && signedIn;
@@ -362,6 +380,7 @@ export default function JobView({
       <main>
         <Player
           jobId={job.id}
+          isDemo={isDemoRow(job)}
           loops={job.loops}
           enabled
           title={labels.title}
@@ -382,7 +401,20 @@ export default function JobView({
   return (
     <main style={wrap}>
       {back}
-      {missing ? (
+      {sessionLapsed ? (
+        <div
+          role="alert"
+          data-testid="job-session-lapsed"
+          style={{ width: '100%', maxWidth: 560, display: 'flex', flexDirection: 'column', gap: 8 }}
+        >
+          <h1 style={{ margin: 0, fontSize: 'var(--text-xl)', color: 'var(--text-primary)' }}>We can&apos;t show that job right now.</h1>
+          <p style={{ margin: 0, color: 'var(--text-muted)' }}>
+            You may have been signed out, or the job may have expired. If you were signed out, your song keeps
+            processing: sign in again to see it.
+          </p>
+          <a href={`/login?return_to=${encodeURIComponent(`/jobs/${id}`)}`}>Sign in again</a>
+        </div>
+      ) : missing ? (
         <div style={{ width: '100%', maxWidth: 560, display: 'flex', flexDirection: 'column', gap: 8 }}>
           <h1 style={{ margin: 0, fontSize: 'var(--text-xl)', color: 'var(--text-primary)' }}>We couldn&apos;t find that job.</h1>
           <p style={{ margin: 0, color: 'var(--text-muted)' }}>On Free, files are deleted after 24 hours, so it may have expired.</p>
@@ -397,10 +429,10 @@ export default function JobView({
           <h1 style={{ margin: '0 0 8px', fontSize: 'var(--text-xl)' }}>We can&apos;t get an update right now</h1>
           <p style={{ margin: 0 }}>
             {trouble.status === null
-              ? "This page couldn't reach the server for the last few tries, so we don't know where your track is. " +
+              ? "This page couldn't reach the server for the last few tries, so we don't know where your song is. " +
                 'It may well be fine. Check your connection and try again.'
               : `Our server answered the last few tries with an error (${trouble.status}), so we don't know where your ` +
-                'track is. It may well be fine, and this is our fault, not your connection. ' +
+                'song is. It may well be fine, and this is our fault, not your connection. ' +
                 'We are still checking in the background.'}
           </p>
           <button
@@ -451,9 +483,9 @@ export default function JobView({
           <h1 style={{ margin: '0 0 8px', fontSize: 'var(--text-xl)' }}>This is taking too long</h1>
           <p style={{ margin: 0 }}>
             {trouble.stall === 'queued'
-              ? `Your track has been waiting in line for more than ${minutes(QUEUED_STALL_MS)} minutes and nothing has picked it up.`
-              : `Your track stopped making progress more than ${minutes(ACTIVE_STALL_MS)} minutes ago.`}{' '}
-            It may still finish, so you can check again, or start over with the track.
+              ? `Your song has been waiting in line for more than ${minutes(QUEUED_STALL_MS)} minutes and nothing has picked it up.`
+              : `Your song stopped making progress more than ${minutes(ACTIVE_STALL_MS)} minutes ago.`}{' '}
+            It may still finish, so you can check again, or start over with the song.
           </p>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center', marginTop: 16 }}>
             <button
@@ -488,8 +520,8 @@ export default function JobView({
 }
 
 /**
- * One line telling the visitor their track was trimmed, e.g. "Using the first 5:00 of a 6:12
- * track." Renders nothing for a track that was not (lib/input-trim.ts; the worker records the
+ * One line telling the visitor their song was trimmed, e.g. "Using the first 5:00 of a 6:12
+ * song." Renders nothing for a song that was not (lib/input-trim.ts; the worker records the
  * trim on the downloading/completed job event and GET /api/jobs/:id exposes it).
  */
 function TrimNote({ job }: { job: Job }) {

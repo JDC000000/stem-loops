@@ -91,6 +91,7 @@ const ROUTES = [
   { name: 'POST /api/users/me/trial/consume', rel: 'users/me/trial/consume/route.ts', call: (m, r) => m.POST(r) },
   { name: 'POST /api/users/me/claim-jobs', rel: 'users/me/claim-jobs/route.ts', call: (m, r) => m.POST(r) },
   { name: 'POST /api/jobs/:id/loops', rel: 'jobs/[id]/loops/route.ts', call: (m, r) => m.POST(r, { params: { id: JOB_ID } }) },
+  { name: 'POST /api/auth/reset-password-request', rel: 'auth/reset-password-request/route.ts', call: (m, r) => m.POST(r) },
   { name: 'POST /api/auth/reset-password-confirm', rel: 'auth/reset-password-confirm/route.ts', call: (m, r) => m.POST(r) },
   { name: 'DELETE /api/users/me', rel: 'users/me/route.ts', call: (m, r) => m.DELETE(r) },
   // QA track B, B-06 (2026-11-18):
@@ -185,16 +186,15 @@ function isStateChangingRoute(src) {
 }
 
 // QA track B, B-06: every exported state-changing handler under src/app/api imports the guard,
-// except the allow-listed webhook. A new POST/PUT/PATCH/DELETE route without it fails here.
-test('every state-changing API route uses crossOriginRefusal (allow-list: billing webhook)', () => {
-  // Allow-list, each with its reason. The two auth routes act on NO session (sign-up and the
-  // reset-email request are what a signed-out visitor does, and signup is hCaptcha-gated); a
-  // cross-site POST to them gains nothing a direct request would not. Not in QA track B's
-  // list, so left as they are; adding the guard there is a separate decision.
+// except the allow-listed webhook and sign-up. A new POST/PUT/PATCH/DELETE route without it fails here.
+test('every state-changing API route uses crossOriginRefusal (allow-list: billing webhook, sign-up)', () => {
+  // Allow-list, each with its reason. Sign-up acts on NO session (it is what a signed-out
+  // visitor does, and it is hCaptcha-gated); a cross-site POST to it gains nothing a direct
+  // request would not. Not in QA track B's list, so left as it is; adding the guard there is a
+  // separate decision. The reset-email request is NOT allow-listed: it has the guard (#662).
   const ALLOW = new Set([
     'billing/webhook/route.ts',
     'auth/signup/route.ts',
-    'auth/reset-password-request/route.ts',
   ]);
   const API = join(WEB, 'src/app/api');
   const walk = (d) =>

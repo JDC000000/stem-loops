@@ -49,7 +49,17 @@ export interface SheetProps {
  * A modal bottom sheet (design v1.4, P1.3): `role="dialog"`, `aria-modal`,
  * focus moved in on open, Tab trapped inside, Escape / Close / a tap on the
  * backdrop / a swipe down on the handle dismiss it, and focus goes back to
- * whatever opened it. On a short landscape screen it is a right-side panel
+ * whatever opened it.
+ *
+ * The backdrop closes the sheet on `click`, not `pointerdown` (#706): closing
+ * on pointerdown unmounts the backdrop while the finger is still down, and the
+ * browser then sends the click to the page control behind it. It closes only
+ * when the press also STARTED on the backdrop (a drag or text selection that
+ * starts inside the sheet and ends on the backdrop does not) and the click
+ * target is the backdrop itself, not a child. A click with no preceding
+ * pointerdown on the backdrop (a synthetic click from assistive tech, a
+ * script) does NOT close it. Escape always works; each caller supplies its own
+ * close button (not every sheet has one). On a short landscape screen it is a right-side panel
  * (Sheet.module.css). With `modal={false}` it is the non-modal variant (see
  * the prop).
  */
@@ -57,6 +67,9 @@ export function Sheet({ open, onClose, labelledBy, children, keepMounted = false
   const ref = useRef<HTMLDivElement | null>(null);
   const opener = useRef<HTMLElement | null>(null);
   const drag = useRef<number | null>(null);
+  // True only between a pointerdown that landed on the backdrop itself and the
+  // click that follows it. See the backdrop handlers below.
+  const pressedBackdrop = useRef(false);
   const close = useRef(onClose);
   close.current = onClose;
   const back = useRef(returnFocus);
@@ -128,7 +141,18 @@ export function Sheet({ open, onClose, labelledBy, children, keepMounted = false
       data-testid={testId ? `${testId}-backdrop` : undefined}
       data-modal={modal ? undefined : 'false'}
       onPointerDown={(e) => {
-        if (modal && e.target === e.currentTarget) close.current();
+        // Pointerdown from the backdrop or from anything inside the sheet (it
+        // bubbles): remember whether this press started on the backdrop itself.
+        pressedBackdrop.current = e.target === e.currentTarget;
+      }}
+      onPointerCancel={() => {
+        // A press that became a scroll or long-press sends no click: disarm.
+        pressedBackdrop.current = false;
+      }}
+      onClick={(e) => {
+        const armed = pressedBackdrop.current;
+        pressedBackdrop.current = false;
+        if (modal && armed && e.target === e.currentTarget) close.current();
       }}
     >
       <div

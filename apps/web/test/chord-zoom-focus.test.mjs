@@ -266,3 +266,24 @@ test('unmeasured chart on a wide-range song: Zoom in and Zoom out are unavailabl
     WIDE_RANGE_PAYLOAD,
   );
 });
+
+/**
+ * A sparse song (four long chords): the readable default zoom is at or under the floor, so the
+ * chart opens AT the floor with no zoom set. A click on the unavailable Zoom out must not set a
+ * zoom either: Reset would turn available for a zoom the user never chose (26B self-check,
+ * mutant "Zoom out guard without the floor term").
+ */
+const SPARSE_PAYLOAD = {
+  segments: ['C:maj', 'G:maj', 'A:min', 'F:maj'].map((label, i) => ({ start_sec: i * 50, end_sec: (i + 1) * 50, label, confidence: 1 })),
+};
+
+test('a chart that opens at the floor: a click on the unavailable Zoom out sets no zoom', async () => {
+  await withOverlay(CONTAINER_PX, async (d) => {
+    assert.equal(ariaDisabled(btn(d, 'out')), 'true', 'precondition: the chart opens at the floor');
+    assert.equal(ariaDisabled(btn(d, 'reset')), 'true', 'precondition: no zoom is set');
+    const before = pps(d);
+    await press(d, 'out');
+    assert.equal(pps(d), before);
+    assert.equal(ariaDisabled(btn(d, 'reset')), 'true', 'Zoom out set a zoom while unavailable: Reset turned available');
+  }, SPARSE_PAYLOAD);
+});

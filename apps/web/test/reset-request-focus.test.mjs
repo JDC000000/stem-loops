@@ -214,18 +214,24 @@ test('while the request is in flight the button is disabled and reads "Sending�
     return { ok: false, status: 400, json: async () => ({ message: 'Enter a valid email.' }) };
   };
   await withFetch(held, () => withDom(async (dom) => {
-    await mountForm(dom);
-    await typeEmail(dom, EMAIL);
-    assert.equal(dom.find('button[type="submit"]').disabled, false, 'harness: enabled before sending');
-    await submit(dom);
-    const button = dom.find('button[type="submit"]');
-    assert.equal(calls, 1, 'harness: the request has started');
-    assert.equal(button.disabled, true, 'the submit button is disabled while the request is in flight');
-    assert.equal(button.textContent, 'Sending…');
-    assert.equal(dom.find('[role="alert"]'), null, 'no error is shown while sending');
-    await dom.act(async () => { release(); });
-    await dom.act(async () => {});
-    canSendAgain(dom);
+    // If an assertion fails first, the held reply is still released, so the test fails
+    // at once instead of hanging (R3 residue from both reviewers).
+    try {
+      await mountForm(dom);
+      await typeEmail(dom, EMAIL);
+      assert.equal(dom.find('button[type="submit"]').disabled, false, 'harness: enabled before sending');
+      await submit(dom);
+      const button = dom.find('button[type="submit"]');
+      assert.equal(calls, 1, 'harness: the request has started');
+      assert.equal(button.disabled, true, 'the submit button is disabled while the request is in flight');
+      assert.equal(button.textContent, 'Sending…');
+      assert.equal(dom.find('[role="alert"]'), null, 'no error is shown while sending');
+      await dom.act(async () => { release(); });
+      await dom.act(async () => {});
+      canSendAgain(dom);
+    } finally {
+      release();
+    }
   }));
 });
 
@@ -244,23 +250,29 @@ test('a retry after a failed send clears the old error, and posts the address as
     return { ok: true, status: 200, json: async () => ({ ok: true }) };
   };
   await withFetch(impl, () => withDom(async (dom) => {
-    await mountForm(dom);
-    await typeEmail(dom, `  ${EMAIL} `);
-    await submit(dom);
-    await dom.act(async () => {});
-    assert.equal(dom.find('[role="alert"]')?.textContent, 'Enter a valid email.', 'harness: the first send fails');
-    await submit(dom);
-    assert.equal(calls.length, 2, 'harness: the retry has started');
-    assert.equal(dom.find('[role="alert"]'), null, 'the old error is gone while the retry is in flight');
-    for (const { url, init } of calls) {
-      assert.equal(url, '/api/auth/reset-password-request');
-      assert.equal(init.method, 'POST');
-      assert.equal(init.headers['Content-Type'], 'application/json');
-      assert.deepEqual(JSON.parse(init.body), { email: EMAIL });
+    // If an assertion fails first, the held reply is still released, so the test fails
+    // at once instead of hanging (R3 residue from both reviewers).
+    try {
+      await mountForm(dom);
+      await typeEmail(dom, `  ${EMAIL} `);
+      await submit(dom);
+      await dom.act(async () => {});
+      assert.equal(dom.find('[role="alert"]')?.textContent, 'Enter a valid email.', 'harness: the first send fails');
+      await submit(dom);
+      assert.equal(calls.length, 2, 'harness: the retry has started');
+      assert.equal(dom.find('[role="alert"]'), null, 'the old error is gone while the retry is in flight');
+      for (const { url, init } of calls) {
+        assert.equal(url, '/api/auth/reset-password-request');
+        assert.equal(init.method, 'POST');
+        assert.equal(init.headers['Content-Type'], 'application/json');
+        assert.deepEqual(JSON.parse(init.body), { email: EMAIL });
+      }
+      await dom.act(async () => { release(); });
+      await dom.act(async () => {});
+      assert.equal(h1(dom).textContent, 'Check your email');
+    } finally {
+      release();
     }
-    await dom.act(async () => { release(); });
-    await dom.act(async () => {});
-    assert.equal(h1(dom).textContent, 'Check your email');
   }));
 });
 

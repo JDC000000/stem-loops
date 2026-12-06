@@ -249,3 +249,23 @@ test('the heading has tabindex -1 (focusable by script, not a Tab stop)', async 
     assert.equal(h1(dom).getAttribute('tabindex'), '-1');
   });
 });
+
+// Pins the argument of the focus call. No options by design: the default scrolls the heading into
+// view, which is wanted when the new form is taller than the screen (phone check in #814). A
+// `focus({ preventScroll: true })` would silently change that and happy-dom cannot see scrolling.
+test('the heading is focused with focus() and no options (default scroll behaviour)', async () => {
+  await withDom(async (dom) => {
+    await mountForm(dom);
+    const heading = h1(dom);
+    const calls = [];
+    const realFocus = heading.focus;
+    heading.focus = function (...args) {
+      calls.push(args);
+      return realFocus.apply(this, args);
+    };
+    await press(dom, buttonByText(dom, 'Forgot password?'), 'Forgot password?');
+    assert.ok(h1(dom) === heading, 'harness: the same h1 element survives the mode change');
+    assert.deepEqual(calls, [[]], 'one focus() call, with no arguments');
+    isFocused(heading, 'heading');
+  });
+});

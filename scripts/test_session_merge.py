@@ -1566,6 +1566,8 @@ class QueueMode(TailBase):
             # R3 fable B1 / R26: the other-live return resets PAGES_OK, so a POST retry after a 5xx does not post a second RELEASE
             ({"_inject": "CLAIM 23A #601 until 17:50Z", "post_5xx_once": True}, 3,
              "another CLAIM/DEPLOY is live while queued: CLAIM 23A #601 until 17:50Z"),
+            # the same for the unread-note return
+            ({"_inject": "NOTE 23A hold merges", "post_5xx_once": True}, 13, "unread #414 note while queued"),
         ]
         hs = self.fan([({**Q, "QUEUE_WAIT_SECS": "100"}, {"queue": "stay", "on_poll": {"2": ev}}) for ev, _, _ in cases])
         for (ev, rc, why), h in zip(cases, hs):

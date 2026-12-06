@@ -41,7 +41,10 @@ function stubFetch(handler) {
   };
   return { calls, restore: () => { globalThis.fetch = real; } };
 }
+/** A Supabase session cookie. Without one the page shows signed out and makes no request (QA-04, #555). */
+const SESSION_COOKIE = 'sb-test-auth-token=x';
 async function mountPage(dom, Page) {
+  dom.window.document.cookie = SESSION_COOKIE; // signed in: QA-04 (#555) reads only with a session cookie
   await dom.mount(React.createElement(Page));
   await dom.act(() => new Promise((r) => setTimeout(r, 0)));
   await dom.act();
@@ -156,6 +159,7 @@ test('unmount while the request is in flight aborts it and shows no error', asyn
       });
     };
     try {
+      dom.window.document.cookie = SESSION_COOKIE; // signed in: QA-04 (#555) reads only with a session cookie
       await dom.mount(React.createElement(EmptyPage));
       await dom.act();
       assert.equal(text(dom).includes('We could not load your library'), false, 'no error while loading');

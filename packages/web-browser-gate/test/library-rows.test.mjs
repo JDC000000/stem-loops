@@ -79,6 +79,8 @@ for (const [w, h] of [[390, 844], [360, 800]]) {
   test(`A-06 library rows @ ${w}x${h}: two-line titles, failed and processing chips, no broken images`, async () => {
     assert.ok(browser && built, 'setup test did not run or failed');
     const ctx = await browser.newContext({ viewport: { width: w, height: h }, isMobile: true, hasTouch: true });
+    // Signed in: since QA-04 (#555) the page reads /api/library only with a session cookie.
+    await ctx.addCookies([{ name: 'sb-gate-auth-token', value: 'x', url: 'http://gate.test/' }]);
     const page = await ctx.newPage();
     const errors = [];
     page.on('pageerror', (e) => errors.push(String(e)));

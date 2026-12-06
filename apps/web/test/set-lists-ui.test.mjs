@@ -16,6 +16,9 @@ import { fileURLToPath } from 'node:url';
 import { buildModuleGraph } from './helpers/module-graph.mjs';
 import { withDom } from './helpers/dom.mjs';
 
+/** A Supabase session cookie. Without one the page shows signed out and makes no request (QA-04, #555). */
+const SESSION_COOKIE = 'sb-test-auth-token=x';
+
 const WEB = join(dirname(fileURLToPath(import.meta.url)), '..');
 const read = (p) => readFileSync(join(WEB, p), 'utf8');
 
@@ -56,6 +59,7 @@ test('AC 7: "+ New set list" (tap 1) opens a sheet prefilled "Set list 1"; "Crea
       : [200, { lists: [], max_lists: 50 }]));
     const nav = stubAssign(dom);
     try {
+      dom.window.document.cookie = SESSION_COOKIE; // signed in: QA-04 (#555) reads only with a session cookie
       await dom.mount(React.createElement(SetListsIndex));
       await dom.act();
       assert.ok(dom.find('[data-testid="sets-empty"]'), 'empty state');
@@ -85,6 +89,7 @@ test('index: two lists show with their counts; the next prefill skips a taken na
       { id: NEW, name: 'JAMS', song_count: 1, updated_at: 'x' },
     ] }]);
     try {
+      dom.window.document.cookie = SESSION_COOKIE; // signed in: QA-04 (#555) reads only with a session cookie
       await dom.mount(React.createElement(SetListsIndex));
       await dom.act();
       assert.deepEqual([...dom.findAll('[data-testid="sets-row"]')].map((r) => r.textContent), ['Set list 13 songs', 'JAMS1 song']);
@@ -101,6 +106,7 @@ test('index signed out: the Demo set is still there, with a sign-in line, no "+ 
   await withDom(async (dom) => {
     const f = stubFetch(() => [401, {}]);
     try {
+      dom.window.document.cookie = SESSION_COOKIE; // signed in: QA-04 (#555) reads only with a session cookie
       await dom.mount(React.createElement(SetListsIndex));
       await dom.act();
       assert.ok(dom.find('[data-testid="sets-demo"]'));

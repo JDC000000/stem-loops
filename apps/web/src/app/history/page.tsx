@@ -77,7 +77,20 @@ export default function HistoryPage() {
       )}
       {lib.kind === 'error' && (
         <p style={{ color: 'var(--text-muted)' }} role="status">
-          We could not load your library just now. This is on our end. Showing the songs on this browser.
+          We could not load your library just now. This is on our end.
+          {songs.length > 0 && ' Showing the songs on this browser.'}
+        </p>
+      )}
+      {lib.kind === 'error' && songs.length === 0 && (
+        // A plain link that reloads the page: no button that unmounts itself and drops focus (#754).
+        <p style={{ margin: '4px 0 0' }}>
+          <a
+            href="/history"
+            data-testid="history-retry"
+            style={{ display: 'inline-flex', alignItems: 'center', minHeight: 'var(--touch-min)', padding: '0 2px' }}
+          >
+            Try again
+          </a>
         </p>
       )}
       {lib.kind === 'loading' ? null : songs.length === 0 && lib.kind === 'signed_out' ? (
@@ -89,7 +102,7 @@ export default function HistoryPage() {
             Sign in →
           </a>
         </p>
-      ) : songs.length === 0 ? (
+      ) : songs.length === 0 && lib.kind === 'error' ? null : songs.length === 0 ? (
         <p style={{ color: 'var(--text-muted)' }}>
           No songs yet. <a href="/">Start a new song →</a>
         </p>

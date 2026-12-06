@@ -23,7 +23,7 @@ const rules = await import(rulesUrl);
 const { validatePassword } = rules;
 
 const MSG =
-  'Password is too long. Use 72 characters or fewer (accented letters and emoji count as more than one).';
+  'Password is too long. Use 72 characters or fewer (accented letters, emoji and non-Latin scripts count as more than one).';
 const bytes = (s) => new TextEncoder().encode(s).length;
 
 // ---- the rule itself ----------------------------------------------------------------------
@@ -70,10 +70,13 @@ test('multi-byte: a 4-byte emoji at the 72/73 boundary', () => {
 test('order: empty, non-string, whitespace and too-short win over too-long; too-long wins over letter/digit', () => {
   const long = 'b'.repeat(80);
   assert.equal(validatePassword(undefined), 'Enter a password.');
+  // a non-string is refused as such before any byte count, even when its String() form is long
+  assert.equal(validatePassword(['a1' + 'b'.repeat(80)]), validatePassword(undefined));
+  assert.equal(validatePassword(12345678901234567890), validatePassword(undefined));
   assert.equal(validatePassword(''), 'Enter a password.');
   assert.match(validatePassword(' ' + long), /start or end with a space/);
   assert.match(validatePassword(long + ' '), /start or end with a space/);
-  // short enough in characters is never too long in bytes unless multi-byte: 9 chars x 2 bytes = 18, fine.
+  // under 10 characters is never too long in bytes (at most 9 x 3 = 27), so too-short wins.
   assert.match(validatePassword('a1'), /at least 10/);
   // no digit AND too long -> too long first; no letter AND too long -> too long first
   assert.equal(validatePassword(long), MSG);
@@ -91,8 +94,7 @@ test('the rule text is unchanged and still true (a minimum; the max has its own 
 
 test('inputs do not cut pasted passwords (no maxLength on password fields)', () => {
   for (const f of ['src/components/LoginForm.tsx', 'src/components/ResetPasswordSetForm.tsx', 'src/components/PasswordField.tsx']) {
-    let src;
-    try { src = read(f); } catch { continue; }
+    const src = read(f); // a moved or renamed file fails here instead of being skipped
     assert.doesNotMatch(src, /maxLength/i, `${f} must not truncate a pasted password`);
   }
 });
@@ -161,7 +163,12 @@ async function loadConfirm() {
       } };
     }
     export async function getUser() { globalThis.__calls.getUser += 1; return { id: 'u1' }; }`);
+  // #783 (on v3/main) added a recent-sign-in gate to this route: allow it here, this file tests the byte limit.
+  const change = dataUrl('export async function canChangePassword() { return true; }');
+  const gate = dataUrl(toJs(read('src/lib/auth/password-change-gate.ts')));
   const js = toJs(read('src/app/api/auth/reset-password-confirm/route.ts'))
+    .replace(/from ['"]@\/lib\/auth\/password-change['"]/g, `from '${change}'`)
+    .replace(/from ['"]@\/lib\/auth\/password-change-gate['"]/g, `from '${gate}'`)
     .replace(SAME_ORIGIN_IMPORT_RE, `from '${SAME_ORIGIN_URL}'`)
     .replace(/from ['"]next\/server['"]/g, `from '${nextStub}'`)
     .replace(/from ['"]@sentry\/nextjs['"]/g, `from '${sentryStub}'`)
@@ -193,6 +200,16 @@ test('sign-in is not subject to the limit: LoginForm applies validatePassword in
   const hits = src.match(/validatePassword\(/g) ?? [];
   assert.equal(hits.length, 1);
   const at = src.indexOf('validatePassword(password)');
-  const signupAt = src.lastIndexOf("if (mode === 'signup')", at);
-  assert.ok(signupAt > src.indexOf('function onSubmit') && at - signupAt < 800, 'the only call sits inside the sign-up branch of onSubmit');
+  const fn = src.indexOf('function onSubmit');
+  // The sign-up branch of onSubmit, found by matching its braces (not a character window).
+  const open = src.indexOf("if (mode === 'signup') {", fn);
+  assert.ok(fn >= 0 && open > fn, 'onSubmit has a sign-up branch');
+  let depth = 0;
+  let close = -1;
+  for (let i = src.indexOf('{', open); i < src.length; i++) {
+    if (src[i] === '{') depth++;
+    else if (src[i] === '}' && --depth === 0) { close = i; break; }
+  }
+  assert.ok(close > open, 'the sign-up branch closes');
+  assert.ok(at > open && at < close, 'the only call sits inside the sign-up branch of onSubmit');
 });

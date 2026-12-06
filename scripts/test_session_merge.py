@@ -157,6 +157,7 @@ if st.get("tail"):
         if st.get("q_delete_fail"): fail("HTTP 422: cannot disable auto-merge")
         st["auto"] = False
         if st.get("queue") == "merge_on_delete": open(st_path + ".merged", "w").close()
+        if st.get("move_head_on_delete"): st["moved_head"] = True
         out({})
     if path == R + "pulls/500" and method == "GET":
         head, state, q = HEAD, "open", st.get("queue")
@@ -1372,8 +1373,9 @@ class QueueMode(TailBase):
         mv = {"on_poll": {"3": {"moved_head": True}}}
         h, h2, h3, h4, h5 = self.fan([
             (Q, {"queue": "merge", **mv}),
-            # head moved at poll 3 (→ DELETE) and the PR merged meanwhile: found by the re-read after the DELETE
-            ({**Q, "QUEUE_WAIT_SECS": "40"}, {"queue": "merge_on_delete", **mv}),
+            # every poll saw the checked head; timeout → DELETE; meanwhile the head moved and the PR merged: only the re-read after
+            # the DELETE sees both
+            ({**Q, "QUEUE_WAIT_SECS": "40"}, {"queue": "merge_on_delete", "move_head_on_delete": True}),
             # default background watch: started, still 19
             ({**Q, "MAINCI_WATCH": "bg"}, {"queue": "merge", **mv}),
             # background watch cannot start ($BASE/mainci is a file, so its script cannot be copied): 19 wins over 10

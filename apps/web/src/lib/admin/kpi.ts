@@ -73,10 +73,12 @@ export type SongWindow = {
 export type PracticeSource = (now: Date) => Promise<number | null>;
 
 /**
- * THE SEAM for weekly practising users. The practice events (`play_minutes` etc.) go to Vercel
- * Analytics, which the app cannot query, so there is no store to read and none is invented
- * here. When a queryable store exists, pass a PracticeSource to loadKpis (or replace this
- * default) and the page shows the number instead of "pending events".
+ * THE SEAM for weekly practising users. Since #605 (migration 046) the practice events are
+ * stored in public.practice_events, but this page does not read them yet (#650): the north star
+ * is "a play session of 5+ minutes in a week", and the rows carry no session id, so a session
+ * has to be derived from the gaps between one visitor's play_minutes rows (flushed every 30 s).
+ * When that query lands, pass it as the PracticeSource to loadKpis (or replace this default)
+ * and the page shows the number instead of "Pending events".
  */
 export const pendingPracticeSource: PracticeSource = async () => null;
 

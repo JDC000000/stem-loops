@@ -15,7 +15,7 @@ import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 import { db } from '@/lib/db';
 import { getAdminUser } from '@/lib/admin/gate';
-import { isStatementTimeout, loadKpis, sentryIssuesUrl, STATEMENT_TIMEOUT_MS, type Kpis } from '@/lib/admin/kpi';
+import { isStatementTimeout, loadKpis, sentryIssuesUrl, STATEMENT_TIMEOUT_MS, TOTAL_DEADLINE_MS, type Kpis } from '@/lib/admin/kpi';
 import { KpiTimedOut, KpiView } from './KpiView';
 
 export const metadata: Metadata = {
@@ -32,7 +32,7 @@ export default async function AdminKpiPage() {
   try {
     k = await loadKpis(db);
   } catch (e) {
-    if (isStatementTimeout(e)) return <KpiTimedOut seconds={STATEMENT_TIMEOUT_MS / 1000} />;
+    if (isStatementTimeout(e)) return <KpiTimedOut seconds={STATEMENT_TIMEOUT_MS / 1000} totalSeconds={TOTAL_DEADLINE_MS / 1000} />;
     throw e;
   }
   return <KpiView k={k} sentryUrl={sentryIssuesUrl()} />;

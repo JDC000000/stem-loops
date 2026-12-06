@@ -56,12 +56,15 @@ function SongsTable({ w }: { w: { '24h': SongWindow; '7d': SongWindow } }) {
   );
 }
 
-/** What the page shows when a statement hit the statement timeout (Postgres 57014). */
-export function KpiTimedOut({ seconds }: { seconds: number }) {
+/**
+ * What the page shows on a 57014: one statement hit the statement timeout, OR the nine together
+ * ran out of the total deadline (26C fable N3: the copy named only the per-statement limit).
+ */
+export function KpiTimedOut({ seconds, totalSeconds }: { seconds: number; totalSeconds: number }) {
   return (
     <main className={styles.page}>
       <h1>Beta KPIs</h1>
-      <p data-kpi="timeout">Timed out: the figures took longer than {seconds} s. Reload to try again.</p>
+      <p data-kpi="timeout">Timed out: one figure took longer than {seconds} s, or all of them longer than {totalSeconds} s. Reload to try again.</p>
     </main>
   );
 }
@@ -109,7 +112,7 @@ export function KpiView({ k, sentryUrl }: { k: Kpis; sentryUrl: string | null })
           {k.practice.weeklyPractisingUsers === null ? 'Pending events' : k.practice.weeklyPractisingUsers}
         </p>
         {k.practice.weeklyPractisingUsers === null ? (
-          <p className={styles.note}>Practice events go to Vercel Analytics, which this page cannot query yet.</p>
+          <p className={styles.note}>Practice events are stored (practice_events) but this page does not read them yet.</p>
         ) : null}
       </section>
 

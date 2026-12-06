@@ -109,7 +109,7 @@ test('practice: an injected number is shown (no pending note); null shows "Pendi
   k.practice.weeklyPractisingUsers = null;
   html = render(k);
   assert.match(html, /<p data-kpi="practice">Pending events<\/p>/);
-  assert.match(html, /Practice events go to Vercel Analytics, which this page cannot query yet\./);
+  assert.match(html, /Practice events are stored \(practice_events\) but this page does not read them yet\./);
   k.practice.weeklyPractisingUsers = 0;
   assert.match(render(k), /<p data-kpi="practice">0<\/p>/);
 });
@@ -171,8 +171,8 @@ test('the "(UTC)" stamp and the 7 d lower-bound note are shown', () => {
 });
 
 test('KpiTimedOut: says "Timed out" with the limit, and shows no figure', () => {
-  const html = renderToStaticMarkup(React.createElement(KpiTimedOut, { seconds: 5 }));
+  const html = renderToStaticMarkup(React.createElement(KpiTimedOut, { seconds: 5, totalSeconds: 10 }));
   assert.match(html, /<h1>Beta KPIs<\/h1>/);
-  assert.match(html, /<p data-kpi="timeout">Timed out: the figures took longer than 5 s\. Reload to try again\.<\/p>/);
+  assert.match(html, /<p data-kpi="timeout">Timed out: one figure took longer than 5 s, or all of them longer than 10 s\. Reload to try again\.<\/p>/);
   assert.doesNotMatch(html, /<table/);
 });

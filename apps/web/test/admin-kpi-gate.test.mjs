@@ -215,14 +215,14 @@ test('a statement cancelled by statement_timeout (57014) renders "Timed out", no
   globalThis.__user = signedIn(ADMIN);
   globalThis.__queryError = Object.assign(new Error('canceling statement due to statement timeout'), { code: '57014' });
   const html = renderToStaticMarkup(await page.default());
-  assert.match(html, /<p data-kpi="timeout">Timed out: the figures took longer than 5 s\. Reload to try again\.<\/p>/);
+  assert.match(html, /<p data-kpi="timeout">Timed out: one figure took longer than 5 s, or all of them longer than 10 s\. Reload to try again\.<\/p>/);
   assert.match(html, /<h1>Beta KPIs<\/h1>/);
   assert.doesNotMatch(html, /<h2>/, 'no figures with a timed-out load');
 });
 
 /** The nine aggregates, in the order loadKpis runs them (statements 3 to 11 of the transaction). */
 const AGGREGATES = ['USERS_SQL', 'SONGS_SQL', 'MEDIAN_SQL', 'ACTIVATION_SQL', 'USAGE_SQL', 'DEBITS_SQL', 'KLANGIO_SQL', 'PLANS_SQL', 'ERRORS_SQL'];
-const TIMED_OUT = /<p data-kpi="timeout">Timed out: the figures took longer than 5 s\. Reload to try again\.<\/p>/;
+const TIMED_OUT = /<p data-kpi="timeout">Timed out: one figure took longer than 5 s, or all of them longer than 10 s\. Reload to try again\.<\/p>/;
 
 test('a 57014 on EACH of the nine aggregates renders "Timed out": none is swallowed or retried', async () => {
   process.env.ADMIN_EMAILS = ADMIN;

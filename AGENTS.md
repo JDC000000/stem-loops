@@ -464,6 +464,16 @@ AGENTS.md is canonical. claude/parallel-work-rules.md, HANDOVER-RULES and the Pr
 
 ---
 
+### Session reflection and AGENTS.md improvement (Jon, 2026-12-06; LEDGER-26B row 70)
+
+AGENTS.md is the single source of truth for this project and the template for Jon's other projects; it must get better every session.
+
+- **When:** at the end of every session, before the handover is saved. It is a required item of the session handover checklist (HANDOVER-RULES §7).
+- **What:** a reflection on the session (what slowed it, what broke, what reviewers caught late, what Jon had to do by hand, what was refused and why), turned into concrete proposed edits to this file. Each proposal names its target: efficiency, speed of development, product quality, security, user experience, the agentic development process, or operating proficiency.
+- **Evidence:** internal (the session ledger, review files, CI timings, gate exit codes, refusals) and external (current industry practice from primary sources, e.g. GitHub, OWASP, DORA, vendor docs), each cited.
+- **Review bar:** the set of proposed edits is reviewed adversarially by two non-haiku models, neither the author's, and each must score above 90; below that, revise and re-review. Edits land as a docs PR to this file (protected class) and are listed in the handover.
+- **Output:** a short "Reflection" section in the handover (findings, proposed AGENTS.md diff or PR number, review scores) plus the PR.
+
 ### M-9 (hard): adversarial review before merge, on a different model
 
 **Added 2026-11-06.** Full protocol, worked examples and the verbatim

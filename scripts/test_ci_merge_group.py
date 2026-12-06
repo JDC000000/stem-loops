@@ -14,7 +14,10 @@ check (and the deploy gate then refuses the SHA). What this file checks, across 
     `run:`) never reads the event, the ref, the actor or the workflow ref (github.event*/ref*/head_ref/base_ref/
     actor/workflow_ref, toJSON(github), github[...], GITHUB_EVENT_*, GITHUB_REF*, GITHUB_WORKFLOW_REF, ...), nor does
     the workflow-level `env:`/`defaults:`, so no step or shell gate can skip work on the queue; and it has no job-level
-    `concurrency:`. This is a text denylist: a shell gate that does not name a `GITHUB_*` variable (git state such
+    `concurrency:`. One exception, pinned exactly: job `changes` (the R6 path filter, a need of the gated
+    journeys and PG 17 worker jobs) passes `EVENT_NAME: ${{ github.event_name }}` to scripts/ci_changes.py, which
+    runs everything for any event but pull_request (test_path_filter_runs_everything_on_merge_group_and_push).
+    This is a text denylist: a shell gate that does not name a `GITHUB_*` variable (git state such
     as `git rev-parse --abbrev-ref HEAD`, `env | grep gh-readonly-queue`, ...) is not visible to it;
   * no job that reads a secret (secrets.X, secrets[...], toJSON(secrets), inside format() too), github.token,
     toJSON(github) or github.* (which hold the token), an `environment:`, `secrets: inherit`, or calls a reusable
@@ -46,10 +49,14 @@ importable there and the workflows are parsed as text.
 
 Like scripts/test_browser_journeys_shards.py. Run: python3 -m unittest scripts/test_ci_merge_group.py
 """
+import contextlib
 import glob
 import importlib.util
+import io
 import os
 import re
+import subprocess
+import tempfile
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -58,6 +65,12 @@ REPO = "JDC000000/stem-loops"
 QUEUE_REF = "refs/heads/gh-readonly-queue/v3/main/pr-1-" + "a" * 40
 SECRET_RE = re.compile(r"\bsecrets\s*[.\[),]|\bgithub\s*(\.\s*token\b|\[\s*['\"]token)|\bgithub\s*\.\s*\*|[(,]\s*github\s*[),]|^    (environment|secrets|uses):", re.M | re.I)
 EVENT_RE = re.compile(r"github\s*\.\s*(\*|(event|ref|head_ref|base_ref|actor|triggering_actor|workflow_ref|workflow_sha)\w*)|[(,]\s*github\s*[),]|\bgithub\s*\[|GITHUB_(EVENT|REF|HEAD_REF|BASE_REF|ACTOR|TRIGGERING_ACTOR|WORKFLOW_REF|WORKFLOW_SHA)\w*", re.I)
+# R6 path filter (scripts/ci_changes.py). The ONE exception to "a required job's needs never read the event": job
+# `changes` of ci.yml passes github.event_name to scripts/ci_changes.py on exactly this line, and that script runs
+# everything for any event but pull_request (merge_group included). Pinned below and in scripts/test_ci_path_filter.py.
+PATH_FILTER_JOB = ("ci.yml", "changes")
+PATH_FILTER_EVENT_LINE = "          EVENT_NAME: ${{ github.event_name }}"
+PATH_FILTER_RUN_LINE = "        run: python3 -I scripts/ci_changes.py"
 NULL_EVENT_KEYS = ("pull_request", "workflow_run", "merge_group", "issue", "review", "label", "inputs")  # absent (null) unless the payload under test holds them
 
 
@@ -471,6 +484,12 @@ class MergeGroupTest(unittest.TestCase):
                     continue
                 seen.add(j)
                 body = "\n".join(l for l in js[j].split("\n") if not re.match(r"^    (if|name):", l))
+                if (wf, j) == PATH_FILTER_JOB:
+                    lines = body.split("\n")
+                    self.assertEqual(lines.count(PATH_FILTER_EVENT_LINE), 1, f"{wf}:{j} must pass the event name exactly once")
+                    self.assertEqual(lines.count(PATH_FILTER_RUN_LINE), 1, f"{wf}:{j} must run scripts/ci_changes.py")
+                    self.assertEqual(len(re.findall(r"^\s+(- )?run:", body, re.M)), 1, f"{wf}:{j} runs exactly one command")
+                    body = "\n".join(l for l in lines if l != PATH_FILTER_EVENT_LINE)
                 self.assertNotRegex(body, EVENT_RE, f"{wf}:{j} reads the event or ref in a step (if:, env: or run:)")
                 self.assertIsNone(job_key(js[j], "concurrency"), f"{wf}:{j} job-level concurrency can cancel a queue entry's run")
                 self.assertIsNone(job_key(js[j], "uses"), f"{wf}:{j} calls a reusable workflow; its inner `if:`s are not checked here")
@@ -479,6 +498,75 @@ class MergeGroupTest(unittest.TestCase):
             for k in ("env", "defaults"):
                 self.assertNotRegex(top_block(head, k) or "", EVENT_RE, f"{wf}: workflow-level {k}: reads the event or ref")
             self.assertNotRegex(head, r"(?m)^(env|defaults):[ \t]*\S", f"{wf}: write workflow-level env/defaults as a block")
+
+    # -- R6 path filter: the merge queue always runs every suite
+    def test_path_filter_runs_everything_on_merge_group_and_push(self):
+        spec = importlib.util.spec_from_file_location("ci_changes", os.path.join(ROOT, "scripts", "ci_changes.py"))
+        cc = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cc)
+        worker_only, web_only, docs_only = ["apps/worker/src/worker/x.py"], ["apps/web/src/x.ts"], ["docs/x.md"]
+        for ev in ("merge_group", "push", "MERGE_GROUP", "pull_request_target", "workflow_dispatch", "", None):
+            for changed in (worker_only, web_only, docs_only, None, []):
+                self.assertEqual(cc.decide(ev, changed), {"web": True, "worker": True}, (ev, changed))
+        # pull_request is the only filtered event (and the filter is not vacuous)
+        self.assertEqual(cc.decide("pull_request", web_only), {"web": True, "worker": False})
+        self.assertEqual(cc.decide("pull_request", docs_only), {"web": False, "worker": False})
+        # The decision must come from EVENT_NAME alone: the script is outside the EVENT_RE scan of the jobs above,
+        # so scan it here. No ref/event read, only two env keys, one environ access, no getenv, and git is only asked
+        # for the parents and the diff (never the branch name, which would reveal gh-readonly-queue/).
+        with open(os.path.join(ROOT, "scripts", "ci_changes.py"), encoding="utf-8") as f:
+            src = f.read()
+        self.assertNotRegex(src, EVENT_RE)
+        self.assertEqual(sorted(set(re.findall(r'env\.get\(\s*"([A-Z_]+)"', src))), ["EVENT_NAME", "GITHUB_OUTPUT"])
+        self.assertEqual(len(re.findall(r"\benv\b\s*(\.\s*get\s*\(|\[)", src)), 2)
+        self.assertEqual(src.count("environ"), 1)
+        self.assertNotRegex(src, r"getenv|environb|__import__|importlib|eval\(|exec\(|open\(\s*[\"']/proc")
+        self.assertEqual(re.findall(r"(?m)^[ \t]*(?:import|from)[ \t]+.*$", src),
+                         ["from __future__ import annotations", "import os", "import subprocess", "import sys"])
+        self.assertEqual(re.findall(r'\[\s*"git"[^\]]*\]', src),
+                         ['["git", "rev-list", "--parents", "-n", "1", "HEAD"]',
+                          '["git", "diff", "-z", "--no-renames", "--ignore-submodules=none", "--name-only", "HEAD^1", "HEAD"]'])
+        # and end to end: a queue-shaped env on a worker-only and a docs-only merge commit runs everything
+        genv = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t",
+                    GIT_COMMITTER_EMAIL="t@t", GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+        g = lambda cwd, *a: subprocess.run(["git", *a], cwd=cwd, env=genv, check=True, capture_output=True)
+        for rel in ("apps/worker/a.py", "docs/a.md", "apps/web/a.ts"):
+            with tempfile.TemporaryDirectory() as tmp:
+                g(tmp, "init", "-q", "-b", "gh-readonly-queue/v3/main/pr-1-" + "a" * 40)
+                for p in ("apps/web/a.ts", "apps/worker/a.py", "docs/a.md"):
+                    os.makedirs(os.path.join(tmp, os.path.dirname(p)), exist_ok=True)
+                    with open(os.path.join(tmp, p), "w") as f:
+                        f.write("x\n")
+                g(tmp, "add", "-A"); g(tmp, "commit", "-qm", "base"); g(tmp, "checkout", "-qb", "pr")
+                with open(os.path.join(tmp, rel), "w") as f:
+                    f.write("y\n")
+                g(tmp, "commit", "-qam", "pr"); g(tmp, "checkout", "-q", "gh-readonly-queue/v3/main/pr-1-" + "a" * 40)
+                with open(os.path.join(tmp, "moved.txt"), "w") as f:
+                    f.write("m\n")
+                g(tmp, "add", "-A"); g(tmp, "commit", "-qm", "moved"); g(tmp, "merge", "-q", "--no-ff", "--no-edit", "pr")
+                out = os.path.join(tmp, ".out")
+                qenv = {"EVENT_NAME": "merge_group", "GITHUB_EVENT_NAME": "merge_group", "GITHUB_OUTPUT": out,
+                        "GITHUB_REF": "refs/heads/gh-readonly-queue/v3/main/pr-1-" + "a" * 40,
+                        "GITHUB_REF_NAME": "gh-readonly-queue/v3/main/pr-1-" + "a" * 40, "GITHUB_BASE_REF": "",
+                        "GITHUB_HEAD_REF": ""}
+                with contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(cc.main(env=qenv, cwd=tmp), 0)
+                with open(out) as f:
+                    self.assertEqual(f.read(), "web=true\nworker=true\n", rel)
+                # non-vacuous: the same repo as a pull_request filters (docs-only skips both, web-only skips PG 17)
+                os.remove(out)
+                with contextlib.redirect_stdout(io.StringIO()):
+                    cc.main(env=dict(qenv, EVENT_NAME="pull_request"), cwd=tmp)
+                with open(out) as f:
+                    want = {"apps/worker/a.py": "web=true\nworker=true\n", "docs/a.md": "web=false\nworker=false\n",
+                            "apps/web/a.ts": "web=true\nworker=false\n"}[rel]
+                    self.assertEqual(f.read(), want, rel)
+        # the job that feeds the filter is a need of the gated required jobs, and runs on merge_group
+        js = self.wfs["ci.yml"][2]
+        self.assertIsNone(job_key(js["changes"], "if"))
+        for jid in ("worker-tests-pg17", "browser-journeys-shard", "browser-journeys"):
+            self.assertIn("changes", needs(js[jid]), jid)
+            self.assertTrue(job_runs(js[jid], MERGE_GROUP), jid)
 
     # -- secrets
     def test_no_secret_job_runs_on_merge_group(self):

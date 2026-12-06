@@ -669,16 +669,29 @@ test('an open modal sheet blocks every move (loading and ready), even with focus
     assert.equal(p.phase(), 'ready');
     assert.equal(active(p), body(p), 'focus moved to Play behind a modal sheet');
   }, {}, fakeAudio);
-  // aria-modal="false" is not a modal: the move still happens
+  // a non-modal sheet (role=dialog, no aria-modal: how the Mix sheet renders) is not a modal: the move still happens
   await mountPlayer(FAIL, async (p) => {
     const doc = p.dom.window.document;
     const sheet = doc.createElement('div');
-    sheet.setAttribute('aria-modal', 'false');
+    sheet.setAttribute('role', 'dialog');
     doc.body.appendChild(sheet);
     const g = gated(FAIL);
     p.serve(g.server);
     await p.click('[data-testid="player-retry"]');
     assert.equal(active(p), p.dom.find(NOTICE));
     await release(p, g);
+  });
+  // a retry that fails again while a modal is open: focus stays on <body>
+  await mountPlayer(FAIL, async (p) => {
+    const doc = p.dom.window.document;
+    const sheet = doc.createElement('div');
+    sheet.setAttribute('role', 'dialog');
+    sheet.setAttribute('aria-modal', 'true');
+    doc.body.appendChild(sheet);
+    const g = gated(FAIL);
+    p.serve(g.server);
+    await p.click('[data-testid="player-retry"]');
+    await release(p, g);
+    assert.equal(active(p), body(p), 'focus moved after a failed retry behind a modal sheet');
   });
 });

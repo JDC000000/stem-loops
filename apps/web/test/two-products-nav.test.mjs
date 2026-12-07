@@ -224,25 +224,19 @@ test('/loops intro: names the product, links sign-in with a return path to /loop
   assert.ok(cta, 'no sign-in call to action');
   assert.equal(cta.href.replace(/&amp;/g, '&'), '/login?return_to=%2Floops');
   assert.ok(l.some((x) => x.href === '/' && /Play along/.test(x.text)), 'no way to Play along from the intro');
-  // It says what the product is and the truths that moved off the landing.
+  // D4b (design sign-off, audit #15): ~40 words, the retention rule once, the keep line.
   const flat = html.replace(/&nbsp;|\u00a0/g, ' ').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ');
-  for (const re of [/24-bit WAV/, /44\.1/, /\b4 bars, up to 10 loops per stem/, /fixed when the song is split/, /Nudge it in your DAW/, /need clearance/, /separate tool from Play along/i]) {
-    assert.match(flat, re);
-  }
-  // The example is 8 bars (the only WAV the demo host has); the page must say so next to it.
-  if (/lp-file-name/.test(html)) {
-    assert.match(flat, /This example is 8 bars long, from an earlier run\. Loops you cut here are 4 bars\./);
-  }
+  const main = html.match(/<main[\s\S]*?<\/main>/)[0].replace(/<[^>]*>/g, ' ').replace(/&gt;|&amp;/g, ' ').replace(/\s+/g, ' ').trim();
+  const words = main.split(' ').filter((w) => /[A-Za-z0-9]/.test(w));
+  assert.ok(words.length >= 30 && words.length <= 45, `intro is ${words.length} words: ${main}`);
+  assert.match(html, /<p class="lp-lede">\s*Bar-length loops from each stem, as 24-bit WAV files\.\s*<\/p>/);
+  const when = html.match(/data-testid="loops-intro-retention"[^>]*>([\s\S]*?)<\/p>/)[1].replace(/\s+/g, ' ').trim();
+  assert.equal(when, 'On Free, songs are kept 24 hours after you split them. Download what you want to keep.');
+  assert.equal((flat.match(/Download what you want to keep\./g) ?? []).length, 1);
+  for (const gone of [/What you get/, /How it works/, /Hear one first/, /Can I use the loops commercially/, /press Cut/i, /\bjob\b/i, /separate tool from Play along/i])
+    assert.doesNotMatch(flat, gone);
   // B2: no claim of a length choice the cutter does not offer.
   assert.doesNotMatch(flat, /1, 2, 4 or 8|choose its loops|pick (?:a|the) length/i);
-  // S2: the 5-minute rule, from the player cap.
-  const { MAX_TRACK_SEC } = await import('../src/lib/play/types.ts');
-  assert.match(flat, new RegExp(`first ${Math.floor(MAX_TRACK_SEC / 60)} minutes of the song`));
-  assert.doesNotMatch(flat, /\bup to \d+ minutes\b|\brefused\b/i);
-  // S1: plan-aware retention, worded as PR #279's landing FAQ.
-  const when = html.match(/data-testid="loops-intro-retention"[^>]*>([\s\S]*?)<\/dd>/)[1].replace(/\s+/g, ' ');
-  assert.match(when, /On Free, that is 24 hours from splitting it\./);
-  assert.match(when, /kept as a library while you subscribe, and for 30 days after it ends\./);
   // N5: an indexable product page has the site's footer links.
   const foot = html.match(/<footer[^>]*data-testid="loops-intro-footer"[\s\S]*?<\/footer>/)?.[0] ?? '';
   assert.deepEqual(links(foot).map((x) => x.href), ['/', '/loops', '/pricing', '/terms', '/privacy']);
@@ -252,10 +246,10 @@ test('/loops intro: names the product, links sign-in with a return path to /loop
   assert.doesNotMatch(html, /\/jobs\//);
 });
 
-test('/loops intro: the account sentence keeps the brand truth (new visitors create an account on the sign-in page)', async () => {
+test('/loops intro: no claim of "no account"; sign-in is the one way in (uploads need an account)', async () => {
   const { html } = await intro();
-  assert.match(html, /If you are new, you create an account on the sign-in page\./);
   assert.doesNotMatch(html, /\bno account\b|\bwithout an account\b|\bcreates one\b/i);
+  assert.equal(links(html.match(/<main[\s\S]*?<\/main>/)[0]).filter((x) => /login/.test(x.href)).length, 1);
 });
 
 // ═══ 5. SEO: /loops is a public, indexable page ═══════════════════════════════════════════

@@ -86,15 +86,14 @@ for (const rel of ['lib/seo/pages.ts', 'lib/seo/site.ts']) {
 // Since 2026-11-15 the landing is the Play along page only, so the one Cut instruction moved
 // to the Download loops intro (components/loops/LoopsIntro.tsx) and the landing says none.
 
-test('A-05/A-07: the landing no longer tells you to press Cut; the Download loops intro does, once', async () => {
+test('A-05/A-07: the landing no longer tells you to press Cut; the signed-out Download loops intro no longer carries a how-to (D4b)', async () => {
   for (const text of [RENDER.textSpaced, RENDER.textTight]) {
     assert.equal((text.match(/below the player/gi) ?? []).length, 0, 'the job page no longer shows loops (#277)');
     assert.equal((text.match(/press Cut/gi) ?? []).length, 0, 'the landing sells Play along only (2026-11-15)');
   }
   assert.ok(!/<section[^>]*id="loops"/.test(RENDER.html), 'the landing still has a #loops section');
   const intro = flatten(read('components/loops/LoopsIntro.tsx'));
-  assert.equal((intro.match(/press Cut/gi) ?? []).length, 2, 'lede + step 3, and nowhere else');
-  assert.match(intro, /Pick the song and press Cut to make the WAV files\./);
+  assert.equal((intro.match(/press Cut/gi) ?? []).length, 0, 'D4b: the ~40-word intro has no steps; Cut is explained on the signed-in page');
   assert.doesNotMatch(intro, /below the player/i);
 });
 
@@ -222,7 +221,6 @@ test('#512: SEO-AIO-PLAN.md states our free limit in songs (§2 A3, §4.0 rule, 
 const SAYS_554 = [
   // [file, the new sentence that must be there, the old sentence that must not]
   ['app/(landing)/terms/page.tsx', 'A longer song is trimmed on our end to its', 'A longer track is trimmed'],
-  ['components/loops/LoopsIntro.tsx', /A longer\s+song is trimmed to its first \{MAX_TRACK_MIN\}/, /A longer\s+track is trimmed/],
   ['components/landing/ToolForm.tsx', "setLive('Still checking that song, one moment.');", 'checking that track'],
   ['components/landing/ToolForm.tsx', "? 'Checking the song\\u2026'", 'Checking the track'],
   ['lib/upload-duration.ts', '`This song is longer than ${MAX_UPLOAD_MIN} minutes \\u2014 we\\u2019ll use the first ${MAX_UPLOAD_MIN} minutes.`', 'This track is longer'],

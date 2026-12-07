@@ -11,6 +11,20 @@ export default async function run() {
   const user = mintUser('j1');
   const { ctx, log } = await newContext({ user });
   await ctx.addInitScript(GAIN_PROBE);
+  // #633: count every AudioContext the page creates (loop auditions share one).
+  await ctx.addInitScript(() => {
+    window.__acMade = 0;
+    for (const name of ['AudioContext', 'webkitAudioContext']) {
+      const Orig = window[name];
+      if (typeof Orig !== 'function') continue;
+      window[name] = class extends Orig {
+        constructor(...a) {
+          super(...a);
+          window.__acMade += 1;
+        }
+      };
+    }
+  });
   const page = await ctx.newPage();
   try {
     const jobId = await uploadViaLanding(page, j);
@@ -34,7 +48,7 @@ export default async function run() {
       await sleep(300);
     }
     j.check('job page shows the pipeline states, ends at the player', seen[seen.length - 1] === 'PLAYER', seen.join(' → '));
-    j.check('at least one in-flight stage label seen', seen.some((s) => /Queued|Downloading|Separating|Extracting|Uploading/.test(s)), seen.join(' → '));
+    j.check('the in-flight status line "Processing…" was seen (design audit #8: one line, no stage names)', seen.some((s) => s === 'Processing…'), seen.join(' → '));
 
     // Player loads 6 stems
     await page.waitForSelector('[data-testid="player"][data-phase="ready"], [data-testid="player"][data-phase="load-error"], [data-testid="player"][data-phase="no-stems"]', { timeout: 60_000 }).catch(() => {});
@@ -151,6 +165,24 @@ export default async function run() {
     const playing = await page.waitForFunction((el) => el.getAttribute('aria-pressed') === 'true', await playBtn.elementHandle(), { timeout: 15_000 }).then(() => true, () => false);
     j.check('loop plays (play button pressed)', playing, await playBtn.innerText());
     if (playing) await playBtn.click();
+    // #633/#634: audition up to three cards in turn. Each plays; the first audition above
+    // already made the shared AudioContext, so these make none (was one new one per card);
+    // and no load error shows.
+    const acBefore = await page.evaluate(() => window.__acMade);
+    const nCards = Math.min(3, await cards.count());
+    const turns = [];
+    for (let i = 0; i < nCards; i++) {
+      const b = cards.nth(i).locator('.play-btn');
+      await b.click();
+      const on = await page.waitForFunction((el) => el.getAttribute('aria-pressed') === 'true', await b.elementHandle(), { timeout: 15_000 }).then(() => true, () => false);
+      turns.push(on);
+      if (on) await b.click();
+    }
+    const acMade = await page.evaluate(() => window.__acMade);
+    const loadErrs = await page.locator('.loop-card p[role="status"]').count();
+    j.check('auditions: each card plays in turn, one shared AudioContext, no load error (#633, #634)',
+      turns.length > 0 && turns.every(Boolean) && acMade === acBefore && loadErrs === 0,
+      `played=${JSON.stringify(turns)} AudioContexts before=${acBefore} after=${acMade} loadErrors=${loadErrs}`);
 
     const a = cards.first().locator('a.btn-download-wav');
     const href = await a.getAttribute('href');
@@ -166,12 +198,16 @@ export default async function run() {
     const zdl = await Promise.all([page.waitForEvent('download', { timeout: 120_000 }), zip.click()]).then(([d]) => d, () => null);
     j.check('"Download All (ZIP)" produces a .zip', !!zdl && /\.zip$/.test(zdl.suggestedFilename()), zdl ? `${zdl.suggestedFilename()} after ${Math.round((Date.now() - zt0) / 1000)} s` : `no download in 120 s; url=${page.url().slice(0, 80)} zipButtons=${await zip.count()} button="${await zip.innerText({ timeout: 2000 }).catch(() => '')}"`);
     if (!zdl) await j.shot(page, 'zip-failed');
-    // the account page lists this job; a tester recognises it by its file name
-    await page.goto('/account');
-    const recent = (await page.locator('section[aria-label="Recent jobs"]').innerText().catch(() => '')).replace(/\s+/g, ' ');
+    // the song library lists this song; a tester recognises it by its title (design audit #10: the
+    // account page's "Recent jobs" list is gone, so this reads /history instead)
+    await page.goto('/history');
+    // /history is client-rendered: the signed-out shell shows until /api/library answers. Wait for
+    // the first row (the upload is in the list), not for a fixed time.
+    await page.locator('[data-testid="song-title"]').first().waitFor({ timeout: 30_000 }).catch(() => {});
+    const recent = (await page.locator('main').innerText().catch(() => '')).replace(/\s+/g, ' ');
     // Slice 1b (P5.1): the label is the stored TITLE (file name without ".mp3"), not the id and
     // not the original_filename fallback — see recent-label.mjs (review round 2, SF-4).
-    j.check('account "Recent jobs" lists the upload by its title (file name without .mp3; not its id)',
+    j.check('song library (/history) lists the upload by its title (file name without .mp3; not its id)',
       recentListsUploadByTitle(recent, jobId), recent.slice(0, 200));
     j.note(`job ${jobId}, user ${user.user_id}`);
   } catch (e) {

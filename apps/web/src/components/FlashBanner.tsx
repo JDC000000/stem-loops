@@ -8,6 +8,7 @@ import { useEffect, useState } from 'react';
 
 const MESSAGES: Record<string, string> = {
   account_deleted: 'Account deleted',
+  password_updated: 'Password updated',
 };
 
 export default function FlashBanner() {

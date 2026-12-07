@@ -204,9 +204,56 @@ test('home form: no stem picker on phones — no toggle, the chips hidden below 
   assert.match(TOOL_SRC, /const sendStems = isPhone\(\) \? \[\.\.\.STEM_ORDER\] : orderedStems;/);
 });
 
-test('home form: the tool note is true: the cap, the trim, the account rule, the rights line', () => {
-  const note = FORM.match(/<p class="hint cta-note">([\s\S]*?)<\/p>/)?.[1].replace(/<[^>]*>/g, ' ').replace(/[\s ]+/g, ' ').trim();
-  assert.equal(note, 'Uses the first 5 minutes of any song; a longer one is trimmed on our end. Free account to play your own songs. Use audio you have the rights to.');
+test('home form: one short note under the button: the 5-minute rule before the spend, the account rule, the rights line', () => {
+  // Design audit #9 shortened it; R1 kept the pre-spend length rule in a few words (a link's only
+  // other trim notice is on the song page, after the song is spent).
+  const notes = [...FORM.matchAll(/<p class="hint cta-note">([\s\S]*?)<\/p>/g)];
+  assert.equal(notes.length, 1, 'exactly one note under the button');
+  const note = notes[0][1].replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+  assert.equal(note, 'Long songs: we use the first 5 minutes. Free account to play your own songs. Use audio you have the rights to.');
+  assert.doesNotMatch(FORM, /trimmed on our end|Uses the first/, 'the long-form trim sentence is back under the button');
+  assert.match(TOOL_SRC, /Long songs: we use the first \{MAX_TRACK_MIN\}&nbsp;minutes\./, 'the cap is not fed by the binding');
+});
+
+test('mounted: a started song says "song", never "job": the done panel, its link and the steps list', async () => {
+  let panel = '';
+  let steps = null;
+  let link = '';
+  const r = await mountForm({
+    cookie: true,
+    after: async (dom) => {
+      await submit(dom, 'https://youtu.be/dQw4w9WgXcQ');
+      panel = dom.find('#job').textContent.replace(/\s+/g, ' ').trim();
+      steps = dom.find('#job-stages')?.getAttribute('aria-label');
+      link = dom.find('.job-actions a')?.textContent ?? '';
+    },
+  });
+  assert.equal(r.posts.length, 1);
+  assert.match(panel, /Song started/);
+  assert.match(panel, /Opening your song\. The player opens there when the last stage finishes\./);
+  assert.equal(link.trim(), 'Open your song');
+  assert.equal(steps, 'Steps');
+  assert.doesNotMatch(panel, /\bjobs?\b/i);
+});
+
+test('the busy line says "Starting your song…" on all three paths (file sent, link, link after sign-in)', () => {
+  assert.equal((TOOL_SRC.match(/Starting your song…/g) ?? []).length, 3);
+  assert.doesNotMatch(TOOL_SRC, /Starting your job|start that job|Job started|Open your job|the job page|Job stages/);
+});
+
+test('home form: no helper line under the input while YouTube links work (the label, placeholder and file link say it)', () => {
+  assert.ok(FORM.includes('id="source"'), 'sanity: the YouTube-enabled form rendered');
+  assert.doesNotMatch(FORM, /id="source-help"|A public YouTube link, or an audio or video file|up to 200/);
+  assert.match(FORM, /Link or file/);
+  // The 200 MB cap is said where it bites: on the error for a file that is too large.
+  assert.match(TOOL_SRC, /large: \['That file is over the 200 MB limit\./);
+});
+
+test('home form (26B, fable note 1): every aria-describedby id it renders exists in the form', () => {
+  const ids = new Set([...FORM.matchAll(/\sid="([^"]+)"/g)].map((m) => m[1]));
+  const refs = [...FORM.matchAll(/aria-describedby="([^"]+)"/g)].flatMap((m) => m[1].split(/\s+/));
+  assert.ok(refs.includes('source-error'), 'sanity: the input is described by its error line');
+  assert.deepEqual(refs.filter((r) => !ids.has(r)), [], 'aria-describedby points at an id that is not rendered');
 });
 
 test('home FAQ: the link allowance is disclosed, true to the code (every signed-in link job is metered)', () => {
@@ -537,7 +584,7 @@ test('mounted S1: a link refused for quota (402) shows the server sentence and o
   });
   assert.equal(r.posts.length, 1);
   assert.deepEqual(r.assigns, []);
-  assert.match(r.error, /We couldn’t start that job\./);
+  assert.match(r.error, /We couldn’t start that song\./);
   assert.match(r.error, /You've used all your free songs this month\. Your allowance resets at the start of next month\./);
   assert.doesNotMatch(r.error, /on our end/);
   assert.doesNotMatch(cta, /Try again/, 'a 402 cannot pass by pressing again');

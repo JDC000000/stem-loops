@@ -525,7 +525,9 @@ test('unreachable with no job at all (first poll never succeeded) is still the t
 
 test('a healthy in-flight job still renders progress (the new branches do not swallow it)', () => {
   const html = renderJob({ ...QUEUED_JOB, status: 'separating' });
-  assert.match(html, /Processing…/);
+  // Design audit #8: JobProgress (stubbed here) carries the one status line; the page has no
+  // "Processing…" paragraph of its own.
+  assert.doesNotMatch(html, /Processing…/);
   assert.match(html, /data-testid="job-progress"/);
   assert.doesNotMatch(html, /job-stalled|job-unreachable/);
 });
@@ -593,14 +595,15 @@ test('a job with an expiry says "This song’s audio is deleted in …"; a demo 
 // ── P5.1 (Slice 1b): the song's title names it in the player and while it processes ──
 // The worker now writes jobs.title for new songs and GET /api/jobs/:id returns it. The
 // player's h1 is fed by jobLabel(job), which puts the title first; without a title it falls
-// back to the file name, then the link, exactly as before (old rows are not backfilled).
+// back to the file name, then to "YouTube song" for a link (never the raw URL or a video ID:
+// design audit #12; old rows are not backfilled).
 test('the player is titled by jobs.title when present, and by the file name or link when not', () => {
   renderJob({ ...DONE_JOB, title: 'Lucky Ticket' });
   assert.equal(globalThis.__playerProps.title, 'Lucky Ticket');
   renderJob(DONE_JOB);
   assert.equal(globalThis.__playerProps.title, 'take-5.mp3', 'no title: the old fallback, unchanged');
   renderJob({ ...DONE_JOB, original_filename: null, youtube_url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ' });
-  assert.equal(globalThis.__playerProps.title, 'https://www.youtube.com/watch?v=dQw4w9WgXcQ');
+  assert.equal(globalThis.__playerProps.title, 'YouTube song');
 });
 
 test('a song still processing is headed by its title too', () => {
@@ -617,17 +620,18 @@ test('a song still processing is headed by its title too', () => {
 // layout half (a long unbroken string stays inside a 360 px screen) is the
 // real-Chromium test packages/web-browser-gate/test/processing-heading.test.mjs.
 const headingOf = (html) => html.match(/<h1[^>]*data-testid="job-heading"[^>]*>([\s\S]*?)<\/h1>/);
-test('A-04: before a title is known, a link job is headed by a short host/ID form, never the raw URL', () => {
+test('A-04: before a title is known, a YouTube link is headed "YouTube song", never the raw URL or a video ID', () => {
   for (const [url, want] of [
-    ['https://www.youtube.com/watch?v=dQw4w9WgXcQ', 'youtube.com · dQw4w9WgXcQ'],
-    ['https://youtu.be/dQw4w9WgXcQ?si=abc123', 'youtu.be · dQw4w9WgXcQ'],
-    ['https://m.youtube.com/shorts/dQw4w9WgXcQ', 'youtube.com · dQw4w9WgXcQ'],
+    ['https://www.youtube.com/watch?v=dQw4w9WgXcQ', 'YouTube song'],
+    ['https://youtu.be/dQw4w9WgXcQ?si=abc123', 'YouTube song'],
+    ['https://m.youtube.com/shorts/dQw4w9WgXcQ', 'YouTube song'],
+    ['https://music.youtube.com/watch?v=dQw4w9WgXcQ', 'YouTube song'],
   ]) {
     const html = renderJob({ ...DONE_JOB, status: 'downloading', title: null, original_filename: null, youtube_url: url });
     const h = headingOf(html);
     assert.ok(h, 'no processing heading rendered');
     assert.equal(h[1], want, `heading for ${url}`);
-    assert.doesNotMatch(h[1], /https?:|\/\//, 'the heading still shows a URL');
+    assert.doesNotMatch(h[1], /https?:|\/\/|dQw4w9WgXcQ|·/, 'the heading still shows a URL or a video ID');
   }
   // Once the worker has the title, the title replaces it.
   const titled = headingOf(renderJob({ ...DONE_JOB, status: 'separating', title: 'Lucky Ticket', original_filename: null, youtube_url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ' }));
@@ -643,8 +647,11 @@ test('A-04: a very long unbroken string wraps (overflow-wrap: anywhere) and a UR
   // A pathological link: the short form is still short.
   const url = `https://www.youtube.com/watch?v=${'x'.repeat(300)}`;
   const h = headingOf(renderJob({ ...DONE_JOB, status: 'separating', title: null, original_filename: null, youtube_url: url }));
-  assert.ok(h[1].length <= 40, `short form is ${h[1].length} characters`);
-  assert.ok(h[1].startsWith('youtube.com · '), h[1]);
+  assert.equal(h[1], 'YouTube song', 'a long video ID leaked into the heading');
+  // A link that is not YouTube is headed by its site name only, bounded.
+  const other = headingOf(renderJob({ ...DONE_JOB, status: 'separating', title: null, original_filename: null, youtube_url: `https://${'a'.repeat(80)}.example.com/track/42` }));
+  assert.ok(other[1].length <= 40, `short form is ${other[1].length} characters`);
+  assert.doesNotMatch(other[1], /track|42|\//);
 });
 
 // ── demo songs (Slice 2a): played signed out, so the player says what the song is ──

@@ -35,11 +35,18 @@ async function addFromPlayer(page, j, tag, jobId, listName) {
   await page.goto(`/jobs/${jobId}`);
   await page.locator('[data-testid="player"]').waitFor({ timeout: 30_000 });
   await page.locator('[data-testid="player-more"]').tap();
+  // Design D6 (audit #2): ONE set-list item in ⋯; its sheet offers the last-used list first.
+  const entry = page.locator('#player-menu [data-testid="player-add-to-set"]');
+  await entry.waitFor({ timeout: 10_000 });
+  const menuQuick = await page.locator('#player-menu [data-testid="player-add-last"]').count();
+  j.check(`${tag}: the ⋯ menu has one "Add to set list…" and no quick add of its own`, (await entry.innerText()).trim() === 'Add to set list…' && menuQuick === 0, `quick in menu=${menuQuick}`);
+  await j.shot(page, `${tag}-player-menu`, { fullPage: false });
+  await entry.tap();
   const quick = page.locator('[data-testid="player-add-last"]');
   await quick.waitFor({ timeout: 10_000 });
   const label = (await quick.innerText()).trim();
-  j.check(`${tag}: with ⋯ open, one tap reads "Add to ${listName}"`, label === `Add to ${listName}`, label);
-  await j.shot(page, `${tag}-player-menu`, { fullPage: false });
+  j.check(`${tag}: the set-list sheet offers "Add to ${listName}" first`, label === `Add to ${listName}`, label);
+  await j.shot(page, `${tag}-player-set-sheet`, { fullPage: false });
   await quick.tap();
   const toast = await page.locator('[data-testid="set-toast"]').innerText({ timeout: 10_000 }).catch(() => '');
   j.check(`${tag}: the player says it was added`, toast === `Added to ${listName}.`, toast);

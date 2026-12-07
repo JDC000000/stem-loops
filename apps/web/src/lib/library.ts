@@ -122,7 +122,7 @@ const ms = (iso: string): number => {
 };
 
 const titleOf = (r: { title?: string | null; original_filename?: string | null; youtube_url?: string | null; id: string }) =>
-  // A link with no title yet is listed by its short host/ID form, not the raw URL (QA A-06).
+  // A link with no title yet is listed as "YouTube song", not the raw URL or a video ID (QA A-06, design audit #12).
   r.title?.trim() || r.original_filename?.trim() ? jobLabel(r) : r.youtube_url?.trim() ? shortSource(r.youtube_url) : jobLabel(r);
 
 /**

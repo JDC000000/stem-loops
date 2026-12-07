@@ -225,6 +225,16 @@ class Structure(unittest.TestCase):
     def setUpClass(cls):
         cls.s = load()
 
+    def test_job_names_unchanged(self):
+        # #847 kept these exactly; the chord name is not in the ruleset today but is watched by name.
+        with open(CI_YML, encoding="utf-8") as f:
+            j = jobs(f.read())
+        want = {CHORD: "Chord chip fit (real Chromium)",
+                SHARD: "Browser journeys shard ${{ matrix.shard }}/2 (real Chromium)"}
+        for job, name in want.items():
+            with self.subTest(job=job):
+                self.assertEqual([l for l in j[job] if l.startswith("    name:")], [f"    name: {name}"])
+
     def test_install_deps_step_is_bounded_and_never_soft(self):
         for job, want_if in ((CHORD, GATE_IF), (SHARD, None)):
             with self.subTest(job=job):

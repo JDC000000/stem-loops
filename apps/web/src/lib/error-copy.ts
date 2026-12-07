@@ -161,6 +161,10 @@ export const ANON_JOB_IN_FLIGHT_MSG =
 export const ANON_JOB_DAILY_MSG =
   "You've reached today's limit for songs without an account. Sign in to keep going, or try again tomorrow.";
 // B-05: the per-IP daily cap on signed-out upload presigns (lib/admission.ts).
+/** @deprecated UNUSED once PR #841 merges (#836: a signed-out upload answers 401 AUTH_REQUIRED
+ *  before this cap is read, so this sentence can no longer reach a user). No link job uses it
+ *  (links use ANON_JOB_DAILY_MSG). Kept because lib/admission.ts checkAnonUploadDailyRate()
+ *  still imports it and #841 leaves that file alone; delete both together in a follow-up. */
 export const ANON_UPLOAD_DAILY_MSG =
   "You've reached today's upload limit without an account. Sign in to keep going, or try again tomorrow.";
 

@@ -81,7 +81,9 @@ export default function TermsPage() {
             {/* D6 (2026-12-07): no figure, true before and after the day (the page is static). */}
             <p data-testid="terms-free-quota-notice">{TERMS_FREE_QUOTA_NOTICE}</p>
             <p>
-              You can start a job from an uploaded file without an account; a song link added on the home page asks you to
+              {/* #836 (Jon, 2026-12-07; code side PR #841): signed-out uploads answer 401 AUTH_REQUIRED, and
+                  links already asked for sign-in, so every new job needs an account. Pinned by launch-copy.test.mjs. */}
+              You need an account to start a job: uploading a file or adding a song link on the home page asks you to
               sign in first. You need an account to open the player with your own songs and reach your results. The demo songs open without signing in. By using stem-loops you agree to these terms.
             </p>
 

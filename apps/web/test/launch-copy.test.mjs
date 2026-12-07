@@ -84,9 +84,8 @@ test('terms, D1 on + checkout on (launch): links-only allowance, uploads use cre
   assertSays(assert, page, 'Prices are on the same page, in Canadian dollars, and include tax.', 'terms');
   assert.doesNotMatch(page.textSpaced, /monthly number of songs on your account/i);
   assert.doesNotMatch(page.textSpaced, /aren.t on sale/i);
-  // The signed-out upload rule is unchanged and still stated (route.ts runs no entitlement gate
-  // for a signed-out upload), so "while signed in" is the true scope.
-  assertSays(assert, page, 'You can start a job from an uploaded file without an account', 'terms');
+  // #836 / PR #841: signed-out uploads are refused (401 AUTH_REQUIRED), so every job needs an account.
+  assertSays(assert, page, 'You need an account to start a job: uploading a file or adding a song link on the home page asks you to sign in first.', 'terms');
 });
 
 test('terms, D1 on + checkout off: uploads still use credits, nothing on sale, no beta claim', async () => {
@@ -258,4 +257,30 @@ test('#476: JobView falls back to a posture-free sentence, never the server-only
   assert.equal(m, "The trial song we gave back has been used since, so this one can't be tried again.");
   assert.doesNotMatch(m, /beta|plan|credit|buy/i);
   assert.ok(copy.RETRY_TRIAL_USED_MSG.startsWith(m) && copy.RETRY_TRIAL_USED_MSG_CHECKOUT_OFF.startsWith(m));
+});
+
+// ── #836 (Jon, 2026-12-07; code side PR #841): uploads need an account ──────────────────
+test('#836: /terms says every job needs an account, in every switch state, and never that a file starts signed out', async () => {
+  for (const env of ENVS) {
+    const page = await renderPage(TERMS, { env });
+    const tag = `terms ${JSON.stringify(env)}`;
+    assertSays(assert, page, 'You need an account to start a job: uploading a file or adding a song link on the home page asks you to sign in first.', tag);
+    assert.doesNotMatch(page.textSpaced, /uploaded file without an account/i, tag);
+    assert.doesNotMatch(page.textSpaced, /upload[^.]*without (an account|signing in)/i, tag);
+  }
+});
+
+test('#836: ANON_UPLOAD_DAILY_MSG is marked unused, used by no link path, and kept for admission.ts', () => {
+  const src = read('src/lib/error-copy.ts');
+  const decl = src.match(/\/\*\*[\s\S]*?\*\/\s*export const ANON_UPLOAD_DAILY_MSG =/);
+  assert.ok(decl, 'ANON_UPLOAD_DAILY_MSG lost its doc comment');
+  assert.match(decl[0], /@deprecated UNUSED once PR #841 merges/);
+  // Still exported: lib/admission.ts imports it and PR #841 leaves that file alone.
+  assert.equal(typeof copy.ANON_UPLOAD_DAILY_MSG, 'string');
+  const adm = read('src/lib/admission.ts');
+  // Its only use is the signed-out UPLOAD presign cap, never a link-job cap.
+  const uses = adm.split('\n').filter((l) => l.includes('ANON_UPLOAD_DAILY_MSG') && !/^\s*ANON_UPLOAD_DAILY_MSG,\s*$/.test(l));
+  assert.equal(uses.length, 1, uses.join('\n'));
+  assert.match(uses[0], /reason: 'anon_upload_daily'/);
+  assert.notEqual(copy.ANON_UPLOAD_DAILY_MSG, copy.ANON_JOB_DAILY_MSG, 'links have their own message');
 });

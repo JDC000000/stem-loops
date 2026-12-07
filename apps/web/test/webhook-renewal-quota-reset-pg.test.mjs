@@ -337,7 +337,7 @@ T('PG row 14: an earlier period_end must not REWIND the stored period (else the 
   await deliverWith(subIn(P0), envelope('customer.subscription.updated', subIn(P0)));
   await deliverWith(subIn(P1), envelope('customer.subscription.updated', subIn(P1)));
   assert.deepEqual(await ent(), rowFor(P1, 7), 'P1 -> (stale P0) -> P1 must leave the P1 count alone');
-}, { todo: 'product: upsertEntitlementFromSubscription rewinds period_end on an older read (reported on the row-14 PR)' });
+}, { todo: 'product: upsertEntitlementFromSubscription rewinds period_end on an older read (issue #840)' });
 
 T('PG row 14: a past_due or incomplete subscription reporting a later period does NOT reset or move the period', async () => {
   // Unpaid: the renewal has not been paid for, so it grants no new allowance.

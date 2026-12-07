@@ -30,6 +30,12 @@
 // only keeps the cookie fresh and stamps the security headers. Enforcement
 // at this layer would make the auth story hard to reason about and would
 // conflict with the public landing/upload flows that don't require login.
+//
+// ONE exception, the Jon-only pages under /admin (PR #603): for anyone but the admin the
+// request is REWRITTEN to a path with no route, so the answer is byte-for-byte the app's
+// ordinary missing-path 404 (document and RSC payload alike). Deciding in the page instead
+// (notFound()) left the route visible: Next answered an `RSC: 1` request with 200 and linked
+// the page's own stylesheet into the 404 document. The page keeps its own check as well.
 
 import { NextResponse, type NextRequest } from 'next/server';
 import { createServerClient } from '@supabase/ssr';
@@ -186,9 +192,92 @@ function applySecurityHeaders(response: NextResponse): void {
  */
 export const SIGNOUT_PATH = '/api/auth/signout';
 
+// ──────────────────────── admin gate (/admin) ────────────────────────
+
+const underAdmin = (p: string): boolean => p === '/admin' || p.startsWith('/admin/');
+
+/** `p` with `\` read as `/`, empty and `.` segments dropped and `..` applied (never above `/`). */
+function squashPath(p: string): string {
+  const out: string[] = [];
+  for (const seg of p.replace(/\\/g, '/').split('/')) {
+    if (seg === '' || seg === '.') continue;
+    if (seg === '..') out.pop();
+    else out.push(seg);
+  }
+  return '/' + out.join('/');
+}
+
+/**
+ * True for `/admin` and every path under it (exact segment: `/administrator` is not one), read
+ * the way a router might read it (#603 R8, fable S1): the request path is percent-decoded until it
+ * stops changing, at most ADMIN_DECODE_ROUNDS times, and at each step tested after `squashPath`. Next's
+ * production router looks a path up again after `decodeURIComponent` when the raw form matches no
+ * route, so `/%61dmin/kpi`, `/admin%2Fkpi` and `/%2Fadmin/kpi` must hit this gate too. A path
+ * whose FIRST decoding throws (malformed escapes) is treated as an admin path (denied: a missing
+ * path for non-admins); if only a later decoding throws, the readings so far decide. Matching is
+ * case-sensitive, as Next's routes are. This runs before auth on every matched path, so the
+ * rounds are capped (#603 R2, fable: unbounded nesting was quadratic): a path that still changes
+ * on the decoding after the last round is treated as an admin path (denied), never as cleared.
+ */
+export const ADMIN_DECODE_ROUNDS = 4;
+export function isAdminPath(pathname: string): boolean {
+  let p = pathname;
+  for (let round = 0; ; round++) {
+    if (underAdmin(squashPath(p))) return true;
+    let next: string;
+    try {
+      next = decodeURIComponent(p);
+    } catch {
+      return p === pathname;
+    }
+    if (next === p) return false;
+    if (round === ADMIN_DECODE_ROUNDS) return true;
+    p = next;
+  }
+}
+
+/**
+ * Where a non-admin's /admin request is rewritten. It must have NO route (no app/ segment of
+ * that name; pinned by test/admin-kpi-middleware.test.mjs), so Next serves exactly what it
+ * serves for any other unknown path. Not under /admin, so it carries no admin segment either.
+ */
+export const ADMIN_DENIED_PATH = '/_admin-not-found';
+
+/**
+ * Import-free copy of `isAdminAuthUser` (lib/admin/allowlist.ts; middleware stays import-free so
+ * its tests load it standalone). Compared with the original over a matrix in
+ * test/admin-kpi-gate.test.mjs. `user` is the VERIFIED auth user from `auth.getUser()`: only its
+ * auth `email` and `email_confirmed_at` are read, never user_metadata. `raw` is ADMIN_EMAILS.
+ */
+export function adminSessionAllowed(user: unknown, raw: string | undefined): boolean {
+  if (!user) return false;
+  const { email, email_confirmed_at: confirmed } = user as { email?: unknown; email_confirmed_at?: unknown };
+  if (typeof confirmed !== 'string' || confirmed.trim() === '') return false;
+  if (typeof email !== 'string' || typeof raw !== 'string') return false;
+  const want = email.trim().toLowerCase();
+  // Tokens hold no whitespace (it is a separator) and are lower-cased; no '@', never an address.
+  const listed = raw.split(/[\s,]+/).map((p) => p.toLowerCase()).filter((p) => p.includes('@'));
+  return listed.includes(want);
+}
+
+/** The missing-path answer for a non-admin: a rewrite, so the URL bar and status match a 404. */
+function denyAdmin(request: NextRequest, refreshed: NextResponse | null): NextResponse {
+  // Same origin and query (an RSC fetch carries `?_rsc=`), only the path replaced.
+  const to = new URL(request.nextUrl.href);
+  to.pathname = ADMIN_DENIED_PATH;
+  const denied = NextResponse.rewrite(to, { request });
+  // Keep a refreshed session cookie, as any other path would.
+  if (refreshed) for (const c of refreshed.cookies.getAll()) denied.cookies.set(c);
+  applySecurityHeaders(denied);
+  return denied;
+}
+
 export async function middleware(request: NextRequest) {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+  const adminPath = isAdminPath(request.nextUrl.pathname);
+  // No Supabase env: nobody can be verified, so nobody is the admin.
+  if (adminPath && (!url || !anonKey)) return denyAdmin(request, null);
 
   // If envs are missing (preview branch misconfig), do nothing — don't
   // break every page in the app. The route-level `getUser()` call will
@@ -238,10 +327,18 @@ export async function middleware(request: NextRequest) {
   // page in the app (round-1 Lens finding). The route-level `getUser()`
   // will reach Supabase again with its own error path; here we just want
   // the refresh side-effect when it works.
+  let verifiedUser: unknown = null;
   try {
-    await supabase.auth.getUser();
+    const { data, error } = await supabase.auth.getUser();
+    verifiedUser = error ? null : data?.user ?? null;
   } catch {
     // intentional: middleware is best-effort, enforcement lives in routes.
+    // (Under /admin a throw leaves verifiedUser null: denied.)
+  }
+
+  // Read at request time, never at module load (`next build` has no runtime env).
+  if (adminPath && !adminSessionAllowed(verifiedUser, process.env.ADMIN_EMAILS)) {
+    return denyAdmin(request, response);
   }
 
   applySecurityHeaders(response);

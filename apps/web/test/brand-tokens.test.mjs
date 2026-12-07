@@ -427,7 +427,7 @@ test('the expiry orange never appears on /jobs/[id] (it reads as the chord-now a
     const src = uncomment(readFileSync(f, 'utf8')).replace(/\/\/.*$/gm, '');
     assert.doesNotMatch(src, /--status-expiry|#fb923c/i, `${relative(WEB, f)} uses the expiry orange on the player`);
   }
-  // The player's "deleted in …" line is neutral Song info text.
+  // The player's Song info lines are neutral text (no countdown since #602).
   const info = uncomment(read('src/components/play/Player.module.css')).match(/\.info\s*\{([^}]*)\}/)[1];
   assert.match(info, /color:\s*var\(--text-secondary\)/);
   // And JobView hands that line to the player, it does not style it.

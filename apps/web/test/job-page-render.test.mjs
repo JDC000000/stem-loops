@@ -182,6 +182,7 @@ const errorCopyMod = put('error-copy.mjs', toJs(read('src/lib/error-copy.ts')));
 // The REAL input-trim module (pure): the job page's "Using the first 5:00" line.
 const inputTrimMod = put('input-trim.mjs', toJs(read('src/lib/input-trim.ts')));
 const jobLabelMod = put('job-label.mjs', toJs(read('src/lib/job-label.ts')));
+const jobRetryInfoMod = put('job-retry-info.mjs', toJs(read('src/lib/job-retry-info.ts')));
 // The REAL processing heading (QA A-04), wired to the real job-label module.
 const processingHeadingMod = put(
   'ProcessingHeading.mjs',
@@ -202,6 +203,7 @@ const jobViewJs = toJs(read('src/app/jobs/[id]/JobView.tsx'))
   .replace(/from ['"]@\/lib\/error-copy['"]/g, `from '${errorCopyMod}'`)
   .replace(/from ['"]@\/lib\/input-trim['"]/g, `from '${inputTrimMod}'`)
   .replace(/from ['"]@\/lib\/job-label['"]/g, `from '${jobLabelMod}'`)
+  .replace(/from ['"]@\/lib\/job-retry-info['"]/g, `from '${jobRetryInfoMod}'`)
   .replace(/from ['"]@\/components\/ProcessingHeading['"]/g, `from '${processingHeadingMod}'`)
   .replace(/from ['"]@\/lib\/demo-catalog['"]/g, `from '${demoCatalogMod}'`)
   .replace(/from ['"]@\/components\/ChordOverlay['"]/g, `from '${chordOverlayMod}'`);
@@ -523,7 +525,9 @@ test('unreachable with no job at all (first poll never succeeded) is still the t
 
 test('a healthy in-flight job still renders progress (the new branches do not swallow it)', () => {
   const html = renderJob({ ...QUEUED_JOB, status: 'separating' });
-  assert.match(html, /Processing…/);
+  // Design audit #8: JobProgress (stubbed here) carries the one status line; the page has no
+  // "Processing…" paragraph of its own.
+  assert.doesNotMatch(html, /Processing…/);
   assert.match(html, /data-testid="job-progress"/);
   assert.doesNotMatch(html, /job-stalled|job-unreachable/);
 });
@@ -565,40 +569,51 @@ test('an untouched job renders no trim note', () => {
   }
 });
 
-// ── demo songs (V3 Slice 0, migration 040): kept until 2099, so no countdown ──
-// The retention stub's formatExpiresIn returns 'in 24 hours'; the demo gate is the REAL
-// isDemoRow. A regular job with an expiry shows the countdown (so the negative below is
-// discriminating); a demo job with the SAME expiry shows none, and keeps the plan sentence.
-test('a job with an expiry says "This song’s audio is deleted in …"; a demo song (is_demo) does not', () => {
-  // Slice 1a: the line is the player's neutral Song info text (JobView's
-  // songInfoLines -> the Player's `songInfo` prop), so it is asserted there.
-  const expires_at = '2099-12-31T00:00:00Z';
-  const info = (job) => {
-    const html = renderJob(job);
+// ── no per-song deletion countdown (Jon, 2026-11-30: "remove 'deleted in 356 days' from every song") ──
+// The retention stub above still exports formatExpiresIn -> 'in 24 hours' as a TRAP: if JobView
+// ever imports it again, its output reads "in 24 hours" and the negatives below go red. Every
+// kind of song (Free 24 h, a paid library 40 days out, a demo kept to 2099, no expiry at all),
+// signed in and signed out, keeps the plan sentence and shows no countdown.
+test('no song shows "This song’s audio is deleted in …", signed in or out, Free, paid or demo', () => {
+  const H = 3600 * 1000;
+  const iso = (ms) => new Date(Date.now() + ms).toISOString();
+  const info = (job, signedIn) => {
+    globalThis.__playerProps = null;
+    shim.__seed([job, false, undefined]);
+    const html = renderToStaticMarkup(React.createElement(JobView, { id: job.id, signedIn }));
     assert.match(html, /data-testid="player"/, 'the job still reaches the done branch');
-    return globalThis.__playerProps.songInfo.join('\n');
+    assert.equal(globalThis.__playerProps.back.href, signedIn ? '/history' : '/', 'the signedIn prop reached JobView');
+    return { lines: globalThis.__playerProps.songInfo.join('\n'), html };
   };
-  assert.match(info({ ...DONE_JOB, expires_at }), /This song’s audio is deleted in 24 hours\./, 'the countdown must render for a regular job');
-  for (const job of [{ ...DONE_JOB, expires_at, is_demo: true }]) {
-    const lines = info(job);
-    assert.doesNotMatch(lines, /This song(’s audio)? is deleted/, 'a demo song must not read "deleted in ~27,000 days"');
-    assert.match(lines, /On Free, files are deleted after 24 hours/, 'only the countdown is hidden');
+  const jobs = [
+    ['free (24 h)', { ...DONE_JOB, expires_at: iso(23 * H) }],
+    ['paid (40 days)', { ...DONE_JOB, expires_at: iso(40 * 24 * H), is_demo: false }],
+    ['demo (2099)', { ...DONE_JOB, expires_at: '2099-12-31T00:00:00Z', is_demo: true }],
+    ['no expires_at', { ...DONE_JOB, expires_at: null }],
+  ];
+  for (const [name, job] of jobs) {
+    for (const signedIn of [true, false]) {
+      const { lines, html } = info(job, signedIn);
+      const ctx = `${name}, signed ${signedIn ? 'in' : 'out'}`;
+      assert.doesNotMatch(lines, /is deleted|deleted in|in 24 hours|\bin \d+ (days?|hours?|minutes?)\b|expired/i, `${ctx}: Song info has a countdown: ${lines}`);
+      assert.doesNotMatch(html, /deleted in|in 24 hours/i, `${ctx}: the page has a countdown`);
+      assert.match(lines, /On Free, files are deleted after 24 hours; on Pro and Studio they stay in your library\.$/, `${ctx}: the plan sentence stays, unchanged and last`);
+    }
   }
-  // is_demo: false (every job the API returns that is not a demo) keeps the countdown.
-  assert.match(info({ ...DONE_JOB, expires_at, is_demo: false }), /This song’s audio is deleted in 24 hours\./);
 });
 
 // ── P5.1 (Slice 1b): the song's title names it in the player and while it processes ──
 // The worker now writes jobs.title for new songs and GET /api/jobs/:id returns it. The
 // player's h1 is fed by jobLabel(job), which puts the title first; without a title it falls
-// back to the file name, then the link, exactly as before (old rows are not backfilled).
+// back to the file name, then to "YouTube song" for a link (never the raw URL or a video ID:
+// design audit #12; old rows are not backfilled).
 test('the player is titled by jobs.title when present, and by the file name or link when not', () => {
   renderJob({ ...DONE_JOB, title: 'Lucky Ticket' });
   assert.equal(globalThis.__playerProps.title, 'Lucky Ticket');
   renderJob(DONE_JOB);
   assert.equal(globalThis.__playerProps.title, 'take-5.mp3', 'no title: the old fallback, unchanged');
   renderJob({ ...DONE_JOB, original_filename: null, youtube_url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ' });
-  assert.equal(globalThis.__playerProps.title, 'https://www.youtube.com/watch?v=dQw4w9WgXcQ');
+  assert.equal(globalThis.__playerProps.title, 'YouTube song');
 });
 
 test('a song still processing is headed by its title too', () => {
@@ -615,17 +630,18 @@ test('a song still processing is headed by its title too', () => {
 // layout half (a long unbroken string stays inside a 360 px screen) is the
 // real-Chromium test packages/web-browser-gate/test/processing-heading.test.mjs.
 const headingOf = (html) => html.match(/<h1[^>]*data-testid="job-heading"[^>]*>([\s\S]*?)<\/h1>/);
-test('A-04: before a title is known, a link job is headed by a short host/ID form, never the raw URL', () => {
+test('A-04: before a title is known, a YouTube link is headed "YouTube song", never the raw URL or a video ID', () => {
   for (const [url, want] of [
-    ['https://www.youtube.com/watch?v=dQw4w9WgXcQ', 'youtube.com · dQw4w9WgXcQ'],
-    ['https://youtu.be/dQw4w9WgXcQ?si=abc123', 'youtu.be · dQw4w9WgXcQ'],
-    ['https://m.youtube.com/shorts/dQw4w9WgXcQ', 'youtube.com · dQw4w9WgXcQ'],
+    ['https://www.youtube.com/watch?v=dQw4w9WgXcQ', 'YouTube song'],
+    ['https://youtu.be/dQw4w9WgXcQ?si=abc123', 'YouTube song'],
+    ['https://m.youtube.com/shorts/dQw4w9WgXcQ', 'YouTube song'],
+    ['https://music.youtube.com/watch?v=dQw4w9WgXcQ', 'YouTube song'],
   ]) {
     const html = renderJob({ ...DONE_JOB, status: 'downloading', title: null, original_filename: null, youtube_url: url });
     const h = headingOf(html);
     assert.ok(h, 'no processing heading rendered');
     assert.equal(h[1], want, `heading for ${url}`);
-    assert.doesNotMatch(h[1], /https?:|\/\//, 'the heading still shows a URL');
+    assert.doesNotMatch(h[1], /https?:|\/\/|dQw4w9WgXcQ|·/, 'the heading still shows a URL or a video ID');
   }
   // Once the worker has the title, the title replaces it.
   const titled = headingOf(renderJob({ ...DONE_JOB, status: 'separating', title: 'Lucky Ticket', original_filename: null, youtube_url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ' }));
@@ -641,8 +657,11 @@ test('A-04: a very long unbroken string wraps (overflow-wrap: anywhere) and a UR
   // A pathological link: the short form is still short.
   const url = `https://www.youtube.com/watch?v=${'x'.repeat(300)}`;
   const h = headingOf(renderJob({ ...DONE_JOB, status: 'separating', title: null, original_filename: null, youtube_url: url }));
-  assert.ok(h[1].length <= 40, `short form is ${h[1].length} characters`);
-  assert.ok(h[1].startsWith('youtube.com · '), h[1]);
+  assert.equal(h[1], 'YouTube song', 'a long video ID leaked into the heading');
+  // A link that is not YouTube is headed by its site name only, bounded.
+  const other = headingOf(renderJob({ ...DONE_JOB, status: 'separating', title: null, original_filename: null, youtube_url: `https://${'a'.repeat(80)}.example.com/track/42` }));
+  assert.ok(other[1].length <= 40, `short form is ${other[1].length} characters`);
+  assert.doesNotMatch(other[1], /track|42|\//);
 });
 
 // ── demo songs (Slice 2a): played signed out, so the player says what the song is ──

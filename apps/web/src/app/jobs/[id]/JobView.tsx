@@ -25,8 +25,9 @@ import Link from 'next/link';
 import type { Job } from '@stem-loops/types';
 import { JobProgress } from '@/components/JobProgress';
 import Player from '@/components/play/Player';
-import { formatExpiresIn, isDemoRow } from '@/lib/retention';
+import { isDemoRow } from '@/lib/retention';
 import { jobLabel } from '@/lib/job-label';
+import { loadRetryInfo } from '@/lib/job-retry-info';
 import { ProcessingHeading } from '@/components/ProcessingHeading';
 import {
   failedJobMessage,
@@ -51,6 +52,7 @@ import {
   BACKOFF_POLL_MS,
   POLL_MS,
   QUEUED_STALL_MS,
+  SIGNED_IN_MISSING_CONFIRMATIONS,
   SLOW_POLL_MS,
   nextPollStep,
   readPoll,
@@ -115,22 +117,18 @@ export function backLink(signedIn: boolean): { href: string; label: string } {
 }
 
 /**
- * The player's Song info lines: the trim note and the deletion time, in neutral
- * text. A demo song (is_demo, migration 040, #289) is kept until 2099, so its
- * countdown is not shown ("deleted in ~27,000 days").
+ * The player's Song info lines: the trim note and the plan sentence, in neutral text.
+ * No per-song deletion countdown (Jon, 2026-11-30: "We don't need that detail"); the
+ * job's `expires_at` is still returned by the API and still drives retention.
  */
-export function songInfoLines(job: Job, now: number = Date.now()): string[] {
+export function songInfoLines(job: Job): string[] {
   const lines: string[] = [];
   const trim = jobTrimNote(job);
   if (trim) lines.push(trim);
-  // A demo song says what it is; the plan sentence below stays (it describes the visitor's
-  // own songs), only the countdown is hidden for a demo.
+  // A demo song (is_demo, migration 040, #289) says what it is; the plan sentence below
+  // stays (it describes the visitor's own songs).
   if (isDemoRow(job)) lines.push(DEMO_SONG_INFO);
-  const expires = job.expires_at ? new Date(job.expires_at).getTime() : NaN;
-  lines.push(
-    'On Free, files are deleted after 24 hours; on Pro and Studio they stay in your library.' +
-      (Number.isFinite(expires) && !isDemoRow(job) ? ` This song’s audio is deleted ${formatExpiresIn(expires, now)}.` : ''),
-  );
+  lines.push('On Free, files are deleted after 24 hours; on Pro and Studio they stay in your library.');
   return lines;
 }
 
@@ -171,11 +169,15 @@ export default function JobView({
   const [retryBusy, setRetryBusy] = useState(false);
   // Bumped when a RATE_LIMITED cooldown ends, so the box asks again instead of staying stale.
   const [retryCheck, setRetryCheck] = useState(0);
+  // LAST on purpose (tests seed useState positionally).
+  // Signed-in 404s that stayed 404 (session lapsed, or job gone): see SIGNED_IN_MISSING_CONFIRMATIONS.
+  const [sessionLapsed, setSessionLapsed] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     let stopped = false;
     let failures = 0;
+    let misses = 0;
 
     async function poll() {
       let outcome: PollOutcome;
@@ -185,11 +187,24 @@ export default function JobView({
         outcome = { kind: 'error', status: null };
       }
       if (stopped) return;
-      const step = nextPollStep(outcome, failures, Date.now());
+      const step = nextPollStep(outcome, failures, Date.now(), signedIn, misses);
       failures = step.failures;
+      misses = step.misses;
+      // Below the confirmations (any non-404, or a fresh run after a new id / Try again) the panel is down.
+      if (step.misses < SIGNED_IN_MISSING_CONFIRMATIONS) setSessionLapsed(false);
+      // The server just ANSWERED (404), so an earlier "can't get an update" claim is stale.
+      if (step.misses > 0) setTrouble((t) => (t?.kind === 'unreachable' ? null : t));
       switch (step.action) {
         case 'missing':
           setMissing(true);
+          return;
+        case 'recheck':
+          timer.current = setTimeout(poll, BACKOFF_POLL_MS);
+          return;
+        case 'sessionLapsed':
+          // SAY SO, DO NOT STOP: the job may still be running behind a lapsed session.
+          setSessionLapsed(true);
+          timer.current = setTimeout(poll, SLOW_POLL_MS);
           return;
         case 'retry':
           // NEVER store a failed poll as the job: a 5xx envelope has no `status`,
@@ -231,23 +246,18 @@ export default function JobView({
       stopped = true;
       if (timer.current) clearTimeout(timer.current);
     };
-  }, [id, attempt]);
+  }, [id, attempt, signedIn]);
 
   // B3: ask once per (job, failed?) whether this LINK job may be retried and what it retries.
   const isLinkJob = !!job && !!job.youtube_url && signedIn;
   const isFailed = job?.status === 'failed';
   useEffect(() => {
     if (!isLinkJob) return;
-    let stopped = false;
-    fetch(`/api/jobs/${id}/retry`, { cache: 'no-store' })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((b) => {
-        if (!stopped && b && typeof b.action === 'string') setRetryInfo(b as RetryInfo);
-      })
-      .catch(() => {});
-    return () => {
-      stopped = true;
-    };
+    const ctl = new AbortController();
+    loadRetryInfo(id, { signal: ctl.signal }).then((b) => {
+      if (!ctl.signal.aborted && b) setRetryInfo(b as RetryInfo);
+    });
+    return () => ctl.abort();
   }, [id, isLinkJob, isFailed, retryCheck]);
 
   // B3: a cooldown says when it ends; ask again then (once per cooldown answer).
@@ -366,6 +376,7 @@ export default function JobView({
       <main>
         <Player
           jobId={job.id}
+          isDemo={isDemoRow(job)}
           loops={job.loops}
           enabled
           title={labels.title}
@@ -386,9 +397,22 @@ export default function JobView({
   return (
     <main style={wrap}>
       {back}
-      {missing ? (
+      {sessionLapsed ? (
+        <div
+          role="alert"
+          data-testid="job-session-lapsed"
+          style={{ width: '100%', maxWidth: 560, display: 'flex', flexDirection: 'column', gap: 8 }}
+        >
+          <h1 style={{ margin: 0, fontSize: 'var(--text-xl)', color: 'var(--text-primary)' }}>We can&apos;t show that job right now.</h1>
+          <p style={{ margin: 0, color: 'var(--text-muted)' }}>
+            You may have been signed out, or the job may have expired. If you were signed out, your song keeps
+            processing: sign in again to see it.
+          </p>
+          <a href={`/login?return_to=${encodeURIComponent(`/jobs/${id}`)}`}>Sign in again</a>
+        </div>
+      ) : missing ? (
         <div style={{ width: '100%', maxWidth: 560, display: 'flex', flexDirection: 'column', gap: 8 }}>
-          <h1 style={{ margin: 0, fontSize: 'var(--text-xl)', color: 'var(--text-primary)' }}>We couldn&apos;t find that job.</h1>
+          <h1 style={{ margin: 0, fontSize: 'var(--text-xl)', color: 'var(--text-primary)' }}>We couldn&apos;t find that song.</h1>
           <p style={{ margin: 0, color: 'var(--text-muted)' }}>On Free, files are deleted after 24 hours, so it may have expired.</p>
         </div>
       ) : trouble?.kind === 'unreachable' && !(job && TERMINAL.has(job.status)) ? (
@@ -481,7 +505,6 @@ export default function JobView({
           {/* QA A-04: never the raw URL, and a long unbroken title wraps
               instead of running off both edges (lib/job-label.ts). */}
           <ProcessingHeading job={job} />
-          <p style={{ margin: '-16px 0 0', color: 'var(--text-muted)' }}>Processing…</p>
           <RetryOfLine retryOf={retryInfo?.retry_of ?? null} />
           <TrimNote job={job} />
           <JobProgress job={job} />

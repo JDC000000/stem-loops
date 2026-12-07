@@ -50,11 +50,12 @@ const playerMod = el('Player', 'player');
 const jobProgressMod = el('JobProgress', 'job-progress');
 const linkMod = put('next-link.mjs', `import { createElement } from 'react';
   export default function Link({ href, children, ...rest }) { return createElement('a', { href: String(href), ...rest }, children); }`);
-const retentionMod = put('retention.mjs', `export const formatExpiresIn = () => 'in 24 hours'; export const isDemoRow = (j) => j?.is_demo === true;`);
+const retentionMod = put('retention.mjs', `export const isDemoRow = (j) => j?.is_demo === true;`);
 const jobPollMod = put('job-poll.mjs', toJs(read('src/lib/job-poll.ts')));
 const errorCopyMod = put('error-copy.mjs', toJs(read('src/lib/error-copy.ts')));
 const inputTrimMod = put('input-trim.mjs', toJs(read('src/lib/input-trim.ts')));
 const jobLabelMod = put('job-label.mjs', toJs(read('src/lib/job-label.ts')));
+const jobRetryInfoMod = put('job-retry-info.mjs', toJs(read('src/lib/job-retry-info.ts')));
 const processingHeadingMod = put(
   'ProcessingHeading.mjs',
   toJs(read('src/components/ProcessingHeading.tsx')).replace(/from ['"]@\/lib\/job-label['"]/g, `from '${jobLabelMod}'`),
@@ -70,6 +71,7 @@ const js = toJs(read('src/app/jobs/[id]/JobView.tsx'))
   .replace(/from ['"]@\/lib\/error-copy['"]/g, `from '${errorCopyMod}'`)
   .replace(/from ['"]@\/lib\/input-trim['"]/g, `from '${inputTrimMod}'`)
   .replace(/from ['"]@\/lib\/job-label['"]/g, `from '${jobLabelMod}'`)
+  .replace(/from ['"]@\/lib\/job-retry-info['"]/g, `from '${jobRetryInfoMod}'`)
   .replace(/from ['"]@\/components\/ProcessingHeading['"]/g, `from '${processingHeadingMod}'`)
   .replace(/from ['"]@\/lib\/demo-catalog['"]/g, `from '${demoCatalogMod}'`);
 writeFileSync(join(dir, 'JobView.mjs'), js);

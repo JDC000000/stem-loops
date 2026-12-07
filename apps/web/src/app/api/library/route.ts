@@ -55,7 +55,7 @@ export type LibrarySong = {
   created_at: string;
   /** When this song will be deleted (JOB_RETAINED_UNTIL_SQL). */
   expires_at: string;
-  /** A demo song (migration 040): kept until DEMO_RETAINED_UNTIL; the page hides "deleted in". */
+  /** A demo song (migration 040): kept until DEMO_RETAINED_UNTIL; the page labels it a demo (no countdown, #602). */
   is_demo: boolean;
 };
 

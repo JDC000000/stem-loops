@@ -98,6 +98,7 @@ import {
   type ZeroSourceReason,
 } from '@/lib/play/load-stems';
 import { reportStemFetchFailure } from '@/lib/play/report-failure';
+import { demoFlag, practiceEvents } from '@/lib/practice-events';
 import { type BeatGrid, beatGridFromLoops, deriveSections, type SectionLoopRow } from '@/lib/play/sections';
 import type {
   EngineSnapshot,
@@ -406,6 +407,8 @@ const IDLE_SNAPSHOT: EngineSnapshot = Object.freeze({
 
 export interface PlayerProps {
   readonly jobId: string;
+  /** The job row's is_demo (isDemoRow): only feeds the practice events' demo flag. */
+  readonly isDemo?: boolean;
   /**
    * The job's `loops` rows, used only to derive loopable sections (Story 4.5).
    * Absent or empty simply means no section chips.
@@ -451,6 +454,7 @@ export default function Player({
   songInfo,
   loopsHref,
   onBack,
+  isDemo = false,
 }: PlayerProps) {
   const [phase, setPhase] = useState<Phase>({ kind: 'idle' });
   const [snapshot, setSnapshot] = useState<EngineSnapshot>(IDLE_SNAPSHOT);
@@ -553,8 +557,11 @@ export default function Player({
     // Engine → element and lock screen. In the subscription rather than a React
     // effect so a `playing → ended` edge is seen exactly as the engine emits it.
     let wasPlaying = false;
+    // KPI board: play_start / play_minutes from the engine's own clock (lib/practice-events.ts).
+    const practice = practiceEvents.heartbeat(demoFlag({ is_demo: isDemo }), () => engine.getSnapshot());
     const unsubscribe = engine.subscribe((s) => {
       setSnapshot(s);
+      practice.sample(s);
       setSpeedAvailable(!!engine.canChangeSpeed); // false once the worklet fails
       media?.update(s);
       const playing = s.status === 'playing';
@@ -637,6 +644,7 @@ export default function Player({
       clearResample();
       unsubscribeState?.();
       unsubscribe();
+      practice.stop();
       media?.dispose();
       engine.dispose();
       output?.dispose();
@@ -644,7 +652,7 @@ export default function Player({
       outputRef.current = null;
       setSnapshot(IDLE_SNAPSHOT);
     };
-  }, [enabled, jobId, attempt]);
+  }, [enabled, jobId, attempt, isDemo]);
 
   // Callbacks go through the ref, so they are referentially stable for the
   // lifetime of the component. Mixer's `Channel` memo and Transport's latest-ref
@@ -705,9 +713,15 @@ export default function Player({
   );
   const onSeek = useCallback((positionSec: number) => engineRef.current?.seek(positionSec), []);
   const onGain = useCallback((stem: StemName, gain: number) => engineRef.current?.setGain(stem, gain), []);
-  const onMute = useCallback((stem: StemName, muted: boolean) => engineRef.current?.setMute(stem, muted), []);
+  const onMute = useCallback((stem: StemName, muted: boolean) => {
+    engineRef.current?.setMute(stem, muted);
+    practiceEvents.mute(stem, muted);
+  }, []);
   const onSolo = useCallback((stem: StemName, soloed: boolean) => engineRef.current?.setSolo(stem, soloed), []);
-  const onLoop = useCallback((region: LoopRegion | null) => engineRef.current?.setLoop(region), []);
+  const onLoop = useCallback((region: LoopRegion | null) => {
+    engineRef.current?.setLoop(region);
+    practiceEvents.loopSet(region);
+  }, []);
   const onRetry = useCallback(() => setAttempt((n) => n + 1), []);
   const onSpeed = useCallback(
     (rate: number) => {
@@ -715,6 +729,7 @@ export default function Player({
       if (!engine?.setPlaybackRate) return;
       engine.setPlaybackRate(rate);
       writeSpeed(jobId, rate);
+      practiceEvents.speed(rate);
       if (engine.canChangeSpeed === false) setSpeedAvailable(false);
     },
     [jobId],
@@ -778,7 +793,7 @@ export interface PlayerViewProps {
   readonly sections: readonly LoopRegion[];
   /** The job's beat grid, for the phone chord view's bars. */
   readonly beatGrid?: BeatGrid | null;
-  /** True on the phone / low-memory path: LIGHT_AUDIO_NOTE once as a hint, and always in Song info. */
+  /** True on the phone / low-memory path: LIGHT_AUDIO_NOTE in Song info (no notice bar, design audit #4). */
   readonly lightAudio?: boolean;
   /** Phone route only: how far to hold the chord playhead behind the engine clock while playing. */
   readonly chordLatencySec?: number;
@@ -825,7 +840,7 @@ export interface PlayerViewProps {
   readonly onBack?: () => void;
 }
 
-export { DEFAULT_BACK, DETECTED_NOTE, LIGHT_AUDIO_HINT, NO_CHORDS_LINE } from './PlayerScreen';
+export { DEFAULT_BACK, DETECTED_NOTE, NO_CHORDS_LINE } from './PlayerScreen';
 
 /**
  * The whole render, with no hooks and no engine — every phase is therefore
@@ -857,8 +872,8 @@ export function PlayerView(props: PlayerViewProps) {
   const chordPosition = chordPositionFor(phase, snapshot, chordLatencySec);
 
   // ONE notice bar at the top of the stage (P1.1): the most important first —
-  // error > degraded > loading. Hints (the one-time light-audio note) are
-  // PlayerScreen's, below these. Errors keep role="alert", notices "status".
+  // error > degraded > loading. This is the only source of the notice slot
+  // (design audit #4: no first-visit hint). Errors keep role="alert", notices "status".
   const banner: Notice | null = (() => {
     if (phase.kind === 'unsupported') return { tone: 'notice', text: phase.message };
     if (phase.kind === 'no-stems') return { tone: 'notice', text: NO_STEMS_MESSAGE };

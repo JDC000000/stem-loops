@@ -86,12 +86,12 @@
 }
 
 .sub {
-  /* Phase A (J3): the BPM · key chip, then the artist (13px, cut first). */
+  /* Phase A (J3): the BPM · key chip, then the artist (13px). */
   margin-top: 2px;
   min-width: 0;
   display: flex;
-  /* No capo/transpose badge: ONE line, the artist is cut with an ellipsis (the
-     pre-PR fixed 56px header). The wrapping variant is .subWrap (badge only). */
+  /* No artist and no badge: ONE line. With an artist, .sub:has(.artist) wraps (QA-05);
+     with the capo/transpose badge, .subWrap. */
   flex-wrap: nowrap;
   align-items: center;
   gap: 8px;
@@ -99,6 +99,11 @@
   color: var(--text-muted);
   white-space: nowrap;
   overflow: hidden;
+}
+/* QA-05: a long-enough artist wraps under the chip (see .artist); the header grows. */
+.sub:has(.artist) {
+  flex-wrap: wrap;
+  row-gap: 2px;
 }
 /* Badge present (PR #375 round 4, fixed in C1): items WRAP onto a second line
    instead of shrinking, so the badge never squeezes the artist; the header
@@ -130,14 +135,16 @@
   text-overflow: ellipsis;
 }
 .artist {
-  /* takes the rest of the line (basis 0); ellipsis when short. No badge: it
-     may shrink to nothing (pre-PR). With the badge: never below 6ch (.subWrap). */
-  flex: 1 1 0;
+  /* QA-05 (#555): the artist is never squeezed to "T…" beside the 20px chip. It
+     keeps its full width (basis auto, no shrink) and, when that does not fit after
+     the chip, takes a line of its own (.sub wraps); only a name longer than the
+     whole line is cut, with an ellipsis. */
+  flex: 1 0 auto;
+  max-width: 100%;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.subWrap .artist { min-width: 6ch; }
 
 .menuWrap { position: relative; flex-shrink: 0; }
 
@@ -168,6 +175,20 @@
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-float);
 }
+
+/* QA-03 (#555): never taller than the screen below the header. With every item a
+   song can have it is ~610px, so on a 568px-tall phone "Send feedback" was off the
+   bottom; the compact layout below makes it fit, and this is the backstop for
+   anything shorter still (the menu then scrolls inside itself, not the screen). */
+.menu {
+  max-height: calc(100svh - 56px - 8px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* The transpose reset's two labels: the long one except in the compact menu (QA-03).
+   Pinned at 390x844 and 1280x800 (full menu: the long label only). */
+.resetShort { display: none; }
 
 .menuItem {
   min-height: var(--touch-min, 44px);
@@ -292,6 +313,19 @@
   position: relative; /* the count-in numbers sit over the stage */
 }
 
+/* QA-06 (#555): the strip's first-run hint and its "+N more" cue sit on the strip's
+   top edge, 18px above it (SectionLoop.module.css .first / .more), and used to cover
+   the bottom of the last chord line. While either is shown the stage keeps 20px under
+   the chord area. On phones it moves 10px of the stage's TOP padding there, so the
+   chord area keeps its height (the phone chord gate sizes Now and the next line to
+   it); desktop already has 20px below, short desktop gets it in its own block. */
+@media (max-width: 1023px) {
+  .main:has([data-testid='section-first-hint'], [data-testid='section-more']) .stage {
+    padding-top: 4px;
+    padding-bottom: 20px;
+  }
+}
+
 .chords {
   /* THE FLOOR: where you are, Now/Next (down to 28px), the countdown, the beat
      row and the current bar line (ChordPhone.helpers stageChromePx(28) + one
@@ -355,18 +389,6 @@
   cursor: pointer;
 }
 
-.dismiss {
-  flex-shrink: 0;
-  width: 44px;
-  height: 44px;
-  margin: -8px -8px -8px 0;
-  border: 0;
-  background: none;
-  color: var(--text-primary);
-  font-size: 22px;
-  cursor: pointer;
-}
-
 /* ── the no-chords stage (P1.2; NoChords.dc.html) ──────────────────────── */
 .noChords {
   flex: 1 1 auto;
@@ -403,7 +425,6 @@
   line-height: 1.4;
   color: var(--text-muted);
 }
-.noChordsPresets { margin-top: auto; }
 
 /* ── desktop: the mixer column ─────────────────────────────────────────── */
 .aside {
@@ -458,7 +479,6 @@
   overflow-y: auto;
   overscroll-behavior: contain;
 }
-.infoTitle { margin: 0 0 8px; font-size: 17px; font-weight: var(--weight-semibold); }
 /* Song info is neutral text only. The expiry orange (--status-expiry) is never
    used on the player: it is indistinguishable from the --chord-now amber for
    colour-blind users (brand-tokens test). */
@@ -469,7 +489,6 @@
 .more:focus-visible,
 .menuItem:focus-visible,
 .retry:focus-visible,
-.dismiss:focus-visible,
 .asideButton:focus-visible,
 .sheetClose:focus-visible,
 .link:focus-visible {
@@ -521,6 +540,8 @@
 @media (min-width: 1024px) and (min-height: 500px) and (max-height: 620px) {
   .head { height: 56px; }
   .stage { padding: 6px 40px 6px; gap: 8px; }
+  /* QA-06: room under the chords for the strip's first-run hint / "+N more" cue. */
+  .main:has([data-testid='section-first-hint'], [data-testid='section-more']) .stage { padding-bottom: 20px; }
   .main { padding-bottom: 0; }
   .aside { padding: 16px 24px; gap: 10px; }
 }
@@ -607,4 +628,58 @@
   font-size: 64px;
   font-weight: 700;
   line-height: 1;
+}
+
+/* ── QA-03 (#555): the ⋯ menu on short phones (320x568 up to 360x740) ──────────
+   Below 760px tall: the full menu, transposed, with a last-used set list, is ~660px
+   under a ~63px header, so it would not fit.
+   Each group (Chords, Speed, Capo / transpose) puts its label BESIDE its 44px pills
+   instead of above them, and the count-in note is read to screen readers only
+   (aria-describedby still names it) unless the toggle is disabled, when it says
+   why. Every target stays 44px tall; nothing is removed. */
+@media (max-height: 759px) {
+  /* A set width, so a group's pills sit beside its label instead of wrapping under it. */
+  .menu { width: min(304px, calc(100vw - 16px)); box-sizing: border-box; padding: 4px; }
+  .menuGroup {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 6px;
+    margin: 2px 0;
+  }
+  .menuGroup > .menuLabel {
+    flex: 0 0 4.6em;
+    padding: 0;
+    line-height: 1.2;
+  }
+  .menuGroup > .segmented,
+  .menuGroup > .stepper { flex: 1 1 auto; min-width: 0; }
+  .menuGroup .segment { padding: 0 6px; }
+  /* "Reset to original chords" (only while transposed) sits in the stepper's row as
+     "Reset" (its accessible name stays the long one), so transposing adds no row. The
+     row never wraps: at "Capo 6" (the widest value) a phone font a little wider than the
+     gate's would otherwise push Reset under the stepper and the menu off a 568px screen
+     (gate: "Capo 6 with a wider font", 318px wide, the 1.1px case). */
+  .menuGroup[data-testid='transpose-group'] { flex-wrap: nowrap; }
+  /* #596: with nowrap the row's only give was the stepper shrinking under its content, so
+     at "Capo 6" with a ~8% wider font (318px) "+" ran 2.8px into "Reset" and the stepper
+     spilled 9px past its box. 8px less between the stepper's cells (the value is centred
+     text, so its own cell keeps the space) and 2px less padding each side of Reset leave
+     ~3px of room there (Reset stays >= 44px wide; gate: "Capo 6 with a wider font"). */
+  .menuGroup[data-testid='transpose-group'] > .stepper { gap: 2px; }
+  .menuGroup[data-testid='transpose-group'] > .segment { padding: 0 4px; }
+  .resetLong { display: none; }
+  .resetShort { display: inline; }
+  .beta { margin-left: 0; }
+  .countInItem { padding-bottom: 0; }
+  .countInItem:not(:has(button:disabled)) > .menuLabel {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+  }
 }

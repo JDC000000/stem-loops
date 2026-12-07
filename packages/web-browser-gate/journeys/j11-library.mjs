@@ -5,7 +5,7 @@
 //   written here by SQL, the shape the worker's retention sweep writes) → each row: title 16 px,
 //   "BPM · key" 13 px, "Audio expired", no amber → the link offers "Re-make · uses 1 of your
 //   songs" (>= 44 px), the upload "Upload again" → search narrows / "No songs match" → sort
-//   control (Recent / Newest / A–Z) → Remove asks first and removes → Re-make is ONE tap to the
+//   control (Recent / A–Z) → Remove asks first and removes → Re-make is ONE tap to the
 //   job page (360×800; the POST is checked and answered by the journey, as j10 does).
 //   signed out: /history says "Sign in to see your library."
 //
@@ -64,6 +64,12 @@ async function walk(j, vp, user) {
     j.check(`${tag}: Re-make reads "Re-make · uses 1 of your songs" and is >= 44 px tall`, m.btn.text === 'Re-make · uses 1 of your songs' && m.btn.h >= 44, JSON.stringify(m.btn));
     j.check(`${tag}: no amber on the row`, !m.amber);
     j.check(`${tag}: no sideways scroll`, m.hscroll <= 0, String(m.hscroll));
+    // Jon, 2026-11-30: no per-song deletion countdown on any row ("deleted in 356 days"). The
+    // page's plan note ("… are deleted 24 hours after you start it") is not a countdown and stays.
+    // A regression guard only: the rows seeded here are expired and never showed a countdown; the
+    // live-row claim is carried by test/history-demo-row.test.mjs (fable 26C note).
+    const libText = await page.locator('main').innerText();
+    j.check(`${tag}: no "deleted in" countdown on the library`, !/\bdeleted in\b/i.test(libText), (libText.match(/.{0,40}deleted.{0,40}/i) ?? [''])[0]);
     const up = page.locator(`[data-testid="library-entry"][data-entry="${ids.upload}"]`);
     j.check(`${tag}: the upload offers "Upload again", not Re-make`, (await up.locator('[data-testid="library-upload-again"]').count()) === 1 && (await up.locator('[data-testid="library-remake"]').count()) === 0);
     await j.shot(page, `${tag}-01-library-expired`, { fullPage: false });

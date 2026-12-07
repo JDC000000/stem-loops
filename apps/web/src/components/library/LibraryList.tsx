@@ -10,7 +10,6 @@
 // so it is a secondary control); no amber (amber belongs to the play screen); selected =
 // #222 + a 2 px #fff edge; pills 22 px; every control >= 44 px.
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { formatExpiresIn } from '@/lib/retention';
 import { Sheet } from '@/components/play/Sheet';
 import {
   AUDIO_EXPIRED,
@@ -67,7 +66,7 @@ export const browserLibraryDeps: LibraryListDeps = {
   },
 };
 
-const SORTS: readonly SortMode[] = ['recent', 'newest', 'az'];
+const SORTS: readonly SortMode[] = ['recent', 'az'];
 
 const secondary: React.CSSProperties = {
   minHeight: 44,
@@ -156,15 +155,15 @@ export function LibraryList({ songs, deps = browserLibraryDeps }: { songs: Liste
   return (
     <>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8, margin: '12px 0' }} data-testid="library-tools">
-        <label htmlFor="library-search" style={{ color: 'var(--text-secondary)', fontSize: 14 }}>
-          Search your songs
-        </label>
+        {/* Design audit 2026-11-30, #11: no visible label; the placeholder says it, and
+            aria-label keeps the box's accessible name for screen readers. */}
         <input
           id="library-search"
           type="search"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="Song title"
+          placeholder="Search your songs"
+          aria-label="Search your songs"
           autoComplete="off"
           data-testid="library-search"
           style={{
@@ -288,13 +287,13 @@ function LiveRow({ s }: { s: ListedSong }) {
         }}
       >
         {s.thumbUrl || s.state === 'failed' ? <SongThumb url={s.thumbUrl} failed={s.state === 'failed'} /> : null}
-        {/* QA A-06: the title gets the row's width (two lines on a phone), with the status,
-            BPM · key and the countdown under it. */}
+        {/* QA A-06: the title gets the row's width (two lines on a phone), with the status
+            and BPM · key under it. No deletion countdown (Jon, 2026-11-30). */}
         <span style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0, flex: '1 1 auto' }}>
           <span className="jp-row-id" data-testid="song-title" style={{ fontSize: s.source === 'browser' ? 13 : 16 }}>
             {s.label}
           </span>
-          {chip || !s.isDemo || s.meta ? (
+          {chip || s.meta ? (
             <span style={metaLine}>
               {chip ? (
                 <span className="jp-chip" data-testid="song-status" data-state={s.state}>
@@ -302,8 +301,6 @@ function LiveRow({ s }: { s: ListedSong }) {
                 </span>
               ) : null}
               {s.meta ? <span data-testid="song-meta">{s.meta}</span> : null}
-              {/* A demo song (migration 040) is kept until 2099: no "deleted in ~27,000 days". */}
-              {s.isDemo || s.expiresAtMs === null ? null : <span style={{ whiteSpace: 'nowrap' }}>deleted {formatExpiresIn(s.expiresAtMs)}</span>}
             </span>
           ) : null}
         </span>

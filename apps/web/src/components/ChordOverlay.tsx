@@ -895,7 +895,9 @@ export const ChordOverlay: FC<ChordOverlayProps> = ({
         {isCompletedJobMode ? (
           // Completed-job mode owns no start/stop — the timeline is prebaked.
           // Render a status pill while the fetch is in flight so the empty
-          // chip row doesn't look like a no-op.
+          // chip row doesn't look like a no-op. No pill once the chords are
+          // ready (design audit #13): the chart itself says so.
+          completedStatus.pill === 'Ready' ? null : (
           <span
             style={providerPillStyle}
             data-testid="completed-job-pill"
@@ -903,6 +905,7 @@ export const ChordOverlay: FC<ChordOverlayProps> = ({
           >
             {completedStatus.pill}
           </span>
+          )
         ) : state.phase !== 'capturing' ? (
           <button
             type="button"
@@ -973,11 +976,17 @@ export const ChordOverlay: FC<ChordOverlayProps> = ({
         <div style={zoomBarStyle} data-testid="zoom-bar">
           <button
             type="button"
-            style={zoomBtnStyle}
+            style={!measured || pps <= minPps * 1.001 ? { ...zoomBtnStyle, ...zoomBtnUnavailableStyle } : zoomBtnStyle}
             aria-label="Zoom out"
             data-testid="zoom-out"
-            disabled={!measured || pps <= minPps * 1.001}
-            onClick={() => setZoom(clampPxPerSec(pps / 1.5, minPps, maxPps))}
+            // aria-disabled, not `disabled` (#737, same class as #723): a focused
+            // button that turns disabled drops focus to <body>, and the modal sheet's
+            // Escape / Tab trap only hear keys on the sheet. The button stays focusable.
+            aria-disabled={!measured || pps <= minPps * 1.001 ? true : undefined}
+            onClick={() => {
+              if (!measured || pps <= minPps * 1.001) return;
+              setZoom(clampPxPerSec(pps / 1.5, minPps, maxPps));
+            }}
           >
             {'−'}
           </button>
@@ -1001,20 +1010,26 @@ export const ChordOverlay: FC<ChordOverlayProps> = ({
           />
           <button
             type="button"
-            style={zoomBtnStyle}
+            style={!measured || !canZoomFurther ? { ...zoomBtnStyle, ...zoomBtnUnavailableStyle } : zoomBtnStyle}
             aria-label="Zoom in"
             data-testid="zoom-in"
-            disabled={!measured || !canZoomFurther}
-            onClick={() => setZoom(clampPxPerSec(pps * 1.5, minPps, maxPps))}
+            aria-disabled={!measured || !canZoomFurther ? true : undefined}
+            onClick={() => {
+              if (!measured || !canZoomFurther) return;
+              setZoom(clampPxPerSec(pps * 1.5, minPps, maxPps));
+            }}
           >
             +
           </button>
           <button
             type="button"
-            style={{ ...zoomBtnStyle, width: 'auto', padding: '0 0.75rem' }}
+            style={{ ...zoomBtnStyle, width: 'auto', padding: '0 0.75rem', ...(userPps === null ? zoomBtnUnavailableStyle : null) }}
             data-testid="zoom-reset"
-            disabled={userPps === null}
-            onClick={() => setZoom(null)}
+            aria-disabled={userPps === null ? true : undefined}
+            onClick={() => {
+              if (userPps === null) return;
+              setZoom(null);
+            }}
           >
             {/* Not 'Fit': the default is no longer whole-track, it is the zoom
                 this job's chord names need. Whole-track is still one drag of the
@@ -1385,6 +1400,8 @@ const zoomBtnStyle: CSSProperties = {
   fontSize: '1.125rem',
   cursor: 'pointer',
 };
+// Unavailable zoom button: aria-disabled keeps focus, so the look is ours to draw.
+const zoomBtnUnavailableStyle: CSSProperties = { opacity: 0.4, cursor: 'not-allowed' };
 const tickStyle: CSSProperties = {
   position: 'absolute',
   top: 0,
@@ -1736,12 +1753,14 @@ function useReducedMotion(): boolean {
  * The countdown to the next chord, under Now (Phase A, J5): four segments that
  * light (neutral #e0e0e0 on #737373; amber is the current chord's only), one per beat, over the last four beats of the current
  * chord (all four lit = the last beat), and "3 beats" in 20px words. With no
- * beat grid it is a time bar to the change and "1.2 s". Reduced motion: the
+ * beat grid it is a time bar to the change, full width, with no words
+ * (design audit #14). Reduced motion: the
  * time bar is drawn as the same four discrete segments; nothing transitions.
  * Hidden from screen readers: the sr-only Now line says "Next in 3 beats".
  */
 const Countdown: FC<{ cd: CountdownState; reduceMotion: boolean }> = ({ cd, reduceMotion }) => {
   const continuous = cd.kind === 'time' && !reduceMotion;
+  const cdText = countdownText(cd);
   const pct = `${(cd.fraction * 100).toFixed(1)}%`;
   return (
     <div
@@ -1774,9 +1793,12 @@ const Countdown: FC<{ cd: CountdownState; reduceMotion: boolean }> = ({ cd, redu
           })}
         </span>
       )}
-      <span data-testid="phone-countdown-text" style={countdownTextStyle}>
-        {countdownText(cd)}
-      </span>
+      {/* Bar only when there is no beat grid (design audit #14): no text slot, so the bar runs full width. */}
+      {cdText ? (
+        <span data-testid="phone-countdown-text" style={countdownTextStyle}>
+          {cdText}
+        </span>
+      ) : null}
     </div>
   );
 };

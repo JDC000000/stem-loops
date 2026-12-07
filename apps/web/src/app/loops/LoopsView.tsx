@@ -41,7 +41,7 @@
  * library, it is not theirs to keep (anonymous) or it is already deleted.
  */
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Job } from '@stem-loops/types';
 import { LoopResults } from '@/components/LoopResults';
 import { getStoredHistoryEntries } from '@/lib/history';
@@ -102,6 +102,12 @@ export interface LoopsViewDeps {
   now(): number;
   /** Run `fn` once after `ms`; returns a cancel. Absent: setTimeout (scheduleTimer). */
   setTimer?(fn: () => void, ms: number): () => void;
+  /**
+   * After the USER picks a song: scroll the result heading into view and move
+   * focus to it (#709). The result sits below the whole list, so on a phone the
+   * tap otherwise looks like it did nothing. Optional: absent uses the real DOM.
+   */
+  revealJob?(heading: HTMLElement): void;
 }
 
 /** setTimeout's ceiling: a longer delay fires at once, so a later deadline is reached in steps. */
@@ -111,6 +117,17 @@ export const MAX_TIMER_MS = 2 ** 31 - 1;
 export function scheduleTimer(fn: () => void, ms: number): () => void {
   const id = setTimeout(fn, ms);
   return () => clearTimeout(id);
+}
+
+/**
+ * Real DOM: focus without scrolling, then scroll the heading to the top. No
+ * `behavior` is passed, so the page's CSS `scroll-behavior` decides (instant
+ * on /loops; smooth only if a global sheet such as landing.css is still in the
+ * document, and that sheet turns smooth off under reduced motion).
+ */
+export function revealJobHeading(heading: HTMLElement): void {
+  heading.focus({ preventScroll: true });
+  heading.scrollIntoView({ block: 'start' });
 }
 
 /**
@@ -262,13 +279,34 @@ export default function LoopsView({
     };
   }, [deps]);
 
+  // Bumped only by a user pick (song button, valid paste). The reveal effect
+  // below keys on it alone (not on songs, library, view or job id), so first
+  // load from ?job=, "Try again", the library answering late and view changes
+  // never move focus or scroll.
+  const [revealTick, setRevealTick] = useState(0);
+  const jobHeadingRef = useRef<HTMLHeadingElement>(null);
+
   const pick = useCallback(
     (id: string | null) => {
       setJobId(id);
       deps.setUrl(id);
+      if (id) setRevealTick((n) => n + 1);
     },
     [deps],
   );
+
+  // The latest reveal function, kept in a ref (updated in an effect, not during
+  // render) so the reveal effect does not re-run when `deps` changes.
+  // Set from `deps` by the first effect below on mount, before the reveal effect runs.
+  const revealRef = useRef<(heading: HTMLElement) => void>(revealJobHeading);
+  useEffect(() => {
+    revealRef.current = deps.revealJob ?? revealJobHeading;
+  }, [deps]);
+  useEffect(() => {
+    if (revealTick === 0) return;
+    const h = jobHeadingRef.current;
+    if (h) revealRef.current(h);
+  }, [revealTick]);
 
   useEffect(() => {
     if (!jobId) {
@@ -345,14 +383,13 @@ export default function LoopsView({
     <main className="lp-wrap">
       <header className="lp-head">
         <h1 className="lp-h1">Download loops</h1>
-        <p className="lp-lede">
-          Bar-length loops from a song you have split: up to 10 per stem, as 24-bit WAV files named by stem, BPM, key,
-          section and number.
-        </p>
+        {/* Design audit 2026-11-30, #15: ~200 words to ~40. The retention rule is stated once,
+            here, with the "Download what you want to keep" data-safety line; the full policy is
+            on /help and /pricing. */}
+        <p className="lp-lede">Bar-length loops from each stem, as 24-bit WAV files.</p>
         <p className="lp-note" data-testid="lp-window-note">
-          <strong>Loops are cut only when you ask, while the song is kept.</strong> On Free that is 24 hours after
-          you split it. On Pro and Studio it is as long as the song is in your library. After that the song&apos;s
-          audio is deleted on our end and there is nothing left to cut from.
+          <strong>Loops are cut only when you ask, while the song is kept:</strong> on Free, 24 hours after you
+          split it; on Pro and Studio, while you subscribe plus 30 days. Download what you want to keep.
         </p>
       </header>
 
@@ -437,7 +474,7 @@ export default function LoopsView({
       {jobId && (
         <section className="lp-job" aria-labelledby="lp-job-h" data-testid="lp-job" data-view={view.kind}>
           <div className="lp-job-head">
-            <h2 id="lp-job-h" className="lp-h2">
+            <h2 id="lp-job-h" className="lp-h2" tabIndex={-1} ref={jobHeadingRef}>
               {view.kind === 'ready' || view.kind === 'processing' || view.kind === 'failed'
                 ? jobLabel(view.job)
                 : UNNAMED_SONG}
@@ -507,11 +544,9 @@ export default function LoopsView({
       )}
 
       <footer className="lp-foot">
+        {/* #15: the retention rule is in the intro note; the footer keeps only the rights line. It
+            makes no song-library promise, so #344 (no library row for an anonymous song) holds. */}
         <p className="lp-muted">
-          On Free, a song’s audio, stems and loops are deleted 24 hours after it is split, so download what you want
-          to keep{/* #344: only a signed-in user's song has a library row to keep. */}
-          {libraryKind === 'ok' ? '; its title, BPM and key stay in your song library' : ''}. On Pro and Studio the
-          audio stays while you are subscribed, and for 30 days after.
           Splitting a song does not change who owns it; see the{' '}
           <a href="/terms" className="lp-link">
             terms

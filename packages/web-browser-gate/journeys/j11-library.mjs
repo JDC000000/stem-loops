@@ -5,7 +5,7 @@
 //   written here by SQL, the shape the worker's retention sweep writes) → each row: title 16 px,
 //   "BPM · key" 13 px, "Audio expired", no amber → the link offers "Re-make · uses 1 of your
 //   songs" (>= 44 px), the upload "Upload again" → search narrows / "No songs match" → sort
-//   control (Recent / Newest / A–Z) → Remove asks first and removes → Re-make is ONE tap to the
+//   control (Recent / A–Z) → Remove asks first and removes → Re-make is ONE tap to the
 //   job page (360×800; the POST is checked and answered by the journey, as j10 does).
 //   signed out: /history says "Sign in to see your library."
 //

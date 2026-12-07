@@ -20,6 +20,7 @@ import {
   setHref,
   type SetListSummary,
 } from '@/lib/set-lists';
+import { mayBeSignedIn } from '@/lib/session-hint';
 import styles from './SetLists.module.css';
 
 type State =
@@ -39,6 +40,8 @@ export function SetListsIndex() {
   const newButton = useRef<HTMLButtonElement | null>(null);
 
   const load = useCallback(async (signal?: AbortSignal) => {
+    // QA-04 (#555): no session cookie, no request: the Demo set and "sign in" show as before.
+    if (!mayBeSignedIn()) return setState({ kind: 'signed_out' });
     try {
       const res = await fetch('/api/set-lists', { cache: 'no-store', signal });
       if (res.status === 401) return setState({ kind: 'signed_out' });

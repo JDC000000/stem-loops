@@ -38,6 +38,7 @@
 import { usePathname } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { isSongLibraryPath, songLibraryCurrent, type AriaCurrent } from '@/lib/nav-current';
+import { hasSessionCookie } from '@/lib/session-hint';
 
 export type SignedInNavProps = {
   /**
@@ -49,11 +50,10 @@ export type SignedInNavProps = {
 
 /**
  * True when the browser holds a Supabase auth cookie (`sb-<ref>-auth-token`,
- * possibly chunked as `.0`, `.1`). Exported for the tests. A label hint only.
+ * possibly chunked as `.0`, `.1`). A label hint only. It lives in lib/session-hint.ts
+ * (QA-04, #555: the owner-scoped reads use it too) and is re-exported here for its callers.
  */
-export function hasSessionCookie(cookie: string): boolean {
-  return /(?:^|;\s*)sb-[^=;]+-auth-token(?:\.\d+)?=[^;]/.test(cookie);
-}
+export { hasSessionCookie };
 
 type Item = {
   label: string;

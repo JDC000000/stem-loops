@@ -20,6 +20,9 @@ import ts from 'typescript';
 import { withDom } from './helpers/dom.mjs';
 import { buildModuleGraph } from './helpers/module-graph.mjs';
 
+/** A Supabase session cookie. Without one the page shows signed out and makes no request (QA-04, #555). */
+const SESSION_COOKIE = 'sb-test-auth-token=x';
+
 const WEB = join(dirname(fileURLToPath(import.meta.url)), '..');
 const read = (p) => readFileSync(join(WEB, p), 'utf8');
 const toJs = (src) =>
@@ -56,6 +59,7 @@ const MINE = 'aaaaaaaa-0000-4000-8000-000000000002';
 async function render(rows) {
   songs = rows;
   return withDom(async (dom) => {
+    dom.window.document.cookie = SESSION_COOKIE; // signed in: QA-04 (#555) reads only with a session cookie
     const host = await dom.mount(React.createElement(HistoryPage));
     await dom.act(() => new Promise((r) => setTimeout(r, 0)));
     return [...host.querySelectorAll('li')].map((li) => ({
@@ -177,6 +181,7 @@ test('/history: a linked song shows its title and its i.ytimg.com thumbnail; an 
 async function renderRows(rows, poke) {
   songs = rows;
   return withDom(async (dom) => {
+    dom.window.document.cookie = SESSION_COOKIE; // signed in: QA-04 (#555) reads only with a session cookie
     const host = await dom.mount(React.createElement(HistoryPage));
     await dom.act(() => new Promise((r) => setTimeout(r, 0)));
     if (poke) await dom.act(async () => poke(host));
@@ -236,6 +241,7 @@ test('A-14: signed out (GET /api/library 401) with nothing on this browser says 
   libraryStatus = 401;
   try {
     const text = await withDom(async (dom) => {
+      dom.window.document.cookie = SESSION_COOKIE; // signed in: QA-04 (#555) reads only with a session cookie
       const host = await dom.mount(React.createElement(HistoryPage));
       await dom.act(() => new Promise((r) => setTimeout(r, 0)));
       return { all: host.textContent, link: host.querySelector('[data-testid="history-sign-in"] a')?.getAttribute('href') };
@@ -248,6 +254,7 @@ test('A-14: signed out (GET /api/library 401) with nothing on this browser says 
   }
   // Signed in with an empty library still says "No songs yet" (the prompt is for signed-out only).
   const empty = await withDom(async (dom) => {
+    dom.window.document.cookie = SESSION_COOKIE; // signed in: QA-04 (#555) reads only with a session cookie
     const host = await dom.mount(React.createElement(HistoryPage));
     await dom.act(() => new Promise((r) => setTimeout(r, 0)));
     return host.textContent;

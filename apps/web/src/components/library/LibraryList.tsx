@@ -66,7 +66,7 @@ export const browserLibraryDeps: LibraryListDeps = {
   },
 };
 
-const SORTS: readonly SortMode[] = ['recent', 'newest', 'az'];
+const SORTS: readonly SortMode[] = ['recent', 'az'];
 
 const secondary: React.CSSProperties = {
   minHeight: 44,
@@ -155,15 +155,15 @@ export function LibraryList({ songs, deps = browserLibraryDeps }: { songs: Liste
   return (
     <>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8, margin: '12px 0' }} data-testid="library-tools">
-        <label htmlFor="library-search" style={{ color: 'var(--text-secondary)', fontSize: 14 }}>
-          Search your songs
-        </label>
+        {/* Design audit 2026-11-30, #11: no visible label; the placeholder says it, and
+            aria-label keeps the box's accessible name for screen readers. */}
         <input
           id="library-search"
           type="search"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="Song title"
+          placeholder="Search your songs"
+          aria-label="Search your songs"
           autoComplete="off"
           data-testid="library-search"
           style={{

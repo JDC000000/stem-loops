@@ -5,7 +5,7 @@
 //
 // AC 9:  an expired row: title 16 px, "BPM · key" 13 px, "Audio expired", Re-make with the copy
 //        "Re-make · uses 1 of your songs" (one tap -> the job page), no amber, no lime.
-// AC 10: search (title; artist for demo rows only), sort control (Recent / Newest / A–Z).
+// AC 10: search (title; artist for demo rows only), sort control (Recent / A–Z; design audit #11 dropped Newest).
 // AC 11: Remove asks first, then deletes the entry (DELETE /api/library/:entryId).
 // Q3:    an upload offers "Upload again", never Re-make.
 import { test } from 'node:test';
@@ -16,6 +16,9 @@ import { fileURLToPath } from 'node:url';
 
 import { buildModuleGraph } from './helpers/module-graph.mjs';
 import { setNativeValue, withDom } from './helpers/dom.mjs';
+
+/** A Supabase session cookie. Without one the page shows signed out and makes no request (QA-04, #555). */
+const SESSION_COOKIE = 'sb-test-auth-token=x';
 
 const WEB = join(dirname(fileURLToPath(import.meta.url)), '..');
 const read = (p) => readFileSync(join(WEB, p), 'utf8');
@@ -65,6 +68,7 @@ function stubAssign(dom) {
   return { went, restore: () => { loc.assign = real; } };
 }
 async function mountPage(dom) {
+  dom.window.document.cookie = SESSION_COOKIE; // signed in: QA-04 (#555) reads only with a session cookie
   await dom.mount(React.createElement(HistoryPage));
   await dom.act(() => new Promise((r) => setTimeout(r, 0)));
   await dom.act();
@@ -179,6 +183,10 @@ test('AC 10: search narrows the list; no match says so', async () => {
     try {
       await mountPage(dom);
       const box = dom.find('[data-testid="library-search"]');
+      // R2 (#609, A5): the box is enabled and editable; typing filters (below).
+      assert.equal(box.disabled, false, 'the search box is disabled');
+      assert.equal(box.readOnly, false, 'the search box is read-only');
+      assert.equal(box.getAttribute('aria-disabled'), null);
       await dom.act(() => setNativeValue(box, 'never'));
       const titles = () => [...dom.window.document.querySelectorAll('[data-testid="song-title"]')].map((t) => t.textContent);
       assert.deepEqual(titles(), ['Never Gonna']);
@@ -191,20 +199,109 @@ test('AC 10: search narrows the list; no match says so', async () => {
   });
 });
 
-test('AC 10: the sort control has Recent (default) / Newest / A–Z, one pressed, neutral selected state', async () => {
+// 26B fix round (#609, d4): the note must not be hidden in the DOM. Neither it nor any ancestor
+// may carry `hidden`, `aria-hidden="true"` or an inline `display:none` / `visibility:hidden`.
+function assertShown(el, what) {
+  for (let n = el; n && n.nodeType === 1; n = n.parentElement) {
+    const tag = n.tagName.toLowerCase();
+    assert.equal(n.hidden, false, `${what}: <${tag}> is hidden`);
+    assert.notEqual(n.getAttribute('aria-hidden'), 'true', `${what}: <${tag}> is aria-hidden`);
+    assert.notEqual(n.style.display, 'none', `${what}: <${tag}> is display:none`);
+    assert.notEqual(n.style.visibility, 'hidden', `${what}: <${tag}> is visibility:hidden`);
+  }
+}
+
+// Design audit 2026-11-30, #1 and #11: the header is one line, and the search has no visible
+// label; the placeholder says it and aria-label keeps its accessible name.
+test('audit #1 #11: one-line retention note; search box named "Search your songs" with no visible label', async () => {
+  await withDom(async (dom) => {
+    const f = stubFetch(() => [200, LIBRARY]);
+    try {
+      await mountPage(dom);
+      const note = dom.find('[data-testid="history-retention-note"]');
+      assert.equal(note.textContent, 'On Free, audio is deleted after 24 hours. Download what you want to keep.');
+      assertShown(note, 'signed-in /history note');
+      const tools = dom.find('[data-testid="library-tools"]');
+      assert.equal(tools.querySelectorAll('label').length, 0, 'no visible <label>');
+      assert.doesNotMatch(tools.textContent, /Search your songs/, 'the label text is not shown as text');
+      const box = dom.find('[data-testid="library-search"]');
+      assert.equal(box.getAttribute('aria-label'), 'Search your songs');
+      assert.equal(box.getAttribute('placeholder'), 'Search your songs');
+      assert.equal(box.getAttribute('type'), 'search');
+    } finally {
+      f.restore();
+    }
+  });
+});
+
+// R1 (#609), both directions: only a signed-in library read shows the signed-in note. A signed-out
+// visitor (401) or a failed read (5xx, or the fetch throwing) gets the signed-out note, never the
+// signed-in one, so an anonymous song (no library row, #344) is never shown signed-in copy.
+for (const [name, handler] of [
+  ['signed out (401)', () => [401, { error: 'AUTH_REQUIRED' }]],
+  ['library unreadable (500)', () => [500, {}]],
+  ['fetch throws', () => { throw new Error('offline'); }],
+]) {
+  test(`R1 #609: ${name} shows only the signed-out note`, async () => {
+    await withDom(async (dom) => {
+      const f = stubFetch(handler);
+      try {
+        await mountPage(dom);
+        const note = dom.find('[data-testid="history-retention-note"]');
+        assert.equal(note.textContent, 'Files are deleted after 24 hours.');
+        assertShown(note, 'signed-out /history note');
+        assert.doesNotMatch(dom.window.document.body.textContent, /Download what you want to keep|re-?make any/i);
+      } finally {
+        f.restore();
+      }
+    });
+  });
+}
+
+// R2 (#609, O3): a slow session. While GET /api/library is still pending, the page has not
+// learned the visitor is signed in, so it shows the signed-out note; once a 200 arrives it
+// switches to the signed-in note.
+test('R2 #609: while the library read is pending the note is the signed-out one; after a 200, the signed-in one', async () => {
+  await withDom(async (dom) => {
+    const real = globalThis.fetch;
+    let answer;
+    const pending = new Promise((r) => { answer = r; });
+    globalThis.fetch = () => pending;
+    try {
+      await mountPage(dom);
+      const note = () => dom.find('[data-testid="history-retention-note"]').textContent;
+      assert.equal(note(), 'Files are deleted after 24 hours.', 'pending: the signed-in note was shown before the read finished');
+      await dom.act(() => new Promise((r) => setTimeout(r, 0)));
+      assert.equal(note(), 'Files are deleted after 24 hours.', 'still pending: the note changed');
+      await dom.act(async () => {
+        answer({ ok: true, status: 200, json: async () => LIBRARY });
+        await pending;
+      });
+      await dom.act(() => new Promise((r) => setTimeout(r, 0)));
+      await dom.act();
+      assert.equal(note(), 'On Free, audio is deleted after 24 hours. Download what you want to keep.');
+    } finally {
+      globalThis.fetch = real;
+    }
+  });
+});
+
+test('AC 10 / audit #11: the sort control has Recent (default) / A–Z only, one pressed, neutral selected state', async () => {
   await withDom(async (dom) => {
     const f = stubFetch(() => [200, LIBRARY]);
     try {
       await mountPage(dom);
       const btns = [...dom.find('[data-testid="library-sort"]').querySelectorAll('button')];
-      assert.deepEqual(btns.map((b) => b.textContent), ['Recent', 'Newest', 'A–Z']);
-      assert.deepEqual(btns.map((b) => b.getAttribute('aria-pressed')), ['true', 'false', 'false']);
+      assert.deepEqual(btns.map((b) => b.textContent), ['Recent', 'A–Z']);
+      assert.deepEqual(btns.map((b) => b.getAttribute('aria-pressed')), ['true', 'false']);
       assert.match(btns[0].style.background, /#222|rgb\(34, 34, 34\)/);
       assert.match(btns[0].style.border, /2px solid (#fff|rgb\(255, 255, 255\)|white)/);
-      await dom.act(() => btns[2].click());
+      await dom.act(() => btns[1].click());
       const titles = [...dom.window.document.querySelectorAll('[data-testid="song-title"]')].map((t) => t.textContent);
       assert.deepEqual(titles, ['band take', 'Never Gonna', 'Offline cover']);
-      assert.equal(btns[2].getAttribute('aria-pressed'), 'true');
+      assert.deepEqual(btns.map((b) => b.getAttribute('aria-pressed')), ['false', 'true']);
+      await dom.act(() => btns[0].click());
+      assert.deepEqual(btns.map((b) => b.getAttribute('aria-pressed')), ['true', 'false']);
     } finally {
       f.restore();
     }

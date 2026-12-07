@@ -199,8 +199,13 @@ type View =
   | { readonly kind: 'failed'; readonly job: LoadedJob }
   | { readonly kind: 'ready'; readonly job: LoadedJob; readonly closed: LoopsClosedReason | null };
 
-/** "abcd1234…" — enough of the id to tell two songs apart in a list. */
-const shortId = (id: string) => `${id.slice(0, 8)}…`;
+/** "Nov 30, 3:40 PM" in the visitor's own zone: to the minute, so two songs that share a name
+ *  ("YouTube song") are told apart by when they were added, not by the coarse "3 hours ago". */
+export const addedAtLabel = (ms: number): string =>
+  new Date(ms).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+
+/** A song with nothing to name it by. Never a slice of its id (design audit #12). */
+const UNNAMED_SONG = 'Your song';
 
 function ago(ms: number): string {
   const min = Math.max(0, Math.floor(ms / 60000));
@@ -354,8 +359,10 @@ export default function LoopsView({
                     aria-pressed={jobId === s.id}
                     onClick={() => pick(s.id)}
                   >
-                    <span className="lp-song-id">{s.label || shortId(s.id)}</span>
-                    <span className="lp-song-when">split {ago(now - s.at)}</span>
+                    <span className="lp-song-id">{s.label || UNNAMED_SONG}</span>
+                    <span className="lp-song-when" data-testid="lp-song-when">
+                      split {ago(now - s.at)} · {addedAtLabel(s.at)}
+                    </span>
                     <span className={`lp-song-clock${open ? '' : ' lp-song-closed'}`}>
                       {open ? `loops close ${formatExpiresIn(closesAt(s), now)}` : 'loops closed'}
                     </span>
@@ -409,8 +416,8 @@ export default function LoopsView({
           <div className="lp-job-head">
             <h2 id="lp-job-h" className="lp-h2">
               {view.kind === 'ready' || view.kind === 'processing' || view.kind === 'failed'
-                ? view.job.original_filename || shortId(jobId)
-                : shortId(jobId)}
+                ? jobLabel(view.job)
+                : UNNAMED_SONG}
             </h2>
             {(view.kind === 'ready' || view.kind === 'processing') && (
               <a href={`/jobs/${jobId}`} className="lp-link lp-to-player">

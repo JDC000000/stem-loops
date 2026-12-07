@@ -27,6 +27,7 @@ import { JobProgress } from '@/components/JobProgress';
 import Player from '@/components/play/Player';
 import { formatExpiresIn, isDemoRow } from '@/lib/retention';
 import { jobLabel } from '@/lib/job-label';
+import { loadRetryInfo } from '@/lib/job-retry-info';
 import { ProcessingHeading } from '@/components/ProcessingHeading';
 import {
   failedJobMessage,
@@ -256,16 +257,11 @@ export default function JobView({
   const isFailed = job?.status === 'failed';
   useEffect(() => {
     if (!isLinkJob) return;
-    let stopped = false;
-    fetch(`/api/jobs/${id}/retry`, { cache: 'no-store' })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((b) => {
-        if (!stopped && b && typeof b.action === 'string') setRetryInfo(b as RetryInfo);
-      })
-      .catch(() => {});
-    return () => {
-      stopped = true;
-    };
+    const ctl = new AbortController();
+    loadRetryInfo(id, { signal: ctl.signal }).then((b) => {
+      if (!ctl.signal.aborted && b) setRetryInfo(b as RetryInfo);
+    });
+    return () => ctl.abort();
   }, [id, isLinkJob, isFailed, retryCheck]);
 
   // B3: a cooldown says when it ends; ask again then (once per cooldown answer).
@@ -420,7 +416,7 @@ export default function JobView({
         </div>
       ) : missing ? (
         <div style={{ width: '100%', maxWidth: 560, display: 'flex', flexDirection: 'column', gap: 8 }}>
-          <h1 style={{ margin: 0, fontSize: 'var(--text-xl)', color: 'var(--text-primary)' }}>We couldn&apos;t find that job.</h1>
+          <h1 style={{ margin: 0, fontSize: 'var(--text-xl)', color: 'var(--text-primary)' }}>We couldn&apos;t find that song.</h1>
           <p style={{ margin: 0, color: 'var(--text-muted)' }}>On Free, files are deleted after 24 hours, so it may have expired.</p>
         </div>
       ) : trouble?.kind === 'unreachable' && !(job && TERMINAL.has(job.status)) ? (
@@ -513,7 +509,6 @@ export default function JobView({
           {/* QA A-04: never the raw URL, and a long unbroken title wraps
               instead of running off both edges (lib/job-label.ts). */}
           <ProcessingHeading job={job} />
-          <p style={{ margin: '-16px 0 0', color: 'var(--text-muted)' }}>Processing…</p>
           <RetryOfLine retryOf={retryInfo?.retry_of ?? null} />
           <TrimNote job={job} />
           <JobProgress job={job} />

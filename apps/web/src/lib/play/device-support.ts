@@ -188,9 +188,9 @@ export function readDeviceSignals(scope: unknown): DeviceSignals {
 // ─── copy (brand book v2.2 §3: sentence case, "play along" as the noun) ─────
 
 /**
- * Shown once, as a calm note above the transport, on the light path only. It
- * says what is different and why, and nothing it cannot back up.
+ * One plain sentence in Song info, on the light path only (design audit #4,
+ * 2026-11-30: no first-visit notice, no implementation names such as the
+ * channel count or sample rate). It says what is different and why.
  */
 export const LIGHT_AUDIO_NOTE =
-  'On this device the player loads lighter audio (mono, 24 kHz) so all six stems fit in memory. ' +
-  'It can sound a little less bright than on a computer.';
+  'On this device the player loads lighter audio so all six stems fit, so it can sound a little less bright than on a computer.';

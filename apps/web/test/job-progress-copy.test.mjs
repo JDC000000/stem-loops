@@ -1,0 +1,87 @@
+// Design audit #8: the processing page has ONE status line. The REAL JobProgress, rendered:
+//   - the line is "Processing…" at every stage (no "Fetching audio", "Separating stems", "Finding
+//     bars and sections", "Saving stems", "Queued": those are pipeline terms);
+//   - no ticking elapsed-seconds counter ("… 39s");
+//   - the bar (role=progressbar) and the percentage stay, and the bar's value is the percentage.
+// (job-view-poll / job-page-render stub JobProgress; they pin that JobView adds no second
+// "Processing…" of its own, and that the "taking too long" panel still comes.)
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync, writeFileSync, mkdirSync, mkdtempSync } from 'node:fs';
+import { join, dirname } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import ts from 'typescript';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+
+const WEB = join(dirname(fileURLToPath(import.meta.url)), '..');
+const cache = join(WEB, 'node_modules/.cache');
+mkdirSync(cache, { recursive: true });
+const dir = mkdtempSync(join(cache, 'job-progress-copy-'));
+const toJs = (src) =>
+  ts.transpileModule(src, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText;
+// The REAL progressPct (lib/job-progress.ts, no imports of its own) beside the component.
+writeFileSync(join(dir, 'job-progress.mjs'), toJs(readFileSync(join(WEB, 'src/lib/job-progress.ts'), 'utf8')));
+const SRC = readFileSync(join(WEB, 'src/components/JobProgress.tsx'), 'utf8');
+writeFileSync(join(dir, 'JobProgress.mjs'), toJs(SRC).replace(/from ['"]@\/lib\/job-progress['"]/g, "from './job-progress.mjs'"));
+const { JobProgress } = await import(pathToFileURL(join(dir, 'JobProgress.mjs')).href);
+
+const STAGE_NAMES = /Queued|Fetching|Downloading|Separating|Extracting|Finding bars|sections|Saving|Uploading|stems?\b/i;
+const NOW = Date.parse('2026-11-30T12:00:00Z');
+const render = (job) => renderToStaticMarkup(createElement(JobProgress, { job }));
+const textOf = (html) => html.replace(/<[^>]*>/g, '|').replace(/\|+/g, '|').replace(/^\||\|$/g, '');
+const job = (status, extra = {}) => ({
+  id: 'j', status,
+  events: [{ stage: status, phase: 'started', pct: null, created_at: new Date(NOW - 39_000).toISOString() }],
+  ...extra,
+});
+
+test('the one status line is "Processing…" at every stage, with the percentage beside it', () => {
+  // The figure is lib/job-progress.ts's (v3/main): queued has no band and reads 0.
+  for (const [status, pct, shown] of [['queued', 3, 0], ['downloading', 12, 12], ['separating', 61, 61], ['extracting', 77, 77], ['uploading', 98, 98]]) {
+    const html = render(job(status, { events: [{ stage: status, phase: 'started', pct, created_at: new Date(NOW - 39_000).toISOString() }] }));
+    assert.equal(textOf(html), `Processing…|${shown}%`, status);
+    assert.equal((html.match(/Processing…/g) ?? []).length, 2, `${status}: the line and the bar's name, once each`);
+  }
+});
+
+test('no stage name and no seconds counter, whatever the stage and however old its started event', () => {
+  for (const status of ['queued', 'downloading', 'separating', 'extracting', 'uploading']) {
+    const html = render(job(status));
+    assert.doesNotMatch(textOf(html), STAGE_NAMES, `${status} shows a pipeline term`);
+    assert.doesNotMatch(html.match(/aria-label="[^"]*"/g).join(' '), STAGE_NAMES, `${status} names the bar by a pipeline term`);
+    assert.doesNotMatch(textOf(html), /\d+\s*s\b|…\s*\d/, `${status} shows an elapsed-seconds counter`);
+  }
+});
+
+test('the bar stays: role=progressbar, 0-100, its value is the percentage shown, named "Processing…"', () => {
+  const html = render(job('separating', { events: [{ stage: 'separating', phase: 'progress', pct: 61, created_at: new Date(NOW).toISOString() }] }));
+  assert.match(html, /role="progressbar"/);
+  assert.match(html, /aria-valuemin="0"/);
+  assert.match(html, /aria-valuemax="100"/);
+  assert.match(html, /aria-valuenow="61"/);
+  assert.match(html, /aria-label="Processing…"/);
+  assert.match(html, /class="jp-progress-fill is-stems"[^>]*style="width:61%/);
+  assert.match(html, /<span aria-live="polite">Processing…<\/span>/);
+  assert.match(textOf(html), /61%/);
+});
+
+test('with no percentage reported yet, the page shows the start of the stage band (lib/job-progress.ts)', () => {
+  assert.match(render({ id: 'j', status: 'separating', events: [] }), /aria-valuenow="15"/);
+  assert.match(render({ id: 'j', status: 'extracting', events: [] }), /aria-valuenow="70"/);
+  assert.match(render({ id: 'j', status: 'downloading', events: [] }), /aria-valuenow="0"/);
+  assert.match(render({ id: 'j', status: 'queued' }), /aria-valuenow="0"/);
+});
+
+test('a done job reads 100% and the fill is the per-stem key', () => {
+  const html = render({ id: 'j', status: 'done', events: [{ stage: 'uploading', phase: 'progress', pct: 12, created_at: new Date(NOW).toISOString() }] });
+  assert.match(html, /aria-valuenow="100"/);
+  assert.match(textOf(html), /100%/);
+  assert.match(html, /jp-progress-fill is-stems/);
+  assert.doesNotMatch(render(job('downloading')), /is-stems/, 'the stem key starts at separating');
+});
+
+test('the component keeps no timer: it neither imports react state nor sets an interval', () => {
+  const code = SRC.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '');
+  assert.doesNotMatch(code, /setInterval|setTimeout|useEffect|useState|Date\.now/);
+});

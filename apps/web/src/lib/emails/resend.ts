@@ -8,6 +8,14 @@
 // permanent (bad address, domain not verified, etc.) and surfaces to logs
 // without retry — retrying is pointless and costs the sender's reputation.
 //
+// Time bound (#730): one sendEmail call has a TOTAL budget of SEND_BUDGET_MS
+// (5 s) across both attempts, the body reads and the pause between them. Each
+// attempt is aborted (AbortController) AND raced against a timer, so a Resend
+// connection that never answers cannot hold the caller. The retry happens only
+// if the pause fits in the budget with time left after it. On expiry the call
+// returns {ok:false, error:'... timed out ...'}; it never throws. The billing
+// webhook awaits up to two sends per event, so the worst case is ~10 s.
+//
 // From address:
 //   notifications@stem-loops.com — once the domain is verified in Resend.
 //   onboarding@resend.dev        — fallback when it isn't (Resend's shared
@@ -29,6 +37,20 @@ import * as Sentry from '@sentry/nextjs';
 const RESEND_API_URL = 'https://api.resend.com/emails';
 const DEFAULT_FROM = 'stem-loops <notifications@stem-loops.com>';
 const SANDBOX_FROM = 'onboarding@resend.dev';
+
+/** Total time one sendEmail call may take, across attempts and the pause. */
+export const SEND_BUDGET_MS = 5000;
+const RETRY_PAUSE_MS = 1000;
+
+/** Test seam; production passes nothing. */
+export interface SendEmailOpts {
+  budgetMs?: number;
+  pauseMs?: number;
+  now?: () => number;
+  sleep?: (ms: number) => Promise<void>;
+}
+
+class BudgetExpired extends Error {}
 
 export interface SendEmailInput {
   to: string;
@@ -86,7 +108,15 @@ async function sleep(ms: number): Promise<void> {
  * Testability: we read `globalThis.fetch` so tests can swap it out without
  * touching a transport module.
  */
-export async function sendEmail(input: SendEmailInput): Promise<SendEmailResult> {
+export async function sendEmail(
+  input: SendEmailInput,
+  opts: SendEmailOpts = {},
+): Promise<SendEmailResult> {
+  const budgetMs = opts.budgetMs ?? SEND_BUDGET_MS;
+  const pauseMs = opts.pauseMs ?? RETRY_PAUSE_MS;
+  const now = opts.now ?? Date.now;
+  const wait = opts.sleep ?? sleep;
+  const deadline = now() + budgetMs;
   const apiKey = process.env.RESEND_API_KEY;
   if (!apiKey) {
     // Treat an unset key as a graceful skip in non-prod. In prod we still
@@ -118,17 +148,48 @@ export async function sendEmail(input: SendEmailInput): Promise<SendEmailResult>
     'Idempotency-Key': input.idempotencyKey,
   };
 
-  // Up to 2 attempts total: initial + 1 retry on 5xx or network error.
+  const report = (log: (m: string) => void, msg: string, err: unknown) => {
+    log(`[emails] ${msg} tag=${input.tag}`);
+    try {
+      Sentry.captureException(err, {
+        tags: { subsystem: 'emails', template: input.tag },
+      });
+    } catch {
+      // Sentry may not be initialized in tests; ignore.
+    }
+  };
+  const timedOut = (lastErr?: string, lastStatus?: number): SendEmailResult => {
+    const error =
+      `resend send timed out after ${budgetMs}ms budget` +
+      (lastErr ? ` (last error: ${lastErr})` : '');
+    report(console.error, `send ${error}`, new Error(error));
+    return { ok: false, status: lastStatus, error };
+  };
+
+  // Up to 2 attempts total: initial + 1 retry on 5xx or network error, all
+  // inside the one budget.
   let lastErr: string | undefined;
   let lastStatus: number | undefined;
   for (let attempt = 1; attempt <= 2; attempt++) {
-    try {
+    const remaining = deadline - now();
+    if (remaining <= 0) return timedOut(lastErr, lastStatus);
+    const ctl = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const expired = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        ctl.abort();
+        reject(new BudgetExpired());
+      }, remaining);
+    });
+    expired.catch(() => {});
+    // Fetch and body reads are one unit, so both sit inside the bound.
+    const run = async () => {
       const res = await fetch(RESEND_API_URL, {
         method: 'POST',
         headers,
         body,
+        signal: ctl.signal,
       });
-      lastStatus = res.status;
       if (res.ok) {
         let id: string | undefined;
         try {
@@ -137,44 +198,40 @@ export async function sendEmail(input: SendEmailInput): Promise<SendEmailResult>
         } catch {
           // Body may be empty/non-JSON on some edge responses; still success.
         }
-        return { ok: true, id, status: res.status };
+        return { res, id, errText: '' };
       }
-      // Non-2xx
       let errText = '';
       try {
         errText = await res.text();
       } catch {
         // ignore
       }
+      return { res, id: undefined, errText };
+    };
+    try {
+      const running = run();
+      running.catch(() => {});
+      const { res, id, errText } = await Promise.race([running, expired]);
+      lastStatus = res.status;
+      if (res.ok) return { ok: true, id, status: res.status };
       lastErr = `resend ${res.status}: ${errText.slice(0, 500)}`;
       if (!isRetryable(res.status) || attempt === 2) {
-        console.warn(`[emails] send failed tag=${input.tag} ${lastErr}`);
-        try {
-          Sentry.captureException(new Error(lastErr), {
-            tags: { subsystem: 'emails', template: input.tag },
-          });
-        } catch {
-          // Sentry may not be initialized in tests; ignore.
-        }
+        report(console.warn, `send failed ${lastErr}`, new Error(lastErr));
         return { ok: false, status: res.status, error: lastErr };
       }
-      // Retryable 5xx — wait and try again.
-      await sleep(1000);
     } catch (err) {
+      if (err instanceof BudgetExpired) return timedOut(lastErr, lastStatus);
       lastErr = err instanceof Error ? err.message : String(err);
       if (attempt === 2) {
-        console.error(`[emails] send network error tag=${input.tag} ${lastErr}`);
-        try {
-          Sentry.captureException(err, {
-            tags: { subsystem: 'emails', template: input.tag },
-          });
-        } catch {
-          // ignore
-        }
+        report(console.error, `send network error ${lastErr}`, err);
         return { ok: false, error: lastErr };
       }
-      await sleep(1000);
+    } finally {
+      clearTimeout(timer);
     }
+    // Retryable failure: the pause must fit in the budget with time to spare.
+    if (deadline - now() <= pauseMs) return timedOut(lastErr, lastStatus);
+    await wait(pauseMs);
   }
   // Unreachable, but TS wants a return.
   return { ok: false, status: lastStatus, error: lastErr };

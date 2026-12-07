@@ -30,6 +30,8 @@ accounts (`/api/billing/webhook`, QA-72). Every alert is a Sentry message with
    WHERE encode(extensions.hmac(id::text, '<IP_HASH_KEY>', 'sha256'), 'hex') = '<user_hash>';
   ```
 
+For refunds, disputes and cancelling a plan by hand (not account deletion), see [subscription-refunds.md](subscription-refunds.md).
+
 ## Deletion alerts (`route: api/users/me`)
 
 ### A1. `account deletion refused at checkout_expire; account not deleted (retryable)`

@@ -7,7 +7,8 @@
 //   QA-03  320x568: the ⋯ menu fits the screen (every item inside the viewport, the menu does not
 //          scroll), with every item a song can have (chords, speed, capo, count-in, rename, the
 //          last-used set list, set lists, feedback); and Play is fully on screen with no scroll in
-//          the states a first visit has (pills, the one-time light-audio notice, the first-run hint).
+//          the states a first visit has (pills, the first-run hint; no light-audio notice since
+//          #616, design audit #4) and with a real notice bar (a missing stem).
 //   QA-05  320 / 360 / 390 wide: the header shows the artist in full (not "T…" / "The R…").
 //   QA-06  the "Tap to jump · hold to loop" pill and the "+N more" cue never cover the chord
 //          area (phones and desktop, tall and short).
@@ -86,26 +87,25 @@ async function bundle() {
 }
 
 /**
- * Open the player. `light`: the one-time light-audio notice (a phone's first visit);
- * `hintSeen`: the first-run strip hint already dismissed; `signedIn`: a session cookie and a
+ * Open the player. `light`: the phone's light-audio path (since #616 it shows no notice bar);
+ * `missing`: stems that failed to load, so the notice bar shows a real problem; `hintSeen`: the first-run strip hint already dismissed; `signedIn`: a session cookie and a
  * set list, so the ⋯ menu also has "Add to <last list>".
  */
-async function open(browser, built, [width, height], { light = false, hintSeen = false, signedIn = false, touch = width < 1024, artist = ARTIST, bpm = 102, chords = true, loop = null } = {}) {
+async function open(browser, built, [width, height], { light = false, missing = [], hintSeen = false, signedIn = false, touch = width < 1024, artist = ARTIST, bpm = 102, chords = true, loop = null } = {}) {
   const ctx = await browser.newContext({ viewport: { width, height }, isMobile: touch, hasTouch: touch });
-  await ctx.addInitScript(([seenLight, seenHint]) => {
+  await ctx.addInitScript((seenHint) => {
     try {
-      if (seenLight) localStorage.setItem('sl.play.lightNoteSeen.v1', '1');
       if (seenHint) localStorage.setItem('sl.play.sectionHintSeen.v1', '1');
     } catch { /* none */ }
-  }, [!light, hintSeen]);
+  }, hintSeen);
   if (signedIn) await ctx.addCookies([{ name: 'sb-gate-auth-token', value: 'x', url: 'http://gate.test/' }]);
   const page = await ctx.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
   const snap = {
     status: 'ready', positionSec: 10, durationSec: LUCKY.duration_sec,
-    stems: STEMS.map((name) => ({ name, availability: 'ready', gain: 1, muted: false, soloed: false, effectivelySilent: false })),
-    loop, degraded: null, error: null,
+    stems: STEMS.map((name) => ({ name, availability: missing.includes(name) ? 'unavailable' : 'ready', gain: 1, muted: false, soloed: false, effectivelySilent: false })),
+    loop, degraded: missing.length ? { missing } : null, error: null,
   };
   const opts = { snap, rows: LUCKY.rows, light, title: TITLE, artist, bpm };
   await page.route('http://gate.test/**', async (route) => {
@@ -527,9 +527,11 @@ for (const vp of [[360, 760], [390, 844], [1280, 800]]) {
 
 // ── QA-03 / QA-05 / QA-06 on the play screen ─────────────────────────────────────────────
 const STATES = [
-  { name: 'first visit on a phone (light-audio notice + first-run hint)', light: true },
-  { name: 'notice dismissed (pills + first-run hint)' },
-  { name: 'returning (pills, no hint)', hintSeen: true },
+  // #616 (design audit #4): a phone's first visit has no light-audio notice bar; the notice
+  // slot is for real problems only, so a missing stem stands in for "a notice is showing".
+  { name: 'first visit on a phone (light audio, first-run hint, no notice bar)', light: true, notice: false },
+  { name: 'a missing stem (notice bar + first-run hint)', light: true, missing: ['other'], notice: true },
+  { name: 'returning (pills, no hint)', light: true, hintSeen: true, notice: false },
 ];
 const PHONES = [[320, 568], [360, 800], [390, 844]];
 const DESKTOPS = [[1280, 800], [1280, 720], [1280, 600]];
@@ -547,7 +549,8 @@ for (const vp of PHONES) {
         const m = await page.evaluate(SCREEN);
         const tag = `${s.name} @ ${vp.join('x')}`;
         log.push(`${tag}: play ${fmt(m.play)}, notice ${fmt(m.notice)}, pills ${fmt(m.pills)}, artist ${m.artist ? `${m.artist.clientW}/${m.artist.scrollW}px` : 'none'}`);
-        if (s.light && !m.notice) f.push(`${tag}: no notice, so this state does not test what it names`);
+        if (s.notice && !m.notice) f.push(`${tag}: no notice, so this state does not test what it names`);
+        if (!s.notice && m.notice) f.push(`${tag}: a notice bar shows (${fmt(m.notice)}) with no problem to report`);
         if (m.playerScroll > 0) f.push(`${tag}: the player screen scrolls by ${m.playerScroll}px`);
         if (!inside(m.play, m.innerW, m.innerH)) f.push(`${tag}: Play is cut off (${fmt(m.play)} of ${m.innerH})`);
         if (!m.artist) f.push(`${tag}: the artist is not in the header`);

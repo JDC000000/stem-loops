@@ -267,6 +267,21 @@ T('PG row 14: a period one second later is a new period (strict "later than" bou
   assert.deepEqual(await ent(), rowFor(next, 0));
 });
 
+T('PG row 14: a trialing subscription that moves to a later period resets too', async () => {
+  await subscribedInP1(7);
+  await deliverWith(subIn(P2, { status: 'trialing' }),
+    envelope('customer.subscription.updated', subIn(P2, { status: 'trialing' })));
+  assert.deepEqual(await ent(), rowFor(P2, 0));
+});
+
+T('PG row 14: a subscriber with no entitlements row yet starts the period at 0', async () => {
+  // The INSERT arm of the upsert (the signup trigger normally seeds the row).
+  await fresh();
+  await admin.query('DELETE FROM entitlements WHERE user_id = $1', [user]);
+  await deliverWith(subIn(P1), envelope('customer.subscription.created', subIn(P1)));
+  assert.deepEqual(await ent(), rowFor(P1, 0));
+});
+
 // ===========================================================================
 // 2. Everything that is not a renewal keeps the count.
 // ===========================================================================
@@ -434,4 +449,41 @@ T('PG row 14: rollPeriodIfStale is idempotent: a second roll keeps what the new 
   const stored = await ent(uid);
   await inTx((c) => rate.rollPeriodIfStale(c, uid));
   assert.deepEqual(await ent(uid), stored, 'a current (just rolled) period is not rolled or reset again');
+});
+
+T('PG row 14: rollPeriodIfStale takes the per-user quota lock before it writes', async () => {
+  // Two jobs of one user roll the same stale period. The second must queue on
+  // the ADVISORY quota lock (taken before the UPDATE), not merely on the
+  // first one's uncommitted row: that lock is what orders the roll against
+  // the counter bump that follows it in the same transaction.
+  const uid = await newUser();
+  await admin.query(
+    `UPDATE entitlements SET jobs_used = 5, period_start = now() - interval '40 days', period_end = now() - interval '1 day'
+      WHERE user_id = $1`, [uid]);
+  const a = await admin.connect();
+  const b = await admin.connect();
+  try {
+    await a.query('BEGIN');
+    await rate.rollPeriodIfStale(a, uid); // holds the lock until COMMIT
+    const pid = (await b.query('SELECT pg_backend_pid() AS pid')).rows[0].pid;
+    await b.query('BEGIN');
+    const second = rate.rollPeriodIfStale(b, uid);
+    let waiting = [];
+    for (let i = 0; i < 400 && waiting.length === 0; i += 1) {
+      waiting = (await admin.query('SELECT locktype FROM pg_locks WHERE pid = $1 AND NOT granted', [pid])).rows;
+      if (waiting.length === 0) await new Promise((r) => setTimeout(r, 5));
+    }
+    assert.deepEqual(waiting.map((w) => w.locktype), ['advisory'], 'the second roll waits on the advisory quota lock');
+    await a.query('COMMIT');
+    await second;
+    await b.query('COMMIT');
+  } finally {
+    await a.query('ROLLBACK').catch(() => {});
+    await b.query('ROLLBACK').catch(() => {});
+    a.release(); b.release();
+  }
+  const r = (await admin.query(
+    `SELECT jobs_used, period_end = date_trunc('month', now()) + interval '1 month' AS rolled
+       FROM entitlements WHERE user_id = $1`, [uid])).rows[0];
+  assert.deepEqual(r, { jobs_used: 0, rolled: true }, 'rolled once, by the first; the second found nothing to roll');
 });

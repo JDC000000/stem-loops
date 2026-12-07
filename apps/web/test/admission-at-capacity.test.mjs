@@ -76,7 +76,9 @@ const stub = {
     export class NextRequest {}`),
   sentry: dataUrl(`export const captureException = () => {};`),
   clientIp: dataUrl(`export const clientIpHashOf = () => 'iphash';`),
-  auth: dataUrl(`export const getUser = async () => null;`),
+  // #836: uploads require sign-in, so the upload paths run signed in; the signed-out LINK test
+  // sets __b8.signedOut.
+  auth: dataUrl(`export const getUser = async () => (globalThis.__b8.signedOut ? null : { user_id: 'u-b8' });`),
   ytUrl: dataUrl(`export const canonicalizeYoutubeUrl = (u) => u;`),
   upload: dataUrl(`
     export const isValidUploadKey = () => true;
@@ -88,7 +90,7 @@ const stub = {
     export const bumpJobsUsedWithinQuota = async () => true; export const bumpJobsUsed = async () => {}; export const rollPeriodIfStale = async () => {}; export const recordAllowanceDebit = async () => true;`),
   ent: dataUrl(`
     export class EntitlementError extends Error {}
-    export const getEntitlementSnapshot = async () => ({}); export const enforceEntitlement = async () => ({});
+    export const getEntitlementSnapshot = async () => ({}); export const enforceEntitlement = async () => ({ snapshot: { plan_code: 'pro', jobs_quota: 100, credits_remaining: 0 } });
     export const FREE_QUOTA_EXHAUSTED_MESSAGE = 'stub'; export const billingEnforced = () => false;`),
   trial: dataUrl(`export const consumeTrialInTx = async () => ({ ok: false });`),
   credits: dataUrl(`export const consumeCreditInTx = async () => {};`),
@@ -263,14 +265,16 @@ test('POST /api/jobs (upload) at global capacity → 503, Retry-After: 120, AT_C
   assert.deepEqual(globalThis.__b8.inserted, [], 'refused before the INSERT');
 });
 
-test('POST /api/jobs (link) at global capacity → same 503 contract', async () => {
+// #841 r2 (Jon, 2026-12-07): a signed-out link never reaches admission: 401 AUTH_REQUIRED,
+// even at capacity. (The signed-in link path's 503 is lib/jobs/create-link-job.ts, pinned in
+// create-link-job.test.mjs.)
+test('POST /api/jobs (link) signed out at global capacity → 401 AUTH_REQUIRED, not 503, nothing inserted', async () => {
   process.env.ALLOW_YOUTUBE_INPUT = 'true';
+  globalThis.__b8.signedOut = true;
   globalThis.__b8.inFlight = 20;
   const res = await postLinkJob();
-  assert.equal(res.status, 503);
-  assert.equal(res.headers.get('Retry-After'), '120');
-  assert.equal(res.body.error_code, 'AT_CAPACITY');
-  assert.equal(res.body.message, AT_CAP_TEXT());
+  assert.equal(res.status, 401);
+  assert.equal(res.body.error_code, 'AUTH_REQUIRED');
   assert.deepEqual(globalThis.__b8.inserted, []);
 });
 

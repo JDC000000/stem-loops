@@ -321,7 +321,11 @@ class Harness(unittest.TestCase):
         env.update(PATH=self.bin + os.pathsep + env["PATH"], GH_STATE=self.state, FAKE_CLOCK=self.clock, REAL_DATE=REAL_DATE,
                    BASH_ENV=self.bash_env, TEST_CLONE=self.clone,
                    SESSION_TAG=tag, BASE=os.path.join(self.tmp, "base"))
+        # v2.2.3: the script's default is now queue; the v2.1 (rest-route) tests pin MERGE_MODE=rest explicitly here. A test that needs
+        # the script's own default passes {"MERGE_MODE": None} (= unset).
+        env["MERGE_MODE"] = "rest"
         env.update(extra or {})
+        env = {k: v for k, v in env.items() if v is not None}
         argv = args if args is not None else ["500", SHA, self.rv1, self.rv2]
         p = subprocess.run(["bash", SCRIPT, *argv], capture_output=True, text=True, env=env, timeout=300)
         with open(self.state) as f:
@@ -1336,7 +1340,8 @@ class QueueMode(TailBase):
                 self.assertEqual(len(h.side(".gate.log")), 2)
 
     def test_rest_mode_unchanged(self):
-        exs = ({}, {"MERGE_MODE": "rest"})
+        # v2.2.3: rest is no longer the default; MERGE_MODE=rest (explicit) keeps the v2.1 REST route byte-for-byte (rollback path)
+        exs = ({"MERGE_MODE": "rest"},)
         for extra, h in zip(exs, self.fan([(e, {}) for e in exs])):
             with self.subTest(extra=extra):
                 self.assertEqual(h.p.returncode, 0, h.p.stdout + h.p.stderr)
@@ -1344,6 +1349,20 @@ class QueueMode(TailBase):
                 gl = h.side(".gate.log")
                 self.assertEqual(len(gl), 2, gl)
                 self.assertTrue(gl[1].startswith("DRY_RUN= JON_ROW=95 JON_PR=500 500 "), gl)
+                self.assertEqual(h.posts[-2], "RELEASE 23B #500 merged bbbbbbb")
+
+    def test_default_mode_is_queue(self):
+        # v2.2.3 (#807 item 1): MERGE_MODE unset → queue: two DRY_RUNs, never the gate's real REST run, one PUT ccr/auto_merge, no DELETE
+        exs = ({"MERGE_MODE": None}, {"MERGE_MODE": "queue"})
+        for extra, h in zip(exs, self.fan([(e, {"queue": "merge"}) for e in exs])):
+            with self.subTest(extra=extra):
+                self.assertEqual(h.p.returncode, 0, h.p.stdout + h.p.stderr)
+                self.assertEqual(h.st["q_puts"], [{"merge_method": "squash"}])
+                self.assertEqual(len(h.amc("PUT")), 1)
+                self.assertEqual(h.amc("DELETE"), [])
+                gl = h.side(".gate.log")
+                self.assertEqual(len(gl), 2, gl)
+                self.assertTrue(all(x.startswith("DRY_RUN=1 JON_ROW=95 JON_PR=500 500 ") for x in gl), gl)   # no real (REST) gate run
                 self.assertEqual(h.posts[-2], "RELEASE 23B #500 merged bbbbbbb")
 
     def test_timeout_deletes_and_exits_16(self):
@@ -1757,8 +1776,9 @@ class QueueMode(TailBase):
 
     def test_header_documents_v22(self):
         src = open(SCRIPT).read()
-        self.assertIn("session-merge.sh v2.2", src.splitlines()[1])
-        self.assertIn("DEFAULT_MERGE_MODE=rest ", src)
+        self.assertIn("session-merge.sh v2.2.3 ", src.splitlines()[1])
+        self.assertIn("\nDEFAULT_MERGE_MODE=queue ", src)
+        self.assertNotIn("\nDEFAULT_MERGE_MODE=rest", src)
         for x in ("16 (v2.2, queue)", "17 (v2.2, queue)", "18 (v2.2.1, queue) not merged and DELETE ccr/auto_merge FAILED",
                   "19 (v2.2.2, queue) MERGED, but the merged PR head is not the head", "FLIP THE DEFAULT"):
             self.assertIn(x, src)

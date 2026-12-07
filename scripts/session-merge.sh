@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# session-merge.sh v2.2.2 (2026-12-05, 26A, R2b MQ2 + R1/R2 fixes; Jon approved R2b option (a) GitHub merge queue, LEDGER-26B row 16): opt-in
-#   MERGE_MODE=queue (default MERGE_MODE=rest = v2.1 behaviour, byte-for-byte the same calls). In queue mode every v2.1 pre-merge step runs
+# session-merge.sh v2.2.3 (2026-12-07, 26A, MQ flip: DEFAULT_MERGE_MODE=queue, #807 item 1; Merge flow v1.0 R1). v2.2.2 (2026-12-05, 26A, R2b MQ2 + R1/R2 fixes;
+#   Jon approved R2b option (a) GitHub merge queue, LEDGER-26B row 16):
+#   MERGE_MODE=queue (since v2.2.3 the default; MERGE_MODE=rest = v2.1 behaviour, byte-for-byte the same calls). In queue mode every v2.1 pre-merge step runs
 #   unchanged (claim, ACK guard, PR CI, base gate, DRY_RUN of the canonical gate = reviews/SCORES/money bar, patch-id identity, JON_ROW,
 #   protected paths; deploy slots, v3/main TOCTOU re-read); then, INSTEAD of the gate's real run (its REST PUT merge), the gate runs a
 #   SECOND DRY_RUN (same checks, right before the enqueue; must be clean, else exit 7), v3/main is re-read once more (moved → exit 14), and
@@ -28,6 +29,8 @@
 #   FLIP THE DEFAULT (after Jon enables the merge queue in the v3/main ruleset; PR-MQ1 #806 adds the merge_group CI triggers): a one-line
 #   PR setting DEFAULT_MERGE_MODE=queue in the CONFIG section below. MERGE_MODE=rest on the command line keeps the REST route (it fails at
 #   the gate's PUT once the ruleset requires the queue).
+#   v2.2.3: DONE, DEFAULT_MERGE_MODE=queue (merges only after Jon enabled "Require merge queue" on ruleset 26478884). No other change.
+#   Rollback: Jon unticks the merge queue in the ruleset, and runs set MERGE_MODE=rest (or a PR sets DEFAULT_MERGE_MODE=rest again).
 # v2.1 (2026-11-30, 25A, AG2 R1 fixes): "green" = every required check of the v3/main ruleset (REST rules/branches/v3/main;
 #   named fallback list if unreadable; "Browser journeys (real Chromium)" always) present by name with conclusion success, plus the ≥10-run
 #   floor, all check-run pages read; REDFIX needs a PR title starting "Revert " or "fix(main-red)" (else exit 15) and a COMPLETE red head
@@ -110,7 +113,7 @@ FREEZE_AT=2026-11-30T01:00:00Z              # apps/**, packages/** + root lockfi
 FREEZE_END=2026-11-30T17:00:00Z             # … ended early at Jon's request, 11-30 09:52 Vancouver, LEDGER-25A row 69 (Mon 10:00 Vancouver; was 12-03T01:00Z): [FREEZE_AT, FREEZE_END)
 CLAIM_SECS=2400                             # a claim lasts 40 min
 CI_WATCH_SECS=2400                          # wait up to 40 min for PR / main CI to complete (Chromium e2e takes 20–25 min)
-DEFAULT_MERGE_MODE=rest                     # v2.2: flip to queue by PR only AFTER Jon enables the merge queue in the v3/main ruleset
+DEFAULT_MERGE_MODE=queue                    # v2.2.3: flipped from rest (v2.2) after Jon enabled the merge queue in the v3/main ruleset; MERGE_MODE=rest = rollback
 # ============================================================================================================
 
 R=JDC000000/stem-loops

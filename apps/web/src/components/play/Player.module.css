@@ -391,7 +391,6 @@
   line-height: 1.4;
   color: var(--text-muted);
 }
-.noChordsPresets { margin-top: auto; }
 
 /* ── desktop: the mixer column ─────────────────────────────────────────── */
 .aside {

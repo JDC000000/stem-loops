@@ -293,6 +293,28 @@ export default async function run() {
       await sleep(ADVANCE_WAIT_MS);
       t.replay1 = await snap(page);
       await j.shot(page, '03-replaying', { fullPage: false });
+
+      // 7. Design audit #6 (#617) on WebKit: the phone Mix sheet has no presets and one
+      // Reset, unavailable on a clean mix; a mute alone makes it live; Reset undoes it.
+      await page.locator('[data-testid="transport-mix"]').tap();
+      await page.locator('[data-testid="mix-sheet-backdrop"]:not([hidden])').waitFor({ timeout: 10_000 }).catch(() => {});
+      const reset = page.locator('[data-testid="mix-sheet"] [data-testid="mix-reset"]:visible');
+      const presets = await page.locator('[data-testid="mix-sheet"] [data-preset]').count();
+      const resets = await reset.count();
+      j.check('Mix sheet (WebKit): no presets, one visible Reset (design audit #6)', presets === 0 && resets === 1, `${presets} preset buttons, ${resets} visible Reset`);
+      if (resets === 1) {
+        j.check('Mix sheet (WebKit): Reset is unavailable on a clean mix', (await reset.getAttribute('aria-disabled')) === 'true', `aria-disabled=${await reset.getAttribute('aria-disabled')}`);
+        const mute = page.locator('[data-testid="mix-sheet"] button[aria-label^="Mute "]:not([disabled])').first();
+        await mute.tap();
+        const live = await reset.getAttribute('aria-disabled');
+        await reset.tap();
+        await page.waitForFunction(() => document.querySelector('[data-testid="mix-reset"]')?.getAttribute('aria-disabled') === 'true', null, { timeout: 5_000 }).catch(() => {});
+        const after = await reset.getAttribute('aria-disabled');
+        const pressed = await mute.getAttribute('aria-pressed');
+        j.check('Mix sheet (WebKit): a mute makes Reset live; Reset unmutes', live === null && after === 'true' && pressed === 'false', `live=${live} after=${after} mute aria-pressed=${pressed}`);
+      }
+      await j.shot(page, '04-mix-sheet', { fullPage: false });
+      await page.keyboard.press('Escape').catch(() => {});
     } catch (e) {
       j.step('aborted', 'fail', String(e).slice(0, 400));
       await j.shot(page, 'abort');

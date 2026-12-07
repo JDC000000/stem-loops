@@ -251,6 +251,7 @@ exit 1
 
 FAKE_GATE = '''#!/usr/bin/env bash
 echo "DRY_RUN=${DRY_RUN:-} JON_ROW=$JON_ROW JON_PR=$JON_PR $*" >> "$GH_STATE.gate.log"
+echo "${MERGE_MODE-unset}" >> "$GH_STATE.gate.mode"   # v2.3: the MERGE_MODE each gate run sees
 if [ "${DRY_RUN:-0}" = 1 ] && [ -e "$GH_STATE.dry2" ] && [ "$(wc -l < "$GH_STATE.gate.log")" -ge 2 ]; then
   cat "$GH_STATE.dry2"; exit "$(cat "$GH_STATE.dry2rc")"; fi
 if [ "${DRY_RUN:-0}" = 1 ]; then cat "$GH_STATE.dry"; exit "$(cat "$GH_STATE.dryrc")"; fi
@@ -656,7 +657,7 @@ class TailBase(Harness):
 
     def go(self, extra=None, **st):
         # v2.0: these tests keep the foreground main-CI watch (MAINCI_WATCH=fg); BackgroundWatch covers the default
-        for ext in (".merged", ".gate.log", ".git.log", ".dry2", ".dry2rc", ".sleep.log"):  # each go() starts unmerged
+        for ext in (".merged", ".gate.log", ".gate.mode", ".git.log", ".dry2", ".dry2rc", ".sleep.log"):  # each go() starts unmerged
             if os.path.exists(self.state + ext):
                 os.remove(self.state + ext)
         return self.run_sm("23B", self.NOW, tail=True, extra={"MAINCI_WATCH": "fg", **(extra or {})}, **st)
@@ -1700,6 +1701,7 @@ class R2R4(QueueBase):
         self.assertEqual(h.p.returncode, 0, h.p.stdout + h.p.stderr)
         self.assertEqual([x.replace("repos/JDC000000/stem-loops/", "") for x in h.calls()], exp)
         self.assertIn("R4 class: worker (touches apps/worker/x.py)", h.p.stdout)
+        self.assertEqual(h.side(".gate.mode"), ["rest", "rest"])   # v2.3: MERGE_MODE unset → rest passed to the DRY_RUN and the real run
         self.assertEqual(h2.p.returncode, 5, h2.p.stdout + h2.p.stderr)
         self.assertEqual(h2.posts[-1], "RELEASE 23B #500 not merged (update-branch)")
         self.assertIn("PUT repos/JDC000000/stem-loops/pulls/500/update-branch", h2.calls())
@@ -1714,8 +1716,10 @@ class R2R4(QueueBase):
             self.assertEqual(h.posts[-2], "RELEASE 23B #500 merged bbbbbbb")
             self.assertFalse([x for x in h.calls() if "update-branch" in x or "/compare/" in x], h.calls())
             self.assertIn("MERGE_MODE=queue: no behind check / update-branch, R2", h.p.stdout)
+            self.assertEqual(h.side(".gate.mode"), ["queue", "queue"])   # both DRY_RUNs: gate v3.8 waives its behind guard in queue mode
         self.assertEqual(r.p.returncode, 5, r.p.stdout + r.p.stderr)
         self.assertEqual(r.posts[-1], "RELEASE 23B #500 not merged (behind v3/main ccccccc after the base wait: 1; re-run)")
+        self.assertEqual(r.side(".gate.mode"), [])
 
     def test_r2_prepare(self):
         pq = {"_pre": True, "_tag": "23A", "prep": True, "behind": 2}

@@ -387,12 +387,48 @@ class GateWiring(unittest.TestCase):
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr); self.assertIsNone(self.put_args, "PUT happened after main moved")
 
     def test_queue_mode_failed_check_no_put_and_dry_run_unchanged(self):
-        r, _, _ = self.run_gate(["pr.txt"], real=True, MERGE_MODE="queue")   # overlap FAIL
+        # v3.8: a behind overlap no longer fails in queue mode (R2), so the failed check here is a merge-bot label
+        r, _, _ = self.run_gate([], real=True, MERGE_MODE="queue", labels="rollback-safe")
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr); self.assertIn("NOT MERGED", r.stdout); self.assertIsNone(self.put_args)
+        self.assertIn("FAIL: merge-bot label present", r.stdout)
         r, _, _ = self.run_gate([], MERGE_MODE="queue")
         self.assertIn("DRY_RUN fail=0", r.stdout, r.stdout); self.assertIsNone(self.put_args)
         r, _, _ = self.run_gate([], real=True, MERGE_MODE="rest")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr); self.assertIn(f"pulls/{self.PR}/merge", self.put_args)
+
+    # ---- v3.8 (MQ3, Merge flow R2): MERGE_MODE=queue accepts any numeric behind_by; rest keeps the v3.5 behind guard ----
+    def test_queue_mode_accepts_behind_rest_does_not(self):
+        prot = dict(labels="needs-jon-approval", JON_ROW="12", JON_PR=self.PR, review=MONEY_OK, review2=MONEY_OK2)
+        cases = [   # (main files, gate kwargs, why rest refuses)
+            (["m1.txt"], dict(ALLOW_BEHIND=None), "ALLOW_BEHIND!=1"),
+            (["pr.txt"], {}, "overlap/hot/coupled file"),
+            (["m1.txt"], prot, "protected PR must be up to date"),
+            ([f"m{i}.txt" for i in range(6)], {}, "behind_by=6 > 5 (stale)"),
+        ]
+        for main_files, kw, why in cases:
+            with self.subTest(why=why):
+                r, _, _ = self.run_gate(main_files, MERGE_MODE="queue", **kw)
+                self.assertIn("DRY_RUN fail=0", r.stdout, r.stdout + r.stderr)
+                self.assertIn(f"behind_by={len(main_files)} (MERGE_MODE=queue", r.stdout)
+                for mode in ("rest", None):   # explicit rest and unset: unchanged
+                    r, _, _ = self.run_gate(main_files, MERGE_MODE=mode, **kw)
+                    self.assertIn("DRY_RUN fail=1", r.stdout, r.stdout); self.assertIn(why, r.stdout)
+        r, _, _ = self.run_gate([], main_rm=["gone.txt"], MERGE_MODE="queue")   # main deletion since merge-base: queue tests it
+        self.assertIn("DRY_RUN fail=0", r.stdout, r.stdout)
+        r, _, _ = self.run_gate(["m1.txt"], real=True, MERGE_MODE="queue", ALLOW_BEHIND=None)   # real run: behind → ENQUEUED
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr); self.assertIn(f"pulls/{self.PR}/ccr/auto_merge", self.put_args or "")
+
+    def test_queue_mode_behind_still_fails_closed(self):
+        r, _, _ = self.run_gate(["m1.txt"], behind="", MERGE_MODE="queue")       # compare unreadable
+        self.assertIn("DRY_RUN fail=1", r.stdout); self.assertIn("behind_by not numeric", r.stdout)
+        r, _, _ = self.run_gate(["m1.txt"], behind="x", MERGE_MODE="queue")
+        self.assertIn("DRY_RUN fail=1", r.stdout); self.assertIn("behind_by not numeric", r.stdout)
+        r, _, _ = self.run_gate(["m1.txt"], abase="0" * 40, MERGE_MODE="queue")   # the snapshot pin still runs
+        self.assertIn("DRY_RUN fail=1", r.stdout); self.assertIn("main moved during gate", r.stdout)
+        r, _, _ = self.run_gate(["m1.txt"], real=True, MERGE_MODE="queue", moved="9" * 40)   # and the pre-PUT main re-check
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr); self.assertIsNone(self.put_args)
+        self.assertEqual(sh('queue_behind 0; queue_behind 17; queue_behind ""; echo rc=$?').stdout.splitlines()[-2:],
+                         ["FAIL: behind_by not numeric (); compare unreadable (fail closed)", "rc=1"])
 
     def test_merge_mode_strict_values(self):
         for bad in ("", "Queue", "auto", " queue"):
@@ -1039,8 +1075,9 @@ class Gate362(unittest.TestCase):
 
     def test_header_names_v362(self):
         with open(SCRIPT) as f:
-            head = "".join(f.readlines()[:20])
+            head = "".join(f.readlines()[:30])   # v3.8 (MQ3) added 6 header lines above the v3.6.2 text (was [:20])
         self.assertIn("v3.6.2", head)
+        self.assertIn("OR-4 gate v3.8", head); self.assertIn("v3.8 (2026-12-06, 26A MQ3, Merge flow v1.0 R2", head)
         self.assertIn("RESIDUAL", head)
         self.assertIn("REVIEWERS: outside line 1", head)
 

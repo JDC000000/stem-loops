@@ -3,9 +3,10 @@
 #   "Merge flow v1.0"). Two changes, nothing else:
 #   R2 (MERGE_MODE=queue only): no 0-behind requirement and no update-branch. The run reads the PR head without the v3/main compare,
 #     skips the "behind after the base wait" check (v2.2.2 exit 5) and `prepare` skips its compare + update-branch too (the merge queue
-#     tests each PR against the latest v3/main). MERGE_MODE=rest (the default) keeps both exactly as in v2.2.2. The canonical gate's own
-#     DRY_RUN behind guard (or4-merge.sh, fetched from v3/main) is unchanged: until it learns queue mode a behind PR still fails DRY_RUN
-#     (exit 7). `prepare` now validates MERGE_MODE as the merge run does (exit 2).
+#     tests each PR against the latest v3/main). MERGE_MODE=rest (the default) keeps both exactly as in v2.2.2. Every gate run gets
+#     MERGE_MODE explicitly (queue: both DRY_RUNs; rest: the DRY_RUN and the real run): gate v3.8 (or4-merge.sh, same PR) then accepts
+#     any numeric behind_by in queue mode and keeps its v3.5 behind guard in rest mode. The gate is fetched from v3/main, so the queue
+#     waiver is live once this PR is on v3/main. `prepare` now validates MERGE_MODE as the merge run does (exit 2).
 #   R4 (both modes): the DEPLOY slots (DEPLOY_SLOTS) and another session's posted DEPLOY line refuse only a WORKER-class PR. A PR is
 #     worker class when any file of its FULL changed-file list (REST pulls/<pr>/files, per_page=100, every page until a short page) is
 #     under apps/worker/ or is a root lockfile (WORKER_RE; AGENTS.md R4 "or a root lockfile"), by filename and, for a rename, by
@@ -480,7 +481,7 @@ t=$(now); why=$(window_bad "$t" $((t+1))) && { fin "not merged (now: $why)"; exi
 rm -f "$GATE"; flock "$L" git -C $C fetch -q --depth=1 origin v3/main && git -C $C show origin/v3/main:scripts/or4-merge.sh > "$GATE" && [ -s "$GATE" ] || { fin "not merged (gate fetch failed)"; exit 7; }
 cd $C && git checkout -q --detach origin/v3/main || { fin "not merged (checkout)"; exit 7; }
 DR=$BASE/reviews/PR$P-DRYRUN.txt
-DRY_RUN=1 JON_ROW=$JR JON_PR=$P bash "$GATE" $P "$RV1" $RS "$RV2" > $DR 2>&1; drc=$?; cat $DR
+DRY_RUN=1 MERGE_MODE=$MM JON_ROW=$JR JON_PR=$P bash "$GATE" $P "$RV1" $RS "$RV2" > $DR 2>&1; drc=$?; cat $DR   # v2.3: MERGE_MODE → gate
 # the gate's exact summary line (or4-merge.sh: echo "DRY_RUN fail=$fail (no merge)") AND its exit code 0
 { [ "$drc" = 0 ] && grep -qxF "DRY_RUN fail=0 (no merge)" $DR; } || { fin "not merged (DRY_RUN rc=$drc)"; exit 7; }
 (echo '```'; cat $DR; echo '```') > "$TMP/dr$P.md"
@@ -489,14 +490,14 @@ for f in "$RV1" "$RV2" "$TMP/dr$P.md"; do gh api -X POST repos/$R/issues/$P/comm
 MH3=$(main_head) || MH3="unreadable"
 [ "$MH3" = "$MH" ] || { fin "not merged (v3/main moved ${MH:0:7} → ${MH3:0:7} after the base gate; re-run)"; exit 14; }
 if [ "$MM" = rest ]; then
-JON_ROW=$JR JON_PR=$P bash "$GATE" $P "$RV1" $RS "$RV2" 2>&1 | tail -3
+MERGE_MODE=rest JON_ROW=$JR JON_PR=$P bash "$GATE" $P "$RV1" $RS "$RV2" 2>&1 | tail -3
 M=$(g repos/$R/pulls/$P --jq 'if .merged then .merge_commit_sha else "" end') || { fin "merge state UNKNOWN (PR read failed; check #$P by hand)"; exit 8; }
 [ -n "$M" ] || { fin "not merged (gate/PUT)"; exit 8; }
 else   # v2.2 queue mode: the gate's real run (REST PUT merge) is replaced by a second clean DRY_RUN + main re-read + ccr/auto_merge
   # v2.2.1 (R1 fable B3): the gate refuses its test seam on a real run; queue mode never does one, so the seam is refused here
   { [ -z "${OR4_REPO:-}" ] && [ -z "${OR4_TEST:-}" ] && [ -z "${OR4_LIB:-}" ]; } || { fin "not merged (OR4_REPO/OR4_TEST/OR4_LIB set: test seam refused in queue mode)"; exit 7; }
   DR2=$BASE/reviews/PR$P-DRYRUN2.txt
-  DRY_RUN=1 JON_ROW=$JR JON_PR=$P bash "$GATE" $P "$RV1" $RS "$RV2" > $DR2 2>&1; drc=$?; tail -3 $DR2
+  DRY_RUN=1 MERGE_MODE=queue JON_ROW=$JR JON_PR=$P bash "$GATE" $P "$RV1" $RS "$RV2" > $DR2 2>&1; drc=$?; tail -3 $DR2
   { [ "$drc" = 0 ] && grep -qxF "DRY_RUN fail=0 (no merge)" $DR2; } || { fin "not merged (pre-enqueue DRY_RUN rc=$drc)"; exit 7; }
   MH4=$(main_head) || { fin "not merged (v3/main head unreadable before the enqueue)"; exit 14; }
   [ "$MH4" = "$MH" ] || { fin "not merged (v3/main moved ${MH:0:7} → ${MH4:0:7} before the enqueue; re-run)"; exit 14; }

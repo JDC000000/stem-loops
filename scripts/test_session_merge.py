@@ -695,6 +695,19 @@ class Tail(TailBase):
         self.assertTrue(self.posts[-1].startswith("RELEASE 23B #500 not merged ("), self.posts)
         self.assertEqual(self.side(".git.log"), [])
 
+    # R7 fable R7-1: the three merge-through-refusal survivors (M325, M327, M330, M331, M332, M023, M024)
+    def test_window_taken_under_the_claim_exits_3(self):   # line 409
+        p = self.go(inject_on_pr_ci="CLAIM 23A #9 until 17:50Z")
+        self.assertEqual(p.returncode, 3, p.stdout + p.stderr); self.assertFalse(os.path.exists(self.state + ".merged")); self.assertTrue(self.posts[-1].startswith("INFO 23B #500 window abandoned"), self.posts)
+
+    def test_freeze_starting_under_the_claim_exits_3(self):   # line 411
+        p = self.run_sm("23B", ts("2026-11-30T00:50:00Z"), tail=True, extra={"MAINCI_WATCH": "fg"}, advance_on_pr_ci=20 * 60)
+        self.assertEqual(p.returncode, 3, p.stdout + p.stderr); self.assertFalse(os.path.exists(self.state + ".merged")); self.assertEqual(self.posts[-1], "RELEASE 23B #500 not merged (freeze)")
+
+    def test_ruleset_only_check_is_required(self):   # lines 148-149
+        p = self.go(rules_contexts=["Extra gate"])
+        self.assertEqual(p.returncode, 6, p.stdout + p.stderr); self.assertFalse(os.path.exists(self.state + ".merged"))
+
     def test_window_recheck_protocol_expired_at_pre_gate(self):
         # claim at 23:35Z on 12-18 (valid to 12-19T00:00Z), until 00:15Z; at the pre-gate re-check it is 00:05Z: the claim is not
         # expiring (00:13Z cut-off) but the protocol is: only the pre-gate window re-check refuses

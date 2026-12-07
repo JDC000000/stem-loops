@@ -33,6 +33,8 @@ export const MAIN_JOURNEYS = Object.freeze([
   'j11-library',
   'j12-set-lists',
   'j13-retry',
+  // PR #603: /admin/kpi answers a non-admin exactly like a missing path.
+  'j14-admin-404',
 ]);
 
 /** The iPhone-profile suite: player/audio paths that have failed on a real iPhone (T2). */

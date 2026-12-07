@@ -11,7 +11,7 @@ type LoopWithUrl = Loop & { signed_url?: string | null };
 export function LoopCard({ loop }: { loop: LoopWithUrl }) {
   const waveRef = useRef<HTMLDivElement>(null);
   const wsRef = useRef<{ destroy: () => void } | null>(null);
-  const { playing, loading, toggle } = useAudition(loop.signed_url);
+  const { playing, loading, error, toggle } = useAudition(loop.signed_url);
 
   // Render the waveform from precomputed peaks — never fetch the full WAV just to draw.
   useEffect(() => {
@@ -91,6 +91,11 @@ export function LoopCard({ loop }: { loop: LoopWithUrl }) {
           ⠿
         </span>
       </div>
+      {error && (
+        <p style={{ color: 'var(--text-muted)' }} role="status">
+          {error}
+        </p>
+      )}
     </div>
   );
 }

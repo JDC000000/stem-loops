@@ -35,7 +35,7 @@ import { readTranspose, transposeBadge, writeTranspose } from '@/lib/play/transp
 import { TransposeMenuItem } from './TransposeMenuItem';
 import { LIGHT_AUDIO_NOTE } from '@/lib/play/device-support';
 import { songFacts } from '@/lib/play/notation';
-import { type Part, type PresetId, presetOps, readPart, writePart, mixStateLabel } from '@/lib/play/presets';
+import { type Part, type PresetId, type PresetOp, presetOps, resetOps, readPart, writePart, mixStateLabel } from '@/lib/play/presets';
 import {
   NO_RUN,
   RUN_HINT,
@@ -79,14 +79,6 @@ export const DEFAULT_BACK = Object.freeze({ href: '/history', label: 'Back to so
 /** Song info (P1.5): the one honest caveat about the detected facts. */
 export const DETECTED_NOTE = 'Tempo and key are detected automatically and can be off.';
 export const NO_CHORDS_LINE = 'No chords for this song.';
-/**
- * The one-time hint on a phone (P1.1 notice bar; copy rules: two short
- * sentences, no implementation names). The full note, with the detail, lives
- * in Song info (P1.5 / P7).
- */
-export const LIGHT_AUDIO_HINT = 'Phones get lighter audio so all six stems fit. Details in Song info.';
-/** The one-time light-audio hint is remembered here once dismissed. */
-export const LIGHT_NOTE_SEEN_KEY = 'sl.play.lightNoteSeen.v1';
 /** The one-time "Tap to jump · hold to loop" hint (D4) is remembered here once the strip is used. */
 export const STRIP_HINT_SEEN_KEY = 'sl.play.sectionHintSeen.v1';
 /** P1.4 rule 4 (desktop): two columns, the mixer always visible. Rule 1 (short) wins first. */
@@ -434,13 +426,16 @@ export function PlayerScreen(props: ScreenProps) {
     setPart(p);
     writePart(p);
   };
-  const onPreset = (id: PresetId, p: Part) => {
-    for (const op of presetOps(id, p, snapshot.stems)) {
+  const applyOps = (ops: readonly PresetOp[]) => {
+    for (const op of ops) {
       if (op.soloed !== undefined) onSolo(op.stem, op.soloed);
       if (op.gain !== undefined) onGain(op.stem, op.gain);
       if (op.muted !== undefined) onMute(op.stem, op.muted);
     }
   };
+  // Presets are desktop-only since design audit #6; phones get one Reset.
+  const onPreset = (id: PresetId, p: Part) => applyOps(presetOps(id, p, snapshot.stems));
+  const onReset = () => applyOps(resetOps(snapshot.stems));
   const desktop = useMedia(DESKTOP_QUERY);
   const [mixOpen, setMixOpen] = useState(false);
   const mixButton = useRef<HTMLButtonElement | null>(null);
@@ -468,15 +463,10 @@ export function PlayerScreen(props: ScreenProps) {
     return () => globalThis.document?.removeEventListener('pointerdown', onDoc);
   }, [menuOpen]);
 
-  // ── the one-time light-audio hint (P1.1 notice bar; then Song info) ────────
-  // false until the stored flag is read: the flag is read in this component's
-  // mount effect, which runs before Player's (children first) sets lightAudio,
-  // so a returning visitor never sees the note flash.
-  const [lightSeen, setLightSeen] = useState(false);
-  useEffect(() => setLightSeen(readFlag(LIGHT_NOTE_SEEN_KEY)), []);
-  const notice: Notice | null =
-    banner ?? (playable && lightAudio && !lightSeen ? { tone: 'notice', text: LIGHT_AUDIO_HINT, testId: 'player-light-audio' } : null);
-  const dismissible = !banner && notice !== null;
+  // ── the notice bar: real problems only (a missing stem, a load error) ──────
+  // Design audit #4 (2026-11-30): the phone's lighter audio is no longer a
+  // first-visit notice; it is one plain sentence in Song info.
+  const notice: Notice | null = banner;
 
   // ── Simple / Detailed chords (Phase A, D6) ─────────────────────────────────
   // Simple until the stored choice is read (after mount, so the server render
@@ -574,11 +564,10 @@ export function PlayerScreen(props: ScreenProps) {
   const playing = snapshot.status === 'playing';
   const togglePlay = () => (playing ? onPause() : onPlayCounted());
 
-  const presets = (idPrefix: string) => (
-    <Presets stems={snapshot.stems} part={part} onPreset={onPreset} onPart={onPart} idPrefix={idPrefix} />
-  );
-
-  // P1.2: no chords -> the section name large, bar/beat, one line, the presets.
+  // P1.2: no chords -> the section name large, bar/beat, one line. Design audit
+  // #6 (2026-11-30): no presets here any more (they were phone-only here, and
+  // phones have none now); the Mix sheet, and the pills where they show, mix.
+  // Desktop keeps its presets in the mixer column.
   const emptyStage = (reason: string | null) => (
     <div className={styles.noChords} data-testid="no-chords">
       <span className={styles.stageLabel}>Now playing</span>
@@ -598,7 +587,6 @@ export function PlayerScreen(props: ScreenProps) {
           {reason}
         </p>
       ) : null}
-      {playable && !desktop ? <div className={styles.noChordsPresets}>{presets('stage-presets')}</div> : null}
     </div>
   );
 
@@ -845,19 +833,6 @@ export function PlayerScreen(props: ScreenProps) {
                     Try again
                   </button>
                 ) : null}
-                {dismissible ? (
-                  <button
-                    type="button"
-                    className={styles.dismiss}
-                    aria-label="Dismiss"
-                    onClick={() => {
-                      setLightSeen(true);
-                      writeFlag(LIGHT_NOTE_SEEN_KEY);
-                    }}
-                  >
-                    {'×'}
-                  </button>
-                ) : null}
               </div>
             ) : null}
             {countBeat !== null ? (
@@ -954,7 +929,7 @@ export function PlayerScreen(props: ScreenProps) {
             <h2 id="mix-h" className={styles.asideTitle}>
               Mix
             </h2>
-            {presets('desk-presets')}
+            <Presets stems={snapshot.stems} part={part} onPreset={onPreset} onPart={onPart} idPrefix="desk-presets" />
             <div className={styles.asideMixer}>
               {/* Story 2.7: `jobId` is what makes the Mixer remember this job's
                   fader positions, mutes and solos for the session. */}
@@ -987,9 +962,7 @@ export function PlayerScreen(props: ScreenProps) {
           onGain={onGain}
           onMute={onMute}
           onSolo={onSolo}
-          part={part}
-          onPreset={onPreset}
-          onPart={onPart}
+          onReset={onReset}
           nowNext={nowNext}
           whereText={nowNext ? null : whereText}
           playing={playing}
@@ -1069,15 +1042,16 @@ export function PlayerScreen(props: ScreenProps) {
           </button>
         </div>
         <div className={styles.sheetBody}>
-          <p className={styles.infoTitle}>{songTitle}</p>
-          {facts ? <p className={styles.info}>{facts.text}</p> : null}
-          <p className={styles.info}>{DETECTED_NOTE}</p>
-          {lightAudio ? <p className={styles.info}>{LIGHT_AUDIO_NOTE}</p> : null}
-          {songInfo.map((line) => (
-            <p key={line} className={styles.info} data-testid="song-info-line">
-              {line}
+          {/* Design audit #5: two lines at most. The title and BPM/key are in the
+              header right above, so they are not repeated here. */}
+          <p className={styles.info} data-testid="song-info-detected">
+            {lightAudio ? `${DETECTED_NOTE} ${LIGHT_AUDIO_NOTE}` : DETECTED_NOTE}
+          </p>
+          {songInfo.length > 0 ? (
+            <p className={styles.info} data-testid="song-info-line">
+              {songInfo.join(' ')}
             </p>
-          ))}
+          ) : null}
         </div>
       </Sheet>
     </section>

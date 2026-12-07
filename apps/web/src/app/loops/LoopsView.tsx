@@ -362,14 +362,13 @@ export default function LoopsView({
     <main className="lp-wrap">
       <header className="lp-head">
         <h1 className="lp-h1">Download loops</h1>
-        <p className="lp-lede">
-          Bar-length loops from a song you have split: up to 10 per stem, as 24-bit WAV files named by stem, BPM, key,
-          section and number.
-        </p>
+        {/* Design audit 2026-11-30, #15: ~200 words to ~40. The retention rule is stated once,
+            here, with the "Download what you want to keep" data-safety line; the full policy is
+            on /help and /pricing. */}
+        <p className="lp-lede">Bar-length loops from each stem, as 24-bit WAV files.</p>
         <p className="lp-note" data-testid="lp-window-note">
-          <strong>Loops are cut only when you ask, while the song is kept.</strong> On Free that is 24 hours after
-          you split it. On Pro and Studio it is as long as the song is in your library. After that the song&apos;s
-          audio is deleted on our end and there is nothing left to cut from.
+          <strong>Loops are cut only when you ask, while the song is kept:</strong> on Free, 24 hours after you
+          split it; on Pro and Studio, while you subscribe plus 30 days. Download what you want to keep.
         </p>
       </header>
 
@@ -523,11 +522,9 @@ export default function LoopsView({
       )}
 
       <footer className="lp-foot">
+        {/* #15: the retention rule is in the intro note; the footer keeps only the rights line. It
+            makes no song-library promise, so #344 (no library row for an anonymous song) holds. */}
         <p className="lp-muted">
-          On Free, a song’s audio, stems and loops are deleted 24 hours after it is split, so download what you want
-          to keep{/* #344: only a signed-in user's song has a library row to keep. */}
-          {libraryKind === 'ok' ? '; its title, BPM and key stay in your song library' : ''}. On Pro and Studio the
-          audio stays while you are subscribed, and for 30 days after.
           Splitting a song does not change who owns it; see the{' '}
           <a href="/terms" className="lp-link">
             terms

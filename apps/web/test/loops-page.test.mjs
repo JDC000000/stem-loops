@@ -421,38 +421,100 @@ test('library: signed out behaves exactly as before (old browser song closed wit
   });
 });
 
-test('copy: the page states Free\'s exact 24 hours and the paid library, per plan', async () => {
-  const LoopsView = await loadLoopsView();
-  const { deps } = harness();
-  await withDom(async (dom) => {
-    await dom.mount(React.createElement(LoopsView, { deps: libraryDeps(deps, { kind: 'ok', songs: [] }) }));
-    await settle(dom);
-    const note = dom.find('[data-testid="lp-window-note"]').textContent.replace(/\s+/g, ' ');
-    assert.match(note, /On Free that is 24 hours after you split it\./);
-    assert.match(note, /On Pro and Studio it is as long as the song is in your library\./);
-    const foot = dom.find('.lp-foot').textContent.replace(/\s+/g, ' ');
-    // Phase B, B1 (PB-1): the audio goes at 24 h; the song's title, BPM and key stay in the library.
-    assert.match(foot, /On Free, a song’s audio, stems and loops are deleted 24 hours after it is split, so download what you want to keep; its title, BPM and key stay in your song library\. On Pro/);
-    assert.match(foot, /On Pro and Studio the audio stays while you are subscribed, and for 30 days after\./);
-  });
-});
+// Design audit 2026-11-30, #15: the intro is ~40 words and states the retention rule once, with
+// the "Download what you want to keep" data-safety line; the footer keeps only the rights line.
+const INTRO_LEDE = 'Bar-length loops from each stem, as 24-bit WAV files.';
+const INTRO_NOTE =
+  'Loops are cut only when you ask, while the song is kept: on Free, 24 hours after you split it; on Pro and Studio, while you subscribe plus 30 days. Download what you want to keep.';
+const FOOT = 'Splitting a song does not change who owns it; see the terms.';
 
-// #344: an anonymous job gets no library row, so the footer must not promise one when signed out
-// (or when the library could not be read, or no library dep at all).
+// #344: an anonymous job gets no library row, so no state may promise one; the copy is the
+// same whatever the library read returned.
 for (const [name, mk] of [
+  ['signed in', (d) => libraryDeps(d, { kind: 'ok', songs: [] })],
   ['signed out', (d) => libraryDeps(d, { kind: 'signed_out' })],
   ['library unreadable', (d) => libraryDeps(d, { kind: 'error' })],
   ['no library dep', (d) => d],
 ]) {
-  test(`copy (#344): ${name}, the footer makes no song-library promise`, async () => {
+  test(`copy (#15, #344): ${name}, a ~40-word intro with Free's exact 24 hours and "Download what you want to keep"`, async () => {
     const LoopsView = await loadLoopsView();
     const { deps } = harness();
     await withDom(async (dom) => {
       await dom.mount(React.createElement(LoopsView, { deps: mk(deps) }));
       await settle(dom);
-      const foot = dom.find('.lp-foot').textContent.replace(/\s+/g, ' ');
-      assert.doesNotMatch(foot, /song library|title, BPM and key/);
-      assert.match(foot, /deleted 24 hours after it is split, so download what you want to keep\. On Pro and Studio the audio stays while you are subscribed, and for 30 days after\./);
+      const t = (sel) => dom.find(sel).textContent.replace(/\s+/g, ' ').trim();
+      assert.equal(t('.lp-lede'), INTRO_LEDE);
+      assert.equal(t('[data-testid="lp-window-note"]'), INTRO_NOTE);
+      assert.equal(dom.find('[data-testid="lp-window-note"] strong').textContent.replace(/\s+/g, ' '), 'Loops are cut only when you ask, while the song is kept:');
+      assert.equal(dom.findAll('.lp-head p').length, 2, 'two intro paragraphs');
+      // 26B (fable f15): the lede is shown too, not only present in the DOM.
+      for (let el = dom.find('.lp-lede'); el; el = el.parentElement) {
+        assert.equal(el.hidden, false, `<${el.tagName.toLowerCase()}> around the lede is hidden (${name})`);
+        assert.doesNotMatch(el.getAttribute('style') ?? '', /display:\s*none|visibility:\s*hidden/);
+        assert.notEqual(el.getAttribute('aria-hidden'), 'true');
+      }
+      // 26B (fable c9): the note is visible in every library state, not only present in the DOM.
+      for (let el = dom.find('[data-testid="lp-window-note"]'); el; el = el.parentElement) {
+        assert.equal(el.hidden, false, `<${el.tagName.toLowerCase()}> around the note is hidden (${name})`);
+        assert.doesNotMatch(el.getAttribute('style') ?? '', /display:\s*none|visibility:\s*hidden/);
+        assert.notEqual(el.getAttribute('aria-hidden'), 'true');
+      }
+      // 26B (fable c14): no stray copy paragraph directly under <main>, outside the header.
+      assert.deepEqual([...dom.find('main.lp-wrap').children].filter((c) => c.tagName === 'P').map((c) => c.textContent), []);
+      assert.equal(t('.lp-foot'), FOOT);
+      assert.equal(dom.find('.lp-foot a[href="/terms"]').textContent, 'terms');
+      assert.doesNotMatch(t('.lp-foot') + t('.lp-head'), /song library|title, BPM and key|named by stem/);
+    });
+  });
+}
+
+// R2 (#609, V10): nothing is said between "Pick a song" and the songs. The picker section holds
+// exactly the heading, the list (or the empty state) and the paste form, with no WAV or naming copy.
+for (const [name, songs] of [['with songs', SONGS], ['no songs', []]]) {
+  test(`R2 #609: the picker section (${name}) is the heading, the list and the paste form only`, async () => {
+    const LoopsView = await loadLoopsView();
+    const { deps } = harness({ songs });
+    await withDom(async (dom) => {
+      await dom.mount(React.createElement(LoopsView, { deps }));
+      await settle(dom);
+      const sec = dom.find('section.lp-songs');
+      const kids = [...sec.children].map((c) => c.tagName.toLowerCase() + (c.getAttribute('data-testid') ? `#${c.getAttribute('data-testid')}` : c.className ? `.${c.className}` : ''));
+      assert.deepEqual(kids, ['h2.lp-h2', songs.length ? 'ul#lp-song-list' : 'p#lp-no-songs', 'form.lp-paste']);
+      assert.equal(sec.querySelector('h2').textContent.trim(), 'Pick a song');
+      assert.doesNotMatch(sec.textContent, /WAV|named by|24-bit|bars?\b/i);
+    });
+  });
+}
+
+// R1 (#609): the "Download what you want to keep" note stays on the page once a song is picked,
+// which is when the user is about to download: a song with loops to cut, an all-cut song, and a
+// closed (swept) song, both preselected and picked from the list.
+for (const [name, opts, pick] of [
+  ['ready, preselected', { songs: SONGS, jobs: { [FRESH]: { kind: 'ok', job: doneJob(FRESH, [loopRow('a', false)]) } } }, null],
+  ['all cut, preselected', { songs: SONGS, jobs: { [FRESH]: { kind: 'ok', job: doneJob(FRESH, [loopRow('a', true)]) } } }, null],
+  ['closed (swept), preselected', { songs: [{ id: FRESH, at: NOW - 23 * HOUR }] }, null],
+  ['ready, picked from the list', { songs: SONGS, jobs: { [FRESH]: { kind: 'ok', job: doneJob(FRESH, [loopRow('a', false)]) } } }, 0],
+  ['old song, picked from the list', { songs: SONGS }, 1],
+]) {
+  test(`R1 #609: with a song open (${name}) the intro note is still on the page, exact`, async () => {
+    const LoopsView = await loadLoopsView();
+    const { deps } = harness(opts);
+    await withDom(async (dom) => {
+      await dom.mount(React.createElement(LoopsView, { deps, initialJobId: pick === null ? FRESH : undefined }));
+      await settle(dom);
+      if (pick !== null) {
+        await dom.act(() => dom.findAll('[data-testid="lp-song"]')[pick].click());
+        await settle(dom);
+      }
+      assert.ok(dom.find('[data-testid="lp-closed"]') || dom.find('[data-testid="cut-loops"]') || dom.find('.lp-results, [data-testid="loop-results"]'), 'no song view opened');
+      const note = dom.find('[data-testid="lp-window-note"]');
+      assert.ok(note, 'the note left the page once a song was open');
+      assert.equal(note.textContent.replace(/\s+/g, ' ').trim(), INTRO_NOTE);
+      for (let el = note; el; el = el.parentElement) {
+        assert.equal(el.hidden, false, `<${el.tagName.toLowerCase()}> around the note is hidden`);
+        assert.doesNotMatch(el.getAttribute('style') ?? '', /display:\s*none|visibility:\s*hidden/);
+        assert.notEqual(el.getAttribute('aria-hidden'), 'true');
+      }
     });
   });
 }

@@ -2028,7 +2028,11 @@ class R2R4(QueueBase):
                 ({}, {**b, "no_merge_queue": True, "_default_mode": "queue"}), ({}, {**b, "mq_fail": True, "_default_mode": "queue"})]
         pq = {"_pre": True, "_tag": "23A", "prep": True, "behind": 2}
         runs = self.fan(jobs) + [self._prep_run((Q, {**pq, "no_merge_queue": True})), self._prep_run((Q, {**pq, "mq_fail": True}))]
-        for h, rc in zip(runs, (2, 11, 2, 11, 2, 11)):
+        # fable R2 B4 (W11): prepare with queue mode taken from DEFAULT_MERGE_MODE (MERGE_MODE unset) is refused the same way
+        runs += [self._prep_run(({}, {**pq, "no_merge_queue": True, "_default_mode": "queue"})),
+                 self._prep_run(({}, {**pq, "mq_fail": True, "_default_mode": "queue"}))]
+        self.assertEqual(len(runs), 8)
+        for h, rc in zip(runs, (2, 11, 2, 11, 2, 11, 2, 11)):
             with self.subTest(rc=rc, calls=h.calls()):
                 self.assertEqual(h.p.returncode, rc, h.p.stdout + h.p.stderr)
                 self.assertIn("MERGE_MODE=queue refused: " + ("the v3/main ruleset has no merge_queue rule" if rc == 2

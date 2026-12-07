@@ -37,8 +37,11 @@ async function withForm(body) {
     const w = dom.window;
     let rejectHeld = null;
     const seen = { uploads: 0 };
+    // #836: a file needs sign-in, so this browser is signed in (cookie + /api/auth/me 200).
+    w.document.cookie = 'sb-test-auth-token=x';
     const deps = {
       fetch: (u, init = {}) => {
+        if (u === '/api/auth/me') return Promise.resolve(new w.Response('{}', { status: 200 }));
         if (u === '/api/uploads' && init.method === 'POST') {
           seen.uploads += 1;
           return new Promise((_, reject) => { rejectHeld = reject; });

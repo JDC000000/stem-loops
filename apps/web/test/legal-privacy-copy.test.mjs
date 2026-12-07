@@ -58,9 +58,9 @@ test('privacy: Vercel Web Analytics is disclosed in the processor list, as one w
 
 test('privacy: the account-rule fragments are still present', async () => {
   const page = await renderPage(PRIVACY);
-  assertSays(assert, page, 'You can start a job without an account', 'privacy');
-  // Scoped to your own songs since #302: /demo/<slug> opens the player signed out.
-  assertSays(assert, page, 'you need one to open the player with your own songs and reach your results.', 'privacy');
+  // #836 / #841 r2 (Jon, 2026-12-07): starting a job (upload or link) requires sign-in.
+  assertSays(assert, page, 'You need a free account to start a job, to open the player with your own songs and to reach your results.', 'privacy');
+  assert.doesNotMatch(page.textSpaced, /You can start a job without an account/);
   assertSays(assert, page, 'The demo songs open without signing in.', 'privacy');
 });
 
@@ -75,6 +75,7 @@ test('privacy: the job-link fragments are the un-overstated ones', async () => {
   //     without an account) has no owner, so its link is its only credential.
   //   - Presigned file URLs already handed out cannot be recalled, and last up to 24 hours.
   // test/job-access-routes.test.mjs runs the real routes; this test pins what the page SAYS.
+  assertSays(assert, page, 'Since December 2026 every job is started from an account.', 'privacy');
   assertSays(assert, page, 'protected only by its link', 'privacy');
   assertSays(assert, page, 'with no account at all', 'privacy');
   assertSays(assert, page, 'can be opened only by your account', 'privacy');

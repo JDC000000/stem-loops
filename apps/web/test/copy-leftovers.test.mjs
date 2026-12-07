@@ -31,14 +31,13 @@ test('F23: the FAQ says who can fetch a job by its link, matching the privacy no
   const m = RENDER.html.match(/<summary>What happens to my files\?<\/summary>\s*<p>([\s\S]*?)<\/p>/);
   assert.ok(m, 'the rendered FAQ has no "What happens to my files?" entry');
   const answer = flatten(m[1]);
-  assert.match(
-    answer,
-    /Anyone holding the link to a job you start without an account can fetch its audio and stems, so don’t pass that link around\./,
-  );
-  assert.match(answer, /A job you start while signed in opens only for your account\./);
+  // #841 r2: every new song is started from an account (uploads and links require sign-in).
+  assert.match(answer, /You start a song from your account, and it opens only for your account\./);
+  assert.doesNotMatch(answer, /without an account/);
   assert.doesNotMatch(answer, /Anyone with a job’s link can open it/, 'the pre-#220 sentence is gone');
   // The privacy notice says the same two things (its "Links to jobs" section).
   const privacy = flatten(read('app/(landing)/privacy/page.tsx'));
+  assert.match(privacy, /Since December 2026 every job is started from an account\. A job started without an account before then is protected only by its link/);
   assert.match(privacy, /anyone holding the link can fetch its audio and stems, with no account at all/);
   assert.match(privacy, /A job you start while signed in can be opened only by your account\./);
 });

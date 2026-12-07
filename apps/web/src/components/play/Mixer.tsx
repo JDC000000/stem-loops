@@ -587,8 +587,8 @@ const Channel = memo(function Channel({
     .join(' ');
 
   if (layout === 'rows') {
-    // P1.3: name · M · S · horizontal slider · %. One 52px row per stem, so six
-    // rows fit a phone sheet with every target at 44px.
+    // P1.3 + design audit #6: name · M · S · horizontal slider. One 52px row
+    // per stem, so six rows fit a phone sheet with every target at 44px.
     return (
       <div className={styles.row} data-stem={stem} role="group" aria-label={name} data-layout="rows">
         <span className={styles.dot} aria-hidden="true" />
@@ -632,9 +632,9 @@ const Channel = memo(function Channel({
           onKeyUp={onCommit}
           onBlur={onCommit}
         />
-        <span className={styles.rowReadout} aria-hidden="true">
-          {disabled ? '—' : `${percent}%`}
-        </span>
+        {/* Design audit #6 (Jon, 2026-11-30): no "80%" readout in the phone
+            rows; the slider's position is the level, and `aria-valuetext`
+            still speaks it. An unavailable stem says why in its note below. */}
         {note ? (
           <p className={styles.rowNote} id={noteId}>
             {note}

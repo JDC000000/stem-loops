@@ -976,11 +976,17 @@ export const ChordOverlay: FC<ChordOverlayProps> = ({
         <div style={zoomBarStyle} data-testid="zoom-bar">
           <button
             type="button"
-            style={zoomBtnStyle}
+            style={!measured || pps <= minPps * 1.001 ? { ...zoomBtnStyle, ...zoomBtnUnavailableStyle } : zoomBtnStyle}
             aria-label="Zoom out"
             data-testid="zoom-out"
-            disabled={!measured || pps <= minPps * 1.001}
-            onClick={() => setZoom(clampPxPerSec(pps / 1.5, minPps, maxPps))}
+            // aria-disabled, not `disabled` (#737, same class as #723): a focused
+            // button that turns disabled drops focus to <body>, and the modal sheet's
+            // Escape / Tab trap only hear keys on the sheet. The button stays focusable.
+            aria-disabled={!measured || pps <= minPps * 1.001 ? true : undefined}
+            onClick={() => {
+              if (!measured || pps <= minPps * 1.001) return;
+              setZoom(clampPxPerSec(pps / 1.5, minPps, maxPps));
+            }}
           >
             {'−'}
           </button>
@@ -1004,20 +1010,26 @@ export const ChordOverlay: FC<ChordOverlayProps> = ({
           />
           <button
             type="button"
-            style={zoomBtnStyle}
+            style={!measured || !canZoomFurther ? { ...zoomBtnStyle, ...zoomBtnUnavailableStyle } : zoomBtnStyle}
             aria-label="Zoom in"
             data-testid="zoom-in"
-            disabled={!measured || !canZoomFurther}
-            onClick={() => setZoom(clampPxPerSec(pps * 1.5, minPps, maxPps))}
+            aria-disabled={!measured || !canZoomFurther ? true : undefined}
+            onClick={() => {
+              if (!measured || !canZoomFurther) return;
+              setZoom(clampPxPerSec(pps * 1.5, minPps, maxPps));
+            }}
           >
             +
           </button>
           <button
             type="button"
-            style={{ ...zoomBtnStyle, width: 'auto', padding: '0 0.75rem' }}
+            style={{ ...zoomBtnStyle, width: 'auto', padding: '0 0.75rem', ...(userPps === null ? zoomBtnUnavailableStyle : null) }}
             data-testid="zoom-reset"
-            disabled={userPps === null}
-            onClick={() => setZoom(null)}
+            aria-disabled={userPps === null ? true : undefined}
+            onClick={() => {
+              if (userPps === null) return;
+              setZoom(null);
+            }}
           >
             {/* Not 'Fit': the default is no longer whole-track, it is the zoom
                 this job's chord names need. Whole-track is still one drag of the
@@ -1388,6 +1400,8 @@ const zoomBtnStyle: CSSProperties = {
   fontSize: '1.125rem',
   cursor: 'pointer',
 };
+// Unavailable zoom button: aria-disabled keeps focus, so the look is ours to draw.
+const zoomBtnUnavailableStyle: CSSProperties = { opacity: 0.4, cursor: 'not-allowed' };
 const tickStyle: CSSProperties = {
   position: 'absolute',
   top: 0,

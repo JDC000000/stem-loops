@@ -355,18 +355,6 @@
   cursor: pointer;
 }
 
-.dismiss {
-  flex-shrink: 0;
-  width: 44px;
-  height: 44px;
-  margin: -8px -8px -8px 0;
-  border: 0;
-  background: none;
-  color: var(--text-primary);
-  font-size: 22px;
-  cursor: pointer;
-}
-
 /* ── the no-chords stage (P1.2; NoChords.dc.html) ──────────────────────── */
 .noChords {
   flex: 1 1 auto;
@@ -457,7 +445,6 @@
   overflow-y: auto;
   overscroll-behavior: contain;
 }
-.infoTitle { margin: 0 0 8px; font-size: 17px; font-weight: var(--weight-semibold); }
 /* Song info is neutral text only. The expiry orange (--status-expiry) is never
    used on the player: it is indistinguishable from the --chord-now amber for
    colour-blind users (brand-tokens test). */
@@ -468,7 +455,6 @@
 .more:focus-visible,
 .menuItem:focus-visible,
 .retry:focus-visible,
-.dismiss:focus-visible,
 .asideButton:focus-visible,
 .sheetClose:focus-visible,
 .link:focus-visible {

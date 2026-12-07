@@ -234,6 +234,13 @@ export default async function run() {
       }
       await play.waitFor({ state: 'visible' });
       await page.waitForFunction(() => document.querySelector('[data-testid="transport-play"]')?.getAttribute('aria-label') === 'Play', null, { timeout: 15_000 });
+      // Design audit #4 (2026-11-30): the iPhone is on the light-audio path, and a first visit
+      // shows no "Phones get lighter audio" notice bar; the part pills are displayed.
+      const firstLook = await page.evaluate(() => {
+        const pl = document.querySelector('[data-testid="part-pills"]');
+        return { notice: document.querySelector('[data-testid="player-notice"]')?.textContent ?? null, pills: !!pl && getComputedStyle(pl).display !== 'none' };
+      });
+      j.check('design audit #4: no notice bar on a first visit, and the part pills show', firstLook.notice === null && firstLook.pills, JSON.stringify(firstLook));
 
       // 1. Play
       await play.tap();

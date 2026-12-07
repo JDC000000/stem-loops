@@ -830,12 +830,33 @@ jobs:
         with:
           path: ~/.cache/ms-playwright
           key: playwright-chromium-${{ runner.os }}-${{ steps.pw.outputs.version }}
+      - name: Install Chromium (browser download, cache miss only)
+        if: steps.gate.outputs.run == 'true'
+        # The cache-hit test lives in the script, not the `if:`, because
+        # scripts/test_chord_chip_path_gate.py pins every sweep step's `if:` to
+        # exactly the gate condition.
+        timeout-minutes: 8
+        env:
+          CACHE_HIT: ${{ steps.pw-cache.outputs.cache-hit }}
+        run: |
+          if [ "$CACHE_HIT" = "true" ]; then echo "Playwright browser cache hit: skipping the download."; exit 0; fi
+          pnpm --filter @stem-loops/web-browser-gate exec playwright install chromium
       - name: Install Chromium and its system libraries
         if: steps.gate.outputs.run == 'true'
-        # --with-deps also installs the OS libraries and fonts Chromium needs
-        # (apt). The browser download is skipped on a cache hit; the apt step is
-        # not cacheable and is most of the cost.
-        run: pnpm --filter @stem-loops/web-browser-gate exec playwright install --with-deps chromium
+        # #845: the OS libraries and fonts Chromium needs (apt; not cacheable).
+        # A slow mirror used to hang here until the 25-min job timeout. Each
+        # attempt is capped at 210 s, one retry, 8 min hard cap on the step.
+        # Kept in step with browser-journeys-shard's copy below.
+        timeout-minutes: 8
+        run: |
+          for attempt in 1 2; do
+            if timeout -k 20s 210s pnpm --filter @stem-loops/web-browser-gate exec playwright install-deps chromium; then exit 0; fi
+            echo "::warning::playwright install-deps attempt $attempt failed or timed out (#845)"
+            sudo pkill -x apt-get || true
+            sudo pkill -x dpkg || true
+            sudo dpkg --configure -a || true
+          done
+          exit 1
       - name: Chord chips fit (real Chromium)
         if: steps.gate.outputs.run == 'true'
         run: pnpm --filter @stem-loops/web-browser-gate test
@@ -1066,11 +1087,45 @@ jobs:
         run: |
           pnpm install --frozen-lockfile
           pip install -r apps/worker/requirements.txt -r apps/worker/requirements-dev.txt -c apps/worker/constraints-prod.txt moto[server] boto3
-          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg postgresql-client
+          # #845: in both 12-07 hangs (runs 47909655964, 47921882589) THIS apt line
+          # sat silent (-qq) for 16-22 min on a slow mirror. Each attempt is capped
+          # at 210 s, one retry, so a stalled mirror fails in minutes, not 25.
+          for attempt in 1 2; do
+            if sudo timeout -k 20s 210s sh -c 'apt-get update -qq && apt-get install -y -qq ffmpeg postgresql-client'; then break; fi
+            if [ "$attempt" = 2 ]; then exit 1; fi
+            echo "::warning::apt ffmpeg/postgresql-client attempt $attempt failed or timed out (#845)"
+            sudo pkill -x apt-get || true
+            sudo pkill -x dpkg || true
+            sudo dpkg --configure -a || true
+          done
         env:
           PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+      - name: Resolve pinned Playwright version
+        id: pw
+        run: echo "version=$(pnpm --filter @stem-loops/web-browser-gate exec node -p "require('playwright/package.json').version")" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        id: pw-cache
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-${{ runner.os }}-${{ steps.pw.outputs.version }}
+      - name: Install Chromium (browser download, cache miss only)
+        if: steps.pw-cache.outputs.cache-hit != 'true'
+        timeout-minutes: 8
+        run: pnpm --filter @stem-loops/web-browser-gate exec playwright install chromium
       - name: Install Chromium and its system libraries
-        run: pnpm --filter @stem-loops/web-browser-gate exec playwright install --with-deps chromium
+        # #845: the OS libraries and fonts Chromium needs (apt; not cacheable).
+        # Each attempt is capped at 210 s, one retry, 8 min hard cap on the step.
+        # Kept in step with chord-chip-browser-gate's copy above.
+        timeout-minutes: 8
+        run: |
+          for attempt in 1 2; do
+            if timeout -k 20s 210s pnpm --filter @stem-loops/web-browser-gate exec playwright install-deps chromium; then exit 0; fi
+            echo "::warning::playwright install-deps attempt $attempt failed or timed out (#845)"
+            sudo pkill -x apt-get || true
+            sudo pkill -x dpkg || true
+            sudo dpkg --configure -a || true
+          done
+          exit 1
       - name: Bring up the loopback stack (prelude + migrations, mocks, worker, next build + start)
         run: packages/web-browser-gate/stack/up.sh
       - name: Resolve axe-core for j8's accessibility scans

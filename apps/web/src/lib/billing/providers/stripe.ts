@@ -32,26 +32,60 @@ export const STRIPE_API_VERSION = '2026-10-28.endive' as const;
 // 8-letter random suffix per Stripe best-practices (API ≥ 2026-03-25.dahlia).
 const INTEGRATION_ID = 'stem_loops_v3_hxkpqrst';
 
-// Env-driven SKU → price_id lookup. Defaults are BC sandbox (session 2).
-// Prod sets the env vars to live-mode IDs after account completion.
-const PACK_PRICE_ENV: Record<PackCode, { env: string; fallback: string }> = {
-  credits_20: { env: 'STRIPE_PRICE_CREDITS_20', fallback: 'price_1UXmVkLrVEo8Syzr4hhA6nW8' },
-  credits_60: { env: 'STRIPE_PRICE_CREDITS_60', fallback: 'price_1UXmVlLrVEo8SyzrG2giylaj' },
-  credits_180: { env: 'STRIPE_PRICE_CREDITS_180', fallback: 'price_1UXmVmLrVEo8SyzrZoUF64Ji' },
-};
-const PLAN_PRICE_ENV: Record<Exclude<PlanCode, 'free'>, { env: string; fallback: string }> = {
-  pro: { env: 'STRIPE_PRICE_PRO_MONTHLY', fallback: 'price_1UXmVmLrVEo8SyzrzdLgw02p' },
-  studio: { env: 'STRIPE_PRICE_STUDIO_MONTHLY', fallback: 'price_1UXmVnLrVEo8SyzrOb1nASza' },
-};
+// Env-driven SKU → price_id lookup (paid-launch gate row 12, fail closed).
+//
+// There is NO fallback. Until 2026-12-07 each entry carried a hard-coded BC
+// sandbox price id used when the env var was unset, so a Production deploy
+// missing STRIPE_PRICE_* would have sent live customers to a test-mode price
+// (or, worse, a stale one). Now a missing, empty or whitespace-only value, or
+// one that is not a Stripe price id, throws PriceNotConfiguredError AT CALL
+// TIME, before any Stripe request. Never at import: the webhook imports this
+// module, and Production may not have every STRIPE_PRICE_* set yet.
+export const PACK_PRICE_ENV: Readonly<Record<PackCode, string>> = Object.freeze({
+  credits_20: 'STRIPE_PRICE_CREDITS_20',
+  credits_60: 'STRIPE_PRICE_CREDITS_60',
+  credits_180: 'STRIPE_PRICE_CREDITS_180',
+});
+export const PLAN_PRICE_ENV: Readonly<Record<Exclude<PlanCode, 'free'>, string>> = Object.freeze({
+  pro: 'STRIPE_PRICE_PRO_MONTHLY',
+  studio: 'STRIPE_PRICE_STUDIO_MONTHLY',
+});
+
+/** A STRIPE_PRICE_* env var is unset, empty, or not a price id. Checkout
+ *  refuses (the route answers 502 CHECKOUT_FAILED and logs this message).
+ *  Matched by `name`. The message names the variable, never its value. */
+export class PriceNotConfiguredError extends Error {
+  readonly envName: string;
+  constructor(envName: string, why: string) {
+    super(`${envName} ${why}: checkout refused (fail closed, no fallback price). Set it in the Vercel env.`);
+    this.name = 'PriceNotConfiguredError';
+    this.envName = envName;
+  }
+}
+
+/** The configured price id, or null when unset, empty or malformed. */
+function configuredPrice(envName: string): string | null {
+  const raw = process.env[envName];
+  const v = typeof raw === 'string' ? raw.trim() : '';
+  return v.startsWith('price_') && v.length > 'price_'.length ? v : null;
+}
+
+function requirePrice(envName: string): string {
+  const v = configuredPrice(envName);
+  if (v) return v;
+  const raw = (process.env[envName] ?? '').trim();
+  throw new PriceNotConfiguredError(
+    envName,
+    raw ? 'is not a Stripe price id (expected a "price_" prefix)' : 'is not set or is empty',
+  );
+}
 
 function packPriceId(pack: PackCode): string {
-  const cfg = PACK_PRICE_ENV[pack];
-  return process.env[cfg.env] ?? cfg.fallback;
+  return requirePrice(PACK_PRICE_ENV[pack]);
 }
 
 function planPriceId(plan: Exclude<PlanCode, 'free'>): string {
-  const cfg = PLAN_PRICE_ENV[plan];
-  return process.env[cfg.env] ?? cfg.fallback;
+  return requirePrice(PLAN_PRICE_ENV[plan]);
 }
 
 // Reverse lookup: Stripe price_id → our PackCode / PlanCode (webhook uses this
@@ -59,13 +93,15 @@ function planPriceId(plan: Exclude<PlanCode, 'free'>): string {
 // not from stale metadata — fixes PR #13 review finding A2/C4).
 function priceIdToPack(priceId: string): PackCode | null {
   for (const pack of Object.keys(PACK_PRICE_ENV) as PackCode[]) {
-    if (packPriceId(pack) === priceId) return pack;
+    // Non-throwing: an unset SKU matches nothing (the webhook then reports
+    // an unknown price), and the other SKUs still resolve.
+    if (priceId && configuredPrice(PACK_PRICE_ENV[pack]) === priceId) return pack;
   }
   return null;
 }
 function priceIdToPlan(priceId: string): Exclude<PlanCode, 'free'> | null {
   for (const plan of Object.keys(PLAN_PRICE_ENV) as Exclude<PlanCode, 'free'>[]) {
-    if (planPriceId(plan) === priceId) return plan;
+    if (priceId && configuredPrice(PLAN_PRICE_ENV[plan]) === priceId) return plan;
   }
   return null;
 }

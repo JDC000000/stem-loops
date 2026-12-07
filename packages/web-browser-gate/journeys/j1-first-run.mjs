@@ -48,7 +48,7 @@ export default async function run() {
       await sleep(300);
     }
     j.check('job page shows the pipeline states, ends at the player', seen[seen.length - 1] === 'PLAYER', seen.join(' → '));
-    j.check('the in-flight status line "Processing…" was seen (design audit #8: one line, no stage names)', seen.some((s) => s === 'Processing…'), seen.join(' → '));
+    j.check('the in-flight status line "Getting your song ready" was seen (design audit #8, D13: one line, no stage names)', seen.some((s) => s === 'Getting your song ready'), seen.join(' → '));
 
     // Player loads 6 stems
     await page.waitForSelector('[data-testid="player"][data-phase="ready"], [data-testid="player"][data-phase="load-error"], [data-testid="player"][data-phase="no-stems"]', { timeout: 60_000 }).catch(() => {});

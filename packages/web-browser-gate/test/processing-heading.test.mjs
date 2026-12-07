@@ -80,7 +80,7 @@ for (const [w, h] of VIEWPORTS) {
           return route.fulfill({ contentType: 'text/html', body:
             '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
             '<link rel="stylesheet" href="/out.css"></head><body>' +
-            // JobView's own <main> (the `wrap` style). The page's "Processing…" line is JobProgress's,
+            // JobView's own <main> (the `wrap` style). The page's one status line is JobProgress's,
             // under the heading (design audit #8 dropped JobView's own second one).
             '<main style="max-width:960px;margin:0 auto;padding:48px var(--sl-gutter,16px) 96px;font-family:var(--font-sans);display:flex;flex-direction:column;align-items:center;gap:28px">' +
             '<div id="root" style="display:contents"></div></main>' +

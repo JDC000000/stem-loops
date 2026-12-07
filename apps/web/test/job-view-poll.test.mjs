@@ -324,8 +324,8 @@ test('the harness really runs the effect: a healthy job reaches the page from a 
       assert.equal(p.fetchCount, 1, 'the effect did not call fetch on mount');
       assert.ok(p.has(PROGRESS), 'a healthy job does not render progress');
       // Design audit #8: the one status line belongs to JobProgress (stubbed here, tested in
-      // job-progress-copy.test.mjs); the page adds no second "Processing…" of its own.
-      assert.doesNotMatch(p.text(), /Processing…/);
+      // job-progress-copy.test.mjs); the page adds no second status line of its own.
+      assert.doesNotMatch(p.text(), /Processing…|Getting your song ready/);
       await p.advance(POLL_MS);
       assert.equal(p.fetchCount, 2, 'the effect did not re-arm its timer at POLL_MS');
       await p.advance(5 * POLL_MS);
@@ -345,7 +345,7 @@ test('five failed polls put the unreachable panel on the page', async () => {
       for (let i = 0; i < 4; i++) await p.advance(BACKOFF_POLL_MS);
       assert.equal(p.fetchCount, 5);
       assert.ok(p.has(UNREACHABLE), 'five consecutive failures did not reach the unreachable panel');
-      assert.doesNotMatch(p.text(), /Processing…/, 'a failed poll is still being rendered as progress');
+      assert.doesNotMatch(p.text(), /Processing…|Getting your song ready/, 'a failed poll is still being rendered as progress');
     },
   );
 });

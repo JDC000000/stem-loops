@@ -479,7 +479,7 @@ test('stalled QUEUED job: says so, offers Check again and a way out, and shows n
   assert.match(html, />Check again</);
   assert.match(html, /href="\/"[^>]*>Start a new song/);
   assert.doesNotMatch(html, /data-testid="job-progress"/, 'a progress bar over a stalled job is the lie');
-  assert.doesNotMatch(html, /Processing…/);
+  assert.doesNotMatch(html, /Processing…|Getting your song ready/);
 });
 
 test('stalled ACTIVE job names the reaper-derived window, not the queue one', () => {
@@ -488,13 +488,13 @@ test('stalled ACTIVE job names the reaper-derived window, not the queue one', ()
   assert.doesNotMatch(html, /waiting in line/);
 });
 
-test('unreachable: says the page cannot get an update, offers Try again, no progress, no "Processing…"', () => {
+test('unreachable: says the page cannot get an update, offers Try again, no progress, no status line', () => {
   const html = renderJob(QUEUED_JOB, { kind: 'unreachable', status: null });
   assert.match(html, /data-testid="job-unreachable"/);
   assert.match(html, /role="alert"/);
   assert.match(html, />Try again</);
   assert.doesNotMatch(html, /data-testid="job-progress"/);
-  assert.doesNotMatch(html, /Processing…/);
+  assert.doesNotMatch(html, /Processing…|Getting your song ready/);
   // and it must not claim the TRACK failed: we do not know that
   assert.doesNotMatch(html, /Something went wrong|couldn['’]t finish this (track|song)/i);
 });
@@ -526,8 +526,8 @@ test('unreachable with no job at all (first poll never succeeded) is still the t
 test('a healthy in-flight job still renders progress (the new branches do not swallow it)', () => {
   const html = renderJob({ ...QUEUED_JOB, status: 'separating' });
   // Design audit #8: JobProgress (stubbed here) carries the one status line; the page has no
-  // "Processing…" paragraph of its own.
-  assert.doesNotMatch(html, /Processing…/);
+  // "Processing…" or "Getting your song ready" paragraph of its own.
+  assert.doesNotMatch(html, /Processing…|Getting your song ready/);
   assert.match(html, /data-testid="job-progress"/);
   assert.doesNotMatch(html, /job-stalled|job-unreachable/);
 });

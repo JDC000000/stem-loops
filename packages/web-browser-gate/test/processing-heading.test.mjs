@@ -80,9 +80,10 @@ for (const [w, h] of VIEWPORTS) {
           return route.fulfill({ contentType: 'text/html', body:
             '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
             '<link rel="stylesheet" href="/out.css"></head><body>' +
-            // JobView's own <main> (the `wrap` style), with the "Processing…" line under the heading.
+            // JobView's own <main> (the `wrap` style). The page's "Processing…" line is JobProgress's,
+            // under the heading (design audit #8 dropped JobView's own second one).
             '<main style="max-width:960px;margin:0 auto;padding:48px var(--sl-gutter,16px) 96px;font-family:var(--font-sans);display:flex;flex-direction:column;align-items:center;gap:28px">' +
-            '<div id="root" style="display:contents"></div><p style="margin:-16px 0 0">Processing…</p></main>' +
+            '<div id="root" style="display:contents"></div></main>' +
             `<script>window.__job=${JSON.stringify(c.job)};</script><script src="/out.js"></script></body></html>` });
         if (u.pathname === '/out.js') return route.fulfill({ contentType: 'text/javascript', body: built.js });
         if (u.pathname === '/out.css') return route.fulfill({ contentType: 'text/css', body: built.css });
@@ -112,7 +113,8 @@ for (const [w, h] of VIEWPORTS) {
         if (m.ink.l < -E || m.ink.r > m.vw + E) f.push(`${tag}: heading text ${m.ink.l.toFixed(1)}–${m.ink.r.toFixed(1)} runs off the ${m.vw}px viewport`);
         if (m.over > 0) f.push(`${tag}: heading overflows its own box by ${m.over}px`);
         if (m.docOver > 0) f.push(`${tag}: the page scrolls sideways by ${m.docOver}px`);
-        if (c.noUrl && /https?:|\/\/|www\.|\?/.test(m.text)) f.push(`${tag}: the heading shows a URL: "${m.text}"`);
+        if (c.noUrl && /https?:|\/\/|www\.|\?|dQw4w9WgXcQ|·/.test(m.text)) f.push(`${tag}: the heading shows a URL or a video ID: "${m.text}"`);
+        if (c.noUrl && m.text !== 'YouTube song') f.push(`${tag}: a titleless YouTube link is headed "${m.text}", not "YouTube song"`);
         if (!m.text.trim()) f.push(`${tag}: the heading is empty`);
         assert.deepEqual(errors, [], 'the page threw');
       } finally {

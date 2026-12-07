@@ -37,6 +37,7 @@ const js = toJs(read('src/app/jobs/[id]/JobView.tsx'))
   .replace(/from ['"]@\/lib\/error-copy['"]/g, `from '${put('error-copy.mjs', toJs(read('src/lib/error-copy.ts')))}'`)
   .replace(/from ['"]@\/lib\/input-trim['"]/g, `from '${put('input-trim.mjs', toJs(read('src/lib/input-trim.ts')))}'`)
   .replace(/from ['"]@\/lib\/job-label['"]/g, `from '${put('job-label.mjs', toJs(read('src/lib/job-label.ts')))}'`)
+  .replace(/from ['"]@\/lib\/job-retry-info['"]/g, `from '${put('job-retry-info.mjs', toJs(read('src/lib/job-retry-info.ts')))}'`)
   .replace(/from ['"]@\/components\/ProcessingHeading['"]/g, `from '${el('ProcessingHeading', 'heading')}'`)
   .replace(/from ['"]@\/lib\/demo-catalog['"]/g, `from '${put('demo-catalog.mjs', toJs(read('src/lib/demo-catalog.ts')))}'`);
 writeFileSync(join(dir, 'JobView.mjs'), js);

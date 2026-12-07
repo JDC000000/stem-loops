@@ -32,7 +32,7 @@ import {
 import { hasSessionCookie } from '@/components/chrome/SignedInNav';
 import { MAX_TRACK_SEC, PLAYABLE_STEMS } from '@/lib/play/types';
 import { isFinalStartRefusal, startRefusalMessage } from '@/lib/error-copy';
-import { UPLOAD_SIGN_IN_HREF, UPLOAD_SIGN_IN_PROMPT, isUploadSignInRefusal } from '@/lib/upload-auth';
+import { LINK_SIGN_IN_AGAIN, UPLOAD_SIGN_IN_HREF, UPLOAD_SIGN_IN_PROMPT, isUploadSignInRefusal } from '@/lib/upload-auth';
 import { Ic } from './Icons';
 
 const MAX_TRACK_MIN = Math.floor(MAX_TRACK_SEC / 60);
@@ -138,7 +138,7 @@ class ApiError extends Error {
   }
 }
 
-/** #836: the server answered 401 AUTH_REQUIRED to an upload: the caller is signed out (the session ended). */
+/** #836 / #841 r2: the server answered 401 AUTH_REQUIRED to an upload or a link: the caller is signed out (the session ended). */
 class SignInRequired extends Error {}
 
 // "5 MB" / "200 MB" (no ".0"); one decimal under 10 MB.
@@ -405,7 +405,13 @@ export function ToolForm({ deps = browserDeps }: { deps?: ToolFormDeps } = {}) {
       return true;
     } catch (e) {
       if (e instanceof SignInRequired) {
-        showSignIn();
+        // A file: the upload sign-in prompt. A link (#841 round 2): not the file prompt; say the
+        // session ended and keep the link, so Try again runs the sign-in-first link flow.
+        if (isFile) showSignIn();
+        else {
+          setPhase({ kind: 'failed', head: LINK_SIGN_IN_AGAIN[0], body: LINK_SIGN_IN_AGAIN[1] });
+          focusNext.current = 'cta';
+        }
         return false;
       }
       setPhase({

@@ -2,17 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { randomUUID } from 'crypto';
 import * as Sentry from '@sentry/nextjs';
 import { db } from '@/lib/db';
-import {
-  anonJobCapsWhere,
-  lockAnonIp,
-  anonJobDailyCap,
-  anonJobMaxInFlight,
-  checkAdmission,
-  checkAnonJobCaps,
-  IN_FLIGHT_STATUSES,
-  RATE_LIMIT,
-  RATE_WINDOW_MS,
-} from '@/lib/admission';
+import { checkAdmission, RATE_LIMIT, RATE_WINDOW_MS } from '@/lib/admission';
 import { clientIpHashOf } from '@/lib/client-ip';
 import { canonicalizeYoutubeUrl } from '@/lib/youtube-url';
 import { isValidUploadKey } from '@/lib/upload';
@@ -440,96 +430,11 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const url = bodyObj.url;
-    const stems = bodyObj.stems;
-    const loop_length_bars = bodyObj.loop_length_bars;
-
-    if (!url || typeof url !== 'string') {
-      return NextResponse.json({ error_code: 'DOWNLOAD_INVALID_URL', message: 'url is required' }, { status: 400 });
-    }
-    // QA fix (P2/UX #3 + P3 #5): canonicalize + require an actual video id, and accept
-    // Shorts/Music/live/embed links, not just /watch and bare youtu.be/. The worker's
-    // SSRF allowlist (downloader/__init__.py) already accepts any youtube.com/youtu.be
-    // path, so this only widens web-layer *validation* — no new server-side attack
-    // surface. Persisting the canonicalized form (not the raw pasted url) also strips
-    // tracking params before the row ever exists.
-    const canonicalUrl = canonicalizeYoutubeUrl(url);
-    if (!canonicalUrl) {
-      return NextResponse.json(
-        { error_code: 'DOWNLOAD_INVALID_URL', message: 'That doesn’t look like a YouTube video link. Paste a full youtube.com or youtu.be link.' },
-        { status: 400 }
-      );
-    }
-    const bars = (loop_length_bars as number | undefined) ?? 4;
-    if (!VALID_BARS.has(bars)) {
-      return NextResponse.json(
-        { error_code: 'DOWNLOAD_INVALID_URL', message: 'loop_length_bars must be 1, 2, 4, or 8' },
-        { status: 400 }
-      );
-    }
-    // QA fix (P2 #2): the youtube branch never validated `stems` against VALID_STEMS —
-    // {"stems":["piano","banana"]} was persisted and handed to the worker. Mirror the
-    // upload branch's check exactly.
-    if (
-      stems !== undefined &&
-      (!Array.isArray(stems) ||
-        stems.length === 0 ||
-        !stems.every((s: unknown) => VALID_STEMS.has(s as string)) ||
-        new Set(stems).size !== stems.length)
-    ) {
-      return NextResponse.json(
-        { error_code: 'DOWNLOAD_INVALID_URL', message: 'stems must be a non-empty list of supported stems.' },
-        { status: 400 }
-      );
-    }
-
-    // Per-IP admission (anonymous users have no entitlement, trial or quota gate).
-    const clientIpHash = clientIpHashOf(request);
-    const adm = await checkAdmission(clientIpHash);
-    if (!adm.allowed) {
-      // B8: global capacity is NOT the client's fault — 503 + Retry-After and its own copy.
-      if (adm.error_code === 'AT_CAPACITY') {
-        return NextResponse.json(
-          { error_code: adm.error_code, message: adm.message },
-          { status: 503, headers: { 'Retry-After': String(adm.retry_after_s) } },
-        );
-      }
-      return NextResponse.json({ error_code: adm.error_code, message: adm.message }, { status: 429 });
-    }
-    // B-03: signed-out jobs — say WHICH per-IP cap was hit. The locked INSERT below is what
-    // enforces it; this read only picks the sentence.
-    const anon = await checkAnonJobCaps(clientIpHash);
-    if (!anon.allowed) {
-      return NextResponse.json({ error_code: anon.error_code, message: anon.message }, { status: 429 });
-    }
-
-    const id = randomUUID();
-    const requestedStems = Array.isArray(stems) && stems.length ? stems : DEFAULT_STEMS;
-
-    // B-03: the per-IP in-flight (2) and daily (10) caps for signed-out jobs are in the same
-    // WHERE as the per-minute window (lib/admission.ts anonJobCapsWhere). Burst-safe ONLY
-    // because the signed-out INSERT below runs after lockAnonIp() in its own transaction.
-    const ANON_INSERT_SQL = `INSERT INTO jobs (id, youtube_url, requested_stems, loop_length_bars, status, client_ip_hash, client_fingerprint)
-           SELECT $1, $2, $3, $4, 'queued', $5, ''
-           WHERE (SELECT COUNT(*) FROM jobs WHERE client_ip_hash = $5
-                  AND created_at >= NOW() - ($6::int * INTERVAL '1 millisecond')) < $7
-             AND ${anonJobCapsWhere('$5', '$8', '$9', '$10')}
-           RETURNING id`;
-
-    const inserted = await db.tx(async (client) => {
-      // MF-1: serialise signed-out INSERTs per IP, then insert in a fresh statement.
-      await lockAnonIp(client, clientIpHash);
-      return client.query(
-        ANON_INSERT_SQL,
-        [id, canonicalUrl, requestedStems, bars, clientIpHash, RATE_WINDOW_MS, RATE_LIMIT,
-         IN_FLIGHT_STATUSES, anonJobMaxInFlight(), anonJobDailyCap()],
-      );
-    });
-    if (!inserted.rowCount) {
-      return NextResponse.json({ error_code: 'RATE_LIMITED', message: RATE_LIMIT_MSG }, { status: 429 });
-    }
-
-    return NextResponse.json({ id, status: 'queued' }, { status: 201 });
+    // #841 round 2 (Jon, 2026-12-07): song links require sign-in too. With links on, a
+    // signed-out link job is refused HERE, before validation, admission, the per-IP caps or any
+    // INSERT, so no jobs row can exist for it (the home form already signs a visitor in first;
+    // this closes a direct API call). Same 401 code as a signed-out upload (lib/upload-auth.ts).
+    return NextResponse.json({ error_code: 'AUTH_REQUIRED', message: 'Sign in to add a song link.' }, { status: 401 });
   } catch (err) {
     // This try/catch swallows the error into a clean 500 JSON response (PRD §6.1 — no
     // stack trace in the response body), which means it never reaches Next.js's own

@@ -35,8 +35,8 @@ export default function PrivacyPage() {
 
             <h2>The short version</h2>
             <p>
-              No ads, no tracking cookies, nothing sold. You can start a job without an account, but you need one to open the
-              player with your own songs and reach your results. The demo songs open without signing in.{' '}
+              No ads, no tracking cookies, nothing sold. You need a free account to start a job, to open the
+              player with your own songs and to reach your results. The demo songs open without signing in.{' '}
               {chords
                 ? 'Your audio goes to two outside services to be processed — one to split it into stems, one to estimate the chords — and both are named below.'
                 : 'Your audio goes to outside services to be processed, and every one of them is named below.'}{' '}
@@ -186,7 +186,8 @@ export default function PrivacyPage() {
 
             <h2>Links to jobs</h2>
             <p>
-              A job you start without an account is protected only by its link: anyone holding the link can fetch its audio
+              Since December 2026 every job is started from an account. A job started without an account before then is
+              protected only by its link: anyone holding the link can fetch its audio
               and stems, with no account at all, until the job is deleted. So don’t share a link you want to keep private.
             </p>
             <p>

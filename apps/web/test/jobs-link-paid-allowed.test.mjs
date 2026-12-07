@@ -432,17 +432,16 @@ test('free, gate refusal is ignored (existing fall-through behaviour holds)', as
 
 // ── Anonymous ──────────────────────────────────────────────────────────────
 
-test('anonymous -> allowed, entitlement guard not called, no metering', async () => {
+test('anonymous -> 401 AUTH_REQUIRED (#841 r2), entitlement guard not called, no metering, no SQL', async () => {
   const { res, calls } = await postLink({ user: null });
-  assert.equal(res.status, 201);
+  assert.equal(res.status, 401);
+  assert.equal(res.body.error_code, 'AUTH_REQUIRED');
   assert.equal(count(calls, 'enforceEntitlement'), 0);
   assert.equal(count(calls, 'getEntitlementSnapshot'), 0);
   for (const fn of ['bumpJobsUsed', 'bumpJobsUsedWithinQuota', 'consumeTrial', 'consumeCredit']) {
     assert.equal(count(calls, fn), 0, fn);
   }
-  // PR #300 MF-1: the signed-out INSERT runs inside a tx after the per-IP advisory lock
-  // (lockAnonIp is stubbed here), so it is ONE tx query and no bare db.query.
-  assert.equal(count(calls, 'db.tx.query'), 1, 'one capped anon INSERT, inside the per-IP-locked tx');
+  assert.equal(count(calls, 'db.tx.query'), 0, 'no signed-out INSERT');
   assert.equal(count(calls, 'db.query'), 0);
 });
 
@@ -506,9 +505,9 @@ test('free link refused at the cap records nothing (nothing was spent)', async (
   assert.equal(debits(calls).length, 0);
 });
 
-test('anonymous link job records nothing (it spends no allowance)', async () => {
+test('anonymous link job is refused (401) and records nothing', async () => {
   const { res, calls } = await postLink({ user: null });
-  assert.equal(res.status, 201);
+  assert.equal(res.status, 401);
   assert.equal(debits(calls).length, 0);
 });
 
@@ -526,4 +525,15 @@ test('migration 042 not applied: the link job is still created (201) and Sentry 
   assert.equal(res.status, 201);
   const reports = calls.filter((c) => c.fn === 'Sentry.captureException' && /migration 042/.test(c.message));
   assert.equal(reports.length, 1);
+});
+
+// #841 R1 review B2 (mutant M10): the signed-in UPLOAD branch keeps its burst guard.
+test('signed-in upload over the burst limit -> 429 with Retry-After, before any INSERT or charge', async () => {
+  const mod = await loadRoute({ user: USER, entitlements: { planCode: 'pro' }, rateLimit: { burst: true } });
+  const res = await mod.POST(makeReq({ jobId: JOB_ID, uploadKey: UPLOAD_KEY, loop_length_bars: 4 }));
+  assert.equal(res.status, 429);
+  assert.equal(res.headers.get('Retry-After'), '60');
+  const calls = globalThis.__calls;
+  assert.equal(count(calls, 'checkBurstLimit'), 1);
+  for (const fn of ['db.tx.query', 'consumeCredit', 'bumpJobsUsed', 'bumpJobsUsedWithinQuota']) assert.equal(count(calls, fn), 0, fn);
 });

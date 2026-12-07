@@ -311,13 +311,14 @@ test('(a) two concurrent pastes of one URL (both past findExisting) → 1 job, 1
   assert.equal(S().log.filter((n) => n === 'bumpJobsUsedWithinQuota').length, 1, 'one allowance unit');
 });
 
-test('anonymous paste: unchanged — no live-job lookup, no link-dedupe lock', async () => {
+test('anonymous paste (#841 r2): 401 AUTH_REQUIRED — no live-job lookup, no lock, no INSERT', async () => {
   reset({ user: null });
   const r = await paste();
-  assert.equal(r.status, 201);
+  assert.equal(r.status, 401);
+  assert.equal(r.body.error_code, 'AUTH_REQUIRED');
   assert.deepEqual(S().lookups, []);
   assert.deepEqual(S().locks, []);
-  assert.ok(S().log.includes('lockAnonIp'));
+  assert.ok(!S().log.includes('lockAnonIp'));
 });
 
 test('pasteHooks is passed on the signed-in LINK branch only (upload / anonymous code untouched)', () => {

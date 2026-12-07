@@ -39,6 +39,26 @@ test('server: both routes refuse a signed-out upload with the lib/upload-auth.ts
   assert.doesNotMatch(jobs, /hasAnonPresign|anonPresignedWhere|presignRecordKey/, 'no signed-out upload INSERT is left');
 });
 
+// #841 round 2 (Jon, 2026-12-07): song links require sign-in too.
+test('server: a signed-out LINK job is 401 AUTH_REQUIRED with the lib/upload-auth.ts sentence, before anything else (links on)', () => {
+  assert.equal(auth.LINK_SIGN_IN_MSG, 'Sign in to add a song link.');
+  const jobs = src('app/api/jobs/route.ts');
+  const tail = jobs.slice(jobs.indexOf('// Signed out from here on.'));
+  const LINK_BODY = `{ error_code: '${auth.UPLOAD_AUTH_REQUIRED}', message: '${auth.LINK_SIGN_IN_MSG}' }`;
+  // The flag gate (403, links paused) and then the 401 are the ONLY statements of the
+  // signed-out tail: no validation, admission, per-IP cap or INSERT can follow.
+  const code = tail.slice(0, tail.indexOf('} catch (err) {')).split('\n')
+    .filter((l) => !l.trim().startsWith('//')).join(' ').replace(/\s+/g, ' ').trim();
+  assert.equal(
+    code,
+    "if (process.env.ALLOW_YOUTUBE_INPUT !== 'true') { return NextResponse.json( " +
+      "{ error_code: 'DOWNLOAD_INVALID_URL', message: 'YouTube links are paused right now. Upload the audio file instead.' }, " +
+      `{ status: 403 } ); } return NextResponse.json(${LINK_BODY}, { status: 401 });`,
+  );
+  assert.doesNotMatch(jobs, /checkAnonJobCaps|lockAnonIp|anonJobCapsWhere|anonJobDailyCap|anonJobMaxInFlight/, 'no signed-out link INSERT is left');
+  assert.equal((jobs.match(/INSERT INTO jobs/g) ?? []).length, 1, 'only the signed-in upload INSERT is in the route');
+});
+
 test('isUploadSignInRefusal: only a 401 carrying AUTH_REQUIRED', () => {
   assert.equal(auth.isUploadSignInRefusal(401, { error_code: 'AUTH_REQUIRED' }), true);
   assert.equal(auth.isUploadSignInRefusal(403, { error_code: 'AUTH_REQUIRED' }), false);
@@ -111,7 +131,7 @@ async function submitFile({ cookie, me = 200, uploads = 'hold' }) {
 
 const PROMPT = auth.UPLOAD_SIGN_IN_PROMPT;
 
-test('signed out (no session cookie): nothing is sent; the sign-in prompt shows, focused, linking back', async () => {
+test('signed out (no session cookie): nothing is sent; the sign-in prompt shows, linking back (focus not asserted: happy-dom, see Residue)', async () => {
   const r = await submitFile({ cookie: false });
   assert.deepEqual(r.seen, [], 'no /api/auth/me, no /api/uploads, no /api/jobs, no navigation');
   assert.ok(r.msg.includes(PROMPT[0]) && r.msg.includes(PROMPT[1]), r.msg);

@@ -265,15 +265,16 @@ test('POST /api/jobs (upload) at global capacity → 503, Retry-After: 120, AT_C
   assert.deepEqual(globalThis.__b8.inserted, [], 'refused before the INSERT');
 });
 
-test('POST /api/jobs (link) at global capacity → same 503 contract', async () => {
+// #841 r2 (Jon, 2026-12-07): a signed-out link never reaches admission: 401 AUTH_REQUIRED,
+// even at capacity. (The signed-in link path's 503 is lib/jobs/create-link-job.ts, pinned in
+// create-link-job.test.mjs.)
+test('POST /api/jobs (link) signed out at global capacity → 401 AUTH_REQUIRED, not 503, nothing inserted', async () => {
   process.env.ALLOW_YOUTUBE_INPUT = 'true';
   globalThis.__b8.signedOut = true;
   globalThis.__b8.inFlight = 20;
   const res = await postLinkJob();
-  assert.equal(res.status, 503);
-  assert.equal(res.headers.get('Retry-After'), '120');
-  assert.equal(res.body.error_code, 'AT_CAPACITY');
-  assert.equal(res.body.message, AT_CAP_TEXT());
+  assert.equal(res.status, 401);
+  assert.equal(res.body.error_code, 'AUTH_REQUIRED');
   assert.deepEqual(globalThis.__b8.inserted, []);
 });
 

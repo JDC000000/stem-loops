@@ -12,6 +12,22 @@ export const UPLOAD_AUTH_REQUIRED = 'AUTH_REQUIRED';
 /** The server's sentence for that 401. */
 export const UPLOAD_SIGN_IN_MSG = 'Sign in to upload a file.';
 
+/**
+ * #841 round 2 (Jon, 2026-12-07): song links require sign-in too. The server's sentence for a
+ * signed-out link job (same 401 code). POST /api/jobs spells it inline, pinned by
+ * test/upload-requires-signin.test.mjs.
+ */
+export const LINK_SIGN_IN_MSG = 'Sign in to add a song link.';
+
+/**
+ * The home form's message when a LINK gets that 401 (the session ended after the form checked):
+ * [heading, body]. The link stays in the box; Try again runs the sign-in-first flow.
+ */
+export const LINK_SIGN_IN_AGAIN = [
+  'You’re signed out.',
+  'Tap Try again to sign in. Your link stays in the box and starts when you’re back.',
+] as const;
+
 /** The home form's prompt: [heading, body]. */
 export const UPLOAD_SIGN_IN_PROMPT = [
   'Sign in to upload a file.',
@@ -21,7 +37,7 @@ export const UPLOAD_SIGN_IN_PROMPT = [
 /** /login, set to come back to the home form (a picked file cannot survive the round trip). */
 export const UPLOAD_SIGN_IN_HREF = `/login?return_to=${encodeURIComponent('/#tool')}`;
 
-/** True for the 401 a signed-out upload gets. */
+/** True for the 401 a signed-out upload (or, since #841 round 2, link) gets. */
 export function isUploadSignInRefusal(status: number, body: unknown): boolean {
   return status === 401 && !!body && typeof body === 'object' && (body as { error_code?: unknown }).error_code === UPLOAD_AUTH_REQUIRED;
 }

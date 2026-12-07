@@ -297,7 +297,9 @@ class GateWiring(unittest.TestCase):
             put_log = os.path.join(t, "put.log"); cnt = os.path.join(t, "cnt")
             shim = shim_bin(t, '''  *PUT*) echo "$a" >"$SHIM_PUT"; [ -n "$SHIM_PUTFAIL" ] && { echo "HTTP 422 boom" >&2; exit 1; }; echo "${SHIM_PUTOUT-merged=true sha=abc}";;
   *merged_at*) [ -n "$SHIM_MAFAIL" ] && exit 1; echo "${SHIM_MA:-2026-11-23T00:00:00Z JDC000000}";;
-  *rules/branches/v3/main*) echo "rules" >>"$SHIM_CNT.rules"; case "${SHIM_MQ:-true}" in fail) echo "HTTP 403" >&2; exit 1;; empty) ;; *) echo "${SHIM_MQ:-true}";; esac;;
+  *rules/branches/v3/main*) echo "rules" >>"$SHIM_CNT.rules"; rj='[{"type":"deletion"},{"type":"merge_queue"},{"type":"pull_request"}]'
+    case "${SHIM_MQ:-true}" in fail) echo "HTTP 403" >&2; exit 1;; empty) exit 0;; false) rj='[{"type":"deletion"},{"type":"pull_request"}]';; esac
+    j=""; p=""; for x in "$@"; do [ "$p" = --jq ] && j=$x; p=$x; done; printf '%s' "$rj" | jq -r "$j";;   # the gate's own jq on a ruleset
   *branches/*) n=$(cat "$SHIM_CNT" 2>/dev/null || echo 0); echo $((n+1)) >"$SHIM_CNT"
     if [ "$n" -ge 1 ] && [ -n "$SHIM_BRERR" ]; then echo "HTTP 502" >&2; exit 1; fi
     if [ "$n" -ge 1 ] && [ -n "$SHIM_MOVED" ]; then echo "$SHIM_MOVED"; else echo "$SHIM_MAIN"; fi;;

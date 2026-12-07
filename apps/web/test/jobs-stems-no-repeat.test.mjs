@@ -1,6 +1,6 @@
 // #726: POST /api/jobs refuses a `stems` list that repeats a name (so, with six supported names,
 // a list longer than six), on all three branches that store requested_stems:
-//   • upload (signed in and signed out)   → UPLOAD_INVALID
+//   • upload (signed in; signed out is 401 since #836) → UPLOAD_INVALID
 //   • signed-out link                      → DOWNLOAD_INVALID_URL
 //   • signed-in link (lib/jobs/create-link-job.ts) → DOWNLOAD_INVALID_URL
 // The refusal comes BEFORE entitlement / burst / admission / INSERT. A valid list is stored as
@@ -103,13 +103,12 @@ async function post(body, { signedIn = false } = {}) {
 }
 
 const BRANCHES = [
-  { name: 'upload, signed out', code: 'UPLOAD_INVALID', signedIn: false, body: (stems) => ({ jobId: JOB_ID, uploadKey: UPLOAD_KEY, stems }) },
+  // #836 / #841 r2: a signed-out upload OR link is a 401 AUTH_REQUIRED before stems are read (test/upload-requires-signin.test.mjs).
   { name: 'upload, signed in', code: 'UPLOAD_INVALID', signedIn: true, body: (stems) => ({ jobId: JOB_ID, uploadKey: UPLOAD_KEY, stems }) },
-  { name: 'link, signed out', code: 'DOWNLOAD_INVALID_URL', signedIn: false, body: (stems) => ({ url: URL_OK, stems }) },
   { name: 'link, signed in', code: 'DOWNLOAD_INVALID_URL', signedIn: true, body: (stems) => ({ url: URL_OK, stems }) },
 ];
-// Insert parameter index of requested_stems: upload INSERT $4 → params[3]; signed-out link
-// INSERT $3 → params[2]; signed-in link INSERT puts stems at params[2].
+// Insert parameter index of requested_stems: upload INSERT $4 → params[3]; signed-in link
+// INSERT puts stems at params[2].
 const stemsOf = (b, p) => (b.name.startsWith('upload') ? p[3] : p[2]);
 
 const REPEATS = [
@@ -163,3 +162,14 @@ for (const b of BRANCHES) {
     }
   });
 }
+
+// #841 r2 (Jon, 2026-12-07): a signed-out link is 401 AUTH_REQUIRED before stems are even read.
+test('link, signed out: 401 AUTH_REQUIRED whatever the stems, nothing logged or inserted', async () => {
+  for (const stems of [undefined, SIX, ['drums', 'drums'], ['piano'], 'drums']) {
+    const res = await post({ url: URL_OK, stems }, { signedIn: false });
+    assert.equal(res.status, 401, JSON.stringify(stems));
+    assert.deepEqual(res.body, { error_code: 'AUTH_REQUIRED', message: 'Sign in to add a song link.' });
+    assert.deepEqual(S().log, []);
+    assert.equal(S().inserts.length, 0);
+  }
+});

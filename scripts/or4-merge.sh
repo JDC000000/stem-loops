@@ -1,5 +1,14 @@
 #!/usr/bin/env bash
-# or4-merge.sh <pr> <review-file> <reviewed-sha> [<review-file-2>] — OR-4 gate v3.7 (S21): ONE gate for 19A and 19B.
+# or4-merge.sh <pr> <review-file> <reviewed-sha> [<review-file-2>] — OR-4 gate v3.8 (S21): ONE gate for 19A and 19B.
+# v3.8 (2026-12-06, 26A MQ3, Merge flow v1.0 R2, Jon LEDGER-26B row 58): with MERGE_MODE=queue the behind guard (v3.5 overlap_gate:
+#   ALLOW_BEHIND, protected/money must be 0 behind, <= MAX_BEHIND, overlap/hot/coupled, main deletions/renames) is replaced by
+#   queue_behind: any NUMERIC behind_by passes (a non-numeric / unreadable compare still FAILS), because GitHub's merge queue tests the
+#   PR against the latest v3/main (plus the PRs ahead of it) before it merges. Everything else runs unchanged in queue mode, incl. the
+#   snapshot pin, patch-id identity, reviews/SCORES/money, JON_ROW, checks, statuses and the pre-PUT main re-check. MERGE_MODE unset or
+#   rest: the behind guard is exactly v3.5-v3.7 (no change). session-merge.sh v2.3 passes MERGE_MODE to every gate run.
+#   v3.8 R1 fix (PR #827, fable B2): in queue mode the gate first reads the v3/main ruleset (REST rules/branches/v3/main,
+#   any(.[]; .type=="merge_queue")); queue_behind is taken only when that is `true`. A ruleset without a merge_queue rule, or an
+#   unreadable one, runs overlap_gate exactly as in rest mode AND fails the run (no ccr/auto_merge without a merge queue: fail closed).
 # v3.7 (2026-12-05, 26A R2b MQ2, Jon LEDGER-26B row 16; no check removed or loosened): MERGE_MODE=rest|queue (unset = rest; anything else
 #   FAILS before any network call). queue: every check and the pre-PUT main re-check run as before, then instead of the REST PUT merge the
 #   gate enables auto-merge (PUT pulls/<pr>/ccr/auto_merge -f merge_method=squash; GitHub's merge queue merges) and exits 0 = ENQUEUED,
@@ -210,6 +219,12 @@ overlap_gate() {
   overlap_decision "$bb" "$pf" "$ml" "$dl" "$pp"; rc=$?
   rm -f "$ml" ${dl:+"$dl"}; return $rc
 }
+# queue_behind <behind_by>: v3.8 R2, the MERGE_MODE=queue behind rule: any numeric behind_by passes (the merge queue tests against the
+# latest v3/main); anything else FAILS (fail closed). rc 0 = pass.
+queue_behind() {
+  [[ "${1:-}" =~ ^[0-9]+$ ]] || { echo "FAIL: behind_by not numeric (${1:-}); compare unreadable (fail closed)"; return 1; }
+  echo "behind_by=$1 (MERGE_MODE=queue: the merge queue tests against the latest v3/main; Merge flow R2) -> ok"
+}
 # replace_check <repo>: #384 I2. rc 1 (FAIL) if the clone has any replace ref, or if listing them fails.
 replace_check() {
   local r; r=$(git -C "$1" replace -l 2>/dev/null) || { echo "FAIL: cannot list git replace refs (fail closed)"; return 1; }
@@ -283,7 +298,11 @@ protected_decision "$l" "$T" "$prot" "$PR" || fail=1
 # v3.5: behind guard (v3.4 overlap/hot ∪ v3.4-R2 ALLOW_BEHIND/protected/≤5/coupled/deletions); see overlap_decision.
 pp=1; is_protected_pr "$l" "$T" "$prot" || pp=0
 review_pair_decision "$pp" "$pm" "$REVIEW" "$REVIEW2" "$REVIEWED" || fail=1
-overlap_gate "$REPO" "$mb" "$bb" "$fl" "$pp" || fail=1
+mq=""; if [ "${MERGE_MODE:-rest}" = queue ]; then   # v3.8 R1 (fable B2): queue mode needs a merge_queue rule on v3/main; rest: no read
+  mq=$(gh api "$R/rules/branches/v3/main" --jq 'any(.[]; .type=="merge_queue")' 2>/dev/null) || mq=""
+  [ "$mq" = true ] || { echo "FAIL: MERGE_MODE=queue but the v3/main ruleset has no merge_queue rule (or is unreadable: '$mq'); fail closed"; fail=1; }; fi
+if [ "${MERGE_MODE:-rest}" = queue ] && [ "$mq" = true ]; then queue_behind "$bb" || fail=1   # v3.8 R2: queue mode only
+else overlap_gate "$REPO" "$mb" "$bb" "$fl" "$pp" || fail=1; fi
 n=$(gh api "$R/commits/$H/check-runs?per_page=100" --jq '[.check_runs[]|select(.conclusion!="success" and .conclusion!="skipped")]|length')
 [ "$n" = 0 ] || { echo "FAIL: $n checks not success/skipped"; fail=1; }
 t=$(gh api "$R/commits/$H/check-runs?per_page=100" --jq '.total_count'); [ "${t:-0}" -ge 10 ] || { echo "FAIL: only ${t:-0} check-runs registered (need ≥10)"; fail=1; }

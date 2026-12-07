@@ -1,5 +1,28 @@
 #!/usr/bin/env bash
-# session-merge.sh v2.2.2 (2026-12-05, 26A, R2b MQ2 + R1/R2 fixes; Jon approved R2b option (a) GitHub merge queue, LEDGER-26B row 16): opt-in
+# session-merge.sh v2.3 (2026-12-06, 26A, MQ3: Merge flow v1.0 R2 + R4, Jon approved R1-R6 on 2026-12-06, LEDGER-26B row 58; AGENTS.md
+#   "Merge flow v1.0"). Two changes, nothing else:
+#   R2 (MERGE_MODE=queue only): no 0-behind requirement and no update-branch. The run reads the PR head without the v3/main compare,
+#     skips the "behind after the base wait" check (v2.2.2 exit 5) and `prepare` skips its compare + update-branch too (the merge queue
+#     tests each PR against the latest v3/main). MERGE_MODE=rest (the default) keeps both exactly as in v2.2.2. Every gate run gets
+#     MERGE_MODE explicitly (queue: both DRY_RUNs; rest: the DRY_RUN and the real run): gate v3.8 (or4-merge.sh, same PR) then accepts
+#     any numeric behind_by in queue mode and keeps its v3.5 behind guard in rest mode. The gate is fetched from v3/main, so the queue
+#     waiver is live once this PR is on v3/main. `prepare` now validates MERGE_MODE as the merge run does (exit 2).
+#   R4 (both modes): the DEPLOY slots (DEPLOY_SLOTS) and another session's posted DEPLOY line refuse only a WORKER-class PR. A PR is
+#     worker class when any file of its FULL changed-file list (REST pulls/<pr>/files, per_page=100, every page until a short page) is
+#     under apps/worker/ (AGENTS.md R4) or is a root lockfile (WORKER_RE; 26A addition, stricter than R4), by filename and, for a rename, by
+#     previous_filename too (renames into AND out of apps/worker/ count). Fail closed = worker: a page read error, a page that is not a
+#     list of objects with a string filename (or a "renamed" entry without a string previous_filename), 30 full pages (the files API
+#     lists at most 3000 files), and, at the pre-gate re-read, a listed count that is not the PR's changed_files or a PR head that is
+#     not the checked head. The list is read twice: before the claim (also feeds the freeze check from the same page 1, same rule as
+#     v2.2.2) and right before the pre-gate window re-check; the second read can only RAISE the class (web → worker), never lower it.
+#     That ONE class is used by every slot / DEPLOY check: the claim, the pre-gate re-check, the queue enqueue check and every queue
+#     poll. Web/docs/scripts-only PRs ignore DEPLOY slots and posted DEPLOY lines; PROTOCOL_VALID_TO, the freeze, another session's live
+#     CLAIM, the unread-note guard and main-CI gates still apply to every PR. No new exit code: a refused slot is still exit 3.
+#   v2.3 R1 fixes (PR #827 round 1): MERGE_MODE=queue (run and `prepare`) first reads the v3/main ruleset ONCE (REST
+#     rules/branches/v3/main, `any(.[]; .type=="merge_queue")`); no merge_queue rule → exit 2, ruleset unreadable → exit 11, both before
+#     any claim, un-draft, update-branch waiver or ccr/auto_merge (fail closed: R2 needs R1 in force; fable B2). The gate (v3.8) applies
+#     the same check. Root lockfiles in WORKER_RE are a 26A addition, stricter than AGENTS.md R4 (which names only apps/worker/**).
+# v2.2.2 (2026-12-05, 26A, R2b MQ2 + R1/R2 fixes; Jon approved R2b option (a) GitHub merge queue, LEDGER-26B row 16): opt-in
 #   MERGE_MODE=queue (default MERGE_MODE=rest = v2.1 behaviour, byte-for-byte the same calls). In queue mode every v2.1 pre-merge step runs
 #   unchanged (claim, ACK guard, PR CI, base gate, DRY_RUN of the canonical gate = reviews/SCORES/money bar, patch-id identity, JON_ROW,
 #   protected paths; deploy slots, v3/main TOCTOU re-read); then, INSTEAD of the gate's real run (its REST PUT merge), the gate runs a
@@ -51,8 +74,8 @@
 # sha256 fd91a6a5…c45c0a) with the #414 protocol made symmetric and an unread-note ACK guard. Run it in the FOREGROUND.
 # Usage: SESSION_TAG=23A|23B session-merge.sh <pr> <reviewed_sha_full> <review-1.md> <review-2.md>
 #        SESSION_TAG=23A|23B session-merge.sh prepare <pr> <reviewed_sha_full>   (v2.0: no claim, no #414 read/post, no un-draft, no gate;
-#          update-branch if behind, wait for PR CI; exit 0 green, 5 update-branch / head is not the reviewed sha or a descendant, 6 PR CI,
-#          11 GitHub unreadable)
+#          update-branch if behind (v2.3: MERGE_MODE=rest only; queue: no compare, no update-branch), wait for PR CI; exit 0 green,
+#          2 usage (incl. a bad MERGE_MODE, v2.3), 5 update-branch / head is not the reviewed sha or a descendant, 6 PR CI, 11 GitHub unreadable)
 #        SESSION_TAG=23A|23B session-merge.sh watch <sha_full>   (v2.0: wait for that commit's CI, append it to $BASE/mainci.log, post
 #          one MAINCI line on #414; exit 0 green, 9 RED, 10 unknown/timeout, 11 MAINCI post failed. The merge run starts it detached.)
 #        SESSION_TAG=23A|23B session-merge.sh ack <comment-id>…      (orchestrators only: posts ONE "ACK <tag> <id>,<id>…" line on #414;
@@ -70,6 +93,7 @@
 # Tags: 23A/23B-style or Jon ("DEPLOY Jon <sha7> until …" ended by "RELEASE DEPLOY Jon …" or "RELEASE Jon …"). Untagged CLAIM/DEPLOY
 #   lines count as another session's and last until their "until"; a RELEASE without a session tag releases nothing.
 # Protocol (see the CONFIG section): an A or a B session may claim at any time (v1.5), but refuses a window touching a DEPLOY slot and another session's live CLAIM/DEPLOY
+#   (v2.3 R4: the DEPLOY slot and a live DEPLOY line refuse only a worker-class PR; a live CLAIM refuses every PR)
 #   (live until its "until", or 40 min after posting if none; 120 min if the "until" cannot be parsed — fail closed) unless that
 #   session posted a later RELEASE. Freeze: any session's PR with an apps/ or packages/ file or a root lockfile (FROZEN_RE), from FREEZE_AT until FREEZE_END, unless BLOCKER= is set.
 # Shared files (v1.1): before claiming, prints "WARNING: open PR #N also changes: <files>" for every other open PR sharing a changed file
@@ -82,10 +106,12 @@
 #   (a) the head's GitHub check-runs have a completed non-success/skipped/neutral run, (b) the latest MAINCI record (#414 two-page window +
 #   $BASE/mainci.log, merged by time) for the head says RED, or (c) the latest MAINCI record of any sha says RED and the head is not green.
 #   A later MAINCI green for the same sha clears (b): after a runner-error re-run turns green, run `watch <head sha>` once.
-# Exit: 0 merged; main CI watch started in the background (fg: AND main CI all green) (ack/prepare/watch: done) · 2 usage · 3 window busy / blocked by protocol or freeze · 4 un-draft refused ·
-#   5 update-branch · 6 PR CI not green · 7 DRY_RUN fail or gate fetch failed · 8 merge failed · 9 main CI RED after merge (STOP ALL
+# Exit: 0 merged; main CI watch started in the background (fg: AND main CI all green) (ack/prepare/watch: done) · 2 usage (v2.3: also
+#   MERGE_MODE=queue while the v3/main ruleset has no merge_queue rule) · 3 window busy / blocked by protocol or freeze
+#   (v2.3: a DEPLOY slot or posted DEPLOY refuses only worker-class PRs) · 4 un-draft refused ·
+#   5 update-branch (v2.3: MERGE_MODE=rest only; never in queue mode) · 6 PR CI not green · 7 DRY_RUN fail or gate fetch failed · 8 merge failed · 9 main CI RED after merge (STOP ALL
 #   MERGES, AGENTS.md M-5; fg/watch only) · 10 main CI unknown/timeout after merge (fg/watch only, or the background watch could not
-#   start) · 11 #414 / v3/main head unreadable or a #414 post failed · 12 merged but our RELEASE post failed (post it by hand) ·
+#   start) · 11 #414 / v3/main head unreadable or a #414 post failed (v2.3: also the v3/main ruleset unreadable in queue mode) · 12 merged but our RELEASE post failed (post it by hand) ·
 #   13 unread NOTE/PROTOCOL/QUEUE on #414 (ACK it first) · 14 (v2.0) v3/main head CI not complete+green at the merge step (pending,
 #   unreadable or wait timed out, REDFIX head not complete, or v3/main moved before the real gate; RELEASEd, not merged: re-run) · 15 (v2.0) v3/main RED: claim refused, or merge step refused after a
 #   RELEASE — STOP ALL MERGES (M-5); only the fix/revert PR runs, with REDFIX=<head sha>. · 16 (v2.2, queue) not merged within
@@ -105,12 +131,13 @@ set -uo pipefail
 # All times UTC, "HH:MM HH:MM" = [start, end) on every day.
 PROTOCOL_ID="PROTOCOL 2026-11-28"
 PROTOCOL_VALID_TO=2026-12-19T00:00:00Z
-DEPLOY_SLOTS=("18:00 18:30" "23:00 23:30")  # DEPLOY slots from 11:00 and 16:00 Vancouver, kept clear for 30 min
+DEPLOY_SLOTS=("18:00 18:30" "23:00 23:30")  # DEPLOY slots from 11:00 and 16:00 Vancouver, kept clear for 30 min (v2.3 R4: of worker-class PRs only)
 FREEZE_AT=2026-11-30T01:00:00Z              # apps/**, packages/** + root lockfile freeze: Sun 2026-11-29 18:00 Vancouver (Jon L12, LEDGER-24A row 67; was 11-27 23:00Z) …
 FREEZE_END=2026-11-30T17:00:00Z             # … ended early at Jon's request, 11-30 09:52 Vancouver, LEDGER-25A row 69 (Mon 10:00 Vancouver; was 12-03T01:00Z): [FREEZE_AT, FREEZE_END)
 CLAIM_SECS=2400                             # a claim lasts 40 min
 CI_WATCH_SECS=2400                          # wait up to 40 min for PR / main CI to complete (Chromium e2e takes 20–25 min)
 DEFAULT_MERGE_MODE=rest                     # v2.2: flip to queue by PR only AFTER Jon enables the merge queue in the v3/main ruleset
+WORKER_RE='^apps/worker/|^(package-lock\.json|pnpm-lock\.yaml|yarn\.lock|uv\.lock|poetry\.lock|requirements[^/]*\.txt)$'   # v2.3 R4: worker class
 # ============================================================================================================
 
 R=JDC000000/stem-loops
@@ -125,6 +152,11 @@ log(){ echo "[$(date -u +%T)] $*"; }
 now(){ date -u +%s; }
 epoch(){ date -u -d "$1" +%s 2>/dev/null; }
 g(){ local o i; for i in 1 2 3 4 5; do o=$(gh api "$@" 2>"$TMP/g.err") && { printf '%s' "$o"; return 0; }; grep -qE 'HTTP 5[0-9][0-9]|No server|timeout' "$TMP/g.err" || { cat "$TMP/g.err" >&2; return 1; }; sleep 15; done; return 1; }
+# v2.3 R1 (fable B2): queue mode only with a merge_queue rule in the v3/main ruleset; read once per run; rc 0 ok, 2 none, 11 unreadable
+mq_rule(){ local mq; mq=$(g repos/$R/rules/branches/v3/main --jq 'any(.[]; .type=="merge_queue")' 2>/dev/null) || mq=""
+  [ -n "$mq" ] || { log "MERGE_MODE=queue refused: v3/main ruleset unreadable (fail closed)"; return 11; }
+  [ "$mq" = true ] || { log "MERGE_MODE=queue refused: the v3/main ruleset has no merge_queue rule (R2 needs R1 in force); use MERGE_MODE=rest"; return 2; }
+  log "v3/main ruleset has a merge_queue rule (MERGE_MODE=queue)"; return 0; }
 # the last two pages of #414 into $TMP/pa.json $TMP/pb.json; pages are ~300 KB: always files, never argv (E2BIG, handover R2)
 PAGES_OK=0   # v2.2.1: 1 only inside one queue poll (queue_check), so its NOTE and MAINCI reads share one read of #414
 pages(){ local n pg; [ "$PAGES_OK" = 1 ] && return 0; n=$(g repos/$R/issues/414 --jq .comments) || return 1; [[ "$n" =~ ^[0-9]+$ ]] || return 1
@@ -213,12 +245,17 @@ fi
 if [ "${1:-}" = prepare ]; then
   { [ $# -eq 3 ] && [[ "$2" =~ ^[0-9]+$ ]] && [[ "$3" =~ ^[0-9a-f]{40}$ ]]; } || { echo "usage: SESSION_TAG=23A|23B $0 prepare <pr> <reviewed_sha_full>"; rm -rf "$TMP"; exit 2; }
   P=$2; RS=$3
+  PM=${MERGE_MODE-$DEFAULT_MERGE_MODE}; [[ "$PM" =~ ^(rest|queue)$ ]] || { echo "MERGE_MODE must be rest or queue"; rm -rf "$TMP"; exit 2; }   # v2.3
+  if [ "$PM" = queue ]; then mq_rule; rc=$?; [ $rc -eq 0 ] || { rm -rf "$TMP"; exit $rc; }; fi   # v2.3 R1 (fable B2)
   H=$(g repos/$R/pulls/$P --jq .head.sha) && [[ "$H" =~ ^[0-9a-f]{40}$ ]] || { log "#$P unreadable"; rm -rf "$TMP"; exit 11; }
   if [ "$H" != "$RS" ]; then st=$(g repos/$R/compare/$RS...$H --jq .status) || { log "compare unreadable"; rm -rf "$TMP"; exit 11; }
     [ "$st" = ahead ] || { log "PR head ${H:0:7} is not the reviewed sha ${RS:0:7} or a descendant of it (compare: $st); nothing done"; rm -rf "$TMP"; exit 5; }; fi
+  if [ "$PM" = queue ]; then log "prepare #$P head ${H:0:7} (MERGE_MODE=queue: no behind check, no update-branch; R2)"   # v2.3 R2
+  else
   B=$(g repos/$R/compare/v3/main...$H --jq .behind_by) || { log "compare unreadable"; rm -rf "$TMP"; exit 11; }
   log "prepare #$P head ${H:0:7} behind=$B"
   if [ "$B" != 0 ]; then upd "$H" || { log "update-branch failed"; rm -rf "$TMP"; exit 5; }; H=$NEWH; fi
+  fi
   r=$(cistate "$H"); log "PR CI $r"; [[ "$r" == green* ]] || { rm -rf "$TMP"; exit 6; }
   log "PREPARED #$P head $H (PR CI green). Merge (short claim): SESSION_TAG=$ME $0 $P $RS <review-1.md> <review-2.md>"
   rm -rf "$TMP"; exit 0
@@ -250,6 +287,7 @@ RV1=$(realpath -e "$3") && RV2=$(realpath -e "$4") || { echo "review file missin
 [[ "${MAINCI_WATCH:-bg}" =~ ^(bg|fg)$ ]] || { echo "MAINCI_WATCH must be bg or fg"; exit 2; }
 MM=${MERGE_MODE-$DEFAULT_MERGE_MODE}; [[ "$MM" =~ ^(rest|queue)$ ]] || { echo "MERGE_MODE must be rest or queue"; exit 2; }
 QW=${QUEUE_WAIT_SECS:-2700}; [[ "$QW" =~ ^(0|[1-9][0-9]{0,5})$ ]] || { echo "QUEUE_WAIT_SECS must be a number of seconds"; exit 2; }
+if [ "$MM" = queue ]; then mq_rule || exit $?; fi   # v2.3 R1 (fable B2): before any claim, waiver or ccr/auto_merge
 CUT=""; if [ -n "${ACK_SINCE:-}" ]; then CUT=$(date -u -d "$ACK_SINCE" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null) || { echo "ACK_SINCE is not a date: $ACK_SINCE"; exit 2; }; fi
 mkdir -p "$BASE/reviews"; touch "$L"
 
@@ -283,6 +321,7 @@ other_live(){ # prints the first live CLAIM/DEPLOY of another session, if any
   while IFS= read -r x; do [ -z "$x" ] && continue; ca=${x%%|*}; ln=${x#*|}; who=$(awk '{print $2}' <<<"$ln"); subj=$(awk '{print $3}' <<<"$ln")
     [[ "$who" =~ ^([0-9]{2}[AB]|Jon)$ ]] || { who="?"; subj="?"; }   # untagged lines count as another session's
     case "$ln" in CLAIM*|DEPLOY*) [ "$who" = "$ME" ] && continue
+      [[ "$ln" == DEPLOY* ]] && [ "$WORKER" = 0 ] && continue   # v2.3 R4: a posted DEPLOY refuses only a worker-class PR
       # a CLAIM ends with that session's RELEASE of the same subject (#pr); a DEPLOY with any later RELEASE of that session
       if [[ "$ln" == CLAIM* ]]; then [ "${rel["$who $subj"]:-0}" -ge "$(epoch "$ca")" ] && continue
       else [ "${relany[$who]:-0}" -ge "$(epoch "$ca")" ] && continue; fi
@@ -291,6 +330,7 @@ other_live(){ # prints the first live CLAIM/DEPLOY of another session, if any
 window_bad(){ # $1 start, $2 end (epochs, [start,end)) → prints why the window is not ours to use; rc 0 = refused
   local s0=$1 e0=$2 d day s e w; d=$(date -u -d "@$s0" +%F)
   [ "$s0" -lt "$(epoch $PROTOCOL_VALID_TO)" ] || { echo "$PROTOCOL_ID expired at $PROTOCOL_VALID_TO (renew the CONFIG section by PR)"; return 0; }
+  [ "$WORKER" = 0 ] && return 1   # v2.3 R4: DEPLOY slots refuse only a worker-class PR (unclassified = worker)
   for day in "$(date -u -d "$d -1 day" +%F)" "$d" "$(date -u -d "$d +1 day" +%F)"; do
     for w in "${DEPLOY_SLOTS[@]}"; do set -- $w; s=$(epoch "${day}T$1:00Z"); e=$(epoch "${day}T$2:00Z")
       [ "$s0" -lt "$e" ] && [ "$e0" -gt "$s" ] && { echo "DEPLOY slot ${day}T$1Z–$2Z"; return 0; }; done
@@ -355,7 +395,35 @@ notes_gate(){ # $1 = "pre" (before claim) or "held" (claim held: release first);
     [ "$1" = held ] && fin "not merged (unread #414 note)"; exit 13; }
   return 0; }
 
-APPS_FILES=$(g "repos/$R/pulls/$P/files?per_page=100" --jq "if length>=100 then 1 else [.[].filename|select(test(\"$FROZEN_RE\"))]|length end") || APPS_FILES=1
+# v2.3 R4: per files page → "<entries><TAB><first worker-class path or empty>"; jq error (→ worker) on anything but a list of objects
+# with a string filename, a previous_filename that is a string or absent/null, and a string previous_filename on every "renamed" entry
+CLASS_JQ='if type != "array" then error("not a list") else . end
+  | map(if type != "object" or (.filename|type) != "string" then error("no filename")
+        elif ((.previous_filename|type) as $t | $t != "string" and $t != "null") then error("bad previous_filename")
+        elif .status == "renamed" and (.previous_filename|type) != "string" then error("rename without previous_filename")
+        else [.filename] + (if .previous_filename == null then [] else [.previous_filename] end) end)
+  | "\(length)\t\([.[][]|select(test($re))][0] // "")"'
+files_class(){ # $1 = the PR's changed_files the list must add up to (pre-gate read) or empty → prints "0|1 <why>" (1 = worker)
+  local p=1 r n hit tot=0; rm -f "$TMP"/fp.*.json
+  while :; do
+    g "repos/$R/pulls/$P/files?per_page=100&page=$p" > "$TMP/fp.$p.json" || { echo "1 files page $p unreadable"; return; }
+    r=$(jq -r --arg re "$WORKER_RE" "$CLASS_JQ" "$TMP/fp.$p.json" 2>/dev/null) && [[ "$r" =~ ^[0-9]+$'\t' ]] || { echo "1 files page $p malformed"; return; }
+    n=${r%%$'\t'*}; hit=${r#*$'\t'}; tot=$((tot+n))
+    [ -n "$hit" ] && { echo "1 touches $hit"; return; }
+    [ "$n" -lt 100 ] && break
+    p=$((p+1)); [ "$p" -gt 30 ] && { echo "1 3000+ files listed (the files API lists at most 3000)"; return; }
+  done
+  [ -z "$1" ] || [ "$tot" = "$1" ] || { echo "1 listed $tot files, the PR has changed_files=$1"; return; }
+  echo "0 $tot files, none under apps/worker/ and no root lockfile"; }
+WORKER=""; WCLASS="not classified"   # "" (unclassified) counts as worker everywhere
+classify(){ # $1 = changed_files (or empty); the class can only go up: once worker, always worker
+  local c; c=$(files_class "${1:-}")
+  if [ "${c%% *}" != 0 ]; then WORKER=1; WCLASS=${c#* }; elif [ "$WORKER" != 1 ]; then WORKER=0; WCLASS=${c#* }; fi
+  if [ "$WORKER" = 0 ]; then log "R4 class: web/docs ($WCLASS): DEPLOY slots and posted DEPLOY lines do not apply"
+  else log "R4 class: worker ($WCLASS): DEPLOY slots and posted DEPLOY lines apply"; fi; }
+classify
+# the freeze listing (v1.3): the same rule as v2.2.2's single per_page=100 read, now on page 1 of the R4 read
+APPS_FILES=$(jq -r "if length>=100 then 1 else [.[].filename|select(test(\"$FROZEN_RE\"))]|length end" "$TMP/fp.1.json" 2>/dev/null) || APPS_FILES=1
 [[ "$APPS_FILES" =~ ^[0-9]+$ ]] || APPS_FILES=1
 shared_warn
 notes_gate pre
@@ -378,9 +446,14 @@ post414 "CLAIM $ME #$P until $U" || { log "claim post failed"; exit 11; }; CLAIM
 o=$(other_live); rc=$?; [ $rc -eq 0 ] && { TAKEN=1; log "race: $o"; exit 3; }; [ $rc -eq 2 ] && exit 11
 log "claimed until $U"
 g -X POST repos/$R/pulls/$P/ccr/ready_for_review --jq '"draft=\(.draft)"' || { fin "not merged (un-draft refused)"; exit 4; }
+if [ "$MM" = queue ]; then   # v2.3 R2: the merge queue tests against the latest v3/main: no behind check, no update-branch
+  H=$(g repos/$R/pulls/$P --jq .head.sha) || exit 11
+  log "head ${H:0:7} (MERGE_MODE=queue: no behind check / update-branch, R2)"
+else
 H=$(g repos/$R/pulls/$P --jq .head.sha) && B=$(g repos/$R/compare/v3/main...$H --jq .behind_by) || exit 11
 log "head ${H:0:7} behind=$B"
 if [ "$B" != 0 ]; then upd "$H" || { fin "not merged (update-branch)"; exit 5; }; H=$NEWH; fi
+fi
 r=$(cistate $H); log "PR CI $r"; [[ "$r" == green* ]] || { fin "not merged (PR CI: $r)"; exit 6; }
 # v2.0 base gate (under the live claim): the v3/main head this PR merges onto must have COMPLETE, green CI. Waits for a pipelined
 # previous merge's main CI, bounded by our claim (5 min margin) and BASE_WAIT_SECS; pending / unreadable / timeout → exit 14 (fail closed).
@@ -404,8 +477,13 @@ case "$MS" in
   *) fin "not merged (v3/main ${MH:0:7} CI not green: $MS)"; exit 14;;
 esac
 log "base v3/main ${MH:0:7} CI $MS"
+if [ "$MM" = rest ]; then   # v2.3 R2: rest mode only
 B=$(g repos/$R/compare/v3/main...$H --jq .behind_by) || B="unreadable"
 [ "$B" = 0 ] || { fin "not merged (behind v3/main ${MH:0:7} after the base wait: $B; re-run)"; exit 5; }
+fi
+# v2.3 R4: re-read the class at the checked head (changed_files must match the listed count; another head → worker); it only rises
+cf=$(g repos/$R/pulls/$P --jq '"\(.head.sha) \(.changed_files)"') || cf=""; read -r ch cn <<<"$cf"
+if [ "$ch" = "$H" ] && [[ "$cn" =~ ^[0-9]+$ ]]; then classify "$cn"; else WORKER=1; WCLASS="PR head/changed_files unreadable or head moved"; log "R4 class: worker ($WCLASS)"; fi
 o=$(other_live); rc=$?; [ $rc -eq 0 ] && { TAKEN=1; log "window taken: $o"; exit 3; }; [ $rc -eq 2 ] && exit 11
 notes_gate held
 frozen && { fin "not merged (freeze)"; exit 3; }
@@ -415,7 +493,7 @@ t=$(now); why=$(window_bad "$t" $((t+1))) && { fin "not merged (now: $why)"; exi
 rm -f "$GATE"; flock "$L" git -C $C fetch -q --depth=1 origin v3/main && git -C $C show origin/v3/main:scripts/or4-merge.sh > "$GATE" && [ -s "$GATE" ] || { fin "not merged (gate fetch failed)"; exit 7; }
 cd $C && git checkout -q --detach origin/v3/main || { fin "not merged (checkout)"; exit 7; }
 DR=$BASE/reviews/PR$P-DRYRUN.txt
-DRY_RUN=1 JON_ROW=$JR JON_PR=$P bash "$GATE" $P "$RV1" $RS "$RV2" > $DR 2>&1; drc=$?; cat $DR
+DRY_RUN=1 MERGE_MODE=$MM JON_ROW=$JR JON_PR=$P bash "$GATE" $P "$RV1" $RS "$RV2" > $DR 2>&1; drc=$?; cat $DR   # v2.3: MERGE_MODE → gate
 # the gate's exact summary line (or4-merge.sh: echo "DRY_RUN fail=$fail (no merge)") AND its exit code 0
 { [ "$drc" = 0 ] && grep -qxF "DRY_RUN fail=0 (no merge)" $DR; } || { fin "not merged (DRY_RUN rc=$drc)"; exit 7; }
 (echo '```'; cat $DR; echo '```') > "$TMP/dr$P.md"
@@ -424,14 +502,14 @@ for f in "$RV1" "$RV2" "$TMP/dr$P.md"; do gh api -X POST repos/$R/issues/$P/comm
 MH3=$(main_head) || MH3="unreadable"
 [ "$MH3" = "$MH" ] || { fin "not merged (v3/main moved ${MH:0:7} → ${MH3:0:7} after the base gate; re-run)"; exit 14; }
 if [ "$MM" = rest ]; then
-JON_ROW=$JR JON_PR=$P bash "$GATE" $P "$RV1" $RS "$RV2" 2>&1 | tail -3
+MERGE_MODE=rest JON_ROW=$JR JON_PR=$P bash "$GATE" $P "$RV1" $RS "$RV2" 2>&1 | tail -3
 M=$(g repos/$R/pulls/$P --jq 'if .merged then .merge_commit_sha else "" end') || { fin "merge state UNKNOWN (PR read failed; check #$P by hand)"; exit 8; }
 [ -n "$M" ] || { fin "not merged (gate/PUT)"; exit 8; }
 else   # v2.2 queue mode: the gate's real run (REST PUT merge) is replaced by a second clean DRY_RUN + main re-read + ccr/auto_merge
   # v2.2.1 (R1 fable B3): the gate refuses its test seam on a real run; queue mode never does one, so the seam is refused here
   { [ -z "${OR4_REPO:-}" ] && [ -z "${OR4_TEST:-}" ] && [ -z "${OR4_LIB:-}" ]; } || { fin "not merged (OR4_REPO/OR4_TEST/OR4_LIB set: test seam refused in queue mode)"; exit 7; }
   DR2=$BASE/reviews/PR$P-DRYRUN2.txt
-  DRY_RUN=1 JON_ROW=$JR JON_PR=$P bash "$GATE" $P "$RV1" $RS "$RV2" > $DR2 2>&1; drc=$?; tail -3 $DR2
+  DRY_RUN=1 MERGE_MODE=queue JON_ROW=$JR JON_PR=$P bash "$GATE" $P "$RV1" $RS "$RV2" > $DR2 2>&1; drc=$?; tail -3 $DR2
   { [ "$drc" = 0 ] && grep -qxF "DRY_RUN fail=0 (no merge)" $DR2; } || { fin "not merged (pre-enqueue DRY_RUN rc=$drc)"; exit 7; }
   MH4=$(main_head) || { fin "not merged (v3/main head unreadable before the enqueue)"; exit 14; }
   [ "$MH4" = "$MH" ] || { fin "not merged (v3/main moved ${MH:0:7} → ${MH4:0:7} before the enqueue; re-run)"; exit 14; }

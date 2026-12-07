@@ -608,11 +608,14 @@ derive at all:**
   that path is closed; updated 2026-11-29). Not re-verified on 2026-11-29: the **live** project exposes `DATABASE_URL`,
   `DATABASE_URL_POOLED` and `R2_SECRET_ACCESS_KEY` as `readable-secret` to
   preview+development.
-- The web app **falls back to hardcoded sandbox Stripe price IDs** when
-  `STRIPE_PRICE_CREDITS_*` are unset in Vercel
-  (`apps/web/src/lib/billing/providers/stripe.ts`). No gate in this repo can
-  detect it, and at the live-mode flip it bills real customers at sandbox
-  prices.
+- Stripe price IDs **fail closed** (PR #833, paid-launch gate row 12): the
+  web app has no hardcoded price fallback. If any of the five
+  `STRIPE_PRICE_*` vars (`PRO_MONTHLY`, `STUDIO_MONTHLY`, `CREDITS_20`,
+  `CREDITS_60`, `CREDITS_180`) is unset, empty or not a `price_` id in a
+  Vercel environment, checkout for that SKU returns 502 and the webhook
+  reports its price as `unknown_price` / `unknown_pack`
+  (`apps/web/src/lib/billing/providers/stripe.ts`). Every environment that
+  takes payments must set all five.
 - The prior audit is `claude/session-6-security-audit.md` (in the Project, not
   the repo — see M-10's note on unreachable paths). Tell the reviewer to say
   what has CHANGED since it rather than restate it.

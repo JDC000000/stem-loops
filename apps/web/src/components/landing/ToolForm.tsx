@@ -30,10 +30,12 @@ import {
   NONCE_PARAM, RESUME_PARAM,
 } from '@/lib/pending-link';
 import { hasSessionCookie } from '@/components/chrome/SignedInNav';
-import { PLAYABLE_STEMS } from '@/lib/play/types';
+import { MAX_TRACK_SEC, PLAYABLE_STEMS } from '@/lib/play/types';
 import { isFinalStartRefusal, startRefusalMessage } from '@/lib/error-copy';
 import { LINK_SIGN_IN_AGAIN, UPLOAD_SIGN_IN_HREF, UPLOAD_SIGN_IN_PROMPT, isUploadSignInRefusal } from '@/lib/upload-auth';
 import { Ic } from './Icons';
+
+const MAX_TRACK_MIN = Math.floor(MAX_TRACK_SEC / 60);
 
 /** The mixer order (lib/play/types.ts). A phone always asks for all six. */
 const STEM_ORDER: readonly string[] = PLAYABLE_STEMS;
@@ -909,12 +911,13 @@ export function ToolForm({ deps = browserDeps }: { deps?: ToolFormDeps } = {}) {
       </div>
 
       <p className="hint cta-note">
-        {/* Design audit #9 / D12: ONE line of small print. The rights sentence is legal and stays; the
-            account words stay because a signed-out LINK or FILE signs in first (lib/pending-link.ts,
-            #841), while the demo songs need no account. The 5-minute trim is NOT said here: it is on
-            /terms and the meta descriptions, the picked-file notice and the song page's TrimNote; the
-            200 MB cap is in the "too large" error. */}
-        Free account to play your own songs. Use audio you have the rights to.
+        {/* Design audit #9 cut the small print to a line, and R1 put back the one sentence that must
+            come BEFORE the song is spent: a long link or a file the browser cannot measure is trimmed
+            to MAX_TRACK_MIN minutes, and its only other notice (the picked-file notice, the song
+            page's TrimNote) comes after the choice or after the spend. Wording is short on purpose.
+            The rights sentence is legal and stays. A signed-out LINK signs in first
+            (lib/pending-link.ts), and the demo songs need no account. */}
+        Free account to play your own songs. Long songs: we use the first {MAX_TRACK_MIN}&nbsp;minutes. Use audio you have the rights to.
       </p>
     </form>
   );

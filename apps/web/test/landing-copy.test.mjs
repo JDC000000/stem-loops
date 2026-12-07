@@ -402,14 +402,17 @@ test('every minute figure on the page IS MAX_TRACK_MIN, not merely not-the-liter
   // The old gate banned the CORRECT figure and nothing else, so a WRONG one sailed through:
   // {MAX_TRACK_MIN} -> {6} rendered "Up to 6 minutes" against a 300 s ceiling, in the page and
   // in the meta description, with a green suite (adversarial sweep, 2026-11-11).
-  // The cap is stated by the page (not the tool note, D12), fed by the binding, in {…} or ${…}.
+  // The tool's note says the cap once, BEFORE the song is spent (design audit #9 shortened it; R1 of
+  // #613 kept it: a link's other trim notice is on the song page, after the spend). It must be fed by
+  // the binding, in {…} or ${…}.
   const TOOL = PAGE_AND_COMPONENTS.find(([f]) => f.endsWith('components/landing/ToolForm.tsx'))[1];
-  assert.doesNotMatch(TOOL, /MAX_TRACK_MIN/, 'D12: the tool note no longer states the cap');
+  assert.match(TOOL, /import \{[^}]*\bMAX_TRACK_SEC\b[^}]*\} from '@\/lib\/play\/types'/);
+  assert.match(TOOL, /MAX_TRACK_MIN = Math\.floor\(MAX_TRACK_SEC \/ 60\)/);
   assert.equal(MAX_TRACK_MIN, Math.floor(MAX_TRACK_SEC / 60));
   const uses = [PAGE, TOOL].flatMap((src) => [...src.matchAll(/\{([^{}]*)\}(?:&nbsp;|\\u00a0|\s)*minutes?/g)].map((m) => m[1].trim()));
-  // D12: the tool note no longer states the cap, so the page may state it zero times; any figure it does show is bound.
+  assert.ok(uses.length >= 1, `expected the cap to appear at least once, saw ${uses.length}`);
   for (const u of uses) assert.equal(u, 'MAX_TRACK_MIN', `a minute figure is fed by ${JSON.stringify(u)}`);
-  assert.doesNotMatch(RENDER.textSpaced, /Long songs/, 'D12: no trim sentence in the tool note');
+  assert.match(RENDER.textSpaced, new RegExp(`Long songs: we use the first ${MAX_TRACK_MIN} minutes\\.`));
 
   // …and no literal minute figure, in digits or in words, anywhere in the marketing copy.
   const literal = /\b(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten)\s*(?:&nbsp;|\\u00a0|\s)*minutes?\b/i;
@@ -442,7 +445,7 @@ test('the page claims no submit-time length gate — a long song is trimmed, not
   for (const [where, text] of READ_AS) for (const re of banned) assert.doesNotMatch(text, re, `${where} claims a gate that does not exist (${re})`);
   // Design audit #9: the tool's own note is one line and says nothing about length; /terms and
   // the meta descriptions state the cap and the trim (legal-terms-copy compares them).
-  assert.equal(ctaNote(), 'Free account to play your own songs. Use audio you have the rights to.');
+  assert.equal(ctaNote(), 'Free account to play your own songs. Long songs: we use the first 5 minutes. Use audio you have the rights to.');
   assert.doesNotMatch(RENDER.textSpaced, /on our side/i, '"on our side" is on the brand-tone avoid list');
 });
 

@@ -223,7 +223,9 @@ test('/loops intro: names the product, links sign-in with a return path to /loop
   const cta = l.find((x) => x.text === 'Sign in to download loops');
   assert.ok(cta, 'no sign-in call to action');
   assert.equal(cta.href.replace(/&amp;/g, '&'), '/login?return_to=%2Floops');
-  assert.ok(l.some((x) => x.href === '/' && /Play along/.test(x.text)), 'no way to Play along from the intro');
+  // Scoped to <main>: the site footer also links Play along, so a page-wide check would pass without the intro's own link.
+  const mainLinks = links(html.match(/<main[\s\S]*?<\/main>/)[0]);
+  assert.ok(mainLinks.some((x) => x.href === '/' && /Play along/.test(x.text)), 'no way to Play along from the intro body');
   // D4b (design sign-off, audit #15): ~40 words, the retention rule once, the keep line.
   const flat = html.replace(/&nbsp;|\u00a0/g, ' ').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ');
   const main = html.match(/<main[\s\S]*?<\/main>/)[0].replace(/<[^>]*>/g, ' ').replace(/&gt;|&amp;/g, ' ').replace(/\s+/g, ' ').trim();

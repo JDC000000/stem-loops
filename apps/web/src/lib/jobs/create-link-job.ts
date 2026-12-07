@@ -342,7 +342,10 @@ async function run(input: CreateAuthedLinkJobInput, deps: LinkJobDeps): Promise<
   // QA fix (P2 #2): validate `stems` against the supported set, exactly as uploads do.
   if (
     stems !== undefined &&
-    (!Array.isArray(stems) || stems.length === 0 || !stems.every((s: unknown) => LINK_VALID_STEMS.has(s as string)))
+    (!Array.isArray(stems) ||
+      stems.length === 0 ||
+      !stems.every((s: unknown) => LINK_VALID_STEMS.has(s as string)) ||
+      new Set(stems).size !== stems.length)
   ) {
     return json(400, { error_code: 'DOWNLOAD_INVALID_URL', message: 'stems must be a non-empty list of supported stems.' });
   }

@@ -41,7 +41,7 @@
   transition: border-color var(--sl-dur-1) var(--sl-ease), background var(--sl-dur-1) var(--sl-ease); }
 .jp-row:hover { background: var(--bg-hover); border-color: var(--border-control); color: var(--text-primary); }
 /* the row's title: up to TWO lines, then an ellipsis (QA A-06: one nowrap line beside
-   "deleted in 22 hours" cut titles to ~13 characters at 390). A long unbroken string
+   a meta line cut titles to ~13 characters at 390). A long unbroken string
    (a job id, a link) breaks anywhere rather than pushing the row wider. */
 .jp-row-id { min-width: 0; overflow: hidden; overflow-wrap: anywhere; color: var(--text-primary);
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; line-height: 1.35; }

@@ -28,13 +28,16 @@ test('header grows for the wrapped line (min-height, not a fixed height)', () =>
   assert.doesNotMatch(head, /max-height/);
 });
 
-test('artist keeps a minimum width (never "D...")', () => {
-  const a = rule('.subWrap .artist');
-  const mw = a.match(/min-width:\s*([\d.]+)(ch|px|em|rem)/);
-  assert.ok(mw && Number(mw[1]) >= (mw[2] === 'px' ? 40 : 6), `artist min-width must be >= 6ch: ${a}`);
+test('artist is never squeezed (never "D..."): it does not shrink, and wraps to its own line instead (QA-05, #555)', () => {
+  // QA-05 (11-29 prod QA): with no badge the old rule (basis 0, min-width 0) cut the demo's
+  // artist to "T…" at 320px and "The R…" at 360px beside the 20px BPM chip. The artist now
+  // keeps its width and wraps under the chip; only a name longer than the whole line is cut.
+  // Measured in real Chromium: packages/web-browser-gate/test/s3-player-polish.test.mjs.
   const base = rule('.artist');
-  assert.doesNotMatch(base, /max-width/, 'a max-width on the artist makes the row wrap with no capo');
-  assert.match(base, /flex:\s*1\s+1\s+0/, 'basis 0 so the artist alone never forces a wrap');
+  assert.match(base, /flex:\s*1\s+0\s+auto/, 'basis auto, no shrink: the artist is never squeezed');
+  assert.match(base, /max-width:\s*100%/, 'never wider than its line');
+  assert.match(base, /text-overflow:\s*ellipsis/);
+  assert.doesNotMatch(css, /\.subWrap \.artist/, 'no separate floor is needed with the badge');
 });
 
 test('badge never shrinks; outline pill, >= 24px, no accent fill', () => {
@@ -49,15 +52,13 @@ test('stepper label stays on one line', () => {
   assert.match(rule('.stepperValue'), /white-space:\s*nowrap/);
 });
 
-test('B1: with NO badge the row cannot wrap and the artist is ellipsised (pre-PR 56px header)', () => {
+test('B1 (amended by QA-05, #555): with NO badge and NO artist the row is one line; an artist makes it wrap', () => {
   const sub = rule('.sub');
   assert.doesNotMatch(sub, /flex-wrap:\s*wrap(?!-)/, '.sub itself must not wrap');
   assert.match(sub, /flex-wrap:\s*nowrap/);
-  const art = rule('.artist');
-  assert.match(art, /min-width:\s*0\b/, 'no-badge artist shrinks (ellipsis), never forces a wrap');
-  assert.match(art, /text-overflow:\s*ellipsis/);
-  // no other unconditional rule re-enables wrapping or the 6ch floor
-  assert.doesNotMatch(css.replace(/\.subWrap[^{]*\{[^}]*\}/g, ''), /min-width:\s*6ch|flex-wrap:\s*wrap(?!-)/);
+  assert.match(rule('.sub:has(.artist)'), /flex-wrap:\s*wrap/);
+  // no other unconditional rule re-enables wrapping or the old 6ch floor
+  assert.doesNotMatch(css.replace(/\.(subWrap|sub:has\(\.artist\)|menuGroup)[^{]*\{[^}]*\}/g, ''), /min-width:\s*6ch|flex-wrap:\s*wrap(?!-)/);
 });
 
 test('B1: PlayerScreen applies .subWrap only when the badge is set', () => {

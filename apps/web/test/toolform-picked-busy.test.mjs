@@ -165,7 +165,7 @@ test('after a failed upload both buttons work again and aria-disabled is gone', 
   await withForm(async (c) => {
     await busyForm(c);
     await c.failUpload();
-    assert.match(c.dom.find('#job-msg')?.textContent ?? '', /We couldn’t start that job\./, 'sanity: the busy phase ended in failure');
+    assert.match(c.dom.find('#job-msg')?.textContent ?? '', /We couldn’t start that song\./, 'sanity: the busy phase ended in failure');
     for (const id of ['#picked-replace', '#picked-clear']) assert.deepEqual(c.attrs(id), { aria: null, disabled: false }, id);
     await c.click('#picked-replace');
     assert.equal(c.picker(), 1, 'Replace opens the picker again');

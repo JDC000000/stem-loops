@@ -353,6 +353,13 @@ test('layout chain: every signed-in route renders a link to the tool', async () 
   }
 });
 
+// Pages that deliberately render no chrome, each with its reason. Exact routes only.
+const NO_CHROME = {
+  // Jon-only KPI page: every non-admin gets the app's ROOT 404 (SiteHeader). A layout here would
+  // wrap that 404 in the signed-in bar and make this route's 404 tell-apart from any other.
+  '/admin/kpi': 'admin-only; its 404 must look like every other 404',
+};
+
 test('no routable page is left without chrome', async () => {
   // Walk app/ for page.tsx files and insist each is either in the marketing
   // group (which keeps SiteHeader) or under a subtree whose layout mounts the
@@ -369,6 +376,7 @@ test('no routable page is left without chrome', async () => {
   const marketing = [];
   const naked = [];
   for (const p of pages) {
+    if (NO_CHROME[p]) continue;
     if (p.startsWith('/(landing)')) marketing.push(p);
     else if (layoutChain(p).length > 0) covered.push(p);
     else naked.push(p);

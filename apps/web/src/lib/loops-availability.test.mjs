@@ -6,6 +6,7 @@ import {
   LOOPS_WINDOW_MS,
   LOOPS_CLOSED_COPY,
   loopsWindowOpen,
+  loopsWindowEnd,
   expiresAtMsOf,
   jobIdFrom,
 } from './loops/availability.ts';
@@ -37,6 +38,19 @@ test('with neither, the window is open: the server is the authority and will say
   assert.equal(loopsWindowOpen({}, T), true);
   assert.equal(loopsWindowOpen({ expiresAtMs: null, createdAtMs: null }, T), true);
   assert.equal(loopsWindowOpen({ expiresAtMs: Number.NaN }, T), true);
+});
+
+// 26B fix round (#602, n24): a non-finite created time is unknown, not a deadline. It must not
+// close the window (NaN) or keep it open for ever (Infinity); the /loops idle timer reads the
+// same rule through loopsWindowEnd.
+test('a non-finite createdAtMs is treated as unknown: no window end, window open', () => {
+  for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+    assert.equal(loopsWindowEnd({ createdAtMs: bad }), null, `createdAtMs ${bad}`);
+    assert.equal(loopsWindowEnd({ expiresAtMs: Number.NaN, createdAtMs: bad }), null, `both bad, ${bad}`);
+    assert.equal(loopsWindowOpen({ createdAtMs: bad }, T), true, `open with createdAtMs ${bad}`);
+  }
+  const created = Date.parse('2026-11-13T12:00:00.000Z');
+  assert.equal(loopsWindowEnd({ expiresAtMs: Number.NaN, createdAtMs: created }), created + LOOPS_WINDOW_MS);
 });
 
 test('expiresAtMsOf parses ISO and refuses junk', () => {

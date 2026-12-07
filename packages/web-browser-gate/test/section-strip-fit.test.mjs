@@ -119,10 +119,6 @@ async function bundle() {
 
 async function measure(browser, built, [width, height], c, { pills = true } = {}) {
   const ctx = await browser.newContext({ viewport: { width, height }, isMobile: true, hasTouch: true });
-  // The one-time light-audio note is dismissed, as a returning visitor sees it.
-  await ctx.addInitScript(() => {
-    try { localStorage.setItem('sl.play.lightNoteSeen.v1', '1'); } catch { /* none */ }
-  });
   if (c.stored) {
     await ctx.addInitScript(([k, v]) => {
       try { localStorage.setItem(k, v); } catch { /* none */ }

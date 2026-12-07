@@ -397,14 +397,18 @@ export const RESTART_GRACE_SEC = 1.5;
  *   - while a loop is on: the loop's start (a run of several sections included);
  *   - else the start of the section under the playhead, or, within
  *     RESTART_GRACE_SEC of that start, the previous section's start;
+ *   - the song has ENDED (no loop on): 0, the top of the song (QA-09, #555: at the end,
+ *     testers expected ⟲ to start the song again, not the last section);
  *   - with no sections: 0.
  */
 export function restartTarget(
   sections: readonly LoopRegion[],
   loop: LoopRegion | null | undefined,
   positionSec: number | null | undefined,
+  ended = false,
 ): number {
   if (loop && isValidRegion(loop)) return loop.startSec;
+  if (ended) return 0;
   const i = sectionAt(sections, positionSec);
   if (i < 0) return 0;
   const t = typeof positionSec === 'number' && Number.isFinite(positionSec) ? Math.max(0, positionSec) : 0;

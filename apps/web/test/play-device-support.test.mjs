@@ -183,11 +183,11 @@ test('the light rate is what the engine actually decodes at (context created at 
 
 // ═══ copy ═══════════════════════════════════════════════════════════════════
 
-test('the light-audio note says what changed, and makes no memory or device-size claim', () => {
-  assert.match(LIGHT_AUDIO_NOTE, /mono, 24 kHz/);
-  assert.ok(LIGHT_AUDIO_NOTE.includes(String(LIGHT_DECODE_SAMPLE_RATE / 1000)), 'rate in the copy matches the constant');
-  assert.doesNotMatch(LIGHT_AUDIO_NOTE, /\bMB\b|\bGB\b|700|desktop|laptop|not supported|for now/i);
+test('the light-audio note says what changed in one plain sentence, with no implementation names (design audit #4)', () => {
+  assert.equal(LIGHT_AUDIO_NOTE, 'On this device the player loads lighter audio so all six stems fit, so it can sound a little less bright than on a computer.');
+  assert.doesNotMatch(LIGHT_AUDIO_NOTE, /mono|kHz|24|\bMB\b|\bGB\b|700|desktop|laptop|not supported|for now/i);
   assert.doesNotMatch(LIGHT_AUDIO_NOTE, /!|\b(click|hover|on our side)\b/i);
+  assert.equal(LIGHT_AUDIO_NOTE.split(/[.!?](\s|$)/).filter((x) => x && x.trim()).length, 1, 'one sentence');
 });
 
 test('the old block copy is gone from the module, and so is ?player=force', () => {
@@ -237,20 +237,14 @@ const view = (phase, extra = {}) =>
 const decode = (html) => html.replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, '&');
 
 
-test('the light path renders the one-time hint above a working player; desktop does not', () => {
-  // Slice 1a (design v1.4 P1.1/P1.5, copy rules): the notice bar carries a short
-  // hint with no implementation names; LIGHT_AUDIO_NOTE itself moved to Song info
-  // (test/play-player-screen.test.mjs opens it there).
+test('the light path renders a working player with no notice bar (design audit #4); desktop the same', () => {
   const light = decode(view({ kind: 'ready' }, { lightAudio: true }));
-  assert.equal(Player.LIGHT_AUDIO_HINT, 'Phones get lighter audio so all six stems fit. Details in Song info.');
-  assert.ok(light.includes(Player.LIGHT_AUDIO_HINT));
-  assert.doesNotMatch(light, /mono|24 kHz|kHz/, 'no implementation names in the hint');
-  assert.match(light, /data-testid="player-light-audio"/);
+  assert.equal(Player.LIGHT_AUDIO_HINT, undefined, 'the hint is gone');
+  assert.doesNotMatch(light, /player-notice|player-light-audio|Phones get lighter audio|mono|kHz/);
   assert.match(light, /data-testid="transport"/, 'the player itself is there');
   assert.match(light, /data-testid="mixer"/);
-  assert.doesNotMatch(light, /role="alert"/, 'a note, not an error');
   const desktop = decode(view({ kind: 'ready' }));
-  assert.doesNotMatch(desktop, /player-light-audio/);
+  assert.doesNotMatch(desktop, /player-notice|player-light-audio/);
   assert.match(desktop, /data-testid="transport"/);
 });
 

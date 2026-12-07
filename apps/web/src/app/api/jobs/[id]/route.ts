@@ -35,8 +35,8 @@ const DEMO_OWNER_ONLY_LOOP_FIELDS = ['r2_key', 'filename'] as const;
 // at most the job's remaining life, capped at 24h. "Remaining life" is JOB_RETAINED_UNTIL_SQL
 // (24h for Free, longer for a Pro/Studio owner; lib/retention.ts), returned AS expires_at.
 // Past it the job is treated as gone even if the sweep hasn't run yet. `is_demo` (migration
-// 040) is returned so the player can hide "deleted in …" for a demo song, whose expires_at is
-// the far-future DEMO_RETAINED_UNTIL. Since Slice 2a it also opens the READ path for that row
+// 040) is returned so the player can say a demo song is a demo (its expires_at is the
+// far-future DEMO_RETAINED_UNTIL; no page shows a per-song countdown, #602). Since Slice 2a it also opens the READ path for that row
 // (lib/job-access.ts); nothing else about the response changes.
 export async function GET(request: NextRequest, { params }: { params: { id: string } }) {
   // A shape-invalid id (mistyped/truncated bookmark) would otherwise hit Postgres's

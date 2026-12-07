@@ -1,4 +1,4 @@
-.PHONY: dev test-job types types-generate alphabet alphabet-generate test test-py test-web lint lint-py lint-web check-rls check-prices deploy-web deploy-worker migrate install help
+.PHONY: dev test-job types types-generate alphabet alphabet-generate test test-py test-web lint lint-py lint-web check-rls check-prices check-plan-prices deploy-web deploy-worker migrate install help
 
 # Default target
 help:
@@ -11,6 +11,7 @@ help:
 	@echo "  make test           - Run pytest + pnpm test"
 	@echo "  make lint           - Run ruff + black check + eslint"
 	@echo "  make check-rls      - Assert every migration table has RLS + a policy (SL-B26)"
+	@echo "  make check-plan-prices - ONE-TIME manual: live Pro/Studio prices (never in CI)"
 	@echo "  make deploy-web     - Deploy web to Vercel"
 	@echo "  make deploy-worker  - Deploy worker to Fly.io"
 	@echo "  make migrate        - Run database migrations"
@@ -131,3 +132,10 @@ check-rls:
 # Also usable as a manual pre-deploy checklist item.
 check-prices:
 	python3 scripts/check_credit_pack_prices.py --source $${SOURCE:-migration}
+
+# Paid-launch gate row 13: ONE-TIME MANUAL check of the LIVE Pro and Studio
+# prices (CAD, monthly, tax_behavior inclusive per D3). Read-only. Jon runs it
+# locally with a live restricted key; it refuses to run in CI (exit 4).
+# Needs STRIPE_SECRET_KEY (live) + STRIPE_PRICE_{PRO,STUDIO}_MONTHLY.
+check-plan-prices:
+	python3 scripts/check_plan_prices.py

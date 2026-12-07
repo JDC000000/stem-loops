@@ -11,23 +11,29 @@ All paths below are relative to `apps/web/src/` and cite the code at the base th
 | Refund of a **subscription** charge | **Nothing.** The handler finds no `credit_purchases` row, logs to console and returns. The plan stays. | `route.ts:513-516` |
 | Dispute (`charge.dispute.created`) on a credit pack | Credits clawed back in full. A later won dispute does **not** re-grant (manual). | `stripe.ts:853-862`; `route.ts:1310-1322` |
 | Dispute on a **subscription** charge | **Nothing, and no Sentry alert.** `clawBackCreditPurchase` finds no purchase and only logs. | `route.ts:513-516`, `:1310-1322` |
-| Subscription cancelled in Stripe (immediate, or period ended) -> `customer.subscription.deleted` | Row set to `status='canceled'`, entitlement downgraded, cache invalidated, plan-ended email sent. | `route.ts:1023-1032`, `:1080-1081`, `:1104-1110` |
+| Subscription cancelled in Stripe (immediate, or period ended) -> `customer.subscription.deleted` | Row set to `status='canceled'`, entitlement downgraded, cache invalidated, plan-ended email sent. | `route.ts:1023-1032`, `:1080` (downgrade), `:1084` (cache), `:1104-1110` |
 
-Entitlement rule: a paid plan only counts while the subscription is `active`/`trialing` **and** `now < period_end`. Status `canceled` (or no row) means `free`. `past_due` keeps the plan for 7 days. (`lib/billing/entitlements.ts:227-243`, `:189`)
+Entitlement rule: a paid plan only counts while the subscription is `active`/`trialing` **and** `now < period_end`. Status `canceled` (or no row) means `free`. `past_due` keeps the plan for 7 days from the start of the failed period. (`lib/billing/entitlements.ts:227-243`, `:189`)
 The entitlement snapshot is cached 30 s per user (`lib/billing/entitlements.ts:123`), so wait about a minute before checking.
 
-Consequence: **a refund alone never ends a subscription.** Cancel first, then refund.
+Consequence: **a refund alone never ends a subscription.** To end the plan, cancel first, then refund.
+
+Amounts are tax-inclusive (D3), so a refund also reverses the GST/HST collected. Log each refund (date, amount, charge) and tell Jon's accountant for the tax adjustment. A partial amount is gross too.
 
 Work in the same Stripe mode (Test or Live) the payment was made in. The webhook refuses a mode mismatch (see `account-deletion-billing.md`, "Not an alert").
 
 ## R1. Refund a subscription charge and cancel the plan
 
 1. Stripe Dashboard -> Customers -> find the customer by email -> open the subscription (`sub_...`).
-2. Subscription -> Actions -> **Cancel subscription** -> **Immediately**. Do not choose "end of billing period": that keeps access until period end (`entitlements.ts:227-235`, and the portal is configured the same way).
-   - Tick "Refund last payment" / "Invoice now" options only if the Dashboard offers them; otherwise refund in step 3. Do not prorate-credit instead of refunding.
+2. Subscription -> Actions -> **Cancel subscription** -> **Immediately**. Do not choose "end of billing period": that keeps access until period end (`entitlements.ts:236-238`, and the portal is configured the same way).
+   - In the cancel dialog choose **No refund** and tick nothing else (no "Invoice now", no proration option). Refund only in step 3, so the amount (full or agreed partial) is chosen once and cannot be refunded twice.
 3. Payments -> open the subscription's latest paid charge -> **Refund payment** -> full amount (or a partial amount if agreed) -> reason -> Refund.
 4. Webhook deliveries: Developers -> Webhooks -> your live endpoint -> confirm `customer.subscription.deleted` is **200**. The `charge.refunded` event will also be 200 with no change (`route.ts:513-516`); that is expected.
 5. Run check C1 below. Expect plan `free`.
+
+### R1b. Refund but keep the plan (goodwill or partial refund)
+
+Skip step 2: do not cancel. Do step 3 only (refund the agreed amount). Nothing changes in our database and the user stays subscribed. No C1 needed.
 
 ## R2. A dispute email arrives (Stripe "dispute created")
 
@@ -36,7 +42,7 @@ Nothing in our system reacts to a subscription dispute (`route.ts:513-516`), so 
 1. Open the dispute: Dashboard -> Payments -> Disputes. Note the charge, customer and the **evidence due date** (shown on the dispute).
 2. Identify the charge type: open the charge and look at its invoice. An invoice with a subscription = subscription charge. A one-off Checkout charge for a pack = credit pack.
 3. **Subscription charge:**
-   1. Cancel the subscription immediately (R1 step 2). Stops further charges and drops the plan.
+   1. Cancel the subscription immediately (R1 step 2), choosing **No refund** in the dialog. Stops further charges and drops the plan. **Never refund a disputed charge.**
    2. Decide: **contest** (submit evidence before the due date) or **accept** (Dispute -> Accept). Do **not** also refund a charge you are contesting; the chargeback already returns the money. A refund on a disputed charge is rejected anyway (see `account-deletion-billing.md` table, `charge_disputed`).
    3. Run C1.
 4. **Credit pack:** the claw-back already ran (`route.ts:1310-1322`). Check C2 to confirm the credits dropped. Then contest or accept as above. If the dispute is **won**, credits are not re-granted (`route.ts:1313-1314`): adjust by hand with Jon's sign-off.
@@ -63,7 +69,7 @@ SELECT u.email, e.plan_code AS entitlement_row, e.period_end,
  ORDER BY s.current_period_end DESC;
 ```
 
-Pass: the `sub_status` of the refunded subscription is `canceled`. By `effectivePlanCode` the user is then `free` whatever `entitlement_row` says (`entitlements.ts:227-243`; the handler also downgrades the row, `route.ts:1080`). Fail: status still `active` -> the cancel did not reach us; in Stripe check the subscription is really cancelled, then resend `customer.subscription.deleted` from the webhook event page.
+Pass: no subscription row for the user is `active`, `trialing` or `past_due` (every row shows `canceled`, or there is no row). If another row is still live the user keeps that plan (`entitlements.ts:253-261`, `route.ts:434-438`): check in Stripe whether that subscription should also end. By `effectivePlanCode` the user is then `free` whatever `entitlement_row` says (`entitlements.ts:227-243`; the handler also downgrades the row, `route.ts:1080`). Fail: the refunded subscription still `active` -> the cancel did not reach us; in Stripe check the subscription is really cancelled, then resend `customer.subscription.deleted` from the webhook event page.
 
 Optional second look: the user can open the signed-in `GET /api/entitlements` (read-only, `app/api/entitlements/route.ts:80`) and should see `plan_code: "free"` after the 30 s cache expiry. Do not log in as the user.
 
@@ -81,10 +87,11 @@ SELECT b.* FROM public.v_credit_balance b
  WHERE u.email = '<email>';
 ```
 
-Pass: a `refund` row with a negative `credits_delta` for the charge (`route.ts:550-553`), and `credits_remaining` lower by that amount (`entitlements.ts:266`). No row and a console line `no credit purchase for charge` means the charge was not a pack (`route.ts:513-516`).
+Pass: a `refund` row with a negative `credits_delta` for the charge (`route.ts:550-553`), and `credits_remaining` lower by that amount (`entitlements.ts:266`), unless the balance was clamped at 0 (the view uses `GREATEST(0, ...)`, migration 023; the underlying sum can be negative, so a later pack first fills that hole). `provider_charge_id` holds the PaymentIntent id (`pi_...`), not the `ch_...` id. To find the charge in the Dashboard, paste the `pi_...` id into the Dashboard search bar and open the payment. No row and a console line `no credit purchase for charge` means the charge was not a pack (`route.ts:513-516`). No new row is also normal when an earlier refund or dispute already clawed back everything (`route.ts:545`).
 
 ## Residue
 
+- D5 automation: follow-up issue (26A files).
 - No automation: a subscription refund or dispute does not end the plan and raises no alert. Build later (D5). Until then, a missed Stripe email means a refunded or disputed user keeps their plan until the period ends or someone cancels.
 - The "no credit purchase" case only logs to console (`route.ts:513-516`), so it is invisible in Sentry. A subscription-charge refund being a no-op is inferred from the code; `webhook-refund-clawback.test.mjs:154` tests an unknown charge, not a subscription charge.
 - A won dispute on a credit pack does not re-grant credits (`route.ts:1313-1314`); manual adjustment.

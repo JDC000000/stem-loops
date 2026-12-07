@@ -263,6 +263,53 @@ export function PlayerScreen(props: ScreenProps) {
     // Only on entering `ready` (a load or a retry), not on every loop change.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phaseKind]);
+
+  // #754: pressing "Try again" unmounts the focused button (the notice drops its
+  // retry while loading), so focus would fall to <body>. After a press ONLY, keep
+  // it somewhere sensible: the notice text while loading, the new Try again button
+  // (or the text) if the retry fails, the Play button if it works. Never steal it:
+  // move only while focus is on <body> or on the notice text we put it on.
+  const retryPending = useRef(false);
+  const noticeTextRef = useRef<HTMLParagraphElement | null>(null);
+  const retryBtnRef = useRef<HTMLButtonElement | null>(null);
+  const focusedNotice = useRef<HTMLElement | null>(null);
+  const pressRetry = () => {
+    retryPending.current = true;
+    onRetry?.();
+  };
+  useEffect(() => {
+    if (!retryPending.current) return;
+    const active = document.activeElement;
+    // An open modal sheet (chart/info) traps Tab but does not make the player
+    // inert: if focus fell to <body> inside it, do not pull focus behind it.
+    const modalOpen = document.querySelector('[aria-modal="true"]') !== null;
+    const free =
+      !modalOpen &&
+      (!active || active === document.body || (focusedNotice.current !== null && active === focusedNotice.current));
+    const text = noticeTextRef.current;
+    const toText = () => {
+      if (!free || !text) return;
+      text.setAttribute('tabindex', '-1'); // focusable by script, not in the Tab order
+      text.focus({ preventScroll: true });
+      focusedNotice.current = text;
+    };
+    if (phaseKind === 'loading') {
+      toText();
+      return;
+    }
+    if (phaseKind === 'ready') {
+      const play = document.querySelector<HTMLElement>('[data-testid="transport-play"]');
+      if (free && play) play.focus({ preventScroll: true });
+    } else if (phaseKind === 'load-error' || phaseKind === 'no-stems' || phaseKind === 'unsupported') {
+      const btn = retryBtnRef.current;
+      if (free && btn) btn.focus({ preventScroll: true });
+      else toText();
+    } else {
+      return; // any other phase (idle): the retry has not settled yet
+    }
+    retryPending.current = false;
+    focusedNotice.current = null;
+  }, [phaseKind]);
   const playingNow = snapshot.status === 'playing';
 
   // ── count-in (Phase C C2; story 4.8) ───────────────────────────────────────
@@ -825,11 +872,12 @@ export function PlayerScreen(props: ScreenProps) {
                   role={notice.tone === 'error' ? 'alert' : 'status'}
                   data-testid={notice.testId ?? 'player-banner'}
                   id="player-notice-text"
+                  ref={noticeTextRef}
                 >
                   {notice.text}
                 </p>
                 {notice.retry && onRetry ? (
-                  <button type="button" className={styles.retry} onClick={onRetry} data-testid="player-retry">
+                  <button type="button" className={styles.retry} onClick={pressRetry} ref={retryBtnRef} data-testid="player-retry">
                     Try again
                   </button>
                 ) : null}

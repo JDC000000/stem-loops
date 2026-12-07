@@ -13,7 +13,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { landingPage, renderPage } from './helpers/render-landing-page.mjs';
+import { renderPage } from './helpers/render-landing-page.mjs';
 import { assertNoBannedClaims, assertSays } from './legal-copy-shared.mjs';
 import { MAX_TRACK_SEC } from '../src/lib/play/types.ts';
 
@@ -218,14 +218,12 @@ test('terms and the landing state the same thing about length', async () => {
   const terms = await renderPage(TERMS);
   assertSays(assert, terms, `the first ${minutes} minutes of any song`, 'terms');
   assertSays(assert, terms, 'trimmed on our end', 'terms');
-  // The landing's tool note says the cap before the song is spent ("Long songs: we use the first 5
-  // minutes."), and it must be the same figure /terms gives. (The "trimmed on our end" wording lives
-  // on /terms only.)
-  const landing = await landingPage();
-  assertSays(assert, landing, `we use the first ${minutes} minutes`, 'landing');
-  for (const m of JSON.stringify(landing).matchAll(/the first (\d+)(?:\s|&nbsp;|\\u00a0)*minutes/g)) {
-    assert.equal(Number(m[1]), minutes, 'the landing states a different cap from /terms');
-  }
+  // D12: the tool note no longer says the cap; the landing's meta description still does ("Uses the
+  // first 5 minutes of any song"), and it must be the same figure /terms gives. (The "trimmed on our
+  // end" wording lives on /terms only.)
+  const { PUBLIC_PAGES } = await import('../src/lib/seo/pages.ts');
+  const home = PUBLIC_PAGES.find((p) => p.path === '/').description;
+  assert.match(home, new RegExp(`Uses the first ${minutes} minutes of any song`), 'the home meta description states a different cap from /terms');
   // A4 (home page diet): the "where the chord track and the player both stop" detail is on
   // /terms (switched, DB-17).
   assertSays(assert, await renderPage(TERMS), 'the chord track and the player both stop', 'terms');

@@ -42,6 +42,7 @@ Exit codes (each means exactly one thing):
 from __future__ import annotations
 
 import os
+import re
 import sys
 
 PLANS = ("pro", "studio")
@@ -66,6 +67,15 @@ def _get(obj, key):
         return obj[key]
     except (KeyError, TypeError, IndexError):
         return None
+
+
+def _redact(text: str) -> str:
+    """Strip the key (and any live key) from text we are about to print: an
+    exception message may echo it back, and this output gets pasted."""
+    key = (os.environ.get("STRIPE_SECRET_KEY") or "").strip()
+    if key:
+        text = text.replace(key, "[redacted]")
+    return re.sub(r"\b[sr]k_live_[A-Za-z0-9_]+", "[redacted]", text)
 
 
 def problems(plan: str, price) -> list[str]:
@@ -139,7 +149,9 @@ def main(argv: list[str] | None = None) -> int:
     try:
         prices = fetch(price_ids)
     except Exception as exc:  # noqa: BLE001 - fail CLOSED: any lookup error is 2
-        print(f"LOOKUP ERROR: {type(exc).__name__}: {exc}", file=sys.stderr)
+        print(
+            f"LOOKUP ERROR: {type(exc).__name__}: {_redact(str(exc))}", file=sys.stderr
+        )
         return EXIT_BROKEN
 
     header = f"{'plan':<7} {'price_id':<32} {'expected':>8} {'stripe':>8} cur  interval tax        status"

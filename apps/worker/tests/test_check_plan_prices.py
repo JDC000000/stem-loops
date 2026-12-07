@@ -146,17 +146,89 @@ def test_non_live_key_not_checked(stripe_stub, monkeypatch, key):
     assert stripe_stub["calls"] == []
 
 
+@pytest.mark.parametrize("value", ["true", "1", "yes"])
 @pytest.mark.parametrize("var", ["CI", "GITHUB_ACTIONS"])
-def test_refuses_in_ci(stripe_stub, monkeypatch, capsys, var):
-    monkeypatch.setenv(var, "true")
+def test_refuses_in_ci(stripe_stub, monkeypatch, capsys, var, value):
+    monkeypatch.setenv(var, value)
     assert cpp.main([]) == cpp.EXIT_IN_CI
     assert "REFUSED" in capsys.readouterr().err
     assert stripe_stub["calls"] == []
 
 
-def test_lookup_error_exits_2(stripe_stub):
+def test_lookup_error_exits_2(stripe_stub, capsys):
     stripe_stub["prices"]["price_studio"] = RuntimeError("No such price")
     assert cpp.main([]) == cpp.EXIT_BROKEN
+    assert "LOOKUP ERROR: RuntimeError: No such price" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("field", ["livemode", "active"])
+@pytest.mark.parametrize("plan", ["pro", "studio"])
+def test_missing_livemode_or_active_exits_1(stripe_stub, capsys, plan, field):
+    """A price object without the field is not a pass (`is not True`)."""
+    del stripe_stub["prices"][f"price_{plan}"][field]
+    assert cpp.main([]) == cpp.EXIT_DRIFT
+    assert "MISMATCH" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("argv", [["--source", "db"], ["x"], ["--help"]])
+def test_any_argument_is_refused_without_a_stripe_call(stripe_stub, capsys, argv):
+    assert cpp.main(argv) == cpp.EXIT_BROKEN
+    assert "usage:" in capsys.readouterr().err
+    assert stripe_stub["calls"] == []
+
+
+def _path_ok(stub, mp):
+    pass
+
+
+def _path_drift(stub, mp):
+    stub["prices"]["price_pro"]["unit_amount"] = 500
+
+
+def _path_lookup_error(stub, mp):
+    # The exception echoes the key, as an auth error can.
+    stub["prices"]["price_studio"] = RuntimeError(f"Invalid API Key provided: {FAKE_LIVE_KEY}")
+
+
+def _path_lookup_error_other_live_key(stub, mp):
+    stub["prices"]["price_pro"] = RuntimeError("key sk_live_" + "OtherKey123 rejected")
+
+
+def _path_not_checked_missing(stub, mp):
+    mp.delenv("STRIPE_PRICE_STUDIO_MONTHLY")
+
+
+def _path_not_checked_test_key(stub, mp):
+    mp.setenv("STRIPE_SECRET_KEY", "sk_test_" + "placeholder")
+
+
+def _path_in_ci(stub, mp):
+    mp.setenv("CI", "true")
+
+
+@pytest.mark.parametrize(
+    "setup,code",
+    [
+        (_path_ok, 0),
+        (_path_drift, 1),
+        (_path_lookup_error, 2),
+        (_path_lookup_error_other_live_key, 2),
+        (_path_not_checked_missing, 3),
+        (_path_not_checked_test_key, 3),
+        (_path_in_ci, 4),
+    ],
+)
+def test_the_key_is_never_printed(stripe_stub, monkeypatch, capsys, setup, code):
+    setup(stripe_stub, monkeypatch)
+    key = cpp.os.environ.get("STRIPE_SECRET_KEY", "")
+    assert cpp.main([]) == code
+    out = capsys.readouterr()
+    text = out.out + out.err
+    assert text  # every path says something
+    assert FAKE_LIVE_KEY not in text
+    if key:
+        assert key not in text
+    assert not re.search(r"[sr]k_live_[A-Za-z0-9]", text)  # no live key at all
 
 
 def test_sets_api_key_from_env(stripe_stub):

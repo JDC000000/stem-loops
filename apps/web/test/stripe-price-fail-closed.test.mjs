@@ -18,6 +18,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   PRICE, WEB, loadStripeProvider, setStripeEnv, sign, envelope, subscriptionFixture,
+  creditSessionFixture, stripeSession,
 } from './helpers/billing-harness.mjs';
 
 const USER = '11111111-1111-1111-1111-111111111111';
@@ -153,6 +154,87 @@ test('webhook: an empty plan env does not match an empty price id', async () => 
   const ev = await h.provider.handleWebhook(body, signature);
   assert.equal(ev.type, 'unhandled');
   assert.equal(ev.eventType, 'customer.subscription.created:unknown_price');
+});
+
+// ---- credit packs: the webhook reverse lookup (fix round 1, B1/B2) ---------
+// A paid payment-mode session whose ONE line item is `linePrice`.
+const paidPack = (linePrice, pack = 'credits_60') => stripeSession(h, creditSessionFixture({
+  id: `cs_pack_${pack}`,
+  payment_intent: `pi_pack_${pack}`,
+  metadata: { user_id: USER, pack_code: pack, price_id: linePrice },
+}), linePrice);
+const packWebhook = async (linePrice, pack) => {
+  const { body, signature } = sign(envelope('checkout.session.completed', paidPack(linePrice, pack)));
+  return h.provider.handleWebhook(body, signature); // a throw fails the test
+};
+const assertUnknownPack = (ev) => {
+  assert.equal(ev.type, 'unhandled');
+  assert.equal(ev.eventType, 'checkout.session.completed:unknown_pack');
+  assert.doesNotMatch(JSON.stringify(ev), /PriceNotConfiguredError/);
+};
+
+test('webhook: credits_60 unset -> a paid credits_20 session still grants credits_20', async () => {
+  delete process.env.STRIPE_PRICE_CREDITS_60;
+  const ev = await packWebhook(PRICE.credits_20, 'credits_20');
+  assert.equal(ev.type, 'credit_purchase_completed');
+  assert.equal(ev.packCode, 'credits_20');
+  assert.equal(ev.priceId, PRICE.credits_20);
+});
+
+test('webhook: credits_60 unset -> a paid credits_60 session is unknown_pack, not a throw', async () => {
+  delete process.env.STRIPE_PRICE_CREDITS_60;
+  assertUnknownPack(await packWebhook(PRICE.credits_60, 'credits_60'));
+});
+
+test('webhook: credits_20 unset -> a paid credits_60 session still grants credits_60 (no throw)', async () => {
+  delete process.env.STRIPE_PRICE_CREDITS_20;
+  const ev = await packWebhook(PRICE.credits_60, 'credits_60');
+  assert.equal(ev.type, 'credit_purchase_completed');
+  assert.equal(ev.packCode, 'credits_60');
+});
+
+test('webhook: credits_180 unset -> credits_20 and credits_60 still grant (no throw)', async () => {
+  delete process.env.STRIPE_PRICE_CREDITS_180;
+  for (const pack of ['credits_20', 'credits_60']) {
+    const ev = await packWebhook(PRICE[pack], pack);
+    assert.equal(ev.type, 'credit_purchase_completed');
+    assert.equal(ev.packCode, pack);
+  }
+  assertUnknownPack(await packWebhook(PRICE.credits_180, 'credits_180'));
+});
+
+for (const pack of ['credits_20', 'credits_60', 'credits_180']) {
+  const env = `STRIPE_PRICE_${pack.toUpperCase()}`;
+  test(`webhook: ${env} unset -> it matches no price (its own, a foreign one, or '')`, async () => {
+    delete process.env[env];
+    assertUnknownPack(await packWebhook(PRICE[pack], pack));
+    assertUnknownPack(await packWebhook('price_someone_else_entirely', pack));
+    assertUnknownPack(await packWebhook('', pack));
+  });
+}
+
+test('webhook: an empty pack env does not match an empty line-item price id', async () => {
+  process.env.STRIPE_PRICE_CREDITS_20 = '';
+  assertUnknownPack(await packWebhook('', 'credits_20'));
+});
+
+// Checkout trims the env value, so the reverse lookup must trim too, or the
+// price checkout sent comes back as unknown and a paid purchase is dropped.
+test('webhook: plan env with whitespace -> the trimmed Pro price still maps to pro', async () => {
+  process.env.STRIPE_PRICE_PRO_MONTHLY = ` ${PRICE.pro}\n`;
+  const sub = subscriptionFixture({ metadata: { user_id: USER } });
+  h.subs[sub.id] = sub;
+  const { body, signature } = sign(envelope('customer.subscription.created', sub));
+  const ev = await h.provider.handleWebhook(body, signature);
+  assert.equal(ev.type, 'subscription_upserted');
+  assert.equal(ev.subscription.planCode, 'pro');
+});
+
+test('webhook: pack env with whitespace -> the trimmed credits_60 price still grants credits_60', async () => {
+  process.env.STRIPE_PRICE_CREDITS_60 = ` ${PRICE.credits_60}\n`;
+  const ev = await packWebhook(PRICE.credits_60, 'credits_60');
+  assert.equal(ev.type, 'credit_purchase_completed');
+  assert.equal(ev.packCode, 'credits_60');
 });
 
 test('no sandbox fallback price id remains in the provider source', () => {

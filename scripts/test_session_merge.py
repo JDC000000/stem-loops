@@ -70,6 +70,9 @@ if path == R + "issues/414/comments" and method == "POST":
     if st.get("fail_release_post") and fields["body"].startswith("RELEASE"):
         st["comments"].pop(); st["posts"].pop(); st.setdefault("release_attempts", []).append(fields["body"])
         fail("HTTP 422: refused")
+    if st.get("fail_mainci_post") and fields["body"].startswith("MAINCI "):
+        st["comments"].pop(); st["posts"].pop(); st.setdefault("mainci_attempts", []).append(fields["body"])
+        fail("HTTP 422: refused")
     if st.get("fail_claim_post_when_queued") and fields["body"].startswith("CLAIM ") and st.get("qpolls", 0) >= 1:
         st["comments"].pop(); st["posts"].pop(); st.setdefault("claim_attempts", []).append(fields["body"])
         fail("HTTP 422: refused")
@@ -1433,16 +1436,18 @@ class QueueMode(TailBase):
         #   rest, gate PUT did not merge (429): RELEASE "not merged (gate/PUT)", exit 8; PR re-read failed (428): RELEASE "merge state
         #     UNKNOWN …", exit 8 (not merged: a failed RELEASE post does not make it 12)
         #   no merge sha (queue only, 475-477): RELEASE "merged (merge sha unreadable …)", no watch, no MAINCI; 19 > 12 > 10
-        #   fg watch (480-485): RELEASE "merged <sha7>", MAINCI from the foreground watch; 9 (RED) > 19 > 12 > 0 green / 10 unknown
+        #   fg watch (480-485): RELEASE "merged <sha7>", MAINCI from the foreground watch; 9 (RED) > 19 > 12 > 0 green / 10 unknown /
+        #     11 MAINCI post failed (watch_main returns 9 for RED even when its post fails; "-pf" = the MAINCI post fails)
         #   bg watch started (490-491, 497-499): RELEASE, MAINCI later from the detached watch; 19 > 12 > 0
         #   bg watch could not start (494-495): RELEASE, no MAINCI; 19 > 12 > 10
         # A moved head (19) and an unreadable merge sha exist only in queue mode: rest mode merges by the gate's sha-pinned PUT and
         # reads the merge sha in the same GET as `merged` (line 428). Queue not-merged exits (8/16/17/18) are pinned by the tests above.
-        # rows: queue 2 moved x (5 watches + 1 no-sha) x 2 RELEASE = 24; rest (5 watches + 2 not merged) x 2 RELEASE = 14
+        # rows: queue 2 moved x (7 watches + 1 no-sha) x 2 RELEASE = 32; rest (7 watches + 2 not merged) x 2 RELEASE = 18
         HM = " BUT HEAD MOVED aaaaaaa → ddddddd: unreviewed commits merged, revert (M-5)"
         MAINCI = {"green": f"MAINCI 23B {B40} green 12", "red": f"MAINCI 23B {B40} RED failure,success",
                   "unknown": f"MAINCI 23B {B40} unknown 12 missing:Fixture_pipeline_(stub)"}
-        WATCHES = ("fg-green", "fg-red", "fg-unknown", "bg-start", "bg-nostart")
+        # unknown + MAINCI post failed is the same tail input as green-pf (watch_main returns 11 for both), so it has no row
+        WATCHES = ("fg-green", "fg-red", "fg-unknown", "fg-green-pf", "fg-red-pf", "bg-start", "bg-nostart")
         rows = []   # (mode, moved, merge outcome, RELEASE post ok, watch)
         for mode in ("queue", "rest"):
             for moved in ((False, True) if mode == "queue" else (False,)):
@@ -1462,10 +1467,10 @@ class QueueMode(TailBase):
                     f"RELEASE 23B #500 merged (merge sha unreadable; run: {SCRIPT} watch <merge sha>){tail}", None
             rel = f"RELEASE 23B #500 merged bbbbbbb{tail}"
             if watch.startswith("fg-"):
-                ci = watch[3:]
+                ci, pf = watch.split("-")[1], watch.endswith("-pf")
                 if ci == "red":
-                    return 9, rel, MAINCI[ci]
-                return 19 if moved else 12 if not rel_ok else {"green": 0, "unknown": 10}[ci], rel, MAINCI[ci]
+                    return 9, rel, None if pf else MAINCI[ci]
+                return 19 if moved else 12 if not rel_ok else 11 if pf else {"green": 0, "unknown": 10}[ci], rel, None if pf else MAINCI[ci]
             return 19 if moved else 12 if not rel_ok else (0 if watch == "bg-start" else 10), rel, \
                 (MAINCI["green"] if watch == "bg-start" else None)
 
@@ -1482,7 +1487,9 @@ class QueueMode(TailBase):
             if not rel_ok:
                 st["fail_release_post"] = True
             if watch.startswith("fg-"):
-                st["main_ci"] = watch[3:]
+                st["main_ci"] = watch.split("-")[1]
+                if watch.endswith("-pf"):
+                    st["fail_mainci_post"] = True
             # bg-nostart: $BASE/mainci is a file, so the watch script cannot be copied (line 490 fails)
             return ({"MERGE_MODE": mode, "MAINCI_WATCH": watch[:2]}, st, None, files, ["base/mainci"] if watch == "bg-nostart" else [])
 
@@ -1512,6 +1519,7 @@ class QueueMode(TailBase):
                 self.assertEqual(h.posts[1:], ([rel] if r[3] else []) + ([mainci] if mainci else []), out)
                 self.assertEqual(rel in h.st.get("release_attempts", []), not r[3], h.st.get("release_attempts"))
                 self.assertEqual("RELEASE POST FAILED" in out, not r[3], out)
+                self.assertEqual("MAINCI post failed" in out, r[4].endswith("-pf"), out)
                 self.assertEqual("runs in the background" in out, r[2] == "sha" and r[4] == "bg-start", out)
                 self.assertEqual("could not start the background watch" in out, r[2] == "sha" and r[4] == "bg-nostart", out)
                 if r[0] == "rest":
@@ -1520,7 +1528,7 @@ class QueueMode(TailBase):
                 else:
                     self.assertEqual(len(h.amc("PUT")), 1)
                     self.assertTrue(all(x.startswith("DRY_RUN=1 ") for x in h.side(".gate.log")), h.side(".gate.log"))
-        self.assertEqual(len(rows), 38)
+        self.assertEqual(len(rows), 50)
 
     def test_enable_failure_deletes_and_exits_8(self):
         p = self.go(Q, queue="merge", q_enable_fail=True)

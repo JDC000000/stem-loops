@@ -1,6 +1,6 @@
 // #726: POST /api/jobs refuses a `stems` list that repeats a name (so, with six supported names,
 // a list longer than six), on all three branches that store requested_stems:
-//   • upload (signed in and signed out)   → UPLOAD_INVALID
+//   • upload (signed in; signed out is 401 since #836) → UPLOAD_INVALID
 //   • signed-out link                      → DOWNLOAD_INVALID_URL
 //   • signed-in link (lib/jobs/create-link-job.ts) → DOWNLOAD_INVALID_URL
 // The refusal comes BEFORE entitlement / burst / admission / INSERT. A valid list is stored as
@@ -103,7 +103,7 @@ async function post(body, { signedIn = false } = {}) {
 }
 
 const BRANCHES = [
-  { name: 'upload, signed out', code: 'UPLOAD_INVALID', signedIn: false, body: (stems) => ({ jobId: JOB_ID, uploadKey: UPLOAD_KEY, stems }) },
+  // #836: a signed-out upload is a 401 AUTH_REQUIRED before stems are read (test/upload-requires-signin.test.mjs).
   { name: 'upload, signed in', code: 'UPLOAD_INVALID', signedIn: true, body: (stems) => ({ jobId: JOB_ID, uploadKey: UPLOAD_KEY, stems }) },
   { name: 'link, signed out', code: 'DOWNLOAD_INVALID_URL', signedIn: false, body: (stems) => ({ url: URL_OK, stems }) },
   { name: 'link, signed in', code: 'DOWNLOAD_INVALID_URL', signedIn: true, body: (stems) => ({ url: URL_OK, stems }) },

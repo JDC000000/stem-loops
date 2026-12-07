@@ -167,14 +167,17 @@ test('under quota -> 200 and minted; no burst attempt is recorded and the anon d
   assert.ok(!S().calls.includes('recordAnonPresign'));
 });
 
-test('signed out -> the billing gates are not called; the anon daily cap still is', async () => {
+test('#836 signed out -> 401 AUTH_REQUIRED before any gate, counter or mint', async () => {
   S().user = null;
   S().quota = { kind: 'quota_exceeded', resets_at: RESETS };
   const r = await presign();
-  assert.equal(r.status, 200);
+  assert.equal(r.status, 401);
+  assert.deepEqual(r.body, { error_code: 'AUTH_REQUIRED', message: 'Sign in to upload a file.' });
   assert.deepEqual(gates(), []);
-  assert.ok(S().calls.includes('checkAnonUploadDailyRate'));
-  assert.ok(S().calls.includes('recordAnonPresign'));
+  assert.deepEqual(S().minted, []);
+  for (const c of ['checkUploadRate', 'checkGlobalCapacity', 'checkAnonUploadDailyRate', 'recordAnonPresign']) {
+    assert.ok(!S().calls.includes(c), c);
+  }
 });
 
 test('cheap refusals first: an invalid file is 400 before any billing read', async () => {

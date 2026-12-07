@@ -4,7 +4,7 @@
 // Before: the only per-visitor gate was 5 jobs/min/IP, so one script could fill the global
 // in-flight cap (20) in about four minutes and every visitor got AT_CAPACITY. Now a signed-
 // out IP hash may hold at most 2 non-terminal jobs (link OR upload) and start at most 10 per
-// rolling 24 h, and a signed-out upload job needs a presign record for that IP and job id.
+// rolling 24 h. Signed-out UPLOADS are refused outright since #836 (pinned at the end).
 //
 // The REAL routes (POST /api/jobs, POST /api/uploads) and the REAL lib/admission.ts run
 // against the migrated database in DATABASE_URL (CI's Tests job has one); only auth (signed
@@ -269,99 +269,41 @@ test('MF-1: a parallel burst against the DAILY cap admits exactly what is left o
   }
 });
 
-test('MF-1: 30 PARALLEL signed-out presigns admit exactly ANON_UPLOAD_DAILY_CAP', { skip }, async () => {
-  process.env.ANON_UPLOAD_DAILY_CAP = '5';
+// ── #836: signed-out UPLOADS are closed (Jon, 2026-12-07). The MF-2 presign-record tests that
+// lived here covered a path that no longer exists: both routes answer 401 AUTH_REQUIRED to a
+// signed-out caller before any counter, record or row. Pinned against the real database. ─────
+
+const countUploadEvents = async (ip) =>
+  (await pool.query(
+    "SELECT count(*)::int AS n FROM upload_rate_events WHERE client_ip_hash IN ($1, 'uploads-day:' || $1) OR client_ip_hash LIKE 'presign:' || $1 || ':%'",
+    [ip],
+  )).rows[0].n;
+
+test('#836: 10 PARALLEL signed-out presigns are all 401, nothing minted, no upload_rate_events row', { skip }, async () => {
   const ip = await freshIp();
   globalThis.__minted = [];
   try {
     const mod = await loadRoute('src/app/api/uploads/route.ts');
-    const res = await Promise.all(Array.from({ length: 30 }, () => presign(mod)));
-    assert.equal(res.filter((r) => r.status === 200).length, 5, res.map((r) => r.status).join(','));
-    assert.equal(globalThis.__minted.length, 5);
+    const res = await Promise.all(Array.from({ length: 10 }, () => presign(mod)));
+    assert.deepEqual([...new Set(res.map((r) => r.status))], [401]);
+    assert.equal(res[0].body.error_code, 'AUTH_REQUIRED');
+    assert.equal(globalThis.__minted.length, 0);
+    assert.equal(await countUploadEvents(ip), 0);
   } finally {
-    delete process.env.ANON_UPLOAD_DAILY_CAP;
     await cleanup(ip);
   }
 });
 
-// ── MF-2: signed-out UPLOAD jobs ───────────────────────────────────────────────────────────
-
-test('MF-2: a signed-out upload job with a key never presigned is refused (400), no row', { skip }, async () => {
+test('#836: a signed-out upload job is 401 and NO jobs row exists, even with the pre-checks skipped', { skip }, async () => {
   const ip = await freshIp();
   try {
     const mod = await loadRoute();
     const r = await postUpload(mod, randomUUID());
-    assert.equal(r.status, 400, JSON.stringify(r.body));
-    assert.equal(r.body.error_code, 'UPLOAD_INVALID');
-    assert.equal(await countJobs(ip), 0);
-  } finally {
-    await cleanup(ip);
-  }
-});
-
-test('MF-2: a key presigned for ANOTHER IP is refused, even by the locked INSERT alone', { skip }, async () => {
-  const other = await freshIp();
-  const uploads = await loadRoute('src/app/api/uploads/route.ts');
-  const p = await presign(uploads);
-  assert.equal(p.status, 200);
-  const ip = await freshIp();
-  try {
-    const mod = await loadRoute();
-    assert.equal((await postUpload(mod, p.body.jobId)).status, 400);
+    assert.equal(r.status, 401, JSON.stringify(r.body));
+    assert.equal(r.body.error_code, 'AUTH_REQUIRED');
     globalThis.__skipPrecheck = true;
-    assert.equal((await postUpload(mod, p.body.jobId)).status, 429, 'the INSERT WHERE must refuse it too');
+    assert.equal((await postUpload(mod, randomUUID())).status, 401);
     assert.equal(await countJobs(ip), 0);
-  } finally {
-    globalThis.__skipPrecheck = false;
-    await cleanup(ip);
-    await cleanup(other);
-  }
-});
-
-test('MF-2: presigned signed-out uploads get the same in-flight cap as links (3rd is 429)', { skip }, async () => {
-  const ip = await freshIp();
-  try {
-    const uploads = await loadRoute('src/app/api/uploads/route.ts');
-    const mod = await loadRoute();
-    const ids = [];
-    for (let i = 0; i < 3; i++) ids.push((await presign(uploads)).body.jobId);
-    assert.equal((await postUpload(mod, ids[0])).status, 201);
-    assert.equal((await post(mod)).status, 201, 'a link job shares the same two slots');
-    const third = await postUpload(mod, ids[1]);
-    assert.equal(third.status, 429, JSON.stringify(third.body));
-    assert.match(third.body.message, /already have songs processing/);
-    assert.equal(await countJobs(ip), 2);
-  } finally {
-    await cleanup(ip);
-  }
-});
-
-test('MF-2: the daily cap counts signed-out uploads and links together', { skip }, async () => {
-  const ip = await freshIp();
-  try {
-    await seed(ip, 10, { status: 'done', ageHours: 2 }); // ten link jobs today
-    const uploads = await loadRoute('src/app/api/uploads/route.ts');
-    const mod = await loadRoute();
-    const { jobId } = (await presign(uploads)).body;
-    const r = await postUpload(mod, jobId);
-    assert.equal(r.status, 429);
-    assert.match(r.body.message, /today's limit/);
-  } finally {
-    await cleanup(ip);
-  }
-});
-
-test('MF-1+MF-2: 20 PARALLEL signed-out upload jobs (each presigned) admit exactly 2', { skip }, async () => {
-  globalThis.__skipPrecheck = true;
-  const ip = await freshIp();
-  try {
-    const uploads = await loadRoute('src/app/api/uploads/route.ts');
-    const ids = [];
-    for (let i = 0; i < 20; i++) ids.push((await presign(uploads)).body.jobId);
-    const mod = await loadRoute();
-    const res = await Promise.all(ids.map((id) => postUpload(mod, id)));
-    assert.equal(res.filter((r) => r.status === 201).length, 2, res.map((r) => r.status).join(','));
-    assert.equal(await countJobs(ip), 2);
   } finally {
     globalThis.__skipPrecheck = false;
     await cleanup(ip);

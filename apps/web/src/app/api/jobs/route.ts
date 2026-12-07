@@ -4,10 +4,7 @@ import * as Sentry from '@sentry/nextjs';
 import { db } from '@/lib/db';
 import {
   anonJobCapsWhere,
-  anonPresignedWhere,
-  hasAnonPresign,
   lockAnonIp,
-  presignRecordKey,
   anonJobDailyCap,
   anonJobMaxInFlight,
   checkAdmission,
@@ -143,6 +140,13 @@ export async function POST(request: NextRequest) {
 
     // ── Upload job ──────────────────────────────────────────────────────────
     if (bodyObj.uploadKey) {
+      // #836 (Jon, 2026-12-07): uploads require sign-in. A signed-out upload job is refused
+      // FIRST, before validation, admission or any counter, so no jobs row can exist for it
+      // (POST /api/uploads already refuses the presign; this closes a direct API call and any
+      // key minted before the change).
+      if (!user) {
+        return NextResponse.json({ error_code: 'AUTH_REQUIRED', message: 'Sign in to upload a file.' }, { status: 401 });
+      }
       const jobId = bodyObj.jobId;
       const uploadKey = bodyObj.uploadKey;
       const filename = bodyObj.filename;
@@ -192,60 +196,58 @@ export async function POST(request: NextRequest) {
       let chargeCredit = false;
       let allowanceQuota = 0;
       let freeAllowance = false;
-      if (user) {
-        try {
-          const { snapshot: entSnap } = await enforceEntitlement('start_job_upload', user.user_id);
-          allowanceQuota = entSnap.jobs_quota;
-          // Pro/Studio are unlimited (quota-metered); everyone else who got
-          // past the gate is on the credit path and is charged below.
-          //
-          // With billing NOT enforced, a free user who got past the gate did so
-          // on the monthly-quota path (entitlements.ts) unless they actually
-          // hold credits — charging a credit they do not have would throw
-          // CREDIT_BALANCE_INSUFFICIENT inside the tx and roll the job back,
-          // re-creating the very defect the gate change removes. When
-          // BILLING_ENFORCED=true the `||` short-circuits and this is
-          // character-for-character the old predicate.
-          chargeCredit =
-            entSnap.plan_code !== 'pro' &&
-            entSnap.plan_code !== 'studio' &&
-            (billingEnforced() || entSnap.credits_remaining > 0);
-          // F2: a non-subscriber job NOT charged a credit is funded by the free
-          // monthly allowance, and its cap is enforced where the counter is
-          // written (below), not only by the 30 s-cached gates above.
-          freeAllowance = entSnap.plan_code !== 'pro' && entSnap.plan_code !== 'studio';
-        } catch (err) {
-          if (err instanceof EntitlementError) {
-            return NextResponse.json(
-              { error_code: err.code, message: entitlementMessage(err.code, err.message) },
-              { status: err.status },
-            );
-          }
-          throw err;
-        }
-        // Keep burst as a secondary guardrail. Monthly quota is already
-        // checked inside enforceEntitlement('start_job_upload') for paid
-        // plans; keep the explicit call here so the counter + response
-        // shape stay identical to pre-r2 code for the Pro/Studio flow.
-        const burst = await checkBurstLimit(user.user_id);
-        if (burst) {
-          return new NextResponse(
-            JSON.stringify(burstRefusalBody(burst.retry_after_s, RATE_LIMIT_MSG)),
-            {
-              status: 429,
-              headers: {
-                'content-type': 'application/json',
-                'Retry-After': String(burst.retry_after_s),
-              },
-            },
+      try {
+        const { snapshot: entSnap } = await enforceEntitlement('start_job_upload', user.user_id);
+        allowanceQuota = entSnap.jobs_quota;
+        // Pro/Studio are unlimited (quota-metered); everyone else who got
+        // past the gate is on the credit path and is charged below.
+        //
+        // With billing NOT enforced, a free user who got past the gate did so
+        // on the monthly-quota path (entitlements.ts) unless they actually
+        // hold credits — charging a credit they do not have would throw
+        // CREDIT_BALANCE_INSUFFICIENT inside the tx and roll the job back,
+        // re-creating the very defect the gate change removes. When
+        // BILLING_ENFORCED=true the `||` short-circuits and this is
+        // character-for-character the old predicate.
+        chargeCredit =
+          entSnap.plan_code !== 'pro' &&
+          entSnap.plan_code !== 'studio' &&
+          (billingEnforced() || entSnap.credits_remaining > 0);
+        // F2: a non-subscriber job NOT charged a credit is funded by the free
+        // monthly allowance, and its cap is enforced where the counter is
+        // written (below), not only by the 30 s-cached gates above.
+        freeAllowance = entSnap.plan_code !== 'pro' && entSnap.plan_code !== 'studio';
+      } catch (err) {
+        if (err instanceof EntitlementError) {
+          return NextResponse.json(
+            { error_code: err.code, message: entitlementMessage(err.code, err.message) },
+            { status: err.status },
           );
         }
-        const quota = await checkMonthlyQuota(user.user_id);
-        if (quota) {
-          // Beta QA S1: the sentence, not a bare code (a paid plan is the one that is not on
-          // the free allowance; freeAllowance was set from the same snapshot above).
-          return NextResponse.json(quotaRefusalBody(quota.resets_at, !freeAllowance, entitlementMessage), { status: 402 });
-        }
+        throw err;
+      }
+      // Keep burst as a secondary guardrail. Monthly quota is already
+      // checked inside enforceEntitlement('start_job_upload') for paid
+      // plans; keep the explicit call here so the counter + response
+      // shape stay identical to pre-r2 code for the Pro/Studio flow.
+      const burst = await checkBurstLimit(user.user_id);
+      if (burst) {
+        return new NextResponse(
+          JSON.stringify(burstRefusalBody(burst.retry_after_s, RATE_LIMIT_MSG)),
+          {
+            status: 429,
+            headers: {
+              'content-type': 'application/json',
+              'Retry-After': String(burst.retry_after_s),
+            },
+          },
+        );
+      }
+      const quota = await checkMonthlyQuota(user.user_id);
+      if (quota) {
+        // Beta QA S1: the sentence, not a bare code (a paid plan is the one that is not on
+        // the free allowance; freeAllowance was set from the same snapshot above).
+        return NextResponse.json(quotaRefusalBody(quota.resets_at, !freeAllowance, entitlementMessage), { status: 402 });
       }
 
       // R9 / PRD §6.1: admission BEFORE the (Replicate-spending) job exists. Uploads
@@ -262,40 +264,17 @@ export async function POST(request: NextRequest) {
         }
         return NextResponse.json({ error_code: adm.error_code, message: adm.message }, { status: 429 });
       }
-      // PR #300 review MF-2: a signed-out upload job is subject to the same per-IP in-flight
-      // and daily caps as a signed-out link job, and its upload key must have been presigned
-      // by POST /api/uploads for THIS IP hash (lib/admission.ts presign records). These two
-      // reads only pick the sentence; the locked INSERT below enforces both.
-      if (!user) {
-        if (!(await hasAnonPresign(clientIpHash, jobId))) {
-          return NextResponse.json(
-            {
-              error_code: 'UPLOAD_INVALID',
-              message: 'That upload has expired or came from a different connection. Please choose the file again.',
-            },
-            { status: 400 },
-          );
-        }
-        const anon = await checkAnonJobCaps(clientIpHash);
-        if (!anon.allowed) {
-          return NextResponse.json({ error_code: anon.error_code, message: anon.message }, { status: 429 });
-        }
-      }
-
       // Per-IP rate enforcement in the INSERT itself (QA P0/P1): the count and the insert are
       // ONE statement, so a request can't pass checkAdmission's pre-check and then insert
       // unconditionally (the old TOCTOU). If already at the cap → 0 rows → 429. One statement
       // is NOT enough against a perfectly simultaneous burst under READ COMMITTED (each
       // statement counts from its own snapshot; PR #300 review MF-1), so:
-      //   • signed out: a tx that takes lockAnonIp() first, then the capped INSERT — burst-safe
-      //     for the per-minute window, the in-flight and daily caps and the presign record;
-      //   • signed in (V3-C4, TSD §1.4): a tx that also bumps entitlements.jobs_used under a
-      //     per-(user,period) advisory lock. The per-IP minute window there is not IP-locked;
-      //     a signed-in burst is bounded by that account's quota and burst limits instead.
+      // signed in only (#836), so (V3-C4, TSD §1.4) a tx that also bumps entitlements.jobs_used
+      // under a per-(user,period) advisory lock. The per-IP minute window there is not IP-locked;
+      // a signed-in burst is bounded by that account's quota and burst limits instead.
       let inserted;
       try {
-      inserted = user
-        ? await db.tx(async (client) => {
+      inserted = await db.tx(async (client) => {
             const r = await client.query(
               `INSERT INTO jobs (id, input_kind, upload_r2_key, original_filename, requested_stems,
                                  loop_length_bars, status, client_ip_hash, client_fingerprint, user_id)
@@ -375,25 +354,6 @@ export async function POST(request: NextRequest) {
               }
             }
             return r;
-          })
-        : // Signed out (MF-1/MF-2): per-IP advisory lock FIRST, then the capped INSERT as its
-          // own statement, so concurrent requests from one IP are serialised and each one
-          // counts every earlier row. Also requires this IP's presign record for this job id.
-          await db.tx(async (client) => {
-            await lockAnonIp(client, clientIpHash);
-            return client.query(
-              `INSERT INTO jobs (id, input_kind, upload_r2_key, original_filename, requested_stems,
-                                 loop_length_bars, status, client_ip_hash, client_fingerprint)
-               SELECT $1, 'upload', $2, $3, $4, $5, 'queued', $6, ''
-               WHERE (SELECT COUNT(*) FROM jobs WHERE client_ip_hash = $6
-                      AND created_at >= NOW() - ($7::int * INTERVAL '1 millisecond')) < $8
-                 AND ${anonJobCapsWhere('$6', '$9', '$10', '$11')}
-                 AND ${anonPresignedWhere('$12')}
-               RETURNING id`,
-              [jobId, uploadKey, filenameTrim, uStems, ubars, clientIpHash,
-               RATE_WINDOW_MS, RATE_LIMIT, IN_FLIGHT_STATUSES, anonJobMaxInFlight(), anonJobDailyCap(),
-               presignRecordKey(clientIpHash, jobId)],
-            );
           });
       } catch (err) {
         // Lost the race for the last credit (M3): tx already rolled back.
@@ -413,11 +373,7 @@ export async function POST(request: NextRequest) {
             [jobId],
           );
           const row = existing.rows[0];
-          const sameOwner =
-            !!row &&
-            (user
-              ? row.user_id === user.user_id
-              : row.user_id == null && row.client_ip_hash === clientIpHash);
+          const sameOwner = !!row && row.user_id === user.user_id;
           if (sameOwner) {
             return NextResponse.json({ id: jobId, status: row.status }, { status: 200 });
           }

@@ -6,6 +6,7 @@ import { CONTACT_LABEL, CONTACT_URL, formatDay, termsUpdatedOn } from '@/compone
 import { MAX_TRACK_SEC } from '@/lib/play/types';
 import { chordsLineShown } from '@/lib/chords-claim';
 import { isCheckoutEnabled } from '@/lib/billing/checkout-switch';
+import { billingEnforcedNow, TERMS_FREE_QUOTA_NOTICE, termsFreeUnit, termsPaidSentences } from '@/lib/pricing-copy';
 
 // Read from the one ceiling, exactly as the landing page does, rather than typed as a word.
 // A legal page is the worst place to carry a number that a single env change can falsify, and
@@ -20,8 +21,9 @@ const MAX_TRACK_MIN = Math.floor(MAX_TRACK_SEC / 60);
 // apps/worker/migrations/034_v3_pricing_model_truth.sql), enforced for accounts by
 // checkMonthlyQuota() / enforceEntitlement() (lib/billing/entitlements.ts) and, for links, by
 // bumpJobsUsedWithinQuota() in app/api/jobs/route.ts. /pricing reads that row at request time.
-// For the beta Jon changes the row in the DB (30 from 2026-11-30, back on 2026-12-14) with no
-// code change, so a number typed here would be false for two weeks. The sentence below points at
+// For the beta Jon changes the row in the DB (30 from 2026-11-30, back on 2026-12-26 per D6,
+// Jon 2026-12-07, LEDGER-26A row 122) with no code change, so a number typed here would be false
+// for weeks. The D6 notice below (TERMS_FREE_QUOTA_NOTICE) names the day but no number. The sentence below points at
 // /pricing instead; test/legal-terms-copy.test.mjs pins that no "<n> songs a month" figure
 // appears on this page.
 //
@@ -30,14 +32,13 @@ const MAX_TRACK_MIN = Math.floor(MAX_TRACK_SEC / 60);
 // for links (app/api/jobs/route.ts, link branch). Hence "credits for uploaded files" below (QA
 // follow-up SF-3).
 //
-// BILLING_ENFORCED SWITCH-ON CHECKLIST (QA follow-up SF-4; the flag lives in lib/billing/entitlements.ts,
-// a CODEOWNERS path this change does not touch). Today BILLING_ENFORCED is off, and a Free
-// account's UPLOADS fall back to this monthly allowance, so "a monthly number of songs" is true
-// for uploads and links alike. With BILLING_ENFORCED=true a Free upload with no credits is refused
-// (CREDIT_BALANCE_INSUFFICIENT) and the allowance covers LINKS only. On the day the flag goes on,
-// in the same change: reword the Free sentence below (e.g. "covers a monthly number of song links;
-// uploads use credits"), bump TERMS_UPDATED_ON (components/landing/legal.ts), and re-check /pricing
-// and /help.
+// BILLING_ENFORCED (D1, Jon 2026-12-07: ON at launch). With BILLING_ENFORCED=true a signed-in
+// Free upload with no credits is refused (CREDIT_BALANCE_INSUFFICIENT, lib/billing/entitlements.ts)
+// and the allowance covers LINKS only; a signed-out upload is still bounded by the per-IP caps
+// only (app/api/jobs/route.ts, `if (user)` around enforceEntitlement). The page reads the flag
+// at build, like the checkout switch, through billingEnforcedNow() (lib/pricing-copy.ts, the same
+// rule as entitlements.ts billingEnforced()), so a rollback that deletes it and redeploys rebuilds
+// the page into the matching sentence. Pinned by test/launch-copy.test.mjs.
 
 // SEO-06: registry-driven, so the page gets canonical, Open Graph and Twitter tags.
 // generateMetadata: the shared Open Graph image is a DB-17 chord claim (read at build: static page).
@@ -52,6 +53,7 @@ export function generateMetadata(): Metadata {
 export default function TermsPage() {
   const chords = chordsLineShown(); // DB-17, read at build (the page is static)
   const checkout = isCheckoutEnabled(); // QP-3 (#455), read at build (the page is static)
+  const enforced = billingEnforcedNow(); // D1, read at build (the page is static)
   return (
     <>
       <SiteHeader />
@@ -70,14 +72,14 @@ export default function TermsPage() {
             </p>
             <p>
               {/* B-8w: no number here; see the C-17 note at the top of this file. */}
-              The Free plan costs nothing and covers a monthly number of songs on your account: the limit shown on
-              the <a href="/pricing">pricing page</a>, which we may change.
-              {/* QP-3: while checkout is hidden in the beta (lib/billing/checkout-switch.ts, #455) nothing
-                  can be bought, so the page says so, in #470's words. Read at build, like the chords switch. */}
-              {checkout
-                ? ' For more than that you need a paid plan (Pro or Studio), or credits for uploaded files (credits do not add song links). Prices are on the same page.'
-                : ' Paid plans (Pro or Studio) and credits for uploaded files (credits do not add song links) cover more than that, but they aren’t on sale during the beta. Prices are on the same page.'}
+              The Free plan costs nothing and covers a monthly number of {termsFreeUnit(enforced)} on your account: the
+              limit shown on the <a href="/pricing">pricing page</a>, which we may change.
+              {/* QP-3 (#455) and D1/D3 (2026-12-07): one sentence set per side of each switch, all in
+                  lib/pricing-copy.ts termsPaidSentences(). Read at build, like the chords switch. */}
+              {termsPaidSentences(enforced, checkout)}
             </p>
+            {/* D6 (2026-12-07): no figure, true before and after the day (the page is static). */}
+            <p data-testid="terms-free-quota-notice">{TERMS_FREE_QUOTA_NOTICE}</p>
             <p>
               You can start a job from an uploaded file without an account; a song link added on the home page asks you to
               sign in first. You need an account to open the player with your own songs and reach your results. The demo songs open without signing in. By using stem-loops you agree to these terms.

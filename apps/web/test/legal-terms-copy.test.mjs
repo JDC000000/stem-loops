@@ -293,7 +293,7 @@ test('terms (Phase B, PB-1): the song library record and set lists outlive the 2
 
 test('terms (B-8w): no hard-coded Free monthly limit; the sentence points at /pricing', async () => {
   // plans.monthly_job_quota for 'free' is changed in the DB for the beta (30 from 2026-11-30,
-  // back on 2026-12-14) and /pricing reads the row; a number on this page would go false
+  // back on 2026-12-26, D6) and /pricing reads the row; a number on this page would go false
   // without any code change. So NO figure next to songs/tracks/links per month, in either
   // normalisation or in the metadata, and the Free sentence names /pricing as the source.
   const page = await renderPage(TERMS);
@@ -310,7 +310,8 @@ test('terms (B-8w): no hard-coded Free monthly limit; the sentence points at /pr
   assertSays(assert, page, 'which we may change. Paid plans', 'terms');
   // QP-3: checkout is hidden by default (BILLING_CHECKOUT_ENABLED unset, #455), so the default
   // render says plans and credits are not on sale; the checkout-on render keeps the old sentence.
-  assertSays(assert, page, 'Paid plans (Pro or Studio) and credits for uploaded files (credits do not add song links) cover more than that, but they aren\u2019t on sale during the beta.', 'terms');
+  // Gate row 11: "right now", not "during the beta", so the sentence stays true after a rollback.
+  assertSays(assert, page, 'Paid plans (Pro or Studio) and credits for uploaded files (credits do not add song links) cover more than that, but they aren\u2019t on sale right now.', 'terms');
   const on = await renderPage(TERMS, { env: { BILLING_CHECKOUT_ENABLED: 'true' } });
   assertSays(assert, on, 'For more than that you need a paid plan (Pro or Studio), or credits for uploaded files (credits do not add song links).', 'terms (checkout on)');
   // The pointer is a real link to /pricing inside the Free sentence, not just the word.

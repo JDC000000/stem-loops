@@ -4,7 +4,7 @@ import BillingButton, { CreditPackCheckout, PackBuyButton } from '@/components/B
 // The feature bullets live in their own module: a Next.js App Router page may
 // only export a fixed set of fields, so exporting features()/benefitLine() from
 // here passed `tsc --noEmit` but failed `next build`.
-import { benefitLine, featuredPlan, features, planCta } from '@/lib/pricing-copy';
+import { benefitLine, billingEnforcedNow, featuredPlan, features, freeQuotaNotice, planCta, PRICES_INCLUDE_TAX } from '@/lib/pricing-copy';
 // Display only (QA A-10): which plan the signed-in viewer is on, to mark it "Current plan".
 import { getEntitlementSnapshot } from '@/lib/billing/entitlements';
 // Read only (review of #301, R2-2): an effective-Free viewer may still hold a live subscription.
@@ -143,6 +143,10 @@ export default async function PricingPage() {
   // Read on the server, per request. Off: no card is featured (nothing to buy, so no lime).
   const checkoutOn = isCheckoutEnabled();
   const featuredCode = checkoutOn ? featuredPlan(plans.map((p) => p.code), !!user, currentPlan) : null;
+  // D1 (2026-12-07): read per request, the same rule the upload gate uses (entitlements.ts).
+  const enforced = billingEnforcedNow();
+  // D6 (2026-12-07): the notice reads the Free row it describes, so it goes when Jon writes 5.
+  const quotaNotice = freeQuotaNotice(plans.find((p) => p.code === 'free')?.monthly_job_quota);
 
   // The V3-C10 trial banner used to render here, directly above the Free card.
   // It pitched a three-track signup offer to every signed-out viewer, while the
@@ -159,6 +163,13 @@ export default async function PricingPage() {
     <main className="pr-wrap">
       <h1 className="pr-h1">Pricing</h1>
       <p className="pr-lede">Every plan includes the player and loop downloads. Plans differ in songs per month and how long they are kept.</p>
+      {/* D3 (2026-12-07): live prices are tax-inclusive; see PRICES_INCLUDE_TAX. */}
+      <p className="pr-note" data-testid="prices-include-tax">{PRICES_INCLUDE_TAX}</p>
+      {quotaNotice && (
+        <p role="status" className="pr-note" data-testid="free-quota-notice">
+          {quotaNotice}
+        </p>
+      )}
       {degraded && (
         <p role="status" className="pr-note">
           Showing standard pricing; live plan data is temporarily unavailable.
@@ -188,7 +199,7 @@ export default async function PricingPage() {
                 {p.price_cad_cents > 0 && <span className="pr-per"> /mo</span>}
               </div>
               <ul className="pr-features">
-                {features(p).map((f) => <li key={f}>{f}</li>)}
+                {features(p, enforced).map((f) => <li key={f}>{f}</li>)}
               </ul>
               {cta.kind === 'start-free' ? (
                 <a href="/" className="pr-cta pr-cta-quiet">

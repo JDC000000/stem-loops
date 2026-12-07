@@ -76,11 +76,15 @@ export const ERROR_COPY: Record<string, { headline: string; action: string }> = 
   },
   TRIAL_EXHAUSTED: {
     headline: "You've used all the songs in your free trial.",
-    action: 'Pick a plan or buy a credit pack to keep going.',
+    // #453 item 3: the trial is spent on song LINKS, and a credit never funds a link (013
+    // trigger), so a credit pack is not offered here (RETRY_TRIAL_USED_MSG already says so).
+    action: 'Pick a plan to keep adding songs.',
   },
   CREDIT_BALANCE_INSUFFICIENT: {
     headline: "You're out of credits.",
-    action: 'Buy a credit pack to add more songs.',
+    // #453 item 3 / D1: thrown only for a signed-in non-subscriber upload; Pro and Studio
+    // uploads run on the plan's quota instead (entitlements.ts 'start_job_upload').
+    action: 'Buy a credit pack or pick a plan to upload more songs.',
   },
   FREE_MONTHLY_QUOTA_EXHAUSTED: {
     headline: "You've used all your free songs this month.",
@@ -273,6 +277,10 @@ export const RETRY_TRIAL_USED_MSG = "The trial song we gave back has been used s
 /** The same refusal while checkout is hidden (#453): no "Pick a plan" when nothing can be bought. */
 export const RETRY_TRIAL_USED_MSG_CHECKOUT_OFF =
   "The trial song we gave back has been used since, so this one can't be tried again. Plans aren't on sale during the beta, so check back after it ends.";
+/** #476: the CLIENT fallback (JobView) for a trial_used answer that lacks `message`. The checkout
+ *  switch is a server variable and reads as off in the browser, so the client must not pick a
+ *  posture: this sentence is true with checkout on or off. The server always sends the message. */
+export const RETRY_TRIAL_USED_FALLBACK_MSG = "The trial song we gave back has been used since, so this one can't be tried again.";
 /** RETRY_TRIAL_USED_MSG in the current checkout posture (read per call, like errorCopy()). */
 export function retryTrialUsedMessage(checkoutEnabled: boolean = checkoutEnabledNow()): string {
   return checkoutEnabled ? RETRY_TRIAL_USED_MSG : RETRY_TRIAL_USED_MSG_CHECKOUT_OFF;

@@ -61,8 +61,8 @@ test('checkout OFF (unset, the beta default): no buy instruction, the beta copy 
 
 test('checkout ON (exactly "true"): the original ERROR_COPY sentences come back unchanged', () => {
   setSwitch('true');
-  assert.equal(copy.entitlementMessage('TRIAL_EXHAUSTED'), "You've used all the songs in your free trial. Pick a plan or buy a credit pack to keep going.");
-  assert.equal(copy.entitlementMessage('CREDIT_BALANCE_INSUFFICIENT'), "You're out of credits. Buy a credit pack to add more songs.");
+  assert.equal(copy.entitlementMessage('TRIAL_EXHAUSTED'), "You've used all the songs in your free trial. Pick a plan to keep adding songs.");
+  assert.equal(copy.entitlementMessage('CREDIT_BALANCE_INSUFFICIENT'), "You're out of credits. Buy a credit pack or pick a plan to upload more songs.");
   for (const code of CODES) assert.equal(copy.entitlementMessage(code), line(copy.ERROR_COPY[code]));
 });
 
@@ -108,7 +108,10 @@ test('retry refusal for a used-up trial: no "Pick a plan" while checkout is hidd
 });
 
 test('no server route or view renders the checkout-ON retry constant directly', () => {
-  for (const p of ['src/app/api/jobs/[id]/retry/route.ts', 'src/app/jobs/[id]/JobView.tsx']) {
+  // #476: JobView is a client component, where the server-only switch always reads OFF, so it
+  // no longer calls retryTrialUsedMessage(); test/launch-copy.test.mjs pins its posture-free fallback.
+  assert.doesNotMatch(read('src/app/jobs/[id]/JobView.tsx'), /\bRETRY_TRIAL_USED_MSG\b/);
+  for (const p of ['src/app/api/jobs/[id]/retry/route.ts']) {
     const src = read(p);
     assert.doesNotMatch(src, /\bRETRY_TRIAL_USED_MSG\b/, `${p} must go through retryTrialUsedMessage()`);
     assert.match(src, /retryTrialUsedMessage\(\)/, p);
@@ -144,6 +147,6 @@ test('#498: no ERROR_COPY or CHECKOUT_OFF_COPY sentence, and not the failed-job 
   // The three sentences #498 named, as they now read.
   assert.equal(copy.ERROR_COPY.TRIAL_EXHAUSTED.headline, "You've used all the songs in your free trial.");
   assert.equal(copy.CHECKOUT_OFF_COPY.TRIAL_EXHAUSTED.headline, "You've used all the songs in your free trial.");
-  assert.equal(copy.ERROR_COPY.CREDIT_BALANCE_INSUFFICIENT.action, 'Buy a credit pack to add more songs.');
+  assert.equal(copy.ERROR_COPY.CREDIT_BALANCE_INSUFFICIENT.action, 'Buy a credit pack or pick a plan to upload more songs.');
   assert.equal(copy.FAILED_JOB_FALLBACK, "We couldn't finish this song. Try another file.");
 });

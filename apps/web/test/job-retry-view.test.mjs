@@ -205,3 +205,11 @@ test('review R1: a used-up trial (GET trial_used) → no button, the retry-speci
   assert.ok(html.includes(copy.RETRY_TRIAL_USED_MSG));
   assert.doesNotMatch(copy.RETRY_TRIAL_USED_MSG, /credit/i);
 });
+
+test('#476: a trial_used answer WITHOUT a message renders the posture-free fallback, never a beta or buy line', () => {
+  const html = decode(render(LINK_FAILED, { action: 'trial_used' }));
+  assert.equal(button(html), null);
+  assert.ok(html.includes(copy.RETRY_TRIAL_USED_FALLBACK_MSG), 'fallback missing');
+  assert.ok(!html.includes(copy.RETRY_TRIAL_USED_MSG_CHECKOUT_OFF), 'client picked the checkout-off posture');
+  assert.doesNotMatch(html, /during the beta|Pick a plan/);
+});

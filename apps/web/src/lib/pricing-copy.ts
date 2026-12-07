@@ -93,7 +93,7 @@ export function benefitLine(p: PlanCopyInput): string {
  *  download button: when that lands, gate a "Stem export" bullet on
  *  p.export_stems here AND change "turning export flags on cannot add a
  *  bullet" in pricing-features-table.test.mjs in the same change. */
-export function features(p: PlanCopyInput): string[] {
+export function features(p: PlanCopyInput, billingEnforced: boolean = false): string[] {
   const out: string[] = [];
   const named = p.services.map((s) => SERVICE_LABEL[s]).filter((l): l is string => !!l);
   if (named.length) out.push(`Link import: ${named.join(', ')}`);
@@ -101,6 +101,11 @@ export function features(p: PlanCopyInput): string[] {
   // the plan works on, neutrally.
   // Never a negative bullet: pricing-features-table.test.mjs bans "uploads only".
   else out.push('Works with audio files you upload');
+  // D1 (Jon, 2026-12-07, LEDGER-26A row 122): with BILLING_ENFORCED on, a Free account's
+  // upload is refused without a credit (entitlements.ts enforceEntitlement 'start_job_upload':
+  // CREDIT_BALANCE_INSUFFICIENT) and the monthly allowance funds links only. Said on the Free
+  // card only, and only while the flag is on, so the card is true on both sides of it.
+  if (billingEnforced === true && p.code === 'free') out.push(FREE_ENFORCED_BULLET);
   out.push('Loop download — 24-bit WAV');
   const keep = p.code ? RETENTION_BULLET[p.code] : undefined;
   if (keep) out.push(keep);
@@ -163,4 +168,64 @@ export function planCta(code: string, signedIn: boolean, current: string | null,
   if (plan === 'free') return purchase(code === featured, 'checkout');
   // A paying viewer: never a checkout (it would open a second subscription).
   return code === 'free' ? { kind: 'manage' } : { kind: 'change' };
+}
+
+// ─── paid launch copy (gate row 11; Jon's D1, D3, D6 of 2026-12-07, LEDGER-26A row 122) ──────
+
+/** The BILLING_ENFORCED rule, read per call. The SAME rule as lib/billing/entitlements.ts
+ *  billingEnforced(): only the exact string 'true'. Inlined, not imported, because this module
+ *  is import-free (the pricing and terms tests load it standalone) and entitlements.ts pulls in
+ *  the database; test/launch-copy.test.mjs pins the two rules to each other. */
+export function billingEnforcedNow(env: Record<string, string | undefined> = process.env): boolean {
+  return env.BILLING_ENFORCED === 'true';
+}
+
+/** Free card bullet while BILLING_ENFORCED is on (D1). */
+export const FREE_ENFORCED_BULLET = 'Monthly songs are song links; each file you upload uses 1 credit';
+
+/** D3: live prices are tax-inclusive (set per Stripe Price, Part A step 2). The checkout code
+ *  never sets automatic_tax (lib/billing/providers/stripe.ts, both sessions.create calls), so
+ *  Stripe adds nothing on top of the listed amount. */
+export const PRICES_INCLUDE_TAX = 'All prices are in Canadian dollars and include tax.';
+
+/** The Free monthly quota migration 034 seeds; the beta raised it in the DB by hand. */
+export const STANDARD_FREE_QUOTA = 5;
+/** D6: the day the Free quota goes back to STANDARD_FREE_QUOTA (a prod DB write by Jon, row 28). */
+export const FREE_QUOTA_RETURN_DAY = '2026-12-26';
+/** The /pricing notice stops showing at the end of that day in Vancouver (00:00 PST on 12-27). */
+export const FREE_QUOTA_NOTICE_UNTIL = Date.parse('2026-12-27T08:00:00Z');
+
+/** /pricing notice (D6), or null. Shown only while the Free row is above the standard quota AND
+ *  the return day has not ended: once Jon writes 5 the notice goes, and it can never announce a
+ *  return day that has passed. */
+export function freeQuotaNotice(freeQuota: number | null | undefined, now: number = Date.now()): string | null {
+  if (typeof freeQuota !== 'number' || !(freeQuota > STANDARD_FREE_QUOTA)) return null;
+  if (!(now < FREE_QUOTA_NOTICE_UNTIL)) return null;
+  return `Beta: the Free plan's monthly limit is raised for now. It goes back to ${STANDARD_FREE_QUOTA} songs a month on 26 December 2026, and songs already used this month still count.`;
+}
+
+/** Terms (D6): no figure (the terms page carries no monthly number), and true before and after
+ *  the day, because the page is static and is only rebuilt on a deploy. */
+export const TERMS_FREE_QUOTA_NOTICE =
+  'The higher Free limit set for the beta ends on 26 December 2026; from then the Free limit is the standard one shown on the pricing page.';
+
+/** What the Free plan's monthly number counts on the terms page: links only once uploads cost credits (D1). */
+export function termsFreeUnit(billingEnforced: boolean): string {
+  return billingEnforced === true ? 'song links' : 'songs';
+}
+
+/** The sentences after the Free plan sentence on /terms, for each side of both switches. The
+ *  terms page is static, so both are read at build; a rollback (delete either variable, then
+ *  Redeploy, gate section 7) rebuilds the page into the matching branch. */
+export function termsPaidSentences(billingEnforced: boolean, checkoutEnabled: boolean): string {
+  const prices = ' Prices are on the same page, in Canadian dollars, and include tax.';
+  if (billingEnforced === true) {
+    const upload = ' Each file you upload while signed in uses one credit (credits do not add song links).';
+    return checkoutEnabled === true
+      ? `${upload} Paid plans (Pro or Studio) cover more songs, from links and uploads alike.${prices}`
+      : `${upload} Paid plans (Pro or Studio) and credits aren\u2019t on sale right now.${prices}`;
+  }
+  return checkoutEnabled === true
+    ? ` For more than that you need a paid plan (Pro or Studio), or credits for uploaded files (credits do not add song links).${prices}`
+    : ` Paid plans (Pro or Studio) and credits for uploaded files (credits do not add song links) cover more than that, but they aren\u2019t on sale right now.${prices}`;
 }

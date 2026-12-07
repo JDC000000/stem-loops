@@ -97,7 +97,7 @@ test('the pricing page renders its bullets from this module', () => {
   // Without this, the page could keep a private copy of features() and every
   // assertion below would be testing a module nobody renders.
   assert.match(pageSrc, /from '@\/lib\/pricing-copy'/);
-  assert.match(pageSrc, /\{features\(p\)\.map\(/);
+  assert.match(pageSrc, /\{features\(p, enforced\)\.map\(/);
   assert.doesNotMatch(pageSrc, /function features\s*\(/, 'page must not define its own features()');
 });
 

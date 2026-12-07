@@ -131,11 +131,12 @@ async function submitFile({ cookie, me = 200, uploads = 'hold' }) {
 
 const PROMPT = auth.UPLOAD_SIGN_IN_PROMPT;
 
-test('signed out (no session cookie): nothing is sent; the sign-in prompt shows, linking back (focus not asserted: happy-dom, see Residue)', async () => {
+test('signed out (no session cookie): nothing is sent; the sign-in prompt shows, focused, linking back', async () => {
   const r = await submitFile({ cookie: false });
   assert.deepEqual(r.seen, [], 'no /api/auth/me, no /api/uploads, no /api/jobs, no navigation');
   assert.ok(r.msg.includes(PROMPT[0]) && r.msg.includes(PROMPT[1]), r.msg);
   assert.equal(r.href, auth.UPLOAD_SIGN_IN_HREF);
+  assert.equal(r.focused, 'upload-sign-in', 'focus moves to the Sign in link (F19)');
   assert.equal(r.stagesHidden, true, 'no progress steps for an upload that never started');
   assert.equal(r.cta, 'Separate and play');
   assert.equal(r.picked, 'song.mp3', 'the pick stays on screen');

@@ -217,6 +217,9 @@ export function ToolForm({ deps = browserDeps }: { deps?: ToolFormDeps } = {}) {
   // focus after the DOM reflects the new state (e.g. the picked-file row now exists)
   useEffect(() => {
     const f = focusNext.current;
+    // #841 F19: the sign-in prompt can be asked for while an earlier render (the busy phase)
+    // is still being committed; keep the request until the link exists, or focus never moves.
+    if (f === 'signin' && !signInRef.current) return;
     focusNext.current = null;
     if (f === 'source') (sourceRef.current ?? fileBtnRef.current)?.focus();
     else if (f === 'replace') replaceRef.current?.focus();

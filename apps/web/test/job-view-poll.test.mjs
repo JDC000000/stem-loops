@@ -137,7 +137,8 @@ const UNRESOLVED = [...jobViewJs.matchAll(/from ['"]([^'"]+)['"]/g)]
   .filter((spec) => spec !== 'react' && spec !== 'react/jsx-runtime');
 
 const React = (await import('react')).default;
-const JobView = (await import(pathToFileURL(join(dir, 'JobView.mjs')).href)).default;
+const JobViewMod = await import(pathToFileURL(join(dir, 'JobView.mjs')).href);
+const JobView = JobViewMod.default;
 const { SIGNED_IN_MISSING_CONFIRMATIONS, MAX_CONSECUTIVE_FAILURES, POLL_MS, BACKOFF_POLL_MS, SLOW_POLL_MS, QUEUED_STALL_MS } =
   await import(pathToFileURL(join(dir, 'job-poll.mjs')).href);
 
@@ -848,6 +849,65 @@ test('unmounting cancels the timer: no poll survives the page', async () => {
       assert.ok(p.clock.pending > 0, 'precondition: a timer is armed');
       await p.dom.unmountAll();
       assert.equal(p.clock.pending, 0, 'the effect cleanup left a timer armed');
+    },
+  );
+});
+
+// ═══ design D13 R1: the page ANNOUNCES completion and failure ════════════════
+// JobProgress unmounts at done/failed, so its static live region cannot say either.
+
+const ANNOUNCE = '[data-testid="job-ready-announce"]';
+
+test('D13: the ready sentence is pinned word for word', () => {
+  assert.equal(JobViewMod.SONG_READY_ANNOUNCEMENT, 'Your song is ready.');
+});
+
+test('D13: a job that FLIPS to done is announced politely, from the SAME live node', async () => {
+  await drive(
+    () => ({ body: job('separating', { progress_pct: 10 }) }),
+    async (p) => {
+      const before = p.dom.find(ANNOUNCE);
+      assert.ok(before, 'no live region while processing: the flip would mount a new one, which is not announced');
+      assert.equal(before.getAttribute('role'), 'status');
+      assert.equal(before.getAttribute('aria-live'), 'polite');
+      assert.equal(before.textContent, '', 'nothing is announced while processing');
+
+      // percent changes are NOT announced
+      p.serve(() => ({ body: job('separating', { progress_pct: 60 }) }));
+      await p.advance(POLL_MS);
+      assert.equal(p.dom.find(ANNOUNCE).textContent, '', 'a percent change was announced');
+
+      p.serve(() => ({ body: job('done') }));
+      await p.advance(POLL_MS);
+      assert.ok(p.has(PLAYER), 'precondition: the player mounted');
+      const after = p.dom.find(ANNOUNCE);
+      assert.equal(after.textContent, 'Your song is ready.');
+      assert.equal(after, before, 'the live region was remounted; screen readers skip a region that arrives with its text');
+    },
+  );
+});
+
+test('D13: a page opened on an already-finished song announces nothing', async () => {
+  await drive(
+    () => ({ body: job('done') }),
+    async (p) => {
+      assert.ok(p.has(PLAYER));
+      assert.equal(p.dom.find(ANNOUNCE).textContent, '');
+    },
+  );
+});
+
+test('D13: a job that FAILS while watched shows its failed panel as an alert, and is not called ready', async () => {
+  await drive(
+    () => ({ body: job('separating') }),
+    async (p) => {
+      p.serve(() => ({ body: job('failed', { error_message_user: 'nope' }) }));
+      await p.advance(POLL_MS);
+      const panel = p.dom.find('[data-testid="job-failed"]');
+      assert.ok(panel, 'no failed panel');
+      assert.equal(panel.getAttribute('role'), 'alert', 'failure is not announced');
+      assert.match(panel.textContent, /Something went wrong/);
+      assert.equal(p.dom.find(ANNOUNCE).textContent, '', 'a failed song was announced as ready');
     },
   );
 });

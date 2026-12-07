@@ -318,8 +318,9 @@ test('Story 6.1: the job page shows NO loops, and links to /loops with this job 
   assert.equal(globalThis.__playerProps.loopsHref, `/loops?job=${DONE_JOB.id}`, 'no route from the job page to its loops');
   assert.doesNotMatch(html, /data-testid="loops-link"/, 'nothing is rendered below the full-screen player');
   // ...or above it: the player covers the page, so anything else would be a
-  // tab stop hidden behind it.
-  assert.match(html, /^<main><div data-testid="player"[^>]*><\/div><\/main>$/);
+  // tab stop hidden behind it. The one exception (design D13 R1) is the empty,
+  // visually hidden ready live region: no focusable content, so no tab stop.
+  assert.match(html, /^<main><p role="status" aria-live="polite" data-testid="job-ready-announce" style="[^"]*"><\/p><div data-testid="player"[^>]*><\/div><\/main>$/);
 });
 
 test('Slice 1a: the job page hands the player its header and Song info', () => {
@@ -364,6 +365,8 @@ test('a failed job renders its own box and mounts no player', () => {
   const html = renderJob({ ...DONE_JOB, status: 'failed', error_message_user: 'nope' });
   assert.match(html, /Something went wrong/);
   assert.doesNotMatch(html, /data-testid="player"/, 'a failed job must not mount a player');
+  // Design D13 R1: the failed panel is an alert, so failure is announced.
+  assert.match(html, /<div class="jp-failed" role="alert" data-testid="job-failed"/);
 });
 
 // W4 overnight browser journey j3 (2026-11-12): with the Replicate mock answering

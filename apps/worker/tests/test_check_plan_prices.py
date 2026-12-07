@@ -66,9 +66,7 @@ def stripe_stub(monkeypatch):
 
     fake = types.ModuleType("stripe")
     fake.api_key = None
-    fake.Price = types.SimpleNamespace(
-        retrieve=retrieve, create=forbidden, modify=forbidden
-    )
+    fake.Price = types.SimpleNamespace(retrieve=retrieve, create=forbidden, modify=forbidden)
     monkeypatch.setitem(sys.modules, "stripe", fake)
     state["module"] = fake
     return state
@@ -131,9 +129,7 @@ def test_currency_case_insensitive(stripe_stub):
     ["STRIPE_SECRET_KEY", "STRIPE_PRICE_PRO_MONTHLY", "STRIPE_PRICE_STUDIO_MONTHLY"],
 )
 @pytest.mark.parametrize("value", [None, "", "  "])
-def test_missing_or_empty_env_not_checked(
-    stripe_stub, monkeypatch, capsys, name, value
-):
+def test_missing_or_empty_env_not_checked(stripe_stub, monkeypatch, capsys, name, value):
     if value is None:
         monkeypatch.delenv(name)
     else:
@@ -190,6 +186,4 @@ def test_ci_never_runs_it():
 
 def test_make_target_exists():
     mk = (_ROOT / "Makefile").read_text()
-    assert re.search(
-        r"^check-plan-prices:\n\tpython3 scripts/check_plan_prices\.py$", mk, re.M
-    )
+    assert re.search(r"^check-plan-prices:\n\tpython3 scripts/check_plan_prices\.py$", mk, re.M)

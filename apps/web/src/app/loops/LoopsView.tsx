@@ -41,7 +41,7 @@
  * library, it is not theirs to keep (anonymous) or it is already deleted.
  */
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Job } from '@stem-loops/types';
 import { LoopResults } from '@/components/LoopResults';
 import { getStoredHistoryEntries } from '@/lib/history';
@@ -101,6 +101,23 @@ export interface LoopsViewDeps {
   /** Keep the address bar on /loops?job=<id> so the view can be bookmarked. */
   setUrl(id: string | null): void;
   now(): number;
+  /**
+   * After the USER picks a song: scroll the result heading into view and move
+   * focus to it (#709). The result sits below the whole list, so on a phone the
+   * tap otherwise looks like it did nothing. Optional: absent uses the real DOM.
+   */
+  revealJob?(heading: HTMLElement): void;
+}
+
+/**
+ * Real DOM: focus without scrolling, then scroll the heading to the top. No
+ * `behavior` is passed, so the page's CSS `scroll-behavior` decides (instant
+ * on /loops; smooth only if a global sheet such as landing.css is still in the
+ * document, and that sheet turns smooth off under reduced motion).
+ */
+export function revealJobHeading(heading: HTMLElement): void {
+  heading.focus({ preventScroll: true });
+  heading.scrollIntoView({ block: 'start' });
 }
 
 /**
@@ -256,13 +273,34 @@ export default function LoopsView({
     };
   }, [deps]);
 
+  // Bumped only by a user pick (song button, valid paste). The reveal effect
+  // below keys on it alone (not on songs, library, view or job id), so first
+  // load from ?job=, "Try again", the library answering late and view changes
+  // never move focus or scroll.
+  const [revealTick, setRevealTick] = useState(0);
+  const jobHeadingRef = useRef<HTMLHeadingElement>(null);
+
   const pick = useCallback(
     (id: string | null) => {
       setJobId(id);
       deps.setUrl(id);
+      if (id) setRevealTick((n) => n + 1);
     },
     [deps],
   );
+
+  // The latest reveal function, kept in a ref (updated in an effect, not during
+  // render) so the reveal effect does not re-run when `deps` changes.
+  // Set from `deps` by the first effect below on mount, before the reveal effect runs.
+  const revealRef = useRef<(heading: HTMLElement) => void>(revealJobHeading);
+  useEffect(() => {
+    revealRef.current = deps.revealJob ?? revealJobHeading;
+  }, [deps]);
+  useEffect(() => {
+    if (revealTick === 0) return;
+    const h = jobHeadingRef.current;
+    if (h) revealRef.current(h);
+  }, [revealTick]);
 
   useEffect(() => {
     if (!jobId) {
@@ -414,7 +452,7 @@ export default function LoopsView({
       {jobId && (
         <section className="lp-job" aria-labelledby="lp-job-h" data-testid="lp-job" data-view={view.kind}>
           <div className="lp-job-head">
-            <h2 id="lp-job-h" className="lp-h2">
+            <h2 id="lp-job-h" className="lp-h2" tabIndex={-1} ref={jobHeadingRef}>
               {view.kind === 'ready' || view.kind === 'processing' || view.kind === 'failed'
                 ? jobLabel(view.job)
                 : UNNAMED_SONG}

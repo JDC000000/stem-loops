@@ -162,6 +162,8 @@ test('nothing is auto-selected: the list renders and no job is fetched until a s
 
 // Jon, 2026-11-30: no per-song deletion countdown anywhere ("loops close in 22 hours" was one:
 // the loops window closes when the song's audio is deleted). The row says open or closed only.
+// D9 (audit #3): no running relative time on a song row, in any wording.
+const NO_RUNNING_AGO = /\bsplit\b[^·]*\bago\b|\bago\b|just now/i;
 const clockText = (row) => row.querySelector('.lp-song-clock')?.textContent;
 const NO_COUNTDOWN = /close in|deleted|\bin \d[\d,]* (days?|hours?|minutes?)\b|in under a minute/i;
 
@@ -175,11 +177,11 @@ test('24h: the list marks a song older than 24 hours as closed and a fresh one o
     assert.equal(fresh.getAttribute('data-open'), 'true');
     assert.equal(clockText(fresh), 'loops open');
     assert.doesNotMatch(fresh.textContent, NO_COUNTDOWN);
-    assert.match(fresh.textContent, /split 2 hours ago/);
+    assert.doesNotMatch(fresh.textContent, NO_RUNNING_AGO);
     assert.equal(old.getAttribute('data-open'), 'false');
     assert.equal(clockText(old), 'loops closed');
     assert.doesNotMatch(old.textContent, NO_COUNTDOWN);
-    assert.match(old.textContent, /split 30 hours ago/);
+    assert.doesNotMatch(old.textContent, NO_RUNNING_AGO);
   });
 });
 
@@ -804,11 +806,10 @@ test('#12 two untitled "YouTube song" rows are told apart: the added time is sho
     const names = rows.map((r) => r.querySelector('.lp-song-id').textContent);
     assert.deepEqual(names, ['YouTube song', 'YouTube song']);
     const when = rows.map((r) => r.querySelector('[data-testid="lp-song-when"]').textContent.replace(/\s+/g, ' ').trim());
-    // The coarse part is the same for both (that was the defect) ...
-    assert.ok(when.every((w) => w.startsWith('split 3 hours ago · ')), when.join(' | '));
-    // ... the added time is what differs, to the minute, in the visitor's own zone (pinned, not the machine's).
+    // No running "N hours ago" (D9); the added time is what tells them apart, to the minute, in the visitor's own zone (pinned, not the machine's).
+    assert.ok(when.every((w) => !NO_RUNNING_AGO.test(w)), when.join(' | '));
     assert.notEqual(when[0], when[1]);
-    assert.match(when[0], /· [A-Z][a-z]{2} \d{1,2}, \d{1,2}:\d{2}\s?[AP]M$/);
+    assert.match(when[0], /^Added [A-Z][a-z]{2} \d{1,2}, \d{1,2}:\d{2}\s?[AP]M$/);
   });
   // 2026-11-14T08:50Z and 08:20Z, as three visitors in three zones read them (fixed offsets, so the
   // strings are literal and the same on a UTC runner and on a laptop).
@@ -823,26 +824,25 @@ test('#12 two untitled "YouTube song" rows are told apart: the added time is sho
         await dom.mount(React.createElement(LoopsView, { deps: libraryDeps(deps, lib) }));
         await settle(dom);
         const when = dom.findAll('[data-testid="lp-song"]').map((r) => flat(r.querySelector('[data-testid="lp-song-when"]').textContent));
-        assert.deepEqual(when, [`split 3 hours ago · ${wantA}`, `split 3 hours ago · ${wantB}`], zone);
+        assert.deepEqual(when, [`Added ${wantA}`, `Added ${wantB}`], zone);
       }),
     );
   }
 });
 
-test('"split N ago": hours up to 47, days from 48 (a paid library holds songs for weeks)', async () => {
+test('D9: no row carries a running "split N ago", at any age; open/closed state is still stated', async () => {
   const LoopsView = await loadLoopsView();
   const MIN = 60 * 1000;
   const { deps } = harness({ songs: [] });
   const ids = ['d1', 'd2', 'd3', 'd4', 'd5', 'd6'].map((p, i) => `${p}${'0'.repeat(6)}-0000-4000-8000-00000000000${i}`);
+  // [age of the song, time left]; a negative time left is a closed row.
   const cases = [
-    // [age of the song, time left, "split ..."]. The time-left wording is #602's (no countdown,
-    // Jon 2026-11-30); here only that each row is still open.
-    [(47 * 60 + 59) * MIN, (47 * 60 + 59) * MIN, 'split 47 hours ago'],
-    [48 * 60 * MIN, 48 * 60 * MIN, 'split 2 days ago'],
-    [50 * 60 * MIN, 30 * 60 * MIN, 'split 2 days ago'],
-    [24 * 60 * MIN, 24 * 60 * MIN, 'split 24 hours ago'],
-    [(23 * 60 + 59) * MIN, 25 * 60 * MIN, 'split 23 hours ago'],
-    [10 * 24 * 60 * MIN, 40 * 24 * 60 * MIN, 'split 10 days ago'],
+    [(47 * 60 + 59) * MIN, (47 * 60 + 59) * MIN],
+    [48 * 60 * MIN, 48 * 60 * MIN],
+    [10 * 24 * 60 * MIN, 40 * 24 * 60 * MIN],
+    [30 * 60 * MIN, -1 * MIN],
+    [10 * MIN, 20 * 60 * MIN],
+    [40 * 24 * 60 * MIN, -5 * 24 * 60 * MIN],
   ];
   const lib = { kind: 'ok', songs: cases.map(([age, left], i) => ({ id: ids[i], at: NOW - age, expiresAtMs: NOW + left, label: `song ${i}` })) };
   await withDom(async (dom) => {
@@ -850,12 +850,16 @@ test('"split N ago": hours up to 47, days from 48 (a paid library holds songs fo
     await settle(dom);
     const rows = dom.findAll('[data-testid="lp-song"]');
     assert.equal(rows.length, cases.length);
-    cases.forEach(([, , split], i) => {
+    cases.forEach(([, left], i) => {
       const row = rows.find((r) => r.querySelector('.lp-song-id').textContent === `song ${i}`);
       assert.ok(row, `song ${i}`);
       const text = row.textContent.replace(/\s+/g, ' ');
-      assert.ok(text.includes(`${split} ·`), `${split} | ${text}`);
-      assert.equal(row.getAttribute('data-open'), 'true', `song ${i} is open`);
+      assert.doesNotMatch(text, NO_RUNNING_AGO, text);
+      assert.doesNotMatch(text, /\bsplit\b/i, text);
+      const open = left > 0;
+      assert.equal(row.getAttribute('data-open'), String(open), `song ${i} open=${open}`);
+      assert.equal(clockText(row), open ? 'loops open' : 'loops closed', text);
+      assert.equal(row.querySelector('.lp-song-clock').classList.contains('lp-song-closed'), !open, `song ${i} closed class`);
     });
   });
 });

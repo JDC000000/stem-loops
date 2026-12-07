@@ -1,6 +1,3 @@
-'use client';
-
-import { useEffect, useState } from 'react';
 import type { Job } from '@stem-loops/types';
 import { progressPct } from '@/lib/job-progress';
 
@@ -21,35 +18,16 @@ function stemKey(stems: string[], tint: boolean): string {
   return `linear-gradient(90deg, ${stops.join(', ')})`;
 }
 
-const STAGE_LABEL: Record<string, string> = {
-  queued: 'Queued',
-  downloading: 'Fetching audio',
-  separating: 'Separating stems',
-  extracting: 'Finding bars and sections',
-  uploading: 'Saving stems',
-  done: 'Done',
-};
+// The page's one status line (design audit #8). No stage names ("Finding bars and sections" and
+// "Saving stems" are pipeline terms) and no ticking seconds counter: the bar and the percentage
+// show the wait, and the "This is taking too long" panel (JobView) covers a stuck song.
+const PROGRESS_LABEL = 'Processing…';
 
 export function JobProgress({ job }: { job: Job }) {
   const events = job.events ?? [];
   const pct = progressPct(job.status, events);
 
-  // Live elapsed time for the current stage's most recent `started` event.
-  const startedAt = [...events]
-    .reverse()
-    .find((e) => e.stage === job.status && e.phase === 'started')?.created_at;
-  const [elapsed, setElapsed] = useState(0);
-
-  useEffect(() => {
-    if (!startedAt || job.status === 'done' || job.status === 'failed') return;
-    const startMs = new Date(startedAt).getTime();
-    const tick = () => setElapsed(Math.max(0, Math.round((Date.now() - startMs) / 1000)));
-    tick();
-    const id = setInterval(tick, 1000);
-    return () => clearInterval(id);
-  }, [startedAt, job.status]);
-
-  const label = STAGE_LABEL[job.status] ?? job.status;
+  const label = PROGRESS_LABEL;
   // The jobs API returns requested_stems (route.ts selects it); the generated Job type omits it.
   const asked = new Set((job as Job & { requested_stems?: string[] | null }).requested_stems ?? []);
   const requested = STEM_ORDER.filter((s) => asked.has(s));
@@ -62,10 +40,7 @@ export function JobProgress({ job }: { job: Job }) {
   return (
     <div style={{ width: '100%', maxWidth: 560, display: 'flex', flexDirection: 'column', gap: 10 }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--text-secondary)', fontSize: 'var(--text-md)' }}>
-        <span>
-          <span aria-live="polite">{label}</span>
-          {startedAt && job.status !== 'done' ? `… ${elapsed}s` : ''}
-        </span>
+        <span aria-live="polite">{label}</span>
         <span style={{ color: 'var(--text-muted)' }}>{pct}%</span>
       </div>
       <div

@@ -143,7 +143,8 @@
   .root { display: none; }
 }
 
-/* With a notice bar (a missing stem, an error, the one-time light-audio hint)
+/* With a notice bar (a missing stem, a load error; the light-audio hint is
+   no longer a notice, design audit #4)
    the stage loses ~65px more, so below 600px tall the row steps aside too:
    320x568 and 360x560 then still fit one screen (review M1). 375x667 and up
    keep the pills with the notice. */

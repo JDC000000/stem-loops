@@ -104,6 +104,7 @@ const errorCopyMod = put('error-copy.mjs', toJs(read('src/lib/error-copy.ts')));
 // The REAL input-trim module (pure): the job page's "Using the first 5:00" line.
 const inputTrimMod = put('input-trim.mjs', toJs(read('src/lib/input-trim.ts')));
 const jobLabelMod = put('job-label.mjs', toJs(read('src/lib/job-label.ts')));
+const jobRetryInfoMod = put('job-retry-info.mjs', toJs(read('src/lib/job-retry-info.ts')));
 // The real processing heading (QA A-04), wired to the real job-label module.
 const processingHeadingMod = put(
   'ProcessingHeading.mjs',
@@ -122,6 +123,7 @@ const jobViewJs = toJs(read('src/app/jobs/[id]/JobView.tsx'))
   .replace(/from ['"]@\/lib\/error-copy['"]/g, `from '${errorCopyMod}'`)
   .replace(/from ['"]@\/lib\/input-trim['"]/g, `from '${inputTrimMod}'`)
   .replace(/from ['"]@\/lib\/job-label['"]/g, `from '${jobLabelMod}'`)
+  .replace(/from ['"]@\/lib\/job-retry-info['"]/g, `from '${jobRetryInfoMod}'`)
   .replace(/from ['"]@\/components\/ProcessingHeading['"]/g, `from '${processingHeadingMod}'`)
   .replace(/from ['"]@\/lib\/demo-catalog['"]/g, `from '${demoCatalogMod}'`)
   .replace(/from ['"]@\/components\/ChordOverlay['"]/g, `from '${chordOverlayMod}'`);
@@ -322,7 +324,9 @@ test('the harness really runs the effect: a healthy job reaches the page from a 
     async (p) => {
       assert.equal(p.fetchCount, 1, 'the effect did not call fetch on mount');
       assert.ok(p.has(PROGRESS), 'a healthy job does not render progress');
-      assert.match(p.text(), /Processing…/);
+      // Design audit #8: the one status line belongs to JobProgress (stubbed here, tested in
+      // job-progress-copy.test.mjs); the page adds no second "Processing…" of its own.
+      assert.doesNotMatch(p.text(), /Processing…/);
       await p.advance(POLL_MS);
       assert.equal(p.fetchCount, 2, 'the effect did not re-arm its timer at POLL_MS');
       await p.advance(5 * POLL_MS);
@@ -508,7 +512,7 @@ test('THE BETA BLOCKER: a job queued 21 minutes behind one other job is left alo
     async (p) => {
       await p.advance(21 * MIN);
       assert.equal(p.has(STALLED), false, 'a healthy queued job is being called stalled');
-      assert.match(p.text(), /Processing…/, 'a healthy queued job should still show progress');
+      assert.ok(p.has(PROGRESS), 'a healthy queued job should still show progress');
       await p.advance(60 * MIN);
       assert.equal(p.has(STALLED), false, 'still healthy at 81 minutes: one job ahead can take 74');
     },
@@ -596,7 +600,8 @@ test('a signed-OUT page (demo) stops at the first 404 and says the job is gone',
   await drive(
     () => ({ status: 404, body: { error_code: 'NOT_FOUND' } }),
     async (p) => {
-      assert.match(p.text(), /find that job/);
+      assert.match(p.text(), /We couldn't find that song\./);
+      assert.doesNotMatch(p.text(), /\bjob\b/i, 'a missing song still says job');
       assert.equal(p.has(UNREACHABLE), false, 'a 404 is "gone", not "unreachable"');
       assert.equal(p.has(LAPSED), false);
       assert.equal(p.fetchCount, 1, 'a signed-out 404 was re-asked');

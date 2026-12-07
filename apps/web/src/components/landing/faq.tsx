@@ -34,9 +34,8 @@ export function faqEntries(chords: boolean = chordsLineShown()): Record<string, 
     q: 'Do I need an account?',
     a: (
       <p>
-        To play your own songs, yes: a free one. When you paste a link signed out, you sign in first and the song
-        starts as soon as you are in. A file you upload starts straight away and asks you to sign in when its player
-        opens. The demo songs open without signing in. To open your own songs you sign in, which is where{' '}
+        To play your own songs, yes: a free one. When you paste a link or choose a file signed out, you sign in first.
+        A link starts as soon as you are in; a file you choose again. The demo songs open without signing in. To open your own songs you sign in, which is where{' '}
         {chords ? 'the stems and the chord track are shown' : 'the stems are shown'}. If you are new, you create an account on the <a href="/login">sign-in page</a>. A
         one-time link sent to your email only signs you back in to an account that already exists; it does not create
         one.
@@ -131,9 +130,8 @@ export function faqEntries(chords: boolean = chordsLineShown()): Record<string, 
             (lib/retention.ts; migration 007). Pinned by test/chords-switch-surfaces.test.mjs. */}
         Sources, stems and loops are deleted after 24 hours. With a subscription, the songs in your
         account are kept as a library while you subscribe, and for 30 days after it ends. When a song’s audio is
-        deleted, your library keeps its title, BPM and key (never the audio) so you can make it again. Anyone holding the link to a
-        job you start without an account can fetch its audio and stems, so don’t pass that link around. A job you start
-        while signed in opens only for your account. More in the <a href="/privacy">privacy notice</a>.
+        deleted, your library keeps its title, BPM and key (never the audio) so you can make it again. You start a song from your
+        account, and it opens only for your account. More in the <a href="/privacy">privacy notice</a>.
       </p>
     ),
   },

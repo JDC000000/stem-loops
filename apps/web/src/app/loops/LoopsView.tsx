@@ -223,22 +223,12 @@ type View =
   | { readonly kind: 'ready'; readonly job: LoadedJob; readonly closed: LoopsClosedReason | null };
 
 /** "Nov 30, 3:40 PM" in the visitor's own zone: to the minute, so two songs that share a name
- *  ("YouTube song") are told apart by when they were added, not by the coarse "3 hours ago". */
+ *  ("YouTube song") are told apart by when they were added. No running "N hours ago" (design D9, audit #3). */
 export const addedAtLabel = (ms: number): string =>
   new Date(ms).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 
 /** A song with nothing to name it by. Never a slice of its id (design audit #12). */
 const UNNAMED_SONG = 'Your song';
-
-function ago(ms: number): string {
-  const min = Math.max(0, Math.floor(ms / 60000));
-  if (min < 1) return 'just now';
-  if (min < 60) return `${min} minute${min === 1 ? '' : 's'} ago`;
-  const h = Math.floor(min / 60);
-  if (h < 48) return `${h} hour${h === 1 ? '' : 's'} ago`;
-  const d = Math.floor(h / 24);
-  return `${d} days ago`;
-}
 
 export default function LoopsView({
   initialJobId = null,
@@ -420,7 +410,7 @@ export default function LoopsView({
                   >
                     <span className="lp-song-id">{s.label || UNNAMED_SONG}</span>
                     <span className="lp-song-when" data-testid="lp-song-when">
-                      split {ago(now - s.at)} · {addedAtLabel(s.at)}
+                      Added {addedAtLabel(s.at)}
                     </span>
                     <span className={`lp-song-clock${open ? '' : ' lp-song-closed'}`}>
                       {/* No countdown to the song's deletion (Jon, 2026-11-30): open or closed only. */}

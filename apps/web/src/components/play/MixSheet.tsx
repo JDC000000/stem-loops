@@ -1,10 +1,9 @@
 'use client';
 
 import type { StemName, StemState } from '@/lib/play/types';
-import type { Part, PresetId } from '@/lib/play/presets';
+import { resetOps } from '@/lib/play/presets';
 import type { NowNext } from '@/components/ChordOverlay';
 import Mixer from './Mixer';
-import { Presets } from './Presets';
 import { Sheet } from './Sheet';
 import styles from './MixSheet.module.css';
 
@@ -17,9 +16,8 @@ export interface MixSheetProps {
   readonly onGain: (stem: StemName, gain: number) => void;
   readonly onMute: (stem: StemName, muted: boolean) => void;
   readonly onSolo: (stem: StemName, soloed: boolean) => void;
-  readonly part: Part | null;
-  readonly onPreset: (id: PresetId, part: Part) => void;
-  readonly onPart: (part: Part) => void;
+  /** Reset (design audit #6): every stem back to unmuted, unsoloed, 100% (`resetOps`). */
+  readonly onReset: () => void;
   /** The chord names under the playhead; null when the song has no chords. */
   readonly nowNext: NowNext | null;
   /** Shown instead of the chords when there are none ("Pre-chorus 1 · bar 3"). */
@@ -34,8 +32,13 @@ export interface MixSheetProps {
  * bottom sheet (Sheet modal={false}), so the chord stage stays visible and
  * bright above it while mixing. PlayerScreen makes the player body inert while
  * it is open, so Tab and taps never land on what the sheet covers. The header is pinned (title, the Now/Next chord names so the harmony stays in
- * view while mixing, play/pause and Close), the presets pinned under it, and
- * the six stem rows scrolling below. Kept MOUNTED while closed (`hidden`) so
+ * view while mixing, play/pause and Close), one Reset pinned under it, and
+ * the six stem rows (name · M · S · slider) scrolling below.
+ *
+ * Design audit #6 (Jon, 2026-11-30): no presets row and no helper text here.
+ * The pills on the play screen lower, mute and solo a part in one tap; the
+ * rows do the rest; Reset is the old "Full song". The sheet stays complete on
+ * its own, because on short phones the pills are hidden (PartPills.module.css). Kept MOUNTED while closed (`hidden`) so
  * the Mixer's per-job memory (sessionStorage, Story 2.7) is restored when the
  * song loads, not when the sheet first opens.
  */
@@ -48,15 +51,16 @@ export function MixSheet({
   onGain,
   onMute,
   onSolo,
-  part,
-  onPreset,
-  onPart,
+  onReset,
   nowNext,
   whereText = null,
   playing,
   canPlay,
   onTogglePlay,
 }: MixSheetProps) {
+  // Nothing to reset: the button stays focusable (no `disabled`, so focus never
+  // drops to <body> after the tap that resets) and says so with aria-disabled.
+  const clean = resetOps(stems).length === 0;
   return (
     <Sheet open={open} onClose={onClose} labelledBy="mix-title" keepMounted modal={false} returnFocus={returnFocus} testId="mix-sheet">
       <div className={styles.head}>
@@ -100,7 +104,19 @@ export function MixSheet({
           Close
         </button>
       </div>
-      <Presets stems={stems} part={part} onPreset={onPreset} onPart={onPart} idPrefix="mix-presets" />
+      <div className={styles.tools}>
+        <button
+          type="button"
+          className={styles.reset}
+          data-testid="mix-reset"
+          aria-disabled={clean ? true : undefined}
+          onClick={() => {
+            if (!clean) onReset();
+          }}
+        >
+          Reset<span className={styles.sr}> mix</span>
+        </button>
+      </div>
       <div className={styles.list} role="group" aria-label="Stems">
         <Mixer stems={stems} onGain={onGain} onMute={onMute} onSolo={onSolo} jobId={jobId} layout="rows" />
       </div>

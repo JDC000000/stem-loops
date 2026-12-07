@@ -650,10 +650,13 @@ export function countdownState(
   return { kind: 'time', beatsLeft: null, filled, fraction, secLeft, lastBeat: secLeft <= LAST_BEAT_SEC_NO_GRID };
 }
 
-/** The countdown's words: "3 beats", "1 beat"; with no grid "1.2 s" (whole seconds from 10 s). */
+/**
+ * The countdown's words: "3 beats", "1 beat". With no grid there are none
+ * (design audit #14, 2026-11-30): the moving bar is the cue, and a seconds
+ * readout changing ten times a second beside it was noise.
+ */
 export function countdownText(cd: CountdownState): string {
   if (cd.kind === 'beats' && cd.beatsLeft !== null) return `${cd.beatsLeft} beat${cd.beatsLeft === 1 ? '' : 's'}`;
-  if (cd.kind === 'time' && cd.secLeft !== null) return `${cd.secLeft < 10 ? cd.secLeft.toFixed(1) : Math.round(cd.secLeft)} s`;
   return '';
 }
 

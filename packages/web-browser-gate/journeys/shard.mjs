@@ -31,6 +31,9 @@ export const JOURNEY_WEIGHTS_S = Object.freeze({
   'j11-library': 2,
   'j12-set-lists': 33,
   'j13-retry': 7,
+  // #603: measured on its own single-runner job 142192821382 (2026-11-30, "▶ j14-admin-404"
+  // 21:34:23.4 -> summary 21:34:24.3): under 1 s, rounded up.
+  'j14-admin-404': 1,
 });
 export const DEFAULT_JOURNEY_WEIGHT_S = 30;
 

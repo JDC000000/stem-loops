@@ -188,7 +188,10 @@ test('#594 /loops signed out: no GET /api/library, no console error; this browse
         await settle(dom);
         const rows = dom.findAll('[data-testid="lp-song"]');
         assert.equal(rows.length, 1, "this browser's song is listed signed out");
-        assert.match(rows[0].textContent, /aaaaaaaa/);
+        // #613 (design audit #12): an unnamed song reads "Your song", never its id slice; the
+        // one row listed is this browser's (the library was not read: no request below).
+        assert.equal(rows[0].querySelector('.lp-song-id').textContent, 'Your song');
+        assert.doesNotMatch(rows[0].textContent, /aaaaaaaa/);
         assert.doesNotMatch(dom.find('.lp-foot').textContent, /stay in your song library/, 'signed-out footer');
         await dom.unmountAll();
       });

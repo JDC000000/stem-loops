@@ -1,6 +1,11 @@
-// Practice presets for the Mix sheet (design v1.4, P1.3; DB-13 option (a);
-// Phase A D5, Jon 2026-11-21). Pure: no DOM, no engine. Pinned by
+// Practice presets for the desktop mixer column (design v1.4, P1.3; DB-13
+// option (a); Phase A D5, Jon 2026-11-21). Pure: no DOM, no engine. Pinned by
 // test/play-presets.test.mjs.
+//
+//   * Phones show no presets since design audit #6 (Jon, 2026-11-30): the Mix
+//     sheet has the six stem rows and one Reset (`resetOps`, = "Full song"),
+//     and the empty stage (P1.2) has none. The pills already lower, mute and solo
+//     a part in one tap.
 //
 //   * Three presets: "Mute my part", "Solo my part", "Full song" (D5: "No
 //     vocals" and "Drums + bass" are gone).
@@ -87,6 +92,16 @@ export function presetOps(id: PresetId, part: Part, stems: readonly StemState[])
     if (s.muted !== mute) ops.push({ stem: s.name, muted: mute });
   }
   return ops;
+}
+
+/**
+ * The phone Mix sheet's one Reset (design audit #6, Jon 2026-11-30; it replaced
+ * the presets row on phones): exactly "Full song" — every stem that exists back
+ * to unmuted, unsoloed, 100%. The part never matters for it. Empty when the mix
+ * is already reset, which is what makes the button read as unavailable.
+ */
+export function resetOps(stems: readonly StemState[]): PresetOp[] {
+  return presetOps('full', DEFAULT_PART, stems);
 }
 
 /**

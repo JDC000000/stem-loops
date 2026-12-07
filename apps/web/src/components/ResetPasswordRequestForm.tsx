@@ -5,7 +5,7 @@
 // "check your email" message regardless of whether the address is
 // registered (anti-enumeration — matches the server policy).
 
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { authErrorMessage } from '@/lib/auth/login-errors';
 import { fieldStyle, buttonBase, primaryButton } from '@/lib/ui/form-styles';
 import { validateEmail } from '@/lib/auth/password-rules';
@@ -23,6 +23,14 @@ export default function ResetPasswordRequestForm() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [sent, setSent] = useState(false);
+
+  // Sending removes the form, so the focused button vanishes and focus would drop to <body> with
+  // nothing announced. When the view changes to "sent" (never on first render), focus the new
+  // heading once the commit has put "Check your email" in it.
+  const sentHeadingRef = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (sent) sentHeadingRef.current?.focus();
+  }, [sent]);
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
@@ -63,7 +71,7 @@ export default function ResetPasswordRequestForm() {
   if (sent) {
     return (
       <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-        <h1 style={{ fontSize: 'var(--text-2xl)', margin: 0, color: 'var(--text-primary)' }}>Check your email</h1>
+        <h1 ref={sentHeadingRef} tabIndex={-1} style={{ fontSize: 'var(--text-2xl)', margin: 0, color: 'var(--text-primary)' }}>Check your email</h1>
         <p role="status" style={{ color: 'var(--text-secondary)', margin: 0 }}>
           If an account exists for <strong>{email}</strong>, a reset link is on its way.
           Open the link in this browser to continue.

@@ -1011,6 +1011,11 @@ test('a measurer that under-reports moves the default zoom, and the gate sees it
  * native prototype setter bypasses the instance tracker, so React sees a real
  * change — which is also what makes the ceiling gates able to fail.
  */
+/** The zoom buttons say "unavailable" with aria-disabled (#737), never native `disabled`. */
+function isUnavailable(btn) {
+  return btn.getAttribute('aria-disabled') === 'true';
+}
+
 async function dragRange(dom, el, value) {
   const nativeSet = Object.getOwnPropertyDescriptor(
     dom.window.HTMLInputElement.prototype,
@@ -1926,9 +1931,9 @@ test('bimodal song: the + button is live until the ceiling, then stops', async (
       payload: BIMODAL_PAYLOAD,
       afterMount: async (d) => {
         const plus = d.find('[data-testid="zoom-in"]');
-        assert.ok(!plus.disabled, '+ is dead at the default zoom');
+        assert.ok(!isUnavailable(plus), '+ is dead at the default zoom');
         // 1.5x per press from ~19.6px/sec reaches ~196px/sec in 6 presses.
-        for (let i = 0; i < 20 && !d.find('[data-testid="zoom-in"]').disabled; i++) {
+        for (let i = 0; i < 20 && !isUnavailable(d.find('[data-testid="zoom-in"]')); i++) {
           const btn = d.find('[data-testid="zoom-in"]');
           await d.act(() => btn.click());
         }
@@ -1949,7 +1954,7 @@ test('bimodal song: the + button is live until the ceiling, then stops', async (
         // presses, parked on the clamp, and every assertion above still held.
         // Round 6 mutants T6d and T6f survived exactly there.
         assert.equal(
-          d.find('[data-testid="zoom-in"]').disabled,
+          isUnavailable(d.find('[data-testid="zoom-in"]')),
           true,
           '+ is still enabled at the zoom ceiling: it is live but can go nowhere',
         );
@@ -2131,8 +2136,8 @@ function wrappedSnapshot(d) {
     bare: chips.filter((c) => c.textContent.length === 0).length,
     said: note ? Number((note.textContent.match(/(\d+)/) ?? [])[1]) : null,
     noteText: note ? note.textContent : null,
-    plusDisabled: d.find('[data-testid="zoom-in"]').disabled,
-    minusDisabled: d.find('[data-testid="zoom-out"]')?.disabled,
+    plusDisabled: isUnavailable(d.find('[data-testid="zoom-in"]')),
+    minusDisabled: isUnavailable(d.find('[data-testid="zoom-out"]')),
   };
 }
 

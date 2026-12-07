@@ -191,7 +191,14 @@ def _path_lookup_error(stub, mp):
 
 
 def _path_lookup_error_other_live_key(stub, mp):
-    stub["prices"]["price_pro"] = RuntimeError("key sk_live_" + "OtherKey123 rejected")
+    # sk_live_ and rk_live_ both redacted, every token (not just the first),
+    # including one glued to a preceding word character (no \b in the regex).
+    stub["prices"]["price_pro"] = RuntimeError(
+        "keys sk_live_"
+        + "OtherKey123 and rk_live_"
+        + "OtherKey456 rejected; id_rk_live_"
+        + "OtherKey789"
+    )
 
 
 def _path_not_checked_missing(stub, mp):

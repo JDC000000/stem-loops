@@ -57,16 +57,24 @@ const start = (sku, kind) => (kind === 'plan'
 
 const setEnv = (name, v) => { if (v === undefined) delete process.env[name]; else process.env[name] = v; };
 
-const refused = async (name, sku, kind, why) => {
+// `value` (optional): the raw env value. The message names the variable, never
+// its value -- checkout logs it, and a pasted secret must not reach the log.
+const refused = async (name, sku, kind, why, value) => {
   h.calls.length = 0;
+  let message;
   await assert.rejects(start(sku, kind), (err) => {
     assert.equal(err.name, 'PriceNotConfiguredError');
     assert.equal(err.envName, name);
     assert.match(err.message, new RegExp(`^${name} ${why}`));
     assert.match(err.message, /fail closed/);
+    if (value !== undefined) {
+      assert.ok(!err.message.includes(value), `${name}: message must not contain the env value ${JSON.stringify(value)}`);
+    }
+    message = err.message;
     return true;
   });
   assert.equal(h.calls.length, 0, `${name}: no Stripe call when the price is not configured`);
+  return message;
 };
 
 for (const [name, [sku, kind, price]] of Object.entries(CASES)) {
@@ -83,10 +91,14 @@ for (const [name, [sku, kind, price]] of Object.entries(CASES)) {
   });
 
   test(`${name} not a price id: ${sku} checkout fails closed`, async () => {
-    for (const v of ['prod_abc', 'price_', 'sk_test_x', 'PRICE_abc']) {
+    const messages = new Set();
+    for (const v of ['prod_abc', 'price_', 'sk_test_x', 'PRICE_abc', 'rk_test_Pasted123']) {
       setEnv(name, v);
-      await refused(name, sku, kind, 'is not a Stripe price id');
+      // Bare 'price_' is part of the fixed hint text, so it gets the
+      // value-independence check below instead of the substring check.
+      messages.add(await refused(name, sku, kind, 'is not a Stripe price id', v === 'price_' ? undefined : v));
     }
+    assert.equal(messages.size, 1, `${name}: the message must not depend on the env value`);
   });
 
   test(`${name} set: ${sku} checkout sends exactly that price (trimmed)`, async () => {

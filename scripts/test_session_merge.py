@@ -318,7 +318,7 @@ class Harness(unittest.TestCase):
         with open(p) as f:
             return f.read().splitlines()
 
-    def run_sm(self, tag, now, comments=(), files=("apps/worker/x.py",), args=None, extra=None, **st):   # v2.3: worker = v2.2.2 rules
+    def run_sm(self, tag, now, comments=(), files=("apps/worker/x.py",), args=None, extra=None, script=None, **st):   # v2.3: worker = v2.2.2 rules
         state = {"comments": [dict(c) for c in comments], "files": list(files)}
         state.update(st)
         with open(self.state, "w") as f:
@@ -333,7 +333,7 @@ class Harness(unittest.TestCase):
                    SESSION_TAG=tag, BASE=os.path.join(self.tmp, "base"))
         env.update(extra or {})
         argv = args if args is not None else ["500", SHA, self.rv1, self.rv2]
-        p = subprocess.run(["bash", SCRIPT, *argv], capture_output=True, text=True, env=env, timeout=300)
+        p = subprocess.run(["bash", script or SCRIPT, *argv], capture_output=True, text=True, env=env, timeout=300)
         with open(self.state) as f:
             self.st = json.load(f)
         self.posts = self.st.get("posts", [])
@@ -1264,9 +1264,17 @@ class QueueBase(TailBase):
         def one(job):
             extra, st = job[0], dict(job[1])
             pre, tag = st.pop("_pre", False), st.pop("_tag", "23B")   # v2.3: "_pre" = a pre-claim run (no tail stub), "_tag" = session
+            dflt = st.pop("_default_mode", None)   # v2.3: run a copy of the script with DEFAULT_MERGE_MODE=<this>
             if not pre: st["tail"] = True
             h = type(self)(self._testMethodName)
             h.setUp()
+            if dflt:
+                with open(SCRIPT) as fh:
+                    src = fh.read()
+                self.assertEqual(src.count("\nDEFAULT_MERGE_MODE=rest "), 1)
+                st["script"] = os.path.join(h.tmp, "session-merge.sh")
+                with open(st["script"], "w") as fh:
+                    fh.write(src.replace("\nDEFAULT_MERGE_MODE=rest ", f"\nDEFAULT_MERGE_MODE={dflt} "))
             for ext, text in (job[3] if len(job) > 3 else {}).items():
                 with open(h.state + ext, "w") as f:
                     f.write(text)
@@ -1709,9 +1717,10 @@ class R2R4(QueueBase):
     def test_r2_queue_never_behind_checks_or_updates(self):
         # queue: 3 behind before and 1 behind after the base wait → still enqueued and merged, never a compare / update-branch call;
         # rest: the same "behind after the base wait" is still exit 5 (v2.2.2)
-        q, q2, r = self.fan([(Q, {"queue": "merge", "behind_tail": 3}), (Q, {"queue": "merge", "behind_after_wait": 1}),
-                             ({}, {"behind_after_wait": 1})])
-        for h in (q, q2):
+        # q3: queue by DEFAULT_MERGE_MODE with MERGE_MODE unset in the environment: the gate still gets MERGE_MODE=queue explicitly
+        q, q2, r, q3 = self.fan([(Q, {"queue": "merge", "behind_tail": 3}), (Q, {"queue": "merge", "behind_after_wait": 1}),
+                                 ({}, {"behind_after_wait": 1}), ({}, {"queue": "merge", "behind_tail": 3, "_default_mode": "queue"})])
+        for h in (q, q2, q3):
             self.assertEqual(h.p.returncode, 0, h.p.stdout + h.p.stderr)
             self.assertEqual(h.posts[-2], "RELEASE 23B #500 merged bbbbbbb")
             self.assertFalse([x for x in h.calls() if "update-branch" in x or "/compare/" in x], h.calls())

@@ -178,7 +178,7 @@ def test_any_argument_is_refused_without_a_stripe_call(stripe_stub, capsys, argv
 
 
 def _path_ok(stub, mp):
-    pass
+    return None
 
 
 def _path_drift(stub, mp):
@@ -206,6 +206,10 @@ def _path_in_ci(stub, mp):
     mp.setenv("CI", "true")
 
 
+def _path_argv(stub, mp):
+    return ["--source", "db"]
+
+
 @pytest.mark.parametrize(
     "setup,code",
     [
@@ -216,12 +220,13 @@ def _path_in_ci(stub, mp):
         (_path_not_checked_missing, 3),
         (_path_not_checked_test_key, 3),
         (_path_in_ci, 4),
+        (_path_argv, 2),
     ],
 )
 def test_the_key_is_never_printed(stripe_stub, monkeypatch, capsys, setup, code):
-    setup(stripe_stub, monkeypatch)
+    argv = setup(stripe_stub, monkeypatch) or []
     key = cpp.os.environ.get("STRIPE_SECRET_KEY", "")
-    assert cpp.main([]) == code
+    assert cpp.main(argv) == code
     out = capsys.readouterr()
     text = out.out + out.err
     assert text  # every path says something

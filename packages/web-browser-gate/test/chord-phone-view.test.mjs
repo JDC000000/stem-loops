@@ -304,8 +304,12 @@ function measure() {
       lit: [...cd.querySelectorAll('[data-testid="phone-countdown-seg"]')].filter((x) => x.dataset.on === 'true').length,
       segs: cd.querySelectorAll('[data-testid="phone-countdown-seg"]').length,
       text: tx?.textContent ?? '',
-      textPx: px(getComputedStyle(tx).fontSize),
-      textC: textContrast(tx),
+      hasText: !!tx,
+      textPx: tx ? px(getComputedStyle(tx).fontSize) : null,
+      textC: tx ? textContrast(tx) : null,
+      // Design audit #14: with no grid the bar alone fills the row (no empty text slot).
+      trackW: (() => { const tr = cd.querySelector('[data-testid="phone-countdown-track"]'); return tr ? tr.getBoundingClientRect().width : null; })(),
+      rowW: cd.getBoundingClientRect().width,
     };
   }
   const nx = root.querySelector('[data-testid="phone-next"]');
@@ -547,9 +551,12 @@ for (const vp of [[390, 844], [360, 800]]) {
         if (m.mode !== 'sequence' || m.reason !== 'no-grid') f.push(`mode ${m.mode}/${m.reason} @ ${ctxs}`);
         if (m.beat !== null || m.dots.length) f.push(`beat dots shown without a tempo @ ${ctxs}`);
         if (m.next && m.next.when !== 'Next') f.push(`"${m.next.when}": a beat count without a tempo @ ${ctxs}`);
-        // No tempo: the countdown is a time bar to the change, never a beat count.
-        if (m.next && (m.countdown?.kind !== 'time' || m.countdown.beatsLeft !== null || !/^\d+(\.\d)? s$/.test(m.countdown.text)))
+        // No tempo: the countdown is a time bar to the change, never a beat count, and
+        // (design audit #14) no seconds readout: the bar alone, the full row wide.
+        if (m.next && (m.countdown?.kind !== 'time' || m.countdown.beatsLeft !== null || m.countdown.hasText || m.countdown.text !== ''))
           f.push(`countdown without a tempo: ${JSON.stringify(m.countdown)} @ ${ctxs}`);
+        if (m.next && m.countdown && !(m.countdown.trackW !== null && m.countdown.trackW >= m.countdown.rowW - 0.5 && m.countdown.rowW > 100))
+          f.push(`countdown bar is not the full row: ${JSON.stringify(m.countdown)} @ ${ctxs}`);
         if (m.barNumbers.length) f.push(`bar numbers shown without a tempo @ ${ctxs}`);
         if (m.cellsMulti) f.push(`${m.cellsMulti} split cells without a tempo @ ${ctxs}`);
         if (/bar/i.test(m.position ?? '')) f.push(`position "${m.position}" claims a bar @ ${ctxs}`);

@@ -689,10 +689,15 @@ test('countdownState: the plain-list mode still counts beats on the measured gri
   assert.equal(t.kind, 'time');
   assert.ok(Math.abs(t.fraction - 0.4) < 1e-9, 'one of 2.5 s gone');
   assert.equal(t.filled, 1);
-  assert.equal(countdownText(t), '1.5 s');
+  // Design audit #14: with no grid the bar is the cue; no seconds readout.
+  assert.equal(countdownText(t), '');
+  assert.equal(countdownText(cd), '3 beats', 'the beats form stays when there is a grid');
   assert.equal(countdownState(seq, null, null, { inSec: 0.4 }, { startSec: 9 }, 10).lastBeat, true);
   assert.equal(countdownState(seq, null, null, null, null, 10).kind, 'none');
-  assert.equal(countdownText(countdownState(seq, null, null, { inSec: 12.3 }, null, 10)), '12 s');
+  assert.equal(countdownText(countdownState(seq, null, null, { inSec: 12.3 }, null, 10)), '');
+  assert.equal(countdownText(countdownState(seq, null, null, null, null, 10)), '');
+  // Words only for the beats kind: a time countdown never reads out a number, whatever it carries.
+  assert.equal(countdownText({ kind: 'time', beatsLeft: 3, filled: 1, fraction: 0.2, secLeft: 1.5, lastBeat: false }), '');
 });
 
 // ── #379: the countdown follows the local bar length on a drifting track ──

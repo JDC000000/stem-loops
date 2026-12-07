@@ -57,13 +57,20 @@ export function loopsWindowOpen(
   job: { readonly expiresAtMs?: number | null; readonly createdAtMs?: number | null },
   nowMs: number = Date.now(),
 ): boolean {
-  const end =
-    typeof job.expiresAtMs === 'number' && Number.isFinite(job.expiresAtMs)
-      ? job.expiresAtMs
-      : typeof job.createdAtMs === 'number' && Number.isFinite(job.createdAtMs)
-        ? job.createdAtMs + LOOPS_WINDOW_MS
-        : null;
+  const end = loopsWindowEnd(job);
   return end === null || nowMs < end;
+}
+
+/** The moment (ms) a job's loops window closes, by the same rule as loopsWindowOpen; null when unknown. */
+export function loopsWindowEnd(job: {
+  readonly expiresAtMs?: number | null;
+  readonly createdAtMs?: number | null;
+}): number | null {
+  return typeof job.expiresAtMs === 'number' && Number.isFinite(job.expiresAtMs)
+    ? job.expiresAtMs
+    : typeof job.createdAtMs === 'number' && Number.isFinite(job.createdAtMs)
+      ? job.createdAtMs + LOOPS_WINDOW_MS
+      : null;
 }
 
 /** `expires_at` as ms, or null when absent or unparseable. */

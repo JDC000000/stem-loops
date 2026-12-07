@@ -1,10 +1,11 @@
 // Run: pnpm --filter web test
 //
-// /history (the library list) hides "deleted in …" for a DEMO song (V3 Slice 0, migration 040).
-//
-// A demo row's retained-until is the finite far-future DEMO_RETAINED_UNTIL (2099-12-31), so
-// formatExpiresIn would print "deleted in ~27,000 days". The page must show no countdown for
-// it, and keep the countdown for every other row.
+// /history (the library list) shows NO per-song deletion countdown on any row (Jon, 2026-11-30:
+// "remove 'deleted in 356 days' (count) from every song"). Before, a regular row read
+// "deleted in 19 days" and only a DEMO song (V3 Slice 0, migration 040; retained to the finite
+// DEMO_RETAINED_UNTIL, 2099-12-31) hid it. Now no row has it: demo, Free, paid, or a
+// browser-only entry when signed out. The API still returns expires_at (asserted unchanged
+// in library-route.test.mjs); only the UI stopped showing it.
 //
 // HARNESS: real React, real effect (happy-dom via helpers/dom.mjs), the REAL page, the REAL
 // lib/library.ts, lib/job-label.ts and lib/retention.ts (transpiled), a stubbed fetch for
@@ -65,40 +66,84 @@ async function render(rows) {
       href: li.querySelector('a')?.getAttribute('href'),
       text: li.textContent,
       thumb: li.querySelector('img[data-testid="song-thumb"]'),
+      // Empty, childless <span>s: the countdown's old meta line rendered with nothing in it.
+      emptySpans: [...li.querySelectorAll('span')].filter((x) => x.children.length === 0 && x.textContent === '').length,
     }));
   });
 }
 
-test('/history: a demo row (is_demo) shows no "deleted in"; a regular library row does', async () => {
+// Any countdown wording the old formatter could produce ("deleted in 19 days", "in 5 hours",
+// "in under a minute", "expired") and any bare "deleted".
+const COUNTDOWN = /deleted|\bin \d[\d,]* (days?|hours?|minutes?)\b|in under a minute|expired/i;
+
+test('/history signed in: no row shows "deleted in …" (demo, Free 24 h, paid 20 days, far-future without is_demo)', async () => {
   const now = Date.now();
+  const H = 3600 * 1000;
+  const FREE = 'aaaaaaaa-0000-4000-8000-000000000003';
+  const LEGACY = 'aaaaaaaa-0000-4000-8000-000000000004';
   const items = await render([
     {
       id: DEMO, title: 'Lucky Ticket', original_filename: null, youtube_url: null, status: 'done',
       created_at: iso(now - 2 * DAY), expires_at: DEMO_RETAINED_UNTIL, is_demo: true,
+      bpm: 120, musical_key: 'A minor',
     },
     {
       id: MINE, title: null, original_filename: 'take-5.mp3', youtube_url: null, status: 'done',
       created_at: iso(now - 1 * DAY), expires_at: iso(now + 20 * DAY), is_demo: false,
+      bpm: 101.6, musical_key: 'C major',
     },
-  ]);
-  const byHref = Object.fromEntries(items.map((i) => [i.href, i.text]));
-  assert.ok(byHref[`/jobs/${DEMO}`], 'the demo song is LISTED (its expiry is finite)');
-  assert.match(byHref[`/jobs/${DEMO}`], /Lucky Ticket/);
-  assert.doesNotMatch(byHref[`/jobs/${DEMO}`], /deleted/, 'a demo must not read "deleted in ~27,000 days"');
-  // Discriminating: the same page renders the countdown for a non-demo row.
-  assert.match(byHref[`/jobs/${MINE}`], /deleted in 1\d days/);
-});
-
-test('/history: without is_demo the SAME far-future row would read "deleted in 2xxxx days"', async () => {
-  // What the flag prevents, pinned so the negative above cannot pass for a wrong reason.
-  const now = Date.now();
-  const [item] = await render([
     {
-      id: DEMO, title: 'Lucky Ticket', original_filename: null, youtube_url: null, status: 'done',
+      id: FREE, title: 'Free song', original_filename: null, youtube_url: null, status: 'done',
+      created_at: iso(now - 1 * H), expires_at: iso(now + 23 * H), is_demo: false,
+    },
+    // No is_demo at all and a 2099 expiry: once read "deleted in 2xxxx days".
+    {
+      id: LEGACY, title: 'Old row', original_filename: null, youtube_url: null, status: 'done',
       created_at: iso(now - 2 * DAY), expires_at: DEMO_RETAINED_UNTIL,
     },
   ]);
-  assert.match(item.text, /deleted in \d{5} days/);
+  const byHref = Object.fromEntries(items.map((i) => [i.href, i.text]));
+  // Every row is LISTED (a finite expiry keeps it), so the negatives are not vacuous.
+  assert.match(byHref[`/jobs/${DEMO}`], /Lucky Ticket/);
+  assert.match(byHref[`/jobs/${DEMO}`], /120 BPM · A minor|A minor/, 'the demo row keeps its meta line');
+  assert.match(byHref[`/jobs/${MINE}`], /take-5\.mp3/);
+  assert.match(byHref[`/jobs/${MINE}`], /C major/, 'the paid row keeps its meta line');
+  assert.match(byHref[`/jobs/${FREE}`], /Free song/);
+  assert.match(byHref[`/jobs/${LEGACY}`], /Old row/);
+  for (const id of [DEMO, MINE, FREE, LEGACY]) {
+    assert.doesNotMatch(byHref[`/jobs/${id}`], COUNTDOWN, `row ${id} shows a deletion countdown: ${byHref[`/jobs/${id}`]}`);
+  }
+  // A ready row with no BPM/key and no chip has no meta line left at all (not an empty one
+  // that only held the countdown).
+  for (const item of items.filter((i) => i.href === `/jobs/${FREE}` || i.href === `/jobs/${LEGACY}`)) {
+    assert.equal(item.emptySpans, 0, `${item.href}: an empty meta line is left where the countdown was`);
+  }
+});
+
+test('/history signed out (GET /api/library 401): a browser-only entry shows no "deleted in …"', async () => {
+  const now = Date.now();
+  const BROWSER = 'bbbbbbbb-0000-4000-8000-000000000005';
+  songs = [];
+  libraryStatus = 401;
+  globalThis.__browserHistory = [{ id: BROWSER, at: now - 60 * 60 * 1000 }];
+  try {
+    const items = await withDom(async (dom) => {
+      const host = await dom.mount(React.createElement(HistoryPage));
+      await dom.act(() => new Promise((r) => setTimeout(r, 0)));
+      return [...host.querySelectorAll('li')].map((li) => ({
+        href: li.querySelector('a')?.getAttribute('href'),
+        text: li.textContent,
+        emptySpans: [...li.querySelectorAll('span')].filter((x) => x.children.length === 0 && x.textContent === '').length,
+      }));
+    });
+    const row = items.find((i) => i.href === `/jobs/${BROWSER}`);
+    assert.ok(row, `the browser-only entry is listed: ${JSON.stringify(items)}`);
+    assert.doesNotMatch(row.text, COUNTDOWN, `a signed-out browser row shows a countdown: ${row.text}`);
+    assert.equal(row.emptySpans, 0, 'a signed-out browser row keeps an empty meta line where the countdown was');
+  } finally {
+    libraryStatus = 200;
+    delete globalThis.__browserHistory;
+  }
 });
 
 // ── P5.1 (Slice 1b): titles and thumbnails in the library ──

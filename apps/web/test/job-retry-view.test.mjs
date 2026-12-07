@@ -50,7 +50,7 @@ const playerMod = el('Player', 'player');
 const jobProgressMod = el('JobProgress', 'job-progress');
 const linkMod = put('next-link.mjs', `import { createElement } from 'react';
   export default function Link({ href, children, ...rest }) { return createElement('a', { href: String(href), ...rest }, children); }`);
-const retentionMod = put('retention.mjs', `export const formatExpiresIn = () => 'in 24 hours'; export const isDemoRow = (j) => j?.is_demo === true;`);
+const retentionMod = put('retention.mjs', `export const isDemoRow = (j) => j?.is_demo === true;`);
 const jobPollMod = put('job-poll.mjs', toJs(read('src/lib/job-poll.ts')));
 const errorCopyMod = put('error-copy.mjs', toJs(read('src/lib/error-copy.ts')));
 const inputTrimMod = put('input-trim.mjs', toJs(read('src/lib/input-trim.ts')));

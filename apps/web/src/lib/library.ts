@@ -30,7 +30,7 @@ export type LibraryRow = {
   status?: string;
   created_at: string;
   expires_at: string;
-  /** Demo song (migration 040): its expires_at is 2099-12-31; no "deleted in" is shown. */
+  /** Demo song (migration 040): its expires_at is 2099-12-31. */
   is_demo?: boolean;
 };
 
@@ -66,7 +66,7 @@ export type ListedSong = {
   /** When it is deleted. Library: the server's deadline. Browser-only: at + 24 h. Expired: null. */
   expiresAtMs: number | null;
   source: 'library' | 'browser' | 'entry';
-  /** A demo song: the list shows no "deleted in" for it. Library rows only. */
+  /** A demo song (migration 040). Library rows only. */
   isDemo: boolean;
   /** i.ytimg.com thumbnail for a linked song (P5.1), else null. */
   thumbUrl: string | null;

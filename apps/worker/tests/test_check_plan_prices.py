@@ -191,7 +191,15 @@ def _path_lookup_error(stub, mp):
 
 
 def _path_lookup_error_other_live_key(stub, mp):
-    stub["prices"]["price_pro"] = RuntimeError("key sk_live_" + "OtherKey123 rejected")
+    # sk_live_ and rk_live_ both redacted, every token (not just the first),
+    # including one glued to a preceding word character (no \b in the regex).
+    stub["prices"]["price_pro"] = RuntimeError(
+        "keys sk_live_"
+        + "OtherKey123 and rk_live_"
+        + "Other_Key456 rejected; id_rk_live_"
+        + "OtherKey789 xsk_live_"
+        + "OtherKey000"
+    )
 
 
 def _path_not_checked_missing(stub, mp):
@@ -234,6 +242,18 @@ def test_the_key_is_never_printed(stripe_stub, monkeypatch, capsys, setup, code)
     if key:
         assert key not in text
     assert not re.search(r"[sr]k_live_[A-Za-z0-9]", text)  # no live key at all
+
+
+def test_no_part_of_another_live_key_is_printed(stripe_stub, monkeypatch, capsys):
+    _path_lookup_error_other_live_key(stripe_stub, monkeypatch)
+    assert cpp.main([]) == 2
+    err = capsys.readouterr().err
+    assert err.strip().endswith(
+        "RuntimeError: keys [redacted] and [redacted] rejected; id_[redacted] x[redacted]"
+    )
+    # No tail of any OtherKey body survives (a length-capped match leaves one).
+    for tail in ("123", "456", "789", "000"):
+        assert tail not in err
 
 
 def test_sets_api_key_from_env(stripe_stub):

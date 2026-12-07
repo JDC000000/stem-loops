@@ -75,7 +75,7 @@ def _redact(text: str) -> str:
     key = (os.environ.get("STRIPE_SECRET_KEY") or "").strip()
     if key:
         text = text.replace(key, "[redacted]")
-    return re.sub(r"\b[sr]k_live_[A-Za-z0-9_]+", "[redacted]", text)
+    return re.sub(r"[sr]k_live_[A-Za-z0-9_]+", "[redacted]", text)
 
 
 def problems(plan: str, price) -> list[str]:

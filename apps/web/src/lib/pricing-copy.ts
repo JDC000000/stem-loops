@@ -192,8 +192,9 @@ export const PRICES_INCLUDE_TAX = 'All prices are in Canadian dollars and includ
 export const STANDARD_FREE_QUOTA = 5;
 /** D6: the day the Free quota goes back to STANDARD_FREE_QUOTA (a prod DB write by Jon, row 28). */
 export const FREE_QUOTA_RETURN_DAY = '2026-12-26';
-/** The /pricing notice stops showing at the end of that day in Vancouver (00:00 PST on 12-27). */
-export const FREE_QUOTA_NOTICE_UNTIL = Date.parse('2026-12-27T08:00:00Z');
+/** The /pricing notice stops showing at the end of that day in Vancouver: 00:00 on 12-27 in
+ *  Vancouver, which is UTC-7 all year since 2026-11-01 (no PST), so 07:00Z. */
+export const FREE_QUOTA_NOTICE_UNTIL = Date.parse('2026-12-27T07:00:00Z');
 
 /** /pricing notice (D6), or null. Shown only while the Free row is above the standard quota AND
  *  the return day has not ended: once Jon writes 5 the notice goes, and it can never announce a
@@ -220,7 +221,9 @@ export function termsFreeUnit(billingEnforced: boolean): string {
 export function termsPaidSentences(billingEnforced: boolean, checkoutEnabled: boolean): string {
   const prices = ' Prices are on the same page, in Canadian dollars, and include tax.';
   if (billingEnforced === true) {
-    const upload = ' Each file you upload while signed in uses one credit (credits do not add song links).';
+    // Free plan only: a Pro or Studio upload runs on the plan quota and debits no credit
+    // (app/api/jobs/route.ts chargeCredit; entitlements.ts 'start_job_upload').
+    const upload = ' On the Free plan, each file you upload while signed in uses one credit (credits do not add song links).';
     return checkoutEnabled === true
       ? `${upload} Paid plans (Pro or Studio) cover more songs, from links and uploads alike.${prices}`
       : `${upload} Paid plans (Pro or Studio) and credits aren\u2019t on sale right now.${prices}`;

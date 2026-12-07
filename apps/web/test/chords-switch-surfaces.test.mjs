@@ -579,7 +579,7 @@ test('CHORDS_CLAIMS_CHANGED_ON: the flip day moves "Last updated" (and lastModif
   await withEnv({ CHORDS_CLAIMS_CHANGED_ON: '2026-12-05' }, () => assert.equal(legalUpdated('2026-11-21'), '2026-12-05'));
   await withEnv({ CHORDS_CLAIMS_CHANGED_ON: '2026-11-01' }, () => assert.equal(legalUpdated('2026-11-21'), '2026-11-21', 'an earlier flip day never moves a date back'));
   await withEnv({ CHORDS_CLAIMS_CHANGED_ON: 'garbage' }, () => assert.equal(legalUpdated('2026-11-21'), '2026-11-21'));
-  // A flip day after both pages' own days (terms moved to 2026-12-10 with the launch copy).
+  // A flip day after both pages' own days (terms moved to 2026-12-11 with the launch copy).
   for (const [file, path] of [[TERMS, '/terms'], [PRIVACY, '/privacy']]) {
     const r = await renderPage(file, { env: { CHORDS_CLAIMS: 'off', CHORDS_CLAIMS_CHANGED_ON: '2026-12-15' } });
     assert.match(r.textSpaced, /Last updated 15 December 2026/, path);
@@ -590,6 +590,6 @@ test('CHORDS_CLAIMS_CHANGED_ON: the flip day moves "Last updated" (and lastModif
     assert.equal(lm, '2026-12-15', `${path}: lastModified follows the flip day`);
   }
   // Unset: the pages' own days.
-  assert.match(ON.terms.textSpaced, /Last updated 10 December 2026/);
+  assert.match(ON.terms.textSpaced, /Last updated 11 December 2026/);
   assert.match(ON.privacy.textSpaced, /Last updated 25 November 2026/);
 });

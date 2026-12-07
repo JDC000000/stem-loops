@@ -41,6 +41,12 @@ const plans = (freeQuota) => [
   { code: 'pro', display_name: 'Pro', price_cad_cents: 499, monthly_job_quota: 50, services: ['youtube'], export_stems: false, export_wav24: false },
   { code: 'studio', display_name: 'Studio', price_cad_cents: 1200, monthly_job_quota: 150, services: ['youtube'], export_stems: true, export_wav24: false },
 ];
+const ENVS = [
+  { BILLING_ENFORCED: 'true', BILLING_CHECKOUT_ENABLED: 'true' }, // launch
+  { BILLING_ENFORCED: 'true', BILLING_CHECKOUT_ENABLED: undefined },
+  { BILLING_ENFORCED: undefined, BILLING_CHECKOUT_ENABLED: 'true' },
+  { BILLING_ENFORCED: undefined, BILLING_CHECKOUT_ENABLED: undefined },
+];
 const decode = (s) => s.replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, '&');
 
 /** Run fn with process.env keys set (undefined = deleted), then restore them. */
@@ -73,7 +79,7 @@ test('D1: billingEnforcedNow() is the same rule as entitlements.ts billingEnforc
 test('terms, D1 on + checkout on (launch): links-only allowance, uploads use credits, prices include tax', async () => {
   const page = await renderPage(TERMS, { env: { BILLING_ENFORCED: 'true', BILLING_CHECKOUT_ENABLED: 'true' } });
   assertSays(assert, page, 'The Free plan costs nothing and covers a monthly number of song links on your account', 'terms');
-  assertSays(assert, page, 'Each file you upload while signed in uses one credit (credits do not add song links).', 'terms');
+  assertSays(assert, page, 'On the Free plan, each file you upload while signed in uses one credit (credits do not add song links).', 'terms');
   assertSays(assert, page, 'Paid plans (Pro or Studio) cover more songs, from links and uploads alike.', 'terms');
   assertSays(assert, page, 'Prices are on the same page, in Canadian dollars, and include tax.', 'terms');
   assert.doesNotMatch(page.textSpaced, /monthly number of songs on your account/i);
@@ -86,7 +92,7 @@ test('terms, D1 on + checkout on (launch): links-only allowance, uploads use cre
 test('terms, D1 on + checkout off: uploads still use credits, nothing on sale, no beta claim', async () => {
   const page = await renderPage(TERMS, { env: { BILLING_ENFORCED: 'true', BILLING_CHECKOUT_ENABLED: undefined } });
   assertSays(assert, page, 'covers a monthly number of song links on your account', 'terms');
-  assertSays(assert, page, 'Each file you upload while signed in uses one credit', 'terms');
+  assertSays(assert, page, 'On the Free plan, each file you upload while signed in uses one credit (credits do not add song links).', 'terms');
   assertSays(assert, page, 'Paid plans (Pro or Studio) and credits aren’t on sale right now.', 'terms');
   assertSays(assert, page, 'and include tax.', 'terms');
 });
@@ -108,23 +114,33 @@ test('terms, D1 off + checkout on: paid plan or credits for uploads, prices incl
   assert.doesNotMatch(page.textSpaced, /uses one credit/i);
 });
 
-test('terms D6: the return day is named, with no figure, and the date is bumped', async () => {
-  const page = await renderPage(TERMS, { env: { BILLING_ENFORCED: 'true', BILLING_CHECKOUT_ENABLED: 'true' } });
-  assertSays(assert, page, 'The higher Free limit set for the beta ends on 26 December 2026; from then the Free limit is the standard one shown on the pricing page.', 'terms');
-  assert.doesNotMatch(page.textSpaced, /2026-12-14|14 December/, 'the old D6 default is gone');
-  assert.match(page.html, /data-testid="terms-free-quota-notice"/);
-  assertSays(assert, page, 'Last updated 10 December 2026', 'terms');
+test('terms D6: the return day is named in every switch state, with no figure, and the date is bumped', async () => {
+  for (const env of ENVS) {
+    const page = await renderPage(TERMS, { env });
+    const tag = `terms ${JSON.stringify(env)}`;
+    assertSays(assert, page, 'The higher Free limit set for the beta ends on 26 December 2026; from then the Free limit is the standard one shown on the pricing page.', tag);
+    assert.doesNotMatch(page.textSpaced, /2026-12-14|14 December/, 'the old D6 default is gone');
+    assert.match(page.html, /data-testid="terms-free-quota-notice"/, tag);
+    // Paid launch moved to Fri 2026-12-11 (Jon, 2026-12-07).
+    assertSays(assert, page, 'Last updated 11 December 2026', tag);
+    assert.doesNotMatch(page.textSpaced, /10 December 2026/, tag);
+  }
   assert.match(read(`src/${TERMS}`), /back on 2026-12-26/, 'the source note records the D6 day');
   assert.doesNotMatch(read(`src/${TERMS}`), /2026-12-14/);
 });
 
 // ── /pricing ─────────────────────────────────────────────────────────────────────────
 test('pricing D3: every render says prices are in CAD and include tax', async () => {
-  for (const env of [{ BILLING_CHECKOUT_ENABLED: 'true' }, { BILLING_CHECKOUT_ENABLED: undefined }]) {
+  for (const env of ENVS) {
     await withEnv(env, async () => {
       for (const user of [null, USER]) {
-        const html = decode(await renderPricingPage({ user, plans: plans(5), packs: PACKS }));
-        assert.match(html, /data-testid="prices-include-tax">All prices are in Canadian dollars and include tax\.</);
+        // Live plans, and the degraded fallback catalogs (Postgres down: plans and/or packs empty).
+        for (const [p, k] of [[plans(5), PACKS], [[], PACKS], [plans(5), []], [[], []]]) {
+          const html = decode(await renderPricingPage({ user, plans: p, packs: k }));
+          const tag = `${JSON.stringify(env)} user=${!!user} plans=${p.length} packs=${k.length}`;
+          if (!p.length || !k.length) assert.match(html, /live plan data is temporarily unavailable/, `degraded not reached: ${tag}`);
+          assert.match(html, /data-testid="prices-include-tax">All prices are in Canadian dollars and include tax\.</, tag);
+        }
       }
     });
   }
@@ -133,6 +149,23 @@ test('pricing D3: every render says prices are in CAD and include tax', async ()
 test('pricing D1: the Free card says links-only + uploads use credits only while BILLING_ENFORCED is on', async () => {
   const freeCard = (html) => html.match(/<section[^>]*aria-label="Free"[\s\S]*?<\/section>/)?.[0] ?? '';
   const otherCards = (html) => html.replace(/<section[^>]*aria-label="Free"[\s\S]*?<\/section>/, '');
+  // The money claim itself, by literal (not the constant against itself).
+  assert.equal(pc.FREE_ENFORCED_BULLET, 'Monthly songs are song links; each file you upload uses 1 credit');
+  // Rendered: the bullet follows BILLING_ENFORCED alone, whatever checkout says, signed in or out.
+  for (const env of ENVS) {
+    await withEnv(env, async () => {
+      for (const user of [null, USER]) {
+        const html = decode(await renderPricingPage({ user, plans: plans(5), packs: PACKS }));
+        const tag = `${JSON.stringify(env)} user=${!!user}`;
+        if (env.BILLING_ENFORCED === 'true') {
+          assert.ok(freeCard(html).includes('<li>Monthly songs are song links; each file you upload uses 1 credit</li>'), `Free card lacks the D1 bullet: ${tag}`);
+        } else {
+          assert.ok(!html.includes('uses 1 credit'), `bullet shown with D1 off: ${tag}`);
+        }
+        assert.ok(!otherCards(html).includes('uses 1 credit'), `the D1 bullet leaked onto a paid card: ${tag}`);
+      }
+    });
+  }
   await withEnv({ BILLING_ENFORCED: 'true', BILLING_CHECKOUT_ENABLED: 'true' }, async () => {
     const html = decode(await renderPricingPage({ user: USER, plans: plans(5), packs: PACKS }));
     assert.ok(freeCard(html).includes(`<li>${pc.FREE_ENFORCED_BULLET}</li>`), 'Free card lacks the D1 bullet');
@@ -153,24 +186,43 @@ test('pricing D1: the Free card says links-only + uploads use credits only while
 
 test('pricing D6: the dated notice shows only while Free is above 5 and the return day has not ended', async () => {
   const notice = /data-testid="free-quota-notice"/;
-  await at('2026-12-10T18:00:00Z', async () => {
-    const html = decode(await renderPricingPage({ user: null, plans: plans(30), packs: PACKS }));
-    assert.match(html, notice);
-    assert.ok(html.includes("Beta: the Free plan's monthly limit is raised for now. It goes back to 5 songs a month on 26 December 2026, and songs already used this month still count."));
-    // Jon wrote 5 early: no notice.
-    assert.doesNotMatch(decode(await renderPricingPage({ user: null, plans: plans(5), packs: PACKS })), notice);
-    // The FALLBACK catalog (DB down) carries 5: no notice.
-    assert.doesNotMatch(decode(await renderPricingPage({ user: null, plans: [], packs: PACKS })), notice);
-  });
-  await at('2026-12-27T08:00:00Z', async () => {
-    assert.doesNotMatch(decode(await renderPricingPage({ user: null, plans: plans(30), packs: PACKS })), notice);
-  });
+  for (const env of ENVS) {
+    for (const user of [null, USER]) {
+      const tag = `${JSON.stringify(env)} user=${!!user}`;
+      await withEnv(env, () => at('2026-12-11T21:00:00Z', async () => {
+        const html = decode(await renderPricingPage({ user, plans: plans(30), packs: PACKS }));
+        assert.match(html, notice, tag);
+        assert.ok(html.includes("Beta: the Free plan's monthly limit is raised for now. It goes back to 5 songs a month on 26 December 2026, and songs already used this month still count."), tag);
+        // Jon wrote 5 early: no notice.
+        assert.doesNotMatch(decode(await renderPricingPage({ user, plans: plans(5), packs: PACKS })), notice, tag);
+        // The FALLBACK catalog (DB down) carries 5: no notice.
+        assert.doesNotMatch(decode(await renderPricingPage({ user, plans: [], packs: PACKS })), notice, tag);
+      }));
+      await withEnv(env, () => at('2026-12-27T06:59:59.999Z', async () => {
+        assert.match(decode(await renderPricingPage({ user, plans: plans(30), packs: PACKS })), notice, `last ms of 12-26 Vancouver: ${tag}`);
+      }));
+      await withEnv(env, () => at('2026-12-27T07:00:00Z', async () => {
+        assert.doesNotMatch(decode(await renderPricingPage({ user, plans: plans(30), packs: PACKS })), notice, `00:00 12-27 Vancouver: ${tag}`);
+      }));
+    }
+  }
 });
 
 test('freeQuotaNotice: boundaries pinned', () => {
-  const before = Date.parse('2026-12-27T07:59:59.999Z');
-  const end = Date.parse('2026-12-27T08:00:00Z');
+  // Vancouver is UTC-7 all year since 2026-11-01 (tzdata 2026e), so 00:00 on 12-27 is 07:00Z.
+  const before = Date.parse('2026-12-27T06:59:59.999Z');
+  const end = Date.parse('2026-12-27T07:00:00Z');
   assert.equal(pc.FREE_QUOTA_NOTICE_UNTIL, end);
+  // Cross-check with the runtime's own tz database when it knows the 2026 change (tzdata 2026b+).
+  // An older tzdata would still say UTC-8 for December; then the literal pins above carry it.
+  const day = (ms) => new Date(ms).toLocaleDateString('en-CA', { timeZone: 'America/Vancouver' });
+  const knowsUtc7 = day(Date.parse('2026-12-27T07:30:00Z')) === '2026-12-27';
+  if (knowsUtc7) {
+    assert.equal(day(pc.FREE_QUOTA_NOTICE_UNTIL - 1), '2026-12-26');
+    assert.equal(day(pc.FREE_QUOTA_NOTICE_UNTIL), '2026-12-27');
+  } else {
+    console.log('# tzdata predates 2026b (Vancouver still UTC-8 here): Vancouver-day cross-check skipped; literal pins hold');
+  }
   assert.equal(pc.FREE_QUOTA_RETURN_DAY, '2026-12-26');
   assert.equal(pc.STANDARD_FREE_QUOTA, 5);
   assert.match(pc.freeQuotaNotice(6, before), /goes back to 5 songs a month on 26 December 2026/);

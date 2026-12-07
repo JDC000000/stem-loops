@@ -1,0 +1,437 @@
+// Paid-launch gate row 14 / GAP 7: quota reset at the billing cycle, against a
+// REAL Postgres.
+//
+// Two writers reset entitlements.jobs_used, and until this file no test
+// asserted either reset:
+//
+//   1. The billing webhook. upsertEntitlementFromSubscription()
+//      (src/app/api/billing/webhook/route.ts) runs on every
+//      customer.subscription.created/updated and on invoice.paid. Its upsert
+//      sets jobs_used = 0 only when the stored period_end is EARLIER than the
+//      period_end Stripe now reports ("a new period"); otherwise the count is
+//      kept. Pro is 50 songs a month and Studio 150 (plans.monthly_job_quota),
+//      so a renewal that does not reset leaves a payer refused in a month
+//      they paid for, and a reset on a non-renewal event hands out a second
+//      allowance.
+//   2. The calendar roll. rollPeriodIfStale() (src/lib/billing/rate-limit.ts)
+//      is the only roller for a row whose period ended with no webhook (a
+//      free account, or a renewal whose webhook has not arrived yet).
+//
+// The reset is a SQL CASE, so the in-memory fakeDb (which re-implements the
+// upsert in JS and never touches jobs_used) cannot pin it. Same harness as
+// webhook-subscription-pg.test.mjs: the route runs with the REAL lib/db.ts as
+// a login role that inherits stemloops_app; Stripe is mocked and every real
+// network call is blocked. The route re-reads the subscription from Stripe on
+// every event (QA B-04), so "what Stripe reports" is h.subs[subId], set
+// explicitly before each delivery (deliver(..., { syncStripe: false })).
+//
+// Runs in CI's `Tests` job (migrated Postgres, DATABASE_URL exported). Skipped
+// without DATABASE_URL; refused for a non-local host (it writes auth.users).
+
+import { test, before, after, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { randomUUID } from 'node:crypto';
+import ts from 'typescript';
+import {
+  WEB, dataUrl, PRICE, loadStripeProvider, loadWebhookRoute, makeState, envelope, deliver,
+  subscriptionFixture, invoiceFixture, sentryStubUrl,
+} from './helpers/billing-harness.mjs';
+
+const URL_ = process.env.DATABASE_URL;
+const LOCAL = !!URL_ && /@(localhost|127\.0\.0\.1)[:/]/.test(URL_);
+const skip = !URL_ ? 'DATABASE_URL not set' : !LOCAL ? 'refusing a non-local DATABASE_URL' : false;
+const EMAIL_PREFIX = 'test-renewal-quota-';
+
+const toJs = (src) =>
+  ts.transpileModule(src, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
+
+/** The REAL lib/db.ts (both pools). */
+async function loadRealDb() {
+  const ssl = dataUrl(toJs(readFileSync(join(WEB, 'src/lib/db-ssl.ts'), 'utf8')));
+  const js = toJs(readFileSync(join(WEB, 'src/lib/db.ts'), 'utf8'))
+    .replace(/from ['"]pg['"]/g, `from '${import.meta.resolve('pg')}'`)
+    .replace(/from ['"]\.\/db-ssl['"]/g, `from '${ssl}'`)
+    .replace(/from ['"]@sentry\/nextjs['"]/g, `from '${sentryStubUrl()}'`);
+  return import(dataUrl(js) + '#' + Math.random());
+}
+
+/** The REAL lib/billing/rate-limit.ts. rollPeriodIfStale() takes its client as
+ *  an argument, so the module-level `db` and the entitlements reader are never
+ *  reached by these tests; both are stubbed to throw if that ever changes. */
+async function loadRateLimit() {
+  const boom = dataUrl(`
+    const no = () => { throw new Error('renewal-quota test: unexpected module-level DB read'); };
+    export const db = { query: no, tx: no };
+    export const getEntitlementSnapshot = no;
+    export const isPeriodStale = no;`);
+  const js = toJs(readFileSync(join(WEB, 'src/lib/billing/rate-limit.ts'), 'utf8'))
+    .replace(/from ['"]@\/lib\/db['"]/g, `from '${boom}'`)
+    .replace(/from ['"]\.\/entitlements['"]/g, `from '${boom}'`);
+  return import(dataUrl(js));
+}
+
+// Its own role name: roles are cluster-wide and test files run in parallel.
+const APP_ROLE = 'renewal_quota_test_app';
+const APP_PW = 'renewal_quota_test_pw';
+const appUrl = () => { const u = new URL(URL_); u.username = APP_ROLE; u.password = APP_PW; return u.toString(); };
+
+let admin; // superuser pool: setup and inspection
+let rate; // the real rate-limit.ts
+let h; let state; let route;
+let user; let cus; let subId;
+
+// ---- billing periods (unix seconds, as Stripe sends them) ------------------
+// P1 is the period the subscription starts in; P2 the one a renewal opens; P0
+// the one before P1 (an out-of-order read). All relative to one fixed instant.
+const DAY = 24 * 3600;
+const S1 = Math.floor(Date.now() / 1000) - 3600;
+const P0 = { start: S1 - 30 * DAY, end: S1 };
+const P1 = { start: S1, end: S1 + 30 * DAY };
+const P2 = { start: P1.end, end: P1.end + 30 * DAY };
+const ms = (unix) => unix * 1000;
+
+const item = (period, price = PRICE.pro) => ({
+  ...subscriptionFixture().items.data[0],
+  price: { id: price, object: 'price' },
+  current_period_start: period.start,
+  current_period_end: period.end,
+});
+/** The subscription as Stripe reports it for `period`. */
+const subIn = (period, over = {}, price = PRICE.pro) => subscriptionFixture({
+  id: subId, customer: cus, metadata: { user_id: user },
+  items: { object: 'list', data: [item(period, price)] },
+  ...over,
+});
+const invoice = (over = {}) => invoiceFixture({
+  customer: cus,
+  parent: { type: 'subscription_details', subscription_details: { subscription: subId, metadata: {} } },
+  ...over,
+});
+
+const quiet = async (fn) => {
+  const o = { error: console.error, warn: console.warn, info: console.info };
+  console.error = console.warn = console.info = () => {};
+  try { return await fn(); } finally { Object.assign(console, o); }
+};
+/** Deliver `evt` while Stripe's current state of the subscription is `current`. */
+const deliverWith = async (current, evt) => {
+  h.subs[subId] = current;
+  const res = await quiet(() => deliver(route, evt, { syncStripe: false }));
+  assert.equal(res.status, 200, `${evt.type} must be acked`);
+};
+/** The entitlements row, with the period as epoch ms. */
+const ent = async (uid = user) => {
+  const r = (await admin.query(
+    'SELECT plan_code, jobs_used, period_start, period_end FROM entitlements WHERE user_id = $1', [uid])).rows[0];
+  return r && {
+    plan_code: r.plan_code,
+    jobs_used: r.jobs_used,
+    period_start: r.period_start.getTime(),
+    period_end: r.period_end.getTime(),
+  };
+};
+const rowFor = (period, jobsUsed, plan = 'pro') =>
+  ({ plan_code: plan, jobs_used: jobsUsed, period_start: ms(period.start), period_end: ms(period.end) });
+const setUsed = (n, uid = user) => admin.query('UPDATE entitlements SET jobs_used = $2 WHERE user_id = $1', [uid, n]);
+
+async function cleanup() {
+  await admin.query(
+    `DELETE FROM subscriptions WHERE user_id IN (SELECT id FROM users WHERE email LIKE $1)`, [EMAIL_PREFIX + '%']);
+  await admin.query(
+    `DELETE FROM customers_billing WHERE user_id IN (SELECT id FROM users WHERE email LIKE $1)`, [EMAIL_PREFIX + '%']);
+  await admin.query(`DELETE FROM public.users WHERE email LIKE $1`, [EMAIL_PREFIX + '%']);
+  await admin.query(`DELETE FROM auth.users WHERE email LIKE $1`, [EMAIL_PREFIX + '%']);
+}
+
+/** A fresh signed-up user (auth.users -> handle_new_user seeds the free
+ *  entitlements row). Returns the id. */
+async function newUser() {
+  const id = randomUUID();
+  await admin.query(
+    `INSERT INTO auth.users (id, email, aud, role, encrypted_password, email_confirmed_at, created_at, updated_at)
+     VALUES ($1, $2, 'authenticated', 'authenticated', 'x', now(), now(), now())`,
+    [id, `${EMAIL_PREFIX}${id}@example.com`]);
+  await admin.query(
+    `INSERT INTO public.users (id, email) VALUES ($1, $2) ON CONFLICT (id) DO NOTHING`,
+    [id, `${EMAIL_PREFIX}${id}@example.com`]);
+  return id;
+}
+
+/** A fresh user, Stripe customer and webhook route over the real pools. */
+async function fresh() {
+  user = await newUser();
+  cus = 'cus_rq_' + user.slice(0, 8);
+  subId = 'sub_rq_' + user.slice(0, 8);
+  await admin.query(
+    `INSERT INTO customers_billing (user_id, provider, provider_customer_id) VALUES ($1, 'stripe', $2)
+     ON CONFLICT DO NOTHING`, [user, cus]);
+  h = await loadStripeProvider();
+  state = makeState();
+  route = await loadWebhookRoute(h.provider, state);
+  const mod = await loadRealDb();
+  globalThis.__routeDb = mod.webhookDb; // the route's webhookDb stub is late-bound
+  globalThis.__routeSharedDb = mod.db; // ... and so is its shared `db`
+}
+
+/** A Pro subscriber in period P1 who has used `used` songs of it. */
+async function subscribedInP1(used) {
+  await fresh();
+  await deliverWith(subIn(P1), envelope('customer.subscription.created', subIn(P1)));
+  await setUsed(used);
+  assert.deepEqual(await ent(), rowFor(P1, used), 'precondition: Pro, period P1, songs used');
+}
+
+before(async () => {
+  if (skip) return;
+  delete process.env.DATABASE_URL_POOLED;
+  const pg = await import('pg');
+  admin = new (pg.default?.Pool ?? pg.Pool)({ connectionString: URL_, max: 3 });
+  await admin.query(`DO $$ BEGIN
+      IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '${APP_ROLE}') THEN
+        CREATE ROLE ${APP_ROLE} LOGIN PASSWORD '${APP_PW}' IN ROLE stemloops_app;
+      END IF;
+    END $$`);
+  // lib/db.ts reads DATABASE_URL when it first builds a pool: the route runs
+  // with production's app privileges.
+  process.env.DATABASE_URL = appUrl();
+  rate = await loadRateLimit();
+  await cleanup();
+});
+after(async () => {
+  if (skip) return;
+  process.env.DATABASE_URL = URL_;
+  await cleanup();
+  await admin.end();
+});
+beforeEach(() => { if (!skip) { globalThis.__routeDb = undefined; globalThis.__routeSharedDb = undefined; } });
+
+const T = (name, fn, opts = {}) => test(name, { skip, timeout: 30000, ...opts }, fn);
+
+// ===========================================================================
+// 1. A renewal resets the count.
+// ===========================================================================
+
+T('PG row 14: customer.subscription.updated for a renewed period resets jobs_used to 0 and moves the period', async () => {
+  await subscribedInP1(7);
+  await deliverWith(subIn(P2), envelope('customer.subscription.updated', subIn(P2), {
+    items: { data: [{ current_period_start: P1.start, current_period_end: P1.end }] },
+  }));
+  assert.deepEqual(await ent(), rowFor(P2, 0));
+});
+
+T('PG row 14: invoice.paid (billing_reason subscription_cycle) alone resets jobs_used to 0 and moves the period', async () => {
+  // Stripe does not order deliveries: the renewal invoice can land before (or
+  // without) the subscription.updated. It must reset on its own.
+  await subscribedInP1(7);
+  await deliverWith(subIn(P2), envelope('invoice.paid', invoice({ id: 'in_rq_cycle', billing_reason: 'subscription_cycle' })));
+  assert.deepEqual(await ent(), rowFor(P2, 0));
+});
+
+T('PG row 14: a full allowance (jobs_used = the plan quota) is reset by the renewal, on Studio too', async () => {
+  await fresh();
+  const studio = (p) => subIn(p, {}, PRICE.studio);
+  await deliverWith(studio(P1), envelope('customer.subscription.created', studio(P1)));
+  const quota = (await admin.query(`SELECT monthly_job_quota FROM plans WHERE code = 'studio'`)).rows[0].monthly_job_quota;
+  assert.ok(quota > 0, 'precondition: Studio has a finite monthly quota');
+  await setUsed(quota);
+  await deliverWith(studio(P2), envelope('invoice.paid', invoice({ id: 'in_rq_studio', billing_reason: 'subscription_cycle' })));
+  assert.deepEqual(await ent(), rowFor(P2, 0, 'studio'));
+});
+
+T('PG row 14: the renewal resets ONCE: the second event of the same renewal keeps what was used since', async () => {
+  // A renewal is two events (subscription.updated + invoice.paid), in either
+  // order, and Stripe may redeliver each. Songs made between them must count.
+  for (const order of ['updated-then-paid', 'paid-then-updated']) {
+    await subscribedInP1(7);
+    const updated = envelope('customer.subscription.updated', subIn(P2), {
+      items: { data: [{ current_period_start: P1.start, current_period_end: P1.end }] },
+    });
+    const paid = envelope('invoice.paid', invoice({ id: 'in_rq_once_' + order, billing_reason: 'subscription_cycle' }));
+    const [first, second] = order === 'updated-then-paid' ? [updated, paid] : [paid, updated];
+    await deliverWith(subIn(P2), first);
+    assert.deepEqual(await ent(), rowFor(P2, 0), `${order}: first event resets`);
+    await setUsed(3);
+    await deliverWith(subIn(P2), second);
+    assert.deepEqual(await ent(), rowFor(P2, 3), `${order}: second event of the same period must not reset again`);
+    await deliverWith(subIn(P2), first); // a redelivery
+    assert.deepEqual(await ent(), rowFor(P2, 3), `${order}: a redelivered first event must not reset either`);
+  }
+});
+
+T('PG row 14: a period one second later is a new period (strict "later than" boundary)', async () => {
+  await subscribedInP1(7);
+  const next = { start: P1.start, end: P1.end + 1 };
+  await deliverWith(subIn(next), envelope('customer.subscription.updated', subIn(next)));
+  assert.deepEqual(await ent(), rowFor(next, 0));
+});
+
+// ===========================================================================
+// 2. Everything that is not a renewal keeps the count.
+// ===========================================================================
+
+T('PG row 14: a same-period subscription.updated (cancel_at_period_end toggled) does NOT reset jobs_used', async () => {
+  await subscribedInP1(7);
+  await deliverWith(subIn(P1, { cancel_at_period_end: true }),
+    envelope('customer.subscription.updated', subIn(P1, { cancel_at_period_end: true }), { cancel_at_period_end: false }));
+  assert.deepEqual(await ent(), rowFor(P1, 7));
+});
+
+T('PG row 14: a same-period plan change (Pro -> Studio, no new cycle) changes the plan and does NOT reset jobs_used', async () => {
+  await subscribedInP1(7);
+  const studio = subIn(P1, {}, PRICE.studio);
+  await deliverWith(studio, envelope('customer.subscription.updated', studio, { items: { data: [{ price: { id: PRICE.pro } }] } }));
+  assert.deepEqual(await ent(), rowFor(P1, 7, 'studio'));
+});
+
+T('PG row 14: a same-period invoice.paid (first invoice, or a replayed one) does NOT reset jobs_used', async () => {
+  await subscribedInP1(7);
+  for (const reason of ['subscription_create', 'subscription_cycle', 'subscription_update']) {
+    await deliverWith(subIn(P1), envelope('invoice.paid', invoice({ id: 'in_rq_same_' + reason, billing_reason: reason })));
+    assert.deepEqual(await ent(), rowFor(P1, 7), `invoice.paid (${reason}) with an unchanged period`);
+  }
+});
+
+T('PG row 14: an out-of-order read with an EARLIER period_end does NOT reset jobs_used', async () => {
+  // Both entry points, each against a fresh subscriber: a late delivery whose
+  // re-read of Stripe still reports the previous period.
+  for (const kind of ['customer.subscription.updated', 'invoice.paid']) {
+    await subscribedInP1(7);
+    const evt = kind === 'invoice.paid'
+      ? envelope(kind, invoice({ id: 'in_rq_old', billing_reason: 'subscription_cycle' }))
+      : envelope(kind, subIn(P0));
+    await deliverWith(subIn(P0), evt);
+    assert.equal((await ent()).jobs_used, 7, `${kind} for an older period must keep the count`);
+    assert.equal((await ent()).plan_code, 'pro');
+  }
+});
+
+T('PG row 14: an earlier period_end must not REWIND the stored period (else the current period resets twice)', async () => {
+  // FINDING (product code, not fixed here): the upsert writes
+  // period_start/period_end = EXCLUDED.* unconditionally. Only jobs_used is
+  // guarded. So an older read moves the stored period BACK to P0, and the
+  // next ordinary P1 event then sees "stored period_end < new period_end" and
+  // resets jobs_used a second time inside the same paid period. The rewound
+  // period_end (P0.end is in the past) also makes the row read as expired
+  // until that next event. Reachable only when Stripe's retrieve returns an
+  // older period than one already applied (the route re-reads on every
+  // event), so it is narrow, but nothing in the SQL prevents it.
+  // `todo`: runs, and reports instead of failing, until the product is fixed.
+  await subscribedInP1(7);
+  await deliverWith(subIn(P0), envelope('customer.subscription.updated', subIn(P0)));
+  await deliverWith(subIn(P1), envelope('customer.subscription.updated', subIn(P1)));
+  assert.deepEqual(await ent(), rowFor(P1, 7), 'P1 -> (stale P0) -> P1 must leave the P1 count alone');
+}, { todo: 'product: upsertEntitlementFromSubscription rewinds period_end on an older read (reported on the row-14 PR)' });
+
+T('PG row 14: a past_due or incomplete subscription reporting a later period does NOT reset or move the period', async () => {
+  // Unpaid: the renewal has not been paid for, so it grants no new allowance.
+  for (const status of ['past_due', 'incomplete']) {
+    await subscribedInP1(7);
+    await deliverWith(subIn(P2, { status }), envelope('customer.subscription.updated', subIn(P2, { status })));
+    assert.deepEqual(await ent(), rowFor(P1, 7), status);
+  }
+});
+
+T('PG row 14: one subscriber renewing does not reset another subscriber', async () => {
+  await subscribedInP1(9);
+  const other = { user, cus, subId };
+  await subscribedInP1(7);
+  await deliverWith(subIn(P2), envelope('invoice.paid', invoice({ id: 'in_rq_iso', billing_reason: 'subscription_cycle' })));
+  assert.deepEqual(await ent(), rowFor(P2, 0));
+  assert.deepEqual(await ent(other.user), rowFor(P1, 9), 'the other subscriber is untouched');
+});
+
+// ===========================================================================
+// 3. The calendar roll: a period that ended with no webhook.
+// ===========================================================================
+
+/** Run fn(client) in one transaction on the superuser pool. now() is the
+ *  transaction start, so a row written relative to now() and the roll that
+ *  follows it see the same instant: boundaries are exact, with no sleeps. */
+async function inTx(fn) {
+  const c = await admin.connect();
+  try {
+    await c.query('BEGIN');
+    const r = await fn(c);
+    await c.query('COMMIT');
+    return r;
+  } catch (e) { await c.query('ROLLBACK'); throw e; } finally { c.release(); }
+}
+/** Put `uid`'s row at [now() + startOffset, now() + endOffset) with `used`,
+ *  roll, and report the row as facts relative to the same now(). */
+async function rollFrom(uid, { plan = 'free', used, start, end }) {
+  return inTx(async (c) => {
+    await c.query(
+      `UPDATE entitlements
+          SET plan_code = $2, jobs_used = $3,
+              period_start = now() + $4::interval, period_end = now() + $5::interval
+        WHERE user_id = $1`, [uid, plan, used, start, end]);
+    await rate.rollPeriodIfStale(c, uid);
+    return (await c.query(
+      `SELECT plan_code, jobs_used,
+              period_start = date_trunc('month', now())                        AS start_is_this_month,
+              period_end   = date_trunc('month', now()) + interval '1 month'   AS end_is_next_month,
+              period_start = now() + $2::interval                              AS start_unchanged,
+              period_end   = now() + $3::interval                              AS end_unchanged
+         FROM entitlements WHERE user_id = $1`, [uid, start, end])).rows[0];
+  });
+}
+const ROLLED = { start_is_this_month: true, end_is_next_month: true };
+const KEPT = { start_unchanged: true, end_unchanged: true };
+const pick = (row, keys) => Object.fromEntries(Object.keys(keys).map((k) => [k, row[k]]));
+
+T('PG row 14: rollPeriodIfStale resets a stale row to 0 and rolls it to the current calendar month', async () => {
+  for (const plan of ['free', 'pro']) {
+    const uid = await newUser();
+    const r = await rollFrom(uid, { plan, used: 5, start: '-40 days', end: '-1 day' });
+    assert.equal(r.jobs_used, 0, `${plan}: counter reset (0, not 1: the roll does not meter)`);
+    assert.deepEqual(pick(r, ROLLED), ROLLED, `${plan}: period is [this month, next month)`);
+    assert.equal(r.plan_code, plan, `${plan}: the roll does not change the plan`);
+  }
+});
+
+T('PG row 14: rollPeriodIfStale leaves a current period alone (count and period)', async () => {
+  const uid = await newUser();
+  const r = await rollFrom(uid, { used: 5, start: '-10 days', end: '1 day' });
+  assert.equal(r.jobs_used, 5);
+  assert.deepEqual(pick(r, KEPT), KEPT);
+});
+
+T('PG row 14: rollPeriodIfStale boundary: period_end = now is stale; one microsecond later is not', async () => {
+  const at = await newUser();
+  const a = await rollFrom(at, { used: 5, start: '-30 days', end: '0 seconds' });
+  assert.equal(a.jobs_used, 0, 'period_end = now(): the boundary instant is already the new period');
+  assert.deepEqual(pick(a, ROLLED), ROLLED);
+
+  const after_ = await newUser();
+  const b = await rollFrom(after_, { used: 5, start: '-30 days', end: '1 microsecond' });
+  assert.equal(b.jobs_used, 5, 'period_end = now() + 1us: still the current period');
+  assert.deepEqual(pick(b, KEPT), KEPT);
+});
+
+T('PG row 14: rollPeriodIfStale touches only the given user, and creates no row for a user without one', async () => {
+  const mine = await newUser();
+  const theirs = await newUser();
+  const none = await newUser();
+  await admin.query('DELETE FROM entitlements WHERE user_id = $1', [none]);
+  await admin.query(
+    `UPDATE entitlements SET jobs_used = 4, period_start = now() - interval '40 days', period_end = now() - interval '1 day'
+      WHERE user_id = $1`, [theirs]);
+  const before_ = await ent(theirs);
+  const r = await rollFrom(mine, { used: 5, start: '-40 days', end: '-1 day' });
+  assert.equal(r.jobs_used, 0);
+  assert.deepEqual(await ent(theirs), before_, 'another user\'s stale row is not rolled by my job');
+  await inTx((c) => rate.rollPeriodIfStale(c, none));
+  assert.equal(await ent(none), undefined, 'no entitlements row is brought into existence');
+});
+
+T('PG row 14: rollPeriodIfStale is idempotent: a second roll keeps what the new period has used', async () => {
+  const uid = await newUser();
+  const first = await rollFrom(uid, { used: 5, start: '-40 days', end: '-1 day' });
+  assert.equal(first.jobs_used, 0);
+  await setUsed(2, uid);
+  const stored = await ent(uid);
+  await inTx((c) => rate.rollPeriodIfStale(c, uid));
+  assert.deepEqual(await ent(uid), stored, 'a current (just rolled) period is not rolled or reset again');
+});

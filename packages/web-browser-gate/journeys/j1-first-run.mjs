@@ -11,6 +11,20 @@ export default async function run() {
   const user = mintUser('j1');
   const { ctx, log } = await newContext({ user });
   await ctx.addInitScript(GAIN_PROBE);
+  // #633: count every AudioContext the page creates (loop auditions share one).
+  await ctx.addInitScript(() => {
+    window.__acMade = 0;
+    for (const name of ['AudioContext', 'webkitAudioContext']) {
+      const Orig = window[name];
+      if (typeof Orig !== 'function') continue;
+      window[name] = class extends Orig {
+        constructor(...a) {
+          super(...a);
+          window.__acMade += 1;
+        }
+      };
+    }
+  });
   const page = await ctx.newPage();
   try {
     const jobId = await uploadViaLanding(page, j);
@@ -151,6 +165,24 @@ export default async function run() {
     const playing = await page.waitForFunction((el) => el.getAttribute('aria-pressed') === 'true', await playBtn.elementHandle(), { timeout: 15_000 }).then(() => true, () => false);
     j.check('loop plays (play button pressed)', playing, await playBtn.innerText());
     if (playing) await playBtn.click();
+    // #633/#634: audition up to three cards in turn. Each plays; the first audition above
+    // already made the shared AudioContext, so these make none (was one new one per card);
+    // and no load error shows.
+    const acBefore = await page.evaluate(() => window.__acMade);
+    const nCards = Math.min(3, await cards.count());
+    const turns = [];
+    for (let i = 0; i < nCards; i++) {
+      const b = cards.nth(i).locator('.play-btn');
+      await b.click();
+      const on = await page.waitForFunction((el) => el.getAttribute('aria-pressed') === 'true', await b.elementHandle(), { timeout: 15_000 }).then(() => true, () => false);
+      turns.push(on);
+      if (on) await b.click();
+    }
+    const acMade = await page.evaluate(() => window.__acMade);
+    const loadErrs = await page.locator('.loop-card p[role="status"]').count();
+    j.check('auditions: each card plays in turn, one shared AudioContext, no load error (#633, #634)',
+      turns.length > 0 && turns.every(Boolean) && acMade === acBefore && loadErrs === 0,
+      `played=${JSON.stringify(turns)} AudioContexts before=${acBefore} after=${acMade} loadErrors=${loadErrs}`);
 
     const a = cards.first().locator('a.btn-download-wav');
     const href = await a.getAttribute('href');

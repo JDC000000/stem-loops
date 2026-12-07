@@ -33,6 +33,7 @@ async function build() {
   const returnTo = lib('return-to.mjs', 'src/lib/auth/return-to.ts');
   const errors = lib('login-errors.mjs', 'src/lib/auth/login-errors.ts');
   const magic = lib('magic-link.mjs', 'src/lib/auth/magic-link.ts');
+  const resetLink = lib('reset-link.mjs', 'src/lib/auth/reset-link.ts');
   // QW-6: the address remembered for a failed-link prefill (the REAL module).
   const remembered = lib('remembered-email.mjs', 'src/lib/auth/remembered-email.ts');
   const formStyles = lib('form-styles.mjs', 'src/lib/ui/form-styles.ts');
@@ -70,6 +71,7 @@ async function build() {
     .replace(/from ['"]@\/lib\/auth\/password-rules['"]/g, `from '${rules}'`)
     .replace(/from ['"]@\/lib\/auth\/login-errors['"]/g, `from '${errors}'`)
     .replace(/from ['"]@\/lib\/auth\/magic-link['"]/g, `from '${magic}'`)
+    .replace(/from ['"]@\/lib\/auth\/reset-link['"]/g, `from '${resetLink}'`)
     .replace(/from ['"]@\/lib\/auth\/remembered-email['"]/g, `from '${remembered}'`)
     .replace(/from ['"]@\/lib\/ui\/form-styles['"]/g, `from '${formStyles}'`)
     .replace(/from ['"]@\/lib\/pending-link['"]/g, `from '${pendingLink}'`)

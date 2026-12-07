@@ -297,6 +297,7 @@ class GateWiring(unittest.TestCase):
             put_log = os.path.join(t, "put.log"); cnt = os.path.join(t, "cnt")
             shim = shim_bin(t, '''  *PUT*) echo "$a" >"$SHIM_PUT"; [ -n "$SHIM_PUTFAIL" ] && { echo "HTTP 422 boom" >&2; exit 1; }; echo "${SHIM_PUTOUT-merged=true sha=abc}";;
   *merged_at*) [ -n "$SHIM_MAFAIL" ] && exit 1; echo "${SHIM_MA:-2026-11-23T00:00:00Z JDC000000}";;
+  *rules/branches/v3/main*) echo "rules" >>"$SHIM_CNT.rules"; case "${SHIM_MQ:-true}" in fail) echo "HTTP 403" >&2; exit 1;; empty) ;; *) echo "${SHIM_MQ:-true}";; esac;;
   *branches/*) n=$(cat "$SHIM_CNT" 2>/dev/null || echo 0); echo $((n+1)) >"$SHIM_CNT"
     if [ "$n" -ge 1 ] && [ -n "$SHIM_BRERR" ]; then echo "HTTP 502" >&2; exit 1; fi
     if [ "$n" -ge 1 ] && [ -n "$SHIM_MOVED" ]; then echo "$SHIM_MOVED"; else echo "$SHIM_MAIN"; fi;;
@@ -335,6 +336,7 @@ class GateWiring(unittest.TestCase):
                     env[k] = v
             r = subprocess.run(["bash", script, self.PR, rv, head] + ([rv2] if review2 is not None else []), capture_output=True, text=True, env=env)
             self.put_args = open(put_log).read() if os.path.exists(put_log) else None
+            self.rules_reads = len(open(cnt + ".rules").read().splitlines()) if os.path.exists(cnt + ".rules") else 0
             self.head = head
             return r, main, base
 
@@ -429,6 +431,24 @@ class GateWiring(unittest.TestCase):
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr); self.assertIsNone(self.put_args)
         self.assertEqual(sh('queue_behind 0; queue_behind 17; queue_behind ""; echo rc=$?').stdout.splitlines()[-2:],
                          ["FAIL: behind_by not numeric (); compare unreadable (fail closed)", "rc=1"])
+
+    def test_queue_mode_needs_a_merge_queue_rule(self):
+        # v3.8 R1 (PR #827 fable B2): queue_behind only when the v3/main ruleset has a merge_queue rule; none / unreadable / empty:
+        # the rest-mode behind guard runs (its reason is printed) AND the run fails; no ccr/auto_merge on a real run
+        for mq in ("false", "fail", "empty"):
+            with self.subTest(mq=mq):
+                r, _, _ = self.run_gate(["pr.txt"], MERGE_MODE="queue", SHIM_MQ=mq)
+                self.assertIn("DRY_RUN fail=1", r.stdout, r.stdout + r.stderr)
+                self.assertIn("FAIL: MERGE_MODE=queue but the v3/main ruleset has no merge_queue rule", r.stdout)
+                self.assertIn("overlap/hot/coupled file", r.stdout); self.assertNotIn("(MERGE_MODE=queue: the merge queue", r.stdout)
+                r, _, _ = self.run_gate([], real=True, MERGE_MODE="queue", SHIM_MQ=mq)   # not behind: only the rule check fails
+                self.assertEqual(r.returncode, 1, r.stdout + r.stderr); self.assertIsNone(self.put_args)
+                self.assertIn("no merge_queue rule", r.stdout)
+        r, _, _ = self.run_gate(["m1.txt"], MERGE_MODE="queue", ALLOW_BEHIND=None)   # with the rule (shim default): waived, one read
+        self.assertIn("DRY_RUN fail=0", r.stdout, r.stdout); self.assertEqual(self.rules_reads, 1)
+        for mode in ("rest", None):   # rest / unset: no ruleset read at all
+            r, _, _ = self.run_gate([], MERGE_MODE=mode, SHIM_MQ="fail")
+            self.assertIn("DRY_RUN fail=0", r.stdout, r.stdout); self.assertEqual(self.rules_reads, 0)
 
     def test_merge_mode_strict_values(self):
         for bad in ("", "Queue", "auto", " queue"):
@@ -1144,7 +1164,7 @@ class Gate362Residue(unittest.TestCase):
 
     def test_header_names_430_residue(self):
         with open(SCRIPT) as f:
-            head = "".join(f.readlines()[:22])
+            head = "".join(f.readlines()[:25])   # v3.8 R1 fix (PR #827) added 3 header lines above it (was [:22])
         self.assertIn("#430 residue", head)
 
 

@@ -105,7 +105,10 @@ REQ = ["Lint", "Tests", "Types drift check", "Fixture pipeline (stub)", "RLS gat
 if path == R + "rules/branches/v3/main" and method == "GET":
     if st.get("fail_rules"): fail("HTTP 403: Resource not accessible by integration")
     ctx = st.get("rules_contexts", REQ)
-    out([{"type": "deletion"}, {"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": x} for x in ctx]}}])
+    # v2.3 R1 (fable B2): a merge_queue rule unless no_merge_queue; mq_fail fails only the merge_queue read
+    if st.get("mq_fail") and jqx and "merge_queue" in jqx: fail("HTTP 403: Resource not accessible by integration")
+    mq = [] if st.get("no_merge_queue") else [{"type": "merge_queue", "parameters": {"merge_method": "SQUASH"}}]
+    out([{"type": "deletion"}] + mq + [{"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": x} for x in ctx]}}])
 if path == R + "git/ref/heads/v3/main" and method == "GET":
     if st.get("fail_main_ref"): fail("HTTP 404: Not Found")
     if st.get("fail_main_after_dry2") and os.path.exists(st_path + ".gate.log") and len(open(st_path + ".gate.log").read().splitlines()) >= 2 \
@@ -177,6 +180,11 @@ if st.get("tail"):
     if path == R + "pulls/500" and method == "GET":
         head, state, q = HEAD, "open", st.get("queue")
         gl = open(st_path + ".gate.log").read().splitlines() if os.path.exists(st_path + ".gate.log") else []
+        if st.get("fail_pr_after_ready") and [method, R + "pulls/500/ccr/ready_for_review"] in st["calls"] \
+                and HEAD not in st.get("ci_reads", []):   # v2.3 R1 (fable B3, S43): the queue-mode head read right after the un-draft
+            fail("HTTP 404: Not Found") if False else None
+        if st.get("fail_pr_after_ready") and ["POST", R + "pulls/500/ccr/ready_for_review"] in st["calls"] and HEAD not in st.get("ci_reads", []):
+            fail("HTTP 404: Not Found")
         if not st.get("auto") and not st.get("q_puts") and len(gl) >= 2:   # the pre-PUT head re-read (v2.2.1)
             if st.get("fail_pr_before_put"): fail("HTTP 404: Not Found")
             if st.get("move_head_before_put"): head = UPD
@@ -1867,6 +1875,13 @@ class R2R4(QueueBase):
     def _prep_run(self, job):
         h = type(self)(self._testMethodName); h.setUp()
         st = {k: v for k, v in job[1].items() if not k.startswith("_")}
+        if job[1].get("_default_mode"):   # v2.3 R1: a copy of the script with DEFAULT_MERGE_MODE=<this> (as in fan)
+            with open(SCRIPT) as fh:
+                src = fh.read()
+            self.assertEqual(src.count("\nDEFAULT_MERGE_MODE=rest "), 1)
+            st["script"] = os.path.join(h.tmp, "session-merge.sh")
+            with open(st["script"], "w") as fh:
+                fh.write(src.replace("\nDEFAULT_MERGE_MODE=rest ", "\nDEFAULT_MERGE_MODE=" + job[1]["_default_mode"] + " "))
         h.p = h.run_sm("23A", at("15:00"), args=["prepare", "500", SHA], extra=job[0], **st)
         return h
 
@@ -2000,6 +2015,59 @@ class R2R4(QueueBase):
         for h in (poll_wk, dep_wk):
             self.assertEqual(h.st["qpolls"], 2)
             self.assertEqual(h.st["files_reads"], 3)   # pre-claim class + shared-file read + ONE pre-gate re-read: never per poll
+
+    # ---- v2.3 R1 fixes (PR #827 round 1) ----
+    RULES = "GET repos/JDC000000/stem-loops/rules/branches/v3/main"
+
+    def test_r2_queue_needs_a_merge_queue_rule(self):
+        # fable B2: queue mode (by MERGE_MODE or by DEFAULT_MERGE_MODE) with a behind PR and NO merge_queue rule in the v3/main
+        # ruleset, or an unreadable ruleset: refused before any claim / un-draft / waiver / ccr/auto_merge (exit 2 / exit 11), and the
+        # ruleset read is the only call; prepare likewise. With the rule (stub default) the same runs pass (the tests above).
+        b = {"queue": "merge", "behind_tail": 3}
+        jobs = [(Q, {**b, "no_merge_queue": True}), (Q, {**b, "mq_fail": True}),
+                ({}, {**b, "no_merge_queue": True, "_default_mode": "queue"}), ({}, {**b, "mq_fail": True, "_default_mode": "queue"})]
+        pq = {"_pre": True, "_tag": "23A", "prep": True, "behind": 2}
+        runs = self.fan(jobs) + [self._prep_run((Q, {**pq, "no_merge_queue": True})), self._prep_run((Q, {**pq, "mq_fail": True}))]
+        for h, rc in zip(runs, (2, 11, 2, 11, 2, 11)):
+            with self.subTest(rc=rc, calls=h.calls()):
+                self.assertEqual(h.p.returncode, rc, h.p.stdout + h.p.stderr)
+                self.assertIn("MERGE_MODE=queue refused: " + ("the v3/main ruleset has no merge_queue rule" if rc == 2
+                              else "v3/main ruleset unreadable (fail closed)"), h.p.stdout)
+                self.assertEqual(h.calls(), [self.RULES])
+                self.assertEqual(h.posts, []); self.assertEqual(h.side(".gate.log"), [])
+        # rest mode never reads it: an unreadable merge_queue read changes nothing (v2.2.2 calls; behind → update-branch, exit 5)
+        (r,) = self.fan([({}, {"behind_tail": 1, "mq_fail": True})])
+        self.assertEqual(r.p.returncode, 5, r.p.stdout + r.p.stderr)
+        self.assertEqual(r.posts[-1], "RELEASE 23B #500 not merged (update-branch)")
+        self.assertNotIn(self.RULES, r.calls()[:1])
+
+    def test_r2_prepare_honours_default_merge_mode(self):
+        # fable B3 S32: prepare with DEFAULT_MERGE_MODE=queue (script copy) and MERGE_MODE unset, 2 behind: no v3/main compare, no
+        # update-branch, exit 0; DEFAULT_MERGE_MODE=rest (the shipped script) with the same state still updates
+        pq = {"_pre": True, "_tag": "23A", "prep": True, "behind": 2}
+        q = self._prep_run(({}, {**pq, "_default_mode": "queue"}))
+        self.assertEqual(q.p.returncode, 0, q.p.stdout + q.p.stderr)
+        self.assertFalse([x for x in q.calls() if "update-branch" in x or "/compare/v3/main" in x], q.calls())
+        self.assertIn("MERGE_MODE=queue: no behind check, no update-branch", q.p.stdout)
+        self.assertIn("PREPARED #500 head " + "a" * 40, q.p.stdout)
+        r = self._prep_run(({}, dict(pq)))
+        self.assertIn("PUT repos/JDC000000/stem-loops/pulls/500/update-branch", r.calls())
+
+    def test_r2_queue_pr_head_read_error_after_undraft(self):
+        # fable B3 S43: queue mode, the PR read right after the un-draft fails: exit 11, no gate run, RELEASE "not merged (aborted)"
+        (h,) = self.fan([(Q, {"queue": "merge", "fail_pr_after_ready": True})])
+        self.assertEqual(h.p.returncode, 11, h.p.stdout + h.p.stderr)
+        self.assertEqual(h.side(".gate.log"), []); self.assertEqual(h.amc("PUT"), [])
+        self.assertTrue(h.posts[0].startswith("CLAIM 23B #500 until "), h.posts)
+        self.assertEqual(h.posts[-1], "RELEASE 23B #500 not merged (aborted)")
+
+    def test_r4_protocol_expiry_applies_to_web_class(self):
+        # sonnet F1 (S25): PROTOCOL_VALID_TO (2026-12-19T00:00Z) refuses a web-class PR too, at the claim: exit 3, no CLAIM
+        for now in (ts("2026-12-19T00:00:00Z"), ts("2026-12-20T15:00:00Z")):
+            with self.subTest(now=now):
+                p = self.run_sm("23B", now, files=["docs/x.md", "apps/web/x.ts"])
+                self.assertRefused(p, 3, "expired")
+                self.assertIn("R4 class: web/docs", p.stdout)
 
 
 if __name__ == "__main__":

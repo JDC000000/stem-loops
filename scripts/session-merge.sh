@@ -9,7 +9,7 @@
 #     waiver is live once this PR is on v3/main. `prepare` now validates MERGE_MODE as the merge run does (exit 2).
 #   R4 (both modes): the DEPLOY slots (DEPLOY_SLOTS) and another session's posted DEPLOY line refuse only a WORKER-class PR. A PR is
 #     worker class when any file of its FULL changed-file list (REST pulls/<pr>/files, per_page=100, every page until a short page) is
-#     under apps/worker/ or is a root lockfile (WORKER_RE; AGENTS.md R4 "or a root lockfile"), by filename and, for a rename, by
+#     under apps/worker/ (AGENTS.md R4) or is a root lockfile (WORKER_RE; 26A addition, stricter than R4), by filename and, for a rename, by
 #     previous_filename too (renames into AND out of apps/worker/ count). Fail closed = worker: a page read error, a page that is not a
 #     list of objects with a string filename (or a "renamed" entry without a string previous_filename), 30 full pages (the files API
 #     lists at most 3000 files), and, at the pre-gate re-read, a listed count that is not the PR's changed_files or a PR head that is
@@ -18,6 +18,10 @@
 #     That ONE class is used by every slot / DEPLOY check: the claim, the pre-gate re-check, the queue enqueue check and every queue
 #     poll. Web/docs/scripts-only PRs ignore DEPLOY slots and posted DEPLOY lines; PROTOCOL_VALID_TO, the freeze, another session's live
 #     CLAIM, the unread-note guard and main-CI gates still apply to every PR. No new exit code: a refused slot is still exit 3.
+#   v2.3 R1 fixes (PR #827 round 1): MERGE_MODE=queue (run and `prepare`) first reads the v3/main ruleset ONCE (REST
+#     rules/branches/v3/main, `any(.[]; .type=="merge_queue")`); no merge_queue rule → exit 2, ruleset unreadable → exit 11, both before
+#     any claim, un-draft, update-branch waiver or ccr/auto_merge (fail closed: R2 needs R1 in force; fable B2). The gate (v3.8) applies
+#     the same check. Root lockfiles in WORKER_RE are a 26A addition, stricter than AGENTS.md R4 (which names only apps/worker/**).
 # v2.2.2 (2026-12-05, 26A, R2b MQ2 + R1/R2 fixes; Jon approved R2b option (a) GitHub merge queue, LEDGER-26B row 16): opt-in
 #   MERGE_MODE=queue (default MERGE_MODE=rest = v2.1 behaviour, byte-for-byte the same calls). In queue mode every v2.1 pre-merge step runs
 #   unchanged (claim, ACK guard, PR CI, base gate, DRY_RUN of the canonical gate = reviews/SCORES/money bar, patch-id identity, JON_ROW,
@@ -102,11 +106,12 @@
 #   (a) the head's GitHub check-runs have a completed non-success/skipped/neutral run, (b) the latest MAINCI record (#414 two-page window +
 #   $BASE/mainci.log, merged by time) for the head says RED, or (c) the latest MAINCI record of any sha says RED and the head is not green.
 #   A later MAINCI green for the same sha clears (b): after a runner-error re-run turns green, run `watch <head sha>` once.
-# Exit: 0 merged; main CI watch started in the background (fg: AND main CI all green) (ack/prepare/watch: done) · 2 usage · 3 window busy / blocked by protocol or freeze
+# Exit: 0 merged; main CI watch started in the background (fg: AND main CI all green) (ack/prepare/watch: done) · 2 usage (v2.3: also
+#   MERGE_MODE=queue while the v3/main ruleset has no merge_queue rule) · 3 window busy / blocked by protocol or freeze
 #   (v2.3: a DEPLOY slot or posted DEPLOY refuses only worker-class PRs) · 4 un-draft refused ·
 #   5 update-branch (v2.3: MERGE_MODE=rest only; never in queue mode) · 6 PR CI not green · 7 DRY_RUN fail or gate fetch failed · 8 merge failed · 9 main CI RED after merge (STOP ALL
 #   MERGES, AGENTS.md M-5; fg/watch only) · 10 main CI unknown/timeout after merge (fg/watch only, or the background watch could not
-#   start) · 11 #414 / v3/main head unreadable or a #414 post failed · 12 merged but our RELEASE post failed (post it by hand) ·
+#   start) · 11 #414 / v3/main head unreadable or a #414 post failed (v2.3: also the v3/main ruleset unreadable in queue mode) · 12 merged but our RELEASE post failed (post it by hand) ·
 #   13 unread NOTE/PROTOCOL/QUEUE on #414 (ACK it first) · 14 (v2.0) v3/main head CI not complete+green at the merge step (pending,
 #   unreadable or wait timed out, REDFIX head not complete, or v3/main moved before the real gate; RELEASEd, not merged: re-run) · 15 (v2.0) v3/main RED: claim refused, or merge step refused after a
 #   RELEASE — STOP ALL MERGES (M-5); only the fix/revert PR runs, with REDFIX=<head sha>. · 16 (v2.2, queue) not merged within
@@ -147,6 +152,11 @@ log(){ echo "[$(date -u +%T)] $*"; }
 now(){ date -u +%s; }
 epoch(){ date -u -d "$1" +%s 2>/dev/null; }
 g(){ local o i; for i in 1 2 3 4 5; do o=$(gh api "$@" 2>"$TMP/g.err") && { printf '%s' "$o"; return 0; }; grep -qE 'HTTP 5[0-9][0-9]|No server|timeout' "$TMP/g.err" || { cat "$TMP/g.err" >&2; return 1; }; sleep 15; done; return 1; }
+# v2.3 R1 (fable B2): queue mode only with a merge_queue rule in the v3/main ruleset; read once per run; rc 0 ok, 2 none, 11 unreadable
+mq_rule(){ local mq; mq=$(g repos/$R/rules/branches/v3/main --jq 'any(.[]; .type=="merge_queue")' 2>/dev/null) || mq=""
+  [ -n "$mq" ] || { log "MERGE_MODE=queue refused: v3/main ruleset unreadable (fail closed)"; return 11; }
+  [ "$mq" = true ] || { log "MERGE_MODE=queue refused: the v3/main ruleset has no merge_queue rule (R2 needs R1 in force); use MERGE_MODE=rest"; return 2; }
+  log "v3/main ruleset has a merge_queue rule (MERGE_MODE=queue)"; return 0; }
 # the last two pages of #414 into $TMP/pa.json $TMP/pb.json; pages are ~300 KB: always files, never argv (E2BIG, handover R2)
 PAGES_OK=0   # v2.2.1: 1 only inside one queue poll (queue_check), so its NOTE and MAINCI reads share one read of #414
 pages(){ local n pg; [ "$PAGES_OK" = 1 ] && return 0; n=$(g repos/$R/issues/414 --jq .comments) || return 1; [[ "$n" =~ ^[0-9]+$ ]] || return 1
@@ -236,6 +246,7 @@ if [ "${1:-}" = prepare ]; then
   { [ $# -eq 3 ] && [[ "$2" =~ ^[0-9]+$ ]] && [[ "$3" =~ ^[0-9a-f]{40}$ ]]; } || { echo "usage: SESSION_TAG=23A|23B $0 prepare <pr> <reviewed_sha_full>"; rm -rf "$TMP"; exit 2; }
   P=$2; RS=$3
   PM=${MERGE_MODE-$DEFAULT_MERGE_MODE}; [[ "$PM" =~ ^(rest|queue)$ ]] || { echo "MERGE_MODE must be rest or queue"; rm -rf "$TMP"; exit 2; }   # v2.3
+  if [ "$PM" = queue ]; then mq_rule; rc=$?; [ $rc -eq 0 ] || { rm -rf "$TMP"; exit $rc; }; fi   # v2.3 R1 (fable B2)
   H=$(g repos/$R/pulls/$P --jq .head.sha) && [[ "$H" =~ ^[0-9a-f]{40}$ ]] || { log "#$P unreadable"; rm -rf "$TMP"; exit 11; }
   if [ "$H" != "$RS" ]; then st=$(g repos/$R/compare/$RS...$H --jq .status) || { log "compare unreadable"; rm -rf "$TMP"; exit 11; }
     [ "$st" = ahead ] || { log "PR head ${H:0:7} is not the reviewed sha ${RS:0:7} or a descendant of it (compare: $st); nothing done"; rm -rf "$TMP"; exit 5; }; fi
@@ -276,6 +287,7 @@ RV1=$(realpath -e "$3") && RV2=$(realpath -e "$4") || { echo "review file missin
 [[ "${MAINCI_WATCH:-bg}" =~ ^(bg|fg)$ ]] || { echo "MAINCI_WATCH must be bg or fg"; exit 2; }
 MM=${MERGE_MODE-$DEFAULT_MERGE_MODE}; [[ "$MM" =~ ^(rest|queue)$ ]] || { echo "MERGE_MODE must be rest or queue"; exit 2; }
 QW=${QUEUE_WAIT_SECS:-2700}; [[ "$QW" =~ ^(0|[1-9][0-9]{0,5})$ ]] || { echo "QUEUE_WAIT_SECS must be a number of seconds"; exit 2; }
+if [ "$MM" = queue ]; then mq_rule || exit $?; fi   # v2.3 R1 (fable B2): before any claim, waiver or ccr/auto_merge
 CUT=""; if [ -n "${ACK_SINCE:-}" ]; then CUT=$(date -u -d "$ACK_SINCE" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null) || { echo "ACK_SINCE is not a date: $ACK_SINCE"; exit 2; }; fi
 mkdir -p "$BASE/reviews"; touch "$L"
 

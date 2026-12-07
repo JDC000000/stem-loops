@@ -6,6 +6,9 @@
 #   PR against the latest v3/main (plus the PRs ahead of it) before it merges. Everything else runs unchanged in queue mode, incl. the
 #   snapshot pin, patch-id identity, reviews/SCORES/money, JON_ROW, checks, statuses and the pre-PUT main re-check. MERGE_MODE unset or
 #   rest: the behind guard is exactly v3.5-v3.7 (no change). session-merge.sh v2.3 passes MERGE_MODE to every gate run.
+#   v3.8 R1 fix (PR #827, fable B2): in queue mode the gate first reads the v3/main ruleset (REST rules/branches/v3/main,
+#   any(.[]; .type=="merge_queue")); queue_behind is taken only when that is `true`. A ruleset without a merge_queue rule, or an
+#   unreadable one, runs overlap_gate exactly as in rest mode AND fails the run (no ccr/auto_merge without a merge queue: fail closed).
 # v3.7 (2026-12-05, 26A R2b MQ2, Jon LEDGER-26B row 16; no check removed or loosened): MERGE_MODE=rest|queue (unset = rest; anything else
 #   FAILS before any network call). queue: every check and the pre-PUT main re-check run as before, then instead of the REST PUT merge the
 #   gate enables auto-merge (PUT pulls/<pr>/ccr/auto_merge -f merge_method=squash; GitHub's merge queue merges) and exits 0 = ENQUEUED,
@@ -295,7 +298,10 @@ protected_decision "$l" "$T" "$prot" "$PR" || fail=1
 # v3.5: behind guard (v3.4 overlap/hot ∪ v3.4-R2 ALLOW_BEHIND/protected/≤5/coupled/deletions); see overlap_decision.
 pp=1; is_protected_pr "$l" "$T" "$prot" || pp=0
 review_pair_decision "$pp" "$pm" "$REVIEW" "$REVIEW2" "$REVIEWED" || fail=1
-if [ "${MERGE_MODE:-rest}" = queue ]; then queue_behind "$bb" || fail=1   # v3.8 R2: queue mode only
+mq=""; if [ "${MERGE_MODE:-rest}" = queue ]; then   # v3.8 R1 (fable B2): queue mode needs a merge_queue rule on v3/main; rest: no read
+  mq=$(gh api "$R/rules/branches/v3/main" --jq 'any(.[]; .type=="merge_queue")' 2>/dev/null) || mq=""
+  [ "$mq" = true ] || { echo "FAIL: MERGE_MODE=queue but the v3/main ruleset has no merge_queue rule (or is unreadable: '$mq'); fail closed"; fail=1; }; fi
+if [ "${MERGE_MODE:-rest}" = queue ] && [ "$mq" = true ]; then queue_behind "$bb" || fail=1   # v3.8 R2: queue mode only
 else overlap_gate "$REPO" "$mb" "$bb" "$fl" "$pp" || fail=1; fi
 n=$(gh api "$R/commits/$H/check-runs?per_page=100" --jq '[.check_runs[]|select(.conclusion!="success" and .conclusion!="skipped")]|length')
 [ "$n" = 0 ] || { echo "FAIL: $n checks not success/skipped"; fail=1; }

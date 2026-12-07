@@ -167,7 +167,7 @@ test('A-06: a failed song carries a "Failed" chip and no thumbnail; a processing
   assert.equal(by[FAILED].chip, 'Failed', 'a failed song has no status chip');
   assert.equal(by[FAILED].img, null, 'a failed song still shows a video still (looks playable)');
   assert.ok(by[FAILED].placeholder, 'a failed song has no neutral stand-in for its picture');
-  assert.equal(by[FAILED].title, 'youtube.com · dQw4w9WgXcQ', 'a link with no title is listed by its short form, not the raw URL');
+  assert.equal(by[FAILED].title, 'YouTube song', 'a link with no title is listed as "YouTube song", not the raw URL or a video ID');
   assert.equal(by[BUSY].chip, 'Processing');
   assert.ok(by[BUSY].img, 'a processing link song keeps its thumbnail');
   assert.equal(by[READY].chip, null, 'a ready song carries no chip');

@@ -46,11 +46,15 @@ export default async function run() {
       const reached = await page.waitForSelector('[data-testid="player"], [role="progressbar"], .jp-failed', { timeout: 120_000 }).then(() => true, () => false);
       j.check('after sign-in, return_to lands on the job page', reached && page.url().includes(jid), page.url());
       const owner = sql(`SELECT coalesce(user_id::text,'NULL') FROM jobs WHERE id='${jid}'`);
-      j.step('job ownership after signing in', 'info', `jobs.user_id = ${owner} (signed-in user ${user.user_id}); account page lists only own jobs`);
-      await page.goto('/account');
-      const acct = await j.text(page, 'account-after-anon');
+      j.step('job ownership after signing in', 'info', `jobs.user_id = ${owner} (signed-in user ${user.user_id}); the song library lists only own songs`);
+      await page.goto('/history');
+      // Client-rendered: wait for the signed-in library (heading "Your song library", rows or none)
+      // before reading, or the signed-out shell is what gets read.
+      await page.getByText('Your song library').waitFor({ timeout: 30_000 }).catch(() => {});
+      await page.locator('[data-testid="song-title"]').first().waitFor({ timeout: 5_000 }).catch(() => {});
+      const lib = await j.text(page, 'library-after-anon');
       // Fact, not a pass/fail: the job stays user_id NULL, so it is reachable only by its link / the history cookie.
-      j.step('the anonymous job is NOT attached to the account that signs in after it (not in Recent jobs)', 'info', `listed=${/done ·|queued ·|uploading ·/.test(acct)}; ${acct.replace(/\s+/g, ' ').slice(0, 200)}`);
+      j.step('the anonymous job is NOT attached to the account that signs in after it (not in the song library)', 'info', `listed=${(await page.locator(`a[href="/jobs/${jid}"]`).count()) > 0}; ${lib.replace(/\s+/g, ' ').slice(0, 200)}`);
     } else {
       j.step('landing outcome', outcome === 'refused' ? 'info' : 'fail', `${outcome}: ${await page.locator('#job-msg').innerText().catch(() => '')}`);
     }

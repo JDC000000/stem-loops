@@ -144,12 +144,17 @@ def test_no_loudness_contrast_scores_every_energy_label_zero(monkeypatch):
 
 
 def test_constant_loudness_track_end_to_end_has_zero_energy_confidence():
-    """No patch: the production thresholds. A flat track gives hi == lo."""
-    rms = [0.3] * 11
+    """No patch: the production thresholds and classifier. A flat track gives hi == lo,
+    and a value ON the low line is "low" (classify_energy's `<=`), so every body is a verse."""
+    sr = 1000
+    y = np.full(44 * sr, 0.3, dtype=np.float32)
+    rms = segment_rms(y, sr, _segs(11))
     lo, hi = energy_thresholds(rms)
     assert lo == hi
-    energies = ["low" if v <= lo else "high" if v >= hi else "mid" for v in rms]
+    energies = classify_energy(y, sr, _segs(11))
+    assert energies == ["low"] * 11
     got = label_sections(_segs(11), energies, rms)
+    assert [lbl for lbl, _ in got[1:10]] == ["verse"] * 9
     assert [c for _, c in got[1:10]] == [0.0] * 9
 
 

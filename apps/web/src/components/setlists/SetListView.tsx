@@ -465,12 +465,23 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
     };
     // Reload only once the keepalive DELETE has settled: a GET served before it lands would bring
     // the song back on screen (review of #860). A refused one says so; the reload shows the song.
-    const resync = async () => {
-      const sent = sentRef.current;
-      sentRef.current = null;
-      const res = sent ? await sent : null;
-      if (res && !res.ok) setNotice('We could not take that song out. Please try again.');
-      await loadRef.current();
+    // A bfcache restore after a hide fires both visibilitychange (visible) and pageshow
+    // (persisted): both join ONE resync, so nothing reloads before the DELETE settles and the
+    // list reloads once (review R2 of #860). `sentRef` is cleared only once it has settled.
+    let resyncing: Promise<void> | null = null;
+    const resync = (): Promise<void> => {
+      resyncing ??= (async () => {
+        // A take-out sent by a hide while this one waited is waited for too.
+        for (let sent = sentRef.current; sent; sent = sentRef.current) {
+          const res = await sent;
+          if (sentRef.current === sent) sentRef.current = null;
+          if (res && !res.ok) setNotice('We could not take that song out. Please try again.');
+        }
+        await loadRef.current();
+      })().finally(() => {
+        resyncing = null;
+      });
+      return resyncing;
     };
     const onShow = (e: Event) => {
       if ((e as PageTransitionEvent).persisted) void resync();

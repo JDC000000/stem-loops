@@ -1405,3 +1405,91 @@ test('#798 review: a refused keepalive DELETE is reported once; a later bfcache 
     }
   });
 });
+
+for (const order of ['visible-first', 'pageshow-first']) {
+  test(`#798 review R2: a bfcache restore fires visibilitychange AND pageshow (${order}) with the DELETE held: no reload until it lands, then exactly one`, async () => {
+    await withDom(async (dom) => {
+      const g = gate();
+      const f = stubServer(items3(), { hold: { DELETE: g.promise } });
+      const t = timers();
+      const gets = () => f.calls.filter((c) => c.method === 'GET').length;
+      const restore = () => {
+        const ev = new dom.window.Event('pageshow');
+        Object.defineProperty(ev, 'persisted', { value: true });
+        return dom.window.dispatchEvent(ev);
+      };
+      try {
+        await dom.mount(React.createElement(SetListView, { id: LIST, schedule: t.schedule }));
+        await dom.act();
+        await dom.act(() => edit(dom).click());
+        await dom.act(() => rows(dom)[0].querySelector('[data-remove]').click());
+        await dom.act(() => setVisibility(dom, 'hidden'));
+        await dom.act(() => dom.window.dispatchEvent(new dom.window.Event('pagehide')));
+        assert.equal(deletes(f).length, 1);
+        const before = gets();
+        if (order === 'visible-first') {
+          await dom.act(() => setVisibility(dom, 'visible'));
+          await dom.act(() => restore());
+        } else {
+          await dom.act(() => restore());
+          await dom.act(() => setVisibility(dom, 'visible'));
+        }
+        await dom.act();
+        await dom.act();
+        assert.equal(gets(), before, 'no reload while the DELETE is in flight');
+        assert.deepEqual(rows(dom).map((r) => r.dataset.item), [ID(1), ID(2)]);
+        await dom.act(() => g.open());
+        await dom.act();
+        await dom.act();
+        assert.equal(gets(), before + 1, 'exactly one reload once it has settled');
+        assert.deepEqual(rows(dom).map((r) => r.dataset.item), [ID(1), ID(2)], 'the song stays out');
+        // A later restore that sent nothing reloads again (the shared resync was released).
+        await dom.act(() => restore());
+        await dom.act();
+        assert.equal(gets(), before + 2);
+      } finally {
+        f.restore();
+        await dom.unmountAll();
+      }
+    });
+  });
+}
+
+test('#798 review R2: a second take-out sent by a hide while the first is still held is waited for too; one reload after both', async () => {
+  await withDom(async (dom) => {
+    const gA = gate();
+    const gB = gate();
+    // The stub reads hold.DELETE twice per request (truthy check, then await): the n-th DELETE
+    // gets gates[n] on both reads.
+    let reads = 0;
+    const f = stubServer(items3(), { hold: { get DELETE() { return [gA, gB][Math.floor(reads++ / 2)]?.promise; } } });
+    const t = timers();
+    const gets = () => f.calls.filter((c) => c.method === 'GET').length;
+    try {
+      await dom.mount(React.createElement(SetListView, { id: LIST, schedule: t.schedule }));
+      await dom.act();
+      await dom.act(() => edit(dom).click());
+      await dom.act(() => rows(dom)[0].querySelector('[data-remove]').click());
+      await dom.act(() => setVisibility(dom, 'hidden'));
+      const before = gets();
+      await dom.act(() => setVisibility(dom, 'visible'));
+      await dom.act(() => rows(dom)[0].querySelector('[data-remove]').click());
+      await dom.act(() => setVisibility(dom, 'hidden'));
+      await dom.act(() => setVisibility(dom, 'visible'));
+      assert.deepEqual(deletes(f).map((c) => c.body.item_id), [ID(0), ID(1)]);
+      await dom.act(() => gA.open());
+      await dom.act();
+      await dom.act();
+      assert.equal(gets(), before, 'the second DELETE is still in flight: no reload');
+      assert.deepEqual(rows(dom).map((r) => r.dataset.item), [ID(2)]);
+      await dom.act(() => gB.open());
+      await dom.act();
+      await dom.act();
+      assert.equal(gets(), before + 1, 'one reload after both');
+      assert.deepEqual(rows(dom).map((r) => r.dataset.item), [ID(2)]);
+    } finally {
+      f.restore();
+      await dom.unmountAll();
+    }
+  });
+});

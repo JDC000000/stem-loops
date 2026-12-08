@@ -55,10 +55,13 @@ export type ToolFormDeps = {
   assign: (url: string) => void;
   storage: () => Storage | null;
   locks: () => LockManagerLike | null;
+  /** #640: the clock that ages a sent file's reuse window (Date.now in the browser). */
+  now?: () => number;
 };
 
 const browserDeps: ToolFormDeps = {
   fetch: (...a) => fetch(...a),
+  now: () => Date.now(),
   assign: (url) => window.location.assign(url),
   storage: () => {
     try {
@@ -133,10 +136,20 @@ type Phase =
   | { kind: 'signin' };
 
 class ApiError extends Error {
-  constructor(message: string, readonly final = false) {
+  constructor(message: string, readonly final = false, readonly code?: string) {
     super(message);
   }
 }
+
+/**
+ * #640: how long a file that reached storage may be started again under the SAME jobId (no new
+ * presign, no second upload). The input object of a job that never got a row is swept only after
+ * the 24 h retention window (worker cleanup.py), so 1 h is well inside it.
+ */
+export const SENT_UPLOAD_REUSE_MS = 60 * 60 * 1000;
+
+/** #640: a file already PUT to storage, kept so Try again retries only POST /api/jobs. */
+type SentUpload = { file: File; jobId: string; key: string; at: number };
 
 /** #836 / #841 r2: the server answered 401 AUTH_REQUIRED to an upload or a link: the caller is signed out (the session ended). */
 class SignInRequired extends Error {}
@@ -163,6 +176,7 @@ async function postJson<T>(url: string, body: unknown, f: typeof fetch = fetch):
     throw new ApiError(
       startRefusalMessage(json, 'Something went wrong on our end. Please try again.'),
       isFinalStartRefusal(res.status),
+      typeof (json as { error_code?: unknown }).error_code === 'string' ? (json as { error_code: string }).error_code : undefined,
     );
   }
   return json as T;
@@ -212,6 +226,12 @@ export function ToolForm({ deps = browserDeps }: { deps?: ToolFormDeps } = {}) {
   const [notice, setNotice] = useState<string | null>(null);
   // Monotonic pick counter: only the newest pick may write state when its probe resolves.
   const pickSeq = useRef(0);
+  // #640: the presign result of the file that reached storage, until its job starts. A lost or
+  // declined POST /api/jobs leaves it here, so Try again re-sends only that POST with the same
+  // jobId (the server answers 200 with the job if the first POST did commit; nothing is charged
+  // twice). A different file (a new File object, even one with the same name and size) never
+  // matches, so a new song gets a new jobId. A started job clears it.
+  const sentRef = useRef<SentUpload | null>(null);
   const busy = phase.kind === 'busy';
 
   // focus after the DOM reflects the new state (e.g. the picked-file row now exists)
@@ -371,24 +391,42 @@ export function ToolForm({ deps = browserDeps }: { deps?: ToolFormDeps } = {}) {
       if (file) {
         const sending = (pct: number) =>
           setPhase({ kind: 'busy', ...base, now: 'sending', pct, label: `Sending file… ${pct}%`, msg: `Sending ${file.name}. Keep this tab open.` });
-        sending(0);
-        const pres = await postJson<{ jobId: string; key: string; uploadUrl: string; contentType: string }>('/api/uploads', {
-          filename: file.name,
-          size: file.size,
-        }, deps.fetch);
-        try {
-          await putToR2(pres.uploadUrl, file, pres.contentType, sending);
-        } catch (e) {
-          setPhase({ kind: 'failed', head: 'The upload didn’t finish.', body: e instanceof Error ? e.message : 'Please try again.' });
-          return false;
+        const now = deps.now ?? Date.now;
+        const prev = sentRef.current;
+        let sent: SentUpload;
+        if (prev && prev.file === file && now() - prev.at < SENT_UPLOAD_REUSE_MS) {
+          sent = prev;
+        } else {
+          sentRef.current = null;
+          sending(0);
+          const pres = await postJson<{ jobId: string; key: string; uploadUrl: string; contentType: string }>('/api/uploads', {
+            filename: file.name,
+            size: file.size,
+          }, deps.fetch);
+          try {
+            await putToR2(pres.uploadUrl, file, pres.contentType, sending);
+          } catch (e) {
+            setPhase({ kind: 'failed', head: 'The upload didn’t finish.', body: e instanceof Error ? e.message : 'Please try again.' });
+            return false;
+          }
+          sent = { file, jobId: pres.jobId, key: pres.key, at: now() };
+          sentRef.current = sent;
         }
         setPhase({ kind: 'busy', ...base, now: null, done: 'sending', pct: 100, label: 'Starting…', msg: 'File sent. Starting your song…' });
-        const job = await postJson<{ id: string }>('/api/jobs', {
-          jobId: pres.jobId,
-          uploadKey: pres.key,
-          filename: file.name,
-          stems: sendStems,
-        }, deps.fetch);
+        let job: { id: string };
+        try {
+          job = await postJson<{ id: string }>('/api/jobs', {
+            jobId: sent.jobId,
+            uploadKey: sent.key,
+            filename: file.name,
+            stems: sendStems,
+          }, deps.fetch);
+        } catch (e) {
+          // The server does not know this upload reference: the next try sends the file again.
+          if (e instanceof ApiError && e.code === 'UPLOAD_INVALID') sentRef.current = null;
+          throw e;
+        }
+        sentRef.current = null;
         jobId = job.id;
       } else {
         setPhase({ kind: 'busy', ...base, now: null, pct: 100, label: 'Starting…', msg: 'Starting your song…' });

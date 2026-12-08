@@ -44,13 +44,17 @@
 // "Removed “<title>”." with an Undo button where the × was, and focus moves to Undo, so a second
 // Enter or a second tap on the same spot never reaches another song's × (the list does not shift
 // under the finger). The DELETE is sent when UNDO_MS passes, or at once when another song is
-// taken out, a song is moved or dragged, Done is chosen, or the page goes away (keepalive). Undo
+// taken out, a song is moved or dragged, Done is chosen, or the page goes away or is hidden
+// (keepalive; iPhone may kill a hidden tab without pagehide, #798). Undo
 // puts the song back in its place with no request at all, because nothing was deleted yet; this
 // also works for an expired or unavailable song, which has no job the add API could re-add.
 // Only one take-out is pending or in flight at a time; a repeat on the same × is ignored, and
-// the second click of a double click or double tap does not count as Undo. Once a take-out is
-// sent (page going away included) its row is gone and no Undo is offered for it; a page restored
-// from the back/forward cache reloads the list. While a DELETE is in flight, ↑ ↓, drag and × wait.
+// the second click of a double click or double tap does not count as Undo (nor does a pointer
+// tap on Undo within UNDO_REPEAT_GUARD_MS of its ×, where Safari reports detail 1, #798). Once a take-out is
+// sent (page going away included) its row is gone, no Undo is offered for it and the status line
+// says it was taken out; a page restored from the back/forward cache, or shown again after a hide
+// that sent one, reloads the list once that DELETE has settled (a refusal says so). An ignored
+// early tap on Undo says "Tap Undo again …". While a DELETE is in flight, ↑ ↓, drag and × wait.
 //
 // A row whose song cannot play says why: "Audio expired" (a link: paste it again and the row
 // plays the new one), "Unavailable" (an upload or a demo song that is gone), "Processing".
@@ -187,7 +191,8 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
   const [modeLine, setModeLine] = useState('');
   /** The song taken out but not yet deleted (Undo is offered in its row). */
   const [pendingId, setPendingId] = useState<string | null>(null);
-  const pendingRef = useRef<{ item: SetListItem; cancel: () => void } | null>(null);
+  /** `at`: when × was tapped (Date.now), for the double-tap guard on Undo (#798). */
+  const pendingRef = useRef<{ item: SetListItem; cancel: () => void; at: number } | null>(null);
   /** True from × until the take-out is pending: a repeat in the same tick is ignored. */
   const removingRef = useRef(false);
   /** Where focus goes after the next render: Undo, a song's ×, or the Edit/Done button. */
@@ -402,6 +407,8 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
    * DELETE is sent with keepalive and nothing else is done. Returns the list without the song,
    * or null when the DELETE was refused (the list is then reloaded as the server has it).
    */
+  /** The latest keepalive take-out sent as the page went away or was hidden (reload waits for it). */
+  const sentRef = useRef<Promise<Response | null> | null>(null);
   const commitRemoval = async (away = false): Promise<SetListDetail | null> => {
     const p = pendingRef.current;
     if (!p) return latest.current;
@@ -418,7 +425,10 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
     if (away) {
       // Sent: the row leaves with no Undo (if the page survives, e.g. a back/forward-cache
       // restore, an Undo could not take the DELETE back; review R2 of #611). pageshow re-syncs.
-      void write(`${api}/songs`, 'DELETE', body, true);
+      // The status line says why the Undo went (#798); a refusal replaces it when the page is
+      // shown again. The request is kept so a reload on show waits for it (review of #860).
+      setNotice(`Took ${p.item.title} out of this list. The song is still in your library.`);
+      sentRef.current = write(`${api}/songs`, 'DELETE', body, true);
       return null;
     }
     setSongOps((n) => n + 1);
@@ -433,7 +443,11 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
     return null;
   };
 
-  // The page going away (tab closed, link followed) sends a pending take-out with keepalive.
+  // The page going away (tab closed, link followed) sends a pending take-out with keepalive, and
+  // so does the page being hidden (visibilitychange): iPhone may kill a background tab without
+  // ever firing pagehide (#798). Sending clears the pending take-out, so a pagehide after the
+  // hide (or a second hide) sends nothing more. A page shown again after a hide that sent one
+  // reloads the list, like a back/forward-cache restore.
   // A page restored from the back/forward cache (pageshow, persisted) reloads the list as the
   // server has it, so a keepalive DELETE that failed brings its song back and nothing is stale.
   const commitRef = useRef(commitRemoval);
@@ -442,17 +456,51 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
   loadRef.current = load;
   useEffect(() => {
     const win = globalThis.window;
+    const doc = globalThis.document;
+    let sentWhileHidden = false;
     const onHide = () => {
-      if (pendingRef.current) void commitRef.current(true);
+      if (!pendingRef.current) return false;
+      void commitRef.current(true);
+      return true;
+    };
+    // Reload only once the keepalive DELETE has settled: a GET served before it lands would bring
+    // the song back on screen (review of #860). A refused one says so; the reload shows the song.
+    // A bfcache restore after a hide fires both visibilitychange (visible) and pageshow
+    // (persisted): both join ONE resync, so nothing reloads before the DELETE settles and the
+    // list reloads once (review R2 of #860). `sentRef` is cleared only once it has settled.
+    let resyncing: Promise<void> | null = null;
+    const resync = (): Promise<void> => {
+      resyncing ??= (async () => {
+        // A take-out sent by a hide while this one waited is waited for too.
+        for (let sent = sentRef.current; sent; sent = sentRef.current) {
+          const res = await sent;
+          if (sentRef.current === sent) sentRef.current = null;
+          if (res && !res.ok) setNotice('We could not take that song out. Please try again.');
+        }
+        await loadRef.current();
+      })().finally(() => {
+        resyncing = null;
+      });
+      return resyncing;
     };
     const onShow = (e: Event) => {
-      if ((e as PageTransitionEvent).persisted) void loadRef.current();
+      if ((e as PageTransitionEvent).persisted) void resync();
+    };
+    const onVisibility = () => {
+      if (doc?.visibilityState === 'hidden') {
+        if (onHide()) sentWhileHidden = true;
+      } else if (sentWhileHidden) {
+        sentWhileHidden = false;
+        void resync();
+      }
     };
     win?.addEventListener('pagehide', onHide);
     win?.addEventListener('pageshow', onShow);
+    doc?.addEventListener('visibilitychange', onVisibility);
     return () => {
       win?.removeEventListener('pagehide', onHide);
       win?.removeEventListener('pageshow', onShow);
+      doc?.removeEventListener('visibilitychange', onVisibility);
       onHide();
     };
   }, []);
@@ -549,7 +597,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
         if (globalThis.document?.activeElement?.getAttribute('data-testid') === 'set-undo') focusNext.current = { kind: 'edit' };
         void commitRemoval();
       }, UNDO_MS);
-      pendingRef.current = { item: it, cancel };
+      pendingRef.current = { item: it, cancel, at: Date.now() };
       setPendingId(it.item_id);
       setNotice(null);
       focusNext.current = { kind: 'undo' };
@@ -563,6 +611,13 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
     if (e.detail > 1) return;
     const p = pendingRef.current;
     if (!p) return;
+    // Where Safari reports both taps of a double tap on × as detail 1, the second lands here right
+    // after the take-out: not an Undo (#798). Keyboard activation (detail 0) is deliberate: allowed.
+    // The ignored tap is not silent: the status line says to tap again (review of #860).
+    if (e.detail > 0 && Date.now() - p.at < UNDO_REPEAT_GUARD_MS) {
+      setNotice(`Tap Undo again to put ${p.item.title} back.`);
+      return;
+    }
     pendingRef.current = null;
     p.cancel();
     setPendingId(null);

@@ -229,7 +229,7 @@ test('a session refreshed during the check keeps its cookie on the rewrite (as o
 // ═══ everything else is untouched ════════════════════════════════════════════
 
 test('non-admin paths are never rewritten, signed out (/, /administrator, /adminx, /history, /api/admin)', async () => {
-  for (const p of ['/', '/administrator', '/adminx', '/history', '/api/admin', '/jobs/admin', '/Admin/kpi']) {
+  for (const p of ['/', '/administrator', '/adminx', '/history', '/api/admin', '/jobs/admin']) {
     const res = await mw.middleware(makeReq(p));
     assert.equal(res.kind, 'next', p);
   }
@@ -258,19 +258,68 @@ test('encoded spellings of /admin: the admin passes through (no rewrite)', async
   globalThis.__mw.user = user(ADMIN);
   for (const p of ENCODED_ADMIN) await expectPassed(p);
 });
-test('a path whose first decoding throws is denied; one that only throws later is decided by what decoded', async () => {
-  for (const p of ['/%E0', '/%E0%A4%A/admin', '/x%']) {
+// #824: a decoding that throws falls back to the ASCII escapes only, so a malformed path is gated
+// only when it reads as /admin; any other malformed path gets Next's own answer, for everyone.
+const MALFORMED_NON_ADMIN = ['/%E0', '/admin%E0', '/%E0%A4%A/admin', '/%E0%A4%A', '/x%', '/jobs/100%', '/jobs/%',
+  '/demo/caf%E9', '/jobs/100%25', '/play/%2525', '/%zz/admin', '/x%2F%E0admin', '/%41dministrator%E0'];
+test('malformed escapes that do not read as /admin: not gated, passed through for a non-admin, never thrown', async () => {
+  globalThis.__mw.user = null;
+  for (const p of MALFORMED_NON_ADMIN) {
+    assert.equal(mw.isAdminPath(p), false, p);
+    assert.equal((await mw.middleware(makeReq(p))).kind, 'next', p);
+  }
+  globalThis.__mw.user = user('tester@example.test');
+  for (const p of MALFORMED_NON_ADMIN) assert.equal((await mw.middleware(makeReq(p))).kind, 'next', p);
+  assert.deepEqual(globalThis.__mw.rewrites, []);
+});
+const MALFORMED_ADMIN = ['/admin/100%25', '/admin/%', '/admin/%E0%A4%A', '/%61dmin/%', '/%61dmin/kpi/%E0',
+  '/%2561dmin/%E0', '/admin%2F%', '/%2Fadmin/kpi%', '/%E0/%2e%2e/admin', '/%E0/../%61dmin/kpi', '/%41DMIN/%E9',
+  '/%252561dmin/%E0'];
+test('malformed escapes next to an /admin spelling (raw, encoded, nested, dot segments, any case): rewritten for a non-admin', async () => {
+  for (const p of MALFORMED_ADMIN) {
     assert.equal(mw.isAdminPath(p), true, p);
     globalThis.__mw.rewrites = [];
+    globalThis.__mw.user = null;
+    await expectDenied(p);
+    globalThis.__mw.user = user('tester@example.test');
     await expectDenied(p);
   }
-  // '/jobs/100%25' decodes once to '/jobs/100%', whose decoding throws: not an admin path.
-  for (const p of ['/jobs/100%25', '/play/%2525']) assert.equal(mw.isAdminPath(p), false, p);
-  assert.equal(mw.isAdminPath('/admin/100%25'), true);
-  assert.equal((await mw.middleware(makeReq('/jobs/100%25'))).kind, 'next');
+  // A malformed tail alone never turns a non-admin reading into an admin one.
+  assert.equal(mw.isAdminPath('/admin%'), false, 'reads as /admin%: not the /admin segment');
+  assert.equal(mw.isAdminPath('/%2561dmin%'), false, 'reads as /admin%');
 });
-test('encoded non-admin paths stay untouched (decoded readings that are not /admin, case kept)', async () => {
-  for (const p of ['/%61dministrator', '/x%2Fadmin', '/%41dmin/kpi', '/jobs/%2e%2e', '/%2e%2e/%2e%2e/history', '/admins%2Fkpi', '/%2Fadminx']) {
+test('malformed escapes: the admin passes through to Next (no rewrite)', async () => {
+  globalThis.__mw.user = user(ADMIN);
+  for (const p of [...MALFORMED_ADMIN, ...MALFORMED_NON_ADMIN]) await expectPassed(p);
+});
+test('the ASCII fallback decodes only %00-%7F: non-ASCII escapes are left alone, never read as letters', () => {
+  // %C1 would be 'A' in Latin-1; %E1 'a'. Neither may decode on the fallback.
+  for (const p of ['/%C1dmin/%E0', '/%E1dmin/%E0', '/%61%E0dmin', '/%80dmin/%E0']) assert.equal(mw.isAdminPath(p), false, p);
+  // The fallback still counts against the round cap: past it, denied.
+  assert.equal(mw.isAdminPath('/%25252525252561bc%E0'), true, '6 levels with a malformed tail: past the cap');
+  assert.equal(mw.isAdminPath('/%252561bc%E0'), false, '3 levels with a malformed tail: reads /abc%E0');
+});
+
+// #824: case spellings. Next 14.2 matches routes case-sensitively, Vercel's edge router is not
+// pinned here, so gate 1 takes every case spelling (a non-admin gets a 404 either way).
+const CASE_ADMIN = ['/Admin', '/Admin/kpi', '/ADMIN', '/ADMIN/KPI', '/aDmIn/kpi', '/%41dmin/kpi', '/%41DMIN',
+  '/%2541dmin/kpi', '/Admin%2Fkpi', '/x/%2e%2e/ADMIN', '/%5CAdmin/kpi', '/admin/KPI'];
+test('case spellings of /admin (raw and encoded): rewritten for a non-admin, passed for the admin', async () => {
+  for (const p of CASE_ADMIN) {
+    assert.equal(mw.isAdminPath(p), true, p);
+    globalThis.__mw.rewrites = [];
+    globalThis.__mw.user = null;
+    await expectDenied(p);
+    globalThis.__mw.user = user('tester@example.test');
+    await expectDenied(p);
+  }
+  globalThis.__mw.rewrites = [];
+  globalThis.__mw.user = user(ADMIN);
+  for (const p of CASE_ADMIN) await expectPassed(p);
+  for (const p of ['/Administrator', '/ADMINS', '/%41dminx/kpi', '/jobs/Admin']) assert.equal(mw.isAdminPath(p), false, p);
+});
+test('encoded non-admin paths stay untouched (decoded readings that are not /admin)', async () => {
+  for (const p of ['/%61dministrator', '/x%2Fadmin', '/jobs/%2e%2e', '/%2e%2e/%2e%2e/history', '/admins%2Fkpi', '/%2Fadminx']) {
     assert.equal(mw.isAdminPath(p), false, p);
     assert.equal((await mw.middleware(makeReq(p))).kind, 'next', p);
   }

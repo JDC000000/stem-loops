@@ -44,6 +44,24 @@ const UNRESOLVED = [...playerJs.matchAll(/from ['"]([^'"]+)['"]/g)]
 
 const React = (await import('react')).default;
 const Player = await import(graph.url('components/play/Player.tsx'));
+// #814: the same graph with a Transport that renders no Play button, so the
+// player's Play ref is null when the retry succeeds.
+const noPlayGraph = buildModuleGraph({
+  name: 'player-retry-focus-noplay',
+  entries: ['components/play/Player.tsx'],
+  overrides: {
+    'components/ChordOverlay.tsx': `import { createElement } from 'react';
+   export const ChordOverlay = (props) =>
+     createElement('div', { 'data-testid': 'chord-overlay', 'data-view': String(props.view), 'data-position': String(props.positionSec) });
+   export default ChordOverlay;`,
+    'lib/play/report-failure.ts': `export function reportStemFetchFailure(reason, summary) {
+     (globalThis.__stemFetchReports ??= []).push({ reason, summary });
+   }`,
+    'components/play/Transport.tsx': `import { createElement } from 'react';
+   export const Transport = () => createElement('div', { 'data-testid': 'transport-stub' });`,
+  },
+});
+const NoPlayPlayer = await import(noPlayGraph.url('components/play/Player.tsx'));
 const { PLAYABLE_STEMS } = await import(graph.url('lib/play/types.ts'));
 const { ROUTE_TRANSPORT_LATENCY_SEC } = await import(graph.url('lib/play/background-audio.ts'));
 
@@ -196,7 +214,7 @@ const router = (onManifest, onStem = () => ({ status: 404 })) => (href, n) =>
   isManifest(href) ? onManifest(href, n) : onStem(href, n);
 
 /** Mount the real Player and hand the body the rendered page. */
-async function mountPlayer(server, body, props = {}, setup = null) {
+async function mountPlayer(server, body, props = {}, setup = null, Comp = Player.default) {
   return withDom(async (dom) => {
     serve = server;
     requests = [];
@@ -209,7 +227,7 @@ async function mountPlayer(server, body, props = {}, setup = null) {
 
     // Story 8.3 tests: adjust the freshly-installed window before the effect runs.
     const undo = setup ? setup() : null;
-    const host = await dom.mount(React.createElement(Player.default, { jobId: JOB, enabled: true, ...props }));
+    const host = await dom.mount(React.createElement(Comp, { jobId: JOB, enabled: true, ...props }));
     // the load is async: drain the fetch -> json -> stem GETs -> setState chain
     await settle();
     await settle();
@@ -568,12 +586,13 @@ test('a gap with no player (idle) is not a settle: the retry is still honoured w
     const g = gated(FAIL);
     p.serve(g.server);
     await p.click('[data-testid="player-retry"]');
-    await reload(p, { enabled: false });
+    // the SAME song throughout: a new jobId ends the retry (#814, tested below)
+    await reload(p, { jobId: JOB, enabled: false });
     await p.settle();
     assert.equal(p.phase(), 'idle');
     const g2 = gated(FAIL);
     p.serve(g2.server);
-    await reload(p);
+    await reload(p, { jobId: JOB });
     await p.settle();
     assert.equal(p.phase(), 'loading');
     assert.equal(active(p), p.dom.find(NOTICE));
@@ -582,24 +601,17 @@ test('a gap with no player (idle) is not a settle: the retry is still honoured w
 });
 
 test('retry succeeds but there is no Play button to find: nothing is thrown and nothing moves', async () => {
+  // #814: Play comes from a ref now; a Transport without one leaves it null.
   await mountPlayer(FAIL, async (p) => {
-    const doc = p.dom.window.document;
-    const realQuery = doc.querySelector;
     const g = gated(OK);
     p.serve(g.server);
     await p.click('[data-testid="player-retry"]');
-    try {
-      doc.querySelector = function (sel, ...r) {
-        return sel === '[data-testid="transport-play"]' ? null : realQuery.call(this, sel, ...r);
-      };
-      await release(p, g);
-    } finally {
-      delete doc.querySelector;
-      if (doc.querySelector !== realQuery) doc.querySelector = realQuery;
-    }
+    await release(p, g);
     assert.equal(p.phase(), 'ready');
-    assert.equal(active(p), body(p));
-  }, {}, fakeAudio);
+    assert.ok(p.dom.find('[data-testid="transport-stub"]'), 'precondition: the stub Transport rendered');
+    assert.equal(p.dom.find('[data-testid="transport-play"]'), null);
+    assert.ok(active(p) === body(p), 'focus moved with no Play button');
+  }, {}, fakeAudio, NoPlayPlayer.default);
 });
 
 // ═══ 26B fix round: review findings (preventScroll, open modal sheet) ═══════════
@@ -694,4 +706,72 @@ test('an open modal sheet blocks every move (loading and ready), even with focus
     await release(p, g);
     assert.equal(active(p), body(p), 'focus moved after a failed retry behind a modal sheet');
   });
+});
+
+// ═══ #814: per-song reset and a ref for Play ══════════════════════════════════
+
+test('#814 a retry still loading when the song changes does not carry over: the next song\'s ready moves nothing', async () => {
+  await mountPlayer(FAIL, async (p) => {
+    const g = gated(OK);
+    p.serve(g.server);
+    await p.click('[data-testid="player-retry"]');
+    assert.equal(p.phase(), 'loading');
+    assert.ok(active(p) === p.dom.find(NOTICE));
+    active(p).blur();
+    assert.ok(active(p) === body(p));
+    // set-list next while the retry is still loading
+    const g2 = gated(OK);
+    p.serve(g2.server);
+    await reload(p);
+    await p.settle();
+    assert.equal(p.phase(), 'loading');
+    await p.dom.act(async () => { g.release(); });
+    await release(p, g2);
+    assert.equal(p.phase(), 'ready');
+    assert.ok(p.dom.find('[data-testid="transport-play"]'), 'precondition: the next song has a Play button');
+    assert.ok(active(p) === body(p), 'the old song\'s retry moved focus to the next song\'s Play');
+  }, {}, fakeAudio);
+});
+
+test('#814 the notice text we focused for the old song is not ours after the song changes', async () => {
+  await mountPlayer(FAIL, async (p) => {
+    const g = gated(FAIL);
+    p.serve(g.server);
+    await p.click('[data-testid="player-retry"]');
+    const text = p.dom.find(NOTICE);
+    assert.ok(active(p) === text); // ours, for THIS song's retry
+    const g2 = gated(FAIL);
+    p.serve(g2.server);
+    await reload(p);
+    await p.settle();
+    await p.dom.act(async () => { g.release(); });
+    await release(p, g2);
+    assert.equal(p.phase(), 'load-error');
+    assert.ok(active(p) === text, 'precondition: focus is still on the notice text');
+    // a press on the NEW song with focus on that text: the text is the user's now
+    const g3 = gated(FAIL);
+    p.serve(g3.server);
+    await p.click('[data-testid="player-retry"]');
+    await release(p, g3);
+    assert.equal(p.phase(), 'load-error');
+    assert.ok(active(p) === text, 'a press on the next song took focus off a notice text that was no longer ours');
+  });
+});
+
+test('#814 retry succeeds: focus goes to THIS player\'s Play, not another transport-play earlier on the page', async () => {
+  await mountPlayer(FAIL, async (p) => {
+    const doc = p.dom.window.document;
+    const decoy = doc.createElement('button');
+    decoy.setAttribute('data-testid', 'transport-play');
+    doc.body.insertBefore(decoy, doc.body.firstChild);
+    const g = gated(OK);
+    p.serve(g.server);
+    await p.click('[data-testid="player-retry"]');
+    await release(p, g);
+    assert.equal(p.phase(), 'ready');
+    const own = p.host.querySelector('[data-testid="transport-play"]');
+    assert.ok(own && own !== decoy, 'precondition: the player has its own Play button');
+    assert.ok(doc.querySelector('[data-testid="transport-play"]') === decoy, 'precondition: the decoy comes first');
+    assert.ok(active(p) === own);
+  }, {}, fakeAudio);
 });

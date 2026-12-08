@@ -459,14 +459,25 @@ async function upsertEntitlementFromSubscription(
   const periodStart = sub.currentPeriodStart ?? new Date();
   const periodEnd = sub.currentPeriodEnd ?? new Date(Date.now() + 30 * 24 * 3600 * 1000);
   // Upsert entitlements; jobs_used resets to 0 on a new period.
+  // The period only moves FORWARD (#840): a stale or out-of-order Stripe read
+  // reporting an older (or the same) period_end keeps the stored period, so
+  // the next current-period event cannot see it "advance" again and reset
+  // jobs_used a second time. All three columns use the same strict test, so
+  // period_start/period_end always move together with the reset.
   await q.query(
     `INSERT INTO entitlements
        (user_id, plan_code, period_start, period_end, jobs_used, computed_at)
      VALUES ($1, $2, $3, $4, 0, now())
      ON CONFLICT (user_id) DO UPDATE SET
        plan_code     = EXCLUDED.plan_code,
-       period_start  = EXCLUDED.period_start,
-       period_end    = EXCLUDED.period_end,
+       period_start  = CASE
+         WHEN entitlements.period_end < EXCLUDED.period_end THEN EXCLUDED.period_start
+         ELSE entitlements.period_start
+       END,
+       period_end    = CASE
+         WHEN entitlements.period_end < EXCLUDED.period_end THEN EXCLUDED.period_end
+         ELSE entitlements.period_end
+       END,
        jobs_used     = CASE
          WHEN entitlements.period_end < EXCLUDED.period_end THEN 0
          ELSE entitlements.jobs_used

@@ -50,6 +50,7 @@ import { DEMO_ARTIST, demoForJobId } from '@/lib/demo-catalog';
 import {
   ACTIVE_STALL_MS,
   BACKOFF_POLL_MS,
+  NOT_AVAILABLE_RECHECK_MS,
   POLL_MS,
   QUEUED_STALL_MS,
   SESSION_PROBE_URL,
@@ -190,6 +191,8 @@ export default function JobView({
   useEffect(() => {
     let stopped = false;
     let failures = 0;
+    // #870 N1: the previous step was a re-check of a live-session 404.
+    let rechecked = false;
 
     async function poll() {
       let outcome: PollOutcome;
@@ -210,12 +213,13 @@ export default function JobView({
         }
         if (stopped) return;
       }
-      const step = nextPollStep(outcome, failures, Date.now(), signedIn, session);
+      const step = nextPollStep(outcome, failures, Date.now(), signedIn, session, rechecked);
       failures = step.failures;
+      rechecked = step.action === 'recheck';
       // Any other answer (or a fresh run after a new id / Try again) takes the panel down.
       if (step.action !== 'sessionLapsed') setSessionLapsed(false);
       if (step.action !== 'notAvailable') setNotAvailable(false);
-      if (step.action === 'sessionLapsed' || step.action === 'notAvailable') {
+      if (step.action === 'sessionLapsed' || step.action === 'notAvailable' || step.action === 'recheck') {
         // The server just ANSWERED (404), so an earlier "can't get an update" claim is stale.
         setTrouble((t) => (t?.kind === 'unreachable' ? null : t));
       }
@@ -226,6 +230,10 @@ export default function JobView({
         case 'notAvailable':
           // Gone or not this user's: say so at once and stop (nothing will change it).
           setNotAvailable(true);
+          return;
+        case 'recheck':
+          // Claim nothing yet: the 404 may be the route's own auth call failing for a moment.
+          timer.current = setTimeout(poll, NOT_AVAILABLE_RECHECK_MS);
           return;
         case 'sessionLapsed':
           // SAY SO, DO NOT STOP: the job may still be running behind a lapsed session.

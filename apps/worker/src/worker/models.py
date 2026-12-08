@@ -104,6 +104,9 @@ class Loop(BaseModel):
     # none of them, so `signed_url` stays null for such a row (a URL to an object that
     # does not exist is a 404 the client cannot tell from an expired job).
     cut_at: datetime | None = None
+    # Migration 047 (D16 phase A): how reliable section_label is, 0..1 (see
+    # classifier/section_labeler.py). NULL for rows written before 047 and for stub rows.
+    section_confidence: float | None = None
     created_at: datetime
 
 

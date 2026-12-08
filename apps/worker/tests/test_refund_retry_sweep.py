@@ -214,13 +214,59 @@ def test_reap_stale_jobs_runs_the_sweep_last_and_reports_it(monkeypatch, capsys)
     async def sweep(conn):
         return 4, 3
 
+    async def restore_sweep(conn):
+        return 5, 2
+
     monkeypatch.setattr(reaper.psycopg.AsyncConnection, "connect", connect)
     monkeypatch.setattr(reaper, "_retry_failed_refunds", sweep)
+    monkeypatch.setattr(reaper, "_retry_failed_restores", restore_sweep)
     result = asyncio.run(reaper.reap_stale_jobs())
-    assert result == {"requeued": 0, "failed": 0, "expired_queued": 0, "refund_retried": 3}
+    assert result == {
+        "requeued": 0,
+        "failed": 0,
+        "expired_queued": 0,
+        "refund_retried": 3,
+        "allowance_restore_retried": 2,
+    }
     (ev,) = _events(capsys)
     assert ev["event"] == "reaper_swept"
     assert json.loads(ev["detail"])["refund_retried"] == 3
+    assert json.loads(ev["detail"])["allowance_restore_retried"] == 2
+
+
+@pytest.mark.parametrize(("refunds", "restores"), [(1, 0), (0, 1)])
+def test_reap_stale_jobs_reports_when_only_one_sweep_did_something(
+    monkeypatch, capsys, refunds, restores
+):
+    class _C:
+        async def execute(self, sql, params=None):
+            return _Cur([])
+
+        async def commit(self):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+    async def connect(url):
+        return _C()
+
+    async def sweep(conn):
+        return refunds, refunds
+
+    async def restore_sweep(conn):
+        return restores, restores
+
+    monkeypatch.setattr(reaper.psycopg.AsyncConnection, "connect", connect)
+    monkeypatch.setattr(reaper, "_retry_failed_refunds", sweep)
+    monkeypatch.setattr(reaper, "_retry_failed_restores", restore_sweep)
+    asyncio.run(reaper.reap_stale_jobs())
+    (ev,) = _events(capsys)
+    detail = json.loads(ev["detail"])
+    assert (detail["refund_retried"], detail["allowance_restore_retried"]) == (refunds, restores)
 
 
 def test_reap_stale_jobs_stays_silent_when_nothing_happened(monkeypatch, capsys):
@@ -445,11 +491,17 @@ def test_sweep_runs_after_the_last_commit_and_before_the_connection_closes(monke
         order.append("sweep")
         return 0, 0
 
+    async def restore_sweep(conn):
+        order.append("restore_sweep")
+        return 0, 0
+
     monkeypatch.setattr(reaper.psycopg.AsyncConnection, "connect", connect)
     monkeypatch.setattr(reaper, "_retry_failed_refunds", sweep)
+    monkeypatch.setattr(reaper, "_retry_failed_restores", restore_sweep)
     asyncio.run(reaper.reap_stale_jobs())
     assert order == [
-        "execute", "commit", "execute", "commit", "execute", "commit", "sweep", "close"
+        "execute", "commit", "execute", "commit", "execute", "commit", "sweep", "restore_sweep",
+        "close",
     ]  # fmt: skip
 
 
@@ -496,3 +548,152 @@ def test_cancellation_is_never_swallowed(monkeypatch, captured, where):
     with pytest.raises(asyncio.CancelledError):
         asyncio.run(reaper._retry_failed_refunds(_C([])))
     assert len(captured) == (1 if where == "rollback" else 0)
+
+
+# --- #699: the allowance-restore retry sweep (offline; real-DB pins in test_allowance_restore) ---
+
+
+@pytest.fixture
+def fresh_reported(monkeypatch):
+    reported: set[str] = set()
+    monkeypatch.setattr(reaper, "_allowance_retry_reported", reported)
+    return reported
+
+
+def _patch_restore(monkeypatch, fn):
+    monkeypatch.setattr(reaper, "restore_allowance_if_owed", fn)
+
+
+def test_restore_sweep_counts_only_restores_this_call_made(monkeypatch, captured, fresh_reported):
+    conn = _Conn(["a", "b", "c"])
+
+    async def restore(c, job_id):
+        c.log.append(f"restore:{job_id}")
+        return None if job_id == "b" else "allowance"
+
+    _patch_restore(monkeypatch, restore)
+    assert asyncio.run(reaper._retry_failed_restores(conn)) == (3, 2)
+    assert conn.log == ["restore:a", "restore:b", "restore:c", "commit"]
+    assert captured == []
+
+
+def test_restore_sweep_select_is_bounded_and_keyed_on_the_unrestored_debit(
+    monkeypatch, fresh_reported
+):
+    conn = _Conn([])
+    _patch_restore(monkeypatch, None)
+    asyncio.run(reaper._retry_failed_restores(conn))
+    ((sql, params),) = conn.selects
+    assert params == {
+        "window": "7 days",
+        "our_fault_codes": list(job_failure.OUR_FAULT_CODES),
+        "limit": 50,
+    }
+    for frag in (
+        "JOIN job_allowance_debits d ON d.job_id = j.id",
+        "j.status = 'failed'",
+        "j.updated_at > now() - %(window)s::interval",
+        "j.error_code = ANY(%(our_fault_codes)s)",
+        "d.restored_at IS NULL",
+        "j.user_id = d.user_id",
+        "ORDER BY j.updated_at DESC",
+        "LIMIT %(limit)s",
+    ):
+        assert frag in sql
+
+
+def test_a_job_that_keeps_failing_is_reported_once_then_again_after_it_left(
+    monkeypatch, captured, capsys, fresh_reported
+):
+    async def restore(c, job_id):
+        if job_id == "a":
+            raise Boom("r" * 500)
+        return "trial"
+
+    _patch_restore(monkeypatch, restore)
+    for _ in range(3):
+        assert asyncio.run(reaper._retry_failed_restores(_Conn(["a", "b"]))) == (2, 1)
+    assert len(captured) == 1 and isinstance(captured[0], Boom)
+    (ev,) = _events(capsys)
+    assert ev["level"] == "ERROR" and ev["event"] == "reaper_allowance_retry_error"
+    assert json.loads(ev["detail"]) == {"job_id": "a", "error": "r" * 200}
+    # "a" left the candidate set (restored by another path): forgotten, so the set stays bounded
+    asyncio.run(reaper._retry_failed_restores(_Conn(["b"])))
+    assert fresh_reported == set()
+    # ... and a new error for it later is reported again.
+    asyncio.run(reaper._retry_failed_restores(_Conn(["a"])))
+    assert len(captured) == 2
+
+
+def test_restore_sweep_errors_on_two_jobs_are_each_reported(monkeypatch, captured, fresh_reported):
+    async def restore(c, job_id):
+        raise Boom(job_id)
+
+    _patch_restore(monkeypatch, restore)
+    assert asyncio.run(reaper._retry_failed_restores(_Conn(["a", "b"]))) == (2, 0)
+    assert sorted(str(e) for e in captured) == ["a", "b"]
+
+
+def test_restore_sweep_select_error_never_raises_rolls_back_and_reports_once(
+    monkeypatch, captured, capsys, fresh_reported
+):
+    _patch_restore(monkeypatch, None)
+    for _ in range(3):
+        conn = _Conn([], select_error=Boom("s" * 500))
+        assert asyncio.run(reaper._retry_failed_restores(conn)) == (0, 0)
+        assert conn.log == ["rollback"]
+    assert len(captured) == 1
+    (ev,) = _events(capsys)
+    assert ev["event"] == "reaper_allowance_retry_error"
+    assert json.loads(ev["detail"]) == {"job_id": None, "error": "s" * 200}
+    # A good SELECT clears it, so the next outage is reported again.
+    asyncio.run(reaper._retry_failed_restores(_Conn([])))
+    asyncio.run(reaper._retry_failed_restores(_Conn([], select_error=Boom("again"))))
+    assert len(captured) == 2
+
+
+def test_restore_sweep_commit_error_never_raises_reports_once_and_counts_nothing(
+    monkeypatch, captured, capsys, fresh_reported
+):
+    async def restore(c, job_id):
+        return "allowance"
+
+    _patch_restore(monkeypatch, restore)
+    for _ in range(3):
+        conn = _Conn(["a"], commit_error=Boom("c" * 500))
+        assert asyncio.run(reaper._retry_failed_restores(conn)) == (1, 0)
+    assert len(captured) == 1
+    (ev,) = _events(capsys)
+    assert json.loads(ev["detail"]) == {"job_id": None, "error": "c" * 200}
+    # A good commit clears it.
+    assert asyncio.run(reaper._retry_failed_restores(_Conn(["a"]))) == (1, 1)
+    assert fresh_reported == set()
+    asyncio.run(reaper._retry_failed_restores(_Conn(["a"], commit_error=Boom("again"))))
+    assert len(captured) == 2
+
+
+@pytest.mark.parametrize("where", ["select", "job", "commit"])
+def test_restore_sweep_never_swallows_cancellation(monkeypatch, captured, fresh_reported, where):
+    class _C(_Conn):
+        async def execute(self, sql, params=None):
+            if where == "select":
+                raise asyncio.CancelledError
+            return _Cur([("a",)])
+
+        async def commit(self):
+            if where == "commit":
+                raise asyncio.CancelledError
+
+    async def restore(c, job_id):
+        if where == "job":
+            raise asyncio.CancelledError
+        return None
+
+    _patch_restore(monkeypatch, restore)
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(reaper._retry_failed_restores(_C([])))
+    assert captured == []
+
+
+def test_fail_job_docstring_points_at_the_restore_sweep():
+    assert "_retry_failed_restores" in inspect.getdoc(job_failure.fail_job)

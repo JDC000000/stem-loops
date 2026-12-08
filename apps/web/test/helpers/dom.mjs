@@ -187,77 +187,7 @@
  *   });
  */
 
-import assertLoose, { AssertionError } from 'node:assert';
-import { Window, Node as HappyNode, BrowserWindow as HappyWindow } from 'happy-dom';
-
-/**
- * A FAILED IDENTITY ASSERT ON A DOM NODE USED TO HANG THE FILE (#813 item 3)
- * ------------------------------------------------------------------------
- * `assert.equal(dom.find('[role="alert"]'), null, 'msg')` that FAILS never returned.
- * Node builds the AssertionError text with `inspect(value, { depth: 1000,
- * customInspect: false, getters: true })`, and every happy-dom node carries an
- * enumerable `Symbol(window)` / `Symbol(ownerDocument)`, so that walks the whole
- * window (609 own keys) a thousand levels deep. Measured: the process ran out of
- * memory and the runner SIGKILLed the FILE after 20-45 s — the assertion and its
- * message were never reported, and the hang sat INSIDE the assert call, before
- * withDom()'s teardown ever ran. (Not a teardown defect, whatever it looked like.)
- * `customInspect: false` means a `[util.inspect.custom]` on Node.prototype cannot help.
- *
- * So, for files that import this harness, the four identity asserts on node:assert
- * (and node:assert/strict, which is `assert.strict`) check first: when the
- * comparison FAILS and either side is a happy-dom Node or Window, they throw a
- * normal AssertionError at once, with the caller's message (or a short
- * `<p role="alert">…</p> !== null` one) and short string `actual` / `expected`.
- * Every other call — passing ones, and failures on plain values — goes straight to
- * the original, unchanged. deepEqual on a node is NOT covered: compare identity or
- * a property (`.textContent`) instead.
- */
-const isDomValue = (value) => value instanceof HappyNode || value instanceof HappyWindow;
-
-function describeDomValue(value) {
-  if (value instanceof HappyWindow) return '[happy-dom Window]';
-  if (!(value instanceof HappyNode)) {
-    return typeof value === 'string' ? JSON.stringify(value) : String(value);
-  }
-  let text;
-  try {
-    text = value.outerHTML ?? `${value.nodeName} ${JSON.stringify(value.textContent ?? '')}`;
-  } catch {
-    text = value.nodeName;
-  }
-  return text.length > 200 ? `${text.slice(0, 200)}…` : text;
-}
-
-const looseEqual = (a, b) => a == b || (a !== a && b !== b); // eslint-disable-line eqeqeq
-
-function guardIdentityAssert(target, name, same, wantSame, operator) {
-  const original = target[name];
-  if (typeof original !== 'function') return;
-  const guarded = function (actual, expected, message) {
-    if ((isDomValue(actual) || isDomValue(expected)) && same(actual, expected) !== wantSame) {
-      if (message instanceof Error) throw message;
-      const a = describeDomValue(actual);
-      const e = describeDomValue(expected);
-      throw new AssertionError({
-        message: message ?? `${a} ${operator === 'notStrictEqual' || operator === '!=' ? 'is identical to' : '!=='} ${e}`,
-        actual: a,
-        expected: e,
-        operator,
-        stackStartFn: guarded,
-      });
-    }
-    return original.apply(this, arguments);
-  };
-  target[name] = guarded;
-}
-
-for (const target of [assertLoose, assertLoose.strict]) {
-  const strict = target === assertLoose.strict;
-  guardIdentityAssert(target, 'strictEqual', Object.is, true, 'strictEqual');
-  guardIdentityAssert(target, 'notStrictEqual', Object.is, false, 'notStrictEqual');
-  guardIdentityAssert(target, 'equal', strict ? Object.is : looseEqual, true, strict ? 'strictEqual' : '==');
-  guardIdentityAssert(target, 'notEqual', strict ? Object.is : looseEqual, false, strict ? 'notStrictEqual' : '!=');
-}
+import { Window } from 'happy-dom';
 
 /**
  * Globals installed onto `globalThis` for the duration of the body.

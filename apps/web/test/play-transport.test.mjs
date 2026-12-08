@@ -6,7 +6,7 @@
 // in all six statuses. Pointer-capture drag/release and the single-onSeek-per-
 // gesture wiring are verified by review only (see PR notes).
 import { test } from 'node:test';
-import assert from 'node:assert/strict';
+import assert from './helpers/dom-assert.mjs';
 import { readFileSync, writeFileSync, mkdirSync, mkdtempSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';

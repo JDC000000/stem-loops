@@ -28,7 +28,7 @@
 // exercised. `readPoll`'s handling of real `Response` objects is covered in
 // test/job-poll.test.mjs, which uses the real class.
 import { test } from 'node:test';
-import assert from 'node:assert/strict';
+import assert from './helpers/dom-assert.mjs';
 import { readFileSync, writeFileSync, mkdirSync, mkdtempSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';

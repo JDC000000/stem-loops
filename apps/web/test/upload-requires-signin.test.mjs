@@ -10,7 +10,7 @@
 //
 // Instrument: the REAL ToolForm in happy-dom with an injected fetch (as toolform-picked-busy).
 import { test } from 'node:test';
-import assert from 'node:assert/strict';
+import assert from './helpers/dom-assert.mjs';
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';

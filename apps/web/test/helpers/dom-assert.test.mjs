@@ -409,3 +409,28 @@ test('#810: the player DOM test files use the node-safe assert, not node:assert 
     strict.doesNotMatch(src, /from 'node:assert/, `${f} imports node:assert directly`);
   }
 });
+
+// #813 item 3: a failing `assert.equal(node, null, msg)` from plain node:assert/strict inside
+// withDom() OOM-hangs the file (SIGKILL after 20-45 s, no test named) — the hang is in the
+// assert call, not in dom.mjs teardown. Every file that uses withDom() takes its `assert`
+// from this helper, so such a failure is reported at once under the test's own name.
+test('[#813] every withDom() test file imports assert from dom-assert.mjs, not node:assert/strict', async () => {
+  const { readdirSync, readFileSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const web = new URL('../..', import.meta.url).pathname;
+  const dirs = ['test', 'src/components/__tests__', 'src/chord/__tests__', 'src/lib'];
+  const offenders = [];
+  let checked = 0;
+  for (const dir of dirs) {
+    let names = [];
+    try { names = readdirSync(join(web, dir)); } catch { continue; }
+    for (const name of names.filter((n) => n.endsWith('.test.mjs'))) {
+      const src = readFileSync(join(web, dir, name), 'utf8');
+      if (!/\bwithDom\b/.test(src) || !/helpers\/dom\.mjs['"]/.test(src)) continue;
+      checked += 1;
+      if (/^import\s+assert\s+from\s+['"]node:assert(\/strict)?['"]/m.test(src)) offenders.push(`${dir}/${name}`);
+    }
+  }
+  assert.ok(checked >= 50, `the scan found the withDom files (${checked})`);
+  assert.deepEqual(offenders, [], 'withDom files must import assert from ./helpers/dom-assert.mjs');
+});

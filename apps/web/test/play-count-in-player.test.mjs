@@ -11,7 +11,7 @@
 //   - F5 + stretch: at 75% the count runs at the slowed tempo AND play() is
 //     called early by the engine's stretch latency on top of the route latency.
 import { test } from 'node:test';
-import assert from 'node:assert/strict';
+import assert from './helpers/dom-assert.mjs';
 
 import { buildModuleGraph } from './helpers/module-graph.mjs';
 import { withDom } from './helpers/dom.mjs';

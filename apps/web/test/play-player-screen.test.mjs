@@ -10,7 +10,7 @@
 // screen, the sheet and the desktop columns are measured in real Chromium by
 // packages/web-browser-gate (player-text-size, chord-phone-view).
 import { test } from 'node:test';
-import assert from 'node:assert/strict';
+import assert from './helpers/dom-assert.mjs'; // node-safe strict assert: a failing check on an element fails fast, by name (#810)
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';

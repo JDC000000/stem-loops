@@ -152,7 +152,7 @@ test('network error then 200 resolves', async () => {
   assert.equal(sends, 2);
 });
 
-test('network error then a 5xx x2 ends with the friendly message (last error wins)', async () => {
+test('network error then a 5xx x2 ends with the friendly message', async () => {
   const { p } = run(['error', 503, 503]);
   await assert.rejects(p, (e) => e.message === UPLOAD_STORAGE_REJECTED_MSG);
   assert.equal(sends, 3);
@@ -171,15 +171,40 @@ test('every attempt is a PUT of the same file to the presigned URL with the pres
   }
 });
 
-// Fable N3: the last error decides the message. 503, 503, then a network error ends with the
-// network/ad-blocker text although storage answered twice. Pinned as-is; whether that copy is
-// right for a mixed sequence is a UX question tracked as residue, not changed here.
-test('503, 503, network error: 3 sends, ends with the network/ad-blocker message (last error wins)', async () => {
-  const { p, delays } = run([503, 503, 'error']);
-  await assert.rejects(p, (e) => NETWORK_MSG_RE.test(e.message) && e.message !== UPLOAD_STORAGE_REJECTED_MSG);
-  assert.equal(sends, 3);
-  assert.deepEqual(delays, [1500, 3000]);
-});
+// #794 (fable N3): the final message reflects the most informative failure across attempts.
+// Any HTTP answer from storage (a retried 5xx) means the network path to R2 worked, so the
+// friendly storage line wins; the ad-blocker hint only when every attempt failed at the network
+// layer. Table: outcomes -> expected final message, send count and backoff.
+const NET = 'network/ad-blocker';
+const STORAGE = 'storage friendly line';
+for (const [outcomes, expected, nSends, backoff] of [
+  [[503, 503, 'error'], STORAGE, 3, [1500, 3000]], // 5xx -> net (the #794 case; was the ad-blocker text)
+  [[500, 'error', 'error'], STORAGE, 3, [1500, 3000]], // one 5xx first, then net x2
+  [['error', 502, 'error'], STORAGE, 3, [1500, 3000]], // 5xx in the middle
+  [['error', 503, 503], STORAGE, 3, [1500, 3000]], // net -> 5xx
+  [['error', 'error', 504], STORAGE, 3, [1500, 3000]], // net x2 -> 5xx
+  [['error', 'error', 'error'], NET, 3, [1500, 3000]], // net only
+  [[503, 503, 503], STORAGE, 3, [1500, 3000]], // 5xx only
+  [[403, 'error', 'error'], STORAGE, 1, []], // 4xx: not retried
+  [['error', 403, 'error'], STORAGE, 2, [1500]], // net -> 4xx: stops at the 4xx
+  [[503, 403, 'error'], STORAGE, 2, [1500]], // 5xx -> 4xx
+]) {
+  test(`#794 ${outcomes.join(', ')}: ${nSends} send(s), ends with the ${expected} message`, async () => {
+    const { p, delays } = run(outcomes);
+    await assert.rejects(p, (e) => {
+      if (expected === NET) {
+        assert.match(e.message, NETWORK_MSG_RE);
+        assert.notEqual(e.message, UPLOAD_STORAGE_REJECTED_MSG);
+      } else {
+        assert.equal(e.message, UPLOAD_STORAGE_REJECTED_MSG);
+        assert.doesNotMatch(e.message, /ad-blocker|network|CORS|cloudflare|503|<Error>/i);
+      }
+      return true;
+    });
+    assert.equal(sends, nSends);
+    assert.deepEqual(delays, backoff);
+  });
+}
 
 test('progress resets to 0 between attempts (not after the last)', async () => {
   const { p, progress } = run([503, 503, 503]);

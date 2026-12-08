@@ -1,0 +1,422 @@
+{
+  "_source": "GET repos/JDC000000/stem-loops/commits/1f3b2a2dd6f5cec779d449b2d6ea16f8f112822f/check-runs and actions/runs?head_sha=1f3b2a2dd6f5cec779d449b2d6ea16f8f112822f, read 2026-12-08 (trimmed to the fields session-merge.sh reads); the CI green gate job of the 17:04Z deploy dispatch failed while CI was still running",
+  "sha": "1f3b2a2dd6f5cec779d449b2d6ea16f8f112822f",
+  "check_runs": [
+    {
+      "check_suite": {
+        "id": 130101121532
+      },
+      "completed_at": "2026-12-08T18:02:38Z",
+      "conclusion": "success",
+      "name": "Deploy Worker to Fly.io",
+      "status": "completed"
+    },
+    {
+      "check_suite": {
+        "id": 130101121532
+      },
+      "completed_at": "2026-12-08T18:02:21Z",
+      "conclusion": "failure",
+      "name": "Deploy Web to Vercel",
+      "status": "completed"
+    },
+    {
+      "check_suite": {
+        "id": 130101121532
+      },
+      "completed_at": "2026-12-08T18:01:46Z",
+      "conclusion": "success",
+      "name": "Ruleset drift warning (non-blocking)",
+      "status": "completed"
+    },
+    {
+      "check_suite": {
+        "id": 130101121532
+      },
+      "completed_at": "2026-12-08T18:01:45Z",
+      "conclusion": "success",
+      "name": "CI green gate (deployed SHA on v3/main)",
+      "status": "completed"
+    },
+    {
+      "check_suite": {
+        "id": 130082238736
+      },
+      "completed_at": "2026-12-08T17:26:54Z",
+      "conclusion": "skipped",
+      "name": "Deploy Web to Vercel",
+      "status": "completed"
+    },
+    {
+      "check_suite": {
+        "id": 130082238736
+      },
+      "completed_at": "2026-12-08T17:28:15Z",
+      "conclusion": "success",
+      "name": "Deploy Worker to Fly.io",
+      "status": "completed"
+    },
+    {
+      "check_suite": {
+        "id": 130082238736
+      },
+      "completed_at": "2026-12-08T17:26:50Z",
+      "conclusion": "success",
+      "name": "Ruleset drift warning (non-blocking)",
+      "status": "completed"
+    },
+    {
+      "check_suite": {
+        "id": 130082238736
+      },
+      "completed_at": "2026-12-08T17:26:54Z",
+      "conclusion": "success",
+      "name": "CI green gate (deployed SHA on v3/main)",
+      "status": "completed"
+    },
+    {
+      "check_suite": {
+        "id": 130082025035
+      },
+      "completed_at": "2026-12-08T17:26:32Z",
+      "conclusion": "skipped",
+      "name": "Deploy Web to Vercel",
+      "status": "completed"
+    },
+    {
+      "check_suite": {
+        "id": 130082025035
+      },
+      "completed_at": "2026-12-08T17:28:46Z",
+      "conclusion": "success",
+      "name": "Deploy Worker to Fly.io",
+      "status": "completed"
+    },
+    {
+      "check_suite": {
+        "id": 130082025035
+      },
+      "completed_at": "2026-12-08T17:26:28Z",
+      "conclusion": "success",
+      "name": "Ruleset drift warning (non-blocking)",
+      "status": "completed"
+    },
+    {
+      "check_suite": {
+        "id": 130082025035
+      },
+      "completed_at": "2026-12-08T17:26:32Z",
+      "conclusion": "success",
+      "name": "CI green gate (deployed SHA on v3/main)",
+      "status": "completed"
+    },
+    {
+      "check_suite": {
+        "id": 130080960811
+      },
+      "completed_at": "2026-12-08T17:24:35Z",
+      "conclusion": "skipped",
+      "name": "Deploy Web to Vercel",
+      "status": "completed"
+    },
+    {
+      "check_suite": {
+        "id": 130080960811
+      },
+      "completed_at": "2026-12-08T17:28:28Z",
+      "conclusion": "success",
+      "name": "Deploy Worker to Fly.io",
+      "status": "completed"
+    },
+    {
+      "check_suite": {
+        "id": 130080960811
+      },
+      "completed_at": "2026-12-08T17:24:34Z",
+      "conclusion": "success",
+      "name": "CI green gate (deployed SHA on v3/main)",
+      "status": "completed"
+    },
+    {
+      "check_suite": {
+        "id": 130080960811
+      },
+      "completed_at": "2026-12-08T17:24:33Z",
+      "conclusion": "success",
+      "name": "Ruleset drift warning (non-blocking)",
+      "status": "completed"
+    },
+    {
+      "check_suite": {
+        "id": 130069033521
+      },
+      "completed_at": "2026-12-08T17:10:38Z",
+      "conclusion": "success",
+      "name": "Browser journeys (real Chromium)",
+      "status": "completed"
+    },
+    {
+      "check_suite": {
+        "id": 130069649492
+      },
+      "completed_at": "2026-12-08T17:04:17Z",
+      "conclusion": "skipped",
+      "name": "Deploy Worker to Fly.io",
+      "status": "completed"
+    },
+    {
+      "check_suite": {
+        "id": 130069649492
+      },
+      "completed_at": "2026-12-08T17:04:17Z",
+      "conclusion": "skipped",
+      "name": "Deploy Web to Vercel",
+      "status": "completed"
+    },
+    {
+      "check_suite": {
+        "id": 130069649492
+      },
+      "completed_at": "2026-12-08T17:04:17Z",
+      "conclusion": "failure",
+      "name": "CI green gate (deployed SHA on v3/main)",
+      "status": "completed"
+    },
+    {
+      "check_suite": {
+        "id": 130069649492
+      },
+      "completed_at": "2026-12-08T17:04:15Z",
+      "conclusion": "success",
+      "name": "Ruleset drift warning (non-blocking)",
+      "status": "completed"
+    },
+    {
+      "check_suite": {
+        "id": 130069033521
+      },
+      "completed_at": "2026-12-08T17:02:59Z",
+      "conclusion": "skipped",
+      "name": "Advisory: PR class (MONEY_RE)",
+      "status": "completed"
+    },
+    {
+      "check_suite": {
+        "id": 130069033521
+      },
+      "completed_at": "2026-12-08T17:02:59Z",
+      "conclusion": "skipped",
+      "name": "Advisory: shared files with other open PRs",
+      "status": "completed"
+    },
+    {
+      "check_suite": {
+        "id": 130069033521
+      },
+      "completed_at": "2026-12-08T17:02:59Z",
+      "conclusion": "skipped",
+      "name": "Advisory: diff-scoped mutants (money paths)",
+      "status": "completed"
+    },
+    {
+      "check_suite": {
+        "id": 130069033521
+      },
+      "completed_at": "2026-12-08T17:02:59Z",
+      "conclusion": "skipped",
+      "name": "Credit pack price recon (audit M5)",
+      "status": "completed"
+    },
+    {
+      "check_suite": {
+        "id": 130069033521
+      },
+      "completed_at": "2026-12-08T17:02:59Z",
+      "conclusion": "skipped",
+      "name": "TSD §N.M refs resolve (Fleet Playbook Move 4)",
+      "status": "completed"
+    },
+    {
+      "check_suite": {
+        "id": 130069033521
+      },
+      "completed_at": "2026-12-08T17:10:08Z",
+      "conclusion": "success",
+      "name": "Browser journeys shard 1/2 (real Chromium)",
+      "status": "completed"
+    },
+    {
+      "check_suite": {
+        "id": 130069033521
+      },
+      "completed_at": "2026-12-08T17:04:10Z",
+      "conclusion": "success",
+      "name": "Web build",
+      "status": "completed"
+    },
+    {
+      "check_suite": {
+        "id": 130069033521
+      },
+      "completed_at": "2026-12-08T17:04:01Z",
+      "conclusion": "success",
+      "name": "Migrations on a Supabase-like Postgres (PG 17)",
+      "status": "completed"
+    },
+    {
+      "check_suite": {
+        "id": 130069033521
+      },
+      "completed_at": "2026-12-08T17:22:16Z",
+      "conclusion": "success",
+      "name": "Chord chip fit (real Chromium)",
+      "status": "completed"
+    },
+    {
+      "check_suite": {
+        "id": 130069033521
+      },
+      "completed_at": "2026-12-08T17:09:57Z",
+      "conclusion": "success",
+      "name": "Python syntax (compileall) + repo-wide merge markers",
+      "status": "completed"
+    },
+    {
+      "check_suite": {
+        "id": 130069033521
+      },
+      "completed_at": "2026-12-08T17:08:32Z",
+      "conclusion": "success",
+      "name": "Worker tests (PG 17 = production parity)",
+      "status": "completed"
+    },
+    {
+      "check_suite": {
+        "id": 130069033521
+      },
+      "completed_at": "2026-12-08T17:04:02Z",
+      "conclusion": "success",
+      "name": "Migrations on a Supabase-like Postgres (PG 16)",
+      "status": "completed"
+    },
+    {
+      "check_suite": {
+        "id": 130069033521
+      },
+      "completed_at": "2026-12-08T17:03:14Z",
+      "conclusion": "success",
+      "name": "Credit pack price recon vs Stripe (audit M5, ci-stripe)",
+      "status": "completed"
+    },
+    {
+      "check_suite": {
+        "id": 130069033521
+      },
+      "completed_at": "2026-12-08T17:14:55Z",
+      "conclusion": "success",
+      "name": "Tests",
+      "status": "completed"
+    },
+    {
+      "check_suite": {
+        "id": 130069033521
+      },
+      "completed_at": "2026-12-08T17:03:11Z",
+      "conclusion": "success",
+      "name": "RLS gate (SL-B26 #1)",
+      "status": "completed"
+    },
+    {
+      "check_suite": {
+        "id": 130069033521
+      },
+      "completed_at": "2026-12-08T17:04:54Z",
+      "conclusion": "success",
+      "name": "Training tests (pytest, CPU torch)",
+      "status": "completed"
+    },
+    {
+      "check_suite": {
+        "id": 130069033521
+      },
+      "completed_at": "2026-12-08T17:04:01Z",
+      "conclusion": "success",
+      "name": "Lint",
+      "status": "completed"
+    },
+    {
+      "check_suite": {
+        "id": 130069033521
+      },
+      "completed_at": "2026-12-08T17:03:39Z",
+      "conclusion": "success",
+      "name": "Types drift check",
+      "status": "completed"
+    },
+    {
+      "check_suite": {
+        "id": 130069033521
+      },
+      "completed_at": "2026-12-08T17:03:17Z",
+      "conclusion": "success",
+      "name": "Alphabet drift check",
+      "status": "completed"
+    },
+    {
+      "check_suite": {
+        "id": 130069033521
+      },
+      "completed_at": "2026-12-08T17:09:12Z",
+      "conclusion": "success",
+      "name": "Browser journeys shard 2/2 (real Chromium)",
+      "status": "completed"
+    },
+    {
+      "check_suite": {
+        "id": 130069033521
+      },
+      "completed_at": "2026-12-08T17:04:26Z",
+      "conclusion": "success",
+      "name": "Fixture pipeline (stub)",
+      "status": "completed"
+    }
+  ],
+  "workflow_runs": [
+    {
+      "check_suite_id": 130101121532,
+      "event": "workflow_dispatch",
+      "id": 48125247998,
+      "path": ".github/workflows/deploy.yml"
+    },
+    {
+      "check_suite_id": 130082238736,
+      "event": "workflow_dispatch",
+      "id": 48118346144,
+      "path": ".github/workflows/deploy.yml"
+    },
+    {
+      "check_suite_id": 130082025035,
+      "event": "workflow_dispatch",
+      "id": 48118269750,
+      "path": ".github/workflows/deploy.yml"
+    },
+    {
+      "check_suite_id": 130080960811,
+      "event": "workflow_dispatch",
+      "id": 48117880386,
+      "path": ".github/workflows/deploy.yml"
+    },
+    {
+      "check_suite_id": 130069649492,
+      "event": "workflow_dispatch",
+      "id": 48113715740,
+      "path": ".github/workflows/deploy.yml"
+    },
+    {
+      "check_suite_id": 130069033521,
+      "event": "push",
+      "id": 48113484524,
+      "path": ".github/workflows/ci.yml"
+    }
+  ]
+}

@@ -245,7 +245,9 @@ SESSION_TAG=25A scripts/session-merge.sh 602 <sha602> r1.md r2.md      # short c
 - **Main RED rule** (claim and merge step): RED when (a) the head's check-runs have any completed run that is not success/skipped/neutral
   (even while others still run), (b) the latest MAINCI record for the head says `RED`, or (c) the latest MAINCI record of any sha says
   `RED` and the head is not yet green. A later `MAINCI … green` for the same sha clears (b): after a runner-error job is re-run green,
-  run `watch <head sha>` once. Pending/unknown main CI does **not** block the claim (the claim is what lets the pipelined PR wait); it
+  run `watch <head sha>` once. v2.3.1: check-runs of `.github/workflows/deploy.yml` runs (matched by `check_suite.id` against REST
+  `actions/runs?head_sha=`) are ignored, and per check name only the latest run by `completed_at` counts (a run still in progress
+  is the latest; on a tie a failure wins); any other failing check-run, required or not, is still RED. Pending/unknown main CI does **not** block the claim (the claim is what lets the pipelined PR wait); it
   blocks the merge (fail closed).
 - **"Green" (v2.1):** every required check of the `v3/main` ruleset (`gh api repos/JDC000000/stem-loops/rules/branches/v3/main`, contexts of
   `required_status_checks`; a named fallback list in the script if unreadable; `Browser journeys (real Chromium)` always) is present **by

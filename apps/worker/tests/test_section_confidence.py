@@ -438,3 +438,43 @@ def test_insert_sql_names_section_confidence_with_a_matching_placeholder(monkeyp
     cols = sql.split("loops(", 1)[1].split(")", 1)[0].split(",")
     assert [c.strip() for c in cols][-1] == "section_confidence"
     assert sql.count("%s") == len(cols) == 16
+
+
+# --- 33rd / 67th percentile cut points and the tie rule, pinned (PR #863 R2 finding 1) ---
+# Independent of `energy_thresholds`: the expected numbers are worked out by hand from numpy's
+# default linear interpolation, so changing either cut (33 -> 30/34, 67 -> 66/70) or the tie
+# rule (`v >= hi` -> `v > hi`, `v <= lo` -> `v < lo`) fails here.
+
+
+def test_energy_thresholds_are_the_33rd_and_67th_percentiles_exactly():
+    # 0..100 (101 points): rank 0.33 * 100 = 33 and 0.67 * 100 = 67 land exactly on samples.
+    assert energy_thresholds([float(v) for v in range(101)]) == (33.0, 67.0)
+    # Same values shuffled: order-free.
+    vals = [float(v) for v in range(101)]
+    random.Random(8633).shuffle(vals)
+    assert energy_thresholds(vals) == (33.0, 67.0)
+    # 1..100: interpolated cuts 1 + 0.33 * 99 = 33.67 and 1 + 0.67 * 99 = 67.33.
+    lo, hi = energy_thresholds([float(v) for v in range(1, 101)])
+    assert lo == A(33.67, abs=1e-9)
+    assert hi == A(67.33, abs=1e-9)
+
+
+def test_classify_energy_ties_at_lo_are_low_and_at_hi_are_high(monkeypatch):
+    from worker.classifier import energy_classifier
+
+    rms = [float(v) for v in range(101)]  # lo == 33.0, hi == 67.0 exactly (test above)
+    monkeypatch.setattr(energy_classifier, "segment_rms", lambda _y, _sr, _segs: list(rms))
+    labels = classify_energy(np.zeros(1), 1, [(0.0, 1.0)] * len(rms))
+    by_value = dict(zip(rms, labels))
+    assert by_value[33.0] == "low"  # tie exactly at lo
+    assert by_value[67.0] == "high"  # tie exactly at hi
+    assert by_value[32.0] == "low" and by_value[34.0] == "mid"
+    assert by_value[66.0] == "mid" and by_value[68.0] == "high"
+    assert labels == ["low"] * 34 + ["mid"] * 33 + ["high"] * 34
+
+
+def test_classify_energy_empty_song_is_empty(monkeypatch):
+    from worker.classifier import energy_classifier
+
+    monkeypatch.setattr(energy_classifier, "segment_rms", lambda _y, _sr, _segs: [])
+    assert classify_energy(np.zeros(1), 1, []) == []

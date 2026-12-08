@@ -917,7 +917,7 @@ export function ToolForm({ deps = browserDeps }: { deps?: ToolFormDeps } = {}) {
             page's TrimNote) comes after the choice or after the spend. Wording is short on purpose.
             The rights sentence is legal and stays. A signed-out LINK signs in first
             (lib/pending-link.ts), and the demo songs need no account. */}
-        Long songs: we use the first {MAX_TRACK_MIN}&nbsp;minutes. Free account to play your own songs. Use audio you have the rights to.
+        Free account to play your own songs. Long songs: we use the first {MAX_TRACK_MIN}&nbsp;minutes. Use audio you have the rights to.
       </p>
     </form>
   );

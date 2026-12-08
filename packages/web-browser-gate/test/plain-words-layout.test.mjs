@@ -155,7 +155,7 @@ for (const [w, h] of VIEWPORTS) {
           docOver: document.scrollingElement.scrollWidth - innerWidth, vw: innerWidth,
         };
       });
-      assert.equal(m.noteText, 'Long songs: we use the first 5 minutes. Free account to play your own songs. Use audio you have the rights to.');
+      assert.equal(m.noteText, 'Free account to play your own songs. Long songs: we use the first 5 minutes. Use audio you have the rights to.');
       assert.ok(m.noteLines <= 3, `the note is ${m.noteLines} lines at ${w}px`);
       assert.ok(m.noteL >= -0.5 && m.noteR <= m.vw + 0.5, 'the note runs off the screen');
       assert.equal(m.noteBelowCta, true, 'the note is not under the button');
@@ -177,7 +177,7 @@ test('#9 home form with YouTube links paused: the pause notice is the one extra 
     await serve(page, homePaused, '<main style="max-width:560px;margin:0 auto;padding:24px 16px"><div id="root"></div></main>');
     await page.waitForSelector('form#tool', { timeout: 30000 });
     const hints = await page.evaluate(() => [...document.querySelectorAll('form#tool .hint')].filter((e) => !e.hidden && e.getClientRects().length && e.textContent.trim()).map((e) => e.textContent.replace(/\s+/g, ' ').trim()));
-    assert.deepEqual(hints, ['YouTube links are paused right now. Upload an audio or video file.', 'Long songs: we use the first 5 minutes. Free account to play your own songs. Use audio you have the rights to.']);
+    assert.deepEqual(hints, ['YouTube links are paused right now. Upload an audio or video file.', 'Free account to play your own songs. Long songs: we use the first 5 minutes. Use audio you have the rights to.']);
   } finally {
     await ctx.close();
   }

@@ -445,7 +445,7 @@ test('the page claims no submit-time length gate — a long song is trimmed, not
   for (const [where, text] of READ_AS) for (const re of banned) assert.doesNotMatch(text, re, `${where} claims a gate that does not exist (${re})`);
   // Design audit #9: the tool's own note is one line and says nothing about length; /terms and
   // the meta descriptions state the cap and the trim (legal-terms-copy compares them).
-  assert.equal(ctaNote(), 'Long songs: we use the first 5 minutes. Free account to play your own songs. Use audio you have the rights to.');
+  assert.equal(ctaNote(), 'Free account to play your own songs. Long songs: we use the first 5 minutes. Use audio you have the rights to.');
   assert.doesNotMatch(RENDER.textSpaced, /on our side/i, '"on our side" is on the brand-tone avoid list');
 });
 

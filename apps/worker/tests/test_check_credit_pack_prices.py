@@ -471,3 +471,18 @@ def test_mismatch_row_and_reason_are_redacted(capsys):
     assert _LIVE not in out
     assert "MISMATCH" in _row(out, "credits_20")
     assert "tax_behavior '[redacted]', expected 'inclusive' (D3)" in out
+
+
+# --- PR #857 R1 (B1, B2): pin the _redact regex and the env-key strip ---------
+
+
+def test_redact_glued_and_multiple_keys(monkeypatch):
+    monkeypatch.delenv("STRIPE_SECRET_KEY", raising=False)
+    live, rk = "sk_live_" + "Ab12", "rk_live_" + "Cd34"
+    out = cpp._redact(f"x{live} 9{rk}_tail _{live}Z {live}{rk}")
+    assert "live_" not in out and out.count("[redacted]") >= 4
+
+
+def test_redact_strips_whitespace_around_env_key(monkeypatch):
+    monkeypatch.setenv("STRIPE_SECRET_KEY", "sk_test_FakeKey123\n")
+    assert "sk_test_FakeKey123" not in cpp._redact("hdr 'Bearer sk_test_FakeKey123\\n'")

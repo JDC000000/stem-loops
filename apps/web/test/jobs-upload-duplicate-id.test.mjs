@@ -269,6 +269,23 @@ test('#645 retry at every cap at once (0 credits, burst, quota, per-IP) -> 200 w
   assert.deepEqual(gates(), []);
 });
 
+// Decided behaviour for a retry whose job already FAILED: the retry does not restart or re-charge
+// it. It gets the same 200 { id, status: 'failed' } as any other committed job (before every gate,
+// with every gate refusing or with every gate open), and the client opens /jobs/<id>, where the
+// job page's own retry path and its cost lines apply. A failed row is NOT treated as "no row".
+for (const refuse of [EVERY_GATE_REFUSES, {}]) {
+  const label = Object.keys(refuse).length ? 'every gate refusing' : 'every gate open';
+  test(`#645 retry of my committed job that has since FAILED (${label}) -> 200 { id, status: 'failed' }, no gate, no INSERT, no charge`, async () => {
+    const res = await post({ user: USER, insertError: null, prior: { user_id: USER.user_id, status: 'failed' }, refuse });
+    assert.equal(res.status, 200);
+    assert.deepEqual(res.body, { id: JOB_ID, status: 'failed' });
+    assert.deepEqual(gates(), []);
+    assert.deepEqual(inserts(), []);
+    assert.deepEqual(charges(), []);
+    assert.deepEqual(sentryCalls(), []);
+  });
+}
+
 test('#645 control: a NEW jobId at the cap is still refused by the gates (the lookup waives nothing else)', async () => {
   const res = await post({ user: USER, insertError: null, prior: undefined, refuse: { entitlement: true } });
   assert.equal(res.status, 402);

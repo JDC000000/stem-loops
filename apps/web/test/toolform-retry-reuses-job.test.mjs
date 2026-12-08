@@ -72,11 +72,14 @@ async function withForm({ jobsReplies, injectNow = true }, body) {
     await dom.mount(React.createElement(ToolForm, { deps }));
     const settle = async () => { for (let i = 0; i < 8; i++) await dom.act(async () => { await Promise.resolve(); }); };
     const input = dom.find('#file');
-    const pick = async (name = 'song.mp3') => {
-      const file = new w.File([new Uint8Array(1024)], name, { type: 'audio/mpeg' });
+    const newFile = (name = 'song.mp3') => new w.File([new Uint8Array(1024)], name, { type: 'audio/mpeg' });
+    // `pick(name)` picks a NEW File object; `pick(fileObject)` re-picks that exact object.
+    const pick = async (nameOrFile = 'song.mp3') => {
+      const file = typeof nameOrFile === 'string' ? newFile(nameOrFile) : nameOrFile;
       Object.defineProperty(input, 'files', { configurable: true, value: [file] });
       await dom.act(async () => { input.dispatchEvent(new w.Event('change', { bubbles: true })); });
       await settle();
+      return file;
     };
     const submit = async () => {
       await dom.act(async () => { dom.find('#tool').dispatchEvent(new w.Event('submit', { bubbles: true, cancelable: true })); });
@@ -84,7 +87,7 @@ async function withForm({ jobsReplies, injectNow = true }, body) {
     };
     const cta = () => dom.find('#cta').textContent;
     try {
-      return await body({ pick, submit, cta, seen, clock, puts: () => globalThis.__puts });
+      return await body({ pick, newFile, submit, cta, seen, clock, puts: () => globalThis.__puts });
     } finally {
       delete globalThis.__puts; // withDom checks that no global is left behind
     }
@@ -144,6 +147,35 @@ test('a genuinely new song (another file picked after the failure) gets a new pr
     assert.equal(c.seen.presigns, 2);
     assert.deepEqual(c.puts().list.map((p) => p.name), ['one.mp3', 'two.mp3']);
     assert.deepEqual(jobIds(c.seen), [id(1), id(2)]);
+  });
+});
+
+test('same name, same size, NEW File object after a lost POST: a new presign and jobId (identity, not name)', async () => {
+  await withForm({ jobsReplies: ['lost', 'ok'] }, async (c) => {
+    const first = await c.pick('song.mp3');
+    await c.submit();
+    const second = await c.pick('song.mp3');
+    assert.notEqual(first, second, 'sanity: two File objects');
+    assert.equal(first.name, second.name);
+    assert.equal(first.size, second.size);
+    await c.submit();
+    assert.equal(c.seen.presigns, 2, 'a re-picked same-name file is a new upload');
+    assert.equal(c.puts().list.length, 2);
+    assert.deepEqual(jobIds(c.seen), [id(1), id(2)]);
+  });
+});
+
+test('after a job starts, the cache is cleared: the SAME File object sent again gets a new presign and jobId', async () => {
+  await withForm({ jobsReplies: ['ok', 'ok'] }, async (c) => {
+    const file = await c.pick('song.mp3');
+    await c.submit();
+    assert.deepEqual(c.seen.assigned, [`/jobs/${id(1)}`], 'sanity: the first job started');
+    await c.pick(file);
+    await c.submit();
+    assert.equal(c.seen.presigns, 2, 'a started job must not leave its upload reference behind');
+    assert.equal(c.puts().list.length, 2);
+    assert.deepEqual(jobIds(c.seen), [id(1), id(2)]);
+    assert.deepEqual(c.seen.assigned, [`/jobs/${id(1)}`, `/jobs/${id(2)}`]);
   });
 });
 

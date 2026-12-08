@@ -227,9 +227,10 @@ export function ToolForm({ deps = browserDeps }: { deps?: ToolFormDeps } = {}) {
   // Monotonic pick counter: only the newest pick may write state when its probe resolves.
   const pickSeq = useRef(0);
   // #640: the presign result of the file that reached storage, until its job starts. A lost or
-  // refused POST /api/jobs leaves it here, so Try again re-sends only that POST with the same
+  // declined POST /api/jobs leaves it here, so Try again re-sends only that POST with the same
   // jobId (the server answers 200 with the job if the first POST did commit; nothing is charged
-  // twice). A different file (a new File object) never matches, so a new song gets a new jobId.
+  // twice). A different file (a new File object, even one with the same name and size) never
+  // matches, so a new song gets a new jobId. A started job clears it.
   const sentRef = useRef<SentUpload | null>(null);
   const busy = phase.kind === 'busy';
 

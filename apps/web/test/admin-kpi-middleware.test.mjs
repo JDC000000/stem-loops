@@ -299,6 +299,9 @@ test('the ASCII fallback decodes only %00-%7F: non-ASCII escapes are left alone,
   // The fallback still counts against the round cap: past it, denied.
   assert.equal(mw.isAdminPath('/%25252525252561bc%E0'), true, '6 levels with a malformed tail: past the cap');
   assert.equal(mw.isAdminPath('/%252561bc%E0'), false, '3 levels with a malformed tail: reads /abc%E0');
+  // 4 levels down to '/%E0' (the cap's last round): the fallback finds nothing to decode, so the
+  // path is settled, not still changing. A fallback that decoded %E0 as Latin-1 'à' would hit the cap.
+  assert.equal(mw.isAdminPath('/%25252525E0'), false, '4 levels to /%E0, then unchanged');
 });
 
 // #824: case spellings. Next 14.2 matches routes case-sensitively, Vercel's edge router is not

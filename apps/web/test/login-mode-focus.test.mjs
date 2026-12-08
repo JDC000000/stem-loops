@@ -7,7 +7,7 @@
 // the email field: that opens the keyboard on a phone). It must never move on load or on any other
 // re-render. REAL LoginForm, happy-dom, real React effects and events.
 import { test } from 'node:test';
-import assert from 'node:assert/strict';
+import assert from './helpers/dom-assert.mjs';
 import { withDom } from './helpers/dom.mjs';
 import { loadLoginFormComponent } from './helpers/render-login-form.mjs';
 

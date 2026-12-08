@@ -2,7 +2,7 @@
 // exactly like success (issue #773). A form that calls resetPasswordForEmail directly and
 // throws the error would show the "too many tries" alert here instead.
 import { test } from 'node:test';
-import assert from 'node:assert/strict';
+import assert from './helpers/dom-assert.mjs';
 import { withDom } from './helpers/dom.mjs';
 import { loadLoginFormComponent } from './helpers/render-login-form.mjs';
 import { RESET_LINK_SENT } from '../src/lib/auth/reset-link.ts';

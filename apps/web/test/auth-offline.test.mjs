@@ -10,7 +10,7 @@
 // events) with a scriptable Supabase stub, and the REAL ResetPasswordRequestForm with its
 // imports mapped to the real modules. What is asserted is the alert a user reads.
 import { test } from 'node:test';
-import assert from 'node:assert/strict';
+import assert from './helpers/dom-assert.mjs';
 import { readFileSync, writeFileSync, mkdirSync, mkdtempSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';

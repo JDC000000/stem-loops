@@ -10,7 +10,7 @@
  * is used throughout.
  */
 import test from 'node:test';
-import assert from 'node:assert/strict';
+import assert from './dom-assert.mjs';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import React from 'react';
@@ -18,6 +18,8 @@ import React from 'react';
 import { withDom, domIsActive, codeForKey } from './dom.mjs';
 
 const HARNESS = fileURLToPath(new URL('./dom.mjs', import.meta.url));
+// The child-process scripts below take assert from dom-assert.mjs too (#813 guard in dom-assert.test.mjs).
+const DOM_ASSERT = fileURLToPath(new URL('./dom-assert.mjs', import.meta.url));
 
 // Snapshot the pristine process globals at module load, BEFORE any withDom call.
 const PRISTINE_GLOBALS = new Set(Object.getOwnPropertyNames(globalThis));
@@ -1014,7 +1016,7 @@ test('after a throwing effect cleanup, every later withDom is refused — synchr
   // nothing. A rejected promise would still be absorbed; a throw raised before the
   // promise exists cannot be.
   const script = `
-    import assert from 'node:assert/strict';
+    import assert from ${JSON.stringify(DOM_ASSERT)};
     import React from 'react';
     import { withDom } from ${JSON.stringify(HARNESS)};
 

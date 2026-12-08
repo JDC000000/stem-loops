@@ -6,7 +6,7 @@
 // move on first render, typing, a validation error, a failed or offline submit, or a later
 // re-render. REAL ResetPasswordRequestForm, happy-dom, real React effects and events, stubbed fetch.
 import { test } from 'node:test';
-import assert from 'node:assert/strict';
+import assert from './helpers/dom-assert.mjs';
 import { readFileSync, writeFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';

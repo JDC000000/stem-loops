@@ -158,7 +158,7 @@ test('P1.1: the notice bar sits at the top of the stage; error > degraded > load
   assert.doesNotMatch(ssr(), /player-notice/, 'nothing to say, no bar');
 });
 
-const LIGHT_SENTENCE = 'On this device the player loads lighter audio so all six stems fit, so it can sound a little less bright than on a computer.';
+const LIGHT_SENTENCE = 'This device gets lighter audio, so it can sound a little less bright.';
 const DETECTED = 'Tempo and key are detected automatically and can be off.';
 async function openSongInfo(dom) {
   await dom.act(() => dom.find('[data-testid="player-more"]').click());
@@ -208,40 +208,56 @@ test('design audit #4: the phone note is one plain sentence in Song info (no "mo
   });
 });
 
-test('design audit #5: Song info is two lines at most: the detected caveat, then the song\'s own lines; no repeated title or BPM/key', async () => {
+test('design D14 (audit #5): Song info is two short lines at most: the detected caveat always, the trim note iff trimmed; no repeated title or BPM/key', async () => {
   const TRIM = 'Using the first 5:00 of a 6:12 song.';
-  const PLAN = 'On Free, files are deleted after 24 hours; on Pro and Studio they stay in your library.';
+  const textLines = (sheet) => [...sheet.querySelectorAll('[data-testid="info-sheet"] p, [data-testid="info-sheet"] li')].map((p) => p.textContent);
+  // Every combination: light path or not, trimmed or not, parts or not.
+  for (const lightAudio of [false, true]) {
+    for (const trimmed of [false, true]) {
+      for (const sections of [undefined, []]) {
+        await withDom(async (dom) => {
+          setMedia(false);
+          const over = { lightAudio, songInfo: trimmed ? [TRIM] : [] };
+          if (sections) over.sections = sections;
+          await dom.mount(React.createElement(Player.PlayerView, viewProps(over)));
+          const sheet = await openSongInfo(dom);
+          const ctx = `light=${lightAudio} trimmed=${trimmed} parts=${!sections}`;
+          const first = lightAudio ? `${DETECTED} ${LIGHT_SENTENCE}` : DETECTED;
+          assert.deepEqual(infoParas(sheet), trimmed ? [first, TRIM] : [first], ctx);
+          assert.ok(textLines(sheet).length <= 2, `${ctx}: more than two text lines`);
+          // Honesty line, always, first.
+          assert.equal(sheet.querySelector('[data-testid="song-info-detected"]').textContent, first, ctx);
+          // Trim note iff trimmed.
+          assert.equal(sheet.querySelectorAll('[data-testid="song-info-line"]').length, trimmed ? 1 : 0, ctx);
+          // Rename parts iff the song has parts (canRenameParts), and it is a button, not a text line.
+          const btn = sheet.querySelector('[data-testid="info-rename-parts"]');
+          assert.equal(!!btn, !sections, `${ctx}: rename button`);
+          if (btn) assert.equal(btn.tagName, 'BUTTON');
+          // Nothing else: no title, BPM/key, plan sentence, demo line or countdown.
+          const rest = sheet.textContent.replace('Song info', '').replace('Close', '').replace('Rename parts', '').replace(first, '').replace(trimmed ? TRIM : '', '');
+          assert.equal(rest.trim(), '', `${ctx}: extra text in Song info: "${rest}"`);
+          assert.doesNotMatch(sheet.textContent, /Lucky Ticket|BPM|A# major|A♯|24 hours|deleted|demo/i, ctx);
+          // The header still has the facts.
+          assert.match(dom.find('[data-testid="player-facts"]').textContent, /102 BPM/);
+          await dom.unmountAll();
+        });
+      }
+    }
+  }
+});
+
+test('design D14: Song info keeps its focus behaviour: Close is focused on open, and closing returns focus to ⋯', async () => {
   await withDom(async (dom) => {
     setMedia(false);
-    await dom.mount(React.createElement(Player.PlayerView, viewProps({ lightAudio: true, songInfo: [TRIM, PLAN] })));
+    await dom.mount(React.createElement(Player.PlayerView, viewProps({ songInfo: ['Using the first 5:00 of this song.'] })));
     const sheet = await openSongInfo(dom);
-    assert.deepEqual(infoParas(sheet), [`${DETECTED} ${LIGHT_SENTENCE}`, `${TRIM} ${PLAN}`]);
-    assert.equal(sheet.querySelectorAll('[data-testid="song-info-line"]').length, 1);
-    assert.doesNotMatch(sheet.textContent, /Lucky Ticket|102 BPM|BPM|A# major|A♯/, 'the header above already says these');
-    // The header still has them.
-    assert.match(dom.find('[data-testid="player-facts"]').textContent, /102 BPM/);
-    await dom.unmountAll();
-  });
-  await withDom(async (dom) => {
-    setMedia(false);
-    await dom.mount(React.createElement(Player.PlayerView, viewProps({ songInfo: [] })));
-    const sheet = await openSongInfo(dom);
-    assert.deepEqual(infoParas(sheet), [DETECTED], 'no song lines: one line, no empty paragraph');
-    assert.equal(sheet.querySelector('[data-testid="song-info-line"]'), null);
-    await dom.unmountAll();
-  });
-  await withDom(async (dom) => {
-    setMedia(false);
-    await dom.mount(React.createElement(Player.PlayerView, viewProps({ songInfo: [TRIM] })));
-    assert.deepEqual(infoParas(await openSongInfo(dom)), [DETECTED, TRIM]);
-    await dom.unmountAll();
-  });
-  await withDom(async (dom) => {
-    // A trimmed demo song has three lines (trim note, demo line, plan sentence): all three show.
-    const DEMO = 'This is a demo song.';
-    setMedia(false);
-    await dom.mount(React.createElement(Player.PlayerView, viewProps({ songInfo: [TRIM, DEMO, PLAN] })));
-    assert.deepEqual(infoParas(await openSongInfo(dom)), [DETECTED, `${TRIM} ${DEMO} ${PLAN}`]);
+    await dom.act();
+    const close = [...sheet.querySelectorAll('button')].find((b) => b.textContent === 'Close');
+    assert.equal(dom.window.document.activeElement, close, 'Close has focus');
+    await dom.act(() => close.click());
+    await dom.act();
+    assert.equal(dom.find('[data-testid="info-sheet"]'), null, 'closed');
+    assert.equal(dom.window.document.activeElement, dom.find('[data-testid="player-more"]'), 'focus back on ⋯');
     await dom.unmountAll();
   });
 });

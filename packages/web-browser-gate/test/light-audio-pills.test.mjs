@@ -9,9 +9,11 @@
 //   * the page does not scroll (the S1 rule);
 //   * the notice slot still works for a real problem: a missing stem shows the
 //     notice bar (and, below 600px tall, the pills step aside as before);
-//   * Song info: two paragraphs (the detected-facts caveat with the phone
-//     sentence, then the song's own lines), no title or BPM/key, no "mono" or
-//     "kHz", and the sheet's text is on screen at 320x568.
+//   * Song info (design D14): two short paragraphs (the detected-facts caveat
+//     with the short phone clause, then the trim note), no title or BPM/key, no
+//     plan sentence, no "mono" or "kHz", each paragraph short (at most four
+//     wrapped rows at 320 px), and the sheet's text and Rename parts button on
+//     screen at 320x568.
 //
 // It FAILS (does not skip) when Chromium or the page is missing.
 
@@ -33,7 +35,6 @@ const STEMS = ['drums', 'bass', 'guitar', 'keys', 'vocals', 'other'];
 const SHORT = [[320, 568], [360, 560]];
 const TALL = [[375, 667], [390, 844]];
 const TRIM = 'Using the first 5:00 of a 6:12 song.';
-const PLAN = 'On Free, files are deleted after 24 hours; on Pro and Studio they stay in your library.';
 const SECTIONS = Array.from({ length: 6 }, (_, i) => ({ startSec: i * 35, endSec: (i + 1) * 35, label: 'x' }));
 
 async function bundle() {
@@ -99,7 +100,7 @@ async function open(browser, built, [width, height], { degraded = null } = {}) {
         body:
           '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
           '<link rel="stylesheet" href="/out.css"></head><body style="margin:0"><div id="root"></div>' +
-          `<script>window.__snap=${JSON.stringify(snap)};window.__sections=${JSON.stringify(SECTIONS)};window.__songInfo=${JSON.stringify([TRIM, PLAN])};</script>` +
+          `<script>window.__snap=${JSON.stringify(snap)};window.__sections=${JSON.stringify(SECTIONS)};window.__songInfo=${JSON.stringify([TRIM])};</script>` +
           '<script src="/out.js"></script></body></html>',
       });
     if (u.pathname === '/out.js') return route.fulfill({ contentType: 'text/javascript', body: built.js });
@@ -176,7 +177,7 @@ test('light audio @ 320x568 with a missing stem: the notice slot still shows the
   }
 });
 
-test('Song info @ 320x568: two paragraphs, the plain phone sentence, no title or BPM/key, all on screen', async () => {
+test('Song info @ 320x568 (D14): two short paragraphs, the short phone clause, then the trim note; no title, BPM/key or plan sentence; all on screen', async () => {
   assert.ok(browser && built, 'setup test did not run or failed');
   const { ctx, page, errors } = await open(browser, built, [320, 568]);
   try {
@@ -188,17 +189,26 @@ test('Song info @ 320x568: two paragraphs, the plain phone sentence, no title or
       return {
         paras: [...sheet.querySelectorAll('p')].map((p) => {
           const r = p.getBoundingClientRect();
-          return { text: p.textContent, onScreen: r.top >= -0.5 && r.bottom <= innerHeight + 0.5 && r.left >= -0.5 && r.right <= innerWidth + 0.5 };
+          const lh = parseFloat(getComputedStyle(p).lineHeight) || parseFloat(getComputedStyle(p).fontSize) * 1.2;
+          return { text: p.textContent, rows: Math.round(r.height / lh), onScreen: r.top >= -0.5 && r.bottom <= innerHeight + 0.5 && r.left >= -0.5 && r.right <= innerWidth + 0.5 };
         }),
+        rename: (() => {
+          const b = sheet.querySelector('[data-testid="info-rename-parts"]');
+          if (!b) return null;
+          const r = b.getBoundingClientRect();
+          return { onScreen: r.top >= -0.5 && r.bottom <= innerHeight + 0.5 && r.left >= -0.5 && r.right <= innerWidth + 0.5 };
+        })(),
         text: sheet.textContent,
       };
     });
     assert.deepEqual(s.paras.map((p) => p.text), [
-      'Tempo and key are detected automatically and can be off. On this device the player loads lighter audio so all six stems fit, so it can sound a little less bright than on a computer.',
-      `${TRIM} ${PLAN}`,
+      'Tempo and key are detected automatically and can be off. This device gets lighter audio, so it can sound a little less bright.',
+      TRIM,
     ]);
     for (const p of s.paras) assert.ok(p.onScreen, `off screen: ${p.text}`);
-    assert.doesNotMatch(s.text, /Lucky Ticket|102 BPM|A major|mono|kHz/);
+    for (const p of s.paras) assert.ok(p.rows >= 1 && p.rows <= 4, `${p.rows} rendered rows at 320 px: ${p.text}`);
+    assert.ok(s.rename && s.rename.onScreen, 'Rename parts button missing or off screen');
+    assert.doesNotMatch(s.text, /Lucky Ticket|102 BPM|A major|mono|kHz|24 hours|deleted/);
     assert.deepEqual(errors, []);
   } finally {
     await ctx.close();

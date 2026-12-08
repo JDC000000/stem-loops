@@ -190,7 +190,7 @@ export function readDeviceSignals(scope: unknown): DeviceSignals {
 /**
  * One plain sentence in Song info, on the light path only (design audit #4,
  * 2026-11-30: no first-visit notice, no implementation names such as the
- * channel count or sample rate). It says what is different and why.
+ * channel count or sample rate). Design D14 (audit #5): shortened to a clause
+ * that rides on the detected-facts line, so Song info stays two short lines.
  */
-export const LIGHT_AUDIO_NOTE =
-  'On this device the player loads lighter audio so all six stems fit, so it can sound a little less bright than on a computer.';
+export const LIGHT_AUDIO_NOTE = 'This device gets lighter audio, so it can sound a little less bright.';

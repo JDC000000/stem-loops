@@ -22,6 +22,7 @@
 // logic in the client-trusted success path).
 
 import { NextRequest, NextResponse } from 'next/server';
+import * as Sentry from '@sentry/nextjs';
 import { getUser } from '@/lib/auth/supabase';
 import { getBillingProvider, type PackCode, type PlanCode } from '@/lib/billing';
 import { db } from '@/lib/db';
@@ -70,6 +71,32 @@ function checkoutFailed() {
     { error: 'We could not start checkout.', code: 'CHECKOUT_FAILED' },
     { status: 502 },
   );
+}
+
+// #846 item 3: a missing / malformed STRIPE_PRICE_* env var (PriceNotConfiguredError
+// from lib/billing/providers/stripe.ts, matched by `name` like the provider's own
+// docs say) is an operator fault, not a user one: every checkout for that SKU fails
+// until the Vercel env is fixed. It used to reach only console.error. Now it is ONE
+// Sentry issue per env var (fixed fingerprint, so an outage bumps a counter instead
+// of opening an issue per request) with a `billing_alert` tag to alert on. The
+// browser still gets only the generic CHECKOUT_FAILED. The env NAME is sent, never
+// its value; anything that does not look like a STRIPE_PRICE_* name is sent as
+// 'unknown', so the tag stays a short, bounded set.
+const PRICE_ALERT_TAG = 'price_not_configured';
+const PRICE_ENV_NAME = /^STRIPE_PRICE_[A-Z0-9_]{1,40}$/;
+
+function reportPriceNotConfigured(err: Error): void {
+  const raw = (err as Error & { envName?: unknown }).envName;
+  const envName = typeof raw === 'string' && PRICE_ENV_NAME.test(raw) ? raw : 'unknown';
+  try {
+    Sentry.captureMessage(`billing checkout: price not configured (${envName})`, {
+      level: 'error',
+      tags: { route: 'api/billing/checkout', billing_alert: PRICE_ALERT_TAG, price_env: envName },
+      fingerprint: ['billing-checkout', 'PRICE_NOT_CONFIGURED', envName],
+    });
+  } catch {
+    // never let reporting change the response
+  }
 }
 
 function planAlreadyActive(userId: string, finding: LiveSubscriptionFinding) {
@@ -332,6 +359,7 @@ export async function POST(req: NextRequest) {
   } catch (err) {
     const message = err instanceof Error ? err.message : 'unknown error';
     console.error('[billing/checkout] failed:', message);
+    if (err instanceof Error && err.name === 'PriceNotConfiguredError') reportPriceNotConfigured(err);
     return checkoutFailed();
   }
 }

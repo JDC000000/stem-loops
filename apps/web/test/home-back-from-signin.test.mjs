@@ -4,7 +4,7 @@
 // from that left-for-sign-in state. Mounts the real ToolForm in happy-dom (same module graph and
 // shape as section 3 of a4-home-link.test.mjs). Not verified in a real browser.
 import { test } from 'node:test';
-import assert from 'node:assert/strict';
+import assert from './helpers/dom-assert.mjs';
 import { buildModuleGraph } from './helpers/module-graph.mjs';
 import { withDom } from './helpers/dom.mjs';
 import { PENDING_LINK_KEY } from '../src/lib/pending-link.ts';

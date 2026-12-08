@@ -1,7 +1,8 @@
 // POST /api/events (practice events, KPI board) loaded from the REAL module graph: the route,
 // the closed list (lib/practice-allowlist.ts), the limiter (lib/events-rate-limit.ts), the IP
 // hash and the INSERT (lib/practice-events-server.ts). Stubbed: the DB pool (a recorder that
-// can fail with a given code), getUser, Sentry and next/server.
+// can fail with a given code), the Supabase client (@supabase/ssr + next/headers: the REAL
+// lib/auth/supabase.ts lookupUser classifies what it returns, #799), Sentry and next/server.
 // The real-Postgres half (the table, its CHECKs, RLS, idempotence) is practice-events-pg.test.mjs.
 import { test, beforeEach, mock } from 'node:test';
 import assert from 'node:assert/strict';
@@ -21,13 +22,22 @@ const graph = buildModuleGraph({
   entries: ['app/api/events/route.ts', 'lib/play/types.ts'],
   overrides: {
     'lib/db.ts': `export const db = { query: async (t, p) => globalThis.__ev.query(t, p) };`,
-    'lib/auth/supabase.ts': `export const getUser = async () => {
-        globalThis.__ev.getUser += 1;
-        if (globalThis.__ev.userThrows) throw new Error('auth down');
-        return globalThis.__ev.user;
-      };`,
   },
   packages: {
+    // What supabase-js's auth.getUser() returns: signed out = AuthSessionMissingError (no
+    // cookie / no access token); __ev.authError = any other error it RETURNS; userThrows = it throws.
+    '@supabase/ssr': `export function createBrowserClient() { throw new Error('server only'); }
+      export function createServerClient() {
+        return { auth: { getUser: async () => {
+          const s = globalThis.__ev;
+          s.getUser += 1;
+          if (s.userThrows) throw new Error('auth down');
+          if (s.authError) return { data: { user: null }, error: s.authError };
+          if (s.user) return { data: { user: { id: s.user.user_id, email: s.user.email, user_metadata: {} } }, error: null };
+          return { data: { user: null }, error: s.noErrorWhenSignedOut ? null : { name: 'AuthSessionMissingError', message: 'Auth session missing!', status: 400 } };
+        } } };
+      }`,
+    'next/headers': 'export function cookies() { return { getAll: () => [], set() {} }; }',
     '@sentry/nextjs': 'export const captureException = (e) => { globalThis.__ev.sentry.push(e); }; export const captureMessage = () => {};',
     'next/server': `export class NextResponse {
         constructor(body, init = {}) { this.body = body; this.status = init.status ?? 200; this.headers = new Map(Object.entries(init.headers ?? {})); }
@@ -37,6 +47,8 @@ const graph = buildModuleGraph({
   },
 });
 
+process.env.NEXT_PUBLIC_SUPABASE_URL ??= 'https://example.supabase.co';
+process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ??= 'test-anon-key';
 const route = await import(graph.url('app/api/events/route.ts'));
 const AL = await import(graph.url('lib/practice-allowlist.ts'));
 const RL = await import(graph.url('lib/events-rate-limit.ts'));
@@ -53,6 +65,8 @@ beforeEach(() => {
   globalThis.__ev = {
     user: null,
     userThrows: false,
+    authError: null,
+    noErrorWhenSignedOut: false,
     getUser: 0,
     sentry: [],
     queries: [],
@@ -116,6 +130,51 @@ test('signed in: user_id is the SESSION user and anon_hash is null', async () =>
   ev0().user = USER;
   assert.equal((await post(batch(ev('chords_view', 'detailed')))).status, 204);
   assert.deepEqual(ev0().queries[0].params.slice(0, 2), [USER.user_id, null]);
+});
+
+test('signed out, both ways supabase-js says so (AuthSessionMissingError, or no error and no user): stored as anonymous, as before (#799)', async () => {
+  for (const noError of [false, true]) {
+    ev0().noErrorWhenSignedOut = noError;
+    const ip = noError ? '192.0.2.61' : '192.0.2.60';
+    assert.equal((await post(batch(ev('loop_set', null)), { ip })).status, 204);
+    assert.deepEqual(ev0().queries.at(-1).params.slice(0, 2), [null, SV.practiceAnonHash(ip)], `noError=${noError}`);
+  }
+  assert.equal(ev0().queries.length, 2);
+});
+
+test('an Auth ERROR (not "no session") drops the batch: 204, empty body, NO row (not anonymous), one session read (no retry), nothing to Sentry (#799)', async () => {
+  const errors = [
+    { name: 'AuthApiError', message: 'Internal Server Error', status: 500, code: 'unexpected_failure' },
+    { name: 'AuthRetryableFetchError', message: 'fetch failed', status: 0 },
+    { name: 'AuthApiError', message: 'invalid JWT', status: 403, code: 'bad_jwt' },
+    { name: 'AuthApiError', message: 'Request rate limit reached', status: 429, code: 'over_request_rate_limit' },
+    { name: 'AuthUnknownError', message: 'unexpected' },
+  ];
+  for (const [i, err] of errors.entries()) {
+    ev0().authError = err;
+    const before = ev0().getUser;
+    const r = await post(batch(ev('play_start', 'no')), { ip: `192.0.2.${70 + i}` });
+    assert.equal(r.status, 204, err.name);
+    assert.equal(r.body, null, err.name);
+    assert.equal(r.headers.get('Cache-Control'), 'private, no-store', err.name);
+    assert.equal(ev0().getUser - before, 1, `${err.name}: read once, never retried`);
+  }
+  assert.equal(ev0().queries.length, 0, 'not one row, anonymous or otherwise');
+  assert.equal(ev0().sentry.length, 0);
+  // The same caller once Auth answers again: stored as who they are.
+  ev0().authError = null;
+  ev0().user = USER;
+  assert.equal((await post(batch(ev('play_start', 'no')))).status, 204);
+  assert.deepEqual(ev0().queries[0].params.slice(0, 2), [USER.user_id, null]);
+});
+
+test('an Auth error does not spend the per-user window (there is no user to charge)', async () => {
+  ev0().authError = { name: 'AuthApiError', message: 'down', status: 503 };
+  for (let i = 0; i < 20; i++) assert.equal((await post(batch(ev('loop_set', null)), { ip: `10.8.0.${i}` })).status, 204);
+  ev0().authError = null;
+  ev0().user = USER;
+  assert.equal((await post(batch(ev('loop_set', null)), { ip: '10.8.1.1' })).status, 204);
+  assert.equal(ev0().queries.length, 1);
 });
 
 test('a body that names a user (or anything else) is refused: the account never comes from the body', async () => {
@@ -366,6 +425,9 @@ test('EVERY answer is private, no-store with an empty body: 400, 403, 413, 429, 
   ev0().userThrows = true;
   check(await post(batch(ev('loop_set', null))), 204, 'auth error');
   ev0().userThrows = false;
+  ev0().authError = { name: 'AuthApiError', message: 'down', status: 500 };
+  check(await post(batch(ev('loop_set', null))), 204, 'auth error returned (#799)');
+  ev0().authError = null;
   ev0().user = USER;
   for (let i = 0; i < 12; i++) check(await post(batch(ev('loop_set', null)), { ip: `10.9.0.${i}` }), 204, `user #${i + 1}`);
   check(await post(batch(ev('loop_set', null)), { ip: '10.9.1.1' }), 429, 'user window');

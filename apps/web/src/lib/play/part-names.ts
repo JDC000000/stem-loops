@@ -32,6 +32,20 @@ export interface NameStorage {
 
 export const partNamesKey = (jobId: string): string => `${PART_NAMES_KEY_PREFIX}${jobId}`;
 
+/**
+ * Remove every saved part name on this browser (all jobs; sign-out and account deletion, #801).
+ * Keys are collected before removing so a live Storage's shifting indices skip nothing. Throws
+ * when storage is blocked; the caller (lib/forget-local-state) treats that as nothing to clear.
+ */
+export function clearAllPartNames(storage: Pick<Storage, 'length' | 'key' | 'removeItem'>): void {
+  const keys: string[] = [];
+  for (let i = 0; i < storage.length; i++) {
+    const k = storage.key(i);
+    if (k !== null && k.startsWith(PART_NAMES_KEY_PREFIX)) keys.push(k);
+  }
+  for (const k of keys) storage.removeItem(k);
+}
+
 /** The map key for a section: its start in whole MILLISECONDS (two parts that start in the same second keep separate names). */
 export const partNameSlot = (region: Pick<LoopRegion, 'startSec'>): string => String(Math.max(0, Math.round(region.startSec * 1000)));
 

@@ -193,15 +193,31 @@ export const QUEUED_STALL_MS = Math.max(
 );
 
 /**
- * A signed-in page that gets a 404 cannot tell "the job is gone" from "my session
- * lapsed": `GET /api/jobs/:id` answers the same 404 for both (it must not reveal
- * that a job exists to someone who may not read it), and the job may well still be
- * running. So a signed-in page needs this many CONSECUTIVE 404s before it says
- * anything, then says "you may be signed out" (never just "expired") and keeps
- * polling slowly. A signed-out page (a demo song) has no session to lapse and
- * stops at the first 404, as before.
+ * A signed-in page that gets a 404 cannot tell "gone / not yours" from "my session
+ * lapsed" from the 404 alone: `GET /api/jobs/:id` answers the same 404 for all three
+ * (it must not reveal that a job exists to someone who may not read it). So on a
+ * signed-in 404 the page asks the EXISTING `GET /api/auth/me` once (#800) — 200 when
+ * the session is live, 401 when it is not — and says the true thing at once:
+ *   - live:    "This song isn't available" (gone OR not yours, never which), and stops;
+ *   - missing: "Sign in again" — the job may still be running — and keeps asking slowly;
+ *   - unknown: the probe itself failed (network, 5xx), so nothing is claimed; it counts
+ *              as a failed poll and takes the ordinary retry / "can't get an update" path.
+ * Before #800 the page waited for three 404s (~8 s) and then offered "Sign in again" to
+ * people who were already signed in.
  */
-export const SIGNED_IN_MISSING_CONFIRMATIONS = 3;
+export const SESSION_PROBE_URL = '/api/auth/me';
+
+export type SessionProbe =
+  | { readonly kind: 'live' }
+  | { readonly kind: 'missing' }
+  | { readonly kind: 'unknown'; readonly status: number | null };
+
+/** 200 is a live session, 401 is none; anything else proves nothing either way. */
+export function readSessionProbe(res: { status: number }): SessionProbe {
+  if (res.status === 200) return { kind: 'live' };
+  if (res.status === 401) return { kind: 'missing' };
+  return { kind: 'unknown', status: res.status };
+}
 
 export type Stall = 'queued' | 'active';
 
@@ -254,18 +270,17 @@ export async function readPoll(res: Response): Promise<PollOutcome> {
   return { kind: 'job', job: body as Job, serverNowMs: Number.isFinite(date) ? date : null };
 }
 
-export type PollStep = PollStepKind & {
-  /** Consecutive 404s so far (0 after any other outcome); feed it back in as `misses`. */
-  readonly misses: number;
-};
-type PollStepKind =
+export type PollStep =
   /** The job is gone (404) on a signed-out page: show the not-found panel and stop. */
   | { readonly action: 'missing'; readonly failures: number }
-  /** A signed-in 404 not yet repeated enough to believe: ask again soon. */
-  | { readonly action: 'recheck'; readonly failures: number }
   /**
-   * A signed-in page has had `SIGNED_IN_MISSING_CONFIRMATIONS` 404s in a row: the job is
-   * gone OR the session lapsed. Say both, offer sign-in, and keep asking slowly.
+   * A signed-in 404 with a LIVE session: the job is gone or is not this user's. Say
+   * "This song isn't available" (never which), link to the library, and stop.
+   */
+  | { readonly action: 'notAvailable'; readonly failures: number }
+  /**
+   * A signed-in 404 and the session probe says there is NO session: offer sign-in and
+   * keep asking slowly (the job may still be running behind the lapsed session).
    */
   | { readonly action: 'sessionLapsed'; readonly failures: number }
   /** A failed poll that has not yet used up its allowance: wait, ask again. */
@@ -295,25 +310,26 @@ export function nextPollStep(
   failures: number,
   clientNowMs: number,
   signedIn = false,
-  misses = 0,
+  session: SessionProbe = { kind: 'unknown', status: null },
 ): PollStep {
   if (outcome.kind === 'missing') {
-    if (!signedIn) return { action: 'missing', failures: 0, misses: 0 };
-    const m = misses + 1;
-    return { action: m >= SIGNED_IN_MISSING_CONFIRMATIONS ? 'sessionLapsed' : 'recheck', failures: 0, misses: m };
+    if (!signedIn) return { action: 'missing', failures: 0 };
+    if (session.kind === 'live') return { action: 'notAvailable', failures: 0 };
+    if (session.kind === 'missing') return { action: 'sessionLapsed', failures: 0 };
+    // The probe failed: we know nothing about the session, so this is a failed poll.
+    outcome = { kind: 'error', status: session.status };
   }
   if (outcome.kind === 'error') {
     const n = failures + 1;
     return {
-      misses: 0,
       action: n >= MAX_CONSECUTIVE_FAILURES ? 'unreachable' : 'retry',
       failures: n,
       status: outcome.status,
     };
   }
   const job = outcome.job;
-  if (TERMINAL_STATUSES.has(job.status)) return { action: 'terminal', failures: 0, misses: 0, job };
+  if (TERMINAL_STATUSES.has(job.status)) return { action: 'terminal', failures: 0, job };
   const stall = jobStall(job, outcome.serverNowMs ?? clientNowMs);
-  if (stall) return { action: 'stalled', failures: 0, misses: 0, job, stall };
-  return { action: 'continue', failures: 0, misses: 0, job };
+  if (stall) return { action: 'stalled', failures: 0, job, stall };
+  return { action: 'continue', failures: 0, job };
 }

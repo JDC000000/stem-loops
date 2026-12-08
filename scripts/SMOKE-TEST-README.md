@@ -298,8 +298,8 @@ freeze forbids adding one. Step 2 is how a SHA becomes a checkable id.
 | `/`, `/pricing`, `/login`, `/help`, `/terms`, `/privacy` | HTTP 200 (redirects are not followed). The page's `<title>`, plus a body marker in the rendered markup (not inside a `<script>` payload or a comment). |
 | security headers on `/` | `X-Frame-Options: DENY`, `nosniff`, CSP `frame-ancestors 'none'` |
 | `/pricing` health | no "live plan data is temporarily unavailable" banner (DB down) |
-| checkout hidden | Every card except Free shows `data-testid="checkout-unavailable"` and "Coming soon — free during the beta". The page has none of `Get Pro`, `Get Studio`, `Buy credits`, `return_to=/pricing`, `/api/billing/checkout` or the hCaptcha label. |
-| `/terms` beta copy | "aren’t on sale during the beta" |
+| checkout hidden | Every card except Free shows `data-testid="checkout-unavailable"` and a label starting "Coming soon" ("Coming soon — check back later" after #837, "Coming soon — free during the beta" before it; only the prefix is matched, so copy edits do not break the smoke). The page has none of `Get Pro`, `Get Studio`, `Buy credits`, `return_to=/pricing`, `/api/billing/checkout` or the hCaptcha label. |
+| `/terms` checkout-off copy | "aren’t on sale" (the shared stem of "aren’t on sale right now" after #837 and "aren’t on sale during the beta" before it) |
 | demos (every one in `/api/demos`, max 10) | `/demo/<slug>` returns 200 with the exact title "Play along to <title> · stem-loops" and the player body. `/api/jobs/<id>` signed out returns 200 with `done` and `is_demo`, a non-empty `loops`, no owner-only fields and no signed loop URLs. |
 | private APIs | A signed-out `GET` of `/api/library`, `/api/billing/credits/balance` or `/api/set-lists` returns exactly 401 with the app's JSON code. A 403, or an HTML 401 from an edge, FAILs. |
 | build identity | Every HTML page carries exactly one `dpl=dpl_...`, and all pages carry the same one, and it equals `EXPECT_DPL` (required). |

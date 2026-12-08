@@ -11,7 +11,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { spawn } from 'node:child_process';
-import { mkdtempSync, rmSync, symlinkSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -39,7 +39,9 @@ const SEC_HEADERS = {
 const HOME_BODY = '<h1 id="h1"><span class="h1-line">Paste a song.</span> <span class="h1-line">Play along.</span></h1>';
 const HOME = html('stem-loops: play along with any song, stem by stem', HOME_BODY);
 const card = (label, inner) => `<section class="pr-card" aria-label="${label}">${inner}</section>`;
-const hidden = `<p class="pr-cta pr-cta-current" data-testid="checkout-unavailable">${CHECKOUT.label}</p>`;
+const [LABEL, OLD_LABEL] = CHECKOUT.labels; // #837 launch copy, pre-#837 prod copy
+const [TERMS_OFF, OLD_TERMS_OFF] = CHECKOUT.termsSentences;
+const hidden = `<p class="pr-cta pr-cta-current" data-testid="checkout-unavailable">${LABEL}</p>`;
 const PRICING_BODY =
   '<h1 class="pr-h1">Pricing</h1>' +
   card('Free', '<a href="/">Start free</a>') +
@@ -57,7 +59,7 @@ function healthyRoutes() {
     '/pricing': [200, {}, PRICING_OK],
     '/login': [200, {}, html('Sign in · stem-loops', '<h1>Sign in</h1><button data-testid="login-google">Continue with Google</button>')],
     '/help': [200, {}, html('Help · stem-loops', '<h1>Help</h1>')],
-    '/terms': [200, {}, html('Terms · stem-loops', `<h1>Terms</h1><p>but they ${CHECKOUT.termsBeta}.</p>`)],
+    '/terms': [200, {}, html('Terms · stem-loops', `<h1>Terms</h1><p>but they ${TERMS_OFF}.</p>`)],
     '/privacy': [200, {}, html('Privacy · stem-loops', '<h1>Privacy</h1>')],
     '/api/demos': json({ demos: DEMOS.map((d) => ({ ...d, artist: 'x', bpm: 100 })) }),
     '/api/library': json({ error_code: 'AUTH_REQUIRED', songs: [] }, 401),
@@ -122,6 +124,52 @@ test('healthy site: every check PASSes, exit 0, all demos checked', async () => 
   });
 });
 
+// -------------------------------------------- copy changes (#837): markers, not sentences
+const swapCopy = (label, termsSentence) => ({
+  '/pricing': [200, {}, PRICING_OK.replaceAll(LABEL, label)],
+  '/terms': [200, {}, html('Terms · stem-loops', `<h1>Terms</h1><p>but they ${termsSentence}.</p>`)],
+});
+for (const [name, label, terms] of [
+  ['pre-#837 prod copy ("free during the beta")', OLD_LABEL, OLD_TERMS_OFF],
+  ['#837 launch copy ("check back later")', LABEL, TERMS_OFF],
+  ['a later copy edit after the markers', 'Coming soon — back in the new year', 'aren’t on sale yet'],
+]) {
+  test(`copy: ${name} PASSes checkout hidden and /terms`, async () => {
+    await withStub(swapCopy(label, terms), async (base) => {
+      const { results, code } = await run(base);
+      assert.equal(code, 0, JSON.stringify(results.filter((r) => r.status !== 'PASS')));
+      assert.equal(byName(results, 'checkout hidden').status, 'PASS');
+      assert.equal(byName(results, 'terms /terms').status, 'PASS');
+    });
+  });
+}
+
+test('copy: an old-copy card that lost the "Coming soon" prefix still FAILs', async () => {
+  const bad = PRICING_OK.replace(`<p>$12 CAD</p>${hidden}`, `<p>$12 CAD</p>${hidden.replace(LABEL, 'Free during the beta')}`);
+  assert.notEqual(bad, PRICING_OK);
+  await withStub({ '/pricing': [200, {}, bad] }, async (base) => {
+    const r = byName((await run(base)).results, 'checkout hidden');
+    assert.equal(r.status, 'FAIL');
+    assert.match(r.detail, /"Studio"/);
+  });
+});
+
+// The markers must match what apps/web renders today (read the source: no TS loader here).
+const WEB = join(HERE, '..', 'apps', 'web', 'src');
+test('markers pinned to apps/web: CHECKOUT_DISABLED_LABEL and the /terms checkout-off sentences', () => {
+  const sw = readFileSync(join(WEB, 'lib', 'billing', 'checkout-switch.ts'), 'utf8');
+  const m = sw.match(/export const CHECKOUT_DISABLED_LABEL = '([^']+)';/);
+  assert.ok(m, 'CHECKOUT_DISABLED_LABEL not found');
+  assert.equal(m[1], LABEL);
+  assert.ok(LABEL.startsWith(CHECKOUT.labelMarker) && OLD_LABEL.startsWith(CHECKOUT.labelMarker));
+  const copy = readFileSync(join(WEB, 'lib', 'pricing-copy.ts'), 'utf8').replaceAll('\\u2019', '’');
+  const fn = copy.slice(copy.indexOf('export function termsPaidSentences'));
+  const offs = fn.slice(0, fn.indexOf('\n}\n')).match(/aren’t on sale[^.]*/g) || [];
+  assert.equal(offs.length, 2, 'expected the two checkout-off branches (enforced / not)');
+  for (const o of offs) assert.equal(o, TERMS_OFF);
+  for (const t of CHECKOUT.termsSentences) assert.ok(t.startsWith(CHECKOUT.termsCheckoutOff), t);
+});
+
 // ------------------------------------------------------------ read-only pins (M-11)
 test('read-only: GET only, no Cookie, no Authorization, no body, no credential-ish header', async () => {
   await withStub({}, async (base, seen) => {
@@ -183,12 +231,12 @@ const failCases = [
   ['pricing wrong title', replaceIn('/pricing', '<title>Pricing · stem-loops</title>', '<title>Prices</title>'), 'pricing /pricing', /Pricing · stem-loops/],
   ['pricing h1 missing', replaceIn('/pricing', H1P, '<h1>Oops</h1>'), 'pricing /pricing', /pr-h1/],
   ['pricing degraded banner', replaceIn('/pricing', H1P, `${H1P}<p>Showing standard pricing; ${MARKERS.pricingDegraded}.</p>`), 'pricing /pricing', /degraded banner/],
-  ['checkout label gone', { '/pricing': [200, {}, PRICING_OK.replaceAll(CHECKOUT.label, 'Soon')] }, 'checkout hidden', /missing beta label/],
-  ['checkout: one card lost the testid (partial enable)', replaceIn('/pricing', `<p>$12 CAD</p>${hidden}`, `<p>$12 CAD</p><p>${CHECKOUT.label}</p>`),
+  ['checkout label gone', { '/pricing': [200, {}, PRICING_OK.replaceAll(LABEL, 'Soon')] }, 'checkout hidden', /missing checkout-off label/],
+  ['checkout: one card lost the testid (partial enable)', replaceIn('/pricing', `<p>$12 CAD</p>${hidden}`, `<p>$12 CAD</p><p>${LABEL}</p>`),
     'checkout hidden', /without data-testid="checkout-unavailable" \+ label: "Studio"/],
   ['checkout: one card has the testid but no label', replaceIn('/pricing', `<p>$12 CAD</p>${hidden}`, '<p>$12 CAD</p><p data-testid="checkout-unavailable">Buy</p>'),
     'checkout hidden', /"Studio"/],
-  ['checkout: no paid cards at all', { '/pricing': [200, {}, html('Pricing · stem-loops', `${H1P}${card('Free', 'Start free')}<p>${CHECKOUT.label}</p>`)] },
+  ['checkout: no paid cards at all', { '/pricing': [200, {}, html('Pricing · stem-loops', `${H1P}${card('Free', 'Start free')}<p>${LABEL}</p>`)] },
     'checkout hidden', /no paid plan or credit-pack card/],
   ['checkout enabled: sign-in buy link (React comment split)', replaceIn('/pricing', H1P, `${H1P}<a href="/login?return_to=/pricing">Get <!-- -->Pro</a>`),
     'checkout hidden', /"Get Pro".*"return_to=\/pricing"/],
@@ -198,7 +246,8 @@ const failCases = [
     'checkout hidden', /"\/api\/billing\/checkout"/],
   ['checkout enabled: hCaptcha label', replaceIn('/pricing', H1P, `${H1P}<div aria-label="Verify you are human to continue to checkout"></div>`),
     'checkout hidden', /Verify you are human/],
-  ['terms lost beta copy', replaceIn('/terms', CHECKOUT.termsBeta, 'are on sale'), 'terms /terms', /aren’t on sale/],
+  ['terms lost checkout-off copy', replaceIn('/terms', TERMS_OFF, 'are on sale right now'), 'terms /terms', /aren’t on sale/],
+  ['terms shows the checkout-on sentence', replaceIn('/terms', `but they ${TERMS_OFF}.`, 'Paid plans (Pro or Studio) cover more songs.'), 'terms /terms', /aren’t on sale/],
   ['demo list empty', { '/api/demos': [200, {}, '{"demos":[]}'] }, 'demo list', /non-empty/],
   ['demo list entry without slug', { '/api/demos': json({ demos: [{ id: D0.id, title: 'x' }] }) }, 'demo list', /without id, slug and title/],
   ['demo page (third demo) 404', { [`/demo/${D2.slug}`]: [404, {}, 'nf'] }, `demo page signed out /demo/${D2.slug}`, /HTTP 404/],
@@ -230,7 +279,7 @@ const failCases = [
   ['private API answers 500', { '/api/set-lists': [500, {}, 'x'] }, 'private API refuses signed out /api/set-lists', /HTTP 500/],
   ['build: a page carries no dpl id', { '/help': [200, {}, html('Help · stem-loops', '<h1>Help</h1>').replace(/\?dpl=[A-Za-z0-9_]+/, '')] },
     'build identity', /no dpl= deployment id on: \/help/],
-  ['build: pages disagree', { '/terms': [200, {}, html('Terms · stem-loops', `<h1>Terms</h1><p>${CHECKOUT.termsBeta}</p>`, 'dpl_Other9')] },
+  ['build: pages disagree', { '/terms': [200, {}, html('Terms · stem-loops', `<h1>Terms</h1><p>${TERMS_OFF}</p>`, 'dpl_Other9')] },
     'build identity', /pages disagree.*\/terms=dpl_Other9/],
   ['build: two ids on one page', { '/privacy': [200, {}, html('Privacy · stem-loops', '<h1>Privacy</h1><img src="/a.png?dpl=dpl_Other9">')] },
     'build identity', /more than one deployment id on: \/privacy/],

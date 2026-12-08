@@ -82,11 +82,15 @@ export const MARKERS = Object.freeze({
   demoBody: 'Loading…',
 });
 
-// Checkout posture (B-8w "P", #453/#455): checkout stays hidden during the beta.
+// Checkout posture (B-8w "P", #453/#455): checkout hidden (BILLING_CHECKOUT_ENABLED not 'true').
 export const CHECKOUT = Object.freeze({
-  // lib/billing/checkout-switch.ts:32 CHECKOUT_DISABLED_LABEL, rendered by
-  // app/pricing/page.tsx:218-219 (plan cards) and :262-263 (credit packs).
-  label: 'Coming soon — free during the beta',
+  // Stable markers, not full sentences, so a copy edit does not false-FAIL the smoke (#837 changed
+  // both sentences). A hidden card = the testid + the "Coming soon" prefix of
+  // lib/billing/checkout-switch.ts CHECKOUT_DISABLED_LABEL (the launch gate rollback step also
+  // checks for "Coming soon"), rendered by app/pricing/page.tsx:229 (plan cards) and :273 (packs).
+  labelMarker: 'Coming soon',
+  // The full labels seen so far, for tests and the README: #837 (launch copy) and pre-#837 prod.
+  labels: Object.freeze(['Coming soon — check back later', 'Coming soon — free during the beta']),
   testid: 'data-testid="checkout-unavailable"',
   // app/pricing/page.tsx:183 (plan card, aria-label=display_name) and :257 (pack card). The Free
   // card offers "Start free" (:194-196); EVERY other card must carry the testid + label.
@@ -104,8 +108,11 @@ export const CHECKOUT = Object.freeze({
     '/api/billing/checkout', // app/pricing/page.tsx:211 (BillingButton endpoint prop)
     'Verify you are human to continue to checkout', // components/BillingButton.tsx:169 (hCaptcha)
   ],
-  // app/(landing)/terms/page.tsx:79 (checkout off branch, read at build).
-  termsBeta: 'aren’t on sale during the beta',
+  // /terms checkout-off sentence (read at build): lib/pricing-copy.ts termsPaidSentences() after
+  // #837 ("aren’t on sale right now"), app/(landing)/terms/page.tsx before it ("aren’t on sale
+  // during the beta"). Only the shared stem is matched, so both builds PASS.
+  termsCheckoutOff: 'aren’t on sale',
+  termsSentences: Object.freeze(['aren’t on sale right now', 'aren’t on sale during the beta']),
 });
 
 // Private APIs that a signed-out GET must refuse. (GET /api/jobs and GET /api/users/me have no
@@ -309,9 +316,9 @@ export async function runSmoke({
     const cards = [...visibleHtml(raw).matchAll(/<section\b[^>]*\baria-label="([^"]+)"[^>]*>([\s\S]*?)<\/section>/g)]
       .map((m) => ({ label: decode(m[1]), body: m[2] }))
       .filter((c) => c.label !== CHECKOUT.freeCard);
-    must(t.includes(CHECKOUT.label), `missing beta label ${JSON.stringify(CHECKOUT.label)}`);
+    must(t.includes(CHECKOUT.labelMarker), `missing checkout-off label ${JSON.stringify(CHECKOUT.labelMarker)}`);
     must(cards.length > 0, 'no paid plan or credit-pack card found');
-    const open = cards.filter((c) => !c.body.includes(CHECKOUT.testid) || !textOf(c.body).includes(CHECKOUT.label));
+    const open = cards.filter((c) => !c.body.includes(CHECKOUT.testid) || !textOf(c.body).includes(CHECKOUT.labelMarker));
     must(!open.length, `card(s) without ${CHECKOUT.testid} + label: ${open.map((c) => JSON.stringify(c.label)).join(', ')}`);
     const n = cards.length;
     const seen = [
@@ -319,12 +326,12 @@ export async function runSmoke({
       ...CHECKOUT.forbiddenRaw.filter((s) => raw.includes(s)),
     ];
     must(!seen.length, `checkout-enabled markup present: ${seen.map((s) => JSON.stringify(s)).join(', ')}`);
-    return `beta label on all ${n} paid/pack card(s); none of ${CHECKOUT.forbiddenText.length + CHECKOUT.forbiddenRaw.length} buy markers`;
+    return `checkout-off label on all ${n} paid/pack card(s); none of ${CHECKOUT.forbiddenText.length + CHECKOUT.forbiddenRaw.length} buy markers`;
   });
 
   await page('login /login', '/login', MARKERS.loginTitle, [MARKERS.loginGoogle]);
   await page('help /help', '/help', MARKERS.helpTitle, [MARKERS.helpH1]);
-  await page('terms /terms', '/terms', MARKERS.termsTitle, [MARKERS.termsH1, CHECKOUT.termsBeta]);
+  await page('terms /terms', '/terms', MARKERS.termsTitle, [MARKERS.termsH1, CHECKOUT.termsCheckoutOff]);
   await page('privacy /privacy', '/privacy', MARKERS.privacyTitle, [MARKERS.privacyH1]);
 
   let demos = [];

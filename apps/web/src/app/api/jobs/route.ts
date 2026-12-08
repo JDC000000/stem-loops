@@ -37,7 +37,7 @@ function noteAllowanceDebitRecorded(recorded: boolean): void {
   if (recorded || allowanceDebitUnmigratedReported) return;
   allowanceDebitUnmigratedReported = true;
   Sentry.captureException(
-    new Error('job_allowance_debits is missing (migration 042 not applied): link-job allowance is not restorable'),
+    new Error('job_allowance_debits is missing (migration 042 not applied): job allowance is not restorable'),
   );
 }
 
@@ -322,9 +322,14 @@ export async function POST(request: NextRequest) {
               // authed UPLOAD branch. On the link branch below, a non-trial
               // job is one allowance unit (free) or one bumpJobsUsed (paid);
               // the free TRIAL link path still debits a trial song AND a unit.
-              // Link jobs record what they spent (recordAllowanceDebit, QA-64)
-              // so an our-fault failure gives it back; uploads do not (a
-              // credit-funded upload is refunded by the worker's REFUND_SQL).
+              // Every job that spends a unit of the FREE monthly allowance records it
+              // (recordAllowanceDebit, QA-64; uploads since #643, Jon 2026-12-08), so an
+              // our-fault failure gives it back exactly once (restore_job_allowance, migration
+              // 042, which keys on the job id and not on input_kind; the reaper's #699 sweep
+              // retries it). A credit-funded upload records nothing here: the worker's
+              // REFUND_SQL returns its credit. Pro / Studio uploads record nothing (#643 scope).
+              // A #645 retry of a committed jobId is answered before this tx, and job_id is the
+              // debit's primary key (ON CONFLICT DO NOTHING), so one job never has two debits.
               if (chargeCredit) {
                 try {
                   await consumeCreditInTx(client, user.user_id, jobId);
@@ -348,6 +353,10 @@ export async function POST(request: NextRequest) {
                   if (!(await bumpJobsUsedWithinQuota(client, user.user_id, allowanceQuota))) {
                     throw new EntitlementError('FREE_MONTHLY_QUOTA_EXHAUSTED', FREE_QUOTA_EXHAUSTED_MESSAGE);
                   }
+                  // #643: no credit was spent (the INSERT above returned no row), a unit was.
+                  noteAllowanceDebitRecorded(
+                    await recordAllowanceDebit(client, user.user_id, jobId, { trialSong: false }),
+                  );
                 }
               } else if (freeAllowance) {
                 // F2 (#236 review defect 5): a free, quota-funded upload. The
@@ -359,6 +368,10 @@ export async function POST(request: NextRequest) {
                 if (!(await bumpJobsUsedWithinQuota(client, user.user_id, allowanceQuota))) {
                   throw new EntitlementError('FREE_MONTHLY_QUOTA_EXHAUSTED', FREE_QUOTA_EXHAUSTED_MESSAGE);
                 }
+                // #643: record the unit so an our-fault failure gives the monthly song back.
+                noteAllowanceDebitRecorded(
+                  await recordAllowanceDebit(client, user.user_id, jobId, { trialSong: false }),
+                );
               } else {
                 // Pro / Studio: metered as before (out of scope for F2).
                 await bumpJobsUsed(client, user.user_id);

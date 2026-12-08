@@ -54,7 +54,7 @@
 // Quotas below are the values PR #210 (migration 034) sets: free 5, pro 50,
 // studio 150. They are fixture data here, not read from the migration.
 
-import { test, beforeEach } from 'node:test';
+import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
@@ -257,6 +257,31 @@ const dbStub = dataUrl(`
       return ok();
     }
 
+    // #643: recordAllowanceDebit() (rate-limit.ts) — SAVEPOINT, the debit INSERT, RELEASE.
+    // job_id is the PRIMARY KEY with ON CONFLICT DO NOTHING; the period is read from the
+    // user's entitlements row (NULL without one). f.debitsMissing models a database without
+    // migration 042 (42P01, thrown before anything is written, so ROLLBACK TO is a no-op here).
+    if (/^(SAVEPOINT|RELEASE SAVEPOINT|ROLLBACK TO SAVEPOINT) job_allowance_debit$/.test(s)) {
+      f.savepoints.push(s);
+      return ok();
+    }
+    if (/^INSERT INTO public\\.job_allowance_debits/.test(s)) {
+      if (f.debitsMissing) {
+        throw Object.assign(new Error('relation "public.job_allowance_debits" does not exist'), { code: '42P01' });
+      }
+      if (!/ON CONFLICT \\(job_id\\) DO NOTHING/.test(s)) throw new Error('fake db: debit INSERT without ON CONFLICT: ' + s.slice(0, 160));
+      requireUser(params[1], 'job_allowance_debits');
+      const job = f.jobs.find((j) => j.id === params[0]);
+      if (!job) throw new Error('job_allowance_debits rejected: job ' + params[0] + ' not found (FK)');
+      if (f.debits.some((d) => d.job_id === params[0])) return no();
+      f.debits.push({
+        job_id: params[0], user_id: params[1],
+        allowance_period_start: f.ents[params[1]]?.period_start ?? null,
+        trial_song: params[2],
+      });
+      return { rows: [], rowCount: 1 };
+    }
+
     if (/FROM usage_events/.test(s)) return ok([{ n: '0' }]);
     if (/^INSERT INTO usage_events/.test(s)) return ok();
     if (/FROM entitlements e/.test(s)) {
@@ -274,7 +299,7 @@ const dbStub = dataUrl(`
   }
 
   const client = { query: async (sql, params) => handle(sql, params) };
-  const KEYS = ['ents', 'jobs', 'purchases', 'adjustments', 'consumption', 'locks', 'bumps', 'rolls'];
+  const KEYS = ['ents', 'jobs', 'purchases', 'adjustments', 'consumption', 'locks', 'bumps', 'rolls', 'debits'];
   export const db = {
     query: async (sql, params) => handle(sql, params),
     tx: async (fn) => {
@@ -336,6 +361,7 @@ const ROUTE = dataUrl(
     .replace(/from ['"]next\/server['"]/g, `from '${stub.next}'`),
 );
 const route = await import(ROUTE);
+const DB_URL = dbStub;
 const ent = await import(ENT);
 
 let seq = 0;
@@ -377,7 +403,8 @@ function seed({
     purchases: credits ? [{ user_id: USER, credits_granted: credits }] : [],
     adjustments: [],
     consumption: [],
-    jobs: [], locks: [], bumps: [], rolls: [], sql: [],
+    jobs: [], locks: [], bumps: [], rolls: [], sql: [], debits: [], savepoints: [],
+    debitsMissing: false,
     ipWindow,
     plans,
   };
@@ -402,6 +429,24 @@ async function run(n) {
 }
 
 beforeEach(() => { delete process.env.BILLING_ENFORCED; });
+
+// #643 invariant, checked after EVERY test in this file: a job is funded by exactly one thing,
+// and what it spent is on record for the worker's give-back. On a free account every job that
+// spent no credit spent an allowance unit and has exactly one debit row (this job, this user,
+// no trial song); a credit-funded job has none (REFUND_SQL returns the credit); a Pro / Studio
+// job has none (#643 scope).
+afterEach(() => {
+  const st = globalThis.__fake;
+  if (!st || st.debitsMissing) return;
+  const plan = st.ents[USER]?.plan_code ?? 'free';
+  const credited = new Set(st.consumption.map((c) => c.job_id));
+  const expected = plan === 'free' ? st.jobs.filter((j) => !credited.has(j.id)).map((j) => j.id) : [];
+  assert.deepEqual(st.debits.map((d) => d.job_id), expected, `debit rows for plan ${plan}`);
+  for (const d of st.debits) {
+    assert.equal(d.user_id, USER);
+    assert.equal(d.trial_song, false);
+  }
+});
 
 // ---------------------------------------------------------------------------
 // 1. A credit-funded job debits exactly one thing: the credit.
@@ -813,3 +858,101 @@ for (const plan of ['pro', 'studio']) {
     assert.equal(ledger().jobs_used, 9);
   });
 }
+
+// ---------------------------------------------------------------------------
+// 9. #643 (Jon, 2026-12-08): a free upload funded by the monthly allowance records the unit it
+//    spent (job_allowance_debits), so the worker's restore_job_allowance() gives the song back
+//    once if the job fails for our reasons. The afterEach invariant above covers every test in
+//    this file; these pin the row itself and the edges.
+// ---------------------------------------------------------------------------
+async function postId(id) {
+  const r = await route.POST({
+    json: async () => ({ jobId: id, uploadKey: `${id}/_input.mp3`, loop_length_bars: 4 }),
+    headers: sameOriginHeaders(),
+  });
+  return { status: r.status, body: await r.json() };
+}
+
+test('#643 free allowance upload: one debit row, this job, this user, the period the unit was counted in', async () => {
+  seed({ plan: 'free', credits: 0, jobsUsed: 2 });
+  const [r] = await run(1);
+  assert.equal(r.status, 201);
+  assert.deepEqual(f().debits, [{ job_id: r.jobId, user_id: USER, allowance_period_start: CUR_START, trial_song: false }]);
+  assert.deepEqual(f().savepoints, ['SAVEPOINT job_allowance_debit', 'RELEASE SAVEPOINT job_allowance_debit']);
+});
+
+test('#643 stale period: the debit records the ROLLED period, not the one that ended', async () => {
+  seed({ plan: 'free', credits: 0, jobsUsed: 5, periodStart: STALE_START, periodEnd: STALE_END });
+  const [r] = await run(1);
+  assert.equal(r.status, 201);
+  assert.equal(f().debits.length, 1);
+  assert.equal(f().debits[0].allowance_period_start, CUR_START);
+});
+
+test('#643 credit-funded upload: no debit row (the credit is refunded by REFUND_SQL instead)', async () => {
+  seed({ plan: 'free', credits: 2, jobsUsed: 0 });
+  const rs = await run(2);
+  assert.deepEqual(rs.map((x) => x.status), [201, 201]);
+  assert.equal(f().consumption.length, 2);
+  assert.deepEqual(f().debits, []);
+});
+
+test('#643 billing off, lost the last-credit race: the allowance fallback records its unit', async () => {
+  seed({ plan: 'free', credits: 1, jobsUsed: 0 });
+  const a = await post(); // credit-funded; snapshot cached with credits_remaining = 1
+  const b = await post(); // same cache window: credit refused, the allowance serves it
+  assert.deepEqual([a.status, b.status], [201, 201]);
+  assert.deepEqual(f().debits.map((d) => d.job_id), [b.jobId]);
+  assert.deepEqual(f().consumption.map((c) => c.job_id), [a.jobId]);
+  // Recorded only AFTER the capped bump counted the unit (one statement order for both branches).
+  const order = f().sql.filter((x) => /^INSERT INTO (entitlements|public\.job_allowance_debits)/.test(x));
+  assert.deepEqual(order.map((x) => x.split(' ')[2]), ['entitlements', 'public.job_allowance_debits']);
+});
+
+test('#643 refused at the cap: no job row, no debit row', async () => {
+  seed({ plan: 'free', credits: 0, jobsUsed: 5 });
+  const [r] = await run(1);
+  assert.equal(r.status, 402);
+  assert.deepEqual(f().debits, []);
+});
+
+for (const plan of ['pro', 'studio']) {
+  test(`#643 ${plan} upload: metered, no debit row`, async () => {
+    seed({ plan, credits: 0, jobsUsed: 3 });
+    const [r] = await run(1);
+    assert.equal(r.status, 201);
+    assert.deepEqual(f().debits, []);
+  });
+}
+
+test('#643 / #645 a retry of the committed jobId answers 200 and never writes a second debit or unit', async () => {
+  seed({ plan: 'free', credits: 0, jobsUsed: 0 });
+  const id = jobId();
+  const first = await postId(id);
+  ent._resetEntitlementCacheForTests();
+  const again = await postId(id);
+  assert.equal(first.status, 201);
+  assert.equal(again.status, 200);
+  assert.deepEqual(f().debits.map((d) => d.job_id), [id]);
+  assert.equal(f().ents[USER].jobs_used, 1);
+});
+
+test('#643 a second debit INSERT for the same job is a no-op (ON CONFLICT DO NOTHING is required)', async () => {
+  seed({ plan: 'free', credits: 0, jobsUsed: 0 });
+  const [r] = await run(1);
+  const rate = await import(RATE);
+  const recorded = await rate.recordAllowanceDebit(
+    { query: async (sql, params) => (await import(DB_URL)).db.query(sql, params) }, USER, r.jobId, { trialSong: false });
+  assert.equal(recorded, true);
+  assert.equal(f().debits.length, 1);
+});
+
+test('#643 migration 042 not applied: the free upload is still created and metered, nothing recorded', async () => {
+  seed({ plan: 'free', credits: 0, jobsUsed: 0 });
+  f().debitsMissing = true;
+  const [r] = await run(1);
+  assert.equal(r.status, 201);
+  assert.deepEqual(ledger(), { credits: 0, jobs_used: 1, jobs: 1 });
+  assert.deepEqual(f().debits, []);
+  assert.deepEqual(f().savepoints, ['SAVEPOINT job_allowance_debit', 'ROLLBACK TO SAVEPOINT job_allowance_debit']);
+});

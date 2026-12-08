@@ -12,7 +12,7 @@
 // `hasAttribute('disabled') === false` asserts are what stand in for the browser's focus fixup:
 // they fail if `disabled` is put back on a checkbox or on the Create button.
 import { test, after } from 'node:test';
-import assert from 'node:assert/strict';
+import assert from './helpers/dom-assert.mjs';
 import { rmSync } from 'node:fs';
 
 import { buildModuleGraph } from './helpers/module-graph.mjs';

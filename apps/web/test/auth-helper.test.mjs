@@ -252,3 +252,46 @@ test('getVerifiedAuthClaims() never reads amr from app_metadata or user_metadata
   });
   assert.deepEqual(await mod.getVerifiedAuthClaims(), { amr: undefined });
 });
+
+// ─── lookupUser(): "no session" vs "Auth error" (#799) ──────────────────────
+
+const A_USER = { id: '55555555-5555-4555-8555-555555555555', email: 'l@example.test', user_metadata: { full_name: 'Lee' } };
+
+test('lookupUser() signed in: { status: "signed_in", user } with exactly the getUser() shape (#799)', async () => {
+  const mod = await loadAuthModule({ userResult: { data: { user: A_USER }, error: null } });
+  assert.deepEqual(await mod.lookupUser(), {
+    status: 'signed_in',
+    user: { user_id: A_USER.id, email: 'l@example.test', display_name: 'Lee' },
+  });
+  assert.deepEqual(await mod.getUser(), { user_id: A_USER.id, email: 'l@example.test', display_name: 'Lee' });
+});
+
+test('lookupUser() signed out: AuthSessionMissingError, no error + no user, or a user with no email (#799)', async () => {
+  for (const userResult of [
+    { data: { user: null }, error: { name: 'AuthSessionMissingError', message: 'Auth session missing!', status: 400 } },
+    { data: { user: null }, error: null },
+    { data: null, error: null },
+    { data: { user: { ...A_USER, email: null } }, error: null },
+  ]) {
+    const mod = await loadAuthModule({ userResult });
+    assert.deepEqual(await mod.lookupUser(), { status: 'signed_out' }, JSON.stringify(userResult));
+    assert.equal(await mod.getUser(), null);
+  }
+});
+
+test('lookupUser() any OTHER returned error is "auth_error" (caller unknown), even with a user in data; getUser() stays null (#799)', async () => {
+  for (const error of [
+    { name: 'AuthApiError', message: 'Internal Server Error', status: 500, code: 'unexpected_failure' },
+    { name: 'AuthRetryableFetchError', message: 'fetch failed', status: 0 },
+    { name: 'AuthApiError', message: 'invalid JWT', status: 403, code: 'bad_jwt' },
+    { name: 'AuthSessionMissingErrorX', message: 'not the missing-session error' },
+    { name: 'authsessionmissingerror', message: 'case matters' },
+    { message: 'no name at all' },
+  ]) {
+    for (const data of [{ user: null }, { user: A_USER }]) {
+      const mod = await loadAuthModule({ userResult: { data, error } });
+      assert.deepEqual(await mod.lookupUser(), { status: 'auth_error' }, `${error.name} ${data.user ? 'with' : 'no'} user`);
+      assert.equal(await mod.getUser(), null);
+    }
+  }
+});

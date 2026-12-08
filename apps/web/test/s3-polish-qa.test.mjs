@@ -7,7 +7,7 @@
 // The layout items (QA-03, QA-05, QA-06, QA-08) are in real Chromium:
 // packages/web-browser-gate/test/s3-player-polish.test.mjs.
 import { test } from 'node:test';
-import assert from 'node:assert/strict';
+import assert from './helpers/dom-assert.mjs';
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';

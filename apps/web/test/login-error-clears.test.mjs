@@ -6,7 +6,7 @@
 // cleared only when a new request started. Every form error now clears as soon as a
 // field it describes changes. REAL LoginForm, happy-dom, real React events.
 import { test } from 'node:test';
-import assert from 'node:assert/strict';
+import assert from './helpers/dom-assert.mjs';
 import { withDom } from './helpers/dom.mjs';
 import { loadLoginFormComponent } from './helpers/render-login-form.mjs';
 

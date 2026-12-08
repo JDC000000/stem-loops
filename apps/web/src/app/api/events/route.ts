@@ -7,19 +7,20 @@
 // events, every one on the closed list in lib/practice-allowlist.ts. Anything off it refuses
 // the whole batch.
 //
-// WHO: the account comes from the server session (getUser) ONLY. The body has no user field
+// WHO: the account comes from the server session (lookupUser) ONLY. The body has no user field
 // and a body that carries one is refused (exact keys). Signed out, the row gets a one-week
-// anonymous hash instead (lib/practice-events-server.ts), never a user id.
+// anonymous hash instead (lib/practice-events-server.ts), never a user id. An Auth ERROR
+// (who the caller is is unknown) stores nothing (#799).
 //
 // ORDER: same-origin guard (CSRF; lib/same-origin) → body size and shape → per-IP-hash limit
 // (before the session is read) → session → per-user limit → INSERT.
 //
-// Answers: 204 stored (or silently not stored: the table does not exist yet, or the database
-// failed; never a user-visible error) · 400 bad body · 403 cross-origin · 413 too large ·
+// Answers: 204 stored (or silently not stored: the table does not exist yet, the database
+// failed, or Supabase Auth answered with an error; never a user-visible error) · 400 bad body · 403 cross-origin · 413 too large ·
 // 429 over a limit. Every answer is private, no-store.
 import { NextRequest, NextResponse } from 'next/server';
 import * as Sentry from '@sentry/nextjs';
-import { getUser } from '@/lib/auth/supabase';
+import { lookupUser } from '@/lib/auth/supabase';
 import { clientIp, hashIp } from '@/lib/client-ip';
 import { admitEventsIp, admitEventsUser } from '@/lib/events-rate-limit';
 import { MAX_BODY_CHARS, parseEventBatch } from '@/lib/practice-allowlist';
@@ -55,8 +56,12 @@ export async function POST(req: NextRequest) {
 
     const ip = clientIp(req);
     if (!admitEventsIp(hashIp(ip))) return answer(429);
-    const user = await getUser();
-    const userId = user?.user_id ?? null;
+    const session = await lookupUser();
+    // #799: an Auth ERROR is not "signed out" — the caller may be signed in. Drop the batch
+    // (204, no row) rather than store it as anonymous and miscount the KPIs. No retry: a second
+    // Auth call per beacon would double the load on an Auth server that is already failing.
+    if (session.status === 'auth_error') return answer(204);
+    const userId = session.status === 'signed_in' ? session.user.user_id : null;
     if (userId !== null && !admitEventsUser(userId)) return answer(429);
 
     await insertPracticeEvents(userId, userId === null ? practiceAnonHash(ip) : null, events);

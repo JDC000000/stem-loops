@@ -1,0 +1,254 @@
+// #640: after a file reached storage, a lost or failed POST /api/jobs used to make "Try again"
+// mint a new presign + jobId and send the whole file again, so a first POST that DID commit left
+// one job running unseen and the retry started (and charged) a second. Now the form keeps the
+// presign result of the sent file and Try again re-sends only POST /api/jobs with the SAME jobId
+// and uploadKey (the server answers 200 with the job if it exists, #645). A different file, an
+// UPLOAD_INVALID refusal, or a retry after SENT_UPLOAD_REUSE_MS gets a fresh presign + upload.
+//
+// Instrument: the REAL ToolForm in happy-dom (as toolform-picked-busy.test.mjs), an injected
+// fetch and clock, and lib/upload-client.ts replaced by a recording putToR2 that resolves at
+// once. Not covered: a real browser, a real R2 PUT.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { buildModuleGraph } from './helpers/module-graph.mjs';
+import { withDom } from './helpers/dom.mjs';
+
+const GRAPH = buildModuleGraph({
+  name: 'toolform-retry-reuses-job',
+  entries: ['components/landing/ToolForm.tsx'],
+  overrides: {
+    'lib/public-config.ts': 'export const YOUTUBE_INPUT_ENABLED = true;',
+    'lib/analytics.ts': 'export function trackEvent() {} export const navigationGrace = async () => {};',
+    'lib/upload-client.ts': `export async function putToR2(url, file) {
+      const p = globalThis.__puts;
+      if (p.failNext) { p.failNext = false; throw new Error('The upload stopped.'); }
+      p.list.push({ url, name: file.name });
+    }`,
+  },
+  packages: { 'next/navigation': 'export const usePathname = () => null;' },
+});
+const { ToolForm, SENT_UPLOAD_REUSE_MS } = await import(GRAPH.url('components/landing/ToolForm.tsx'));
+const React = (await import('react')).default;
+
+const id = (n) => `0000000${n}-0000-4000-8000-000000000000`;
+
+/**
+ * Mount the form signed in. `jobsReplies` answers POST /api/jobs in order: 'lost' (fetch rejects,
+ * the response never arrives), a status number (that status with `body`), or 'ok' (201 with the
+ * jobId it was sent). `injectNow: false` leaves deps.now unset (the production Date.now default).
+ */
+async function withForm({ jobsReplies, injectNow = true }, body) {
+  return withDom(async (dom) => {
+    const w = dom.window;
+    w.document.cookie = 'sb-test-auth-token=x';
+    globalThis.__puts = { list: [], failNext: false };
+    const seen = { presigns: 0, jobs: [], assigned: [] };
+    const clock = { t: 1_000_000 };
+    const replies = [...jobsReplies];
+    const deps = {
+      fetch: async (u, init = {}) => {
+        if (u === '/api/auth/me') return new w.Response('{}', { status: 200 });
+        if (u === '/api/uploads' && init.method === 'POST') {
+          seen.presigns += 1;
+          const jobId = id(seen.presigns);
+          return new w.Response(JSON.stringify({ jobId, key: `${jobId}/_input.mp3`, uploadUrl: `https://r2.test/${jobId}`, contentType: 'audio/mpeg' }), { status: 200 });
+        }
+        if (u === '/api/jobs' && init.method === 'POST') {
+          const sent = JSON.parse(init.body);
+          seen.jobs.push(sent);
+          const r = replies.shift();
+          if (r === 'lost') throw new TypeError('network connection was lost');
+          if (r === 'ok') return new w.Response(JSON.stringify({ id: sent.jobId, status: 'queued' }), { status: 201 });
+          if (r === 'existing') return new w.Response(JSON.stringify({ id: sent.jobId, status: 'separating' }), { status: 200 });
+          return new w.Response(JSON.stringify(r.body), { status: r.status });
+        }
+        throw new Error(`unexpected fetch ${u}`);
+      },
+      assign: (url) => { seen.assigned.push(url); },
+      storage: () => w.localStorage,
+      locks: () => null,
+      ...(injectNow ? { now: () => clock.t } : {}),
+    };
+    await dom.mount(React.createElement(ToolForm, { deps }));
+    const settle = async () => { for (let i = 0; i < 8; i++) await dom.act(async () => { await Promise.resolve(); }); };
+    const input = dom.find('#file');
+    const newFile = (name = 'song.mp3') => new w.File([new Uint8Array(1024)], name, { type: 'audio/mpeg' });
+    // `pick(name)` picks a NEW File object; `pick(fileObject)` re-picks that exact object.
+    const pick = async (nameOrFile = 'song.mp3') => {
+      const file = typeof nameOrFile === 'string' ? newFile(nameOrFile) : nameOrFile;
+      Object.defineProperty(input, 'files', { configurable: true, value: [file] });
+      await dom.act(async () => { input.dispatchEvent(new w.Event('change', { bubbles: true })); });
+      await settle();
+      return file;
+    };
+    const submit = async () => {
+      await dom.act(async () => { dom.find('#tool').dispatchEvent(new w.Event('submit', { bubbles: true, cancelable: true })); });
+      await settle();
+    };
+    const cta = () => dom.find('#cta').textContent;
+    try {
+      return await body({ pick, newFile, submit, cta, seen, clock, puts: () => globalThis.__puts });
+    } finally {
+      delete globalThis.__puts; // withDom checks that no global is left behind
+    }
+  }, { url: 'http://localhost:3000/' });
+}
+
+const jobIds = (seen) => seen.jobs.map((j) => j.jobId);
+const keys = (seen) => seen.jobs.map((j) => j.uploadKey);
+
+test('lost POST /api/jobs response, then Try again: same jobId + uploadKey, no second presign, no second upload', async () => {
+  await withForm({ jobsReplies: ['lost', 'existing'] }, async (c) => {
+    await c.pick();
+    await c.submit();
+    assert.match(c.cta(), /Try again/, 'sanity: the first try failed');
+    assert.equal(c.seen.presigns, 1);
+    assert.equal(c.puts().list.length, 1);
+    await c.submit();
+    assert.equal(c.seen.presigns, 1, 'Try again must not presign again');
+    assert.equal(c.puts().list.length, 1, 'Try again must not send the file again');
+    assert.deepEqual(jobIds(c.seen), [id(1), id(1)]);
+    assert.deepEqual(keys(c.seen), [`${id(1)}/_input.mp3`, `${id(1)}/_input.mp3`]);
+    assert.deepEqual(c.seen.assigned, [`/jobs/${id(1)}`], 'opens the one job');
+  });
+});
+
+test('500 from POST /api/jobs, then Try again: same jobId, no re-upload (twice in a row)', async () => {
+  const e500 = { status: 500, body: { error_code: 'INTERNAL_ERROR', message: 'Something went wrong on our end. Please try again.' } };
+  await withForm({ jobsReplies: [e500, 'lost', 'ok'] }, async (c) => {
+    await c.pick();
+    await c.submit();
+    await c.submit();
+    await c.submit();
+    assert.equal(c.seen.presigns, 1);
+    assert.equal(c.puts().list.length, 1);
+    assert.deepEqual(jobIds(c.seen), [id(1), id(1), id(1)]);
+    assert.deepEqual(c.seen.assigned, [`/jobs/${id(1)}`]);
+  });
+});
+
+test('a 429 refusal then Try again also keeps the jobId (no new song for a refused one)', async () => {
+  const e429 = { status: 429, body: { error_code: 'RATE_LIMITED', message: 'Too many songs at once.' } };
+  await withForm({ jobsReplies: [e429, 'ok'] }, async (c) => {
+    await c.pick();
+    await c.submit();
+    await c.submit();
+    assert.deepEqual(jobIds(c.seen), [id(1), id(1)]);
+    assert.equal(c.puts().list.length, 1);
+  });
+});
+
+test('a genuinely new song (another file picked after the failure) gets a new presign and jobId', async () => {
+  await withForm({ jobsReplies: ['lost', 'ok'] }, async (c) => {
+    await c.pick('one.mp3');
+    await c.submit();
+    await c.pick('two.mp3');
+    await c.submit();
+    assert.equal(c.seen.presigns, 2);
+    assert.deepEqual(c.puts().list.map((p) => p.name), ['one.mp3', 'two.mp3']);
+    assert.deepEqual(jobIds(c.seen), [id(1), id(2)]);
+  });
+});
+
+test('same name, same size, NEW File object after a lost POST: a new presign and jobId (identity, not name)', async () => {
+  await withForm({ jobsReplies: ['lost', 'ok'] }, async (c) => {
+    const first = await c.pick('song.mp3');
+    await c.submit();
+    const second = await c.pick('song.mp3');
+    assert.notEqual(first, second, 'sanity: two File objects');
+    assert.equal(first.name, second.name);
+    assert.equal(first.size, second.size);
+    await c.submit();
+    assert.equal(c.seen.presigns, 2, 'a re-picked same-name file is a new upload');
+    assert.equal(c.puts().list.length, 2);
+    assert.deepEqual(jobIds(c.seen), [id(1), id(2)]);
+  });
+});
+
+test('after a job starts, the cache is cleared: the SAME File object sent again gets a new presign and jobId', async () => {
+  await withForm({ jobsReplies: ['ok', 'ok'] }, async (c) => {
+    const file = await c.pick('song.mp3');
+    await c.submit();
+    assert.deepEqual(c.seen.assigned, [`/jobs/${id(1)}`], 'sanity: the first job started');
+    await c.pick(file);
+    await c.submit();
+    assert.equal(c.seen.presigns, 2, 'a started job must not leave its upload reference behind');
+    assert.equal(c.puts().list.length, 2);
+    assert.deepEqual(jobIds(c.seen), [id(1), id(2)]);
+    assert.deepEqual(c.seen.assigned, [`/jobs/${id(1)}`, `/jobs/${id(2)}`]);
+  });
+});
+
+test('UPLOAD_INVALID from POST /api/jobs: the next try sends the file again under a new jobId', async () => {
+  const e400 = { status: 400, body: { error_code: 'UPLOAD_INVALID', message: 'Missing or invalid upload reference.' } };
+  await withForm({ jobsReplies: [e400, 'ok'] }, async (c) => {
+    await c.pick();
+    await c.submit();
+    await c.submit();
+    assert.equal(c.seen.presigns, 2);
+    assert.equal(c.puts().list.length, 2);
+    assert.deepEqual(jobIds(c.seen), [id(1), id(2)]);
+  });
+});
+
+test('another 400 (not UPLOAD_INVALID) keeps the sent file: Try again reuses the jobId', async () => {
+  const e400 = { status: 400, body: { error_code: 'INVALID_REQUEST', message: 'Request body must be valid JSON.' } };
+  await withForm({ jobsReplies: [e400, 'ok'] }, async (c) => {
+    await c.pick();
+    await c.submit();
+    await c.submit();
+    assert.equal(c.seen.presigns, 1);
+    assert.deepEqual(jobIds(c.seen), [id(1), id(1)]);
+  });
+});
+
+test('reuse window: 1 ms inside SENT_UPLOAD_REUSE_MS reuses; at the limit and long after, a fresh upload', async () => {
+  assert.equal(SENT_UPLOAD_REUSE_MS, 60 * 60 * 1000);
+  await withForm({ jobsReplies: ['lost', 'lost', 'lost', 'lost'] }, async (c) => {
+    await c.pick();
+    await c.submit();
+    c.clock.t += SENT_UPLOAD_REUSE_MS - 1;
+    await c.submit();
+    assert.deepEqual(jobIds(c.seen), [id(1), id(1)], 'inside the window');
+    c.clock.t += 1; // exactly SENT_UPLOAD_REUSE_MS after the upload finished
+    await c.submit();
+    assert.deepEqual(jobIds(c.seen), [id(1), id(1), id(2)], 'at the limit: new upload');
+    c.clock.t += 30 * 24 * 60 * 60 * 1000;
+    await c.submit();
+    assert.deepEqual(jobIds(c.seen), [id(1), id(1), id(2), id(3)], 'long after: new upload');
+    assert.equal(c.puts().list.length, 3);
+  });
+});
+
+test('the window is measured from when the upload finished, not from the first pick', async () => {
+  await withForm({ jobsReplies: ['lost', 'lost'] }, async (c) => {
+    await c.pick();
+    c.clock.t += SENT_UPLOAD_REUSE_MS * 2; // a long wait before the first send
+    await c.submit();
+    c.clock.t += SENT_UPLOAD_REUSE_MS - 1;
+    await c.submit();
+    assert.deepEqual(jobIds(c.seen), [id(1), id(1)]);
+  });
+});
+
+test('a failed upload (PUT) keeps nothing: the next try presigns and uploads again', async () => {
+  await withForm({ jobsReplies: ['ok'] }, async (c) => {
+    await c.pick();
+    c.puts().failNext = true;
+    await c.submit();
+    assert.equal(c.seen.jobs.length, 0, 'no job POST after a failed upload');
+    await c.submit();
+    assert.equal(c.seen.presigns, 2);
+    assert.deepEqual(jobIds(c.seen), [id(2)]);
+  });
+});
+
+test('production clock (deps.now not injected): Try again still reuses the jobId', async () => {
+  await withForm({ jobsReplies: ['lost', 'ok'], injectNow: false }, async (c) => {
+    await c.pick();
+    await c.submit();
+    await c.submit();
+    assert.equal(c.seen.presigns, 1);
+    assert.deepEqual(jobIds(c.seen), [id(1), id(1)]);
+  });
+});

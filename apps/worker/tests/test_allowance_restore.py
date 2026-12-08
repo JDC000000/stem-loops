@@ -888,8 +888,11 @@ def test_784_a_stuck_restore_does_not_starve_an_older_one(conn, monkeypatch):
     old, stuck = _link_job(conn, uid), _link_job(conn, uid)
     _fail_with_restore_down(monkeypatch, old)
     _fail_with_restore_down(monkeypatch, stuck)
-    _age_failure(conn, old, 7200)
-    _age_failure(conn, stuck, 60)
+    # 10 days old with a 30-day window: a default (7-day) reaper run by another test file on the
+    # same database can never restore these behind the test's back.
+    _age_failure(conn, old, 10 * 24 * 3600 + 7200)
+    _age_failure(conn, stuck, 10 * 24 * 3600 + 60)
+    monkeypatch.setattr(reaper, "ALLOWANCE_RETRY_WINDOW", "30 days")
     sent.clear()
     real = reaper.restore_allowance_if_owed
 

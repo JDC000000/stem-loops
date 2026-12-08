@@ -325,13 +325,19 @@ def test_490_r1_b1_a_short_report_on_a_terminal_job_deletes_nothing(
 
 
 # ------------------------------------- #784: the refund retry sweep reports a stuck job once
+# These jobs failed 10 days (+ age_s) ago and the sweeps below run with a 30-day window, so a
+# reaper running at the default 7 days in another test file on the same database (several call
+# reap_stale_jobs) can never pick them up and refund them behind the test's back.
+_ISOLATION_S = 10 * 24 * 3600
+
+
 def _lost_refund_job(c, uid: uuid.UUID, *, age_s: int) -> uuid.UUID:
     """A failed, owed job whose refund never landed (fail_job's refund transaction errored)."""
     jid = _job(c, uid, pred="p")
     c.execute(
         "UPDATE public.jobs SET status = 'failed', error_code = 'SEPARATION_FAILED',"
         " updated_at = now() - (%s * interval '1 second') WHERE id = %s",
-        (age_s, jid),
+        (_ISOLATION_S + age_s, jid),
     )
     c.commit()
     return jid
@@ -364,6 +370,7 @@ def refund_breaks_for(monkeypatch):
         return await real(c, job_id)
 
     monkeypatch.setattr(reaper, "refund_if_owed", refund)
+    monkeypatch.setattr(reaper, "REFUND_RETRY_WINDOW", "30 days")
     monkeypatch.setattr(reaper, "_refund_retry_reported", set())
     sent: list[BaseException] = []
     monkeypatch.setattr(reaper.sentry_sdk, "capture_exception", sent.append)

@@ -43,7 +43,7 @@ const React = (await import('react')).default;
 const { renderToStaticMarkup } = await import('react-dom/server');
 const Player = await import(graph.url('components/play/Player.tsx'));
 const T = await import(graph.url('components/play/Transport.tsx'));
-const { SetListMenuItems, SetListPicker } = await import(graph.url('components/setlists/AddToSetList.tsx'));
+const { SetListMenuItem, SetListPicker } = await import(graph.url('components/setlists/AddToSetList.tsx'));
 const { SetListsIndex } = await import(graph.url('components/setlists/SetListsIndex.tsx'));
 const { default: HistoryPage } = await import(graph.url('app/history/page.tsx'));
 const S = await import(graph.url('lib/play/sections.ts'));
@@ -107,14 +107,17 @@ test('QA-04 player ⋯ menu signed out: no GET /api/set-lists, no console error;
   await withDom(async (dom) => {
     const w = await watch(() => [401, {}], async () => {
       let opened = 0;
-      await dom.mount(React.createElement(SetListMenuItems, { jobId: 'job-1', itemClassName: 'i', onClose() {}, onOpenPicker: () => (opened += 1), onMessage() {} }));
+      await dom.mount(React.createElement(SetListMenuItem, { itemClassName: 'i', onClose() {}, onOpenPicker: () => (opened += 1) }));
       await settle(dom);
       assert.equal(dom.find('[data-testid="player-add-last"]'), null, 'no "Add to <list>" signed out');
       assert.ok(dom.find('[data-testid="player-add-to-set"]'), '"Add to set list…" is still offered');
+      await dom.act(() => dom.find('[data-testid="player-add-to-set"]').click());
+      assert.equal(opened, 1, 'it opens the checklist');
       await dom.unmountAll();
       await dom.mount(React.createElement(SetListPicker, { jobId: 'job-1', open: true, onClose() {}, onMessage() {} }));
       await settle(dom);
       assert.match(dom.find('[data-testid="add-set-sign-in"]').textContent, /Set lists belong to an account\. Sign in to make one\./);
+      assert.equal(dom.find('[data-testid="player-add-last"]'), null, 'no quick add signed out');
       await dom.unmountAll();
     });
     assert.deepEqual(w.calls, [], 'signed out, nothing is requested');
@@ -127,7 +130,12 @@ test('QA-04 player ⋯ menu WITH a session cookie still reads the lists (and a s
     dom.window.document.cookie = SESSION;
     let status = 200;
     const w = await watch((url) => (status === 200 ? LISTS : [401, {}]), async () => {
-      await dom.mount(React.createElement(SetListMenuItems, { jobId: 'job-1', itemClassName: 'i', onClose() {}, onOpenPicker() {}, onMessage() {} }));
+      // D6 (audit #2): the menu entry reads nothing; the sheet reads the lists and offers the quick add.
+      await dom.mount(React.createElement(SetListMenuItem, { itemClassName: 'i', onClose() {}, onOpenPicker() {} }));
+      await settle(dom);
+      assert.equal(dom.find('[data-testid="player-add-last"]'), null);
+      await dom.unmountAll();
+      await dom.mount(React.createElement(SetListPicker, { jobId: 'job-1', open: true, onClose() {}, onMessage() {} }));
       await settle(dom);
       assert.equal(dom.find('[data-testid="player-add-last"]').textContent, 'Add to JAMS');
       await dom.unmountAll();

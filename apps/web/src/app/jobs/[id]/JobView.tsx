@@ -62,6 +62,21 @@ import {
 
 const TERMINAL = new Set(['done', 'failed']);
 
+/** Said once, politely, when a job this page was watching finishes (design D13, R1). */
+export const SONG_READY_ANNOUNCEMENT = 'Your song is ready.';
+/** Visually hidden but read aloud; inline because landing.css (.sr-only) does not load here. */
+const SR_ONLY = {
+  position: 'absolute',
+  width: 1,
+  height: 1,
+  margin: -1,
+  padding: 0,
+  overflow: 'hidden',
+  clip: 'rect(0 0 0 0)',
+  whiteSpace: 'nowrap',
+  border: 0,
+} as const;
+
 /**
  * What the page SAYS about a job that is not done and not failed. Neither of
  * these stops the poll — see the effect below.
@@ -117,23 +132,17 @@ export function backLink(signedIn: boolean): { href: string; label: string } {
 }
 
 /**
- * The player's Song info lines: the trim note and the plan sentence, in neutral text.
- * No per-song deletion countdown (Jon, 2026-11-30: "We don't need that detail"); the
- * job's `expires_at` is still returned by the API and still drives retention.
+ * The player's Song info lines (design D14, audit #5): at most ONE line from the job, the
+ * trim note for a song over 5 minutes, and only when the song was trimmed. The sheet's other
+ * line is the detected-facts caveat (PlayerScreen), so Song info is two short lines at most.
+ * The plan sentence and the demo line are gone from here: the header names the song and its
+ * band, and the Free 24-hour statement lives on the library and pricing pages. No per-song
+ * deletion countdown either (Jon, 2026-11-30); `expires_at` still drives retention.
  */
 export function songInfoLines(job: Job): string[] {
-  const lines: string[] = [];
   const trim = jobTrimNote(job);
-  if (trim) lines.push(trim);
-  // A demo song (is_demo, migration 040, #289) says what it is; the plan sentence below
-  // stays (it describes the visitor's own songs).
-  if (isDemoRow(job)) lines.push(DEMO_SONG_INFO);
-  lines.push('On Free, files are deleted after 24 hours; on Pro and Studio they stay in your library.');
-  return lines;
+  return trim ? [trim] : [];
 }
-
-/** Song info for a demo song (Slice 2a). Says only what is true: anyone may play it. */
-export const DEMO_SONG_INFO = `A demo song by ${DEMO_ARTIST}. Anyone can play it, with no account.`;
 
 /**
  * What the player header says for this job. A demo song is titled from the catalog
@@ -251,6 +260,21 @@ export default function JobView({
   // B3: ask once per (job, failed?) whether this LINK job may be retried and what it retries.
   const isLinkJob = !!job && !!job.youtube_url && signedIn;
   const isFailed = job?.status === 'failed';
+
+  // Design D13 (R1): screen readers hear the song is ready when the job FLIPS to
+  // done while this page watches it. JobProgress unmounts at done, so the live
+  // region lives here, as the first child of <main> in BOTH returns below: React
+  // keeps the same node across the switch to the player and only its text
+  // changes, which is what a polite region announces. A page opened on an
+  // already-finished song says nothing (nothing changed), and percents are never
+  // announced (this text is empty until done).
+  const sawUnfinished = useRef(false);
+  if (job && !TERMINAL.has(job.status)) sawUnfinished.current = true;
+  const readyAnnouncer = (
+    <p role="status" aria-live="polite" data-testid="job-ready-announce" style={SR_ONLY}>
+      {job?.status === 'done' && sawUnfinished.current ? SONG_READY_ANNOUNCEMENT : ''}
+    </p>
+  );
   useEffect(() => {
     if (!isLinkJob) return;
     const ctl = new AbortController();
@@ -374,6 +398,7 @@ export default function JobView({
     const labels = playerLabels(job);
     return (
       <main>
+        {readyAnnouncer}
         <Player
           jobId={job.id}
           isDemo={isDemoRow(job)}
@@ -396,6 +421,7 @@ export default function JobView({
 
   return (
     <main style={wrap}>
+      {readyAnnouncer}
       {back}
       {sessionLapsed ? (
         <div
@@ -448,6 +474,8 @@ export default function JobView({
       ) : job.status === 'failed' ? (
         <div
           className="jp-failed"
+          role="alert"
+          data-testid="job-failed"
           style={{
             width: '100%',
             maxWidth: 560,

@@ -5,8 +5,8 @@
 // 3m33s chord fixture. Layout cannot be checked in happy-dom (no layout engine), so these live here.
 //
 //   QA-03  320x568: the ⋯ menu fits the screen (every item inside the viewport, the menu does not
-//          scroll), with every item a song can have (chords, speed, capo, count-in, rename, the
-//          last-used set list, set lists, feedback); and Play is fully on screen with no scroll in
+//          scroll), with every item a song can have (design D6, audit #2: all chords, speed,
+//          capo, count-in, add to set list, song info, feedback); and Play is fully on screen with no scroll in
 //          the states a first visit has (pills, the first-run hint; no light-audio notice since
 //          #616, design audit #4) and with a real notice bar (a missing stem).
 //   QA-05  320 / 360 / 390 wide: the header shows the artist in full (not "T…" / "The R…").
@@ -232,9 +232,13 @@ test('#596 overlapPairs: finds sibling targets that cover each other, and nothin
 export function menuFindings(tag, st, m) {
   const f = [];
   const names = m.items.map((i) => i.name);
-  const want = ['Song info', 'Count-in', 'Rename parts', 'Add to Friday gig', 'Add to set list…', 'Send feedback'];
-  if (st.chords !== false) want.push('See all chords', 'Simple', '100%', 'Lower by one semitone');
+  const want = ['Count-in', 'Add to set list…', 'Song info', 'Send feedback'];
+  if (st.chords !== false) want.push('See all chords', '100%', 'Lower by one semitone');
   for (const x of want) if (!names.some((n) => n.startsWith(x))) f.push(`${tag}: no "${x}" item, so this case does not test what it names`);
+  // Design D6 (audit #2): the chord view is in the All chords sheet, Rename parts in Song info,
+  // and the set lists are ONE item ("Add to set list…", the quick add is in its sheet).
+  for (const x of ['Simple', 'Detailed', 'Rename parts']) if (names.some((n) => n.startsWith(x))) f.push(`${tag}: "${x}" is in the ⋯ menu (D6 moved it out)`);
+  if (names.some((n) => n.startsWith('Add to ') && n !== 'Add to set list…')) f.push(`${tag}: a quick "Add to <list>" is in the ⋯ menu (D6: one set-list item)`);
   if (st.chords === false && names.some((n) => n.startsWith('See all chords'))) f.push(`${tag}: chord items shown with no chords`);
   if (m.scroll > 0) f.push(`${tag}: the menu scrolls by ${m.scroll}px`);
   // overlapPairs skips null: with chords the value text must have been measured (#593 R5).
@@ -257,9 +261,10 @@ export function menuFindings(tag, st, m) {
       if (!m.value || m.value.stepperOver > 0.5) f.push(`${tag}: the transpose value "${m.value?.text}" does not fit: the stepper overflows its box by ${m.value?.stepperOver}px`);
     }
   }
-  if (st.bpm === null) {
-    if (!m.note || m.note.h < 10 || !inside(m.note, m.w, m.h)) f.push(`${tag}: the count-in toggle is disabled but its note ("why") is not shown (${m.note ? `${m.note.h.toFixed(1)}px` : 'none'})`);
-  } else if (m.note && m.note.h > 2) f.push(`${tag}: the count-in note shows (${m.note.h.toFixed(1)}px) although the toggle works`);
+  // D6: Count-in is the toggle alone. With no tempo the disabled toggle keeps its reason for
+  // screen readers (aria-describedby, 1px sr-only), never a visible line.
+  if (st.bpm === null && !m.note) f.push(`${tag}: the count-in toggle is disabled but has no screen-reader reason ("why")`);
+  if (m.note && m.note.h > 2) f.push(`${tag}: a count-in note line shows (${m.note.h.toFixed(1)}px); D6 keeps the toggle only`);
   if (st.name === 'count-in on' && m.countIn !== 'true') f.push(`${tag}: count-in did not turn on`);
   return f;
 }
@@ -292,7 +297,7 @@ export function fullFindings(m) {
 // and stepper-overflow check must fire, so removing any of them fails here (#593 R5).
 test('#596 finding-builders: overlaps (incl. the value text) and stepper overflow are reported', () => {
   const box = (name, top, left = 10, right = 290, h = 44) => ({ name, top, bottom: top + h, left, right, h, w: right - left });
-  const names = ['Song info', 'See all chords', 'Simple', '100%', 'Lower by one semitone', 'Raise by one semitone', 'Reset to original chords', 'Count-in', 'Rename parts', 'Add to Friday gig', 'Add to set list…', 'Send feedback'];
+  const names = ['Song info', 'See all chords', '100%', 'Lower by one semitone', 'Raise by one semitone', 'Reset to original chords', 'Count-in', 'Add to set list…', 'Send feedback'];
   const items = () => names.map((n, i) => box(n, 10 + i * 46));
   const st = { name: 'Capo 6', act: ['transpose-down'] };
   const menu = (over = {}) => ({
@@ -304,19 +309,24 @@ test('#596 finding-builders: overlaps (incl. the value text) and stepper overflo
   });
   assert.deepEqual(menuFindings('t', st, menu()), [], 'a clean made-up menu has no findings');
   // The value text over the LAST item (so the valText argument and every pair are needed).
-  assert.deepEqual(menuFindings('t', st, menu({ valText: { name: 'transpose value', top: 530, bottom: 550, left: 130, right: 190 } })), ['t: "Send feedback" and "transpose value" overlap by 60.0x20.0px']);
+  assert.deepEqual(menuFindings('t', st, menu({ valText: { name: 'transpose value', top: 390, bottom: 410, left: 130, right: 190 } })), ['t: "Send feedback" and "transpose value" overlap by 60.0x20.0px']);
   const two = items();
-  two[2] = box('Simple', two[1].top + 20);
-  assert.deepEqual(menuFindings('t', st, menu({ items: two })), ['t: "See all chords" and "Simple" overlap by 280.0x24.0px']);
+  two[2] = box('100%', two[1].top + 20);
+  assert.deepEqual(menuFindings('t', st, menu({ items: two })), ['t: "See all chords" and "100%" overlap by 280.0x24.0px']);
   assert.deepEqual(menuFindings('t', st, menu({ value: { text: 'Capo 6', stepperOver: 9 } })), ['t: the transpose value "Capo 6" does not fit: the stepper overflows its box by 9px']);
   assert.deepEqual(menuFindings('t', st, menu({ valText: null })), ['t: no transpose value text measured']);
-  assert.deepEqual(menuFindings('t', { name: 'no chords', chords: false }, menu({ valText: null, items: items().filter((i) => !['See all chords', 'Simple', '100%', 'Lower by one semitone'].includes(i.name)) })), [], 'no chords: no value text is expected');
+  assert.deepEqual(menuFindings('t', { name: 'no chords', chords: false }, menu({ valText: null, items: items().filter((i) => !['See all chords', '100%', 'Lower by one semitone'].includes(i.name)) })), [], 'no chords: no value text is expected');
   // #593 R6: every other check, one broken field at a time -> exactly its line.
   const noChords = { name: 'no chords', chords: false };
-  const chordless = () => items().filter((i) => !['See all chords', 'Simple', '100%', 'Lower by one semitone'].includes(i.name));
-  assert.deepEqual(menuFindings('t', st, menu({ items: items().filter((i) => i.name !== 'Rename parts') })), ['t: no "Rename parts" item, so this case does not test what it names']);
+  const chordless = () => items().filter((i) => !['See all chords', '100%', 'Lower by one semitone'].includes(i.name));
+  assert.deepEqual(menuFindings('t', st, menu({ items: items().filter((i) => i.name !== 'Add to set list…') })), ['t: no "Add to set list…" item, so this case does not test what it names']);
   // 26B (fable R7 survivor): a chord state must list the chord items too.
-  assert.deepEqual(menuFindings('t', st, menu({ items: items().filter((i) => i.name !== 'Simple') })), ['t: no "Simple" item, so this case does not test what it names']);
+  assert.deepEqual(menuFindings('t', st, menu({ items: items().filter((i) => i.name !== 'Lower by one semitone') })), ['t: no "Lower by one semitone" item, so this case does not test what it names']);
+  // D6 (audit #2): what moved out of the menu must not come back.
+  for (const x of ['Simple', 'Detailed', 'Rename parts']) {
+    assert.deepEqual(menuFindings('t', st, menu({ items: [...items(), box(x, 700)] })).filter((l) => !l.includes('outside')), [`t: "${x}" is in the ⋯ menu (D6 moved it out)`]);
+  }
+  assert.deepEqual(menuFindings('t', st, menu({ items: [...items(), box('Add to Friday gig', 700)] })).filter((l) => !l.includes('outside')), ['t: a quick "Add to <list>" is in the ⋯ menu (D6: one set-list item)']);
   assert.deepEqual(menuFindings('t', noChords, menu({ valText: null })), ['t: chord items shown with no chords']);
   assert.deepEqual(menuFindings('t', noChords, menu({ valText: null, items: chordless() })), []);
   assert.deepEqual(menuFindings('t', st, menu({ scroll: 5 })), ['t: the menu scrolls by 5px']);
@@ -334,13 +344,13 @@ test('#596 finding-builders: overlaps (incl. the value text) and stepper overflo
   assert.deepEqual(menuFindings('t', st, menu({ reset: { ...menu().reset, w: 40 } })), ['t: the reset is 40.0px wide']);
   assert.deepEqual(menuFindings('t', st, menu({ value: null })), ['t: the transpose value "undefined" does not fit: the stepper overflows its box by undefinedpx']);
   const noTempo = { name: 'no tempo', bpm: null };
-  const note = { ...box('note', 100, 10, 290, 16) };
-  assert.deepEqual(menuFindings('t', noTempo, menu({ note })), []);
-  assert.deepEqual(menuFindings('t', noTempo, menu({ note: null })), ['t: the count-in toggle is disabled but its note ("why") is not shown (none)']);
-  assert.deepEqual(menuFindings('t', noTempo, menu({ note: { ...note, h: 8 } })), ['t: the count-in toggle is disabled but its note ("why") is not shown (8.0px)']);
-  assert.deepEqual(menuFindings('t', noTempo, menu({ note: { ...note, bottom: 600 } })), ['t: the count-in toggle is disabled but its note ("why") is not shown (16.0px)']);
-  assert.deepEqual(menuFindings('t', { name: 'all items' }, menu({ note: { ...note, h: 3 } })), ['t: the count-in note shows (3.0px) although the toggle works']);
-  assert.deepEqual(menuFindings('t', { name: 'all items' }, menu({ note: { ...note, h: 1 } })), [], 'a 1px screen-reader-only note is hidden');
+  const note = { ...box('note', 100, 10, 290, 1) };
+  assert.deepEqual(menuFindings('t', noTempo, menu({ note })), [], 'no tempo: a 1px screen-reader-only reason');
+  assert.deepEqual(menuFindings('t', noTempo, menu({ note: null })), ['t: the count-in toggle is disabled but has no screen-reader reason ("why")']);
+  assert.deepEqual(menuFindings('t', noTempo, menu({ note: { ...note, h: 16 } })), ['t: a count-in note line shows (16.0px); D6 keeps the toggle only']);
+  assert.deepEqual(menuFindings('t', { name: 'all items' }, menu({ note: { ...note, h: 3 } })), ['t: a count-in note line shows (3.0px); D6 keeps the toggle only']);
+  assert.deepEqual(menuFindings('t', { name: 'all items' }, menu({ note: { ...note, h: 2 } })), [], 'a 2px box is not a line');
+  assert.deepEqual(menuFindings('t', { name: 'all items' }, menu({ note: null })), [], 'with a tempo there is no reason at all');
   assert.deepEqual(menuFindings('t', { name: 'count-in on' }, menu()), ['t: count-in did not turn on']);
   assert.deepEqual(menuFindings('t', { name: 'count-in on' }, menu({ countIn: 'true' })), []);
 
@@ -362,7 +372,7 @@ test('#596 finding-builders: overlaps (incl. the value text) and stepper overflo
   const full = (over = {}) => ({ text: 'Reset to original chords', name: 'Reset to original chords', resetTop: 400, downBottom: 380, scroll: 0, items: items(), w: 390, h: 844, ...over });
   assert.deepEqual(fullFindings(full()), []);
   const ov = items();
-  ov[5] = { ...ov[4], name: 'Raise by one semitone', left: 250, right: 300 };
+  ov[4] = { ...ov[3], name: 'Raise by one semitone', left: 250, right: 300 };
   assert.deepEqual(fullFindings(full({ items: ov })), ['"Lower by one semitone" and "Raise by one semitone" overlap by 40.0x44.0px']);
   assert.deepEqual(fullFindings(full({ text: 'Reset' })), ['the reset reads "Reset"']);
   assert.deepEqual(fullFindings(full({ name: 'Reset' })), ['the reset is named "Reset"']);
@@ -382,8 +392,8 @@ test('setup: bundle PlayerView and launch Chromium', async () => {
 
 // ── QA-03: the ⋯ menu at 320x568 ─────────────────────────────────────────────────────────
 // Every state that changes what the menu holds: all items (signed in, a last-used list, chords,
-// speed, capo, count-in, rename); transposed (+ "Reset to original chords"), at the widest value
-// ("Capo 6"); count-in on; no tempo (count-in disabled, its note shown, no BPM chip) while
+// speed, capo, count-in; D6: one "Add to set list…"); transposed (+ "Reset to original chords"), at the widest value
+// ("Capo 6"); count-in on; no tempo (count-in disabled, its sr-only reason, no BPM chip) while
 // transposed; no chords (no chord items); a loop on. Every item inside the screen, no scroll
 // inside the menu, every target >= 44px tall.
 const MENU_STATES = [
@@ -407,7 +417,7 @@ for (const vp of [[318, 568], [320, 568], [375, 667], [360, 740]]) {
       const tag = `${st.name} @ ${vp.join('x')}`;
       try {
         await page.click('[data-testid="player-more"]');
-        await page.waitForSelector('[data-testid="player-add-last"]', { timeout: 10000 });
+        await page.waitForSelector('[data-testid="player-add-to-set"]', { timeout: 10000 });
         if (st.chords !== false) await page.waitForSelector('[data-testid="transpose-group"]', { timeout: 10000 });
         for (const t of st.act ?? []) await page.click(`[data-testid="${t}"]`);
         await settle(page);
@@ -415,7 +425,7 @@ for (const vp of [[318, 568], [320, 568], [375, 667], [360, 740]]) {
           const menu = document.getElementById('player-menu');
           const box = (el) => { const b = el.getBoundingClientRect(); return { top: b.top, bottom: b.bottom, left: b.left, right: b.right, h: b.height, w: b.width }; };
           const items = [...menu.querySelectorAll('button, a[href]')].map((el) => ({ name: (el.getAttribute('aria-label') || el.textContent).trim().slice(0, 24), ...box(el) }));
-          const note = document.getElementById('player-count-in-note');
+          const note = document.getElementById('player-count-in-why') ?? document.getElementById('player-count-in-note');
           const reset = document.querySelector('[data-testid="transpose-reset"]');
           const down = document.querySelector('[data-testid="transpose-down"]');
           const val = document.querySelector('[data-testid="transpose-value"]');
@@ -504,7 +514,7 @@ for (const vp of [[360, 760], [390, 844], [1280, 800]]) {
     const { ctx, page, errors } = await open(browser, built, vp, { signedIn: true });
     try {
       await page.click('[data-testid="player-more"]');
-      await page.waitForSelector('[data-testid="player-add-last"]', { timeout: 10000 });
+      await page.waitForSelector('[data-testid="player-add-to-set"]', { timeout: 10000 });
       await page.waitForSelector('[data-testid="transpose-group"]', { timeout: 10000 });
       for (let i = 0; i < 6; i++) await page.click('[data-testid="transpose-down"]');
       await settle(page);
@@ -623,15 +633,18 @@ test('QA-05 @ 320x568: an artist longer than the line is ellipsised on its own l
   }
 });
 
-// QA-03 backstop: on a screen too short even for the compact menu (320x480: a phone with the
-// keyboard up), the menu stops at the screen's bottom and scrolls inside itself, so
-// "Send feedback" is still reachable without scrolling the player.
-test('QA-03 ⋯ menu @ 320x480: it ends inside the screen and scrolls inside itself to "Send feedback"', async () => {
+// QA-03 backstop: on a screen too short even for the compact menu (a phone with the keyboard
+// up), the menu stops at the screen's bottom and scrolls inside itself, so
+// "Send feedback" is still reachable without scrolling the player. Design D6 (audit #2) cut the
+// menu to 7 entries, so it now fits 320x480 whole (the 568-tall checks above pin that); 320x400
+// is short enough that it must still scroll, so this case keeps testing what it names.
+const SHORT = [320, 400];
+test(`QA-03 ⋯ menu @ ${SHORT.join('x')}: it ends inside the screen and scrolls inside itself to "Send feedback"`, async () => {
   assert.ok(browser && built, 'setup test did not run or failed');
-  const { ctx, page, errors } = await open(browser, built, [320, 480], { signedIn: true });
+  const { ctx, page, errors } = await open(browser, built, SHORT, { signedIn: true });
   try {
     await page.click('[data-testid="player-more"]');
-    await page.waitForSelector('[data-testid="player-add-last"]', { timeout: 10000 });
+    await page.waitForSelector('[data-testid="player-add-to-set"]', { timeout: 10000 });
     await settle(page);
     const m = await page.evaluate(async () => {
       const menu = document.getElementById('player-menu');

@@ -1,10 +1,10 @@
-// Design audit #8: the processing page has ONE status line. The REAL JobProgress, rendered:
-//   - the line is "Processing…" at every stage (no "Fetching audio", "Separating stems", "Finding
+// Design audit #8 / sign-off D13: the processing page has ONE status line. The REAL JobProgress, rendered:
+//   - the line is "Getting your song ready · N%" at every stage, in one <p>; no "Processing…" (no "Fetching audio", "Separating stems", "Finding
 //     bars and sections", "Saving stems", "Queued": those are pipeline terms);
 //   - no ticking elapsed-seconds counter ("… 39s");
 //   - the bar (role=progressbar) and the percentage stay, and the bar's value is the percentage.
 // (job-view-poll / job-page-render stub JobProgress; they pin that JobView adds no second
-// "Processing…" of its own, and that the "taking too long" panel still comes.)
+// status line of its own, and that the "taking too long" panel still comes.)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync, mkdirSync, mkdtempSync } from 'node:fs';
@@ -36,12 +36,18 @@ const job = (status, extra = {}) => ({
   ...extra,
 });
 
-test('the one status line is "Processing…" at every stage, with the percentage beside it', () => {
+test('the one status line is "Getting your song ready · N%" at every stage', () => {
   // The figure is lib/job-progress.ts's (v3/main): queued has no band and reads 0.
   for (const [status, pct, shown] of [['queued', 3, 0], ['downloading', 12, 12], ['separating', 61, 61], ['extracting', 77, 77], ['uploading', 98, 98]]) {
     const html = render(job(status, { events: [{ stage: status, phase: 'started', pct, created_at: new Date(NOW - 39_000).toISOString() }] }));
-    assert.equal(textOf(html), `Processing…|${shown}%`, status);
-    assert.equal((html.match(/Processing…/g) ?? []).length, 2, `${status}: the line and the bar's name, once each`);
+    assert.equal(textOf(html), `Getting your song ready| · |${shown}%`, status);
+    assert.equal((html.match(/Getting your song ready/g) ?? []).length, 2, `${status}: the line and the bar's name, once each`);
+    assert.doesNotMatch(html, /Processing/, `${status}: the old "Processing…" line is back`);
+    // ONE line: a single <p> holds the words, the dot and the figure, and nothing else is text.
+    const line = html.match(/<p data-testid="job-status-line"[^>]*>([\s\S]*?)<\/p>/);
+    assert.ok(line, `${status}: no status line`);
+    assert.equal(textOf(line[1]), `Getting your song ready| · |${shown}%`, status);
+    assert.equal((html.match(/<p\b/g) ?? []).length, 1, `${status}: more than one status line`);
   }
 });
 
@@ -54,15 +60,20 @@ test('no stage name and no seconds counter, whatever the stage and however old i
   }
 });
 
-test('the bar stays: role=progressbar, 0-100, its value is the percentage shown, named "Processing…"', () => {
+test('the bar stays: role=progressbar, 0-100, its value is the percentage shown, named "Getting your song ready"', () => {
   const html = render(job('separating', { events: [{ stage: 'separating', phase: 'progress', pct: 61, created_at: new Date(NOW).toISOString() }] }));
   assert.match(html, /role="progressbar"/);
   assert.match(html, /aria-valuemin="0"/);
   assert.match(html, /aria-valuemax="100"/);
   assert.match(html, /aria-valuenow="61"/);
-  assert.match(html, /aria-label="Processing…"/);
+  assert.match(html, /role="progressbar" aria-label="Getting your song ready"/);
   assert.match(html, /class="jp-progress-fill is-stems"[^>]*style="width:61%/);
-  assert.match(html, /<span aria-live="polite">Processing…<\/span>/);
+  // The live region holds only the fixed words: the figure and the dot sit outside it, so a screen
+  // reader hears the line once, not on every percent (the bar's aria-valuenow carries the figure).
+  assert.match(html, /<span aria-live="polite">Getting your song ready<\/span>/);
+  assert.equal((html.match(/aria-live=/g) ?? []).length, 1, 'one live region');
+  assert.match(html, /<span aria-hidden="true"[^>]*> · <\/span>/, 'the dot is decoration, hidden from screen readers');
+  assert.match(html, /<\/span><span[^>]*>61%<\/span><\/p>/, 'the figure ends the status line');
   assert.match(textOf(html), /61%/);
 });
 

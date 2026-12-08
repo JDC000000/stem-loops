@@ -253,6 +253,14 @@ the deployment id proves nothing about the merge. There is no opt-out flag. The
 last line of the output says `build VERIFIED (dpl_...)` or `build NOT verified`;
 `NOT verified` comes with a FAIL and exit `1`.
 
+**`SMOKE_CHECKOUT=on|off` is required, with no default.** It names the checkout
+posture production must be in: `off` = checkout hidden (the beta, and after a
+launch rollback), `on` = checkout live (from the Fri 2026-12-11 launch).
+Unset, empty or any other value (`ON`, `true`, ...) exits `2` with
+`FAIL  config: SMOKE_CHECKOUT is required …` before any GET. Both modes are
+GET-only: `on` never POSTs `/api/billing/checkout`, so it cannot start a
+checkout session.
+
 ### How 24A runs it after each merge
 
 1. Wait about 2 minutes for the Vercel production build. Then read the GitHub
@@ -281,11 +289,21 @@ last line of the output says `build VERIFIED (dpl_...)` or `build NOT verified`;
 
    Fetching the deployment URL directly from the agent sandbox does not work:
    the egress proxy refuses `*.vercel.app` (CONNECT 403).
-3. Run `EXPECT_DPL=dpl_... node scripts/smoke_prod_web.mjs` (updated 2026-11-29: the usable `SMOKE_BASE_URL` values are https://stem-loops.com (default) or www. The script accepts a `*.vercel.app` preview URL, but that run fails at the Vercel login redirect. The script header example uses www).
+3. Run it with the posture production should be in:
+   ```
+   # today, checkout hidden (before launch, or after a launch rollback):
+   SMOKE_CHECKOUT=off EXPECT_DPL=dpl_... node scripts/smoke_prod_web.mjs
+   # Friday 2026-12-11 launch, after BILLING_CHECKOUT_ENABLED=true AND the redeploy:
+   SMOKE_CHECKOUT=on EXPECT_DPL=dpl_... node scripts/smoke_prod_web.mjs
+   ```
+   (/terms is static, so it changes only on a redeploy: `on` against a build from
+   before the flag was set FAILs /terms with "aren’t on sale". Use the dpl id of
+   the redeploy.) (Updated 2026-11-29: the usable `SMOKE_BASE_URL` values are https://stem-loops.com (default) or www. The script accepts a `*.vercel.app` preview URL, but that run fails at the Vercel login redirect. The script header example uses www).
    - Exit `0`: all checks PASS or SKIP, and at least one ran.
    - Exit `1`: any FAIL, including a dpl mismatch, or zero checks ran.
    - Exit `2`: unusable `SMOKE_BASE_URL`, `SMOKE_TIMEOUT_MS` or
-     `SMOKE_DEADLINE_MS`, or `EXPECT_DPL` unset, empty or not a `dpl_` id.
+     `SMOKE_DEADLINE_MS`, `EXPECT_DPL` unset, empty or not a `dpl_` id, or
+     `SMOKE_CHECKOUT` not exactly `on` or `off`.
 
    Runtime is a few seconds.
 
@@ -298,8 +316,10 @@ freeze forbids adding one. Step 2 is how a SHA becomes a checkable id.
 | `/`, `/pricing`, `/login`, `/help`, `/terms`, `/privacy` | HTTP 200 (redirects are not followed). The page's `<title>`, plus a body marker in the rendered markup (not inside a `<script>` payload or a comment). |
 | security headers on `/` | `X-Frame-Options: DENY`, `nosniff`, CSP `frame-ancestors 'none'` |
 | `/pricing` health | no "live plan data is temporarily unavailable" banner (DB down) |
-| checkout hidden | Every card except Free shows `data-testid="checkout-unavailable"` and a label starting "Coming soon" ("Coming soon — check back later" after #837, "Coming soon — free during the beta" before it; only the prefix is matched, so copy edits do not break the smoke). The page has none of `Get Pro`, `Get Studio`, `Buy credits`, `return_to=/pricing`, `/api/billing/checkout` or the hCaptcha label. |
-| `/terms` checkout-off copy | "aren’t on sale" (the shared stem of "aren’t on sale right now" after #837 and "aren’t on sale during the beta" before it) |
+| checkout live (`on` only) | Every card except Free carries the signed-out purchase link `href="/login?return_to=/pricing"` (a route, not copy) and none carries `data-testid="checkout-unavailable"`; that testid is nowhere on the page. |
+| checkout hidden (`off` only) | Every card except Free shows `data-testid="checkout-unavailable"` and a label starting "Coming soon" ("Coming soon — check back later" after #837, "Coming soon — free during the beta" before it; only the prefix is matched, so copy edits do not break the smoke). The page has none of `Get Pro`, `Get Studio`, `Buy credits`, `return_to=/pricing`, `/api/billing/checkout` or the hCaptcha label. |
+| `/terms` launch copy (`on` only) | has "include tax" (the #837 launch copy, every branch) and does NOT have "aren’t on sale" |
+| `/terms` checkout-off copy (`off` only) | "aren’t on sale" (the shared stem of "aren’t on sale right now" after #837 and "aren’t on sale during the beta" before it) |
 | demos (every one in `/api/demos`, max 10) | `/demo/<slug>` returns 200 with the exact title "Play along to <title> · stem-loops" and the player body. `/api/jobs/<id>` signed out returns 200 with `done` and `is_demo`, a non-empty `loops`, no owner-only fields and no signed loop URLs. |
 | private APIs | A signed-out `GET` of `/api/library`, `/api/billing/credits/balance` or `/api/set-lists` returns exactly 401 with the app's JSON code. A 403, or an HTML 401 from an edge, FAILs. |
 | build identity | Every HTML page carries exactly one `dpl=dpl_...`, and all pages carry the same one, and it equals `EXPECT_DPL` (required). |

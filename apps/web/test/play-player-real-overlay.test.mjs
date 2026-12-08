@@ -7,7 +7,7 @@
 //   - the committed golden artifact (fixtures/contracts)       -> chords
 // Phone: the ⋯ menu's chord items and its accessible name. Desktop: the aside's "Show all chords".
 import { test } from 'node:test';
-import assert from 'node:assert/strict';
+import assert from './helpers/dom-assert.mjs';
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';

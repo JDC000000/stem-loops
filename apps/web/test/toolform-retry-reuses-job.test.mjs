@@ -9,7 +9,7 @@
 // fetch and clock, and lib/upload-client.ts replaced by a recording putToR2 that resolves at
 // once. Not covered: a real browser, a real R2 PUT.
 import { test } from 'node:test';
-import assert from 'node:assert/strict';
+import assert from './helpers/dom-assert.mjs';
 import { buildModuleGraph } from './helpers/module-graph.mjs';
 import { withDom } from './helpers/dom.mjs';
 

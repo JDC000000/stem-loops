@@ -4,7 +4,7 @@
 // "Try again" link. With local songs the page is unchanged. Layout is out of reach here (no
 // layout engine); this was not checked in a real browser.
 import { test } from 'node:test';
-import assert from 'node:assert/strict';
+import assert from './helpers/dom-assert.mjs';
 
 import { buildModuleGraph } from './helpers/module-graph.mjs';
 import { withDom } from './helpers/dom.mjs';

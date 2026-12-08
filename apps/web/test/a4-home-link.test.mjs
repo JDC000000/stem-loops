@@ -14,7 +14,7 @@
 // The real-browser side (taps, y positions, the round trip, the two-tab race) is the j10 journey
 // (packages/web-browser-gate/journeys/j10-link-signin-first.mjs) and the PR's race report.
 import { test } from 'node:test';
-import assert from 'node:assert/strict';
+import assert from './helpers/dom-assert.mjs';
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';

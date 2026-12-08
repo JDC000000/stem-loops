@@ -1,7 +1,7 @@
 // Phase C C1 (Beta): the Speed control in the player ⋯ menu and the speed pill.
 // Rendered from the real module graph, like play-player-screen.test.mjs.
 import { test } from 'node:test';
-import assert from 'node:assert/strict';
+import assert from './helpers/dom-assert.mjs';
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';

@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import assert, { describeNode, isDomNode } from './dom-assert.mjs';
+import assert, { deepSame, describeNode, holdsNode, isDomNode } from './dom-assert.mjs';
 import { withDom } from './dom.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -34,6 +34,9 @@ function guardIsOn() {
     ['node as actual', () => assert.equal(fake, null)],
     ['node as expected', () => assert.equal(null, fake)],
     ['node in an array', () => assert.deepEqual([fake], [null])],
+    ['node not first in an array', () => assert.deepEqual([1, fake], [1, null])],
+    ['node in a nested array', () => assert.deepEqual([[fake]], [[null]])],
+    ['node in a plain object', () => assert.deepEqual({ x: { el: fake } }, { x: { el: null } })],
     ['negated', () => assert.notEqual(fake, fake)],
   ]) {
     const e = caught(fn);
@@ -79,7 +82,8 @@ test('every guarded method: identity passes, a different node or null fails with
     const [a, b] = [dom.document.getElementById('a'), dom.document.getElementById('b')];
     for (const m of ['equal', 'strictEqual', 'deepEqual', 'deepStrictEqual']) {
       assert[m](a, a);
-      assert[m]([a, b], [a, b]);
+      const same = [a, b];
+      assert[m](same, same);
       strict.match(caught(() => assert[m](a, b, m)).message, new RegExp(`^${m}: ${m}, different node: expected <p id="b"> text="B", got <p id="a"> text="A"$`));
       strict.match(caught(() => assert[m](null, a)).message, /expected <p id="a"> text="A", got null$/);
       strict.match(caught(() => assert[m]([a], [b])).message, /expected \[<p id="b"> text="B"\], got \[<p id="a"> text="A"\]$/);
@@ -91,10 +95,71 @@ test('every guarded method: identity passes, a different node or null fails with
       assert[m]([a], [b]);
       strict.match(caught(() => assert[m](a, a)).message, new RegExp(`^${m}, same node: expected <p id="a"> text="A", got <p id="a"> text="A"$`));
     }
+    // Deep variants walk arrays and plain objects: every position, any depth, in order.
+    for (const m of ['deepEqual', 'deepStrictEqual']) {
+      assert[m]([a, b], [a, b]);
+      assert[m]([a, { k: 1 }], [a, { k: 1 }], 'non-node members compare structurally, as node does');
+      assert[m]({ el: a, list: [b, 'x'] }, { el: a, list: [b, 'x'] });
+      for (const [act, exp, why] of [
+        [[a, b], [a, a], 'differs after index 0'],
+        [[b, a], [a, b], 'order'],
+        [[1, a], [1, b], 'node not first'],
+        [[[a]], [[b]], 'nested array'],
+        [{ el: a }, { el: b }, 'plain object'],
+        [{ el: a, k: 1 }, { el: a, k: 2 }, 'non-node member differs'],
+        [{ el: a }, { el: a, k: 1 }, 'extra key'],
+        [{ el: a, k: 1 }, { el: a, j: 1 }, 'different key'],
+        [[a, { k: 1 }], [a, { k: '1' }], 'strict, not loose'],
+        [[a], { 0: a }, 'array is not an object'],
+        [{ el: a }, new Map([['el', a]]), 'plain object is not a Map'],
+      ]) {
+        strict.match(caught(() => assert[m](act, exp)).message, new RegExp(`^${m}, different node: `), why);
+      }
+      strict.match(caught(() => assert[m]([a, b], [a, a])).message, /expected \[<p id="a"> text="A", <p id="a"> text="A"\], got \[<p id="a"> text="A", <p id="b"> text="B"\]$/);
+      strict.match(caught(() => assert[m]({ el: a }, { el: b })).message, /expected \{el: <p id="b"> text="B"\}, got \{el: <p id="a"> text="A"\}$/);
+      // A cycle is walked once, not forever.
+      const o = { el: a };
+      o.self = o;
+      const p = { el: a };
+      p.self = p;
+      assert[m](o, p);
+      strict.match(caught(() => assert[m](o, { el: b, self: o })).message, /different node/);
+    }
+    // The shallow variants are Object.is, exactly like node: a different array is a different value.
+    for (const m of ['equal', 'strictEqual']) {
+      strict.match(caught(() => assert[m]([a], [a])).message, new RegExp(`^${m}, different node: `));
+    }
+    for (const m of ['notEqual', 'notStrictEqual']) assert[m]([a], [a]);
+    for (const m of ['notDeepEqual', 'notDeepStrictEqual']) {
+      assert[m]([a, b], [a, a]);
+      assert[m]({ el: a, k: 1 }, { el: a, k: 2 });
+      strict.match(caught(() => assert[m]([a, b], [a, b])).message, new RegExp(`^${m}, same node: `));
+      strict.match(caught(() => assert[m]({ x: [a] }, { x: [a] })).message, new RegExp(`^${m}, same node: `));
+    }
     // The focus idiom: a different active element fails by name, fast.
     a.tabIndex = 0;
     a.focus();
     strict.match(caught(() => assert.equal(dom.document.activeElement, b, 'focus stays on Reset')).message, /^focus stays on Reset: equal, different node: expected <p id="b">/);
+  });
+});
+
+test('two distinct look-alike nodes: notDeep* fails like node:assert; notEqual passes like node:assert; deep* fails (identity)', async () => {
+  guardIsOn();
+  await withDom(async (dom) => {
+    dom.document.body.innerHTML = '<div></div><div></div><div class="z"></div>';
+    const [x, y, z] = dom.document.body.children;
+    strict.notEqual(x, y);
+    for (const m of ['notDeepEqual', 'notDeepStrictEqual']) {
+      strict.equal(caught(() => assert[m](x, y, 'twins')).message, `twins: ${m}, look-alike nodes: expected <div>, got <div>`);
+      strict.match(caught(() => assert[m]([1, { el: x }], [1, { el: y }])).message, new RegExp(`^${m}, look-alike nodes: `));
+      assert[m](x, z);
+      assert[m]([x], [z]);
+    }
+    for (const m of ['notEqual', 'notStrictEqual']) assert[m](x, y);
+    for (const m of ['deepEqual', 'deepStrictEqual']) strict.match(caught(() => assert[m](x, y)).message, new RegExp(`^${m}, different node: `));
+    // Pure functions behind it.
+    strict.equal(deepSame([x], [y]), false, 'identity by default');
+    strict.equal(deepSame([x], [x]), true);
   });
 });
 
@@ -129,6 +194,21 @@ test('values with no node in them behave exactly like node:assert/strict', () =>
   strict.equal(assert.rejects, strict.rejects);
   strict.equal(assert.strict, assert, 'assert.strict is the node-safe one too');
   // An Error passed as the message is thrown as is, like node:assert.
+  // A plain object with a string nodeName but no numeric nodeType is not a node.
+  strict.equal(isDomNode({ nodeName: 'X' }), false);
+  strict.equal(isDomNode({ nodeType: '1', nodeName: 'X' }), false);
+  strict.equal(isDomNode({ nodeType: 1, nodeName: 'X' }), true);
+  assert.deepEqual({ nodeName: 'X' }, { nodeName: 'X' });
+  assert.deepStrictEqual([{ nodeName: 'X' }], [{ nodeName: 'X' }]);
+  strict.equal(holdsNode({ a: [{ b: { nodeType: 1, nodeName: 'X' } }] }), true);
+  strict.equal(holdsNode(new Map([['a', { nodeType: 1, nodeName: 'X' }]])), false, 'only arrays and plain objects are walked');
+  const cyc = [];
+  cyc.push(cyc);
+  strict.equal(holdsNode(cyc), false, 'a cycle terminates');
+  const fake = { nodeType: 1, nodeName: 'X', attributes: [], textContent: '' };
+  // An empty message reads like no message (node also falls back to its own message for '').
+  strict.equal(caught(() => assert.equal(fake, null, '')).message, 'equal, different node: expected null, got <x>');
+  strict.equal(caught(() => assert.equal(fake, null, 'why')).message, 'why: equal, different node: expected null, got <x>');
   const boom = new Error('custom');
   strict.equal(caught(() => assert.equal({ nodeType: 1, nodeName: 'X', outerHTML: '<x>' }, null, boom)), boom);
 });
@@ -137,6 +217,20 @@ test('describeNode is bounded and never throws', () => {
   strict.equal(describeNode(null), 'null');
   strict.equal(describeNode(undefined), 'undefined');
   strict.equal(describeNode('x'.repeat(500)).length, MAXLEN_QUOTED);
+  // Clip boundaries: exactly at the cap is kept whole, one over is cut.
+  strict.equal(describeNode('x'.repeat(160)), JSON.stringify('x'.repeat(160)));
+  strict.equal(describeNode('x'.repeat(161)), JSON.stringify(`${'x'.repeat(160)}...`));
+  const withAttr = (n) => ({ nodeType: 1, nodeName: 'A', attributes: [{ name: 't', value: 'v'.repeat(n) }], textContent: '' });
+  strict.equal(describeNode(withAttr(40)), `<a t="${'v'.repeat(40)}">`);
+  strict.equal(describeNode(withAttr(41)), `<a t="${'v'.repeat(40)}...">`);
+  // Arrays and plain objects are described, bounded, and a cycle does not hang.
+  strict.equal(describeNode([1, { el: withAttr(1) }]), '[1, {el: <a t="v">}]');
+  strict.equal(describeNode(Array(500).fill(1)).length, 163);
+  const deep = { a: { b: { c: { d: { e: 1 } } } } };
+  strict.equal(describeNode(deep), '{a: {b: {c: {d: {...}}}}}');
+  const loop = { n: 1 };
+  loop.self = loop;
+  strict.ok(describeNode(loop).length <= 163);
   strict.equal(describeNode({ nodeType: 3, nodeName: '#text', textContent: 'hi' }), '#text "hi"');
   strict.equal(describeNode({ nodeType: 9, nodeName: '#document' }), '#document');
   const hostile = { nodeType: 1, nodeName: 'DIV', get attributes() { throw new Error('no'); } };

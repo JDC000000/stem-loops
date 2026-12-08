@@ -232,7 +232,7 @@ const looseEqual = (a, b) => a == b || (a !== a && b !== b); // eslint-disable-l
 
 function guardIdentityAssert(target, name, same, wantSame, operator) {
   const original = target[name];
-  if (typeof original !== 'function' || original.__domGuarded) return;
+  if (typeof original !== 'function') return;
   const guarded = function (actual, expected, message) {
     if ((isDomValue(actual) || isDomValue(expected)) && same(actual, expected) !== wantSame) {
       if (message instanceof Error) throw message;
@@ -248,7 +248,6 @@ function guardIdentityAssert(target, name, same, wantSame, operator) {
     }
     return original.apply(this, arguments);
   };
-  Object.defineProperty(guarded, '__domGuarded', { value: true });
   target[name] = guarded;
 }
 

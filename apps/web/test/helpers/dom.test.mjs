@@ -1072,6 +1072,17 @@ test('[#813] passing identity asserts on nodes still pass, and plain-value failu
       assert.ok(e.actual === 1 && e.expected === 2, 'plain values are passed through untouched');
     });
     rejectsWith(() => loose.equal(1, 2), (e) => assert.ok(e.message.split("\n")[0] === '1 == 2', `message: ${e.message}`));
+    // Loose == still means ==: a node equals its own string form, as in node:assert.
+    loose.equal(p, String(p));
+    rejectsWith(() => assert.equal(p, String(p), 's'), (e) => assert.ok(e.message.split("\n")[0] === 's'));
+    // An empty message is still the caller's message, not replaced by the default.
+    rejectsWith(() => assert.equal(p, null, ''), (e) => assert.ok(!e.message.includes('!=='), `message: ${e.message}`));
+    // Exactly 200 characters is shown whole; the ellipsis starts above 200.
+    const edge = dom.document.createElement('p');
+    edge.textContent = 'b'.repeat(193);
+    rejectsWith(() => assert.equal(edge, null, 'edge'), (e) => {
+      assert.ok(e.actual === `<p>${'b'.repeat(193)}</p>`, `actual: ${e.actual}`);
+    });
     const own = new Error('caller error');
     let caught;
     try { assert.equal(p, null, own); } catch (error) { caught = error; }

@@ -192,6 +192,41 @@ test('R11 + R10: each split chunk takes the scores of ITS OWN samples, not its n
   ]);
 });
 
+test('R11: a split chunk with NO loop row under it (the lead-in before the first loop) is unscored -> "Part 1"', () => {
+  // R8 runs the first region from 0; R10 then splits 0-60 at 30, and no row lies in 0-30.
+  const r = [30, 40, 50].map((s) => ({ section_label: 'chorus', start_sec: s, end_sec: s + 8, bpm: 120, section_confidence: 0.9 }));
+  const out = deriveSections(r, { durationSec: 60 });
+  assert.deepEqual(out, [
+    { startSec: 0, endSec: 30, label: 'chorus' },
+    { startSec: 30, endSec: 60, label: 'chorus', confidence: 0.9 },
+  ]);
+  assert.deepEqual(nameRegions(out).map((n) => n.name), ['Part 1', 'Chorus']);
+});
+
+test('R11: review #884 F1 song: the uncovered lead-in is "Part 1", never "Bridge"', () => {
+  const r = [
+    { section_label: 'bridge', start_sec: 25.264, end_sec: 41.677, bpm: 120, section_confidence: 0.62 },
+    { section_label: 'bridge', start_sec: 72.754, end_sec: 74.765, bpm: 120, section_confidence: 0.62 },
+    { section_label: 'verse', start_sec: 108.5, end_sec: 118.1, bpm: 120, section_confidence: 0.88 },
+    { section_label: 'intro', start_sec: 118.1, end_sec: 140.7, bpm: 120, section_confidence: 0.83 },
+  ];
+  const out = deriveSections(r, { durationSec: 200 });
+  assert.deepEqual(out[0], { startSec: 0, endSec: 25.264, label: 'bridge' });
+  assert.deepEqual(nameRegions(out).map((n) => n.name), ['Part 1', 'Bridge', 'Bridge', 'Verse', 'Intro']);
+});
+
+test('R11: a row overlapping a region by SNAP_SEC (0.05 s) or less does not score it (R4 float noise)', () => {
+  // The 0.05 s sliver collapses in the sweep (R4) and its overlap with 0-10 is exactly 0.05.
+  const r = [
+    { section_label: 'chorus', start_sec: 0, end_sec: 0.05, section_confidence: 0.1 },
+    { section_label: 'chorus', start_sec: 0, end_sec: 10, section_confidence: 0.9 },
+  ];
+  assert.deepEqual(deriveSections(r, { durationSec: 10 }), [{ startSec: 0, endSec: 10, label: 'chorus', confidence: 0.9 }]);
+  // One step past SNAP_SEC it does count.
+  r[0] = { ...r[0], end_sec: 0.06 };
+  assert.deepEqual(deriveSections(r, { durationSec: 10 }), [{ startSec: 0, endSec: 10, label: 'chorus', confidence: 0.1 }]);
+});
+
 test('sanitizeRegions keeps a region\'s confidence, also when it clamps the end', () => {
   const out = sanitizeRegions([{ startSec: 0, endSec: 50, label: 'chorus', confidence: 0.7 }], 40);
   assert.deepEqual(out, [{ startSec: 0, endSec: 40, label: 'chorus', confidence: 0.7 }]);

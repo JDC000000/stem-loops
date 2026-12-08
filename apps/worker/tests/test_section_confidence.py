@@ -465,7 +465,7 @@ def test_classify_energy_ties_at_lo_are_low_and_at_hi_are_high(monkeypatch):
     rms = [float(v) for v in range(101)]  # lo == 33.0, hi == 67.0 exactly (test above)
     monkeypatch.setattr(energy_classifier, "segment_rms", lambda _y, _sr, _segs: list(rms))
     labels = classify_energy(np.zeros(1), 1, [(0.0, 1.0)] * len(rms))
-    by_value = dict(zip(rms, labels))
+    by_value = dict(zip(rms, labels, strict=True))
     assert by_value[33.0] == "low"  # tie exactly at lo
     assert by_value[67.0] == "high"  # tie exactly at hi
     assert by_value[32.0] == "low" and by_value[34.0] == "mid"

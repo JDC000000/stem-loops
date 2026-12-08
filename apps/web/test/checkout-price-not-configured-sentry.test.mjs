@@ -149,7 +149,10 @@ test('fingerprint is per env var and stable across requests', async () => {
 });
 
 test('an envName that is not a STRIPE_PRICE_* name is reported as unknown (bounded tag, no echo)', async () => {
-  for (const bad of ['price_1AbcPasted', 'STRIPE_SECRET_KEY', 'stripe_price_pro', '', 42, undefined]) {
+  for (const bad of [
+    'price_1AbcPasted', 'STRIPE_SECRET_KEY', 'stripe_price_pro', '', 42, undefined,
+    'STRIPE_PRICE_PRO_MONTHLY=price_1Pasted', 'x STRIPE_PRICE_PRO_MONTHLY', 'STRIPE_PRICE_' + 'A'.repeat(41),
+  ]) {
     globalThis.__pureLibsSentry = [];
     const e = priceErr('x');
     e.envName = bad;

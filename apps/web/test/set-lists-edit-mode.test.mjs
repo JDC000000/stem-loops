@@ -1234,3 +1234,111 @@ test('#798 unmounted after a hide that sent a take-out: the page shown again doe
     }
   });
 });
+
+// Review of #860 (opus FAIL 86): shown again after a hide that sent the take-out, the list must
+// not reload before that keepalive DELETE settles, or a GET served first brings the song back.
+const hiddenShownWithHeldDelete = async (deleteStatus, check) => {
+  await withDom(async (dom) => {
+    const g = gate();
+    const f = stubServer(items3(), { hold: { DELETE: g.promise }, deleteStatus });
+    const t = timers();
+    const gets = () => f.calls.filter((c) => c.method === 'GET').length;
+    try {
+      await dom.mount(React.createElement(SetListView, { id: LIST, schedule: t.schedule }));
+      await dom.act();
+      await dom.act(() => edit(dom).click());
+      await dom.act(() => rows(dom)[0].querySelector('[data-remove]').click());
+      await dom.act(() => setVisibility(dom, 'hidden'));
+      assert.equal(deletes(f).length, 1);
+      assert.equal(dom.find('[data-testid="set-undo"]'), null);
+      assert.equal(
+        dom.find('[data-testid="set-notice"]').textContent,
+        'Took Wonderwall out of this list. The song is still in your library.',
+        'the status line says why Undo went',
+      );
+      const before = gets();
+      await dom.act(() => setVisibility(dom, 'visible'));
+      await dom.act();
+      await dom.act();
+      assert.equal(gets(), before, 'no reload while the DELETE is still in flight');
+      assert.deepEqual(rows(dom).map((r) => r.dataset.item), [ID(1), ID(2)], 'the song does not come back meanwhile');
+      await dom.act(() => g.open());
+      await dom.act();
+      assert.equal(gets(), before + 1, 'one reload once the DELETE has settled');
+      await check(dom);
+    } finally {
+      f.restore();
+      await dom.unmountAll();
+    }
+  });
+};
+
+test('#798 review: shown again while the hide-sent DELETE is held: no reload until it lands; then the song stays out', async () => {
+  await hiddenShownWithHeldDelete(200, async (dom) => {
+    assert.deepEqual(rows(dom).map((r) => r.dataset.item), [ID(1), ID(2)]);
+    assert.equal(dom.find('[data-testid="set-notice"]').textContent, 'Took Wonderwall out of this list. The song is still in your library.');
+  });
+});
+
+test('#798 review: shown again while the hide-sent DELETE is held and then refused: the song comes back and the error shows', async () => {
+  await hiddenShownWithHeldDelete(500, async (dom) => {
+    assert.deepEqual(rows(dom).map((r) => r.dataset.item), [ID(0), ID(1), ID(2)]);
+    assert.equal(dom.find('[data-testid="set-notice"]').textContent, 'We could not take that song out. Please try again.');
+  });
+});
+
+test('#798 review: a bfcache restore while the pagehide DELETE is held waits for it, then reloads once', async () => {
+  await withDom(async (dom) => {
+    const g = gate();
+    const f = stubServer(items3(), { hold: { DELETE: g.promise } });
+    const t = timers();
+    const gets = () => f.calls.filter((c) => c.method === 'GET').length;
+    try {
+      await dom.mount(React.createElement(SetListView, { id: LIST, schedule: t.schedule }));
+      await dom.act();
+      await dom.act(() => edit(dom).click());
+      await dom.act(() => rows(dom)[0].querySelector('[data-remove]').click());
+      await dom.act(() => dom.window.dispatchEvent(new dom.window.Event('pagehide')));
+      const before = gets();
+      const ev = new dom.window.Event('pageshow');
+      Object.defineProperty(ev, 'persisted', { value: true });
+      await dom.act(() => dom.window.dispatchEvent(ev));
+      await dom.act();
+      assert.equal(gets(), before, 'no reload while the DELETE is in flight');
+      await dom.act(() => g.open());
+      await dom.act();
+      assert.equal(gets(), before + 1);
+      assert.deepEqual(rows(dom).map((r) => r.dataset.item), [ID(1), ID(2)]);
+    } finally {
+      f.restore();
+      await dom.unmountAll();
+    }
+  });
+});
+
+test('#798 review: an Undo tap ignored inside the guard says so; a deliberate tap then puts the song back', async () => {
+  await withDom(async (dom) => {
+    const f = stubServer(items3());
+    const t = timers();
+    try {
+      await withNow(5_000_000, async (advance) => {
+        await dom.mount(React.createElement(SetListView, { id: LIST, schedule: t.schedule }));
+        await dom.act();
+        await dom.act(() => edit(dom).click());
+        await dom.act(() => click(dom, rows(dom)[1].querySelector('[data-remove]'), 1));
+        assert.equal(dom.find('[data-testid="set-notice"]').textContent, '');
+        advance(UNDO_REPEAT_GUARD_MS - 1);
+        await dom.act(() => click(dom, dom.find('[data-testid="set-undo"]'), 1));
+        assert.equal(dom.find('[data-testid="set-notice"]').textContent, 'Tap Undo again to put Creep back.');
+        assert.equal(dom.find('[data-testid="set-item-removed"]').dataset.item, ID(1));
+        advance(1);
+        await dom.act(() => click(dom, dom.find('[data-testid="set-undo"]'), 1));
+        assert.equal(dom.find('[data-testid="set-notice"]').textContent, 'Put Creep back.');
+        assert.equal(dom.find('[data-testid="set-item-removed"]'), null);
+      });
+    } finally {
+      f.restore();
+      await dom.unmountAll();
+    }
+  });
+});

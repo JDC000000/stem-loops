@@ -322,22 +322,192 @@ T('PG row 14: an out-of-order read with an EARLIER period_end does NOT reset job
   }
 });
 
-T('PG row 14: an earlier period_end must not REWIND the stored period (else the current period resets twice)', async () => {
-  // FINDING (product code, not fixed here): the upsert writes
-  // period_start/period_end = EXCLUDED.* unconditionally. Only jobs_used is
-  // guarded. So an older read moves the stored period BACK to P0, and the
-  // next ordinary P1 event then sees "stored period_end < new period_end" and
-  // resets jobs_used a second time inside the same paid period. The rewound
-  // period_end (P0.end is in the past) also makes the row read as expired
-  // until that next event. Reachable only when Stripe's retrieve returns an
-  // older period than one already applied (the route re-reads on every
-  // event), so it is narrow, but nothing in the SQL prevents it.
-  // `todo`: runs, and reports instead of failing, until the product is fixed.
+T('PG row 14 (#840): an earlier period_end does not REWIND the stored period, so the current period never resets twice', async () => {
+  // Was a `todo` (#839): the upsert wrote period_start/period_end =
+  // EXCLUDED.* unconditionally, so an older read moved the stored period BACK
+  // to P0 and the next ordinary P1 event reset jobs_used a second time (7 -> 0)
+  // inside the same paid period. Fixed in #840: the period only moves forward.
+  // Both entry points (the route re-reads Stripe on every event).
+  for (const kind of ['customer.subscription.updated', 'invoice.paid']) {
+    await subscribedInP1(7);
+    const stale = kind === 'invoice.paid'
+      ? envelope(kind, invoice({ id: 'in_rq_rewind', billing_reason: 'subscription_cycle' }))
+      : envelope(kind, subIn(P0));
+    await deliverWith(subIn(P0), stale);
+    assert.deepEqual(await ent(), rowFor(P1, 7), `${kind}: a stale P0 read leaves period P1 and the count in place`);
+    await deliverWith(subIn(P1), envelope('customer.subscription.updated', subIn(P1)));
+    assert.deepEqual(await ent(), rowFor(P1, 7), `${kind}: P1 -> (stale P0) -> P1 must leave the P1 count alone`);
+  }
+});
+
+T('PG row 14 (#840): a stale read followed by the real renewal resets exactly once', async () => {
   await subscribedInP1(7);
   await deliverWith(subIn(P0), envelope('customer.subscription.updated', subIn(P0)));
+  assert.deepEqual(await ent(), rowFor(P1, 7), 'the stale read is a no-op');
+  await deliverWith(subIn(P2), envelope('invoice.paid', invoice({ id: 'in_rq_stale_then_real', billing_reason: 'subscription_cycle' })));
+  assert.deepEqual(await ent(), rowFor(P2, 0), 'the real renewal resets once and moves to P2');
+  await setUsed(3);
+  // The rest of the renewal, a redelivery and a second stale read: none resets.
+  await deliverWith(subIn(P2), envelope('customer.subscription.updated', subIn(P2)));
+  await deliverWith(subIn(P2), envelope('invoice.paid', invoice({ id: 'in_rq_stale_then_real', billing_reason: 'subscription_cycle' })));
   await deliverWith(subIn(P1), envelope('customer.subscription.updated', subIn(P1)));
-  assert.deepEqual(await ent(), rowFor(P1, 7), 'P1 -> (stale P0) -> P1 must leave the P1 count alone');
-}, { todo: 'product: upsertEntitlementFromSubscription rewinds period_end on an older read (issue #840)' });
+  await deliverWith(subIn(P2), envelope('customer.subscription.updated', subIn(P2)));
+  assert.deepEqual(await ent(), rowFor(P2, 3), 'P2 keeps the 3 songs used since its one reset');
+});
+
+T('PG row 14 (#840): out-of-order events: a late P1 event after the P2 renewal neither rewinds nor re-resets', async () => {
+  // Stripe does not order deliveries: the P2 renewal lands first, then an
+  // older P1 event whose re-read still reports P1 (a stale retrieve), then a
+  // current P2 event.
+  for (const late of ['customer.subscription.updated', 'invoice.paid']) {
+    await subscribedInP1(7);
+    await deliverWith(subIn(P2), envelope('customer.subscription.updated', subIn(P2)));
+    assert.deepEqual(await ent(), rowFor(P2, 0), `${late}: the renewal resets`);
+    await setUsed(4);
+    const evt = late === 'invoice.paid'
+      ? envelope(late, invoice({ id: 'in_rq_late_p1', billing_reason: 'subscription_create' }))
+      : envelope(late, subIn(P1));
+    await deliverWith(subIn(P1), evt);
+    assert.deepEqual(await ent(), rowFor(P2, 4), `${late}: the late P1 event keeps P2 and the count`);
+    await deliverWith(subIn(P2), envelope('invoice.paid', invoice({ id: 'in_rq_after_late', billing_reason: 'subscription_cycle' })));
+    assert.deepEqual(await ent(), rowFor(P2, 4), `${late}: the next P2 event does not reset a second time`);
+  }
+});
+
+T('PG row 14 (#840): an EQUAL period_end is a no-op for the period (even with a different period_start) and the count', async () => {
+  // period_start and period_end move together, only on a strictly later end.
+  await subscribedInP1(7);
+  const sameEnd = { start: P1.start + 3600, end: P1.end };
+  await deliverWith(subIn(sameEnd), envelope('customer.subscription.updated', subIn(sameEnd)));
+  assert.deepEqual(await ent(), rowFor(P1, 7), 'same period_end: stored period and count unchanged');
+  const earlierEnd = { start: P1.start + 7200, end: P1.end - 1 };
+  await deliverWith(subIn(earlierEnd), envelope('customer.subscription.updated', subIn(earlierEnd)));
+  assert.deepEqual(await ent(), rowFor(P1, 7), 'earlier period_end with a later start: still no move');
+});
+
+T('PG row 14 (#840): a genuine new period resets once and moves both period columns', async () => {
+  await subscribedInP1(7);
+  const next = { start: P1.end, end: P1.end + 31 * DAY };
+  await deliverWith(subIn(next), envelope('customer.subscription.updated', subIn(next)));
+  assert.deepEqual(await ent(), rowFor(next, 0));
+  await setUsed(2);
+  await deliverWith(subIn(next), envelope('customer.subscription.updated', subIn(next)));
+  assert.deepEqual(await ent(), rowFor(next, 2), 'the same new period again does not reset');
+});
+
+// A subscription item with no current_period_start/end: Stripe gave no period
+// (stripe.ts maps a missing field to null). The route falls back to
+// [now, now + 30d), which is only fit to seed a missing row.
+const NOPERIOD = { start: undefined, end: undefined };
+
+T('PG row 14 (#856 R1b): an event with NO period from Stripe keeps the stored period and count (both entry points, repeated)', async () => {
+  // Before R1b the now + 30d fallback was always "later" than the stored end:
+  // every such event reset jobs_used and pushed period_end out (reviewer repro).
+  for (const kind of ['customer.subscription.updated', 'invoice.paid']) {
+    await subscribedInP1(7);
+    const evt = (i) => kind === 'invoice.paid'
+      ? envelope(kind, invoice({ id: 'in_rq_noperiod_' + i, billing_reason: 'subscription_cycle' }))
+      : envelope(kind, subIn(NOPERIOD));
+    await deliverWith(subIn(NOPERIOD), evt(1));
+    assert.deepEqual(await ent(), rowFor(P1, 7), `${kind}: first no-period event is a no-op`);
+    await deliverWith(subIn(NOPERIOD), evt(1));
+    assert.deepEqual(await ent(), rowFor(P1, 7), `${kind}: a redelivery too`);
+    await setUsed(5);
+    await deliverWith(subIn(NOPERIOD), evt(2));
+    await deliverWith(subIn(NOPERIOD), evt(3));
+    assert.deepEqual(await ent(), rowFor(P1, 5), `${kind}: repeated no-period events: zero extra resets, period unchanged`);
+  }
+});
+
+T('PG row 14 (#856 R1b): a period_start with NO period_end is still "no period": no reset, no move', async () => {
+  // periodKnown keys on the END (the column the reset compares), not the start.
+  await subscribedInP1(7);
+  const startOnly = { start: P2.start, end: undefined };
+  await deliverWith(subIn(startOnly), envelope('customer.subscription.updated', subIn(startOnly)));
+  assert.deepEqual(await ent(), rowFor(P1, 7));
+});
+
+const computedAt = async (uid = user) =>
+  (await admin.query('SELECT computed_at FROM entitlements WHERE user_id = $1', [uid])).rows[0].computed_at.getTime();
+/** A no-period event of `kind`, for the subscription as `sub` (both entry points). */
+const noPeriodEvt = (kind, sub, id) => kind === 'invoice.paid'
+  ? envelope(kind, invoice({ id, billing_reason: 'subscription_update' }))
+  : envelope(kind, sub);
+
+T('PG row 14 (#856 R2): a plan change on a no-period event still lands (up and down); period, count kept; computed_at refreshed', async () => {
+  // Only the period/reset is gated on a known period; plan_code is not.
+  for (const kind of ['customer.subscription.updated', 'invoice.paid']) {
+    await subscribedInP1(7);
+    await admin.query(`UPDATE entitlements SET computed_at = now() - interval '1 day' WHERE user_id = $1`, [user]);
+    const before_ = await computedAt();
+    const studio = subIn(NOPERIOD, {}, PRICE.studio);
+    await deliverWith(studio, noPeriodEvt(kind, studio, 'in_rq_np_up'));
+    assert.deepEqual(await ent(), rowFor(P1, 7, 'studio'), `${kind}: upgrade on a no-period event`);
+    assert.ok(await computedAt() > before_, `${kind}: computed_at refreshed`);
+    const pro = subIn(NOPERIOD);
+    await deliverWith(pro, noPeriodEvt(kind, pro, 'in_rq_np_down'));
+    assert.deepEqual(await ent(), rowFor(P1, 7, 'pro'), `${kind}: downgrade on a no-period event`);
+  }
+});
+
+T('PG row 14 (#856 R2): an END-only renewal (period_start missing) advances once, with a sane derived start', async () => {
+  // periodKnown keys on the end alone: a later end with no start is a real
+  // renewal. The start falls back to now(), which must sit inside the new
+  // period (CHECK period_start < period_end) and after the old start.
+  const endOnly = { start: undefined, end: P2.end };
+  for (const kind of ['customer.subscription.updated', 'invoice.paid']) {
+    await subscribedInP1(7);
+    const t0 = Date.now();
+    const evt = kind === 'invoice.paid'
+      ? envelope(kind, invoice({ id: 'in_rq_endonly', billing_reason: 'subscription_cycle' }))
+      : envelope(kind, subIn(endOnly));
+    await deliverWith(subIn(endOnly), evt);
+    const r = await ent();
+    const t1 = Date.now();
+    assert.equal(r.period_end, ms(P2.end), `${kind}: period_end moved to P2`);
+    assert.equal(r.jobs_used, 0, `${kind}: one reset`);
+    assert.equal(r.plan_code, 'pro');
+    assert.ok(r.period_start >= t0 - 5000 && r.period_start <= t1 + 5000,
+      `${kind}: derived period_start is the delivery time, got ${new Date(r.period_start).toISOString()}`);
+    assert.ok(r.period_start > ms(P1.start) && r.period_start < r.period_end, `${kind}: start inside the new period`);
+    await setUsed(4);
+    await deliverWith(subIn(endOnly), evt); // repeat
+    assert.deepEqual(await ent(), { ...r, jobs_used: 4 }, `${kind}: a repeat neither resets nor moves the period`);
+  }
+});
+
+T('PG row 14 (#856 R2): a later period whose end is already in the past still advances (late delivery after a long gap)', async () => {
+  // The gate is "known and later than stored", not "in the future".
+  await subscribedInP1(7);
+  await admin.query(
+    `UPDATE entitlements SET period_start = to_timestamp($2), period_end = to_timestamp($3) WHERE user_id = $1`,
+    [user, P0.start - 60 * DAY, P0.start - 30 * DAY]);
+  await deliverWith(subIn(P0), envelope('customer.subscription.updated', subIn(P0)));
+  assert.deepEqual(await ent(), rowFor(P0, 0));
+});
+
+T('PG row 14 (#856 R1b): a real renewal after no-period events resets exactly once', async () => {
+  await subscribedInP1(7);
+  await deliverWith(subIn(NOPERIOD), envelope('customer.subscription.updated', subIn(NOPERIOD)));
+  assert.deepEqual(await ent(), rowFor(P1, 7));
+  await deliverWith(subIn(P2), envelope('invoice.paid', invoice({ id: 'in_rq_after_noperiod', billing_reason: 'subscription_cycle' })));
+  assert.deepEqual(await ent(), rowFor(P2, 0), 'the real P2 renewal resets once');
+  await setUsed(3);
+  await deliverWith(subIn(NOPERIOD), envelope('customer.subscription.updated', subIn(NOPERIOD)));
+  await deliverWith(subIn(P2), envelope('customer.subscription.updated', subIn(P2)));
+  assert.deepEqual(await ent(), rowFor(P2, 3), 'neither a later no-period event nor the rest of the renewal resets again');
+});
+
+T('PG row 14 (#856 R1b): with no row yet, a no-period event still seeds one from the fallback (INSERT arm)', async () => {
+  await fresh();
+  await admin.query('DELETE FROM entitlements WHERE user_id = $1', [user]);
+  const t0 = Date.now();
+  await deliverWith(subIn(NOPERIOD), envelope('customer.subscription.created', subIn(NOPERIOD)));
+  const r = await ent();
+  assert.equal(r.plan_code, 'pro');
+  assert.equal(r.jobs_used, 0);
+  assert.ok(Math.abs(r.period_end - (t0 + 30 * DAY * 1000)) < 120000, 'period_end is the now + 30d fallback');
+});
 
 T('PG row 14: a past_due or incomplete subscription reporting a later period does NOT reset or move the period', async () => {
   // Unpaid: the renewal has not been paid for, so it grants no new allowance.

@@ -169,6 +169,8 @@ function dbStub() {
     export const db = {
       query: async (text) => {
         globalThis.__calls.push({ fn: 'db.query', sql: text });
+        // #645: the pre-admission jobId lookup finds no existing job.
+        if (/^\\s*SELECT user_id, status FROM jobs WHERE id = \\$1/.test(text)) return { rows: [], rowCount: 0 };
         // Any insert claiming it was atomic with the rate-limit check must
         // see 1 row inserted so the route returns 201 on the happy path.
         return { rows: [{ id: 'row-ok' }], rowCount: 1 };
@@ -395,6 +397,8 @@ function dbStubTxFailsInsert({ insertRowCount = 0 } = {}) {
     export const db = {
       query: async (text) => {
         globalThis.__calls.push({ fn: 'db.query', sql: text });
+        // #645: the pre-admission jobId lookup finds no existing job.
+        if (/^\\s*SELECT user_id, status FROM jobs WHERE id = \\$1/.test(text)) return { rows: [], rowCount: 0 };
         return { rows: [{ id: 'row-ok' }], rowCount: 1 };
       },
       tx: async (fn) => {

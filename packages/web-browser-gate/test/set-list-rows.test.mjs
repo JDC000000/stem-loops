@@ -316,8 +316,11 @@ test('#7 @ 320x568: Rename and Edit/Done wrap at 200 % page zoom; a long unbroke
     if (!rm.undoInRow) f.push('Undo sticks out of the Removed row');
     if (rm.docOver > 0) f.push(`with the long Removed row the page scrolls sideways by ${rm.docOver}px`);
 
-    // C3: Undo, Done, then 200 % page zoom in read mode.
-    await page.locator('[data-testid="set-undo"]').click();
+    // C3: Undo, Done, then 200 % page zoom in read mode. Undo by keyboard: a pointer tap on Undo
+    // within UNDO_REPEAT_GUARD_MS of × is held as the tail of a double tap (#798).
+    await page.focus('[data-testid="set-undo"]');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('[data-testid="set-undo"]', { state: 'detached', timeout: 5000 });
     await page.focus('[data-testid="set-edit"]');
     await page.keyboard.press('Enter');
     await page.waitForSelector('[data-testid="set-drag"]', { state: 'detached', timeout: 5000 });

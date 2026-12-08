@@ -180,6 +180,27 @@ export async function POST(request: NextRequest) {
       const uStems = Array.isArray(stems) && stems.length ? stems : DEFAULT_STEMS;
       const filenameTrim = typeof filename === 'string' ? filename.slice(0, 255) : null;
 
+      // #645 / #640: a retry of a job that already committed (the client lost the first
+      // response and sent the same jobId again) is answered from the row BEFORE the entitlement,
+      // burst, quota and admission checks, none of which this request should be counted against:
+      // the job was admitted and charged once, and a caller now at a cap (or out of credits
+      // because of that very job) must still get it back. Same owner check as the 23505 handler
+      // below (#644), which stays for two retries racing past this read.
+      const prior = await db.query(
+        'SELECT user_id, status FROM jobs WHERE id = $1',
+        [jobId],
+      );
+      const priorRow = prior.rows[0];
+      if (priorRow) {
+        if (priorRow.user_id === user.user_id) {
+          return NextResponse.json({ id: jobId, status: priorRow.status }, { status: 200 });
+        }
+        return NextResponse.json(
+          { error_code: 'UPLOAD_INVALID', message: 'Missing or invalid upload reference.' },
+          { status: 400 },
+        );
+      }
+
       // §1.2a: upload is NOT the trial path — it's credits/paid. For authed
       // users enforce the upload entitlement (Pro/Studio quota, or credits
       // for free-tier) BEFORE spending Replicate budget.

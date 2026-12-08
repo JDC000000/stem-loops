@@ -204,8 +204,20 @@ export const QUEUED_STALL_MS = Math.max(
  *              as a failed poll and takes the ordinary retry / "can't get an update" path.
  * Before #800 the page waited for three 404s (~8 s) and then offered "Sign in again" to
  * people who were already signed in.
+ *
+ * ONE RE-CHECK BEFORE "ISN'T AVAILABLE" (#870 review N1). The route answers 404 whenever
+ * its own `getUser()` comes back null, and `getUser()` turns ANY Supabase auth error into
+ * null. So one transient auth failure on the job poll, followed by a probe that succeeds,
+ * looked exactly like "gone or not yours" — and the owner's own running song said "This
+ * song isn't available" and stopped polling. A live-session 404 is now re-polled ONCE,
+ * after NOT_AVAILABLE_RECHECK_MS (and re-probed, like any signed-in 404); only a second
+ * live-session 404 in a row shows the panel. Gone and not-yours still take the identical
+ * path (2 polls + 2 probes), and a signed-out page still never probes.
  */
 export const SESSION_PROBE_URL = '/api/auth/me';
+
+/** The wait before re-polling a signed-in, live-session 404 once (see above). */
+export const NOT_AVAILABLE_RECHECK_MS = 1000;
 
 export type SessionProbe =
   | { readonly kind: 'live' }
@@ -279,6 +291,11 @@ export type PollStep =
    */
   | { readonly action: 'notAvailable'; readonly failures: number }
   /**
+   * The FIRST signed-in 404 with a live session: it may be the route's own auth call
+   * failing for a moment, so ask once more after NOT_AVAILABLE_RECHECK_MS, claiming nothing.
+   */
+  | { readonly action: 'recheck'; readonly failures: number }
+  /**
    * A signed-in 404 and the session probe says there is NO session: offer sign-in and
    * keep asking slowly (the job may still be running behind the lapsed session).
    */
@@ -311,10 +328,12 @@ export function nextPollStep(
   clientNowMs: number,
   signedIn = false,
   session: SessionProbe = { kind: 'unknown', status: null },
+  /** True when the previous step was `recheck`: this is the second live-session 404 in a row. */
+  rechecked = false,
 ): PollStep {
   if (outcome.kind === 'missing') {
     if (!signedIn) return { action: 'missing', failures: 0 };
-    if (session.kind === 'live') return { action: 'notAvailable', failures: 0 };
+    if (session.kind === 'live') return { action: rechecked ? 'notAvailable' : 'recheck', failures: 0 };
     if (session.kind === 'missing') return { action: 'sessionLapsed', failures: 0 };
     // The probe failed: we know nothing about the session, so this is a failed poll.
     outcome = { kind: 'error', status: session.status };

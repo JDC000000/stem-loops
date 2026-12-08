@@ -14,6 +14,7 @@ import {
   QUEUED_STALL_MS,
   SESSION_PROBE_URL,
   readSessionProbe,
+  NOT_AVAILABLE_RECHECK_MS,
   SLOW_POLL_MS,
   jobStall,
   nextPollStep,
@@ -275,11 +276,21 @@ test('readSessionProbe: 200 live, 401 missing, anything else unknown with its st
   assert.deepEqual(readSessionProbe({ status: 500 }), { kind: 'unknown', status: 500 });
   assert.deepEqual(readSessionProbe({ status: 204 }), { kind: 'unknown', status: 204 });
 });
-test('signed in + 404 + live session: notAvailable at the FIRST 404, failures reset', () => {
-  assert.deepEqual(nextPollStep(MISSING, 3, NOW, true, LIVE), { action: 'notAvailable', failures: 0 });
+test('signed in + 404 + live session: the FIRST is a recheck (claims nothing), the SECOND is notAvailable (#870 N1)', () => {
+  assert.equal(NOT_AVAILABLE_RECHECK_MS, 1000);
+  assert.deepEqual(nextPollStep(MISSING, 3, NOW, true, LIVE), { action: 'recheck', failures: 0 });
+  // The default for `rechecked` is false: a lone live 404 never shows the panel.
+  assert.deepEqual(nextPollStep(MISSING, 0, NOW, true, LIVE, false), { action: 'recheck', failures: 0 });
+  assert.deepEqual(nextPollStep(MISSING, 3, NOW, true, LIVE, true), { action: 'notAvailable', failures: 0 });
 });
-test('signed in + 404 + no session: sessionLapsed at the FIRST 404, failures reset', () => {
+test('signed in + 404 + no session: sessionLapsed at the FIRST 404, failures reset, rechecked or not', () => {
   assert.deepEqual(nextPollStep(MISSING, 3, NOW, true, NO_SESSION), { action: 'sessionLapsed', failures: 0 });
+  assert.deepEqual(nextPollStep(MISSING, 3, NOW, true, NO_SESSION, true), { action: 'sessionLapsed', failures: 0 });
+});
+test('rechecked only matters for a live-session 404: signed out stays missing, a job is still a job', () => {
+  assert.deepEqual(nextPollStep(MISSING, 0, NOW, false, LIVE, true), { action: 'missing', failures: 0 });
+  assert.equal(nextPollStep(okJob({ status: 'separating', updated_at: ago(0) }), 0, NOW, true, LIVE, true).action, 'continue');
+  assert.equal(nextPollStep(MISSING, 0, NOW, true, { kind: 'unknown', status: 503 }, true).action, 'retry');
 });
 test('signed in + 404 + probe failed: a failed poll (retry, then unreachable), never a sign-in claim', () => {
   assert.deepEqual(nextPollStep(MISSING, 0, NOW, true, { kind: 'unknown', status: 503 }), {

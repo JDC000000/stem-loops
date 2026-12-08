@@ -486,3 +486,50 @@ def test_redact_glued_and_multiple_keys(monkeypatch):
 def test_redact_strips_whitespace_around_env_key(monkeypatch):
     monkeypatch.setenv("STRIPE_SECRET_KEY", "sk_test_FakeKey123\n")
     assert "sk_test_FakeKey123" not in cpp._redact("hdr 'Bearer sk_test_FakeKey123\\n'")
+
+
+# --- PR #857 R1 (sonnet, non-blocking): broader key shapes are redacted --------
+
+
+@pytest.mark.parametrize(
+    "leak",
+    [
+        "sk_test_" + "OtherKey99",  # a test key that is not the env key
+        "rk_test_" + "OtherKey99",
+        "SK_LIVE_" + "Upper12",  # uppercase
+        "RK_LIVE_" + "Upper12",
+        "Sk_Test_" + "Mixed12",  # mixed case
+    ],
+)
+def test_redact_other_test_keys_and_any_case(monkeypatch, leak):
+    monkeypatch.setenv("STRIPE_SECRET_KEY", "sk_test_EnvKey000")
+    out = cpp._redact(f"err: key {leak} rejected")
+    assert leak not in out
+    assert leak[8:] not in out, "the key body must not survive"
+    assert out == "err: key [redacted] rejected"
+
+
+@pytest.mark.parametrize("bare", ["sk_live_", "rk_live_", "sk_test_", "SK_LIVE_"])
+def test_redact_bare_prefix_with_no_body(monkeypatch, bare):
+    monkeypatch.delenv("STRIPE_SECRET_KEY", raising=False)
+    assert cpp._redact(f"got '{bare}' then") == "got '[redacted]' then"
+
+
+def test_redact_strips_whitespace_around_an_opaque_env_key(monkeypatch):
+    # An env key the key-shape regex cannot see, so only the .strip() protects it.
+    monkeypatch.setenv("STRIPE_SECRET_KEY", "OpaqueFake" + "Key123\n")
+    assert "OpaqueFakeKey123" not in cpp._redact("hdr 'Bearer OpaqueFakeKey123'")
+
+
+def test_lookup_error_redacts_a_different_test_key(monkeypatch, capsys):
+    other = "rk_test_" + "NotTheEnvKey1"
+    with mock.patch("stripe.Price.retrieve", side_effect=RuntimeError(f"bad {other}")):
+        assert cpp.main([]) == 2
+    err = capsys.readouterr().err
+    assert other not in err and "[redacted]" in err
+
+
+def test_redact_leaves_ordinary_text_alone(monkeypatch):
+    monkeypatch.setenv("STRIPE_SECRET_KEY", "sk_test_EnvKey000")
+    text = "credits_60 price_60 1200 cad inclusive OK task_list skip_test"
+    assert cpp._redact(text) == text

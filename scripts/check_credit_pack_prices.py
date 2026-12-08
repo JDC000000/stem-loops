@@ -12,7 +12,8 @@ A missing or other tax_behavior is drift (exit 1), the same fail-closed way
 scripts/check_plan_prices.py treats the Pro and Studio prices.
 
 Every message that can carry text from Stripe, the DB or an exception goes
-through _redact(), which strips the secret key (and any live key) first.
+through _redact(), which strips the secret key, and any Stripe secret or
+restricted key, live or test, any case, first.
 
 Expected-price source (--source):
   migration (default)  parse the seed INSERT in migration 020. This is the
@@ -104,13 +105,20 @@ def _get(obj, key):
 
 
 def _redact(text: str) -> str:
-    """Strip the key (and any live key) from text we are about to print: an
-    exception message may echo it back, and this output gets pasted. Same rule
-    as scripts/check_plan_prices.py."""
+    """Strip the key, and any Stripe key, from text we are about to print: an
+    exception message may echo it back, and this output gets pasted.
+
+    The env key goes first (stripped: a secret pasted with a trailing newline
+    must still match). Then every sk_/rk_ live/test key, in any case and glued
+    to any prefix, including a bare "sk_live_" with no body (PR #857 R1,
+    sonnet). A broader rule than scripts/check_plan_prices.py, on purpose."""
     key = (os.environ.get("STRIPE_SECRET_KEY") or "").strip()
     if key:
         text = text.replace(key, "[redacted]")
-    return re.sub(r"[sr]k_live_[A-Za-z0-9_]+", "[redacted]", text)
+    return _KEY_RE.sub("[redacted]", text)
+
+
+_KEY_RE = re.compile(r"(?i)[sr]k_(?:live|test)_\w*")
 
 
 def problems(expected_cents: int, amount, cur, tax) -> list[str]:

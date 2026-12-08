@@ -168,7 +168,8 @@ globalThis.fetch = async (url) => {
   const isProbe = String(url) === SESSION_PROBE_URL;
   const n = (isProbe ? probes : fetches).length + 1;
   (isProbe ? probes : fetches).push(String(url));
-  const a = isProbe ? sessionAnswer(n, clockRef.now) : answer(n, clockRef.now);
+  // Awaited, so a test can hold the session probe open (a Promise answer).
+  const a = await (isProbe ? sessionAnswer(n, clockRef.now) : answer(n, clockRef.now));
   if (a instanceof Error) throw a;
   const status = a.status ?? 200;
   return {
@@ -859,6 +860,64 @@ test('default props: stalled, then a signed-in 404 with no session: lapsed panel
     },
     {},
     NO_SESSION,
+  );
+});
+
+test('default props: a new id whose job is gone replaces a finished song with "not available", not its player', async () => {
+  await drive(
+    () => ({ body: job('done') }),
+    async (p) => {
+      assert.ok(p.has(PLAYER), 'setup: player should be up');
+      p.serve(NF);
+      await p.dom.rerender(p.host, React.createElement(JobView, { id: 'job-poll-2' }));
+      await p.settle();
+      assert.ok(p.has(NOT_AVAILABLE), 'no "not available" for the new id');
+      assert.equal(p.has(PLAYER), false, "the previous song's player stayed up over a gone one");
+    },
+    {},
+    LIVE,
+  );
+});
+
+test('default props: "not available" retracts a stale unreachable panel, so a new id\'s first 5xx does not show it', async () => {
+  await drive(
+    NF,
+    async (p) => {
+      for (let i = 1; i < MAX_CONSECUTIVE_FAILURES; i++) await p.advance(BACKOFF_POLL_MS);
+      assert.ok(p.has(UNREACHABLE), 'setup: unreachable panel should be up');
+      p.session(LIVE);
+      await p.advance(SLOW_POLL_MS);
+      assert.ok(p.has(NOT_AVAILABLE), 'setup: not-available panel should be up');
+      p.serve(() => ({ status: 500 }));
+      await p.dom.rerender(p.host, React.createElement(JobView, { id: 'job-poll-2' }));
+      await p.settle();
+      assert.equal(p.has(UNREACHABLE), false, 'one 5xx on a new id brought back the stale unreachable panel');
+    },
+    {},
+    () => ({ status: 503 }),
+  );
+});
+
+test('default props: a probe that answers after the page moved to another id changes nothing', async () => {
+  let release;
+  const held = new Promise((r) => {
+    release = r;
+  });
+  await drive(
+    NF,
+    async (p) => {
+      assert.equal(p.probeCount, 1, 'setup: the probe should be in flight');
+      p.serve(() => ({ body: job('separating', { id: 'job-poll-2' }) }));
+      await p.dom.rerender(p.host, React.createElement(JobView, { id: 'job-poll-2' }));
+      await p.settle();
+      assert.ok(p.has(PROGRESS), 'setup: the new id should show progress');
+      release(LIVE());
+      await p.settle();
+      assert.equal(p.has(NOT_AVAILABLE), false, "the old id's late probe put 'not available' over the new song");
+      assert.ok(p.has(PROGRESS));
+    },
+    {},
+    () => held,
   );
 });
 

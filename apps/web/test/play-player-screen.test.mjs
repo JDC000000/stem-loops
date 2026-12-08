@@ -158,7 +158,7 @@ test('P1.1: the notice bar sits at the top of the stage; error > degraded > load
   assert.doesNotMatch(ssr(), /player-notice/, 'nothing to say, no bar');
 });
 
-const LIGHT_SENTENCE = 'This device gets lighter audio, so it can sound a little less bright.';
+const LIGHT_SENTENCE = 'Lighter audio here.';
 const DETECTED = 'Tempo and key are detected automatically and can be off.';
 async function openSongInfo(dom) {
   await dom.act(() => dom.find('[data-testid="player-more"]').click());

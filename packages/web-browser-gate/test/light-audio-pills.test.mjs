@@ -11,9 +11,9 @@
 //     notice bar (and, below 600px tall, the pills step aside as before);
 //   * Song info (design D14): two short paragraphs (the detected-facts caveat
 //     with the short phone clause, then the trim note), no title or BPM/key, no
-//     plan sentence, no "mono" or "kHz", each paragraph short (at most four
-//     wrapped rows at 320 px), and the sheet's text and Rename parts button on
-//     screen at 320x568.
+//     plan sentence, no "mono" or "kHz", each paragraph at most two rendered
+//     rows at 320 px (two lines, not just two paragraphs), and the sheet's
+//     text and Rename parts button on screen at 320x568.
 //
 // It FAILS (does not skip) when Chromium or the page is missing.
 
@@ -177,7 +177,7 @@ test('light audio @ 320x568 with a missing stem: the notice slot still shows the
   }
 });
 
-test('Song info @ 320x568 (D14): two short paragraphs, the short phone clause, then the trim note; no title, BPM/key or plan sentence; all on screen', async () => {
+test('Song info @ 320x568 (D14): two paragraphs of at most two rows each, the short phone clause, then the trim note; no title, BPM/key or plan sentence; all on screen', async () => {
   assert.ok(browser && built, 'setup test did not run or failed');
   const { ctx, page, errors } = await open(browser, built, [320, 568]);
   try {
@@ -202,11 +202,11 @@ test('Song info @ 320x568 (D14): two short paragraphs, the short phone clause, t
       };
     });
     assert.deepEqual(s.paras.map((p) => p.text), [
-      'Tempo and key are detected automatically and can be off. This device gets lighter audio, so it can sound a little less bright.',
+      'Tempo and key are detected automatically and can be off. Lighter audio here.',
       TRIM,
     ]);
     for (const p of s.paras) assert.ok(p.onScreen, `off screen: ${p.text}`);
-    for (const p of s.paras) assert.ok(p.rows >= 1 && p.rows <= 4, `${p.rows} rendered rows at 320 px: ${p.text}`);
+    for (const p of s.paras) assert.ok(p.rows >= 1 && p.rows <= 2, `${p.rows} rendered rows at 320 px (D14: at most two): ${p.text}`);
     assert.ok(s.rename && s.rename.onScreen, 'Rename parts button missing or off screen');
     assert.doesNotMatch(s.text, /Lucky Ticket|102 BPM|A major|mono|kHz|24 hours|deleted/);
     assert.deepEqual(errors, []);

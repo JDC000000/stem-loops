@@ -191,6 +191,9 @@ export function readDeviceSignals(scope: unknown): DeviceSignals {
  * One plain sentence in Song info, on the light path only (design audit #4,
  * 2026-11-30: no first-visit notice, no implementation names such as the
  * channel count or sample rate). Design D14 (audit #5): shortened to a clause
- * that rides on the detected-facts line, so Song info stays two short lines.
+ * that rides on the detected-facts line, so Song info stays two short lines:
+ * with it, that paragraph is at most two rendered rows at 320 px (browser gate
+ * light-audio-pills). "Here" is this device; the longer "This device gets
+ * lighter audio." wrapped that paragraph to three rows at 320 px.
  */
-export const LIGHT_AUDIO_NOTE = 'This device gets lighter audio, so it can sound a little less bright.';
+export const LIGHT_AUDIO_NOTE = 'Lighter audio here.';

@@ -636,3 +636,244 @@ def test_qk4_a_real_youtube_block_still_keeps_the_song(conn, monkeypatch):
     assert _job(conn, jid)[:2] == ("failed", "DOWNLOAD_BLOCKED")
     assert _used(conn, uid) == 1
     assert _debit(conn, jid) == (False, None, None)
+
+
+# ------------------------------------------------- #699: the reaper retries a lost restore
+_BROKEN_RESTORE_SQL = (
+    "SELECT (1 / 0) > 0, false"
+    " WHERE %(job_id)s::uuid IS NOT NULL AND %(our_fault_codes)s::text[] IS NOT NULL"
+)
+
+
+def _fail_with_restore_down(monkeypatch, jid, code: str = "FETCH_PROXY_FAILED") -> None:
+    """fail_job with the restore erroring in BOTH of its transactions (stage fail_job and
+    fail_job_retry): the failure commits, the unit stays spent -- the #699 state."""
+    working = job_failure.RESTORE_SQL
+    monkeypatch.setattr(job_failure, "RESTORE_SQL", _BROKEN_RESTORE_SQL)
+    asyncio.run(job_failure.fail_job(DB, str(jid), code, MSG))
+    monkeypatch.setattr(job_failure, "RESTORE_SQL", working)
+
+
+def _sweep() -> tuple[int, int]:
+    async def run():
+        async with await psycopg.AsyncConnection.connect(DB) as c:  # type: ignore[arg-type]
+            return await reaper._retry_failed_restores(c)
+
+    return asyncio.run(run())
+
+
+def _age_failure(c, jid, seconds: int) -> None:
+    c.execute(
+        "UPDATE jobs SET updated_at = now() - (%s * interval '1 second') WHERE id = %s",
+        (seconds, jid),
+    )
+    c.commit()
+
+
+_WINDOW_S = 7 * 24 * 3600
+
+
+@pytest.fixture(autouse=True)
+def _fresh_report_state(monkeypatch):
+    monkeypatch.setattr(reaper, "_allowance_retry_reported", set())
+
+
+def test_699_a_restore_lost_in_both_fail_job_transactions_is_retried_by_the_reaper_once(
+    conn, monkeypatch
+):
+    uid = _user(conn, jobs_used=2)
+    jid = _link_job(conn, uid)
+    _fail_with_restore_down(monkeypatch, jid)
+    assert _job(conn, jid)[:2] == ("failed", "FETCH_PROXY_FAILED")
+    assert _used(conn, uid) == 3 and _debit(conn, jid) == (False, None, None)  # the bug state
+    assert asyncio.run(reaper.reap_stale_jobs())["allowance_restore_retried"] >= 1
+    assert _used(conn, uid) == 2
+    assert _debit(conn, jid) == (True, True, False)
+    assert _job(conn, jid)[2] == f"{MSG} {ALLOWANCE_RETURNED_SENTENCE}"
+    # Every later sweep leaves it alone: no second unit, no second sentence.
+    for _ in range(3):
+        assert _sweep() == (0, 0)
+        asyncio.run(reaper.reap_stale_jobs())
+    assert _used(conn, uid) == 2
+    assert _job(conn, jid)[2].count(ALLOWANCE_RETURNED_SENTENCE) == 1
+
+
+def test_699_the_sweep_gives_back_the_trial_song_too(conn, monkeypatch):
+    uid = _user(conn, jobs_used=0, trial_songs_used=1)
+    jid = _link_job(conn, uid, trial=True)
+    _fail_with_restore_down(monkeypatch, jid, "INTERNAL_ERROR")
+    assert (_songs(conn, uid), _used(conn, uid)) == (2, 1)
+    assert _sweep() == (1, 1)
+    assert (_songs(conn, uid), _used(conn, uid)) == (1, 0)
+    assert _debit(conn, jid) == (True, True, True)
+    assert _job(conn, jid)[2] == f"{MSG} {TRIAL_RETURNED_SENTENCE}"
+
+
+@pytest.mark.parametrize("code", USER_FAULT_CODES)
+def test_699_a_user_fault_failure_is_not_a_candidate(conn, code):
+    uid = _user(conn, jobs_used=0)
+    jid = _link_job(conn, uid)
+    _fail(jid, code)
+    assert _sweep() == (0, 0)
+    assert _used(conn, uid) == 1 and _debit(conn, jid) == (False, None, None)
+
+
+def test_699_an_already_restored_job_is_not_a_candidate(conn):
+    uid = _user(conn, jobs_used=0)
+    jid = _link_job(conn, uid)
+    _fail(jid, "SEPARATION_FAILED")  # restored inline
+    assert _used(conn, uid) == 0 and _debit(conn, jid) == (True, True, False)
+    assert _sweep() == (0, 0)
+    assert _used(conn, uid) == 0
+
+
+def test_699_a_restore_that_gave_nothing_back_is_not_retried(conn, monkeypatch):
+    """restored_at is set even when nothing came back (month rolled over): never re-selected."""
+    uid = _user(conn, jobs_used=0)
+    jid = _link_job(conn, uid)
+    conn.execute(
+        "UPDATE public.entitlements SET period_start = period_start + interval '1 month',"
+        " period_end = period_end + interval '1 month' WHERE user_id = %s",
+        (uid,),
+    )
+    conn.commit()
+    _fail(jid, "SEPARATION_FAILED")
+    assert _debit(conn, jid) == (True, False, False)
+    assert _sweep() == (0, 0)
+
+
+def test_699_jobs_without_a_debit_row_or_not_failed_are_not_candidates(conn, monkeypatch):
+    uid = _user(conn, jobs_used=0)
+    no_debit = _link_job(conn, uid, record=False)
+    _fail_with_restore_down(monkeypatch, no_debit)
+    running = _link_job(conn, uid, status="separating")
+    conn.execute(
+        "UPDATE jobs SET error_code = 'INTERNAL_ERROR' WHERE id = %s", (running,)
+    )  # a stale code on a live row must not make it a candidate
+    conn.commit()
+    assert _sweep() == (0, 0)
+    assert _used(conn, uid) == 2
+
+
+def test_699_a_debit_whose_owner_does_not_match_the_job_is_not_a_candidate(conn, monkeypatch):
+    uid, other = _user(conn, jobs_used=0), _user(conn, jobs_used=0)
+    jid = _link_job(conn, uid)
+    _fail_with_restore_down(monkeypatch, jid)
+    conn.execute("UPDATE jobs SET user_id = %s WHERE id = %s", (other, jid))
+    conn.commit()
+    assert _sweep() == (0, 0)
+
+
+@pytest.mark.parametrize(
+    ("age_s", "selected"),
+    [
+        (_WINDOW_S - 3600, True),  # an hour inside the 7-day window
+        (_WINDOW_S + 3600, False),  # an hour past it
+        (30 * 24 * 3600, False),  # long after
+    ],
+)
+def test_699_the_window_bounds_the_sweep(conn, monkeypatch, age_s, selected):
+    uid = _user(conn, jobs_used=0)
+    jid = _link_job(conn, uid)
+    _fail_with_restore_down(monkeypatch, jid)
+    _age_failure(conn, jid, age_s)
+    assert _sweep() == ((1, 1) if selected else (0, 0))
+    assert _used(conn, uid) == (0 if selected else 1)
+
+
+def test_699_the_limit_takes_the_newest_failures_first(conn, monkeypatch):
+    uid = _user(conn, jobs_used=0)
+    old, new = _link_job(conn, uid), _link_job(conn, uid)
+    _fail_with_restore_down(monkeypatch, old)
+    _fail_with_restore_down(monkeypatch, new)
+    _age_failure(conn, old, 7200)
+    _age_failure(conn, new, 60)
+    monkeypatch.setattr(reaper, "ALLOWANCE_RETRY_LIMIT", 1)
+    assert _sweep() == (1, 1)
+    assert _debit(conn, new)[0] is True and _debit(conn, old)[0] is False
+    assert _sweep() == (1, 1)
+    assert _debit(conn, old)[0] is True and _used(conn, uid) == 0
+
+
+def test_699_concurrent_sweeps_on_separate_connections_restore_once(conn, monkeypatch):
+    uid = _user(conn, jobs_used=4)
+    jid = _link_job(conn, uid)
+    _fail_with_restore_down(monkeypatch, jid)
+    n = 6
+    barrier = threading.Barrier(n)
+    results: list[tuple[int, int]] = []
+    errors: list[BaseException] = []
+    lock = threading.Lock()
+
+    def worker():
+        try:
+            barrier.wait(timeout=10)
+            r = _sweep()
+            with lock:
+                results.append(r)
+        except BaseException as exc:  # noqa: BLE001
+            with lock:
+                errors.append(exc)
+
+    threads = [threading.Thread(target=worker) for _ in range(n)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=60)
+    assert errors == []
+    assert sum(r[1] for r in results) == 1, results
+    assert _used(conn, uid) == 4
+    assert _job(conn, jid)[2].count(ALLOWANCE_RETURNED_SENTENCE) == 1
+
+
+def test_699_a_sweep_that_selected_the_job_while_another_restored_it_gives_nothing(
+    conn, monkeypatch
+):
+    """Deterministic interleaving: B selects the job (A's restore is not committed yet), then
+    blocks on the debit row lock; A commits; B re-checks restored_at and restores nothing."""
+    uid = _user(conn, jobs_used=4)
+    jid = _link_job(conn, uid)
+    _fail_with_restore_down(monkeypatch, jid)
+    with psycopg.connect(DB) as a:  # type: ignore[arg-type]
+        a.execute(
+            "SELECT * FROM public.restore_job_allowance(%s::uuid, %s::text[])",
+            (jid, list(OUR_FAULT_CODES)),
+        ).fetchall()  # A holds the lock, restored_at set but uncommitted
+        out: list = []
+        t = threading.Thread(target=lambda: out.append(_sweep()))
+        t.start()
+        waited = False
+        for _ in range(600):
+            n = conn.execute(
+                "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock'"
+                " AND query LIKE '%%restore_job_allowance%%'"
+            ).fetchone()[0]
+            conn.commit()
+            if n:
+                waited = True
+                break
+            threading.Event().wait(0.05)
+        assert waited, "B never reached the debit row lock"
+        a.commit()
+    t.join(timeout=60)
+    assert out == [(1, 0)]
+    assert _used(conn, uid) == 4  # 5 after the debit, exactly one unit back (A's)
+    assert _job(conn, jid)[2] == MSG  # B appended no sentence (A ran the bare SQL)
+
+
+def test_699_a_persistent_restore_error_is_reported_once_not_every_sweep(conn, monkeypatch, capsys):
+    sent: list[BaseException] = []
+    monkeypatch.setattr(reaper.sentry_sdk, "capture_exception", sent.append)
+    uid = _user(conn, jobs_used=0)
+    jid = _link_job(conn, uid)
+    _fail_with_restore_down(monkeypatch, jid)
+    capsys.readouterr()
+    sent.clear()
+    monkeypatch.setattr(job_failure, "RESTORE_SQL", _BROKEN_RESTORE_SQL)
+    for _ in range(4):
+        assert _sweep() == (1, 0)
+    errs = [
+        ln for ln in capsys.readouterr().err.splitlines() if "reaper_allowance_retry_error" in ln
+    ]
+    assert len(errs) == 1 and len(sent) == 1
+    assert _used(conn, uid) == 1

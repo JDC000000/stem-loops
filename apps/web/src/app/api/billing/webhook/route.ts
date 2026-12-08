@@ -457,22 +457,39 @@ async function upsertEntitlementFromSubscription(
   }
   if (sub.status !== 'active' && sub.status !== 'trialing') return;
   const periodStart = sub.currentPeriodStart ?? new Date();
+  // Stripe reported no period: the clock-based fallback below is only good
+  // enough to seed a row that does not exist yet (the INSERT arm). It is NEVER
+  // a period advance: now + 30d is almost always later than the stored end,
+  // so treating it as one would reset jobs_used and extend the period on every
+  // such event (#856 review R1b, same double reset as #840).
+  const periodKnown = sub.currentPeriodEnd != null;
   const periodEnd = sub.currentPeriodEnd ?? new Date(Date.now() + 30 * 24 * 3600 * 1000);
   // Upsert entitlements; jobs_used resets to 0 on a new period.
+  // The period only moves FORWARD (#840): a stale or out-of-order Stripe read
+  // reporting an older (or the same) period_end keeps the stored period, so
+  // the next current-period event cannot see it "advance" again and reset
+  // jobs_used a second time. All three columns use the same strict test, so
+  // period_start/period_end always move together with the reset.
   await q.query(
     `INSERT INTO entitlements
        (user_id, plan_code, period_start, period_end, jobs_used, computed_at)
      VALUES ($1, $2, $3, $4, 0, now())
      ON CONFLICT (user_id) DO UPDATE SET
        plan_code     = EXCLUDED.plan_code,
-       period_start  = EXCLUDED.period_start,
-       period_end    = EXCLUDED.period_end,
+       period_start  = CASE
+         WHEN $5::boolean AND entitlements.period_end < EXCLUDED.period_end THEN EXCLUDED.period_start
+         ELSE entitlements.period_start
+       END,
+       period_end    = CASE
+         WHEN $5::boolean AND entitlements.period_end < EXCLUDED.period_end THEN EXCLUDED.period_end
+         ELSE entitlements.period_end
+       END,
        jobs_used     = CASE
-         WHEN entitlements.period_end < EXCLUDED.period_end THEN 0
+         WHEN $5::boolean AND entitlements.period_end < EXCLUDED.period_end THEN 0
          ELSE entitlements.jobs_used
        END,
        computed_at   = now()`,
-    [userId, planCode, periodStart, periodEnd],
+    [userId, planCode, periodStart, periodEnd, periodKnown],
   );
 }
 

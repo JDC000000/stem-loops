@@ -364,6 +364,22 @@ test('signout: CSRF — cross-origin, null, missing Origin or Host are refused a
 
 // ── 2. The component ─────────────────────────────────────────────────────────
 
+// #801: account state beyond edits/link/history — the library's Recent order (lib/library.ts
+// LAST_OPENED_KEY) and custom part names, one key per job (lib/play/part-names.ts
+// PART_NAMES_KEY_PREFIX). Bystanders: near-miss names that are NOT those keys must survive.
+const ACCOUNT_KEYS_801 = [
+  ['sl-last-opened', '{"11111111-1111-1111-1111-111111111111":1}'],
+  ['sl.play.partNames.v1:job-a', '{"0":"Verse"}'],
+  ['sl.play.partNames.v1:job-b', '{"12000":"Solo"}'],
+  ['sl.play.partNames.v1:job-c', '{"0":"Intro"}'],
+];
+const BYSTANDERS_801 = [
+  ['sl.theme', 'dark'],
+  ['sl-last-opened-x', '1'],
+  ['sl.play.partNames.v1', '1'],
+  ['x:sl.play.partNames.v1:job-a', '1'],
+];
+
 async function renderActions() {
   const [url] = compile(['components/AccountActions.tsx']);
   const mod = await import(`${url}?${Math.random()}`);
@@ -405,7 +421,8 @@ test('AccountActions: submitting clears this browser\'s buffered edits, pending 
     ['stem-loops-chord-edit-buffer:u1', '[{"x":1}]'],
     ['sl.pendingLink', '{}'],
     ['stem-loops-history', '[{"id":"x","at":1}]'],
-    ['sl.theme', 'dark'],
+    ...ACCOUNT_KEYS_801,
+    ...BYSTANDERS_801,
   ]);
   const localStorage = {
     get length() { return store.size; },
@@ -421,7 +438,95 @@ test('AccountActions: submitting clears this browser\'s buffered edits, pending 
   } finally {
     if (prev === undefined) delete globalThis.window; else globalThis.window = prev;
   }
-  assert.deepEqual([...store.keys()], ['sl.theme'], 'buffered edits, the pending link or the browser history (#486) survived sign-out');
+  assert.deepEqual([...store.keys()], BYSTANDERS_801.map(([k]) => k), 'buffered edits, the pending link, the browser history (#486), last-opened or part names (#801) survived sign-out, or a bystander was removed');
+});
+
+test('AccountActions (#801): one blocked step does not skip the next — part names are cleared when last-opened cannot be', async () => {
+  const { mod } = await renderActions();
+  const store = new Map([...ACCOUNT_KEYS_801, ...BYSTANDERS_801]);
+  const localStorage = {
+    get length() { return store.size; },
+    key: (i) => [...store.keys()][i] ?? null,
+    getItem: (k) => store.get(k) ?? null,
+    setItem: (k, v) => store.set(k, String(v)),
+    removeItem: (k) => {
+      if (k === 'sl-last-opened') throw new Error('blocked');
+      store.delete(k);
+    },
+  };
+  const prev = globalThis.window;
+  globalThis.window = { localStorage };
+  try {
+    assert.doesNotThrow(() => mod.forgetLocalUserState());
+  } finally {
+    if (prev === undefined) delete globalThis.window; else globalThis.window = prev;
+  }
+  assert.deepEqual([...store.keys()], ['sl-last-opened', ...BYSTANDERS_801.map(([k]) => k)]);
+});
+
+test('AccountActions (#801): one blocked step does not skip the next — last-opened is cleared when the part-names scan cannot run', async () => {
+  const { mod } = await renderActions();
+  const store = new Map([...ACCOUNT_KEYS_801, ...BYSTANDERS_801]);
+  // key() throws (the scan fails) but removeItem works: the last-opened step must still run,
+  // whatever order the two steps run in.
+  const localStorage = {
+    get length() { return store.size; },
+    key: () => { throw new Error('blocked'); },
+    getItem: (k) => store.get(k) ?? null,
+    setItem: (k, v) => store.set(k, String(v)),
+    removeItem: (k) => store.delete(k),
+  };
+  const prev = globalThis.window;
+  globalThis.window = { localStorage };
+  try {
+    assert.doesNotThrow(() => mod.forgetLocalUserState());
+  } finally {
+    if (prev === undefined) delete globalThis.window; else globalThis.window = prev;
+  }
+  assert.equal(store.has('sl-last-opened'), false, 'a failed part-names scan skipped the last-opened clear');
+  assert.deepEqual([...store.keys()], [...ACCOUNT_KEYS_801.slice(1), ...BYSTANDERS_801].map(([k]) => k), 'part names cannot be found without key(); bystanders stay');
+});
+
+test('AccountActions (#801): a part-name key that is LAST in storage is cleared (browsers do not promise key order)', async () => {
+  const { mod } = await renderActions();
+  const cases = [
+    // part-name keys only: the last index is a part-name key
+    [ACCOUNT_KEYS_801.slice(1), []],
+    // a part-name key appended after the bystanders
+    [[...ACCOUNT_KEYS_801, ...BYSTANDERS_801, ['sl.play.partNames.v1:job-z', '{"0":"Outro"}']], BYSTANDERS_801.map(([k]) => k)],
+  ];
+  for (const [entries, expected] of cases) {
+    const store = new Map(entries);
+    const localStorage = {
+      get length() { return store.size; },
+      key: (i) => [...store.keys()][i] ?? null,
+      getItem: (k) => store.get(k) ?? null,
+      setItem: (k, v) => store.set(k, String(v)),
+      removeItem: (k) => store.delete(k),
+    };
+    const prev = globalThis.window;
+    globalThis.window = { localStorage };
+    try {
+      mod.forgetLocalUserState();
+    } finally {
+      if (prev === undefined) delete globalThis.window; else globalThis.window = prev;
+    }
+    assert.deepEqual([...store.keys()], expected, 'the last part-name key in storage survived sign-out');
+  }
+});
+
+test('AccountActions (#801): storage that throws on every access is non-fatal', async () => {
+  const { mod } = await renderActions();
+  const boom = () => { throw new Error('blocked'); };
+  const prev = globalThis.window;
+  globalThis.window = { get localStorage() { throw new Error('SecurityError'); } };
+  try {
+    assert.doesNotThrow(() => mod.forgetLocalUserState());
+    globalThis.window = { localStorage: { get length() { return boom(); }, key: boom, getItem: boom, setItem: boom, removeItem: boom } };
+    assert.doesNotThrow(() => mod.forgetLocalUserState());
+  } finally {
+    if (prev === undefined) delete globalThis.window; else globalThis.window = prev;
+  }
 });
 
 test('AccountActions: the Sign out form runs forgetLocalUserState on submit (the M3 clear is wired)', async () => {
@@ -479,6 +584,7 @@ const DEL_KEYS = [
   ['stem-loops-chord-edit-buffer:u1', '[{"x":1}]'],
   ['sl.pendingLink', '{}'],
   ['stem-loops-history', '[{"id":"x","at":1}]'],
+  ...ACCOUNT_KEYS_801,
 ];
 
 /** Mount the form, type the email, submit. Resolves with what the page did. */
@@ -494,7 +600,7 @@ async function deleteViaForm({ status = 204, fetchThrows = false, removeItemThro
     const realFetch = globalThis.fetch;
     try {
       const store = dom.window.localStorage;
-      for (const [k, v] of [...DEL_KEYS, ['sl.theme', 'dark']]) store.setItem(k, v);
+      for (const [k, v] of [...DEL_KEYS, ...BYSTANDERS_801]) store.setItem(k, v);
       if (removeItemThrows) store.removeItem = () => { throw new Error('blocked'); };
       dom.window.location.assign = (to) => out.assigned.push(to);
       globalThis.fetch = async (u, init) => {
@@ -517,10 +623,10 @@ async function deleteViaForm({ status = 204, fetchThrows = false, removeItemThro
   return out;
 }
 
-test('DeleteAccountForm (#659): a 204 clears buffered edits, the pending link and the song history, keeps bystanders, then goes home', async () => {
+test('DeleteAccountForm (#659, #801): a 204 clears buffered edits, the pending link, the song history, last-opened and part names, keeps bystanders, then goes home', async () => {
   const r = await deleteViaForm();
   assert.deepEqual(r.fetches, [['/api/users/me', 'DELETE', JSON.stringify({ confirm_email: DEL_EMAIL })]]);
-  assert.deepEqual(r.remaining, ['sl.theme'], 'history (#659), buffered edits or the pending link survived deletion');
+  assert.deepEqual(r.remaining, BYSTANDERS_801.map(([k]) => k).sort(), 'history (#659), buffered edits, the pending link, last-opened or part names (#801) survived deletion, or a bystander was removed');
   assert.deepEqual(r.signOut, [{ scope: 'local' }]);
   assert.deepEqual(r.assigned, ['/?flash=account_deleted']);
   assert.equal(r.alert, null);
@@ -529,7 +635,7 @@ test('DeleteAccountForm (#659): a 204 clears buffered edits, the pending link an
 test('DeleteAccountForm (#659): a non-204 answer clears NOTHING and shows the server message; no sign-out, no redirect', async () => {
   for (const status of [400, 409, 500, 502]) {
     const r = await deleteViaForm({ status });
-    assert.deepEqual(r.remaining, ['sl.theme', ...DEL_KEYS.map(([k]) => k)].sort(), `${status}: local state was cleared for an account that still exists`);
+    assert.deepEqual(r.remaining, [...BYSTANDERS_801, ...DEL_KEYS].map(([k]) => k).sort(), `${status}: local state was cleared for an account that still exists`);
     assert.equal(r.alert, 'Nope', String(status));
     assert.deepEqual(r.signOut, [], String(status));
     assert.deepEqual(r.assigned, [], String(status));
@@ -538,7 +644,7 @@ test('DeleteAccountForm (#659): a non-204 answer clears NOTHING and shows the se
 
 test('DeleteAccountForm (#659): a network failure clears nothing and offers a retry', async () => {
   const r = await deleteViaForm({ fetchThrows: true });
-  assert.deepEqual(r.remaining, ['sl.theme', ...DEL_KEYS.map(([k]) => k)].sort());
+  assert.deepEqual(r.remaining, [...BYSTANDERS_801, ...DEL_KEYS].map(([k]) => k).sort());
   assert.match(r.alert, /couldn't delete your account/);
   assert.deepEqual(r.assigned, []);
 });

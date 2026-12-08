@@ -3,7 +3,7 @@
 // Transport mounted in happy-dom, REAL keydown events on the range input. The 150 ms key-burst and
 // 500 ms settle timers are captured (never slept on) and fired by the test.
 import { test } from 'node:test';
-import assert from 'node:assert/strict';
+import assert from './helpers/dom-assert.mjs';
 import { readFileSync, writeFileSync, mkdirSync, mkdtempSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';

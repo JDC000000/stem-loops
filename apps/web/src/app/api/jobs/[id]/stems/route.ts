@@ -47,8 +47,12 @@ function errLabel(e: unknown): string {
  * encode_failed sentence (`free_repaste`), so every fault answers false: the copy then makes no
  * promise, and a charged re-paste is never advertised as free.
  */
+// #643: uploads record a debit too, but an upload cannot be re-pasted (FREE RE-PASTE is link
+// only), so an upload job never answers true: the free-retry sentence would be a false promise.
 const FREE_REPASTE_SQL = `SELECT EXISTS (SELECT 1 FROM public.job_allowance_debits d
-  WHERE d.job_id = $1::uuid AND d.user_id = $2::uuid AND d.restored_at IS NULL) AS free`;
+  JOIN jobs j ON j.id = d.job_id
+  WHERE d.job_id = $1::uuid AND d.user_id = $2::uuid AND d.restored_at IS NULL
+    AND j.input_kind = 'youtube') AS free`;
 
 async function wouldRepasteBeFree(jobId: string, userId: string): Promise<boolean> {
   try {

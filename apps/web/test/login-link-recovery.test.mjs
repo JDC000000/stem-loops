@@ -9,7 +9,7 @@
 //       behind hCaptcha, through POST /api/auth/resend-confirmation.
 
 import { test } from 'node:test';
-import assert from 'node:assert/strict';
+import assert from './helpers/dom-assert.mjs';
 import { withDom } from './helpers/dom.mjs';
 import { loadLoginForm, loadLoginFormComponent } from './helpers/render-login-form.mjs';
 import {

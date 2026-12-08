@@ -9,7 +9,7 @@
 // to three lines at 390 and 320) is checked in real Chromium:
 // packages/web-browser-gate/test/set-list-rows.test.mjs.
 import { test } from 'node:test';
-import assert from 'node:assert/strict';
+import assert from './helpers/dom-assert.mjs';
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';

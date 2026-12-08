@@ -7,7 +7,7 @@
 // can hold a load open with a gate and observe the `loading` phase without any
 // timing. happy-dom has no layout or real focus ring: not browser-verified.
 import { test } from 'node:test';
-import assert from 'node:assert/strict';
+import assert from './helpers/dom-assert.mjs';
 import { buildModuleGraph } from './helpers/module-graph.mjs';
 
 import { withDom } from './helpers/dom.mjs';

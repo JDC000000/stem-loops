@@ -9,6 +9,9 @@
 //   @/lib/billing/checkout-switch (B-8w "P": BILLING_CHECKOUT_ENABLED, read per call)
 //   @/lib/client-ip       (a STUB: hash = the request's x-forwarded-for, else 'test-ip'; the
 //                          real module is tested on its own in client-ip-secret.test.mjs)
+//   @sentry/nextjs        (a STUB: captureMessage / captureException record into
+//                          globalThis.__pureLibsSentry when a test sets it to an array,
+//                          else no-op. A data: URL cannot resolve the bare SDK specifier.)
 // wirePureLibs(js) points any of those specifiers STILL PRESENT in `js` at the real
 // transpiled module, so a harness that already stubs one keeps its stub. The limiter gets a
 // fresh module instance per call (its window Map must not leak between test cases).
@@ -35,6 +38,11 @@ export const CLIENT_IP_URL = dataUrl(
   "export const clientIpHashOf = (r) => r?.headers?.get?.('x-forwarded-for') ?? 'test-ip';" +
     "\nexport const clientIp = clientIpHashOf; export const hashIp = (ip) => 'h:' + ip;",
 );
+export const SENTRY_STUB_URL = dataUrl(
+  "const rec = (kind) => (message, opts) => { const s = globalThis.__pureLibsSentry;" +
+    " if (Array.isArray(s)) s.push({ kind, message, opts }); };" +
+    "\nexport const captureMessage = rec('message'); export const captureException = rec('exception');",
+);
 
 let n = 0;
 export function wirePureLibs(js) {
@@ -46,5 +54,6 @@ export function wirePureLibs(js) {
     .replace(/from ['"]@\/lib\/same-origin['"]/g, `from '${SAME_ORIGIN_LIB_URL}'`)
     .replace(/from ['"]@\/lib\/client-ip['"]/g, `from '${CLIENT_IP_URL}'`)
     .replace(/from ['"]@\/lib\/billing\/checkout-guard['"]/g, `from '${CHECKOUT_GUARD_URL}'`)
-    .replace(/from ['"]@\/lib\/billing\/checkout-switch['"]/g, `from '${CHECKOUT_SWITCH_URL}'`);
+    .replace(/from ['"]@\/lib\/billing\/checkout-switch['"]/g, `from '${CHECKOUT_SWITCH_URL}'`)
+    .replace(/from ['"]@sentry\/nextjs['"]/g, `from '${SENTRY_STUB_URL}'`);
 }

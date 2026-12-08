@@ -152,8 +152,15 @@ if "/check-runs" in path:
     if kind in ("paged", "paged_red"):                     # 150 runs over two pages; a failure only on page 2
         runs = runs + [{"name": f"extra {i}", "status": "completed", "conclusion": "success"} for i in range(138)]
         if kind == "paged_red": runs[140]["conclusion"] = "failure"
+    if kind == "fixture": runs = st["cr_fixture"]        # v2.3.1: explicit check-runs (served for every sha; workflow runs: wr_fixture)
     pg = int(path.split("page=")[-1]) if "&page=" in path else 1
     out({"total_count": len(runs), "check_runs": runs[100 * (pg - 1):100 * pg]})
+if path.startswith(R + "actions/runs?head_sha=") and method == "GET":   # v2.3.1: the commit's workflow runs (deploy suite ids)
+    st.setdefault("wr_reads", []).append(path)
+    if st.get("fail_wruns"): fail("HTTP 404: Not Found")
+    wr = st.get("wr_fixture", [])
+    pg = int(path.split("&page=")[1])
+    out({"total_count": len(wr), "workflow_runs": wr[100 * (pg - 1):100 * pg]})
 if st.get("prep"):  # v2.0 prepare mode: update-branch moves the head from HEAD to UPD
     if path == R + "pulls/500" and method == "GET": out({"head": {"sha": st.get("pr_head", HEAD)}})
     if path.startswith(R + "compare/v3/main..."): out({"behind_by": st.get("behind", 0)})
@@ -1231,6 +1238,148 @@ class Watch(Harness):
                 self.assertEqual(self.posts, [])
 
 
+FIX_1208 = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "session_merge_main_1f3b2a2_2026-12-08.json")
+
+
+class DeployChecksIgnored(Harness):
+    """v2.3.1: check-runs of .github/workflows/deploy.yml runs (by check_suite.id → actions/runs path) are not CI; per name only the
+    latest run by completed_at counts. Fixture: the real v3/main 1f3b2a2 check-runs + workflow runs read on 2026-12-08."""
+
+    def setUp(self):
+        super().setUp()
+        with open(FIX_1208) as f:
+            fx = json.load(f)
+        self.cr, self.wr = fx["check_runs"], fx["workflow_runs"]
+        self.ci_suite = next(w["check_suite_id"] for w in self.wr if w["path"] == ".github/workflows/ci.yml")
+        self.dep_suite = next(w["check_suite_id"] for w in self.wr if w["path"] == ".github/workflows/deploy.yml")
+
+    def w(self, cr, wr=None, **st):
+        return self.run_sm("23A", at("15:00"), args=["watch", B40], main_ci="fixture", cr_fixture=cr,
+                           wr_fixture=self.wr if wr is None else wr, **st)
+
+    def claim(self, cr, wr=None):
+        return self.run_sm("23A", at("15:00"), base_ci="fixture", cr_fixture=cr, wr_fixture=self.wr if wr is None else wr)
+
+    def ci_run(self, name, conclusion, completed_at, status="completed", suite=None):
+        return {"name": name, "status": status, "conclusion": conclusion, "completed_at": completed_at,
+                "check_suite": {"id": self.ci_suite if suite is None else suite}}
+
+    def with_conclusion(self, name, conclusion):
+        cr = [dict(x) for x in self.cr]
+        hit = [x for x in cr if x["name"] == name and x["check_suite"]["id"] == self.ci_suite]
+        self.assertEqual(len(hit), 1, name)
+        hit[0]["conclusion"] = conclusion
+        return cr
+
+    def test_fixture_is_the_1208_case(self):
+        bad = sorted({x["name"] for x in self.cr if x["conclusion"] == "failure"})
+        self.assertEqual(bad, ["CI green gate (deployed SHA on v3/main)", "Deploy Web to Vercel"])
+        self.assertEqual(len(self.wr), 6)
+
+    def test_1208_main_is_green(self):
+        p = self.w(self.cr)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(self.posts, [f"MAINCI 23A {B40} green 22"])   # 22 CI check-runs; the 20 deploy check-runs are not counted
+        self.assertClaimed(self.claim(self.cr))                       # v2.3: exit 15 "MAIN RED … red-partial" here, forever
+
+    def test_real_ci_failure_is_red(self):
+        for name in ("Lint", "Browser journeys (real Chromium)", "Alphabet drift check", "Chord chip fit (real Chromium)"):
+            with self.subTest(name=name):   # required, the gate's always-required one, and two non-required CI checks
+                cr = self.with_conclusion(name, "failure")
+                p = self.w(cr)
+                self.assertEqual(p.returncode, 9, p.stdout + p.stderr)
+                self.assertEqual(self.posts, [f"MAINCI 23A {B40} RED failure,skipped,success"])
+                self.assertRefused(self.claim(cr), rc=15, text="MAIN RED")
+
+    def test_cancelled_or_timed_out_ci_is_red(self):
+        for c_ in ("cancelled", "timed_out", "action_required"):
+            with self.subTest(conclusion=c_):
+                self.assertRefused(self.claim(self.with_conclusion("Tests", c_)), rc=15, text="MAIN RED")
+
+    def test_rerun_latest_success_supersedes_earlier_failure(self):
+        cr = self.cr + [self.ci_run("Tests", "failure", "2026-12-08T17:05:00Z")]   # attempt 1 failed; the 17:14:55 success is later
+        p = self.w(cr)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(self.posts, [f"MAINCI 23A {B40} green 22"])
+        self.assertClaimed(self.claim(cr))
+
+    def test_later_failure_supersedes_earlier_success(self):
+        cr = self.cr + [self.ci_run("Tests", "failure", "2026-12-08T17:30:00Z")]
+        self.assertEqual(self.w(cr).returncode, 9)
+        self.assertRefused(self.claim(cr), rc=15)
+
+    def test_same_completed_at_failure_wins(self):
+        cr = self.cr + [self.ci_run("Tests", "failure", "2026-12-08T17:14:55Z")]
+        self.assertEqual(self.w(cr).returncode, 9)
+
+    def test_rerun_in_progress_after_failure_is_pending_not_green(self):
+        cr = self.cr + [self.ci_run("Tests", None, None, status="in_progress")]
+        p = self.w(cr)
+        self.assertEqual(p.returncode, 10, p.stdout + p.stderr)
+        self.assertEqual(self.posts, [f"MAINCI 23A {B40} unknown 22 missing:Tests"])
+
+    def test_rerun_in_progress_nonrequired_check_is_pending(self):
+        # a non-required CI check re-run in progress is the latest run of its name: pending, not green (no $miss to catch it)
+        cr = self.cr + [self.ci_run("Alphabet drift check", None, None, status="in_progress")]
+        p = self.w(cr)
+        self.assertEqual(p.returncode, 10, p.stdout + p.stderr)
+        self.assertEqual(self.posts, [f"MAINCI 23A {B40} unknown 22"])
+        # claim path: a pending main is not MAIN RED (only red refuses a claim, by design), but it must read pending, never green
+        q = self.claim(cr)
+        self.assertNotIn("MAIN RED", q.stdout + q.stderr)
+        self.assertIn("CI pending 22 at claim time", q.stdout + q.stderr)
+
+    def test_deploy_workflow_only_failure_is_ignored(self):
+        cr = [x for x in self.cr if x["check_suite"]["id"] == self.ci_suite]   # a clean CI ...
+        for n in ("CI green gate (deployed SHA on v3/main)", "Deploy Web to Vercel", "Deploy Worker to Fly.io",
+                  "Ruleset drift warning (non-blocking)"):   # ... plus a deploy run whose every job failed, newest of all
+            cr = cr + [self.ci_run(n, "failure", "2026-12-08T19:00:00Z", suite=self.dep_suite)]
+        p = self.w(cr)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(self.posts, [f"MAINCI 23A {B40} green 22"])
+
+    def test_deploy_is_identified_by_workflow_not_by_name(self):
+        # the same 12-08 check-runs with no deploy workflow run listed: the deploy jobs count again → red-partial (v2.3 behaviour)
+        p = self.w(self.cr, wr=[w for w in self.wr if w["path"] != ".github/workflows/deploy.yml"])
+        self.assertEqual(p.returncode, 9, p.stdout + p.stderr)
+        self.assertRefused(self.claim(self.cr, wr=[]), rc=15, text="MAIN RED")
+        # a CI-workflow job that happens to carry a deploy job's name still counts
+        cr = self.cr + [self.ci_run("Deploy Web to Vercel", "failure", "2026-12-08T19:00:00Z")]
+        self.assertEqual(self.w(cr).returncode, 9)
+        # a workflow whose path merely starts with deploy.yml's is not the deploy workflow
+        wr = [dict(w, path=".github/workflows/deploy.yml.bak") if w["path"].endswith("deploy.yml") else w for w in self.wr]
+        self.assertEqual(self.w(self.cr, wr=wr).returncode, 9)
+
+    def test_check_run_without_suite_counts(self):
+        cr = self.cr + [{"name": "Lint", "status": "completed", "conclusion": "failure", "completed_at": "2026-12-08T19:00:00Z"}]
+        self.assertEqual(self.w(cr).returncode, 9)
+
+    def test_count_floor_after_filtering(self):
+        # 5 green CI runs + 20 green deploy runs: under the floor (deploy runs do not count) → not green
+        few = [self.ci_run(n, "success", "2026-12-08T17:04:00Z") for n in ("Lint", "Tests", "Web build", "Types drift check",
+                                                                               "Browser journeys (real Chromium)")]
+        dep = [x for x in self.cr if x["check_suite"]["id"] != self.ci_suite]
+        dep = [dict(x, conclusion="success") for x in dep]
+        p = self.w(few + dep, rules_contexts=["Lint", "Tests"])
+        self.assertEqual(p.returncode, 10, p.stdout + p.stderr)
+        self.assertEqual(self.posts, [f"MAINCI 23A {B40} unknown 5"])
+        # 5 names, each re-run 3 times (15 check-runs): one per name → still under the floor
+        p = self.w([dict(x, completed_at=f"2026-12-08T17:0{i}:00Z") for i in range(3) for x in few], rules_contexts=["Lint", "Tests"])
+        self.assertEqual(self.posts, [f"MAINCI 23A {B40} unknown 5"])
+
+    def test_workflow_runs_unreadable_is_unknown(self):
+        p = self.w(self.cr, fail_wruns=True)
+        self.assertEqual(p.returncode, 10, p.stdout + p.stderr)
+        self.assertEqual(self.posts, [f"MAINCI 23A {B40} unknown read-error"])
+
+    def test_workflow_runs_all_pages_read(self):
+        # 150 workflow runs: the deploy runs are on page 2
+        pad = [{"id": i, "check_suite_id": 10 ** 6 + i, "path": ".github/workflows/ci.yml", "event": "push"} for i in range(144)]
+        p = self.w(self.cr, wr=pad + self.wr)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertTrue(self.st["wr_reads"][-1].endswith("&page=2"), self.st["wr_reads"])
+
+
 class BackgroundWatch(TailBase):
     """v2.0 default: RELEASE right after the merge, then a detached `watch <merge sha>` records main CI."""
 
@@ -1830,6 +1979,9 @@ class R2R4(QueueBase):
                for x in V222_REST.replace("\n", "|").split("|")]
         exp[0] += "&page=1"
         exp[25:25] = ["GET pulls/500", "GET pulls/500/files?per_page=100&page=1"]
+        # v2.3.1: every check-runs read is followed by the commit's workflow runs read (deploy-workflow check suites)
+        exp = [y for x in exp for y in ([x, "GET actions/runs?head_sha=" + x.split("/")[1] + "&per_page=100&page=1"]
+                                        if x.startswith("GET commits/") and "/check-runs" in x else [x])]
         h, h2 = self.fan([({}, {}), ({}, {"behind_tail": 1})])
         self.assertEqual(h.p.returncode, 0, h.p.stdout + h.p.stderr)
         self.assertEqual([x.replace("repos/JDC000000/stem-loops/", "") for x in h.calls()], exp)

@@ -316,7 +316,8 @@ export async function bumpJobsUsed(
   );
 }
 
-/** QA-64: record what this signed-in LINK job spent, so the worker can give it back, exactly
+/** QA-64: record what this signed-in LINK job (or, since #643, Free-allowance UPLOAD) spent, so
+ *  the worker can give it back, exactly
  *  once, if the job fails for our reasons (migration 042: job_allowance_debits +
  *  restore_job_allowance()).
  *

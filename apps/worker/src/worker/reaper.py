@@ -106,7 +106,7 @@ SELECT j.id
    AND NOT EXISTS (
          SELECT 1 FROM credit_adjustments ca
           WHERE ca.provider = %(provider)s AND ca.provider_event_id = cc.job_id::text)
- ORDER BY j.updated_at DESC
+ ORDER BY j.id::text = ANY(%(reported)s), j.updated_at DESC, j.id
  LIMIT %(limit)s
 """
 
@@ -129,24 +129,46 @@ SELECT j.id
    AND j.error_code = ANY(%(our_fault_codes)s)
    AND d.restored_at IS NULL
    AND j.user_id = d.user_id
- ORDER BY j.updated_at DESC
+ ORDER BY j.id::text = ANY(%(reported)s), j.updated_at DESC, j.id
  LIMIT %(limit)s
 """
-# Report each persistent error ONCE per process, not every 60 s sweep (the #784 concern): a key
-# is a job id, or "<select>" / "<commit>" for a batch-level error. Pruned on every successful
-# SELECT to the current candidates, so it never holds more than ALLOWANCE_RETRY_LIMIT + 2 keys
-# and a job that errors again after it recovered is reported again.
+# Both retry sweeps report each persistent error ONCE per process, not every 60 s sweep (#784):
+# a key is a job id, or "<select>" / "<commit>" for a batch-level error; the job is still retried
+# silently on every sweep. A good SELECT forgets "<select>", a good commit forgets "<commit>".
+# A SELECT that returned fewer rows than its LIMIT saw every candidate, so it also prunes the set
+# to them: a job that left (refunded / restored / out of the window) and later errors again is
+# reported again, and the set never outgrows the candidates. A full batch does not prune (the
+# jobs it left out are still candidates).
+# Batch starvation: a reported job sorts after every unreported one (then newest first, id as a
+# tie-break), so jobs that keep failing never hold slots a healthy candidate needs.
 _SELECT_KEY = "<select>"
 _COMMIT_KEY = "<commit>"
 _allowance_retry_reported: set[str] = set()
+_refund_retry_reported: set[str] = set()
+
+
+def _report_once(
+    reported: set[str], event: str, key: str, job_id: str | None, exc: Exception
+) -> None:
+    if key in reported:
+        return
+    reported.add(key)
+    log_structured("ERROR", event, job_id=job_id, error=str(exc)[:200])
+    sentry_sdk.capture_exception(exc)
+
+
+def _forget_after_good_select(reported: set[str], ids: list[str], limit: int) -> None:
+    reported.discard(_SELECT_KEY)
+    if len(ids) < limit:
+        reported.intersection_update({*ids, _COMMIT_KEY})
 
 
 def _report_allowance_retry_error_once(key: str, job_id: str | None, exc: Exception) -> None:
-    if key in _allowance_retry_reported:
-        return
-    _allowance_retry_reported.add(key)
-    log_structured("ERROR", "reaper_allowance_retry_error", job_id=job_id, error=str(exc)[:200])
-    sentry_sdk.capture_exception(exc)
+    _report_once(_allowance_retry_reported, "reaper_allowance_retry_error", key, job_id, exc)
+
+
+def _report_refund_retry_error_once(key: str, job_id: str | None, exc: Exception) -> None:
+    _report_once(_refund_retry_reported, "reaper_refund_retry_error", key, job_id, exc)
 
 
 async def _fail_and_refund_each(
@@ -184,7 +206,8 @@ async def _fail_and_refund_each(
 async def _retry_failed_refunds(conn: psycopg.AsyncConnection) -> tuple[int, int]:
     """Re-run refund_if_owed (and the isolated allowance restore) for recently failed jobs
     whose credit_consumption row has no refund row. Each job in its own savepoint. NEVER
-    raises: errors are logged (``reaper_refund_retry_error``) and sent to Sentry per job.
+    raises: an error is logged (``reaper_refund_retry_error``) and sent to Sentry once per
+    process per job (#784; see _report_once), and the job is still retried on every sweep.
     Returns (candidates, refunded)."""
     candidates = refunded = 0
     try:
@@ -197,31 +220,30 @@ async def _retry_failed_refunds(conn: psycopg.AsyncConnection) -> tuple[int, int
                     "never_refunded_codes": list(NEVER_REFUNDED_CODES),
                     "provider": REFUND_PROVIDER,
                     "limit": REFUND_RETRY_LIMIT,
+                    "reported": sorted(_refund_retry_reported),
                 },
             )
         ).fetchall()
     except Exception as exc:  # noqa: BLE001 — the sweep must never break the reaper
-        log_structured("ERROR", "reaper_refund_retry_error", job_id=None, error=str(exc)[:200])
-        sentry_sdk.capture_exception(exc)
+        _report_refund_retry_error_once(_SELECT_KEY, None, exc)
         await _safe_rollback(conn)
         return 0, 0
-    for (job_id,) in rows:
+    ids = [str(job_id) for (job_id,) in rows]
+    _forget_after_good_select(_refund_retry_reported, ids, REFUND_RETRY_LIMIT)
+    for job_id in ids:
         candidates += 1
         try:
             async with conn.transaction():
-                refunded += await refund_if_owed(conn, str(job_id))
-                await restore_allowance_isolated(conn, str(job_id), stage="reaper_refund_retry")
+                refunded += await refund_if_owed(conn, job_id)
+                await restore_allowance_isolated(conn, job_id, stage="reaper_refund_retry")
         except Exception as exc:  # noqa: BLE001 — one bad row must not stop the others
-            log_structured(
-                "ERROR", "reaper_refund_retry_error", job_id=str(job_id), error=str(exc)[:200]
-            )
-            sentry_sdk.capture_exception(exc)
+            _report_refund_retry_error_once(job_id, job_id, exc)
     try:
         await conn.commit()
     except Exception as exc:  # noqa: BLE001
-        log_structured("ERROR", "reaper_refund_retry_error", job_id=None, error=str(exc)[:200])
-        sentry_sdk.capture_exception(exc)
+        _report_refund_retry_error_once(_COMMIT_KEY, None, exc)
         return candidates, 0
+    _refund_retry_reported.discard(_COMMIT_KEY)
     return candidates, refunded
 
 
@@ -240,6 +262,7 @@ async def _retry_failed_restores(conn: psycopg.AsyncConnection) -> tuple[int, in
                     "window": ALLOWANCE_RETRY_WINDOW,
                     "our_fault_codes": list(OUR_FAULT_CODES),
                     "limit": ALLOWANCE_RETRY_LIMIT,
+                    "reported": sorted(_allowance_retry_reported),
                 },
             )
         ).fetchall()
@@ -248,7 +271,7 @@ async def _retry_failed_restores(conn: psycopg.AsyncConnection) -> tuple[int, in
         await _safe_rollback(conn)
         return 0, 0
     ids = [str(job_id) for (job_id,) in rows]
-    _allowance_retry_reported.intersection_update({*ids, _COMMIT_KEY})
+    _forget_after_good_select(_allowance_retry_reported, ids, ALLOWANCE_RETRY_LIMIT)
     for job_id in ids:
         candidates += 1
         try:

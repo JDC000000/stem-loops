@@ -1,0 +1,199 @@
+// Design D16 phase B: section names when reliable (refs #863).
+//
+// The worker scores each loop's section_label 0..1 (loops.section_confidence,
+// migration 047). The player shows the detected name ("Chorus") only when that
+// score is at least SECTION_NAME_MIN_CONFIDENCE (0.6), or, for intro/outro,
+// EDGE_SECTION_NAME_MIN_CONFIDENCE (0.8). Below the bar or unscored (NULL), it
+// keeps today's neutral "Part N" (D2). sections.ts is pure and imported directly.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+
+import {
+  deriveSections, nameRegions, sanitizeRegions, sectionName, reliableSectionName, partName,
+  SECTION_NAME_MIN_CONFIDENCE, EDGE_SECTION_NAME_MIN_CONFIDENCE,
+} from '../src/lib/play/sections.ts';
+import { phoneSections } from '../src/components/ChordPhone.helpers.ts';
+
+const at = (label, confidence) => ({ startSec: 0, endSec: 10, label, confidence });
+
+// ─── the thresholds ─────────────────────────────────────────────────────────
+
+test('the thresholds are 0.6 (verse/chorus/bridge) and 0.8 (intro/outro)', () => {
+  assert.equal(SECTION_NAME_MIN_CONFIDENCE, 0.6);
+  assert.equal(EDGE_SECTION_NAME_MIN_CONFIDENCE, 0.8);
+});
+
+for (const [label, name] of [['verse', 'Verse'], ['chorus', 'Chorus'], ['bridge', 'Bridge']]) {
+  test(`${label}: 0.59 -> no name, 0.6 -> "${name}", 1 -> "${name}"`, () => {
+    assert.equal(reliableSectionName(at(label, 0.59)), null);
+    assert.equal(reliableSectionName(at(label, 0.6)), name);
+    assert.equal(reliableSectionName(at(label, 1)), name);
+  });
+}
+
+for (const [label, name] of [['intro', 'Intro'], ['outro', 'Outro']]) {
+  test(`${label}: 0.79 -> no name (0.6 is not enough), 0.8 -> "${name}"`, () => {
+    assert.equal(reliableSectionName(at(label, 0.6)), null);
+    assert.equal(reliableSectionName(at(label, 0.79)), null);
+    assert.equal(reliableSectionName(at(label, 0.8)), name);
+    assert.equal(reliableSectionName(at(label, 1)), name);
+  });
+}
+
+test('no score (absent, null, NaN, Infinity, a string) -> no name, whatever the label', () => {
+  for (const c of [undefined, null, NaN, Infinity, '0.9']) {
+    assert.equal(reliableSectionName(at('chorus', c)), null, `confidence ${String(c)}`);
+  }
+  assert.equal(reliableSectionName({ startSec: 0, endSec: 10, label: 'chorus' }), null);
+});
+
+test('only the worker\'s five labels are ever shown; the label is normalised first', () => {
+  for (const label of ['solo', '', undefined, 'constructor', 'toString']) {
+    assert.equal(reliableSectionName(at(label, 1)), null, `label ${String(label)}`);
+  }
+  assert.equal(reliableSectionName(at('  CHORUS ', 0.6)), 'Chorus');
+  assert.equal(reliableSectionName(at(' Intro', 0.8)), 'Intro');
+  assert.equal(reliableSectionName(at(' Intro', 0.79)), null);
+});
+
+test('sectionName: the reliable name, else exactly today\'s "Part N"', () => {
+  assert.equal(sectionName(at('chorus', 0.6), 2), 'Chorus');
+  assert.equal(sectionName(at('chorus', 0.59), 2), 'Part 3');
+  assert.equal(sectionName(at('intro', 0.79), 0), 'Part 1');
+  assert.equal(sectionName({ startSec: 0, endSec: 10, label: 'verse' }, 4), partName(4));
+  assert.equal(sectionName({ startSec: 0, endSec: 10 }, 0), 'Part 1');
+});
+
+test('nameRegions: reliable sections named, the rest keep "Part N" by POSITION (not renumbered)', () => {
+  const regions = [
+    { startSec: 0, endSec: 10, label: 'intro', confidence: 0.79 },
+    { startSec: 10, endSec: 30, label: 'verse', confidence: 0.6 },
+    { startSec: 30, endSec: 50, label: 'chorus', confidence: 0.59 },
+    { startSec: 50, endSec: 70, label: 'chorus' },
+    { startSec: 70, endSec: 80, label: 'outro', confidence: 0.8 },
+  ];
+  assert.deepEqual(nameRegions(regions).map((n) => n.name), ['Part 1', 'Verse', 'Part 3', 'Part 4', 'Outro']);
+  assert.deepEqual(nameRegions(regions).map((n) => n.time), ['0:00', '0:10', '0:30', '0:50', '1:10']);
+  assert.deepEqual(nameRegions(regions).map((n) => n.tone), [0, 1, 2, 0, 1]);
+});
+
+test('unchanged fallback: regions with no confidence are named exactly as before D16', () => {
+  const regions = [
+    { startSec: 0, endSec: 10, label: 'intro' },
+    { startSec: 10, endSec: 30, label: 'chorus' },
+    { startSec: 30, endSec: 50 },
+  ];
+  assert.deepEqual(nameRegions(regions).map((n) => n.name), ['Part 1', 'Part 2', 'Part 3']);
+});
+
+test('phoneSections (phone chord view) names sections by the same rule as the strip', () => {
+  const s = phoneSections(
+    [
+      { startSec: 20, endSec: 40, label: 'chorus', confidence: 0.6 },
+      { startSec: 0, endSec: 20, label: 'intro', confidence: 0.79 },
+      { startSec: 40, endSec: 60, label: 'verse' },
+      { startSec: 60, endSec: 99, label: 'outro', confidence: 0.8 },
+    ],
+    100,
+  );
+  assert.deepEqual(s, [
+    { startSec: 0, endSec: 20, name: 'Part 1' },
+    { startSec: 20, endSec: 40, name: 'Chorus' },
+    { startSec: 40, endSec: 60, name: 'Part 3' },
+    { startSec: 60, endSec: 99, name: 'Outro' },
+  ]);
+});
+
+// ─── R11: a region's confidence from the loop rows ──────────────────────────
+
+const STEMS = ['drums', 'bass', 'vocals', 'guitar', 'keys', 'other'];
+/** Six stems x the given sections; `conf` per section (undefined = column absent). */
+function rows(sections) {
+  return STEMS.flatMap((stem) =>
+    sections.map(([label, s, e, conf]) => ({
+      stem, section_label: label, start_sec: String(s), end_sec: String(e),
+      ...(conf === undefined ? {} : { section_confidence: conf }),
+    })),
+  );
+}
+
+test('R11: six stems with one score -> the region carries it, and the strip shows the name', () => {
+  const out = deriveSections(rows([['intro', 0, 8, 0.85], ['verse', 8, 24, 0.7], ['chorus', 24, 40, 0.59]]), { durationSec: 40 });
+  assert.deepEqual(out, [
+    { startSec: 0, endSec: 8, label: 'intro', confidence: 0.85 },
+    { startSec: 8, endSec: 24, label: 'verse', confidence: 0.7 },
+    { startSec: 24, endSec: 40, label: 'chorus', confidence: 0.59 },
+  ]);
+  assert.deepEqual(nameRegions(sanitizeRegions(out, 40)).map((n) => n.name), ['Intro', 'Verse', 'Part 3']);
+});
+
+test('R11: NULL (old rows) -> no confidence field at all, regions identical to before D16', () => {
+  const before = [
+    { startSec: 0, endSec: 8, label: 'intro' },
+    { startSec: 8, endSec: 24, label: 'verse' },
+    { startSec: 24, endSec: 40, label: 'chorus' },
+  ];
+  assert.deepEqual(deriveSections(rows([['intro', 0, 8, null], ['verse', 8, 24, null], ['chorus', 24, 40, null]]), { durationSec: 40 }), before);
+  assert.deepEqual(deriveSections(rows([['intro', 0, 8], ['verse', 8, 24], ['chorus', 24, 40]]), { durationSec: 40 }), before);
+  assert.deepEqual(nameRegions(before).map((n) => n.name), ['Part 1', 'Part 2', 'Part 3']);
+});
+
+test('R11: ONE unscored row among scored ones -> the region is unscored', () => {
+  const r = rows([['chorus', 0, 10, 0.95]]);
+  r[3] = { ...r[3], section_confidence: null };
+  assert.deepEqual(deriveSections(r, { durationSec: 10 }), [{ startSec: 0, endSec: 10, label: 'chorus' }]);
+});
+
+test('R11: a score outside 0..1 or a blank string is treated as unscored', () => {
+  for (const bad of [1.01, -0.01, '', 'x']) {
+    const r = [{ section_label: 'chorus', start_sec: 0, end_sec: 10, section_confidence: bad }];
+    assert.deepEqual(deriveSections(r, { durationSec: 10 }), [{ startSec: 0, endSec: 10, label: 'chorus' }], `confidence ${JSON.stringify(bad)}`);
+  }
+  // 0 and 1 are in range.
+  for (const ok of [0, 1]) {
+    const r = [{ section_label: 'chorus', start_sec: 0, end_sec: 10, section_confidence: ok }];
+    assert.deepEqual(deriveSections(r, { durationSec: 10 }), [{ startSec: 0, endSec: 10, label: 'chorus', confidence: ok }]);
+  }
+});
+
+test('R11: node-pg numeric strings are read as numbers', () => {
+  const r = [{ section_label: 'verse', start_sec: '0', end_sec: '10', section_confidence: '0.75' }];
+  assert.deepEqual(deriveSections(r, { durationSec: 10 }), [{ startSec: 0, endSec: 10, label: 'verse', confidence: 0.75 }]);
+});
+
+test('R11: merged samples (R9) -> the LOWEST score of them', () => {
+  const r = [
+    { section_label: 'chorus', start_sec: 0, end_sec: 8, section_confidence: 0.9 },
+    { section_label: 'chorus', start_sec: 10, end_sec: 18, section_confidence: 0.65 },
+    { section_label: 'chorus', start_sec: 20, end_sec: 28, section_confidence: 0.8 },
+  ];
+  assert.deepEqual(deriveSections(r, { durationSec: 30 }), [{ startSec: 0, endSec: 30, label: 'chorus', confidence: 0.65 }]);
+});
+
+test('R11: a row with ANOTHER label that overlaps (it lost the vote) does not lower the score', () => {
+  const r = [
+    { section_label: 'chorus', start_sec: 0, end_sec: 10, section_confidence: 0.9 },
+    { section_label: 'chorus', start_sec: 0, end_sec: 10, section_confidence: 0.9 },
+    { section_label: 'verse', start_sec: 0, end_sec: 10, section_confidence: 0.1 },
+  ];
+  assert.deepEqual(deriveSections(r, { durationSec: 10 }), [{ startSec: 0, endSec: 10, label: 'chorus', confidence: 0.9 }]);
+});
+
+test('R11 + R10: each split chunk takes the scores of ITS OWN samples, not its neighbours\'', () => {
+  // 9 verse samples, 120 bpm: one 90 s verse is split at 30 s and 60 s (R10).
+  const r = [];
+  for (let k = 0; k < 9; k++) r.push({ section_label: 'verse', start_sec: k * 10, end_sec: k * 10 + 8, bpm: 120, section_confidence: k === 8 ? 0.3 : 0.9 });
+  // A sample that runs 0.03 s (< SNAP_SEC) past the 30 s cut belongs to the first chunk only.
+  r[2] = { ...r[2], end_sec: 30.03, section_confidence: 0.1 };
+  assert.deepEqual(deriveSections(r, { durationSec: 90 }), [
+    { startSec: 0, endSec: 30, label: 'verse', confidence: 0.1 },
+    { startSec: 30, endSec: 60, label: 'verse', confidence: 0.9 },
+    { startSec: 60, endSec: 90, label: 'verse', confidence: 0.3 },
+  ]);
+});
+
+test('sanitizeRegions keeps a region\'s confidence, also when it clamps the end', () => {
+  const out = sanitizeRegions([{ startSec: 0, endSec: 50, label: 'chorus', confidence: 0.7 }], 40);
+  assert.deepEqual(out, [{ startSec: 0, endSec: 40, label: 'chorus', confidence: 0.7 }]);
+  assert.equal(nameRegions(out)[0].name, 'Chorus');
+});

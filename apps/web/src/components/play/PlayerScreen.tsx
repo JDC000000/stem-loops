@@ -210,7 +210,7 @@ export function PlayerScreen(props: ScreenProps) {
 
   // ── sections and the run (P2.1) ────────────────────────────────────────────
   const sections = useMemo(() => sanitizeRegions(rawSections, snapshot.durationSec || undefined), [rawSections, snapshot.durationSec]);
-  // D2: neutral names ("Part 3") + the start time + a cycling colour per section.
+  // D2: neutral names ("Part 3"; the detected name where reliable, D16) + the start time + a cycling colour per section.
   const named = useMemo(() => nameRegions(sections), [sections]);
   const defaultNames = useMemo(() => named.map((n) => n.name), [named]);
   // Phase C C3: custom part names, this device only (lib/play/part-names).

@@ -115,7 +115,8 @@ async function ahHa(j, demoId, vp) {
     if (j.check(`${tag}: the section strip has sections`, n > 0, `${n} chips`)) {
       const target = chips.nth(Math.min(2, n - 1));
       const chipText = (await target.innerText()).replace(/\s+/g, ' ');
-      j.check(`${tag}: sections have neutral names ("Part N · m:ss")`, /^Part \d+( ·)? \d+:\d\d$/.test(chipText), `"${chipText}"`);
+      // D16 phase B: a section the worker is sure of is named ("Chorus · 1:50"), the rest "Part N".
+      j.check(`${tag}: sections have names ("Part N · m:ss", or a reliable "Chorus · m:ss")`, /^(Part \d+|Intro|Verse|Chorus|Bridge|Outro)( ·)? \d+:\d\d$/.test(chipText), `"${chipText}"`);
       // TAP = jump there and play; nothing loops.
       await target.tap();
       await sleep(600);

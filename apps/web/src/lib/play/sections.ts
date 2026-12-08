@@ -31,8 +31,9 @@
  *      Starts are untouched (they are worker-snapped beats).
  *   R9 after R8, adjacent regions with the same label merge into one, so a
  *      "chorus" sampled twice is ONE section (1:50-2:33), not two 4-bar slices.
- *      Labels are only used for this merge: the UI never shows them (D2, see
- *      nameRegions), because the worker's labeller is an energy heuristic.
+ *      Labels are used for this merge, and shown only where the worker is
+ *      sure of them (D16 phase B, R11 + reliableSectionName); otherwise the UI
+ *      names parts by position (D2, see nameRegions).
  *      Two same-label regions are NOT merged across a gap longer than
  *      MAX_MERGE_GAP_SAMPLES samples (the music between them is unknown).
  *  R10 CAP (review H1 on #330): the labeller only knows intro/verse/chorus/
@@ -42,6 +43,11 @@
  *      start) is split back at the original sample starts (worker-snapped
  *      downbeats) into the FEWEST chunks that fit, as even as possible. With no
  *      believable tempo the cap is MAX_PART_SEC_NO_BPM seconds.
+ *  R11 CONFIDENCE (design D16 phase B): a region carries `confidence`, the
+ *      LOWEST `section_confidence` among the rows with its label that overlap
+ *      it, only when every one of those rows is scored (a number in 0..1).
+ *      One unscored row (NULL) and the region has no confidence, so a job made
+ *      before migration 047 derives exactly the regions it did before.
  */
 import type { LoopRegion } from './types';
 
@@ -52,6 +58,8 @@ export interface SectionLoopRow {
   readonly end_sec?: number | string | null;
   /** The job's tempo (every row carries it); sets the R10 cap. */
   readonly bpm?: number | string | null;
+  /** D16: the worker's score for `section_label`, 0..1; NULL = not scored (R11). */
+  readonly section_confidence?: number | string | null;
 }
 
 export interface DeriveOptions {
@@ -108,10 +116,12 @@ function validCap(durationSec: number | undefined): number | undefined {
 }
 
 interface Span { label: string; start: number; end: number }
+/** A cleaned row: `conf` is its section_confidence, NaN when unscored. */
+interface Sample extends Span { conf: number }
 
-function cleanRows(rows: readonly SectionLoopRow[], durationSec?: number): Span[] {
+function cleanRows(rows: readonly SectionLoopRow[], durationSec?: number): Sample[] {
   const cap = validCap(durationSec) ?? Infinity;
-  const out: Span[] = [];
+  const out: Sample[] = [];
   for (const r of rows) {
     if (!r || typeof r !== 'object') continue;
     const label = normalizeLabel(r.section_label);
@@ -121,9 +131,26 @@ function cleanRows(rows: readonly SectionLoopRow[], durationSec?: number): Span[
     if (!Number.isFinite(start) || !Number.isFinite(end)) continue;
     start = Math.max(0, start);
     end = Math.min(cap, end);
-    out.push({ label, start, end });
+    const conf = toSec(r.section_confidence); // null, undefined, "" -> NaN (unscored)
+    out.push({ label, start, end, conf });
   }
   return out;
+}
+
+/**
+ * R11: the weakest score among the samples with region `r`'s label that
+ * overlap it (by more than SNAP_SEC); NaN when one of them is unscored or out
+ * of 0..1, or when there are none.
+ */
+function regionConfidence(samples: readonly Sample[], r: Span): number {
+  let min = Infinity;
+  for (const s of samples) {
+    if (s.label !== r.label) continue;
+    if (Math.min(s.end, r.end) - Math.max(s.start, r.start) <= SNAP_SEC) continue;
+    if (!(s.conf >= 0 && s.conf <= 1)) return NaN;
+    min = Math.min(min, s.conf);
+  }
+  return min === Infinity ? NaN : min;
 }
 
 /** Map every boundary to the first member of its SNAP_SEC cluster. */
@@ -198,7 +225,11 @@ export function deriveSections(
   const limit = maxPartSec(bpm);
   return merged
     .flatMap((p) => splitLong(p, sortedCuts, limit))
-    .map((r) => ({ startSec: round3(r.start), endSec: round3(r.end), label: r.label }))
+    .map((r) => {
+      const confidence = regionConfidence(spans, r);
+      const region = { startSec: round3(r.start), endSec: round3(r.end), label: r.label };
+      return Number.isFinite(confidence) ? { ...region, confidence } : region;
+    })
     .filter((r) => r.endSec > r.startSec);
 }
 
@@ -481,7 +512,7 @@ export function formatTime(sec: number): string {
 
 export interface NamedRegion {
   readonly region: LoopRegion;
-  /** "Part 3": neutral, by position (D2). Never the worker's heuristic label. */
+  /** "Part 3" by position (D2), or "Chorus" when the worker is sure of it (D16, sectionName). */
   readonly name: string;
   /** The section start, "1:50". */
   readonly time: string;
@@ -495,14 +526,45 @@ export const SECTION_TONES = 3;
 /** The display name for section `i` (0-based): "Part 1", "Part 2", ... */
 export const partName = (i: number) => `Part ${i + 1}`;
 
+// D16 phase B: when a detected section name is shown. The worker scores each
+// label 0..1 (section_labeler.py, loops.section_confidence). Verse, chorus and
+// bridge come from a loudness contrast and need SECTION_NAME_MIN_CONFIDENCE;
+// intro and outro come from position alone and need the higher
+// EDGE_SECTION_NAME_MIN_CONFIDENCE. Below the bar, or unscored: "Part N".
+export const SECTION_NAME_MIN_CONFIDENCE = 0.6;
+export const EDGE_SECTION_NAME_MIN_CONFIDENCE = 0.8;
+
+/** The worker's labels (003_loops CHECK) and how each is shown. Anything else is never shown. */
+const SECTION_LABEL_NAMES: ReadonlyMap<string, string> = new Map([
+  ['intro', 'Intro'],
+  ['verse', 'Verse'],
+  ['chorus', 'Chorus'],
+  ['bridge', 'Bridge'],
+  ['outro', 'Outro'],
+]);
+
+/** "Chorus" when the region's label is scored at or above its bar (see above), else null. */
+export function reliableSectionName(region: { readonly label?: string; readonly confidence?: number }): string | null {
+  const label = normalizeLabel(region.label);
+  const name = SECTION_LABEL_NAMES.get(label);
+  const c = region.confidence;
+  if (name === undefined || typeof c !== 'number' || !Number.isFinite(c)) return null;
+  const min = label === 'intro' || label === 'outro' ? EDGE_SECTION_NAME_MIN_CONFIDENCE : SECTION_NAME_MIN_CONFIDENCE;
+  return c >= min ? name : null;
+}
+
+/** Section `i`'s (0-based) default name: the detected one when reliable, else "Part N". */
+export function sectionName(region: { readonly label?: string; readonly confidence?: number }, i: number): string {
+  return reliableSectionName(region) ?? partName(i);
+}
+
 /**
- * Neutral names (D2, Jon 2026-11-21): "Part 1", "Part 2"... plus the start
- * time. The worker labels sections by drum energy (section_labeler.py), so
- * "Chorus" was a guess presented as fact; it is never shown. Renaming comes
- * later (Phase C).
+ * Default names: "Part 1", "Part 2"... by position (D2, Jon 2026-11-21) plus
+ * the start time, except where the worker is sure of the section's label
+ * (D16 phase B, sectionName). A custom name (part-names.ts) still replaces it.
  */
 export function nameRegions(regions: readonly LoopRegion[]): NamedRegion[] {
-  return regions.map((region, i) => ({ region, name: partName(i), time: formatTime(region.startSec), tone: i % SECTION_TONES }));
+  return regions.map((region, i) => ({ region, name: sectionName(region, i), time: formatTime(region.startSec), tone: i % SECTION_TONES }));
 }
 
 // ---------------------------------------------------------------------------

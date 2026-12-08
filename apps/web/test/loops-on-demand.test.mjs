@@ -159,6 +159,21 @@ export function loopsMatching(sql, rows) {
 // regex, which is its own silent-failure story.
 globalThis.__loopsMatching = loopsMatching;
 
+/**
+ * A real database returns only the columns a SELECT names. The mock does the
+ * same for a plain column list (`SELECT a, b, c FROM loops`), so a column the
+ * route forgets to select (D16 phase B: `section_confidence`) is missing from
+ * the response, as it would be in production. Anything else is returned as is.
+ */
+export function projectToSelect(sql, rows) {
+  const m = /^\s*SELECT\s+([\s\S]*?)\s+FROM\s+loops\b/i.exec(String(sql));
+  if (!m) return rows;
+  const cols = m[1].split(',').map((c) => c.trim());
+  if (!cols.every((c) => /^[a-z_][a-z0-9_]*$/i.test(c))) return rows;
+  return rows.map((r) => Object.fromEntries(cols.filter((c) => c in r).map((c) => [c, r[c]])));
+}
+globalThis.__projectToSelect = projectToSelect;
+
 async function loadJobRoute(loops) {
   globalThis.__minted = [];
   let js = toJs(readFileSync(JOB_ROUTE, 'utf8'));
@@ -172,7 +187,7 @@ async function loadJobRoute(loops) {
           if (t.includes('FROM jobs')) return { rows: [{ id: 'j', expires_at: '2099-01-01T00:00:00Z', bpm: 120, musical_key: 'C major' }], rowCount: 1 };
           if (t.includes('FROM job_events')) return { rows: [], rowCount: 0 };
           if (t.includes('FROM loops')) {
-            const rows = globalThis.__loopsMatching(t, loops);
+            const rows = globalThis.__projectToSelect(t, globalThis.__loopsMatching(t, loops));
             return { rows, rowCount: rows.length };
           }
           return { rows: [], rowCount: 0 };
@@ -273,6 +288,28 @@ test('the rows GET /api/jobs/:id hands back still yield EVERY section region', a
   assert.equal(res.body.loops.length, 18, 'the player must receive all 18 uncut rows');
   // Nothing was signed, so the regions came from genuinely uncut rows.
   assert.deepEqual(globalThis.__minted, []);
+});
+
+test('D16 phase B: GET /api/jobs/:id hands back section_confidence, so reliable sections are named', async () => {
+  // Scored rows (after migration 047): intro 0.85, verse 0.7, chorus 0.59 on every stem.
+  const conf = { intro: 0.85, verse: 0.7, chorus: 0.59 };
+  const scored = rowsFor({ cut: false }).map((r) => ({ ...r, section_confidence: conf[r.section_label] }));
+  const { GET } = await loadJobRoute(scored);
+  const res = await GET({}, { params: { id: '11111111-1111-4111-8111-111111111111' } });
+  assert.equal(res.status, 200);
+  assert.ok(res.body.loops.every((l) => l.section_confidence === conf[l.section_label]), 'every loop row carries its section_confidence');
+  const { deriveSections, nameRegions } = await loadSections();
+  assert.deepEqual(
+    nameRegions(deriveSections(res.body.loops, { durationSec: 40 })).map((n) => n.name),
+    ['Intro', 'Verse', 'Part 3'],
+  );
+});
+
+test('projectToSelect: drops columns the SELECT does not name, leaves other SQL alone', () => {
+  const rows = [{ a: 1, b: 2, c: 3 }];
+  assert.deepEqual(projectToSelect('SELECT a, c\n FROM loops WHERE x = $1', rows), [{ a: 1, c: 3 }]);
+  assert.deepEqual(projectToSelect('SELECT COUNT(*)::int AS count FROM loops', rows), rows);
+  assert.deepEqual(projectToSelect('UPDATE loops SET a = 1', rows), rows);
 });
 
 // ───────────── 3. POST/GET /api/jobs/:id/loops ─────────────

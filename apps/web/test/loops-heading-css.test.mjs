@@ -24,9 +24,9 @@ function rules(css) {
     body: norm(m[2]),
   }));
 }
-/** The declarations of the one rule whose selector list contains exactly `sel`. */
-function bodyOf(sel) {
-  const found = rules(CSS).filter((r) => r.selectors.includes(sel));
+/** The declarations of the one rule whose selector list contains `sel`; with `exact`, whose selector list IS exactly [sel] (not grouped with others). */
+function bodyOf(sel, { exact = false } = {}) {
+  const found = rules(CSS).filter((r) => (exact ? r.selectors.length === 1 && r.selectors[0] === sel : r.selectors.includes(sel)));
   assert.equal(found.length, 1, `expected exactly one rule for ${sel} in loops-page.css, found ${found.length}`);
   return found[0].body;
 }
@@ -38,7 +38,7 @@ const decls = (body) => Object.fromEntries(
 );
 
 test('#711: the result heading has the brand focus ring on :focus-visible (same ring as the page controls)', () => {
-  const ring = decls(bodyOf('#lp-job-h:focus-visible'));
+  const ring = decls(bodyOf('#lp-job-h:focus-visible', { exact: true }));
   assert.deepEqual(ring, { outline: '2px solid var(--accent)', 'outline-offset': '2px' });
   // the same ring the page's buttons use, so the two cannot drift apart
   assert.deepEqual(decls(bodyOf('.lp-cut:focus-visible')), ring);
@@ -57,7 +57,7 @@ test('#711: the heading ring is keyboard-only (no plain :focus rule, no outline 
 });
 
 test('#711: the heading keeps 16px plus the top safe-area inset above it when scrolled to the start', () => {
-  const d = decls(bodyOf('#lp-job-h'));
+  const d = decls(bodyOf('#lp-job-h', { exact: true }));
   assert.equal(d['scroll-margin-top'], 'calc(16px + env(safe-area-inset-top, 0px))');
   assert.equal(Object.keys(d).length, 1, 'the base heading rule only sets the scroll margin');
 });

@@ -112,6 +112,9 @@ test('every guarded method: identity passes, a different node or null fails with
         [[a, { k: 1 }], [a, { k: '1' }], 'strict, not loose'],
         [[a], { 0: a }, 'array is not an object'],
         [{ el: a }, new Map([['el', a]]), 'plain object is not a Map'],
+        [{ el: a, k: undefined }, { el: a, j: undefined }, 'different key, both undefined'],
+        [[a], { 0: a, length: 1 }, 'array is not an array-like'],
+        [{ el: a }, new (class Box { constructor() { this.el = a; } })(), 'plain object is not a class instance'],
       ]) {
         strict.match(caught(() => assert[m](act, exp)).message, new RegExp(`^${m}, different node: `), why);
       }
@@ -201,6 +204,7 @@ test('values with no node in them behave exactly like node:assert/strict', () =>
   assert.deepEqual({ nodeName: 'X' }, { nodeName: 'X' });
   assert.deepStrictEqual([{ nodeName: 'X' }], [{ nodeName: 'X' }]);
   strict.equal(holdsNode({ a: [{ b: { nodeType: 1, nodeName: 'X' } }] }), true);
+  strict.equal(holdsNode(Object.assign(Object.create(null), { el: { nodeType: 1, nodeName: 'X' } })), true, 'a null-prototype object is plain');
   strict.equal(holdsNode(new Map([['a', { nodeType: 1, nodeName: 'X' }]])), false, 'only arrays and plain objects are walked');
   const cyc = [];
   cyc.push(cyc);

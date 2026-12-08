@@ -222,6 +222,25 @@ type View =
   | { readonly kind: 'failed'; readonly job: LoadedJob }
   | { readonly kind: 'ready'; readonly job: LoadedJob; readonly closed: LoopsClosedReason | null };
 
+/**
+ * True when this browser KNOWS the song's loops window has closed at `nowMs`: the song is in the
+ * list and its clock is authoritative. A browser-only entry's 24 h clock is not authoritative
+ * when the library could not be read (it may be a subscriber's song), so then the server decides.
+ * Read on load (no request for a closed song) and at render, so the open pane turns Cut off at the
+ * same moment the idle timer flips its row to "loops closed" (#821).
+ */
+function knownWindowClosed(
+  songs: readonly SongEntry[],
+  jobId: string,
+  libraryKind: LibraryRead['kind'],
+  nowMs: number,
+): boolean {
+  const known = songs.find((s) => s.id === jobId);
+  if (!known) return false;
+  if (typeof known.expiresAtMs !== 'number' && libraryKind === 'error') return false;
+  return !loopsWindowOpen({ expiresAtMs: known.expiresAtMs, createdAtMs: known.at }, nowMs);
+}
+
 /** "Nov 30, 3:40 PM" in the visitor's own zone: to the minute, so two songs that share a name
  *  ("YouTube song") are told apart by when they were added. No running "N hours ago" (design D9, audit #3). */
 export const addedAtLabel = (ms: number): string =>
@@ -310,9 +329,7 @@ export default function LoopsView({
     // library could not be read: a browser-only entry's 24 h clock is then not
     // authoritative (it may be a subscriber's song), so the server decides.
     const known = songs.find((s) => s.id === jobId);
-    const authoritative =
-      known !== undefined && (typeof known.expiresAtMs === 'number' || libraryKind !== 'error');
-    if (known && authoritative && !loopsWindowOpen({ expiresAtMs: known.expiresAtMs, createdAtMs: known.at }, deps.now())) {
+    if (knownWindowClosed(songs, jobId, libraryKind, deps.now())) {
       setView({ kind: 'closed', reason: 'expired' });
       return;
     }
@@ -366,6 +383,8 @@ export default function LoopsView({
     return (deps.setTimer ?? scheduleTimer)(() => setTick((t) => t + 1), Math.min(next - nowMs, MAX_TIMER_MS));
   }, [songs, deps, tick]);
 
+  // Re-read on every render, including the idle timer's `tick` at a song's closing moment, so the
+  // open pane's Cut is re-checked then too (#821) without a second timer.
   const now = deps.now();
   const list = songs ?? [];
 
@@ -526,7 +545,7 @@ export default function LoopsView({
             ) : (
               <LoopResults
                 job={{ ...view.job, title: view.job.original_filename ?? undefined }}
-                closed={view.closed}
+                closed={knownWindowClosed(list, jobId, libraryKind, now) ? 'expired' : view.closed}
               />
             )
           ) : null}

@@ -27,7 +27,7 @@ export default async function run() {
     await page.locator('[role="progressbar"]').waitFor({ timeout: 20_000 });
     await sleep(5000);
     const q = await panelText(page);
-    j.check('queued: page shows the one status line "Processing…" with the progress bar', /Processing…/.test(q) && sql(`SELECT status FROM jobs WHERE id='${jid}'`) === 'queued', q.slice(0, 200));
+    j.check('queued: page shows the one status line "Getting your song ready · 0%" with the progress bar', /Getting your song ready · \d+%/.test(q) && !/Processing…/.test(q) && sql(`SELECT status FROM jobs WHERE id='${jid}'`) === 'queued', q.slice(0, 200));
     j.step('queued: copy shown to the user', 'info', q.slice(0, 200));
     await j.shot(page, 'queued-worker-stopped');
 

@@ -62,6 +62,21 @@ import {
 
 const TERMINAL = new Set(['done', 'failed']);
 
+/** Said once, politely, when a job this page was watching finishes (design D13, R1). */
+export const SONG_READY_ANNOUNCEMENT = 'Your song is ready.';
+/** Visually hidden but read aloud; inline because landing.css (.sr-only) does not load here. */
+const SR_ONLY = {
+  position: 'absolute',
+  width: 1,
+  height: 1,
+  margin: -1,
+  padding: 0,
+  overflow: 'hidden',
+  clip: 'rect(0 0 0 0)',
+  whiteSpace: 'nowrap',
+  border: 0,
+} as const;
+
 /**
  * What the page SAYS about a job that is not done and not failed. Neither of
  * these stops the poll — see the effect below.
@@ -251,6 +266,21 @@ export default function JobView({
   // B3: ask once per (job, failed?) whether this LINK job may be retried and what it retries.
   const isLinkJob = !!job && !!job.youtube_url && signedIn;
   const isFailed = job?.status === 'failed';
+
+  // Design D13 (R1): screen readers hear the song is ready when the job FLIPS to
+  // done while this page watches it. JobProgress unmounts at done, so the live
+  // region lives here, as the first child of <main> in BOTH returns below: React
+  // keeps the same node across the switch to the player and only its text
+  // changes, which is what a polite region announces. A page opened on an
+  // already-finished song says nothing (nothing changed), and percents are never
+  // announced (this text is empty until done).
+  const sawUnfinished = useRef(false);
+  if (job && !TERMINAL.has(job.status)) sawUnfinished.current = true;
+  const readyAnnouncer = (
+    <p role="status" aria-live="polite" data-testid="job-ready-announce" style={SR_ONLY}>
+      {job?.status === 'done' && sawUnfinished.current ? SONG_READY_ANNOUNCEMENT : ''}
+    </p>
+  );
   useEffect(() => {
     if (!isLinkJob) return;
     const ctl = new AbortController();
@@ -374,6 +404,7 @@ export default function JobView({
     const labels = playerLabels(job);
     return (
       <main>
+        {readyAnnouncer}
         <Player
           jobId={job.id}
           isDemo={isDemoRow(job)}
@@ -396,6 +427,7 @@ export default function JobView({
 
   return (
     <main style={wrap}>
+      {readyAnnouncer}
       {back}
       {sessionLapsed ? (
         <div
@@ -448,6 +480,8 @@ export default function JobView({
       ) : job.status === 'failed' ? (
         <div
           className="jp-failed"
+          role="alert"
+          data-testid="job-failed"
           style={{
             width: '100%',
             maxWidth: 560,

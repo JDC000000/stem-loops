@@ -223,6 +223,8 @@ test('#812 length cap: name within MAX_ZIP_NAME_BYTES UTF-8 bytes, whole code po
     ['a'.repeat(201), 'a'.repeat(200)],
     ['a'.repeat(199) + 'é', 'a'.repeat(199)],
     ['a'.repeat(198) + 'é', 'a'.repeat(198) + 'é'],
+    ['a'.repeat(199) + '\u0080', 'a'.repeat(199)],
+    ['a'.repeat(199) + '\u007e', 'a'.repeat(199) + '~'],
     ['歌'.repeat(100), '歌'.repeat(66)],
     ['🎸'.repeat(60), '🎸'.repeat(50)],
     ['a'.repeat(199) + '.b', 'a'.repeat(199)],

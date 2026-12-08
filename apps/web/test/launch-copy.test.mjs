@@ -85,7 +85,7 @@ test('terms, D1 on + checkout on (launch): links-only allowance, uploads use cre
   assert.doesNotMatch(page.textSpaced, /monthly number of songs on your account/i);
   assert.doesNotMatch(page.textSpaced, /aren.t on sale/i);
   // #836 / PR #841: signed-out uploads are refused (401 AUTH_REQUIRED), so every job needs an account.
-  assertSays(assert, page, 'You need an account to start a job: uploading a file or adding a song link on the home page asks you to sign in first.', 'terms');
+  assertSays(assert, page, 'You need an account to start a song: uploading a file or adding a song link on the home page asks you to sign in first.', 'terms');
 });
 
 test('terms, D1 on + checkout off: uploads still use credits, nothing on sale, no beta claim', async () => {
@@ -264,7 +264,7 @@ test('#836: /terms says every job needs an account, in every switch state, and n
   for (const env of ENVS) {
     const page = await renderPage(TERMS, { env });
     const tag = `terms ${JSON.stringify(env)}`;
-    assertSays(assert, page, 'You need an account to start a job: uploading a file or adding a song link on the home page asks you to sign in first.', tag);
+    assertSays(assert, page, 'You need an account to start a song: uploading a file or adding a song link on the home page asks you to sign in first.', tag);
     assert.doesNotMatch(page.textSpaced, /uploaded file without an account/i, tag);
     assert.doesNotMatch(page.textSpaced, /upload[^.]*without (an account|signing in)/i, tag);
   }

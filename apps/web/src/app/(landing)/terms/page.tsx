@@ -67,7 +67,7 @@ export default function TermsPage() {
             <p>
               We split a song into six stems and play them back in your browser, with a fader, a mute and a solo on
               {/* DB-17 (lib/chords-claim.ts): no chord claim when the switch is off. */}
-              {chords ? ' each, and an estimated chord track running above them.' : ' each.'} The same job also
+              {chords ? ' each, and an estimated chord track running above them.' : ' each.'} Processing the song also
               finds bar-length loops you can cut and download.
             </p>
             <p>
@@ -82,8 +82,8 @@ export default function TermsPage() {
             <p data-testid="terms-free-quota-notice">{TERMS_FREE_QUOTA_NOTICE}</p>
             <p>
               {/* #836 (Jon, 2026-12-07; code side PR #841): signed-out uploads answer 401 AUTH_REQUIRED, and
-                  links already asked for sign-in, so every new job needs an account. Pinned by launch-copy.test.mjs. */}
-              You need an account to start a job: uploading a file or adding a song link on the home page asks you to
+                  links already asked for sign-in, so every new song needs an account. Pinned by launch-copy.test.mjs. D11: "song", not "job". */}
+              You need an account to start a song: uploading a file or adding a song link on the home page asks you to
               sign in first. You need an account to open the player with your own songs and reach your results. The demo songs open without signing in. By using stem-loops you agree to these terms.
             </p>
 
@@ -134,20 +134,20 @@ export default function TermsPage() {
                 jobs.expires_at default, migration 007). Pinned by test/chords-switch-surfaces.test.mjs. The
                 "chord corrections" line below is a DISCLOSURE of data that exists, so DB-17 leaves it on. */}
             <p>
-              Your files, stems, loops and job details are deleted after 24 hours — download what you want to keep.
+              Your files, stems, loops and song details are deleted after 24 hours — download what you want to keep.
             </p>
             <p>
-              That is the Free plan, and every job started without an account. On Pro and Studio, the songs in your account
+              That is the Free plan, and every song started without an account. On Pro and Studio, the songs in your account
               are kept as your library while your subscription is active, and for 30 days after it ends; then they are
               deleted the same way. A song you start after your plan has ended is deleted after 24 hours.
             </p>
             <p>
               Some things outlive that: your account, until you delete it; your song library’s record of each song you
               started while signed in (its link or file name, title, BPM and key, never its audio) and your set lists,
-              until you remove them or delete your account; a stripped-down shell of any job that charged a
+              until you remove them or delete your account; a stripped-down shell of any song that charged a
               credit, so purchases stay accounted for; any chord corrections you saved, which are kept until you delete your
               account; and counters and diagnostics that hold no audio, file names or links. The{' '}
-              <a href="/privacy">privacy notice</a> sets out exactly what each of those keeps. Every other job is deleted
+              <a href="/privacy">privacy notice</a> sets out exactly what each of those keeps. Every other song is deleted
               outright.
             </p>
 

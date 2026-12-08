@@ -110,7 +110,7 @@ test('C-12 /terms: the switch OFF removes the three chord promises and keeps the
     /The chords are an estimate made from the audio/]) assert.match(ON.terms.textSpaced, re);
   for (const d of TERMS_DISCLOSURES) assert.ok(OFF.terms.textSpaced.includes(d), `/terms dropped the disclosure "${d}"`);
   assert.deepEqual(chordHits(OFF.terms, TERMS_DISCLOSURES), []);
-  assert.match(OFF.terms.textSpaced, /with a fader, a mute and a solo on each\. The same job also finds bar-length loops/);
+  assert.match(OFF.terms.textSpaced, /with a fader, a mute and a solo on each\. Processing the song also finds bar-length loops/);
   assert.match(OFF.terms.textSpaced, /which is where the player stops\./);
 });
 

@@ -220,7 +220,7 @@ test('privacy (D11): the account rule agrees with /terms and with the sign-in-re
   const page = await renderPage(PRIVACY);
   const terms = await renderPage('app/(landing)/terms/page.tsx', { env: { BILLING_ENFORCED: 'true', BILLING_CHECKOUT_ENABLED: 'true' } });
   assertSays(assert, page, 'You need a free account to start a song', 'privacy');
-  assertSays(assert, terms, 'You need an account to start a job: uploading a file or adding a song link on the home page asks you to sign in first.', 'terms');
+  assertSays(assert, terms, 'You need an account to start a song: uploading a file or adding a song link on the home page asks you to sign in first.', 'terms');
   const root = join(dirname(fileURLToPath(import.meta.url)), '..', 'src');
   const jobs = readFileSync(join(root, 'app', 'api', 'jobs', 'route.ts'), 'utf8');
   const uploads = readFileSync(join(root, 'app', 'api', 'uploads', 'route.ts'), 'utf8');

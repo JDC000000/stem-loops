@@ -143,6 +143,12 @@ const dbStub = dataUrl(`
     const s = sql.replace(/\\s+/g, ' ').trim();
     f.sql.push(s.slice(0, 70));
 
+    // #645: the pre-admission jobId lookup reads the fake jobs table.
+    if (/^SELECT user_id, status FROM jobs WHERE id = \\$1$/.test(s)) {
+      const j = f.jobs.find((x) => x.id === params[0]);
+      return j ? ok([{ user_id: j.user_id, status: 'queued' }]) : ok([]);
+    }
+
     if (/pg_advisory_xact_lock/.test(s)) {
       // Record WHICH lock and WHOSE: (tag, user_id) are $1, $2 for all three
       // callers (job_quota, job_burst, credit_consume).

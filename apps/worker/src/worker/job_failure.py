@@ -234,7 +234,9 @@ async def fail_job(database_url: str, job_id: str, error_code: str, user_message
     restore is retried in the second transaction (it is exactly-once in the database). In
     both transactions it is isolated (restore_allowance_isolated, QA-66): a restore error is
     logged as ``allowance_restore_failed`` and never rolls back the failure or the credit
-    refund; ``credit_refund_failed`` now means only what it says.
+    refund; ``credit_refund_failed`` now means only what it says. If the restore errors in BOTH
+    transactions, the retry is the reaper's bounded sweep of recently failed our-fault jobs with
+    an unrestored job_allowance_debits row (reaper._retry_failed_restores, issue #699).
     """
     async with await psycopg.AsyncConnection.connect(database_url) as conn:
         marked = await (

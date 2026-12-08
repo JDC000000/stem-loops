@@ -697,3 +697,15 @@ def test_restore_sweep_never_swallows_cancellation(monkeypatch, captured, fresh_
 
 def test_fail_job_docstring_points_at_the_restore_sweep():
     assert "_retry_failed_restores" in inspect.getdoc(job_failure.fail_job)
+
+
+def test_a_select_outage_and_a_commit_outage_are_reported_separately(
+    monkeypatch, captured, fresh_reported
+):
+    async def restore(c, job_id):
+        return None
+
+    _patch_restore(monkeypatch, restore)
+    asyncio.run(reaper._retry_failed_restores(_Conn([], select_error=Boom("select"))))
+    asyncio.run(reaper._retry_failed_restores(_Conn(["a"], commit_error=Boom("commit"))))
+    assert [str(e) for e in captured] == ["select", "commit"]

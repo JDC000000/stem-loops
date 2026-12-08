@@ -152,9 +152,9 @@ def test_record_loops_performs_no_audio_work_and_no_r2_write(monkeypatch):
         "peaks": 0,
         "upload": 0,
     }, f"record_loops must do no audio work and write no bytes, got {calls}"
-    # waveform_peaks is the last positional in the INSERT tuple and must be NULL:
-    # it is the 0.95 MiB/job of jsonb the split exists to defer.
-    assert [r[-1] for r in rows] == [None, None, None]
+    # waveform_peaks (positional 14; section_confidence, migration 047, follows it) must be
+    # NULL: it is the 0.95 MiB/job of jsonb the split exists to defer.
+    assert [r[14] for r in rows] == [None, None, None]
     # The key is already final, and carries the bar count.
     assert rows[0][11] == loop_r2_key(job_id, "drums", 4, "verse", 0)
     assert "4bar_" in rows[0][11]

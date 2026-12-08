@@ -8,6 +8,13 @@
 // unknown upload reference, so the id's existence is not leaked. Any other error stays 500 +
 // Sentry.
 //
+// #645: a retry of a job that ALREADY committed is answered by a lookup that runs BEFORE the
+// entitlement, burst, quota and admission checks (`SELECT user_id, status FROM jobs WHERE id = $1`,
+// served here from globalThis.__cfg.prior): same owner -> 200 with the row's status even when the
+// caller is now refused by every one of those gates; anyone else -> the same generic 400. The
+// 23505 handler above stays for two retries racing past that read (prior undefined, then the
+// INSERT raises 23505 and the second lookup sees `existing`).
+//
 // Same instrument as jobs-trial-channel.test.mjs: the real route.ts, stubbed collaborators.
 // The db stub throws the configured error from the `INSERT INTO jobs` statement (as Postgres
 // would) and serves the ownership lookup from globalThis.__cfg.existing.
@@ -48,20 +55,29 @@ const stubs = {
   entitlements: `
     export class EntitlementError extends Error { constructor(code, message) { super(message ?? code); this.code = code; this.status = 402; } }
     export const getEntitlementSnapshot = async () => ({ plan_code: globalThis.__cfg.plan, credits_remaining: 5, jobs_used: 0, jobs_quota: 100 });
-    export const enforceEntitlement = async () => ({ allowed: true, snapshot: { plan_code: globalThis.__cfg.plan, credits_remaining: 5 } });
+    export const enforceEntitlement = async () => {
+      globalThis.__calls.push({ fn: 'gate', name: 'entitlement' });
+      if (globalThis.__cfg.refuse.entitlement) throw new EntitlementError('CREDITS_REQUIRED', 'out of credits');
+      return { allowed: true, snapshot: { plan_code: globalThis.__cfg.plan, credits_remaining: 5 } };
+    };
     export const invalidateEntitlement = () => {};
     export const FREE_QUOTA_EXHAUSTED_MESSAGE = 'stub';
     export const billingEnforced = () => false;`,
   credits: `export const consumeCreditInTx = async (_c, userId, jobId) => { globalThis.__calls.push({ fn: 'consumeCredit', userId, jobId }); };`,
   rateLimit: `
-    export const checkBurstLimit = async () => null;
-    export const checkMonthlyQuota = async () => null;
+    export const checkBurstLimit = async () => { globalThis.__calls.push({ fn: 'gate', name: 'burst' }); return globalThis.__cfg.refuse.burst ? { retry_after_s: 30 } : null; };
+    export const checkMonthlyQuota = async () => { globalThis.__calls.push({ fn: 'gate', name: 'quota' }); return globalThis.__cfg.refuse.quota ? { resets_at: '2026-12-31T00:00:00Z' } : null; };
     export const bumpJobsUsedWithinQuota = async (_c, userId) => { globalThis.__calls.push({ fn: 'bumpJobsUsed', userId }); return true; };
     export const bumpJobsUsed = async (_c, userId) => { globalThis.__calls.push({ fn: 'bumpJobsUsed', userId }); };
     export const rollPeriodIfStale = async () => {};
     export const recordAllowanceDebit = async () => true;`,
   admission: `
-    export const checkAdmission = async () => ({ allowed: true, error_code: null });
+    export const checkAdmission = async () => {
+      globalThis.__calls.push({ fn: 'gate', name: 'admission' });
+      return globalThis.__cfg.refuse.admission
+        ? { allowed: false, error_code: 'RATE_LIMITED', message: 'too many', retry_after_s: 60 }
+        : { allowed: true, error_code: null };
+    };
     export const RATE_WINDOW_MS = 60000; export const RATE_LIMIT = 5; export const IN_FLIGHT_STATUSES = ['queued'];
     export const anonJobMaxInFlight = () => 2; export const anonJobDailyCap = () => 10; export const anonJobCapsWhere = () => 'true';
     export const checkAnonJobCaps = async () => ({ allowed: true, error_code: null });
@@ -71,6 +87,10 @@ const stubs = {
     const run = async (text, params) => {
       globalThis.__calls.push({ fn: 'sql', sql: text, params });
       if (/^\\s*INSERT INTO jobs/.test(text) && globalThis.__cfg.insertError) throw globalThis.__cfg.insertError;
+      if (/^\\s*SELECT user_id, status FROM jobs WHERE id = \\$1/.test(text)) {
+        const p = globalThis.__cfg.prior;
+        return { rows: p ? [p] : [], rowCount: p ? 1 : 0 };
+      }
       if (/^\\s*SELECT user_id, client_ip_hash, status FROM jobs WHERE id = \\$1/.test(text)) {
         const e = globalThis.__cfg.existing;
         return { rows: e ? [e] : [], rowCount: e ? 1 : 0 };
@@ -111,9 +131,9 @@ async function loadRoute() {
   return await import(dataUrl(js) + '#' + Math.random());
 }
 
-async function post({ user, plan = 'free', insertError = PKEY_DUP(), existing }) {
+async function post({ user, plan = 'free', insertError = PKEY_DUP(), existing, prior, refuse = {} }) {
   globalThis.__calls = [];
-  globalThis.__cfg = { user, plan, insertError, existing };
+  globalThis.__cfg = { user, plan, insertError, existing, prior, refuse };
   const mod = await loadRoute();
   const origError = console.error;
   console.error = () => {};
@@ -129,7 +149,12 @@ async function post({ user, plan = 'free', insertError = PKEY_DUP(), existing })
 
 const charges = () => globalThis.__calls.filter((c) => c.fn === 'consumeCredit' || c.fn === 'bumpJobsUsed');
 const sentryCalls = () => globalThis.__calls.filter((c) => c.fn === 'sentry');
-const lookups = () => globalThis.__calls.filter((c) => c.fn === 'sql' && /^\s*SELECT user_id/.test(c.sql));
+// The 23505 handler's lookup (#644) and the pre-admission lookup (#645), told apart by their SQL.
+const lookups = () => globalThis.__calls.filter((c) => c.fn === 'sql' && /^\s*SELECT user_id, client_ip_hash/.test(c.sql));
+const priorLookups = () => globalThis.__calls.filter((c) => c.fn === 'sql' && /^\s*SELECT user_id, status FROM jobs/.test(c.sql));
+const gates = () => globalThis.__calls.filter((c) => c.fn === 'gate').map((c) => c.name);
+const inserts = () => globalThis.__calls.filter((c) => c.fn === 'sql' && /^\s*INSERT INTO jobs/.test(c.sql));
+const EVERY_GATE_REFUSES = { entitlement: true, burst: true, quota: true, admission: true };
 
 test('signed-in, same user, duplicate jobId -> 200 with the real status, no charge, no Sentry', async () => {
   for (const plan of ['free', 'pro']) {
@@ -210,4 +235,84 @@ test('first request (no error) still returns 201 queued', async () => {
   const res = await post({ user: USER, insertError: null });
   assert.equal(res.status, 201);
   assert.deepEqual(res.body, { id: JOB_ID, status: 'queued' });
+});
+
+// ── #645: the committed-job retry is answered BEFORE every cap, limit and charge ──────────────
+
+test('#645 retry of my committed job -> 200 { id, status } before any gate, no INSERT, no charge (free and pro)', async () => {
+  for (const plan of ['free', 'pro']) {
+    const res = await post({ user: USER, plan, insertError: null, prior: { user_id: USER.user_id, status: 'separating' } });
+    assert.equal(res.status, 200, plan);
+    assert.deepEqual(res.body, { id: JOB_ID, status: 'separating' }, plan);
+    assert.deepEqual(gates(), [], `${plan}: no entitlement / burst / quota / admission check ran`);
+    assert.deepEqual(inserts(), [], `${plan}: no INSERT`);
+    assert.deepEqual(charges(), [], `${plan}: no credit, no allowance unit`);
+    assert.deepEqual(sentryCalls(), [], plan);
+    assert.deepEqual(priorLookups().map((c) => c.params), [[JOB_ID]], `${plan}: one lookup, by this job id`);
+  }
+});
+
+for (const gate of ['entitlement', 'burst', 'quota', 'admission']) {
+  test(`#645 retry of my committed job while the ${gate} check would refuse me -> still 200, nothing charged`, async () => {
+    const res = await post({ user: USER, insertError: null, prior: { user_id: USER.user_id, status: 'queued' }, refuse: { [gate]: true } });
+    assert.equal(res.status, 200);
+    assert.deepEqual(res.body, { id: JOB_ID, status: 'queued' });
+    assert.deepEqual(charges(), []);
+  });
+}
+
+test('#645 retry at every cap at once (0 credits, burst, quota, per-IP) -> 200 with the real status', async () => {
+  const res = await post({ user: USER, insertError: null, prior: { user_id: USER.user_id, status: 'done' }, refuse: EVERY_GATE_REFUSES });
+  assert.equal(res.status, 200);
+  assert.deepEqual(res.body, { id: JOB_ID, status: 'done' });
+  assert.deepEqual(charges(), []);
+  assert.deepEqual(gates(), []);
+});
+
+test('#645 control: a NEW jobId at the cap is still refused by the gates (the lookup waives nothing else)', async () => {
+  const res = await post({ user: USER, insertError: null, prior: undefined, refuse: { entitlement: true } });
+  assert.equal(res.status, 402);
+  assert.equal(res.body.error_code, 'CREDITS_REQUIRED');
+  assert.deepEqual(inserts(), []);
+  assert.deepEqual(charges(), []);
+});
+
+test('#645 control: a NEW jobId with every gate open runs every gate after the lookup, then charges once', async () => {
+  const res = await post({ user: USER, insertError: null, prior: undefined });
+  assert.equal(res.status, 201);
+  assert.deepEqual(gates(), ['entitlement', 'burst', 'quota', 'admission']);
+  const order = globalThis.__calls.map((c) => (c.fn === 'gate' ? 'gate' : c.fn === 'sql' && /SELECT user_id, status/.test(c.sql) ? 'lookup' : null)).filter(Boolean);
+  assert.equal(order[0], 'lookup', 'the lookup runs before the first gate');
+  assert.equal(charges().length, 1, 'one debit for the new job');
+});
+
+test('#645 another user owns the jobId -> generic 400 UPLOAD_INVALID before any gate, status not leaked', async () => {
+  const res = await post({ user: USER, insertError: null, prior: { user_id: OTHER_USER_ID, status: 'done' } });
+  assert.equal(res.status, 400);
+  assert.deepEqual(res.body, UPLOAD_INVALID_BODY);
+  assert.ok(!JSON.stringify(res.body).includes('done'));
+  assert.deepEqual(gates(), []);
+  assert.deepEqual(inserts(), []);
+  assert.deepEqual(charges(), []);
+});
+
+test('#645 another user owns the jobId while I am at every cap -> the same 400, never a 200', async () => {
+  const res = await post({ user: USER, insertError: null, prior: { user_id: OTHER_USER_ID, status: 'queued' }, refuse: EVERY_GATE_REFUSES });
+  assert.equal(res.status, 400);
+  assert.deepEqual(res.body, UPLOAD_INVALID_BODY);
+});
+
+test('#645 a row with no user_id (pre-#836 signed-out job) -> generic 400, not mine', async () => {
+  const res = await post({ user: USER, insertError: null, prior: { user_id: null, status: 'queued' } });
+  assert.equal(res.status, 400);
+  assert.deepEqual(res.body, UPLOAD_INVALID_BODY);
+});
+
+test('#645 race: the lookup misses, the INSERT then hits 23505 -> the #644 handler still answers 200', async () => {
+  const res = await post({ user: USER, prior: undefined, existing: { user_id: USER.user_id, client_ip_hash: MY_HASH, status: 'queued' } });
+  assert.equal(res.status, 200);
+  assert.deepEqual(res.body, { id: JOB_ID, status: 'queued' });
+  assert.equal(priorLookups().length, 1);
+  assert.equal(lookups().length, 1);
+  assert.deepEqual(charges(), []);
 });

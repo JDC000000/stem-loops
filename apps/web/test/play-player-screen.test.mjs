@@ -1764,6 +1764,52 @@ test('B2 + D6: the ⋯ menu has ONE "Add to set list…"; its sheet offers "Add 
   });
 });
 
+test('D6: the sheet\'s quick add: a failure says so, keeps the sheet open and re-reads the lists; a second tap while saving sends nothing', async () => {
+  await withDom(async (dom) => {
+    setMedia(false);
+    dom.window.document.cookie = 'sb-test-auth-token=x';
+    const had = Object.prototype.hasOwnProperty.call(globalThis, 'fetch');
+    const real = globalThis.fetch;
+    const calls = [];
+    let release = null;
+    let postStatus = 500;
+    globalThis.fetch = async (url, init = {}) => {
+      const method = init.method ?? 'GET';
+      calls.push(`${method} ${url}`);
+      if (method === 'POST') {
+        if (postStatus === 'hold') await new Promise((r) => { release = r; });
+        const st = postStatus === 'hold' ? 201 : postStatus;
+        return { ok: st < 300, status: st, json: async () => ({}) };
+      }
+      return { ok: true, status: 200, json: async () => ({ lists: [{ id: LIST_ID, name: 'JAMS', song_count: 2, updated_at: 'x', has_job: false }] }) };
+    };
+    try {
+      await dom.mount(React.createElement(Player.PlayerView, viewProps()));
+      await dom.act(() => dom.find('[data-testid="player-more"]').click());
+      await dom.act(() => dom.find('[data-testid="player-add-to-set"]').click());
+      await dom.act();
+      const gets = () => calls.filter((c) => c.startsWith('GET')).length;
+      const before = gets();
+      await dom.act(() => dom.find('[data-testid="player-add-last"]').click());
+      await dom.act();
+      assert.equal(dom.find('[data-testid="set-toast"]').textContent, 'Could not add to JAMS. Try again.');
+      assert.ok(dom.find('[data-testid="player-add-last"]'), 'a failure keeps the sheet open');
+      assert.equal(gets(), before + 1, 'and re-reads the lists');
+      postStatus = 'hold';
+      await dom.act(() => dom.find('[data-testid="player-add-last"]').click());
+      assert.equal(dom.find('[data-testid="player-add-last"]').getAttribute('aria-disabled'), 'true', 'saving');
+      await dom.act(() => dom.find('[data-testid="player-add-last"]').click());
+      assert.equal(calls.filter((c) => c.startsWith('POST')).length, 2, 'the tap while saving sent nothing');
+      await dom.act(() => release());
+      await dom.act();
+      assert.equal(dom.find('[data-testid="add-set-row"]'), null, 'success closes the sheet');
+    } finally {
+      if (had) globalThis.fetch = real; else delete globalThis.fetch;
+      await dom.unmountAll();
+    }
+  });
+});
+
 test('B2: "Add to set list…" opens a checklist (ticked where the song already is); signed out it says to sign in', async () => {
   await withDom(async (dom) => {
     setMedia(false);

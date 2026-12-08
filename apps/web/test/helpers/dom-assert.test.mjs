@@ -387,6 +387,21 @@ test('notDeep* on two distinct nodes whose isEqualNode throws: not look-alikes, 
   strict.match(caught(() => assert.notDeepEqual([twin()], [twin()])).message, /^notDeepEqual, look-alike nodes: /);
 });
 
+test('one node-shaped argument: every method throws ERR_MISSING_ARGS, exactly like node:assert/strict', async () => {
+  const fake = { nodeType: 1, nodeName: 'X', attributes: [], textContent: '' };
+  for (const m of METHODS) {
+    strict.throws(() => assert[m](fake), { code: 'ERR_MISSING_ARGS' }, `${m}(node-shape)`);
+    strict.equal(outcome(() => assert[m](fake)), outcome(() => strict[m](fake)), `${m}(node-shape): same as node`);
+  }
+  guardIsOn();
+  await withDom(async (dom) => {
+    const el = mk(dom, '<p id="one">one</p>');
+    for (const m of METHODS) {
+      strict.throws(() => assert[m](el), { code: 'ERR_MISSING_ARGS', name: 'TypeError' }, `${m}(element)`);
+    }
+  });
+});
+
 test('#810: the player DOM test files use the node-safe assert, not node:assert directly', () => {
   for (const f of ['play-player-screen.test.mjs', 'chord-stage-phase-a.test.mjs']) {
     const src = readFileSync(join(HERE, '..', f), 'utf8');

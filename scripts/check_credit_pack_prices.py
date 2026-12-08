@@ -8,8 +8,13 @@ pricing page advertises one amount and Stripe bills another. This script
 compares, per pack, the expected CAD cents against Stripe `price.unit_amount`
 (and currency, which must be cad), and checks `price.tax_behavior` is
 "inclusive" (Jon's launch decision D3: prices are tax-inclusive; #846 item 2).
-A missing or other tax_behavior is drift (exit 1), the same fail-closed way
-scripts/check_plan_prices.py treats the Pro and Studio prices.
+
+tax_behavior is WARN-ONLY by default (#878: Jon deferred Stripe tax until 10
+paying customers). A missing or other value prints one WARNING line per pack
+and does NOT change the exit code. REQUIRE_TAX_INCLUSIVE=1 (exactly "1")
+makes it drift (exit 1) again, the fail-closed way scripts/check_plan_prices.py
+treats Pro and Studio. Amount, currency, a missing price and every lookup
+error stay fail-closed in both modes.
 
 Every message that can carry text from Stripe, the DB or an exception goes
 through _redact(), which strips the secret key, and any Stripe secret or
@@ -41,7 +46,9 @@ Usage: python scripts/check_credit_pack_prices.py [--source migration|db|auto]
 Exit codes (each means exactly one thing):
   0  CHECKED, no drift: every pack matched Stripe. The ONLY success.
   1  CHECKED, drift found: a pack's amount or currency differs from Stripe,
-     or its tax_behavior is not "inclusive" (D3).
+     or (only with REQUIRE_TAX_INCLUSIVE=1) its tax_behavior is not
+     "inclusive" (D3). In the default mode a non-inclusive pack is a WARNING
+     and can still exit 0.
   2  broken: seed missing/unparseable, the Stripe/DB lookup itself failed, or
      DATABASE_URL is set but empty (a wired secret that did not expand).
   3  NOT CHECKED: STRIPE_SECRET_KEY or a STRIPE_PRICE_CREDITS_* var is unset
@@ -121,17 +128,32 @@ def _redact(text: str) -> str:
 _KEY_RE = re.compile(r"(?i)[sr]k_(?:live|test)_\w*")
 
 
-def problems(expected_cents: int, amount, cur, tax) -> list[str]:
-    """Every way one pack's Stripe price differs from what it must be.
-    Empty == OK."""
+def problems(expected_cents: int, amount, cur) -> list[str]:
+    """Every fail-closed way one pack's Stripe price differs from what it must
+    be (amount, currency). Empty == OK. Tax is tax_problem(), below."""
     out: list[str] = []
     if amount != expected_cents:
         out.append(f"unit_amount {amount!r}, expected {expected_cents}")
     if cur != EXPECTED_CURRENCY:
         out.append(f"currency {cur!r}, expected {EXPECTED_CURRENCY!r}")
-    if tax != EXPECTED_TAX_BEHAVIOR:
-        out.append(f"tax_behavior {tax!r}, expected {EXPECTED_TAX_BEHAVIOR!r} (D3)")
     return out
+
+
+def tax_problem(tax) -> str | None:
+    """The tax_behavior finding for one pack, or None when it is "inclusive".
+    Exact match: absent (None), "", "Inclusive", "exclusive" all count."""
+    if tax != EXPECTED_TAX_BEHAVIOR:
+        return f"tax_behavior {tax!r}, expected {EXPECTED_TAX_BEHAVIOR!r} (D3)"
+    return None
+
+
+def tax_inclusive_required() -> bool:
+    """#878: Stripe tax is deferred until 10 paying customers, so a
+    non-inclusive credit pack only WARNS unless REQUIRE_TAX_INCLUSIVE is
+    exactly "1" (surrounding whitespace ignored). Default off, so the
+    ci-stripe recon on v3/main stays green while the prices are not yet
+    inclusive. Flip it on (or make it the default) when #878 lands."""
+    return (os.environ.get("REQUIRE_TAX_INCLUSIVE") or "").strip() == "1"
 
 
 def prices_from_migration(path: Path = MIGRATION) -> dict[str, int]:
@@ -274,20 +296,29 @@ def main(argv: list[str] | None = None) -> int:
     )
     print(header)
     print("-" * len(header))
+    require_tax = tax_inclusive_required()
     bad = 0
+    warned: list[str] = []
     for p in PACKS:
         amount, cur, tax = actual[p]
-        found = problems(expected[p], amount, cur, tax)
+        found = problems(expected[p], amount, cur)
+        tax_why = tax_problem(tax)
+        if tax_why and require_tax:
+            found.append(tax_why)
+        elif tax_why:
+            warned.append(f"WARNING: {p} {tax_why}; warn-only until #878")
         bad += bool(found)
+        status = "MISMATCH" if found else ("WARN" if tax_why else "OK")
         print(
             _redact(
                 f"{p:<12} {price_ids[p]:<32} {expected[p]:>9} {str(amount):>9} "
-                f"{cur or '?':<4} {tax or '?':<10} "
-                f"{'OK' if not found else 'MISMATCH'}"
+                f"{cur or '?':<4} {tax or '?':<10} {status}"
             )
         )
         for why in found:
             print(_redact(f"        - {why}"))
+    for line in warned:
+        print(_redact(line))
     if bad:
         print(
             f"\nFAIL: {bad} pack(s) differ from what /pricing and D3 require. "
@@ -297,6 +328,13 @@ def main(argv: list[str] | None = None) -> int:
             file=sys.stderr,
         )
         return EXIT_DRIFT
+    if warned:
+        print(
+            f"\nOK: all credit pack amounts and currencies match Stripe; "
+            f"{len(warned)} pack(s) not tax-inclusive (warn-only, #878; set "
+            "REQUIRE_TAX_INCLUSIVE=1 to fail on this)."
+        )
+        return EXIT_OK
     print("\nOK: all credit pack prices match Stripe (CAD, tax-inclusive).")
     return EXIT_OK
 

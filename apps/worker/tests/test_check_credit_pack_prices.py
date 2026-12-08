@@ -390,41 +390,124 @@ def test_all_inclusive_prints_tax_column_and_passes(capsys):
         assert "inclusive" in row and row.endswith("OK")
 
 
-@pytest.mark.parametrize("bad", ["exclusive", "unspecified", "Inclusive", "", None])
-@pytest.mark.parametrize("pid,pack", [("price_20", "credits_20"), ("price_180", "credits_180")])
-def test_non_inclusive_tax_behavior_is_drift_exit_one(capsys, bad, pid, pack):
-    # Amount and currency are right; only the tax behaviour is wrong.
+@pytest.fixture
+def strict_tax(monkeypatch):
+    monkeypatch.setenv("REQUIRE_TAX_INCLUSIVE", "1")
+
+
+@pytest.fixture(autouse=True)
+def _tax_switch_unset(monkeypatch):
+    monkeypatch.delenv("REQUIRE_TAX_INCLUSIVE", raising=False)
+
+
+_NON_INCLUSIVE = ["exclusive", "unspecified", "Inclusive", "", None, _ABSENT]
+_PACK_PIDS = [("price_20", "credits_20"), ("price_180", "credits_180")]
+
+
+def _shown(bad):
+    return None if bad is _ABSENT else bad
+
+
+# Default mode (#878): a non-inclusive pack WARNS, exit code unchanged.
+@pytest.mark.parametrize("bad", _NON_INCLUSIVE)
+@pytest.mark.parametrize("pid,pack", _PACK_PIDS)
+def test_default_non_inclusive_warns_and_exits_zero(capsys, bad, pid, pack):
+    with _stripe(MATCH, tax={pid: bad}):
+        assert cpp.main([]) == cpp.EXIT_OK == 0
+    cap = capsys.readouterr()
+    assert _row(cap.out, pack).endswith("WARN")
+    warn = f"WARNING: {pack} tax_behavior {_shown(bad)!r}, expected 'inclusive' (D3)"
+    assert [ln for ln in cap.out.splitlines() if ln.startswith("WARNING")] == [
+        warn + "; warn-only until #878"
+    ]
+    others = [p for p in cpp.PACKS if p != pack]
+    assert all(_row(cap.out, p).endswith("OK") for p in others)
+    assert "1 pack(s) not tax-inclusive (warn-only, #878" in cap.out
+    assert "MISMATCH" not in cap.out and "FAIL" not in cap.err
+
+
+@pytest.mark.parametrize("val", ["0", "", "true", "yes", "11", "on"])
+def test_switch_is_only_exactly_one(monkeypatch, capsys, val):
+    monkeypatch.setenv("REQUIRE_TAX_INCLUSIVE", val)
+    with _stripe(MATCH, tax={"price_60": "exclusive"}):
+        assert cpp.main([]) == 0
+    assert "WARNING: credits_60" in capsys.readouterr().out
+
+
+def test_switch_tolerates_whitespace(monkeypatch):
+    monkeypatch.setenv("REQUIRE_TAX_INCLUSIVE", " 1\n")
+    with _stripe(MATCH, tax={"price_60": "exclusive"}):
+        assert cpp.main([]) == 1
+
+
+# REQUIRE_TAX_INCLUSIVE=1: fail closed, as in round 1.
+@pytest.mark.parametrize("bad", _NON_INCLUSIVE)
+@pytest.mark.parametrize("pid,pack", _PACK_PIDS)
+def test_strict_non_inclusive_is_drift_exit_one(capsys, strict_tax, bad, pid, pack):
     with _stripe(MATCH, tax={pid: bad}):
         assert cpp.main([]) == cpp.EXIT_DRIFT == 1
     cap = capsys.readouterr()
     assert "MISMATCH" in _row(cap.out, pack)
-    assert f"tax_behavior {bad!r}, expected 'inclusive' (D3)" in cap.out
+    assert f"        - tax_behavior {_shown(bad)!r}, expected 'inclusive' (D3)" in cap.out
+    assert "WARNING" not in cap.out
     others = [p for p in cpp.PACKS if p != pack]
     assert all(_row(cap.out, p).endswith("OK") for p in others)
     assert "FAIL: 1 pack(s)" in cap.err
 
 
-def test_absent_tax_behavior_is_drift_not_a_crash(capsys):
-    # Fail closed: a price object without the field is not assumed inclusive.
-    with _stripe(MATCH, tax={"price_60": _ABSENT}):
-        assert cpp.main([]) == 1
-    cap = capsys.readouterr()
-    assert "MISMATCH" in _row(cap.out, "credits_60")
-    assert "tax_behavior None, expected 'inclusive' (D3)" in cap.out
-
-
-def test_every_pack_exclusive_counts_three(capsys):
+def test_strict_every_pack_exclusive_counts_three(capsys, strict_tax):
     with _stripe(MATCH, tax={p: "exclusive" for p in MATCH}):
         assert cpp.main([]) == 1
     assert "FAIL: 3 pack(s)" in capsys.readouterr().err
 
 
-def test_amount_and_tax_both_wrong_lists_both_reasons(capsys):
-    with _stripe({**MATCH, "price_60": 1500}, tax={"price_60": "exclusive"}):
-        assert cpp.main([]) == 1
+def test_default_every_pack_exclusive_warns_three(capsys):
+    with _stripe(MATCH, tax={p: "exclusive" for p in MATCH}):
+        assert cpp.main([]) == 0
     out = capsys.readouterr().out
-    assert "unit_amount 1500, expected 1200" in out
-    assert "tax_behavior 'exclusive', expected 'inclusive' (D3)" in out
+    assert sum(ln.startswith("WARNING") for ln in out.splitlines()) == 3
+    assert "3 pack(s) not tax-inclusive" in out
+
+
+# Amount and currency stay fail-closed in BOTH modes.
+@pytest.mark.parametrize("strict", [False, True])
+@pytest.mark.parametrize("tax", ["inclusive", "exclusive"])
+def test_amount_drift_exits_one_in_both_modes(monkeypatch, capsys, strict, tax):
+    if strict:
+        monkeypatch.setenv("REQUIRE_TAX_INCLUSIVE", "1")
+    with _stripe({**MATCH, "price_60": 1500}, tax={"price_60": tax}):
+        assert cpp.main([]) == 1
+    cap = capsys.readouterr()
+    assert "MISMATCH" in _row(cap.out, "credits_60")
+    assert "unit_amount 1500, expected 1200" in cap.out
+    assert "FAIL: 1 pack(s)" in cap.err
+
+
+@pytest.mark.parametrize("strict", [False, True])
+def test_currency_drift_exits_one_in_both_modes(monkeypatch, capsys, strict):
+    if strict:
+        monkeypatch.setenv("REQUIRE_TAX_INCLUSIVE", "1")
+    with _stripe(MATCH, "usd"):
+        assert cpp.main([]) == 1
+    assert "currency 'usd', expected 'cad'" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("strict", [False, True])
+def test_stripe_error_and_missing_price_unchanged_in_both_modes(monkeypatch, strict):
+    if strict:
+        monkeypatch.setenv("REQUIRE_TAX_INCLUSIVE", "1")
+    with mock.patch("stripe.Price.retrieve", side_effect=RuntimeError("boom")):
+        assert cpp.main([]) == 2
+    monkeypatch.delenv("STRIPE_PRICE_CREDITS_60")
+    assert cpp.main([]) == 3
+
+
+def test_default_amount_drift_and_tax_warning_both_reported(capsys):
+    with _stripe({**MATCH, "price_60": 1500}, tax={"price_20": "exclusive"}):
+        assert cpp.main([]) == 1
+    cap = capsys.readouterr()
+    assert "WARNING: credits_20 tax_behavior 'exclusive'" in cap.out
+    assert "FAIL: 1 pack(s)" in cap.err
 
 
 def test_fetch_stripe_returns_tax_behavior():
@@ -463,7 +546,7 @@ def test_config_error_is_redacted(monkeypatch, capsys):
     assert "CONFIG ERROR" in err and _LIVE not in err and "[redacted]" in err
 
 
-def test_mismatch_row_and_reason_are_redacted(capsys):
+def test_mismatch_row_and_reason_are_redacted(capsys, strict_tax):
     # A pathological field value that looks like a key must not be echoed.
     with _stripe(MATCH, tax={"price_20": _LIVE}):
         assert cpp.main([]) == 1
@@ -471,6 +554,15 @@ def test_mismatch_row_and_reason_are_redacted(capsys):
     assert _LIVE not in out
     assert "MISMATCH" in _row(out, "credits_20")
     assert "tax_behavior '[redacted]', expected 'inclusive' (D3)" in out
+
+
+def test_warning_line_and_row_are_redacted(capsys):
+    with _stripe(MATCH, tax={"price_20": _LIVE}):
+        assert cpp.main([]) == 0
+    out = capsys.readouterr().out
+    assert _LIVE not in out
+    assert _row(out, "credits_20").endswith("WARN")
+    assert "WARNING: credits_20 tax_behavior '[redacted]', expected 'inclusive' (D3)" in out
 
 
 # --- PR #857 R1 (B1, B2): pin the _redact regex and the env-key strip ---------

@@ -66,7 +66,7 @@ import { applyPartNames, canRenameParts, collectPartNames, readPartNames, writeP
 import { Sheet } from './Sheet';
 import { Transport } from './Transport';
 import styles from './Player.module.css';
-import { SetListMenuItems, SetListPicker } from '@/components/setlists/AddToSetList';
+import { SetListMenuItem, SetListPicker } from '@/components/setlists/AddToSetList';
 import { PLAYBACK_RATES } from '@/lib/play/engine';
 import { speedLabel } from '@/lib/play/stretch';
 import { SetListNext } from '@/components/setlists/SetListNext';
@@ -88,18 +88,20 @@ export const SET_TOAST_MS = 3000;
 /** Shown when the browser refuses to keep the part names (private mode, full storage). */
 export const PART_NAMES_NOT_SAVED = 'Names not saved: this browser blocked storage.';
 
-/** The ⋯ button's accessible name lists what its menu holds (QA S8): the
- *  chord items only when the song has chords (#496), speed only when the
- *  engine offers it, Rename parts only when it shows. Menu order. Send
- *  feedback (#487, QA S4) is always last. */
-export function moreMenuLabel(o: { hasChords: boolean; speed: boolean; renameParts: boolean }): string {
+/** The ⋯ button's accessible name lists what its menu holds (QA S8), in menu
+ *  order. Design D6 (audit #2): seven entries at most. The chord entries (all
+ *  chords, capo) only when the song has chords (#496), speed only when the
+ *  engine offers it. Send feedback (#487, QA S4) is always last. The chord
+ *  view (Simple / Detailed) is in the All chords sheet and Rename parts is in
+ *  Song info, so neither is named here. */
+export function moreMenuLabel(o: { hasChords: boolean; speed: boolean }): string {
   const items = [
     o.hasChords ? 'all chords' : null,
     o.speed ? 'speed' : null,
-    'song info',
+    o.hasChords ? 'capo' : null,
     'count-in',
-    o.renameParts ? 'rename parts' : null,
-    'set lists',
+    'add to set list',
+    'song info',
     'send feedback',
   ].filter(Boolean);
   return `More: ${items.join(', ')}`;
@@ -697,11 +699,7 @@ export function PlayerScreen(props: ScreenProps) {
             ref={menuButton}
             type="button"
             className={styles.more}
-            aria-label={moreMenuLabel({
-              hasChords,
-              speed: Boolean(onSpeed),
-              renameParts: canRenameParts(playable, sections.length),
-            })}
+            aria-label={moreMenuLabel({ hasChords, speed: Boolean(onSpeed) })}
             aria-haspopup="true"
             aria-expanded={menuOpen}
             aria-controls="player-menu"
@@ -750,27 +748,6 @@ export function PlayerScreen(props: ScreenProps) {
                   See all chords
                 </button>
               ) : null}
-              {hasChords ? (
-                <div className={styles.menuGroup} role="group" aria-labelledby="player-chord-mode">
-                  <span id="player-chord-mode" className={styles.menuLabel}>
-                    Chords
-                  </span>
-                  <div className={styles.segmented}>
-                    {(['simple', 'detailed'] as const).map((m) => (
-                      <button
-                        key={m}
-                        type="button"
-                        className={styles.segment}
-                        aria-pressed={chordMode === m}
-                        onClick={() => pickChordMode(m)}
-                        data-testid={`chord-mode-${m}`}
-                      >
-                        {m === 'simple' ? 'Simple' : 'Detailed'}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              ) : null}
               {onSpeed ? (
                 <div className={styles.menuGroup} role="group" aria-labelledby="player-speed" data-testid="speed-group">
                   {/* Phase C C1 (Beta): pitch-kept slow-down. 50% is not offered. */}
@@ -795,6 +772,35 @@ export function PlayerScreen(props: ScreenProps) {
                 </div>
               ) : null}
               {hasChords ? <TransposeMenuItem value={transpose} onChange={pickTranspose} /> : null}
+              {/* D6: the toggle only. The one case that needs words (no detected
+                  tempo, so the toggle is disabled) keeps its reason for screen
+                  readers; there is no note line under the item. */}
+              <div className={styles.countInItem} data-testid="count-in-item">
+                <button
+                  type="button"
+                  className={styles.menuItem}
+                  aria-pressed={countInReady}
+                  disabled={bpmNum === null}
+                  aria-describedby={bpmNum === null ? 'player-count-in-why' : undefined}
+                  onClick={toggleCountIn}
+                  data-testid="count-in-toggle"
+                >
+                  <span className={styles.countInName}>Count-in</span>
+                  <span className={styles.countInState}>{countInReady ? 'On' : 'Off'}</span>
+                </button>
+                {bpmNum === null ? (
+                  <span id="player-count-in-why" className={styles.sr}>
+                    {COUNT_IN_NEEDS_BPM}
+                  </span>
+                ) : null}
+              </div>
+              {/* D6: one set-list entry. The quick "Add to <last list>" is the first
+                  thing in the sheet it opens (AddToSetList.tsx). */}
+              <SetListMenuItem
+                itemClassName={styles.menuItem}
+                onClose={() => setMenuOpen(false)}
+                onOpenPicker={() => setPickerOpen(true)}
+              />
               <button
                 type="button"
                 className={styles.menuItem}
@@ -805,43 +811,6 @@ export function PlayerScreen(props: ScreenProps) {
               >
                 Song info
               </button>
-              <div className={styles.countInItem} data-testid="count-in-item">
-                <button
-                  type="button"
-                  className={styles.menuItem}
-                  aria-pressed={countInReady}
-                  disabled={bpmNum === null}
-                  aria-describedby="player-count-in-note"
-                  onClick={toggleCountIn}
-                  data-testid="count-in-toggle"
-                >
-                  <span className={styles.countInName}>Count-in</span>
-                  <span className={styles.countInState}>{countInReady ? 'On' : 'Off'}</span>
-                </button>
-                <span id="player-count-in-note" className={styles.menuLabel}>
-                  {bpmNum === null ? COUNT_IN_NEEDS_BPM : 'One bar of clicks before it plays.'}
-                </span>
-              </div>
-              {canRenameParts(playable, sections.length) ? (
-                <button
-                  type="button"
-                  className={styles.menuItem}
-                  data-testid="menu-rename-parts"
-                  onClick={() => {
-                    setMenuOpen(false);
-                    setRenameOpen(true);
-                  }}
-                >
-                  Rename parts
-                </button>
-              ) : null}
-              <SetListMenuItems
-                jobId={jobId}
-                itemClassName={styles.menuItem}
-                onClose={() => setMenuOpen(false)}
-                onOpenPicker={() => setPickerOpen(true)}
-                onMessage={setSetToast}
-              />
               {/* #487 (QA S4): the beta feedback mailto, the same link as /account
                   (components/landing/legal.ts). No backend. Always last. */}
               <a
@@ -1035,6 +1004,27 @@ export function PlayerScreen(props: ScreenProps) {
             Close
           </button>
         </div>
+        {/* D6 (audit #2): the chord view lives here, not in the ⋯ menu. Simple is
+            the default; the same stored choice drives the stage and this chart. */}
+        <div className={styles.chartMode} role="group" aria-labelledby="player-chord-mode">
+          <span id="player-chord-mode" className={styles.menuLabel}>
+            Chords
+          </span>
+          <div className={styles.segmented}>
+            {(['simple', 'detailed'] as const).map((m) => (
+              <button
+                key={m}
+                type="button"
+                className={styles.segment}
+                aria-pressed={chordMode === m}
+                onClick={() => pickChordMode(m)}
+                data-testid={`chord-mode-${m}`}
+              >
+                {m === 'simple' ? 'Simple' : 'Detailed'}
+              </button>
+            ))}
+          </div>
+        </div>
         <div className={styles.sheetBody}>
           <ChordOverlay
             jobId={jobId}
@@ -1100,6 +1090,21 @@ export function PlayerScreen(props: ScreenProps) {
             <p className={styles.info} data-testid="song-info-line">
               {songInfo.join(' ')}
             </p>
+          ) : null}
+          {/* D6 (audit #2): Rename parts moved here from the ⋯ menu. Same sheet,
+              same rule: a playable song with at least one part. */}
+          {canRenameParts(playable, sections.length) ? (
+            <button
+              type="button"
+              className={styles.asideButton}
+              data-testid="info-rename-parts"
+              onClick={() => {
+                setInfoOpen(false);
+                setRenameOpen(true);
+              }}
+            >
+              Rename parts
+            </button>
           ) : null}
         </div>
       </Sheet>

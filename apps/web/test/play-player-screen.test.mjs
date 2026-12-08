@@ -121,8 +121,9 @@ test('P1.1 header: back · the song title as THE h1 · "<BPM> BPM · <key>" with
   assert.match(h, /<h1[^>]*data-testid="player-title"[^>]*>Lucky Ticket<\/h1>/);
   assert.match(h, /<span class="facts" data-testid="player-facts"><span class="sr">Detected: <\/span>102 BPM · B♭ major<\/span>/);
   assert.match(h, /<a class="back" href="\/history" aria-label="Back to song library">/);
-  // QA S8: the server render has not heard from the overlay yet (no chords), and no onSpeed here; the 4-part fixture shows Rename parts.
-  assert.match(h, /<button[^>]*aria-label="More: song info, count-in, rename parts, set lists, send feedback"[^>]*aria-expanded="false"/);
+  // QA S8: the server render has not heard from the overlay yet (no chords), and no onSpeed here.
+  // D6: Rename parts is in Song info now, so the 4-part fixture does not name it on ⋯.
+  assert.match(h, /<button[^>]*aria-label="More: count-in, add to set list, song info, send feedback"[^>]*aria-expanded="false"/);
   assert.match(decode(ssr({ artist: 'The Royal Sundowners' })), /102 BPM · B♭ major<\/span><span class="artist">The Royal Sundowners<\/span>/);
   // Phase A (J3): the BPM · key chip is 20px, white, readable at 70 cm.
   const css = read('src/components/play/Player.module.css');
@@ -1492,7 +1493,7 @@ test('C4: a song with no chords has no Capo / transpose control and no badge', a
   }
 });
 
-test('#496: a song with no chords has no "See all chords" and no Chords: Simple / Detailed in the ⋯ menu', async () => {
+test('#496: a song with no chords has no "See all chords" and no Capo in the ⋯ menu (Simple / Detailed is never in it, D6)', async () => {
   globalThis.__noChords = true;
   try {
     await withDom(async (dom) => {
@@ -1508,7 +1509,7 @@ test('#496: a song with no chords has no "See all chords" and no Chords: Simple 
       assert.ok(dom.find('[data-testid="speed-group"]'));
       assert.ok(dom.find('[data-testid="count-in-toggle"]'));
       // QA S8: the ⋯ name does not promise chords that are not there.
-      assert.equal(dom.find('[data-testid="player-more"]').getAttribute('aria-label'), 'More: speed, song info, count-in, rename parts, set lists, send feedback');
+      assert.equal(dom.find('[data-testid="player-more"]').getAttribute('aria-label'), 'More: speed, count-in, add to set list, song info, send feedback');
       await dom.unmountAll();
     });
   } finally {
@@ -1521,9 +1522,9 @@ test('#496: a song with no chords has no "See all chords" and no Chords: Simple 
     await dom.act(() => dom.find('[data-testid="player-more"]').click());
     const items = dom.findAll('#player-menu button').map((b) => b.textContent);
     assert.ok(items.includes('See all chords'), items.join(' | '));
-    assert.ok(dom.find('[data-testid="chord-mode-simple"]'));
+    assert.equal(dom.find('[data-testid="chord-mode-simple"]'), null, 'D6: the chord view is in the All chords sheet, not the menu');
     assert.ok(dom.find('[data-testid="transpose-group"]'));
-    assert.equal(dom.find('[data-testid="player-more"]').getAttribute('aria-label'), 'More: all chords, speed, song info, count-in, rename parts, set lists, send feedback');
+    assert.equal(dom.find('[data-testid="player-more"]').getAttribute('aria-label'), 'More: all chords, speed, capo, count-in, add to set list, song info, send feedback');
     await dom.unmountAll();
   });
 });
@@ -1555,24 +1556,88 @@ test('#498: the desktop aside "Show all chords" shows only when the song has cho
   });
 });
 
-test('#498: with no sections there is no Rename parts, and the ⋯ name does not promise it (mounted, not only the helper)', async () => {
+test('#498 + D6: with no sections Song info has no Rename parts; the ⋯ name never names it (mounted, not only the helper)', async () => {
   await withDom(async (dom) => {
     setMedia(false);
     await dom.mount(React.createElement(Player.PlayerView, viewProps({ sections: [], onSpeed: noop })));
-    assert.equal(dom.find('[data-testid="player-more"]').getAttribute('aria-label'), 'More: all chords, speed, song info, count-in, set lists, send feedback');
+    assert.equal(dom.find('[data-testid="player-more"]').getAttribute('aria-label'), 'More: all chords, speed, capo, count-in, add to set list, song info, send feedback');
     await dom.act(() => dom.find('[data-testid="player-more"]').click());
-    assert.equal(dom.find('[data-testid="menu-rename-parts"]'), null);
+    assert.ok(!dom.find('#player-menu').textContent.includes('Rename parts'));
+    await dom.act(() => [...dom.findAll('#player-menu button')].find((b) => b.textContent === 'Song info').click());
+    assert.ok(dom.find('[data-testid="info-sheet"]'), 'Song info opened');
+    assert.equal(dom.find('[data-testid="info-rename-parts"]'), null, 'no parts, nothing to rename');
     await dom.unmountAll();
   });
   // Server render: no overlay report yet (no chords), no sections.
-  assert.match(ssr({ sections: [] }), /aria-label="More: song info, count-in, set lists, send feedback"/);
+  assert.match(ssr({ sections: [] }), /aria-label="More: count-in, add to set list, song info, send feedback"/);
+});
+
+test('D6: Rename parts is a button in Song info (not the ⋯ menu); it closes Song info, opens the Rename parts sheet, and focus returns to ⋯', async () => {
+  await withDom(async (dom) => {
+    setMedia(false);
+    await dom.mount(React.createElement(Player.PlayerView, viewProps()));
+    await dom.act(() => dom.find('[data-testid="player-more"]').click());
+    assert.ok(!dom.find('#player-menu').textContent.includes('Rename parts'), 'not a ⋯ menu entry');
+    await dom.act(() => [...dom.findAll('#player-menu button')].find((b) => b.textContent === 'Song info').click());
+    const btn = dom.find('[data-testid="info-sheet"] [data-testid="info-rename-parts"]');
+    assert.ok(btn, 'Song info offers Rename parts');
+    assert.equal(btn.tagName, 'BUTTON');
+    assert.equal(btn.textContent, 'Rename parts');
+    await dom.act(() => btn.click());
+    assert.equal(dom.find('[data-testid="info-sheet"]'), null, 'Song info closed');
+    assert.ok(dom.find('[data-testid="rename-parts-sheet"]'), 'the Rename parts sheet opened');
+    await dom.act(() => dom.find('[data-testid="rename-parts-cancel"]').click());
+    await dom.act();
+    assert.equal(dom.find('[data-testid="rename-parts-sheet"]'), null, 'Cancel closes it');
+    assert.equal(dom.window.document.activeElement, dom.find('[data-testid="player-more"]'), 'focus back on ⋯');
+    await dom.unmountAll();
+  });
+});
+
+test('D6 (audit #2): the ⋯ menu is exactly All chords, Speed, Capo, Count-in, Add to set list, Song info, Send feedback, in that order', async () => {
+  const entry = (el) => {
+    const id = el.getAttribute('data-testid');
+    if (id === 'speed-group') return 'Speed';
+    if (id === 'transpose-group') return 'Capo';
+    if (id === 'count-in-item') return 'Count-in';
+    if (id === 'player-add-to-set') return 'Add to set list';
+    if (id === 'menu-send-feedback') return 'Send feedback';
+    if (el.textContent === 'See all chords') return 'All chords';
+    if (el.textContent === 'Song info') return 'Song info';
+    return `?${el.tagName}:${el.textContent}`;
+  };
+  await withDom(async (dom) => {
+    setMedia(false);
+    dom.window.document.cookie = 'sb-test-auth-token=x'; // signed in: the set-list item must still be one entry
+    const f = stubFetch((url) => (url.startsWith('/api/set-lists?job=')
+      ? [200, { lists: [{ id: LIST_ID, name: 'JAMS', song_count: 2, updated_at: 'x', has_job: false }] }] : [404, {}]));
+    try {
+      await dom.mount(React.createElement(Player.PlayerView, viewProps({ onSpeed: noop })));
+      await dom.act(() => dom.find('[data-testid="player-more"]').click());
+      await dom.act();
+      const menu = dom.find('#player-menu');
+      assert.deepEqual([...menu.children].map(entry), ['All chords', 'Speed', 'Capo', 'Count-in', 'Add to set list', 'Song info', 'Send feedback']);
+      assert.equal(dom.find('[data-testid="player-add-to-set"]').textContent, 'Add to set list…');
+      assert.match(dom.find('#player-speed').textContent, /Beta/, 'Speed keeps its Beta tag');
+      for (const gone of ['Simple', 'Detailed', 'Rename parts', 'Add to JAMS', 'One bar of clicks']) {
+        assert.ok(!menu.textContent.includes(gone), `"${gone}" is not in the ⋯ menu`);
+      }
+      assert.equal(menu.querySelector('[data-testid="player-add-last"]'), null);
+      assert.equal(f.calls.length, 0, 'opening ⋯ reads no set lists (the picker does)');
+      assert.equal(dom.find('[data-testid="player-more"]').getAttribute('aria-label'), 'More: all chords, speed, capo, count-in, add to set list, song info, send feedback');
+    } finally {
+      f.restore();
+      await dom.unmountAll();
+    }
+  });
 });
 
 test('QA S8: moreMenuLabel lists what the ⋯ menu holds, in menu order', async () => {
   const { moreMenuLabel: L } = await import(graph.url('components/play/PlayerScreen.tsx'));
-  assert.equal(L({ hasChords: false, speed: false, renameParts: false }), 'More: song info, count-in, set lists, send feedback');
-  assert.equal(L({ hasChords: true, speed: true, renameParts: true }), 'More: all chords, speed, song info, count-in, rename parts, set lists, send feedback');
-  assert.equal(L({ hasChords: true, speed: false, renameParts: false }), 'More: all chords, song info, count-in, set lists, send feedback');
+  assert.equal(L({ hasChords: false, speed: false }), 'More: count-in, add to set list, song info, send feedback');
+  assert.equal(L({ hasChords: true, speed: true }), 'More: all chords, speed, capo, count-in, add to set list, song info, send feedback');
+  assert.equal(L({ hasChords: true, speed: false }), 'More: all chords, capo, count-in, add to set list, song info, send feedback');
+  assert.equal(L({ hasChords: false, speed: true }), 'More: speed, count-in, add to set list, song info, send feedback');
 });
 
 test('#487: ⋯ → Send feedback is the beta feedback mailto (same as /account), last in the menu, and the ⋯ name says so', async () => {
@@ -1580,7 +1645,7 @@ test('#487: ⋯ → Send feedback is the beta feedback mailto (same as /account)
   await withDom(async (dom) => {
     setMedia(false);
     await dom.mount(React.createElement(Player.PlayerView, viewProps({ onSpeed: noop })));
-    assert.equal(dom.find('[data-testid="player-more"]').getAttribute('aria-label'), 'More: all chords, speed, song info, count-in, rename parts, set lists, send feedback');
+    assert.equal(dom.find('[data-testid="player-more"]').getAttribute('aria-label'), 'More: all chords, speed, capo, count-in, add to set list, song info, send feedback');
     await dom.act(() => dom.find('[data-testid="player-more"]').click());
     const link = dom.find('#player-menu [data-testid="menu-send-feedback"]');
     assert.ok(link, 'the menu offers Send feedback');
@@ -1596,14 +1661,16 @@ test('#487: ⋯ → Send feedback is the beta feedback mailto (same as /account)
     await dom.unmountAll();
   });
   // Server render and the no-chords menu name end with it too.
-  assert.match(ssr({ sections: [] }), /aria-label="More: song info, count-in, set lists, send feedback"/);
+  assert.match(ssr({ sections: [] }), /aria-label="More: count-in, add to set list, song info, send feedback"/);
 });
 
-test('D6: chords are Simple by default; ⋯ → Chords: Simple / Detailed switches both chord views and is remembered', async () => {
+test('D6: chords are Simple by default; All chords sheet → Chords: Simple / Detailed switches both chord views and is remembered', async () => {
   await withDom(async (dom) => {
     setMedia(false);
     const open = async () => {
       await dom.act(() => dom.find('[data-testid="player-more"]').click());
+      await dom.act(() => [...dom.findAll('#player-menu button')].find((b) => b.textContent === 'See all chords').click());
+      assert.ok(dom.find('[data-testid="chart-sheet"] [data-testid="chord-mode-simple"]'), 'the toggle is in the All chords sheet');
     };
     await dom.mount(React.createElement(Player.PlayerView, viewProps()));
     assert.equal(dom.find('[data-view="stage"]').dataset.simplify, 'true', 'Simple by default');
@@ -1662,7 +1729,7 @@ const LIST_ID = '3f2b8c1e-5a4d-4e6f-8a9b-0c1d2e3f4a5b';
 const DEMO_LIST = (items) => ({ list: { id: 'demo', name: 'Demo set', is_demo: true, items } });
 const item = (i, state, job) => ({ item_id: `i${i}`, position: i, source: 'demo', title: `Song ${i}`, state, job_id: job });
 
-test('B2: the ⋯ menu offers "Add to <last-used list>" (one tap adds this song) and "Add to set list…"', async () => {
+test('B2 + D6: the ⋯ menu has ONE "Add to set list…"; its sheet offers "Add to <last-used list>" first (one tap adds, closes)', async () => {
   await withDom(async (dom) => {
     setMedia(false);
     dom.window.document.cookie = 'sb-test-auth-token=x'; // signed in: QA-04 (#555) reads set lists only with a session cookie
@@ -1674,17 +1741,70 @@ test('B2: the ⋯ menu offers "Add to <last-used list>" (one tap adds this song)
       await dom.act(() => dom.find('[data-testid="player-more"]').click());
       await dom.act();
       const labels = [...dom.findAll('#player-menu button')].map((b) => b.textContent);
-      assert.ok(labels.includes('Add to JAMS'), labels.join(' | '));
-      assert.ok(labels.includes('Add to set list…'), labels.join(' | '));
+      assert.ok(!labels.includes('Add to JAMS'), labels.join(' | '));
+      assert.deepEqual(labels.filter((l) => /set list/i.test(l)), ['Add to set list…'], labels.join(' | '));
+      await dom.act(() => dom.find('[data-testid="player-add-to-set"]').click());
+      await dom.act();
+      assert.equal(dom.find('#player-menu'), null, 'the menu closed');
       assert.equal(f.calls[0].url, '/api/set-lists?job=job-1');
-      await dom.act(() => dom.find('[data-testid="player-add-last"]').click());
+      const quick = dom.find('[data-testid="player-add-last"]');
+      assert.equal(quick.textContent, 'Add to JAMS');
+      const sheetButtons = [...quick.parentElement.querySelectorAll('button, input, label')];
+      assert.equal(sheetButtons[0], quick, 'the quick add is the first thing in the sheet');
+      await dom.act(() => quick.click());
       await dom.act();
       const post = f.calls.find((c) => c.method === 'POST');
       assert.deepEqual([post.url, post.body], [`/api/set-lists/${LIST_ID}/songs`, { job_id: 'job-1' }]);
-      assert.equal(dom.find('#player-menu'), null, 'the menu closed');
+      assert.equal(dom.find('[data-testid="add-set-row"]'), null, 'the sheet closed');
       assert.equal(dom.find('[data-testid="set-toast"]').textContent, 'Added to JAMS.');
     } finally {
       f.restore();
+      await dom.unmountAll();
+    }
+  });
+});
+
+test('D6: the sheet\'s quick add: a failure says so, keeps the sheet open and re-reads the lists; a second tap while saving sends nothing', async () => {
+  await withDom(async (dom) => {
+    setMedia(false);
+    dom.window.document.cookie = 'sb-test-auth-token=x';
+    const had = Object.prototype.hasOwnProperty.call(globalThis, 'fetch');
+    const real = globalThis.fetch;
+    const calls = [];
+    let release = null;
+    let postStatus = 500;
+    globalThis.fetch = async (url, init = {}) => {
+      const method = init.method ?? 'GET';
+      calls.push(`${method} ${url}`);
+      if (method === 'POST') {
+        if (postStatus === 'hold') await new Promise((r) => { release = r; });
+        const st = postStatus === 'hold' ? 201 : postStatus;
+        return { ok: st < 300, status: st, json: async () => ({}) };
+      }
+      return { ok: true, status: 200, json: async () => ({ lists: [{ id: LIST_ID, name: 'JAMS', song_count: 2, updated_at: 'x', has_job: false }] }) };
+    };
+    try {
+      await dom.mount(React.createElement(Player.PlayerView, viewProps()));
+      await dom.act(() => dom.find('[data-testid="player-more"]').click());
+      await dom.act(() => dom.find('[data-testid="player-add-to-set"]').click());
+      await dom.act();
+      const gets = () => calls.filter((c) => c.startsWith('GET')).length;
+      const before = gets();
+      await dom.act(() => dom.find('[data-testid="player-add-last"]').click());
+      await dom.act();
+      assert.equal(dom.find('[data-testid="set-toast"]').textContent, 'Could not add to JAMS. Try again.');
+      assert.ok(dom.find('[data-testid="player-add-last"]'), 'a failure keeps the sheet open');
+      assert.equal(gets(), before + 1, 'and re-reads the lists');
+      postStatus = 'hold';
+      await dom.act(() => dom.find('[data-testid="player-add-last"]').click());
+      assert.equal(dom.find('[data-testid="player-add-last"]').getAttribute('aria-disabled'), 'true', 'saving');
+      await dom.act(() => dom.find('[data-testid="player-add-last"]').click());
+      assert.equal(calls.filter((c) => c.startsWith('POST')).length, 2, 'the tap while saving sent nothing');
+      await dom.act(() => release());
+      await dom.act();
+      assert.equal(dom.find('[data-testid="add-set-row"]'), null, 'success closes the sheet');
+    } finally {
+      if (had) globalThis.fetch = real; else delete globalThis.fetch;
       await dom.unmountAll();
     }
   });
@@ -1707,6 +1827,7 @@ test('B2: "Add to set list…" opens a checklist (ticked where the song already 
       const rows = dom.findAll('[data-testid="add-set-row"]');
       assert.deepEqual([...rows].map((r) => [r.textContent, r.querySelector('input').checked]), [['JAMS', true], ['Gig', false]]);
       assert.equal(dom.find('#add-set-new').value, 'Set list 1');
+      assert.equal(dom.find('[data-testid="player-add-last"]'), null, 'D6: no quick add when the song is already in the last list (its row is ticked)');
       await dom.unmountAll();
       signedIn = false;
       await dom.mount(React.createElement(Player.PlayerView, viewProps()));

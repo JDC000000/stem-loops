@@ -479,6 +479,17 @@
   overflow-y: auto;
   overscroll-behavior: contain;
 }
+/* D6: the Simple / Detailed chord view, one small row above the chart. */
+.chartMode {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 0 8px;
+  flex-shrink: 0;
+}
+.chartMode > .menuLabel { padding: 0; }
+.chartMode > .segmented { flex: 0 1 240px; }
+.chartMode .segment { min-height: var(--touch-min, 44px); padding: 0 10px; }
 /* Song info is neutral text only. The expiry orange (--status-expiry) is never
    used on the player: it is indistinguishable from the --chord-now amber for
    colour-blind users (brand-tokens test). */

@@ -16,7 +16,7 @@ import ts from 'typescript';
 import React from 'react';
 import JSZip from 'jszip';
 import { withDom } from './helpers/dom.mjs';
-import { downloadLoopPack, safeZipName } from '../src/lib/zipLoops.ts';
+import { downloadLoopPack, loopZipFilename, safeZipName, MAX_ZIP_NAME_BYTES } from '../src/lib/zipLoops.ts';
 
 const WEB = join(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -142,9 +142,121 @@ test('the download filename uses the sanitised title', async () => {
     assert.deepEqual(seen.downloads, ['abc-loops.zip']);
     seen.downloads.length = 0;
     await downloadLoopPack(loops, '//');
-    assert.deepEqual(seen.downloads, ['loops-loops.zip']);
+    assert.deepEqual(seen.downloads, ['loops.zip'], 'no doubled "loops-loops.zip" fallback (#812)');
+    seen.downloads.length = 0;
+    await downloadLoopPack(loops, 'nul.mp3');
+    assert.deepEqual(seen.downloads, ['_nul.mp3-loops.zip']);
   } finally {
     seen.restore();
+  }
+});
+
+// ---- #812: Windows-safe filenames (property-style tables) ----
+const RESERVED = ['CON', 'PRN', 'AUX', 'NUL', ...[1, 2, 3, 4, 5, 6, 7, 8, 9].flatMap((n) => [`COM${n}`, `LPT${n}`])];
+const caseVariants = (w) => [w, w.toLowerCase(), w[0] + w.slice(1).toLowerCase()];
+const utf8Len = (s) => new TextEncoder().encode(s).length;
+// What Windows refuses as a file name (the part before the first dot, trailing spaces ignored).
+const isWindowsReserved = (name) => /^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])\s*(\..*)?$/i.test(name);
+
+test('#812 reserved device names, any case, bare or with an extension, get a "_" prefix', () => {
+  for (const w of RESERVED) {
+    for (const v of caseVariants(w)) {
+      for (const [title, want] of [
+        [v, `_${v}`],
+        [`${v}.mp3`, `_${v}.mp3`],
+        [`${v}.tar.gz`, `_${v}.tar.gz`],
+        [`${v} .txt`, `_${v} .txt`],
+        [`  ${v}...  `, `_${v}`],
+      ]) {
+        assert.equal(safeZipName(title), want, `safeZipName(${JSON.stringify(title)})`);
+        assert.equal(loopZipFilename(title), `${want}-loops.zip`, `loopZipFilename(${JSON.stringify(title)})`);
+        assert.ok(!isWindowsReserved(safeZipName(title)));
+        assert.ok(!isWindowsReserved(loopZipFilename(title)));
+      }
+    }
+  }
+  for (const t of ['COM¹', 'lpt³.wav', 'COM0', 'LPT0.x']) assert.equal(safeZipName(t), `_${t}`, t);
+});
+
+test('#812 near-misses of reserved names are left alone', () => {
+  for (const t of ['CONSOLE', 'CON-1', 'NULL', 'AUXX.mp3', 'COM10', 'LPT', 'COM', 'xCON', 'Nul Points', 'PRN_', 'Aux Cord']) {
+    assert.equal(safeZipName(t), t, t);
+    assert.equal(loopZipFilename(t), `${t}-loops.zip`, t);
+  }
+});
+
+test('#812 trailing dots and spaces are stripped, inner ones kept', () => {
+  for (const [title, want] of [
+    ['Song.', 'Song'],
+    ['Song...', 'Song'],
+    ['Song . . ', 'Song'],
+    ['Song .', 'Song'],
+    ['Mr. Brightside', 'Mr. Brightside'],
+    ['v1.2 mix', 'v1.2 mix'],
+    ['.hidden', '.hidden'],
+    ['a/.', 'a'],
+  ]) {
+    assert.equal(safeZipName(title), want, JSON.stringify(title));
+    assert.equal(loopZipFilename(title), `${want}-loops.zip`, JSON.stringify(title));
+  }
+});
+
+test('#812 empty / all-unsafe titles give "loops.zip", never "loops-loops.zip"', () => {
+  for (const t of ['', '   ', '///', '...', ' . . ', ':*?"<>|', '\u0000\u001f', '\\.', undefined, null]) {
+    assert.equal(loopZipFilename(t), 'loops.zip', JSON.stringify(t));
+    assert.equal(safeZipName(t), 'loops', JSON.stringify(t));
+  }
+  assert.equal(loopZipFilename('loops'), 'loops-loops.zip', 'a real title "loops" is still the title');
+});
+
+test('#812 unicode titles are kept as-is', () => {
+  for (const t of ['é 歌', 'Sigur Rós – Hoppípolla', 'Мой трек', 'ダンス 🎸', 'שיר', 'ü̈ber']) {
+    assert.equal(safeZipName(t), t, t);
+    assert.equal(loopZipFilename(t), `${t}-loops.zip`, t);
+  }
+});
+
+test('#812 length cap: name within MAX_ZIP_NAME_BYTES UTF-8 bytes, whole code points, no trailing dot', () => {
+  assert.equal(MAX_ZIP_NAME_BYTES, 200);
+  const cases = [
+    ['a'.repeat(200), 'a'.repeat(200)],
+    ['a'.repeat(201), 'a'.repeat(200)],
+    ['a'.repeat(199) + 'é', 'a'.repeat(199)],
+    ['a'.repeat(198) + 'é', 'a'.repeat(198) + 'é'],
+    ['歌'.repeat(100), '歌'.repeat(66)],
+    ['🎸'.repeat(60), '🎸'.repeat(50)],
+    ['a'.repeat(199) + '.b', 'a'.repeat(199)],
+    ['a'.repeat(150) + ' '.repeat(60) + 'z', 'a'.repeat(150)],
+    ['CON' + ' '.repeat(197) + 'x', '_CON'],
+    ['CON.' + 'x'.repeat(196), '_CON.' + 'x'.repeat(195)],
+  ];
+  for (const [title, want] of cases) {
+    const got = safeZipName(title);
+    assert.equal(got, want, `${title.length} chars`);
+    assert.ok(utf8Len(got) <= MAX_ZIP_NAME_BYTES);
+    assert.ok(!/[\uD800-\uDBFF]$/.test(got), 'no lone high surrogate');
+    assert.ok(utf8Len(loopZipFilename(title)) <= 255);
+  }
+});
+
+test('#812 property: for every generated title the filename is Windows-safe', () => {
+  const parts = ['CON', 'nul', 'Com1', 'lpt9', '.', ' ', '..', 'a', 'é', '歌', '🎸', '/', ':', '\u0000', 'mp3', '.zip', '  '];
+  let seed = 812;
+  const rnd = (n) => ((seed = (seed * 1103515245 + 12345) % 2147483648) % n);
+  for (let i = 0; i < 2000; i += 1) {
+    let t = '';
+    const len = rnd(8);
+    for (let j = 0; j < len; j += 1) t += parts[rnd(parts.length)];
+    if (rnd(10) === 0) t += 'x'.repeat(rnd(300));
+    const name = loopZipFilename(t);
+    assert.ok(name.endsWith('.zip'), name);
+    assert.ok(!/[\\/:*?"<>|\u0000-\u001f\u007f]/.test(name), name);
+    assert.ok(!isWindowsReserved(name), name);
+    const base = name === 'loops.zip' ? '' : name.slice(0, -'-loops.zip'.length);
+    assert.ok(!/[\s.]$/.test(base), `trailing dot/space: ${JSON.stringify(name)}`);
+    assert.ok(!isWindowsReserved(base), `reserved base: ${JSON.stringify(name)}`);
+    assert.ok(utf8Len(base) <= MAX_ZIP_NAME_BYTES);
+    assert.notEqual(name, 'loops-loops.zip', JSON.stringify(t));
   }
 });
 

@@ -591,5 +591,6 @@ test('CHORDS_CLAIMS_CHANGED_ON: the flip day moves "Last updated" (and lastModif
   }
   // Unset: the pages' own days.
   assert.match(ON.terms.textSpaced, /Last updated 11 December 2026/);
-  assert.match(ON.privacy.textSpaced, /Last updated 25 November 2026/);
+  assert.match(ON.privacy.textSpaced, /Last updated 11 December 2026/, 'privacy text changed with #841 and D11 (#837 round 2)');
+  assert.doesNotMatch(ON.privacy.textSpaced, /Last updated 25 November 2026/);
 });

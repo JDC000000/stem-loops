@@ -59,8 +59,9 @@ export const ERROR_COPY: Record<string, { headline: string; action: string }> = 
   // test/checkout-live-sub-block.test.mjs).
   // B-8w "P": POST /api/billing/checkout while BILLING_CHECKOUT_ENABLED is not 'true' (HTTP 403).
   CHECKOUT_DISABLED: {
-    headline: 'Checkout is not open during the beta.',
-    action: 'Keep using the app for free while the beta runs.',
+    // #835: true before launch and after a launch rollback alike (no "beta").
+    headline: 'Checkout is not open right now.',
+    action: 'Keep using the app on your current plan, and check back later.',
   },
   PLAN_ALREADY_ACTIVE: {
     headline: 'You already have a plan.',
@@ -116,14 +117,16 @@ export const DEFAULT_ERROR = ERROR_COPY.INTERNAL_ERROR;
 // While checkout is off, nothing may tell a user to buy. ERROR_COPY above keeps the
 // checkout-ON sentences (they come back on their own when checkout reopens); these replace
 // them while it is off. Same one-sentence + one-sentence shape (test/error-copy-shape).
+// #835: "right now" / "check back later", never "during the beta": checkout is also off after a
+// post-launch rollback (gate section 7), which no flag distinguishes from the beta.
 export const CHECKOUT_OFF_COPY: Readonly<Record<string, { headline: string; action: string }>> = {
   TRIAL_EXHAUSTED: {
     headline: "You've used all the songs in your free trial.",
-    action: "Plans aren't on sale during the beta, so check back after it ends.",
+    action: "Plans aren't on sale right now, so check back later.",
   },
   CREDIT_BALANCE_INSUFFICIENT: {
     headline: "You're out of credits.",
-    action: "Credit packs aren't on sale during the beta, so check back after it ends.",
+    action: "Credit packs aren't on sale right now, so check back later.",
   },
 };
 
@@ -280,7 +283,7 @@ export const RETRY_COOLDOWN_MSG = 'Wait a minute, then try this song again.';
 export const RETRY_TRIAL_USED_MSG = "The trial song we gave back has been used since, so this one can't be tried again. Pick a plan to keep adding songs.";
 /** The same refusal while checkout is hidden (#453): no "Pick a plan" when nothing can be bought. */
 export const RETRY_TRIAL_USED_MSG_CHECKOUT_OFF =
-  "The trial song we gave back has been used since, so this one can't be tried again. Plans aren't on sale during the beta, so check back after it ends.";
+  "The trial song we gave back has been used since, so this one can't be tried again. Plans aren't on sale right now, so check back later.";
 /** #476: the CLIENT fallback (JobView) for a trial_used answer that lacks `message`. The checkout
  *  switch is a server variable and reads as off in the browser, so the client must not pick a
  *  posture: this sentence is true with checkout on or off. The server always sends the message. */

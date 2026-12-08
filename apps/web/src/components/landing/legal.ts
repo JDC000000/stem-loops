@@ -16,7 +16,9 @@ export const FEEDBACK_URL = `${CONTACT_URL}?subject=${encodeURIComponent(FEEDBAC
 import { legalUpdated } from '../../lib/chords-claim.ts';
 
 export const TERMS_UPDATED_ON = '2026-12-11';
-export const PRIVACY_UPDATED_ON = '2026-11-25';
+// 2026-12-11: /privacy text changed (#841 sign-in rule; D11 "song" not "job", #837 round 2),
+// shown from the paid launch, the same day as the terms.
+export const PRIVACY_UPDATED_ON = '2026-12-11';
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 /** '2026-11-21' -> '21 November 2026'. */

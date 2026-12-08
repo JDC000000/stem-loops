@@ -28,8 +28,11 @@ export const CHECKOUT_ENV = 'BILLING_CHECKOUT_ENABLED';
 /** The typed refusal code POST /api/billing/checkout returns (HTTP 403) while checkout is off. */
 export const CHECKOUT_DISABLED = 'CHECKOUT_DISABLED';
 
-/** What a plan or credit-pack card shows instead of a purchase action while checkout is off. */
-export const CHECKOUT_DISABLED_LABEL = 'Coming soon — free during the beta';
+/** What a plan or credit-pack card shows instead of a purchase action while checkout is off.
+ *  #835: no "during the beta". Checkout is off both before launch and after a launch rollback
+ *  (gate section 7 deletes BILLING_CHECKOUT_ENABLED), and no flag tells the two apart, so the
+ *  label must be true in both: "Coming soon" stays (gate section 7 step 5 checks for it). */
+export const CHECKOUT_DISABLED_LABEL = 'Coming soon — check back later';
 
 /** Pure parse: only the exact string 'true' enables checkout. */
 export function checkoutEnabledFromEnv(value: string | undefined | null): boolean {

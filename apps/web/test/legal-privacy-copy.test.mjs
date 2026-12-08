@@ -58,9 +58,10 @@ test('privacy: Vercel Web Analytics is disclosed in the processor list, as one w
 
 test('privacy: the account-rule fragments are still present', async () => {
   const page = await renderPage(PRIVACY);
-  // #836 / #841 r2 (Jon, 2026-12-07): starting a job (upload or link) requires sign-in.
-  assertSays(assert, page, 'You need a free account to start a job, to open the player with your own songs and to reach your results.', 'privacy');
-  assert.doesNotMatch(page.textSpaced, /You can start a job without an account/);
+  // #836 / #841 r2 (Jon, 2026-12-07): starting a song (upload or link) requires sign-in.
+  // D11 (#837 round 2): "song", not "job" (the /terms account rule says the same thing).
+  assertSays(assert, page, 'You need a free account to start a song, to open the player with your own songs and to reach your results.', 'privacy');
+  assert.doesNotMatch(page.textSpaced, /You can start a (?:job|song) without an account/);
   assertSays(assert, page, 'The demo songs open without signing in.', 'privacy');
 });
 
@@ -75,7 +76,9 @@ test('privacy: the job-link fragments are the un-overstated ones', async () => {
   //     without an account) has no owner, so its link is its only credential.
   //   - Presigned file URLs already handed out cannot be recalled, and last up to 24 hours.
   // test/job-access-routes.test.mjs runs the real routes; this test pins what the page SAYS.
-  assertSays(assert, page, 'Since December 2026 every job is started from an account.', 'privacy');
+  assertSays(assert, page, 'Since December 2026 every song is started from an account.', 'privacy');
+  assertSays(assert, page, 'until the song is deleted', 'privacy');
+  assertSays(assert, page, 'its link behaves as if the song did not exist', 'privacy');
   assertSays(assert, page, 'protected only by its link', 'privacy');
   assertSays(assert, page, 'with no account at all', 'privacy');
   assertSays(assert, page, 'can be opened only by your account', 'privacy');
@@ -99,8 +102,8 @@ test('privacy: the 24-hour deletion sentence names the chord track, as a whole s
   // (docs/legal/demo-songs-rights.md) and no user's content, so this sentence is unchanged;
   // no application path sets is_demo on a user's job.
   const sentence =
-    'How long Uploaded files, fetched audio, stems, loops, the estimated chord track and the job\u2019s own row are deleted after 24 hours. ' +
-    'That is the Free plan, and every job started without an account. On Pro and Studio, the songs in your account are kept instead, as your library: ' +
+    'How long Uploaded files, fetched audio, stems, loops, the estimated chord track and our processing record for the song are deleted after 24 hours. ' +
+    'That is the Free plan, and every song started without an account. On Pro and Studio, the songs in your account are kept instead, as your library: ' +
     'while your subscription is active (including up to 7 days while a failed renewal payment is retried), and for 30 days after it ends. ' +
     'Then they are deleted the same way. A song you start after your plan has ended is deleted after 24 hours.';
   const re = new RegExp(`^${phrase(sentence).source}\\s*$`);
@@ -113,7 +116,7 @@ test('privacy (Phase B, PB-1): the library and set lists outlive the 24 hours, a
   const lib = section(page, 'Your song library outlives that', 'Account details are not');
   const para =
     'Your song library outlives that. For a song you started while signed in, we keep its link (or file name), ' +
-    'title, video id, BPM and key, and when you first added it, after its audio is deleted, so it stays in your library marked \u201cAudio expired\u201d ' +
+    'which YouTube video a link points to, title, BPM and key, and when you first added it, after its audio is deleted, so it stays in your library marked \u201cAudio expired\u201d ' +
     'and you can make it again. Nothing made from the audio is kept. That record stays until you remove the song ' +
     'from your library or delete your account. Set lists you make (their names and the songs in them) are kept ' +
     'until you delete them or your account.';
@@ -149,7 +152,7 @@ test('privacy: a fragment of each known 24-hour survivor is still present', asyn
   // 3. usage_events (job_id ON DELETE SET NULL, never swept) and fetch_attempts (never
   //    swept; holds a sha256 of the video id, not the URL). Neither was disclosed at all.
   assertSays(assert, page, 'Counters and diagnostics', 'privacy');
-  assertSays(assert, page, 'one-way hash of the video id', 'privacy');
+  assertSays(assert, page, 'one-way hash that identifies the video, never the address you pasted', 'privacy');
   // usage_events also records refunds (Stripe event + charge ids) and an account-deletion
   // audit row; six INSERTs across five files. None writes a file name, link or audio.
   assertSays(assert, page, 'refunded', 'privacy');
@@ -186,4 +189,40 @@ test('privacy (B-8w): the Klangio claim matches the worker code (vocals/drums ne
   // The only production call to the chord provider passes the file _choose_chord_input chose.
   assert.match(src, /stem_name, audio_path = chosen[\s\S]*?\.recognize\(\s*_Path\(audio_path\), stem=stem_name/);
   assert.equal([...src.matchAll(/\.recognize\(/g)].length, 1, 'a second chord-provider call site: re-check the Klangio line');
+});
+
+// D11 (design audit #12; #837 round 2): the user-facing copy says "song" (or "upload"), never
+// "job", and names no song or job IDs. The meaning is unchanged: each identifier the page
+// disclosed is still disclosed, as a "reference number" or by what it identifies.
+test('privacy (D11): no "job" and no song/job IDs in the rendered text or metadata, chords on and off', async () => {
+  for (const env of [{}, { CHORDS_CLAIMS: 'off' }]) {
+    const page = await renderPage(PRIVACY, { env });
+    for (const [name, text] of [['textSpaced', page.textSpaced], ['textTight', page.textTight], ['meta', page.metaSpaced]]) {
+      assert.doesNotMatch(text, /\bjobs?\b/i, `${JSON.stringify(env)} ${name}: says "job"`);
+      assert.doesNotMatch(text, /\bIDs?\b/i, `${JSON.stringify(env)} ${name}: names an ID`);
+    }
+    // The disclosures the IDs carried, as they now read (meaning kept).
+    for (const s of [
+      'Your recent songs. Your browser keeps a list of reference numbers for your recent songs (local storage plus a small signed cookie; each one is dropped once its song is deleted, and the cookie expires 24 hours after the last song you started) so the Song library page works.',
+      'Song details. The link or file name, the song\u2019s title (the video\u2019s title on YouTube, or the file name without its extension), the stems and loop length you chose, and how far its processing has got.',
+      'A shell of a song that charged a credit, kept so purchases and credits stay accounted for. It holds its reference number, status, timestamps and expiry, which account it belonged to,',
+      'On the Free plan we delete your audio, stems, loops and processing records after 24 hours;',
+      'that a song was started,',
+      'YouTube sees your IP address and which video it is.',
+      'Supabase hosts our database and handles sign-in and password storage.',
+      'Links to song pages',
+    ]) assertSays(assert, page, s, `privacy D11 ${JSON.stringify(env)}`);
+  }
+});
+
+// D11 must agree with #841 (signed-out uploads and links answer 401) and with #837's /terms.
+test('privacy (D11): the account rule agrees with /terms and with the sign-in-required routes', async () => {
+  const page = await renderPage(PRIVACY);
+  const terms = await renderPage('app/(landing)/terms/page.tsx', { env: { BILLING_ENFORCED: 'true', BILLING_CHECKOUT_ENABLED: 'true' } });
+  assertSays(assert, page, 'You need a free account to start a song', 'privacy');
+  assertSays(assert, terms, 'You need an account to start a job: uploading a file or adding a song link on the home page asks you to sign in first.', 'terms');
+  const root = join(dirname(fileURLToPath(import.meta.url)), '..', 'src');
+  const jobs = readFileSync(join(root, 'app', 'api', 'jobs', 'route.ts'), 'utf8');
+  const uploads = readFileSync(join(root, 'app', 'api', 'uploads', 'route.ts'), 'utf8');
+  for (const [f, src] of [['api/jobs', jobs], ['api/uploads', uploads]]) assert.match(src, /AUTH_REQUIRED/, `${f}: the #841 sign-in refusal is gone; re-check /privacy`);
 });

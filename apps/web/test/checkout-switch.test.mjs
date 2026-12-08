@@ -80,7 +80,17 @@ test('planCta ON: unchanged (checkout for a Free viewer, sign-in for a visitor)'
 
 test('error copy: CHECKOUT_DISABLED has one-sentence headline and action', () => {
   assert.ok(ERROR_COPY.CHECKOUT_DISABLED, 'CHECKOUT_DISABLED missing from ERROR_COPY');
-  assert.match(ERROR_COPY.CHECKOUT_DISABLED.headline, /beta/);
+  // #835: true before launch and after a launch rollback (gate section 7), so no "beta".
+  assert.equal(ERROR_COPY.CHECKOUT_DISABLED.headline, 'Checkout is not open right now.');
+  assert.equal(ERROR_COPY.CHECKOUT_DISABLED.action, 'Keep using the app on your current plan, and check back later.');
+  assert.doesNotMatch(`${ERROR_COPY.CHECKOUT_DISABLED.headline} ${ERROR_COPY.CHECKOUT_DISABLED.action}`, /beta|for free/i);
+});
+
+test('#835: the checkout-off card label is true in both checkout-off states (no "beta")', () => {
+  assert.equal(sw.CHECKOUT_DISABLED_LABEL, 'Coming soon — check back later');
+  assert.doesNotMatch(sw.CHECKOUT_DISABLED_LABEL, /beta|free/i);
+  // Gate section 7 step 5 checks that /pricing says "Coming soon" after a rollback.
+  assert.match(sw.CHECKOUT_DISABLED_LABEL, /^Coming soon/);
 });
 
 // ── 3. the checkout route ────────────────────────────────────────────────────
@@ -138,6 +148,7 @@ for (const [label, env] of [['unset', undefined], ['empty', ''], ['TRUE', 'TRUE'
       const res = await POST(makeReq(body));
       assert.equal(res.status, 403);
       assert.equal(res.body.code, 'CHECKOUT_DISABLED');
+      assert.equal(res.body.error, 'Checkout is not open right now.', '#835: no "during the beta"');
       assert.equal(res.body.checkout_url, undefined);
       assert.deepEqual(globalThis.__calls, [], `reached: ${globalThis.__calls.join(', ')}`);
     });
@@ -200,7 +211,7 @@ for (const [who, user] of [['signed out', null], ['signed in on Free', USER]]) {
     assert.doesNotMatch(html, /<button\b/, 'a button is rendered while checkout is off');
     assert.deepEqual(limeFills(html), []);
     assert.doesNotMatch(html, /pr-featured/);
-    const n = [...html.matchAll(/data-testid="checkout-unavailable"[^>]*>Coming soon — free during the beta</g)].length;
+    const n = [...html.matchAll(/data-testid="checkout-unavailable"[^>]*>Coming soon — check back later</g)].length;
     assert.equal(n, 2 + PACKS.length, 'Pro, Studio and every pack carry the beta copy');
     const tree = await pricingPageTree({ user, plans: PLANS, packs: PACKS, plan: 'free' });
     const found = [...walkTree(tree)].map((el) => fnName(el.type)).filter((n) => /BillingButton|PackBuyButton|CreditPackCheckout/.test(n));

@@ -235,6 +235,16 @@ class Structure(unittest.TestCase):
             with self.subTest(job=job):
                 self.assertEqual([l for l in j[job] if l.startswith("    name:")], [f"    name: {name}"])
 
+    def test_script_unit_test_floor_and_named_file(self):
+        # #847 R2 (sonnet note): the floor counts these tests; lowering it or dropping this file from the
+        # must-exist list would let the suite shrink unseen.
+        with open(CI_YML, encoding="utf-8") as f:
+            text = f.read()
+        floors = [int(n) for n in re.findall(r'\[ "\$\{n:-0\}" -ge (\d+) \]', text)]
+        self.assertEqual(len(floors), 1, floors)
+        self.assertGreaterEqual(floors[0], 509)
+        self.assertIn("scripts/test_ci_apt_bounded.py; do", text)
+
     def test_install_deps_step_is_bounded_and_never_soft(self):
         for job, want_if in ((CHORD, GATE_IF), (SHARD, None)):
             with self.subTest(job=job):
@@ -262,6 +272,7 @@ class Structure(unittest.TestCase):
                 pw = with_id(self.s[job], "pw")
                 self.assertEqual(skey(pw, "name"), RESOLVE_STEP)
                 self.assertEqual(skey(pw, "if"), want_if)
+                self.assertIsNone(skey(pw, "continue-on-error"))  # #847 R2 (R38)
 
     def test_download_only_on_cache_miss(self):
         sh = named(self.s[SHARD], DL_STEP)

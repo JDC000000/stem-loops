@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { use, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import type { Job } from '@stem-loops/types';
 import { JobProgress } from '@/components/JobProgress';
@@ -10,7 +10,9 @@ import { formatExpiresIn } from '@/lib/retention';
 const POLL_MS = 2000;
 const TERMINAL = new Set(['done', 'failed']);
 
-export default function JobPage({ params }: { params: { id: string } }) {
+// Next 15+: dynamic route params arrive as a Promise; unwrap with React's use().
+export default function JobPage({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = use(params);
   const [job, setJob] = useState<Job | null>(null);
   const [missing, setMissing] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -20,7 +22,7 @@ export default function JobPage({ params }: { params: { id: string } }) {
 
     async function poll() {
       try {
-        const res = await fetch(`/api/jobs/${params.id}`, { cache: 'no-store' });
+        const res = await fetch(`/api/jobs/${id}`, { cache: 'no-store' });
         if (res.status === 404) {
           if (!stopped) setMissing(true);
           return;
@@ -39,7 +41,7 @@ export default function JobPage({ params }: { params: { id: string } }) {
       stopped = true;
       if (timer.current) clearTimeout(timer.current);
     };
-  }, [params.id]);
+  }, [id]);
 
   const wrap: React.CSSProperties = {
     maxWidth: 960,

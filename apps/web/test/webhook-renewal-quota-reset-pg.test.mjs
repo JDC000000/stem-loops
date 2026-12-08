@@ -427,6 +427,65 @@ T('PG row 14 (#856 R1b): a period_start with NO period_end is still "no period":
   assert.deepEqual(await ent(), rowFor(P1, 7));
 });
 
+const computedAt = async (uid = user) =>
+  (await admin.query('SELECT computed_at FROM entitlements WHERE user_id = $1', [uid])).rows[0].computed_at.getTime();
+/** A no-period event of `kind`, for the subscription as `sub` (both entry points). */
+const noPeriodEvt = (kind, sub, id) => kind === 'invoice.paid'
+  ? envelope(kind, invoice({ id, billing_reason: 'subscription_update' }))
+  : envelope(kind, sub);
+
+T('PG row 14 (#856 R2): a plan change on a no-period event still lands (up and down); period, count kept; computed_at refreshed', async () => {
+  // Only the period/reset is gated on a known period; plan_code is not.
+  for (const kind of ['customer.subscription.updated', 'invoice.paid']) {
+    await subscribedInP1(7);
+    await admin.query(`UPDATE entitlements SET computed_at = now() - interval '1 day' WHERE user_id = $1`, [user]);
+    const before_ = await computedAt();
+    const studio = subIn(NOPERIOD, {}, PRICE.studio);
+    await deliverWith(studio, noPeriodEvt(kind, studio, 'in_rq_np_up'));
+    assert.deepEqual(await ent(), rowFor(P1, 7, 'studio'), `${kind}: upgrade on a no-period event`);
+    assert.ok(await computedAt() > before_, `${kind}: computed_at refreshed`);
+    const pro = subIn(NOPERIOD);
+    await deliverWith(pro, noPeriodEvt(kind, pro, 'in_rq_np_down'));
+    assert.deepEqual(await ent(), rowFor(P1, 7, 'pro'), `${kind}: downgrade on a no-period event`);
+  }
+});
+
+T('PG row 14 (#856 R2): an END-only renewal (period_start missing) advances once, with a sane derived start', async () => {
+  // periodKnown keys on the end alone: a later end with no start is a real
+  // renewal. The start falls back to now(), which must sit inside the new
+  // period (CHECK period_start < period_end) and after the old start.
+  const endOnly = { start: undefined, end: P2.end };
+  for (const kind of ['customer.subscription.updated', 'invoice.paid']) {
+    await subscribedInP1(7);
+    const t0 = Date.now();
+    const evt = kind === 'invoice.paid'
+      ? envelope(kind, invoice({ id: 'in_rq_endonly', billing_reason: 'subscription_cycle' }))
+      : envelope(kind, subIn(endOnly));
+    await deliverWith(subIn(endOnly), evt);
+    const r = await ent();
+    const t1 = Date.now();
+    assert.equal(r.period_end, ms(P2.end), `${kind}: period_end moved to P2`);
+    assert.equal(r.jobs_used, 0, `${kind}: one reset`);
+    assert.equal(r.plan_code, 'pro');
+    assert.ok(r.period_start >= t0 - 5000 && r.period_start <= t1 + 5000,
+      `${kind}: derived period_start is the delivery time, got ${new Date(r.period_start).toISOString()}`);
+    assert.ok(r.period_start > ms(P1.start) && r.period_start < r.period_end, `${kind}: start inside the new period`);
+    await setUsed(4);
+    await deliverWith(subIn(endOnly), evt); // repeat
+    assert.deepEqual(await ent(), { ...r, jobs_used: 4 }, `${kind}: a repeat neither resets nor moves the period`);
+  }
+});
+
+T('PG row 14 (#856 R2): a later period whose end is already in the past still advances (late delivery after a long gap)', async () => {
+  // The gate is "known and later than stored", not "in the future".
+  await subscribedInP1(7);
+  await admin.query(
+    `UPDATE entitlements SET period_start = to_timestamp($2), period_end = to_timestamp($3) WHERE user_id = $1`,
+    [user, P0.start - 60 * DAY, P0.start - 30 * DAY]);
+  await deliverWith(subIn(P0), envelope('customer.subscription.updated', subIn(P0)));
+  assert.deepEqual(await ent(), rowFor(P0, 0));
+});
+
 T('PG row 14 (#856 R1b): a real renewal after no-period events resets exactly once', async () => {
   await subscribedInP1(7);
   await deliverWith(subIn(NOPERIOD), envelope('customer.subscription.updated', subIn(NOPERIOD)));

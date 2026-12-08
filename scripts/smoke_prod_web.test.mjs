@@ -206,6 +206,8 @@ const liveFail = [
   ['pack card lost its purchase link', { '/pricing': [200, {}, PRICING_LIVE.replace(LIVE_LINK('Buy credits'), '<p>20 credits</p>')] }, 'checkout live', /"20 credits for \$5 CAD"/],
   ['unavailable marker elsewhere on the page', { '/pricing': [200, {}, PRICING_LIVE.replace('<h1 class="pr-h1">Pricing</h1>', `<h1 class="pr-h1">Pricing</h1>${hidden}`)] },
     'checkout live', /still on the page/],
+  ['card links to sign-in but not back to /pricing (not the purchase CTA)',
+    { '/pricing': [200, {}, PRICING_LIVE.replace(LIVE_LINK('Get <!-- -->Studio'), '<a href="/login?return_to=/account" class="pr-cta">Get Studio</a>')] }, 'checkout live', /"Studio"/],
   ['no paid cards at all', { '/pricing': [200, {}, html('Pricing · stem-loops', `<h1 class="pr-h1">Pricing</h1>${card('Free', 'Start free')}`)] }, 'checkout live', /no paid plan or credit-pack card/],
   ['today\'s hidden /pricing (flag not flipped)', { '/pricing': [200, {}, PRICING_OK] }, 'checkout live', /"Pro", "Studio", "20 credits/],
   ['/terms still says "aren\'t on sale" (static page not redeployed)',

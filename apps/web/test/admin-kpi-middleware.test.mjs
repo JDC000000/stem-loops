@@ -261,7 +261,8 @@ test('encoded spellings of /admin: the admin passes through (no rewrite)', async
 // #824: a decoding that throws falls back to the ASCII escapes only, so a malformed path is gated
 // only when it reads as /admin; any other malformed path gets Next's own answer, for everyone.
 const MALFORMED_NON_ADMIN = ['/%E0', '/admin%E0', '/%E0%A4%A/admin', '/%E0%A4%A', '/x%', '/jobs/100%', '/jobs/%',
-  '/demo/caf%E9', '/jobs/100%25', '/play/%2525', '/%zz/admin', '/x%2F%E0admin', '/%41dministrator%E0'];
+  '/demo/caf%E9', '/jobs/100%25', '/play/%2525', '/%zz/admin', '/x%2F%E0admin', '/%41dministrator%E0',
+  '/%6A%6F%62%73/%31%30%30%' /* /jobs/100%: every ASCII escape decodes in ONE round */];
 test('malformed escapes that do not read as /admin: not gated, passed through for a non-admin, never thrown', async () => {
   globalThis.__mw.user = null;
   for (const p of MALFORMED_NON_ADMIN) {

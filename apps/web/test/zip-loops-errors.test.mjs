@@ -156,7 +156,7 @@ const RESERVED = ['CON', 'PRN', 'AUX', 'NUL', ...[1, 2, 3, 4, 5, 6, 7, 8, 9].fla
 const caseVariants = (w) => [w, w.toLowerCase(), w[0] + w.slice(1).toLowerCase()];
 const utf8Len = (s) => new TextEncoder().encode(s).length;
 // What Windows refuses as a file name (the part before the first dot, trailing spaces ignored).
-const isWindowsReserved = (name) => /^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])\s*(\..*)?$/i.test(name);
+const isWindowsReserved = (name) => /^(con|prn|aux|nul|conin\$|conout\$|com[0-9¹²³]|lpt[0-9¹²³])\s*(\..*)?$/i.test(name);
 
 test('#812 reserved device names, any case, bare or with an extension, get a "_" prefix', () => {
   for (const w of RESERVED) {
@@ -175,7 +175,11 @@ test('#812 reserved device names, any case, bare or with an extension, get a "_"
       }
     }
   }
-  for (const t of ['COM¹', 'lpt³.wav', 'COM0', 'LPT0.x']) assert.equal(safeZipName(t), `_${t}`, t);
+  for (const t of ['COM¹', 'COM²', 'COM³', 'LPT¹', 'LPT²', 'LPT³', 'lpt³.wav', 'COM².mp3', 'lpt².x', 'COM0', 'LPT0.x', 'CONIN$', 'conout$.txt', 'Conin$ .x']) {
+    assert.equal(safeZipName(t), `_${t}`, t);
+    assert.equal(loopZipFilename(t), `_${t}-loops.zip`, t);
+  }
+  for (const t of ['COM⁴', 'LPT²²', 'CONIN', 'CONOUT$x', 'CON$']) assert.equal(safeZipName(t), t, t);
 });
 
 test('#812 near-misses of reserved names are left alone', () => {
@@ -225,6 +229,16 @@ test('#812 length cap: name within MAX_ZIP_NAME_BYTES UTF-8 bytes, whole code po
     ['a'.repeat(198) + 'é', 'a'.repeat(198) + 'é'],
     ['a'.repeat(199) + '\u0080', 'a'.repeat(199)],
     ['a'.repeat(199) + '\u007e', 'a'.repeat(199) + '~'],
+    // UTF-8 width boundaries at the 200-byte edge: U+07FF is 2 bytes, U+0800 3, U+FFFF 3, U+10000 4.
+    ['a'.repeat(198) + '\u07ff', 'a'.repeat(198) + '\u07ff'],
+    ['a'.repeat(198) + '\u0800', 'a'.repeat(198)],
+    ['a'.repeat(197) + '\u0800', 'a'.repeat(197) + '\u0800'],
+    ['a'.repeat(197) + '\uffff', 'a'.repeat(197) + '\uffff'],
+    ['a'.repeat(197) + '\u{10000}', 'a'.repeat(197)],
+    ['a'.repeat(196) + '\u{10000}', 'a'.repeat(196) + '\u{10000}'],
+    // The "_" prefix re-cap cuts the last "x"; the space it exposes is stripped too.
+    ['CON.' + 'x'.repeat(194) + ' x', '_CON.' + 'x'.repeat(194)],
+    ['CON.' + 'x'.repeat(194) + '.x', '_CON.' + 'x'.repeat(194)],
     ['歌'.repeat(100), '歌'.repeat(66)],
     ['🎸'.repeat(60), '🎸'.repeat(50)],
     ['a'.repeat(199) + '.b', 'a'.repeat(199)],

@@ -8,8 +8,9 @@ type ZipLoop = { signed_url?: string | null; filename: string };
 export const MAX_ZIP_NAME_BYTES = 200;
 
 // Windows device names: reserved as a whole name or before the first dot ("nul.mp3"), any case,
-// with or without trailing spaces before the dot. Includes the 0 and superscript-digit forms.
-const WINDOWS_RESERVED = /^(con|prn|aux|nul|com[0-9\u00b9\u00b2\u00b3]|lpt[0-9\u00b9\u00b2\u00b3])\s*(\..*)?$/i;
+// with or without trailing spaces before the dot. Includes the 0 and superscript-digit forms
+// and the console names CONIN$ / CONOUT$.
+const WINDOWS_RESERVED = /^(con|prn|aux|nul|conin\$|conout\$|com[0-9\u00b9\u00b2\u00b3]|lpt[0-9\u00b9\u00b2\u00b3])\s*(\..*)?$/i;
 
 const utf8Bytes = (cp: number): number => (cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4);
 

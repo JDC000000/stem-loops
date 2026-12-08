@@ -904,6 +904,9 @@ test('#643 billing off, lost the last-credit race: the allowance fallback record
   assert.deepEqual([a.status, b.status], [201, 201]);
   assert.deepEqual(f().debits.map((d) => d.job_id), [b.jobId]);
   assert.deepEqual(f().consumption.map((c) => c.job_id), [a.jobId]);
+  // Recorded only AFTER the capped bump counted the unit (one statement order for both branches).
+  const order = f().sql.filter((x) => /^INSERT INTO (entitlements|public\.job_allowance_debits)/.test(x));
+  assert.deepEqual(order.map((x) => x.split(' ')[2]), ['entitlements', 'public.job_allowance_debits']);
 });
 
 test('#643 refused at the cap: no job row, no debit row', async () => {

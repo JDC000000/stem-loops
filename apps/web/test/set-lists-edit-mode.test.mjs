@@ -1287,6 +1287,54 @@ test('#798 review: shown again while the hide-sent DELETE is held and then refus
   });
 });
 
+// Review R3 of #860: the Undo that a hide takes away must not leave focus on <body>, and the
+// focus held anywhere else must stay where it is.
+for (const how of ['hide', 'pagehide']) {
+  test(`#798 R3: Undo had focus when a ${how} sent the take-out: focus moves to Done, not <body>`, async () => {
+    await withDom(async (dom) => {
+      const f = stubServer(items3());
+      const t = timers();
+      try {
+        await dom.mount(React.createElement(SetListView, { id: LIST, schedule: t.schedule }));
+        await dom.act();
+        await dom.act(() => edit(dom).click());
+        await dom.act(() => rows(dom)[0].querySelector('[data-remove]').click());
+        assert.equal(active(dom), dom.find('[data-testid="set-undo"]'), 'Undo has focus');
+        if (how === 'hide') await dom.act(() => setVisibility(dom, 'hidden'));
+        else await dom.act(() => dom.window.dispatchEvent(new dom.window.Event('pagehide')));
+        assert.equal(deletes(f).length, 1);
+        assert.equal(dom.find('[data-testid="set-undo"]'), null);
+        assert.equal(active(dom), edit(dom), 'focus is on Done');
+        assert.equal(edit(dom).textContent, 'Done');
+      } finally {
+        f.restore();
+        await dom.unmountAll();
+      }
+    });
+  });
+}
+
+test('#798 R3: focus elsewhere when a hide sent the take-out: it stays where it was', async () => {
+  await withDom(async (dom) => {
+    const f = stubServer(items3());
+    const t = timers();
+    try {
+      await dom.mount(React.createElement(SetListView, { id: LIST, schedule: t.schedule }));
+      await dom.act();
+      await dom.act(() => edit(dom).click());
+      await dom.act(() => rows(dom)[0].querySelector('[data-remove]').click());
+      const other = rows(dom)[1].querySelector('[data-move="up"]');
+      other.focus();
+      await dom.act(() => setVisibility(dom, 'hidden'));
+      assert.equal(deletes(f).length, 1);
+      assert.equal(active(dom), other, 'focus is not pulled to Done');
+    } finally {
+      f.restore();
+      await dom.unmountAll();
+    }
+  });
+});
+
 test('#798 review: a bfcache restore while the pagehide DELETE is held waits for it, then reloads once', async () => {
   await withDom(async (dom) => {
     const g = gate();

@@ -994,6 +994,92 @@ test("a body error that cannot carry a cause still reaches the caller readable",
 });
 
 // ---------------------------------------------------------------------------
+// #813 item 3: a FAILED identity assert on a happy-dom node used to hang inside the
+// assert call (Node inspects both sides at depth 1000 and walks the whole window), so
+// the file was SIGKILLed and the assertion never reported. Before the fix each of the
+// failing calls below never returns; now each throws a normal AssertionError at once.
+// ---------------------------------------------------------------------------
+const alertP = (dom) => {
+  const p = dom.document.createElement('p');
+  p.setAttribute('role', 'alert');
+  p.textContent = 'Enter a valid email.';
+  dom.body.appendChild(p);
+  return p;
+};
+const rejectsWith = (fn, check) => {
+  let caught;
+  try { fn(); } catch (error) { caught = error; }
+  assert.ok(caught instanceof assert.AssertionError, `throws an AssertionError, got ${caught?.constructor?.name}`);
+  check(caught);
+};
+
+test('[#813] a failed assert.equal(node, null, msg) reports msg at once instead of hanging the file', async () => {
+  await withDom(async (dom) => {
+    const p = alertP(dom);
+    rejectsWith(() => assert.equal(p, null, 'the old error is gone'), (e) => {
+      assert.ok(e.message.split("\n")[0] === 'the old error is gone', `message: ${e.message}`);
+      assert.ok(e.actual === '<p role="alert">Enter a valid email.</p>', `actual: ${e.actual}`);
+      assert.ok(e.expected === 'null', `expected: ${e.expected}`);
+      assert.ok(e.operator === 'strictEqual', `operator: ${e.operator}`);
+    });
+  });
+});
+
+test('[#813] without a message the failure names the node briefly; every identity assert is covered', async () => {
+  const loose = (await import('node:assert')).default;
+  await withDom(async (dom) => {
+    const p = alertP(dom);
+    const other = dom.document.createElement('div');
+    rejectsWith(() => assert.strictEqual(null, p), (e) => {
+      assert.ok(e.message.split("\n")[0] === 'null !== <p role="alert">Enter a valid email.</p>', `message: ${e.message}`);
+    });
+    rejectsWith(() => assert.notEqual(p, p), (e) => {
+      assert.ok(e.message.split("\n")[0] === '<p role="alert">Enter a valid email.</p> is identical to <p role="alert">Enter a valid email.</p>', `message: ${e.message}`);
+      assert.ok(e.operator === 'notStrictEqual', `operator: ${e.operator}`);
+    });
+    rejectsWith(() => assert.notStrictEqual(p, p, 'n'), (e) => assert.ok(e.message.split("\n")[0] === 'n'));
+    rejectsWith(() => loose.equal(p, undefined, 'l'), (e) => {
+      assert.ok(e.message.split("\n")[0] === 'l');
+      assert.ok(e.operator === '==', `operator: ${e.operator}`);
+    });
+    rejectsWith(() => loose.notEqual(p, p, 'ln'), (e) => assert.ok(e.operator === '!=', `operator: ${e.operator}`));
+    rejectsWith(() => loose.strictEqual(p, other, 'ls'), (e) => assert.ok(e.expected === '<div></div>', `expected: ${e.expected}`));
+    rejectsWith(() => assert.equal(dom.window, null, 'w'), (e) => assert.ok(e.actual === '[happy-dom Window]', `actual: ${e.actual}`));
+    rejectsWith(() => assert.equal(p.firstChild, 'x', 't'), (e) => {
+      assert.ok(e.actual === '#text "Enter a valid email."', `actual: ${e.actual}`);
+      assert.ok(e.expected === '"x"', `expected: ${e.expected}`);
+    });
+    const long = dom.document.createElement('p');
+    long.textContent = 'a'.repeat(300);
+    rejectsWith(() => assert.equal(long, null, 'long'), (e) => {
+      assert.ok(e.actual === `<p>${'a'.repeat(197)}…`, `actual length ${e.actual.length}`);
+    });
+  });
+});
+
+test('[#813] passing identity asserts on nodes still pass, and plain-value failures keep Node\'s own message', async () => {
+  const loose = (await import('node:assert')).default;
+  await withDom(async (dom) => {
+    const p = alertP(dom);
+    assert.equal(p, p);
+    assert.strictEqual(dom.find('[role="alert"]'), p);
+    assert.notEqual(p, null);
+    assert.notStrictEqual(p, dom.body);
+    loose.equal(p, p);
+    loose.notEqual(p, null);
+    rejectsWith(() => assert.equal(1, 2), (e) => {
+      assert.ok(e.message.startsWith('Expected values to be strictly equal'), `message: ${e.message}`);
+      assert.ok(e.actual === 1 && e.expected === 2, 'plain values are passed through untouched');
+    });
+    rejectsWith(() => loose.equal(1, 2), (e) => assert.ok(e.message.split("\n")[0] === '1 == 2', `message: ${e.message}`));
+    const own = new Error('caller error');
+    let caught;
+    try { assert.equal(p, null, own); } catch (error) { caught = error; }
+    assert.ok(caught === own, 'an Error passed as the message is thrown as-is, like node:assert does');
+  });
+});
+
+// ---------------------------------------------------------------------------
 // 10. MUST BE LAST IN THIS FILE — see the "A THROWING EFFECT CLEANUP" note in
 //     dom.mjs. React 18.3.1 does not recover from a cleanup that throws out of
 //     act(): react-dom's module-level `executionContext` is left non-zero, and the

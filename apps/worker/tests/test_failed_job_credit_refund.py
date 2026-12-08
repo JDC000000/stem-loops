@@ -322,3 +322,115 @@ def test_490_r1_b1_a_short_report_on_a_terminal_job_deletes_nothing(
     expected_refunds = 0 if terminal == "done" else 1
     assert _refund_rows(conn, jid) == expected_refunds
     assert _balance(conn, uid) == 19 + expected_refunds
+
+
+# ------------------------------------- #784: the refund retry sweep reports a stuck job once
+# These jobs failed 10 days (+ age_s) ago and the sweeps below run with a 30-day window, so a
+# reaper running at the default 7 days in another test file on the same database (several call
+# reap_stale_jobs) can never pick them up and refund them behind the test's back.
+_ISOLATION_S = 10 * 24 * 3600
+
+
+def _lost_refund_job(c, uid: uuid.UUID, *, age_s: int) -> uuid.UUID:
+    """A failed, owed job whose refund never landed (fail_job's refund transaction errored)."""
+    jid = _job(c, uid, pred="p")
+    c.execute(
+        "UPDATE public.jobs SET status = 'failed', error_code = 'SEPARATION_FAILED',"
+        " updated_at = now() - (%s * interval '1 second') WHERE id = %s",
+        (_ISOLATION_S + age_s, jid),
+    )
+    c.commit()
+    return jid
+
+
+def _refund_sweep() -> tuple[int, int]:
+    from worker import reaper
+
+    async def run():
+        async with await psycopg.AsyncConnection.connect(DB) as c:  # type: ignore[arg-type]
+            return await reaper._retry_failed_refunds(c)
+
+    return asyncio.run(run())
+
+
+@pytest.fixture
+def refund_breaks_for(monkeypatch):
+    """Make the refund of the given jobs raise a real database error (division by zero) inside
+    the sweep's savepoint, every time. Records every refund attempt."""
+    from worker import reaper
+
+    real = reaper.refund_if_owed
+    broken: set[str] = set()
+    attempts: list[str] = []
+
+    async def refund(c, job_id):
+        attempts.append(job_id)
+        if job_id in broken:
+            await c.execute("SELECT 1 / 0")
+        return await real(c, job_id)
+
+    monkeypatch.setattr(reaper, "refund_if_owed", refund)
+    monkeypatch.setattr(reaper, "REFUND_RETRY_WINDOW", "30 days")
+    monkeypatch.setattr(reaper, "_refund_retry_reported", set())
+    sent: list[BaseException] = []
+    monkeypatch.setattr(reaper.sentry_sdk, "capture_exception", sent.append)
+    return broken, attempts, sent
+
+
+def test_784_a_refund_that_always_errors_is_reported_once_and_still_retried(
+    conn, refund_breaks_for, capsys
+):
+    broken, attempts, sent = refund_breaks_for
+    uid = _user(conn)
+    bad = _lost_refund_job(conn, uid, age_s=60)
+    good = _lost_refund_job(conn, uid, age_s=120)
+    broken.add(str(bad))
+    capsys.readouterr()
+    for _ in range(4):
+        _refund_sweep()
+    assert attempts.count(str(bad)) == 4  # retried silently on every sweep
+    assert len(sent) == 1 and isinstance(sent[0], psycopg.errors.DivisionByZero)
+    errs = [ln for ln in capsys.readouterr().err.splitlines() if "reaper_refund_retry_error" in ln]
+    assert len(errs) == 1 and str(bad) in errs[0]
+    assert (_refund_rows(conn, bad), _refund_rows(conn, good)) == (0, 1)
+    # Once it works again the credit comes back exactly once.
+    broken.clear()
+    _refund_sweep()
+    _refund_sweep()
+    assert _refund_rows(conn, bad) == 1
+    assert len(sent) == 1
+
+
+def test_784_a_stuck_job_does_not_starve_an_older_owed_job(conn, refund_breaks_for, monkeypatch):
+    from worker import reaper
+
+    broken, attempts, _ = refund_breaks_for
+    monkeypatch.setattr(reaper, "REFUND_RETRY_LIMIT", 1)
+    uid = _user(conn)
+    old = _lost_refund_job(conn, uid, age_s=7200)
+    stuck = _lost_refund_job(conn, uid, age_s=60)
+    broken.add(str(stuck))
+    assert _refund_sweep() == (1, 0)  # newest first: the stuck job, which errors
+    assert _refund_sweep() == (1, 1)  # the reported job sorts last: the older one gets its slot
+    assert attempts == [str(stuck), str(old)]
+    assert (_refund_rows(conn, old), _refund_rows(conn, stuck)) == (1, 0)
+    assert _refund_sweep() == (1, 0)  # nothing else is owed: the stuck job is retried again
+    assert attempts[-1] == str(stuck)
+
+
+def test_784_equal_failure_times_are_taken_in_id_order(conn, refund_breaks_for, monkeypatch):
+    from worker import reaper
+
+    _, attempts, _ = refund_breaks_for
+    monkeypatch.setattr(reaper, "REFUND_RETRY_LIMIT", 1)
+    uid = _user(conn)
+    a, b = _lost_refund_job(conn, uid, age_s=60), _lost_refund_job(conn, uid, age_s=60)
+    conn.execute(
+        "UPDATE public.jobs SET updated_at = (SELECT max(updated_at) FROM public.jobs"
+        " WHERE id = ANY(%s)) WHERE id = ANY(%s)",
+        ([a, b], [a, b]),
+    )
+    conn.commit()
+    _refund_sweep()
+    _refund_sweep()
+    assert attempts == sorted([str(a), str(b)])

@@ -395,6 +395,53 @@ T('PG row 14 (#840): a genuine new period resets once and moves both period colu
   assert.deepEqual(await ent(), rowFor(next, 2), 'the same new period again does not reset');
 });
 
+// A subscription item with no current_period_start/end: Stripe gave no period
+// (stripe.ts maps a missing field to null). The route falls back to
+// [now, now + 30d), which is only fit to seed a missing row.
+const NOPERIOD = { start: undefined, end: undefined };
+
+T('PG row 14 (#856 R1b): an event with NO period from Stripe keeps the stored period and count (both entry points, repeated)', async () => {
+  // Before R1b the now + 30d fallback was always "later" than the stored end:
+  // every such event reset jobs_used and pushed period_end out (reviewer repro).
+  for (const kind of ['customer.subscription.updated', 'invoice.paid']) {
+    await subscribedInP1(7);
+    const evt = (i) => kind === 'invoice.paid'
+      ? envelope(kind, invoice({ id: 'in_rq_noperiod_' + i, billing_reason: 'subscription_cycle' }))
+      : envelope(kind, subIn(NOPERIOD));
+    await deliverWith(subIn(NOPERIOD), evt(1));
+    assert.deepEqual(await ent(), rowFor(P1, 7), `${kind}: first no-period event is a no-op`);
+    await deliverWith(subIn(NOPERIOD), evt(1));
+    assert.deepEqual(await ent(), rowFor(P1, 7), `${kind}: a redelivery too`);
+    await setUsed(5);
+    await deliverWith(subIn(NOPERIOD), evt(2));
+    await deliverWith(subIn(NOPERIOD), evt(3));
+    assert.deepEqual(await ent(), rowFor(P1, 5), `${kind}: repeated no-period events: zero extra resets, period unchanged`);
+  }
+});
+
+T('PG row 14 (#856 R1b): a real renewal after no-period events resets exactly once', async () => {
+  await subscribedInP1(7);
+  await deliverWith(subIn(NOPERIOD), envelope('customer.subscription.updated', subIn(NOPERIOD)));
+  assert.deepEqual(await ent(), rowFor(P1, 7));
+  await deliverWith(subIn(P2), envelope('invoice.paid', invoice({ id: 'in_rq_after_noperiod', billing_reason: 'subscription_cycle' })));
+  assert.deepEqual(await ent(), rowFor(P2, 0), 'the real P2 renewal resets once');
+  await setUsed(3);
+  await deliverWith(subIn(NOPERIOD), envelope('customer.subscription.updated', subIn(NOPERIOD)));
+  await deliverWith(subIn(P2), envelope('customer.subscription.updated', subIn(P2)));
+  assert.deepEqual(await ent(), rowFor(P2, 3), 'neither a later no-period event nor the rest of the renewal resets again');
+});
+
+T('PG row 14 (#856 R1b): with no row yet, a no-period event still seeds one from the fallback (INSERT arm)', async () => {
+  await fresh();
+  await admin.query('DELETE FROM entitlements WHERE user_id = $1', [user]);
+  const t0 = Date.now();
+  await deliverWith(subIn(NOPERIOD), envelope('customer.subscription.created', subIn(NOPERIOD)));
+  const r = await ent();
+  assert.equal(r.plan_code, 'pro');
+  assert.equal(r.jobs_used, 0);
+  assert.ok(Math.abs(r.period_end - (t0 + 30 * DAY * 1000)) < 120000, 'period_end is the now + 30d fallback');
+});
+
 T('PG row 14: a past_due or incomplete subscription reporting a later period does NOT reset or move the period', async () => {
   // Unpaid: the renewal has not been paid for, so it grants no new allowance.
   for (const status of ['past_due', 'incomplete']) {

@@ -22,12 +22,42 @@ function caught(fn) {
   return strict.fail('expected the assertion to throw');
 }
 
+/**
+ * Called first in every test that hands a REAL happy-dom node to the helper. If
+ * the guard is broken, a real node would be inspected by node:assert and the file
+ * OOM-killed with no test named (the very #810 failure), so check the guard on
+ * cheap stand-ins and stop this test by name before touching a real node.
+ */
+function guardIsOn() {
+  const fake = { nodeType: 1, nodeName: 'I', attributes: [], textContent: '' };
+  for (const [what, fn] of [
+    ['node as actual', () => assert.equal(fake, null)],
+    ['node as expected', () => assert.equal(null, fake)],
+    ['node in an array', () => assert.deepEqual([fake], [null])],
+    ['negated', () => assert.notEqual(fake, fake)],
+  ]) {
+    const e = caught(fn);
+    if (!/different node|same node/.test(e.message)) strict.fail(`the node guard is off (${what}): refusing to hand a real node to node:assert`);
+  }
+}
+
 const mk = (dom, html) => {
   dom.document.body.innerHTML = html;
   return dom.document.body.firstElementChild;
 };
 
+// First, and on stand-ins that are cheap to inspect: if the guard were ever
+// dropped, these fail by name instead of the file being OOM-killed on a real node.
+test('the guard is on: node-shaped values never reach node:assert; other objects do', () => {
+  const fake = (id) => ({ nodeType: 1, nodeName: 'DIV', attributes: [{ name: 'data-testid', value: id }], textContent: ' a\n   b ' });
+  strict.equal(caught(() => assert.equal(fake('x'), null)).message, 'equal, different node: expected null, got <div data-testid="x"> text="a b"');
+  strict.equal(caught(() => assert.equal(null, fake('y'))).message, 'equal, different node: expected <div data-testid="y"> text="a b", got null');
+  // An object with a nodeType but no nodeName is not a node: plain deep equality applies.
+  assert.deepEqual({ nodeType: 1 }, { nodeType: 1 });
+});
+
 test('a failing equal(node, null) throws a short AssertionError that names the element and carries no node', async () => {
+  guardIsOn();
   await withDom(async (dom) => {
     const el = mk(dom, '<button data-testid="mix-reset" aria-disabled="true">Reset<span> mix</span></button>');
     const e = caught(() => assert.equal(el, null, 'desktop has its presets, not the phone Reset'));
@@ -43,6 +73,7 @@ test('a failing equal(node, null) throws a short AssertionError that names the e
 });
 
 test('every guarded method: identity passes, a different node or null fails with a bounded message', async () => {
+  guardIsOn();
   await withDom(async (dom) => {
     dom.document.body.innerHTML = '<p id="a">A</p><p id="b">B</p>';
     const [a, b] = [dom.document.getElementById('a'), dom.document.getElementById('b')];
@@ -68,6 +99,7 @@ test('every guarded method: identity passes, a different node or null fails with
 });
 
 test('a long element is clipped: the message stays bounded however big the page is', async () => {
+  guardIsOn();
   await withDom(async (dom) => {
     const el = mk(dom, `<div data-testid="big" title="${'t'.repeat(5000)}">${'word '.repeat(5000)}</div>`);
     const e = caught(() => assert.equal(el, null));

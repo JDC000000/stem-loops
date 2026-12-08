@@ -1318,6 +1318,26 @@ class DeployChecksIgnored(Harness):
         self.assertEqual(p.returncode, 10, p.stdout + p.stderr)
         self.assertEqual(self.posts, [f"MAINCI 23A {B40} unknown 22 missing:Tests"])
 
+    def test_rerun_in_progress_nonrequired_check_is_pending(self):
+        # a non-required CI check re-run in progress is the latest run of its name: pending, not green (no $miss to catch it)
+        cr = self.cr + [self.ci_run("Alphabet drift check", None, None, status="in_progress")]
+        p = self.w(cr)
+        self.assertEqual(p.returncode, 10, p.stdout + p.stderr)
+        self.assertEqual(self.posts, [f"MAINCI 23A {B40} unknown 22"])
+        # claim path: a pending main is not MAIN RED (only red refuses a claim, by design), but it must read pending, never green
+        q = self.claim(cr)
+        self.assertNotIn("MAIN RED", q.stdout + q.stderr)
+        self.assertIn("CI pending 22 at claim time", q.stdout + q.stderr)
+
+    def test_completed_without_completed_at_is_not_success(self):
+        # fail closed: a completed run with null completed_at sorts as the latest, so it must never count as a success
+        for name in ("Tests", "Alphabet drift check"):
+            with self.subTest(name=name):
+                cr = self.cr + [self.ci_run(name, "failure", "2026-12-08T17:30:00Z"), self.ci_run(name, "success", None)]
+                p = self.w(cr)
+                self.assertEqual(p.returncode, 9, p.stdout + p.stderr)
+                self.assertRefused(self.claim(cr), rc=15, text="MAIN RED")
+
     def test_deploy_workflow_only_failure_is_ignored(self):
         cr = [x for x in self.cr if x["check_suite"]["id"] == self.ci_suite]   # a clean CI ...
         for n in ("CI green gate (deployed SHA on v3/main)", "Deploy Web to Vercel", "Deploy Worker to Fly.io",

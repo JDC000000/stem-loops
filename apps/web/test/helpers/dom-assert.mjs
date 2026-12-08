@@ -29,46 +29,90 @@
  *
  *     desktop has its presets, not the phone Reset: expected null, got <button data-testid="mix-reset" ...>
  *
- * Semantics, never weaker than node:assert/strict:
- *   - equal / strictEqual / notEqual / notStrictEqual: Object.is, as node does.
- *   - deepEqual / deepStrictEqual: arrays and plain objects are walked; a node
- *     matches only the SAME node (identity: two elements that look alike are not
- *     "the same element" for a DOM test, so this is stricter than node); every
- *     other value is compared with util.isDeepStrictEqual, as node does.
- *   - notDeepEqual / notDeepStrictEqual: fail when the two sides are the same
- *     by the rule above OR differ only by distinct look-alike nodes
- *     (Node#isEqualNode), which is what node:assert does for look-alikes. So for
- *     two distinct look-alike nodes BOTH deepEqual and notDeepEqual fail: assert
- *     what you mean with equal / notEqual.
- *   - Only arrays and plain objects are walked for nodes. A Map, Set, NodeList
- *     or class instance holding a node goes to node:assert as is (slow on fail).
- * Values with no node in them go straight to node:assert/strict.
+ * Contract: for values with no DOM node in them it IS node:assert/strict.
+ *   - Every call goes to node:assert/strict with its own arguments (so missing
+ *     arguments, Error messages, getters, proxies, cycles and deep nesting behave
+ *     as node) unless a DOM node is actually present. Presence is checked lazily:
+ *       * equal / strictEqual / notEqual / notStrictEqual: Object.is first; only a
+ *         FAILING call looks for a node (to pick the short message).
+ *       * deep variants: an identical pair goes straight to node; otherwise an
+ *         iterative walk (no recursion, no getter calls, proxies not entered) of
+ *         arrays and Object-tagged objects (plain, null-prototype, class
+ *         instances) looks for a node. Anything that throws in that walk means
+ *         "no node": node:assert gets the call.
+ *   - When a node IS present, the deep variants are still decided by node: both
+ *     sides are copied with each node replaced by an identity token (same node,
+ *     same token; prototypes, holes, symbol keys, extra own props and cycles kept)
+ *     and util.isDeepStrictEqual compares the copies. So a node matches only the
+ *     SAME node (stricter than node, which would compare two look-alike elements
+ *     structurally) and nothing else is ever weaker than node.
+ *   - notDeepEqual / notDeepStrictEqual also fail when the sides differ only by
+ *     distinct look-alike nodes (Node#isEqualNode), which is what node:assert does
+ *     for look-alikes. So for two distinct look-alike nodes BOTH deepEqual and
+ *     notDeepEqual fail: assert what you mean with equal / notEqual.
+ *   - Not walked: Map, Set, Error and other non-Object-tagged containers, accessor
+ *     properties, proxies. A node inside one goes to node:assert as is (slow on
+ *     fail, never wrong).
  */
 import strict from 'node:assert/strict';
-import { isDeepStrictEqual } from 'node:util';
+import { isDeepStrictEqual, types } from 'node:util';
 
 const MAX = 160;
 const ATTR_MAX = 40;
 
-/** A happy-dom (or any DOM) node: has a numeric nodeType and a string nodeName. */
+const isObj = (v) => v !== null && typeof v === 'object';
+
+/** A happy-dom (or any DOM) node: has a numeric nodeType and a string nodeName. Never throws, never enters a proxy. */
 export function isDomNode(v) {
-  return v !== null && typeof v === 'object' && typeof v.nodeType === 'number' && typeof v.nodeName === 'string';
+  if (!isObj(v) || types.isProxy(v)) return false;
+  try {
+    return typeof v.nodeType === 'number' && typeof v.nodeName === 'string';
+  } catch {
+    return false;
+  }
 }
 
 const isPlain = (v) => {
-  if (v === null || typeof v !== 'object' || Array.isArray(v)) return false;
+  if (!isObj(v) || Array.isArray(v)) return false;
   const proto = Object.getPrototypeOf(v);
   return proto === Object.prototype || proto === null;
 };
 
-/** True when `v` is a node, or an array / plain object holding one at any depth. */
-export function holdsNode(v, seen = new Set()) {
-  if (isDomNode(v)) return true;
-  if (!Array.isArray(v) && !isPlain(v)) return false;
-  if (seen.has(v)) return false;
-  seen.add(v);
-  return (Array.isArray(v) ? v : Object.values(v)).some((x) => holdsNode(x, seen));
+/** Walked for nodes: arrays and Object-tagged objects (plain, null-proto, class instances); never a proxy or a node. */
+const walkable = (v) =>
+  isObj(v) && !types.isProxy(v) && !isDomNode(v) && (Array.isArray(v) || Object.prototype.toString.call(v) === '[object Object]');
+
+/** Own enumerable data-property values (string and symbol keys), read from descriptors: no getter runs. */
+function ownValues(v) {
+  const out = [];
+  const ds = Object.getOwnPropertyDescriptors(v);
+  for (const k of Reflect.ownKeys(ds)) if (ds[k].enumerable && 'value' in ds[k]) out.push(ds[k].value);
+  return out;
 }
+
+/** True when `v` is a node, or an array / Object-tagged object holding one at any depth. Iterative. */
+export function holdsNode(v) {
+  if (!isObj(v)) return false;
+  const seen = new Set();
+  const stack = [v];
+  while (stack.length) {
+    const x = stack.pop();
+    if (isDomNode(x)) return true;
+    if (seen.has(x) || !walkable(x)) continue;
+    seen.add(x);
+    for (const y of ownValues(x)) if (isObj(y)) stack.push(y);
+  }
+  return false;
+}
+
+/** holdsNode, but anything that throws while looking means "no node": node:assert gets the call. */
+const safeHolds = (v) => {
+  try {
+    return holdsNode(v);
+  } catch {
+    return false;
+  }
+};
 
 const clip = (s) => (s.length > MAX ? `${s.slice(0, MAX)}...` : s);
 
@@ -112,20 +156,74 @@ const lookAlike = (a, b) => {
   }
 };
 
+/** Stands in for a node in the copies handed to util.isDeepStrictEqual. Tests cannot build one. */
+class NodeToken {
+  constructor(id) {
+    this.id = id;
+  }
+}
+
+/** node -> token; nodes that `nodeEq` says are equal share a token. */
+function tokenizer(nodeEq) {
+  const known = new Map();
+  return (n) => {
+    let t = known.get(n);
+    if (t) return t;
+    for (const [m, tm] of known) {
+      if (nodeEq(m, n)) {
+        t = tm;
+        break;
+      }
+    }
+    if (!t) t = new NodeToken(known.size);
+    known.set(n, t);
+    return t;
+  };
+}
+
 /**
- * Deep equality where nodes are compared with `nodeEq`, arrays and plain
- * objects are walked, and everything else goes to util.isDeepStrictEqual.
+ * A copy of `root` with every node replaced by its token. Arrays and Object-tagged
+ * objects are copied with the same prototype and every own property descriptor
+ * (holes, symbol keys, extra props, non-enumerables kept; enumerable data values
+ * mapped); cycles map to cycles. Everything else is kept as is. Iterative.
  */
-export function deepSame(a, b, nodeEq = identity, seen = new Map()) {
-  if (isDomNode(a) || isDomNode(b)) return isDomNode(a) && isDomNode(b) && nodeEq(a, b);
-  if (!holdsNode(a) && !holdsNode(b)) return isDeepStrictEqual(a, b);
-  if (Array.isArray(a) !== Array.isArray(b) || isPlain(a) !== isPlain(b)) return false;
-  if (seen.get(a) === b) return true;
-  seen.set(a, b);
-  if (Array.isArray(a)) return a.length === b.length && a.every((x, i) => deepSame(x, b[i], nodeEq, seen));
-  const ka = Object.keys(a);
-  const kb = Object.keys(b);
-  return ka.length === kb.length && ka.every((k) => Object.hasOwn(b, k) && deepSame(a[k], b[k], nodeEq, seen));
+function tokenized(root, tokenOf, memo) {
+  const todo = [];
+  const map = (x) => {
+    if (isDomNode(x)) return tokenOf(x);
+    if (!walkable(x)) return x;
+    let c = memo.get(x);
+    if (!c) {
+      c = Array.isArray(x) ? new Array(x.length) : {};
+      Object.setPrototypeOf(c, Object.getPrototypeOf(x));
+      memo.set(x, c);
+      todo.push(x);
+    }
+    return c;
+  };
+  const out = map(root);
+  while (todo.length) {
+    const src = todo.pop();
+    const dst = memo.get(src);
+    const ds = Object.getOwnPropertyDescriptors(src);
+    for (const k of Reflect.ownKeys(ds)) {
+      if (k === 'length' && Array.isArray(src)) continue;
+      const d = ds[k];
+      if (d.enumerable && 'value' in d) d.value = map(d.value);
+      Object.defineProperty(dst, k, d);
+    }
+  }
+  return out;
+}
+
+/**
+ * Deep equality decided by util.isDeepStrictEqual (node's own algorithm), with
+ * nodes compared by `nodeEq` (identity by default) through tokens.
+ */
+export function deepSame(a, b, nodeEq = identity) {
+  const tokenOf = tokenizer(nodeEq);
+  const memo = new Map();
+  return isDeepStrictEqual(tokenized(a, tokenOf, memo), tokenized(b, tokenOf, memo));
 }
 
 function fail(message, want, actual, expected) {
@@ -135,23 +233,37 @@ function fail(message, want, actual, expected) {
 }
 
 function guarded(name, base, negate, deep) {
-  return function nodeSafe(actual, expected, message) {
-    if (!holdsNode(actual) && !holdsNode(expected)) return base(actual, expected, message);
-    if (!deep) {
-      const same = Object.is(actual, expected);
-      if (negate ? same : !same) fail(message, negate ? `${name}, same node` : `${name}, different node`, actual, expected);
-      return;
+  return function nodeSafe(...args) {
+    const [actual, expected, message] = args;
+    if (args.length < 2) return base(...args);
+    if (Object.is(actual, expected) !== negate) {
+      // equal / notEqual: node passes. deep*(x, x): node short-circuits on identity and passes.
+      if (!deep || !negate) return base(...args);
+    }
+    // From here node would compare (deep) or fail (shallow): only now look for a node.
+    if (!safeHolds(actual) && !safeHolds(expected)) return base(...args);
+    if (!deep) return fail(message, negate ? `${name}, same node` : `${name}, different node`, actual, expected);
+    let same;
+    let alike;
+    try {
+      same = deepSame(actual, expected);
+      alike = negate && !same && deepSame(actual, expected, lookAlike);
+    } catch {
+      return base(...args);
     }
     if (!negate) {
-      if (!deepSame(actual, expected)) fail(message, `${name}, different node`, actual, expected);
+      if (!same) fail(message, `${name}, different node`, actual, expected);
       return;
     }
-    if (deepSame(actual, expected)) fail(message, `${name}, same node`, actual, expected);
-    if (deepSame(actual, expected, lookAlike)) fail(message, `${name}, look-alike nodes`, actual, expected);
+    if (same) fail(message, `${name}, same node`, actual, expected);
+    if (alike) fail(message, `${name}, look-alike nodes`, actual, expected);
   };
 }
 
-const assert = (value, message) => strict.ok(value, message);
+/** Callable like assert(value, message): node's strict.ok, arguments forwarded as given. */
+function assert(...args) {
+  return strict.ok(...args);
+}
 Object.assign(assert, strict);
 for (const [name, negate] of [
   ['equal', false],

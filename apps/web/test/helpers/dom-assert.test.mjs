@@ -115,6 +115,8 @@ test('every guarded method: identity passes, a different node or null fails with
         [{ el: a, k: undefined }, { el: a, j: undefined }, 'different key, both undefined'],
         [[a], { 0: a, length: 1 }, 'array is not an array-like'],
         [{ el: a }, new (class Box { constructor() { this.el = a; } })(), 'plain object is not a class instance'],
+        [[a], new (class Box { constructor() { this[0] = a; this.length = 1; } })(), 'array is not a class-instance array-like'],
+        [new (class Box { constructor() { this[0] = a; this.length = 1; } })(), [a], 'class-instance array-like is not an array'],
       ]) {
         strict.match(caught(() => assert[m](act, exp)).message, new RegExp(`^${m}, different node: `), why);
       }
@@ -205,7 +207,7 @@ test('values with no node in them behave exactly like node:assert/strict', () =>
   assert.deepStrictEqual([{ nodeName: 'X' }], [{ nodeName: 'X' }]);
   strict.equal(holdsNode({ a: [{ b: { nodeType: 1, nodeName: 'X' } }] }), true);
   strict.equal(holdsNode(Object.assign(Object.create(null), { el: { nodeType: 1, nodeName: 'X' } })), true, 'a null-prototype object is plain');
-  strict.equal(holdsNode(new Map([['a', { nodeType: 1, nodeName: 'X' }]])), false, 'only arrays and plain objects are walked');
+  strict.equal(holdsNode(new Map([['a', { nodeType: 1, nodeName: 'X' }]])), false, 'a Map is not walked');
   const cyc = [];
   cyc.push(cyc);
   strict.equal(holdsNode(cyc), false, 'a cycle terminates');
@@ -241,6 +243,149 @@ test('describeNode is bounded and never throws', () => {
   strict.equal(describeNode(hostile), '<DIV>');
 });
 const MAXLEN_QUOTED = 160 + 3 + 2;
+
+const METHODS = ['equal', 'strictEqual', 'deepEqual', 'deepStrictEqual', 'notEqual', 'notStrictEqual', 'notDeepEqual', 'notDeepStrictEqual'];
+/** What a call does: 'pass', or the thrown error's name, code and message. */
+const outcome = (fn) => {
+  try {
+    fn();
+    return 'pass';
+  } catch (e) {
+    return `${e?.name}|${e?.code}|${e?.message}`;
+  }
+};
+
+test('non-DOM values: every method does exactly what node:assert/strict does (outcome, message, getter calls)', () => {
+  let calls = 0;
+  const getter = () => ({ get k() { calls += 1; return 1; } });
+  const thrower = { get k() { throw new Error('getter ran'); } };
+  const badTag = { get [Symbol.toStringTag]() { throw new Error('tag getter ran'); } };
+  const hidden = { nodeType: 1, nodeName: 'HIDDEN', attributes: [], textContent: '' };
+  const { proxy: revoked, revoke } = Proxy.revocable({}, {});
+  revoke();
+  const noKeys = new Proxy({}, { ownKeys() { throw new Error('ownKeys trap ran'); } });
+  let deep = [];
+  for (let i = 0; i < 20000; i += 1) deep = [deep];
+  const holes = [, 1]; // eslint-disable-line no-sparse-arrays
+  const extra = [1];
+  extra.extra = 1;
+  const sym = Symbol('s');
+  const cycA = [1];
+  cycA.push(cycA);
+  const cycB = [1];
+  const cycC = [1, cycB];
+  cycB.push(cycC);
+  class Box { constructor() { this[0] = 1; this.length = 1; } }
+  const pairs = [
+    ['getter, same object', () => { const o = getter(); return [o, o]; }],
+    ['getter vs plain', () => [getter(), { k: 1 }]],
+    ['throwing getter, same object', () => [thrower, thrower]],
+    ['throwing getter vs empty', () => [thrower, {}]],
+    ['revoked proxy, same', () => [revoked, revoked]],
+    ['revoked proxy vs empty', () => [revoked, {}]],
+    ['throwing ownKeys proxy, same', () => [noKeys, noKeys]],
+    ['throwing ownKeys proxy vs empty', () => [noKeys, {}]],
+    ['20000-deep array, same', () => [deep, deep]],
+    ['20000-deep array vs empty', () => [deep, []]],
+    ['hole vs undefined', () => [holes, [undefined, 1]]],
+    ['null prototype vs plain', () => [Object.assign(Object.create(null), { a: 1 }), { a: 1 }]],
+    ['symbol keys differ', () => [{ [sym]: 1 }, { [sym]: 2 }]],
+    ['extra own prop on an array', () => [extra, [1]]],
+    ['class array-like vs array', () => [new Box(), [1]]],
+    ['array vs class array-like', () => [[1], new Box()]],
+    ['differently shaped cycles', () => [cycA, cycB]],
+    ['throwing toStringTag, same object', () => [badTag, badTag]],
+    ['throwing toStringTag vs empty', () => [badTag, {}]],
+    ['a node only in a non-enumerable prop', () => [Object.defineProperty({}, 'el', { value: hidden, enumerable: false }), {}]],
+    ['NaN', () => [NaN, NaN]],
+    ['+0 vs -0', () => [0, -0]],
+    ['loose types', () => ['1', 1]],
+    ['an Error message is thrown as is', () => [1, 2, new Error('mine')]],
+  ];
+  for (const m of METHODS) {
+    for (const [what, make] of pairs) {
+      calls = 0;
+      const mine = outcome(() => assert[m](...make()));
+      const mineCalls = calls;
+      calls = 0;
+      const theirs = outcome(() => strict[m](...make()));
+      // node's own inspect of a 20000-deep array stops where the stack runs out, so its tail depends on
+      // call depth: compare the error and the first line there, the whole message everywhere else.
+      const norm = what.startsWith('20000') ? (o) => o.split('\n')[0] : (o) => o;
+      strict.equal(norm(mine), norm(theirs), `${m}: ${what}`);
+      strict.equal(mineCalls, calls, `${m}: ${what}: getter calls`);
+    }
+    strict.equal(outcome(() => assert[m](1)), outcome(() => strict[m](1)), `${m}: one argument is ERR_MISSING_ARGS`);
+    strict.equal(outcome(() => assert[m]()), outcome(() => strict[m]()), `${m}: no arguments`);
+  }
+  // Lazy: a passing identity call, and a passing shallow call, never look inside the value.
+  let tagReads = 0;
+  const tagged = { get [Symbol.toStringTag]() { tagReads += 1; return 'Object'; }, k: [1] };
+  for (const m of ['equal', 'strictEqual', 'deepEqual', 'deepStrictEqual']) assert[m](tagged, tagged);
+  for (const m of ['notEqual', 'notStrictEqual']) assert[m](tagged, { k: [1] });
+  strict.equal(tagReads, 0, 'no walk on a passing identity / shallow call');
+  strict.match(outcome(() => assert.equal(1)), /ERR_MISSING_ARGS/);
+  strict.equal(outcome(() => assert()), outcome(() => strict.ok()), 'assert() with no value is ERR_MISSING_ARGS');
+  // An object whose nodeType getter throws, or a proxy around a node shape, is not a node.
+  strict.equal(isDomNode({ nodeName: 'X', get nodeType() { throw new Error('no'); } }), false);
+  strict.equal(isDomNode(new Proxy({ nodeType: 1, nodeName: 'X' }, {})), false);
+});
+
+test('node-holding deep*: decided by node:assert with the node as an identity token (holes, prototypes, symbols, extra props, cycles)', () => {
+  const el = { nodeType: 1, nodeName: 'I', attributes: [], textContent: '' };
+  const token = { stand: 'in' };
+  const sym = Symbol('s');
+  class Box { constructor(x) { this[0] = x; this.length = 1; } }
+  class Holder { constructor(x) { this.el = x; } }
+  const cases = [
+    ['hole vs undefined', (x) => [[, x], [undefined, x]]], // eslint-disable-line no-sparse-arrays
+    ['undefined vs hole', (x) => [[undefined, x], [, x]]], // eslint-disable-line no-sparse-arrays
+    ['null prototype vs plain', (x) => [Object.assign(Object.create(null), { a: x }), { a: x }]],
+    ['symbol values differ', (x) => [{ a: x, [sym]: 1 }, { a: x, [sym]: 2 }]],
+    ['symbol key missing', (x) => [{ a: x, [sym]: 1 }, { a: x }]],
+    ['extra own prop on an array', (x) => { const y = [x]; y.extra = 1; return [y, [x]]; }],
+    ['class array-like vs array', (x) => [new Box(x), [x]]],
+    ['array vs class array-like', (x) => [[x], new Box(x)]],
+    ['same class instance shape', (x) => [new Holder(x), new Holder(x)]],
+    ['class instance vs plain', (x) => [new Holder(x), { el: x }]],
+    ['differently shaped cycles', (x) => { const a = [x]; a.push(a); const b = [x]; const c = [x, b]; b.push(c); return [a, b]; }],
+    ['self cycles', (x) => { const a = [x]; a.push(a); const b = [x]; b.push(b); return [a, b]; }],
+    ['undefined-valued key vs missing key', (x) => [{ el: x, k: undefined }, { el: x }]],
+    ['equal', (x) => [[x, { k: [1] }], [x, { k: [1] }]]],
+    ['node only under a symbol key', (x) => [{ [sym]: x }, { [sym]: [x] }]],
+    ['array vs object with Array.prototype', (x) => [[x], Object.setPrototypeOf({ 0: x }, Array.prototype)]],
+  ];
+  for (const m of ['deepEqual', 'deepStrictEqual', 'notDeepEqual', 'notDeepStrictEqual']) {
+    for (const [what, make] of cases) {
+      const theirs = outcome(() => strict[m](...make(token))) === 'pass';
+      const e = caught(() => { assert[m](...make(el)); throw new Error('passed'); });
+      strict.equal(e.message === 'passed', theirs, `${m}: ${what}`);
+      if (!theirs) strict.match(e.message, new RegExp(`^${m}, (different|same) node: `), `${m}: ${what}: short message`);
+    }
+  }
+  strict.equal(holdsNode(new Holder(el)), true, 'class instances are walked');
+  strict.equal(holdsNode(new Proxy({ el }, {})), false, 'proxies are not entered');
+  // A getter beside a node runs once node compares: its error is node's error, not a pass.
+  const getterThrows = () => ({ el, get k() { throw new Error('getter ran'); } });
+  for (const m of ['deepEqual', 'notDeepEqual']) {
+    strict.equal(outcome(() => assert[m](getterThrows(), { el, k: 1 })), 'Error|undefined|getter ran', m);
+  }
+  strict.equal(holdsNode({ get el() { throw new Error('no'); } }), false, 'accessors are not run');
+});
+
+test('notDeep* on two distinct nodes whose isEqualNode throws: not look-alikes, so it passes', () => {
+  const hostile = () => ({ nodeType: 1, nodeName: 'X', isEqualNode() { throw new Error('boom'); } });
+  const [p, q] = [hostile(), hostile()];
+  for (const m of ['notDeepEqual', 'notDeepStrictEqual']) {
+    assert[m](p, q);
+    assert[m]([p], [q]);
+    strict.match(caught(() => assert[m](p, p)).message, new RegExp(`^${m}, same node: `));
+  }
+  const truthy = () => ({ nodeType: 1, nodeName: 'X', isEqualNode: () => 1 });
+  assert.notDeepEqual([truthy()], [truthy()], 'only isEqualNode() === true is a look-alike');
+  const twin = () => ({ nodeType: 1, nodeName: 'X', isEqualNode: (o) => o.nodeName === 'X' });
+  strict.match(caught(() => assert.notDeepEqual([twin()], [twin()])).message, /^notDeepEqual, look-alike nodes: /);
+});
 
 test('#810: the player DOM test files use the node-safe assert, not node:assert directly', () => {
   for (const f of ['play-player-screen.test.mjs', 'chord-stage-phase-a.test.mjs']) {

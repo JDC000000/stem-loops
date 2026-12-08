@@ -22,6 +22,10 @@
 #     rules/branches/v3/main, `any(.[]; .type=="merge_queue")`); no merge_queue rule → exit 2, ruleset unreadable → exit 11, both before
 #     any claim, un-draft, update-branch waiver or ccr/auto_merge (fail closed: R2 needs R1 in force; fable B2). The gate (v3.8) applies
 #     the same check. Root lockfiles in WORKER_RE are a 26A addition, stricter than AGENTS.md R4 (which names only apps/worker/**).
+# v2.3.1 (2026-12-08, 26A): main/PR CI ignores check-runs of DEPLOY_WORKFLOW (.github/workflows/deploy.yml, identified by
+#   check_suite.id via REST actions/runs?head_sha) and, per check name, uses only the latest run by completed_at. Fixes v3/main 1f3b2a2
+#   reading "red-partial" for good after the 12-08 17:04Z deploy's "CI green gate" job correctly refused while CI was still running.
+#   Any other failing check-run (required or not) still makes the commit red; the ≥10-run floor counts the filtered, one-per-name set.
 # v2.2.2 (2026-12-05, 26A, R2b MQ2 + R1/R2 fixes; Jon approved R2b option (a) GitHub merge queue, LEDGER-26B row 16): opt-in
 #   MERGE_MODE=queue (default MERGE_MODE=rest = v2.1 behaviour, byte-for-byte the same calls). In queue mode every v2.1 pre-merge step runs
 #   unchanged (claim, ACK guard, PR CI, base gate, DRY_RUN of the canonical gate = reviews/SCORES/money bar, patch-id identity, JON_ROW,
@@ -103,7 +107,7 @@
 #   write notes as "NOTE <author-tag> …"; "NOTE 23B: …" is not exempt for 23B) and not covered by an
 #   "ACK <own tag> <id>[,<id>…]" line → exit 13, printing id + first line. Read the note, then `session-merge.sh ack <id…>`.
 # Main-CI gate (v2.0), at every claim (after the protocol, before the live-claim check) and again at the merge step: v3/main is RED when
-#   (a) the head's GitHub check-runs have a completed non-success/skipped/neutral run, (b) the latest MAINCI record (#414 two-page window +
+#   (a) the head's GitHub check-runs (v2.3.1: deploy-workflow runs dropped, latest run per name) have a completed non-success/skipped/neutral run, (b) the latest MAINCI record (#414 two-page window +
 #   $BASE/mainci.log, merged by time) for the head says RED, or (c) the latest MAINCI record of any sha says RED and the head is not green.
 #   A later MAINCI green for the same sha clears (b): after a runner-error re-run turns green, run `watch <head sha>` once.
 # Exit: 0 merged; main CI watch started in the background (fg: AND main CI all green) (ack/prepare/watch: done) · 2 usage (v2.3: also
@@ -141,6 +145,7 @@ WORKER_RE='^apps/worker/|^(package-lock\.json|pnpm-lock\.yaml|yarn\.lock|uv\.loc
 # ============================================================================================================
 
 R=JDC000000/stem-loops
+DEPLOY_WORKFLOW=.github/workflows/deploy.yml   # v2.3.1: its check-runs (CI green gate, Deploy Web/Worker, Ruleset drift warning) never make main red
 usage(){ echo "usage: SESSION_TAG=23A|23B $0 <pr> <reviewed_sha_full> <review-1.md> <review-2.md>"; echo "       SESSION_TAG=23A|23B $0 ack <comment-id>…"; exit 2; }
 [[ "${SESSION_TAG:-}" =~ ^[0-9]{2}[AB]$ ]] || { echo "SESSION_TAG must look like 23A or 23B"; usage; }
 ME=$SESSION_TAG; SIDE=${ME: -1}
@@ -184,12 +189,24 @@ runs_of(){ # $1 sha → $TMP/cr.json = every check-run of the commit (per_page=1
   local p=1 n; rm -f "$TMP"/crp.*.json
   while :; do g "repos/$R/commits/$1/check-runs?per_page=100&page=$p" --jq '.check_runs' > "$TMP/crp.$p.json" || return 1
     n=$(jq 'length' "$TMP/crp.$p.json") || return 1; [ "$n" -lt 100 ] && break; p=$((p+1)); [ "$p" -gt 20 ] && return 1; done
-  if [ "$p" = 1 ]; then cp "$TMP/crp.1.json" "$TMP/cr.json"; else jq -s 'add' "$TMP"/crp.*.json > "$TMP/cr.json"; fi; }
+  if [ "$p" = 1 ]; then cp "$TMP/crp.1.json" "$TMP/cr.json"; else jq -s 'add' "$TMP"/crp.*.json > "$TMP/cr.json"; fi
+  # v2.3.1: the check-suite ids of the commit's DEPLOY_WORKFLOW runs (REST actions/runs?head_sha, all pages) → $TMP/dep.json; read AFTER
+  # the check-runs, so every deploy check-run read above already has its workflow run; rc 1 on a read error (→ "unknown read-error")
+  p=1; rm -f "$TMP"/wrp.*.json
+  while :; do g "repos/$R/actions/runs?head_sha=$1&per_page=100&page=$p" --jq '.workflow_runs' > "$TMP/wrp.$p.json" || return 1
+    n=$(jq 'length' "$TMP/wrp.$p.json") || return 1; [ "$n" -lt 100 ] && break; p=$((p+1)); [ "$p" -gt 20 ] && return 1; done
+  jq -s --arg wf "$DEPLOY_WORKFLOW" '[add[]|select((.path//"")==$wf or ((.path//"")|startswith($wf+"@")))|.check_suite_id]' \
+    "$TMP"/wrp.*.json > "$TMP/dep.json" || return 1; }
 ci_once(){ # ONE read, no wait → "green N" (≥10 runs, none running, every required check present by name with conclusion success, no
   # failing run) | "red <conclusions>" (complete: none running, ≥10 runs, every required name present) | "red-partial <conclusions>"
   # (a completed failing run while CI is not complete) | "pending N [missing:…]" | "unknown read-error"
+  # v2.3.1: check-runs of DEPLOY_WORKFLOW runs (by check_suite.id) are not CI and are dropped; then ONE run per name: the latest by
+  # completed_at (a run still in progress counts as the latest; on a tie a non-success wins). The ≥10 floor counts what is left.
   local o; req_checks && runs_of "$1" || { echo "unknown read-error"; return; }
-  o=$(jq -r --slurpfile req "$TMP/req.json" '$req[0] as $q | [.[]|{n:.name,s:.status,c:(.conclusion//"none")}] as $r
+  o=$(jq -r --slurpfile req "$TMP/req.json" --slurpfile dep "$TMP/dep.json" '$req[0] as $q | $dep[0] as $d
+    | [.[]|select((.check_suite.id // null) as $s | $d|index([$s])|not)]
+    | group_by(.name) | map(sort_by([(.completed_at // "~"), (if .conclusion=="success" then 0 else 1 end)])|last)
+    | [.[]|{n:.name,s:.status,c:(.conclusion//"none")}] as $r
     | ([$r[]|select(.s=="completed" and .c!="success" and .c!="skipped" and .c!="neutral")]) as $bad
     | ([$r[]|select(.s!="completed")]|length) as $run
     | ($q - [$r[]|select(.s=="completed" and .c=="success")|.n]) as $miss

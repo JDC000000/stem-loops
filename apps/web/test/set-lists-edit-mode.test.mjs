@@ -86,6 +86,17 @@ const deletes = (f) => f.calls.filter((c) => c.method === 'DELETE');
 const ID = (i) => items3()[i].item_id;
 const edit = (dom) => dom.find('[data-testid="set-edit"]');
 const active = (dom) => dom.window.document.activeElement;
+const click = (dom, el, detail) => el.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true, detail }));
+const withNow = async (start, fn) => {
+  const real = Date.now;
+  let now = start;
+  Date.now = () => now;
+  try {
+    await fn((ms) => { now += ms; });
+  } finally {
+    Date.now = real;
+  }
+};
 
 test('#7 default: each row is number, title and status only; no handle, no ↑ ↓ ×; "Edit" controls the list', async () => {
   await withDom(async (dom) => {
@@ -207,9 +218,12 @@ test('#7 Undo puts the song back in its place with no request; focus returns to 
       await dom.mount(React.createElement(SetListView, { id: LIST, schedule: t.schedule }));
       await dom.act();
       await dom.act(() => edit(dom).click());
-      await dom.act(() => rows(dom)[1].querySelector('[data-remove]').click());
-      // A single mouse click or tap (detail 1) is an Undo.
-      await dom.act(() => dom.find('[data-testid="set-undo"]').dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true, detail: 1 })));
+      await withNow(500_000, async (advance) => {
+        await dom.act(() => rows(dom)[1].querySelector('[data-remove]').click());
+        advance(UNDO_REPEAT_GUARD_MS);
+        // A single mouse click or tap (detail 1) is an Undo once the double-tap guard has passed (#798).
+        await dom.act(() => dom.find('[data-testid="set-undo"]').dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true, detail: 1 })));
+      });
       assert.deepEqual(rows(dom).map((r) => r.dataset.item), [ID(0), ID(1), ID(2)]);
       assert.equal(dom.find('[data-testid="set-notice"]').textContent, 'Put Creep back.');
       assert.equal(active(dom).getAttribute('aria-label'), 'Take Creep out of this list');
@@ -793,17 +807,6 @@ test('#7 the mode line is visually hidden, and Edit/Done is a neutral 44px contr
   assert.doesNotMatch(css, /#a3e635|--accent/);
 });
 
-const click = (dom, el, detail) => el.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true, detail }));
-const withNow = async (start, fn) => {
-  const real = Date.now;
-  let now = start;
-  Date.now = () => now;
-  try {
-    await fn((ms) => { now += ms; });
-  } finally {
-    Date.now = real;
-  }
-};
 
 test('#7 review R3 P1: a double tap on Undo is one Undo; the second tap lands on × and does not take the song out again', async () => {
   await withDom(async (dom) => {
@@ -813,8 +816,11 @@ test('#7 review R3 P1: a double tap on Undo is one Undo; the second tap lands on
       await dom.mount(React.createElement(SetListView, { id: LIST, schedule: t.schedule }));
       await dom.act();
       await dom.act(() => edit(dom).click());
-      await dom.act(() => click(dom, rows(dom)[1].querySelector('[data-remove]'), 1));
-      await dom.act(() => click(dom, dom.find('[data-testid="set-undo"]'), 1)); // tap 1 of the double tap: Undo
+      await withNow(700_000, async (advance) => {
+        await dom.act(() => click(dom, rows(dom)[1].querySelector('[data-remove]'), 1));
+        advance(UNDO_REPEAT_GUARD_MS); // past the × → Undo guard (#798)
+        await dom.act(() => click(dom, dom.find('[data-testid="set-undo"]'), 1)); // tap 1 of the double tap: Undo
+      });
       assert.equal(rows(dom).length, 3);
       // Tap 2 (detail 2) lands on the × that took Undo's place.
       await dom.act(() => click(dom, rows(dom)[1].querySelector('[data-remove]'), 2));
@@ -840,6 +846,7 @@ test('#7 review R3 P1: where the second tap is not counted (detail 1), a × tap 
         await dom.act(() => edit(dom).click());
         const x = () => rows(dom)[1].querySelector('[data-remove]');
         await dom.act(() => click(dom, x(), 1));
+        advance(UNDO_REPEAT_GUARD_MS); // past the × → Undo guard (#798)
         await dom.act(() => click(dom, dom.find('[data-testid="set-undo"]'), 1));
         advance(100);
         await dom.act(() => click(dom, x(), 1)); // too soon: the tail of the double tap
@@ -847,6 +854,7 @@ test('#7 review R3 P1: where the second tap is not counted (detail 1), a × tap 
         // Another song's × is not blocked by it.
         await dom.act(() => click(dom, rows(dom)[0].querySelector('[data-remove]'), 1));
         assert.equal(dom.find('[data-testid="set-item-removed"]').dataset.item, ID(0));
+        advance(UNDO_REPEAT_GUARD_MS);
         await dom.act(() => click(dom, dom.find('[data-testid="set-undo"]'), 1));
         advance(2000);
         await dom.act(() => click(dom, x(), 1)); // a deliberate tap later
@@ -942,6 +950,7 @@ test('#7 review R3 P1: the post-Undo × guard is exactly UNDO_REPEAT_GUARD_MS; a
         const x = () => rows(dom)[1].querySelector('[data-remove]');
         const takeOutAndUndo = async () => {
           await dom.act(() => click(dom, x(), 1));
+          advance(UNDO_REPEAT_GUARD_MS); // past the × → Undo guard (#798)
           await dom.act(() => click(dom, dom.find('[data-testid="set-undo"]'), 1));
         };
         assert.equal(UNDO_REPEAT_GUARD_MS, 500, 'the guard is 500 ms');
@@ -952,6 +961,7 @@ test('#7 review R3 P1: the post-Undo × guard is exactly UNDO_REPEAT_GUARD_MS; a
         advance(1); // exactly UNDO_REPEAT_GUARD_MS after Undo
         await dom.act(() => click(dom, x(), 1));
         assert.ok(dom.find('[data-testid="set-item-removed"]'), 'allowed once the window has passed');
+        advance(UNDO_REPEAT_GUARD_MS);
         await dom.act(() => click(dom, dom.find('[data-testid="set-undo"]'), 1));
         advance(10_000);
         await dom.act(() => click(dom, x(), 2)); // a counted second tap, long after Undo
@@ -1067,6 +1077,135 @@ test('#7 review R4: while an order PUT is in flight, × and ↑ ↓ wait; afterw
       assert.equal(rows(dom)[0].querySelector('[data-remove]').disabled, false, '× usable after the PUT');
     } finally {
       gPut.open();
+      f.restore();
+      await dom.unmountAll();
+    }
+  });
+});
+
+// #798: iPhone may kill a hidden tab without ever firing pagehide, and Safari may report both taps
+// of a double tap as detail 1.
+const setVisibility = (dom, state) => {
+  Object.defineProperty(dom.window.document, 'visibilityState', { value: state, configurable: true });
+  return dom.window.document.dispatchEvent(new dom.window.Event('visibilitychange'));
+};
+
+test('#798 the page hidden (visibilitychange) sends a pending take-out once, with keepalive; a later pagehide, hide or unmount sends nothing more; shown again, the list reloads once', async () => {
+  await withDom(async (dom) => {
+    const f = stubServer(items3());
+    const t = timers();
+    const gets = () => f.calls.filter((c) => c.method === 'GET').length;
+    try {
+      await dom.mount(React.createElement(SetListView, { id: LIST, schedule: t.schedule }));
+      await dom.act();
+      await dom.act(() => edit(dom).click());
+      await dom.act(() => rows(dom)[0].querySelector('[data-remove]').click());
+      assert.equal(deletes(f).length, 0, 'nothing sent while visible');
+      await dom.act(() => setVisibility(dom, 'hidden'));
+      assert.deepEqual(deletes(f).map((c) => [c.url, c.body, c.keepalive]), [[`/api/set-lists/${LIST}/songs`, { item_id: ID(0) }, true]]);
+      assert.equal(t.jobs[0].cancelled, true, 'the Undo timer is cancelled');
+      assert.equal(dom.find('[data-testid="set-item-removed"]'), null, 'the row is gone');
+      assert.equal(dom.find('[data-testid="set-undo"]'), null, 'no Undo is offered for a sent take-out');
+      assert.deepEqual(rows(dom).map((r) => r.dataset.item), [ID(1), ID(2)]);
+      await dom.act(() => setVisibility(dom, 'hidden'));
+      await dom.act(() => dom.window.dispatchEvent(new dom.window.Event('pagehide')));
+      assert.equal(deletes(f).length, 1, 'a second hide and a pagehide after it never send twice');
+      const before = gets();
+      await dom.act(() => setVisibility(dom, 'visible'));
+      await dom.act();
+      assert.equal(gets(), before + 1, 'shown again after a hide that sent: the list is re-synced');
+      assert.deepEqual(rows(dom).map((r) => r.dataset.item), [ID(1), ID(2)], 'as the server has it');
+      await dom.act(() => setVisibility(dom, 'hidden'));
+      await dom.act(() => setVisibility(dom, 'visible'));
+      await dom.act();
+      assert.equal(gets(), before + 1, 'a hide that sent nothing does not reload');
+      await dom.unmountAll();
+      assert.equal(deletes(f).length, 1, 'unmount sends nothing more');
+    } finally {
+      f.restore();
+      await dom.unmountAll();
+    }
+  });
+});
+
+test('#798 hidden with a keepalive DELETE that never arrived: shown again, the song comes back from the server', async () => {
+  await withDom(async (dom) => {
+    const f = stubServer(items3(), { deleteStatus: 500 });
+    const t = timers();
+    try {
+      await dom.mount(React.createElement(SetListView, { id: LIST, schedule: t.schedule }));
+      await dom.act();
+      await dom.act(() => edit(dom).click());
+      await dom.act(() => rows(dom)[0].querySelector('[data-remove]').click());
+      await dom.act(() => setVisibility(dom, 'hidden'));
+      assert.equal(rows(dom).length, 2);
+      await dom.act(() => setVisibility(dom, 'visible'));
+      await dom.act();
+      assert.deepEqual(rows(dom).map((r) => r.dataset.item), [ID(0), ID(1), ID(2)]);
+    } finally {
+      f.restore();
+      await dom.unmountAll();
+    }
+  });
+});
+
+test('#798 Undo inside the window still cancels: a hide and a pagehide afterwards send nothing', async () => {
+  await withDom(async (dom) => {
+    const f = stubServer(items3());
+    const t = timers();
+    try {
+      await withNow(3_000_000, async (advance) => {
+        await dom.mount(React.createElement(SetListView, { id: LIST, schedule: t.schedule }));
+        await dom.act();
+        await dom.act(() => edit(dom).click());
+        await dom.act(() => click(dom, rows(dom)[1].querySelector('[data-remove]'), 1));
+        advance(UNDO_REPEAT_GUARD_MS);
+        await dom.act(() => click(dom, dom.find('[data-testid="set-undo"]'), 1));
+        assert.equal(dom.find('[data-testid="set-notice"]').textContent, 'Put Creep back.');
+        const gets = f.calls.filter((c) => c.method === 'GET').length;
+        await dom.act(() => setVisibility(dom, 'hidden'));
+        await dom.act(() => dom.window.dispatchEvent(new dom.window.Event('pagehide')));
+        await dom.act(() => setVisibility(dom, 'visible'));
+        await dom.act();
+        assert.equal(f.calls.filter((c) => c.method !== 'GET').length, 0, 'no DELETE');
+        assert.equal(f.calls.filter((c) => c.method === 'GET').length, gets, 'nothing sent, so no reload');
+        assert.deepEqual(rows(dom).map((r) => r.dataset.item), [ID(0), ID(1), ID(2)]);
+      });
+    } finally {
+      f.restore();
+      await dom.unmountAll();
+    }
+  });
+});
+
+test('#798 a double tap on × that Safari reports as detail 1, 1: the second tap on Undo is ignored for exactly UNDO_REPEAT_GUARD_MS; keyboard Undo is never held', async () => {
+  await withDom(async (dom) => {
+    const f = stubServer(items3());
+    const t = timers();
+    try {
+      await withNow(4_000_000, async (advance) => {
+        await dom.mount(React.createElement(SetListView, { id: LIST, schedule: t.schedule }));
+        await dom.act();
+        await dom.act(() => edit(dom).click());
+        await dom.act(() => click(dom, rows(dom)[1].querySelector('[data-remove]'), 1));
+        await dom.act(() => click(dom, dom.find('[data-testid="set-undo"]'), 1)); // tap 2, same instant
+        assert.equal(dom.find('[data-testid="set-item-removed"]').dataset.item, ID(1), 'still taken out');
+        advance(UNDO_REPEAT_GUARD_MS - 1);
+        await dom.act(() => click(dom, dom.find('[data-testid="set-undo"]'), 1));
+        assert.equal(dom.find('[data-testid="set-item-removed"]').dataset.item, ID(1), 'still inside the guard');
+        assert.equal(t.last().cancelled, false, 'the Undo window is still running');
+        advance(1); // exactly UNDO_REPEAT_GUARD_MS after ×
+        await dom.act(() => click(dom, dom.find('[data-testid="set-undo"]'), 1));
+        assert.equal(dom.find('[data-testid="set-item-removed"]'), null, 'a deliberate tap is an Undo');
+        assert.equal(dom.find('[data-testid="set-notice"]').textContent, 'Put Creep back.');
+        // Keyboard (detail 0) right after ×: an Undo at once.
+        advance(10_000);
+        await dom.act(() => click(dom, rows(dom)[0].querySelector('[data-remove]'), 0));
+        await dom.act(() => click(dom, dom.find('[data-testid="set-undo"]'), 0));
+        assert.equal(dom.find('[data-testid="set-item-removed"]'), null, 'keyboard Undo is not held');
+        assert.equal(f.calls.filter((c) => c.method !== 'GET').length, 0);
+      });
+    } finally {
       f.restore();
       await dom.unmountAll();
     }

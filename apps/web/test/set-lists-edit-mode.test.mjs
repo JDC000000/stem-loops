@@ -1211,3 +1211,26 @@ test('#798 a double tap on × that Safari reports as detail 1, 1: the second tap
     }
   });
 });
+
+test('#798 unmounted after a hide that sent a take-out: the page shown again does nothing (the listener is gone)', async () => {
+  await withDom(async (dom) => {
+    const f = stubServer(items3());
+    const t = timers();
+    try {
+      await dom.mount(React.createElement(SetListView, { id: LIST, schedule: t.schedule }));
+      await dom.act();
+      await dom.act(() => edit(dom).click());
+      await dom.act(() => rows(dom)[0].querySelector('[data-remove]').click());
+      await dom.act(() => setVisibility(dom, 'hidden'));
+      assert.equal(deletes(f).length, 1);
+      await dom.unmountAll();
+      const before = f.calls.length;
+      await dom.act(() => setVisibility(dom, 'visible'));
+      await dom.act();
+      assert.equal(f.calls.length, before, 'no reload from an unmounted list');
+    } finally {
+      f.restore();
+      await dom.unmountAll();
+    }
+  });
+});

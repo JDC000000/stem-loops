@@ -140,7 +140,7 @@ function cleanRows(rows: readonly SectionLoopRow[], durationSec?: number): Sampl
 /**
  * R11: the weakest score among the samples with region `r`'s label that
  * overlap it (by more than SNAP_SEC); NaN when one of them is unscored or out
- * of 0..1, or when there are none.
+ * of 0..1, Infinity when there are none (the caller keeps finite scores only).
  */
 function regionConfidence(samples: readonly Sample[], r: Span): number {
   let min = Infinity;
@@ -150,7 +150,7 @@ function regionConfidence(samples: readonly Sample[], r: Span): number {
     if (!(s.conf >= 0 && s.conf <= 1)) return NaN;
     min = Math.min(min, s.conf);
   }
-  return min === Infinity ? NaN : min;
+  return min;
 }
 
 /** Map every boundary to the first member of its SNAP_SEC cluster. */
@@ -548,9 +548,9 @@ export function reliableSectionName(region: { readonly label?: string; readonly 
   const label = normalizeLabel(region.label);
   const name = SECTION_LABEL_NAMES.get(label);
   const c = region.confidence;
-  if (name === undefined || typeof c !== 'number' || !Number.isFinite(c)) return null;
+  if (name === undefined || !Number.isFinite(c)) return null; // isFinite: false for undefined, null, NaN, strings
   const min = label === 'intro' || label === 'outro' ? EDGE_SECTION_NAME_MIN_CONFIDENCE : SECTION_NAME_MIN_CONFIDENCE;
-  return c >= min ? name : null;
+  return (c as number) >= min ? name : null;
 }
 
 /** Section `i`'s (0-based) default name: the detected one when reliable, else "Part N". */

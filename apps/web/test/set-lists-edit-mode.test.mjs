@@ -1342,3 +1342,66 @@ test('#798 review: an Undo tap ignored inside the guard says so; a deliberate ta
     }
   });
 });
+
+test('#798 review: a hide-sent DELETE that cannot reach the server keeps the "could not reach" line; the reload still runs', async () => {
+  await withDom(async (dom) => {
+    let fail;
+    const held = new Promise((_, rej) => { fail = rej; });
+    held.catch(() => {});
+    const f = stubServer(items3(), { hold: { DELETE: held } });
+    const t = timers();
+    const gets = () => f.calls.filter((c) => c.method === 'GET').length;
+    try {
+      await dom.mount(React.createElement(SetListView, { id: LIST, schedule: t.schedule }));
+      await dom.act();
+      await dom.act(() => edit(dom).click());
+      await dom.act(() => rows(dom)[0].querySelector('[data-remove]').click());
+      await dom.act(() => setVisibility(dom, 'hidden'));
+      const before = gets();
+      await dom.act(() => setVisibility(dom, 'visible'));
+      await dom.act(() => fail(new TypeError('offline')));
+      await dom.act();
+      assert.equal(gets(), before + 1);
+      assert.equal(dom.find('[data-testid="set-notice"]').textContent, 'We could not reach stem-loops. Check your connection and try again.');
+      assert.deepEqual(rows(dom).map((r) => r.dataset.item), [ID(0), ID(1), ID(2)]);
+    } finally {
+      f.restore();
+      await dom.unmountAll();
+    }
+  });
+});
+
+test('#798 review: a refused keepalive DELETE is reported once; a later bfcache restore that sent nothing does not repeat it', async () => {
+  await withDom(async (dom) => {
+    const f = stubServer(items3(), { deleteStatus: 500 });
+    const t = timers();
+    const restore = () => {
+      const ev = new dom.window.Event('pageshow');
+      Object.defineProperty(ev, 'persisted', { value: true });
+      return dom.window.dispatchEvent(ev);
+    };
+    try {
+      await withNow(6_000_000, async (advance) => {
+        await dom.mount(React.createElement(SetListView, { id: LIST, schedule: t.schedule }));
+        await dom.act();
+        await dom.act(() => edit(dom).click());
+        await dom.act(() => rows(dom)[0].querySelector('[data-remove]').click());
+        await dom.act(() => dom.window.dispatchEvent(new dom.window.Event('pagehide')));
+        await dom.act(() => restore());
+        await dom.act();
+        assert.equal(dom.find('[data-testid="set-notice"]').textContent, 'We could not take that song out. Please try again.');
+        await dom.act(() => click(dom, rows(dom)[1].querySelector('[data-remove]'), 0));
+        await dom.act(() => click(dom, dom.find('[data-testid="set-undo"]'), 0));
+        assert.equal(dom.find('[data-testid="set-notice"]').textContent, 'Put Creep back.');
+        advance(1);
+        await dom.act(() => restore());
+        await dom.act();
+        assert.equal(dom.find('[data-testid="set-notice"]').textContent, 'Put Creep back.', 'the old refusal is not reported again');
+        assert.equal(deletes(f).length, 1);
+      });
+    } finally {
+      f.restore();
+      await dom.unmountAll();
+    }
+  });
+});

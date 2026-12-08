@@ -464,6 +464,57 @@ test('AccountActions (#801): one blocked step does not skip the next — part na
   assert.deepEqual([...store.keys()], ['sl-last-opened', ...BYSTANDERS_801.map(([k]) => k)]);
 });
 
+test('AccountActions (#801): one blocked step does not skip the next — last-opened is cleared when the part-names scan cannot run', async () => {
+  const { mod } = await renderActions();
+  const store = new Map([...ACCOUNT_KEYS_801, ...BYSTANDERS_801]);
+  // key() throws (the scan fails) but removeItem works: the last-opened step must still run,
+  // whatever order the two steps run in.
+  const localStorage = {
+    get length() { return store.size; },
+    key: () => { throw new Error('blocked'); },
+    getItem: (k) => store.get(k) ?? null,
+    setItem: (k, v) => store.set(k, String(v)),
+    removeItem: (k) => store.delete(k),
+  };
+  const prev = globalThis.window;
+  globalThis.window = { localStorage };
+  try {
+    assert.doesNotThrow(() => mod.forgetLocalUserState());
+  } finally {
+    if (prev === undefined) delete globalThis.window; else globalThis.window = prev;
+  }
+  assert.equal(store.has('sl-last-opened'), false, 'a failed part-names scan skipped the last-opened clear');
+  assert.deepEqual([...store.keys()], [...ACCOUNT_KEYS_801.slice(1), ...BYSTANDERS_801].map(([k]) => k), 'part names cannot be found without key(); bystanders stay');
+});
+
+test('AccountActions (#801): a part-name key that is LAST in storage is cleared (browsers do not promise key order)', async () => {
+  const { mod } = await renderActions();
+  const cases = [
+    // part-name keys only: the last index is a part-name key
+    [ACCOUNT_KEYS_801.slice(1), []],
+    // a part-name key appended after the bystanders
+    [[...ACCOUNT_KEYS_801, ...BYSTANDERS_801, ['sl.play.partNames.v1:job-z', '{"0":"Outro"}']], BYSTANDERS_801.map(([k]) => k)],
+  ];
+  for (const [entries, expected] of cases) {
+    const store = new Map(entries);
+    const localStorage = {
+      get length() { return store.size; },
+      key: (i) => [...store.keys()][i] ?? null,
+      getItem: (k) => store.get(k) ?? null,
+      setItem: (k, v) => store.set(k, String(v)),
+      removeItem: (k) => store.delete(k),
+    };
+    const prev = globalThis.window;
+    globalThis.window = { localStorage };
+    try {
+      mod.forgetLocalUserState();
+    } finally {
+      if (prev === undefined) delete globalThis.window; else globalThis.window = prev;
+    }
+    assert.deepEqual([...store.keys()], expected, 'the last part-name key in storage survived sign-out');
+  }
+});
+
 test('AccountActions (#801): storage that throws on every access is non-fatal', async () => {
   const { mod } = await renderActions();
   const boom = () => { throw new Error('blocked'); };

@@ -877,3 +877,32 @@ def test_699_a_persistent_restore_error_is_reported_once_not_every_sweep(conn, m
     ]
     assert len(errs) == 1 and len(sent) == 1
     assert _used(conn, uid) == 1
+
+
+def test_784_a_stuck_restore_does_not_starve_an_older_one(conn, monkeypatch):
+    """A restore that errors on every sweep is reported, then sorts after every unreported
+    candidate, so with one slot an older job still gets restored (#784 batch starvation)."""
+    sent: list[BaseException] = []
+    monkeypatch.setattr(reaper.sentry_sdk, "capture_exception", sent.append)
+    uid = _user(conn, jobs_used=0)
+    old, stuck = _link_job(conn, uid), _link_job(conn, uid)
+    _fail_with_restore_down(monkeypatch, old)
+    _fail_with_restore_down(monkeypatch, stuck)
+    _age_failure(conn, old, 7200)
+    _age_failure(conn, stuck, 60)
+    sent.clear()
+    real = reaper.restore_allowance_if_owed
+
+    async def restore(c, job_id):
+        if job_id == str(stuck):
+            async with c.transaction():
+                await c.execute("SELECT 1 / 0")
+        return await real(c, job_id)
+
+    monkeypatch.setattr(reaper, "restore_allowance_if_owed", restore)
+    monkeypatch.setattr(reaper, "ALLOWANCE_RETRY_LIMIT", 1)
+    assert _sweep() == (1, 0)
+    assert _sweep() == (1, 1)
+    assert _debit(conn, old)[0] is True and _debit(conn, stuck)[0] is False
+    assert _sweep() == (1, 0)
+    assert len(sent) == 1

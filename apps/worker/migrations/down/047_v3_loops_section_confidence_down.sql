@@ -2,9 +2,9 @@
 -- Run by hand only.
 -- WARNING: discards every stored section score; labels themselves are untouched. Scores are
 -- not recomputable afterwards (the worker measures them on audio it does not keep).
--- Deploy the web and worker that do NOT name the column FIRST: GET /api/jobs/:id selects it
--- and record_loops inserts it, so both fail with "column section_confidence does not exist"
--- until they are rolled back.
+-- Deploy a worker that does NOT name the column FIRST: record_loops inserts it, so every job
+-- fails with "column section_confidence does not exist" until the worker is rolled back.
+-- (Phase A web code does not read the column; once phase B ships, roll the web back too.)
 -- The runner never removes a _migrations row, so this file deletes 047's ledger row itself
 -- (the 008 / 009 / 011 / 044 / 045 pattern); without it a re-apply of 047 would be skipped.
 

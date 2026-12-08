@@ -159,20 +159,6 @@ export function loopsMatching(sql, rows) {
 // regex, which is its own silent-failure story.
 globalThis.__loopsMatching = loopsMatching;
 
-/**
- * The loops mock also PROJECTS each row onto the statement's SELECT list, as a real
- * database would. Without it a column missing from the SELECT would still reach the
- * response from the fixture row, and no test could tell (D16 phase A: section_confidence).
- * A column the fixture row lacks is simply absent, so existing fixtures are unaffected.
- */
-export function projectSelect(sql, rows) {
-  const m = /\bSELECT\b([\s\S]*?)\bFROM\b/i.exec(String(sql));
-  if (!m) throw new Error('the loops mock found no SELECT list');
-  const cols = m[1].split(',').map((c) => c.trim()).filter(Boolean);
-  return rows.map((r) => Object.fromEntries(cols.filter((c) => c in r).map((c) => [c, r[c]])));
-}
-globalThis.__projectSelect = projectSelect;
-
 async function loadJobRoute(loops) {
   globalThis.__minted = [];
   let js = toJs(readFileSync(JOB_ROUTE, 'utf8'));
@@ -186,7 +172,7 @@ async function loadJobRoute(loops) {
           if (t.includes('FROM jobs')) return { rows: [{ id: 'j', expires_at: '2099-01-01T00:00:00Z', bpm: 120, musical_key: 'C major' }], rowCount: 1 };
           if (t.includes('FROM job_events')) return { rows: [], rowCount: 0 };
           if (t.includes('FROM loops')) {
-            const rows = globalThis.__projectSelect(t, globalThis.__loopsMatching(t, loops));
+            const rows = globalThis.__loopsMatching(t, loops);
             return { rows, rowCount: rows.length };
           }
           return { rows: [], rowCount: 0 };
@@ -287,30 +273,6 @@ test('the rows GET /api/jobs/:id hands back still yield EVERY section region', a
   assert.equal(res.body.loops.length, 18, 'the player must receive all 18 uncut rows');
   // Nothing was signed, so the regions came from genuinely uncut rows.
   assert.deepEqual(globalThis.__minted, []);
-});
-
-test('GET /api/jobs/:id serves loops.section_confidence (D16 phase A), null for pre-047 rows', async () => {
-  // The mock projects onto the route's SELECT list, so this fails if the column is
-  // dropped from the SELECT, not merely if the fixture lacks it.
-  const scored = { ...loopRow('a', false), section_confidence: 0.82 };
-  const unscored = { ...loopRow('b', false), section_confidence: null };
-  const { GET } = await loadJobRoute([scored, unscored]);
-  const res = await GET({}, { params: { id: '11111111-1111-4111-8111-111111111111' } });
-  assert.equal(res.status, 200);
-  const byId = Object.fromEntries(res.body.loops.map((l) => [l.id, l]));
-  assert.equal(byId.a.section_confidence, 0.82);
-  assert.ok('section_confidence' in byId.b, 'an unscored row still carries the key');
-  assert.equal(byId.b.section_confidence, null);
-  // The label itself is unchanged by the new column.
-  assert.equal(byId.a.section_label, 'verse');
-});
-
-test('the loops mock projects onto the SELECT list (guards the test above)', () => {
-  const rows = [{ id: 'x', section_confidence: 0.5, secret: 1 }];
-  assert.deepEqual(projectSelect('SELECT id, section_confidence\n FROM loops', rows), [
-    { id: 'x', section_confidence: 0.5 },
-  ]);
-  assert.deepEqual(projectSelect('SELECT id FROM loops', rows), [{ id: 'x' }]);
 });
 
 // ───────────── 3. POST/GET /api/jobs/:id/loops ─────────────

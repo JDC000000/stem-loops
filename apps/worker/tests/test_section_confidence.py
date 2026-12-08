@@ -30,10 +30,17 @@ def _segs(n: int, length: float = 4.0, offset: float = 0.0) -> list[tuple[float,
     return [(offset + i * length, offset + (i + 1) * length) for i in range(n)]
 
 
+def _amp(db: float, ref: float = 1.0) -> float:
+    """The RMS that sits ``db`` decibels above ``ref``."""
+    return ref * 10 ** (db / 20)
+
+
 @pytest.fixture
-def lines_2_and_6(monkeypatch):
-    """Clean thresholds (lo=2, hi=6, band=4) so every expected score is hand-computable."""
-    monkeypatch.setattr(section_labeler, "energy_thresholds", lambda _rms: (2.0, 6.0))
+def lines_1_and_4(monkeypatch):
+    """Clean thresholds lo=1, hi=4 (12 dB contrast, above the 2 dB floor) so every expected
+    score is hand-computable: chorus = clamp((dB above 1 - 3) / 3), verse = clamp((dB
+    below 4 - 3) / 3)."""
+    monkeypatch.setattr(section_labeler, "energy_thresholds", lambda _rms: (1.0, 4.0))
 
 
 # ------------------------------------------------------------------ the labels do not move
@@ -78,9 +85,21 @@ def test_empty_song_has_no_sections():
 # ------------------------------------------------------------------ energy branches
 
 
-def test_energy_branches_score_their_margin_from_the_line(lines_2_and_6):
+def test_energy_branches_score_their_db_separation(lines_1_and_4):
     energies = ["low", "high", "low", "high", "low", "mid", "mid", "low", "high", "high", "high"]
-    rms = [1.0, 8.0, 1.0, 7.0, 0.0, 4.0, 5.5, 1.0, 10.0, 14.0, 9.0]
+    rms = [
+        1.0,
+        _amp(4.5),  # chorus 4.5 dB above lo
+        _amp(-1.5, 4.0),  # 1.5 dB below hi -> quiet score 0, so the bridge is 0
+        _amp(5.25),  # chorus 5.25 dB above lo
+        _amp(-9.0, 4.0),  # 9 dB below hi -> quiet 1.0
+        _amp(-4.5, 4.0),  # mid 4.5 dB below hi
+        _amp(-3.75, 4.0),  # mid 3.75 dB below hi
+        _amp(-5.25, 4.0),  # low 5.25 dB below hi
+        _amp(6.0),  # chorus exactly 6 dB above lo
+        _amp(20.0),  # chorus 20 dB above lo: clamped to 1
+        1.0,
+    ]
     got = label_sections(_segs(11), energies, rms)
     assert [lbl for lbl, _ in got] == [
         "intro",  # i=0
@@ -98,15 +117,15 @@ def test_energy_branches_score_their_margin_from_the_line(lines_2_and_6):
     assert [c for _, c in got] == A(
         [
             1.0,  # intro: [0,4) wholly inside the first 4.4 s
-            0.5,  # chorus (8-6)/4
-            0.25,  # bridge: min(own (2-1)/4 = .25, prev chorus .5)
-            0.25,  # chorus (7-6)/4
-            0.25,  # bridge: min(own (2-0)/4 = .5, prev chorus .25)
-            1.0,  # mid verse at band centre: min(2, 2) / 2
-            0.25,  # mid verse near the high line: min(3.5, 0.5) / 2
-            0.25,  # low verse (2-1)/4 (prev is a verse, so not a bridge)
-            1.0,  # chorus (10-6)/4
-            1.0,  # chorus (14-6)/4 = 2, clamped to 1
+            0.5,  # chorus (4.5 - 3) / 3
+            0.0,  # bridge: min(own (1.5 - 3) / 3 -> 0, prev chorus .5)
+            0.75,  # chorus (5.25 - 3) / 3
+            0.75,  # bridge: min(own (9 - 3) / 3 -> 1, prev chorus .75)
+            0.5,  # mid verse (4.5 - 3) / 3
+            0.25,  # mid verse (3.75 - 3) / 3
+            0.75,  # low verse (5.25 - 3) / 3 (prev is a verse, so not a bridge)
+            1.0,  # chorus (6 - 3) / 3
+            1.0,  # chorus 20 dB: clamped to 1
             1.0,  # outro: [40,44) wholly inside the last 4.4 s
         ]
     )
@@ -115,32 +134,84 @@ def test_energy_branches_score_their_margin_from_the_line(lines_2_and_6):
 @pytest.mark.parametrize(
     "energy,v,label,want",
     [
-        ("high", 6.0, "chorus", 0.0),  # exactly on the high line
-        ("high", 5.0, "chorus", 0.0),  # inconsistent input below the line: clamped, not < 0
-        ("low", 2.0, "verse", 0.0),  # exactly on the low line
-        ("low", 3.0, "verse", 0.0),  # above the low line: clamped
-        ("low", -10.0, "verse", 1.0),  # far below: clamped to 1
-        ("mid", 2.0, "verse", 0.0),  # mid on the low edge
-        ("mid", 6.0, "verse", 0.0),  # mid on the high edge
-        ("mid", 3.0, "verse", 0.5),  # min(1, 3) / 2
-        ("mid", 1.0, "verse", 0.0),  # mid below the band: clamped
-        ("mid", 9.0, "verse", 0.0),  # mid above the band: clamped
-        ("weird", 4.0, "verse", 1.0),  # any other class is treated as mid, as the rule does
+        ("high", _amp(3.0), "chorus", 0.0),  # exactly 3 dB above lo: ramp start
+        ("high", _amp(2.0), "chorus", 0.0),  # below the ramp: clamped, never < 0
+        ("high", 0.5, "chorus", 0.0),  # below lo (inconsistent input): clamped
+        ("high", _amp(7.5), "chorus", 1.0),  # past the ramp: clamped to 1
+        ("high", 0.0, "chorus", 0.0),  # silent: floored epsilon, finite, 0
+        ("low", _amp(-3.0, 4.0), "verse", 0.0),  # exactly 3 dB below hi
+        ("low", 0.0, "verse", 1.0),  # silent: as far below as it gets
+        ("low", 8.0, "verse", 0.0),  # above hi (inconsistent input): clamped
+        ("mid", _amp(-4.0, 4.0), "verse", A(1 / 3)),
+        ("mid", 4.0, "verse", 0.0),  # mid on the high line
+        ("weird", _amp(-6.0, 4.0), "verse", 1.0),  # any other class is treated as mid
     ],
 )
-def test_energy_boundaries(lines_2_and_6, energy, v, label, want):
-    """One body segment (index 5 of 11; the rest mid at 4) scored at a boundary."""
+def test_energy_boundaries(lines_1_and_4, energy, v, label, want):
+    """One body segment (index 5 of 11; the rest mid at 2) scored at a boundary."""
     energies = ["mid"] * 11
-    rms = [4.0] * 11
+    rms = [2.0] * 11
     energies[5], rms[5] = energy, v
     assert label_sections(_segs(11), energies, rms)[5] == (label, A(want))
 
 
-def test_no_loudness_contrast_scores_every_energy_label_zero(monkeypatch):
-    monkeypatch.setattr(section_labeler, "energy_thresholds", lambda _rms: (3.0, 3.0))
-    got = label_sections(_segs(11), ["high", "high", "low", "mid"] + ["high"] * 7, [3.0] * 11)
-    assert [c for _, c in got[1:10]] == [0.0] * 9
+@pytest.mark.parametrize(
+    "lo,hi,scored",
+    [
+        (3.0, 3.0, False),  # no contrast at all
+        (1.0, _amp(1.99), False),  # just under the 2 dB song-level floor
+        (1.0, _amp(2.01), True),  # just over the floor: scored
+        (0.0, 0.0, False),  # all-silent song
+        (float("nan"), float("nan"), False),  # NaN thresholds: never scored, never NaN
+    ],
+)
+def test_song_level_contrast_floor(monkeypatch, lo, hi, scored):
+    monkeypatch.setattr(section_labeler, "energy_thresholds", lambda _rms: (lo, hi))
+    # Body: a chorus 20 dB above lo and a verse 20 dB below hi, both would score 1.
+    energies = ["mid", "high", "low", "mid", "high", "mid", "low", "mid", "mid", "mid", "mid"]
+    loud = 10.0 * (lo if lo == lo and lo > 0 else 1.0)
+    quiet = 0.1 * (hi if hi == hi and hi > 0 else 1.0)
+    rms = [1.0, loud, quiet, quiet, loud, quiet, quiet, quiet, quiet, quiet, 1.0]
+    got = label_sections(_segs(11), energies, rms)
+    body = [c for _, c in got[1:10]]
+    assert all(0.0 <= c <= 1.0 for c in body)
+    if scored:
+        assert got[1] == ("chorus", A(1.0)) and got[3] == ("verse", A(1.0))
+    else:
+        assert body == [0.0] * 9
     assert got[0] == ("intro", A(1.0)) and got[10] == ("outro", A(1.0))
+
+
+def test_contrast_exactly_on_the_floor_is_scored(monkeypatch):
+    """`>=` floor, pinned with an exact dB value (20*log10(10) == 20.0 in floats)."""
+    monkeypatch.setattr(section_labeler, "CONTRAST_FLOOR_DB", 20.0)
+    monkeypatch.setattr(section_labeler, "energy_thresholds", lambda _rms: (1.0, 10.0))
+    rms = [1.0] * 5 + [100.0] + [1.0] * 5
+    got = label_sections(_segs(11), ["mid"] * 5 + ["high"] + ["mid"] * 5, rms)
+    assert got[5] == ("chorus", A(1.0))
+
+
+def test_scores_depend_on_dB_not_absolute_level(monkeypatch):
+    """A quiet stem (1e-4 of full scale) scores exactly as a loud one: only ratios count,
+    and the silence epsilon is far below any real level."""
+    energies = ["mid", "high", "low", "mid", "high", "mid", "low", "mid", "high", "mid", "mid"]
+    rms = [2.0, _amp(4.5), _amp(-9.0, 4.0), _amp(-4.5, 4.0), _amp(6.0), 2.0, 0.5, 3.0, 9.0, 2, 2]
+    out = []
+    for k in (1.0, 1e-4):
+        monkeypatch.setattr(section_labeler, "energy_thresholds", lambda _r, k=k: (k, 4.0 * k))
+        out.append(label_sections(_segs(11), energies, [v * k for v in rms]))
+    assert out[1] == [(lbl, A(c)) for lbl, c in out[0]]
+    # chorus .5; bridge min(own 1, prev .5); mid verse .5; chorus 1
+    assert [c for _, c in out[0][1:5]] == A([0.5, 0.5, 0.5, 1.0])
+
+
+def test_nan_rms_never_escapes_zero_to_one():
+    """Real thresholds: one NaN makes the percentiles NaN; every score stays a real 0..1."""
+    rms = [0.3, 0.9, float("nan"), 0.2, 0.8, 0.3, 0.9, 0.2, 0.8, 0.3, 0.3]
+    energies = ["mid", "high", "low", "low", "high", "mid", "high", "low", "high", "mid", "mid"]
+    got = label_sections(_segs(11), energies, rms)
+    assert all(c == c and 0.0 <= c <= 1.0 for _, c in got)
+    assert [c for _, c in got[1:10]] == [0.0] * 9
 
 
 def test_constant_loudness_track_end_to_end_has_zero_energy_confidence():
@@ -158,6 +229,52 @@ def test_constant_loudness_track_end_to_end_has_zero_energy_confidence():
     assert [c for _, c in got[1:10]] == [0.0] * 9
 
 
+# ------------------------------------------------------------------ acceptance (PR #863 review)
+
+
+def _score_song(rms: list[float]) -> list[tuple[str, float]]:
+    """Production thresholds + the classify_energy rule, then the labeler."""
+    lo, hi = energy_thresholds(rms)
+    energies = ["low" if v <= lo else "high" if v >= hi else "mid" for v in rms]
+    return label_sections(_segs(len(rms)), energies, rms)
+
+
+def test_acceptance_flat_track_choruses_are_hidden():
+    """Seeded: near-flat tracks (every segment within +-1% loudness) have no real chorus;
+    >= 95% of the loops labelled "chorus" must score below the 0.6 display line."""
+    rng = random.Random(863)
+    confs = []
+    for _ in range(500):
+        n = rng.randint(12, 40)
+        base = rng.uniform(0.05, 0.9)
+        rms = [base * (1 + rng.uniform(-0.01, 0.01)) for _ in range(n)]
+        confs += [c for lbl, c in _score_song(rms) if lbl == "chorus"]
+    assert len(confs) > 1000
+    assert sum(c < 0.6 for c in confs) / len(confs) >= 0.95
+
+
+def test_acceptance_structured_song_choruses_are_shown():
+    """Seeded: verse 0.3 / chorus 0.8 RMS (8.5 dB), +-5% noise, real song shapes;
+    >= 90% of the loops labelled "chorus" must score at or above 0.6."""
+    rng = random.Random(8630)
+    confs = []
+    for _ in range(500):
+        sections = rng.choice(
+            [
+                "VVCCVVCCVVCC",
+                "VVVVCCCCVVVVCCCCCCCC",
+                "VVCCVVCCCCVVCCCC",
+                "VVVCCCVVVCCCVVCCCC",
+            ]
+        )
+        reps = rng.randint(1, 3)
+        level = {"V": 0.3, "C": 0.8}
+        rms = [level[ch] * (1 + rng.uniform(-0.05, 0.05)) for ch in sections for _ in range(reps)]
+        confs += [c for lbl, c in _score_song(rms) if lbl == "chorus"]
+    assert len(confs) > 1000
+    assert sum(c >= 0.6 for c in confs) / len(confs) >= 0.90
+
+
 # ------------------------------------------------------------------ position branches
 
 
@@ -166,13 +283,13 @@ def test_constant_loudness_track_end_to_end_has_zero_energy_confidence():
     [
         (1, [("intro", 0.1)]),  # the whole song is one segment: 10% of it is in the zone
         (2, [("intro", 0.2), ("outro", 0.2)]),  # each half holds a fifth of its zone
-        (3, [("intro", 0.3), ("verse", 1.0), ("outro", 0.3)]),
+        (3, [("intro", 0.3), ("verse", 0.0), ("outro", 0.3)]),  # flat: no contrast
     ],
 )
 def test_few_segments_give_weak_position_certainty(n, want):
-    # 10 s segments; with n=3 the middle is mid energy at the band centre.
-    rms = [0.0, 1.0, 2.0][:n] if n == 3 else [1.0] * n
-    energies = ["low", "mid", "high"][:n] if n == 3 else ["mid"] * n
+    # 10 s segments, flat loudness, so only the position scores are non-zero.
+    rms = [1.0] * n
+    energies = ["mid"] * n
     got = label_sections(_segs(n, length=10.0), energies, rms)
     assert got == [(lbl, A(c)) for lbl, c in want]
 
@@ -192,6 +309,34 @@ def test_edge_segments_partly_outside_their_zone():
     assert got[1] == ("intro", A(0.8))  # 8 of its 10 s are inside [0, 10]
     assert got[19] == ("outro", A(5.0 / 15.0))  # 5 of its 15 s are inside [90, 100]
     assert got[20] == ("outro", A(1.0))
+
+
+def test_share_inside_never_leaves_zero_to_one():
+    # Segment wholly after / before / straddling / inside the zone [0, 10].
+    assert section_labeler._share_inside(12.0, 16.0, 0.0, 10.0) == 0.0
+    assert section_labeler._share_inside(-6.0, -2.0, 0.0, 10.0) == 0.0
+    assert section_labeler._share_inside(8.0, 12.0, 0.0, 10.0) == A(0.5)
+    assert section_labeler._share_inside(-10.0, 20.0, 0.0, 10.0) == A(1 / 3)
+
+
+def test_late_intro_behind_a_gap_scores_zero_not_negative():
+    """13 x 4 s loops with a 2 s gap after loop 0 (extract_loops' phrase-boundary jumps can
+    leave one): span 0..54, intro zone [0, 5.4]. Index 1 is still an intro by position
+    (1/12 < .1) but starts at 6 s, past the zone: raw overlap/dur = -0.15. Unclamped, that
+    reaches the 047 CHECK and fails the job at record_loops."""
+    segs = [(0.0, 4.0)] + _segs(12, offset=6.0)
+    got = label_sections(segs, ["mid"] * 13, [1.0] * 13)
+    assert got[1] == ("intro", 0.0)
+    assert got[0] == ("intro", A(1.0))
+
+
+def test_early_outro_before_a_gap_scores_zero_not_negative():
+    """The mirror: a 2 s gap before the last loop; index 11 (11/12 > .9) is an outro that
+    ends at 48 s, before the outro zone [48.6, 54]."""
+    segs = _segs(12) + [(50.0, 54.0)]
+    got = label_sections(segs, ["mid"] * 13, [1.0] * 13)
+    assert got[11] == ("outro", 0.0)
+    assert got[12] == ("outro", A(1.0))
 
 
 def test_zero_length_edge_segment_scores_zero():

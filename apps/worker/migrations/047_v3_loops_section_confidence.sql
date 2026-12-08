@@ -5,9 +5,9 @@
 --   section_confidence real NULL, CHECK (section_confidence BETWEEN 0 AND 1)
 --   The worker's score for the row's section_label, 0..1, from
 --   apps/worker/src/worker/classifier/section_labeler.py (position certainty for
---   intro/outro, energy margin from the tertile line for chorus/verse, the weaker of the two
---   facts for bridge). The web will show a section name such as "Chorus" only above a
---   threshold (phase B, a separate web PR); phase A only stores and serves the number.
+--   intro/outro; loudness contrast in dB for chorus/verse, 0 when the song's p67/p33
+--   contrast is under 2 dB; the weaker of the two facts for bridge). The web will read and
+--   show it only in phase B (a separate web PR); phase A only stores the number.
 --   NULL means "not scored": every row written before this migration (NO backfill — the
 --   audio the score is measured on is not kept), and the offline stub rows.
 --   The CHECK is the database's backstop: no code path can write a score outside 0..1.
@@ -23,9 +23,8 @@
 --
 -- DEPLOY ORDER (required; each step after the previous one is confirmed):
 --   1. Jon applies THIS migration to staging and prod BEFORE the PR merges.
---   2. Merge. Vercel AUTO-DEPLOYS the web app from v3/main; GET /api/jobs/:id selects
---      loops.section_confidence, so web before 047 answers 500 on every job page with
---      "column section_confidence does not exist".
+--   2. Merge. The web app does NOT read this column in phase A (no web code names it;
+--      phase B adds the SELECT), so Vercel's auto-deploy is unaffected by 047's state.
 --   3. Deploy the WORKER by hand (GitHub Actions -> Deploy -> target `worker`, ref v3/main).
 --      A new worker before 047 fails every job at record_loops (INSERT names the column).
 --   Old code against the new schema is unaffected (the column is unused and nullable).

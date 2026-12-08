@@ -409,3 +409,100 @@ test('#810: the player DOM test files use the node-safe assert, not node:assert 
     strict.doesNotMatch(src, /from 'node:assert/, `${f} imports node:assert directly`);
   }
 });
+
+// #813 item 3: a failing `assert.equal(node, null, msg)` from node's own assert inside
+// withDom() OOM-hangs the file (SIGKILL after 20-45 s, no test named): the hang is in the
+// assert call, not in dom.mjs teardown. So every file that uses withDom() takes its `assert`
+// from this helper, and gets node's assert by NO other route either.
+
+/** Every way a file can reach node's assert module, as `spelling` labels. */
+const NODE_ASSERT_ROUTES = [
+  // static import of any shape: default, `{ strict as assert }`, `{ equal }`, `* as assert`
+  ['import … from', /\bfrom\s*['"](?:node:)?assert(?:\/strict)?['"]/],
+  // bare side-effect import
+  ['import "…"', /\bimport\s*['"](?:node:)?assert(?:\/strict)?['"]/],
+  ['require(…)', /\brequire\s*\(\s*['"`](?:node:)?assert(?:\/strict)?['"`]\s*\)/],
+  ['import(…)', /\bimport\s*\(\s*['"`](?:node:)?assert(?:\/strict)?['"`]\s*\)/],
+];
+const nodeAssertRoutes = (src) => NODE_ASSERT_ROUTES.filter(([, re]) => re.test(src)).map(([label]) => label);
+const DOM_ASSERT_IMPORT = /\bimport\s+assert\b[^;]*?from\s*['"][^'"]*dom-assert\.mjs['"]/;
+/** What is wrong with one withDom() file's assert wiring: [] when it is right. */
+const assertWiringProblems = (src) => {
+  const routes = nodeAssertRoutes(src);
+  if (routes.length) return routes;
+  return DOM_ASSERT_IMPORT.test(src) ? [] : ['no dom-assert import'];
+};
+
+/**
+ * The only withDom() test file allowed to reach node's assert: this one. It imports
+ * node:assert/strict as `strict` to compare the helper with node, and its withDom() calls use
+ * the helper's own `assert`. (dom-assert.mjs wraps node:assert/strict too, but it is not a
+ * test file and never calls withDom(), so the scan never reaches it.)
+ */
+const NODE_ASSERT_ALLOWED = new Set(['test/helpers/dom-assert.test.mjs']);
+
+/** withDom() files in apps/web at the time of writing; the scan must find at least this many. */
+const WITHDOM_FILES_FLOOR = 59;
+
+test('[#813] the node-assert detector catches every spelling, and not the dom-assert import', () => {
+  const caught = [
+    `import assert from 'node:assert';`,
+    `import assert from 'assert';`,
+    `import assert from 'node:assert/strict';`,
+    `import assert from "assert/strict";`,
+    `import { strict as assert } from 'node:assert';`,
+    `import { equal } from 'node:assert/strict';`,
+    `import { equal, ok } from 'assert/strict';`,
+    `import * as assert from 'node:assert/strict';`,
+    `import 'node:assert';`,
+    `const assert = require('node:assert/strict');`,
+    `const assert = require("assert");`,
+    `const { strict: assert } = require('assert');`,
+    "const assert = (await import('node:assert/strict')).default;",
+    'const { equal } = await import(`assert`);',
+    `const a = await import( "node:assert" );`,
+  ];
+  for (const src of caught) {
+    strict.ok(nodeAssertRoutes(src).length > 0, `not caught: ${src}`);
+  }
+  const clean = [
+    `import assert from './helpers/dom-assert.mjs';`,
+    `import assert from './dom-assert.mjs';`,
+    `import assert, { deepSame } from '../../../test/helpers/dom-assert.mjs';`,
+    `import { assertNever } from './assert-never.mjs';`,
+    `const x = require('assertion-lib');`,
+    `import test from 'node:test';`,
+  ];
+  for (const src of clean) {
+    strict.deepEqual(nodeAssertRoutes(src), [], `false alarm: ${src}`);
+  }
+  // A withDom file must also actually take `assert` from the helper, and from nowhere else.
+  strict.deepEqual(assertWiringProblems(`import assert from './helpers/dom-assert.mjs';`), []);
+  strict.deepEqual(assertWiringProblems(`import { strict as assert } from './helpers/dom-assert.mjs';`), ['no dom-assert import']);
+  strict.deepEqual(assertWiringProblems(`import assert from './helpers/other.mjs';`), ['no dom-assert import']);
+  strict.deepEqual(assertWiringProblems(`import assert from './helpers/dom-assert.mjs';\nconst a = require('assert');`), ['require(…)']);
+});
+
+test('[#813] every withDom() test file imports assert from dom-assert.mjs and reaches node:assert no other way', async () => {
+  const { readdirSync } = await import('node:fs');
+  const web = join(HERE, '..', '..');
+  const dirs = ['test', 'test/helpers', 'src/components/__tests__', 'src/chord/__tests__', 'src/lib'];
+  const offenders = [];
+  const allowedSeen = [];
+  let checked = 0;
+  for (const dir of dirs) {
+    for (const name of readdirSync(join(web, dir)).filter((n) => n.endsWith('.test.mjs'))) {
+      const rel = `${dir}/${name}`;
+      const src = readFileSync(join(web, dir, name), 'utf8');
+      // A withDom file: names withDom AND imports the harness (any relative path to dom.mjs).
+      if (!/\bwithDom\b/.test(src) || !/['"`](?:\.{1,2}\/)[^'"`]*?\bdom\.mjs['"`]/.test(src)) continue;
+      checked += 1;
+      if (NODE_ASSERT_ALLOWED.has(rel)) { allowedSeen.push(rel); continue; }
+      const problems = assertWiringProblems(src);
+      if (problems.length) offenders.push(`${rel}: ${problems.join(', ')}`);
+    }
+  }
+  strict.ok(checked >= WITHDOM_FILES_FLOOR, `the scan found the withDom files (${checked}, floor ${WITHDOM_FILES_FLOOR})`);
+  strict.deepEqual(allowedSeen, ['test/helpers/dom-assert.test.mjs'], 'the allow-list is still needed');
+  strict.deepEqual(offenders, [], 'withDom files must take assert from ./helpers/dom-assert.mjs only');
+});

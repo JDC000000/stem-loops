@@ -3,7 +3,7 @@
 // job, a RATE_LIMITED cooldown asks again when it ends (review R1 should-fix 4), and a 429 from
 // POST keeps the button (C-1). The rendered states themselves are in job-retry-view.test.mjs.
 import { test } from 'node:test';
-import assert from 'node:assert/strict';
+import assert from './helpers/dom-assert.mjs';
 import { readFileSync, writeFileSync, mkdirSync, mkdtempSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';

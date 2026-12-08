@@ -3,7 +3,7 @@
 // what happened; Cancel still returns focus to the row's Remove button.
 // happy-dom only: no layout, not run in a browser or on a phone.
 import { test } from 'node:test';
-import assert from 'node:assert/strict';
+import assert from './helpers/dom-assert.mjs';
 
 import { buildModuleGraph } from './helpers/module-graph.mjs';
 import { setNativeValue, withDom } from './helpers/dom.mjs';

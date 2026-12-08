@@ -187,6 +187,16 @@
   justify-content: space-between;
   gap: 8px 16px;
 }
+/* #711 (residue of #709/#710): a pick focuses this heading and scrolls it to the top.
+   Brand ring instead of the browser default (keyboard only: :focus-visible), and a little
+   room above it so it is not flush with the edge or under the notch in landscape. */
+#lp-job-h {
+  scroll-margin-top: calc(16px + env(safe-area-inset-top, 0px));
+}
+#lp-job-h:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
 .lp-to-player {
   font-size: var(--text-md);
 }

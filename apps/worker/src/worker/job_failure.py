@@ -20,6 +20,9 @@ INSERT transaction. ``restore_allowance_if_owed`` gives it back, once, when the 
 error_code is in ``OUR_FAULT_CODES`` -- in the same transaction that marks the job failed, so
 the sentence saying so (``ALLOWANCE_RETURNED_SENTENCE`` / ``TRIAL_RETURNED_SENTENCE``) is
 appended to the stored message only when it is true, and is visible with the failure itself.
+Since #643 (Jon, 2026-12-08) the web route also records a debit for a signed-in UPLOAD funded by
+the Free monthly allowance (never for a credit-funded upload: REFUND_SQL returns that credit).
+restore_job_allowance() keys on the job id, not on input_kind, so the same restore covers it.
 
 This module deliberately imports nothing heavy (no audio stack), so the reaper can use it.
 """

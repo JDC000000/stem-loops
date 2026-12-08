@@ -513,13 +513,42 @@ test('anonymous link job is refused (401) and records nothing', async () => {
   assert.equal(debits(calls).length, 0);
 });
 
-test('uploads are not recorded here (credit-funded uploads are refunded by REFUND_SQL)', async () => {
-  for (const plan of ['free', 'pro']) {
-    const mod = await loadRoute({ user: USER, entitlements: { planCode: plan } });
+// #643 (Jon, 2026-12-08): a FREE upload funded by the monthly allowance records its unit, so an
+// our-fault failure gives the song back (restore_job_allowance, migration 042). Credit-funded and
+// Pro/Studio uploads record nothing.
+test('#643 free allowance upload records exactly one debit, after the unit is counted', async () => {
+  const mod = await loadRoute({ user: USER, entitlements: { planCode: 'free', credits: 0 } });
+  const res = await mod.POST(makeReq({ jobId: JOB_ID, uploadKey: UPLOAD_KEY, loop_length_bars: 4 }));
+  assert.equal(res.status, 201);
+  const calls = globalThis.__calls;
+  assert.deepEqual(debits(calls), [{ fn: 'recordAllowanceDebit', userId: USER.user_id, jobId: JOB_ID, trialSong: false }]);
+  const order = calls.map((c) => c.fn).filter((f) => f === 'bumpJobsUsedWithinQuota' || f === 'recordAllowanceDebit');
+  assert.deepEqual(order, ['bumpJobsUsedWithinQuota', 'recordAllowanceDebit']);
+  assert.equal(count(calls, 'consumeCredit'), 0);
+});
+
+test('#643 free upload refused at the cap records no debit', async () => {
+  const mod = await loadRoute({ user: USER, entitlements: { planCode: 'free', credits: 0 }, rateLimit: { withinQuota: false } });
+  const res = await mod.POST(makeReq({ jobId: JOB_ID, uploadKey: UPLOAD_KEY, loop_length_bars: 4 }));
+  assert.equal(res.status, 402);
+  assert.equal(debits(globalThis.__calls).length, 0);
+});
+
+test('#643 credit-funded and paid-plan uploads record no debit', async () => {
+  for (const ent of [{ planCode: 'free', credits: 3 }, { planCode: 'pro' }, { planCode: 'studio' }]) {
+    const mod = await loadRoute({ user: USER, entitlements: ent });
     const res = await mod.POST(makeReq({ jobId: JOB_ID, uploadKey: UPLOAD_KEY, loop_length_bars: 4 }));
-    assert.equal(res.status, 201);
-    assert.equal(debits(globalThis.__calls).length, 0, plan);
+    assert.equal(res.status, 201, JSON.stringify(ent));
+    assert.equal(debits(globalThis.__calls).length, 0, JSON.stringify(ent));
   }
+});
+
+test('#643 migration 042 not applied: the free upload is still created (201) and Sentry is told', async () => {
+  const mod = await loadRoute({ user: USER, entitlements: { planCode: 'free', credits: 0 }, rateLimit: { debitRecorded: false } });
+  const res = await mod.POST(makeReq({ jobId: JOB_ID, uploadKey: UPLOAD_KEY, loop_length_bars: 4 }));
+  assert.equal(res.status, 201);
+  const reports = globalThis.__calls.filter((c) => c.fn === 'Sentry.captureException' && /migration 042/.test(c.message));
+  assert.equal(reports.length, 1);
 });
 
 test('migration 042 not applied: the link job is still created (201) and Sentry is told once', async () => {

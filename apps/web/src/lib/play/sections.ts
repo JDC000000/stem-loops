@@ -52,6 +52,12 @@ export interface SectionLoopRow {
   readonly end_sec?: number | string | null;
   /** The job's tempo (every row carries it); sets the R10 cap. */
   readonly bpm?: number | string | null;
+  /**
+   * D16 phase A (migration 047): the worker's 0..1 confidence in `section_label`,
+   * null for rows written before 047. Accepted, not yet read: phase B decides when a
+   * label is reliable enough to name.
+   */
+  readonly section_confidence?: number | string | null;
 }
 
 export interface DeriveOptions {

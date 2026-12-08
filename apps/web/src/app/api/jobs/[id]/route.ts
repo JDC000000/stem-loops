@@ -105,7 +105,7 @@ export async function GET(request: NextRequest, { params }: { params: { id: stri
     const loopsRes = await db.query(
       `SELECT id, job_id, stem, section_label, energy_class, start_sec, end_sec, start_bar,
               bar_count, bpm, musical_key, r2_key, filename, duration_ms, waveform_peaks,
-              cut_at, created_at
+              cut_at, section_confidence, created_at
        FROM loops WHERE job_id = $1 ORDER BY stem, start_sec`,
       [params.id]
     );

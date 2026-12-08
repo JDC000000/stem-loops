@@ -330,7 +330,7 @@ test('Slice 1a: the job page hands the player its header and Song info', () => {
   assert.equal(p.bpm, 101.6);
   assert.equal(p.musicalKey, 'A# major');
   assert.deepEqual(p.back, { href: '/history', label: 'Back to song library' }, 'signed in: back to the song library');
-  assert.ok(p.songInfo.some((l) => /On Free, files are deleted after 24 hours/.test(l)));
+  assert.deepEqual(p.songInfo, [], 'design D14: an untrimmed song hands Song info no line of its own');
   renderJob({ ...DONE_JOB, bpm: null, musical_key: null });
   assert.equal(globalThis.__playerProps.bpm, null);
   assert.equal(globalThis.__playerProps.musicalKey, null);
@@ -552,12 +552,12 @@ test('a trimmed done job says "Using the first 5:00 of a 6:12 song." in the play
   // Slice 1a: nothing renders around the full-screen player; the note is the
   // first Song info line instead (the player renders songInfo lines).
   renderJob({ ...DONE_JOB, input_trim_used_sec: 300, input_trim_source_sec: 372 });
-  assert.equal(globalThis.__playerProps.songInfo[0], 'Using the first 5:00 of a 6:12 song.');
+  assert.deepEqual(globalThis.__playerProps.songInfo, ['Using the first 5:00 of a 6:12 song.'], 'design D14: the trim note is the only line');
 });
 
 test('a trimmed job whose original length is unknown still says it was trimmed', () => {
   renderJob({ ...DONE_JOB, input_trim_used_sec: 300, input_trim_source_sec: null });
-  assert.equal(globalThis.__playerProps.songInfo[0], 'Using the first 5:00 of this song.');
+  assert.deepEqual(globalThis.__playerProps.songInfo, ['Using the first 5:00 of this song.']);
 });
 
 test('a trimmed job still processing shows the note too', () => {
@@ -568,7 +568,7 @@ test('a trimmed job still processing shows the note too', () => {
 test('an untouched job renders no trim note', () => {
   for (const job of [DONE_JOB, { ...DONE_JOB, input_trim_used_sec: null, input_trim_source_sec: null }]) {
     assert.doesNotMatch(renderJob(job), /trim-note|Using the first/);
-    assert.ok(!globalThis.__playerProps.songInfo.some((l) => /Using the first/.test(l)));
+    assert.deepEqual(globalThis.__playerProps.songInfo, [], 'untrimmed: no Song info line');
   }
 });
 
@@ -576,7 +576,8 @@ test('an untouched job renders no trim note', () => {
 // The retention stub above still exports formatExpiresIn -> 'in 24 hours' as a TRAP: if JobView
 // ever imports it again, its output reads "in 24 hours" and the negatives below go red. Every
 // kind of song (Free 24 h, a paid library 40 days out, a demo kept to 2099, no expiry at all),
-// signed in and signed out, keeps the plan sentence and shows no countdown.
+// signed in and signed out, shows no countdown. Design D14 (audit #5): the plan sentence left
+// Song info too (the Free 24-hour statement stays on the library and pricing pages).
 test('no song shows "This song’s audio is deleted in …", signed in or out, Free, paid or demo', () => {
   const H = 3600 * 1000;
   const iso = (ms) => new Date(Date.now() + ms).toISOString();
@@ -600,7 +601,7 @@ test('no song shows "This song’s audio is deleted in …", signed in or out, F
       const ctx = `${name}, signed ${signedIn ? 'in' : 'out'}`;
       assert.doesNotMatch(lines, /is deleted|deleted in|in 24 hours|\bin \d+ (days?|hours?|minutes?)\b|expired/i, `${ctx}: Song info has a countdown: ${lines}`);
       assert.doesNotMatch(html, /deleted in|in 24 hours/i, `${ctx}: the page has a countdown`);
-      assert.match(lines, /On Free, files are deleted after 24 hours; on Pro and Studio they stay in your library\.$/, `${ctx}: the plan sentence stays, unchanged and last`);
+      assert.equal(lines, '', `${ctx}: an untrimmed song has no Song info line of its own`);
     }
   }
 });
@@ -668,14 +669,17 @@ test('A-04: a very long unbroken string wraps (overflow-wrap: anywhere) and a UR
 });
 
 // ── demo songs (Slice 2a): played signed out, so the player says what the song is ──
-test('a demo song: catalog title and band in the header, the demo line in Song info, no "Download loops"', () => {
+test('a demo song: catalog title and band in the header, no extra Song info line (D14), no "Download loops"', () => {
   const demo = { ...DONE_JOB, id: '9c5ba587-0000-4000-8000-000000000001', title: '_Lucky_Ticket_-_MIX_1_07', is_demo: true, expires_at: '2099-12-31T00:00:00Z' };
   renderJob(demo);
   const p = globalThis.__playerProps;
   assert.equal(p.title, 'Lucky Ticket', 'the upload file name titled a demo song');
   assert.equal(p.artist, 'The Royal Sundowners');
   assert.equal(p.loopsHref, null, 'a demo offered loop cutting, which the route denies (P3.1)');
-  assert.ok(p.songInfo.includes(JobViewModule.DEMO_SONG_INFO));
+  assert.deepEqual(p.songInfo, [], 'design D14: the header names the song and band; no demo line in Song info');
+  assert.equal(JobViewModule.DEMO_SONG_INFO, undefined);
+  renderJob({ ...demo, input_trim_used_sec: 300, input_trim_source_sec: 372 });
+  assert.deepEqual(globalThis.__playerProps.songInfo, ['Using the first 5:00 of a 6:12 song.'], 'a trimmed demo: the trim note only');
   // A demo row not in the catalog keeps its own label, still credited and still loop-free.
   renderJob({ ...demo, id: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', title: 'Some take' });
   assert.equal(globalThis.__playerProps.title, 'Some take');
@@ -688,6 +692,6 @@ test('an ordinary job is unchanged: its own label, no artist prop, "Download loo
   assert.equal(p.title, 'Lucky Ticket');
   assert.equal('artist' in p, false);
   assert.equal(p.loopsHref, `/loops?job=${DONE_JOB.id}`);
-  assert.ok(!p.songInfo.includes(JobViewModule.DEMO_SONG_INFO));
+  assert.deepEqual(p.songInfo, []);
   assert.equal('onBack' in p, false);
 });

@@ -1081,8 +1081,10 @@ export function PlayerScreen(props: ScreenProps) {
           </button>
         </div>
         <div className={styles.sheetBody}>
-          {/* Design audit #5: two lines at most. The title and BPM/key are in the
-              header right above, so they are not repeated here. */}
+          {/* Design D14 (audit #5): two short lines at most. Line 1, always: the
+              detected-facts caveat (+ the light-audio clause on the light path).
+              Line 2, only for a trimmed song: the trim note. The title and BPM/key
+              are in the header right above, so they are not repeated here. */}
           <p className={styles.info} data-testid="song-info-detected">
             {lightAudio ? `${DETECTED_NOTE} ${LIGHT_AUDIO_NOTE}` : DETECTED_NOTE}
           </p>

@@ -6,7 +6,13 @@ Audit M5 CI gate: reconcile credit pack prices with Stripe.
 Stripe price_id from STRIPE_PRICE_CREDITS_{20,60,180}. If the two drift, the
 pricing page advertises one amount and Stripe bills another. This script
 compares, per pack, the expected CAD cents against Stripe `price.unit_amount`
-(and currency, which must be cad).
+(and currency, which must be cad), and checks `price.tax_behavior` is
+"inclusive" (Jon's launch decision D3: prices are tax-inclusive; #846 item 2).
+A missing or other tax_behavior is drift (exit 1), the same fail-closed way
+scripts/check_plan_prices.py treats the Pro and Studio prices.
+
+Every message that can carry text from Stripe, the DB or an exception goes
+through _redact(), which strips the secret key (and any live key) first.
 
 Expected-price source (--source):
   migration (default)  parse the seed INSERT in migration 020. This is the
@@ -33,7 +39,8 @@ Usage: python scripts/check_credit_pack_prices.py [--source migration|db|auto]
 
 Exit codes (each means exactly one thing):
   0  CHECKED, no drift: every pack matched Stripe. The ONLY success.
-  1  CHECKED, drift found: a pack's amount or currency differs from Stripe.
+  1  CHECKED, drift found: a pack's amount or currency differs from Stripe,
+     or its tax_behavior is not "inclusive" (D3).
   2  broken: seed missing/unparseable, the Stripe/DB lookup itself failed, or
      DATABASE_URL is set but empty (a wired secret that did not expand).
   3  NOT CHECKED: STRIPE_SECRET_KEY or a STRIPE_PRICE_CREDITS_* var is unset
@@ -72,6 +79,7 @@ MIGRATION = (
     / "apps/worker/migrations/020_v3_credit_packs_table.sql"
 )
 EXPECTED_CURRENCY = "cad"
+EXPECTED_TAX_BEHAVIOR = "inclusive"
 
 EXIT_OK = 0
 EXIT_DRIFT = 1
@@ -85,6 +93,37 @@ _SEED_ROW_RE = re.compile(
 
 class ConfigError(Exception):
     pass
+
+
+def _get(obj, key):
+    """Field from a StripeObject or a plain dict; None when absent."""
+    try:
+        return obj[key]
+    except (KeyError, TypeError, IndexError):
+        return None
+
+
+def _redact(text: str) -> str:
+    """Strip the key (and any live key) from text we are about to print: an
+    exception message may echo it back, and this output gets pasted. Same rule
+    as scripts/check_plan_prices.py."""
+    key = (os.environ.get("STRIPE_SECRET_KEY") or "").strip()
+    if key:
+        text = text.replace(key, "[redacted]")
+    return re.sub(r"[sr]k_live_[A-Za-z0-9_]+", "[redacted]", text)
+
+
+def problems(expected_cents: int, amount, cur, tax) -> list[str]:
+    """Every way one pack's Stripe price differs from what it must be.
+    Empty == OK."""
+    out: list[str] = []
+    if amount != expected_cents:
+        out.append(f"unit_amount {amount!r}, expected {expected_cents}")
+    if cur != EXPECTED_CURRENCY:
+        out.append(f"currency {cur!r}, expected {EXPECTED_CURRENCY!r}")
+    if tax != EXPECTED_TAX_BEHAVIOR:
+        out.append(f"tax_behavior {tax!r}, expected {EXPECTED_TAX_BEHAVIOR!r} (D3)")
+    return out
 
 
 def prices_from_migration(path: Path = MIGRATION) -> dict[str, int]:
@@ -156,7 +195,11 @@ def load_expected(source: str) -> tuple[dict[str, int], str]:
     return prices_from_migration(MIGRATION), "migration 020 seed"
 
 
-def fetch_stripe(price_ids: dict[str, str]) -> dict[str, tuple[int | None, str | None]]:
+def fetch_stripe(
+    price_ids: dict[str, str],
+) -> dict[str, tuple[int | None, str | None, str | None]]:
+    """(unit_amount, currency lower-cased, tax_behavior) per pack. An absent
+    tax_behavior is None, which problems() reports as drift."""
     import stripe
 
     stripe.api_key = os.environ["STRIPE_SECRET_KEY"]
@@ -164,7 +207,11 @@ def fetch_stripe(price_ids: dict[str, str]) -> dict[str, tuple[int | None, str |
     for pack, pid in price_ids.items():
         price = stripe.Price.retrieve(pid)
         cur = price["currency"]
-        out[pack] = (price["unit_amount"], cur.lower() if cur else None)
+        out[pack] = (
+            price["unit_amount"],
+            cur.lower() if cur else None,
+            _get(price, "tax_behavior"),
+        )
     return out
 
 
@@ -203,34 +250,46 @@ def main(argv: list[str] | None = None) -> int:
         price_ids = {p: os.environ[PRICE_ENV[p]] for p in PACKS}
         actual = fetch_stripe(price_ids)
     except ConfigError as exc:
-        print(f"CONFIG ERROR: {exc}", file=sys.stderr)
+        print(f"CONFIG ERROR: {_redact(str(exc))}", file=sys.stderr)
         return EXIT_BROKEN
     except Exception as exc:  # noqa: BLE001 - fail CLOSED: Stripe/DB/driver errors are 2
-        print(f"LOOKUP ERROR: {type(exc).__name__}: {exc}", file=sys.stderr)
+        print(
+            f"LOOKUP ERROR: {type(exc).__name__}: {_redact(str(exc))}",
+            file=sys.stderr,
+        )
         return EXIT_BROKEN
 
     print(f"Expected source: {label}")
-    header = f"{'pack':<12} {'price_id':<32} {'expected':>9} {'stripe':>9} cur  status"
+    header = (
+        f"{'pack':<12} {'price_id':<32} {'expected':>9} {'stripe':>9} cur  "
+        f"tax        status"
+    )
     print(header)
     print("-" * len(header))
     bad = 0
     for p in PACKS:
-        amount, cur = actual[p]
-        ok = amount == expected[p] and cur == EXPECTED_CURRENCY
-        bad += not ok
+        amount, cur, tax = actual[p]
+        found = problems(expected[p], amount, cur, tax)
+        bad += bool(found)
         print(
-            f"{p:<12} {price_ids[p]:<32} {expected[p]:>9} {str(amount):>9} "
-            f"{cur or '?':<4} {'OK' if ok else 'MISMATCH'}"
+            _redact(
+                f"{p:<12} {price_ids[p]:<32} {expected[p]:>9} {str(amount):>9} "
+                f"{cur or '?':<4} {tax or '?':<10} "
+                f"{'OK' if not found else 'MISMATCH'}"
+            )
         )
+        for why in found:
+            print(_redact(f"        - {why}"))
     if bad:
         print(
-            f"\nFAIL: {bad} pack(s) differ between credit_packs and Stripe. "
+            f"\nFAIL: {bad} pack(s) differ from what /pricing and D3 require. "
             "Fix the DB value or the Stripe price_id so customers are billed "
-            "what /pricing shows.",
+            "what /pricing shows; a wrong tax behaviour needs a new Stripe "
+            "Price (tax_behavior inclusive).",
             file=sys.stderr,
         )
         return EXIT_DRIFT
-    print("\nOK: all credit pack prices match Stripe.")
+    print("\nOK: all credit pack prices match Stripe (CAD, tax-inclusive).")
     return EXIT_OK
 
 

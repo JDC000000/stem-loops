@@ -15,6 +15,7 @@ _spec = importlib.util.spec_from_file_location("check_credit_pack_prices", _SCRI
 cpp = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(cpp)
 
+_ABSENT = object()
 DB = {"credits_20": 500, "credits_60": 1200, "credits_180": 3000}
 MATCH = {"price_20": 500, "price_60": 1200, "price_180": 3000}
 
@@ -37,9 +38,17 @@ def _fake_stripe(monkeypatch):
     monkeypatch.setitem(sys.modules, "stripe", fake)
 
 
-def _stripe(amounts, currency="cad"):
+def _stripe(amounts, currency="cad", tax=None):
+    """Fake Stripe.Price.retrieve. `tax` maps price id -> tax_behavior; a pack
+    not in it is "inclusive" (D3). The sentinel _ABSENT drops the field."""
+    tax = tax or {}
+
     def retrieve(pid):
-        return {"unit_amount": amounts[pid], "currency": currency}
+        price = {"unit_amount": amounts[pid], "currency": currency}
+        t = tax.get(pid, "inclusive")
+        if t is not _ABSENT:
+            price["tax_behavior"] = t
+        return price
 
     return mock.patch("stripe.Price.retrieve", side_effect=retrieve)
 
@@ -168,6 +177,7 @@ def test_none_unit_amount_is_mismatch_exit_one(capsys):
         side_effect=lambda pid: {
             "unit_amount": None if pid == "price_60" else MATCH[pid],
             "currency": "cad",
+            "tax_behavior": "inclusive",
         },
     ):
         assert cpp.main([]) == 1
@@ -361,3 +371,103 @@ def test_ci_does_not_map_a_database_url_secret():
         "names -- see the comment block at that line. If both hold, delete "
         "this test."
     )
+
+
+# --- #846 item 2: credit-pack tax_behavior must be "inclusive" (D3) ----------
+
+
+def _row(out, pack):
+    return [ln for ln in out.splitlines() if ln.startswith(pack + " ")][0]
+
+
+def test_all_inclusive_prints_tax_column_and_passes(capsys):
+    with _stripe(MATCH):
+        assert cpp.main([]) == 0
+    out = capsys.readouterr().out
+    assert "tax" in out.splitlines()[1]
+    for pack in cpp.PACKS:
+        row = _row(out, pack)
+        assert "inclusive" in row and row.endswith("OK")
+
+
+@pytest.mark.parametrize("bad", ["exclusive", "unspecified", "Inclusive", "", None])
+@pytest.mark.parametrize("pid,pack", [("price_20", "credits_20"), ("price_180", "credits_180")])
+def test_non_inclusive_tax_behavior_is_drift_exit_one(capsys, bad, pid, pack):
+    # Amount and currency are right; only the tax behaviour is wrong.
+    with _stripe(MATCH, tax={pid: bad}):
+        assert cpp.main([]) == cpp.EXIT_DRIFT == 1
+    cap = capsys.readouterr()
+    assert "MISMATCH" in _row(cap.out, pack)
+    assert f"tax_behavior {bad!r}, expected 'inclusive' (D3)" in cap.out
+    others = [p for p in cpp.PACKS if p != pack]
+    assert all(_row(cap.out, p).endswith("OK") for p in others)
+    assert "FAIL: 1 pack(s)" in cap.err
+
+
+def test_absent_tax_behavior_is_drift_not_a_crash(capsys):
+    # Fail closed: a price object without the field is not assumed inclusive.
+    with _stripe(MATCH, tax={"price_60": _ABSENT}):
+        assert cpp.main([]) == 1
+    cap = capsys.readouterr()
+    assert "MISMATCH" in _row(cap.out, "credits_60")
+    assert "tax_behavior None, expected 'inclusive' (D3)" in cap.out
+
+
+def test_every_pack_exclusive_counts_three(capsys):
+    with _stripe(MATCH, tax={p: "exclusive" for p in MATCH}):
+        assert cpp.main([]) == 1
+    assert "FAIL: 3 pack(s)" in capsys.readouterr().err
+
+
+def test_amount_and_tax_both_wrong_lists_both_reasons(capsys):
+    with _stripe({**MATCH, "price_60": 1500}, tax={"price_60": "exclusive"}):
+        assert cpp.main([]) == 1
+    out = capsys.readouterr().out
+    assert "unit_amount 1500, expected 1200" in out
+    assert "tax_behavior 'exclusive', expected 'inclusive' (D3)" in out
+
+
+def test_fetch_stripe_returns_tax_behavior():
+    with _stripe(MATCH, tax={"price_20": "exclusive"}):
+        got = cpp.fetch_stripe({"credits_20": "price_20", "credits_60": "price_60"})
+    assert got == {
+        "credits_20": (500, "cad", "exclusive"),
+        "credits_60": (1200, "cad", "inclusive"),
+    }
+
+
+# --- every message goes through _redact ---------------------------------------
+
+_LIVE = "rk_live_" + "Fake0000Placeholder"  # assembled: a fake, never a real key
+
+
+def test_lookup_error_redacts_the_key(monkeypatch, capsys):
+    monkeypatch.setenv("STRIPE_SECRET_KEY", "sk_test_FakeKey123")
+    err = RuntimeError(f"bad key sk_test_FakeKey123 and {_LIVE}")
+    with mock.patch("stripe.Price.retrieve", side_effect=err):
+        assert cpp.main([]) == 2
+    cap = capsys.readouterr()
+    assert "LOOKUP ERROR" in cap.err
+    assert "sk_test_FakeKey123" not in cap.err + cap.out
+    assert _LIVE not in cap.err + cap.out
+    assert cap.err.count("[redacted]") == 2
+
+
+def test_config_error_is_redacted(monkeypatch, capsys):
+    def boom(_source):
+        raise cpp.ConfigError(f"seed path mentions {_LIVE}")
+
+    monkeypatch.setattr(cpp, "load_expected", boom)
+    assert cpp.main([]) == 2
+    err = capsys.readouterr().err
+    assert "CONFIG ERROR" in err and _LIVE not in err and "[redacted]" in err
+
+
+def test_mismatch_row_and_reason_are_redacted(capsys):
+    # A pathological field value that looks like a key must not be echoed.
+    with _stripe(MATCH, tax={"price_20": _LIVE}):
+        assert cpp.main([]) == 1
+    out = capsys.readouterr().out
+    assert _LIVE not in out
+    assert "MISMATCH" in _row(out, "credits_20")
+    assert "tax_behavior '[redacted]', expected 'inclusive' (D3)" in out

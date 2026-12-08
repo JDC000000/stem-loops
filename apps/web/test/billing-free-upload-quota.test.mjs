@@ -472,7 +472,7 @@ function routeStubs({ planCode, credits, quotaDenied = false }) {
     db: dataUrl(`
       globalThis.__q = globalThis.__q || [];
       export const db = {
-        query: async (sql) => { globalThis.__q.push({ fn: 'db.query', sql }); return { rows: [{ id: 'r' }], rowCount: 1 }; },
+        query: async (sql) => { globalThis.__q.push({ fn: 'db.query', sql }); if (/^\\s*SELECT user_id, status FROM jobs WHERE id = \\$1/.test(sql)) return { rows: [], rowCount: 0 }; return { rows: [{ id: 'r' }], rowCount: 1 }; },
         tx: async (fn) => fn({
           query: async (sql) => { globalThis.__q.push({ fn: 'db.tx.query', sql }); return { rows: [{ id: 'r' }], rowCount: 1 }; },
         }),

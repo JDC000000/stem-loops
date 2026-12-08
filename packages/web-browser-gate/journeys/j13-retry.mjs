@@ -135,15 +135,16 @@ export default async function run() {
     const page = await ctx.newPage();
     try {
       await page.goto(`/jobs/${theirs}`);
-      // Signed in, GET /api/jobs/:id answers the same 404 for "not yours" as for "gone" or
-      // "session lapsed", so after SIGNED_IN_MISSING_CONFIRMATIONS 404s in a row the page shows
-      // the "can't show that job right now" panel (job-poll.ts, #646), never the job itself.
-      const panel = page.locator('[data-testid="job-session-lapsed"]');
+      // Signed in, GET /api/jobs/:id answers the same 404 for "not yours" as for "gone"; the
+      // page asks GET /api/auth/me, finds the session live, re-checks the job once (#870 N1)
+      // and then says the song isn't available (job-poll.ts, #800) — never the job itself,
+      // never "Sign in again".
+      const panel = page.locator('[data-testid="job-not-available"]');
       const refused = await panel.waitFor({ timeout: 20_000 }).then(() => true, () => false);
       const said = refused ? (await panel.innerText()).replace(/\s+/g, ' ') : '';
       await sleep(1000);
-      j.check('another user\'s failed job: "can\'t show that job", and no retry button',
-        refused && said.includes("We can't show that job right now.")
+      j.check('another user\'s failed job: "isn\'t available", and no retry button',
+        refused && said.includes("This song isn't available.") && !said.includes('Sign in')
           && (await page.locator('[data-testid="job-retry"]').count()) === 0, said.slice(0, 220));
     } finally {
       await ctx.close();

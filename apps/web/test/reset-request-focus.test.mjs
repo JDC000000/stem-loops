@@ -6,7 +6,7 @@
 // move on first render, typing, a validation error, a failed or offline submit, or a later
 // re-render. REAL ResetPasswordRequestForm, happy-dom, real React effects and events, stubbed fetch.
 import { test } from 'node:test';
-import assert from 'node:assert/strict';
+import assert from './helpers/dom-assert.mjs';
 import { readFileSync, writeFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -27,12 +27,15 @@ const put = (name, code) => { writeFileSync(join(dir, name), code); return './' 
 const errorsMod = put('login-errors.mjs', toJs(read('src/lib/auth/login-errors.ts')));
 const stylesMod = put('form-styles.mjs', toJs(read('src/lib/ui/form-styles.ts')));
 const rulesMod = put('password-rules.mjs', toJs(read('src/lib/auth/password-rules.ts')));
+const resetLinkMod = put('reset-link.mjs', toJs(read('src/lib/auth/reset-link.ts')));
 put('ResetPasswordRequestForm.mjs', toJs(read('src/components/ResetPasswordRequestForm.tsx'))
   .replace(/from ['"]@\/lib\/auth\/login-errors['"]/g, `from '${errorsMod}'`)
   .replace(/from ['"]@\/lib\/ui\/form-styles['"]/g, `from '${stylesMod}'`)
-  .replace(/from ['"]@\/lib\/auth\/password-rules['"]/g, `from '${rulesMod}'`));
+  .replace(/from ['"]@\/lib\/auth\/password-rules['"]/g, `from '${rulesMod}'`)
+  .replace(/from ['"]@\/lib\/auth\/reset-link['"]/g, `from '${resetLinkMod}'`));
 const Form = (await import(pathToFileURL(join(dir, 'ResetPasswordRequestForm.mjs')).href)).default;
 const React = (await import('react')).default;
+const { RESET_LINK_SENT } = await import(pathToFileURL(join(dir, 'reset-link.mjs')).href);
 
 const mountForm = (dom) => dom.mount(React.createElement(Form));
 const h1 = (dom) => dom.find('h1');
@@ -88,6 +91,16 @@ test('after a 2xx reply focus is on the h1, which already reads "Check your emai
     assert.equal(h1(dom).textContent, 'Check your email');
     isFocused(h1(dom), 'heading');
     assert.deepEqual(seen, ['Check your email']);
+  }));
+});
+
+test('the sent view says to wait a minute before asking again, in the same words /login uses (#813)', async () => {
+  await withFetch(ok, () => withDom(async (dom) => {
+    await mountForm(dom);
+    await sendOk(dom);
+    const text = dom.find('p[role="status"]').textContent;
+    assert.ok(text.endsWith('Open the link in this browser to continue. If you asked a moment ago, wait a minute before asking again.'), text);
+    assert.ok(text.includes(RESET_LINK_SENT.slice(RESET_LINK_SENT.indexOf('If you asked'))), 'not the /login sentence');
   }));
 });
 

@@ -31,6 +31,7 @@ export interface Loop {
   waveform_peaks?: number[] | null;
   signed_url?: string | null;
   cut_at?: string | null;
+  section_confidence?: number | null;
   created_at: string;
 }
 

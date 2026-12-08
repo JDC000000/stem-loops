@@ -12,7 +12,9 @@ import {
   MAX_CONSECUTIVE_FAILURES,
   POLL_MS,
   QUEUED_STALL_MS,
-  SIGNED_IN_MISSING_CONFIRMATIONS,
+  SESSION_PROBE_URL,
+  readSessionProbe,
+  NOT_AVAILABLE_RECHECK_MS,
   SLOW_POLL_MS,
   jobStall,
   nextPollStep,
@@ -154,7 +156,7 @@ test('a success in the middle resets the count', () => {
 test('terminal statuses stop; missing stops; a healthy job continues', () => {
   assert.equal(nextPollStep(okJob({ status: 'done' }), 0, NOW).action, 'terminal');
   assert.equal(nextPollStep(okJob({ status: 'failed' }), 0, NOW).action, 'terminal');
-  assert.deepEqual(nextPollStep({ kind: 'missing' }, 3, NOW), { action: 'missing', failures: 0, misses: 0 });
+  assert.deepEqual(nextPollStep({ kind: 'missing' }, 3, NOW), { action: 'missing', failures: 0 });
   assert.equal(nextPollStep(okJob({ status: 'separating' }), 0, NOW).action, 'continue');
 });
 
@@ -260,31 +262,57 @@ test('the stall comparison is strictly greater-than: AT the threshold a job is s
   assert.equal(jobStall({ status: 'separating', updated_at: ago(ACTIVE_STALL_MS + 1) }, NOW), 'active', 'active, 1 ms past');
 });
 
-// #641: a signed-in 404 may be a lapsed session, not a missing job.
+// #800: a signed-in 404 is resolved by ONE session probe, not by waiting for repeats.
 const MISSING = { kind: 'missing' };
-test('SIGNED_IN_MISSING_CONFIRMATIONS is 3', () => {
-  assert.equal(SIGNED_IN_MISSING_CONFIRMATIONS, 3);
+const LIVE = { kind: 'live' };
+const NO_SESSION = { kind: 'missing' };
+test('the session probe is the existing /api/auth/me', () => {
+  assert.equal(SESSION_PROBE_URL, '/api/auth/me');
 });
-test('signed in: 404s recheck until the Nth consecutive, then sessionLapsed', () => {
-  const s1 = nextPollStep(MISSING, 0, NOW, true, 0);
-  assert.deepEqual(s1, { action: 'recheck', failures: 0, misses: 1 });
-  const s2 = nextPollStep(MISSING, 0, NOW, true, s1.misses);
-  assert.deepEqual(s2, { action: 'recheck', failures: 0, misses: 2 });
-  const s3 = nextPollStep(MISSING, 0, NOW, true, s2.misses);
-  assert.deepEqual(s3, { action: 'sessionLapsed', failures: 0, misses: 3 });
-  assert.deepEqual(nextPollStep(MISSING, 0, NOW, true, 3), { action: 'sessionLapsed', failures: 0, misses: 4 });
+test('readSessionProbe: 200 live, 401 missing, anything else unknown with its status', () => {
+  assert.deepEqual(readSessionProbe({ status: 200 }), { kind: 'live' });
+  assert.deepEqual(readSessionProbe({ status: 401 }), { kind: 'missing' });
+  assert.deepEqual(readSessionProbe({ status: 403 }), { kind: 'unknown', status: 403 });
+  assert.deepEqual(readSessionProbe({ status: 500 }), { kind: 'unknown', status: 500 });
+  assert.deepEqual(readSessionProbe({ status: 204 }), { kind: 'unknown', status: 204 });
 });
-test('signed in: 404 resets the failure count, as before', () => {
-  assert.equal(nextPollStep(MISSING, 4, NOW, true, 0).failures, 0);
+test('signed in + 404 + live session: the FIRST is a recheck (claims nothing), the SECOND is notAvailable (#870 N1)', () => {
+  assert.equal(NOT_AVAILABLE_RECHECK_MS, 1000);
+  assert.deepEqual(nextPollStep(MISSING, 3, NOW, true, LIVE), { action: 'recheck', failures: 0 });
+  // The default for `rechecked` is false: a lone live 404 never shows the panel.
+  assert.deepEqual(nextPollStep(MISSING, 0, NOW, true, LIVE, false), { action: 'recheck', failures: 0 });
+  assert.deepEqual(nextPollStep(MISSING, 3, NOW, true, LIVE, true), { action: 'notAvailable', failures: 0 });
 });
-test('signed out (and the default) : the first 404 is final', () => {
-  assert.deepEqual(nextPollStep(MISSING, 0, NOW, false, 0), { action: 'missing', failures: 0, misses: 0 });
+test('signed in + 404 + no session: sessionLapsed at the FIRST 404, failures reset, rechecked or not', () => {
+  assert.deepEqual(nextPollStep(MISSING, 3, NOW, true, NO_SESSION), { action: 'sessionLapsed', failures: 0 });
+  assert.deepEqual(nextPollStep(MISSING, 3, NOW, true, NO_SESSION, true), { action: 'sessionLapsed', failures: 0 });
+});
+test('rechecked only matters for a live-session 404: signed out stays missing, a job is still a job', () => {
+  assert.deepEqual(nextPollStep(MISSING, 0, NOW, false, LIVE, true), { action: 'missing', failures: 0 });
+  assert.equal(nextPollStep(okJob({ status: 'separating', updated_at: ago(0) }), 0, NOW, true, LIVE, true).action, 'continue');
+  assert.equal(nextPollStep(MISSING, 0, NOW, true, { kind: 'unknown', status: 503 }, true).action, 'retry');
+});
+test('signed in + 404 + probe failed: a failed poll (retry, then unreachable), never a sign-in claim', () => {
+  assert.deepEqual(nextPollStep(MISSING, 0, NOW, true, { kind: 'unknown', status: 503 }), {
+    action: 'retry',
+    failures: 1,
+    status: 503,
+  });
+  assert.deepEqual(nextPollStep(MISSING, MAX_CONSECUTIVE_FAILURES - 1, NOW, true, { kind: 'unknown', status: null }), {
+    action: 'unreachable',
+    failures: MAX_CONSECUTIVE_FAILURES,
+    status: null,
+  });
+  // The default session argument is "unknown, no response".
+  assert.deepEqual(nextPollStep(MISSING, 0, NOW, true), { action: 'retry', failures: 1, status: null });
+});
+test('signed out (and the default): the first 404 is final, whatever the session says', () => {
+  assert.deepEqual(nextPollStep(MISSING, 2, NOW, false), { action: 'missing', failures: 0 });
   assert.equal(nextPollStep(MISSING, 0, NOW).action, 'missing');
-  assert.equal(nextPollStep(MISSING, 0, NOW, false, 5).misses, 0);
+  assert.equal(nextPollStep(MISSING, 0, NOW, false, LIVE).action, 'missing');
+  assert.equal(nextPollStep(MISSING, 0, NOW, false, NO_SESSION).action, 'missing');
 });
-test('any non-404 outcome zeroes misses', () => {
-  assert.equal(nextPollStep(okJob({ status: 'separating' }), 0, NOW, true, 2).misses, 0);
-  assert.equal(nextPollStep(okJob({ status: 'done' }), 0, NOW, true, 2).misses, 0);
-  assert.equal(nextPollStep(okJob({ status: 'queued', updated_at: ago(QUEUED_STALL_MS + 1000) }), 0, NOW, true, 2).misses, 0);
-  assert.equal(nextPollStep({ kind: 'error', status: 500 }, 0, NOW, true, 2).misses, 0);
+test('the session argument is ignored for any non-404 outcome', () => {
+  assert.equal(nextPollStep(okJob({ status: 'separating' }), 0, NOW, true, LIVE).action, 'continue');
+  assert.equal(nextPollStep({ kind: 'error', status: 500 }, 0, NOW, true, LIVE).action, 'retry');
 });

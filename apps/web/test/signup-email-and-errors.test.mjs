@@ -8,7 +8,7 @@
 //      "If you already have an account, sign in instead — or wait a minute and try again."
 //      with a Sign in link — the same line for each, so it reveals nothing about the account.
 import { test, beforeEach, afterEach } from 'node:test';
-import assert from 'node:assert/strict';
+import assert from './helpers/dom-assert.mjs';
 import { existsSync, readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';

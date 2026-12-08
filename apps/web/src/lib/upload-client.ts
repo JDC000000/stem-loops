@@ -56,9 +56,14 @@ const defaultDelay = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
 // for a transient drop, so retry network/timeout failures and transient 5xx with backoff (a definitive
 // 4xx or other-status storage rejection is NOT retried; 500/502/503/504 are). The presign is valid ~15 min, so re-PUTs
 // to the same URL are fine. Final failure surfaces a specific, actionable message.
+// #794: the final message reflects the most informative failure across attempts, not just the
+// last one. If storage answered ANY attempt with an HTTP status (a retried 5xx), the network path
+// to R2 was not blocked, so the friendly storage line wins even if a later attempt then hit a
+// network error; the ad-blocker hint is only shown when every attempt failed at the network layer.
 export async function putToR2(uploadUrl: string, file: File, contentType: string, onProgress: (pct: number) => void, delay: (ms: number) => Promise<void> = defaultDelay): Promise<void> {
   const MAX_ATTEMPTS = 3;
   let lastErr: UploadErr | undefined;
+  let storageAnswered = false; // #794: some attempt got an HTTP response from storage
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
     try {
       await putOnce(uploadUrl, file, contentType, onProgress, attempt);
@@ -66,12 +71,14 @@ export async function putToR2(uploadUrl: string, file: File, contentType: string
       return;
     } catch (e) {
       lastErr = e as UploadErr;
+      if (lastErr.storageRejected) storageAnswered = true;
       if (!lastErr.retriable || attempt === MAX_ATTEMPTS) break;
       onProgress(0); // reset the progress bar for the retry
       await delay(1500 * attempt); // backoff: 1.5s, 3s
     }
   }
   if (lastErr?.retriable && !lastErr.storageRejected) {
+    if (storageAnswered) throw new Error(UPLOAD_STORAGE_REJECTED_MSG);
     throw new Error(
       'Upload failed after 3 tries. This is usually a browser extension/ad-blocker blocking r2.cloudflarestorage.com, or a dropped connection — try disabling extensions or switching networks.',
     );

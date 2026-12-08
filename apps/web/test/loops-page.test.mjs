@@ -20,7 +20,7 @@
  */
 
 import { test } from 'node:test';
-import assert from 'node:assert/strict';
+import assert from './helpers/dom-assert.mjs';
 import { readFileSync, writeFileSync, mkdirSync, mkdtempSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -632,6 +632,87 @@ test('idle page with a song OPEN: the list still flips "loops open" to "loops cl
     clock.ms = NOW + HOUR;
     await fire(dom, live()[0]);
     assert.equal(clockText(row()), 'loops closed', 'the open pane left the list saying "loops open" past the deadline');
+  });
+});
+
+// #821: the OPEN song's pane must turn Cut off at the same deadline the list flips, off the same
+// idle timer (no second timer, no refetch). LoopResults is the recorder: `closed` is read off it.
+const paneClosed = (dom) => dom.find('[data-testid="loop-results"]')?.getAttribute('data-closed');
+const openPane = async ({ songs, stems = 'ready', lib = null }) => {
+  const LoopsView = await loadLoopsView();
+  const job = doneJob(SOON, [loopRow('a', false)]);
+  const { calls, deps: base } = harness({ jobs: { [SOON]: { kind: 'ok', job } }, stems });
+  const clock = { ms: NOW };
+  const withLib = lib ? libraryDeps({ ...base, listSongs: () => songs }, lib) : { ...base, listSongs: () => songs };
+  const { deps, live } = timerDeps(withLib, clock);
+  return { LoopsView, calls, deps, live, clock };
+};
+
+test('#821 idle page with a song OPEN: its Cut turns off ("expired") at the deadline, not a millisecond before', async () => {
+  const songs = [{ id: SOON, at: NOW - 23 * HOUR, label: `song ${SOON}` }]; // closes NOW + 1h
+  const { LoopsView, calls, deps, live, clock } = await openPane({ songs });
+  await withDom(async (dom) => {
+    await dom.mount(React.createElement(LoopsView, { deps, initialJobId: SOON }));
+    await settle(dom);
+    assert.equal(paneClosed(dom), '', 'the pane opened closed');
+    assert.deepEqual(live().map((t) => t.ms), [HOUR]);
+
+    clock.ms = NOW + HOUR - 1;
+    await fire(dom, live()[0]);
+    assert.equal(paneClosed(dom), '', 'Cut turned off a millisecond early');
+
+    clock.ms = NOW + HOUR;
+    await fire(dom, live()[0]);
+    assert.equal(paneClosed(dom), 'expired', 'the open pane kept Cut live past its loops window');
+    assert.equal(dom.find('[data-testid="lp-job"]').getAttribute('data-view'), 'ready', 'cut loops stay listed');
+    assert.deepEqual(calls.fetchJob, [SOON], 'the deadline refetched the song');
+    assert.deepEqual(live(), [], 'a second timer was armed');
+
+  });
+});
+
+test('#821 a song with no stems that passes its deadline in the pane says "expired" (the stronger reason) from then', async () => {
+  const songs = [{ id: SOON, at: NOW - 23 * HOUR, label: `song ${SOON}` }];
+  const { LoopsView, deps, live, clock } = await openPane({ songs, stems: 'unavailable' });
+  await withDom(async (dom) => {
+    await dom.mount(React.createElement(LoopsView, { deps, initialJobId: SOON }));
+    await settle(dom);
+    assert.equal(paneClosed(dom), 'no_stems');
+    clock.ms = NOW + HOUR;
+    await fire(dom, live()[0]);
+    assert.equal(paneClosed(dom), 'expired');
+  });
+});
+
+test('#821 the pane follows the SERVER deadline of a library song, not 24 h from its split', async () => {
+  // Another browser song closing at NOW + 1h gives the idle timer a render at split + 24 h.
+  const songs = [{ id: FRESH, at: NOW - 23 * HOUR, label: `song ${FRESH}` }];
+  const lib = { kind: 'ok', songs: [{ id: SOON, at: NOW - 23 * HOUR, expiresAtMs: NOW + 5 * HOUR, label: `song ${SOON}` }] };
+  const { LoopsView, deps, live, clock } = await openPane({ songs, lib });
+  await withDom(async (dom) => {
+    await dom.mount(React.createElement(LoopsView, { deps, initialJobId: SOON }));
+    await settle(dom);
+    assert.deepEqual(live().map((t) => t.ms), [HOUR]);
+    clock.ms = NOW + HOUR; // past split + 24 h, before the server's deadline
+    await fire(dom, live()[0]);
+    assert.equal(paneClosed(dom), '', 'a subscriber\'s song was closed at 24 h');
+    assert.deepEqual(live().map((t) => t.ms), [4 * HOUR]);
+    clock.ms = NOW + 5 * HOUR;
+    await fire(dom, live()[0]);
+    assert.equal(paneClosed(dom), 'expired');
+  });
+});
+
+test('#821 library unreadable: a browser-only song\'s 24 h clock does not close the open pane (the server decides)', async () => {
+  const songs = [{ id: SOON, at: NOW - 23 * HOUR, label: `song ${SOON}` }];
+  const { LoopsView, deps, live, clock } = await openPane({ songs, lib: { kind: 'error' } });
+  await withDom(async (dom) => {
+    await dom.mount(React.createElement(LoopsView, { deps, initialJobId: SOON }));
+    await settle(dom);
+    assert.equal(paneClosed(dom), '');
+    clock.ms = NOW + HOUR;
+    await fire(dom, live()[0]);
+    assert.equal(paneClosed(dom), '', 'an unauthoritative browser clock closed the pane');
   });
 });
 

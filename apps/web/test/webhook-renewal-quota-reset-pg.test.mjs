@@ -419,6 +419,14 @@ T('PG row 14 (#856 R1b): an event with NO period from Stripe keeps the stored pe
   }
 });
 
+T('PG row 14 (#856 R1b): a period_start with NO period_end is still "no period": no reset, no move', async () => {
+  // periodKnown keys on the END (the column the reset compares), not the start.
+  await subscribedInP1(7);
+  const startOnly = { start: P2.start, end: undefined };
+  await deliverWith(subIn(startOnly), envelope('customer.subscription.updated', subIn(startOnly)));
+  assert.deepEqual(await ent(), rowFor(P1, 7));
+});
+
 T('PG row 14 (#856 R1b): a real renewal after no-period events resets exactly once', async () => {
   await subscribedInP1(7);
   await deliverWith(subIn(NOPERIOD), envelope('customer.subscription.updated', subIn(NOPERIOD)));

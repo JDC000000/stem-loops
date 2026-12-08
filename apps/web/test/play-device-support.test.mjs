@@ -184,7 +184,7 @@ test('the light rate is what the engine actually decodes at (context created at 
 // ═══ copy ═══════════════════════════════════════════════════════════════════
 
 test('the light-audio note says what changed in one plain sentence, with no implementation names (design audit #4)', () => {
-  assert.equal(LIGHT_AUDIO_NOTE, 'Lighter audio here.', 'design D14: a short clause');
+  assert.equal(LIGHT_AUDIO_NOTE, 'Lower audio quality here.', 'design D14: a short clause');
   assert.doesNotMatch(LIGHT_AUDIO_NOTE, /mono|kHz|24|\bMB\b|\bGB\b|700|desktop|laptop|not supported|for now/i);
   assert.doesNotMatch(LIGHT_AUDIO_NOTE, /!|\b(click|hover|on our side)\b/i);
   assert.equal(LIGHT_AUDIO_NOTE.split(/[.!?](\s|$)/).filter((x) => x && x.trim()).length, 1, 'one sentence');

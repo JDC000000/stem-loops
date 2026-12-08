@@ -202,7 +202,7 @@ test('Song info @ 320x568 (D14): two paragraphs of at most two rows each, the sh
       };
     });
     assert.deepEqual(s.paras.map((p) => p.text), [
-      'Tempo and key are detected automatically and can be off. Lighter audio here.',
+      'Tempo and key are detected automatically and can be off. Lower audio quality here.',
       TRIM,
     ]);
     for (const p of s.paras) assert.ok(p.onScreen, `off screen: ${p.text}`);

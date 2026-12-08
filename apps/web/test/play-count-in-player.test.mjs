@@ -36,7 +36,7 @@ const graph = buildModuleGraph({
       export function zeroSourceReason() { return null; }`,
     // The phone: the <audio> output route is taken.
     'lib/play/device-support.ts': `
-      export const LIGHT_AUDIO_NOTE = 'Lighter audio on this device.';
+      export const LIGHT_AUDIO_NOTE = 'Lower audio quality here.';
       export function readDeviceSignals() { return {}; }
       export function playbackProfile() { return { backgroundOutput: true, decodeSampleRate: 24000, reason: 'mobile' }; }`,
     'lib/play/background-audio.ts': `

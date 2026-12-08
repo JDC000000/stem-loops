@@ -194,6 +194,7 @@ export function readDeviceSignals(scope: unknown): DeviceSignals {
  * that rides on the detected-facts line, so Song info stays two short lines:
  * with it, that paragraph is at most two rendered rows at 320 px (browser gate
  * light-audio-pills). "Here" is this device; the longer "This device gets
- * lighter audio." wrapped that paragraph to three rows at 320 px.
+ * lighter audio." wrapped that paragraph to three rows at 320 px. Plain words
+ * (review of #874): "quality" says what the user hears, "lighter" did not.
  */
-export const LIGHT_AUDIO_NOTE = 'Lighter audio here.';
+export const LIGHT_AUDIO_NOTE = 'Lower audio quality here.';

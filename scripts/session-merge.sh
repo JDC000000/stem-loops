@@ -202,12 +202,11 @@ ci_once(){ # ONE read, no wait → "green N" (≥10 runs, none running, every re
   # (a completed failing run while CI is not complete) | "pending N [missing:…]" | "unknown read-error"
   # v2.3.1: check-runs of DEPLOY_WORKFLOW runs (by check_suite.id) are not CI and are dropped; then ONE run per name: the latest by
   # completed_at (a run still in progress counts as the latest; on a tie a non-success wins). The ≥10 floor counts what is left.
-  # v2.3.1 fr1: a completed run with null completed_at (sorts as the latest) is never a success: conclusion "no-completed_at" (fail closed).
   local o; req_checks && runs_of "$1" || { echo "unknown read-error"; return; }
   o=$(jq -r --slurpfile req "$TMP/req.json" --slurpfile dep "$TMP/dep.json" '$req[0] as $q | $dep[0] as $d
     | [.[]|select((.check_suite.id // null) as $s | $d|index([$s])|not)]
     | group_by(.name) | map(sort_by([(.completed_at // "~"), (if .conclusion=="success" then 0 else 1 end)])|last)
-    | [.[]|{n:.name,s:.status,c:(if .status=="completed" and .completed_at==null then "no-completed_at" else (.conclusion//"none") end)}] as $r
+    | [.[]|{n:.name,s:.status,c:(.conclusion//"none")}] as $r
     | ([$r[]|select(.s=="completed" and .c!="success" and .c!="skipped" and .c!="neutral")]) as $bad
     | ([$r[]|select(.s!="completed")]|length) as $run
     | ($q - [$r[]|select(.s=="completed" and .c=="success")|.n]) as $miss

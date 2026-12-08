@@ -427,6 +427,9 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
       // restore, an Undo could not take the DELETE back; review R2 of #611). pageshow re-syncs.
       // The status line says why the Undo went (#798); a refusal replaces it when the page is
       // shown again. The request is kept so a reload on show waits for it (review of #860).
+      // Undo is going away: if it has focus, focus moves to Done, as when the timer sends it
+      // (review R3 of #860: it fell to <body>).
+      if (globalThis.document?.activeElement?.getAttribute('data-testid') === 'set-undo') focusNext.current = { kind: 'edit' };
       setNotice(`Took ${p.item.title} out of this list. The song is still in your library.`);
       sentRef.current = write(`${api}/songs`, 'DELETE', body, true);
       return null;

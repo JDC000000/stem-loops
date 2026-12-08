@@ -8,8 +8,10 @@
 // `over_request_rate_limit`, which does not depend on the address) is rethrown.
 // No runtime imports, so a test can load this file directly.
 
-export const RESET_LINK_SENT =
-  'If that email has an account, a reset link is on its way. If you asked a moment ago, wait a minute before asking again.';
+// The wait sentence the reset-password request page shows too (ResetPasswordRequestForm).
+export const ASK_AGAIN_WAIT = 'If you asked a moment ago, wait a minute before asking again.';
+
+export const RESET_LINK_SENT = `If that email has an account, a reset link is on its way. ${ASK_AGAIN_WAIT}`;
 
 interface ResetClient {
   auth: {

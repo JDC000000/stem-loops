@@ -210,7 +210,7 @@ test('home form: one short note under the button: the 5-minute rule before the s
   const notes = [...FORM.matchAll(/<p class="hint cta-note">([\s\S]*?)<\/p>/g)];
   assert.equal(notes.length, 1, 'exactly one note under the button');
   const note = notes[0][1].replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
-  assert.equal(note, 'Long songs: we use the first 5 minutes. Free account to play your own songs. Use audio you have the rights to.');
+  assert.equal(note, 'Free account to play your own songs. Long songs: we use the first 5 minutes. Use audio you have the rights to.');
   assert.doesNotMatch(FORM, /trimmed on our end|Uses the first/, 'the long-form trim sentence is back under the button');
   assert.match(TOOL_SRC, /Long songs: we use the first \{MAX_TRACK_MIN\}&nbsp;minutes\./, 'the cap is not fed by the binding');
 });
@@ -390,6 +390,29 @@ test('mounted (#372): a dedupe hit (200 { id, existing: true }) opens that job a
   assert.equal(r.posts.length, 1);
   assert.deepEqual(r.assigns, [`/jobs/${id}`], 'opens the existing job exactly like a new one');
   assert.deepEqual(r.events, [], 'no song_added for a re-opened song');
+});
+
+test('mounted (#841 r2): signed in, but POST /api/jobs answers 401 AUTH_REQUIRED for the link: signed-out copy, link kept, Try again, no file prompt', async () => {
+  let cta = null;
+  let filePrompt = 'unset';
+  const r = await mountForm({
+    cookie: true,
+    job: { status: 401, body: { error_code: 'AUTH_REQUIRED', message: 'Sign in to add a song link.' } },
+    after: async (dom) => {
+      await submit(dom, 'https://youtu.be/dQw4w9WgXcQ');
+      cta = dom.find('#cta').textContent;
+      filePrompt = dom.find('#upload-sign-in');
+    },
+  });
+  assert.equal(r.posts.length, 1);
+  assert.deepEqual(r.assigns, [], 'no job page, no navigation');
+  assert.match(r.error, /You’re signed out\./);
+  assert.match(r.error, /Your link stays in the box/);
+  assert.doesNotMatch(r.error, /upload a file|couldn’t start that song/);
+  assert.equal(filePrompt, null, 'the FILE sign-in prompt is not shown for a link');
+  assert.equal(cta, 'Try again');
+  assert.equal(r.value, 'https://youtu.be/dQw4w9WgXcQ', 'the link stays in the box');
+  assert.deepEqual(r.events, [], 'no song_added');
 });
 
 test('mounted: a stale session cookie (the server says 401) is signed out: sign-in first, not an error', async () => {

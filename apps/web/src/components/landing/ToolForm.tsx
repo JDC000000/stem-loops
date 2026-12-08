@@ -13,8 +13,10 @@
 //   * no stem picker on phones: a phone always asks for all six (the picker's toggle did nothing
 //     there, and play-along needs every stem); desktop keeps the chips;
 //   * a signed-out visitor who submits a LINK signs in FIRST, and the link is started as soon as
-//     they are back (lib/pending-link.ts). A FILE still starts signed out: a picked file cannot be
-//     carried through a sign-in redirect, and the job page asks for sign-in as before.
+//     they are back (lib/pending-link.ts).
+//   * #836 (2026-12-07): a FILE needs sign-in too. Signed out, nothing is sent: the form shows a
+//     sign-in prompt whose link comes back to this form (lib/upload-auth.ts). A picked file cannot
+//     be carried through the sign-in redirect, so the prompt says to choose it again.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ACCEPT_ATTR, validateUpload } from '@/lib/upload';
 import { durationVerdict, probeDurationSec, trimNotice } from '@/lib/upload-duration';
@@ -30,6 +32,7 @@ import {
 import { hasSessionCookie } from '@/components/chrome/SignedInNav';
 import { MAX_TRACK_SEC, PLAYABLE_STEMS } from '@/lib/play/types';
 import { isFinalStartRefusal, startRefusalMessage } from '@/lib/error-copy';
+import { LINK_SIGN_IN_AGAIN, UPLOAD_SIGN_IN_HREF, UPLOAD_SIGN_IN_PROMPT, isUploadSignInRefusal } from '@/lib/upload-auth';
 import { Ic } from './Icons';
 
 const MAX_TRACK_MIN = Math.floor(MAX_TRACK_SEC / 60);
@@ -125,13 +128,18 @@ type Phase =
   | { kind: 'busy'; isFile: boolean; now: Stage | null; done: Stage | null; pct: number; label: string; msg: string }
   | { kind: 'done'; jobId: string }
   // `final`: a refusal that trying again cannot get past (402: the month's songs are used up).
-  | { kind: 'failed'; head: string; body: string; final?: boolean };
+  | { kind: 'failed'; head: string; body: string; final?: boolean }
+  // #836: a signed-out upload. Nothing was sent; the prompt links to sign-in and back.
+  | { kind: 'signin' };
 
 class ApiError extends Error {
   constructor(message: string, readonly final = false) {
     super(message);
   }
 }
+
+/** #836 / #841 r2: the server answered 401 AUTH_REQUIRED to an upload or a link: the caller is signed out (the session ended). */
+class SignInRequired extends Error {}
 
 // "5 MB" / "200 MB" (no ".0"); one decimal under 10 MB.
 function fmtSize(b: number): string {
@@ -151,6 +159,7 @@ async function postJson<T>(url: string, body: unknown, f: typeof fetch = fetch):
   // Beta QA S1/S2: the server's sentence (quota, burst) and, for a body without one, the same
   // sentence by its `code`; the generic line only for a refusal nothing names.
   if (!res.ok) {
+    if (isUploadSignInRefusal(res.status, json)) throw new SignInRequired();
     throw new ApiError(
       startRefusalMessage(json, 'Something went wrong on our end. Please try again.'),
       isFinalStartRefusal(res.status),
@@ -183,7 +192,8 @@ export function ToolForm({ deps = browserDeps }: { deps?: ToolFormDeps } = {}) {
   const firstStemRef = useRef<HTMLInputElement>(null);
   const jobLinkRef = useRef<HTMLAnchorElement>(null);
   const ctaRef = useRef<HTMLButtonElement>(null);
-  const focusNext = useRef<'source' | 'replace' | 'stem' | 'job' | 'cta' | null>(null);
+  const signInRef = useRef<HTMLAnchorElement>(null);
+  const focusNext = useRef<'source' | 'replace' | 'stem' | 'job' | 'cta' | 'signin' | null>(null);
 
   const [text, setText] = useState('');
   const [file, setFileState] = useState<File | null>(null);
@@ -207,12 +217,16 @@ export function ToolForm({ deps = browserDeps }: { deps?: ToolFormDeps } = {}) {
   // focus after the DOM reflects the new state (e.g. the picked-file row now exists)
   useEffect(() => {
     const f = focusNext.current;
+    // #841 F19: the sign-in prompt can be asked for while an earlier render (the busy phase)
+    // is still being committed; keep the request until the link exists, or focus never moves.
+    if (f === 'signin' && !signInRef.current) return;
     focusNext.current = null;
     if (f === 'source') (sourceRef.current ?? fileBtnRef.current)?.focus();
     else if (f === 'replace') replaceRef.current?.focus();
     else if (f === 'stem') firstStemRef.current?.focus();
     else if (f === 'job') jobLinkRef.current?.focus();
     else if (f === 'cta') ctaRef.current?.focus();
+    else if (f === 'signin') signInRef.current?.focus();
   });
 
   const resetJob = useCallback(() => setPhase((p) => (p.kind === 'busy' ? p : { kind: 'idle' })), []);
@@ -393,6 +407,16 @@ export function ToolForm({ deps = browserDeps }: { deps?: ToolFormDeps } = {}) {
       deps.assign(`/jobs/${jobId}`);
       return true;
     } catch (e) {
+      if (e instanceof SignInRequired) {
+        // A file: the upload sign-in prompt. A link (#841 round 2): not the file prompt; say the
+        // session ended and keep the link, so Try again runs the sign-in-first link flow.
+        if (isFile) showSignIn();
+        else {
+          setPhase({ kind: 'failed', head: LINK_SIGN_IN_AGAIN[0], body: LINK_SIGN_IN_AGAIN[1] });
+          focusNext.current = 'cta';
+        }
+        return false;
+      }
       setPhase({
         kind: 'failed',
         head: 'We couldn’t start that song.',
@@ -422,6 +446,27 @@ export function ToolForm({ deps = browserDeps }: { deps?: ToolFormDeps } = {}) {
    * (lib/pending-link.ts) and it starts when they are back. Unknown (network error, 5xx) or a
    * storage that will not keep the link: FAIL CLOSED with a retry; never an anonymous link job.
    */
+  /** #836: show the sign-in prompt for a file (nothing was sent, no job exists). */
+  function showSignIn() {
+    setPhase({ kind: 'signin' });
+    focusNext.current = 'signin';
+  }
+
+  /**
+   * A file: signed in, it is sent here. Signed out, nothing is sent and the sign-in prompt
+   * shows. Unknown (network error, 5xx): FAIL CLOSED with a retry, as for a link.
+   */
+  async function submitFile(sendStems: readonly string[]) {
+    setPhase({ kind: 'busy', isFile: true, done: null, now: null, pct: 0, label: 'Starting…', msg: 'Checking you’re signed in…' });
+    const signedIn = await signedInNow(deps);
+    if (signedIn === true) {
+      await runJob(null, sendStems);
+      return;
+    }
+    if (signedIn === null) return failClosed('auth_unknown');
+    showSignIn();
+  }
+
   async function submitLink(canonical: string, sendStems: readonly string[]) {
     setPhase({ kind: 'busy', isFile: false, done: null, now: null, pct: 0, label: 'Starting…', msg: 'Starting your song…' });
     const signedIn = await signedInNow(deps);
@@ -479,7 +524,7 @@ export function ToolForm({ deps = browserDeps }: { deps?: ToolFormDeps } = {}) {
     }
     setErr(null);
     if (canonical) void submitLink(canonical, sendStems);
-    else void runJob(null, sendStems);
+    else void submitFile(sendStems);
   }
 
   // Every home load settles the saved link (lib/pending-link.ts), once, on mount:
@@ -806,7 +851,7 @@ export function ToolForm({ deps = browserDeps }: { deps?: ToolFormDeps } = {}) {
       </button>
 
       <div className="job" id="job" hidden={phase.kind === 'idle'}>
-        <ol className="job-stages mono" id="job-stages" aria-label="Steps" hidden={phase.kind === 'done'}>
+        <ol className="job-stages mono" id="job-stages" aria-label="Steps" hidden={phase.kind === 'done' || phase.kind === 'signin'}>
           {STAGES.map((s, i) => {
             const isFile = phase.kind === 'busy' && phase.isFile;
             const cur = phase.kind === 'busy' && phase.now ? STAGES.indexOf(phase.now) : -1;
@@ -820,7 +865,7 @@ export function ToolForm({ deps = browserDeps }: { deps?: ToolFormDeps } = {}) {
           })}
         </ol>
         <div
-          className={`job-msg${phase.kind === 'done' ? ' is-done' : phase.kind === 'failed' ? ' is-failed' : ''}`}
+          className={`job-msg${phase.kind === 'done' ? ' is-done' : phase.kind === 'failed' || phase.kind === 'signin' ? ' is-failed' : ''}`}
           id="job-msg"
           role="status"
           aria-live="polite"
@@ -831,6 +876,17 @@ export function ToolForm({ deps = browserDeps }: { deps?: ToolFormDeps } = {}) {
               <Ic name="alert" />
               <span>
                 <strong>{phase.head}</strong> {phase.body}
+              </span>
+            </>
+          )}
+          {phase.kind === 'signin' && (
+            <>
+              <Ic name="alert" />
+              <span>
+                <strong>{UPLOAD_SIGN_IN_PROMPT[0]}</strong> {UPLOAD_SIGN_IN_PROMPT[1]}{' '}
+                <a href={UPLOAD_SIGN_IN_HREF} id="upload-sign-in" ref={signInRef}>
+                  Sign in
+                </a>
               </span>
             </>
           )}
@@ -861,7 +917,7 @@ export function ToolForm({ deps = browserDeps }: { deps?: ToolFormDeps } = {}) {
             page's TrimNote) comes after the choice or after the spend. Wording is short on purpose.
             The rights sentence is legal and stays. A signed-out LINK signs in first
             (lib/pending-link.ts), and the demo songs need no account. */}
-        Long songs: we use the first {MAX_TRACK_MIN}&nbsp;minutes. Free account to play your own songs. Use audio you have the rights to.
+        Free account to play your own songs. Long songs: we use the first {MAX_TRACK_MIN}&nbsp;minutes. Use audio you have the rights to.
       </p>
     </form>
   );

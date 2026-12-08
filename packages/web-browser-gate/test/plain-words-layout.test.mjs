@@ -1,8 +1,8 @@
 // REAL-BROWSER GATE: design audit #8 and #9, the two pages that lost lines.
 //
 //  #8 The processing page (JobView's frame: ProcessingHeading + JobProgress). It has ONE status
-//     line: "Processing…" on the left, the percentage on the right, on the same text line, with
-//     the bar under it, and nothing else but the heading: no second "Processing…", no stage name,
+//     line: "Getting your song ready · 61%" (D13), the words then the percentage on the same text
+//     line, with the bar under it, and nothing else but the heading: no "Processing…", no stage name,
 //     no seconds counter. Nothing runs off a 320/360/390 px screen.
 //  #9 The home form's small print is ONE note under the button (the 5-minute rule, the account
 //     rule and the rights line: three short sentences), at most three text lines at 320 px, and the
@@ -102,9 +102,10 @@ for (const [w, h] of VIEWPORTS) {
         const main = document.querySelector('main');
         const bar = document.querySelector('[role="progressbar"]');
         const row = bar.previousElementSibling;
-        const [say, pct] = [...row.children];
+        const [say, , pct] = [...row.children];
         const rect = (e) => { const r = e.getBoundingClientRect(); return { l: r.left, r: r.right, t: r.top, b: r.bottom, h: r.height }; };
         return {
+          rowTag: row.tagName, rowKids: row.children.length,
           text: main.innerText.split('\n').map((s) => s.trim()).filter(Boolean),
           say: rect(say), pct: rect(pct), bar: rect(bar), row: rect(row),
           lineHeight: parseFloat(getComputedStyle(row).lineHeight) || parseFloat(getComputedStyle(row).fontSize) * 1.5,
@@ -112,7 +113,9 @@ for (const [w, h] of VIEWPORTS) {
           fill: bar.firstElementChild.getBoundingClientRect().width / bar.getBoundingClientRect().width,
         };
       });
-      assert.deepEqual(m.text, ['Lucky Ticket', 'Processing…', '61%'], 'the page shows more than the heading and ONE status line with its percentage');
+      assert.deepEqual(m.text, ['Lucky Ticket', 'Getting your song ready · 61%'], 'the page shows more than the heading and ONE status line with its percentage');
+      assert.equal(m.rowTag, 'P', 'the status line is not the one <p>');
+      assert.equal(m.rowKids, 3, 'the status line is the words, the dot and the figure');
       assert.ok(m.row.h <= m.lineHeight * 1.2, `the status row is ${m.row.h}px tall: it wrapped to two lines (line height ${m.lineHeight})`);
       assert.ok(Math.abs(m.say.t - m.pct.t) < 3, 'the percentage is not on the same line as the status');
       assert.ok(m.pct.l > m.say.r, 'the percentage should be to the right of the status');
@@ -155,7 +158,7 @@ for (const [w, h] of VIEWPORTS) {
           docOver: document.scrollingElement.scrollWidth - innerWidth, vw: innerWidth,
         };
       });
-      assert.equal(m.noteText, 'Long songs: we use the first 5 minutes. Free account to play your own songs. Use audio you have the rights to.');
+      assert.equal(m.noteText, 'Free account to play your own songs. Long songs: we use the first 5 minutes. Use audio you have the rights to.');
       assert.ok(m.noteLines <= 3, `the note is ${m.noteLines} lines at ${w}px`);
       assert.ok(m.noteL >= -0.5 && m.noteR <= m.vw + 0.5, 'the note runs off the screen');
       assert.equal(m.noteBelowCta, true, 'the note is not under the button');
@@ -177,7 +180,7 @@ test('#9 home form with YouTube links paused: the pause notice is the one extra 
     await serve(page, homePaused, '<main style="max-width:560px;margin:0 auto;padding:24px 16px"><div id="root"></div></main>');
     await page.waitForSelector('form#tool', { timeout: 30000 });
     const hints = await page.evaluate(() => [...document.querySelectorAll('form#tool .hint')].filter((e) => !e.hidden && e.getClientRects().length && e.textContent.trim()).map((e) => e.textContent.replace(/\s+/g, ' ').trim()));
-    assert.deepEqual(hints, ['YouTube links are paused right now. Upload an audio or video file.', 'Long songs: we use the first 5 minutes. Free account to play your own songs. Use audio you have the rights to.']);
+    assert.deepEqual(hints, ['YouTube links are paused right now. Upload an audio or video file.', 'Free account to play your own songs. Long songs: we use the first 5 minutes. Use audio you have the rights to.']);
   } finally {
     await ctx.close();
   }

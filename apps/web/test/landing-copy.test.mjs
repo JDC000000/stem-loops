@@ -275,11 +275,12 @@ const DATA_IS_GATED = [
 // would force the page to hide the very step the visitor is about to meet. What replaces it is the
 // exact rule, pinned whole below, with both halves (link: sign in first; file: starts signed out)
 // and the demo half. Families (B) and (C) still run: the player and the data claims are unchanged.
-test('the landing states the account rule as it is now: a link signs in first, a file starts signed out, demos need none', () => {
+test('the landing states the account rule as it is now: a link and a file both sign in first, demos need none', () => {
   const faq = faqAnswer('Do I need an account?');
   assert.match(faq, /^To play your own songs, yes: a free one\./);
-  assert.match(faq, /When you paste a link signed out, you sign in first and the song starts as soon as you are in\./);
-  assert.match(faq, /A file you upload starts straight away and asks you to sign in when its player opens\./);
+  // #836 / #841 r2 (Jon, 2026-12-07): uploads AND links require sign-in.
+  assert.match(faq, /When you paste a link or choose a file signed out, you sign in first\. A link starts as soon as you are in; a file you choose again\./);
+  assert.doesNotMatch(faq, /starts straight away|asks you to sign in when its player opens/);
   assert.match(faq, /The demo songs open without signing in\./);
   assert.match(faq, /on the sign-in page/i);
   // the tool's own note and the demo poster
@@ -444,7 +445,7 @@ test('the page claims no submit-time length gate — a long song is trimmed, not
   for (const [where, text] of READ_AS) for (const re of banned) assert.doesNotMatch(text, re, `${where} claims a gate that does not exist (${re})`);
   // Design audit #9: the tool's own note is one line and says nothing about length; /terms and
   // the meta descriptions state the cap and the trim (legal-terms-copy compares them).
-  assert.equal(ctaNote(), 'Long songs: we use the first 5 minutes. Free account to play your own songs. Use audio you have the rights to.');
+  assert.equal(ctaNote(), 'Free account to play your own songs. Long songs: we use the first 5 minutes. Use audio you have the rights to.');
   assert.doesNotMatch(RENDER.textSpaced, /on our side/i, '"on our side" is on the brand-tone avoid list');
 });
 

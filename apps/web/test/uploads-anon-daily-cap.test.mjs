@@ -1,9 +1,8 @@
-// QA track B, B-05: POST /api/uploads must cap SIGNED-OUT presigns per IP per day.
-//
-// Before: 10 presigns/min/IP and nothing else, so one IP could mint ~14,400 200 MB PUT URLs a
-// day with no job behind any of them. Now a signed-out IP hash gets ANON_UPLOAD_DAILY_CAP (20)
-// per rolling 24 h, on the same upload_rate_events table and atomic statement as the per-minute
-// counter, under its own key. Signed-in callers are not counted.
+// QA track B, B-05 put a per-IP DAILY cap on SIGNED-OUT presigns at POST /api/uploads.
+// #836 (Jon, 2026-12-07) closed signed-out uploads altogether: a signed-out presign is now a 401
+// AUTH_REQUIRED before ANY counter is touched, so this file pins that the anonymous counters
+// (per-minute, daily, presign record) are never spent by a signed-out caller, and that a
+// signed-in caller still gets its URL without being counted against the anonymous daily cap.
 //
 // The REAL route, admission.ts and error-copy.ts run. The fake DB INTERPRETS the
 // upload_rate_events check-and-record statement (key, window, limit are read from its params),
@@ -110,36 +109,17 @@ beforeEach(() => {
   globalThis.__up = { now: Date.now(), events: [], minted: [], ip: 'ip-a', user: null, locks: [], presigns: [] };
 });
 
-test('signed out: the 21st presign from one IP in 24 h is refused, spread over the day', async () => {
-  for (let i = 0; i < 20; i++) {
-    globalThis.__up.now += 5 * MIN; // never trips the per-minute limit
+test('#836 signed out: 401 AUTH_REQUIRED, nothing minted, no counter, no presign record, no lock', async () => {
+  for (let i = 0; i < 3; i++) {
+    globalThis.__up.now += 5 * MIN;
     const r = await presign();
-    assert.equal(r.status, 200, `presign ${i + 1}: ${JSON.stringify(r.body)}`);
+    assert.equal(r.status, 401);
+    assert.deepEqual(r.body, { error_code: 'AUTH_REQUIRED', message: 'Sign in to upload a file.' });
   }
-  globalThis.__up.now += 5 * MIN;
-  const r = await presign();
-  assert.equal(r.status, 429);
-  assert.equal(r.body.error_code, 'RATE_LIMITED');
-  assert.match(r.body.message, /today's upload limit/);
-  assert.equal(globalThis.__up.minted.length, 20, 'no URL may be minted past the cap');
-});
-
-test('the window rolls: a day later the same IP may presign again', async () => {
-  for (let i = 0; i < 20; i++) {
-    globalThis.__up.now += 5 * MIN;
-    await presign();
-  }
-  globalThis.__up.now += 24 * 60 * MIN;
-  assert.equal((await presign()).status, 200);
-});
-
-test('another IP has its own daily budget', async () => {
-  for (let i = 0; i < 20; i++) {
-    globalThis.__up.now += 5 * MIN;
-    await presign();
-  }
-  globalThis.__up.ip = 'ip-b';
-  assert.equal((await presign()).status, 200);
+  assert.deepEqual(globalThis.__up.minted, []);
+  assert.deepEqual(globalThis.__up.events, []);
+  assert.deepEqual(globalThis.__up.presigns, []);
+  assert.deepEqual(globalThis.__up.locks, []);
 });
 
 test('signed in: the daily anonymous cap does not apply', async () => {
@@ -148,29 +128,16 @@ test('signed in: the daily anonymous cap does not apply', async () => {
     globalThis.__up.now += 5 * MIN;
     assert.equal((await presign()).status, 200);
   }
+  assert.equal(globalThis.__up.minted.length, 25);
   assert.equal(globalThis.__up.events.filter((e) => e.key.startsWith('uploads-day:')).length, 0);
 });
 
-test('the daily cap is counted under its own key, separate from the per-minute counter', async () => {
-  globalThis.__up.now += 5 * MIN;
-  await presign();
-  const keys = globalThis.__up.events.map((e) => e.key).sort();
-  assert.deepEqual(keys, ['ip-a', 'uploads-day:ip-a']);
-});
-
-test('MF-2: a signed-out presign records presign:<ip>:<jobId> for the job route; signed-in does not', async () => {
+test('signed in: only the per-minute counter is taken (under its own lock); no presign record', async () => {
+  globalThis.__up.user = { user_id: 'u1' };
   globalThis.__up.now += 5 * MIN;
   const r = await presign();
   assert.equal(r.status, 200);
-  assert.deepEqual(globalThis.__up.presigns, [`presign:ip-a:${r.body.jobId}`]);
-  globalThis.__up.user = { user_id: 'u1' };
-  globalThis.__up.now += 5 * MIN;
-  await presign();
-  assert.equal(globalThis.__up.presigns.length, 1);
-});
-
-test('MF-1: each counter is taken under its own per-key advisory lock', async () => {
-  globalThis.__up.now += 5 * MIN;
-  await presign();
-  assert.deepEqual(globalThis.__up.locks, ['ip-a', 'uploads-day:ip-a']);
+  assert.deepEqual(globalThis.__up.events.map((e) => e.key), ['ip-a']);
+  assert.deepEqual(globalThis.__up.locks, ['ip-a']);
+  assert.deepEqual(globalThis.__up.presigns, []);
 });

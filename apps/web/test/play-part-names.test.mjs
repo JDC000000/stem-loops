@@ -150,9 +150,10 @@ test('gestures unchanged with a custom name: tap = jump (onTap), 500 ms hold = l
 });
 
 // ── the player wiring (source-level: PlayerScreen needs effects + a browser) ──
-test('player: "Rename parts" is a ⋯ menu item that opens the sheet; chips get the custom names; saves go through part-names', () => {
+test('player: "Rename parts" is a Song info button (D6) that opens the sheet; chips get the custom names; saves go through part-names', () => {
   const src = readFileSync(join(WEB, 'src/components/play/PlayerScreen.tsx'), 'utf8');
-  assert.match(src, /data-testid="menu-rename-parts"[\s\S]{0,200}setRenameOpen\(true\)[\s\S]{0,80}Rename parts/);
+  assert.match(src, /data-testid="info-rename-parts"[\s\S]{0,200}setRenameOpen\(true\)[\s\S]{0,80}Rename parts/);
+  assert.doesNotMatch(src, /menu-rename-parts/, 'D6 (audit #2): not a ⋯ menu item any more');
   assert.match(src, /applyPartNames\(defaultNames, sections, customNames\)/);
   assert.match(src, /readPartNames\(jobId\)/);
   assert.match(src, /writePartNames\(jobId, next\)/);
@@ -188,7 +189,7 @@ test('"Rename parts" is offered only for a playable song with at least one part'
   assert.equal(canRenameParts(true, 0), false);
   assert.equal(canRenameParts(false, 3), false);
   const src = readFileSync(join(WEB, 'src/components/play/PlayerScreen.tsx'), 'utf8');
-  assert.match(src, /canRenameParts\(playable, sections\.length\) \? \([\s\S]{0,200}menu-rename-parts/);
+  assert.match(src, /canRenameParts\(playable, sections\.length\) \? \([\s\S]{0,200}info-rename-parts/);
 });
 
 test('a failed save is surfaced, not swallowed', () => {

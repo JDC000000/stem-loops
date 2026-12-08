@@ -3,7 +3,7 @@
 // A client retry after a proxy timeout re-POSTs the same {jobId, uploadKey}. The INSERT raises
 // Postgres 23505 on jobs_pkey and the tx rolls back (nothing charged). The route must answer
 // 200 { id, status } with the row's REAL status when the existing row belongs to the caller
-// (same user_id; signed out: same client_ip_hash and no user_id), charge nothing, and not
+// (same user_id; a signed-out upload is a 401 before the INSERT since #836), charge nothing, and not
 // report to Sentry. For anyone else it answers the same generic 400 UPLOAD_INVALID as an
 // unknown upload reference, so the id's existence is not leaked. Any other error stays 500 +
 // Sentry.
@@ -173,34 +173,16 @@ test('signed-in, existing row vanished between INSERT and lookup -> generic 400'
   assert.deepEqual(res.body, UPLOAD_INVALID_BODY);
 });
 
-test('signed-out, same client_ip_hash -> 200 with the real status, no Sentry', async () => {
+test('#836 signed out: 401 AUTH_REQUIRED before the INSERT, so no duplicate lookup and no row', async () => {
   const res = await post({
     user: null,
     existing: { user_id: null, client_ip_hash: MY_HASH, status: 'done' },
   });
-  assert.equal(res.status, 200);
-  assert.deepEqual(res.body, { id: JOB_ID, status: 'done' });
+  assert.equal(res.status, 401);
+  assert.deepEqual(res.body, { error_code: 'AUTH_REQUIRED', message: 'Sign in to upload a file.' });
+  assert.deepEqual(globalThis.__calls.filter((c) => c.fn === 'sql'), [], 'no SQL at all');
   assert.deepEqual(charges(), []);
   assert.deepEqual(sentryCalls(), []);
-});
-
-test('signed-out, other client_ip_hash -> generic 400 UPLOAD_INVALID, nothing leaked', async () => {
-  const res = await post({
-    user: null,
-    existing: { user_id: null, client_ip_hash: OTHER_HASH, status: 'done' },
-  });
-  assert.equal(res.status, 400);
-  assert.deepEqual(res.body, UPLOAD_INVALID_BODY);
-  assert.deepEqual(sentryCalls(), []);
-});
-
-test('signed-out, same ip hash but the row belongs to a signed-in user -> generic 400', async () => {
-  const res = await post({
-    user: null,
-    existing: { user_id: USER.user_id, client_ip_hash: MY_HASH, status: 'done' },
-  });
-  assert.equal(res.status, 400);
-  assert.deepEqual(res.body, UPLOAD_INVALID_BODY);
 });
 
 test('a 23505 on some other constraint is NOT a duplicate jobId -> 500 + Sentry', async () => {
@@ -212,8 +194,8 @@ test('a 23505 on some other constraint is NOT a duplicate jobId -> 500 + Sentry'
   assert.deepEqual(lookups(), [], 'no ownership lookup for a different constraint');
 });
 
-test('non-23505 database error -> 500 INTERNAL_ERROR + Sentry (signed in and out)', async () => {
-  for (const user of [USER, null]) {
+test('non-23505 database error -> 500 INTERNAL_ERROR + Sentry', async () => {
+  for (const user of [USER]) {
     const boom = Object.assign(new Error('connection reset'), { code: '08006', constraint: 'jobs_pkey' });
     const res = await post({ user, insertError: boom, existing: { user_id: user && USER.user_id, client_ip_hash: MY_HASH, status: 'queued' } });
     assert.equal(res.status, 500);

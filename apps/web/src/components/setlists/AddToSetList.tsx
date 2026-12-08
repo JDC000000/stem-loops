@@ -1,12 +1,14 @@
 'use client';
 
-// The player's set-list actions (#322; Phase B, B2), in the ⋯ menu:
+// The player's set-list actions (#322; Phase B, B2), from the ⋯ menu:
 //
-//   "Add to <last-used list>"  one tap with the menu open (AC 7). The last-used list is the
-//                              most recently changed one (GET /api/set-lists orders by it).
-//   "Add to set list…"         opens a checklist of every list (a song may be in several;
-//                              ticking adds, unticking takes it out) with "New set list"
-//                              inline.
+//   "Add to set list…"         the ONE menu entry (design D6, audit #2). It opens a sheet:
+//   "Add to <last-used list>"  first in the sheet, one tap: adds the song, says so and closes
+//                              the sheet (AC 7). The last-used list is the most recently
+//                              changed one (GET /api/set-lists orders by it). Not shown when
+//                              the song is already in that list (its row below is ticked).
+//   the checklist              every list (a song may be in several; ticking adds, unticking
+//                              takes it out) with "New set list" inline.
 //
 // Signed out, the checklist says to sign in (set lists belong to an account). Nothing here is
 // plan-gated: Free, Pro and Studio alike. No lime: the player's one lime fill is Play.
@@ -71,50 +73,28 @@ async function takeOut(listId: string, jobId: string): Promise<boolean> {
   }
 }
 
-export interface SetListMenuItemsProps {
-  readonly jobId: string;
+export interface SetListMenuItemProps {
   readonly itemClassName: string;
   /** Close the ⋯ menu. */
   readonly onClose: () => void;
   /** Open the checklist sheet. */
   readonly onOpenPicker: () => void;
-  /** A one-line result for the player to show ("Added to JAMS."). */
-  readonly onMessage: (text: string) => void;
 }
 
-/** The ⋯ menu entries. Mounted only while the menu is open, so the lists are read then. */
-export function SetListMenuItems({ jobId, itemClassName, onClose, onOpenPicker, onMessage }: SetListMenuItemsProps) {
-  const { state } = useSetLists(jobId, true);
-  const last = state.kind === 'ok' ? (state.lists[0] ?? null) : null;
+/** The ⋯ menu's ONE set-list entry (design D6, audit #2). It reads nothing: the lists load in the sheet. */
+export function SetListMenuItem({ itemClassName, onClose, onOpenPicker }: SetListMenuItemProps) {
   return (
-    <>
-      {last ? (
-        <button
-          type="button"
-          className={itemClassName}
-          data-testid="player-add-last"
-          disabled={last.has_job === true}
-          aria-disabled={last.has_job === true}
-          onClick={async () => {
-            onClose();
-            onMessage((await addTo(last.id, jobId)) ? `Added to ${last.name}.` : `Could not add to ${last.name}. Try again.`);
-          }}
-        >
-          {last.has_job ? `In ${last.name}` : `Add to ${last.name}`}
-        </button>
-      ) : null}
-      <button
-        type="button"
-        className={itemClassName}
-        data-testid="player-add-to-set"
-        onClick={() => {
-          onClose();
-          onOpenPicker();
-        }}
-      >
-        Add to set list…
-      </button>
-    </>
+    <button
+      type="button"
+      className={itemClassName}
+      data-testid="player-add-to-set"
+      onClick={() => {
+        onClose();
+        onOpenPicker();
+      }}
+    >
+      Add to set list…
+    </button>
   );
 }
 
@@ -149,6 +129,19 @@ export function SetListPicker({ jobId, open, onClose, returnFocus, onMessage }: 
     setBusy(null);
     onMessage(ok ? (l.has_job ? `Taken out of ${l.name}.` : `Added to ${l.name}.`) : 'That did not work. Try again.');
     await load();
+  };
+
+  // D6: the quick add that used to be its own ⋯ menu entry. Success closes the sheet (the
+  // toast says what happened); a failure keeps it open so the next tap can try again.
+  const last = lists[0] ?? null;
+  const quickAdd = async (l: SetListSummary) => {
+    if (busy !== null) return;
+    setBusy(l.id);
+    const ok = await addTo(l.id, jobId);
+    setBusy(null);
+    onMessage(ok ? `Added to ${l.name}.` : `Could not add to ${l.name}. Try again.`);
+    if (ok) onClose();
+    else await load();
   };
 
   const create = async (e: React.FormEvent) => {
@@ -205,6 +198,11 @@ export function SetListPicker({ jobId, open, onClose, returnFocus, onMessage }: 
         ) : (
           <>
             {lists.length === 0 ? <p className={styles.status}>No set lists yet. Make your first one below.</p> : null}
+            {last && last.has_job !== true ? (
+              <button type="button" className={styles.secondary} aria-disabled={busy !== null} onClick={() => quickAdd(last)} data-testid="player-add-last">
+                {`Add to ${last.name}`}
+              </button>
+            ) : null}
             {lists.map((l) => (
               <label key={l.id} className={styles.check} data-testid="add-set-row">
                 <input type="checkbox" checked={l.has_job === true} aria-disabled={busy !== null} onChange={() => toggle(l)} />

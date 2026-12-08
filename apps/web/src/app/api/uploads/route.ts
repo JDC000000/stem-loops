@@ -3,7 +3,7 @@ import { randomUUID } from 'crypto';
 import * as Sentry from '@sentry/nextjs';
 import { presignPut } from '@/lib/r2';
 import { validateUpload, MAX_UPLOAD_BYTES } from '@/lib/upload';
-import { checkAnonUploadDailyRate, checkGlobalCapacity, checkUploadRate, recordAnonPresign } from '@/lib/admission';
+import { checkGlobalCapacity, checkUploadRate } from '@/lib/admission';
 import { clientIpHashOf } from '@/lib/client-ip';
 import { RATE_LIMITED_PER_CLIENT_MSG, entitlementMessage } from '@/lib/error-copy';
 import { getUser } from '@/lib/auth/supabase';
@@ -44,6 +44,15 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    // #836 (Jon, 2026-12-07): uploads require sign-in. With BILLING_ENFORCED a signed-in Free
+    // upload costs a credit, so a signed-out upload was a free bypass bounded only per IP.
+    // Refused here, BEFORE any per-IP counter is spent and before an R2 credential exists;
+    // POST /api/jobs refuses a signed-out upload job too (no row is ever created).
+    const user = await getUser();
+    if (!user) {
+      return NextResponse.json({ error_code: 'AUTH_REQUIRED', message: 'Sign in to upload a file.' }, { status: 401 });
+    }
+
     // Per-IP throttle BEFORE minting a real 200MB R2 PUT credential (review BLOCKER #2).
     const adm = await checkUploadRate(clientIpHashOf(request));
     if (!adm.allowed) {
@@ -69,42 +78,27 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error_code: v.error_code, message: v.message }, { status: 400 });
     }
 
-    // QA track B, B-05: a SIGNED-OUT caller also has a per-IP DAILY presign cap
-    // (lib/admission.ts checkAnonUploadDailyRate). Last gate before minting, so a refused,
-    // invalid or at-capacity request never spends a unit of it. Signed-in callers are
-    // metered at job creation by plan quota or credits (checked early, read-only, above).
-    const user = await getUser();
-    if (user) {
-      // Beta QA S12 / QW-5 (#489): a signed-in caller out of songs (or credits) is told NOW,
-      // before the browser PUTs up to 200 MB to R2, not after, when POST /api/jobs refuses it.
-      // The same two read-only gates and the same 402 bodies as the upload path of POST
-      // /api/jobs. Advisory: POST /api/jobs re-checks both authoritatively and owns the counted
-      // boundary. checkBurstLimit is NOT called here: it records a start attempt, and a
-      // presign is not a start.
-      try {
-        const { snapshot } = await enforceEntitlement('start_job_upload', user.user_id);
-        const quota = await checkMonthlyQuota(user.user_id);
-        if (quota) {
-          const paid = snapshot.plan_code === 'pro' || snapshot.plan_code === 'studio';
-          return NextResponse.json(quotaRefusalBody(quota.resets_at, paid, entitlementMessage), { status: 402 });
-        }
-      } catch (err) {
-        if (err instanceof EntitlementError) {
-          return NextResponse.json(
-            { error_code: err.code, message: entitlementMessage(err.code, err.message) },
-            { status: err.status },
-          );
-        }
-        throw err;
+    // Beta QA S12 / QW-5 (#489): a signed-in caller out of songs (or credits) is told NOW,
+    // before the browser PUTs up to 200 MB to R2, not after, when POST /api/jobs refuses it.
+    // The same two read-only gates and the same 402 bodies as the upload path of POST
+    // /api/jobs. Advisory: POST /api/jobs re-checks both authoritatively and owns the counted
+    // boundary. checkBurstLimit is NOT called here: it records a start attempt, and a
+    // presign is not a start.
+    try {
+      const { snapshot } = await enforceEntitlement('start_job_upload', user.user_id);
+      const quota = await checkMonthlyQuota(user.user_id);
+      if (quota) {
+        const paid = snapshot.plan_code === 'pro' || snapshot.plan_code === 'studio';
+        return NextResponse.json(quotaRefusalBody(quota.resets_at, paid, entitlementMessage), { status: 402 });
       }
-    } else {
-      const daily = await checkAnonUploadDailyRate(clientIpHashOf(request));
-      if (!daily.allowed) {
+    } catch (err) {
+      if (err instanceof EntitlementError) {
         return NextResponse.json(
-          { error_code: daily.error_code, message: 'message' in daily ? daily.message : RATE_LIMIT_MSG },
-          { status: 429 },
+          { error_code: err.code, message: entitlementMessage(err.code, err.message) },
+          { status: err.status },
         );
       }
+      throw err;
     }
 
     // Key is under the {jobId}/ prefix — same as this job's loops — so the 24-hour
@@ -113,9 +107,6 @@ export async function POST(request: NextRequest) {
     const jobId = randomUUID();
     const key = `${jobId}/_input.${v.ext}`;
     const uploadUrl = await presignPut(key, v.contentType, size);
-    // PR #300 review MF-2: a signed-out job may only be created for an upload key minted HERE,
-    // for this IP hash. POST /api/jobs checks this record inside its locked INSERT.
-    if (!user) await recordAnonPresign(clientIpHashOf(request), jobId);
 
     return NextResponse.json({ jobId, key, uploadUrl, maxBytes: MAX_UPLOAD_BYTES, contentType: v.contentType });
   } catch (err) {

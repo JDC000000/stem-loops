@@ -475,6 +475,12 @@ test('menu: "Count-in" is one contiguous item, off by default, a 44px pressed-st
     assert.equal(t.getAttribute('aria-pressed'), 'false', 'off by default');
     assert.equal(t.disabled, false);
     assert.match(t.textContent, /Count-in\s*Off/);
+    // D6 (audit #2): the item is the toggle alone, no explainer line and no description.
+    assert.deepEqual([...item.children], [t]);
+    assert.equal(item.textContent, 'Count-inOff');
+    assert.equal(t.getAttribute('aria-describedby'), null);
+    assert.equal(dom.find('#player-count-in-note'), null);
+    assert.equal(dom.find('#player-count-in-why'), null);
     await dom.act(() => t.click());
     assert.equal(dom.find('[data-testid="count-in-toggle"]').getAttribute('aria-pressed'), 'true');
     assert.equal(globalThis.localStorage.getItem(COUNT_IN_KEY), '1', 'remembered');
@@ -501,8 +507,13 @@ test('menu: with NO BPM the toggle is disabled and gives a one-line reason; a st
     const t = dom.find('[data-testid="count-in-toggle"]');
     assert.equal(t.disabled, true);
     assert.equal(t.getAttribute('aria-pressed'), 'false');
-    assert.equal(t.getAttribute('aria-describedby'), 'player-count-in-note');
-    assert.equal(dom.find('#player-count-in-note').textContent, COUNT_IN_NEEDS_BPM);
+    // D6 (audit #2): no note line under the toggle. The reason a disabled toggle
+    // needs is still its description, for screen readers only.
+    assert.equal(t.getAttribute('aria-describedby'), 'player-count-in-why');
+    const why = dom.find('#player-count-in-why');
+    assert.equal(why.textContent, COUNT_IN_NEEDS_BPM);
+    assert.match(why.className, /\bsr\b/, 'screen-reader only: no visible line');
+    assert.equal(dom.find('#player-count-in-note'), null);
     await dom.act(() => t.click());
     assert.equal(globalThis.localStorage.getItem(COUNT_IN_KEY), '1', 'a disabled toggle writes nothing');
     await dom.act(() => dom.find('button[aria-controls="player-menu"]').click());

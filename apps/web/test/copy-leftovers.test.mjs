@@ -31,14 +31,13 @@ test('F23: the FAQ says who can fetch a job by its link, matching the privacy no
   const m = RENDER.html.match(/<summary>What happens to my files\?<\/summary>\s*<p>([\s\S]*?)<\/p>/);
   assert.ok(m, 'the rendered FAQ has no "What happens to my files?" entry');
   const answer = flatten(m[1]);
-  assert.match(
-    answer,
-    /Anyone holding the link to a job you start without an account can fetch its audio and stems, so don’t pass that link around\./,
-  );
-  assert.match(answer, /A job you start while signed in opens only for your account\./);
+  // #841 r2: every new song is started from an account (uploads and links require sign-in).
+  assert.match(answer, /You start a song from your account, and it opens only for your account\./);
+  assert.doesNotMatch(answer, /without an account/);
   assert.doesNotMatch(answer, /Anyone with a job’s link can open it/, 'the pre-#220 sentence is gone');
   // The privacy notice says the same two things (its "Links to jobs" section).
   const privacy = flatten(read('app/(landing)/privacy/page.tsx'));
+  assert.match(privacy, /Since December 2026 every job is started from an account\. A job started without an account before then is protected only by its link/);
   assert.match(privacy, /anyone holding the link can fetch its audio and stems, with no account at all/);
   assert.match(privacy, /A job you start while signed in can be opened only by your account\./);
 });
@@ -86,15 +85,14 @@ for (const rel of ['lib/seo/pages.ts', 'lib/seo/site.ts']) {
 // Since 2026-11-15 the landing is the Play along page only, so the one Cut instruction moved
 // to the Download loops intro (components/loops/LoopsIntro.tsx) and the landing says none.
 
-test('A-05/A-07: the landing no longer tells you to press Cut; the Download loops intro does, once', async () => {
+test('A-05/A-07: the landing no longer tells you to press Cut; the signed-out Download loops intro no longer carries a how-to (D4b)', async () => {
   for (const text of [RENDER.textSpaced, RENDER.textTight]) {
     assert.equal((text.match(/below the player/gi) ?? []).length, 0, 'the job page no longer shows loops (#277)');
     assert.equal((text.match(/press Cut/gi) ?? []).length, 0, 'the landing sells Play along only (2026-11-15)');
   }
   assert.ok(!/<section[^>]*id="loops"/.test(RENDER.html), 'the landing still has a #loops section');
   const intro = flatten(read('components/loops/LoopsIntro.tsx'));
-  assert.equal((intro.match(/press Cut/gi) ?? []).length, 2, 'lede + step 3, and nowhere else');
-  assert.match(intro, /Pick the song and press Cut to make the WAV files\./);
+  assert.equal((intro.match(/press Cut/gi) ?? []).length, 0, 'D4b: the ~40-word intro has no steps; Cut is explained on the signed-in page');
   assert.doesNotMatch(intro, /below the player/i);
 });
 
@@ -222,7 +220,6 @@ test('#512: SEO-AIO-PLAN.md states our free limit in songs (§2 A3, §4.0 rule, 
 const SAYS_554 = [
   // [file, the new sentence that must be there, the old sentence that must not]
   ['app/(landing)/terms/page.tsx', 'A longer song is trimmed on our end to its', 'A longer track is trimmed'],
-  ['components/loops/LoopsIntro.tsx', /A longer\s+song is trimmed to its first \{MAX_TRACK_MIN\}/, /A longer\s+track is trimmed/],
   ['components/landing/ToolForm.tsx', "setLive('Still checking that song, one moment.');", 'checking that track'],
   ['components/landing/ToolForm.tsx', "? 'Checking the song\\u2026'", 'Checking the track'],
   ['lib/upload-duration.ts', '`This song is longer than ${MAX_UPLOAD_MIN} minutes \\u2014 we\\u2019ll use the first ${MAX_UPLOAD_MIN} minutes.`', 'This track is longer'],

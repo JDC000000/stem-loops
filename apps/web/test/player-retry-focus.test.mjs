@@ -450,6 +450,17 @@ test('retry succeeds after the user blurred to <body> mid-load: focus still goes
   }, {}, fakeAudio);
 });
 
+/**
+ * A press-less reload of the SAME song (#814 review): off, then on again, same
+ * jobId. A new jobId would trip the per-song reset and hide a missing settle clear.
+ */
+async function reloadSame(p) {
+  await p.dom.rerender(p.host, React.createElement(Player.default, { jobId: JOB, enabled: false }));
+  await p.settle();
+  assert.equal(p.phase(), 'idle', 'precondition: the same-song reload passes through idle');
+  await p.dom.rerender(p.host, React.createElement(Player.default, { jobId: JOB, enabled: true }));
+}
+
 test('the pending flag is cleared once the retry settles: a later load moves nothing', async () => {
   await mountPlayer(FAIL, async (p) => {
     const g = gated(OK);
@@ -460,10 +471,10 @@ test('the pending flag is cleared once the retry settles: a later load moves not
     assert.equal(active(p), play);
     play.blur();
     assert.equal(active(p), body(p));
-    // A new load WITHOUT a press (the job id changes): loading, then ready again.
+    // A new load of the SAME song WITHOUT a press (#814: a new jobId would reset the flag by itself).
     const g2 = gated(OK);
     p.serve(g2.server);
-    await p.dom.rerender(p.host, React.createElement(Player.default, { jobId: 'job-effect-2', enabled: true }));
+    await reloadSame(p);
     await p.settle();
     assert.equal(p.phase(), 'loading');
     assert.equal(active(p), body(p), 'a load nobody asked to retry took focus (loading)');
@@ -483,7 +494,7 @@ test('the pending flag is cleared after a failed retry too', async () => {
     assert.equal(active(p), body(p));
     const g2 = gated(FAIL);
     p.serve(g2.server);
-    await p.dom.rerender(p.host, React.createElement(Player.default, { jobId: 'job-effect-2', enabled: true }));
+    await reloadSame(p);
     await p.settle();
     assert.equal(p.phase(), 'loading');
     assert.equal(active(p), body(p));
@@ -501,11 +512,11 @@ test('retry ends in the calm no-stems note: focus stays on the notice text and t
     await release(p, g);
     assert.equal(p.phase(), 'no-stems');
     assert.equal(active(p), p.dom.find(NOTICE));
-    // flag cleared: a later press-less load (new job) does not pull focus back
+    // flag cleared: a later press-less load (same song) does not pull focus back
     p.dom.find(NOTICE).blur();
     const g2 = gated(FAIL);
     p.serve(g2.server);
-    await p.dom.rerender(p.host, React.createElement(Player.default, { jobId: 'job-effect-2', enabled: true }));
+    await reloadSame(p);
     await p.settle();
     assert.equal(p.phase(), 'loading');
     assert.equal(active(p), body(p));
@@ -532,26 +543,26 @@ test('user left the notice text for <body> mid-load, retry ends with no button: 
 });
 
 test('a notice text the USER focused (not us) is not treated as ours on a later press', async () => {
+  // #814 review: all on the SAME song. A new jobId would reset the ref by itself
+  // and hide a missing settle clear of `focusedNotice`.
   await mountPlayer(FAIL, async (p) => {
-    const g = gated(NOSTEMS_OR_ENCODE);
+    const g = gated(FAIL);
     p.serve(g.server);
     await p.click('[data-testid="player-retry"]');
+    const text = p.dom.find(NOTICE);
+    assert.ok(active(p) === text, 'precondition: we focused the notice text while loading');
     await release(p, g);
-    assert.equal(active(p), p.dom.find(NOTICE)); // ours, and the retry has settled
+    assert.equal(p.phase(), 'load-error');
+    assert.ok(active(p) === p.retry(), 'precondition: the settle moved focus to Try again');
+    assert.ok(p.dom.find(NOTICE) === text, 'precondition: the same notice node survives the load');
+    text.focus(); // the USER puts focus on the notice text now
+    assert.ok(active(p) === text);
     const g2 = gated(FAIL);
     p.serve(g2.server);
-    await reload(p); // no press
-    await p.settle();
+    await p.click('[data-testid="player-retry"]'); // focus is on the text, not <body>
     await release(p, g2);
     assert.equal(p.phase(), 'load-error');
-    const text = p.dom.find(NOTICE);
-    assert.equal(active(p), text, 'precondition: focus is still on the notice text');
-    const g3 = gated(FAIL);
-    p.serve(g3.server);
-    await p.click('[data-testid="player-retry"]'); // focus is on the text, not <body>
-    await release(p, g3);
-    assert.equal(p.phase(), 'load-error');
-    assert.equal(active(p), text, 'a second press moved focus the user had put on the notice text');
+    assert.ok(active(p) === text, 'a second press moved focus the user had put on the notice text');
   });
 });
 
@@ -573,7 +584,7 @@ test('retry ends in `unsupported`: focus on the notice text, and the flag is cle
     p.dom.find(NOTICE).blur();
     const g = gated(FAIL);
     p.serve(g.server);
-    await reload(p);
+    await reloadSame(p);
     await p.settle();
     assert.equal(p.phase(), 'loading');
     assert.equal(active(p), body(p), 'a press-less load took focus: the flag outlived `unsupported`');

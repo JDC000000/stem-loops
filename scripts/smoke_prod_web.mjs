@@ -127,6 +127,13 @@ export const CHECKOUT = Object.freeze({
   // card sign-in CTA, planCta kind 'sign-in') and :256 (credit-pack card). Every paid/pack card must
   // carry it and none may carry `testid`.
   liveHref: 'href="/login?return_to=/pricing"',
+  // The cards that MUST be present (and live) in "on" mode, by their stable aria-labels in
+  // app/pricing/page.tsx: plan cards are `aria-label={p.display_name}` (:194; 'Pro', 'Studio' in
+  // public.plans and PLANS_FALLBACK :51-52), pack cards `${c.credits} credits for ${priceCad(..)}`
+  // (:248; credits 20/60/180 in migration 020 and CREDIT_PACKS_FALLBACK :61-63). Packs are matched
+  // on the credit count only, so a DB price change does not break the smoke.
+  livePlans: Object.freeze(['Pro', 'Studio']),
+  livePackCredits: Object.freeze([20, 60, 180]),
   // /terms launch copy (D3, #837): lib/pricing-copy.ts termsPaidSentences() ends every branch with
   // "...in Canadian dollars, and include tax."; pre-#837 /terms has no tax wording. With
   // termsCheckoutOff ABSENT this is the checkout-on branch of the launch build (/terms is static:
@@ -348,10 +355,15 @@ export async function runSmoke({
     const raw = pricing.text;
     const cards = pricingCards(raw);
     must(cards.length > 0, 'no paid plan or credit-pack card found');
+    const absentCards = [
+      ...CHECKOUT.livePlans.filter((n) => !cards.some((c) => c.label === n)),
+      ...CHECKOUT.livePackCredits.map((n) => `${n} credits for `).filter((pre) => !cards.some((c) => c.label.startsWith(pre))).map((pre) => `${pre}…`),
+    ];
+    must(!absentCards.length, `expected card(s) missing: ${absentCards.map((x) => JSON.stringify(x)).join(', ')}`);
     const shut = cards.filter((c) => c.body.includes(CHECKOUT.testid) || !c.body.includes(CHECKOUT.liveHref));
     must(!shut.length, `card(s) without ${CHECKOUT.liveHref} or still ${CHECKOUT.testid}: ${names(shut)}`);
     must(!visibleHtml(raw).includes(CHECKOUT.testid), `${CHECKOUT.testid} still on the page (checkout not live)`);
-    return `live purchase link on all ${cards.length} paid/pack card(s); no unavailable marker (GET only, no checkout started)`;
+    return `live purchase link on all ${cards.length} paid/pack card(s) (Pro, Studio, 3 packs present); no unavailable marker (GET only, no checkout started)`;
   });
 
   if (!live && want('checkout hidden (/pricing)')) await check('checkout hidden (/pricing)', async () => {

@@ -244,6 +244,47 @@ for (const [label, override, check, re] of liveFail) {
   });
 }
 
+// R3 (27A) B1-B5: close the mutants R14, R15, R33, R38, R41 that survived the R2 suite.
+test('on FAIL: a "120 credits" card does not stand in for the 20 pack (prefix match, not substring)', async () => {
+  const p = PRICING_LIVE.replace('aria-label="20 credits for $5 CAD"', 'aria-label="120 credits for $25 CAD"');
+  await withStub(liveRoutes({ '/pricing': [200, {}, p] }), async (base) => {
+    const { results, code } = await runLive(base);
+    assert.equal(code, 1);
+    assert.match(byName(results, 'checkout live').detail, /missing: "20 credits for …"$/);
+  });
+});
+
+test('on FAIL: a "Pro Plus" card does not stand in for Pro (exact plan name, not prefix)', async () => {
+  const p = PRICING_LIVE.replace('aria-label="Pro"', 'aria-label="Pro Plus"');
+  await withStub(liveRoutes({ '/pricing': [200, {}, p] }), async (base) => {
+    const { results, code } = await runLive(base);
+    assert.equal(code, 1);
+    assert.match(byName(results, 'checkout live').detail, /missing: "Pro"$/);
+  });
+});
+
+test('off FAIL: "Coming" without "soon" is not the checkout-off label', async () => {
+  await withStub({ '/pricing': [200, {}, PRICING_OK.replaceAll(LABEL, 'Coming up: checkout')] }, async (base) => {
+    const { results, code } = await run(base);
+    assert.equal(code, 1);
+    assert.match(byName(results, 'checkout hidden').detail, /missing checkout-off label "Coming soon"/);
+  });
+});
+
+test('a rejected SMOKE_CHECKOUT value is never echoed', async () => {
+  const lines = [];
+  const { code, results } = await runSmoke({ base: 'http://127.0.0.1:9', expectDpl: DPL, checkout: 'sk_live_NOT_A_MODE', log: (l) => lines.push(l) });
+  assert.equal(code, 2);
+  assert.ok(!(lines.join('\n') + JSON.stringify(results)).includes('sk_live_NOT_A_MODE'), 'echoed SMOKE_CHECKOUT');
+});
+
+test('on: "aren’t on sale" only inside a <script> payload is not rendered copy: /terms PASSes', async () => {
+  const t = TERMS_LIVE.replace('</body>', `<script>var s='${TERMS_OFF}'</script></body>`);
+  await withStub(liveRoutes({ '/terms': [200, {}, t] }), async (base) => {
+    assert.equal(byName((await runLive(base)).results, 'terms /terms').status, 'PASS');
+  });
+});
+
 test('on: a repriced pack (DB price change) still PASSes: packs are pinned by credit count only', async () => {
   await withStub(liveRoutes({ '/pricing': [200, {}, PRICING_LIVE.replace('60 credits for $12 CAD', '60 credits for $13.50 CAD')] }), async (base) => {
     const { results, code } = await runLive(base);
@@ -496,7 +537,7 @@ test('EXPECT_DPL unset (audit F-V1 i): config error, exit 2, no GET sent, messag
   });
 });
 
-test('EXPECT_DPL is the LAST config check: a bad URL, timeout or deadline is still named first', async () => {
+test('EXPECT_DPL is checked after the URL and bounds: a bad URL, timeout or deadline is still named first', async () => {
   for (const [opts, want] of [
     [{ base: null }, /SMOKE_BASE_URL is not an http\(s\) origin/],
     [{ timeoutMs: 0 }, /SMOKE_TIMEOUT_MS must be an integer/],

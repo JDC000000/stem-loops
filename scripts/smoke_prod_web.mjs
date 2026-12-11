@@ -217,7 +217,7 @@ export async function runSmoke({
     return configError(`SMOKE_TIMEOUT_MS must be an integer 1..${MAX_TIMEOUT_MS}`);
   if (!Number.isInteger(deadlineMs) || deadlineMs < 1 || deadlineMs > MAX_DEADLINE_MS)
     return configError(`SMOKE_DEADLINE_MS must be an integer 1..${MAX_DEADLINE_MS}`);
-  // Last config check, so a bad URL or bound is still named first. No opt-out (audit F-V1 i).
+  // After the URL and bound checks, so a bad URL or bound is still named first (SMOKE_CHECKOUT is checked last). No opt-out (audit F-V1 i).
   if (!expectDpl)
     return configError('EXPECT_DPL is required: set it to the Vercel deployment id (dpl_...) of the merge commit (SMOKE-TEST-README.md, step 2)');
   // The value is not echoed either (it came from the environment).

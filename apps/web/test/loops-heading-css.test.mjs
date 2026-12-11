@@ -15,7 +15,9 @@ const WEB = join(dirname(fileURLToPath(import.meta.url)), '..');
 const uncomment = (css) => css.replace(/\/\*[\s\S]*?\*\//g, '');
 const norm = (s) => s.replace(/\s+/g, ' ').trim();
 const read = (p) => uncomment(readFileSync(join(WEB, p), 'utf8'));
-const CSS = read('src/styles/loops-page.css');
+// string contents blanked, so a `{` or `}` inside `content: "}"` cannot fake the nesting depth or a rule boundary
+const blankStrings = (css) => css.replace(/"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'/g, (q) => q[0] + q[0]);
+const CSS = blankStrings(read('src/styles/loops-page.css'));
 
 /** Every innermost `selector { body }` rule, selectors split on commas and whitespace-normalised. */
 function rules(css) {
@@ -30,12 +32,19 @@ function bodyOf(sel, { exact = false } = {}) {
   assert.equal(found.length, 1, `expected exactly one rule for ${sel} in loops-page.css, found ${found.length}`);
   return found[0].body;
 }
-const decls = (body) => Object.fromEntries(
+/** A rule body as an ordered list of [property, value] pairs; duplicates and `!important` are kept, not collapsed. */
+const declList = (body) =>
   body.split(';').map((d) => d.trim()).filter(Boolean).map((d) => {
     const i = d.indexOf(':');
-    return [d.slice(0, i).trim(), norm(d.slice(i + 1))];
-  }),
-);
+    return [d.slice(0, i).trim().toLowerCase(), norm(d.slice(i + 1))];
+  });
+/** The declarations as an object; fails on a repeated property (an earlier `!important` copy would win in the browser). */
+const decls = (body) => {
+  const list = declList(body);
+  const props = list.map(([p]) => p);
+  assert.equal(new Set(props).size, props.length, `duplicate declaration in { ${body} }`);
+  return Object.fromEntries(list);
+};
 
 test('#711: the result heading has the brand focus ring on :focus-visible (same ring as the page controls)', () => {
   const ring = decls(bodyOf('#lp-job-h:focus-visible', { exact: true }));
@@ -51,7 +60,7 @@ test('#711: the heading ring is keyboard-only (no plain :focus rule, no outline 
     for (const s of r.selectors) {
       if (!s.includes('#lp-job-h')) continue;
       assert.ok(!/:focus(?![-\w])/.test(s), `plain :focus rule on the heading: ${s}`);
-      assert.ok(!/outline\s*:\s*(?:none|0)\b/.test(r.body), `outline removed on ${s}`);
+      assert.ok(!/outline(?:-style|-width)?\s*:\s*(?:none\b|0(?![\d.]*[1-9]))|outline-color\s*:\s*transparent/.test(r.body), `outline removed on ${s}`);
     }
   }
 });
@@ -66,7 +75,8 @@ test('#711: the rules target the heading LoopsView renders and the sheet is load
   const view = readFileSync(join(WEB, 'src/app/loops/LoopsView.tsx'), 'utf8');
   assert.match(view, /<h2 id="lp-job-h"[^>]*tabIndex=\{-1\}/);
   assert.match(view, /block: 'start'/, 'the reveal still scrolls the heading to the start (scroll-margin-top applies)');
-  assert.match(readFileSync(join(WEB, 'src/app/loops/page.tsx'), 'utf8'), /import '@\/styles\/loops-page\.css'/);
+  // a real import line, not one inside a comment
+  assert.match(uncomment(readFileSync(join(WEB, 'src/app/loops/page.tsx'), 'utf8')), /^import '@\/styles\/loops-page\.css';?$/m);
 });
 
 // Review R1 survivors (27B): an at-rule wrapper (A1, M19, M19b), a more specific rule on the heading
@@ -80,12 +90,35 @@ test('#711: the two heading rules are top-level and nothing else in the sheet ta
     const before = CSS.slice(0, m.index);
     assert.equal(before.split('{').length, before.split('}').length, `${norm(m[0])} is nested in an at-rule or rule`);
   }
+  // Review R2 survivors (27B): a duplicate `!important` declaration inside a pinned rule (E6, E7), or a
+  // class rule that changes the ring with `0px`, `outline-width`, `hidden`, a transparent colour or a big
+  // negative offset plus `!important` (E4-E11). Not a deny-list: the two pinned rules must hold EXACTLY
+  // the expected declarations, and every other outline rule in the sheet must be the same brand ring.
+  const PINNED = {
+    '#lp-job-h': [['scroll-margin-top', 'calc(16px + env(safe-area-inset-top, 0px))']],
+    '#lp-job-h:focus-visible': [['outline', '2px solid var(--accent)'], ['outline-offset', '2px']],
+  };
+  for (const [sel, want] of Object.entries(PINNED)) {
+    const body = bodyOf(sel, { exact: true });
+    assert.deepEqual(declList(body), want, `${sel} must hold exactly ${JSON.stringify(want)}`);
+    const props = body.split(';').map((d) => d.trim()).filter(Boolean).map((d) => d.slice(0, d.indexOf(':')).trim());
+    assert.equal(new Set(props).size, props.length, `duplicate declaration in ${sel} (an earlier !important one would win)`);
+    assert.ok(!/!\s*important/i.test(body), `!important in ${sel}`);
+  }
+  // nothing in this sheet may use !important: it would beat the id rules whatever the selector
+  assert.ok(!/!\s*important/i.test(CSS), 'loops-page.css uses !important');
+  const RING = PINNED['#lp-job-h:focus-visible'];
   for (const r of rules(CSS)) {
-    if (r.selectors.length === 1 && r.selectors[0] === '#lp-job-h') continue;
-    assert.ok(!/scroll-margin/.test(r.body), `another rule sets scroll-margin: ${r.selectors.join(', ')}`);
-    assert.ok(
-      !/outline(?:-style|-width)?\s*:\s*(?:none|0)\b|outline-color\s*:\s*transparent/.test(r.body),
-      `a rule removes the focus outline: ${r.selectors.join(', ')}`,
-    );
+    const pinned = r.selectors.length === 1 && Object.hasOwn(PINNED, r.selectors[0]);
+    if (pinned) continue;
+    const list = declList(r.body);
+    const where = r.selectors.join(', ');
+    assert.ok(!list.some(([p]) => /scroll-margin/.test(p)), `another rule sets scroll-margin: ${where}`);
+    assert.ok(!/!\s*important/.test(r.body) || !/outline|scroll-margin/.test(r.body), `an !important outline rule could undo the ring: ${where}`);
+    const outline = list.filter(([p]) => /outline/.test(p));
+    if (outline.length === 0) continue;
+    // any other outline rule is the same keyboard-only brand ring, nothing else
+    assert.deepEqual(outline, RING, `another rule sets a different outline: ${where} { ${r.body} }`);
+    for (const s of r.selectors) assert.match(s, /:focus-visible$/, `outline rule not on :focus-visible: ${s}`);
   }
 });

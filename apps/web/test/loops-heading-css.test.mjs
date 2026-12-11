@@ -68,3 +68,24 @@ test('#711: the rules target the heading LoopsView renders and the sheet is load
   assert.match(view, /block: 'start'/, 'the reveal still scrolls the heading to the start (scroll-margin-top applies)');
   assert.match(readFileSync(join(WEB, 'src/app/loops/page.tsx'), 'utf8'), /import '@\/styles\/loops-page\.css'/);
 });
+
+// Review R1 survivors (27B): an at-rule wrapper (A1, M19, M19b), a more specific rule on the heading
+// (A2 `h2#lp-job-h`, A3 `h2#lp-job-h:focus-visible`) or a class rule (A5 `.lp-h2 { ... !important }`)
+// could undo the margin or the ring with the tests above still green.
+const HEADING = /lp-job-h(?![-\w])/; // the id token, not `.lp-job-head`
+test('#711: the two heading rules are top-level and nothing else in the sheet targets the heading or undoes them', () => {
+  const mentions = rules(CSS).filter((r) => r.selectors.some((s) => HEADING.test(s)));
+  assert.deepEqual(mentions.map((r) => r.selectors), [['#lp-job-h'], ['#lp-job-h:focus-visible']]);
+  for (const m of CSS.matchAll(/[^{}]*lp-job-h(?![-\w])[^{}]*\{/g)) {
+    const before = CSS.slice(0, m.index);
+    assert.equal(before.split('{').length, before.split('}').length, `${norm(m[0])} is nested in an at-rule or rule`);
+  }
+  for (const r of rules(CSS)) {
+    if (r.selectors.length === 1 && r.selectors[0] === '#lp-job-h') continue;
+    assert.ok(!/scroll-margin/.test(r.body), `another rule sets scroll-margin: ${r.selectors.join(', ')}`);
+    assert.ok(
+      !/outline(?:-style|-width)?\s*:\s*(?:none|0)\b|outline-color\s*:\s*transparent/.test(r.body),
+      `a rule removes the focus outline: ${r.selectors.join(', ')}`,
+    );
+  }
+});

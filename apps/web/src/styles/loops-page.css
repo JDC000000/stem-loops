@@ -188,8 +188,9 @@
   gap: 8px 16px;
 }
 /* #711 (residue of #709/#710): a pick focuses this heading and scrolls it to the top.
-   Brand ring instead of the browser default (keyboard only: :focus-visible), and a little
-   room above it so it is not flush with the edge or under the notch in landscape. */
+   Brand ring restated here (same as the site-wide :focus-visible rule) so it cannot drift
+   (keyboard only: :focus-visible), and a little room above it so it is not flush with the
+   edge or under the notch in landscape. Both rules must stay top-level (no @media/@supports). */
 #lp-job-h {
   scroll-margin-top: calc(16px + env(safe-area-inset-top, 0px));
 }

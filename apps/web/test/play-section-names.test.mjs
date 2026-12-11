@@ -304,3 +304,14 @@ test('#886: R10 split chunks of one chorus read "Chorus 1" and "Chorus 2" end to
   const names = nameRegions(sanitizeRegions(out, 60)).map((n) => n.name);
   assert.deepEqual(names, out.map((_, i) => `Chorus ${i + 1}`));
 });
+
+test('#886: phoneSections numbers only the sections it keeps (a dropped overlap is not counted and shifts no name)', () => {
+  const regions = [
+    { startSec: 0, endSec: 20, label: 'verse', confidence: 0.9 },
+    { startSec: 20, endSec: 40, label: 'chorus', confidence: 0.9 },
+    { startSec: 30, endSec: 35, label: 'chorus', confidence: 0.9 }, // overlaps the chorus: dropped
+    { startSec: 40, endSec: 60, label: 'bridge', confidence: 0.9 },
+    { startSec: 200, endSec: 220, label: 'verse', confidence: 0.9 }, // starts after the end: dropped
+  ];
+  assert.deepEqual(phoneSections(regions, 100).map((s) => s.name), ['Verse', 'Chorus', 'Bridge']);
+});

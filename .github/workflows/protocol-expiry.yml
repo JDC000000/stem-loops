@@ -1,0 +1,40 @@
+name: Protocol expiry
+
+# Merge-protocol expiry alert (session 27A, AGENTIC-ADOPTION-PLAN rank 6; Jon chose option (a)).
+# scripts/session-merge.sh refuses every orchestrator merge (exit 3) from its PROTOCOL_VALID_TO on. This workflow reads that value
+# with scripts/check_protocol_expiry.py, with no live session needed:
+#   >= 7 days left: OK · < 7 days: ::warning:: (job stays green) · < 2 days, past, missing, repeated or unparseable: the job FAILS.
+# NOT a required status check (the v3/main ruleset is Jon's). It has no merge_group trigger, because it produces no required context.
+# NOTE: a failing run is a red check-run on the commit it ran for. session-merge.sh (main-CI gate) and deploy.yml's green gate treat
+# any red check-run on the v3/main head as RED, so in the last 2 days the scheduled run turns v3/main RED on purpose: renew early.
+# Read-only: contents: read, no secrets, checkout keeps no credentials, stdlib Python only.
+
+on:
+  schedule:
+    - cron: "0 15 * * *"   # daily 15:00Z = 08:00 Vancouver (UTC−7); runs on the default branch, v3/main
+  workflow_dispatch:
+  pull_request:
+    branches: [v3/main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: protocol-expiry-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  protocol-expiry:
+    name: "Protocol expiry (session-merge.sh PROTOCOL_VALID_TO)"
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Unit tests (scripts/test_check_protocol_expiry.py)
+        run: python3 -I scripts/test_check_protocol_expiry.py -v
+      - name: Check PROTOCOL_VALID_TO (warn < 7 days, fail < 2 days)
+        run: python3 -I scripts/check_protocol_expiry.py --file scripts/session-merge.sh

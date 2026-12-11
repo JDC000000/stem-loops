@@ -11,6 +11,18 @@ name: Deploy
 # - Job `ruleset-drift` only warns (::warning) when ruleset 26478884's required
 #   contexts differ from scripts/ci_green_gate.py REQUIRED_CONTEXTS; no deploy job
 #   needs it, so a read error can never block a (revert) redeploy.
+# - SERIALIZED (plan rank 5): each deploy job holds a job-level `concurrency` group per
+#   deploy target (deploy-worker / deploy-web; fixed names, so target=all and
+#   target=worker share the worker lock) with cancel-in-progress: false, so two
+#   dispatches never run the same deploy job at once. GitHub semantics: a running job is
+#   never cancelled; a second one waits as "pending"; at most ONE job per group is pending,
+#   so a third dispatch CANCELS the older pending one (that run ends "cancelled", deploys
+#   nothing, and the newest dispatch still deploys the head it was dispatched on).
+# - SKIP an already-deployed SHA: inside the worker lock, before `flyctl deploy`, the job
+#   reads the image tag of the running Fly Machines (`flyctl machines list --json`) and
+#   scripts/deploy_should_skip.py skips the deploy (::notice:: "already deployed <sha>",
+#   job green) only when every live Machine runs `sha-<GITHUB_SHA>`. The deploy step tags
+#   the image that way (`--image-label "sha-$GITHUB_SHA"`). Any read/parse doubt deploys.
 
 on:
   workflow_dispatch:
@@ -18,7 +30,7 @@ on:
       target:
         description: 'Deploy target'
         required: true
-        default: 'all'
+        default: 'worker'
         type: choice
         options:
           - all
@@ -118,6 +130,10 @@ jobs:
     runs-on: ubuntu-latest
     needs: ci-green-gate
     if: ${{ inputs.gate_only != true && (inputs.target == 'all' || inputs.target == 'web') }}
+    # Serialize per target (header: SERIALIZED). Never cancel a running deploy.
+    concurrency:
+      group: deploy-web
+      cancel-in-progress: false
     # Only v3/main may deploy to `production` (Jon's Environment setting); the deploy
     # secrets live in the Environment, so no other ref's workflow receives them.
     environment: production
@@ -151,6 +167,12 @@ jobs:
     runs-on: ubuntu-latest
     needs: ci-green-gate
     if: ${{ inputs.gate_only != true && (inputs.target == 'all' || inputs.target == 'worker') }}
+    # Serialize per target (header: SERIALIZED). Never cancel a running deploy; the skip
+    # check below runs INSIDE this lock, so a waiting run sees the release the run before
+    # it just made.
+    concurrency:
+      group: deploy-worker
+      cancel-in-progress: false
     environment: production
     permissions:
       contents: read
@@ -165,7 +187,29 @@ jobs:
           # worker deploys of 2026-11-29 installed (runs 46282237570, 46311194723). Bump
           # deliberately, together with EXPECTED_DEPLOY_WORKER in scripts/test_ci_green_gate.py.
           version: 0.5.19
+      - name: Skip if this SHA is already deployed
+        # Reads the running Machines' image tags; flyctl failing (or printing nothing)
+        # leaves an empty file, which the script treats as "deploy" with a ::warning::.
+        # No `set -e`: only the script's decision may end this step, and it exits 0 for
+        # every decision. Logic + table tests: scripts/deploy_should_skip.py,
+        # scripts/test_deploy_should_skip.py.
+        id: already
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+        run: |
+          set -uo pipefail
+          if ! (cd apps/worker && flyctl machines list --json) > "$RUNNER_TEMP/fly-machines.json"; then
+            echo "::warning title=deploy skip check::flyctl machines list failed; deploying"
+            : > "$RUNNER_TEMP/fly-machines.json"
+          fi
+          python3 -I -u scripts/deploy_should_skip.py --sha "$GITHUB_SHA" \
+            --machines "$RUNNER_TEMP/fly-machines.json" --github-output "$GITHUB_OUTPUT"
       - name: Deploy to Fly.io
+        # Runs unless the step above wrote skip=true (a missing output deploys).
+        # --image-label "sha-$GITHUB_SHA" tags the image registry.fly.io/<app>:sha-<sha>,
+        # which is how the step above knows the deployed SHA (Fly's default tag is
+        # deployment-<id>, naming no SHA).
+        #
         # --ha=false: this app must stay at ONE Machine (FOR UPDATE SKIP LOCKED makes
         # two safe, but min_machines_running is a floor and HA would add a second).
         #
@@ -178,6 +222,7 @@ jobs:
         # --remote-only builds on Fly's builders instead of the runner, which is what
         # Fly's guide recommends for CI and removes any dependency on the runner's
         # Docker/buildx setup.
-        run: cd apps/worker && flyctl deploy --remote-only --ha=false
+        if: ${{ steps.already.outputs.skip != 'true' }}
+        run: cd apps/worker && flyctl deploy --remote-only --ha=false --image-label "sha-$GITHUB_SHA"
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}

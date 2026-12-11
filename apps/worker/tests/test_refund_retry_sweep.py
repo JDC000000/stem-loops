@@ -1137,3 +1137,29 @@ def test_j6_review_b1_with_more_failing_jobs_than_the_old_cap_a_healthy_job_is_s
         assert len(times) == 2 and times[0] < start + DAY <= times[1], key  # once a day
     assert len(captured) == 2 * n_failing  # not 50 a sweep
     assert max_size <= n_failing < reaper.REPORTED_MAX_KEYS
+
+
+def test_j6_report_once_alone_re_reports_its_own_expired_key_at_the_exact_boundary(captured, clock):
+    """The throttle checks the key's own age, not only what the sweep-start prune left: a
+    report is due exactly REPORT_EVERY_SECONDS after the last one (e.g. when the clock moves
+    past the boundary between the sweep's SELECT and the job's error)."""
+    reported = reaper._refund_retry_reported
+    t0 = clock.now
+    reaper._report_refund_retry_error_once("a", "a", Boom("a"))
+    clock.now = t0 + DAY - 0.001
+    reaper._report_refund_retry_error_once("a", "a", Boom("a"))
+    assert len(captured) == 1 and reported == {"a": t0}
+    clock.now = t0 + DAY
+    reaper._report_refund_retry_error_once("a", "a", Boom("a"))
+    assert len(captured) == 2 and reported == {"a": t0 + DAY}
+
+
+def test_j6_review_b1_a_throttled_hit_does_not_scan_the_map(captured, clock):
+    """With the cap at 100,000 a map can hold ~72,000 keys; a sweep of failing jobs must not
+    scan it once per job. A throttled hit returns before pruning, so another expired key is
+    still there afterwards (the next sweep's _recently_reported, or the next report, drops it)."""
+    reported = reaper._refund_retry_reported
+    reported.update({"old": clock.now - DAY, "a": clock.now - 1})
+    reaper._report_refund_retry_error_once("a", "a", Boom("a"))  # throttled
+    assert captured == [] and reported.keys() == {"old", "a"}
+    assert reaper._recently_reported(reported) == ["a"]

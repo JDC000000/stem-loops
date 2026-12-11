@@ -10,7 +10,7 @@
 // screen, the sheet and the desktop columns are measured in real Chromium by
 // packages/web-browser-gate (player-text-size, chord-phone-view).
 import { test } from 'node:test';
-import assert from 'node:assert/strict';
+import assert from './helpers/dom-assert.mjs'; // node-safe strict assert: a failing check on an element fails fast, by name (#810)
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -158,7 +158,7 @@ test('P1.1: the notice bar sits at the top of the stage; error > degraded > load
   assert.doesNotMatch(ssr(), /player-notice/, 'nothing to say, no bar');
 });
 
-const LIGHT_SENTENCE = 'This device gets lighter audio, so it can sound a little less bright.';
+const LIGHT_SENTENCE = 'Lower audio quality here.';
 const DETECTED = 'Tempo and key are detected automatically and can be off.';
 async function openSongInfo(dom) {
   await dom.act(() => dom.find('[data-testid="player-more"]').click());
@@ -504,18 +504,68 @@ test('long-press (mouse): sliding off the chip and back does not lose the loop',
   });
 });
 
+/**
+ * #822: capture the window's `setTimeout` calls whose delay is `ms`, so a test drives
+ * that timer itself instead of racing wall clock. Every other delay goes to the real
+ * timer (and is recorded in `asked`, so an unexpected extra timer fails loudly).
+ * Call `restore()` in a `finally`.
+ */
+function captureTimeouts(ms) {
+  const realSet = globalThis.setTimeout;
+  const realClear = globalThis.clearTimeout;
+  const timers = [];
+  const asked = [];
+  globalThis.setTimeout = (fn, delay, ...args) => {
+    asked.push(delay);
+    if (delay !== ms) return realSet(fn, delay, ...args);
+    const t = { id: `captured-${timers.length + 1}`, fn: () => fn(...args), ms: delay, cleared: false };
+    timers.push(t);
+    return t.id;
+  };
+  globalThis.clearTimeout = (id) => {
+    const t = timers.find((x) => x.id === id);
+    if (t) t.cleared = true;
+    else realClear(id);
+  };
+  return { timers, asked, restore: () => { globalThis.setTimeout = realSet; globalThis.clearTimeout = realClear; } };
+}
+
 test('long-press: leaving the chip BEFORE the threshold still cancels it', async () => {
+  // Deterministic (#822): no wall clock. The chip's 500 ms timer is captured, so the
+  // test decides when "before the threshold" is instead of racing a loaded box.
   await withDom(async (dom) => {
     setMedia(false);
     const loops = [];
     await dom.mount(React.createElement(EngineEcho, { calls: loops }));
     const chip = (i) => dom.findAll('[data-testid="section-strip"] button')[i];
     const outside = dom.find('[data-testid="section-strip"]');
-    await dom.pointer('pointerdown', chip(2), { pointerType: 'mouse', clientX: 5, clientY: 5 });
-    await dom.advance(200);
-    await dom.pointer('pointerout', chip(2), { pointerType: 'mouse', relatedTarget: outside });
-    await dom.advance(600);
-    assert.deepEqual(loops, [], 'no long-press after the pointer left');
+    const clock = captureTimeouts(500);
+    try {
+      // 1. Press, leave while the 500 ms timer is still pending: cancelled, nothing loops.
+      await dom.pointer('pointerdown', chip(2), { pointerType: 'mouse', clientX: 5, clientY: 5 });
+      assert.deepEqual(clock.asked, [500], 'the press asks for exactly one 500 ms long-press timer');
+      assert.equal(clock.timers.length, 1);
+      const [pending] = clock.timers;
+      assert.equal(pending.cleared, false, 'still pending: we are before the threshold');
+      assert.deepEqual(loops, [], 'no loop while the press timer is pending');
+      await dom.pointer('pointerout', chip(2), { pointerType: 'mouse', relatedTarget: outside });
+      assert.equal(pending.cleared, true, 'leaving the chip before 500 ms cancels the long-press');
+      assert.deepEqual(loops, [], 'no long-press after the pointer left');
+
+      // 2. Control: the same press whose timer DOES fire loops, so step 1 is about the
+      //    leave, not a dead timer. (Released first so the strip starts clean.)
+      await dom.pointer('pointerup', chip(2), { pointerType: 'mouse', clientX: 5, clientY: 5 });
+      clock.timers.length = 0;
+      clock.asked.length = 0;
+      await dom.pointer('pointerdown', chip(2), { pointerType: 'mouse', clientX: 5, clientY: 5 });
+      assert.deepEqual(clock.asked, [500]);
+      const [held] = clock.timers;
+      assert.equal(held.cleared, false);
+      await dom.act(() => held.fn());
+      assert.deepEqual(loops, [{ startSec: 47, endSec: 66 }], 'held to the threshold without leaving: loop Part 3');
+    } finally {
+      clock.restore();
+    }
     await dom.unmountAll();
   });
 });

@@ -28,7 +28,7 @@
 // exercised. `readPoll`'s handling of real `Response` objects is covered in
 // test/job-poll.test.mjs, which uses the real class.
 import { test } from 'node:test';
-import assert from 'node:assert/strict';
+import assert from './helpers/dom-assert.mjs';
 import { readFileSync, writeFileSync, mkdirSync, mkdtempSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -139,7 +139,15 @@ const UNRESOLVED = [...jobViewJs.matchAll(/from ['"]([^'"]+)['"]/g)]
 const React = (await import('react')).default;
 const JobViewMod = await import(pathToFileURL(join(dir, 'JobView.mjs')).href);
 const JobView = JobViewMod.default;
-const { SIGNED_IN_MISSING_CONFIRMATIONS, MAX_CONSECUTIVE_FAILURES, POLL_MS, BACKOFF_POLL_MS, SLOW_POLL_MS, QUEUED_STALL_MS } =
+const {
+  SESSION_PROBE_URL,
+  MAX_CONSECUTIVE_FAILURES,
+  NOT_AVAILABLE_RECHECK_MS,
+  POLL_MS,
+  BACKOFF_POLL_MS,
+  SLOW_POLL_MS,
+  QUEUED_STALL_MS,
+} =
   await import(pathToFileURL(join(dir, 'job-poll.mjs')).href);
 
 // ─── the stubbed server ──────────────────────────────────────────────────────
@@ -150,6 +158,13 @@ const { SIGNED_IN_MISSING_CONFIRMATIONS, MAX_CONSECUTIVE_FAILURES, POLL_MS, BACK
 const SERVER_NOW = Date.parse('2026-11-12T12:00:00Z');
 let answer = () => ({ status: 500 });
 let fetches = [];
+/**
+ * #800: GET /api/auth/me, the session probe a signed-in 404 asks. Kept apart from the job
+ * route so `fetches`, `fetchCount` and `answer(n)` still count JOB polls only. Default: a
+ * live session (200), which is what a signed-in visitor normally has.
+ */
+let sessionAnswer = () => ({ status: 200 });
+let probes = [];
 /** Virtual milliseconds since mount, for `date` headers that move with the clock. */
 let clockRef = { now: 0 };
 
@@ -158,9 +173,11 @@ const OK_HEADERS = (offsetMs) => ({
 });
 
 globalThis.fetch = async (url) => {
-  const n = fetches.length + 1;
-  fetches.push(String(url));
-  const a = answer(n, clockRef.now);
+  const isProbe = String(url) === SESSION_PROBE_URL;
+  const n = (isProbe ? probes : fetches).length + 1;
+  (isProbe ? probes : fetches).push(String(url));
+  // Awaited, so a test can hold the session probe open (a Promise answer).
+  const a = await (isProbe ? sessionAnswer(n, clockRef.now) : answer(n, clockRef.now));
   if (a instanceof Error) throw a;
   const status = a.status ?? 200;
   return {
@@ -240,7 +257,7 @@ function makeClock() {
  * fires its first `fetch` during mount: a test that set it inside the body
  * would be asserting against whatever the previous test left behind.
  */
-async function drive(serve, body, props = {}) {
+async function drive(serve, body, props = {}, session = () => ({ status: 200 })) {
   return withDom(async (dom) => {
     // Load React (and the scheduler, which captures `setTimeout` at module
     // evaluation) while the REAL timers are still installed.
@@ -249,7 +266,9 @@ async function drive(serve, body, props = {}) {
     const clock = makeClock();
     clockRef = clock.ref;
     fetches = [];
+    probes = [];
     answer = serve;
+    sessionAnswer = session;
 
     const savedSet = Object.getOwnPropertyDescriptor(globalThis, 'setTimeout');
     const savedClear = Object.getOwnPropertyDescriptor(globalThis, 'clearTimeout');
@@ -274,6 +293,13 @@ async function drive(serve, body, props = {}) {
         /** Swap the stubbed server mid-scenario (a backend recovering, a job finishing). */
         serve: (fn) => {
           answer = fn;
+        },
+        /** Swap the session probe's answer mid-scenario (#800). */
+        session: (fn) => {
+          sessionAnswer = fn;
+        },
+        get probeCount() {
+          return probes.length;
         },
         text: () => host.textContent ?? '',
         has: (sel) => dom.find(sel) !== null,
@@ -308,6 +334,7 @@ const STALLED = '[data-testid="job-stalled"]';
 const UNREACHABLE = '[data-testid="job-unreachable"]';
 const PLAYER = '[data-testid="player"]';
 const LAPSED = '[data-testid="job-session-lapsed"]';
+const NOT_AVAILABLE = '[data-testid="job-not-available"]';
 const PROGRESS = '[data-testid="job-progress"]';
 
 // ═══ the harness, pinned first ═══════════════════════════════════════════════
@@ -605,53 +632,157 @@ test('a signed-OUT page (demo) stops at the first 404 and says the job is gone',
       assert.equal(p.has(UNREACHABLE), false, 'a 404 is "gone", not "unreachable"');
       assert.equal(p.has(LAPSED), false);
       assert.equal(p.fetchCount, 1, 'a signed-out 404 was re-asked');
+      assert.equal(p.has(NOT_AVAILABLE), false, 'a signed-out page said "not available"');
+      assert.doesNotMatch(p.text(), /Sign in again/);
       await p.advance(20 * SLOW_POLL_MS);
       assert.equal(p.fetchCount, 1, 'a 404 job is still being polled');
+      assert.equal(p.probeCount, 0, 'a signed-out page asked about a session it does not have');
     },
     { signedIn: false },
   );
 });
 
-// #641. Production defaults: NO props injected, so signedIn is JobView's own default.
-test('default props: a 404 is NOT final: rechecked at BACKOFF_POLL_MS, no expiry text yet', async () => {
+// #800. Production defaults: NO props injected, so signedIn is JobView's own default (true).
+// The route answers the SAME 404 for gone / not yours / no session; the probe tells them apart.
+const NF = () => ({ status: 404, body: { error_code: 'NOT_FOUND' } });
+const LIVE = () => ({ status: 200, body: { user_id: 'u-1', email: 'a@example.com' } });
+const NO_SESSION = () => ({ status: 401, body: { error: 'unauthenticated' } });
+const NOT_AVAILABLE_TEXT = "This song isn't available.It may have been deleted, or the link may be wrong or for another account.Go to your song library";
+
+// #870 N1: the FIRST live-session 404 is re-polled once (the route's own getUser() can fail
+// for a moment); only the SECOND shows the panel.
+const notAvailableAfterRecheck = async (p) => {
+  assert.equal(p.fetchCount, 1, 'more than one job poll before the re-check');
+  assert.equal(p.probeCount, 1, 'the session was not probed exactly once');
+  assert.equal(p.has(NOT_AVAILABLE), false, '"not available" on ONE 404: a transient auth error would stop the owner\'s song');
+  assert.equal(p.has(LAPSED), false);
+  assert.equal(p.has(UNREACHABLE), false);
+  await p.advance(NOT_AVAILABLE_RECHECK_MS - 1);
+  assert.equal(p.fetchCount, 1, 're-checked before NOT_AVAILABLE_RECHECK_MS');
+  await p.advance(1);
+  assert.equal(p.fetchCount, 2, 'did not re-check the 404 at NOT_AVAILABLE_RECHECK_MS');
+  assert.equal(p.probeCount, 2, 'the second 404 was not probed');
+  assert.ok(p.has(NOT_AVAILABLE), 'no "not available" panel after the SECOND 404 with a live session');
+  const panel = p.dom.find(NOT_AVAILABLE);
+  assert.equal(panel.getAttribute('role'), 'alert');
+  assert.equal(panel.textContent, NOT_AVAILABLE_TEXT);
+  assert.equal(p.dom.find(`${NOT_AVAILABLE} a`).getAttribute('href'), '/history');
+  assert.equal(p.has(LAPSED), false, 'offered sign-in to a signed-in visitor');
+  assert.doesNotMatch(p.text(), /Sign in|signed out|We couldn't find|On Free, files are deleted/);
+  assert.equal(p.has(UNREACHABLE), false);
+  await p.advance(20 * SLOW_POLL_MS);
+  assert.equal(p.fetchCount, 2, 'a gone / not-yours song is still being polled');
+  assert.equal(p.clock.pending, 0, 'a timer is still armed over a gone song');
+  return panel.outerHTML;
+};
+
+test('default props, signed in + GONE job: "This song isn\'t available" after one re-check, library link, stops', async () => {
+  await drive(NF, notAvailableAfterRecheck, {}, LIVE);
+});
+
+test('default props, signed in: a TRANSIENT 404 (live session) then 200: no panel, polling continues (#870 N1)', async () => {
   await drive(
-    () => ({ status: 404, body: { error_code: 'NOT_FOUND' } }),
+    (n) => (n === 1 ? NF() : { body: job('separating') }),
     async (p) => {
-      assert.equal(p.fetchCount, 1);
-      assert.equal(p.has(LAPSED), false, 'said something after one 404');
-      assert.doesNotMatch(p.text(), /find that job/);
-      await p.advance(BACKOFF_POLL_MS - 1);
-      assert.equal(p.fetchCount, 1, 'rechecked early');
-      await p.advance(1);
-      assert.equal(p.fetchCount, 2, 'did not recheck at BACKOFF_POLL_MS');
-      assert.equal(p.has(LAPSED), false, 'said something after two 404s');
-      await p.advance(BACKOFF_POLL_MS);
-      assert.equal(p.fetchCount, SIGNED_IN_MISSING_CONFIRMATIONS);
-      assert.equal(p.has(LAPSED), true, 'no sign-in prompt after the confirmations');
+      assert.equal(p.has(NOT_AVAILABLE), false, '"not available" on a single 404');
+      await p.advance(NOT_AVAILABLE_RECHECK_MS);
+      assert.equal(p.fetchCount, 2);
+      assert.equal(p.probeCount, 1, 'probed the session on a healthy poll');
+      assert.equal(p.has(NOT_AVAILABLE), false, '"not available" over the owner\'s running song');
+      assert.ok(p.has(PROGRESS), 'the running song did not come back');
+      await p.advance(POLL_MS);
+      assert.equal(p.fetchCount, 3, 'polling stopped after the re-check succeeded');
+      // A later lone 404 is again only a re-check, not the panel: the flag reset on the 200.
+      p.serve(NF);
+      await p.advance(POLL_MS);
+      assert.equal(p.has(NOT_AVAILABLE), false, 'the re-check flag outlived the 200 between two 404s');
+      await p.advance(NOT_AVAILABLE_RECHECK_MS);
+      assert.ok(p.has(NOT_AVAILABLE));
     },
+    {},
+    LIVE,
   );
 });
 
-test('default props: after the confirmations the panel names sign-in, links back to the job, never calls it expired as fact', async () => {
+test('default props, signed in: 404, 500, 404 is two separate re-checks, not "not available"', async () => {
   await drive(
-    () => ({ status: 404, body: { error_code: 'NOT_FOUND' } }),
+    (n) => (n === 2 ? { status: 500 } : NF()),
     async (p) => {
-      await p.advance(BACKOFF_POLL_MS * (SIGNED_IN_MISSING_CONFIRMATIONS - 1));
-      assert.ok(p.has(LAPSED));
-      assert.match(p.text(), /You may have been signed out, or the job may have expired/);
-      assert.match(p.text(), /sign in again/i);
-      assert.doesNotMatch(p.text(), /On Free, files are deleted/);
-      const a = p.dom.find('[data-testid="job-session-lapsed"] a');
-      assert.equal(a.getAttribute('href'), '/login?return_to=%2Fjobs%2Fjob-poll-1');
+      await p.advance(NOT_AVAILABLE_RECHECK_MS); // 500
+      await p.advance(BACKOFF_POLL_MS); // 404 again: only a re-check
+      assert.equal(p.fetchCount, 3);
+      assert.equal(p.has(NOT_AVAILABLE), false, 'a 5xx between two 404s counted as the re-check');
+      await p.advance(NOT_AVAILABLE_RECHECK_MS);
+      assert.ok(p.has(NOT_AVAILABLE));
     },
+    {},
+    LIVE,
   );
+});
+
+test("default props, signed in + SOMEONE ELSE'S job: the identical panel (never says which)", async () => {
+  // The route's answer for another account's job is the same 404 NOT_FOUND as for a gone one
+  // (test/job-access-routes.test.mjs); render both and compare the whole panel byte for byte.
+  const gone = await drive(NF, notAvailableAfterRecheck, {}, LIVE);
+  const theirs = await drive(NF, notAvailableAfterRecheck, { id: 'someone-elses-job' }, LIVE);
+  assert.equal(theirs, gone, 'a not-yours job reads differently from a gone one');
+});
+
+test('default props, LAPSED session (probe 401): "Sign in again" at the first 404, back to this job', async () => {
+  await drive(
+    NF,
+    async (p) => {
+      assert.equal(p.fetchCount, 1);
+      assert.equal(p.probeCount, 1);
+      assert.ok(p.has(LAPSED), 'no sign-in prompt after a 404 with no session');
+      const panel = p.dom.find(LAPSED);
+      assert.equal(panel.getAttribute('role'), 'alert', 'the lapsed panel is not announced');
+      assert.equal(
+        panel.textContent,
+        "You've been signed out.Sign in again to see this song. If it's still processing, it keeps going while you're signed out.Sign in again",
+      );
+      assert.equal(p.dom.find(`${LAPSED} a`).getAttribute('href'), '/login?return_to=%2Fjobs%2Fjob-poll-1');
+      assert.equal(p.has(NOT_AVAILABLE), false, 'said "not available" when the session is the problem');
+      assert.doesNotMatch(p.text(), /\bjob\b|track/);
+    },
+    {},
+    NO_SESSION,
+  );
+});
+
+test('default props: the session probe FAILING claims nothing: retries, then the unreachable panel', async () => {
+  for (const session of [() => ({ status: 503 }), () => new TypeError('fetch failed')]) {
+    await drive(
+      NF,
+      async (p) => {
+        assert.equal(p.has(LAPSED), false, 'offered sign-in without knowing the session is gone');
+        assert.equal(p.has(NOT_AVAILABLE), false, 'said "not available" without knowing the session is live');
+        await p.advance(BACKOFF_POLL_MS - 1);
+        assert.equal(p.fetchCount, 1, 'rechecked early');
+        await p.advance(1);
+        assert.equal(p.fetchCount, 2, 'did not retry at BACKOFF_POLL_MS');
+        for (let i = 2; i < MAX_CONSECUTIVE_FAILURES; i++) await p.advance(BACKOFF_POLL_MS);
+        assert.ok(p.has(UNREACHABLE), 'a run of failed probes never said it cannot get an update');
+        assert.equal(p.has(LAPSED), false);
+        // The probe recovering resolves it at the next (slow) poll.
+        p.session(LIVE);
+        await p.advance(SLOW_POLL_MS);
+        assert.equal(p.has(UNREACHABLE), false, 'the server answered, so "can\'t get an update" is stale');
+        assert.equal(p.has(NOT_AVAILABLE), false, '"not available" before the re-check');
+        await p.advance(NOT_AVAILABLE_RECHECK_MS);
+        assert.ok(p.has(NOT_AVAILABLE));
+        assert.equal(p.has(UNREACHABLE), false);
+      },
+      {},
+      session,
+    );
+  }
 });
 
 test('default props: the lapsed panel keeps polling at SLOW_POLL_MS, and the job appearing clears it', async () => {
   await drive(
-    () => ({ status: 404, body: { error_code: 'NOT_FOUND' } }),
+    NF,
     async (p) => {
-      await p.advance(BACKOFF_POLL_MS * (SIGNED_IN_MISSING_CONFIRMATIONS - 1));
       const at = p.fetchCount;
       await p.advance(SLOW_POLL_MS - 1);
       assert.equal(p.fetchCount, at, 'polled before SLOW_POLL_MS');
@@ -662,20 +793,39 @@ test('default props: the lapsed panel keeps polling at SLOW_POLL_MS, and the job
       assert.equal(p.has(LAPSED), false, 'panel not retracted when the job came back');
       assert.ok(p.has(PROGRESS));
     },
+    {},
+    NO_SESSION,
+  );
+});
+
+test('default props: signing in elsewhere to a GONE job swaps the lapsed panel for "not available"', async () => {
+  await drive(
+    NF,
+    async (p) => {
+      assert.ok(p.has(LAPSED), 'setup: lapsed panel should be up');
+      p.session(LIVE);
+      await p.advance(SLOW_POLL_MS);
+      assert.equal(p.has(LAPSED), false, 'lapsed panel left up under a live session');
+      await p.advance(NOT_AVAILABLE_RECHECK_MS);
+      assert.ok(p.has(NOT_AVAILABLE));
+      const at = p.fetchCount;
+      await p.advance(5 * SLOW_POLL_MS);
+      assert.equal(p.fetchCount, at, 'kept polling a gone song');
+    },
+    {},
+    NO_SESSION,
   );
 });
 
 // #641 (opus R1 B1): the lapsed panel must come down on EVERY outcome that is not another
-// 404, not only on a healthy job. Each of these leaves it up under a narrower clear.
-const NF = () => ({ status: 404, body: { error_code: 'NOT_FOUND' } });
-const lapse = async (p) => {
-  await p.advance(BACKOFF_POLL_MS * (SIGNED_IN_MISSING_CONFIRMATIONS - 1));
+// 404 with no session, not only on a healthy job.
+const lapsed = (body) => drive(NF, async (p) => {
   assert.ok(p.has(LAPSED), 'setup: panel should be up');
-};
+  await body(p);
+}, {}, NO_SESSION);
 
 test('default props: the session coming back to a FAILED job clears the lapsed panel and stops', async () => {
-  await drive(NF, async (p) => {
-    await lapse(p);
+  await lapsed(async (p) => {
     p.serve(() => ({ body: job('failed', { error_message_user: 'That file could not be read.' }) }));
     await p.advance(SLOW_POLL_MS);
     assert.equal(p.has(LAPSED), false, 'lapsed panel stuck over a failed job');
@@ -687,8 +837,7 @@ test('default props: the session coming back to a FAILED job clears the lapsed p
 });
 
 test('default props: a 5xx after the lapsed panel clears it (the run is broken) and keeps retrying', async () => {
-  await drive(NF, async (p) => {
-    await lapse(p);
+  await lapsed(async (p) => {
     p.serve(() => ({ status: 500, body: { error_code: 'X' } }));
     await p.advance(SLOW_POLL_MS);
     assert.equal(p.has(LAPSED), false, 'lapsed panel left up after a 5xx');
@@ -699,8 +848,7 @@ test('default props: a 5xx after the lapsed panel clears it (the run is broken) 
 });
 
 test('default props: a STALLED job after the lapsed panel clears it and keeps polling', async () => {
-  await drive(NF, async (p) => {
-    await lapse(p);
+  await lapsed(async (p) => {
     p.serve((_n, now) => ({
       body: job('queued', { updated_at: new Date(SERVER_NOW + now - QUEUED_STALL_MS - MIN).toISOString() }),
     }));
@@ -713,43 +861,19 @@ test('default props: a STALLED job after the lapsed panel clears it and keeps po
   });
 });
 
-test('default props: 404s must be CONSECUTIVE: a good poll in between resets the count', async () => {
+test('default props: a healthy job, then a 404 with a live session: "not available" replaces progress', async () => {
   await drive(
-    (n) => (n === 3 ? { body: job('separating') } : { status: 404, body: { error_code: 'NOT_FOUND' } }),
+    (n) => (n === 1 ? { body: job('separating') } : NF()),
     async (p) => {
-      await p.advance(BACKOFF_POLL_MS * 2); // 404, 404, job (3rd fetch)
-      assert.equal(p.fetchCount, 3);
-      p.serve(() => ({ status: 404, body: { error_code: 'NOT_FOUND' } }));
-      await p.advance(POLL_MS); // 404 #1 after the reset
-      await p.advance(BACKOFF_POLL_MS); // 404 #2
-      assert.equal(p.has(LAPSED), false, 'count was not reset by the healthy poll');
-      await p.advance(BACKOFF_POLL_MS); // 404 #3
-      assert.equal(p.has(LAPSED), true);
+      assert.ok(p.has(PROGRESS), 'setup: progress should be up');
+      assert.equal(p.probeCount, 0, 'probed the session on a healthy poll');
+      await p.advance(POLL_MS + NOT_AVAILABLE_RECHECK_MS);
+      assert.ok(p.has(NOT_AVAILABLE));
+      assert.equal(p.has(PROGRESS), false, 'progress left beside "not available"');
     },
+    {},
+    LIVE,
   );
-});
-
-test('default props: a 5xx between 404s also breaks the run', async () => {
-  const seq = [404, 404, 500, 404, 404];
-  await drive(
-    (n) => ({ status: seq[n - 1] ?? 404, body: { error_code: 'X' } }),
-    async (p) => {
-      await p.advance(BACKOFF_POLL_MS * 4);
-      assert.equal(p.fetchCount, 5);
-      assert.equal(p.has(LAPSED), false, 'a 500 did not reset the 404 run');
-    },
-  );
-});
-
-// 26C fable second opinion (#646), items 2-4 and the #561 copy rule.
-test('default props: the lapsed panel is an ALERT and says the song keeps processing', async () => {
-  await drive(NF, async (p) => {
-    await lapse(p);
-    const panel = p.dom.find(LAPSED);
-    assert.equal(panel.getAttribute('role'), 'alert', 'the lapsed panel is not announced');
-    assert.match(p.text(), /your song keeps processing/);
-    assert.doesNotMatch(p.text(), /track/);
-  });
 });
 
 test('default props: a 404 retracts a stale unreachable panel, so ONE later 5xx does not bring it back', async () => {
@@ -759,73 +883,127 @@ test('default props: a 404 retracts a stale unreachable panel, so ONE later 5xx 
       for (let i = 0; i < MAX_CONSECUTIVE_FAILURES - 1; i++) await p.advance(BACKOFF_POLL_MS);
       assert.ok(p.has(UNREACHABLE), 'setup: unreachable panel should be up');
       p.serve(NF);
-      await p.advance(SLOW_POLL_MS); // 404 #1: the server answered
+      await p.advance(SLOW_POLL_MS); // 404, no session: the server answered
       assert.equal(p.has(UNREACHABLE), false, 'unreachable panel kept up after the server answered 404');
-      await p.advance(BACKOFF_POLL_MS * (SIGNED_IN_MISSING_CONFIRMATIONS - 1));
       assert.ok(p.has(LAPSED), 'setup: lapsed panel should be up');
       p.serve(() => ({ status: 500 }));
-      await p.advance(SLOW_POLL_MS); // one 5xx: run broken, lapsed panel down
+      await p.advance(SLOW_POLL_MS); // one 5xx: lapsed panel down
       assert.equal(p.has(LAPSED), false);
       assert.equal(p.has(UNREACHABLE), false, 'one 5xx brought the stale unreachable panel back');
       for (let i = 0; i < MAX_CONSECUTIVE_FAILURES - 1; i++) await p.advance(BACKOFF_POLL_MS);
       assert.ok(p.has(UNREACHABLE), 'a fresh run of 5xx no longer reaches the unreachable panel');
     },
+    {},
+    NO_SESSION,
   );
 });
 
-test('default props: stalled, then a signed-in 404: the stall panel stays', async () => {
+test('default props: stalled, then a signed-in 404 with no session: lapsed panel and no progress; a later 5xx restores the stall panel', async () => {
   await drive(
     () => ({ body: job('queued') }),
     async (p) => {
       await p.advance(QUEUED_STALL_MS + MIN);
       assert.ok(p.has(STALLED), 'setup: stall panel should be up');
+      // Step to exactly the next poll each time, so a run of 5xx cannot reach the unreachable panel.
+      const nextPoll = async () => {
+        const before = p.fetchCount;
+        for (let i = 0; i < 31 && p.fetchCount === before; i++) await p.advance(1000);
+        assert.equal(p.fetchCount, before + 1, 'setup: exactly one more poll');
+      };
       p.serve(NF);
-      const before = p.fetchCount;
-      for (let i = 0; i < 31 && p.fetchCount === before; i++) await p.advance(1000); // to the first 404 only
-      assert.equal(p.fetchCount, before + 1, 'setup: exactly one 404 so far');
-      assert.ok(p.has(STALLED), 'one 404 dropped the stall panel');
+      await nextPoll();
+      assert.ok(p.has(LAPSED), 'a 404 with no session did not reach the lapsed panel');
       assert.equal(p.has(PROGRESS), false, 'a progress bar over a stalled job is the lie this replaced');
-      assert.equal(p.has(LAPSED), false, 'said "lapsed" after one 404');
-      await p.advance(BACKOFF_POLL_MS); // 404 #2
-      assert.equal(p.fetchCount, before + 2, 'setup: exactly two 404s so far');
-      assert.ok(p.has(STALLED), 'two 404s dropped the stall panel');
-      assert.equal(p.has(PROGRESS), false);
-      await p.advance(BACKOFF_POLL_MS * (SIGNED_IN_MISSING_CONFIRMATIONS - 2));
-      assert.ok(p.has(LAPSED), 'the confirmed 404 run did not reach the lapsed panel');
-    },
-  );
-});
-
-test('default props: stalled, lapsed, then one 5xx: the stall panel stays and no progress bar', async () => {
-  await drive(
-    () => ({ body: job('queued') }),
-    async (p) => {
-      await p.advance(QUEUED_STALL_MS + MIN);
-      assert.ok(p.has(STALLED), 'setup: stall panel should be up');
-      p.serve(NF);
-      await p.advance(BACKOFF_POLL_MS * SIGNED_IN_MISSING_CONFIRMATIONS);
-      assert.ok(p.has(LAPSED), 'setup: lapsed panel should be up');
       p.serve(() => ({ status: 500, body: { error_code: 'X' } }));
-      await p.advance(SLOW_POLL_MS);
+      await nextPoll();
       assert.equal(p.has(LAPSED), false, 'lapsed panel left up after a 5xx');
       assert.ok(p.has(STALLED), 'a 5xx after the lapse dropped the stall panel');
       assert.equal(p.has(PROGRESS), false, 'a progress bar over a stalled job');
     },
+    {},
+    NO_SESSION,
   );
 });
 
-test('default props: a new id starts a fresh 404 run, so the old lapsed panel does not carry over', async () => {
-  await drive(NF, async (p) => {
-    await lapse(p);
+test('default props: a new id whose job is gone replaces a finished song with "not available", not its player', async () => {
+  await drive(
+    () => ({ body: job('done') }),
+    async (p) => {
+      assert.ok(p.has(PLAYER), 'setup: player should be up');
+      p.serve(NF);
+      await p.dom.rerender(p.host, React.createElement(JobView, { id: 'job-poll-2' }));
+      await p.settle();
+      await p.advance(NOT_AVAILABLE_RECHECK_MS);
+      assert.ok(p.has(NOT_AVAILABLE), 'no "not available" for the new id');
+      assert.equal(p.has(PLAYER), false, "the previous song's player stayed up over a gone one");
+    },
+    {},
+    LIVE,
+  );
+});
+
+test('default props: "not available" retracts a stale unreachable panel, so a new id\'s first 5xx does not show it', async () => {
+  await drive(
+    NF,
+    async (p) => {
+      for (let i = 1; i < MAX_CONSECUTIVE_FAILURES; i++) await p.advance(BACKOFF_POLL_MS);
+      assert.ok(p.has(UNREACHABLE), 'setup: unreachable panel should be up');
+      p.session(LIVE);
+      await p.advance(SLOW_POLL_MS + NOT_AVAILABLE_RECHECK_MS);
+      assert.ok(p.has(NOT_AVAILABLE), 'setup: not-available panel should be up');
+      p.serve(() => ({ status: 500 }));
+      await p.dom.rerender(p.host, React.createElement(JobView, { id: 'job-poll-2' }));
+      await p.settle();
+      assert.equal(p.has(UNREACHABLE), false, 'one 5xx on a new id brought back the stale unreachable panel');
+    },
+    {},
+    () => ({ status: 503 }),
+  );
+});
+
+test('default props: a probe that answers after the page moved to another id changes nothing', async () => {
+  let release;
+  const held = new Promise((r) => {
+    release = r;
+  });
+  await drive(
+    NF,
+    async (p) => {
+      assert.equal(p.probeCount, 1, 'setup: the probe should be in flight');
+      p.serve(() => ({ body: job('separating', { id: 'job-poll-2' }) }));
+      await p.dom.rerender(p.host, React.createElement(JobView, { id: 'job-poll-2' }));
+      await p.settle();
+      assert.ok(p.has(PROGRESS), 'setup: the new id should show progress');
+      release(LIVE());
+      await p.settle();
+      assert.equal(p.has(NOT_AVAILABLE), false, "the old id's late probe put 'not available' over the new song");
+      assert.ok(p.has(PROGRESS));
+    },
+    {},
+    () => held,
+  );
+});
+
+test('default props: a new id starts fresh, so an old panel does not carry over past its first answer', async () => {
+  await lapsed(async (p) => {
+    p.serve(() => ({ body: job('separating', { id: 'job-poll-2' }) }));
     const at = p.fetchCount;
     await p.dom.rerender(p.host, React.createElement(JobView, { id: 'job-poll-2' }));
     await p.settle();
     assert.equal(p.fetchCount, at + 1, 'the new id was not fetched');
     assert.match(p.fetches.at(-1), /job-poll-2/);
-    assert.equal(p.has(LAPSED), false, 'lapsed panel carried over to a new id after ONE 404');
-    await p.advance(BACKOFF_POLL_MS * (SIGNED_IN_MISSING_CONFIRMATIONS - 1));
-    assert.ok(p.has(LAPSED), 'the new id never reached the lapsed panel');
-    assert.equal(p.dom.find(`${LAPSED} a`).getAttribute('href'), '/login?return_to=%2Fjobs%2Fjob-poll-2');
+    assert.equal(p.has(LAPSED), false, 'lapsed panel carried over to a healthy new id');
+    p.serve(NF);
+    p.session(LIVE);
+    await p.dom.rerender(p.host, React.createElement(JobView, { id: 'job-poll-3' }));
+    await p.settle();
+    await p.advance(NOT_AVAILABLE_RECHECK_MS);
+    assert.ok(p.has(NOT_AVAILABLE), 'setup: not-available panel should be up');
+    p.serve(() => ({ body: job('separating', { id: 'job-poll-4' }) }));
+    await p.dom.rerender(p.host, React.createElement(JobView, { id: 'job-poll-4' }));
+    await p.settle();
+    assert.equal(p.has(NOT_AVAILABLE), false, '"not available" carried over to a healthy new id');
+    assert.ok(p.has(PROGRESS));
   });
 });
 

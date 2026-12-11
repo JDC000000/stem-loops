@@ -50,13 +50,16 @@ import { DEMO_ARTIST, demoForJobId } from '@/lib/demo-catalog';
 import {
   ACTIVE_STALL_MS,
   BACKOFF_POLL_MS,
+  NOT_AVAILABLE_RECHECK_MS,
   POLL_MS,
   QUEUED_STALL_MS,
-  SIGNED_IN_MISSING_CONFIRMATIONS,
+  SESSION_PROBE_URL,
   SLOW_POLL_MS,
   nextPollStep,
   readPoll,
+  readSessionProbe,
   type PollOutcome,
+  type SessionProbe,
   type Stall,
 } from '@/lib/job-poll';
 
@@ -179,14 +182,17 @@ export default function JobView({
   // Bumped when a RATE_LIMITED cooldown ends, so the box asks again instead of staying stale.
   const [retryCheck, setRetryCheck] = useState(0);
   // LAST on purpose (tests seed useState positionally).
-  // Signed-in 404s that stayed 404 (session lapsed, or job gone): see SIGNED_IN_MISSING_CONFIRMATIONS.
+  // A signed-in 404 and the session probe found no session (#800): offer sign-in.
   const [sessionLapsed, setSessionLapsed] = useState(false);
+  // A signed-in 404 with a live session (#800): gone or not yours, never which.
+  const [notAvailable, setNotAvailable] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     let stopped = false;
     let failures = 0;
-    let misses = 0;
+    // #870 N1: the previous step was a re-check of a live-session 404.
+    let rechecked = false;
 
     async function poll() {
       let outcome: PollOutcome;
@@ -196,19 +202,38 @@ export default function JobView({
         outcome = { kind: 'error', status: null };
       }
       if (stopped) return;
-      const step = nextPollStep(outcome, failures, Date.now(), signedIn, misses);
+      // #800: a signed-in 404 is gone / not yours / signed out. Ask the existing session
+      // endpoint which; a signed-out page (demo) has no session to ask about.
+      let session: SessionProbe | undefined;
+      if (outcome.kind === 'missing' && signedIn) {
+        try {
+          session = readSessionProbe(await fetch(SESSION_PROBE_URL, { cache: 'no-store' }));
+        } catch {
+          session = { kind: 'unknown', status: null };
+        }
+        if (stopped) return;
+      }
+      const step = nextPollStep(outcome, failures, Date.now(), signedIn, session, rechecked);
       failures = step.failures;
-      misses = step.misses;
-      // Below the confirmations (any non-404, or a fresh run after a new id / Try again) the panel is down.
-      if (step.misses < SIGNED_IN_MISSING_CONFIRMATIONS) setSessionLapsed(false);
-      // The server just ANSWERED (404), so an earlier "can't get an update" claim is stale.
-      if (step.misses > 0) setTrouble((t) => (t?.kind === 'unreachable' ? null : t));
+      rechecked = step.action === 'recheck';
+      // Any other answer (or a fresh run after a new id / Try again) takes the panel down.
+      if (step.action !== 'sessionLapsed') setSessionLapsed(false);
+      if (step.action !== 'notAvailable') setNotAvailable(false);
+      if (step.action === 'sessionLapsed' || step.action === 'notAvailable' || step.action === 'recheck') {
+        // The server just ANSWERED (404), so an earlier "can't get an update" claim is stale.
+        setTrouble((t) => (t?.kind === 'unreachable' ? null : t));
+      }
       switch (step.action) {
         case 'missing':
           setMissing(true);
           return;
+        case 'notAvailable':
+          // Gone or not this user's: say so at once and stop (nothing will change it).
+          setNotAvailable(true);
+          return;
         case 'recheck':
-          timer.current = setTimeout(poll, BACKOFF_POLL_MS);
+          // Claim nothing yet: the 404 may be the route's own auth call failing for a moment.
+          timer.current = setTimeout(poll, NOT_AVAILABLE_RECHECK_MS);
           return;
         case 'sessionLapsed':
           // SAY SO, DO NOT STOP: the job may still be running behind a lapsed session.
@@ -394,7 +419,7 @@ export default function JobView({
   // the tab order: the "Start a new song" link, the trim note, the deletion
   // time and "Download loops" (Story 6.1: loops live on /loops) moved to its
   // back arrow, ⋯ menu and Song info.
-  if (job && job.status === 'done' && !missing && !(trouble?.kind === 'unreachable' && !TERMINAL.has(job.status))) {
+  if (job && job.status === 'done' && !missing && !notAvailable && !(trouble?.kind === 'unreachable' && !TERMINAL.has(job.status))) {
     const labels = playerLabels(job);
     return (
       <main>
@@ -429,12 +454,23 @@ export default function JobView({
           data-testid="job-session-lapsed"
           style={{ width: '100%', maxWidth: 560, display: 'flex', flexDirection: 'column', gap: 8 }}
         >
-          <h1 style={{ margin: 0, fontSize: 'var(--text-xl)', color: 'var(--text-primary)' }}>We can&apos;t show that job right now.</h1>
+          <h1 style={{ margin: 0, fontSize: 'var(--text-xl)', color: 'var(--text-primary)' }}>You&apos;ve been signed out.</h1>
           <p style={{ margin: 0, color: 'var(--text-muted)' }}>
-            You may have been signed out, or the job may have expired. If you were signed out, your song keeps
-            processing: sign in again to see it.
+            Sign in again to see this song. If it&apos;s still processing, it keeps going while you&apos;re signed out.
           </p>
           <a href={`/login?return_to=${encodeURIComponent(`/jobs/${id}`)}`}>Sign in again</a>
+        </div>
+      ) : notAvailable ? (
+        <div
+          role="alert"
+          data-testid="job-not-available"
+          style={{ width: '100%', maxWidth: 560, display: 'flex', flexDirection: 'column', gap: 8 }}
+        >
+          <h1 style={{ margin: 0, fontSize: 'var(--text-xl)', color: 'var(--text-primary)' }}>This song isn&apos;t available.</h1>
+          <p style={{ margin: 0, color: 'var(--text-muted)' }}>
+            It may have been deleted, or the link may be wrong or for another account.
+          </p>
+          <Link href="/history">Go to your song library</Link>
         </div>
       ) : missing ? (
         <div style={{ width: '100%', maxWidth: 560, display: 'flex', flexDirection: 'column', gap: 8 }}>

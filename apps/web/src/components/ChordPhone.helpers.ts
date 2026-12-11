@@ -16,7 +16,7 @@
 // Lines never cross a section, so every section starts a new line.
 
 import { type OverlayRun, activeRunIndex, displayText, estimateStageLabelPx } from './ChordOverlay.helpers.ts';
-import { type BeatGrid, localBeatSec, partName } from '../lib/play/sections.ts';
+import { type BeatGrid, localBeatSec, sectionName } from '../lib/play/sections.ts';
 import { spellChord } from '../lib/play/notation.ts';
 import { MIN_TAP_PX } from './tapTarget.ts';
 
@@ -143,14 +143,14 @@ function fmtBeats(b: number): string {
 export interface PhoneSection {
   readonly startSec: number;
   readonly endSec: number;
-  /** "Part 3": neutral, by position (D2; same rule as nameRegions in lib/play/sections.ts). */
+  /** "Part 3" by position, or "Chorus" when reliable (same rule as nameRegions: sectionName in lib/play/sections.ts). */
   readonly name: string | null;
 }
 
 
 /** Valid, sorted, non-overlapping, named sections. */
 export function phoneSections(
-  regions: readonly { readonly startSec: number; readonly endSec: number; readonly label?: string }[] | null | undefined,
+  regions: readonly { readonly startSec: number; readonly endSec: number; readonly label?: string; readonly confidence?: number }[] | null | undefined,
   durSec: number,
 ): PhoneSection[] {
   if (!Array.isArray(regions)) return [];
@@ -158,15 +158,15 @@ export function phoneSections(
     .filter((r) => r && Number.isFinite(r.startSec) && Number.isFinite(r.endSec) && r.endSec > r.startSec && r.startSec >= 0 && r.startSec < durSec)
     .slice()
     .sort((a, b) => a.startSec - b.startSec);
-  const out: { startSec: number; endSec: number }[] = [];
+  const out: { startSec: number; endSec: number; label?: string; confidence?: number }[] = [];
   for (const r of ok) {
     const prev = out[out.length - 1];
     if (prev && r.startSec < prev.endSec - 1e-6) continue; // overlap: keep the first
-    out.push({ startSec: r.startSec, endSec: Math.min(r.endSec, durSec) });
+    out.push({ startSec: r.startSec, endSec: Math.min(r.endSec, durSec), label: r.label, confidence: r.confidence });
   }
-  // D2 (Jon 2026-11-21): never the worker's heuristic label ("Chorus" was a
-  // drum-energy guess); "Part N" by position, matching the section strip.
-  return out.map((r, i) => ({ startSec: r.startSec, endSec: r.endSec, name: partName(i) }));
+  // D2 (Jon 2026-11-21): "Part N" by position, matching the section strip; the
+  // worker's label only where it is sure of it (D16 phase B, sectionName).
+  return out.map((r, i) => ({ startSec: r.startSec, endSec: r.endSec, name: sectionName(r, i) }));
 }
 
 // ---------------------------------------------------------------------------
@@ -407,7 +407,7 @@ function sequenceModel(
 export function buildPhoneModel(
   runs: readonly Pick<OverlayRun, 'startSec' | 'endSec' | 'kind'>[],
   grid: BeatGrid | null,
-  regions: readonly { readonly startSec: number; readonly endSec: number; readonly label?: string }[] | null | undefined,
+  regions: readonly { readonly startSec: number; readonly endSec: number; readonly label?: string; readonly confidence?: number }[] | null | undefined,
   durSec: number,
 ): PhoneModel {
   const sections = phoneSections(regions, durSec);

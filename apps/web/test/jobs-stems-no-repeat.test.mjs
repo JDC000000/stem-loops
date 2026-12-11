@@ -42,6 +42,7 @@ const STUBS = {
   '@/lib/db': dataUrl(`
     const client = { query: async (sql, params) => {
       const s = globalThis.__sr;
+      if (/^\\s*SELECT user_id, status FROM jobs WHERE id = \\$1/.test(sql)) return { rows: [], rowCount: 0 };
       if (/^\\s*INSERT INTO jobs/.test(sql)) { s.log.push('INSERT'); s.inserts.push(params); return { rows: [{ id: params[0] }], rowCount: 1 }; }
       throw new Error('unexpected SQL ' + sql);
     } };

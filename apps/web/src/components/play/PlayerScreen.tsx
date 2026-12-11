@@ -210,7 +210,7 @@ export function PlayerScreen(props: ScreenProps) {
 
   // ── sections and the run (P2.1) ────────────────────────────────────────────
   const sections = useMemo(() => sanitizeRegions(rawSections, snapshot.durationSec || undefined), [rawSections, snapshot.durationSec]);
-  // D2: neutral names ("Part 3") + the start time + a cycling colour per section.
+  // D2: neutral names ("Part 3"; the detected name where reliable, D16) + the start time + a cycling colour per section.
   const named = useMemo(() => nameRegions(sections), [sections]);
   const defaultNames = useMemo(() => named.map((n) => n.name), [named]);
   // Phase C C3: custom part names, this device only (lib/play/part-names).
@@ -275,6 +275,15 @@ export function PlayerScreen(props: ScreenProps) {
   const noticeTextRef = useRef<HTMLParagraphElement | null>(null);
   const retryBtnRef = useRef<HTMLButtonElement | null>(null);
   const focusedNotice = useRef<HTMLElement | null>(null);
+  // #814: Transport hands back ITS Play button, so a second player (or any other
+  // `transport-play` on the page) can never be the one that gets focus.
+  const playButtonRef = useRef<HTMLButtonElement | null>(null);
+  // #814: a retry belongs to the song it was pressed on. A new song (set-list
+  // next) ends it like a settle: its load must not move focus.
+  useEffect(() => {
+    retryPending.current = false;
+    focusedNotice.current = null;
+  }, [jobId]);
   const pressRetry = () => {
     retryPending.current = true;
     onRetry?.();
@@ -300,7 +309,7 @@ export function PlayerScreen(props: ScreenProps) {
       return;
     }
     if (phaseKind === 'ready') {
-      const play = document.querySelector<HTMLElement>('[data-testid="transport-play"]');
+      const play = playButtonRef.current;
       if (free && play) play.focus({ preventScroll: true });
     } else if (phaseKind === 'load-error' || phaseKind === 'no-stems' || phaseKind === 'unsupported') {
       const btn = retryBtnRef.current;
@@ -925,6 +934,7 @@ export function PlayerScreen(props: ScreenProps) {
                 loopText={runReadout(names, sections, shown)}
                 loopState={sections.length === 0 ? 'disabled' : shown.on ? 'on' : 'off'}
                 onToggleLoop={onToggleLoop}
+                playButtonRef={playButtonRef}
                 mix={
                   desktop
                     ? null

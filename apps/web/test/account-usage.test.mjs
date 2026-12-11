@@ -4,7 +4,7 @@
 // next job INSERT, so the page must show it as that song will find it), and in the reader's own
 // time zone (the reset instant is a UTC midnight).
 import { test } from 'node:test';
-import assert from 'node:assert/strict';
+import assert from './helpers/dom-assert.mjs';
 import { readFileSync, writeFileSync, mkdirSync, mkdtempSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';

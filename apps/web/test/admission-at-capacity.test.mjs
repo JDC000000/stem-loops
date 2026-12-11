@@ -40,6 +40,7 @@ const dbStub = dataUrl(`
     const s = sql.replace(/\\s+/g, ' ').trim();
     const f = F();
     f.sql.push(s);
+    if (/^SELECT user_id, status FROM jobs WHERE id = \\$1$/.test(s)) return ok([]);
     if (/^SELECT COUNT\\(\\*\\)::int AS count FROM jobs WHERE client_ip_hash = \\$1 AND created_at/.test(s))
       return ok([{ count: f.recent }]);
     if (/^SELECT COUNT\\(\\*\\)::int AS count FROM jobs WHERE status = ANY\\(\\$1\\)$/.test(s)) {

@@ -285,6 +285,37 @@ test('on: "aren’t on sale" only inside a <script> payload is not rendered copy
   });
 });
 
+// R4 (27A) B6, B7: close the mutants R16b and F10; F04 from the R4 notes.
+test('on FAIL: "return_to=/pricing" on a non-sign-in link is not the purchase link (full href, not a substring)', async () => {
+  const p = PRICING_LIVE.replace(LIVE_LINK('Get <!-- -->Studio'), '<a href="/account?return_to=/pricing" class="pr-cta">Get Studio</a>');
+  await withStub(liveRoutes({ '/pricing': [200, {}, p] }), async (base) => {
+    const { results, code } = await runLive(base);
+    assert.equal(code, 1);
+    assert.match(byName(results, 'checkout live').detail, /card\(s\) without .*: "Studio"$/);
+  });
+});
+
+test('on FAIL: a Pro card that exists only inside an HTML comment is not a rendered card', async () => {
+  const pro = card('Pro', `<p>$4.99 CAD</p>${PRO_LIVE}`);
+  assert.ok(PRICING_LIVE.includes(pro));
+  await withStub(liveRoutes({ '/pricing': [200, {}, PRICING_LIVE.replace(pro, `<!--${pro}-->`)] }), async (base) => {
+    const { results, code } = await runLive(base);
+    assert.equal(code, 1);
+    assert.match(byName(results, 'checkout live').detail, /missing: "Pro"$/);
+  });
+});
+
+test('off FAIL: the checkout-off label only in card markup (an attribute), not its text, is not the label', async () => {
+  const p = PRICING_OK.replace(card('Pro', `<p>$4.99 CAD</p>${hidden}`),
+    card('Pro', '<p data-testid="checkout-unavailable" title="' + LABEL + '">Unavailable</p>'));
+  assert.notEqual(p, PRICING_OK);
+  await withStub({ '/pricing': [200, {}, p] }, async (base) => {
+    const { results, code } = await run(base);
+    assert.equal(code, 1);
+    assert.match(byName(results, 'checkout hidden').detail, /label: "Pro"$/);
+  });
+});
+
 test('on: a repriced pack (DB price change) still PASSes: packs are pinned by credit count only', async () => {
   await withStub(liveRoutes({ '/pricing': [200, {}, PRICING_LIVE.replace('60 credits for $12 CAD', '60 credits for $13.50 CAD')] }), async (base) => {
     const { results, code } = await runLive(base);

@@ -894,7 +894,7 @@ def test_j6_the_throttle_is_one_day_on_a_monotonic_clock():
     import time
 
     assert reaper.REPORT_EVERY_SECONDS == DAY
-    assert 50 <= reaper.REPORTED_MAX_KEYS <= 100_000
+    assert reaper.REPORTED_MAX_KEYS == 100_000
     # the real module default (the autouse fixture swaps it only inside tests)
     src = inspect.getsource(reaper)
     assert "_clock: Callable[[], float] = time.monotonic" in src
@@ -1040,3 +1040,100 @@ def test_j6_the_two_sweeps_throttle_separately(monkeypatch, captured, clock):
     reaper._report_refund_retry_error_once("a", "a", Boom("refund"))
     reaper._report_allowance_retry_error_once("a", "a", Boom("allowance"))
     assert [str(e) for e in captured] == ["refund", "allowance"]
+
+
+def test_j6_review_b1_the_cap_is_above_the_bound_expiry_already_allows():
+    """J-6 review B1: eviction at the cap undoes sort-last (an evicted job that still fails
+    sorts first again), so the cap must never be reached in normal operation. Expiry already
+    bounds each map at LIMIT keys per sweep x sweeps per REPORT_EVERY_SECONDS, plus the two
+    batch keys; the cap must sit above that, with room for the extra sweep at worker start."""
+    from worker import consumer
+
+    limit = max(reaper.REFUND_RETRY_LIMIT, reaper.ALLOWANCE_RETRY_LIMIT)
+    sweeps_per_window = reaper.REPORT_EVERY_SECONDS // consumer.REAP_INTERVAL
+    assert (limit, sweeps_per_window) == (50, 1440)  # production values
+    assert limit * (sweeps_per_window + 1) + 2 < reaper.REPORTED_MAX_KEYS  # 72,052
+
+
+class _OrderedConn(_Conn):
+    """A fake that orders and limits candidates like both retry SELECTs do:
+    ORDER BY id = ANY(reported), updated_at DESC, id LIMIT limit.
+    `newest_first` is the candidate ids already in (updated_at DESC, id) order."""
+
+    def __init__(self, newest_first: list[str]):
+        super().__init__([])
+        self.newest_first = newest_first
+
+    async def execute(self, sql, params=None):
+        reported = set(params["reported"])
+        fresh = [i for i in self.newest_first if i not in reported]
+        batch = (fresh + [i for i in self.newest_first if i in reported])[: params["limit"]]
+        return _Cur([(i,) for i in batch])
+
+
+@pytest.mark.parametrize("n_failing", [1050, 3000])  # 1050: just over the old 1000-key cap
+@pytest.mark.parametrize("kind", ["refund", "allowance"])
+def test_j6_review_b1_with_more_failing_jobs_than_the_old_cap_a_healthy_job_is_still_served(
+    monkeypatch, captured, clock, kind, n_failing
+):
+    """More jobs keep failing than the old 1000-key cap, and one healthy owed job is OLDER than
+    all of them (it sorts after every unreported failing job). Real LIMIT (50), real cap, a
+    sweep a minute for two days: the healthy job is refunded / restored as soon as every
+    failing job has been reported once, no key is ever reported twice inside a day, and every
+    failing key is reported again on day two. With the old cap the healthy job was never
+    retried and the 50 newest-evicted keys were reported every sweep."""
+    failing = [f"f{i:05d}" for i in range(n_failing)]
+    pool = [*failing, "healthy"]  # newest first: the healthy job is the oldest candidate
+    served: list[float] = []
+
+    async def work(job_id):
+        if job_id != "healthy":
+            raise Boom(job_id)
+        served.append(clock.now)
+        pool.remove("healthy")  # refunded / restored: it leaves the candidates
+
+    if kind == "refund":
+
+        async def refund(c, job_id):
+            await work(job_id)
+            return True
+
+        _patch(monkeypatch, refund)
+        sweep, reported = reaper._retry_failed_refunds, reaper._refund_retry_reported
+        limit = reaper.REFUND_RETRY_LIMIT
+    else:
+
+        async def restore(c, job_id):
+            await work(job_id)
+            return "allowance"
+
+        _patch_restore(monkeypatch, restore)
+        reported = {}
+        monkeypatch.setattr(reaper, "_allowance_retry_reported", reported)
+        sweep, limit = reaper._retry_failed_restores, reaper.ALLOWANCE_RETRY_LIMIT
+    assert limit == 50
+
+    report_times: dict[str, list[float]] = {}
+    start = clock.now
+
+    async def two_days():
+        max_size = 0
+        for _ in range(2 * 1440):  # two whole days, the last sweep 60 s before day three
+            before = len(captured)
+            await sweep(_OrderedConn(pool))
+            for exc in captured[before:]:
+                report_times.setdefault(str(exc), []).append(clock.now)
+            max_size = max(max_size, len(reported))
+            clock.now += 60
+        return max_size
+
+    max_size = asyncio.run(two_days())
+
+    sweeps_to_report_all = -(-n_failing // limit)
+    assert served == [start + 60 * sweeps_to_report_all]  # retried once, then gone
+    assert set(report_times) == set(failing)  # every failing job reported, nothing else
+    for key, times in report_times.items():
+        assert all(b - a >= DAY for a, b in zip(times, times[1:], strict=False)), key
+        assert len(times) == 2 and times[0] < start + DAY <= times[1], key  # once a day
+    assert len(captured) == 2 * n_failing  # not 50 a sweep
+    assert max_size <= n_failing < reaper.REPORTED_MAX_KEYS

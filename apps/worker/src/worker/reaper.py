@@ -142,14 +142,19 @@ SELECT j.id
 # again). A good SELECT forgets "<select>", a good commit forgets "<commit>". A SELECT that
 # returned fewer rows than its LIMIT saw every candidate, so it also prunes the map to them: a
 # job that left (refunded / restored / out of the window) and later errors again is reported
-# again. A full batch does not prune (the jobs it left out are still candidates). Memory is
-# bounded: expired keys are pruned on every sweep and every report, and the map never holds
-# more than REPORTED_MAX_KEYS keys (the oldest report is dropped first, so in that overflow
-# case a key can be re-reported early, never late and never every sweep).
+# again. A full batch does not prune (the jobs it left out are still candidates).
 # Batch starvation: a recently reported job sorts after every unreported one (then newest first,
 # id as a tie-break), so jobs that keep failing never hold slots a healthy candidate needs.
+# Memory is bounded by expiry: expired keys are pruned on every sweep and every report, and one
+# sweep reports at most its LIMIT job keys plus "<select>" / "<commit>", so a map holds at most
+# LIMIT x (sweeps per REPORT_EVERY_SECONDS) + 2 = 50 x 1440 + 2 = 72,002 keys at the 60 s
+# REAP_INTERVAL (+50 for the sweep at worker start). REPORTED_MAX_KEYS is only a backstop ABOVE
+# that bound (J-6 review B1). At the cap the oldest report is dropped; an evicted job that still
+# fails loses sort-last and is re-reported early, so with more failing jobs than the cap the
+# evicted jobs would refill every batch, cycle, flood Sentry and starve an older healthy owed
+# job. A test pins the cap above the expiry bound so normal operation never reaches it.
 REPORT_EVERY_SECONDS = 24 * 3600
-REPORTED_MAX_KEYS = 1000
+REPORTED_MAX_KEYS = 100_000
 _clock: Callable[[], float] = time.monotonic  # injectable: tests replace it
 _SELECT_KEY = "<select>"
 _COMMIT_KEY = "<commit>"
@@ -167,9 +172,10 @@ def _report_once(
     reported: dict[str, float], event: str, key: str, job_id: str | None, exc: Exception
 ) -> None:
     now = _clock()
-    _prune_reported(reported, now)
-    if key in reported:
-        return
+    at = reported.get(key)
+    if at is not None and now - at < REPORT_EVERY_SECONDS:
+        return  # throttled: O(1), so a sweep of failing jobs never scans the map per job
+    _prune_reported(reported, now)  # drops this key too if its report expired
     while len(reported) >= REPORTED_MAX_KEYS:
         del reported[min(reported, key=reported.__getitem__)]
     reported[key] = now

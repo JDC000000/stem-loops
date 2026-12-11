@@ -132,11 +132,22 @@ test('status sweep 100..599 (excluding 2xx): retried iff 500/502/503/504, else e
   }
 });
 
-test('synchronous send() throw: 1 send, no backoff, not the network/ad-blocker message', async () => {
+test('synchronous send() throw: 1 send, no backoff, the fixed friendly line (never the raw exception text)', async () => {
   const { p, delays } = run(['throw', 200, 200]);
-  await assert.rejects(p, (e) => /InvalidStateError/.test(e.message) && !NETWORK_MSG_RE.test(e.message) && !/ad-blocker/.test(e.message));
+  // RETRO868 N1(b): this used to show "InvalidStateError: bad state" to the user (QW-3 says never).
+  await assert.rejects(p, (e) => e.message === UPLOAD_STORAGE_REJECTED_MSG && !/InvalidStateError/.test(e.message) && !NETWORK_MSG_RE.test(e.message));
   assert.equal(sends, 1);
   assert.deepEqual(delays, []);
+});
+
+test('synchronous send() throw: the raw exception still reaches the console for diagnosis', async () => {
+  const logged = [];
+  console.error = (...a) => logged.push(a);
+  const { p } = run(['throw']);
+  await assert.rejects(p);
+  const entry = logged.find((a) => a[0] === '[upload] PUT failed');
+  assert.ok(entry, 'the raw failure is logged');
+  assert.match(entry[1].error.message, /InvalidStateError: bad state/);
 });
 
 test('network error is retried 3 times, then the network/ad-blocker message', async () => {
@@ -188,6 +199,11 @@ for (const [outcomes, expected, nSends, backoff] of [
   [[403, 'error', 'error'], STORAGE, 1, []], // 4xx: not retried
   [['error', 403, 'error'], STORAGE, 2, [1500]], // net -> 4xx: stops at the 4xx
   [[503, 403, 'error'], STORAGE, 2, [1500]], // 5xx -> 4xx
+  // RETRO868 F11: a retried attempt, then send() throws synchronously. The fixed line either way,
+  // never the raw exception text.
+  [[503, 'throw'], STORAGE, 2, [1500]],
+  [['error', 'throw'], STORAGE, 2, [1500]],
+  [[503, 'error', 'throw'], STORAGE, 3, [1500, 3000]],
 ]) {
   test(`#794 ${outcomes.join(', ')}: ${nSends} send(s), ends with the ${expected} message`, async () => {
     const { p, delays } = run(outcomes);
@@ -197,7 +213,7 @@ for (const [outcomes, expected, nSends, backoff] of [
         assert.notEqual(e.message, UPLOAD_STORAGE_REJECTED_MSG);
       } else {
         assert.equal(e.message, UPLOAD_STORAGE_REJECTED_MSG);
-        assert.doesNotMatch(e.message, /ad-blocker|network|CORS|cloudflare|503|<Error>/i);
+        assert.doesNotMatch(e.message, /ad-blocker|network|CORS|cloudflare|503|<Error>|InvalidStateError/i);
       }
       return true;
     });

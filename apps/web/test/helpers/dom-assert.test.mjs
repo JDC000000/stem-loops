@@ -441,8 +441,12 @@ const assertWiringProblems = (src) => {
  */
 const NODE_ASSERT_ALLOWED = new Set(['test/helpers/dom-assert.test.mjs']);
 
-/** withDom() files in apps/web at the time of writing; the scan must find at least this many. */
-const WITHDOM_FILES_FLOOR = 59;
+/**
+ * withDom() files in apps/web: the scan must find EXACTLY this many. Hand-kept: adding or
+ * removing a withDom file means changing this number in the same PR (RETRO880 M11: a floor
+ * that never rises lets later deletions go unseen).
+ */
+const WITHDOM_FILES_FLOOR = 60;
 
 test('[#813] the node-assert detector catches every spelling, and not the dom-assert import', () => {
   const caught = [
@@ -458,6 +462,7 @@ test('[#813] the node-assert detector catches every spelling, and not the dom-as
     `const assert = require('node:assert/strict');`,
     `const assert = require("assert");`,
     `const { strict: assert } = require('assert');`,
+    'const a = require(`node:assert`);', // RETRO880 M8: the backtick quote of the require route
     "const assert = (await import('node:assert/strict')).default;",
     'const { equal } = await import(`assert`);',
     `const a = await import( "node:assert" );`,
@@ -502,7 +507,7 @@ test('[#813] every withDom() test file imports assert from dom-assert.mjs and re
       if (problems.length) offenders.push(`${rel}: ${problems.join(', ')}`);
     }
   }
-  strict.ok(checked >= WITHDOM_FILES_FLOOR, `the scan found the withDom files (${checked}, floor ${WITHDOM_FILES_FLOOR})`);
+  strict.equal(checked, WITHDOM_FILES_FLOOR, `the scan found ${checked} withDom files, WITHDOM_FILES_FLOOR says ${WITHDOM_FILES_FLOOR}: update the constant if a withDom file was added or removed`);
   strict.deepEqual(allowedSeen, ['test/helpers/dom-assert.test.mjs'], 'the allow-list is still needed');
   strict.deepEqual(offenders, [], 'withDom files must take assert from ./helpers/dom-assert.mjs only');
 });

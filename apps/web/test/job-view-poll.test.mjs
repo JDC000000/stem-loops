@@ -742,6 +742,7 @@ test('retro #870 B1: separating, 404 (live session), separating, separating, don
       assert.equal(p.fetchCount, 2);
       assert.equal(p.probeCount, 1);
       assert.equal(p.has(NOT_AVAILABLE), false, '"not available" on one transient 404 over a running song');
+      assert.equal(p.probeInits[0]?.cache, 'no-store', 'the session probe may be cached');
       await p.advance(NOT_AVAILABLE_RECHECK_MS); // separating again
       assert.equal(p.fetchCount, 3, 'the re-check poll did not run');
       assert.equal(p.has(NOT_AVAILABLE), false);
@@ -823,6 +824,14 @@ test('retro #875 F7: a stall panel survives the re-check of one live 404', async
       p.serve(() => ({ body: job('queued') }));
       await p.advance(NOT_AVAILABLE_RECHECK_MS);
       assert.ok(p.has(STALLED), 'the stall panel did not hold through the re-check');
+      p.serve(NF);
+      const again = p.fetchCount;
+      for (let i = 0; i < 31 && p.fetchCount === again; i++) await p.advance(1000);
+      assert.equal(p.fetchCount, again + 1, 'setup: exactly one more poll');
+      assert.equal(p.has(NOT_AVAILABLE), false, 'the re-check flag survived a stalled step');
+      assert.ok(p.has(STALLED));
+      await p.advance(NOT_AVAILABLE_RECHECK_MS);
+      assert.ok(p.has(NOT_AVAILABLE));
     },
     {},
     LIVE,

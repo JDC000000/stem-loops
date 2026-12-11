@@ -120,9 +120,9 @@ test('terms D6: the return day is named in every switch state, with no figure, a
     assertSays(assert, page, 'The higher Free limit set for the beta ends on 26 December 2026; from then the Free limit is the standard one shown on the pricing page.', tag);
     assert.doesNotMatch(page.textSpaced, /2026-12-14|14 December/, 'the old D6 default is gone');
     assert.match(page.html, /data-testid="terms-free-quota-notice"/, tag);
-    // Paid launch moved to Fri 2026-12-11 (Jon, 2026-12-07).
-    assertSays(assert, page, 'Last updated 11 December 2026', tag);
-    assert.doesNotMatch(page.textSpaced, /10 December 2026/, tag);
+    // Paid launch moved to Sat 2026-12-12 (was Fri 2026-12-11).
+    assertSays(assert, page, 'Last updated 12 December 2026', tag);
+    assert.doesNotMatch(page.textSpaced, /1[01] December 2026/, tag);
   }
   assert.match(read(`src/${TERMS}`), /back on 2026-12-26/, 'the source note records the D6 day');
   assert.doesNotMatch(read(`src/${TERMS}`), /2026-12-14/);

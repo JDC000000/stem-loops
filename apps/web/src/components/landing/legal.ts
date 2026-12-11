@@ -15,10 +15,10 @@ export const FEEDBACK_URL = `${CONTACT_URL}?subject=${encodeURIComponent(FEEDBAC
 // No imports beyond that relative one, so lib/seo (loaded directly by node in tests) can read this.
 import { legalUpdated } from '../../lib/chords-claim.ts';
 
-export const TERMS_UPDATED_ON = '2026-12-11';
-// 2026-12-11: /privacy text changed (#841 sign-in rule; D11 "song" not "job", #837 round 2),
-// shown from the paid launch, the same day as the terms.
-export const PRIVACY_UPDATED_ON = '2026-12-11';
+export const TERMS_UPDATED_ON = '2026-12-12';
+// 2026-12-12: /privacy text changed (#841 sign-in rule; D11 "song" not "job", #837 round 2),
+// shown from the paid launch (moved from Fri 2026-12-11 to Sat 2026-12-12), the same day as the terms.
+export const PRIVACY_UPDATED_ON = '2026-12-12';
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 /** '2026-11-21' -> '21 November 2026'. */

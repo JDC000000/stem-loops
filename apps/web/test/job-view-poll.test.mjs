@@ -165,6 +165,8 @@ let fetches = [];
  */
 let sessionAnswer = () => ({ status: 200 });
 let probes = [];
+/** The `init` each probe was sent with (retro of #870, N2: the probe must not be cached). */
+let probeInits = [];
 /** Virtual milliseconds since mount, for `date` headers that move with the clock. */
 let clockRef = { now: 0 };
 
@@ -172,10 +174,11 @@ const OK_HEADERS = (offsetMs) => ({
   get: (k) => (String(k).toLowerCase() === 'date' ? new Date(SERVER_NOW + offsetMs).toUTCString() : null),
 });
 
-globalThis.fetch = async (url) => {
+globalThis.fetch = async (url, init) => {
   const isProbe = String(url) === SESSION_PROBE_URL;
   const n = (isProbe ? probes : fetches).length + 1;
   (isProbe ? probes : fetches).push(String(url));
+  if (isProbe) probeInits.push(init);
   // Awaited, so a test can hold the session probe open (a Promise answer).
   const a = await (isProbe ? sessionAnswer(n, clockRef.now) : answer(n, clockRef.now));
   if (a instanceof Error) throw a;
@@ -267,6 +270,7 @@ async function drive(serve, body, props = {}, session = () => ({ status: 200 }))
     clockRef = clock.ref;
     fetches = [];
     probes = [];
+    probeInits = [];
     answer = serve;
     sessionAnswer = session;
 
@@ -300,6 +304,9 @@ async function drive(serve, body, props = {}, session = () => ({ status: 200 }))
         },
         get probeCount() {
           return probes.length;
+        },
+        get probeInits() {
+          return probeInits;
         },
         text: () => host.textContent ?? '',
         has: (sel) => dom.find(sel) !== null,
@@ -662,6 +669,8 @@ const notAvailableAfterRecheck = async (p) => {
   await p.advance(1);
   assert.equal(p.fetchCount, 2, 'did not re-check the 404 at NOT_AVAILABLE_RECHECK_MS');
   assert.equal(p.probeCount, 2, 'the second 404 was not probed');
+  // Retro of #870, N2 (F4): the probe is never answered from a cache.
+  for (const init of p.probeInits) assert.equal(init?.cache, 'no-store', 'the session probe may be cached');
   assert.ok(p.has(NOT_AVAILABLE), 'no "not available" panel after the SECOND 404 with a live session');
   const panel = p.dom.find(NOT_AVAILABLE);
   assert.equal(panel.getAttribute('role'), 'alert');
@@ -712,6 +721,127 @@ test('default props, signed in: 404, 500, 404 is two separate re-checks, not "no
       await p.advance(BACKOFF_POLL_MS); // 404 again: only a re-check
       assert.equal(p.fetchCount, 3);
       assert.equal(p.has(NOT_AVAILABLE), false, 'a 5xx between two 404s counted as the re-check');
+      await p.advance(NOT_AVAILABLE_RECHECK_MS);
+      assert.ok(p.has(NOT_AVAILABLE));
+    },
+    {},
+    LIVE,
+  );
+});
+
+// ─── retro of #870 / #875 (fable): the re-check, pinned on every path it touches ──────
+
+test('retro #870 B1: separating, 404 (live session), separating, separating, done: the song arrives, no panel', async () => {
+  // The reviewer's scenario: one transient auth failure on the job poll while the probe
+  // succeeds. Before #875 this showed "This song isn't available" and stopped for good.
+  await drive(
+    (n) => (n === 2 ? NF() : n === 5 ? { body: job('done') } : { body: job('separating') }),
+    async (p) => {
+      assert.ok(p.has(PROGRESS), 'setup: progress should be up');
+      await p.advance(POLL_MS); // the 404, probe 200: a re-check only
+      assert.equal(p.fetchCount, 2);
+      assert.equal(p.probeCount, 1);
+      assert.equal(p.has(NOT_AVAILABLE), false, '"not available" on one transient 404 over a running song');
+      await p.advance(NOT_AVAILABLE_RECHECK_MS); // separating again
+      assert.equal(p.fetchCount, 3, 'the re-check poll did not run');
+      assert.equal(p.has(NOT_AVAILABLE), false);
+      assert.ok(p.has(PROGRESS), 'progress did not come back after the re-check');
+      await p.advance(POLL_MS); // separating
+      await p.advance(POLL_MS); // done
+      assert.equal(p.fetchCount, 5, 'polling stopped before the song finished');
+      assert.ok(p.has(PLAYER), 'the finished song never reached the page');
+      assert.equal(p.has(NOT_AVAILABLE), false);
+      await p.advance(60 * MIN);
+      assert.equal(p.fetchCount, 5, 'a finished song kept polling');
+      assert.equal(p.probeCount, 1, 'probed the session on a healthy poll');
+      assert.equal(p.clock.pending, 0);
+    },
+    {},
+    LIVE,
+  );
+});
+
+test('retro #875 F5: the re-check flag is per run, so a new id during a re-check starts its own', async () => {
+  await drive(
+    NF,
+    async (p) => {
+      assert.equal(p.fetchCount, 1);
+      assert.equal(p.has(NOT_AVAILABLE), false, 'setup: the first 404 is only a re-check');
+      await p.dom.rerender(p.host, React.createElement(JobView, { id: 'job-poll-2' }));
+      await p.settle();
+      assert.equal(p.fetchCount, 2, 'the new id was not fetched');
+      assert.match(p.fetches.at(-1), /job-poll-2/);
+      assert.equal(p.has(NOT_AVAILABLE), false, 'the re-check flag crossed an id change');
+      await p.advance(NOT_AVAILABLE_RECHECK_MS - 1);
+      assert.equal(p.fetchCount, 2, "the old id's re-check timer survived the id change");
+      await p.advance(1);
+      assert.equal(p.fetchCount, 3);
+      assert.match(p.fetches.at(-1), /job-poll-2/);
+      assert.ok(p.has(NOT_AVAILABLE), "no panel after the new id's own re-check");
+    },
+    {},
+    LIVE,
+  );
+});
+
+test('retro #875 F5: "Check again" also starts a fresh re-check', async () => {
+  await drive(
+    () => ({ body: job('queued') }),
+    async (p) => {
+      await p.advance(QUEUED_STALL_MS + MIN);
+      assert.ok(p.has(STALLED), 'setup: stall panel should be up');
+      p.serve(NF);
+      const before = p.fetchCount;
+      for (let i = 0; i < 31 && p.fetchCount === before; i++) await p.advance(1000);
+      assert.equal(p.fetchCount, before + 1, 'setup: exactly one more poll (a live 404: re-check armed)');
+      assert.equal(p.has(NOT_AVAILABLE), false);
+      await p.click(`${STALLED} button`); // "Check again": a new effect run, which polls at once
+      assert.equal(p.fetchCount, before + 2, '"Check again" did not poll');
+      assert.equal(p.has(NOT_AVAILABLE), false, 'the re-check flag crossed "Check again"');
+      await p.advance(NOT_AVAILABLE_RECHECK_MS);
+      assert.equal(p.fetchCount, before + 3);
+      assert.ok(p.has(NOT_AVAILABLE), 'no panel after the new run\'s own re-check');
+    },
+    {},
+    LIVE,
+  );
+});
+
+test('retro #875 F7: a stall panel survives the re-check of one live 404', async () => {
+  await drive(
+    () => ({ body: job('queued') }),
+    async (p) => {
+      await p.advance(QUEUED_STALL_MS + MIN);
+      assert.ok(p.has(STALLED), 'setup: stall panel should be up');
+      p.serve(NF);
+      const before = p.fetchCount;
+      for (let i = 0; i < 31 && p.fetchCount === before; i++) await p.advance(1000);
+      assert.equal(p.fetchCount, before + 1, 'setup: exactly one more poll');
+      assert.equal(p.probeCount, 1);
+      assert.ok(p.has(STALLED), 'the re-check took down the stall panel');
+      assert.equal(p.has(NOT_AVAILABLE), false);
+      p.serve(() => ({ body: job('queued') }));
+      await p.advance(NOT_AVAILABLE_RECHECK_MS);
+      assert.ok(p.has(STALLED), 'the stall panel did not hold through the re-check');
+    },
+    {},
+    LIVE,
+  );
+});
+
+test('retro #875 F12: a lapsed step between two live 404s resets the re-check', async () => {
+  await drive(
+    NF,
+    async (p) => {
+      assert.equal(p.has(NOT_AVAILABLE), false, 'setup: first live 404 is a re-check');
+      p.session(NO_SESSION);
+      await p.advance(NOT_AVAILABLE_RECHECK_MS); // 404, no session
+      assert.ok(p.has(LAPSED), 'setup: lapsed panel should be up');
+      p.session(LIVE);
+      await p.advance(SLOW_POLL_MS); // 404, live again
+      assert.equal(p.fetchCount, 3);
+      assert.equal(p.has(LAPSED), false);
+      assert.equal(p.has(NOT_AVAILABLE), false, 'the re-check flag survived a lapsed step');
       await p.advance(NOT_AVAILABLE_RECHECK_MS);
       assert.ok(p.has(NOT_AVAILABLE));
     },
@@ -806,6 +936,8 @@ test('default props: signing in elsewhere to a GONE job swaps the lapsed panel f
       p.session(LIVE);
       await p.advance(SLOW_POLL_MS);
       assert.equal(p.has(LAPSED), false, 'lapsed panel left up under a live session');
+      // Retro of #875, N1 (F12): the first live 404 after a lapsed stretch is only a re-check.
+      assert.equal(p.has(NOT_AVAILABLE), false, '"not available" on the first live 404 after a lapsed session');
       await p.advance(NOT_AVAILABLE_RECHECK_MS);
       assert.ok(p.has(NOT_AVAILABLE));
       const at = p.fetchCount;
@@ -867,7 +999,11 @@ test('default props: a healthy job, then a 404 with a live session: "not availab
     async (p) => {
       assert.ok(p.has(PROGRESS), 'setup: progress should be up');
       assert.equal(p.probeCount, 0, 'probed the session on a healthy poll');
-      await p.advance(POLL_MS + NOT_AVAILABLE_RECHECK_MS);
+      await p.advance(POLL_MS);
+      // Retro of #875, N3 (F10): the running song stays on screen for the re-check second.
+      assert.ok(p.has(PROGRESS), 'progress dropped during the re-check');
+      assert.equal(p.has(NOT_AVAILABLE), false);
+      await p.advance(NOT_AVAILABLE_RECHECK_MS);
       assert.ok(p.has(NOT_AVAILABLE));
       assert.equal(p.has(PROGRESS), false, 'progress left beside "not available"');
     },
@@ -999,6 +1135,15 @@ test('default props: a new id starts fresh, so an old panel does not carry over 
     await p.settle();
     await p.advance(NOT_AVAILABLE_RECHECK_MS);
     assert.ok(p.has(NOT_AVAILABLE), 'setup: not-available panel should be up');
+    // Retro of #875, N4 (F6): a new id's first live 404 is only a re-check, so the OLD id's
+    // panel must come down for it instead of standing in for the new id's answer.
+    p.serve(NF);
+    await p.dom.rerender(p.host, React.createElement(JobView, { id: 'job-poll-5' }));
+    await p.settle();
+    assert.match(p.fetches.at(-1), /job-poll-5/);
+    assert.equal(p.has(NOT_AVAILABLE), false, "the old panel stayed up during the new id's re-check");
+    await p.advance(NOT_AVAILABLE_RECHECK_MS);
+    assert.ok(p.has(NOT_AVAILABLE), "setup: the new id's own panel after its re-check");
     p.serve(() => ({ body: job('separating', { id: 'job-poll-4' }) }));
     await p.dom.rerender(p.host, React.createElement(JobView, { id: 'job-poll-4' }));
     await p.settle();

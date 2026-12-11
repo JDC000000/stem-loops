@@ -16,7 +16,7 @@
 // Lines never cross a section, so every section starts a new line.
 
 import { type OverlayRun, activeRunIndex, displayText, estimateStageLabelPx } from './ChordOverlay.helpers.ts';
-import { type BeatGrid, localBeatSec, sectionName } from '../lib/play/sections.ts';
+import { type BeatGrid, localBeatSec, sectionNames } from '../lib/play/sections.ts';
 import { spellChord } from '../lib/play/notation.ts';
 import { MIN_TAP_PX } from './tapTarget.ts';
 
@@ -143,7 +143,7 @@ function fmtBeats(b: number): string {
 export interface PhoneSection {
   readonly startSec: number;
   readonly endSec: number;
-  /** "Part 3" by position, or "Chorus" when reliable (same rule as nameRegions: sectionName in lib/play/sections.ts). */
+  /** "Part 3" by position, or "Chorus" when reliable (same rule as nameRegions: sectionNames in lib/play/sections.ts). */
   readonly name: string | null;
 }
 
@@ -165,8 +165,9 @@ export function phoneSections(
     out.push({ startSec: r.startSec, endSec: Math.min(r.endSec, durSec), label: r.label, confidence: r.confidence });
   }
   // D2 (Jon 2026-11-21): "Part N" by position, matching the section strip; the
-  // worker's label only where it is sure of it (D16 phase B, sectionName).
-  return out.map((r, i) => ({ startSec: r.startSec, endSec: r.endSec, name: sectionName(r, i) }));
+  // worker's label only where it is sure of it (D16 phase B), numbered when it repeats (#886, sectionNames).
+  const names = sectionNames(out);
+  return out.map((r, i) => ({ startSec: r.startSec, endSec: r.endSec, name: names[i] }));
 }
 
 // ---------------------------------------------------------------------------

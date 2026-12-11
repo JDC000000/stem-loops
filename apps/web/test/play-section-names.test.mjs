@@ -9,7 +9,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
-  deriveSections, nameRegions, sanitizeRegions, sectionName, reliableSectionName, partName,
+  deriveSections, nameRegions, sanitizeRegions, sectionName, sectionNames, reliableSectionName, partName,
+  runReadout, stripLegend,
   SECTION_NAME_MIN_CONFIDENCE, EDGE_SECTION_NAME_MIN_CONFIDENCE,
 } from '../src/lib/play/sections.ts';
 import { phoneSections } from '../src/components/ChordPhone.helpers.ts';
@@ -212,7 +213,8 @@ test('R11: review #884 F1 song: the uncovered lead-in is "Part 1", never "Bridge
   ];
   const out = deriveSections(r, { durationSec: 200 });
   assert.deepEqual(out[0], { startSec: 0, endSec: 25.264, label: 'bridge' });
-  assert.deepEqual(nameRegions(out).map((n) => n.name), ['Part 1', 'Bridge', 'Bridge', 'Verse', 'Intro']);
+  // #886: the two reliable Bridges are numbered; the uncovered lead-in stays "Part 1".
+  assert.deepEqual(nameRegions(out).map((n) => n.name), ['Part 1', 'Bridge 1', 'Bridge 2', 'Verse', 'Intro']);
 });
 
 test('R11: a row overlapping a region by SNAP_SEC (0.05 s) or less does not score it (R4 float noise)', () => {
@@ -231,4 +233,74 @@ test('sanitizeRegions keeps a region\'s confidence, also when it clamps the end'
   const out = sanitizeRegions([{ startSec: 0, endSec: 50, label: 'chorus', confidence: 0.7 }], 40);
   assert.deepEqual(out, [{ startSec: 0, endSec: 40, label: 'chorus', confidence: 0.7 }]);
   assert.equal(nameRegions(out)[0].name, 'Chorus');
+});
+
+// ─── #886: a repeated detected name is numbered (Jon J-4, 2026-12-11) ───────
+
+const sec = (startSec, label, confidence) => ({ startSec, endSec: startSec + 10, label, confidence });
+
+test('#886: adjacent chunks with the same name are numbered: "Looping Chorus 1 → Chorus 2", spoken "to"', () => {
+  const regions = [sec(0, 'verse', 0.9), sec(10, 'chorus', 0.7), sec(20, 'chorus', 0.7)];
+  const names = nameRegions(regions).map((n) => n.name);
+  assert.deepEqual(names, ['Verse', 'Chorus 1', 'Chorus 2']);
+  const state = { run: { lo: 1, hi: 2 }, on: true };
+  assert.equal(runReadout(names, regions, state), 'Looping Chorus 1 \u2192 Chorus 2 \u00b7 0:10\u20130:30');
+  assert.match(stripLegend(names, state), /Looping Chorus 1 to Chorus 2\./);
+  assert.doesNotMatch(runReadout(names, regions, state), /Chorus \u2192 Chorus/);
+});
+
+test('#886: every occurrence of a repeated name is numbered, adjacent or not, in song order', () => {
+  const regions = [
+    sec(0, 'intro', 0.9), sec(10, 'verse', 0.9), sec(20, 'chorus', 0.9), sec(30, 'verse', 0.9),
+    sec(40, 'chorus', 0.9), sec(50, 'chorus', 0.9), sec(60, 'bridge', 0.9), sec(70, 'outro', 0.9),
+  ];
+  assert.deepEqual(sectionNames(regions), ['Intro', 'Verse 1', 'Chorus 1', 'Verse 2', 'Chorus 2', 'Chorus 3', 'Bridge', 'Outro']);
+  assert.equal(new Set(sectionNames(regions)).size, regions.length, 'no two sections share a name');
+});
+
+test('#886: a name that occurs once stays bare; one reliable + one unreliable chorus is NOT numbered', () => {
+  // Only reliable names count: the second chorus is below the bar, so it is "Part 3" and the first stays "Chorus".
+  assert.deepEqual(sectionNames([sec(0, 'verse', 0.9), sec(10, 'chorus', 0.9), sec(20, 'chorus', 0.59)]), ['Verse', 'Chorus', 'Part 3']);
+  assert.deepEqual(sectionNames([sec(0, 'chorus', 0.9)]), ['Chorus']);
+  assert.deepEqual(sectionNames([]), []);
+});
+
+test('#886: "Part N" is untouched by numbering (by position, never "Part 1 1"), and numbering skips it', () => {
+  const regions = [sec(0, 'chorus'), sec(10, 'chorus', 0.9), sec(20, 'chorus', 0.1), sec(30, 'chorus', 0.9), sec(40, 'verse')];
+  assert.deepEqual(sectionNames(regions), ['Part 1', 'Chorus 1', 'Part 3', 'Chorus 2', 'Part 5']);
+  // All unscored (pre-047 rows): exactly the D2 names.
+  const old = [sec(0, 'chorus'), sec(10, 'chorus'), sec(20, 'chorus')];
+  assert.deepEqual(sectionNames(old), ['Part 1', 'Part 2', 'Part 3']);
+  assert.deepEqual(sectionNames(old), old.map((r, i) => sectionName(r, i)));
+});
+
+test('#886: labels that normalise to the same name are one name ("CHORUS" and " chorus ")', () => {
+  assert.deepEqual(sectionNames([sec(0, 'CHORUS', 0.9), sec(10, ' chorus ', 0.9)]), ['Chorus 1', 'Chorus 2']);
+});
+
+test('#886: different names are counted separately (two choruses and two verses, interleaved)', () => {
+  assert.deepEqual(
+    sectionNames([sec(0, 'verse', 0.9), sec(10, 'chorus', 0.9), sec(20, 'verse', 0.9), sec(30, 'chorus', 0.9)]),
+    ['Verse 1', 'Chorus 1', 'Verse 2', 'Chorus 2'],
+  );
+});
+
+test('#886: nameRegions keeps time and tone when it numbers', () => {
+  const n = nameRegions([sec(0, 'chorus', 0.9), sec(10, 'chorus', 0.9)]);
+  assert.deepEqual(n.map((x) => [x.name, x.time, x.tone]), [['Chorus 1', '0:00', 0], ['Chorus 2', '0:10', 1]]);
+});
+
+test('#886: phoneSections numbers repeats the same way as the strip', () => {
+  const regions = [sec(0, 'verse', 0.9), sec(10, 'chorus', 0.7), sec(20, 'chorus', 0.7), sec(30, 'chorus')];
+  assert.deepEqual(phoneSections(regions, 100).map((s) => s.name), ['Verse', 'Chorus 1', 'Chorus 2', 'Part 4']);
+  assert.deepEqual(phoneSections(regions, 100).map((s) => s.name), nameRegions(regions).map((n) => n.name));
+});
+
+test('#886: R10 split chunks of one chorus read "Chorus 1" and "Chorus 2" end to end', () => {
+  // One long chorus sampled across 0-60 s at 120 bpm is split (R10) into two chunks, both scored.
+  const rows = [0, 10, 20, 30, 40, 50].map((s) => ({ section_label: 'chorus', start_sec: s, end_sec: s + 8, bpm: 120, section_confidence: 0.9 }));
+  const out = deriveSections(rows, { durationSec: 60 });
+  assert.ok(out.length >= 2, `split into ${out.length}`);
+  const names = nameRegions(sanitizeRegions(out, 60)).map((n) => n.name);
+  assert.deepEqual(names, out.map((_, i) => `Chorus ${i + 1}`));
 });

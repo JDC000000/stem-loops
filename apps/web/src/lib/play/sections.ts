@@ -512,7 +512,7 @@ export function formatTime(sec: number): string {
 
 export interface NamedRegion {
   readonly region: LoopRegion;
-  /** "Part 3" by position (D2), or "Chorus" when the worker is sure of it (D16, sectionName). */
+  /** "Part 3" by position (D2), or "Chorus" / "Chorus 2" when the worker is sure of it (D16, #886: sectionNames). */
   readonly name: string;
   /** The section start, "1:50". */
   readonly time: string;
@@ -559,12 +559,36 @@ export function sectionName(region: { readonly label?: string; readonly confiden
 }
 
 /**
+ * Every section's default name, in order (#886, Jon J-4 2026-12-11: "number them").
+ * A detected name that occurs more than once in the song is numbered by
+ * occurrence, "Chorus 1", "Chorus 2", ..., whether or not the repeats are
+ * adjacent, so no two sections share a name ("Looping Chorus 1 to Chorus 2",
+ * never "Chorus to Chorus"). A name that occurs once stays bare ("Bridge").
+ * "Part N" (sectionName's fallback) is already unique and is never renumbered.
+ */
+export function sectionNames(regions: readonly { readonly label?: string; readonly confidence?: number }[]): string[] {
+  const detected = regions.map((r) => reliableSectionName(r));
+  const total = new Map<string, number>();
+  for (const d of detected) if (d !== null) total.set(d, (total.get(d) ?? 0) + 1);
+  const seen = new Map<string, number>();
+  return detected.map((d, i) => {
+    if (d === null) return partName(i);
+    if ((total.get(d) ?? 0) < 2) return d;
+    const k = (seen.get(d) ?? 0) + 1;
+    seen.set(d, k);
+    return `${d} ${k}`;
+  });
+}
+
+/**
  * Default names: "Part 1", "Part 2"... by position (D2, Jon 2026-11-21) plus
  * the start time, except where the worker is sure of the section's label
- * (D16 phase B, sectionName). A custom name (part-names.ts) still replaces it.
+ * (D16 phase B, sectionName), numbered when a name repeats (#886, sectionNames).
+ * A custom name (part-names.ts) still replaces it.
  */
 export function nameRegions(regions: readonly LoopRegion[]): NamedRegion[] {
-  return regions.map((region, i) => ({ region, name: sectionName(region, i), time: formatTime(region.startSec), tone: i % SECTION_TONES }));
+  const names = sectionNames(regions);
+  return regions.map((region, i) => ({ region, name: names[i], time: formatTime(region.startSec), tone: i % SECTION_TONES }));
 }
 
 // ---------------------------------------------------------------------------

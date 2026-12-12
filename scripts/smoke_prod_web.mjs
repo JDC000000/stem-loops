@@ -5,8 +5,8 @@
 // merge: "is production web up, in the expected posture, and serving the expected build?" See
 // scripts/SMOKE-TEST-README.md ("Post-merge production web smoke").
 //
-//   EXPECT_DPL=dpl_... node scripts/smoke_prod_web.mjs     # https://stem-loops.com
-//   EXPECT_DPL=dpl_... SMOKE_BASE_URL=https://www.stem-loops.com node scripts/smoke_prod_web.mjs
+//   SMOKE_CHECKOUT=off EXPECT_DPL=dpl_... node scripts/smoke_prod_web.mjs     # https://stem-loops.com
+//   SMOKE_CHECKOUT=on EXPECT_DPL=dpl_... SMOKE_BASE_URL=https://www.stem-loops.com node scripts/smoke_prod_web.mjs
 // Usable targets are https://stem-loops.com and https://www.stem-loops.com. The script accepts any
 // http(s) origin (normBase does not block *.vercel.app), but Vercel Deployment Protection is ON for
 // stem-loops-web, so a *.vercel.app target fails at the Vercel login redirect. EXPECT_DPL is required
@@ -19,14 +19,22 @@
 // the site is up and consistent, not that it serves the merge commit's build. There is no opt-out.
 // The site exposes no git SHA, so EXPECT_SHA can only SKIP and never replaces EXPECT_DPL.
 //
+// CHECKOUT POSTURE: SMOKE_CHECKOUT=on|off is REQUIRED, with no default (a default would let a
+// launch-day run silently assert the wrong posture). Anything else is a config error (exit 2)
+// before any GET. off = checkout hidden (every paid/pack card shows the checkout-unavailable
+// marker; /terms says paid plans "aren't on sale"). on = checkout live (every paid/pack card
+// carries the signed-out purchase link and no unavailable marker; /terms has the launch copy and
+// no "aren't on sale"). Both modes are GET-only: "on" never POSTs /api/billing/checkout, so it can
+// never start a checkout session.
+//
 // READ-ONLY BY CONSTRUCTION: every request is a GET with no credential, no cookie and no body.
 // No sign-in, no POST, no job creation, no spend. The one helper that talks to the network
 // (get()) has no method parameter.
 //
 // Dependencies: none (global fetch). Node >= 18.
 // Exit codes: 0 all PASS/SKIP (and at least one check ran), 1 any FAIL or zero checks ran,
-// 2 bad configuration (SMOKE_BASE_URL, SMOKE_TIMEOUT_MS or SMOKE_DEADLINE_MS unusable, or EXPECT_DPL
-//   unset, empty or not a dpl_ id).
+// 2 bad configuration (SMOKE_BASE_URL, SMOKE_TIMEOUT_MS or SMOKE_DEADLINE_MS unusable, EXPECT_DPL
+//   unset, empty or not a dpl_ id, or SMOKE_CHECKOUT not exactly 'on' or 'off').
 //
 // Bounds: per-request timeout 15 s (SMOKE_TIMEOUT_MS), overall deadline 100 s
 // (SMOKE_DEADLINE_MS): no request is given longer than what is left of the deadline, and a check
@@ -82,11 +90,17 @@ export const MARKERS = Object.freeze({
   demoBody: 'Loading…',
 });
 
-// Checkout posture (B-8w "P", #453/#455): checkout stays hidden during the beta.
+// Checkout posture. SMOKE_CHECKOUT=off: hidden (B-8w "P", #453/#455; BILLING_CHECKOUT_ENABLED not
+// 'true'). SMOKE_CHECKOUT=on: live (launch, Fri 2026-12-11).
+export const CHECKOUT_MODES = Object.freeze(['on', 'off']);
 export const CHECKOUT = Object.freeze({
-  // lib/billing/checkout-switch.ts:32 CHECKOUT_DISABLED_LABEL, rendered by
-  // app/pricing/page.tsx:218-219 (plan cards) and :262-263 (credit packs).
-  label: 'Coming soon — free during the beta',
+  // Stable markers, not full sentences, so a copy edit does not false-FAIL the smoke (#837 changed
+  // both sentences). A hidden card = the testid + the "Coming soon" prefix of
+  // lib/billing/checkout-switch.ts CHECKOUT_DISABLED_LABEL (the launch gate rollback step also
+  // checks for "Coming soon"), rendered by app/pricing/page.tsx:229 (plan cards) and :273 (packs).
+  labelMarker: 'Coming soon',
+  // The full labels seen so far, for tests and the README: #837 (launch copy) and pre-#837 prod.
+  labels: Object.freeze(['Coming soon — check back later', 'Coming soon — free during the beta']),
   testid: 'data-testid="checkout-unavailable"',
   // app/pricing/page.tsx:183 (plan card, aria-label=display_name) and :257 (pack card). The Free
   // card offers "Start free" (:194-196); EVERY other card must carry the testid + label.
@@ -104,8 +118,27 @@ export const CHECKOUT = Object.freeze({
     '/api/billing/checkout', // app/pricing/page.tsx:211 (BillingButton endpoint prop)
     'Verify you are human to continue to checkout', // components/BillingButton.tsx:169 (hCaptcha)
   ],
-  // app/(landing)/terms/page.tsx:79 (checkout off branch, read at build).
-  termsBeta: 'aren’t on sale during the beta',
+  // /terms checkout-off sentence (read at build): lib/pricing-copy.ts termsPaidSentences() after
+  // #837 ("aren’t on sale right now"), app/(landing)/terms/page.tsx before it ("aren’t on sale
+  // during the beta"). Only the shared stem is matched, so both builds PASS.
+  termsCheckoutOff: 'aren’t on sale',
+  termsSentences: Object.freeze(['aren’t on sale right now', 'aren’t on sale during the beta']),
+  // --- on (live). The signed-out purchase link, a route, not copy: app/pricing/page.tsx:233 (plan
+  // card sign-in CTA, planCta kind 'sign-in') and :256 (credit-pack card). Every paid/pack card must
+  // carry it and none may carry `testid`.
+  liveHref: 'href="/login?return_to=/pricing"',
+  // The cards that MUST be present (and live) in "on" mode, by their stable aria-labels in
+  // app/pricing/page.tsx: plan cards are `aria-label={p.display_name}` (:194; 'Pro', 'Studio' in
+  // public.plans and PLANS_FALLBACK :51-52), pack cards `${c.credits} credits for ${priceCad(..)}`
+  // (:248; credits 20/60/180 in migration 020 and CREDIT_PACKS_FALLBACK :61-63). Packs are matched
+  // on the credit count only, so a DB price change does not break the smoke.
+  livePlans: Object.freeze(['Pro', 'Studio']),
+  livePackCredits: Object.freeze([20, 60, 180]),
+  // /terms launch copy (D3, #837): lib/pricing-copy.ts termsPaidSentences() ends every branch with
+  // "...in Canadian dollars, and include tax."; pre-#837 /terms has no tax wording. With
+  // termsCheckoutOff ABSENT this is the checkout-on branch of the launch build (/terms is static:
+  // flipping BILLING_CHECKOUT_ENABLED without a redeploy leaves "aren't on sale" and FAILs here).
+  termsLaunch: 'include tax',
 });
 
 // Private APIs that a signed-out GET must refuse. (GET /api/jobs and GET /api/users/me have no
@@ -169,6 +202,8 @@ export async function runSmoke({
   log = console.log,
   // Test seam: the check list. Production always runs the full list (null).
   only = null,
+  // 'on' | 'off', required, no default (see the header).
+  checkout = process.env.SMOKE_CHECKOUT,
 } = {}) {
   const results = [];
   const configError = (why) => {
@@ -182,9 +217,13 @@ export async function runSmoke({
     return configError(`SMOKE_TIMEOUT_MS must be an integer 1..${MAX_TIMEOUT_MS}`);
   if (!Number.isInteger(deadlineMs) || deadlineMs < 1 || deadlineMs > MAX_DEADLINE_MS)
     return configError(`SMOKE_DEADLINE_MS must be an integer 1..${MAX_DEADLINE_MS}`);
-  // Last config check, so a bad URL or bound is still named first. No opt-out (audit F-V1 i).
+  // After the URL and bound checks, so a bad URL or bound is still named first (SMOKE_CHECKOUT is checked last). No opt-out (audit F-V1 i).
   if (!expectDpl)
     return configError('EXPECT_DPL is required: set it to the Vercel deployment id (dpl_...) of the merge commit (SMOKE-TEST-README.md, step 2)');
+  // The value is not echoed either (it came from the environment).
+  if (!CHECKOUT_MODES.includes(checkout))
+    return configError("SMOKE_CHECKOUT is required: 'on' (checkout live, from launch) or 'off' (checkout hidden); there is no default (SMOKE-TEST-README.md, step 3)");
+  const live = checkout === 'on';
   // `only` is a list of check-name prefixes (tests only; no env var reaches it).
   const want = (name) => !only || only.some((o) => name.startsWith(o));
   const t0 = Date.now();
@@ -248,7 +287,7 @@ export async function runSmoke({
     }
   }
 
-  log(`stem-loops production web smoke (read-only GETs)\n  target: ${base}\n  expect: ${expectDpl}${expectSha ? ` / sha ${clean(expectSha)}` : ''}\n`);
+  log(`stem-loops production web smoke (read-only GETs)\n  target: ${base}\n  expect: ${expectDpl}${expectSha ? ` / sha ${clean(expectSha)}` : ''}\n  checkout: ${checkout} (${live ? 'live' : 'hidden'})\n`);
 
   // Every HTML page's deployment id(s), for the build-identity check.
   const builds = []; // { path, dpls: string[], buildId }
@@ -262,7 +301,8 @@ export async function runSmoke({
   // `title` is matched in the raw HTML; every `body` marker must be in the RENDERED markup (comments
   // and <script> payloads removed), so a marker that only survives inside the RSC payload, or a
   // right <title> over an error body, FAILs.
-  const page = (name, path, title, body, keep) =>
+  // `absent`: markers that must NOT be in the rendered markup.
+  const page = (name, path, title, body, keep, absent = []) =>
     want(name) && check(name, async () => {
       must(body.length > 0, 'internal: a page check needs a body marker');
       const r = await getHtml(path);
@@ -271,8 +311,10 @@ export async function runSmoke({
       const vis = visibleHtml(r.text);
       const missing = [...(r.text.includes(title) ? [] : [title]), ...body.filter((m) => !vis.includes(m))];
       must(!missing.length, `GET ${path}: 200 but missing marker(s): ${missing.map((m) => JSON.stringify(m)).join(', ')}`);
+      const present = absent.filter((m) => vis.includes(m));
+      must(!present.length, `GET ${path}: 200 but has marker(s) it must not: ${present.map((m) => JSON.stringify(m)).join(', ')}`);
       if (keep) keep(r);
-      return `200, title + ${body.length} body marker(s)`;
+      return `200, title + ${body.length} body marker(s)${absent.length ? `, none of ${absent.length} forbidden` : ''}`;
     });
 
   await page('home /', '/', MARKERS.homeTitle, MARKERS.homeH1, (r) => { homeRes = r; });
@@ -302,29 +344,51 @@ export async function runSmoke({
     return '200, title + h1, no degraded banner';
   });
 
-  if (want('checkout hidden (/pricing)')) await check('checkout hidden (/pricing)', async () => {
+  const pricingCards = (raw) =>
+    [...visibleHtml(raw).matchAll(/<section\b[^>]*\baria-label="([^"]+)"[^>]*>([\s\S]*?)<\/section>/g)]
+      .map((m) => ({ label: decode(m[1]), body: m[2] }))
+      .filter((c) => c.label !== CHECKOUT.freeCard);
+  const names = (cs) => cs.map((c) => JSON.stringify(c.label)).join(', ');
+
+  if (live && want('checkout live (/pricing)')) await check('checkout live (/pricing)', async () => {
+    must(pricing, '/pricing not fetched');
+    const raw = pricing.text;
+    const cards = pricingCards(raw);
+    must(cards.length > 0, 'no paid plan or credit-pack card found');
+    const absentCards = [
+      ...CHECKOUT.livePlans.filter((n) => !cards.some((c) => c.label === n)),
+      ...CHECKOUT.livePackCredits.map((n) => `${n} credits for `).filter((pre) => !cards.some((c) => c.label.startsWith(pre))).map((pre) => `${pre}…`),
+    ];
+    must(!absentCards.length, `expected card(s) missing: ${absentCards.map((x) => JSON.stringify(x)).join(', ')}`);
+    const shut = cards.filter((c) => c.body.includes(CHECKOUT.testid) || !c.body.includes(CHECKOUT.liveHref));
+    must(!shut.length, `card(s) without ${CHECKOUT.liveHref} or still ${CHECKOUT.testid}: ${names(shut)}`);
+    must(!visibleHtml(raw).includes(CHECKOUT.testid), `${CHECKOUT.testid} still on the page (checkout not live)`);
+    return `live purchase link on all ${cards.length} paid/pack card(s) (Pro, Studio, 3 packs present); no unavailable marker (GET only, no checkout started)`;
+  });
+
+  if (!live && want('checkout hidden (/pricing)')) await check('checkout hidden (/pricing)', async () => {
     must(pricing, '/pricing not fetched');
     const raw = pricing.text;
     const t = textOf(raw);
-    const cards = [...visibleHtml(raw).matchAll(/<section\b[^>]*\baria-label="([^"]+)"[^>]*>([\s\S]*?)<\/section>/g)]
-      .map((m) => ({ label: decode(m[1]), body: m[2] }))
-      .filter((c) => c.label !== CHECKOUT.freeCard);
-    must(t.includes(CHECKOUT.label), `missing beta label ${JSON.stringify(CHECKOUT.label)}`);
+    const cards = pricingCards(raw);
+    must(t.includes(CHECKOUT.labelMarker), `missing checkout-off label ${JSON.stringify(CHECKOUT.labelMarker)}`);
     must(cards.length > 0, 'no paid plan or credit-pack card found');
-    const open = cards.filter((c) => !c.body.includes(CHECKOUT.testid) || !textOf(c.body).includes(CHECKOUT.label));
-    must(!open.length, `card(s) without ${CHECKOUT.testid} + label: ${open.map((c) => JSON.stringify(c.label)).join(', ')}`);
+    const open = cards.filter((c) => !c.body.includes(CHECKOUT.testid) || !textOf(c.body).includes(CHECKOUT.labelMarker));
+    must(!open.length, `card(s) without ${CHECKOUT.testid} + label: ${names(open)}`);
     const n = cards.length;
     const seen = [
       ...CHECKOUT.forbiddenText.filter((s) => t.includes(s)),
       ...CHECKOUT.forbiddenRaw.filter((s) => raw.includes(s)),
     ];
     must(!seen.length, `checkout-enabled markup present: ${seen.map((s) => JSON.stringify(s)).join(', ')}`);
-    return `beta label on all ${n} paid/pack card(s); none of ${CHECKOUT.forbiddenText.length + CHECKOUT.forbiddenRaw.length} buy markers`;
+    return `checkout-off label on all ${n} paid/pack card(s); none of ${CHECKOUT.forbiddenText.length + CHECKOUT.forbiddenRaw.length} buy markers`;
   });
 
   await page('login /login', '/login', MARKERS.loginTitle, [MARKERS.loginGoogle]);
   await page('help /help', '/help', MARKERS.helpTitle, [MARKERS.helpH1]);
-  await page('terms /terms', '/terms', MARKERS.termsTitle, [MARKERS.termsH1, CHECKOUT.termsBeta]);
+  await page('terms /terms', '/terms', MARKERS.termsTitle,
+    live ? [MARKERS.termsH1, CHECKOUT.termsLaunch] : [MARKERS.termsH1, CHECKOUT.termsCheckoutOff],
+    null, live ? [CHECKOUT.termsCheckoutOff] : []);
   await page('privacy /privacy', '/privacy', MARKERS.privacyTitle, [MARKERS.privacyH1]);
 
   let demos = [];

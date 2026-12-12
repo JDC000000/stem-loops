@@ -317,14 +317,15 @@ test('defaultWait: resolves after the timer fires and removes its abort listener
 // ── wiring: the REAL JobView.tsx ─────────────────────────────────────────────
 const reactShim = put(
   'react-shim.mjs',
-  `export const log = { seeds: [], effects: [], sets: [] }; let cursor = 0;
-   export function __reset(seeds) { log.seeds = seeds; log.effects = []; log.sets = []; cursor = 0; }
+  `export const log = { seeds: [], effects: [], sets: [] }; let cursor = 0; let refs = []; let refCursor = 0;
+   // keepRefs: the next render is the SAME component instance re-rendering (its refs persist).
+   export function __reset(seeds, keepRefs = false) { log.seeds = seeds; log.effects = []; log.sets = []; cursor = 0; refCursor = 0; if (!keepRefs) refs = []; }
    export function useState(initial) {
      const i = cursor++;
      const v = i < log.seeds.length && log.seeds[i] !== undefined ? log.seeds[i] : (typeof initial === 'function' ? initial() : initial);
      return [v, (x) => log.sets.push([i, x])];
    }
-   export function useRef(initial) { return { current: initial }; }
+   export function useRef(initial) { const i = refCursor++; if (!refs[i]) refs[i] = { current: initial }; return refs[i]; }
    export function useEffect(fn, deps) { log.effects.push({ fn, deps }); }
    export function useMemo(fn) { return fn(); }
    export function useCallback(fn) { return fn; }`,
@@ -409,11 +410,13 @@ test('wiring: the loader answer is applied as retryInfo', async () => {
   assert.deepEqual(retrySets(), [[4, ELIGIBLE]]);
 });
 
-test('wiring: a null answer (tries ran out / 404) sets nothing', async () => {
+// #778: a null answer used to set nothing, which left the processing phase's stale `none` on
+// screen. It now ends the wait with null, so the box shows "Start a new song" (and only that).
+test('wiring: a null answer (tries ran out / 404) ends the wait with null', async () => {
   mount(LINK_FAILED);
   stub.calls[0].resolve(null);
   await tick();
-  assert.deepEqual(retrySets(), []);
+  assert.deepEqual(retrySets(), [[4, null]]);
 });
 
 test('wiring: cleanup aborts the loader and a late answer is not applied', async () => {
@@ -424,6 +427,41 @@ test('wiring: cleanup aborts the loader and a late answer is not applied', async
   stub.calls[0].resolve(ELIGIBLE);
   await tick();
   assert.deepEqual(retrySets(), []);
+});
+
+// Review round 1 (27B, fable B1): without the cleanup's clearTimeout(cap), the processing
+// phase's cap outlives the flip and ends the FAILED phase's wait early (the #778 flash).
+test('wiring: cleanup cancels the pending cap, so an old phase\'s cap cannot end the next phase\'s wait', () => {
+  const origS = globalThis.setTimeout, origC = globalThis.clearTimeout;
+  const made = [], cleared = [];
+  stub.calls.length = 0;
+  shim.__reset([{ ...LINK_FAILED, status: 'separating', error_code: null }]);
+  renderToStaticMarkup(React.createElement(JobView, { id: 'j1' }));
+  globalThis.setTimeout = (fn, ms) => { made.push({ id: 1000 + made.length, ms }); return 1000 + made.length - 1; };
+  globalThis.clearTimeout = (id) => { cleared.push(id); };
+  const origF = globalThis.fetch; globalThis.fetch = () => new Promise(() => {});
+  try {
+    const cleanups = shim.log.effects.map((e) => e.fn()).filter((c) => typeof c === 'function');
+    const cap = made.find((t) => t.ms === 15_000);
+    assert.ok(cap, 'the cap timer was set');
+    cleanups.forEach((c) => c());
+    assert.ok(cleared.includes(cap.id), 'cleanup did not cancel the cap');
+  } finally { globalThis.setTimeout = origS; globalThis.clearTimeout = origC; globalThis.fetch = origF; }
+});
+
+// #778: the processing phase's read can answer AFTER the job flipped to failed but BEFORE the
+// old effect's cleanup aborts it (React runs passive cleanups after paint). That stale answer
+// (`none` while processing) must not land on the failed box.
+test('wiring: an answer for the processing phase that lands after the flip to failed is dropped', async () => {
+  mount({ ...LINK_FAILED, status: 'separating', error_code: null });
+  const first = stub.calls[0];
+  assert.equal(first.opts.signal.aborted, false);
+  // Same component re-renders with the job failed; the old effect has NOT been cleaned up yet.
+  shim.__reset([LINK_FAILED], true);
+  renderToStaticMarkup(React.createElement(JobView, { id: 'j1' }));
+  first.resolve({ action: 'none' });
+  await tick();
+  assert.deepEqual(retrySets(), [], 'the stale processing-phase answer was applied to the failed box');
 });
 
 test('wiring: no loader call for an upload job or a signed-out viewer', () => {

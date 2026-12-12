@@ -319,3 +319,32 @@ test('#778: the processing phase\'s cap is cancelled at the flip, so it cannot e
     assert.equal(dom.find('[data-testid="job-retry-pending"]'), null);
   });
 });
+
+// Review round 1 (27B): the retry key holds the id too. If the same JobView is given another id
+// (a client navigation that keeps the instance), the previous job's facts must not stay on the
+// failed box: they would offer "Try this song again" for the new id on the old job's word.
+test('#778: a new id on the same JobView drops the previous job\'s retry facts and waits for its own', async () => {
+  await withDom(async (dom) => {
+    const ID2 = '33333333-3333-4333-8333-333333333333';
+    const held = deferred();
+    current = {
+      calls: [],
+      serve: (url) => {
+        if (url.endsWith(`/${ID}/retry`)) return res(200, { action: 'eligible', retries_left: 2, charge: 'free', retry_of: null });
+        if (url.endsWith(`/${ID2}/retry`)) return held.promise;
+        if (url.includes(ID2)) return res(200, { ...JOB, id: ID2, updated_at: new Date().toISOString() });
+        return res(200, { ...JOB, updated_at: new Date().toISOString() });
+      },
+    };
+    const host = await dom.mount(React.createElement(JobView, { id: ID }));
+    assert.ok(await waitFor(dom, '[data-testid="job-retry"]'), 'the first job offers its retry');
+    await dom.rerender(host, React.createElement(JobView, { id: ID2 }));
+    assert.ok(dom.find('[data-testid="job-retry-pending"]'), 'the new id waits for its own facts');
+    assert.equal(dom.find('[data-testid="job-retry"]'), null, 'no retry offered on the previous job\'s facts');
+    await dom.act(() => sleep(100));
+    assert.ok(current.calls.some((c) => c === `GET /api/jobs/${ID2}/retry`), 'the new id asked for its facts');
+    assert.equal(dom.find('[data-testid="job-retry"]'), null);
+    await dom.act(async () => { held.resolve(res(200, { action: 'eligible', retries_left: 1, charge: 'free', retry_of: null })); await sleep(0); });
+    assert.ok(await waitFor(dom, '[data-testid="job-retry"]'), 'then the new id\'s own answer');
+  });
+});

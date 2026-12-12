@@ -89,6 +89,7 @@ test('a successful submit posts the password then navigates to exactly /account?
   assert.deepEqual(r.assigned, ['/account?flash=password_updated']);
   assert.equal(r.alert, null);
   assert.match(r.status, /Password updated/);
+  assert.deepEqual(r.button, { text: 'Saved', disabled: true });
 });
 
 test('a non-ok response shows its message and does not navigate', async () => {
@@ -127,6 +128,133 @@ test('a thrown fetch shows an error and does not navigate', async () => {
   assert.deepEqual(r.assigned, []);
   assert.ok(r.alert, 'an error is shown');
   assert.deepEqual(r.button, { text: 'Set new password', disabled: false });
+});
+
+/**
+ * Drive ONE mounted form through several submits (#887): each step sets the two fields and
+ * submits, and the screen is read after it. Fields are set natively, as the user would type them.
+ */
+async function submitTwice(steps, fetchImpls) {
+  const out = { assigned: [], screens: [] };
+  await withDom(async (dom) => {
+    Object.defineProperty(dom.window.location, 'assign', { configurable: true, value: (u) => { out.assigned.push(u); } });
+    const realFetch = globalThis.fetch;
+    let i = 0;
+    globalThis.fetch = async (...a) => fetchImpls[i++](...a);
+    try {
+      await dom.mount(React.createElement(Form));
+      const [pw, cf] = dom.findAll('input[type="password"]');
+      for (const { password, confirm } of steps) {
+        await dom.act(async () => { setNativeValue(pw, password); setNativeValue(cf, confirm); });
+        await dom.act(async () => {
+          dom.find('form').dispatchEvent(new dom.window.Event('submit', { bubbles: true, cancelable: true }));
+        });
+        out.screens.push({
+          alerts: dom.findAll('[role="alert"]').map((n) => n.textContent),
+          status: dom.find('[role="status"]')?.textContent ?? null,
+        });
+      }
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  });
+  return out;
+}
+
+test('#887 a server error from the first try is gone once the second try succeeds', async () => {
+  const r = await submitTwice(
+    [{ password: GOOD, confirm: GOOD }, { password: GOOD, confirm: GOOD }],
+    [async () => ({ ok: false, status: 400, json: async () => ({ message: 'Link expired.' }) }), ok],
+  );
+  assert.deepEqual(r.screens[0].alerts, ['Link expired.'], 'harness: the first try shows its error');
+  assert.deepEqual(r.screens[1].alerts, [], 'the stale error is still on screen after a successful retry');
+  assert.match(r.screens[1].status, /Password updated/, 'the success line only shows when no error is held');
+  assert.deepEqual(r.assigned, ['/account?flash=password_updated']);
+});
+
+test('#887 a "passwords do not match" error is gone once the corrected form is submitted', async () => {
+  const r = await submitTwice(
+    [{ password: GOOD, confirm: 'another horse 9' }, { password: GOOD, confirm: GOOD }],
+    [ok],
+  );
+  assert.deepEqual(r.screens[0].alerts, ["Passwords don't match."], 'harness: the mismatch is shown first');
+  assert.deepEqual(r.screens[1].alerts, [], 'the stale mismatch is still on screen after the corrected submit');
+  assert.match(r.screens[1].status, /Password updated/);
+});
+
+test('#887 a rules error is replaced, not stacked, by the next try failing on the server', async () => {
+  const r = await submitTwice(
+    [{ password: 'short1', confirm: 'short1' }, { password: GOOD, confirm: GOOD }],
+    [async () => ({ ok: false, status: 400, json: async () => ({ message: 'Link expired.' }) })],
+  );
+  assert.match(r.screens[0].alerts[0], /at least 10 characters/);
+  assert.deepEqual(r.screens[1].alerts, ['Link expired.']);
+});
+
+test('#887 an offline error from the first try is gone once the second try succeeds', async () => {
+  const r = await submitTwice(
+    [{ password: GOOD, confirm: GOOD }, { password: GOOD, confirm: GOOD }],
+    [async () => { throw new TypeError('Failed to fetch'); }, ok],
+  );
+  assert.equal(r.screens[0].alerts.length, 1, 'harness: the offline error is shown first');
+  assert.deepEqual(r.screens[1].alerts, []);
+  assert.deepEqual(r.assigned, ['/account?flash=password_updated']);
+});
+
+test('#887 while the request is in flight the button says Saving and is disabled; after a failure it is back', async () => {
+  let release;
+  const out = { during: null, after: null };
+  await withDom(async (dom) => {
+    Object.defineProperty(dom.window.location, 'assign', { configurable: true, value: () => {} });
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = () => new Promise((r) => { release = () => r({ ok: false, status: 400, json: async () => ({ message: 'Link expired.' }) }); });
+    try {
+      await dom.mount(React.createElement(Form));
+      const [pw, cf] = dom.findAll('input[type="password"]');
+      await dom.act(async () => { setNativeValue(pw, GOOD); setNativeValue(cf, GOOD); });
+      await dom.act(async () => {
+        dom.find('form').dispatchEvent(new dom.window.Event('submit', { bubbles: true, cancelable: true }));
+      });
+      const b = dom.find('button[type="submit"]');
+      out.during = { text: b.textContent, disabled: b.disabled };
+      await dom.act(async () => { release(); });
+      const a = dom.find('button[type="submit"]');
+      out.after = { text: a.textContent, disabled: a.disabled };
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  });
+  assert.deepEqual(out.during, { text: 'Saving…', disabled: true });
+  assert.deepEqual(out.after, { text: 'Set new password', disabled: false });
+});
+
+test('#887 the old error is gone while the unedited retry is still in flight', async () => {
+  let release; let n = 0;
+  const out = { first: null, during: null };
+  await withDom(async (dom) => {
+    Object.defineProperty(dom.window.location, 'assign', { configurable: true, value: () => {} });
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = () => (n++ === 0
+      ? Promise.resolve({ ok: false, status: 400, json: async () => ({ message: 'Link expired.' }) })
+      : new Promise((r) => { release = () => r({ ok: false, status: 400, json: async () => ({ message: 'Link expired.' }) }); }));
+    try {
+      await dom.mount(React.createElement(Form));
+      const [pw, cf] = dom.findAll('input[type="password"]');
+      await dom.act(async () => { setNativeValue(pw, GOOD); setNativeValue(cf, GOOD); });
+      const submit = () => dom.act(async () => {
+        dom.find('form').dispatchEvent(new dom.window.Event('submit', { bubbles: true, cancelable: true }));
+      });
+      await submit();
+      out.first = dom.findAll('[role="alert"]').map((x) => x.textContent);
+      await submit();
+      out.during = dom.findAll('[role="alert"]').map((x) => x.textContent);
+      await dom.act(async () => { release(); });
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  });
+  assert.deepEqual(out.first, ['Link expired.'], 'harness: the first try shows its error');
+  assert.deepEqual(out.during, [], 'the old error is still on screen while the retry is in flight');
 });
 
 /** Mount FlashBanner at `url`; returns what shows and what replaceState was told. */

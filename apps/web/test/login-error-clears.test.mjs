@@ -9,6 +9,9 @@ import { test } from 'node:test';
 import assert from './helpers/dom-assert.mjs';
 import { withDom } from './helpers/dom.mjs';
 import { loadLoginFormComponent } from './helpers/render-login-form.mjs';
+import { AUTH_BAD_CREDENTIALS, AUTH_NOT_CONFIRMED, LOGIN_ERROR_COPY } from '../src/lib/auth/login-errors.ts';
+import { MAGIC_LINK_SENT } from '../src/lib/auth/magic-link.ts';
+import { rememberEmail } from '../src/lib/auth/remembered-email.ts';
 
 const { React, Form } = await loadLoginFormComponent();
 function typeInto(input, value) {
@@ -44,3 +47,271 @@ for (const field of ['input[type="email"]', 'input[autocomplete="new-password"]'
     }
   });
 }
+
+// ─── #887: run() starts every action from a clean screen ───────────────────────────────────
+//
+// run() resets error, notice, the Sign in offer, the link-failed note and the resend offer before
+// the action starts. Removing any one of those resets must show up on screen, so each is pinned
+// by a retry that does NOT edit a field (editing goes through clearError and would hide the gap).
+
+const BAD_CREDS = { name: 'AuthApiError', code: 'invalid_credentials', status: 400 };
+const NOT_CONFIRMED = { name: 'AuthApiError', code: 'email_not_confirmed', status: 400 };
+const tick = () => new Promise((r) => setTimeout(r, 0));
+const statuses = (dom) => dom.findAll('[role="status"]').map((n) => n.textContent).filter((t) => !/bot check/.test(t));
+const byText = (dom, text) => dom.findAll('button').find((b) => b.textContent === text);
+const click = (dom, el) => dom.act(async () => { el.click(); await tick(); });
+async function submitForm(dom) {
+  await dom.act(async () => {
+    const form = dom.find('form');
+    form.dispatchEvent(new form.ownerDocument.defaultView.Event('submit', { bubbles: true, cancelable: true }));
+    await tick();
+  });
+}
+async function fillSignIn(dom, email = 'jon@example.com') {
+  await dom.act(async () => { dom.find('[data-testid="login-email-toggle"]').click(); });
+  await dom.act(async () => { typeInto(dom.find('input[type="email"]'), email); });
+  await dom.act(async () => { typeInto(dom.find('input[type="password"]'), 'correct-horse-9'); });
+}
+/** Script the sign-in call: each entry is what signInWithPassword resolves with, in order. */
+function scriptPassword(...replies) {
+  const calls = [];
+  globalThis.__loginStub = { ...globalThis.__loginStub, password: async (...a) => { calls.push(a); return replies[Math.min(calls.length, replies.length) - 1]; } };
+  return calls;
+}
+
+test('#887 a sign-in error is gone once the next, unedited attempt succeeds', async () => {
+  scriptPassword({ data: null, error: BAD_CREDS }, { data: {}, error: null });
+  try {
+    await withDom(async (dom) => {
+      const assigned = [];
+      Object.defineProperty(dom.window.location, 'assign', { configurable: true, value: (u) => { assigned.push(u); } });
+      await dom.mount(React.createElement(Form, {}));
+      await fillSignIn(dom);
+      await submitForm(dom);
+      assert.deepEqual(alerts(dom), [AUTH_BAD_CREDENTIALS], 'harness: the first attempt shows its error');
+      await submitForm(dom);
+      assert.deepEqual(alerts(dom), [], 'the stale error is still on screen after a successful retry');
+      assert.deepEqual(assigned, ['/account'], 'harness: the retry did sign in');
+    });
+  } finally {
+    delete globalThis.__loginStub;
+  }
+});
+
+test('#887 a sign-in error is gone once the one-time link is sent, and the notice replaces it', async () => {
+  scriptPassword({ data: null, error: BAD_CREDS });
+  globalThis.__loginStub.otp = async () => ({ error: null });
+  try {
+    await withDom(async (dom) => {
+      await dom.mount(React.createElement(Form, {}));
+      await fillSignIn(dom);
+      await submitForm(dom);
+      assert.deepEqual(alerts(dom), [AUTH_BAD_CREDENTIALS], 'harness: the error is shown first');
+      await click(dom, byText(dom, 'Email me a one-time link'));
+      assert.deepEqual(alerts(dom), [], 'the stale sign-in error is still on screen after the link was sent');
+      assert.deepEqual(statuses(dom), [MAGIC_LINK_SENT]);
+    });
+  } finally {
+    delete globalThis.__loginStub;
+  }
+});
+
+test('#887 a notice is gone once the next action fails, and once the next action succeeds without one', async () => {
+  for (const [reply, expectAlerts] of [[{ data: null, error: BAD_CREDS }, [AUTH_BAD_CREDENTIALS]], [{ data: {}, error: null }, []]]) {
+    scriptPassword(reply);
+    globalThis.__loginStub.otp = async () => ({ error: null });
+    try {
+      await withDom(async (dom) => {
+        Object.defineProperty(dom.window.location, 'assign', { configurable: true, value: () => {} });
+        await dom.mount(React.createElement(Form, {}));
+        await fillSignIn(dom);
+        await click(dom, byText(dom, 'Email me a one-time link'));
+        assert.deepEqual(statuses(dom), [MAGIC_LINK_SENT], 'harness: the notice is shown first');
+        await submitForm(dom);
+        assert.deepEqual(alerts(dom), expectAlerts);
+        assert.deepEqual(statuses(dom), [], 'the stale notice is still on screen after the next action');
+      });
+    } finally {
+      delete globalThis.__loginStub;
+    }
+  }
+});
+
+test('#887 the Resend confirmation offer is gone after the next sign-in or one-time-link action', async () => {
+  for (const next of ['signin-fails-otherwise', 'signin-succeeds', 'magic-link']) {
+    scriptPassword({ data: null, error: NOT_CONFIRMED }, next === 'signin-succeeds' ? { data: {}, error: null } : { data: null, error: BAD_CREDS });
+    globalThis.__loginStub.otp = async () => ({ error: null });
+    try {
+      await withDom(async (dom) => {
+        Object.defineProperty(dom.window.location, 'assign', { configurable: true, value: () => {} });
+        await dom.mount(React.createElement(Form, {}));
+        await fillSignIn(dom);
+        await submitForm(dom);
+        assert.deepEqual(alerts(dom), [AUTH_NOT_CONFIRMED], 'harness: not confirmed is shown first');
+        assert.ok(dom.find('[data-testid="login-resend"]'), 'harness: with the resend offer');
+        if (next === 'magic-link') await click(dom, byText(dom, 'Email me a one-time link'));
+        else await submitForm(dom);
+        assert.equal(dom.find('[data-testid="login-resend"]'), null, `the resend offer is still on screen after ${next}`);
+      });
+    } finally {
+      delete globalThis.__loginStub;
+    }
+  }
+});
+
+test('#887 the Sign in offer goes with the old error when the next attempt fails without it', async () => {
+  // Sign-up fails with sign_in:true (the Sign in link appears), then fails again without it.
+  const replies = [
+    { ok: false, status: 200, json: async () => ({ ok: false, error: SERVER, sign_in: true }) },
+    { ok: false, status: 200, json: async () => ({ ok: false, error: 'Try again in a minute.' }) },
+  ];
+  let n = 0;
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async () => replies[n++];
+  try {
+    await withDom(async (dom) => {
+      await dom.mount(React.createElement(Form, { initialMode: 'signup' }));
+      await dom.act(async () => { typeInto(dom.find('input[type="email"]'), 'jon@example.com'); });
+      await dom.act(async () => { typeInto(dom.find('input[autocomplete="new-password"]'), 'correct-horse-9'); });
+      await submitForm(dom);
+      assert.deepEqual(alerts(dom), [SERVER], 'harness: the first error');
+      assert.ok(dom.find('[data-testid="signup-sign-in"]'), 'harness: with its Sign in link');
+      await submitForm(dom);
+      assert.deepEqual(alerts(dom), ['Try again in a minute.']);
+      assert.equal(dom.find('[data-testid="signup-sign-in"]'), null, 'the Sign in link outlived the error it belonged to');
+    });
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+const NONCE = 'c'.repeat(32);
+const PENDING_DEST = `/?resume=link&n=${NONCE}`;
+const LINK_URL = 'http://localhost:3000/login?code=deadbeef';
+
+test('#887 the failed-link note is dropped when the next attempt shows its own error', async () => {
+  globalThis.__loginStub = { session: async () => null };
+  scriptPassword({ data: null, error: BAD_CREDS });
+  try {
+    await withDom(async (dom) => {
+      await dom.mount(React.createElement(Form, { returnTo: PENDING_DEST }));
+      for (let i = 0; i < 4; i++) await dom.act(async () => { await tick(); });
+      assert.deepEqual(alerts(dom), [LOGIN_ERROR_COPY.auth_signin_link_failed], 'harness: the link failed');
+      assert.ok(dom.find('[data-testid="login-link-note"]'), 'harness: with its note about the waiting song');
+      await dom.act(async () => { typeInto(dom.find('input[type="email"]'), 'jon@example.com'); });
+      await dom.act(async () => { typeInto(dom.find('input[type="password"]'), 'correct-horse-9'); });
+      await submitForm(dom);
+      assert.deepEqual(alerts(dom), [AUTH_BAD_CREDENTIALS]);
+      assert.equal(dom.find('[data-testid="login-link-note"]'), null, 'the old link note sits under a new, unrelated error');
+    }, { url: LINK_URL });
+  } finally {
+    delete globalThis.__loginStub;
+  }
+});
+
+test('#887 after an attempt the link is no longer "failed": dropping the waiting song does not bring the note or the remembered address back', async () => {
+  globalThis.__loginStub = { session: async () => null };
+  scriptPassword({ data: null, error: BAD_CREDS });
+  try {
+    await withDom(async (dom) => {
+      rememberEmail(dom.window.localStorage, 'old@example.com');
+      await dom.mount(React.createElement(Form, { returnTo: PENDING_DEST }));
+      for (let i = 0; i < 4; i++) await dom.act(async () => { await tick(); });
+      assert.equal(dom.find('input[type="email"]').value, 'old@example.com', 'harness: the failed link prefilled the address');
+      await dom.act(async () => { typeInto(dom.find('input[type="email"]'), 'jon@example.com'); });
+      await dom.act(async () => { typeInto(dom.find('input[type="password"]'), 'correct-horse-9'); });
+      await submitForm(dom);
+      assert.deepEqual(alerts(dom), [AUTH_BAD_CREDENTIALS]);
+      // The person empties the field, then drops the waiting song: that re-runs the failed-link
+      // effect if (and only if) the form still believes the link failed.
+      await dom.act(async () => { typeInto(dom.find('input[type="email"]'), ''); });
+      await click(dom, dom.find('[data-testid="login-link-drop"]'));
+      assert.equal(dom.find('input[type="email"]').value, '', 'the old remembered address came back after the failed-link state was over');
+    }, { url: LINK_URL });
+  } finally {
+    delete globalThis.__loginStub;
+  }
+});
+
+test('#887 only a password sign-in offers Resend confirmation: a one-time link refused as "not confirmed" does not', async () => {
+  globalThis.__loginStub = { otp: async () => ({ error: NOT_CONFIRMED }) };
+  try {
+    await withDom(async (dom) => {
+      await dom.mount(React.createElement(Form, {}));
+      await fillSignIn(dom);
+      await click(dom, byText(dom, 'Email me a one-time link'));
+      assert.deepEqual(alerts(dom), [AUTH_NOT_CONFIRMED], 'harness: the refusal is shown');
+      assert.equal(dom.find('[data-testid="login-resend"]'), null, 'a resend offer was made for a non-password action');
+    });
+  } finally {
+    delete globalThis.__loginStub;
+  }
+});
+
+test('#887 a late failed-link error after a clean retry carries no stale Sign in offer', async () => {
+  // The QW-6 effect sets its error after an awaited getSession(), outside run(): only run()'s own
+  // setOfferSignIn(false) can have cleared the Sign in link by then.
+  let releaseSession;
+  globalThis.__loginStub = { session: () => new Promise((r) => { releaseSession = () => r(null); }) };
+  const replies = [
+    { ok: false, status: 200, json: async () => ({ ok: false, error: SERVER, sign_in: true }) },
+    { ok: true, status: 200, json: async () => ({ ok: true, needs_confirmation: true }) },
+  ];
+  let n = 0;
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async () => replies[Math.min(n++, replies.length - 1)];
+  try {
+    await withDom(async (dom) => {
+      await dom.mount(React.createElement(Form, { initialMode: 'signup' }));
+      await dom.act(async () => { typeInto(dom.find('input[type="email"]'), 'jon@example.com'); });
+      await dom.act(async () => { typeInto(dom.find('input[autocomplete="new-password"]'), 'correct-horse-9'); });
+      await submitForm(dom);
+      assert.deepEqual(alerts(dom), [SERVER], 'harness: the first attempt shows its error');
+      assert.ok(dom.find('[data-testid="signup-sign-in"]'), 'harness: with its Sign in link');
+      await submitForm(dom);
+      assert.deepEqual(alerts(dom), [], 'harness: the unedited retry cleared the error');
+      assert.equal(n, 2, 'harness: both attempts reached the server');
+      await dom.act(async () => { releaseSession(); for (let i = 0; i < 4; i++) await tick(); });
+      assert.deepEqual(alerts(dom), [LOGIN_ERROR_COPY.auth_signin_link_failed], 'harness: the late link-failed error is shown');
+      assert.equal(dom.find('[data-testid="signup-sign-in"]'), null, 'stale Sign in offer shown beside link-failed error');
+    }, { url: LINK_URL });
+  } finally {
+    globalThis.fetch = realFetch;
+    delete globalThis.__loginStub;
+  }
+});
+
+test('#887 the old error is gone while the unedited retry is still in flight', async () => {
+  let release; let n = 0;
+  globalThis.__loginStub = { password: () => (n++ === 0 ? Promise.resolve({ data: null, error: BAD_CREDS })
+    : new Promise((r) => { release = () => r({ data: null, error: BAD_CREDS }); })) };
+  try {
+    await withDom(async (dom) => {
+      await dom.mount(React.createElement(Form, {}));
+      await fillSignIn(dom);
+      await submitForm(dom);
+      assert.deepEqual(alerts(dom), [AUTH_BAD_CREDENTIALS], 'harness: the first attempt shows its error');
+      await submitForm(dom);
+      assert.deepEqual(alerts(dom), [], 'the old error is still on screen while the retry is in flight');
+      await dom.act(async () => { release(); await tick(); });
+      assert.deepEqual(alerts(dom), [AUTH_BAD_CREDENTIALS]);
+    });
+  } finally { delete globalThis.__loginStub; }
+});
+
+test('#887 the one-time link without an email asks for it and sends nothing', async () => {
+  let sent = 0;
+  globalThis.__loginStub = { otp: async () => { sent += 1; return { error: null }; } };
+  try {
+    await withDom(async (dom) => {
+      await dom.mount(React.createElement(Form, {}));
+      await dom.act(async () => { dom.find('[data-testid="login-email-toggle"]').click(); });
+      await click(dom, byText(dom, 'Email me a one-time link'));
+      assert.deepEqual(alerts(dom), ['Enter your email first.']);
+      assert.equal(sent, 0, 'a link was requested for an empty address');
+      assert.deepEqual(statuses(dom), []);
+    });
+  } finally {
+    delete globalThis.__loginStub;
+  }
+});

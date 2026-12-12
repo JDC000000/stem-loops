@@ -200,12 +200,14 @@ for (const [outcomes, expected, nSends, backoff] of [
   [['error', 403, 'error'], STORAGE, 2, [1500]], // net -> 4xx: stops at the 4xx
   [[503, 403, 'error'], STORAGE, 2, [1500]], // 5xx -> 4xx
   // RETRO868 F11: a retried attempt, then send() throws synchronously. The fixed line either way,
-  // never the raw exception text.
+  // never the raw exception text; the raw error is logged once (asserted below).
   [[503, 'throw'], STORAGE, 2, [1500]],
   [['error', 'throw'], STORAGE, 2, [1500]],
   [[503, 'error', 'throw'], STORAGE, 3, [1500, 3000]],
 ]) {
   test(`#794 ${outcomes.join(', ')}: ${nSends} send(s), ends with the ${expected} message`, async () => {
+    const logged = [];
+    console.error = (...a) => logged.push(a);
     const { p, delays } = run(outcomes);
     await assert.rejects(p, (e) => {
       if (expected === NET) {
@@ -219,6 +221,14 @@ for (const [outcomes, expected, nSends, backoff] of [
     });
     assert.equal(sends, nSends);
     assert.deepEqual(delays, backoff);
+    // The raw-error line: once when the final failure is a synchronous throw (also after a retried attempt), never otherwise.
+    const raw = logged.filter((a) => a[0] === '[upload] PUT failed');
+    if (outcomes.at(-1) === 'throw') {
+      assert.equal(raw.length, 1);
+      assert.match(raw[0][1].error.message, /InvalidStateError: bad state/);
+    } else {
+      assert.deepEqual(raw, []);
+    }
   });
 }
 

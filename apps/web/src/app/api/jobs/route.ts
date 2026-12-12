@@ -322,12 +322,12 @@ export async function POST(request: NextRequest) {
               // authed UPLOAD branch. On the link branch below, a non-trial
               // job is one allowance unit (free) or one bumpJobsUsed (paid);
               // the free TRIAL link path still debits a trial song AND a unit.
-              // Every job that spends a unit of the FREE monthly allowance records it
-              // (recordAllowanceDebit, QA-64; uploads since #643, Jon 2026-12-08), so an
-              // our-fault failure gives it back exactly once (restore_job_allowance, migration
-              // 042, which keys on the job id and not on input_kind; the reaper's #699 sweep
-              // retries it). A credit-funded upload records nothing here: the worker's
-              // REFUND_SQL returns its credit. Pro / Studio uploads record nothing (#643 scope).
+              // Every job that spends a unit of a monthly allowance records it
+              // (recordAllowanceDebit, QA-64; Free uploads since #643, Jon 2026-12-08; Pro /
+              // Studio uploads since F-7, Jon 2026-12-11), so an our-fault failure gives it back
+              // exactly once (restore_job_allowance, migration 042, which keys on the job id and
+              // not on input_kind or plan; the reaper's #699 sweep retries it). A credit-funded
+              // upload records nothing here: the worker's REFUND_SQL returns its credit.
               // A #645 retry of a committed jobId is answered before this tx, and job_id is the
               // debit's primary key (ON CONFLICT DO NOTHING), so one job never has two debits.
               if (chargeCredit) {
@@ -373,8 +373,14 @@ export async function POST(request: NextRequest) {
                   await recordAllowanceDebit(client, user.user_id, jobId, { trialSong: false }),
                 );
               } else {
-                // Pro / Studio: metered as before (out of scope for F2).
+                // Pro / Studio: metered as before (out of scope for F2), uncapped in the tx.
                 await bumpJobsUsed(client, user.user_id);
+                // F-7 (Jon, 2026-12-11; #882 residue): record the unit exactly as a paid LINK job
+                // does (create-link-job.ts), so an our-fault failure gives the plan's monthly
+                // song back once (restore_job_allowance, migration 042; the #699 sweep retries).
+                noteAllowanceDebitRecorded(
+                  await recordAllowanceDebit(client, user.user_id, jobId, { trialSong: false }),
+                );
               }
             }
             return r;

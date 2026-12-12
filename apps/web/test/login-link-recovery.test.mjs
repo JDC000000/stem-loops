@@ -236,6 +236,7 @@ test('QW-7 resend posts email + token + return_to to the route and shows the no-
       assert.equal(calls[0].init.method, 'POST');
       assert.deepEqual(JSON.parse(calls[0].init.body), { email: 'new@example.com', hcaptcha_token: 'tok-1', return_to: '/jobs/abc' });
       assert.ok(dom.findAll('[role="status"]').some((n) => n.textContent === RESEND_CONFIRMATION_SENT));
+      assert.deepEqual(dom.findAll('[role="alert"]').map((n) => n.textContent), [], 'the not-confirmed error goes once the confirmation is resent');
       assert.equal(dom.find('[data-testid="login-resend"]'), null, 'the control goes once sent');
     });
   } finally {

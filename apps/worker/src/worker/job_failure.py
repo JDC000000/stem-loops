@@ -21,8 +21,10 @@ error_code is in ``OUR_FAULT_CODES`` -- in the same transaction that marks the j
 the sentence saying so (``ALLOWANCE_RETURNED_SENTENCE`` / ``TRIAL_RETURNED_SENTENCE``) is
 appended to the stored message only when it is true, and is visible with the failure itself.
 Since #643 (Jon, 2026-12-08) the web route also records a debit for a signed-in UPLOAD funded by
-the Free monthly allowance (never for a credit-funded upload: REFUND_SQL returns that credit).
-restore_job_allowance() keys on the job id, not on input_kind, so the same restore covers it.
+the Free monthly allowance (never for a credit-funded upload: REFUND_SQL returns that credit),
+and since F-7 (Jon, 2026-12-11) for a Pro / Studio upload too, exactly as for a paid link job.
+restore_job_allowance() keys on the job id, not on input_kind or plan, so the same restore
+covers them.
 
 This module deliberately imports nothing heavy (no audio stack), so the reaper can use it.
 """

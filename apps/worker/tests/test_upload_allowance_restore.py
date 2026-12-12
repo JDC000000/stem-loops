@@ -14,6 +14,9 @@ INSERT and pins, for upload jobs:
   4. the #699 sweep restores an upload whose fail-path restore never ran;
   5. a credit-funded upload (no debit row) gets its credit back from REFUND_SQL and the
      allowance is untouched -- the two give-backs never both apply to one job.
+  6. F-7 (Jon, 2026-12-11): a Pro / Studio upload records the same debit row a paid link job does
+     (bumpJobsUsed, then recordAllowanceDebit), so the same restore gives the plan's monthly song
+     back once, only for our-fault codes, and only within the period it was counted in.
 
 Local throwaway DB only (INSERTs into auth.users). Runs in CI; never against a shared DB.
 """
@@ -65,7 +68,7 @@ def conn(monkeypatch):
         _cleanup(c)
 
 
-def _user(c, *, jobs_used: int = 0) -> uuid.UUID:
+def _user(c, *, jobs_used: int = 0, plan: str = "free") -> uuid.UUID:
     uid = uuid.uuid4()
     c.execute(
         "INSERT INTO auth.users (id, email) VALUES (%s, %s)",
@@ -73,11 +76,12 @@ def _user(c, *, jobs_used: int = 0) -> uuid.UUID:
     )
     c.execute(
         "INSERT INTO public.entitlements (user_id, plan_code, period_start, period_end, jobs_used)"
-        " VALUES (%s, 'free', date_trunc('month', now()),"
+        " VALUES (%s, %s, date_trunc('month', now()),"
         "         date_trunc('month', now()) + interval '1 month', %s)"
-        " ON CONFLICT (user_id) DO UPDATE SET period_start = EXCLUDED.period_start,"
+        " ON CONFLICT (user_id) DO UPDATE SET plan_code = EXCLUDED.plan_code,"
+        "   period_start = EXCLUDED.period_start,"
         "   period_end = EXCLUDED.period_end, jobs_used = EXCLUDED.jobs_used",
-        (uid, jobs_used),
+        (uid, plan, jobs_used),
     )
     c.commit()
     return uid
@@ -250,3 +254,114 @@ def test_credit_funded_upload_refunds_the_credit_and_leaves_the_allowance(conn):
             return r
 
     assert asyncio.run(_restore()) is None
+
+
+# ── F-7 (Jon, 2026-12-11; #882 residue): Pro / Studio uploads ────────────────────────────────
+
+# The same statement as lib/billing/rate-limit.ts bumpJobsUsed() (the paid, uncapped bump).
+_BUMP_JOBS_USED_SQL = (
+    "INSERT INTO entitlements (user_id, plan_code, period_start, period_end, jobs_used)"
+    " VALUES (%s::uuid, 'free', date_trunc('month', now()),"
+    "         date_trunc('month', now()) + interval '1 month', 1)"
+    " ON CONFLICT (user_id) DO UPDATE SET"
+    "   jobs_used = CASE WHEN entitlements.period_end <= now() THEN 1"
+    "                    ELSE entitlements.jobs_used + 1 END"
+)
+
+
+def _paid_upload_job(c, uid: uuid.UUID, *, status: str = "separating") -> uuid.UUID:
+    """What POST /api/jobs now does for a Pro / Studio upload, in ONE tx: insert, bumpJobsUsed,
+    then recordAllowanceDebit (F-7) -- the same two calls a paid link job makes."""
+    jid = uuid.uuid4()
+    c.execute(
+        "INSERT INTO public.jobs (id, input_kind, upload_r2_key, status, user_id, loop_length_bars,"
+        " requested_stems, client_ip_hash)"
+        " VALUES (%s, 'upload', %s, %s, %s, 4, ARRAY['drums'], %s)",
+        (jid, f"{jid}/_input.mp3", status, uid, IP),
+    )
+    c.execute(_BUMP_JOBS_USED_SQL, (uid,))
+    c.execute(
+        "INSERT INTO public.job_allowance_debits"
+        " (job_id, user_id, allowance_period_start, trial_song)"
+        " VALUES (%s, %s, (SELECT period_start FROM public.entitlements WHERE user_id = %s),"
+        "         %s)"
+        " ON CONFLICT (job_id) DO NOTHING",
+        (jid, uid, uid, False),
+    )
+    c.commit()
+    return jid
+
+
+@pytest.mark.parametrize("plan", ["pro", "studio"])
+@pytest.mark.parametrize("code", UPLOAD_OUR_FAULT)
+def test_f7_paid_upload_our_fault_gives_the_plan_song_back(conn, plan, code):
+    uid = _user(conn, jobs_used=10, plan=plan)
+    jid = _paid_upload_job(conn, uid)
+    assert _used(conn, uid) == 11
+    _fail(jid, code)
+    assert _used(conn, uid) == 10, f"{plan}/{code}: the plan's monthly song was not given back"
+    assert _job(conn, jid) == ("failed", code, f"{MSG} {ALLOWANCE_RETURNED_SENTENCE}")
+    assert _debit(conn, jid) == (True, True, False)
+    assert _refunds(conn, jid) == 0, "a subscriber spent no credit; no credit comes back"
+
+
+@pytest.mark.parametrize("plan", ["pro", "studio"])
+@pytest.mark.parametrize("code", UPLOAD_USER_FAULT)
+def test_f7_paid_upload_user_fault_is_not_given_back(conn, plan, code):
+    uid = _user(conn, jobs_used=4, plan=plan)
+    jid = _paid_upload_job(conn, uid)
+    _fail(jid, code, "That file could not be read.")
+    _fail(jid, "INTERNAL_ERROR")
+    asyncio.run(reaper.reap_stale_jobs())
+    asyncio.run(_sweep())
+    assert _used(conn, uid) == 5
+    assert _job(conn, jid) == ("failed", code, "That file could not be read.")
+    assert _debit(conn, jid) == (False, None, None)
+
+
+@pytest.mark.parametrize("plan", ["pro", "studio"])
+def test_f7_paid_upload_restore_is_exactly_once_across_every_path(conn, plan):
+    uid = _user(conn, jobs_used=7, plan=plan)
+    jid = _paid_upload_job(conn, uid)
+    _fail(jid, "SEPARATION_FAILED")
+    asyncio.run(consumer.mark_failed(str(jid), "INTERNAL_ERROR", MSG))
+    _fail(jid, "UPLOAD_FAILED")
+    asyncio.run(reaper.reap_stale_jobs())
+    asyncio.run(_sweep())
+    assert _used(conn, uid) == 7, "given back once: 7 + 1 spent - 1 restored"
+    assert _job(conn, jid)[2].count(ALLOWANCE_RETURNED_SENTENCE) == 1
+
+
+def test_f7_699_sweep_restores_a_paid_upload_whose_fail_path_restore_never_ran(conn):
+    uid = _user(conn, jobs_used=0, plan="pro")
+    jid = _paid_upload_job(conn, uid)
+    conn.execute(
+        "UPDATE jobs SET status = 'failed', error_code = 'UPLOAD_FAILED',"
+        " error_message_user = %s WHERE id = %s",
+        (MSG, jid),
+    )
+    conn.commit()
+    assert _used(conn, uid) == 1
+    candidates, restored = asyncio.run(_sweep())
+    assert candidates >= 1 and restored >= 1
+    assert _used(conn, uid) == 0
+    assert _debit(conn, jid) == (True, True, False)
+    asyncio.run(_sweep())
+    assert _used(conn, uid) == 0, "never below zero, never twice"
+
+
+def test_f7_paid_upload_after_the_period_moved_claims_and_gives_nothing(conn):
+    """A renewal (or the month) moved the subscriber's period after the unit was counted: the
+    unit belonged to a period that is over, so nothing comes back and no sentence is added."""
+    uid = _user(conn, jobs_used=3, plan="studio")
+    jid = _paid_upload_job(conn, uid)
+    conn.execute(
+        "UPDATE public.entitlements SET period_start = period_start + interval '1 day',"
+        " jobs_used = 0 WHERE user_id = %s",
+        (uid,),
+    )
+    conn.commit()
+    _fail(jid, "SEPARATION_FAILED")
+    assert _used(conn, uid) == 0
+    assert _debit(conn, jid) == (True, False, False)
+    assert ALLOWANCE_RETURNED_SENTENCE not in (_job(conn, jid)[2] or "")

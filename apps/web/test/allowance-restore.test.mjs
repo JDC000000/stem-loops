@@ -244,3 +244,57 @@ test('DB: user-fault failure (DOWNLOAD_PRIVATE) -> nothing comes back', { skip }
   assert.deepEqual(await restore(jid), []);
   assert.equal(await jobsUsed(uid), 1);
 });
+
+// F-7 (Jon, 2026-12-11; #882 residue): a Pro / Studio UPLOAD now makes the same metering calls a
+// paid link job makes (rollPeriodIfStale, bumpJobsUsed, recordAllowanceDebit), so the worker's
+// restore_job_allowance() gives the plan's monthly song back on an our-fault failure, once.
+async function paidUploadJob(plan) {
+  const uid = randomUUID();
+  await pool.query('INSERT INTO auth.users (id, email) VALUES ($1, $2)', [uid, `${EMAIL_PREFIX}${uid.slice(0, 8)}@example.test`]);
+  await pool.query(
+    `INSERT INTO public.entitlements (user_id, plan_code, period_start, period_end, jobs_used)
+     VALUES ($1, $2, date_trunc('month', now()), date_trunc('month', now()) + interval '1 month', 20)
+     ON CONFLICT (user_id) DO UPDATE SET plan_code = EXCLUDED.plan_code, period_start = EXCLUDED.period_start,
+       period_end = EXCLUDED.period_end, jobs_used = EXCLUDED.jobs_used`,
+    [uid, plan],
+  );
+  const jid = randomUUID();
+  const { db } = await import(dbStub);
+  await db.tx(async (c) => {
+    await c.query(
+      `INSERT INTO jobs (id, input_kind, upload_r2_key, requested_stems, loop_length_bars, status, client_ip_hash, client_fingerprint, user_id)
+       VALUES ($1, 'upload', $2, ARRAY['drums'], 4, 'queued', 'f7-web', '', $3)`,
+      [jid, `${jid}/_input.mp3`, uid],
+    );
+    await rate.rollPeriodIfStale(c, uid);
+    await rate.bumpJobsUsed(c, uid);
+    assert.equal(await rate.recordAllowanceDebit(c, uid, jid, { trialSong: false }), true);
+  });
+  return { uid, jid };
+}
+
+for (const plan of ['pro', 'studio']) {
+  test(`DB: F-7 ${plan} upload -> one debit in the plan's period -> our-fault failure gives it back, once`, { skip }, async () => {
+    const { uid, jid } = await paidUploadJob(plan);
+    assert.equal(await jobsUsed(uid), 21);
+    const r = await pool.query(
+      `SELECT d.trial_song, d.allowance_period_start = e.period_start AS same_period, e.plan_code
+         FROM public.job_allowance_debits d JOIN public.entitlements e ON e.user_id = d.user_id
+        WHERE d.job_id = $1`,
+      [jid],
+    );
+    assert.deepEqual(r.rows, [{ trial_song: false, same_period: true, plan_code: plan }]);
+    await fail(jid, 'SEPARATION_FAILED');
+    assert.deepEqual(await restore(jid), [{ allowance_restored: true, trial_restored: false }]);
+    assert.equal(await jobsUsed(uid), 20);
+    assert.deepEqual(await restore(jid), [], 'a second call gives nothing more');
+    assert.equal(await jobsUsed(uid), 20);
+  });
+
+  test(`DB: F-7 ${plan} upload, user-fault failure (EXTRACTION_FAILED) -> nothing comes back`, { skip }, async () => {
+    const { uid, jid } = await paidUploadJob(plan);
+    await fail(jid, 'EXTRACTION_FAILED');
+    assert.deepEqual(await restore(jid), []);
+    assert.equal(await jobsUsed(uid), 21);
+  });
+}

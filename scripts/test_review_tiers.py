@@ -86,7 +86,17 @@ class TierTable(unittest.TestCase):
         (PR858 + ["apps/web/src/lib/job-retry-info.ts"], 3),                       # #858 test + a real money path: money
         (["docs/a.md", "apps/worker/x.py"], 3), (["apps/web/test/café.test.mjs"], 3), ([b"docs/caf\xe9.md"], 3),
         ([], 3),
+        # R1 fable B2: job named in a directory stays money (the keep-list is matched against the full path)
+        (["apps/web/src/lib/jobs/retry-policy.test.ts"], 3), (["apps/web/test/jobs/retry.test.mjs"], 3),
     ]
+    # R1 fable B1: access-control / CI-definition paths outside PROTECTED_RE and MONEY_RE (TIER3_EXTRA_RE, case-insensitive)
+    EXTRA3 = ["apps/web/src/lib/admin/gate.ts", "apps/web/src/lib/admin/allowlist.ts", "apps/web/src/app/admin-tools/page.tsx",
+              "apps/web/src/lib/same-origin.ts", "apps/web/src/lib/Same-Origin.ts", "apps/web/src/lib/csrf.ts",
+              "apps/web/package.json", "package.json", "packages/ui/package.json", "pnpm-workspace.yaml", ".npmrc",
+              "Makefile", "makefile", ".githooks/pre-commit", "docker-compose.yml", "docker-compose.dev.yaml",
+              "packages/web-browser-gate/journeys/run.mjs", "packages/web-browser-gate/stack/start.sh",
+              "packages/web-browser-gate/scripts/x.mjs", "apps/web/next.config.js", "apps/web/next.config.mjs", "next.config.ts",
+              "apps/web/test/admin/gate.test.mjs"]
 
     def tier(self, paths, labels="", title="", env=None):
         f = Files().paths(paths)
@@ -99,10 +109,18 @@ class TierTable(unittest.TestCase):
             with self.subTest(paths=paths):
                 out = self.tier(paths)
                 self.assertEqual(out.split()[0], str(want), out)
+        for path in self.EXTRA3:
+            with self.subTest(extra3=path):
+                self.assertEqual(self.tier([path]), "3 access-control/CI definition: " + path)
+                self.assertEqual(self.tier(["docs/a.md", path])[0], "3")
+        for path in ("apps/web/src/components/AdminBadge.tsx", "apps/web/src/lib/package-json.ts", "apps/web/src/lib/origin.ts"):
+            with self.subTest(extra3_not=path):
+                self.assertEqual(self.tier([path])[0], "2")
 
     def test_labels_title_money_raise_only(self):
         docs = ["docs/a.md"]
         self.assertEqual(self.tier(docs, labels="x,needs-jon-approval")[0], "3")
+        self.assertEqual(self.tier(docs, labels="Needs-Jon-Approval")[0], "3")                # R1 fable F2: any case
         self.assertEqual(self.tier(docs, title="[Billing] copy")[0], "3")
         self.assertEqual(self.tier(docs, labels="documentation", title="docs: x")[0], "1")
         for v, want in (("1", "3"), ("yes", "3"), ("0", "1"), ("", "1")):
@@ -118,8 +136,15 @@ class TierTable(unittest.TestCase):
         with open(stub, "w") as h:
             h.write("true\n")                                   # sources fine, defines nothing
         p = f.paths(["docs/a.md"])
-        for code in (f'SM_GATE_LIB={f.d}/nope.sh; review_tier "$1" "" ""', f'SM_GATE_LIB={stub}; review_tier "$1" "" ""',
-                     'SM_GATE_LIB=; review_tier "$1" "" ""'):
+        errs = []
+        for name, body in (("money_paths rc 2", "protected_match(){ return 1; }\nmoney_paths(){ return 2; }\n"),
+                           ("protected_match rc 2", "protected_match(){ return 2; }\nmoney_paths(){ return 1; }\n")):
+            e = os.path.join(f.d, name.replace(" ", "_") + ".sh")
+            with open(e, "w") as h:
+                h.write(body)                                   # R1 fable F9/F10: a gate library function error is tier 3
+            errs.append(f'SM_GATE_LIB={e}; review_tier "$1" "" ""')
+        for code in [f'SM_GATE_LIB={f.d}/nope.sh; review_tier "$1" "" ""', f'SM_GATE_LIB={stub}; review_tier "$1" "" ""',
+                     'SM_GATE_LIB=; review_tier "$1" "" ""'] + errs:
             with self.subTest(code=code):
                 out = lib(code, p).stdout.strip()
                 self.assertEqual(out[0], "3", out)
@@ -140,6 +165,10 @@ class MoneyExclusion858(unittest.TestCase):
         ("Apps/web/test/player-retry.test.mjs", True), ("packages/web-browser-gate/journeys/j13-retry.mjs", True),
         ("apps/web/test/subretryscription.test.mjs", True), ("apps/web/test/plan-retry.test.mjs", True),
         ("apps/web/src/lib/play/engine.ts", False), ("docs/notes.md", False),
+        # R1 fable B2 / F15 / F16 / F18: job anywhere in the path (any case), the file-shape anchor, only "retry" is excluded
+        ("apps/web/src/lib/jobs/retry-policy.test.ts", True), ("apps/web/test/jobs/retry.test.mjs", True),
+        ("apps/web/test/JOB-retry.test.mjs", True), ("apps/web/test/Jobs/Retry.test.mjs", True),
+        ("tools/apps/web/test/x-retry.test.mjs", True), ("apps/web/test/upload-flow.test.mjs", True),
     ]
 
     def test_table(self):
@@ -200,6 +229,19 @@ class ReceiptsTable(unittest.TestCase):
             ("short run id", AFTER, 1, [f.review(models("fable", "opus", "r1"))], 21),
             ("run id with space", AFTER, 1, [f.review("MODELS: reviewer fable author opus run run 1")], 21),
             ("capital family", AFTER, 1, [f.review(models("Fable", "opus", "run-f-1"))], 21),
+            # R1 fable F6 / F7: the haiku and author-family checks apply to the SECOND file too
+            ("haiku second", AFTER, 3, [good1, f.review(models("haiku", "opus", "run-h-2"))], 21),
+            ("second is author family", AFTER, 3, [good1, f.review(models("opus", "opus", "run-o-2"))], 21),
+            ("haiku second before date", BEFORE, 3, [good1, f.review(models("haiku", "opus", "run-h-2"))], 21),
+            # R1 fable F8: FF and VT end a line like CR does (a MODELS line hidden after one is counted)
+            ("FF hides a line", AFTER, 1, [f.review(F + "\x0cMODELS: reviewer haiku author opus run zz-1")], 21),
+            ("VT hides a line", AFTER, 1, [f.review(F + "\x0bMODELS: reviewer haiku author opus run zz-1")], 21),
+            ("FF after text hides a line", AFTER, 1, [f.review(F, "note\x0cMODELS: reviewer haiku author opus run zz-1")], 21),
+            ("VT after text hides a line", AFTER, 1, [f.review(F, "note\x0bMODELS: reviewer haiku author opus run zz-1")], 21),
+            ("CR after text hides a line", AFTER, 1, [f.review(F, "note\rMODELS: reviewer haiku author opus run zz-1")], 21),
+            # R1 fable F4: a non-numeric clock fails closed (receipts required)
+            ("non-numeric clock", "abc", 3, [bare, f.review("other text")], 21),
+            ("empty clock", "", 3, [bare, f.review("other text")], 21),
         ]
         for name, now, tier, files, want in rows:
             with self.subTest(name=name):
@@ -214,6 +256,12 @@ class ReceiptsTable(unittest.TestCase):
         self.assertIn("same run id (run-1x)", out)
         rc, out = self.rc(AFTER, 3, f.review(models("fable", "opus", "run-1x")))
         self.assertEqual((rc, out.strip()), (20, "tier 3 needs TWO review files (R-T); got one"))
+        # R1 fable F3: an unparsable GATE_RECEIPTS_FROM fails closed (receipts required even before the real date)
+        bare, other = f.review(), f.review("other text")
+        for frm, want in (("garbage", 21), ("", 21), ("2026-12-16T00:00:00Z", 0)):
+            with self.subTest(GATE_RECEIPTS_FROM=frm):
+                p = lib(f'GATE_RECEIPTS_FROM="{frm}"; receipts_check "$@"', str(BEFORE), "3", bare, other)
+                self.assertEqual(p.returncode, want, p.stdout)
 
 
 # ---------------- acceptance matrix (end-to-end session-merge.sh runs) ----------------
@@ -328,9 +376,15 @@ class Wiring(E2E):
         self.assertEqual(p.returncode, CLAIMED, p.stdout + p.stderr)
         self.assertIn("review tier 1 (docs/CSS/tests-only)", p.stdout)
 
-    def test_money_env_raises(self):
+    def test_money_env_and_access_control_paths_raise(self):
         p = self.one(files=["docs/a.md"], extra={"MONEY": "1"})
         self.assertEqual(p.returncode, 20, p.stdout + p.stderr)
+        for path in ("apps/web/src/lib/admin/gate.ts", "apps/web/package.json", "Makefile"):   # R1 fable B1, end to end
+            with self.subTest(path=path):
+                p = self.one(files=[path])
+                self.assertEqual(p.returncode, 20, p.stdout + p.stderr)
+                self.assertIn("review tier 3 (access-control/CI definition: %s)" % path, p.stdout)
+                self.assertEqual(self.posts, [])
 
     def test_two_files_skip_the_pr_read(self):
         p = self.one(n=2, files=["docs/a.md"])

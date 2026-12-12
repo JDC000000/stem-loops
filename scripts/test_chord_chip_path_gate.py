@@ -227,7 +227,13 @@ class WiringTests(unittest.TestCase):
         e = next((i for i in range(s + 1, len(job)) if job[i].lstrip().startswith("- ")), len(job))
         step = "\n".join(job[s:e])
         self.assertIn("unittest discover", step)
-        self.assertIn("timeout-minutes: 20", step)  # 5 -> 10 with session-merge v2.1 (test_session_merge.py runs here too); 10 -> 20 s27a
+        # 5 -> 10 with session-merge v2.1 (test_session_merge.py runs here too); 10 -> 20 s27a (v3/main bbdc5ae timed out at 10m13s)
+        self.assertRegex(step, r"(?m)^        timeout-minutes: 20$")
+        # The job cap must stay above the step cap, or the step timeout is never reached (s27a: 15 -> 25).
+        self.assertRegex("\n".join(job), r"(?m)^    timeout-minutes: 25(  #[^\n]*)?$")
+        # s27a review tiers (R1 fable B3): test_review_tiers.py is a named (must-exist) file and the floor is 585
+        self.assertRegex(step, r"(?m)^\s+scripts/test_ci_merge_group\.py scripts/test_review_tiers\.py \\$")
+        self.assertIn('[ "${n:-0}" -ge 585 ] || { echo "only ${n:-0} tests ran (floor 585)"; exit 1; }', step)
         self.assertNotIn("|| true", step)
         self.assertNotIn("continue-on-error", step)
         self.assertNotRegex(step, r"(?m)^\s+if:")

@@ -2,7 +2,7 @@
 # or4-merge.sh <pr> <review-file> <reviewed-sha> [<review-file-2>] — OR-4 gate v3.9 (S21): ONE gate for 19A and 19B.
 # v3.9 (2026-12-11, 27A, REVIEW-TIERS-PLAN T8, #858; a NAMED LOOSENING of the money class, nothing else changed): money_paths no longer
 #   counts ONE shape: an ASCII web/package test file (MONEY_TEST_FILE_RE: apps/web/** or packages/<p>/**, *.test|spec.{js,jsx,ts,tsx,mjs,cjs,...})
-#   whose basename contains "retry" (MONEY_TEST_WORD), does not contain "job" (MONEY_TEST_KEEP_RE: job retry is re-admission, money since #406)
+#   whose basename contains "retry" (MONEY_TEST_WORD), whose full path does not contain "job" (MONEY_TEST_KEEP_RE: job retry is re-admission, money since #406)
 #   and whose path no longer matches MONEY_RE once "retry" is removed from the basename (e.g. apps/web/test/player-retry-focus.test.mjs).
 #   Any other money path of the PR still makes it money; worker tests are never excluded. session-merge.sh v2.5 sources money_paths for
 #   its review tier (one definition). Receipts / review counts by tier are enforced in session-merge.sh (the only merge path), not here.
@@ -104,8 +104,9 @@ MONEY_RE='billing|stripe|entitlement|(^|/)auth(/|\.|z)|(^|/)auth[-_.]|authz|oaut
 # v3.6.1: ANY path with a non-ASCII byte is money (LC_ALL=C has no Unicode case folding, so e.g. U+017F would hide "stripe" from the regex).
 NONASCII_RE=$'[\x80-\xff]'
 # v3.9 (#858; a NAMED LOOSENING, AGENTS.md "Review tiers (R-T)"): money_test_only drops ONE shape from the money set: a web/package test file
-# (MONEY_TEST_FILE_RE, case-sensitive) whose only MONEY_RE match is the word MONEY_TEST_WORD ("retry") in its basename, whose basename does not
-# also name a job (MONEY_TEST_KEEP_RE: job retry is re-admission, money since #406, e.g. job-retry.test.mjs stays money) and that is ASCII.
+# (MONEY_TEST_FILE_RE, case-sensitive) whose only MONEY_RE match is the word MONEY_TEST_WORD ("retry") in its basename, whose FULL PATH does not
+# name a job anywhere (MONEY_TEST_KEEP_RE, any case: job retry is re-admission, money since #406, e.g. job-retry.test.mjs and
+# jobs/retry-policy.test.ts stay money) and that is ASCII.
 # Any other changed money path still makes the PR money. Worker tests (apps/worker/) are never excluded.
 MONEY_TEST_FILE_RE='^(apps/web|packages/[^/]+)/([^/]+/)*[^/]+\.(test|spec)\.[cm]?[jt]sx?$'
 MONEY_TEST_WORD='retry'
@@ -117,7 +118,7 @@ money_test_only() {
   printf '%s' "$p" | grep -aqz "$NONASCII_RE" && return 1
   d=${p%/*}; b=${p##*/}
   printf '%s' "$b" | grep -aqziE "$MONEY_TEST_WORD" || return 1
-  printf '%s' "$b" | grep -aqziE "$MONEY_TEST_KEEP_RE" && return 1
+  printf '%s' "$p" | grep -aqziE "$MONEY_TEST_KEEP_RE" && return 1   # R1 fable B2: the FULL path (jobs/retry-policy.test.ts stays money)
   b=$(printf '%s' "$b" | sed -E "s/$MONEY_TEST_WORD//gI") || return 1
   ! printf '%s/%s' "$d" "$b" | grep -aqziE "$MONEY_RE"
 }

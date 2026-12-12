@@ -468,8 +468,9 @@ jobs:
         # Review tiers (s27a, session-merge v2.5): floor 585 = 590 tests on this branch at 2026-12-11 minus 5 (test_review_tiers 19).
         # 5 -> 10 min (session-merge v2.1, Jon LEDGER-25A row 83 covers ci.yml): unittest discover also runs
         # scripts/test_session_merge.py (~124 offline tests incl. full 121-poll CI-watch timeouts), which hit 5 min.
-        # 10 -> 20 min (s27a, REVIEW-TIERS-PLAN §3, in the review-tiers PR): v3/main ran 6m08s-8m53s on 2026-12-12 and
-        # test_review_tiers.py adds ~1 min; this PR's first CI run timed out at 10 min.
+        # 10 -> 20 min (s27a, REVIEW-TIERS-PLAN §3, in the review-tiers PR): this step already timed out on v3/main at
+        # bbdc5ae (10m13s, 2026-12-12 UTC) and took 9m39s on PR #913; test_review_tiers.py adds ~1 min. A step timeout on
+        # v3/main turns main red and stops every merge.
         timeout-minutes: 20
         run: |
           set -euo pipefail

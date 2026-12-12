@@ -16,7 +16,7 @@ loosening changes are HELD for Jon (AGENTS.md M-8). When in doubt whether a chan
 | v3.6.1 | main | unchanged | **tightening only** (#406): wider `MONEY_RE` (250 -> 337 of the 1352 files tracked at 596371c; re-measured for #430 at f9f92f3: 342 of 1388 match v3.6.2's `MONEY_RE`); any non-ASCII path = money; `VERDICT:`/`SCORES:` counted case-insensitively and when indented |
 | v3.6.2 | main (#427; #430 residue) | unchanged | **tightening only** (#413): `MONEY_RE` += `library-server`, `emails/dispatch`, `jobs/[id]/page.tsx`; reworded markers (`**VERDICT: FAIL**`, `> VERDICT:`, NBSP) count as VERDICT/SCORES lines; mutant-killing tests; #430: `SCORES (final): 40` counts, CRLF line numbers |
 | v3.7, v3.8 | main | v3.8: queue mode only | merge queue enqueue mode (see the script header) |
-| **v3.9** | **main** (review tiers) | unchanged | **named loosening, one shape** (#858): `money_paths` drops an ASCII web/package test file whose only money word is `retry` in its basename (not `job`); see "v3.9" below |
+| **v3.9** | **main** (review tiers) | unchanged | **named loosening, one shape** (#858): `money_paths` drops an ASCII web/package test file whose only money word is `retry` in its basename (no `job` anywhere in its path); see "v3.9" below |
 
 The orchestrator's merge gate. It squash-merges a PR **only** if every check below
 passes; otherwise it prints each `FAIL:` line and exits 1 without merging. It is
@@ -137,9 +137,9 @@ The script fetches into the main clone at `/home/claude/stem-loops`.
 
 - `money_paths` (and so the money class, and session-merge.sh's review tier) no longer counts a path that is ALL of: ASCII; an `apps/web/**` or
   `packages/<p>/**` test file named `*.test.*` / `*.spec.*` (`MONEY_TEST_FILE_RE`, case-sensitive); `retry` in its basename
-  (`MONEY_TEST_WORD`, any case); no `job` in its basename (`MONEY_TEST_KEEP_RE`: job retry is re-admission, money since #406); and no
+  (`MONEY_TEST_WORD`, any case); no `job` anywhere in its full path, any case (`MONEY_TEST_KEEP_RE`: job retry is re-admission, money since #406; R1 fable B2); and no
   other `MONEY_RE` match once `retry` is removed from the basename. Example: #858's `apps/web/test/player-retry-focus.test.mjs`.
-- Still money: `job-retry*.test.mjs`, `toolform-retry-reuses-job.test.mjs`, `refund-retry.test.mjs`, `apps/web/test/retry/x.test.ts` (the word is
+- Still money: `job-retry*.test.mjs`, `JOB-retry.test.mjs`, `apps/web/src/lib/jobs/retry-policy.test.ts`, `apps/web/test/jobs/retry.test.mjs` (job in a directory), `toolform-retry-reuses-job.test.mjs`, `refund-retry.test.mjs`, `apps/web/test/retry/x.test.ts` (the word is
   in a directory), worker tests (`apps/worker/tests/test_retry.py`), `j13-retry.mjs` (not `*.test.*`), and every other money path of the PR.
 - Table test: `scripts/test_review_tiers.py` `MoneyExclusion858`.
 
@@ -242,7 +242,7 @@ SESSION_TAG=23A scripts/session-merge.sh watch <sha_full>                       
 | | until v2.4 | v2.5 |
 |---|---|---|
 | Review files | always two (`<review-1> <review-2>`) | tier 1/2: one or two; tier 3: two, one file → **exit 20** before the claim (nothing posted), or after the pre-gate re-read (RELEASEd) |
-| Tier | (none) | `review_tier`, fail closed = 3. **3:** worker class (`WORKER_RE` or unclassified), `PROTECTED_RE` (scripts/**, .github/**, AGENTS.md, migrations, auth, ...), money (`money_paths` of the sibling `or4-merge.sh`), `MONEY` set and not `0`, label `needs-jon-approval`, `[billing]` title, empty list, gate library missing. **1:** every path docs / markdown / CSS / image / test file (`TIER1_RE`). **2:** the rest. Paths = filename + previous_filename of the complete listing; title/labels read only for a one-file run (read error = 3) |
+| Tier | (none) | `review_tier`, fail closed = 3. **3:** worker class (`WORKER_RE` or unclassified), `PROTECTED_RE` (scripts/**, .github/**, AGENTS.md, migrations, auth, ...), money (`money_paths` of the sibling `or4-merge.sh`), `MONEY` set and not `0`, label `needs-jon-approval` (any case), `[billing]` title, empty list, gate library missing or erroring, and (R1 fable B1, `TIER3_EXTRA_RE`, any case) access-control / CI-definition paths: admin authz (`admin/`, `admin-*`), `same-origin`, `csrf`, any `package.json`, `pnpm-workspace.yaml`, `.npmrc`, `Makefile`, `.githooks/`, `docker-compose*.yml`, `packages/web-browser-gate/{journeys,stack,scripts}/`, `next.config.*`. **1:** every path docs / markdown / CSS / image / test file (`TIER1_RE`). **2:** the rest. Paths = filename + previous_filename of the complete listing; title/labels read only for a one-file run (read error = 3) |
 | Receipts | (none) | one line `MODELS: reviewer <fable\|sonnet\|opus> author <fable\|sonnet\|opus\|haiku> run <id>` (id `[A-Za-z0-9][A-Za-z0-9._:/-]{3,79}`); no other line may begin (after any non-letters, any case) with `models` + colon. **Exit 21** (before the claim): missing (when required), malformed or repeated, reviewer haiku, reviewer = author family, two files with the same reviewer family, different authors or the same run id |
 | When receipts apply | — | from `GATE_RECEIPTS_FROM` (CONFIG, 2026-12-16T00:00Z) for every file; before it for any one-file run or when any file has a MODELS line. Review files written before this change have no MODELS line: two such files still pass until that time |
 | Gate call | `or4-merge.sh <pr> <r1> <sha> <r2>` | the 4th argument only when given (or4 still demands two for protected/money); one review + the dry run posted on the PR |

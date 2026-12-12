@@ -8,7 +8,9 @@
 #   GATE_RECEIPTS_FROM (CONFIG; 2026-12-16T00:00Z), and before it for any one-file run or when any file has a MODELS line; two legacy files
 #   without MODELS lines pass only before it (review files written before this merge have none). Tier (review_tier, fail closed = 3):
 #   3 = worker class (WORKER_RE, or unclassified), PROTECTED_RE (scripts/**, .github/**, AGENTS.md, migrations, auth, ...), a money path
-#   (or4-merge.sh money_paths, sourced from the sibling gate file; MONEY_RE + non-ASCII), MONEY set and not 0, label needs-jon-approval,
+#   (or4-merge.sh money_paths, sourced from the sibling gate file; MONEY_RE + non-ASCII), TIER3_EXTRA_RE (admin authz, same-origin/csrf,
+#   package.json, pnpm-workspace, .npmrc, Makefile, .githooks, docker-compose, web-browser-gate journeys/stack/scripts, next.config),
+#   MONEY set and not 0, label needs-jon-approval,
 #   [billing] title, an empty list or a missing gate library; 1 = every path is docs/markdown/CSS/image/test (TIER1_RE); 2 = the rest.
 #   Paths = filename + previous_filename of the complete R4 listing; title/labels are read only for a one-file run whose paths say 1/2 (a
 #   read error = 3). The pre-gate re-read recomputes the tier (it only rises); a one-file run that is tier 3 then RELEASEs, exit 20. The
@@ -188,11 +190,16 @@ GATE_RECEIPTS_FROM=2026-12-16T00:00:00Z     # v2.5: from this UTC time EVERY rev
 # ---- v2.5 review tiers + receipts (AGENTS.md "Review tiers (R-T)"). Library mode for tests: SM_LIB=1 source this file. ----
 SM_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd -P) || SM_DIR=""
 SM_GATE_LIB=${SM_DIR:+$SM_DIR/or4-merge.sh}   # PROTECTED_RE, MONEY_RE and money_paths (with the v3.9 #858 exclusion): one definition
+# R1 fable B1: access-control and CI-definition paths outside PROTECTED_RE/MONEY_RE are tier 3 too (case-insensitive): admin authz,
+# same-origin / CSRF guards, package.json (defines the required checks' pnpm commands), pnpm-workspace, .npmrc, Makefile, .githooks,
+# docker-compose, the web-browser-gate journeys/stack/scripts (a required check) and next.config. Session-only: money/protected unchanged.
+TIER3_EXTRA_RE='(^|/)admin(/|[-_.])|same-origin|csrf|(^|/)package\.json$|^pnpm-workspace\.yaml$|^\.npmrc$|^Makefile$|^\.githooks/|^docker-compose[^/]*\.ya?ml$|^packages/web-browser-gate/(journeys|stack|scripts)/|(^|/)next\.config\.[cm]?[jt]s$'
 # tier 1 = every changed path is docs / markdown / CSS / image / a test file (nothing tier 3); case-sensitive (narrow)
 TIER1_RE='^docs/|\.(md|mdx|css|scss|png|jpe?g|gif|webp|svg)$|(^|/)(test|tests|__tests__)/|\.(test|spec)\.[cm]?[jt]sx?$|(^|/)test_[^/]*\.py$|_test\.py$'
 # review_tier <NUL-separated path file> <labels, comma-joined> <title> → prints "<1|2|3> <why>". FAIL CLOSED: anything unreadable = 3.
 # 3: empty list, MONEY set and not 0, label needs-jon-approval, [billing] title, a WORKER_RE path (case-insensitive), a PROTECTED_RE
-#    path, a money path (money_paths: MONEY_RE + non-ASCII, minus the #858 shape), or the gate library missing / without its functions.
+#    path, a money path (money_paths: MONEY_RE + non-ASCII, minus the #858 shape), a TIER3_EXTRA_RE path (case-insensitive), or the gate
+#    library missing / without its functions / returning an error.
 # 1: every path matches TIER1_RE. 2: anything else.
 review_tier(){
   local f=$1 l=${2-} t=${3-} hit rc
@@ -208,6 +215,7 @@ review_tier(){
          exit 0 ); rc=$?
   [ $rc = 0 ] || { echo "3 gate library error (rc $rc)"; return 0; }
   [ -n "$hit" ] && { echo "3 $hit"; return 0; }
+  hit=$(LC_ALL=C grep -azEi "$TIER3_EXTRA_RE" "$f" | tr '\0' '\n' | head -1); [ -n "$hit" ] && { echo "3 access-control/CI definition: $hit"; return 0; }
   hit=$(LC_ALL=C grep -azEv "$TIER1_RE" "$f" | tr '\0' '\n' | head -1)
   if [ -n "$hit" ]; then echo "2 not docs/CSS/tests-only: $hit"; else echo "1 docs/CSS/tests-only"; fi; }
 # MODELS receipt: exactly ONE counted line (after CR/FF/VT → newline, case-insensitive, any non-letter prefix: "models" then a colon)
@@ -227,7 +235,8 @@ models_of(){ local n m; n=$(tr '\r\f\v' '\n\n\n' <"$1" 2>/dev/null | LC_ALL=C gr
 receipts_check(){
   local now=$1 tier=$2 r1=$3 r2=${4:-} need=0 f m rc bad=0 from rv au rn a1="" v1="" n1=""
   if [ -z "$r2" ] && [ "$tier" != 1 ] && [ "$tier" != 2 ]; then echo "tier $tier needs TWO review files (R-T); got one"; return 20; fi
-  from=$(date -u -d "$GATE_RECEIPTS_FROM" +%s 2>/dev/null) || from=0
+  from=0; [ -n "$GATE_RECEIPTS_FROM" ] && { from=$(date -u -d "$GATE_RECEIPTS_FROM" +%s 2>/dev/null) || from=0; }   # unparsable/empty: 0 (fail closed)
+  [[ "$from" =~ ^[0-9]+$ ]] || from=0
   [[ "$now" =~ ^[0-9]+$ ]] || now=9999999999
   { [ "$now" -ge "$from" ] || [ -z "$r2" ]; } && need=1
   for f in "$r1" ${r2:+"$r2"}; do models_of "$f" >/dev/null; rc=$?

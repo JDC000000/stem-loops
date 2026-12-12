@@ -23,6 +23,7 @@ OR4 = os.path.join(HERE, "or4-merge.sh")
 FROM = tsm.ts("2026-12-16T00:00:00Z")          # GATE_RECEIPTS_FROM in session-merge.sh
 AFTER = tsm.ts("2026-12-20T15:00:00Z")         # receipts required (no DEPLOY slot, protocol valid)
 BEFORE = tsm.ts("2026-12-15T15:00:00Z")        # legacy two-file window
+EARLY = tsm.ts("2026-01-01T00:00:00Z")         # long before GATE_RECEIPTS_FROM and before any real run date
 
 PR858 = ["apps/web/src/components/play/PlayerScreen.tsx", "apps/web/src/components/play/Transport.tsx",
          "apps/web/test/player-retry-focus.test.mjs"]
@@ -258,9 +259,10 @@ class ReceiptsTable(unittest.TestCase):
         self.assertEqual((rc, out.strip()), (20, "tier 3 needs TWO review files (R-T); got one"))
         # R1 fable F3: an unparsable GATE_RECEIPTS_FROM fails closed (receipts required even before the real date)
         bare, other = f.review(), f.review("other text")
+        # (clock 2026-01-01, before any real "today": GNU date reads an empty string as today's midnight, so "" must not reach it)
         for frm, want in (("garbage", 21), ("", 21), ("2026-12-16T00:00:00Z", 0)):
             with self.subTest(GATE_RECEIPTS_FROM=frm):
-                p = lib(f'GATE_RECEIPTS_FROM="{frm}"; receipts_check "$@"', str(BEFORE), "3", bare, other)
+                p = lib(f'GATE_RECEIPTS_FROM="{frm}"; receipts_check "$@"', str(EARLY), "3", bare, other)
                 self.assertEqual(p.returncode, want, p.stdout)
 
 

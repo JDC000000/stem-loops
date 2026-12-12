@@ -176,12 +176,16 @@ const deferred = () => {
 };
 const startLinkIn = (root) =>
   [...root.querySelectorAll('a')].filter((a) => a.textContent === 'Start a new song');
-/** Every "Start a new song" box action ever added under <main>, even if removed again in the same flush. */
+/**
+ * Every "Start a new song" box action that was ever on the page, even for one commit. The
+ * observer's callback runs after React's whole flush, so a link added and removed within it is
+ * gone from its added parent by then: the REMOVED nodes (which keep their subtree) catch it.
+ */
 function watchStartLinks(dom) {
   const seen = [];
   const mo = new dom.window.MutationObserver((records) => {
     for (const r of records) {
-      for (const n of r.addedNodes) {
+      for (const n of [...r.addedNodes, ...r.removedNodes]) {
         if (n.nodeType !== 1) continue;
         if (n.tagName === 'A' && n.textContent === 'Start a new song') seen.push(n.className);
         seen.push(...startLinkIn(n).map((a) => a.className));
@@ -244,6 +248,26 @@ test('#778: a retry read that never answers stops hiding the actions after the c
     assert.ok(await waitFor(dom, '[data-testid="job-retry-pending"]'), 'pending first');
     assert.ok(await waitFor(dom, '[data-testid="job-failed"] a.jp-primary', 5000), 'Start a new song after the cap');
     assert.ok(Date.now() - t0 >= 1400, 'not before the cap');
+    assert.equal(dom.find('[data-testid="job-retry-pending"]'), null);
+  });
+});
+
+test('#778: the cap only ends a PENDING wait: a cooldown re-check that hangs keeps the cooldown answer', async () => {
+  await withDom(async (dom) => {
+    let retryGets = 0;
+    await mount(dom, (url) => {
+      if (url.endsWith('/retry')) {
+        retryGets += 1;
+        return retryGets === 1 ? res(200, { action: 'cooldown', retry_after_s: 1, retry_of: null }) : new Promise(() => {});
+      }
+      return res(200, JOB);
+    });
+    assert.ok(await waitFor(dom, '[data-testid="job-retry-cooldown"]'));
+    const end = Date.now() + 4000;
+    while (retryGets < 2 && Date.now() < end) await dom.act(() => sleep(50));
+    assert.equal(retryGets, 2, 'the cooldown re-check was sent');
+    await dom.act(() => sleep(2200)); // past the 1.5 s test cap
+    assert.ok(dom.find('[data-testid="job-retry-cooldown"]'), 'the cooldown answer is still shown');
     assert.equal(dom.find('[data-testid="job-retry-pending"]'), null);
   });
 });

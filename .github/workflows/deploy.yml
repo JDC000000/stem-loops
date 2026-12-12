@@ -14,15 +14,24 @@ name: Deploy
 # - SERIALIZED (plan rank 5): each deploy job holds a job-level `concurrency` group per
 #   deploy target (deploy-worker / deploy-web; fixed names, so target=all and
 #   target=worker share the worker lock) with cancel-in-progress: false, so two
-#   dispatches never run the same deploy job at once. GitHub semantics: a running job is
-#   never cancelled; a second one waits as "pending"; at most ONE job per group is pending,
-#   so a third dispatch CANCELS the older pending one (that run ends "cancelled", deploys
-#   nothing, and the newest dispatch still deploys the head it was dispatched on).
+#   dispatches never run the same deploy job at once. GitHub semantics: a job joins its
+#   group when it becomes READY (after the gate and any Environment approval), not at
+#   dispatch; a running job is never cancelled; at most ONE job per group is pending, so
+#   a job that joins later CANCELS the pending one. GitHub promises no SHA order: a later
+#   run on an OLDER SHA can cancel a pending run on a newer SHA, and an older SHA can
+#   still deploy after a newer one (as before this lock). A cancelled run deploys nothing
+#   (with target=all its web job may still have deployed): check that the last green
+#   deploy run's head_sha is the v3/main head, else dispatch again.
 # - SKIP an already-deployed SHA: inside the worker lock, before `flyctl deploy`, the job
-#   reads the image tag of the running Fly Machines (`flyctl machines list --json`) and
+#   reads the running Fly Machines (`flyctl machines list --json`) and
 #   scripts/deploy_should_skip.py skips the deploy (::notice:: "already deployed <sha>",
-#   job green) only when every live Machine runs `sha-<GITHUB_SHA>`. The deploy step tags
-#   the image that way (`--image-label "sha-$GITHUB_SHA"`). Any read/parse doubt deploys.
+#   job green) only when EVERY live Machine is `started`, all its checks pass, and its
+#   image tag is exactly `sha-<GITHUB_SHA>`. The deploy step tags the image that way
+#   (`--image-label "sha-$GITHUB_SHA"`). Any other state or read/parse doubt deploys
+#   with a ::warning:: naming the reason.
+# - FORCE: `force: true` deploys even when the skip check says "already deployed". The
+#   check compares the image only, so use it after `fly secrets set --stage`, after a
+#   fly.toml change, or after a Machine config change made outside this workflow.
 
 on:
   workflow_dispatch:
@@ -38,6 +47,11 @@ on:
           - worker
       gate_only:
         description: 'Run only the CI green gate; skip both deploy jobs'
+        required: false
+        default: false
+        type: boolean
+      force:
+        description: 'Deploy the worker even if this SHA is already deployed (staged secrets, config changes)'
         required: false
         default: false
         type: boolean
@@ -188,10 +202,12 @@ jobs:
           # deliberately, together with EXPECTED_DEPLOY_WORKER in scripts/test_ci_green_gate.py.
           version: 0.5.19
       - name: Skip if this SHA is already deployed
-        # Reads the running Machines' image tags; flyctl failing (or printing nothing)
-        # leaves an empty file, which the script treats as "deploy" with a ::warning::.
-        # No `set -e`: only the script's decision may end this step, and it exits 0 for
-        # every decision. Logic + table tests: scripts/deploy_should_skip.py,
+        # Reads the running Machines; flyctl failing (or printing nothing) leaves an empty
+        # file, which the script treats as "deploy" with a ::warning::. The runner's
+        # default shell is `bash -eo pipefail`, so `-e` IS on here: the script exits 0 for
+        # every decision, and a non-zero exit (usage error, crash) is caught by the `||`
+        # below, which writes skip=false so the job deploys instead of going red.
+        # Logic + table tests: scripts/deploy_should_skip.py,
         # scripts/test_deploy_should_skip.py.
         id: already
         env:
@@ -203,9 +219,11 @@ jobs:
             : > "$RUNNER_TEMP/fly-machines.json"
           fi
           python3 -I -u scripts/deploy_should_skip.py --sha "$GITHUB_SHA" \
-            --machines "$RUNNER_TEMP/fly-machines.json" --github-output "$GITHUB_OUTPUT"
+            --machines "$RUNNER_TEMP/fly-machines.json" --github-output "$GITHUB_OUTPUT" \
+            || { echo "::warning title=deploy skip check::skip check exited non-zero; deploying"; echo "skip=false" >> "$GITHUB_OUTPUT"; }
       - name: Deploy to Fly.io
-        # Runs unless the step above wrote skip=true (a missing output deploys).
+        # Runs unless the step above wrote skip=true (a missing output deploys), or always
+        # when dispatched with force: true (header: FORCE).
         # --image-label "sha-$GITHUB_SHA" tags the image registry.fly.io/<app>:sha-<sha>,
         # which is how the step above knows the deployed SHA (Fly's default tag is
         # deployment-<id>, naming no SHA).
@@ -222,7 +240,7 @@ jobs:
         # --remote-only builds on Fly's builders instead of the runner, which is what
         # Fly's guide recommends for CI and removes any dependency on the runner's
         # Docker/buildx setup.
-        if: ${{ steps.already.outputs.skip != 'true' }}
+        if: ${{ inputs.force == true || steps.already.outputs.skip != 'true' }}
         run: cd apps/worker && flyctl deploy --remote-only --ha=false --image-label "sha-$GITHUB_SHA"
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}

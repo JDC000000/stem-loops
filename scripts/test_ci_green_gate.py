@@ -701,6 +701,10 @@ def yaml_subset_load(text):
 STATUS_FUNCS = re.compile(r"\b(always|failure|cancelled|success)\s*\(|\bneeds\.", re.IGNORECASE)
 
 
+DEPLOY_STEP_IF = "${{ inputs.force == true || steps.already.outputs.skip != 'true' }}"
+FORCE_DESCRIPTION = "Deploy the worker even if this SHA is already deployed (staged secrets, config changes)"
+
+
 def deploy_structure_violations(text):
     """Structural (parsed, spelling-independent) rules for deploy.yml; [] means it holds.
 
@@ -765,6 +769,11 @@ def deploy_structure_violations(text):
         want_cc = {"group": name, "cancel-in-progress": "false"}
         if job.get("concurrency") != want_cc:
             v.append(f"{name}: concurrency {job.get('concurrency')!r}, want {want_cc!r}")
+    # 27A R1: `force` is an opt-in boolean, default false (a default true would never skip).
+    inputs = ((tree.get("on") or {}).get("workflow_dispatch") or {}).get("inputs") or {}
+    want_force = {"description": FORCE_DESCRIPTION, "required": "false", "default": "false", "type": "boolean"}
+    if not isinstance(inputs, dict) or inputs.get("force") != want_force:
+        v.append(f"input force {inputs.get('force') if isinstance(inputs, dict) else inputs!r}, want {want_force!r}")
     if isinstance(jobs.get("deploy-worker"), dict):
         steps = jobs["deploy-worker"].get("steps") or []
         names = [s.get("name") for s in steps if isinstance(s, dict)]
@@ -775,7 +784,7 @@ def deploy_structure_violations(text):
             skip, deploy = steps[2], steps[3]
             if skip.get("id") != "already" or "if" in skip or "continue-on-error" in skip:
                 v.append("deploy-worker: skip step must be id `already`, with no if/continue-on-error")
-            if deploy.get("if") != "${{ steps.already.outputs.skip != 'true' }}":
+            if deploy.get("if") != DEPLOY_STEP_IF:
                 v.append(f"deploy-worker: deploy step if {deploy.get('if')!r}")
             if '--image-label "sha-$GITHUB_SHA"' not in str(deploy.get("run")):
                 v.append("deploy-worker: deploy step does not tag the image with the SHA")
@@ -876,9 +885,11 @@ EXPECTED_DEPLOY_WORKER = [
     ': > "$RUNNER_TEMP/fly-machines.json"',
     "fi",
     'python3 -I -u scripts/deploy_should_skip.py --sha "$GITHUB_SHA" \\',
-    '--machines "$RUNNER_TEMP/fly-machines.json" --github-output "$GITHUB_OUTPUT"',
+    '--machines "$RUNNER_TEMP/fly-machines.json" --github-output "$GITHUB_OUTPUT" \\',
+    ('|| { echo "::warning title=deploy skip check::skip check exited non-zero; deploying"; '
+     'echo "skip=false" >> "$GITHUB_OUTPUT"; }'),
     "- name: Deploy to Fly.io",
-    "if: ${{ steps.already.outputs.skip != 'true' }}",
+    "if: ${{ inputs.force == true || steps.already.outputs.skip != 'true' }}",
     'run: cd apps/worker && flyctl deploy --remote-only --ha=false --image-label "sha-$GITHUB_SHA"',
     "env:",
     "FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}",
@@ -1002,7 +1013,7 @@ class DeployWorkflowWiring(unittest.TestCase):
         keys = re.findall(r"^  ([^\s#][^:]*):", on.group(1), re.M)
         self.assertEqual(keys, ["workflow_dispatch"])
         inputs = re.findall(r"^      ([^\s#][^:]*):", on.group(1), re.M)
-        self.assertEqual(inputs, ["target", "gate_only"])
+        self.assertEqual(inputs, ["target", "gate_only", "force"])
 
     def test_gate_only_input_is_boolean_default_false(self):
         on = re.search(r"^on:\n((?:[ #].*\n|\n)+)", self.text, re.M).group(1)
@@ -1012,6 +1023,30 @@ class DeployWorkflowWiring(unittest.TestCase):
         self.assertIn("type: boolean", lines)
         self.assertIn("default: false", lines)
         self.assertIn("required: false", lines)
+
+    def test_force_input_is_boolean_default_false(self):
+        # 27A R1 (Fable B2): opt-in redeploy of an already-deployed SHA.
+        on = re.search(r"^on:\n((?:[ #].*\n|\n)+)", self.text, re.M).group(1)
+        g = re.search(r"\n      force:\n((?:        .*\n)+)", on)
+        self.assertIsNotNone(g, on)
+        lines = sorted(l.strip() for l in g.group(1).splitlines())
+        self.assertEqual(lines, sorted(["description: '" + FORCE_DESCRIPTION + "'", "required: false",
+                                        "default: false", "type: boolean"]))
+        tree, _ = yaml_subset_load(self.text)
+        steps = tree["jobs"]["deploy-worker"]["steps"]
+        self.assertEqual(steps[3]["if"], DEPLOY_STEP_IF)
+        self.assertNotIn("if", steps[2])
+        self.assertIn("# - FORCE: `force: true` deploys", self.text)
+        self.assertIn("fly secrets set --stage", self.text)
+
+    def test_skip_step_falls_back_to_deploy(self):
+        # 27A R1 (Fable N2): default shell has -e; a failing script must deploy, not go red.
+        tree, _ = yaml_subset_load(self.text)
+        run = tree["jobs"]["deploy-worker"]["steps"][2]["run"]
+        self.assertIn('|| { echo "::warning title=deploy skip check::skip check exited non-zero; deploying"; '
+                      'echo "skip=false" >> "$GITHUB_OUTPUT"; }', run)
+        self.assertNotIn("No `set -e`", self.text)
+        self.assertNotIn("set +e", run)
 
     def test_target_input_default_is_worker(self):
         # plan rank 5: a bare dispatch deploys only the worker (web is Vercel-on-merge, J1a).
@@ -1333,10 +1368,21 @@ STRUCTURE_MUTANTS = [
      "      group: deploy-worker\n      cancel-in-progress: true\n", "deploy-worker: concurrency"),
     ("worker group keyed on input", "      group: deploy-worker\n", "      group: deploy-${{ inputs.target }}\n",
      "deploy-worker: concurrency"),
-    ("deploy step if inverted", "        if: ${{ steps.already.outputs.skip != 'true' }}\n",
-     "        if: ${{ steps.already.outputs.skip == 'false' }}\n", "deploy step if"),
-    ("deploy step if dropped", "        if: ${{ steps.already.outputs.skip != 'true' }}\n", "",
+    ("deploy step if inverted", "        if: " + DEPLOY_STEP_IF + "\n",
+     "        if: ${{ inputs.force == true || steps.already.outputs.skip == 'false' }}\n", "deploy step if"),
+    ("deploy step if dropped", "        if: " + DEPLOY_STEP_IF + "\n", "",
      "deploy step if None"),
+    ("force clause dropped", "        if: " + DEPLOY_STEP_IF + "\n",
+     "        if: ${{ steps.already.outputs.skip != 'true' }}\n", "deploy step if"),
+    ("force && instead of ||", "        if: " + DEPLOY_STEP_IF + "\n",
+     "        if: ${{ inputs.force == true && steps.already.outputs.skip != 'true' }}\n", "deploy step if"),
+    ("force default true", "      force:\n        description: '" + FORCE_DESCRIPTION + "'\n        required: false\n"
+     "        default: false\n", "      force:\n        description: '" + FORCE_DESCRIPTION + "'\n"
+     "        required: false\n        default: true\n", "input force"),
+    ("force input dropped", "      force:\n        description: '" + FORCE_DESCRIPTION + "'\n        required: false\n"
+     "        default: false\n        type: boolean\n", "", "input force None"),
+    ("force type string", "        default: false\n        type: boolean\n\npermissions",
+     "        default: false\n        type: string\n\npermissions", "input force"),
     ("image label dropped", '--ha=false --image-label "sha-$GITHUB_SHA"', "--ha=false", "does not tag the image"),
     ("skip step continue-on-error", "        id: already\n", "        id: already\n        continue-on-error: true\n",
      "skip step must be"),
@@ -1364,7 +1410,7 @@ class DeployWorkflowStructure(unittest.TestCase):
         tree, spellings = yaml_subset_load(self.text)
         self.assertEqual(spellings, [])
         self.assertEqual(list(tree["jobs"]), list(_jobs_block(self.text)))
-        self.assertEqual(list(tree["on"]["workflow_dispatch"]["inputs"]), ["target", "gate_only"])
+        self.assertEqual(list(tree["on"]["workflow_dispatch"]["inputs"]), ["target", "gate_only", "force"])
         for j, tgt in (("deploy-web", "web"), ("deploy-worker", "worker")):
             with self.subTest(job=j):
                 job = tree["jobs"][j]

@@ -971,8 +971,16 @@ for (const plan of ['pro', 'studio']) {
   test(`F-7 ${plan} upload, the debit INSERT fails (not 42P01): 500, the tx rolls back, nothing is spent`, async () => {
     seed({ plan, credits: 0, jobsUsed: 3 });
     f().debitError = '23503';
-    const r = await post();
+    // The route logs the error; its stack carries this file's data: module URLs (~400 KB a
+    // line), which stalled the CI log for minutes. Capture it instead, and check it is the
+    // debit error that produced the 500.
+    const logged = [];
+    const o = console.error;
+    console.error = (...args) => { logged.push(args); };
+    let r;
+    try { r = await post(); } finally { console.error = o; }
     assert.equal(r.status, 500, `expected a 500, got ${r.status} ${JSON.stringify(r.body)}`);
+    assert.deepEqual(logged.map(([m, e]) => [m, e?.code]), [['POST /api/jobs error:', '23503']]);
     assert.deepEqual(ledger(), { credits: 0, jobs_used: 3, jobs: 0 });
     assert.deepEqual(f().debits, []);
   });

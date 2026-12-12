@@ -737,9 +737,9 @@ class Tail(TailBase):
         self.assertEqual(p.returncode, 6, p.stdout + p.stderr); self.assertFalse(os.path.exists(self.state + ".merged"))
 
     def test_window_recheck_protocol_expired_at_pre_gate(self):
-        # claim at 23:35Z on 12-18 (valid to 12-19T00:00Z), until 00:15Z; at the pre-gate re-check it is 00:05Z: the claim is not
+        # claim at 23:35Z on 01-14 (valid to 01-15T00:00Z, v2.3.2), until 00:15Z; at the pre-gate re-check it is 00:05Z: the claim is not
         # expiring (00:13Z cut-off) but the protocol is: only the pre-gate window re-check refuses
-        p = self.run_sm("23B", ts("2026-12-18T23:35:00Z"), files=["docs/x.md"], tail=True, advance_on_pr_ci=30 * 60)
+        p = self.run_sm("23B", ts("2027-01-14T23:35:00Z"), files=["docs/x.md"], tail=True, advance_on_pr_ci=30 * 60)
         self.assertEqual(p.returncode, 3, p.stdout + p.stderr)
         self.assertTrue(self.posts[-1].startswith("RELEASE 23B #500 not merged (now: PROTOCOL 2026-11-28 expired"), self.posts)
         self.assertEqual(self.side(".git.log"), [])
@@ -880,10 +880,11 @@ class Freeze(Harness):
         self.assertRefused(self.run_sm("23A", ts("2026-11-30T16:20:00Z")), text="freeze")  # last start whose window ends at the freeze end
 
     def test_protocol_expired(self):
-        self.assertRefused(self.run_sm("23B", ts("2026-12-19T00:00:00Z"), files=["docs/x.md"]), text="expired")
-        self.assertRefused(self.run_sm("23B", ts("2026-12-19T03:00:00Z"), files=["docs/x.md"]), text="PROTOCOL 2026-11-28 expired")
-        self.assertClaimed(self.run_sm("23B", ts("2026-12-18T23:40:00Z"), files=["docs/x.md"]), tag="23B")
+        self.assertRefused(self.run_sm("23B", ts("2027-01-15T00:00:00Z"), files=["docs/x.md"]), text="expired")
+        self.assertRefused(self.run_sm("23B", ts("2027-01-15T03:00:00Z"), files=["docs/x.md"]), text="PROTOCOL 2026-11-28 expired")
+        self.assertClaimed(self.run_sm("23B", ts("2027-01-14T23:40:00Z"), files=["docs/x.md"]), tag="23B")
         self.assertClaimed(self.run_sm("23B", ts("2026-12-03T03:00:00Z"), files=["docs/x.md"]), tag="23B")  # old 12-03 expiry is gone
+        self.assertClaimed(self.run_sm("23B", ts("2026-12-19T03:00:00Z"), files=["docs/x.md"]), tag="23B")  # v2.3.2: old 12-19 expiry is gone
 
 
 class SharedFiles(Harness):
@@ -1858,19 +1859,19 @@ class QueueMode(QueueBase):
 
     def test_enqueue_refused_when_wait_crosses_protocol(self):
         # the second run: claim ok (after the 23:00 slot); the 45-min wait crosses PROTOCOL_VALID_TO
-        h, h2 = self.fan([({**Q, "QUEUE_WAIT_SECS": "3600"}, {"queue": "merge"}), (Q, {"queue": "merge"}, ts("2026-12-18T23:30:00Z"))])
+        h, h2 = self.fan([({**Q, "QUEUE_WAIT_SECS": "3600"}, {"queue": "merge"}), (Q, {"queue": "merge"}, ts("2027-01-14T23:30:00Z"))])
         self.assertEqual(h.p.returncode, 3, h.p.stdout + h.p.stderr)
         self.assertEqual(h.amc("PUT"), [])
         self.assertIn("queue wait would cross: DEPLOY slot", h.posts[-1])
         self.assertEqual(h2.p.returncode, 3, h2.p.stdout + h2.p.stderr)
         self.assertEqual(h2.amc("PUT"), [])
-        self.assertEqual(h2.posts[-1], "RELEASE 23B #500 not merged (queue wait would cross: PROTOCOL 2026-11-28 expiry at 2026-12-19T00:00:00Z)")
+        self.assertEqual(h2.posts[-1], "RELEASE 23B #500 not merged (queue wait would cross: PROTOCOL 2026-11-28 expiry at 2027-01-15T00:00:00Z)")
 
     def test_every_poll_rechecks_the_protocol(self):
         # QUEUE_WAIT_SECS=100 bounds a mutant that ignores the event to 6 polls
         cases = [
             ({"_clock": at("18:00")}, 3, "protocol while queued: DEPLOY slot 2026-11-26T18:00Z–18:30Z"),
-            ({"_clock": ts("2026-12-19T00:00:00Z")}, 3, "protocol while queued: PROTOCOL 2026-11-28 expired at 2026-12-19T00:00:00Z "
+            ({"_clock": ts("2027-01-15T00:00:00Z")}, 3, "protocol while queued: PROTOCOL 2026-11-28 expired at 2027-01-15T00:00:00Z "
                                                          "(renew the CONFIG section by PR)"),
             ({"_clock": ts("2026-11-30T02:00:00Z")}, 3, "freeze while queued"),
             ({"_inject": "NOTE 23A hold merges"}, 13, "unread #414 note while queued"),
@@ -2218,8 +2219,8 @@ class R2R4(QueueBase):
         self.assertEqual(h.posts[-1], "RELEASE 23B #500 not merged (aborted)")
 
     def test_r4_protocol_expiry_applies_to_web_class(self):
-        # sonnet F1 (S25): PROTOCOL_VALID_TO (2026-12-19T00:00Z) refuses a web-class PR too, at the claim: exit 3, no CLAIM
-        for now in (ts("2026-12-19T00:00:00Z"), ts("2026-12-20T15:00:00Z")):
+        # sonnet F1 (S25): PROTOCOL_VALID_TO (2027-01-15T00:00Z since v2.3.2) refuses a web-class PR too, at the claim: exit 3, no CLAIM
+        for now in (ts("2027-01-15T00:00:00Z"), ts("2027-01-16T15:00:00Z")):
             with self.subTest(now=now):
                 p = self.run_sm("23B", now, files=["docs/x.md", "apps/web/x.ts"])
                 self.assertRefused(p, 3, "expired")

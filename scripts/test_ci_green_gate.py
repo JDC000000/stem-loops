@@ -1070,6 +1070,13 @@ class DeployWorkflowWiring(unittest.TestCase):
             with self.subTest(job=j):
                 self.assertNotIn("concurrency", tree["jobs"][j])
         self.assertIn("at most ONE job per group is pending", self.text)
+        # 27A R1 (Fable N1): no promise that the newest dispatch deploys; say how to check.
+        header = " ".join(l.lstrip("# ").strip() for l in self.text.split("\non:\n", 1)[0].splitlines())
+        for phrase in ("a job joins its group when it becomes READY", "a job that joins later CANCELS the pending one",
+                       "GitHub promises no SHA order", "an older SHA can still deploy after a newer one",
+                       "check that the last green deploy run's head_sha is the v3/main head, else dispatch again"):
+            self.assertIn(phrase, header)
+        self.assertNotIn("newest dispatch still deploys", header)
 
     def test_workflow_default_permissions_empty(self):
         self.assertRegex(self.text, r"\npermissions: \{\}\n")

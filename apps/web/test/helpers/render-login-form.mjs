@@ -53,6 +53,8 @@ async function build() {
     // QA A-08: sign-in and reset are scriptable the same way (globalThis.__loginStub.password / .reset).
     'signInWithPassword: (...a) => globalThis.__loginStub?.password?.(...a), ' +
     'resetPasswordForEmail: (...a) => globalThis.__loginStub?.reset?.(...a), ' +
+    // #887: the one-time link is scriptable the same way (globalThis.__loginStub.otp).
+    'signInWithOtp: (...a) => globalThis.__loginStub?.otp?.(...a), ' +
     // QW-6: the /login?code= check awaits getSession(); scriptable as globalThis.__loginStub.session.
     'getSession: async () => ({ data: { session: (await globalThis.__loginStub?.session?.()) ?? null } }) } }; }');
   // 2A: records trackEvent calls into globalThis.__analyticsCalls when a test has set it (never

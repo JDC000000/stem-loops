@@ -429,6 +429,26 @@ test('wiring: cleanup aborts the loader and a late answer is not applied', async
   assert.deepEqual(retrySets(), []);
 });
 
+// Review round 1 (27B, fable B1): without the cleanup's clearTimeout(cap), the processing
+// phase's cap outlives the flip and ends the FAILED phase's wait early (the #778 flash).
+test('wiring: cleanup cancels the pending cap, so an old phase\'s cap cannot end the next phase\'s wait', () => {
+  const origS = globalThis.setTimeout, origC = globalThis.clearTimeout;
+  const made = [], cleared = [];
+  stub.calls.length = 0;
+  shim.__reset([{ ...LINK_FAILED, status: 'separating', error_code: null }]);
+  renderToStaticMarkup(React.createElement(JobView, { id: 'j1' }));
+  globalThis.setTimeout = (fn, ms) => { made.push({ id: 1000 + made.length, ms }); return 1000 + made.length - 1; };
+  globalThis.clearTimeout = (id) => { cleared.push(id); };
+  const origF = globalThis.fetch; globalThis.fetch = () => new Promise(() => {});
+  try {
+    const cleanups = shim.log.effects.map((e) => e.fn()).filter((c) => typeof c === 'function');
+    const cap = made.find((t) => t.ms === 15_000);
+    assert.ok(cap, 'the cap timer was set');
+    cleanups.forEach((c) => c());
+    assert.ok(cleared.includes(cap.id), 'cleanup did not cancel the cap');
+  } finally { globalThis.setTimeout = origS; globalThis.clearTimeout = origC; globalThis.fetch = origF; }
+});
+
 // #778: the processing phase's read can answer AFTER the job flipped to failed but BEFORE the
 // old effect's cleanup aborts it (React runs passive cleanups after paint). That stale answer
 // (`none` while processing) must not land on the failed box.

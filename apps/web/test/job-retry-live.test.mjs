@@ -27,13 +27,19 @@ const el = (name, testid) =>
   put(`${name}.mjs`, `import { createElement } from 'react';
    export function ${name}() { return createElement('div', { 'data-testid': '${testid}' }); }
    export default ${name};`);
+// #778 review round 1: the poll is 2 s in the app; 0.5 s here so a processing job flips to
+// failed BEFORE the 1.5 s test cap of the processing phase's read (see the cap-leak test).
+const POLL_SRC = 'POLL_MS = 2000';
+const pollSrc = toJs(read('src/lib/job-poll.ts'));
+if (!pollSrc.includes(POLL_SRC)) throw new Error(`job-poll no longer has "${POLL_SRC}": update this harness`);
+const pollJs = pollSrc.replace(POLL_SRC, 'POLL_MS = 500');
 const js = toJs(read('src/app/jobs/[id]/JobView.tsx'))
   .replace(/from ['"]@\/components\/play\/Player['"]/g, `from '${el('Player', 'player')}'`)
   .replace(/from ['"]@\/components\/JobProgress['"]/g, `from '${el('JobProgress', 'job-progress')}'`)
   .replace(/from ['"]next\/link['"]/g, `from '${put('next-link.mjs', `import { createElement } from 'react';
     export default function Link({ href, children, ...rest }) { return createElement('a', { href: String(href), ...rest }, children); }`)}'`)
   .replace(/from ['"]@\/lib\/retention['"]/g, `from '${put('retention.mjs', `export const isDemoRow = () => false;`)}'`)
-  .replace(/from ['"]@\/lib\/job-poll['"]/g, `from '${put('job-poll.mjs', toJs(read('src/lib/job-poll.ts')))}'`)
+  .replace(/from ['"]@\/lib\/job-poll['"]/g, `from '${put('job-poll.mjs', pollJs)}'`)
   .replace(/from ['"]@\/lib\/error-copy['"]/g, `from '${put('error-copy.mjs', toJs(read('src/lib/error-copy.ts')))}'`)
   .replace(/from ['"]@\/lib\/input-trim['"]/g, `from '${put('input-trim.mjs', toJs(read('src/lib/input-trim.ts')))}'`)
   .replace(/from ['"]@\/lib\/job-label['"]/g, `from '${put('job-label.mjs', toJs(read('src/lib/job-label.ts')))}'`)
@@ -268,6 +274,48 @@ test('#778: the cap only ends a PENDING wait: a cooldown re-check that hangs kee
     assert.equal(retryGets, 2, 'the cooldown re-check was sent');
     await dom.act(() => sleep(2200)); // past the 1.5 s test cap
     assert.ok(dom.find('[data-testid="job-retry-cooldown"]'), 'the cooldown answer is still shown');
+    assert.equal(dom.find('[data-testid="job-retry-pending"]'), null);
+  });
+});
+
+// Review round 1 (27B, sonnet B1 / fable B1): the processing phase's effect starts a cap timer
+// too. Its cleanup must cancel it at the flip; otherwise it fires ~1 s into the failed phase's
+// wait and puts "Start a new song" up as the primary while the failed job's read is still out,
+// and "Try this song again" would replace it when the read answers: the #778 flash again.
+test('#778: the processing phase\'s cap is cancelled at the flip, so it cannot end the failed job\'s wait early', async () => {
+  await withDom(async (dom) => {
+    let polls = 0;
+    let flipAt = 0;
+    const startsAt = [];
+    const mo = new dom.window.MutationObserver((records) => {
+      for (const r of records) {
+        for (const n of r.addedNodes) {
+          if (n.nodeType !== 1) continue;
+          if ((n.tagName === 'A' && n.textContent === 'Start a new song') || startLinkIn(n).length) startsAt.push(Date.now());
+        }
+      }
+    });
+    mo.observe(dom.window.document.body, { childList: true, subtree: true });
+    await mount(dom, (url) => {
+      // Both reads hang: the processing phase's (so it never clears its own cap) and the failed job's.
+      if (url.endsWith('/retry')) return new Promise(() => {});
+      polls += 1;
+      if (polls === 1) return res(200, { ...PROCESSING, updated_at: new Date().toISOString() });
+      if (!flipAt) flipAt = Date.now();
+      return res(200, { ...JOB, updated_at: new Date().toISOString() });
+    });
+    assert.ok(await waitFor(dom, '[data-testid="job-failed"]', 3000), 'flipped to failed');
+    assert.ok(flipAt > 0);
+    assert.ok(dom.find('[data-testid="job-retry-pending"]'), 'waiting for the failed job\'s facts');
+    // Past the processing phase's cap (about flip + 1.0 s), before the failed phase's (flip + 1.5 s).
+    while (Date.now() < flipAt + 1250) await dom.act(() => sleep(25));
+    assert.ok(dom.find('[data-testid="job-retry-pending"]'), 'still waiting after the old phase\'s cap time');
+    assert.deepEqual(startLinkIn(dom.find('[data-testid="job-failed"]')), [], 'no Start a new song yet');
+    assert.deepEqual(startsAt, [], 'Start a new song was never on the page before the failed phase\'s own cap');
+    // The failed phase's own cap still ends the wait.
+    assert.ok(await waitFor(dom, '[data-testid="job-failed"] a.jp-primary', 3000), 'Start a new song after the failed phase\'s cap');
+    mo.disconnect();
+    assert.ok(startsAt[0] - flipAt >= 1450, `Start a new song came ${startsAt[0] - flipAt} ms after the flip, before the failed phase's 1.5 s cap`);
     assert.equal(dom.find('[data-testid="job-retry-pending"]'), null);
   });
 });

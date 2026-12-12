@@ -123,6 +123,11 @@ type RetryState = RetryInfo | null | typeof RETRY_PENDING;
  * new song". Longer than lib/job-retry-info.ts's 1 + 2 + 4 s of waits, so its usual tries fit.
  */
 export const RETRY_INFO_PENDING_CAP_MS = 15_000;
+/**
+ * Read aloud (visually hidden) while the box waits for the retry facts, so a screen reader
+ * hears why the box has no action yet. role="status" so it is a polite live region.
+ */
+export const RETRY_PENDING_HINT = 'Checking whether this song can be retried…';
 
 /** A failed UPLOAD gets "Upload again", never a retry (Q-F: link songs only). */
 export const isUploadJob = (job: Job): boolean =>
@@ -569,7 +574,9 @@ export default function JobView({
             </Link>
           ) : retryPending ? (
             // #778: no action until the retry facts for the failed job answer.
-            <div data-testid="job-retry-pending" aria-busy="true" />
+            <p role="status" data-testid="job-retry-pending" style={SR_ONLY}>
+              {RETRY_PENDING_HINT}
+            </p>
           ) : (
             <RetryActions info={retryInfo} note={retryNote} busy={retryBusy} onRetry={startRetry} />
           )}

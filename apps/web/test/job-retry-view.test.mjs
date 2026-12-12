@@ -80,7 +80,8 @@ const unresolved = [...js.matchAll(/from ['"]([^'"]+)['"]/g)].map((m) => m[1]).f
 const React = (await import('react')).default;
 const { renderToStaticMarkup } = await import('react-dom/server');
 const shim = await import(pathToFileURL(join(dir, 'react-shim.mjs')).href);
-const JobView = (await import(pathToFileURL(join(dir, 'JobView.mjs')).href)).default;
+const JobViewMod = await import(pathToFileURL(join(dir, 'JobView.mjs')).href);
+const JobView = JobViewMod.default;
 const copy = await import(pathToFileURL(join(dir, 'error-copy.mjs')).href);
 
 const ORIG = '11111111-1111-4111-8111-111111111111';
@@ -220,7 +221,16 @@ test('#778: a signed-in failed link job with the retry facts pending shows no ac
   for (const info of ['pending', undefined /* the initial state */]) {
     const html = render(LINK_FAILED, info);
     assert.match(html, /data-testid="job-failed"/);
-    assert.match(html, /data-testid="job-retry-pending"[^>]*aria-busy="true"/, String(info));
+    // Review round 1 (27B): the wait is said to a screen reader (a polite status line, visually
+    // hidden), not an empty element with aria-busy that announces nothing.
+    const pend = html.match(/<p ([^>]*data-testid="job-retry-pending"[^>]*)>([^<]*)<\/p>/);
+    assert.ok(pend, `the pending status line is rendered (${String(info)})`);
+    assert.match(pend[1], /role="status"/, String(info));
+    assert.match(pend[1], /position:absolute/, 'visually hidden (SR_ONLY)');
+    assert.match(pend[1], /clip:rect\(0 0 0 0\)/, 'visually hidden (SR_ONLY)');
+    assert.doesNotMatch(pend[1], /aria-busy/, 'aria-busy on a live region would mute it');
+    assert.equal(decode(pend[2]), 'Checking whether this song can be retried…', String(info));
+    assert.equal(JobViewMod.RETRY_PENDING_HINT, 'Checking whether this song can be retried…');
     assert.equal(button(html), null, String(info));
     assert.doesNotMatch(failedBox(html), START, String(info));
     assert.equal(primaryCount(html), 0, String(info));

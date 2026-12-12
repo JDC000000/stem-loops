@@ -83,5 +83,9 @@ export async function putToR2(uploadUrl: string, file: File, contentType: string
       'Upload failed after 3 tries. This is usually a browser extension/ad-blocker blocking r2.cloudflarestorage.com, or a dropped connection — try disabling extensions or switching networks.',
     );
   }
-  throw new Error(lastErr?.message ?? 'Upload failed.');
+  // Every other final failure is a storage answer (its message is already the friendly line) or
+  // something that never reached storage, e.g. send() throwing synchronously. QW-3: the user
+  // gets the fixed line, never raw engine text; the raw error goes to the console only.
+  if (!lastErr?.storageRejected) console.error('[upload] PUT failed', { error: lastErr });
+  throw new Error(UPLOAD_STORAGE_REJECTED_MSG);
 }

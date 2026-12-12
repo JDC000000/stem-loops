@@ -675,7 +675,7 @@ _WINDOW_S = 7 * 24 * 3600
 
 @pytest.fixture(autouse=True)
 def _fresh_report_state(monkeypatch):
-    monkeypatch.setattr(reaper, "_allowance_retry_reported", set())
+    monkeypatch.setattr(reaper, "_allowance_retry_reported", {})
 
 
 def test_699_a_restore_lost_in_both_fail_job_transactions_is_retried_by_the_reaper_once(
@@ -877,6 +877,28 @@ def test_699_a_persistent_restore_error_is_reported_once_not_every_sweep(conn, m
     ]
     assert len(errs) == 1 and len(sent) == 1
     assert _used(conn, uid) == 1
+
+
+def test_j6_a_persistent_restore_error_is_reported_again_after_a_day(conn, monkeypatch, capsys):
+    """J-6: still throttled per sweep, but re-reported once REPORT_EVERY_SECONDS have passed."""
+    sent: list[BaseException] = []
+    monkeypatch.setattr(reaper.sentry_sdk, "capture_exception", sent.append)
+    now = [5000.0]
+    monkeypatch.setattr(reaper, "_clock", lambda: now[0])
+    uid = _user(conn, jobs_used=0)
+    jid = _link_job(conn, uid)
+    _fail_with_restore_down(monkeypatch, jid)
+    sent.clear()
+    monkeypatch.setattr(job_failure, "RESTORE_SQL", _BROKEN_RESTORE_SQL)
+    assert _sweep() == (1, 0)
+    now[0] += reaper.REPORT_EVERY_SECONDS - 1
+    assert _sweep() == (1, 0)
+    assert len(sent) == 1
+    now[0] += 1
+    assert _sweep() == (1, 0)
+    assert _sweep() == (1, 0)
+    assert len(sent) == 2 and all(isinstance(e, psycopg.Error) for e in sent)
+    assert _used(conn, uid) == 1  # still owed, still retried, never double-restored
 
 
 def test_784_a_stuck_restore_does_not_starve_an_older_one(conn, monkeypatch):

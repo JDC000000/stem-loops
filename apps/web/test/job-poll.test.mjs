@@ -275,6 +275,11 @@ test('readSessionProbe: 200 live, 401 missing, anything else unknown with its st
   assert.deepEqual(readSessionProbe({ status: 403 }), { kind: 'unknown', status: 403 });
   assert.deepEqual(readSessionProbe({ status: 500 }), { kind: 'unknown', status: 500 });
   assert.deepEqual(readSessionProbe({ status: 204 }), { kind: 'unknown', status: 204 });
+  // Retro of #870, B2 (fable F5, F13): only 200 and 401 prove anything. A rate-limited (429)
+  // or misrouted (404) probe must never tell a signed-in user "You've been signed out".
+  for (const s of [201, 204, 301, 302, 400, 403, 404, 408, 429, 500, 502, 503]) {
+    assert.deepEqual(readSessionProbe({ status: s }), { kind: 'unknown', status: s }, `probe ${s}`);
+  }
 });
 test('signed in + 404 + live session: the FIRST is a recheck (claims nothing), the SECOND is notAvailable (#870 N1)', () => {
   assert.equal(NOT_AVAILABLE_RECHECK_MS, 1000);

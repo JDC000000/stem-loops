@@ -149,6 +149,8 @@ test('an Auth ERROR (not "no session") drops the batch: 204, empty body, NO row 
     { name: 'AuthApiError', message: 'invalid JWT', status: 403, code: 'bad_jwt' },
     { name: 'AuthApiError', message: 'Request rate limit reached', status: 429, code: 'over_request_rate_limit' },
     { name: 'AuthUnknownError', message: 'unexpected' },
+    // RETRO877 note 1: a stale cookie. HTTP 400 like "no session", but another name: auth_error.
+    { name: 'AuthApiError', message: 'Invalid Refresh Token: Refresh Token Not Found', status: 400, code: 'refresh_token_not_found' },
   ];
   for (const [i, err] of errors.entries()) {
     ev0().authError = err;
@@ -404,6 +406,9 @@ test('a session read that fails stores nothing (fail closed) and answers 204', a
   const r = await post(batch(ev('loop_set', null)));
   assert.equal(r.status, 204);
   assert.equal(ev0().queries.length, 0);
+  // RETRO877 note 3: a THROW reaches the route's catch (so Sentry sees a broken Auth client);
+  // it is not folded into the silent auth_error drop.
+  assert.equal(ev0().sentry.length, 1);
 });
 
 test('EVERY answer is private, no-store with an empty body: 400, 403, 413, 429, and the 204s of no-table / DB error / auth error (26C fable R11)', async () => {

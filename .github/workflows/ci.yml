@@ -52,17 +52,17 @@ jobs:
     permissions:
       contents: read  # F-G4 (s25a): checkout only; no step writes
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.11'
           cache: 'pip'
       - name: Install Python deps
         run: pip install 'pydantic>=2.7.0'
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '20'
-      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4 -- version from package.json packageManager
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v4 -- version from package.json packageManager
       - name: Install Node deps
         run: pnpm install --frozen-lockfile
         working-directory: packages/types
@@ -83,8 +83,8 @@ jobs:
     permissions:
       contents: read  # F-G4 (s25a): checkout only; no step writes
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.11'
       - name: Regenerate alphabet
@@ -105,8 +105,8 @@ jobs:
     permissions:
       contents: read  # F-G4 (s25a): checkout only; no step writes
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.11'
           cache: 'pip'
@@ -146,10 +146,10 @@ jobs:
         run: cd apps/worker && python -m ruff check src/ tests/
       - name: black check
         run: cd apps/worker && python -m black --check src/ tests/
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '20'
-      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4 -- version from package.json packageManager
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v4 -- version from package.json packageManager
       - name: pnpm install
         run: pnpm install --frozen-lockfile
       - name: ESLint
@@ -196,8 +196,8 @@ jobs:
     env:
       DATABASE_URL: postgresql://stemloops:stemloops@localhost:5432/stemloops
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.11'
           cache: 'pip'
@@ -214,10 +214,10 @@ jobs:
           R2_SECRET_ACCESS_KEY: test
           R2_ENDPOINT: http://localhost:9000
           R2_BUCKET_NAME: test-bucket
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'  # web unit tests use node's built-in TypeScript stripping (>= 22.6)
-      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4 -- version from package.json packageManager
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v4 -- version from package.json packageManager
       - name: pnpm install
         run: pnpm install --frozen-lockfile
       - name: Web unit tests
@@ -276,7 +276,7 @@ jobs:
     env:
       DATABASE_URL: postgresql://stemloops:stemloops@localhost:5432/stemloops
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Assert the server really is 17 before trusting a green result
         # A job that silently ran 16 would report parity it never tested. This
         # is the non-vacuity check the house convention asks for.
@@ -288,7 +288,7 @@ jobs:
             echo "::error::expected PostgreSQL >= 17, got $VER. This job asserts production parity; a lower version makes every result below meaningless."
             exit 1
           fi
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.11'
           cache: 'pip'
@@ -359,8 +359,8 @@ jobs:
       IP_HASH_KEY: ci-test-key
       HISTORY_COOKIE_KEY: ci-cookie-key
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.11'
           cache: 'pip'
@@ -402,8 +402,8 @@ jobs:
     permissions:
       contents: read  # F-G4 (s25a): checkout only; no step writes
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.11'
       - name: Assert RLS + policy on every migration table
@@ -425,8 +425,8 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.11'
       - name: Merge-conflict marker grep (repo-wide, canonical 7-wide)
@@ -511,7 +511,7 @@ jobs:
       contents: read  # F-G4 (s25a): checkout only; no step writes
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 2  # PR checkout is a merge commit; HEAD^1 is the base
       - name: Decide whether training tests are relevant
@@ -530,7 +530,7 @@ jobs:
             echo "run=false" >> "$GITHUB_OUTPUT"
             echo "No training changes; skipping heavy steps."
           fi
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         if: steps.gate.outputs.run == 'true'
         with:
           python-version: '3.11'
@@ -579,8 +579,8 @@ jobs:
       contents: read
       pull-requests: read
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.11'
       - name: Validate every TSD §N.M reference resolves to a heading
@@ -610,8 +610,8 @@ jobs:
     # below, which is the only job that maps the Stripe secrets.
     if: github.event_name == 'pull_request'
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.11'
       - name: Install deps (pinned; versions CI resolved at 14da125)
@@ -649,8 +649,8 @@ jobs:
       #   "1"           -> exit 3 (and ONLY exit 3) becomes a ::warning:: and passes.
       RECON_ALLOW_UNCONFIGURED: "0"
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.11'
       - name: Install deps (pinned; versions CI resolved at 14da125)
@@ -724,11 +724,11 @@ jobs:
     # "RLS gate (SL-B26" context this repo just fixed. This job always runs
     # and always reports.
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
-      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - name: pnpm install
         run: pnpm install --frozen-lockfile
       - name: next build
@@ -783,7 +783,7 @@ jobs:
     # (pnpm exec), never a global or `npx playwright@latest`, or the browser it
     # downloads will not be the one the pinned library launches.
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 2  # PR checkout is a merge commit; HEAD^1 is the base
       - name: Decide whether chord rendering can have changed
@@ -810,11 +810,11 @@ jobs:
             echo "run=false" >> "$GITHUB_OUTPUT"
             echo "No chord-rendering path changed; skipping install, Chromium and the sweep (reporting success)."
           fi
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: steps.gate.outputs.run == 'true'
         with:
           node-version: '22'
-      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         if: steps.gate.outputs.run == 'true'
       - name: pnpm install
         if: steps.gate.outputs.run == 'true'
@@ -832,7 +832,7 @@ jobs:
           test -n "$v" || { echo "::error::could not resolve the pinned Playwright version"; exit 1; }
           echo "version=$v" >> "$GITHUB_OUTPUT"
           echo "image=${ImageOS:-unknown}" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: steps.gate.outputs.run == 'true'
         id: pw-cache
         with:
@@ -1071,7 +1071,7 @@ jobs:
         ports:
           - 55432:5432
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Mark this attempt's evidence dir
         # FIRST step after checkout, on purpose (PR #612 R5 F2, option a). Without it a shard that
         # fails in setup (deps, Chromium, up.sh, axe) has no .evidence/, the if: always() upload
@@ -1084,11 +1084,11 @@ jobs:
         run: |
           mkdir -p packages/web-browser-gate/.evidence
           echo "run_attempt=$GITHUB_RUN_ATTEMPT sha=$GITHUB_SHA started=$(date -u +%Y-%m-%dT%H:%M:%SZ)" > packages/web-browser-gate/.evidence/shard-started.txt
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
-      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.11'
           cache: 'pip'
@@ -1120,7 +1120,7 @@ jobs:
           test -n "$v" || { echo "::error::could not resolve the pinned Playwright version"; exit 1; }
           echo "version=$v" >> "$GITHUB_OUTPUT"
           echo "image=${ImageOS:-unknown}" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: pw-cache
         with:
           path: ~/.cache/ms-playwright
@@ -1185,7 +1185,7 @@ jobs:
             packages/web-browser-gate/stack/journeys.sh
       - name: Upload evidence
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           # One artifact per shard AND run attempt: names must be unique within a
           # run, and "Re-run failed jobs" keeps the earlier attempt's artifacts on
@@ -1240,8 +1240,8 @@ jobs:
     permissions:
       contents: read  # F-G4 (s25a): checkout only; artifacts use the runtime token
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
       - name: Shard selector unit tests (no install; node built-ins only)
@@ -1251,7 +1251,7 @@ jobs:
         # in its own directory named after it. A shard that uploaded nothing is
         # simply absent here, and aggregate.mjs fails on the missing summary.
         continue-on-error: true  # zero matches must not skip the verdict below
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: browser-journeys-evidence-shard-*
           path: ${{ runner.temp }}/journeys
@@ -1269,7 +1269,7 @@ jobs:
           exit $rc
       - name: Upload combined evidence
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           # shard-i evidence under browser-journeys-evidence-shard-<i>-of-2-attempt-<a>/,
           # plus the aggregate summary.md. overwrite: a re-run of this job replaces
@@ -1332,8 +1332,8 @@ jobs:
         ports:
           - 5432:5432
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.11'
           cache: 'pip'
@@ -1476,7 +1476,7 @@ jobs:
       contents: read
     steps:
       - id: checkout
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         continue-on-error: true  # advisory: a failed checkout must not turn the job red; the next step reports "could not check (checkout failed)" (#515)
         with:
           fetch-depth: 0
@@ -1508,7 +1508,7 @@ jobs:
       pull-requests: read
     steps:
       - id: checkout
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         continue-on-error: true  # advisory: a failed checkout must not turn the job red; the next step reports "could not check (checkout failed)" (#515)
         with:
           fetch-depth: 0
@@ -1563,7 +1563,7 @@ jobs:
           - 5432:5432
     steps:
       - id: checkout
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         continue-on-error: true  # advisory: a failed checkout must not turn the job red; the next step reports "could not check (checkout failed)" (#515)
         with:
           fetch-depth: 0
@@ -1587,7 +1587,7 @@ jobs:
           [[ "$ids" =~ ^[A-Za-z0-9_.,-]*$ ]] || { echo "_mutant ids failed validation; none run_" >> "$GITHUB_STEP_SUMMARY"; ids=""; }
           echo "ids=$ids" >> "$GITHUB_OUTPUT"
           exit 0
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         if: steps.sel.outputs.ids != ''
         continue-on-error: true  # R1 sonnet: a PR can break pip caching; advisory jobs never go red
         with:

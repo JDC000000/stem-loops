@@ -2,6 +2,7 @@
 Stdlib unittest; runs the tool as a subprocess with --now on a throwaway copy of the CONFIG line.
 Run: python3 -m unittest scripts/test_check_protocol_expiry.py
 """
+import hashlib
 import os
 import re
 import subprocess
@@ -178,6 +179,9 @@ class ProtocolExpiry(unittest.TestCase):
         self.assertNotIn("github.token", text); self.assertNotIn("GITHUB_TOKEN", text)
         self.assertIn("\n          persist-credentials: false\n", text)
         self.assertEqual(re.findall(r"(?m)^    - cron: (.*?)(?: +#.*)?$", text), ['"0 15 * * *"'])
+        body = "\n".join(l for l in text.splitlines() if l.strip() and not l.lstrip().startswith("#"))
+        self.assertEqual(hashlib.sha256(body.encode()).hexdigest(),   # every non-comment line is pinned: change both together
+                         "e7cbeef391757c38d1b0781a6390fe3a568eb0c43b15e0b2a56e6d91d4d8cca9")
 
     # -- the real file
     def test_repo_session_merge_value(self):

@@ -23,9 +23,12 @@ appended to the stored message only when it is true, and is visible with the fai
 Since #643 (Jon, 2026-12-08) the web route also records a debit for a signed-in UPLOAD funded by
 the Free monthly allowance (never for a credit-funded upload: REFUND_SQL returns that credit).
 restore_job_allowance() keys on the job id, not on input_kind, so the same restore covers it.
-J-5 (Jon, 2026-12-11): a Free-allowance UPLOAD gets its unit back in exactly the cases a
-credit-funded upload gets its credit back -- also when it was rejected BEFORE separation with a
-non-our-fault code (corrupt / unreadable / invalid file); see ``PRE_SEPARATION_UPLOAD_SQL``.
+J-5 (Jon, 2026-12-11, LEDGER-27B row 67): on EVERY plan, an allowance-funded UPLOAD gets its unit
+back in exactly the cases a credit-funded upload gets its credit back -- also when it was rejected
+BEFORE separation with a non-our-fault code (corrupt / unreadable / invalid file); see
+``PRE_SEPARATION_UPLOAD_SQL``. No plan gating: the rule follows the debit row. Today only Free
+uploads record one; Pro / Studio uploads start recording debits with #905 (F-7), and from then on
+the same rule gives theirs back with no change here.
 
 This module deliberately imports nothing heavy (no audio stack), so the reaper can use it.
 """
@@ -114,15 +117,18 @@ RETURNING id
 ALLOWANCE_RETURNED_SENTENCE = "This didn't count toward your monthly songs."
 TRIAL_RETURNED_SENTENCE = "This didn't use one of your trial songs."
 
-# J-5 (Jon, 2026-12-11): Free-allowance parity with REFUND_SQL's second arm. A failed UPLOAD
-# that made no paid provider call (replicate_prediction_id IS NULL: a corrupt, empty or unreadable
-# file rejected before separation) gets its allowance unit back whatever its stored code, EXCEPT a
+# J-5 (Jon, 2026-12-11, LEDGER-27B row 67): allowance parity with REFUND_SQL's second arm, for
+# ALL plans (Free, Pro and Studio alike; no plan gating). A failed UPLOAD that made no paid
+# provider call (replicate_prediction_id IS NULL: a corrupt, empty or unreadable file rejected
+# before separation) gets its allowance unit back whatever its stored code, EXCEPT a
 # NEVER_REFUNDED_CODES failure -- exactly the uploads REFUND_SQL returns a credit for. Nothing was
 # spent, so it cannot be farmed. LINK jobs are deliberately NOT widened: credits never fund a link
 # job, so REFUND_SQL's arm never applied to one, and a link job's user-fault DOWNLOAD_* failures
-# (also no paid call) stay unrestored (QA-64). Pro / Studio uploads record no debit row (#643
-# scope), so nothing changes for them. One fragment, used by RESTORE_SQL and the reaper's #699
-# sweep (reaper._ALLOWANCE_RETRY_SELECT), over a `jobs j` row.
+# (also no paid call) stay unrestored (QA-64). The rule acts through the job's debit row: today
+# only Free uploads record one (#643), so in practice only Free changes now; Pro / Studio uploads
+# start recording debits with #905 (F-7) and are then covered by this same rule. One fragment,
+# used by RESTORE_SQL and the reaper's #699 sweep (reaper._ALLOWANCE_RETRY_SELECT), over a
+# `jobs j` row.
 PRE_SEPARATION_UPLOAD_SQL = """(
        j.input_kind = 'upload'
    AND j.replicate_prediction_id IS NULL
@@ -132,7 +138,10 @@ PRE_SEPARATION_UPLOAD_SQL = """(
 # array it is given. It gets OUR_FAULT_CODES, plus -- only for a failed pre-separation upload
 # (above) -- that job's own stored code, so the function still decides from the row, claims the
 # debit row exactly once, and no migration is needed. For every other job the array is exactly
-# OUR_FAULT_CODES, as before.
+# OUR_FAULT_CODES, as before. The subquery is keyed on THIS JOB's id, never on its owner, its
+# period, its kind or its retry chain: another job's pre-separation code (even the same user's,
+# in the same month) must never make this job's after-separation failure free (review rounds
+# 1 and 2, 27B; pinned in tests/test_upload_allowance_restore.py).
 RESTORE_SQL = f"""
 SELECT allowance_restored, trial_restored
   FROM public.restore_job_allowance(

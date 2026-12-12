@@ -14,7 +14,8 @@ INSERT and pins, for upload jobs:
   4. the #699 sweep restores an upload whose fail-path restore never ran;
   5. a credit-funded upload (no debit row) gets its credit back from REFUND_SQL and the
      allowance is untouched -- the two give-backs never both apply to one job;
-  6. J-5 (Jon, 2026-12-11): a Free-allowance upload is given back in EXACTLY the cases a
+  6. J-5 (Jon, 2026-12-11; all plans, LEDGER-27B row 67): an allowance-funded upload (today
+     only Free records a debit; Pro / Studio with #905) is given back in EXACTLY the cases a
      credit-funded upload is refunded, including a non-our-fault failure before separation
      (no paid call: corrupt / unreadable / invalid file), but never UPLOAD_TOO_LONG, never a
      user-fault failure after separation, and never a link job (no widening there).
@@ -471,3 +472,70 @@ def test_another_jobs_pre_separation_code_never_restores_this_job(conn):
     assert _used(conn, uid) == 2
     assert _debit(conn, after_sep) == (False, None, None)
     assert _debit(conn, link) == (False, None, None)
+
+
+# Review round 2 (27B), mutant U1 (fable): keyed on the job's OWNER instead of the job, the
+# round-1 tests still passed, because each put the owed and the not-owed job under DIFFERENT
+# users. The realistic abuse is one account: one corrupt upload, then free Replicate spend.
+def test_the_same_users_other_pre_separation_failure_never_restores_this_job(conn):
+    # The key is the JOB, not its owner: one account's own corrupt upload (given back) must not
+    # make that account's later after-separation failure with the same code free.
+    uid = _user(conn)
+    _fail(_upload_job(conn, uid), "EXTRACTION_FAILED", "x")  # pre-separation: given back
+    assert _used(conn, uid) == 0
+    lost = _upload_job(conn, uid)
+    _fail_without_restore(conn, lost, "EXTRACTION_FAILED")  # owed, restore lost
+    after_sep = _upload_job(conn, uid, prediction=PRED)
+    _fail(after_sep, "EXTRACTION_FAILED", "No beat.")
+    assert _debit(conn, after_sep) == (False, None, None)
+    assert _used(conn, uid) == 2
+    asyncio.run(_sweep())
+    assert _debit(conn, lost) == (True, True, False)
+    assert _debit(conn, after_sep) == (False, None, None)
+    assert _used(conn, uid) == 1
+
+
+def test_a_retry_chain_never_carries_an_owed_code_to_another_job(conn):
+    # Not the job's retry parent either (migration 045 retry_of). The web retries link jobs only,
+    # so this row shape cannot be made through the app today; it pins the key, not the route.
+    uid = _user(conn)
+    parent = _upload_job(conn, uid)
+    _fail_without_restore(conn, parent, "EXTRACTION_FAILED")  # owed, restore lost
+    child = _upload_job(conn, uid, prediction=PRED)
+    conn.execute("UPDATE jobs SET retry_of = %s, retry_depth = 1 WHERE id = %s", (parent, child))
+    conn.commit()
+    _fail(child, "EXTRACTION_FAILED", "No beat.")
+    assert _debit(conn, child) == (False, None, None)
+    asyncio.run(_sweep())
+    assert _debit(conn, parent) == (True, True, False)
+    assert _debit(conn, child) == (False, None, None)
+    assert _used(conn, uid) == 1
+
+
+# Review round 2 (27B), sonnet note 2: with ONE never-refunded code, `<> ALL` and `<> ANY` agree,
+# so that mutant was equivalent. Both job_failure and the reaper read NEVER_REFUNDED_CODES at call
+# time, so a temporary two-code list exercises the real SQL: under `<> ANY` every code differs
+# from at least one of the two, and both never-refunded uploads would come back.
+TWO_NEVER_REFUNDED = ("UPLOAD_TOO_LONG", "UPLOAD_TOO_LARGE")
+
+
+@pytest.mark.parametrize("code", TWO_NEVER_REFUNDED)
+def test_every_never_refunded_code_is_excluded_not_only_the_first(conn, monkeypatch, code):
+    monkeypatch.setattr(job_failure, "NEVER_REFUNDED_CODES", TWO_NEVER_REFUNDED)
+    monkeypatch.setattr(reaper, "NEVER_REFUNDED_CODES", TWO_NEVER_REFUNDED)
+    uid = _user(conn)
+    on_fail_path = _upload_job(conn, uid)
+    lost = _upload_job(conn, uid)
+    owed = _upload_job(conn, uid)
+    credit_uid = _user(conn)
+    credit_jid = _upload_job(conn, credit_uid, credit=True)
+    _fail(on_fail_path, code, "x")
+    _fail(credit_jid, code, "x")
+    _fail_without_restore(conn, lost, code)  # the #699 sweep must skip it too
+    _fail_without_restore(conn, owed, "UPLOAD_INVALID")  # still given back: not vacuous
+    asyncio.run(_sweep())
+    assert _debit(conn, on_fail_path) == (False, None, None), code
+    assert _debit(conn, lost) == (False, None, None), code
+    assert _debit(conn, owed) == (True, True, False)
+    assert _used(conn, uid) == 2
+    assert _refunds(conn, credit_jid) == 0, f"{code}: the credit is not refunded either"

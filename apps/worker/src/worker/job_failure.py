@@ -21,14 +21,16 @@ error_code is in ``OUR_FAULT_CODES`` -- in the same transaction that marks the j
 the sentence saying so (``ALLOWANCE_RETURNED_SENTENCE`` / ``TRIAL_RETURNED_SENTENCE``) is
 appended to the stored message only when it is true, and is visible with the failure itself.
 Since #643 (Jon, 2026-12-08) the web route also records a debit for a signed-in UPLOAD funded by
-the Free monthly allowance (never for a credit-funded upload: REFUND_SQL returns that credit).
-restore_job_allowance() keys on the job id, not on input_kind, so the same restore covers it.
+the Free monthly allowance (never for a credit-funded upload: REFUND_SQL returns that credit),
+and since F-7 (#905, Jon, 2026-12-11) for a Pro / Studio upload too, exactly as for a paid link
+job. restore_job_allowance() keys on the job id, not on input_kind or plan, so the same restore
+covers them.
 J-5 (Jon, 2026-12-11, LEDGER-27B row 67): on EVERY plan, an allowance-funded UPLOAD gets its unit
 back in exactly the cases a credit-funded upload gets its credit back -- also when it was rejected
 BEFORE separation with a non-our-fault code (corrupt / unreadable / invalid file); see
-``PRE_SEPARATION_UPLOAD_SQL``. No plan gating: the rule follows the debit row. Today only Free
-uploads record one; Pro / Studio uploads start recording debits with #905 (F-7), and from then on
-the same rule gives theirs back with no change here.
+``PRE_SEPARATION_UPLOAD_SQL``. No plan gating: the rule follows the debit row, which Free, Pro and
+Studio uploads all record. A user-fault failure AFTER separation (a paid call was made) is not
+given back on any plan.
 
 This module deliberately imports nothing heavy (no audio stack), so the reaper can use it.
 """
@@ -124,9 +126,9 @@ TRIAL_RETURNED_SENTENCE = "This didn't use one of your trial songs."
 # NEVER_REFUNDED_CODES failure -- exactly the uploads REFUND_SQL returns a credit for. Nothing was
 # spent, so it cannot be farmed. LINK jobs are deliberately NOT widened: credits never fund a link
 # job, so REFUND_SQL's arm never applied to one, and a link job's user-fault DOWNLOAD_* failures
-# (also no paid call) stay unrestored (QA-64). The rule acts through the job's debit row: today
-# only Free uploads record one (#643), so in practice only Free changes now; Pro / Studio uploads
-# start recording debits with #905 (F-7) and are then covered by this same rule. One fragment,
+# (also no paid call) stay unrestored (QA-64). The rule acts through the job's debit row, which
+# every allowance-funded upload records: Free since #643, Pro / Studio since #905 (F-7). So a
+# Pro / Studio upload rejected before separation gets its plan song back too. One fragment,
 # used by RESTORE_SQL and the reaper's #699 sweep (reaper._ALLOWANCE_RETRY_SELECT), over a
 # `jobs j` row.
 PRE_SEPARATION_UPLOAD_SQL = """(

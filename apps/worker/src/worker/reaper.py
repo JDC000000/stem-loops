@@ -123,9 +123,10 @@ SELECT j.id
 # only so the LIMIT is not used up by jobs the function would never restore. J-5 (all plans):
 # that includes an allowance-funded upload rejected before separation
 # (job_failure.PRE_SEPARATION_UPLOAD_SQL, the same fragment RESTORE_SQL uses), so a lost restore
-# for one is retried too. Today only Free uploads have a debit row; Pro / Studio uploads get one
-# with #905 (F-7). On the first sweep after the J-5 worker deploy this also gives back Free
-# uploads rejected before separation in the last ALLOWANCE_RETRY_WINDOW, in their own period only.
+# for one is retried too. Free uploads have a debit row since #643, Pro / Studio uploads since
+# #905 (F-7). On the first sweep after the J-5 worker deploy this also gives back Free uploads
+# rejected before separation in the last ALLOWANCE_RETRY_WINDOW, in their own period only
+# (Pro / Studio uploads failed before #905 deployed have no debit row, so nothing for them).
 ALLOWANCE_RETRY_WINDOW = "7 days"
 ALLOWANCE_RETRY_LIMIT = 50
 _ALLOWANCE_RETRY_SELECT = f"""

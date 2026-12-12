@@ -22,9 +22,15 @@ the sentence saying so (``ALLOWANCE_RETURNED_SENTENCE`` / ``TRIAL_RETURNED_SENTE
 appended to the stored message only when it is true, and is visible with the failure itself.
 Since #643 (Jon, 2026-12-08) the web route also records a debit for a signed-in UPLOAD funded by
 the Free monthly allowance (never for a credit-funded upload: REFUND_SQL returns that credit),
-and since F-7 (Jon, 2026-12-11) for a Pro / Studio upload too, exactly as for a paid link job.
-restore_job_allowance() keys on the job id, not on input_kind or plan, so the same restore
+and since F-7 (#905, Jon, 2026-12-11) for a Pro / Studio upload too, exactly as for a paid link
+job. restore_job_allowance() keys on the job id, not on input_kind or plan, so the same restore
 covers them.
+J-5 (Jon, 2026-12-11, LEDGER-27B row 67): on EVERY plan, an allowance-funded UPLOAD gets its unit
+back in exactly the cases a credit-funded upload gets its credit back -- also when it was rejected
+BEFORE separation with a non-our-fault code (corrupt / unreadable / invalid file); see
+``PRE_SEPARATION_UPLOAD_SQL``. No plan gating: the rule follows the debit row, which Free, Pro and
+Studio uploads all record. A user-fault failure AFTER separation (a paid call was made) is not
+given back on any plan.
 
 This module deliberately imports nothing heavy (no audio stack), so the reaper can use it.
 """
@@ -113,9 +119,42 @@ RETURNING id
 ALLOWANCE_RETURNED_SENTENCE = "This didn't count toward your monthly songs."
 TRIAL_RETURNED_SENTENCE = "This didn't use one of your trial songs."
 
-RESTORE_SQL = """
+# J-5 (Jon, 2026-12-11, LEDGER-27B row 67): allowance parity with REFUND_SQL's second arm, for
+# ALL plans (Free, Pro and Studio alike; no plan gating). A failed UPLOAD that made no paid
+# provider call (replicate_prediction_id IS NULL: a corrupt, empty or unreadable file rejected
+# before separation) gets its allowance unit back whatever its stored code, EXCEPT a
+# NEVER_REFUNDED_CODES failure -- exactly the uploads REFUND_SQL returns a credit for. Nothing was
+# spent, so it cannot be farmed. LINK jobs are deliberately NOT widened: credits never fund a link
+# job, so REFUND_SQL's arm never applied to one, and a link job's user-fault DOWNLOAD_* failures
+# (also no paid call) stay unrestored (QA-64). The rule acts through the job's debit row, which
+# every allowance-funded upload records: Free since #643, Pro / Studio since #905 (F-7). So a
+# Pro / Studio upload rejected before separation gets its plan song back too. One fragment,
+# used by RESTORE_SQL and the reaper's #699 sweep (reaper._ALLOWANCE_RETRY_SELECT), over a
+# `jobs j` row.
+PRE_SEPARATION_UPLOAD_SQL = """(
+       j.input_kind = 'upload'
+   AND j.replicate_prediction_id IS NULL
+   AND COALESCE(j.error_code, '') <> ALL(%(never_refunded_codes)s::text[]))"""
+
+# restore_job_allowance (migration 042) restores only when the job's STORED error_code is in the
+# array it is given. It gets OUR_FAULT_CODES, plus -- only for a failed pre-separation upload
+# (above) -- that job's own stored code, so the function still decides from the row, claims the
+# debit row exactly once, and no migration is needed. For every other job the array is exactly
+# OUR_FAULT_CODES, as before. The subquery is keyed on THIS JOB's id, never on its owner, its
+# period, its kind or its retry chain: another job's pre-separation code (even the same user's,
+# in the same month) must never make this job's after-separation failure free (review rounds
+# 1 and 2, 27B; pinned in tests/test_upload_allowance_restore.py).
+RESTORE_SQL = f"""
 SELECT allowance_restored, trial_restored
-  FROM public.restore_job_allowance(%(job_id)s::uuid, %(our_fault_codes)s::text[])
+  FROM public.restore_job_allowance(
+         %(job_id)s::uuid,
+         %(our_fault_codes)s::text[] || ARRAY(
+           SELECT j.error_code
+             FROM public.jobs j
+            WHERE j.id = %(job_id)s::uuid
+              AND j.status = 'failed'
+              AND j.error_code IS NOT NULL
+              AND {PRE_SEPARATION_UPLOAD_SQL}))
 """
 
 _NOTE_RESTORED_SQL = """
@@ -152,8 +191,9 @@ async def refund_if_owed(conn: psycopg.AsyncConnection, job_id: str) -> bool:
 
 
 async def restore_allowance_if_owed(conn: psycopg.AsyncConnection, job_id: str) -> str | None:
-    """Give back, once, the allowance unit / trial song a failed link job spent, if the job's
-    STORED error_code is ours (migration 042 restore_job_allowance; the caller commits). Also
+    """Give back, once, the allowance unit / trial song a failed job spent, if the job's
+    STORED error_code is ours, or it is an upload rejected before separation (J-5,
+    ``PRE_SEPARATION_UPLOAD_SQL``) (migration 042 restore_job_allowance; the caller commits). Also
     appends the matching sentence to the stored error_message_user, in the same savepoint, so
     the message says so exactly when it happened.
 
@@ -171,7 +211,11 @@ async def restore_allowance_if_owed(conn: psycopg.AsyncConnection, job_id: str) 
             row = await (
                 await conn.execute(
                     RESTORE_SQL,
-                    {"job_id": job_id, "our_fault_codes": list(OUR_FAULT_CODES)},
+                    {
+                        "job_id": job_id,
+                        "our_fault_codes": list(OUR_FAULT_CODES),
+                        "never_refunded_codes": list(NEVER_REFUNDED_CODES),
+                    },
                 )
             ).fetchone()
             if row is None:

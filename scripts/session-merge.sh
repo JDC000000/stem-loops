@@ -26,6 +26,11 @@
 #   check_suite.id via REST actions/runs?head_sha) and, per check name, uses only the latest run by completed_at. Fixes v3/main 1f3b2a2
 #   reading "red-partial" for good after the 12-08 17:04Z deploy's "CI green gate" job correctly refused while CI was still running.
 #   Any other failing check-run (required or not) still makes the commit red; the ≥10-run floor counts the filtered, one-per-name set.
+# v2.3.2 (2026-12-11, 27A, Jon chose option (a); AGENTIC-ADOPTION-PLAN rank 6): PROTOCOL_VALID_TO renewed 2026-12-19T00:00Z →
+#   2027-01-15T00:00Z (CONFIG section; PROTOCOL_ID, slots, freeze and every gate check unchanged). New repo-side alert that needs no live
+#   session: scripts/check_protocol_expiry.py, run by .github/workflows/protocol-expiry.yml (daily cron, workflow_dispatch,
+#   pull_request), reads PROTOCOL_VALID_TO from this file: ::warning:: under 7 days left, fails under 2 days or when the value is
+#   missing, repeated or not YYYY-MM-DDTHH:MM:SSZ. Keep exactly one unquoted `PROTOCOL_VALID_TO=<UTC>Z` line.
 # v2.2.2 (2026-12-05, 26A, R2b MQ2 + R1/R2 fixes; Jon approved R2b option (a) GitHub merge queue, LEDGER-26B row 16): opt-in
 #   MERGE_MODE=queue (default MERGE_MODE=rest = v2.1 behaviour, byte-for-byte the same calls). In queue mode every v2.1 pre-merge step runs
 #   unchanged (claim, ACK guard, PR CI, base gate, DRY_RUN of the canonical gate = reviews/SCORES/money bar, patch-id identity, JON_ROW,
@@ -131,10 +136,11 @@
 set -uo pipefail
 
 # ==================== PROTOCOL CONFIG — PROTOCOL 2026-11-28 (24A, Jon L6 = LEDGER-24A row 10; replaces PROTOCOL 2026-11-25) ====================
-# Valid to 2026-12-18T17:00 Vancouver (UTC−7) = 2026-12-19T00:00Z; after that every claim is refused (exit 3) until this section is renewed by PR.
+# Valid to 2027-01-14T17:00 Vancouver (UTC−7) = 2027-01-15T00:00Z (v2.3.2, 27A renewal; was 2026-12-19T00:00Z); after that every claim
+#   is refused (exit 3) until this section is renewed by PR. CI warns 7 days and fails 2 days before (scripts/check_protocol_expiry.py).
 # All times UTC, "HH:MM HH:MM" = [start, end) on every day.
 PROTOCOL_ID="PROTOCOL 2026-11-28"
-PROTOCOL_VALID_TO=2026-12-19T00:00:00Z
+PROTOCOL_VALID_TO=2027-01-15T00:00:00Z
 DEPLOY_SLOTS=("18:00 18:30" "23:00 23:30")  # DEPLOY slots from 11:00 and 16:00 Vancouver, kept clear for 30 min (v2.3 R4: of worker-class PRs only)
 FREEZE_AT=2026-11-30T01:00:00Z              # apps/**, packages/** + root lockfile freeze: Sun 2026-11-29 18:00 Vancouver (Jon L12, LEDGER-24A row 67; was 11-27 23:00Z) …
 FREEZE_END=2026-11-30T17:00:00Z             # … ended early at Jon's request, 11-30 09:52 Vancouver, LEDGER-25A row 69 (Mon 10:00 Vancouver; was 12-03T01:00Z): [FREEZE_AT, FREEZE_END)

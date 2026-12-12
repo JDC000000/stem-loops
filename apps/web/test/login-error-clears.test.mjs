@@ -232,3 +232,35 @@ test('#887 after an attempt the link is no longer "failed": dropping the waiting
     delete globalThis.__loginStub;
   }
 });
+
+test('#887 only a password sign-in offers Resend confirmation: a one-time link refused as "not confirmed" does not', async () => {
+  globalThis.__loginStub = { otp: async () => ({ error: NOT_CONFIRMED }) };
+  try {
+    await withDom(async (dom) => {
+      await dom.mount(React.createElement(Form, {}));
+      await fillSignIn(dom);
+      await click(dom, byText(dom, 'Email me a one-time link'));
+      assert.deepEqual(alerts(dom), [AUTH_NOT_CONFIRMED], 'harness: the refusal is shown');
+      assert.equal(dom.find('[data-testid="login-resend"]'), null, 'a resend offer was made for a non-password action');
+    });
+  } finally {
+    delete globalThis.__loginStub;
+  }
+});
+
+test('#887 the one-time link without an email asks for it and sends nothing', async () => {
+  let sent = 0;
+  globalThis.__loginStub = { otp: async () => { sent += 1; return { error: null }; } };
+  try {
+    await withDom(async (dom) => {
+      await dom.mount(React.createElement(Form, {}));
+      await dom.act(async () => { dom.find('[data-testid="login-email-toggle"]').click(); });
+      await click(dom, byText(dom, 'Email me a one-time link'));
+      assert.deepEqual(alerts(dom), ['Enter your email first.']);
+      assert.equal(sent, 0, 'a link was requested for an empty address');
+      assert.deepEqual(statuses(dom), []);
+    });
+  } finally {
+    delete globalThis.__loginStub;
+  }
+});

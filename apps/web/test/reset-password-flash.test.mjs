@@ -200,6 +200,33 @@ test('#887 an offline error from the first try is gone once the second try succe
   assert.deepEqual(r.assigned, ['/account?flash=password_updated']);
 });
 
+test('#887 while the request is in flight the button says Saving and is disabled; after a failure it is back', async () => {
+  let release;
+  const out = { during: null, after: null };
+  await withDom(async (dom) => {
+    Object.defineProperty(dom.window.location, 'assign', { configurable: true, value: () => {} });
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = () => new Promise((r) => { release = () => r({ ok: false, status: 400, json: async () => ({ message: 'Link expired.' }) }); });
+    try {
+      await dom.mount(React.createElement(Form));
+      const [pw, cf] = dom.findAll('input[type="password"]');
+      await dom.act(async () => { setNativeValue(pw, GOOD); setNativeValue(cf, GOOD); });
+      await dom.act(async () => {
+        dom.find('form').dispatchEvent(new dom.window.Event('submit', { bubbles: true, cancelable: true }));
+      });
+      const b = dom.find('button[type="submit"]');
+      out.during = { text: b.textContent, disabled: b.disabled };
+      await dom.act(async () => { release(); });
+      const a = dom.find('button[type="submit"]');
+      out.after = { text: a.textContent, disabled: a.disabled };
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  });
+  assert.deepEqual(out.during, { text: 'Saving…', disabled: true });
+  assert.deepEqual(out.after, { text: 'Set new password', disabled: false });
+});
+
 /** Mount FlashBanner at `url`; returns what shows and what replaceState was told. */
 async function bannerAt(url, after) {
   const out = { calls: [], statusText: null, message: null, finalUrl: null };

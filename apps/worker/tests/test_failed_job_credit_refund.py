@@ -46,6 +46,15 @@ EMAIL_PREFIX = "test-failed-job-refund-"
 # credit_adjustments term for every later test in the session. 023 is the full, idempotent
 # view definition ("re-running 023 never regresses the view"), so re-apply it here.
 MIGRATION_023 = Path(__file__).resolve().parents[1] / "migrations" / "023_v3_credit_adjustments.sql"
+# #888: 023 ALSO re-creates the one-refund-per-charge UNIQUE index (IF NOT EXISTS) that 024
+# dropped. Re-applying 023 alone left that index in the shared DB for every test that ran
+# before something re-applied 024 (test_credit_adjustments_schema, test_pro_rata_clawback
+# failed on a second or partial run). Re-apply 024 right after, as test_refund_reaped_jobs does.
+MIGRATION_024 = (
+    Path(__file__).resolve().parents[1]
+    / "migrations"
+    / "024_v3_credit_adjustments_partial_refund_index.sql"
+)
 
 
 def _cleanup(c) -> None:
@@ -63,6 +72,7 @@ def _cleanup(c) -> None:
 def conn():
     with psycopg.connect(DB) as c:  # type: ignore[arg-type]
         c.execute(MIGRATION_023.read_text())
+        c.execute(MIGRATION_024.read_text())
         c.commit()
         _cleanup(c)
         yield c
@@ -460,3 +470,19 @@ def test_784_equal_failure_times_are_taken_in_id_order(conn, refund_breaks_for, 
     _refund_sweep()
     _refund_sweep()
     assert attempts == sorted([str(a), str(b)])
+
+
+def test_fixture_leaves_the_post_024_refund_index_shape(conn):
+    """#888: the `conn` fixture re-applies 023, which re-creates the UNIQUE one-refund-per-charge
+    index. It must re-apply 024 too, or every later test in a shared DB that stacks two refund
+    rows on one charge (test_credit_adjustments_schema, test_pro_rata_clawback) fails until
+    something else happens to restore the index."""
+    names = {
+        r[0]
+        for r in conn.execute(
+            "SELECT indexname FROM pg_indexes WHERE schemaname='public' "
+            "AND tablename='credit_adjustments'"
+        ).fetchall()
+    }
+    assert "credit_adjustments_refund_charge_idx" in names
+    assert "credit_adjustments_one_refund_per_charge_idx" not in names

@@ -247,7 +247,18 @@ SESSION_TAG=25A scripts/session-merge.sh 602 <sha602> r1.md r2.md      # short c
   `RED` and the head is not yet green. A later `MAINCI … green` for the same sha clears (b): after a runner-error job is re-run green,
   run `watch <head sha>` once. v2.3.1: check-runs of `.github/workflows/deploy.yml` runs (matched by `check_suite.id` against REST
   `actions/runs?head_sha=`) are ignored, and per check name only the latest run by `completed_at` counts (a run still in progress
-  is the latest; on a tie a failure wins); any other failing check-run, required or not, is still RED. Pending/unknown main CI does **not** block the claim (the claim is what lets the pipelined PR wait); it
+  is the latest; on a tie a failure wins); any other failing check-run, required or not, is still RED. v2.4 (tightening only;
+  AGENTIC-ADOPTION-PLAN v1.1 rank 4): each **required** check is also judged by **provenance**: it must come from the newest
+  `.github/workflows/ci.yml` run with event `push`, branch `v3/main` and `head_sha` = the judged sha (REST `actions/runs?head_sha=`,
+  `check_suite_id`; newest per name by check-run id inside that suite, so a re-run attempt supersedes the earlier one). HOLD (pending,
+  never green): no such run, the run queued/in_progress, zero check-runs in its suite, a required check missing there or not completed.
+  BLOCK (RED): that check concluded failure, cancelled, timed_out, skipped, neutral, action_required or stale. Same-name checks of
+  another suite / workflow / event (merge_group, workflow_dispatch, pull_request) / sha never satisfy a required check. A deploy run
+  with a null `check_suite_id` no longer drops suite-less check-runs (#885 residue); fail closed: with such a null AND a suite-less
+  check-run present, any failing non-deploy check-run reads `red-partial deploy-suite-null` and otherwise `pending N
+  deploy-suite-null` (never green; also for PR CI). A provenance read error is `unknown read-error`, but a `red-partial` stays
+  RED (`… prov-read-error`). A required check added to the ruleset that ci.yml does not produce on push HOLDs every merge
+  (`prov:<name>=missing`) until ci.yml produces it. PR CI (`prepare`, the PR head) is not provenance-judged. Pending/unknown main CI does **not** block the claim (the claim is what lets the pipelined PR wait); it
   blocks the merge (fail closed).
 - **"Green" (v2.1):** every required check of the `v3/main` ruleset (`gh api repos/JDC000000/stem-loops/rules/branches/v3/main`, contexts of
   `required_status_checks`; a named fallback list in the script if unreadable; `Browser journeys (real Chromium)` always) is present **by

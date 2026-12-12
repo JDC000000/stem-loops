@@ -34,11 +34,12 @@ def test_a_matching_install_is_no_problem(monkeypatch, constraints):
     assert dep_guard.pin_problem("sentry-sdk", constraints) is None
 
 
-def test_a_different_install_is_named_with_the_fix(monkeypatch, constraints):
-    monkeypatch.setattr(metadata, "version", lambda _name: "3.1.0")
+@pytest.mark.parametrize("have", ["3.1.0", "2.66.0", "2.68.10"])
+def test_a_different_install_is_named_with_the_fix(monkeypatch, constraints, have):
+    monkeypatch.setattr(metadata, "version", lambda _name: have)
     problem = dep_guard.pin_problem("sentry-sdk", constraints)
     assert problem is not None
-    assert "3.1.0" in problem and "2.68.1" in problem and "-c constraints-prod.txt" in problem
+    assert have in problem and "2.68.1" in problem and "-c constraints-prod.txt" in problem
 
 
 def test_a_missing_package_and_a_missing_pin_are_problems(monkeypatch, constraints):
@@ -51,7 +52,8 @@ def test_a_missing_package_and_a_missing_pin_are_problems(monkeypatch, constrain
 
 
 def test_the_fixture_skips_locally_and_fails_under_ci(monkeypatch):
-    monkeypatch.setattr(dep_guard, "pin_problem", lambda _p: "wrong sdk")
+    asked: list[str] = []
+    monkeypatch.setattr(dep_guard, "pin_problem", lambda p: asked.append(p) or "wrong sdk")
     fixture = dep_guard.pinned_sentry_sdk.__wrapped__
     monkeypatch.delenv("CI", raising=False)
     with pytest.raises(BaseException) as local:  # noqa: B017 -- Skipped is not an Exception
@@ -61,3 +63,4 @@ def test_the_fixture_skips_locally_and_fails_under_ci(monkeypatch):
     with pytest.raises(BaseException) as ci:  # noqa: B017
         fixture()
     assert ci.type is pytest.fail.Exception
+    assert asked == ["sentry-sdk", "sentry-sdk"]

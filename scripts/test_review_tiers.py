@@ -382,6 +382,17 @@ class WiringTail(tsm.TailBase):
                 self.assertEqual(self.posts[-1], "RELEASE 23B #500 not merged (review tier 3 at the pre-gate re-read: two review files needed)")
                 self.assertEqual(self.side(".gate.log"), [])
 
+    def test_pre_gate_fail_closed_worker_class_is_tier_3(self):
+        # the re-read lists only docs, but its count is not the PR's changed_files, or the head moved: worker class (fail closed) = tier 3,
+        # even though every listed path is tier 1
+        for name, st in (("count mismatch", {"files2": ["docs/a.md"], "changed_files": 5}),
+                         ("head moved", {"files2": ["docs/a.md"], "changed_files": 1, "class_head": "e" * 40})):
+            with self.subTest(name=name):
+                p = self.go(files=["docs/a.md"], args=["500", tsm.SHA, self.rv1], **st)
+                self.assertEqual(p.returncode, 20, p.stdout + p.stderr)
+                self.assertIn("review tier 3 at the pre-gate re-read (worker class (", p.stdout)
+                self.assertEqual(self.side(".gate.log"), [])
+
     def test_two_files_still_pass_both_to_the_gate(self):
         with open(self.rv2, "w") as f:
             f.write("VERDICT: PASS 95 HEAD 0123456\n" + models("sonnet", "opus", "run-b-0002") + "\n")

@@ -465,7 +465,7 @@ jobs:
         # chord_chip_path_gate 22, ci_green_gate 91, or4_merge 104, settings_deny 11).
         # PR-MQ1 (s26a): floor 441 = 446 tests on this branch at 2026-12-05 minus 5 (test_ci_merge_group 11).
         # #845 / PR #847 R1 (s26a): floor 509 = 514 tests on this branch at 2026-12-07 minus 5 (test_ci_apt_bounded 17).
-        # Review tiers (s27a, session-merge v2.5): floor 584 = 589 tests on this branch at 2026-12-11 minus 5 (test_review_tiers 18).
+        # Review tiers (s27a, session-merge v2.5): floor 585 = 590 tests on this branch at 2026-12-11 minus 5 (test_review_tiers 19).
         # 5 -> 10 min (session-merge v2.1, Jon LEDGER-25A row 83 covers ci.yml): unittest discover also runs
         # scripts/test_session_merge.py (~124 offline tests incl. full 121-poll CI-watch timeouts), which hit 5 min.
         timeout-minutes: 10
@@ -481,7 +481,7 @@ jobs:
           python -I -u -m unittest discover -v -s scripts -p 'test_*.py' 2>&1 | tee "$RUNNER_TEMP/ut.log"
           [ "$(grep -cE '^Ran [0-9]+ tests? in ' "$RUNNER_TEMP/ut.log")" = 1 ] || { echo "expected exactly one unittest summary line"; exit 1; }
           n=$(sed -nE 's/^Ran ([0-9]+) tests? in .*/\1/p' "$RUNNER_TEMP/ut.log")
-          [ "${n:-0}" -ge 584 ] || { echo "only ${n:-0} tests ran (floor 584)"; exit 1; }
+          [ "${n:-0}" -ge 585 ] || { echo "only ${n:-0} tests ran (floor 585)"; exit 1; }
           [ "$(tail -n 1 "$RUNNER_TEMP/ut.log")" = "OK" ] || { echo "final line is not a bare OK (failures, skips, expected failures or unexpected successes)"; exit 1; }
           if grep -qE '^(OK|FAILED) \(.*(skipped|expected failures|unexpected successes)=' "$RUNNER_TEMP/ut.log"; then echo "skips, expected failures and unexpected successes are not allowed"; exit 1; fi
       - name: compileall packages/types

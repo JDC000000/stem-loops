@@ -1507,6 +1507,15 @@ def pv_cases():
     t.append(("newest: by created_at before id (the older run has the higher id and failed)",
               [pv_run(48999999999, 700, "2026-12-11T22:00:00Z"), PV_RUN],
               [pv_cr("Tests", 700, 10, "failure", completed="2026-12-11T22:30:00Z")] + pv_ci(), 4, "green 12"))
+    nd_ = pv_run(48900000004, None, "2026-12-11T23:40:00Z", path=".github/workflows/deploy.yml", event="workflow_dispatch")
+    sl_ = lambda c_, s_="completed": {"id": 5000, "name": "Ruleset drift warning", "status": s_, "conclusion": c_,
+                                      "completed_at": PV_LATE if s_ == "completed" else None}
+    t.append(("#885 null check_suite_id: a failing check-run of a real deploy suite is still not CI (pending, not red)",
+              [PV_RUN, nd_, pv_run(48900000005, 900, "2026-12-11T23:41:00Z", path=".github/workflows/deploy.yml", event="workflow_dispatch")],
+              pv_ci() + [pv_cr("CI green gate", 900, 4000, "failure", completed=PV_LATE), sl_("success")], 4, "pending 13 deploy-suite-null"))
+    for c_, s_ in (("skipped", "completed"), ("neutral", "completed"), (None, "in_progress")):
+        t.append((f"#885 null check_suite_id: a suite-less {c_ or s_} check-run is not a failure (pending, not red)", [PV_RUN, nd_],
+                  pv_ci() + [sl_(c_, s_)], 4, "pending 13 deploy-suite-null"))
     # BLOCK: every non-success conclusion of the newest producing run's required check, even with a later same-name success elsewhere
     for c_ in ("failure", "cancelled", "timed_out", "skipped", "neutral", "action_required", "stale"):
         t.append((f"block: required Tests concluded {c_} (a later Tests success of another workflow is ignored)", [PV_RUN, other],

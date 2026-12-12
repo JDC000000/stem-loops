@@ -81,9 +81,26 @@ def captured(monkeypatch):
     return sent
 
 
+class _Clock:
+    """J-6: the injectable clock the retry sweeps' report throttle reads."""
+
+    def __init__(self, now: float = 1000.0):
+        self.now = now
+
+    def __call__(self) -> float:
+        return self.now
+
+
+@pytest.fixture(autouse=True)
+def clock(monkeypatch):
+    c = _Clock()
+    monkeypatch.setattr(reaper, "_clock", c)
+    return c
+
+
 @pytest.fixture(autouse=True)
 def refund_reported(monkeypatch):
-    reported: set[str] = set()
+    reported: dict[str, float] = {}
     monkeypatch.setattr(reaper, "_refund_retry_reported", reported)
     return reported
 
@@ -564,7 +581,7 @@ def test_cancellation_is_never_swallowed(monkeypatch, captured, where):
 
 @pytest.fixture
 def fresh_reported(monkeypatch):
-    reported: set[str] = set()
+    reported: dict[str, float] = {}
     monkeypatch.setattr(reaper, "_allowance_retry_reported", reported)
     return reported
 
@@ -629,7 +646,7 @@ def test_a_job_that_keeps_failing_is_reported_once_then_again_after_it_left(
     assert json.loads(ev["detail"]) == {"job_id": "a", "error": "r" * 200}
     # "a" left the candidate set (restored by another path): forgotten, so the set stays bounded
     asyncio.run(reaper._retry_failed_restores(_Conn(["b"])))
-    assert fresh_reported == set()
+    assert fresh_reported == {}
     # ... and a new error for it later is reported again.
     asyncio.run(reaper._retry_failed_restores(_Conn(["a"])))
     assert len(captured) == 2
@@ -677,7 +694,7 @@ def test_restore_sweep_commit_error_never_raises_reports_once_and_counts_nothing
     assert json.loads(ev["detail"]) == {"job_id": None, "error": "c" * 200}
     # A good commit clears it.
     assert asyncio.run(reaper._retry_failed_restores(_Conn(["a"]))) == (1, 1)
-    assert fresh_reported == set()
+    assert fresh_reported == {}
     asyncio.run(reaper._retry_failed_restores(_Conn(["a"], commit_error=Boom("again"))))
     assert len(captured) == 2
 
@@ -721,7 +738,7 @@ def test_a_select_outage_and_a_commit_outage_are_reported_separately(
     assert [str(e) for e in captured] == ["select", "commit"]
 
 
-# --- #784: the refund sweep reports each persistent error once per process ---
+# --- #784: the refund sweep reports each persistent error once (per day since J-6, below) ---
 
 
 def _refund_raising_for(monkeypatch, *bad):
@@ -748,13 +765,13 @@ def test_784_a_refund_that_keeps_failing_is_reported_once_then_again_after_it_le
     (ev,) = _events(capsys)
     assert ev["level"] == "ERROR" and ev["event"] == "reaper_refund_retry_error"
     assert json.loads(ev["detail"]) == {"job_id": "a", "error": "a" * 200}
-    assert refund_reported == {"a"}
+    assert refund_reported.keys() == {"a"}
     # the next SELECT passes what was reported, so the job sorts last
     conn = _Conn(["b"])
     asyncio.run(reaper._retry_failed_refunds(conn))
     assert conn.selects[0][1]["reported"] == ["a"]
     # "a" left the candidates (fewer than LIMIT rows): forgotten, reported again next time
-    assert refund_reported == set()
+    assert refund_reported == {}
     asyncio.run(reaper._retry_failed_refunds(_Conn(["a"])))
     assert len(captured) == 2
 
@@ -764,12 +781,12 @@ def test_784_refund_errors_on_two_jobs_are_each_reported(monkeypatch, captured, 
     for _ in range(2):
         assert asyncio.run(reaper._retry_failed_refunds(_Conn(["b", "a"]))) == (2, 0)
     assert [str(e)[:1] for e in captured] == ["b", "a"]
-    assert reaper._allowance_retry_reported.isdisjoint(refund_reported)  # separate sets
+    assert reaper._allowance_retry_reported.keys().isdisjoint(refund_reported)  # separate maps
 
 
 def test_784_reported_keys_are_passed_sorted(monkeypatch, refund_reported):
     _refund_raising_for(monkeypatch)
-    refund_reported.update({"c", "a", "b"})
+    refund_reported.update(dict.fromkeys(("c", "a", "b"), reaper._clock()))
     conn = _Conn([])
     asyncio.run(reaper._retry_failed_refunds(conn))
     assert conn.selects[0][1]["reported"] == ["a", "b", "c"]
@@ -779,15 +796,15 @@ def test_784_a_full_batch_does_not_forget_jobs_it_left_out(monkeypatch, captured
     _refund_raising_for(monkeypatch, "a")
     monkeypatch.setattr(reaper, "REFUND_RETRY_LIMIT", 2)
     asyncio.run(reaper._retry_failed_refunds(_Conn(["a"])))
-    assert refund_reported == {"a"}
+    assert refund_reported.keys() == {"a"}
     # two healthy candidates fill the batch; "a" was left out but is still a candidate
     asyncio.run(reaper._retry_failed_refunds(_Conn(["x", "y"])))
-    assert refund_reported == {"a"}
+    assert refund_reported.keys() == {"a"}
     asyncio.run(reaper._retry_failed_refunds(_Conn(["a"])))
     assert len(captured) == 1
     # one row short of the limit: every candidate was seen, so the set is pruned
     asyncio.run(reaper._retry_failed_refunds(_Conn(["x"])))
-    assert refund_reported == set()
+    assert refund_reported == {}
 
 
 def test_784_refund_select_error_is_reported_once_until_a_good_select(
@@ -804,7 +821,7 @@ def test_784_refund_select_error_is_reported_once_until_a_good_select(
     assert json.loads(ev["detail"]) == {"job_id": None, "error": "s" * 200}
     # a good SELECT clears it even when the batch is full
     asyncio.run(reaper._retry_failed_refunds(_Conn(["x"])))
-    assert refund_reported == set()
+    assert refund_reported == {}
     asyncio.run(reaper._retry_failed_refunds(_Conn([], select_error=Boom("again"))))
     assert len(captured) == 2
 
@@ -820,7 +837,7 @@ def test_784_refund_commit_error_is_reported_once_until_a_good_commit(
     (ev,) = _events(capsys)
     assert json.loads(ev["detail"]) == {"job_id": None, "error": "c" * 200}
     assert asyncio.run(reaper._retry_failed_refunds(_Conn(["a"]))) == (1, 1)
-    assert refund_reported == set()
+    assert refund_reported == {}
     asyncio.run(reaper._retry_failed_refunds(_Conn(["a"], commit_error=Boom("again"))))
     assert len(captured) == 2
 
@@ -843,7 +860,7 @@ def test_784_a_reported_job_sorts_after_every_unreported_candidate(monkeypatch, 
 
     _patch(monkeypatch, refund)
     monkeypatch.setattr(reaper, "REFUND_RETRY_LIMIT", 2)
-    refund_reported.add("ours_paid_new")
+    refund_reported["ours_paid_new"] = reaper._clock()
     asyncio.run(reaper._retry_failed_refunds(_SqlConn(_seed())))
     assert seen == ["no_pred_userfault", "no_pred_nocode"]
 
@@ -861,8 +878,288 @@ def test_784_the_allowance_sweep_full_batch_does_not_forget_either(
     asyncio.run(reaper._retry_failed_restores(_Conn(["a"])))
     conn = _Conn(["x"])
     asyncio.run(reaper._retry_failed_restores(conn))
-    assert conn.selects[0][1]["reported"] == ["a"] and fresh_reported == {"a"}
+    assert conn.selects[0][1]["reported"] == ["a"] and fresh_reported.keys() == {"a"}
     asyncio.run(reaper._retry_failed_restores(_Conn(["a"])))
     assert len(captured) == 1
     asyncio.run(reaper._retry_failed_restores(_Conn([])))
-    assert fresh_reported == set()
+    assert fresh_reported == {}
+
+
+# --- J-6: a failure that keeps failing is reported again once per day, per key ---
+
+DAY = 24 * 3600
+
+
+def test_j6_the_throttle_is_one_day_on_a_monotonic_clock():
+    import time
+
+    assert reaper.REPORT_EVERY_SECONDS == DAY
+    assert reaper.REPORTED_MAX_KEYS == 100_000
+    # the real module default (the autouse fixture swaps it only inside tests)
+    src = inspect.getsource(reaper)
+    assert "_clock: Callable[[], float] = time.monotonic" in src
+    assert callable(time.monotonic)
+
+
+def _sweep_kind(monkeypatch, kind, *bad):
+    """Run one of the two retry sweeps with `bad` job ids raising Boom(job_id)."""
+    if kind == "refund":
+        _refund_raising_for(monkeypatch, *bad)
+        return reaper._retry_failed_refunds, reaper._refund_retry_reported
+
+    async def restore(c, job_id):
+        if job_id in bad:
+            raise Boom(job_id)
+        return None
+
+    _patch_restore(monkeypatch, restore)
+    reported: dict[str, float] = {}
+    monkeypatch.setattr(reaper, "_allowance_retry_reported", reported)
+    return reaper._retry_failed_restores, reported
+
+
+@pytest.mark.parametrize("kind", ["refund", "allowance"])
+def test_j6_a_job_that_keeps_failing_is_reported_again_each_day_never_each_sweep(
+    monkeypatch, captured, capsys, clock, kind
+):
+    sweep, reported = _sweep_kind(monkeypatch, kind, "a")
+    capsys.readouterr()
+    times: list[float] = []
+
+    def run_until(t_end: float) -> None:
+        while clock.now < t_end:
+            before = len(captured)
+            asyncio.run(sweep(_Conn(["a", "b"])))
+            if len(captured) > before:
+                times.append(clock.now)
+            clock.now += 60  # one sweep a minute
+
+    start = clock.now
+    run_until(start + 3 * DAY + 1)
+    assert times == [start, start + DAY, start + 2 * DAY, start + 3 * DAY]
+    assert all(str(e)[:1] == "a" for e in captured)
+    assert len(_events(capsys)) == 4  # one log line per Sentry report, not per sweep
+    assert reported.keys() == {"a"}
+
+
+@pytest.mark.parametrize("kind", ["refund", "allowance"])
+def test_j6_the_day_boundary_is_exact(monkeypatch, captured, clock, kind):
+    sweep, _ = _sweep_kind(monkeypatch, kind, "a")
+    asyncio.run(sweep(_Conn(["a"])))
+    clock.now += DAY - 0.001
+    asyncio.run(sweep(_Conn(["a"])))
+    assert len(captured) == 1
+    clock.now += 0.001
+    asyncio.run(sweep(_Conn(["a"])))
+    assert len(captured) == 2
+    # the day restarts from the second report, not from the first
+    clock.now += DAY - 0.001
+    asyncio.run(sweep(_Conn(["a"])))
+    assert len(captured) == 2
+
+
+@pytest.mark.parametrize("kind", ["refund", "allowance"])
+def test_j6_keys_are_throttled_independently(monkeypatch, captured, clock, kind):
+    sweep, _ = _sweep_kind(monkeypatch, kind, "a", "b")
+    asyncio.run(sweep(_Conn(["a"])))
+    clock.now += DAY / 2
+    asyncio.run(sweep(_Conn(["a", "b"])))  # "b" is new: reported now; "a" is not due
+    assert [str(e)[:1] for e in captured] == ["a", "b"]
+    clock.now += DAY / 2
+    asyncio.run(sweep(_Conn(["a", "b"])))  # "a" due again, "b" only half a day old
+    assert [str(e)[:1] for e in captured] == ["a", "b", "a"]
+
+
+@pytest.mark.parametrize("kind", ["refund", "allowance"])
+def test_j6_a_select_outage_is_reported_again_each_day(monkeypatch, captured, clock, kind):
+    sweep, _ = _sweep_kind(monkeypatch, kind)
+    for _ in range(3):
+        asyncio.run(sweep(_Conn([], select_error=Boom("s"))))
+        clock.now += DAY / 2
+    assert len(captured) == 2  # t=0 and t=1 day; t=0.5 day was throttled
+
+
+@pytest.mark.parametrize("kind", ["refund", "allowance"])
+def test_j6_a_commit_outage_is_reported_again_each_day(monkeypatch, captured, clock, kind):
+    sweep, _ = _sweep_kind(monkeypatch, kind)
+    for _ in range(3):
+        asyncio.run(sweep(_Conn(["x"], commit_error=Boom("c"))))
+        clock.now += DAY / 2
+    assert len(captured) == 2
+
+
+@pytest.mark.parametrize("kind", ["refund", "allowance"])
+def test_j6_an_expired_report_is_pruned_and_no_longer_sorts_last(
+    monkeypatch, captured, clock, kind
+):
+    sweep, reported = _sweep_kind(monkeypatch, kind, "a")
+    if kind == "refund":
+        monkeypatch.setattr(reaper, "REFUND_RETRY_LIMIT", 1)
+    else:
+        monkeypatch.setattr(reaper, "ALLOWANCE_RETRY_LIMIT", 1)
+    asyncio.run(sweep(_Conn(["a"])))  # full batch: never pruned by the candidate rule
+    clock.now += DAY - 1
+    conn = _Conn(["x"])
+    asyncio.run(sweep(conn))
+    assert conn.selects[0][1]["reported"] == ["a"] and reported.keys() == {"a"}
+    clock.now += 1
+    conn = _Conn(["x"])
+    asyncio.run(sweep(conn))
+    assert conn.selects[0][1]["reported"] == [] and reported == {}
+
+
+def test_j6_reporting_prunes_every_expired_key_not_only_its_own(monkeypatch, captured, clock):
+    _refund_raising_for(monkeypatch, "new")
+    reaper._refund_retry_reported.update({"old1": clock.now, "old2": clock.now + 1})
+    clock.now += DAY + 0.5  # old1 expired, old2 half a second short
+    reaper._report_refund_retry_error_once("new", "new", Boom("n"))
+    assert reaper._refund_retry_reported == {"old2": 1001.0, "new": clock.now}
+    assert len(captured) == 1
+
+
+def test_j6_the_map_never_holds_more_than_the_cap_and_drops_the_oldest(
+    monkeypatch, captured, clock
+):
+    monkeypatch.setattr(reaper, "REPORTED_MAX_KEYS", 3)
+    reported = reaper._refund_retry_reported
+    for i, key in enumerate(["k1", "k2", "k3", "k4", "k5"]):
+        clock.now = 1000.0 + [5, 1, 3, 4, 6][i]  # k2 is the oldest report, then k3
+        reaper._report_refund_retry_error_once(key, key, Boom(key))
+        assert len(reported) <= 3
+    assert reported == {"k1": 1005.0, "k4": 1004.0, "k5": 1006.0}
+    assert len(captured) == 5  # every new key was reported; the cap only evicts
+    # an evicted key that errors again is reported (early), a kept one is not
+    reaper._report_refund_retry_error_once("k1", "k1", Boom("k1"))
+    reaper._report_refund_retry_error_once("k2", "k2", Boom("k2"))
+    assert [str(e) for e in captured[5:]] == ["k2"]
+
+
+def test_j6_the_two_sweeps_throttle_separately(monkeypatch, captured, clock):
+    _refund_raising_for(monkeypatch, "a")
+    monkeypatch.setattr(reaper, "_allowance_retry_reported", {})
+    reaper._report_refund_retry_error_once("a", "a", Boom("refund"))
+    reaper._report_allowance_retry_error_once("a", "a", Boom("allowance"))
+    assert [str(e) for e in captured] == ["refund", "allowance"]
+
+
+def test_j6_review_b1_the_cap_is_above_the_bound_expiry_already_allows():
+    """J-6 review B1: eviction at the cap undoes sort-last (an evicted job that still fails
+    sorts first again), so the cap must never be reached in normal operation. Expiry already
+    bounds each map at LIMIT keys per sweep x sweeps per REPORT_EVERY_SECONDS, plus the two
+    batch keys; the cap must sit above that, with room for the extra sweep at worker start."""
+    from worker import consumer
+
+    limit = max(reaper.REFUND_RETRY_LIMIT, reaper.ALLOWANCE_RETRY_LIMIT)
+    sweeps_per_window = reaper.REPORT_EVERY_SECONDS // consumer.REAP_INTERVAL
+    assert (limit, sweeps_per_window) == (50, 1440)  # production values
+    assert limit * (sweeps_per_window + 1) + 2 < reaper.REPORTED_MAX_KEYS  # 72,052
+
+
+class _OrderedConn(_Conn):
+    """A fake that orders and limits candidates like both retry SELECTs do:
+    ORDER BY id = ANY(reported), updated_at DESC, id LIMIT limit.
+    `newest_first` is the candidate ids already in (updated_at DESC, id) order."""
+
+    def __init__(self, newest_first: list[str]):
+        super().__init__([])
+        self.newest_first = newest_first
+
+    async def execute(self, sql, params=None):
+        reported = set(params["reported"])
+        fresh = [i for i in self.newest_first if i not in reported]
+        batch = (fresh + [i for i in self.newest_first if i in reported])[: params["limit"]]
+        return _Cur([(i,) for i in batch])
+
+
+@pytest.mark.parametrize("n_failing", [1050, 3000])  # 1050: just over the old 1000-key cap
+@pytest.mark.parametrize("kind", ["refund", "allowance"])
+def test_j6_review_b1_with_more_failing_jobs_than_the_old_cap_a_healthy_job_is_still_served(
+    monkeypatch, captured, clock, kind, n_failing
+):
+    """More jobs keep failing than the old 1000-key cap, and one healthy owed job is OLDER than
+    all of them (it sorts after every unreported failing job). Real LIMIT (50), real cap, a
+    sweep a minute for two days: the healthy job is refunded / restored as soon as every
+    failing job has been reported once, no key is ever reported twice inside a day, and every
+    failing key is reported again on day two. With the old cap the healthy job was never
+    retried and the 50 newest-evicted keys were reported every sweep."""
+    failing = [f"f{i:05d}" for i in range(n_failing)]
+    pool = [*failing, "healthy"]  # newest first: the healthy job is the oldest candidate
+    served: list[float] = []
+
+    async def work(job_id):
+        if job_id != "healthy":
+            raise Boom(job_id)
+        served.append(clock.now)
+        pool.remove("healthy")  # refunded / restored: it leaves the candidates
+
+    if kind == "refund":
+
+        async def refund(c, job_id):
+            await work(job_id)
+            return True
+
+        _patch(monkeypatch, refund)
+        sweep, reported = reaper._retry_failed_refunds, reaper._refund_retry_reported
+        limit = reaper.REFUND_RETRY_LIMIT
+    else:
+
+        async def restore(c, job_id):
+            await work(job_id)
+            return "allowance"
+
+        _patch_restore(monkeypatch, restore)
+        reported = {}
+        monkeypatch.setattr(reaper, "_allowance_retry_reported", reported)
+        sweep, limit = reaper._retry_failed_restores, reaper.ALLOWANCE_RETRY_LIMIT
+    assert limit == 50
+
+    report_times: dict[str, list[float]] = {}
+    start = clock.now
+
+    async def two_days():
+        max_size = 0
+        for _ in range(2 * 1440):  # two whole days, the last sweep 60 s before day three
+            before = len(captured)
+            await sweep(_OrderedConn(pool))
+            for exc in captured[before:]:
+                report_times.setdefault(str(exc), []).append(clock.now)
+            max_size = max(max_size, len(reported))
+            clock.now += 60
+        return max_size
+
+    max_size = asyncio.run(two_days())
+
+    sweeps_to_report_all = -(-n_failing // limit)
+    assert served == [start + 60 * sweeps_to_report_all]  # retried once, then gone
+    assert set(report_times) == set(failing)  # every failing job reported, nothing else
+    for key, times in report_times.items():
+        assert all(b - a >= DAY for a, b in zip(times, times[1:], strict=False)), key
+        assert len(times) == 2 and times[0] < start + DAY <= times[1], key  # once a day
+    assert len(captured) == 2 * n_failing  # not 50 a sweep
+    assert max_size <= n_failing < reaper.REPORTED_MAX_KEYS
+
+
+def test_j6_report_once_alone_re_reports_its_own_expired_key_at_the_exact_boundary(captured, clock):
+    """The throttle checks the key's own age, not only what the sweep-start prune left: a
+    report is due exactly REPORT_EVERY_SECONDS after the last one (e.g. when the clock moves
+    past the boundary between the sweep's SELECT and the job's error)."""
+    reported = reaper._refund_retry_reported
+    t0 = clock.now
+    reaper._report_refund_retry_error_once("a", "a", Boom("a"))
+    clock.now = t0 + DAY - 0.001
+    reaper._report_refund_retry_error_once("a", "a", Boom("a"))
+    assert len(captured) == 1 and reported == {"a": t0}
+    clock.now = t0 + DAY
+    reaper._report_refund_retry_error_once("a", "a", Boom("a"))
+    assert len(captured) == 2 and reported == {"a": t0 + DAY}
+
+
+def test_j6_review_b1_a_throttled_hit_does_not_scan_the_map(captured, clock):
+    """With the cap at 100,000 a map can hold ~72,000 keys; a sweep of failing jobs must not
+    scan it once per job. A throttled hit returns before pruning, so another expired key is
+    still there afterwards (the next sweep's _recently_reported, or the next report, drops it)."""
+    reported = reaper._refund_retry_reported
+    reported.update({"old": clock.now - DAY, "a": clock.now - 1})
+    reaper._report_refund_retry_error_once("a", "a", Boom("a"))  # throttled
+    assert captured == [] and reported.keys() == {"old", "a"}
+    assert reaper._recently_reported(reported) == ["a"]

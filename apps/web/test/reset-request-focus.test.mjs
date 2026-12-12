@@ -35,7 +35,7 @@ put('ResetPasswordRequestForm.mjs', toJs(read('src/components/ResetPasswordReque
   .replace(/from ['"]@\/lib\/auth\/reset-link['"]/g, `from '${resetLinkMod}'`));
 const Form = (await import(pathToFileURL(join(dir, 'ResetPasswordRequestForm.mjs')).href)).default;
 const React = (await import('react')).default;
-const { RESET_LINK_SENT } = await import(pathToFileURL(join(dir, 'reset-link.mjs')).href);
+const { RESET_LINK_SENT, ASK_AGAIN_WAIT } = await import(pathToFileURL(join(dir, 'reset-link.mjs')).href);
 
 const mountForm = (dom) => dom.mount(React.createElement(Form));
 const h1 = (dom) => dom.find('h1');
@@ -75,8 +75,8 @@ function canSendAgain(dom) {
 const ok = async () => ({ ok: true, status: 200, json: async () => ({ ok: true }) });
 const EMAIL = 'jon@example.com';
 
-async function sendOk(dom) {
-  await typeEmail(dom, EMAIL);
+async function sendOk(dom, email = EMAIL) {
+  await typeEmail(dom, email);
   const button = dom.find('button[type="submit"]');
   button.focus();
   await submit(dom);
@@ -95,13 +95,18 @@ test('after a 2xx reply focus is on the h1, which already reads "Check your emai
 });
 
 test('the sent view says to wait a minute before asking again, in the same words /login uses (#813)', async () => {
-  await withFetch(ok, () => withDom(async (dom) => {
-    await mountForm(dom);
-    await sendOk(dom);
-    const text = dom.find('p[role="status"]').textContent;
-    assert.ok(text.endsWith('Open the link in this browser to continue. If you asked a moment ago, wait a minute before asking again.'), text);
-    assert.ok(text.includes(RESET_LINK_SENT.slice(RESET_LINK_SENT.indexOf('If you asked'))), 'not the /login sentence');
-  }));
+  // RETRO855 M13: two addresses of different lengths, and the WHOLE status line, so the
+  // sentence cannot depend on what was typed.
+  for (const email of [EMAIL, 'a@b.co']) {
+    await withFetch(ok, () => withDom(async (dom) => {
+      await mountForm(dom);
+      await sendOk(dom, email);
+      const text = dom.find('p[role="status"]').textContent.replace(/\s+/g, ' ').trim();
+      assert.equal(text, `If an account exists for ${email}, a reset link is on its way. Open the link in this browser to continue. If you asked a moment ago, wait a minute before asking again.`);
+      assert.ok(text.endsWith(' ' + ASK_AGAIN_WAIT), 'not the /login sentence');
+      assert.ok(RESET_LINK_SENT.endsWith(' ' + ASK_AGAIN_WAIT), 'the /login line carries the same sentence');
+    }));
+  }
 });
 
 test('the "Check your email" heading has tabindex -1 (focusable by script, not a Tab stop)', async () => {

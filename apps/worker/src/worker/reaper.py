@@ -63,6 +63,7 @@ import sentry_sdk
 from .job_failure import (
     NEVER_REFUNDED_CODES,
     OUR_FAULT_CODES,
+    PRE_SEPARATION_UPLOAD_SQL,
     REFUND_PROVIDER,
     refund_if_owed,
     restore_allowance_if_owed,
@@ -119,16 +120,22 @@ SELECT j.id
 # DB: it locks the debit row and re-checks restored_at) for recently failed jobs with an
 # OUR_FAULT code whose job_allowance_debits row has not been restored yet. Same bounds as the
 # refund sweep. The predicate repeats restore_job_allowance's own (the function still decides)
-# only so the LIMIT is not used up by jobs the function would never restore.
+# only so the LIMIT is not used up by jobs the function would never restore. J-5 (all plans):
+# that includes an allowance-funded upload rejected before separation
+# (job_failure.PRE_SEPARATION_UPLOAD_SQL, the same fragment RESTORE_SQL uses), so a lost restore
+# for one is retried too. Today only Free uploads have a debit row; Pro / Studio uploads get one
+# with #905 (F-7). On the first sweep after the J-5 worker deploy this also gives back Free
+# uploads rejected before separation in the last ALLOWANCE_RETRY_WINDOW, in their own period only.
 ALLOWANCE_RETRY_WINDOW = "7 days"
 ALLOWANCE_RETRY_LIMIT = 50
-_ALLOWANCE_RETRY_SELECT = """
+_ALLOWANCE_RETRY_SELECT = f"""
 SELECT j.id
   FROM jobs j
   JOIN job_allowance_debits d ON d.job_id = j.id
  WHERE j.status = 'failed'
    AND j.updated_at > now() - %(window)s::interval
-   AND j.error_code = ANY(%(our_fault_codes)s)
+   AND j.error_code IS NOT NULL
+   AND (j.error_code = ANY(%(our_fault_codes)s) OR {PRE_SEPARATION_UPLOAD_SQL})
    AND d.restored_at IS NULL
    AND j.user_id = d.user_id
  ORDER BY j.id::text = ANY(%(reported)s), j.updated_at DESC, j.id
@@ -283,8 +290,9 @@ async def _retry_failed_refunds(conn: psycopg.AsyncConnection) -> tuple[int, int
 
 
 async def _retry_failed_restores(conn: psycopg.AsyncConnection) -> tuple[int, int]:
-    """Re-run the allowance / trial-song restore for recently failed our-fault jobs whose
-    job_allowance_debits row is not restored yet (#699). Each restore runs in its own savepoint
+    """Re-run the allowance / trial-song restore for recently failed our-fault jobs (and, J-5,
+    allowance-funded uploads rejected before separation) whose job_allowance_debits row is not
+    restored yet (#699). Each restore runs in its own savepoint
     (restore_allowance_if_owed), so one bad row never rolls back another. NEVER raises: an
     error is logged (``reaper_allowance_retry_error``) and sent to Sentry at most once per
     REPORT_EVERY_SECONDS per job (see _report_once). Returns (candidates, restored)."""
@@ -296,6 +304,7 @@ async def _retry_failed_restores(conn: psycopg.AsyncConnection) -> tuple[int, in
                 {
                     "window": ALLOWANCE_RETRY_WINDOW,
                     "our_fault_codes": list(OUR_FAULT_CODES),
+                    "never_refunded_codes": list(NEVER_REFUNDED_CODES),
                     "limit": ALLOWANCE_RETRY_LIMIT,
                     "reported": _recently_reported(_allowance_retry_reported),
                 },

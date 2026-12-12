@@ -52,9 +52,12 @@ def test_a_missing_package_and_a_missing_pin_are_problems(monkeypatch, constrain
 
 def test_the_fixture_skips_locally_and_fails_under_ci(monkeypatch):
     monkeypatch.setattr(dep_guard, "pin_problem", lambda _p: "wrong sdk")
+    fixture = dep_guard.pinned_sentry_sdk.__wrapped__
     monkeypatch.delenv("CI", raising=False)
-    with pytest.raises(pytest.skip.Exception):
-        dep_guard.pinned_sentry_sdk.__wrapped__()
+    with pytest.raises(BaseException) as local:  # noqa: B017 -- Skipped is not an Exception
+        fixture()
+    assert local.type is pytest.skip.Exception
     monkeypatch.setenv("CI", "true")
-    with pytest.raises(pytest.fail.Exception):
-        dep_guard.pinned_sentry_sdk.__wrapped__()
+    with pytest.raises(BaseException) as ci:  # noqa: B017
+        fixture()
+    assert ci.type is pytest.fail.Exception

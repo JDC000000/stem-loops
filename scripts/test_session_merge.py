@@ -98,6 +98,9 @@ if "/files" in path and "/pulls/" in path:
     if pg in st.get("files_fail_pages", []): fail("HTTP 404: Not Found")
     out([f if isinstance(f, dict) else {"filename": f} for f in ff[per * (pg - 1):per * pg]])
 HEAD, MERGE, BASE_SHA, UPD = "a" * 40, "b" * 40, st.get("main_head", "c" * 40), "d" * 40
+CI_SUITE = 4242   # v2.4: the default ci.yml push run's check suite
+CI_RUN = {"id": 1, "check_suite_id": CI_SUITE, "path": ".github/workflows/ci.yml", "event": "push", "head_branch": "v3/main",
+          "head_sha": "@sha", "status": "completed", "conclusion": "success", "run_attempt": 1, "created_at": "2026-11-26T16:00:00Z"}
 merged = os.path.exists(st_path + ".merged")
 # v2.0: the v3/main head (BASE_SHA before the fake gate merges, MERGE after) and its check-runs
 REQ = ["Lint", "Tests", "Types drift check", "Fixture pipeline (stub)", "RLS gate (SL-B26 #1)", "Web build", "Browser journeys (real Chromium)",
@@ -140,7 +143,9 @@ if "/check-runs" in path:
         else:
             kind = st.get("base_ci", "green")
     if kind == "error": fail("HTTP 404: Not Found")
-    runs = [{"name": n, "status": "completed", "conclusion": "success"} for n in REQ + ["Alphabet drift check", "Python syntax (compileall)"]]
+    # v2.4: the default check-runs belong to check suite CI_SUITE, the suite of the default ci.yml push run served by actions/runs
+    runs = [{"name": n, "status": "completed", "conclusion": "success", "check_suite": {"id": CI_SUITE}}
+            for n in REQ + ["Alphabet drift check", "Python syntax (compileall)"]]
     if kind == "red": runs[3]["conclusion"] = "failure"
     if kind == "unknown": runs[3] = {"status": "in_progress", "conclusion": None}
     if kind == "red_partial": runs[3]["conclusion"] = "failure"; runs[5] = {"status": "in_progress", "conclusion": None}
@@ -150,7 +155,7 @@ if "/check-runs" in path:
     if kind == "two": runs = [runs[0], runs[6]]           # with rules_contexts = those two: names ok, count floor fails
     if kind == "two_red": runs = [dict(runs[0], conclusion="failure"), runs[6]]
     if kind in ("paged", "paged_red"):                     # 150 runs over two pages; a failure only on page 2
-        runs = runs + [{"name": f"extra {i}", "status": "completed", "conclusion": "success"} for i in range(138)]
+        runs = runs + [{"name": f"extra {i}", "status": "completed", "conclusion": "success", "check_suite": {"id": CI_SUITE}} for i in range(138)]
         if kind == "paged_red": runs[140]["conclusion"] = "failure"
     if kind == "fixture": runs = st["cr_fixture"]        # v2.3.1: explicit check-runs (served for every sha; workflow runs: wr_fixture)
     pg = int(path.split("page=")[-1]) if "&page=" in path else 1
@@ -158,7 +163,11 @@ if "/check-runs" in path:
 if path.startswith(R + "actions/runs?head_sha=") and method == "GET":   # v2.3.1: the commit's workflow runs (deploy suite ids)
     st.setdefault("wr_reads", []).append(path)
     if st.get("fail_wruns"): fail("HTTP 404: Not Found")
-    wr = st.get("wr_fixture", [])
+    wsha = path.split("head_sha=")[1].split("&")[0]
+    # v2.4: no wr_fixture → ONE completed ci.yml push run on v3/main for the asked sha (suite CI_SUITE: the default check-runs');
+    # in a wr_fixture, head_sha "@sha" stands for the asked sha
+    wr = st["wr_fixture"] if "wr_fixture" in st else [dict(CI_RUN)]
+    wr = [dict(w, head_sha=wsha) if isinstance(w, dict) and w.get("head_sha") == "@sha" else w for w in wr]
     pg = int(path.split("&page=")[1])
     out({"total_count": len(wr), "workflow_runs": wr[100 * (pg - 1):100 * pg]})
 if st.get("prep"):  # v2.0 prepare mode: update-branch moves the head from HEAD to UPD
@@ -1084,12 +1093,14 @@ class MainGateMerge(TailBase):
 
     def test_four_green_runs_do_not_pass(self):
         # R1 haiku #1: a count heuristic is not "green": 4 all-green runs, a missing required name, a skipped required check
-        for kind in ("few", "no_browser", "browser_skipped"):
+        # v2.4: a SKIPPED required check of the ci.yml push run is BLOCK (RED, exit 15), no longer only "not green" (exit 14)
+        for kind, rc, why in (("few", 14, "v3/main ccccccc CI not green"), ("no_browser", 14, "v3/main ccccccc CI not green"),
+                              ("browser_skipped", 15, "v3/main ccccccc RED")):
             with self.subTest(kind=kind):
                 for ext in (".merged", ".gate.log", ".git.log"):
                     if os.path.exists(self.state + ext):
                         os.remove(self.state + ext)
-                self.assertNotMerged(self.go(base_ci_seq=["green", kind], extra={"BASE_WAIT_SECS": "60"}), 14, "v3/main ccccccc CI not green")
+                self.assertNotMerged(self.go(base_ci_seq=["green", kind], extra={"BASE_WAIT_SECS": "60"}), rc, why)
         # PR CI uses the same rule (one kind only: each PR-CI timeout is a full 121-poll watch; CI step budget is 5 min)
         p = self.go(pr_ci="few")
         self.assertEqual(p.returncode, 6, p.stdout + p.stderr)
@@ -1230,7 +1241,7 @@ class Watch(Harness):
         p = self.w(main_ci="unknown")
         self.assertEqual(p.returncode, 10, p.stdout + p.stderr)
         self.assertEqual(len(self.posts), 1, self.posts)  # v2.1 detail names the required checks not yet green
-        self.assertEqual(self.posts[0], f"MAINCI 23A {B40} unknown 12 missing:Fixture_pipeline_(stub)")
+        self.assertEqual(self.posts[0], f"MAINCI 23A {B40} unknown 12 missing:Fixture_pipeline_(stub) prov:Fixture_pipeline_(stub)=missing")
 
     def test_usage(self):
         for argv in (["watch"], ["watch", "bbbbbbb"], ["watch", B40, "x"]):
@@ -1251,6 +1262,10 @@ class DeployChecksIgnored(Harness):
         with open(FIX_1208) as f:
             fx = json.load(f)
         self.cr, self.wr = fx["check_runs"], fx["workflow_runs"]
+        self.cr = [dict(x, id=100 + i) for i, x in enumerate(self.cr)]   # v2.4: check-run ids (the recorded fixture has none)
+        # v2.4: the recorded ci.yml run lacks the provenance fields; it is the push run on v3/main for the sha being judged ("@sha")
+        self.wr = [dict(w, head_branch="v3/main", head_sha="@sha", status="completed", conclusion="success",
+                        created_at="2026-12-08T16:55:00Z") if w["path"] == ".github/workflows/ci.yml" else w for w in self.wr]
         self.ci_suite = next(w["check_suite_id"] for w in self.wr if w["path"] == ".github/workflows/ci.yml")
         self.dep_suite = next(w["check_suite_id"] for w in self.wr if w["path"] == ".github/workflows/deploy.yml")
 
@@ -1261,8 +1276,8 @@ class DeployChecksIgnored(Harness):
     def claim(self, cr, wr=None):
         return self.run_sm("23A", at("15:00"), base_ci="fixture", cr_fixture=cr, wr_fixture=self.wr if wr is None else wr)
 
-    def ci_run(self, name, conclusion, completed_at, status="completed", suite=None):
-        return {"name": name, "status": status, "conclusion": conclusion, "completed_at": completed_at,
+    def ci_run(self, name, conclusion, completed_at, status="completed", suite=None, cid=10 ** 6):
+        return {"id": cid, "name": name, "status": status, "conclusion": conclusion, "completed_at": completed_at,
                 "check_suite": {"id": self.ci_suite if suite is None else suite}}
 
     def with_conclusion(self, name, conclusion):
@@ -1298,7 +1313,7 @@ class DeployChecksIgnored(Harness):
                 self.assertRefused(self.claim(self.with_conclusion("Tests", c_)), rc=15, text="MAIN RED")
 
     def test_rerun_latest_success_supersedes_earlier_failure(self):
-        cr = self.cr + [self.ci_run("Tests", "failure", "2026-12-08T17:05:00Z")]   # attempt 1 failed; the 17:14:55 success is later
+        cr = self.cr + [self.ci_run("Tests", "failure", "2026-12-08T17:05:00Z", cid=1)]   # attempt 1 failed; the 17:14:55 success is later
         p = self.w(cr)
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertEqual(self.posts, [f"MAINCI 23A {B40} green 22"])
@@ -1317,7 +1332,7 @@ class DeployChecksIgnored(Harness):
         cr = self.cr + [self.ci_run("Tests", None, None, status="in_progress")]
         p = self.w(cr)
         self.assertEqual(p.returncode, 10, p.stdout + p.stderr)
-        self.assertEqual(self.posts, [f"MAINCI 23A {B40} unknown 22 missing:Tests"])
+        self.assertEqual(self.posts, [f"MAINCI 23A {B40} unknown 22 missing:Tests prov:Tests=in_progress"])   # v2.4: + provenance
 
     def test_rerun_in_progress_nonrequired_check_is_pending(self):
         # a non-required CI check re-run in progress is the latest run of its name: pending, not green (no $miss to catch it)
@@ -1379,6 +1394,217 @@ class DeployChecksIgnored(Harness):
         p = self.w(self.cr, wr=pad + self.wr)
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertTrue(self.st["wr_reads"][-1].endswith("&page=2"), self.st["wr_reads"])
+
+
+# v2.4 provenance fixtures (fake, shaped like the REST payloads read on 2026-12-11 for v3/main 5eb93b3: actions/runs?head_sha and
+# commits/<sha>/check-runs). "@sha" = the sha being judged (the stub substitutes it). Check suites: 500 = the expected producer
+# (ci.yml, push, v3/main, this sha); 600 = another workflow (deploy.yml-like) or event; 700 = a newer/older second run.
+PV_REQ = ["Lint", "Tests", "Types drift check", "Fixture pipeline (stub)", "RLS gate (SL-B26 #1)", "Web build", "Browser journeys (real Chromium)",
+          "Worker tests (PG 17 = production parity)", "Migrations on a Supabase-like Postgres (PG 16)", "Migrations on a Supabase-like Postgres (PG 17)"]
+
+
+def pv_run(rid, suite, created, path=".github/workflows/ci.yml", event="push", branch="v3/main", sha="@sha", status="completed",
+           attempt=1):
+    return {"id": rid, "check_suite_id": suite, "path": path, "event": event, "head_branch": branch, "head_sha": sha, "status": status,
+            "conclusion": "success" if status == "completed" else None, "run_attempt": attempt, "created_at": created}
+
+
+def pv_cr(name, suite, cid, conclusion="success", status="completed", completed="2026-12-11T23:30:00Z"):
+    return {"id": cid, "name": name, "status": status, "conclusion": conclusion if status == "completed" else None,
+            "completed_at": completed if status == "completed" else None, "check_suite": {"id": suite}}
+
+
+def pv_ci(suite=500, base=1000, skip=(), over=None):
+    """the 10 required + 2 extra check-runs of one run; over = {name: (conclusion, status)} for that suite"""
+    out = []
+    for i, n in enumerate(PV_REQ + ["Alphabet drift check", "Python syntax (compileall) + repo-wide merge markers"]):
+        if n in skip:
+            continue
+        c_, s_ = (over or {}).get(n, ("success", "completed"))
+        out.append(pv_cr(n, suite, base + i, c_, s_))
+    return out
+
+
+PV_RUN = pv_run(48895733638, 500, "2026-12-11T23:11:44Z")
+PV_LATE = "2026-12-11T23:59:00Z"   # a same-name success elsewhere, completed after the ci.yml one: ci_once (latest per name) reads green
+
+
+def pv_cases():
+    """(case, workflow runs, check-runs, expected exit of the claim, expected ci_main state). Claim exit 4 = claimed (green or
+    pending main; the stub then refuses the un-draft), 15 = MAIN RED."""
+    other = pv_run(48900000001, 600, "2026-12-11T23:40:00Z", path=".github/workflows/deploy-check.yml")
+    t = [
+        ("ok: newest ci.yml push run, every required check success", [PV_RUN], pv_ci(), 4, "green 12"),
+        # HOLD
+        ("hold: required check missing from the ci.yml run (same name only in another workflow's suite)",
+         [PV_RUN, other], pv_ci(skip=("Lint",)) + [pv_cr("Lint", 600, 3000)], 4, "pending 12 prov:Lint=missing"),
+        ("hold (M15): the ci.yml run is queued; its earlier check-runs are success", [dict(PV_RUN, status="queued", conclusion=None)],
+         pv_ci(), 4, "pending 12 ci.yml-run-queued"),
+        ("hold: the ci.yml run is in_progress (a re-run attempt)", [dict(PV_RUN, status="in_progress", conclusion=None, run_attempt=2)],
+         pv_ci(), 4, "pending 12 ci.yml-run-in_progress"),
+        ("hold (M15): a required check of the ci.yml run is queued; the same name elsewhere is success",
+         [PV_RUN, other], pv_ci(over={"Tests": (None, "queued")}) + [pv_cr("Tests", 600, 3000, completed=PV_LATE)], 4,
+         "pending 12 missing:Tests prov:Tests=queued"),
+        ("hold: the ci.yml run has zero jobs (every check-run is another workflow's)", [PV_RUN, other], pv_ci(suite=600), 4,
+         "pending 12 ci.yml-run-has-no-jobs"),
+        ("hold: no ci.yml run for this sha (only another sha's)", [dict(PV_RUN, head_sha="f" * 40)], pv_ci(), 4,
+         "pending 12 no-ci.yml-push-run-for-sha"),
+        ("hold: the ci.yml push run is for another branch", [dict(PV_RUN, head_branch="main")], pv_ci(), 4,
+         "pending 12 no-ci.yml-push-run-for-sha"),
+        ("hold: a workflow path that only starts with ci.yml's", [dict(PV_RUN, path=".github/workflows/ci.yml.bak")], pv_ci(), 4,
+         "pending 12 no-ci.yml-push-run-for-sha"),
+        ("hold: only a merge_group run of ci.yml for this sha", [dict(PV_RUN, event="merge_group")], pv_ci(), 4,
+         "pending 12 no-ci.yml-push-run-for-sha"),
+        # IGNORE: another suite / workflow / event / sha
+        ("ignore: an older failing same-name check of another workflow", [PV_RUN, other],
+         pv_ci() + [pv_cr("Tests", 600, 900, "failure", completed="2026-12-11T23:00:00Z")], 4, "green 12"),
+        ("ignore: a newer merge_group ci.yml run (same sha) is success; the push run's Tests failed",
+         [PV_RUN, pv_run(48900000002, 700, "2026-12-11T23:50:00Z", event="merge_group")],
+         pv_ci(over={"Tests": ("failure", "completed")}) + [pv_cr("Tests", 700, 4000, completed=PV_LATE)], 15, "red prov:Tests=failure"),
+        ("ignore: a newer ci.yml push run of another sha is success; this sha's Tests failed",
+         [PV_RUN, pv_run(48900000003, 700, "2026-12-11T23:50:00Z", sha="f" * 40)],
+         pv_ci(over={"Tests": ("failure", "completed")}) + [pv_cr("Tests", 700, 4000, completed=PV_LATE)], 15, "red prov:Tests=failure"),
+        # newest run of the workflow for the sha
+        ("newest: an older ci.yml push run failed, the newer one is success",
+         [pv_run(48800000000, 700, "2026-12-11T22:00:00Z"), PV_RUN],
+         [pv_cr("Tests", 700, 10, "failure", completed="2026-12-11T22:30:00Z")] + pv_ci(), 4, "green 12"),
+        # partial re-run: attempt 2 re-ran Lint (failed in attempt 1) and Tests (success in attempt 1) in the same suite (newer
+        # check-run ids); Lint is now success, Tests is neutral: the attempt-1 Tests success must not count
+        ("partial re-run: one required job of the newest attempt is not success", [dict(PV_RUN, run_attempt=2)],
+         pv_ci(over={"Lint": ("failure", "completed")})
+         + [pv_cr("Lint", 500, 2000, completed=PV_LATE), pv_cr("Tests", 500, 2001, "neutral", completed=PV_LATE)], 15,
+         "red-partial prov:Tests=neutral"),
+        ("partial re-run: every re-run job of the newest attempt is success", [dict(PV_RUN, run_attempt=2)],
+         pv_ci(over={"Lint": ("failure", "completed")}) + [pv_cr("Lint", 500, 2000, completed=PV_LATE)], 4, "green 12"),
+        # #885 residue: a deploy run with a null check_suite_id
+        ("#885: a deploy run with a null check_suite_id neither crashes nor counts",
+         [PV_RUN, pv_run(48900000004, None, "2026-12-11T23:40:00Z", path=".github/workflows/deploy.yml", event="workflow_dispatch")],
+         pv_ci(), 4, "green 12"),
+        ("#885: ... and a suite-less failing check-run still counts (fail closed: red-partial deploy-suite-null)",
+         [PV_RUN, pv_run(48900000004, None, "2026-12-11T23:40:00Z", path=".github/workflows/deploy.yml", event="workflow_dispatch")],
+         pv_ci() + [{"id": 5000, "name": "Lint", "status": "completed", "conclusion": "failure", "completed_at": PV_LATE}], 15,
+         "red-partial deploy-suite-null failure"),
+        # R1 B3 (Fable's input): a failing check of another workflow and a LATER suite-less success of the same name; v2.3.1 dropped
+        # the suite-less run (red, exit 15); without the fail-closed rule the success superseded the failure (green 13, claimed)
+        ("#885 null check_suite_id: a later suite-less success never supersedes another workflow's failure (red-partial)",
+         [PV_RUN, other, pv_run(48900000004, None, "2026-12-11T23:40:00Z", path=".github/workflows/deploy.yml", event="workflow_dispatch")],
+         pv_ci() + [pv_cr("Ruleset drift warning", 600, 3000, "failure", completed="2026-12-11T23:45:00Z"),
+                    {"id": 5000, "name": "Ruleset drift warning", "status": "completed", "conclusion": "success", "completed_at": PV_LATE}],
+         15, "red-partial deploy-suite-null failure"),
+        ("#885 null check_suite_id: suite-less successes alone never make green (pending deploy-suite-null)",
+         [PV_RUN, pv_run(48900000004, None, "2026-12-11T23:40:00Z", path=".github/workflows/deploy.yml", event="workflow_dispatch")],
+         pv_ci() + [{"id": 5000, "name": "Ruleset drift warning", "status": "completed", "conclusion": "success", "completed_at": PV_LATE}],
+         4, "pending 13 deploy-suite-null"),
+    ]
+    # R1 B1 (Fable, verbatim): other ci.yml events, block before hold, null-suite guard on the ci.yml run, newest by created_at
+    for e_ in ("workflow_dispatch", "pull_request", "schedule"):
+        t.append((f"hold: only a {e_} run of ci.yml for this sha", [dict(PV_RUN, event=e_)], pv_ci(), 4, "pending 12 no-ci.yml-push-run-for-sha"))
+    t.append(("block wins over hold: Tests failed and Lint is missing in the ci.yml run", [PV_RUN, other],
+              pv_ci(skip=("Lint",), over={"Tests": ("failure", "completed")}) + [pv_cr("Tests", 600, 3000, completed=PV_LATE)], 15,
+              "red-partial prov:Tests=failure"))
+    t.append(("hold: a ci.yml run with a null check_suite_id never owns suite-less check-runs", [dict(PV_RUN, check_suite_id=None)],
+              [{k: v for k, v in x.items() if k != "check_suite"} for x in pv_ci()], 4, "pending 12 ci.yml-run-has-no-jobs"))
+    t.append(("newest: by created_at before id (the older run has the higher id and failed)",
+              [pv_run(48999999999, 700, "2026-12-11T22:00:00Z"), PV_RUN],
+              [pv_cr("Tests", 700, 10, "failure", completed="2026-12-11T22:30:00Z")] + pv_ci(), 4, "green 12"))
+    nd_ = pv_run(48900000004, None, "2026-12-11T23:40:00Z", path=".github/workflows/deploy.yml", event="workflow_dispatch")
+    sl_ = lambda c_, s_="completed": {"id": 5000, "name": "Ruleset drift warning", "status": s_, "conclusion": c_,
+                                      "completed_at": PV_LATE if s_ == "completed" else None}
+    t.append(("#885 null check_suite_id: a failing check-run of a real deploy suite is still not CI (pending, not red)",
+              [PV_RUN, nd_, pv_run(48900000005, 900, "2026-12-11T23:41:00Z", path=".github/workflows/deploy.yml", event="workflow_dispatch")],
+              pv_ci() + [pv_cr("CI green gate", 900, 4000, "failure", completed=PV_LATE), sl_("success")], 4, "pending 13 deploy-suite-null"))
+    for c_, s_ in (("skipped", "completed"), ("neutral", "completed"), (None, "in_progress")):
+        t.append((f"#885 null check_suite_id: a suite-less {c_ or s_} check-run is not a failure (pending, not red)", [PV_RUN, nd_],
+                  pv_ci() + [sl_(c_, s_)], 4, "pending 13 deploy-suite-null"))
+    # BLOCK: every non-success conclusion of the newest producing run's required check, even with a later same-name success elsewhere
+    for c_ in ("failure", "cancelled", "timed_out", "skipped", "neutral", "action_required", "stale"):
+        t.append((f"block: required Tests concluded {c_} (a later Tests success of another workflow is ignored)", [PV_RUN, other],
+                  pv_ci(over={"Tests": (c_, "completed")}) + [pv_cr("Tests", 600, 3000, completed=PV_LATE)], 15, f"red prov:Tests={c_}"))
+    return t
+
+
+class GateProvenance(Harness):
+    """v2.4 (AGENTIC-ADOPTION-PLAN v1.1 rank 4): each REQUIRED check of v3/main is judged by provenance: the newest ci.yml run with
+    event push, branch v3/main and head_sha = the judged sha. Table-driven on the claim path (ONE ci_main read per case); the watch
+    and merge-step wiring is pinned below."""
+
+    def claim(self, wr, cr, **st):
+        return self.run_sm("23A", at("15:00"), base_ci="fixture", cr_fixture=cr, wr_fixture=wr, **st)
+
+    def test_table(self):
+        for case, wr, cr, rc, state in pv_cases():
+            with self.subTest(case=case):
+                p = self.claim(wr, cr)
+                out = p.stdout + p.stderr
+                self.assertEqual(p.returncode, rc, out)
+                if rc == 15:
+                    self.assertIn(f"MAIN RED — stop all merges (M-5): v3/main ccccccc CI {state} (GitHub check-runs)", out)
+                    self.assertFalse(any(x.startswith("CLAIM") for x in self.posts), self.posts)
+                else:
+                    self.assertIn(f"v3/main ccccccc CI {state} at claim time", out)
+                    self.assertClaimed(p)
+
+    def test_table_has_the_required_cases(self):
+        names = [x[0] for x in pv_cases()]
+        for k in ("missing", "queued", "in_progress", "zero jobs", "merge_group", "another sha", "newest", "partial re-run",
+                  "null check_suite_id", "cancelled", "timed_out", "skipped", "neutral", "action_required", "stale"):
+            self.assertTrue(any(k in n for n in names), k)
+
+    def test_watch_hold_is_unknown_and_block_is_red(self):
+        # watch (cistate main): a HOLD main ends as unknown after the full CI watch (rc 10) ...
+        p = self.run_sm("23A", at("15:00"), args=["watch", B40], main_ci="fixture", cr_fixture=pv_ci(),
+                        wr_fixture=[dict(PV_RUN, status="queued", conclusion=None)])
+        self.assertEqual(p.returncode, 10, p.stdout + p.stderr)
+        self.assertEqual(self.posts, [f"MAINCI 23A {B40} unknown 12 ci.yml-run-queued"])
+        # ... and a BLOCK main is RED at once (rc 9), although ci_once alone (latest Tests = the other workflow's success) reads green
+        other = pv_run(48900000001, 600, "2026-12-11T23:40:00Z", path=".github/workflows/deploy-check.yml")
+        p = self.run_sm("23A", at("15:00"), args=["watch", B40], main_ci="fixture", wr_fixture=[PV_RUN, other],
+                        cr_fixture=pv_ci(over={"Tests": ("neutral", "completed")}) + [pv_cr("Tests", 600, 3000, completed=PV_LATE)])
+        self.assertEqual(p.returncode, 9, p.stdout + p.stderr)
+        self.assertEqual(self.posts, [f"MAINCI 23A {B40} RED prov:Tests=neutral"])
+
+    def test_prov_read_error_is_unknown(self):
+        # a jq failure in the provenance read (only prov_once passes --slurpfile wr) is "unknown read-error", never the ci_once state
+        with open(os.path.join(self.bin, "jq"), "w") as f:
+            f.write('#!/bin/sh\nfor x in "$@"; do [ "$x" = wr ] && exit 5; done\nPATH=${PATH#*:} exec jq "$@"\n')
+        os.chmod(os.path.join(self.bin, "jq"), 0o755)
+        p = self.claim([PV_RUN], pv_ci())
+        self.assertIn("v3/main ccccccc CI unknown read-error at claim time", p.stdout + p.stderr)
+        self.assertClaimed(p)
+
+    def test_prov_read_error_keeps_red_partial(self):
+        # R1 B2: a red-partial ci_once (Lint failed, Tests running) stays RED on a provenance read error (v2.3.1: exit 15, no CLAIM)
+        with open(os.path.join(self.bin, "jq"), "w") as f:
+            f.write('#!/bin/sh\nfor x in "$@"; do [ "$x" = wr ] && exit 5; done\nPATH=${PATH#*:} exec jq "$@"\n')
+        os.chmod(os.path.join(self.bin, "jq"), 0o755)
+        p = self.claim([PV_RUN], pv_ci(over={"Lint": ("failure", "completed"), "Tests": (None, "in_progress")}))
+        self.assertEqual(p.returncode, 15, p.stdout + p.stderr)
+        self.assertIn("MAIN RED — stop all merges (M-5): v3/main ccccccc CI red-partial failure,success prov-read-error", p.stdout + p.stderr)
+        self.assertFalse(any(x.startswith("CLAIM") for x in self.posts), self.posts)
+
+    def test_pr_ci_is_not_provenance_judged(self):
+        # prepare: the PR head's CI comes from pull_request runs; no ci.yml push run exists for it, and it still reads green
+        p = self.run_sm("23A", at("15:00"), args=["prepare", "500", "a" * 40], prep=True, pr_head="a" * 40, wr_fixture=[])
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("PR CI green 12", p.stdout)
+
+
+class GateProvenanceMerge(TailBase):
+    """v2.4: the merge-step base gate uses ci_main: a HOLD main is not green (exit 14), a BLOCK main is RED (exit 15)."""
+
+    def test_base_gate_hold_and_block(self):
+        p = self.go(base_ci="fixture", cr_fixture=pv_ci(), wr_fixture=[dict(PV_RUN, status="in_progress", conclusion=None)],
+                    extra={"BASE_WAIT_SECS": "60"})
+        self.assertEqual(p.returncode, 14, p.stdout + p.stderr)
+        self.assertTrue(self.posts[-1].startswith("RELEASE 23B #500 not merged (v3/main ccccccc CI not green"), self.posts)
+        self.assertEqual(self.side(".gate.log"), [])
+        for ext in (".merged", ".gate.log", ".git.log"):
+            if os.path.exists(self.state + ext):
+                os.remove(self.state + ext)
+        p = self.go(base_ci_seq=["green", "fixture"], cr_fixture=pv_ci(over={"Tests": ("neutral", "completed")}), wr_fixture=[PV_RUN])
+        self.assertEqual(p.returncode, 15, p.stdout + p.stderr)
+        self.assertIn("prov:Tests=neutral", p.stdout)
+        self.assertEqual(self.side(".gate.log"), [])
 
 
 class BackgroundWatch(TailBase):
@@ -1643,7 +1869,7 @@ class QueueMode(QueueBase):
         # rows: queue 2 moved x (7 watches + 1 no-sha) x 2 RELEASE = 32; rest (7 watches + 2 not merged) x 2 RELEASE = 18
         HM = " BUT HEAD MOVED aaaaaaa → ddddddd: unreviewed commits merged, revert (M-5)"
         MAINCI = {"green": f"MAINCI 23B {B40} green 12", "red": f"MAINCI 23B {B40} RED failure,success",
-                  "unknown": f"MAINCI 23B {B40} unknown 12 missing:Fixture_pipeline_(stub)"}
+                  "unknown": f"MAINCI 23B {B40} unknown 12 missing:Fixture_pipeline_(stub) prov:Fixture_pipeline_(stub)=missing"}   # v2.4: + provenance
         # unknown + MAINCI post failed is the same tail input as green-pf (watch_main returns 11 for both), so it has no row
         WATCHES = ("fg-green", "fg-red", "fg-unknown", "fg-green-pf", "fg-red-pf", "bg-start", "bg-nostart")
         rows = []   # (mode, moved, merge outcome, RELEASE post ok, watch)
@@ -1877,6 +2103,10 @@ class QueueMode(QueueBase):
             ({"_inject": "NOTE 23A hold merges"}, 13, "unread #414 note while queued"),
             ({"base_ci": "red"}, 15, "v3/main ccccccc RED while queued"),
             ({"_inject": f"MAINCI 23A {'c' * 40} RED x"}, 15, "v3/main ccccccc RED while queued"),
+            # v2.4: every poll judges main by provenance: ci_once alone reads green here (a later Tests success of another workflow)
+            ({"base_ci": "fixture", "wr_fixture": [PV_RUN, pv_run(48900000001, 600, "2026-12-11T23:40:00Z", path=".github/workflows/x.yml")],
+              "cr_fixture": pv_ci(over={"Tests": ("cancelled", "completed")}) + [pv_cr("Tests", 600, 3000, completed=PV_LATE)]},
+             15, "v3/main ccccccc RED while queued"),
             ({"fail_414": True}, 11, "#414 unreadable while queued"),
             ({"fail_main_ref": True}, 11, "v3/main head unreadable while queued"),
             # R4 fable Q09: the main-head-unreadable return (line 334) resets PAGES_OK too
@@ -1942,7 +2172,8 @@ class QueueMode(QueueBase):
 
     def test_header_documents_v22(self):
         src = open(SCRIPT).read()
-        self.assertIn("session-merge.sh v2.3 ", src.splitlines()[1])   # v2.3 (MQ3); the v2.2.x text stays below it
+        self.assertIn("session-merge.sh v2.4 ", src.splitlines()[1])   # v2.4 (provenance); the v2.3 / v2.2.x text stays below it
+        self.assertIn("# v2.3 (2026-12-06, 26A, MQ3", src)
         self.assertIn("DEFAULT_MERGE_MODE=rest ", src)
         for x in ("16 (v2.2, queue)", "17 (v2.2, queue)", "18 (v2.2.1, queue) not merged and DELETE ccr/auto_merge FAILED",
                   "19 (v2.2.2, queue) MERGED, but the merged PR head is not the head", "FLIP THE DEFAULT",

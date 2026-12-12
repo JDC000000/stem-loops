@@ -138,7 +138,7 @@ const dbStub = dataUrl(`
     }
   }
 
-  function handle(sql, params) {
+  function handle(sql, params, inTx = false) {
     const f = F();
     const s = sql.replace(/\\s+/g, ' ').trim();
     f.sql.push(s.slice(0, 70));
@@ -261,7 +261,11 @@ const dbStub = dataUrl(`
     // job_id is the PRIMARY KEY with ON CONFLICT DO NOTHING; the period is read from the
     // user's entitlements row (NULL without one). f.debitsMissing models a database without
     // migration 042 (42P01, thrown before anything is written, so ROLLBACK TO is a no-op here).
+    // A SAVEPOINT outside a transaction block is an error on real Postgres (25P01), so a debit
+    // written outside the jobs-INSERT tx (after db.tx has committed) fails here as it would there.
+    // f.debitError makes the debit INSERT itself fail with that SQLSTATE (not 42P01).
     if (/^(SAVEPOINT|RELEASE SAVEPOINT|ROLLBACK TO SAVEPOINT) job_allowance_debit$/.test(s)) {
+      if (!inTx) throw Object.assign(new Error('fake db: ' + s + ' outside db.tx'), { code: '25P01' });
       f.savepoints.push(s);
       return ok();
     }
@@ -269,6 +273,7 @@ const dbStub = dataUrl(`
       if (f.debitsMissing) {
         throw Object.assign(new Error('relation "public.job_allowance_debits" does not exist'), { code: '42P01' });
       }
+      if (f.debitError) throw Object.assign(new Error('fake db: debit INSERT failed'), { code: f.debitError });
       if (!/ON CONFLICT \\(job_id\\) DO NOTHING/.test(s)) throw new Error('fake db: debit INSERT without ON CONFLICT: ' + s.slice(0, 160));
       requireUser(params[1], 'job_allowance_debits');
       const job = f.jobs.find((j) => j.id === params[0]);
@@ -298,7 +303,7 @@ const dbStub = dataUrl(`
     throw new Error('fake db: unrecognised SQL: ' + s.slice(0, 120));
   }
 
-  const client = { query: async (sql, params) => handle(sql, params) };
+  const client = { query: async (sql, params) => handle(sql, params, true) };
   const KEYS = ['ents', 'jobs', 'purchases', 'adjustments', 'consumption', 'locks', 'bumps', 'rolls', 'debits'];
   export const db = {
     query: async (sql, params) => handle(sql, params),
@@ -405,6 +410,7 @@ function seed({
     consumption: [],
     jobs: [], locks: [], bumps: [], rolls: [], sql: [], debits: [], savepoints: [],
     debitsMissing: false,
+    debitError: null,
     ipWindow,
     plans,
   };
@@ -949,6 +955,28 @@ for (const plan of ['pro', 'studio']) {
     assert.deepEqual(f().savepoints, ['SAVEPOINT job_allowance_debit', 'ROLLBACK TO SAVEPOINT job_allowance_debit']);
   });
 
+  // Review round 1 (27B), fable F6: a paid upload the per-IP window refuses (the jobs INSERT's
+  // own WHERE returns 0 rows) meters nothing and records nothing.
+  test(`F-7 ${plan} upload refused by the per-IP window: 429, no unit, no debit, no job`, async () => {
+    seed({ plan, credits: 0, jobsUsed: 3, ipWindow: IP_CAP });
+    const r = await post();
+    assert.equal(r.status, 429, `expected a 429, got ${r.status} ${JSON.stringify(r.body)}`);
+    assert.equal(r.body.error_code, 'RATE_LIMITED');
+    assert.deepEqual(ledger(), { credits: 0, jobs_used: 3, jobs: 0 });
+    assert.deepEqual([f().bumps, f().debits, f().savepoints], [[], [], []]);
+  });
+
+  // Review round 1 (27B), fable F4: any debit error other than 42P01 fails the request and rolls
+  // the whole tx back -- no job, no unit spent -- rather than a 201 with no restore record.
+  test(`F-7 ${plan} upload, the debit INSERT fails (not 42P01): 500, the tx rolls back, nothing is spent`, async () => {
+    seed({ plan, credits: 0, jobsUsed: 3 });
+    f().debitError = '23503';
+    const r = await post();
+    assert.equal(r.status, 500, `expected a 500, got ${r.status} ${JSON.stringify(r.body)}`);
+    assert.deepEqual(ledger(), { credits: 0, jobs_used: 3, jobs: 0 });
+    assert.deepEqual(f().debits, []);
+  });
+
   test(`F-7 / #645 ${plan}: a retry of the committed jobId answers 200, one debit, one unit`, async () => {
     seed({ plan, credits: 0, jobsUsed: 0 });
     const id = jobId();
@@ -977,8 +1005,8 @@ test('#643 a second debit INSERT for the same job is a no-op (ON CONFLICT DO NOT
   seed({ plan: 'free', credits: 0, jobsUsed: 0 });
   const [r] = await run(1);
   const rate = await import(RATE);
-  const recorded = await rate.recordAllowanceDebit(
-    { query: async (sql, params) => (await import(DB_URL)).db.query(sql, params) }, USER, r.jobId, { trialSong: false });
+  const recorded = await (await import(DB_URL)).db.tx((c) =>
+    rate.recordAllowanceDebit(c, USER, r.jobId, { trialSong: false }));
   assert.equal(recorded, true);
   assert.equal(f().debits.length, 1);
 });

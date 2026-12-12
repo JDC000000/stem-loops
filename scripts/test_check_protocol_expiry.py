@@ -147,6 +147,10 @@ class ProtocolExpiry(unittest.TestCase):
             text = f.read()
         return re.split(r"(?m)^(?=      - )", text.split("\n    steps:\n", 1)[1])
 
+    def _job_head(self):
+        with open(WORKFLOW, encoding="utf-8") as f:
+            return f.read().split("\njobs:\n", 1)[1].split("\n    steps:\n", 1)[0]
+
     def test_workflow_check_step_never_fails_the_job_except_on_dispatch(self):
         steps = self._steps()
         check = [s for s in steps if re.search(r"(?m)^        run: python3 -I scripts/check_protocol_expiry\.py ", s)]
@@ -157,6 +161,11 @@ class ProtocolExpiry(unittest.TestCase):
             self.assertEqual(len(re.findall(r"(?m)^[ \t-]*continue-on-error\s*:", f.read())), 1)
         tests = [s for s in steps if "scripts/test_check_protocol_expiry.py" in s]   # unit tests still fail the job, every trigger
         self.assertEqual(len(tests), 1, steps); self.assertNotIn("continue-on-error", tests[0])
+        self.assertEqual(tests[0], "      - name: Unit tests (scripts/test_check_protocol_expiry.py)\n"
+                                   "        run: python3 -I scripts/test_check_protocol_expiry.py -v\n")   # no "|| true", no if:
+        self.assertEqual(check[0].rstrip("\n").split("\n")[-1],
+                         "        run: python3 -I scripts/check_protocol_expiry.py --file scripts/session-merge.sh")
+        self.assertIsNone(re.search(r"(?m)^[ \t-]*if\s*:", "".join(steps) + self._job_head()))   # no step or job is skipped
 
     def test_workflow_triggers_and_read_only(self):
         with open(WORKFLOW, encoding="utf-8") as f:
@@ -165,6 +174,10 @@ class ProtocolExpiry(unittest.TestCase):
         self.assertEqual(re.findall(r"(?m)^  ([a-z_]+):", on), ["schedule", "workflow_dispatch", "pull_request"])
         self.assertEqual(re.findall(r"(?m)^ *permissions:\n *(\S.*)$", text), ["contents: read", "contents: read"])
         self.assertNotIn("secrets.", text)
+        self.assertEqual(re.findall(r"(?m)^ *([a-z-]+): *(read|write|none|read-all|write-all) *$", text), [("contents", "read")] * 2)
+        self.assertNotIn("github.token", text); self.assertNotIn("GITHUB_TOKEN", text)
+        self.assertIn("\n          persist-credentials: false\n", text)
+        self.assertEqual(re.findall(r"(?m)^    - cron: (.*?)(?: +#.*)?$", text), ['"0 15 * * *"'])
 
     # -- the real file
     def test_repo_session_merge_value(self):

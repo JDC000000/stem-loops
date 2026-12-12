@@ -9,6 +9,8 @@ name: Protocol expiry
 # green gate treat any red check-run on the v3/main head as RED, and every open PR would get a red check too. So the check step has
 # continue-on-error on schedule and pull_request: the ::warning::/::error:: annotation still shows on the run, but the check-run stays
 # green. Only workflow_dispatch fails loudly (a red run you asked for). The unit-test step has no continue-on-error.
+# A failed workflow_dispatch on v3/main is a red check-run on the head: merges and deploys stop until the next scheduled run
+# (or REDFIX). Dispatch from another branch to check without that effect.
 # Cost: a green scheduled run notifies nobody. A stronger notification (opening an issue, needs issues: write) is Jon's decision.
 # Read-only: contents: read, no secrets, checkout keeps no credentials, stdlib Python only.
 

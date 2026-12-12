@@ -982,7 +982,7 @@ class Gate361(unittest.TestCase):
 
     def test_header_names_v361(self):
         with open(SCRIPT) as f:
-            head = "".join(f.readlines()[:24])
+            head = "".join(f.readlines()[:30])   # v3.9 added 6 header lines above it (was [:24])
         self.assertIn("v3.6.1", head)
 
 
@@ -1097,9 +1097,10 @@ class Gate362(unittest.TestCase):
 
     def test_header_names_v362(self):
         with open(SCRIPT) as f:
-            head = "".join(f.readlines()[:30])   # v3.8 (MQ3) added 6 header lines above the v3.6.2 text (was [:20])
+            head = "".join(f.readlines()[:36])   # v3.8 (MQ3) added 6 header lines above the v3.6.2 text (was [:20]); v3.9 6 more
         self.assertIn("v3.6.2", head)
-        self.assertIn("OR-4 gate v3.8", head); self.assertIn("v3.8 (2026-12-06, 26A MQ3, Merge flow v1.0 R2", head)
+        self.assertIn("OR-4 gate v3.9", head); self.assertIn("v3.8 (2026-12-06, 26A MQ3, Merge flow v1.0 R2", head)
+        self.assertIn("v3.9 (2026-12-11, 27A, REVIEW-TIERS-PLAN T8, #858; a NAMED LOOSENING", head)
         self.assertIn("RESIDUAL", head)
         self.assertIn("REVIEWERS: outside line 1", head)
 
@@ -1166,7 +1167,7 @@ class Gate362Residue(unittest.TestCase):
 
     def test_header_names_430_residue(self):
         with open(SCRIPT) as f:
-            head = "".join(f.readlines()[:25])   # v3.8 R1 fix (PR #827) added 3 header lines above it (was [:22])
+            head = "".join(f.readlines()[:31])   # v3.8 R1 fix (PR #827) added 3 header lines above it (was [:22]); v3.9 6 more
         self.assertIn("#430 residue", head)
 
 

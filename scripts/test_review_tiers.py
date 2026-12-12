@@ -69,6 +69,7 @@ class TierTable(unittest.TestCase):
         (["docs/a.md", "apps/web/test/x.test.ts", "apps/web/src/x.module.css"], 1),
         (["apps/web/test/player-retry-focus.test.mjs"], 1),                      # #858 test file alone: not money, tests-only
         (["packages/ui/src/retry.test.ts"], 1),
+        (["apps/web/test/player-retry-retry.test.mjs"], 1),                      # sonnet R1 S9: every "retry" is dropped, not the first
         # tier 2: web logic, not money
         (["apps/web/src/lib/play/engine.ts"], 2), (["apps/web/src/components/play/Transport.tsx"], 2),
         (PR858, 2),                                                               # the #858 PR: tier 2, not money
@@ -97,7 +98,16 @@ class TierTable(unittest.TestCase):
               "Makefile", "makefile", ".githooks/pre-commit", "docker-compose.yml", "docker-compose.dev.yaml",
               "packages/web-browser-gate/journeys/run.mjs", "packages/web-browser-gate/stack/start.sh",
               "packages/web-browser-gate/scripts/x.mjs", "apps/web/next.config.js", "apps/web/next.config.mjs", "next.config.ts",
-              "apps/web/test/admin/gate.test.mjs"]
+              "apps/web/test/admin/gate.test.mjs",
+              # R2 (sonnet R1 B1, fable R2 N1, sentry N-c): web API routes, *-server libs, app-url / youtube-url, lint / typecheck / build
+              # inputs, the types codegen scripts and the Sentry PII config
+              "apps/web/src/lib/set-lists-server.ts", "apps/web/src/lib/practice-events-server.ts", "apps/web/src/app/api/set-lists/[id]/route.ts",
+              "apps/web/src/app/api/history/route.ts", "apps/web/src/app/api/history/set-cookie/route.ts",
+              "apps/web/src/app/api/chord-edits/route.ts", "apps/web/src/app/api/events/route.ts", "apps/web/src/app/api/demos/route.ts",
+              "apps/web/src/lib/app-url.ts", "apps/web/src/lib/youtube-url.ts", "apps/web/.eslintrc.json", "apps/web/eslint.config.mjs",
+              "apps/web/tsconfig.json", "packages/types/tsconfig.json", "tsconfig.base.json", "apps/training/pyproject.toml",
+              "packages/types/scripts/codegen.mjs", "packages/types/scripts/codegen.py", "apps/web/sentry.edge.config.ts",
+              "apps/web/sentry.server.config.ts", "apps/web/src/lib/sentry-options.ts"]
 
     def tier(self, paths, labels="", title="", env=None):
         f = Files().paths(paths)
@@ -114,7 +124,9 @@ class TierTable(unittest.TestCase):
             with self.subTest(extra3=path):
                 self.assertEqual(self.tier([path]), "3 access-control/CI definition: " + path)
                 self.assertEqual(self.tier(["docs/a.md", path])[0], "3")
-        for path in ("apps/web/src/components/AdminBadge.tsx", "apps/web/src/lib/package-json.ts", "apps/web/src/lib/origin.ts"):
+        for path in ("apps/web/src/components/AdminBadge.tsx", "apps/web/src/lib/package-json.ts", "apps/web/src/lib/origin.ts",
+                     "apps/web/src/lib/server-x.ts", "apps/web/src/components/app-url-copy.tsx",   # R2 near-misses (sonnet R1 B1)
+                     "apps/web/src/docs/x.ts"):                                                     # sonnet R1 S23: ^docs/ is anchored
             with self.subTest(extra3_not=path):
                 self.assertEqual(self.tier([path])[0], "2")
 
@@ -170,6 +182,8 @@ class MoneyExclusion858(unittest.TestCase):
         ("apps/web/src/lib/jobs/retry-policy.test.ts", True), ("apps/web/test/jobs/retry.test.mjs", True),
         ("apps/web/test/JOB-retry.test.mjs", True), ("apps/web/test/Jobs/Retry.test.mjs", True),
         ("tools/apps/web/test/x-retry.test.mjs", True), ("apps/web/test/upload-flow.test.mjs", True),
+        # sonnet R1 B2 / S9: "retry" is removed globally (sed g) before the MONEY_RE re-check
+        ("apps/web/test/player-retry-retry.test.mjs", False),
     ]
 
     def test_table(self):
@@ -381,7 +395,8 @@ class Wiring(E2E):
     def test_money_env_and_access_control_paths_raise(self):
         p = self.one(files=["docs/a.md"], extra={"MONEY": "1"})
         self.assertEqual(p.returncode, 20, p.stdout + p.stderr)
-        for path in ("apps/web/src/lib/admin/gate.ts", "apps/web/package.json", "Makefile"):   # R1 fable B1, end to end
+        for path in ("apps/web/src/lib/admin/gate.ts", "apps/web/package.json", "Makefile",   # R1 fable B1, end to end
+                     "apps/web/src/lib/set-lists-server.ts", "apps/web/src/app/api/history/route.ts"):   # R2 sonnet R1 B1
             with self.subTest(path=path):
                 p = self.one(files=[path])
                 self.assertEqual(p.returncode, 20, p.stdout + p.stderr)
@@ -448,6 +463,16 @@ class WiringTail(tsm.TailBase):
                 self.assertEqual(p.returncode, 20, p.stdout + p.stderr)
                 self.assertIn("review tier 3 at the pre-gate re-read (worker class (", p.stdout)
                 self.assertEqual(self.side(".gate.log"), [])
+
+    def test_one_file_queue_mode_dry_runs_get_three_gate_args(self):
+        # sonnet R1 S1: the queue-mode pre-enqueue DRY_RUN passes the gate three arguments too (no 4th, empty, argument)
+        p = self.go({"MERGE_MODE": "queue"}, queue="merge", files=["docs/a.md"], args=["500", tsm.SHA, self.rv1])
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        gl = self.side(".gate.log")
+        self.assertEqual(len(gl), 2, gl)
+        for line in gl:
+            self.assertTrue(line.startswith("DRY_RUN=1 "), gl)                    # queue mode: two dry runs, no real gate run
+            self.assertTrue(line.endswith(f"500 {self.rv1} {tsm.SHA}"), gl)
 
     def test_two_files_still_pass_both_to_the_gate(self):
         with open(self.rv2, "w") as f:

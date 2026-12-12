@@ -9,7 +9,9 @@
 #   without MODELS lines pass only before it (review files written before this merge have none). Tier (review_tier, fail closed = 3):
 #   3 = worker class (WORKER_RE, or unclassified), PROTECTED_RE (scripts/**, .github/**, AGENTS.md, migrations, auth, ...), a money path
 #   (or4-merge.sh money_paths, sourced from the sibling gate file; MONEY_RE + non-ASCII), TIER3_EXTRA_RE (admin authz, same-origin/csrf,
-#   package.json, pnpm-workspace, .npmrc, Makefile, .githooks, docker-compose, web-browser-gate journeys/stack/scripts, next.config),
+#   package.json, pnpm-workspace, .npmrc, Makefile, .githooks, docker-compose, web-browser-gate journeys/stack/scripts, next.config,
+#   apps/web/src/app/api/**, apps/web/src/lib/*-server.*, app-url, youtube-url, eslint config, tsconfig*.json, pyproject.toml,
+#   packages/types/scripts/**, sentry*.config / sentry*.options / sentry-options),
 #   MONEY set and not 0, label needs-jon-approval,
 #   [billing] title, an empty list or a missing gate library; 1 = every path is docs/markdown/CSS/image/test (TIER1_RE); 2 = the rest.
 #   Paths = filename + previous_filename of the complete R4 listing; title/labels are read only for a one-file run whose paths say 1/2 (a
@@ -193,7 +195,10 @@ SM_GATE_LIB=${SM_DIR:+$SM_DIR/or4-merge.sh}   # PROTECTED_RE, MONEY_RE and money
 # R1 fable B1: access-control and CI-definition paths outside PROTECTED_RE/MONEY_RE are tier 3 too (case-insensitive): admin authz,
 # same-origin / CSRF guards, package.json (defines the required checks' pnpm commands), pnpm-workspace, .npmrc, Makefile, .githooks,
 # docker-compose, the web-browser-gate journeys/stack/scripts (a required check) and next.config. Session-only: money/protected unchanged.
-TIER3_EXTRA_RE='(^|/)admin(/|[-_.])|same-origin|csrf|(^|/)package\.json$|^pnpm-workspace\.yaml$|^\.npmrc$|^Makefile$|^\.githooks/|^docker-compose[^/]*\.ya?ml$|^packages/web-browser-gate/(journeys|stack|scripts)/|(^|/)next\.config\.[cm]?[jt]s$'
+# R2 (sonnet R1 B1, fable R2 N1): web API routes (request authz, cookie HMAC, CSRF), apps/web/src/lib/*-server (owner predicate = access
+# control), app-url (Stripe return origin), youtube-url (downloader host allowlist), eslint / tsconfig (Lint, typecheck and Web build inputs),
+# pyproject.toml (Training/Worker tests), packages/types/scripts (Types drift check) and the Sentry config / sentry-options (PII scrubbing).
+TIER3_EXTRA_RE='(^|/)admin(/|[-_.])|same-origin|csrf|(^|/)package\.json$|^pnpm-workspace\.yaml$|^\.npmrc$|^Makefile$|^\.githooks/|^docker-compose[^/]*\.ya?ml$|^packages/web-browser-gate/(journeys|stack|scripts)/|(^|/)next\.config\.[cm]?[jt]s$|^apps/web/src/app/api/|^apps/web/src/lib/[^/]*-server\.[cm]?[jt]sx?$|(^|/)(app-url|youtube-url)\.[cm]?[jt]sx?$|(^|/)\.eslintrc[^/]*$|(^|/)eslint\.config\.[^/]*$|(^|/)tsconfig[^/]*\.json$|(^|/)pyproject\.toml$|^packages/types/scripts/|(^|/)sentry[^/]*\.(config|options)\.[cm]?[jt]s$|sentry-options'
 # tier 1 = every changed path is docs / markdown / CSS / image / a test file (nothing tier 3); case-sensitive (narrow)
 TIER1_RE='^docs/|\.(md|mdx|css|scss|png|jpe?g|gif|webp|svg)$|(^|/)(test|tests|__tests__)/|\.(test|spec)\.[cm]?[jt]sx?$|(^|/)test_[^/]*\.py$|_test\.py$'
 # review_tier <NUL-separated path file> <labels, comma-joined> <title> → prints "<1|2|3> <why>". FAIL CLOSED: anything unreadable = 3.

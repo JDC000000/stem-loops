@@ -35,11 +35,11 @@ test('F23: the FAQ says who can fetch a job by its link, matching the privacy no
   assert.match(answer, /You start a song from your account, and it opens only for your account\./);
   assert.doesNotMatch(answer, /without an account/);
   assert.doesNotMatch(answer, /Anyone with a job’s link can open it/, 'the pre-#220 sentence is gone');
-  // The privacy notice says the same two things (its "Links to jobs" section).
+  // The privacy notice says the same two things (its "Links to song pages" section).
   const privacy = flatten(read('app/(landing)/privacy/page.tsx'));
-  assert.match(privacy, /Since December 2026 every job is started from an account\. A job started without an account before then is protected only by its link/);
+  assert.match(privacy, /Since December 2026 every song is started from an account\. A song started without an account before then is protected only by its link/);
   assert.match(privacy, /anyone holding the link can fetch its audio and stems, with no account at all/);
-  assert.match(privacy, /A job you start while signed in can be opened only by your account\./);
+  assert.match(privacy, /A song you start while signed in can be opened only by your account\./);
 });
 
 // ── CA-7 / A-02: meta description length ────────────────────────────────────────────────

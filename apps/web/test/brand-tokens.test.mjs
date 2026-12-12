@@ -474,7 +474,7 @@ test('A5: lime is ONE primary fill on /pricing, signed in or out: Get Pro', asyn
       const html = await renderPricingPage({ user, plans, packs });
       assert.deepEqual(limeFills(html), [], `${who}, checkout off`);
       assert.doesNotMatch(html, /Get Pro|Get Studio|Buy credits/, `${who}, checkout off`);
-      const beta = [...html.matchAll(/<p class="pr-cta pr-cta-current" data-testid="checkout-unavailable">Coming soon — free during the beta<\/p>/g)].length;
+      const beta = [...html.matchAll(/<p class="pr-cta pr-cta-current" data-testid="checkout-unavailable">Coming soon — check back later<\/p>/g)].length;
       assert.equal(beta, 2 + packs.length, `${who}, checkout off: beta copy on Pro, Studio and every pack`);
     }
   } finally {

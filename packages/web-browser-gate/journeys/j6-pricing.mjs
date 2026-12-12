@@ -12,7 +12,7 @@ import { Journey, mintUser, newContext } from './lib.mjs';
 
 export const id = 'j6-pricing';
 
-const BETA_COPY = 'Coming soon — free during the beta';
+const BETA_COPY = 'Coming soon — check back later'; // #835: CHECKOUT_DISABLED_LABEL
 const PURCHASE = /^(Get Pro|Get Studio|Get Free|Buy credits)$/i;
 
 export default async function run() {

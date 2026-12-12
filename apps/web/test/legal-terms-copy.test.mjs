@@ -54,7 +54,7 @@ test('terms: the account-rule fragments are still present', async () => {
   // user_id; src/app/api/uploads/route.ts never calls getUser(). A4 (2026-11-21): the home form
   // sends a signed-out LINK to sign-in first (components/landing/ToolForm.tsx,
   // lib/pending-link.ts); a FILE still starts signed out. Both halves are stated.
-  assertSays(assert, page, 'You can start a job from an uploaded file without an account; a song link added on the home page asks you to sign in first.', 'terms');
+  assertSays(assert, page, 'You need an account to start a song: uploading a file or adding a song link on the home page asks you to sign in first.', 'terms');
   assertSays(assert, page, 'Built for your phone and your computer, and tested in Chrome.', 'terms');
   // TRUE: src/app/jobs/[id]/page.tsx:32-33 — getUser() then redirect('/login?return_to=…').
   // Scoped to YOUR OWN songs since #302: /demo/<slug> opens the player signed out
@@ -256,7 +256,7 @@ test('terms: a fragment of each known 24-hour survivor is still present', async 
   // deleted outright, so the exception is SCOPED, not universal — an earlier draft said "each
   // job" and was wrong in the alarming direction.
   assertSays(assert, page, 'charged a credit', 'terms');
-  assertSays(assert, page, 'Every other job is deleted outright', 'terms');
+  assertSays(assert, page, 'Every other song is deleted outright', 'terms');
   // The sweep leaves THREE kinds of survivor, not one (see the privacy gate for the
   // derivation). The terms carry the short form and point at the privacy notice for the
   // detail, so both of the other two are named here as well.
@@ -275,8 +275,8 @@ test('terms: metadata is the terms metadata, not another page’s', async () => 
 
 test('terms: Free\'s 24 hours stays exact, and the paid library is stated with its 30 days (2026-11-15)', async () => {
   const page = await renderPage(TERMS);
-  assertSays(assert, page, 'Your files, stems, loops and job details are deleted after 24 hours', 'terms');
-  assertSays(assert, page, 'That is the Free plan, and every job started without an account.', 'terms');
+  assertSays(assert, page, 'Your files, stems, loops and song details are deleted after 24 hours', 'terms');
+  assertSays(assert, page, 'That is the Free plan, and every song started without an account.', 'terms');
   assertSays(assert, page, 'On Pro and Studio, the songs in your account are kept as your library while your subscription is active, and for 30 days after it ends', 'terms');
   assertSays(assert, page, 'A song you start after your plan has ended is deleted after 24 hours.', 'terms');
 });
@@ -293,7 +293,7 @@ test('terms (Phase B, PB-1): the song library record and set lists outlive the 2
 
 test('terms (B-8w): no hard-coded Free monthly limit; the sentence points at /pricing', async () => {
   // plans.monthly_job_quota for 'free' is changed in the DB for the beta (30 from 2026-11-30,
-  // back on 2026-12-14) and /pricing reads the row; a number on this page would go false
+  // back on 2026-12-26, D6) and /pricing reads the row; a number on this page would go false
   // without any code change. So NO figure next to songs/tracks/links per month, in either
   // normalisation or in the metadata, and the Free sentence names /pricing as the source.
   const page = await renderPage(TERMS);
@@ -310,7 +310,8 @@ test('terms (B-8w): no hard-coded Free monthly limit; the sentence points at /pr
   assertSays(assert, page, 'which we may change. Paid plans', 'terms');
   // QP-3: checkout is hidden by default (BILLING_CHECKOUT_ENABLED unset, #455), so the default
   // render says plans and credits are not on sale; the checkout-on render keeps the old sentence.
-  assertSays(assert, page, 'Paid plans (Pro or Studio) and credits for uploaded files (credits do not add song links) cover more than that, but they aren\u2019t on sale during the beta.', 'terms');
+  // Gate row 11: "right now", not "during the beta", so the sentence stays true after a rollback.
+  assertSays(assert, page, 'Paid plans (Pro or Studio) and credits for uploaded files (credits do not add song links) cover more than that, but they aren\u2019t on sale right now.', 'terms');
   const on = await renderPage(TERMS, { env: { BILLING_CHECKOUT_ENABLED: 'true' } });
   assertSays(assert, on, 'For more than that you need a paid plan (Pro or Studio), or credits for uploaded files (credits do not add song links).', 'terms (checkout on)');
   // The pointer is a real link to /pricing inside the Free sentence, not just the word.
@@ -318,4 +319,27 @@ test('terms (B-8w): no hard-coded Free monthly limit; the sentence points at /pr
   // Source too: the old constant must not come back as a number typed into the page.
   const src = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'src', TERMS), 'utf8');
   assert.doesNotMatch(src, /FREE_MONTHLY_SONGS/);
+});
+
+// D11 (design audit #12; #837 round 2b): /terms says "song" (or "upload"), never "job", in every
+// D1 x checkout state and with chords on and off; the same meaning, sentence for sentence.
+test('terms (D11): no "job" and no song/job IDs in the rendered text or metadata, every switch state', async () => {
+  for (const enforced of [undefined, 'true']) for (const checkout of [undefined, 'true']) for (const chords of [undefined, 'off']) {
+    const env = { BILLING_ENFORCED: enforced, BILLING_CHECKOUT_ENABLED: checkout, CHORDS_CLAIMS: chords };
+    const page = await renderPage(TERMS, { env });
+    const tag = `terms D11 ${JSON.stringify(env)}`;
+    for (const [name, text] of [['textSpaced', page.textSpaced], ['textTight', page.textTight], ['meta', page.metaSpaced]]) {
+      assert.doesNotMatch(text, /\bjobs?\b/i, `${tag} ${name}: says "job"`);
+      assert.doesNotMatch(text, /\bIDs?\b/i, `${tag} ${name}: names an ID`);
+    }
+    for (const s of [
+      'Processing the song also finds bar-length loops you can cut and download.',
+      'You need an account to start a song: uploading a file or adding a song link on the home page asks you to sign in first.',
+      'Your files, stems, loops and song details are deleted after 24 hours',
+      'That is the Free plan, and every song started without an account.',
+      'a stripped-down shell of any song that charged a credit, so purchases stay accounted for;',
+      'Every other song is deleted outright.',
+      'Last updated 14 December 2026',
+    ]) assertSays(assert, page, s, tag);
+  }
 });

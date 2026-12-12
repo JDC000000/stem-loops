@@ -421,7 +421,7 @@ jobs:
     # needed on this job.
     name: "Python syntax (compileall) + repo-wide merge markers"
     runs-on: ubuntu-latest
-    timeout-minutes: 15  # F-G10 (s25a): ~3x+ the slowest recent v3/main run of this job
+    timeout-minutes: 25  # F-G10 (s25a) 15; s27a (review tiers): 25 so the 20-min "Script unit tests" step below fits
     permissions:
       contents: read
     steps:
@@ -468,7 +468,9 @@ jobs:
         # Review tiers (s27a, session-merge v2.5): floor 585 = 590 tests on this branch at 2026-12-11 minus 5 (test_review_tiers 19).
         # 5 -> 10 min (session-merge v2.1, Jon LEDGER-25A row 83 covers ci.yml): unittest discover also runs
         # scripts/test_session_merge.py (~124 offline tests incl. full 121-poll CI-watch timeouts), which hit 5 min.
-        timeout-minutes: 10
+        # 10 -> 20 min (s27a, REVIEW-TIERS-PLAN §3, in the review-tiers PR): v3/main ran 6m08s-8m53s on 2026-12-12 and
+        # test_review_tiers.py adds ~1 min; this PR's first CI run timed out at 10 min.
+        timeout-minutes: 20
         run: |
           set -euo pipefail
           for f in scripts/test_or4_merge.py scripts/test_chord_chip_path_gate.py \

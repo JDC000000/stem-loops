@@ -371,7 +371,7 @@ def refund_breaks_for(monkeypatch):
 
     monkeypatch.setattr(reaper, "refund_if_owed", refund)
     monkeypatch.setattr(reaper, "REFUND_RETRY_WINDOW", "30 days")
-    monkeypatch.setattr(reaper, "_refund_retry_reported", set())
+    monkeypatch.setattr(reaper, "_refund_retry_reported", {})
     sent: list[BaseException] = []
     monkeypatch.setattr(reaper.sentry_sdk, "capture_exception", sent.append)
     return broken, attempts, sent
@@ -399,6 +399,32 @@ def test_784_a_refund_that_always_errors_is_reported_once_and_still_retried(
     _refund_sweep()
     assert _refund_rows(conn, bad) == 1
     assert len(sent) == 1
+
+
+def test_j6_a_refund_that_always_errors_is_reported_again_after_a_day(
+    conn, refund_breaks_for, monkeypatch
+):
+    from worker import reaper
+
+    broken, attempts, sent = refund_breaks_for
+    now = [5000.0]
+    monkeypatch.setattr(reaper, "_clock", lambda: now[0])
+    uid = _user(conn)
+    bad = _lost_refund_job(conn, uid, age_s=60)
+    broken.add(str(bad))
+    _refund_sweep()
+    now[0] += reaper.REPORT_EVERY_SECONDS - 1
+    _refund_sweep()
+    assert len(sent) == 1
+    now[0] += 1
+    _refund_sweep()
+    _refund_sweep()
+    assert attempts.count(str(bad)) == 4  # retried on every sweep
+    assert len(sent) == 2 and all(isinstance(e, psycopg.errors.DivisionByZero) for e in sent)
+    broken.clear()
+    _refund_sweep()
+    assert _refund_rows(conn, bad) == 1  # the credit still comes back exactly once
+    assert len(sent) == 2
 
 
 def test_784_a_stuck_job_does_not_starve_an_older_owed_job(conn, refund_breaks_for, monkeypatch):

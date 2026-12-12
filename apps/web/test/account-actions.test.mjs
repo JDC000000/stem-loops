@@ -378,6 +378,9 @@ const BYSTANDERS_801 = [
   ['sl-last-opened-x', '1'],
   ['sl.play.partNames.v1', '1'],
   ['x:sl.play.partNames.v1:job-a', '1'],
+  // RETRO861 N1: keys match case-sensitively; a case-variant of either key is not ours.
+  ['SL.PLAY.PARTNAMES.V1:job-a', '1'],
+  ['SL-LAST-OPENED', '1'],
 ];
 
 async function renderActions() {

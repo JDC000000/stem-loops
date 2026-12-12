@@ -10,8 +10,11 @@
 #   (merge_group / workflow_dispatch / pull_request runs of ci.yml, deploy.yml, ...). ci_main = ci_once first (unchanged: a red or
 #   unknown ci_once wins), then BLOCK → "red <why>" (ci_once green) or "red-partial <why>", HOLD → "pending N <why>". Data: the same two
 #   reads as v2.3.1 (no new API call); runs_of now also keeps every workflow run in $TMP/wr.json. PR CI (prepare, the PR head) is
-#   NOT provenance-judged (pull_request runs; unchanged). #885 residue: a deploy-workflow run with a null check_suite_id no longer
-#   puts null into the deploy-suite list (which dropped every suite-less check-run, e.g. a failing Lint, as "deploy").
+#   NOT provenance-judged (pull_request runs; unchanged). A provenance read error is "unknown read-error", except on a red-partial
+#   ci_once, which stays red-partial (+ " prov-read-error"; exit 15 as v2.3.1). #885 residue (FAIL CLOSED, ci_once, so PR CI too): a
+#   deploy-workflow run with a null check_suite_id no longer drops every suite-less check-run as "deploy"; when such a null AND a
+#   suite-less check-run are both present, any failing non-deploy check-run → "red-partial deploy-suite-null …" (v2.3.1 read red here
+#   too) and otherwise → "pending N deploy-suite-null", never green (the suite-less runs cannot supersede a failure or fill a gap).
 # v2.3 (2026-12-06, 26A, MQ3: Merge flow v1.0 R2 + R4, Jon approved R1-R6 on 2026-12-06, LEDGER-26B row 58; AGENTS.md
 #   "Merge flow v1.0"). Two changes, nothing else:
 #   R2 (MERGE_MODE=queue only): no 0-behind requirement and no update-branch. The run reads the PR head without the v3/main compare,
@@ -208,8 +211,7 @@ runs_of(){ # $1 sha → $TMP/cr.json = every check-run of the commit (per_page=1
   p=1; rm -f "$TMP"/wrp.*.json
   while :; do g "repos/$R/actions/runs?head_sha=$1&per_page=100&page=$p" --jq '.workflow_runs' > "$TMP/wrp.$p.json" || return 1
     n=$(jq 'length' "$TMP/wrp.$p.json") || return 1; [ "$n" -lt 100 ] && break; p=$((p+1)); [ "$p" -gt 20 ] && return 1; done
-  # v2.4 (#885 residue): a null check_suite_id is never a deploy suite (it matched every suite-less check-run)
-  jq -s --arg wf "$DEPLOY_WORKFLOW" '[add[]|select((.path//"")==$wf or ((.path//"")|startswith($wf+"@")))|.check_suite_id|select(.!=null)]' \
+  jq -s --arg wf "$DEPLOY_WORKFLOW" '[add[]|select((.path//"")==$wf or ((.path//"")|startswith($wf+"@")))|.check_suite_id]' \
     "$TMP"/wrp.*.json > "$TMP/dep.json" || return 1
   jq -s 'add' "$TMP"/wrp.*.json > "$TMP/wr.json" || return 1; }   # v2.4: every workflow run of the commit (prov_once)
 ci_once(){ # ONE read, no wait → "green N" (≥10 runs, none running, every required check present by name with conclusion success, no
@@ -217,9 +219,15 @@ ci_once(){ # ONE read, no wait → "green N" (≥10 runs, none running, every re
   # (a completed failing run while CI is not complete) | "pending N [missing:…]" | "unknown read-error"
   # v2.3.1: check-runs of DEPLOY_WORKFLOW runs (by check_suite.id) are not CI and are dropped; then ONE run per name: the latest by
   # completed_at (a run still in progress counts as the latest; on a tie a non-success wins). The ≥10 floor counts what is left.
+  # v2.4 (#885 residue, FAIL CLOSED): a null check_suite_id in the deploy list is never a deploy suite (v2.3.1 dropped every
+  # suite-less check-run with it). When the list had a null AND a check-run has no check_suite.id: any failing (non-deploy) check-run,
+  # whatever its name's latest run says → "red-partial deploy-suite-null <conclusions>"; none failing → "pending N deploy-suite-null"
+  # (never green: the suite-less runs v2.3.1 dropped could otherwise supersede a failure, fill a missing name or the ≥10 floor).
   local o; req_checks && runs_of "$1" || { echo "unknown read-error"; return; }
-  o=$(jq -r --slurpfile req "$TMP/req.json" --slurpfile dep "$TMP/dep.json" '$req[0] as $q | $dep[0] as $d
+  o=$(jq -r --slurpfile req "$TMP/req.json" --slurpfile dep "$TMP/dep.json" '$req[0] as $q | ($dep[0]|map(select(. != null))) as $d
+    | (($dep[0]|any(. == null)) and any(.[]; (.check_suite.id // null) == null)) as $dsn
     | [.[]|select((.check_suite.id // null) as $s | $d|index([$s])|not)]
+    | ([.[]|select(.status=="completed" and .conclusion!="success" and .conclusion!="skipped" and .conclusion!="neutral")]) as $rawbad
     | group_by(.name) | map(sort_by([(.completed_at // "~"), (if .conclusion=="success" then 0 else 1 end)])|last)
     | [.[]|{n:.name,s:.status,c:(.conclusion//"none")}] as $r
     | ([$r[]|select(.s=="completed" and .c!="success" and .c!="skipped" and .c!="neutral")]) as $bad
@@ -227,7 +235,9 @@ ci_once(){ # ONE read, no wait → "green N" (≥10 runs, none running, every re
     | ($q - [$r[]|select(.s=="completed" and .c=="success")|.n]) as $miss
     | ($q - [$r[]|select(.s=="completed")|.n]) as $absent
     | (($r|length)>=10 and $run==0 and ($absent|length)==0) as $complete
-    | if ($bad|length)>0 then (if $complete then "red " else "red-partial " end) + ([$r[]|select(.s=="completed")|.c]|unique|join(","))
+    | if $dsn and ($rawbad|length)>0 then "red-partial deploy-suite-null " + ([$rawbad[]|.conclusion // "none"]|unique|join(","))
+      elif ($bad|length)>0 then (if $complete then "red " else "red-partial " end) + ([$r[]|select(.s=="completed")|.c]|unique|join(","))
+      elif $dsn then "pending \($r|length) deploy-suite-null"
       elif ($r|length)<10 or $run>0 or ($miss|length)>0 then "pending \($r|length)" + (if ($miss|length)>0 then " missing:" + ($miss|join(";")|gsub(" ";"_")) else "" end)
       else "green \($r|length)" end' "$TMP/cr.json") && [ -n "$o" ] || o="unknown read-error"
   echo "$o"; }
@@ -258,7 +268,7 @@ ci_main(){ # v2.4: $1 = a v3/main sha → ci_once, tightened by prov_once (ci_on
     ok) echo "$o";;
     "block "*) if [[ "$o" == green* ]]; then echo "red ${p#block }"; elif [[ "$o" == red-partial* ]]; then echo "$o ${p#block }"; else echo "red-partial ${p#block }"; fi;;
     "hold "*) if [[ "$o" == green* ]]; then echo "pending ${o#green } ${p#hold }"; else echo "$o ${p#hold }"; fi;;
-    *) echo "unknown read-error";;
+    *) if [[ "$o" == red-partial* ]]; then echo "$o prov-read-error"; else echo "unknown read-error"; fi;;   # red-partial stays RED
   esac; }
 cistate(){ # → "green N" | "red …" | "red-partial …" | "unknown …"  (waits up to CI_WATCH_SECS for CI to be complete)
   # v2.4: $2 = main → each read is ci_main (provenance); PR CI (no $2) stays ci_once

@@ -1479,11 +1479,33 @@ def pv_cases():
         ("#885: a deploy run with a null check_suite_id neither crashes nor counts",
          [PV_RUN, pv_run(48900000004, None, "2026-12-11T23:40:00Z", path=".github/workflows/deploy.yml", event="workflow_dispatch")],
          pv_ci(), 4, "green 12"),
-        ("#885: ... and a suite-less failing check-run still counts (null is not a deploy suite)",
+        ("#885: ... and a suite-less failing check-run still counts (fail closed: red-partial deploy-suite-null)",
          [PV_RUN, pv_run(48900000004, None, "2026-12-11T23:40:00Z", path=".github/workflows/deploy.yml", event="workflow_dispatch")],
          pv_ci() + [{"id": 5000, "name": "Lint", "status": "completed", "conclusion": "failure", "completed_at": PV_LATE}], 15,
-         "red failure,success"),
+         "red-partial deploy-suite-null failure"),
+        # R1 B3 (Fable's input): a failing check of another workflow and a LATER suite-less success of the same name; v2.3.1 dropped
+        # the suite-less run (red, exit 15); without the fail-closed rule the success superseded the failure (green 13, claimed)
+        ("#885 null check_suite_id: a later suite-less success never supersedes another workflow's failure (red-partial)",
+         [PV_RUN, other, pv_run(48900000004, None, "2026-12-11T23:40:00Z", path=".github/workflows/deploy.yml", event="workflow_dispatch")],
+         pv_ci() + [pv_cr("Ruleset drift warning", 600, 3000, "failure", completed="2026-12-11T23:45:00Z"),
+                    {"id": 5000, "name": "Ruleset drift warning", "status": "completed", "conclusion": "success", "completed_at": PV_LATE}],
+         15, "red-partial deploy-suite-null failure"),
+        ("#885 null check_suite_id: suite-less successes alone never make green (pending deploy-suite-null)",
+         [PV_RUN, pv_run(48900000004, None, "2026-12-11T23:40:00Z", path=".github/workflows/deploy.yml", event="workflow_dispatch")],
+         pv_ci() + [{"id": 5000, "name": "Ruleset drift warning", "status": "completed", "conclusion": "success", "completed_at": PV_LATE}],
+         4, "pending 13 deploy-suite-null"),
     ]
+    # R1 B1 (Fable, verbatim): other ci.yml events, block before hold, null-suite guard on the ci.yml run, newest by created_at
+    for e_ in ("workflow_dispatch", "pull_request", "schedule"):
+        t.append((f"hold: only a {e_} run of ci.yml for this sha", [dict(PV_RUN, event=e_)], pv_ci(), 4, "pending 12 no-ci.yml-push-run-for-sha"))
+    t.append(("block wins over hold: Tests failed and Lint is missing in the ci.yml run", [PV_RUN, other],
+              pv_ci(skip=("Lint",), over={"Tests": ("failure", "completed")}) + [pv_cr("Tests", 600, 3000, completed=PV_LATE)], 15,
+              "red-partial prov:Tests=failure"))
+    t.append(("hold: a ci.yml run with a null check_suite_id never owns suite-less check-runs", [dict(PV_RUN, check_suite_id=None)],
+              [{k: v for k, v in x.items() if k != "check_suite"} for x in pv_ci()], 4, "pending 12 ci.yml-run-has-no-jobs"))
+    t.append(("newest: by created_at before id (the older run has the higher id and failed)",
+              [pv_run(48999999999, 700, "2026-12-11T22:00:00Z"), PV_RUN],
+              [pv_cr("Tests", 700, 10, "failure", completed="2026-12-11T22:30:00Z")] + pv_ci(), 4, "green 12"))
     # BLOCK: every non-success conclusion of the newest producing run's required check, even with a later same-name success elsewhere
     for c_ in ("failure", "cancelled", "timed_out", "skipped", "neutral", "action_required", "stale"):
         t.append((f"block: required Tests concluded {c_} (a later Tests success of another workflow is ignored)", [PV_RUN, other],
@@ -1539,6 +1561,16 @@ class GateProvenance(Harness):
         p = self.claim([PV_RUN], pv_ci())
         self.assertIn("v3/main ccccccc CI unknown read-error at claim time", p.stdout + p.stderr)
         self.assertClaimed(p)
+
+    def test_prov_read_error_keeps_red_partial(self):
+        # R1 B2: a red-partial ci_once (Lint failed, Tests running) stays RED on a provenance read error (v2.3.1: exit 15, no CLAIM)
+        with open(os.path.join(self.bin, "jq"), "w") as f:
+            f.write('#!/bin/sh\nfor x in "$@"; do [ "$x" = wr ] && exit 5; done\nPATH=${PATH#*:} exec jq "$@"\n')
+        os.chmod(os.path.join(self.bin, "jq"), 0o755)
+        p = self.claim([PV_RUN], pv_ci(over={"Lint": ("failure", "completed"), "Tests": (None, "in_progress")}))
+        self.assertEqual(p.returncode, 15, p.stdout + p.stderr)
+        self.assertIn("MAIN RED — stop all merges (M-5): v3/main ccccccc CI red-partial failure,success prov-read-error", p.stdout + p.stderr)
+        self.assertFalse(any(x.startswith("CLAIM") for x in self.posts), self.posts)
 
     def test_pr_ci_is_not_provenance_judged(self):
         # prepare: the PR head's CI comes from pull_request runs; no ci.yml push run exists for it, and it still reads green

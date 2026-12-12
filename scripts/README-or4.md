@@ -254,7 +254,11 @@ SESSION_TAG=25A scripts/session-merge.sh 602 <sha602> r1.md r2.md      # short c
   never green): no such run, the run queued/in_progress, zero check-runs in its suite, a required check missing there or not completed.
   BLOCK (RED): that check concluded failure, cancelled, timed_out, skipped, neutral, action_required or stale. Same-name checks of
   another suite / workflow / event (merge_group, workflow_dispatch, pull_request) / sha never satisfy a required check. A deploy run
-  with a null `check_suite_id` no longer drops suite-less check-runs (#885 residue). PR CI (`prepare`, the PR head) is unchanged. Pending/unknown main CI does **not** block the claim (the claim is what lets the pipelined PR wait); it
+  with a null `check_suite_id` no longer drops suite-less check-runs (#885 residue); fail closed: with such a null AND a suite-less
+  check-run present, any failing non-deploy check-run reads `red-partial deploy-suite-null` and otherwise `pending N
+  deploy-suite-null` (never green; also for PR CI). A provenance read error is `unknown read-error`, but a `red-partial` stays
+  RED (`… prov-read-error`). A required check added to the ruleset that ci.yml does not produce on push HOLDs every merge
+  (`prov:<name>=missing`) until ci.yml produces it. PR CI (`prepare`, the PR head) is not provenance-judged. Pending/unknown main CI does **not** block the claim (the claim is what lets the pipelined PR wait); it
   blocks the merge (fail closed).
 - **"Green" (v2.1):** every required check of the `v3/main` ruleset (`gh api repos/JDC000000/stem-loops/rules/branches/v3/main`, contexts of
   `required_status_checks`; a named fallback list in the script if unreadable; `Browser journeys (real Chromium)` always) is present **by

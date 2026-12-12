@@ -476,7 +476,12 @@ def test_the_runtime_role_can_restore(conn):
     conn.execute("SET ROLE stemloops_app")
     try:
         rows = conn.execute(
-            job_failure.RESTORE_SQL, {"job_id": jid, "our_fault_codes": list(OUR_FAULT_CODES)}
+            job_failure.RESTORE_SQL,
+            {
+                "job_id": jid,
+                "our_fault_codes": list(OUR_FAULT_CODES),
+                "never_refunded_codes": list(job_failure.NEVER_REFUNDED_CODES),
+            },
         ).fetchall()
         conn.commit()
     finally:

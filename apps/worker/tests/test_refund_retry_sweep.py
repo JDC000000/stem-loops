@@ -596,6 +596,7 @@ def test_restore_sweep_select_is_bounded_and_keyed_on_the_unrestored_debit(
     assert params == {
         "window": "7 days",
         "our_fault_codes": list(job_failure.OUR_FAULT_CODES),
+        "never_refunded_codes": list(job_failure.NEVER_REFUNDED_CODES),
         "limit": 50,
         "reported": [],
     }
@@ -603,7 +604,8 @@ def test_restore_sweep_select_is_bounded_and_keyed_on_the_unrestored_debit(
         "JOIN job_allowance_debits d ON d.job_id = j.id",
         "j.status = 'failed'",
         "j.updated_at > now() - %(window)s::interval",
-        "j.error_code = ANY(%(our_fault_codes)s)",
+        "j.error_code IS NOT NULL",
+        "j.error_code = ANY(%(our_fault_codes)s) OR " + job_failure.PRE_SEPARATION_UPLOAD_SQL,
         "d.restored_at IS NULL",
         "j.user_id = d.user_id",
         "ORDER BY j.id::text = ANY(%(reported)s), j.updated_at DESC, j.id",

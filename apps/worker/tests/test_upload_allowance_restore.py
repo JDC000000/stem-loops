@@ -13,7 +13,11 @@ INSERT and pins, for upload jobs:
   3. exactly once across repeated failure paths and the reaper's #699 sweep;
   4. the #699 sweep restores an upload whose fail-path restore never ran;
   5. a credit-funded upload (no debit row) gets its credit back from REFUND_SQL and the
-     allowance is untouched -- the two give-backs never both apply to one job.
+     allowance is untouched -- the two give-backs never both apply to one job;
+  6. J-5 (Jon, 2026-12-11): a Free-allowance upload is given back in EXACTLY the cases a
+     credit-funded upload is refunded, including a non-our-fault failure before separation
+     (no paid call: corrupt / unreadable / invalid file), but never UPLOAD_TOO_LONG, never a
+     user-fault failure after separation, and never a link job (no widening there).
 
 Local throwaway DB only (INSERTs into auth.users). Runs in CI; never against a shared DB.
 """
@@ -28,7 +32,8 @@ import psycopg
 import pytest
 
 from worker import consumer, job_failure, pipeline, reaper
-from worker.job_failure import ALLOWANCE_RETURNED_SENTENCE, OUR_FAULT_CODES
+from worker.errors import ALL_ERROR_CODES
+from worker.job_failure import ALLOWANCE_RETURNED_SENTENCE, NEVER_REFUNDED_CODES, OUR_FAULT_CODES
 
 DB = os.environ.get("DATABASE_URL")
 pytestmark = pytest.mark.skipif(not DB, reason="DATABASE_URL not set")
@@ -41,6 +46,15 @@ MSG = "Something went wrong on our end separating this song. Try again later."
 # The codes an UPLOAD can fail with that are ours (FETCH_PROXY_FAILED is link-only).
 UPLOAD_OUR_FAULT = ["SEPARATION_FAILED", "UPLOAD_FAILED", "INTERNAL_ERROR"]
 UPLOAD_USER_FAULT = ["EXTRACTION_FAILED", "UPLOAD_TOO_LONG", "DOWNLOAD_INVALID_URL"]
+# User-fault codes an upload can be rejected with BEFORE separation (J-5): given back, as a
+# credit is. UPLOAD_TOO_LONG is the one exception (NEVER_REFUNDED_CODES, Jon 2026-11-18).
+UPLOAD_PRE_SEPARATION_GIVEN_BACK = [
+    "UPLOAD_INVALID",
+    "UPLOAD_TOO_LARGE",
+    "EXTRACTION_FAILED",
+    "DOWNLOAD_INVALID_URL",
+]
+PRED = "r8-prediction-id"  # a paid separation call was made
 
 
 def _cleanup(c) -> None:
@@ -84,16 +98,22 @@ def _user(c, *, jobs_used: int = 0) -> uuid.UUID:
 
 
 def _upload_job(
-    c, uid: uuid.UUID, *, status: str = "separating", credit: bool = False
+    c,
+    uid: uuid.UUID,
+    *,
+    status: str = "separating",
+    credit: bool = False,
+    prediction: str | None = None,
 ) -> uuid.UUID:
     """What POST /api/jobs does for a signed-in upload: insert, then spend ONE thing (one tx).
-    Free allowance: bump jobs_used and record the debit (#643). Credit: one consumption row."""
+    Free allowance: bump jobs_used and record the debit (#643). Credit: one consumption row.
+    ``prediction`` stands for the worker having made the paid separation call."""
     jid = uuid.uuid4()
     c.execute(
         "INSERT INTO public.jobs (id, input_kind, upload_r2_key, status, user_id, loop_length_bars,"
-        " requested_stems, client_ip_hash)"
-        " VALUES (%s, 'upload', %s, %s, %s, 4, ARRAY['drums'], %s)",
-        (jid, f"{jid}/_input.mp3", status, uid, IP),
+        " requested_stems, client_ip_hash, replicate_prediction_id)"
+        " VALUES (%s, 'upload', %s, %s, %s, 4, ARRAY['drums'], %s, %s)",
+        (jid, f"{jid}/_input.mp3", status, uid, IP, prediction),
     )
     if credit:
         c.execute(
@@ -175,8 +195,10 @@ def test_our_fault_upload_failure_gives_the_monthly_song_back(conn, code):
 
 @pytest.mark.parametrize("code", UPLOAD_USER_FAULT)
 def test_user_fault_upload_failure_is_not_given_back(conn, code):
+    # After the paid separation call (J-5: before it, every code but UPLOAD_TOO_LONG comes back,
+    # see test_pre_separation_*): an input-caused failure keeps the unit, as it keeps a credit.
     uid = _user(conn)
-    jid = _upload_job(conn, uid)
+    jid = _upload_job(conn, uid, prediction=PRED)
     _fail(jid, code, "That file could not be read.")
     assert _used(conn, uid) == 1
     assert _job(conn, jid) == ("failed", code, "That file could not be read.")
@@ -250,3 +272,163 @@ def test_credit_funded_upload_refunds_the_credit_and_leaves_the_allowance(conn):
             return r
 
     assert asyncio.run(_restore()) is None
+
+
+# ------------------------------------------------------------------ J-5: parity with credits
+def _link_job(c, uid: uuid.UUID) -> uuid.UUID:
+    """A signed-in Free link job, as POST /api/jobs writes it (QA-64): bump + debit row."""
+    jid = uuid.uuid4()
+    c.execute(
+        "INSERT INTO public.jobs (id, youtube_url, status, user_id, loop_length_bars,"
+        " requested_stems, client_ip_hash)"
+        " VALUES (%s, 'https://youtu.be/dQw4w9WgXcQ', 'downloading', %s, 4, ARRAY['drums'], %s)",
+        (jid, uid, IP),
+    )
+    c.execute("UPDATE public.entitlements SET jobs_used = jobs_used + 1 WHERE user_id = %s", (uid,))
+    c.execute(
+        "INSERT INTO public.job_allowance_debits"
+        " (job_id, user_id, allowance_period_start, trial_song)"
+        " VALUES (%s, %s, (SELECT period_start FROM public.entitlements WHERE user_id = %s), false)",
+        (jid, uid, uid),
+    )
+    c.commit()
+    return jid
+
+
+def test_j5_codes_are_disjoint():
+    # The allowance rule is "ours, OR (upload, no paid call, not never-refunded)". It equals
+    # REFUND_SQL's "(ours OR no paid call) AND not never-refunded" only while no our-fault code
+    # is also never-refunded.
+    assert not set(OUR_FAULT_CODES) & set(NEVER_REFUNDED_CODES)
+    for code in UPLOAD_PRE_SEPARATION_GIVEN_BACK:
+        assert code in ALL_ERROR_CODES and code not in OUR_FAULT_CODES, code
+
+
+@pytest.mark.parametrize("code", UPLOAD_PRE_SEPARATION_GIVEN_BACK)
+def test_pre_separation_upload_rejection_gives_the_monthly_song_back(conn, code):
+    uid = _user(conn, jobs_used=2)
+    jid = _upload_job(conn, uid)
+    assert _used(conn, uid) == 3
+    _fail(jid, code, "That file could not be read.")
+    assert _used(conn, uid) == 2, f"{code}: rejected before separation, the song must come back"
+    assert _job(conn, jid) == (
+        "failed",
+        code,
+        f"That file could not be read. {ALLOWANCE_RETURNED_SENTENCE}",
+    )
+    assert _debit(conn, jid) == (True, True, False)
+
+
+def test_pre_separation_upload_too_long_is_never_given_back(conn):
+    uid = _user(conn)
+    jid = _upload_job(conn, uid)
+    _fail(jid, "UPLOAD_TOO_LONG", "Too long.")
+    asyncio.run(reaper.reap_stale_jobs())
+    assert _used(conn, uid) == 1
+    assert _job(conn, jid) == ("failed", "UPLOAD_TOO_LONG", "Too long.")
+    assert _debit(conn, jid) == (False, None, None)
+
+
+def test_pending_marker_counts_as_a_paid_call(conn):
+    # replicate_client writes 'pending:<ts>' BEFORE the POST: from then on a user-fault failure
+    # is after separation started, and is not given back (nor is a credit).
+    uid = _user(conn)
+    jid = _upload_job(conn, uid, prediction="pending:1765400000")
+    _fail(jid, "EXTRACTION_FAILED", "No beat.")
+    assert _used(conn, uid) == 1
+    assert _debit(conn, jid) == (False, None, None)
+
+
+def test_link_job_user_fault_without_a_paid_call_is_still_not_given_back(conn):
+    # No widening for links: every link job's DOWNLOAD_* failure has no prediction id.
+    uid = _user(conn)
+    jid = _link_job(conn, uid)
+    _fail(jid, "DOWNLOAD_PRIVATE", "Private video.")
+    _fail(jid, "INTERNAL_ERROR")
+    asyncio.run(_sweep())
+    assert _used(conn, uid) == 1
+    assert _job(conn, jid) == ("failed", "DOWNLOAD_PRIVATE", "Private video.")
+    assert _debit(conn, jid) == (False, None, None)
+
+
+@pytest.mark.parametrize("prediction", [None, PRED], ids=["before_separation", "after"])
+@pytest.mark.parametrize("code", sorted(ALL_ERROR_CODES))
+def test_free_allowance_is_given_back_exactly_when_a_credit_is_refunded(conn, code, prediction):
+    """The J-5 rule, over every code the worker can store: two identical uploads, one funded by
+    a credit and one by the Free allowance, fail the same way; the credit comes back if and only
+    if the allowance unit does. The expectation is also spelled out, so the test is never
+    vacuously true (both sides "no")."""
+    credit_uid = _user(conn)
+    credit_jid = _upload_job(conn, credit_uid, credit=True, prediction=prediction)
+    free_uid = _user(conn)
+    free_jid = _upload_job(conn, free_uid, prediction=prediction)
+    _fail(credit_jid, code, "x")
+    _fail(free_jid, code, "x")
+    refunded = _refunds(conn, credit_jid) == 1
+    restored = _used(conn, free_uid) == 0
+    expected = code in OUR_FAULT_CODES or (prediction is None and code not in NEVER_REFUNDED_CODES)
+    assert refunded is expected, f"{code}/{prediction}: credit refund changed (out of J-5 scope)"
+    assert restored is expected, f"{code}/{prediction}: Free allowance differs from the credit"
+    assert _debit(conn, free_jid) == ((True, True, False) if expected else (False, None, None))
+
+
+def test_pre_separation_upload_restore_is_exactly_once_across_every_path(conn):
+    uid = _user(conn, jobs_used=3)
+    jid = _upload_job(conn, uid)
+    _fail(jid, "UPLOAD_INVALID", "Corrupt.")
+    asyncio.run(consumer.mark_failed(str(jid), "INTERNAL_ERROR", MSG))
+    _fail(jid, "UPLOAD_INVALID", "Corrupt.")
+    asyncio.run(reaper.reap_stale_jobs())
+    asyncio.run(_sweep())
+    assert _used(conn, uid) == 3, "given back once: 3 + 1 spent - 1 restored"
+    assert _job(conn, jid)[2].count(ALLOWANCE_RETURNED_SENTENCE) == 1
+
+
+def _fail_without_restore(c, jid, code: str, prediction: str | None = None) -> None:
+    """Failed with the restore lost (as if it errored in both fail_job transactions)."""
+    c.execute(
+        "UPDATE jobs SET status = 'failed', error_code = %s, error_message_user = 'x',"
+        " replicate_prediction_id = %s WHERE id = %s",
+        (code, prediction, jid),
+    )
+    c.commit()
+
+
+def test_699_sweep_restores_a_pre_separation_upload_and_skips_what_is_not_owed(conn):
+    uid = _user(conn, jobs_used=0)
+    owed = _upload_job(conn, uid)
+    too_long = _upload_job(conn, uid)
+    after_sep = _upload_job(conn, uid)
+    link = _link_job(conn, uid)
+    _fail_without_restore(conn, owed, "UPLOAD_INVALID")
+    _fail_without_restore(conn, too_long, "UPLOAD_TOO_LONG")
+    _fail_without_restore(conn, after_sep, "EXTRACTION_FAILED", PRED)
+    _fail_without_restore(conn, link, "DOWNLOAD_PRIVATE")
+    assert _used(conn, uid) == 4
+
+    async def _candidates() -> set[str]:
+        async with await psycopg.AsyncConnection.connect(DB) as aconn:  # type: ignore[arg-type]
+            rows = await (
+                await aconn.execute(
+                    reaper._ALLOWANCE_RETRY_SELECT,
+                    {
+                        "window": reaper.ALLOWANCE_RETRY_WINDOW,
+                        "our_fault_codes": list(OUR_FAULT_CODES),
+                        "never_refunded_codes": list(NEVER_REFUNDED_CODES),
+                        "limit": 1000,
+                        "reported": [],
+                    },
+                )
+            ).fetchall()
+            return {str(r[0]) for r in rows}
+
+    mine = {str(owed), str(too_long), str(after_sep), str(link)}
+    assert asyncio.run(_candidates()) & mine == {str(owed)}
+    _, restored = asyncio.run(_sweep())
+    assert restored >= 1
+    assert _used(conn, uid) == 3
+    assert _debit(conn, owed) == (True, True, False)
+    for jid in (too_long, after_sep, link):
+        assert _debit(conn, jid) == (False, None, None), jid
+    asyncio.run(_sweep())
+    assert _used(conn, uid) == 3

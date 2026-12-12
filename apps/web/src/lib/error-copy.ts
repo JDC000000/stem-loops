@@ -262,8 +262,10 @@ export const UPLOAD_AGAIN_LABEL = 'Upload again';
 export const UPLOAD_AGAIN_MSG = "We can't try an uploaded file again. Upload it again to start over.";
 /** QW-3: storage (R2) answered the upload PUT with an error status (expired presign, CORS 403,
  *  SignatureDoesNotMatch, or a 5xx that still failed after 3 tries; 500/502/503/504 are retried
- *  first). Shown under the ToolForm upload-failed head. The raw
- *  provider body is never shown; it goes to the browser console only (lib/upload-client.ts). */
+ *  first), or the PUT failed before reaching storage in a way that is not a network/timeout error
+ *  (e.g. xhr.send() throwing synchronously, RETRO868). Shown under the ToolForm upload-failed head.
+ *  The raw provider body or engine error is never shown; it goes to the browser console only
+ *  (lib/upload-client.ts). */
 export const UPLOAD_STORAGE_REJECTED_MSG = 'Choose the file again and retry.';
 /** RATE_LIMITED parent still cooling down. */
 export const RETRY_COOLDOWN_MSG = 'Wait a minute, then try this song again.';

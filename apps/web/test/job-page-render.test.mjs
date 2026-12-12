@@ -320,7 +320,8 @@ test('Story 6.1: the job page shows NO loops, and links to /loops with this job 
   // ...or above it: the player covers the page, so anything else would be a
   // tab stop hidden behind it. The one exception (design D13 R1) is the empty,
   // visually hidden ready live region: no focusable content, so no tab stop.
-  assert.match(html, /^<main><p role="status" aria-live="polite" data-testid="job-ready-announce" style="[^"]*"><\/p><div data-testid="player"[^>]*><\/div><\/main>$/);
+  // RETRO849 H: its visually-hidden style is pinned whole, so it cannot paint over the player.
+  assert.match(html, /^<main><p role="status" aria-live="polite" data-testid="job-ready-announce" style="position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect\(0 0 0 0\);white-space:nowrap;border:0"><\/p><div data-testid="player"[^>]*><\/div><\/main>$/);
 });
 
 test('Slice 1a: the job page hands the player its header and Song info', () => {

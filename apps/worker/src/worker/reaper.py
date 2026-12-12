@@ -54,6 +54,8 @@ from __future__ import annotations
 
 import contextlib
 import os
+import time
+from collections.abc import Callable
 
 import psycopg
 import sentry_sdk
@@ -132,35 +134,67 @@ SELECT j.id
  ORDER BY j.id::text = ANY(%(reported)s), j.updated_at DESC, j.id
  LIMIT %(limit)s
 """
-# Both retry sweeps report each persistent error ONCE per process, not every 60 s sweep (#784):
-# a key is a job id, or "<select>" / "<commit>" for a batch-level error; the job is still retried
-# silently on every sweep. A good SELECT forgets "<select>", a good commit forgets "<commit>".
-# A SELECT that returned fewer rows than its LIMIT saw every candidate, so it also prunes the set
-# to them: a job that left (refunded / restored / out of the window) and later errors again is
-# reported again, and the set never outgrows the candidates. A full batch does not prune (the
-# jobs it left out are still candidates).
-# Batch starvation: a reported job sorts after every unreported one (then newest first, id as a
-# tie-break), so jobs that keep failing never hold slots a healthy candidate needs.
+# Both retry sweeps report each persistent error at most once per REPORT_EVERY_SECONDS per key,
+# not every 60 s sweep (#784; J-6: re-reported daily, no longer once per process): a key is a
+# job id, or "<select>" / "<commit>" for a batch-level error; the job is still retried silently
+# on every sweep. Each map holds key -> _clock() time of its last report; a key whose report is
+# REPORT_EVERY_SECONDS old counts as unreported (it is pruned, and the next error reports it
+# again). A good SELECT forgets "<select>", a good commit forgets "<commit>". A SELECT that
+# returned fewer rows than its LIMIT saw every candidate, so it also prunes the map to them: a
+# job that left (refunded / restored / out of the window) and later errors again is reported
+# again. A full batch does not prune (the jobs it left out are still candidates).
+# Batch starvation: a recently reported job sorts after every unreported one (then newest first,
+# id as a tie-break), so jobs that keep failing never hold slots a healthy candidate needs.
+# Memory is bounded by expiry: expired keys are pruned on every sweep and every report, and one
+# sweep reports at most its LIMIT job keys plus "<select>" / "<commit>", so a map holds at most
+# LIMIT x (sweeps per REPORT_EVERY_SECONDS) + 2 = 50 x 1440 + 2 = 72,002 keys at the 60 s
+# REAP_INTERVAL (+50 for the sweep at worker start). REPORTED_MAX_KEYS is only a backstop ABOVE
+# that bound (J-6 review B1). At the cap the oldest report is dropped; an evicted job that still
+# fails loses sort-last and is re-reported early, so with more failing jobs than the cap the
+# evicted jobs would refill every batch, cycle, flood Sentry and starve an older healthy owed
+# job. A test pins the cap above the expiry bound so normal operation never reaches it.
+REPORT_EVERY_SECONDS = 24 * 3600
+REPORTED_MAX_KEYS = 100_000
+_clock: Callable[[], float] = time.monotonic  # injectable: tests replace it
 _SELECT_KEY = "<select>"
 _COMMIT_KEY = "<commit>"
-_allowance_retry_reported: set[str] = set()
-_refund_retry_reported: set[str] = set()
+_allowance_retry_reported: dict[str, float] = {}
+_refund_retry_reported: dict[str, float] = {}
+
+
+def _prune_reported(reported: dict[str, float], now: float) -> None:
+    """Drop keys whose last report is REPORT_EVERY_SECONDS old (they count as unreported)."""
+    for key in [k for k, at in reported.items() if now - at >= REPORT_EVERY_SECONDS]:
+        del reported[key]
 
 
 def _report_once(
-    reported: set[str], event: str, key: str, job_id: str | None, exc: Exception
+    reported: dict[str, float], event: str, key: str, job_id: str | None, exc: Exception
 ) -> None:
-    if key in reported:
-        return
-    reported.add(key)
+    now = _clock()
+    at = reported.get(key)
+    if at is not None and now - at < REPORT_EVERY_SECONDS:
+        return  # throttled: O(1), so a sweep of failing jobs never scans the map per job
+    _prune_reported(reported, now)  # drops this key too if its report expired
+    while len(reported) >= REPORTED_MAX_KEYS:
+        del reported[min(reported, key=reported.__getitem__)]
+    reported[key] = now
     log_structured("ERROR", event, job_id=job_id, error=str(exc)[:200])
     sentry_sdk.capture_exception(exc)
 
 
-def _forget_after_good_select(reported: set[str], ids: list[str], limit: int) -> None:
-    reported.discard(_SELECT_KEY)
+def _recently_reported(reported: dict[str, float]) -> list[str]:
+    """Prune expired keys and return the rest, sorted, for the SELECT's `reported` param."""
+    _prune_reported(reported, _clock())
+    return sorted(reported)
+
+
+def _forget_after_good_select(reported: dict[str, float], ids: list[str], limit: int) -> None:
+    reported.pop(_SELECT_KEY, None)
     if len(ids) < limit:
-        reported.intersection_update({*ids, _COMMIT_KEY})
+        keep = {*ids, _COMMIT_KEY}
+        for key in [k for k in reported if k not in keep]:
+            del reported[key]
 
 
 def _report_allowance_retry_error_once(key: str, job_id: str | None, exc: Exception) -> None:
@@ -206,8 +240,9 @@ async def _fail_and_refund_each(
 async def _retry_failed_refunds(conn: psycopg.AsyncConnection) -> tuple[int, int]:
     """Re-run refund_if_owed (and the isolated allowance restore) for recently failed jobs
     whose credit_consumption row has no refund row. Each job in its own savepoint. NEVER
-    raises: an error is logged (``reaper_refund_retry_error``) and sent to Sentry once per
-    process per job (#784; see _report_once), and the job is still retried on every sweep.
+    raises: an error is logged (``reaper_refund_retry_error``) and sent to Sentry at most once
+    per REPORT_EVERY_SECONDS per job (#784, J-6; see _report_once), and the job is still
+    retried on every sweep.
     Returns (candidates, refunded)."""
     candidates = refunded = 0
     try:
@@ -220,7 +255,7 @@ async def _retry_failed_refunds(conn: psycopg.AsyncConnection) -> tuple[int, int
                     "never_refunded_codes": list(NEVER_REFUNDED_CODES),
                     "provider": REFUND_PROVIDER,
                     "limit": REFUND_RETRY_LIMIT,
-                    "reported": sorted(_refund_retry_reported),
+                    "reported": _recently_reported(_refund_retry_reported),
                 },
             )
         ).fetchall()
@@ -243,7 +278,7 @@ async def _retry_failed_refunds(conn: psycopg.AsyncConnection) -> tuple[int, int
     except Exception as exc:  # noqa: BLE001
         _report_refund_retry_error_once(_COMMIT_KEY, None, exc)
         return candidates, 0
-    _refund_retry_reported.discard(_COMMIT_KEY)
+    _refund_retry_reported.pop(_COMMIT_KEY, None)
     return candidates, refunded
 
 
@@ -251,8 +286,8 @@ async def _retry_failed_restores(conn: psycopg.AsyncConnection) -> tuple[int, in
     """Re-run the allowance / trial-song restore for recently failed our-fault jobs whose
     job_allowance_debits row is not restored yet (#699). Each restore runs in its own savepoint
     (restore_allowance_if_owed), so one bad row never rolls back another. NEVER raises: an
-    error is logged (``reaper_allowance_retry_error``) and sent to Sentry once per process per
-    job (see _report_allowance_retry_error_once). Returns (candidates, restored)."""
+    error is logged (``reaper_allowance_retry_error``) and sent to Sentry at most once per
+    REPORT_EVERY_SECONDS per job (see _report_once). Returns (candidates, restored)."""
     candidates = restored = 0
     try:
         rows = await (
@@ -262,7 +297,7 @@ async def _retry_failed_restores(conn: psycopg.AsyncConnection) -> tuple[int, in
                     "window": ALLOWANCE_RETRY_WINDOW,
                     "our_fault_codes": list(OUR_FAULT_CODES),
                     "limit": ALLOWANCE_RETRY_LIMIT,
-                    "reported": sorted(_allowance_retry_reported),
+                    "reported": _recently_reported(_allowance_retry_reported),
                 },
             )
         ).fetchall()
@@ -284,7 +319,7 @@ async def _retry_failed_restores(conn: psycopg.AsyncConnection) -> tuple[int, in
     except Exception as exc:  # noqa: BLE001
         _report_allowance_retry_error_once(_COMMIT_KEY, None, exc)
         return candidates, 0
-    _allowance_retry_reported.discard(_COMMIT_KEY)
+    _allowance_retry_reported.pop(_COMMIT_KEY, None)
     return candidates, restored
 
 

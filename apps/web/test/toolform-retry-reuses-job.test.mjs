@@ -22,6 +22,7 @@ const GRAPH = buildModuleGraph({
     'lib/upload-client.ts': `export async function putToR2(url, file) {
       const p = globalThis.__puts;
       if (p.failNext) { p.failNext = false; throw new Error('The upload stopped.'); }
+      if (p.onPut) p.onPut(); // e.g. move the injected clock while the file is "sending"
       p.list.push({ url, name: file.name });
     }`,
   },
@@ -202,6 +203,19 @@ test('another 400 (not UPLOAD_INVALID) keeps the sent file: Try again reuses the
   });
 });
 
+test('a 402 refusal then Try again also keeps the jobId: one presign, one upload (RETRO866 C10)', async () => {
+  const e402 = { status: 402, body: { error_code: 'CREDIT_BALANCE_INSUFFICIENT', message: 'x' } };
+  await withForm({ jobsReplies: [e402, 'existing'] }, async (c) => {
+    await c.pick();
+    await c.submit();
+    await c.submit();
+    assert.deepEqual(jobIds(c.seen), [id(1), id(1)]);
+    assert.deepEqual(keys(c.seen), [`${id(1)}/_input.mp3`, `${id(1)}/_input.mp3`]);
+    assert.equal(c.seen.presigns, 1);
+    assert.equal(c.puts().list.length, 1);
+  });
+});
+
 test('reuse window: 1 ms inside SENT_UPLOAD_REUSE_MS reuses; at the limit and long after, a fresh upload', async () => {
   assert.equal(SENT_UPLOAD_REUSE_MS, 60 * 60 * 1000);
   await withForm({ jobsReplies: ['lost', 'lost', 'lost', 'lost'] }, async (c) => {
@@ -228,6 +242,23 @@ test('the window is measured from when the upload finished, not from the first p
     c.clock.t += SENT_UPLOAD_REUSE_MS - 1;
     await c.submit();
     assert.deepEqual(jobIds(c.seen), [id(1), id(1)]);
+  });
+});
+
+test('the window starts when the PUT ENDS, not when Send was pressed: a long upload does not eat it (RETRO866 C11)', async () => {
+  await withForm({ jobsReplies: ['lost', 'lost'] }, async (c) => {
+    await c.pick();
+    const upload = SENT_UPLOAD_REUSE_MS / 2;
+    c.puts().onPut = () => { c.clock.t += upload; }; // the PUT itself takes half the window
+    await c.submit();
+    c.puts().onPut = null;
+    // Measured from the end of the PUT this is 1 ms inside the window; from the start of the
+    // submit it would be well past it.
+    c.clock.t += SENT_UPLOAD_REUSE_MS - 1;
+    await c.submit();
+    assert.deepEqual(jobIds(c.seen), [id(1), id(1)]);
+    assert.equal(c.seen.presigns, 1);
+    assert.equal(c.puts().list.length, 1);
   });
 });
 

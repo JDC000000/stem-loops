@@ -105,6 +105,9 @@ CASES = [
      "warning"),
     ("image_ref sha-OTHER, config.image sha-X", js([machine(f"sha-{OTHER}", image=f"{IMG}:{GOOD}")]), SHA, False,
      "warning"),
+    ("empty image_ref.tag, config.image sha-X", js([machine("", image=f"{IMG}:{GOOD}")]), SHA, False, "warning"),
+    ("image_ref.tag null, config.image sha-X", js([dict(machine(image=f"{IMG}:{GOOD}"),
+                                                       image_ref={"tag": None})]), SHA, True, "notice"),
     # short SHAs: no prefix matching any more (27A decision 1)
     ("short 7-hex deployed tag", js([machine(f"sha-{SHA[:7]}")]), SHA, False, "warning"),
     ("short 12-hex deployed tag", js([machine(f"sha-{SHA[:12]}")]), SHA, False, "warning"),
@@ -206,7 +209,8 @@ class Main(unittest.TestCase):
     def test_missing_file_deploys_with_warning(self):
         rc, out, gho = self._run("", write=False)
         self.assertEqual((rc, gho), (0, "earlier=1\nskip=false\n"))
-        self.assertIn("::warning", out)
+        self.assertIn("::warning title=deploy skip check::cannot read", out)
+        self.assertIn("deploying: no Fly machine list", out)
         self.assertNotIn("skip=true", gho)
 
     def test_unexpected_error_deploys(self):

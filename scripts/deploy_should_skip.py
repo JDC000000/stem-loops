@@ -49,9 +49,9 @@ GONE_STATES = {"destroyed", "destroying"}
 
 
 def _ref_tag(machine):
-    """image_ref.tag, or None."""
+    """image_ref.tag (an empty string counts as present, so it must agree), or None."""
     ref = machine.get("image_ref")
-    if isinstance(ref, dict) and isinstance(ref.get("tag"), str) and ref["tag"]:
+    if isinstance(ref, dict) and isinstance(ref.get("tag"), str):
         return ref["tag"]
     return None
 

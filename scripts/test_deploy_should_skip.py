@@ -90,6 +90,14 @@ CASES = [
      "warning"),
     ("one of two machines suspended", js([machine(GOOD), machine(GOOD, id="m2", state="suspended")]), SHA, False,
      "warning"),
+    ("one of two machines starting", js([machine(GOOD), machine(GOOD, id="m2", state="starting")]), SHA, False,
+     "warning"),
+    ("one of two machines stopping", js([machine(GOOD), machine(GOOD, id="m2", state="stopping")]), SHA, False,
+     "warning"),
+    ("one of two machines suspending", js([machine(GOOD), machine(GOOD, id="m2", state="suspending")]), SHA, False,
+     "warning"),
+    ("one of two machines with empty state", js([machine(GOOD), machine(GOOD, id="m2", state="")]), SHA, False,
+     "warning"),
     ("second machine Destroyed (ignored, case-insensitive)",
      js([machine(GOOD), machine(GOOD, id="m2", state="Destroyed")]), SHA, True, "notice"),
     # checks not all passing -> deploy
@@ -159,6 +167,9 @@ CASES = [
 
 
 class Decide(unittest.TestCase):
+    def test_gone_states_is_exactly_destroyed_and_destroying(self):
+        self.assertEqual(dss.GONE_STATES, {"destroyed", "destroying"})
+
     def test_table(self):
         for label, text, sha, want_skip, want_level in CASES:
             with self.subTest(case=label):

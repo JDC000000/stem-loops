@@ -1467,11 +1467,12 @@ def pv_cases():
         ("newest: an older ci.yml push run failed, the newer one is success",
          [pv_run(48800000000, 700, "2026-12-11T22:00:00Z"), PV_RUN],
          [pv_cr("Tests", 700, 10, "failure", completed="2026-12-11T22:30:00Z")] + pv_ci(), 4, "green 12"),
-        # partial re-run: attempt 2 re-ran Lint and Tests (newer check-run ids, same suite); Tests is still not success
+        # partial re-run: attempt 2 re-ran Lint (failed in attempt 1) and Tests (success in attempt 1) in the same suite (newer
+        # check-run ids); Lint is now success, Tests is neutral: the attempt-1 Tests success must not count
         ("partial re-run: one required job of the newest attempt is not success", [dict(PV_RUN, run_attempt=2)],
-         pv_ci(over={"Lint": ("failure", "completed"), "Tests": ("failure", "completed")})
-         + [pv_cr("Lint", 500, 2000, completed=PV_LATE), pv_cr("Tests", 500, 2001, "skipped", completed=PV_LATE)], 15,
-         "red-partial prov:Tests=skipped"),
+         pv_ci(over={"Lint": ("failure", "completed")})
+         + [pv_cr("Lint", 500, 2000, completed=PV_LATE), pv_cr("Tests", 500, 2001, "neutral", completed=PV_LATE)], 15,
+         "red-partial prov:Tests=neutral"),
         ("partial re-run: every re-run job of the newest attempt is success", [dict(PV_RUN, run_attempt=2)],
          pv_ci(over={"Lint": ("failure", "completed")}) + [pv_cr("Lint", 500, 2000, completed=PV_LATE)], 4, "green 12"),
         # #885 residue: a deploy run with a null check_suite_id
@@ -1529,6 +1530,15 @@ class GateProvenance(Harness):
                         cr_fixture=pv_ci(over={"Tests": ("neutral", "completed")}) + [pv_cr("Tests", 600, 3000, completed=PV_LATE)])
         self.assertEqual(p.returncode, 9, p.stdout + p.stderr)
         self.assertEqual(self.posts, [f"MAINCI 23A {B40} RED prov:Tests=neutral"])
+
+    def test_prov_read_error_is_unknown(self):
+        # a jq failure in the provenance read (only prov_once passes --slurpfile wr) is "unknown read-error", never the ci_once state
+        with open(os.path.join(self.bin, "jq"), "w") as f:
+            f.write('#!/bin/sh\nfor x in "$@"; do [ "$x" = wr ] && exit 5; done\nPATH=${PATH#*:} exec jq "$@"\n')
+        os.chmod(os.path.join(self.bin, "jq"), 0o755)
+        p = self.claim([PV_RUN], pv_ci())
+        self.assertIn("v3/main ccccccc CI unknown read-error at claim time", p.stdout + p.stderr)
+        self.assertClaimed(p)
 
     def test_pr_ci_is_not_provenance_judged(self):
         # prepare: the PR head's CI comes from pull_request runs; no ci.yml push run exists for it, and it still reads green
@@ -2051,6 +2061,10 @@ class QueueMode(QueueBase):
             ({"_inject": "NOTE 23A hold merges"}, 13, "unread #414 note while queued"),
             ({"base_ci": "red"}, 15, "v3/main ccccccc RED while queued"),
             ({"_inject": f"MAINCI 23A {'c' * 40} RED x"}, 15, "v3/main ccccccc RED while queued"),
+            # v2.4: every poll judges main by provenance: ci_once alone reads green here (a later Tests success of another workflow)
+            ({"base_ci": "fixture", "wr_fixture": [PV_RUN, pv_run(48900000001, 600, "2026-12-11T23:40:00Z", path=".github/workflows/x.yml")],
+              "cr_fixture": pv_ci(over={"Tests": ("cancelled", "completed")}) + [pv_cr("Tests", 600, 3000, completed=PV_LATE)]},
+             15, "v3/main ccccccc RED while queued"),
             ({"fail_414": True}, 11, "#414 unreadable while queued"),
             ({"fail_main_ref": True}, 11, "v3/main head unreadable while queued"),
             # R4 fable Q09: the main-head-unreadable return (line 334) resets PAGES_OK too

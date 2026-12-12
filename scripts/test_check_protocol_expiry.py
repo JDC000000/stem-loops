@@ -3,6 +3,7 @@ Stdlib unittest; runs the tool as a subprocess with --now on a throwaway copy of
 Run: python3 -m unittest scripts/test_check_protocol_expiry.py
 """
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -11,6 +12,7 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOL = os.path.join(HERE, "check_protocol_expiry.py")
 SCRIPT = os.path.join(HERE, "session-merge.sh")
+WORKFLOW = os.path.join(HERE, "..", ".github", "workflows", "protocol-expiry.yml")
 VT = "2027-01-15T00:00:00Z"
 HEAD = '#!/usr/bin/env bash\n# PROTOCOL_VALID_TO=1999-01-01T00:00:00Z (a comment, never read)\nPROTOCOL_ID="PROTOCOL X"\n'
 
@@ -115,6 +117,54 @@ class ProtocolExpiry(unittest.TestCase):
     def test_real_clock_runs(self):
         p = self.run_tool(None)   # no --now: the wall clock; any of ok/warn/fail, never a usage error or a crash
         self.assertIn(p.returncode, (0, 1), p.stdout + p.stderr); self.assertNotIn("Traceback", p.stderr)
+
+    # -- R1 (Fable B1): readonly/declare forms, the default --file, and the wall clock read as UTC whatever TZ is
+    def test_declare_and_readonly_accepted(self):
+        for pre in ("readonly ", "declare -r ", "declare -r -x ", "declare "):
+            with self.subTest(pre=pre):
+                self.assertState(self.run_tool("2026-12-11T00:00:00Z", f"{pre}PROTOCOL_VALID_TO={VT}\n"), "ok")
+
+    def test_default_file_is_session_merge(self):
+        p = subprocess.run([sys.executable, "-I", TOOL, "--now", "2026-12-11T00:00:00Z"], capture_output=True, text=True, timeout=30)
+        self.assertState(p, "ok"); self.assertIn(SCRIPT, p.stdout)
+
+    def test_wall_clock_is_utc_whatever_TZ(self):
+        import datetime as dt
+        for tz in ("Etc/GMT-14", "Etc/GMT+12"):   # UTC+14 / UTC-12
+            for hours, state in ((7 * 24 + 7, "ok"), (7 * 24 - 7, "warn"), (2 * 24 + 7, "warn"), (2 * 24 - 7, "fail")):
+                with self.subTest(tz=tz, hours=hours):
+                    vt = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
+                    file = os.path.join(self.tmp.name, "tz.sh")
+                    with open(file, "w", encoding="utf-8") as f:
+                        f.write(f"PROTOCOL_VALID_TO={vt}\n")
+                    p = subprocess.run([sys.executable, "-I", TOOL, "--file", file], capture_output=True, text=True, timeout=30,
+                                       env={**os.environ, "TZ": tz})
+                    self.assertState(p, state)
+
+    # -- the workflow (R1 design fix): the alert never blocks merges, deploys or other PRs
+    def _steps(self):
+        with open(WORKFLOW, encoding="utf-8") as f:
+            text = f.read()
+        return re.split(r"(?m)^(?=      - )", text.split("\n    steps:\n", 1)[1])
+
+    def test_workflow_check_step_never_fails_the_job_except_on_dispatch(self):
+        steps = self._steps()
+        check = [s for s in steps if re.search(r"(?m)^        run: python3 -I scripts/check_protocol_expiry\.py ", s)]
+        self.assertEqual(len(check), 1, steps)
+        coe = re.findall(r"(?m)^        continue-on-error:(.*)$", check[0])
+        self.assertEqual([c.strip() for c in coe], ["${{ github.event_name != 'workflow_dispatch' }}"], check[0])
+        with open(WORKFLOW, encoding="utf-8") as f:   # the only continue-on-error in the file, at step level
+            self.assertEqual(len(re.findall(r"(?m)^[ \t-]*continue-on-error\s*:", f.read())), 1)
+        tests = [s for s in steps if "scripts/test_check_protocol_expiry.py" in s]   # unit tests still fail the job, every trigger
+        self.assertEqual(len(tests), 1, steps); self.assertNotIn("continue-on-error", tests[0])
+
+    def test_workflow_triggers_and_read_only(self):
+        with open(WORKFLOW, encoding="utf-8") as f:
+            text = f.read()
+        on = text.split("\non:\n", 1)[1].split("\n\n", 1)[0]
+        self.assertEqual(re.findall(r"(?m)^  ([a-z_]+):", on), ["schedule", "workflow_dispatch", "pull_request"])
+        self.assertEqual(re.findall(r"(?m)^ *permissions:\n *(\S.*)$", text), ["contents: read", "contents: read"])
+        self.assertNotIn("secrets.", text)
 
     # -- the real file
     def test_repo_session_merge_value(self):

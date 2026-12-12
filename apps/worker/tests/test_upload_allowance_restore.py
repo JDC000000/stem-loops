@@ -432,3 +432,42 @@ def test_699_sweep_restores_a_pre_separation_upload_and_skips_what_is_not_owed(c
         assert _debit(conn, jid) == (False, None, None), jid
     asyncio.run(_sweep())
     assert _used(conn, uid) == 3
+
+
+# Review round 1 (27B), mutant M12/A12: RESTORE_SQL's subquery must read THIS job's row only
+# (`WHERE j.id = %(job_id)s::uuid`). If it read any job, the array would carry the code of every
+# failed pre-separation upload, and an after-separation upload or a link job failing with the
+# same code would get its unit back. Each test puts an owed failure and a not-owed failure with
+# the SAME code in the table together, so the id binding is pinned.
+def test_restore_decides_from_the_jobs_own_row_not_another_jobs(conn):
+    ub = _user(conn)
+    b = _upload_job(conn, ub)  # before separation
+    _fail_without_restore(conn, b, "EXTRACTION_FAILED")  # owed, restore lost
+    ua = _user(conn)
+    a = _upload_job(conn, ua, prediction=PRED)  # after separation
+    _fail(a, "EXTRACTION_FAILED", "x")
+    assert _used(conn, ua) == 1
+    assert _debit(conn, a) == (False, None, None)
+    asyncio.run(_sweep())
+    assert _debit(conn, b) == (True, True, False), "the owed job is restored by the sweep"
+    assert _used(conn, ub) == 0
+    assert _debit(conn, a) == (False, None, None), "the sweep does not restore the other job"
+    assert _used(conn, ua) == 1
+
+
+def test_another_jobs_pre_separation_code_never_restores_this_job(conn):
+    # RESTORE_SQL adds only THIS job's own code. Another failed pre-separation upload with the
+    # same code must not turn an after-separation upload's, or a link job's, failure into a restore.
+    other = _user(conn)
+    for code in ("EXTRACTION_FAILED", "DOWNLOAD_PRIVATE"):
+        _fail(_upload_job(conn, other), code, "x")  # pre-separation: given back
+    assert _used(conn, other) == 0
+    uid = _user(conn)
+    after_sep = _upload_job(conn, uid, prediction=PRED)
+    link = _link_job(conn, uid)
+    _fail(after_sep, "EXTRACTION_FAILED", "No beat.")
+    _fail(link, "DOWNLOAD_PRIVATE", "Private video.")
+    asyncio.run(_sweep())
+    assert _used(conn, uid) == 2
+    assert _debit(conn, after_sep) == (False, None, None)
+    assert _debit(conn, link) == (False, None, None)

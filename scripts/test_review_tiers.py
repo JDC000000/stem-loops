@@ -126,6 +126,7 @@ class TierTable(unittest.TestCase):
                 self.assertEqual(self.tier(["docs/a.md", path])[0], "3")
         for path in ("apps/web/src/components/AdminBadge.tsx", "apps/web/src/lib/package-json.ts", "apps/web/src/lib/origin.ts",
                      "apps/web/src/lib/server-x.ts", "apps/web/src/components/app-url-copy.tsx",   # R2 near-misses (sonnet R1 B1)
+                     "apps/web/src/components/x-server.tsx",                                        # *-server only under lib/
                      "apps/web/src/docs/x.ts"):                                                     # sonnet R1 S23: ^docs/ is anchored
             with self.subTest(extra3_not=path):
                 self.assertEqual(self.tier([path])[0], "2")

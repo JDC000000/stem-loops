@@ -40,7 +40,10 @@ const js = toJs(read('src/app/jobs/[id]/JobView.tsx'))
   .replace(/from ['"]@\/lib\/job-retry-info['"]/g, `from '${put('job-retry-info.mjs', toJs(read('src/lib/job-retry-info.ts')))}'`)
   .replace(/from ['"]@\/components\/ProcessingHeading['"]/g, `from '${el('ProcessingHeading', 'heading')}'`)
   .replace(/from ['"]@\/lib\/demo-catalog['"]/g, `from '${put('demo-catalog.mjs', toJs(read('src/lib/demo-catalog.ts')))}'`);
-writeFileSync(join(dir, 'JobView.mjs'), js);
+// #778: the hung-read cap is 15 s in the app; 1.5 s here so a test can wait it out.
+const CAP_SRC = 'RETRY_INFO_PENDING_CAP_MS = 15_000';
+if (!js.includes(CAP_SRC)) throw new Error(`JobView no longer has "${CAP_SRC}": update this harness`);
+writeFileSync(join(dir, 'JobView.mjs'), js.replace(CAP_SRC, 'RETRY_INFO_PENDING_CAP_MS = 1_500'));
 
 const React = (await import('react')).default;
 const JobView = (await import(pathToFileURL(join(dir, 'JobView.mjs')).href)).default;
@@ -160,5 +163,87 @@ test('S2: a burst 429 with no message (older server) gets the per-client sentenc
     const note = await waitFor(dom, '[data-testid="job-retry-note"]');
     assert.equal(note?.textContent, "You're sending requests too fast. Wait a minute and try again.");
     assert.ok(dom.find('[data-testid="job-retry"]'));
+  });
+});
+
+// #778 (remaining part): while processing, GET /retry answers `none`. When the job flips to
+// failed, that stale `none` used to stay until the new read answered, so "Start a new song" was
+// the primary fill for a moment and then "Try this song again" took its place.
+const deferred = () => {
+  let resolve;
+  const promise = new Promise((r) => { resolve = r; });
+  return { promise, resolve };
+};
+const startLinkIn = (root) =>
+  [...root.querySelectorAll('a')].filter((a) => a.textContent === 'Start a new song');
+/** Every "Start a new song" box action ever added under <main>, even if removed again in the same flush. */
+function watchStartLinks(dom) {
+  const seen = [];
+  const mo = new dom.window.MutationObserver((records) => {
+    for (const r of records) {
+      for (const n of r.addedNodes) {
+        if (n.nodeType !== 1) continue;
+        if (n.tagName === 'A' && n.textContent === 'Start a new song') seen.push(n.className);
+        seen.push(...startLinkIn(n).map((a) => a.className));
+      }
+    }
+  });
+  mo.observe(dom.window.document.body, { childList: true, subtree: true });
+  return { seen, stop: () => mo.disconnect() };
+}
+const PROCESSING = { ...JOB, status: 'separating', error_code: null, error_message_user: null };
+
+test('#778: processing → failed: no action shows until the failed job\'s retry facts arrive, then the retry', async () => {
+  await withDom(async (dom) => {
+    let polls = 0;
+    let retryGets = 0;
+    const held = deferred();
+    const watch = watchStartLinks(dom);
+    await mount(dom, (url) => {
+      if (url.endsWith('/retry')) {
+        retryGets += 1;
+        // While processing the route says none (not failed); the failed job's read is held.
+        return retryGets === 1 ? res(200, { action: 'none', retry_of: null }) : held.promise;
+      }
+      polls += 1;
+      return res(200, polls === 1 ? { ...PROCESSING, updated_at: new Date().toISOString() } : { ...JOB, updated_at: new Date().toISOString() });
+    });
+    assert.ok(await waitFor(dom, '[data-testid="job-progress"]'), 'processing first');
+    assert.ok(await waitFor(dom, '[data-testid="job-failed"]', 6000), 'then failed');
+    const box = dom.find('[data-testid="job-failed"]');
+    assert.ok(dom.find('[data-testid="job-retry-pending"]'), 'waiting for the retry facts');
+    assert.equal(dom.find('[data-testid="job-retry"]'), null);
+    assert.deepEqual(startLinkIn(box), [], 'no Start a new song while the facts are pending');
+    assert.deepEqual(watch.seen, [], 'Start a new song was never on the page, not even for one commit');
+    assert.equal(retryGets, 2, 'the failed job asked again');
+    await dom.act(async () => { held.resolve(res(200, { action: 'eligible', retries_left: 2, charge: 'free', retry_of: null })); await sleep(0); });
+    const b = await waitFor(dom, '[data-testid="job-retry"]');
+    assert.ok(b, 'the retry appears once the answer arrives');
+    assert.equal(b.className, 'jp-primary');
+    assert.equal(dom.find('[data-testid="job-retry-pending"]'), null);
+    watch.stop();
+    assert.deepEqual(watch.seen, ['jp-back'], 'Start a new song only ever appeared below the retry, as the secondary link');
+  });
+});
+
+test('#778: a failed job whose retry read says 404 ends the wait with "Start a new song" as the primary', async () => {
+  await withDom(async (dom) => {
+    await mount(dom, (url) => (url.endsWith('/retry') ? res(404, {}) : res(200, JOB)));
+    assert.ok(await waitFor(dom, '[data-testid="job-failed"] a.jp-primary'));
+    const box = dom.find('[data-testid="job-failed"]');
+    assert.deepEqual(startLinkIn(box).map((a) => a.className), ['jp-primary']);
+    assert.equal(dom.find('[data-testid="job-retry-pending"]'), null);
+    assert.equal(dom.find('[data-testid="job-retry"]'), null);
+  });
+});
+
+test('#778: a retry read that never answers stops hiding the actions after the cap', async () => {
+  await withDom(async (dom) => {
+    const t0 = Date.now();
+    await mount(dom, (url) => (url.endsWith('/retry') ? new Promise(() => {}) : res(200, JOB)));
+    assert.ok(await waitFor(dom, '[data-testid="job-retry-pending"]'), 'pending first');
+    assert.ok(await waitFor(dom, '[data-testid="job-failed"] a.jp-primary', 5000), 'Start a new song after the cap');
+    assert.ok(Date.now() - t0 >= 1400, 'not before the cap');
+    assert.equal(dom.find('[data-testid="job-retry-pending"]'), null);
   });
 });

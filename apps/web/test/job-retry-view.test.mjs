@@ -205,3 +205,39 @@ test('review R1: a used-up trial (GET trial_used) → no button, the retry-speci
   assert.ok(html.includes(copy.RETRY_TRIAL_USED_MSG));
   assert.doesNotMatch(copy.RETRY_TRIAL_USED_MSG, /credit/i);
 });
+
+// #778: while the retry facts for the failed job are still being asked for (RETRY_PENDING, also
+// the initial state), the failed box shows NO action: "Start a new song" as the primary fill for
+// a moment, then "Try this song again" at the same place, was a mis-tap on a phone.
+function renderProps(job, retryInfo, props) {
+  shim.__seed([job, false, undefined, undefined, retryInfo]);
+  return renderToStaticMarkup(React.createElement(JobView, { id: job.id, ...props }));
+}
+const START = /Start a new song</; // the box's action, not the page's top "Start a new song →" back link
+const failedBox = (html) => html.slice(html.indexOf('data-testid="job-failed"'));
+
+test('#778: a signed-in failed link job with the retry facts pending shows no action at all', () => {
+  for (const info of ['pending', undefined /* the initial state */]) {
+    const html = render(LINK_FAILED, info);
+    assert.match(html, /data-testid="job-failed"/);
+    assert.match(html, /data-testid="job-retry-pending"[^>]*aria-busy="true"/, String(info));
+    assert.equal(button(html), null, String(info));
+    assert.doesNotMatch(failedBox(html), START, String(info));
+    assert.equal(primaryCount(html), 0, String(info));
+  }
+});
+
+test('#778: pending never hides the actions of a box that does not ask (signed out, upload)', () => {
+  const signedOut = renderProps(LINK_FAILED, 'pending', { signedIn: false });
+  assert.doesNotMatch(signedOut, /job-retry-pending/);
+  assert.match(signedOut, /class="jp-primary"[^>]*>Start a new song</);
+  const upload = renderProps(UPLOAD_FAILED, 'pending');
+  assert.doesNotMatch(upload, /job-retry-pending/);
+  assert.match(upload, /data-testid="job-upload-again"[^>]*>Upload again</);
+});
+
+test('#778: pending on a processing job hides nothing it showed before (no failed box, no Retry of)', () => {
+  const html = render({ ...LINK_FAILED, status: 'queued', error_code: null }, 'pending');
+  assert.doesNotMatch(html, /job-retry-pending|job-retry-of|data-testid="job-failed"/);
+  assert.match(html, /data-testid="job-progress"/);
+});

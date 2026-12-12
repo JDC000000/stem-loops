@@ -111,6 +111,19 @@ export type RetryInfo = {
   retry_after_s?: number;
 };
 
+/**
+ * #778: the retry facts for the job's CURRENT phase are still being asked for. The failed box
+ * shows no action until they arrive, so "Start a new song" is never the primary fill for a
+ * moment and then replaced by "Try this song again" at the same place (a mis-tap on a phone).
+ */
+export const RETRY_PENDING = 'pending' as const;
+type RetryState = RetryInfo | null | typeof RETRY_PENDING;
+/**
+ * If the read has not answered by then (a request that hangs), stop waiting and show "Start a
+ * new song". Longer than lib/job-retry-info.ts's 1 + 2 + 4 s of waits, so its usual tries fit.
+ */
+export const RETRY_INFO_PENDING_CAP_MS = 15_000;
+
 /** A failed UPLOAD gets "Upload again", never a retry (Q-F: link songs only). */
 export const isUploadJob = (job: Job): boolean =>
   (job as { input_kind?: string | null }).input_kind === 'upload' || (!job.youtube_url && !!job.original_filename);
@@ -175,8 +188,9 @@ export default function JobView({
   const [trouble, setTrouble] = useState<Trouble | null>(null);
   // Bumped by "Try again" / "Check again": re-runs the polling effect.
   const [attempt, setAttempt] = useState(0);
-  // Phase B, B3: the retry facts for this job (null until fetched) and the last retry refusal.
-  const [retryInfo, setRetryInfo] = useState<RetryInfo | null>(null);
+  // Phase B, B3: the retry facts for this job and the last retry refusal. RETRY_PENDING until
+  // the read for the job's current phase answers; null when it answered nothing (404, tries out).
+  const [retryState, setRetryInfo] = useState<RetryState>(RETRY_PENDING);
   const [retryNote, setRetryNote] = useState<string | null>(null);
   const [retryBusy, setRetryBusy] = useState(false);
   // Bumped when a RATE_LIMITED cooldown ends, so the box asks again instead of staying stale.
@@ -285,6 +299,22 @@ export default function JobView({
   // B3: ask once per (job, failed?) whether this LINK job may be retried and what it retries.
   const isLinkJob = !!job && !!job.youtube_url && signedIn;
   const isFailed = job?.status === 'failed';
+  // #778: facts read while the job was processing (`none`) say nothing about the failed job,
+  // and another id's facts say nothing about this one. When either changes, drop them in the
+  // SAME render (before paint), not in an effect, so the stale `none` is never on screen.
+  const retryKey = `${id}|${isFailed ? 'failed' : 'open'}`;
+  const [retryKeySeen, setRetryKeySeen] = useState(retryKey);
+  if (retryKeySeen !== retryKey) {
+    setRetryKeySeen(retryKey);
+    setRetryInfo(RETRY_PENDING);
+  }
+  // The key the page shows now: an answer for an older key (still in flight when the job
+  // flipped) is dropped, even before the old effect's cleanup aborts it.
+  const liveRetryKey = useRef(retryKey);
+  liveRetryKey.current = retryKey;
+  const retryInfo: RetryInfo | null = retryState === RETRY_PENDING ? null : retryState;
+  // Only a signed-in link job asks; any other failed box never waits.
+  const retryPending = isLinkJob && retryState === RETRY_PENDING;
 
   // Design D13 (R1): screen readers hear the song is ready when the job FLIPS to
   // done while this page watches it. JobProgress unmounts at done, so the live
@@ -303,10 +333,18 @@ export default function JobView({
   useEffect(() => {
     if (!isLinkJob) return;
     const ctl = new AbortController();
+    const key = `${id}|${isFailed ? 'failed' : 'open'}`;
+    // A read that never answers (a hung request) must not hide every action for good.
+    const cap = setTimeout(() => setRetryInfo((cur) => (cur === RETRY_PENDING ? null : cur)), RETRY_INFO_PENDING_CAP_MS);
     loadRetryInfo(id, { signal: ctl.signal }).then((b) => {
-      if (!ctl.signal.aborted && b) setRetryInfo(b as RetryInfo);
+      if (ctl.signal.aborted || liveRetryKey.current !== key) return;
+      clearTimeout(cap);
+      setRetryInfo(b ? (b as RetryInfo) : null);
     });
-    return () => ctl.abort();
+    return () => {
+      ctl.abort();
+      clearTimeout(cap);
+    };
   }, [id, isLinkJob, isFailed, retryCheck]);
 
   // B3: a cooldown says when it ends; ask again then (once per cooldown answer).
@@ -329,13 +367,13 @@ export default function JobView({
         return;
       }
       if (res.status === 429 && body?.error_code === 'RETRY_LIMIT') {
-        setRetryInfo((cur) => ({ ...(cur ?? { action: 'cap_reached' }), action: 'cap_reached' }));
+        setRetryInfo((cur) => ({ ...(cur && cur !== RETRY_PENDING ? cur : {}), action: 'cap_reached' }));
       }
       // Beta QA S1 (QW-1): a 402 (this month's songs are used up) cannot work by pressing again,
       // so the button goes and the reason stays. Any other refusal (C-1: a 429 from the rate
       // limit) keeps the button: it can work later.
       if (isFinalStartRefusal(res.status)) {
-        setRetryInfo((cur) => ({ ...(cur ?? { action: 'none' }), action: 'none' }));
+        setRetryInfo((cur) => ({ ...(cur && cur !== RETRY_PENDING ? cur : {}), action: 'none' }));
       }
       setRetryNote(startRefusalMessage(body, 'We couldn\'t start that just now. Wait a moment and try again.'));
     } catch {
@@ -529,6 +567,9 @@ export default function JobView({
             <Link href="/" className="jp-primary" data-testid="job-upload-again" style={{ marginTop: 16 }}>
               {UPLOAD_AGAIN_LABEL}
             </Link>
+          ) : retryPending ? (
+            // #778: no action until the retry facts for the failed job answer.
+            <div data-testid="job-retry-pending" aria-busy="true" />
           ) : (
             <RetryActions info={retryInfo} note={retryNote} busy={retryBusy} onRetry={startRetry} />
           )}

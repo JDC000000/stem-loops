@@ -1,5 +1,11 @@
 #!/usr/bin/env bash
-# or4-merge.sh <pr> <review-file> <reviewed-sha> [<review-file-2>] — OR-4 gate v3.8 (S21): ONE gate for 19A and 19B.
+# or4-merge.sh <pr> <review-file> <reviewed-sha> [<review-file-2>] — OR-4 gate v3.9 (S21): ONE gate for 19A and 19B.
+# v3.9 (2026-12-11, 27A, REVIEW-TIERS-PLAN T8, #858; a NAMED LOOSENING of the money class, nothing else changed): money_paths no longer
+#   counts ONE shape: an ASCII web/package test file (MONEY_TEST_FILE_RE: apps/web/** or packages/<p>/**, *.test|spec.{js,jsx,ts,tsx,mjs,cjs,...})
+#   whose basename contains "retry" (MONEY_TEST_WORD), does not contain "job" (MONEY_TEST_KEEP_RE: job retry is re-admission, money since #406)
+#   and whose path no longer matches MONEY_RE once "retry" is removed from the basename (e.g. apps/web/test/player-retry-focus.test.mjs).
+#   Any other money path of the PR still makes it money; worker tests are never excluded. session-merge.sh v2.5 sources money_paths for
+#   its review tier (one definition). Receipts / review counts by tier are enforced in session-merge.sh (the only merge path), not here.
 # v3.8 (2026-12-06, 26A MQ3, Merge flow v1.0 R2, Jon LEDGER-26B row 58): with MERGE_MODE=queue the behind guard (v3.5 overlap_gate:
 #   ALLOW_BEHIND, protected/money must be 0 behind, <= MAX_BEHIND, overlap/hot/coupled, main deletions/renames) is replaced by
 #   queue_behind: any NUMERIC behind_by passes (a non-numeric / unreadable compare still FAILS), because GitHub's merge queue tests the
@@ -97,7 +103,27 @@ MONEY_RE='billing|stripe|entitlement|(^|/)auth(/|\.|z)|(^|/)auth[-_.]|authz|oaut
 # money_paths: stdin = NUL-separated paths; prints (newline-separated) those matching MONEY_RE.
 # v3.6.1: ANY path with a non-ASCII byte is money (LC_ALL=C has no Unicode case folding, so e.g. U+017F would hide "stripe" from the regex).
 NONASCII_RE=$'[\x80-\xff]'
-money_paths() { grep -azEi -e "$MONEY_RE" -e "$NONASCII_RE" | tr '\0' '\n'; }
+# v3.9 (#858; a NAMED LOOSENING, AGENTS.md "Review tiers (R-T)"): money_test_only drops ONE shape from the money set: a web/package test file
+# (MONEY_TEST_FILE_RE, case-sensitive) whose only MONEY_RE match is the word MONEY_TEST_WORD ("retry") in its basename, whose basename does not
+# also name a job (MONEY_TEST_KEEP_RE: job retry is re-admission, money since #406, e.g. job-retry.test.mjs stays money) and that is ASCII.
+# Any other changed money path still makes the PR money. Worker tests (apps/worker/) are never excluded.
+MONEY_TEST_FILE_RE='^(apps/web|packages/[^/]+)/([^/]+/)*[^/]+\.(test|spec)\.[cm]?[jt]sx?$'
+MONEY_TEST_WORD='retry'
+MONEY_TEST_KEEP_RE='job'
+# money_test_only <path>: rc 0 iff the path is that excluded shape (not money); rc 1 otherwise (money if it matched MONEY_RE).
+money_test_only() {
+  local p=$1 d b
+  printf '%s' "$p" | grep -aqzE "$MONEY_TEST_FILE_RE" || return 1
+  printf '%s' "$p" | grep -aqz "$NONASCII_RE" && return 1
+  d=${p%/*}; b=${p##*/}
+  printf '%s' "$b" | grep -aqziE "$MONEY_TEST_WORD" || return 1
+  printf '%s' "$b" | grep -aqziE "$MONEY_TEST_KEEP_RE" && return 1
+  b=$(printf '%s' "$b" | sed -E "s/$MONEY_TEST_WORD//gI") || return 1
+  ! printf '%s/%s' "$d" "$b" | grep -aqziE "$MONEY_RE"
+}
+# money_test_drop: stdin/stdout NUL-separated paths; drops the money_test_only shape.
+money_test_drop() { local p; while IFS= read -r -d '' p; do money_test_only "$p" || printf '%s\0' "$p"; done; }
+money_paths() { grep -azEi -e "$MONEY_RE" -e "$NONASCII_RE" | money_test_drop | tr '\0' '\n'; }
 # money_meta <pr-json>: prints 1 if the title has [billing] (jq; the needs-jon-approval label is protected, NOT money), else 0. rc 1 on any parse problem.
 money_meta() {
   local o

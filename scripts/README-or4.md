@@ -14,7 +14,9 @@ loosening changes are HELD for Jon (AGENTS.md M-8). When in doubt whether a chan
 | v3.5.1 | main | unchanged from v3.5 | **tightening only** (#391, #393): strict `DRY_RUN`/`ALLOW_BEHIND`; PUT `sha=<head>` and pre-PUT main-moved tests; gate text names the `JON_ROW` ledger row |
 | v3.6 | main | unchanged | **tightening only** (D-7, #396): money class (marker >= 93 + `SCORES:` line 2); protected needs two review files; one `VERDICT:` line per review; `LC_ALL=C`; merge-tail fails closed |
 | v3.6.1 | main | unchanged | **tightening only** (#406): wider `MONEY_RE` (250 -> 337 of the 1352 files tracked at 596371c; re-measured for #430 at f9f92f3: 342 of 1388 match v3.6.2's `MONEY_RE`); any non-ASCII path = money; `VERDICT:`/`SCORES:` counted case-insensitively and when indented |
-| **v3.6.2** | **main** (#427; #430 residue) | unchanged | **tightening only** (#413): `MONEY_RE` += `library-server`, `emails/dispatch`, `jobs/[id]/page.tsx`; reworded markers (`**VERDICT: FAIL**`, `> VERDICT:`, NBSP) count as VERDICT/SCORES lines; mutant-killing tests; #430: `SCORES (final): 40` counts, CRLF line numbers |
+| v3.6.2 | main (#427; #430 residue) | unchanged | **tightening only** (#413): `MONEY_RE` += `library-server`, `emails/dispatch`, `jobs/[id]/page.tsx`; reworded markers (`**VERDICT: FAIL**`, `> VERDICT:`, NBSP) count as VERDICT/SCORES lines; mutant-killing tests; #430: `SCORES (final): 40` counts, CRLF line numbers |
+| v3.7, v3.8 | main | v3.8: queue mode only | merge queue enqueue mode (see the script header) |
+| **v3.9** | **main** (review tiers) | unchanged | **named loosening, one shape** (#858): `money_paths` drops an ASCII web/package test file whose only money word is `retry` in its basename (not `job`); see "v3.9" below |
 
 The orchestrator's merge gate. It squash-merges a PR **only** if every check below
 passes; otherwise it prints each `FAIL:` line and exits 1 without merging. It is
@@ -131,6 +133,16 @@ The script fetches into the main clone at `/home/claude/stem-loops`.
 - Checked against every real review file on disk before review (the 20 review comments on #409, #410, #411, #426, #427, #428): counts identical to v3.6.2 on `v3/main`,
   and no line in `git ls-files` at f9f92f3 is newly counted.
 
+## v3.9 (named loosening of the money class, one shape; REVIEW-TIERS-PLAN T8, #858)
+
+- `money_paths` (and so the money class, and session-merge.sh's review tier) no longer counts a path that is ALL of: ASCII; an `apps/web/**` or
+  `packages/<p>/**` test file named `*.test.*` / `*.spec.*` (`MONEY_TEST_FILE_RE`, case-sensitive); `retry` in its basename
+  (`MONEY_TEST_WORD`, any case); no `job` in its basename (`MONEY_TEST_KEEP_RE`: job retry is re-admission, money since #406); and no
+  other `MONEY_RE` match once `retry` is removed from the basename. Example: #858's `apps/web/test/player-retry-focus.test.mjs`.
+- Still money: `job-retry*.test.mjs`, `toolform-retry-reuses-job.test.mjs`, `refund-retry.test.mjs`, `apps/web/test/retry/x.test.ts` (the word is
+  in a directory), worker tests (`apps/worker/tests/test_retry.py`), `j13-retry.mjs` (not `*.test.*`), and every other money path of the PR.
+- Table test: `scripts/test_review_tiers.py` `MoneyExclusion858`.
+
 ## Behind guard and `ALLOW_BEHIND` (v3.5)
 
 Jon turned off "require branches up to date" on ruleset 26478884 (2026-11-23 16:34 Vancouver, LEDGER-19A rows 63/65), so
@@ -218,11 +230,27 @@ from `origin/v3/main`, runs `DRY_RUN=1` first, posts both reviews + the dry run 
 It adds **no merge route** and loosens no gate check: every merge still goes through `or4-merge.sh`. Orchestrators only; run in the foreground.
 
 ```sh
-SESSION_TAG=23A scripts/session-merge.sh <pr> <reviewed_sha_full> <review-1.md> <review-2.md>   # two different review files (A1)
+SESSION_TAG=23A scripts/session-merge.sh <pr> <reviewed_sha_full> <review-1.md> [<review-2.md>] # v2.5: one file for review tier 1/2, two for tier 3
 SESSION_TAG=23B scripts/session-merge.sh ack <comment-id>...                                   # post one "ACK 23B <id>,<id>" line on #414
 SESSION_TAG=23A scripts/session-merge.sh prepare <pr> <reviewed_sha_full>                        # v2.0: update-branch + PR CI, no claim
 SESSION_TAG=23A scripts/session-merge.sh watch <sha_full>                                        # v2.0: record a commit's main CI (MAINCI)
 ```
+
+**v2.5 (27A, AGENTS.md "Review tiers (R-T)"): review count by tier + MODELS receipts.** Tiers 1-2 with one review file are the
+**intended loosening** (named); everything for tier 3 is tightening only.
+
+| | until v2.4 | v2.5 |
+|---|---|---|
+| Review files | always two (`<review-1> <review-2>`) | tier 1/2: one or two; tier 3: two, one file → **exit 20** before the claim (nothing posted), or after the pre-gate re-read (RELEASEd) |
+| Tier | (none) | `review_tier`, fail closed = 3. **3:** worker class (`WORKER_RE` or unclassified), `PROTECTED_RE` (scripts/**, .github/**, AGENTS.md, migrations, auth, ...), money (`money_paths` of the sibling `or4-merge.sh`), `MONEY` set and not `0`, label `needs-jon-approval`, `[billing]` title, empty list, gate library missing. **1:** every path docs / markdown / CSS / image / test file (`TIER1_RE`). **2:** the rest. Paths = filename + previous_filename of the complete listing; title/labels read only for a one-file run (read error = 3) |
+| Receipts | (none) | one line `MODELS: reviewer <fable\|sonnet\|opus> author <fable\|sonnet\|opus\|haiku> run <id>` (id `[A-Za-z0-9][A-Za-z0-9._:/-]{3,79}`); no other line may begin (after any non-letters, any case) with `models` + colon. **Exit 21** (before the claim): missing (when required), malformed or repeated, reviewer haiku, reviewer = author family, two files with the same reviewer family, different authors or the same run id |
+| When receipts apply | — | from `GATE_RECEIPTS_FROM` (CONFIG, 2026-12-16T00:00Z) for every file; before it for any one-file run or when any file has a MODELS line. Review files written before this change have no MODELS line: two such files still pass until that time |
+| Gate call | `or4-merge.sh <pr> <r1> <sha> <r2>` | the 4th argument only when given (or4 still demands two for protected/money); one review + the dry run posted on the PR |
+
+`SM_LIB=1` sources only the tier/receipt functions (tests); executed with it the script exits 2. Tests: `scripts/test_review_tiers.py`
+(acceptance matrix: tier 1/2/3 × 0/1/2 files × good / same-family / haiku / duplicate run id / missing MODELS, end to end; tier, receipt and
+#858 tables; wiring), in the CI "Script unit tests" named-file list. Not enforced by the gate (process, AGENTS.md R-T): Fable first for tier 3,
+the ≥ 93 + SCORES bar for non-money tier 3, the round structure and the frozen mutant list.
 
 **v2.0 (25A, Jon LEDGER-25A row 83, M7): background main-CI watch + pipelined prepare.**
 
@@ -301,7 +329,8 @@ SESSION_TAG=25A scripts/session-merge.sh 602 <sha602> r1.md r2.md      # short c
   (`watch` / fg; stop all merges, M-5) · 10 main CI unknown (`watch` / fg, or the background watch could not start: run `watch` by hand) ·
   11 #414 / v3/main head unreadable or a #414 post failed · 12 merged but RELEASE post failed (post by hand) · 13 unread #414 note ·
   **14** v3/main head CI not complete+green at the merge step, REDFIX head red but not complete, or v3/main moved before the real gate (RELEASEd, not merged; re-run) · **15** v3/main RED (claim refused, or
-  merge step refused after RELEASE): STOP ALL MERGES (M-5); only the fix/revert PR runs, with `REDFIX`.
+  merge step refused after RELEASE): STOP ALL MERGES (M-5); only the fix/revert PR runs, with `REDFIX`. · 16–19 queue mode (script header) ·
+  **20** (v2.5) review tier 3 with one review file · **21** (v2.5) MODELS receipts refused.
 - #414 pages are written to files, never argv; every #414 post reads back after an error before retrying (no double CLAIM/RELEASE/ACK);
   a trap RELEASEs the claim on any exit (not on kill -9 or a restart: release by hand).
 - Tests: `python3 -m pytest scripts/test_session_merge.py -q` (offline; `gh`, `date`, `sleep` stubbed via PATH; claims at any time for A and B,

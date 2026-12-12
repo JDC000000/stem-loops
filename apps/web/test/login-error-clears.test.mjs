@@ -281,6 +281,24 @@ test('#887 a late failed-link error after a clean retry carries no stale Sign in
   }
 });
 
+test('#887 the old error is gone while the unedited retry is still in flight', async () => {
+  let release; let n = 0;
+  globalThis.__loginStub = { password: () => (n++ === 0 ? Promise.resolve({ data: null, error: BAD_CREDS })
+    : new Promise((r) => { release = () => r({ data: null, error: BAD_CREDS }); })) };
+  try {
+    await withDom(async (dom) => {
+      await dom.mount(React.createElement(Form, {}));
+      await fillSignIn(dom);
+      await submitForm(dom);
+      assert.deepEqual(alerts(dom), [AUTH_BAD_CREDENTIALS], 'harness: the first attempt shows its error');
+      await submitForm(dom);
+      assert.deepEqual(alerts(dom), [], 'the old error is still on screen while the retry is in flight');
+      await dom.act(async () => { release(); await tick(); });
+      assert.deepEqual(alerts(dom), [AUTH_BAD_CREDENTIALS]);
+    });
+  } finally { delete globalThis.__loginStub; }
+});
+
 test('#887 the one-time link without an email asks for it and sends nothing', async () => {
   let sent = 0;
   globalThis.__loginStub = { otp: async () => { sent += 1; return { error: null }; } };

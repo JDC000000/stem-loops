@@ -89,6 +89,7 @@ test('a successful submit posts the password then navigates to exactly /account?
   assert.deepEqual(r.assigned, ['/account?flash=password_updated']);
   assert.equal(r.alert, null);
   assert.match(r.status, /Password updated/);
+  assert.deepEqual(r.button, { text: 'Saved', disabled: true });
 });
 
 test('a non-ok response shows its message and does not navigate', async () => {
@@ -225,6 +226,35 @@ test('#887 while the request is in flight the button says Saving and is disabled
   });
   assert.deepEqual(out.during, { text: 'Saving…', disabled: true });
   assert.deepEqual(out.after, { text: 'Set new password', disabled: false });
+});
+
+test('#887 the old error is gone while the unedited retry is still in flight', async () => {
+  let release; let n = 0;
+  const out = { first: null, during: null };
+  await withDom(async (dom) => {
+    Object.defineProperty(dom.window.location, 'assign', { configurable: true, value: () => {} });
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = () => (n++ === 0
+      ? Promise.resolve({ ok: false, status: 400, json: async () => ({ message: 'Link expired.' }) })
+      : new Promise((r) => { release = () => r({ ok: false, status: 400, json: async () => ({ message: 'Link expired.' }) }); }));
+    try {
+      await dom.mount(React.createElement(Form));
+      const [pw, cf] = dom.findAll('input[type="password"]');
+      await dom.act(async () => { setNativeValue(pw, GOOD); setNativeValue(cf, GOOD); });
+      const submit = () => dom.act(async () => {
+        dom.find('form').dispatchEvent(new dom.window.Event('submit', { bubbles: true, cancelable: true }));
+      });
+      await submit();
+      out.first = dom.findAll('[role="alert"]').map((x) => x.textContent);
+      await submit();
+      out.during = dom.findAll('[role="alert"]').map((x) => x.textContent);
+      await dom.act(async () => { release(); });
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  });
+  assert.deepEqual(out.first, ['Link expired.'], 'harness: the first try shows its error');
+  assert.deepEqual(out.during, [], 'the old error is still on screen while the retry is in flight');
 });
 
 /** Mount FlashBanner at `url`; returns what shows and what replaceState was told. */

@@ -248,6 +248,39 @@ test('#887 only a password sign-in offers Resend confirmation: a one-time link r
   }
 });
 
+test('#887 a late failed-link error after a clean retry carries no stale Sign in offer', async () => {
+  // The QW-6 effect sets its error after an awaited getSession(), outside run(): only run()'s own
+  // setOfferSignIn(false) can have cleared the Sign in link by then.
+  let releaseSession;
+  globalThis.__loginStub = { session: () => new Promise((r) => { releaseSession = () => r(null); }) };
+  const replies = [
+    { ok: false, status: 200, json: async () => ({ ok: false, error: SERVER, sign_in: true }) },
+    { ok: true, status: 200, json: async () => ({ ok: true, needs_confirmation: true }) },
+  ];
+  let n = 0;
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async () => replies[Math.min(n++, replies.length - 1)];
+  try {
+    await withDom(async (dom) => {
+      await dom.mount(React.createElement(Form, { initialMode: 'signup' }));
+      await dom.act(async () => { typeInto(dom.find('input[type="email"]'), 'jon@example.com'); });
+      await dom.act(async () => { typeInto(dom.find('input[autocomplete="new-password"]'), 'correct-horse-9'); });
+      await submitForm(dom);
+      assert.deepEqual(alerts(dom), [SERVER], 'harness: the first attempt shows its error');
+      assert.ok(dom.find('[data-testid="signup-sign-in"]'), 'harness: with its Sign in link');
+      await submitForm(dom);
+      assert.deepEqual(alerts(dom), [], 'harness: the unedited retry cleared the error');
+      assert.equal(n, 2, 'harness: both attempts reached the server');
+      await dom.act(async () => { releaseSession(); for (let i = 0; i < 4; i++) await tick(); });
+      assert.deepEqual(alerts(dom), [LOGIN_ERROR_COPY.auth_signin_link_failed], 'harness: the late link-failed error is shown');
+      assert.equal(dom.find('[data-testid="signup-sign-in"]'), null, 'stale Sign in offer shown beside link-failed error');
+    }, { url: LINK_URL });
+  } finally {
+    globalThis.fetch = realFetch;
+    delete globalThis.__loginStub;
+  }
+});
+
 test('#887 the one-time link without an email asks for it and sends nothing', async () => {
   let sent = 0;
   globalThis.__loginStub = { otp: async () => { sent += 1; return { error: null }; } };

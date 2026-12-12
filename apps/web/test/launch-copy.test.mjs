@@ -118,11 +118,12 @@ test('terms D6: the return day is named in every switch state, with no figure, a
     const page = await renderPage(TERMS, { env });
     const tag = `terms ${JSON.stringify(env)}`;
     assertSays(assert, page, 'The higher Free limit set for the beta ends on 26 December 2026; from then the Free limit is the standard one shown on the pricing page.', tag);
-    assert.doesNotMatch(page.textSpaced, /2026-12-14|14 December/, 'the old D6 default is gone');
+    // The old D6 default was 2026-12-14; the only 14 December left is the 'Last updated' day (launch moved to it).
+    assert.doesNotMatch(page.textSpaced.replace('Last updated 14 December 2026', ''), /2026-12-14|14 December/, 'the old D6 default is gone');
     assert.match(page.html, /data-testid="terms-free-quota-notice"/, tag);
-    // Paid launch moved to Sat 2026-12-12 (was Fri 2026-12-11).
-    assertSays(assert, page, 'Last updated 12 December 2026', tag);
-    assert.doesNotMatch(page.textSpaced, /1[01] December 2026/, tag);
+    // Paid launch moved to Mon 2026-12-14 (was Fri 2026-12-11, then Sat 2026-12-12).
+    assertSays(assert, page, 'Last updated 14 December 2026', tag);
+    assert.doesNotMatch(page.textSpaced, /1[12] December 2026/, tag);
   }
   assert.match(read(`src/${TERMS}`), /back on 2026-12-26/, 'the source note records the D6 day');
   assert.doesNotMatch(read(`src/${TERMS}`), /2026-12-14/);

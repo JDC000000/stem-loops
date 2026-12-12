@@ -339,7 +339,7 @@ test('terms (D11): no "job" and no song/job IDs in the rendered text or metadata
       'That is the Free plan, and every song started without an account.',
       'a stripped-down shell of any song that charged a credit, so purchases stay accounted for;',
       'Every other song is deleted outright.',
-      'Last updated 12 December 2026',
+      'Last updated 14 December 2026',
     ]) assertSays(assert, page, s, tag);
   }
 });

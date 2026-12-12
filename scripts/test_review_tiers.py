@@ -107,7 +107,14 @@ class TierTable(unittest.TestCase):
               "apps/web/src/lib/app-url.ts", "apps/web/src/lib/youtube-url.ts", "apps/web/.eslintrc.json", "apps/web/eslint.config.mjs",
               "apps/web/tsconfig.json", "packages/types/tsconfig.json", "tsconfig.base.json", "apps/training/pyproject.toml",
               "packages/types/scripts/codegen.mjs", "packages/types/scripts/codegen.py", "apps/web/sentry.edge.config.ts",
-              "apps/web/sentry.server.config.ts", "apps/web/src/lib/sentry-options.ts"]
+              "apps/web/sentry.server.config.ts", "apps/web/src/lib/sentry-options.ts",
+              # R3 fable: extension, depth and anchor breadth of the R2 alternatives
+              "apps/web/src/lib/x-server.tsx", "apps/web/src/lib/x-server.mjs", "apps/web/src/lib/x-server.cjs",
+              "app-url.ts", "packages/ui/src/youtube-url.tsx", "apps/web/src/lib/app-url.mjs",
+              "apps/web/src/app/api/history/verify.ts", "apps/web/src/app/api/demos/route.js", "apps/web/src/app/api/README.txt",
+              ".eslintrc.cjs", "eslint.config.js", "pyproject.toml", "packages/types/scripts/lib/x.sh",
+              "apps/web/sentry.client.options.ts", "sentry.server.config.mjs", "packages/ui/sentry.client.config.js",
+              "apps/web/src/sentry-options/index.ts"]
 
     def tier(self, paths, labels="", title="", env=None):
         f = Files().paths(paths)

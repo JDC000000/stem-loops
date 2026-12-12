@@ -467,7 +467,7 @@ jobs:
         # chord_chip_path_gate 22, ci_green_gate 91, or4_merge 104, settings_deny 11).
         # PR-MQ1 (s26a): floor 441 = 446 tests on this branch at 2026-12-05 minus 5 (test_ci_merge_group 11).
         # #845 / PR #847 R1 (s26a): floor 509 = 514 tests on this branch at 2026-12-07 minus 5 (test_ci_apt_bounded 17).
-        # Review tiers (s27a, session-merge v2.5): floor 585 = 590 tests on this branch at 2026-12-11 minus 5 (test_review_tiers 19).
+        # Review tiers (s27a, session-merge v2.5): floor 585 = 590 tests on this branch at 2026-12-11 minus 5 (test_review_tiers 20).
         # 5 -> 10 min (session-merge v2.1, Jon LEDGER-25A row 83 covers ci.yml): unittest discover also runs
         # scripts/test_session_merge.py (~124 offline tests incl. full 121-poll CI-watch timeouts), which hit 5 min.
         # 10 -> 20 min (s27a, F-G10 ~2-3x the slowest recent run): last 5 v3/main push runs at 2026-12-12 took

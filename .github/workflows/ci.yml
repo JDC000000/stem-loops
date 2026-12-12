@@ -421,7 +421,9 @@ jobs:
     # needed on this job.
     name: "Python syntax (compileall) + repo-wide merge markers"
     runs-on: ubuntu-latest
-    timeout-minutes: 15  # F-G10 (s25a): ~3x+ the slowest recent v3/main run of this job
+    # F-G10 (s25a): ~3x+ the slowest recent v3/main run of this job. s27a: 15 -> 25 (+10, same as the
+    # Script unit tests step below, whose 20 min alone would otherwise exceed the old 15 min job cap).
+    timeout-minutes: 25
     permissions:
       contents: read
     steps:
@@ -467,7 +469,10 @@ jobs:
         # #845 / PR #847 R1 (s26a): floor 509 = 514 tests on this branch at 2026-12-07 minus 5 (test_ci_apt_bounded 17).
         # 5 -> 10 min (session-merge v2.1, Jon LEDGER-25A row 83 covers ci.yml): unittest discover also runs
         # scripts/test_session_merge.py (~124 offline tests incl. full 121-poll CI-watch timeouts), which hit 5 min.
-        timeout-minutes: 10
+        # 10 -> 20 min (s27a, F-G10 ~2-3x the slowest recent run): last 5 v3/main push runs at 2026-12-12 took
+        # 5m36s, 8m14s, 7m38s, 5m51s, 8m44s (8m12s on 12-11); slowest 8m44s x ~2.3 = 20. A step timeout on
+        # v3/main turns main red and stops every merge.
+        timeout-minutes: 20
         run: |
           set -euo pipefail
           for f in scripts/test_or4_merge.py scripts/test_chord_chip_path_gate.py \

@@ -1,0 +1,47 @@
+name: Protocol expiry
+
+# Merge-protocol expiry alert (session 27A, AGENTIC-ADOPTION-PLAN rank 6; Jon chose option (a)).
+# scripts/session-merge.sh refuses every orchestrator merge (exit 3) from its PROTOCOL_VALID_TO on. This workflow reads that value
+# with scripts/check_protocol_expiry.py, with no live session needed:
+#   >= 7 days left: OK · < 7 days: ::warning:: · < 2 days, past, missing, repeated or unparseable: ::error:: (the check step fails).
+# NOT a required status check (the v3/main ruleset is Jon's). It has no merge_group trigger, because it produces no required context.
+# NOTE (R1, 27A decision): this alert must never block merges, deploys or other PRs. session-merge.sh (main-CI gate) and deploy.yml's
+# green gate treat any red check-run on the v3/main head as RED, and every open PR would get a red check too. So the check step has
+# continue-on-error on schedule and pull_request: the ::warning::/::error:: annotation still shows on the run, but the check-run stays
+# green. Only workflow_dispatch fails loudly (a red run you asked for). The unit-test step has no continue-on-error.
+# A failed workflow_dispatch on v3/main is a red check-run on the head: merges and deploys stop until the next scheduled run
+# (or REDFIX). Dispatch from another branch to check without that effect.
+# Cost: a green scheduled run notifies nobody. A stronger notification (opening an issue, needs issues: write) is Jon's decision.
+# Read-only: contents: read, no secrets, checkout keeps no credentials, stdlib Python only.
+
+on:
+  schedule:
+    - cron: "0 15 * * *"   # daily 15:00Z = 08:00 Vancouver (UTC−7); runs on the default branch, v3/main
+  workflow_dispatch:
+  pull_request:
+    branches: [v3/main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: protocol-expiry-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  protocol-expiry:
+    name: "Protocol expiry (session-merge.sh PROTOCOL_VALID_TO)"
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Unit tests (scripts/test_check_protocol_expiry.py)
+        run: python3 -I scripts/test_check_protocol_expiry.py -v
+      - name: Check PROTOCOL_VALID_TO (warn < 7 days, fail < 2 days)
+        # never a red check-run on schedule / pull_request (see NOTE above); workflow_dispatch fails loudly
+        continue-on-error: ${{ github.event_name != 'workflow_dispatch' }}
+        run: python3 -I scripts/check_protocol_expiry.py --file scripts/session-merge.sh

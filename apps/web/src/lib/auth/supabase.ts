@@ -152,23 +152,50 @@ export async function createServerClient(
  * Returns `null` on any auth error (no cookie, expired session not
  * refreshable, user deleted from Supabase, token signature invalid).
  * Callers that need to distinguish "logged out" from "server down"
- * should build a different helper — for the common path "who is this
- * request?" the answer is simply absent.
+ * use `lookupUser()` below — for the common path "who is this request?"
+ * the answer is simply absent.
  */
 export async function getUser(): Promise<AuthenticatedUser | null> {
+  const found = await lookupUser();
+  return found.status === 'signed_in' ? found.user : null;
+}
+
+/**
+ * The same verified lookup as `getUser()`, but it keeps "nobody is signed in"
+ * apart from "Supabase Auth answered with an error" (issue #799):
+ *   • `signed_in`  — a verified user (same shape and rules as `getUser()`).
+ *   • `signed_out` — no session: supabase-js reports `AuthSessionMissingError`
+ *     (no auth cookie, or a session that no longer exists), or no error and no
+ *     user, or a verified user with no email (unsupported, as in `getUser()`).
+ *   • `auth_error` — any OTHER error (Auth server down or rate limited, an
+ *     invalid or expired token that could not be refreshed, ...). Who the
+ *     caller is stays UNKNOWN: they may well be signed in.
+ * A thrown error (e.g. missing env) still throws.
+ */
+export type UserLookup =
+  | { status: 'signed_in'; user: AuthenticatedUser }
+  | { status: 'signed_out' }
+  | { status: 'auth_error' };
+
+export async function lookupUser(): Promise<UserLookup> {
   const supabase = await createServerClient();
   const { data, error } = await supabase.auth.getUser();
-  if (error || !data?.user) return null;
+  if (error) {
+    // Matched by name, as supabase-js's own isAuthSessionMissingError does.
+    return error.name === 'AuthSessionMissingError' ? { status: 'signed_out' } : { status: 'auth_error' };
+  }
+  if (!data?.user) return { status: 'signed_out' };
   const { id, email, user_metadata } = data.user;
   // email is nullable in supabase-js's type (phone-only signup), but every
   // sign-in method in our TSD is email-based — treat a missing email as
   // "no verified identity" and refuse.
-  if (!email) return null;
+  if (!email) return { status: 'signed_out' };
   const raw = (user_metadata ?? {}) as Record<string, unknown>;
   const name = typeof raw.name === 'string' ? raw.name : undefined;
   const fullName = typeof raw.full_name === 'string' ? raw.full_name : undefined;
   const display_name = name ?? fullName;
-  return display_name ? { user_id: id, email, display_name } : { user_id: id, email };
+  const user: AuthenticatedUser = display_name ? { user_id: id, email, display_name } : { user_id: id, email };
+  return { status: 'signed_in', user };
 }
 
 /**

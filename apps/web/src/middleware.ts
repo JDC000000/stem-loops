@@ -194,7 +194,24 @@ export const SIGNOUT_PATH = '/api/auth/signout';
 
 // ──────────────────────── admin gate (/admin) ────────────────────────
 
-const underAdmin = (p: string): boolean => p === '/admin' || p.startsWith('/admin/');
+/**
+ * Case-insensitive (#824): Next 14.2's own router matches case-sensitively, so `/Admin/kpi` is a
+ * plain 404 there, but Vercel's edge router is not pinned by any test here. Gating every case
+ * spelling costs a non-admin nothing (a 404 either way) and keeps gate 1 in front of gate 2.
+ */
+const underAdmin = (p: string): boolean => {
+  const l = p.toLowerCase();
+  return l === '/admin' || l.startsWith('/admin/');
+};
+
+/**
+ * Fallback when `decodeURIComponent` throws (a malformed or non-UTF-8 escape somewhere in the
+ * path): decode only the ASCII escapes (%00-%7F), which never throw, and leave every other `%`
+ * as it is. Every character of `/admin`, `/`, `\` and `.` is ASCII, so this reading still finds
+ * any admin spelling hidden next to a malformed escape (#824).
+ */
+const decodeAsciiEscapes = (p: string): string =>
+  p.replace(/%[0-7][0-9a-fA-F]/g, (m) => String.fromCharCode(parseInt(m.slice(1), 16)));
 
 /** `p` with `\` read as `/`, empty and `.` segments dropped and `..` applied (never above `/`). */
 function squashPath(p: string): string {
@@ -212,10 +229,11 @@ function squashPath(p: string): string {
  * the way a router might read it (#603 R8, fable S1): the request path is percent-decoded until it
  * stops changing, at most ADMIN_DECODE_ROUNDS times, and at each step tested after `squashPath`. Next's
  * production router looks a path up again after `decodeURIComponent` when the raw form matches no
- * route, so `/%61dmin/kpi`, `/admin%2Fkpi` and `/%2Fadmin/kpi` must hit this gate too. A path
- * whose FIRST decoding throws (malformed escapes) is treated as an admin path (denied: a missing
- * path for non-admins); if only a later decoding throws, the readings so far decide. Matching is
- * case-sensitive, as Next's routes are. This runs before auth on every matched path, so the
+ * route, so `/%61dmin/kpi`, `/admin%2Fkpi` and `/%2Fadmin/kpi` must hit this gate too. When a
+ * decoding throws (malformed escapes, e.g. `/jobs/100%` or `/demo/caf%E9`), that round decodes
+ * the ASCII escapes only (`decodeAsciiEscapes`), so a malformed path is gated only if it reads as
+ * /admin, and other malformed paths get Next's own answer for everyone (#824). Matching ignores
+ * case (see `underAdmin`). This runs before auth on every matched path, so the
  * rounds are capped (#603 R2, fable: unbounded nesting was quadratic): a path that still changes
  * on the decoding after the last round is treated as an admin path (denied), never as cleared.
  */
@@ -228,7 +246,7 @@ export function isAdminPath(pathname: string): boolean {
     try {
       next = decodeURIComponent(p);
     } catch {
-      return p === pathname;
+      next = decodeAsciiEscapes(p);
     }
     if (next === p) return false;
     if (round === ADMIN_DECODE_ROUNDS) return true;

@@ -48,7 +48,7 @@ from .chord_source import (
     ChordSubmitUnanswered,
     ChordSubmitUncertain,
 )
-from .classifier.energy_classifier import classify_energy
+from .classifier.energy_classifier import classify_energy, segment_rms
 from .classifier.section_labeler import label_sections
 from .cleanup import PURGED_MARKER, RETAINED_UNTIL_SQL
 from .downloader import download_audio
@@ -537,8 +537,9 @@ def _insert_loop(row: tuple) -> None:
         c.execute(
             """
             INSERT INTO loops(id, job_id, stem, section_label, energy_class, start_sec, end_sec,
-                start_bar, bar_count, bpm, musical_key, r2_key, filename, duration_ms, waveform_peaks)
-            VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+                start_bar, bar_count, bpm, musical_key, r2_key, filename, duration_ms, waveform_peaks,
+                section_confidence)
+            VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
             ON CONFLICT(job_id, r2_key) DO NOTHING
             """,
             row,
@@ -633,9 +634,16 @@ def extract_and_tag(job_id, stem_paths, requested_stems, bars, sr=44100):
         return [], tags, {}, {}
     _update_job_tags(job_id, tags)
     segs = sorted({(loop["start_sec"], loop["end_sec"]) for loop in loops})
+    rms = segment_rms(y_ref, sr, segs)
     energies = classify_energy(y_ref, sr, segs)
-    sections = label_sections(segs, energies)
-    seg_label = dict(zip(segs, sections, strict=False))
+    sections = label_sections(segs, energies, rms)
+    seg_label = {seg: lbl for seg, (lbl, _) in zip(segs, sections, strict=False)}
+    # D16 phase A: each loop carries its section's confidence (0..1) on its own dict,
+    # which record_loops writes to loops.section_confidence (migration 047). On the loop
+    # rather than a fifth return value so every caller and test double keeps its shape.
+    seg_conf = {seg: conf for seg, (_, conf) in zip(segs, sections, strict=False)}
+    for loop in loops:
+        loop["section_confidence"] = seg_conf.get((loop["start_sec"], loop["end_sec"]))
     seg_energy = dict(zip(segs, energies, strict=False))
     return loops, tags, seg_label, seg_energy
 
@@ -718,6 +726,8 @@ def record_loops(job_id, loops, tags, seg_label, seg_energy, bars, title=None) -
                 fname,
                 _loop_duration_ms(loop, bars * bar, nominal_ms),
                 None,  # waveform_peaks — produced by the cut, not by the description
+                # D16 phase A (migration 047): NULL when nothing scored the label.
+                loop.get("section_confidence"),
             )
         )
         n += 1

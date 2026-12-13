@@ -20,7 +20,7 @@
  * harness: effects and real pointer events cannot run under node:test.
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { type Ref, useCallback, useEffect, useRef, useState } from 'react';
 import type { TransportProps, TransportStatus } from '@/lib/play/types';
 import s from './Transport.module.css';
 
@@ -263,6 +263,8 @@ export interface PlayerTransportProps extends TransportProps {
     readonly onOpen: () => void;
     readonly buttonRef?: (el: HTMLButtonElement | null) => void;
   } | null;
+  /** #814: receives the Play button, so the player can focus it without a document-wide query. */
+  readonly playButtonRef?: Ref<HTMLButtonElement>;
   /** Phase C C1: "90%" / "75%" when slowed down; null or absent at 100% (no pill). */
   readonly speedLabel?: string | null;
 }
@@ -300,6 +302,7 @@ export function Transport({
   loopState = 'disabled',
   onToggleLoop,
   mix = null,
+  playButtonRef,
   speedLabel = null,
   audioBlocked = false,
 }: PlayerTransportProps) {
@@ -503,6 +506,7 @@ export function Transport({
         <button
           type="button"
           className={s.play}
+          ref={playButtonRef}
           onClick={onButton}
           disabled={aff.action === null}
           aria-label={aff.buttonLabel}

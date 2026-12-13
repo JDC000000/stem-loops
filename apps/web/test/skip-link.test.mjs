@@ -1,7 +1,7 @@
 // #745: a "Skip to content" button on every page that renders the top bar.
 // Verified in happy-dom and static render only, not in a browser.
 import { test } from 'node:test';
-import assert from 'node:assert/strict';
+import assert from './helpers/dom-assert.mjs';
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';

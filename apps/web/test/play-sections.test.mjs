@@ -8,7 +8,7 @@
 // returns. That proves the handlers emit the right regions; it is NOT a browser
 // test (no real focus, click or CSS), and says so.
 import { test } from 'node:test';
-import assert from 'node:assert/strict';
+import assert from './helpers/dom-assert.mjs';
 import { readFileSync, writeFileSync, mkdirSync, mkdtempSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';

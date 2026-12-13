@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from tests.db_guard import refuse_unless_local
+from tests.dep_guard import pinned_sentry_sdk  # noqa: F401  (fixture, #888)
 
 
 @pytest.fixture(autouse=True)

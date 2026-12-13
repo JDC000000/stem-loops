@@ -1,6 +1,6 @@
 // J9 — Slice 2a: a SIGNED-OUT visitor plays a demo song (design v1.5 P3.1, P4; DB-12a).
 //
-//   home → the live demo poster (no network until the tap) → Play along → the real player
+//   home → the live demo poster (no network until the tap) → Play the demo → the real player
 //   → Play → chords visible → tap a section → it jumps there → hold it → it loops
 //   → back to home  (D4, 2026-11-21: tap = jump, long-press = loop)
 //
@@ -115,7 +115,9 @@ async function ahHa(j, demoId, vp) {
     if (j.check(`${tag}: the section strip has sections`, n > 0, `${n} chips`)) {
       const target = chips.nth(Math.min(2, n - 1));
       const chipText = (await target.innerText()).replace(/\s+/g, ' ');
-      j.check(`${tag}: sections have neutral names ("Part N · m:ss")`, /^Part \d+( ·)? \d+:\d\d$/.test(chipText), `"${chipText}"`);
+      // D16 phase B: a section the worker is sure of is named ("Chorus · 1:50"), the rest "Part N";
+      // #886: a name that repeats in the song is numbered ("Chorus 2 · 2:40").
+      j.check(`${tag}: sections have names ("Part N · m:ss", or a reliable "Chorus · m:ss" / "Chorus 2 · m:ss")`, /^(Part \d+|(Intro|Verse|Chorus|Bridge|Outro)( \d+)?)( ·)? \d+:\d\d$/.test(chipText), `"${chipText}"`);
       // TAP = jump there and play; nothing loops.
       await target.tap();
       await sleep(600);

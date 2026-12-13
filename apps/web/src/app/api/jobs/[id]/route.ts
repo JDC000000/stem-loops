@@ -103,7 +103,7 @@ export async function GET(request: NextRequest, { params }: { params: { id: stri
     });
 
     const loopsRes = await db.query(
-      `SELECT id, job_id, stem, section_label, energy_class, start_sec, end_sec, start_bar,
+      `SELECT id, job_id, stem, section_label, section_confidence, energy_class, start_sec, end_sec, start_bar,
               bar_count, bpm, musical_key, r2_key, filename, duration_ms, waveform_peaks,
               cut_at, created_at
        FROM loops WHERE job_id = $1 ORDER BY stem, start_sec`,
@@ -116,7 +116,7 @@ export async function GET(request: NextRequest, { params }: { params: { id: stri
     // so signing it would hand the client a URL that 404s, which the UI cannot
     // tell from an expired job. An uncut row therefore carries `signed_url: null`
     // and nothing else about it changes — the play-along player reads only
-    // `section_label` / `start_sec` / `end_sec` (lib/play/sections.ts) and is
+    // `section_label` / `section_confidence` / `start_sec` / `end_sec` (lib/play/sections.ts) and is
     // served in full by an uncut row.
     // ONE source of truth for the key (Phase A, J3). Loop rows copy the job's
     // key when the worker writes them (pipeline.record_loops), so a loop row

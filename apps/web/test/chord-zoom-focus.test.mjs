@@ -14,7 +14,7 @@
 // element becomes disabled", so the focus assertions pin the cause (the element is not
 // natively disabled and stays the active element), not a browser's behaviour.
 import { test } from 'node:test';
-import assert from 'node:assert/strict';
+import assert from './helpers/dom-assert.mjs';
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';

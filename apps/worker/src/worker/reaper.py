@@ -54,6 +54,8 @@ from __future__ import annotations
 
 import contextlib
 import os
+import time
+from collections.abc import Callable
 
 import psycopg
 import sentry_sdk
@@ -61,8 +63,10 @@ import sentry_sdk
 from .job_failure import (
     NEVER_REFUNDED_CODES,
     OUR_FAULT_CODES,
+    PRE_SEPARATION_UPLOAD_SQL,
     REFUND_PROVIDER,
     refund_if_owed,
+    restore_allowance_if_owed,
     restore_allowance_isolated,
 )
 from .logger import log_structured
@@ -105,9 +109,108 @@ SELECT j.id
    AND NOT EXISTS (
          SELECT 1 FROM credit_adjustments ca
           WHERE ca.provider = %(provider)s AND ca.provider_event_id = cc.job_id::text)
- ORDER BY j.updated_at DESC
+ ORDER BY j.id::text = ANY(%(reported)s), j.updated_at DESC, j.id
  LIMIT %(limit)s
 """
+
+# Allowance restore retry sweep (#699). A failed LINK job spends no credit, so it has no
+# credit_consumption row and the refund sweep above never sees it. If fail_job's restore errors
+# in BOTH of its transactions (stage fail_job_retry), the user's monthly-song unit / trial song
+# would stay spent. This sweep re-runs restore_job_allowance (migration 042, exactly once in the
+# DB: it locks the debit row and re-checks restored_at) for recently failed jobs with an
+# OUR_FAULT code whose job_allowance_debits row has not been restored yet. Same bounds as the
+# refund sweep. The predicate repeats restore_job_allowance's own (the function still decides)
+# only so the LIMIT is not used up by jobs the function would never restore. J-5 (all plans):
+# that includes an allowance-funded upload rejected before separation
+# (job_failure.PRE_SEPARATION_UPLOAD_SQL, the same fragment RESTORE_SQL uses), so a lost restore
+# for one is retried too. Free uploads have a debit row since #643, Pro / Studio uploads since
+# #905 (F-7). On the first sweep after the J-5 worker deploy this also gives back Free uploads
+# rejected before separation in the last ALLOWANCE_RETRY_WINDOW, in their own period only
+# (Pro / Studio uploads failed before #905 deployed have no debit row, so nothing for them).
+ALLOWANCE_RETRY_WINDOW = "7 days"
+ALLOWANCE_RETRY_LIMIT = 50
+_ALLOWANCE_RETRY_SELECT = f"""
+SELECT j.id
+  FROM jobs j
+  JOIN job_allowance_debits d ON d.job_id = j.id
+ WHERE j.status = 'failed'
+   AND j.updated_at > now() - %(window)s::interval
+   AND j.error_code IS NOT NULL
+   AND (j.error_code = ANY(%(our_fault_codes)s) OR {PRE_SEPARATION_UPLOAD_SQL})
+   AND d.restored_at IS NULL
+   AND j.user_id = d.user_id
+ ORDER BY j.id::text = ANY(%(reported)s), j.updated_at DESC, j.id
+ LIMIT %(limit)s
+"""
+# Both retry sweeps report each persistent error at most once per REPORT_EVERY_SECONDS per key,
+# not every 60 s sweep (#784; J-6: re-reported daily, no longer once per process): a key is a
+# job id, or "<select>" / "<commit>" for a batch-level error; the job is still retried silently
+# on every sweep. Each map holds key -> _clock() time of its last report; a key whose report is
+# REPORT_EVERY_SECONDS old counts as unreported (it is pruned, and the next error reports it
+# again). A good SELECT forgets "<select>", a good commit forgets "<commit>". A SELECT that
+# returned fewer rows than its LIMIT saw every candidate, so it also prunes the map to them: a
+# job that left (refunded / restored / out of the window) and later errors again is reported
+# again. A full batch does not prune (the jobs it left out are still candidates).
+# Batch starvation: a recently reported job sorts after every unreported one (then newest first,
+# id as a tie-break), so jobs that keep failing never hold slots a healthy candidate needs.
+# Memory is bounded by expiry: expired keys are pruned on every sweep and every report, and one
+# sweep reports at most its LIMIT job keys plus "<select>" / "<commit>", so a map holds at most
+# LIMIT x (sweeps per REPORT_EVERY_SECONDS) + 2 = 50 x 1440 + 2 = 72,002 keys at the 60 s
+# REAP_INTERVAL (+50 for the sweep at worker start). REPORTED_MAX_KEYS is only a backstop ABOVE
+# that bound (J-6 review B1). At the cap the oldest report is dropped; an evicted job that still
+# fails loses sort-last and is re-reported early, so with more failing jobs than the cap the
+# evicted jobs would refill every batch, cycle, flood Sentry and starve an older healthy owed
+# job. A test pins the cap above the expiry bound so normal operation never reaches it.
+REPORT_EVERY_SECONDS = 24 * 3600
+REPORTED_MAX_KEYS = 100_000
+_clock: Callable[[], float] = time.monotonic  # injectable: tests replace it
+_SELECT_KEY = "<select>"
+_COMMIT_KEY = "<commit>"
+_allowance_retry_reported: dict[str, float] = {}
+_refund_retry_reported: dict[str, float] = {}
+
+
+def _prune_reported(reported: dict[str, float], now: float) -> None:
+    """Drop keys whose last report is REPORT_EVERY_SECONDS old (they count as unreported)."""
+    for key in [k for k, at in reported.items() if now - at >= REPORT_EVERY_SECONDS]:
+        del reported[key]
+
+
+def _report_once(
+    reported: dict[str, float], event: str, key: str, job_id: str | None, exc: Exception
+) -> None:
+    now = _clock()
+    at = reported.get(key)
+    if at is not None and now - at < REPORT_EVERY_SECONDS:
+        return  # throttled: O(1), so a sweep of failing jobs never scans the map per job
+    _prune_reported(reported, now)  # drops this key too if its report expired
+    while len(reported) >= REPORTED_MAX_KEYS:
+        del reported[min(reported, key=reported.__getitem__)]
+    reported[key] = now
+    log_structured("ERROR", event, job_id=job_id, error=str(exc)[:200])
+    sentry_sdk.capture_exception(exc)
+
+
+def _recently_reported(reported: dict[str, float]) -> list[str]:
+    """Prune expired keys and return the rest, sorted, for the SELECT's `reported` param."""
+    _prune_reported(reported, _clock())
+    return sorted(reported)
+
+
+def _forget_after_good_select(reported: dict[str, float], ids: list[str], limit: int) -> None:
+    reported.pop(_SELECT_KEY, None)
+    if len(ids) < limit:
+        keep = {*ids, _COMMIT_KEY}
+        for key in [k for k in reported if k not in keep]:
+            del reported[key]
+
+
+def _report_allowance_retry_error_once(key: str, job_id: str | None, exc: Exception) -> None:
+    _report_once(_allowance_retry_reported, "reaper_allowance_retry_error", key, job_id, exc)
+
+
+def _report_refund_retry_error_once(key: str, job_id: str | None, exc: Exception) -> None:
+    _report_once(_refund_retry_reported, "reaper_refund_retry_error", key, job_id, exc)
 
 
 async def _fail_and_refund_each(
@@ -145,7 +248,9 @@ async def _fail_and_refund_each(
 async def _retry_failed_refunds(conn: psycopg.AsyncConnection) -> tuple[int, int]:
     """Re-run refund_if_owed (and the isolated allowance restore) for recently failed jobs
     whose credit_consumption row has no refund row. Each job in its own savepoint. NEVER
-    raises: errors are logged (``reaper_refund_retry_error``) and sent to Sentry per job.
+    raises: an error is logged (``reaper_refund_retry_error``) and sent to Sentry at most once
+    per REPORT_EVERY_SECONDS per job (#784, J-6; see _report_once), and the job is still
+    retried on every sweep.
     Returns (candidates, refunded)."""
     candidates = refunded = 0
     try:
@@ -158,32 +263,74 @@ async def _retry_failed_refunds(conn: psycopg.AsyncConnection) -> tuple[int, int
                     "never_refunded_codes": list(NEVER_REFUNDED_CODES),
                     "provider": REFUND_PROVIDER,
                     "limit": REFUND_RETRY_LIMIT,
+                    "reported": _recently_reported(_refund_retry_reported),
                 },
             )
         ).fetchall()
     except Exception as exc:  # noqa: BLE001 — the sweep must never break the reaper
-        log_structured("ERROR", "reaper_refund_retry_error", job_id=None, error=str(exc)[:200])
-        sentry_sdk.capture_exception(exc)
+        _report_refund_retry_error_once(_SELECT_KEY, None, exc)
         await _safe_rollback(conn)
         return 0, 0
-    for (job_id,) in rows:
+    ids = [str(job_id) for (job_id,) in rows]
+    _forget_after_good_select(_refund_retry_reported, ids, REFUND_RETRY_LIMIT)
+    for job_id in ids:
         candidates += 1
         try:
             async with conn.transaction():
-                refunded += await refund_if_owed(conn, str(job_id))
-                await restore_allowance_isolated(conn, str(job_id), stage="reaper_refund_retry")
+                refunded += await refund_if_owed(conn, job_id)
+                await restore_allowance_isolated(conn, job_id, stage="reaper_refund_retry")
         except Exception as exc:  # noqa: BLE001 — one bad row must not stop the others
-            log_structured(
-                "ERROR", "reaper_refund_retry_error", job_id=str(job_id), error=str(exc)[:200]
-            )
-            sentry_sdk.capture_exception(exc)
+            _report_refund_retry_error_once(job_id, job_id, exc)
     try:
         await conn.commit()
     except Exception as exc:  # noqa: BLE001
-        log_structured("ERROR", "reaper_refund_retry_error", job_id=None, error=str(exc)[:200])
-        sentry_sdk.capture_exception(exc)
+        _report_refund_retry_error_once(_COMMIT_KEY, None, exc)
         return candidates, 0
+    _refund_retry_reported.pop(_COMMIT_KEY, None)
     return candidates, refunded
+
+
+async def _retry_failed_restores(conn: psycopg.AsyncConnection) -> tuple[int, int]:
+    """Re-run the allowance / trial-song restore for recently failed our-fault jobs (and, J-5,
+    allowance-funded uploads rejected before separation) whose job_allowance_debits row is not
+    restored yet (#699). Each restore runs in its own savepoint
+    (restore_allowance_if_owed), so one bad row never rolls back another. NEVER raises: an
+    error is logged (``reaper_allowance_retry_error``) and sent to Sentry at most once per
+    REPORT_EVERY_SECONDS per job (see _report_once). Returns (candidates, restored)."""
+    candidates = restored = 0
+    try:
+        rows = await (
+            await conn.execute(
+                _ALLOWANCE_RETRY_SELECT,
+                {
+                    "window": ALLOWANCE_RETRY_WINDOW,
+                    "our_fault_codes": list(OUR_FAULT_CODES),
+                    "never_refunded_codes": list(NEVER_REFUNDED_CODES),
+                    "limit": ALLOWANCE_RETRY_LIMIT,
+                    "reported": _recently_reported(_allowance_retry_reported),
+                },
+            )
+        ).fetchall()
+    except Exception as exc:  # noqa: BLE001 — the sweep must never break the reaper
+        _report_allowance_retry_error_once(_SELECT_KEY, None, exc)
+        await _safe_rollback(conn)
+        return 0, 0
+    ids = [str(job_id) for (job_id,) in rows]
+    _forget_after_good_select(_allowance_retry_reported, ids, ALLOWANCE_RETRY_LIMIT)
+    for job_id in ids:
+        candidates += 1
+        try:
+            if await restore_allowance_if_owed(conn, job_id) is not None:
+                restored += 1
+        except Exception as exc:  # noqa: BLE001 — one bad row must not stop the others
+            _report_allowance_retry_error_once(job_id, job_id, exc)
+    try:
+        await conn.commit()
+    except Exception as exc:  # noqa: BLE001
+        _report_allowance_retry_error_once(_COMMIT_KEY, None, exc)
+        return candidates, 0
+    _allowance_retry_reported.pop(_COMMIT_KEY, None)
+    return candidates, restored
 
 
 async def _safe_rollback(conn: psycopg.AsyncConnection) -> None:
@@ -195,8 +342,8 @@ async def reap_stale_jobs() -> dict[str, int]:
     """Re-queue stale orphans with exponential backoff (bounded to MAX_ATTEMPTS), fail (and
     refund) those that have exhausted their attempts, and fail (and refund) jobs still queued
     past their expiry. Then retries refunds that
-    errored after a job failed (#697). Returns {'requeued','failed','expired_queued',
-    'refund_retried'}."""
+    errored after a job failed (#697), then link jobs' allowance restores (#699). Returns
+    {'requeued','failed','expired_queued','refund_retried','allowance_restore_retried'}."""
     async with await psycopg.AsyncConnection.connect(DATABASE_URL) as conn:
         # Requeue: attempts left AND stale beyond this attempt's exponential backoff window.
         # Its own transaction, so a refund problem below can never hold up a requeue.
@@ -267,14 +414,17 @@ async def reap_stale_jobs() -> dict[str, int]:
 
         # Retry refunds that errored after their failure committed (#697). Never raises.
         _, retried = await _retry_failed_refunds(conn)
+        # Retry link jobs' allowance / trial-song restores the same way (#699). Never raises.
+        _, restore_retried = await _retry_failed_restores(conn)
 
     result = {
         "requeued": len(requeued),
         "failed": failed,
         "expired_queued": expired,
         "refund_retried": retried,
+        "allowance_restore_retried": restore_retried,
     }
-    if retried or result["requeued"] or result["failed"] or result["expired_queued"]:
+    if any(result.values()):
         log_structured(
             "WARN",
             "reaper_swept",

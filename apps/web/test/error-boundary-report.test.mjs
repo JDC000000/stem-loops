@@ -2,7 +2,7 @@
 // error screen may render the error. Both real components are transpiled and executed here with
 // @sentry/nextjs swapped for a recorder; the source is also pinned to import the REAL SDK.
 import { test, before, after } from 'node:test';
-import assert from 'node:assert/strict';
+import assert from './helpers/dom-assert.mjs';
 import { readFileSync, writeFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';

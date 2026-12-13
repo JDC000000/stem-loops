@@ -50,13 +50,16 @@ import { DEMO_ARTIST, demoForJobId } from '@/lib/demo-catalog';
 import {
   ACTIVE_STALL_MS,
   BACKOFF_POLL_MS,
+  NOT_AVAILABLE_RECHECK_MS,
   POLL_MS,
   QUEUED_STALL_MS,
-  SIGNED_IN_MISSING_CONFIRMATIONS,
+  SESSION_PROBE_URL,
   SLOW_POLL_MS,
   nextPollStep,
   readPoll,
+  readSessionProbe,
   type PollOutcome,
+  type SessionProbe,
   type Stall,
 } from '@/lib/job-poll';
 
@@ -107,6 +110,24 @@ export type RetryInfo = {
   retried_by?: string | null;
   retry_after_s?: number;
 };
+
+/**
+ * #778: the retry facts for the job's CURRENT phase are still being asked for. The failed box
+ * shows no action until they arrive, so "Start a new song" is never the primary fill for a
+ * moment and then replaced by "Try this song again" at the same place (a mis-tap on a phone).
+ */
+export const RETRY_PENDING = 'pending' as const;
+type RetryState = RetryInfo | null | typeof RETRY_PENDING;
+/**
+ * If the read has not answered by then (a request that hangs), stop waiting and show "Start a
+ * new song". Longer than lib/job-retry-info.ts's 1 + 2 + 4 s of waits, so its usual tries fit.
+ */
+export const RETRY_INFO_PENDING_CAP_MS = 15_000;
+/**
+ * Read aloud (visually hidden) while the box waits for the retry facts, so a screen reader
+ * hears why the box has no action yet. role="status" so it is a polite live region.
+ */
+export const RETRY_PENDING_HINT = 'Checking whether this song can be retried…';
 
 /** A failed UPLOAD gets "Upload again", never a retry (Q-F: link songs only). */
 export const isUploadJob = (job: Job): boolean =>
@@ -172,21 +193,27 @@ export default function JobView({
   const [trouble, setTrouble] = useState<Trouble | null>(null);
   // Bumped by "Try again" / "Check again": re-runs the polling effect.
   const [attempt, setAttempt] = useState(0);
-  // Phase B, B3: the retry facts for this job (null until fetched) and the last retry refusal.
-  const [retryInfo, setRetryInfo] = useState<RetryInfo | null>(null);
+  // Phase B, B3: the retry facts for this job and the last retry refusal. RETRY_PENDING until
+  // the read for the job's current phase answers; null when it answered nothing (404, tries out).
+  const [retryState, setRetryInfo] = useState<RetryState>(RETRY_PENDING);
   const [retryNote, setRetryNote] = useState<string | null>(null);
   const [retryBusy, setRetryBusy] = useState(false);
   // Bumped when a RATE_LIMITED cooldown ends, so the box asks again instead of staying stale.
   const [retryCheck, setRetryCheck] = useState(0);
   // LAST on purpose (tests seed useState positionally).
-  // Signed-in 404s that stayed 404 (session lapsed, or job gone): see SIGNED_IN_MISSING_CONFIRMATIONS.
+  // A signed-in 404 and the session probe found no session (#800): offer sign-in.
   const [sessionLapsed, setSessionLapsed] = useState(false);
+  // A signed-in 404 with a live session (#800): gone or not yours, never which.
+  const [notAvailable, setNotAvailable] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     let stopped = false;
     let failures = 0;
-    let misses = 0;
+    // #870 N1: the previous step was a re-check of a live-session 404 (or the panel itself).
+    let rechecked = false;
+    // #892: the panel now outlives failed polls, so a new id / Check again takes it down here.
+    setNotAvailable(false);
 
     async function poll() {
       let outcome: PollOutcome;
@@ -196,19 +223,44 @@ export default function JobView({
         outcome = { kind: 'error', status: null };
       }
       if (stopped) return;
-      const step = nextPollStep(outcome, failures, Date.now(), signedIn, misses);
+      // #800: a signed-in 404 is gone / not yours / signed out. Ask the existing session
+      // endpoint which; a signed-out page (demo) has no session to ask about.
+      let session: SessionProbe | undefined;
+      if (outcome.kind === 'missing' && signedIn) {
+        try {
+          session = readSessionProbe(await fetch(SESSION_PROBE_URL, { cache: 'no-store' }));
+        } catch {
+          session = { kind: 'unknown', status: null };
+        }
+        if (stopped) return;
+      }
+      const step = nextPollStep(outcome, failures, Date.now(), signedIn, session, rechecked);
       failures = step.failures;
-      misses = step.misses;
-      // Below the confirmations (any non-404, or a fresh run after a new id / Try again) the panel is down.
-      if (step.misses < SIGNED_IN_MISSING_CONFIRMATIONS) setSessionLapsed(false);
-      // The server just ANSWERED (404), so an earlier "can't get an update" claim is stale.
-      if (step.misses > 0) setTrouble((t) => (t?.kind === 'unreachable' ? null : t));
+      rechecked = step.action === 'recheck' || step.action === 'notAvailable';
+      // Any other answer (or a fresh run after a new id / Try again) takes the panel down.
+      if (step.action !== 'sessionLapsed') setSessionLapsed(false);
+      // #892: only an answer that says something about the job retracts "isn't available";
+      // a failed poll or a re-check under the panel proves nothing either way.
+      if (step.action !== 'notAvailable' && step.action !== 'recheck' && step.action !== 'retry' && step.action !== 'unreachable') {
+        setNotAvailable(false);
+      }
+      if (step.action === 'sessionLapsed' || step.action === 'notAvailable') {
+        // The server just ANSWERED (404), so an earlier "can't get an update" claim is stale.
+        setTrouble((t) => (t?.kind === 'unreachable' ? null : t));
+      }
       switch (step.action) {
         case 'missing':
           setMissing(true);
           return;
+        case 'notAvailable':
+          // Gone or not this user's: SAY SO, DO NOT STOP (#892). Two transient auth failures
+          // look the same, so keep asking slowly; a job answer takes the panel down.
+          setNotAvailable(true);
+          timer.current = setTimeout(poll, SLOW_POLL_MS);
+          return;
         case 'recheck':
-          timer.current = setTimeout(poll, BACKOFF_POLL_MS);
+          // Claim nothing yet: the 404 may be the route's own auth call failing for a moment.
+          timer.current = setTimeout(poll, NOT_AVAILABLE_RECHECK_MS);
           return;
         case 'sessionLapsed':
           // SAY SO, DO NOT STOP: the job may still be running behind a lapsed session.
@@ -260,6 +312,22 @@ export default function JobView({
   // B3: ask once per (job, failed?) whether this LINK job may be retried and what it retries.
   const isLinkJob = !!job && !!job.youtube_url && signedIn;
   const isFailed = job?.status === 'failed';
+  // #778: facts read while the job was processing (`none`) say nothing about the failed job,
+  // and another id's facts say nothing about this one. When either changes, drop them in the
+  // SAME render (before paint), not in an effect, so the stale `none` is never on screen.
+  const retryKey = `${id}|${isFailed ? 'failed' : 'open'}`;
+  const [retryKeySeen, setRetryKeySeen] = useState(retryKey);
+  if (retryKeySeen !== retryKey) {
+    setRetryKeySeen(retryKey);
+    setRetryInfo(RETRY_PENDING);
+  }
+  // The key the page shows now: an answer for an older key (still in flight when the job
+  // flipped) is dropped, even before the old effect's cleanup aborts it.
+  const liveRetryKey = useRef(retryKey);
+  liveRetryKey.current = retryKey;
+  const retryInfo: RetryInfo | null = retryState === RETRY_PENDING ? null : retryState;
+  // Only a signed-in link job asks; any other failed box never waits.
+  const retryPending = isLinkJob && retryState === RETRY_PENDING;
 
   // Design D13 (R1): screen readers hear the song is ready when the job FLIPS to
   // done while this page watches it. JobProgress unmounts at done, so the live
@@ -278,10 +346,18 @@ export default function JobView({
   useEffect(() => {
     if (!isLinkJob) return;
     const ctl = new AbortController();
+    const key = `${id}|${isFailed ? 'failed' : 'open'}`;
+    // A read that never answers (a hung request) must not hide every action for good.
+    const cap = setTimeout(() => setRetryInfo((cur) => (cur === RETRY_PENDING ? null : cur)), RETRY_INFO_PENDING_CAP_MS);
     loadRetryInfo(id, { signal: ctl.signal }).then((b) => {
-      if (!ctl.signal.aborted && b) setRetryInfo(b as RetryInfo);
+      if (ctl.signal.aborted || liveRetryKey.current !== key) return;
+      clearTimeout(cap);
+      setRetryInfo(b ? (b as RetryInfo) : null);
     });
-    return () => ctl.abort();
+    return () => {
+      ctl.abort();
+      clearTimeout(cap);
+    };
   }, [id, isLinkJob, isFailed, retryCheck]);
 
   // B3: a cooldown says when it ends; ask again then (once per cooldown answer).
@@ -304,13 +380,13 @@ export default function JobView({
         return;
       }
       if (res.status === 429 && body?.error_code === 'RETRY_LIMIT') {
-        setRetryInfo((cur) => ({ ...(cur ?? { action: 'cap_reached' }), action: 'cap_reached' }));
+        setRetryInfo((cur) => ({ ...(cur && cur !== RETRY_PENDING ? cur : {}), action: 'cap_reached' }));
       }
       // Beta QA S1 (QW-1): a 402 (this month's songs are used up) cannot work by pressing again,
       // so the button goes and the reason stays. Any other refusal (C-1: a 429 from the rate
       // limit) keeps the button: it can work later.
       if (isFinalStartRefusal(res.status)) {
-        setRetryInfo((cur) => ({ ...(cur ?? { action: 'none' }), action: 'none' }));
+        setRetryInfo((cur) => ({ ...(cur && cur !== RETRY_PENDING ? cur : {}), action: 'none' }));
       }
       setRetryNote(startRefusalMessage(body, 'We couldn\'t start that just now. Wait a moment and try again.'));
     } catch {
@@ -394,7 +470,7 @@ export default function JobView({
   // the tab order: the "Start a new song" link, the trim note, the deletion
   // time and "Download loops" (Story 6.1: loops live on /loops) moved to its
   // back arrow, ⋯ menu and Song info.
-  if (job && job.status === 'done' && !missing && !(trouble?.kind === 'unreachable' && !TERMINAL.has(job.status))) {
+  if (job && job.status === 'done' && !missing && !notAvailable && !(trouble?.kind === 'unreachable' && !TERMINAL.has(job.status))) {
     const labels = playerLabels(job);
     return (
       <main>
@@ -429,12 +505,23 @@ export default function JobView({
           data-testid="job-session-lapsed"
           style={{ width: '100%', maxWidth: 560, display: 'flex', flexDirection: 'column', gap: 8 }}
         >
-          <h1 style={{ margin: 0, fontSize: 'var(--text-xl)', color: 'var(--text-primary)' }}>We can&apos;t show that job right now.</h1>
+          <h1 style={{ margin: 0, fontSize: 'var(--text-xl)', color: 'var(--text-primary)' }}>You&apos;ve been signed out.</h1>
           <p style={{ margin: 0, color: 'var(--text-muted)' }}>
-            You may have been signed out, or the job may have expired. If you were signed out, your song keeps
-            processing: sign in again to see it.
+            Sign in again to see this song. If it&apos;s still processing, it keeps going while you&apos;re signed out.
           </p>
           <a href={`/login?return_to=${encodeURIComponent(`/jobs/${id}`)}`}>Sign in again</a>
+        </div>
+      ) : notAvailable ? (
+        <div
+          role="alert"
+          data-testid="job-not-available"
+          style={{ width: '100%', maxWidth: 560, display: 'flex', flexDirection: 'column', gap: 8 }}
+        >
+          <h1 style={{ margin: 0, fontSize: 'var(--text-xl)', color: 'var(--text-primary)' }}>This song isn&apos;t available.</h1>
+          <p style={{ margin: 0, color: 'var(--text-muted)' }}>
+            It may have been deleted, or the link may be wrong or for another account.
+          </p>
+          <Link href="/history">Go to your song library</Link>
         </div>
       ) : missing ? (
         <div style={{ width: '100%', maxWidth: 560, display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -493,6 +580,11 @@ export default function JobView({
             <Link href="/" className="jp-primary" data-testid="job-upload-again" style={{ marginTop: 16 }}>
               {UPLOAD_AGAIN_LABEL}
             </Link>
+          ) : retryPending ? (
+            // #778: no action until the retry facts for the failed job answer.
+            <p role="status" data-testid="job-retry-pending" style={SR_ONLY}>
+              {RETRY_PENDING_HINT}
+            </p>
           ) : (
             <RetryActions info={retryInfo} note={retryNote} busy={retryBusy} onRetry={startRetry} />
           )}

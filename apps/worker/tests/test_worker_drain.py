@@ -784,6 +784,7 @@ def test_harness_sees_the_bug_with_stock_uvicorn():
 # These run the harness with main.py's real Sentry init and a capturing transport.
 
 
+@pytest.mark.usefixtures("pinned_sentry_sdk")
 @pytest.mark.parametrize("sig", [signal.SIGINT, signal.SIGTERM], ids=["SIGINT", "SIGTERM"])
 @pytest.mark.parametrize("long_job", [False, True], ids=["job-finishes", "job-released"])
 def test_clean_drain_sends_no_sentry_event_and_exits_zero(sig, long_job):
@@ -807,6 +808,7 @@ def test_clean_drain_sends_no_sentry_event_and_exits_zero(sig, long_job):
     assert code == 0, (code, out, err)
 
 
+@pytest.mark.usefixtures("pinned_sentry_sdk")
 def test_keyboard_interrupt_that_bypasses_the_drain_still_reaches_sentry():
     """No signal, no drain: the job raises KeyboardInterrupt itself. It must still be reported
     (unhandled, error level) and the process must still die by it -- Python's default for an
@@ -817,6 +819,7 @@ def test_keyboard_interrupt_that_bypasses_the_drain_still_reaches_sentry():
     assert code == -signal.SIGINT, (code, out, err)
 
 
+@pytest.mark.usefixtures("pinned_sentry_sdk")
 def test_sentry_harness_sees_the_old_deploy_event():
     """Control: the pre-QA-63 serve under SIGINT (a deploy before #309) must produce exactly
     the STEM-LOOPS-2 event. If this stops seeing it, the no-event test above proves nothing."""

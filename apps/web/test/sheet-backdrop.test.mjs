@@ -8,7 +8,7 @@
  * or scripted click): it does NOT close the sheet. Escape and Close still do.
  */
 import { test } from 'node:test';
-import assert from 'node:assert/strict';
+import assert from './helpers/dom-assert.mjs';
 
 import { buildModuleGraph } from './helpers/module-graph.mjs';
 import { withDom } from './helpers/dom.mjs';

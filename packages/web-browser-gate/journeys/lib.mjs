@@ -203,8 +203,8 @@ export async function uploadViaLanding(page, j, audioPath = process.env.JOURNEY_
   await page.goto('/');
   await page.locator('#file').setInputFiles(audioPath);
   await page.locator('#picked-name').waitFor({ state: 'visible', timeout: 10_000 });
-  // the duration probe holds submit shut; the CTA label returns to "Separate and play"
-  await page.waitForFunction(() => document.querySelector('#cta-label')?.textContent === 'Separate and play', null, { timeout: 15_000 });
+  // the duration probe holds submit shut; the CTA label returns to "Play along"
+  await page.waitForFunction(() => document.querySelector('#cta-label')?.textContent === 'Play along', null, { timeout: 15_000 });
   await page.locator('#cta').click();
   if (!expectJobPage) return null;
   await page.waitForURL(/\/jobs\/[0-9a-f-]{36}/, { timeout: 60_000 });

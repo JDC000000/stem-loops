@@ -2,7 +2,7 @@
 // player wiring. Pure module imported directly; SectionLoop is transpiled the
 // way test/play-sections.test.mjs does (no browser: markup + DOM harness only).
 import { test } from 'node:test';
-import assert from 'node:assert/strict';
+import assert from './helpers/dom-assert.mjs';
 import { readFileSync, writeFileSync, mkdirSync, mkdtempSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';

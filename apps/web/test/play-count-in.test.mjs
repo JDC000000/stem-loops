@@ -6,7 +6,7 @@
 //      unchanged. Web Audio does not exist here, so the clicks are silent; the
 //      sound itself is not covered (see the PR body).
 import { test } from 'node:test';
-import assert from 'node:assert/strict';
+import assert from './helpers/dom-assert.mjs';
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';

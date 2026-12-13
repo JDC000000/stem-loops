@@ -5,9 +5,11 @@ import logging
 import pathlib
 import re
 
+import pytest
 import sentry_sdk
 from sentry_sdk.transport import Transport
 
+from tests.dep_guard import pin_problem
 from worker.sentry_config import scrub_event, sentry_options
 
 JOB = "3f2b8c1e-9a4d-4e7f-8b21-0c5d6e7f8a9b"
@@ -120,6 +122,7 @@ class _Capture(Transport):
         self.events += [i.payload.json for i in envelope.items if i.type == "event"]
 
 
+@pytest.mark.usefixtures("pinned_sentry_sdk")
 def test_real_sdk_error_event_is_scrubbed(monkeypatch):
     """End to end through sentry-sdk: exception value, chained cause and log breadcrumbs."""
     monkeypatch.setenv("SENTRY_DSN", "https://public@o0.ingest.sentry.io/0")
@@ -166,3 +169,11 @@ def test_scrub_text_relative_urls_and_bare_userinfo():
     # Not credentials: left alone.
     for s in ("meet 12:30@noon", "ratio 1:2@x", "a/b c /health"):
         assert scrub_text(s) == s
+
+
+def test_sentry_sdk_is_the_pinned_version():
+    """#888: the tests above that run the real SDK are only evidence for the SDK the worker
+    ships. An unpinned local install (sentry-sdk 3.x rejects `send_default_pii`) failed seven
+    of them with errors that looked like regressions; this names the real cause, once."""
+    problem = pin_problem("sentry-sdk")
+    assert problem is None, problem

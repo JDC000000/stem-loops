@@ -132,11 +132,22 @@ test('status sweep 100..599 (excluding 2xx): retried iff 500/502/503/504, else e
   }
 });
 
-test('synchronous send() throw: 1 send, no backoff, not the network/ad-blocker message', async () => {
+test('synchronous send() throw: 1 send, no backoff, the fixed friendly line (never the raw exception text)', async () => {
   const { p, delays } = run(['throw', 200, 200]);
-  await assert.rejects(p, (e) => /InvalidStateError/.test(e.message) && !NETWORK_MSG_RE.test(e.message) && !/ad-blocker/.test(e.message));
+  // RETRO868 N1(b): this used to show "InvalidStateError: bad state" to the user (QW-3 says never).
+  await assert.rejects(p, (e) => e.message === UPLOAD_STORAGE_REJECTED_MSG && !/InvalidStateError/.test(e.message) && !NETWORK_MSG_RE.test(e.message));
   assert.equal(sends, 1);
   assert.deepEqual(delays, []);
+});
+
+test('synchronous send() throw: the raw exception still reaches the console for diagnosis', async () => {
+  const logged = [];
+  console.error = (...a) => logged.push(a);
+  const { p } = run(['throw']);
+  await assert.rejects(p);
+  const entry = logged.find((a) => a[0] === '[upload] PUT failed');
+  assert.ok(entry, 'the raw failure is logged');
+  assert.match(entry[1].error.message, /InvalidStateError: bad state/);
 });
 
 test('network error is retried 3 times, then the network/ad-blocker message', async () => {
@@ -152,7 +163,7 @@ test('network error then 200 resolves', async () => {
   assert.equal(sends, 2);
 });
 
-test('network error then a 5xx x2 ends with the friendly message (last error wins)', async () => {
+test('network error then a 5xx x2 ends with the friendly message', async () => {
   const { p } = run(['error', 503, 503]);
   await assert.rejects(p, (e) => e.message === UPLOAD_STORAGE_REJECTED_MSG);
   assert.equal(sends, 3);
@@ -171,15 +182,55 @@ test('every attempt is a PUT of the same file to the presigned URL with the pres
   }
 });
 
-// Fable N3: the last error decides the message. 503, 503, then a network error ends with the
-// network/ad-blocker text although storage answered twice. Pinned as-is; whether that copy is
-// right for a mixed sequence is a UX question tracked as residue, not changed here.
-test('503, 503, network error: 3 sends, ends with the network/ad-blocker message (last error wins)', async () => {
-  const { p, delays } = run([503, 503, 'error']);
-  await assert.rejects(p, (e) => NETWORK_MSG_RE.test(e.message) && e.message !== UPLOAD_STORAGE_REJECTED_MSG);
-  assert.equal(sends, 3);
-  assert.deepEqual(delays, [1500, 3000]);
-});
+// #794 (fable N3): the final message reflects the most informative failure across attempts.
+// Any HTTP answer from storage (a retried 5xx) means the network path to R2 worked, so the
+// friendly storage line wins; the ad-blocker hint only when every attempt failed at the network
+// layer. Table: outcomes -> expected final message, send count and backoff.
+const NET = 'network/ad-blocker';
+const STORAGE = 'storage friendly line';
+for (const [outcomes, expected, nSends, backoff] of [
+  [[503, 503, 'error'], STORAGE, 3, [1500, 3000]], // 5xx -> net (the #794 case; was the ad-blocker text)
+  [[500, 'error', 'error'], STORAGE, 3, [1500, 3000]], // one 5xx first, then net x2
+  [['error', 502, 'error'], STORAGE, 3, [1500, 3000]], // 5xx in the middle
+  [['error', 503, 503], STORAGE, 3, [1500, 3000]], // net -> 5xx
+  [['error', 'error', 504], STORAGE, 3, [1500, 3000]], // net x2 -> 5xx
+  [['error', 'error', 'error'], NET, 3, [1500, 3000]], // net only
+  [[503, 503, 503], STORAGE, 3, [1500, 3000]], // 5xx only
+  [[403, 'error', 'error'], STORAGE, 1, []], // 4xx: not retried
+  [['error', 403, 'error'], STORAGE, 2, [1500]], // net -> 4xx: stops at the 4xx
+  [[503, 403, 'error'], STORAGE, 2, [1500]], // 5xx -> 4xx
+  // RETRO868 F11: a retried attempt, then send() throws synchronously. The fixed line either way,
+  // never the raw exception text; the raw error is logged once (asserted below).
+  [[503, 'throw'], STORAGE, 2, [1500]],
+  [['error', 'throw'], STORAGE, 2, [1500]],
+  [[503, 'error', 'throw'], STORAGE, 3, [1500, 3000]],
+]) {
+  test(`#794 ${outcomes.join(', ')}: ${nSends} send(s), ends with the ${expected} message`, async () => {
+    const logged = [];
+    console.error = (...a) => logged.push(a);
+    const { p, delays } = run(outcomes);
+    await assert.rejects(p, (e) => {
+      if (expected === NET) {
+        assert.match(e.message, NETWORK_MSG_RE);
+        assert.notEqual(e.message, UPLOAD_STORAGE_REJECTED_MSG);
+      } else {
+        assert.equal(e.message, UPLOAD_STORAGE_REJECTED_MSG);
+        assert.doesNotMatch(e.message, /ad-blocker|network|CORS|cloudflare|503|<Error>|InvalidStateError/i);
+      }
+      return true;
+    });
+    assert.equal(sends, nSends);
+    assert.deepEqual(delays, backoff);
+    // The raw-error line: once when the final failure is a synchronous throw (also after a retried attempt), never otherwise.
+    const raw = logged.filter((a) => a[0] === '[upload] PUT failed');
+    if (outcomes.at(-1) === 'throw') {
+      assert.equal(raw.length, 1);
+      assert.match(raw[0][1].error.message, /InvalidStateError: bad state/);
+    } else {
+      assert.deepEqual(raw, []);
+    }
+  });
+}
 
 test('progress resets to 0 between attempts (not after the last)', async () => {
   const { p, progress } = run([503, 503, 503]);

@@ -78,7 +78,20 @@ export default async function run() {
   try {
     // ── upload form ──
     await page.goto('/');
-    // Up to 24 stops, not 18 (Slice 2a): the home page's live demo (3 song chips, Play along,
+    // 27C PR-4 / PR-13: the form submit is the only button named (and showing) "Play along"; the
+    // demo card's button shows "Play the demo" and its name starts with that label and carries
+    // the song ("Play the demo — Lucky Ticket"), so role+name finds exactly one of each.
+    await page.locator('#cta').waitFor({ state: 'visible', timeout: 15_000 });
+    const formBtn = page.getByRole('button', { name: 'Play along', exact: true });
+    const nForm = await formBtn.count();
+    const formId = nForm === 1 ? await formBtn.getAttribute('id') : null;
+    const demoBtn = page.getByRole('button', { name: /^Play the demo — \S/ });
+    const nDemo = await demoBtn.count();
+    const demoId = nDemo === 1 ? await demoBtn.getAttribute('data-testid') : null;
+    j.check('home: exactly one button is named "Play along" (the form submit) and the demo button is named "Play the demo — <song>"',
+      nForm === 1 && formId === 'cta' && nDemo === 1 && demoId === 'home-demo-play',
+      `form=${nForm}/${formId} demo=${nDemo}/${demoId}`);
+    // Up to 24 stops, not 18 (Slice 2a): the home page's live demo (3 song chips, Play the demo,
     // its own-page link) now sits between the nav and the tool, five stops the walk must get
     // past. It stops at the CTA: walking on into the FAQ below left Chromium refusing the
     // keyboard file chooser checked next (measured locally: a 24-stop walk ending on a FAQ
@@ -92,7 +105,7 @@ export default async function run() {
     // file", so the middle stop is the first stem chip, not the first input.
     const iOpt = lstops.findIndex((s) => s.tag === 'input' && s.id !== 'source');
     const iCta = order.indexOf('cta');
-    j.check('upload form: tab reaches Choose a file → stem/length options → Separate and play, in that order', iFile >= 0 && iFile < iOpt && iOpt < iCta, order.join(' → '));
+    j.check('upload form: tab reaches Choose a file → stem/length options → Play along, in that order', iFile >= 0 && iFile < iOpt && iOpt < iCta, order.join(' → '));
     const noRing = lstops.filter((s) => s.name !== '(body)' && !s.ring);
     j.check('upload form: every tab stop shows a focus indicator', noRing.length === 0, noRing.map((s) => s.name).join(' | ') || 'all visible');
     // keyboard-only file pick: Enter on "Choose a file" opens the native chooser
@@ -101,7 +114,7 @@ export default async function run() {
     j.check('upload form: Enter on "Choose a file" opens the file chooser', !!chooser, chooser ? '' : `no chooser; focused=${await page.evaluate(() => document.activeElement?.id || document.activeElement?.tagName)}`);
     if (chooser) await chooser.setFiles(process.env.JOURNEY_AUDIO);
     else await page.locator('#file').setInputFiles(process.env.JOURNEY_AUDIO); // keep going: the rest of the journey does not depend on the chooser
-    await page.waitForFunction(() => document.querySelector('#cta-label')?.textContent === 'Separate and play', null, { timeout: 15_000 });
+    await page.waitForFunction(() => document.querySelector('#cta-label')?.textContent === 'Play along', null, { timeout: 15_000 });
     const after = await page.evaluate(() => document.activeElement?.id || document.activeElement?.textContent);
     j.step('upload form: focus after picking a file', 'info', String(after));
     await axe(page, j, 'landing');

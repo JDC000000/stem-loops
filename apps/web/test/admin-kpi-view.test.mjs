@@ -36,6 +36,10 @@ const K = {
   usage: { setListsTotal: 19, setLists7d: 4, setListSongsTotal: 88, loopRequests7d: 12, loopsCut7d: 96, chordEditsTotal: 230, chordEdits7d: 27 },
   cost: {
     debits24h: 8, debits7d: 52, trialDebits7d: 14, restored7d: 5,
+    debitsBySource: {
+      link: { debits24h: 7, debits7d: 40, restored7d: 3 },
+      file: { debits24h: 1, debits7d: 12, restored7d: 2 },
+    },
     klangio: [{ cycleStart: '2026-11-01', count: 333 }, { cycleStart: '2026-10-01', count: 222 }],
     plans: [{ code: 'free', liveSubscriptions: 0 }, { code: 'pro', liveSubscriptions: 9 }, { code: 'studio', liveSubscriptions: 2 }],
   },
@@ -132,6 +136,12 @@ test('cost: debits, trial, restored, Klangio cycles in the order given, plans in
     ['Allowance debits, 7 d', '52'],
     ['of which trial songs', '14'],
     ['of which restored', '5'],
+    ['Allowance debits from a link, 24 h', '7'],
+    ['Allowance debits from a link, 7 d', '40'],
+    ['Allowance debits from a file, 24 h', '1'],
+    ['Allowance debits from a file, 7 d', '12'],
+    ['Restored from a link, 7 d', '3'],
+    ['Restored from a file, 7 d', '2'],
     ['Klangio calls, cycle from 2026-11-01', '333'],
     ['Klangio calls, cycle from 2026-10-01', '222'],
     ['Live subscriptions, free', '0'],

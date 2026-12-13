@@ -10,7 +10,7 @@
 // events) with a scriptable Supabase stub, and the REAL ResetPasswordRequestForm with its
 // imports mapped to the real modules. What is asserted is the alert a user reads.
 import { test } from 'node:test';
-import assert from 'node:assert/strict';
+import assert from './helpers/dom-assert.mjs';
 import { readFileSync, writeFileSync, mkdirSync, mkdtempSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -40,10 +40,12 @@ const put = (name, code) => { writeFileSync(join(dir, name), code); return './' 
 const errorsMod = put('login-errors.mjs', toJs(read('src/lib/auth/login-errors.ts')));
 const stylesMod = put('form-styles.mjs', toJs(read('src/lib/ui/form-styles.ts')));
 const rulesMod = put('password-rules.mjs', toJs(read('src/lib/auth/password-rules.ts')));
+const resetLinkMod = put('reset-link.mjs', toJs(read('src/lib/auth/reset-link.ts')));
 put('ResetPasswordRequestForm.mjs', toJs(read('src/components/ResetPasswordRequestForm.tsx'))
   .replace(/from ['"]@\/lib\/auth\/login-errors['"]/g, `from '${errorsMod}'`)
   .replace(/from ['"]@\/lib\/ui\/form-styles['"]/g, `from '${stylesMod}'`)
-  .replace(/from ['"]@\/lib\/auth\/password-rules['"]/g, `from '${rulesMod}'`));
+  .replace(/from ['"]@\/lib\/auth\/password-rules['"]/g, `from '${rulesMod}'`)
+  .replace(/from ['"]@\/lib\/auth\/reset-link['"]/g, `from '${resetLinkMod}'`));
 const ResetRequest = (await import(pathToFileURL(join(dir, 'ResetPasswordRequestForm.mjs')).href)).default;
 
 // What each browser's fetch() rejects with when the network is down, and supabase-js's wrapper.

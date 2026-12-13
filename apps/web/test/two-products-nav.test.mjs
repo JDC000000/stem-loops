@@ -18,7 +18,7 @@
 // The signed-in routes' nav (every layout, every session state) is pinned by
 // test/signed-in-nav.test.mjs, which renders the real layout chains.
 import { test } from 'node:test';
-import assert from 'node:assert/strict';
+import assert from './helpers/dom-assert.mjs';
 import React from 'react';
 import { landingPage, renderPage } from './helpers/render-landing-page.mjs';
 import { compile, navigationStub, toMarkup } from './helpers/render-chrome.mjs';

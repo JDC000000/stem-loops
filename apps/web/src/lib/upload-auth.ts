@@ -31,7 +31,7 @@ export const LINK_SIGN_IN_AGAIN = [
 /** The home form's prompt: [heading, body]. */
 export const UPLOAD_SIGN_IN_PROMPT = [
   'Sign in to upload a file.',
-  'After you sign in you come back here. Choose the file again, then tap Separate and play.',
+  'After you sign in you come back here. Choose the file again, then tap Play along.',
 ] as const;
 
 /** /login, set to come back to the home form (a picked file cannot survive the round trip). */

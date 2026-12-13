@@ -9,7 +9,7 @@
 // AC 11: Remove asks first, then deletes the entry (DELETE /api/library/:entryId).
 // Q3:    an upload offers "Upload again", never Re-make.
 import { test } from 'node:test';
-import assert from 'node:assert/strict';
+import assert from './helpers/dom-assert.mjs';
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';

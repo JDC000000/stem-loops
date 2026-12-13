@@ -15,6 +15,7 @@ _spec = importlib.util.spec_from_file_location("check_credit_pack_prices", _SCRI
 cpp = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(cpp)
 
+_ABSENT = object()
 DB = {"credits_20": 500, "credits_60": 1200, "credits_180": 3000}
 MATCH = {"price_20": 500, "price_60": 1200, "price_180": 3000}
 
@@ -37,9 +38,17 @@ def _fake_stripe(monkeypatch):
     monkeypatch.setitem(sys.modules, "stripe", fake)
 
 
-def _stripe(amounts, currency="cad"):
+def _stripe(amounts, currency="cad", tax=None):
+    """Fake Stripe.Price.retrieve. `tax` maps price id -> tax_behavior; a pack
+    not in it is "inclusive" (D3). The sentinel _ABSENT drops the field."""
+    tax = tax or {}
+
     def retrieve(pid):
-        return {"unit_amount": amounts[pid], "currency": currency}
+        price = {"unit_amount": amounts[pid], "currency": currency}
+        t = tax.get(pid, "inclusive")
+        if t is not _ABSENT:
+            price["tax_behavior"] = t
+        return price
 
     return mock.patch("stripe.Price.retrieve", side_effect=retrieve)
 
@@ -168,6 +177,7 @@ def test_none_unit_amount_is_mismatch_exit_one(capsys):
         side_effect=lambda pid: {
             "unit_amount": None if pid == "price_60" else MATCH[pid],
             "currency": "cad",
+            "tax_behavior": "inclusive",
         },
     ):
         assert cpp.main([]) == 1
@@ -361,3 +371,257 @@ def test_ci_does_not_map_a_database_url_secret():
         "names -- see the comment block at that line. If both hold, delete "
         "this test."
     )
+
+
+# --- #846 item 2: credit-pack tax_behavior must be "inclusive" (D3) ----------
+
+
+def _row(out, pack):
+    return [ln for ln in out.splitlines() if ln.startswith(pack + " ")][0]
+
+
+def test_all_inclusive_prints_tax_column_and_passes(capsys):
+    with _stripe(MATCH):
+        assert cpp.main([]) == 0
+    out = capsys.readouterr().out
+    assert "tax" in out.splitlines()[1]
+    for pack in cpp.PACKS:
+        row = _row(out, pack)
+        assert "inclusive" in row and row.endswith("OK")
+
+
+@pytest.fixture
+def strict_tax(monkeypatch):
+    monkeypatch.setenv("REQUIRE_TAX_INCLUSIVE", "1")
+
+
+@pytest.fixture(autouse=True)
+def _tax_switch_unset(monkeypatch):
+    monkeypatch.delenv("REQUIRE_TAX_INCLUSIVE", raising=False)
+
+
+_NON_INCLUSIVE = ["exclusive", "unspecified", "Inclusive", "", None, _ABSENT]
+_PACK_PIDS = [("price_20", "credits_20"), ("price_180", "credits_180")]
+
+
+def _shown(bad):
+    return None if bad is _ABSENT else bad
+
+
+# Default mode (#878): a non-inclusive pack WARNS, exit code unchanged.
+@pytest.mark.parametrize("bad", _NON_INCLUSIVE)
+@pytest.mark.parametrize("pid,pack", _PACK_PIDS)
+def test_default_non_inclusive_warns_and_exits_zero(capsys, bad, pid, pack):
+    with _stripe(MATCH, tax={pid: bad}):
+        assert cpp.main([]) == cpp.EXIT_OK == 0
+    cap = capsys.readouterr()
+    assert _row(cap.out, pack).endswith("WARN")
+    warn = f"WARNING: {pack} tax_behavior {_shown(bad)!r}, expected 'inclusive' (D3)"
+    assert [ln for ln in cap.out.splitlines() if ln.startswith("WARNING")] == [
+        warn + "; warn-only until #878"
+    ]
+    others = [p for p in cpp.PACKS if p != pack]
+    assert all(_row(cap.out, p).endswith("OK") for p in others)
+    assert "1 pack(s) not tax-inclusive (warn-only, #878" in cap.out
+    assert "MISMATCH" not in cap.out and "FAIL" not in cap.err
+
+
+@pytest.mark.parametrize("val", ["0", "", "true", "yes", "11", "on"])
+def test_switch_is_only_exactly_one(monkeypatch, capsys, val):
+    monkeypatch.setenv("REQUIRE_TAX_INCLUSIVE", val)
+    with _stripe(MATCH, tax={"price_60": "exclusive"}):
+        assert cpp.main([]) == 0
+    assert "WARNING: credits_60" in capsys.readouterr().out
+
+
+def test_switch_tolerates_whitespace(monkeypatch):
+    monkeypatch.setenv("REQUIRE_TAX_INCLUSIVE", " 1\n")
+    with _stripe(MATCH, tax={"price_60": "exclusive"}):
+        assert cpp.main([]) == 1
+
+
+# REQUIRE_TAX_INCLUSIVE=1: fail closed, as in round 1.
+@pytest.mark.parametrize("bad", _NON_INCLUSIVE)
+@pytest.mark.parametrize("pid,pack", _PACK_PIDS)
+def test_strict_non_inclusive_is_drift_exit_one(capsys, strict_tax, bad, pid, pack):
+    with _stripe(MATCH, tax={pid: bad}):
+        assert cpp.main([]) == cpp.EXIT_DRIFT == 1
+    cap = capsys.readouterr()
+    assert "MISMATCH" in _row(cap.out, pack)
+    assert f"        - tax_behavior {_shown(bad)!r}, expected 'inclusive' (D3)" in cap.out
+    assert "WARNING" not in cap.out
+    others = [p for p in cpp.PACKS if p != pack]
+    assert all(_row(cap.out, p).endswith("OK") for p in others)
+    assert "FAIL: 1 pack(s)" in cap.err
+
+
+def test_strict_every_pack_exclusive_counts_three(capsys, strict_tax):
+    with _stripe(MATCH, tax={p: "exclusive" for p in MATCH}):
+        assert cpp.main([]) == 1
+    assert "FAIL: 3 pack(s)" in capsys.readouterr().err
+
+
+def test_default_every_pack_exclusive_warns_three(capsys):
+    with _stripe(MATCH, tax={p: "exclusive" for p in MATCH}):
+        assert cpp.main([]) == 0
+    out = capsys.readouterr().out
+    assert sum(ln.startswith("WARNING") for ln in out.splitlines()) == 3
+    assert "3 pack(s) not tax-inclusive" in out
+
+
+# Amount and currency stay fail-closed in BOTH modes.
+@pytest.mark.parametrize("strict", [False, True])
+@pytest.mark.parametrize("tax", ["inclusive", "exclusive"])
+def test_amount_drift_exits_one_in_both_modes(monkeypatch, capsys, strict, tax):
+    if strict:
+        monkeypatch.setenv("REQUIRE_TAX_INCLUSIVE", "1")
+    with _stripe({**MATCH, "price_60": 1500}, tax={"price_60": tax}):
+        assert cpp.main([]) == 1
+    cap = capsys.readouterr()
+    assert "MISMATCH" in _row(cap.out, "credits_60")
+    assert "unit_amount 1500, expected 1200" in cap.out
+    assert "FAIL: 1 pack(s)" in cap.err
+
+
+@pytest.mark.parametrize("strict", [False, True])
+def test_currency_drift_exits_one_in_both_modes(monkeypatch, capsys, strict):
+    if strict:
+        monkeypatch.setenv("REQUIRE_TAX_INCLUSIVE", "1")
+    with _stripe(MATCH, "usd"):
+        assert cpp.main([]) == 1
+    assert "currency 'usd', expected 'cad'" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("strict", [False, True])
+def test_stripe_error_and_missing_price_unchanged_in_both_modes(monkeypatch, strict):
+    if strict:
+        monkeypatch.setenv("REQUIRE_TAX_INCLUSIVE", "1")
+    with mock.patch("stripe.Price.retrieve", side_effect=RuntimeError("boom")):
+        assert cpp.main([]) == 2
+    monkeypatch.delenv("STRIPE_PRICE_CREDITS_60")
+    assert cpp.main([]) == 3
+
+
+def test_default_amount_drift_and_tax_warning_both_reported(capsys):
+    with _stripe({**MATCH, "price_60": 1500}, tax={"price_20": "exclusive"}):
+        assert cpp.main([]) == 1
+    cap = capsys.readouterr()
+    assert "WARNING: credits_20 tax_behavior 'exclusive'" in cap.out
+    assert "FAIL: 1 pack(s)" in cap.err
+
+
+def test_fetch_stripe_returns_tax_behavior():
+    with _stripe(MATCH, tax={"price_20": "exclusive"}):
+        got = cpp.fetch_stripe({"credits_20": "price_20", "credits_60": "price_60"})
+    assert got == {
+        "credits_20": (500, "cad", "exclusive"),
+        "credits_60": (1200, "cad", "inclusive"),
+    }
+
+
+# --- every message goes through _redact ---------------------------------------
+
+_LIVE = "rk_live_" + "Fake0000Placeholder"  # assembled: a fake, never a real key
+
+
+def test_lookup_error_redacts_the_key(monkeypatch, capsys):
+    monkeypatch.setenv("STRIPE_SECRET_KEY", "sk_test_FakeKey123")
+    err = RuntimeError(f"bad key sk_test_FakeKey123 and {_LIVE}")
+    with mock.patch("stripe.Price.retrieve", side_effect=err):
+        assert cpp.main([]) == 2
+    cap = capsys.readouterr()
+    assert "LOOKUP ERROR" in cap.err
+    assert "sk_test_FakeKey123" not in cap.err + cap.out
+    assert _LIVE not in cap.err + cap.out
+    assert cap.err.count("[redacted]") == 2
+
+
+def test_config_error_is_redacted(monkeypatch, capsys):
+    def boom(_source):
+        raise cpp.ConfigError(f"seed path mentions {_LIVE}")
+
+    monkeypatch.setattr(cpp, "load_expected", boom)
+    assert cpp.main([]) == 2
+    err = capsys.readouterr().err
+    assert "CONFIG ERROR" in err and _LIVE not in err and "[redacted]" in err
+
+
+def test_mismatch_row_and_reason_are_redacted(capsys, strict_tax):
+    # A pathological field value that looks like a key must not be echoed.
+    with _stripe(MATCH, tax={"price_20": _LIVE}):
+        assert cpp.main([]) == 1
+    out = capsys.readouterr().out
+    assert _LIVE not in out
+    assert "MISMATCH" in _row(out, "credits_20")
+    assert "tax_behavior '[redacted]', expected 'inclusive' (D3)" in out
+
+
+def test_warning_line_and_row_are_redacted(capsys):
+    with _stripe(MATCH, tax={"price_20": _LIVE}):
+        assert cpp.main([]) == 0
+    out = capsys.readouterr().out
+    assert _LIVE not in out
+    assert _row(out, "credits_20").endswith("WARN")
+    assert "WARNING: credits_20 tax_behavior '[redacted]', expected 'inclusive' (D3)" in out
+
+
+# --- PR #857 R1 (B1, B2): pin the _redact regex and the env-key strip ---------
+
+
+def test_redact_glued_and_multiple_keys(monkeypatch):
+    monkeypatch.delenv("STRIPE_SECRET_KEY", raising=False)
+    live, rk = "sk_live_" + "Ab12", "rk_live_" + "Cd34"
+    out = cpp._redact(f"x{live} 9{rk}_tail _{live}Z {live}{rk}")
+    assert "live_" not in out and out.count("[redacted]") >= 4
+
+
+def test_redact_strips_whitespace_around_env_key(monkeypatch):
+    monkeypatch.setenv("STRIPE_SECRET_KEY", "sk_test_FakeKey123\n")
+    assert "sk_test_FakeKey123" not in cpp._redact("hdr 'Bearer sk_test_FakeKey123\\n'")
+
+
+# --- PR #857 R1 (sonnet, non-blocking): broader key shapes are redacted --------
+
+
+@pytest.mark.parametrize(
+    "leak",
+    [
+        "sk_test_" + "OtherKey99",  # a test key that is not the env key
+        "rk_test_" + "OtherKey99",
+        "SK_LIVE_" + "Upper12",  # uppercase
+        "RK_LIVE_" + "Upper12",
+        "Sk_Test_" + "Mixed12",  # mixed case
+    ],
+)
+def test_redact_other_test_keys_and_any_case(monkeypatch, leak):
+    monkeypatch.setenv("STRIPE_SECRET_KEY", "sk_test_EnvKey000")
+    out = cpp._redact(f"err: key {leak} rejected")
+    assert leak not in out
+    assert leak[8:] not in out, "the key body must not survive"
+    assert out == "err: key [redacted] rejected"
+
+
+@pytest.mark.parametrize("bare", ["sk_live_", "rk_live_", "sk_test_", "SK_LIVE_"])
+def test_redact_bare_prefix_with_no_body(monkeypatch, bare):
+    monkeypatch.delenv("STRIPE_SECRET_KEY", raising=False)
+    assert cpp._redact(f"got '{bare}' then") == "got '[redacted]' then"
+
+
+def test_redact_strips_whitespace_around_an_opaque_env_key(monkeypatch):
+    # An env key the key-shape regex cannot see, so only the .strip() protects it.
+    monkeypatch.setenv("STRIPE_SECRET_KEY", "OpaqueFake" + "Key123\n")
+    assert "OpaqueFakeKey123" not in cpp._redact("hdr 'Bearer OpaqueFakeKey123'")
+
+
+def test_lookup_error_redacts_a_different_test_key(monkeypatch, capsys):
+    other = "rk_test_" + "NotTheEnvKey1"
+    with mock.patch("stripe.Price.retrieve", side_effect=RuntimeError(f"bad {other}")):
+        assert cpp.main([]) == 2
+    err = capsys.readouterr().err
+    assert other not in err and "[redacted]" in err
+
+
+def test_redact_leaves_ordinary_text_alone(monkeypatch):
+    monkeypatch.setenv("STRIPE_SECRET_KEY", "sk_test_EnvKey000")
+    text = "credits_60 price_60 1200 cad inclusive OK task_list skip_test"
+    assert cpp._redact(text) == text

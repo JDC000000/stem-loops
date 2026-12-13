@@ -19,7 +19,11 @@ replicate>=0.31.0
 yt-dlp>=2026.10.26
 httpx>=0.27.0
 python-dotenv>=1.0.0
-sentry-sdk>=2.66.0
+# Capped below 3 (#907; Jon, LEDGER-27B row 98): sentry-sdk 3.x rejects the
+# `send_default_pii` option sentry_options() passes (TypeError at init, so the worker would
+# not start). Lift the cap only in a PR that ports sentry_options() to the 3.x options;
+# tests/test_dep_guard.py fails while any requirement file here allows a 3.x.
+sentry-sdk>=2.66.0,<3
 ruff>=0.4.0
 black>=24.4.0
 pytest>=8.2.0

@@ -417,8 +417,11 @@ test('amber keeps its ONE job: var(--chord-now) / #f59e0b only colour the curren
     const uses = [...src.matchAll(/^.*CHORD_NOW.*$/gm)].map((m) => m[0].trim()).filter((l) => !l.startsWith('const CHORD_NOW'));
     assert.ok(uses.length >= 3, uses.join('\n'));
     for (const u of uses) {
-      assert.match(u, /^(color: isCurSlot \? CHORD_NOW|outline: isCur \? `2px solid \$\{CHORD_NOW\}`|style=\{\{ fontSize: fit\.px, [^}]*color: CHORD_NOW)/, `CHORD_NOW used outside the current chord: ${u}`);
+      // 27C PR-2 (R01 I7): the Now name is amber only when there IS a current chord
+      // (nowRun); its "—" placeholder (loading, no position) takes NOW_PLACEHOLDER.
+      assert.match(u, /^(color: isCurSlot \? CHORD_NOW|outline: isCur \? `2px solid \$\{CHORD_NOW\}`|style=\{\{ fontSize: fit\.px, [^}]*color: nowRun \? CHORD_NOW : NOW_PLACEHOLDER,)/, `CHORD_NOW used outside the current chord: ${u}`);
     }
+    assert.match(src, /const NOW_PLACEHOLDER = 'var\(--text-subtle, #666666\)';/, 'the Now placeholder is neutral');
   }
 });
 

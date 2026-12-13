@@ -5,16 +5,17 @@
 // audio…". Without chords it keeps today's "Loading the stems…". Plain, short (<= 8
 // words), neutral notice tokens (never amber or lime: brand rules).
 //
-// Stem progress ("(3 of 6)") is a SEPARATE string, never part of the notice text. The notice
+// Stem progress ("(3 of 6)") is a SEPARATE node, never part of the notice text. The notice
 // text sits in a role="status" live node; a count inside it would change once per stem and a
 // screen reader would read the whole notice again each time ("Chords ready · loading audio…
-// (1 of 6)", "… (2 of 6)", …). So PlayerScreen renders the count in an aria-hidden sibling
-// span next to the live node: the live node changes at most once ("Loading the stems…" ->
-// "Chords ready · loading audio…"), and the count is visual only.
-// The count is rendered only when BOTH numbers are present and sane (whole numbers,
-// 0 <= loaded <= total, total > 0). Today nothing passes them: Phase {kind:'loading'} has no
-// counts. When session 27A adds `loaded` / `total` to that phase, PlayerScreen already reads
-// them (no change here or there).
+// (1 of 6)", "… (2 of 6)", …). So the live node changes at most once ("Loading the stems…" ->
+// "Chords ready · loading audio…"), and PlayerScreen renders the count beside it as a NON-live
+// role="progressbar" (aria-valuemin 0, aria-valuemax total, aria-valuenow loaded, aria-label
+// "Loading audio"): assistive tech can read the progress when it visits it, without hearing
+// it on every stem (R5, external review R03.2 P2-07).
+// The counts are real since 27A #920: Player sets Phase {kind:'loading', loaded, total} from
+// loadStems' onProgress (0 of 6 at the start). They show only when BOTH numbers are sane
+// (whole numbers, 0 <= loaded <= total, total > 0).
 
 export const LOADING_STEMS_TEXT = 'Loading the stems…';
 export const CHORDS_READY_TEXT = 'Chords ready · loading audio…';
@@ -29,8 +30,15 @@ export interface StemCountInput {
   readonly total?: unknown;
 }
 
-/** "(3 of 6)" when both counts are sane whole numbers; otherwise null (nothing shown). */
-export function loadingStemCount({ loaded, total }: StemCountInput): string | null {
+export interface StemProgress {
+  readonly loaded: number;
+  readonly total: number;
+  /** The visible count, "(3 of 6)". */
+  readonly text: string;
+}
+
+/** The stem progress when both counts are sane whole numbers; otherwise null (nothing shown). */
+export function loadingProgress({ loaded, total }: StemCountInput): StemProgress | null {
   const counted =
     typeof loaded === 'number' &&
     typeof total === 'number' &&
@@ -39,5 +47,10 @@ export function loadingStemCount({ loaded, total }: StemCountInput): string | nu
     total > 0 &&
     loaded >= 0 &&
     loaded <= total;
-  return counted ? `(${loaded} of ${total})` : null;
+  return counted ? { loaded, total, text: `(${loaded} of ${total})` } : null;
+}
+
+/** "(3 of 6)" when both counts are sane whole numbers; otherwise null (nothing shown). */
+export function loadingStemCount(counts: StemCountInput): string | null {
+  return loadingProgress(counts)?.text ?? null;
 }

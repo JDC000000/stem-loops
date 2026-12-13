@@ -169,7 +169,7 @@ test('27C PR-2 header: the title h1 comes FIRST, then the one meta line "<BPM> B
   assert.match(h, />102 BPM · B♭ major<\/span>/);
 });
 
-test('27C PR-2 header: a long title is one line cut with an ellipsis, and the h1 names it in full (title attribute + text)', () => {
+test('27C PR-2 header: a long title is cut with an ellipsis (one line on desktop, two on phones: R5), and the h1 names it in full (title attribute + text)', () => {
   const long = 'A Very Long Song Title That Will Never Fit On A 320 Pixel Phone Header';
   const h = decode(ssr({ title: long }));
   assert.match(h, new RegExp(`<h1 class="title" data-testid="player-title" title="${long}">${long}</h1>`));
@@ -178,6 +178,44 @@ test('27C PR-2 header: a long title is one line cut with an ellipsis, and the h1
   assert.match(t, /white-space:\s*nowrap;/);
   assert.match(t, /overflow:\s*hidden;/);
   assert.match(t, /text-overflow:\s*ellipsis;/);
+});
+
+// R5 (Jon 12-13, option a): on phones the title wraps to at most two lines, the ellipsis only
+// after line 2; desktop (and the 44px landscape header) keep the one-line cut. The exact rule
+// is pinned here; the drawn result (whole "Fleetwood Mac - Dreams" at 320 and 390, a long title
+// <= 2 lines, one line at 1280, Now no smaller) is measured in s3-player-polish "R5".
+const R5_MEDIA = '@media (max-width: 1023px) and (min-height: 500px), (max-width: 559px) {';
+const decls = (block) => (block ?? '').split(';').map((d) => d.trim().replace(/\s+/g, ' ')).filter(Boolean).sort();
+test('27C PR-2 R5 header CSS: the phone title is a 2-line clamp (webkit + standard), in the phone media only; desktop stays one line', () => {
+  const css = read('src/components/play/Player.module.css');
+  const at = css.indexOf(R5_MEDIA);
+  assert.ok(at >= 0, 'the R5 phone media block is missing (or its query changed)');
+  assert.equal(css.indexOf(R5_MEDIA, at + 1), -1, 'one R5 phone media block');
+  const media = css.slice(at, css.indexOf('\n}', at));
+  assert.deepEqual(decls(cssBlock(media, '.title')), [
+    '-webkit-box-orient: vertical',
+    '-webkit-line-clamp: 2',
+    'display: -webkit-box',
+    'line-clamp: 2',
+    'overflow-wrap: anywhere',
+    'overflow: hidden',
+    'white-space: normal',
+  ]);
+  // The base rule (desktop, landscape) is still the one-line cut at 22px x 1.15, with no clamp.
+  const base = cssBlock(css, '.title');
+  assert.ok(css.indexOf(base) < at, 'the base .title rule precedes the phone override');
+  for (const d of ['white-space: nowrap', 'overflow: hidden', 'text-overflow: ellipsis', 'font-size: 22px', 'line-height: 1.15']) assert.ok(decls(base).includes(d), `base .title keeps ${d}`);
+  assert.doesNotMatch(base, /line-clamp|-webkit-box/);
+  // Exactly one clamp in the whole sheet: the phone one (no clamp leaks into desktop or landscape).
+  assert.equal((css.match(/-webkit-line-clamp\s*:/g) ?? []).length, 1, 'one -webkit-line-clamp');
+  assert.equal((css.match(/(?<![-\w])line-clamp\s*:/g) ?? []).length, 1, 'one standard line-clamp');
+  assert.equal((css.match(/display\s*:\s*-webkit-box/g) ?? []).length, 1, 'one -webkit-box');
+  for (const q of ['@media (min-width: 1024px) and (min-height: 500px) {', '@media (max-height: 499px) and (min-width: 560px) {']) {
+    const i = css.indexOf(q);
+    assert.ok(i >= 0, `${q} is missing`);
+    const blk = cssBlock(css.slice(i, css.indexOf('\n}', i)), '.title');
+    assert.doesNotMatch(blk ?? '', /white-space:\s*normal|line-clamp|-webkit-box/, `${q} .title stays one line`);
+  }
 });
 
 test('27C PR-2 header CSS: the title is larger and heavier than BPM · key (which stays 20px #fff, B3), on phone and desktop; the artist is quiet', () => {

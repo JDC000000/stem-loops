@@ -32,7 +32,7 @@ import {
   writeCountIn,
 } from '@/lib/play/count-in';
 import { readTranspose, transposeBadge, writeTranspose } from '@/lib/play/transpose';
-import { loadingNoticeText, loadingStemCount } from '@/lib/play/loading-notice';
+import { loadingNoticeText, loadingProgress, type StemProgress } from '@/lib/play/loading-notice';
 import { TransposeMenuItem } from './TransposeMenuItem';
 import { LIGHT_AUDIO_NOTE } from '@/lib/play/device-support';
 import { songFacts } from '@/lib/play/notation';
@@ -559,14 +559,13 @@ export function PlayerScreen(props: ScreenProps) {
   // Same slot, same role="status", same neutral tokens. Only the loading notice itself is
   // reworded: an engine error that arrives while the phase is still 'loading' keeps its own
   // sentence and role="alert" (the testId check).
-  // Stem progress "(3 of 6)" is NOT part of the live text: it renders in an aria-hidden span
-  // beside the role="status" node, so a screen reader does not hear the notice once per stem
-  // (see lib/play/loading-notice.ts). Phase {kind:'loading'} carries no counts today, so no
-  // count shows; when 27A adds `loaded` / `total` to it, they show here.
-  const loadingCounts = phase as { readonly loaded?: unknown; readonly total?: unknown };
-  const notice: (Notice & { readonly count?: string | null }) | null =
-    banner && phaseKind === 'loading' && banner.testId === 'player-loading'
-      ? { ...banner, text: loadingNoticeText({ hasChords }), count: loadingStemCount(loadingCounts) }
+  // Stem progress "(3 of 6)" is NOT part of the live text: it renders beside the role="status"
+  // node as a non-live role="progressbar", so a screen reader does not hear the notice once per
+  // stem but can still read the progress (see lib/play/loading-notice.ts). The counts are the
+  // real Phase {kind:'loading', loaded, total} (27A #920, from loadStems' onProgress).
+  const notice: (Notice & { readonly progress?: StemProgress | null }) | null =
+    banner && phase.kind === 'loading' && banner.testId === 'player-loading'
+      ? { ...banner, text: loadingNoticeText({ hasChords }), progress: loadingProgress(phase) }
       : banner;
 
   // ── set lists (#322, Phase B B2) ───────────────────────────────────────────
@@ -873,9 +872,18 @@ export function PlayerScreen(props: ScreenProps) {
                 >
                   {notice.text}
                 </p>
-                {notice.count ? (
-                  <span className={styles.noticeCount} aria-hidden="true" data-testid="player-loading-count">
-                    {notice.count}
+                {notice.progress ? (
+                  <span
+                    className={styles.noticeCount}
+                    role="progressbar"
+                    aria-label="Loading audio"
+                    aria-valuemin={0}
+                    aria-valuemax={notice.progress.total}
+                    aria-valuenow={notice.progress.loaded}
+                    aria-valuetext={`${notice.progress.loaded} of ${notice.progress.total}`}
+                    data-testid="player-loading-count"
+                  >
+                    {notice.progress.text}
                   </span>
                 ) : null}
                 {notice.retry && onRetry ? (
@@ -1114,10 +1122,15 @@ export function PlayerScreen(props: ScreenProps) {
           </button>
         </div>
         <div className={styles.sheetBody}>
-          {/* Design D14 (audit #5): two short lines at most. Line 1, always: the
-              detected-facts caveat (+ the light-audio clause on the light path).
-              Line 2, only for a trimmed song: the trim note. The title and BPM/key
-              are in the header right above, so they are not repeated here. */}
+          {/* 27C PR-2 R5 (Jon 12-13): the song's FULL title first. The header cuts a long
+              title with an ellipsis (one line at 320/375 and on desktop, two lines on phones
+              >= 390), and a `title` tooltip is not reachable on touch, so the whole title is
+              here, never cut. Then design D14 (audit #5): line 1, always: the detected-facts
+              caveat (+ the light-audio clause on the light path); line 2, only for a trimmed
+              song: the trim note. BPM/key are in the header right above, not repeated. */}
+          <p className={`${styles.info} ${styles.infoTitle}`} data-testid="song-info-title">
+            {songTitle}
+          </p>
           <p className={styles.info} data-testid="song-info-detected">
             {lightAudio ? `${DETECTED_NOTE} ${LIGHT_AUDIO_NOTE}` : DETECTED_NOTE}
           </p>

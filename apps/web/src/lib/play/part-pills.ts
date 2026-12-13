@@ -47,6 +47,48 @@ export const pillName = (stem: StemName): string => stem.charAt(0).toUpperCase()
 export const PILLS_HOW =
   'Parts. Tap a part to step it 100%, 30%, muted. Hold it, or press S, to solo it. While a part is soloed, a tap ends the solo.';
 
+/**
+ * The one visible line that says what a pill does (27C PR-3, review I3): shown
+ * under the row until the first tap on a pill in this browser session. It says
+ * "hold to solo" because holding a SECTION chip loops (STRIP_HINT, drawn on the
+ * strip's top edge, never next to the pills): the two holds differ. The legend
+ * (PILLS_HOW) already says all of it to assistive tech, so the line is
+ * aria-hidden and never repeats it.
+ */
+export const PILLS_HINT = 'Tap a part: quieter, then mute \u00b7 hold to solo';
+/** sessionStorage key: set once a pill has been tapped in this tab's session. */
+export const PILLS_HINT_SEEN_KEY = 'sl.play.pillHintSeen.v1';
+
+type SessionKV = { getItem(k: string): string | null; setItem(k: string, v: string): void };
+
+/** The session store, or null where it is missing or throws (private mode, sandboxed frame). */
+function sessionStore(scope: unknown): SessionKV | null {
+  try {
+    const s = (scope as { sessionStorage?: SessionKV } | null | undefined)?.sessionStorage;
+    return s && typeof s.getItem === 'function' ? s : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Has a pill been tapped in this session? false when storage is unreadable (the hint shows). */
+export function readPillHintSeen(scope: unknown = globalThis): boolean {
+  try {
+    return sessionStore(scope)?.getItem(PILLS_HINT_SEEN_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+/** Remember the first tap for this session. Never throws (a full or blocked store is ignored). */
+export function writePillHintSeen(scope: unknown = globalThis): void {
+  try {
+    sessionStore(scope)?.setItem(PILLS_HINT_SEEN_KEY, '1');
+  } catch {
+    /* private mode: the hint just comes back on the next screen */
+  }
+}
+
 export type PillLevel = 'full' | 'partial' | 'muted';
 
 export interface PillView {
@@ -79,7 +121,11 @@ export function pillView(stem: StemState, anySolo: boolean): PillView {
   const silentBySolo = available && anySolo && !stem.soloed && !stem.muted;
   const name = pillName(stem.name);
   if (!available) {
-    return { stem: stem.name, available, level, percent, solo: false, silentBySolo: false, pressed: false, state: 'n/a', ariaLabel: `${name}, not available` };
+    // The cause where the pill knows it (Mixer unavailableText): a failed encode.
+    // 'unavailable' is not one cause (not produced, or no audio loaded), so the
+    // pill says no more and points at the notice bar (aria-describedby).
+    const why = stem.availability === 'encode_failed' ? ': this stem failed to encode' : '';
+    return { stem: stem.name, available, level, percent, solo: false, silentBySolo: false, pressed: false, state: 'n/a', ariaLabel: `${name}, not available${why}` };
   }
   const levelText = level === 'muted' ? 'muted' : `${percent}%`;
   const state = solo ? 'solo' : silentBySolo ? 'silent' : levelText;

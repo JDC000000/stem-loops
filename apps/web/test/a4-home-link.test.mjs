@@ -612,8 +612,15 @@ test('/login (#934): a SIGNED_OUT event runs the full sign-out clear: saved link
         dom.window.sessionStorage.setItem('sl.other', '1');
         await dom.mount(R.createElement(Form, props));
         assert.ok(cb, 'the form subscribed to auth changes');
-        await dom.act(() => cb('SIGNED_OUT', null));
         const left = (st) => Array.from({ length: st.length }, (_, i) => st.key(i)).sort();
+        // Only SIGNED_OUT clears: a token refresh, the first session read and the other
+        // non-sign-out events leave both storages exactly as they were.
+        const before = [left(dom.window.localStorage), left(dom.window.sessionStorage)];
+        for (const ev of ['INITIAL_SESSION', 'TOKEN_REFRESHED', 'USER_UPDATED', 'PASSWORD_RECOVERY']) {
+          await dom.act(() => cb(ev, null));
+          assert.deepEqual([left(dom.window.localStorage), left(dom.window.sessionStorage)], before, `${JSON.stringify(props)}: ${ev} changed local storage`);
+        }
+        await dom.act(() => cb('SIGNED_OUT', null));
         assert.deepEqual(left(dom.window.localStorage), ['sl.theme'], `${JSON.stringify(props)}: localStorage after SIGNED_OUT`);
         assert.deepEqual(left(dom.window.sessionStorage), ['sl.other'], `${JSON.stringify(props)}: the mixer memory survived SIGNED_OUT`);
       });

@@ -821,6 +821,7 @@ test('forgetLocalUserState (#934): the mixer clear reads sessionStorage, not loc
   const localStorage = mapStorage([['sl.play.mixer.v1.job-a', '1']]);
   await runForget({ localStorage, sessionStorage });
   assert.equal(sessionStorage.store.size, 0, 'sessionStorage mixer memory survived');
+  assert.deepEqual([...localStorage.store.keys()], ['sl.play.mixer.v1.job-a'], 'a mixer-shaped localStorage key was removed');
 });
 
 test('forgetLocalUserState (#934): steps stay independent of the sessionStorage one', async () => {

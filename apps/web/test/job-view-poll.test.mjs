@@ -1646,6 +1646,27 @@ test('#896: A watched to done, then B already done, then A again already done: A
   );
 });
 
+test('#896: A watched to done, id goes to B and back to A before either answers: the ready line does not churn', async () => {
+  await drive(
+    () => ({ body: job('separating') }),
+    async (p) => {
+      p.serve(() => ({ body: job('done') }));
+      await p.advance(POLL_MS);
+      assert.equal(p.dom.find(ANNOUNCE).textContent, 'Your song is ready.', 'setup: A was announced');
+      // Neither answer comes: the page keeps showing A, which was watched to done.
+      p.serve(() => new Promise(() => {}));
+      await p.dom.rerender(p.host, React.createElement(JobView, { id: 'job-poll-2' }));
+      await p.settle();
+      assert.equal(p.dom.find(PLAYER).getAttribute('data-job-id'), 'job-poll-1', 'setup: A is still on the page');
+      // Clearing here and setting it again below would make a screen reader say A is ready twice.
+      assert.equal(p.dom.find(ANNOUNCE).textContent, 'Your song is ready.', 'the ready line cleared while A is still on the page');
+      await p.dom.rerender(p.host, React.createElement(JobView, { id: 'job-poll-1' }));
+      await p.settle();
+      assert.equal(p.dom.find(ANNOUNCE).textContent, 'Your song is ready.', 'the ready line changed though A did not');
+    },
+  );
+});
+
 test('#896: the failed alert holds the heading and reason only, so the actions below are outside it', async () => {
   await drive(
     () => ({ body: job('failed', { error_message_user: 'That file could not be read.' }) }),

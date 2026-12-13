@@ -474,6 +474,34 @@ test('stemOutcome: cache / network / http_<status> / absent, one per stem, never
   assert.equal(r.manifestState, 'partial');
 });
 
+test('S6: a stem a REFRESH adds (never queued, never fetched) reads "aborted", not "absent", so the report is not suppressed', async () => {
+  // The first manifest lists five stems; drums answers 403 once, and the refresh lists all
+  // six. The worker queue was built from the first manifest, so `other` is never fetched and
+  // has no outcome: the default is what the report sees. `absent` would let N1 call this a
+  // clean load although the current manifest lists a stem that never played.
+  let man = 0;
+  let drums403 = true;
+  const f = makeFetch({
+    man: () => (++man === 1 ? manifest(PLAYABLE_STEMS.filter((s) => s !== 'other')) : manifest()),
+    stem: (n) => {
+      if (n === 'drums' && drums403) {
+        drums403 = false;
+        return new Response('', { status: 403 });
+      }
+      return null;
+    },
+  });
+  const { loaded, engine } = await playerLoad(f, new FakeStorage(), new FakeCtx());
+  assert.equal(f.calls.manifest, 2, 'one refresh');
+  assert.ok(!f.calls.stems.includes('other'), 'the added stem was never fetched');
+  assert.equal(live(engine), 5);
+  assert.equal(loaded.stemOutcome.other, 'aborted');
+  const ev = degradedLoadEvent({ stemOutcome: loaded.stemOutcome, engine: engine.getLoadReport(), manifestState: loaded.manifestState });
+  assert.ok(ev, 'a listed stem that never loaded is reported');
+  assert.deepEqual(ev.missing, ['other']);
+  assert.equal(ev.tags['stem.other'], 'aborted|-');
+});
+
 test('stem-cache delete(): removes one stem only, rejects bad ids, never rejects', async () => {
   const storage = new FakeStorage();
   await warm(storage);
@@ -703,6 +731,20 @@ test('B1 (c): a heal download whose refresh says the job is gone purges the job 
   assert.equal(await loaded.commitStem('drums', loaded.sources[0].bytes), false);
 });
 
+test('G13: that gone-purge is bounded: a Cache keys() that never settles cannot hold healStem', async () => {
+  const storage = new FakeStorage();
+  await warm(storage);
+  storage.corrupt('bass');
+  const f = goneFetch((n) => (n === 'bass' ? new Response('', { status: 403 }) : null));
+  const loaded = await load(f, storage, { deferStore: true, cacheMore: { opTimeoutMs: 30 } });
+  assert.deepEqual(f.calls.stems, [], 'all six served from the cache');
+  storage.c.keys = () => new Promise(() => {});
+  const t0 = Date.now();
+  assert.equal(await within(loaded.healStem('bass', loaded.sources[1].bytes), 1500, 'healStem'), null);
+  assert.ok(Date.now() - t0 < 1500);
+  assert.equal(loaded.healOutcome('bass'), 'refresh_failed');
+});
+
 // ─── R1 B3: abort paths of a CACHE-origin heal ───────────────────────────────
 
 test('B3: abort, then healStem on a cache-origin stem -> null, no storage op, no GET', async () => {
@@ -885,12 +927,14 @@ test('N1: no event when every missing stem is one the manifest never listed (abs
   assert.equal(degradedLoadEvent({ stemOutcome: allNet, engine: report, manifestState: 'partial' }).tags['stem.other'], 'absent|EncodingError');
 });
 
-test('N3: release on a FROZEN input never costs a decoded stem', async () => {
-  const input = Object.freeze(PLAYABLE_STEMS.map((name) => ({ name, bytes: bytesFor(name) })));
-  const engine = engineWith(new FakeCtx());
-  await engine.load(input, { release: true });
-  assert.equal(live(engine), 6);
-  assert.equal(input.length, 6);
+test('N3: release on a FROZEN or SEALED input never costs a decoded stem', async () => {
+  for (const lock of [Object.freeze, Object.seal]) {
+    const input = lock(PLAYABLE_STEMS.map((name) => ({ name, bytes: bytesFor(name) })));
+    const engine = engineWith(new FakeCtx());
+    await engine.load(input, { release: true });
+    assert.equal(live(engine), 6, `${lock.name}: every stem live`);
+    assert.equal(input.length, 6);
+  }
 });
 
 // ─── R1 mutants F3 / F5 / F6 / F18 (fable's weak survivors), pinned ──────────

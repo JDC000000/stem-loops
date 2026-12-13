@@ -990,8 +990,6 @@ export async function loadStems(jobId: string, opts: LoadStemsOptions = {}): Pro
           if (outer?.aborted) return null;
           const fresh = await download(stem, true);
           healRes.set(stem, outcome.get(stem) ?? 'aborted');
-          // The report's fetch column keeps how the stem was first SERVED: from the cache.
-          outcome.set(stem, 'cache');
           // A refresh during the heal download said the job is gone: purge (R1 B1).
           if (gone) await purgeCached();
           return outer?.aborted ? null : fresh;

@@ -80,7 +80,8 @@ const unresolved = [...js.matchAll(/from ['"]([^'"]+)['"]/g)].map((m) => m[1]).f
 const React = (await import('react')).default;
 const { renderToStaticMarkup } = await import('react-dom/server');
 const shim = await import(pathToFileURL(join(dir, 'react-shim.mjs')).href);
-const JobView = (await import(pathToFileURL(join(dir, 'JobView.mjs')).href)).default;
+const JobViewMod = await import(pathToFileURL(join(dir, 'JobView.mjs')).href);
+const JobView = JobViewMod.default;
 const copy = await import(pathToFileURL(join(dir, 'error-copy.mjs')).href);
 
 const ORIG = '11111111-1111-4111-8111-111111111111';
@@ -204,4 +205,49 @@ test('review R1: a used-up trial (GET trial_used) → no button, the retry-speci
   assert.equal(button(html), null);
   assert.ok(html.includes(copy.RETRY_TRIAL_USED_MSG));
   assert.doesNotMatch(copy.RETRY_TRIAL_USED_MSG, /credit/i);
+});
+
+// #778: while the retry facts for the failed job are still being asked for (RETRY_PENDING, also
+// the initial state), the failed box shows NO action: "Start a new song" as the primary fill for
+// a moment, then "Try this song again" at the same place, was a mis-tap on a phone.
+function renderProps(job, retryInfo, props) {
+  shim.__seed([job, false, undefined, undefined, retryInfo]);
+  return renderToStaticMarkup(React.createElement(JobView, { id: job.id, ...props }));
+}
+const START = /Start a new song</; // the box's action, not the page's top "Start a new song →" back link
+const failedBox = (html) => html.slice(html.indexOf('data-testid="job-failed"'));
+
+test('#778: a signed-in failed link job with the retry facts pending shows no action at all', () => {
+  for (const info of ['pending', undefined /* the initial state */]) {
+    const html = render(LINK_FAILED, info);
+    assert.match(html, /data-testid="job-failed"/);
+    // Review round 1 (27B): the wait is said to a screen reader (a polite status line, visually
+    // hidden), not an empty element with aria-busy that announces nothing.
+    const pend = html.match(/<p ([^>]*data-testid="job-retry-pending"[^>]*)>([^<]*)<\/p>/);
+    assert.ok(pend, `the pending status line is rendered (${String(info)})`);
+    assert.match(pend[1], /role="status"/, String(info));
+    assert.match(pend[1], /position:absolute/, 'visually hidden (SR_ONLY)');
+    assert.match(pend[1], /clip:rect\(0 0 0 0\)/, 'visually hidden (SR_ONLY)');
+    assert.doesNotMatch(pend[1], /aria-busy/, 'aria-busy on a live region would mute it');
+    assert.equal(decode(pend[2]), 'Checking whether this song can be retried…', String(info));
+    assert.equal(JobViewMod.RETRY_PENDING_HINT, 'Checking whether this song can be retried…');
+    assert.equal(button(html), null, String(info));
+    assert.doesNotMatch(failedBox(html), START, String(info));
+    assert.equal(primaryCount(html), 0, String(info));
+  }
+});
+
+test('#778: pending never hides the actions of a box that does not ask (signed out, upload)', () => {
+  const signedOut = renderProps(LINK_FAILED, 'pending', { signedIn: false });
+  assert.doesNotMatch(signedOut, /job-retry-pending/);
+  assert.match(signedOut, /class="jp-primary"[^>]*>Start a new song</);
+  const upload = renderProps(UPLOAD_FAILED, 'pending');
+  assert.doesNotMatch(upload, /job-retry-pending/);
+  assert.match(upload, /data-testid="job-upload-again"[^>]*>Upload again</);
+});
+
+test('#778: pending on a processing job hides nothing it showed before (no failed box, no Retry of)', () => {
+  const html = render({ ...LINK_FAILED, status: 'queued', error_code: null }, 'pending');
+  assert.doesNotMatch(html, /job-retry-pending|job-retry-of|data-testid="job-failed"/);
+  assert.match(html, /data-testid="job-progress"/);
 });

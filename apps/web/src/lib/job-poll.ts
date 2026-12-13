@@ -198,7 +198,8 @@ export const QUEUED_STALL_MS = Math.max(
  * (it must not reveal that a job exists to someone who may not read it). So on a
  * signed-in 404 the page asks the EXISTING `GET /api/auth/me` once (#800) — 200 when
  * the session is live, 401 when it is not — and says the true thing at once:
- *   - live:    "This song isn't available" (gone OR not yours, never which), and stops;
+ *   - live:    "This song isn't available" (gone OR not yours, never which), and keeps
+ *              asking slowly (#892, below);
  *   - missing: "Sign in again" — the job may still be running — and keeps asking slowly;
  *   - unknown: the probe itself failed (network, 5xx), so nothing is claimed; it counts
  *              as a failed poll and takes the ordinary retry / "can't get an update" path.
@@ -213,6 +214,18 @@ export const QUEUED_STALL_MS = Math.max(
  * after NOT_AVAILABLE_RECHECK_MS (and re-probed, like any signed-in 404); only a second
  * live-session 404 in a row shows the panel. Gone and not-yours still take the identical
  * path (2 polls + 2 probes), and a signed-out page still never probes.
+ *
+ * "ISN'T AVAILABLE" IS A PANEL, NOT A STOP (#892). Two auth failures a second apart still
+ * look like two live-session 404s, and the panel used to stop the poll for good, so only a
+ * reload could take it back. The page now keeps asking at SLOW_POLL_MS under the panel
+ * (one poll + one probe each time; a further live 404 keeps the panel without a new
+ * re-check), and any job answer takes the panel down and shows the song. A failed poll
+ * under the panel leaves it up: it proves nothing either way. Gone and not-yours still
+ * answer the same 404 forever, so they stay on the identical path.
+ *
+ * A RE-CHECK IS NOT A SUCCESS (#894). The re-check keeps the failure count it was given
+ * instead of resetting it, so a signed-in page that gets 5xx and live 404 in turn still
+ * reaches MAX_CONSECUTIVE_FAILURES and says "We can't get an update".
  */
 export const SESSION_PROBE_URL = '/api/auth/me';
 
@@ -286,13 +299,14 @@ export type PollStep =
   /** The job is gone (404) on a signed-out page: show the not-found panel and stop. */
   | { readonly action: 'missing'; readonly failures: number }
   /**
-   * A signed-in 404 with a LIVE session: the job is gone or is not this user's. Say
-   * "This song isn't available" (never which), link to the library, and stop.
+   * A signed-in 404 with a LIVE session, confirmed: the job is gone or is not this user's.
+   * Say "This song isn't available" (never which), link to the library, keep asking slowly.
    */
   | { readonly action: 'notAvailable'; readonly failures: number }
   /**
    * The FIRST signed-in 404 with a live session: it may be the route's own auth call
    * failing for a moment, so ask once more after NOT_AVAILABLE_RECHECK_MS, claiming nothing.
+   * `failures` is carried through unchanged (#894): a 404 between two 5xx is not a success.
    */
   | { readonly action: 'recheck'; readonly failures: number }
   /**
@@ -328,12 +342,15 @@ export function nextPollStep(
   clientNowMs: number,
   signedIn = false,
   session: SessionProbe = { kind: 'unknown', status: null },
-  /** True when the previous step was `recheck`: this is the second live-session 404 in a row. */
+  /**
+   * True when the previous step was `recheck` or `notAvailable`: this is at least the second
+   * live-session 404 in a row.
+   */
   rechecked = false,
 ): PollStep {
   if (outcome.kind === 'missing') {
     if (!signedIn) return { action: 'missing', failures: 0 };
-    if (session.kind === 'live') return { action: rechecked ? 'notAvailable' : 'recheck', failures: 0 };
+    if (session.kind === 'live') return rechecked ? { action: 'notAvailable', failures: 0 } : { action: 'recheck', failures };
     if (session.kind === 'missing') return { action: 'sessionLapsed', failures: 0 };
     // The probe failed: we know nothing about the session, so this is a failed poll.
     outcome = { kind: 'error', status: session.status };

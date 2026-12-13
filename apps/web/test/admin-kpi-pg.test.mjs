@@ -248,10 +248,11 @@ async function seed() {
   await chordEdit(U1, JU1, -7 * D);
 
   // ── allowance debits ──
-  const debit = (j, u, ms, { trial = false, restored = false } = {}) => pool.query(
+  // restored = claimed (restored_at set), whatever was given back; allowanceRestored=false is a claimed row with nothing returned.
+  const debit = (j, u, ms, { trial = false, restored = false, allowanceRestored = true } = {}) => pool.query(
     `INSERT INTO public.job_allowance_debits (job_id, user_id, trial_song, created_at, restored_at, allowance_restored, trial_restored)
      VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-    [j, u, trial, at(ms), restored ? at(ms + 1) : null, restored ? true : null, restored ? trial : null]);
+    [j, u, trial, at(ms), restored ? at(ms + 1) : null, restored ? allowanceRestored : null, restored ? trial : null]);
   await debit(J1, U3, -2 * H);
   await debit(J2, U3, -H, { trial: true, restored: true });
   await debit(J4, U1, -3 * D, { restored: true });
@@ -260,8 +261,8 @@ async function seed() {
   await debit(J14, U1, H);                                         // after now: out
   // Input-kind split (#915). Link jobs: J1, JU7, J5; file (upload) jobs: J2, J4, J10, J13.
   await debit(JU7, U7, -3 * H);                                    // link, 24 h
-  await debit(J5, U1, -4 * D, { restored: true });                 // link, 7 d, restored
-  await debit(J13, U9, -6 * D, { restored: true });                // file, 7 d, restored
+  await debit(J5, U1, -4 * D, { restored: true, allowanceRestored: false }); // link, 7 d, claimed with nothing returned: still restored
+  await debit(J13, U9, -6 * D, { restored: true, allowanceRestored: false }); // file, 7 d, claimed with nothing returned: still restored
 
   for (const [i, c] of KLANGIO_CYCLES.entries()) {
     await pool.query('INSERT INTO public.klangio_usage (cycle_start, count) VALUES ($1, $2)', [c, [5, 7, 9, 11, 99][i]]);

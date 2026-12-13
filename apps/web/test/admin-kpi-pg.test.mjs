@@ -261,7 +261,7 @@ async function seed() {
   // Input-kind split (#915). Link jobs: J1, JU7, J5; file (upload) jobs: J2, J4, J10, J13.
   await debit(JU7, U7, -3 * H);                                    // link, 24 h
   await debit(J5, U1, -4 * D, { restored: true });                 // link, 7 d, restored
-  await debit(J13, U9, -6 * D);                                    // file, 7 d
+  await debit(J13, U9, -6 * D, { restored: true });                // file, 7 d, restored
 
   for (const [i, c] of KLANGIO_CYCLES.entries()) {
     await pool.query('INSERT INTO public.klangio_usage (cycle_start, count) VALUES ($1, $2)', [c, [5, 7, 9, 11, 99][i]]);
@@ -325,12 +325,12 @@ test('cost: allowance debits, Klangio cycles (latest three up to now), live subs
   assert.equal(k.cost.debits24h, 3);
   assert.equal(k.cost.debits7d, 7);
   assert.equal(k.cost.trialDebits7d, 2);
-  assert.equal(k.cost.restored7d, 3);
+  assert.equal(k.cost.restored7d, 4);
   // By input kind (jobs.input_kind via job_id). Asymmetric on purpose: every figure differs.
-  //   link: J1 -2h, JU7 -3h, J5 -4d (restored)          file: J2 -1h (restored), J4 -3d (restored), J10 exactly 24 h, J13 -6d
+  //   link: J1 -2h, JU7 -3h, J5 -4d (restored)          file: J2 -1h (restored), J4 -3d (restored), J10 exactly 24 h, J13 -6d (restored)
   assert.deepEqual(k.cost.debitsBySource, {
     link: { debits24h: 2, debits7d: 3, restored7d: 1 },
-    file: { debits24h: 1, debits7d: 4, restored7d: 2 },
+    file: { debits24h: 1, debits7d: 4, restored7d: 3 },
   });
   for (const f of ['debits24h', 'debits7d', 'restored7d']) {
     assert.equal(k.cost.debitsBySource.link[f] + k.cost.debitsBySource.file[f], k.cost[f], `${f}: link + file = total`);

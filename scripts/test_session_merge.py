@@ -2173,7 +2173,8 @@ class QueueMode(QueueBase):
 
     def test_header_documents_v22(self):
         src = open(SCRIPT).read()
-        self.assertIn("session-merge.sh v2.5.1 ", src.splitlines()[1])   # v2.5.1 = merge of v2.5 (#914) + v2.4.1 (#919); their texts stay below it
+        self.assertIn("session-merge.sh v2.6 ", src.splitlines()[1])   # v2.6 = review rules v2 (R-T v2); v2.5.1 right below it
+        self.assertIn("# v2.5.1 (2026-12-13, 27A; MERGE of v2.5 #914", src)   # v2.5.1 = merge of v2.5 (#914) + v2.4.1 (#919)
         self.assertIn("# v2.5 (2026-12-11, 27A, AGENTIC-ADOPTION-PLAN v1.1 rank 3", src)   # v2.5 (review tiers)
         self.assertIn("# v2.4.1 (2026-12-12, 27C", src)   # v2.4.1 (27C tag)
         self.assertIn("# v2.4 (2026-12-11, 27A, AGENTIC-ADOPTION-PLAN v1.1 rank 4", src)
@@ -2409,6 +2410,7 @@ class R2R4(QueueBase):
                for x in V222_REST.replace("\n", "|").split("|")]
         exp[0] += "&page=1"
         exp[25:25] = ["GET pulls/500", "GET pulls/500/files?per_page=100&page=1"]
+        exp[1:1] = ["GET pulls/500"]   # v2.6: the title/labels read (every run unless the paths already say 3M)
         # v2.3.1: every check-runs read is followed by the commit's workflow runs read (deploy-workflow check suites)
         exp = [y for x in exp for y in ([x, "GET actions/runs?head_sha=" + x.split("/")[1] + "&per_page=100&page=1"]
                                         if x.startswith("GET commits/") and "/check-runs" in x else [x])]

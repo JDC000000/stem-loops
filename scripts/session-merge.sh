@@ -1,5 +1,17 @@
 #!/usr/bin/env bash
-# session-merge.sh v2.5.1 (2026-12-13, 27A; MERGE of v2.5 #914 review tiers and v2.4.1 #919 27C tag, nothing else): both texts below are
+# session-merge.sh v2.6 (2026-12-13, 27A; review rules v2 = AGENTS.md "Review tiers (R-T v2)", Jon L10 LEDGER-27A row 147 + widget row 150).
+#   TIGHTENING ONLY relative to v2.5.1 (nothing loosened; T5 old-vs-new tables in the PR): tier 3 is split into 3M and 3P (tier3_class,
+#   fail closed = 3M). 3M = money (money_paths of or4-merge.sh, MONEY set and not 0, [billing] title) or a gate/CI/rules path (TIER3M_RE:
+#   the gate scripts and their tests, all of .github/, CODEOWNERS, .claude/settings*/hooks*, root AGENTS.md, CI/build definitions); 3P = the
+#   rest of tier 3. Both still need two review files. When receipts are checked (from GATE_RECEIPTS_FROM, a one-file run or any MODELS
+#   line; two legacy files before it are unchanged) a Fable receipt (`MODELS: reviewer fable`) is REQUIRED on: 3M always (a Fable-authored
+#   3M PR cannot merge); 3P unless the author family is fable (R-7 then gives opus + sonnet); tier 1/2 when the PR has a label containing
+#   `fable-trigger` (any case) or FABLE_TRIGGER is set and not 0 (the orchestrator sets either when an RT-4 risk trigger fires). Missing
+#   Fable = exit 21 before the claim. Title/labels are now read for every run unless the paths already say 3M (was: one-file tier 1/2 runs
+#   only); a read error = 3M. A worker-class PR whose file listing stopped early (more pages possible) or is unclassified = 3M. The pre-gate
+#   re-read recomputes tier and class (they only rise) and re-runs receipts_check with the pre-claim clock: a refusal RELEASEs (20/21).
+#   Mechanical delta reviews (RT-6) need no gate change: two files still go to the gate, whose patch-id check passes an update-branch.
+# v2.5.1 (2026-12-13, 27A; MERGE of v2.5 #914 review tiers and v2.4.1 #919 27C tag, nothing else): both texts below are
 #   in force unchanged: the v2.5 tier/receipt rules and the v2.4.1 ^[0-9]{2}[ABC]$ session tag (validation, usage text and the #414 parser).
 # v2.5 (2026-12-11, 27A, AGENTIC-ADOPTION-PLAN v1.1 rank 3; REVIEW-TIERS-PLAN v1.0 T1/T7/T8; AGENTS.md "Review tiers (R-T)").
 #   INTENDED LOOSENING (named): a review TIER 1 or 2 PR may merge with ONE review file (CLI: <pr> <sha> <review-1> [<review-2>]); until
@@ -207,6 +219,24 @@ SM_GATE_LIB=${SM_DIR:+$SM_DIR/or4-merge.sh}   # PROTECTED_RE, MONEY_RE and money
 TIER3_EXTRA_RE='(^|/)admin(/|[-_.])|same-origin|csrf|(^|/)package\.json$|^pnpm-workspace\.yaml$|^\.npmrc$|^Makefile$|^\.githooks/|^docker-compose[^/]*\.ya?ml$|^packages/web-browser-gate/(journeys|stack|scripts)/|(^|/)next\.config\.[cm]?[jt]s$|^apps/web/src/app/api/|^apps/web/src/lib/[^/]*-server\.[cm]?[jt]sx?$|(^|/)(app-url|youtube-url)\.[cm]?[jt]sx?$|(^|/)\.eslintrc[^/]*$|(^|/)eslint\.config\.[^/]*$|(^|/)tsconfig[^/]*\.json$|(^|/)pyproject\.toml$|^packages/types/scripts/|(^|/)sentry[^/]*\.(config|options)\.[cm]?[jt]s$|sentry-options'
 # tier 1 = every changed path is docs / markdown / CSS / image / a test file (nothing tier 3); case-sensitive (narrow)
 TIER1_RE='^docs/|\.(md|mdx|css|scss|png|jpe?g|gif|webp|svg)$|(^|/)(test|tests|__tests__)/|\.(test|spec)\.[cm]?[jt]sx?$|(^|/)test_[^/]*\.py$|_test\.py$'
+# v2.6 (R-T v2): tier 3M paths = the merge gate and its libraries/tests, CI and workflows, build definitions and the root AGENTS.md rule
+# text (case-insensitive). The gate reads paths, not sections: any root AGENTS.md change is 3M (fail closed). Money is added by tier3_class.
+TIER3M_RE='^scripts/(session-merge\.sh|or4-merge\.sh|safe_merge\.sh|README-or4\.md|_gate_exit\.py|(test_)?(check_[a-z0-9_]+|ci_[a-z0-9_]+|or4_merge|session_merge|review_tiers|chord_chip_path_gate|agent_readonly_guard|settings_deny|deploy_should_skip|browser_journeys_shards)\.py|fixtures/session_merge_)|^\.github/|(^|/)CODEOWNERS$|^\.claude/(settings|hooks)|^AGENTS\.md$|(^|/)package\.json$|^pnpm-workspace\.yaml$|^\.npmrc$|^Makefile$|^\.githooks/|^docker-compose[^/]*\.ya?ml$|^packages/web-browser-gate/(journeys|stack|scripts)/|(^|/)next\.config\.[cm]?[jt]s$|(^|/)\.eslintrc[^/]*$|(^|/)eslint\.config\.[^/]*$|(^|/)tsconfig[^/]*\.json$|(^|/)pyproject\.toml$|^packages/types/scripts/'
+# tier3_class <NUL-separated path file> <title> → prints "M <why>" or "P <why>" for a tier-3 PR. FAIL CLOSED: anything unreadable = M.
+# M: empty list, MONEY set and not 0, [billing] title, a TIER3M_RE path, a money path (money_paths: MONEY_RE + non-ASCII, minus #858), or
+#    the gate library missing / without money_paths / returning an error. P: the rest (worker, migrations, auth/admin, api, Sentry, ...).
+tier3_class(){
+  local f=$1 t=${2-} hit rc
+  [ -s "$f" ] || { echo "M no changed-file list"; return 0; }
+  { [ -z "${MONEY:-}" ] || [ "$MONEY" = 0 ]; } || { echo "M MONEY=$MONEY"; return 0; }
+  printf '%s' "$t" | grep -qi '\[billing\]' && { echo "M [billing] title"; return 0; }
+  hit=$(LC_ALL=C grep -azEi "$TIER3M_RE" "$f" | tr '\0' '\n' | head -1); [ -n "$hit" ] && { echo "M gate/CI/rules: $hit"; return 0; }
+  [ -n "$SM_GATE_LIB" ] && [ -f "$SM_GATE_LIB" ] || { echo "M gate library $SM_GATE_LIB missing"; return 0; }
+  hit=$( OR4_LIB=1; . "$SM_GATE_LIB" >/dev/null 2>&1; declare -F money_paths >/dev/null || exit 3
+         o=$(money_paths <"$f"); r=$?; [ $r -le 1 ] || exit 3; [ -n "$o" ] && echo "${o%%$'\n'*}"; exit 0 ); rc=$?
+  [ $rc = 0 ] || { echo "M gate library error (rc $rc)"; return 0; }
+  [ -n "$hit" ] && { echo "M money: $hit"; return 0; }
+  echo "P protected, not money/gate/CI/rules"; }
 # review_tier <NUL-separated path file> <labels, comma-joined> <title> → prints "<1|2|3> <why>". FAIL CLOSED: anything unreadable = 3.
 # 3: empty list, MONEY set and not 0, label needs-jon-approval, [billing] title, a WORKER_RE path (case-insensitive), a PROTECTED_RE
 #    path, a money path (money_paths: MONEY_RE + non-ASCII, minus the #858 shape), a TIER3_EXTRA_RE path (case-insensitive), or the gate
@@ -243,8 +273,10 @@ models_of(){ local n m; n=$(tr '\r\f\v' '\n\n\n' <"$1" 2>/dev/null | LC_ALL=C gr
 # when only one file is given, or when any given file has a counted MODELS line; then every file needs a valid line, the reviewer is
 # fable|sonnet|opus (never haiku) and not the author's family, and two files name the same author, two different reviewer families and two
 # different run ids. A malformed or repeated MODELS line always refuses. Not required = two legacy files before GATE_RECEIPTS_FROM, no MODELS line.
+# v2.6 (R-T v2): <tier> is 1, 2, 3P or 3M (anything else counts as 3M). When receipts are required, one file must name `reviewer fable`
+# on 3M (always), 3P (unless the author family is fable) and on any tier when RT_FABLE_TRIGGER is set and not 0 (rc 21 otherwise).
 receipts_check(){
-  local now=$1 tier=$2 r1=$3 r2=${4:-} need=0 f m rc bad=0 from rv au rn a1="" v1="" n1=""
+  local now=$1 tier=$2 r1=$3 r2=${4:-} need=0 f m rc bad=0 from rv au rn a1="" v1="" n1="" fab=0 freq=""
   if [ -z "$r2" ] && [ "$tier" != 1 ] && [ "$tier" != 2 ]; then echo "tier $tier needs TWO review files (R-T); got one"; return 20; fi
   from=0; [ -n "$GATE_RECEIPTS_FROM" ] && { from=$(date -u -d "$GATE_RECEIPTS_FROM" +%s 2>/dev/null) || from=0; }   # unparsable/empty: 0 (fail closed)
   [[ "$from" =~ ^[0-9]+$ ]] || from=0
@@ -256,15 +288,18 @@ receipts_check(){
   [ $bad = 0 ] || return 21
   [ $need = 1 ] || { echo "receipts not required: two review files without MODELS lines before GATE_RECEIPTS_FROM $GATE_RECEIPTS_FROM"; return 0; }
   for f in "$r1" ${r2:+"$r2"}; do m=$(models_of "$f") || { echo "$f: no MODELS receipt line (required: $([ -z "$r2" ] && echo "one review file" || echo "from $GATE_RECEIPTS_FROM"))"; bad=1; continue; }
-    read -r rv au rn <<<"$m"
+    read -r rv au rn <<<"$m"; [ "$rv" = fable ] && fab=1
     [ "$rv" = haiku ] && { echo "$f: reviewer family haiku never counts (R-7)"; bad=1; }
     [ "$rv" = "$au" ] && { echo "$f: reviewer family $rv is the author's family (R-7)"; bad=1; }
     if [ -z "$v1" ]; then a1=$au; v1=$rv; n1=$rn
     else [ "$au" = "$a1" ] || { echo "the two files name different author families ($a1, $au)"; bad=1; }
       [ "$rv" = "$v1" ] && { echo "the two files have the same reviewer family ($rv): two families needed"; bad=1; }
       [ "$rn" = "$n1" ] && { echo "the two files have the same run id ($rn)"; bad=1; }; fi; done
+  case $tier in 1|2) ;; 3P) [ "$a1" = fable ] || freq="tier 3P: protected, Fable included (R-T v2)";; *) freq="tier ${tier:-?} = 3M: money/gate/CI/rules (R-T v2, Jon L10)";; esac
+  { [ -z "${RT_FABLE_TRIGGER:-}" ] || [ "$RT_FABLE_TRIGGER" = 0 ]; } || freq=${freq:-"risk trigger (fable-trigger label / FABLE_TRIGGER, R-T v2 RT-4)"}
+  [ -n "$freq" ] && [ $fab = 0 ] && { echo "Fable review required ($freq): no review file has 'MODELS: reviewer fable'$([ "$a1" = fable ] && echo "; the author is Fable, so re-author with opus or sonnet (R-7)")"; bad=1; }
   [ $bad = 0 ] || return 21
-  echo "receipts ok: reviewer(s) $v1${r2:+ + $rv}, author $a1"; return 0; }
+  echo "receipts ok: reviewer(s) $v1${r2:+ + $rv}, author $a1; Fable $([ -n "$freq" ] && echo "required ($freq)" || echo "not required")"; return 0; }
 if [ "${SM_LIB:-0}" = 1 ]; then
   return 0 2>/dev/null
   echo "SM_LIB set: library mode, NOT a merge" >&2; exit 2
@@ -609,22 +644,39 @@ classify
 APPS_FILES=$(jq -r "if length>=100 then 1 else [.[].filename|select(test(\"$FROZEN_RE\"))]|length end" "$TMP/fp.1.json" 2>/dev/null) || APPS_FILES=1
 [[ "$APPS_FILES" =~ ^[0-9]+$ ]] || APPS_FILES=1
 # v2.5 review tier (AGENTS.md R-T) from the R4 file list: a worker-class (or unclassified) PR is tier 3 without another read; else every
-# filename + previous_filename of the complete listing. Title/labels are read only for a ONE-file run whose paths say tier 1/2 (a read
-# error = tier 3). The tier only rises (pre-gate re-read). Pre-claim refusals: 20 = tier needs two files, 21 = receipts; nothing posted.
-TIER=0; TWHY=""; TLAB=""; TTTL=""; TMETA=0
-tier_now(){ local o; if [ "$WORKER" != 0 ]; then o="3 worker class ($WCLASS)"
-  else jq -j '.[]|.filename,"\u0000",(.previous_filename // empty|.,"\u0000")' "$TMP"/fp.*.json > "$TMP/tierpaths" 2>/dev/null || : > "$TMP/tierpaths"
-    o=$(review_tier "$TMP/tierpaths" "$TLAB" "$TTTL"); fi
+# filename + previous_filename of the complete listing. The tier only rises (pre-gate re-read). Pre-claim refusals: 20 = tier needs two
+# files, 21 = receipts; nothing posted.
+# v2.6 (R-T v2): tier 3 has a class, 3M or 3P (tier3_class over the same paths; it only rises P → M). A worker-class PR is classed from its
+# listing only when the listing is complete (WCLASS "touches …" and the last page has < 100 entries); otherwise 3M. Title/labels are read
+# unless the class is already 3M (a read error = 3M). RT_FABLE_TRIGGER = FABLE_TRIGGER (set, not 0) or a label containing fable-trigger.
+TIER=0; TWHY=""; TCLASS=""; TCWHY=""; TLAB=""; TTTL=""; TMETA=0; RT_FABLE_TRIGGER=0; TTRIG=""
+list_complete(){ local last n; [[ "$WCLASS" == "touches "* ]] || return 1
+  last=$(ls "$TMP" 2>/dev/null | sed -nE 's/^fp\.([0-9]+)\.json$/\1/p' | sort -n | tail -1); [ -n "$last" ] || return 1
+  n=$(jq 'length' "$TMP/fp.$last.json" 2>/dev/null) && [[ "$n" =~ ^[0-9]+$ ]] && [ "$n" -lt 100 ]; }
+tier_now(){ local o c
+  jq -j '.[]|.filename,"\u0000",(.previous_filename // empty|.,"\u0000")' "$TMP"/fp.*.json > "$TMP/tierpaths" 2>/dev/null || : > "$TMP/tierpaths"
+  if [ "$WORKER" != 0 ]; then o="3 worker class ($WCLASS)"
+  else o=$(review_tier "$TMP/tierpaths" "$TLAB" "$TTTL"); fi
   [[ "${o%% *}" =~ ^[123]$ ]] || o="3 tier unreadable"
-  [ "${o%% *}" -gt "$TIER" ] && { TIER=${o%% *}; TWHY=${o#* }; }; return 0; }
+  [ "${o%% *}" -gt "$TIER" ] && { TIER=${o%% *}; TWHY=${o#* }; }
+  if [ "$TIER" = 3 ]; then
+    if [ "$WORKER" != 0 ] && ! list_complete; then c="M worker class, file listing incomplete or unclassified ($WCLASS)"
+    else c=$(tier3_class "$TMP/tierpaths" "$TTTL"); fi
+    [[ "$c" =~ ^[MP]\  ]] || c="M class unreadable"
+    if [ "${c%% *}" = M ] && [ "$TCLASS" != M ]; then TCLASS=M; TCWHY=${c#* }; elif [ -z "$TCLASS" ]; then TCLASS=P; TCWHY=${c#* }; fi
+  fi; return 0; }
 tier_now
-if [ -z "$RV2" ] && [ "$TIER" != 3 ]; then
+if [ "$TCLASS" != M ]; then
   g repos/$R/pulls/$P > "$TMP/prmeta.json" 2>/dev/null && TTTL=$(jq -er '.title|strings' "$TMP/prmeta.json") \
-    && TLAB=$(jq -er '[(.labels // [])[]|.name|strings]|join(",")' "$TMP/prmeta.json") && TMETA=1 || { TIER=3; TWHY="PR title/labels unreadable"; }
+    && TLAB=$(jq -er '[(.labels // [])[]|.name|strings]|join(",")' "$TMP/prmeta.json") && TMETA=1 \
+    || { TIER=3; TWHY="PR title/labels unreadable"; TCLASS=M; TCWHY="PR title/labels unreadable"; }
   [ "$TMETA" = 1 ] && tier_now; fi
-log "review tier $TIER ($TWHY); review files: $([ -n "$RV2" ] && echo 2 || echo 1)"
-why=$(receipts_check "$(now)" "$TIER" "$RV1" "$RV2"); rc=$?; [ -n "$why" ] && log "$why"
-[ $rc = 0 ] || { log "REFUSED (exit $rc): review tier $TIER / receipts (AGENTS.md R-T); nothing posted"; exit $rc; }
+{ [ -z "${FABLE_TRIGGER:-}" ] || [ "$FABLE_TRIGGER" = 0 ]; } || { RT_FABLE_TRIGGER=1; TTRIG="FABLE_TRIGGER=$FABLE_TRIGGER"; }
+printf '%s' "$TLAB" | grep -qi fable-trigger && { RT_FABLE_TRIGGER=1; TTRIG="${TTRIG:+$TTRIG, }label fable-trigger"; }
+log "review tier $TIER$TCLASS ($TWHY)${TCLASS:+ class $TCLASS: $TCWHY}; review files: $([ -n "$RV2" ] && echo 2 || echo 1)${TTRIG:+; Fable trigger: $TTRIG}"
+RCNOW=$(now)
+why=$(receipts_check "$RCNOW" "$TIER$TCLASS" "$RV1" "$RV2"); rc=$?; [ -n "$why" ] && log "$why"
+[ $rc = 0 ] || { log "REFUSED (exit $rc): review tier $TIER$TCLASS / receipts (AGENTS.md R-T); nothing posted"; exit $rc; }
 shared_warn
 notes_gate pre
 why=$(protocol_block) && { log "protocol: $why"; exit 3; }
@@ -686,6 +738,9 @@ cf=$(g repos/$R/pulls/$P --jq '"\(.head.sha) \(.changed_files)"') || cf=""; read
 if [ "$ch" = "$H" ] && [[ "$cn" =~ ^[0-9]+$ ]]; then classify "$cn"; else WORKER=1; WCLASS="PR head/changed_files unreadable or head moved"; log "R4 class: worker ($WCLASS)"; fi
 tier_now   # v2.5: the review tier from the same re-read; it only rises. A one-file run that is tier 3 now stops here.
 [ -z "$RV2" ] && [ "$TIER" = 3 ] && { log "review tier 3 at the pre-gate re-read ($TWHY): two review files needed (AGENTS.md R-T)"; fin "not merged (review tier 3 at the pre-gate re-read: two review files needed)"; exit 20; }
+# v2.6: the class may have risen (P → M, 2 → 3P/3M): the receipts again, at the pre-claim clock (only the tier/class can differ)
+why=$(receipts_check "$RCNOW" "$TIER$TCLASS" "$RV1" "$RV2"); rc=$?
+[ $rc = 0 ] || { log "$why"; log "review tier $TIER$TCLASS at the pre-gate re-read (${TCWHY:-$TWHY}): receipts refused (AGENTS.md R-T)"; fin "not merged (review tier $TIER$TCLASS at the pre-gate re-read: receipts refused, exit $rc)"; exit $rc; }
 o=$(other_live); rc=$?; [ $rc -eq 0 ] && { TAKEN=1; log "window taken: $o"; exit 3; }; [ $rc -eq 2 ] && exit 11
 notes_gate held
 frozen && { fin "not merged (freeze)"; exit 3; }

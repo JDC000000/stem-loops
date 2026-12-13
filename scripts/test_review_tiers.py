@@ -1,4 +1,8 @@
-"""Review tiers + MODELS receipts (session-merge.sh v2.5, or4-merge.sh v3.9; AGENTS.md "Review tiers (R-T)").
+"""Review tiers + MODELS receipts (session-merge.sh v2.6, or4-merge.sh v3.9; AGENTS.md "Review tiers (R-T v2)").
+
+v2.6 (R-T v2, Jon L10): tier 3 is split into 3M (money / gate / CI / rules) and 3P (tier3_class, ClassTable); a Fable receipt is required
+on 3M always, on 3P unless the author is Fable, and on tier 1/2 with a risk trigger (label fable-trigger / FABLE_TRIGGER); legacy pairs
+before GATE_RECEIPTS_FROM are unchanged (FableRule, the 4-tier x 7-kind matrix, WiringV26).
 
 Offline, stdlib unittest. Three layers:
 - library tables: `review_tier` (tier from paths / labels / title / MONEY), `receipts_check` (count by tier + MODELS receipts) and the
@@ -172,6 +176,69 @@ class TierTable(unittest.TestCase):
         self.assertEqual(lib('review_tier "$1" "" ""', empty).stdout.strip(), "3 no changed-file list")
 
 
+class ClassTable(unittest.TestCase):
+    """v2.6 tier3_class: (paths, title, MONEY) -> M or P. Fail closed: anything unreadable is M."""
+    M = ["scripts/session-merge.sh", "scripts/or4-merge.sh", "scripts/safe_merge.sh", "scripts/README-or4.md", "scripts/_gate_exit.py",
+         "scripts/check_merge_gate.py", "scripts/check_protocol_expiry.py", "scripts/ci_green_gate.py", "scripts/ci_advisory.py",
+         "scripts/test_or4_merge.py", "scripts/test_session_merge.py", "scripts/test_review_tiers.py", "scripts/test_ci_merge_group.py",
+         "scripts/test_chord_chip_path_gate.py", "scripts/agent_readonly_guard.py", "scripts/test_settings_deny.py",
+         "scripts/deploy_should_skip.py", "scripts/test_browser_journeys_shards.py", "scripts/fixtures/session_merge_main_x.json",
+         "SCRIPTS/Session-Merge.sh", ".github/workflows/ci.yml", ".github/workflows/new.yml", ".github/CODEOWNERS", ".github/dependabot.yml",
+         "CODEOWNERS", "docs/CODEOWNERS", ".claude/settings.json", ".claude/settings.local.json", ".claude/hooks.json", "AGENTS.md",
+         "package.json", "apps/web/package.json", "pnpm-workspace.yaml", ".npmrc", "Makefile", ".githooks/pre-commit",
+         "docker-compose.yml", "packages/web-browser-gate/journeys/run.mjs", "apps/web/next.config.mjs", "apps/web/.eslintrc.json",
+         "apps/web/eslint.config.mjs", "tsconfig.base.json", "apps/training/pyproject.toml", "packages/types/scripts/codegen.py",
+         # money (or4-merge.sh money_paths, incl. non-ASCII)
+         "apps/web/src/lib/pricing.ts", "apps/web/src/app/api/checkout/route.ts", "apps/worker/src/worker/pipeline/x.py",
+         "apps/web/test/job-retry.test.mjs", "apps/web/src/lib/auth/session.ts", "supabase/migrations/050_credits.sql",
+         "apps/web/test/caf\u00e9.test.mjs"]
+    P = ["apps/worker/src/worker/models.py", "apps/worker/README.md", "pnpm-lock.yaml", "requirements.txt", "migrations/001.sql",
+         "apps/x/AGENTS.md", "CLAUDE.md", "docs/skills/a/SKILL.md", ".claude/agents/r.md", ".mcp.json", "scripts/modal_train.sh",
+         "scripts/smoke_prod_web.mjs", "scripts/test_x.py", "scripts/perf/x.mjs", "apps/web/src/lib/admin/gate.ts",
+         "apps/web/src/lib/csrf.ts", "apps/web/src/app/api/history/route.ts", "apps/web/src/lib/set-lists-server.ts",
+         "apps/web/sentry.server.config.ts", "apps/web/src/lib/sentry-options.ts", "apps/web/src/middleware.ts",
+         "apps/web/test/player-retry-focus.test.mjs"]
+
+    def cls(self, paths, title="", env=None, code='tier3_class "$1" "$2"'):
+        p = lib(code, Files().paths(paths), title, env=env)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        return p.stdout.strip()
+
+    def test_table(self):
+        for path in self.M:
+            with self.subTest(m=path):
+                self.assertEqual(self.cls([path])[0], "M", path)
+                self.assertEqual(self.cls(["apps/worker/x.py", path])[0], "M", path)   # any M path makes the PR 3M
+        for path in self.P:
+            with self.subTest(p=path):
+                self.assertEqual(self.cls([path]), "P protected, not money/gate/CI/rules")
+        self.assertEqual(self.cls([".github/workflows/ci.yml"]), "M gate/CI/rules: .github/workflows/ci.yml")
+        self.assertEqual(self.cls(["apps/web/src/lib/pricing.ts"]), "M money: apps/web/src/lib/pricing.ts")
+
+    def test_title_money_and_fail_closed(self):
+        w = ["apps/worker/x.py"]
+        self.assertEqual(self.cls(w, title="[Billing] x"), "M [billing] title")
+        for v, want in (("1", "M"), ("yes", "M"), ("0", "P"), ("", "P")):
+            with self.subTest(MONEY=v):
+                self.assertEqual(self.cls(w, env={"MONEY": v})[0], want)
+        f = Files()
+        empty = f.paths([])
+        os.truncate(empty, 0)
+        self.assertEqual(lib('tier3_class "$1" ""', empty).stdout.strip(), "M no changed-file list")
+        self.assertEqual(lib('tier3_class "$1" ""', os.path.join(f.d, "nope")).stdout.strip(), "M no changed-file list")
+        stub = os.path.join(f.d, "lib.sh")
+        with open(stub, "w") as h:
+            h.write("true\n")
+        bad = os.path.join(f.d, "bad.sh")
+        with open(bad, "w") as h:
+            h.write("money_paths(){ return 2; }\n")
+        p = f.paths(w)
+        for code in (f'SM_GATE_LIB={f.d}/nope.sh; tier3_class "$1" ""', f'SM_GATE_LIB={stub}; tier3_class "$1" ""',
+                     f'SM_GATE_LIB={bad}; tier3_class "$1" ""', 'SM_GATE_LIB=; tier3_class "$1" ""'):
+            with self.subTest(code=code):
+                self.assertEqual(lib(code, p).stdout.strip()[0], "M")
+
+
 class MoneyExclusion858(unittest.TestCase):
     """or4-merge.sh v3.9 money_paths: the ONE excluded shape (#858). Everything else that matched MONEY_RE still does."""
     ROWS = [
@@ -288,9 +355,67 @@ class ReceiptsTable(unittest.TestCase):
                 self.assertEqual(p.returncode, want, p.stdout)
 
 
+class FableRule(unittest.TestCase):
+    """v2.6 receipts_check: a Fable receipt on 3M (always), 3P (unless the author is Fable), tier 1/2 with RT_FABLE_TRIGGER."""
+
+    def rc(self, now, tier, *files, trig=None):
+        code = ("" if trig is None else f'RT_FABLE_TRIGGER="{trig}"; ') + 'receipts_check "$@"'
+        p = lib(code, str(now), str(tier), *files)
+        return p.returncode, p.stdout
+
+    def test_rows(self):
+        f = Files()
+        FO, SO = f.review(models("fable", "opus", "r-fo-1")), f.review(models("sonnet", "opus", "r-so-1"))
+        OH, SH = f.review(models("opus", "haiku", "r-oh-1")), f.review(models("sonnet", "haiku", "r-sh-1"))
+        OF, SF = f.review(models("opus", "fable", "r-of-1")), f.review(models("sonnet", "fable", "r-sf-1"))
+        FH = f.review(models("fable", "haiku", "r-fh-1"))
+        bare, other = f.review(), f.review("other text")
+        rows = [
+            ("3M fable+sonnet", AFTER, "3M", [FO, SO], None, 0), ("3M sonnet+fable order", AFTER, "3M", [SO, FO], None, 0),
+            ("3M no fable", AFTER, "3M", [OH, SH], None, 21), ("3M fable author", AFTER, "3M", [OF, SF], None, 21),
+            ("3M haiku author with fable", AFTER, "3M", [FH, OH], None, 0),
+            ("plain 3 = 3M", AFTER, 3, [OH, SH], None, 21), ("unknown tier = 3M", AFTER, "x", [OH, SH], None, 21),
+            ("empty tier = 3M", AFTER, "", [OH, SH], None, 21),
+            ("3P fable+sonnet", AFTER, "3P", [FO, SO], None, 0), ("3P no fable", AFTER, "3P", [OH, SH], None, 21),
+            ("3P fable author opus+sonnet", AFTER, "3P", [OF, SF], None, 0),
+            ("3P fable author with trigger", AFTER, "3P", [OF, SF], "1", 21),
+            ("3P single", AFTER, "3P", [FO], None, 20), ("3M single", AFTER, "3M", [FO], None, 20),
+            ("tier 2 sonnet", AFTER, 2, [SO], None, 0), ("tier 2 trigger sonnet", AFTER, 2, [SO], "1", 21),
+            ("tier 2 trigger fable", AFTER, 2, [FO], "1", 0), ("tier 2 trigger 0", AFTER, 2, [SO], "0", 0),
+            ("tier 2 trigger empty", AFTER, 2, [SO], "", 0), ("tier 2 trigger yes", AFTER, 2, [SO], "yes", 21),
+            ("tier 1 trigger sonnet", AFTER, 1, [SO], "1", 21), ("tier 2 trigger pair with fable", AFTER, 2, [SO, FO], "1", 0),
+            ("tier 2 trigger fable author", AFTER, 2, [OF], "1", 21),
+            ("tier 2 trigger before date single", BEFORE, 2, [SO], "1", 21),
+            # legacy: two files without MODELS lines before GATE_RECEIPTS_FROM are unchanged (no Fable check), on every tier
+            ("legacy 3M before date", BEFORE, "3M", [bare, other], None, 0), ("legacy 3P before date", BEFORE, "3P", [bare, other], None, 0),
+            ("legacy tier 2 trigger before date", BEFORE, 2, [bare, other], "1", 0),
+            ("legacy 3M at the date", FROM, "3M", [bare, other], None, 21),
+            ("receipts before date still need fable", BEFORE, "3M", [OH, SH], None, 21),
+        ]
+        for name, now, tier, files, trig, want in rows:
+            with self.subTest(name=name):
+                rc, out = self.rc(now, tier, *files, trig=trig)
+                self.assertEqual(rc, want, (name, out))
+
+    def test_messages(self):
+        f = Files()
+        rc, out = self.rc(AFTER, "3M", f.review(models("opus", "fable", "r-of-1")), f.review(models("sonnet", "fable", "r-sf-1")))
+        self.assertEqual(rc, 21)
+        self.assertIn("Fable review required (tier 3M = 3M: money/gate/CI/rules (R-T v2, Jon L10))", out)
+        self.assertIn("the author is Fable, so re-author with opus or sonnet (R-7)", out)
+        rc, out = self.rc(AFTER, 2, f.review(models("sonnet", "opus", "r-so-1")), trig="1")
+        self.assertIn("Fable review required (risk trigger (fable-trigger label / FABLE_TRIGGER, R-T v2 RT-4))", out)
+        rc, out = self.rc(AFTER, "3P", f.review(models("fable", "opus", "r-fo-1")), f.review(models("sonnet", "opus", "r-so-1")))
+        self.assertEqual((rc, out.strip()), (0, "receipts ok: reviewer(s) fable + sonnet, author opus; "
+                                                "Fable required (tier 3P: protected, Fable included (R-T v2))"))
+        rc, out = self.rc(AFTER, 2, f.review(models("sonnet", "opus", "r-so-1")))
+        self.assertEqual((rc, out.strip()), (0, "receipts ok: reviewer(s) sonnet, author opus; Fable not required"))
+
+
 # ---------------- acceptance matrix (end-to-end session-merge.sh runs) ----------------
-TIER_FILES = {1: ["docs/notes.md"], 2: ["apps/web/src/components/play/Transport.tsx"], 3: ["apps/worker/src/worker/x.py"]}
-KINDS = ("good", "same_family", "haiku", "dup_run", "missing")
+TIER_FILES = {"1": ["docs/notes.md"], "2": ["apps/web/src/components/play/Transport.tsx"], "3P": ["apps/worker/src/worker/x.py"],
+              "3M": ["scripts/session-merge.sh"]}
+KINDS = ("good", "same_family", "haiku", "dup_run", "missing", "no_fable", "fable_author")   # v2.6: + no_fable, fable_author
 CLAIMED = 4      # the stub refuses the un-draft: exit 4 = every pre-claim check passed (CLAIM + RELEASE posted)
 
 
@@ -298,9 +423,13 @@ def expected(tier, n, kind):
     if n == 0:
         return 2                                   # usage
     if n == 1:
-        if tier == 3:
+        if tier in ("3P", "3M"):
             return 20                              # tier 3 needs two review files
-        return CLAIMED if kind in ("good", "dup_run") else 21   # one file: a run id cannot repeat
+        return CLAIMED if kind in ("good", "dup_run", "no_fable", "fable_author") else 21   # one file: a run id cannot repeat
+    if kind == "no_fable":
+        return CLAIMED if tier in ("1", "2") else 21                   # v2.6: 3P and 3M need a Fable receipt
+    if kind == "fable_author":
+        return 21 if tier == "3M" else CLAIMED                         # v2.6: 3P exempts a Fable author (R-7 opus + sonnet); 3M never
     return CLAIMED if kind == "good" else 21
 
 
@@ -315,6 +444,10 @@ def review_lines(kind):
         b = [models("sonnet", "opus", "run-a-0001")]
     if kind == "missing":
         a = []
+    if kind == "no_fable":                         # valid R-7 pair without Fable: author haiku, reviewers opus + sonnet
+        a, b = [models("opus", "haiku", "run-a-0001")], [models("sonnet", "haiku", "run-b-0002")]
+    if kind == "fable_author":                     # author fable: R-7 gives opus + sonnet
+        a, b = [models("opus", "fable", "run-a-0001")], [models("sonnet", "fable", "run-b-0002")]
     return a, b
 
 
@@ -337,7 +470,7 @@ class E2E(tsm.TailBase):
 
 
 class AcceptanceMatrix(unittest.TestCase):
-    """45 cells: tier 1/2/3 x 0/1/2 review files x 5 receipt kinds, each an end-to-end run at 2026-12-20 15:00Z (receipts required)."""
+    """84 cells: tier 1/2/3P/3M x 0/1/2 review files x 7 receipt kinds, each an end-to-end run at 2026-12-20 15:00Z (receipts required)."""
 
     def cell(self, tier, n, kind):
         h = E2E("run")
@@ -350,8 +483,8 @@ class AcceptanceMatrix(unittest.TestCase):
             subprocess.run(["rm", "-rf", h.tmp])
 
     def test_matrix(self):
-        cells = [(t, n, k) for t in (1, 2, 3) for n in (0, 1, 2) for k in KINDS]
-        self.assertEqual(len(cells), 45)
+        cells = [(t, n, k) for t in ("1", "2", "3P", "3M") for n in (0, 1, 2) for k in KINDS]
+        self.assertEqual(len(cells), 84)
         with ThreadPoolExecutor(tsm.FAN) as ex:
             res = list(ex.map(lambda c: self.cell(*c), cells))
         for (t, n, k), (p, posts) in zip(cells, res):
@@ -360,10 +493,10 @@ class AcceptanceMatrix(unittest.TestCase):
                 self.assertEqual(p.returncode, want, p.stdout + p.stderr)
                 if want in (20, 21):
                     self.assertEqual(posts, [], posts)                        # refused before the claim: nothing posted
-                    self.assertIn("REFUSED (exit %d): review tier %d" % (want, t), p.stdout)
+                    self.assertIn("REFUSED (exit %d): review tier %s / receipts" % (want, t), p.stdout)
                 if want == CLAIMED:
                     self.assertTrue(posts[0].startswith("CLAIM 23A #500 until "), posts)
-                    self.assertIn("review tier %d " % t, p.stdout)
+                    self.assertIn("review tier %s (" % t, p.stdout)
 
 
 class Wiring(E2E):
@@ -377,7 +510,7 @@ class Wiring(E2E):
         self.assertIn("review tier 2 (not docs/CSS/tests-only: apps/web/src/components/play/PlayerScreen.tsx)", p.stdout)
         p = self.one(files=PR858 + ["apps/web/src/lib/job-retry-info.ts"])
         self.assertEqual(p.returncode, 20, p.stdout + p.stderr)
-        self.assertIn("review tier 3 (money: apps/web/src/lib/job-retry-info.ts)", p.stdout)
+        self.assertIn("review tier 3M (money: apps/web/src/lib/job-retry-info.ts) class M: money: apps/web/src/lib/job-retry-info.ts", p.stdout)
 
     def test_renamed_out_of_tier_3_counts(self):
         for prev in ("apps/worker/x.py", "scripts/x.sh", "apps/web/src/lib/pricing.ts"):
@@ -389,13 +522,13 @@ class Wiring(E2E):
     def test_label_title_and_unreadable_pr(self):
         p = self.one(files=["docs/a.md"], pr_labels=[{"name": "needs-jon-approval"}])
         self.assertEqual(p.returncode, 20, p.stdout + p.stderr)
-        self.assertIn("review tier 3 (label needs-jon-approval)", p.stdout)
+        self.assertIn("review tier 3P (label needs-jon-approval) class P:", p.stdout)
         p = self.one(files=["docs/a.md"], pr_title="[billing] copy")
         self.assertEqual(p.returncode, 20, p.stdout + p.stderr)
         st = {"files": ["docs/a.md"]}
         p = self.run_sm("23A", AFTER, args=["500", tsm.SHA] + self.files_for("good", 1), **st)   # no pr_title: PR read fails
         self.assertEqual(p.returncode, 20, p.stdout + p.stderr)
-        self.assertIn("review tier 3 (PR title/labels unreadable)", p.stdout)
+        self.assertIn("review tier 3M (PR title/labels unreadable) class M: PR title/labels unreadable", p.stdout)
         p = self.one(files=["docs/a.md"], pr_labels=[{"name": "documentation"}])
         self.assertEqual(p.returncode, CLAIMED, p.stdout + p.stderr)
         self.assertIn("review tier 1 (docs/CSS/tests-only)", p.stdout)
@@ -408,13 +541,18 @@ class Wiring(E2E):
             with self.subTest(path=path):
                 p = self.one(files=[path])
                 self.assertEqual(p.returncode, 20, p.stdout + p.stderr)
-                self.assertIn("review tier 3 (access-control/CI definition: %s)" % path, p.stdout)
+                c = "M" if path in ("apps/web/package.json", "Makefile") else "P"          # v2.6: build definitions are 3M
+                self.assertIn("review tier 3%s (access-control/CI definition: %s) class %s:" % (c, path, c), p.stdout)
                 self.assertEqual(self.posts, [])
 
-    def test_two_files_skip_the_pr_read(self):
-        p = self.one(n=2, files=["docs/a.md"])
-        self.assertEqual(p.returncode, CLAIMED, p.stdout + p.stderr)
-        self.assertFalse(any(m == "GET" and x == "repos/JDC000000/stem-loops/pulls/500" for m, x in self.st["calls"]), self.st["calls"])
+    def test_two_files_read_the_pr_unless_3m(self):
+        # v2.6 (was: two files skip the PR read): title/labels are read for every run unless the paths already say 3M
+        for files, reads in ((["docs/a.md"], True), (["apps/worker/x.py"], True), (["scripts/session-merge.sh"], False)):
+            with self.subTest(files=files):
+                p = self.one(n=2, files=files)
+                self.assertEqual(p.returncode, CLAIMED, p.stdout + p.stderr)
+                got = any(m == "GET" and x == "repos/JDC000000/stem-loops/pulls/500" for m, x in self.st["calls"])
+                self.assertEqual(got, reads, self.st["calls"])
 
     def test_legacy_transition(self):
         for name, now, kind, want in (("before", BEFORE, "missing_both", CLAIMED), ("after", AFTER, "missing_both", 21),
@@ -432,6 +570,75 @@ class Wiring(E2E):
         for argv in (["500", tsm.SHA], ["500", tsm.SHA, self.rv1, self.rv2, self.rv2]):
             with self.subTest(n=len(argv)):
                 self.assertEqual(self.run_sm("23A", AFTER, args=argv).returncode, 2)
+
+
+class WiringV26(E2E):
+    """v2.6 end to end: the Fable trigger (label / env) on tier 1/2, [billing] title and MONEY raising 3P to 3M, worker listing
+    completeness, legacy pairs before GATE_RECEIPTS_FROM unchanged."""
+    def run1(self, kind="good", n=1, now=AFTER, files=("apps/web/src/components/play/Transport.tsx",), **st):
+        st.setdefault("pr_title", "x: y")
+        return self.run_sm("23A", now, args=["500", tsm.SHA] + self.files_for(kind, n), files=list(files), **st)
+
+    def one_sonnet(self):
+        with open(self.rv1, "w") as f:
+            f.write("VERDICT: PASS 95 HEAD 0123456\n" + models("sonnet", "opus", "run-s-0001") + "\n")
+        return ["500", tsm.SHA, self.rv1]
+
+    def test_trigger_label_and_env_tier_2(self):
+        t2 = ["apps/web/src/components/play/Transport.tsx"]
+        for name, st, extra, want in (
+                ("no trigger", {}, {}, CLAIMED),
+                ("label", {"pr_labels": [{"name": "fable-trigger"}]}, {}, 21),
+                ("label any case", {"pr_labels": [{"name": "x"}, {"name": "Fable-Trigger"}]}, {}, 21),
+                ("env 1", {}, {"FABLE_TRIGGER": "1"}, 21), ("env yes", {}, {"FABLE_TRIGGER": "yes"}, 21),
+                ("env 0", {}, {"FABLE_TRIGGER": "0"}, CLAIMED), ("env empty", {}, {"FABLE_TRIGGER": ""}, CLAIMED),
+                ("other label", {"pr_labels": [{"name": "documentation"}]}, {}, CLAIMED)):
+            with self.subTest(name=name):
+                p = self.run_sm("23A", AFTER, args=self.one_sonnet(), files=t2, pr_title="x: y", extra=extra, **st)
+                self.assertEqual(p.returncode, want, p.stdout + p.stderr)
+                if want == 21:
+                    self.assertEqual(self.posts, [])
+                    self.assertIn("Fable trigger: ", p.stdout)
+                    self.assertIn("Fable review required (risk trigger", p.stdout)
+        # with a Fable receipt the trigger passes, on tier 1 too
+        for files in (t2, ["docs/a.md"]):
+            with self.subTest(fable=files):
+                p = self.run1(files=files, pr_labels=[{"name": "fable-trigger"}])
+                self.assertEqual(p.returncode, CLAIMED, p.stdout + p.stderr)
+                self.assertIn("Fable required (risk trigger", p.stdout)
+
+    def test_title_and_money_raise_3p_to_3m(self):
+        w = ["apps/worker/x.py"]
+        p = self.run1("fable_author", n=2, files=w)
+        self.assertEqual(p.returncode, CLAIMED, p.stdout + p.stderr)
+        self.assertIn("review tier 3P (worker class (touches apps/worker/x.py)) class P:", p.stdout)
+        for name, st, extra in (("title", {"pr_title": "[billing] x"}, {}), ("MONEY", {}, {"MONEY": "1"})):
+            with self.subTest(name=name):
+                p = self.run1("fable_author", n=2, files=w, extra=extra, **st)
+                self.assertEqual(p.returncode, 21, p.stdout + p.stderr)
+                self.assertIn("review tier 3M (", p.stdout)
+                self.assertEqual(self.posts, [])
+
+    def test_worker_listing_incomplete_is_3m(self):
+        # a worker path on a full first page (100 entries): more pages are possible, so the class is 3M (fail closed)
+        full = ["apps/worker/x.py"] + ["docs/%d.md" % i for i in range(99)]
+        p = self.run1("fable_author", n=2, files=full)
+        self.assertEqual(p.returncode, 21, p.stdout + p.stderr)
+        self.assertIn("class M: worker class, file listing incomplete or unclassified (touches apps/worker/x.py)", p.stdout)
+        p = self.run1("fable_author", n=2, files=full[:99])                   # 99 entries: complete, 3P
+        self.assertEqual(p.returncode, CLAIMED, p.stdout + p.stderr)
+        p = self.run1("good", n=2, files=full)                                # with Fable the incomplete listing passes
+        self.assertEqual(p.returncode, CLAIMED, p.stdout + p.stderr)
+
+    def test_legacy_pair_before_date_unchanged_on_3m(self):
+        for files in (["scripts/session-merge.sh"], ["apps/web/src/lib/pricing.ts"], ["apps/worker/x.py"]):
+            with self.subTest(files=files):
+                for p_ in (self.rv1, self.rv2):
+                    with open(p_, "w") as f:
+                        f.write("VERDICT: PASS 95 HEAD 0123456\nlegacy " + p_ + "\n")
+                p = self.run_sm("23A", BEFORE, args=["500", tsm.SHA, self.rv1, self.rv2], files=files, pr_title="x: y")
+                self.assertEqual(p.returncode, CLAIMED, p.stdout + p.stderr)
+                self.assertIn("receipts not required", p.stdout)
 
 
 class WiringTail(tsm.TailBase):
@@ -471,6 +678,19 @@ class WiringTail(tsm.TailBase):
                 self.assertEqual(p.returncode, 20, p.stdout + p.stderr)
                 self.assertIn("review tier 3 at the pre-gate re-read (worker class (", p.stdout)
                 self.assertEqual(self.side(".gate.log"), [])
+
+    def test_pre_gate_reread_raises_3p_to_3m(self):
+        # v2.6: a Fable-authored pair (opus + sonnet) passes 3P at the claim; the re-read adds a gate path (3M): RELEASE, exit 21
+        for p_, rv, run in ((self.rv1, "opus", "run-o-0001"), (self.rv2, "sonnet", "run-s-0002")):
+            with open(p_, "w") as f:
+                f.write("VERDICT: PASS 95 HEAD 0123456\n" + models(rv, "fable", run) + "\n")
+        w = ["apps/worker/x.py"]
+        p = self.go(files=w, files2=w + ["scripts/or4-merge.sh"], changed_files=2)
+        self.assertEqual(p.returncode, 21, p.stdout + p.stderr)
+        self.assertEqual(self.posts[-1], "RELEASE 23B #500 not merged (review tier 3M at the pre-gate re-read: receipts refused, exit 21)")
+        self.assertEqual(self.side(".gate.log"), [])
+        p = self.go(files=w, files2=w + ["apps/worker/y.py"], changed_files=2)     # still 3P: merges
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
 
     def test_one_file_queue_mode_dry_runs_get_three_gate_args(self):
         # sonnet R1 S1: the queue-mode pre-enqueue DRY_RUN passes the gate three arguments too (no 4th, empty, argument)

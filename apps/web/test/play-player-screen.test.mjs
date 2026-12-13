@@ -38,7 +38,7 @@ const graph = buildModuleGraph({
         return createElement('div', { 'data-testid': 'chord-overlay', 'data-view': String(props.view), 'data-position': String(props.positionSec), 'data-simplify': String(props.simplify), 'data-transpose': String(props.transpose), 'data-key': String(props.musicalKey), 'data-playing': String(props.playing) });
       };
       export default ChordOverlay;`,
-    'lib/play/report-failure.ts': 'export function reportStemFetchFailure() {}',
+    'lib/play/report-failure.ts': 'export function reportDegradedLoad() {} export function reportStemFetchFailure() {}',
     'components/JobProgress.tsx': "export function JobProgress() { return null; }",
   },
   packages: {

@@ -856,8 +856,9 @@ const PR3_SIZES = [[320, 568], [390, 844], [568, 320], [640, 360], [667, 375], [
 // 568x320 (the landscape of a 320px phone): the six-pill row and the Mix
 // button are wider than the right column there (pre-existing: Transport is
 // v3/main's; the row is better than v3/main's, review N1). The "runs off" and
-// pill-clip checks start at 640px; the 44px, overlap and hint checks run at
-// 568 too.
+// pill-clip checks are skipped only in landscape under 640px wide (568x320 only
+// in this list, issue #922); they run at 320x568 and 390x844. The 44px, overlap
+// and hint checks run at 568x320 too.
 const PR3_PILL_FIT_FROM = 640;
 const PR3_INTER = '[data-testid="transport"],[data-testid="transport"] *,[data-testid="part-pills"],[data-testid="part-pills"] *{font-family:GateInter,sans-serif !important}';
 const sixStems = (stems) => stems.map((x) => ({ ...x, availability: 'ready', gain: 1, muted: x.name === 'vocals' }));
@@ -876,6 +877,7 @@ test('PR-3: six pills + the pills hint fit at 320x568, 390x844, 568x320, 640x360
         const { page, pageErrors } = await openPlayer(browser, built, w, POSITIONS[1].sec, h, { notice, touch: w < 1024, patch });
         const tag = `${notice ? 'notice ' : ''}${inter ? 'Inter ' : ''}${w}x${h} loop ${looping ? 'on' : 'off'}`;
         const landscape = h < 500;
+        const fitChecked = !(landscape && w < PR3_PILL_FIT_FROM); // only 568x320 is exempt (#922)
         // Portrait below 600px tall with a notice: the pills row steps aside (review M1 on #331).
         const pillsExpected = w < 1024 && !(notice && !landscape && h < 600);
         try {
@@ -928,7 +930,7 @@ test('PR-3: six pills + the pills hint fit at 320x568, 390x844, 568x320, 640x360
             m.controls.forEach((c, i) => {
               if (!c) return f.push(`${tag}: ${CONTROLS[i]} missing`);
               if (c.w < 44 - EPS || c.h < 44 - EPS) f.push(`${tag}: ${CONTROLS[i]} is ${r1(c.w)}x${r1(c.h)}, under 44x44`);
-              if (w >= PR3_PILL_FIT_FROM && (c.l < -EPS || c.r > m.vw + EPS)) f.push(`${tag}: ${CONTROLS[i]} runs off the screen`);
+              if (fitChecked && (c.l < -EPS || c.r > m.vw + EPS)) f.push(`${tag}: ${CONTROLS[i]} runs off the screen`);
               m.controls.forEach((d, j) => { if (j > i && d && hit(c, d)) f.push(`${tag}: ${CONTROLS[i]} overlaps ${CONTROLS[j]}`); });
             });
             boxes[looping] = m.controls;
@@ -936,8 +938,8 @@ test('PR-3: six pills + the pills hint fit at 320x568, 390x844, 568x320, 640x360
             if (m.pills.length !== 6) f.push(`${tag}: ${m.pills.length} pills, want all six`);
             m.pills.forEach((p, i) => {
               if (p.w < 44 - EPS || p.h < 44 - EPS) f.push(`${tag}: pill ${p.stem} is ${r1(p.w)}x${r1(p.h)}, under 44x44`);
-              if (w >= PR3_PILL_FIT_FROM && (p.l < -EPS || p.r > m.vw + EPS || (m.pillsRoot && p.r > m.pillsRoot.r + EPS))) f.push(`${tag}: pill ${p.stem} runs off (${r1(p.l)}..${r1(p.r)} of ${m.vw})`);
-              if (w >= PR3_PILL_FIT_FROM && p.clipped) f.push(`${tag}: pill ${p.stem}'s text is clipped`);
+              if (fitChecked && (p.l < -EPS || p.r > m.vw + EPS || (m.pillsRoot && p.r > m.pillsRoot.r + EPS))) f.push(`${tag}: pill ${p.stem} runs off (${r1(p.l)}..${r1(p.r)} of ${m.vw})`);
+              if (fitChecked && p.clipped) f.push(`${tag}: pill ${p.stem}'s text is clipped`);
               m.pills.forEach((o, j) => { if (j > i && hit(p, o)) f.push(`${tag}: pill ${p.stem} overlaps ${o.stem}`); });
             });
             if (looping && !/^Looping /.test(m.readout ?? '')) f.push(`${tag}: readout "${m.readout}" does not say Looping`);

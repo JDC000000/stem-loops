@@ -191,7 +191,9 @@ class ClassTable(unittest.TestCase):
          # money (or4-merge.sh money_paths, incl. non-ASCII)
          "apps/web/src/lib/pricing.ts", "apps/web/src/app/api/checkout/route.ts", "apps/worker/src/worker/pipeline/x.py",
          "apps/web/test/job-retry.test.mjs", "apps/web/src/lib/auth/session.ts", "supabase/migrations/050_credits.sql",
-         "apps/web/test/caf\u00e9.test.mjs"]
+         "apps/web/test/café.test.mjs",
+         # fable R1 F10: TIER3M_RE is case-insensitive (GNU make reads `makefile`; case-insensitive checkouts); no money word in these
+         "makefile", "agents.md", ".GitHub/workflows/ci.yml", ".Claude/Settings.json", "Package.json", "scripts/OR4-merge.sh"]
     P = ["apps/worker/src/worker/models.py", "apps/worker/README.md", "pnpm-lock.yaml", "requirements.txt", "migrations/001.sql",
          "apps/x/AGENTS.md", "CLAUDE.md", "docs/skills/a/SKILL.md", ".claude/agents/r.md", ".mcp.json", "scripts/modal_train.sh",
          "scripts/smoke_prod_web.mjs", "scripts/test_x.py", "scripts/perf/x.mjs", "apps/web/src/lib/admin/gate.ts",
@@ -619,6 +621,24 @@ class WiringV26(E2E):
                 self.assertIn("review tier 3M (", p.stdout)
                 self.assertEqual(self.posts, [])
 
+    def test_unreadable_pr_raises_3p_to_3m(self):
+        # fable R1 F4: a 3P listing whose title/labels read fails is 3M (a [billing] title cannot be ruled out): a Fable-authored pair is refused
+        p = self.run_sm("23A", AFTER, args=["500", tsm.SHA] + self.files_for("fable_author", 2), files=["apps/worker/x.py"])   # no pr_title
+        self.assertEqual(p.returncode, 21, p.stdout + p.stderr)
+        self.assertIn("review tier 3M (PR title/labels unreadable) class M: PR title/labels unreadable", p.stdout)
+        self.assertEqual(self.posts, [])
+
+    def test_trigger_env_applies_to_two_file_runs(self):
+        # fable R1 F27: FABLE_TRIGGER / the label also bind a two-file tier-2 run (an R-7 pair without Fable is refused)
+        t2 = ["apps/web/src/components/play/Transport.tsx"]
+        for name, st, extra in (("env", {}, {"FABLE_TRIGGER": "1"}), ("label", {"pr_labels": [{"name": "fable-trigger"}]}, {})):
+            with self.subTest(name=name):
+                p = self.run1("no_fable", n=2, files=t2, extra=extra, **st)
+                self.assertEqual(p.returncode, 21, p.stdout + p.stderr)
+                self.assertIn("Fable review required (risk trigger", p.stdout)
+                self.assertEqual(self.posts, [])
+        self.assertEqual(self.run1("no_fable", n=2, files=t2).returncode, CLAIMED)
+
     def test_worker_listing_incomplete_is_3m(self):
         # a worker path on a full first page (100 entries): more pages are possible, so the class is 3M (fail closed)
         full = ["apps/worker/x.py"] + ["docs/%d.md" % i for i in range(99)]
@@ -691,6 +711,22 @@ class WiringTail(tsm.TailBase):
         self.assertEqual(self.side(".gate.log"), [])
         p = self.go(files=w, files2=w + ["apps/worker/y.py"], changed_files=2)     # still 3P: merges
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+
+    def test_pre_gate_unclassified_worker_class_is_3m(self):
+        # fable R1 F1: a fail-closed worker class at the re-read (count mismatch, head moved) is 3M even when every listed path is
+        # tier 1 or 3P: a Fable-authored pair (opus + sonnet) that passed at the claim is RELEASEd with exit 21
+        for p_, rv, run in ((self.rv1, "opus", "run-o-0001"), (self.rv2, "sonnet", "run-s-0002")):
+            with open(p_, "w") as f:
+                f.write("VERDICT: PASS 95 HEAD 0123456\n" + models(rv, "fable", run) + "\n")
+        for name, st in (("docs, count mismatch", {"files": ["docs/a.md"], "changed_files": 5}),
+                         ("docs, head moved", {"files": ["docs/a.md"], "class_head": "e" * 40}),
+                         ("worker, head moved", {"files": ["apps/worker/x.py"], "class_head": "e" * 40})):
+            with self.subTest(name=name):
+                p = self.go(**st)
+                self.assertEqual(p.returncode, 21, p.stdout + p.stderr)
+                self.assertIn("review tier 3M at the pre-gate re-read (worker class, file listing incomplete or unclassified (", p.stdout)
+                self.assertEqual(self.posts[-1], "RELEASE 23B #500 not merged (review tier 3M at the pre-gate re-read: receipts refused, exit 21)")
+                self.assertEqual(self.side(".gate.log"), [])
 
     def test_pre_gate_recheck_uses_the_pre_claim_clock(self):
         # v2.6: a legacy pair (no MODELS lines) claimed 60 s before GATE_RECEIPTS_FROM stays legacy at the pre-gate re-read even

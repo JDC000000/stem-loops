@@ -384,7 +384,7 @@ def c(cid, when, body):
 
 class Usage(Harness):
     def test_bad_tags(self):
-        for tag in ("23C", "23", "3A", "23a", "123A", ""):
+        for tag in ("23D", "23", "3A", "23a", "123A", ""):   # v2.4.1: 23C is valid now (SessionTagC)
             with self.subTest(tag=tag):
                 self.assertEqual(self.run_sm(tag, at("15:00")).returncode, 2)
 
@@ -519,7 +519,7 @@ class LiveClaims(Harness):
 
     def test_untagged_lines_fail_closed(self):
         for body in ("CLAIM #400 until 2026-11-26T17:30Z", "CLAIM someone #400 until 2026-11-26T17:30Z",
-                     "DEPLOY abc1234 until 2026-11-26T17:30Z", "CLAIM 23C #400"):
+                     "DEPLOY abc1234 until 2026-11-26T17:30Z", "CLAIM 23D #400"):   # v2.4.1: 23C is a tag now
             with self.subTest(body=body):
                 self.assertRefused(self.run_sm("23B", at("17:00"), [c(1, at("16:55"), body)]), text="OTHER LIVE")
 
@@ -2172,13 +2172,126 @@ class QueueMode(QueueBase):
 
     def test_header_documents_v22(self):
         src = open(SCRIPT).read()
-        self.assertIn("session-merge.sh v2.4 ", src.splitlines()[1])   # v2.4 (provenance); the v2.3 / v2.2.x text stays below it
+        self.assertIn("session-merge.sh v2.4.1 ", src.splitlines()[1])   # v2.4.1 (27C tag); v2.4 (provenance) right below it
+        self.assertIn("# session-merge.sh v2.4 (2026-12-11", src)
         self.assertIn("# v2.3 (2026-12-06, 26A, MQ3", src)
         self.assertIn("DEFAULT_MERGE_MODE=rest ", src)
         for x in ("16 (v2.2, queue)", "17 (v2.2, queue)", "18 (v2.2.1, queue) not merged and DELETE ccr/auto_merge FAILED",
                   "19 (v2.2.2, queue) MERGED, but the merged PR head is not the head", "FLIP THE DEFAULT",
                   "R2 (MERGE_MODE=queue only)", "R4 (both modes)", "No new exit code", "5 update-branch (v2.3: MERGE_MODE=rest only"):
             self.assertIn(x, src)
+
+
+class SessionTagC(TailBase):
+    """v2.4.1 (27C, held for Jon): a third concurrent session tag, C. Accepted at SESSION_TAG validation and in the #414
+    CLAIM/RELEASE/DEPLOY tag parser; nothing else changes: C runs exactly the A/B path and has no deploy path."""
+
+    def test_c_tag_accepted(self):
+        for tag in ("27C", "23C", "00C", "99C"):
+            with self.subTest(tag=tag):
+                self.assertClaimed(self.run_sm(tag, at("15:00")), tag=tag)
+
+    def test_c_neighbours_rejected(self):
+        for tag in ("27D", "27", "27c", "7C", "127C", "27CC", "27AC", "C", "27E", "27Z", "Jon", " 27C", "27C "):
+            with self.subTest(tag=tag):
+                p = self.run_sm(tag, at("15:00"))
+                self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+                self.assertEqual(self.posts, [])
+
+    def test_c_ack_and_prepare_and_watch_accept_the_tag(self):
+        cm = [c(77, at("14:00"), "NOTE 23A please read")]
+        p = self.run_sm("27C", at("15:00"), cm, args=["ack", "77"])
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(self.posts, ["ACK 27C 77"])
+        p = self.run_sm("27D", at("15:00"), cm, args=["ack", "77"])
+        self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+        self.assertEqual(self.posts, [])
+
+    def test_c_release_frees_c_claim(self):
+        cm = [c(1, at("16:50"), "CLAIM 27C #400 until 2026-11-26T17:30Z"), c(2, at("16:55"), "RELEASE 27C #400 merged abc1234")]
+        for tag in ("27A", "27B"):
+            with self.subTest(tag=tag):
+                self.assertClaimed(self.run_sm(tag, at("17:00"), cm), tag=tag)
+
+    def test_live_c_claim_blocks_a_and_b_and_vice_versa(self):
+        cm = [c(1, at("16:50"), "CLAIM 27C #400 until 2026-11-26T17:30Z")]
+        for tag in ("27A", "27B"):
+            with self.subTest(tag=tag):
+                self.assertRefused(self.run_sm(tag, at("17:00"), cm), text="OTHER LIVE")
+        for other in ("27A", "27B"):
+            with self.subTest(other=other):
+                cm = [c(1, at("16:50"), f"CLAIM {other} #400 until 2026-11-26T17:30Z")]
+                self.assertRefused(self.run_sm("27C", at("17:00"), cm), text="OTHER LIVE")
+                cm.append(c(2, at("16:55"), f"RELEASE {other} #400 merged abc1234"))
+                self.assertClaimed(self.run_sm("27C", at("17:00"), cm), tag="27C")
+
+    def test_c_release_of_other_pr_or_other_c_does_not_free(self):
+        for rel in ("RELEASE 27C #401 merged", "RELEASE 26C #400 merged", "RELEASE 27D #400 merged", "RELEASE #400 merged"):
+            with self.subTest(rel=rel):
+                cm = [c(1, at("16:50"), "CLAIM 27C #400 until 2026-11-26T17:30Z"), c(2, at("16:55"), rel)]
+                self.assertRefused(self.run_sm("27A", at("17:00"), cm), text="OTHER LIVE")
+
+    def test_d_still_untagged(self):
+        # a D tag is not a session tag: its CLAIM counts as another's (even for a "27D" reader) and its RELEASE frees nothing
+        cm = [c(1, at("16:50"), "CLAIM 27D #400 until 2026-11-26T17:30Z"), c(2, at("16:55"), "RELEASE 27D #400 merged")]
+        for tag in ("27A", "27C"):
+            with self.subTest(tag=tag):
+                self.assertRefused(self.run_sm(tag, at("17:00"), cm), text="OTHER LIVE")
+
+    def test_own_c_claim_ignored(self):
+        cm = [c(1, at("14:50"), "CLAIM 27C #400 until 15:30Z")]
+        self.assertClaimed(self.run_sm("27C", at("15:10"), cm), tag="27C")
+
+    def test_c_deploy_line_released_by_c(self):
+        cm = [c(1, at("16:50"), "DEPLOY 27C abc1234 until 2026-11-26T17:45Z")]
+        self.assertRefused(self.run_sm("27A", at("17:00"), cm), text="OTHER LIVE")
+        cm.append(c(2, at("16:55"), "RELEASE 27C deploy done"))
+        self.assertClaimed(self.run_sm("27A", at("17:00"), cm), tag="27A")
+
+    def test_c_same_protocol_outcomes_as_a_and_b(self):
+        # DEPLOY slots (worker class), web-only exemption, former A blocks: C gets exactly A's and B's exit code
+        for hhmm in ("15:00", "17:21", "18:10", "18:30", "22:51", "23:10", "03:00"):
+            for files in (("apps/worker/x.py",), ("docs/x.md",)):
+                with self.subTest(hhmm=hhmm, files=files):
+                    rcs = {t: self.run_sm(t, at(hhmm), files=files).returncode for t in ("27A", "27B", "27C")}
+                    self.assertEqual(len(set(rcs.values())), 1, rcs)
+
+    def _merge_calls(self, tag):
+        for ext in (".merged", ".gate.log", ".gate.mode", ".git.log", ".dry2", ".dry2rc", ".sleep.log"):
+            if os.path.exists(self.state + ext):
+                os.remove(self.state + ext)
+        p = self.run_sm(tag, self.NOW, tail=True, extra={"MAINCI_WATCH": "fg"})
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        return [f"{m} {x}" for m, x in self.st["calls"]], [x.replace(tag, "<T>") for x in self.posts], self.side(".gate.log")
+
+    def test_c_has_no_deploy_path_end_to_end(self):
+        # a full rest-mode merge of a worker-class PR: C makes exactly B's (and A's) API calls, posts and gate runs; nobody dispatches
+        ref = self._merge_calls("27B")
+        for tag in ("27A", "27C"):
+            with self.subTest(tag=tag):
+                got = self._merge_calls(tag)
+                self.assertEqual(got, ref)
+                self.assertFalse([x for x in got[0] if "actions/workflows" in x or "dispatches" in x or "deployments" in x], got[0])
+                self.assertFalse([x for x in got[0] if x.startswith(("POST", "PUT", "PATCH", "DELETE"))
+                                  and "issues/414/comments" not in x and "issues/500/comments" not in x
+                                  and not x.endswith(("ccr/ready_for_review",))], got[0])
+
+    def test_c_has_no_deploy_path_static(self):
+        # SIDE (= the tag's letter) is never read, so no branch can treat C as A or B; no deploy dispatch exists for any session
+        src = open(SCRIPT).read()
+        code = "\n".join(l for l in src.splitlines() if not l.lstrip().startswith("#"))
+        self.assertEqual(code.count("SIDE"), 1, "SIDE must stay write-only (assignment only)")
+        self.assertIn("ME=$SESSION_TAG; SIDE=${ME: -1}", code)
+        for bad in ("actions/workflows", "dispatches", "workflow_dispatch", "flyctl", "deploy-worker", "deploy-web",
+                    "target=worker", "/deployments", "ME: -1}\" =", "${ME: -1} =", "${ME:2", "${SESSION_TAG: -1}", "${SESSION_TAG:2"):
+            with self.subTest(bad=bad):
+                self.assertNotIn(bad, code)
+        # every session-tag regex is the anchored A|B|C class, never a wider one
+        self.assertEqual(code.count("[0-9]{2}[ABC]"), 3)
+        for wide in ("[0-9]{2}[AB]$", "[0-9]{2}[AB]|", "[0-9]{2}[A-Z]", "[0-9]{2}[A-Za-z]", "[0-9]{2}[[:alpha:]]", "[0-9]{2}[[:upper:]]",
+                     "[0-9]{2}.", "[0-9]{2}[A-D]", "[0-9]{2}[ABCD]"):
+            with self.subTest(wide=wide):
+                self.assertNotIn(wide, code)
 
 
 # v2.2.2's exact call sequence of a rest-mode merge of a worker PR (the TailBase happy path), recorded from 022aa88 (MQ2 head)

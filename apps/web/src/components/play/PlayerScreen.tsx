@@ -477,6 +477,9 @@ export function PlayerScreen(props: ScreenProps) {
   // to the "my part" pills (where "hold" solos: PR #331 r2 M-1). The run hint
   // stays under the strip.
   const firstHint = !stripHintSeen && sections.length > 0 ? STRIP_HINT : '';
+  // The transport's loop readout ("Looping …", "Loop off" or ""). The pills'
+  // first-use hint is drawn over that line, so it shows only while it is empty.
+  const readout = runReadout(names, sections, shown);
 
   // ── the mix (P1.3) ─────────────────────────────────────────────────────────
   const [part, setPart] = useState<Part | null>(null);
@@ -917,7 +920,7 @@ export function PlayerScreen(props: ScreenProps) {
               {/* Phase A D5: lower, mute and solo a part in one tap/hold, chords still on screen.
                   Below the section strip, just above the transport: the strip's "+N more"
                   cue sits on the strip's top edge, over the stage, and must not cover a pill. */}
-              {desktop ? null : <PartPills stems={snapshot.stems} onGain={onGain} onMute={onMute} onSolo={onSolo} reasonId={notice?.testId === 'player-degraded' ? 'player-notice-text' : null} />}
+              {desktop ? null : <PartPills stems={snapshot.stems} onGain={onGain} onMute={onMute} onSolo={onSolo} reasonId={notice?.testId === 'player-degraded' ? 'player-notice-text' : null} hintRoom={readout === ''} />}
               <Transport
                 status={snapshot.status}
                 audioBlocked={!!snapshot.audioBlocked}
@@ -931,7 +934,7 @@ export function PlayerScreen(props: ScreenProps) {
                 onRestart={onRestart}
                 loopBand={band}
                 speedLabel={speedLabel(snapshot.playbackRate)}
-                loopText={runReadout(names, sections, shown)}
+                loopText={readout}
                 loopState={sections.length === 0 ? 'disabled' : shown.on ? 'on' : 'off'}
                 onToggleLoop={onToggleLoop}
                 playButtonRef={playButtonRef}

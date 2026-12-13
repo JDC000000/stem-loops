@@ -66,6 +66,7 @@ export default function LoginForm({
   const dest = dropped && isPendingReturnTo(rawDest) ? '/' : rawDest;
   const linkWaiting = isPendingReturnTo(dest);
   const [email, setEmail] = useState('');
+  const emailRef = useRef<HTMLInputElement>(null);
   const [password, setPassword] = useState('');
   // F57 (copy audit v1.3.1): which action is in flight, not just "something is". Every
   // button stays disabled while any action runs, but only the pressed one changes its label,
@@ -260,8 +261,19 @@ export default function LoginForm({
     });
   }
 
+  // #931: the one-time-link and resend buttons sit outside the <form>, so the browser's own email
+  // check (which refuses a value with a non-ASCII space such as U+00A0 / U+3000 / U+2003 at an end)
+  // never runs for them. Run it by hand, so they refuse what Sign in / Send reset link refuse.
+  // An empty field keeps its own line; a refused one gets the browser's bubble, as on submit.
+  function emailAllowed(): boolean {
+    if (!email) { setError('Enter your email first.'); return false; }
+    const field = emailRef.current;
+    if (field && !field.reportValidity()) { clearError(); return false; }
+    return true;
+  }
+
   function magicLink() {
-    if (!email) { setError('Enter your email first.'); return; }
+    if (!emailAllowed()) return;
     rememberEmail(safeStorage(), email);
     void run('magic', async () => {
       return sendMagicLink(createBrowserClient(), email, callbackUrl());
@@ -271,7 +283,7 @@ export default function LoginForm({
   // QW-7: send the confirmation email again. Same reply whether or not the address has an
   // account waiting (the route never says), so the notice is the same line every time.
   function resendConfirmation() {
-    if (!email) { setError('Enter your email first.'); return; }
+    if (!emailAllowed()) return;
     void run('resend', async () => {
       const res = await fetch('/api/auth/resend-confirmation', {
         method: 'POST',
@@ -384,7 +396,7 @@ export default function LoginForm({
       <form onSubmit={onSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
         <label style={{ display: 'flex', flexDirection: 'column', gap: 4, color: 'var(--text-secondary)', fontSize: 14 }}>
           Email
-          <input type="email" required autoComplete="email" value={email}
+          <input ref={emailRef} type="email" required autoComplete="email" value={email}
             onChange={(e) => { setEmail(e.target.value); clearError(); }}
             onBlur={() => setTypoChecked(email)}
             aria-describedby={typoFix ? 'email-typo' : undefined}

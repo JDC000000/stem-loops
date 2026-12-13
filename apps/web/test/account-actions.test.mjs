@@ -372,6 +372,14 @@ const ACCOUNT_KEYS_801 = [
   ['sl.play.partNames.v1:job-a', '{"0":"Verse"}'],
   ['sl.play.partNames.v1:job-b', '{"12000":"Solo"}'],
   ['sl.play.partNames.v1:job-c', '{"0":"Intro"}'],
+  // #889: per-song speed/transpose, link in-flight marks and the claim token.
+  ['sl.play.speed.v1.job-a', '0.75'],
+  ['sl.play.speed.v1.job-b', '0.9'],
+  ['sl.play.transpose.v1.job-a', '2'],
+  ['sl.play.transpose.v1.job-b', '-1'],
+  ['sl.linkStart:https://www.youtube.com/watch?v=aaaaaaaaaaa', '1700000000000'],
+  ['sl.linkStart:https://www.youtube.com/watch?v=bbbbbbbbbbb', '1700000000001'],
+  ['sl.pendingLink.claim', 'tok@1700000000000'],
 ];
 const BYSTANDERS_801 = [
   ['sl.theme', 'dark'],
@@ -381,6 +389,16 @@ const BYSTANDERS_801 = [
   // RETRO861 N1: keys match case-sensitively; a case-variant of either key is not ours.
   ['SL.PLAY.PARTNAMES.V1:job-a', '1'],
   ['SL-LAST-OPENED', '1'],
+  // #889: near-misses of the new prefixes (no trailing separator, wrong version, case, other prefix).
+  ['sl.play.speed.v1', '1'],
+  ['sl.play.speed.v2.job-a', '1'],
+  ['SL.PLAY.SPEED.V1.job-a', '1'],
+  ['sl.play.transpose.v1', '1'],
+  ['x.sl.play.transpose.v1.job-a', '1'],
+  ['SL.LINKSTART:https://www.youtube.com/watch?v=aaaaaaaaaaa', '1'],
+  ['x:sl.linkStart:u', '1'],
+  ['sl.pendingLink.claim2', '1'],
+  ['sl.pendingLinkX', '1'],
 ];
 
 async function renderActions() {
@@ -490,6 +508,31 @@ test('AccountActions (#801): one blocked step does not skip the next — last-op
   assert.deepEqual([...store.keys()], [...ACCOUNT_KEYS_801.slice(1), ...BYSTANDERS_801].map(([k]) => k), 'part names cannot be found without key(); bystanders stay');
 });
 
+test('AccountActions (#889): the claim token cannot be removed - speed/transpose keys still clear and bystanders stay (step independence)', async () => {
+  const { mod } = await renderActions();
+  const store = new Map([...ACCOUNT_KEYS_801, ...BYSTANDERS_801]);
+  const localStorage = {
+    get length() { return store.size; },
+    key: (i) => [...store.keys()][i] ?? null,
+    getItem: (k) => store.get(k) ?? null,
+    setItem: (k, v) => store.set(k, String(v)),
+    removeItem: (k) => {
+      if (k === 'sl.pendingLink.claim') throw new Error('blocked');
+      store.delete(k);
+    },
+  };
+  const prev = globalThis.window;
+  globalThis.window = { localStorage };
+  try {
+    assert.doesNotThrow(() => mod.forgetLocalUserState());
+  } finally {
+    if (prev === undefined) delete globalThis.window; else globalThis.window = prev;
+  }
+  const left = [...store.keys()];
+  assert.equal(left.some((k) => k.startsWith('sl.play.speed.v1.') || k.startsWith('sl.play.transpose.v1.')), false, 'a blocked claim-token removal skipped the per-song step');
+  for (const [k] of BYSTANDERS_801) assert.ok(left.includes(k), `bystander ${k} was removed`);
+});
+
 test('AccountActions (#801): a part-name key that is LAST in storage is cleared (browsers do not promise key order)', async () => {
   const { mod } = await renderActions();
   const cases = [
@@ -497,6 +540,22 @@ test('AccountActions (#801): a part-name key that is LAST in storage is cleared 
     [ACCOUNT_KEYS_801.slice(1), []],
     // a part-name key appended after the bystanders
     [[...ACCOUNT_KEYS_801, ...BYSTANDERS_801, ['sl.play.partNames.v1:job-z', '{"0":"Outro"}']], BYSTANDERS_801.map(([k]) => k)],
+    // #889: an in-flight mark, then a per-song key, as the LAST key
+    [[...ACCOUNT_KEYS_801, ...BYSTANDERS_801, ['sl.linkStart:https://www.youtube.com/watch?v=ccccccccccc', '1']], BYSTANDERS_801.map(([k]) => k)],
+    [[...ACCOUNT_KEYS_801, ...BYSTANDERS_801, ['sl.play.speed.v1.job-z', '0.5']], BYSTANDERS_801.map(([k]) => k)],
+    [[...ACCOUNT_KEYS_801, ...BYSTANDERS_801, ['sl.play.transpose.v1.job-z', '3']], BYSTANDERS_801.map(([k]) => k)],
+    // #889: a new-prefix key as the FIRST key (a scan that starts at index 1 would skip it), and the claim token alone
+    [[['sl.play.transpose.v1.job-z', '3'], ['sl.theme', 'dark']], ['sl.theme']],
+    [[['sl.play.speed.v1.job-z', '0.5'], ['sl.theme', 'dark']], ['sl.theme']],
+    [[['sl.linkStart:https://www.youtube.com/watch?v=ddddddddddd', '1'], ['sl.theme', 'dark']], ['sl.theme']],
+    [[['sl.pendingLink.claim', 'tok@1']], []],
+    // each new-prefix key as the ONLY key in storage (first and last at once)
+    [[['sl.play.speed.v1.job-z', '0.5']], []],
+    [[['sl.play.transpose.v1.job-z', '3']], []],
+    [[['sl.linkStart:https://www.youtube.com/watch?v=ddddddddddd', '1']], []],
+    // an unbroken run of matching keys at the very start and at the very end (an index-shift or off-by-one skips one)
+    [[...ACCOUNT_KEYS_801.slice(4), ...BYSTANDERS_801], BYSTANDERS_801.map(([k]) => k)],
+    [[...BYSTANDERS_801, ...ACCOUNT_KEYS_801.slice(4)], BYSTANDERS_801.map(([k]) => k)],
   ];
   for (const [entries, expected] of cases) {
     const store = new Map(entries);
@@ -516,6 +575,27 @@ test('AccountActions (#801): a part-name key that is LAST in storage is cleared 
     }
     assert.deepEqual([...store.keys()], expected, 'the last part-name key in storage survived sign-out');
   }
+});
+
+test('AccountActions (#889): a key() that returns null for a listed index does not stop the scans (later keys still clear)', async () => {
+  const { mod } = await renderActions();
+  const keys = ['sl.theme', null, 'sl.linkStart:https://www.youtube.com/watch?v=ddddddddddd', null, 'sl.play.speed.v1.job-z', 'sl.play.transpose.v1.job-z', 'sl.pendingLink.claim', 'sl.keep'];
+  const live = new Set(keys.filter((k) => k !== null));
+  const localStorage = {
+    get length() { return keys.length; },
+    key: (i) => keys[i] ?? null,
+    getItem: (k) => (live.has(k) ? '1' : null),
+    setItem: () => {},
+    removeItem: (k) => { live.delete(k); const i = keys.indexOf(k); if (i >= 0) keys[i] = null; },
+  };
+  const prev = globalThis.window;
+  globalThis.window = { localStorage };
+  try {
+    mod.forgetLocalUserState();
+  } finally {
+    if (prev === undefined) delete globalThis.window; else globalThis.window = prev;
+  }
+  assert.deepEqual([...live].sort(), ['sl.keep', 'sl.theme']);
 });
 
 test('AccountActions (#801): storage that throws on every access is non-fatal', async () => {
@@ -666,4 +746,20 @@ test('DeleteAccountForm (#659): it uses the shared forgetLocalUserState, the one
   assert.ok(form.includes(lib) && actions.includes(lib), 'both must import the same module');
   assert.match(form, /\bforgetLocalUserState\(\)/);
   assert.doesNotMatch(form, /clearBufferedEdits|clearPendingLink/, 'a partial clear crept back into the delete form');
+});
+
+// #889: forget-local-state duplicates the per-song key prefixes (it must not import the audio
+// engine); pin them to the originals so a rename there cannot silently leave keys behind.
+test('forget-local-state (#889): the duplicated per-job prefixes equal the originals', () => {
+  const read = (f) => readFileSync(join(WEB, f), 'utf8');
+  const speed = read('src/lib/play/stretch.ts').match(/export const SPEED_KEY_PREFIX = '([^']+)'/)?.[1];
+  const transpose = read('src/lib/play/transpose.ts').match(/export const TRANSPOSE_KEY_PREFIX = '([^']+)'/)?.[1];
+  const inFlight = read('src/lib/pending-link.ts').match(/export const IN_FLIGHT_PREFIX = '([^']+)'/)?.[1];
+  const claim = read('src/lib/pending-link.ts').match(/export const CLAIM_KEY = `\$\{PENDING_LINK_KEY\}(\.claim)`/)?.[1];
+  const dup = read('src/lib/forget-local-state.ts').match(/PER_JOB_PLAY_KEY_PREFIXES = \[([^\]]*)\]/)?.[1];
+  assert.ok(speed && transpose && inFlight && claim && dup, 'a constant moved: update this pin');
+  assert.deepEqual([...dup.matchAll(/'([^']+)'/g)].map((m) => m[1]), [speed, transpose]);
+  assert.equal(inFlight, 'sl.linkStart:');
+  assert.equal(claim, '.claim');
+  assert.ok(ACCOUNT_KEYS_801.some(([k]) => k.startsWith(speed)) && ACCOUNT_KEYS_801.some(([k]) => k.startsWith(transpose)));
 });

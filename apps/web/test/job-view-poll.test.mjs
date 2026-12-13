@@ -679,13 +679,23 @@ const notAvailableAfterRecheck = async (p) => {
   assert.equal(p.has(LAPSED), false, 'offered sign-in to a signed-in visitor');
   assert.doesNotMatch(p.text(), /Sign in|signed out|We couldn't find|On Free, files are deleted/);
   assert.equal(p.has(UNREACHABLE), false);
-  await p.advance(20 * SLOW_POLL_MS);
-  assert.equal(p.fetchCount, 2, 'a gone / not-yours song is still being polled');
-  assert.equal(p.clock.pending, 0, 'a timer is still armed over a gone song');
-  return panel.outerHTML;
+  // #892: a panel, not a stop. It keeps asking at SLOW_POLL_MS, one poll + one probe each
+  // time, with no new re-check: a further live 404 keeps the panel.
+  await p.advance(SLOW_POLL_MS - 1);
+  assert.equal(p.fetchCount, 2, 'polled under the panel before SLOW_POLL_MS');
+  await p.advance(1);
+  assert.equal(p.fetchCount, 3, 'expected a third poll at SLOW_POLL_MS under the "not available" panel, but the panel stopped the poll');
+  assert.equal(p.probeCount, 3, 'the slow poll\'s 404 was not probed');
+  assert.ok(p.has(NOT_AVAILABLE), 'the panel dropped on a further live 404');
+  await p.advance(NOT_AVAILABLE_RECHECK_MS);
+  assert.equal(p.fetchCount, 3, 'a further live 404 under the panel started a fresh re-check');
+  await p.advance(18 * SLOW_POLL_MS);
+  assert.equal(p.fetchCount, 21, 'expected exactly one poll per SLOW_POLL_MS under the panel (21 after 18 more)');
+  assert.equal(p.clock.pending, 1, 'expected exactly one slow-poll timer armed under the panel');
+  return p.dom.find(NOT_AVAILABLE).outerHTML;
 };
 
-test('default props, signed in + GONE job: "This song isn\'t available" after one re-check, library link, stops', async () => {
+test('default props, signed in + GONE job: "This song isn\'t available" after one re-check, library link, keeps asking slowly', async () => {
   await drive(NF, notAvailableAfterRecheck, {}, LIVE);
 });
 
@@ -723,6 +733,212 @@ test('default props, signed in: 404, 500, 404 is two separate re-checks, not "no
       assert.equal(p.has(NOT_AVAILABLE), false, 'a 5xx between two 404s counted as the re-check');
       await p.advance(NOT_AVAILABLE_RECHECK_MS);
       assert.ok(p.has(NOT_AVAILABLE));
+    },
+    {},
+    LIVE,
+  );
+});
+
+// ─── #892 / #894: "not available" recovers; a 404/5xx alternation still says unreachable ──
+
+test('#892: two transient auth failures a second apart: the panel heals itself when the song answers', async () => {
+  // separating, 404 (live), 404 (live), separating, done: the issue's scenario.
+  await drive(
+    (n) => (n === 2 || n === 3 ? NF() : n === 5 ? { body: job('done') } : { body: job('separating') }),
+    async (p) => {
+      assert.ok(p.has(PROGRESS), 'setup: progress should be up');
+      await p.advance(POLL_MS + NOT_AVAILABLE_RECHECK_MS);
+      assert.ok(p.has(NOT_AVAILABLE), 'setup: two live 404s in a row show the panel');
+      assert.equal(p.fetchCount, 3);
+      await p.advance(SLOW_POLL_MS - 1);
+      assert.equal(p.fetchCount, 3, 'polled under the panel before SLOW_POLL_MS');
+      await p.advance(1);
+      assert.equal(p.fetchCount, 4, 'the panel stopped the poll: only a reload could clear it');
+      assert.equal(p.has(NOT_AVAILABLE), false, 'the song answered but "not available" stayed up');
+      assert.ok(p.has(PROGRESS), 'the running song did not come back');
+      await p.advance(POLL_MS);
+      assert.ok(p.has(PLAYER), 'the finished song never reached the page');
+      assert.equal(p.has(NOT_AVAILABLE), false);
+      assert.equal(p.probeCount, 2, 'probed the session on a healthy poll');
+      assert.equal(p.clock.pending, 0, 'a finished song kept polling');
+    },
+    {},
+    LIVE,
+  );
+});
+
+test('#892: a failed poll under "not available" leaves the panel up and keeps retrying; a lapsed session replaces it', async () => {
+  await drive(
+    NF,
+    async (p) => {
+      await p.advance(NOT_AVAILABLE_RECHECK_MS);
+      assert.ok(p.has(NOT_AVAILABLE), 'setup: panel should be up');
+      p.serve(() => ({ status: 500 }));
+      await p.advance(SLOW_POLL_MS);
+      assert.equal(p.fetchCount, 3);
+      assert.ok(p.has(NOT_AVAILABLE), 'one 5xx took the panel down (it proves nothing)');
+      assert.doesNotMatch(p.text(), /Loading/, 'a 5xx swapped the panel for "Loading…"');
+      for (let i = 1; i < MAX_CONSECUTIVE_FAILURES; i++) await p.advance(BACKOFF_POLL_MS);
+      assert.equal(p.fetchCount, 2 + MAX_CONSECUTIVE_FAILURES, 'stopped retrying under the panel');
+      assert.ok(p.has(NOT_AVAILABLE), 'a run of 5xx took the panel down');
+      // A re-check under the panel (5xx reset the flag) keeps it up too.
+      p.serve(NF);
+      await p.advance(SLOW_POLL_MS);
+      assert.ok(p.has(NOT_AVAILABLE), 'the re-check took the panel down');
+      p.session(NO_SESSION);
+      await p.advance(NOT_AVAILABLE_RECHECK_MS);
+      assert.ok(p.has(LAPSED), 'a lapsed session did not replace "not available"');
+      assert.equal(p.has(NOT_AVAILABLE), false);
+    },
+    {},
+    LIVE,
+  );
+});
+
+test('#894: 500, 404 (live), 500, 404 (live)... reaches "We can\'t get an update" and stays there', async () => {
+  await drive(
+    (n) => (n % 2 === 1 ? { status: 500 } : NF()),
+    async (p) => {
+      // 500 at 0; then 404 after BACKOFF, 500 after the 1 s re-check, and so on.
+      for (let i = 1; i < MAX_CONSECUTIVE_FAILURES; i++) {
+        assert.equal(p.has(UNREACHABLE), false, `unreachable after only ${i} 5xx`);
+        await p.advance(BACKOFF_POLL_MS); // 404, live: a re-check only
+        assert.equal(p.has(NOT_AVAILABLE), false, '"not available" between two 5xx');
+        await p.advance(NOT_AVAILABLE_RECHECK_MS); // 500
+      }
+      assert.equal(p.fetchCount, 2 * MAX_CONSECUTIVE_FAILURES - 1);
+      assert.ok(p.has(UNREACHABLE), 'a 404/5xx alternation never said it cannot get an update');
+      assert.match(p.text(), /\(500\)/);
+      await p.advance(SLOW_POLL_MS); // 404, live: re-check, claims nothing
+      assert.ok(p.has(UNREACHABLE), 'a re-check retracted "can\'t get an update"');
+      await p.advance(NOT_AVAILABLE_RECHECK_MS); // 500 again: still unreachable
+      assert.ok(p.has(UNREACHABLE));
+      assert.equal(p.has(NOT_AVAILABLE), false);
+      const at = p.fetchCount;
+      await p.advance(SLOW_POLL_MS - 1);
+      assert.equal(p.fetchCount, at, 'the unreachable page did not slow down');
+    },
+    {},
+    LIVE,
+  );
+});
+
+// ─── review round 1 of #937 (sonnet B1/B2, fable B1/B2): every answer that must take the
+// panel down is pinned, and so is the slow-poll timer being cancelled on an id change ──
+
+test('#892: a song that finishes while "not available" is up replaces it with the player', async () => {
+  // sonnet B1 (M11): `terminal` also stops the poll, so a missed retraction hides a finished,
+  // paid-for song behind "This song isn't available" for good.
+  await drive(
+    (n) => (n === 1 ? { body: job('separating') } : n === 2 || n === 3 ? NF() : { body: job('done') }),
+    async (p) => {
+      await p.advance(POLL_MS + NOT_AVAILABLE_RECHECK_MS);
+      assert.ok(p.has(NOT_AVAILABLE), 'setup: panel up');
+      await p.advance(SLOW_POLL_MS);
+      assert.equal(p.has(NOT_AVAILABLE), false, 'panel stuck after done');
+      assert.ok(p.has(PLAYER), 'finished song hidden');
+      assert.equal(p.clock.pending, 0);
+    },
+    {},
+    LIVE,
+  );
+});
+
+test('#892: a gone-looking song whose next answer is done shows the player, and stops', async () => {
+  // fable B1 (a) (F3): the panel from the first two polls, then `done` directly.
+  await drive(
+    (n) => (n <= 2 ? NF() : { body: job('done') }),
+    async (p) => {
+      await p.advance(NOT_AVAILABLE_RECHECK_MS);
+      assert.ok(p.has(NOT_AVAILABLE), 'setup: panel up');
+      await p.advance(SLOW_POLL_MS);
+      assert.equal(p.has(NOT_AVAILABLE), false, 'a done answer left "not available" up');
+      assert.ok(p.has(PLAYER), 'the finished song is hidden behind "not available"');
+      assert.equal(p.clock.pending, 0, 'a finished song kept polling');
+    },
+    {},
+    LIVE,
+  );
+});
+
+test('#892: a STALLED answer under "not available" replaces it with the stall panel', async () => {
+  // fable B1 (b) (F4).
+  await drive(
+    NF,
+    async (p) => {
+      await p.advance(NOT_AVAILABLE_RECHECK_MS);
+      assert.ok(p.has(NOT_AVAILABLE), 'setup: panel up');
+      p.serve((_n, now) => ({
+        body: job('queued', { updated_at: new Date(SERVER_NOW + now - QUEUED_STALL_MS - MIN).toISOString() }),
+      }));
+      await p.advance(SLOW_POLL_MS);
+      assert.equal(p.has(NOT_AVAILABLE), false, 'a stalled answer left "not available" up');
+      assert.ok(p.has(STALLED), 'the stalled job did not show its stall panel');
+    },
+    {},
+    LIVE,
+  );
+});
+
+test('#892: a lapsed session under "not available" takes its flag down, so a later 5xx shows neither panel', async () => {
+  // fable B1 (c) (F2): the existing #892 test stops at LAPSED, where render order hides the
+  // flag; a 5xx clears LAPSED but proves nothing, so a leaked flag would show here.
+  await drive(
+    NF,
+    async (p) => {
+      await p.advance(NOT_AVAILABLE_RECHECK_MS);
+      assert.ok(p.has(NOT_AVAILABLE), 'setup: panel up');
+      p.session(NO_SESSION);
+      await p.advance(SLOW_POLL_MS);
+      assert.ok(p.has(LAPSED), 'setup: lapsed panel up');
+      p.serve(() => ({ status: 500 }));
+      await p.advance(SLOW_POLL_MS);
+      assert.equal(p.has(LAPSED), false, 'a 5xx left the lapsed panel up');
+      assert.equal(p.has(NOT_AVAILABLE), false, 'the "not available" flag survived the lapsed answer');
+    },
+    {},
+    LIVE,
+  );
+});
+
+test('#892: lapsed then live again: no stale "not available" during the re-check', async () => {
+  // sonnet B2 (M9): the first live 404 after a lapsed stretch is a re-check that claims nothing.
+  await drive(
+    NF,
+    async (p) => {
+      await p.advance(NOT_AVAILABLE_RECHECK_MS);
+      assert.ok(p.has(NOT_AVAILABLE));
+      p.session(NO_SESSION);
+      await p.advance(SLOW_POLL_MS);
+      assert.ok(p.has(LAPSED));
+      p.session(LIVE);
+      await p.advance(SLOW_POLL_MS);
+      assert.equal(p.has(NOT_AVAILABLE), false, 'stale panel before re-check confirmed');
+    },
+    {},
+    LIVE,
+  );
+});
+
+test('#892: the slow-poll timer under "not available" is cancelled when the id changes', async () => {
+  // fable B2 (F1): the timer must live in `timer.current`, or the old id is polled again
+  // 30 s after the page moved on.
+  await drive(
+    NF,
+    async (p) => {
+      await p.advance(NOT_AVAILABLE_RECHECK_MS);
+      assert.ok(p.has(NOT_AVAILABLE), 'setup: panel up');
+      p.serve(() => ({ body: job('done', { id: 'job-poll-9' }) }));
+      const at = p.fetchCount;
+      await p.dom.rerender(p.host, React.createElement(JobView, { id: 'job-poll-9' }));
+      await p.settle();
+      assert.equal(p.clock.pending, 0, 'the old id\'s slow-poll timer survived the id change');
+      await p.advance(2 * SLOW_POLL_MS);
+      assert.deepEqual(
+        p.fetches.slice(at).filter((u) => !/job-poll-9/.test(String(u))),
+        [],
+        'the old id was polled after the page moved on',
+      );
     },
     {},
     LIVE,
@@ -903,14 +1119,15 @@ test('default props: the session probe FAILING claims nothing: retries, then the
         for (let i = 2; i < MAX_CONSECUTIVE_FAILURES; i++) await p.advance(BACKOFF_POLL_MS);
         assert.ok(p.has(UNREACHABLE), 'a run of failed probes never said it cannot get an update');
         assert.equal(p.has(LAPSED), false);
-        // The probe recovering resolves it at the next (slow) poll.
+        // The probe recovering resolves it once the re-check confirms (#894: a re-check alone
+        // claims nothing, so it neither shows nor retracts a panel).
         p.session(LIVE);
         await p.advance(SLOW_POLL_MS);
-        assert.equal(p.has(UNREACHABLE), false, 'the server answered, so "can\'t get an update" is stale');
         assert.equal(p.has(NOT_AVAILABLE), false, '"not available" before the re-check');
+        assert.ok(p.has(UNREACHABLE), 'a re-check alone retracted "can\'t get an update"');
         await p.advance(NOT_AVAILABLE_RECHECK_MS);
         assert.ok(p.has(NOT_AVAILABLE));
-        assert.equal(p.has(UNREACHABLE), false);
+        assert.equal(p.has(UNREACHABLE), false, 'the server answered, so "can\'t get an update" is stale');
       },
       {},
       session,
@@ -951,7 +1168,8 @@ test('default props: signing in elsewhere to a GONE job swaps the lapsed panel f
       assert.ok(p.has(NOT_AVAILABLE));
       const at = p.fetchCount;
       await p.advance(5 * SLOW_POLL_MS);
-      assert.equal(p.fetchCount, at, 'kept polling a gone song');
+      assert.equal(p.fetchCount, at + 5, 'the "not available" panel did not keep asking slowly (#892)');
+      assert.ok(p.has(NOT_AVAILABLE));
     },
     {},
     NO_SESSION,

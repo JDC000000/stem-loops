@@ -68,7 +68,8 @@ export function deviceMemoryTag(v: unknown): string {
 }
 
 /**
- * The tags for a degraded load, or null when the load was not degraded (every stem live).
+ * The tags for a degraded load, or null when the load was not degraded (every stem live, or
+ * every missing stem `absent` from the manifest and never handed to the decoder).
  * One tag per stem, `stem.<name>` = `<fetch>|<decode>[|heal:<what>]`, e.g.
  *   `cache|ok`                                  served from the device, decoded
  *   `cache|EncodingError>ok|heal:network`       cached copy failed, purged, re-downloaded, decoded
@@ -79,6 +80,8 @@ export function deviceMemoryTag(v: unknown): string {
 export function degradedLoadEvent(input: DegradedLoadInput): DegradedLoadEvent | null {
   const tags: Record<string, string> = {};
   const missing: StemName[] = [];
+  /** True while every missing stem is one the manifest legitimately did not list (R1 N1). */
+  let absentOnly = true;
   let live = 0;
   for (const name of PLAYABLE_STEMS) {
     const fetch = input.stemOutcome[name] ?? 'absent';
@@ -89,11 +92,16 @@ export function degradedLoadEvent(input: DegradedLoadInput): DegradedLoadEvent |
     else decode = d.error ?? 'unknown';
     const ok = d?.outcome === 'ok' && !input.engineError;
     if (ok) live += 1;
-    else missing.push(name);
+    else {
+      missing.push(name);
+      if (fetch !== 'absent' || (d !== null && d.outcome !== 'not_supplied')) absentOnly = false;
+    }
     const heal = input.healOutcome?.(name) ?? null;
     tags[`stem.${name}`] = `${fetch}|${decode}${heal ? `|heal:${heal}` : ''}`.slice(0, 190);
   }
-  if (missing.length === 0) return null;
+  // Nothing missing, or every missing stem is one the manifest never listed (a `partial` job):
+  // nothing broke, so, like encode_failed (report-failure.ts header), nothing is sent.
+  if (absentOnly) return null;
   tags.stems_live = String(live);
   tags.manifest_state = input.manifestState ?? 'unknown';
   tags.ctx_state = input.engine?.ctxState ?? 'unknown';

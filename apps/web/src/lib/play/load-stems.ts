@@ -313,7 +313,8 @@ export interface LoadStemsResult extends LoadedStems {
   /**
    * `deferStore` only: store a stem the engine has just DECODED (so the cache only ever
    * holds bytes this device can play). A no-op (false) for a cache hit, a short body, an
-   * aborted load, or without `deferStore`. Bounded by CACHE_OP_TIMEOUT_MS; never rejects.
+   * aborted load (before or after it returned), a job a refresh said is gone, or without
+   * `deferStore`. Bounded by CACHE_OP_TIMEOUT_MS; never rejects.
    */
   commitStem(stem: StemName, bytes: ArrayBuffer): Promise<boolean>;
   /**
@@ -910,7 +911,9 @@ export async function loadStems(jobId: string, opts: LoadStemsOptions = {}): Pro
     // the job is gone purges it instead. Never throws, never changes the result.
     // The wait is capped (CACHE_TAIL_TIMEOUT_MS): past it the load resolves and this runs on.
     // #partial-load: under `deferStore` nothing was stored yet; the caller runs this same
-    // step through `finish()` after its `commitStem` calls.
+    // step through `finish()` after its `commitStem` calls. A job a refresh said is GONE is
+    // purged here regardless (R1 B1): before the load returns or throws, exactly as Q2 did,
+    // and `commitStem` then refuses to write it back.
     const tail = async () => {
       if (!cache) return;
       if (gone) {
@@ -924,7 +927,7 @@ export async function loadStems(jobId: string, opts: LoadStemsOptions = {}): Pro
       }
     };
     const tailMs = cacheCfg?.tailTimeoutMs ?? CACHE_TAIL_TIMEOUT_MS;
-    if (cache && !deferStore) await withTimeout(tail(), tailMs, undefined);
+    if (cache && (!deferStore || gone)) await withTimeout(tail(), tailMs, undefined);
 
     const sources: StemSource[] = [];
     const missing: StemName[] = [];
@@ -978,15 +981,22 @@ export async function loadStems(jobId: string, opts: LoadStemsOptions = {}): Pro
         }
         // Cached bytes that do not decode: never serve them again, fetch a fresh copy once.
         if (cache) await cache.delete(jobId, stem);
-        outer?.addEventListener('abort', onAbort, { once: true });
+        // loadStems' own abort listener was removed when it returned: re-attach one (per
+        // call, so a concurrent heal's cleanup cannot detach it) for this download, and
+        // honour an abort that landed while the delete ran (R1 B3).
+        const stop = () => ctl.abort();
+        outer?.addEventListener('abort', stop, { once: true });
         try {
-          const before = outcome.get(stem);
+          if (outer?.aborted) return null;
           const fresh = await download(stem, true);
           healRes.set(stem, outcome.get(stem) ?? 'aborted');
-          outcome.set(stem, before ?? 'cache');
+          // The report's fetch column keeps how the stem was first SERVED: from the cache.
+          outcome.set(stem, 'cache');
+          // A refresh during the heal download said the job is gone: purge (R1 B1).
+          if (gone) await purgeCached();
           return outer?.aborted ? null : fresh;
         } finally {
-          outer?.removeEventListener('abort', onAbort);
+          outer?.removeEventListener('abort', stop);
         }
       } catch {
         return null;
@@ -994,7 +1004,10 @@ export async function loadStems(jobId: string, opts: LoadStemsOptions = {}): Pro
     };
     const committed = new Set<StemName>();
     const commitStem = async (stem: StemName, bytes: ArrayBuffer): Promise<boolean> => {
-      if (!deferStore || !cache || !storable.has(stem) || committed.has(stem) || ctl.signal.aborted) return false;
+      // `outer?.aborted`, not only `ctl`: loadStems' listener feeding `ctl` is gone once it
+      // returned, so an abort after that is seen only on the caller's signal (R1 B1).
+      if (!deferStore || !cache || !storable.has(stem) || committed.has(stem) || ctl.signal.aborted || gone || outer?.aborted)
+        return false;
       committed.add(stem);
       const p = cache.put(jobId, stem, bytes);
       stores.push(p);

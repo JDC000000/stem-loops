@@ -70,12 +70,12 @@ class FakeStorage {
   stems() {
     return [...this.c.entries.keys()].map((u) => new URL(u).pathname).filter((p) => !p.endsWith('/index')).map((p) => p.split('/').pop()).sort();
   }
-  body(stem) {
-    return this.c.entries.get(`https://app.test${STEM_CACHE_PREFIX}/${SCOPE}/${JOB}/${stem}`)?.body ?? null;
+  body(stem, scope = SCOPE) {
+    return this.c.entries.get(`https://app.test${STEM_CACHE_PREFIX}/${scope}/${JOB}/${stem}`)?.body ?? null;
   }
   /** Overwrite a cached stem with a same-size payload the decoder rejects (size header still matches). */
-  corrupt(stem) {
-    const e = this.c.entries.get(`https://app.test${STEM_CACHE_PREFIX}/${SCOPE}/${JOB}/${stem}`);
+  corrupt(stem, scope = SCOPE) {
+    const e = this.c.entries.get(`https://app.test${STEM_CACHE_PREFIX}/${scope}/${JOB}/${stem}`);
     e.body = e.body.slice();
     e.body[0] = CORRUPT;
   }
@@ -114,8 +114,8 @@ function makeFetch({ stem, man } = {}) {
   return { fn, calls };
 }
 
-const load = (f, storage, extra = {}) =>
-  loadStems(JOB, { fetch: f.fn, retryBaseMs: 1, cache: storage ? { caches: storage, scope: () => SCOPE } : null, ...extra });
+const load = (f, storage, { cacheMore = {}, ...extra } = {}) =>
+  loadStems(JOB, { fetch: f.fn, retryBaseMs: 1, cache: storage ? { caches: storage, scope: () => SCOPE, ...cacheMore } : null, ...extra });
 
 const NAME_BY_BYTE = new Map(PLAYABLE_STEMS.map((s, i) => [i + 1, s]));
 
@@ -161,8 +161,8 @@ const engineWith = (ctx) =>
 const live = (engine) => engine.getSnapshot().stems.filter((s) => s.availability === 'ready').length;
 
 /** The Player's wiring (Player.tsx), minus React: load, decode with heal/commit/release, finish. */
-async function playerLoad(f, storage, ctx) {
-  const loaded = await load(f, storage, { deferStore: true });
+async function playerLoad(f, storage, ctx, cacheMore = {}) {
+  const loaded = await load(f, storage, { deferStore: true, cacheMore });
   const engine = engineWith(ctx);
   const heals = [];
   await engine.load(loaded.sources, {
@@ -612,4 +612,283 @@ test('Player: loads with deferStore, decodes with heal/onDecoded/release on the 
   assert.match(src, /onDecoded: \(name, bytes\) => loaded\.commitStem\(name, bytes\),/);
   assert.match(src, /release: true,/);
   assert.match(src, /void loaded\.finish\(\);\n\s+reportIfDegraded\(jobId, loaded, engine\);/);
+});
+
+// ─── R1 (fable) B1: a GONE job is purged under deferStore exactly as without it ──
+
+/** Resolve `p`, or fail (never hang) after `ms`: a cache promise that never settles must not hold a load. */
+const within = (p, ms, what) =>
+  Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error(`${what}: still pending after ${ms} ms`)), ms))]);
+
+/** Keep only `keep` of a warmed job's stems in the cache. */
+async function keepOnly(storage, keep) {
+  const c = await openStemCache({ caches: storage, scope: () => SCOPE });
+  for (const s of PLAYABLE_STEMS) if (!keep.includes(s)) await c.delete(JOB, s);
+  assert.deepEqual(storage.stems(), [...keep].sort());
+}
+
+/** First manifest 200 (six stems); every refresh 404 (the job is gone for this caller). */
+function goneFetch(stem) {
+  const calls = { manifest: 0, stems: [] };
+  const fn = async (url, init) => {
+    if (init?.signal?.aborted) throw new DOMException('aborted', 'AbortError');
+    url = String(url);
+    if (url.endsWith('/stems')) {
+      calls.manifest += 1;
+      return calls.manifest === 1 ? json(manifest()) : new Response('{}', { status: 404 });
+    }
+    const name = new URL(url).pathname.split('/').pop().replace('.opus', '');
+    calls.stems.push(name);
+    const r = stem(name);
+    if (r) return r;
+    const b = bytesFor(name);
+    return new Response(b, { status: 200, headers: { 'content-length': String(b.byteLength) } });
+  };
+  return { fn, calls };
+}
+
+test('B1 E1 old/new: drums cached, bass 200, others 403, refresh 404 -> cache EMPTY when loadStems returns, with and without deferStore', async () => {
+  for (const deferStore of [false, true]) {
+    const storage = new FakeStorage();
+    await warm(storage);
+    await keepOnly(storage, ['drums']);
+    storage.log.length = 0;
+    const f = goneFetch((n) => (n === 'bass' ? null : new Response('', { status: 403 })));
+    const loaded = await load(f, storage, { deferStore });
+    assert.equal(f.calls.manifest, 2, 'one refresh, which said 404');
+    assert.deepEqual(loaded.sources.map((s) => s.name), ['drums', 'bass']);
+    assert.deepEqual(storage.stems(), [], `deferStore=${deferStore}: a gone job is purged before the load returns`);
+    storage.log.length = 0;
+    assert.equal(await loaded.commitStem('bass', loaded.sources[1].bytes), false, 'nothing is written back for a gone job');
+    assert.deepEqual(storage.log.filter((l) => l.startsWith('put:')), [], 'no put after gone');
+    await loaded.finish();
+    assert.deepEqual(storage.stems(), []);
+  }
+});
+
+test('B1 E3 old/new: zero sources (cached read timed out), every stem 403, refresh 404 -> NOT_FOUND thrown and cache EMPTY, with and without deferStore', async () => {
+  for (const deferStore of [false, true]) {
+    const storage = new FakeStorage();
+    await warm(storage);
+    await keepOnly(storage, ['drums']);
+    const realMatch = storage.c.match.bind(storage.c);
+    storage.c.match = (k) => (storage.c.abs(k).endsWith('/drums') ? new Promise(() => {}) : realMatch(k));
+    const f = goneFetch(() => new Response('', { status: 403 }));
+    await assert.rejects(load(f, storage, { deferStore, cacheMore: { opTimeoutMs: 30 } }), (e) => e.code === 'NOT_FOUND');
+    assert.deepEqual(storage.stems(), [], `deferStore=${deferStore}: a gone job is purged before the load throws`);
+  }
+});
+
+test('B1: commitStem after the caller aborted (loadStems already returned) is false and writes nothing', async () => {
+  const storage = new FakeStorage();
+  const ac = new AbortController();
+  const loaded = await load(makeFetch(), storage, { deferStore: true, signal: ac.signal });
+  ac.abort();
+  storage.log.length = 0;
+  assert.equal(await loaded.commitStem('drums', loaded.sources[0].bytes), false);
+  assert.deepEqual(storage.log, [], 'no put after abort');
+  assert.deepEqual(storage.stems(), []);
+});
+
+test('B1 (c): a heal download whose refresh says the job is gone purges the job at once', async () => {
+  const storage = new FakeStorage();
+  await warm(storage);
+  storage.corrupt('bass');
+  const f = goneFetch((n) => (n === 'bass' ? new Response('', { status: 403 }) : null));
+  const loaded = await load(f, storage, { deferStore: true });
+  assert.deepEqual(f.calls.stems, [], 'all six served from the cache');
+  assert.equal(await loaded.healStem('bass', loaded.sources[1].bytes), null, 'the fresh copy never arrived');
+  assert.equal(loaded.healOutcome('bass'), 'refresh_failed');
+  assert.deepEqual(storage.stems(), [], 'purged before healStem resolves, not only in finish()');
+  assert.equal(await loaded.commitStem('drums', loaded.sources[0].bytes), false);
+});
+
+// ─── R1 B3: abort paths of a CACHE-origin heal ───────────────────────────────
+
+test('B3: abort, then healStem on a cache-origin stem -> null, no storage op, no GET', async () => {
+  const storage = new FakeStorage();
+  await warm(storage);
+  storage.corrupt('bass');
+  const ac = new AbortController();
+  const f = makeFetch();
+  const loaded = await load(f, storage, { deferStore: true, signal: ac.signal });
+  ac.abort();
+  storage.log.length = 0;
+  assert.equal(await loaded.healStem('bass', loaded.sources[1].bytes), null);
+  assert.deepEqual(storage.log, [], 'nothing deleted or stored');
+  assert.deepEqual(f.calls.stems, [], 'no stem GET');
+  assert.equal(loaded.healOutcome('bass'), null);
+});
+
+/** A fetch whose GET for `hang` stems waits for an abort (or gives up after 300 ms); records each GET's signal. */
+function hangingFetch(hang) {
+  const signals = {};
+  const base = makeFetch();
+  const fn = async (url, init) => {
+    const name = String(url).endsWith('/stems') ? null : new URL(String(url)).pathname.split('/').pop().replace('.opus', '');
+    if (name && hang.includes(name)) {
+      signals[name] = init?.signal;
+      return new Promise((resolve, reject) => {
+        const t = setTimeout(() => resolve(new Response(bytesFor(name), { status: 200 })), 300);
+        init?.signal?.addEventListener('abort', () => {
+          clearTimeout(t);
+          reject(new DOMException('aborted', 'AbortError'));
+        });
+      });
+    }
+    return base.fn(url, init);
+  };
+  return { fn, calls: base.calls, signals };
+}
+
+test('B3: an abort DURING the heal download aborts that GET and healStem resolves null', async () => {
+  const storage = new FakeStorage();
+  await warm(storage);
+  storage.corrupt('bass');
+  const ac = new AbortController();
+  const f = hangingFetch(['bass']);
+  const loaded = await load(f, storage, { deferStore: true, signal: ac.signal });
+  const p = loaded.healStem('bass', loaded.sources[1].bytes);
+  while (!f.signals.bass) await new Promise((r) => setTimeout(r, 1));
+  ac.abort();
+  assert.equal(f.signals.bass.aborted, true, 'the heal GET is cancelled with the page');
+  assert.equal(await p, null);
+});
+
+test('B3: two concurrent heals: the first finishing does not detach the second one\'s abort', async () => {
+  const storage = new FakeStorage();
+  await warm(storage);
+  storage.corrupt('bass');
+  storage.corrupt('keys');
+  const ac = new AbortController();
+  const f = hangingFetch(['keys']);
+  const loaded = await load(f, storage, { deferStore: true, signal: ac.signal });
+  const pKeys = loaded.healStem('keys', loaded.sources[3].bytes);
+  const bass = await loaded.healStem('bass', loaded.sources[1].bytes);
+  assert.equal(new Uint8Array(bass)[0], PLAYABLE_STEMS.indexOf('bass') + 1);
+  while (!f.signals.keys) await new Promise((r) => setTimeout(r, 1));
+  ac.abort();
+  assert.equal(f.signals.keys.aborted, true);
+  assert.equal(await pKeys, null);
+});
+
+// ─── R1 B4: bounds and guards ────────────────────────────────────────────────
+
+test('B4: a cache put that never settles: commitStem resolves false after opTimeoutMs and the next decode starts', async () => {
+  const storage = new FakeStorage();
+  storage.c.put = () => new Promise(() => {});
+  const loaded = await load(makeFetch(), storage, { deferStore: true, cacheMore: { opTimeoutMs: 30, tailTimeoutMs: 50 } });
+  const events = [];
+  const ctx = new FakeCtx({ events });
+  const engine = engineWith(ctx);
+  const commits = [];
+  await within(
+    engine.load(loaded.sources, { onDecoded: async (n, b) => commits.push(await loaded.commitStem(n, b)) }),
+    3000,
+    'engine.load',
+  );
+  assert.deepEqual(events, PLAYABLE_STEMS.map((s) => `decode:${s}`), 'every decode ran, one after another');
+  assert.deepEqual(commits, PLAYABLE_STEMS.map(() => false));
+  assert.equal(live(engine), 6);
+  await within(loaded.finish(), 3000, 'finish');
+});
+
+test('B4: a cache delete that never settles: the heal still downloads once (never from the cache) and 6 are live', async () => {
+  const storage = new FakeStorage();
+  await warm(storage);
+  storage.corrupt('bass');
+  storage.c.delete = () => new Promise(() => {});
+  const f = makeFetch();
+  const { engine } = await within(playerLoad(f, storage, new FakeCtx(), { opTimeoutMs: 30, tailTimeoutMs: 50 }), 3000, 'load');
+  assert.deepEqual(f.calls.stems, ['bass'], 'one GET');
+  assert.equal(live(engine), 6, 'the corrupt cached copy (not deleted) was not served again');
+});
+
+test('B4: an onDecoded that throws never costs the stem', async () => {
+  const engine = engineWith(new FakeCtx());
+  await engine.load(PLAYABLE_STEMS.map((name) => ({ name, bytes: bytesFor(name) })), {
+    onDecoded: () => {
+      throw new Error('store blew up');
+    },
+  });
+  assert.equal(live(engine), 6);
+  assert.equal(engine.getLoadReport().stems.drums.outcome, 'ok');
+});
+
+/** A context whose native decode and fallback reject for `stem` with the given error names, in order. */
+function namedFailCtx(stem, names) {
+  const ctx = new FakeCtx();
+  const real = ctx.decodeAudioData.bind(ctx);
+  const queue = [...names];
+  ctx.decodeAudioData = async (bytes) => {
+    if (NAME_BY_BYTE.get(new Uint8Array(bytes)[0]) === stem) throw { name: queue.shift() };
+    return real(bytes);
+  };
+  return { ctx };
+}
+
+test('B4: a decode error NAMED like a URL is reported as "unknown", never the name', async () => {
+  const { ctx } = namedFailCtx('bass', ['https://x/y?sig=1', 'https://x/y?sig=1']);
+  const engine = engineWith(ctx);
+  await engine.load(PLAYABLE_STEMS.map((name) => ({ name, bytes: bytesFor(name) })));
+  assert.equal(engine.getLoadReport().stems.bass.error, 'unknown');
+  const ev = degradedLoadEvent({ stemOutcome: { drums: 'network', bass: 'network', guitar: 'network', keys: 'network', vocals: 'network', other: 'network' }, engine: engine.getLoadReport(), manifestState: 'ready' });
+  assert.equal(ev.tags['stem.bass'], 'network|unknown');
+});
+
+test('B4: four 40-character error names keep the stem tag within 190 characters', async () => {
+  const [a, b, c, d] = ['A', 'B', 'C', 'D'].map((x) => x.repeat(40));
+  const { ctx } = namedFailCtx('bass', [a, b]);
+  const fbNames = [c, d];
+  const engine = new WebAudioPlayEngine({
+    createAudioContext: () => ctx,
+    scheduleFrame: () => () => {},
+    fallbackDecode: async () => {
+      throw { name: fbNames.shift() };
+    },
+  });
+  const loaded = await load(makeFetch(), null, { deferStore: true });
+  await engine.load(loaded.sources, { heal: (n, bytes) => loaded.healStem(n, bytes) });
+  assert.equal(engine.getLoadReport().stems.bass.error, `${a}/fb:${c}>${b}/fb:${d}`);
+  const ev = degradedLoadEvent({ stemOutcome: loaded.stemOutcome, healOutcome: (s) => loaded.healOutcome(s), engine: engine.getLoadReport(), manifestState: 'ready' });
+  assert.ok(ev.tags['stem.bass'].length <= 190, `tag is ${ev.tags['stem.bass'].length} chars`);
+  assert.ok(ev.tags['stem.bass'].startsWith(`network|${a}/fb:${c}>`));
+});
+
+test('B4: a DEMO song (shared: true) whose cached stem is corrupt and whose re-download fails: the demo key is deleted', async () => {
+  const storage = new FakeStorage();
+  await playerLoad(makeFetch(), storage, new FakeCtx(), { shared: true });
+  assert.ok(storage.body('bass', 'demo'), 'warmed under the demo scope');
+  storage.corrupt('bass', 'demo');
+  const f = makeFetch({ stem: (n) => (n === 'bass' ? new Response('', { status: 404 }) : null) });
+  const { engine, heals } = await playerLoad(f, storage, new FakeCtx(), { shared: true });
+  assert.deepEqual(heals, ['bass']);
+  assert.equal(live(engine), 5);
+  assert.equal(storage.body('bass', 'demo'), null, 'the undecodable demo copy is gone, not left to fail again');
+});
+
+// ─── R1 N1 / N3 ──────────────────────────────────────────────────────────────
+
+test('N1: no event when every missing stem is one the manifest never listed (absent)', async () => {
+  const f = makeFetch({ man: () => manifest(['drums', 'bass', 'guitar', 'keys']) });
+  const { loaded, engine } = await playerLoad(f, new FakeStorage(), new FakeCtx());
+  assert.equal(live(engine), 4);
+  assert.equal(degradedLoadEvent({ stemOutcome: loaded.stemOutcome, engine: engine.getLoadReport(), manifestState: loaded.manifestState }), null);
+  // an absent stem beside a real fault still reports, and names both
+  const { loaded: l2, engine: e2 } = await playerLoad(f, new FakeStorage(), new FakeCtx({ failAlways: ['bass'] }));
+  const ev = degradedLoadEvent({ stemOutcome: l2.stemOutcome, engine: e2.getLoadReport(), manifestState: l2.manifestState });
+  assert.deepEqual(ev.missing, ['bass', 'vocals', 'other']);
+  assert.equal(ev.tags['stem.vocals'], 'absent|-');
+  // a stem marked absent that nevertheless reached the decoder and failed is a fault
+  const report = { ctxState: 'running', stems: Object.fromEntries(PLAYABLE_STEMS.map((s) => [s, s === 'other' ? { outcome: 'failed', error: 'EncodingError', retried: false, healed: false } : { outcome: 'ok', error: null, retried: false, healed: false }])) };
+  const allNet = Object.fromEntries(PLAYABLE_STEMS.map((s) => [s, s === 'other' ? 'absent' : 'network']));
+  assert.equal(degradedLoadEvent({ stemOutcome: allNet, engine: report, manifestState: 'partial' }).tags['stem.other'], 'absent|EncodingError');
+});
+
+test('N3: release on a FROZEN input never costs a decoded stem', async () => {
+  const input = Object.freeze(PLAYABLE_STEMS.map((name) => ({ name, bytes: bytesFor(name) })));
+  const engine = engineWith(new FakeCtx());
+  await engine.load(input, { release: true });
+  assert.equal(live(engine), 6);
+  assert.equal(input.length, 6);
 });

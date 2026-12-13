@@ -75,7 +75,9 @@ const graph = buildModuleGraph({
    export const ChordOverlay = (props) =>
      createElement('div', { 'data-testid': 'chord-overlay', 'data-view': String(props.view), 'data-position': String(props.positionSec) });
    export default ChordOverlay;`,
-    'lib/play/report-failure.ts': `export function reportDegradedLoad() {} export function reportStemFetchFailure(reason, summary) {
+    'lib/play/report-failure.ts': `export function reportDegradedLoad(key, event, ref) {
+     (globalThis.__degradedReports ??= []).push({ key, event, ref });
+   } export function reportStemFetchFailure(reason, summary) {
      (globalThis.__stemFetchReports ??= []).push({ reason, summary });
    }`,
   },
@@ -90,6 +92,7 @@ const React = (await import('react')).default;
 const Player = await import(graph.url('components/play/Player.tsx'));
 const { PLAYABLE_STEMS } = await import(graph.url('lib/play/types.ts'));
 const { ROUTE_TRANSPORT_LATENCY_SEC } = await import(graph.url('lib/play/background-audio.ts'));
+const { WebAudioPlayEngine } = await import(graph.url('lib/play/engine.ts'));
 
 const {
   NO_STEMS_MESSAGE,
@@ -147,7 +150,11 @@ function workingContext(opts) {
       return src;
     },
     createBuffer(c, length, sampleRate) { return fakeBuf(length, sampleRate); },
-    async decodeAudioData() { return fakeBuf(120 * ctx.sampleRate, ctx.sampleRate); },
+    async decodeAudioData() {
+      // #partial-load R1 B2: `__decodeFail` makes every decode reject, as WebKit does.
+      if (globalThis.__decodeFail) throw new DOMException('Decoding failed', 'EncodingError');
+      return fakeBuf(120 * ctx.sampleRate, ctx.sampleRate);
+    },
     resume() {
       log.push('ctx.resume');
       // Like a browser: the context starts running AFTER the tap, and only then
@@ -185,6 +192,8 @@ globalThis.__audioContexts = [];
 // Declared here, not inside a test: the harness fails a body that ADDS a
 // global, so the array has to exist before the first withDom() snapshot.
 globalThis.__stemFetchReports = [];
+globalThis.__degradedReports = [];
+globalThis.__decodeFail = false;
 
 const JOB = 'job-effect-1';
 const MANIFEST = `/api/jobs/${JOB}/stems`;
@@ -245,6 +254,7 @@ async function mountPlayer(server, body, props = {}, setup = null) {
     serve = server;
     requests = [];
     globalThis.__stemFetchReports.length = 0;
+    globalThis.__degradedReports.length = 0;
     globalThis.__audioContextRates.length = 0;
     globalThis.__audioLog.length = 0;
     globalThis.__audioContexts.length = 0;
@@ -611,6 +621,116 @@ test('one stem failing out of six is NOT a zero-stem outcome: nothing is reporte
       assert.notEqual(p.banner(), FETCH_HTTP_MESSAGE, 'five playable stems were described as a total failure');
       assert.notEqual(p.banner(), NO_STEMS_MESSAGE);
       assert.notEqual(p.phase(), 'no-stems');
+    },
+  );
+});
+
+// ═══ #partial-load R1 B2: the degraded-load report, through the real component ═══
+// `reportDegradedLoad` is the recording stub above; the loader, engine, degraded-report
+// (job_ref hashing included) and Player's `reportIfDegraded` are the real modules, and
+// the working fake AudioContext lets `engine.load` run to the end.
+
+async function mountDecoding(server, body, { decodeFail = false, patch = null, until = null } = {}) {
+  return mountPlayer(
+    server,
+    async (p) => {
+      const t0 = Date.now();
+      const done = until ?? (() => p.phase() !== 'loading' && p.phase() !== 'idle');
+      while (!done(p)) {
+        assert.ok(Date.now() - t0 < 8000, `the load never finished (phase ${p.phase()})`);
+        await p.dom.advance(20);
+      }
+      // job_ref is hashed asynchronously (crypto.subtle) before the report goes out
+      for (let i = 0; i < 6; i++) await p.settle();
+      return body(p);
+    },
+    {},
+    () => {
+      globalThis.__audioMode = 'fake';
+      globalThis.__decodeFail = decodeFail;
+      const undo = patch?.();
+      return () => {
+        globalThis.__audioMode = 'throw';
+        globalThis.__decodeFail = false;
+        undo?.();
+      };
+    },
+  );
+}
+
+const oneMissing = () =>
+  router(
+    () => ({ body: manifest('ready') }),
+    (href) => (href.includes('/vocals.') ? { status: 404 } : { status: 200, bytes: sixBytes() }),
+  );
+
+test('degraded load (one stem 404): exactly ONE report, job_ref is 16 hex of the hash (never the id), phase ready', async () => {
+  await mountDecoding(oneMissing(), async (p) => {
+    assert.equal(p.phase(), 'ready');
+    const reps = globalThis.__degradedReports;
+    assert.equal(reps.length, 1, 'one degraded-load report');
+    const [{ event, ref }] = reps;
+    assert.match(ref, /^[0-9a-f]{16}$/, 'job_ref is 16 hex chars');
+    assert.notEqual(ref, JOB);
+    assert.ok(!JOB.includes(ref));
+    for (const v of Object.values(event.tags)) assert.ok(!String(v).includes(JOB), `a tag carries the job id: ${v}`);
+    assert.doesNotMatch(JSON.stringify(event), /REDACTED|sig=|stems\.example/, 'no URL in the event');
+    assert.equal(event.tags['stem.vocals'], 'http_404|-');
+    assert.equal(event.tags.stems_live, '5');
+    assert.equal(event.tags.engine_error, 'none');
+  });
+});
+
+test('clean load: no degraded report at all', async () => {
+  await mountDecoding(sixStems(), async (p) => {
+    assert.equal(p.phase(), 'ready');
+    assert.deepEqual(globalThis.__degradedReports, []);
+  });
+});
+
+test('N1: a manifest that legitimately lists fewer stems (absent) sends no degraded report', async () => {
+  await mountDecoding(
+    router(() => ({ body: manifest('partial', PLAYABLE_STEMS.filter((s) => s !== 'other')) }), () => ({ status: 200, bytes: sixBytes() })),
+    async (p) => {
+      assert.equal(p.phase(), 'ready');
+      assert.deepEqual(globalThis.__degradedReports, []);
+    },
+  );
+});
+
+test('every decode failing twice (PLAY_DECODE_FAILED): the report carries the engine_error tag', async () => {
+  await mountDecoding(
+    sixStems(),
+    async () => {
+      const reps = globalThis.__degradedReports;
+      assert.equal(reps.length, 1);
+      assert.equal(reps[0].event.tags.engine_error, 'PLAY_DECODE_FAILED');
+      assert.equal(reps[0].event.tags.stems_live, '0');
+      // the real #541 Ogg/Opus fallback ran (and failed) on each attempt too
+      assert.equal(reps[0].event.tags['stem.drums'], 'network|EncodingError/fb:OggOpusError>EncodingError/fb:OggOpusError|heal:redecode');
+    },
+    { decodeFail: true, until: () => globalThis.__degradedReports.length > 0 },
+  );
+});
+
+test('getLoadReport throwing: the player still reaches ready, and nothing escapes', async () => {
+  const proto = WebAudioPlayEngine.prototype;
+  const real = proto.getLoadReport;
+  await mountDecoding(
+    oneMissing(),
+    async (p) => {
+      assert.equal(p.phase(), 'ready');
+      assert.deepEqual(globalThis.__degradedReports, []);
+    },
+    {
+      patch: () => {
+        proto.getLoadReport = () => {
+          throw new Error('report blew up');
+        };
+        return () => {
+          proto.getLoadReport = real;
+        };
+      },
     },
   );
 });

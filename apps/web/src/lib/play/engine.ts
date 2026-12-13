@@ -903,10 +903,11 @@ export class WebAudioPlayEngine implements PlayEngine {
             if (myLoad !== this.loadId || this.disposed) return;
           }
           // #partial-load: give the decoded stem's compressed bytes back.
+          // A frozen or sealed input cannot give bytes back; that must not cost the stem (R1 N3).
           if (opts.release) {
             byName.delete(name);
             const at = input.indexOf(source);
-            if (at >= 0) input.splice(at, 1);
+            if (at >= 0 && !Object.isFrozen(input) && !Object.isSealed(input)) input.splice(at, 1);
           }
         }
       } catch (e) {

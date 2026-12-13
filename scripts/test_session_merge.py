@@ -2368,7 +2368,7 @@ class SessionTagCParity(TailBase):
         self.assertTrue(gl[1].startswith("DRY_RUN= JON_ROW=4242 JON_PR=500 500 "), gl)
 
     def test_parser_tag_is_anchored_for_claim_and_release(self):
-        for who in ("27CC", "127C", "27AC", "27c", "x27C", "27C:", "Jonx", "xJon"):
+        for who in ("27CC", "127C", "27AC", "27c", "x27C", "27C:", "Jonx", "xJon", "27C27C", "27A27C", "Jon27C", "27CJon"):
             for reader in ("27A", "27C"):
                 with self.subTest(who=who, reader=reader):
                     cm = [c(1, at("16:50"), f"CLAIM {who} #400 until 2026-11-26T17:30Z"),

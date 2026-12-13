@@ -785,6 +785,54 @@ test('27C PR-2 meta line @ 1280x800, the default title: the artist is inline and
   }
 });
 
+/**
+ * R7 (Fable R6 G8): pixels that change in an item's painted text box (inside .sub's painted box
+ * and the viewport) when only that item's text is made transparent. 0 when the text paints
+ * nothing (transparent, opacity 0, visibility hidden, a filter, a clip): the ink check.
+ */
+async function textInk(page, m, b, sel, isArtist) {
+  const x0 = Math.max(b.ink.left, b.left, m.sub.left + m.inset, 0);
+  const x1 = Math.min(b.ink.right, b.right, m.sub.right, m.w);
+  const y0 = Math.max(b.ink.top, b.top, m.sub.top, 0);
+  const y1 = Math.min(b.ink.bottom, b.bottom, m.sub.bottom);
+  if (!(x1 - x0 >= 1 && y1 - y0 >= 1)) return { error: `no text box inside the meta line (${x0.toFixed(1)}-${x1.toFixed(1)} x ${y0.toFixed(1)}-${y1.toFixed(1)})` };
+  const clip = { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
+  const a = (await page.screenshot({ clip, animations: 'disabled', caret: 'hide' })).toString('base64');
+  await page.evaluate(({ sel, isArtist }) => {
+    const el = isArtist ? [...document.querySelector('[data-testid="player-meta"]').children].find((c) => c.textContent === window.__opts.artist) : document.querySelector(sel);
+    el?.setAttribute('data-gate-ink', '');
+    const s = document.createElement('style');
+    s.id = '__gate_hide_ink';
+    s.textContent = '[data-gate-ink],[data-gate-ink] *{color:transparent !important;-webkit-text-fill-color:transparent !important;text-shadow:none !important;transition:none !important}';
+    document.head.appendChild(s);
+    return document.body.offsetHeight;
+  }, { sel, isArtist });
+  const c = (await page.screenshot({ clip, animations: 'disabled', caret: 'hide' })).toString('base64');
+  await page.evaluate(() => {
+    document.getElementById('__gate_hide_ink')?.remove();
+    document.querySelector('[data-gate-ink]')?.removeAttribute('data-gate-ink');
+    return document.body.offsetHeight;
+  });
+  return page.evaluate(async ({ a, c }) => {
+    const load = async (b64) => {
+      const bm = await createImageBitmap(await (await fetch('data:image/png;base64,' + b64)).blob());
+      const cv = new OffscreenCanvas(bm.width, bm.height);
+      const cx = cv.getContext('2d', { willReadFrequently: true });
+      cx.drawImage(bm, 0, 0);
+      return cx.getImageData(0, 0, bm.width, bm.height);
+    };
+    const A = await load(a);
+    const C = await load(c);
+    if (A.width !== C.width || A.height !== C.height) return { error: `screenshots differ in size ${A.width}x${A.height} vs ${C.width}x${C.height}` };
+    let n = 0;
+    for (let i = 0; i < A.data.length; i += 4) {
+      const dd = Math.max(Math.abs(A.data[i] - C.data[i]), Math.abs(A.data[i + 1] - C.data[i + 1]), Math.abs(A.data[i + 2] - C.data[i + 2]));
+      if (dd >= 24) n++;
+    }
+    return { n };
+  }, { a, c });
+}
+
 /** Pixels that change in the artist's 10px left strip (inside .sub's painted box) when the "·" is removed. */
 async function dotInk(page, m) {
   const x0 = Math.max(m.artist.left, m.sub.left + m.clipInset);
@@ -1175,12 +1223,21 @@ const SUB_M = () => {
   };
   const facts = q('[data-testid="player-facts"]');
   const badge = q('[data-testid="capo-indicator"]');
+  // R7 (Fable R6 G8): how the item's text is painted. Rects say where text is, not that it shows:
+  // a transparent colour or text fill, opacity 0 on it or an ancestor, or visibility hidden
+  // leaves the rects in place and paints nothing.
+  const paint = (el) => {
+    const c = getComputedStyle(el);
+    let op = 1;
+    for (let e = el; e; e = e.parentElement) op *= Number.parseFloat(getComputedStyle(e).opacity);
+    return { color: c.color, fill: c.webkitTextFillColor, opacity: op, visibility: c.visibility };
+  };
   return {
     h1: r(q('[data-testid="player-title"]')),
     sub: sub ? r(sub) : null, inset,
-    facts: facts ? { ...r(facts), text: facts.textContent, ink: textBox(facts) } : null,
-    artist: artist ? { ...r(artist), ink: textBox(artist), ov: getComputedStyle(artist).textOverflow, lineW: sub.getBoundingClientRect().width } : null,
-    badge: badge ? { ...r(badge), ink: textBox(badge) } : null,
+    facts: facts ? { ...r(facts), text: facts.textContent, ink: textBox(facts), paint: paint(facts) } : null,
+    artist: artist ? { ...r(artist), ink: textBox(artist), paint: paint(artist), ov: getComputedStyle(artist).textOverflow, lineW: sub.getBoundingClientRect().width } : null,
+    badge: badge ? { ...r(badge), ink: textBox(badge), paint: paint(badge) } : null,
     w: innerWidth,
     hscroll: q('[data-testid="player"]').scrollWidth - innerWidth,
   };
@@ -1202,8 +1259,22 @@ for (const vp of [[320, 568], [375, 667], [390, 664], [412, 915], [1280, 800]]) 
         if (c.noKey && !/BPM/.test(m.facts.text)) f.push(`${t}: BPM is missing ("${m.facts.text}")`);
         const visL = m.sub.left + m.inset;
         const items = [['BPM · key', m.facts], ['artist', m.artist], ...(m.badge ? [['badge', m.badge]] : [])];
+        const sels = { 'BPM · key': '[data-testid="player-facts"]', badge: '[data-testid="capo-indicator"]', artist: null };
         for (const [n, b] of items) {
           if (!b.ink) { f.push(`${t}: ${n} paints no text`); continue; }
+          // R7 (Fable R6 G8): the text is painted. BPM · key is #fff (B3); nothing is transparent,
+          // faded out or hidden; and its ink is really drawn: the pixels of its text box change
+          // when only that item's text is made transparent.
+          const { color, fill, opacity, visibility } = b.paint;
+          const clear = (v) => /transparent|rgba\([^)]*,\s*0(\.0+)?\)/.test(v ?? '');
+          if (n === 'BPM · key' && color !== 'rgb(255, 255, 255)') f.push(`${t}: BPM · key is ${color}, not #fff (B3)`);
+          if (clear(color) || clear(fill)) f.push(`${t}: ${n} text is transparent (color ${color}, text fill ${fill})`);
+          if (!(opacity > 0.99)) f.push(`${t}: ${n} is faded (opacity ${opacity})`);
+          if (visibility !== 'visible') f.push(`${t}: ${n} is not visible (visibility ${visibility})`);
+          const ink = await textInk(page, m, b, sels[n], n === 'artist');
+          if (ink.error) f.push(`${t}: ${n} ink: ${ink.error}`);
+          else if (ink.n < 20) f.push(`${t}: ${n} paints no ink (${ink.n} px change when its text is hidden)`);
+          if (LOG) console.log(`# ${t}: ${n} ink ${ink.n ?? ink.error} px`);
           if (b.ink.left < visL - 0.5) f.push(`${t}: ${n} text starts at ${b.ink.left.toFixed(1)}, inside the clipped strip (painted from ${visL.toFixed(1)})`);
           if (b.right > m.sub.right + 0.5 || b.right > m.w + 0.5) f.push(`${t}: ${n} runs past the line (${b.right.toFixed(1)} > ${Math.min(m.sub.right, m.w).toFixed(1)})`);
           if (b.top < m.sub.top - 0.5 || b.bottom > m.sub.bottom + 0.5) f.push(`${t}: ${n} is cut top/bottom by the meta line (${b.top.toFixed(1)}-${b.bottom.toFixed(1)} vs ${m.sub.top.toFixed(1)}-${m.sub.bottom.toFixed(1)})`);

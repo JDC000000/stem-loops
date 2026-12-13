@@ -438,6 +438,14 @@ test('27C PR-2 R6: the stem count renders OUTSIDE the role=status node, as a non
   assert.equal(noChords.count?.inLive, false);
   const five = await mountLoading({ kind: 'loading', loaded: 5, total: 6 });
   assert.deepEqual([five.count?.text, five.count?.now, five.count?.max], ['(5 of 6)', '5', '6'], 'valuenow follows loaded');
+  // R7 (Fable R6 A15): valuemax follows the real total from the manifest (27A #920), never a fixed 6.
+  for (const [loaded, total] of [[0, 4], [2, 4], [4, 4], [1, 3], [7, 9]]) {
+    const r = await mountLoading({ kind: 'loading', loaded, total });
+    assert.ok(r.count, `${loaded}/${total}: the count is rendered`);
+    assert.deepEqual([r.count.min, r.count.now, r.count.max], ['0', String(loaded), String(total)], `${loaded}/${total}: valuemin 0, valuenow loaded, valuemax total`);
+    assert.equal(r.count.text, `(${loaded} of ${total})`);
+    assert.equal(r.count.valuetext, `${loaded} of ${total}`);
+  }
   // Nonsense or missing counts: no count node at all (and nothing leaks into the bar).
   for (const phase of [{ kind: 'loading' }, { kind: 'loading', loaded: 0, total: 0 }, { kind: 'loading', loaded: 3, total: 6.5 }, { kind: 'loading', loaded: 7, total: 6 }, { kind: 'loading', loaded: 3 }]) {
     const r = await mountLoading(phase);
@@ -581,6 +589,21 @@ test('27C PR-2 R6: Song info shows the WHOLE song title (the one-line header cut
     assert.equal(el.tagName, 'P');
     await dom.unmountAll();
   });
+  // R7 (Fable R6 A4): Song info reads the same fallback as the h1 when the title is missing or blank.
+  for (const title of [undefined, null, '', '   ']) {
+    await withDom(async (dom) => {
+      setMedia(false);
+      await dom.mount(React.createElement(Player.PlayerView, viewProps({ title })));
+      const h1 = dom.find('[data-testid="player-title"]').textContent;
+      const sheet = await openSongInfo(dom);
+      const el = sheet.querySelector('[data-testid="song-info-title"]');
+      assert.ok(el, `${JSON.stringify(title)}: a title line in Song info`);
+      assert.equal(el.textContent, 'Your song', `${JSON.stringify(title)}: Song info reads the fallback`);
+      assert.equal(el.textContent, h1, `${JSON.stringify(title)}: same text as the h1`);
+      assert.equal(sheet.querySelector('p')?.getAttribute('data-testid'), 'song-info-title', 'the title is the first line of Song info');
+      await dom.unmountAll();
+    });
+  }
   const rule = cssBlock(read('src/components/play/Player.module.css'), '.infoSongTitle');
   assert.ok(rule, '.infoSongTitle rule present');
   assert.doesNotMatch(rule, /nowrap|ellipsis|line-clamp|overflow:\s*hidden|max-height|display:\s*none|visibility/, 'the Song info title is never cut or hidden');

@@ -5,6 +5,7 @@ from __future__ import annotations
 from importlib import metadata
 
 import pytest
+from packaging.version import Version
 
 from tests import dep_guard
 
@@ -64,3 +65,48 @@ def test_the_fixture_skips_locally_and_fails_under_ci(monkeypatch):
         fixture()
     assert ci.type is pytest.fail.Exception
     assert asked == ["sentry-sdk", "sentry-sdk"]
+
+
+# --- #907: sentry-sdk is capped below 3 in every file that declares it ---------------------
+# sentry-sdk 3.x rejects `send_default_pii` (TypeError at init: the worker would not start).
+# Lifting the cap belongs in the PR that ports sentry_options() to the 3.x option names.
+
+SENTRY_DECLARERS = [
+    p for p in dep_guard.REQUIREMENT_FILES if dep_guard.declared_requirements("sentry-sdk", p)
+]
+
+
+def test_requirements_txt_and_pyproject_declare_sentry_sdk():
+    names = {p.name for p in SENTRY_DECLARERS}
+    assert {"requirements.txt", "pyproject.toml"} <= names, names
+
+
+@pytest.mark.parametrize("path", SENTRY_DECLARERS, ids=lambda p: p.name)
+@pytest.mark.parametrize("v", ["3.0.0rc1", "3.0.0", "3.0.1", "3.1.0", "4.0.0"])
+def test_no_requirement_file_allows_sentry_sdk_3(path, v):
+    for req in dep_guard.declared_requirements("sentry-sdk", path):
+        assert not req.specifier.contains(v, prereleases=True), f"{path.name}: {req} allows {v}"
+
+
+@pytest.mark.parametrize("path", SENTRY_DECLARERS, ids=lambda p: p.name)
+def test_the_floor_and_the_production_pin_are_still_allowed(path):
+    pin = dep_guard.pinned_version("sentry-sdk")
+    assert pin is not None and Version(pin) < Version("3")
+    for req in dep_guard.declared_requirements("sentry-sdk", path):
+        assert req.specifier.contains(pin), f"{path.name}: {req} rejects the production pin {pin}"
+        assert req.specifier.contains("2.66.0"), f"{path.name}: {req} lost the 2.66.0 floor"
+        assert not req.specifier.contains("2.65.0"), f"{path.name}: {req} dropped the floor"
+
+
+def test_declared_requirements_parses_both_file_kinds(tmp_path):
+    txt = tmp_path / "requirements.txt"
+    txt.write_text("# c\n-c x.txt\nSentry_SDK>=2,<3  # note\nsentry-sdk-extra>=9\n\n")
+    toml = tmp_path / "pyproject.toml"
+    toml.write_text('[project]\ndependencies = ["sentry-sdk>=2.66.0", "httpx"]\n')
+    assert [str(r) for r in dep_guard.declared_requirements("sentry-sdk", txt)] == [
+        "Sentry_SDK<3,>=2"
+    ]
+    assert [str(r) for r in dep_guard.declared_requirements("sentry-sdk", toml)] == [
+        "sentry-sdk>=2.66.0"
+    ]
+    assert dep_guard.declared_requirements("nope", txt) == []

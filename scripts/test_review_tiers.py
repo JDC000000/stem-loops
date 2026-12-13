@@ -692,6 +692,17 @@ class WiringTail(tsm.TailBase):
         p = self.go(files=w, files2=w + ["apps/worker/y.py"], changed_files=2)     # still 3P: merges
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
 
+    def test_pre_gate_recheck_uses_the_pre_claim_clock(self):
+        # v2.6: a legacy pair (no MODELS lines) claimed 60 s before GATE_RECEIPTS_FROM stays legacy at the pre-gate re-read even
+        # when the clock has passed GATE_RECEIPTS_FROM by then (the re-check differs from the claim-time check only in tier/class)
+        for p_ in (self.rv1, self.rv2):
+            with open(p_, "w") as f:
+                f.write("VERDICT: PASS 95 HEAD 0123456\nlegacy " + p_ + "\n")
+        self.NOW = FROM - 60
+        p = self.go(files=["scripts/x.sh"], advance_on_pr_ci=600)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("receipts not required", p.stdout)
+
     def test_one_file_queue_mode_dry_runs_get_three_gate_args(self):
         # sonnet R1 S1: the queue-mode pre-enqueue DRY_RUN passes the gate three arguments too (no 4th, empty, argument)
         p = self.go({"MERGE_MODE": "queue"}, queue="merge", files=["docs/a.md"], args=["500", tsm.SHA, self.rv1])

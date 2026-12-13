@@ -190,7 +190,7 @@ test('home form: the link box and the Paste button share the first row; the file
   assert.match(row, /<button type="button" id="paste-btn" class="btn btn-secondary btn-field btn-paste"[^>]*>Paste<\/button>/);
   assert.match(row, /id="paste-btn"[^>]*hidden=""/, 'server render: hidden until the clipboard read is known to exist');
   assert.ok(FORM.indexOf('id="paste-btn"') < FORM.indexOf('id="file-btn"') && FORM.indexOf('id="file-btn"') < FORM.indexOf('id="cta"'));
-  assert.equal((FORM.match(/btn-primary/g) ?? []).length, 1, 'lime stays with Separate and play');
+  assert.equal((FORM.match(/btn-primary/g) ?? []).length, 1, 'lime stays with Play along');
   const css = readFileSync(join(WEB, 'src/styles/landing.css'), 'utf8');
   assert.match(css, /\.btn-paste \{[^}]*min-width: 44px/);
   assert.match(css, /\.btn-field \{ height: var\(--h-field\)/);
@@ -611,7 +611,7 @@ test('mounted S1: a link refused for quota (402) shows the server sentence and o
   assert.match(r.error, /You've used all your free songs this month\. Your allowance resets at the start of next month\./);
   assert.doesNotMatch(r.error, /on our end/);
   assert.doesNotMatch(cta, /Try again/, 'a 402 cannot pass by pressing again');
-  assert.match(cta, /Separate and play/);
+  assert.match(cta, /Play along/);
 });
 
 test('mounted S1: a 402 with no message (an older server) still gets the quota sentence by its code', async () => {

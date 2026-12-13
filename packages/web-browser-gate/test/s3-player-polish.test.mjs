@@ -91,7 +91,7 @@ async function bundle() {
  * `missing`: stems that failed to load, so the notice bar shows a real problem; `hintSeen`: the first-run strip hint already dismissed; `signedIn`: a session cookie and a
  * set list, so the ⋯ menu also has "Add to <last list>".
  */
-async function open(browser, built, [width, height], { light = false, missing = [], hintSeen = false, signedIn = false, touch = width < 1024, artist = ARTIST, bpm = 102, chords = true, loop = null, title = TITLE, transpose = 0, loading = false } = {}) {
+async function open(browser, built, [width, height], { light = false, missing = [], hintSeen = false, signedIn = false, touch = width < 1024, artist = ARTIST, bpm = 102, chords = true, loop = null, title = TITLE, transpose = 0, loading = false, counts = null } = {}) {
   const ctx = await browser.newContext({ viewport: { width, height }, isMobile: touch, hasTouch: touch });
   await ctx.addInitScript(([seenHint, semis]) => {
     try {
@@ -113,7 +113,7 @@ async function open(browser, built, [width, height], { light = false, missing = 
       stems: STEMS.map((name) => ({ name, availability: missing.includes(name) ? 'unavailable' : 'ready', gain: 1, muted: false, soloed: false, effectivelySilent: false })),
       loop, degraded: missing.length ? { missing } : null, error: null,
     };
-  const opts = { snap, rows: LUCKY.rows, light, title, artist, bpm, phase: { kind: loading ? 'loading' : 'ready' }, dur: LUCKY.duration_sec };
+  const opts = { snap, rows: LUCKY.rows, light, title, artist, bpm, phase: { kind: loading ? 'loading' : 'ready', ...(loading && counts ? counts : {}) }, dur: LUCKY.duration_sec };
   await page.route('http://gate.test/**', async (route) => {
     const u = new URL(route.request().url());
     if (u.pathname === '/')
@@ -646,7 +646,7 @@ const META = () => {
     facts: facts ? { ...r(facts), scrollW: facts.scrollWidth, clientW: facts.clientWidth } : null,
     factsText,
     artist: artist ? r(artist) : null,
-    dot: dot ? { content: dot.content, width: Number.parseFloat(dot.width) || 0 } : null,
+    dot: dot ? { content: dot.content, width: Number.parseFloat(dot.width) || 0, position: dot.position, left: dot.left, opacity: dot.opacity, visibility: dot.visibility, display: dot.display, color: dot.color } : null,
     badge: badge ? r(badge) : null,
     hscroll: q('[data-testid="player"]').scrollWidth - innerWidth,
   };
@@ -656,6 +656,10 @@ const dotFindings = (tag, m) => {
   const f = [];
   if (!m.artist || !m.facts || !m.sub || !m.dot) return [`${tag}: no artist / facts / meta line / dot measured`];
   if (!/·/.test(m.dot.content)) f.push(`${tag}: the separator dot is not drawn (content ${m.dot.content})`);
+  // R2 B5: the dot is out of flow at the artist's left edge, fully opaque, visible, displayed.
+  const { position, left, opacity, visibility, display, color } = m.dot;
+  if (position !== 'absolute' || left !== '0px') f.push(`${tag}: the dot is not at the artist's left edge (position ${position}, left ${left})`);
+  if (opacity !== '1' || visibility !== 'visible' || display === 'none' || /rgba\([^)]*,\s*0\)|transparent/.test(color)) f.push(`${tag}: the dot is hidden (opacity ${opacity}, visibility ${visibility}, display ${display}, color ${color})`);
   const visLeft = m.sub.left + m.clipInset; // left edge of what .sub paints
   const dotL = m.artist.left;
   const dotR = m.artist.left + m.dot.width;
@@ -719,9 +723,9 @@ test('27C PR-2 capo badge @ 320x568: "Capo 2" shares the artist\'s line, header 
 
 // R1 B1: on desktop .sub sits BESIDE the h1, so a long title pushes the artist to a line of its
 // own under BPM · key. Its "·" must not be painted there (it was: "· The Royal Sundowners").
-const LONG_TITLE = 'An Extremely Long YouTube Title (Official Live Video) Remastered 2026'; // 70 chars
+const LONG_TITLE = 'An Extremely Long YouTube Title (Official Live Video) Remastered 2026'; // 69 chars
 for (const vp of [[1280, 800], [1024, 768]]) {
-  test(`27C PR-2 meta line @ ${vp[0]}x${vp[1]}, a 70-char title: the artist wraps and its "·" is not painted`, async () => {
+  test(`27C PR-2 meta line @ ${vp[0]}x${vp[1]}, a 69-char title: the artist wraps and its "·" is not painted`, async () => {
     assert.ok(browser && built, 'setup test did not run or failed');
     const { ctx, page, errors } = await open(browser, built, vp, { hintSeen: true, title: LONG_TITLE });
     try {
@@ -738,6 +742,32 @@ for (const vp of [[1280, 800], [1024, 768]]) {
     }
   });
 }
+
+// R2 B5: the other branch. At 1280x800 with the default title ("Lucky Ticket") the artist follows
+// BPM · key on the SAME line, so the "·" between them must be painted: inside the visible part of
+// .sub, opaque, visible, at the artist's left edge, and on the artist's line. (Every phone case
+// above wraps the demo artist, and both long-title cases wrap it too.)
+test('27C PR-2 meta line @ 1280x800, the default title: the artist is inline and its "·" is painted and visible', async () => {
+  assert.ok(browser && built, 'setup test did not run or failed');
+  const { ctx, page, errors } = await open(browser, built, [1280, 800], { hintSeen: true });
+  try {
+    const m = await page.evaluate(META);
+    const tag = '1280x800 default title';
+    const d = dotFindings(tag, m);
+    const f = Array.isArray(d) ? d : d.f;
+    if (!Array.isArray(d)) {
+      if (d.wrapped !== false) f.push(`${tag}: the artist wrapped, so this case does not test the inline "·"`);
+      const visLeft = m.sub.left + m.clipInset;
+      if (m.artist.left < visLeft - 0.5 || m.artist.left + m.dot.width > m.sub.right + 0.5) f.push(`${tag}: the dot (${m.artist.left.toFixed(1)}-${(m.artist.left + m.dot.width).toFixed(1)}) is outside the painted line (${visLeft.toFixed(1)}-${m.sub.right.toFixed(1)})`);
+      if (m.artist.left < m.facts.right - 0.5) f.push(`${tag}: the dot overlaps BPM · key (dot at ${m.artist.left.toFixed(1)}, facts end ${m.facts.right.toFixed(1)})`);
+    }
+    if (m.hscroll > 0) f.push(`${tag}: the player scrolls sideways by ${m.hscroll}px`);
+    if (errors.length) f.push(`${tag}: page errors ${errors.join(' | ')}`);
+    if (f.length) assert.fail(`GATE-FAIL ${f.length}:\n  ${f.join('\n  ')}`);
+  } finally {
+    await ctx.close();
+  }
+});
 
 // ── 27C PR-2 (Jon 12-12): "Chords ready · loading audio…" while the stems load ──────────────
 // Same notice slot, neutral. It must be ONE line at 320 and must not move the chord stage: Now's
@@ -802,6 +832,49 @@ for (const vp of [[320, 568], [390, 844], [1280, 800]]) {
     }
   });
 }
+
+// R3 (Fable R2 note for 27A): when the loading phase carries stem counts, "(6 of 6)" is drawn on
+// the notice's one line, OUTSIDE the role=status node (an aria-hidden sibling), so the live text
+// never changes per stem. 320x568 is the tightest width; the widest count is "(6 of 6)".
+test('27C PR-2 R3 loading notice @ 320x568 with "(6 of 6)": the count is on the same one line, outside the live node, aria-hidden, neutral', async () => {
+  assert.ok(browser && built, 'setup test did not run or failed');
+  const { ctx, page, errors } = await open(browser, built, [320, 568], { hintSeen: true, loading: true, counts: { loaded: 6, total: 6 } });
+  try {
+    await page.waitForFunction(() => document.querySelector('[data-testid="player-loading"]')?.textContent?.startsWith('Chords ready'), null, { timeout: 15000 });
+    await settle(page);
+    const m = await page.evaluate(() => {
+      const p = document.querySelector('[data-testid="player-loading"]');
+      const c = document.querySelector('[data-testid="player-loading-count"]');
+      const bar = document.querySelector('[data-testid="player-notice"]');
+      const lines = (el) => { const rg = document.createRange(); rg.selectNodeContents(el); return [...rg.getClientRects()].map((x) => ({ top: Math.round(x.top), bottom: Math.round(x.bottom) })); };
+      const box = (el) => { const b = el.getBoundingClientRect(); return { left: b.left, right: b.right, top: b.top, bottom: b.bottom }; };
+      return {
+        live: p.textContent, role: p.getAttribute('role'),
+        count: c ? { text: c.textContent, hidden: c.getAttribute('aria-hidden'), inLive: p.contains(c), lines: lines(c), box: box(c), colour: getComputedStyle(c).color, over: c.scrollWidth - c.clientWidth } : null,
+        pLines: lines(p), pOver: p.scrollWidth - p.clientWidth, bar: box(bar),
+        hscroll: document.querySelector('[data-testid="player"]').scrollWidth - innerWidth,
+      };
+    });
+    const f = [];
+    if (m.live !== 'Chords ready · loading audio…') f.push(`the live node reads "${m.live}"`);
+    if (m.role !== 'status') f.push(`role ${m.role}`);
+    if (!m.count) f.push('no count drawn');
+    else {
+      if (m.count.text !== '(6 of 6)') f.push(`the count reads "${m.count.text}"`);
+      if (m.count.hidden !== 'true') f.push('the count is not aria-hidden');
+      if (m.count.inLive) f.push('the count is inside the role=status node');
+      const tops = new Set([...m.pLines, ...m.count.lines].map((x) => x.top));
+      if (tops.size !== 1 || m.pOver > 0 || m.count.over > 0) f.push(`the notice is not one line (tops ${[...tops].join(', ')}, overflow ${m.pOver}/${m.count.over}px)`);
+      if (m.count.box.left < m.bar.left || m.count.box.right > m.bar.right + 0.5 || m.count.box.right > 320.5) f.push(`the count (${m.count.box.left.toFixed(1)}-${m.count.box.right.toFixed(1)}) is outside the bar (${m.bar.left.toFixed(1)}-${m.bar.right.toFixed(1)})`);
+      if (m.count.colour === AMBER || m.count.colour === LIME) f.push(`the count is ${m.count.colour}`);
+    }
+    if (m.hscroll > 0) f.push(`the player scrolls sideways by ${m.hscroll}px`);
+    if (errors.length) f.push(`page errors ${errors.join(' | ')}`);
+    if (f.length) assert.fail(`GATE-FAIL ${f.length}:\n  ${f.join('\n  ')}`);
+  } finally {
+    await ctx.close();
+  }
+});
 
 // QA-05, the other side: a name longer than the whole line is cut with an ellipsis INSIDE the
 // screen (it never pushes the header wider than the phone), and the screen still fits.

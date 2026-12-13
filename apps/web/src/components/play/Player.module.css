@@ -403,6 +403,8 @@
   color: var(--text-primary);
 }
 .noticeText { flex: 1 1 auto; min-width: 0; margin: 0; }
+/* 27C PR-2: the stem count "(3 of 6)" sits beside the live text (aria-hidden), never cut or wrapped. */
+.noticeCount { flex: 0 0 auto; white-space: nowrap; font-variant-numeric: tabular-nums; }
 
 .retry {
   flex-shrink: 0;

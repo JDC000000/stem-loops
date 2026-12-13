@@ -239,10 +239,16 @@ test('27C PR-2 header CSS: the meta line mechanism (negative margin, 10px item s
   const fa = cssBlock(css, '.facts + .artist');
   assert.match(fa, /margin-left:\s*0;/);
   assert.match(fa, /padding-left:\s*10px;/);
+  assert.match(fa, /position:\s*relative;/, 'the artist is the dot\'s containing block');
   const dot = cssBlock(css, '.facts + .artist::before');
   assert.ok(dot, 'the separator dot rule is present');
   assert.match(dot, /content:\s*'\\00b7'\s*\/\s*'';/, 'the dot has empty alt text: not read aloud');
   assert.match(dot, /width:\s*10px;/);
+  // R2 B5: the dot sits in the artist's 10px left padding (out of flow, at its left edge), so it
+  // is drawn inline after BPM · key and falls in the clipped strip only when the artist wraps.
+  assert.match(dot, /position:\s*absolute;/);
+  assert.match(dot, /left:\s*0;/);
+  assert.doesNotMatch(dot, /opacity|visibility|display:\s*none|color:\s*transparent/, 'nothing hides the inline dot');
   assert.match(cssBlock(css, '.capoBadge'), /padding:\s*0 8px;/, '8px badge padding: "Capo 2" shares the artist line at 320');
   // Desktop keeps the same clip (it is in the base rule, not overridden there).
   const desk = css.slice(css.indexOf('@media (min-width: 1024px) and (min-height: 500px) {'));
@@ -311,6 +317,95 @@ test('27C PR-2: loading + chords -> "Chords ready · loading audio…" in the ne
     assert.equal(p.textContent, 'Could not load the audio.');
     await dom.unmountAll();
   });
+});
+
+// R2 B4 (Fable) / R1 B1 (Sonnet): an engine error that arrives while the phase is still
+// 'loading' (engine.load fails, Player sets 'ready' a tick later) keeps its own sentence and
+// role=alert; the "Chords ready" rewording applies only to the loading notice itself.
+test('27C PR-2 R3: loading + an engine error -> the error sentence in the red alert bar, never "Chords ready · loading audio…" (chords on and off)', async () => {
+  for (const noChords of [false, true]) {
+    globalThis.__noChords = noChords;
+    try {
+      await withDom(async (dom) => {
+        setMedia(false);
+        await dom.mount(React.createElement(Player.PlayerView, viewProps({
+          phase: { kind: 'loading' },
+          snapshot: snap({ status: 'loading', error: { code: 'PLAY_TRACK_TOO_LONG', message: 'Too long.' } }),
+        })));
+        const tag = noChords ? 'no chords' : 'chords';
+        const bar = dom.find('[data-testid="player-notice"]');
+        const p = dom.find('[data-testid="player-notice"] [role]');
+        assert.equal(bar.getAttribute('class'), 'error', `${tag}: the error bar`);
+        assert.equal(p.getAttribute('role'), 'alert', `${tag}: role=alert`);
+        assert.equal(p.textContent, 'Too long.', `${tag}: the engine's own sentence`);
+        assert.doesNotMatch(bar.textContent, /Chords ready|Loading the stems/, `${tag}: no loading words`);
+        assert.equal(dom.find('[data-testid="player-loading"]'), null, `${tag}: no loading notice node`);
+        assert.equal(dom.find('[data-testid="player-loading-count"]'), null, `${tag}: no stem count`);
+        await dom.unmountAll();
+      });
+    } finally {
+      globalThis.__noChords = false;
+    }
+  }
+});
+
+// R3 (Fable R2 note for 27A): the stem count "(3 of 6)" must NOT sit inside the role=status live
+// node, or a screen reader hears the whole notice once per stem. It renders in an aria-hidden
+// sibling span; the live node holds only the words. Phase {kind:'loading'} has no counts today;
+// this drives the shape 27A will add ({ kind: 'loading', loaded, total }).
+test('27C PR-2 R3: the stem count renders OUTSIDE the role=status node, in an aria-hidden sibling; the live text is only the words', async () => {
+  const mountLoading = async (phase, noChords = false) => {
+    globalThis.__noChords = noChords;
+    try {
+      return await withDom(async (dom) => {
+        setMedia(false);
+        await dom.mount(React.createElement(Player.PlayerView, viewProps({ phase, snapshot: snap({ status: 'loading' }) })));
+        const bar = dom.find('[data-testid="player-notice"]');
+        const p = dom.find('[data-testid="player-loading"]');
+        const c = dom.find('[data-testid="player-loading-count"]');
+        const out = {
+          barClass: bar.getAttribute('class'), role: p.getAttribute('role'), live: p.textContent,
+          count: c ? { text: c.textContent, hidden: c.getAttribute('aria-hidden'), role: c.getAttribute('role'), inLive: p.contains(c), parentIsBar: c.parentElement === bar, cls: c.getAttribute('class'), afterLive: p.nextElementSibling === c } : null,
+          liveRoles: [...bar.querySelectorAll('[role]')].map((el) => el.getAttribute('role')),
+          barText: bar.textContent,
+        };
+        await dom.unmountAll();
+        return out;
+      });
+    } finally {
+      globalThis.__noChords = false;
+    }
+  };
+  const withChords = await mountLoading({ kind: 'loading', loaded: 3, total: 6 });
+  assert.equal(withChords.role, 'status');
+  assert.equal(withChords.live, 'Chords ready · loading audio…', 'the live node holds only the words');
+  assert.ok(withChords.count, 'the count is rendered');
+  assert.equal(withChords.count.text, '(3 of 6)');
+  assert.equal(withChords.count.hidden, 'true', 'aria-hidden: the count is visual only');
+  assert.equal(withChords.count.role, null, 'the count is not a live region of its own');
+  assert.equal(withChords.count.inLive, false, 'the count is not inside the role=status node');
+  assert.equal(withChords.count.parentIsBar, true, 'the count sits in the same notice bar');
+  assert.equal(withChords.count.afterLive, true, 'right after the words');
+  assert.equal(withChords.count.cls, 'noticeCount');
+  assert.deepEqual(withChords.liveRoles, ['status'], 'one live node in the bar');
+  assert.equal(withChords.barClass, 'notice');
+  const noChords = await mountLoading({ kind: 'loading', loaded: 0, total: 6 }, true);
+  assert.equal(noChords.live, 'Loading the stems…');
+  assert.equal(noChords.count?.text, '(0 of 6)');
+  assert.equal(noChords.count?.inLive, false);
+  // Nonsense or missing counts: no count node at all (and nothing leaks into the bar).
+  for (const phase of [{ kind: 'loading' }, { kind: 'loading', loaded: 3, total: 6.5 }, { kind: 'loading', loaded: 7, total: 6 }, { kind: 'loading', loaded: 3 }]) {
+    const r = await mountLoading(phase);
+    assert.equal(r.count, null, JSON.stringify(phase));
+    assert.equal(r.barText, 'Chords ready · loading audio…', JSON.stringify(phase));
+  }
+  // The count's CSS: one piece, never cut or wrapped, steady digits; neutral (inherits the bar).
+  const nc = cssBlock(read('src/components/play/Player.module.css'), '.noticeCount');
+  assert.ok(nc, '.noticeCount rule present');
+  assert.match(nc, /flex:\s*0 0 auto;/);
+  assert.match(nc, /white-space:\s*nowrap;/);
+  assert.match(nc, /font-variant-numeric:\s*tabular-nums;/);
+  assert.doesNotMatch(nc, /color|background|chord-now|accent/i, 'no colour of its own');
 });
 
 test('P1.1 header: BPM and key are hidden when null (no "null BPM", no empty separator)', () => {

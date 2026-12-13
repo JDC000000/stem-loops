@@ -32,7 +32,7 @@ import {
   writeCountIn,
 } from '@/lib/play/count-in';
 import { readTranspose, transposeBadge, writeTranspose } from '@/lib/play/transpose';
-import { loadingNoticeText } from '@/lib/play/loading-notice';
+import { loadingNoticeText, loadingStemCount } from '@/lib/play/loading-notice';
 import { TransposeMenuItem } from './TransposeMenuItem';
 import { LIGHT_AUDIO_NOTE } from '@/lib/play/device-support';
 import { songFacts } from '@/lib/play/notation';
@@ -523,7 +523,6 @@ export function PlayerScreen(props: ScreenProps) {
     return () => globalThis.document?.removeEventListener('pointerdown', onDoc);
   }, [menuOpen]);
 
-
   // ── Simple / Detailed chords (Phase A, D6) ─────────────────────────────────
   // Simple until the stored choice is read (after mount, so the server render
   // and the first client render agree).
@@ -557,10 +556,17 @@ export function PlayerScreen(props: ScreenProps) {
   // first-visit notice; it is one plain sentence in Song info.
   // 27C PR-2 (Jon 12-12): while the stems load, a song whose chords are already on the
   // stage says so ("Chords ready · loading audio…"); without chords, "Loading the stems…".
-  // Same slot, same role="status", same neutral tokens. Stem counts: see loadingNoticeText.
-  const notice: Notice | null =
+  // Same slot, same role="status", same neutral tokens. Only the loading notice itself is
+  // reworded: an engine error that arrives while the phase is still 'loading' keeps its own
+  // sentence and role="alert" (the testId check).
+  // Stem progress "(3 of 6)" is NOT part of the live text: it renders in an aria-hidden span
+  // beside the role="status" node, so a screen reader does not hear the notice once per stem
+  // (see lib/play/loading-notice.ts). Phase {kind:'loading'} carries no counts today, so no
+  // count shows; when 27A adds `loaded` / `total` to it, they show here.
+  const loadingCounts = phase as { readonly loaded?: unknown; readonly total?: unknown };
+  const notice: (Notice & { readonly count?: string | null }) | null =
     banner && phaseKind === 'loading' && banner.testId === 'player-loading'
-      ? { ...banner, text: loadingNoticeText({ hasChords }) }
+      ? { ...banner, text: loadingNoticeText({ hasChords }), count: loadingStemCount(loadingCounts) }
       : banner;
 
   // ── set lists (#322, Phase B B2) ───────────────────────────────────────────
@@ -867,6 +873,11 @@ export function PlayerScreen(props: ScreenProps) {
                 >
                   {notice.text}
                 </p>
+                {notice.count ? (
+                  <span className={styles.noticeCount} aria-hidden="true" data-testid="player-loading-count">
+                    {notice.count}
+                  </span>
+                ) : null}
                 {notice.retry && onRetry ? (
                   <button type="button" className={styles.retry} onClick={pressRetry} ref={retryBtnRef} data-testid="player-retry">
                     Try again

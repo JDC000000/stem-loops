@@ -5,22 +5,32 @@
 // audio…". Without chords it keeps today's "Loading the stems…". Plain, short (<= 8
 // words), neutral notice tokens (never amber or lime: brand rules).
 //
-// Stem progress (" (3 of 6)") is rendered only when BOTH counts are present and sane.
-// Today nothing passes them; when the Phase {kind:'loading', loaded, total} change lands
-// (session 27A), PlayerScreen's one call passes phase.loaded / phase.total and the count
-// shows, with no change here.
+// Stem progress ("(3 of 6)") is a SEPARATE string, never part of the notice text. The notice
+// text sits in a role="status" live node; a count inside it would change once per stem and a
+// screen reader would read the whole notice again each time ("Chords ready · loading audio…
+// (1 of 6)", "… (2 of 6)", …). So PlayerScreen renders the count in an aria-hidden sibling
+// span next to the live node: the live node changes at most once ("Loading the stems…" ->
+// "Chords ready · loading audio…"), and the count is visual only.
+// The count is rendered only when BOTH numbers are present and sane (whole numbers,
+// 0 <= loaded <= total, total > 0). Today nothing passes them: Phase {kind:'loading'} has no
+// counts. When session 27A adds `loaded` / `total` to that phase, PlayerScreen already reads
+// them (no change here or there).
 
 export const LOADING_STEMS_TEXT = 'Loading the stems…';
 export const CHORDS_READY_TEXT = 'Chords ready · loading audio…';
 
-export interface LoadingNoticeInput {
-  readonly hasChords: boolean;
-  readonly loaded?: number | null;
-  readonly total?: number | null;
+/** The words of the loading notice (the live text). Never carries a stem count. */
+export function loadingNoticeText({ hasChords }: { readonly hasChords: boolean }): string {
+  return hasChords ? CHORDS_READY_TEXT : LOADING_STEMS_TEXT;
 }
 
-export function loadingNoticeText({ hasChords, loaded, total }: LoadingNoticeInput): string {
-  const text = hasChords ? CHORDS_READY_TEXT : LOADING_STEMS_TEXT;
+export interface StemCountInput {
+  readonly loaded?: unknown;
+  readonly total?: unknown;
+}
+
+/** "(3 of 6)" when both counts are sane whole numbers; otherwise null (nothing shown). */
+export function loadingStemCount({ loaded, total }: StemCountInput): string | null {
   const counted =
     typeof loaded === 'number' &&
     typeof total === 'number' &&
@@ -29,5 +39,5 @@ export function loadingNoticeText({ hasChords, loaded, total }: LoadingNoticeInp
     total > 0 &&
     loaded >= 0 &&
     loaded <= total;
-  return counted ? `${text} (${loaded} of ${total})` : text;
+  return counted ? `(${loaded} of ${total})` : null;
 }

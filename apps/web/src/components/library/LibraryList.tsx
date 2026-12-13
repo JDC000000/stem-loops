@@ -11,6 +11,7 @@
 // #222 + a 2 px #fff edge; pills 22 px; every control >= 44 px.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Sheet } from '@/components/play/Sheet';
+import { noteStemRetention } from '@/lib/play/stem-cache';
 import {
   AUDIO_EXPIRED,
   REMAKE_BUSY_LABEL,
@@ -68,6 +69,15 @@ export const browserLibraryDeps: LibraryListDeps = {
 
 const SORTS: readonly SortMode[] = ['recent', 'az'];
 
+/** Library rows' server deadlines (never the browser-only guess) for the stem cache sweep. */
+export function retentionNotes(songs: readonly ListedSong[]): { jobId: string; retainedUntil: number }[] {
+  const out: { jobId: string; retainedUntil: number }[] = [];
+  for (const s of songs) {
+    if (s.source === 'library' && s.id && typeof s.expiresAtMs === 'number') out.push({ jobId: s.id, retainedUntil: s.expiresAtMs });
+  }
+  return out;
+}
+
 const secondary: React.CSSProperties = {
   minHeight: 44,
   padding: '0 14px',
@@ -118,6 +128,11 @@ export function LibraryList({ songs, deps = browserLibraryDeps }: { songs: Liste
   const [removedNote, setRemovedNote] = useState('');
 
   useEffect(() => setOpened(deps.lastOpened()), [deps]);
+  // Q2: the server's deletion deadlines, so the on-device stem copy of a song is swept once its
+  // audio is gone even if it is never opened again (lib/play/stem-cache.ts). Never rejects.
+  useEffect(() => {
+    void noteStemRetention(retentionNotes(songs));
+  }, [songs]);
 
   const shown = useMemo(
     () => sortSongs(filterSongs(songs.filter((s) => !(s.entryId && removed.has(s.entryId))), query), sort, opened),

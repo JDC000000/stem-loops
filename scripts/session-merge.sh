@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# session-merge.sh v2.5 (2026-12-11, 27A, AGENTIC-ADOPTION-PLAN v1.1 rank 3; REVIEW-TIERS-PLAN v1.0 T1/T7/T8; AGENTS.md "Review tiers (R-T)").
+# session-merge.sh v2.5.1 (2026-12-13, 27A; MERGE of v2.5 #914 review tiers and v2.4.1 #919 27C tag, nothing else): both texts below are
+#   in force unchanged: the v2.5 tier/receipt rules and the v2.4.1 ^[0-9]{2}[ABC]$ session tag (validation, usage text and the #414 parser).
+# v2.5 (2026-12-11, 27A, AGENTIC-ADOPTION-PLAN v1.1 rank 3; REVIEW-TIERS-PLAN v1.0 T1/T7/T8; AGENTS.md "Review tiers (R-T)").
 #   INTENDED LOOSENING (named): a review TIER 1 or 2 PR may merge with ONE review file (CLI: <pr> <sha> <review-1> [<review-2>]); until
 #   v2.4 every run needed two. TIGHTENING (tier 3 and receipts): tier 3 still needs two files, and a one-file tier-3 run is refused before
 #   the claim with exit 20 (nothing posted); review files carry a receipt line `MODELS: reviewer <fable|sonnet|opus> author <family> run <id>`
@@ -19,6 +21,10 @@
 #   gate gets the second file only when given (3 args otherwise; or4-merge.sh still demands two for protected/money); one review is posted.
 #   With the gate v3.9 #858 exclusion (or4-merge.sh header) a web test file whose only money word is "retry" is not money (NAMED LOOSENING).
 #   SM_LIB=1 sources the tier/receipt functions only (tests: scripts/test_review_tiers.py); executed with it, the script exits 2.
+# v2.4.1 (2026-12-12, 27C; HELD FOR JON: merges only after Jon types the JON row naming it): the session-tag pattern
+#   accepts a third concurrent session, C (e.g. 27C): ^[0-9]{2}[ABC]$ at SESSION_TAG validation and in the #414 CLAIM/RELEASE/DEPLOY
+#   tag parser (other_live). Nothing else changes: C runs exactly the A/B path (SIDE is set but never read; this script dispatches no
+#   deploy for any session), every gate check, claim lock, DEPLOY-slot rule, ACK guard and JON_ROW logic is unchanged.
 # v2.4 (2026-12-11, 27A, AGENTIC-ADOPTION-PLAN v1.1 rank 4; TIGHTENING ONLY, nothing removed or loosened): the v3/main
 #   CI judgement (claim, merge-step base gate, every queue poll, `watch`) also judges each REQUIRED check by PROVENANCE (prov_once):
 #   its producer must be the NEWEST workflow run (created_at, then id) with path exactly PROV_WF (.github/workflows/ci.yml), event
@@ -117,27 +123,27 @@
 #   open until Sun 11-29 18:00 Vancouver and frozen until Wed 12-02 18:00). v1.1 (2026-11-28, session 24A, Jon L6 = LEDGER-24A row 10: PROTOCOL 2026-11-28 valid to 12-19T00:00Z, freeze end
 #   12-03T01:00Z, CI watch 40 min, shared-file warning). v1.0 (2026-11-25, session 23A) — ONE gated merge for an A or a B session. Port of merge1-B.sh v2.5 (22B for 23B+,
 # sha256 fd91a6a5…c45c0a) with the #414 protocol made symmetric and an unread-note ACK guard. Run it in the FOREGROUND.
-# Usage: SESSION_TAG=23A|23B session-merge.sh <pr> <reviewed_sha_full> <review-1.md> <review-2.md>
-#        SESSION_TAG=23A|23B session-merge.sh prepare <pr> <reviewed_sha_full>   (v2.0: no claim, no #414 read/post, no un-draft, no gate;
+# Usage: SESSION_TAG=23A|23B|23C session-merge.sh <pr> <reviewed_sha_full> <review-1.md> <review-2.md>
+#        SESSION_TAG=23A|23B|23C session-merge.sh prepare <pr> <reviewed_sha_full>   (v2.0: no claim, no #414 read/post, no un-draft, no gate;
 #          update-branch if behind (v2.3: MERGE_MODE=rest only; queue: no compare, no update-branch), wait for PR CI; exit 0 green,
 #          2 usage (incl. a bad MERGE_MODE, v2.3), 5 update-branch / head is not the reviewed sha or a descendant, 6 PR CI, 11 GitHub unreadable)
-#        SESSION_TAG=23A|23B session-merge.sh watch <sha_full>   (v2.0: wait for that commit's CI, append it to $BASE/mainci.log, post
+#        SESSION_TAG=23A|23B|23C session-merge.sh watch <sha_full>   (v2.0: wait for that commit's CI, append it to $BASE/mainci.log, post
 #          one MAINCI line on #414; exit 0 green, 9 RED, 10 unknown/timeout, 11 MAINCI post failed. The merge run starts it detached.)
-#        SESSION_TAG=23A|23B session-merge.sh ack <comment-id>…      (orchestrators only: posts ONE "ACK <tag> <id>,<id>…" line on #414;
+#        SESSION_TAG=23A|23B|23C session-merge.sh ack <comment-id>…      (orchestrators only: posts ONE "ACK <tag> <id>,<id>…" line on #414;
 #          every id must be a NOTE/PROTOCOL/QUEUE comment of #414's last two pages, else exit 2 and nothing is posted)
 #   Two different review files are required (standing approval A1) (v2.5: one for review tier 1/2, AGENTS.md R-T). It wraps the canonical gate (scripts/or4-merge.sh, re-fetched from
 #   v3/main right before DRY_RUN) and adds NO merge route and loosens no gate check (v2.2 MERGE_MODE=queue: the merge is done by GitHub's
 #   merge queue after `ccr/auto_merge`, enabled only once the gate's DRY_RUN is clean twice; the ruleset's required checks still apply).
-# Env: SESSION_TAG (required, ^[0-9]{2}[AB]$) · BASE (default /home/claude/s23) · JON_ROW (default 95 = M-SA D-6 row; set Jon's own row
+# Env: SESSION_TAG (required, ^[0-9]{2}[ABC]$, v2.4.1) · BASE (default /home/claude/s23) · JON_ROW (default 95 = M-SA D-6 row; set Jon's own row
 #   for a PR that needs one) · MERGE_MODE=rest|queue (v2.2; default DEFAULT_MERGE_MODE) · QUEUE_WAIT_SECS (v2.2; default 2700) · ALLOW_WINDOW=<anything> OBSOLETE since v1.5 (there is no A/B block rule left to waive; accepted and
 #   ignored so old commands keep working; it never waived a DEPLOY slot, the freeze or a live claim) · BLOCKER=<issue no.> to merge an apps/** PR after the freeze ·
 #   ACK_SINCE=<ISO time> cutoff for the unread-note guard (default: the oldest comment of the two-page window) ·
 #   REDFIX=<full sha> (v2.0) the CURRENT v3/main head whose RED CI this fix/revert PR repairs (M-5): waives that head's red at the claim
 #   and the merge step only; the merge step waives it only once the head's CI is complete (v2.1), and the PR title must start with
 #   "Revert " or "fix(main-red)" (v2.1, else exit 15) · MAINCI_WATCH=bg|fg (default bg) · BASE_WAIT_SECS (default CI_WATCH_SECS).
-# Tags: 23A/23B-style or Jon ("DEPLOY Jon <sha7> until …" ended by "RELEASE DEPLOY Jon …" or "RELEASE Jon …"). Untagged CLAIM/DEPLOY
+# Tags: 23A/23B/23C-style (v2.4.1) or Jon ("DEPLOY Jon <sha7> until …" ended by "RELEASE DEPLOY Jon …" or "RELEASE Jon …"). Untagged CLAIM/DEPLOY
 #   lines count as another session's and last until their "until"; a RELEASE without a session tag releases nothing.
-# Protocol (see the CONFIG section): an A or a B session may claim at any time (v1.5), but refuses a window touching a DEPLOY slot and another session's live CLAIM/DEPLOY
+# Protocol (see the CONFIG section): an A, B or C (v2.4.1) session may claim at any time (v1.5), but refuses a window touching a DEPLOY slot and another session's live CLAIM/DEPLOY
 #   (v2.3 R4: the DEPLOY slot and a live DEPLOY line refuse only a worker-class PR; a live CLAIM refuses every PR)
 #   (live until its "until", or 40 min after posting if none; 120 min if the "until" cannot be parsed — fail closed) unless that
 #   session posted a later RELEASE. Freeze: any session's PR with an apps/ or packages/ file or a root lockfile (FROZEN_RE), from FREEZE_AT until FREEZE_END, unless BLOCKER= is set.
@@ -266,8 +272,8 @@ fi
 
 R=JDC000000/stem-loops
 DEPLOY_WORKFLOW=.github/workflows/deploy.yml   # v2.3.1: its check-runs (CI green gate, Deploy Web/Worker, Ruleset drift warning) never make main red
-usage(){ echo "usage: SESSION_TAG=23A|23B $0 <pr> <reviewed_sha_full> <review-1.md> [<review-2.md>]   (v2.5: one file for review tier 1/2, two for tier 3)"; echo "       SESSION_TAG=23A|23B $0 ack <comment-id>…"; exit 2; }
-[[ "${SESSION_TAG:-}" =~ ^[0-9]{2}[AB]$ ]] || { echo "SESSION_TAG must look like 23A or 23B"; usage; }
+usage(){ echo "usage: SESSION_TAG=23A|23B|23C $0 <pr> <reviewed_sha_full> <review-1.md> [<review-2.md>]   (v2.5: one file for review tier 1/2, two for tier 3)"; echo "       SESSION_TAG=23A|23B|23C $0 ack <comment-id>…"; exit 2; }
+[[ "${SESSION_TAG:-}" =~ ^[0-9]{2}[ABC]$ ]] || { echo "SESSION_TAG must look like 23A, 23B or 23C"; usage; }
 ME=$SESSION_TAG; SIDE=${ME: -1}
 BASE=${BASE:-/home/claude/s23}; L=$BASE/git-net.lock; C=/home/claude/stem-loops; GATE=$BASE/or4-merge.sh; JR=${JON_ROW:-95}
 TMP=$(mktemp -d) || exit 2
@@ -414,13 +420,13 @@ upd(){ # $1 head → update-branch; sets NEWH; rc 1 if the head did not move or 
 
 # ---- watch subcommand (v2.0) ----
 if [ "${1:-}" = watch ]; then
-  { [ $# -eq 2 ] && [[ "$2" =~ ^[0-9a-f]{40}$ ]]; } || { echo "usage: SESSION_TAG=23A|23B $0 watch <full 40-hex sha>"; rm -rf "$TMP"; exit 2; }
+  { [ $# -eq 2 ] && [[ "$2" =~ ^[0-9a-f]{40}$ ]]; } || { echo "usage: SESSION_TAG=23A|23B|23C $0 watch <full 40-hex sha>"; rm -rf "$TMP"; exit 2; }
   watch_main "$2"; rc=$?; rm -rf "$TMP"; exit $rc
 fi
 
 # ---- prepare subcommand (v2.0): no claim, no #414 read or post, no un-draft, no gate ----
 if [ "${1:-}" = prepare ]; then
-  { [ $# -eq 3 ] && [[ "$2" =~ ^[0-9]+$ ]] && [[ "$3" =~ ^[0-9a-f]{40}$ ]]; } || { echo "usage: SESSION_TAG=23A|23B $0 prepare <pr> <reviewed_sha_full>"; rm -rf "$TMP"; exit 2; }
+  { [ $# -eq 3 ] && [[ "$2" =~ ^[0-9]+$ ]] && [[ "$3" =~ ^[0-9a-f]{40}$ ]]; } || { echo "usage: SESSION_TAG=23A|23B|23C $0 prepare <pr> <reviewed_sha_full>"; rm -rf "$TMP"; exit 2; }
   P=$2; RS=$3
   PM=${MERGE_MODE-$DEFAULT_MERGE_MODE}; [[ "$PM" =~ ^(rest|queue)$ ]] || { echo "MERGE_MODE must be rest or queue"; rm -rf "$TMP"; exit 2; }   # v2.3
   if [ "$PM" = queue ]; then mq_rule; rc=$?; [ $rc -eq 0 ] || { rm -rf "$TMP"; exit $rc; }; fi   # v2.3 R1 (fable B2)
@@ -493,10 +499,10 @@ other_live(){ # prints the first live CLAIM/DEPLOY of another session, if any
   local -A rel=() relany=(); local subj
   while IFS= read -r x; do [ -z "$x" ] && continue; ca=${x%%|*}; ln=${x#*|}; who=$(awk '{print $2}' <<<"$ln"); subj=$(awk '{print $3}' <<<"$ln")
     [[ "$ln" == "RELEASE DEPLOY "* ]] && { who=$subj; subj=deploy; }   # Jon's form: "RELEASE DEPLOY Jon <sha> …"
-    [[ "$who" =~ ^([0-9]{2}[AB]|Jon)$ ]] || continue   # a RELEASE without a session tag releases nothing
+    [[ "$who" =~ ^([0-9]{2}[ABC]|Jon)$ ]] || continue   # a RELEASE without a session tag releases nothing
     case "$ln" in RELEASE*) rel["$who $subj"]=$(epoch "$ca"); relany[$who]=$(epoch "$ca");; esac; done <<<"$lines"
   while IFS= read -r x; do [ -z "$x" ] && continue; ca=${x%%|*}; ln=${x#*|}; who=$(awk '{print $2}' <<<"$ln"); subj=$(awk '{print $3}' <<<"$ln")
-    [[ "$who" =~ ^([0-9]{2}[AB]|Jon)$ ]] || { who="?"; subj="?"; }   # untagged lines count as another session's
+    [[ "$who" =~ ^([0-9]{2}[ABC]|Jon)$ ]] || { who="?"; subj="?"; }   # untagged lines count as another session's
     case "$ln" in CLAIM*|DEPLOY*) [ "$who" = "$ME" ] && continue
       [[ "$ln" == DEPLOY* ]] && [ "$WORKER" = 0 ] && continue   # v2.3 R4: a posted DEPLOY refuses only a worker-class PR
       # a CLAIM ends with that session's RELEASE of the same subject (#pr); a DEPLOY with any later RELEASE of that session

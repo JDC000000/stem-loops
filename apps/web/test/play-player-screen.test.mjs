@@ -1993,7 +1993,7 @@ test('B2: "Next song ›" is a >= 44px pill, neutral (the Play button stays the 
 const PILL_HINT_KEY = 'sl.play.pillHintSeen.v1';
 const clearPillHint = () => { try { globalThis.sessionStorage?.removeItem(PILL_HINT_KEY); } catch { /* none */ } };
 
-test('PR-3 (DOM): "Tap a part: quieter, then mute" shows under the pills until the first tap, then stays gone for the session', async () => {
+test('PR-3 (DOM): "Tap a part: quieter, then mute · hold to solo" shows under the pills until the first tap, then stays gone for the session', async () => {
   await withDom(async (dom) => {
     setMedia(false);
     clearPillHint();
@@ -2002,7 +2002,7 @@ test('PR-3 (DOM): "Tap a part: quieter, then mute" shows under the pills until t
     const hint = () => dom.find('[data-testid="part-pills-hint"]');
     assert.equal(dom.find('[data-testid="transport-loop-text"]').textContent, '', 'the readout line under the pills is free');
     assert.ok(hint(), 'first visit: the hint shows');
-    assert.equal(hint().textContent, 'Tap a part: quieter, then mute');
+    assert.equal(hint().textContent, 'Tap a part: quieter, then mute \u00b7 hold to solo');
     assert.equal(hint().getAttribute('aria-hidden'), 'true', 'the legend already says it to assistive tech');
     assert.ok(hint().closest('[data-testid="part-pills"]'), 'it belongs to the pills row');
     const html = dom.find('[data-testid="part-pills"]').innerHTML;
@@ -2052,17 +2052,15 @@ test('PR-3 (DOM): the hint steps aside while the readout line under the pills ha
     await dom.mount(React.createElement(EngineEcho, { calls: [] }));
     const hint = () => dom.find('[data-testid="part-pills-hint"]');
     const readout = () => dom.find('[data-testid="transport-loop-text"]').textContent;
-    const word = () => dom.find('[data-testid="transport-loop-word"]').textContent;
     assert.ok(hint());
-    assert.equal(word(), 'Loop');
+    // The section hint stays on the strip's top edge (addendum B5), never inside the pills.
+    assert.equal(dom.find('[data-testid="section-first-hint"]').closest('[data-testid="part-pills"]'), null);
     // The Loop button loops the section under the playhead: the line now reads "Looping …".
     await dom.act(() => dom.find('[data-testid="transport-loop"]').click());
     assert.match(readout(), /^Looping /);
-    assert.equal(word(), 'Loop on', 'the button says its state through the screen too');
     assert.equal(dom.find('[data-testid="transport-loop"]').getAttribute('aria-pressed'), 'true');
     assert.equal(hint(), null, 'never drawn over "Looping …"');
     await dom.act(() => dom.find('[data-testid="transport-loop"]').click());
-    assert.equal(word(), 'Loop');
     assert.equal(dom.find('[data-testid="transport-loop"]').getAttribute('aria-pressed'), 'false');
     assert.equal(readout(), 'Loop off');
     assert.equal(hint(), null, 'nor over "Loop off"');

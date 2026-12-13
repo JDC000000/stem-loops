@@ -240,17 +240,6 @@ export function pctOf(sec: number, durationSec: number): number {
 
 export type LoopButtonState = 'on' | 'off' | 'disabled';
 
-/**
- * The Loop button's visible word (27C PR-3, review C10/E7): "Loop on" while it
- * loops, "Loop" otherwise. It starts with "Loop", as every accessible name of
- * the button does ("Loop", "Loop this section", "Loop (no sections)"), so a
- * voice command "tap Loop" works in every state; `aria-pressed` still carries
- * the state to assistive tech.
- */
-export function loopButtonText(state: LoopButtonState): string {
-  return state === 'on' ? 'Loop on' : 'Loop';
-}
-
 export interface PlayerTransportProps extends TransportProps {
   /** #545: the engine's `audioBlocked` (iOS would not start the sound). */
   readonly audioBlocked?: boolean;
@@ -538,7 +527,6 @@ export function Transport({
           }}
         >
           <LoopIcon />
-          <span className={s.loopWord} data-testid="transport-loop-word">{loopButtonText(loopState)}</span>
         </button>
         {mix ? (
           <button
@@ -593,7 +581,7 @@ function RestartIcon() {
 }
 function LoopIcon() {
   return (
-    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
       <path d="M17 2l4 4-4 4" />
       <path d="M3 11v-1a4 4 0 0 1 4-4h14" />
       <path d="M7 22l-4-4 4-4" />

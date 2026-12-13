@@ -153,6 +153,18 @@
   .bar { background: CanvasText; }
 }
 
+/* 320-340px phones with all six pills (Other present): 6 x 44 + 5 x 6 + 2 x 16
+   = 326px > 320. Narrower gutters and gaps there (6 x 44 + 5 x 4 + 2 x 12 =
+   308px), so no pill clips and every target stays 44x44. */
+@media (max-width: 340px) {
+  .root { padding: 0 12px; }
+  .row { gap: 4px; }
+  .hint { left: 12px; right: 12px; }
+  /* A 46px pill clipped "Drums" at 13px (real Chromium): 12px, no side padding. */
+  .pill { padding: 0; }
+  .name { font-size: 12px; }
+}
+
 /* Desktop never mounts the pills (the mixer column is always visible). */
 
 /* Short portrait windows (360x520, 600x500: split screen, a phone with the
@@ -184,5 +196,13 @@
     grid-row: 2;
     align-self: start;
     padding-top: 8px;
+    /* 27C PR-3: six 44px pills in the ~300px column at 667x375 ran 10px off
+       the screen (6 x 44 + 5 x 6 + 2 x 16 = 326): 6 x 44 + 5 x 4 + 2 x 4 = 292. */
+    padding-left: 4px;
+    padding-right: 4px;
   }
+  .row { gap: 4px; }
+  .hint { left: 4px; right: 4px; }
+  .pill { padding: 0; }
+  .name { font-size: 12px; }
 }

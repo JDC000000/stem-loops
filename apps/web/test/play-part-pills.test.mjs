@@ -96,7 +96,8 @@ test('the view: label and aria state the level; pressed means changed from the f
   assert.deepEqual(v(stem('bass', { gain: 0.3 }), true)[1], 'Bass, silent while another part is soloed, back at 30% when the solo ends. Tap to end the solo');
   assert.deepEqual(v(stem('bass', { muted: true }), true), ['muted', 'Bass, muted', true, 'muted'], 'muted says muted, not silent');
   assert.deepEqual(v(stem('guitar', { soloed: true, muted: true }), true), ['muted', 'Guitar, muted', true, 'muted'], 'a muted solo is silent: never "solo"');
-  assert.deepEqual(v(stem('keys', { availability: 'encode_failed' })), ['n/a', 'Keys, not available', false, 'full']);
+  assert.deepEqual(v(stem('keys', { availability: 'encode_failed' })), ['n/a', 'Keys, not available: this stem failed to encode', false, 'full'], 'PR-3: the cause it knows');
+  assert.deepEqual(v(stem('keys', { availability: 'unavailable' })), ['n/a', 'Keys, not available', false, 'full'], 'not one cause: no claim; the notice says more');
 });
 
 test('missing stems: the five named parts always show (disabled when missing); Other only when the song has it', () => {
@@ -208,8 +209,11 @@ test('M-2: the guard\'s pieces, one case each', () => {
 });
 
 // ── 27C PR-3 (review I3): the first-use hint and its session memory ─────────
-test('PR-3: the hint copy and key are pinned; it describes the real tap cycle (lower, then mute)', () => {
-  assert.equal(PILLS_HINT, 'Tap a part: quieter, then mute');
+test('PR-3: the hint copy and key are pinned; it describes the real tap cycle (lower, then mute) and the hold (solo, not loop)', () => {
+  assert.equal(PILLS_HINT, 'Tap a part: quieter, then mute \u00b7 hold to solo');
+  assert.match(PILLS_HINT, /hold to solo/);
+  assert.doesNotMatch(PILLS_HINT, /loop/i, 'holding a section loops; holding a part solos');
+  assert.deepEqual(longPressOps(stem('guitar')), [{ stem: 'guitar', soloed: true }], 'what the hint promises for a hold');
   assert.equal(PILLS_HINT_SEEN_KEY, 'sl.play.pillHintSeen.v1');
   // What it promises is what a tap does: 100% -> lower (30%) -> muted.
   let m = mix();
@@ -259,4 +263,24 @@ test('PR-3 CSS: the hint hangs under the row (absolute, no height), small --text
   assert.match(h, /pointer-events:\s*none/);
   assert.match(h, /white-space:\s*nowrap/);
   assert.doesNotMatch(h, /--accent|--chord-now|#a3e635|#f59e0b|background/);
+});
+
+test('PR-3 CSS: six pills fit a 320px phone: at <= 340px the gutter is 12px and the gap 4px (6x44 + 5x4 + 2x12 = 308 <= 320), targets stay 44px', () => {
+  const css = readFileSync(join(WEB, 'src/components/play/PartPills.module.css'), 'utf8');
+  const block = css.match(/@media \(max-width: 340px\) \{([\s\S]*?)\n\}/);
+  assert.ok(block, 'the <= 340px block exists');
+  const pad = Number(block[1].match(/\.root \{ padding: 0 (\d+)px; \}/)[1]);
+  const gap = Number(block[1].match(/\.row \{ gap: (\d+)px; \}/)[1]);
+  assert.ok(6 * 44 + 5 * gap + 2 * pad <= 320, `six pills need ${6 * 44 + 5 * gap + 2 * pad}px`);
+  assert.doesNotMatch(block[1], /min-width|height/, 'the 44x44 target is not touched');
+  // Above 340px the wider spacing stays (6x44 + 5x6 + 2x16 = 326 <= 341).
+  assert.ok(6 * 44 + 5 * 6 + 2 * 16 <= 341);
+  // "Drums" clipped in a 46px pill at 13px (real Chromium): 12px (>= the 11px floor), no side padding.
+  assert.match(block[1], /\.pill \{ padding: 0; \}/);
+  assert.match(block[1], /\.name \{ font-size: 12px; \}/);
+  // Landscape phones: the ~300px column at 667x375 holds six pills (6x44 + 5x4 + 2x4 = 292).
+  const land = css.match(/@media \(max-height: 499px\) and \(min-width: 560px\) \{([\s\S]*?)\n\}/)[1];
+  assert.match(land, /padding-left: 4px;\s*padding-right: 4px;/);
+  assert.match(land, /\.row \{ gap: 4px; \}/);
+  assert.match(land, /\.name \{ font-size: 12px; \}/);
 });

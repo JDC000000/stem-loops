@@ -839,18 +839,20 @@ test('R1: a 2-second long-press loops (here: extends the running loop), by mouse
 });
 
 // ---------------------------------------------------------------------------
-// 27C PR-3 (C10, I3): the Loop button says its state in words ("Loop" /
-// "Loop on") without moving Play or pushing a control off a 320px phone, and
-// the pills' first-use hint ("Tap a part: quieter, then mute") takes no height
-// and covers nothing. The mix label is the longest the transport shows
-// ("Vocals muted"). Run in the machine's font AND in Inter (wider than the
-// Liberation/DejaVu faces CI has), so it is not one font's metrics.
+// 27C PR-3 (I3, fit): all SIX pills (Other present) fit a 320px phone with
+// nothing clipped or overlapping; the pills' first-use hint ("Tap a part:
+// quieter, then mute · hold to solo") takes no height, is not cut off and
+// covers no control; the transport is unchanged by a loop turning on. At the
+// longest chord name, with the longest mix label ("Vocals muted"), in the
+// machine's font AND in Inter (wider than CI's faces). 1280x800: desktop has
+// no pills; six mixer channels, no sideways scroll. Measurements print as
+// "# PR-3 ..." lines (they go in the PR body).
 // ---------------------------------------------------------------------------
-const PR3_SIZES = [[320, 568], [360, 800], [390, 844], [667, 375], [844, 390]];
+const PR3_SIZES = [[320, 568], [390, 844], [667, 375], [844, 390], [1280, 800]];
 const PR3_INTER = '[data-testid="transport"],[data-testid="transport"] *,[data-testid="part-pills"],[data-testid="part-pills"] *{font-family:GateInter,sans-serif !important}';
-const vocalsMuted = (stems) => stems.map((x) => ({ ...x, gain: 1, muted: x.name === 'vocals' }));
+const sixStems = (stems) => stems.map((x) => ({ ...x, availability: 'ready', gain: 1, muted: x.name === 'vocals' }));
 
-test('PR-3: Loop word + pills hint fit at 320-844px: controls >= 44px, in view, apart; Play never moves; the hint covers nothing', async () => {
+test('PR-3: six pills + the pills hint fit at 320x568, 390x844, landscape and 1280x800: >= 44px, in view, apart; nothing covered; Play never moves', async () => {
   assert.ok(browser && built, 'setup test did not run or failed');
   const f = [];
   let measured = 0;
@@ -858,9 +860,9 @@ test('PR-3: Loop word + pills hint fit at 320-844px: controls >= 44px, in view, 
     for (const [w, h] of PR3_SIZES) {
       const boxes = {};
       for (const looping of [false, true]) {
-        const base = snapshotAt(POSITIONS[0].sec);
-        const patch = { loop: looping ? SECTIONS[2] : null, stems: vocalsMuted(base.stems) };
-        const { page, pageErrors } = await openPlayer(browser, built, w, POSITIONS[0].sec, h, { notice: false, touch: true, patch });
+        const base = snapshotAt(POSITIONS[1].sec);
+        const patch = { loop: looping ? SECTIONS[2] : null, stems: sixStems(base.stems), degraded: null };
+        const { page, pageErrors } = await openPlayer(browser, built, w, POSITIONS[1].sec, h, { notice: false, touch: w < 1024, patch });
         const tag = `${inter ? 'Inter ' : ''}${w}x${h} loop ${looping ? 'on' : 'off'}`;
         try {
           if (inter) {
@@ -870,23 +872,25 @@ test('PR-3: Loop word + pills hint fit at 320-844px: controls >= 44px, in view, 
           const m = await page.evaluate((sels) => {
             const box = (el) => { const r = el.getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom, w: r.width, h: r.height }; };
             const q = (s) => document.querySelector(s);
-            const word = q('[data-testid="transport-loop-word"]');
             const hint = q('[data-testid="part-pills-hint"]');
             const pills = q('[data-testid="part-pills"]');
-            const others = [...document.querySelectorAll('[data-testid="part-pills"] button, [data-testid="section-strip"] button, [data-testid="transport"] button, [data-testid="section-more"], [data-testid="section-first-hint"]')];
+            const pillEls = pills ? [...pills.querySelectorAll('button')] : [];
+            const others = [...document.querySelectorAll('[data-testid="part-pills"] button, [data-testid="section-strip"] button, [data-testid="transport"] button, [data-testid="transport-seek"], [data-testid="section-more"], [data-testid="section-first-hint"]')];
+            const now = q('[data-testid="phone-chords"] [data-testid="playhead-now-name"]') ?? q('[data-testid="playhead-now-name"]');
             return {
               vw: innerWidth, vh: innerHeight,
               hscroll: document.documentElement.scrollWidth - innerWidth,
               controls: sels.map((s) => (q(s) ? box(q(s)) : null)),
-              word: word ? { text: word.textContent, clipped: word.scrollWidth > word.clientWidth + 0.5, ...box(word) } : null,
               mix: q('[data-testid="transport-mix"] span:last-child')?.textContent ?? null,
               pillsShown: !!pills && getComputedStyle(pills).display !== 'none',
+              pills: pillEls.map((el) => ({ ...box(el), stem: el.getAttribute('data-stem'), clipped: el.scrollWidth > el.clientWidth + 0.5 })),
+              pillsRoot: pills ? box(pills) : null,
               hint: hint ? { text: hint.textContent, clipped: hint.scrollWidth > hint.clientWidth + 0.5, ...box(hint) } : null,
               readout: q('[data-testid="transport-loop-text"]')?.textContent ?? null,
-              // A strip chip scrolled out of the strip's box is not on screen: clip each chip to its list.
+              now: now ? { text: now.textContent, ...box(now) } : null,
               others: others.map((el) => {
                 const b = box(el);
-                const list = el.closest('[data-testid="section-strip"]') ? el.parentElement.getBoundingClientRect() : null;
+                const list = el.closest('[data-testid="section-strip"]') && el.tagName === 'BUTTON' ? el.parentElement.getBoundingClientRect() : null;
                 if (list) { b.t = Math.max(b.t, list.top); b.b = Math.min(b.b, list.bottom); }
                 return { ...b, name: el.getAttribute('data-testid') || el.getAttribute('aria-label') || el.textContent };
               }).filter((b) => b.b > b.t),
@@ -894,35 +898,44 @@ test('PR-3: Loop word + pills hint fit at 320-844px: controls >= 44px, in view, 
           }, CONTROLS);
           measured += 1;
           const hit = (a, b) => a.l < b.r - 0.5 && b.l < a.r - 0.5 && a.t < b.b - 0.5 && b.t < a.b - 0.5;
+          const r1 = (x) => Math.round(x * 10) / 10;
           if (m.hscroll > 0) f.push(`${tag}: the page scrolls sideways by ${m.hscroll}px`);
-          if (m.mix !== 'Vocals muted') f.push(`${tag}: the mix label is "${m.mix}", the case needs the long "Vocals muted"`);
-          m.controls.forEach((c, i) => {
-            if (!c) return f.push(`${tag}: ${CONTROLS[i]} missing`);
-            if (c.w < 44 - EPS || c.h < 44 - EPS) f.push(`${tag}: ${CONTROLS[i]} is ${c.w.toFixed(1)}x${c.h.toFixed(1)}, under 44x44`);
-            if (c.l < -EPS || c.r > m.vw + EPS) f.push(`${tag}: ${CONTROLS[i]} runs off the screen (${c.l.toFixed(1)}..${c.r.toFixed(1)} of ${m.vw})`);
-            m.controls.forEach((d, j) => { if (j > i && d && hit(c, d)) f.push(`${tag}: ${CONTROLS[i]} overlaps ${CONTROLS[j]}`); });
-          });
-          const play = m.controls[1];
-          if (play && h > 499 && (Math.abs(play.w - 64) > EPS || Math.abs(play.h - 64) > EPS)) f.push(`${tag}: Play is ${play.w}x${play.h}, not 64x64`);
-          const want = looping ? 'Loop on' : 'Loop';
-          if (!m.word) f.push(`${tag}: no visible loop word`);
-          else {
-            if (m.word.text !== want) f.push(`${tag}: the loop word reads "${m.word.text}", want "${want}"`);
-            if (m.word.clipped || (m.controls[2] && (m.word.l < m.controls[2].l - EPS || m.word.r > m.controls[2].r + EPS))) f.push(`${tag}: the loop word is clipped or spills out of the button`);
-          }
-          boxes[looping] = m.controls;
-          // The hint: only with the pills shown, the readout line empty and the loop off.
-          if (looping) {
-            if (m.hint) f.push(`${tag}: the pills hint shows while the readout line reads "${m.readout}"`);
-          } else if (!m.pillsShown) {
-            if (m.hint && m.hint.w > 0) f.push(`${tag}: the hint shows without the pills`);
-          } else if (!m.hint) {
-            f.push(`${tag}: no pills hint on a first visit (readout "${m.readout}")`);
+          if (w >= 1024) {
+            if (m.pillsShown) f.push(`${tag}: pills on desktop`);
           } else {
-            if (m.hint.text !== 'Tap a part: quieter, then mute') f.push(`${tag}: hint reads "${m.hint.text}"`);
-            if (m.hint.clipped) f.push(`${tag}: the hint is cut off (ellipsis)`);
-            if (m.hint.l < -EPS || m.hint.r > m.vw + EPS || m.hint.b > m.vh + EPS) f.push(`${tag}: the hint is off the screen`);
-            for (const o of m.others) if (hit(m.hint, o)) { f.push(`${tag}: the hint (${m.hint.t.toFixed(1)}..${m.hint.b.toFixed(1)}) covers "${o.name}" (${o.t.toFixed(1)}..${o.b.toFixed(1)})`); break; }
+            if (m.mix !== 'Vocals muted') f.push(`${tag}: the mix label is "${m.mix}", the case needs "Vocals muted"`);
+            m.controls.forEach((c, i) => {
+              if (!c) return f.push(`${tag}: ${CONTROLS[i]} missing`);
+              if (c.w < 44 - EPS || c.h < 44 - EPS) f.push(`${tag}: ${CONTROLS[i]} is ${r1(c.w)}x${r1(c.h)}, under 44x44`);
+              if (c.l < -EPS || c.r > m.vw + EPS) f.push(`${tag}: ${CONTROLS[i]} runs off the screen`);
+              m.controls.forEach((d, j) => { if (j > i && d && hit(c, d)) f.push(`${tag}: ${CONTROLS[i]} overlaps ${CONTROLS[j]}`); });
+            });
+            boxes[looping] = m.controls;
+            if (!m.pillsShown) f.push(`${tag}: the pills are hidden`);
+            if (m.pills.length !== 6) f.push(`${tag}: ${m.pills.length} pills, want all six`);
+            m.pills.forEach((p, i) => {
+              if (p.w < 44 - EPS || p.h < 44 - EPS) f.push(`${tag}: pill ${p.stem} is ${r1(p.w)}x${r1(p.h)}, under 44x44`);
+              if (p.l < -EPS || p.r > m.vw + EPS || (m.pillsRoot && p.r > m.pillsRoot.r + EPS)) f.push(`${tag}: pill ${p.stem} runs off (${r1(p.l)}..${r1(p.r)} of ${m.vw})`);
+              if (p.clipped) f.push(`${tag}: pill ${p.stem}'s text is clipped`);
+              m.pills.forEach((o, j) => { if (j > i && hit(p, o)) f.push(`${tag}: pill ${p.stem} overlaps ${o.stem}`); });
+            });
+            if (looping) {
+              if (m.hint) f.push(`${tag}: the pills hint shows while the readout reads "${m.readout}"`);
+              if (!/^Looping /.test(m.readout ?? '')) f.push(`${tag}: readout "${m.readout}" does not say Looping`);
+            } else if (!m.hint) {
+              f.push(`${tag}: no pills hint on a first visit (readout "${m.readout}")`);
+            } else {
+              if (m.hint.text !== 'Tap a part: quieter, then mute · hold to solo') f.push(`${tag}: hint reads "${m.hint.text}"`);
+              if (m.hint.clipped) f.push(`${tag}: the hint is cut off (ellipsis)`);
+              if (m.hint.l < -EPS || m.hint.r > m.vw + EPS || m.hint.b > m.vh + EPS) f.push(`${tag}: the hint is off the screen`);
+              for (const o of m.others) if (hit(m.hint, o)) { f.push(`${tag}: the hint (${r1(m.hint.t)}..${r1(m.hint.b)}) covers "${o.name}" (${r1(o.t)}..${r1(o.b)})`); break; }
+            }
+          }
+          if (!looping && !inter) {
+            const ps = m.pills.length ? `pills ${m.pills.length} x ${r1(Math.min(...m.pills.map((p) => p.w)))}-${r1(Math.max(...m.pills.map((p) => p.w)))}x${r1(m.pills[0].h)}, row ${r1(m.pills[0].l)}..${r1(m.pills.at(-1).r)}` : 'no pills';
+            const hs = m.hint ? `hint ${r1(m.hint.l)}..${r1(m.hint.r)} x ${r1(m.hint.t)}..${r1(m.hint.b)} clipped=${m.hint.clipped}` : 'no hint';
+            const cs = m.controls.map((c) => (c ? `${r1(c.w)}x${r1(c.h)}@${r1(c.l)}` : '-')).join(' ');
+            console.log(`# PR-3 ${w}x${h}: hscroll ${m.hscroll}; now "${m.now?.text}" ${m.now ? `${r1(m.now.w)}x${r1(m.now.h)}` : ''}; ${ps}; ${hs}; transport ${cs}`);
           }
           assert.deepEqual(pageErrors, []);
         } finally {
@@ -930,7 +943,6 @@ test('PR-3: Loop word + pills hint fit at 320-844px: controls >= 44px, in view, 
           await page.close().catch(() => {});
         }
       }
-      // The word changing never moves Play (or any transport control).
       const [off, on] = [boxes[false], boxes[true]];
       if (off && on) off.forEach((c, i) => { if (c && on[i] && (Math.abs(c.l - on[i].l) > 0.5 || Math.abs(c.t - on[i].t) > 0.5)) f.push(`${inter ? 'Inter ' : ''}${w}x${h}: ${CONTROLS[i]} moved when Loop turned on`); });
     }

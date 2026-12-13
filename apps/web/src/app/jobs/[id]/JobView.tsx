@@ -210,8 +210,10 @@ export default function JobView({
   useEffect(() => {
     let stopped = false;
     let failures = 0;
-    // #870 N1: the previous step was a re-check of a live-session 404.
+    // #870 N1: the previous step was a re-check of a live-session 404 (or the panel itself).
     let rechecked = false;
+    // #892: the panel now outlives failed polls, so a new id / Check again takes it down here.
+    setNotAvailable(false);
 
     async function poll() {
       let outcome: PollOutcome;
@@ -234,11 +236,15 @@ export default function JobView({
       }
       const step = nextPollStep(outcome, failures, Date.now(), signedIn, session, rechecked);
       failures = step.failures;
-      rechecked = step.action === 'recheck';
+      rechecked = step.action === 'recheck' || step.action === 'notAvailable';
       // Any other answer (or a fresh run after a new id / Try again) takes the panel down.
       if (step.action !== 'sessionLapsed') setSessionLapsed(false);
-      if (step.action !== 'notAvailable') setNotAvailable(false);
-      if (step.action === 'sessionLapsed' || step.action === 'notAvailable' || step.action === 'recheck') {
+      // #892: only an answer that says something about the job retracts "isn't available";
+      // a failed poll or a re-check under the panel proves nothing either way.
+      if (step.action !== 'notAvailable' && step.action !== 'recheck' && step.action !== 'retry' && step.action !== 'unreachable') {
+        setNotAvailable(false);
+      }
+      if (step.action === 'sessionLapsed' || step.action === 'notAvailable') {
         // The server just ANSWERED (404), so an earlier "can't get an update" claim is stale.
         setTrouble((t) => (t?.kind === 'unreachable' ? null : t));
       }
@@ -247,8 +253,10 @@ export default function JobView({
           setMissing(true);
           return;
         case 'notAvailable':
-          // Gone or not this user's: say so at once and stop (nothing will change it).
+          // Gone or not this user's: SAY SO, DO NOT STOP (#892). Two transient auth failures
+          // look the same, so keep asking slowly; a job answer takes the panel down.
           setNotAvailable(true);
+          timer.current = setTimeout(poll, SLOW_POLL_MS);
           return;
         case 'recheck':
           // Claim nothing yet: the 404 may be the route's own auth call failing for a moment.

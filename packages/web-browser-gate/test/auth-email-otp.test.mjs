@@ -80,7 +80,7 @@ test('#931 /login "Email me a one-time link" never sends an email with spaces ar
       }
       const state = await page.evaluate(() => {
         const el = document.querySelector('form input[type="email"]');
-        return { calls: window.__otpCalls, valid: el.validity.valid, message: el.validationMessage };
+        return { calls: window.__otpCalls, valid: el.validity.valid, message: el.validationMessage, focused: document.activeElement === el };
       });
       if (JSON.stringify(state.calls) !== JSON.stringify(c.sent))
         f.push(`${tag}: reached signInWithOtp ${JSON.stringify(state.calls)}, expected ${JSON.stringify(c.sent)}`);
@@ -88,6 +88,10 @@ test('#931 /login "Email me a one-time link" never sends an email with spaces ar
         if (typeof e !== 'string' || e !== e.trim()) f.push(`${tag}: an untrimmed email reached signInWithOtp: ${JSON.stringify(e)}`);
       if (!c.sent.length && (state.valid !== false || !state.message))
         f.push(`${tag}: nothing was sent, but the browser did not flag the field (valid=${state.valid}, message=${JSON.stringify(state.message)})`);
+      // reportValidity() (not checkValidity()) focuses the refused field and shows the bubble;
+      // the button click had moved focus off it, so focus back on the field means it was reported.
+      if (!c.sent.length && !state.focused)
+        f.push(`${tag}: refused, but the email field was not focused (reportValidity did not run; no bubble)`);
       if (errors.length) f.push(`${tag}: the page threw: ${errors.join(' | ')}`);
     } finally {
       await ctx.close();
@@ -153,7 +157,7 @@ test('#931/#938 /login "Resend confirmation email" never sends an email with spa
       await answered;
       const state = await page.evaluate(() => {
         const el = document.querySelector('form input[type="email"]');
-        return { otp: window.__otpCalls, valid: el.validity.valid, message: el.validationMessage };
+        return { otp: window.__otpCalls, valid: el.validity.valid, message: el.validationMessage, focused: document.activeElement === el };
       });
       const sent = posted.map((b) => b.email);
       if (JSON.stringify(sent) !== JSON.stringify(c.sent))
@@ -165,6 +169,10 @@ test('#931/#938 /login "Resend confirmation email" never sends an email with spa
       if (state.otp.length) f.push(`${tag}: unexpected signInWithOtp calls ${JSON.stringify(state.otp)}`);
       if (!c.sent.length && (state.valid !== false || !state.message))
         f.push(`${tag}: nothing was sent, but the browser did not flag the field (valid=${state.valid}, message=${JSON.stringify(state.message)})`);
+      // reportValidity() (not checkValidity()) focuses the refused field and shows the bubble;
+      // the button click had moved focus off it, so focus back on the field means it was reported.
+      if (!c.sent.length && !state.focused)
+        f.push(`${tag}: refused, but the email field was not focused (reportValidity did not run; no bubble)`);
       if (errors.length) f.push(`${tag}: the page threw: ${errors.join(' | ')}`);
     } finally {
       await ctx.close();

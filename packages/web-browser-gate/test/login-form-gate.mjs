@@ -37,6 +37,8 @@ const HCAPTCHA_STUB = `
 // imports: import lines for the components (paths relative to apps/web).
 // element: a JS expression for the React element to render (React is in scope).
 export async function bundleAuthForms({ imports, element, supabaseStub, siteKey }) {
+  // '' or null would wire the stub while the product treats the key as absent: refuse them.
+  assert.ok(siteKey === undefined || (typeof siteKey === 'string' && siteKey !== ''), `siteKey must be unset or a non-empty string, got ${JSON.stringify(siteKey)}`);
   const stubs = { supabase: supabaseStub };
   if (siteKey !== undefined) stubs.hcaptcha = HCAPTCHA_STUB;
   const res = await esbuild.build({
@@ -74,6 +76,10 @@ export async function bundleAuthForms({ imports, element, supabaseStub, siteKey 
   });
   const js = res.outputFiles.find((f) => f.path.endsWith('.js'));
   assert.ok(js, 'esbuild produced no JS');
+  // The stub is the only source of HCAPTCHA_TOKEN: it must be in a keyed bundle and never in a
+  // no-key one (which has to match a fresh deploy, with the real widget).
+  assert.equal(js.text.includes(HCAPTCHA_TOKEN), siteKey !== undefined,
+    siteKey === undefined ? 'hCaptcha stub leaked into a bundle with no site key' : 'hCaptcha stub missing from a bundle with a site key');
   return { js: js.text, css: res.outputFiles.find((f) => f.path.endsWith('.css'))?.text ?? '' };
 }
 

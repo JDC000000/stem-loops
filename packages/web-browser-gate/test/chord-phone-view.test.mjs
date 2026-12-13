@@ -1280,7 +1280,7 @@ const SMALL_NEXT44_FLOOR = Object.fromEntries(
 );
 SMALL_NEXT44_FLOOR['lucky-ticket simple 390x664'] = 0.91;
 SMALL_NEXT44_FLOOR['offline simple 390x664'] = 0.93;
-for (const vp of [[390, 844], [360, 800], [375, 667], [390, 664], [320, 568]]) for (const mode of ['simple', 'detailed']) for (const slug of DEMO_SLUGS) {
+for (const vp of [[390, 844], [360, 800], [375, 667], [390, 664], [320, 568], [320, 480]]) for (const mode of ['simple', 'detailed']) for (const slug of DEMO_SLUGS) {
   test(`phone chords @ ${vp[0]}x${vp[1]} (pills, 1-row strip, first-run hint): ${slug}, ${mode}: Now >= 72 everywhere`, async () => {
     const D = JSON.parse(readFileSync(join(WEB, 'test/fixtures/demo-chords', `${slug}.json`), 'utf8'));
     const grid = { beatSec: 60 / D.bpm, anchorSec: D.sections[0].start_sec, measured: true };
@@ -1302,6 +1302,7 @@ for (const vp of [[390, 844], [360, 800], [375, 667], [390, 664], [320, 568]]) f
       const now = [];
       const small = [];
       let nextHidden = 0;
+      let nameHidden = 0;
       let nexts = 0;
       let next44 = 0;
       for (let t = 1; t < D.duration_sec - 1; t += 0.37) {
@@ -1310,11 +1311,19 @@ for (const vp of [[390, 844], [360, 800], [375, 667], [390, 664], [320, 568]]) f
         const g = await page.evaluate(() => {
           const area = document.querySelector('[data-testid="player-harmony-track"]').getBoundingClientRect();
           const lines = [...document.querySelectorAll('[data-testid="phone-line-current"], [data-testid="phone-line-next"]')].map((l) => l.getBoundingClientRect());
-          return { top: area.top, bottom: area.bottom, lines: lines.map((r) => [r.top, r.bottom]), next: !!document.querySelector('[data-testid="phone-line-next"]') };
+          return {
+            top: area.top,
+            bottom: area.bottom,
+            lines: lines.map((r) => [r.top, r.bottom]),
+            next: !!document.querySelector('[data-testid="phone-line-next"]'),
+            nameHidden: document.querySelector('[data-testid="phone-chords"]')?.dataset.nextName === 'hidden',
+          };
         });
         const ctxs = `${vp.join('x')} ${mode} t=${t.toFixed(2)}`;
         if (!m.now) { f.push(`no Now @ ${ctxs}`); continue; }
         now.push(m.now.fontPx);
+        // 27C PR-14: the Next NAME is left out only as the last step, after the NEXT line.
+        if (g.nameHidden) { nameHidden++; if (g.next) f.push(`the Next name is left out while the NEXT line shows @ ${ctxs}`); }
         if (m.now.fontPx < 72) small.push(`${t.toFixed(2)}s "${m.now.text}" ${m.now.fontPx}px${g.next ? ' WITH the next line' : ''}`);
         if (m.now.fontPx < 72 && g.next) f.push(`Now ${m.now.fontPx}px while the NEXT line is shown @ ${ctxs}`);
         if (!m.now.inX || m.now.clippedBy.length) f.push(`Now clipped @ ${ctxs}`);
@@ -1330,7 +1339,7 @@ for (const vp of [[390, 844], [360, 800], [375, 667], [390, 664], [320, 568]]) f
       const floor = SMALL_NEXT44_FLOOR[`${slug} ${mode} ${vp.join('x')}`];
       if (floor !== undefined && share < floor) f.push(`Next >= 44px at ${(share * 100).toFixed(1)}% of positions, floor ${(floor * 100).toFixed(0)}%`);
       if (small.length) f.push(`Now < 72px at ${small.length}/${now.length} positions (min ${Math.min(...now)}): ${small.slice(0, 6).join('; ')}`);
-      if (process.env.CHORD_GATE_LOG) console.log(`SMALL ${slug} ${mode} ${vp.join('x')}: chord area ${setup.area}px, page scroll ${setup.scroll}px; Now>=72 ${(((now.length - small.length) / now.length) * 100).toFixed(1)}% min ${Math.min(...now)}; next line hidden at ${nextHidden}/${now.length}; Next>=44 ${(share * 100).toFixed(1)}%`);
+      if (process.env.CHORD_GATE_LOG) console.log(`SMALL ${slug} ${mode} ${vp.join('x')}: chord area ${setup.area}px, page scroll ${setup.scroll}px; Now>=72 ${(((now.length - small.length) / now.length) * 100).toFixed(1)}% min ${Math.min(...now)}; next line hidden at ${nextHidden}/${now.length}; Next name left out at ${nameHidden}; Next>=44 ${(share * 100).toFixed(1)}%`);
       assert.deepEqual(errors, []);
       fail(f);
     } finally {

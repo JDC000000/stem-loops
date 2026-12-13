@@ -944,7 +944,7 @@ export interface StagePick<F> {
   readonly lines: StageLines;
   /** Scales of [the current line (or row), the next line] when squeezed; null at full height. */
   readonly squeeze: readonly [number, number] | null;
-  /** Index into the configs. */
+  /** Index into the configs; configs.length = `bare` (Now with no Next name). */
   readonly config: number;
 }
 
@@ -971,7 +971,10 @@ export function nowFloorFor(configs: readonly { readonly cands: readonly { reado
  *   4. only if none fits, a two-row current line shows the row holding the
  *      current bar (its other row is dropped, like the NEXT line) and step 2
  *      is retried;
- *   5. nothing fits: the layout with Now at its floor or above that needs the
+ *   5. only if none fits, the Next NAME is not drawn (`bare`: it fits neither
+ *      beside a 72px Now nor on a row of its own; the countdown stays, and
+ *      the spoken text still names it), with the current line, then its row;
+ *   6. nothing fits: the layout with Now at its floor or above that needs the
  *      least height.
  * Wider stages (tablet, desktop) keep the shipped ladder: Now >= 72 first,
  * then, only if nothing fits, Now < 72.
@@ -990,14 +993,18 @@ export function pickStageLayout<F extends { readonly px: number }>(o: {
   /** Gap between the current and the next line. */
   readonly gapPx: number;
   readonly floorPx?: number;
+  /** Phones only, the last step before the least-height fallback: Now with no Next name. */
+  readonly bare?: LadderConfig<F> | null;
 }): StagePick<F> {
   const { configs, heightPx, phone, cur, next, row, gapPx } = o;
+  const bare = phone ? (o.bare ?? null) : null;
+  const all = bare ? [...configs, bare] : configs;
   const first = configs[0];
   if (!(heightPx > 0)) {
     const plain = first.cands.find((c) => c.px <= o.plainMaxPx) ?? first.cands[first.cands.length - 1];
     return { fit: plain, lines: next ? 'both' : 'current', squeeze: null, config: 0 };
   }
-  const floor = phone ? nowFloorFor(configs, o.floorPx ?? NOW_FLOOR_PX) : (o.floorPx ?? NOW_FLOOR_PX);
+  const floor = phone ? nowFloorFor(all, o.floorPx ?? NOW_FLOOR_PX) : (o.floorPx ?? NOW_FLOOR_PX);
   const curH = cur?.h ?? 0;
   const kC = cur?.k ?? 1;
   const kN = next?.k ?? 1;
@@ -1024,6 +1031,14 @@ export function pickStageLayout<F extends { readonly px: number }>(o: {
         }
       }
     }
+  if (bare)
+    for (const lines of (row ? ['current', 'row'] : ['current']) as StageLines[])
+      for (const sq of [false, true]) {
+        if (sq && !canSqueeze(lines)) continue;
+        const h = heights(lines, sq);
+        const f = bare.cands.find((c) => c.px >= floor && bare.need(c, h) <= heightPx);
+        if (f) return { fit: f, lines, squeeze: sq ? squeezeOf(lines) : null, config: configs.length };
+      }
   // Nothing fits (a phone on its side, 400% zoom): the layout that needs the
   // least height, so as little as possible goes past the stage. On a phone,
   // Now keeps its floor even here.
@@ -1032,8 +1047,8 @@ export function pickStageLayout<F extends { readonly px: number }>(o: {
   const h = heights(last, sq);
   let best: StagePick<F> | null = null;
   let bestNeed = Infinity;
-  for (let zi = 0; zi < configs.length; zi++) {
-    const z = configs[zi];
+  for (let zi = 0; zi < all.length; zi++) {
+    const z = all[zi];
     for (const c of z.cands) {
       if (phone && c.px < floor) continue;
       const n = z.need(c, h);

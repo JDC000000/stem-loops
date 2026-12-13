@@ -1902,13 +1902,17 @@ const PhoneChords: FC<PhoneChordsProps> = ({ runs, model, positionSec, activeIdx
   // tested). On a PHONE stage Now never goes below its 72px floor (brand
   // addendum v2.4 B3): when even the current line alone cannot fit beside a
   // 72px Now (a 320x568 phone with the pills, the strip and the hint), a
-  // two-row current line shows only the row holding the current bar, and
-  // last of all the layout that needs the least height keeps Now at 72.
+  // two-row current line shows only the row holding the current bar, then
+  // Next's name is left out (it fits neither beside a 72px Now nor on its own
+  // row), and last of all the layout that needs the least height keeps Now at 72.
   const phone = widthPx < PHONE_STAGE_MAX_PX;
   // Before the first bar (cur -1) the line shown is the first: its first bar is the one coming.
   const rowCell = cur >= 0 ? cur : (model.lines[line]?.cells[0] ?? -1);
   const rowLine = phone && curBox && model.lines[line] ? rowOfLine(model.lines[line], curBox, rowCell) : null;
   const rowBox = rowLine ? layoutLine(model, runs, rowLine, widthPx, activeIdx) : null;
+  const bareCfg = phone && nx
+    ? { basePx: 0, belowPx: 0, need: (f: NowFit, lines: number) => stageChromePx(f.lines.length * f.px, false) + lines, cands: nowFitCandidates(nowText, widthPx - 4, 0, ladder) }
+    : null;
   const picked = pickStageLayout({
     configs: sized,
     heightPx,
@@ -1918,8 +1922,12 @@ const PhoneChords: FC<PhoneChordsProps> = ({ runs, model, positionSec, activeIdx
     next: nextBox ? { h: nextBox.h, k: kN } : null,
     row: rowBox ? { h: rowBox.h, k: minScale(rowBox) } : null,
     gapPx: LINE_GAP_PX,
+    // Last step on a phone: Now with no Next name (it fits neither beside a
+    // 72px Now nor on its own row); the countdown and the spoken text stay.
+    bare: bareCfg,
   });
-  const z = sized[picked.config];
+  const nextHidden = picked.config === sized.length;
+  const z = nextHidden && bareCfg ? { ...bareCfg, basePx: SHORT_NEXT_PX, belowPx: SHORT_NEXT_PX } : sized[picked.config];
   const nextPx = z.basePx;
   const belowPx = z.belowPx;
   const fit = picked.fit;
@@ -1963,6 +1971,7 @@ const PhoneChords: FC<PhoneChordsProps> = ({ runs, model, positionSec, activeIdx
       data-reason={model.reason}
       data-lines-h={`${curBox?.h ?? 0}/${nextBox?.h ?? 0}`}
       data-squeeze={sq ? sq.map((k) => k.toFixed(2)).join('/') : undefined}
+      data-next-name={nextHidden ? 'hidden' : undefined}
       style={{ display: 'flex', flexDirection: 'column', gap: STAGE_GAP_PX, flex: '1 1 auto', minHeight: 0 }}
     >
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, minHeight: 20 }}>
@@ -1992,7 +2001,7 @@ const PhoneChords: FC<PhoneChordsProps> = ({ runs, model, positionSec, activeIdx
             ))}
           </span>
         </span>
-        {nextRun && nx ? (
+        {nextRun && nx && !nextHidden ? (
           <span
             // Below Now (a long Now on a narrow screen), the label and the name
             // share one row, so the Next block costs one name height.

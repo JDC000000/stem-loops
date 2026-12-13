@@ -7,7 +7,8 @@
 //   3) only if none fits, drop the NEXT line and retry;
 //   (4) only if none fits, a two-row current line keeps only the row holding
 //      the current bar, and retry);
-//   5) nothing fits: the least-height layout, Now still >= 72.
+//   (5) only if none fits, the Next NAME is left out, current line then row);
+//   6) nothing fits: the least-height layout, Now still >= 72.
 // Never shrink Now to keep the next line. Wider stages keep the shipped ladder.
 // The heights below are synthetic: each case is built so exactly one step fits.
 import { test } from 'node:test';
@@ -76,7 +77,28 @@ test('step 4: a two-row current line keeps only its current row before anything 
   assert.equal(pick(145).lines, 'current');
 });
 
-test('step 5: nothing fits on a phone -> the least height with Now still >= 72, never a smaller Now', () => {
+const BARE = { basePx: 0, belowPx: 0, cands: SIZES.map((px) => ({ px })), need: (f, lines) => f.px - 10 + lines };
+test('step 5: the Next name is left out only after the NEXT line and the other row are gone', () => {
+  const bare = (h, o = {}) => pick(h, { row: ROW, bare: BARE, ...o });
+  // Everything that keeps the Next name is tried first (same as without `bare`).
+  for (const h of [400, 318, 250, 230, 160, 145, 100]) assert.equal(brief(bare(h)), brief(pick(h, { row: ROW })), `height ${h}`);
+  // Below the row's least need with a Next name (72+0+24 = 96): bare with the current line
+  // needs >= 72-10+80 = 142, so bare with the row: 62+30 = 92 at full height, 62+24 = 86 squeezed.
+  assert.equal(brief(bare(95)), '72px row cfg3 full');
+  assert.equal(brief(bare(90)), '72px row cfg3 sq');
+  assert.equal(bare(95).config, 3);
+  // Bare with the whole current line where it fits and the row step cannot hold the Next name.
+  assert.equal(brief(bare(142, { row: null })), '72px current cfg3 sq');
+  // Never used on a wider stage, never with the NEXT line.
+  assert.notEqual(pick(95, { row: ROW, bare: BARE, phone: false }).config, 3);
+  for (let h = 40; h <= 400; h += 3) {
+    const p = bare(h);
+    if (p.config === 3) assert.notEqual(p.lines, 'both', `height ${h}`);
+    assert.ok(p.fit.px >= 72, `height ${h}: ${brief(p)}`);
+  }
+});
+
+test('step 6: nothing fits on a phone -> the least height with Now still >= 72, never a smaller Now', () => {
   const p = pick(60, { row: ROW });
   assert.equal(brief(p), '72px row cfg2 sq');
   const q = pick(60);

@@ -905,3 +905,155 @@ export function growScale(spare: number, cur: { h: number; rows: number } | null
   const cap = Math.min(...boxes.map((b) => (GROWN_BAR_PX * b.rows) / b.h));
   return Math.max(1, Math.min(cap, (total + spare) / total));
 }
+
+// ---------------------------------------------------------------------------
+// The stage ladder: which Now size, which bar lines, which Next size (27C PR-14)
+// ---------------------------------------------------------------------------
+/**
+ * Brand addendum v2.4 B3 (approved): "Now >= 72 px on every phone. This is a
+ * floor and must never be broken on a phone viewport." A stage narrower than
+ * this is a phone (portrait phones, and the chord column of a phone on its
+ * side); desktop columns and tablets are wider and keep their own ladder.
+ */
+export const PHONE_STAGE_MAX_PX = 560;
+/** Now's floor on a phone stage. */
+export const NOW_FLOOR_PX = 72;
+
+/** Which bar lines are drawn: the current and the NEXT line, the current line alone, or only the current line's row holding the current bar. */
+export type StageLines = 'both' | 'current' | 'row';
+
+export interface LadderConfig<F extends { readonly px: number }> {
+  /** Next's size at rest, and on its own row below Now. */
+  readonly basePx: number;
+  readonly belowPx: number;
+  /** Now layouts, largest Now first. */
+  readonly cands: readonly F[];
+  /** The stage height this Now layout needs with `linesH` px of bar lines under it. */
+  readonly need: (f: F, linesH: number) => number;
+}
+
+export interface LadderLine {
+  /** Laid-out height. */
+  readonly h: number;
+  /** The least vertical scale it may squeeze to (>= MIN_LINE_SCALE; 1 = never). */
+  readonly k: number;
+}
+
+export interface StagePick<F> {
+  readonly fit: F;
+  readonly lines: StageLines;
+  /** Scales of [the current line (or row), the next line] when squeezed; null at full height. */
+  readonly squeeze: readonly [number, number] | null;
+  /** Index into the configs. */
+  readonly config: number;
+}
+
+/**
+ * The Now floor this name can keep at all: NOW_FLOOR_PX, unless the name
+ * cannot be drawn that big inside the stage's WIDTH in any layout (a very
+ * long slash chord on a 320px phone), where it is the largest size that fits
+ * the width (a name is never clipped).
+ */
+export function nowFloorFor(configs: readonly { readonly cands: readonly { readonly px: number }[] }[], floorPx: number = NOW_FLOOR_PX): number {
+  let max = 0;
+  for (const z of configs) for (const c of z.cands) max = Math.max(max, c.px);
+  return Math.min(floorPx, max);
+}
+
+/**
+ * Pick the stage layout. Pure. The order (brand addendum v2.4 B3; review of
+ * #333) on a PHONE stage:
+ *   1. Now keeps >= its floor (72px) at every step; nothing below is bought
+ *      with a smaller Now;
+ *   2. with the NEXT bar line: Next 44px growing, 44px fixed, then 32px, each
+ *      with the lines at full height, then squeezed (x0.8);
+ *   3. only if none fits, the NEXT line is dropped and step 2 is retried;
+ *   4. only if none fits, a two-row current line shows the row holding the
+ *      current bar (its other row is dropped, like the NEXT line) and step 2
+ *      is retried;
+ *   5. nothing fits: the layout with Now at its floor or above that needs the
+ *      least height.
+ * Wider stages (tablet, desktop) keep the shipped ladder: Now >= 72 first,
+ * then, only if nothing fits, Now < 72.
+ */
+export function pickStageLayout<F extends { readonly px: number }>(o: {
+  readonly configs: readonly LadderConfig<F>[];
+  /** The stage's measured height; 0 = unknown. */
+  readonly heightPx: number;
+  /** With the height unknown: the largest Now drawn. */
+  readonly plainMaxPx: number;
+  readonly phone: boolean;
+  readonly cur: LadderLine | null;
+  readonly next: LadderLine | null;
+  /** The current line's row holding the current bar, when the line has two rows; null otherwise. */
+  readonly row: LadderLine | null;
+  /** Gap between the current and the next line. */
+  readonly gapPx: number;
+  readonly floorPx?: number;
+}): StagePick<F> {
+  const { configs, heightPx, phone, cur, next, row, gapPx } = o;
+  const first = configs[0];
+  if (!(heightPx > 0)) {
+    const plain = first.cands.find((c) => c.px <= o.plainMaxPx) ?? first.cands[first.cands.length - 1];
+    return { fit: plain, lines: next ? 'both' : 'current', squeeze: null, config: 0 };
+  }
+  const floor = phone ? nowFloorFor(configs, o.floorPx ?? NOW_FLOOR_PX) : (o.floorPx ?? NOW_FLOOR_PX);
+  const curH = cur?.h ?? 0;
+  const kC = cur?.k ?? 1;
+  const kN = next?.k ?? 1;
+  const heights = (lines: StageLines, sq: boolean): number => {
+    if (lines === 'row' && row) return sq ? Math.ceil(row.h * row.k) : row.h;
+    if (lines === 'both' && next) return sq ? Math.ceil(curH * kC + next.h * kN + gapPx) : curH + next.h + gapPx;
+    return sq ? Math.ceil(curH * kC) : curH;
+  };
+  const canSqueeze = (lines: StageLines): boolean =>
+    lines === 'row' ? !!row && row.k < 1 : lines === 'both' ? !(kC >= 1 && kN >= 1) : kC < 1;
+  const squeezeOf = (lines: StageLines): readonly [number, number] => (lines === 'row' ? [row!.k, 1] : [kC, lines === 'both' ? kN : 1]);
+  const sets: StageLines[] = ['both', 'current'];
+  if (phone && row) sets.push('row');
+  for (const big of phone ? [true] : [true, false])
+    for (const lines of sets) {
+      if (lines === 'both' && !next) continue;
+      for (let zi = 0; zi < configs.length; zi++) {
+        const z = configs[zi];
+        for (const sq of [false, true]) {
+          if (sq && !canSqueeze(lines)) continue;
+          const h = heights(lines, sq);
+          const f = z.cands.find((c) => (big ? c.px >= floor : c.px < floor) && z.need(c, h) <= heightPx);
+          if (f) return { fit: f, lines, squeeze: sq ? squeezeOf(lines) : null, config: zi };
+        }
+      }
+    }
+  // Nothing fits (a phone on its side, 400% zoom): the layout that needs the
+  // least height, so as little as possible goes past the stage. On a phone,
+  // Now keeps its floor even here.
+  const last: StageLines = phone && row ? 'row' : 'current';
+  const sq = canSqueeze(last);
+  const h = heights(last, sq);
+  let best: StagePick<F> | null = null;
+  let bestNeed = Infinity;
+  for (let zi = 0; zi < configs.length; zi++) {
+    const z = configs[zi];
+    for (const c of z.cands) {
+      if (phone && c.px < floor) continue;
+      const n = z.need(c, h);
+      if (n < bestNeed || (n === bestNeed && best && c.px > best.fit.px)) {
+        bestNeed = n;
+        best = { fit: c, lines: last, squeeze: sq ? squeezeOf(last) : null, config: zi };
+      }
+    }
+  }
+  return best ?? { fit: first.cands[0], lines: last, squeeze: sq ? squeezeOf(last) : null, config: 0 };
+}
+
+/**
+ * The cells of `box`'s row that holds `cell` (a two-row line), as a line of
+ * its own; null for a one-row line or a cell not in it.
+ */
+export function rowOfLine(line: PhoneLine, box: LineBox, cell: number): PhoneLine | null {
+  if (box.rows < 2) return null;
+  const at = box.cells.find((c) => c.cell === cell);
+  if (!at) return null;
+  const cells = box.cells.filter((c) => Math.abs(c.y - at.y) < 0.5).map((c) => c.cell);
+  return cells.length > 0 && cells.length < line.cells.length ? { cells, section: line.section } : null;
+}

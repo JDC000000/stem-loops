@@ -1018,14 +1018,16 @@ for (const { vp, name, bars: shape, mustScroll } of A03_CASES) {
 // render where neither the current bar nor the current chord changed, and (2)
 // stand back for a few seconds after the person scrolls the chord area, then
 // catch up. 667x375 with QA's stacked bars is a size where the area scrolls.
-// 667x320: the screen where these bars still overflow their box (since round 2
-// of the #333 review the current line squeezes before it scrolls; see A03_CASES).
-test('F-8 phone chords @ 667x320: no layout read on unchanged renders; a manual scroll pauses the follow, then it resumes', async () => {
+// 667x280: the screen where these bars still overflow their box (since round 2
+// of the #333 review the current line squeezes before it scrolls; see A03_CASES;
+// since 27C PR-14 a two-row line keeps only its current row before Now could
+// go under 72, so 667x320 no longer overflows at bar 7).
+test('F-8 phone chords @ 667x280: no layout read on unchanged renders; a manual scroll pauses the follow, then it resumes', async () => {
   const bars = Array.from({ length: 32 }, (_, k) => A03_BARS[k % 4]);
   const { payload, grid, beat } = synth(bars, 96);
   const degraded = { missing: ['other'] };
   const at = (k, off) => 0.5 + (k * 4 + off) * beat;
-  const { ctx, page, errors } = await open(browser, built, [667, 320], { pos: at(2, 2.5), grid, sections: [], payload, degraded });
+  const { ctx, page, errors } = await open(browser, built, [667, 280], { pos: at(2, 2.5), grid, sections: [], payload, degraded });
   const f = [];
   try {
     await moveTo(page, at(2, 2.5), null, degraded);
@@ -1077,12 +1079,12 @@ test('F-8 phone chords @ 667x320: no layout read on unchanged renders; a manual 
 
 // Review of #301 round 2, N5: a resize (a rotation) resets the F-8 follow, so the
 // next render re-checks even when the current bar and chord are unchanged.
-test('F-8 / N5 phone chords @ 667x320: a resize makes the next render re-follow the same bar', async () => {
+test('F-8 / N5 phone chords @ 667x280: a resize makes the next render re-follow the same bar', async () => {
   const bars = Array.from({ length: 32 }, (_, k) => A03_BARS[k % 4]);
   const { payload, grid, beat } = synth(bars, 96);
   const degraded = { missing: ['other'] };
   const at = (k, off) => 0.5 + (k * 4 + off) * beat;
-  const { ctx, page, errors } = await open(browser, built, [667, 320], { pos: at(6, 2.5), grid, sections: [], payload, degraded });
+  const { ctx, page, errors } = await open(browser, built, [667, 280], { pos: at(6, 2.5), grid, sections: [], payload, degraded });
   const f = [];
   const area = () => page.evaluate(() => {
     const a = document.querySelector('[data-testid="player-harmony-track"]');
@@ -1264,7 +1266,8 @@ for (const [stageH, full] of [[460, true], [420, false]]) for (const vp of [[390
 
 // Review of #333 round 2 (B-1r) and Jon (18:35 PT: "hold until it's
 // perfect"): the four target phones, 390x844, 360x800 and the small 375x667 /
-// 390x664, with #331 on screen
+// 390x664, and (27C PR-14, brand addendum v2.4 B3: Now >= 72 on EVERY phone)
+// the smallest, 320x568, with #331 on screen
 // (the stem pills, the 1-row section strip with its "+N more" cue, the
 // first-run "Tap to jump · hold to loop" line), no CSS override. Every 0.37 s
 // of each demo, both views: Now >= 72px at EVERY position, nothing clipped,
@@ -1277,7 +1280,7 @@ const SMALL_NEXT44_FLOOR = Object.fromEntries(
 );
 SMALL_NEXT44_FLOOR['lucky-ticket simple 390x664'] = 0.91;
 SMALL_NEXT44_FLOOR['offline simple 390x664'] = 0.93;
-for (const vp of [[390, 844], [360, 800], [375, 667], [390, 664]]) for (const mode of ['simple', 'detailed']) for (const slug of DEMO_SLUGS) {
+for (const vp of [[390, 844], [360, 800], [375, 667], [390, 664], [320, 568]]) for (const mode of ['simple', 'detailed']) for (const slug of DEMO_SLUGS) {
   test(`phone chords @ ${vp[0]}x${vp[1]} (pills, 1-row strip, first-run hint): ${slug}, ${mode}: Now >= 72 everywhere`, async () => {
     const D = JSON.parse(readFileSync(join(WEB, 'test/fixtures/demo-chords', `${slug}.json`), 'utf8'));
     const grid = { beatSec: 60 / D.bpm, anchorSec: D.sections[0].start_sec, measured: true };
@@ -1289,11 +1292,13 @@ for (const vp of [[390, 844], [360, 800], [375, 667], [390, 664]]) for (const mo
       const setup = await page.evaluate(() => ({
         pills: !!document.querySelector('[data-testid="part-pills"]'),
         hint: !!document.querySelector('[data-testid="section-first-hint"]'),
+        strip: !!document.querySelector('[data-testid="section-strip"]'),
         area: Math.round(document.querySelector('[data-testid="player-harmony-track"]').getBoundingClientRect().height),
         scroll: document.documentElement.scrollHeight - innerHeight,
       }));
       if (!setup.pills) f.push('the stem pills are not on screen: this case does not test the small-phone layout');
       if (!setup.hint) f.push('the first-run hint is not on screen');
+      if (!setup.strip) f.push('the section strip is not on screen');
       const now = [];
       const small = [];
       let nextHidden = 0;
@@ -1372,35 +1377,43 @@ for (const vp of [[320, 568], [360, 640], [375, 667]]) {
   });
 }
 
-// Review of #333 round 2 (S06, S13): where Now cannot reach 72px (a phone on
-// its side with the notice bar), the degrade order still holds: the NEXT line
-// is hidden before Now shrinks, and the bars never grow into spare height
-// while Now is under 72px. Not vacuous: Now must be under 72 somewhere.
+// Review of #333 round 2 (S06, S13), then brand addendum v2.4 B3 (27C PR-14):
+// a phone on its side with the notice bar is a phone, so Now keeps its 72px
+// floor at EVERY position. What gives instead, in order: the NEXT bar line,
+// then the rows of a two-row current line other than the one holding the
+// current bar (the chord area scrolls if even that cannot fit). Never the
+// NEXT line while the current line is cut to one row. Not vacuous: something
+// must be dropped somewhere.
 for (const vp of [[844, 390], [800, 360], [740, 360]]) {
-  test(`phone chords @ ${vp[0]}x${vp[1]}: Now < 72 => no next line and no grown bars`, async () => {
+  test(`phone chords @ ${vp[0]}x${vp[1]}: Now >= 72 everywhere; the NEXT line goes before the current line's other row`, async () => {
     const bars = Array.from({ length: 32 }, (_, k) => A03_BARS[k % 4]);
     const { payload, grid, beat } = synth(bars, 96);
     const degraded = { missing: ['other'] };
     const { ctx, page, errors } = await open(browser, built, vp, { pos: 1, grid, sections: [], payload, degraded });
     try {
       const f = [];
-      let under = 0;
+      let dropped = 0;
+      let rowOnly = 0;
+      const now = [];
       for (let k = 0; k < 32; k++) {
         const t = 0.5 + (k * 4 + 1.3) * beat;
         await moveTo(page, t);
         const m = await page.evaluate(measure);
         const g = await page.evaluate(() => ({
           next: !!document.querySelector('[data-testid="phone-line-next"]'),
-          scales: [...document.querySelectorAll('[data-testid="phone-line-current"], [data-testid="phone-line-next"]')].map((l) => Number(l.dataset.scale)),
+          rowOnly: document.querySelector('[data-testid="phone-line-current"]')?.dataset.rowOnly === 'true',
         }));
-        if (!m.now || m.now.fontPx >= 72) continue;
-        under++;
-        const ctxs = `${vp.join('x')} bar#${k} Now ${m.now.fontPx}px`;
-        if (g.next) f.push(`the NEXT line is shown while Now is ${m.now.fontPx}px @ ${ctxs}`);
-        for (const sc of g.scales) if (sc > 1.0001) f.push(`a bar line is grown x${sc} while Now is under 72px @ ${ctxs}`);
+        const ctxs = `${vp.join('x')} bar#${k}`;
+        if (!m.now) { f.push(`no Now @ ${ctxs}`); continue; }
+        now.push(m.now.fontPx);
+        if (m.now.fontPx < 72) f.push(`Now ${m.now.fontPx}px < 72 on a phone @ ${ctxs}`);
+        if (!m.now.inX || m.now.clippedBy.length) f.push(`Now clipped @ ${ctxs}`);
+        if (g.rowOnly && g.next) f.push(`the NEXT line is shown while the current line is cut to one row @ ${ctxs}`);
+        if (!g.next && k < 31) dropped++;
+        if (g.rowOnly) rowOnly++;
       }
-      if (under === 0) f.push('Now was never under 72px here: this case tests nothing');
-      if (process.env.CHORD_GATE_LOG) console.log(`DEGRADE ${vp.join('x')}: Now < 72 at ${under}/32`);
+      if (dropped === 0) f.push('the NEXT line was never dropped here: this case tests nothing');
+      if (process.env.CHORD_GATE_LOG) console.log(`DEGRADE ${vp.join('x')}: min Now ${Math.min(...now)}; NEXT line dropped at ${dropped}/31, current row only at ${rowOnly}/32`);
       assert.deepEqual(errors, []);
       fail(f);
     } finally {

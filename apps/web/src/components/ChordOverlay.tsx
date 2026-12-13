@@ -80,6 +80,10 @@ import {
   type CountdownState,
   countdownState,
   countdownText,
+  NOW_FLOOR_PX,
+  PHONE_STAGE_MAX_PX,
+  pickStageLayout,
+  rowOfLine,
 } from './ChordPhone.helpers.ts';
 import {
   type ChordAlternative,
@@ -1608,8 +1612,6 @@ const NEXT_PX = 44;
 const GROWN_NEXT_PX = 64;
 /** Next on a stage too short for a 44px one (a phone on its side). */
 const SHORT_NEXT_PX = 32;
-/** Now keeps at least this before the NEXT bar line, then smaller steps (v4.0 1.2). */
-const NOW_FLOOR_PX = 72;
 /** The stage's bar background: past, coming and current. */
 function phoneCellBg(current: boolean): string {
   return current ? 'var(--bg-selected, #222222)' : 'var(--bg-card, #161616)';
@@ -1627,9 +1629,11 @@ interface PhoneLineViewProps {
   onOpen: PhoneChordsProps['onOpen'];
   /** Vertical growth into spare stage height (1 = the laid-out size). Widths and fonts are untouched. */
   scale?: number;
+  /** The current line's row holding the current bar, drawn alone (a phone too short for the whole line beside a 72px Now). */
+  rowOnly?: boolean;
 }
 
-const PhoneLineView: FC<PhoneLineViewProps> = memo(function PhoneLineView({ model, runs, box, lineIndex, role, currentCell, activeIdx, positionSec, onOpen, scale = 1 }) {
+const PhoneLineView: FC<PhoneLineViewProps> = memo(function PhoneLineView({ model, runs, box, lineIndex, role, currentCell, activeIdx, positionSec, onOpen, scale = 1, rowOnly = false }) {
   const bars = model.mode === 'bars';
   const k = Number.isFinite(scale) && scale > 0 ? Math.max(MIN_LINE_SCALE, scale) : 1;
   return (
@@ -1638,6 +1642,7 @@ const PhoneLineView: FC<PhoneLineViewProps> = memo(function PhoneLineView({ mode
       data-line={lineIndex}
       data-rows={box.rows}
       data-scale={k.toFixed(3)}
+      data-row-only={rowOnly ? 'true' : undefined}
       style={{ position: 'relative', height: box.h * k }}
     >
       {box.cells.map((cb) => {
@@ -1854,13 +1859,14 @@ const PhoneChords: FC<PhoneChordsProps> = ({ runs, model, positionSec, activeIdx
   // and height that are left; it never shrinks Now.
   const grownNextPx = wide ? 2 * WIDE_NEXT_PX : GROWN_NEXT_PX;
   const curH = curBox?.h ?? 0;
-  const bothH = curH + (nextBox ? nextBox.h + LINE_GAP_PX : 0);
   const ladder = wide ? WIDE_NOW_SIZES : TALLER_NOW_SIZES;
   const nextLabelH = Math.ceil(13 * 1.3);
   // THE LADDER (review of #333, rounds 1 and 2). Now >= 72px comes first,
   // then the NEXT bar line, then Next's own size:
-  //   for Now >= 72, then (only if nothing fits) Now < 72:
-  //     with the NEXT line, then with the current line only:
+  //   for Now >= 72, then (only if nothing fits, and never on a phone
+  //   stage: brand addendum v2.4 B3, 27C PR-14) Now < 72:
+  //     with the NEXT line, then with the current line only (then, on a
+  //     phone, only the current line's row holding the current bar):
   //       Next 44px reserving its last-beat growth, then 44px not growing,
   //       then 32px (not wide stages);
   //         lines at full height, then squeezed x0.8 (a line holding a
@@ -1892,50 +1898,35 @@ const PhoneChords: FC<PhoneChordsProps> = ({ runs, model, positionSec, activeIdx
     const cands = nowFitCandidates(nowText, widthPx - 4, w, ladder);
     return { basePx, belowPx, need, cands };
   });
-  type Pick = { fit: NowFit; both: boolean; need: (f: NowFit, lines: number) => number; squeeze: [number, number] | null; basePx: number; belowPx: number };
-  const pickLayout = (): Pick => {
-    const first = sized[0];
-    if (!(heightPx > 0)) {
-      const plain = first.cands.find((c) => c.px <= (wide ? WIDE_NOW_SIZES[0] : NOW_PX)) ?? first.cands[first.cands.length - 1];
-      return { fit: plain, both: !!nextBox, need: first.need, squeeze: null, basePx: first.basePx, belowPx: first.belowPx };
-    }
-    const heights = (both: boolean, sq: boolean) =>
-      both
-        ? sq ? Math.ceil(curH * kC + (nextBox ? nextBox.h * kN + LINE_GAP_PX : 0)) : bothH
-        : sq ? Math.ceil(curH * kC) : curH;
-    for (const big of [true, false])
-      for (const both of [true, false]) {
-        if (both && !nextBox) continue;
-        for (const z of sized)
-          for (const sq of [false, true]) {
-            if (sq && (both ? kC >= 1 && kN >= 1 : kC >= 1)) continue;
-            const h = heights(both, sq);
-            const f = z.cands.find((c) => (big ? c.px >= NOW_FLOOR_PX : c.px < NOW_FLOOR_PX) && z.need(c, h) <= heightPx);
-            if (f) return { fit: f, both, need: z.need, squeeze: sq ? [kC, both ? kN : 1] : null, basePx: z.basePx, belowPx: z.belowPx };
-          }
-      }
-    // Nothing fits (a phone on its side, 400% zoom): the layout that needs the
-    // least height, so as little as possible goes past the stage.
-    let best: Pick | null = null;
-    let bestNeed = Infinity;
-    const h = heights(false, kC < 1);
-    for (const z of sized)
-      for (const c of z.cands) {
-        const n = z.need(c, h);
-        if (n < bestNeed || (n === bestNeed && best && c.px > best.fit.px)) {
-          bestNeed = n;
-          best = { fit: c, both: false, need: z.need, squeeze: kC < 1 ? [kC, 1] : null, basePx: z.basePx, belowPx: z.belowPx };
-        }
-      }
-    return best!;
-  };
-  const picked = pickLayout();
-  const nextPx = picked.basePx;
-  const belowPx = picked.belowPx;
+  // The ladder itself is pure (ChordPhone.helpers pickStageLayout, unit
+  // tested). On a PHONE stage Now never goes below its 72px floor (brand
+  // addendum v2.4 B3): when even the current line alone cannot fit beside a
+  // 72px Now (a 320x568 phone with the pills, the strip and the hint), a
+  // two-row current line shows only the row holding the current bar, and
+  // last of all the layout that needs the least height keeps Now at 72.
+  const phone = widthPx < PHONE_STAGE_MAX_PX;
+  // Before the first bar (cur -1) the line shown is the first: its first bar is the one coming.
+  const rowCell = cur >= 0 ? cur : (model.lines[line]?.cells[0] ?? -1);
+  const rowLine = phone && curBox && model.lines[line] ? rowOfLine(model.lines[line], curBox, rowCell) : null;
+  const rowBox = rowLine ? layoutLine(model, runs, rowLine, widthPx, activeIdx) : null;
+  const picked = pickStageLayout({
+    configs: sized,
+    heightPx,
+    plainMaxPx: wide ? WIDE_NOW_SIZES[0] : NOW_PX,
+    phone,
+    cur: curBox ? { h: curH, k: kC } : null,
+    next: nextBox ? { h: nextBox.h, k: kN } : null,
+    row: rowBox ? { h: rowBox.h, k: minScale(rowBox) } : null,
+    gapPx: LINE_GAP_PX,
+  });
+  const z = sized[picked.config];
+  const nextPx = z.basePx;
+  const belowPx = z.belowPx;
   const fit = picked.fit;
-  const showNext = picked.both;
-  const need = picked.need;
-  const linesH = showNext ? bothH : curH;
+  const showNext = picked.lines === 'both';
+  const curShown = picked.lines === 'row' ? rowBox : curBox;
+  const need = z.need;
+  const linesH = (curShown?.h ?? 0) + (showNext && nextBox ? nextBox.h + LINE_GAP_PX : 0);
   // How far Next may grow WITHOUT moving anything or touching Now: its column
   // keeps one fixed height on every beat (the bars below never jump); beside
   // Now it gets the width Now left and stays inside Now's own height; below
@@ -1953,7 +1944,7 @@ const PhoneChords: FC<PhoneChordsProps> = ({ runs, model, positionSec, activeIdx
   const nextNowPx = cd.lastBeat ? nextGrowPx : nextPx;
   const sq = picked.squeeze;
   // Spare height grows the bars only once Now has its 72px (it is Now's first).
-  const lineScale = sq || fit.px < NOW_FLOOR_PX ? 1 : growScale(heightPx > 0 ? heightPx - need(fit, linesH) : 0, curBox, showNext ? nextBox : null);
+  const lineScale = sq || fit.px < NOW_FLOOR_PX ? 1 : growScale(heightPx > 0 ? heightPx - need(fit, linesH) : 0, curShown, showNext ? nextBox : null);
 
   // The Mix sheet header reads these. Fired on a CHANGE of name, never per frame.
   const nowSpoken = nowRun ? spokenSymbol(nowRun) : '';
@@ -2061,8 +2052,8 @@ const PhoneChords: FC<PhoneChordsProps> = ({ runs, model, positionSec, activeIdx
         </div>
       ) : null}
       <div style={{ display: 'flex', flexDirection: 'column', gap: LINE_GAP_PX, marginTop: 'auto' }}>
-        {curBox ? (
-          <PhoneLineView model={model} runs={runs} box={curBox} lineIndex={line} role="current" currentCell={cur} activeIdx={activeIdx} positionSec={positionSec} onOpen={onOpen} scale={sq ? sq[0] : lineScale} />
+        {curShown ? (
+          <PhoneLineView model={model} runs={runs} box={curShown} lineIndex={line} rowOnly={picked.lines === 'row'} role="current" currentCell={cur} activeIdx={activeIdx} positionSec={positionSec} onOpen={onOpen} scale={sq ? sq[0] : lineScale} />
         ) : null}
         {nextBox && showNext ? (
           <PhoneLineView model={model} runs={runs} box={nextBox} lineIndex={next} role="next" currentCell={-1} activeIdx={-1} positionSec={null} onOpen={onOpen} scale={sq ? sq[1] : lineScale} />

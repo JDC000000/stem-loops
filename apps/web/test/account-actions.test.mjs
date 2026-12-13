@@ -372,6 +372,14 @@ const ACCOUNT_KEYS_801 = [
   ['sl.play.partNames.v1:job-a', '{"0":"Verse"}'],
   ['sl.play.partNames.v1:job-b', '{"12000":"Solo"}'],
   ['sl.play.partNames.v1:job-c', '{"0":"Intro"}'],
+  // #889: per-song speed/transpose, link in-flight marks and the claim token.
+  ['sl.play.speed.v1.job-a', '0.75'],
+  ['sl.play.speed.v1.job-b', '0.9'],
+  ['sl.play.transpose.v1.job-a', '2'],
+  ['sl.play.transpose.v1.job-b', '-1'],
+  ['sl.linkStart:https://www.youtube.com/watch?v=aaaaaaaaaaa', '1700000000000'],
+  ['sl.linkStart:https://www.youtube.com/watch?v=bbbbbbbbbbb', '1700000000001'],
+  ['sl.pendingLink.claim', 'tok@1700000000000'],
 ];
 const BYSTANDERS_801 = [
   ['sl.theme', 'dark'],
@@ -381,6 +389,16 @@ const BYSTANDERS_801 = [
   // RETRO861 N1: keys match case-sensitively; a case-variant of either key is not ours.
   ['SL.PLAY.PARTNAMES.V1:job-a', '1'],
   ['SL-LAST-OPENED', '1'],
+  // #889: near-misses of the new prefixes (no trailing separator, wrong version, case, other prefix).
+  ['sl.play.speed.v1', '1'],
+  ['sl.play.speed.v2.job-a', '1'],
+  ['SL.PLAY.SPEED.V1.job-a', '1'],
+  ['sl.play.transpose.v1', '1'],
+  ['x.sl.play.transpose.v1.job-a', '1'],
+  ['SL.LINKSTART:https://www.youtube.com/watch?v=aaaaaaaaaaa', '1'],
+  ['x:sl.linkStart:u', '1'],
+  ['sl.pendingLink.claim2', '1'],
+  ['sl.pendingLinkX', '1'],
 ];
 
 async function renderActions() {
@@ -666,4 +684,20 @@ test('DeleteAccountForm (#659): it uses the shared forgetLocalUserState, the one
   assert.ok(form.includes(lib) && actions.includes(lib), 'both must import the same module');
   assert.match(form, /\bforgetLocalUserState\(\)/);
   assert.doesNotMatch(form, /clearBufferedEdits|clearPendingLink/, 'a partial clear crept back into the delete form');
+});
+
+// #889: forget-local-state duplicates the per-song key prefixes (it must not import the audio
+// engine); pin them to the originals so a rename there cannot silently leave keys behind.
+test('forget-local-state (#889): the duplicated per-job prefixes equal the originals', () => {
+  const read = (f) => readFileSync(join(WEB, f), 'utf8');
+  const speed = read('src/lib/play/stretch.ts').match(/export const SPEED_KEY_PREFIX = '([^']+)'/)?.[1];
+  const transpose = read('src/lib/play/transpose.ts').match(/export const TRANSPOSE_KEY_PREFIX = '([^']+)'/)?.[1];
+  const inFlight = read('src/lib/pending-link.ts').match(/export const IN_FLIGHT_PREFIX = '([^']+)'/)?.[1];
+  const claim = read('src/lib/pending-link.ts').match(/export const CLAIM_KEY = `\$\{PENDING_LINK_KEY\}(\.claim)`/)?.[1];
+  const dup = read('src/lib/forget-local-state.ts').match(/PER_JOB_PLAY_KEY_PREFIXES = \[([^\]]*)\]/)?.[1];
+  assert.ok(speed && transpose && inFlight && claim && dup, 'a constant moved: update this pin');
+  assert.deepEqual([...dup.matchAll(/'([^']+)'/g)].map((m) => m[1]), [speed, transpose]);
+  assert.equal(inFlight, 'sl.linkStart:');
+  assert.equal(claim, '.claim');
+  assert.ok(ACCOUNT_KEYS_801.some(([k]) => k.startsWith(speed)) && ACCOUNT_KEYS_801.some(([k]) => k.startsWith(transpose)));
 });

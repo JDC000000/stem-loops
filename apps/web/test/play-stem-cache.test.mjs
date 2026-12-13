@@ -61,6 +61,7 @@ class FakeCache {
   }
   async delete(k) {
     this.storage.ops.push(['delete', this.abs(k)]);
+    if (this.storage.hang.has('delete')) return NEVER();
     return this.entries.delete(this.abs(k));
   }
   async keys() {
@@ -77,7 +78,7 @@ class FakeCacheStorage {
     this.putError = opts.putError ?? null;
     this.matchError = opts.matchError ?? null;
     this.putDelayMs = opts.putDelayMs ?? 0;
-    /** Cache API calls that never settle: any of 'open', 'match', 'put', 'keys'. */
+    /** Cache API calls that never settle: any of 'open', 'match', 'put', 'keys', 'delete'. */
     this.hang = new Set(opts.hang ?? []);
   }
   async open(name) {
@@ -784,6 +785,19 @@ for (const op of ['open', 'match', 'put', 'keys']) {
   });
 }
 
+test('stalled storage: a corrupt entry whose delete() never settles is still a miss, and the load completes as today', async () => {
+  const storage = new FakeCacheStorage();
+  await load(JOB, makeFetch(), storage, 'u-aaaa');
+  storage.cache.entries.set(`https://app.test${STEM_CACHE_PREFIX}/u-aaaa/${JOB}/bass`, { body: new Uint8Array(3), headers: [['x-sl-size', '1000']] });
+  storage.hang.add('delete');
+  const f = makeFetch();
+  const got = await within(outcome(() => load(JOB, f, storage, 'u-aaaa', { cache: FAST })), 1500);
+  const want = await outcome(() => loadStems(JOB, { fetch: makeFetch().fn, retryBaseMs: 1 }));
+  assert.notEqual(got, 'HUNG', 'a hung delete of a corrupt entry hung the load');
+  assert.deepEqual(got, want);
+  assert.deepEqual(f.calls.stems, ['bass']);
+});
+
 test('stalled storage on a cold cache: a put() that never settles does not hold the load', async () => {
   const storage = new FakeCacheStorage({ hang: ['put'] });
   const f = makeFetch();
@@ -974,10 +988,11 @@ test('purgeStemCacheExcept: drops the viewer\'s cached jobs the library no longe
 test('purgeStemCacheExcept: another scope is untouched; no scope, flag off or no Cache API does nothing', async () => {
   const storage = new FakeCacheStorage();
   await load(jobN(1), makeFetch({ job: jobN(1) }), storage, 'u-aaaa');
+  await loadStems(jobN(70), { fetch: makeFetch({ job: jobN(70) }).fn, retryBaseMs: 1, cache: demoCfg(storage, 'u-aaaa') });
   await purgeStemCacheExcept([], cfg(storage, 'u-bbbb'));
-  assert.equal(storage.stemKeys().length, 6, 'another viewer\'s list purged u-aaaa');
+  assert.equal(storage.stemKeys().length, 12, 'another viewer\'s list purged u-aaaa or demo');
   for (const c of [cfg(storage, null), cfg(storage, DEMO_SCOPE), cfg(storage, 'u-aaaa', { enabled: false }), { caches: null, scope: () => 'u-aaaa' }]) {
     await purgeStemCacheExcept([], c);
   }
-  assert.equal(storage.stemKeys().length, 6);
+  assert.equal(storage.stemKeys().length, 12, 'a demo, missing or disabled scope purged something');
 });

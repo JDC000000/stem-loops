@@ -93,7 +93,11 @@ export default async function run() {
     // stems exist, one fails to load (lib/play/load-stems.ts: a 404 is `missing`, never thrown).
     // `other` is the stem the mock's `five` output drops. Uses the brake job (done, 6 stems).
     // A route also disables Chromium's HTTP cache, so the reload really re-fetches.
+    // Q2: the brake job reached the player above, so the on-device stem cache (lib/play/
+    // stem-cache.ts) holds all six of its stems and would correctly serve `other` without a GET.
+    // This step is about a stem that fails to LOAD, so it starts from an empty stem cache.
     const otherOpus = (u) => u.pathname.endsWith(`/${jid}/_stems/play/other.opus`);
+    await page.evaluate(() => globalThis.caches?.delete('sl-stems-v1'));
     await page.route(otherOpus, (r) => r.fulfill({ status: 404, contentType: 'text/plain', body: '' }));
     await page.goto(`/jobs/${jid}`);
     const dReady = await page.locator('[data-testid="player"][data-phase="ready"]').waitFor({ timeout: 60_000 }).then(() => true, () => false);
@@ -102,6 +106,20 @@ export default async function run() {
     j.check('degraded (one stem fails to load): player loads, says a stem is missing, 5 faders live', dReady && /not available for this song/.test(degraded) && chans === 5, `ready=${dReady} live faders=${chans} notice="${degraded}"`);
     await j.shot(page, 'degraded-stem-load-404');
     await page.unroute(otherOpus);
+
+    // ── Q2 stem cache: a repeat open downloads only the stem that is not cached ──
+    // The degraded load above stored the five stems it got (never the 404). Opening the song
+    // again still fetches the manifest, reads those five from the device, and GETs only `other`.
+    const stemGets = [];
+    const onStemGet = (req) => {
+      const m = /\/_stems\/play\/([a-z]+)\.opus$/.exec(new URL(req.url()).pathname);
+      if (m) stemGets.push(m[1]);
+    };
+    page.on('request', onStemGet);
+    await page.goto(`/jobs/${jid}`);
+    const rReady = await page.locator('[data-testid="player"][data-phase="ready"]').waitFor({ timeout: 60_000 }).then(() => true, () => false);
+    page.off('request', onStemGet);
+    j.check('repeat open (Q2 stem cache): only the stem missing from the device is downloaded', rReady && stemGets.join(',') === 'other', `ready=${rReady} stem GETs=${stemGets.join(',') || 'none'}`);
 
     // ── partial: provider returns 5 of 6 stems → FAILED, credit back once ───
     // #490: fewer than six playable stems fails the job UPLOAD_FAILED (failure_reason

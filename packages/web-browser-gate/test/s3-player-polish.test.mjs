@@ -982,22 +982,25 @@ test('R03.2 P2-07 @ 390x664: "Chords ready" only while chord names are drawn on 
   if (f.length) assert.fail(`GATE-FAIL ${f.length}:\n  ${f.join('\n  ')}`);
 });
 
-// ── 27C PR-2 R5 (Jon 12-13): the phone title wraps to at most 2 lines, at >= 390 only ─────────
-// Phones 390+ wide: the h1 is a 2-line clamp (ellipsis only after line 2). 320 and 375 keep the
-// one-line cut (a second line there costs Now a size step); desktop stays one line. HARD
-// constraint: Now (the current chord) is no smaller than at e387e32 at any of these phones, with a
-// short, a long and a very long title, in three Now states, and the transport stays fully on
-// screen (brand addendum v2.4 B3: Now >= 72px; no PR makes Now smaller).
+// ── 27C PR-2 R6 (Jon 12-13, FINAL): the title is ONE line at every width, no clamp ───────────
+// The h1 is one line cut with an ellipsis on every phone, in landscape and on desktop (as at
+// e387e32); the full title is reachable on touch in Song info (below). HARD constraint: Now (the
+// current chord) is EQUAL to its size at e387e32 at every phone here, with a short, a long and a
+// very long title, in three Now states, and the transport stays fully on screen (brand addendum
+// v2.4 B3: Now >= 72px; no PR makes Now smaller; the R5 2-line clamp cost Now a size step).
 const DREAMS = 'Fleetwood Mac - Dreams';
 const STAIRWAY = 'Led Zeppelin - Stairway to Heaven (Remastered)';
-// Now's font-size at e387e32 (one-line title everywhere), measured in this gate's Chromium with
-// this file's R5 cases run against a `git archive e387e32` copy (CHORD_GATE_SRC). The title does
-// not change Now there (one line for every title), so one number per viewport and state.
+// Now's font-size at e387e32, measured in this gate's Chromium by running these R6 cases against
+// a `git archive e387e32` copy of apps/web (CHORD_GATE_SRC=<copy>, R6 Jon 12-13; they pass there
+// unchanged). The title is one line for every title there and here, so one number per viewport
+// and state. F♯m7 at 320x568 is 56px (below the 72px floor): pre-existing, #924 closed, design debt.
 const NOW_E387 = {
   '320x568': { 'F♯m7': 56, C: 96, loading: 120 },
   '375x667': { 'F♯m7': 72, C: 120, loading: 120 },
   '390x844': { 'F♯m7': 96, C: 120, loading: 120 },
   '390x664': { 'F♯m7': 72, C: 120, loading: 120 },
+  '390x720': { 'F♯m7': 96, C: 120, loading: 120 },
+  '412x664': { 'F♯m7': 72, C: 120, loading: 120 },
   '412x915': { 'F♯m7': 120, C: 120, loading: 120 },
 };
 const TITLE_M = () => {
@@ -1013,7 +1016,7 @@ const TITLE_M = () => {
   return {
     text: h1.textContent, attr: h1.getAttribute('title'),
     clientH: h1.clientHeight, scrollH: h1.scrollHeight, clientW: h1.clientWidth, scrollW: h1.scrollWidth,
-    lineH, fontPx: Number.parseFloat(c.fontSize), whiteSpace: c.whiteSpace, clamp: c.webkitLineClamp,
+    lineH, fontPx: Number.parseFloat(c.fontSize), whiteSpace: c.whiteSpace, clamp: c.webkitLineClamp, overflowX: c.overflowX, textOverflow: c.textOverflow,
     nowPx: now ? Number.parseFloat(getComputedStyle(now).fontSize) : 0, nowText: now ? now.textContent : null,
     headH: document.querySelector('header').getBoundingClientRect().height,
     transport: box(document.querySelector('[data-testid="transport"]')),
@@ -1023,22 +1026,25 @@ const TITLE_M = () => {
     hscroll: document.querySelector('[data-testid="player"]').scrollWidth - innerWidth,
   };
 };
-const R5_PHONES = [[320, 568], [375, 667], [390, 844], [390, 664], [412, 915]];
+// The one-line cut, drawn: nowrap, no clamp, ellipsis, one line tall, nothing below line 1.
+const oneLine = (m, t, f) => {
+  if (m.whiteSpace !== 'nowrap' || m.clamp !== 'none' || m.textOverflow !== 'ellipsis' || m.overflowX !== 'hidden') f.push(`${t}: not the one-line cut (white-space ${m.whiteSpace}, line-clamp ${m.clamp}, text-overflow ${m.textOverflow}, overflow ${m.overflowX})`);
+  if (m.clientH > m.lineH + 0.5 || m.scrollH > m.clientH + 0.5) f.push(`${t}: the title is ${m.clientH}/${m.scrollH}px tall, more than one ${m.lineH}px line`);
+};
+const R6_PHONES = [[320, 568], [375, 667], [390, 844], [390, 664], [390, 720], [412, 664], [412, 915]];
 // Now in three states: a wide chord ("F♯m7" at 0:10), a one-letter chord ("C" at 0:00.5, the
 // largest Now a song shows) and the loading placeholder "—" (with the real 27A counts, "(2 of 6)").
-const R5_STATES = [
+const R6_STATES = [
   { name: 'F♯m7', now: 'F♯m7', opts: { pos: 10 } },
   { name: 'C', now: 'C', opts: { pos: 0.5 } },
   { name: 'loading', now: '—', opts: { loading: true, counts: { loaded: 2, total: 6 } } },
 ];
-const R5_ROWS = [];
-for (const vp of R5_PHONES) {
-  const two = vp[0] >= 390;
-  test(`27C PR-2 R5 title @ ${vp[0]}x${vp[1]}: ${two ? `at most 2 lines, "${DREAMS}" whole, a long title clamped at 2` : 'one line, cut with an ellipsis'}; Now no smaller than at e387e32; transport on screen`, async () => {
+for (const vp of R6_PHONES) {
+  test(`27C PR-2 R6 title @ ${vp[0]}x${vp[1]}: one line, cut with an ellipsis, for every title; Now EQUAL to e387e32; transport on screen`, async () => {
     assert.ok(browser && built, 'setup test did not run or failed');
     const tag = vp.join('x');
     const f = [];
-    for (const title of [DREAMS, STAIRWAY, LONG_TITLE]) for (const st of R5_STATES) {
+    for (const title of [DREAMS, STAIRWAY, LONG_TITLE]) for (const st of R6_STATES) {
       const { ctx, page, errors } = await open(browser, built, vp, { hintSeen: true, title, ...st.opts });
       try {
         await page.waitForSelector('[data-testid="playhead-now-name"]', { timeout: 15000 });
@@ -1049,26 +1055,13 @@ for (const vp of R5_PHONES) {
         const m = await page.evaluate(TITLE_M);
         const t = `${tag} "${title}" ${st.name}`;
         if (m.nowText !== st.now) f.push(`${t}: Now shows "${m.nowText}", not "${st.now}"`);
-        const lines = Math.round(m.clientH / m.lineH);
         if (m.text !== title || m.attr !== title) f.push(`${t}: the h1 does not carry the full title (text "${m.text}", title "${m.attr}")`);
         if (m.fontPx !== 22) f.push(`${t}: the title is ${m.fontPx}px, not 22`);
-        if (m.scrollW > m.clientW) {
-          // Sideways overflow is the one-line cut: allowed only below 390.
-          if (two) f.push(`${t}: the title overflows sideways (${m.clientW}/${m.scrollW}px) at >= 390`);
-        }
-        if (two) {
-          if (m.whiteSpace !== 'normal' || m.clamp !== '2') f.push(`${t}: not the 2-line clamp (white-space ${m.whiteSpace}, line-clamp ${m.clamp})`);
-          if (m.clientH > 2 * m.lineH + 0.5) f.push(`${t}: the title is ${m.clientH}px tall, more than 2 lines of ${m.lineH}px`);
-          if (title === DREAMS && (m.scrollH > m.clientH || lines !== 1)) f.push(`${t}: "${DREAMS}" is not whole on one line (${lines} lines, ${m.clientH}/${m.scrollH}px)`);
-          if (title === LONG_TITLE && !(lines === 2 && m.scrollH > m.clientH)) f.push(`${t}: a title longer than 2 lines is not clamped at 2 (${lines} lines, ${m.clientH}/${m.scrollH}px)`);
-        } else {
-          if (m.whiteSpace !== 'nowrap' || m.clamp !== 'none') f.push(`${t}: not the one-line cut (white-space ${m.whiteSpace}, line-clamp ${m.clamp})`);
-          if (m.clientH > m.lineH + 0.5) f.push(`${t}: the title is ${m.clientH}px tall, more than one ${m.lineH}px line`);
-          if (title === LONG_TITLE && !(m.scrollW > m.clientW)) f.push(`${t}: the long title is not cut on one line (${m.clientW}/${m.scrollW}px)`);
-        }
+        oneLine(m, t, f);
+        if (title === LONG_TITLE && !(m.scrollW > m.clientW)) f.push(`${t}: the 69-char title is not cut (${m.clientW}/${m.scrollW}px), so this case does not test the cut`);
         const was = NOW_E387[tag]?.[st.name];
-        if (!(was > 0)) f.push(`${t}: no e387e32 Now size recorded`);
-        else if (m.nowPx < was) f.push(`${t}: Now is ${m.nowPx}px, smaller than at e387e32 (${was}px)`);
+        if (!(was > 0)) f.push(`${t}: no e387e32 Now size recorded (measured ${m.nowPx}px)`);
+        else if (m.nowPx !== was) f.push(`${t}: Now is ${m.nowPx}px, not ${was}px as at e387e32`);
         // The transport (seek, times, restart, Play, Loop) is wholly on screen, with no scroll.
         // While the stems load nothing is playable, so there is no transport (at e387e32 too):
         // there only the no-scroll check applies.
@@ -1083,8 +1076,7 @@ for (const vp of R5_PHONES) {
         if (m.vscroll > 0) f.push(`${t}: the player scrolls by ${m.vscroll}px`);
         if (m.hscroll > 0) f.push(`${t}: the player scrolls sideways by ${m.hscroll}px`);
         if (errors.length) f.push(`${t}: page errors ${errors.join(' | ')}`);
-        R5_ROWS.push({ vp: tag, title, state: st.name, lines, nowPx: m.nowPx, was, headH: m.headH, transportBottom: Math.round(m.transport?.bottom ?? -1), innerH: m.innerH });
-        console.log(`# R5 ${t}: ${lines} line(s) ${m.clientH}/${m.scrollH}px, header ${m.headH}px, Now ${m.nowPx}px "${m.nowText}" (e387e32 ${was ?? '?'}px), transport bottom ${Math.round(m.transport?.bottom ?? -1)}/${m.innerH}`);
+        console.log(`# R6 ${t}: ${m.clientH}/${m.scrollH}px tall, ${m.clientW}/${m.scrollW}px wide, header ${m.headH}px, Now ${m.nowPx}px "${m.nowText}" (e387e32 ${was ?? '?'}px), transport bottom ${Math.round(m.transport?.bottom ?? -1)}/${m.innerH}`);
       } finally {
         await ctx.close();
       }
@@ -1093,17 +1085,16 @@ for (const vp of R5_PHONES) {
   });
 }
 
-// Desktop keeps the one-line cut: the 69-char title is one line with an ellipsis, not two.
+// Desktop keeps the one-line cut too: the 69-char title is one line with an ellipsis.
 for (const vp of [[1280, 800], [1024, 768]]) {
-  test(`27C PR-2 R5 title @ ${vp[0]}x${vp[1]}: desktop stays one line, cut with an ellipsis`, async () => {
+  test(`27C PR-2 R6 title @ ${vp[0]}x${vp[1]}: desktop is one line, cut with an ellipsis`, async () => {
     assert.ok(browser && built, 'setup test did not run or failed');
     const { ctx, page, errors } = await open(browser, built, vp, { hintSeen: true, title: LONG_TITLE });
     try {
       const m = await page.evaluate(TITLE_M);
       const tag = `${vp.join('x')} long title`;
       const f = [];
-      if (m.whiteSpace !== 'nowrap' || m.clamp !== 'none') f.push(`${tag}: white-space ${m.whiteSpace}, line-clamp ${m.clamp}`);
-      if (m.clientH > m.lineH + 0.5) f.push(`${tag}: the title is ${m.clientH}px tall, more than one ${m.lineH}px line`);
+      oneLine(m, tag, f);
       if (!(m.scrollW > m.clientW)) f.push(`${tag}: the title is not cut on one line (${m.clientW}/${m.scrollW}px), so this case does not test the cut`);
       if (m.attr !== LONG_TITLE) f.push(`${tag}: title attribute "${m.attr}"`);
       if (errors.length) f.push(`${tag}: page errors ${errors.join(' | ')}`);
@@ -1115,9 +1106,9 @@ for (const vp of [[1280, 800], [1024, 768]]) {
 }
 
 // Jon 12-13 (2): a cut title is reachable on touch. ⋯ -> Song info shows the WHOLE title, wrapped,
-// never cut, inside the screen, at 320 (one-line cut) and 390 (two-line clamp).
+// never cut, inside the screen, at 320 and 390 (the header cuts it on one line at both).
 for (const vp of [[320, 568], [390, 664]]) {
-  test(`27C PR-2 R5 Song info @ ${vp[0]}x${vp[1]}: a cut header title is shown whole in Song info`, async () => {
+  test(`27C PR-2 R6 Song info @ ${vp[0]}x${vp[1]}: a cut header title is shown whole in Song info`, async () => {
     assert.ok(browser && built, 'setup test did not run or failed');
     const f = [];
     for (const title of [STAIRWAY, LONG_TITLE]) {
@@ -1168,10 +1159,18 @@ const SUB_M = () => {
   const r = (el) => { const b = el.getBoundingClientRect(); return { top: b.top, bottom: b.bottom, left: b.left, right: b.right, w: b.width, h: b.height, sw: el.scrollWidth, cw: el.clientWidth }; };
   const inset = sub ? Number.parseFloat((getComputedStyle(sub).clipPath.match(/inset\(([^)]*)\)/)?.[1] ?? '0').split(/\s+/)[3] ?? '0') || 0 : 0;
   const artist = sub ? [...sub.children].find((c) => c.textContent === window.__opts.artist) : null;
+  // The painted text of an item: its text nodes, minus visually hidden ones (the ".sr"
+  // "Detected: " prefix is a 1x1, clip rect(0 0 0 0) box at margin -1px: read aloud, never painted).
+  const hidden = (e) => { for (; e; e = e.parentElement) { const c = getComputedStyle(e); if (c.clip === 'rect(0px, 0px, 0px, 0px)' || c.display === 'none' || c.visibility === 'hidden') return true; } return false; };
   const textBox = (el) => {
-    const rg = document.createRange();
-    rg.selectNodeContents(el);
-    const rs = [...rg.getClientRects()].filter((x) => x.width > 0);
+    const rs = [];
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      if (!n.data.trim() || hidden(n.parentElement)) continue;
+      const rg = document.createRange();
+      rg.selectNodeContents(n);
+      rs.push(...[...rg.getClientRects()].filter((x) => x.width > 0));
+    }
     return rs.length ? { left: Math.min(...rs.map((x) => x.left)), right: Math.max(...rs.map((x) => x.right)), top: Math.min(...rs.map((x) => x.top)), bottom: Math.max(...rs.map((x) => x.bottom)) } : null;
   };
   const facts = q('[data-testid="player-facts"]');
@@ -1180,7 +1179,7 @@ const SUB_M = () => {
     h1: r(q('[data-testid="player-title"]')),
     sub: sub ? r(sub) : null, inset,
     facts: facts ? { ...r(facts), text: facts.textContent, ink: textBox(facts) } : null,
-    artist: artist ? { ...r(artist), ink: textBox(artist) } : null,
+    artist: artist ? { ...r(artist), ink: textBox(artist), ov: getComputedStyle(artist).textOverflow, lineW: sub.getBoundingClientRect().width } : null,
     badge: badge ? { ...r(badge), ink: textBox(badge) } : null,
     w: innerWidth,
     hscroll: q('[data-testid="player"]').scrollWidth - innerWidth,
@@ -1211,8 +1210,16 @@ for (const vp of [[320, 568], [375, 667], [390, 664], [412, 915], [1280, 800]]) 
           if (n !== 'artist' && b.sw > b.cw + 0.5) f.push(`${t}: ${n} is cut (${b.cw}/${b.sw}px)`);
           if (b.top < m.h1.bottom - 0.5 && b.left < m.h1.right - 0.5 && b.right > m.h1.left + 0.5) f.push(`${t}: ${n} overlaps the title`);
         }
-        // The artist here fits a line of its own, so it is whole (QA-05: never squeezed to "T…").
-        if (m.artist.sw > m.artist.cw + 0.5) f.push(`${t}: the artist is cut (${m.artist.cw}/${m.artist.sw}px)`);
+        // QA-05: the artist is never squeezed to "T…". If its full width fits the line it is
+        // whole; only a name wider than the whole line is cut, with an ellipsis, at the line's
+        // full width (at 320 "The Extraordinarily Long Named Band" is 244px on a 226px line).
+        // (Widths include the artist's 10px left space, so they compare with .sub's whole box.)
+        if (m.artist.sw <= m.artist.lineW + 0.5) {
+          if (m.artist.sw > m.artist.cw + 0.5) f.push(`${t}: the artist fits the ${m.artist.lineW.toFixed(1)}px line but is cut (${m.artist.cw}/${m.artist.sw}px)`);
+        } else {
+          if (m.artist.ov !== 'ellipsis') f.push(`${t}: an artist wider than the line is cut without an ellipsis`);
+          if (m.artist.w < m.artist.lineW - 0.5) f.push(`${t}: an artist wider than the line is squeezed to ${m.artist.w.toFixed(1)}px of a ${m.artist.lineW.toFixed(1)}px line`);
+        }
         for (let i = 0; i < items.length; i++) for (let j = i + 1; j < items.length; j++) {
           const [na, a] = items[i];
           const [nb, b] = items[j];

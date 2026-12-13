@@ -1122,13 +1122,12 @@ export function PlayerScreen(props: ScreenProps) {
           </button>
         </div>
         <div className={styles.sheetBody}>
-          {/* 27C PR-2 R5 (Jon 12-13): the song's FULL title first. The header cuts a long
-              title with an ellipsis (one line at 320/375 and on desktop, two lines on phones
-              >= 390), and a `title` tooltip is not reachable on touch, so the whole title is
-              here, never cut. Then design D14 (audit #5): line 1, always: the detected-facts
+          {/* 27C PR-2 R6 (Jon 12-13): the song's FULL title first. The header cuts a long
+              title with an ellipsis (one line at every width), and a `title` tooltip is not
+              reachable on touch, so the whole title is here, never cut. Then design D14 (audit #5): line 1, always: the detected-facts
               caveat (+ the light-audio clause on the light path); line 2, only for a trimmed
               song: the trim note. BPM/key are in the header right above, not repeated. */}
-          <p className={`${styles.info} ${styles.infoTitle}`} data-testid="song-info-title">
+          <p className={`${styles.info} ${styles.infoSongTitle}`} data-testid="song-info-title">
             {songTitle}
           </p>
           <p className={styles.info} data-testid="song-info-detected">

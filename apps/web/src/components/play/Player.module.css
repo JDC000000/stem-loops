@@ -79,8 +79,8 @@
 /* 27C PR-2 (R01 I1, V5 P04): the song title is THE header text: larger and heavier
    than everything else in the header, BPM · key included (which stays 20px, #fff:
    addendum v2.4 B3), one line, cut with an ellipsis (the h1 carries the full title in
-   `title`; Song info shows it whole); two lines on phones >= 390 (R5, below). 22px x 1.15
-   keeps a one-line header no taller than before (title 17px + the 26px chip). */
+   `title`; Song info shows it whole, R6: Jon 12-13, one line at EVERY width, no clamp).
+   22px x 1.15 keeps the header no taller than before (title 17px + the 26px chip). */
 .title {
   margin: 0;
   font-size: 22px;
@@ -90,24 +90,6 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-/* 27C PR-2 R5 (Jon 12-13): on phones 390px wide and wider the title wraps to at most TWO
-   lines and is cut with an ellipsis only after line 2 ("Fleetwood Mac - Dreams" reads in full).
-   320 and 375 keep the one-line cut above: a second title line there costs Now a size step
-   (measured: 96 -> 72px at 320 and 120 -> 96px at 375 with "C"). Desktop (min-width 1024 and
-   min-height 500) and the 44px landscape header (max-height 499 and min-width 560) keep the
-   one-line cut too. The full title is in Song info and in the h1's text and `title`. */
-@media (min-width: 390px) and (max-width: 1023px) and (min-height: 500px), (min-width: 390px) and (max-width: 559px) {
-  .title {
-    white-space: normal;
-    overflow-wrap: anywhere;
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-    line-clamp: 2;
-    overflow: hidden;
-  }
 }
 
 /* ONE secondary line under the title: "<BPM> BPM · <key> · <artist>" (and the capo /
@@ -542,8 +524,8 @@
    used on the player: it is indistinguishable from the --chord-now amber for
    colour-blind users (brand-tokens test). */
 .info { margin: 0 0 10px; font-size: 14px; line-height: 1.45; color: var(--text-secondary); }
-/* 27C PR-2 R5: the full song title in Song info (the header may cut it): whole, wrapped, never cut. */
-.infoTitle { color: var(--text-primary); font-weight: var(--weight-semibold); overflow-wrap: anywhere; }
+/* 27C PR-2 R6: the full song title in Song info (the one-line header may cut it): whole, wrapped, never cut. */
+.infoSongTitle { color: var(--text-primary); font-weight: var(--weight-semibold); overflow-wrap: anywhere; }
 .link { color: var(--text-primary); }
 
 .back:focus-visible,

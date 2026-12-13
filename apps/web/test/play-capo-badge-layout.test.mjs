@@ -34,7 +34,8 @@ test('artist is never squeezed (never "D..."): it does not shrink, and wraps to 
   // keeps its width and wraps under the chip; only a name longer than the whole line is cut.
   // Measured in real Chromium: packages/web-browser-gate/test/s3-player-polish.test.mjs.
   const base = rule('.artist');
-  assert.match(base, /flex:\s*1\s+0\s+auto/, 'basis auto, no shrink: the artist is never squeezed');
+  // 27C PR-2: grow 0 (was 1) so the capo badge can share the artist's line; the pin is the 0 shrink.
+  assert.match(base, /flex:\s*[01]\s+0\s+auto/, 'basis auto, no shrink: the artist is never squeezed');
   assert.match(base, /max-width:\s*100%/, 'never wider than its line');
   assert.match(base, /text-overflow:\s*ellipsis/);
   assert.doesNotMatch(css, /\.subWrap \.artist/, 'no separate floor is needed with the badge');

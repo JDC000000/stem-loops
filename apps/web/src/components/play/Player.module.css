@@ -146,9 +146,9 @@
   /* QA-05 (#555): the artist is never squeezed to "T…" beside BPM · key. It keeps its
      full width (basis auto, no shrink) and, when that does not fit, takes a line of its
      own (.sub wraps); only a name longer than the whole line is cut, with an ellipsis.
-     It does not grow (27C PR-2), so the capo badge can share the artist's line. Wrapping
-     is decided on the content width, so an artist that fits a line is never shrunk. */
-  flex: 0 1 auto;
+     It does not grow either (27C PR-2), so the capo badge can share the artist's line;
+     max-width clamps a name longer than the line, which is then cut. */
+  flex: 0 0 auto;
   max-width: 100%;
   min-width: 0;
   overflow: hidden;

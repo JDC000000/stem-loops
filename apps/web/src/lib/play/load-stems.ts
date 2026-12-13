@@ -286,7 +286,62 @@ export interface LoadStemsResult extends LoadedStems {
    * apart in JS, which is why it is reported rather than guessed at.
    */
   readonly stemFailures: StemFailureSummary;
+  /**
+   * #partial-load (2026-12-13): how each stem's FETCH ended, one value per PLAYABLE_STEMS
+   * name, for the degraded-load report. Never a URL. See `StemFetchOutcome`.
+   */
+  readonly stemOutcome: Readonly<Record<StemName, StemFetchOutcome>>;
+  /**
+   * Second chance for a stem whose bytes the engine could not DECODE (engine.ts `load`,
+   * `EngineLoadOptions.heal`). At most ONE call per stem does anything; a second call for
+   * the same stem resolves null, so a caller cannot loop.
+   *  - bytes from the on-device cache: the cache entry is deleted, then the stem is
+   *    downloaded from the network once (the normal bounded download path, never the
+   *    cache) and those bytes are returned (null when that download fails).
+   *  - bytes from the network: nothing is re-downloaded (the bytes were a complete
+   *    response); after a macrotask yield, so the failed attempt's references can be
+   *    collected, the SAME bytes are handed back for one more decode.
+   * Never rejects.
+   */
+  healStem(stem: StemName, bytes: ArrayBuffer): Promise<ArrayBuffer | null>;
+  /**
+   * What `healStem` did for a stem, for the report: `redecode` (network bytes handed back
+   * for one more decode), the fetch outcome of the fresh download of a purged cached stem
+   * (`network` when it arrived), or null when it was never called.
+   */
+  healOutcome(stem: StemName): StemFetchOutcome | 'redecode' | null;
+  /**
+   * `deferStore` only: store a stem the engine has just DECODED (so the cache only ever
+   * holds bytes this device can play). A no-op (false) for a cache hit, a short body, an
+   * aborted load (before or after it returned), a job a refresh said is gone, or without
+   * `deferStore`. Bounded by CACHE_OP_TIMEOUT_MS; never rejects.
+   */
+  commitStem(stem: StemName, bytes: ArrayBuffer): Promise<boolean>;
+  /**
+   * `deferStore` only: the end-of-load cache step (record the open, sweep; or purge a job a
+   * refresh said is gone), after every `commitStem`. Bounded by CACHE_TAIL_TIMEOUT_MS; never
+   * rejects; a no-op without `deferStore` (the loader already ran it) and on a second call.
+   */
+  finish(): Promise<void>;
 }
+
+/**
+ * How one stem's fetch ended: `cache` (served from the device), `network` (downloaded),
+ * `absent` (the manifest did not list it), `http_<status>` (storage answered an error; 403
+ * after the refresh budget included), `fetch_network` (no HTTP response: CORS / CSP /
+ * offline), `body` (empty, over the cap or broken transfer), `rate_limited` (stem 429),
+ * `refresh_failed` (its URL expired and the manifest refresh failed), `aborted`.
+ */
+export type StemFetchOutcome =
+  | 'cache'
+  | 'network'
+  | 'absent'
+  | `http_${number}`
+  | 'fetch_network'
+  | 'body'
+  | 'rate_limited'
+  | 'refresh_failed'
+  | 'aborted';
 
 export type StemManifestState = 'ready' | 'partial' | 'unavailable' | 'encode_failed';
 const MANIFEST_STATES: ReadonlySet<string> = new Set(['ready', 'partial', 'unavailable', 'encode_failed']);
@@ -335,7 +390,18 @@ export interface LoadStemsOptions {
    * download). Never called for a stem that ends missing. A throw is ignored.
    */
   readonly onProgress?: (loaded: number, total: number) => void;
+  /**
+   * #partial-load: do not store downloaded stems during the load. The caller stores each
+   * one with `commitStem` once it has DECODED, then calls `finish`. So no Response copy of
+   * a stem's bytes is alive while the six stems download or while the engine decodes, and a
+   * stem that does not decode on this device is never cached. Default false (store during
+   * the load, as Q2 shipped). The Player passes true.
+   */
+  readonly deferStore?: boolean;
 }
+
+/** Macrotask yield before a network stem's one re-decode (healStem): lets the failed attempt's garbage go. */
+export const HEAL_YIELD_MS = 50;
 
 /** Manifest statuses that mean "this caller may not have this job any more": purge its cached stems. */
 const GONE_STATUSES: ReadonlySet<number> = new Set([403, 404, 410]);
@@ -676,7 +742,7 @@ export async function loadStems(jobId: string, opts: LoadStemsOptions = {}): Pro
      * is counted yet, because only a stem's final attempt is (note 6).
      */
     type Attempt =
-      | { kind: 'done'; bytes: ArrayBuffer | null; cacheable?: boolean }
+      | { kind: 'done'; bytes: ArrayBuffer | null; cacheable?: boolean; why?: StemFetchOutcome }
       | { kind: 'forbidden' }
       | { kind: 'transient'; cause: 'network' | 'body' | 'http'; status?: number };
 
@@ -688,7 +754,7 @@ export async function loadStems(jobId: string, opts: LoadStemsOptions = {}): Pro
         // Network-level rejection: no HTTP response existed. A browser reports a
         // CORS or CSP block exactly like this, and so does iOS dropping the
         // connection. An abort is not a failure (the caller re-checks it).
-        if (ctl.signal.aborted) return { kind: 'done', bytes: null };
+        if (ctl.signal.aborted) return { kind: 'done', bytes: null, why: 'aborted' };
         return { kind: 'transient', cause: 'network' };
       }
       if (res.status === 403) return { kind: 'forbidden' };
@@ -706,7 +772,7 @@ export async function loadStems(jobId: string, opts: LoadStemsOptions = {}): Pro
           }),
         );
         blamed = true;
-        return { kind: 'done', bytes: null };
+        return { kind: 'done', bytes: null, why: 'rate_limited' };
       }
       if (!res.ok) {
         if (RETRYABLE_STATUSES.has(res.status)) {
@@ -714,7 +780,7 @@ export async function loadStems(jobId: string, opts: LoadStemsOptions = {}): Pro
           return { kind: 'transient', cause: 'http', status: res.status };
         }
         failHttp(res.status); // 404 etc: same as a missing stem, never retried
-        return { kind: 'done', bytes: null };
+        return { kind: 'done', bytes: null, why: `http_${res.status}` };
       }
       try {
         const info = { short: false };
@@ -723,16 +789,26 @@ export async function loadStems(jobId: string, opts: LoadStemsOptions = {}): Pro
         // Q2: only a whole 200 body may be cached, never a short or aborted one.
         return { kind: 'done', bytes, cacheable: res.status === 200 && !info.short && !ctl.signal.aborted };
       } catch {
-        if (ctl.signal.aborted) return { kind: 'done', bytes: null };
+        if (ctl.signal.aborted) return { kind: 'done', bytes: null, why: 'aborted' };
         return { kind: 'transient', cause: 'body' }; // truncated transfer, reset mid-body, etc.
       }
     };
 
-    const download = async (stem: StemName): Promise<ArrayBuffer | null> => {
-      if (cache) {
+    // #partial-load: per-stem fetch outcome (the degraded-load report), where each
+    // served stem's bytes came from (healStem's policy), and, under `deferStore`, which
+    // network stems are whole 200 bodies that `commitStem` may store once decoded.
+    const outcome = new Map<StemName, StemFetchOutcome>();
+    const origin = new Map<StemName, 'cache' | 'network'>();
+    const storable = new Set<StemName>();
+    const deferStore = opts.deferStore === true;
+
+    const download = async (stem: StemName, skipCache = false): Promise<ArrayBuffer | null> => {
+      if (cache && !skipCache) {
         const hit = await cache.get(jobId, stem);
         if (hit && hit.byteLength <= MAX_STEM_BYTES) {
           cacheHit = true;
+          outcome.set(stem, 'cache');
+          origin.set(stem, 'cache');
           return hit;
         }
       }
@@ -743,16 +819,29 @@ export async function loadStems(jobId: string, opts: LoadStemsOptions = {}): Pro
       let attempts = 0;
       for (;;) {
         const url = current.get(stem);
-        if (!url) return null; // absent from the (refreshed) manifest
+        if (!url) {
+          outcome.set(stem, 'absent');
+          return null; // absent from the (refreshed) manifest
+        }
         const r = await attemptOnce(url);
         if (r.kind === 'done') {
-          if (cache && r.bytes && r.cacheable) stores.push(cache.put(jobId, stem, r.bytes));
+          if (r.bytes) {
+            outcome.set(stem, 'network');
+            origin.set(stem, 'network');
+            if (cache && r.cacheable) {
+              if (deferStore || skipCache) storable.add(stem); // a heal download is stored only once it decodes
+              else stores.push(cache.put(jobId, stem, r.bytes));
+            }
+          } else {
+            outcome.set(stem, r.why ?? (ctl.signal.aborted ? 'aborted' : 'body'));
+          }
           return r.bytes;
         }
         attempts += 1;
         if (r.kind === 'forbidden') {
           if (attempts >= MAX_STEM_ATTEMPTS) {
             failHttp(403); // attempt budget spent while still 403
+            outcome.set(stem, 'http_403');
             return null;
           }
           await refresh(seen);
@@ -760,7 +849,8 @@ export async function loadStems(jobId: string, opts: LoadStemsOptions = {}): Pro
             if (!ctl.signal.aborted) {
               failHttp(403);
               blamed = true; // this stem is missing BECAUSE the refresh failed
-            }
+              outcome.set(stem, 'refresh_failed');
+            } else outcome.set(stem, 'aborted');
             return null;
           }
           seen = generation;
@@ -770,20 +860,27 @@ export async function loadStems(jobId: string, opts: LoadStemsOptions = {}): Pro
           if (r.cause === 'network') fail.network += 1;
           else if (r.cause === 'body') fail.body += 1;
           else failHttp(r.status ?? 0);
+          outcome.set(stem, r.cause === 'network' ? 'fetch_network' : r.cause === 'body' ? 'body' : `http_${r.status ?? 0}`);
           return null;
         }
         fail.retries += 1;
         // `attempts` counts every GET, 403s included, so a transient retry that
         // follows a 403 sleeps the second step, not the first.
         await backoff(attempts);
-        if (ctl.signal.aborted) return null;
+        if (ctl.signal.aborted) {
+          outcome.set(stem, 'aborted');
+          return null;
+        }
         // On iOS an expired-signature 403 can arrive as a bare TypeError, so
         // before retrying a URL that is probably past its TTL, get a fresh one.
         // Same single-flight, budgeted refresh as the 403 path: it cannot loop.
         // Unlike that path, a failed refresh does not end this stem: the clock
         // was a guess, so the old URL still gets its retry.
         if (presignMayHaveExpired()) await refresh(seen);
-        if (ctl.signal.aborted) return null;
+        if (ctl.signal.aborted) {
+          outcome.set(stem, 'aborted');
+          return null;
+        }
         seen = generation;
       }
     };
@@ -813,20 +910,24 @@ export async function loadStems(jobId: string, opts: LoadStemsOptions = {}): Pro
     // decodes, then the open is recorded and the cache swept. A refresh that said
     // the job is gone purges it instead. Never throws, never changes the result.
     // The wait is capped (CACHE_TAIL_TIMEOUT_MS): past it the load resolves and this runs on.
-    if (cache) {
-      const tail = async () => {
-        if (gone) {
-          await Promise.all(stores.map((p) => p.catch(() => false)));
-          await purgeCached();
-        } else {
-          // A route TTL below the presign cap means the job's retention ends then.
-          const retainedUntil =
-            expiresInSec !== null && expiresInSec < STEM_SIGNED_URL_TTL_SEC ? issuedAt + expiresInSec * 1000 : null;
-          await cache.finishOpen(jobId, { stores, hit: cacheHit, retainedUntil });
-        }
-      };
-      await withTimeout(tail(), cacheCfg?.tailTimeoutMs ?? CACHE_TAIL_TIMEOUT_MS, undefined);
-    }
+    // #partial-load: under `deferStore` nothing was stored yet; the caller runs this same
+    // step through `finish()` after its `commitStem` calls. A job a refresh said is GONE is
+    // purged here regardless (R1 B1): before the load returns or throws, exactly as Q2 did,
+    // and `commitStem` then refuses to write it back.
+    const tail = async () => {
+      if (!cache) return;
+      if (gone) {
+        await Promise.all(stores.map((p) => p.catch(() => false)));
+        await purgeCached();
+      } else {
+        // A route TTL below the presign cap means the job's retention ends then.
+        const retainedUntil =
+          expiresInSec !== null && expiresInSec < STEM_SIGNED_URL_TTL_SEC ? issuedAt + expiresInSec * 1000 : null;
+        await cache.finishOpen(jobId, { stores, hit: cacheHit, retainedUntil });
+      }
+    };
+    const tailMs = cacheCfg?.tailTimeoutMs ?? CACHE_TAIL_TIMEOUT_MS;
+    if (cache && (!deferStore || gone)) await withTimeout(tail(), tailMs, undefined);
 
     const sources: StemSource[] = [];
     const missing: StemName[] = [];
@@ -861,6 +962,62 @@ export async function loadStems(jobId: string, opts: LoadStemsOptions = {}): Pro
         /* parseManifest already required http(s); nothing to record */
       }
     });
+    const stemOutcome = {} as Record<StemName, StemFetchOutcome>;
+    for (const name of PLAYABLE_STEMS) stemOutcome[name] = outcome.get(name) ?? (current.has(name) ? 'aborted' : 'absent');
+
+    // #partial-load: the decode-failure second chance (see `LoadStemsResult.healStem`).
+    const healed = new Set<StemName>();
+    const healRes = new Map<StemName, StemFetchOutcome | 'redecode'>();
+    const healStem = async (stem: StemName, bytes: ArrayBuffer): Promise<ArrayBuffer | null> => {
+      try {
+        if (!STEM_SET.has(stem) || healed.has(stem) || outer?.aborted) return null;
+        healed.add(stem);
+        if (origin.get(stem) !== 'cache') {
+          // Network bytes were a complete response: re-downloading them would not change
+          // them. Yield a macrotask so the failed attempt's buffers can go, then retry.
+          healRes.set(stem, 'redecode');
+          await new Promise((r) => setTimeout(r, HEAL_YIELD_MS));
+          return outer?.aborted ? null : bytes;
+        }
+        // Cached bytes that do not decode: never serve them again, fetch a fresh copy once.
+        if (cache) await cache.delete(jobId, stem);
+        // loadStems' own abort listener was removed when it returned: re-attach one (per
+        // call, so a concurrent heal's cleanup cannot detach it) for this download, and
+        // honour an abort that landed while the delete ran (R1 B3).
+        const stop = () => ctl.abort();
+        outer?.addEventListener('abort', stop, { once: true });
+        try {
+          if (outer?.aborted) return null;
+          const fresh = await download(stem, true);
+          healRes.set(stem, outcome.get(stem) ?? 'aborted');
+          // A refresh during the heal download said the job is gone: purge (R1 B1).
+          if (gone) await purgeCached();
+          return outer?.aborted ? null : fresh;
+        } finally {
+          outer?.removeEventListener('abort', stop);
+        }
+      } catch {
+        return null;
+      }
+    };
+    const committed = new Set<StemName>();
+    const commitStem = async (stem: StemName, bytes: ArrayBuffer): Promise<boolean> => {
+      // `outer?.aborted`, not only `ctl`: loadStems' listener feeding `ctl` is gone once it
+      // returned, so an abort after that is seen only on the caller's signal (R1 B1).
+      if (!deferStore || !cache || !storable.has(stem) || committed.has(stem) || ctl.signal.aborted || gone || outer?.aborted)
+        return false;
+      committed.add(stem);
+      const p = cache.put(jobId, stem, bytes);
+      stores.push(p);
+      return withTimeout(p, cacheCfg?.opTimeoutMs ?? CACHE_OP_TIMEOUT_MS, false);
+    };
+    let finished = false;
+    const finish = async (): Promise<void> => {
+      if (!deferStore || !cache || finished) return;
+      finished = true;
+      await withTimeout(tail(), tailMs, undefined);
+    };
+
     return {
       sources,
       missing,
@@ -878,6 +1035,11 @@ export async function loadStems(jobId: string, opts: LoadStemsOptions = {}): Pro
         storageOrigins: Array.from(origins).sort(),
         retries: fail.retries,
       },
+      stemOutcome: Object.freeze(stemOutcome),
+      healStem,
+      healOutcome: (stem: StemName) => healRes.get(stem) ?? null,
+      commitStem,
+      finish,
     };
   } catch (e) {
     throwIfAborted();

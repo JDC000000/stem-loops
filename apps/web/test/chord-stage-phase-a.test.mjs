@@ -417,3 +417,35 @@ test('review #333: Simple (bars) hides the beat dots beside the countdown; Next 
     }
   });
 });
+
+// 27C PR-2 (R01 I7): while the stems load there is no playable position (positionSec null), so
+// there is no current chord and the Now slot shows the "—" placeholder. It drew in --chord-now
+// amber, a big amber bar under "Loading the stems…". Amber is only the current chord: the
+// placeholder is neutral; the current chord itself is unchanged (amber, same size ladder).
+test('27C PR-2: no current chord (loading, positionSec null) -> the Now placeholder is neutral, never amber; a real current chord stays --chord-now', async () => {
+  await withDom(async (dom) => {
+    const m = await mount(dom, { positionSec: null, playing: false });
+    try {
+      const name = dom.find('[data-testid="playhead-now-name"]');
+      assert.ok(name, 'the Now slot renders while loading');
+      assert.equal(name.textContent, '—');
+      assert.equal(name.getAttribute('data-placeholder'), 'true');
+      const color = name.getAttribute('style') ?? '';
+      assert.doesNotMatch(color, /chord-now|#f59e0b|245,\s*158|accent/i);
+      assert.match(color, /color:\s*var\(--text-subtle/);
+      // No bar is marked current, so no amber edge anywhere on the stage.
+      assert.equal(dom.findAll('[data-testid="phone-chords"] [data-current="true"]').length, 0);
+      assert.doesNotMatch(dom.find('[data-testid="phone-chords"]').innerHTML, /chord-now|#f59e0b/i);
+      const loadingPx = Number.parseFloat(name.style.fontSize);
+      await m.rerender({ positionSec: 30, playing: true });
+      const cur = dom.find('[data-testid="playhead-now-name"]');
+      assert.notEqual(cur.textContent, '—');
+      assert.equal(cur.getAttribute('data-placeholder'), null);
+      assert.match(cur.getAttribute('style') ?? '', /color:\s*var\(--chord-now, #f59e0b\)/);
+      assert.ok(Number.isFinite(loadingPx) && loadingPx > 0);
+    } finally {
+      m.restore();
+      await dom.unmountAll();
+    }
+  });
+});

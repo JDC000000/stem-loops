@@ -109,6 +109,12 @@ export interface StemCacheHandle {
   get(jobId: string, stem: string): Promise<ArrayBuffer | null>;
   /** Store a COMPLETE stem. Resolves false on any failure (quota included). */
   put(jobId: string, stem: string, bytes: ArrayBuffer): Promise<boolean>;
+  /**
+   * Remove ONE stem of a job (its bytes failed to decode on this device: a cached copy that
+   * cannot be played must not be served again). Resolves true when an entry was removed,
+   * false otherwise (absent, error, timed out). Never rejects.
+   */
+  delete(jobId: string, stem: string): Promise<boolean>;
   /** Mark the job opened, then sweep: expired, foreign scope, LRU past 10, orphan keys. */
   finishOpen(jobId: string, info?: FinishOpenInfo): Promise<void>;
 }
@@ -304,6 +310,14 @@ export async function openStemCache(cfg: StemCacheConfig): Promise<StemCacheHand
         return true;
       } catch {
         return false; // QuotaExceededError and friends: play from the network copy
+      }
+    },
+    async delete(jobId, stem) {
+      if (!JOB_RE.test(jobId) || !STEM_RE.test(stem)) return false;
+      try {
+        return (await withTimeout(cache.delete(keyFor(keyScope, jobId, stem)), opMs, false)) === true;
+      } catch {
+        return false;
       }
     },
     async finishOpen(jobId, info = {}) {

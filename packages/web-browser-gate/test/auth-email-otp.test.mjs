@@ -11,21 +11,16 @@
 // (the browser client is stubbed). For every case it checks the EXACT list of emails sent, that
 // each equals its own .trim(), and, for a refused case, that the browser itself flagged the field
 // (:invalid with a validation message), so "nothing sent" never passes vacuously.
+// The same check covers "Resend confirmation email" (#938, the other button outside the form):
+// a password sign-in refused as "email not confirmed" offers it behind hCaptcha (stubbed as
+// solved, login-form-gate.mjs); the address is then retyped and what reached
+// POST /api/auth/resend-confirmation is checked the same way.
 // BROWSER_GATE_CHROME: a local Chrome binary for a box that cannot download Playwright's
 // Chromium (same opt-in as auth-email-trim.test.mjs). It FAILS (never skips) without Chromium.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createRequire } from 'node:module';
-import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
-
-const require = createRequire(import.meta.url);
-const { chromium } = require('playwright');
-const esbuild = require('esbuild');
-
-const HERE = dirname(fileURLToPath(import.meta.url));
-const WEB = resolve(process.env.CHORD_GATE_SRC ?? join(HERE, '../../../apps/web'));
+import { HCAPTCHA_TOKEN, bundleAuthForms, launchGateBrowser, openGatePage } from './login-form-gate.mjs';
 
 const ADDR = 'listener@example.com';
 // typed: what the keyboard types. sent: the exact emails that must reach signInWithOtp
@@ -55,60 +50,19 @@ const SUPABASE_STUB = `
 let browser;
 let built;
 test('Chromium launches and the real LoginForm bundles', async () => {
-  const res = await esbuild.build({
-    stdin: {
-      contents: `
-        import React from 'react';
-        import { createRoot } from 'react-dom/client';
-        import LoginForm from './src/components/LoginForm.tsx';
-        import './src/app/globals.css';
-        createRoot(document.getElementById('root')).render(React.createElement(LoginForm, {}));`,
-      resolveDir: WEB,
-      loader: 'js',
-    },
-    bundle: true,
-    write: false,
-    outdir: 'out',
-    format: 'iife',
-    jsx: 'automatic',
-    tsconfig: join(WEB, 'tsconfig.json'),
-    define: { 'process.env.NODE_ENV': '"production"', 'process.env.NEXT_PUBLIC_HCAPTCHA_SITE_KEY': 'undefined' },
-    loader: { '.woff2': 'dataurl', '.woff': 'dataurl', '.svg': 'dataurl', '.png': 'dataurl' },
-    plugins: [{
-      name: 'stub-supabase',
-      setup(b) {
-        b.onResolve({ filter: /^@\/lib\/auth\/supabase$/ }, () => ({ path: 'supabase-stub', namespace: 'stub' }));
-        b.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({ contents: SUPABASE_STUB, loader: 'js' }));
-      },
-    }],
-    logLevel: 'silent',
+  built = await bundleAuthForms({
+    imports: `import LoginForm from './src/components/LoginForm.tsx';`,
+    element: 'React.createElement(LoginForm, {})',
+    supabaseStub: SUPABASE_STUB,
   });
-  const js = res.outputFiles.find((f) => f.path.endsWith('.js'));
-  assert.ok(js, 'esbuild produced no JS');
-  built = { js: js.text, css: res.outputFiles.find((f) => f.path.endsWith('.css'))?.text ?? '' };
-  browser = await chromium.launch(process.env.BROWSER_GATE_CHROME ? { executablePath: process.env.BROWSER_GATE_CHROME } : {});
-  assert.ok(browser.isConnected());
+  browser = await launchGateBrowser();
 });
 
 test('#931 /login "Email me a one-time link" never sends an email with spaces around it', async () => {
   assert.ok(browser && built, 'setup test did not run or failed');
   const f = [];
   for (const c of CASES) {
-    const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } });
-    const page = await ctx.newPage();
-    const errors = [];
-    page.on('pageerror', (e) => errors.push(String(e)));
-    await page.route('http://gate.test/**', async (route) => {
-      const u = new URL(route.request().url());
-      if (u.pathname === '/')
-        return route.fulfill({ contentType: 'text/html', body:
-          '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
-          '<link rel="stylesheet" href="/out.css"></head><body><main id="root"></main>' +
-          '<script>window.__otpCalls=[];</script><script src="/out.js"></script></body></html>' });
-      if (u.pathname === '/out.js') return route.fulfill({ contentType: 'text/javascript', body: built.js });
-      if (u.pathname === '/out.css') return route.fulfill({ contentType: 'text/css', body: built.css });
-      return route.fulfill({ status: 404, body: '' });
-    });
+    const { ctx, page, errors } = await openGatePage(browser, built, { initScript: 'window.__otpCalls=[];' });
     const tag = c.name;
     try {
       await page.goto('http://gate.test/');
@@ -126,7 +80,7 @@ test('#931 /login "Email me a one-time link" never sends an email with spaces ar
       }
       const state = await page.evaluate(() => {
         const el = document.querySelector('form input[type="email"]');
-        return { calls: window.__otpCalls, valid: el.validity.valid, message: el.validationMessage };
+        return { calls: window.__otpCalls, valid: el.validity.valid, message: el.validationMessage, focused: document.activeElement === el };
       });
       if (JSON.stringify(state.calls) !== JSON.stringify(c.sent))
         f.push(`${tag}: reached signInWithOtp ${JSON.stringify(state.calls)}, expected ${JSON.stringify(c.sent)}`);
@@ -134,6 +88,91 @@ test('#931 /login "Email me a one-time link" never sends an email with spaces ar
         if (typeof e !== 'string' || e !== e.trim()) f.push(`${tag}: an untrimmed email reached signInWithOtp: ${JSON.stringify(e)}`);
       if (!c.sent.length && (state.valid !== false || !state.message))
         f.push(`${tag}: nothing was sent, but the browser did not flag the field (valid=${state.valid}, message=${JSON.stringify(state.message)})`);
+      // reportValidity() (not checkValidity()) focuses the refused field and shows the bubble;
+      // the button click had moved focus off it, so focus back on the field means it was reported.
+      if (!c.sent.length && !state.focused)
+        f.push(`${tag}: refused, but the email field was not focused (reportValidity did not run; no bubble)`);
+      if (errors.length) f.push(`${tag}: the page threw: ${errors.join(' | ')}`);
+    } finally {
+      await ctx.close();
+    }
+  }
+  assert.deepEqual(f, [], f.join('\n'));
+});
+
+// Resend path: sign-in is refused as unconfirmed, so LoginForm offers "Resend confirmation email".
+const RESEND_SUPABASE_STUB = `
+  export function createBrowserClient() {
+    return {
+      auth: {
+        onAuthStateChange: () => ({ data: { subscription: { unsubscribe() {} } } }),
+        getSession: async () => ({ data: { session: null } }),
+        signInWithPassword: async () => ({ data: null, error: { name: 'AuthApiError', code: 'email_not_confirmed', status: 400, message: 'Email not confirmed' } }),
+        signInWithOtp: async ({ email }) => { (window.__otpCalls ||= []).push(email); return { error: null }; },
+      },
+    };
+  }`;
+
+test('#931/#938 /login "Resend confirmation email" never sends an email with spaces around it', async () => {
+  assert.ok(browser, 'setup test did not run or failed');
+  const resendBuilt = await bundleAuthForms({
+    imports: `import LoginForm from './src/components/LoginForm.tsx';`,
+    element: 'React.createElement(LoginForm, {})',
+    supabaseStub: RESEND_SUPABASE_STUB,
+    siteKey: 'gate-site-key',
+  });
+  const f = [];
+  for (const c of CASES) {
+    const posted = [];
+    const { ctx, page, errors } = await openGatePage(browser, resendBuilt, {
+      initScript: 'window.__otpCalls=[];',
+      onRoute: (route, u) => {
+        if (u.pathname !== '/api/auth/resend-confirmation' || route.request().method() !== 'POST') return undefined;
+        try { posted.push(JSON.parse(route.request().postData() ?? '{}')); } catch { posted.push({ email: `<unparseable body: ${route.request().postData()}>` }); }
+        return route.fulfill({ contentType: 'application/json', body: '{"ok":true}' });
+      },
+    });
+    const tag = `resend / ${c.name}`;
+    try {
+      await page.goto('http://gate.test/');
+      await page.getByRole('button', { name: 'Use email instead' }).click({ timeout: 30000 }).catch((e) => {
+        throw new Error(`${tag}: LoginForm did not render (${errors.join(' | ') || e.message})`);
+      });
+      const field = page.locator('form input[type="email"]');
+      await field.click();
+      await page.keyboard.type(ADDR);
+      await page.locator('form input[type="password"]').fill('whatever-1');
+      await page.locator('form').getByRole('button', { name: 'Sign in' }).click();
+      const resend = page.getByRole('button', { name: 'Resend confirmation email' });
+      await resend.waitFor({ timeout: 5000 }).catch(() => {
+        throw new Error(`${tag}: no resend offer after an unconfirmed sign-in (${errors.join(' | ') || 'none'})`);
+      });
+      await field.fill('');
+      await field.click();
+      await page.keyboard.type(c.typed);
+      const answered = c.sent.length
+        ? page.waitForResponse((r) => r.url().endsWith('/api/auth/resend-confirmation'), { timeout: 5000 }).catch(() => {})
+        : page.waitForTimeout(400);
+      await resend.click({ timeout: 5000 });
+      await answered;
+      const state = await page.evaluate(() => {
+        const el = document.querySelector('form input[type="email"]');
+        return { otp: window.__otpCalls, valid: el.validity.valid, message: el.validationMessage, focused: document.activeElement === el };
+      });
+      const sent = posted.map((b) => b.email);
+      if (JSON.stringify(sent) !== JSON.stringify(c.sent))
+        f.push(`${tag}: reached resend-confirmation ${JSON.stringify(sent)}, expected ${JSON.stringify(c.sent)}`);
+      for (const b of posted) {
+        if (typeof b.email !== 'string' || b.email !== b.email.trim()) f.push(`${tag}: an untrimmed email reached resend-confirmation: ${JSON.stringify(b.email)}`);
+        if (b.hcaptcha_token !== HCAPTCHA_TOKEN) f.push(`${tag}: resend posted hcaptcha_token ${JSON.stringify(b.hcaptcha_token)}`);
+      }
+      if (state.otp.length) f.push(`${tag}: unexpected signInWithOtp calls ${JSON.stringify(state.otp)}`);
+      if (!c.sent.length && (state.valid !== false || !state.message))
+        f.push(`${tag}: nothing was sent, but the browser did not flag the field (valid=${state.valid}, message=${JSON.stringify(state.message)})`);
+      // reportValidity() (not checkValidity()) focuses the refused field and shows the bubble;
+      // the button click had moved focus off it, so focus back on the field means it was reported.
+      if (!c.sent.length && !state.focused)
+        f.push(`${tag}: refused, but the email field was not focused (reportValidity did not run; no bubble)`);
       if (errors.length) f.push(`${tag}: the page threw: ${errors.join(' | ')}`);
     } finally {
       await ctx.close();

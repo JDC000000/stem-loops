@@ -412,7 +412,7 @@ const graph = buildModuleGraph({
     'components/ChordOverlay.tsx': `import { createElement } from 'react';
       export const ChordOverlay = (props) => createElement('div', { 'data-testid': 'chord-overlay' });
       export default ChordOverlay;`,
-    'lib/play/report-failure.ts': 'export function reportStemFetchFailure() {}',
+    'lib/play/report-failure.ts': 'export function reportDegradedLoad() {} export function reportStemFetchFailure() {}',
   },
 });
 const React = (await import('react')).default;

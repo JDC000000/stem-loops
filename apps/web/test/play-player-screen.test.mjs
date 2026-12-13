@@ -195,8 +195,12 @@ test('27C PR-2 header CSS: the title is larger and heavier than BPM · key (whic
   assert.ok(weight(title) > weight(facts), `title weight ${weight(title)} vs facts ${weight(facts)}`);
   // BPM · key medium (500): below the bold title, not semibold (R1 mutant R11).
   assert.equal(weight(facts), 500, `BPM · key weight ${weight(facts)}`);
-  // The title is white, never grey (R1 mutant R17).
+  // The title is white, never grey (R1 mutant R17), one 22px x 1.15 line: the header stays
+  // no taller than before (R1 mutant R5: 1.6 grows it at 320).
   assert.match(title, /color:\s*var\(--text-primary\);/);
+  assert.match(title, /line-height:\s*1\.15;/);
+  // The artist takes the line's 13px: no size of its own (R1 mutant R4: 26px).
+  assert.doesNotMatch(cssBlock(css, '.artist'), /font-size/, 'the artist inherits the 13px meta line');
   // The rest of the line (the artist) is small text in --text-label (brand rules A9), 13px.
   assert.match(sub, /color:\s*var\(--text-label\);/);
   assert.equal(px(sub), 13, `phone meta line ${px(sub)}px`);

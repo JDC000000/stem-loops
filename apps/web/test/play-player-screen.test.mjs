@@ -2009,7 +2009,8 @@ test('PR-3 (DOM): "Tap a part: quieter, then mute · hold to solo" shows under t
     assert.ok(html.indexOf('data-stem="other"') < html.indexOf('data-testid="part-pills-hint"'), 'after the pills, not between them');
     assert.equal(globalThis.sessionStorage.getItem(PILL_HINT_KEY), null, 'nothing written before a tap');
 
-    await dom.act(() => dom.find('[data-testid="part-pills"] button[data-stem="guitar"]').click());
+    // A real finger or mouse tap (click detail 1), not el.click() (detail 0, the keyboard path).
+    await pointerTap(dom, dom.find('[data-testid="part-pills"] button[data-stem="guitar"]'));
     assert.deepEqual(calls, [['gain', 'guitar', 0.3]], 'the tap still does its job');
     assert.equal(hint(), null, 'gone after the first tap');
     assert.equal(globalThis.sessionStorage.getItem(PILL_HINT_KEY), '1', 'remembered for the session');
@@ -2018,6 +2019,59 @@ test('PR-3 (DOM): "Tap a part: quieter, then mute · hold to solo" shows under t
     await dom.unmountAll();
     await dom.mount(React.createElement(MixEcho, { calls: [] }));
     assert.equal(hint(), null, 'remembered across screens in this session');
+    await dom.unmountAll();
+
+    // Enter / Space on a pill (click detail 0) is a first tap too.
+    clearPillHint();
+    const kcalls = [];
+    await dom.mount(React.createElement(MixEcho, { calls: kcalls }));
+    assert.ok(hint(), 'a new session: the hint is back');
+    await dom.act(() => dom.find('[data-testid="part-pills"] button[data-stem="bass"]').dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true, cancelable: true, detail: 0 })));
+    assert.deepEqual(kcalls.at(-1), ['gain', 'bass', 0.3], 'the tap does its job (the mix memory may replay Guitar 30% on mount first)');
+    assert.equal(hint(), null, 'a keyboard activation clears it');
+    assert.equal(globalThis.sessionStorage.getItem(PILL_HINT_KEY), '1');
+    await dom.unmountAll();
+  });
+});
+
+test('PR-3 (DOM): a hold-to-solo is not the first tap: its swallowed release click leaves the hint up and writes nothing', async () => {
+  await withDom(async (dom) => {
+    setMedia(false);
+    clearPillHint();
+    const calls = [];
+    await dom.mount(React.createElement(MixEcho, { calls }));
+    const gtr = () => dom.find('[data-testid="part-pills"] button[data-stem="guitar"]');
+    const hint = () => dom.find('[data-testid="part-pills-hint"]');
+    assert.ok(hint());
+    calls.length = 0; // only what the gestures below do
+    await dom.pointer('pointerdown', gtr(), { pointerType: 'touch', clientX: 5, clientY: 5 });
+    await dom.advance(550); // PILL_LONG_PRESS_MS is 500
+    await dom.pointer('pointerup', gtr(), { pointerType: 'touch', clientX: 5, clientY: 5 });
+    await pointerTap(dom, gtr());
+    assert.deepEqual(calls, [['solo', 'guitar', true]], 'the hold soloed; its release click was swallowed');
+    // The hint teaches the TAP (quieter, then mute); a hold has not shown that yet.
+    assert.ok(hint(), 'the hint still shows after a hold');
+    assert.equal(globalThis.sessionStorage.getItem(PILL_HINT_KEY), null, 'nothing remembered for a hold');
+    // The next real tap (it ends the solo) is the first tap.
+    await dom.advance(800);
+    await pointerTap(dom, gtr());
+    assert.deepEqual(calls.at(-1), ['solo', 'guitar', false]);
+    assert.equal(hint(), null);
+    assert.equal(globalThis.sessionStorage.getItem(PILL_HINT_KEY), '1');
+    await dom.unmountAll();
+  });
+});
+
+test('PR-3 (DOM): no hint when no part can be tapped (every stem missing)', async () => {
+  await withDom(async (dom) => {
+    setMedia(false);
+    clearPillHint();
+    await dom.mount(React.createElement(MixEcho, { calls: [], unavailable: [...STEMS] }));
+    const pills = dom.find('[data-testid="part-pills"]');
+    assert.ok(pills, 'the pills row is there (all "n/a")');
+    assert.equal(pills.querySelectorAll('button[aria-disabled="true"]').length, pills.querySelectorAll('button').length);
+    assert.ok(pills.querySelectorAll('button').length >= 5);
+    assert.equal(dom.find('[data-testid="part-pills-hint"]'), null, 'a hint about tapping parts that cannot be tapped would be untrue');
     await dom.unmountAll();
   });
 });

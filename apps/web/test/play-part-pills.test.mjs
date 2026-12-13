@@ -262,6 +262,13 @@ test('PR-3 CSS: the hint hangs under the row (absolute, no height), small --text
   assert.match(h, /line-height:\s*16px/, 'fits the 18px readout line it sits on');
   assert.match(h, /pointer-events:\s*none/);
   assert.match(h, /white-space:\s*nowrap/);
+  // Same x as the loop readout it sits on (Transport .seek: padding 0 20px), so the line never jumps sideways.
+  assert.match(h, /left:\s*20px;\s*right:\s*20px;/);
+  assert.match(readFileSync(join(WEB, 'src/components/play/Transport.module.css'), 'utf8'), /\n\.seek \{\s*padding: 0 20px;/);
+  // Landscape phones: no hint (review B1, it lay over the strip's hint, "+N more" and chips).
+  const land = css.match(/@media \(max-height: 499px\) and \(min-width: 560px\) \{([\s\S]*?)\n\}/)[1];
+  assert.match(land, /\.hint \{ display: none; \}/);
+  assert.doesNotMatch(css.match(/@media \(max-width: 340px\) \{([\s\S]*?)\n\}/)[1], /\.hint/, 'no narrower inset at 320: 20px leaves 280px for 243px of text');
   assert.doesNotMatch(h, /--accent|--chord-now|#a3e635|#f59e0b|background/);
 });
 
@@ -272,6 +279,9 @@ test('PR-3 CSS: six pills fit a 320px phone: at <= 340px the gutter is 12px and 
   const pad = Number(block[1].match(/\.root \{ padding: 0 (\d+)px; \}/)[1]);
   const gap = Number(block[1].match(/\.row \{ gap: (\d+)px; \}/)[1]);
   assert.ok(6 * 44 + 5 * gap + 2 * pad <= 320, `six pills need ${6 * 44 + 5 * gap + 2 * pad}px`);
+  // Pinned separately (review N2): 12px gutter, 4px gap.
+  assert.equal(pad, 12, 'gutter 12px at <= 340px');
+  assert.equal(gap, 4, 'gap 4px at <= 340px');
   assert.doesNotMatch(block[1], /min-width|height/, 'the 44x44 target is not touched');
   // Above 340px the wider spacing stays (6x44 + 5x6 + 2x16 = 326 <= 341).
   assert.ok(6 * 44 + 5 * 6 + 2 * 16 <= 341);

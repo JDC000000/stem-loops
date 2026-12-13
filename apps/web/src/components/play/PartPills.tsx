@@ -33,9 +33,11 @@ export interface PartPillsProps {
    */
   readonly reasonId?: string | null;
   /**
-   * May the first-use hint (PILLS_HINT) show? It is drawn over the transport's
-   * loop readout line just under the row, so it takes no height; the screen
-   * passes false while that line has text ("Looping …", "Loop off").
+   * May the first-use hint (PILLS_HINT) show? On a portrait phone it is drawn
+   * over the transport's loop readout line just under the row, so it takes no
+   * height; the screen passes false while that line has text ("Looping …",
+   * "Loop off"). Landscape phones never draw it (PartPills.module.css): the
+   * section strip's hint and "+N more" cue sit under the pills there.
    */
   readonly hintRoom?: boolean;
 }

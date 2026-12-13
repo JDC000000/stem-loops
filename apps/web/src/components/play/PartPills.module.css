@@ -24,15 +24,17 @@
 }
 
 /* 27C PR-3 (I3): "Tap a part: quieter, then mute", until the first tap this
-   session. Drawn just under the row, over the transport's loop readout line
-   (18px, empty whenever the hint may show: the screen hides the hint while the
-   line has text), so it takes no height and never moves Play. A small label:
-   --text-label, 12px, no fill, lets taps through. */
+   session. Portrait phones only: drawn just under the row, over the
+   transport's loop readout line (18px, empty whenever the hint may show: the
+   screen hides the hint while the line has text), so it takes no height and
+   never moves Play. Its x is the readout's (the seek line's 20px inset), so the
+   line does not jump sideways when the readout takes it over. A small label:
+   --text-label, 12px, no fill, lets taps through. Landscape hides it (below). */
 .hint {
   position: absolute;
   top: 100%;
-  left: var(--space-4);
-  right: var(--space-4);
+  left: 20px;
+  right: 20px;
   margin: 0;
   font-size: 12px;
   line-height: 16px;
@@ -159,7 +161,6 @@
 @media (max-width: 340px) {
   .root { padding: 0 12px; }
   .row { gap: 4px; }
-  .hint { left: 12px; right: 12px; }
   /* A 46px pill clipped "Drums" at 13px (real Chromium): 12px, no side padding. */
   .pill { padding: 0; }
   .name { font-size: 12px; }
@@ -202,7 +203,12 @@
     padding-right: 4px;
   }
   .row { gap: 4px; }
-  .hint { left: 4px; right: 4px; }
+  /* No hint here: the pills sit at the top of the right column and the free
+     space under them is where the section strip's own hint ("Tap to jump ·
+     hold to loop"), its "+N more" cue and the chips sit (27C PR-3 review B1:
+     the hint printed over them at 568x320, and with a notice bar at 640x360
+     and 667x375). The legend still says it to assistive tech. */
+  .hint { display: none; }
   .pill { padding: 0; }
   .name { font-size: 12px; }
 }

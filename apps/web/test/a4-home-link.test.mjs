@@ -608,6 +608,8 @@ test('/login (#934): a SIGNED_OUT event runs the full sign-out clear: saved link
       await withDom(async (dom) => {
         for (const [k, v] of ACCOUNT_LOCAL_934) dom.window.localStorage.setItem(k, v);
         dom.window.localStorage.setItem('sl.theme', 'dark');
+        // The remembered address (lib/auth/remembered-email.ts) goes on SIGNED_OUT too.
+        dom.window.localStorage.setItem('sl.loginEmail', JSON.stringify({ e: 'a@example.com', at: Date.now() }));
         for (const [k, v] of MIXER_934) dom.window.sessionStorage.setItem(k, v);
         dom.window.sessionStorage.setItem('sl.other', '1');
         await dom.mount(R.createElement(Form, props));

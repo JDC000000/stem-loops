@@ -508,6 +508,31 @@ test('AccountActions (#801): one blocked step does not skip the next — last-op
   assert.deepEqual([...store.keys()], [...ACCOUNT_KEYS_801.slice(1), ...BYSTANDERS_801].map(([k]) => k), 'part names cannot be found without key(); bystanders stay');
 });
 
+test('AccountActions (#889): the claim token cannot be removed - speed/transpose keys still clear and bystanders stay (step independence)', async () => {
+  const { mod } = await renderActions();
+  const store = new Map([...ACCOUNT_KEYS_801, ...BYSTANDERS_801]);
+  const localStorage = {
+    get length() { return store.size; },
+    key: (i) => [...store.keys()][i] ?? null,
+    getItem: (k) => store.get(k) ?? null,
+    setItem: (k, v) => store.set(k, String(v)),
+    removeItem: (k) => {
+      if (k === 'sl.pendingLink.claim') throw new Error('blocked');
+      store.delete(k);
+    },
+  };
+  const prev = globalThis.window;
+  globalThis.window = { localStorage };
+  try {
+    assert.doesNotThrow(() => mod.forgetLocalUserState());
+  } finally {
+    if (prev === undefined) delete globalThis.window; else globalThis.window = prev;
+  }
+  const left = [...store.keys()];
+  assert.equal(left.some((k) => k.startsWith('sl.play.speed.v1.') || k.startsWith('sl.play.transpose.v1.')), false, 'a blocked claim-token removal skipped the per-song step');
+  for (const [k] of BYSTANDERS_801) assert.ok(left.includes(k), `bystander ${k} was removed`);
+});
+
 test('AccountActions (#801): a part-name key that is LAST in storage is cleared (browsers do not promise key order)', async () => {
   const { mod } = await renderActions();
   const cases = [
@@ -515,6 +540,9 @@ test('AccountActions (#801): a part-name key that is LAST in storage is cleared 
     [ACCOUNT_KEYS_801.slice(1), []],
     // a part-name key appended after the bystanders
     [[...ACCOUNT_KEYS_801, ...BYSTANDERS_801, ['sl.play.partNames.v1:job-z', '{"0":"Outro"}']], BYSTANDERS_801.map(([k]) => k)],
+    // #889: an in-flight mark, then a per-song key, as the LAST key
+    [[...ACCOUNT_KEYS_801, ...BYSTANDERS_801, ['sl.linkStart:https://www.youtube.com/watch?v=ccccccccccc', '1']], BYSTANDERS_801.map(([k]) => k)],
+    [[...ACCOUNT_KEYS_801, ...BYSTANDERS_801, ['sl.play.speed.v1.job-z', '0.5']], BYSTANDERS_801.map(([k]) => k)],
   ];
   for (const [entries, expected] of cases) {
     const store = new Map(entries);

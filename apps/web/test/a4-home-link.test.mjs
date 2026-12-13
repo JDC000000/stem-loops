@@ -640,3 +640,11 @@ test('mounted: an unnamed 500 still gets the generic line (the fallback is uncha
   const r = await mountForm({ cookie: true, job: { status: 500, body: {} }, after: (dom) => submit(dom, 'https://youtu.be/dQw4w9WgXcQ') });
   assert.match(r.error, /Something went wrong on our end\. Please try again\./);
 });
+
+test('pending link (#889): clearPendingLink leaves the in-flight marks and the claim token (the 60 s guard)', () => {
+  const s = store();
+  s.setItem(PENDING_LINK_KEY, '{}'); s.setItem('sl.linkStart:' + CANON, String(Date.now())); s.setItem('sl.pendingLink.claim', 't@1');
+  clearPendingLink(s);
+  assert.deepEqual([...s.m.keys()], ['sl.linkStart:' + CANON, 'sl.pendingLink.claim']);
+  assert.equal(markInFlight(s, CANON, Date.now()), false, 'the guard still refuses a second start');
+});

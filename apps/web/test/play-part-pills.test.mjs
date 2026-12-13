@@ -7,7 +7,8 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import {
-  LOW_GAIN, PILL_LONG_PRESS_MS, PILL_SLOP_PX, PILL_SHORT, PILL_STEMS, applyOps, audible, longPressOps, pillStems, pillView, tapOps,
+  LOW_GAIN, PILL_LONG_PRESS_MS, PILL_SLOP_PX, PILL_SHORT, PILL_STEMS, PILLS_HINT, PILLS_HINT_SEEN_KEY, applyOps, audible, longPressOps, pillStems, pillView,
+  readPillHintSeen, tapOps, writePillHintSeen,
 } from '../src/lib/play/part-pills.ts';
 
 const WEB = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -204,4 +205,58 @@ test('M-2: the guard\'s pieces, one case each', () => {
   const c = mix({ guitar: { soloed: true }, drums: { gain: 0 }, bass: { gain: 0 }, keys: { gain: 0 }, vocals: { gain: 0 }, other: { gain: 0 } });
   after = applyOps(c, longPressOps(c[2], c));
   assert.ok(heard(after), `un-solo the only audible stem: ${show(after)}`);
+});
+
+// ── 27C PR-3 (review I3): the first-use hint and its session memory ─────────
+test('PR-3: the hint copy and key are pinned; it describes the real tap cycle (lower, then mute)', () => {
+  assert.equal(PILLS_HINT, 'Tap a part: quieter, then mute');
+  assert.equal(PILLS_HINT_SEEN_KEY, 'sl.play.pillHintSeen.v1');
+  // What it promises is what a tap does: 100% -> lower (30%) -> muted.
+  let m = mix();
+  m = applyOps(m, tapOps(m[2], m));
+  assert.ok(m[2].gain < 1 && !m[2].muted, 'first tap: quieter');
+  m = applyOps(m, tapOps(m[2], m));
+  assert.equal(m[2].muted, true, 'second tap: mute');
+});
+
+test('PR-3: read/write the "seen" flag in sessionStorage; a missing, empty or throwing store never throws and shows the hint', () => {
+  const mem = () => { const d = new Map(); return { getItem: (k) => (d.has(k) ? d.get(k) : null), setItem: (k, v) => d.set(k, String(v)), d }; };
+  const s = mem();
+  assert.equal(readPillHintSeen({ sessionStorage: s }), false, 'never tapped');
+  writePillHintSeen({ sessionStorage: s });
+  assert.equal(s.d.get('sl.play.pillHintSeen.v1'), '1');
+  assert.equal(readPillHintSeen({ sessionStorage: s }), true);
+  // Only "1" counts.
+  s.setItem('sl.play.pillHintSeen.v1', 'true');
+  assert.equal(readPillHintSeen({ sessionStorage: s }), false);
+  // localStorage is not the store: the hint comes back in a new session.
+  const local = mem();
+  local.setItem('sl.play.pillHintSeen.v1', '1');
+  assert.equal(readPillHintSeen({ localStorage: local }), false);
+  // Private mode / sandboxed frames: every failure is swallowed.
+  const boom = { getItem() { throw new Error('denied'); }, setItem() { throw new Error('quota'); } };
+  assert.equal(readPillHintSeen({ sessionStorage: boom }), false);
+  assert.doesNotThrow(() => writePillHintSeen({ sessionStorage: boom }));
+  const getterThrows = Object.defineProperty({}, 'sessionStorage', { get() { throw new Error('SecurityError'); } });
+  assert.equal(readPillHintSeen(getterThrows), false);
+  assert.doesNotThrow(() => writePillHintSeen(getterThrows));
+  for (const scope of [null, undefined, {}, { sessionStorage: null }, { sessionStorage: {} }]) {
+    assert.equal(readPillHintSeen(scope), false);
+    assert.doesNotThrow(() => writePillHintSeen(scope));
+  }
+});
+
+test('PR-3 CSS: the hint hangs under the row (absolute, no height), small --text-label text, lets taps through, never lime or amber', () => {
+  const css = readFileSync(join(WEB, 'src/components/play/PartPills.module.css'), 'utf8');
+  const rule = (sel) => css.match(new RegExp(`(?:^|\\n)${sel.replace(/[.[\]'=]/g, (c) => `\\${c}`)}\\s*\\{([^}]*)\\}`))[1];
+  assert.match(rule('.root'), /position:\s*relative/);
+  const h = rule('.hint');
+  assert.match(h, /position:\s*absolute/, 'out of flow: the chord stage keeps its height');
+  assert.match(h, /top:\s*100%/, 'just under the pills');
+  assert.match(h, /color:\s*var\(--text-label\)/, 'a small label uses --text-label (brand)');
+  assert.match(h, /font-size:\s*12px/);
+  assert.match(h, /line-height:\s*16px/, 'fits the 18px readout line it sits on');
+  assert.match(h, /pointer-events:\s*none/);
+  assert.match(h, /white-space:\s*nowrap/);
+  assert.doesNotMatch(h, /--accent|--chord-now|#a3e635|#f59e0b|background/);
 });

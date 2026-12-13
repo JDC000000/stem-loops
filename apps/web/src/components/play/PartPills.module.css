@@ -15,11 +15,32 @@
    - No transitions, so prefers-reduced-motion has nothing to stop. */
 
 .root {
+  position: relative;   /* the first-use hint below hangs off the row */
   margin: 0;
   padding: 0 var(--space-4);
   border: 0;
   min-width: 0;
   flex-shrink: 0;
+}
+
+/* 27C PR-3 (I3): "Tap a part: quieter, then mute", until the first tap this
+   session. Drawn just under the row, over the transport's loop readout line
+   (18px, empty whenever the hint may show: the screen hides the hint while the
+   line has text), so it takes no height and never moves Play. A small label:
+   --text-label, 12px, no fill, lets taps through. */
+.hint {
+  position: absolute;
+  top: 100%;
+  left: var(--space-4);
+  right: var(--space-4);
+  margin: 0;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--text-label);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
 }
 
 .sr {

@@ -315,3 +315,57 @@ test('(DOM) ⟲ calls onRestart (the screen decides where); the loop button togg
     await dom.unmountAll();
   });
 });
+
+// ── 27C PR-3 (review C10 / E7): the Loop button says its state in words ──
+test('PR-3: the Loop button shows "Loop" when off or disabled and "Loop on" when on; name and aria-pressed unchanged', () => {
+  assert.equal(T.loopButtonText('on'), 'Loop on');
+  assert.equal(T.loopButtonText('off'), 'Loop');
+  assert.equal(T.loopButtonText('disabled'), 'Loop');
+  const btn = (loopState) => render({ loopState }).match(/<button[^>]*data-testid="transport-loop"[^>]*>[\s\S]*?<\/button>/)[0];
+  const word = (loopState) => btn(loopState).match(/<span class="loopWord" data-testid="transport-loop-word">([^<]*)<\/span>/)?.[1];
+  assert.equal(word('on'), 'Loop on');
+  assert.equal(word('off'), 'Loop');
+  assert.equal(word('disabled'), 'Loop');
+  // The icon stays, before the word; the accessible name and the pressed state are as before.
+  assert.match(btn('on'), /<svg[^>]*aria-hidden="true"[\s\S]*<\/svg><span class="loopWord"/);
+  assert.match(btn('on'), /aria-label="Loop" aria-pressed="true"/);
+  assert.match(btn('off'), /aria-label="Loop this section" aria-pressed="false"/);
+  // Label in name (WCAG 2.5.3): every accessible name starts with the visible word "Loop".
+  for (const st of ['on', 'off', 'disabled']) assert.match(attr(btn(st), 'aria-label'), /^Loop\b/, st);
+});
+
+test('PR-3 (DOM): the word follows the state on re-render (off -> on -> off)', async () => {
+  await withDom(async (dom) => {
+    const props = { status: 'playing', positionSec: 3, durationSec: 100, onPlay: noop, onPause: noop, onSeek: noop, onToggleLoop: noop };
+    const host = await dom.mount(React.createElement(T.Transport, { ...props, loopState: 'off' }));
+    const word = () => dom.find('[data-testid="transport-loop-word"]').textContent;
+    const pressed = () => dom.find('[data-testid="transport-loop"]').getAttribute('aria-pressed');
+    assert.equal(word(), 'Loop');
+    assert.equal(pressed(), 'false');
+    await dom.rerender(host, React.createElement(T.Transport, { ...props, loopState: 'on' }));
+    assert.equal(word(), 'Loop on');
+    assert.equal(pressed(), 'true');
+    await dom.rerender(host, React.createElement(T.Transport, { ...props, loopState: 'off' }));
+    assert.equal(word(), 'Loop');
+    await dom.unmountAll();
+  });
+});
+
+test('PR-3 CSS: Loop is a fixed 64x48 (the word never moves Play), Play stays 64x64, on = neutral selected, never lime or amber', () => {
+  const css = readFileSync(join(WEB, 'src/components/play/Transport.module.css'), 'utf8');
+  const rule = (sel) => css.match(new RegExp(`(?:^|\\n)${sel.replace(/[.[\]'=]/g, (c) => `\\${c}`)}\\s*\\{([^}]*)\\}`))[1];
+  assert.match(rule('.loop'), /\n\s*width:\s*64px;/);
+  assert.match(rule('.loop'), /\n\s*height:\s*48px;/);
+  assert.doesNotMatch(rule('.loop'), /min-width|max-width|width:\s*auto/, 'a fixed width: "Loop" and "Loop on" are the same size');
+  assert.match(rule('.loop'), /flex-direction:\s*column/);
+  assert.match(rule('.play'), /width:\s*64px;[\s\S]*height:\s*64px/);
+  assert.match(rule('.loopWord'), /font-size:\s*12px/, 'not under the 12px label floor');
+  assert.match(rule('.loopWord'), /white-space:\s*nowrap/);
+  const on = rule(".loop[data-state='on']");
+  assert.match(on, /background:\s*var\(--bg-selected\)/);
+  assert.match(on, /border:\s*2px solid var\(--text-primary\)/);
+  const loopRules = [...css.matchAll(/\.loop(?:Word)?[^{]*\{[^}]*\}/g)].map((m) => m[0]).join('\n');
+  assert.doesNotMatch(loopRules.replace(/\.loop:focus-visible[^}]*\}/g, ''), /--accent|#a3e635|--chord-now|#f59e0b/i, 'Loop is never lime or amber (focus ring aside)');
+  // Landscape phones keep the 44px floor (review R4).
+  assert.match(css, /@media \(max-height: 499px\) and \(min-width: 560px\) \{[\s\S]*?\.loop \{ width: 60px; height: 44px;/);
+});

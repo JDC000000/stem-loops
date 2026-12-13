@@ -23,7 +23,7 @@ const graph = buildModuleGraph({
   name: 'play-player-real-overlay',
   entries: ['components/play/Player.tsx'],
   overrides: {
-    'lib/play/report-failure.ts': 'export function reportStemFetchFailure() {}',
+    'lib/play/report-failure.ts': 'export function reportDegradedLoad() {} export function reportStemFetchFailure() {}',
   },
 });
 

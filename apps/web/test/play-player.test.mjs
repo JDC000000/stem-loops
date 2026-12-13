@@ -82,7 +82,7 @@ const CHORD_STUB = `import { createElement } from 'react';
        'data-position': String(props.positionSec),
      });
    export default ChordOverlay;`;
-const REPORT_STUB = `export function reportStemFetchFailure(reason, summary) {
+const REPORT_STUB = `export function reportDegradedLoad() {} export function reportStemFetchFailure(reason, summary) {
      (globalThis.__stemFetchReports ??= []).push({ reason, summary });
    }`;
 const graph = buildModuleGraph({

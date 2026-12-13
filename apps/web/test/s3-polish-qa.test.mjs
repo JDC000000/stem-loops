@@ -32,7 +32,7 @@ const graph = buildModuleGraph({
   ],
   overrides: {
     'components/ChordOverlay.tsx': `export const ChordOverlay = () => null; export default ChordOverlay;`,
-    'lib/play/report-failure.ts': 'export function reportStemFetchFailure() {}',
+    'lib/play/report-failure.ts': 'export function reportDegradedLoad() {} export function reportStemFetchFailure() {}',
   },
   packages: {
     'next/navigation': 'export const usePathname = () => "/";',

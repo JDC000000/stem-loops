@@ -239,7 +239,9 @@ export interface EngineSnapshot {
  *    no-ops rather than throws. A UI must never need a status guard to be safe.
  */
 export interface PlayEngine {
-  load(input: StemSource[]): Promise<void>;
+  load(input: StemSource[], opts?: EngineLoadOptions): Promise<void>;
+  /** Per-stem decode outcome of the last finished load (#partial-load). Optional for fakes. */
+  getLoadReport?(): EngineLoadReport | null;
   play(): void;
   pause(): void;
   /** Clamped to [0, durationSec]. Safe while paused. */
@@ -280,6 +282,38 @@ export interface PlayEngine {
 
   /** Releases AudioContext and buffers. Safe to call twice. */
   dispose(): void;
+}
+
+/**
+ * #partial-load (2026-12-13). Optional hooks for `PlayEngine.load`; all absent = the old load.
+ */
+export interface EngineLoadOptions {
+  /**
+   * Called at most ONCE per stem, only when its decode (native, then the fallback) failed.
+   * Resolves fresh bytes for ONE more decode, or null to give up. A throw counts as null.
+   */
+  readonly heal?: (name: StemName, bytes: ArrayBuffer) => Promise<ArrayBuffer | null>;
+  /** Called after a stem decoded, before the next decode starts, with the bytes that decoded. Awaited. */
+  readonly onDecoded?: (name: StemName, bytes: ArrayBuffer) => Promise<unknown> | void;
+  /** Remove each decoded stem from `input` (the caller's array), so its compressed bytes can go. */
+  readonly release?: boolean;
+}
+
+export interface StemDecodeReport {
+  /** `not_supplied`: the loader had no bytes for it; `failed`: bytes did not decode, after any heal. */
+  readonly outcome: 'ok' | 'not_supplied' | 'failed';
+  /** Error NAME(s), e.g. `EncodingError`, `EncodingError/fb:Error>EncodingError`; null when none. */
+  readonly error: string | null;
+  /** The first decode failed and the heal hook was called. */
+  readonly retried: boolean;
+  /** The heal's bytes decoded. */
+  readonly healed: boolean;
+}
+
+export interface EngineLoadReport {
+  readonly stems: Readonly<Record<StemName, StemDecodeReport>>;
+  /** AudioContext state when the load finished (a closed / interrupted context explains a run of failures). */
+  readonly ctxState: string | null;
 }
 
 /** One stem's bytes plus where they came from. Produced by the stem loader. */

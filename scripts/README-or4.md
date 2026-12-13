@@ -291,7 +291,7 @@ SESSION_TAG=25A scripts/session-merge.sh 602 <sha602> r1.md r2.md      # short c
 - **First adoption:** the first run exits 13 until every older NOTE/PROTOCOL/QUEUE line in the two-page window is ACKed. Either read and
   `ack` them, or, once they are read, run with `ACK_SINCE=<ISO time of adoption>` (e.g. `ACK_SINCE=2026-11-25T23:00:00Z`) so only later notes count.
 - The dry run passes only if the gate exits 0 **and** prints the exact line `DRY_RUN fail=0 (no merge)`.
-- **Env:** `SESSION_TAG` (required, `^[0-9]{2}[AB]$`) · `BASE` (default `/home/claude/s23`) · `JON_ROW` (default 95) ·
+- **Env:** `SESSION_TAG` (required, `^[0-9]{2}[ABC]$`; C since v2.4.1, held for Jon) · `BASE` (default `/home/claude/s23`) · `JON_ROW` (default 95) ·
   `ALLOW_WINDOW` (**obsolete since v1.5**: accepted with any value so old commands keep working, ignored, never required; there is no A/B block rule left to waive) ·
   `BLOCKER=<issue>` · `ACK_SINCE=<ISO time>` (note cutoff; default = oldest comment in the two-page window) · v2.0: `REDFIX=<sha>` ·
   `MAINCI_WATCH=bg|fg` (default bg) · `BASE_WAIT_SECS` (merge-step wait cap, default `CI_WATCH_SECS`).

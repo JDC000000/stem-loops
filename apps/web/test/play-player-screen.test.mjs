@@ -142,12 +142,14 @@ const cssBlock = (css, sel, from = 0) => {
   return m ? m[1] : null;
 };
 const TOKEN_PX = { '--text-12': 12, '--text-base': 13, '--text-md': 14, '--text-lg': 16, '--text-xl': 20, '--text-2xl': 24 };
+// Throws on a value it cannot read (rem, an unknown token, no font-size): a null would
+// coerce to 0 in a comparison, so `24 > null` passed (R1 B2, mutant R3: desktop .sub 1.75rem).
 const px = (block) => {
-  const v = /font-size:\s*([^;]+);/.exec(block)?.[1].trim();
-  if (!v) return null;
-  if (/^\d+px$/.test(v)) return Number.parseInt(v, 10);
-  const t = /^var\((--[a-z0-9-]+)\)$/.exec(v);
-  return t ? TOKEN_PX[t[1]] ?? null : null;
+  const v = /font-size:\s*([^;]+);/.exec(block ?? '')?.[1].trim();
+  if (v && /^\d+px$/.test(v)) return Number.parseInt(v, 10);
+  const t = v ? /^var\((--[a-z0-9-]+)\)$/.exec(v) : null;
+  if (!t || !(t[1] in TOKEN_PX)) throw new Error('unreadable font-size: ' + v);
+  return TOKEN_PX[t[1]];
 };
 const weight = (block) => {
   const v = /font-weight:\s*([^;]+);/.exec(block)?.[1].trim();
@@ -191,8 +193,13 @@ test('27C PR-2 header CSS: the title is larger and heavier than BPM · key (whic
   assert.ok(px(title) > px(facts) && px(title) > px(sub), `phone title ${px(title)} vs facts ${px(facts)} / line ${px(sub)}`);
   assert.equal(weight(title), 700);
   assert.ok(weight(title) > weight(facts), `title weight ${weight(title)} vs facts ${weight(facts)}`);
-  // The rest of the line (the artist) is small text in --text-label (brand rules A9).
+  // BPM · key medium (500): below the bold title, not semibold (R1 mutant R11).
+  assert.equal(weight(facts), 500, `BPM · key weight ${weight(facts)}`);
+  // The title is white, never grey (R1 mutant R17).
+  assert.match(title, /color:\s*var\(--text-primary\);/);
+  // The rest of the line (the artist) is small text in --text-label (brand rules A9), 13px.
   assert.match(sub, /color:\s*var\(--text-label\);/);
+  assert.equal(px(sub), 13, `phone meta line ${px(sub)}px`);
   for (const b of [title, sub, facts]) assert.doesNotMatch(b, /accent|chord-now|#f59e0b|text-subtle/i);
   // No chip any more: no fill, no edge.
   assert.doesNotMatch(facts, /background|border/);
@@ -202,6 +209,8 @@ test('27C PR-2 header CSS: the title is larger and heavier than BPM · key (whic
   const dSub = cssBlock(desk, '.sub');
   assert.equal(cssBlock(desk.slice(0, desk.indexOf('\n}')), '.facts'), null, 'desktop does not resize BPM · key');
   assert.ok(px(dTitle) > px(facts) && px(dTitle) > px(dSub) && px(dTitle) >= px(title), `desktop title ${px(dTitle)} facts ${px(facts)} line ${px(dSub)}`);
+  assert.equal(px(dTitle), 24, `desktop title ${px(dTitle)}px`);
+  assert.equal(px(dSub), 14, `desktop artist line ${px(dSub)}px`);
   assert.equal(weight(dTitle), 700);
   // Back and ⋯ stay 44x44.
   for (const sel of ['.back', '.more']) {
@@ -209,6 +218,32 @@ test('27C PR-2 header CSS: the title is larger and heavier than BPM · key (whic
     assert.match(b, /width:\s*44px;/);
     assert.match(b, /height:\s*44px;/);
   }
+});
+
+// R1 B1/B2: the one-line layout mechanism. The meta line's box starts 10px left of its text
+// (margin -10px), every item keeps 10px on its left, and clip-path hides that leftmost 10px of
+// .sub's own box, so the "·" before an artist that starts a line is never painted (phone AND
+// desktop, where .sub sits beside the h1). Measured in Chromium: s3-player-polish "wrapped artist".
+test('27C PR-2 header CSS: the meta line mechanism (negative margin, 10px item space, clip-path, the silent dot, the 8px badge)', () => {
+  const css = read('src/components/play/Player.module.css');
+  const sub = cssBlock(css, '.sub');
+  assert.match(sub, /margin:\s*0 0 0 -10px;/, 'the line starts 10px left of its text');
+  assert.match(sub, /clip-path:\s*inset\(0 0 0 10px\);/, 'the leftmost 10px strip (a wrapped dot) is not painted');
+  const items = cssBlock(css, '.sub > *');
+  assert.ok(items, '.sub > * rule present');
+  assert.match(items, /margin-left:\s*10px;/, 'every item keeps 10px on its left (else "102 BPM" is clipped to ".02 BPM")');
+  const fa = cssBlock(css, '.facts + .artist');
+  assert.match(fa, /margin-left:\s*0;/);
+  assert.match(fa, /padding-left:\s*10px;/);
+  const dot = cssBlock(css, '.facts + .artist::before');
+  assert.ok(dot, 'the separator dot rule is present');
+  assert.match(dot, /content:\s*'\\00b7'\s*\/\s*'';/, 'the dot has empty alt text: not read aloud');
+  assert.match(dot, /width:\s*10px;/);
+  assert.match(cssBlock(css, '.capoBadge'), /padding:\s*0 8px;/, '8px badge padding: "Capo 2" shares the artist line at 320');
+  // Desktop keeps the same clip (it is in the base rule, not overridden there).
+  const desk = css.slice(css.indexOf('@media (min-width: 1024px) and (min-height: 500px) {'));
+  const dSub = cssBlock(desk.slice(0, desk.indexOf('\n}')), '.sub');
+  assert.doesNotMatch(dSub, /clip-path|margin(-left)?:/, 'desktop does not undo the margin or the clip');
 });
 
 test('27C PR-2 (R01 I7): the "Loading the stems…" notice is neutral, never amber', () => {
@@ -222,6 +257,56 @@ test('27C PR-2 (R01 I7): the "Loading the stems…" notice is neutral, never amb
     assert.doesNotMatch(b, /chord-now|#f59e0b|245,\s*158|accent|status-expiry/i);
   }
   assert.match(notice, /border:\s*1px solid var\(--border-default\);/);
+});
+
+// 27C PR-2 (Jon 12-12, via 27A on #414): while the stems load, a song whose chords are on the
+// stage says "Chords ready · loading audio…" in the same notice slot (role=status, the neutral
+// .notice class); a song with no chords keeps "Loading the stems…". Mounted, so the overlay
+// stub's onHasChords effect runs (SSR has no effects: it shows the no-chords text, above).
+test('27C PR-2: loading + chords -> "Chords ready · loading audio…" in the neutral status slot; no chords -> "Loading the stems…"; no count without numbers', async () => {
+  const loadingNotice = async (noChords) => {
+    globalThis.__noChords = noChords;
+    try {
+      return await withDom(async (dom) => {
+        setMedia(false);
+        await dom.mount(React.createElement(Player.PlayerView, viewProps({ phase: { kind: 'loading' }, snapshot: snap({ status: 'loading' }) })));
+        const bar = dom.find('[data-testid="player-notice"]');
+        const p = dom.find('[data-testid="player-loading"]');
+        const out = { barClass: bar?.getAttribute('class') ?? null, role: p?.getAttribute('role') ?? null, text: p?.textContent ?? null, html: bar?.outerHTML ?? '' };
+        await dom.unmountAll();
+        return out;
+      });
+    } finally {
+      globalThis.__noChords = false;
+    }
+  };
+  const withChords = await loadingNotice(false);
+  assert.equal(withChords.text, 'Chords ready · loading audio…');
+  assert.equal(withChords.role, 'status');
+  assert.equal(withChords.barClass, 'notice', 'the neutral notice bar, never the error bar');
+  assert.doesNotMatch(withChords.html, /\(\d+ of \d+\)|undefined|null|NaN/, 'no stem count until the phase carries both numbers');
+  assert.doesNotMatch(withChords.html, /chord-now|#f59e0b|accent|style=/i, 'no amber, no lime, no inline colour');
+  const noChords = await loadingNotice(true);
+  assert.equal(noChords.text, 'Loading the stems…', 'without chords: today\'s notice');
+  assert.equal(noChords.role, 'status');
+  assert.equal(noChords.barClass, 'notice');
+  // Ready (stems loaded): no notice at all, chords or not.
+  globalThis.__noChords = false;
+  await withDom(async (dom) => {
+    setMedia(false);
+    await dom.mount(React.createElement(Player.PlayerView, viewProps()));
+    assert.equal(dom.find('[data-testid="player-notice"]'), null);
+    await dom.unmountAll();
+  });
+  // A load error keeps its own words and role=alert, chords or not.
+  await withDom(async (dom) => {
+    setMedia(false);
+    await dom.mount(React.createElement(Player.PlayerView, viewProps({ phase: { kind: 'load-error', message: 'Could not load the audio.', retryable: true }, snapshot: snap({ status: 'idle' }) })));
+    const p = dom.find('[data-testid="player-notice"] [role]');
+    assert.equal(p.getAttribute('role'), 'alert');
+    assert.equal(p.textContent, 'Could not load the audio.');
+    await dom.unmountAll();
+  });
 });
 
 test('P1.1 header: BPM and key are hidden when null (no "null BPM", no empty separator)', () => {

@@ -34,8 +34,9 @@ test('artist is never squeezed (never "D..."): it does not shrink, and wraps to 
   // keeps its width and wraps under the chip; only a name longer than the whole line is cut.
   // Measured in real Chromium: packages/web-browser-gate/test/s3-player-polish.test.mjs.
   const base = rule('.artist');
-  // 27C PR-2: grow 0 (was 1) so the capo badge can share the artist's line; the pin is the 0 shrink.
-  assert.match(base, /flex:\s*[01]\s+0\s+auto/, 'basis auto, no shrink: the artist is never squeezed');
+  // 27C PR-2: grow 0: the badge sits beside the artist, not flush right. Shrink 0 is the QA-05
+  // pin (never squeezed). What makes "Capo 2" fit at 320 is the badge's 8px padding (below).
+  assert.match(base, /flex:\s*0\s+0\s+auto/, 'grow 0, basis auto, no shrink: the artist is never squeezed and the badge sits beside it');
   assert.match(base, /max-width:\s*100%/, 'never wider than its line');
   assert.match(base, /text-overflow:\s*ellipsis/);
   assert.doesNotMatch(css, /\.subWrap \.artist/, 'no separate floor is needed with the badge');
@@ -45,6 +46,9 @@ test('badge never shrinks; outline pill, >= 24px, no accent fill', () => {
   const b = rule('.capoBadge');
   assert.match(b, /flex:\s*0\s+0\s+auto/);
   assert.doesNotMatch(b, /flex-shrink:\s*[1-9]/);
+  // 27C PR-2: 8px (was 10px): "Capo 2" shares the demo artist's line at 320 (10px: 4 lines,
+  // header 90.5px; measured in s3-player-polish "capo badge @ 320x568").
+  assert.match(b, /padding:\s*0 8px;/);
   assert.match(b, /min-height:\s*(2[4-9]|[3-9]\d)px/);
   assert.doesNotMatch(b, /lime|amber|accent|background/i);
 });

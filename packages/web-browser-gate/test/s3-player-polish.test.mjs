@@ -49,9 +49,9 @@ async function bundle() {
         import './src/app/globals.css';
         const noop = () => {};
         const o = window.__opts;
-        const sections = deriveSections(o.rows, { durationSec: o.snap.durationSec });
+        const sections = deriveSections(o.rows, { durationSec: o.snap.durationSec || o.dur });
         createRoot(document.getElementById('root')).render(React.createElement(PlayerView, {
-          jobId: 'polish-gate', phase: { kind: 'ready' }, snapshot: o.snap, sections,
+          jobId: 'polish-gate', phase: o.phase, snapshot: o.snap, sections,
           lightAudio: o.light, onSpeed: noop,
           bpm: o.bpm, musicalKey: o.bpm === null ? null : 'A major', title: o.title, artist: o.artist,
           onPlay: noop, onPause: noop, onSeek: noop, onGain: noop, onMute: noop, onSolo: noop, onLoop: noop,
@@ -91,23 +91,29 @@ async function bundle() {
  * `missing`: stems that failed to load, so the notice bar shows a real problem; `hintSeen`: the first-run strip hint already dismissed; `signedIn`: a session cookie and a
  * set list, so the ⋯ menu also has "Add to <last list>".
  */
-async function open(browser, built, [width, height], { light = false, missing = [], hintSeen = false, signedIn = false, touch = width < 1024, artist = ARTIST, bpm = 102, chords = true, loop = null } = {}) {
+async function open(browser, built, [width, height], { light = false, missing = [], hintSeen = false, signedIn = false, touch = width < 1024, artist = ARTIST, bpm = 102, chords = true, loop = null, title = TITLE, transpose = 0, loading = false } = {}) {
   const ctx = await browser.newContext({ viewport: { width, height }, isMobile: touch, hasTouch: touch });
-  await ctx.addInitScript((seenHint) => {
+  await ctx.addInitScript(([seenHint, semis]) => {
     try {
       if (seenHint) localStorage.setItem('sl.play.sectionHintSeen.v1', '1');
+      // lib/play/transpose.ts TRANSPOSE_KEY_PREFIX + the gate's job id: -2 shows "Capo 2".
+      if (semis) localStorage.setItem('sl.play.transpose.v1.polish-gate', String(semis));
     } catch { /* none */ }
-  }, hintSeen);
+  }, [hintSeen, transpose]);
   if (signedIn) await ctx.addCookies([{ name: 'sb-gate-auth-token', value: 'x', url: 'http://gate.test/' }]);
   const page = await ctx.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
-  const snap = {
-    status: 'ready', positionSec: 10, durationSec: LUCKY.duration_sec,
-    stems: STEMS.map((name) => ({ name, availability: missing.includes(name) ? 'unavailable' : 'ready', gain: 1, muted: false, soloed: false, effectivelySilent: false })),
-    loop, degraded: missing.length ? { missing } : null, error: null,
-  };
-  const opts = { snap, rows: LUCKY.rows, light, title: TITLE, artist, bpm };
+  // `loading`: the stems still downloading (Player's phase 'loading' with its IDLE_SNAPSHOT:
+  // no stems, position 0, so nothing is playable and Now shows its "—" placeholder).
+  const snap = loading
+    ? { status: 'idle', positionSec: 0, durationSec: 0, stems: [], loop: null, degraded: null, error: null }
+    : {
+      status: 'ready', positionSec: 10, durationSec: LUCKY.duration_sec,
+      stems: STEMS.map((name) => ({ name, availability: missing.includes(name) ? 'unavailable' : 'ready', gain: 1, muted: false, soloed: false, effectivelySilent: false })),
+      loop, degraded: missing.length ? { missing } : null, error: null,
+    };
+  const opts = { snap, rows: LUCKY.rows, light, title, artist, bpm, phase: { kind: loading ? 'loading' : 'ready' }, dur: LUCKY.duration_sec };
   await page.route('http://gate.test/**', async (route) => {
     const u = new URL(route.request().url());
     if (u.pathname === '/')
@@ -128,7 +134,8 @@ async function open(browser, built, [width, height], { light = false, missing = 
     return route.fulfill({ status: 404, body: 'not found' });
   });
   await page.goto('http://gate.test/');
-  await page.waitForSelector('[data-testid="section-strip"] button', { timeout: 30000 });
+  // While loading the strip has no buttons yet (nothing is playable): wait for the player.
+  await page.waitForSelector(loading ? '[data-testid="player"]' : '[data-testid="section-strip"] button', { timeout: 30000 });
   if (chords) await page.waitForSelector('[data-testid="phone-chords"] [data-testid^="phone-slot-"]', { timeout: 30000 });
   await settle(page);
   return { ctx, page, errors };
@@ -606,6 +613,189 @@ for (const vp of [...PHONES, ...TABLETS, ...DESKTOPS]) {
     }
     if (LOG) for (const l of log) console.log(`# ${l}`);
     if (f.length) assert.fail(`GATE-FAIL ${f.length}:\n  ${f.join('\n  ')}\n${log.map((l) => '  # ' + l).join('\n')}`);
+  });
+}
+
+// ── 27C PR-2: the header's one meta line (R1 B1/B2) ─────────────────────────────────────
+// The meta line (.sub) starts 10px left of its text (margin -10px), every item keeps 10px on
+// its left, and clip-path hides .sub's leftmost 10px. Measured here: BPM · key line up with the
+// title and are not cut ("102 BPM", never ".02 BPM"); the "·" before the artist is painted when
+// the artist follows BPM · key on the same line and NOT painted when the artist starts a line
+// (phone, and desktop where .sub sits beside the h1).
+const META = () => {
+  const q = (s) => document.querySelector(s);
+  const r = (el) => { const b = el.getBoundingClientRect(); return { left: b.left, right: b.right, top: b.top, bottom: b.bottom }; };
+  const head = q('header');
+  const h1 = q('[data-testid="player-title"]');
+  const sub = q('[data-testid="player-meta"]');
+  const facts = q('[data-testid="player-facts"]');
+  const artist = sub ? [...sub.children].find((el) => el.textContent === window.__opts.artist) : null;
+  const badge = q('[data-testid="capo-indicator"]');
+  const clip = sub ? getComputedStyle(sub).clipPath : 'none';
+  const inset = /^inset\(/.test(clip) ? Number.parseFloat(clip.replace(/^inset\(|\)$/g, '').trim().split(/\s+/)[3] ?? '0') : 0;
+  // The facts' drawn text (its own text nodes, not the sr-only "Detected: ").
+  let factsText = null;
+  if (facts) {
+    const rs = [...facts.childNodes].filter((n) => n.nodeType === 3 && n.textContent.trim()).flatMap((n) => { const rg = document.createRange(); rg.selectNodeContents(n); return [...rg.getClientRects()]; });
+    if (rs.length) factsText = { left: Math.min(...rs.map((x) => x.left)), right: Math.max(...rs.map((x) => x.right)) };
+  }
+  const dot = artist ? getComputedStyle(artist, '::before') : null;
+  return {
+    headH: head.getBoundingClientRect().height,
+    h1: r(h1), sub: sub ? r(sub) : null, clipInset: inset,
+    facts: facts ? { ...r(facts), scrollW: facts.scrollWidth, clientW: facts.clientWidth } : null,
+    factsText,
+    artist: artist ? r(artist) : null,
+    dot: dot ? { content: dot.content, width: Number.parseFloat(dot.width) || 0 } : null,
+    badge: badge ? r(badge) : null,
+    hscroll: q('[data-testid="player"]').scrollWidth - innerWidth,
+  };
+};
+/** Findings for the "·" before the artist (pure: built from one META measurement). */
+const dotFindings = (tag, m) => {
+  const f = [];
+  if (!m.artist || !m.facts || !m.sub || !m.dot) return [`${tag}: no artist / facts / meta line / dot measured`];
+  if (!/·/.test(m.dot.content)) f.push(`${tag}: the separator dot is not drawn (content ${m.dot.content})`);
+  const visLeft = m.sub.left + m.clipInset; // left edge of what .sub paints
+  const dotL = m.artist.left;
+  const dotR = m.artist.left + m.dot.width;
+  const wrapped = m.artist.top >= m.facts.bottom - 1;
+  if (wrapped && dotR > visLeft + 0.5) f.push(`${tag}: the artist starts a line and its "·" is painted (dot ${dotL.toFixed(1)}-${dotR.toFixed(1)}, painted from ${visLeft.toFixed(1)})`);
+  if (!wrapped && dotL < visLeft - 0.5) f.push(`${tag}: the "·" between BPM · key and the artist is clipped (dot at ${dotL.toFixed(1)}, painted from ${visLeft.toFixed(1)})`);
+  return { f, wrapped };
+};
+
+for (const vp of PHONES) {
+  test(`27C PR-2 meta line @ ${vp[0]}x${vp[1]}: BPM · key line up with the title and are not cut; the wrapped artist's "·" is not painted`, async () => {
+    assert.ok(browser && built, 'setup test did not run or failed');
+    const { ctx, page, errors } = await open(browser, built, vp, { hintSeen: true });
+    try {
+      const m = await page.evaluate(META);
+      const tag = vp.join('x');
+      const f = [];
+      if (!m.facts || !m.factsText) f.push(`${tag}: no BPM · key measured`);
+      else {
+        if (Math.abs(m.facts.left - m.h1.left) > 0.5) f.push(`${tag}: BPM · key start at ${m.facts.left.toFixed(1)}, the title at ${m.h1.left.toFixed(1)}`);
+        if (m.facts.scrollW > m.facts.clientW) f.push(`${tag}: BPM · key are cut (${m.facts.clientW}/${m.facts.scrollW}px)`);
+        if (m.factsText.left < m.sub.left + m.clipInset - 0.5) f.push(`${tag}: BPM · key text starts at ${m.factsText.left.toFixed(1)}, left of the painted line (${(m.sub.left + m.clipInset).toFixed(1)}): ".02 BPM"`);
+      }
+      const d = dotFindings(tag, m);
+      f.push(...(Array.isArray(d) ? d : d.f));
+      if (m.hscroll > 0) f.push(`${tag}: the player scrolls sideways by ${m.hscroll}px`);
+      if (errors.length) f.push(`${tag}: page errors ${errors.join(' | ')}`);
+      if (LOG) console.log(`# meta @ ${tag}: header ${m.headH}px, artist ${d.wrapped ? 'on its own line' : 'inline'}, clip ${m.clipInset}px`);
+      if (f.length) assert.fail(`GATE-FAIL ${f.length}:\n  ${f.join('\n  ')}`);
+    } finally {
+      await ctx.close();
+    }
+  });
+}
+
+// "Capo 2" at 320 with the demo artist: the badge shares the artist's line (the 8px badge
+// padding; 10px pushes it to a 4th line, header 90.5px) and the header stays <= 75px.
+test('27C PR-2 capo badge @ 320x568: "Capo 2" shares the artist\'s line, header <= 75px', async () => {
+  assert.ok(browser && built, 'setup test did not run or failed');
+  const { ctx, page, errors } = await open(browser, built, [320, 568], { hintSeen: true, transpose: -2 });
+  try {
+    await page.waitForSelector('[data-testid="capo-indicator"]', { timeout: 10000 });
+    await settle(page);
+    const m = await page.evaluate(META);
+    const f = [];
+    if (!m.badge || !m.artist) f.push(`no badge / artist measured (${JSON.stringify({ badge: m.badge, artist: m.artist })})`);
+    else {
+      const mid = (b) => (b.top + b.bottom) / 2;
+      if (Math.abs(mid(m.badge) - mid(m.artist)) > 6) f.push(`"Capo 2" (${m.badge.top.toFixed(1)}-${m.badge.bottom.toFixed(1)}) is not on the artist's line (${m.artist.top.toFixed(1)}-${m.artist.bottom.toFixed(1)})`);
+      if (m.badge.left < m.artist.right - 0.5) f.push('the badge overlaps the artist');
+      if (m.badge.right > 320.5) f.push(`the badge runs off the screen (right ${m.badge.right})`);
+    }
+    if (m.headH > 75) f.push(`the header is ${m.headH}px tall (> 75)`);
+    if (errors.length) f.push(`page errors ${errors.join(' | ')}`);
+    if (LOG) console.log(`# capo @ 320x568: header ${m.headH}px`);
+    if (f.length) assert.fail(`GATE-FAIL ${f.length}:\n  ${f.join('\n  ')}`);
+  } finally {
+    await ctx.close();
+  }
+});
+
+// R1 B1: on desktop .sub sits BESIDE the h1, so a long title pushes the artist to a line of its
+// own under BPM · key. Its "·" must not be painted there (it was: "· The Royal Sundowners").
+const LONG_TITLE = 'An Extremely Long YouTube Title (Official Live Video) Remastered 2026'; // 70 chars
+for (const vp of [[1280, 800], [1024, 768]]) {
+  test(`27C PR-2 meta line @ ${vp[0]}x${vp[1]}, a 70-char title: the artist wraps and its "·" is not painted`, async () => {
+    assert.ok(browser && built, 'setup test did not run or failed');
+    const { ctx, page, errors } = await open(browser, built, vp, { hintSeen: true, title: LONG_TITLE });
+    try {
+      const m = await page.evaluate(META);
+      const tag = `${vp.join('x')} long title`;
+      const d = dotFindings(tag, m);
+      const f = Array.isArray(d) ? d : d.f;
+      if (!Array.isArray(d) && !d.wrapped) f.push(`${tag}: the artist did not wrap, so this case does not test what it names`);
+      if (m.hscroll > 0) f.push(`${tag}: the player scrolls sideways by ${m.hscroll}px`);
+      if (errors.length) f.push(`${tag}: page errors ${errors.join(' | ')}`);
+      if (f.length) assert.fail(`GATE-FAIL ${f.length}:\n  ${f.join('\n  ')}`);
+    } finally {
+      await ctx.close();
+    }
+  });
+}
+
+// ── 27C PR-2 (Jon 12-12): "Chords ready · loading audio…" while the stems load ──────────────
+// Same notice slot, neutral. It must be ONE line at 320 and must not move the chord stage: Now's
+// size with the new words equals its size with today's "Loading the stems…" (swapped in place,
+// same page), at 320x568, 390x844 and 1280x800.
+const AMBER = 'rgb(245, 158, 11)';
+const LIME = 'rgb(163, 230, 53)';
+for (const vp of [[320, 568], [390, 844], [1280, 800]]) {
+  test(`27C PR-2 loading notice @ ${vp[0]}x${vp[1]}: "Chords ready · loading audio…", one line, neutral, Now not smaller than with "Loading the stems…"`, async () => {
+    assert.ok(browser && built, 'setup test did not run or failed');
+    const { ctx, page, errors } = await open(browser, built, vp, { hintSeen: true, loading: true });
+    const tag = vp.join('x');
+    try {
+      await page.waitForFunction(() => document.querySelector('[data-testid="player-loading"]')?.textContent?.startsWith('Chords ready'), null, { timeout: 15000 });
+      await page.waitForSelector('[data-testid="playhead-now-name"]', { timeout: 15000 });
+      await settle(page);
+      const measure = () => {
+        const p = document.querySelector('[data-testid="player-loading"]');
+        const bar = document.querySelector('[data-testid="player-notice"]');
+        const now = document.querySelector('[data-testid="playhead-now-name"]');
+        const rg = document.createRange();
+        rg.selectNodeContents(p);
+        const tops = new Set([...rg.getClientRects()].map((x) => Math.round(x.top)));
+        const cs = (el) => { const c = getComputedStyle(el); return [c.color, c.backgroundColor, c.borderTopColor, c.borderLeftColor]; };
+        const b = bar.getBoundingClientRect();
+        return {
+          text: p.textContent, role: p.getAttribute('role'), lines: tops.size,
+          over: p.scrollWidth - p.clientWidth,
+          bar: { top: b.top, bottom: b.bottom, left: b.left, right: b.right },
+          colours: [...cs(bar), ...cs(p)],
+          nowPx: Number.parseFloat(getComputedStyle(now).fontSize),
+          nowText: now.textContent,
+          hscroll: document.querySelector('[data-testid="player"]').scrollWidth - innerWidth,
+        };
+      };
+      const after = await page.evaluate(measure);
+      // Today's words, swapped into the same node; let the stage's ResizeObserver re-fit.
+      await page.evaluate(() => { document.querySelector('[data-testid="player-loading"]').firstChild.textContent = 'Loading the stems…'; });
+      await settle(page);
+      await page.waitForTimeout(150);
+      await settle(page);
+      const before = await page.evaluate(measure);
+      const f = [];
+      if (after.text !== 'Chords ready · loading audio…') f.push(`${tag}: the notice reads "${after.text}"`);
+      if (after.role !== 'status') f.push(`${tag}: role ${after.role}, not status`);
+      if (after.lines !== 1 || after.over > 0) f.push(`${tag}: the notice is ${after.lines} lines (overflow ${after.over}px)`);
+      if (!inside(after.bar, vp[0], vp[1])) f.push(`${tag}: the notice bar is off screen`);
+      if (after.colours.some((c) => c === AMBER || c === LIME)) f.push(`${tag}: the notice uses amber or lime (${after.colours.join(' / ')})`);
+      if (before.text !== 'Loading the stems…') f.push(`${tag}: the swap did not take ("${before.text}")`);
+      if (after.nowText !== '—') f.push(`${tag}: Now shows "${after.nowText}", not the loading placeholder`);
+      if (!(after.nowPx > 0) || after.nowPx < before.nowPx) f.push(`${tag}: Now is ${after.nowPx}px with the new words, ${before.nowPx}px with "Loading the stems…"`);
+      if (after.hscroll > 0) f.push(`${tag}: the player scrolls sideways by ${after.hscroll}px`);
+      if (errors.length) f.push(`${tag}: page errors ${errors.join(' | ')}`);
+      console.log(`# loading notice @ ${tag}: Now ${before.nowPx}px ("Loading the stems…") -> ${after.nowPx}px ("Chords ready · loading audio…"), ${after.lines} line, bar ${Math.round(after.bar.bottom - after.bar.top)}px`);
+      if (f.length) assert.fail(`GATE-FAIL ${f.length}:\n  ${f.join('\n  ')}`);
+    } finally {
+      await ctx.close();
+    }
   });
 }
 

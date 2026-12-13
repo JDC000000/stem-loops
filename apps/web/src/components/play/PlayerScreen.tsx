@@ -32,6 +32,7 @@ import {
   writeCountIn,
 } from '@/lib/play/count-in';
 import { readTranspose, transposeBadge, writeTranspose } from '@/lib/play/transpose';
+import { loadingNoticeText } from '@/lib/play/loading-notice';
 import { TransposeMenuItem } from './TransposeMenuItem';
 import { LIGHT_AUDIO_NOTE } from '@/lib/play/device-support';
 import { songFacts } from '@/lib/play/notation';
@@ -522,10 +523,6 @@ export function PlayerScreen(props: ScreenProps) {
     return () => globalThis.document?.removeEventListener('pointerdown', onDoc);
   }, [menuOpen]);
 
-  // ── the notice bar: real problems only (a missing stem, a load error) ──────
-  // Design audit #4 (2026-11-30): the phone's lighter audio is no longer a
-  // first-visit notice; it is one plain sentence in Song info.
-  const notice: Notice | null = banner;
 
   // ── Simple / Detailed chords (Phase A, D6) ─────────────────────────────────
   // Simple until the stored choice is read (after mount, so the server render
@@ -554,6 +551,17 @@ export function PlayerScreen(props: ScreenProps) {
     if (hasChords) practiceEvents.chordsView(jobId, chordMode);
   }, [hasChords, chordMode, jobId]);
   const badge = hasChords ? transposeBadge(transpose) : '';
+
+  // ── the notice bar: real problems only (a missing stem, a load error) ──────
+  // Design audit #4 (2026-11-30): the phone's lighter audio is no longer a
+  // first-visit notice; it is one plain sentence in Song info.
+  // 27C PR-2 (Jon 12-12): while the stems load, a song whose chords are already on the
+  // stage says so ("Chords ready · loading audio…"); without chords, "Loading the stems…".
+  // Same slot, same role="status", same neutral tokens. Stem counts: see loadingNoticeText.
+  const notice: Notice | null =
+    banner && phaseKind === 'loading' && banner.testId === 'player-loading'
+      ? { ...banner, text: loadingNoticeText({ hasChords }) }
+      : banner;
 
   // ── set lists (#322, Phase B B2) ───────────────────────────────────────────
   // ?set=<id> (read after mount, so the server render and the first client render agree)
@@ -688,8 +696,9 @@ export function PlayerScreen(props: ScreenProps) {
           </h1>
           {facts || artist || badge ? (
             <span className={badge ? `${styles.sub} ${styles.subWrap}` : styles.sub} data-testid="player-meta">
-              {/* ONE secondary line under the title: "<BPM> BPM · <key> · <artist>" in
-                  --text-label, the numbers mono + tabular. One source: jobs.bpm / jobs.musical_key. */}
+              {/* ONE secondary line under the title: "<BPM> BPM · <key> · <artist>". BPM · key
+                  are 20px sans in --text-primary with tabular figures (addendum v2.4 B3); the
+                  artist is small, in --text-label. One source: jobs.bpm / jobs.musical_key. */}
               {facts ? (
                 <span className={styles.facts} data-testid="player-facts">
                   <span className={styles.sr}>Detected: </span>

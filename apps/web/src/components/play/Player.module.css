@@ -74,8 +74,6 @@
   min-width: 0;
   display: flex;
   flex-direction: column;
-  /* Clips the meta line's separator dot when an item starts a line (see .artist). */
-  overflow: hidden;
 }
 
 /* 27C PR-2 (R01 I1, V5 P04): the song title is THE header text: larger and heavier
@@ -97,11 +95,15 @@
 /* ONE secondary line under the title: "<BPM> BPM · <key> · <artist>" (and the capo /
    transpose badge). BPM · key stay 20px white (B3, readable from a music stand); the
    artist is small, in --text-label. Items sit 10px apart; the "·" before the
-   artist sits in that space. The line starts 10px left of the title (margin-left) and
-   every item keeps 10px on its left, so the first item of a line lines up with the title
-   and the dot before an artist that starts a line falls left of .titles and is clipped. */
+   artist sits in that space. The line's box starts 10px left of where its text starts
+   (margin-left -10px) and every item keeps 10px on its left, so the first item of a line
+   lines up with the title. clip-path hides that leftmost 10px strip of .sub's OWN box, on
+   phones (.sub under the title) and on desktop (.sub beside the title) alike: the dot
+   before an artist that starts a line falls in that strip and is not painted (R1 B1: on
+   desktop, .titles' edge is left of the h1, so clipping at .titles left a stray "·"). */
 .sub {
   margin: 0 0 0 -10px;
+  clip-path: inset(0 0 0 10px);
   min-width: 0;
   display: flex;
   /* No artist and no badge: ONE line. QA-05 (#555): an artist that does not fit after
@@ -155,8 +157,9 @@
   text-overflow: ellipsis;
 }
 /* The "·" between BPM · key and the artist: drawn in the artist's own 10px left
-   margin space (padding here, so the artist's overflow does not clip it); when the
-   artist starts a line it sits left of .titles and is clipped. Not read aloud. */
+   space (padding here, so the artist's overflow does not clip it); when the artist
+   starts a line that space is .sub's leftmost 10px, which .sub's clip-path does not
+   paint (phone and desktop). Not read aloud (empty alt text). */
 .facts + .artist {
   margin-left: 0;
   padding-left: 10px;

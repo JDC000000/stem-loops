@@ -1607,6 +1607,23 @@ test('#896: a new id while A is still processing: an already-finished B is not c
   );
 });
 
+test('#896: a new id while A is still processing: a B watched from processing to done is announced', async () => {
+  await drive(
+    () => ({ body: job('separating') }),
+    async (p) => {
+      assert.ok(p.has(PROGRESS), 'setup: A is processing');
+      p.serve(() => ({ body: job('separating', { id: 'job-poll-2' }) }));
+      await p.dom.rerender(p.host, React.createElement(JobView, { id: 'job-poll-2' }));
+      await p.settle();
+      assert.ok(p.has(PROGRESS), 'setup: B is processing');
+      p.serve(() => ({ body: job('done', { id: 'job-poll-2' }) }));
+      await p.advance(POLL_MS);
+      assert.equal(p.dom.find(PLAYER).getAttribute('data-job-id'), 'job-poll-2', 'setup: B is on the page');
+      assert.equal(p.dom.find(ANNOUNCE).textContent, 'Your song is ready.', 'B flipped to done while watched and was not announced');
+    },
+  );
+});
+
 test('#896: A watched, B opens already done, back to A before A answers: B is not called ready', async () => {
   await drive(
     () => ({ body: job('separating') }),

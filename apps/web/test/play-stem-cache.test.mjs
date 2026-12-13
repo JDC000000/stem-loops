@@ -50,6 +50,7 @@ class FakeCache {
     const url = this.abs(k);
     if (this.storage.putError && !url.endsWith('/index')) throw this.storage.putError;
     const body = new Uint8Array(await res.arrayBuffer());
+    if (this.storage.putDelayMs) await new Promise((r) => setTimeout(r, this.storage.putDelayMs));
     this.entries.set(url, { body, headers: [...res.headers] });
   }
   async delete(k) {
@@ -68,6 +69,7 @@ class FakeCacheStorage {
     this.openError = opts.openError ?? null;
     this.putError = opts.putError ?? null;
     this.matchError = opts.matchError ?? null;
+    this.putDelayMs = opts.putDelayMs ?? 0;
   }
   async open(name) {
     this.ops.push(['open', name]);
@@ -243,6 +245,7 @@ test('an aborted load stores nothing for the stem in flight and throws ABORTED a
     },
   });
   await assert.rejects(load(JOB, f, storage, 'u-aaaa', { opts: { signal: ctl.signal } }), (e) => e instanceof StemLoadError && e.code === 'ABORTED');
+  await new Promise((r) => setTimeout(r, 20)); // a store started in error would have landed by now
   assert.deepEqual(storage.stemKeys(), []);
 });
 
@@ -307,6 +310,16 @@ test('QuotaExceededError on store: the load plays from the network copy, nothing
   assert.equal(r.sources.length, 6);
   assert.equal(r.refreshFailure, null);
   assert.deepEqual(storage.stemKeys(), []);
+  assert.deepEqual(await storage.index(), {}, 'a song with nothing stored was recorded (it would take an LRU slot)');
+  const h = await openStemCache(cfg(storage));
+  assert.equal(await h.put(JOB, 'drums', bytesFor('drums')), false, 'put must resolve false, never reject');
+});
+
+test('slow stores: the load resolves only after every copy is written (the byte copies are released before decode)', async () => {
+  const storage = new FakeCacheStorage({ putDelayMs: 30 });
+  await load(JOB, makeFetch(), storage, 'u-aaaa');
+  assert.equal(storage.stemKeys().length, 6);
+  assert.deepEqual(Object.keys(await storage.index()), [`u-aaaa/${JOB}`]);
 });
 
 test('caches.open refusing (private mode) falls back to the network path', async () => {
@@ -315,6 +328,9 @@ test('caches.open refusing (private mode) falls back to the network path', async
   const r = await load(JOB, f, storage, 'u-aaaa');
   assert.equal(r.sources.length, 6);
   assert.equal(f.calls.stems.length, 6);
+  assert.equal(await openStemCache(cfg(storage)), null);
+  await purgeStemCacheJob(JOB, cfg(storage));
+  await noteStemRetention([{ jobId: JOB, retainedUntil: 1 }], cfg(storage));
 });
 
 test('no `caches` at all: the loader works exactly as without a cache', async () => {

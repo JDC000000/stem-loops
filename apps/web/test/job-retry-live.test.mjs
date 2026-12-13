@@ -27,20 +27,29 @@ const el = (name, testid) =>
   put(`${name}.mjs`, `import { createElement } from 'react';
    export function ${name}() { return createElement('div', { 'data-testid': '${testid}' }); }
    export default ${name};`);
+// #778 review round 1: the poll is 2 s in the app; 0.5 s here so a processing job flips to
+// failed BEFORE the 1.5 s test cap of the processing phase's read (see the cap-leak test).
+const POLL_SRC = 'POLL_MS = 2000';
+const pollSrc = toJs(read('src/lib/job-poll.ts'));
+if (!pollSrc.includes(POLL_SRC)) throw new Error(`job-poll no longer has "${POLL_SRC}": update this harness`);
+const pollJs = pollSrc.replace(POLL_SRC, 'POLL_MS = 500');
 const js = toJs(read('src/app/jobs/[id]/JobView.tsx'))
   .replace(/from ['"]@\/components\/play\/Player['"]/g, `from '${el('Player', 'player')}'`)
   .replace(/from ['"]@\/components\/JobProgress['"]/g, `from '${el('JobProgress', 'job-progress')}'`)
   .replace(/from ['"]next\/link['"]/g, `from '${put('next-link.mjs', `import { createElement } from 'react';
     export default function Link({ href, children, ...rest }) { return createElement('a', { href: String(href), ...rest }, children); }`)}'`)
   .replace(/from ['"]@\/lib\/retention['"]/g, `from '${put('retention.mjs', `export const isDemoRow = () => false;`)}'`)
-  .replace(/from ['"]@\/lib\/job-poll['"]/g, `from '${put('job-poll.mjs', toJs(read('src/lib/job-poll.ts')))}'`)
+  .replace(/from ['"]@\/lib\/job-poll['"]/g, `from '${put('job-poll.mjs', pollJs)}'`)
   .replace(/from ['"]@\/lib\/error-copy['"]/g, `from '${put('error-copy.mjs', toJs(read('src/lib/error-copy.ts')))}'`)
   .replace(/from ['"]@\/lib\/input-trim['"]/g, `from '${put('input-trim.mjs', toJs(read('src/lib/input-trim.ts')))}'`)
   .replace(/from ['"]@\/lib\/job-label['"]/g, `from '${put('job-label.mjs', toJs(read('src/lib/job-label.ts')))}'`)
   .replace(/from ['"]@\/lib\/job-retry-info['"]/g, `from '${put('job-retry-info.mjs', toJs(read('src/lib/job-retry-info.ts')))}'`)
   .replace(/from ['"]@\/components\/ProcessingHeading['"]/g, `from '${el('ProcessingHeading', 'heading')}'`)
   .replace(/from ['"]@\/lib\/demo-catalog['"]/g, `from '${put('demo-catalog.mjs', toJs(read('src/lib/demo-catalog.ts')))}'`);
-writeFileSync(join(dir, 'JobView.mjs'), js);
+// #778: the hung-read cap is 15 s in the app; 1.5 s here so a test can wait it out.
+const CAP_SRC = 'RETRY_INFO_PENDING_CAP_MS = 15_000';
+if (!js.includes(CAP_SRC)) throw new Error(`JobView no longer has "${CAP_SRC}": update this harness`);
+writeFileSync(join(dir, 'JobView.mjs'), js.replace(CAP_SRC, 'RETRY_INFO_PENDING_CAP_MS = 1_500'));
 
 const React = (await import('react')).default;
 const JobView = (await import(pathToFileURL(join(dir, 'JobView.mjs')).href)).default;
@@ -160,5 +169,182 @@ test('S2: a burst 429 with no message (older server) gets the per-client sentenc
     const note = await waitFor(dom, '[data-testid="job-retry-note"]');
     assert.equal(note?.textContent, "You're sending requests too fast. Wait a minute and try again.");
     assert.ok(dom.find('[data-testid="job-retry"]'));
+  });
+});
+
+// #778 (remaining part): while processing, GET /retry answers `none`. When the job flips to
+// failed, that stale `none` used to stay until the new read answered, so "Start a new song" was
+// the primary fill for a moment and then "Try this song again" took its place.
+const deferred = () => {
+  let resolve;
+  const promise = new Promise((r) => { resolve = r; });
+  return { promise, resolve };
+};
+const startLinkIn = (root) =>
+  [...root.querySelectorAll('a')].filter((a) => a.textContent === 'Start a new song');
+/**
+ * Every "Start a new song" box action that was ever on the page, even for one commit. The
+ * observer's callback runs after React's whole flush, so a link added and removed within it is
+ * gone from its added parent by then: the REMOVED nodes (which keep their subtree) catch it.
+ */
+function watchStartLinks(dom) {
+  const seen = [];
+  const mo = new dom.window.MutationObserver((records) => {
+    for (const r of records) {
+      for (const n of [...r.addedNodes, ...r.removedNodes]) {
+        if (n.nodeType !== 1) continue;
+        if (n.tagName === 'A' && n.textContent === 'Start a new song') seen.push(n.className);
+        seen.push(...startLinkIn(n).map((a) => a.className));
+      }
+    }
+  });
+  mo.observe(dom.window.document.body, { childList: true, subtree: true });
+  return { seen, stop: () => mo.disconnect() };
+}
+const PROCESSING = { ...JOB, status: 'separating', error_code: null, error_message_user: null };
+
+test('#778: processing → failed: no action shows until the failed job\'s retry facts arrive, then the retry', async () => {
+  await withDom(async (dom) => {
+    let polls = 0;
+    let retryGets = 0;
+    const held = deferred();
+    const watch = watchStartLinks(dom);
+    await mount(dom, (url) => {
+      if (url.endsWith('/retry')) {
+        retryGets += 1;
+        // While processing the route says none (not failed); the failed job's read is held.
+        return retryGets === 1 ? res(200, { action: 'none', retry_of: null }) : held.promise;
+      }
+      polls += 1;
+      return res(200, polls === 1 ? { ...PROCESSING, updated_at: new Date().toISOString() } : { ...JOB, updated_at: new Date().toISOString() });
+    });
+    assert.ok(await waitFor(dom, '[data-testid="job-progress"]'), 'processing first');
+    assert.ok(await waitFor(dom, '[data-testid="job-failed"]', 6000), 'then failed');
+    const box = dom.find('[data-testid="job-failed"]');
+    assert.ok(dom.find('[data-testid="job-retry-pending"]'), 'waiting for the retry facts');
+    assert.equal(dom.find('[data-testid="job-retry"]'), null);
+    assert.deepEqual(startLinkIn(box), [], 'no Start a new song while the facts are pending');
+    assert.deepEqual(watch.seen, [], 'Start a new song was never on the page, not even for one commit');
+    assert.equal(retryGets, 2, 'the failed job asked again');
+    await dom.act(async () => { held.resolve(res(200, { action: 'eligible', retries_left: 2, charge: 'free', retry_of: null })); await sleep(0); });
+    const b = await waitFor(dom, '[data-testid="job-retry"]');
+    assert.ok(b, 'the retry appears once the answer arrives');
+    assert.equal(b.className, 'jp-primary');
+    assert.equal(dom.find('[data-testid="job-retry-pending"]'), null);
+    watch.stop();
+    assert.deepEqual(watch.seen, ['jp-back'], 'Start a new song only ever appeared below the retry, as the secondary link');
+  });
+});
+
+test('#778: a failed job whose retry read says 404 ends the wait with "Start a new song" as the primary', async () => {
+  await withDom(async (dom) => {
+    await mount(dom, (url) => (url.endsWith('/retry') ? res(404, {}) : res(200, JOB)));
+    assert.ok(await waitFor(dom, '[data-testid="job-failed"] a.jp-primary'));
+    const box = dom.find('[data-testid="job-failed"]');
+    assert.deepEqual(startLinkIn(box).map((a) => a.className), ['jp-primary']);
+    assert.equal(dom.find('[data-testid="job-retry-pending"]'), null);
+    assert.equal(dom.find('[data-testid="job-retry"]'), null);
+  });
+});
+
+test('#778: a retry read that never answers stops hiding the actions after the cap', async () => {
+  await withDom(async (dom) => {
+    const t0 = Date.now();
+    await mount(dom, (url) => (url.endsWith('/retry') ? new Promise(() => {}) : res(200, JOB)));
+    assert.ok(await waitFor(dom, '[data-testid="job-retry-pending"]'), 'pending first');
+    assert.ok(await waitFor(dom, '[data-testid="job-failed"] a.jp-primary', 5000), 'Start a new song after the cap');
+    assert.ok(Date.now() - t0 >= 1400, 'not before the cap');
+    assert.equal(dom.find('[data-testid="job-retry-pending"]'), null);
+  });
+});
+
+test('#778: the cap only ends a PENDING wait: a cooldown re-check that hangs keeps the cooldown answer', async () => {
+  await withDom(async (dom) => {
+    let retryGets = 0;
+    await mount(dom, (url) => {
+      if (url.endsWith('/retry')) {
+        retryGets += 1;
+        return retryGets === 1 ? res(200, { action: 'cooldown', retry_after_s: 1, retry_of: null }) : new Promise(() => {});
+      }
+      return res(200, JOB);
+    });
+    assert.ok(await waitFor(dom, '[data-testid="job-retry-cooldown"]'));
+    const end = Date.now() + 4000;
+    while (retryGets < 2 && Date.now() < end) await dom.act(() => sleep(50));
+    assert.equal(retryGets, 2, 'the cooldown re-check was sent');
+    await dom.act(() => sleep(2200)); // past the 1.5 s test cap
+    assert.ok(dom.find('[data-testid="job-retry-cooldown"]'), 'the cooldown answer is still shown');
+    assert.equal(dom.find('[data-testid="job-retry-pending"]'), null);
+  });
+});
+
+// Review round 1 (27B, sonnet B1 / fable B1): the processing phase's effect starts a cap timer
+// too. Its cleanup must cancel it at the flip; otherwise it fires ~1 s into the failed phase's
+// wait and puts "Start a new song" up as the primary while the failed job's read is still out,
+// and "Try this song again" would replace it when the read answers: the #778 flash again.
+test('#778: the processing phase\'s cap is cancelled at the flip, so it cannot end the failed job\'s wait early', async () => {
+  await withDom(async (dom) => {
+    let polls = 0;
+    let flipAt = 0;
+    const startsAt = [];
+    const mo = new dom.window.MutationObserver((records) => {
+      for (const r of records) {
+        for (const n of r.addedNodes) {
+          if (n.nodeType !== 1) continue;
+          if ((n.tagName === 'A' && n.textContent === 'Start a new song') || startLinkIn(n).length) startsAt.push(Date.now());
+        }
+      }
+    });
+    mo.observe(dom.window.document.body, { childList: true, subtree: true });
+    await mount(dom, (url) => {
+      // Both reads hang: the processing phase's (so it never clears its own cap) and the failed job's.
+      if (url.endsWith('/retry')) return new Promise(() => {});
+      polls += 1;
+      if (polls === 1) return res(200, { ...PROCESSING, updated_at: new Date().toISOString() });
+      if (!flipAt) flipAt = Date.now();
+      return res(200, { ...JOB, updated_at: new Date().toISOString() });
+    });
+    assert.ok(await waitFor(dom, '[data-testid="job-failed"]', 3000), 'flipped to failed');
+    assert.ok(flipAt > 0);
+    assert.ok(dom.find('[data-testid="job-retry-pending"]'), 'waiting for the failed job\'s facts');
+    // Past the processing phase's cap (about flip + 1.0 s), before the failed phase's (flip + 1.5 s).
+    while (Date.now() < flipAt + 1250) await dom.act(() => sleep(25));
+    assert.ok(dom.find('[data-testid="job-retry-pending"]'), 'still waiting after the old phase\'s cap time');
+    assert.deepEqual(startLinkIn(dom.find('[data-testid="job-failed"]')), [], 'no Start a new song yet');
+    assert.deepEqual(startsAt, [], 'Start a new song was never on the page before the failed phase\'s own cap');
+    // The failed phase's own cap still ends the wait.
+    assert.ok(await waitFor(dom, '[data-testid="job-failed"] a.jp-primary', 3000), 'Start a new song after the failed phase\'s cap');
+    mo.disconnect();
+    assert.ok(startsAt[0] - flipAt >= 1450, `Start a new song came ${startsAt[0] - flipAt} ms after the flip, before the failed phase's 1.5 s cap`);
+    assert.equal(dom.find('[data-testid="job-retry-pending"]'), null);
+  });
+});
+
+// Review round 1 (27B): the retry key holds the id too. If the same JobView is given another id
+// (a client navigation that keeps the instance), the previous job's facts must not stay on the
+// failed box: they would offer "Try this song again" for the new id on the old job's word.
+test('#778: a new id on the same JobView drops the previous job\'s retry facts and waits for its own', async () => {
+  await withDom(async (dom) => {
+    const ID2 = '33333333-3333-4333-8333-333333333333';
+    const held = deferred();
+    current = {
+      calls: [],
+      serve: (url) => {
+        if (url.endsWith(`/${ID}/retry`)) return res(200, { action: 'eligible', retries_left: 2, charge: 'free', retry_of: null });
+        if (url.endsWith(`/${ID2}/retry`)) return held.promise;
+        if (url.includes(ID2)) return res(200, { ...JOB, id: ID2, updated_at: new Date().toISOString() });
+        return res(200, { ...JOB, updated_at: new Date().toISOString() });
+      },
+    };
+    const host = await dom.mount(React.createElement(JobView, { id: ID }));
+    assert.ok(await waitFor(dom, '[data-testid="job-retry"]'), 'the first job offers its retry');
+    await dom.rerender(host, React.createElement(JobView, { id: ID2 }));
+    assert.ok(dom.find('[data-testid="job-retry-pending"]'), 'the new id waits for its own facts');
+    assert.equal(dom.find('[data-testid="job-retry"]'), null, 'no retry offered on the previous job\'s facts');
+    await dom.act(() => sleep(100));
+    assert.ok(current.calls.some((c) => c === `GET /api/jobs/${ID2}/retry`), 'the new id asked for its facts');
+    assert.equal(dom.find('[data-testid="job-retry"]'), null);
+    await dom.act(async () => { held.resolve(res(200, { action: 'eligible', retries_left: 1, charge: 'free', retry_of: null })); await sleep(0); });
+    assert.ok(await waitFor(dom, '[data-testid="job-retry"]'), 'then the new id\'s own answer');
   });
 });

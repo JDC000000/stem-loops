@@ -620,11 +620,16 @@ test('reportDegradedLoad: ONE event per job per page load, tags + job_ref, finge
 
 test('reportDegradedLoad: a throwing Sentry never breaks the page', async () => {
   const { mod, restore } = await freshReporter();
+  let captures = 0;
   globalThis.__sentryMock.captureMessage = () => {
+    captures += 1;
     throw new Error('sdk');
   };
   try {
     assert.doesNotThrow(() => mod.reportDegradedLoad(JOB, { stemsLive: 0, missing: [], tags: {} }, null));
+    // the job is marked BEFORE the capture: a throwing SDK is not retried for the same job (S7)
+    assert.doesNotThrow(() => mod.reportDegradedLoad(JOB, { stemsLive: 0, missing: [], tags: {} }, null));
+    assert.equal(captures, 1);
   } finally {
     restore();
   }

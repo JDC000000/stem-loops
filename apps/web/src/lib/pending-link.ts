@@ -42,6 +42,8 @@ export const PENDING_LINK_KEY = 'sl.pendingLink';
 /** Per-link "a start is in flight" marks: `${IN_FLIGHT_PREFIX}<canonical url>` -> epoch ms. */
 export const IN_FLIGHT_PREFIX = 'sl.linkStart:';
 export const IN_FLIGHT_MS = 60 * 1000;
+/** The no-Web-Locks claim token key: `<token>@<epoch ms>`, removed by the claiming tab when it is done. */
+export const CLAIM_KEY = `${PENDING_LINK_KEY}.claim`;
 /** The Web Lock name the claim runs under. */
 export const PENDING_LOCK = 'sl.pendingLink';
 /** The query parameters the home form looks for. */
@@ -122,6 +124,24 @@ export function clearPendingLink(store: Store | null | undefined): void {
   }
 }
 
+/**
+ * Sign-out / account delete only (#889): also drop the per-link in-flight marks and the no-Web-Locks
+ * claim token, which `clearPendingLink` leaves (they expire by themselves, but a shared browser
+ * would keep the previous user's links until then). NOT part of `clearPendingLink`: that runs on an
+ * ordinary sign-in on /login (and "Not your song?"), where wiping an in-flight mark would defeat
+ * the double-start guard.
+ * Keys are collected before removing; throws when storage is blocked (the caller treats that as
+ * nothing to clear).
+ */
+export function clearPendingLinkResidue(storage: Pick<Storage, 'length' | 'key' | 'removeItem'>): void {
+  const keys: string[] = [CLAIM_KEY];
+  for (let i = 0; i < storage.length; i++) {
+    const k = storage.key(i);
+    if (k !== null && k.startsWith(IN_FLIGHT_PREFIX)) keys.push(k);
+  }
+  for (const k of keys) storage.removeItem(k);
+}
+
 type Parsed = { url: string; at: number; nonce: string };
 
 function parseEntry(raw: string | null, now: number): Parsed | null {
@@ -200,7 +220,6 @@ export function clearInFlight(store: Store | null | undefined, url: string): voi
   }
 }
 
-const CLAIM_KEY = `${PENDING_LINK_KEY}.claim`;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /**

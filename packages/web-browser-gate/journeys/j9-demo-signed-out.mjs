@@ -1,6 +1,6 @@
 // J9 — Slice 2a: a SIGNED-OUT visitor plays a demo song (design v1.5 P3.1, P4; DB-12a).
 //
-//   home → the live demo poster (no network until the tap) → Play along → the real player
+//   home → the live demo poster (no network until the tap) → Play the demo → the real player
 //   → Play → chords visible → tap a section → it jumps there → hold it → it loops
 //   → back to home  (D4, 2026-11-21: tap = jump, long-press = loop)
 //

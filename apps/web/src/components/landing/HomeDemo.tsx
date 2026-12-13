@@ -124,7 +124,10 @@ export function HomeDemo({ chordsShown = true }: { chordsShown?: boolean } = {})
         onClick={open}
       >
         <Ic name="play" />
-        {busy ? 'Opening the player…' : 'Play along'}
+        {/* 27C PR-4: the form's submit button above is also "Play along", so this one's accessible
+            name carries the song ("Play along to Lucky Ticket"); the visible text stays short.
+            Pinned by test/cta-play-along.test.mjs and journey j8. */}
+        {busy ? 'Opening the player…' : <>Play along<span className="sr-only"> to {chosen.title}</span></>}
       </button>
       <p className="demo-note">
         {/* Every chord claim on the home page hangs on the one DB-17 switch (lib/chords-claim.ts).

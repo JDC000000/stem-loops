@@ -1607,6 +1607,45 @@ test('#896: a new id while A is still processing: an already-finished B is not c
   );
 });
 
+test('#896: A watched, B opens already done, back to A before A answers: B is not called ready', async () => {
+  await drive(
+    () => ({ body: job('separating') }),
+    async (p) => {
+      p.serve(() => ({ body: job('done', { id: 'job-poll-2' }) }));
+      await p.dom.rerender(p.host, React.createElement(JobView, { id: 'job-poll-2' }));
+      await p.settle();
+      assert.equal(p.dom.find(PLAYER).getAttribute('data-job-id'), 'job-poll-2', 'setup: B on the page');
+      // A's answer never comes: the page still holds B (done) while the id prop is A again.
+      p.serve(() => new Promise(() => {}));
+      await p.dom.rerender(p.host, React.createElement(JobView, { id: 'job-poll-1' }));
+      await p.settle();
+      assert.equal(p.dom.find(PLAYER).getAttribute('data-job-id'), 'job-poll-2', 'setup: B is still on the page');
+      assert.equal(p.dom.find(ANNOUNCE).textContent, '', 'B, never watched, was announced as ready');
+    },
+  );
+});
+
+test('#896: A watched to done, then B already done, then A again already done: A is not re-announced', async () => {
+  await drive(
+    () => ({ body: job('separating') }),
+    async (p) => {
+      p.serve(() => ({ body: job('done') }));
+      await p.advance(POLL_MS);
+      assert.equal(p.dom.find(ANNOUNCE).textContent, 'Your song is ready.', 'setup: A was announced');
+      p.serve(() => ({ body: job('done', { id: 'job-poll-2' }) }));
+      await p.dom.rerender(p.host, React.createElement(JobView, { id: 'job-poll-2' }));
+      await p.settle();
+      assert.equal(p.dom.find(PLAYER).getAttribute('data-job-id'), 'job-poll-2', 'setup: B is on the page');
+      assert.equal(p.dom.find(ANNOUNCE).textContent, '', 'setup: B is silent');
+      p.serve(() => ({ body: job('done') }));
+      await p.dom.rerender(p.host, React.createElement(JobView, { id: 'job-poll-1' }));
+      await p.settle();
+      assert.equal(p.dom.find(PLAYER).getAttribute('data-job-id'), 'job-poll-1', 'setup: A is back on the page');
+      assert.equal(p.dom.find(ANNOUNCE).textContent, '', 'A did not change while watched this time, yet was announced as ready again');
+    },
+  );
+});
+
 test('#896: the failed alert holds the heading and reason only, so the actions below are outside it', async () => {
   await drive(
     () => ({ body: job('failed', { error_message_user: 'That file could not be read.' }) }),

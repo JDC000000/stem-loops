@@ -18,7 +18,9 @@
  *   - Wipe on sign-out and account deletion (`clearStemCache`, called from
  *     lib/forget-local-state.ts, which both paths run), and when a song has expired
  *     or been deleted (load-stems.ts purges a job whose manifest answers 403/404/410;
- *     `finishOpen` sweeps entries whose known retention end has passed).
+ *     `finishOpen` sweeps entries whose known retention end has passed; and a
+ *     COMPLETE library load purges the viewer's cached jobs it no longer lists,
+ *     `purgeStemCacheExcept`, called from app/history/page.tsx).
  *
  * SAFE BY CONSTRUCTION
  *   - This module never decides access. load-stems.ts always fetches the manifest
@@ -27,16 +29,21 @@
  *     been allowed anyway.
  *   - Every failure (no `caches`, private mode, SecurityError, QuotaExceededError,
  *     a corrupt or short entry, a bad index) degrades to "no cache": every function
- *     here resolves, none rejects, and a bad entry is deleted.
+ *     here resolves, none rejects, and a bad entry is deleted. A Cache API promise
+ *     that never settles is bounded too: opening the cache and each stem read give
+ *     up after CACHE_OP_TIMEOUT_MS (a timed-out read is a miss and deletes nothing),
+ *     and load-stems.ts caps its purges and its end-of-load step the same way.
  *   - Off switch: STEM_CACHE_ENABLED. When false, `openStemCache` returns null
  *     before touching `caches`, and the purge/notes are no-ops: zero reads, zero
  *     writes. (`clearStemCache` still deletes, so turning the flag off cannot strand
  *     bytes on a device.)
- *   - <scope> separates people on a shared device: 'demo' for demo songs (public
- *     content), 'anon' when signed out, else 'u-' + 32 hex of SHA-256(user id), so
- *     the id itself never appears in a key. A load also sweeps away every non-demo
- *     scope that is not the caller's, which backs up a sign-out wipe that a page
- *     navigation cut short.
+ *   - <scope> separates people on a shared device: 'anon' when signed out, else
+ *     'u-' + 32 hex of SHA-256(user id), so the id itself never appears in a key.
+ *     That is the VIEWER's scope. A demo song (public content) is keyed under the
+ *     shared 'demo' scope (`StemCacheConfig.shared`), but the load still belongs to
+ *     the viewer: it sweeps away every non-demo scope that is not the viewer's,
+ *     which backs up a sign-out wipe that a page navigation cut short, and never
+ *     the viewer's own songs. The LRU limit counts every scope together.
  */
 
 export const STEM_CACHE_ENABLED = true;
@@ -47,6 +54,10 @@ export const DEMO_SCOPE = 'demo';
 export const ANON_SCOPE = 'anon';
 /** Longest a load waits for the scope (it resolves in parallel with the manifest). */
 export const SCOPE_TIMEOUT_MS = 2000;
+/** Longest one Cache API step a load depends on may take (open, a stem read, a purge). */
+export const CACHE_OP_TIMEOUT_MS = 2000;
+/** Longest the end of a load waits for its stores and the open record / sweep (load-stems.ts). */
+export const CACHE_TAIL_TIMEOUT_MS = 5000;
 
 const INDEX_PATH = `${STEM_CACHE_PREFIX}/index`;
 const SIZE_HEADER = 'x-sl-size';
@@ -56,8 +67,10 @@ const STEM_RE = /^[a-z]{1,32}$/;
 
 /** What load-stems.ts (and the wipe hooks) pass in. All optional but `scope`. */
 export interface StemCacheConfig {
-  /** The caller's scope (see the header). null or a malformed value = do not cache. */
+  /** The VIEWER's scope (see the header). null or a malformed value = do not cache. */
   readonly scope?: () => Promise<string | null> | string | null;
+  /** A demo song: its stems are keyed under the shared DEMO_SCOPE, not the viewer's. */
+  readonly shared?: boolean;
   /** Injected for tests; defaults to `globalThis.caches`. */
   readonly caches?: CacheStorage | null;
   /** Injected for tests; defaults to STEM_CACHE_ENABLED. */
@@ -66,6 +79,10 @@ export interface StemCacheConfig {
   readonly now?: () => number;
   /** Injected for tests; defaults to SCOPE_TIMEOUT_MS. */
   readonly scopeTimeoutMs?: number;
+  /** Injected for tests; defaults to CACHE_OP_TIMEOUT_MS. */
+  readonly opTimeoutMs?: number;
+  /** Injected for tests; defaults to CACHE_TAIL_TIMEOUT_MS. */
+  readonly tailTimeoutMs?: number;
 }
 
 interface IndexEntry {
@@ -110,7 +127,8 @@ async function openCache(cfg: StemCacheConfig | undefined): Promise<Cache | null
   const storage = storageOf(cfg);
   if (!storage) return null;
   try {
-    return await storage.open(STEM_CACHE_NAME);
+    // A stalled storage backend must not hold the load: give up after CACHE_OP_TIMEOUT_MS.
+    return await withTimeout(storage.open(STEM_CACHE_NAME), cfg?.opTimeoutMs ?? CACHE_OP_TIMEOUT_MS, null);
   } catch {
     return null; // private mode, SecurityError, storage blocked
   }
@@ -183,7 +201,8 @@ function entryOfPath(p: string): string | null {
   return rest.length === 3 ? `${rest[0]}/${rest[1]}` : null;
 }
 
-function withTimeout<T>(p: Promise<T>, ms: number, fallback: T): Promise<T> {
+/** `p`, or `fallback` once `ms` pass or `p` rejects. Never rejects; `p` runs on in the background. */
+export function withTimeout<T>(p: Promise<T>, ms: number, fallback: T): Promise<T> {
   return new Promise<T>((resolve) => {
     const t = setTimeout(() => resolve(fallback), ms);
     p.then(
@@ -216,13 +235,8 @@ export async function scopeForUser(userId: string | null | undefined): Promise<s
   }
 }
 
-/**
- * Open the cache for one load. Resolves null (never rejects) when the flag is
- * off, `caches` is missing or refuses, or the scope is unknown or malformed.
- */
-export async function openStemCache(cfg: StemCacheConfig): Promise<StemCacheHandle | null> {
-  if (!storageOf(cfg)) return null; // flag off / no Cache API: decided before any access
-  const now = cfg.now ?? Date.now;
+/** The viewer's scope from `cfg.scope`, or null (missing, malformed, threw, or timed out). */
+async function resolveScope(cfg: StemCacheConfig): Promise<string | null> {
   let scope: string | null;
   try {
     scope = await withTimeout(Promise.resolve(cfg.scope ? cfg.scope() : null), cfg.scopeTimeoutMs ?? SCOPE_TIMEOUT_MS, null);
@@ -230,29 +244,50 @@ export async function openStemCache(cfg: StemCacheConfig): Promise<StemCacheHand
     scope = null;
   }
   if (typeof scope !== 'string' || !SCOPE_RE.test(scope)) return null;
+  return scope;
+}
+
+/** What `get` saw when the entry is unusable (corrupt, short, unreadable): delete it. */
+const BAD_ENTRY = Symbol('bad-entry');
+
+/**
+ * Open the cache for one load. Resolves null (never rejects) when the flag is
+ * off, `caches` is missing or refuses, or the scope is unknown or malformed.
+ */
+export async function openStemCache(cfg: StemCacheConfig): Promise<StemCacheHandle | null> {
+  if (!storageOf(cfg)) return null; // flag off / no Cache API: decided before any access
+  const now = cfg.now ?? Date.now;
+  const opMs = cfg.opTimeoutMs ?? CACHE_OP_TIMEOUT_MS;
+  const scope = await resolveScope(cfg);
+  if (scope === null) return null;
   const cache = await openCache(cfg);
   if (!cache) return null;
   const s = scope;
+  // Where this load's stems and index entry live: the shared demo scope for a demo song,
+  // else the viewer's. The sweep below always compares against the VIEWER (`s`).
+  const keyScope = cfg.shared === true ? DEMO_SCOPE : s;
 
   return {
     scope: s,
     async get(jobId, stem) {
       if (!JOB_RE.test(jobId) || !STEM_RE.test(stem)) return null;
-      const key = keyFor(s, jobId, stem);
-      try {
-        const res = await cache.match(key);
-        if (!res) return null;
-        const want = Number(res.headers.get(SIZE_HEADER));
-        const buf = await res.arrayBuffer();
-        if (Number.isInteger(want) && want > 0 && buf.byteLength === want) return buf;
-      } catch {
-        /* unreadable entry: delete below */
-      }
-      try {
-        await cache.delete(key);
-      } catch {
-        /* best-effort */
-      }
+      const key = keyFor(keyScope, jobId, stem);
+      const read = async (): Promise<ArrayBuffer | null | typeof BAD_ENTRY> => {
+        try {
+          const res = await cache.match(key);
+          if (!res) return null;
+          const want = Number(res.headers.get(SIZE_HEADER));
+          const buf = await res.arrayBuffer();
+          if (Number.isInteger(want) && want > 0 && buf.byteLength === want) return buf;
+        } catch {
+          /* unreadable entry: delete below */
+        }
+        return BAD_ENTRY;
+      };
+      // A read that does not settle in time is a miss, NOT a corrupt entry: keep it.
+      const got = await withTimeout(read(), opMs, null);
+      if (got !== BAD_ENTRY) return got;
+      await withTimeout(cache.delete(key), opMs, false);
       return null;
     },
     async put(jobId, stem, bytes) {
@@ -261,7 +296,7 @@ export async function openStemCache(cfg: StemCacheConfig): Promise<StemCacheHand
         // `new Response(ArrayBuffer)` copies the bytes (Fetch "extract a body"), so
         // the caller's buffer stays whole for decodeAudioData, which detaches it.
         await cache.put(
-          keyFor(s, jobId, stem),
+          keyFor(keyScope, jobId, stem),
           new Response(bytes, {
             headers: { 'content-type': 'audio/ogg', [SIZE_HEADER]: String(bytes.byteLength) },
           }),
@@ -276,13 +311,14 @@ export async function openStemCache(cfg: StemCacheConfig): Promise<StemCacheHand
       if (!JOB_RE.test(jobId)) return;
       const t = now();
       const index = await readIndex(cache);
-      const id = entryId(s, jobId);
+      const id = entryId(keyScope, jobId);
       if (stored || info.hit || index[id]) {
         const prev = index[id];
         const ru = typeof info.retainedUntil === 'number' ? info.retainedUntil : (prev?.retainedUntil ?? null);
-        index[id] = { scope: s, jobId, lastOpened: t, retainedUntil: ru };
+        index[id] = { scope: keyScope, jobId, lastOpened: t, retainedUntil: ru };
       }
-      // Sweep: retention passed, someone else's scope (demo is public), then LRU.
+      // Sweep: retention passed, someone else's scope (the viewer's own songs and demo stay),
+      // then LRU over every scope together (Jon: the last 10 songs on this device).
       for (const [k, e] of Object.entries(index)) {
         if ((e.retainedUntil !== null && e.retainedUntil <= t) || (e.scope !== s && e.scope !== DEMO_SCOPE)) delete index[k];
       }
@@ -297,6 +333,40 @@ export async function openStemCache(cfg: StemCacheConfig): Promise<StemCacheHand
       });
     },
   };
+}
+
+/**
+ * A COMPLETE library load (app/history/page.tsx) lists every job the viewer still has. Remove
+ * the viewer's cached jobs it does not list (the song expired or was deleted), with their index
+ * entries. Other scopes (demo included) are untouched. The caller must pass the full list: never
+ * call this on an error, a truncated list or data whose shape is not the expected one. Never rejects.
+ */
+export async function purgeStemCacheExcept(keepJobIds: readonly string[], cfg: StemCacheConfig): Promise<void> {
+  if (!storageOf(cfg)) return;
+  const s = await resolveScope(cfg);
+  if (s === null || s === DEMO_SCOPE) return;
+  const cache = await openCache(cfg);
+  if (!cache) return;
+  const keep = new Set(keepJobIds);
+  try {
+    const index = await readIndex(cache);
+    let changed = false;
+    for (const [k, e] of Object.entries(index)) {
+      if (e.scope === s && !keep.has(e.jobId)) {
+        delete index[k];
+        changed = true;
+      }
+    }
+    if (changed) await writeIndex(cache, index);
+    await deleteKeys(cache, (p) => {
+      const owner = entryOfPath(p);
+      if (owner === null) return false;
+      const [scope, jobId] = owner.split('/');
+      return scope === s && !keep.has(jobId);
+    });
+  } catch {
+    /* best-effort */
+  }
 }
 
 /** Remove one job's stems in every scope, and its index entries. Never rejects. */

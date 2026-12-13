@@ -599,7 +599,8 @@ export default function Player({
       try {
         const loaded = await loadStems(jobId, {
           signal: controller.signal,
-          cache: { scope: () => playerStemCacheScope(isDemo) },
+          // The viewer's scope always; a demo song's stems are keyed under the shared 'demo' scope.
+          cache: { scope: () => playerStemCacheScope(), shared: isDemo },
           onProgress: (n, total) => {
             if (!cancelled) setPhase({ kind: 'loading', loaded: n, total });
           },

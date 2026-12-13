@@ -12,6 +12,8 @@ import {
 } from '@/lib/library';
 import { LibraryList } from '@/components/library/LibraryList';
 import { mayBeSignedIn } from '@/lib/session-hint';
+import { purgeStemCacheExcept } from '@/lib/play/stem-cache';
+import { playerStemCacheScope } from '@/lib/play/stem-cache-scope';
 
 type LibraryState =
   | { kind: 'loading' }
@@ -30,7 +32,8 @@ export default function HistoryPage() {
   const [lib, setLib] = useState<LibraryState>({ kind: 'loading' });
 
   useEffect(() => {
-    setBrowser(getHistoryEntries());
+    const local = getHistoryEntries();
+    setBrowser(local);
     // QA-04 (#555): signed out (no session cookie), this browser's songs only, and no
     // GET /api/library that could only answer 401.
     if (!mayBeSignedIn()) {
@@ -45,6 +48,14 @@ export default function HistoryPage() {
         if (!res.ok) return setLib({ kind: 'error' });
         const body = (await res.json()) as { songs?: LibraryRow[]; entries?: LibraryEntryRow[]; truncated?: boolean };
         setLib({ kind: 'ok', rows: body.songs ?? [], entries: body.entries ?? [], truncated: body.truncated === true });
+        // Q2 (Jon: wipe a song's cached audio when it expires or is deleted). `songs` is every
+        // job the account still has, so this viewer's cached jobs it does not list are gone.
+        // Only on a COMPLETE list: never on an error, a truncated list or an unexpected shape.
+        // Songs this browser lists (anonymous history) are kept too. Never rejects.
+        if (Array.isArray(body.songs) && body.truncated === false) {
+          const keep = [...body.songs.map((r) => r?.id), ...local.map((e) => e.id)].filter((id): id is string => typeof id === 'string');
+          void purgeStemCacheExcept(keep, { scope: () => playerStemCacheScope() });
+        }
       } catch {
         if (!ac.signal.aborted) setLib({ kind: 'error' });
       }

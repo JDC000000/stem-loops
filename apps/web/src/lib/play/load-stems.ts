@@ -147,7 +147,7 @@
 import { PLAYABLE_STEMS } from './types.ts';
 import type { LoadedStems, StemName, StemSource } from './types.ts';
 import { STEM_SIGNED_URL_TTL_SEC } from '../stem-keys.ts';
-import { openStemCache, purgeStemCacheJob } from './stem-cache.ts';
+import { CACHE_OP_TIMEOUT_MS, CACHE_TAIL_TIMEOUT_MS, openStemCache, purgeStemCacheJob, withTimeout } from './stem-cache.ts';
 import type { StemCacheConfig, StemCacheHandle } from './stem-cache.ts';
 
 export const MAX_MANIFEST_REFRESHES = 2;
@@ -507,13 +507,18 @@ export async function loadStems(jobId: string, opts: LoadStemsOptions = {}): Pro
   // purges the job's copies and the load then behaves exactly as without a
   // cache. Only a complete 200 body is stored; a hit, a store and every cache
   // failure are invisible to the rest of the loader (a failure is a miss).
-  // The scope resolves in parallel with the manifest request.
+  // The scope resolves in parallel with the manifest request. A Cache API call
+  // that never settles cannot hold the load: opening and each read give up after
+  // CACHE_OP_TIMEOUT_MS (stem-cache.ts), a purge is waited for at most that long,
+  // and the end-of-load step at most CACHE_TAIL_TIMEOUT_MS; the work runs on in
+  // the background.
   const cacheCfg = opts.cache ?? null;
   const cacheP: Promise<StemCacheHandle | null> = cacheCfg
     ? openStemCache(cacheCfg).catch(() => null)
     : Promise.resolve(null);
+  // A gone job is gone even if the caller has since aborted, so this purges regardless.
   const purgeCached = async () => {
-    if (cacheCfg && !outer?.aborted) await purgeStemCacheJob(jobId, cacheCfg).catch(() => {});
+    if (cacheCfg) await withTimeout(purgeStemCacheJob(jobId, cacheCfg), cacheCfg.opTimeoutMs ?? CACHE_OP_TIMEOUT_MS, undefined);
   };
   const progress = (loaded: number, total: number) => {
     try {
@@ -807,16 +812,20 @@ export async function loadStems(jobId: string, opts: LoadStemsOptions = {}): Pro
     // Q2: the stores finish (their byte copies are released) before the caller
     // decodes, then the open is recorded and the cache swept. A refresh that said
     // the job is gone purges it instead. Never throws, never changes the result.
+    // The wait is capped (CACHE_TAIL_TIMEOUT_MS): past it the load resolves and this runs on.
     if (cache) {
-      if (gone) {
-        await Promise.all(stores.map((p) => p.catch(() => false)));
-        await purgeCached();
-      } else {
-        // A route TTL below the presign cap means the job's retention ends then.
-        const retainedUntil =
-          expiresInSec !== null && expiresInSec < STEM_SIGNED_URL_TTL_SEC ? issuedAt + expiresInSec * 1000 : null;
-        await cache.finishOpen(jobId, { stores, hit: cacheHit, retainedUntil }).catch(() => {});
-      }
+      const tail = async () => {
+        if (gone) {
+          await Promise.all(stores.map((p) => p.catch(() => false)));
+          await purgeCached();
+        } else {
+          // A route TTL below the presign cap means the job's retention ends then.
+          const retainedUntil =
+            expiresInSec !== null && expiresInSec < STEM_SIGNED_URL_TTL_SEC ? issuedAt + expiresInSec * 1000 : null;
+          await cache.finishOpen(jobId, { stores, hit: cacheHit, retainedUntil });
+        }
+      };
+      await withTimeout(tail(), cacheCfg?.tailTimeoutMs ?? CACHE_TAIL_TIMEOUT_MS, undefined);
     }
 
     const sources: StemSource[] = [];

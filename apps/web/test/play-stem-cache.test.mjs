@@ -17,6 +17,7 @@ import {
   ANON_SCOPE,
   openStemCache,
   purgeStemCacheJob,
+  purgeStemCacheExcept,
   noteStemRetention,
   clearStemCache,
   scopeForUser,
@@ -31,6 +32,9 @@ const JOB = jobN(1);
 
 // ─── a fake Cache API ────────────────────────────────────────────────────────
 
+/** A promise that never settles (a stalled storage backend). */
+const NEVER = () => new Promise(() => {});
+
 class FakeCache {
   constructor(storage) {
     this.storage = storage;
@@ -41,12 +45,14 @@ class FakeCache {
   }
   async match(k) {
     this.storage.ops.push(['match', this.abs(k)]);
+    if (this.storage.hang.has('match')) return NEVER();
     if (this.storage.matchError) throw this.storage.matchError;
     const e = this.entries.get(this.abs(k));
     return e ? new Response(e.body.slice(), { headers: e.headers }) : undefined;
   }
   async put(k, res) {
     this.storage.ops.push(['put', this.abs(k)]);
+    if (this.storage.hang.has('put')) return NEVER();
     const url = this.abs(k);
     if (this.storage.putError && !url.endsWith('/index')) throw this.storage.putError;
     const body = new Uint8Array(await res.arrayBuffer());
@@ -58,6 +64,7 @@ class FakeCache {
     return this.entries.delete(this.abs(k));
   }
   async keys() {
+    if (this.storage.hang.has('keys')) return NEVER();
     return [...this.entries.keys()].map((url) => new Request(url));
   }
 }
@@ -70,9 +77,12 @@ class FakeCacheStorage {
     this.putError = opts.putError ?? null;
     this.matchError = opts.matchError ?? null;
     this.putDelayMs = opts.putDelayMs ?? 0;
+    /** Cache API calls that never settle: any of 'open', 'match', 'put', 'keys'. */
+    this.hang = new Set(opts.hang ?? []);
   }
   async open(name) {
     this.ops.push(['open', name]);
+    if (this.hang.has('open')) return NEVER();
     if (this.openError) throw this.openError;
     if (!this.caches.has(name)) this.caches.set(name, new FakeCache(this));
     return this.caches.get(name);
@@ -650,7 +660,7 @@ test('forgetLocalUserState with no Cache API (node, old Safari) does not throw',
 
 test('Player passes a cache scope and a progress callback, and the loading phase carries loaded/total', () => {
   const src = read('src/components/play/Player.tsx');
-  assert.match(src, /cache: \{ scope: \(\) => playerStemCacheScope\(isDemo\) \}/);
+  assert.match(src, /cache: \{ scope: \(\) => playerStemCacheScope\(\), shared: isDemo \}/);
   assert.match(src, /onProgress: \(n, total\) => \{\s*if \(!cancelled\) setPhase\(\{ kind: 'loading', loaded: n, total \}\);/);
   assert.match(src, /\{ readonly kind: 'loading'; readonly loaded: number; readonly total: number \}/);
 });
@@ -665,4 +675,309 @@ test('LibraryList: retention notes come only from library rows with a server dea
     [{ jobId: JOB, retainedUntil: 99 }],
   );
   assert.match(read('src/components/library/LibraryList.tsx'), /void noteStemRetention\(retentionNotes\(songs\)\);/);
+});
+
+// ─── R1 (review of #920): the scope module, stalled storage, demo vs viewer, rules ──────
+
+const SCOPE_GRAPH = (await import('./helpers/module-graph.mjs')).buildModuleGraph({
+  name: 'stem-cache-scope',
+  entries: ['lib/play/stem-cache-scope.ts'],
+  overrides: { 'lib/auth/supabase.ts': 'export const createBrowserClient = () => globalThis.__slScopeAuth();' },
+});
+const scopeMod = await import(SCOPE_GRAPH.url('lib/play/stem-cache-scope.ts'));
+
+/** Run `fn` with createBrowserClient() answering through `client` (a function), counting getSession calls. */
+async function withAuth(session, fn) {
+  const calls = { client: 0, getSession: 0 };
+  globalThis.__slScopeAuth = () => {
+    calls.client += 1;
+    if (session === 'client-throws') throw new Error('no env');
+    return {
+      auth: {
+        getSession: async () => {
+          calls.getSession += 1;
+          if (session === 'rejects') throw new Error('storage blocked');
+          return { data: { session: session ? { user: { id: session } } : null } };
+        },
+      },
+    };
+  };
+  try {
+    return await fn(calls);
+  } finally {
+    delete globalThis.__slScopeAuth;
+  }
+}
+
+test('playerStemCacheScope (real module, auth stubbed): demo is "demo" without reading the session', async () => {
+  await withAuth('11111111-aaaa-4aaa-8aaa-111111111111', async (calls) => {
+    assert.equal(await scopeMod.playerStemCacheScope(true), DEMO_SCOPE);
+    assert.deepEqual(calls, { client: 0, getSession: 0 });
+  });
+});
+
+test('playerStemCacheScope: a session gives the hashed user scope; the default (Player) is the viewer, not demo', async () => {
+  const id = '11111111-aaaa-4aaa-8aaa-111111111111';
+  await withAuth(id, async (calls) => {
+    const want = await scopeForUser(id);
+    assert.match(want, /^u-[0-9a-f]{32}$/);
+    assert.equal(await scopeMod.playerStemCacheScope(false), want);
+    assert.equal(await scopeMod.playerStemCacheScope(), want);
+    assert.equal(calls.getSession, 2);
+  });
+  await withAuth('22222222-bbbb-4bbb-8bbb-222222222222', async () => {
+    assert.notEqual(await scopeMod.playerStemCacheScope(), await scopeForUser(id), 'two users share a scope');
+  });
+});
+
+test('playerStemCacheScope: no session gives anon', async () => {
+  await withAuth(null, async () => {
+    assert.equal(await scopeMod.playerStemCacheScope(false), ANON_SCOPE);
+  });
+});
+
+test('playerStemCacheScope: getSession rejecting, or createBrowserClient throwing, gives null (that load does not cache)', async () => {
+  await withAuth('rejects', async (calls) => {
+    assert.equal(await scopeMod.playerStemCacheScope(false), null);
+    assert.equal(calls.getSession, 1);
+  });
+  await withAuth('client-throws', async (calls) => {
+    assert.equal(await scopeMod.playerStemCacheScope(false), null);
+    assert.equal(calls.client, 1);
+  });
+});
+
+/** What a load produced, comparable across a cached and a cache-less run. */
+async function outcome(run) {
+  try {
+    const r = await run();
+    return {
+      ok: true,
+      sources: r.sources.map((x) => [x.name, [...new Uint8Array(x.bytes)].join(',')]),
+      missing: [...r.missing],
+      refreshFailure: r.refreshFailure ? [r.refreshFailure.code, r.refreshFailure.status] : null,
+    };
+  } catch (e) {
+    return { ok: false, err: [e?.constructor?.name, e.code, e.status, e.message] };
+  }
+}
+/** A load that has not settled within `ms` counts as HUNG. */
+const within = (p, ms) => Promise.race([p, new Promise((r) => setTimeout(() => r('HUNG'), ms))]);
+const FAST = { opTimeoutMs: 30, tailTimeoutMs: 60, scopeTimeoutMs: 30 };
+
+for (const op of ['open', 'match', 'put', 'keys']) {
+  test(`stalled storage: a Cache API ${op}() that never settles still loads exactly like a cache-less load`, async () => {
+    const storage = new FakeCacheStorage();
+    await load(JOB, makeFetch(), storage, 'u-aaaa'); // warm: 6 stems + index
+    storage.hang.add(op);
+    const f = makeFetch();
+    const got = await within(outcome(() => load(JOB, f, storage, 'u-aaaa', { cache: FAST })), 1500);
+    const f0 = makeFetch();
+    const want = await outcome(() => loadStems(JOB, { fetch: f0.fn, retryBaseMs: 1 }));
+    assert.notEqual(got, 'HUNG', `${op} hung the load`);
+    assert.deepEqual(got, want);
+    if (op === 'match') {
+      // a timed-out read is a miss, never a corrupt entry: nothing deleted
+      assert.ok(!storage.ops.some(([o]) => o === 'delete'), 'a slow entry was deleted');
+      assert.equal(storage.stemKeys().length, 6);
+    }
+  });
+}
+
+test('stalled storage on a cold cache: a put() that never settles does not hold the load', async () => {
+  const storage = new FakeCacheStorage({ hang: ['put'] });
+  const f = makeFetch();
+  const got = await within(outcome(() => load(JOB, f, storage, 'u-aaaa', { cache: FAST })), 1500);
+  const want = await outcome(() => loadStems(JOB, { fetch: makeFetch().fn, retryBaseMs: 1 }));
+  assert.notEqual(got, 'HUNG');
+  assert.deepEqual(got, want);
+  assert.equal(f.calls.stems.length, 6);
+});
+
+test('stalled storage: manifest 404 with keys() never settling still throws NOT_FOUND exactly as today', async () => {
+  const storage = new FakeCacheStorage();
+  await load(JOB, makeFetch(), storage, 'u-aaaa');
+  storage.hang.add('keys');
+  const man = () => json({ error_code: 'NOT_FOUND' }, 404);
+  const got = await within(outcome(() => load(JOB, makeFetch({ man }), storage, 'u-aaaa', { cache: FAST })), 1500);
+  const want = await outcome(() => loadStems(JOB, { fetch: makeFetch({ man }).fn, retryBaseMs: 1 }));
+  assert.notEqual(got, 'HUNG');
+  assert.equal(want.ok, false);
+  assert.equal(want.err[1], 'NOT_FOUND');
+  assert.deepEqual(got, want);
+});
+
+test('stalled storage: the timeouts default to 2 s per Cache API step and 5 s for the end of a load', async () => {
+  const sc = await import('../src/lib/play/stem-cache.ts');
+  assert.equal(sc.CACHE_OP_TIMEOUT_MS, 2000);
+  assert.equal(sc.CACHE_TAIL_TIMEOUT_MS, 5000);
+});
+
+// B3: a demo song is keyed under the shared scope, but the viewer is still the viewer.
+const demoCfg = (storage, viewer, extra = {}) => ({ caches: storage, scope: () => viewer, shared: true, ...extra });
+
+test('demo open by a signed-in user keeps that user\'s cached songs (24 keys), and a re-open downloads 0', async () => {
+  const storage = new FakeCacheStorage();
+  for (const n of [1, 2, 3]) await load(jobN(n), makeFetch({ job: jobN(n) }), storage, 'u-aaaa');
+  const DEMO = jobN(70);
+  await loadStems(DEMO, { fetch: makeFetch({ job: DEMO }).fn, retryBaseMs: 1, cache: demoCfg(storage, 'u-aaaa') });
+  assert.equal(storage.stemKeys().length, 24);
+  assert.equal(storage.stemKeys().filter((k) => k.startsWith(`demo/${DEMO}/`)).length, 6, 'demo stems are not under the shared scope');
+  const again = makeFetch({ job: jobN(1) });
+  await load(jobN(1), again, storage, 'u-aaaa');
+  assert.deepEqual(again.calls.stems, [], 'the user\'s own song was evicted by a demo open');
+  const d2 = makeFetch({ job: DEMO });
+  await loadStems(DEMO, { fetch: d2.fn, retryBaseMs: 1, cache: demoCfg(storage, ANON_SCOPE) });
+  assert.deepEqual(d2.calls.stems, [], 'demo copies are shared across viewers');
+});
+
+test('demo open by another user (u-bbbb) still sweeps u-aaaa (the sign-out backstop holds on demo opens)', async () => {
+  const storage = new FakeCacheStorage();
+  await load(JOB, makeFetch(), storage, 'u-aaaa');
+  const DEMO = jobN(70);
+  await loadStems(DEMO, { fetch: makeFetch({ job: DEMO }).fn, retryBaseMs: 1, cache: demoCfg(storage, 'u-bbbb') });
+  assert.ok(!storage.stemKeys().some((k) => k.startsWith('u-aaaa/')), 'u-aaaa survived u-bbbb\'s demo open');
+  assert.deepEqual(Object.keys(await storage.index()), [`demo/${DEMO}`]);
+});
+
+// B4: the cache rules each pinned.
+test('retention: a noted deadline survives a re-open whose TTL says nothing, and the sweep fires after it (F15)', async () => {
+  const storage = new FakeCacheStorage();
+  let t = 7_000_000;
+  const now = () => t;
+  await load(jobN(3), makeFetch({ job: jobN(3) }), storage, 'u-aaaa', { cache: { now } });
+  await noteStemRetention([{ jobId: jobN(3), retainedUntil: t + 60_000 }], { caches: storage, now });
+  t += 1000;
+  await load(jobN(3), makeFetch({ job: jobN(3) }), storage, 'u-aaaa', { cache: { now } }); // 900 s TTL
+  assert.equal((await storage.index())[`u-aaaa/${jobN(3)}`].retainedUntil, 7_060_000);
+  t += 60_000;
+  await load(JOB, makeFetch(), storage, 'u-aaaa', { cache: { now } });
+  assert.ok(!storage.stemKeys().some((k) => k.includes(jobN(3))), 'the expired song is still cached');
+});
+
+test('retention: noting one job\'s deadline leaves every other job\'s retainedUntil alone (F21)', async () => {
+  const storage = new FakeCacheStorage();
+  await load(jobN(1), makeFetch({ job: jobN(1) }), storage, 'u-aaaa');
+  await load(jobN(2), makeFetch({ job: jobN(2) }), storage, 'u-aaaa');
+  await noteStemRetention([{ jobId: jobN(1), retainedUntil: Date.now() + 3_600_000 }], { caches: storage });
+  const idx = await storage.index();
+  assert.equal(typeof idx[`u-aaaa/${jobN(1)}`].retainedUntil, 'number');
+  assert.equal(idx[`u-aaaa/${jobN(2)}`].retainedUntil, null);
+});
+
+for (const status of [429, 503]) {
+  test(`a refresh answering ${status} mid-load purges nothing (F5): the job's keys and index entry remain`, async () => {
+    const storage = new FakeCacheStorage();
+    const five = PLAYABLE_STEMS.filter((x) => x !== 'other');
+    await load(JOB, makeFetch({ man: () => json(manifest(five)) }), storage, 'u-aaaa');
+    assert.equal(storage.stemKeys().length, 5);
+    const f = makeFetch({
+      man: (n) => (n === 1 ? json(manifest(PLAYABLE_STEMS)) : json({}, status)),
+      stem: (name) => (name === 'other' ? new Response('', { status: 403 }) : new Response(bytesFor(name), { status: 200 })),
+    });
+    const r = await load(JOB, f, storage, 'u-aaaa');
+    assert.ok(r.refreshFailure, 'the refresh did not fail as set up');
+    assert.deepEqual(f.calls.stems, ['other']);
+    assert.equal(storage.stemKeys().filter((k) => k.includes(JOB)).length, 5, 'a transient refresh fault purged the job');
+    assert.ok((await storage.index())[`u-aaaa/${JOB}`], 'the index entry was dropped');
+  });
+}
+
+test('a full hit with no index entry (abort after the last store) records the entry, so a third open downloads 0 (F8)', async () => {
+  const storage = new FakeCacheStorage();
+  await load(JOB, makeFetch(), storage, 'u-aaaa');
+  storage.cache.entries.delete(`https://app.test${STEM_CACHE_PREFIX}/index`);
+  const second = makeFetch();
+  await load(JOB, second, storage, 'u-aaaa');
+  assert.deepEqual(second.calls.stems, []);
+  assert.ok((await storage.index())[`u-aaaa/${JOB}`], 'a full-hit open was not recorded');
+  const third = makeFetch();
+  await load(JOB, third, storage, 'u-aaaa');
+  assert.deepEqual(third.calls.stems, []);
+});
+
+test('sign-out wipe: caches.delete is issued synchronously, in the submit tick (F22)', async () => {
+  const storage = new FakeCacheStorage();
+  await load(JOB, makeFetch(), storage, 'u-aaaa');
+  const { buildModuleGraph } = await import('./helpers/module-graph.mjs');
+  const graph = buildModuleGraph({ name: 'stem-cache-forget-sync', entries: ['lib/forget-local-state.ts'] });
+  const mod = await import(graph.url('lib/forget-local-state.ts'));
+  const prevW = globalThis.window;
+  const prevC = globalThis.caches;
+  globalThis.window = { localStorage: { length: 0, key: () => null, getItem: () => null, setItem() {}, removeItem() {} } };
+  globalThis.caches = storage;
+  let ops;
+  try {
+    storage.ops.length = 0;
+    mod.forgetLocalUserState();
+    ops = storage.ops.map((o) => [...o]); // read in the same tick, before any await
+  } finally {
+    if (prevW === undefined) delete globalThis.window; else globalThis.window = prevW;
+    if (prevC === undefined) delete globalThis.caches; else globalThis.caches = prevC;
+  }
+  assert.deepEqual(ops, [['deleteCache', STEM_CACHE_NAME]]);
+});
+
+test('LRU: the 10-song limit is global across scopes: 10 user songs + 1 demo evicts the oldest (F31)', async () => {
+  const storage = new FakeCacheStorage();
+  let t = 2_000_000;
+  const now = () => t;
+  for (let i = 1; i <= 10; i += 1) {
+    t += 1000;
+    await load(jobN(i), makeFetch({ job: jobN(i) }), storage, 'u-aaaa', { cache: { now } });
+  }
+  t += 1000;
+  const DEMO = jobN(70);
+  await loadStems(DEMO, { fetch: makeFetch({ job: DEMO }).fn, retryBaseMs: 1, cache: demoCfg(storage, 'u-aaaa', { now }) });
+  const jobs = new Set(storage.stemKeys().map((k) => k.split('/')[1]));
+  assert.equal(jobs.size, 10, '11 songs kept on the device');
+  assert.ok(!jobs.has(jobN(1)), 'the oldest song survived');
+  assert.ok(jobs.has(DEMO));
+  assert.equal(Object.keys(await storage.index()).length, 10);
+});
+
+test('a manifest 404 seen by a load whose caller has aborted still purges the job (gone is gone, F7)', async () => {
+  const storage = new FakeCacheStorage();
+  await load(JOB, makeFetch(), storage, 'u-aaaa');
+  const ac = new AbortController();
+  const f = makeFetch({ man: () => { ac.abort(); return json({ error_code: 'NOT_FOUND' }, 404); } });
+  await assert.rejects(loadStems(JOB, { fetch: f.fn, retryBaseMs: 1, signal: ac.signal, cache: cfg(storage) }));
+  assert.deepEqual(storage.stemKeys(), [], 'a 404 seen after an abort left the audio cached');
+});
+
+test('corrupt entry: a cached body LONGER than its size header is deleted and re-downloaded (exact size, F11)', async () => {
+  const storage = new FakeCacheStorage();
+  await load(JOB, makeFetch(), storage, 'u-aaaa');
+  const key = `https://app.test${STEM_CACHE_PREFIX}/u-aaaa/${JOB}/bass`;
+  storage.cache.entries.set(key, { body: new Uint8Array(1001), headers: [['x-sl-size', '1000']] });
+  const f2 = makeFetch();
+  const r = await load(JOB, f2, storage, 'u-aaaa');
+  assert.deepEqual(f2.calls.stems, ['bass']);
+  same(r.sources.find((x) => x.name === 'bass').bytes, bytesFor('bass'));
+  assert.equal(storage.cache.entries.get(key).body.byteLength, 1000, 'not re-stored whole');
+});
+
+// Jon: wipe when the song expires or is deleted. A complete library list names every job kept.
+test('purgeStemCacheExcept: drops the viewer\'s cached jobs the library no longer lists, and nothing else', async () => {
+  const storage = new FakeCacheStorage();
+  await load(jobN(1), makeFetch({ job: jobN(1) }), storage, 'u-aaaa');
+  await load(jobN(2), makeFetch({ job: jobN(2) }), storage, 'u-aaaa');
+  const DEMO = jobN(70);
+  await loadStems(DEMO, { fetch: makeFetch({ job: DEMO }).fn, retryBaseMs: 1, cache: demoCfg(storage, 'u-aaaa') });
+  await purgeStemCacheExcept([jobN(1)], cfg(storage, 'u-aaaa'));
+  assert.ok(!storage.stemKeys().some((k) => k.includes(jobN(2))), 'an unlisted (expired/deleted) song is still cached');
+  assert.equal(storage.stemKeys().filter((k) => k.startsWith(`u-aaaa/${jobN(1)}/`)).length, 6, 'a listed song was purged');
+  assert.equal(storage.stemKeys().filter((k) => k.startsWith('demo/')).length, 6, 'demo copies were purged');
+  assert.deepEqual(Object.keys(await storage.index()).sort(), [`demo/${DEMO}`, `u-aaaa/${jobN(1)}`].sort());
+});
+
+test('purgeStemCacheExcept: another scope is untouched; no scope, flag off or no Cache API does nothing', async () => {
+  const storage = new FakeCacheStorage();
+  await load(jobN(1), makeFetch({ job: jobN(1) }), storage, 'u-aaaa');
+  await purgeStemCacheExcept([], cfg(storage, 'u-bbbb'));
+  assert.equal(storage.stemKeys().length, 6, 'another viewer\'s list purged u-aaaa');
+  for (const c of [cfg(storage, null), cfg(storage, DEMO_SCOPE), cfg(storage, 'u-aaaa', { enabled: false }), { caches: null, scope: () => 'u-aaaa' }]) {
+    await purgeStemCacheExcept([], c);
+  }
+  assert.equal(storage.stemKeys().length, 6);
 });

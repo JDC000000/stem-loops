@@ -318,9 +318,10 @@ class Harness(unittest.TestCase):
         self.bin = b
         self.rv1 = os.path.join(self.tmp, "r1.md")
         self.rv2 = os.path.join(self.tmp, "r2.md")
-        for p in (self.rv1, self.rv2):
+        # v2.5: a valid MODELS receipt pair (receipts are required from GATE_RECEIPTS_FROM, 2026-12-16; some clocks here are later)
+        for p, rv, run in ((self.rv1, "fable", "harness-r1"), (self.rv2, "sonnet", "harness-r2")):
             with open(p, "w") as f:
-                f.write(p)
+                f.write(f"{p}\nMODELS: reviewer {rv} author opus run {run}\n")
         self.state = os.path.join(self.tmp, "state.json")
         self.clock = os.path.join(self.tmp, "clock")
         self.clone = os.path.join(self.tmp, "clone")
@@ -705,8 +706,8 @@ class Tail(TailBase):
         self.assertIn(SHA, gl[1])
         pr = self.st.get("pr_posts", [])
         self.assertEqual(len(pr), 3, pr)
-        self.assertEqual(pr[0], self.rv1)
-        self.assertEqual(pr[1], self.rv2)
+        self.assertEqual(pr[0], open(self.rv1).read())
+        self.assertEqual(pr[1], open(self.rv2).read())
         self.assertEqual(pr[2], "```\nDRY_RUN fail=0 (no merge)\n```\n")
         git = self.side(".git.log")
         self.assertTrue(any(" fetch " in f" {x} " for x in git) and any("checkout" in x for x in git), git)
@@ -2172,8 +2173,10 @@ class QueueMode(QueueBase):
 
     def test_header_documents_v22(self):
         src = open(SCRIPT).read()
-        self.assertIn("session-merge.sh v2.4.1 ", src.splitlines()[1])   # v2.4.1 (27C tag); v2.4 (provenance) right below it
-        self.assertIn("# session-merge.sh v2.4 (2026-12-11", src)
+        self.assertIn("session-merge.sh v2.5.1 ", src.splitlines()[1])   # v2.5.1 = merge of v2.5 (#914) + v2.4.1 (#919); their texts stay below it
+        self.assertIn("# v2.5 (2026-12-11, 27A, AGENTIC-ADOPTION-PLAN v1.1 rank 3", src)   # v2.5 (review tiers)
+        self.assertIn("# v2.4.1 (2026-12-12, 27C", src)   # v2.4.1 (27C tag)
+        self.assertIn("# v2.4 (2026-12-11, 27A, AGENTIC-ADOPTION-PLAN v1.1 rank 4", src)
         self.assertIn("# v2.3 (2026-12-06, 26A, MQ3", src)
         self.assertIn("DEFAULT_MERGE_MODE=rest ", src)
         for x in ("16 (v2.2, queue)", "17 (v2.2, queue)", "18 (v2.2.1, queue) not merged and DELETE ccr/auto_merge FAILED",

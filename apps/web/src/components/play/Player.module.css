@@ -79,12 +79,14 @@
 }
 
 /* 27C PR-2 (R01 I1, V5 P04): the song title is THE header text: larger and heavier
-   than everything else in the header, one line, cut with an ellipsis (the h1 carries
-   the full title in `title`). */
+   than everything else in the header, BPM · key included (which stays 20px, #fff:
+   addendum v2.4 B3), one line, cut with an ellipsis (the h1 carries the full title in
+   `title`). 22px x 1.15 keeps the header no taller than before (title 17px + the 26px
+   chip) at 320 and 390. */
 .title {
   margin: 0;
-  font-size: var(--text-xl);
-  line-height: var(--leading-tight);
+  font-size: 22px;
+  line-height: 1.15;
   font-weight: var(--weight-bold);
   color: var(--text-primary);
   white-space: nowrap;
@@ -93,12 +95,13 @@
 }
 
 /* ONE secondary line under the title: "<BPM> BPM · <key> · <artist>" (and the capo /
-   transpose badge), small, in --text-label. Items sit 14px apart; the "·" before the
-   artist sits in that space. The line starts 14px left of the title (margin-left) and
-   every item keeps 14px on its left, so the first item of a line lines up with the title
+   transpose badge). BPM · key stay 20px white (B3, readable from a music stand); the
+   artist is small, in --text-label. Items sit 10px apart; the "·" before the
+   artist sits in that space. The line starts 10px left of the title (margin-left) and
+   every item keeps 10px on its left, so the first item of a line lines up with the title
    and the dot before an artist that starts a line falls left of .titles and is clipped. */
 .sub {
-  margin: 2px 0 0 -14px;
+  margin: 0 0 0 -10px;
   min-width: 0;
   display: flex;
   /* No artist and no badge: ONE line. QA-05 (#555): an artist that does not fit after
@@ -108,13 +111,13 @@
   align-items: baseline;
   gap: 0;
   font-size: var(--text-base);
-  line-height: var(--leading-snug);
+  line-height: 1.25;
   font-weight: var(--weight-normal);
   color: var(--text-label);
   white-space: nowrap;
   overflow: hidden;
 }
-.sub > * { margin-left: 14px; }
+.sub > * { margin-left: 10px; }
 .sub:has(.artist) {
   flex-wrap: wrap;
 }
@@ -124,34 +127,39 @@
 .subWrap {
   flex-wrap: wrap;
 }
-/* BPM · key: mono, tabular figures, same colour and weight as the rest of the line.
-   Not a chip and not a control. Never cut: the artist gives way first. */
+/* BPM · key: 20px, #fff (addendum v2.4 B3: >= 20px is a 25 arcmin cap height at 70 cm,
+   readable from a music stand), tabular figures, medium weight: below the bold 22px
+   title. No chip (fill, edge) any more: the title, not the chip, leads the header.
+   Not a control. Never cut: the artist gives way first. */
 .facts {
   flex: 0 0 auto;
   min-width: 0;
-  font-family: var(--font-mono);
-  font-size: var(--text-12);
+  font-size: 20px;
+  line-height: 24px;
+  font-weight: var(--weight-medium);
   font-variant-numeric: tabular-nums;
-  color: var(--text-label);
+  color: var(--text-primary);
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .artist {
   /* QA-05 (#555): the artist is never squeezed to "T…" beside BPM · key. It keeps its
      full width (basis auto, no shrink) and, when that does not fit, takes a line of its
-     own (.sub wraps); only a name longer than the whole line is cut, with an ellipsis. */
-  flex: 1 0 auto;
+     own (.sub wraps); only a name longer than the whole line is cut, with an ellipsis.
+     It does not grow (27C PR-2), so the capo badge can share the artist's line. Wrapping
+     is decided on the content width, so an artist that fits a line is never shrunk. */
+  flex: 0 1 auto;
   max-width: 100%;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* The "·" between BPM · key and the artist: drawn in the artist's own 14px left
+/* The "·" between BPM · key and the artist: drawn in the artist's own 10px left
    margin space (padding here, so the artist's overflow does not clip it); when the
    artist starts a line it sits left of .titles and is clipped. Not read aloud. */
 .facts + .artist {
   margin-left: 0;
-  padding-left: 14px;
+  padding-left: 10px;
   position: relative;
 }
 .facts + .artist::before {
@@ -159,7 +167,7 @@
   content: '\00b7' / '';
   position: absolute;
   left: 0;
-  width: 14px;
+  width: 10px;
   text-align: center;
 }
 
@@ -293,7 +301,7 @@
   display: inline-flex;
   align-items: center;
   min-height: 24px;
-  padding: 0 10px;
+  padding: 0 8px;   /* 27C PR-2: 8px (was 10px), so "Capo 2" shares the artist's line at 320 */
   border: 1px solid var(--border-control);
   border-radius: 22px;
   font-size: 13px;
@@ -559,7 +567,6 @@
      one quiet meta line beside it. */
   .title { flex: 0 1 auto; min-width: 0; font-size: var(--text-2xl); font-weight: var(--weight-bold); }
   .sub { flex: 0 1 auto; margin-top: 0; font-size: var(--text-md); }
-  .facts { font-size: var(--text-base); }
   .stage { padding: 28px 40px 20px; gap: 20px; }
   .main { padding-bottom: 12px; }
   .main > fieldset,

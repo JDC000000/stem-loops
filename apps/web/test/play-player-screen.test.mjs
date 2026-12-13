@@ -178,29 +178,30 @@ test('27C PR-2 header: a long title is one line cut with an ellipsis, and the h1
   assert.match(t, /text-overflow:\s*ellipsis;/);
 });
 
-test('27C PR-2 header CSS: the title is larger and heavier than BPM · key and the artist, on phone and desktop; the meta line is quiet', () => {
+test('27C PR-2 header CSS: the title is larger and heavier than BPM · key (which stays 20px #fff, B3), on phone and desktop; the artist is quiet', () => {
   const css = read('src/components/play/Player.module.css');
   const title = cssBlock(css, '.title');
   const sub = cssBlock(css, '.sub');
   const facts = cssBlock(css, '.facts');
-  assert.ok(px(title) >= 20, `phone title ${px(title)}px`);
-  assert.equal(weight(title), 700);
-  assert.ok(px(title) >= px(sub) + 6 && px(title) >= px(facts) + 6, `title ${px(title)} vs meta ${px(sub)} / facts ${px(facts)}`);
-  assert.ok(weight(title) > (weight(facts) || weight(sub)), 'title heavier than the meta line');
-  // The meta line: --text-label (small text, brand rules A9), never lime/amber; BPM · key mono + tabular.
-  assert.match(sub, /color:\s*var\(--text-label\);/);
-  assert.match(facts, /font-family:\s*var\(--font-mono\);/);
+  // Addendum v2.4 B3: BPM and key 20px, #fff (readable from a music stand at 70 cm). Never smaller.
+  assert.equal(px(facts), 20, `BPM · key ${px(facts)}px`);
+  assert.match(facts, /color:\s*var\(--text-primary\);/);
   assert.match(facts, /font-variant-numeric:\s*tabular-nums;/);
+  // The hierarchy comes from the TITLE: larger and heavier than BPM · key and the artist line.
+  assert.ok(px(title) > px(facts) && px(title) > px(sub), `phone title ${px(title)} vs facts ${px(facts)} / line ${px(sub)}`);
+  assert.equal(weight(title), 700);
+  assert.ok(weight(title) > weight(facts), `title weight ${weight(title)} vs facts ${weight(facts)}`);
+  // The rest of the line (the artist) is small text in --text-label (brand rules A9).
+  assert.match(sub, /color:\s*var\(--text-label\);/);
   for (const b of [title, sub, facts]) assert.doesNotMatch(b, /accent|chord-now|#f59e0b|text-subtle/i);
-  // No chip any more: no fill, no edge, no 20px.
-  assert.doesNotMatch(facts, /background|border|height:\s*26px/);
-  assert.ok(px(facts) < 20);
-  // Desktop (>= 1024): the same order of size.
+  // No chip any more: no fill, no edge.
+  assert.doesNotMatch(facts, /background|border/);
+  // Desktop (>= 1024): the same order of size; BPM · key keep their 20px there too.
   const desk = css.slice(css.indexOf('@media (min-width: 1024px) and (min-height: 500px) {'));
   const dTitle = cssBlock(desk, '.title');
   const dSub = cssBlock(desk, '.sub');
-  const dFacts = cssBlock(desk, '.facts');
-  assert.ok(px(dTitle) > px(dSub) && px(dTitle) > px(dFacts) && px(dTitle) >= px(title), `desktop title ${px(dTitle)} sub ${px(dSub)} facts ${px(dFacts)}`);
+  assert.equal(cssBlock(desk.slice(0, desk.indexOf('\n}')), '.facts'), null, 'desktop does not resize BPM · key');
+  assert.ok(px(dTitle) > px(facts) && px(dTitle) > px(dSub) && px(dTitle) >= px(title), `desktop title ${px(dTitle)} facts ${px(facts)} line ${px(dSub)}`);
   assert.equal(weight(dTitle), 700);
   // Back and ⋯ stay 44x44.
   for (const sel of ['.back', '.more']) {

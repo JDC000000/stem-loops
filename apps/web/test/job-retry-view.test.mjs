@@ -251,3 +251,17 @@ test('#778: pending on a processing job hides nothing it showed before (no faile
   assert.doesNotMatch(html, /job-retry-pending|job-retry-of|data-testid="job-failed"/);
   assert.match(html, /data-testid="job-progress"/);
 });
+
+// #896: role="alert" wraps the heading and reason only. The retry facts arriving (and a cooldown
+// re-check) change what is below it, so no screen reader re-reads the alert when they do.
+test('#896: the failed alert holds no retry action, pending line, cost or note, whatever the retry facts say', () => {
+  const infos = ['pending', { action: 'eligible', charge: 'free' }, { action: 'cooldown', retry_after_s: 30 }, { action: 'cap_reached' }, null];
+  for (const info of infos) {
+    const html = render(LINK_FAILED, info);
+    const m = html.match(/<div role="alert" data-testid="job-failed-alert">(.*?)<\/div>/);
+    assert.ok(m, `no failed alert (${JSON.stringify(info)})`);
+    assert.match(m[1], /^<h1[^>]*>Something went wrong<\/h1><p[^>]*>[^<]+<\/p>$/, `the alert is not just the heading and reason (${JSON.stringify(info)})`);
+    assert.doesNotMatch(html.match(/<div class="jp-failed"[^>]*>/)[0], /role=/, 'the whole panel is the alert again');
+    assert.equal((html.match(/role="alert"/g) || []).length, 1, `one alert on the page (${JSON.stringify(info)})`);
+  }
+});

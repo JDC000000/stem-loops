@@ -308,6 +308,9 @@ test('#894: 5xx and live-session 404 in turn still reach unreachable after MAX_C
   assert.equal(nextPollStep({ kind: 'error', status: 500 }, MAX_CONSECUTIVE_FAILURES, NOW, true, LIVE).action, 'unreachable');
   // A confirmed answer still resets it.
   assert.deepEqual(nextPollStep(MISSING, 4, NOW, true, LIVE, true), { action: 'notAvailable', failures: 0 });
+  // #939: at and past the budget too, so a reset that only applies below it is caught.
+  assert.deepEqual(nextPollStep(MISSING, MAX_CONSECUTIVE_FAILURES, NOW, true, LIVE, true), { action: 'notAvailable', failures: 0 });
+  assert.deepEqual(nextPollStep(MISSING, MAX_CONSECUTIVE_FAILURES + 3, NOW, true, LIVE, true), { action: 'notAvailable', failures: 0 });
 });
 test('signed in + 404 + no session: sessionLapsed at the FIRST 404, failures reset, rechecked or not', () => {
   assert.deepEqual(nextPollStep(MISSING, 3, NOW, true, NO_SESSION), { action: 'sessionLapsed', failures: 0 });

@@ -1403,6 +1403,110 @@ test('unmounting cancels the timer: no poll survives the page', async () => {
   );
 });
 
+// ─── #939: the two post-await `if (stopped) return;` guards ─────────────────────────────
+// An answer still in flight when the page unmounts or moves to another id must change nothing:
+// no state for the old id, no timer armed by the old run, no later fetch of the old id.
+// Each test holds exactly one await open (the job fetch, or the session probe) and releases it
+// after the page has moved on, with an answer that WOULD change the page if it were applied.
+
+const oldIdFetches = (p, from) => p.fetches.slice(from).filter((u) => /\/api\/jobs\/job-poll-1$/.test(String(u)));
+
+test('#939: a job answer that lands after the id changed is dropped (guard after the job fetch)', async () => {
+  let release;
+  const held = new Promise((r) => {
+    release = r;
+  });
+  await drive(
+    (n) => (n === 1 ? held : { body: job('separating', { id: 'job-poll-2' }) }),
+    async (p) => {
+      assert.equal(p.fetchCount, 1, 'setup: the first job fetch is in flight');
+      await p.dom.rerender(p.host, React.createElement(JobView, { id: 'job-poll-2' }));
+      await p.settle();
+      assert.ok(p.has(PROGRESS), 'setup: the new id shows progress');
+      assert.equal(p.clock.pending, 1, 'setup: the new run armed one timer');
+      release({ body: job('done') });
+      await p.settle();
+      assert.equal(p.has(PLAYER), false, "the old id's late answer put its player over the new song");
+      assert.ok(p.has(PROGRESS), 'the new song is no longer on the page');
+      assert.equal(p.clock.pending, 1, 'the old run changed the timers after the id changed');
+      const at = p.fetchCount;
+      await p.advance(2 * SLOW_POLL_MS);
+      assert.deepEqual(oldIdFetches(p, at), [], 'the old id was polled after the page moved on');
+    },
+  );
+});
+
+test('#939: a job answer that lands after unmount is dropped (guard after the job fetch)', async () => {
+  let release;
+  const held = new Promise((r) => {
+    release = r;
+  });
+  await drive(
+    () => held,
+    async (p) => {
+      assert.equal(p.fetchCount, 1, 'setup: the first job fetch is in flight');
+      await p.dom.unmountAll();
+      assert.equal(p.clock.pending, 0, 'setup: nothing armed after unmount');
+      release({ body: job('separating') });
+      await p.settle();
+      assert.equal(p.clock.pending, 0, 'a poll timer was armed after the page unmounted');
+      await p.advance(2 * SLOW_POLL_MS);
+      assert.equal(p.fetchCount, 1, 'the job was polled after the page unmounted');
+    },
+  );
+});
+
+test('#939: a session probe that lands after the id changed is dropped (guard after the probe)', async () => {
+  let release;
+  const held = new Promise((r) => {
+    release = r;
+  });
+  await drive(
+    NF,
+    async (p) => {
+      assert.equal(p.probeCount, 1, 'setup: the probe is in flight');
+      p.serve(() => ({ body: job('separating', { id: 'job-poll-2' }) }));
+      await p.dom.rerender(p.host, React.createElement(JobView, { id: 'job-poll-2' }));
+      await p.settle();
+      assert.ok(p.has(PROGRESS), 'setup: the new id shows progress');
+      assert.equal(p.clock.pending, 1, 'setup: the new run armed one timer');
+      // A lapsed session WOULD put "Sign in again" up and arm a slow poll for the old id.
+      release(NO_SESSION());
+      await p.settle();
+      assert.equal(p.has(LAPSED), false, "the old id's late probe put 'Sign in again' over the new song");
+      assert.ok(p.has(PROGRESS), 'the new song is no longer on the page');
+      assert.equal(p.clock.pending, 1, 'the old run changed the timers after the id changed');
+      const at = p.fetchCount;
+      await p.advance(2 * SLOW_POLL_MS);
+      assert.deepEqual(oldIdFetches(p, at), [], 'the old id was polled after the page moved on');
+    },
+    {},
+    (n) => (n === 1 ? held : LIVE()),
+  );
+});
+
+test('#939: a session probe that lands after unmount is dropped (guard after the probe)', async () => {
+  let release;
+  const held = new Promise((r) => {
+    release = r;
+  });
+  await drive(
+    NF,
+    async (p) => {
+      assert.equal(p.probeCount, 1, 'setup: the probe is in flight');
+      await p.dom.unmountAll();
+      release(NO_SESSION());
+      await p.settle();
+      assert.equal(p.clock.pending, 0, 'a poll timer was armed after the page unmounted');
+      await p.advance(2 * SLOW_POLL_MS);
+      assert.equal(p.fetchCount, 1, 'the job was polled after the page unmounted');
+      assert.equal(p.probeCount, 1, 'the session was probed again after the page unmounted');
+    },
+    {},
+    () => held,
+  );
+});
+
 // ═══ design D13 R1: the page ANNOUNCES completion and failure ════════════════
 // JobProgress unmounts at done/failed, so its static live region cannot say either.
 
@@ -1455,9 +1559,69 @@ test('D13: a job that FAILS while watched shows its failed panel as an alert, an
       await p.advance(POLL_MS);
       const panel = p.dom.find('[data-testid="job-failed"]');
       assert.ok(panel, 'no failed panel');
-      assert.equal(panel.getAttribute('role'), 'alert', 'failure is not announced');
-      assert.match(panel.textContent, /Something went wrong/);
+      const alert = panel.querySelector('[role="alert"]');
+      assert.ok(alert, 'failure is not announced');
+      assert.match(alert.textContent, /Something went wrong/);
       assert.equal(p.dom.find(ANNOUNCE).textContent, '', 'a failed song was announced as ready');
+    },
+  );
+});
+
+// ═══ #896: the ready flag is per job, and the failed alert is the reason only ══
+
+test('#896: a page that watched song A finish, then gets already-finished song B, does not call B ready', async () => {
+  await drive(
+    () => ({ body: job('separating') }),
+    async (p) => {
+      p.serve(() => ({ body: job('done') }));
+      await p.advance(POLL_MS);
+      assert.equal(p.dom.find(ANNOUNCE).textContent, 'Your song is ready.', 'setup: A was announced');
+      p.serve(() => ({ body: job('done', { id: 'job-poll-2' }) }));
+      await p.dom.rerender(p.host, React.createElement(JobView, { id: 'job-poll-2' }));
+      await p.settle();
+      assert.equal(p.dom.find(PLAYER).getAttribute('data-job-id'), 'job-poll-2', 'setup: B is on the page');
+      assert.equal(p.dom.find(ANNOUNCE).textContent, '', 'an already-finished B was announced as ready');
+    },
+  );
+});
+
+test('#896: a new id while A is still processing: an already-finished B is not called ready, a B that flips is', async () => {
+  await drive(
+    () => ({ body: job('separating') }),
+    async (p) => {
+      assert.ok(p.has(PROGRESS), 'setup: A is processing');
+      p.serve(() => ({ body: job('done', { id: 'job-poll-2' }) }));
+      await p.dom.rerender(p.host, React.createElement(JobView, { id: 'job-poll-2' }));
+      await p.settle();
+      assert.equal(p.dom.find(PLAYER).getAttribute('data-job-id'), 'job-poll-2', 'setup: B is on the page');
+      assert.equal(p.dom.find(ANNOUNCE).textContent, '', 'B was called ready because A was seen processing');
+      // C is watched from processing to done under the same mounted page: that IS announced.
+      p.serve(() => ({ body: job('separating', { id: 'job-poll-3' }) }));
+      await p.dom.rerender(p.host, React.createElement(JobView, { id: 'job-poll-3' }));
+      await p.settle();
+      assert.ok(p.has(PROGRESS), 'setup: C is processing');
+      p.serve(() => ({ body: job('done', { id: 'job-poll-3' }) }));
+      await p.advance(POLL_MS);
+      assert.equal(p.dom.find(ANNOUNCE).textContent, 'Your song is ready.', 'C flipped to done while watched and was not announced');
+    },
+  );
+});
+
+test('#896: the failed alert holds the heading and reason only, so the actions below are outside it', async () => {
+  await drive(
+    () => ({ body: job('failed', { error_message_user: 'That file could not be read.' }) }),
+    async (p) => {
+      const panel = p.dom.find('[data-testid="job-failed"]');
+      assert.ok(panel, 'no failed panel');
+      assert.equal(panel.getAttribute('role'), null, 'the whole panel (actions included) is the alert again');
+      const alerts = panel.querySelectorAll('[role="alert"]');
+      assert.equal(alerts.length, 1, 'expected exactly one alert inside the failed panel');
+      const alert = alerts[0];
+      assert.equal(alert.querySelector('h1')?.textContent, 'Something went wrong');
+      assert.match(alert.textContent, /That file could not be read\./);
+      assert.equal(alert.querySelectorAll('a, button').length, 0, 'an action is inside the alert');
+      assert.ok(panel.querySelector('[data-testid="job-upload-again"]'), 'setup: the panel still has its action');
+      assert.equal(alert.contains(panel.querySelector('[data-testid="job-upload-again"]')), false);
     },
   );
 });

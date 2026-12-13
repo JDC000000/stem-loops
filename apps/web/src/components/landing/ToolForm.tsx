@@ -608,7 +608,7 @@ export function ToolForm({ deps = browserDeps }: { deps?: ToolFormDeps } = {}) {
         const back = takePendingLink(store, null);
         if (back) setText(back);
         if (signedIn === null && back) failClosed('auth_unknown');
-        else if (back) setLive('Your link is in the box. Sign in, then tap Separate and play.');
+        else if (back) setLive('Your link is in the box. Sign in, then tap Play along.');
         return;
       }
       const link = await claimPendingLink({ store, nonce: nonce!, locks: deps.locks() });
@@ -664,7 +664,7 @@ export function ToolForm({ deps = browserDeps }: { deps?: ToolFormDeps } = {}) {
     setText(t);
     setErr(null);
     resetJob();
-    setLive('Link pasted. Tap Separate and play.');
+    setLive('Link pasted. Tap Play along.');
     focusNext.current = 'cta';
   }
 
@@ -680,8 +680,8 @@ export function ToolForm({ deps = browserDeps }: { deps?: ToolFormDeps } = {}) {
     : checking
       ? 'Checking the song\u2026'
       : phase.kind === 'failed'
-        ? (phase.final ? 'Separate and play' : 'Try again')
-        : 'Separate and play';
+        ? (phase.final ? 'Play along' : 'Try again')
+        : 'Play along';
   const errText = err ? ERR[err.code] : null;
   const formCls = ['tool', err ? 'is-invalid' : '', dragging ? 'is-dragging' : ''].filter(Boolean).join(' ');
 

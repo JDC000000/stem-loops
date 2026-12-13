@@ -12,6 +12,7 @@ import { loadLoginFormComponent } from './helpers/render-login-form.mjs';
 import { AUTH_BAD_CREDENTIALS, AUTH_NOT_CONFIRMED, LOGIN_ERROR_COPY } from '../src/lib/auth/login-errors.ts';
 import { MAGIC_LINK_SENT } from '../src/lib/auth/magic-link.ts';
 import { rememberEmail } from '../src/lib/auth/remembered-email.ts';
+import { validatePassword, validateSignupEmail } from '../src/lib/auth/password-rules.ts';
 
 const { React, Form } = await loadLoginFormComponent();
 function typeInto(input, value) {
@@ -309,6 +310,65 @@ test('#887 the one-time link without an email asks for it and sends nothing', as
       await click(dom, byText(dom, 'Email me a one-time link'));
       assert.deepEqual(alerts(dom), ['Enter your email first.']);
       assert.equal(sent, 0, 'a link was requested for an empty address');
+      assert.deepEqual(statuses(dom), []);
+    });
+  } finally {
+    delete globalThis.__loginStub;
+  }
+});
+
+// ─── #911: pins the two gaps the #906 reviews found ────────────────────────────────────────
+
+// clearError() hides the Sign in offer itself. Hiding it behind `error &&` is not enough: a
+// rules-failing resubmit sets an error WITHOUT going through run(), so a Sign in offer that
+// outlived the edit comes back beside the new, unrelated error.
+for (const [field, bad, rule] of [
+  ['input[autocomplete="new-password"]', 'abc', validatePassword],
+  ['input[type="email"]', 'jon@', validateSignupEmail],
+]) {
+  test(`#911 editing ${field} drops the Sign in offer for good: a rules-failing resubmit shows only its own error`, async () => {
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = async () => ({ ok: false, status: 200, json: async () => ({ ok: false, error: SERVER, sign_in: true }) });
+    try {
+      await withDom(async (dom) => {
+        await dom.mount(React.createElement(Form, { initialMode: 'signup' }));
+        await dom.act(async () => { typeInto(dom.find('input[type="email"]'), 'jon@example.com'); });
+        await dom.act(async () => { typeInto(dom.find('input[autocomplete="new-password"]'), 'correct-horse-9'); });
+        await submitForm(dom);
+        assert.deepEqual(alerts(dom), [SERVER], 'harness: the server error is shown first');
+        assert.ok(dom.find('[data-testid="signup-sign-in"]'), 'harness: with its Sign in link');
+        await dom.act(async () => { typeInto(dom.find(field), bad); });
+        await submitForm(dom);
+        const expected = rule(bad);
+        assert.ok(expected, 'harness: the edited value breaks the sign-up rules');
+        assert.deepEqual(alerts(dom), [expected], 'harness: the resubmit shows the rules error, not a server round trip');
+        assert.equal(dom.find('[data-testid="signup-sign-in"]'), null, 'the Sign in link came back beside the rules error');
+      });
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  });
+}
+
+// run() clears the notice when an action STARTS, not when it settles: a "link sent" line must not
+// stay up while the next sign-in is still in flight.
+test('#911 the "link sent" notice is gone while the next sign-in is still in flight', async () => {
+  let release;
+  globalThis.__loginStub = {
+    otp: async () => ({ error: null }),
+    password: () => new Promise((r) => { release = () => r({ data: null, error: BAD_CREDS }); }),
+  };
+  try {
+    await withDom(async (dom) => {
+      await dom.mount(React.createElement(Form, {}));
+      await fillSignIn(dom);
+      await click(dom, byText(dom, 'Email me a one-time link'));
+      assert.deepEqual(statuses(dom), [MAGIC_LINK_SENT], 'harness: the notice is shown first');
+      await submitForm(dom);
+      assert.ok(byText(dom, 'Signing in…'), 'harness: the sign-in is still in flight');
+      assert.deepEqual(statuses(dom), [], 'the stale "link sent" notice is still on screen while the next sign-in runs');
+      await dom.act(async () => { release(); await tick(); });
+      assert.deepEqual(alerts(dom), [AUTH_BAD_CREDENTIALS]);
       assert.deepEqual(statuses(dom), []);
     });
   } finally {

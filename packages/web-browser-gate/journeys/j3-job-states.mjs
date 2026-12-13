@@ -121,6 +121,45 @@ export default async function run() {
     page.off('request', onStemGet);
     j.check('repeat open (Q2 stem cache): only the stem missing from the device is downloaded', rReady && stemGets.join(',') === 'other', `ready=${rReady} stem GETs=${stemGets.join(',') || 'none'}`);
 
+    // ── #partial-load: a cached stem that fails to decode heals itself ──
+    // Jon 2026-12-13 (iPhone): re-opens played drums only. Overwrite the cached `bass` with
+    // same-size bytes that are not Ogg (the size header still matches, so the cache serves
+    // them), re-open: the decode fails, the entry is purged, `bass` is downloaded ONCE, it
+    // decodes, and all six faders are live with no "not available" notice.
+    const corrupted = await page.evaluate(async (job) => {
+      const c = await caches.open('sl-stems-v1');
+      const key = (await c.keys()).find((k) => new URL(k.url).pathname.endsWith(`/${job}/bass`));
+      if (!key) return 'no cached bass';
+      const res = await c.match(key);
+      const n = (await res.arrayBuffer()).byteLength;
+      await c.put(key, new Response(new Uint8Array(n).fill(0x5a), { headers: { 'content-type': 'audio/ogg', 'x-sl-size': String(n) } }));
+      return `ok ${n}`;
+    }, jid);
+    const healGets = [];
+    const onHealGet = (req) => {
+      const m = /\/_stems\/play\/([a-z]+)\.opus$/.exec(new URL(req.url()).pathname);
+      if (m) healGets.push(m[1]);
+    };
+    page.on('request', onHealGet);
+    await page.goto(`/jobs/${jid}`);
+    const hReady = await page.locator('[data-testid="player"][data-phase="ready"]').waitFor({ timeout: 60_000 }).then(() => true, () => false);
+    // the decode, purge and one re-download finish before `ready`; the store follows the decode
+    await page.waitForTimeout(500);
+    page.off('request', onHealGet);
+    const hChans = await page.locator('section[aria-label="Stem mixer"] input[type="range"]:not([disabled])').count();
+    const hNotice = await page.locator('[data-testid="player-degraded"]').count();
+    const healedHead = await page.evaluate(async (job) => {
+      const c = await caches.open('sl-stems-v1');
+      const key = (await c.keys()).find((k) => new URL(k.url).pathname.endsWith(`/${job}/bass`));
+      if (!key) return 'none';
+      return new TextDecoder().decode((await (await c.match(key)).arrayBuffer()).slice(0, 4));
+    }, jid);
+    j.check(
+      'heal (#partial-load): a cached stem that fails to decode is purged, downloaded once, and all 6 faders are live',
+      corrupted.startsWith('ok') && hReady && hChans === 6 && hNotice === 0 && healGets.join(',') === 'bass' && healedHead === 'OggS',
+      `corrupt=${corrupted} ready=${hReady} live faders=${hChans} degraded notice=${hNotice} stem GETs=${healGets.join(',') || 'none'} cached bass head=${healedHead}`,
+    );
+
     // ── partial: provider returns 5 of 6 stems → FAILED, credit back once ───
     // #490: fewer than six playable stems fails the job UPLOAD_FAILED (failure_reason
     // partial_stem_set, a Sentry tag only) and returns the credit (job_failure.REFUND_SQL).

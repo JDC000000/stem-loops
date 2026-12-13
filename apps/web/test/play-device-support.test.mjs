@@ -214,7 +214,7 @@ const graph = buildModuleGraph({
   entries: ['components/play/Player.tsx'],
   overrides: {
     'components/ChordOverlay.tsx': `import { createElement } from 'react'; export const ChordOverlay = () => createElement('div', { 'data-testid': 'chord-overlay' });`,
-    'lib/play/report-failure.ts': 'export function reportStemFetchFailure() {}',
+    'lib/play/report-failure.ts': 'export function reportDegradedLoad() {} export function reportStemFetchFailure() {}',
     'components/play/Mixer.tsx': comp('Mixer'),
     'components/play/Transport.tsx': comp('Transport'),
     'components/play/SectionLoop.tsx': comp('SectionLoop'),

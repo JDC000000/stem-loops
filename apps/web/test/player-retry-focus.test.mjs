@@ -30,7 +30,7 @@ const graph = buildModuleGraph({
    export const ChordOverlay = (props) =>
      createElement('div', { 'data-testid': 'chord-overlay', 'data-view': String(props.view), 'data-position': String(props.positionSec) });
    export default ChordOverlay;`,
-    'lib/play/report-failure.ts': `export function reportStemFetchFailure(reason, summary) {
+    'lib/play/report-failure.ts': `export function reportDegradedLoad() {} export function reportStemFetchFailure(reason, summary) {
      (globalThis.__stemFetchReports ??= []).push({ reason, summary });
    }`,
   },
@@ -54,7 +54,7 @@ const noPlayGraph = buildModuleGraph({
    export const ChordOverlay = (props) =>
      createElement('div', { 'data-testid': 'chord-overlay', 'data-view': String(props.view), 'data-position': String(props.positionSec) });
    export default ChordOverlay;`,
-    'lib/play/report-failure.ts': `export function reportStemFetchFailure(reason, summary) {
+    'lib/play/report-failure.ts': `export function reportDegradedLoad() {} export function reportStemFetchFailure(reason, summary) {
      (globalThis.__stemFetchReports ??= []).push({ reason, summary });
    }`,
     'components/play/Transport.tsx': `import { createElement } from 'react';

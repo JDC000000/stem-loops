@@ -892,3 +892,93 @@ test('N3: release on a FROZEN input never costs a decoded stem', async () => {
   assert.equal(live(engine), 6);
   assert.equal(input.length, 6);
 });
+
+// ─── R1 mutants F3 / F5 / F6 / F18 (fable's weak survivors), pinned ──────────
+
+test('F3: an abort after the heal GET answered (body still arriving) hands nothing back', async () => {
+  const storage = new FakeStorage();
+  await warm(storage);
+  storage.corrupt('bass');
+  const ac = new AbortController();
+  let answered = false;
+  const base = makeFetch();
+  const fn = async (url, init) => {
+    if (!String(url).endsWith('/bass.opus?X-Amz-Signature=secret')) return base.fn(url, init);
+    answered = true;
+    const body = new ReadableStream({
+      async pull(c) {
+        await new Promise((r) => setTimeout(r, 40));
+        c.enqueue(new Uint8Array(bytesFor('bass')));
+        c.close();
+      },
+    });
+    return new Response(body, { status: 200, headers: { 'content-length': '1000' } });
+  };
+  const loaded = await load({ fn, calls: base.calls }, storage, { deferStore: true, signal: ac.signal });
+  const p = loaded.healStem('bass', loaded.sources[1].bytes);
+  while (!answered) await new Promise((r) => setTimeout(r, 1));
+  ac.abort();
+  assert.equal(await p, null, 'bytes that finished arriving after the abort are not handed back');
+});
+
+test('F5: an engine disposed while its heal ran does not decode again', async () => {
+  const ctx = new FakeCtx({ failAlways: ['bass'] });
+  const engine = engineWith(ctx);
+  await engine.load(PLAYABLE_STEMS.map((name) => ({ name, bytes: bytesFor(name) })), {
+    heal: async (_n, b) => {
+      engine.dispose();
+      return b;
+    },
+  });
+  assert.equal(ctx.attempts.bass, 1, 'no decode on a disposed engine');
+  assert.equal(ctx.attempts.guitar, undefined);
+});
+
+test('F6: an engine disposed while onDecoded ran releases nothing more', async () => {
+  const input = PLAYABLE_STEMS.map((name) => ({ name, bytes: bytesFor(name) }));
+  const engine = engineWith(new FakeCtx());
+  await engine.load(input, {
+    release: true,
+    onDecoded: async () => {
+      engine.dispose();
+    },
+  });
+  assert.deepEqual(input.map((s) => s.name), [...PLAYABLE_STEMS], 'the load stopped before touching the input');
+});
+
+test('F18: an engine error means no stem counts as live, whatever the per-stem report says', () => {
+  const report = { ctxState: 'running', stems: Object.fromEntries(PLAYABLE_STEMS.map((s) => [s, { outcome: 'ok', error: null, retried: false, healed: false }])) };
+  const net = Object.fromEntries(PLAYABLE_STEMS.map((s) => [s, 'network']));
+  assert.equal(degradedLoadEvent({ stemOutcome: net, engine: report, manifestState: 'ready' }), null);
+  const ev = degradedLoadEvent({ stemOutcome: net, engine: report, engineError: 'PLAY_CONTEXT_FAILED', manifestState: 'ready' });
+  assert.equal(ev.stemsLive, 0);
+  assert.equal(ev.tags.stems_live, '0');
+  assert.equal(ev.tags.engine_error, 'PLAY_CONTEXT_FAILED');
+});
+
+test('F23: finish() runs the end-of-load cache step once; a second call touches nothing', async () => {
+  const storage = new FakeStorage();
+  const loaded = await load(makeFetch(), storage, { deferStore: true });
+  for (const s of loaded.sources) await loaded.commitStem(s.name, s.bytes);
+  await loaded.finish();
+  assert.ok(storage.log.includes(`put:index`), 'the open was recorded');
+  storage.log.length = 0;
+  await loaded.finish();
+  assert.deepEqual(storage.log, [], 'no second index write or sweep');
+});
+
+test('B3: an abort that lands while the heal deletes the cached copy: no GET follows, null', async () => {
+  const storage = new FakeStorage();
+  await warm(storage);
+  storage.corrupt('bass');
+  const ac = new AbortController();
+  const f = makeFetch();
+  const loaded = await load(f, storage, { deferStore: true, signal: ac.signal });
+  const realDelete = storage.c.delete.bind(storage.c);
+  storage.c.delete = async (k) => {
+    ac.abort();
+    return realDelete(k);
+  };
+  assert.equal(await loaded.healStem('bass', loaded.sources[1].bytes), null);
+  assert.deepEqual(f.calls.stems, [], 'no stem GET after the abort');
+});

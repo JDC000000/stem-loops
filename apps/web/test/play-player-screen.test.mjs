@@ -38,7 +38,7 @@ const graph = buildModuleGraph({
         return createElement('div', { 'data-testid': 'chord-overlay', 'data-view': String(props.view), 'data-position': String(props.positionSec), 'data-simplify': String(props.simplify), 'data-transpose': String(props.transpose), 'data-key': String(props.musicalKey), 'data-playing': String(props.playing) });
       };
       export default ChordOverlay;`,
-    'lib/play/report-failure.ts': 'export function reportStemFetchFailure() {}',
+    'lib/play/report-failure.ts': 'export function reportDegradedLoad() {} export function reportStemFetchFailure() {}',
     'components/JobProgress.tsx': "export function JobProgress() { return null; }",
   },
   packages: {
@@ -125,12 +125,340 @@ test('P1.1 header: back · the song title as THE h1 · "<BPM> BPM · <key>" with
   // D6: Rename parts is in Song info now, so the 4-part fixture does not name it on ⋯.
   assert.match(h, /<button[^>]*aria-label="More: count-in, add to set list, song info, send feedback"[^>]*aria-expanded="false"/);
   assert.match(decode(ssr({ artist: 'The Royal Sundowners' })), /102 BPM · B♭ major<\/span><span class="artist">The Royal Sundowners<\/span>/);
-  // Phase A (J3): the BPM · key chip is 20px, white, readable at 70 cm.
+  // 27C PR-2 replaces Phase A's 20px white BPM · key chip (R01 I1): see the tests below.
   const css = read('src/components/play/Player.module.css');
   const chip = css.match(/\n\.facts\s*\{([^}]*)\}/)[1];
-  assert.match(chip, /font-size:\s*20px;/);
-  assert.match(chip, /color:\s*var\(--text-primary\);/);
-  assert.doesNotMatch(chip, /accent|chord-now/);
+  assert.doesNotMatch(chip, /accent|chord-now|#f59e0b/i);
+});
+
+// ═══ 27C PR-2 (R01 I1 / V5 P04): the song title is THE header text ═══════════
+// The CSS module's declared values are read as text: happy-dom has no layout, so the
+// real-Chromium gate (packages/web-browser-gate, s3-player-polish QA-03/QA-05) measures
+// the wrap; this pins the hierarchy those values make.
+const cssBlock = (css, sel, from = 0) => {
+  const re = new RegExp(`\\n[ \\t]*${sel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*\\{([^}]*)\\}`, 'g');
+  re.lastIndex = from;
+  const m = re.exec(css);
+  return m ? m[1] : null;
+};
+const TOKEN_PX = { '--text-12': 12, '--text-base': 13, '--text-md': 14, '--text-lg': 16, '--text-xl': 20, '--text-2xl': 24 };
+// Throws on a value it cannot read (rem, an unknown token, no font-size): a null would
+// coerce to 0 in a comparison, so `24 > null` passed (R1 B2, mutant R3: desktop .sub 1.75rem).
+const px = (block) => {
+  const v = /font-size:\s*([^;]+);/.exec(block ?? '')?.[1].trim();
+  if (v && /^\d+px$/.test(v)) return Number.parseInt(v, 10);
+  const t = v ? /^var\((--[a-z0-9-]+)\)$/.exec(v) : null;
+  if (!t || !(t[1] in TOKEN_PX)) throw new Error('unreadable font-size: ' + v);
+  return TOKEN_PX[t[1]];
+};
+const weight = (block) => {
+  const v = /font-weight:\s*([^;]+);/.exec(block)?.[1].trim();
+  return { 'var(--weight-normal)': 400, 'var(--weight-medium)': 500, 'var(--weight-semibold)': 600, 'var(--weight-bold)': 700 }[v] ?? Number(v);
+};
+
+test('27C PR-2 header: the title h1 comes FIRST, then the one meta line "<BPM> BPM · <key>" (then the artist)', () => {
+  const h = decode(ssr({ artist: 'The Royal Sundowners' }));
+  const titleAt = h.search(/<h1[^>]*data-testid="player-title"/);
+  const metaAt = h.search(/data-testid="player-meta"/);
+  const factsAt = h.search(/data-testid="player-facts"/);
+  assert.ok(titleAt >= 0 && metaAt >= 0 && factsAt >= 0, JSON.stringify({ titleAt, metaAt, factsAt }));
+  assert.ok(titleAt < metaAt && metaAt < factsAt, `title ${titleAt} must precede the meta line ${metaAt} (facts ${factsAt})`);
+  // The meta line is a SIBLING after the h1, never inside it.
+  assert.match(h, /<h1[^>]*>Lucky Ticket<\/h1><span class="sub" data-testid="player-meta"><span class="facts" data-testid="player-facts"><span class="sr">Detected: <\/span>102 BPM · B♭ major<\/span><span class="artist">The Royal Sundowners<\/span><\/span>/);
+  // Text format unchanged: "<BPM> BPM · <key>".
+  assert.match(h, />102 BPM · B♭ major<\/span>/);
+});
+
+test('27C PR-2 header: a long title is one line cut with an ellipsis at every width (R6, Jon 12-13), and the h1 names it in full (title attribute + text)', () => {
+  const long = 'A Very Long Song Title That Will Never Fit On A 320 Pixel Phone Header';
+  const h = decode(ssr({ title: long }));
+  assert.match(h, new RegExp(`<h1 class="title" data-testid="player-title" title="${long}">${long}</h1>`));
+  assert.match(decode(ssr()), /<h1 class="title" data-testid="player-title" title="Lucky Ticket">Lucky Ticket<\/h1>/);
+  const t = cssBlock(read('src/components/play/Player.module.css'), '.title');
+  assert.match(t, /white-space:\s*nowrap;/);
+  assert.match(t, /overflow:\s*hidden;/);
+  assert.match(t, /text-overflow:\s*ellipsis;/);
+});
+
+// R6 (Jon 12-13, FINAL): NO 2-line clamp anywhere. The title is ONE line at every width (phone,
+// landscape, desktop), cut with an ellipsis; the full title is in Song info (reachable on touch)
+// and in the h1's text and `title`. The drawn result is measured in s3-player-polish "R6".
+test('27C PR-2 R6 header CSS: no line clamp anywhere; every .title rule (base and every media block) keeps the one-line cut', () => {
+  const css = read('src/components/play/Player.module.css');
+  assert.doesNotMatch(css, /line-clamp\s*:/, 'no line-clamp (standard or -webkit-) in the player sheet');
+  assert.doesNotMatch(css, /display\s*:\s*-webkit-box/, 'no -webkit-box in the player sheet');
+  const base = cssBlock(css, '.title');
+  for (const re of [/white-space:\s*nowrap;/, /overflow:\s*hidden;/, /text-overflow:\s*ellipsis;/]) assert.match(base, re, `base .title keeps ${re}`);
+  // No later .title rule (in any @media) lets the title wrap.
+  const rules = [...css.matchAll(/(^|[\s,}])\.title\s*\{([^}]*)\}/g)].map((m) => m[2]);
+  assert.ok(rules.length >= 1, 'a .title rule exists');
+  for (const r of rules) assert.doesNotMatch(r, /white-space:\s*(normal|pre-wrap|pre-line|break-spaces)|line-clamp|-webkit-box/, `a .title rule wraps the title: ${r.trim()}`);
+});
+
+test('27C PR-2 header CSS: the title is larger and heavier than BPM · key (which stays 20px #fff, B3), on phone and desktop; the artist is quiet', () => {
+  const css = read('src/components/play/Player.module.css');
+  const title = cssBlock(css, '.title');
+  const sub = cssBlock(css, '.sub');
+  const facts = cssBlock(css, '.facts');
+  // Addendum v2.4 B3: BPM and key 20px, #fff (readable from a music stand at 70 cm). Never smaller.
+  assert.equal(px(facts), 20, `BPM · key ${px(facts)}px`);
+  assert.match(facts, /color:\s*var\(--text-primary\);/);
+  assert.match(facts, /font-variant-numeric:\s*tabular-nums;/);
+  // The hierarchy comes from the TITLE: larger and heavier than BPM · key and the artist line.
+  assert.ok(px(title) > px(facts) && px(title) > px(sub), `phone title ${px(title)} vs facts ${px(facts)} / line ${px(sub)}`);
+  assert.equal(weight(title), 700);
+  assert.ok(weight(title) > weight(facts), `title weight ${weight(title)} vs facts ${weight(facts)}`);
+  // BPM · key medium (500): below the bold title, not semibold (R1 mutant R11).
+  assert.equal(weight(facts), 500, `BPM · key weight ${weight(facts)}`);
+  // R3 (Sonnet R1 N1, mutants M26 / M29): the 20px BPM · key, the 13px artist and the badge
+  // share one text baseline (not centred boxes), and BPM · key never shrink (the artist wraps
+  // first, QA-05).
+  assert.match(sub, /align-items:\s*baseline;/, 'the meta line aligns its items on the text baseline');
+  assert.match(facts, /flex:\s*0 0 auto;/, 'BPM · key neither grow nor shrink');
+  // The title is white, never grey (R1 mutant R17), one 22px x 1.15 line: the header stays
+  // no taller than before (R1 mutant R5: 1.6 grows it at 320).
+  assert.match(title, /color:\s*var\(--text-primary\);/);
+  assert.match(title, /line-height:\s*1\.15;/);
+  // The artist takes the line's 13px: no size of its own (R1 mutant R4: 26px).
+  assert.doesNotMatch(cssBlock(css, '.artist'), /font-size/, 'the artist inherits the 13px meta line');
+  // The rest of the line (the artist) is small text in --text-label (brand rules A9), 13px.
+  assert.match(sub, /color:\s*var\(--text-label\);/);
+  assert.equal(px(sub), 13, `phone meta line ${px(sub)}px`);
+  for (const b of [title, sub, facts]) assert.doesNotMatch(b, /accent|chord-now|#f59e0b|text-subtle/i);
+  // No chip any more: no fill, no edge.
+  assert.doesNotMatch(facts, /background|border/);
+  // Desktop (>= 1024): the same order of size; BPM · key keep their 20px there too.
+  const desk = css.slice(css.indexOf('@media (min-width: 1024px) and (min-height: 500px) {'));
+  const dTitle = cssBlock(desk, '.title');
+  const dSub = cssBlock(desk, '.sub');
+  assert.equal(cssBlock(desk.slice(0, desk.indexOf('\n}')), '.facts'), null, 'desktop does not resize BPM · key');
+  assert.ok(px(dTitle) > px(facts) && px(dTitle) > px(dSub) && px(dTitle) >= px(title), `desktop title ${px(dTitle)} facts ${px(facts)} line ${px(dSub)}`);
+  assert.equal(px(dTitle), 24, `desktop title ${px(dTitle)}px`);
+  assert.equal(px(dSub), 14, `desktop artist line ${px(dSub)}px`);
+  assert.equal(weight(dTitle), 700);
+  // Back and ⋯ stay 44x44.
+  for (const sel of ['.back', '.more']) {
+    const b = cssBlock(css, sel);
+    assert.match(b, /width:\s*44px;/);
+    assert.match(b, /height:\s*44px;/);
+  }
+});
+
+// R1 B1/B2: the one-line layout mechanism. The meta line's box starts 10px left of its text
+// (margin -10px), every item keeps 10px on its left, and clip-path hides that leftmost 10px of
+// .sub's own box, so the "·" before an artist that starts a line is never painted (phone AND
+// desktop, where .sub sits beside the h1). Measured in Chromium: s3-player-polish "wrapped artist".
+test('27C PR-2 header CSS: the meta line mechanism (negative margin, 10px item space, clip-path, the silent dot, the 8px badge)', () => {
+  const css = read('src/components/play/Player.module.css');
+  const sub = cssBlock(css, '.sub');
+  assert.match(sub, /margin:\s*0 0 0 -10px;/, 'the line starts 10px left of its text');
+  assert.match(sub, /clip-path:\s*inset\(0 0 0 10px\);/, 'the leftmost 10px strip (a wrapped dot) is not painted');
+  const items = cssBlock(css, '.sub > *');
+  assert.ok(items, '.sub > * rule present');
+  assert.match(items, /margin-left:\s*10px;/, 'every item keeps 10px on its left (else "102 BPM" is clipped to ".02 BPM")');
+  const fa = cssBlock(css, '.facts + .artist');
+  assert.match(fa, /margin-left:\s*0;/);
+  assert.match(fa, /padding-left:\s*10px;/);
+  assert.match(fa, /position:\s*relative;/, 'the artist is the dot\'s containing block');
+  const dot = cssBlock(css, '.facts + .artist::before');
+  assert.ok(dot, 'the separator dot rule is present');
+  assert.match(dot, /content:\s*'\\00b7';/, 'the plain content fallback (Safari < 17.4, Firefox < 128 drop the alt-text form)');
+  assert.match(dot, /content:\s*'\\00b7'\s*\/\s*'';/, 'the dot has empty alt text: not read aloud');
+  // R4 (Fable R3 X4/X5/X6/X12): the rule holds exactly these six declarations, in this order, so an
+  // added margin, font-size: 0, transform, inset or anything else that moves or hides the dot fails.
+  assert.deepEqual(
+    dot.split(';').map((d) => d.trim()).filter(Boolean),
+    ["content: '\\00b7'", "content: '\\00b7' / ''", 'position: absolute', 'left: 0', 'width: 10px', 'text-align: center'],
+    'the dot rule\'s exact declaration set',
+  );
+  assert.match(dot, /width:\s*10px;/);
+  // R2 B5: the dot sits in the artist's 10px left padding (out of flow, at its left edge), so it
+  // is drawn inline after BPM · key and falls in the clipped strip only when the artist wraps.
+  assert.match(dot, /position:\s*absolute;/);
+  assert.match(dot, /left:\s*0;/);
+  assert.doesNotMatch(dot, /opacity|visibility|display:\s*none|color:\s*transparent/, 'nothing hides the inline dot');
+  assert.match(cssBlock(css, '.capoBadge'), /padding:\s*0 8px;/, '8px badge padding: "Capo 2" shares the artist line at 320');
+  // Desktop keeps the same clip (it is in the base rule, not overridden there).
+  const desk = css.slice(css.indexOf('@media (min-width: 1024px) and (min-height: 500px) {'));
+  const dSub = cssBlock(desk.slice(0, desk.indexOf('\n}')), '.sub');
+  assert.doesNotMatch(dSub, /clip-path|margin(-left)?:/, 'desktop does not undo the margin or the clip');
+});
+
+test('27C PR-2 (R01 I7): the "Loading the stems…" notice is neutral, never amber', () => {
+  const h = ssr({ phase: { kind: 'loading' }, snapshot: snap({ status: 'loading' }) });
+  assert.match(h, /<div class="notice" data-testid="player-notice"><p class="noticeText" role="status" data-testid="player-loading"[^>]*>Loading the stems…<\/p>/);
+  const css = read('src/components/play/Player.module.css');
+  const notice = cssBlock(css, '.notice');
+  const shared = cssBlock(css, '.notice,\n.error');
+  assert.ok(notice && shared, 'the .notice blocks are where this test expects them');
+  for (const b of [notice, shared, cssBlock(css, '.noticeText')]) {
+    assert.doesNotMatch(b, /chord-now|#f59e0b|245,\s*158|accent|status-expiry/i);
+  }
+  assert.match(notice, /border:\s*1px solid var\(--border-default\);/);
+});
+
+// 27C PR-2 (Jon 12-12, via 27A on #414): while the stems load, a song whose chords are on the
+// stage says "Chords ready · loading audio…" in the same notice slot (role=status, the neutral
+// .notice class); a song with no chords keeps "Loading the stems…". Mounted, so the overlay
+// stub's onHasChords effect runs (SSR has no effects: it shows the no-chords text, above).
+test('27C PR-2: loading + chords -> "Chords ready · loading audio…" in the neutral status slot; no chords -> "Loading the stems…"; no count without numbers', async () => {
+  const loadingNotice = async (noChords) => {
+    globalThis.__noChords = noChords;
+    try {
+      return await withDom(async (dom) => {
+        setMedia(false);
+        await dom.mount(React.createElement(Player.PlayerView, viewProps({ phase: { kind: 'loading' }, snapshot: snap({ status: 'loading' }) })));
+        const bar = dom.find('[data-testid="player-notice"]');
+        const p = dom.find('[data-testid="player-loading"]');
+        const out = { barClass: bar?.getAttribute('class') ?? null, role: p?.getAttribute('role') ?? null, text: p?.textContent ?? null, html: bar?.outerHTML ?? '' };
+        await dom.unmountAll();
+        return out;
+      });
+    } finally {
+      globalThis.__noChords = false;
+    }
+  };
+  const withChords = await loadingNotice(false);
+  assert.equal(withChords.text, 'Chords ready · loading audio…');
+  assert.equal(withChords.role, 'status');
+  assert.equal(withChords.barClass, 'notice', 'the neutral notice bar, never the error bar');
+  assert.doesNotMatch(withChords.html, /\(\d+ of \d+\)|undefined|null|NaN/, 'no stem count until the phase carries both numbers');
+  assert.doesNotMatch(withChords.html, /chord-now|#f59e0b|accent|style=/i, 'no amber, no lime, no inline colour');
+  const noChords = await loadingNotice(true);
+  assert.equal(noChords.text, 'Loading the stems…', 'without chords: today\'s notice');
+  assert.equal(noChords.role, 'status');
+  assert.equal(noChords.barClass, 'notice');
+  // Ready (stems loaded): no notice at all, chords or not.
+  globalThis.__noChords = false;
+  await withDom(async (dom) => {
+    setMedia(false);
+    await dom.mount(React.createElement(Player.PlayerView, viewProps()));
+    assert.equal(dom.find('[data-testid="player-notice"]'), null);
+    await dom.unmountAll();
+  });
+  // A load error keeps its own words and role=alert, chords or not.
+  await withDom(async (dom) => {
+    setMedia(false);
+    await dom.mount(React.createElement(Player.PlayerView, viewProps({ phase: { kind: 'load-error', message: 'Could not load the audio.', retryable: true }, snapshot: snap({ status: 'idle' }) })));
+    const p = dom.find('[data-testid="player-notice"] [role]');
+    assert.equal(p.getAttribute('role'), 'alert');
+    assert.equal(p.textContent, 'Could not load the audio.');
+    await dom.unmountAll();
+  });
+});
+
+// R2 B4 (Fable) / R1 B1 (Sonnet): an engine error that arrives while the phase is still
+// 'loading' (engine.load fails, Player sets 'ready' a tick later) keeps its own sentence and
+// role=alert; the "Chords ready" rewording applies only to the loading notice itself.
+test('27C PR-2 R3: loading + an engine error -> the error sentence in the red alert bar, never "Chords ready · loading audio…" (chords on and off)', async () => {
+  for (const noChords of [false, true]) {
+    globalThis.__noChords = noChords;
+    try {
+      await withDom(async (dom) => {
+        setMedia(false);
+        // R4 (Fable R3 X1): the phase carries counts (the shape 27A adds), so "no stem count"
+        // below is a real assert: a count that leaks onto any banner would draw "(3 of 6)".
+        await dom.mount(React.createElement(Player.PlayerView, viewProps({
+          phase: { kind: 'loading', loaded: 3, total: 6 },
+          snapshot: snap({ status: 'loading', error: { code: 'PLAY_TRACK_TOO_LONG', message: 'Too long.' } }),
+        })));
+        const tag = noChords ? 'no chords' : 'chords';
+        const bar = dom.find('[data-testid="player-notice"]');
+        const p = dom.find('[data-testid="player-notice"] [role]');
+        assert.equal(bar.getAttribute('class'), 'error', `${tag}: the error bar`);
+        assert.equal(p.getAttribute('role'), 'alert', `${tag}: role=alert`);
+        assert.equal(p.textContent, 'Too long.', `${tag}: the engine's own sentence`);
+        assert.doesNotMatch(bar.textContent, /Chords ready|Loading the stems/, `${tag}: no loading words`);
+        assert.equal(dom.find('[data-testid="player-loading"]'), null, `${tag}: no loading notice node`);
+        assert.equal(dom.find('[data-testid="player-loading-count"]'), null, `${tag}: no stem count`);
+        assert.doesNotMatch(bar.textContent, /\d+ of \d+/, `${tag}: no "(3 of 6)" anywhere in the bar`);
+        await dom.unmountAll();
+      });
+    } finally {
+      globalThis.__noChords = false;
+    }
+  }
+});
+
+// R3 (Fable R2 note for 27A): the stem count "(3 of 6)" must NOT sit inside the role=status live
+// node, or a screen reader hears the whole notice once per stem. R5/R6 (R03.2 P2-07): it renders
+// in a NON-live sibling role="progressbar" named "Loading audio" (valuemin 0, valuemax total,
+// valuenow loaded), driven by the real Phase {kind:'loading', loaded, total} (27A #920); the live
+// node holds only the words. No count at total 0 or with nonsense counts.
+test('27C PR-2 R6: the stem count renders OUTSIDE the role=status node, as a non-live progressbar (loaded of total); the live text is only the words', async () => {
+  const mountLoading = async (phase, noChords = false) => {
+    globalThis.__noChords = noChords;
+    try {
+      return await withDom(async (dom) => {
+        setMedia(false);
+        await dom.mount(React.createElement(Player.PlayerView, viewProps({ phase, snapshot: snap({ status: 'loading' }) })));
+        const bar = dom.find('[data-testid="player-notice"]');
+        const p = dom.find('[data-testid="player-loading"]');
+        const c = dom.find('[data-testid="player-loading-count"]');
+        const out = {
+          barClass: bar.getAttribute('class'), role: p.getAttribute('role'), live: p.textContent,
+          count: c ? {
+            text: c.textContent, hidden: c.getAttribute('aria-hidden'), role: c.getAttribute('role'), inLive: p.contains(c), parentIsBar: c.parentElement === bar, cls: c.getAttribute('class'), afterLive: p.nextElementSibling === c,
+            label: c.getAttribute('aria-label'), min: c.getAttribute('aria-valuemin'), max: c.getAttribute('aria-valuemax'), now: c.getAttribute('aria-valuenow'), valuetext: c.getAttribute('aria-valuetext'),
+            live: c.getAttribute('aria-live'), barLive: bar.getAttribute('aria-live'), barRole: bar.getAttribute('role'),
+          } : null,
+          liveRoles: [...bar.querySelectorAll('[role]')].map((el) => el.getAttribute('role')),
+          barText: bar.textContent,
+        };
+        await dom.unmountAll();
+        return out;
+      });
+    } finally {
+      globalThis.__noChords = false;
+    }
+  };
+  const withChords = await mountLoading({ kind: 'loading', loaded: 3, total: 6 });
+  assert.equal(withChords.role, 'status');
+  assert.equal(withChords.live, 'Chords ready · loading audio…', 'the live node holds only the words');
+  assert.ok(withChords.count, 'the count is rendered');
+  assert.equal(withChords.count.text, '(3 of 6)');
+  assert.equal(withChords.count.hidden, null, 'not aria-hidden: assistive tech can read the progress');
+  assert.equal(withChords.count.role, 'progressbar', 'a progressbar');
+  assert.equal(withChords.count.label, 'Loading audio');
+  assert.deepEqual([withChords.count.min, withChords.count.now, withChords.count.max], ['0', '3', '6'], 'valuemin 0, valuenow loaded, valuemax total');
+  assert.equal(withChords.count.valuetext, '3 of 6');
+  assert.equal(withChords.count.live, null, 'the progressbar is not a live region');
+  assert.equal(withChords.count.barLive, null, 'the bar around it is not a live region');
+  assert.equal(withChords.count.barRole, null, 'the bar around it has no live role');
+  assert.equal(withChords.count.inLive, false, 'the count is not inside the role=status node');
+  assert.equal(withChords.count.parentIsBar, true, 'the count sits in the same notice bar');
+  assert.equal(withChords.count.afterLive, true, 'right after the words');
+  assert.equal(withChords.count.cls, 'noticeCount');
+  assert.deepEqual(withChords.liveRoles, ['status', 'progressbar'], 'one live node (status) and the non-live progressbar in the bar');
+  assert.equal(withChords.barClass, 'notice');
+  const noChords = await mountLoading({ kind: 'loading', loaded: 0, total: 6 }, true);
+  assert.equal(noChords.live, 'Loading the stems…');
+  assert.equal(noChords.count?.text, '(0 of 6)');
+  assert.deepEqual([noChords.count?.min, noChords.count?.now, noChords.count?.max], ['0', '0', '6']);
+  assert.equal(noChords.count?.inLive, false);
+  const five = await mountLoading({ kind: 'loading', loaded: 5, total: 6 });
+  assert.deepEqual([five.count?.text, five.count?.now, five.count?.max], ['(5 of 6)', '5', '6'], 'valuenow follows loaded');
+  // R7 (Fable R6 A15): valuemax follows the real total from the manifest (27A #920), never a fixed 6.
+  for (const [loaded, total] of [[0, 4], [2, 4], [4, 4], [1, 3], [7, 9]]) {
+    const r = await mountLoading({ kind: 'loading', loaded, total });
+    assert.ok(r.count, `${loaded}/${total}: the count is rendered`);
+    assert.deepEqual([r.count.min, r.count.now, r.count.max], ['0', String(loaded), String(total)], `${loaded}/${total}: valuemin 0, valuenow loaded, valuemax total`);
+    assert.equal(r.count.text, `(${loaded} of ${total})`);
+    assert.equal(r.count.valuetext, `${loaded} of ${total}`);
+  }
+  // Nonsense or missing counts: no count node at all (and nothing leaks into the bar).
+  for (const phase of [{ kind: 'loading' }, { kind: 'loading', loaded: 0, total: 0 }, { kind: 'loading', loaded: 3, total: 6.5 }, { kind: 'loading', loaded: 7, total: 6 }, { kind: 'loading', loaded: 3 }]) {
+    const r = await mountLoading(phase);
+    assert.equal(r.count, null, JSON.stringify(phase));
+    assert.equal(r.barText, 'Chords ready · loading audio…', JSON.stringify(phase));
+  }
+  // The count's CSS: one piece, never cut or wrapped, steady digits; neutral (inherits the bar).
+  const nc = cssBlock(read('src/components/play/Player.module.css'), '.noticeCount');
+  assert.ok(nc, '.noticeCount rule present');
+  assert.match(nc, /flex:\s*0 0 auto;/);
+  assert.match(nc, /white-space:\s*nowrap;/);
+  assert.match(nc, /font-variant-numeric:\s*tabular-nums;/);
+  assert.doesNotMatch(nc, /color|background|chord-now|accent/i, 'no colour of its own');
 });
 
 test('P1.1 header: BPM and key are hidden when null (no "null BPM", no empty separator)', () => {
@@ -208,7 +536,9 @@ test('design audit #4: the phone note is one plain sentence in Song info (no "mo
   });
 });
 
-test('design D14 (audit #5): Song info is two short lines at most: the detected caveat always, the trim note iff trimmed; no repeated title or BPM/key', async () => {
+// R6 (Jon 12-13): the one-line header cuts long titles, so Song info now LEADS with the song's full
+// title (reachable on touch); after it, D14 unchanged: the detected caveat always, the trim note iff trimmed.
+test('design D14 (audit #5) + R6: Song info is the full title, then two short lines at most: the detected caveat always, the trim note iff trimmed; no BPM/key', async () => {
   const TRIM = 'Using the first 5:00 of a 6:12 song.';
   const textLines = (sheet) => [...sheet.querySelectorAll('[data-testid="info-sheet"] p, [data-testid="info-sheet"] li')].map((p) => p.textContent);
   // Every combination: light path or not, trimmed or not, parts or not.
@@ -223,8 +553,9 @@ test('design D14 (audit #5): Song info is two short lines at most: the detected 
           const sheet = await openSongInfo(dom);
           const ctx = `light=${lightAudio} trimmed=${trimmed} parts=${!sections}`;
           const first = lightAudio ? `${DETECTED} ${LIGHT_SENTENCE}` : DETECTED;
-          assert.deepEqual(infoParas(sheet), trimmed ? [first, TRIM] : [first], ctx);
-          assert.ok(textLines(sheet).length <= 2, `${ctx}: more than two text lines`);
+          assert.deepEqual(infoParas(sheet), trimmed ? ['Lucky Ticket', first, TRIM] : ['Lucky Ticket', first], ctx);
+          assert.equal(sheet.querySelector('[data-testid="song-info-title"]').textContent, 'Lucky Ticket', `${ctx}: the full title first`);
+          assert.ok(textLines(sheet).length <= 3, `${ctx}: more than the title + two text lines`);
           // Honesty line, always, first.
           assert.equal(sheet.querySelector('[data-testid="song-info-detected"]').textContent, first, ctx);
           // Trim note iff trimmed.
@@ -233,10 +564,10 @@ test('design D14 (audit #5): Song info is two short lines at most: the detected 
           const btn = sheet.querySelector('[data-testid="info-rename-parts"]');
           assert.equal(!!btn, !sections, `${ctx}: rename button`);
           if (btn) assert.equal(btn.tagName, 'BUTTON');
-          // Nothing else: no title, BPM/key, plan sentence, demo line or countdown.
-          const rest = sheet.textContent.replace('Song info', '').replace('Close', '').replace('Rename parts', '').replace(first, '').replace(trimmed ? TRIM : '', '');
+          // Nothing else: no BPM/key, plan sentence, demo line or countdown.
+          const rest = sheet.textContent.replace('Song info', '').replace('Close', '').replace('Rename parts', '').replace('Lucky Ticket', '').replace(first, '').replace(trimmed ? TRIM : '', '');
           assert.equal(rest.trim(), '', `${ctx}: extra text in Song info: "${rest}"`);
-          assert.doesNotMatch(sheet.textContent, /Lucky Ticket|BPM|A# major|A♯|24 hours|deleted|demo/i, ctx);
+          assert.doesNotMatch(sheet.textContent, /BPM|A# major|A♯|24 hours|deleted|demo/i, ctx);
           // The header still has the facts.
           assert.match(dom.find('[data-testid="player-facts"]').textContent, /102 BPM/);
           await dom.unmountAll();
@@ -244,6 +575,39 @@ test('design D14 (audit #5): Song info is two short lines at most: the detected 
       }
     }
   }
+});
+
+test('27C PR-2 R6: Song info shows the WHOLE song title (the one-line header cuts a long one), never cut by CSS', async () => {
+  const long = 'An Extremely Long YouTube Title (Official Live Video) Remastered 2026';
+  await withDom(async (dom) => {
+    setMedia(false);
+    await dom.mount(React.createElement(Player.PlayerView, viewProps({ title: long })));
+    const sheet = await openSongInfo(dom);
+    const el = sheet.querySelector('[data-testid="song-info-title"]');
+    assert.ok(el, 'a title line in Song info');
+    assert.equal(el.textContent, long);
+    assert.equal(el.tagName, 'P');
+    await dom.unmountAll();
+  });
+  // R7 (Fable R6 A4): Song info reads the same fallback as the h1 when the title is missing or blank.
+  for (const title of [undefined, null, '', '   ']) {
+    await withDom(async (dom) => {
+      setMedia(false);
+      await dom.mount(React.createElement(Player.PlayerView, viewProps({ title })));
+      const h1 = dom.find('[data-testid="player-title"]').textContent;
+      const sheet = await openSongInfo(dom);
+      const el = sheet.querySelector('[data-testid="song-info-title"]');
+      assert.ok(el, `${JSON.stringify(title)}: a title line in Song info`);
+      assert.equal(el.textContent, 'Your song', `${JSON.stringify(title)}: Song info reads the fallback`);
+      assert.equal(el.textContent, h1, `${JSON.stringify(title)}: same text as the h1`);
+      assert.equal(sheet.querySelector('p')?.getAttribute('data-testid'), 'song-info-title', 'the title is the first line of Song info');
+      await dom.unmountAll();
+    });
+  }
+  const rule = cssBlock(read('src/components/play/Player.module.css'), '.infoSongTitle');
+  assert.ok(rule, '.infoSongTitle rule present');
+  assert.doesNotMatch(rule, /nowrap|ellipsis|line-clamp|overflow:\s*hidden|max-height|display:\s*none|visibility/, 'the Song info title is never cut or hidden');
+  assert.match(rule, /overflow-wrap:\s*anywhere;/);
 });
 
 test('design D14: Song info keeps its focus behaviour: Close is focused on open, and closing returns focus to ⋯', async () => {

@@ -75,8 +75,16 @@ const graph = buildModuleGraph({
    export const ChordOverlay = (props) =>
      createElement('div', { 'data-testid': 'chord-overlay', 'data-view': String(props.view), 'data-position': String(props.positionSec) });
    export default ChordOverlay;`,
-    'lib/play/report-failure.ts': `export function reportStemFetchFailure(reason, summary) {
+    'lib/play/report-failure.ts': `export function reportDegradedLoad(key, event, ref) {
+     (globalThis.__degradedReports ??= []).push({ key, event, ref });
+   } export function reportStemFetchFailure(reason, summary) {
      (globalThis.__stemFetchReports ??= []).push({ reason, summary });
+   }`,
+    // #partial-load R2 (sonnet S10/S23): the viewer's cache scope. The real module reads the
+    // Supabase session, which this harness has no env for, so it always resolved null here (no
+    // cache). The stub keeps that default and lets a test opt in with `__stemScope`.
+    'lib/play/stem-cache-scope.ts': `export async function playerStemCacheScope() {
+     return globalThis.__stemScope ?? null;
    }`,
   },
 });
@@ -90,6 +98,7 @@ const React = (await import('react')).default;
 const Player = await import(graph.url('components/play/Player.tsx'));
 const { PLAYABLE_STEMS } = await import(graph.url('lib/play/types.ts'));
 const { ROUTE_TRANSPORT_LATENCY_SEC } = await import(graph.url('lib/play/background-audio.ts'));
+const { WebAudioPlayEngine } = await import(graph.url('lib/play/engine.ts'));
 
 const {
   NO_STEMS_MESSAGE,
@@ -147,7 +156,13 @@ function workingContext(opts) {
       return src;
     },
     createBuffer(c, length, sampleRate) { return fakeBuf(length, sampleRate); },
-    async decodeAudioData() { return fakeBuf(120 * ctx.sampleRate, ctx.sampleRate); },
+    async decodeAudioData() {
+      globalThis.__decodeProbe.started += 1;
+      if (globalThis.__decodeProbe.gate) await globalThis.__decodeProbe.gate;
+      // #partial-load R1 B2: `__decodeFail` makes every decode reject, as WebKit does.
+      if (globalThis.__decodeFail) throw new DOMException('Decoding failed', 'EncodingError');
+      return fakeBuf(120 * ctx.sampleRate, ctx.sampleRate);
+    },
     resume() {
       log.push('ctx.resume');
       // Like a browser: the context starts running AFTER the tap, and only then
@@ -185,6 +200,21 @@ globalThis.__audioContexts = [];
 // Declared here, not inside a test: the harness fails a body that ADDS a
 // global, so the array has to exist before the first withDom() snapshot.
 globalThis.__stemFetchReports = [];
+globalThis.__degradedReports = [];
+globalThis.__decodeFail = false;
+// #partial-load R2: the Cache API, off unless a test sets `__cacheStorage` (and `__stemScope`),
+// and a decode probe for the unmount test: `gate` (a promise every decode waits for) and a
+// count of decodes started. One object, mutated in place: the harness reverts global writes.
+globalThis.__stemScope = null;
+globalThis.__cacheStorage = null;
+globalThis.__decodeProbe = { started: 0, gate: null };
+globalThis.caches = {
+  open: async (name) => {
+    if (!globalThis.__cacheStorage) throw new DOMException('no cache in this test', 'SecurityError');
+    return globalThis.__cacheStorage.open(name);
+  },
+  delete: async () => true,
+};
 
 const JOB = 'job-effect-1';
 const MANIFEST = `/api/jobs/${JOB}/stems`;
@@ -245,6 +275,7 @@ async function mountPlayer(server, body, props = {}, setup = null) {
     serve = server;
     requests = [];
     globalThis.__stemFetchReports.length = 0;
+    globalThis.__degradedReports.length = 0;
     globalThis.__audioContextRates.length = 0;
     globalThis.__audioLog.length = 0;
     globalThis.__audioContexts.length = 0;
@@ -615,6 +646,217 @@ test('one stem failing out of six is NOT a zero-stem outcome: nothing is reporte
   );
 });
 
+// ═══ #partial-load R1 B2: the degraded-load report, through the real component ═══
+// `reportDegradedLoad` is the recording stub above; the loader, engine, degraded-report
+// (job_ref hashing included) and Player's `reportIfDegraded` are the real modules, and
+// the working fake AudioContext lets `engine.load` run to the end.
+
+async function mountDecoding(server, body, { decodeFail = false, patch = null, until = null, props = {} } = {}) {
+  return mountPlayer(
+    server,
+    async (p) => {
+      const t0 = Date.now();
+      const done = until ?? (() => p.phase() !== 'loading' && p.phase() !== 'idle');
+      while (!done(p)) {
+        assert.ok(Date.now() - t0 < 8000, `the load never finished (phase ${p.phase()})`);
+        await p.dom.advance(20);
+      }
+      // job_ref is hashed asynchronously (crypto.subtle) before the report goes out
+      for (let i = 0; i < 6; i++) await p.settle();
+      return body(p);
+    },
+    props,
+    () => {
+      globalThis.__audioMode = 'fake';
+      globalThis.__decodeFail = decodeFail;
+      const undo = patch?.();
+      return () => {
+        globalThis.__audioMode = 'throw';
+        globalThis.__decodeFail = false;
+        undo?.();
+      };
+    },
+  );
+}
+
+const oneMissing = () =>
+  router(
+    () => ({ body: manifest('ready') }),
+    (href) => (href.includes('/vocals.') ? { status: 404 } : { status: 200, bytes: sixBytes() }),
+  );
+
+test('degraded load (one stem 404): exactly ONE report, job_ref is 16 hex of the hash (never the id), phase ready', async () => {
+  await mountDecoding(oneMissing(), async (p) => {
+    assert.equal(p.phase(), 'ready');
+    const reps = globalThis.__degradedReports;
+    assert.equal(reps.length, 1, 'one degraded-load report');
+    const [{ event, ref }] = reps;
+    assert.match(ref, /^[0-9a-f]{16}$/, 'job_ref is 16 hex chars');
+    assert.notEqual(ref, JOB);
+    assert.ok(!JOB.includes(ref));
+    for (const v of Object.values(event.tags)) assert.ok(!String(v).includes(JOB), `a tag carries the job id: ${v}`);
+    assert.doesNotMatch(JSON.stringify(event), /REDACTED|sig=|stems\.example/, 'no URL in the event');
+    assert.equal(event.tags['stem.vocals'], 'http_404|-');
+    assert.equal(event.tags.stems_live, '5');
+    assert.equal(event.tags.engine_error, 'none');
+  });
+});
+
+test('clean load: no degraded report at all', async () => {
+  await mountDecoding(sixStems(), async (p) => {
+    assert.equal(p.phase(), 'ready');
+    assert.deepEqual(globalThis.__degradedReports, []);
+  });
+});
+
+test('N1: a manifest that legitimately lists fewer stems (absent) sends no degraded report', async () => {
+  await mountDecoding(
+    router(() => ({ body: manifest('partial', PLAYABLE_STEMS.filter((s) => s !== 'other')) }), () => ({ status: 200, bytes: sixBytes() })),
+    async (p) => {
+      assert.equal(p.phase(), 'ready');
+      assert.deepEqual(globalThis.__degradedReports, []);
+    },
+  );
+});
+
+test('every decode failing twice (PLAY_DECODE_FAILED): the report carries the engine_error tag', async () => {
+  await mountDecoding(
+    sixStems(),
+    async () => {
+      const reps = globalThis.__degradedReports;
+      assert.equal(reps.length, 1);
+      assert.equal(reps[0].event.tags.engine_error, 'PLAY_DECODE_FAILED');
+      assert.equal(reps[0].event.tags.stems_live, '0');
+      // the real #541 Ogg/Opus fallback ran (and failed) on each attempt too
+      assert.equal(reps[0].event.tags['stem.drums'], 'network|EncodingError/fb:OggOpusError>EncodingError/fb:OggOpusError|heal:redecode');
+    },
+    { decodeFail: true, until: () => globalThis.__degradedReports.length > 0 },
+  );
+});
+
+test('getLoadReport throwing: the player still reaches ready, and nothing escapes', async () => {
+  const proto = WebAudioPlayEngine.prototype;
+  const real = proto.getLoadReport;
+  await mountDecoding(
+    oneMissing(),
+    async (p) => {
+      assert.equal(p.phase(), 'ready');
+      assert.deepEqual(globalThis.__degradedReports, []);
+    },
+    {
+      patch: () => {
+        proto.getLoadReport = () => {
+          throw new Error('report blew up');
+        };
+        return () => {
+          proto.getLoadReport = real;
+        };
+      },
+    },
+  );
+});
+
+// ═══ #partial-load R2 (sonnet S10): finish() really runs, through the real component ═══
+// Under deferStore, `loaded.finish()` is the ONLY place the open is recorded and the sweep
+// (LRU 10, expiry, orphans) runs; a source regex cannot tell a call that runs from one that
+// does not. Real Player, real loader, real stem-cache, a Cache API stub.
+
+const CACHE_JOB = '00000000-0000-4000-8000-0000000000aa';
+const CACHE_PREFIX = '/__stem-cache/v1';
+const otherJob = (i) => `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`;
+
+class PlayerFakeCache {
+  constructor() {
+    this.entries = new Map();
+    this.log = [];
+  }
+  abs(k) {
+    return new URL(typeof k === 'string' ? k : k.url, 'https://app.test').href;
+  }
+  path(k) {
+    return new URL(this.abs(k)).pathname;
+  }
+  async match(k) {
+    const e = this.entries.get(this.abs(k));
+    return e ? new Response(e.body.slice(), { headers: e.headers }) : undefined;
+  }
+  async put(k, res) {
+    this.log.push(`put:${this.path(k)}`);
+    this.entries.set(this.abs(k), { body: new Uint8Array(await res.arrayBuffer()), headers: [...res.headers] });
+  }
+  async delete(k) {
+    this.log.push(`delete:${this.path(k)}`);
+    return this.entries.delete(this.abs(k));
+  }
+  async keys() {
+    return [...this.entries.keys()].map((u) => new Request(u));
+  }
+  index() {
+    const e = this.entries.get(this.abs(`${CACHE_PREFIX}/index`));
+    return e ? JSON.parse(new TextDecoder().decode(e.body)) : null;
+  }
+  stemPaths() {
+    return [...this.entries.keys()].map((u) => new URL(u).pathname).filter((p) => !p.endsWith('/index')).sort();
+  }
+}
+
+/** `n` songs already on this device (scope anon), opened long ago, oldest first, one stem each. */
+function warmedStorage(n) {
+  const c = new PlayerFakeCache();
+  const index = {};
+  for (let i = 1; i <= n; i++) {
+    const jobId = otherJob(i);
+    index[`anon/${jobId}`] = { scope: 'anon', jobId, lastOpened: 1000 + i, retainedUntil: null };
+    c.entries.set(c.abs(`${CACHE_PREFIX}/anon/${jobId}/drums`), {
+      body: sixBytes(),
+      headers: [['content-type', 'audio/ogg'], ['x-sl-size', '6']],
+    });
+  }
+  c.entries.set(c.abs(`${CACHE_PREFIX}/index`), {
+    body: new TextEncoder().encode(JSON.stringify(index)),
+    headers: [['content-type', 'application/json']],
+  });
+  return { c, open: async () => c };
+}
+
+/** Turn the Cache API stub on for one mount (the scope stub answers 'anon'). */
+const withCache = (storage) => () => {
+  globalThis.__cacheStorage = storage;
+  globalThis.__stemScope = 'anon';
+  return () => {
+    globalThis.__cacheStorage = null;
+    globalThis.__stemScope = null;
+  };
+};
+
+test('S10: a six-stem load through the real Player records the open and sweeps: 11 warmed songs + this one -> 10 kept', async () => {
+  const storage = warmedStorage(11);
+  await mountDecoding(
+    sixStems(),
+    async (p) => {
+      assert.equal(p.phase(), 'ready');
+      const c = storage.c;
+      // finish() is fire-and-forget after `ready`: give the cache work its turns, bounded
+      const t0 = Date.now();
+      while (!c.log.includes(`put:${CACHE_PREFIX}/index`)) {
+        assert.ok(Date.now() - t0 < 4000, `finish() never wrote the index (log: ${c.log.join(', ')})`);
+        await p.dom.advance(20);
+      }
+      for (let i = 0; i < 6; i++) await p.settle();
+      // each decoded stem was stored (commitStem), then the open recorded (finish)
+      for (const s of PLAYABLE_STEMS) assert.ok(c.log.includes(`put:${CACHE_PREFIX}/anon/${CACHE_JOB}/${s}`), `${s} not stored`);
+      const index = c.index();
+      assert.equal(Object.keys(index).length, 10, 'LRU: the last 10 songs on this device');
+      assert.ok(index[`anon/${CACHE_JOB}`], 'this open is recorded');
+      assert.ok(!index[`anon/${otherJob(1)}`] && !index[`anon/${otherJob(2)}`], 'the two oldest are evicted');
+      // the evicted songs' stems are swept with them; everything kept is still there
+      assert.ok(!c.stemPaths().some((x) => x.includes(otherJob(1)) || x.includes(otherJob(2))), 'evicted stems left behind');
+      assert.equal(c.stemPaths().length, 9 + PLAYABLE_STEMS.length);
+    },
+    { props: { jobId: CACHE_JOB }, patch: withCache(storage) },
+  );
+});
+
 // ═══ teardown ════════════════════════════════════════════════════════════════
 
 test('unmounting mid-load aborts it: the load never lands on an unmounted component', async () => {
@@ -624,6 +866,49 @@ test('unmounting mid-load aborts it: the load never lands on an unmounted compon
       await p.dom.unmountAll();
       await p.settle();
       assert.equal(p.dom.find('[data-testid="player"]'), null, 'the player is still mounted');
+    },
+  );
+});
+
+test('unmounting DURING the decode (sonnet S23): no degraded report and no cache write after the unmount', async () => {
+  // A decode that resolves only after the unmount. Without `if (cancelled) return;` before
+  // finish()/reportIfDegraded, a user who navigates away mid-load would mint a false
+  // "0 of 6 live" Sentry event and run the index write + sweep for an abandoned load.
+  const storage = warmedStorage(0);
+  let release;
+  const gate = new Promise((r) => {
+    release = r;
+  });
+  await mountPlayer(
+    sixStems(),
+    async (p) => {
+      const t0 = Date.now();
+      while (globalThis.__decodeProbe.started === 0) {
+        assert.ok(Date.now() - t0 < 8000, `no decode started (phase ${p.phase()})`);
+        await p.dom.advance(20);
+      }
+      assert.equal(p.phase(), 'loading');
+      storage.c.log.length = 0;
+      await p.dom.unmountAll();
+      await p.settle();
+      assert.equal(p.dom.find('[data-testid="player"]'), null, 'the player is still mounted');
+      release();
+      for (let i = 0; i < 10; i++) await p.dom.advance(20);
+      for (let i = 0; i < 6; i++) await p.settle();
+      assert.deepEqual(globalThis.__degradedReports, [], 'a load left mid-decode is not a degraded load');
+      assert.deepEqual(storage.c.log.filter((l) => l.startsWith('put:')), [], 'nothing written after the unmount');
+    },
+    { jobId: CACHE_JOB },
+    () => {
+      globalThis.__audioMode = 'fake';
+      globalThis.__decodeProbe.started = 0;
+      globalThis.__decodeProbe.gate = gate;
+      const undo = withCache(storage)();
+      return () => {
+        globalThis.__audioMode = 'throw';
+        globalThis.__decodeProbe.gate = null;
+        undo();
+      };
     },
   );
 });

@@ -745,6 +745,9 @@ for (const vp of [[1280, 800], [1024, 768]]) {
 // same page), at 320x568, 390x844 and 1280x800.
 const AMBER = 'rgb(245, 158, 11)';
 const LIME = 'rgb(163, 230, 53)';
+// Now's "—" while loading on base 28043c1 and at 9f717fa (R1, fable measured 120 / 128): no PR
+// may make Now smaller than it is today (brand addendum v2.4 B3), whatever the notice slot does.
+const NOW_TODAY = { '320x568': 120, '390x844': 120, '1280x800': 128 };
 for (const vp of [[320, 568], [390, 844], [1280, 800]]) {
   test(`27C PR-2 loading notice @ ${vp[0]}x${vp[1]}: "Chords ready · loading audio…", one line, neutral, Now not smaller than with "Loading the stems…"`, async () => {
     assert.ok(browser && built, 'setup test did not run or failed');
@@ -788,6 +791,7 @@ for (const vp of [[320, 568], [390, 844], [1280, 800]]) {
       if (after.colours.some((c) => c === AMBER || c === LIME)) f.push(`${tag}: the notice uses amber or lime (${after.colours.join(' / ')})`);
       if (before.text !== 'Loading the stems…') f.push(`${tag}: the swap did not take ("${before.text}")`);
       if (after.nowText !== '—') f.push(`${tag}: Now shows "${after.nowText}", not the loading placeholder`);
+      if (after.nowPx < NOW_TODAY[tag]) f.push(`${tag}: Now is ${after.nowPx}px while loading, smaller than today's ${NOW_TODAY[tag]}px`);
       if (!(after.nowPx > 0) || after.nowPx < before.nowPx) f.push(`${tag}: Now is ${after.nowPx}px with the new words, ${before.nowPx}px with "Loading the stems…"`);
       if (after.hscroll > 0) f.push(`${tag}: the player scrolls sideways by ${after.hscroll}px`);
       if (errors.length) f.push(`${tag}: page errors ${errors.join(' | ')}`);

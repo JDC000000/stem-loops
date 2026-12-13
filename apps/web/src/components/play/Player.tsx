@@ -94,10 +94,12 @@ import {
   StemLoadError,
   loadStems,
   zeroSourceReason,
+  type LoadStemsResult,
   type StemLoadErrorCode,
   type ZeroSourceReason,
 } from '@/lib/play/load-stems';
-import { reportStemFetchFailure } from '@/lib/play/report-failure';
+import { reportDegradedLoad, reportStemFetchFailure } from '@/lib/play/report-failure';
+import { degradedLoadEvent, jobRef } from '@/lib/play/degraded-report';
 import { playerStemCacheScope } from '@/lib/play/stem-cache-scope';
 import { PLAYABLE_STEMS } from '@/lib/play/types';
 import { demoFlag, practiceEvents } from '@/lib/practice-events';
@@ -107,6 +109,7 @@ import type {
   LoopRegion,
   PlayEngine,
   StemName,
+  StemSource,
   StemState,
 } from '@/lib/play/types';
 
@@ -445,6 +448,31 @@ export const MEDIA_FALLBACK_TITLE = 'Your song';
  */
 export const LATENCY_RESAMPLE_MS = [250, 1000] as const;
 
+/**
+ * #partial-load: after `engine.load`, ONE Sentry event when any stem ended missing or
+ * undecodable (degraded-report.ts). Never throws; nothing on a clean load.
+ */
+function reportIfDegraded(jobId: string, loaded: LoadStemsResult, engine: PlayEngine): void {
+  try {
+    const snap = engine.getSnapshot();
+    const nav = (globalThis as { navigator?: Navigator & { deviceMemory?: unknown } }).navigator;
+    const event = degradedLoadEvent({
+      stemOutcome: loaded.stemOutcome,
+      healOutcome: (s) => loaded.healOutcome(s),
+      engine: engine.getLoadReport?.() ?? null,
+      engineError: snap.error?.code ?? null,
+      manifestState: loaded.manifestState,
+      userAgent: nav?.userAgent ?? null,
+      maxTouchPoints: nav?.maxTouchPoints ?? null,
+      deviceMemory: nav?.deviceMemory,
+    });
+    if (!event) return;
+    void jobRef(jobId).then((ref) => reportDegradedLoad(jobId, event, ref));
+  } catch {
+    /* telemetry must never break the player */
+  }
+}
+
 export default function Player({
   jobId,
   loops,
@@ -604,6 +632,10 @@ export default function Player({
           onProgress: (n, total) => {
             if (!cancelled) setPhase({ kind: 'loading', loaded: n, total });
           },
+          // #partial-load: store each stem only once it has decoded (commitStem below), so
+          // no store's copy of the bytes is alive while the engine decodes, and a stem this
+          // device cannot decode is never kept.
+          deferStore: true,
         });
         if (cancelled) return;
         if (loaded.sources.length === 0) {
@@ -626,11 +658,25 @@ export default function Player({
           return;
         }
         // `LoadedStems.sources` is `readonly StemSource[]`; `PlayEngine.load`
-        // takes a mutable `StemSource[]`. A readonly array is NOT assignable
-        // to a mutable one, so this copy is load-bearing, not cosmetic — the
-        // seam failed to compile once before on exactly this mismatch.
-        await engine.load([...loaded.sources]);
+        // takes a mutable `StemSource[]`, hence the assertion below (a readonly array
+        // is NOT assignable to a mutable one; the seam failed to compile once on it).
+        // #partial-load: a stem that fails to decode gets ONE second chance (healStem:
+        // a cached copy is purged and re-downloaded; network bytes are re-decoded after a
+        // yield), each decoded stem is stored between decodes (commitStem), and its
+        // compressed bytes are released from `input` as soon as it has decoded.
+        // The loader's OWN array, not a copy: `release` splices each decoded stem out of
+        // it, and a copy would keep every stem's bytes alive through the whole decode.
+        // (`readonly` is the contract's promise to callers that only read; loadStems
+        // builds a fresh array per call and keeps no reference to it.)
+        const input = loaded.sources as StemSource[];
+        await engine.load(input, {
+          heal: (name, bytes) => loaded.healStem(name, bytes),
+          onDecoded: (name, bytes) => loaded.commitStem(name, bytes),
+          release: true,
+        });
         if (cancelled) return;
+        void loaded.finish();
+        reportIfDegraded(jobId, loaded, engine);
         setPhase({ kind: 'ready' });
       } catch (e) {
         if (cancelled) return;

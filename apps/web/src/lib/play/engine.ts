@@ -193,10 +193,13 @@ import {
   PLAYABLE_STEMS,
   PLAYBACK_CHANNELS,
   PLAYBACK_SAMPLE_RATE,
+  type EngineLoadOptions,
+  type EngineLoadReport,
   type EngineSnapshot,
   type LoopRegion,
   type PlayEngine,
   type StemAvailability,
+  type StemDecodeReport,
   type StemName,
   type StemSource,
   type StemState,
@@ -461,6 +464,12 @@ function releaseChannelData(data: Float32Array): void {
  * A single-channel decode is returned as-is, UNRELEASED: it is the buffer we
  * are going to play, and copying it would double peak memory for no gain.
  */
+/** A decode error's NAME only (DOMException.name / Error.name), never its message (no URLs, no bytes). */
+function errorName(e: unknown): string {
+  const n = (e as { name?: unknown } | null)?.name;
+  return typeof n === 'string' && /^[A-Za-z][A-Za-z0-9_]{0,39}$/.test(n) ? n : 'unknown';
+}
+
 function downmixToMono(ctx: AudioContext, decoded: AudioBuffer): AudioBuffer {
   const channels = decoded.numberOfChannels;
   if (channels <= PLAYBACK_CHANNELS) return decoded;
@@ -554,6 +563,8 @@ export class WebAudioPlayEngine implements PlayEngine {
   private durationSec = 0;
   private loop: LoopRegion | null = null;
   private missing: StemName[] = [];
+  /** Per-stem decode outcome of the last finished `load()` (#partial-load), or null. */
+  private loadReport: EngineLoadReport | null = null;
   private error: { code: string; message: string } | null = null;
 
   /** AudioContext time at which `startOffset` is heard. */
@@ -785,7 +796,7 @@ export class WebAudioPlayEngine implements PlayEngine {
 
   // ── load ───────────────────────────────────────────────────────────────────
 
-  async load(input: StemSource[]): Promise<void> {
+  async load(input: StemSource[], opts: EngineLoadOptions = {}): Promise<void> {
     if (this.disposed) return;
     const myLoad = ++this.loadId;
 
@@ -805,6 +816,7 @@ export class WebAudioPlayEngine implements PlayEngine {
       if (!src || !PLAYABLE_STEMS.includes(src.name)) continue;
       if (!byName.has(src.name)) byName.set(src.name, src);
     }
+    const supplied = byName.size;
 
     let ctx: AudioContext;
     try {
@@ -827,50 +839,91 @@ export class WebAudioPlayEngine implements PlayEngine {
       }
     }
 
+    const report: Record<string, StemDecodeReport> = {};
+    this.loadReport = null;
     for (const name of PLAYABLE_STEMS) {
       const source = byName.get(name);
       if (!source) {
         this.stems.set(name, blankStem('unavailable'));
         this.missing.push(name);
+        report[name] = { outcome: 'not_supplied', error: null, retried: false, healed: false };
         continue;
       }
       let availability: StemAvailability = 'ready';
+      let error: string | null = null;
+      let retried = false;
+      let healed = false;
       try {
-        // `decodeAudioData` detaches the ArrayBuffer it is given, so decode a
-        // copy — the loader's bytes stay usable and `load()` is re-runnable.
-        // The copy is ~2.5 MB per stem, nothing beside the PCM it becomes.
-        let decoded: AudioBuffer | null = null;
-        try {
-          decoded = await ctx.decodeAudioData(source.bytes.slice(0));
-        } catch {
-          decoded = null;
-        }
+        let bytes: ArrayBuffer = source.bytes;
+        let got = await this.decodeOne(ctx, bytes);
         if (myLoad !== this.loadId || this.disposed) return;
-        // #541: the native decode failed (macOS Safari rejects Ogg/Opus).
-        // Detected by the outcome, never by user agent, and only THIS stem is
-        // retried. The fallback reads `source.bytes` without detaching it.
-        if ((!decoded || decoded.length === 0) && this.fallbackDecode) {
-          decoded = await this.fallbackDecode(source.bytes, ctx);
+        // #partial-load: ONE second chance per stem, never a loop. The caller's `heal`
+        // (load-stems.ts healStem) purges a cached copy and downloads a fresh one, or hands
+        // network bytes back after a yield. The failed attempt's buffers are already
+        // unreferenced here (decodeOne returns only the error name).
+        if (!got.buffer && opts.heal) {
+          retried = true;
+          error = got.error;
+          let fresh: ArrayBuffer | null = null;
+          try {
+            fresh = await opts.heal(name, bytes);
+          } catch {
+            fresh = null;
+          }
           if (myLoad !== this.loadId || this.disposed) return;
+          if (fresh && fresh.byteLength > 0) {
+            bytes = fresh;
+            got = await this.decodeOne(ctx, bytes);
+            if (myLoad !== this.loadId || this.disposed) return;
+            if (got.buffer) healed = true;
+            else error = `${error}>${got.error}`;
+          } else {
+            error = `${error}>no_bytes`;
+          }
+        } else if (!got.buffer) {
+          error = got.error;
         }
-        if (!decoded || decoded.length === 0) {
+        if (!got.buffer) {
           availability = 'encode_failed';
         } else {
-          // One stem at a time, and `downmixToMono` CONSUMES `decoded`: the
+          // One stem at a time, and `downmixToMono` CONSUMES the decode: the
           // stereo channels are freed inside that call, not left for GC, so
-          // the next decode starts from the mono-only floor. `decoded` must
-          // not be read after this line.
-          this.buffers.set(name, downmixToMono(ctx, decoded));
+          // the next decode starts from the mono-only floor.
+          this.buffers.set(name, downmixToMono(ctx, got.buffer));
+          got = { buffer: null, error: null };
+          // #partial-load: the caller stores the stem now that it is known to decode
+          // here (load-stems.ts commitStem), BETWEEN decodes, so the store's copy of the
+          // bytes never coexists with a decode. Bounded by the caller; a throw is ignored.
+          if (opts.onDecoded) {
+            try {
+              await opts.onDecoded(name, bytes);
+            } catch {
+              /* a store failure must never cost the stem */
+            }
+            if (myLoad !== this.loadId || this.disposed) return;
+          }
+          // #partial-load: give the decoded stem's compressed bytes back.
+          if (opts.release) {
+            byName.delete(name);
+            const at = input.indexOf(source);
+            if (at >= 0) input.splice(at, 1);
+          }
         }
-      } catch {
+      } catch (e) {
         availability = 'encode_failed';
+        error = error ?? errorName(e);
       }
       if (myLoad !== this.loadId || this.disposed) return;
       this.stems.set(name, blankStem(availability));
       if (availability !== 'ready') this.missing.push(name);
+      report[name] = { outcome: availability === 'ready' ? 'ok' : 'failed', error, retried, healed };
     }
+    this.loadReport = Object.freeze({
+      stems: Object.freeze(report) as Readonly<Record<StemName, StemDecodeReport>>,
+      ctxState: typeof ctx.state === 'string' ? ctx.state : null,
+    });
 
-    if (byName.size === 0) {
+    if (supplied === 0) {
       this.fail(ENGINE_ERROR.NO_STEMS, 'No stems were supplied.');
       return;
     }
@@ -906,6 +959,47 @@ export class WebAudioPlayEngine implements PlayEngine {
     this.setStatus('ready');
     // A speed remembered for this song can be applied before the first play.
     if (this.wantRate !== 1 && this.stretchState === 'none') void this.prepareStretch();
+  }
+
+  /** The last finished `load()`'s per-stem decode outcome (#partial-load); null before one finishes. */
+  getLoadReport(): EngineLoadReport | null {
+    return this.loadReport;
+  }
+
+  /**
+   * One decode attempt of one stem: native `decodeAudioData` on a COPY (it detaches what it
+   * is given, so `bytes` stays usable for the fallback, a retry and the caller's store), then
+   * the #541 fallback when the native decode rejected or came back empty. Returns the buffer,
+   * or null plus the error NAME (`EncodingError`, `NotSupportedError`, `empty`...; the fallback
+   * failure is appended as `/fb:<name>`). Never throws.
+   */
+  private async decodeOne(ctx: AudioContext, bytes: ArrayBuffer): Promise<{ buffer: AudioBuffer | null; error: string | null }> {
+    let decoded: AudioBuffer | null = null;
+    let error: string | null = null;
+    try {
+      decoded = await ctx.decodeAudioData(bytes.slice(0));
+      if (!decoded || decoded.length === 0) {
+        decoded = null;
+        error = 'empty';
+      }
+    } catch (e) {
+      decoded = null;
+      error = errorName(e);
+    }
+    if (decoded) return { buffer: decoded, error: null };
+    // #541: the native decode failed (macOS Safari rejects Ogg/Opus). Detected by the
+    // outcome, never by user agent, and only THIS stem is retried. The fallback reads
+    // `bytes` without detaching it.
+    if (this.fallbackDecode) {
+      try {
+        const fb = await this.fallbackDecode(bytes, ctx);
+        if (fb && fb.length > 0) return { buffer: fb, error: null };
+        error = `${error}/fb:empty`;
+      } catch (e) {
+        error = `${error}/fb:${errorName(e)}`;
+      }
+    }
+    return { buffer: null, error };
   }
 
   private openContext(): AudioContext {

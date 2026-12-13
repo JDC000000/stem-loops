@@ -315,3 +315,97 @@ test('#887 the one-time link without an email asks for it and sends nothing', as
     delete globalThis.__loginStub;
   }
 });
+
+// ─── #931: the buttons outside the <form> run the browser's email check by hand ────────────
+//
+// "Email me a one-time link" and "Resend confirmation" are not submit buttons, so the browser
+// never checks the email field for them. In real Chromium a non-ASCII space (U+00A0, U+3000,
+// U+2003) at either end makes the field :invalid, and the submit buttons refuse it; these two
+// used to send it unchanged. happy-dom strips every space from a type=email value, so it cannot
+// type such an address: these tests drive the field's own reportValidity() (a real happy-dom
+// call, plus a stub that stands for Chromium's refusal). The real-Chromium case is
+// packages/web-browser-gate/test/auth-email-trim.test.mjs.
+const refuseWith = (field, ref) => {
+  Object.defineProperty(field, 'reportValidity', { configurable: true, value: () => { ref.asked += 1; return false; } });
+};
+
+test('#931 the one-time link is not sent when the browser refuses the email field, and says nothing else', async () => {
+  let sent = 0;
+  globalThis.__loginStub = { otp: async () => { sent += 1; return { error: null }; }, password: async () => ({ data: null, error: BAD_CREDS }) };
+  try {
+    await withDom(async (dom) => {
+      await dom.mount(React.createElement(Form, {}));
+      await fillSignIn(dom);
+      await submitForm(dom);
+      assert.deepEqual(alerts(dom), [AUTH_BAD_CREDENTIALS], 'harness: a stale error is on screen');
+      const ref = { asked: 0 };
+      refuseWith(dom.find('input[type="email"]'), ref);
+      await click(dom, byText(dom, 'Email me a one-time link'));
+      assert.equal(ref.asked, 1, 'the email field was never asked to validate');
+      assert.equal(sent, 0, 'a link was requested for an address the browser refuses');
+      assert.deepEqual(statuses(dom), [], 'a sent notice was shown for a refused address');
+      assert.deepEqual(alerts(dom), [], 'the stale error should go while the browser bubble is up (A-11)');
+      assert.equal(byText(dom, 'Email me a one-time link').disabled, false, 'the button stays usable after a refusal');
+    });
+  } finally {
+    delete globalThis.__loginStub;
+  }
+});
+
+test('#931 the one-time link is sent once for an address the browser accepts (the check runs, then the send)', async () => {
+  const sent = [];
+  globalThis.__loginStub = { otp: async (a) => { sent.push(a.email); return { error: null }; } };
+  try {
+    await withDom(async (dom) => {
+      await dom.mount(React.createElement(Form, {}));
+      await fillSignIn(dom, 'listener@example.com');
+      const field = dom.find('input[type="email"]');
+      let asked = 0;
+      const real = field.reportValidity.bind(field);
+      Object.defineProperty(field, 'reportValidity', { configurable: true, value: () => { asked += 1; return real(); } });
+      await click(dom, byText(dom, 'Email me a one-time link'));
+      assert.equal(asked, 1);
+      assert.deepEqual(sent, ['listener@example.com']);
+      assert.deepEqual(statuses(dom), [MAGIC_LINK_SENT]);
+    });
+  } finally {
+    delete globalThis.__loginStub;
+  }
+});
+
+test('#931 a malformed address is refused by the real field check, with no send', async () => {
+  let sent = 0;
+  globalThis.__loginStub = { otp: async () => { sent += 1; return { error: null }; } };
+  try {
+    await withDom(async (dom) => {
+      await dom.mount(React.createElement(Form, {}));
+      await dom.act(async () => { dom.find('[data-testid="login-email-toggle"]').click(); });
+      await dom.act(async () => { typeInto(dom.find('input[type="email"]'), 'not an address'); });
+      assert.equal(dom.find('input[type="email"]').checkValidity(), false, 'harness: happy-dom flags this value as invalid');
+      await click(dom, byText(dom, 'Email me a one-time link'));
+      assert.equal(sent, 0);
+      assert.deepEqual(statuses(dom), []);
+    });
+  } finally {
+    delete globalThis.__loginStub;
+  }
+});
+
+test('#931 an empty field still gets its own line, and the field is not asked to validate', async () => {
+  let sent = 0;
+  globalThis.__loginStub = { otp: async () => { sent += 1; return { error: null }; } };
+  try {
+    await withDom(async (dom) => {
+      await dom.mount(React.createElement(Form, {}));
+      await dom.act(async () => { dom.find('[data-testid="login-email-toggle"]').click(); });
+      const ref = { asked: 0 };
+      refuseWith(dom.find('input[type="email"]'), ref);
+      await click(dom, byText(dom, 'Email me a one-time link'));
+      assert.deepEqual(alerts(dom), ['Enter your email first.']);
+      assert.equal(ref.asked, 0, 'the empty-field line must come first, not the browser bubble');
+      assert.equal(sent, 0);
+    });
+  } finally {
+    delete globalThis.__loginStub;
+  }
+});

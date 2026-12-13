@@ -4,7 +4,7 @@
 // buttons with one visible label leave a voice-control user saying "click Play along" with no way
 // to pick). The demo card's button shows "Play the demo", and its accessible name starts with that
 // label (WCAG 2.5.3, label in name) and names the song through a visually hidden span:
-// "Play the demo: Lucky Ticket".
+// "Play the demo — Lucky Ticket".
 //
 // Read from the server-rendered landing page (helpers/render-landing-page.mjs), so what is
 // checked is what the page puts out, not a source string.
@@ -83,11 +83,11 @@ test('the CTA verb matches the H1 "Paste a song. Play along."', () => {
   assert.ok(page.textSpaced.includes(`${cta.visible}.`));
 });
 
-test('the demo button shows "Play the demo" and is named "Play the demo: <song>"', () => {
+test('the demo button shows "Play the demo" and is named "Play the demo — <song>"', () => {
   assert.ok(demo, 'no demo Play button in the landing render');
   assert.equal(demo.visible, 'Play the demo');
-  assert.equal(demo.name, 'Play the demo: Lucky Ticket');
-  assert.match(html, /data-testid="home-demo-play"[^>]*>[\s\S]*?Play the demo<span class="sr-only">: Lucky Ticket<\/span><\/button>/);
+  assert.equal(demo.name, 'Play the demo — Lucky Ticket');
+  assert.match(html, /data-testid="home-demo-play"[^>]*>[\s\S]*?Play the demo<span class="sr-only"> — Lucky Ticket<\/span><\/button>/);
   assert.doesNotMatch(demo.attrs, /aria-label=/, 'an aria-label would hide the visible label from the name source');
 });
 
@@ -95,6 +95,15 @@ test('the demo button name starts with its visible label (WCAG 2.5.3 label in na
   assert.ok(demo.visible.length > 0);
   assert.ok(demo.name.startsWith(demo.visible), `name "${demo.name}" does not start with the visible "${demo.visible}"`);
   assert.ok(demo.name.length > demo.visible.length, 'the name adds nothing beyond the visible label (no song)');
+});
+
+test('the hidden song text starts with a space, so a browser cannot split the label from its separator', () => {
+  // Chromium puts a space before the absolutely positioned .sr-only span when it builds the name;
+  // ": Lucky Ticket" became "Play the demo : Lucky Ticket" in j8 (CI, #921 first head). A span
+  // that already starts with a space reads the same in the browser as in this render.
+  const span = /data-testid="home-demo-play"[^>]*>[\s\S]*?<span class="sr-only">([\s\S]*?)<\/span><\/button>/.exec(html);
+  assert.ok(span, 'no sr-only span in the demo button');
+  assert.match(decode(span[1]), /^ \S/);
 });
 
 test('exactly one button on the home page is named "Play along", and that is the form submit', () => {
@@ -113,7 +122,7 @@ test('exactly one button SHOWS "Play along" (the form submit) and exactly one is
 
 test('the demo button keeps its busy text "Opening the player…" while the player loads', () => {
   const src = readFileSync(join(WEB, 'src/components/landing/HomeDemo.tsx'), 'utf8');
-  assert.match(src, /\{busy \? 'Opening the player…' : <>Play the demo<span className="sr-only">: \{chosen\.title\}<\/span><\/>\}/);
+  assert.match(src, /\{busy \? 'Opening the player…' : <>Play the demo<span className="sr-only"> — \{chosen\.title\}<\/span><\/>\}/);
 });
 
 test('the demo button name follows the chosen song (not a fixed title)', async () => {
@@ -122,7 +131,7 @@ test('the demo button name follows the chosen song (not a fixed title)', async (
   });
   assert.notEqual(variant.html, html, 'the patch did not apply');
   const d = buttons(variant.html).find((b) => b.testid === 'home-demo-play');
-  assert.equal(d.name, 'Play the demo: Offline');
+  assert.equal(d.name, 'Play the demo — Offline');
   assert.equal(d.visible, 'Play the demo');
 });
 

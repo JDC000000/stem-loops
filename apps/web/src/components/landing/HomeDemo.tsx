@@ -127,9 +127,11 @@ export function HomeDemo({ chordsShown = true }: { chordsShown?: boolean } = {})
         {/* 27C PR-13 (Jon, 12-12): the form's submit button above is the page's only "Play along",
             so this one SHOWS "Play the demo" (no two buttons with the same visible label for voice
             control) and its accessible name starts with that label and names the song
-            ("Play the demo: Lucky Ticket", WCAG 2.5.3). Pinned by test/cta-play-along.test.mjs
-            and journey j8. */}
-        {busy ? 'Opening the player…' : <>Play the demo<span className="sr-only">: {chosen.title}</span></>}
+            ("Play the demo — Lucky Ticket", WCAG 2.5.3). The span's text starts with a space:
+            .sr-only is position:absolute, so Chromium adds a space before it in the name, and
+            ": Lucky Ticket" came out "Play the demo : Lucky Ticket" (CI j8, #921 first head).
+            Pinned by test/cta-play-along.test.mjs and journey j8. */}
+        {busy ? 'Opening the player…' : <>Play the demo<span className="sr-only"> — {chosen.title}</span></>}
       </button>
       <p className="demo-note">
         {/* Every chord claim on the home page hangs on the one DB-17 switch (lib/chords-claim.ts).

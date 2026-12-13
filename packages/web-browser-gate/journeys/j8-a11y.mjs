@@ -80,15 +80,15 @@ export default async function run() {
     await page.goto('/');
     // 27C PR-4 / PR-13: the form submit is the only button named (and showing) "Play along"; the
     // demo card's button shows "Play the demo" and its name starts with that label and carries
-    // the song ("Play the demo: Lucky Ticket"), so role+name finds exactly one of each.
+    // the song ("Play the demo — Lucky Ticket"), so role+name finds exactly one of each.
     await page.locator('#cta').waitFor({ state: 'visible', timeout: 15_000 });
     const formBtn = page.getByRole('button', { name: 'Play along', exact: true });
     const nForm = await formBtn.count();
     const formId = nForm === 1 ? await formBtn.getAttribute('id') : null;
-    const demoBtn = page.getByRole('button', { name: /^Play the demo: \S/ });
+    const demoBtn = page.getByRole('button', { name: /^Play the demo — \S/ });
     const nDemo = await demoBtn.count();
     const demoId = nDemo === 1 ? await demoBtn.getAttribute('data-testid') : null;
-    j.check('home: exactly one button is named "Play along" (the form submit) and the demo button is named "Play the demo: <song>"',
+    j.check('home: exactly one button is named "Play along" (the form submit) and the demo button is named "Play the demo — <song>"',
       nForm === 1 && formId === 'cta' && nDemo === 1 && demoId === 'home-demo-play',
       `form=${nForm}/${formId} demo=${nDemo}/${demoId}`);
     // Up to 24 stops, not 18 (Slice 2a): the home page's live demo (3 song chips, Play the demo,

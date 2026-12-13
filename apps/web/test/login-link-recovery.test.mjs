@@ -274,3 +274,40 @@ test('QW-7 a 429 from the route shows its own line and keeps the control', async
     delete process.env.NEXT_PUBLIC_HCAPTCHA_SITE_KEY;
   }
 });
+
+test('#931 resend confirmation is not posted when the browser refuses the email field; it is when it accepts', async () => {
+  globalThis.__loginStub = { password: async () => ({ data: null, error: NOT_CONFIRMED }) };
+  process.env.NEXT_PUBLIC_HCAPTCHA_SITE_KEY = 'site';
+  const widgets = [];
+  globalThis.__hcaptchaStub = (p) => widgets.push(p);
+  const realFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, init) => { calls.push({ url, init }); return { ok: true, status: 200, json: async () => ({ ok: true }) }; };
+  try {
+    await withDom(async (dom) => {
+      await signInUnconfirmed(dom);
+      await dom.act(async () => { widgets.at(-1).onVerify('tok-1'); });
+      const field = dom.find('input[type="email"]');
+      let accept = false; let asked = 0;
+      Object.defineProperty(field, 'reportValidity', { configurable: true, value: () => { asked += 1; return accept; } });
+      const resend = () => dom.findAll('button').find((b) => b.textContent === RESEND_CONFIRMATION_LABEL);
+      await dom.act(async () => { resend().click(); await tick(); });
+      await settle(dom);
+      assert.equal(asked, 1, 'the email field was never asked to validate');
+      assert.equal(calls.length, 0, 'a confirmation was requested for an address the browser refuses');
+      assert.ok(resend(), 'the resend control stays after a refusal');
+      assert.equal(resend().disabled, false);
+      accept = true;
+      await dom.act(async () => { resend().click(); await tick(); });
+      await settle(dom);
+      assert.equal(asked, 2);
+      assert.equal(calls.length, 1);
+      assert.equal(JSON.parse(calls[0].init.body).email, 'new@example.com');
+    });
+  } finally {
+    globalThis.fetch = realFetch;
+    delete globalThis.__loginStub;
+    delete globalThis.__hcaptchaStub;
+    delete process.env.NEXT_PUBLIC_HCAPTCHA_SITE_KEY;
+  }
+});

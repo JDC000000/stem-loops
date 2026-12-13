@@ -139,6 +139,12 @@ export function KpiView({ k, sentryUrl }: { k: Kpis; sentryUrl: string | null })
             <Row label="Allowance debits, 7 d" value={k.cost.debits7d} />
             <Row label="of which trial songs" value={k.cost.trialDebits7d} />
             <Row label="of which restored" value={k.cost.restored7d} />
+            <Row label="Allowance debits from a link, 24 h" value={k.cost.debitsBySource.link.debits24h} />
+            <Row label="Allowance debits from a link, 7 d" value={k.cost.debitsBySource.link.debits7d} />
+            <Row label="Allowance debits from a file, 24 h" value={k.cost.debitsBySource.file.debits24h} />
+            <Row label="Allowance debits from a file, 7 d" value={k.cost.debitsBySource.file.debits7d} />
+            <Row label="Restored from a link, 7 d" value={k.cost.debitsBySource.link.restored7d} />
+            <Row label="Restored from a file, 7 d" value={k.cost.debitsBySource.file.restored7d} />
             {k.cost.klangio.map((c) => (
               <Row key={c.cycleStart} label={`Klangio calls, cycle from ${c.cycleStart}`} value={c.count} />
             ))}

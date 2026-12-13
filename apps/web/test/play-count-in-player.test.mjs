@@ -24,7 +24,7 @@ const graph = buildModuleGraph({
     'components/ChordOverlay.tsx': `import { createElement } from 'react';
       export const ChordOverlay = () => createElement('div', { 'data-testid': 'chord-overlay' });
       export default ChordOverlay;`,
-    'lib/play/report-failure.ts': 'export function reportStemFetchFailure() {}',
+    'lib/play/report-failure.ts': 'export function reportDegradedLoad() {} export function reportStemFetchFailure() {}',
     // The engine: state and calls live on globalThis.__countRig (set per test).
     'lib/play/engine.ts': `
       export const PLAYBACK_RATES = [1, 0.9, 0.75];
@@ -32,7 +32,7 @@ const graph = buildModuleGraph({
       export function createPlayEngine() { return globalThis.__countRig.makeEngine(); }`,
     'lib/play/load-stems.ts': `
       export class StemLoadError extends Error {}
-      export async function loadStems() { return { sources: [{ name: 'drums', bytes: new ArrayBuffer(8) }], stemFailures: [] }; }
+      export async function loadStems() { return { sources: [{ name: 'drums', bytes: new ArrayBuffer(8) }], stemFailures: [], stemOutcome: {}, healStem: async () => null, healOutcome: () => null, commitStem: async () => false, finish: async () => {} }; }
       export function zeroSourceReason() { return null; }`,
     // The phone: the <audio> output route is taken.
     'lib/play/device-support.ts': `

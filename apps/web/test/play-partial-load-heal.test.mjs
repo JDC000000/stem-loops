@@ -352,13 +352,45 @@ test('heal: an aborted load hands nothing back', async () => {
   assert.equal(await loaded.healStem('bass', loaded.sources[1].bytes), null);
 });
 
+test('heal: without deferStore a healed download is NOT stored (only decoded bytes may be cached)', async () => {
+  const storage = new FakeStorage();
+  await warm(storage);
+  storage.corrupt('bass');
+  const loaded = await load(makeFetch(), storage); // Q2 default: no deferStore
+  storage.log.length = 0;
+  const fresh = await loaded.healStem('bass', loaded.sources[1].bytes);
+  assert.equal(new Uint8Array(fresh)[0], PLAYABLE_STEMS.indexOf('bass') + 1);
+  await new Promise((r) => setTimeout(r, 20));
+  assert.deepEqual(storage.log, ['delete:bass'], 'deleted, never re-stored before a decode proved it');
+  assert.equal(await loaded.commitStem('bass', fresh), false);
+});
+
+test('heal: an abort during the network re-decode yield hands nothing back', async () => {
+  const ac = new AbortController();
+  const loaded = await load(makeFetch(), null, { deferStore: true, signal: ac.signal });
+  const p = loaded.healStem('bass', loaded.sources[1].bytes);
+  setTimeout(() => ac.abort(), 5);
+  assert.equal(await p, null);
+});
+
+test('report: a healed stem beside a missing one reads "<first error>>ok" with what the heal did', async () => {
+  const storage = new FakeStorage();
+  await warm(storage);
+  storage.corrupt('bass');
+  const { loaded, engine } = await playerLoad(makeFetch(), storage, new FakeCtx({ failAlways: ['keys'] }));
+  const ev = degradedLoadEvent({ stemOutcome: loaded.stemOutcome, healOutcome: (s) => loaded.healOutcome(s), engine: engine.getLoadReport(), manifestState: 'ready' });
+  assert.equal(ev.tags['stem.bass'], 'cache|EncodingError>ok|heal:network');
+  assert.equal(ev.tags['stem.keys'], 'cache|EncodingError>EncodingError|heal:network');
+  assert.equal(ev.tags.stems_live, '5');
+});
+
 // ─── (b) memory: no store copy at decode time; undecodable bytes never cached ──
 
 test('deferStore: nothing is put while the stems download; each stem is stored only AFTER it decoded, between decodes', async () => {
   const storage = new FakeStorage();
   const f = makeFetch();
   const loaded = await load(f, storage, { deferStore: true });
-  assert.deepEqual(storage.log.filter((l) => l.startsWith('put:') && l !== 'put:index'), [], 'no stem put during the load');
+  assert.deepEqual(storage.log.filter((l) => l.startsWith('put:')), [], 'no cache write at all (stem or index) until finish()');
   const events = [];
   const ctx = new FakeCtx({ events });
   const engine = engineWith(ctx);
@@ -450,6 +482,8 @@ test('stem-cache delete(): removes one stem only, rejects bad ids, never rejects
   assert.equal(await c.delete(JOB, 'bass'), false, 'already gone');
   assert.equal(await c.delete('not-a-uuid', 'drums'), false);
   assert.equal(await c.delete(JOB, '../x'), false);
+  assert.equal(await c.delete('..', 'index'), false, 'a crafted id cannot reach the index key');
+  assert.ok(storage.c.entries.has(`https://app.test${STEM_CACHE_PREFIX}/index`), 'the index survives');
   assert.deepEqual(storage.stems(), PLAYABLE_STEMS.filter((s) => s !== 'bass').sort());
   const broken = await openStemCache({
     caches: { open: async () => ({ ...storage.c, delete: async () => { throw new Error('x'); }, match: storage.c.match.bind(storage.c) }) },

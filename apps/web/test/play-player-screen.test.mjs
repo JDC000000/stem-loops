@@ -125,12 +125,102 @@ test('P1.1 header: back · the song title as THE h1 · "<BPM> BPM · <key>" with
   // D6: Rename parts is in Song info now, so the 4-part fixture does not name it on ⋯.
   assert.match(h, /<button[^>]*aria-label="More: count-in, add to set list, song info, send feedback"[^>]*aria-expanded="false"/);
   assert.match(decode(ssr({ artist: 'The Royal Sundowners' })), /102 BPM · B♭ major<\/span><span class="artist">The Royal Sundowners<\/span>/);
-  // Phase A (J3): the BPM · key chip is 20px, white, readable at 70 cm.
+  // 27C PR-2 replaces Phase A's 20px white BPM · key chip (R01 I1): see the tests below.
   const css = read('src/components/play/Player.module.css');
   const chip = css.match(/\n\.facts\s*\{([^}]*)\}/)[1];
-  assert.match(chip, /font-size:\s*20px;/);
-  assert.match(chip, /color:\s*var\(--text-primary\);/);
-  assert.doesNotMatch(chip, /accent|chord-now/);
+  assert.doesNotMatch(chip, /accent|chord-now|#f59e0b/i);
+});
+
+// ═══ 27C PR-2 (R01 I1 / V5 P04): the song title is THE header text ═══════════
+// The CSS module's declared values are read as text: happy-dom has no layout, so the
+// real-Chromium gate (packages/web-browser-gate, s3-player-polish QA-03/QA-05) measures
+// the wrap; this pins the hierarchy those values make.
+const cssBlock = (css, sel, from = 0) => {
+  const re = new RegExp(`\\n[ \\t]*${sel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*\\{([^}]*)\\}`, 'g');
+  re.lastIndex = from;
+  const m = re.exec(css);
+  return m ? m[1] : null;
+};
+const TOKEN_PX = { '--text-12': 12, '--text-base': 13, '--text-md': 14, '--text-lg': 16, '--text-xl': 20, '--text-2xl': 24 };
+const px = (block) => {
+  const v = /font-size:\s*([^;]+);/.exec(block)?.[1].trim();
+  if (!v) return null;
+  if (/^\d+px$/.test(v)) return Number.parseInt(v, 10);
+  const t = /^var\((--[a-z0-9-]+)\)$/.exec(v);
+  return t ? TOKEN_PX[t[1]] ?? null : null;
+};
+const weight = (block) => {
+  const v = /font-weight:\s*([^;]+);/.exec(block)?.[1].trim();
+  return { 'var(--weight-normal)': 400, 'var(--weight-medium)': 500, 'var(--weight-semibold)': 600, 'var(--weight-bold)': 700 }[v] ?? Number(v);
+};
+
+test('27C PR-2 header: the title h1 comes FIRST, then the one meta line "<BPM> BPM · <key>" (then the artist)', () => {
+  const h = decode(ssr({ artist: 'The Royal Sundowners' }));
+  const titleAt = h.search(/<h1[^>]*data-testid="player-title"/);
+  const metaAt = h.search(/data-testid="player-meta"/);
+  const factsAt = h.search(/data-testid="player-facts"/);
+  assert.ok(titleAt >= 0 && metaAt >= 0 && factsAt >= 0, JSON.stringify({ titleAt, metaAt, factsAt }));
+  assert.ok(titleAt < metaAt && metaAt < factsAt, `title ${titleAt} must precede the meta line ${metaAt} (facts ${factsAt})`);
+  // The meta line is a SIBLING after the h1, never inside it.
+  assert.match(h, /<h1[^>]*>Lucky Ticket<\/h1><span class="sub" data-testid="player-meta"><span class="facts" data-testid="player-facts"><span class="sr">Detected: <\/span>102 BPM · B♭ major<\/span><span class="artist">The Royal Sundowners<\/span><\/span>/);
+  // Text format unchanged: "<BPM> BPM · <key>".
+  assert.match(h, />102 BPM · B♭ major<\/span>/);
+});
+
+test('27C PR-2 header: a long title is one line cut with an ellipsis, and the h1 names it in full (title attribute + text)', () => {
+  const long = 'A Very Long Song Title That Will Never Fit On A 320 Pixel Phone Header';
+  const h = decode(ssr({ title: long }));
+  assert.match(h, new RegExp(`<h1 class="title" data-testid="player-title" title="${long}">${long}</h1>`));
+  assert.match(decode(ssr()), /<h1 class="title" data-testid="player-title" title="Lucky Ticket">Lucky Ticket<\/h1>/);
+  const t = cssBlock(read('src/components/play/Player.module.css'), '.title');
+  assert.match(t, /white-space:\s*nowrap;/);
+  assert.match(t, /overflow:\s*hidden;/);
+  assert.match(t, /text-overflow:\s*ellipsis;/);
+});
+
+test('27C PR-2 header CSS: the title is larger and heavier than BPM · key and the artist, on phone and desktop; the meta line is quiet', () => {
+  const css = read('src/components/play/Player.module.css');
+  const title = cssBlock(css, '.title');
+  const sub = cssBlock(css, '.sub');
+  const facts = cssBlock(css, '.facts');
+  assert.ok(px(title) >= 20, `phone title ${px(title)}px`);
+  assert.equal(weight(title), 700);
+  assert.ok(px(title) >= px(sub) + 6 && px(title) >= px(facts) + 6, `title ${px(title)} vs meta ${px(sub)} / facts ${px(facts)}`);
+  assert.ok(weight(title) > (weight(facts) || weight(sub)), 'title heavier than the meta line');
+  // The meta line: --text-label (small text, brand rules A9), never lime/amber; BPM · key mono + tabular.
+  assert.match(sub, /color:\s*var\(--text-label\);/);
+  assert.match(facts, /font-family:\s*var\(--font-mono\);/);
+  assert.match(facts, /font-variant-numeric:\s*tabular-nums;/);
+  for (const b of [title, sub, facts]) assert.doesNotMatch(b, /accent|chord-now|#f59e0b|text-subtle/i);
+  // No chip any more: no fill, no edge, no 20px.
+  assert.doesNotMatch(facts, /background|border|height:\s*26px/);
+  assert.ok(px(facts) < 20);
+  // Desktop (>= 1024): the same order of size.
+  const desk = css.slice(css.indexOf('@media (min-width: 1024px) and (min-height: 500px) {'));
+  const dTitle = cssBlock(desk, '.title');
+  const dSub = cssBlock(desk, '.sub');
+  const dFacts = cssBlock(desk, '.facts');
+  assert.ok(px(dTitle) > px(dSub) && px(dTitle) > px(dFacts) && px(dTitle) >= px(title), `desktop title ${px(dTitle)} sub ${px(dSub)} facts ${px(dFacts)}`);
+  assert.equal(weight(dTitle), 700);
+  // Back and ⋯ stay 44x44.
+  for (const sel of ['.back', '.more']) {
+    const b = cssBlock(css, sel);
+    assert.match(b, /width:\s*44px;/);
+    assert.match(b, /height:\s*44px;/);
+  }
+});
+
+test('27C PR-2 (R01 I7): the "Loading the stems…" notice is neutral, never amber', () => {
+  const h = ssr({ phase: { kind: 'loading' }, snapshot: snap({ status: 'loading' }) });
+  assert.match(h, /<div class="notice" data-testid="player-notice"><p class="noticeText" role="status" data-testid="player-loading"[^>]*>Loading the stems…<\/p>/);
+  const css = read('src/components/play/Player.module.css');
+  const notice = cssBlock(css, '.notice');
+  const shared = cssBlock(css, '.notice,\n.error');
+  assert.ok(notice && shared, 'the .notice blocks are where this test expects them');
+  for (const b of [notice, shared, cssBlock(css, '.noticeText')]) {
+    assert.doesNotMatch(b, /chord-now|#f59e0b|245,\s*158|accent|status-expiry/i);
+  }
+  assert.match(notice, /border:\s*1px solid var\(--border-default\);/);
 });
 
 test('P1.1 header: BPM and key are hidden when null (no "null BPM", no empty separator)', () => {

@@ -74,76 +74,93 @@
   min-width: 0;
   display: flex;
   flex-direction: column;
+  /* Clips the meta line's separator dot when an item starts a line (see .artist). */
+  overflow: hidden;
 }
 
+/* 27C PR-2 (R01 I1, V5 P04): the song title is THE header text: larger and heavier
+   than everything else in the header, one line, cut with an ellipsis (the h1 carries
+   the full title in `title`). */
 .title {
   margin: 0;
-  font-size: 17px;
-  font-weight: var(--weight-semibold);
+  font-size: var(--text-xl);
+  line-height: var(--leading-tight);
+  font-weight: var(--weight-bold);
+  color: var(--text-primary);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
+/* ONE secondary line under the title: "<BPM> BPM · <key> · <artist>" (and the capo /
+   transpose badge), small, in --text-label. Items sit 14px apart; the "·" before the
+   artist sits in that space. The line starts 14px left of the title (margin-left) and
+   every item keeps 14px on its left, so the first item of a line lines up with the title
+   and the dot before an artist that starts a line falls left of .titles and is clipped. */
 .sub {
-  /* Phase A (J3): the BPM · key chip, then the artist (13px). */
-  margin-top: 2px;
+  margin: 2px 0 0 -14px;
   min-width: 0;
   display: flex;
-  /* No artist and no badge: ONE line. With an artist, .sub:has(.artist) wraps (QA-05);
-     with the capo/transpose badge, .subWrap. */
+  /* No artist and no badge: ONE line. QA-05 (#555): an artist that does not fit after
+     BPM · key takes a line of its own, in full (never squeezed to "T…"); with the badge,
+     .subWrap. */
   flex-wrap: nowrap;
-  align-items: center;
-  gap: 8px;
-  font-size: 13px;
-  color: var(--text-muted);
+  align-items: baseline;
+  gap: 0;
+  font-size: var(--text-base);
+  line-height: var(--leading-snug);
+  font-weight: var(--weight-normal);
+  color: var(--text-label);
   white-space: nowrap;
   overflow: hidden;
 }
-/* QA-05: a long-enough artist wraps under the chip (see .artist); the header grows. */
+.sub > * { margin-left: 14px; }
 .sub:has(.artist) {
   flex-wrap: wrap;
-  row-gap: 2px;
 }
 /* Badge present (PR #375 round 4, fixed in C1): items WRAP onto a second line
-   instead of shrinking, so the badge never squeezes the artist; the header
-   grows (min-height). Applied ONLY when the badge is shown. */
+   instead of shrinking, so the badge never squeezes the artist. Applied ONLY when the
+   badge is shown. */
 .subWrap {
   flex-wrap: wrap;
-  row-gap: 2px;
 }
-/* BPM and key at 20px (>= 20px: 25 arcmin cap height at 70 cm), white on the
-   page: readable from a music stand. A chip, not a control: no pointer. */
+/* BPM · key: mono, tabular figures, same colour and weight as the rest of the line.
+   Not a chip and not a control. Never cut: the artist gives way first. */
 .facts {
-  /* never cut: the artist gives way first */
   flex: 0 0 auto;
   min-width: 0;
-  height: 26px;
-  padding: 0 9px;
-  box-sizing: border-box;
-  display: inline-flex;
-  align-items: center;
-  border: 1px solid var(--border-default);
-  border-radius: 13px;
-  background: var(--bg-card);
-  color: var(--text-primary);
-  font-size: 20px;
-  line-height: 24px;
-  font-weight: var(--weight-semibold);
+  font-family: var(--font-mono);
+  font-size: var(--text-12);
   font-variant-numeric: tabular-nums;
+  color: var(--text-label);
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .artist {
-  /* QA-05 (#555): the artist is never squeezed to "T…" beside the 20px chip. It
-     keeps its full width (basis auto, no shrink) and, when that does not fit after
-     the chip, takes a line of its own (.sub wraps); only a name longer than the
-     whole line is cut, with an ellipsis. */
+  /* QA-05 (#555): the artist is never squeezed to "T…" beside BPM · key. It keeps its
+     full width (basis auto, no shrink) and, when that does not fit, takes a line of its
+     own (.sub wraps); only a name longer than the whole line is cut, with an ellipsis. */
   flex: 1 0 auto;
   max-width: 100%;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+/* The "·" between BPM · key and the artist: drawn in the artist's own 14px left
+   margin space (padding here, so the artist's overflow does not clip it); when the
+   artist starts a line it sits left of .titles and is clipped. Not read aloud. */
+.facts + .artist {
+  margin-left: 0;
+  padding-left: 14px;
+  position: relative;
+}
+.facts + .artist::before {
+  content: '\00b7';
+  content: '\00b7' / '';
+  position: absolute;
+  left: 0;
+  width: 14px;
+  text-align: center;
 }
 
 .menuWrap { position: relative; flex-shrink: 0; }
@@ -538,8 +555,11 @@
   }
   .backText { display: inline; }
   .titles { flex-direction: row; align-items: baseline; gap: 12px; margin-left: 16px; }
-  .title { font-size: 20px; font-weight: var(--weight-bold); }
-  .sub { font-size: 15px; }
+  /* 27C PR-2: the same hierarchy as the phone: the title first and largest, then the
+     one quiet meta line beside it. */
+  .title { flex: 0 1 auto; min-width: 0; font-size: var(--text-2xl); font-weight: var(--weight-bold); }
+  .sub { flex: 0 1 auto; margin-top: 0; font-size: var(--text-md); }
+  .facts { font-size: var(--text-base); }
   .stage { padding: 28px 40px 20px; gap: 20px; }
   .main { padding-bottom: 12px; }
   .main > fieldset,

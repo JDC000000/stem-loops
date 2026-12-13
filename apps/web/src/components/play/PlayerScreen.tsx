@@ -680,13 +680,16 @@ export function PlayerScreen(props: ScreenProps) {
           <span className={styles.backText}>{backLink.label}</span>
         </a>
         <div className={styles.titles}>
-          <h1 className={styles.title} data-testid="player-title">
+          {/* 27C PR-2 (R01 I1, V5 P04): the song title is THE header text, the largest and
+              heaviest; a long one is cut with an ellipsis (CSS) and named in full by `title`
+              (the h1's own text stays whole, so a screen reader hears all of it). */}
+          <h1 className={styles.title} data-testid="player-title" title={songTitle}>
             {songTitle}
           </h1>
           {facts || artist || badge ? (
-            <span className={badge ? `${styles.sub} ${styles.subWrap}` : styles.sub}>
-              {/* Phase A (J3): BPM and key in a 20px chip, readable from a
-                  music stand at 70 cm. One source: jobs.bpm / jobs.musical_key. */}
+            <span className={badge ? `${styles.sub} ${styles.subWrap}` : styles.sub} data-testid="player-meta">
+              {/* ONE secondary line under the title: "<BPM> BPM · <key> · <artist>" in
+                  --text-label, the numbers mono + tabular. One source: jobs.bpm / jobs.musical_key. */}
               {facts ? (
                 <span className={styles.facts} data-testid="player-facts">
                   <span className={styles.sr}>Detected: </span>

@@ -195,7 +195,7 @@ async function seed() {
   await job({ kind: 'link', status: 'failed', createdMs: 60e3, code: 'FUTURE_ERR' });           // J11 after now: out
   const JU7 = await job({ kind: 'link', status: 'done', createdMs: -D, expiresMs: D, owner: U7 }); // done, kept
   await event(JU7, 'uploading', 'completed', 0);                                   // 86400 s; = U7 signup + 7 d
-  await job({ kind: 'file', status: 'done', createdMs: -6 * D, expiresMs: D, owner: U9 });      // J13 done, no event
+  const J13 = await job({ kind: 'file', status: 'done', createdMs: -6 * D, expiresMs: D, owner: U9 }); // done, no event
   const J14 = await job({ kind: 'link', status: 'done', createdMs: -3 * D, owner: U1 });        // Pro owner: retained
   await job({ kind: 'file', status: 'done', createdMs: -D + 1, expiresMs: 0 });                 // J15 (24 h) retained until exactly N: expired
   const JU1 = await job({ kind: 'link', status: 'done', createdMs: -29 * D, owner: U1 });
@@ -254,10 +254,14 @@ async function seed() {
     [j, u, trial, at(ms), restored ? at(ms + 1) : null, restored ? true : null, restored ? trial : null]);
   await debit(J1, U3, -2 * H);
   await debit(J2, U3, -H, { trial: true, restored: true });
-  await debit(J4, U1, -3 * D);
+  await debit(J4, U1, -3 * D, { restored: true });
   await debit(JU1, U1, -7 * D, { trial: true, restored: true });   // exactly 7 d: out
   await debit(J10, U5, -D, { trial: true });                       // exactly 24 h: 7 d only
   await debit(J14, U1, H);                                         // after now: out
+  // Input-kind split (#915). Link jobs: J1, JU7, J5; file (upload) jobs: J2, J4, J10, J13.
+  await debit(JU7, U7, -3 * H);                                    // link, 24 h
+  await debit(J5, U1, -4 * D, { restored: true });                 // link, 7 d, restored
+  await debit(J13, U9, -6 * D);                                    // file, 7 d
 
   for (const [i, c] of KLANGIO_CYCLES.entries()) {
     await pool.query('INSERT INTO public.klangio_usage (cycle_start, count) VALUES ($1, $2)', [c, [5, 7, 9, 11, 99][i]]);
@@ -318,10 +322,19 @@ test('usage: set lists, set-list songs, loop requests, loops cut, chord edits', 
 
 test('cost: allowance debits, Klangio cycles (latest three up to now), live subscriptions per plan', opt, async () => {
   const k = await load();
-  assert.equal(k.cost.debits24h, 2);
-  assert.equal(k.cost.debits7d, 4);
+  assert.equal(k.cost.debits24h, 3);
+  assert.equal(k.cost.debits7d, 7);
   assert.equal(k.cost.trialDebits7d, 2);
-  assert.equal(k.cost.restored7d, 1);
+  assert.equal(k.cost.restored7d, 3);
+  // By input kind (jobs.input_kind via job_id). Asymmetric on purpose: every figure differs.
+  //   link: J1 -2h, JU7 -3h, J5 -4d (restored)          file: J2 -1h (restored), J4 -3d (restored), J10 exactly 24 h, J13 -6d
+  assert.deepEqual(k.cost.debitsBySource, {
+    link: { debits24h: 2, debits7d: 3, restored7d: 1 },
+    file: { debits24h: 1, debits7d: 4, restored7d: 2 },
+  });
+  for (const f of ['debits24h', 'debits7d', 'restored7d']) {
+    assert.equal(k.cost.debitsBySource.link[f] + k.cost.debitsBySource.file[f], k.cost[f], `${f}: link + file = total`);
+  }
   assert.deepEqual(k.cost.klangio, [
     { cycleStart: '1990-01-01', count: 11 },
     { cycleStart: '1989-12-01', count: 9 },
@@ -584,6 +597,11 @@ test('edges: users, first week, set lists, set-list songs, loop requests, loops 
     { debits24h: before.cost.debits24h, debits7d: before.cost.debits7d, trial: before.cost.trialDebits7d, restored: before.cost.restored7d },
   );
   assert.deepEqual(cost, { debits24h: IN_24H.length, debits7d: IN_7D.length, trial: 1, restored: 1 }, 'of 5 debits in 7 d, 1 trial and 1 restored');
+  // Every edge job is a failed LINK job: the whole delta lands under link, none under file.
+  assert.deepEqual(delta(after.cost.debitsBySource, before.cost.debitsBySource), {
+    link: { debits24h: IN_24H.length, debits7d: IN_7D.length, restored7d: 1 },
+    file: { debits24h: 0, debits7d: 0, restored7d: 0 },
+  });
   assert.deepEqual(after.errors.failed7dByCode.find((e) => e.code === 'EDGE_CODE'), { code: 'EDGE_CODE', count: IN_7D.length + 1 });
   // Songs: 6 failed link songs in 7 d (incl. the same-timestamp twin), 2 in 24 h.
   assert.deepEqual(delta(after.songs['7d'].byFinal, before.songs['7d'].byFinal), { done: 0, failed: 6, expired: 0, in_flight: 0 });

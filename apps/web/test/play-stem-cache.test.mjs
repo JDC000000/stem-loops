@@ -996,3 +996,36 @@ test('purgeStemCacheExcept: another scope is untouched; no scope, flag off or no
   }
   assert.equal(storage.stemKeys().length, 12, 'a demo, missing or disabled scope purged something');
 });
+
+test('a refresh that answers 404 mid-load waits for slow stores before purging, so nothing lands after the purge (F6)', async () => {
+  const storage = new FakeCacheStorage({ putDelayMs: 25 });
+  const f = makeFetch({
+    man: (n) => (n === 1 ? json(manifest(PLAYABLE_STEMS)) : json({ error_code: 'NOT_FOUND' }, 404)),
+    stem: (name) => {
+      if (name === 'drums') return new Response('', { status: 403 });
+      const b = bytesFor(name);
+      return new Response(b, { status: 200, headers: { 'content-length': String(b.byteLength) } });
+    },
+  });
+  await load(JOB, f, storage, 'u-aaaa');
+  await new Promise((r) => setTimeout(r, 60)); // any store still in flight has landed by now
+  assert.deepEqual(storage.stemKeys(), [], 'a store landed after the purge');
+});
+
+test('a load whose viewer scope is "demo" still sweeps other users\' scopes (F17)', async () => {
+  const storage = new FakeCacheStorage();
+  await load(JOB, makeFetch(), storage, 'u-aaaa');
+  await load(jobN(7), makeFetch({ job: jobN(7) }), storage, DEMO_SCOPE);
+  assert.ok(!storage.stemKeys().some((k) => k.startsWith('u-aaaa/')), 'u-aaaa survived');
+});
+
+test('caches.open throwing synchronously (not a rejected promise) falls back to the network path (M15)', async () => {
+  const storage = new FakeCacheStorage();
+  storage.open = () => { throw new DOMException('blocked', 'SecurityError'); };
+  const f = makeFetch();
+  const r = await load(JOB, f, storage, 'u-aaaa');
+  assert.equal(r.sources.length, 6);
+  assert.equal(f.calls.stems.length, 6);
+  await purgeStemCacheJob(JOB, { caches: storage });
+  await noteStemRetention([{ jobId: JOB, retainedUntil: 1 }], { caches: storage });
+});

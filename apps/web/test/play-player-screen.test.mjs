@@ -247,7 +247,15 @@ test('27C PR-2 header CSS: the meta line mechanism (negative margin, 10px item s
   assert.match(fa, /position:\s*relative;/, 'the artist is the dot\'s containing block');
   const dot = cssBlock(css, '.facts + .artist::before');
   assert.ok(dot, 'the separator dot rule is present');
+  assert.match(dot, /content:\s*'\\00b7';/, 'the plain content fallback (Safari < 17.4, Firefox < 128 drop the alt-text form)');
   assert.match(dot, /content:\s*'\\00b7'\s*\/\s*'';/, 'the dot has empty alt text: not read aloud');
+  // R4 (Fable R3 X4/X5/X6/X12): the rule holds exactly these six declarations, in this order, so an
+  // added margin, font-size: 0, transform, inset or anything else that moves or hides the dot fails.
+  assert.deepEqual(
+    dot.split(';').map((d) => d.trim()).filter(Boolean),
+    ["content: '\\00b7'", "content: '\\00b7' / ''", 'position: absolute', 'left: 0', 'width: 10px', 'text-align: center'],
+    'the dot rule\'s exact declaration set',
+  );
   assert.match(dot, /width:\s*10px;/);
   // R2 B5: the dot sits in the artist's 10px left padding (out of flow, at its left edge), so it
   // is drawn inline after BPM · key and falls in the clipped strip only when the artist wraps.
@@ -333,8 +341,10 @@ test('27C PR-2 R3: loading + an engine error -> the error sentence in the red al
     try {
       await withDom(async (dom) => {
         setMedia(false);
+        // R4 (Fable R3 X1): the phase carries counts (the shape 27A adds), so "no stem count"
+        // below is a real assert: a count that leaks onto any banner would draw "(3 of 6)".
         await dom.mount(React.createElement(Player.PlayerView, viewProps({
-          phase: { kind: 'loading' },
+          phase: { kind: 'loading', loaded: 3, total: 6 },
           snapshot: snap({ status: 'loading', error: { code: 'PLAY_TRACK_TOO_LONG', message: 'Too long.' } }),
         })));
         const tag = noChords ? 'no chords' : 'chords';
@@ -346,6 +356,7 @@ test('27C PR-2 R3: loading + an engine error -> the error sentence in the red al
         assert.doesNotMatch(bar.textContent, /Chords ready|Loading the stems/, `${tag}: no loading words`);
         assert.equal(dom.find('[data-testid="player-loading"]'), null, `${tag}: no loading notice node`);
         assert.equal(dom.find('[data-testid="player-loading-count"]'), null, `${tag}: no stem count`);
+        assert.doesNotMatch(bar.textContent, /\d+ of \d+/, `${tag}: no "(3 of 6)" anywhere in the bar`);
         await dom.unmountAll();
       });
     } finally {

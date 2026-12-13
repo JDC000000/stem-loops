@@ -646,7 +646,7 @@ const META = () => {
     facts: facts ? { ...r(facts), scrollW: facts.scrollWidth, clientW: facts.clientWidth } : null,
     factsText,
     artist: artist ? r(artist) : null,
-    dot: dot ? { content: dot.content, width: Number.parseFloat(dot.width) || 0, position: dot.position, left: dot.left, opacity: dot.opacity, visibility: dot.visibility, display: dot.display, color: dot.color } : null,
+    dot: dot ? { content: dot.content, width: Number.parseFloat(dot.width) || 0, position: dot.position, left: dot.left, opacity: dot.opacity, visibility: dot.visibility, display: dot.display, color: dot.color, fontSize: Number.parseFloat(dot.fontSize) || 0, transform: dot.transform, translate: dot.translate, marginLeft: dot.marginLeft } : null,
     badge: badge ? r(badge) : null,
     hscroll: q('[data-testid="player"]').scrollWidth - innerWidth,
   };
@@ -761,6 +761,22 @@ test('27C PR-2 meta line @ 1280x800, the default title: the artist is inline and
       if (m.artist.left < visLeft - 0.5 || m.artist.left + m.dot.width > m.sub.right + 0.5) f.push(`${tag}: the dot (${m.artist.left.toFixed(1)}-${(m.artist.left + m.dot.width).toFixed(1)}) is outside the painted line (${visLeft.toFixed(1)}-${m.sub.right.toFixed(1)})`);
       if (m.artist.left < m.facts.right - 0.5) f.push(`${tag}: the dot overlaps BPM · key (dot at ${m.artist.left.toFixed(1)}, facts end ${m.facts.right.toFixed(1)})`);
     }
+    // R4 (Fable R3 X4/X5/X6): the dot's own box and its INK. Computed values first (a moved or
+    // zero-size glyph), then two screenshots of the artist's 10px left strip, with the dot and
+    // with it removed (content: none; it is out of flow, so nothing else moves): the dot must
+    // paint pixels there. margin-left: -12px, font-size: 0 or transform: translateX(-100px) on
+    // the dot rule each leave that strip empty.
+    if (!Array.isArray(d)) {
+      const { fontSize, transform, translate, marginLeft } = m.dot;
+      if (!(fontSize > 0)) f.push(`${tag}: the dot's font-size is ${fontSize}px`);
+      if (transform !== 'none' || (translate && translate !== 'none')) f.push(`${tag}: the dot is transformed (transform ${transform}, translate ${translate})`);
+      if (marginLeft !== '0px') f.push(`${tag}: the dot has margin-left ${marginLeft}`);
+      if (!(m.dot.width > 0)) f.push(`${tag}: the dot is ${m.dot.width}px wide`);
+      const ink = await dotInk(page, m);
+      if (ink.error) f.push(`${tag}: dot ink: ${ink.error}`);
+      else if (ink.n < 1) f.push(`${tag}: the "·" paints no ink in the artist's 10px left strip (${ink.n} px differ)`);
+      if (LOG) console.log(`# ${tag}: dot ink ${ink.n ?? ink.error} px`);
+    }
     if (m.hscroll > 0) f.push(`${tag}: the player scrolls sideways by ${m.hscroll}px`);
     if (errors.length) f.push(`${tag}: page errors ${errors.join(' | ')}`);
     if (f.length) assert.fail(`GATE-FAIL ${f.length}:\n  ${f.join('\n  ')}`);
@@ -768,6 +784,44 @@ test('27C PR-2 meta line @ 1280x800, the default title: the artist is inline and
     await ctx.close();
   }
 });
+
+/** Pixels that change in the artist's 10px left strip (inside .sub's painted box) when the "·" is removed. */
+async function dotInk(page, m) {
+  const x0 = Math.max(m.artist.left, m.sub.left + m.clipInset);
+  const x1 = Math.min(m.artist.left + 10, m.sub.right);
+  const y0 = Math.max(m.artist.top, m.sub.top);
+  const y1 = Math.min(m.artist.bottom, m.sub.bottom);
+  if (!(x1 - x0 >= 1 && y1 - y0 >= 1)) return { error: `no strip inside the meta line (${x0.toFixed(1)}-${x1.toFixed(1)} x ${y0.toFixed(1)}-${y1.toFixed(1)})` };
+  const clip = { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
+  const a = (await page.screenshot({ clip, animations: 'disabled', caret: 'hide' })).toString('base64');
+  await page.evaluate(() => {
+    const s = document.createElement('style');
+    s.id = '__gate_hide_dot';
+    s.textContent = '[data-testid="player-meta"] > *::before{content:none !important}';
+    document.head.appendChild(s);
+    return document.body.offsetHeight;
+  });
+  const b = (await page.screenshot({ clip, animations: 'disabled', caret: 'hide' })).toString('base64');
+  await page.evaluate(() => document.getElementById('__gate_hide_dot')?.remove());
+  return page.evaluate(async ({ a, b }) => {
+    const load = async (b64) => {
+      const bm = await createImageBitmap(await (await fetch('data:image/png;base64,' + b64)).blob());
+      const cv = new OffscreenCanvas(bm.width, bm.height);
+      const cx = cv.getContext('2d', { willReadFrequently: true });
+      cx.drawImage(bm, 0, 0);
+      return cx.getImageData(0, 0, bm.width, bm.height);
+    };
+    const A = await load(a);
+    const B = await load(b);
+    if (A.width !== B.width || A.height !== B.height) return { error: `screenshots differ in size ${A.width}x${A.height} vs ${B.width}x${B.height}` };
+    let n = 0;
+    for (let i = 0; i < A.data.length; i += 4) {
+      const dd = Math.max(Math.abs(A.data[i] - B.data[i]), Math.abs(A.data[i + 1] - B.data[i + 1]), Math.abs(A.data[i + 2] - B.data[i + 2]));
+      if (dd >= 24) n++;
+    }
+    return { n };
+  }, { a, b });
+}
 
 // ── 27C PR-2 (Jon 12-12): "Chords ready · loading audio…" while the stems load ──────────────
 // Same notice slot, neutral. It must be ONE line at 320 and must not move the chord stage: Now's

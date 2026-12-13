@@ -2206,6 +2206,30 @@ class SessionTagC(TailBase):
         p = self.run_sm("27D", at("15:00"), cm, args=["ack", "77"])
         self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
         self.assertEqual(self.posts, [])
+        # prepare: 27C passes tag validation and runs (PREPARED, no post); 27D is refused at validation (exit 2)
+        p = self.run_sm("27C", at("15:00"), args=["prepare", "500", SHA], prep=True)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("PREPARED #500 head ", p.stdout)
+        self.assertEqual(self.posts, [])
+        p = self.run_sm("27D", at("15:00"), args=["prepare", "500", SHA], prep=True)
+        self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+        self.assertNotIn("PREPARED", p.stdout)
+        # prepare arg validation is the same for C as for A
+        for argv in (["prepare", "x", SHA], ["prepare", "500", SHA[:7]], ["prepare", "500"], ["prepare", "500", SHA, "extra"]):
+            with self.subTest(argv=argv):
+                self.assertEqual(self.run_sm("27C", at("15:00"), args=argv, prep=True).returncode, 2)
+                self.assertEqual(self.posts, [])
+        # watch: 27C posts its MAINCI line under its own tag; 27D is refused at validation
+        p = self.run_sm("27C", at("15:00"), args=["watch", B40])
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(self.posts, [f"MAINCI 27C {B40} green 12"])
+        p = self.run_sm("27D", at("15:00"), args=["watch", B40])
+        self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+        self.assertEqual(self.posts, [])
+        for argv in (["watch"], ["watch", "bbbbbbb"], ["watch", B40, "x"]):
+            with self.subTest(argv=argv):
+                self.assertEqual(self.run_sm("27C", at("15:00"), args=argv).returncode, 2)
+                self.assertEqual(self.posts, [])
 
     def test_c_release_frees_c_claim(self):
         cm = [c(1, at("16:50"), "CLAIM 27C #400 until 2026-11-26T17:30Z"), c(2, at("16:55"), "RELEASE 27C #400 merged abc1234")]
@@ -2292,6 +2316,64 @@ class SessionTagC(TailBase):
                      "[0-9]{2}.", "[0-9]{2}[A-D]", "[0-9]{2}[ABCD]"):
             with self.subTest(wide=wide):
                 self.assertNotIn(wide, code)
+
+
+class SessionTagCParity(TailBase):
+    """PR #919 R1 (fable B1): C gets A's/B's outcome on the ACK guard, cross-tag RELEASE, a live DEPLOY line, the two-review-file
+    rule and JON_ROW; the #414 parser's tag class is anchored (^...$) on both the RELEASE and the CLAIM/DEPLOY line."""
+
+    def test_c_unacked_note_blocks_and_only_its_own_ack_clears(self):
+        cm = [c(77, at("16:00"), "NOTE 27A please read")]
+        p = self.run_sm("27C", at("16:10"), cm)
+        self.assertRefused(p, rc=13)
+        self.assertIn("77 NOTE 27A please read", p.stdout)
+        for ack in ("ACK 27A 77", "ACK 27B 77", "ACK 26C 77", "ACK 27D 77", "ACK Jon 77"):
+            with self.subTest(ack=ack):
+                self.assertRefused(self.run_sm("27C", at("16:10"), cm + [c(78, at("16:05"), ack)]), rc=13)
+        self.assertClaimed(self.run_sm("27C", at("16:10"), cm + [c(78, at("16:05"), "ACK 27C 77")]), tag="27C")
+        for tag in ("27A", "27B"):
+            with self.subTest(tag=tag):
+                cm2 = [c(77, at("16:00"), "NOTE Jon read"), c(78, at("16:05"), "ACK 27C 77")]
+                self.assertRefused(self.run_sm(tag, at("16:10"), cm2), rc=13)
+
+    def test_c_release_does_not_free_a_or_b_claim(self):
+        for other, reader in (("27A", "27B"), ("27A", "27C"), ("27B", "27A"), ("27B", "27C")):
+            with self.subTest(other=other, reader=reader):
+                cm = [c(1, at("16:50"), f"CLAIM {other} #400 until 2026-11-26T17:30Z"),
+                      c(2, at("16:55"), "RELEASE 27C #400 merged abc1234")]
+                self.assertRefused(self.run_sm(reader, at("17:00"), cm), text="OTHER LIVE")
+
+    def test_live_deploy_line_blocks_c_worker_pr(self):
+        for body in ("DEPLOY Jon abc1234 until 2026-11-26T17:45Z", "DEPLOY 27B abc1234 until 2026-11-26T17:45Z"):
+            with self.subTest(body=body):
+                cm = [c(1, at("16:50"), body)]
+                self.assertRefused(self.run_sm("27C", at("17:00"), cm), text="OTHER LIVE")
+                cm2 = cm + [c(2, at("16:55"), "RELEASE 27C deploy done")]
+                self.assertRefused(self.run_sm("27C", at("17:00"), cm2), text="OTHER LIVE")
+
+    def test_c_needs_two_different_review_files(self):
+        p = self.run_sm("27C", at("15:00"), args=["500", SHA, self.rv1, self.rv1])
+        self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+        self.assertEqual(self.posts, [])
+
+    def test_c_jon_row_reaches_the_gate(self):
+        for ext in (".merged", ".gate.log", ".gate.mode", ".git.log", ".dry2", ".dry2rc", ".sleep.log"):
+            if os.path.exists(self.state + ext):
+                os.remove(self.state + ext)
+        p = self.run_sm("27C", self.NOW, tail=True, extra={"MAINCI_WATCH": "fg", "JON_ROW": "4242"})
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        gl = self.side(".gate.log")
+        self.assertEqual(len(gl), 2, gl)
+        self.assertTrue(gl[0].startswith("DRY_RUN=1 JON_ROW=4242 JON_PR=500 500 "), gl)
+        self.assertTrue(gl[1].startswith("DRY_RUN= JON_ROW=4242 JON_PR=500 500 "), gl)
+
+    def test_parser_tag_is_anchored_for_claim_and_release(self):
+        for who in ("27CC", "127C", "27AC", "27c", "x27C", "27C:", "Jonx", "xJon"):
+            for reader in ("27A", "27C"):
+                with self.subTest(who=who, reader=reader):
+                    cm = [c(1, at("16:50"), f"CLAIM {who} #400 until 2026-11-26T17:30Z"),
+                          c(2, at("16:55"), f"RELEASE {who} #400 merged")]
+                    self.assertRefused(self.run_sm(reader, at("17:00"), cm), text="OTHER LIVE")
 
 
 # v2.2.2's exact call sequence of a rest-mode merge of a worker PR (the TailBase happy path), recorded from 022aa88 (MQ2 head)

@@ -45,7 +45,7 @@ export default async function run() {
     await sleep(200);
     const value = await page.inputValue('#source');
     const focus = await page.evaluate(() => document.activeElement?.id);
-    j.check('Paste: one read, the link fills the box, focus on Separate and play',
+    j.check('Paste: one read, the link fills the box, focus on Play along',
       (await page.evaluate(() => window.__readTextCalls)) === 1 && value === LINK && focus === 'cta', `value=${value} focus=${focus}`);
     const cta = await page.locator('#cta').boundingBox();
     j.check('390x844: the submit button is above the fold', cta && cta.y + cta.height <= 844, `cta bottom=${cta && Math.round(cta.y + cta.height)}`);

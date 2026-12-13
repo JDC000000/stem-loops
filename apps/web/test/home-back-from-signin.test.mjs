@@ -104,7 +104,7 @@ for (const inject of [true, false]) {
     await withForm(async (dom, calls) => {
       await submitSignedOut(dom, calls);
       await pageshow(dom, true);
-      assert.equal(ctaText(dom).trim(), 'Separate and play');
+      assert.equal(ctaText(dom).trim(), 'Play along');
       assert.equal(boxValue(dom), CANON, 'the link is still in the box');
       assert.equal(stored(dom), null, 'the saved link cannot start later for whoever signs in next');
       assert.equal(liveText(dom), LIVE);
@@ -130,7 +130,7 @@ test('a non-persisted pageshow after the same submit changes nothing', async () 
     assert.equal(calls.assigns.length, 1);
     // And it did not disarm the real restore: a persisted one afterwards still recovers.
     await pageshow(dom, true);
-    assert.equal(ctaText(dom).trim(), 'Separate and play');
+    assert.equal(ctaText(dom).trim(), 'Play along');
     assert.equal(calls.posts.length, 0);
   });
 });
@@ -141,7 +141,7 @@ test('a persisted pageshow only recovers once: a later one cannot reset a new in
     await pageshow(dom, true);
     await submit(dom); // busy again, left for sign-in again
     await pageshow(dom, true);
-    assert.equal(ctaText(dom).trim(), 'Separate and play');
+    assert.equal(ctaText(dom).trim(), 'Play along');
     // Now an unrelated persisted pageshow with nothing left for sign-in: stays as it is.
     await dom.act(async () => { dom.window.localStorage.setItem(PENDING_LINK_KEY, 'sentinel'); });
     await pageshow(dom, true);
@@ -178,7 +178,7 @@ test('a persisted pageshow on an idle form changes nothing: no live message, sto
   await withForm(async (dom) => {
     await dom.act(async () => { dom.window.localStorage.setItem(PENDING_LINK_KEY, 'sentinel'); });
     await pageshow(dom, true);
-    assert.equal(ctaText(dom).trim(), 'Separate and play');
+    assert.equal(ctaText(dom).trim(), 'Play along');
     assert.equal(liveText(dom), '');
     assert.equal(stored(dom), 'sentinel');
     assert.equal(boxValue(dom), '');
@@ -190,7 +190,7 @@ test('persisted pageshow with nothing in storage keeps the box as it is and stil
     await submitSignedOut(dom, calls);
     dom.window.localStorage.removeItem(PENDING_LINK_KEY);
     await pageshow(dom, true);
-    assert.equal(ctaText(dom).trim(), 'Separate and play');
+    assert.equal(ctaText(dom).trim(), 'Play along');
     assert.equal(boxValue(dom), LINK, 'box untouched (as typed) when no link came back');
     assert.equal(liveText(dom), LIVE);
   });

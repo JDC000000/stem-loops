@@ -543,6 +543,19 @@ test('AccountActions (#801): a part-name key that is LAST in storage is cleared 
     // #889: an in-flight mark, then a per-song key, as the LAST key
     [[...ACCOUNT_KEYS_801, ...BYSTANDERS_801, ['sl.linkStart:https://www.youtube.com/watch?v=ccccccccccc', '1']], BYSTANDERS_801.map(([k]) => k)],
     [[...ACCOUNT_KEYS_801, ...BYSTANDERS_801, ['sl.play.speed.v1.job-z', '0.5']], BYSTANDERS_801.map(([k]) => k)],
+    [[...ACCOUNT_KEYS_801, ...BYSTANDERS_801, ['sl.play.transpose.v1.job-z', '3']], BYSTANDERS_801.map(([k]) => k)],
+    // #889: a new-prefix key as the FIRST key (a scan that starts at index 1 would skip it), and the claim token alone
+    [[['sl.play.transpose.v1.job-z', '3'], ['sl.theme', 'dark']], ['sl.theme']],
+    [[['sl.play.speed.v1.job-z', '0.5'], ['sl.theme', 'dark']], ['sl.theme']],
+    [[['sl.linkStart:https://www.youtube.com/watch?v=ddddddddddd', '1'], ['sl.theme', 'dark']], ['sl.theme']],
+    [[['sl.pendingLink.claim', 'tok@1']], []],
+    // each new-prefix key as the ONLY key in storage (first and last at once)
+    [[['sl.play.speed.v1.job-z', '0.5']], []],
+    [[['sl.play.transpose.v1.job-z', '3']], []],
+    [[['sl.linkStart:https://www.youtube.com/watch?v=ddddddddddd', '1']], []],
+    // an unbroken run of matching keys at the very start and at the very end (an index-shift or off-by-one skips one)
+    [[...ACCOUNT_KEYS_801.slice(4), ...BYSTANDERS_801], BYSTANDERS_801.map(([k]) => k)],
+    [[...BYSTANDERS_801, ...ACCOUNT_KEYS_801.slice(4)], BYSTANDERS_801.map(([k]) => k)],
   ];
   for (const [entries, expected] of cases) {
     const store = new Map(entries);
@@ -562,6 +575,27 @@ test('AccountActions (#801): a part-name key that is LAST in storage is cleared 
     }
     assert.deepEqual([...store.keys()], expected, 'the last part-name key in storage survived sign-out');
   }
+});
+
+test('AccountActions (#889): a key() that returns null for a listed index does not stop the scans (later keys still clear)', async () => {
+  const { mod } = await renderActions();
+  const keys = ['sl.theme', null, 'sl.linkStart:https://www.youtube.com/watch?v=ddddddddddd', null, 'sl.play.speed.v1.job-z', 'sl.play.transpose.v1.job-z', 'sl.pendingLink.claim', 'sl.keep'];
+  const live = new Set(keys.filter((k) => k !== null));
+  const localStorage = {
+    get length() { return keys.length; },
+    key: (i) => keys[i] ?? null,
+    getItem: (k) => (live.has(k) ? '1' : null),
+    setItem: () => {},
+    removeItem: (k) => { live.delete(k); const i = keys.indexOf(k); if (i >= 0) keys[i] = null; },
+  };
+  const prev = globalThis.window;
+  globalThis.window = { localStorage };
+  try {
+    mod.forgetLocalUserState();
+  } finally {
+    if (prev === undefined) delete globalThis.window; else globalThis.window = prev;
+  }
+  assert.deepEqual([...live].sort(), ['sl.keep', 'sl.theme']);
 });
 
 test('AccountActions (#801): storage that throws on every access is non-fatal', async () => {

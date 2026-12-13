@@ -146,6 +146,9 @@
  */
 import { PLAYABLE_STEMS } from './types.ts';
 import type { LoadedStems, StemName, StemSource } from './types.ts';
+import { STEM_SIGNED_URL_TTL_SEC } from '../stem-keys.ts';
+import { openStemCache, purgeStemCacheJob } from './stem-cache.ts';
+import type { StemCacheConfig, StemCacheHandle } from './stem-cache.ts';
 
 export const MAX_MANIFEST_REFRESHES = 2;
 
@@ -321,7 +324,21 @@ export interface LoadStemsOptions {
   readonly random?: () => number;
   /** Injected for tests (presign age); defaults to Date.now. */
   readonly now?: () => number;
+  /**
+   * The on-device stem copy (Q2, lib/play/stem-cache.ts). Absent or null: no cache,
+   * exactly the network-only loader. See ON-DEVICE CACHE in `loadStems`.
+   */
+  readonly cache?: StemCacheConfig | null;
+  /**
+   * Called with (stems whose bytes are in hand, stems the manifest listed): once
+   * with 0 after the manifest, then each time a stem's bytes arrive (cache hit or
+   * download). Never called for a stem that ends missing. A throw is ignored.
+   */
+  readonly onProgress?: (loaded: number, total: number) => void;
 }
+
+/** Manifest statuses that mean "this caller may not have this job any more": purge its cached stems. */
+const GONE_STATUSES: ReadonlySet<number> = new Set([403, 404, 410]);
 
 const STEM_SET: ReadonlySet<string> = new Set(PLAYABLE_STEMS);
 
@@ -366,7 +383,7 @@ function parseManifest(body: unknown): ParsedManifest {
  * because either one alone is bypassable — a declared Content-Length can be
  * absent or a lie, and a body read without a running total is unbounded.
  */
-async function readBoundedBody(res: Response): Promise<ArrayBuffer | null> {
+async function readBoundedBody(res: Response, info?: { short: boolean }): Promise<ArrayBuffer | null> {
   const declared = Number(res.headers?.get?.('content-length'));
   const body = (res as { body?: ReadableStream<Uint8Array> | null }).body;
 
@@ -382,6 +399,7 @@ async function readBoundedBody(res: Response): Promise<ArrayBuffer | null> {
     // No readable stream (a shim or a test double). Nothing to count as we go,
     // so the after-the-fact check is the best available.
     const buf = await res.arrayBuffer();
+    if (info && Number.isInteger(declared) && declared > 0 && buf.byteLength !== declared) info.short = true;
     return buf.byteLength > 0 && buf.byteLength <= MAX_STEM_BYTES ? buf : null;
   }
 
@@ -446,8 +464,12 @@ async function readBoundedBody(res: Response): Promise<ArrayBuffer | null> {
   if (total === 0) return null; // an empty 200 is not a stem
   if (out) {
     // A body SHORTER than Content-Length is also non-conformant, but here the
-    // bytes we did get are intact, so hand back exactly those.
-    return total === declared ? out.buffer : out.buffer.slice(0, total);
+    // bytes we did get are intact, so hand back exactly those. Never cached (Q2).
+    if (total !== declared) {
+      if (info) info.short = true;
+      return out.buffer.slice(0, total);
+    }
+    return out.buffer;
   }
   const assembled = new Uint8Array(total);
   let at = 0;
@@ -478,6 +500,29 @@ export async function loadStems(jobId: string, opts: LoadStemsOptions = {}): Pro
 
   const manifestUrl = `${opts.baseUrl ?? ''}/api/jobs/${encodeURIComponent(jobId)}/stems`;
 
+  // ON-DEVICE CACHE (Q2, lib/play/stem-cache.ts). The manifest is STILL fetched
+  // first, every time: it is the access and retention check, and a stem is read
+  // from the cache only when this caller's manifest listed it. A manifest that
+  // says the job is gone for this caller (403/404/410, or no stems listed)
+  // purges the job's copies and the load then behaves exactly as without a
+  // cache. Only a complete 200 body is stored; a hit, a store and every cache
+  // failure are invisible to the rest of the loader (a failure is a miss).
+  // The scope resolves in parallel with the manifest request.
+  const cacheCfg = opts.cache ?? null;
+  const cacheP: Promise<StemCacheHandle | null> = cacheCfg
+    ? openStemCache(cacheCfg).catch(() => null)
+    : Promise.resolve(null);
+  const purgeCached = async () => {
+    if (cacheCfg && !outer?.aborted) await purgeStemCacheJob(jobId, cacheCfg).catch(() => {});
+  };
+  const progress = (loaded: number, total: number) => {
+    try {
+      opts.onProgress?.(loaded, total);
+    } catch {
+      /* a UI callback must not break the load */
+    }
+  };
+
   async function fetchManifest(): Promise<ParsedManifest> {
     let res: Response;
     try {
@@ -506,7 +551,19 @@ export async function loadStems(jobId: string, opts: LoadStemsOptions = {}): Pro
   }
 
   try {
-    const first = await fetchManifest();
+    let first: ParsedManifest;
+    try {
+      first = await fetchManifest();
+    } catch (e) {
+      if (e instanceof StemLoadError && e.status !== undefined && GONE_STATUSES.has(e.status)) await purgeCached();
+      throw e;
+    }
+    if (first.urls.size === 0) await purgeCached();
+    const cache = first.urls.size > 0 ? await cacheP : null;
+    /** A REFRESH said the job is gone (403/404/410): purge instead of recording the open. */
+    let gone = false;
+    let cacheHit = false;
+    const stores: Promise<boolean>[] = [];
     let current = first.urls;
     // When the URLs in `current` were handed to us, and for how long the route
     // said they live. Only read on the transient-retry path (note 6).
@@ -567,6 +624,7 @@ export async function loadStems(jobId: string, opts: LoadStemsOptions = {}): Pro
           // `download` from re-fetching the dead URL for the rest of its
           // budget, since its guard now fires on the first 403.
           if (e instanceof StemLoadError) {
+            if (e.status !== undefined && GONE_STATUSES.has(e.status)) gone = true;
             // ABORTED needs no record: the caller already knows, and the final
             // throwIfAborted() turns it into the thrown ABORTED.
             if (e.code !== 'ABORTED') note(e);
@@ -613,7 +671,7 @@ export async function loadStems(jobId: string, opts: LoadStemsOptions = {}): Pro
      * is counted yet, because only a stem's final attempt is (note 6).
      */
     type Attempt =
-      | { kind: 'done'; bytes: ArrayBuffer | null }
+      | { kind: 'done'; bytes: ArrayBuffer | null; cacheable?: boolean }
       | { kind: 'forbidden' }
       | { kind: 'transient'; cause: 'network' | 'body' | 'http'; status?: number };
 
@@ -654,9 +712,11 @@ export async function loadStems(jobId: string, opts: LoadStemsOptions = {}): Pro
         return { kind: 'done', bytes: null };
       }
       try {
-        const bytes = await readBoundedBody(res);
+        const info = { short: false };
+        const bytes = await readBoundedBody(res, info);
         if (bytes === null) fail.body += 1; // empty or over the cap: a fact, not retried
-        return { kind: 'done', bytes };
+        // Q2: only a whole 200 body may be cached, never a short or aborted one.
+        return { kind: 'done', bytes, cacheable: res.status === 200 && !info.short && !ctl.signal.aborted };
       } catch {
         if (ctl.signal.aborted) return { kind: 'done', bytes: null };
         return { kind: 'transient', cause: 'body' }; // truncated transfer, reset mid-body, etc.
@@ -664,6 +724,13 @@ export async function loadStems(jobId: string, opts: LoadStemsOptions = {}): Pro
     };
 
     const download = async (stem: StemName): Promise<ArrayBuffer | null> => {
+      if (cache) {
+        const hit = await cache.get(jobId, stem);
+        if (hit && hit.byteLength <= MAX_STEM_BYTES) {
+          cacheHit = true;
+          return hit;
+        }
+      }
       let seen = generation;
       // ONE budget for every reason a GET did not finish the stem: a 403 and a
       // transient failure spend the same counter, so no interleaving of the two
@@ -673,7 +740,10 @@ export async function loadStems(jobId: string, opts: LoadStemsOptions = {}): Pro
         const url = current.get(stem);
         if (!url) return null; // absent from the (refreshed) manifest
         const r = await attemptOnce(url);
-        if (r.kind === 'done') return r.bytes;
+        if (r.kind === 'done') {
+          if (cache && r.bytes && r.cacheable) stores.push(cache.put(jobId, stem, r.bytes));
+          return r.bytes;
+        }
         attempts += 1;
         if (r.kind === 'forbidden') {
           if (attempts >= MAX_STEM_ATTEMPTS) {
@@ -719,16 +789,35 @@ export async function loadStems(jobId: string, opts: LoadStemsOptions = {}): Pro
     const queue = PLAYABLE_STEMS.filter((name) => current.has(name));
     const bytesByStem = new Map<StemName, ArrayBuffer | null>();
     let nextIndex = 0;
+    let loadedCount = 0;
+    progress(0, queue.length);
     const worker = async () => {
       while (nextIndex < queue.length && !ctl.signal.aborted) {
         const name = queue[nextIndex++];
-        bytesByStem.set(name, await download(name));
+        const bytes = await download(name);
+        bytesByStem.set(name, bytes);
+        if (bytes) progress(++loadedCount, queue.length);
       }
     };
     await Promise.all(Array.from({ length: Math.min(STEM_FETCH_CONCURRENCY, queue.length) }, worker));
     const results = PLAYABLE_STEMS.map((name) => ({ name, bytes: bytesByStem.get(name) ?? null }));
 
     throwIfAborted();
+
+    // Q2: the stores finish (their byte copies are released) before the caller
+    // decodes, then the open is recorded and the cache swept. A refresh that said
+    // the job is gone purges it instead. Never throws, never changes the result.
+    if (cache) {
+      if (gone) {
+        await Promise.all(stores.map((p) => p.catch(() => false)));
+        await purgeCached();
+      } else {
+        // A route TTL below the presign cap means the job's retention ends then.
+        const retainedUntil =
+          expiresInSec !== null && expiresInSec < STEM_SIGNED_URL_TTL_SEC ? issuedAt + expiresInSec * 1000 : null;
+        await cache.finishOpen(jobId, { stores, hit: cacheHit, retainedUntil }).catch(() => {});
+      }
+    }
 
     const sources: StemSource[] = [];
     const missing: StemName[] = [];

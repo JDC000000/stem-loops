@@ -195,6 +195,11 @@ test('27C PR-2 header CSS: the title is larger and heavier than BPM · key (whic
   assert.ok(weight(title) > weight(facts), `title weight ${weight(title)} vs facts ${weight(facts)}`);
   // BPM · key medium (500): below the bold title, not semibold (R1 mutant R11).
   assert.equal(weight(facts), 500, `BPM · key weight ${weight(facts)}`);
+  // R3 (Sonnet R1 N1, mutants M26 / M29): the 20px BPM · key, the 13px artist and the badge
+  // share one text baseline (not centred boxes), and BPM · key never shrink (the artist wraps
+  // first, QA-05).
+  assert.match(sub, /align-items:\s*baseline;/, 'the meta line aligns its items on the text baseline');
+  assert.match(facts, /flex:\s*0 0 auto;/, 'BPM · key neither grow nor shrink');
   // The title is white, never grey (R1 mutant R17), one 22px x 1.15 line: the header stays
   // no taller than before (R1 mutant R5: 1.6 grows it at 320).
   assert.match(title, /color:\s*var\(--text-primary\);/);

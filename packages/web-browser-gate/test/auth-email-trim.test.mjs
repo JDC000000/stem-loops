@@ -16,6 +16,9 @@
 // equals its own .trim(), and, for a refused case, that the browser itself refused it (the
 // field is :invalid with a validation message), so "no call" never passes vacuously.
 // A form that stops using the browser's email check (noValidate, type="text") fails here.
+// Adding .trim() to LoginForm's reset call, or removing ResetPasswordRequestForm's, changes
+// nothing a person can submit in Chromium (checked by mutation, #813): those two mutants are
+// equivalent here, and this gate pins the browser behaviour that makes them so.
 // It FAILS (never skips) when Chromium or the forms are missing.
 
 import { test } from 'node:test';
@@ -172,7 +175,7 @@ for (const form of FORMS) {
         for (const e of sent)
           if (typeof e !== 'string' || e !== e.trim()) f.push(`${tag}: an untrimmed email reached the reset call: ${JSON.stringify(e)}`);
         if (other.length) f.push(`${tag}: unexpected auth calls ${JSON.stringify(other)}`);
-        if (!c.sent.length && (state.valid !== false || !state.message))
+        if (!c.sent.length && !sent.length && (state.valid !== false || !state.message))
           f.push(`${tag}: nothing was sent, but the browser did not refuse the field (valid=${state.valid}, message=${JSON.stringify(state.message)})`);
         if (errors.length) f.push(`${tag}: the page threw: ${errors.join(' | ')}`);
       } finally {

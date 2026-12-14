@@ -423,7 +423,14 @@ const NODE_ASSERT_ROUTES = [
   ['import "…"', /\bimport\s*['"](?:node:)?assert(?:\/strict)?['"]/],
   ['require(…)', /\brequire\s*\(\s*['"`](?:node:)?assert(?:\/strict)?['"`]\s*\)/],
   ['import(…)', /\bimport\s*\(\s*['"`](?:node:)?assert(?:\/strict)?['"`]\s*\)/],
+  // #880 M12: node 22's process.getBuiltinModule() returns a builtin with no import at all
+  ['getBuiltinModule(…)', /\bgetBuiltinModule\s*\(\s*['"`](?:node:)?assert(?:\/strict)?['"`]\s*\)/],
 ];
+// #880 M13, an accepted limit: a COMPUTED specifier (`import('node:' + 'assert')`, `require(name)`,
+// `process.getBuiltinModule(spec)`, a template literal with a `${…}` in it) is known only at run
+// time, so no source scan can see it. The guard names that limit here and pins it in the
+// self-test below (COMPUTED_NOT_CAUGHT) instead of claiming to catch it; review is the only
+// check for that shape.
 const nodeAssertRoutes = (src) => NODE_ASSERT_ROUTES.filter(([, re]) => re.test(src)).map(([label]) => label);
 const DOM_ASSERT_IMPORT = /\bimport\s+assert\b[^;]*?from\s*['"][^'"]*dom-assert\.mjs['"]/;
 /** What is wrong with one withDom() file's assert wiring: [] when it is right. */
@@ -466,6 +473,11 @@ test('[#813] the node-assert detector catches every spelling, and not the dom-as
     "const assert = (await import('node:assert/strict')).default;",
     'const { equal } = await import(`assert`);',
     `const a = await import( "node:assert" );`,
+    // #880 M12: process.getBuiltinModule, every spelling of the specifier
+    `const assert = process.getBuiltinModule('node:assert');`,
+    `const assert = process.getBuiltinModule("assert");`,
+    'const { strict } = process.getBuiltinModule(`node:assert/strict`);',
+    `const a = globalThis.process.getBuiltinModule( 'assert/strict' );`,
   ];
   for (const src of caught) {
     strict.ok(nodeAssertRoutes(src).length > 0, `not caught: ${src}`);
@@ -477,35 +489,111 @@ test('[#813] the node-assert detector catches every spelling, and not the dom-as
     `import { assertNever } from './assert-never.mjs';`,
     `const x = require('assertion-lib');`,
     `import test from 'node:test';`,
+    `const fs = process.getBuiltinModule('node:fs');`,
+    `const x = process.getBuiltinModule('assertion-lib');`,
   ];
   for (const src of clean) {
     strict.deepEqual(nodeAssertRoutes(src), [], `false alarm: ${src}`);
+  }
+  // The route is named, so an offender line says which way it reached node's assert.
+  strict.deepEqual(nodeAssertRoutes(`const a = process.getBuiltinModule('node:assert');`), ['getBuiltinModule(…)']);
+  // #880 M13: what the scan CANNOT see. These do reach node's assert at run time, but the
+  // specifier is computed, so a source scan finds no route. This pins the accepted limit: if a
+  // later change starts catching one, move it to `caught` above.
+  const COMPUTED_NOT_CAUGHT = [
+    "const a = await import('node:' + 'assert');",
+    'const a = await import(`node:${"assert"}`);',
+    "const name = 'node:assert'; const a = require(name);",
+    "const a = process.getBuiltinModule(['node', 'assert'].join(':'));",
+  ];
+  for (const src of COMPUTED_NOT_CAUGHT) {
+    strict.deepEqual(nodeAssertRoutes(src), [], `now caught, move it to \`caught\`: ${src}`);
   }
   // A withDom file must also actually take `assert` from the helper, and from nowhere else.
   strict.deepEqual(assertWiringProblems(`import assert from './helpers/dom-assert.mjs';`), []);
   strict.deepEqual(assertWiringProblems(`import { strict as assert } from './helpers/dom-assert.mjs';`), ['no dom-assert import']);
   strict.deepEqual(assertWiringProblems(`import assert from './helpers/other.mjs';`), ['no dom-assert import']);
   strict.deepEqual(assertWiringProblems(`import assert from './helpers/dom-assert.mjs';\nconst a = require('assert');`), ['require(…)']);
+  strict.deepEqual(
+    assertWiringProblems(`import assert from './helpers/dom-assert.mjs';\nconst a = process.getBuiltinModule('node:assert');`),
+    ['getBuiltinModule(…)'],
+  );
+});
+
+/** Directories the walk never enters: installed packages and build or tool output. */
+const SKIP_DIR = (name) => name === 'node_modules' || name.startsWith('.');
+
+/**
+ * #880 note 4: every `.test.mjs` file under `root`, at any depth (not one directory level),
+ * as `/`-separated paths relative to `root`, sorted. node_modules and dot directories (.next,
+ * .turbo) are skipped; symlinks are not followed.
+ */
+const testFilesUnder = (root, readdirSync) => {
+  const out = [];
+  const walk = (rel) => {
+    for (const ent of readdirSync(rel ? join(root, rel) : root, { withFileTypes: true })) {
+      const path = rel ? `${rel}/${ent.name}` : ent.name;
+      if (ent.isDirectory()) {
+        if (!SKIP_DIR(ent.name)) walk(path);
+      } else if (ent.isFile() && ent.name.endsWith('.test.mjs')) {
+        out.push(path);
+      }
+    }
+  };
+  walk('');
+  return out.sort();
+};
+
+test('[#880] the test-file walk goes to any depth, takes .test.mjs only, and skips node_modules and dot dirs', async () => {
+  const { mkdtempSync, mkdirSync, writeFileSync, readdirSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const root = mkdtempSync(join(tmpdir(), 'dom-assert-walk-'));
+  try {
+    for (const f of [
+      'top.test.mjs',
+      'a/one.test.mjs',
+      'a/b/c/deep.test.mjs',
+      'a/b/not-a-test.mjs',
+      'a/b/other.test.js',
+      'a/b/other.spec.mjs',
+      'a/b/test.mjs',
+      'node_modules/pkg/dep.test.mjs',
+      'a/node_modules/pkg/dep.test.mjs',
+      '.next/cache/built.test.mjs',
+      'a/.turbo/x.test.mjs',
+    ]) {
+      mkdirSync(join(root, dirname(f)), { recursive: true });
+      writeFileSync(join(root, f), '');
+    }
+    // A directory whose name ends in .test.mjs is entered, not counted.
+    mkdirSync(join(root, 'dir.test.mjs'));
+    writeFileSync(join(root, 'dir.test.mjs', 'inner.test.mjs'), '');
+    strict.deepEqual(testFilesUnder(root, readdirSync), [
+      'a/b/c/deep.test.mjs',
+      'a/one.test.mjs',
+      'dir.test.mjs/inner.test.mjs',
+      'top.test.mjs',
+    ]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test('[#813] every withDom() test file imports assert from dom-assert.mjs and reaches node:assert no other way', async () => {
   const { readdirSync } = await import('node:fs');
   const web = join(HERE, '..', '..');
-  const dirs = ['test', 'test/helpers', 'src/components/__tests__', 'src/chord/__tests__', 'src/lib'];
   const offenders = [];
   const allowedSeen = [];
   let checked = 0;
-  for (const dir of dirs) {
-    for (const name of readdirSync(join(web, dir)).filter((n) => n.endsWith('.test.mjs'))) {
-      const rel = `${dir}/${name}`;
-      const src = readFileSync(join(web, dir, name), 'utf8');
-      // A withDom file: names withDom AND imports the harness (any relative path to dom.mjs).
-      if (!/\bwithDom\b/.test(src) || !/['"`](?:\.{1,2}\/)[^'"`]*?\bdom\.mjs['"`]/.test(src)) continue;
-      checked += 1;
-      if (NODE_ASSERT_ALLOWED.has(rel)) { allowedSeen.push(rel); continue; }
-      const problems = assertWiringProblems(src);
-      if (problems.length) offenders.push(`${rel}: ${problems.join(', ')}`);
-    }
+  // #880 note 4: all of apps/web, at any depth (was a fixed list of five directories).
+  for (const rel of testFilesUnder(web, readdirSync)) {
+    const src = readFileSync(join(web, rel), 'utf8');
+    // A withDom file: names withDom AND imports the harness (any relative path to dom.mjs).
+    if (!/\bwithDom\b/.test(src) || !/['"`](?:\.{1,2}\/)[^'"`]*?\bdom\.mjs['"`]/.test(src)) continue;
+    checked += 1;
+    if (NODE_ASSERT_ALLOWED.has(rel)) { allowedSeen.push(rel); continue; }
+    const problems = assertWiringProblems(src);
+    if (problems.length) offenders.push(`${rel}: ${problems.join(', ')}`);
   }
   strict.equal(checked, WITHDOM_FILES_FLOOR, `the scan found ${checked} withDom files, WITHDOM_FILES_FLOOR says ${WITHDOM_FILES_FLOOR}: update the constant if a withDom file was added or removed`);
   strict.deepEqual(allowedSeen, ['test/helpers/dom-assert.test.mjs'], 'the allow-list is still needed');

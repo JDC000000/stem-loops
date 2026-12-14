@@ -506,6 +506,14 @@ const NOTICE_STATES = [
       await dom.act(async () => { widgets.at(-1).onVerify('tok-2'); });
       assert.equal(dom.find('button[type="submit"]').disabled, false, 'harness: the bot check is solved again');
     } },
+  // Review 28B sonnet R1 B1 (S7): nor on a resend bot-check token solved earlier (resendToken stays set after run('magic')).
+  { name: 'the one-time link notice with a resend bot check solved earlier', mode: 'signin', notice: MAGIC_LINK_SENT, captcha: true, next: [],
+    stub: (s) => { s.password = async () => ({ data: null, error: NOT_CONFIRMED }); },
+    up: async (dom, widgets) => {
+      await openEmail(dom); await typeEmail(dom); await typePassword(dom); await submitForm(dom);
+      await dom.act(async () => { widgets.at(-1).onVerify('tok-1'); });
+      await sendLink(dom);
+    } },
   // Review R1 B3 (X15): nor on an error AND folded email options together.
   { name: 'the one-time link notice beside an error with the email options folded again', mode: 'signin', notice: MAGIC_LINK_SENT, error: 'Enter your email first.',
     up: async (dom) => {

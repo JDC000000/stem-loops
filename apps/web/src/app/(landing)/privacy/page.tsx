@@ -35,7 +35,7 @@ export default function PrivacyPage() {
 
             <h2>The short version</h2>
             <p>
-              No ads, no tracking cookies, nothing sold. You need a free account to start a job, to open the
+              No ads, no tracking cookies, nothing sold. You need a free account to start a song, to open the
               player with your own songs and to reach your results. The demo songs open without signing in.{' '}
               {chords
                 ? 'Your audio goes to two outside services to be processed — one to split it into stems, one to estimate the chords — and both are named below.'
@@ -45,7 +45,7 @@ export default function PrivacyPage() {
                   test/chords-switch-surfaces.test.mjs. */}
               {/* Phase B, B1 (PB-1): the library entry (migration 043) outlives the audio. */}
               On the Free plan we delete your audio, stems, loops
-              and job records after 24 hours; for a song you started while signed in, your song library keeps its link
+              and processing records after 24 hours; for a song you started while signed in, your song library keeps its link
               or file name, title, BPM and key until you remove it or delete your account. On Pro and Studio they stay in your library while you are subscribed, and for
               30 days after your plan ends. Account details stay until you delete the account.
             </p>
@@ -58,7 +58,7 @@ export default function PrivacyPage() {
                 {chords ? '; some of those stems are then sent on to have the chords estimated.' : '.'}
               </li>
               <li>
-                <strong>Job details.</strong> The link or file name, the song’s title (the video’s title on YouTube, or the file name without its extension), the stems and loop length you chose, and the job’s progress.
+                <strong>Song details.</strong> The link or file name, the song’s title (the video’s title on YouTube, or the file name without its extension), the stems and loop length you chose, and how far its processing has got.
               </li>
               <li>
                 <strong>Your account.</strong> We store your email address. If you set a password, it is stored by Supabase as a
@@ -73,18 +73,19 @@ export default function PrivacyPage() {
                 only to fix problems.
               </li>
               <li>
-                <strong>Your recent jobs.</strong> Your browser keeps a list of your recent job IDs (local storage plus a small
-                signed cookie; each job id is dropped once its job is deleted, and the cookie expires 24 hours after your last job) so the Song library page works. It is not used for anything else.
+                <strong>Your recent songs.</strong> Your browser keeps a list of reference numbers for your recent songs (local
+                storage plus a small signed cookie; each one is dropped once its song is deleted, and the cookie expires 24 hours
+                after the last song you started) so the Song library page works. It is not used for anything else.
               </li>
             </ul>
 
             <h2>How long</h2>
             <p>
-              Uploaded files, fetched audio, stems, loops, the estimated chord track and the job’s own row are
-              deleted after 24 hours.
+              Uploaded files, fetched audio, stems, loops, the estimated chord track and our processing record for the
+              song are deleted after 24 hours.
             </p>
             <p>
-              That is the Free plan, and every job started without an account. On Pro and Studio, the songs in your account
+              That is the Free plan, and every song started without an account. On Pro and Studio, the songs in your account
               are kept instead, as your library: while your subscription is active (including up to 7 days while a failed
               renewal payment is retried), and for 30 days after it ends. Then they are deleted the same way. A song you
               start after your plan has ended is deleted after 24 hours.
@@ -94,21 +95,21 @@ export default function PrivacyPage() {
                 trigger on the account's deletion). */}
             <p data-testid="privacy-library-retention">
               Your song library outlives that. For a song you started while signed in, we keep its link (or file name),
-              title, video id, BPM and key, and when you first added it, after its audio is deleted, so it stays in your library marked “Audio expired”
+              which YouTube video a link points to, title, BPM and key, and when you first added it, after its audio is deleted, so it stays in your library marked “Audio expired”
               and you can make it again. Nothing made from the audio is kept. That record stays until you remove the song
               from your library or delete your account. Set lists you make (their names and the songs in them) are kept
               until you delete them or your account.
             </p>
             <p>
-              Account details are not on that clock, because an account has to outlive a job to be useful. They stay until you
+              Account details are not on that clock, because an account has to outlive a song to be useful. They stay until you
               delete the account, which you can do yourself from your <a href="/account">account page</a> at any time, or by
               emailing us.
             </p>
             <p>Three other things outlive those times:</p>
             <ul>
               <li>
-                <strong>A shell of a job that charged a credit,</strong> kept so purchases and credits stay accounted for. It
-                holds the job’s id, status, timestamps and expiry, which account it belonged to, whether it was an upload or
+                <strong>A shell of a song that charged a credit,</strong> kept so purchases and credits stay accounted for. It
+                holds its reference number, status, timestamps and expiry, which account it belonged to, whether it was an upload or
                 a link, the stems and loop length you chose, the progress trace, how many attempts it took and any error it
                 ended with, and the reference numbers for the separation and chord-recognition runs — including the one held
                 by Klangio. Your file names, song titles, links and audio are gone from it.
@@ -119,10 +120,10 @@ export default function PrivacyPage() {
                 not on that clock — they stay until you delete your account. Nothing in the player sends them today.
               </li>
               <li>
-                <strong>Counters and diagnostics,</strong> kept without a time limit: that a job was started, that a payment
+                <strong>Counters and diagnostics,</strong> kept without a time limit: that a song was started, that a payment
                 was attempted or refunded (with the payment provider’s reference numbers), that an account was deleted, and how
                 an attempt to fetch audio went. They hold no audio, no file names and no links — a YouTube fetch is
-                recorded against a one-way hash of the video id, never the address you pasted.
+                recorded against a one-way hash that identifies the video, never the address you pasted.
               </li>
             </ul>
             <p>Deleting your account removes your account details and your chord corrections. It also removes your song library and your set lists.</p>
@@ -150,7 +151,7 @@ export default function PrivacyPage() {
                 <strong>Fly.io</strong> runs the processing worker; <strong>Vercel</strong> hosts the website.
               </li>
               <li>
-                <strong>Supabase</strong> hosts the job database and handles sign-in and password storage.
+                <strong>Supabase</strong> hosts our database and handles sign-in and password storage.
               </li>
               <li>
                 <strong>Google</strong>, only if you choose to sign in with it, confirms who you are and gives us your email
@@ -179,20 +180,20 @@ export default function PrivacyPage() {
               <li>
                 <strong>YouTube</strong> serves the small picture shown next to a linked song in your library. Your
                 browser asks YouTube for it directly, without telling YouTube which page it is on, so YouTube sees your IP
-                address and that video’s id.
+                address and which video it is.
               </li>
             </ul>
             <p>We don’t sell your data or share it for advertising.</p>
 
-            <h2>Links to jobs</h2>
+            <h2>Links to song pages</h2>
             <p>
-              Since December 2026 every job is started from an account. A job started without an account before then is
+              Since December 2026 every song is started from an account. A song started without an account before then is
               protected only by its link: anyone holding the link can fetch its audio
-              and stems, with no account at all, until the job is deleted. So don’t share a link you want to keep private.
+              and stems, with no account at all, until the song is deleted. So don’t share a link you want to keep private.
             </p>
             <p>
-              A job you start while signed in can be opened only by your account. For anyone else, its link behaves as if
-              the job did not exist. The file links we hand out for a job last up to 24 hours and cannot be recalled once
+              A song you start while signed in can be opened only by your account. For anyone else, its link behaves as if
+              the song did not exist. The file links we hand out for a song last up to 24 hours and cannot be recalled once
               issued, so a file link that someone already has keeps working until it expires.
             </p>
 

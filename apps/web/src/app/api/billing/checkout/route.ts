@@ -155,7 +155,7 @@ export async function POST(req: NextRequest) {
   // plan or a credit pack can start while it is off, whoever calls.
   if (!isCheckoutEnabled()) {
     return NextResponse.json(
-      { error: 'Checkout is not open during the beta.', code: CHECKOUT_DISABLED },
+      { error: 'Checkout is not open right now.', code: CHECKOUT_DISABLED },
       { status: 403 },
     );
   }

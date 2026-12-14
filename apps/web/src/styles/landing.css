@@ -48,7 +48,9 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
   .tool { grid-column: 1; grid-row: 2 / span 2; }
   /* Design P4.1 desktop: the live demo to the right of the H1 and the input. */
   .hero-demo { grid-column: 2; grid-row: 1 / span 2; align-self: start; }
-  
+  /* 28C PR-19: the "Try the demo" link stays in the form's column, under it (auto-placement would
+     put it under the demo card it points to). Row 4 is new, so the form keeps rows 2-3. */
+  .demo-jump { grid-column: 1; grid-row: 4; }
 }
 
 /* live play-along demo (Slice 2a, design P4.1 item 2; mockup Home.dc.html). A static poster
@@ -70,6 +72,10 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
 .demo-error { font-size: var(--text-md); color: var(--status-failed); }
 /* The layer the demo opens: portalled to <body>, above the page. The player inside is its
    own fixed 100svh screen; this only covers the page while the job is first fetched. */
+/* "Try the demo" (28C PR-19, components/landing/DemoLink.tsx): a plain text link under the form. Its
+   look and 44px height come from .more-link (white, underlined, never lime); the focus ring is the
+   global :focus-visible one. Pulled up by half the hero gap so it reads with the form it follows. */
+.demo-jump { margin-top: calc(-1 * var(--space-3)); }
 .demo-layer { position: fixed; inset: 0; z-index: var(--z-modal, 200); overflow-y: auto; background: var(--bg-page); padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px); box-sizing: border-box; }
 
 /* form */

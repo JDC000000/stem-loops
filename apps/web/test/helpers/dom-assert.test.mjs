@@ -482,6 +482,7 @@ test('[#813] the node-assert detector catches every spelling, and not the dom-as
     // the optional-call spelling (PR964 review note)
     `const a = process?.getBuiltinModule?.('node:assert');`,
     `const a = process.getBuiltinModule?.( "assert/strict" );`,
+    `const a = process.getBuiltinModule ?. ('node:assert');`,
   ];
   for (const src of caught) {
     strict.ok(nodeAssertRoutes(src).length > 0, `not caught: ${src}`);

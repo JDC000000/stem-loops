@@ -33,14 +33,17 @@ const dataUrl = (js) => 'data:text/javascript;base64,' + Buffer.from(js).toStrin
 // Minimal stand-in for `createServerClient` — the real SDK's shape
 // matters only in that `supabase.auth.getUser()` must return a
 // `{ data: { user }, error }` object.
-function stubSsrModule(userResult, claimsResult) {
+function stubSsrModule(userResult, claimsResult, userThrows = false) {
+  const getUserBody = userThrows
+    ? `async () => { throw new Error(${JSON.stringify(userThrows)}); }`
+    : `async () => (${JSON.stringify(userResult)})`;
   return dataUrl(`
     export function createBrowserClient() { return { __browser: true }; }
     export function createServerClient(_url, _key, _opts) {
       globalThis.__ssrOpts = _opts;
       return {
         auth: {
-          getUser: async () => (${JSON.stringify(userResult)}),
+          getUser: ${getUserBody},
           getClaims: async (...args) => { globalThis.__claimsCalls = (globalThis.__claimsCalls ?? 0) + 1; globalThis.__claimsArgs = args; return (${JSON.stringify(claimsResult ?? null)}); },
         },
       };
@@ -62,9 +65,9 @@ function stubNextHeadersModule() {
 // Rewrite the TS source so imports resolve to our stubs (we're running
 // outside Next, so `@supabase/ssr` and `next/headers` can't be loaded
 // normally and we don't WANT them to be — that's the point of the mock).
-async function loadAuthModule({ userResult, claimsResult }) {
+async function loadAuthModule({ userResult, claimsResult, userThrows }) {
   let js = toJs(readFileSync(SRC, 'utf8'));
-  const ssrStub = stubSsrModule(userResult, claimsResult);
+  const ssrStub = stubSsrModule(userResult, claimsResult, userThrows);
   const headersStub = stubNextHeadersModule();
   js = js
     .replace(/from ['"]@supabase\/ssr['"]/g, `from '${ssrStub}'`)
@@ -251,4 +254,59 @@ test('getVerifiedAuthClaims() never reads amr from app_metadata or user_metadata
     claimsResult: { data: { claims: { sub: 'u1', app_metadata: { amr: fresh }, user_metadata: { amr: fresh } } }, error: null },
   });
   assert.deepEqual(await mod.getVerifiedAuthClaims(), { amr: undefined });
+});
+
+// ─── lookupUser(): "no session" vs "Auth error" (#799) ──────────────────────
+
+const A_USER = { id: '55555555-5555-4555-8555-555555555555', email: 'l@example.test', user_metadata: { full_name: 'Lee' } };
+
+test('lookupUser() signed in: { status: "signed_in", user } with exactly the getUser() shape (#799)', async () => {
+  const mod = await loadAuthModule({ userResult: { data: { user: A_USER }, error: null } });
+  assert.deepEqual(await mod.lookupUser(), {
+    status: 'signed_in',
+    user: { user_id: A_USER.id, email: 'l@example.test', display_name: 'Lee' },
+  });
+  assert.deepEqual(await mod.getUser(), { user_id: A_USER.id, email: 'l@example.test', display_name: 'Lee' });
+});
+
+test('lookupUser() signed out: AuthSessionMissingError, no error + no user, or a user with no email (#799)', async () => {
+  for (const userResult of [
+    { data: { user: null }, error: { name: 'AuthSessionMissingError', message: 'Auth session missing!', status: 400 } },
+    { data: { user: null }, error: null },
+    { data: null, error: null },
+    { data: { user: { ...A_USER, email: null } }, error: null },
+    // RETRO877 note 2: `!email`, not `email === null` — an empty or missing email is not an identity.
+    { data: { user: { ...A_USER, email: '' } }, error: null },
+    { data: { user: { ...A_USER, email: undefined } }, error: null }, // JSON drops it: no email key at all
+  ]) {
+    const mod = await loadAuthModule({ userResult });
+    assert.deepEqual(await mod.lookupUser(), { status: 'signed_out' }, JSON.stringify(userResult));
+    assert.equal(await mod.getUser(), null);
+  }
+});
+
+test('lookupUser() any OTHER returned error is "auth_error" (caller unknown), even with a user in data; getUser() stays null (#799)', async () => {
+  for (const error of [
+    { name: 'AuthApiError', message: 'Internal Server Error', status: 500, code: 'unexpected_failure' },
+    { name: 'AuthRetryableFetchError', message: 'fetch failed', status: 0 },
+    { name: 'AuthApiError', message: 'invalid JWT', status: 403, code: 'bad_jwt' },
+    // RETRO877 note 1: the stale-cookie case. Same HTTP 400 as AuthSessionMissingError, other
+    // name: classified by NAME, never by status.
+    { name: 'AuthApiError', message: 'Invalid Refresh Token: Refresh Token Not Found', status: 400, code: 'refresh_token_not_found' },
+    { name: 'AuthSessionMissingErrorX', message: 'not the missing-session error' },
+    { name: 'authsessionmissingerror', message: 'case matters' },
+    { message: 'no name at all' },
+  ]) {
+    for (const data of [{ user: null }, { user: A_USER }]) {
+      const mod = await loadAuthModule({ userResult: { data, error } });
+      assert.deepEqual(await mod.lookupUser(), { status: 'auth_error' }, `${error.name} ${data.user ? 'with' : 'no'} user`);
+      assert.equal(await mod.getUser(), null);
+    }
+  }
+});
+
+test('lookupUser() / getUser(): a THROW from auth.getUser() propagates, it is not mapped to auth_error or null (RETRO877 note 3)', async () => {
+  const mod = await loadAuthModule({ userThrows: 'boom' });
+  await assert.rejects(mod.lookupUser(), /boom/);
+  await assert.rejects(mod.getUser(), /boom/);
 });

@@ -98,6 +98,8 @@ import {
   type ZeroSourceReason,
 } from '@/lib/play/load-stems';
 import { reportStemFetchFailure } from '@/lib/play/report-failure';
+import { playerStemCacheScope } from '@/lib/play/stem-cache-scope';
+import { PLAYABLE_STEMS } from '@/lib/play/types';
 import { demoFlag, practiceEvents } from '@/lib/practice-events';
 import { type BeatGrid, beatGridFromLoops, deriveSections, type SectionLoopRow } from '@/lib/play/sections';
 import type {
@@ -308,7 +310,8 @@ export type Phase =
   | { readonly kind: 'idle' }
   /** Story 5.3. */
   | { readonly kind: 'unsupported'; readonly message: string }
-  | { readonly kind: 'loading' }
+  /** `loaded` of `total` stems are in hand (cache or download; Q2). `total` is PLAYABLE_STEMS.length until the manifest says. */
+  | { readonly kind: 'loading'; readonly loaded: number; readonly total: number }
   /** Story 6.4 — fall back to loops; NOT an error. */
   | { readonly kind: 'no-stems' }
   | { readonly kind: 'load-error'; readonly message: string; readonly retryable?: boolean }
@@ -590,11 +593,18 @@ export default function Player({
 
     const controller = new AbortController();
     let cancelled = false;
-    setPhase({ kind: 'loading' });
+    setPhase({ kind: 'loading', loaded: 0, total: PLAYABLE_STEMS.length });
 
     void (async () => {
       try {
-        const loaded = await loadStems(jobId, { signal: controller.signal });
+        const loaded = await loadStems(jobId, {
+          signal: controller.signal,
+          // The viewer's scope always; a demo song's stems are keyed under the shared 'demo' scope.
+          cache: { scope: () => playerStemCacheScope(), shared: isDemo },
+          onProgress: (n, total) => {
+            if (!cancelled) setPhase({ kind: 'loading', loaded: n, total });
+          },
+        });
         if (cancelled) return;
         if (loaded.sources.length === 0) {
           // No playable stem, and no thrown error. The reasons are NOT the same

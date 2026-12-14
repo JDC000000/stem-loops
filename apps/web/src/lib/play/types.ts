@@ -185,6 +185,13 @@ export interface LoopRegion {
   readonly endSec: number;
   /** e.g. "chorus". Absent for a hand-dragged region. */
   readonly label?: string;
+  /**
+   * D16 phase B: how sure the worker is of `label`, 0..1 (the weakest
+   * `loops.section_confidence` among the rows the region was built from).
+   * Absent when any of those rows is unscored (NULL: rows made before
+   * migration 047, stub rows). Read through reliableSectionName.
+   */
+  readonly confidence?: number;
 }
 
 export interface EngineSnapshot {

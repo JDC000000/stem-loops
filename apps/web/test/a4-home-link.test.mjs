@@ -14,7 +14,7 @@
 // The real-browser side (taps, y positions, the round trip, the two-tab race) is the j10 journey
 // (packages/web-browser-gate/journeys/j10-link-signin-first.mjs) and the PR's race report.
 import { test } from 'node:test';
-import assert from 'node:assert/strict';
+import assert from './helpers/dom-assert.mjs';
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -190,7 +190,7 @@ test('home form: the link box and the Paste button share the first row; the file
   assert.match(row, /<button type="button" id="paste-btn" class="btn btn-secondary btn-field btn-paste"[^>]*>Paste<\/button>/);
   assert.match(row, /id="paste-btn"[^>]*hidden=""/, 'server render: hidden until the clipboard read is known to exist');
   assert.ok(FORM.indexOf('id="paste-btn"') < FORM.indexOf('id="file-btn"') && FORM.indexOf('id="file-btn"') < FORM.indexOf('id="cta"'));
-  assert.equal((FORM.match(/btn-primary/g) ?? []).length, 1, 'lime stays with Separate and play');
+  assert.equal((FORM.match(/btn-primary/g) ?? []).length, 1, 'lime stays with Play along');
   const css = readFileSync(join(WEB, 'src/styles/landing.css'), 'utf8');
   assert.match(css, /\.btn-paste \{[^}]*min-width: 44px/);
   assert.match(css, /\.btn-field \{ height: var\(--h-field\)/);
@@ -611,7 +611,7 @@ test('mounted S1: a link refused for quota (402) shows the server sentence and o
   assert.match(r.error, /You've used all your free songs this month\. Your allowance resets at the start of next month\./);
   assert.doesNotMatch(r.error, /on our end/);
   assert.doesNotMatch(cta, /Try again/, 'a 402 cannot pass by pressing again');
-  assert.match(cta, /Separate and play/);
+  assert.match(cta, /Play along/);
 });
 
 test('mounted S1: a 402 with no message (an older server) still gets the quota sentence by its code', async () => {
@@ -639,4 +639,14 @@ test('mounted S2: the burst limit (429) shows the per-client sentence and keeps 
 test('mounted: an unnamed 500 still gets the generic line (the fallback is unchanged)', async () => {
   const r = await mountForm({ cookie: true, job: { status: 500, body: {} }, after: (dom) => submit(dom, 'https://youtu.be/dQw4w9WgXcQ') });
   assert.match(r.error, /Something went wrong on our end\. Please try again\./);
+});
+
+test('pending link (#889): clearPendingLink leaves the in-flight marks and the claim token (the 60 s guard)', () => {
+  // An ENUMERABLE store (real localStorage always has length + key()): without them a scan folded into
+  // clearPendingLink would run zero times here and the in-flight marks half of this test would be vacuous.
+  const s = store(); s.key = (i) => [...s.m.keys()][i] ?? null; Object.defineProperty(s, 'length', { get: () => s.m.size });
+  s.setItem(PENDING_LINK_KEY, '{}'); s.setItem('sl.linkStart:' + CANON, String(Date.now())); s.setItem('sl.pendingLink.claim', 't@1');
+  clearPendingLink(s);
+  assert.deepEqual([...s.m.keys()], ['sl.linkStart:' + CANON, 'sl.pendingLink.claim']);
+  assert.equal(markInFlight(s, CANON, Date.now()), false, 'the guard still refuses a second start');
 });

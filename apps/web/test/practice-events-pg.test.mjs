@@ -39,7 +39,7 @@ if (!skip) {
     entries: ['app/api/events/route.ts'],
     overrides: {
       'lib/db.ts': 'export const db = { query: (t, p) => globalThis.__pePool.query(t, p) };',
-      'lib/auth/supabase.ts': 'export const getUser = async () => globalThis.__peUser ?? null;',
+      'lib/auth/supabase.ts': "export const lookupUser = async () => (globalThis.__peUser ? { status: 'signed_in', user: globalThis.__peUser } : { status: 'signed_out' });",
     },
     packages: {
       '@sentry/nextjs': 'export const captureException = (e) => { (globalThis.__peSentry ??= []).push(e); }; export const captureMessage = () => {};',

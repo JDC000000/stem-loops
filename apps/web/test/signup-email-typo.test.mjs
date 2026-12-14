@@ -6,7 +6,7 @@
 // the finding named plus the common neighbours; every entry must get a suggestion, and real
 // domains that sit one letter away (email.com, ymail.com, hotmail.co.uk) must not.
 import { test } from 'node:test';
-import assert from 'node:assert/strict';
+import assert from './helpers/dom-assert.mjs';
 import { withDom } from './helpers/dom.mjs';
 import { loadLoginFormComponent } from './helpers/render-login-form.mjs';
 import { suggestEmailFix, validateSignupEmail } from '../src/lib/auth/password-rules.ts';

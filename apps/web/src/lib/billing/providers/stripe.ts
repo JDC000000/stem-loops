@@ -52,8 +52,10 @@ export const PLAN_PRICE_ENV: Readonly<Record<Exclude<PlanCode, 'free'>, string>>
 });
 
 /** A STRIPE_PRICE_* env var is unset, empty, or not a price id. Checkout
- *  refuses (the route answers 502 CHECKOUT_FAILED and logs this message).
- *  Matched by `name`. The message names the variable, never its value. */
+ *  refuses (the route answers 502 CHECKOUT_FAILED, logs this message, and
+ *  raises one fingerprinted Sentry issue per `envName`, tag
+ *  billing_alert=price_not_configured; #846). Matched by `name`. The message
+ *  names the variable, never its value. */
 export class PriceNotConfiguredError extends Error {
   readonly envName: string;
   constructor(envName: string, why: string) {

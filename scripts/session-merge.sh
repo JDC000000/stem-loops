@@ -1,5 +1,25 @@
 #!/usr/bin/env bash
-# session-merge.sh v2.3 (2026-12-06, 26A, MQ3: Merge flow v1.0 R2 + R4, Jon approved R1-R6 on 2026-12-06, LEDGER-26B row 58; AGENTS.md
+# session-merge.sh v2.4.1 (2026-12-12, 27C; HELD FOR JON: merges only after Jon types the JON row naming it): the session-tag pattern
+#   accepts a third concurrent session, C (e.g. 27C): ^[0-9]{2}[ABC]$ at SESSION_TAG validation and in the #414 CLAIM/RELEASE/DEPLOY
+#   tag parser (other_live). Nothing else changes: C runs exactly the A/B path (SIDE is set but never read; this script dispatches no
+#   deploy for any session), every gate check, claim lock, DEPLOY-slot rule, ACK guard and JON_ROW logic is unchanged.
+# session-merge.sh v2.4 (2026-12-11, 27A, AGENTIC-ADOPTION-PLAN v1.1 rank 4; TIGHTENING ONLY, nothing removed or loosened): the v3/main
+#   CI judgement (claim, merge-step base gate, every queue poll, `watch`) also judges each REQUIRED check by PROVENANCE (prov_once):
+#   its producer must be the NEWEST workflow run (created_at, then id) with path exactly PROV_WF (.github/workflows/ci.yml), event
+#   push, head_branch v3/main and head_sha exactly the sha judged; only check-runs of THAT run's check suite count, newest per name by
+#   id (a re-run attempt's check-run supersedes the earlier attempt's; on a tie a non-success wins). HOLD (pending, never green): no
+#   such run, the run queued/in_progress, the run has zero check-runs, a required check missing from it or not completed. BLOCK
+#   (red): a required check of that run concluded anything but success (failure, cancelled, timed_out, skipped, neutral,
+#   action_required, stale). Same-name check-runs of another suite / workflow / event / sha never satisfy a required check
+#   (merge_group / workflow_dispatch / pull_request runs of ci.yml, deploy.yml, ...). ci_main = ci_once first (unchanged: a red or
+#   unknown ci_once wins), then BLOCK → "red <why>" (ci_once green) or "red-partial <why>", HOLD → "pending N <why>". Data: the same two
+#   reads as v2.3.1 (no new API call); runs_of now also keeps every workflow run in $TMP/wr.json. PR CI (prepare, the PR head) is
+#   NOT provenance-judged (pull_request runs; unchanged). A provenance read error is "unknown read-error", except on a red-partial
+#   ci_once, which stays red-partial (+ " prov-read-error"; exit 15 as v2.3.1). #885 residue (FAIL CLOSED, ci_once, so PR CI too): a
+#   deploy-workflow run with a null check_suite_id no longer drops every suite-less check-run as "deploy"; when such a null AND a
+#   suite-less check-run are both present, any failing non-deploy check-run → "red-partial deploy-suite-null …" (v2.3.1 read red here
+#   too) and otherwise → "pending N deploy-suite-null", never green (the suite-less runs cannot supersede a failure or fill a gap).
+# v2.3 (2026-12-06, 26A, MQ3: Merge flow v1.0 R2 + R4, Jon approved R1-R6 on 2026-12-06, LEDGER-26B row 58; AGENTS.md
 #   "Merge flow v1.0"). Two changes, nothing else:
 #   R2 (MERGE_MODE=queue only): no 0-behind requirement and no update-branch. The run reads the PR head without the v3/main compare,
 #     skips the "behind after the base wait" check (v2.2.2 exit 5) and `prepare` skips its compare + update-branch too (the merge queue
@@ -22,6 +42,15 @@
 #     rules/branches/v3/main, `any(.[]; .type=="merge_queue")`); no merge_queue rule → exit 2, ruleset unreadable → exit 11, both before
 #     any claim, un-draft, update-branch waiver or ccr/auto_merge (fail closed: R2 needs R1 in force; fable B2). The gate (v3.8) applies
 #     the same check. Root lockfiles in WORKER_RE are a 26A addition, stricter than AGENTS.md R4 (which names only apps/worker/**).
+# v2.3.1 (2026-12-08, 26A): main/PR CI ignores check-runs of DEPLOY_WORKFLOW (.github/workflows/deploy.yml, identified by
+#   check_suite.id via REST actions/runs?head_sha) and, per check name, uses only the latest run by completed_at. Fixes v3/main 1f3b2a2
+#   reading "red-partial" for good after the 12-08 17:04Z deploy's "CI green gate" job correctly refused while CI was still running.
+#   Any other failing check-run (required or not) still makes the commit red; the ≥10-run floor counts the filtered, one-per-name set.
+# v2.3.2 (2026-12-11, 27A, Jon chose option (a); AGENTIC-ADOPTION-PLAN rank 6): PROTOCOL_VALID_TO renewed 2026-12-19T00:00Z →
+#   2027-01-15T00:00Z (CONFIG section; PROTOCOL_ID, slots, freeze and every gate check unchanged). New repo-side alert that needs no live
+#   session: scripts/check_protocol_expiry.py, run by .github/workflows/protocol-expiry.yml (daily cron, workflow_dispatch,
+#   pull_request), reads PROTOCOL_VALID_TO from this file: ::warning:: under 7 days left, fails under 2 days or when the value is
+#   missing, repeated or not YYYY-MM-DDTHH:MM:SSZ. Keep exactly one unquoted `PROTOCOL_VALID_TO=<UTC>Z` line.
 # v2.2.2 (2026-12-05, 26A, R2b MQ2 + R1/R2 fixes; Jon approved R2b option (a) GitHub merge queue, LEDGER-26B row 16): opt-in
 #   MERGE_MODE=queue (default MERGE_MODE=rest = v2.1 behaviour, byte-for-byte the same calls). In queue mode every v2.1 pre-merge step runs
 #   unchanged (claim, ACK guard, PR CI, base gate, DRY_RUN of the canonical gate = reviews/SCORES/money bar, patch-id identity, JON_ROW,
@@ -72,27 +101,27 @@
 #   open until Sun 11-29 18:00 Vancouver and frozen until Wed 12-02 18:00). v1.1 (2026-11-28, session 24A, Jon L6 = LEDGER-24A row 10: PROTOCOL 2026-11-28 valid to 12-19T00:00Z, freeze end
 #   12-03T01:00Z, CI watch 40 min, shared-file warning). v1.0 (2026-11-25, session 23A) — ONE gated merge for an A or a B session. Port of merge1-B.sh v2.5 (22B for 23B+,
 # sha256 fd91a6a5…c45c0a) with the #414 protocol made symmetric and an unread-note ACK guard. Run it in the FOREGROUND.
-# Usage: SESSION_TAG=23A|23B session-merge.sh <pr> <reviewed_sha_full> <review-1.md> <review-2.md>
-#        SESSION_TAG=23A|23B session-merge.sh prepare <pr> <reviewed_sha_full>   (v2.0: no claim, no #414 read/post, no un-draft, no gate;
+# Usage: SESSION_TAG=23A|23B|23C session-merge.sh <pr> <reviewed_sha_full> <review-1.md> <review-2.md>
+#        SESSION_TAG=23A|23B|23C session-merge.sh prepare <pr> <reviewed_sha_full>   (v2.0: no claim, no #414 read/post, no un-draft, no gate;
 #          update-branch if behind (v2.3: MERGE_MODE=rest only; queue: no compare, no update-branch), wait for PR CI; exit 0 green,
 #          2 usage (incl. a bad MERGE_MODE, v2.3), 5 update-branch / head is not the reviewed sha or a descendant, 6 PR CI, 11 GitHub unreadable)
-#        SESSION_TAG=23A|23B session-merge.sh watch <sha_full>   (v2.0: wait for that commit's CI, append it to $BASE/mainci.log, post
+#        SESSION_TAG=23A|23B|23C session-merge.sh watch <sha_full>   (v2.0: wait for that commit's CI, append it to $BASE/mainci.log, post
 #          one MAINCI line on #414; exit 0 green, 9 RED, 10 unknown/timeout, 11 MAINCI post failed. The merge run starts it detached.)
-#        SESSION_TAG=23A|23B session-merge.sh ack <comment-id>…      (orchestrators only: posts ONE "ACK <tag> <id>,<id>…" line on #414;
+#        SESSION_TAG=23A|23B|23C session-merge.sh ack <comment-id>…      (orchestrators only: posts ONE "ACK <tag> <id>,<id>…" line on #414;
 #          every id must be a NOTE/PROTOCOL/QUEUE comment of #414's last two pages, else exit 2 and nothing is posted)
 #   Two different review files are required (standing approval A1). It wraps the canonical gate (scripts/or4-merge.sh, re-fetched from
 #   v3/main right before DRY_RUN) and adds NO merge route and loosens no gate check (v2.2 MERGE_MODE=queue: the merge is done by GitHub's
 #   merge queue after `ccr/auto_merge`, enabled only once the gate's DRY_RUN is clean twice; the ruleset's required checks still apply).
-# Env: SESSION_TAG (required, ^[0-9]{2}[AB]$) · BASE (default /home/claude/s23) · JON_ROW (default 95 = M-SA D-6 row; set Jon's own row
+# Env: SESSION_TAG (required, ^[0-9]{2}[ABC]$, v2.4.1) · BASE (default /home/claude/s23) · JON_ROW (default 95 = M-SA D-6 row; set Jon's own row
 #   for a PR that needs one) · MERGE_MODE=rest|queue (v2.2; default DEFAULT_MERGE_MODE) · QUEUE_WAIT_SECS (v2.2; default 2700) · ALLOW_WINDOW=<anything> OBSOLETE since v1.5 (there is no A/B block rule left to waive; accepted and
 #   ignored so old commands keep working; it never waived a DEPLOY slot, the freeze or a live claim) · BLOCKER=<issue no.> to merge an apps/** PR after the freeze ·
 #   ACK_SINCE=<ISO time> cutoff for the unread-note guard (default: the oldest comment of the two-page window) ·
 #   REDFIX=<full sha> (v2.0) the CURRENT v3/main head whose RED CI this fix/revert PR repairs (M-5): waives that head's red at the claim
 #   and the merge step only; the merge step waives it only once the head's CI is complete (v2.1), and the PR title must start with
 #   "Revert " or "fix(main-red)" (v2.1, else exit 15) · MAINCI_WATCH=bg|fg (default bg) · BASE_WAIT_SECS (default CI_WATCH_SECS).
-# Tags: 23A/23B-style or Jon ("DEPLOY Jon <sha7> until …" ended by "RELEASE DEPLOY Jon …" or "RELEASE Jon …"). Untagged CLAIM/DEPLOY
+# Tags: 23A/23B/23C-style (v2.4.1) or Jon ("DEPLOY Jon <sha7> until …" ended by "RELEASE DEPLOY Jon …" or "RELEASE Jon …"). Untagged CLAIM/DEPLOY
 #   lines count as another session's and last until their "until"; a RELEASE without a session tag releases nothing.
-# Protocol (see the CONFIG section): an A or a B session may claim at any time (v1.5), but refuses a window touching a DEPLOY slot and another session's live CLAIM/DEPLOY
+# Protocol (see the CONFIG section): an A, B or C (v2.4.1) session may claim at any time (v1.5), but refuses a window touching a DEPLOY slot and another session's live CLAIM/DEPLOY
 #   (v2.3 R4: the DEPLOY slot and a live DEPLOY line refuse only a worker-class PR; a live CLAIM refuses every PR)
 #   (live until its "until", or 40 min after posting if none; 120 min if the "until" cannot be parsed — fail closed) unless that
 #   session posted a later RELEASE. Freeze: any session's PR with an apps/ or packages/ file or a root lockfile (FROZEN_RE), from FREEZE_AT until FREEZE_END, unless BLOCKER= is set.
@@ -103,7 +132,7 @@
 #   write notes as "NOTE <author-tag> …"; "NOTE 23B: …" is not exempt for 23B) and not covered by an
 #   "ACK <own tag> <id>[,<id>…]" line → exit 13, printing id + first line. Read the note, then `session-merge.sh ack <id…>`.
 # Main-CI gate (v2.0), at every claim (after the protocol, before the live-claim check) and again at the merge step: v3/main is RED when
-#   (a) the head's GitHub check-runs have a completed non-success/skipped/neutral run, (b) the latest MAINCI record (#414 two-page window +
+#   (a) the head's GitHub check-runs (v2.3.1: deploy-workflow runs dropped, latest run per name) have a completed non-success/skipped/neutral run, (b) the latest MAINCI record (#414 two-page window +
 #   $BASE/mainci.log, merged by time) for the head says RED, or (c) the latest MAINCI record of any sha says RED and the head is not green.
 #   A later MAINCI green for the same sha clears (b): after a runner-error re-run turns green, run `watch <head sha>` once.
 # Exit: 0 merged; main CI watch started in the background (fg: AND main CI all green) (ack/prepare/watch: done) · 2 usage (v2.3: also
@@ -127,10 +156,11 @@
 set -uo pipefail
 
 # ==================== PROTOCOL CONFIG — PROTOCOL 2026-11-28 (24A, Jon L6 = LEDGER-24A row 10; replaces PROTOCOL 2026-11-25) ====================
-# Valid to 2026-12-18T17:00 Vancouver (UTC−7) = 2026-12-19T00:00Z; after that every claim is refused (exit 3) until this section is renewed by PR.
+# Valid to 2027-01-14T17:00 Vancouver (UTC−7) = 2027-01-15T00:00Z (v2.3.2, 27A renewal; was 2026-12-19T00:00Z); after that every claim
+#   is refused (exit 3) until this section is renewed by PR. CI warns 7 days and fails 2 days before (scripts/check_protocol_expiry.py).
 # All times UTC, "HH:MM HH:MM" = [start, end) on every day.
 PROTOCOL_ID="PROTOCOL 2026-11-28"
-PROTOCOL_VALID_TO=2026-12-19T00:00:00Z
+PROTOCOL_VALID_TO=2027-01-15T00:00:00Z
 DEPLOY_SLOTS=("18:00 18:30" "23:00 23:30")  # DEPLOY slots from 11:00 and 16:00 Vancouver, kept clear for 30 min (v2.3 R4: of worker-class PRs only)
 FREEZE_AT=2026-11-30T01:00:00Z              # apps/**, packages/** + root lockfile freeze: Sun 2026-11-29 18:00 Vancouver (Jon L12, LEDGER-24A row 67; was 11-27 23:00Z) …
 FREEZE_END=2026-11-30T17:00:00Z             # … ended early at Jon's request, 11-30 09:52 Vancouver, LEDGER-25A row 69 (Mon 10:00 Vancouver; was 12-03T01:00Z): [FREEZE_AT, FREEZE_END)
@@ -141,8 +171,9 @@ WORKER_RE='^apps/worker/|^(package-lock\.json|pnpm-lock\.yaml|yarn\.lock|uv\.loc
 # ============================================================================================================
 
 R=JDC000000/stem-loops
-usage(){ echo "usage: SESSION_TAG=23A|23B $0 <pr> <reviewed_sha_full> <review-1.md> <review-2.md>"; echo "       SESSION_TAG=23A|23B $0 ack <comment-id>…"; exit 2; }
-[[ "${SESSION_TAG:-}" =~ ^[0-9]{2}[AB]$ ]] || { echo "SESSION_TAG must look like 23A or 23B"; usage; }
+DEPLOY_WORKFLOW=.github/workflows/deploy.yml   # v2.3.1: its check-runs (CI green gate, Deploy Web/Worker, Ruleset drift warning) never make main red
+usage(){ echo "usage: SESSION_TAG=23A|23B|23C $0 <pr> <reviewed_sha_full> <review-1.md> <review-2.md>"; echo "       SESSION_TAG=23A|23B|23C $0 ack <comment-id>…"; exit 2; }
+[[ "${SESSION_TAG:-}" =~ ^[0-9]{2}[ABC]$ ]] || { echo "SESSION_TAG must look like 23A, 23B or 23C"; usage; }
 ME=$SESSION_TAG; SIDE=${ME: -1}
 BASE=${BASE:-/home/claude/s23}; L=$BASE/git-net.lock; C=/home/claude/stem-loops; GATE=$BASE/or4-merge.sh; JR=${JON_ROW:-95}
 TMP=$(mktemp -d) || exit 2
@@ -184,24 +215,76 @@ runs_of(){ # $1 sha → $TMP/cr.json = every check-run of the commit (per_page=1
   local p=1 n; rm -f "$TMP"/crp.*.json
   while :; do g "repos/$R/commits/$1/check-runs?per_page=100&page=$p" --jq '.check_runs' > "$TMP/crp.$p.json" || return 1
     n=$(jq 'length' "$TMP/crp.$p.json") || return 1; [ "$n" -lt 100 ] && break; p=$((p+1)); [ "$p" -gt 20 ] && return 1; done
-  if [ "$p" = 1 ]; then cp "$TMP/crp.1.json" "$TMP/cr.json"; else jq -s 'add' "$TMP"/crp.*.json > "$TMP/cr.json"; fi; }
+  if [ "$p" = 1 ]; then cp "$TMP/crp.1.json" "$TMP/cr.json"; else jq -s 'add' "$TMP"/crp.*.json > "$TMP/cr.json"; fi
+  # v2.3.1: the check-suite ids of the commit's DEPLOY_WORKFLOW runs (REST actions/runs?head_sha, all pages) → $TMP/dep.json; read AFTER
+  # the check-runs, so every deploy check-run read above already has its workflow run; rc 1 on a read error (→ "unknown read-error")
+  p=1; rm -f "$TMP"/wrp.*.json
+  while :; do g "repos/$R/actions/runs?head_sha=$1&per_page=100&page=$p" --jq '.workflow_runs' > "$TMP/wrp.$p.json" || return 1
+    n=$(jq 'length' "$TMP/wrp.$p.json") || return 1; [ "$n" -lt 100 ] && break; p=$((p+1)); [ "$p" -gt 20 ] && return 1; done
+  jq -s --arg wf "$DEPLOY_WORKFLOW" '[add[]|select((.path//"")==$wf or ((.path//"")|startswith($wf+"@")))|.check_suite_id]' \
+    "$TMP"/wrp.*.json > "$TMP/dep.json" || return 1
+  jq -s 'add' "$TMP"/wrp.*.json > "$TMP/wr.json" || return 1; }   # v2.4: every workflow run of the commit (prov_once)
 ci_once(){ # ONE read, no wait → "green N" (≥10 runs, none running, every required check present by name with conclusion success, no
   # failing run) | "red <conclusions>" (complete: none running, ≥10 runs, every required name present) | "red-partial <conclusions>"
   # (a completed failing run while CI is not complete) | "pending N [missing:…]" | "unknown read-error"
+  # v2.3.1: check-runs of DEPLOY_WORKFLOW runs (by check_suite.id) are not CI and are dropped; then ONE run per name: the latest by
+  # completed_at (a run still in progress counts as the latest; on a tie a non-success wins). The ≥10 floor counts what is left.
+  # v2.4 (#885 residue, FAIL CLOSED): a null check_suite_id in the deploy list is never a deploy suite (v2.3.1 dropped every
+  # suite-less check-run with it). When the list had a null AND a check-run has no check_suite.id: any failing (non-deploy) check-run,
+  # whatever its name's latest run says → "red-partial deploy-suite-null <conclusions>"; none failing → "pending N deploy-suite-null"
+  # (never green: the suite-less runs v2.3.1 dropped could otherwise supersede a failure, fill a missing name or the ≥10 floor).
   local o; req_checks && runs_of "$1" || { echo "unknown read-error"; return; }
-  o=$(jq -r --slurpfile req "$TMP/req.json" '$req[0] as $q | [.[]|{n:.name,s:.status,c:(.conclusion//"none")}] as $r
+  o=$(jq -r --slurpfile req "$TMP/req.json" --slurpfile dep "$TMP/dep.json" '$req[0] as $q | ($dep[0]|map(select(. != null))) as $d
+    | (($dep[0]|any(. == null)) and any(.[]; (.check_suite.id // null) == null)) as $dsn
+    | [.[]|select((.check_suite.id // null) as $s | $d|index([$s])|not)]
+    | ([.[]|select(.status=="completed" and .conclusion!="success" and .conclusion!="skipped" and .conclusion!="neutral")]) as $rawbad
+    | group_by(.name) | map(sort_by([(.completed_at // "~"), (if .conclusion=="success" then 0 else 1 end)])|last)
+    | [.[]|{n:.name,s:.status,c:(.conclusion//"none")}] as $r
     | ([$r[]|select(.s=="completed" and .c!="success" and .c!="skipped" and .c!="neutral")]) as $bad
     | ([$r[]|select(.s!="completed")]|length) as $run
     | ($q - [$r[]|select(.s=="completed" and .c=="success")|.n]) as $miss
     | ($q - [$r[]|select(.s=="completed")|.n]) as $absent
     | (($r|length)>=10 and $run==0 and ($absent|length)==0) as $complete
-    | if ($bad|length)>0 then (if $complete then "red " else "red-partial " end) + ([$r[]|select(.s=="completed")|.c]|unique|join(","))
+    | if $dsn and ($rawbad|length)>0 then "red-partial deploy-suite-null " + ([$rawbad[]|.conclusion // "none"]|unique|join(","))
+      elif ($bad|length)>0 then (if $complete then "red " else "red-partial " end) + ([$r[]|select(.s=="completed")|.c]|unique|join(","))
+      elif $dsn then "pending \($r|length) deploy-suite-null"
       elif ($r|length)<10 or $run>0 or ($miss|length)>0 then "pending \($r|length)" + (if ($miss|length)>0 then " missing:" + ($miss|join(";")|gsub(" ";"_")) else "" end)
       else "green \($r|length)" end' "$TMP/cr.json") && [ -n "$o" ] || o="unknown read-error"
   echo "$o"; }
+# v2.4: provenance of each REQUIRED check of a v3/main sha (see the v2.4 header). Reads $TMP/cr.json, $TMP/wr.json, $TMP/req.json
+# written by ci_once's read of the same sha → "ok" | "hold <why>" | "block <why>" (why: no spaces); anything else = read error.
+PROV_WF=.github/workflows/ci.yml   # the expected producer of every required check (event push, branch v3/main)
+prov_once(){
+  jq -rn --arg sha "$1" --arg wf "$PROV_WF" --slurpfile q "$TMP/req.json" --slurpfile wr "$TMP/wr.json" --slurpfile cr "$TMP/cr.json" '
+    ([$wr[0][]|select(type=="object" and .path==$wf and .event=="push" and .head_branch=="v3/main" and .head_sha==$sha)]
+      | sort_by([(.created_at // ""), (.id // 0)]) | last) as $run
+    | if $run == null then "hold no-ci.yml-push-run-for-sha"
+      elif $run.status != "completed" then "hold ci.yml-run-\($run.status // "none")"
+      else ([$cr[0][]|select($run.check_suite_id != null and (.check_suite.id // null) == $run.check_suite_id)]) as $jobs
+      | if ($jobs|length) == 0 then "hold ci.yml-run-has-no-jobs"
+        else [$q[0][] as $n | [$jobs[]|select(.name == $n)]
+               | sort_by([(.id // 0), (if .status == "completed" and .conclusion == "success" then 0 else 1 end)]) | last
+               | {n: $n, s: (if . == null then "missing" else .status end), c: (if . == null then "none" else (.conclusion // "none") end)}] as $r
+        | ([$r[]|select(.s == "completed" and .c != "success")]) as $bad
+        | ([$r[]|select(.s != "completed")]) as $wait
+        | if ($bad|length) > 0 then "block prov:" + ([$bad[]|"\(.n)=\(.c)"]|join(";")|gsub(" ";"_"))
+          elif ($wait|length) > 0 then "hold prov:" + ([$wait[]|"\(.n)=\(.s)"]|join(";")|gsub(" ";"_"))
+          else "ok" end end end' 2>/dev/null; }
+ci_main(){ # v2.4: $1 = a v3/main sha → ci_once, tightened by prov_once (ci_once red/unknown wins; BLOCK → red, HOLD → pending)
+  local o p; o=$(ci_once "$1")
+  case "$o" in unknown*|"red "*) echo "$o"; return;; esac
+  p=$(prov_once "$1") || p=""
+  case "$p" in
+    ok) echo "$o";;
+    "block "*) if [[ "$o" == green* ]]; then echo "red ${p#block }"; elif [[ "$o" == red-partial* ]]; then echo "$o ${p#block }"; else echo "red-partial ${p#block }"; fi;;
+    "hold "*) if [[ "$o" == green* ]]; then echo "pending ${o#green } ${p#hold }"; else echo "$o ${p#hold }"; fi;;
+    *) if [[ "$o" == red-partial* ]]; then echo "$o prov-read-error"; else echo "unknown read-error"; fi;;   # red-partial stays RED
+  esac; }
 cistate(){ # → "green N" | "red …" | "red-partial …" | "unknown …"  (waits up to CI_WATCH_SECS for CI to be complete)
-  local S=$1 o i; for i in $(seq 1 $(( CI_WATCH_SECS / 20 ))); do o=$(ci_once "$S"); [[ "$o" == green* || "$o" == "red "* ]] && break; sleep 20; done
-  o=$(ci_once "$S"); case "$o" in pending*) o="unknown ${o#pending }";; esac
+  # v2.4: $2 = main → each read is ci_main (provenance); PR CI (no $2) stays ci_once
+  local S=$1 f=ci_once o i; [ "${2:-}" = main ] && f=ci_main
+  for i in $(seq 1 $(( CI_WATCH_SECS / 20 ))); do o=$($f "$S"); [[ "$o" == green* || "$o" == "red "* ]] && break; sleep 20; done
+  o=$($f "$S"); case "$o" in pending*) o="unknown ${o#pending }";; esac
   echo "$o"; }
 # ---- v2.0 main-CI gate helpers ----
 main_head(){ local s; s=$(g repos/$R/git/ref/heads/v3/main --jq .object.sha) && [[ "$s" =~ ^[0-9a-f]{40}$ ]] && echo "$s"; }
@@ -211,7 +294,7 @@ mainci_records(){ local f ca ln; f=$(firstlines) || return 1
       echo "$(epoch "$ca") $(awk '{print $3, $4}' <<<"$ln")"; done
     [ -f "$BASE/mainci.log" ] && grep -E '^[0-9]+ [0-9a-f]{40} (green|RED|unknown)( |$)' "$BASE/mainci.log" | awk '{print $1, $2, $3}'
   } | sort -s -n -k1,1; return 0; }
-main_red(){ # $1 v3/main head, $2 its ci_once state → rc 0 RED (prints why), 1 not red, 2 #414 unreadable
+main_red(){ # $1 v3/main head, $2 its ci_main state (v2.4) → rc 0 RED (prints why), 1 not red, 2 #414 unreadable
   local mh=$1 st=$2 recs last lr
   [[ "$st" == red* ]] && { echo "v3/main ${mh:0:7} CI $st (GitHub check-runs)"; return 0; }
   recs=$(mainci_records) || return 2
@@ -222,7 +305,7 @@ main_red(){ # $1 v3/main head, $2 its ci_once state → rc 0 RED (prints why), 1
     echo "MAINCI record: $(awk '{print substr($2,1,7)}' <<<"$lr") RED and v3/main ${mh:0:7} is not green yet ($st)"; return 0; fi
   return 1; }
 watch_main(){ # $1 sha → waits for its CI, records it locally and on #414; rc 0 green, 9 RED, 10 unknown, 11 post failed
-  local s=$1 r st det; r=$(cistate "$s"); case "$r" in green*) st=green;; red*) st=RED;; *) st=unknown;; esac; det=${r#* }
+  local s=$1 r st det; r=$(cistate "$s" main); case "$r" in green*) st=green;; red*) st=RED;; *) st=unknown;; esac; det=${r#* }
   mkdir -p "$BASE"; echo "$(now) $s $st $det" >> "$BASE/mainci.log"
   log "main CI on ${s:0:7}: $r"
   [ "$st" = RED ] && log "MAIN RED — stop all merges (M-5); re-run once only a job that failed on a GitHub/runner error, then: $0 watch $s"
@@ -237,13 +320,13 @@ upd(){ # $1 head → update-branch; sets NEWH; rc 1 if the head did not move or 
 
 # ---- watch subcommand (v2.0) ----
 if [ "${1:-}" = watch ]; then
-  { [ $# -eq 2 ] && [[ "$2" =~ ^[0-9a-f]{40}$ ]]; } || { echo "usage: SESSION_TAG=23A|23B $0 watch <full 40-hex sha>"; rm -rf "$TMP"; exit 2; }
+  { [ $# -eq 2 ] && [[ "$2" =~ ^[0-9a-f]{40}$ ]]; } || { echo "usage: SESSION_TAG=23A|23B|23C $0 watch <full 40-hex sha>"; rm -rf "$TMP"; exit 2; }
   watch_main "$2"; rc=$?; rm -rf "$TMP"; exit $rc
 fi
 
 # ---- prepare subcommand (v2.0): no claim, no #414 read or post, no un-draft, no gate ----
 if [ "${1:-}" = prepare ]; then
-  { [ $# -eq 3 ] && [[ "$2" =~ ^[0-9]+$ ]] && [[ "$3" =~ ^[0-9a-f]{40}$ ]]; } || { echo "usage: SESSION_TAG=23A|23B $0 prepare <pr> <reviewed_sha_full>"; rm -rf "$TMP"; exit 2; }
+  { [ $# -eq 3 ] && [[ "$2" =~ ^[0-9]+$ ]] && [[ "$3" =~ ^[0-9a-f]{40}$ ]]; } || { echo "usage: SESSION_TAG=23A|23B|23C $0 prepare <pr> <reviewed_sha_full>"; rm -rf "$TMP"; exit 2; }
   P=$2; RS=$3
   PM=${MERGE_MODE-$DEFAULT_MERGE_MODE}; [[ "$PM" =~ ^(rest|queue)$ ]] || { echo "MERGE_MODE must be rest or queue"; rm -rf "$TMP"; exit 2; }   # v2.3
   if [ "$PM" = queue ]; then mq_rule; rc=$?; [ $rc -eq 0 ] || { rm -rf "$TMP"; exit $rc; }; fi   # v2.3 R1 (fable B2)
@@ -316,10 +399,10 @@ other_live(){ # prints the first live CLAIM/DEPLOY of another session, if any
   local -A rel=() relany=(); local subj
   while IFS= read -r x; do [ -z "$x" ] && continue; ca=${x%%|*}; ln=${x#*|}; who=$(awk '{print $2}' <<<"$ln"); subj=$(awk '{print $3}' <<<"$ln")
     [[ "$ln" == "RELEASE DEPLOY "* ]] && { who=$subj; subj=deploy; }   # Jon's form: "RELEASE DEPLOY Jon <sha> …"
-    [[ "$who" =~ ^([0-9]{2}[AB]|Jon)$ ]] || continue   # a RELEASE without a session tag releases nothing
+    [[ "$who" =~ ^([0-9]{2}[ABC]|Jon)$ ]] || continue   # a RELEASE without a session tag releases nothing
     case "$ln" in RELEASE*) rel["$who $subj"]=$(epoch "$ca"); relany[$who]=$(epoch "$ca");; esac; done <<<"$lines"
   while IFS= read -r x; do [ -z "$x" ] && continue; ca=${x%%|*}; ln=${x#*|}; who=$(awk '{print $2}' <<<"$ln"); subj=$(awk '{print $3}' <<<"$ln")
-    [[ "$who" =~ ^([0-9]{2}[AB]|Jon)$ ]] || { who="?"; subj="?"; }   # untagged lines count as another session's
+    [[ "$who" =~ ^([0-9]{2}[ABC]|Jon)$ ]] || { who="?"; subj="?"; }   # untagged lines count as another session's
     case "$ln" in CLAIM*|DEPLOY*) [ "$who" = "$ME" ] && continue
       [[ "$ln" == DEPLOY* ]] && [ "$WORKER" = 0 ] && continue   # v2.3 R4: a posted DEPLOY refuses only a worker-class PR
       # a CLAIM ends with that session's RELEASE of the same subject (#pr); a DEPLOY with any later RELEASE of that session
@@ -372,7 +455,7 @@ queue_check(){ local t w u rc o ne nu
   o=$(other_live); rc=$?; [ $rc -eq 2 ] && { PAGES_OK=0; QWHY="#414 unreadable while queued"; return 11; }   # v2.2.2 (R2 fable B2)
   [ $rc -eq 0 ] && { PAGES_OK=0; QWHY="another CLAIM/DEPLOY is live while queued: $o"; return 3; }
   QMH=$(main_head) || { PAGES_OK=0; QWHY="v3/main head unreadable while queued"; return 11; }
-  o=$(main_red "$QMH" "$(ci_once "$QMH")"); rc=$?; PAGES_OK=0
+  o=$(main_red "$QMH" "$(ci_main "$QMH")"); rc=$?; PAGES_OK=0
   [ $rc -eq 2 ] && { QWHY="#414 unreadable while queued"; return 11; }
   if [ $rc -eq 0 ] && [ "${REDFIX:-}" != "$QMH" ]; then log "MAIN RED — stop all merges (M-5): $o"; QWHY="v3/main ${QMH:0:7} RED while queued"; return 15; fi
   if [ "$t" -ge $(( UE - 120 )) ] && [ "$UE" -lt $(( QEND + 60 )) ]; then   # no other live CLAIM/DEPLOY: checked above
@@ -433,7 +516,7 @@ why=$(protocol_block) && { log "protocol: $why"; exit 3; }
 if [ -n "${REDFIX:-}" ]; then T=$(g repos/$R/pulls/$P --jq .title) || { log "#$P title unreadable"; exit 11; }
   [[ "$T" == "Revert "* || "$T" == "fix(main-red)"* ]] || { log "REDFIX refused: #$P title must start with \"Revert \" or \"fix(main-red)\" (is: $T)"; exit 15; }; fi
 MH=$(main_head) || { log "v3/main head unreadable"; exit 11; }
-MS=$(ci_once "$MH"); why=$(main_red "$MH" "$MS"); rc=$?
+MS=$(ci_main "$MH"); why=$(main_red "$MH" "$MS"); rc=$?
 [ $rc -eq 2 ] && { log "cannot read #414"; exit 11; }
 if [ $rc -eq 0 ]; then
   if [ "${REDFIX:-}" = "$MH" ]; then log "REDFIX: $why — waived for this fix/revert PR only (M-5)"
@@ -462,7 +545,7 @@ UE=$(epoch "${U/Z/:00Z}"); n=$(( (UE - 300 - $(now)) / 20 )); cap=$(( ${BASE_WAI
 MS="unknown not-read"
 for i in $(seq 0 $n); do [ "$i" -gt 0 ] && sleep 20
   MH2=$(main_head) || { MS="unknown head-unreadable"; continue; }; MH=$MH2
-  MS=$(ci_once "$MH"); [[ "$MS" == green* || "$MS" == "red "* ]] && break
+  MS=$(ci_main "$MH"); [[ "$MS" == green* || "$MS" == "red "* ]] && break
   [[ "$MS" == red-partial* ]] && [ "${REDFIX:-}" != "$MH" ] && break; done   # REDFIX: a red head must be COMPLETE before it is waived
 case "$MS" in
   red-partial*) if [ "${REDFIX:-}" = "$MH" ]; then fin "not merged (v3/main ${MH:0:7} CI not complete for REDFIX: $MS)"; exit 14; fi

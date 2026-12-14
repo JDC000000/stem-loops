@@ -209,7 +209,8 @@ const STUBS = {
   `),
   db: dataUrl(`
     export const db = {
-      query: async () => ({ rows: [{ id: 'row-ok' }], rowCount: 1 }),
+      // #645: the pre-admission jobId lookup finds no existing job.
+      query: async (text) => (/^\\s*SELECT user_id, status FROM jobs WHERE id = \\$1/.test(text) ? { rows: [], rowCount: 0 } : { rows: [{ id: 'row-ok' }], rowCount: 1 }),
       tx: async (fn) => fn({ query: async () => ({ rows: [{ id: 'row-ok' }], rowCount: 1 }) }),
     };
   `),

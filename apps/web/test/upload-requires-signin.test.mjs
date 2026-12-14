@@ -10,7 +10,7 @@
 //
 // Instrument: the REAL ToolForm in happy-dom with an injected fetch (as toolform-picked-busy).
 import { test } from 'node:test';
-import assert from 'node:assert/strict';
+import assert from './helpers/dom-assert.mjs';
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -138,7 +138,7 @@ test('signed out (no session cookie): nothing is sent; the sign-in prompt shows,
   assert.equal(r.href, auth.UPLOAD_SIGN_IN_HREF);
   assert.equal(r.focused, 'upload-sign-in', 'focus moves to the Sign in link (F19)');
   assert.equal(r.stagesHidden, true, 'no progress steps for an upload that never started');
-  assert.equal(r.cta, 'Separate and play');
+  assert.equal(r.cta, 'Play along');
   assert.equal(r.picked, 'song.mp3', 'the pick stays on screen');
 });
 

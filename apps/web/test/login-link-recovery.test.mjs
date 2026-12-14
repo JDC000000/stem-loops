@@ -9,7 +9,7 @@
 //       behind hCaptcha, through POST /api/auth/resend-confirmation.
 
 import { test } from 'node:test';
-import assert from 'node:assert/strict';
+import assert from './helpers/dom-assert.mjs';
 import { withDom } from './helpers/dom.mjs';
 import { loadLoginForm, loadLoginFormComponent } from './helpers/render-login-form.mjs';
 import {
@@ -236,6 +236,7 @@ test('QW-7 resend posts email + token + return_to to the route and shows the no-
       assert.equal(calls[0].init.method, 'POST');
       assert.deepEqual(JSON.parse(calls[0].init.body), { email: 'new@example.com', hcaptcha_token: 'tok-1', return_to: '/jobs/abc' });
       assert.ok(dom.findAll('[role="status"]').some((n) => n.textContent === RESEND_CONFIRMATION_SENT));
+      assert.deepEqual(dom.findAll('[role="alert"]').map((n) => n.textContent), [], 'the not-confirmed error goes once the confirmation is resent');
       assert.equal(dom.find('[data-testid="login-resend"]'), null, 'the control goes once sent');
     });
   } finally {
@@ -265,6 +266,43 @@ test('QW-7 a 429 from the route shows its own line and keeps the control', async
       const again = dom.findAll('button').find((b) => b.textContent === RESEND_CONFIRMATION_LABEL);
       assert.ok(again, 'still offered');
       assert.equal(again.disabled, true, 'a fresh bot check is needed');
+    });
+  } finally {
+    globalThis.fetch = realFetch;
+    delete globalThis.__loginStub;
+    delete globalThis.__hcaptchaStub;
+    delete process.env.NEXT_PUBLIC_HCAPTCHA_SITE_KEY;
+  }
+});
+
+test('#931 resend confirmation is not posted when the browser refuses the email field; it is when it accepts', async () => {
+  globalThis.__loginStub = { password: async () => ({ data: null, error: NOT_CONFIRMED }) };
+  process.env.NEXT_PUBLIC_HCAPTCHA_SITE_KEY = 'site';
+  const widgets = [];
+  globalThis.__hcaptchaStub = (p) => widgets.push(p);
+  const realFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, init) => { calls.push({ url, init }); return { ok: true, status: 200, json: async () => ({ ok: true }) }; };
+  try {
+    await withDom(async (dom) => {
+      await signInUnconfirmed(dom);
+      await dom.act(async () => { widgets.at(-1).onVerify('tok-1'); });
+      const field = dom.find('input[type="email"]');
+      let accept = false; let asked = 0;
+      Object.defineProperty(field, 'reportValidity', { configurable: true, value: () => { asked += 1; return accept; } });
+      const resend = () => dom.findAll('button').find((b) => b.textContent === RESEND_CONFIRMATION_LABEL);
+      await dom.act(async () => { resend().click(); await tick(); });
+      await settle(dom);
+      assert.equal(asked, 1, 'the email field was never asked to validate');
+      assert.equal(calls.length, 0, 'a confirmation was requested for an address the browser refuses');
+      assert.ok(resend(), 'the resend control stays after a refusal');
+      assert.equal(resend().disabled, false);
+      accept = true;
+      await dom.act(async () => { resend().click(); await tick(); });
+      await settle(dom);
+      assert.equal(asked, 2);
+      assert.equal(calls.length, 1);
+      assert.equal(JSON.parse(calls[0].init.body).email, 'new@example.com');
     });
   } finally {
     globalThis.fetch = realFetch;

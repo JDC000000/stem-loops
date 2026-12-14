@@ -13,7 +13,7 @@
 //      feedback item, signed in or out), and /help carries the feedback link (rendered).
 
 import { test } from 'node:test';
-import assert from 'node:assert/strict';
+import assert from './helpers/dom-assert.mjs';
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -364,6 +364,43 @@ test('signout: CSRF — cross-origin, null, missing Origin or Host are refused a
 
 // ── 2. The component ─────────────────────────────────────────────────────────
 
+// #801: account state beyond edits/link/history — the library's Recent order (lib/library.ts
+// LAST_OPENED_KEY) and custom part names, one key per job (lib/play/part-names.ts
+// PART_NAMES_KEY_PREFIX). Bystanders: near-miss names that are NOT those keys must survive.
+const ACCOUNT_KEYS_801 = [
+  ['sl-last-opened', '{"11111111-1111-1111-1111-111111111111":1}'],
+  ['sl.play.partNames.v1:job-a', '{"0":"Verse"}'],
+  ['sl.play.partNames.v1:job-b', '{"12000":"Solo"}'],
+  ['sl.play.partNames.v1:job-c', '{"0":"Intro"}'],
+  // #889: per-song speed/transpose, link in-flight marks and the claim token.
+  ['sl.play.speed.v1.job-a', '0.75'],
+  ['sl.play.speed.v1.job-b', '0.9'],
+  ['sl.play.transpose.v1.job-a', '2'],
+  ['sl.play.transpose.v1.job-b', '-1'],
+  ['sl.linkStart:https://www.youtube.com/watch?v=aaaaaaaaaaa', '1700000000000'],
+  ['sl.linkStart:https://www.youtube.com/watch?v=bbbbbbbbbbb', '1700000000001'],
+  ['sl.pendingLink.claim', 'tok@1700000000000'],
+];
+const BYSTANDERS_801 = [
+  ['sl.theme', 'dark'],
+  ['sl-last-opened-x', '1'],
+  ['sl.play.partNames.v1', '1'],
+  ['x:sl.play.partNames.v1:job-a', '1'],
+  // RETRO861 N1: keys match case-sensitively; a case-variant of either key is not ours.
+  ['SL.PLAY.PARTNAMES.V1:job-a', '1'],
+  ['SL-LAST-OPENED', '1'],
+  // #889: near-misses of the new prefixes (no trailing separator, wrong version, case, other prefix).
+  ['sl.play.speed.v1', '1'],
+  ['sl.play.speed.v2.job-a', '1'],
+  ['SL.PLAY.SPEED.V1.job-a', '1'],
+  ['sl.play.transpose.v1', '1'],
+  ['x.sl.play.transpose.v1.job-a', '1'],
+  ['SL.LINKSTART:https://www.youtube.com/watch?v=aaaaaaaaaaa', '1'],
+  ['x:sl.linkStart:u', '1'],
+  ['sl.pendingLink.claim2', '1'],
+  ['sl.pendingLinkX', '1'],
+];
+
 async function renderActions() {
   const [url] = compile(['components/AccountActions.tsx']);
   const mod = await import(`${url}?${Math.random()}`);
@@ -405,7 +442,8 @@ test('AccountActions: submitting clears this browser\'s buffered edits, pending 
     ['stem-loops-chord-edit-buffer:u1', '[{"x":1}]'],
     ['sl.pendingLink', '{}'],
     ['stem-loops-history', '[{"id":"x","at":1}]'],
-    ['sl.theme', 'dark'],
+    ...ACCOUNT_KEYS_801,
+    ...BYSTANDERS_801,
   ]);
   const localStorage = {
     get length() { return store.size; },
@@ -421,7 +459,157 @@ test('AccountActions: submitting clears this browser\'s buffered edits, pending 
   } finally {
     if (prev === undefined) delete globalThis.window; else globalThis.window = prev;
   }
-  assert.deepEqual([...store.keys()], ['sl.theme'], 'buffered edits, the pending link or the browser history (#486) survived sign-out');
+  assert.deepEqual([...store.keys()], BYSTANDERS_801.map(([k]) => k), 'buffered edits, the pending link, the browser history (#486), last-opened or part names (#801) survived sign-out, or a bystander was removed');
+});
+
+test('AccountActions (#801): one blocked step does not skip the next — part names are cleared when last-opened cannot be', async () => {
+  const { mod } = await renderActions();
+  const store = new Map([...ACCOUNT_KEYS_801, ...BYSTANDERS_801]);
+  const localStorage = {
+    get length() { return store.size; },
+    key: (i) => [...store.keys()][i] ?? null,
+    getItem: (k) => store.get(k) ?? null,
+    setItem: (k, v) => store.set(k, String(v)),
+    removeItem: (k) => {
+      if (k === 'sl-last-opened') throw new Error('blocked');
+      store.delete(k);
+    },
+  };
+  const prev = globalThis.window;
+  globalThis.window = { localStorage };
+  try {
+    assert.doesNotThrow(() => mod.forgetLocalUserState());
+  } finally {
+    if (prev === undefined) delete globalThis.window; else globalThis.window = prev;
+  }
+  assert.deepEqual([...store.keys()], ['sl-last-opened', ...BYSTANDERS_801.map(([k]) => k)]);
+});
+
+test('AccountActions (#801): one blocked step does not skip the next — last-opened is cleared when the part-names scan cannot run', async () => {
+  const { mod } = await renderActions();
+  const store = new Map([...ACCOUNT_KEYS_801, ...BYSTANDERS_801]);
+  // key() throws (the scan fails) but removeItem works: the last-opened step must still run,
+  // whatever order the two steps run in.
+  const localStorage = {
+    get length() { return store.size; },
+    key: () => { throw new Error('blocked'); },
+    getItem: (k) => store.get(k) ?? null,
+    setItem: (k, v) => store.set(k, String(v)),
+    removeItem: (k) => store.delete(k),
+  };
+  const prev = globalThis.window;
+  globalThis.window = { localStorage };
+  try {
+    assert.doesNotThrow(() => mod.forgetLocalUserState());
+  } finally {
+    if (prev === undefined) delete globalThis.window; else globalThis.window = prev;
+  }
+  assert.equal(store.has('sl-last-opened'), false, 'a failed part-names scan skipped the last-opened clear');
+  assert.deepEqual([...store.keys()], [...ACCOUNT_KEYS_801.slice(1), ...BYSTANDERS_801].map(([k]) => k), 'part names cannot be found without key(); bystanders stay');
+});
+
+test('AccountActions (#889): the claim token cannot be removed - speed/transpose keys still clear and bystanders stay (step independence)', async () => {
+  const { mod } = await renderActions();
+  const store = new Map([...ACCOUNT_KEYS_801, ...BYSTANDERS_801]);
+  const localStorage = {
+    get length() { return store.size; },
+    key: (i) => [...store.keys()][i] ?? null,
+    getItem: (k) => store.get(k) ?? null,
+    setItem: (k, v) => store.set(k, String(v)),
+    removeItem: (k) => {
+      if (k === 'sl.pendingLink.claim') throw new Error('blocked');
+      store.delete(k);
+    },
+  };
+  const prev = globalThis.window;
+  globalThis.window = { localStorage };
+  try {
+    assert.doesNotThrow(() => mod.forgetLocalUserState());
+  } finally {
+    if (prev === undefined) delete globalThis.window; else globalThis.window = prev;
+  }
+  const left = [...store.keys()];
+  assert.equal(left.some((k) => k.startsWith('sl.play.speed.v1.') || k.startsWith('sl.play.transpose.v1.')), false, 'a blocked claim-token removal skipped the per-song step');
+  for (const [k] of BYSTANDERS_801) assert.ok(left.includes(k), `bystander ${k} was removed`);
+});
+
+test('AccountActions (#801): a part-name key that is LAST in storage is cleared (browsers do not promise key order)', async () => {
+  const { mod } = await renderActions();
+  const cases = [
+    // part-name keys only: the last index is a part-name key
+    [ACCOUNT_KEYS_801.slice(1), []],
+    // a part-name key appended after the bystanders
+    [[...ACCOUNT_KEYS_801, ...BYSTANDERS_801, ['sl.play.partNames.v1:job-z', '{"0":"Outro"}']], BYSTANDERS_801.map(([k]) => k)],
+    // #889: an in-flight mark, then a per-song key, as the LAST key
+    [[...ACCOUNT_KEYS_801, ...BYSTANDERS_801, ['sl.linkStart:https://www.youtube.com/watch?v=ccccccccccc', '1']], BYSTANDERS_801.map(([k]) => k)],
+    [[...ACCOUNT_KEYS_801, ...BYSTANDERS_801, ['sl.play.speed.v1.job-z', '0.5']], BYSTANDERS_801.map(([k]) => k)],
+    [[...ACCOUNT_KEYS_801, ...BYSTANDERS_801, ['sl.play.transpose.v1.job-z', '3']], BYSTANDERS_801.map(([k]) => k)],
+    // #889: a new-prefix key as the FIRST key (a scan that starts at index 1 would skip it), and the claim token alone
+    [[['sl.play.transpose.v1.job-z', '3'], ['sl.theme', 'dark']], ['sl.theme']],
+    [[['sl.play.speed.v1.job-z', '0.5'], ['sl.theme', 'dark']], ['sl.theme']],
+    [[['sl.linkStart:https://www.youtube.com/watch?v=ddddddddddd', '1'], ['sl.theme', 'dark']], ['sl.theme']],
+    [[['sl.pendingLink.claim', 'tok@1']], []],
+    // each new-prefix key as the ONLY key in storage (first and last at once)
+    [[['sl.play.speed.v1.job-z', '0.5']], []],
+    [[['sl.play.transpose.v1.job-z', '3']], []],
+    [[['sl.linkStart:https://www.youtube.com/watch?v=ddddddddddd', '1']], []],
+    // an unbroken run of matching keys at the very start and at the very end (an index-shift or off-by-one skips one)
+    [[...ACCOUNT_KEYS_801.slice(4), ...BYSTANDERS_801], BYSTANDERS_801.map(([k]) => k)],
+    [[...BYSTANDERS_801, ...ACCOUNT_KEYS_801.slice(4)], BYSTANDERS_801.map(([k]) => k)],
+  ];
+  for (const [entries, expected] of cases) {
+    const store = new Map(entries);
+    const localStorage = {
+      get length() { return store.size; },
+      key: (i) => [...store.keys()][i] ?? null,
+      getItem: (k) => store.get(k) ?? null,
+      setItem: (k, v) => store.set(k, String(v)),
+      removeItem: (k) => store.delete(k),
+    };
+    const prev = globalThis.window;
+    globalThis.window = { localStorage };
+    try {
+      mod.forgetLocalUserState();
+    } finally {
+      if (prev === undefined) delete globalThis.window; else globalThis.window = prev;
+    }
+    assert.deepEqual([...store.keys()], expected, 'the last part-name key in storage survived sign-out');
+  }
+});
+
+test('AccountActions (#889): a key() that returns null for a listed index does not stop the scans (later keys still clear)', async () => {
+  const { mod } = await renderActions();
+  const keys = ['sl.theme', null, 'sl.linkStart:https://www.youtube.com/watch?v=ddddddddddd', null, 'sl.play.speed.v1.job-z', 'sl.play.transpose.v1.job-z', 'sl.pendingLink.claim', 'sl.keep'];
+  const live = new Set(keys.filter((k) => k !== null));
+  const localStorage = {
+    get length() { return keys.length; },
+    key: (i) => keys[i] ?? null,
+    getItem: (k) => (live.has(k) ? '1' : null),
+    setItem: () => {},
+    removeItem: (k) => { live.delete(k); const i = keys.indexOf(k); if (i >= 0) keys[i] = null; },
+  };
+  const prev = globalThis.window;
+  globalThis.window = { localStorage };
+  try {
+    mod.forgetLocalUserState();
+  } finally {
+    if (prev === undefined) delete globalThis.window; else globalThis.window = prev;
+  }
+  assert.deepEqual([...live].sort(), ['sl.keep', 'sl.theme']);
+});
+
+test('AccountActions (#801): storage that throws on every access is non-fatal', async () => {
+  const { mod } = await renderActions();
+  const boom = () => { throw new Error('blocked'); };
+  const prev = globalThis.window;
+  globalThis.window = { get localStorage() { throw new Error('SecurityError'); } };
+  try {
+    assert.doesNotThrow(() => mod.forgetLocalUserState());
+    globalThis.window = { localStorage: { get length() { return boom(); }, key: boom, getItem: boom, setItem: boom, removeItem: boom } };
+    assert.doesNotThrow(() => mod.forgetLocalUserState());
+  } finally {
+    if (prev === undefined) delete globalThis.window; else globalThis.window = prev;
+  }
 });
 
 test('AccountActions: the Sign out form runs forgetLocalUserState on submit (the M3 clear is wired)', async () => {
@@ -479,6 +667,7 @@ const DEL_KEYS = [
   ['stem-loops-chord-edit-buffer:u1', '[{"x":1}]'],
   ['sl.pendingLink', '{}'],
   ['stem-loops-history', '[{"id":"x","at":1}]'],
+  ...ACCOUNT_KEYS_801,
 ];
 
 /** Mount the form, type the email, submit. Resolves with what the page did. */
@@ -494,7 +683,7 @@ async function deleteViaForm({ status = 204, fetchThrows = false, removeItemThro
     const realFetch = globalThis.fetch;
     try {
       const store = dom.window.localStorage;
-      for (const [k, v] of [...DEL_KEYS, ['sl.theme', 'dark']]) store.setItem(k, v);
+      for (const [k, v] of [...DEL_KEYS, ...BYSTANDERS_801]) store.setItem(k, v);
       if (removeItemThrows) store.removeItem = () => { throw new Error('blocked'); };
       dom.window.location.assign = (to) => out.assigned.push(to);
       globalThis.fetch = async (u, init) => {
@@ -517,10 +706,10 @@ async function deleteViaForm({ status = 204, fetchThrows = false, removeItemThro
   return out;
 }
 
-test('DeleteAccountForm (#659): a 204 clears buffered edits, the pending link and the song history, keeps bystanders, then goes home', async () => {
+test('DeleteAccountForm (#659, #801): a 204 clears buffered edits, the pending link, the song history, last-opened and part names, keeps bystanders, then goes home', async () => {
   const r = await deleteViaForm();
   assert.deepEqual(r.fetches, [['/api/users/me', 'DELETE', JSON.stringify({ confirm_email: DEL_EMAIL })]]);
-  assert.deepEqual(r.remaining, ['sl.theme'], 'history (#659), buffered edits or the pending link survived deletion');
+  assert.deepEqual(r.remaining, BYSTANDERS_801.map(([k]) => k).sort(), 'history (#659), buffered edits, the pending link, last-opened or part names (#801) survived deletion, or a bystander was removed');
   assert.deepEqual(r.signOut, [{ scope: 'local' }]);
   assert.deepEqual(r.assigned, ['/?flash=account_deleted']);
   assert.equal(r.alert, null);
@@ -529,7 +718,7 @@ test('DeleteAccountForm (#659): a 204 clears buffered edits, the pending link an
 test('DeleteAccountForm (#659): a non-204 answer clears NOTHING and shows the server message; no sign-out, no redirect', async () => {
   for (const status of [400, 409, 500, 502]) {
     const r = await deleteViaForm({ status });
-    assert.deepEqual(r.remaining, ['sl.theme', ...DEL_KEYS.map(([k]) => k)].sort(), `${status}: local state was cleared for an account that still exists`);
+    assert.deepEqual(r.remaining, [...BYSTANDERS_801, ...DEL_KEYS].map(([k]) => k).sort(), `${status}: local state was cleared for an account that still exists`);
     assert.equal(r.alert, 'Nope', String(status));
     assert.deepEqual(r.signOut, [], String(status));
     assert.deepEqual(r.assigned, [], String(status));
@@ -538,7 +727,7 @@ test('DeleteAccountForm (#659): a non-204 answer clears NOTHING and shows the se
 
 test('DeleteAccountForm (#659): a network failure clears nothing and offers a retry', async () => {
   const r = await deleteViaForm({ fetchThrows: true });
-  assert.deepEqual(r.remaining, ['sl.theme', ...DEL_KEYS.map(([k]) => k)].sort());
+  assert.deepEqual(r.remaining, [...BYSTANDERS_801, ...DEL_KEYS].map(([k]) => k).sort());
   assert.match(r.alert, /couldn't delete your account/);
   assert.deepEqual(r.assigned, []);
 });
@@ -557,4 +746,20 @@ test('DeleteAccountForm (#659): it uses the shared forgetLocalUserState, the one
   assert.ok(form.includes(lib) && actions.includes(lib), 'both must import the same module');
   assert.match(form, /\bforgetLocalUserState\(\)/);
   assert.doesNotMatch(form, /clearBufferedEdits|clearPendingLink/, 'a partial clear crept back into the delete form');
+});
+
+// #889: forget-local-state duplicates the per-song key prefixes (it must not import the audio
+// engine); pin them to the originals so a rename there cannot silently leave keys behind.
+test('forget-local-state (#889): the duplicated per-job prefixes equal the originals', () => {
+  const read = (f) => readFileSync(join(WEB, f), 'utf8');
+  const speed = read('src/lib/play/stretch.ts').match(/export const SPEED_KEY_PREFIX = '([^']+)'/)?.[1];
+  const transpose = read('src/lib/play/transpose.ts').match(/export const TRANSPOSE_KEY_PREFIX = '([^']+)'/)?.[1];
+  const inFlight = read('src/lib/pending-link.ts').match(/export const IN_FLIGHT_PREFIX = '([^']+)'/)?.[1];
+  const claim = read('src/lib/pending-link.ts').match(/export const CLAIM_KEY = `\$\{PENDING_LINK_KEY\}(\.claim)`/)?.[1];
+  const dup = read('src/lib/forget-local-state.ts').match(/PER_JOB_PLAY_KEY_PREFIXES = \[([^\]]*)\]/)?.[1];
+  assert.ok(speed && transpose && inFlight && claim && dup, 'a constant moved: update this pin');
+  assert.deepEqual([...dup.matchAll(/'([^']+)'/g)].map((m) => m[1]), [speed, transpose]);
+  assert.equal(inFlight, 'sl.linkStart:');
+  assert.equal(claim, '.claim');
+  assert.ok(ACCOUNT_KEYS_801.some(([k]) => k.startsWith(speed)) && ACCOUNT_KEYS_801.some(([k]) => k.startsWith(transpose)));
 });

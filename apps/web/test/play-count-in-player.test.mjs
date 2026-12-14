@@ -11,7 +11,7 @@
 //   - F5 + stretch: at 75% the count runs at the slowed tempo AND play() is
 //     called early by the engine's stretch latency on top of the route latency.
 import { test } from 'node:test';
-import assert from 'node:assert/strict';
+import assert from './helpers/dom-assert.mjs';
 
 import { buildModuleGraph } from './helpers/module-graph.mjs';
 import { withDom } from './helpers/dom.mjs';
@@ -36,7 +36,7 @@ const graph = buildModuleGraph({
       export function zeroSourceReason() { return null; }`,
     // The phone: the <audio> output route is taken.
     'lib/play/device-support.ts': `
-      export const LIGHT_AUDIO_NOTE = 'Lighter audio on this device.';
+      export const LIGHT_AUDIO_NOTE = 'Lower audio quality here.';
       export function readDeviceSignals() { return {}; }
       export function playbackProfile() { return { backgroundOutput: true, decodeSampleRate: 24000, reason: 'mobile' }; }`,
     'lib/play/background-audio.ts': `

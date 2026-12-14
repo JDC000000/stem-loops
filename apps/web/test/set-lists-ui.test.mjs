@@ -8,7 +8,7 @@
 // AC 3: the delete confirm says deleting a list never deletes songs.
 // AC 6: the Demo set, signed out, read-only, with "Unavailable" rows.
 import { test } from 'node:test';
-import assert from 'node:assert/strict';
+import assert from './helpers/dom-assert.mjs';
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';

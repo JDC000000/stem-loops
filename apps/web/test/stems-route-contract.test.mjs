@@ -743,6 +743,18 @@ test('#494-1: encode_failed, owner job with an UNCLAIMED debit row → free_repa
   assert.match(reads[0][1], /d\.job_id = \$1::uuid AND d\.user_id = \$2::uuid AND d\.restored_at IS NULL/);
 });
 
+// #643: uploads record a debit too, but an upload cannot be re-pasted, so the read must only ever
+// answer true for a LINK job (else an upload's encode failure promises a free retry that does not
+// exist). Pinned on the statement the route sends; the predicate was checked on Postgres 16.
+test('#643: the free re-paste read joins jobs and answers only for link (youtube) jobs', async () => {
+  const mod = await loadRoute({ keys: SIX.map(DL), userId: OWNER, debit: { free: true } });
+  await call(mod);
+  const [read] = debitReads();
+  const sql = read[1].replace(/\s+/g, ' ');
+  assert.match(sql, /FROM public\.job_allowance_debits d JOIN jobs j ON j\.id = d\.job_id WHERE /);
+  assert.match(sql, /AND j\.input_kind = 'youtube'\) AS free$/);
+});
+
 test('#494-1: encode_failed but the row is claimed / absent (a free re-paste that failed) → false', async () => {
   const mod = await loadRoute({ keys: SIX.map(DL), userId: OWNER, debit: { free: false } });
   const res = await call(mod);

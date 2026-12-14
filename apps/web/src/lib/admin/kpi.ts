@@ -82,6 +82,9 @@ export type PracticeSource = (now: Date) => Promise<number | null>;
  */
 export const pendingPracticeSource: PracticeSource = async () => null;
 
+/** Allowance debits of one input kind: the 24 h and 7 d counts and how many were restored (7 d). */
+export type DebitSplit = { debits24h: number; debits7d: number; restored7d: number };
+
 export type Kpis = {
   now: string;
   users: { total: number; new24h: number; new7d: number };
@@ -102,6 +105,12 @@ export type Kpis = {
     debits7d: number;
     trialDebits7d: number;
     restored7d: number;
+    /**
+     * The same three figures split by INPUT KIND (jobs.input_kind via job_id; same link/file
+     * vocabulary as the songs table). Each pair sums to the total above. The plan split waits
+     * for a plan_code column on job_allowance_debits (#915).
+     */
+    debitsBySource: Record<Source, DebitSplit>;
     klangio: { cycleStart: string; count: number }[];
     plans: { code: string; liveSubscriptions: number }[];
   };
@@ -205,14 +214,29 @@ SELECT
   (SELECT count(*) FROM public.chord_edits
     WHERE created_at > $1::timestamptz - interval '7 days' AND created_at <= $1::timestamptz)::int AS chord_edits_7d`;
 
+/**
+ * Totals (count(*) and the two FILTERs: unchanged) plus the same three counts per input kind.
+ * jobs.input_kind comes from a LEFT JOIN on job_id (a PRIMARY KEY, so one row per debit and the
+ * totals cannot change); like SONGS_SQL, anything that is not 'upload' counts as a link.
+ */
 export const DEBITS_SQL = `
 SELECT
-  count(*) FILTER (WHERE created_at > $1::timestamptz - interval '24 hours')::int AS debits24h,
+  count(*) FILTER (WHERE d.created_at > $1::timestamptz - interval '24 hours')::int AS debits24h,
   count(*)::int AS debits7d,
-  count(*) FILTER (WHERE trial_song)::int AS trial7d,
-  count(*) FILTER (WHERE restored_at IS NOT NULL)::int AS restored7d
-FROM public.job_allowance_debits
-WHERE created_at > $1::timestamptz - interval '7 days' AND created_at <= $1::timestamptz`;
+  count(*) FILTER (WHERE d.trial_song)::int AS trial7d,
+  count(*) FILTER (WHERE d.restored_at IS NOT NULL)::int AS restored7d,
+  count(*) FILTER (WHERE j.input_kind IS DISTINCT FROM 'upload'
+    AND d.created_at > $1::timestamptz - interval '24 hours')::int AS link24h,
+  count(*) FILTER (WHERE j.input_kind IS DISTINCT FROM 'upload')::int AS link7d,
+  count(*) FILTER (WHERE j.input_kind IS DISTINCT FROM 'upload'
+    AND d.restored_at IS NOT NULL)::int AS link_restored7d,
+  count(*) FILTER (WHERE j.input_kind = 'upload'
+    AND d.created_at > $1::timestamptz - interval '24 hours')::int AS file24h,
+  count(*) FILTER (WHERE j.input_kind = 'upload')::int AS file7d,
+  count(*) FILTER (WHERE j.input_kind = 'upload' AND d.restored_at IS NOT NULL)::int AS file_restored7d
+FROM public.job_allowance_debits d
+LEFT JOIN public.jobs j ON j.id = d.job_id
+WHERE d.created_at > $1::timestamptz - interval '7 days' AND d.created_at <= $1::timestamptz`;
 
 /** The three most recent Klangio cycles (cycle_start is a date; no user data in the table). */
 export const KLANGIO_SQL = `
@@ -344,6 +368,10 @@ export async function loadKpis(
       debits7d: debits.debits7d,
       trialDebits7d: debits.trial7d,
       restored7d: debits.restored7d,
+      debitsBySource: {
+        link: { debits24h: debits.link24h, debits7d: debits.link7d, restored7d: debits.link_restored7d },
+        file: { debits24h: debits.file24h, debits7d: debits.file7d, restored7d: debits.file_restored7d },
+      },
       klangio: klangio.map((r: any) => ({ cycleStart: r.cycle_start, count: r.count })),
       plans: plans.map((r: any) => ({ code: r.code, liveSubscriptions: r.live })),
     },

@@ -6,7 +6,7 @@
 // are ours). On drop the component sends the SAME request the Move buttons send: one PUT of the
 // whole order to /api/set-lists/:id/songs. Reduced motion: the row does not follow the pointer.
 import { test } from 'node:test';
-import assert from 'node:assert/strict';
+import assert from './helpers/dom-assert.mjs';
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';

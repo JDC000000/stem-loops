@@ -267,11 +267,43 @@ export function isPaidPlanCode(planCode: unknown): boolean {
  * Which retention note /history shows (27C S3, Jon 2026-12-13). Signed out: the signed-out
  * note. Signed in on Free: the Free note, unchanged. Signed in on a paid plan: no note (null);
  * Free's 24 h does not apply to them. `planCode` is the EFFECTIVE plan (`plan_code` of
- * GET /api/entitlements, the plan the gates enforce, as /account shows it). While it is
- * unknown (still loading, the read failed, or an unexpected value) the Free note stays: the
- * safe default, so the 24 h warning is never hidden from someone who may be on Free.
+ * GET /api/entitlements, the plan the gates enforce, as /account shows it). An unknown plan
+ * (the read failed, or an unexpected value) gets the Free note: the safe default, so the 24 h
+ * warning is never hidden from someone who may be on Free. While the plan read is still
+ * PENDING, /history shows no note at all (historyRetentionNote below, PR-20).
  */
 export function libraryRetentionNote(signedIn: boolean, planCode: unknown): string | null {
   if (!signedIn) return LIBRARY_NOTE_SIGNED_OUT;
   return isPaidPlanCode(planCode) ? null : LIBRARY_NOTE_SIGNED_IN;
+}
+
+/** What /history knows of the library read (its `LibraryState` kinds). */
+export type LibraryReadKind = 'loading' | 'ok' | 'signed_out' | 'error';
+
+/**
+ * The plan read (GET /api/entitlements) as /history holds it: `pending` until it answers;
+ * `known` with a 2xx body's string `plan_code`; `failed` for a non-2xx answer, a body with no
+ * string `plan_code`, or a thrown fetch.
+ */
+export type PlanRead = { kind: 'pending' } | { kind: 'known'; code: string } | { kind: 'failed' };
+
+/**
+ * The retention note /history shows NOW (PR-20, 28C; Fable R1 finding 4 on #925, Jon
+ * 2026-12-14). No note until the page knows which note is true, so a paid viewer never sees
+ * the Free note flash and then vanish (the painted rows jumped 56-76 px on phones):
+ *   - library read still loading (signed in or not is unknown): no note;
+ *   - signed out (no session cookie, 401) or the library read failed: the signed-out note,
+ *     unchanged (R1 #609: never signed-in copy without a signed-in read);
+ *   - signed in, plan read still pending: no note;
+ *   - signed in, plan known: libraryRetentionNote (pro/studio: none; anything else: Free note);
+ *   - signed in, plan read FAILED: the Free note. A paid viewer reading "On Free, audio is
+ *     deleted after 24 hours" (a true sentence about Free, and /account shows their plan) costs
+ *     less than a Free viewer losing audio with no warning; the 24 h warning is never hidden
+ *     from someone who may be on Free.
+ */
+export function historyRetentionNote(lib: LibraryReadKind, plan: PlanRead): string | null {
+  if (lib === 'loading') return null;
+  if (lib !== 'ok') return LIBRARY_NOTE_SIGNED_OUT;
+  if (plan.kind === 'pending') return null;
+  return libraryRetentionNote(true, plan.kind === 'known' ? plan.code : null);
 }

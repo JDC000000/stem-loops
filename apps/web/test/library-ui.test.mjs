@@ -259,9 +259,10 @@ for (const [name, handler] of [
 }
 
 // R2 (#609, O3): a slow session. While GET /api/library is still pending, the page has not
-// learned the visitor is signed in, so it shows the signed-out note; once a 200 arrives it
-// switches to the signed-in note.
-test('R2 #609: while the library read is pending the note is the signed-out one; after a 200, the signed-in one', async () => {
+// learned the visitor is signed in, so it never shows the signed-in note. PR-20 (28C, #925 F4):
+// while it is pending the page shows NO note (it showed the signed-out one, which a signed-in
+// viewer then saw replaced); once a 200 arrives (and the plan read answers) the signed-in one.
+test('R2 #609 / PR-20: while the library read is pending there is no note (never the signed-in one); after a 200, the Free note', async () => {
   await withDom(async (dom) => {
     const real = globalThis.fetch;
     let answer;
@@ -269,17 +270,19 @@ test('R2 #609: while the library read is pending the note is the signed-out one;
     globalThis.fetch = () => pending;
     try {
       await mountPage(dom);
-      const note = () => dom.find('[data-testid="history-retention-note"]').textContent;
-      assert.equal(note(), 'Files are deleted after 24 hours.', 'pending: the signed-in note was shown before the read finished');
+      const note = () => dom.find('[data-testid="history-retention-note"]');
+      assert.equal(note(), null, 'pending: a retention note was shown before the read finished');
+      assert.doesNotMatch(dom.window.document.body.textContent, /Download what you want to keep/);
       await dom.act(() => new Promise((r) => setTimeout(r, 0)));
-      assert.equal(note(), 'Files are deleted after 24 hours.', 'still pending: the note changed');
+      assert.equal(note(), null, 'still pending: a note appeared');
       await dom.act(async () => {
         answer({ ok: true, status: 200, json: async () => LIBRARY });
         await pending;
       });
       await dom.act(() => new Promise((r) => setTimeout(r, 0)));
       await dom.act();
-      assert.equal(note(), 'On Free, audio is deleted after 24 hours. Download what you want to keep.');
+      // Both reads got LIBRARY: the plan read has no plan_code (failed) -> the Free note.
+      assert.equal(note().textContent, 'On Free, audio is deleted after 24 hours. Download what you want to keep.');
     } finally {
       globalThis.fetch = real;
     }
@@ -333,38 +336,134 @@ test('27C S3: signed out (401) with a paid plan answer still shows the signed-ou
     }
   });
 });
-// 27C S3 (R1 fable): the plan read still LOADING keeps the Free note (Jon: unknown/loading -> Free);
-// a paid answer then removes it; a paid answer before the library does not hide the signed-out note.
+// PR-20 (28C, #925 F4; Jon 2026-12-14 "pending -> hidden"; replaces the 27C S3 R1 rule
+// "loading -> Free note"): while EITHER read is pending there is no retention note at all, so a
+// paid viewer never sees one appear and vanish. The library rows are not held for the plan.
+// `watchNotes` records, from before the first render, every note text that was ever in the DOM
+// and every distinct run of elements above the first library row (the row's vertical position
+// in a DOM without layout): exact sets.
 const answer = (status, body) => ({ ok: status >= 200 && status < 300, status, json: async () => body });
+const FREE = [200, { plan_code: 'free' }];
+const PRO = [200, { plan_code: 'pro' }];
+const STUDIO = [200, { plan_code: 'studio' }];
+const ENT_503 = [503, { error: 'Entitlements unavailable.' }];
+const THROWS = 'throws';
+// LibraryList's search/sort tools and its (empty) removed-note live region sit above its <ul>.
+const TOOLS = 'library-tools > library-removed-note';
+function watchNotes(dom) {
+  const doc = dom.window.document;
+  const seen = { notes: [], above: [] };
+  const sample = () => {
+    const n = doc.querySelector('[data-testid="history-retention-note"]');
+    if (n && !seen.notes.includes(n.textContent)) seen.notes.push(n.textContent);
+    const li = doc.querySelector('main ul > li');
+    const main = doc.querySelector('main');
+    if (li && main) {
+      const kids = [...main.children];
+      const shape = kids.slice(0, kids.findIndex((c) => c.contains(li)))
+        .map((c) => c.getAttribute('data-testid') ?? c.querySelector('[data-testid]')?.getAttribute('data-testid') ?? c.tagName.toLowerCase())
+        .join(' > ');
+      if (seen.above[seen.above.length - 1] !== shape) seen.above.push(shape);
+    }
+  };
+  const mo = new dom.window.MutationObserver(sample);
+  mo.observe(doc, { subtree: true, childList: true, characterData: true, attributes: true });
+  return { seen, sample, stop: () => mo.disconnect() };
+}
+/** Mounts /history with GET /api/entitlements answering `ent` and the read named `slow` held. */
+async function mountHeld(dom, { ent, slow }) {
+  const real = globalThis.fetch;
+  let release;
+  const held = new Promise((r) => { release = r; });
+  const asked = [];
+  globalThis.fetch = (url, init = {}) => {
+    asked.push(`${init.method ?? 'GET'} ${url}`);
+    const isEnt = String(url) === '/api/entitlements';
+    const out = () => {
+      if (isEnt && ent === THROWS) throw new Error('offline');
+      return isEnt ? answer(ent[0], ent[1]) : answer(200, LIBRARY);
+    };
+    return String(url) === slow ? held.then(out) : Promise.resolve().then(out);
+  };
+  const w = watchNotes(dom);
+  dom.window.document.cookie = SESSION_COOKIE;
+  await dom.mount(React.createElement(HistoryPage));
+  w.sample();
+  await dom.act(() => new Promise((r) => setTimeout(r, 0)));
+  await dom.act();
+  w.sample();
+  const note = () => dom.find('[data-testid="history-retention-note"]');
+  const pendingNote = note();
+  const pendingRows = dom.findAll('main ul > li').length;
+  await dom.act(async () => { release(); await held.catch(() => {}); });
+  await dom.act(() => new Promise((r) => setTimeout(r, 0)));
+  await dom.act();
+  w.sample();
+  w.stop();
+  globalThis.fetch = real;
+  return { seen: w.seen, asked: asked.sort(), pendingNote, pendingRows, note };
+}
 for (const slow of ['/api/entitlements', '/api/library']) {
-  test(`27C S3: ${slow} still pending -> ${slow === '/api/library' ? 'the signed-out note' : 'the Free note'}; once both answer (pro) -> no note`, async () => {
+  for (const [name, ent, want] of [
+    ['pro', PRO, []], ['studio', STUDIO, []], ['free', FREE, [FREE_NOTE]],
+    ['entitlements 503', ENT_503, [FREE_NOTE]], ['entitlements fetch throws', THROWS, [FREE_NOTE]],
+  ]) {
+    test(`PR-20: ${slow} held, ${name}: no note while pending; notes ever shown = ${JSON.stringify(want)}`, async () => {
+      await withDom(async (dom) => {
+        const r = await mountHeld(dom, { ent, slow });
+        assert.equal(r.pendingNote, null, `${slow} pending: a retention note was shown`);
+        // The rows are not held for the plan read; they wait only for the library.
+        assert.equal(r.pendingRows, slow === '/api/library' ? 0 : 3, 'rows while pending');
+        assert.deepEqual(r.asked, ['GET /api/entitlements', 'GET /api/library']);
+        assert.equal(dom.find('h1').textContent, 'Your song library');
+        assert.deepEqual(r.seen.notes, want, 'every retention note text that was ever in the DOM');
+        if (want.length) {
+          assert.equal(r.note().textContent, FREE_NOTE);
+          assertShown(r.note(), 'the Free note once the plan settles');
+        } else {
+          assert.equal(r.note(), null, 'paid: no retention note element');
+          // No jump for a paid viewer: what sits above the first row never changed.
+          assert.deepEqual(r.seen.above, [`h1 > history-sets-link > ${TOOLS}`], 'paid: the elements above the first row');
+        }
+        if (name === 'free' && slow === '/api/library') {
+          // Plan first, then the library: the rows first appear under the Free note; one shape.
+          assert.deepEqual(r.seen.above, [`h1 > history-retention-note > history-sets-link > ${TOOLS}`]);
+        }
+        if (want.length && slow === '/api/entitlements') {
+          // Plan last: the Free note is inserted once above the painted rows (residue, measured
+          // in packages/web-browser-gate/test/history-retention-note-shift.test.mjs).
+          assert.deepEqual(r.seen.above, [`h1 > history-sets-link > ${TOOLS}`, `h1 > history-retention-note > history-sets-link > ${TOOLS}`]);
+        }
+      });
+    });
+  }
+}
+test('PR-20: first render (before any read is asked) has no retention note, cookie or not', async () => {
+  for (const cookie of [SESSION_COOKIE, null]) {
     await withDom(async (dom) => {
       const real = globalThis.fetch;
-      let release;
-      const held = new Promise((r) => { release = r; });
-      const asked = [];
-      globalThis.fetch = (url, init = {}) => {
-        asked.push(`${init.method ?? 'GET'} ${url}`);
-        const res = answer(200, String(url) === '/api/entitlements' ? { plan_code: 'pro' } : LIBRARY);
-        return String(url) === slow ? held.then(() => res) : Promise.resolve(res);
-      };
+      globalThis.fetch = () => new Promise(() => {});
       try {
-        await mountPage(dom);
-        const note = () => dom.find('[data-testid="history-retention-note"]');
-        assert.equal(note()?.textContent, slow === '/api/library' ? 'Files are deleted after 24 hours.' : FREE_NOTE, `${slow} pending`);
-        assertShown(note(), 'retention note while a read is pending');
-        await dom.act(async () => { release(); await held; });
+        if (cookie) dom.window.document.cookie = cookie;
+        const html = [];
+        const mo = new dom.window.MutationObserver(() => html.push(dom.window.document.body.innerHTML));
+        mo.observe(dom.window.document, { subtree: true, childList: true, characterData: true });
+        await dom.mount(React.createElement(HistoryPage));
         await dom.act(() => new Promise((r) => setTimeout(r, 0)));
-        await dom.act();
-        assert.equal(dom.find('h1').textContent, 'Your song library');
-        assert.equal(note(), null, 'pro, both reads answered: no retention note');
-        assert.deepEqual(asked.sort(), ['GET /api/entitlements', 'GET /api/library']);
+        mo.disconnect();
+        if (cookie) {
+          assert.equal(dom.find('[data-testid="history-retention-note"]'), null);
+          assert.ok(html.every((h) => !h.includes('history-retention-note')), 'a note was in the DOM at some point');
+        } else {
+          // No cookie: signed out at once (QA-04), the signed-out note, unchanged.
+          assert.equal(dom.find('[data-testid="history-retention-note"]').textContent, 'Files are deleted after 24 hours.');
+        }
       } finally {
         globalThis.fetch = real;
       }
     });
-  });
-}
+  }
+});
 
 test('AC 10 / audit #11: the sort control has Recent (default) / A–Z only, one pressed, neutral selected state', async () => {
   await withDom(async (dom) => {

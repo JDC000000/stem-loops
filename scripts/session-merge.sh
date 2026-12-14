@@ -1,5 +1,43 @@
 #!/usr/bin/env bash
-# session-merge.sh v2.4 (2026-12-11, 27A, AGENTIC-ADOPTION-PLAN v1.1 rank 4; TIGHTENING ONLY, nothing removed or loosened): the v3/main
+# session-merge.sh v2.6 (2026-12-13, 27A; review rules v2 = AGENTS.md "Review tiers (R-T v2)", Jon L10 LEDGER-27A row 147 + widget row 150).
+#   TIGHTENING ONLY relative to v2.5.1 (nothing loosened; T5 old-vs-new tables in the PR): tier 3 is split into 3M and 3P (tier3_class,
+#   fail closed = 3M). 3M = money (money_paths of or4-merge.sh, MONEY set and not 0, [billing] title) or a gate/CI/rules path (TIER3M_RE:
+#   the gate scripts and their tests, all of .github/, CODEOWNERS, .claude/settings*/hooks*, root AGENTS.md, CI/build definitions); 3P = the
+#   rest of tier 3. Both still need two review files. When receipts are checked (from GATE_RECEIPTS_FROM, a one-file run or any MODELS
+#   line; two legacy files before it are unchanged) a Fable receipt (`MODELS: reviewer fable`) is REQUIRED on: 3M always (a Fable-authored
+#   3M PR cannot merge); 3P unless the author family is fable (R-7 then gives opus + sonnet); tier 1/2 when the PR has a label containing
+#   `fable-trigger` (any case) or FABLE_TRIGGER is set and not 0 (the orchestrator sets either when an RT-4 risk trigger fires). Missing
+#   Fable = exit 21 before the claim. Title/labels are now read for every run unless the paths already say 3M (was: one-file tier 1/2 runs
+#   only); a read error = 3M. A worker-class PR whose file listing stopped early (more pages possible) or is unclassified = 3M. The pre-gate
+#   re-read recomputes tier and class (they only rise) and re-runs receipts_check with the pre-claim clock: a refusal RELEASEs (20/21).
+#   Mechanical delta reviews (RT-6) need no gate change: two files still go to the gate, whose patch-id check passes an update-branch.
+# v2.5.1 (2026-12-13, 27A; MERGE of v2.5 #914 review tiers and v2.4.1 #919 27C tag, nothing else): both texts below are
+#   in force unchanged: the v2.5 tier/receipt rules and the v2.4.1 ^[0-9]{2}[ABC]$ session tag (validation, usage text and the #414 parser).
+# v2.5 (2026-12-11, 27A, AGENTIC-ADOPTION-PLAN v1.1 rank 3; REVIEW-TIERS-PLAN v1.0 T1/T7/T8; AGENTS.md "Review tiers (R-T)").
+#   INTENDED LOOSENING (named): a review TIER 1 or 2 PR may merge with ONE review file (CLI: <pr> <sha> <review-1> [<review-2>]); until
+#   v2.4 every run needed two. TIGHTENING (tier 3 and receipts): tier 3 still needs two files, and a one-file tier-3 run is refused before
+#   the claim with exit 20 (nothing posted); review files carry a receipt line `MODELS: reviewer <fable|sonnet|opus> author <family> run <id>`
+#   and a run is refused with exit 21 (before the claim) when a required receipt is missing or malformed, a reviewer is haiku or the
+#   author's family, two files name the same reviewer family, different authors or the same run id. Receipts are required from
+#   GATE_RECEIPTS_FROM (CONFIG; 2026-12-16T00:00Z), and before it for any one-file run or when any file has a MODELS line; two legacy files
+#   without MODELS lines pass only before it (review files written before this merge have none). Tier (review_tier, fail closed = 3):
+#   3 = worker class (WORKER_RE, or unclassified), PROTECTED_RE (scripts/**, .github/**, AGENTS.md, migrations, auth, ...), a money path
+#   (or4-merge.sh money_paths, sourced from the sibling gate file; MONEY_RE + non-ASCII), TIER3_EXTRA_RE (admin authz, same-origin/csrf,
+#   package.json, pnpm-workspace, .npmrc, Makefile, .githooks, docker-compose, web-browser-gate journeys/stack/scripts, next.config,
+#   apps/web/src/app/api/**, apps/web/src/lib/*-server.*, app-url, youtube-url, eslint config, tsconfig*.json, pyproject.toml,
+#   packages/types/scripts/**, sentry*.config / sentry*.options / sentry-options),
+#   MONEY set and not 0, label needs-jon-approval,
+#   [billing] title, an empty list or a missing gate library; 1 = every path is docs/markdown/CSS/image/test (TIER1_RE); 2 = the rest.
+#   Paths = filename + previous_filename of the complete R4 listing; title/labels are read only for a one-file run whose paths say 1/2 (a
+#   read error = 3). The pre-gate re-read recomputes the tier (it only rises); a one-file run that is tier 3 then RELEASEs, exit 20. The
+#   gate gets the second file only when given (3 args otherwise; or4-merge.sh still demands two for protected/money); one review is posted.
+#   With the gate v3.9 #858 exclusion (or4-merge.sh header) a web test file whose only money word is "retry" is not money (NAMED LOOSENING).
+#   SM_LIB=1 sources the tier/receipt functions only (tests: scripts/test_review_tiers.py); executed with it, the script exits 2.
+# v2.4.1 (2026-12-12, 27C; HELD FOR JON: merges only after Jon types the JON row naming it): the session-tag pattern
+#   accepts a third concurrent session, C (e.g. 27C): ^[0-9]{2}[ABC]$ at SESSION_TAG validation and in the #414 CLAIM/RELEASE/DEPLOY
+#   tag parser (other_live). Nothing else changes: C runs exactly the A/B path (SIDE is set but never read; this script dispatches no
+#   deploy for any session), every gate check, claim lock, DEPLOY-slot rule, ACK guard and JON_ROW logic is unchanged.
+# v2.4 (2026-12-11, 27A, AGENTIC-ADOPTION-PLAN v1.1 rank 4; TIGHTENING ONLY, nothing removed or loosened): the v3/main
 #   CI judgement (claim, merge-step base gate, every queue poll, `watch`) also judges each REQUIRED check by PROVENANCE (prov_once):
 #   its producer must be the NEWEST workflow run (created_at, then id) with path exactly PROV_WF (.github/workflows/ci.yml), event
 #   push, head_branch v3/main and head_sha exactly the sha judged; only check-runs of THAT run's check suite count, newest per name by
@@ -97,27 +135,27 @@
 #   open until Sun 11-29 18:00 Vancouver and frozen until Wed 12-02 18:00). v1.1 (2026-11-28, session 24A, Jon L6 = LEDGER-24A row 10: PROTOCOL 2026-11-28 valid to 12-19T00:00Z, freeze end
 #   12-03T01:00Z, CI watch 40 min, shared-file warning). v1.0 (2026-11-25, session 23A) — ONE gated merge for an A or a B session. Port of merge1-B.sh v2.5 (22B for 23B+,
 # sha256 fd91a6a5…c45c0a) with the #414 protocol made symmetric and an unread-note ACK guard. Run it in the FOREGROUND.
-# Usage: SESSION_TAG=23A|23B session-merge.sh <pr> <reviewed_sha_full> <review-1.md> <review-2.md>
-#        SESSION_TAG=23A|23B session-merge.sh prepare <pr> <reviewed_sha_full>   (v2.0: no claim, no #414 read/post, no un-draft, no gate;
+# Usage: SESSION_TAG=23A|23B|23C session-merge.sh <pr> <reviewed_sha_full> <review-1.md> <review-2.md>
+#        SESSION_TAG=23A|23B|23C session-merge.sh prepare <pr> <reviewed_sha_full>   (v2.0: no claim, no #414 read/post, no un-draft, no gate;
 #          update-branch if behind (v2.3: MERGE_MODE=rest only; queue: no compare, no update-branch), wait for PR CI; exit 0 green,
 #          2 usage (incl. a bad MERGE_MODE, v2.3), 5 update-branch / head is not the reviewed sha or a descendant, 6 PR CI, 11 GitHub unreadable)
-#        SESSION_TAG=23A|23B session-merge.sh watch <sha_full>   (v2.0: wait for that commit's CI, append it to $BASE/mainci.log, post
+#        SESSION_TAG=23A|23B|23C session-merge.sh watch <sha_full>   (v2.0: wait for that commit's CI, append it to $BASE/mainci.log, post
 #          one MAINCI line on #414; exit 0 green, 9 RED, 10 unknown/timeout, 11 MAINCI post failed. The merge run starts it detached.)
-#        SESSION_TAG=23A|23B session-merge.sh ack <comment-id>…      (orchestrators only: posts ONE "ACK <tag> <id>,<id>…" line on #414;
+#        SESSION_TAG=23A|23B|23C session-merge.sh ack <comment-id>…      (orchestrators only: posts ONE "ACK <tag> <id>,<id>…" line on #414;
 #          every id must be a NOTE/PROTOCOL/QUEUE comment of #414's last two pages, else exit 2 and nothing is posted)
-#   Two different review files are required (standing approval A1). It wraps the canonical gate (scripts/or4-merge.sh, re-fetched from
+#   Two different review files are required (standing approval A1) (v2.5: one for review tier 1/2, AGENTS.md R-T). It wraps the canonical gate (scripts/or4-merge.sh, re-fetched from
 #   v3/main right before DRY_RUN) and adds NO merge route and loosens no gate check (v2.2 MERGE_MODE=queue: the merge is done by GitHub's
 #   merge queue after `ccr/auto_merge`, enabled only once the gate's DRY_RUN is clean twice; the ruleset's required checks still apply).
-# Env: SESSION_TAG (required, ^[0-9]{2}[AB]$) · BASE (default /home/claude/s23) · JON_ROW (default 95 = M-SA D-6 row; set Jon's own row
+# Env: SESSION_TAG (required, ^[0-9]{2}[ABC]$, v2.4.1) · BASE (default /home/claude/s23) · JON_ROW (default 95 = M-SA D-6 row; set Jon's own row
 #   for a PR that needs one) · MERGE_MODE=rest|queue (v2.2; default DEFAULT_MERGE_MODE) · QUEUE_WAIT_SECS (v2.2; default 2700) · ALLOW_WINDOW=<anything> OBSOLETE since v1.5 (there is no A/B block rule left to waive; accepted and
 #   ignored so old commands keep working; it never waived a DEPLOY slot, the freeze or a live claim) · BLOCKER=<issue no.> to merge an apps/** PR after the freeze ·
 #   ACK_SINCE=<ISO time> cutoff for the unread-note guard (default: the oldest comment of the two-page window) ·
 #   REDFIX=<full sha> (v2.0) the CURRENT v3/main head whose RED CI this fix/revert PR repairs (M-5): waives that head's red at the claim
 #   and the merge step only; the merge step waives it only once the head's CI is complete (v2.1), and the PR title must start with
 #   "Revert " or "fix(main-red)" (v2.1, else exit 15) · MAINCI_WATCH=bg|fg (default bg) · BASE_WAIT_SECS (default CI_WATCH_SECS).
-# Tags: 23A/23B-style or Jon ("DEPLOY Jon <sha7> until …" ended by "RELEASE DEPLOY Jon …" or "RELEASE Jon …"). Untagged CLAIM/DEPLOY
+# Tags: 23A/23B/23C-style (v2.4.1) or Jon ("DEPLOY Jon <sha7> until …" ended by "RELEASE DEPLOY Jon …" or "RELEASE Jon …"). Untagged CLAIM/DEPLOY
 #   lines count as another session's and last until their "until"; a RELEASE without a session tag releases nothing.
-# Protocol (see the CONFIG section): an A or a B session may claim at any time (v1.5), but refuses a window touching a DEPLOY slot and another session's live CLAIM/DEPLOY
+# Protocol (see the CONFIG section): an A, B or C (v2.4.1) session may claim at any time (v1.5), but refuses a window touching a DEPLOY slot and another session's live CLAIM/DEPLOY
 #   (v2.3 R4: the DEPLOY slot and a live DEPLOY line refuse only a worker-class PR; a live CLAIM refuses every PR)
 #   (live until its "until", or 40 min after posting if none; 120 min if the "until" cannot be parsed — fail closed) unless that
 #   session posted a later RELEASE. Freeze: any session's PR with an apps/ or packages/ file or a root lockfile (FROZEN_RE), from FREEZE_AT until FREEZE_END, unless BLOCKER= is set.
@@ -131,6 +169,8 @@
 #   (a) the head's GitHub check-runs (v2.3.1: deploy-workflow runs dropped, latest run per name) have a completed non-success/skipped/neutral run, (b) the latest MAINCI record (#414 two-page window +
 #   $BASE/mainci.log, merged by time) for the head says RED, or (c) the latest MAINCI record of any sha says RED and the head is not green.
 #   A later MAINCI green for the same sha clears (b): after a runner-error re-run turns green, run `watch <head sha>` once.
+# Exit (v2.5 adds 20 and 21, both before the claim, nothing posted; 20 also after the pre-gate re-read, RELEASEd): 20 review tier 3 with
+#   one review file · 21 MODELS receipts refused. Older codes:
 # Exit: 0 merged; main CI watch started in the background (fg: AND main CI all green) (ack/prepare/watch: done) · 2 usage (v2.3: also
 #   MERGE_MODE=queue while the v3/main ruleset has no merge_queue rule) · 3 window busy / blocked by protocol or freeze
 #   (v2.3: a DEPLOY slot or posted DEPLOY refuses only worker-class PRs) · 4 un-draft refused ·
@@ -164,12 +204,111 @@ CLAIM_SECS=2400                             # a claim lasts 40 min
 CI_WATCH_SECS=2400                          # wait up to 40 min for PR / main CI to complete (Chromium e2e takes 20–25 min)
 DEFAULT_MERGE_MODE=rest                     # v2.2: flip to queue by PR only AFTER Jon enables the merge queue in the v3/main ruleset
 WORKER_RE='^apps/worker/|^(package-lock\.json|pnpm-lock\.yaml|yarn\.lock|uv\.lock|poetry\.lock|requirements[^/]*\.txt)$'   # v2.3 R4: worker class
+GATE_RECEIPTS_FROM=2026-12-16T00:00:00Z     # v2.5: from this UTC time EVERY review file needs a MODELS receipt line (before it: see receipts_check)
 # ============================================================================================================
+
+# ---- v2.5 review tiers + receipts (AGENTS.md "Review tiers (R-T)"). Library mode for tests: SM_LIB=1 source this file. ----
+SM_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd -P) || SM_DIR=""
+SM_GATE_LIB=${SM_DIR:+$SM_DIR/or4-merge.sh}   # PROTECTED_RE, MONEY_RE and money_paths (with the v3.9 #858 exclusion): one definition
+# R1 fable B1: access-control and CI-definition paths outside PROTECTED_RE/MONEY_RE are tier 3 too (case-insensitive): admin authz,
+# same-origin / CSRF guards, package.json (defines the required checks' pnpm commands), pnpm-workspace, .npmrc, Makefile, .githooks,
+# docker-compose, the web-browser-gate journeys/stack/scripts (a required check) and next.config. Session-only: money/protected unchanged.
+# R2 (sonnet R1 B1, fable R2 N1): web API routes (request authz, cookie HMAC, CSRF), apps/web/src/lib/*-server (owner predicate = access
+# control), app-url (Stripe return origin), youtube-url (downloader host allowlist), eslint / tsconfig (Lint, typecheck and Web build inputs),
+# pyproject.toml (Training/Worker tests), packages/types/scripts (Types drift check) and the Sentry config / sentry-options (PII scrubbing).
+TIER3_EXTRA_RE='(^|/)admin(/|[-_.])|same-origin|csrf|(^|/)package\.json$|^pnpm-workspace\.yaml$|^\.npmrc$|^Makefile$|^\.githooks/|^docker-compose[^/]*\.ya?ml$|^packages/web-browser-gate/(journeys|stack|scripts)/|(^|/)next\.config\.[cm]?[jt]s$|^apps/web/src/app/api/|^apps/web/src/lib/[^/]*-server\.[cm]?[jt]sx?$|(^|/)(app-url|youtube-url)\.[cm]?[jt]sx?$|(^|/)\.eslintrc[^/]*$|(^|/)eslint\.config\.[^/]*$|(^|/)tsconfig[^/]*\.json$|(^|/)pyproject\.toml$|^packages/types/scripts/|(^|/)sentry[^/]*\.(config|options)\.[cm]?[jt]s$|sentry-options'
+# tier 1 = every changed path is docs / markdown / CSS / image / a test file (nothing tier 3); case-sensitive (narrow)
+TIER1_RE='^docs/|\.(md|mdx|css|scss|png|jpe?g|gif|webp|svg)$|(^|/)(test|tests|__tests__)/|\.(test|spec)\.[cm]?[jt]sx?$|(^|/)test_[^/]*\.py$|_test\.py$'
+# v2.6 (R-T v2): tier 3M paths = the merge gate and its libraries/tests, CI and workflows, build definitions and the root AGENTS.md rule
+# text (case-insensitive). The gate reads paths, not sections: any root AGENTS.md change is 3M (fail closed). Money is added by tier3_class.
+TIER3M_RE='^scripts/(session-merge\.sh|or4-merge\.sh|safe_merge\.sh|README-or4\.md|_gate_exit\.py|(test_)?(check_[a-z0-9_]+|ci_[a-z0-9_]+|or4_merge|session_merge|review_tiers|chord_chip_path_gate|agent_readonly_guard|settings_deny|deploy_should_skip|browser_journeys_shards)\.py|fixtures/session_merge_)|^\.github/|(^|/)CODEOWNERS$|^\.claude/(settings|hooks)|^AGENTS\.md$|(^|/)package\.json$|^pnpm-workspace\.yaml$|^\.npmrc$|^Makefile$|^\.githooks/|^docker-compose[^/]*\.ya?ml$|^packages/web-browser-gate/(journeys|stack|scripts)/|(^|/)next\.config\.[cm]?[jt]s$|(^|/)\.eslintrc[^/]*$|(^|/)eslint\.config\.[^/]*$|(^|/)tsconfig[^/]*\.json$|(^|/)pyproject\.toml$|^packages/types/scripts/'
+# tier3_class <NUL-separated path file> <title> → prints "M <why>" or "P <why>" for a tier-3 PR. FAIL CLOSED: anything unreadable = M.
+# M: empty list, MONEY set and not 0, [billing] title, a TIER3M_RE path, a money path (money_paths: MONEY_RE + non-ASCII, minus #858), or
+#    the gate library missing / without money_paths / returning an error. P: the rest (worker, migrations, auth/admin, api, Sentry, ...).
+tier3_class(){
+  local f=$1 t=${2-} hit rc
+  [ -s "$f" ] || { echo "M no changed-file list"; return 0; }
+  { [ -z "${MONEY:-}" ] || [ "$MONEY" = 0 ]; } || { echo "M MONEY=$MONEY"; return 0; }
+  printf '%s' "$t" | grep -qi '\[billing\]' && { echo "M [billing] title"; return 0; }
+  hit=$(LC_ALL=C grep -azEi "$TIER3M_RE" "$f" | tr '\0' '\n' | head -1); [ -n "$hit" ] && { echo "M gate/CI/rules: $hit"; return 0; }
+  [ -n "$SM_GATE_LIB" ] && [ -f "$SM_GATE_LIB" ] || { echo "M gate library $SM_GATE_LIB missing"; return 0; }
+  hit=$( OR4_LIB=1; . "$SM_GATE_LIB" >/dev/null 2>&1; declare -F money_paths >/dev/null || exit 3
+         o=$(money_paths <"$f"); r=$?; [ $r -le 1 ] || exit 3; [ -n "$o" ] && echo "${o%%$'\n'*}"; exit 0 ); rc=$?
+  [ $rc = 0 ] || { echo "M gate library error (rc $rc)"; return 0; }
+  [ -n "$hit" ] && { echo "M money: $hit"; return 0; }
+  echo "P protected, not money/gate/CI/rules"; }
+# review_tier <NUL-separated path file> <labels, comma-joined> <title> → prints "<1|2|3> <why>". FAIL CLOSED: anything unreadable = 3.
+# 3: empty list, MONEY set and not 0, label needs-jon-approval, [billing] title, a WORKER_RE path (case-insensitive), a PROTECTED_RE
+#    path, a money path (money_paths: MONEY_RE + non-ASCII, minus the #858 shape), a TIER3_EXTRA_RE path (case-insensitive), or the gate
+#    library missing / without its functions / returning an error.
+# 1: every path matches TIER1_RE. 2: anything else.
+review_tier(){
+  local f=$1 l=${2-} t=${3-} hit rc
+  [ -s "$f" ] || { echo "3 no changed-file list"; return 0; }
+  { [ -z "${MONEY:-}" ] || [ "$MONEY" = 0 ]; } || { echo "3 MONEY=$MONEY"; return 0; }
+  printf '%s' "$l" | grep -qi needs-jon-approval && { echo "3 label needs-jon-approval"; return 0; }
+  printf '%s' "$t" | grep -qi '\[billing\]' && { echo "3 [billing] title"; return 0; }
+  hit=$(LC_ALL=C grep -azEi "$WORKER_RE" "$f" | tr '\0' '\n' | head -1); [ -n "$hit" ] && { echo "3 worker: $hit"; return 0; }
+  [ -n "$SM_GATE_LIB" ] && [ -f "$SM_GATE_LIB" ] || { echo "3 gate library $SM_GATE_LIB missing"; return 0; }
+  hit=$( OR4_LIB=1; . "$SM_GATE_LIB" >/dev/null 2>&1; declare -F protected_match money_paths >/dev/null || exit 3
+         o=$(protected_match <"$f"); r=$?; [ $r -le 1 ] || exit 3; [ -n "$o" ] && { echo "protected: ${o%%$'\n'*}"; exit 0; }
+         o=$(money_paths <"$f"); r=$?; [ $r -le 1 ] || exit 3; [ -n "$o" ] && { echo "money: ${o%%$'\n'*}"; exit 0; }
+         exit 0 ); rc=$?
+  [ $rc = 0 ] || { echo "3 gate library error (rc $rc)"; return 0; }
+  [ -n "$hit" ] && { echo "3 $hit"; return 0; }
+  hit=$(LC_ALL=C grep -azEi "$TIER3_EXTRA_RE" "$f" | tr '\0' '\n' | head -1); [ -n "$hit" ] && { echo "3 access-control/CI definition: $hit"; return 0; }
+  hit=$(LC_ALL=C grep -azEv "$TIER1_RE" "$f" | tr '\0' '\n' | head -1)
+  if [ -n "$hit" ]; then echo "2 not docs/CSS/tests-only: $hit"; else echo "1 docs/CSS/tests-only"; fi; }
+# MODELS receipt: exactly ONE counted line (after CR/FF/VT → newline, case-insensitive, any non-letter prefix: "models" then a colon)
+# and it is exactly "MODELS: reviewer <family> author <family> run <id>" (raw bytes, no CR). Reviewer families: fable sonnet opus.
+MODELS_COUNT_RE='^[^[:alpha:]]*models[^[:alnum:]]*:'
+MODELS_STRICT_RE='^MODELS: reviewer (fable|sonnet|opus|haiku) author (fable|sonnet|opus|haiku) run [A-Za-z0-9][A-Za-z0-9._:/-]{3,79}$'
+# models_of <file> → prints "<reviewer> <author> <run>"; rc 0 ok, 1 no counted line, 2 more than one / malformed
+models_of(){ local n m; n=$(tr '\r\f\v' '\n\n\n' <"$1" 2>/dev/null | LC_ALL=C grep -aciE "$MODELS_COUNT_RE"); n=${n:-0}
+  [ "$n" = 0 ] && return 1; [ "$n" = 1 ] || return 2
+  m=$(LC_ALL=C grep -aE "$MODELS_STRICT_RE" "$1"); [ -n "$m" ] && [ "$(printf '%s\n' "$m" | wc -l)" = 1 ] || return 2
+  awk '{print $3, $5, $7}' <<<"$m"; }
+# receipts_check <now epoch> <tier> <review-1> [<review-2>] → prints why; rc 0 ok, 20 too few review files for the tier, 21 receipts refused.
+# Count: tier 1 and 2 need one file (the R-T loosening), tier 3 (and any other value) two. Receipts are REQUIRED when now >= GATE_RECEIPTS_FROM,
+# when only one file is given, or when any given file has a counted MODELS line; then every file needs a valid line, the reviewer is
+# fable|sonnet|opus (never haiku) and not the author's family, and two files name the same author, two different reviewer families and two
+# different run ids. A malformed or repeated MODELS line always refuses. Not required = two legacy files before GATE_RECEIPTS_FROM, no MODELS line.
+# v2.6 (R-T v2): <tier> is 1, 2, 3P or 3M (anything else counts as 3M). When receipts are required, one file must name `reviewer fable`
+# on 3M (always), 3P (unless the author family is fable) and on any tier when RT_FABLE_TRIGGER is set and not 0 (rc 21 otherwise).
+receipts_check(){
+  local now=$1 tier=$2 r1=$3 r2=${4:-} need=0 f m rc bad=0 from rv au rn a1="" v1="" n1="" fab=0 freq=""
+  if [ -z "$r2" ] && [ "$tier" != 1 ] && [ "$tier" != 2 ]; then echo "tier $tier needs TWO review files (R-T); got one"; return 20; fi
+  from=0; [ -n "$GATE_RECEIPTS_FROM" ] && { from=$(date -u -d "$GATE_RECEIPTS_FROM" +%s 2>/dev/null) || from=0; }   # unparsable/empty: 0 (fail closed)
+  [[ "$from" =~ ^[0-9]+$ ]] || from=0
+  [[ "$now" =~ ^[0-9]+$ ]] || now=9999999999
+  { [ "$now" -ge "$from" ] || [ -z "$r2" ]; } && need=1
+  for f in "$r1" ${r2:+"$r2"}; do models_of "$f" >/dev/null; rc=$?
+    [ $rc = 2 ] && { echo "$f: more than one MODELS line, or it is not exactly 'MODELS: reviewer <family> author <family> run <id>'"; bad=1; }
+    [ $rc = 1 ] || need=1; done
+  [ $bad = 0 ] || return 21
+  [ $need = 1 ] || { echo "receipts not required: two review files without MODELS lines before GATE_RECEIPTS_FROM $GATE_RECEIPTS_FROM"; return 0; }
+  for f in "$r1" ${r2:+"$r2"}; do m=$(models_of "$f") || { echo "$f: no MODELS receipt line (required: $([ -z "$r2" ] && echo "one review file" || echo "from $GATE_RECEIPTS_FROM"))"; bad=1; continue; }
+    read -r rv au rn <<<"$m"; [ "$rv" = fable ] && fab=1
+    [ "$rv" = haiku ] && { echo "$f: reviewer family haiku never counts (R-7)"; bad=1; }
+    [ "$rv" = "$au" ] && { echo "$f: reviewer family $rv is the author's family (R-7)"; bad=1; }
+    if [ -z "$v1" ]; then a1=$au; v1=$rv; n1=$rn
+    else [ "$au" = "$a1" ] || { echo "the two files name different author families ($a1, $au)"; bad=1; }
+      [ "$rv" = "$v1" ] && { echo "the two files have the same reviewer family ($rv): two families needed"; bad=1; }
+      [ "$rn" = "$n1" ] && { echo "the two files have the same run id ($rn)"; bad=1; }; fi; done
+  case $tier in 1|2) ;; 3P) [ "$a1" = fable ] || freq="tier 3P: protected, Fable included (R-T v2)";; *) freq="tier ${tier:-?} = 3M: money/gate/CI/rules (R-T v2, Jon L10)";; esac
+  { [ -z "${RT_FABLE_TRIGGER:-}" ] || [ "$RT_FABLE_TRIGGER" = 0 ]; } || freq=${freq:-"risk trigger (fable-trigger label / FABLE_TRIGGER, R-T v2 RT-4)"}
+  [ -n "$freq" ] && [ $fab = 0 ] && { echo "Fable review required ($freq): no review file has 'MODELS: reviewer fable'$([ "$a1" = fable ] && echo "; the author is Fable, so re-author with opus or sonnet (R-7)")"; bad=1; }
+  [ $bad = 0 ] || return 21
+  echo "receipts ok: reviewer(s) $v1${r2:+ + $rv}, author $a1; Fable $([ -n "$freq" ] && echo "required ($freq)" || echo "not required")"; return 0; }
+if [ "${SM_LIB:-0}" = 1 ]; then
+  return 0 2>/dev/null
+  echo "SM_LIB set: library mode, NOT a merge" >&2; exit 2
+fi
 
 R=JDC000000/stem-loops
 DEPLOY_WORKFLOW=.github/workflows/deploy.yml   # v2.3.1: its check-runs (CI green gate, Deploy Web/Worker, Ruleset drift warning) never make main red
-usage(){ echo "usage: SESSION_TAG=23A|23B $0 <pr> <reviewed_sha_full> <review-1.md> <review-2.md>"; echo "       SESSION_TAG=23A|23B $0 ack <comment-id>…"; exit 2; }
-[[ "${SESSION_TAG:-}" =~ ^[0-9]{2}[AB]$ ]] || { echo "SESSION_TAG must look like 23A or 23B"; usage; }
+usage(){ echo "usage: SESSION_TAG=23A|23B|23C $0 <pr> <reviewed_sha_full> <review-1.md> [<review-2.md>]   (v2.5: one file for review tier 1/2, two for tier 3)"; echo "       SESSION_TAG=23A|23B|23C $0 ack <comment-id>…"; exit 2; }
+[[ "${SESSION_TAG:-}" =~ ^[0-9]{2}[ABC]$ ]] || { echo "SESSION_TAG must look like 23A, 23B or 23C"; usage; }
 ME=$SESSION_TAG; SIDE=${ME: -1}
 BASE=${BASE:-/home/claude/s23}; L=$BASE/git-net.lock; C=/home/claude/stem-loops; GATE=$BASE/or4-merge.sh; JR=${JON_ROW:-95}
 TMP=$(mktemp -d) || exit 2
@@ -316,13 +455,13 @@ upd(){ # $1 head → update-branch; sets NEWH; rc 1 if the head did not move or 
 
 # ---- watch subcommand (v2.0) ----
 if [ "${1:-}" = watch ]; then
-  { [ $# -eq 2 ] && [[ "$2" =~ ^[0-9a-f]{40}$ ]]; } || { echo "usage: SESSION_TAG=23A|23B $0 watch <full 40-hex sha>"; rm -rf "$TMP"; exit 2; }
+  { [ $# -eq 2 ] && [[ "$2" =~ ^[0-9a-f]{40}$ ]]; } || { echo "usage: SESSION_TAG=23A|23B|23C $0 watch <full 40-hex sha>"; rm -rf "$TMP"; exit 2; }
   watch_main "$2"; rc=$?; rm -rf "$TMP"; exit $rc
 fi
 
 # ---- prepare subcommand (v2.0): no claim, no #414 read or post, no un-draft, no gate ----
 if [ "${1:-}" = prepare ]; then
-  { [ $# -eq 3 ] && [[ "$2" =~ ^[0-9]+$ ]] && [[ "$3" =~ ^[0-9a-f]{40}$ ]]; } || { echo "usage: SESSION_TAG=23A|23B $0 prepare <pr> <reviewed_sha_full>"; rm -rf "$TMP"; exit 2; }
+  { [ $# -eq 3 ] && [[ "$2" =~ ^[0-9]+$ ]] && [[ "$3" =~ ^[0-9a-f]{40}$ ]]; } || { echo "usage: SESSION_TAG=23A|23B|23C $0 prepare <pr> <reviewed_sha_full>"; rm -rf "$TMP"; exit 2; }
   P=$2; RS=$3
   PM=${MERGE_MODE-$DEFAULT_MERGE_MODE}; [[ "$PM" =~ ^(rest|queue)$ ]] || { echo "MERGE_MODE must be rest or queue"; rm -rf "$TMP"; exit 2; }   # v2.3
   if [ "$PM" = queue ]; then mq_rule; rc=$?; [ $rc -eq 0 ] || { rm -rf "$TMP"; exit $rc; }; fi   # v2.3 R1 (fable B2)
@@ -336,7 +475,7 @@ if [ "${1:-}" = prepare ]; then
   if [ "$B" != 0 ]; then upd "$H" || { log "update-branch failed"; rm -rf "$TMP"; exit 5; }; H=$NEWH; fi
   fi
   r=$(cistate "$H"); log "PR CI $r"; [[ "$r" == green* ]] || { rm -rf "$TMP"; exit 6; }
-  log "PREPARED #$P head $H (PR CI green). Merge (short claim): SESSION_TAG=$ME $0 $P $RS <review-1.md> <review-2.md>"
+  log "PREPARED #$P head $H (PR CI green). Merge (short claim): SESSION_TAG=$ME $0 $P $RS <review-1.md> [<review-2.md>]"
   rm -rf "$TMP"; exit 0
 fi
 
@@ -354,10 +493,10 @@ if [ "${1:-}" = ack ]; then
   log "posted: $line"; rm -rf "$TMP"; exit 0
 fi
 
-[ $# -eq 4 ] || usage
+{ [ $# -eq 3 ] || [ $# -eq 4 ]; } || usage   # v2.5: the second review file is optional (review tier 1/2 only; checked below)
 P=$1; RS=$2
 [[ "$P" =~ ^[0-9]+$ ]] || { echo "pr must be numeric"; exit 2; }
-RV1=$(realpath -e "$3") && RV2=$(realpath -e "$4") || { echo "review file missing"; exit 2; }
+RV2=""; RV1=$(realpath -e "$3") && { [ $# -eq 3 ] || RV2=$(realpath -e "$4"); } || { echo "review file missing"; exit 2; }
 [ "$RV1" != "$RV2" ] || { echo "two different review files are required (A1)"; exit 2; }
 [[ "$RS" =~ ^[0-9a-f]{40}$ ]] || { echo "reviewed sha must be the full 40-hex SHA"; exit 2; }
 [ -z "${BLOCKER:-}" ] || [[ "$BLOCKER" =~ ^[0-9]+$ ]] || { echo "BLOCKER must be an issue number"; exit 2; }
@@ -395,10 +534,10 @@ other_live(){ # prints the first live CLAIM/DEPLOY of another session, if any
   local -A rel=() relany=(); local subj
   while IFS= read -r x; do [ -z "$x" ] && continue; ca=${x%%|*}; ln=${x#*|}; who=$(awk '{print $2}' <<<"$ln"); subj=$(awk '{print $3}' <<<"$ln")
     [[ "$ln" == "RELEASE DEPLOY "* ]] && { who=$subj; subj=deploy; }   # Jon's form: "RELEASE DEPLOY Jon <sha> …"
-    [[ "$who" =~ ^([0-9]{2}[AB]|Jon)$ ]] || continue   # a RELEASE without a session tag releases nothing
+    [[ "$who" =~ ^([0-9]{2}[ABC]|Jon)$ ]] || continue   # a RELEASE without a session tag releases nothing
     case "$ln" in RELEASE*) rel["$who $subj"]=$(epoch "$ca"); relany[$who]=$(epoch "$ca");; esac; done <<<"$lines"
   while IFS= read -r x; do [ -z "$x" ] && continue; ca=${x%%|*}; ln=${x#*|}; who=$(awk '{print $2}' <<<"$ln"); subj=$(awk '{print $3}' <<<"$ln")
-    [[ "$who" =~ ^([0-9]{2}[AB]|Jon)$ ]] || { who="?"; subj="?"; }   # untagged lines count as another session's
+    [[ "$who" =~ ^([0-9]{2}[ABC]|Jon)$ ]] || { who="?"; subj="?"; }   # untagged lines count as another session's
     case "$ln" in CLAIM*|DEPLOY*) [ "$who" = "$ME" ] && continue
       [[ "$ln" == DEPLOY* ]] && [ "$WORKER" = 0 ] && continue   # v2.3 R4: a posted DEPLOY refuses only a worker-class PR
       # a CLAIM ends with that session's RELEASE of the same subject (#pr); a DEPLOY with any later RELEASE of that session
@@ -504,6 +643,40 @@ classify
 # the freeze listing (v1.3): the same rule as v2.2.2's single per_page=100 read, now on page 1 of the R4 read
 APPS_FILES=$(jq -r "if length>=100 then 1 else [.[].filename|select(test(\"$FROZEN_RE\"))]|length end" "$TMP/fp.1.json" 2>/dev/null) || APPS_FILES=1
 [[ "$APPS_FILES" =~ ^[0-9]+$ ]] || APPS_FILES=1
+# v2.5 review tier (AGENTS.md R-T) from the R4 file list: a worker-class (or unclassified) PR is tier 3 without another read; else every
+# filename + previous_filename of the complete listing. The tier only rises (pre-gate re-read). Pre-claim refusals: 20 = tier needs two
+# files, 21 = receipts; nothing posted.
+# v2.6 (R-T v2): tier 3 has a class, 3M or 3P (tier3_class over the same paths; it only rises P → M). A worker-class PR is classed from its
+# listing only when the listing is complete (WCLASS "touches …" and the last page has < 100 entries); otherwise 3M. Title/labels are read
+# unless the class is already 3M (a read error = 3M). RT_FABLE_TRIGGER = FABLE_TRIGGER (set, not 0) or a label containing fable-trigger.
+TIER=0; TWHY=""; TCLASS=""; TCWHY=""; TLAB=""; TTTL=""; TMETA=0; RT_FABLE_TRIGGER=0; TTRIG=""
+list_complete(){ local last n; [[ "$WCLASS" == "touches "* ]] || return 1
+  last=$(ls "$TMP" 2>/dev/null | sed -nE 's/^fp\.([0-9]+)\.json$/\1/p' | sort -n | tail -1); [ -n "$last" ] || return 1
+  n=$(jq 'length' "$TMP/fp.$last.json" 2>/dev/null) && [[ "$n" =~ ^[0-9]+$ ]] && [ "$n" -lt 100 ]; }
+tier_now(){ local o c
+  jq -j '.[]|.filename,"\u0000",(.previous_filename // empty|.,"\u0000")' "$TMP"/fp.*.json > "$TMP/tierpaths" 2>/dev/null || : > "$TMP/tierpaths"
+  if [ "$WORKER" != 0 ]; then o="3 worker class ($WCLASS)"
+  else o=$(review_tier "$TMP/tierpaths" "$TLAB" "$TTTL"); fi
+  [[ "${o%% *}" =~ ^[123]$ ]] || o="3 tier unreadable"
+  [ "${o%% *}" -gt "$TIER" ] && { TIER=${o%% *}; TWHY=${o#* }; }
+  if [ "$TIER" = 3 ]; then
+    if [ "$WORKER" != 0 ] && ! list_complete; then c="M worker class, file listing incomplete or unclassified ($WCLASS)"
+    else c=$(tier3_class "$TMP/tierpaths" "$TTTL"); fi
+    [[ "$c" =~ ^[MP]\  ]] || c="M class unreadable"
+    if [ "${c%% *}" = M ] && [ "$TCLASS" != M ]; then TCLASS=M; TCWHY=${c#* }; elif [ -z "$TCLASS" ]; then TCLASS=P; TCWHY=${c#* }; fi
+  fi; return 0; }
+tier_now
+if [ "$TCLASS" != M ]; then
+  g repos/$R/pulls/$P > "$TMP/prmeta.json" 2>/dev/null && TTTL=$(jq -er '.title|strings' "$TMP/prmeta.json") \
+    && TLAB=$(jq -er '[(.labels // [])[]|.name|strings]|join(",")' "$TMP/prmeta.json") && TMETA=1 \
+    || { TIER=3; TWHY="PR title/labels unreadable"; TCLASS=M; TCWHY="PR title/labels unreadable"; }
+  [ "$TMETA" = 1 ] && tier_now; fi
+{ [ -z "${FABLE_TRIGGER:-}" ] || [ "$FABLE_TRIGGER" = 0 ]; } || { RT_FABLE_TRIGGER=1; TTRIG="FABLE_TRIGGER=$FABLE_TRIGGER"; }
+printf '%s' "$TLAB" | grep -qi fable-trigger && { RT_FABLE_TRIGGER=1; TTRIG="${TTRIG:+$TTRIG, }label fable-trigger"; }
+log "review tier $TIER$TCLASS ($TWHY)${TCLASS:+ class $TCLASS: $TCWHY}; review files: $([ -n "$RV2" ] && echo 2 || echo 1)${TTRIG:+; Fable trigger: $TTRIG}"
+RCNOW=$(now)
+why=$(receipts_check "$RCNOW" "$TIER$TCLASS" "$RV1" "$RV2"); rc=$?; [ -n "$why" ] && log "$why"
+[ $rc = 0 ] || { log "REFUSED (exit $rc): review tier $TIER$TCLASS / receipts (AGENTS.md R-T); nothing posted"; exit $rc; }
 shared_warn
 notes_gate pre
 why=$(protocol_block) && { log "protocol: $why"; exit 3; }
@@ -563,6 +736,11 @@ fi
 # v2.3 R4: re-read the class at the checked head (changed_files must match the listed count; another head → worker); it only rises
 cf=$(g repos/$R/pulls/$P --jq '"\(.head.sha) \(.changed_files)"') || cf=""; read -r ch cn <<<"$cf"
 if [ "$ch" = "$H" ] && [[ "$cn" =~ ^[0-9]+$ ]]; then classify "$cn"; else WORKER=1; WCLASS="PR head/changed_files unreadable or head moved"; log "R4 class: worker ($WCLASS)"; fi
+tier_now   # v2.5: the review tier from the same re-read; it only rises. A one-file run that is tier 3 now stops here.
+[ -z "$RV2" ] && [ "$TIER" = 3 ] && { log "review tier 3 at the pre-gate re-read ($TWHY): two review files needed (AGENTS.md R-T)"; fin "not merged (review tier 3 at the pre-gate re-read: two review files needed)"; exit 20; }
+# v2.6: the class may have risen (P → M, 2 → 3P/3M): the receipts again, at the pre-claim clock (only the tier/class can differ)
+why=$(receipts_check "$RCNOW" "$TIER$TCLASS" "$RV1" "$RV2"); rc=$?
+[ $rc = 0 ] || { log "$why"; log "review tier $TIER$TCLASS at the pre-gate re-read (${TCWHY:-$TWHY}): receipts refused (AGENTS.md R-T)"; fin "not merged (review tier $TIER$TCLASS at the pre-gate re-read: receipts refused, exit $rc)"; exit $rc; }
 o=$(other_live); rc=$?; [ $rc -eq 0 ] && { TAKEN=1; log "window taken: $o"; exit 3; }; [ $rc -eq 2 ] && exit 11
 notes_gate held
 frozen && { fin "not merged (freeze)"; exit 3; }
@@ -572,23 +750,23 @@ t=$(now); why=$(window_bad "$t" $((t+1))) && { fin "not merged (now: $why)"; exi
 rm -f "$GATE"; flock "$L" git -C $C fetch -q --depth=1 origin v3/main && git -C $C show origin/v3/main:scripts/or4-merge.sh > "$GATE" && [ -s "$GATE" ] || { fin "not merged (gate fetch failed)"; exit 7; }
 cd $C && git checkout -q --detach origin/v3/main || { fin "not merged (checkout)"; exit 7; }
 DR=$BASE/reviews/PR$P-DRYRUN.txt
-DRY_RUN=1 MERGE_MODE=$MM JON_ROW=$JR JON_PR=$P bash "$GATE" $P "$RV1" $RS "$RV2" > $DR 2>&1; drc=$?; cat $DR   # v2.3: MERGE_MODE → gate
+DRY_RUN=1 MERGE_MODE=$MM JON_ROW=$JR JON_PR=$P bash "$GATE" $P "$RV1" $RS ${RV2:+"$RV2"} > $DR 2>&1; drc=$?; cat $DR   # v2.3: MERGE_MODE → gate
 # the gate's exact summary line (or4-merge.sh: echo "DRY_RUN fail=$fail (no merge)") AND its exit code 0
 { [ "$drc" = 0 ] && grep -qxF "DRY_RUN fail=0 (no merge)" $DR; } || { fin "not merged (DRY_RUN rc=$drc)"; exit 7; }
 (echo '```'; cat $DR; echo '```') > "$TMP/dr$P.md"
-for f in "$RV1" "$RV2" "$TMP/dr$P.md"; do gh api -X POST repos/$R/issues/$P/comments -F body=@"$f" --jq .id >/dev/null || { fin "not merged (could not post $(basename "$f") on the PR)"; exit 7; }; done
+for f in "$RV1" ${RV2:+"$RV2"} "$TMP/dr$P.md"; do gh api -X POST repos/$R/issues/$P/comments -F body=@"$f" --jq .id >/dev/null || { fin "not merged (could not post $(basename "$f") on the PR)"; exit 7; }; done
 # v2.1 TOCTOU: the head this PR merges onto must still be the one whose CI was checked, right before the real gate (PUT merge)
 MH3=$(main_head) || MH3="unreadable"
 [ "$MH3" = "$MH" ] || { fin "not merged (v3/main moved ${MH:0:7} → ${MH3:0:7} after the base gate; re-run)"; exit 14; }
 if [ "$MM" = rest ]; then
-MERGE_MODE=rest JON_ROW=$JR JON_PR=$P bash "$GATE" $P "$RV1" $RS "$RV2" 2>&1 | tail -3
+MERGE_MODE=rest JON_ROW=$JR JON_PR=$P bash "$GATE" $P "$RV1" $RS ${RV2:+"$RV2"} 2>&1 | tail -3
 M=$(g repos/$R/pulls/$P --jq 'if .merged then .merge_commit_sha else "" end') || { fin "merge state UNKNOWN (PR read failed; check #$P by hand)"; exit 8; }
 [ -n "$M" ] || { fin "not merged (gate/PUT)"; exit 8; }
 else   # v2.2 queue mode: the gate's real run (REST PUT merge) is replaced by a second clean DRY_RUN + main re-read + ccr/auto_merge
   # v2.2.1 (R1 fable B3): the gate refuses its test seam on a real run; queue mode never does one, so the seam is refused here
   { [ -z "${OR4_REPO:-}" ] && [ -z "${OR4_TEST:-}" ] && [ -z "${OR4_LIB:-}" ]; } || { fin "not merged (OR4_REPO/OR4_TEST/OR4_LIB set: test seam refused in queue mode)"; exit 7; }
   DR2=$BASE/reviews/PR$P-DRYRUN2.txt
-  DRY_RUN=1 MERGE_MODE=queue JON_ROW=$JR JON_PR=$P bash "$GATE" $P "$RV1" $RS "$RV2" > $DR2 2>&1; drc=$?; tail -3 $DR2
+  DRY_RUN=1 MERGE_MODE=queue JON_ROW=$JR JON_PR=$P bash "$GATE" $P "$RV1" $RS ${RV2:+"$RV2"} > $DR2 2>&1; drc=$?; tail -3 $DR2
   { [ "$drc" = 0 ] && grep -qxF "DRY_RUN fail=0 (no merge)" $DR2; } || { fin "not merged (pre-enqueue DRY_RUN rc=$drc)"; exit 7; }
   MH4=$(main_head) || { fin "not merged (v3/main head unreadable before the enqueue)"; exit 14; }
   [ "$MH4" = "$MH" ] || { fin "not merged (v3/main moved ${MH:0:7} → ${MH4:0:7} before the enqueue; re-run)"; exit 14; }

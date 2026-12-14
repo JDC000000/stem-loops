@@ -283,10 +283,34 @@ test('readSessionProbe: 200 live, 401 missing, anything else unknown with its st
 });
 test('signed in + 404 + live session: the FIRST is a recheck (claims nothing), the SECOND is notAvailable (#870 N1)', () => {
   assert.equal(NOT_AVAILABLE_RECHECK_MS, 1000);
-  assert.deepEqual(nextPollStep(MISSING, 3, NOW, true, LIVE), { action: 'recheck', failures: 0 });
+  // #894: the re-check carries the failure count; it is not a success.
+  assert.deepEqual(nextPollStep(MISSING, 3, NOW, true, LIVE), { action: 'recheck', failures: 3 });
   // The default for `rechecked` is false: a lone live 404 never shows the panel.
   assert.deepEqual(nextPollStep(MISSING, 0, NOW, true, LIVE, false), { action: 'recheck', failures: 0 });
   assert.deepEqual(nextPollStep(MISSING, 3, NOW, true, LIVE, true), { action: 'notAvailable', failures: 0 });
+});
+test('#894: 5xx and live-session 404 in turn still reach unreachable after MAX_CONSECUTIVE_FAILURES 5xx', () => {
+  let failures = 0;
+  let rechecked = false;
+  const seen = [];
+  for (let i = 0; i < 2 * MAX_CONSECUTIVE_FAILURES; i++) {
+    const outcome = i % 2 === 0 ? { kind: 'error', status: 500 } : MISSING;
+    const step = nextPollStep(outcome, failures, NOW, true, LIVE, rechecked);
+    failures = step.failures;
+    rechecked = step.action === 'recheck' || step.action === 'notAvailable';
+    seen.push(step.action);
+    if (step.action === 'unreachable') break;
+  }
+  assert.deepEqual(seen, ['retry', 'recheck', 'retry', 'recheck', 'retry', 'recheck', 'retry', 'recheck', 'unreachable']);
+  assert.equal(failures, MAX_CONSECUTIVE_FAILURES);
+  // A re-check right after the panel keeps the count too, so the next 5xx stays unreachable.
+  assert.deepEqual(nextPollStep(MISSING, MAX_CONSECUTIVE_FAILURES, NOW, true, LIVE), { action: 'recheck', failures: MAX_CONSECUTIVE_FAILURES });
+  assert.equal(nextPollStep({ kind: 'error', status: 500 }, MAX_CONSECUTIVE_FAILURES, NOW, true, LIVE).action, 'unreachable');
+  // A confirmed answer still resets it.
+  assert.deepEqual(nextPollStep(MISSING, 4, NOW, true, LIVE, true), { action: 'notAvailable', failures: 0 });
+  // #939: at and past the budget too, so a reset that only applies below it is caught.
+  assert.deepEqual(nextPollStep(MISSING, MAX_CONSECUTIVE_FAILURES, NOW, true, LIVE, true), { action: 'notAvailable', failures: 0 });
+  assert.deepEqual(nextPollStep(MISSING, MAX_CONSECUTIVE_FAILURES + 3, NOW, true, LIVE, true), { action: 'notAvailable', failures: 0 });
 });
 test('signed in + 404 + no session: sessionLapsed at the FIRST 404, failures reset, rechecked or not', () => {
   assert.deepEqual(nextPollStep(MISSING, 3, NOW, true, NO_SESSION), { action: 'sessionLapsed', failures: 0 });

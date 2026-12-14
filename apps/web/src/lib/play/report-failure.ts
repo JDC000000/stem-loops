@@ -32,6 +32,7 @@
 import * as Sentry from '@sentry/nextjs';
 
 import type { StemFailureSummary } from './load-stems.ts';
+import type { DegradedLoadEvent } from './degraded-report.ts';
 
 export type StemFetchReason = 'FETCH_NETWORK' | 'FETCH_HTTP' | 'FETCH_BODY';
 
@@ -67,6 +68,30 @@ export function reportStemFetchFailure(reason: StemFetchReason, f: StemFailureSu
       level: 'error',
       fingerprint: ['play-along', 'STEM_FETCH', reason],
       extra,
+    });
+  } catch {
+    // Telemetry must never break the page.
+  }
+}
+
+/**
+ * #partial-load: ONE event for a load that ended with a stem missing or undecodable (see
+ * degraded-report.ts for what is in it and why there is no URL and no raw job id). At most
+ * one per job per page load, so a "Try again" loop cannot mint events. One fingerprint per
+ * UA family, so an iOS decode fault collapses into one issue whose counter rises.
+ */
+const degradedReported = new Set<string>();
+
+export function reportDegradedLoad(key: string, event: DegradedLoadEvent, ref: string | null): void {
+  if (degradedReported.has(key)) return;
+  degradedReported.add(key);
+  const tags: Record<string, string> = { ...event.tags, job_ref: ref ?? 'n/a' };
+  console.error('play-along: degraded load', JSON.stringify(tags));
+  try {
+    Sentry.captureMessage(`play-along: degraded load (${event.stemsLive} of 6 stems live)`, {
+      level: 'error',
+      fingerprint: ['play-along', 'DEGRADED_LOAD', tags.ua_family ?? 'other'],
+      tags,
     });
   } catch {
     // Telemetry must never break the page.

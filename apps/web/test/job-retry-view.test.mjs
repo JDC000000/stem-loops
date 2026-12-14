@@ -80,7 +80,8 @@ const unresolved = [...js.matchAll(/from ['"]([^'"]+)['"]/g)].map((m) => m[1]).f
 const React = (await import('react')).default;
 const { renderToStaticMarkup } = await import('react-dom/server');
 const shim = await import(pathToFileURL(join(dir, 'react-shim.mjs')).href);
-const JobView = (await import(pathToFileURL(join(dir, 'JobView.mjs')).href)).default;
+const JobViewMod = await import(pathToFileURL(join(dir, 'JobView.mjs')).href);
+const JobView = JobViewMod.default;
 const copy = await import(pathToFileURL(join(dir, 'error-copy.mjs')).href);
 
 const ORIG = '11111111-1111-4111-8111-111111111111';
@@ -204,4 +205,68 @@ test('review R1: a used-up trial (GET trial_used) → no button, the retry-speci
   assert.equal(button(html), null);
   assert.ok(html.includes(copy.RETRY_TRIAL_USED_MSG));
   assert.doesNotMatch(copy.RETRY_TRIAL_USED_MSG, /credit/i);
+});
+
+// #778: while the retry facts for the failed job are still being asked for (RETRY_PENDING, also
+// the initial state), the failed box shows NO action: "Start a new song" as the primary fill for
+// a moment, then "Try this song again" at the same place, was a mis-tap on a phone.
+function renderProps(job, retryInfo, props) {
+  shim.__seed([job, false, undefined, undefined, retryInfo]);
+  return renderToStaticMarkup(React.createElement(JobView, { id: job.id, ...props }));
+}
+const START = /Start a new song</; // the box's action, not the page's top "Start a new song →" back link
+const failedBox = (html) => html.slice(html.indexOf('data-testid="job-failed"'));
+
+test('#778: a signed-in failed link job with the retry facts pending shows no action at all', () => {
+  for (const info of ['pending', undefined /* the initial state */]) {
+    const html = render(LINK_FAILED, info);
+    assert.match(html, /data-testid="job-failed"/);
+    // Review round 1 (27B): the wait is said to a screen reader (a polite status line, visually
+    // hidden), not an empty element with aria-busy that announces nothing.
+    const pend = html.match(/<p ([^>]*data-testid="job-retry-pending"[^>]*)>([^<]*)<\/p>/);
+    assert.ok(pend, `the pending status line is rendered (${String(info)})`);
+    assert.match(pend[1], /role="status"/, String(info));
+    assert.match(pend[1], /position:absolute/, 'visually hidden (SR_ONLY)');
+    assert.match(pend[1], /clip:rect\(0 0 0 0\)/, 'visually hidden (SR_ONLY)');
+    assert.doesNotMatch(pend[1], /aria-busy/, 'aria-busy on a live region would mute it');
+    assert.equal(decode(pend[2]), 'Checking whether this song can be retried…', String(info));
+    assert.equal(JobViewMod.RETRY_PENDING_HINT, 'Checking whether this song can be retried…');
+    assert.equal(button(html), null, String(info));
+    assert.doesNotMatch(failedBox(html), START, String(info));
+    assert.equal(primaryCount(html), 0, String(info));
+  }
+});
+
+test('#778: pending never hides the actions of a box that does not ask (signed out, upload)', () => {
+  const signedOut = renderProps(LINK_FAILED, 'pending', { signedIn: false });
+  assert.doesNotMatch(signedOut, /job-retry-pending/);
+  assert.match(signedOut, /class="jp-primary"[^>]*>Start a new song</);
+  const upload = renderProps(UPLOAD_FAILED, 'pending');
+  assert.doesNotMatch(upload, /job-retry-pending/);
+  assert.match(upload, /data-testid="job-upload-again"[^>]*>Upload again</);
+});
+
+test('#778: pending on a processing job hides nothing it showed before (no failed box, no Retry of)', () => {
+  const html = render({ ...LINK_FAILED, status: 'queued', error_code: null }, 'pending');
+  assert.doesNotMatch(html, /job-retry-pending|job-retry-of|data-testid="job-failed"/);
+  assert.match(html, /data-testid="job-progress"/);
+});
+
+// #896: role="alert" wraps the heading and reason only. The retry facts arriving (and a cooldown
+// re-check) change what is below it, so no screen reader re-reads the alert when they do.
+test('#896: the failed alert holds no retry action, pending line, cost or note, whatever the retry facts say', () => {
+  // retry_of is a retry fact too: the "Retry of your earlier try" line arrives with them, so it
+  // must sit outside the alert (review round 1, sonnet N9 / fable B1).
+  const infos = ['pending', { action: 'eligible', charge: 'free' }, { action: 'cooldown', retry_after_s: 30 }, { action: 'cap_reached' }, null,
+    { action: 'eligible', charge: 'free', retry_of: ORIG }, { action: 'cap_reached', retry_of: ORIG }];
+  for (const info of infos) {
+    const html = render(LINK_FAILED, info);
+    if (info && info.retry_of) assert.match(html, /data-testid="job-retry-of"/, `setup: the retry-of line is on the page (${JSON.stringify(info)})`);
+    const m = html.match(/<div role="alert" data-testid="job-failed-alert">(.*?)<\/div>/);
+    assert.ok(m, `no failed alert (${JSON.stringify(info)})`);
+    assert.doesNotMatch(m[1], /job-retry-of/, `the retry-of line is inside the alert (${JSON.stringify(info)})`);
+    assert.match(m[1], /^<h1[^>]*>Something went wrong<\/h1><p[^>]*>[^<]+<\/p>$/, `the alert is not just the heading and reason (${JSON.stringify(info)})`);
+    assert.doesNotMatch(html.match(/<div class="jp-failed"[^>]*>/)[0], /role=/, 'the whole panel is the alert again');
+    assert.equal((html.match(/role="alert"/g) || []).length, 1, `one alert on the page (${JSON.stringify(info)})`);
+  }
 });

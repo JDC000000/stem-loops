@@ -731,3 +731,33 @@ T('GET (review R1): a used-up trial is refused with the retry line, not a credit
   assert.deepEqual([r.status, r.body.error_code], [402, 'TRIAL_EXHAUSTED']);
   assert.doesNotMatch(r.body.message, /credit/i);
 });
+
+T('(h1q) #915 trial-only debit: one INSERT on success; only 42703 naming plan_code falls back; anything else is raised', async () => {
+  const linkLib = await import(LINK_JOB_URL);
+  const run = async (firstErr) => {
+    const log = []; let n = 0;
+    const c = { query: async (t) => {
+      log.push(/^INSERT/.test(t.trim()) ? (/plan_code/.test(t) ? 'INSERT+plan' : 'INSERT-pre048') : t.trim());
+      if (/^INSERT/.test(t.trim()) && n++ === 0 && firstErr) throw Object.assign(new Error(firstErr.message), { code: firstErr.code });
+      return { rows: [], rowCount: 1 };
+    } };
+    const out = await linkLib.recordTrialOnlyDebit(c, randomUUID(), randomUUID()).then((v) => v, (e) => `threw ${e.code}`);
+    return [out, log];
+  };
+  const SP = 'SAVEPOINT job_allowance_debit', RB = 'ROLLBACK TO SAVEPOINT job_allowance_debit', RL = 'RELEASE SAVEPOINT job_allowance_debit';
+  assert.deepEqual(await run(null), [true, [SP, 'INSERT+plan', RL]]);
+  assert.deepEqual(await run({ code: '42703', message: 'column "plan_code" of relation "job_allowance_debits" does not exist' }), [true, [SP, 'INSERT+plan', RB, 'INSERT-pre048', RL]]);
+  assert.deepEqual(await run({ code: '42703', message: 'column "trial_song" of relation "job_allowance_debits" does not exist' }), ['threw 42703', [SP, 'INSERT+plan']]);
+  assert.deepEqual(await run({ code: '42703', message: 'column "plan_codes" of relation "job_allowance_debits" does not exist' }), ['threw 42703', [SP, 'INSERT+plan']]);
+  assert.deepEqual(await run({ code: '57014', message: 'canceling statement due to statement timeout' }), ['threw 57014', [SP, 'INSERT+plan']]);
+  assert.deepEqual(await run({ code: '42P01', message: 'relation "public.job_allowance_debits" does not exist' }), [false, [SP, 'INSERT+plan', RB]]);
+});
+
+T('(h1q) #915 the trial-only path\'s isMissingPlanCodeColumn is the same text as rate-limit.ts\'s (one predicate, two copies: create-link-job.ts has no runtime imports)', () => {
+  const fn = (src) => {
+    const m = src.match(/function isMissingPlanCodeColumn\(err: unknown\): boolean \{\n[\s\S]*?\n\}\n/);
+    assert.ok(m, 'isMissingPlanCodeColumn not found');
+    return m[0];
+  };
+  assert.equal(fn(read('src/lib/jobs/create-link-job.ts')), fn(read('src/lib/billing/rate-limit.ts')));
+});

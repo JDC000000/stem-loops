@@ -24,9 +24,19 @@
 --
 -- Lock and cost: ADD COLUMN ... NULL with no default is a catalog-only change (no table
 --   rewrite). The FK is added NOT VALID in a second statement, so neither ALTER scans the
---   table under its brief ACCESS EXCLUSIVE lock; VALIDATE CONSTRAINT then checks the
---   existing rows (all NULL, so it cannot fail) under SHARE UPDATE EXCLUSIVE, which does not
---   block the web route's INSERTs. The FK takes a brief SHARE ROW EXCLUSIVE lock on plans.
+--   table; VALIDATE CONSTRAINT then checks the existing rows (all NULL, so it cannot fail).
+--   The runner (and a single paste in the SQL editor) applies this file in ONE transaction, so the
+--   ACCESS EXCLUSIVE lock from ADD COLUMN is held until COMMIT: reads and writes of
+--   job_allowance_debits wait for the whole file (measured: about 30 ms at 200,000 rows). NOT VALID
+--   + VALIDATE keeps that short; it does not make the file non-blocking. The FK also holds SHARE ROW
+--   EXCLUSIVE on plans until COMMIT. Apply at a quiet moment; if it does not return within a few
+--   seconds it is waiting on an open transaction: cancel and retry.
+--   lock_timeout: the first statement, SET LOCAL lock_timeout = '5s', makes that wait fail fast
+--   instead (error 55P03 lock_not_available, the whole file rolled back, nothing applied; job
+--   creation queues behind the waiting ALTER for at most 5 s). Retry at a quieter moment. SET
+--   LOCAL ends at COMMIT or ROLLBACK, so it never leaks into the runner's next file or the
+--   session. Run outside a transaction (e.g. psql in autocommit), SET LOCAL only warns and has
+--   no effect; the runner and the SQL editor both run the file in one transaction.
 --
 -- DEPLOY ORDER: either order is safe (the code tolerates the column being absent).
 --   * web before 048: recordAllowanceDebit / recordTrialOnlyDebit catch only undefined_column
@@ -53,6 +63,8 @@
 -- exists (guarded DO block); VALIDATE of an already valid constraint is a no-op; COMMENT
 -- overwrites.
 -- Down: migrations/down/048_v3_job_allowance_debits_plan_code_down.sql.
+
+SET LOCAL lock_timeout = '5s';
 
 ALTER TABLE public.job_allowance_debits
   ADD COLUMN IF NOT EXISTS plan_code text NULL;

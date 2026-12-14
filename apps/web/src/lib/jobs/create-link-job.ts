@@ -617,6 +617,10 @@ const TRIAL_ONLY_DEBIT_SQL_PRE_048 = `INSERT INTO public.job_allowance_debits (j
              VALUES ($1::uuid, $2::uuid, NULL, true)
              ON CONFLICT (job_id) DO NOTHING`;
 
+// A local copy of rate-limit.ts isMissingPlanCodeColumn, on purpose: this module has no
+// runtime imports (see the top of the file; test/helpers/create-link-job.mjs refuses one), and
+// rate-limit.ts imports '@/lib/db' at runtime. test/job-retry-pg.test.mjs (h1q) asserts the two
+// copies are identical and pins this path's statement sequence with a fake client.
 function isMissingPlanCodeColumn(err: unknown): boolean {
   const e = err as { code?: unknown; message?: unknown } | null;
   return e?.code === '42703' && typeof e.message === 'string' && /\bplan_code\b/.test(e.message);

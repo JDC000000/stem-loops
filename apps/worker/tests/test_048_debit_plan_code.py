@@ -10,6 +10,7 @@ file, and the down file's round trip. The shared database is never altered.
 from __future__ import annotations
 
 import os
+import time
 import uuid
 from collections.abc import Iterator
 from pathlib import Path
@@ -197,3 +198,38 @@ def test_down_drops_the_column_and_its_ledger_row_and_the_runner_reapplies_048(s
         assert conn.execute(
             "SELECT plan_code FROM public.job_allowance_debits WHERE job_id = %s", (jid,)
         ).fetchone() == (None,), "re-applied 048 brings the column back empty (no backfill)"
+
+
+def test_lock_timeout_is_the_first_statement_is_transaction_local_and_a_blocked_apply_fails_fast(
+    scratch,
+):
+    """Review 27B R1 finding 2: the file holds ACCESS EXCLUSIVE until COMMIT, so a wait behind
+    an open transaction must fail fast (lock_timeout 5 s, 55P03, nothing applied) instead of
+    queueing job creation behind it; and the setting must not outlive the file's transaction."""
+    stmts = list(migrate.split_sql_statements(UP.read_text()))
+    code = [ln for ln in stmts[0].splitlines() if ln.strip() and not ln.lstrip().startswith("--")]
+    assert code == ["SET LOCAL lock_timeout = '5s'"], (
+        "lock_timeout must be the file's first statement"
+    )
+    _apply(scratch, DOWN)
+    with psycopg.connect(scratch) as blocker:
+        blocker.execute("SELECT count(*) FROM public.job_allowance_debits").fetchone()
+        # blocker's transaction stays open: it holds ACCESS SHARE on the table.
+        with psycopg.connect(scratch) as conn:
+            started = time.monotonic()
+            with pytest.raises(psycopg.errors.LockNotAvailable):
+                for stmt in stmts:
+                    conn.execute(stmt)
+            waited = time.monotonic() - started
+            conn.rollback()
+            assert 4.0 <= waited < 15.0, f"waited {waited:.1f} s, expected about 5 s"
+            assert _column(conn) is None, "a failed apply leaves nothing behind"
+            conn.rollback()
+        blocker.rollback()
+    with psycopg.connect(scratch) as conn:
+        for stmt in stmts:
+            conn.execute(stmt)
+        assert conn.execute("SHOW lock_timeout").fetchone() == ("5s",)
+        conn.commit()
+        assert conn.execute("SHOW lock_timeout").fetchone() == ("0",), "SET LOCAL must not leak"
+        assert _column(conn) == ("text", "YES", None)

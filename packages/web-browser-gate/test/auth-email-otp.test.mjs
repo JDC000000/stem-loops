@@ -160,6 +160,9 @@ test('#931/#938 /login "Resend confirmation email" never sends an email with spa
         return { otp: window.__otpCalls, valid: el.validity.valid, message: el.validationMessage, focused: document.activeElement === el };
       });
       const sent = posted.map((b) => b.email);
+      // #938: open, the refusal is Chromium's bubble on the field; no error line is added.
+      const shown = await page.locator('[role="alert"]:visible').allTextContents();
+      if (shown.length) f.push(`${tag}: options open, but an error line is shown: ${JSON.stringify(shown)}`);
       if (JSON.stringify(sent) !== JSON.stringify(c.sent))
         f.push(`${tag}: reached resend-confirmation ${JSON.stringify(sent)}, expected ${JSON.stringify(c.sent)}`);
       for (const b of posted) {

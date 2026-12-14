@@ -337,6 +337,7 @@ async function withFoldableResend(fn) {
       const fold = async () => {
         await dom.act(async () => { toggle.click(); });
         assert.equal(toggle.getAttribute('aria-expanded'), 'false', 'harness: the email options are folded');
+        assert.equal(dom.find('#login-email').hidden, true, 'the email field is hidden while folded (why the bubble has nowhere to show)');
       };
       await fn({ dom, calls, toggle, resend, press, fold, field: dom.find('input[type="email"]') });
     });

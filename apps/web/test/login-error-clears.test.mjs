@@ -9,7 +9,10 @@ import { test } from 'node:test';
 import assert from './helpers/dom-assert.mjs';
 import { withDom } from './helpers/dom.mjs';
 import { loadLoginFormComponent } from './helpers/render-login-form.mjs';
-import { AUTH_BAD_CREDENTIALS, AUTH_NOT_CONFIRMED, LOGIN_ERROR_COPY } from '../src/lib/auth/login-errors.ts';
+import {
+  AUTH_BAD_CREDENTIALS, AUTH_NOT_CONFIRMED, LOGIN_ERROR_COPY,
+  RESEND_CAPTCHA_HINT, RESEND_CONFIRMATION_LABEL, RESEND_CONFIRMATION_SENT,
+} from '../src/lib/auth/login-errors.ts';
 import { MAGIC_LINK_SENT } from '../src/lib/auth/magic-link.ts';
 import { RESET_LINK_SENT } from '../src/lib/auth/reset-link.ts';
 import { rememberEmail } from '../src/lib/auth/remembered-email.ts';
@@ -382,11 +385,16 @@ const IN_FLIGHT = [
     hold: (s, done) => { s.oauth = () => new Promise((r) => { done(() => r({ error: null })); }); },
     alerts: [], statuses: [] },
 ];
+// #941 (#940 residue F1): the one-time link and Google run in every mode, so a guard that skips the
+// clear for them outside sign-in mode must fail too. One row per action and mode.
+for (const base of IN_FLIGHT.filter((r) => r.action === 'magic' || r.action === 'google')) {
+  for (const mode of ['signup', 'reset']) IN_FLIGHT.push({ ...base, mode, issue: '#941' });
+}
 
 for (const row of IN_FLIGHT) {
   const name = row.action === 'signin'
     ? '#911 the "link sent" notice is gone while the next sign-in is still in flight'
-    : `#933 the "link sent" notice is gone while ${row.action} (${row.mode} mode) is still in flight`;
+    : `${row.issue ?? '#933'} the "link sent" notice is gone while ${row.action} (${row.mode} mode) is still in flight`;
   test(name, async () => {
     const realFetch = globalThis.fetch;
     let release;
@@ -416,6 +424,170 @@ for (const row of IN_FLIGHT) {
     }
   });
 }
+
+test('#941 the in-flight table covers every action that can start with a notice up, in every mode it runs in', () => {
+  // T6: the table above must not shrink back to one mode or one action. 'resend' is the only
+  // action left out (see the next tests); sign-up and reset only start in their own mode.
+  assert.deepEqual(IN_FLIGHT.map((r) => `${r.action}/${r.mode}`).sort(), [
+    'google/reset', 'google/signin', 'google/signup', 'magic/reset', 'magic/signin', 'magic/signup',
+    'reset/reset', 'signin/signin', 'signup/signup',
+  ]);
+});
+
+// ─── #941: every notice clears when the next action starts, whatever else is on screen ─────
+//
+// F2: run() drops the notice whatever it says, not only the one-time-link line. F3/F4/F7: it does
+// so whether the email options are folded, an error is on screen, or a password was typed.
+// Each row puts its notice up its own way; the next action is then Google, held in flight (it
+// runs in every mode, needs no email and is never disabled by the email options being folded).
+const RESEND_SITE_KEY = 'site';
+// React's dev build calls a function component with no props once, to build the stack for its
+// first "cannot be given refs" warning (HCaptcha is given a ref). Keep only real renders.
+const captureWidgets = (widgets) => (p) => { if (p) widgets.push(p); };
+async function openEmail(dom) { await dom.act(async () => { dom.find('[data-testid="login-email-toggle"]').click(); }); }
+async function typeEmail(dom, email = 'jon@example.com') { await dom.act(async () => { typeInto(dom.find('input[type="email"]'), email); }); }
+async function typePassword(dom) { await dom.act(async () => { typeInto(dom.find('input[type="password"]'), 'correct-horse-9'); }); }
+const sendLink = (dom) => click(dom, byText(dom, 'Email me a one-time link'));
+const NOTICE_STATES = [
+  // F2: the four notices run() can put up, each in the mode that puts it up.
+  { name: 'the one-time link notice', mode: 'signin', notice: MAGIC_LINK_SENT,
+    up: async (dom) => { await openEmail(dom); await typeEmail(dom); await typePassword(dom); await sendLink(dom); } },
+  { name: 'the reset link notice', mode: 'reset', notice: RESET_LINK_SENT,
+    stub: (s) => { s.reset = async () => ({ error: null }); },
+    up: async (dom) => { await typeEmail(dom); await submitForm(dom); } },
+  { name: 'the confirm-your-account notice', mode: 'signup', notice: SIGNUP_SENT,
+    fetch: async () => ({ ok: true, status: 200, json: async () => ({ ok: true, needs_confirmation: true }) }),
+    up: async (dom) => { await typeEmail(dom); await typePassword(dom); await submitForm(dom); } },
+  { name: 'the resent-confirmation notice', mode: 'signin', notice: RESEND_CONFIRMATION_SENT, resend: true,
+    stub: (s) => { s.password = async () => ({ data: null, error: NOT_CONFIRMED }); },
+    fetch: async () => ({ ok: true, status: 200, json: async () => ({ ok: true }) }),
+    up: async (dom, widgets) => {
+      await openEmail(dom); await typeEmail(dom); await typePassword(dom); await submitForm(dom);
+      assert.deepEqual(alerts(dom), [AUTH_NOT_CONFIRMED], 'harness: the refused sign-in offers a resend');
+      await dom.act(async () => { widgets.at(-1).onVerify('tok-1'); });
+      await click(dom, byText(dom, RESEND_CONFIRMATION_LABEL));
+    } },
+  // F3/F4/F7: the one-time link notice, with something else about the screen changed.
+  { name: 'the one-time link notice with the email options folded again', mode: 'signin', notice: MAGIC_LINK_SENT,
+    up: async (dom) => {
+      await openEmail(dom); await typeEmail(dom); await typePassword(dom); await sendLink(dom);
+      await openEmail(dom);
+      assert.equal(dom.find('#login-email').hidden, true, 'harness: the email options are folded');
+    } },
+  { name: 'the one-time link notice beside an error', mode: 'signin', notice: MAGIC_LINK_SENT, error: 'Enter your email first.',
+    up: async (dom) => {
+      await openEmail(dom); await typeEmail(dom); await typePassword(dom); await sendLink(dom);
+      await typeEmail(dom, '');
+      await sendLink(dom);
+    } },
+  { name: 'the one-time link notice with no password typed', mode: 'signin', notice: MAGIC_LINK_SENT,
+    up: async (dom) => {
+      await openEmail(dom); await typeEmail(dom); await sendLink(dom);
+      assert.equal(dom.find('input[type="password"]').value, '', 'harness: no password typed');
+    } },
+];
+
+test('#941 the notice table puts up each of the four notices run() can show', () => {
+  // T6: one row per notice text, so the table cannot shrink back to the one-time-link line.
+  assert.deepEqual([...new Set(NOTICE_STATES.map((r) => r.notice))].sort(),
+    [MAGIC_LINK_SENT, RESEND_CONFIRMATION_SENT, RESET_LINK_SENT, SIGNUP_SENT].sort());
+});
+
+for (const row of NOTICE_STATES) {
+  test(`#941 ${row.name} is gone while Google is still in flight`, async () => {
+    const realFetch = globalThis.fetch;
+    const widgets = [];
+    let release;
+    globalThis.__loginStub = { otp: async () => ({ error: null }),
+      oauth: () => new Promise((r) => { release = () => r({ error: null }); }) };
+    row.stub?.(globalThis.__loginStub);
+    if (row.fetch) globalThis.fetch = row.fetch;
+    if (row.resend) {
+      process.env.NEXT_PUBLIC_HCAPTCHA_SITE_KEY = RESEND_SITE_KEY;
+      globalThis.__hcaptchaStub = captureWidgets(widgets);
+    }
+    try {
+      await withDom(async (dom) => {
+        Object.defineProperty(dom.window.location, 'assign', { configurable: true, value: () => {} });
+        await dom.mount(React.createElement(Form, { initialMode: row.mode }));
+        await row.up(dom, widgets);
+        assert.deepEqual(statuses(dom).filter((t) => t !== RESEND_CAPTCHA_HINT), [row.notice], 'harness: the notice is shown first');
+        assert.deepEqual(alerts(dom), row.error ? [row.error] : [], 'harness: the screen before the next action');
+        await click(dom, dom.find('[data-testid="login-google"]'));
+        assert.ok(byText(dom, 'Opening Google…'), 'harness: Google is still in flight');
+        assert.equal(typeof release, 'function', 'harness: Google reached its held stub');
+        assert.deepEqual(statuses(dom), [], `${row.name} is still on screen while Google runs`);
+        assert.deepEqual(alerts(dom), [], 'the old error is still on screen while Google runs');
+        await dom.act(async () => { release(); await tick(); });
+        assert.deepEqual(statuses(dom), []);
+        assert.deepEqual(alerts(dom), []);
+      });
+    } finally {
+      globalThis.fetch = realFetch;
+      delete globalThis.__loginStub;
+      delete globalThis.__hcaptchaStub;
+      delete process.env.NEXT_PUBLIC_HCAPTCHA_SITE_KEY;
+    }
+  });
+}
+
+// Why 'resend' has no IN_FLIGHT row (sonnet, #940): a notice and the Resend button are never on
+// screen together, so resend never starts with a notice up. Walk every way into and out of the
+// resend offer and check that at each step.
+test('#941 the Resend button and a notice are never on screen together, so resend never starts with a notice up', async () => {
+  const replies = [{ data: null, error: NOT_CONFIRMED }, { data: null, error: NOT_CONFIRMED }];
+  let n = 0;
+  const realFetch = globalThis.fetch;
+  const widgets = [];
+  const resendReplies = [
+    { ok: false, status: 429, json: async () => ({ ok: false, message: 'Too many tries.' }) },
+    { ok: true, status: 200, json: async () => ({ ok: true }) },
+  ];
+  let r = 0;
+  globalThis.fetch = async () => resendReplies[r++];
+  globalThis.__loginStub = { otp: async () => ({ error: null }), password: async () => replies[Math.min(n++, replies.length - 1)] };
+  process.env.NEXT_PUBLIC_HCAPTCHA_SITE_KEY = RESEND_SITE_KEY;
+  globalThis.__hcaptchaStub = captureWidgets(widgets);
+  const notices = (dom) => statuses(dom).filter((t) => t !== RESEND_CAPTCHA_HINT);
+  const resendButton = (dom) => dom.find('[data-testid="login-resend-button"]');
+  const never = (dom, step) => {
+    assert.ok(!(resendButton(dom) && notices(dom).length), `${step}: the Resend button and a notice are both on screen`);
+  };
+  try {
+    await withDom(async (dom) => {
+      await dom.mount(React.createElement(Form, {}));
+      await openEmail(dom); await typeEmail(dom); await typePassword(dom);
+      await sendLink(dom);
+      assert.deepEqual(notices(dom), [MAGIC_LINK_SENT], 'harness: a notice is up');
+      assert.equal(resendButton(dom), null, 'a notice is up and the Resend button is offered');
+      never(dom, 'after the one-time link');
+      // The only way to the Resend button is a sign-in refused as "not confirmed": run() drops the notice.
+      await submitForm(dom);
+      assert.ok(resendButton(dom), 'harness: the refused sign-in offers a resend');
+      assert.deepEqual(notices(dom), [], 'the Resend button came with an old notice still up');
+      never(dom, 'after the refused sign-in');
+      // A failed resend keeps the offer and puts up an error, never a notice.
+      await dom.act(async () => { widgets.at(-1).onVerify('tok-1'); });
+      await click(dom, resendButton(dom));
+      assert.deepEqual(alerts(dom), ['Too many tries.'], 'harness: the resend failed');
+      assert.ok(resendButton(dom), 'harness: the offer stays after a failed resend');
+      assert.deepEqual(notices(dom), []);
+      never(dom, 'after a failed resend');
+      // A sent resend puts up its notice and takes the button away in the same step.
+      await dom.act(async () => { widgets.at(-1).onVerify('tok-2'); });
+      await click(dom, resendButton(dom));
+      assert.deepEqual(notices(dom), [RESEND_CONFIRMATION_SENT], 'harness: the resend was sent');
+      assert.equal(resendButton(dom), null, 'the Resend button outlived a sent resend, beside its notice');
+      never(dom, 'after a sent resend');
+      assert.equal(r, 2, 'harness: both resends reached the route');
+    });
+  } finally {
+    globalThis.fetch = realFetch;
+    delete globalThis.__loginStub;
+    delete globalThis.__hcaptchaStub;
+    delete process.env.NEXT_PUBLIC_HCAPTCHA_SITE_KEY;
+  }
+});
 
 // ─── #931: the buttons outside the <form> run the browser's email check by hand ────────────
 //

@@ -252,6 +252,21 @@ SESSION_TAG=23A scripts/session-merge.sh watch <sha_full>                       
 #858 tables; wiring), in the CI "Script unit tests" named-file list. Not enforced by the gate (process, AGENTS.md R-T): Fable first for tier 3,
 the ≥ 93 + SCORES bar for non-money tier 3, the round structure and the frozen mutant list.
 
+**v2.6 (27A, AGENTS.md "Review tiers (R-T) — v2", Jon L10 LEDGER-27A row 147 + row 150): 3M / 3P and Fable receipts. Tightening only**
+relative to v2.5.1 (old-vs-new tables over every tracked path and the receipt fixtures in the R-T v2 PR body).
+
+| | v2.5.1 | v2.6 |
+|---|---|---|
+| Tier 3 | one class | `tier3_class`, fail closed = **3M**. **3M:** money (`money_paths`, `MONEY` set and not `0`, `[billing]` title) or `TIER3M_RE` (gate scripts + libraries + their tests, all of `.github/`, `CODEOWNERS`, `.claude/settings*`/`hooks*`, root `AGENTS.md`, CI/build definitions), an empty list, a gate-library error, an unreadable PR, or a worker-class listing that stopped on a full page / is unclassified. **3P:** the rest of tier 3 |
+| Fable receipt | never required | when receipts apply: **3M** always (a Fable author is refused); **3P** unless the author is `fable`; **tier 1/2** when a PR label contains `fable-trigger` (any case) or `FABLE_TRIGGER` is set and not `0`. Missing → **exit 21** before the claim |
+| Title/labels read | one-file tier 1/2 runs only | every run unless the paths already say 3M (read error = 3M) |
+| Pre-gate re-read | tier only (one-file tier 3 → 20) | tier + class (only rise); `receipts_check` re-run with the pre-claim clock; a refusal RELEASEs with exit 20/21 |
+| Legacy pair before `GATE_RECEIPTS_FROM` | passes | unchanged (no Fable check) |
+
+Mechanical delta reviews (RT-6) need no gate change: the gate's patch-id check already passes an `update-branch`. Tests:
+`scripts/test_review_tiers.py` `ClassTable`, `FableRule`, the 84-cell matrix (tier 1/2/3P/3M × 0/1/2 files × 7 kinds incl. no-Fable and
+Fable-author pairs) and `WiringV26`.
+
 **v2.0 (25A, Jon LEDGER-25A row 83, M7): background main-CI watch + pipelined prepare.**
 
 | | v1.3 (before) | v2.0 (after) |
@@ -330,7 +345,7 @@ SESSION_TAG=25A scripts/session-merge.sh 602 <sha602> r1.md r2.md      # short c
   11 #414 / v3/main head unreadable or a #414 post failed · 12 merged but RELEASE post failed (post by hand) · 13 unread #414 note ·
   **14** v3/main head CI not complete+green at the merge step, REDFIX head red but not complete, or v3/main moved before the real gate (RELEASEd, not merged; re-run) · **15** v3/main RED (claim refused, or
   merge step refused after RELEASE): STOP ALL MERGES (M-5); only the fix/revert PR runs, with `REDFIX`. · 16–19 queue mode (script header) ·
-  **20** (v2.5) review tier 3 with one review file · **21** (v2.5) MODELS receipts refused.
+  **20** (v2.5) review tier 3 with one review file · **21** (v2.5) MODELS receipts refused (v2.6: also a missing Fable receipt on 3M / 3P / triggered tier 1-2).
 - #414 pages are written to files, never argv; every #414 post reads back after an error before retrying (no double CLAIM/RELEASE/ACK);
   a trap RELEASEs the claim on any exit (not on kill -9 or a restart: release by hand).
 - Tests: `python3 -m pytest scripts/test_session_merge.py -q` (offline; `gh`, `date`, `sleep` stubbed via PATH; claims at any time for A and B,

@@ -314,6 +314,121 @@ test('defaultWait: resolves after the timer fires and removes its abort listener
   }
 });
 
+// ── #912: per-try limit ──────────────────────────────────────────────────────
+const SUM_WAITS = L.RETRY_INFO_WAITS_MS.reduce((a, b) => a + b, 0);
+test('#912 retryInfoTryTimeoutMs: (cap - waits) / (tries + 1), floored; 15 s cap gives 1600 ms', () => {
+  assert.equal(L.retryInfoTryTimeoutMs(15_000), 1600);
+  assert.equal(L.retryInfoTryTimeoutMs(15_004), 1600, 'floored');
+  assert.equal(L.retryInfoTryTimeoutMs(15_005), 1601);
+  assert.equal(L.retryInfoTryTimeoutMs(SUM_WAITS + 5 * 7), 7);
+});
+test('#912 retryInfoWorstCaseMs: every try runs out plus every wait', () => {
+  assert.equal(L.retryInfoWorstCaseMs(1600), 4 * 1600 + 7000);
+  assert.equal(L.retryInfoWorstCaseMs(0), SUM_WAITS);
+});
+test('#912: the worst case with the derived limit fits under the cap with a try to spare', () => {
+  for (const cap of [8_000, 15_000, 30_000]) {
+    const t = L.retryInfoTryTimeoutMs(cap);
+    assert.ok(t > 0);
+    assert.ok(L.retryInfoWorstCaseMs(t) + t <= cap, `cap ${cap}: worst ${L.retryInfoWorstCaseMs(t)} + ${t}`);
+  }
+});
+
+/** fetch stub whose requests hang until their signal aborts (then reject like fetch). */
+function hanging({ ignoreAbort = false } = {}) {
+  const calls = [];
+  const fetchImpl = (url, init) => {
+    calls.push({ url, init, at: Date.now() });
+    return new Promise((_, reject) => {
+      if (!ignoreAbort) init.signal.addEventListener('abort', () => reject(new Error('AbortError')));
+    });
+  };
+  return { fetchImpl, calls };
+}
+
+test('#912 loadRetryInfo: each hung try is aborted at its limit, and the loader ends with null', async () => {
+  const { fetchImpl, calls } = hanging();
+  const { waits, wait } = waiter();
+  const t0 = Date.now();
+  assert.equal(await L.loadRetryInfo('j1', { fetchImpl, wait, tryTimeoutMs: 30 }), null);
+  assert.equal(calls.length, 4);
+  assert.deepEqual(waits, [1000, 2000, 4000]);
+  assert.equal(new Set(calls.map((c) => c.init.signal)).size, 4, 'each try has its own signal');
+  assert.ok(calls.every((c) => c.init.signal.aborted), 'every try was aborted');
+  assert.ok(Date.now() - t0 >= 4 * 30 - 4, 'each try waited for its limit');
+  assert.equal(calls[0].init.cache, 'no-store');
+  assert.equal(calls[0].url, '/api/jobs/j1/retry');
+});
+
+test('#912 loadRetryInfo: a request that ignores its abort still ends the try at the limit', async () => {
+  const { fetchImpl, calls } = hanging({ ignoreAbort: true });
+  const { wait } = waiter();
+  assert.equal(await L.loadRetryInfo('j1', { fetchImpl, wait, tryTimeoutMs: 20 }), null);
+  assert.equal(calls.length, 4);
+  assert.ok(calls.every((c) => c.init.signal.aborted));
+});
+
+test('#912 loadRetryInfo: a hung try then a good answer gives the answer', async () => {
+  let n = 0;
+  const calls = [];
+  const fetchImpl = (url, init) => {
+    calls.push(init);
+    n += 1;
+    return n === 1 ? new Promise(() => {}) : Promise.resolve(res(200, ELIGIBLE));
+  };
+  const { waits, wait } = waiter();
+  assert.deepEqual(await L.loadRetryInfo('j1', { fetchImpl, wait, tryTimeoutMs: 20 }), ELIGIBLE);
+  assert.equal(calls.length, 2);
+  assert.deepEqual(waits, [1000]);
+  assert.equal(calls[0].signal.aborted, true);
+});
+
+test('#912 loadRetryInfo: a fast answer clears its limit timer and drops its abort listener', async () => {
+  const outer = new AbortController();
+  const { fetchImpl, calls } = script(res(200, ELIGIBLE));
+  assert.deepEqual(await L.loadRetryInfo('j1', { fetchImpl, signal: outer.signal, tryTimeoutMs: 20 }), ELIGIBLE);
+  const own = calls[0].init.signal;
+  assert.notEqual(own, outer.signal, 'the try has its own signal');
+  await new Promise((r) => setTimeout(r, 60));
+  assert.equal(own.aborted, false, 'the limit timer fired after the answer (not cleared)');
+  outer.abort();
+  assert.equal(own.aborted, false, 'the outer abort still reaches a finished try (listener not removed)');
+});
+
+test('#912 loadRetryInfo: an outer abort aborts the request in flight and nothing more is asked', async () => {
+  const outer = new AbortController();
+  const { fetchImpl, calls } = hanging();
+  const { waits, wait } = waiter();
+  const p = L.loadRetryInfo('j1', { fetchImpl, wait, signal: outer.signal, tryTimeoutMs: 5_000 });
+  await new Promise((r) => setImmediate(r));
+  assert.equal(calls.length, 1);
+  outer.abort();
+  assert.equal(calls[0].init.signal.aborted, true, 'the unmount reached the request');
+  assert.equal(await p, null);
+  assert.equal(calls.length, 1);
+  assert.deepEqual(waits, []);
+});
+
+test('#912 loadRetryInfo: without tryTimeoutMs the caller\'s signal goes to fetch as is (no limit)', async () => {
+  const outer = new AbortController();
+  const { fetchImpl, calls } = script(res(200, ELIGIBLE));
+  await L.loadRetryInfo('j1', { fetchImpl, signal: outer.signal });
+  assert.equal(calls[0].init.signal, outer.signal);
+});
+
+test('#912 defaults: setTimeout is the limit timer, set to tryTimeoutMs and cleared after the answer', async () => {
+  const origS = globalThis.setTimeout, origC = globalThis.clearTimeout;
+  const made = [], cleared = [];
+  globalThis.setTimeout = (fn, ms) => { made.push(ms); return 7000 + made.length; };
+  globalThis.clearTimeout = (id) => { cleared.push(id); };
+  try {
+    const { fetchImpl } = script(res(200, ELIGIBLE));
+    assert.deepEqual(await L.loadRetryInfo('j1', { fetchImpl, tryTimeoutMs: 1234 }), ELIGIBLE);
+  } finally { globalThis.setTimeout = origS; globalThis.clearTimeout = origC; }
+  assert.deepEqual(made, [1234]);
+  assert.deepEqual(cleared, [7001]);
+});
+
 // ── wiring: the REAL JobView.tsx ─────────────────────────────────────────────
 const reactShim = put(
   'react-shim.mjs',
@@ -333,7 +448,8 @@ const reactShim = put(
 const stubLoader = put(
   'loader-stub.mjs',
   `export const calls = [];
-   export function loadRetryInfo(id, opts) { return new Promise((resolve) => calls.push({ id, opts, resolve })); }`,
+   export function loadRetryInfo(id, opts) { return new Promise((resolve) => calls.push({ id, opts, resolve })); }
+   export { retryInfoTryTimeoutMs } from './job-retry-info.mjs';`,
 );
 const el = (name) =>
   put(`${name}.mjs`, `import { createElement } from 'react';
@@ -363,7 +479,8 @@ const React = (await import('react')).default;
 const { renderToStaticMarkup } = await import('react-dom/server');
 const shim = await import(pathToFileURL(join(dir, 'react-shim.mjs')).href);
 const stub = await import(pathToFileURL(join(dir, 'loader-stub.mjs')).href);
-const JobView = (await import(pathToFileURL(join(dir, 'JobView.mjs')).href)).default;
+const JobViewMod = await import(pathToFileURL(join(dir, 'JobView.mjs')).href);
+const JobView = JobViewMod.default;
 
 const LINK_FAILED = {
   id: 'j1', status: 'failed', input_kind: 'youtube', youtube_url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
@@ -499,4 +616,79 @@ test('loadRetryInfo: the next request is not sent until the wait has finished', 
   release();
   assert.deepEqual(await p, ELIGIBLE);
   assert.equal(calls.length, 2);
+});
+
+// ── #912 wiring ──────────────────────────────────────────────────────────────
+test('#912 wiring: RETRY_INFO_TRY_TIMEOUT_MS is derived from the cap, and the loader gets it', () => {
+  assert.equal(JobViewMod.RETRY_INFO_PENDING_CAP_MS, 15_000);
+  assert.equal(JobViewMod.RETRY_INFO_TRY_TIMEOUT_MS, L.retryInfoTryTimeoutMs(JobViewMod.RETRY_INFO_PENDING_CAP_MS));
+  assert.ok(L.retryInfoWorstCaseMs(JobViewMod.RETRY_INFO_TRY_TIMEOUT_MS) < JobViewMod.RETRY_INFO_PENDING_CAP_MS);
+  mount(LINK_FAILED);
+  assert.equal(stub.calls[0].opts.tryTimeoutMs, JobViewMod.RETRY_INFO_TRY_TIMEOUT_MS);
+});
+
+/** Like mount, but keeps the timers the effect sets so a test can fire the cap. */
+function mountTimers(job) {
+  stub.calls.length = 0;
+  shim.__reset([job]);
+  renderToStaticMarkup(React.createElement(JobView, { id: 'j1' }));
+  const origS = globalThis.setTimeout, origC = globalThis.clearTimeout, origF = globalThis.fetch;
+  const timers = [], cleared = [];
+  globalThis.setTimeout = (fn, ms) => { timers.push({ fn, ms, id: 500 + timers.length }); return 500 + timers.length - 1; };
+  globalThis.clearTimeout = (id) => { cleared.push(id); };
+  globalThis.fetch = () => new Promise(() => {});
+  try {
+    for (const e of shim.log.effects) e.fn();
+  } finally { globalThis.setTimeout = origS; globalThis.clearTimeout = origC; globalThis.fetch = origF; }
+  const cap = timers.find((t) => t.ms === JobViewMod.RETRY_INFO_PENDING_CAP_MS);
+  return { cap, cleared };
+}
+const COOLDOWN = { action: 'cooldown', retry_after_s: 5 };
+
+test('#912 wiring: the cap ends only a pending wait (pending -> null; a cooldown stays)', () => {
+  const { cap } = mountTimers(LINK_FAILED);
+  assert.ok(cap, 'the cap timer was set');
+  cap.fn();
+  const sets = retrySets();
+  assert.equal(sets.length, 1);
+  const upd = sets[0][1];
+  assert.equal(typeof upd, 'function');
+  assert.equal(upd(JobViewMod.RETRY_PENDING), null);
+  assert.deepEqual(upd(COOLDOWN), COOLDOWN);
+});
+
+test('#912 wiring: an answer after the cap keeps "Start a new song" (null stays null)', async () => {
+  const { cap } = mountTimers(LINK_FAILED);
+  cap.fn();
+  stub.calls[0].resolve(ELIGIBLE);
+  await tick();
+  const sets = retrySets();
+  assert.equal(sets.length, 2, 'the cap, then the late answer');
+  const late = sets[1][1];
+  assert.equal(typeof late, 'function', 'a late answer is applied against the current state');
+  assert.equal(late(null), null, 'a late eligible answer swapped out "Start a new song"');
+  assert.deepEqual(late(COOLDOWN), ELIGIBLE, 'a cooldown re-check still takes its late answer');
+});
+
+test('#912 wiring: a late null answer after the cap also keeps null; a cooldown then ends', async () => {
+  const { cap } = mountTimers(LINK_FAILED);
+  cap.fn();
+  stub.calls[0].resolve(null);
+  await tick();
+  const late = retrySets()[1][1];
+  assert.equal(late(null), null);
+  assert.equal(late(COOLDOWN), null);
+});
+
+test('#912 wiring: an answer before the cap is set as is and clears the cap', async () => {
+  const { cap } = mountTimers(LINK_FAILED);
+  const origC = globalThis.clearTimeout;
+  const cleared = [];
+  globalThis.clearTimeout = (id) => { cleared.push(id); };
+  try {
+    stub.calls[0].resolve(ELIGIBLE);
+    await tick();
+  } finally { globalThis.clearTimeout = origC; }
+  assert.deepEqual(retrySets(), [[4, ELIGIBLE]]);
+  assert.ok(cleared.includes(cap.id), 'the answer cleared the cap');
 });

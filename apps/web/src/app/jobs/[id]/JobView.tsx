@@ -27,7 +27,7 @@ import { JobProgress } from '@/components/JobProgress';
 import Player from '@/components/play/Player';
 import { isDemoRow } from '@/lib/retention';
 import { jobLabel } from '@/lib/job-label';
-import { loadRetryInfo } from '@/lib/job-retry-info';
+import { loadRetryInfo, retryInfoTryTimeoutMs } from '@/lib/job-retry-info';
 import { ProcessingHeading } from '@/components/ProcessingHeading';
 import {
   failedJobMessage,
@@ -123,6 +123,11 @@ type RetryState = RetryInfo | null | typeof RETRY_PENDING;
  * new song". Longer than lib/job-retry-info.ts's 1 + 2 + 4 s of waits, so its usual tries fit.
  */
 export const RETRY_INFO_PENDING_CAP_MS = 15_000;
+/**
+ * #912: each /retry try is aborted after this long, so the loader's worst case (every try runs
+ * out, plus its waits) ends before the cap above, with one try's length to spare.
+ */
+export const RETRY_INFO_TRY_TIMEOUT_MS = retryInfoTryTimeoutMs(RETRY_INFO_PENDING_CAP_MS);
 /**
  * Read aloud (visually hidden) while the box waits for the retry facts, so a screen reader
  * hears why the box has no action yet. role="status" so it is a polite live region.
@@ -354,11 +359,20 @@ export default function JobView({
     const ctl = new AbortController();
     const key = `${id}|${isFailed ? 'failed' : 'open'}`;
     // A read that never answers (a hung request) must not hide every action for good.
-    const cap = setTimeout(() => setRetryInfo((cur) => (cur === RETRY_PENDING ? null : cur)), RETRY_INFO_PENDING_CAP_MS);
-    loadRetryInfo(id, { signal: ctl.signal }).then((b) => {
+    let capped = false;
+    const cap = setTimeout(() => {
+      capped = true;
+      setRetryInfo((cur) => (cur === RETRY_PENDING ? null : cur));
+    }, RETRY_INFO_PENDING_CAP_MS);
+    loadRetryInfo(id, { signal: ctl.signal, tryTimeoutMs: RETRY_INFO_TRY_TIMEOUT_MS }).then((b) => {
       if (ctl.signal.aborted || liveRetryKey.current !== key) return;
       clearTimeout(cap);
-      setRetryInfo(b ? (b as RetryInfo) : null);
+      const next = b ? (b as RetryInfo) : null;
+      // #912 (belt and braces; the per-try limit already ends the read before the cap): once
+      // the cap has put "Start a new song" up as the primary, a late answer must not swap
+      // "Try this song again" into its place. Any other state (a cooldown) takes the answer.
+      if (capped) setRetryInfo((cur) => (cur === null ? cur : next));
+      else setRetryInfo(next);
     });
     return () => {
       ctl.abort();

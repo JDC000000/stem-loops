@@ -33,6 +33,13 @@ const POLL_SRC = 'POLL_MS = 2000';
 const pollSrc = toJs(read('src/lib/job-poll.ts'));
 if (!pollSrc.includes(POLL_SRC)) throw new Error(`job-poll no longer has "${POLL_SRC}": update this harness`);
 const pollJs = pollSrc.replace(POLL_SRC, 'POLL_MS = 500');
+// #912: the loader's waits are 1 + 2 + 4 s in the app; a tenth here, so that the per-try limit
+// derived from the 1.5 s test cap (RETRY_INFO_TRY_TIMEOUT_MS) is positive and every hung read
+// settles in about a second and a half.
+const WAITS_SRC = 'RETRY_INFO_WAITS_MS = [1000, 2000, 4000]';
+const infoSrc = toJs(read('src/lib/job-retry-info.ts'));
+if (!infoSrc.includes(WAITS_SRC)) throw new Error(`job-retry-info no longer has "${WAITS_SRC}": update this harness`);
+const infoJs = infoSrc.replace(WAITS_SRC, 'RETRY_INFO_WAITS_MS = [100, 200, 400]');
 const js = toJs(read('src/app/jobs/[id]/JobView.tsx'))
   .replace(/from ['"]@\/components\/play\/Player['"]/g, `from '${el('Player', 'player')}'`)
   .replace(/from ['"]@\/components\/JobProgress['"]/g, `from '${el('JobProgress', 'job-progress')}'`)
@@ -43,16 +50,28 @@ const js = toJs(read('src/app/jobs/[id]/JobView.tsx'))
   .replace(/from ['"]@\/lib\/error-copy['"]/g, `from '${put('error-copy.mjs', toJs(read('src/lib/error-copy.ts')))}'`)
   .replace(/from ['"]@\/lib\/input-trim['"]/g, `from '${put('input-trim.mjs', toJs(read('src/lib/input-trim.ts')))}'`)
   .replace(/from ['"]@\/lib\/job-label['"]/g, `from '${put('job-label.mjs', toJs(read('src/lib/job-label.ts')))}'`)
-  .replace(/from ['"]@\/lib\/job-retry-info['"]/g, `from '${put('job-retry-info.mjs', toJs(read('src/lib/job-retry-info.ts')))}'`)
+  .replace(/from ['"]@\/lib\/job-retry-info['"]/g, `from '${put('job-retry-info.mjs', infoJs)}'`)
   .replace(/from ['"]@\/components\/ProcessingHeading['"]/g, `from '${el('ProcessingHeading', 'heading')}'`)
   .replace(/from ['"]@\/lib\/demo-catalog['"]/g, `from '${put('demo-catalog.mjs', toJs(read('src/lib/demo-catalog.ts')))}'`);
 // #778: the hung-read cap is 15 s in the app; 1.5 s here so a test can wait it out.
 const CAP_SRC = 'RETRY_INFO_PENDING_CAP_MS = 15_000';
 if (!js.includes(CAP_SRC)) throw new Error(`JobView no longer has "${CAP_SRC}": update this harness`);
 writeFileSync(join(dir, 'JobView.mjs'), js.replace(CAP_SRC, 'RETRY_INFO_PENDING_CAP_MS = 1_500'));
+// #912 belt and braces: a build whose reads have NO per-try limit (as before #912), so a read can
+// still answer after the cap and the late-answer guard is what keeps "Start a new song" primary.
+const TRY_SRC = 'RETRY_INFO_TRY_TIMEOUT_MS = retryInfoTryTimeoutMs(RETRY_INFO_PENDING_CAP_MS)';
+if (!js.includes(TRY_SRC)) throw new Error(`JobView no longer has "${TRY_SRC}": update this harness`);
+writeFileSync(join(dir, 'JobViewNoLimit.mjs'), js.replace(CAP_SRC, 'RETRY_INFO_PENDING_CAP_MS = 1_500').replace(TRY_SRC, 'RETRY_INFO_TRY_TIMEOUT_MS = undefined'));
 
 const React = (await import('react')).default;
-const JobView = (await import(pathToFileURL(join(dir, 'JobView.mjs')).href)).default;
+const JobViewMod = await import(pathToFileURL(join(dir, 'JobView.mjs')).href);
+const JobView = JobViewMod.default;
+const JobViewNoLimit = (await import(pathToFileURL(join(dir, 'JobViewNoLimit.mjs')).href)).default;
+const Info = await import(pathToFileURL(join(dir, 'job-retry-info.mjs')).href);
+// The harness's per-try limit and worst case, from the source formulas (AG9): about 160 ms, 1340 ms.
+const TRY_MS = JobViewMod.RETRY_INFO_TRY_TIMEOUT_MS;
+const WORST_MS = Info.retryInfoWorstCaseMs(TRY_MS);
+if (!(TRY_MS > 0 && WORST_MS < JobViewMod.RETRY_INFO_PENDING_CAP_MS)) throw new Error(`harness limits off: try ${TRY_MS} ms, worst ${WORST_MS} ms`);
 
 const ID = '22222222-2222-4222-8222-222222222222';
 const JOB = {
@@ -67,13 +86,13 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let current = { serve: () => res(500, {}), calls: [] };
 globalThis.fetch = async (url, init = {}) => {
   current.calls.push(`${init.method ?? 'GET'} ${url}`);
-  return current.serve(String(url), init.method ?? 'GET');
+  return current.serve(String(url), init.method ?? 'GET', init);
 };
 
-async function mount(dom, serve) {
+async function mount(dom, serve, View = JobView) {
   const calls = [];
   current = { serve, calls };
-  await dom.mount(React.createElement(JobView, { id: ID }));
+  await dom.mount(React.createElement(View, { id: ID }));
   return calls;
 }
 async function waitFor(dom, sel, ms = 4000) {
@@ -247,17 +266,79 @@ test('#778: a failed job whose retry read says 404 ends the wait with "Start a n
   });
 });
 
-test('#778: a retry read that never answers stops hiding the actions after the cap', async () => {
+// #912: every try now has a limit (RETRY_INFO_TRY_TIMEOUT_MS), so a read that never answers ends
+// the wait itself (null: "Start a new song") before the cap, even when the request ignores its abort.
+test('#778/#912: a retry read that never answers (and ignores the abort) ends the wait before the cap', async () => {
   await withDom(async (dom) => {
     const t0 = Date.now();
-    await mount(dom, (url) => (url.endsWith('/retry') ? new Promise(() => {}) : res(200, JOB)));
+    const calls = await mount(dom, (url) => (url.endsWith('/retry') ? new Promise(() => {}) : res(200, JOB)));
     assert.ok(await waitFor(dom, '[data-testid="job-retry-pending"]'), 'pending first');
-    assert.ok(await waitFor(dom, '[data-testid="job-failed"] a.jp-primary', 5000), 'Start a new song after the cap');
-    assert.ok(Date.now() - t0 >= 1400, 'not before the cap');
+    assert.ok(await waitFor(dom, '[data-testid="job-failed"] a.jp-primary', 5000), 'Start a new song once the tries run out');
+    const took = Date.now() - t0;
+    assert.ok(took >= WORST_MS - 50, `ended after ${took} ms, before every try ran out its limit (${WORST_MS} ms)`);
+    assert.ok(took < JobViewMod.RETRY_INFO_PENDING_CAP_MS, `ended after ${took} ms: the cap, not the per-try limit, ended the wait`);
+    assert.equal(calls.filter((c) => c.endsWith('/retry')).length, 4, 'all 4 tries were sent');
     assert.equal(dom.find('[data-testid="job-retry-pending"]'), null);
   });
 });
 
+// #912 (a): a /retry that hangs until it is aborted is aborted per try (its own signal), and the
+// loader gives up and ends the wait before the 1.5 s test cap.
+test('#912: a hung /retry is aborted per try and the read settles under the cap', async () => {
+  await withDom(async (dom) => {
+    const signals = [];
+    const abortedAfter = [];
+    const t0 = Date.now();
+    await mount(dom, (url, method, init) => {
+      if (!url.endsWith('/retry')) return res(200, JOB);
+      const sig = init.signal;
+      signals.push(sig);
+      const sent = Date.now();
+      return new Promise((_, reject) => {
+        sig.addEventListener('abort', () => {
+          abortedAfter.push(Date.now() - sent);
+          reject(new dom.window.DOMException('aborted', 'AbortError'));
+        });
+      });
+    });
+    const start = await waitFor(dom, '[data-testid="job-failed"] a.jp-primary', 5000);
+    const took = Date.now() - t0;
+    assert.ok(start, 'Start a new song once the tries run out');
+    assert.equal(start.textContent, 'Start a new song');
+    assert.ok(took < JobViewMod.RETRY_INFO_PENDING_CAP_MS, `settled after ${took} ms, not under the ${JobViewMod.RETRY_INFO_PENDING_CAP_MS} ms cap`);
+    assert.equal(signals.length, 4, 'one request per try');
+    assert.equal(new Set(signals).size, 4, 'each try has its own signal');
+    assert.ok(signals.every((s) => s && s.aborted), 'every try was aborted');
+    assert.equal(abortedAfter.length, 4);
+    for (const ms of abortedAfter) assert.ok(ms >= TRY_MS - 5 && ms < TRY_MS + 400, `a try was aborted after ${ms} ms, not at its ${TRY_MS} ms limit`);
+    assert.equal(dom.find('[data-testid="job-retry-pending"]'), null);
+    assert.equal(dom.find('[data-testid="job-retry"]'), null);
+  });
+});
+
+// #912 (b), belt and braces: with no per-try limit (JobViewNoLimit), a read can still answer
+// after the cap. That late `eligible` must not put "Try this song again" in the place of
+// "Start a new song" (the #778 swap after a 15 s hang).
+test('#912: a late eligible answer after the cap leaves "Start a new song" as the primary', async () => {
+  await withDom(async (dom) => {
+    const held = deferred();
+    const watch = watchStartLinks(dom);
+    current = { calls: [], serve: (url) => (url.endsWith('/retry') ? held.promise : res(200, JOB)) };
+    await dom.mount(React.createElement(JobViewNoLimit, { id: ID }));
+    assert.ok(await waitFor(dom, '[data-testid="job-retry-pending"]'), 'pending first');
+    const start = await waitFor(dom, '[data-testid="job-failed"] a.jp-primary', 5000);
+    assert.equal(start?.textContent, 'Start a new song', 'the cap put Start a new song up');
+    await dom.act(async () => { held.resolve(res(200, { action: 'eligible', retries_left: 2, charge: 'free', retry_of: null })); await sleep(0); });
+    await dom.act(() => sleep(300));
+    assert.equal(dom.find('[data-testid="job-retry"]'), null, 'no "Try this song again" swapped in after the cap');
+    assert.deepEqual(startLinkIn(dom.find('[data-testid="job-failed"]')).map((a) => a.className), ['jp-primary'], 'Start a new song is still the primary');
+    watch.stop();
+    assert.ok(!watch.seen.includes('jp-back'), 'Start a new song was never moved down to the secondary place');
+  });
+});
+
+// #912: with the per-try limit a hung re-check now ends by itself before the cap, so the cap is
+// only reachable without that limit: this test runs the no-limit build (JobViewNoLimit).
 test('#778: the cap only ends a PENDING wait: a cooldown re-check that hangs keeps the cooldown answer', async () => {
   await withDom(async (dom) => {
     let retryGets = 0;
@@ -267,13 +348,46 @@ test('#778: the cap only ends a PENDING wait: a cooldown re-check that hangs kee
         return retryGets === 1 ? res(200, { action: 'cooldown', retry_after_s: 1, retry_of: null }) : new Promise(() => {});
       }
       return res(200, JOB);
-    });
+    }, JobViewNoLimit);
     assert.ok(await waitFor(dom, '[data-testid="job-retry-cooldown"]'));
     const end = Date.now() + 4000;
     while (retryGets < 2 && Date.now() < end) await dom.act(() => sleep(50));
     assert.equal(retryGets, 2, 'the cooldown re-check was sent');
     await dom.act(() => sleep(2200)); // past the 1.5 s test cap
     assert.ok(dom.find('[data-testid="job-retry-cooldown"]'), 'the cooldown answer is still shown');
+    assert.equal(dom.find('[data-testid="job-retry-pending"]'), null);
+  });
+});
+
+// #912: in the real build a hung cooldown re-check runs out its tries and ends the cooldown with
+// "Start a new song" (the cooldown is over; #910 review, sonnet N2), never with the pending hint.
+test('#912: a cooldown re-check that hangs keeps the cooldown while it runs, then ends with "Start a new song"', async () => {
+  await withDom(async (dom) => {
+    let retryGets = 0;
+    let recheckAt = 0;
+    await mount(dom, (url) => {
+      if (url.endsWith('/retry')) {
+        retryGets += 1;
+        if (retryGets === 1) return res(200, { action: 'cooldown', retry_after_s: 1, retry_of: null });
+        if (!recheckAt) recheckAt = Date.now();
+        return new Promise(() => {});
+      }
+      return res(200, JOB);
+    });
+    assert.ok(await waitFor(dom, '[data-testid="job-retry-cooldown"]'));
+    const end = Date.now() + 4000;
+    while (!recheckAt && Date.now() < end) await dom.act(() => sleep(25));
+    assert.ok(recheckAt, 'the cooldown re-check was sent');
+    await dom.act(() => sleep(Math.max(0, recheckAt + TRY_MS * 2 - Date.now())));
+    assert.ok(dom.find('[data-testid="job-retry-cooldown"]'), 'the cooldown answer is shown while the re-check runs');
+    const until = Date.now() + 4000;
+    while (dom.find('[data-testid="job-retry-cooldown"]') && Date.now() < until) await dom.act(() => sleep(25));
+    assert.equal(dom.find('[data-testid="job-retry-cooldown"]'), null, 'the cooldown ended once the re-check ran out');
+    assert.ok(Date.now() - recheckAt < JobViewMod.RETRY_INFO_PENDING_CAP_MS, 'the re-check ended before the cap');
+    assert.equal(retryGets, 1 + 4, 'the re-check made its 4 tries');
+    const box = dom.find('[data-testid="job-failed"]');
+    assert.deepEqual(startLinkIn(box).map((a) => a.className), ['jp-primary'], 'Start a new song is the primary');
+    assert.equal(dom.find('[data-testid="job-retry"]'), null);
     assert.equal(dom.find('[data-testid="job-retry-pending"]'), null);
   });
 });
@@ -303,7 +417,7 @@ test('#778: the processing phase\'s cap is cancelled at the flip, so it cannot e
       if (polls === 1) return res(200, { ...PROCESSING, updated_at: new Date().toISOString() });
       if (!flipAt) flipAt = Date.now();
       return res(200, { ...JOB, updated_at: new Date().toISOString() });
-    });
+    }, JobViewNoLimit); // #912: hung reads only outlast the cap without the per-try limit
     assert.ok(await waitFor(dom, '[data-testid="job-failed"]', 3000), 'flipped to failed');
     assert.ok(flipAt > 0);
     assert.ok(dom.find('[data-testid="job-retry-pending"]'), 'waiting for the failed job\'s facts');

@@ -370,9 +370,13 @@ test('#938 folded: a refused Resend shows the browser\'s message under Google, s
     assert.ok(resend(), 'the resend control stays after a refusal');
     assert.equal(resend().disabled, false);
     assert.deepEqual(dom.findAll('[role="status"]').map((n) => n.textContent).filter((t) => t === RESEND_CONFIRMATION_SENT), []);
+    await press();
+    assert.equal(state.asked, 2, 'a second refused press asks the field again');
+    assert.equal(calls.length, 0, 'a second refused press sent a confirmation');
+    assert.deepEqual(alerts(dom), [BUBBLE], 'a second refused press must keep the line (it must not blank or toggle)');
     state.accept = true;
     await press();
-    assert.equal(state.asked, 2);
+    assert.equal(state.asked, 3);
     assert.equal(calls.length, 1);
     assert.deepEqual(JSON.parse(calls[0].init.body), { email: 'new@example.com', hcaptcha_token: 'tok-1', return_to: '/jobs/abc' });
     assert.deepEqual(alerts(dom), [], 'the refusal line goes once the resend is accepted');
@@ -389,6 +393,7 @@ test('#938 folded: a refusal with no browser message still shows a line (never a
     assert.equal(state.asked, 1);
     assert.equal(calls.length, 0);
     assert.deepEqual(alerts(dom), [EMAIL_REFUSED_FALLBACK]);
+    assert.equal(EMAIL_REFUSED_FALLBACK, 'Enter a valid email address.');
   });
 });
 

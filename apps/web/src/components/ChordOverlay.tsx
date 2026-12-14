@@ -1602,6 +1602,11 @@ interface PhoneChordsProps {
 // neutral: bars on --bg-card, the current bar on --bg-selected, past bars'
 // chords in --text-muted, coming ones in --text-secondary.
 const CHORD_NOW = 'var(--chord-now, #f59e0b)';
+// 27C PR-2 (R01 I7): with NO current chord (the stems still loading, a paused engine
+// before the first chord, no playable position) the Now slot shows the "—" placeholder.
+// That dash is not a chord, so it is not amber: it drew an amber bar on the stage
+// while "Loading the stems…" showed. Neutral --text-subtle (it is >= 28px, large text).
+const NOW_PLACEHOLDER = 'var(--text-subtle, #666666)';
 const NOW_PX = 72;
 /** Next's size (review of #333, H-4: >= 44px); it grows to GROWN_NEXT_PX on a change's last beat when there is room. */
 const NEXT_PX = 44;
@@ -1991,8 +1996,9 @@ const PhoneChords: FC<PhoneChordsProps> = ({ runs, model, positionSec, activeIdx
           <span
             data-testid="playhead-now-name"
             data-fit={fit.how}
+            data-placeholder={nowRun ? undefined : 'true'}
             aria-hidden={nowRun ? true : undefined}
-            style={{ fontSize: fit.px, fontWeight: 700, lineHeight: 1.05, letterSpacing: '-0.02em', color: CHORD_NOW, whiteSpace: 'nowrap' }}
+            style={{ fontSize: fit.px, fontWeight: 700, lineHeight: 1.05, letterSpacing: '-0.02em', color: nowRun ? CHORD_NOW : NOW_PLACEHOLDER, whiteSpace: 'nowrap' }}
           >
             {fit.lines.map((l, i) => (
               <span key={i} style={{ display: 'block' }}>

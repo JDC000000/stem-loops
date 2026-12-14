@@ -231,6 +231,10 @@ class WiringTests(unittest.TestCase):
         self.assertRegex(step, r"(?m)^        timeout-minutes: 20$")
         # The job cap must stay above the step cap, or the step timeout is never reached (s27a: 15 -> 25).
         self.assertRegex("\n".join(job), r"(?m)^    timeout-minutes: 25$")
+        # s27a review tiers (R1 fable B3): test_review_tiers.py is a named (must-exist) file
+        self.assertRegex(step, r"(?m)^\s+scripts/test_ci_merge_group\.py scripts/test_review_tiers\.py \\$")
+        # R-T v2 (s27a, session-merge v2.6): floor 617
+        self.assertIn('[ "${n:-0}" -ge 617 ] || { echo "only ${n:-0} tests ran (floor 617)"; exit 1; }', step)
         self.assertNotIn("|| true", step)
         self.assertNotIn("continue-on-error", step)
         self.assertNotRegex(step, r"(?m)^\s+if:")

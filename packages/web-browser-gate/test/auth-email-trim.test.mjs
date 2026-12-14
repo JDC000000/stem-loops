@@ -23,16 +23,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createRequire } from 'node:module';
-import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
-
-const require = createRequire(import.meta.url);
-const { chromium } = require('playwright');
-const esbuild = require('esbuild');
-
-const HERE = dirname(fileURLToPath(import.meta.url));
-const WEB = resolve(process.env.CHORD_GATE_SRC ?? join(HERE, '../../../apps/web'));
+import { bundleAuthForms, launchGateBrowser, openGatePage } from './login-form-gate.mjs';
 
 const ADDR = 'listener@example.com';
 // typed: what the keyboard types. sent: the exact emails that must reach the auth call
@@ -71,46 +62,17 @@ const SUPABASE_STUB = `
 let browser;
 let built;
 test('Chromium launches and the real auth forms bundle', async () => {
-  const res = await esbuild.build({
-    stdin: {
-      contents: `
-        import React from 'react';
-        import { createRoot } from 'react-dom/client';
+  built = await bundleAuthForms({
+    imports: `
         import LoginForm from './src/components/LoginForm.tsx';
-        import ResetPasswordRequestForm from './src/components/ResetPasswordRequestForm.tsx';
-        import './src/app/globals.css';
-        const el = window.__form === 'login'
+        import ResetPasswordRequestForm from './src/components/ResetPasswordRequestForm.tsx';`,
+    element: `window.__form === 'login'
           ? React.createElement(LoginForm, { initialMode: 'reset' })
-          : React.createElement(ResetPasswordRequestForm);
-        createRoot(document.getElementById('root')).render(el);`,
-      resolveDir: WEB,
-      loader: 'js',
-    },
-    bundle: true,
-    write: false,
-    outdir: 'out',
-    format: 'iife',
-    jsx: 'automatic',
-    tsconfig: join(WEB, 'tsconfig.json'),
-    // LoginForm reads the hCaptcha site key (sign-up only); unset here, as on a fresh deploy.
-    define: { 'process.env.NODE_ENV': '"production"', 'process.env.NEXT_PUBLIC_HCAPTCHA_SITE_KEY': 'undefined' },
-    loader: { '.woff2': 'dataurl', '.woff': 'dataurl', '.svg': 'dataurl', '.png': 'dataurl' },
-    plugins: [{
-      name: 'stub-supabase',
-      setup(b) {
-        b.onResolve({ filter: /^@\/lib\/auth\/supabase$/ }, () => ({ path: 'supabase-stub', namespace: 'stub' }));
-        b.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({ contents: SUPABASE_STUB, loader: 'js' }));
-      },
-    }],
-    logLevel: 'silent',
+          : React.createElement(ResetPasswordRequestForm)`,
+    supabaseStub: SUPABASE_STUB,
+    // LoginForm reads the hCaptcha site key (sign-up only); left unset, as on a fresh deploy.
   });
-  const js = res.outputFiles.find((f) => f.path.endsWith('.js'));
-  assert.ok(js, 'esbuild produced no JS');
-  built = { js: js.text, css: res.outputFiles.find((f) => f.path.endsWith('.css'))?.text ?? '' };
-  // BROWSER_GATE_CHROME: a local Chrome binary for a box that cannot download Playwright's
-  // Chromium. CI leaves it unset and uses the pinned Chromium.
-  browser = await chromium.launch(process.env.BROWSER_GATE_CHROME ? { executablePath: process.env.BROWSER_GATE_CHROME } : {});
-  assert.ok(browser.isConnected());
+  browser = await launchGateBrowser();
 });
 
 for (const form of FORMS) {
@@ -118,25 +80,14 @@ for (const form of FORMS) {
     assert.ok(browser && built, 'setup test did not run or failed');
     const f = [];
     for (const c of CASES) {
-      const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } });
-      const page = await ctx.newPage();
-      const errors = [];
       const posted = [];
-      page.on('pageerror', (e) => errors.push(String(e)));
-      await page.route('http://gate.test/**', async (route) => {
-        const u = new URL(route.request().url());
-        if (u.pathname === '/')
-          return route.fulfill({ contentType: 'text/html', body:
-            '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
-            '<link rel="stylesheet" href="/out.css"></head><body><main id="root"></main>' +
-            `<script>window.__form=${JSON.stringify(form.id)};window.__authCalls=[];</script><script src="/out.js"></script></body></html>` });
-        if (u.pathname === '/out.js') return route.fulfill({ contentType: 'text/javascript', body: built.js });
-        if (u.pathname === '/out.css') return route.fulfill({ contentType: 'text/css', body: built.css });
-        if (u.pathname === '/api/auth/reset-password-request' && route.request().method() === 'POST') {
+      const { ctx, page, errors } = await openGatePage(browser, built, {
+        initScript: `window.__form=${JSON.stringify(form.id)};window.__authCalls=[];`,
+        onRoute: (route, u) => {
+          if (u.pathname !== '/api/auth/reset-password-request' || route.request().method() !== 'POST') return undefined;
           try { posted.push(JSON.parse(route.request().postData() ?? '{}').email); } catch { posted.push(`<unparseable body: ${route.request().postData()}>`); }
           return route.fulfill({ contentType: 'application/json', body: '{"ok":true}' });
-        }
-        return route.fulfill({ status: 404, body: '' });
+        },
       });
       const tag = `${form.id} / ${c.name}`;
       try {

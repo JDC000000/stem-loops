@@ -2525,14 +2525,19 @@ test('N3 (DOM): a pill tap while the hint is not drawn marks it seen; the next s
 });
 
 test('N3 (DOM): a sessionStorage that throws never crashes a pill tap; the hint goes for this screen', async () => {
-  for (const mode of ['blocked', 'full']) {
+  // blocked: the sessionStorage getter throws; full: setItem throws (quota);
+  // readThrows: the getter works but getItem throws (R1 B1: pins
+  // readPillHintSeen's own try/catch, which sessionStore() does not cover).
+  for (const mode of ['blocked', 'full', 'readThrows']) {
     await withDom(async (dom) => {
       setMedia(false);
       clearPillHint();
       const real = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage');
       const boom = () => { throw new Error(`storage ${mode}`); };
       const full = { getItem: () => null, setItem: boom, removeItem: boom, clear: boom, key: () => null, length: 0 };
-      Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, enumerable: true, get: () => (mode === 'blocked' ? boom() : full) });
+      const readThrows = { getItem: boom, setItem: () => {}, removeItem: boom, clear: boom, key: () => null, length: 0 };
+      const store = { full, readThrows };
+      Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, enumerable: true, get: () => (mode === 'blocked' ? boom() : store[mode]) });
       try {
         const calls = [];
         await dom.mount(React.createElement(MixEcho, { calls }));

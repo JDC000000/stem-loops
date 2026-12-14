@@ -15,8 +15,9 @@
 //      portrait then shows the hint (the flag comes from the tap, not from
 //      being in landscape or from rendering).
 //   4. A sessionStorage that throws (blocked: the getter throws; full: setItem
-//      throws) never crashes the screen: the landscape tap still works and no
-//      page error is raised.
+//      throws; getThrows: getItem throws, pinning readPillHintSeen's own
+//      try/catch, R1 B1) never crashes the screen: the landscape tap still
+//      works and no page error is raised.
 //
 // It FAILS (does not skip) when Chromium or the page is missing.
 
@@ -101,7 +102,7 @@ test('setup: bundle the real PlayerView + WebAudioPlayEngine and launch Chromium
   browser = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required'] });
 });
 
-/** A new tab (its own sessionStorage) at `viewport`. `storage`: 'ok' | 'blocked' | 'full'. */
+/** A new tab (its own sessionStorage) at `viewport`. `storage`: 'ok' | 'blocked' | 'full' | 'getThrows'. */
 async function openPage(viewport, storage = 'ok') {
   const ctx = await browser.newContext({ viewport, isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
   const page = await ctx.newPage();
@@ -114,6 +115,10 @@ async function openPage(viewport, storage = 'ok') {
   } else if (storage === 'full') {
     await page.addInitScript(() => {
       Storage.prototype.setItem = function setItem() { throw new DOMException('full', 'QuotaExceededError'); };
+    });
+  } else if (storage === 'getThrows') {
+    await page.addInitScript(() => {
+      Storage.prototype.getItem = () => { throw new DOMException('read', 'SecurityError'); };
     });
   }
   await page.route('http://hint.test/**', (route) => {
@@ -215,7 +220,7 @@ test('N3: landscape with no tap writes nothing; rotating to portrait then shows 
   }
 });
 
-for (const storage of ['blocked', 'full']) {
+for (const storage of ['blocked', 'full', 'getThrows']) {
   test(`N3: a ${storage} sessionStorage never crashes the landscape tap or the rotation`, async () => {
     const { ctx, page, errors } = await openPage(LANDSCAPE, storage);
     try {

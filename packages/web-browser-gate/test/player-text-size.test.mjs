@@ -853,13 +853,27 @@ test('R1: a 2-second long-press loops (here: extends the running loop), by mouse
 // the chips sit. Wherever a hint shows it covers no other text or control.
 // ---------------------------------------------------------------------------
 const PR3_SIZES = [[320, 568], [390, 844], [568, 320], [640, 360], [667, 375], [844, 390], [1280, 800]];
-// 568x320 (the landscape of a 320px phone): the six-pill row and the Mix
-// button are wider than the right column there (pre-existing: Transport is
-// v3/main's; the row is better than v3/main's, review N1). The "runs off" and
-// pill-clip checks are skipped only in landscape under 640px wide (568x320 only
-// in this list, issue #922); they run at 320x568 and 390x844. The 44px, overlap
-// and hint checks run at 568x320 too.
+// 568x320 (the landscape of a 320px phone): the six-pill row is wider than the
+// right column there (issue #922, the pill row waits on a layout decision). The
+// pill "runs off" and pill-clip checks are skipped only in landscape under 640px
+// wide (568x320 only in this list); they run at 320x568 and 390x844. The
+// transport (Mix included) "runs off" check runs at EVERY size: #922 part 1
+// hides Mix's state line visually there (it stays in the accessible name). The
+// 44px, overlap and hint checks run at 568x320 too.
 const PR3_PILL_FIT_FROM = 640;
+/** Chromium's own computed accessible name for the first match (CDP), not a DOM guess. */
+async function axName(page, sel) {
+  const cdp = await page.context().newCDPSession(page);
+  try {
+    const { root } = await cdp.send('DOM.getDocument', { depth: 0 });
+    const { nodeId } = await cdp.send('DOM.querySelector', { nodeId: root.nodeId, selector: sel });
+    if (!nodeId) return null;
+    const { nodes } = await cdp.send('Accessibility.getPartialAXTree', { nodeId, fetchRelatives: false });
+    return nodes[0]?.name?.value ?? null;
+  } finally {
+    await cdp.detach().catch(() => {});
+  }
+}
 const PR3_INTER = '[data-testid="transport"],[data-testid="transport"] *,[data-testid="part-pills"],[data-testid="part-pills"] *{font-family:GateInter,sans-serif !important}';
 const sixStems = (stems) => stems.map((x) => ({ ...x, availability: 'ready', gain: 1, muted: x.name === 'vocals' }));
 
@@ -877,7 +891,7 @@ test('PR-3: six pills + the pills hint fit at 320x568, 390x844, 568x320, 640x360
         const { page, pageErrors } = await openPlayer(browser, built, w, POSITIONS[1].sec, h, { notice, touch: w < 1024, patch });
         const tag = `${notice ? 'notice ' : ''}${inter ? 'Inter ' : ''}${w}x${h} loop ${looping ? 'on' : 'off'}`;
         const landscape = h < 500;
-        const fitChecked = !(landscape && w < PR3_PILL_FIT_FROM); // only 568x320 is exempt (#922)
+        const pillFitChecked = !(landscape && w < PR3_PILL_FIT_FROM); // only 568x320's pills are exempt (#922 pill row)
         // Portrait below 600px tall with a notice: the pills row steps aside (review M1 on #331).
         const pillsExpected = w < 1024 && !(notice && !landscape && h < 600);
         try {
@@ -927,10 +941,13 @@ test('PR-3: six pills + the pills hint fit at 320x568, 390x844, 568x320, 640x360
             if (m.hint) f.push(`${tag}: the pills hint shows without its pills`);
           } else {
             if (m.mix !== 'Vocals muted') f.push(`${tag}: the mix label is "${m.mix}", the case needs "Vocals muted"`);
+            // #922 part 1: wherever the state line shows or is visually hidden, it stays in Mix's name.
+            const mixName = await axName(page, '[data-testid="transport-mix"]');
+            if (mixName !== 'Mix Vocals muted') f.push(`${tag}: Mix's accessible name is "${mixName}", want "Mix Vocals muted"`);
             m.controls.forEach((c, i) => {
               if (!c) return f.push(`${tag}: ${CONTROLS[i]} missing`);
               if (c.w < 44 - EPS || c.h < 44 - EPS) f.push(`${tag}: ${CONTROLS[i]} is ${r1(c.w)}x${r1(c.h)}, under 44x44`);
-              if (fitChecked && (c.l < -EPS || c.r > m.vw + EPS)) f.push(`${tag}: ${CONTROLS[i]} runs off the screen`);
+              if (c.l < -EPS || c.r > m.vw + EPS) f.push(`${tag}: ${CONTROLS[i]} runs off the screen (${r1(c.l)}..${r1(c.r)} of ${m.vw})`);
               m.controls.forEach((d, j) => { if (j > i && d && hit(c, d)) f.push(`${tag}: ${CONTROLS[i]} overlaps ${CONTROLS[j]}`); });
             });
             boxes[looping] = m.controls;
@@ -938,8 +955,8 @@ test('PR-3: six pills + the pills hint fit at 320x568, 390x844, 568x320, 640x360
             if (m.pills.length !== 6) f.push(`${tag}: ${m.pills.length} pills, want all six`);
             m.pills.forEach((p, i) => {
               if (p.w < 44 - EPS || p.h < 44 - EPS) f.push(`${tag}: pill ${p.stem} is ${r1(p.w)}x${r1(p.h)}, under 44x44`);
-              if (fitChecked && (p.l < -EPS || p.r > m.vw + EPS || (m.pillsRoot && p.r > m.pillsRoot.r + EPS))) f.push(`${tag}: pill ${p.stem} runs off (${r1(p.l)}..${r1(p.r)} of ${m.vw})`);
-              if (fitChecked && p.clipped) f.push(`${tag}: pill ${p.stem}'s text is clipped`);
+              if (pillFitChecked && (p.l < -EPS || p.r > m.vw + EPS || (m.pillsRoot && p.r > m.pillsRoot.r + EPS))) f.push(`${tag}: pill ${p.stem} runs off (${r1(p.l)}..${r1(p.r)} of ${m.vw})`);
+              if (pillFitChecked && p.clipped) f.push(`${tag}: pill ${p.stem}'s text is clipped`);
               m.pills.forEach((o, j) => { if (j > i && hit(p, o)) f.push(`${tag}: pill ${p.stem} overlaps ${o.stem}`); });
             });
             if (looping && !/^Looping /.test(m.readout ?? '')) f.push(`${tag}: readout "${m.readout}" does not say Looping`);
@@ -976,6 +993,62 @@ test('PR-3: six pills + the pills hint fit at 320x568, 390x844, 568x320, 640x360
     }
   }
   assert.equal(measured, PR3_SIZES.length * 8, 'every size was measured, loop off and on, in both faces, with and without a notice');
+  if (f.length) assert.fail(`GATE-FAIL ${f.length}:\n  ${f.join('\n  ')}`);
+});
+
+// ---------------------------------------------------------------------------
+// 28C PR-17 (#922 part 1), T6: the Mix state line is hidden ONLY in landscape
+// under 640px wide (max-height 499, min-width 560, max-width 639). Measured in
+// layout, so the rule still fails here if it is wrapped in another at-rule,
+// overridden later, or its bounds drift: 560x320, 568x320 and 639x360 hide it (1x1,
+// clipped, still in the name, Mix fully on screen); the edges just outside
+// (540x320 under min-width, 640x360 at max-width, 600x500 at max-height, 600x800
+// portrait) and the phone sizes keep it visible with Mix at its old width.
+// ---------------------------------------------------------------------------
+const PR17_ROWS = [
+  [560, 320, true], [568, 320, true], [639, 360, true],
+  [540, 320, false], [640, 360, false], [600, 500, false], [600, 800, false],
+  [667, 375, false], [740, 360, false], [844, 390, false],
+  [320, 568, false], [375, 667, false], [390, 844, false], [412, 915, false],
+];
+
+test('PR-17 (#922 part 1, T6): Mix\'s state line is visually hidden only in landscape under 640px; it stays in the accessible name; Mix fits at 568x320', async () => {
+  assert.ok(browser && built, 'setup test did not run or failed');
+  const f = [];
+  for (const [w, h, hidden] of PR17_ROWS) {
+    const base = snapshotAt(POSITIONS[1].sec);
+    const { page, pageErrors } = await openPlayer(browser, built, w, POSITIONS[1].sec, h, { notice: false, touch: true, patch: { stems: sixStems(base.stems) } });
+    const tag = `${w}x${h}`;
+    try {
+      const m = await page.evaluate(() => {
+        const mix = document.querySelector('[data-testid="transport-mix"]');
+        if (!mix) return null;
+        const st = mix.querySelector('span:last-child');
+        const r = mix.getBoundingClientRect();
+        const sr = st.getBoundingClientRect();
+        const cs = getComputedStyle(st);
+        return { vw: innerWidth, l: r.left, r: r.right, w: r.width, h: r.height, text: st.textContent, sw: sr.width, sh: sr.height, display: cs.display, position: cs.position, clipPath: cs.clipPath };
+      });
+      if (!m) { f.push(`${tag}: no Mix button`); continue; }
+      const name = await axName(page, '[data-testid="transport-mix"]');
+      if (name !== 'Mix Vocals muted') f.push(`${tag}: Mix's accessible name is "${name}", want "Mix Vocals muted"`);
+      if (m.text !== 'Vocals muted') f.push(`${tag}: state text "${m.text}"`);
+      if (m.w < 44 - EPS || m.h < 44 - EPS) f.push(`${tag}: Mix is ${m.w}x${m.h}, under 44x44`);
+      if (m.l < -EPS || m.r > m.vw + EPS) f.push(`${tag}: Mix runs off the screen (${m.l}..${m.r} of ${m.vw})`);
+      if (m.display === 'none') f.push(`${tag}: the state line is display:none`);
+      if (hidden) {
+        if (m.sw > 1 + EPS || m.sh > 1 + EPS || m.position !== 'absolute' || m.clipPath === 'none') f.push(`${tag}: the state line shows (${m.sw}x${m.sh}, ${m.position}, clip-path ${m.clipPath}); want it visually hidden`);
+      } else {
+        if (m.sw < 20 || m.sh < 13 || m.position === 'absolute') f.push(`${tag}: the state line is hidden (${m.sw}x${m.sh}, ${m.position}); the rule must not reach this size`);
+        if (m.w < 100) f.push(`${tag}: Mix is ${m.w}px wide; with its state line it is ~101-109px`);
+      }
+      console.log(`# PR-17 ${tag}: mix ${m.w.toFixed(1)}x${m.h.toFixed(1)} @ ${m.l.toFixed(1)}..${m.r.toFixed(1)}; state ${m.sw.toFixed(1)}x${m.sh.toFixed(1)} ${m.position}; name "${name}"`);
+      assert.deepEqual(pageErrors, []);
+    } finally {
+      await page.context().close().catch(() => {});
+      await page.close().catch(() => {});
+    }
+  }
   if (f.length) assert.fail(`GATE-FAIL ${f.length}:\n  ${f.join('\n  ')}`);
 });
 

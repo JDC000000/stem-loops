@@ -297,6 +297,26 @@ test('transport CSS (D4): ⟲ is 44px, Play stays 64px', () => {
   assert.doesNotMatch(css, /\.skip\b/);
 });
 
+test('#922 part 1: the Mix state line is sr-only (not display:none) only in landscape under 640px', () => {
+  const css = readFileSync(join(WEB, 'src/components/play/Transport.module.css'), 'utf8');
+  const Q = '@media (max-height: 499px) and (min-width: 560px) and (max-width: 639px)';
+  const blocks = [...css.matchAll(/@media[^{]*\{(?:[^{}]*\{[^}]*\})*[^{}]*\}/g)].map((b) => b[0]);
+  const narrow = blocks.filter((b) => b.includes('.mixState'));
+  assert.equal(narrow.length, 1, 'one at-rule touches .mixState');
+  assert.ok(narrow[0].startsWith(`${Q} {`), `that at-rule is exactly "${Q}"`);
+  const inner = narrow[0].slice(narrow[0].indexOf('{') + 1, -1);
+  const rules = [...inner.matchAll(/([^{}]+)\{([^}]*)\}/g)];
+  assert.deepEqual(rules.map((r) => r[1].trim()), ['.mixState'], 'the query restyles .mixState and nothing else');
+  const decl = rules[0][2];
+  for (const d of [/position:\s*absolute/, /width:\s*1px/, /height:\s*1px/, /overflow:\s*hidden/, /clip:\s*rect\(0 0 0 0\)/, /white-space:\s*nowrap/])
+    assert.match(decl, d);
+  assert.doesNotMatch(decl, /display:\s*none|visibility:\s*hidden|aria-hidden/, 'hidden visually only: it stays in the accessible name');
+  // The base rule (outside any query) still shows the state line everywhere else.
+  const outside = css.replace(/@media[^{]*\{(?:[^{}]*\{[^}]*\})*[^{}]*\}/g, '');
+  assert.match(outside, /\.mixState\s*\{\s*font-size:\s*13px;[^}]*\}/);
+  assert.doesNotMatch(outside.match(/\.mixState\s*\{[^}]*\}/)[0], /position|clip|display/);
+});
+
 test('(DOM) ⟲ calls onRestart (the screen decides where); the loop button toggles unless disabled', async () => {
   await withDom(async (dom) => {
     const seeks = [];

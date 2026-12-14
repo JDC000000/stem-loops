@@ -177,7 +177,7 @@ test('light audio @ 320x568 with a missing stem: the notice slot still shows the
   }
 });
 
-test('Song info @ 320x568 (D14): two paragraphs of at most two rows each, the short phone clause, then the trim note; no title, BPM/key or plan sentence; all on screen', async () => {
+test('Song info @ 320x568 (D14 + 27C PR-2 R6): the full song title, then two paragraphs of at most two rows each, the short phone clause, then the trim note; no BPM/key or plan sentence; all on screen', async () => {
   assert.ok(browser && built, 'setup test did not run or failed');
   const { ctx, page, errors } = await open(browser, built, [320, 568]);
   try {
@@ -201,14 +201,18 @@ test('Song info @ 320x568 (D14): two paragraphs of at most two rows each, the sh
         text: sheet.textContent,
       };
     });
+    // 27C PR-2 R6 (Jon 12-13): the one-line header cuts long titles, so Song info leads with the
+    // full title (reachable on touch); D14's two short lines follow, unchanged.
     assert.deepEqual(s.paras.map((p) => p.text), [
+      'Lucky Ticket',
       'Tempo and key are detected automatically and can be off. Lower audio quality here.',
       TRIM,
     ]);
     for (const p of s.paras) assert.ok(p.onScreen, `off screen: ${p.text}`);
-    for (const p of s.paras) assert.ok(p.rows >= 1 && p.rows <= 2, `${p.rows} rendered rows at 320 px (D14: at most two): ${p.text}`);
+    for (const p of s.paras.slice(1)) assert.ok(p.rows >= 1 && p.rows <= 2, `${p.rows} rendered rows at 320 px (D14: at most two): ${p.text}`);
+    assert.equal(s.paras[0].rows, 1, 'a short title is one row');
     assert.ok(s.rename && s.rename.onScreen, 'Rename parts button missing or off screen');
-    assert.doesNotMatch(s.text, /Lucky Ticket|102 BPM|A major|mono|kHz|24 hours|deleted/);
+    assert.doesNotMatch(s.text, /102 BPM|A major|mono|kHz|24 hours|deleted/);
     assert.deepEqual(errors, []);
   } finally {
     await ctx.close();

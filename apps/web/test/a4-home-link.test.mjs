@@ -582,6 +582,82 @@ test('/login: a different user signing in (not this round trip) or a sign-out cl
   }
 });
 
+// #934: SIGNED_OUT on /login runs the SAME full clear as the Sign out button (lib/forget-local-state.ts,
+// the real module through the harness), not just the saved link. An ordinary sign-in still drops only
+// the saved link: wiping in-flight marks there would defeat the double-start guard (pending-link.ts).
+const ACCOUNT_LOCAL_934 = [
+  [PENDING_LINK_KEY, JSON.stringify({ url: CANON, at: 1, nonce: 'a'.repeat(32) })],
+  ['sl.linkStart:https://www.youtube.com/watch?v=aaaaaaaaaaa', '1700000000000'],
+  ['sl.pendingLink.claim', 'tok@1700000000000'],
+  ['sl.play.speed.v1.job-a', '0.75'],
+  ['sl.play.transpose.v1.job-a', '2'],
+  ['sl-last-opened', '{"job-a":1}'],
+  ['sl.play.partNames.v1:job-a', '{"0":"Verse"}'],
+  ['stem-loops-history', '[{"id":"x","at":1}]'],
+  ['stem-loops-chord-edit-buffer', '[]'],
+];
+const RESIDUE_934 = ['sl.linkStart:https://www.youtube.com/watch?v=aaaaaaaaaaa', 'sl.pendingLink.claim', 'sl.play.speed.v1.job-a', 'sl.play.transpose.v1.job-a', 'sl-last-opened', 'sl.play.partNames.v1:job-a', 'stem-loops-history', 'stem-loops-chord-edit-buffer'];
+const MIXER_934 = [['sl.play.mixer.v1.job-a', '{}'], ['sl.play.mixer.v1.job-b', '{}']];
+
+test('/login (#934): a SIGNED_OUT event runs the full sign-out clear: saved link, residue, per-song settings, history, mixer memory', async () => {
+  const { React: R, Form } = await loadLoginFormComponent();
+  let cb = null;
+  globalThis.__loginStub = { onAuth: (f) => { cb = f; } };
+  try {
+    for (const props of [{}, { returnTo: '/account' }, { returnTo: pendingReturnTo(N1) }]) {
+      await withDom(async (dom) => {
+        for (const [k, v] of ACCOUNT_LOCAL_934) dom.window.localStorage.setItem(k, v);
+        dom.window.localStorage.setItem('sl.theme', 'dark');
+        // The remembered address (lib/auth/remembered-email.ts) goes on SIGNED_OUT too.
+        dom.window.localStorage.setItem('sl.loginEmail', JSON.stringify({ e: 'a@example.com', at: Date.now() }));
+        for (const [k, v] of MIXER_934) dom.window.sessionStorage.setItem(k, v);
+        dom.window.sessionStorage.setItem('sl.other', '1');
+        await dom.mount(R.createElement(Form, props));
+        assert.ok(cb, 'the form subscribed to auth changes');
+        const left = (st) => Array.from({ length: st.length }, (_, i) => st.key(i)).sort();
+        // Only SIGNED_OUT clears: a token refresh, the first session read and the other
+        // non-sign-out events leave both storages exactly as they were.
+        const before = [left(dom.window.localStorage), left(dom.window.sessionStorage)];
+        for (const ev of ['INITIAL_SESSION', 'TOKEN_REFRESHED', 'USER_UPDATED', 'PASSWORD_RECOVERY']) {
+          await dom.act(() => cb(ev, null));
+          assert.deepEqual([left(dom.window.localStorage), left(dom.window.sessionStorage)], before, `${JSON.stringify(props)}: ${ev} changed local storage`);
+        }
+        await dom.act(() => cb('SIGNED_OUT', null));
+        assert.deepEqual(left(dom.window.localStorage), ['sl.theme'], `${JSON.stringify(props)}: localStorage after SIGNED_OUT`);
+        assert.deepEqual(left(dom.window.sessionStorage), ['sl.other'], `${JSON.stringify(props)}: the mixer memory survived SIGNED_OUT`);
+      });
+    }
+  } finally {
+    delete globalThis.__loginStub;
+  }
+});
+
+test('/login (#934): an ordinary SIGNED_IN drops only the saved link; residue and mixer memory stay', async () => {
+  const { React: R, Form } = await loadLoginFormComponent();
+  let cb = null;
+  globalThis.__loginStub = { onAuth: (f) => { cb = f; } };
+  try {
+    await withDom(async (dom) => {
+      for (const [k, v] of ACCOUNT_LOCAL_934) dom.window.localStorage.setItem(k, v);
+      for (const [k, v] of MIXER_934) dom.window.sessionStorage.setItem(k, v);
+      await dom.mount(R.createElement(Form, { returnTo: '/account' }));
+      await dom.act(() => cb('SIGNED_IN', null)); // null session: no navigation in this harness
+      assert.equal(dom.window.localStorage.getItem(PENDING_LINK_KEY), null, 'the saved link survived a sign-in by someone else');
+      for (const k of RESIDUE_934) assert.notEqual(dom.window.localStorage.getItem(k), null, `${k} was wiped on an ordinary sign-in`);
+      for (const [k] of MIXER_934) assert.notEqual(dom.window.sessionStorage.getItem(k), null, `${k} was wiped on an ordinary sign-in`);
+    });
+  } finally {
+    delete globalThis.__loginStub;
+  }
+});
+
+test('/login (#934): the SIGNED_OUT path uses the shared forgetLocalUserState (no second clear routine)', () => {
+  const src = code('src/components/LoginForm.tsx');
+  assert.match(src, /^import \{ forgetLocalUserState \} from '@\/lib\/forget-local-state';$/m);
+  assert.match(src, /if \(event === 'SIGNED_OUT'\) forgetLocalUserState\(\);/);
+  assert.doesNotMatch(src, /clearPendingLinkResidue|clearPerJobPlaySettings|clearMixerMemory|clearHistory/, 'a partial copy of the clear crept into LoginForm');
+});
+
 test('account deletion signs out and clears the saved link too', () => {
   // #659: the form clears through the shared lib/forget-local-state.ts (same clear as sign-out),
   // before it signs out; that helper is what clears the saved link.

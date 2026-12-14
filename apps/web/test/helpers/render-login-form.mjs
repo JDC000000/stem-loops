@@ -9,6 +9,7 @@ import { readFileSync, writeFileSync, mkdirSync, mkdtempSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import ts from 'typescript';
+import { buildModuleGraph } from './module-graph.mjs';
 
 const WEB = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const read = (p) => readFileSync(join(WEB, p), 'utf8');
@@ -66,6 +67,11 @@ async function build() {
   // The REAL show/hide password field (Slice 1b), not a stub: the toggle is what is tested.
   const passwordField = put('PasswordField.mjs', toJs(read('src/components/PasswordField.tsx'), true));
 
+  // #934: the SIGNED_OUT handler runs the shared sign-out clear. The REAL module and its whole
+  // import graph (pending link, history, part names, stem cache, mixer memory), never a stub.
+  const forgetGraph = buildModuleGraph({ name: 'login-form-forget', entries: ['lib/forget-local-state.ts'] });
+  const forgetLocalState = forgetGraph.url('lib/forget-local-state.ts');
+
   const js = toJs(read('src/components/LoginForm.tsx'), true)
     .replace(/from ['"]@hcaptcha\/react-hcaptcha['"]/g, `from '${hcaptcha}'`)
     .replace(/from ['"]@\/lib\/auth\/supabase['"]/g, `from '${supabase}'`)
@@ -77,6 +83,7 @@ async function build() {
     .replace(/from ['"]@\/lib\/auth\/remembered-email['"]/g, `from '${remembered}'`)
     .replace(/from ['"]@\/lib\/ui\/form-styles['"]/g, `from '${formStyles}'`)
     .replace(/from ['"]@\/lib\/pending-link['"]/g, `from '${pendingLink}'`)
+    .replace(/from ['"]@\/lib\/forget-local-state['"]/g, `from '${forgetLocalState}'`)
     .replace(/from ['"]@\/components\/PasswordField['"]/g, `from '${passwordField}'`)
     .replace(/from ['"]@\/lib\/analytics['"]/g, `from '${analytics}'`);
   const file = join(dir, 'LoginForm.mjs');

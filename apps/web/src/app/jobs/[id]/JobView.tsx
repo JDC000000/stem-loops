@@ -336,11 +336,17 @@ export default function JobView({
   // changes, which is what a polite region announces. A page opened on an
   // already-finished song says nothing (nothing changed), and percents are never
   // announced (this text is empty until done).
-  const sawUnfinished = useRef(false);
-  if (job && !TERMINAL.has(job.status)) sawUnfinished.current = true;
+  // #896: the flag is per job: it holds the id of the job seen unfinished, so a page given a
+  // new id that is already done (or still showing the old job until the new one answers)
+  // does not say the new song is ready.
+  const sawUnfinished = useRef<string | null>(null);
+  if (job && !TERMINAL.has(job.status)) sawUnfinished.current = String(job.id);
+  // A finished job that is not the one seen unfinished clears the flag, so coming back to an
+  // earlier watched song (A, then B, then A again, all finished) does not re-announce A.
+  else if (job && sawUnfinished.current !== String(job.id)) sawUnfinished.current = null;
   const readyAnnouncer = (
     <p role="status" aria-live="polite" data-testid="job-ready-announce" style={SR_ONLY}>
-      {job?.status === 'done' && sawUnfinished.current ? SONG_READY_ANNOUNCEMENT : ''}
+      {job?.status === 'done' && sawUnfinished.current === String(job.id) ? SONG_READY_ANNOUNCEMENT : ''}
     </p>
   );
   useEffect(() => {
@@ -561,7 +567,6 @@ export default function JobView({
       ) : job.status === 'failed' ? (
         <div
           className="jp-failed"
-          role="alert"
           data-testid="job-failed"
           style={{
             width: '100%',
@@ -571,10 +576,14 @@ export default function JobView({
             background: 'var(--status-failed-bg)',
           }}
         >
-          <h1 style={{ margin: '0 0 8px', fontSize: 'var(--text-xl)' }}>Something went wrong</h1>
-          <p style={{ margin: 0 }}>
-            {failedJobMessage(job)}
-          </p>
+          {/* #896: the alert is the heading and reason only, so the retry facts arriving
+              below (and a cooldown re-check) do not make a screen reader re-read it. */}
+          <div role="alert" data-testid="job-failed-alert">
+            <h1 style={{ margin: '0 0 8px', fontSize: 'var(--text-xl)' }}>Something went wrong</h1>
+            <p style={{ margin: 0 }}>
+              {failedJobMessage(job)}
+            </p>
+          </div>
           <RetryOfLine retryOf={retryInfo?.retry_of ?? null} />
           {isUploadJob(job) ? (
             <Link href="/" className="jp-primary" data-testid="job-upload-again" style={{ marginTop: 16 }}>

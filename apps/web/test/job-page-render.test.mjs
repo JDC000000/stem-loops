@@ -366,8 +366,8 @@ test('a failed job renders its own box and mounts no player', () => {
   const html = renderJob({ ...DONE_JOB, status: 'failed', error_message_user: 'nope' });
   assert.match(html, /Something went wrong/);
   assert.doesNotMatch(html, /data-testid="player"/, 'a failed job must not mount a player');
-  // Design D13 R1: the failed panel is an alert, so failure is announced.
-  assert.match(html, /<div class="jp-failed" role="alert" data-testid="job-failed"/);
+  // Design D13 R1: failure is announced. #896: the alert is the heading and reason only.
+  assert.match(html, /<div class="jp-failed" data-testid="job-failed"[^>]*><div role="alert" data-testid="job-failed-alert"><h1[^>]*>Something went wrong<\/h1><p[^>]*>nope<\/p><\/div>/);
 });
 
 // W4 overnight browser journey j3 (2026-11-12): with the Replicate mock answering

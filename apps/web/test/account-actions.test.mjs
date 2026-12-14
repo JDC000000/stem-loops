@@ -763,3 +763,86 @@ test('forget-local-state (#889): the duplicated per-job prefixes equal the origi
   assert.equal(claim, '.claim');
   assert.ok(ACCOUNT_KEYS_801.some(([k]) => k.startsWith(speed)) && ACCOUNT_KEYS_801.some(([k]) => k.startsWith(transpose)));
 });
+
+// #934: the per-song mixer memory (components/play/Mixer.tsx mixerMemoryKey) lives in
+// sessionStorage; sign-out and account delete clear it with the rest. Bystanders are near-misses.
+const MIXER_KEYS_934 = [
+  ['sl.play.mixer.v1.job-a', '{"drums":{"gain":0.5,"muted":false,"soloed":false}}'],
+  ['sl.play.mixer.v1.job-b', '{}'],
+  ['sl.play.mixer.v0.job-old', '{}'], // an older version's key goes too: the prefix stops at the version
+];
+const MIXER_BYSTANDERS_934 = [
+  ['sl.play.mixer', '1'],
+  ['sl.play.mixerX.v1.job-a', '1'],
+  ['SL.PLAY.MIXER.V1.job-a', '1'],
+  ['x.sl.play.mixer.v1.job-a', '1'],
+  ['sl.theme', 'dark'],
+];
+const mapStorage = (entries, overrides = {}) => {
+  const store = new Map(entries);
+  return {
+    store,
+    get length() { return store.size; },
+    key: (i) => [...store.keys()][i] ?? null,
+    getItem: (k) => store.get(k) ?? null,
+    setItem: (k, v) => store.set(k, String(v)),
+    removeItem: (k) => store.delete(k),
+    ...overrides,
+  };
+};
+async function runForget(win) {
+  const { mod } = await renderActions();
+  const prev = globalThis.window;
+  globalThis.window = win;
+  try {
+    assert.equal(mod.forgetLocalUserState(), undefined, 'a return value could read as preventDefault');
+  } finally {
+    if (prev === undefined) delete globalThis.window; else globalThis.window = prev;
+  }
+}
+
+test('forgetLocalUserState (#934): clears every per-song mixer memory in sessionStorage, first and last keys included, and leaves bystanders', async () => {
+  for (const entries of [
+    [...MIXER_KEYS_934, ...MIXER_BYSTANDERS_934],
+    [...MIXER_BYSTANDERS_934, ...MIXER_KEYS_934],
+    [MIXER_KEYS_934[0]],
+  ]) {
+    const sessionStorage = mapStorage(entries);
+    const localStorage = mapStorage([...ACCOUNT_KEYS_801, ...BYSTANDERS_801]);
+    await runForget({ localStorage, sessionStorage });
+    assert.deepEqual([...sessionStorage.store.keys()], entries.filter(([k]) => MIXER_BYSTANDERS_934.some(([b]) => b === k)).map(([k]) => k), 'mixer memory survived sign-out, or a bystander was removed');
+    assert.deepEqual([...localStorage.store.keys()], BYSTANDERS_801.map(([k]) => k), 'the localStorage clear changed');
+  }
+});
+
+test('forgetLocalUserState (#934): the mixer clear reads sessionStorage, not localStorage', async () => {
+  // A mixer-shaped key in localStorage is not ours to touch (the Mixer never writes there).
+  const sessionStorage = mapStorage(MIXER_KEYS_934);
+  const localStorage = mapStorage([['sl.play.mixer.v1.job-a', '1']]);
+  await runForget({ localStorage, sessionStorage });
+  assert.equal(sessionStorage.store.size, 0, 'sessionStorage mixer memory survived');
+  assert.deepEqual([...localStorage.store.keys()], ['sl.play.mixer.v1.job-a'], 'a mixer-shaped localStorage key was removed');
+});
+
+test('forgetLocalUserState (#934): steps stay independent of the sessionStorage one', async () => {
+  // Blocked sessionStorage (getter throws): every localStorage step still runs and nothing throws.
+  const localStorage = mapStorage([...ACCOUNT_KEYS_801, ...BYSTANDERS_801]);
+  await runForget({ localStorage, get sessionStorage() { throw new Error('SecurityError'); } });
+  assert.deepEqual([...localStorage.store.keys()], BYSTANDERS_801.map(([k]) => k));
+  // Blocked localStorage: the mixer memory still clears.
+  const sessionStorage = mapStorage(MIXER_KEYS_934);
+  await runForget({ get localStorage() { throw new Error('SecurityError'); }, sessionStorage });
+  assert.equal(sessionStorage.store.size, 0, 'blocked localStorage skipped the mixer clear');
+  // A sessionStorage whose removeItem throws is non-fatal.
+  await runForget({ localStorage: mapStorage([]), sessionStorage: mapStorage(MIXER_KEYS_934, { removeItem: () => { throw new Error('blocked'); } }) });
+});
+
+// #934: the mixer prefix is duplicated (forget-local-state must not import the player); pin it.
+test('forget-local-state (#934): the duplicated mixer-memory prefix equals Mixer.tsx mixerMemoryKey up to the version', () => {
+  const read = (f) => readFileSync(join(WEB, f), 'utf8');
+  const mixer = read('src/components/play/Mixer.tsx').match(/export const mixerMemoryKey = \(jobId: string\) => `([^`$]+)\$\{MIXER_MEMORY_VERSION\}\.\$\{jobId\}`/)?.[1];
+  const dup = read('src/lib/forget-local-state.ts').match(/export const MIXER_MEMORY_KEY_PREFIX = '([^']+)'/)?.[1];
+  assert.ok(mixer && dup, 'a constant moved: update this pin');
+  assert.equal(dup, mixer);
+  assert.equal(dup, 'sl.play.mixer.');
+});

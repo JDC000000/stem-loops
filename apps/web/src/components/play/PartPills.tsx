@@ -1,19 +1,22 @@
 'use client';
 
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from 'react';
 import type { StemName, StemState } from '@/lib/play/types';
 import {
   PILL_LONG_PRESS_MS,
   PILL_SLOP_PX,
   PILL_SWALLOW_MS,
+  PILLS_HINT,
   PILLS_HOW,
   PILL_SHORT,
   type PillOp,
   longPressOps,
   pillStems,
   pillView,
+  readPillHintSeen,
   tapOps,
+  writePillHintSeen,
 } from '@/lib/play/part-pills';
 import styles from './PartPills.module.css';
 
@@ -29,6 +32,17 @@ export interface PartPillsProps {
    * instead of repeating the reason in a second line under the row (review M1).
    */
   readonly reasonId?: string | null;
+  /**
+   * May the first-use hint (PILLS_HINT) show? On a portrait phone it is drawn
+   * over the transport's loop readout line just under the row, so it takes no
+   * height; the screen passes false while that line has text ("Looping …",
+   * "Loop off"). Landscape phones never draw it (PartPills.module.css): the
+   * section strip's hint and "+N more" cue sit under the pills there.
+   * hintRoom (and the landscape CSS) only decide whether the line is DRAWN: a
+   * tap still marks it seen when it is not (27C N3), so a part tapped in
+   * landscape does not bring the hint back after rotating to portrait.
+   */
+  readonly hintRoom?: boolean;
 }
 
 /**
@@ -47,7 +61,11 @@ export interface PartPillsProps {
  * design (DECISION.md:44). The long-press is 500 ms, cancelled when the pointer
  * moves, and swallows the click its release produces (as the section chips).
  */
-export function PartPills({ stems, onGain, onMute, onSolo, reasonId = null }: PartPillsProps) {
+export function PartPills({ stems, onGain, onMute, onSolo, reasonId = null, hintRoom = true }: PartPillsProps) {
+  // 27C PR-3 (I3): "Tap a part: quieter, then mute" until the first tap this
+  // session. true until sessionStorage is read, so it never flashes on a revisit.
+  const [hintSeen, setHintSeen] = useState(true);
+  useEffect(() => setHintSeen(readPillHintSeen()), []);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const start = useRef<{ x: number; y: number } | null>(null);
   const swallow = useRef(false);
@@ -73,6 +91,14 @@ export function PartPills({ stems, onGain, onMute, onSolo, reasonId = null }: Pa
 
   const shown = pillStems(stems);
   const anySolo = shown.some((s) => s.availability === 'ready' && s.soloed);
+  const showHint = !hintSeen && hintRoom && shown.some((s) => s.availability === 'ready');
+  // The first tap on a part, whether or not the hint is drawn (hintRoom false,
+  // or a landscape phone, where PartPills.module.css hides it): 27C N3.
+  const tapped = (s: StemState) => {
+    if (hintSeen || s.availability !== 'ready') return;
+    setHintSeen(true);
+    writePillHintSeen();
+  };
 
   const run = (ops: readonly PillOp[]) => {
     for (const op of ops) {
@@ -146,6 +172,7 @@ export function PartPills({ stems, onGain, onMute, onSolo, reasonId = null }: Pa
                   return;
                 }
                 clearSwallow();
+                tapped(s);
                 run(tapOps(s, stems));
               }}
             >
@@ -155,6 +182,12 @@ export function PartPills({ stems, onGain, onMute, onSolo, reasonId = null }: Pa
           );
         })}
       </div>
+      {showHint ? (
+        // The legend says the same to assistive tech, in full: not read twice.
+        <p className={styles.hint} data-testid="part-pills-hint" aria-hidden="true">
+          {PILLS_HINT}
+        </p>
+      ) : null}
     </fieldset>
   );
 }

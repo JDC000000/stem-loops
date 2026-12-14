@@ -214,7 +214,7 @@ async function bundle() {
   return { js: js.text, css: css?.text ?? '' };
 }
 
-async function openPlayer(browser, built, width, positionSec, height = 900, { notice = true, touch = false, chordMode = 'simple' } = {}) {
+async function openPlayer(browser, built, width, positionSec, height = 900, { notice = true, touch = false, chordMode = 'simple', patch = null } = {}) {
   const page = touch
     ? await (await browser.newContext({ viewport: { width, height }, isMobile: true, hasTouch: true })).newPage()
     : await browser.newPage({ viewport: { width, height } });
@@ -237,7 +237,7 @@ async function openPlayer(browser, built, width, positionSec, height = 900, { no
           // check here sees unless a test asks for Detailed (review of #333, M-2:
           // the floors hold in BOTH views).
           `<script>try{localStorage.setItem("sl.play.chordMode.v1",${JSON.stringify(chordMode)})}catch(e){}</script>` +
-          `<script>window.__gateSnapshot=${JSON.stringify(notice ? snapshotAt(positionSec) : { ...snapshotAt(positionSec), degraded: null })};window.__gateSections=${JSON.stringify(SECTIONS)};</script>` +
+          `<script>window.__gateSnapshot=${JSON.stringify({ ...snapshotAt(positionSec), ...(notice ? {} : { degraded: null }), ...(patch ?? {}) })};window.__gateSections=${JSON.stringify(SECTIONS)};</script>` +
           '<script>Promise.all([400,500,600,700].map(function(w){return document.fonts.load(w+" 16px GateInter")}))' +
           ".then(function(){var s=document.createElement('script');s.src='/out.js';document.body.appendChild(s)})</script>" +
           '</body></html>',
@@ -835,6 +835,147 @@ test('R1: a 2-second long-press loops (here: extends the running loop), by mouse
       await page.close().catch(() => {});
     }
   }
+  if (f.length) assert.fail(`GATE-FAIL ${f.length}:\n  ${f.join('\n  ')}`);
+});
+
+// ---------------------------------------------------------------------------
+// 27C PR-3 (I3, fit): all SIX pills (Other present) fit a 320px phone with
+// nothing clipped or overlapping; the pills' first-use hint ("Tap a part:
+// quieter, then mute · hold to solo") takes no height, is not cut off and
+// covers no control; the transport is unchanged by a loop turning on. At the
+// longest chord name, with the longest mix label ("Vocals muted"), in the
+// machine's font AND in Inter (wider than CI's faces). 1280x800: desktop has
+// no pills; six mixer channels, no sideways scroll. Measurements print as
+// "# PR-3 ..." lines (they go in the PR body).
+// Review B1 (R1 on #918): every size runs again WITH a notice bar (Keys
+// missing, the C27 case). Landscape phones (h < 500) never show the hint: the
+// free space under the pills there is where the strip's hint, "+N more" and
+// the chips sit. Wherever a hint shows it covers no other text or control.
+// ---------------------------------------------------------------------------
+const PR3_SIZES = [[320, 568], [390, 844], [568, 320], [640, 360], [667, 375], [844, 390], [1280, 800]];
+// 568x320 (the landscape of a 320px phone): the six-pill row and the Mix
+// button are wider than the right column there (pre-existing: Transport is
+// v3/main's; the row is better than v3/main's, review N1). The "runs off" and
+// pill-clip checks are skipped only in landscape under 640px wide (568x320 only
+// in this list, issue #922); they run at 320x568 and 390x844. The 44px, overlap
+// and hint checks run at 568x320 too.
+const PR3_PILL_FIT_FROM = 640;
+const PR3_INTER = '[data-testid="transport"],[data-testid="transport"] *,[data-testid="part-pills"],[data-testid="part-pills"] *{font-family:GateInter,sans-serif !important}';
+const sixStems = (stems) => stems.map((x) => ({ ...x, availability: 'ready', gain: 1, muted: x.name === 'vocals' }));
+
+test('PR-3: six pills + the pills hint fit at 320x568, 390x844, 568x320, 640x360, 667x375, 844x390 and 1280x800, with and without a notice: >= 44px, in view, apart; the hint covers nothing and is off in landscape; Play never moves', async () => {
+  assert.ok(browser && built, 'setup test did not run or failed');
+  const f = [];
+  let measured = 0;
+  for (const notice of [false, true]) for (const inter of [false, true]) {
+    for (const [w, h] of PR3_SIZES) {
+      const boxes = {};
+      for (const looping of [false, true]) {
+        const base = snapshotAt(POSITIONS[1].sec);
+        const stems = sixStems(base.stems).map((x) => (notice && x.name === 'keys' ? { ...x, availability: 'unavailable' } : x));
+        const patch = { loop: looping ? SECTIONS[2] : null, stems, degraded: notice ? { missing: ['keys'] } : null };
+        const { page, pageErrors } = await openPlayer(browser, built, w, POSITIONS[1].sec, h, { notice, touch: w < 1024, patch });
+        const tag = `${notice ? 'notice ' : ''}${inter ? 'Inter ' : ''}${w}x${h} loop ${looping ? 'on' : 'off'}`;
+        const landscape = h < 500;
+        const fitChecked = !(landscape && w < PR3_PILL_FIT_FROM); // only 568x320 is exempt (#922)
+        // Portrait below 600px tall with a notice: the pills row steps aside (review M1 on #331).
+        const pillsExpected = w < 1024 && !(notice && !landscape && h < 600);
+        try {
+          if (inter) {
+            await page.addStyleTag({ content: PR3_INTER });
+            await settle(page);
+          }
+          const m = await page.evaluate((sels) => {
+            const box = (el) => { const r = el.getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom, w: r.width, h: r.height }; };
+            const q = (s) => document.querySelector(s);
+            const hintEl = q('[data-testid="part-pills-hint"]');
+            const hint = hintEl && hintEl.getClientRects().length && getComputedStyle(hintEl).visibility !== 'hidden' ? hintEl : null;
+            const pills = q('[data-testid="part-pills"]');
+            const pillEls = pills ? [...pills.querySelectorAll('button')] : [];
+            const others = [...document.querySelectorAll('[data-testid="part-pills"] button, [data-testid="section-strip"] button, [data-testid="transport"] button, [data-testid="transport-seek"], [data-testid="section-more"], [data-testid="section-first-hint"], [data-testid="player-notice"], [data-testid="phone-chords"] [data-testid="playhead-now-name"]')];
+            const now = q('[data-testid="phone-chords"] [data-testid="playhead-now-name"]') ?? q('[data-testid="playhead-now-name"]');
+            return {
+              vw: innerWidth, vh: innerHeight,
+              hscroll: document.documentElement.scrollWidth - innerWidth,
+              controls: sels.map((s) => (q(s) ? box(q(s)) : null)),
+              mix: q('[data-testid="transport-mix"] span:last-child')?.textContent ?? null,
+              pillsShown: !!pills && getComputedStyle(pills).display !== 'none',
+              pills: pillEls.map((el) => ({ ...box(el), stem: el.getAttribute('data-stem'), clipped: el.scrollWidth > el.clientWidth + 0.5 })),
+              pillsRoot: pills ? box(pills) : null,
+              hint: hint ? { text: hint.textContent, clipped: hint.scrollWidth > hint.clientWidth + 0.5, ...box(hint) } : null,
+              readout: q('[data-testid="transport-loop-text"]')?.textContent ?? null,
+              readoutBox: q('[data-testid="transport-loop-text"]') ? box(q('[data-testid="transport-loop-text"]')) : null,
+              notice: !!q('[data-testid="player-notice"]'),
+              now: now ? { text: now.textContent, ...box(now) } : null,
+              others: others.map((el) => {
+                const b = box(el);
+                const list = el.closest('[data-testid="section-strip"]') && el.tagName === 'BUTTON' ? el.parentElement.getBoundingClientRect() : null;
+                if (list) { b.t = Math.max(b.t, list.top); b.b = Math.min(b.b, list.bottom); }
+                return { ...b, name: el.getAttribute('data-testid') || el.getAttribute('aria-label') || el.textContent };
+              }).filter((b) => b.b > b.t),
+            };
+          }, CONTROLS);
+          measured += 1;
+          const hit = (a, b) => a.l < b.r - 0.5 && b.l < a.r - 0.5 && a.t < b.b - 0.5 && b.t < a.b - 0.5;
+          const r1 = (x) => Math.round(x * 10) / 10;
+          if (m.hscroll > 0) f.push(`${tag}: the page scrolls sideways by ${m.hscroll}px`);
+          if (notice !== m.notice) f.push(`${tag}: notice bar ${m.notice ? 'shown' : 'missing'}, so this case does not test what it names`);
+          if (w >= 1024) {
+            if (m.pillsShown) f.push(`${tag}: pills on desktop`);
+          } else if (!pillsExpected) {
+            if (m.pillsShown) f.push(`${tag}: the pills show with a notice below 600px tall`);
+            if (m.hint) f.push(`${tag}: the pills hint shows without its pills`);
+          } else {
+            if (m.mix !== 'Vocals muted') f.push(`${tag}: the mix label is "${m.mix}", the case needs "Vocals muted"`);
+            m.controls.forEach((c, i) => {
+              if (!c) return f.push(`${tag}: ${CONTROLS[i]} missing`);
+              if (c.w < 44 - EPS || c.h < 44 - EPS) f.push(`${tag}: ${CONTROLS[i]} is ${r1(c.w)}x${r1(c.h)}, under 44x44`);
+              if (fitChecked && (c.l < -EPS || c.r > m.vw + EPS)) f.push(`${tag}: ${CONTROLS[i]} runs off the screen`);
+              m.controls.forEach((d, j) => { if (j > i && d && hit(c, d)) f.push(`${tag}: ${CONTROLS[i]} overlaps ${CONTROLS[j]}`); });
+            });
+            boxes[looping] = m.controls;
+            if (!m.pillsShown) f.push(`${tag}: the pills are hidden`);
+            if (m.pills.length !== 6) f.push(`${tag}: ${m.pills.length} pills, want all six`);
+            m.pills.forEach((p, i) => {
+              if (p.w < 44 - EPS || p.h < 44 - EPS) f.push(`${tag}: pill ${p.stem} is ${r1(p.w)}x${r1(p.h)}, under 44x44`);
+              if (fitChecked && (p.l < -EPS || p.r > m.vw + EPS || (m.pillsRoot && p.r > m.pillsRoot.r + EPS))) f.push(`${tag}: pill ${p.stem} runs off (${r1(p.l)}..${r1(p.r)} of ${m.vw})`);
+              if (fitChecked && p.clipped) f.push(`${tag}: pill ${p.stem}'s text is clipped`);
+              m.pills.forEach((o, j) => { if (j > i && hit(p, o)) f.push(`${tag}: pill ${p.stem} overlaps ${o.stem}`); });
+            });
+            if (looping && !/^Looping /.test(m.readout ?? '')) f.push(`${tag}: readout "${m.readout}" does not say Looping`);
+            if (m.hint) for (const o of m.others) if (hit(m.hint, o)) f.push(`${tag}: the hint (${r1(m.hint.l)}..${r1(m.hint.r)} x ${r1(m.hint.t)}..${r1(m.hint.b)}) covers "${o.name}" (${r1(o.l)}..${r1(o.r)} x ${r1(o.t)}..${r1(o.b)})`);
+            if (landscape) {
+              if (m.hint) f.push(`${tag}: the pills hint shows in landscape (the strip's hint and "+N more" sit under the pills there)`);
+            } else if (looping) {
+              if (m.hint) f.push(`${tag}: the pills hint shows while the readout reads "${m.readout}"`);
+            } else if (!m.hint) {
+              f.push(`${tag}: no pills hint on a first visit (readout "${m.readout}")`);
+            } else {
+              if (m.hint.text !== 'Tap a part: quieter, then mute · hold to solo') f.push(`${tag}: hint reads "${m.hint.text}"`);
+              if (m.hint.clipped) f.push(`${tag}: the hint is cut off (ellipsis)`);
+              if (m.hint.l < -EPS || m.hint.r > m.vw + EPS || m.hint.b > m.vh + EPS) f.push(`${tag}: the hint is off the screen`);
+              // Review N4: the hint starts where the readout line it sits on starts.
+              if (m.readoutBox && Math.abs(m.hint.l - m.readoutBox.l) > 0.5) f.push(`${tag}: the hint starts at x ${r1(m.hint.l)}, the readout at ${r1(m.readoutBox.l)}`);
+            }
+          }
+          if (!looping && !inter) {
+            const rb = m.readoutBox ? `; readout x ${r1(m.readoutBox.l)}` : '';
+            const ps = m.pills.length ? `pills ${m.pills.length} x ${r1(Math.min(...m.pills.map((p) => p.w)))}-${r1(Math.max(...m.pills.map((p) => p.w)))}x${r1(m.pills[0].h)}, row ${r1(m.pills[0].l)}..${r1(m.pills.at(-1).r)}` : 'no pills';
+            const hs = m.hint ? `hint ${r1(m.hint.l)}..${r1(m.hint.r)} x ${r1(m.hint.t)}..${r1(m.hint.b)} clipped=${m.hint.clipped}` : 'no hint';
+            const cs = m.controls.map((c) => (c ? `${r1(c.w)}x${r1(c.h)}@${r1(c.l)}` : '-')).join(' ');
+            console.log(`# PR-3 ${notice ? 'notice ' : ''}${w}x${h}: hscroll ${m.hscroll}; now "${m.now?.text}" ${m.now ? `${r1(m.now.w)}x${r1(m.now.h)}` : ''}; ${ps}; ${hs}; transport ${cs}${rb}`);
+          }
+          assert.deepEqual(pageErrors, []);
+        } finally {
+          await page.context().close().catch(() => {});
+          await page.close().catch(() => {});
+        }
+      }
+      const [off, on] = [boxes[false], boxes[true]];
+      if (off && on) off.forEach((c, i) => { if (c && on[i] && (Math.abs(c.l - on[i].l) > 0.5 || Math.abs(c.t - on[i].t) > 0.5)) f.push(`${notice ? 'notice ' : ''}${inter ? 'Inter ' : ''}${w}x${h}: ${CONTROLS[i]} moved when Loop turned on`); });
+    }
+  }
+  assert.equal(measured, PR3_SIZES.length * 8, 'every size was measured, loop off and on, in both faces, with and without a notice');
   if (f.length) assert.fail(`GATE-FAIL ${f.length}:\n  ${f.join('\n  ')}`);
 });
 

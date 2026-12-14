@@ -361,6 +361,7 @@ const ALLOW = {
   'src/components/play/PlayerScreen.tsx': [12, 'player: NO_CHORDS_LINE ("No chords for this song.") and no-chords testids; the ⋯ "Chords: Simple / Detailed" view toggle (Phase A, D6) over the job\'s own chords'],
   'src/components/play/TransposeMenuItem.tsx': [1, 'the ⋯ "Capo / transpose" stepper (Phase C, C4): a display shift of the job\'s own chords, no promise about new songs'],
   'src/lib/play/transpose.ts': [0, 'comments only (the Capo / transpose display layer, Phase C C4)'],
+  'src/lib/play/loading-notice.ts': [1, 'player: "Chords ready · loading audio…" while the stems load (27C PR-2, Jon 12-12), shown only when the overlay reports this job\'s own chords (hasChords); not a promise to a new song'],
   'src/lib/play/simplify-chords.ts': [0, 'comments only (the Simple chord display layer, Phase A D6)'],
   'src/lib/practice-allowlist.ts': [0, 'the chords_view practice event name (KPI board, our own DB): an identifier, never shown to a visitor'],
   'src/lib/practice-events.ts': [2, 'the chords_view practice event name (KPI board): stored in our own DB, never shown to a visitor'],

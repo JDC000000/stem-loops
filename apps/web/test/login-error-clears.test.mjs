@@ -11,6 +11,7 @@ import { withDom } from './helpers/dom.mjs';
 import { loadLoginFormComponent } from './helpers/render-login-form.mjs';
 import { AUTH_BAD_CREDENTIALS, AUTH_NOT_CONFIRMED, LOGIN_ERROR_COPY } from '../src/lib/auth/login-errors.ts';
 import { MAGIC_LINK_SENT } from '../src/lib/auth/magic-link.ts';
+import { RESET_LINK_SENT } from '../src/lib/auth/reset-link.ts';
 import { rememberEmail } from '../src/lib/auth/remembered-email.ts';
 import { validatePassword, validateSignupEmail } from '../src/lib/auth/password-rules.ts';
 
@@ -351,30 +352,70 @@ for (const [field, bad, rule] of [
 }
 
 // run() clears the notice when an action STARTS, not when it settles: a "link sent" line must not
-// stay up while the next sign-in is still in flight.
-test('#911 the "link sent" notice is gone while the next sign-in is still in flight', async () => {
-  let release;
-  globalThis.__loginStub = {
-    otp: async () => ({ error: null }),
-    password: () => new Promise((r) => { release = () => r({ data: null, error: BAD_CREDS }); }),
-  };
-  try {
-    await withDom(async (dom) => {
-      await dom.mount(React.createElement(Form, {}));
-      await fillSignIn(dom);
-      await click(dom, byText(dom, 'Email me a one-time link'));
-      assert.deepEqual(statuses(dom), [MAGIC_LINK_SENT], 'harness: the notice is shown first');
-      await submitForm(dom);
-      assert.ok(byText(dom, 'Signing in…'), 'harness: the sign-in is still in flight');
-      assert.deepEqual(statuses(dom), [], 'the stale "link sent" notice is still on screen while the next sign-in runs');
-      await dom.act(async () => { release(); await tick(); });
-      assert.deepEqual(alerts(dom), [AUTH_BAD_CREDENTIALS]);
-      assert.deepEqual(statuses(dom), []);
-    });
-  } finally {
-    delete globalThis.__loginStub;
-  }
-});
+// stay up while the next action is still in flight. #933 (#927 residue): run() is shared by every
+// action, so a per-action guard on that clear (skip it for sign-up, say) must fail a test too.
+// Each row: the mode the form is in, how the action starts, its busy label, the stub that holds
+// it in flight, and what the screen shows once it settles.
+// 'resend' has no row: its button shows only after a refused sign-in (which itself clears the
+// notice) and hides once a resend succeeds, so it can never start with a notice on screen.
+const SIGNUP_SENT = 'Check your email to confirm your account.';
+const IN_FLIGHT = [
+  { action: 'signin', mode: 'signin', label: 'Signing in…', start: submitForm,
+    hold: (s, done) => { s.password = () => new Promise((r) => { done(() => r({ data: null, error: BAD_CREDS })); }); },
+    alerts: [AUTH_BAD_CREDENTIALS], statuses: [] },
+  { action: 'signup', mode: 'signup', label: 'Creating account…', start: submitForm,
+    hold: (s, done) => {
+      globalThis.fetch = () => new Promise((r) => { done(() => r({ ok: true, status: 200, json: async () => ({ ok: true, needs_confirmation: true }) })); });
+    },
+    alerts: [], statuses: [SIGNUP_SENT] },
+  { action: 'reset', mode: 'reset', label: 'Sending reset link…', start: submitForm,
+    hold: (s, done) => { s.reset = () => new Promise((r) => { done(() => r({ error: null })); }); },
+    alerts: [], statuses: [RESET_LINK_SENT] },
+  { action: 'magic', mode: 'signin', label: 'Sending link…', start: (dom) => click(dom, byText(dom, 'Email me a one-time link')),
+    // The first one-time link (the one that puts the notice up) answers at once; the second is held.
+    hold: (s, done) => {
+      let n = 0;
+      s.otp = () => (++n === 1 ? Promise.resolve({ error: null }) : new Promise((r) => { done(() => r({ error: null })); }));
+    },
+    alerts: [], statuses: [MAGIC_LINK_SENT] },
+  { action: 'google', mode: 'signin', label: 'Opening Google…', start: (dom) => click(dom, dom.find('[data-testid="login-google"]')),
+    hold: (s, done) => { s.oauth = () => new Promise((r) => { done(() => r({ error: null })); }); },
+    alerts: [], statuses: [] },
+];
+
+for (const row of IN_FLIGHT) {
+  const name = row.action === 'signin'
+    ? '#911 the "link sent" notice is gone while the next sign-in is still in flight'
+    : `#933 the "link sent" notice is gone while ${row.action} (${row.mode} mode) is still in flight`;
+  test(name, async () => {
+    const realFetch = globalThis.fetch;
+    let release;
+    globalThis.__loginStub = { otp: async () => ({ error: null }) };
+    row.hold(globalThis.__loginStub, (fn) => { release = fn; });
+    try {
+      await withDom(async (dom) => {
+        Object.defineProperty(dom.window.location, 'assign', { configurable: true, value: () => {} });
+        await dom.mount(React.createElement(Form, { initialMode: row.mode }));
+        if (row.mode === 'signin') await dom.act(async () => { dom.find('[data-testid="login-email-toggle"]').click(); });
+        await dom.act(async () => { typeInto(dom.find('input[type="email"]'), 'jon@example.com'); });
+        if (row.mode !== 'reset') await dom.act(async () => { typeInto(dom.find('input[type="password"]'), 'correct-horse-9'); });
+        await click(dom, byText(dom, 'Email me a one-time link'));
+        assert.deepEqual(statuses(dom), [MAGIC_LINK_SENT], 'harness: the notice is shown first');
+        assert.deepEqual(alerts(dom), [], 'harness: no error before the next action');
+        await row.start(dom);
+        assert.ok(byText(dom, row.label), `harness: ${row.action} is still in flight`);
+        assert.equal(typeof release, 'function', `harness: ${row.action} reached its held stub`);
+        assert.deepEqual(statuses(dom), [], `the stale "link sent" notice is still on screen while ${row.action} runs`);
+        await dom.act(async () => { release(); await tick(); });
+        assert.deepEqual(alerts(dom), row.alerts);
+        assert.deepEqual(statuses(dom), row.statuses);
+      });
+    } finally {
+      globalThis.fetch = realFetch;
+      delete globalThis.__loginStub;
+    }
+  });
+}
 
 // ─── #931: the buttons outside the <form> run the browser's email check by hand ────────────
 //

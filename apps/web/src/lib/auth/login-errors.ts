@@ -78,6 +78,9 @@ export const RESEND_CONFIRMATION_SENT =
   'If that address has an account waiting for confirmation, a new link is on its way. Open it in this browser, and check spam if it is not there in a minute.';
 export const RESEND_CONFIRMATION_FAILED = 'We couldn’t send that just now. Wait a minute and try again.';
 export const RESEND_CAPTCHA_HINT = 'Complete the bot check above to resend the email.';
+// #938: shown in place of the browser's bubble when the email field is folded away (the bubble
+// has nowhere to point). Used only when the browser gives no message of its own.
+export const EMAIL_REFUSED_FALLBACK = 'Enter a valid email address.';
 
 /** True when a thrown sign-in error is Supabase's "email not confirmed". */
 export function isEmailNotConfirmed(err: unknown): boolean {

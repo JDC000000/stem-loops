@@ -14,7 +14,7 @@ import { withDom } from './helpers/dom.mjs';
 import { loadLoginForm, loadLoginFormComponent } from './helpers/render-login-form.mjs';
 import {
   LOGIN_ERROR_COPY, LINK_FAILED_LINK_KEPT, LINK_FAILED_REPASTE,
-  RESEND_CONFIRMATION_LABEL, RESEND_CONFIRMATION_SENT, AUTH_NOT_CONFIRMED,
+  RESEND_CONFIRMATION_LABEL, RESEND_CONFIRMATION_SENT, AUTH_NOT_CONFIRMED, EMAIL_REFUSED_FALLBACK,
 } from '../src/lib/auth/login-errors.ts';
 import { REMEMBERED_EMAIL_KEY, rememberEmail, recallEmail, forgetEmail, REMEMBER_TTL_MS } from '../src/lib/auth/remembered-email.ts';
 
@@ -310,4 +310,107 @@ test('#931 resend confirmation is not posted when the browser refuses the email 
     delete globalThis.__hcaptchaStub;
     delete process.env.NEXT_PUBLIC_HCAPTCHA_SITE_KEY;
   }
+});
+
+// ─── #938: a refused Resend with the email options folded ──────────────────────────────────
+//
+// Resend is the one email action still on screen when the options are folded (it sits with the
+// messages under Google), but the email field is hidden then, so the browser's bubble has nowhere
+// to show: a refused press used to change nothing visible. Folded, the browser's own message goes
+// in the error line (under Google); open, the bubble keeps it (no line, A-11). Nothing is sent.
+async function withFoldableResend(fn) {
+  globalThis.__loginStub = { password: async () => ({ data: null, error: NOT_CONFIRMED }) };
+  process.env.NEXT_PUBLIC_HCAPTCHA_SITE_KEY = 'site';
+  const widgets = [];
+  globalThis.__hcaptchaStub = (p) => widgets.push(p);
+  const realFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, init) => { calls.push({ url, init }); return { ok: true, status: 200, json: async () => ({ ok: true }) }; };
+  try {
+    await withDom(async (dom) => {
+      await signInUnconfirmed(dom);
+      await dom.act(async () => { widgets.at(-1).onVerify('tok-1'); });
+      assert.deepEqual(alerts(dom), [AUTH_NOT_CONFIRMED], 'harness: the not-confirmed error is on screen');
+      const toggle = dom.find('[data-testid="login-email-toggle"]');
+      const resend = () => dom.findAll('button').find((b) => b.textContent === RESEND_CONFIRMATION_LABEL);
+      const press = async () => { await dom.act(async () => { resend().click(); await tick(); }); await settle(dom); };
+      const fold = async () => {
+        await dom.act(async () => { toggle.click(); });
+        assert.equal(toggle.getAttribute('aria-expanded'), 'false', 'harness: the email options are folded');
+      };
+      await fn({ dom, calls, toggle, resend, press, fold, field: dom.find('input[type="email"]') });
+    });
+  } finally {
+    globalThis.fetch = realFetch;
+    delete globalThis.__loginStub;
+    delete globalThis.__hcaptchaStub;
+    delete process.env.NEXT_PUBLIC_HCAPTCHA_SITE_KEY;
+  }
+}
+const refuse = (field, message, state) => {
+  Object.defineProperty(field, 'reportValidity', { configurable: true, value: () => { state.asked += 1; return state.accept; } });
+  Object.defineProperty(field, 'validationMessage', { configurable: true, get: () => (state.accept ? '' : message) });
+};
+
+test('#938 folded: a refused Resend shows the browser\'s message under Google, sends nothing, stays folded; accepted, it sends once', async () => {
+  await withFoldableResend(async ({ dom, calls, toggle, resend, press, fold, field }) => {
+    await fold();
+    const state = { asked: 0, accept: false };
+    const BUBBLE = 'A part following \'@\' should not contain the symbol \' \'.';
+    refuse(field, BUBBLE, state);
+    await press();
+    assert.equal(state.asked, 1, 'the email field was never asked to validate');
+    assert.equal(calls.length, 0, 'a confirmation was requested for an address the browser refuses');
+    assert.deepEqual(alerts(dom), [BUBBLE], 'the refusal must be visible while folded, with the browser\'s own words');
+    const alert = dom.find('[role="alert"]');
+    assert.equal(dom.find('#login-email').contains(alert), false, 'the line must not sit inside the hidden email options');
+    assert.ok(dom.find('[data-testid="login-google"]').compareDocumentPosition(alert) & 4, 'the line sits after (under) Google');
+    assert.equal(toggle.getAttribute('aria-expanded'), 'false', 'a refusal does not unfold the options');
+    assert.ok(resend(), 'the resend control stays after a refusal');
+    assert.equal(resend().disabled, false);
+    assert.deepEqual(dom.findAll('[role="status"]').map((n) => n.textContent).filter((t) => t === RESEND_CONFIRMATION_SENT), []);
+    state.accept = true;
+    await press();
+    assert.equal(state.asked, 2);
+    assert.equal(calls.length, 1);
+    assert.deepEqual(JSON.parse(calls[0].init.body), { email: 'new@example.com', hcaptcha_token: 'tok-1', return_to: '/jobs/abc' });
+    assert.deepEqual(alerts(dom), [], 'the refusal line goes once the resend is accepted');
+    assert.ok(dom.findAll('[role="status"]').some((n) => n.textContent === RESEND_CONFIRMATION_SENT));
+  });
+});
+
+test('#938 folded: a refusal with no browser message still shows a line (never an empty or missing one)', async () => {
+  await withFoldableResend(async ({ dom, calls, press, fold, field }) => {
+    await fold();
+    const state = { asked: 0, accept: false };
+    refuse(field, '', state);
+    await press();
+    assert.equal(state.asked, 1);
+    assert.equal(calls.length, 0);
+    assert.deepEqual(alerts(dom), [EMAIL_REFUSED_FALLBACK]);
+  });
+});
+
+test('#938 open: a refused Resend leaves the message to the browser\'s bubble (no error line), as before', async () => {
+  await withFoldableResend(async ({ dom, calls, toggle, press, field }) => {
+    assert.equal(toggle.getAttribute('aria-expanded'), 'true', 'harness: the email options are open');
+    const state = { asked: 0, accept: false };
+    refuse(field, 'bubble text', state);
+    await press();
+    assert.equal(state.asked, 1);
+    assert.equal(calls.length, 0);
+    assert.deepEqual(alerts(dom), [], 'open, the bubble shows the refusal and the stale error goes (A-11)');
+  });
+});
+
+test('#938 folded, real field check: a malformed address is refused with happy-dom\'s own message in the line', async () => {
+  await withFoldableResend(async ({ dom, calls, press, fold, field }) => {
+    await dom.act(async () => { typeInto(field, 'not an address'); });
+    assert.equal(field.checkValidity(), false, 'harness: happy-dom flags this value as invalid');
+    assert.ok(field.validationMessage, 'harness: happy-dom gives a validation message');
+    await fold();
+    await press();
+    assert.equal(calls.length, 0);
+    assert.deepEqual(alerts(dom), [field.validationMessage]);
+  });
 });

@@ -214,7 +214,7 @@ async function bundle() {
   return { js: js.text, css: css?.text ?? '' };
 }
 
-async function openPlayer(browser, built, width, positionSec, height = 900, { notice = true, touch = false, chordMode = 'simple', patch = null } = {}) {
+async function openPlayer(browser, built, width, positionSec, height = 900, { notice = true, touch = false, chordMode = 'simple', patch = null, chords = null } = {}) {
   const page = touch
     ? await (await browser.newContext({ viewport: { width, height }, isMobile: true, hasTouch: true })).newPage()
     : await browser.newPage({ viewport: { width, height } });
@@ -248,7 +248,7 @@ async function openPlayer(browser, built, width, positionSec, height = 900, { no
     if (u.pathname === '/out.css') return route.fulfill({ contentType: 'text/css', body: built.css });
     if (u.pathname.endsWith('/play-chords'))
       return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ signed_url: '/signed.json', expires_in_sec: 60 }) });
-    if (u.pathname === '/signed.json') return route.fulfill({ contentType: 'application/json', body: JSON.stringify(REAL) });
+    if (u.pathname === '/signed.json') return route.fulfill({ contentType: 'application/json', body: JSON.stringify(chords ?? REAL) });
     return route.fulfill({ status: 404, body: 'not found' });
   });
   await page.goto('http://gate.test/');
@@ -853,14 +853,9 @@ test('R1: a 2-second long-press loops (here: extends the running loop), by mouse
 // the chips sit. Wherever a hint shows it covers no other text or control.
 // ---------------------------------------------------------------------------
 const PR3_SIZES = [[320, 568], [390, 844], [568, 320], [640, 360], [667, 375], [844, 390], [1280, 800]];
-// 568x320 (the landscape of a 320px phone): the six-pill row is wider than the
-// right column there (issue #922, the pill row waits on a layout decision). The
-// pill "runs off" and pill-clip checks are skipped only in landscape under 640px
-// wide (568x320 only in this list); they run at 320x568 and 390x844. The
-// transport (Mix included) "runs off" check runs at EVERY size: #922 part 1
-// hides Mix's state line visually there (it stays in the accessible name). The
-// 44px, overlap and hint checks run at 568x320 too.
-const PR3_PILL_FIT_FROM = 640;
+// 568x320 (the landscape of a 320px phone): #922 part 2 (PR-21) fits all six
+// pills there, so every check runs at every size, 568x320 included (the
+// earlier skip of the pill "runs off" and clip checks under 640px is gone).
 /** Chromium's own computed accessible name for the first match (CDP), not a DOM guess. */
 async function axName(page, sel) {
   const cdp = await page.context().newCDPSession(page);
@@ -891,7 +886,6 @@ test('PR-3: six pills + the pills hint fit at 320x568, 390x844, 568x320, 640x360
         const { page, pageErrors } = await openPlayer(browser, built, w, POSITIONS[1].sec, h, { notice, touch: w < 1024, patch });
         const tag = `${notice ? 'notice ' : ''}${inter ? 'Inter ' : ''}${w}x${h} loop ${looping ? 'on' : 'off'}`;
         const landscape = h < 500;
-        const pillFitChecked = !(landscape && w < PR3_PILL_FIT_FROM); // only 568x320's pills are exempt (#922 pill row)
         // Portrait below 600px tall with a notice: the pills row steps aside (review M1 on #331).
         const pillsExpected = w < 1024 && !(notice && !landscape && h < 600);
         try {
@@ -955,8 +949,8 @@ test('PR-3: six pills + the pills hint fit at 320x568, 390x844, 568x320, 640x360
             if (m.pills.length !== 6) f.push(`${tag}: ${m.pills.length} pills, want all six`);
             m.pills.forEach((p, i) => {
               if (p.w < 44 - EPS || p.h < 44 - EPS) f.push(`${tag}: pill ${p.stem} is ${r1(p.w)}x${r1(p.h)}, under 44x44`);
-              if (pillFitChecked && (p.l < -EPS || p.r > m.vw + EPS || (m.pillsRoot && p.r > m.pillsRoot.r + EPS))) f.push(`${tag}: pill ${p.stem} runs off (${r1(p.l)}..${r1(p.r)} of ${m.vw})`);
-              if (pillFitChecked && p.clipped) f.push(`${tag}: pill ${p.stem}'s text is clipped`);
+              if (p.l < -EPS || p.r > m.vw + EPS || (m.pillsRoot && p.r > m.pillsRoot.r + EPS)) f.push(`${tag}: pill ${p.stem} runs off (${r1(p.l)}..${r1(p.r)} of ${m.vw})`);
+              if (p.clipped) f.push(`${tag}: pill ${p.stem}'s text is clipped`);
               m.pills.forEach((o, j) => { if (j > i && hit(p, o)) f.push(`${tag}: pill ${p.stem} overlaps ${o.stem}`); });
             });
             if (looping && !/^Looping /.test(m.readout ?? '')) f.push(`${tag}: readout "${m.readout}" does not say Looping`);
@@ -1044,6 +1038,157 @@ test('PR-17 (#922 part 1, T6): Mix\'s state line is visually hidden only in land
         if (m.w < 80) f.push(`${tag}: Mix is ${m.w}px wide; with its state line it is wider than 80px`);
       }
       console.log(`# PR-17 ${tag}: mix ${m.w.toFixed(1)}x${m.h.toFixed(1)} @ ${m.l.toFixed(1)}..${m.r.toFixed(1)}; state ${m.sw.toFixed(1)}x${m.sh.toFixed(1)} ${m.position}; name "${name}"`);
+      assert.deepEqual(pageErrors, []);
+    } finally {
+      await page.context().close().catch(() => {});
+      await page.close().catch(() => {});
+    }
+  }
+  if (f.length) assert.fail(`GATE-FAIL ${f.length}:\n  ${f.join('\n  ')}`);
+});
+
+// ---------------------------------------------------------------------------
+// 28C PR-21 (#922 part 2, Jon's option A'): landscape under 640px wide (max-height
+// 499, min-width 560, max-width 639). The right column is fixed at the six pills'
+// width (6 x 44 + 5 x 2 = 274px, no side gutter) and the chord area takes its width
+// back from its own side padding (16 -> 4px), so Now is never smaller than on
+// v3/main. Measured in layout, so each rule still fails here if it is wrapped in
+// another at-rule, overridden later, or its bounds drift.
+//   In scope (560x320, 568x320, 600x340, 639x360), with and without a notice: all
+//   six pills on screen, inside their row, unclipped, >= 44x44; the column is 274px;
+//   the chord area's side padding is 4px; no sideways scroll. Without a notice the
+//   pills overlap nothing in the section strip (chips, hint, "+N more") or the
+//   transport. WITH a notice at these sizes the pills still overlap the strip:
+//   that is #961, open (measured and printed, not asserted).
+//   Scope rows (640x360, 667x375 and the four portrait phones): v3/main's values.
+//   Now at 568x320, for short and long names: at least v3/main's size, and the
+//   name not clipped by the chord area.
+// ---------------------------------------------------------------------------
+const PR21_IN = [[560, 320], [568, 320], [600, 340], [639, 360]];
+// [w, h, chord area padding-left, pill row gap, pill row padding-left, pill column width (null: portrait, the full width)]
+const PR21_SCOPE = [
+  [640, 360, 16, 4, 4, 288], [667, 375, 16, 4, 4, 300.15],
+  [320, 568, 0, 4, 12, null], [375, 667, 0, 6, 16, null], [390, 844, 0, 6, 16, null], [412, 915, 0, 6, 16, null],
+];
+/** Harte label at the playhead -> the name the stage shows -> Now on v3/main bf469c0 at 568x320 (CSS px, this harness, CI's faces). */
+const PR21_NOW = [
+  ['C:maj', 'C', 72], ['A:min', 'Am', 72], ['F#:min7', 'F♯m7', 72], ['G:7', 'G7', 72], ['D:maj/3', 'D/F♯', 72],
+  ['Bb:maj7', 'B♭maj7', 44], ['E:sus4(b7)', 'E7sus4', 72], ['C#:hdim7', 'C♯m7♭5', 44], ['C#:hdim7/5', 'C♯m7♭5/G♯', 40],
+];
+const PR21_SEG = 10;
+const pr21Chords = (label) => ({ ...REAL, segments: REAL.segments.map((x, i) => (i === PR21_SEG ? { ...x, label } : x)) });
+const pr21Pos = mid(REAL.segments[PR21_SEG]);
+const pr21Measure = () => {
+  const q = (s) => document.querySelector(s);
+  const box = (el) => { if (!el) return null; const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 ? { l: r.left, t: r.top, r: r.right, b: r.bottom, w: r.width, h: r.height } : null; };
+  const pills = q('[data-testid="part-pills"]');
+  const row = pills?.querySelector('button')?.parentElement ?? null;
+  const chords = q('[data-testid="player-harmony-track"]');
+  const strip = [...document.querySelectorAll('[data-testid="section-strip"] button')].map((el) => {
+    const b = box(el);
+    const list = el.parentElement.getBoundingClientRect();
+    if (b) { b.t = Math.max(b.t, list.top); b.b = Math.min(b.b, list.bottom); b.name = `chip "${el.textContent}"`; }
+    return b;
+  });
+  const extra = ['section-first-hint', 'section-more', 'transport-restart', 'transport-play', 'transport-loop', 'transport-mix', 'transport-seek', 'player-notice']
+    .map((id) => { const b = box(q(`[data-testid="${id}"]`)); if (b) b.name = id; return b; });
+  const now = q('[data-testid="phone-chords"] [data-testid="playhead-now-name"]');
+  return {
+    vw: innerWidth, hscroll: document.documentElement.scrollWidth - innerWidth,
+    notice: !!q('[data-testid="player-notice"]'),
+    pillsShown: !!pills && getComputedStyle(pills).display !== 'none',
+    root: box(pills), rootPadL: pills ? parseFloat(getComputedStyle(pills).paddingLeft) : null,
+    gap: row ? parseFloat(getComputedStyle(row).columnGap) : null,
+    chordsPadL: chords ? parseFloat(getComputedStyle(chords).paddingLeft) : null, chordsPadR: chords ? parseFloat(getComputedStyle(chords).paddingRight) : null,
+    pills: pills ? [...pills.querySelectorAll('button')].map((el) => ({ ...box(el), stem: el.getAttribute('data-stem'), clipped: el.scrollWidth > el.clientWidth + 0.5 })) : [],
+    others: [...strip, ...extra].filter((b) => b && b.b > b.t),
+    nowText: now?.textContent ?? null, nowPx: now ? parseFloat(getComputedStyle(now).fontSize) : null,
+    nowBox: box(now), phone: box(q('[data-testid="phone-chords"]')),
+  };
+};
+const pr21Hit = (a, b) => a.l < b.r - 0.5 && b.l < a.r - 0.5 && a.t < b.b - 0.5 && b.t < a.b - 0.5;
+
+test('PR-21 (#922 part 2): all six part pills fit landscape under 640px (560x320, 568x320, 600x340, 639x360) with and without a notice; without a notice they overlap nothing in the section strip or transport', async () => {
+  assert.ok(browser && built, 'setup test did not run or failed');
+  const f = [];
+  let measured = 0;
+  for (const notice of [false, true]) for (const [w, h] of PR21_IN) {
+    const base = snapshotAt(POSITIONS[1].sec);
+    const stems = sixStems(base.stems).map((x) => (notice && x.name === 'keys' ? { ...x, availability: 'unavailable' } : x));
+    const { page, pageErrors } = await openPlayer(browser, built, w, POSITIONS[1].sec, h, { notice, touch: true, patch: { stems, degraded: notice ? { missing: ['keys'] } : null } });
+    const tag = `${notice ? 'notice ' : ''}${w}x${h}`;
+    try {
+      const m = await page.evaluate(pr21Measure);
+      measured += 1;
+      const r1 = (x) => Math.round(x * 10) / 10;
+      if (m.notice !== notice) f.push(`${tag}: notice bar ${m.notice ? 'shown' : 'missing'}`);
+      if (m.hscroll > 0) f.push(`${tag}: the page scrolls sideways by ${m.hscroll}px`);
+      if (!m.pillsShown || m.pills.length !== 6) f.push(`${tag}: ${m.pillsShown ? m.pills.length : 0} pills shown, want all six`);
+      if (!m.root || Math.abs(m.root.w - 274) > 0.5) f.push(`${tag}: the pill column is ${m.root && r1(m.root.w)}px, want 274`);
+      if (m.root && Math.abs(m.root.r - m.vw) > 0.5) f.push(`${tag}: the pill column ends at ${r1(m.root.r)}, not the screen edge ${m.vw}`);
+      if (m.gap !== 2) f.push(`${tag}: pill gap ${m.gap}px, want 2`);
+      if (m.rootPadL !== 0) f.push(`${tag}: pill row side padding ${m.rootPadL}px, want 0`);
+      if (m.chordsPadL !== 4 || m.chordsPadR !== 4) f.push(`${tag}: chord area side padding ${m.chordsPadL}/${m.chordsPadR}px, want 4/4`);
+      m.pills.forEach((p, i) => {
+        if (!(p.w >= 44 - EPS && p.h >= 44 - EPS)) f.push(`${tag}: pill ${p.stem} is ${r1(p.w)}x${r1(p.h)}, under 44x44`);
+        if (p.l < -EPS || p.r > m.vw + EPS || (m.root && (p.r > m.root.r + EPS || p.l < m.root.l - EPS))) f.push(`${tag}: pill ${p.stem} runs off (${r1(p.l)}..${r1(p.r)} of ${m.vw})`);
+        if (p.clipped) f.push(`${tag}: pill ${p.stem}'s text is clipped`);
+        m.pills.forEach((o, j) => { if (j > i && pr21Hit(p, o)) f.push(`${tag}: pill ${p.stem} overlaps ${o.stem}`); });
+      });
+      const hits = [];
+      for (const p of m.pills) for (const o of m.others) if (pr21Hit(p, o)) hits.push(`pill ${p.stem} (${r1(p.t)}..${r1(p.b)}) over ${o.name} (${r1(o.t)}..${r1(o.b)})`);
+      // #961 (open): with a notice the right column is ~45px short, so the pills
+      // still overlap the strip there. Without a notice nothing may overlap.
+      if (!notice) for (const x of hits) f.push(`${tag}: ${x}`);
+      else for (const x of hits.filter((x) => !/(chip |section-first-hint|section-more)/.test(x))) f.push(`${tag}: ${x}`);
+      console.log(`# PR-21 ${tag}: column ${m.root && r1(m.root.l)}..${m.root && r1(m.root.r)}; pills ${m.pills.map((p) => r1(p.w)).join('/')} @ ${r1(m.pills[0]?.l)}..${r1(m.pills.at(-1)?.r)}; chords pad ${m.chordsPadL}/${m.chordsPadR}; phone ${m.phone && r1(m.phone.w)}; overlaps ${hits.length}${notice && hits.length ? ' (#961, open)' : ''}`);
+      assert.deepEqual(pageErrors, []);
+    } finally {
+      await page.context().close().catch(() => {});
+      await page.close().catch(() => {});
+    }
+  }
+  assert.equal(measured, PR21_IN.length * 2);
+  if (f.length) assert.fail(`GATE-FAIL ${f.length}:\n  ${f.join('\n  ')}`);
+});
+
+test('PR-21 (#922 part 2) scope: 640x360, 667x375 and portrait keep v3/main\'s pill row and chord area', async () => {
+  assert.ok(browser && built, 'setup test did not run or failed');
+  const f = [];
+  for (const [w, h, padL, gap, rootPadL, colW] of PR21_SCOPE) {
+    const base = snapshotAt(POSITIONS[1].sec);
+    const { page, pageErrors } = await openPlayer(browser, built, w, POSITIONS[1].sec, h, { notice: false, touch: true, patch: { stems: sixStems(base.stems), degraded: null } });
+    const tag = `${w}x${h}`;
+    try {
+      const m = await page.evaluate(pr21Measure);
+      if (!m.pillsShown || m.pills.length !== 6) f.push(`${tag}: ${m.pills.length} pills, want six`);
+      if (m.gap !== gap) f.push(`${tag}: pill gap ${m.gap}px, want ${gap} (v3/main)`);
+      if (m.rootPadL !== rootPadL) f.push(`${tag}: pill row side padding ${m.rootPadL}px, want ${rootPadL} (v3/main)`);
+      if (m.chordsPadL !== padL) f.push(`${tag}: chord area padding-left ${m.chordsPadL}px, want ${padL} (v3/main)`);
+      if (colW !== null && (!m.root || Math.abs(m.root.w - colW) > 0.5)) f.push(`${tag}: pill column ${m.root?.w}px, want ${colW} (v3/main, 45%)`);
+      if (m.chordsPadL === 4) f.push(`${tag}: the chord area has the <640 landscape 4px padding`);
+      console.log(`# PR-21 scope ${tag}: gap ${m.gap}; row pad ${m.rootPadL}; chords pad ${m.chordsPadL}/${m.chordsPadR}; column ${m.root && m.root.w}`);
+      assert.deepEqual(pageErrors, []);
+    } finally {
+      await page.context().close().catch(() => {});
+      await page.close().catch(() => {});
+    }
+  }
+  if (f.length) assert.fail(`GATE-FAIL ${f.length}:\n  ${f.join('\n  ')}`);
+});
+
+test('PR-21 (#922 part 2, option A\'): at 568x320 Now is never smaller than on v3/main, for short and long chord names', async () => {
+  assert.ok(browser && built, 'setup test did not run or failed');
+  const f = [];
+  for (const [label, shown, floor] of PR21_NOW) {
+    const base = snapshotAt(pr21Pos);
+    const { page, pageErrors } = await openPlayer(browser, built, 568, pr21Pos, 320, { notice: false, touch: true, chordMode: 'detailed', chords: pr21Chords(label), patch: { stems: sixStems(base.stems), degraded: null } });
+    try {
+      const m = await page.evaluate(pr21Measure);
+      if (m.nowText !== shown) f.push(`${label}: Now reads "${m.nowText}", want "${shown}"`);
+      else if (!(m.nowPx >= floor)) f.push(`${shown}: Now is ${m.nowPx}px at 568x320, v3/main has ${floor}px`);
+      if (m.nowBox && m.phone && m.nowBox.r > m.phone.r + 0.5) f.push(`${shown}: Now (right ${m.nowBox.r}) is clipped by the chord area (right ${m.phone.r})`);
+      console.log(`# PR-21 Now 568x320 ${shown}: ${m.nowPx}px (v3/main ${floor}); chord area ${m.phone && m.phone.w}`);
       assert.deepEqual(pageErrors, []);
     } finally {
       await page.context().close().catch(() => {});

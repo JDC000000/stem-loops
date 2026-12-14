@@ -631,6 +631,18 @@
   .main > [data-testid='transport'] { grid-column: 2; grid-row: 3 / span 2; }
 }
 
+/* #922 part 2 (Jon's option A', 28C): landscape under 640px wide (568x320 is a
+   320px phone on its side). At 45% the right column (255.6px at 568x320) is
+   narrower than the six 44px pills (6 x 44 + 5 x 2 = 274, PartPills.module.css),
+   so "Other" ran off the screen. The right column is fixed at those 274px, and
+   the chord area gets its width back from its own side padding (16 -> 4px), so
+   its content is never narrower than before at any width from 560 to 639px
+   (560: 560 - 274 - 8 = 278 >= 0.55 x 560 - 32 = 276) and Now is never smaller. */
+@media (max-height: 499px) and (min-width: 560px) and (max-width: 639px) {
+  .main { grid-template-columns: minmax(0, 1fr) 274px; }
+  .chords { padding-left: 4px; padding-right: 4px; }
+}
+
 /* ── count-in (Phase C C2) ─────────────────────────────────────────────────
    Neutral: white on #222. Amber is only the current chord, lime only Play.
    No animation and no transition, so prefers-reduced-motion needs no case. */

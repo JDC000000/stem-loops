@@ -2494,6 +2494,62 @@ test('PR-3 (DOM): the hint steps aside while the readout line under the pills ha
   });
 });
 
+// 27C N3 (Jon 2026-12-13): a tap while the hint is NOT drawn still counts as the
+// first tap. In landscape the CSS hides it (real Chromium: web-browser-gate
+// part-pills-hint-landscape.test.mjs); here the same path is driven with the
+// hint stepped aside for the loop readout (hintRoom false), so nothing is drawn.
+test('N3 (DOM): a pill tap while the hint is not drawn marks it seen; the next screen shows no hint', async () => {
+  await withDom(async (dom) => {
+    setMedia(false);
+    clearPillHint();
+    const ops = [];
+    // EngineEcho's stems sit at 80% (a fader level), so the tap is the "lowered -> muted" step.
+    await dom.mount(React.createElement(EngineEcho, { calls: [], onGain: (s, g) => ops.push(['gain', s, g]), onMute: (s, m) => ops.push(['mute', s, m]) }));
+    const hint = () => dom.find('[data-testid="part-pills-hint"]');
+    assert.ok(hint(), 'a fresh session: the hint is drawn');
+    await dom.act(() => dom.find('[data-testid="transport-loop"]').click());
+    assert.match(dom.find('[data-testid="transport-loop-text"]').textContent, /^Looping /);
+    assert.equal(hint(), null, 'not drawn while the readout has text');
+    assert.equal(globalThis.sessionStorage.getItem(PILL_HINT_KEY), null, 'a Loop tap is not a pill tap');
+    await pointerTap(dom, dom.find('[data-testid="part-pills"] button[data-stem="guitar"]'));
+    assert.deepEqual(ops, [['mute', 'guitar', true]], 'the tap still does its usual job (the 100% -> 30% first step is pinned in the real-Chromium gate)');
+    assert.equal(globalThis.sessionStorage.getItem(PILL_HINT_KEY), '1', 'the tap is remembered although the hint was not drawn');
+    await dom.unmountAll();
+    // The next screen in this session (a rotation that remounts, a revisit): no hint.
+    await dom.mount(React.createElement(MixEcho, { calls: [] }));
+    assert.equal(dom.find('[data-testid="transport-loop-text"]').textContent, '', 'the readout line is free again');
+    assert.equal(hint(), null, 'the hint does not come back');
+    await dom.unmountAll();
+    clearPillHint();
+  });
+});
+
+test('N3 (DOM): a sessionStorage that throws never crashes a pill tap; the hint goes for this screen', async () => {
+  for (const mode of ['blocked', 'full']) {
+    await withDom(async (dom) => {
+      setMedia(false);
+      clearPillHint();
+      const real = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage');
+      const boom = () => { throw new Error(`storage ${mode}`); };
+      const full = { getItem: () => null, setItem: boom, removeItem: boom, clear: boom, key: () => null, length: 0 };
+      Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, enumerable: true, get: () => (mode === 'blocked' ? boom() : full) });
+      try {
+        const calls = [];
+        await dom.mount(React.createElement(MixEcho, { calls }));
+        const hint = () => dom.find('[data-testid="part-pills-hint"]');
+        assert.ok(hint(), `${mode}: unreadable storage counts as not seen (the hint shows)`);
+        calls.length = 0;
+        await pointerTap(dom, dom.find('[data-testid="part-pills"] button[data-stem="guitar"]'));
+        assert.deepEqual(calls, [['gain', 'guitar', 0.3]], `${mode}: the tap still does its job`);
+        assert.equal(hint(), null, `${mode}: gone for this screen`);
+        await dom.unmountAll();
+      } finally {
+        Object.defineProperty(globalThis, 'sessionStorage', real);
+      }
+    });
+  }
+});
+
 test('PR-3: the hint is not in the server-rendered first paint (no flash before sessionStorage is read)', () => {
   assert.doesNotMatch(ssr(), /part-pills-hint/);
 });

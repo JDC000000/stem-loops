@@ -485,7 +485,52 @@ const NOTICE_STATES = [
       await openEmail(dom); await typeEmail(dom); await sendLink(dom);
       assert.equal(dom.find('input[type="password"]').value, '', 'harness: no password typed');
     } },
+  // Review R1: F4 for an action that is not Google. A sign-up refused by the password rule never
+  // reaches run(), so its error sits beside the notice; the next one-time link clears both.
+  { name: 'the one-time link notice beside a sign-up rules error', mode: 'signup', notice: MAGIC_LINK_SENT, error: validatePassword('abc'), next: ['magic'],
+    up: async (dom) => { await typeEmail(dom); await dom.act(async () => { typeInto(dom.find('input[type="password"]'), 'abc'); }); await sendLink(dom); await submitForm(dom); } },
+  // Review R1 B3 (X11, X16): the clear does not depend on where the form returns to. Sent here
+  // with a song link waiting (return_to is not /account, and linkWaiting is true).
+  { name: 'the one-time link notice with a song link waiting', mode: 'signin', notice: MAGIC_LINK_SENT, returnTo: PENDING_DEST,
+    up: async (dom) => {
+      assert.ok(dom.find('[data-testid="login-link-waiting"]'), 'harness: a song link is waiting');
+      await openEmail(dom); await typeEmail(dom); await typePassword(dom); await sendLink(dom);
+    } },
+  // Review R1 B3 (X12): nor on the sign-up bot check being solved when the next action starts.
+  { name: 'the confirm-your-account notice with the bot check solved again', mode: 'signup', notice: SIGNUP_SENT, captcha: true, next: [],
+    fetch: async () => ({ ok: true, status: 200, json: async () => ({ ok: true, needs_confirmation: true }) }),
+    up: async (dom, widgets) => {
+      await typeEmail(dom); await typePassword(dom);
+      await dom.act(async () => { widgets.at(-1).onVerify('tok-1'); });
+      await submitForm(dom);
+      await dom.act(async () => { widgets.at(-1).onVerify('tok-2'); });
+      assert.equal(dom.find('button[type="submit"]').disabled, false, 'harness: the bot check is solved again');
+    } },
+  // Review R1 B3 (X15): nor on an error AND folded email options together.
+  { name: 'the one-time link notice beside an error with the email options folded again', mode: 'signin', notice: MAGIC_LINK_SENT, error: 'Enter your email first.',
+    up: async (dom) => {
+      await openEmail(dom); await typeEmail(dom); await typePassword(dom); await sendLink(dom);
+      await typeEmail(dom, '');
+      await sendLink(dom);
+      await openEmail(dom);
+      assert.equal(dom.find('#login-email').hidden, true, 'harness: the email options are folded');
+    } },
 ];
+// Review R1: Google is not the only next action. Each notice that is not the one-time-link line is
+// also followed by every other action its mode offers (IN_FLIGHT already does that for the link line).
+const AFTER_NOTICE = { [RESET_LINK_SENT]: ['reset', 'magic'], [SIGNUP_SENT]: ['signup', 'magic'], [RESEND_CONFIRMATION_SENT]: ['signin', 'magic'] };
+const NOTICE_RUNS = NOTICE_STATES.flatMap((row) => ['google', ...(row.next ?? AFTER_NOTICE[row.notice] ?? [])].map((action) => [row, action]));
+const heldLink = (s, done) => { s.otp = () => new Promise((r) => { done(() => r({ error: null })); }); };
+
+test('#941 each notice is followed by Google and by every other action listed for it', () => {
+  assert.deepEqual(NOTICE_RUNS.filter(([, a]) => a !== 'google').map(([r, a]) => `${r.name}/${a}`).sort(), [
+    'the confirm-your-account notice/magic', 'the confirm-your-account notice/signup',
+    'the one-time link notice beside a sign-up rules error/magic',
+    'the resent-confirmation notice/magic', 'the resent-confirmation notice/signin',
+    'the reset link notice/magic', 'the reset link notice/reset',
+  ]);
+  assert.equal(NOTICE_RUNS.filter(([, a]) => a === 'google').length, NOTICE_STATES.length);
+});
 
 test('#941 the notice table puts up each of the four notices run() can show', () => {
   // T6: one row per notice text, so the table cannot shrink back to the one-time-link line.
@@ -493,8 +538,9 @@ test('#941 the notice table puts up each of the four notices run() can show', ()
     [MAGIC_LINK_SENT, RESEND_CONFIRMATION_SENT, RESET_LINK_SENT, SIGNUP_SENT].sort());
 });
 
-for (const row of NOTICE_STATES) {
-  test(`#941 ${row.name} is gone while Google is still in flight`, async () => {
+for (const [row, action] of NOTICE_RUNS) {
+  const next = IN_FLIGHT.find((r) => r.action === action && r.mode === row.mode);
+  test(`#941 ${row.name} is gone while ${action === 'google' ? 'Google' : action} is still in flight`, async () => {
     const realFetch = globalThis.fetch;
     const widgets = [];
     let release;
@@ -502,25 +548,27 @@ for (const row of NOTICE_STATES) {
       oauth: () => new Promise((r) => { release = () => r({ error: null }); }) };
     row.stub?.(globalThis.__loginStub);
     if (row.fetch) globalThis.fetch = row.fetch;
-    if (row.resend) {
+    if (row.resend || row.captcha) {
       process.env.NEXT_PUBLIC_HCAPTCHA_SITE_KEY = RESEND_SITE_KEY;
       globalThis.__hcaptchaStub = captureWidgets(widgets);
     }
     try {
       await withDom(async (dom) => {
         Object.defineProperty(dom.window.location, 'assign', { configurable: true, value: () => {} });
-        await dom.mount(React.createElement(Form, { initialMode: row.mode }));
+        await dom.mount(React.createElement(Form, { initialMode: row.mode, returnTo: row.returnTo }));
         await row.up(dom, widgets);
         assert.deepEqual(statuses(dom).filter((t) => t !== RESEND_CAPTCHA_HINT), [row.notice], 'harness: the notice is shown first');
         assert.deepEqual(alerts(dom), row.error ? [row.error] : [], 'harness: the screen before the next action');
-        await click(dom, dom.find('[data-testid="login-google"]'));
-        assert.ok(byText(dom, 'Opening Google…'), 'harness: Google is still in flight');
-        assert.equal(typeof release, 'function', 'harness: Google reached its held stub');
-        assert.deepEqual(statuses(dom), [], `${row.name} is still on screen while Google runs`);
-        assert.deepEqual(alerts(dom), [], 'the old error is still on screen while Google runs');
+        if (action !== 'google') (action === 'magic' ? heldLink : next.hold)(globalThis.__loginStub, (fn) => { release = fn; });
+        await next.start(dom);
+        assert.ok(byText(dom, next.label), `harness: ${action} is still in flight`);
+        assert.equal(typeof release, 'function', `harness: ${action} reached its held stub`);
+        assert.deepEqual(statuses(dom), [], `${row.name} is still on screen while ${action} runs`);
+        assert.deepEqual(alerts(dom), [], `the old error is still on screen while ${action} runs`);
         await dom.act(async () => { release(); await tick(); });
-        assert.deepEqual(statuses(dom), []);
-        assert.deepEqual(alerts(dom), []);
+        assert.deepEqual(statuses(dom), next.statuses);
+        assert.deepEqual(alerts(dom), next.alerts);
+        globalThis.fetch = row.fetch ?? realFetch; // the sign-up hold swaps fetch inside withDom
       });
     } finally {
       globalThis.fetch = realFetch;

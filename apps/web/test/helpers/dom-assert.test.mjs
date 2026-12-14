@@ -423,8 +423,9 @@ const NODE_ASSERT_ROUTES = [
   ['import "…"', /\bimport\s*['"](?:node:)?assert(?:\/strict)?['"]/],
   ['require(…)', /\brequire\s*\(\s*['"`](?:node:)?assert(?:\/strict)?['"`]\s*\)/],
   ['import(…)', /\bimport\s*\(\s*['"`](?:node:)?assert(?:\/strict)?['"`]\s*\)/],
-  // #880 M12: node 22's process.getBuiltinModule() returns a builtin with no import at all
-  ['getBuiltinModule(…)', /\bgetBuiltinModule\s*\(\s*['"`](?:node:)?assert(?:\/strict)?['"`]\s*\)/],
+  // #880 M12: node 22's process.getBuiltinModule() returns a builtin with no import at all;
+  // the optional call `getBuiltinModule?.(…)` too (PR964 review note)
+  ['getBuiltinModule(…)', /\bgetBuiltinModule\s*(?:\?\.\s*)?\(\s*['"`](?:node:)?assert(?:\/strict)?['"`]\s*\)/],
 ];
 // #880 M13, an accepted limit: a COMPUTED specifier (`import('node:' + 'assert')`, `require(name)`,
 // `process.getBuiltinModule(spec)`, a template literal with a `${…}` in it) is known only at run
@@ -478,6 +479,9 @@ test('[#813] the node-assert detector catches every spelling, and not the dom-as
     `const assert = process.getBuiltinModule("assert");`,
     'const { strict } = process.getBuiltinModule(`node:assert/strict`);',
     `const a = globalThis.process.getBuiltinModule( 'assert/strict' );`,
+    // the optional-call spelling (PR964 review note)
+    `const a = process?.getBuiltinModule?.('node:assert');`,
+    `const a = process.getBuiltinModule?.( "assert/strict" );`,
   ];
   for (const src of caught) {
     strict.ok(nodeAssertRoutes(src).length > 0, `not caught: ${src}`);
@@ -491,6 +495,7 @@ test('[#813] the node-assert detector catches every spelling, and not the dom-as
     `import test from 'node:test';`,
     `const fs = process.getBuiltinModule('node:fs');`,
     `const x = process.getBuiltinModule('assertion-lib');`,
+    `const fs = process?.getBuiltinModule?.('node:fs');`,
   ];
   for (const src of clean) {
     strict.deepEqual(nodeAssertRoutes(src), [], `false alarm: ${src}`);
@@ -569,6 +574,7 @@ test('[#880] the test-file walk goes to any depth, takes .test.mjs only, and ski
     // A directory whose name ends in .test.mjs is entered, not counted.
     mkdirSync(join(root, 'dir.test.mjs'));
     writeFileSync(join(root, 'dir.test.mjs', 'inner.test.mjs'), '');
+    (await import('node:fs')).symlinkSync(join(root, 'top.test.mjs'), join(root, 'link.test.mjs'));
     strict.deepEqual(testFilesUnder(root, readdirSync), [
       'a-sibling.test.mjs',
       'a/b/c/deep.test.mjs',

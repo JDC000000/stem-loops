@@ -215,7 +215,10 @@ def test_lock_timeout_is_the_first_statement_is_transaction_local_and_a_blocked_
     with psycopg.connect(scratch) as blocker:
         blocker.execute("SELECT count(*) FROM public.job_allowance_debits").fetchone()
         # blocker's transaction stays open: it holds ACCESS SHARE on the table.
-        with psycopg.connect(scratch) as conn:
+        with psycopg.connect(scratch, autocommit=True) as conn:
+            # Backstop so a file without lock_timeout fails here instead of hanging the suite.
+            conn.execute("SET statement_timeout = '20s'")
+            conn.autocommit = False
             started = time.monotonic()
             with pytest.raises(psycopg.errors.LockNotAvailable):
                 for stmt in stmts:

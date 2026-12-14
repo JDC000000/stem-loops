@@ -551,6 +551,7 @@ test('[#880] the test-file walk goes to any depth, takes .test.mjs only, and ski
   try {
     for (const f of [
       'top.test.mjs',
+      'a-sibling.test.mjs', // sorts before 'a/…' as a string, after it in a depth-first walk
       'a/one.test.mjs',
       'a/b/c/deep.test.mjs',
       'a/b/not-a-test.mjs',
@@ -569,6 +570,7 @@ test('[#880] the test-file walk goes to any depth, takes .test.mjs only, and ski
     mkdirSync(join(root, 'dir.test.mjs'));
     writeFileSync(join(root, 'dir.test.mjs', 'inner.test.mjs'), '');
     strict.deepEqual(testFilesUnder(root, readdirSync), [
+      'a-sibling.test.mjs',
       'a/b/c/deep.test.mjs',
       'a/one.test.mjs',
       'dir.test.mjs/inner.test.mjs',

@@ -516,7 +516,7 @@ test('#951: the degraded notice renders its second sentence in .noticeMore, same
     assert.doesNotMatch(h, /noticeMore|player-notice-more/);
 });
 
-test('#951 CSS: .noticeMore is hidden (sr-only clip, never display/visibility) ONLY inside (max-width: 559px) and (max-height: 600px); stage and buttons rows too', () => {
+test('#951 CSS: .noticeMore is hidden (sr-only clip, never display/visibility) ONLY inside (max-width: 559px) and (max-height: 600px); stage and buttons rows too, only while a notice shows', () => {
   const QUERY = '@media (max-width: 559px) and (max-height: 600px) {';
   const block = (css) => {
     const i = css.indexOf(QUERY);
@@ -535,10 +535,12 @@ test('#951 CSS: .noticeMore is hidden (sr-only clip, never display/visibility) O
   for (const decl of ['position: absolute', 'width: 1px', 'height: 1px', 'overflow: hidden', 'clip: rect(0, 0, 0, 0)', 'white-space: nowrap'])
     assert.ok(more.includes(decl + ';'), `.noticeMore: ${decl}`);
   assert.doesNotMatch(more, /display:\s*none|visibility:\s*hidden/, 'still in the accessibility tree');
-  assert.match(p.inner, /^\s*\.stage \{ padding-top: 6px; padding-bottom: 6px; gap: 6px; \}/m);
-  assert.match(p.inner, /\.main:has\(\[data-testid='section-first-hint'\], \[data-testid='section-more'\]\) \.stage \{\s*padding-top: 0;\s*padding-bottom: 20px;\s*\}/);
+  assert.match(p.inner, /^\s*\.stage:has\(> \[data-testid='player-notice'\]\) \{ padding-top: 6px; padding-bottom: 6px; gap: 6px; \}/m);
+  assert.match(p.inner, /\.main:has\(\[data-testid='section-first-hint'\], \[data-testid='section-more'\]\) \.stage:has\(> \[data-testid='player-notice'\]\) \{\s*padding-top: 0;\s*padding-bottom: 20px;\s*\}/);
+  // Without a notice the stage is v3/main's (more height there can make Now smaller, s3 R6).
+  assert.doesNotMatch(p.inner, /^\s*\.stage \{/m, 'no unconditional .stage rule in the #951 block');
   const t = block(read('src/components/play/Transport.module.css'));
-  assert.match(t.inner, /^\s*\.buttons \{ height: 72px; \}\s*$/);
+  assert.match(t.inner, /^\s*:global\(\[data-testid='player'\]:has\(\[data-testid='player-notice'\]\)\) \.buttons \{ height: 72px; \}\s*$/);
   assert.doesNotMatch(t.outside, /\.buttons \{[^}]*height: 72px/, 'the 72px row is only in the #951 block');
 });
 

@@ -290,8 +290,8 @@
 }
 
 /* #951 (28C PR-18): short portrait phones (the 320x568 class) give the buttons row
-   12px back (84 -> 72); Play stays 64x64, seek and Mix stay >= 44. Same query as
-   Player.module.css's #951 block. */
+   12px back (84 -> 72) while a notice shows; Play stays 64x64, seek and Mix stay >= 44.
+   Same query and condition as Player.module.css's #951 block. */
 @media (max-width: 559px) and (max-height: 600px) {
-  .buttons { height: 72px; }
+  :global([data-testid='player']:has([data-testid='player-notice'])) .buttons { height: 72px; }
 }

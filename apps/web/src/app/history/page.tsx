@@ -3,8 +3,7 @@
 import { useState, useEffect } from 'react';
 import { getHistoryEntries } from '@/lib/history';
 import {
-  LIBRARY_NOTE_SIGNED_IN,
-  LIBRARY_NOTE_SIGNED_OUT,
+  libraryRetentionNote,
   listedSongs,
   type LibraryEntryRow,
   type LibraryRow,
@@ -30,6 +29,9 @@ type LibraryState =
 export default function HistoryPage() {
   const [browser, setBrowser] = useState<{ id: string; at: number }[]>([]);
   const [lib, setLib] = useState<LibraryState>({ kind: 'loading' });
+  // 27C S3: the EFFECTIVE plan (GET /api/entitlements `plan_code`, as /account reads it). null
+  // until known; unknown keeps the Free retention note (lib/library.ts libraryRetentionNote).
+  const [planCode, setPlanCode] = useState<string | null>(null);
 
   useEffect(() => {
     const local = getHistoryEntries();
@@ -60,10 +62,23 @@ export default function HistoryPage() {
         if (!ac.signal.aborted) setLib({ kind: 'error' });
       }
     })();
+    // 27C S3: a paid viewer (Pro, Studio) sees no Free retention note. Read alongside the
+    // library; any failure leaves the plan unknown, so the Free note stays. Never rejects.
+    (async () => {
+      try {
+        const res = await fetch('/api/entitlements', { cache: 'no-store', signal: ac.signal });
+        if (!res.ok) return;
+        const body = (await res.json()) as { plan_code?: unknown } | null;
+        if (!ac.signal.aborted && typeof body?.plan_code === 'string') setPlanCode(body.plan_code);
+      } catch {
+        // Unknown plan: the Free note stays.
+      }
+    })();
     return () => ac.abort();
   }, []);
 
   const signedIn = lib.kind === 'ok';
+  const retentionNote = libraryRetentionNote(signedIn, planCode);
   const songs: ListedSong[] = listedSongs(
     lib.kind === 'ok' ? lib.rows : null,
     browser,
@@ -76,9 +91,11 @@ export default function HistoryPage() {
       <h1 style={{ color: 'var(--text-primary)', fontSize: 'var(--text-2xl)' }}>
         {signedIn ? 'Your song library' : 'Song library'}
       </h1>
-      <p style={{ color: 'var(--text-muted)', marginTop: 4 }} data-testid="history-retention-note">
-        {signedIn ? LIBRARY_NOTE_SIGNED_IN : LIBRARY_NOTE_SIGNED_OUT}
-      </p>
+      {retentionNote !== null && (
+        <p style={{ color: 'var(--text-muted)', marginTop: 4 }} data-testid="history-retention-note">
+          {retentionNote}
+        </p>
+      )}
       {signedIn && (
         // Set lists have no nav item of their own (A4: three phone items), so the library links
         // to them. A real link with a 44 px tap target; its focus ring is the global :focus-visible

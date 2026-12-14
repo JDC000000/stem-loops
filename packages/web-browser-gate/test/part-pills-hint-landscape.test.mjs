@@ -9,7 +9,8 @@
 //      (390x844) the hint does not appear, neither on the same screen nor on a
 //      reload in the same tab. The tap still steps Gtr 100% -> 30% (N8 not
 //      adopted).
-//   2. A fresh portrait visit (new tab, nothing tapped) shows the hint.
+//   2. A fresh portrait visit (new tab, nothing tapped) shows the hint, and a
+//      portrait tap still clears and remembers it.
 //   3. A landscape visit with nothing tapped writes nothing, and rotating to
 //      portrait then shows the hint (the flag comes from the tap, not from
 //      being in landscape or from rendering).
@@ -172,11 +173,21 @@ test('N3: a landscape tap on a pill marks the hint seen; rotating to portrait (a
   }
 });
 
-test('N3: a fresh portrait tab shows the hint', async () => {
+test('N3: a fresh portrait tab shows the hint; a portrait tap still clears and remembers it', async () => {
   const { ctx, page, errors } = await openPage(PORTRAIT);
   try {
     assert.equal(await flag(page), null);
     assert.equal(await hintShown(page), true, 'first visit in portrait: the hint is drawn');
+    await page.tap(GTR);
+    await page.waitForTimeout(SETTLE_MS);
+    assert.equal(await page.locator(GTR).getAttribute('data-level'), 'partial');
+    assert.equal(await hintShown(page), false, 'gone after the first portrait tap');
+    assert.equal(await flag(page), '1', 'and remembered');
+    await page.setViewportSize(LANDSCAPE);
+    await page.waitForTimeout(SETTLE_MS);
+    await page.setViewportSize(PORTRAIT);
+    await page.waitForTimeout(SETTLE_MS);
+    assert.equal(await hintShown(page), false, 'a round trip through landscape does not bring it back');
     assert.deepEqual(errors, []);
   } finally {
     await ctx.close();

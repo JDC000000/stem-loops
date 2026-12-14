@@ -270,9 +270,39 @@ T('(h1) trial_restored only → +1 songs_used, 0 jobs_used, one trial-only debit
   assert.equal(r.status, 201, JSON.stringify(r.body));
   assert.deepEqual(delta(before, await rowCounts(uid, p)), { jobs: 1, jobs_used: 0, songs_used: 1, debits: 1, burst: 1 });
   assert.deepEqual(
-    await one('SELECT trial_song, allowance_period_start FROM public.job_allowance_debits WHERE job_id = $1', [r.body.id]),
-    { trial_song: true, allowance_period_start: null },
+    await one('SELECT trial_song, allowance_period_start, plan_code FROM public.job_allowance_debits WHERE job_id = $1', [r.body.id]),
+    { trial_song: true, allowance_period_start: null, plan_code: 'free' },
   );
+});
+
+// #915 (migration 048): the trial-only debit row records the plan at debit time too, and is
+// still written (without plan_code) on a database where 048 is not applied yet.
+T('(h1p) #915 trial-only debit: plan_code copied from entitlements; 048 absent -> the pre-048 row', async () => {
+  const linkLib = await import(LINK_JOB_URL);
+  const uid = await mkUser({ trial: true });
+  await pool.query(`UPDATE public.entitlements SET plan_code = 'studio' WHERE user_id = $1`, [uid]);
+  const p = await failedParent(uid, { spend: 'none' });
+  for (const drop of [false, true]) {
+    const c = await pool.connect();
+    try {
+      await c.query('BEGIN');
+      await c.query(`SET LOCAL lock_timeout = '10s'`);
+      if (drop) await c.query('ALTER TABLE public.job_allowance_debits DROP COLUMN plan_code');
+      const jid = randomUUID();
+      await c.query(
+        `INSERT INTO jobs (id, youtube_url, requested_stems, loop_length_bars, status, client_ip_hash, client_fingerprint, user_id, retry_of, retry_depth)
+         VALUES ($1, '${CANON}', ARRAY['drums'], 4, 'queued', 'b3-seed', '', $2, $3, 1)`, [jid, uid, p]);
+      assert.equal(await linkLib.recordTrialOnlyDebit(c, uid, jid), true);
+      const row = (await c.query('SELECT * FROM public.job_allowance_debits WHERE job_id = $1', [jid])).rows[0];
+      assert.equal(row.trial_song, true);
+      assert.equal(row.allowance_period_start, null);
+      if (drop) assert.ok(!('plan_code' in row), 'column dropped: the pre-048 row');
+      else assert.equal(row.plan_code, 'studio');
+    } finally {
+      await c.query('ROLLBACK');
+      c.release();
+    }
+  }
 });
 
 T('(h1x) trial_restored, trial since expired → free: 0 songs_used, 0 jobs_used, 0 debits', async () => {

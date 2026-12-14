@@ -40,6 +40,12 @@ const K = {
       link: { debits24h: 7, debits7d: 40, restored7d: 3 },
       file: { debits24h: 1, debits7d: 12, restored7d: 2 },
     },
+    // #915: by plan recorded at debit time; every figure differs from every other one.
+    debitsByPlan: [
+      { plan: 'free', debits24h: 4, debits7d: 30, restored7d: 1 },
+      { plan: 'pro', debits24h: 2, debits7d: 13, restored7d: 4 },
+      { plan: 'unknown', debits24h: 1, debits7d: 9, restored7d: 0 },
+    ],
     klangio: [{ cycleStart: '2026-11-01', count: 333 }, { cycleStart: '2026-10-01', count: 222 }],
     plans: [{ code: 'free', liveSubscriptions: 0 }, { code: 'pro', liveSubscriptions: 9 }, { code: 'studio', liveSubscriptions: 2 }],
   },
@@ -142,12 +148,48 @@ test('cost: debits, trial, restored, Klangio cycles in the order given, plans in
     ['Allowance debits from a file, 7 d', '12'],
     ['Restored from a link, 7 d', '3'],
     ['Restored from a file, 7 d', '2'],
+    ['Allowance debits, free, 24 h', '4'],
+    ['Allowance debits, free, 7 d', '30'],
+    ['Restored, free, 7 d', '1'],
+    ['Allowance debits, pro, 24 h', '2'],
+    ['Allowance debits, pro, 7 d', '13'],
+    ['Restored, pro, 7 d', '4'],
+    ['Allowance debits, unknown, 24 h', '1'],
+    ['Allowance debits, unknown, 7 d', '9'],
+    ['Restored, unknown, 7 d', '0'],
     ['Klangio calls, cycle from 2026-11-01', '333'],
     ['Klangio calls, cycle from 2026-10-01', '222'],
     ['Live subscriptions, free', '0'],
     ['Live subscriptions, pro', '9'],
     ['Live subscriptions, studio', '2'],
   ]);
+});
+
+const UNKNOWN_NOTE = '&quot;unknown&quot;: the plan was not recorded (debits written before migration 048).';
+
+test('cost by plan (#915): one row per figure per plan, in the order given; the "unknown" note only when listed', () => {
+  assert.ok(render(K).includes(UNKNOWN_NOTE), 'an unknown plan is listed: the note explains it');
+  const k = structuredClone(K);
+  k.cost.debitsByPlan = [{ plan: 'studio', debits24h: 6, debits7d: 7, restored7d: 3 }];
+  const html = render(k);
+  assert.deepEqual(rows(html, 'cost').filter((r) => / studio, /.test(r[0])), [
+    ['Allowance debits, studio, 24 h', '6'],
+    ['Allowance debits, studio, 7 d', '7'],
+    ['Restored, studio, 7 d', '3'],
+  ]);
+  assert.ok(!html.includes('unknown'), 'no unknown plan: no note, no unknown row');
+  assert.ok(!html.includes('After migration 048'));
+  k.cost.debitsByPlan = [];
+  assert.equal(rows(render(k), 'cost').length, 10 + 2 + 3, 'no debit in 7 d: no plan row (10 debit rows, 2 Klangio, 3 plans)');
+});
+
+test('cost by plan (#915): migration 048 not applied (null) -> one "After migration 048" row, the unsplit rows unchanged', () => {
+  const k = structuredClone(K);
+  k.cost.debitsByPlan = null;
+  const r = rows(render(k), 'cost');
+  assert.deepEqual(r.slice(0, 11), [...rows(render(K), 'cost').slice(0, 10), ['Allowance debits by plan', 'After migration 048']]);
+  assert.equal(r.filter((x) => /^(Allowance debits|Restored), [a-z]+, /.test(x[0])).length, 0);
+  assert.ok(!render(k).includes(UNKNOWN_NOTE));
 });
 
 test('errors: one row per code with its count; none -> "Failed songs, 7 d" 0', () => {

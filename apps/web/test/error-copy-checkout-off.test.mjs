@@ -8,6 +8,7 @@ import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
+import { withoutComments } from './helpers/code-only.mjs';
 
 const WEB = join(dirname(fileURLToPath(import.meta.url)), '..');
 const read = (p) => readFileSync(join(WEB, p), 'utf8');
@@ -52,7 +53,8 @@ test('checkout OFF (unset, the beta default): no buy instruction, the beta copy 
       const msg = copy.entitlementMessage(code);
       assert.equal(msg, line(copy.CHECKOUT_OFF_COPY[code]), `${code} @ ${JSON.stringify(v)}`);
       assert.doesNotMatch(msg, BUY_RE, `${code}: tells the user to buy while checkout is off: ${msg}`);
-      assert.match(msg, /during the beta/, `${code}: says why`);
+      assert.match(msg, /aren't on sale right now, so check back later\.$/, `${code}: says why`);
+      assert.doesNotMatch(msg, /beta/i, `${code}: #835, false after a launch rollback`);
       // The internal detail never reaches the copy in either posture.
       assert.equal(copy.entitlementMessage(code, 'internal detail xyz'), msg);
     }
@@ -61,8 +63,8 @@ test('checkout OFF (unset, the beta default): no buy instruction, the beta copy 
 
 test('checkout ON (exactly "true"): the original ERROR_COPY sentences come back unchanged', () => {
   setSwitch('true');
-  assert.equal(copy.entitlementMessage('TRIAL_EXHAUSTED'), "You've used all the songs in your free trial. Pick a plan or buy a credit pack to keep going.");
-  assert.equal(copy.entitlementMessage('CREDIT_BALANCE_INSUFFICIENT'), "You're out of credits. Buy a credit pack to add more songs.");
+  assert.equal(copy.entitlementMessage('TRIAL_EXHAUSTED'), "You've used all the songs in your free trial. Pick a plan to keep adding songs.");
+  assert.equal(copy.entitlementMessage('CREDIT_BALANCE_INSUFFICIENT'), "You're out of credits. Buy a credit pack or pick a plan to upload more songs.");
   for (const code of CODES) assert.equal(copy.entitlementMessage(code), line(copy.ERROR_COPY[code]));
 });
 
@@ -98,7 +100,8 @@ test('retry refusal for a used-up trial: no "Pick a plan" while checkout is hidd
     assert.equal(msg, copy.RETRY_TRIAL_USED_MSG_CHECKOUT_OFF, JSON.stringify(v));
     assert.doesNotMatch(msg, BUY_RE, `tells the user to buy while checkout is off: ${msg}`);
     assert.doesNotMatch(msg, /credit/i, 'credit packs never fund a link');
-    assert.match(msg, /during the beta/);
+    assert.match(msg, /Plans aren't on sale right now, so check back later\.$/);
+    assert.doesNotMatch(msg, /beta/i, '#835: false after a launch rollback');
   }
   setSwitch('true');
   assert.equal(copy.retryTrialUsedMessage(), copy.RETRY_TRIAL_USED_MSG);
@@ -108,7 +111,10 @@ test('retry refusal for a used-up trial: no "Pick a plan" while checkout is hidd
 });
 
 test('no server route or view renders the checkout-ON retry constant directly', () => {
-  for (const p of ['src/app/api/jobs/[id]/retry/route.ts', 'src/app/jobs/[id]/JobView.tsx']) {
+  // #476: JobView is a client component, where the server-only switch always reads OFF, so it
+  // no longer calls retryTrialUsedMessage(); test/launch-copy.test.mjs pins its posture-free fallback.
+  assert.doesNotMatch(read('src/app/jobs/[id]/JobView.tsx'), /\bRETRY_TRIAL_USED_MSG\b/);
+  for (const p of ['src/app/api/jobs/[id]/retry/route.ts']) {
     const src = read(p);
     assert.doesNotMatch(src, /\bRETRY_TRIAL_USED_MSG\b/, `${p} must go through retryTrialUsedMessage()`);
     assert.match(src, /retryTrialUsedMessage\(\)/, p);
@@ -144,6 +150,33 @@ test('#498: no ERROR_COPY or CHECKOUT_OFF_COPY sentence, and not the failed-job 
   // The three sentences #498 named, as they now read.
   assert.equal(copy.ERROR_COPY.TRIAL_EXHAUSTED.headline, "You've used all the songs in your free trial.");
   assert.equal(copy.CHECKOUT_OFF_COPY.TRIAL_EXHAUSTED.headline, "You've used all the songs in your free trial.");
-  assert.equal(copy.ERROR_COPY.CREDIT_BALANCE_INSUFFICIENT.action, 'Buy a credit pack to add more songs.');
+  assert.equal(copy.ERROR_COPY.CREDIT_BALANCE_INSUFFICIENT.action, 'Buy a credit pack or pick a plan to upload more songs.');
   assert.equal(copy.FAILED_JOB_FALLBACK, "We couldn't finish this song. Try another file.");
+});
+
+// #835: checkout is OFF both before launch and after a post-launch rollback (PAID-LAUNCH-GATE
+// section 7 deletes BILLING_CHECKOUT_ENABLED, and BILLING_ENFORCED with it), so no flag tells the
+// two states apart. Every string shown while checkout is off must be true in both: neutral
+// wording ("right now", "check back later"), never "during the beta" / "after it ends".
+test('#835: every checkout-off string is true before launch and after a rollback', () => {
+  const offLines = [
+    ['CHECKOUT_DISABLED_LABEL', sw.CHECKOUT_DISABLED_LABEL],
+    ['ERROR_COPY.CHECKOUT_DISABLED', line(copy.ERROR_COPY.CHECKOUT_DISABLED)],
+    ...Object.entries(copy.CHECKOUT_OFF_COPY).map(([k, c]) => [`CHECKOUT_OFF_COPY.${k}`, line(c)]),
+    ['RETRY_TRIAL_USED_MSG_CHECKOUT_OFF', copy.RETRY_TRIAL_USED_MSG_CHECKOUT_OFF],
+  ];
+  const hits = offLines.filter(([, t]) => /\bbeta\b|after it ends|for free/i.test(t));
+  assert.deepEqual(hits, []);
+  assert.equal(sw.CHECKOUT_DISABLED_LABEL, 'Coming soon — check back later');
+  assert.equal(line(copy.ERROR_COPY.CHECKOUT_DISABLED), 'Checkout is not open right now. Keep using the app on your current plan, and check back later.');
+  assert.equal(line(copy.CHECKOUT_OFF_COPY.TRIAL_EXHAUSTED), "You've used all the songs in your free trial. Plans aren't on sale right now, so check back later.");
+  assert.equal(line(copy.CHECKOUT_OFF_COPY.CREDIT_BALANCE_INSUFFICIENT), "You're out of credits. Credit packs aren't on sale right now, so check back later.");
+  assert.equal(copy.RETRY_TRIAL_USED_MSG_CHECKOUT_OFF, "The trial song we gave back has been used since, so this one can't be tried again. Plans aren't on sale right now, so check back later.");
+  // The checkout route's 403 body (a CODEOWNERS path): no beta wording in any string literal.
+  const route = read('src/app/api/billing/checkout/route.ts');
+  assert.match(route, /error: 'Checkout is not open right now\.', code: CHECKOUT_DISABLED/);
+  for (const [f, src] of [['route.ts', route], ['checkout-switch.ts', read('src/lib/billing/checkout-switch.ts')], ['error-copy.ts', read('src/lib/error-copy.ts')]]) {
+    const literals = [...withoutComments(src).matchAll(/(['"`])((?:\\.|(?!\1).)*)\1/g)].map((m) => m[2]);
+    assert.deepEqual(literals.filter((s) => /during the beta|after it ends/i.test(s)), [], `${f}: a string literal still says beta`);
+  }
 });

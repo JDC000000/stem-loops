@@ -208,9 +208,8 @@ def test_lock_timeout_is_the_first_statement_is_transaction_local_and_a_blocked_
     queueing job creation behind it; and the setting must not outlive the file's transaction."""
     stmts = list(migrate.split_sql_statements(UP.read_text()))
     code = [ln for ln in stmts[0].splitlines() if ln.strip() and not ln.lstrip().startswith("--")]
-    assert code == ["SET LOCAL lock_timeout = '5s'"], (
-        "lock_timeout must be the file's first statement"
-    )
+    first = "lock_timeout must be the file's first statement"
+    assert code == ["SET LOCAL lock_timeout = '5s'"], first
     _apply(scratch, DOWN)
     with psycopg.connect(scratch) as blocker:
         blocker.execute("SELECT count(*) FROM public.job_allowance_debits").fetchone()

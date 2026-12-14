@@ -1,14 +1,18 @@
 // REAL-BROWSER GATE (28C PR-19, ASTRA): the home page's "Try the demo" text link.
 //
 // The real landing page (app/(landing)/page.tsx: hero, ToolForm, DemoLink, HomeDemo) with the real
-// CSS (globals.css + landing.css), in real Chromium, at 320x568, 390x844 and 1280x800:
-//   * the link is ONE <a>, at least 44x44 CSS px, inside the screen, and it sits under the import
-//     form (below its bottom edge, in the form's column) and above the demo card on a phone;
+// CSS (globals.css + landing.css), in real Chromium, at 320x568, 390x844, 1039x800 (link shown) and
+// 1040x800, 1280x800 (link hidden: the demo card is already beside the form):
+//   * shown: the link is ONE <a>, at least 44x44 CSS px, inside the screen, under the import form
+//     (below its bottom edge, in the form's column) and above the demo card;
+//   * hidden: display:none, no box, not reachable by Tab, not in the accessibility tree;
 //   * it is not lime: neither its text colour nor its background is --accent;
 //   * NO LAYOUT SHIFT: the form (#tool) and its lime button (#cta) have exactly the boxes they have
 //     in the same page built with DemoLink rendering nothing;
 //   * keyboard focus on it shows the visible focus ring (2px solid, the accent colour);
-//   * a tap scrolls to the demo card and puts focus on its "Play the demo" button.
+//   * a tap scrolls to the demo card, puts focus on its "Play the demo" button and sets #demo;
+//   * a modified click (ctrl/cmd/shift/alt, middle button) is left to the browser: not prevented,
+//     no scroll, no focus move.
 //
 // FAILS (never skips) when Chromium or the bundle is missing. Measurements print with CHORD_GATE_LOG=1.
 // BROWSER_GATE_CHROME: a local Chrome binary for a box that cannot download Playwright's Chromium.
@@ -24,7 +28,8 @@ const esbuild = require('esbuild');
 const HERE = dirname(fileURLToPath(import.meta.url));
 const WEB = resolve(process.env.CHORD_GATE_SRC ?? join(HERE, '../../../apps/web'));
 const LOG = process.env.CHORD_GATE_LOG === '1';
-const VIEWPORTS = [[320, 568], [390, 844], [1280, 800]];
+const SHOWN = [[320, 568], [390, 844], [1039, 800]];
+const HIDDEN = [[1040, 800], [1280, 800]];
 const LIME = 'rgb(163, 230, 53)';
 
 /** The real HomePage. `withoutLink` swaps DemoLink for a component that renders nothing. */
@@ -109,6 +114,8 @@ const boxes = (page) =>
       color: cs?.color ?? null,
       bg: cs?.backgroundColor ?? null,
       parentBg: a ? getComputedStyle(a.parentElement).backgroundColor : null,
+      display: a ? getComputedStyle(a.parentElement).display : null,
+      visible: a ? a.checkVisibility() : null,
       vw: innerWidth,
     };
   });
@@ -127,7 +134,7 @@ const same = (a, b, what) => {
   for (const k of ['l', 't', 'w', 'h']) assert.ok(Math.abs(a[k] - b[k]) <= 0.5, `${what} moved or changed size: ${k} ${b[k]} -> ${a[k]}`);
 };
 
-for (const [w, h] of VIEWPORTS) {
+for (const [w, h] of SHOWN) {
   test(`"Try the demo" @ ${w}x${h}: one 44px text link under the form, not lime, no form layout shift`, async () => {
     assert.ok(browser && shipped && bare, 'setup did not run');
     const a = await open(shipped, w, h);
@@ -144,8 +151,9 @@ for (const [w, h] of VIEWPORTS) {
       assert.ok(m.link.l >= -0.5 && m.link.r <= m.vw + 0.5, `the link runs off the ${m.vw}px screen`);
       assert.ok(m.link.t >= m.tool.b - 0.5, `the link (top ${m.link.t}) is not under the form (bottom ${m.tool.b})`);
       assert.ok(m.link.l >= m.tool.l - 0.5 && m.link.r <= m.tool.r + 0.5, 'the link is not in the form\'s column');
+      assert.ok(m.visible, 'the link is not visible');
       assert.ok(m.link.t - m.tool.b <= 16, `the link is ${m.link.t - m.tool.b}px below the form: not "by the form"`);
-      if (w < 1040) assert.ok(m.link.b <= m.demo.t + 0.5, 'on a one-column page the link sits above the demo card');
+      assert.ok(m.link.b <= m.demo.t + 0.5, 'on a one-column page the link sits above the demo card');
       assert.notEqual(m.color, LIME, 'the link text is lime');
       assert.notEqual(m.bg, LIME, 'the link has a lime background');
       assert.notEqual(m.parentBg, LIME, 'the link sits on a lime background');
@@ -194,10 +202,81 @@ for (const [w, h] of VIEWPORTS) {
         return { focused: document.activeElement === play, top: r.top, bottom: r.bottom, vh: innerHeight, hash: location.hash };
       });
       assert.ok(after.focused, 'after the tap, focus is not on "Play the demo"');
+      assert.equal(after.hash, '#demo', 'after the tap the URL does not say #demo');
       assert.ok(after.top >= 0 && after.bottom <= after.vh, `"Play the demo" is off screen after the tap (${after.top}-${after.bottom} of ${after.vh})`);
       assert.deepEqual(errors, [], 'the page threw');
     } finally {
       await ctx.close();
+    }
+  });
+  test(`"Try the demo" @ ${w}x${h}: a modified click (new tab, middle button...) is left to the browser`, async () => {
+    assert.ok(browser && shipped, 'setup did not run');
+    const { ctx, page, errors } = await open(shipped, w, h);
+    try {
+      const mods = [{ ctrlKey: true }, { metaKey: true }, { shiftKey: true }, { altKey: true }, { button: 1 }];
+      const seen = await page.evaluate((mods) => {
+        const a = document.querySelector('[data-testid="home-demo-link"]');
+        const out = [];
+        for (const mod of mods) {
+          scrollTo(0, 0);
+          document.activeElement?.blur();
+          let prevented = null;
+          // Runs after React's root listener; it records the handler's choice, then stops the real
+          // navigation (a new tab or window) so the page stays put for the next case.
+          const spy = (e) => { prevented = e.defaultPrevented; e.preventDefault(); };
+          document.addEventListener('click', spy);
+          a.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0, ...mod }));
+          document.removeEventListener('click', spy);
+          out.push({ mod, prevented, y: scrollY, active: document.activeElement?.getAttribute('data-testid') ?? document.activeElement?.tagName, hash: location.hash });
+        }
+        return out;
+      }, mods);
+      for (const s of seen) {
+        assert.equal(s.prevented, false, `${JSON.stringify(s.mod)}: the click handler prevented the browser's default`);
+        assert.equal(s.y, 0, `${JSON.stringify(s.mod)}: the page scrolled`);
+        assert.notEqual(s.active, 'home-demo-play', `${JSON.stringify(s.mod)}: focus moved to "Play the demo"`);
+        assert.equal(s.hash, '', `${JSON.stringify(s.mod)}: the handler changed the URL`);
+      }
+      assert.deepEqual(errors, [], 'the page threw');
+    } finally {
+      await ctx.close();
+    }
+  });
+}
+
+for (const [w, h] of HIDDEN) {
+  test(`"Try the demo" @ ${w}x${h}: hidden (the demo card is beside the form), not focusable, no form layout shift`, async () => {
+    assert.ok(browser && shipped && bare, 'setup did not run');
+    const a = await open(shipped, w, h);
+    const z = await open(bare, w, h);
+    try {
+      const m = await boxes(a.page);
+      const base = await boxes(z.page);
+      if (LOG) console.log(`${w}x${h}`, JSON.stringify({ link: m.link, display: m.display, tool: m.tool, cta: m.cta, demo: m.demo, baseTool: base.tool, baseCta: base.cta }));
+      assert.equal(m.count, 1, 'the link should still be in the markup (shown by CSS below 1040px)');
+      assert.equal(m.display, 'none', `the link's wrapper is display:${m.display}, not none`);
+      assert.equal(m.visible, false, 'the link is visible');
+      assert.ok(m.link.w === 0 && m.link.h === 0, `the hidden link still has a ${m.link.w}x${m.link.h} box`);
+      // The demo card is beside the form: that is why the link is not needed here.
+      assert.ok(m.demo.l >= m.tool.r, `the demo card (left ${m.demo.l}) is not beside the form (right ${m.tool.r})`);
+      same(m.tool, base.tool, 'the import form');
+      same(m.cta, base.cta, 'the Play along button');
+      same(m.demo, base.demo, 'the demo card');
+      // Not reachable by Tab, and not in the accessibility tree.
+      await a.page.focus('#cta');
+      for (let i = 0; i < 12; i++) {
+        await a.page.keyboard.press('Tab');
+        const id = await a.page.evaluate(() => document.activeElement?.getAttribute('data-testid'));
+        assert.notEqual(id, 'home-demo-link', `Tab reached the hidden link (step ${i + 1})`);
+      }
+      const tree = await a.page.locator('body').ariaSnapshot();
+      assert.doesNotMatch(tree, /Try the demo/, '"Try the demo" is in the accessibility tree');
+      assert.match(tree, /Play the demo/, 'sanity: the accessibility snapshot has no "Play the demo"');
+      assert.equal(await a.page.getByRole('link', { name: 'Try the demo' }).count(), 0, 'a "Try the demo" link role is exposed');
+      assert.deepEqual(a.errors, [], 'the page threw');
+    } finally {
+      await a.ctx.close();
+      await z.ctx.close();
     }
   });
 }

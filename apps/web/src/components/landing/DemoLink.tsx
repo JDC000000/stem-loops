@@ -8,6 +8,7 @@
 // Without JavaScript it is an ordinary in-page link to #demo (HomeDemo's section). With it, the
 // page scrolls to the demo card and focus lands on the card's "Play the demo" button, so a keyboard
 // or screen-reader user is where a tap would put them. Off the home page (no #demo) it is followed.
+// It shows only below 1040px: on a wide screen the demo card is already beside the form (landing.css).
 export const DEMO_LINK_TEXT = 'Try the demo';
 
 export function DemoLink() {
@@ -17,12 +18,17 @@ export function DemoLink() {
         href="#demo"
         data-testid="home-demo-link"
         onClick={(e) => {
+          // A modified or non-primary click (new tab, new window, download...) is the browser's.
+          if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
           const demo = document.getElementById('demo');
           if (!demo) return;
           e.preventDefault();
           const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
           demo.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
           demo.querySelector<HTMLButtonElement>('.demo-play')?.focus({ preventScroll: true });
+          // The URL says #demo, as it would without JS. replaceState neither scrolls nor adds a
+          // history entry; history.state is passed back so Next's router state is kept.
+          history.replaceState(history.state, '', '#demo');
         }}
       >
         {DEMO_LINK_TEXT}

@@ -71,10 +71,15 @@ test('it sits after the import form and before the demo card, outside the form',
   // Nothing but the link's own <p> between the form and the demo card.
   const between = html.slice(formEnd + '</form>'.length, html.lastIndexOf('<section', demo));
   assert.match(between, /^<p class="demo-jump more-link"><a [^>]*>Try the demo<\/a><\/p>$/, `unexpected markup between the form and the demo: ${between}`);
-  // On a wide screen it keeps to the form's column, on a new row (the form keeps rows 2-3).
+  // On a wide screen (>=1040px) the demo card is beside the form, so the link is hidden there
+  // (display:none: out of the tab order and the a11y tree), and it takes no grid row of its own.
   const wide = /@media \(min-width: 1040px\) \{[\s\S]*?\n\}/.exec(CSS)?.[0] ?? '';
-  assert.match(wide, /\.demo-jump \{ grid-column: 1; grid-row: 4; \}/);
+  assert.match(wide, /\.demo-jump \{ display: none; \}/, 'the link is not hidden on a wide screen');
   assert.match(wide, /\.tool \{ grid-column: 1; grid-row: 2 \/ span 2; \}/, 'the form\'s grid rows changed');
+  assert.doesNotMatch(CSS, /\.demo-jump\b[^{}]*\{[^}]*grid-(?:row|column)/, 'the link still has a desktop grid placement');
+  // Nothing outside that query shows it again, and no other wide query touches it.
+  const others = CSS.replace(wide, '');
+  assert.doesNotMatch(others, /\.demo-jump\b[^{}]*\{[^}]*display/, 'another .demo-jump rule sets display');
 });
 
 /** The real DemoLink, transpiled, with its click handler. */
@@ -97,11 +102,13 @@ function stubPage({ withDemo = true, reduce = false } = {}) {
   };
   globalThis.document = { getElementById: (id) => (withDemo && id === 'demo' ? demo : null) };
   globalThis.window = { matchMedia: (q) => ({ matches: reduce && q === '(prefers-reduced-motion: reduce)' }) };
+  const state = { __next: 1 };
+  globalThis.history = { state, replaceState: (st, title, url) => calls.push(['replace', st === state, title, url]) };
   return calls;
 }
 
 test('the handler: scrolls to #demo and focuses "Play the demo"; follows the link off the home page', async (t) => {
-  t.after(() => { delete globalThis.document; delete globalThis.window; });
+  t.after(() => { delete globalThis.document; delete globalThis.window; delete globalThis.history; });
   const { DemoLink, DEMO_LINK_TEXT } = await loadDemoLink();
   assert.equal(DEMO_LINK_TEXT, 'Try the demo');
   const a = DemoLink().props.children;
@@ -110,7 +117,7 @@ test('the handler: scrolls to #demo and focuses "Play the demo"; follows the lin
   assert.equal(typeof a.props.onClick, 'function');
 
   let prevented = 0;
-  const ev = () => ({ preventDefault: () => { prevented++; } });
+  const ev = (o = {}) => ({ button: 0, metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, ...o, preventDefault: () => { prevented++; } });
   let calls = stubPage();
   a.props.onClick(ev());
   assert.equal(prevented, 1, 'on the home page the jump is handled, not followed');
@@ -118,6 +125,7 @@ test('the handler: scrolls to #demo and focuses "Play the demo"; follows the lin
     ['scroll', { behavior: 'smooth', block: 'start' }],
     ['query', '.demo-play'],
     ['focus', { preventScroll: true }],
+    ['replace', true, '', '#demo'],
   ]);
 
   calls = stubPage({ reduce: true });
@@ -133,4 +141,21 @@ test('the handler: scrolls to #demo and focuses "Play the demo"; follows the lin
 
 test('the product name is "stem-loops" and the copy is plain: no "Try it free", no "click here"', () => {
   assert.doesNotMatch(SRC, /click here|Try it free|Stem Loops|StemLoops/);
+});
+
+test('modified clicks are left to the browser (new tab / window / download / middle button)', async (t) => {
+  t.after(() => { delete globalThis.document; delete globalThis.window; delete globalThis.history; });
+  const { DemoLink } = await loadDemoLink();
+  const a = DemoLink().props.children;
+  for (const mod of [{ metaKey: true }, { ctrlKey: true }, { shiftKey: true }, { altKey: true }, { button: 1 }, { button: 2 }]) {
+    const calls = stubPage();
+    const preventDefault = t.mock.fn();
+    const scrollIntoView = t.mock.fn();
+    const demo = globalThis.document.getElementById('demo');
+    demo.scrollIntoView = scrollIntoView;
+    a.props.onClick({ button: 0, metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, ...mod, preventDefault });
+    assert.equal(preventDefault.mock.callCount(), 0, `${JSON.stringify(mod)}: preventDefault was called`);
+    assert.equal(scrollIntoView.mock.callCount(), 0, `${JSON.stringify(mod)}: scrollIntoView was called`);
+    assert.deepEqual(calls, [], `${JSON.stringify(mod)}: the handler acted (${JSON.stringify(calls)})`);
+  }
 });

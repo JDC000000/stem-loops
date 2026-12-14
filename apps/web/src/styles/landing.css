@@ -48,9 +48,9 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
   .tool { grid-column: 1; grid-row: 2 / span 2; }
   /* Design P4.1 desktop: the live demo to the right of the H1 and the input. */
   .hero-demo { grid-column: 2; grid-row: 1 / span 2; align-self: start; }
-  /* 28C PR-19: the "Try the demo" link stays in the form's column, under it (auto-placement would
-     put it under the demo card it points to). Row 4 is new, so the form keeps rows 2-3. */
-  .demo-jump { grid-column: 1; grid-row: 4; }
+  /* 28C PR-19: no "Try the demo" link here: the demo card already sits beside the form, so the link
+     would only repeat it. display:none also takes it out of the tab order and the a11y tree. */
+  .demo-jump { display: none; }
 }
 
 /* live play-along demo (Slice 2a, design P4.1 item 2; mockup Home.dc.html). A static poster

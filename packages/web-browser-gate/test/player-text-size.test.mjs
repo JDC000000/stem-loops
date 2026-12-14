@@ -1040,7 +1040,8 @@ test('PR-17 (#922 part 1, T6): Mix\'s state line is visually hidden only in land
         if (m.sw > 1 + EPS || m.sh > 1 + EPS || m.position !== 'absolute' || m.clipPath === 'none') f.push(`${tag}: the state line shows (${m.sw}x${m.sh}, ${m.position}, clip-path ${m.clipPath}); want it visually hidden`);
       } else {
         if (m.sw < 20 || m.sh < 13 || m.position === 'absolute') f.push(`${tag}: the state line is hidden (${m.sw}x${m.sh}, ${m.position}); the rule must not reach this size`);
-        if (m.w < 100) f.push(`${tag}: Mix is ${m.w}px wide; with its state line it is ~101-109px`);
+        // The state line makes Mix wider than its 64/76px min-width (CI's face: 96-104px; Inter: 101-109px).
+        if (m.w < 80) f.push(`${tag}: Mix is ${m.w}px wide; with its state line it is wider than 80px`);
       }
       console.log(`# PR-17 ${tag}: mix ${m.w.toFixed(1)}x${m.h.toFixed(1)} @ ${m.l.toFixed(1)}..${m.r.toFixed(1)}; state ${m.sw.toFixed(1)}x${m.sh.toFixed(1)} ${m.position}; name "${name}"`);
       assert.deepEqual(pageErrors, []);

@@ -316,10 +316,23 @@ export async function bumpJobsUsed(
   );
 }
 
-/** QA-64: record what this signed-in LINK job (or, since #643, Free-allowance UPLOAD) spent, so
- *  the worker can give it back, exactly
- *  once, if the job fails for our reasons (migration 042: job_allowance_debits +
- *  restore_job_allowance()).
+/** QA-64: record what this signed-in LINK job, or authed UPLOAD that spent a unit of the monthly
+ *  allowance, spent, so the worker can give it back, exactly once, if the job fails for our
+ *  reasons (migration 042: job_allowance_debits + restore_job_allowance(); since J-5 (#903) an
+ *  upload rejected before separation is given back too, on every plan).
+ *
+ *  Callers (app/api/jobs/route.ts, lib/jobs/create-link-job.ts):
+ *   - link jobs, Free and Pro / Studio, after bumpJobsUsed / bumpJobsUsedWithinQuota; a Free
+ *     account's trial path also spent a trial song (trialSong: true). Re-make
+ *     (app/api/library/remake) runs this same path;
+ *   - uploads: Free since #643; Pro / Studio since F-7 (#905), right after bumpJobsUsed, as a
+ *     paid link job does; and a credit upload whose credit was gone in the tx and that fell
+ *     back to the allowance (billing not enforced). A credit-funded upload records nothing
+ *     (the worker's REFUND_SQL returns the credit);
+ *   - a "Try again" retry (app/api/jobs/[id]/retry, runMirrorRestore) only when it spends a
+ *     unit, i.e. its parent's unit was given back; trialSong is whether it also spent a trial
+ *     song. A trial-song-only retry writes its row with recordTrialOnlyDebit
+ *     (create-link-job.ts), and a #494 free re-paste writes no row.
  *
  *  CALL IT IN THE JOBS-INSERT TX, AFTER the allowance debit (bumpJobsUsed /
  *  bumpJobsUsedWithinQuota) and, on the trial path, after consumeTrialInTx(). It copies the

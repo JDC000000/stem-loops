@@ -1663,6 +1663,33 @@ test('#896: A watched to done, then B already done, then A again already done: A
   );
 });
 
+test('#947: A watched to done, then B already FAILED, then A again already done: A is not re-announced', async () => {
+  // The clear line runs for any finished job, not only a done one (#943 review mutant Y1).
+  await drive(
+    () => ({ body: job('separating') }),
+    async (p) => {
+      p.serve(() => ({ body: job('done') }));
+      await p.advance(POLL_MS);
+      assert.equal(p.dom.find(ANNOUNCE).textContent, 'Your song is ready.', 'setup: A was announced');
+      p.serve(() => ({ body: job('failed', { id: 'job-poll-2', error_message_user: 'nope' }) }));
+      await p.dom.rerender(p.host, React.createElement(JobView, { id: 'job-poll-2' }));
+      await p.settle();
+      assert.ok(p.dom.find('[data-testid="job-failed"]'), 'setup: failed B is on the page');
+      assert.equal(p.has(PLAYER), false, "setup: A's player is gone");
+      assert.equal(p.dom.find(ANNOUNCE).textContent, '', 'setup: failed B is silent');
+      p.serve(() => ({ body: job('done') }));
+      await p.dom.rerender(p.host, React.createElement(JobView, { id: 'job-poll-1' }));
+      await p.settle();
+      assert.equal(p.dom.find(PLAYER).getAttribute('data-job-id'), 'job-poll-1', 'setup: A is back on the page');
+      assert.equal(
+        p.dom.find(ANNOUNCE).textContent,
+        '',
+        'an already-failed B did not clear the flag, so A (not watched this time) was announced as ready again',
+      );
+    },
+  );
+});
+
 test('#896: A watched to done, id goes to B and back to A before either answers: the ready line does not churn', async () => {
   await drive(
     () => ({ body: job('separating') }),

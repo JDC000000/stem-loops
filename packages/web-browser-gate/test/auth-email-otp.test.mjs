@@ -160,6 +160,9 @@ test('#931/#938 /login "Resend confirmation email" never sends an email with spa
         return { otp: window.__otpCalls, valid: el.validity.valid, message: el.validationMessage, focused: document.activeElement === el };
       });
       const sent = posted.map((b) => b.email);
+      // #938: open, the refusal is Chromium's bubble on the field; no error line is added.
+      const shown = await page.locator('[role="alert"]:visible').allTextContents();
+      if (shown.length) f.push(`${tag}: options open, but an error line is shown: ${JSON.stringify(shown)}`);
       if (JSON.stringify(sent) !== JSON.stringify(c.sent))
         f.push(`${tag}: reached resend-confirmation ${JSON.stringify(sent)}, expected ${JSON.stringify(c.sent)}`);
       for (const b of posted) {
@@ -174,6 +177,66 @@ test('#931/#938 /login "Resend confirmation email" never sends an email with spa
       if (!c.sent.length && !state.focused)
         f.push(`${tag}: refused, but the email field was not focused (reportValidity did not run; no bubble)`);
       if (errors.length) f.push(`${tag}: the page threw: ${errors.join(' | ')}`);
+    } finally {
+      await ctx.close();
+    }
+  }
+  assert.deepEqual(f, [], f.join('\n'));
+});
+
+// #938: with the email options folded (Resend stays on screen, under Google) the field is hidden,
+// so Chromium has nowhere to show its bubble. The refusal must be a visible line carrying
+// Chromium's own message; nothing is posted; an accepted address is still posted once.
+test('#938 /login folded email options: a refused Resend shows Chromium\'s message; nothing is posted', async () => {
+  assert.ok(browser, 'setup test did not run or failed');
+  const foldedBuilt = await bundleAuthForms({
+    imports: `import LoginForm from './src/components/LoginForm.tsx';`,
+    element: 'React.createElement(LoginForm, {})',
+    supabaseStub: RESEND_SUPABASE_STUB,
+    siteKey: 'gate-site-key',
+  });
+  const f = [];
+  for (const c of [CASES[2], CASES[4], CASES[0]]) {
+    const posted = [];
+    const { ctx, page, errors } = await openGatePage(browser, foldedBuilt, {
+      onRoute: (route, u) => {
+        if (u.pathname !== '/api/auth/resend-confirmation' || route.request().method() !== 'POST') return undefined;
+        try { posted.push(JSON.parse(route.request().postData() ?? '{}').email); } catch { posted.push('<unparseable body>'); }
+        return route.fulfill({ contentType: 'application/json', body: '{"ok":true}' });
+      },
+    });
+    const tag = `folded resend / ${c.name}`;
+    try {
+      await page.goto('http://gate.test/');
+      await page.getByRole('button', { name: 'Use email instead' }).click({ timeout: 30000 });
+      const field = page.locator('form input[type="email"]');
+      await field.fill(ADDR);
+      await page.locator('form input[type="password"]').fill('whatever-1');
+      await page.locator('form').getByRole('button', { name: 'Sign in' }).click();
+      const resend = page.getByRole('button', { name: 'Resend confirmation email' });
+      await resend.waitFor({ timeout: 5000 });
+      await field.fill('');
+      await field.click();
+      await page.keyboard.type(c.typed);
+      await page.getByRole('button', { name: 'Hide email options' }).click();
+      const answered = c.sent.length
+        ? page.waitForResponse((r) => r.url().endsWith('/api/auth/resend-confirmation'), { timeout: 5000 }).catch(() => {})
+        : page.waitForTimeout(400);
+      await resend.click({ timeout: 5000 });
+      await answered;
+      const alertsShown = await page.locator('[role="alert"]:visible').allTextContents();
+      const state = await page.evaluate(() => ({
+        message: document.querySelector('form input[type="email"]').validationMessage,
+        folded: document.querySelector('[data-testid="login-email-toggle"]').getAttribute('aria-expanded') === 'false',
+      }));
+      if (JSON.stringify(posted) !== JSON.stringify(c.sent)) f.push(`${tag}: posted ${JSON.stringify(posted)}, expected ${JSON.stringify(c.sent)}`);
+      if (!state.folded) f.push(`${tag}: the email options unfolded`);
+      const want = c.sent.length ? [] : [state.message];
+      if (!c.sent.length && !state.message) f.push(`${tag}: Chromium gave no validation message`);
+      if (JSON.stringify(alertsShown) !== JSON.stringify(want)) f.push(`${tag}: visible alerts ${JSON.stringify(alertsShown)}, expected ${JSON.stringify(want)}`);
+      if (errors.length) f.push(`${tag}: the page threw: ${errors.join(' | ')}`);
+    } catch (e) {
+      f.push(`${tag}: ${e.message}${errors.length ? ` (page errors: ${errors.join(' | ')})` : ''}`);
     } finally {
       await ctx.close();
     }

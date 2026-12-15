@@ -103,7 +103,9 @@ test('verify: anything that is not a dashed 36-character UUID -> false, never a 
     hexOf(id), // no dashes (32 chars)
     `${id}0`, // 37
     id.slice(0, 35),
-    `-${hexOf(id).slice(0, 7)}-${id.slice(9)}`, // dash moved
+    `${id}-`, // 37 characters, the four dashes still in place
+    `${hexOf(id).slice(0, 4)}-${hexOf(id).slice(4, 8)}-${hexOf(id).slice(8, 12)}-${hexOf(id).slice(12, 16)}-${hexOf(id).slice(16)}`.slice(0, 36), // 36 chars, dashes moved
+    `${hexOf(id).slice(0, 8)}${hexOf(id).slice(8, 12)}-${hexOf(id).slice(12, 16)}-${hexOf(id).slice(16, 20)}-${hexOf(id).slice(20)}-`, // dashes shifted, same 32 hex
     id.slice(0, 8) + 'x' + id.slice(9), // non-dash at a dash position
     id.slice(0, 13) + 'x' + id.slice(14),
     id.slice(0, 18) + 'x' + id.slice(19),

@@ -140,7 +140,7 @@ async function loadRoute({ realBinding = false } = {}) {
   return await import(dataUrl(js) + '#' + Math.random());
 }
 
-async function post({ user, plan = 'free', insertError = PKEY_DUP(), existing, prior, refuse = {}, realBinding = false, jobId = JOB_ID, uploadKey }) {
+async function post({ user, plan = 'free', insertError = PKEY_DUP(), existing, prior, refuse = {}, realBinding = false, jobId = JOB_ID, uploadKey, extra = {} }) {
   globalThis.__calls = [];
   globalThis.__cfg = { user, plan, insertError, existing, prior, refuse };
   const mod = await loadRoute({ realBinding });
@@ -148,7 +148,7 @@ async function post({ user, plan = 'free', insertError = PKEY_DUP(), existing, p
   console.error = () => {};
   try {
     return await mod.POST({
-      json: async () => ({ jobId, uploadKey: uploadKey ?? `${jobId}/_input.mp3`, loop_length_bars: 4 }),
+      json: async () => ({ jobId, uploadKey: uploadKey ?? `${jobId}/_input.mp3`, loop_length_bars: 4, ...extra }),
       headers: sameOriginHeaders(),
     });
   } finally {
@@ -410,6 +410,16 @@ test('#895 item 4: a jobId minted for ANOTHER account -> the malformed-id 400, n
     assert.deepEqual(gates(), [], 'refused before the burst limiter (nothing recorded against the caller)');
     assert.deepEqual(charges(), []);
     assert.deepEqual(sentryCalls(), []);
+  }
+});
+
+test('#895 item 4: the binding is checked against the SIGNED-IN account only: a body naming the minting account changes nothing', async () => {
+  const foreign = binding.mintUploadJobId(OTHER_USER_ID);
+  for (const extra of [{ userId: OTHER_USER_ID }, { user_id: OTHER_USER_ID }, { user: { user_id: OTHER_USER_ID } }]) {
+    const res = await post({ user: USER, realBinding: true, jobId: foreign, insertError: null, extra });
+    assert.equal(res.status, 400, JSON.stringify(extra));
+    assert.deepEqual(res.body, UPLOAD_INVALID_BODY);
+    assert.deepEqual(globalThis.__calls.filter((c) => c.fn === 'sql'), []);
   }
 });
 

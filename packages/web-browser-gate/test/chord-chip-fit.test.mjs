@@ -1355,6 +1355,36 @@ test('ink check re-measures an empty window that follows an unreachable target (
   assert.equal(r.findings.length, 7, r.findings.join(' | '));
 });
 
+// #979 (mfin): the re-measure flag is reset after a window that stays empty.
+// Two windows of 12 chips at font-size 0, as in the m5 test. Window 1 is never
+// sized: it is re-measured once and then reported. The first time chord-chip-23
+// is added to done (window 2, measured empty) gives chips 12-23 their size, so
+// window 2 must get its own re-measure and is then fine: one finding only.
+test('ink check re-measures an empty window that follows one that stayed empty (#979)', { timeout: 60_000 }, async () => {
+  assert.ok(browser, 'setup test did not run or failed');
+  const group = (from) =>
+    `<div style="display:flex">${Array.from({ length: 12 }, (_, k) => fixtureChip(from + k, 'font-size:0;margin:2px;padding:4px 6px', `C${from + k}`)).join('')}</div>`;
+  const body = `<div data-testid="chord-timeline" style="display:flex;justify-content:space-between;width:3000px">${group(0)}${group(12)}</div>`;
+  const r = await inkFixture('stays-empty', 1280, body, () => {
+    hookInk((done) => {
+      const add = done.add.bind(done);
+      let added23 = false;
+      done.add = (id) => {
+        if (id === 'chord-chip-23' && !added23) {
+          added23 = true;
+          requestAnimationFrame(() => {
+            for (let i = 12; i < 24; i++) document.querySelector(`[data-testid="chord-chip-${i}"]`).style.fontSize = '16px';
+          });
+        }
+        return add(id);
+      };
+    });
+  }, null);
+  assert.equal(r.findings.length, 1, r.findings.join(' | '));
+  assert.match(r.findings[0], /^no usable capture rectangle for a window of 12 chip\(s\), after one re-measure: .* @ fixture stays-empty$/);
+  assert.equal(r.checked, 24);
+});
+
 test('teardown', async () => {
   if (browser) await browser.close();
 });

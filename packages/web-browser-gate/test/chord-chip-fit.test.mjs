@@ -712,7 +712,9 @@ async function inkRetry(ids) {
   const tl = document.querySelector('[data-testid="chord-timeline"]');
   st.order = tl ? [...tl.querySelectorAll('[data-testid^="chord-chip-"]')].filter((c) => c.textContent) : [];
   st.first = 0;
-  return true;
+  // A gate must not read "strip not there" as "nothing to check": tell the caller.
+  const have = new Set(st.order.map((c) => c.dataset.testid));
+  return { missing: ids.filter((id) => !have.has(id)).length, timeline: !!tl };
 }
 
 // In the page. Switch the text paint off on exactly the chips of the last batch
@@ -800,7 +802,12 @@ async function inkCheck(page, helper, cdp, skipIds, maxBatches, ctx) {
       if (!retriedLast) {
         retriedLast = true;
         batches--;
-        await page.evaluate(inkRetry, plan.items.map((it) => it.id));
+        const ids = plan.items.map((it) => it.id);
+        const rr = await page.evaluate(inkRetry, ids);
+        if (rr.missing) {
+          findings.push(`${rr.missing} of ${ids.length} chip(s) of an empty window are not in the timeline two frames later (timeline ${rr.timeline ? 'present' : 'absent'}) @ ${ctx}`);
+          break;
+        }
         continue;
       }
       retriedLast = false;
@@ -1135,7 +1142,7 @@ for (const width of VIEWPORTS) {
 // `mode` says what happens when inkRetry puts the window back (the first delete on
 // the done set): 'restore' gives the chips their size on the next frame;
 // 'remount' replaces every chip by a sized copy on the next frame; 'never' keeps
-// them empty. Chip 3 is transparent, so a window that is really pixel-checked
+// them empty; 'vanish' removes the whole timeline on the next frame. Chip 3 is transparent, so a window that is really pixel-checked
 // after the re-measure reports exactly that chip.
 async function inkRetryFixture(mode) {
   const page = await browser.newPage({ viewport: { width: 820, height: 400 } });
@@ -1147,6 +1154,7 @@ async function inkRetryFixture(mode) {
     await page.setContent(`<!doctype html><body style="margin:0"><div data-testid="chord-timeline" style="display:flex;padding:20px">${chips}</div></body>`);
     await page.evaluate((m) => {
       const size = () => { for (const c of document.querySelectorAll('[data-testid^="chord-chip-"]')) c.style.fontSize = '16px'; };
+      const vanish = () => document.querySelector('[data-testid="chord-timeline"]').remove();
       const remount = () => { for (const c of [...document.querySelectorAll('[data-testid^="chord-chip-"]')]) { const n = c.cloneNode(true); n.style.fontSize = '16px'; c.replaceWith(n); } };
       let ink = null;
       Object.defineProperty(window, '__ink', {
@@ -1158,7 +1166,7 @@ async function inkRetryFixture(mode) {
           const del = v.done.delete.bind(v.done);
           let fired = false;
           v.done.delete = (id) => {
-            if (!fired) { fired = true; requestAnimationFrame(m === 'remount' ? remount : size); }
+            if (!fired) { fired = true; requestAnimationFrame(m === 'remount' ? remount : m === 'vanish' ? vanish : size); }
             return del(id);
           };
         },
@@ -1190,6 +1198,13 @@ test('ink check still reports a window that stays empty after the re-measure (#9
   const r = await inkRetryFixture('never');
   assert.equal(r.findings.length, 1, r.findings.join(' | '));
   assert.match(r.findings[0], /^no usable capture rectangle for a window of 6 chip\(s\), after one re-measure: .*\(6 of the window's chips still in the document, timeline display flex\) @ fixture never$/);
+});
+
+test('ink check reports a window whose chips are gone after the re-measure wait (#976)', { timeout: 60_000 }, async () => {
+  assert.ok(browser, 'setup test did not run or failed');
+  const r = await inkRetryFixture('vanish');
+  assert.equal(r.findings.length, 1, r.findings.join(' | '));
+  assert.match(r.findings[0], /^6 of 6 chip\(s\) of an empty window are not in the timeline two frames later \(timeline absent\) @ fixture vanish$/);
 });
 
 test('teardown', async () => {

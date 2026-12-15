@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   listedSongs, filterSongs, sortSongs, bpmKey, searchFold, readLastOpened, recordLastOpened, stateChip,
-  LIBRARY_NOTE_SIGNED_IN, LIBRARY_NOTE_SIGNED_OUT, libraryRetentionNote, isPaidPlanCode, REMAKE_LABEL, AUDIO_EXPIRED, LAST_OPENED_KEY, SORT_LABELS,
+  LIBRARY_NOTE_SIGNED_IN, LIBRARY_NOTE_SIGNED_OUT, libraryRetentionNote, historyRetentionNote, isPaidPlanCode, REMAKE_LABEL, AUDIO_EXPIRED, LAST_OPENED_KEY, SORT_LABELS,
 } from './library.ts';
 
 const NOW = Date.parse('2026-11-15T12:00:00Z');
@@ -76,6 +76,42 @@ for (const [name, unknown] of [
 }
 test('27C S3: signed out -> the signed-out note, whatever the plan', () => {
   for (const p of ['free', 'pro', 'studio', null]) assert.equal(libraryRetentionNote(false, p), LIBRARY_NOTE_SIGNED_OUT);
+});
+
+// PR-20 (28C, #925 F4): the note /history shows NOW, for every library read kind x plan read
+// state. Exact table: no note while the library or (signed in) the plan is pending; a failed
+// plan read shows the Free note; signed out / library error shows the signed-out note.
+const PLAN_READS = {
+  pending: { kind: 'pending' },
+  'known free': { kind: 'known', code: 'free' },
+  'known pro': { kind: 'known', code: 'pro' },
+  'known studio': { kind: 'known', code: 'studio' },
+  'known enterprise': { kind: 'known', code: 'enterprise' },
+  'known Pro (case)': { kind: 'known', code: 'Pro' },
+  'known empty': { kind: 'known', code: '' },
+  failed: { kind: 'failed' },
+};
+const WANT_OK = {
+  pending: null, 'known free': LIBRARY_NOTE_SIGNED_IN, 'known pro': null, 'known studio': null,
+  'known enterprise': LIBRARY_NOTE_SIGNED_IN, 'known Pro (case)': LIBRARY_NOTE_SIGNED_IN, 'known empty': LIBRARY_NOTE_SIGNED_IN,
+  failed: LIBRARY_NOTE_SIGNED_IN,
+};
+test('PR-20: historyRetentionNote, every library kind x plan read (exact table)', () => {
+  const got = {};
+  const want = {};
+  for (const lib of ['loading', 'ok', 'signed_out', 'error']) {
+    for (const [name, plan] of Object.entries(PLAN_READS)) {
+      got[`${lib} / ${name}`] = historyRetentionNote(lib, plan);
+      want[`${lib} / ${name}`] = lib === 'loading' ? null : lib === 'ok' ? WANT_OK[name] : LIBRARY_NOTE_SIGNED_OUT;
+    }
+  }
+  assert.deepEqual(got, want);
+  assert.equal(Object.keys(got).length, 32);
+});
+test('PR-20: the plan read is pending -> no note, signed in; a failed read -> the Free note, exactly', () => {
+  assert.equal(historyRetentionNote('ok', { kind: 'pending' }), null);
+  assert.equal(historyRetentionNote('ok', { kind: 'failed' }), 'On Free, audio is deleted after 24 hours. Download what you want to keep.');
+  assert.equal(historyRetentionNote('signed_out', { kind: 'pending' }), 'Files are deleted after 24 hours.');
 });
 
 // ── demo songs (V3 Slice 0, migration 040) ──

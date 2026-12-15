@@ -3,16 +3,20 @@
 import { useState, useEffect } from 'react';
 import { getHistoryEntries } from '@/lib/history';
 import {
-  libraryRetentionNote,
+  historyRetentionNote,
   listedSongs,
   type LibraryEntryRow,
   type LibraryRow,
   type ListedSong,
+  type PlanRead,
 } from '@/lib/library';
 import { LibraryList } from '@/components/library/LibraryList';
 import { mayBeSignedIn } from '@/lib/session-hint';
 import { purgeStemCacheExcept } from '@/lib/play/stem-cache';
 import { playerStemCacheScope } from '@/lib/play/stem-cache-scope';
+
+/** PR-20 R2: how long /history waits for GET /api/entitlements before treating it as failed. */
+const PLAN_READ_BOUND_MS = 8000;
 
 type LibraryState =
   | { kind: 'loading' }
@@ -29,9 +33,10 @@ type LibraryState =
 export default function HistoryPage() {
   const [browser, setBrowser] = useState<{ id: string; at: number }[]>([]);
   const [lib, setLib] = useState<LibraryState>({ kind: 'loading' });
-  // 27C S3: the EFFECTIVE plan (GET /api/entitlements `plan_code`, as /account reads it). null
-  // until known; unknown keeps the Free retention note (lib/library.ts libraryRetentionNote).
-  const [planCode, setPlanCode] = useState<string | null>(null);
+  // 27C S3: the EFFECTIVE plan (GET /api/entitlements `plan_code`, as /account reads it).
+  // PR-20 (28C, #925 F4): pending until it answers; no retention note while pending, so a paid
+  // viewer never sees the Free note flash (lib/library.ts historyRetentionNote).
+  const [plan, setPlan] = useState<PlanRead>({ kind: 'pending' });
 
   useEffect(() => {
     const local = getHistoryEntries();
@@ -63,22 +68,35 @@ export default function HistoryPage() {
       }
     })();
     // 27C S3: a paid viewer (Pro, Studio) sees no Free retention note. Read alongside the
-    // library; any failure leaves the plan unknown, so the Free note stays. Never rejects.
+    // library. PR-20: any failure settles the plan as `failed`, which shows the Free note (the
+    // safe copy; historyRetentionNote). Never rejects.
+    // PR-20 R2 (Fable R1 finding 2): the pending window is bounded. A plan read that has not
+    // answered within PLAN_READ_BOUND_MS is a failed one (the Free note), so a Free viewer is
+    // never left without the 24 h warning for as long as the read hangs. The FIRST settle wins:
+    // a late paid answer does not remove a note already shown (no flash the other way).
+    const settlePlan = (next: PlanRead) => setPlan((p) => (p.kind === 'pending' ? next : p));
+    const planBound = setTimeout(() => settlePlan({ kind: 'failed' }), PLAN_READ_BOUND_MS);
     (async () => {
       try {
         const res = await fetch('/api/entitlements', { cache: 'no-store', signal: ac.signal });
-        if (!res.ok) return;
-        const body = (await res.json()) as { plan_code?: unknown } | null;
-        if (!ac.signal.aborted && typeof body?.plan_code === 'string') setPlanCode(body.plan_code);
+        const body = res.ok ? ((await res.json()) as { plan_code?: unknown } | null) : null;
+        if (ac.signal.aborted) return;
+        clearTimeout(planBound);
+        settlePlan(typeof body?.plan_code === 'string' ? { kind: 'known', code: body.plan_code } : { kind: 'failed' });
       } catch {
-        // Unknown plan: the Free note stays.
+        if (ac.signal.aborted) return;
+        clearTimeout(planBound);
+        settlePlan({ kind: 'failed' });
       }
     })();
-    return () => ac.abort();
+    return () => {
+      clearTimeout(planBound);
+      ac.abort();
+    };
   }, []);
 
   const signedIn = lib.kind === 'ok';
-  const retentionNote = libraryRetentionNote(signedIn, planCode);
+  const retentionNote = historyRetentionNote(lib.kind, plan);
   const songs: ListedSong[] = listedSongs(
     lib.kind === 'ok' ? lib.rows : null,
     browser,

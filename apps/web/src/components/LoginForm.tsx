@@ -9,7 +9,7 @@ import { PasswordField } from '@/components/PasswordField';
 import {
   appCopyError, authErrorMessage, isEmailNotConfirmed, loginErrorMessage,
   LINK_FAILED_CODES, LINK_FAILED_LINK_KEPT, LINK_FAILED_REPASTE,
-  RESEND_CAPTCHA_HINT, RESEND_CONFIRMATION_FAILED, RESEND_CONFIRMATION_LABEL, RESEND_CONFIRMATION_SENT,
+  EMAIL_REFUSED_FALLBACK, RESEND_CAPTCHA_HINT, RESEND_CONFIRMATION_FAILED, RESEND_CONFIRMATION_LABEL, RESEND_CONFIRMATION_SENT,
 } from '@/lib/auth/login-errors';
 import { forgetEmail, recallEmail, rememberEmail } from '@/lib/auth/remembered-email';
 import { sendMagicLink } from '@/lib/auth/magic-link';
@@ -268,10 +268,17 @@ export default function LoginForm({
   // check (which refuses a value with a non-ASCII space such as U+00A0 / U+3000 / U+2003 at an end)
   // never runs for them. Run it by hand, so they refuse what Sign in / Send reset link refuse.
   // An empty field keeps its own line; a refused one gets the browser's bubble, as on submit.
+  // #938: with the email options folded the field is hidden, so the browser has nowhere to show
+  // its bubble (Resend is the one button still reachable then). Show the browser's own message
+  // in the error line instead, which sits under Google while folded. Nothing is sent either way.
   function emailAllowed(): boolean {
     if (!email) { setError('Enter your email first.'); return false; }
     const field = emailRef.current;
-    if (field && !field.reportValidity()) { clearError(); return false; }
+    if (field && !field.reportValidity()) {
+      clearError();
+      if (!emailOpen) setError(field.validationMessage || EMAIL_REFUSED_FALLBACK);
+      return false;
+    }
     return true;
   }
 

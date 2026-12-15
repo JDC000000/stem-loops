@@ -363,7 +363,8 @@ const React = (await import('react')).default;
 const { renderToStaticMarkup } = await import('react-dom/server');
 const shim = await import(pathToFileURL(join(dir, 'react-shim.mjs')).href);
 const stub = await import(pathToFileURL(join(dir, 'loader-stub.mjs')).href);
-const JobView = (await import(pathToFileURL(join(dir, 'JobView.mjs')).href)).default;
+const JobViewMod = await import(pathToFileURL(join(dir, 'JobView.mjs')).href);
+const JobView = JobViewMod.default;
 
 const LINK_FAILED = {
   id: 'j1', status: 'failed', input_kind: 'youtube', youtube_url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
@@ -499,4 +500,78 @@ test('loadRetryInfo: the next request is not sent until the wait has finished', 
   release();
   assert.deepEqual(await p, ELIGIBLE);
   assert.equal(calls.length, 2);
+});
+
+// ── #912 wiring ──────────────────────────────────────────────────────────────
+test('#912 wiring: the loader gets only the signal (no per-try limit), so a slow answer before the cap is kept', () => {
+  assert.equal(JobViewMod.RETRY_INFO_PENDING_CAP_MS, 15_000);
+  assert.equal('RETRY_INFO_TRY_TIMEOUT_MS' in JobViewMod, false);
+  mount(LINK_FAILED);
+  assert.deepEqual(Object.keys(stub.calls[0].opts), ['signal']);
+});
+
+/** Like mount, but keeps the timers the effect sets so a test can fire the cap. */
+function mountTimers(job) {
+  stub.calls.length = 0;
+  shim.__reset([job]);
+  renderToStaticMarkup(React.createElement(JobView, { id: 'j1' }));
+  const origS = globalThis.setTimeout, origC = globalThis.clearTimeout, origF = globalThis.fetch;
+  const timers = [], cleared = [];
+  globalThis.setTimeout = (fn, ms) => { timers.push({ fn, ms, id: 500 + timers.length }); return 500 + timers.length - 1; };
+  globalThis.clearTimeout = (id) => { cleared.push(id); };
+  globalThis.fetch = () => new Promise(() => {});
+  try {
+    for (const e of shim.log.effects) e.fn();
+  } finally { globalThis.setTimeout = origS; globalThis.clearTimeout = origC; globalThis.fetch = origF; }
+  const cap = timers.find((t) => t.ms === JobViewMod.RETRY_INFO_PENDING_CAP_MS);
+  return { cap, cleared };
+}
+const COOLDOWN = { action: 'cooldown', retry_after_s: 5 };
+
+test('#912 wiring: the cap ends only a pending wait (pending -> null; a cooldown stays)', () => {
+  const { cap } = mountTimers(LINK_FAILED);
+  assert.ok(cap, 'the cap timer was set');
+  cap.fn();
+  const sets = retrySets();
+  assert.equal(sets.length, 1);
+  const upd = sets[0][1];
+  assert.equal(typeof upd, 'function');
+  assert.equal(upd(JobViewMod.RETRY_PENDING), null);
+  assert.deepEqual(upd(COOLDOWN), COOLDOWN);
+});
+
+test('#912 wiring: an answer after the cap keeps "Start a new song" (null stays null)', async () => {
+  const { cap } = mountTimers(LINK_FAILED);
+  cap.fn();
+  stub.calls[0].resolve(ELIGIBLE);
+  await tick();
+  const sets = retrySets();
+  assert.equal(sets.length, 2, 'the cap, then the late answer');
+  const late = sets[1][1];
+  assert.equal(typeof late, 'function', 'a late answer is applied against the current state');
+  assert.equal(late(null), null, 'a late eligible answer swapped out "Start a new song"');
+  assert.deepEqual(late(COOLDOWN), ELIGIBLE, 'a cooldown re-check still takes its late answer');
+});
+
+test('#912 wiring: a late null answer after the cap also keeps null; a cooldown then ends', async () => {
+  const { cap } = mountTimers(LINK_FAILED);
+  cap.fn();
+  stub.calls[0].resolve(null);
+  await tick();
+  const late = retrySets()[1][1];
+  assert.equal(late(null), null);
+  assert.equal(late(COOLDOWN), null);
+});
+
+test('#912 wiring: an answer before the cap is set as is and clears the cap', async () => {
+  const { cap } = mountTimers(LINK_FAILED);
+  const origC = globalThis.clearTimeout;
+  const cleared = [];
+  globalThis.clearTimeout = (id) => { cleared.push(id); };
+  try {
+    stub.calls[0].resolve(ELIGIBLE);
+    await tick();
+  } finally { globalThis.clearTimeout = origC; }
+  assert.deepEqual(retrySets(), [[4, ELIGIBLE]]);
+  assert.ok(cleared.includes(cap.id), 'the answer cleared the cap');
 });

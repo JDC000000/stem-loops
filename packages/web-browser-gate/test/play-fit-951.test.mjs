@@ -16,7 +16,8 @@
 //   scope      320x568 with a notice and no cue (the plain values); 320x568 with no notice;
 //              375x667 with and without the "+N more" cue; the landscape phones: outside the
 //              query or without a notice nothing changes (stage padding / gap, buttons row
-//              height, the whole notice drawn).
+//              height, the whole notice drawn), except that #961 (28C PR-23) hides the
+//              second sentence on landscape phones too (play-fit-961).
 //
 // It FAILS (does not skip) when Chromium or the page is missing, and asserts that what it
 // measured exists.
@@ -280,8 +281,10 @@ const SCOPE = [
   // outside the query: v3/main's values, with and without the cue
   { vp: [375, 667], rows: FEW_ROWS, notice: true, stage: { pt: '14px', pb: '10px', gap: '12px' }, buttonsH: 84, hidden: false },
   { vp: [375, 667], rows: LUCKY.rows, notice: true, stage: { pt: '4px', pb: '20px', gap: '12px' }, buttonsH: 84, hidden: false },
-  { vp: [568, 320], rows: LUCKY.rows, notice: true, stage: { pt: '4px', pb: '20px', gap: '12px' }, buttonsH: 64, hidden: false },
-  { vp: [844, 390], rows: LUCKY.rows, notice: true, stage: { pt: '4px', pb: '20px', gap: '12px' }, buttonsH: 64, hidden: false },
+  // landscape phones: #961 (28C PR-23) hides the second sentence there too (Player.module.css
+  // landscape block); the stage padding / gap and the buttons row stay v3/main's
+  { vp: [568, 320], rows: LUCKY.rows, notice: true, stage: { pt: '4px', pb: '20px', gap: '12px' }, buttonsH: 64, hidden: true },
+  { vp: [844, 390], rows: LUCKY.rows, notice: true, stage: { pt: '4px', pb: '20px', gap: '12px' }, buttonsH: 64, hidden: true },
 ];
 for (const s of SCOPE) {
   test(`#951 scope @ ${s.vp.join('x')}, ${s.rows.length} parts, notice ${s.notice ? 'on' : 'off'}, hint seen: stage ${s.stage.pt}/${s.stage.pb} gap ${s.stage.gap}, buttons ${s.buttonsH}${s.notice ? `, second sentence ${s.hidden ? 'hidden' : 'drawn'}` : ''}`, async () => {

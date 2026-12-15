@@ -516,25 +516,37 @@ test('#951: the degraded notice renders its second sentence in .noticeMore, same
     assert.doesNotMatch(h, /noticeMore|player-notice-more/);
 });
 
-test('#951 CSS: .noticeMore is hidden (sr-only clip, never display/visibility) ONLY inside (max-width: 559px) and (max-height: 600px); stage and buttons rows too, only while a notice shows', () => {
-  const QUERY = '@media (max-width: 559px) and (max-height: 600px) {';
-  const block = (css) => {
-    const i = css.indexOf(QUERY);
-    assert.ok(i >= 0, `no ${QUERY}`);
-    assert.equal(css.indexOf(QUERY, i + 1), -1, 'one #951 block');
-    let d = 0;
-    for (let j = i + QUERY.length - 1; j < css.length; j++) {
-      if (css[j] === '{') d++;
-      else if (css[j] === '}' && --d === 0) return { inner: css.slice(i + QUERY.length, j), outside: css.slice(0, i) + css.slice(j + 1) };
-    }
-    assert.fail('unclosed block');
-  };
-  const p = block(read('src/components/play/Player.module.css'));
-  assert.doesNotMatch(p.outside, /\.noticeMore/, '.noticeMore has no rule outside the #951 block');
-  const more = p.inner.match(/\.noticeMore \{([^}]*)\}/)?.[1] ?? '';
+/** The one `QUERY` block of `css`: its body and everything outside it. */
+function mediaBlock(css, QUERY, what) {
+  const i = css.indexOf(QUERY);
+  assert.ok(i >= 0, `no ${QUERY}`);
+  assert.equal(css.indexOf(QUERY, i + 1), -1, `one ${what} block`);
+  let d = 0;
+  for (let j = i + QUERY.length - 1; j < css.length; j++) {
+    if (css[j] === '{') d++;
+    else if (css[j] === '}' && --d === 0) return { inner: css.slice(i + QUERY.length, j), outside: css.slice(0, i) + css.slice(j + 1) };
+  }
+  assert.fail('unclosed block');
+}
+/** `.noticeMore`'s declarations in `inner`: the sr-only clip, never display/visibility. */
+function assertNoticeMoreClip(inner, where) {
+  const more = inner.match(/\.noticeMore \{([^}]*)\}/)?.[1] ?? '';
   for (const decl of ['position: absolute', 'width: 1px', 'height: 1px', 'overflow: hidden', 'clip: rect(0, 0, 0, 0)', 'white-space: nowrap'])
-    assert.ok(more.includes(decl + ';'), `.noticeMore: ${decl}`);
-  assert.doesNotMatch(more, /display:\s*none|visibility:\s*hidden/, 'still in the accessibility tree');
+    assert.ok(more.includes(decl + ';'), `.noticeMore (${where}): ${decl}`);
+  assert.doesNotMatch(more, /display:\s*none|visibility:\s*hidden/, `still in the accessibility tree (${where})`);
+}
+// #961 (28C PR-23): the second sentence is also hidden on landscape phones (the short-landscape query, exact).
+const LANDSCAPE_961 = '@media (max-height: 499px) and (min-width: 560px) {\n  .noticeMore {';
+
+test('#951 CSS: .noticeMore is hidden (sr-only clip, never display/visibility) ONLY inside (max-width: 559px) and (max-height: 600px) and the #961 landscape block; stage and buttons rows too, only while a notice shows', () => {
+  const QUERY = '@media (max-width: 559px) and (max-height: 600px) {';
+  const block = (css) => mediaBlock(css, QUERY, '#951');
+  const p = block(read('src/components/play/Player.module.css'));
+  // Outside the #951 block .noticeMore has exactly one more rule: #961's, in the landscape-phone query.
+  const rest = p.outside.split(LANDSCAPE_961);
+  assert.equal(rest.length, 2, 'one #961 landscape .noticeMore rule outside the #951 block');
+  assert.doesNotMatch(rest[0] + rest[1].slice(rest[1].indexOf('}')), /\.noticeMore/, '.noticeMore has no other rule outside the #951 block');
+  assertNoticeMoreClip(p.inner, '#951');
   assert.match(p.inner, /^\s*\.stage:has\(> \[data-testid='player-notice'\]\) \{ padding-top: 6px; padding-bottom: 6px; gap: 6px; \}/m);
   assert.match(p.inner, /\.main:has\(\[data-testid='section-first-hint'\], \[data-testid='section-more'\]\) \.stage:has\(> \[data-testid='player-notice'\]\) \{\s*padding-top: 0;\s*padding-bottom: 20px;\s*\}/);
   // Without a notice the stage is v3/main's (more height there can make Now smaller, s3 R6).
@@ -542,6 +554,22 @@ test('#951 CSS: .noticeMore is hidden (sr-only clip, never display/visibility) O
   const t = block(read('src/components/play/Transport.module.css'));
   assert.match(t.inner, /^\s*:global\(\[data-testid='player'\]:has\(\[data-testid='player-notice'\]\)\) \.buttons \{ height: 72px; \}\s*$/);
   assert.doesNotMatch(t.outside, /\.buttons \{[^}]*height: 72px/, 'the 72px row is only in the #951 block');
+});
+
+test('#961 CSS: on landscape phones .noticeMore is hidden (sr-only clip) and nothing else changes there; under 352px tall the pills row steps aside ONLY while a notice shows', () => {
+  const css = read('src/components/play/Player.module.css');
+  const QUERY = '@media (max-height: 499px) and (min-width: 560px) {\n  .noticeMore {';
+  const i = css.indexOf(QUERY);
+  assert.ok(i >= 0, 'the #961 block sits in exactly (max-height: 499px) and (min-width: 560px)');
+  const body = css.slice(i + QUERY.length - '.noticeMore {'.length - 2, css.indexOf('\n}\n', i));
+  assertNoticeMoreClip(body, '#961');
+  assert.equal((body.match(/\{/g) ?? []).length, 1, 'the #961 block holds the .noticeMore rule only (no stage, chord or notice-bar change, so Now cannot move)');
+  // PartPills: one #961 rule, notice-gated, landscape only, under 352px tall.
+  const pills = read('src/components/play/PartPills.module.css');
+  const PQ = '@media (max-height: 351px) and (min-width: 560px) {';
+  const pb = mediaBlock(pills, PQ, '#961 pills');
+  assert.match(pb.inner, /^\s*:global\(\[data-testid='player'\]:has\(\[data-testid='player-notice'\]\)\) \.root \{ display: none; \}\s*$/);
+  assert.doesNotMatch(pb.outside, /max-height: 351px/, 'the 351px bound is only in the #961 block');
 });
 
 const LIGHT_SENTENCE = 'Lower audio quality here.';

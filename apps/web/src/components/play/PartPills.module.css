@@ -181,7 +181,8 @@
    no longer a notice, design audit #4)
    the stage loses ~65px more, so below 600px tall the row steps aside too:
    320x568 and 360x560 then still fit one screen (review M1). 375x667 and up
-   keep the pills with the notice. */
+   keep the pills with the notice. Landscape phones under 352px tall do the
+   same (#961, below). */
 @media (min-height: 500px) and (max-height: 599px) {
   :global([data-testid='player']:has([data-testid='player-notice'])) .root { display: none; }
 }
@@ -219,4 +220,17 @@
 @media (max-height: 499px) and (min-width: 560px) and (max-width: 639px) {
   .root.root { padding-left: 0; padding-right: 0; }
   .row { gap: 2px; }
+}
+
+/* #961 (28C PR-23): landscape phones under 352px tall (568x320, the landscape of
+   a 320px phone) WHILE A NOTICE SHOWS. The right column is 264px under the 56px
+   header; the one-line notice (41.6px with its margin, Player.module.css #961),
+   this row (52px), the section strip with the "+N more" cue / first-run hint on
+   its top edge (70px) and the transport (132px) need 295.6px, so the row was
+   drawn over the strip's chips, hint and cue. As in portrait under 600px tall
+   (review M1 above), the row steps aside and Mix reaches every part. At 352px
+   tall and up (640x360, 740x360, 667x375, 844x390) the row fits under the
+   one-line notice and stays. Without a notice nothing changes. */
+@media (max-height: 351px) and (min-width: 560px) {
+  :global([data-testid='player']:has([data-testid='player-notice'])) .root { display: none; }
 }

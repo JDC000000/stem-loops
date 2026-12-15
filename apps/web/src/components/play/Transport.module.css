@@ -289,6 +289,13 @@
   .mix { min-width: 64px; height: 44px; padding: 0 8px; }
 }
 
+/* #951 (28C PR-18): short portrait phones (the 320x568 class) give the buttons row
+   12px back (84 -> 72) while a notice shows; Play stays 64x64, seek and Mix stay >= 44.
+   Same query and condition as Player.module.css's #951 block. */
+@media (max-width: 559px) and (max-height: 600px) {
+  :global([data-testid='player']:has([data-testid='player-notice'])) .buttons { height: 72px; }
+}
+
 /* #922 (part 1): at 568x320 (the landscape of a 320px phone) "Mix" over
    "Vocals muted" ran past the right edge. Under 640px wide in landscape the
    state line is hidden visually only (sr-only clip, not display:none), so the

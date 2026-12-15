@@ -175,6 +175,18 @@ function writeFlag(key: string): void {
   }
 }
 
+/** #951: the missing-stem notice (testId 'player-degraded', Player.tsx degradedMessage)
+ *  split at its first ". " into [first sentence, the rest]; null for every other notice
+ *  (the unsupported-browser notice's second sentence is the instruction, so it never
+ *  hides), for an error, and for a one-sentence text. Exported for tests. */
+export function noticeParts(notice: Pick<Notice, 'tone' | 'text' | 'testId'>): readonly [string, string] | null {
+  if (notice.tone !== 'notice' || notice.testId !== 'player-degraded') return null;
+  const i = notice.text.indexOf('. ');
+  if (i <= 0) return null;
+  const rest = notice.text.slice(i + 2);
+  return rest ? [notice.text.slice(0, i + 1), rest] : null;
+}
+
 export function PlayerScreen(props: ScreenProps) {
   const {
     jobId,
@@ -570,6 +582,11 @@ export function PlayerScreen(props: ScreenProps) {
     banner && phase.kind === 'loading' && banner.testId === 'player-loading'
       ? { ...banner, text: loadingNoticeText({ hasChords }), progress: loadingProgress(phase) }
       : banner;
+  // #951 (28C PR-18): the two-sentence notice ("Other is not available for this song.
+  // Every other stem still plays.") wraps its second sentence so short portrait phones
+  // can hide it visually (Player.module.css .noticeMore). The text node's textContent is
+  // unchanged, so the role="status" read-out and the pills' description keep it.
+  const noticeMore = notice ? noticeParts(notice) : null;
 
   // ── set lists (#322, Phase B B2) ───────────────────────────────────────────
   // ?set=<id> (read after mount, so the server render and the first client render agree)
@@ -873,7 +890,16 @@ export function PlayerScreen(props: ScreenProps) {
                   id="player-notice-text"
                   ref={noticeTextRef}
                 >
-                  {notice.text}
+                  {noticeMore ? (
+                    <>
+                      {noticeMore[0]}{' '}
+                      <span className={styles.noticeMore} data-testid="player-notice-more">
+                        {noticeMore[1]}
+                      </span>
+                    </>
+                  ) : (
+                    notice.text
+                  )}
                 </p>
                 {notice.progress ? (
                   <span

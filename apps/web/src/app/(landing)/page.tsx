@@ -25,6 +25,7 @@
 // Every chord claim here reads the DB-17 switch (lib/chords-claim.ts) when the page is built.
 import { ToolForm } from '@/components/landing/ToolForm';
 import { HomeDemo } from '@/components/landing/HomeDemo';
+import { DemoLink } from '@/components/landing/DemoLink';
 import { SiteFooter, SiteHeader } from '@/components/landing/SiteChrome';
 import type { Metadata } from 'next';
 import { FaqItem, homeFaq } from '@/components/landing/faq';
@@ -93,6 +94,8 @@ export default function HomePage() {
               </p>
             </div>
             <ToolForm />
+            {/* 28C PR-19: "Try the demo", a text link (never lime) under the form, to the demo card. */}
+            <DemoLink />
             <HomeDemo chordsShown={chords} />
           </div>
         </section>

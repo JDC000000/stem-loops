@@ -728,3 +728,32 @@
     white-space: nowrap;
   }
 }
+
+/* #951 (28C PR-18): short portrait phones (the 320x568 class) WHILE A NOTICE SHOWS.
+   With a missing-stem notice, a long artist and "Capo 2" the stage pushed Play below
+   the fold (Play bottom ~574 of 568, the player scrolled 16px). Only here, and only
+   with a notice: the stage loses 8px top / 4px bottom padding and 6px of gap
+   (--space-3 is 12px); while the strip hint or "+N more" shows it keeps its 20px under
+   the chord area and gives up the top 4px instead. Without a notice nothing changes:
+   the chord stage prefers the next bar line at Now 72 to Now 96 alone, so extra
+   height there would make Now smaller (e.g. "C" 96 -> 72 at 320x568, s3-player-polish
+   R6). Landscape phones (width >= 560) and every taller phone keep their layout. */
+@media (max-width: 559px) and (max-height: 600px) {
+  .stage:has(> [data-testid='player-notice']) { padding-top: 6px; padding-bottom: 6px; gap: 6px; }
+  .main:has([data-testid='section-first-hint'], [data-testid='section-more']) .stage:has(> [data-testid='player-notice']) {
+    padding-top: 0;
+    padding-bottom: 20px;
+  }
+  /* The notice keeps to one line here: its second sentence ("Every other stem still
+     plays.", PlayerScreen noticeParts) is visually hidden but stays in the text, so
+     role="status" reads it and the pills' aria-describedby still includes it. */
+  .noticeMore {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+  }
+}

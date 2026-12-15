@@ -143,7 +143,9 @@ async function scenario(replies) {
   }
 }
 
-const HIDDEN = [403, { error: 'Checkout is not open during the beta.', code: 'CHECKOUT_DISABLED' }];
+// apps/web/src/app/api/billing/checkout/route.ts 403 body after #837. The smoke reads only the status
+// and the typed code, never this sentence, so a copy edit cannot break it.
+const HIDDEN = [403, { error: 'Checkout is not open right now.', code: 'CHECKOUT_DISABLED' }];
 
 test('checkout hidden: steps 7 and 8 PASS as the beta posture, bot gate SKIPs, exit 0', async () => {
   const r = await scenario([HIDDEN, HIDDEN]);
@@ -155,6 +157,15 @@ test('checkout hidden: steps 7 and 8 PASS as the beta posture, bot gate SKIPs, e
   assert.match(row(r.out, /7\. Credit-pack bot gate armed/), /\| SKIP +\|/);
   assert.ok(r.out.includes(CHECKOUT_HIDDEN_OK));
   assert.doesNotMatch(r.out, /\| FAIL /);
+});
+
+test('checkout hidden: the refusal sentence is not read (pre-#837, other or no error text all PASS)', async () => {
+  for (const error of ['Checkout is not open during the beta.', 'Something else entirely.', undefined]) {
+    const h = [403, { error, code: 'CHECKOUT_DISABLED' }];
+    const r = await scenario([h, h]);
+    assert.equal(r.code, 0, `${error}: ${r.out}`);
+    assert.match(row(r.out, /8\. Checkout: pro/), /\| PASS +\| checkout hidden \(beta\) — OK/);
+  }
 });
 
 test('a 403 with another code (BAD_ORIGIN) is NOT the beta posture: FAIL, exit 1', async () => {

@@ -249,20 +249,21 @@ async function seed() {
 
   // ── allowance debits ──
   // restored = claimed (restored_at set), whatever was given back; allowanceRestored=false is a claimed row with nothing returned.
-  const debit = (j, u, ms, { trial = false, restored = false, allowanceRestored = true } = {}) => pool.query(
-    `INSERT INTO public.job_allowance_debits (job_id, user_id, trial_song, created_at, restored_at, allowance_restored, trial_restored)
-     VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-    [j, u, trial, at(ms), restored ? at(ms + 1) : null, restored ? allowanceRestored : null, restored ? trial : null]);
-  await debit(J1, U3, -2 * H);
-  await debit(J2, U3, -H, { trial: true, restored: true });
-  await debit(J4, U1, -3 * D, { restored: true });
-  await debit(JU1, U1, -7 * D, { trial: true, restored: true });   // exactly 7 d: out
-  await debit(J10, U5, -D, { trial: true });                       // exactly 24 h: 7 d only
-  await debit(J14, U1, H);                                         // after now: out
+  const debit = (j, u, ms, { trial = false, restored = false, allowanceRestored = true, plan = null } = {}) => pool.query(
+    `INSERT INTO public.job_allowance_debits (job_id, user_id, trial_song, created_at, restored_at, allowance_restored, trial_restored, plan_code)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+    [j, u, trial, at(ms), restored ? at(ms + 1) : null, restored ? allowanceRestored : null, restored ? trial : null, plan]);
+  // plan = the plan recorded at debit time (migration 048, #915); null = not recorded ("unknown").
+  await debit(J1, U3, -2 * H, { plan: 'free' });
+  await debit(J2, U3, -H, { trial: true, restored: true, plan: 'pro' });
+  await debit(J4, U1, -3 * D, { restored: true, plan: 'studio' });
+  await debit(JU1, U1, -7 * D, { trial: true, restored: true, plan: 'pro' });   // exactly 7 d: out
+  await debit(J10, U5, -D, { trial: true, plan: 'pro' });                       // exactly 24 h: 7 d only
+  await debit(J14, U1, H, { plan: 'studio' });                                  // after now: out
   // Input-kind split (#915). Link jobs: J1, JU7, J5; file (upload) jobs: J2, J4, J10, J13.
-  await debit(JU7, U7, -3 * H);                                    // link, 24 h
-  await debit(J5, U1, -4 * D, { restored: true, allowanceRestored: false }); // link, 7 d, claimed with nothing returned: still restored
-  await debit(J13, U9, -6 * D, { restored: true, allowanceRestored: false }); // file, 7 d, claimed with nothing returned: still restored
+  await debit(JU7, U7, -3 * H);                                    // link, 24 h, plan not recorded
+  await debit(J5, U1, -4 * D, { restored: true, allowanceRestored: false, plan: 'free' }); // link, 7 d, claimed with nothing returned: still restored
+  await debit(J13, U9, -6 * D, { restored: true, allowanceRestored: false, plan: 'free' }); // file, 7 d, claimed with nothing returned: still restored
 
   for (const [i, c] of KLANGIO_CYCLES.entries()) {
     await pool.query('INSERT INTO public.klangio_usage (cycle_start, count) VALUES ($1, $2)', [c, [5, 7, 9, 11, 99][i]]);
@@ -336,6 +337,18 @@ test('cost: allowance debits, Klangio cycles (latest three up to now), live subs
   for (const f of ['debits24h', 'debits7d', 'restored7d']) {
     assert.equal(k.cost.debitsBySource.link[f] + k.cost.debitsBySource.file[f], k.cost[f], `${f}: link + file = total`);
   }
+  // By plan recorded at debit time (#915, migration 048). Cheapest first, not-recorded last;
+  // out-of-window rows (JU1 pro, J14 studio) are in no plan.
+  //   free: J1 -2h, J5 -4d (r), J13 -6d (r)   pro: J2 -1h (r), J10 exactly 24 h   studio: J4 -3d (r)   unknown: JU7 -3h
+  assert.deepEqual(k.cost.debitsByPlan, [
+    { plan: 'free', debits24h: 1, debits7d: 3, restored7d: 2 },
+    { plan: 'pro', debits24h: 1, debits7d: 2, restored7d: 1 },
+    { plan: 'studio', debits24h: 0, debits7d: 1, restored7d: 1 },
+    { plan: 'unknown', debits24h: 1, debits7d: 1, restored7d: 0 },
+  ]);
+  for (const f of ['debits24h', 'debits7d', 'restored7d']) {
+    assert.equal(k.cost.debitsByPlan.reduce((n, p) => n + p[f], 0), k.cost[f], `${f}: the plans sum to the total`);
+  }
   assert.deepEqual(k.cost.klangio, [
     { cycleStart: '1990-01-01', count: 11 },
     { cycleStart: '1989-12-01', count: 9 },
@@ -363,9 +376,11 @@ test('every statement runs in ONE read-only repeatable-read transaction opened f
   globalThis.__kpiTxState = [];
   globalThis.__kpiTimeouts = [];
   // A frozen clock: however slow this box is, the total deadline never lowers a timeout here, so
-  // the statement list is exactly the transaction's two SETs and the nine aggregates.
+  // the statement list is exactly the transaction's two SETs and the nine aggregates, then the
+  // #915 plan-column check and (048 is applied here) the plan split.
   await kpi.loadKpis(kpiDb(), N, undefined, () => 0);
-  assert.equal(globalThis.__kpiStatements.length, 11);
+  assert.equal(globalThis.__kpiStatements.length, 13);
+  assert.deepEqual(globalThis.__kpiStatements.slice(-2), [kpi.PLAN_CODE_COLUMN_SQL, kpi.DEBITS_BY_PLAN_SQL]);
   assert.equal(globalThis.__kpiStatements[0], kpi.READ_ONLY_TX);
   assert.equal(globalThis.__kpiStatements[1], kpi.STATEMENT_TIMEOUT_SQL);
   assert.deepEqual(globalThis.__kpiTxState, [['on', 'repeatable read']]);
@@ -537,10 +552,10 @@ function fixtures(c, T) {
          current_period_start, current_period_end, created_at)
        VALUES ($1, 'stripe', $2, $3, $4, $5, $6, $7)`,
       [u, `sub_${randomUUID()}`, plan, status, at(-10 * D), at(20 * D), at(ms)]),
-    debit: (j, u, ms, { trial = false, restored = false } = {}) => c.query(
-      `INSERT INTO public.job_allowance_debits (job_id, user_id, trial_song, created_at, restored_at, allowance_restored, trial_restored)
-       VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-      [j, u, trial, at(ms), restored ? at(ms + 1) : null, restored ? true : null, restored ? trial : null]),
+    debit: (j, u, ms, { trial = false, restored = false, plan = null } = {}) => c.query(
+      `INSERT INTO public.job_allowance_debits (job_id, user_id, trial_song, created_at, restored_at, allowance_restored, trial_restored, plan_code)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+      [j, u, trial, at(ms), restored ? at(ms + 1) : null, restored ? true : null, restored ? trial : null, plan]),
     list: async (u, ms) => (await c.query(
       'INSERT INTO public.set_lists (user_id, name, created_at) VALUES ($1, $2, $3) RETURNING id', [u, `S${ms}`, at(ms)])).rows[0].id,
     song: (l, pos, ms) => c.query(
@@ -699,4 +714,52 @@ test('plans: active plans only, by price then code; live = active, trialing, pas
   assert.deepEqual(after.cost.plans.map((p) => p.code), ['free', 'zz-kpi-cheap', ...codes.slice(1), 'aa-kpi-dear']);
   assert.deepEqual(after.cost.plans.at(-1), { code: 'aa-kpi-dear', liveSubscriptions: 3 });
   assert.deepEqual(after.cost.plans[1], { code: 'zz-kpi-cheap', liveSubscriptions: 0 });
+});
+
+test('#915 plan split edges: 24 h / 7 d windows, plans by price then code, not-recorded last', opt, async () => {
+  const PLAN = { now: 'zz-kpi-cheap', h23_5: 'aa-kpi-dear', h24: null, h24_5: 'zz-kpi-cheap', d6_5: 'free', d7: 'aa-kpi-dear', d7_5: 'zz-kpi-cheap', future: 'free' };
+  const RESTORED = new Set(['h23_5', 'h24_5', 'd7']);
+  const { before, after } = await scenario(2006, async (F) => {
+    await F.plan('aa-kpi-dear', 99_999_999, true);   // first by code, last by price
+    await F.plan('zz-kpi-cheap', 1, true);            // last by code, right after free by price
+    const owner = await F.user(-400 * D);
+    for (const [k, ms] of Object.entries(EDGES)) {
+      const j = await F.job({ status: 'failed', createdMs: ms, code: 'EDGE_CODE' });
+      await F.debit(j, owner, ms, { plan: PLAN[k], restored: RESTORED.has(k) });
+    }
+  });
+  assert.deepEqual(before.cost.debitsByPlan, [], 'the era is empty before the scenario');
+  assert.deepEqual(after.cost.debitsByPlan, [
+    { plan: 'free', debits24h: 0, debits7d: 1, restored7d: 0 },          // d6_5 (future: out)
+    { plan: 'zz-kpi-cheap', debits24h: 1, debits7d: 2, restored7d: 1 },  // now, h24_5 (r) (d7_5: out)
+    { plan: 'aa-kpi-dear', debits24h: 1, debits7d: 1, restored7d: 1 },   // h23_5 (r) (d7: out)
+    { plan: 'unknown', debits24h: 0, debits7d: 1, restored7d: 0 },       // h24: exactly 24 h, 7 d only
+  ]);
+  for (const f of ['debits24h', 'debits7d', 'restored7d']) {
+    assert.equal(after.cost.debitsByPlan.reduce((n, p) => n + p[f], 0), after.cost[f] - before.cost[f], `${f}: plans sum to the total`);
+  }
+});
+
+test('#915 migration 048 absent (column dropped in a rolled-back tx): debitsByPlan null, no plan statement, totals unchanged', opt, async () => {
+  const c = await pool.connect();
+  const statements = [];
+  try {
+    await c.query('BEGIN');
+    await c.query(`SET LOCAL lock_timeout = '10s'`);
+    const db = { tx: async (fn) => fn({ query: (t, p) => { statements.push(t); return t === kpi.READ_ONLY_TX ? { rows: [] } : c.query(t, p); } }) };
+    const withCol = await kpi.loadKpis(db, N);
+    assert.ok(Array.isArray(withCol.cost.debitsByPlan));
+    statements.length = 0;
+    await c.query('ALTER TABLE public.job_allowance_debits DROP COLUMN plan_code');
+    const without = await kpi.loadKpis(db, N);
+    assert.equal(without.cost.debitsByPlan, null);
+    assert.ok(statements.includes(kpi.PLAN_CODE_COLUMN_SQL), 'the catalog was asked');
+    assert.ok(!statements.includes(kpi.DEBITS_BY_PLAN_SQL), 'the plan split is not run without the column');
+    assert.ok(!statements.some((t) => /\bd\.plan_code\b/.test(t)), 'no statement names the missing column');
+    const strip = (k) => ({ ...k, cost: { ...k.cost, debitsByPlan: undefined } });
+    assert.deepEqual(strip(without), strip(withCol), 'every other figure is the same');
+  } finally {
+    await c.query('ROLLBACK');
+    c.release();
+  }
 });

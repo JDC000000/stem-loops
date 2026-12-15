@@ -241,11 +241,13 @@ test('a statement cancelled by statement_timeout (57014) renders "Timed out", no
   assert.doesNotMatch(html, /<h2>/, 'no figures with a timed-out load');
 });
 
-/** The nine aggregates, in the order loadKpis runs them (statements 3 to 11 of the transaction). */
-const AGGREGATES = ['USERS_SQL', 'SONGS_SQL', 'MEDIAN_SQL', 'ACTIVATION_SQL', 'USAGE_SQL', 'DEBITS_SQL', 'KLANGIO_SQL', 'PLANS_SQL', 'ERRORS_SQL'];
+/** The nine aggregates and the #915 plan-column check, in the order loadKpis runs them (statements
+ *  3 to 12 of the transaction). This fake DB answers 0 for every column, so the check says
+ *  "column absent" and DEBITS_BY_PLAN_SQL does not run here (see the #915 tests below). */
+const AGGREGATES = ['USERS_SQL', 'SONGS_SQL', 'MEDIAN_SQL', 'ACTIVATION_SQL', 'USAGE_SQL', 'DEBITS_SQL', 'KLANGIO_SQL', 'PLANS_SQL', 'ERRORS_SQL', 'PLAN_CODE_COLUMN_SQL'];
 const TIMED_OUT = /<p data-kpi="timeout">Timed out: one figure took longer than 5 s, or all of them longer than 10 s\. Reload to try again\.<\/p>/;
 
-test('a 57014 on EACH of the nine aggregates renders "Timed out": none is swallowed or retried', async () => {
+test('a 57014 on EACH of the ten aggregates renders "Timed out": none is swallowed or retried', async () => {
   process.env.ADMIN_EMAILS = ADMIN;
   globalThis.__user = signedIn(ADMIN);
   for (const [i, name] of AGGREGATES.entries()) {
@@ -283,7 +285,7 @@ const scripted = (readings) => {
   };
 };
 
-test('total deadline: 10 s for the nine aggregates; a fast load issues no extra SET (exactly 11 statements)', async () => {
+test('total deadline: 10 s for the ten aggregates; a fast load issues no extra SET (exactly 12 statements)', async () => {
   assert.equal(kpi.TOTAL_DEADLINE_MS, 10000);
   const { db } = await import(graph.url('lib/db.ts'));
   await kpi.loadKpis(db, new Date(0), undefined, () => 1000);
@@ -325,7 +327,7 @@ test('total deadline boundaries: exactly 4999 left is lowered, 5000 is not; frac
   ], 'left 4999 must be lowered to 4999; 4999.4 must not be lowered; 0.4 must run with 1 ms');
 });
 
-test('total deadline: EACH of the nine aggregates is behind the budget (spent just before it: it never runs)', async () => {
+test('total deadline: EACH of the ten aggregates is behind the budget (spent just before it: it never runs)', async () => {
   const { db } = await import(graph.url('lib/db.ts'));
   for (const [i, name] of AGGREGATES.entries()) {
     globalThis.__queries = [];
@@ -473,4 +475,56 @@ test('loadKpis with its production defaults (now, practice seam) and no users: s
   assert.equal(k.practice.weeklyPractisingUsers, null);
   assert.ok(!Number.isNaN(Date.parse(k.now)), `now is not an ISO time: ${k.now}`);
   assert.equal(new Date(k.now).toISOString(), k.now);
+});
+
+// ═══ #915 plan split (migration 048) ════════════════════════════════════════
+
+/** A db whose catalog check answers `present` and every other statement one all-zero row. */
+function planDb(present, { failOn = null } = {}) {
+  const queries = [];
+  const db = { tx: async (fn) => fn({ query: async (t, p) => {
+    queries.push([t, p]);
+    if (failOn && t === failOn) throw Object.assign(new Error('canceling statement due to statement timeout'), { code: '57014' });
+    if (t === kpi.PLAN_CODE_COLUMN_SQL) return { rows: [{ present }] };
+    if (t === kpi.DEBITS_BY_PLAN_SQL) {
+      return { rows: [{ plan_code: 'pro', debits24h: 1, debits7d: 2, restored7d: 0 }, { plan_code: null, debits24h: 0, debits7d: 5, restored7d: 3 }] };
+    }
+    return { rows: [new Proxy({}, { get: (_t, k) => (k === 'then' ? undefined : 0) })] };
+  } }) };
+  return { db, queries };
+}
+
+test('#915: column present -> DEBITS_BY_PLAN_SQL runs last with the now parameter; NULL plan is "unknown"', async () => {
+  const { db, queries } = planDb(true);
+  const k = await kpi.loadKpis(db, new Date(0), undefined, () => 0);
+  assert.deepEqual(queries.slice(-2).map(([t]) => t), [kpi.PLAN_CODE_COLUMN_SQL, kpi.DEBITS_BY_PLAN_SQL]);
+  assert.deepEqual(queries.at(-2)[1], [], 'the catalog check takes no parameter');
+  assert.deepEqual(queries.at(-1)[1], [new Date(0).toISOString()]);
+  assert.deepEqual(k.cost.debitsByPlan, [
+    { plan: 'pro', debits24h: 1, debits7d: 2, restored7d: 0 },
+    { plan: kpi.UNKNOWN_PLAN, debits24h: 0, debits7d: 5, restored7d: 3 },
+  ]);
+  assert.equal(kpi.UNKNOWN_PLAN, 'unknown');
+});
+
+test('#915: column absent (or an unexpected answer) -> no plan statement, debitsByPlan null', async () => {
+  for (const present of [false, null, 'true', 1]) {
+    const { db, queries } = planDb(present);
+    const k = await kpi.loadKpis(db, new Date(0), undefined, () => 0);
+    assert.equal(k.cost.debitsByPlan, null, String(present));
+    assert.equal(queries.at(-1)[0], kpi.PLAN_CODE_COLUMN_SQL, String(present));
+    assert.ok(!queries.some(([t]) => t === kpi.DEBITS_BY_PLAN_SQL), String(present));
+  }
+});
+
+test('#915: DEBITS_BY_PLAN_SQL is behind the total budget and a 57014 there propagates', async () => {
+  let reads = 0;
+  const spent = planDb(true);
+  // Read 1 sets the deadline; reads 2..11 are the ten statements before the split; then spent.
+  const err = await kpi.loadKpis(spent.db, new Date(0), undefined, () => (++reads <= 11 ? 0 : kpi.TOTAL_DEADLINE_MS)).then(() => null, (e) => e);
+  assert.equal(err?.code, kpi.QUERY_CANCELED);
+  assert.equal(spent.queries.at(-1)[0], kpi.PLAN_CODE_COLUMN_SQL, 'the split never ran on a spent budget');
+  const failing = planDb(true, { failOn: kpi.DEBITS_BY_PLAN_SQL });
+  const err2 = await kpi.loadKpis(failing.db, new Date(0), undefined, () => 0).then(() => null, (e) => e);
+  assert.equal(err2?.code, kpi.QUERY_CANCELED);
 });

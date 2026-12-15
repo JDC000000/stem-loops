@@ -211,6 +211,8 @@ test('privacy (D11): no "job" and no song/job IDs in the rendered text or metada
       'YouTube sees your IP address and which video it is.',
       'Supabase hosts our database and handles sign-in and password storage.',
       'Links to song pages',
+      // #950: PRIVACY_UPDATED_ON is pinned here too, not only in chords-switch-surfaces.
+      'Last updated 14 December 2026',
     ]) assertSays(assert, page, s, `privacy D11 ${JSON.stringify(env)}`);
   }
 });

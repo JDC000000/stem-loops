@@ -1,6 +1,6 @@
 // The /admin/kpi body: a pure render of the aggregates (no data access, no auth). Server
 // Component (no 'use client'); page.tsx gates and loads, then renders this.
-import type { Kpis, SongWindow } from '@/lib/admin/kpi';
+import { UNKNOWN_PLAN, type Kpis, type SongWindow } from '@/lib/admin/kpi';
 import styles from './kpi.module.css';
 
 const pct = (v: number | null) => (v === null ? '–' : `${(v * 100).toFixed(1)}%`);
@@ -145,6 +145,15 @@ export function KpiView({ k, sentryUrl }: { k: Kpis; sentryUrl: string | null })
             <Row label="Allowance debits from a file, 7 d" value={k.cost.debitsBySource.file.debits7d} />
             <Row label="Restored from a link, 7 d" value={k.cost.debitsBySource.link.restored7d} />
             <Row label="Restored from a file, 7 d" value={k.cost.debitsBySource.file.restored7d} />
+            {k.cost.debitsByPlan === null ? (
+              <Row label="Allowance debits by plan" value="After migration 048" />
+            ) : (
+              k.cost.debitsByPlan.flatMap((p) => [
+                <Row key={`${p.plan}-24h`} label={`Allowance debits, ${p.plan}, 24 h`} value={p.debits24h} />,
+                <Row key={`${p.plan}-7d`} label={`Allowance debits, ${p.plan}, 7 d`} value={p.debits7d} />,
+                <Row key={`${p.plan}-restored`} label={`Restored, ${p.plan}, 7 d`} value={p.restored7d} />,
+              ])
+            )}
             {k.cost.klangio.map((c) => (
               <Row key={c.cycleStart} label={`Klangio calls, cycle from ${c.cycleStart}`} value={c.count} />
             ))}
@@ -153,6 +162,11 @@ export function KpiView({ k, sentryUrl }: { k: Kpis; sentryUrl: string | null })
             ))}
           </tbody>
         </table>
+        {k.cost.debitsByPlan?.some((p) => p.plan === UNKNOWN_PLAN) ? (
+          <p className={styles.note}>
+            &quot;{UNKNOWN_PLAN}&quot;: the plan was not recorded (debits written before migration 048).
+          </p>
+        ) : null}
       </section>
 
       <section>

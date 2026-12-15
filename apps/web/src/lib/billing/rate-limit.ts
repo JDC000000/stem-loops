@@ -344,26 +344,30 @@ export async function bumpJobsUsed(
  *  migrated yet": the savepoint is rolled back, the job is created exactly as before (no
  *  debit row, so no restore — today's behaviour), and false is returned so the caller can
  *  report it. Any other error is re-raised and fails the tx, like every other debit here.
- *  ON CONFLICT DO NOTHING: one record per job (job_id is the primary key). */
+ *  ON CONFLICT DO NOTHING: one record per job (job_id is the primary key).
+ *
+ *  #915: the row also records entitlements.plan_code AT DEBIT TIME (migration 048), so the
+ *  admin KPI can split debits by plan even after a cancel or pause rewrites entitlements.
+ *  A database without 048 (undefined_column 42703 naming plan_code) is "not migrated yet":
+ *  the savepoint is rolled back and the row is written without plan_code, exactly as before
+ *  048 (isMissingPlanCodeColumn). Any other 42703 is re-raised. */
 export async function recordAllowanceDebit(
   client: QuotaTxClient,
   userId: string,
   jobId: string,
   opts: { trialSong: boolean },
 ): Promise<boolean> {
+  const params = [jobId, userId, opts.trialSong];
   await client.query('SAVEPOINT job_allowance_debit');
   try {
-    await client.query(
-      `INSERT INTO public.job_allowance_debits (job_id, user_id, allowance_period_start, trial_song)
-       VALUES (
-         $1::uuid,
-         $2::uuid,
-         (SELECT period_start FROM public.entitlements WHERE user_id = $2::uuid),
-         $3::boolean
-       )
-       ON CONFLICT (job_id) DO NOTHING`,
-      [jobId, userId, opts.trialSong],
-    );
+    try {
+      await client.query(ALLOWANCE_DEBIT_SQL, params);
+    } catch (err) {
+      if (!isMissingPlanCodeColumn(err)) throw err;
+      // Migration 048 not applied yet: the pre-048 row, no plan_code.
+      await client.query('ROLLBACK TO SAVEPOINT job_allowance_debit');
+      await client.query(ALLOWANCE_DEBIT_SQL_PRE_048, params);
+    }
   } catch (err) {
     if ((err as { code?: string } | null)?.code === '42P01') {
       await client.query('ROLLBACK TO SAVEPOINT job_allowance_debit');
@@ -373,4 +377,32 @@ export async function recordAllowanceDebit(
   }
   await client.query('RELEASE SAVEPOINT job_allowance_debit');
   return true;
+}
+
+/** #915 (migration 048): plan_code is copied from the same entitlements row as the period. */
+export const ALLOWANCE_DEBIT_SQL = `INSERT INTO public.job_allowance_debits (job_id, user_id, allowance_period_start, trial_song, plan_code)
+       VALUES (
+         $1::uuid,
+         $2::uuid,
+         (SELECT period_start FROM public.entitlements WHERE user_id = $2::uuid),
+         $3::boolean,
+         (SELECT plan_code FROM public.entitlements WHERE user_id = $2::uuid)
+       )
+       ON CONFLICT (job_id) DO NOTHING`;
+
+/** The row as written before migration 048 (no plan_code column yet). */
+export const ALLOWANCE_DEBIT_SQL_PRE_048 = `INSERT INTO public.job_allowance_debits (job_id, user_id, allowance_period_start, trial_song)
+       VALUES (
+         $1::uuid,
+         $2::uuid,
+         (SELECT period_start FROM public.entitlements WHERE user_id = $2::uuid),
+         $3::boolean
+       )
+       ON CONFLICT (job_id) DO NOTHING`;
+
+/** True only for Postgres undefined_column (42703) about plan_code: migration 048 is not
+ *  applied yet. Any other missing column is a real bug and is not swallowed. */
+export function isMissingPlanCodeColumn(err: unknown): boolean {
+  const e = err as { code?: unknown; message?: unknown } | null;
+  return e?.code === '42703' && typeof e.message === 'string' && /\bplan_code\b/.test(e.message);
 }

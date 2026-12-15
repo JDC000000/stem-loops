@@ -270,9 +270,39 @@ T('(h1) trial_restored only → +1 songs_used, 0 jobs_used, one trial-only debit
   assert.equal(r.status, 201, JSON.stringify(r.body));
   assert.deepEqual(delta(before, await rowCounts(uid, p)), { jobs: 1, jobs_used: 0, songs_used: 1, debits: 1, burst: 1 });
   assert.deepEqual(
-    await one('SELECT trial_song, allowance_period_start FROM public.job_allowance_debits WHERE job_id = $1', [r.body.id]),
-    { trial_song: true, allowance_period_start: null },
+    await one('SELECT trial_song, allowance_period_start, plan_code FROM public.job_allowance_debits WHERE job_id = $1', [r.body.id]),
+    { trial_song: true, allowance_period_start: null, plan_code: 'free' },
   );
+});
+
+// #915 (migration 048): the trial-only debit row records the plan at debit time too, and is
+// still written (without plan_code) on a database where 048 is not applied yet.
+T('(h1p) #915 trial-only debit: plan_code copied from entitlements; 048 absent -> the pre-048 row', async () => {
+  const linkLib = await import(LINK_JOB_URL);
+  const uid = await mkUser({ trial: true });
+  await pool.query(`UPDATE public.entitlements SET plan_code = 'studio' WHERE user_id = $1`, [uid]);
+  const p = await failedParent(uid, { spend: 'none' });
+  for (const drop of [false, true]) {
+    const c = await pool.connect();
+    try {
+      await c.query('BEGIN');
+      await c.query(`SET LOCAL lock_timeout = '10s'`);
+      if (drop) await c.query('ALTER TABLE public.job_allowance_debits DROP COLUMN plan_code');
+      const jid = randomUUID();
+      await c.query(
+        `INSERT INTO jobs (id, youtube_url, requested_stems, loop_length_bars, status, client_ip_hash, client_fingerprint, user_id, retry_of, retry_depth)
+         VALUES ($1, '${CANON}', ARRAY['drums'], 4, 'queued', 'b3-seed', '', $2, $3, 1)`, [jid, uid, p]);
+      assert.equal(await linkLib.recordTrialOnlyDebit(c, uid, jid), true);
+      const row = (await c.query('SELECT * FROM public.job_allowance_debits WHERE job_id = $1', [jid])).rows[0];
+      assert.equal(row.trial_song, true);
+      assert.equal(row.allowance_period_start, null);
+      if (drop) assert.ok(!('plan_code' in row), 'column dropped: the pre-048 row');
+      else assert.equal(row.plan_code, 'studio');
+    } finally {
+      await c.query('ROLLBACK');
+      c.release();
+    }
+  }
 });
 
 T('(h1x) trial_restored, trial since expired → free: 0 songs_used, 0 jobs_used, 0 debits', async () => {
@@ -700,4 +730,34 @@ T('GET (review R1): a used-up trial is refused with the retry line, not a credit
   const r = await post(p);
   assert.deepEqual([r.status, r.body.error_code], [402, 'TRIAL_EXHAUSTED']);
   assert.doesNotMatch(r.body.message, /credit/i);
+});
+
+T('(h1q) #915 trial-only debit: one INSERT on success; only 42703 naming plan_code falls back; anything else is raised', async () => {
+  const linkLib = await import(LINK_JOB_URL);
+  const run = async (firstErr) => {
+    const log = []; let n = 0;
+    const c = { query: async (t) => {
+      log.push(/^INSERT/.test(t.trim()) ? (/plan_code/.test(t) ? 'INSERT+plan' : 'INSERT-pre048') : t.trim());
+      if (/^INSERT/.test(t.trim()) && n++ === 0 && firstErr) throw Object.assign(new Error(firstErr.message), { code: firstErr.code });
+      return { rows: [], rowCount: 1 };
+    } };
+    const out = await linkLib.recordTrialOnlyDebit(c, randomUUID(), randomUUID()).then((v) => v, (e) => `threw ${e.code}`);
+    return [out, log];
+  };
+  const SP = 'SAVEPOINT job_allowance_debit', RB = 'ROLLBACK TO SAVEPOINT job_allowance_debit', RL = 'RELEASE SAVEPOINT job_allowance_debit';
+  assert.deepEqual(await run(null), [true, [SP, 'INSERT+plan', RL]]);
+  assert.deepEqual(await run({ code: '42703', message: 'column "plan_code" of relation "job_allowance_debits" does not exist' }), [true, [SP, 'INSERT+plan', RB, 'INSERT-pre048', RL]]);
+  assert.deepEqual(await run({ code: '42703', message: 'column "trial_song" of relation "job_allowance_debits" does not exist' }), ['threw 42703', [SP, 'INSERT+plan']]);
+  assert.deepEqual(await run({ code: '42703', message: 'column "plan_codes" of relation "job_allowance_debits" does not exist' }), ['threw 42703', [SP, 'INSERT+plan']]);
+  assert.deepEqual(await run({ code: '57014', message: 'canceling statement due to statement timeout' }), ['threw 57014', [SP, 'INSERT+plan']]);
+  assert.deepEqual(await run({ code: '42P01', message: 'relation "public.job_allowance_debits" does not exist' }), [false, [SP, 'INSERT+plan', RB]]);
+});
+
+T('(h1q) #915 the trial-only path\'s isMissingPlanCodeColumn is the same text as rate-limit.ts\'s (one predicate, two copies: create-link-job.ts has no runtime imports)', () => {
+  const fn = (src) => {
+    const m = src.match(/function isMissingPlanCodeColumn\(err: unknown\): boolean \{\n[\s\S]*?\n\}\n/);
+    assert.ok(m, 'isMissingPlanCodeColumn not found');
+    return m[0];
+  };
+  assert.equal(fn(read('src/lib/jobs/create-link-job.ts')), fn(read('src/lib/billing/rate-limit.ts')));
 });

@@ -606,15 +606,36 @@ class FundingChanged {}
 // A trial song with no allowance unit (the parent's unit was not given back, e.g. the month
 // rolled over): recordAllowanceDebit always copies the current period, so this row is written
 // here with allowance_period_start NULL ("no allowance unit was spent", migration 042). Same
-// SAVEPOINT + 42P01 tolerance as recordAllowanceDebit.
-const TRIAL_ONLY_DEBIT_SQL = `INSERT INTO public.job_allowance_debits (job_id, user_id, allowance_period_start, trial_song)
+// SAVEPOINT + 42P01 tolerance as recordAllowanceDebit, and the same #915 plan_code (migration
+// 048, copied from entitlements at debit time) with the same pre-048 fallback (42703 naming
+// plan_code only: the row is written without it). Exported for the real-Postgres test only.
+const TRIAL_ONLY_DEBIT_SQL = `INSERT INTO public.job_allowance_debits (job_id, user_id, allowance_period_start, trial_song, plan_code)
+             VALUES ($1::uuid, $2::uuid, NULL, true,
+                     (SELECT plan_code FROM public.entitlements WHERE user_id = $2::uuid))
+             ON CONFLICT (job_id) DO NOTHING`;
+const TRIAL_ONLY_DEBIT_SQL_PRE_048 = `INSERT INTO public.job_allowance_debits (job_id, user_id, allowance_period_start, trial_song)
              VALUES ($1::uuid, $2::uuid, NULL, true)
              ON CONFLICT (job_id) DO NOTHING`;
 
-async function recordTrialOnlyDebit(client: LinkJobTxClient, userId: string, jobId: string): Promise<boolean> {
+// A local copy of rate-limit.ts isMissingPlanCodeColumn, on purpose: this module has no
+// runtime imports (see the top of the file; test/helpers/create-link-job.mjs refuses one), and
+// rate-limit.ts imports '@/lib/db' at runtime. test/job-retry-pg.test.mjs (h1q) asserts the two
+// copies are identical and pins this path's statement sequence with a fake client.
+function isMissingPlanCodeColumn(err: unknown): boolean {
+  const e = err as { code?: unknown; message?: unknown } | null;
+  return e?.code === '42703' && typeof e.message === 'string' && /\bplan_code\b/.test(e.message);
+}
+
+export async function recordTrialOnlyDebit(client: LinkJobTxClient, userId: string, jobId: string): Promise<boolean> {
   await client.query('SAVEPOINT job_allowance_debit');
   try {
-    await client.query(TRIAL_ONLY_DEBIT_SQL, [jobId, userId]);
+    try {
+      await client.query(TRIAL_ONLY_DEBIT_SQL, [jobId, userId]);
+    } catch (err) {
+      if (!isMissingPlanCodeColumn(err)) throw err;
+      await client.query('ROLLBACK TO SAVEPOINT job_allowance_debit');
+      await client.query(TRIAL_ONLY_DEBIT_SQL_PRE_048, [jobId, userId]);
+    }
   } catch (err) {
     if ((err as { code?: string } | null)?.code === '42P01') {
       await client.query('ROLLBACK TO SAVEPOINT job_allowance_debit');

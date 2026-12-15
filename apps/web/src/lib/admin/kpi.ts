@@ -7,8 +7,9 @@
 //
 // Bounded: SET LOCAL statement_timeout (STATEMENT_TIMEOUT_MS) right after the SET TRANSACTION, so a
 // slow aggregate or a lock wait fails with 57014 and the page says "Timed out" instead of
-// holding one of the shared pool's connections for as long as the query runs. The nine
-// aggregates together also share one TOTAL_DEADLINE_MS budget (see below).
+// holding one of the shared pool's connections for as long as the query runs. The aggregates
+// (nine, plus the #915 plan-column check and, once migration 048 is applied, the plan split)
+// together also share one TOTAL_DEADLINE_MS budget (see below).
 //
 // Every window is relative to `now` (a parameter, so tests are deterministic): "24h" means
 // now - 24 h < created_at <= now, "7d" means now - 7 days < created_at <= now.
@@ -34,8 +35,8 @@ export const STATEMENT_TIMEOUT_SQL = `SET LOCAL statement_timeout = ${STATEMENT_
 /** Postgres `query_canceled`: what a statement past statement_timeout fails with. */
 export const QUERY_CANCELED = '57014';
 /**
- * TOTAL budget for the nine aggregates. statement_timeout alone is per statement, so nine slow
- * statements could hold a pooled connection for 9 x 5 s. Before each aggregate the remaining
+ * TOTAL budget for all the aggregates. statement_timeout alone is per statement, so eleven slow
+ * statements could hold a pooled connection for 11 x 5 s. Before each aggregate the remaining
  * budget is checked: none left, the load fails with 57014 without running it; less than
  * STATEMENT_TIMEOUT_MS left, that statement's timeout is lowered to what is left (SET LOCAL), so
  * Postgres itself cancels it at the deadline. A fast load never issues the extra SET.
@@ -85,6 +86,11 @@ export const pendingPracticeSource: PracticeSource = async () => null;
 /** Allowance debits of one input kind: the 24 h and 7 d counts and how many were restored (7 d). */
 export type DebitSplit = { debits24h: number; debits7d: number; restored7d: number };
 
+/** Label for debits with no recorded plan (rows before migration 048, or no entitlements row). */
+export const UNKNOWN_PLAN = 'unknown';
+/** Allowance debits recorded under one plan (job_allowance_debits.plan_code, migration 048). */
+export type PlanDebitSplit = DebitSplit & { plan: string };
+
 export type Kpis = {
   now: string;
   users: { total: number; new24h: number; new7d: number };
@@ -107,10 +113,17 @@ export type Kpis = {
     restored7d: number;
     /**
      * The same three figures split by INPUT KIND (jobs.input_kind via job_id; same link/file
-     * vocabulary as the songs table). Each pair sums to the total above. The plan split waits
-     * for a plan_code column on job_allowance_debits (#915).
+     * vocabulary as the songs table). Each pair sums to the total above.
      */
     debitsBySource: Record<Source, DebitSplit>;
+    /**
+     * The same three figures split by the PLAN recorded at debit time
+     * (job_allowance_debits.plan_code, migration 048, #915): one entry per plan with a debit in
+     * the 7 d window, cheapest plan first, `unknown` (plan not recorded) last. The entries sum to
+     * the totals above. null = migration 048 is not applied on this database (no plan_code
+     * column): the page shows the unsplit rows only.
+     */
+    debitsByPlan: PlanDebitSplit[] | null;
     klangio: { cycleStart: string; count: number }[];
     plans: { code: string; liveSubscriptions: number }[];
   };
@@ -238,6 +251,31 @@ FROM public.job_allowance_debits d
 LEFT JOIN public.jobs j ON j.id = d.job_id
 WHERE d.created_at > $1::timestamptz - interval '7 days' AND d.created_at <= $1::timestamptz`;
 
+/** Is migration 048 applied? A catalog read, so the page never names a missing column. */
+export const PLAN_CODE_COLUMN_SQL = `
+SELECT EXISTS (
+  SELECT 1 FROM pg_catalog.pg_attribute a
+  WHERE a.attrelid = to_regclass('public.job_allowance_debits')
+    AND a.attname = 'plan_code' AND a.attnum > 0 AND NOT a.attisdropped
+) AS present`;
+
+/**
+ * The same window and the same three counts as DEBITS_SQL, grouped by the plan recorded at
+ * debit time (migration 048). NULL plan_code (not recorded) is its own group, named 'unknown'
+ * in the shaping and ordered last; plans by price, then code, like PLANS_SQL. Run only when
+ * PLAN_CODE_COLUMN_SQL says the column exists.
+ */
+export const DEBITS_BY_PLAN_SQL = `
+SELECT d.plan_code,
+  count(*) FILTER (WHERE d.created_at > $1::timestamptz - interval '24 hours')::int AS debits24h,
+  count(*)::int AS debits7d,
+  count(*) FILTER (WHERE d.restored_at IS NOT NULL)::int AS restored7d
+FROM public.job_allowance_debits d
+LEFT JOIN public.plans p ON p.code = d.plan_code
+WHERE d.created_at > $1::timestamptz - interval '7 days' AND d.created_at <= $1::timestamptz
+GROUP BY d.plan_code, p.price_cad_cents
+ORDER BY (d.plan_code IS NULL), p.price_cad_cents, d.plan_code`;
+
 /** The three most recent Klangio cycles (cycle_start is a date; no user data in the table). */
 export const KLANGIO_SQL = `
 SELECT to_char(cycle_start, 'YYYY-MM-DD') AS cycle_start, count::int AS count
@@ -325,11 +363,11 @@ export async function loadKpis(
     await c.query(STATEMENT_TIMEOUT_SQL);
     const deadline = clock() + TOTAL_DEADLINE_MS;
     /** One aggregate, inside what is left of the total budget. */
-    const agg = async (sql: string) => {
+    const agg = async (sql: string, params: unknown[] = p) => {
       const left = Math.ceil(deadline - clock());
       if (left <= 0) throw deadlineError();
       if (left < STATEMENT_TIMEOUT_MS) await c.query(`SET LOCAL statement_timeout = ${left}`);
-      return c.query(sql, p);
+      return c.query(sql, params);
     };
     const users = (await agg(USERS_SQL)).rows[0];
     const songs = (await agg(SONGS_SQL)).rows;
@@ -340,9 +378,12 @@ export async function loadKpis(
     const klangio = (await agg(KLANGIO_SQL)).rows;
     const plans = (await agg(PLANS_SQL)).rows;
     const errors = (await agg(ERRORS_SQL)).rows;
-    return { users, songs, median, act, usage, debits, klangio, plans, errors };
+    // #915: the plan split only once migration 048 is applied (last, so the order above is unchanged).
+    const hasPlanCode = (await agg(PLAN_CODE_COLUMN_SQL, [])).rows[0]?.present === true;
+    const byPlan = hasPlanCode ? (await agg(DEBITS_BY_PLAN_SQL)).rows : null;
+    return { users, songs, median, act, usage, debits, klangio, plans, errors, byPlan };
   });
-  const { users, songs, median, act, usage, debits, klangio, plans, errors } = base;
+  const { users, songs, median, act, usage, debits, klangio, plans, errors, byPlan } = base;
   return {
     now: p[0],
     users: { total: users.total, new24h: users.new24h, new7d: users.new7d },
@@ -372,6 +413,15 @@ export async function loadKpis(
         link: { debits24h: debits.link24h, debits7d: debits.link7d, restored7d: debits.link_restored7d },
         file: { debits24h: debits.file24h, debits7d: debits.file7d, restored7d: debits.file_restored7d },
       },
+      debitsByPlan:
+        byPlan === null
+          ? null
+          : byPlan.map((r: any) => ({
+              plan: r.plan_code ?? UNKNOWN_PLAN,
+              debits24h: r.debits24h,
+              debits7d: r.debits7d,
+              restored7d: r.restored7d,
+            })),
       klangio: klangio.map((r: any) => ({ cycleStart: r.cycle_start, count: r.count })),
       plans: plans.map((r: any) => ({ code: r.code, liveSubscriptions: r.live })),
     },

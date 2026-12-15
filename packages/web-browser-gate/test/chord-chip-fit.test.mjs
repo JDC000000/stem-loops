@@ -695,6 +695,17 @@ function inkPlan(arg) {
   return { items, unreachable, ...summary(), sx: scrollX, sy: scrollY, union: items.length ? { x0, y0, x1, y1 } : null };
 }
 
+// In the page. Puts the chips of the last batch back in the to-do set and waits
+// two frames, so the next inkPlan brings the same window back and measures it
+// again (#976: a window measured mid-layout can have no character box at all).
+async function inkRetry(ids) {
+  const st = window.__ink;
+  for (const id of ids) st.done.delete(id);
+  st.batch = [];
+  await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+  return true;
+}
+
 // In the page. Switch the text paint off on exactly the chips of the last batch
 // (attribute-scoped, so only those elements are restyled), or back on.
 function inkHide({ on, css }) {
@@ -753,6 +764,9 @@ async function inkCheck(page, helper, cdp, skipIds, maxBatches, ctx) {
   const findings = [];
   let batches = 0;
   let last = null;
+  // #976: a window with chips but no measurable character box is measured once
+  // more (same window, two frames later) before it counts as a finding.
+  let retriedLast = false;
   await page.evaluate(inkPlan, { reset: true });
   for (;;) {
     const plan = await page.evaluate(inkPlan, { skipIds, maxBatches });
@@ -774,9 +788,17 @@ async function inkCheck(page, helper, cdp, skipIds, maxBatches, ctx) {
     // here is `instant`, or the rects read below belong to a frame that has passed.)
     const clip = { x: cx + plan.sx, y: cy + plan.sy, width: Math.max(1, cw), height: Math.max(1, ch) };
     if (![clip.x, clip.y, clip.width, clip.height].every(Number.isFinite)) {
-      findings.push(`no usable capture rectangle for a window of ${plan.items.length} chip(s): ${JSON.stringify(plan.union)} @ ${ctx}`);
+      if (!retriedLast) {
+        retriedLast = true;
+        batches--;
+        await page.evaluate(inkRetry, plan.items.map((it) => it.id));
+        continue;
+      }
+      retriedLast = false;
+      findings.push(`no usable capture rectangle for a window of ${plan.items.length} chip(s), after one re-measure: ${JSON.stringify(plan.union)} @ ${ctx}`);
       continue;
     }
+    retriedLast = false;
     const a = await shot(cdp, clip);
     await page.evaluate(inkHide, { on: true, css: HIDE_TEXT_CSS });
     const b = await shot(cdp, clip);

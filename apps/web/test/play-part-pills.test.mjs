@@ -294,3 +294,36 @@ test('PR-3 CSS: six pills fit a 320px phone: at <= 340px the gutter is 12px and 
   assert.match(land, /\.row \{ gap: 4px; \}/);
   assert.match(land, /\.name \{ font-size: 12px; \}/);
 });
+
+test('#922 part 2 (option A\'): under 640px in landscape the right column is the six pills (274px) and the chord area pads 4px; nowhere else', () => {
+  const Q = '@media (max-height: 499px) and (min-width: 560px) and (max-width: 639px)';
+  const BLOCK = /@media[^{]*\{(?:[^{}]*\{[^}]*\})*[^{}]*\}/g;
+  const rulesIn = (block) => [...block.slice(block.indexOf('{') + 1, -1).matchAll(/([^{}]+)\{([^}]*)\}/g)].map((r) => [r[1].trim(), r[2].trim()]);
+  const narrow = (css) => [...css.matchAll(BLOCK)].map((b) => b[0]).filter((b) => b.startsWith(`${Q} {`));
+  // Player.module.css: one such block, the grid column and the chord padding only.
+  const player = readFileSync(join(WEB, 'src/components/play/Player.module.css'), 'utf8');
+  const p = narrow(player);
+  assert.equal(p.length, 1, 'one <640 landscape block in Player.module.css');
+  assert.deepEqual(rulesIn(p[0]), [
+    ['.main', 'grid-template-columns: minmax(0, 1fr) 274px;'],
+    ['.chords', 'padding-left: 4px; padding-right: 4px;'],
+  ]);
+  // It comes after the landscape block it narrows (same specificity: order wins).
+  assert.ok(player.indexOf(p[0]) > player.indexOf('@media (max-height: 499px) and (min-width: 560px) {'));
+  // PartPills.module.css: no side gutter and 2px gaps: 6 x 44 + 5 x 2 = 274.
+  const pills = readFileSync(join(WEB, 'src/components/play/PartPills.module.css'), 'utf8');
+  const q = narrow(pills);
+  assert.equal(q.length, 1, 'one <640 landscape block in PartPills.module.css');
+  assert.deepEqual(rulesIn(q[0]), [
+    ['.root.root', 'padding-left: 0; padding-right: 0;'],
+    ['.row', 'gap: 2px;'],
+  ]);
+  assert.ok(pills.indexOf(q[0]) > pills.indexOf('@media (max-height: 499px) and (min-width: 560px) {'));
+  assert.equal(6 * 44 + 5 * 2, 274);
+  // Outside that query the column split and the 16px chord padding are v3/main's.
+  const pOut = player.replace(p[0], '');
+  assert.match(pOut, /grid-template-columns: minmax\(0, 55fr\) minmax\(0, 45fr\);/);
+  assert.doesNotMatch(pOut, /grid-template-columns:[^;]*274px/);
+  assert.match(pOut, /padding: 6px 16px;\n\s*overflow-x: hidden;/);
+  assert.doesNotMatch(pills.replace(q[0], ''), /gap:\s*2px/);
+});

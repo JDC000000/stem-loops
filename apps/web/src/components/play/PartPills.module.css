@@ -212,3 +212,11 @@
   .pill { padding: 0; }
   .name { font-size: 12px; }
 }
+
+/* #922 part 2: landscape under 640px wide. The right column is exactly the six
+   pills (Player.module.css: 274px): no side gutter and 2px gaps, so all six
+   44px pills are on screen at 560-639px wide. */
+@media (max-height: 499px) and (min-width: 560px) and (max-width: 639px) {
+  .root.root { padding-left: 0; padding-right: 0; }
+  .row { gap: 2px; }
+}

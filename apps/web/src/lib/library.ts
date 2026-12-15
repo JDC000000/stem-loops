@@ -16,6 +16,7 @@ import { jobLabel, shortSource } from './job-label.ts';
 import { RETENTION_MS } from './retention.ts';
 import { songThumbnailUrl } from './song-thumb.ts';
 import { demoForJobId } from './demo-catalog.ts';
+import type { PlanCode } from './billing/types.ts';
 
 /** One `songs` row of GET /api/library. `expires_at` is the song's real deletion time. */
 export type LibraryRow = {
@@ -252,3 +253,25 @@ export const REMOVE_NOTE = 'Its link, title, BPM and key are deleted. This canâ€
  */
 export const LIBRARY_NOTE_SIGNED_IN = 'On Free, audio is deleted after 24 hours. Download what you want to keep.';
 export const LIBRARY_NOTE_SIGNED_OUT = 'Files are deleted after 24 hours.';
+
+/** The paid plan codes (lib/billing/types.ts PlanCode minus 'free'; plans.code, migrations 013/034). */
+const PAID_PLAN_CODES: ReadonlySet<string> = new Set<Exclude<PlanCode, 'free'>>(['pro', 'studio']);
+
+/** True only for a known paid plan code. Anything else (free, null, a failed read, an
+ *  unexpected string) is not paid. */
+export function isPaidPlanCode(planCode: unknown): boolean {
+  return typeof planCode === 'string' && PAID_PLAN_CODES.has(planCode);
+}
+
+/**
+ * Which retention note /history shows (27C S3, Jon 2026-12-13). Signed out: the signed-out
+ * note. Signed in on Free: the Free note, unchanged. Signed in on a paid plan: no note (null);
+ * Free's 24 h does not apply to them. `planCode` is the EFFECTIVE plan (`plan_code` of
+ * GET /api/entitlements, the plan the gates enforce, as /account shows it). While it is
+ * unknown (still loading, the read failed, or an unexpected value) the Free note stays: the
+ * safe default, so the 24 h warning is never hidden from someone who may be on Free.
+ */
+export function libraryRetentionNote(signedIn: boolean, planCode: unknown): string | null {
+  if (!signedIn) return LIBRARY_NOTE_SIGNED_OUT;
+  return isPaidPlanCode(planCode) ? null : LIBRARY_NOTE_SIGNED_IN;
+}

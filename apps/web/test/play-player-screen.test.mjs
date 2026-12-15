@@ -486,6 +486,64 @@ test('P1.1: the notice bar sits at the top of the stage; error > degraded > load
   assert.doesNotMatch(ssr(), /player-notice/, 'nothing to say, no bar');
 });
 
+// #951 (28C PR-18): the missing-stem notice's second sentence is wrapped so short portrait
+// phones can hide it visually (Player.module.css .noticeMore); the text is unchanged.
+test('#951 noticeParts: only the missing-stem notice splits, at its first ". "', async () => {
+  const { noticeParts } = await import(graph.url('components/play/PlayerScreen.tsx'));
+  const deg = { tone: 'notice', testId: 'player-degraded', text: Player.degradedMessage(['other']) };
+  assert.deepEqual(noticeParts(deg), ['Other is not available for this song.', 'Every other stem still plays.']);
+  assert.deepEqual(noticeParts({ ...deg, text: Player.degradedMessage(['keys', 'other']) }), ['Keys and Other are not available for this song.', 'Every other stem still plays.']);
+  // every other notice is drawn whole: the unsupported-browser text's second sentence is the instruction
+  assert.equal(noticeParts({ tone: 'notice', text: Player.UNSUPPORTED_BROWSER_MESSAGE }), null);
+  assert.equal(noticeParts({ tone: 'notice', testId: 'player-loading', text: 'A. B.' }), null);
+  assert.equal(noticeParts({ tone: 'error', testId: 'player-degraded', text: 'A. B.' }), null);
+  // nothing to split
+  assert.equal(noticeParts({ ...deg, text: 'One sentence only.' }), null);
+  assert.equal(noticeParts({ ...deg, text: '. Starts with a stop' }), null);
+  assert.equal(noticeParts({ ...deg, text: 'Ends with a stop. ' }), null);
+  assert.deepEqual(noticeParts({ ...deg, text: 'A. B. C.' }), ['A.', 'B. C.']);
+});
+
+test('#951: the degraded notice renders its second sentence in .noticeMore, same text; every other notice has no span', () => {
+  const deg = ssr({ snapshot: snap({ degraded: { missing: ['other'] } }) });
+  assert.match(deg, /id="player-notice-text">Other is not available for this song\. <span class="noticeMore" data-testid="player-notice-more">Every other stem still plays\.<\/span><\/p>/);
+  const text = deg.match(/id="player-notice-text">(.*?)<\/p>/)[1].replace(/<[^>]+>/g, '');
+  assert.equal(text, Player.degradedMessage(['other']), 'the text (the status read-out, the pills\' description) is unchanged');
+  const unsupported = decode(ssr({ phase: { kind: 'unsupported', message: Player.UNSUPPORTED_BROWSER_MESSAGE } }));
+  assert.ok(unsupported.includes(`id="player-notice-text">${Player.UNSUPPORTED_BROWSER_MESSAGE}</p>`), 'the unsupported-browser notice is drawn whole');
+  const err = ssr({ phase: { kind: 'load-error', message: 'Boom. Try again.', retryable: true }, onRetry: noop });
+  for (const h of [unsupported, err, ssr({ phase: { kind: 'loading' }, snapshot: snap({ status: 'loading' }) })])
+    assert.doesNotMatch(h, /noticeMore|player-notice-more/);
+});
+
+test('#951 CSS: .noticeMore is hidden (sr-only clip, never display/visibility) ONLY inside (max-width: 559px) and (max-height: 600px); stage and buttons rows too, only while a notice shows', () => {
+  const QUERY = '@media (max-width: 559px) and (max-height: 600px) {';
+  const block = (css) => {
+    const i = css.indexOf(QUERY);
+    assert.ok(i >= 0, `no ${QUERY}`);
+    assert.equal(css.indexOf(QUERY, i + 1), -1, 'one #951 block');
+    let d = 0;
+    for (let j = i + QUERY.length - 1; j < css.length; j++) {
+      if (css[j] === '{') d++;
+      else if (css[j] === '}' && --d === 0) return { inner: css.slice(i + QUERY.length, j), outside: css.slice(0, i) + css.slice(j + 1) };
+    }
+    assert.fail('unclosed block');
+  };
+  const p = block(read('src/components/play/Player.module.css'));
+  assert.doesNotMatch(p.outside, /\.noticeMore/, '.noticeMore has no rule outside the #951 block');
+  const more = p.inner.match(/\.noticeMore \{([^}]*)\}/)?.[1] ?? '';
+  for (const decl of ['position: absolute', 'width: 1px', 'height: 1px', 'overflow: hidden', 'clip: rect(0, 0, 0, 0)', 'white-space: nowrap'])
+    assert.ok(more.includes(decl + ';'), `.noticeMore: ${decl}`);
+  assert.doesNotMatch(more, /display:\s*none|visibility:\s*hidden/, 'still in the accessibility tree');
+  assert.match(p.inner, /^\s*\.stage:has\(> \[data-testid='player-notice'\]\) \{ padding-top: 6px; padding-bottom: 6px; gap: 6px; \}/m);
+  assert.match(p.inner, /\.main:has\(\[data-testid='section-first-hint'\], \[data-testid='section-more'\]\) \.stage:has\(> \[data-testid='player-notice'\]\) \{\s*padding-top: 0;\s*padding-bottom: 20px;\s*\}/);
+  // Without a notice the stage is v3/main's (more height there can make Now smaller, s3 R6).
+  assert.doesNotMatch(p.inner, /^\s*\.stage \{/m, 'no unconditional .stage rule in the #951 block');
+  const t = block(read('src/components/play/Transport.module.css'));
+  assert.match(t.inner, /^\s*:global\(\[data-testid='player'\]:has\(\[data-testid='player-notice'\]\)\) \.buttons \{ height: 72px; \}\s*$/);
+  assert.doesNotMatch(t.outside, /\.buttons \{[^}]*height: 72px/, 'the 72px row is only in the #951 block');
+});
+
 const LIGHT_SENTENCE = 'Lower audio quality here.';
 const DETECTED = 'Tempo and key are detected automatically and can be off.';
 async function openSongInfo(dom) {
@@ -2492,6 +2550,67 @@ test('PR-3 (DOM): the hint steps aside while the readout line under the pills ha
     await dom.unmountAll();
     clearPillHint();
   });
+});
+
+// 27C N3 (Jon 2026-12-13): a tap while the hint is NOT drawn still counts as the
+// first tap. In landscape the CSS hides it (real Chromium: web-browser-gate
+// part-pills-hint-landscape.test.mjs); here the same path is driven with the
+// hint stepped aside for the loop readout (hintRoom false), so nothing is drawn.
+test('N3 (DOM): a pill tap while the hint is not drawn marks it seen; the next screen shows no hint', async () => {
+  await withDom(async (dom) => {
+    setMedia(false);
+    clearPillHint();
+    const ops = [];
+    // EngineEcho's stems sit at 80% (a fader level), so the tap is the "lowered -> muted" step.
+    await dom.mount(React.createElement(EngineEcho, { calls: [], onGain: (s, g) => ops.push(['gain', s, g]), onMute: (s, m) => ops.push(['mute', s, m]) }));
+    const hint = () => dom.find('[data-testid="part-pills-hint"]');
+    assert.ok(hint(), 'a fresh session: the hint is drawn');
+    await dom.act(() => dom.find('[data-testid="transport-loop"]').click());
+    assert.match(dom.find('[data-testid="transport-loop-text"]').textContent, /^Looping /);
+    assert.equal(hint(), null, 'not drawn while the readout has text');
+    assert.equal(globalThis.sessionStorage.getItem(PILL_HINT_KEY), null, 'a Loop tap is not a pill tap');
+    await pointerTap(dom, dom.find('[data-testid="part-pills"] button[data-stem="guitar"]'));
+    assert.deepEqual(ops, [['mute', 'guitar', true]], 'the tap still does its usual job (the 100% -> 30% first step is pinned in the real-Chromium gate)');
+    assert.equal(globalThis.sessionStorage.getItem(PILL_HINT_KEY), '1', 'the tap is remembered although the hint was not drawn');
+    await dom.unmountAll();
+    // The next screen in this session (a rotation that remounts, a revisit): no hint.
+    await dom.mount(React.createElement(MixEcho, { calls: [] }));
+    assert.equal(dom.find('[data-testid="transport-loop-text"]').textContent, '', 'the readout line is free again');
+    assert.equal(hint(), null, 'the hint does not come back');
+    await dom.unmountAll();
+    clearPillHint();
+  });
+});
+
+test('N3 (DOM): a sessionStorage that throws never crashes a pill tap; the hint goes for this screen', async () => {
+  // blocked: the sessionStorage getter throws; full: setItem throws (quota);
+  // readThrows: the getter works but getItem throws (R1 B1: pins
+  // readPillHintSeen's own try/catch, which sessionStore() does not cover).
+  for (const mode of ['blocked', 'full', 'readThrows']) {
+    await withDom(async (dom) => {
+      setMedia(false);
+      clearPillHint();
+      const real = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage');
+      const boom = () => { throw new Error(`storage ${mode}`); };
+      const full = { getItem: () => null, setItem: boom, removeItem: boom, clear: boom, key: () => null, length: 0 };
+      const readThrows = { getItem: boom, setItem: () => {}, removeItem: boom, clear: boom, key: () => null, length: 0 };
+      const store = { full, readThrows };
+      Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, enumerable: true, get: () => (mode === 'blocked' ? boom() : store[mode]) });
+      try {
+        const calls = [];
+        await dom.mount(React.createElement(MixEcho, { calls }));
+        const hint = () => dom.find('[data-testid="part-pills-hint"]');
+        assert.ok(hint(), `${mode}: unreadable storage counts as not seen (the hint shows)`);
+        calls.length = 0;
+        await pointerTap(dom, dom.find('[data-testid="part-pills"] button[data-stem="guitar"]'));
+        assert.deepEqual(calls, [['gain', 'guitar', 0.3]], `${mode}: the tap still does its job`);
+        assert.equal(hint(), null, `${mode}: gone for this screen`);
+        await dom.unmountAll();
+      } finally {
+        Object.defineProperty(globalThis, 'sessionStorage', real);
+      }
+    });
+  }
 });
 
 test('PR-3: the hint is not in the server-rendered first paint (no flash before sessionStorage is read)', () => {

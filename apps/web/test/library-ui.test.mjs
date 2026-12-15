@@ -286,6 +286,86 @@ test('R2 #609: while the library read is pending the note is the signed-out one;
   });
 });
 
+// 27C S3 (Jon 2026-12-13): the REAL page reads GET /api/entitlements. Free keeps today's note
+// exactly; Pro and Studio see no retention note at all; an unknown plan (failed or odd read)
+// keeps the Free note. The signed-out note is untouched.
+const FREE_NOTE = 'On Free, audio is deleted after 24 hours. Download what you want to keep.';
+const byUrl = (ent) => (url) => (url === '/api/entitlements' ? (typeof ent === 'function' ? ent() : ent) : [200, LIBRARY]);
+for (const [name, ent, want] of [
+  ['free', [200, { plan_code: 'free' }], FREE_NOTE],
+  ['pro', [200, { plan_code: 'pro' }], null],
+  ['studio', [200, { plan_code: 'studio' }], null],
+  ['entitlements 503', [503, { error: 'Entitlements unavailable.' }], FREE_NOTE],
+  ['entitlements 503 carrying a paid plan_code', [503, { plan_code: 'pro' }], FREE_NOTE],
+  ['entitlements 200 without plan_code', [200, {}], FREE_NOTE],
+  ['entitlements unexpected plan code', [200, { plan_code: 'enterprise' }], FREE_NOTE],
+  ['entitlements fetch throws', () => { throw new Error('offline'); }, FREE_NOTE],
+]) {
+  test(`27C S3: signed in, ${name} -> ${want === null ? 'no retention note' : 'the Free note'}`, async () => {
+    await withDom(async (dom) => {
+      const f = stubFetch(byUrl(ent));
+      try {
+        await mountPage(dom);
+        assert.ok(f.calls.some((c) => c.url === '/api/entitlements'), 'the page reads the effective plan');
+        assert.equal(dom.find('h1').textContent, 'Your song library');
+        const note = dom.find('[data-testid="history-retention-note"]');
+        if (want === null) {
+          assert.equal(note, null, 'a paid viewer gets no retention note element');
+          assert.doesNotMatch(dom.window.document.body.textContent, /deleted after 24 hours/);
+        } else {
+          assert.equal(note.textContent, want);
+          assertShown(note, 'signed-in Free /history note');
+        }
+      } finally {
+        f.restore();
+      }
+    });
+  });
+}
+test('27C S3: signed out (401) with a paid plan answer still shows the signed-out note', async () => {
+  await withDom(async (dom) => {
+    const f = stubFetch((url) => (url === '/api/entitlements' ? [200, { plan_code: 'studio' }] : [401, { error: 'AUTH_REQUIRED' }]));
+    try {
+      await mountPage(dom);
+      assert.equal(dom.find('[data-testid="history-retention-note"]').textContent, 'Files are deleted after 24 hours.');
+    } finally {
+      f.restore();
+    }
+  });
+});
+// 27C S3 (R1 fable): the plan read still LOADING keeps the Free note (Jon: unknown/loading -> Free);
+// a paid answer then removes it; a paid answer before the library does not hide the signed-out note.
+const answer = (status, body) => ({ ok: status >= 200 && status < 300, status, json: async () => body });
+for (const slow of ['/api/entitlements', '/api/library']) {
+  test(`27C S3: ${slow} still pending -> ${slow === '/api/library' ? 'the signed-out note' : 'the Free note'}; once both answer (pro) -> no note`, async () => {
+    await withDom(async (dom) => {
+      const real = globalThis.fetch;
+      let release;
+      const held = new Promise((r) => { release = r; });
+      const asked = [];
+      globalThis.fetch = (url, init = {}) => {
+        asked.push(`${init.method ?? 'GET'} ${url}`);
+        const res = answer(200, String(url) === '/api/entitlements' ? { plan_code: 'pro' } : LIBRARY);
+        return String(url) === slow ? held.then(() => res) : Promise.resolve(res);
+      };
+      try {
+        await mountPage(dom);
+        const note = () => dom.find('[data-testid="history-retention-note"]');
+        assert.equal(note()?.textContent, slow === '/api/library' ? 'Files are deleted after 24 hours.' : FREE_NOTE, `${slow} pending`);
+        assertShown(note(), 'retention note while a read is pending');
+        await dom.act(async () => { release(); await held; });
+        await dom.act(() => new Promise((r) => setTimeout(r, 0)));
+        await dom.act();
+        assert.equal(dom.find('h1').textContent, 'Your song library');
+        assert.equal(note(), null, 'pro, both reads answered: no retention note');
+        assert.deepEqual(asked.sort(), ['GET /api/entitlements', 'GET /api/library']);
+      } finally {
+        globalThis.fetch = real;
+      }
+    });
+  });
+}
+
 test('AC 10 / audit #11: the sort control has Recent (default) / A–Z only, one pressed, neutral selected state', async () => {
   await withDom(async (dom) => {
     const f = stubFetch(() => [200, LIBRARY]);

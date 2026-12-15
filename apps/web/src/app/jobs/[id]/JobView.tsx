@@ -41,7 +41,7 @@ import {
   RETRY_LIMIT_MSG,
   RETRY_OF_LABEL,
   RETRY_OF_LINK_TEXT,
-  retryTrialUsedMessage,
+  RETRY_TRIAL_USED_FALLBACK_MSG,
   startRefusalMessage,
   UPLOAD_AGAIN_LABEL,
 } from '@/lib/error-copy';
@@ -354,11 +354,20 @@ export default function JobView({
     const ctl = new AbortController();
     const key = `${id}|${isFailed ? 'failed' : 'open'}`;
     // A read that never answers (a hung request) must not hide every action for good.
-    const cap = setTimeout(() => setRetryInfo((cur) => (cur === RETRY_PENDING ? null : cur)), RETRY_INFO_PENDING_CAP_MS);
+    let capped = false;
+    const cap = setTimeout(() => {
+      capped = true;
+      setRetryInfo((cur) => (cur === RETRY_PENDING ? null : cur));
+    }, RETRY_INFO_PENDING_CAP_MS);
     loadRetryInfo(id, { signal: ctl.signal }).then((b) => {
       if (ctl.signal.aborted || liveRetryKey.current !== key) return;
       clearTimeout(cap);
-      setRetryInfo(b ? (b as RetryInfo) : null);
+      const next = b ? (b as RetryInfo) : null;
+      // #912: once the cap has put "Start a new song" up as the primary, a late answer must not
+      // swap "Try this song again" into its place. Any other state (a cooldown) takes the answer.
+      // No per-try limit: a slow but healthy answer before the cap still offers the retry.
+      if (capped) setRetryInfo((cur) => (cur === null ? cur : next));
+      else setRetryInfo(next);
     });
     return () => {
       ctl.abort();
@@ -720,7 +729,7 @@ export function RetryActions({
         <p data-testid="job-retry-cooldown" style={{ margin: '12px 0 0' }}>{RETRY_COOLDOWN_MSG}</p>
       ) : null}
       {info?.action === 'trial_used' ? (
-        <p data-testid="job-retry-trial-used" style={{ margin: '12px 0 0' }}>{info.message ?? retryTrialUsedMessage()}</p>
+        <p data-testid="job-retry-trial-used" style={{ margin: '12px 0 0' }}>{info.message ?? RETRY_TRIAL_USED_FALLBACK_MSG}</p>
       ) : null}
       {info?.action === 'already_retried' ? (
         <p data-testid="job-retry-already" style={{ margin: '12px 0 0' }}>

@@ -191,7 +191,8 @@ test('QA-04 /history with a session cookie reads the library', async () => {
       assert.equal(dom.find('h1').textContent, 'Your song library');
       await dom.unmountAll();
     });
-    assert.deepEqual(w.calls.map((c) => c.url), ['/api/library']);
+    // 27C S3: plus the effective plan, so a paid viewer sees no Free retention note.
+    assert.deepEqual(w.calls.map((c) => c.url), ['/api/library', '/api/entitlements']);
   });
 });
 

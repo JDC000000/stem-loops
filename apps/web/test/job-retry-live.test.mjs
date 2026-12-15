@@ -52,7 +52,11 @@ if (!js.includes(CAP_SRC)) throw new Error(`JobView no longer has "${CAP_SRC}": 
 writeFileSync(join(dir, 'JobView.mjs'), js.replace(CAP_SRC, 'RETRY_INFO_PENDING_CAP_MS = 1_500'));
 
 const React = (await import('react')).default;
-const JobView = (await import(pathToFileURL(join(dir, 'JobView.mjs')).href)).default;
+const JobViewMod = await import(pathToFileURL(join(dir, 'JobView.mjs')).href);
+const JobView = JobViewMod.default;
+// #966 R1: a /retry answer this slow (plus a margin) must still be kept; the app has no per-try
+// limit, this is only how long the test's slow answer takes.
+const TRY_MS = 160;
 
 const ID = '22222222-2222-4222-8222-222222222222';
 const JOB = {
@@ -275,6 +279,38 @@ test('#778: the cap only ends a PENDING wait: a cooldown re-check that hangs kee
     await dom.act(() => sleep(2200)); // past the 1.5 s test cap
     assert.ok(dom.find('[data-testid="job-retry-cooldown"]'), 'the cooldown answer is still shown');
     assert.equal(dom.find('[data-testid="job-retry-pending"]'), null);
+  });
+});
+
+// #912: with no per-try limit a read can still answer after the cap. That late `eligible` must
+// not put "Try this song again" in the place of "Start a new song" (the #778 swap after a 15 s hang).
+test('#912: a late eligible answer after the cap leaves "Start a new song" as the primary', async () => {
+  await withDom(async (dom) => {
+    const held = deferred();
+    const watch = watchStartLinks(dom);
+    await mount(dom, (url) => (url.endsWith('/retry') ? held.promise : res(200, JOB)));
+    assert.ok(await waitFor(dom, '[data-testid="job-retry-pending"]'), 'pending first');
+    const start = await waitFor(dom, '[data-testid="job-failed"] a.jp-primary', 5000);
+    assert.equal(start?.textContent, 'Start a new song', 'the cap put Start a new song up');
+    await dom.act(async () => { held.resolve(res(200, { action: 'eligible', retries_left: 2, charge: 'free', retry_of: null })); await sleep(0); });
+    await dom.act(() => sleep(300));
+    assert.equal(dom.find('[data-testid="job-retry"]'), null, 'no "Try this song again" swapped in after the cap');
+    assert.deepEqual(startLinkIn(dom.find('[data-testid="job-failed"]')).map((a) => a.className), ['jp-primary'], 'Start a new song is still the primary');
+    watch.stop();
+    assert.ok(!watch.seen.includes('jp-back'), 'Start a new song was never moved down to the secondary place');
+  });
+});
+
+test('#966 R1: a /retry slower than the per-try limit but well under the cap still offers "Try this song again"', async () => {
+  await withDom(async (dom) => {
+    const slowMs = TRY_MS + 150;
+    assert.ok(slowMs < JobViewMod.RETRY_INFO_PENDING_CAP_MS / 2);
+    await mount(dom, async (url) => {
+      if (!url.endsWith('/retry')) return res(200, JOB);
+      await sleep(slowMs);
+      return res(200, { action: 'eligible', retries_left: 2, charge: 'free', retry_of: null });
+    });
+    assert.ok(await waitFor(dom, '[data-testid="job-retry"]', 3000), 'a healthy answer after ' + slowMs + ' ms was thrown away');
   });
 });
 

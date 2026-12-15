@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   listedSongs, filterSongs, sortSongs, bpmKey, searchFold, readLastOpened, recordLastOpened, stateChip,
-  LIBRARY_NOTE_SIGNED_IN, LIBRARY_NOTE_SIGNED_OUT, REMAKE_LABEL, AUDIO_EXPIRED, LAST_OPENED_KEY, SORT_LABELS,
+  LIBRARY_NOTE_SIGNED_IN, LIBRARY_NOTE_SIGNED_OUT, libraryRetentionNote, isPaidPlanCode, REMAKE_LABEL, AUDIO_EXPIRED, LAST_OPENED_KEY, SORT_LABELS,
 } from './library.ts';
 
 const NOW = Date.parse('2026-11-15T12:00:00Z');
@@ -51,6 +51,31 @@ test('notes: Free\'s 24 hours stays exact; the paid library names both terms', (
   assert.doesNotMatch(LIBRARY_NOTE_SIGNED_IN + LIBRARY_NOTE_SIGNED_OUT, /on our side|forever|unlimited/i);
   // R1 (#609): no re-make promise. Re-make fails for uploads, a Free user out of songs and dead links.
   assert.doesNotMatch(LIBRARY_NOTE_SIGNED_IN + LIBRARY_NOTE_SIGNED_OUT, /re-?make|any song/i);
+});
+
+// 27C S3 (Jon 2026-12-13): Free keeps today's note exactly; any paid tier sees no note; an
+// unknown plan (loading, failed read, unexpected value) keeps the Free note (safe default).
+test('27C S3: signed in on Free -> the Free note, exactly', () => {
+  assert.equal(libraryRetentionNote(true, 'free'), 'On Free, audio is deleted after 24 hours. Download what you want to keep.');
+  assert.equal(isPaidPlanCode('free'), false);
+});
+for (const paid of ['pro', 'studio']) {
+  test(`27C S3: signed in on ${paid} -> no retention note`, () => {
+    assert.equal(libraryRetentionNote(true, paid), null);
+    assert.equal(isPaidPlanCode(paid), true);
+  });
+}
+for (const [name, unknown] of [
+  ['null (loading)', null], ['undefined (no plan_code)', undefined], ['empty string', ''],
+  ['unexpected code', 'enterprise'], ['wrong case', 'Pro'], ['a number', 1], ['an object', { plan_code: 'pro' }],
+]) {
+  test(`27C S3: signed in, plan unknown (${name}) -> the Free note (safe default)`, () => {
+    assert.equal(libraryRetentionNote(true, unknown), LIBRARY_NOTE_SIGNED_IN);
+    assert.equal(isPaidPlanCode(unknown), false);
+  });
+}
+test('27C S3: signed out -> the signed-out note, whatever the plan', () => {
+  for (const p of ['free', 'pro', 'studio', null]) assert.equal(libraryRetentionNote(false, p), LIBRARY_NOTE_SIGNED_OUT);
 });
 
 // ── demo songs (V3 Slice 0, migration 040) ──

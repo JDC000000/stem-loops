@@ -283,7 +283,7 @@ export type LibraryReadKind = 'loading' | 'ok' | 'signed_out' | 'error';
 /**
  * The plan read (GET /api/entitlements) as /history holds it: `pending` until it answers;
  * `known` with a 2xx body's string `plan_code`; `failed` for a non-2xx answer, a body with no
- * string `plan_code`, or a thrown fetch.
+ * string `plan_code`, a thrown fetch, or no answer within the page's bound (8 s, PR-20 R2).
  */
 export type PlanRead = { kind: 'pending' } | { kind: 'known'; code: string } | { kind: 'failed' };
 

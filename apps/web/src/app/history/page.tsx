@@ -15,6 +15,9 @@ import { mayBeSignedIn } from '@/lib/session-hint';
 import { purgeStemCacheExcept } from '@/lib/play/stem-cache';
 import { playerStemCacheScope } from '@/lib/play/stem-cache-scope';
 
+/** PR-20 R2: how long /history waits for GET /api/entitlements before treating it as failed. */
+const PLAN_READ_BOUND_MS = 8000;
+
 type LibraryState =
   | { kind: 'loading' }
   | { kind: 'ok'; rows: LibraryRow[]; entries: LibraryEntryRow[]; truncated: boolean }
@@ -67,17 +70,29 @@ export default function HistoryPage() {
     // 27C S3: a paid viewer (Pro, Studio) sees no Free retention note. Read alongside the
     // library. PR-20: any failure settles the plan as `failed`, which shows the Free note (the
     // safe copy; historyRetentionNote). Never rejects.
+    // PR-20 R2 (Fable R1 finding 2): the pending window is bounded. A plan read that has not
+    // answered within PLAN_READ_BOUND_MS is a failed one (the Free note), so a Free viewer is
+    // never left without the 24 h warning for as long as the read hangs. The FIRST settle wins:
+    // a late paid answer does not remove a note already shown (no flash the other way).
+    const settlePlan = (next: PlanRead) => setPlan((p) => (p.kind === 'pending' ? next : p));
+    const planBound = setTimeout(() => settlePlan({ kind: 'failed' }), PLAN_READ_BOUND_MS);
     (async () => {
       try {
         const res = await fetch('/api/entitlements', { cache: 'no-store', signal: ac.signal });
         const body = res.ok ? ((await res.json()) as { plan_code?: unknown } | null) : null;
         if (ac.signal.aborted) return;
-        setPlan(typeof body?.plan_code === 'string' ? { kind: 'known', code: body.plan_code } : { kind: 'failed' });
+        clearTimeout(planBound);
+        settlePlan(typeof body?.plan_code === 'string' ? { kind: 'known', code: body.plan_code } : { kind: 'failed' });
       } catch {
-        if (!ac.signal.aborted) setPlan({ kind: 'failed' });
+        if (ac.signal.aborted) return;
+        clearTimeout(planBound);
+        settlePlan({ kind: 'failed' });
       }
     })();
-    return () => ac.abort();
+    return () => {
+      clearTimeout(planBound);
+      ac.abort();
+    };
   }, []);
 
   const signedIn = lib.kind === 'ok';

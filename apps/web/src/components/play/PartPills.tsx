@@ -38,6 +38,9 @@ export interface PartPillsProps {
    * height; the screen passes false while that line has text ("Looping …",
    * "Loop off"). Landscape phones never draw it (PartPills.module.css): the
    * section strip's hint and "+N more" cue sit under the pills there.
+   * hintRoom (and the landscape CSS) only decide whether the line is DRAWN: a
+   * tap still marks it seen when it is not (27C N3), so a part tapped in
+   * landscape does not bring the hint back after rotating to portrait.
    */
   readonly hintRoom?: boolean;
 }
@@ -89,6 +92,8 @@ export function PartPills({ stems, onGain, onMute, onSolo, reasonId = null, hint
   const shown = pillStems(stems);
   const anySolo = shown.some((s) => s.availability === 'ready' && s.soloed);
   const showHint = !hintSeen && hintRoom && shown.some((s) => s.availability === 'ready');
+  // The first tap on a part, whether or not the hint is drawn (hintRoom false,
+  // or a landscape phone, where PartPills.module.css hides it): 27C N3.
   const tapped = (s: StemState) => {
     if (hintSeen || s.availability !== 'ready') return;
     setHintSeen(true);

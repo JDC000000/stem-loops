@@ -1374,8 +1374,8 @@ export const REFUND_NEVER_SUCCEEDS: ReadonlySet<string> = new Set([
 ]);
 
 /** The QA-53 per-call budget check (STRIPE_CALL_WORST_MS, StripeDeadlineError),
- *  shared by the QA-72 paths. */
-function _budget(deadlineMs: number): (step: string) => void {
+ *  shared by the QA-72 paths. Exported for its boundary tests only (#797). */
+export function _budget(deadlineMs: number): (step: string) => void {
   return (step) => {
     if (Date.now() + STRIPE_CALL_WORST_MS > deadlineMs) throw new StripeDeadlineError(step);
   };

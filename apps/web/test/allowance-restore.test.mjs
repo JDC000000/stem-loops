@@ -298,3 +298,143 @@ for (const plan of ['pro', 'studio']) {
     assert.equal(await jobsUsed(uid), 21);
   });
 }
+
+// ── #915 (migration 048): the plan at debit time is recorded on the row ─────────────────────
+
+/** A fake client that answers the first INSERT with `first` and any later INSERT with `later`. */
+function planFake(first, later = () => ({ rows: [], rowCount: 1 })) {
+  const log = [];
+  let inserts = 0;
+  return {
+    log,
+    query: async (text, params) => {
+      log.push({ text: text.trim(), params });
+      if (/^INSERT INTO public\.job_allowance_debits/.test(text.trim())) return (inserts++ === 0 ? first : later)();
+      return { rows: [], rowCount: 0 };
+    },
+  };
+}
+const undefinedColumn = (col) =>
+  Object.assign(new Error(`column "${col}" of relation "job_allowance_debits" does not exist`), { code: '42703' });
+
+test('#915 recordAllowanceDebit: one INSERT that names plan_code, copied from the same entitlements row as the period', async () => {
+  const c = planFake(() => ({ rows: [], rowCount: 1 }));
+  assert.equal(await rate.recordAllowanceDebit(c, 'u1', 'j1', { trialSong: false }), true);
+  assert.deepEqual(c.log.map((q) => q.text.split(/\s+/).slice(0, 3).join(' ')), [
+    'SAVEPOINT job_allowance_debit', 'INSERT INTO public.job_allowance_debits', 'RELEASE SAVEPOINT job_allowance_debit',
+  ]);
+  assert.equal(c.log[1].text, rate.ALLOWANCE_DEBIT_SQL);
+  assert.deepEqual(c.log[1].params, ['j1', 'u1', false]);
+  assert.match(rate.ALLOWANCE_DEBIT_SQL, /\(job_id, user_id, allowance_period_start, trial_song, plan_code\)/);
+  assert.match(rate.ALLOWANCE_DEBIT_SQL, /\$3::boolean,\s*\(SELECT plan_code FROM public\.entitlements WHERE user_id = \$2::uuid\)\s*\)/);
+  assert.doesNotMatch(rate.ALLOWANCE_DEBIT_SQL_PRE_048, /plan_code/);
+});
+
+test('#915 recordAllowanceDebit: 048 not applied (42703 naming plan_code) -> rolled back, pre-048 row written, released, true', async () => {
+  const c = planFake(() => { throw undefinedColumn('plan_code'); });
+  assert.equal(await rate.recordAllowanceDebit(c, 'u1', 'j1', { trialSong: true }), true);
+  assert.deepEqual(c.log.map((q) => q.text), [
+    'SAVEPOINT job_allowance_debit',
+    rate.ALLOWANCE_DEBIT_SQL,
+    'ROLLBACK TO SAVEPOINT job_allowance_debit',
+    rate.ALLOWANCE_DEBIT_SQL_PRE_048,
+    'RELEASE SAVEPOINT job_allowance_debit',
+  ]);
+  assert.deepEqual(c.log[3].params, ['j1', 'u1', true]);
+});
+
+test('#915 recordAllowanceDebit: any OTHER missing column (42703) is raised, no fallback, not released', async () => {
+  const c = planFake(() => { throw undefinedColumn('trial_song'); });
+  await assert.rejects(rate.recordAllowanceDebit(c, 'u1', 'j1', { trialSong: false }), /trial_song/);
+  assert.deepEqual(c.log.map((q) => q.text.split(/\s+/)[0]), ['SAVEPOINT', 'INSERT']);
+});
+
+test('#915 recordAllowanceDebit: 048 missing AND 042 missing (pre-048 INSERT gets 42P01) -> rolled back, false', async () => {
+  const c = planFake(
+    () => { throw undefinedColumn('plan_code'); },
+    () => { throw Object.assign(new Error('relation "public.job_allowance_debits" does not exist'), { code: '42P01' }); },
+  );
+  assert.equal(await rate.recordAllowanceDebit(c, 'u1', 'j1', { trialSong: false }), false);
+  assert.equal(c.log.at(-1).text, 'ROLLBACK TO SAVEPOINT job_allowance_debit');
+  assert.ok(!c.log.some((q) => q.text.startsWith('RELEASE')));
+});
+
+test('#915 isMissingPlanCodeColumn: only 42703 whose message names plan_code', () => {
+  assert.equal(rate.isMissingPlanCodeColumn(undefinedColumn('plan_code')), true);
+  assert.equal(rate.isMissingPlanCodeColumn(undefinedColumn('plan_codes')), false);
+  assert.equal(rate.isMissingPlanCodeColumn(undefinedColumn('allowance_period_start')), false);
+  assert.equal(rate.isMissingPlanCodeColumn(Object.assign(new Error('plan_code'), { code: '42P01' })), false);
+  assert.equal(rate.isMissingPlanCodeColumn({ code: '42703' }), false);
+  assert.equal(rate.isMissingPlanCodeColumn(null), false);
+});
+
+/** A signed-in link job with its debit, inside an open transaction on `c` (caller commits / rolls back). */
+async function debitIn(c, uid, trial = false) {
+  const jid = randomUUID();
+  await c.query(
+    `INSERT INTO jobs (id, youtube_url, requested_stems, loop_length_bars, status, client_ip_hash, client_fingerprint, user_id)
+     VALUES ($1, 'https://youtu.be/dQw4w9WgXcQ', ARRAY['drums'], 4, 'queued', 'qa64-web', '', $2)`,
+    [jid, uid],
+  );
+  await rate.rollPeriodIfStale(c, uid);
+  await rate.bumpJobsUsed(c, uid);
+  assert.equal(await rate.recordAllowanceDebit(c, uid, jid, { trialSong: trial }), true);
+  return jid;
+}
+async function planUser(plan) {
+  const uid = randomUUID();
+  await pool.query('INSERT INTO auth.users (id, email) VALUES ($1, $2)', [uid, `${EMAIL_PREFIX}${uid.slice(0, 8)}@example.test`]);
+  if (plan) await pool.query('UPDATE public.entitlements SET plan_code = $2 WHERE user_id = $1', [uid, plan]);
+  else await pool.query('DELETE FROM public.entitlements WHERE user_id = $1', [uid]);
+  return uid;
+}
+const planOf = async (jid) =>
+  (await pool.query('SELECT plan_code FROM public.job_allowance_debits WHERE job_id = $1', [jid])).rows.map((r) => r.plan_code);
+
+test('DB #915: the debit row records the plan at debit time, and keeps it after the plan changes', { skip }, async () => {
+  const { db } = await import(dbStub);
+  for (const plan of ['free', 'pro', 'studio']) {
+    const uid = await planUser(plan);
+    const jid = await db.tx((c) => debitIn(c, uid));
+    assert.deepEqual(await planOf(jid), [plan], plan);
+    // A cancel / pause rewrites entitlements.plan_code in place (the reason for 048): the debit keeps its plan.
+    await pool.query(`UPDATE public.entitlements SET plan_code = 'free' WHERE user_id = $1`, [uid]);
+    assert.deepEqual(await planOf(jid), [plan], `${plan} after cancel`);
+  }
+});
+
+test('DB #915: no entitlements row -> plan_code NULL (the KPI says "unknown")', { skip }, async () => {
+  const { db } = await import(dbStub);
+  const uid = await planUser(null);
+  const jid = randomUUID();
+  await db.tx(async (c) => {
+    await c.query(
+      `INSERT INTO jobs (id, youtube_url, requested_stems, loop_length_bars, status, client_ip_hash, client_fingerprint, user_id)
+       VALUES ($1, 'https://youtu.be/dQw4w9WgXcQ', ARRAY['drums'], 4, 'queued', 'qa64-web', '', $2)`,
+      [jid, uid],
+    );
+    assert.equal(await rate.recordAllowanceDebit(c, uid, jid, { trialSong: true }), true);
+  });
+  assert.deepEqual(await planOf(jid), [null]);
+});
+
+test('DB #915: migration 048 absent (column dropped inside a rolled-back tx) -> the pre-048 row is written, the job tx goes on', { skip }, async () => {
+  const uid = await planUser('pro');
+  const c = await pool.connect();
+  try {
+    await c.query('BEGIN');
+    await c.query(`SET LOCAL lock_timeout = '10s'`);
+    await c.query('ALTER TABLE public.job_allowance_debits DROP COLUMN plan_code');
+    const jid = await debitIn(c, uid, true);
+    const r = await c.query('SELECT user_id, trial_song, allowance_period_start IS NOT NULL AS has_period FROM public.job_allowance_debits WHERE job_id = $1', [jid]);
+    assert.deepEqual(r.rows, [{ user_id: uid, trial_song: true, has_period: true }]);
+    // The tx is still usable after the savepoint rollback (the jobs INSERT and the debit both stand).
+    assert.equal((await c.query('SELECT count(*)::int AS n FROM jobs WHERE id = $1', [jid])).rows[0].n, 1);
+  } finally {
+    await c.query('ROLLBACK');
+    c.release();
+  }
+  const cols = await pool.query(
+    `SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'job_allowance_debits' AND column_name = 'plan_code'`);
+  assert.equal(cols.rowCount, 1, 'the rollback restored the column');
+});

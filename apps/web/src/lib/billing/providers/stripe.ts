@@ -634,9 +634,7 @@ export class StripeProvider implements BillingProvider {
       ...STRIPE_WEBHOOK_READ_OPTIONS,
       idempotencyKey: `account-delete-${what}-${id}-${randomUUID()}`,
     });
-    const budget = (step: string) => {
-      if (Date.now() + STRIPE_CALL_WORST_MS > deadlineMs) throw new StripeDeadlineError(step);
-    };
+    const budget = _budget(deadlineMs); // #797: the one tested copy of the check
     const result: AccountDeletionCancelResult = { cancelled: [], alreadyOver: [], voidedInvoices: [] };
     const subs = new Map<string, _SubForDeletion>();
 

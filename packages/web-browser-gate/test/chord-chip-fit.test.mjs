@@ -692,7 +692,29 @@ function inkPlan(arg) {
   for (const id of unreachable) st.done.add(id);
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   for (const it of items) for (const ch of it.chars) { x0 = Math.min(x0, ch.x); y0 = Math.min(y0, ch.y); x1 = Math.max(x1, ch.x + ch.w); y1 = Math.max(y1, ch.y + ch.h); }
-  return { items, unreachable, ...summary(), sx: scrollX, sy: scrollY, union: items.length ? { x0, y0, x1, y1 } : null };
+  // #976: when a window has no character box, say why the next time it happens.
+  const connected = st.batch.filter((c) => c.isConnected).length;
+  const tlDisplay = tl ? getComputedStyle(tl).display : 'no timeline';
+  return { items, unreachable, ...summary(), sx: scrollX, sy: scrollY, union: items.length ? { x0, y0, x1, y1 } : null, connected, tlDisplay };
+}
+
+// In the page. Puts the chips of the last batch back in the to-do set, waits two
+// frames and re-reads the chip list (the nodes may have been replaced), so the
+// next inkPlan brings the same window back and measures it again. #976: on main,
+// one window held every remaining chip of a pass with no character box at all
+// (strip detached or not displayed for a moment; cause not identified).
+// `done` and the seeds are ids, so re-reading the nodes keeps termination as is.
+async function inkRetry(ids) {
+  const st = window.__ink;
+  for (const id of ids) st.done.delete(id);
+  st.batch = [];
+  await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+  const tl = document.querySelector('[data-testid="chord-timeline"]');
+  st.order = tl ? [...tl.querySelectorAll('[data-testid^="chord-chip-"]')].filter((c) => c.textContent) : [];
+  st.first = 0;
+  // A gate must not read "strip not there" as "nothing to check": tell the caller.
+  const have = new Set(st.order.map((c) => c.dataset.testid));
+  return { missing: ids.filter((id) => !have.has(id)).length, timeline: !!tl };
 }
 
 // In the page. Switch the text paint off on exactly the chips of the last batch
@@ -753,13 +775,16 @@ async function inkCheck(page, helper, cdp, skipIds, maxBatches, ctx) {
   const findings = [];
   let batches = 0;
   let last = null;
+  // #976: a window with chips but no measurable character box is measured once
+  // more (same window, two frames later) before it counts as a finding.
+  let retriedLast = false;
   await page.evaluate(inkPlan, { reset: true });
   for (;;) {
     const plan = await page.evaluate(inkPlan, { skipIds, maxBatches });
     last = plan;
     for (const id of plan.unreachable ?? []) findings.push(`${id} could not be brought fully into view to be looked at @ ${ctx}`);
     if (!plan.items.length) {
-      if (plan.unreachable?.length) continue; // progressed (the target is now done); look for the next
+      if (plan.unreachable?.length) { retriedLast = false; continue; } // progressed (the target is now done); look for the next
       break;
     }
     batches++;
@@ -774,9 +799,25 @@ async function inkCheck(page, helper, cdp, skipIds, maxBatches, ctx) {
     // here is `instant`, or the rects read below belong to a frame that has passed.)
     const clip = { x: cx + plan.sx, y: cy + plan.sy, width: Math.max(1, cw), height: Math.max(1, ch) };
     if (![clip.x, clip.y, clip.width, clip.height].every(Number.isFinite)) {
-      findings.push(`no usable capture rectangle for a window of ${plan.items.length} chip(s): ${JSON.stringify(plan.union)} @ ${ctx}`);
+      if (!retriedLast) {
+        retriedLast = true;
+        batches--;
+        const ids = plan.items.map((it) => it.id);
+        const rr = await page.evaluate(inkRetry, ids);
+        if (rr.missing) {
+          findings.push(`${rr.missing} of ${ids.length} chip(s) of an empty window are not in the timeline two frames later (timeline ${rr.timeline ? 'present' : 'absent'}) @ ${ctx}`);
+          break;
+        }
+        continue;
+      }
+      retriedLast = false;
+      findings.push(
+        `no usable capture rectangle for a window of ${plan.items.length} chip(s), after one re-measure: ${JSON.stringify(plan.union)} ` +
+          `(${plan.connected} of the window's chips still in the document, timeline display ${plan.tlDisplay}) @ ${ctx}`,
+      );
       continue;
     }
+    retriedLast = false;
     const a = await shot(cdp, clip);
     await page.evaluate(inkHide, { on: true, css: HIDE_TEXT_CSS });
     const b = await shot(cdp, clip);
@@ -1095,6 +1136,76 @@ for (const width of VIEWPORTS) {
     });
   }
 }
+
+// #976: the re-measure path of inkCheck on a small static page, so CI runs it.
+// Six text chips start at font-size 0 (every character box is empty, as on main).
+// `mode` says what happens when inkRetry puts the window back (the first delete on
+// the done set): 'restore' gives the chips their size on the next frame;
+// 'remount' replaces every chip by a sized copy on the next frame; 'never' keeps
+// them empty; 'vanish' removes the whole timeline on the next frame. Chip 3 is transparent, so a window that is really pixel-checked
+// after the re-measure reports exactly that chip.
+async function inkRetryFixture(mode) {
+  const page = await browser.newPage({ viewport: { width: 820, height: 400 } });
+  const helper = await browser.newPage();
+  try {
+    const chips = Array.from({ length: 6 }, (_, i) =>
+      `<button data-testid="chord-chip-${i}" style="font-size:0;font-family:sans-serif;padding:4px 8px;margin:4px;border:1px solid #888;background:#fff;color:${i === 3 ? 'transparent' : '#000'}">C${i}maj7</button>`,
+    ).join('');
+    await page.setContent(`<!doctype html><body style="margin:0"><div data-testid="chord-timeline" style="display:flex;padding:20px">${chips}</div></body>`);
+    await page.evaluate((m) => {
+      const size = () => { for (const c of document.querySelectorAll('[data-testid^="chord-chip-"]')) c.style.fontSize = '16px'; };
+      const vanish = () => document.querySelector('[data-testid="chord-timeline"]').remove();
+      const remount = () => { for (const c of [...document.querySelectorAll('[data-testid^="chord-chip-"]')]) { const n = c.cloneNode(true); n.style.fontSize = '16px'; c.replaceWith(n); } };
+      let ink = null;
+      Object.defineProperty(window, '__ink', {
+        configurable: true,
+        get: () => ink,
+        set: (v) => {
+          ink = v;
+          if (!v || m === 'never') return;
+          const del = v.done.delete.bind(v.done);
+          let fired = false;
+          v.done.delete = (id) => {
+            if (!fired) { fired = true; requestAnimationFrame(m === 'remount' ? remount : m === 'vanish' ? vanish : size); }
+            return del(id);
+          };
+        },
+      });
+    }, mode);
+    const cdp = await page.context().newCDPSession(page);
+    return await inkCheck(page, helper, cdp, [], null, `fixture ${mode}`);
+  } finally {
+    await page.close();
+    await helper.close();
+  }
+}
+
+for (const mode of ['restore', 'remount']) {
+  test(`ink check re-measures an empty window once and then looks at its pixels (${mode}, #976)`, { timeout: 60_000 }, async () => {
+    assert.ok(browser, 'setup test did not run or failed');
+    const r = await inkRetryFixture(mode);
+    assert.equal(r.total, 6);
+    assert.equal(r.checked, 6, `every chip is looked at: ${JSON.stringify(r)}`);
+    assert.equal(r.batches, 1, 'the re-measured window counts once');
+    // one finding per character of the transparent chip, and nothing else
+    assert.equal(r.findings.length, 'C3maj7'.length, `only the transparent chip is a finding: ${r.findings.join(' | ')}`);
+    for (const f of r.findings) assert.match(f, new RegExp(`^chord-chip-3 "C3maj7" character '.' paints no pixels where its box is .* @ fixture ${mode}$`));
+  });
+}
+
+test('ink check still reports a window that stays empty after the re-measure (#976)', { timeout: 60_000 }, async () => {
+  assert.ok(browser, 'setup test did not run or failed');
+  const r = await inkRetryFixture('never');
+  assert.equal(r.findings.length, 1, r.findings.join(' | '));
+  assert.match(r.findings[0], /^no usable capture rectangle for a window of 6 chip\(s\), after one re-measure: .*\(6 of the window's chips still in the document, timeline display flex\) @ fixture never$/);
+});
+
+test('ink check reports a window whose chips are gone after the re-measure wait (#976)', { timeout: 60_000 }, async () => {
+  assert.ok(browser, 'setup test did not run or failed');
+  const r = await inkRetryFixture('vanish');
+  assert.equal(r.findings.length, 1, r.findings.join(' | '));
+  assert.match(r.findings[0], /^6 of 6 chip\(s\) of an empty window are not in the timeline two frames later \(timeline absent\) @ fixture vanish$/);
+});
 
 test('teardown', async () => {
   if (browser) await browser.close();

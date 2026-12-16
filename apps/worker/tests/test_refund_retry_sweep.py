@@ -1206,7 +1206,7 @@ def _ordered_sweep(monkeypatch, kind, pool, served, clock):
 @pytest.mark.parametrize("extra", [-50, -1, 0, 1, 3 * 350])  # failing jobs: the bound + extra
 @pytest.mark.parametrize("kind", ["refund", "allowance"])
 def test_902_scaled_down_repro_at_the_bound_the_older_healthy_job_is_still_retried(
-    monkeypatch, captured, clock, kind, extra, gap
+    monkeypatch, captured, capsys, clock, kind, extra, gap
 ):
     """#902 (Fable R2 N1), scaled down: a report window of 10 minutes, LIMIT 50, so the bound is
     50 x (sweeps per window) keys (500 at a sweep a minute, 350 at one per 90 s). N failing
@@ -1239,6 +1239,8 @@ def test_902_scaled_down_repro_at_the_bound_the_older_healthy_job_is_still_retri
 
     assert served == [start + gap * (n_failing // limit)]  # retried once, then gone
     assert set(reports) - {"<overflow>"} == set(failing)
+    overflow_events = [e["event"] for e in _events(capsys) if "every batch was full" in e["detail"]]
+    assert overflow_events == [f"reaper_{kind}_retry_error"] * len(reports.get("<overflow>", []))
     for key, times in reports.items():
         assert all(b - a >= window for a, b in zip(times, times[1:], strict=False)), key
     if n_failing <= bound - limit:
@@ -1357,6 +1359,13 @@ def test_902_the_cap_is_checked_against_the_configured_interval(capsys, interval
             "bound": bound,
             "cap": 100_000,
         }
+
+
+def test_902_a_bound_equal_to_the_cap_is_refused(monkeypatch, capsys):
+    monkeypatch.setattr(reaper, "REPORTED_MAX_KEYS", 72_052)  # the bound at 60 s
+    assert reaper._check_report_cap("60") is False
+    monkeypatch.setattr(reaper, "REPORTED_MAX_KEYS", 72_053)
+    assert reaper._check_report_cap("60") is True
 
 
 @pytest.mark.parametrize("interval, logged", [("43", True), ("60", False), (None, False)])

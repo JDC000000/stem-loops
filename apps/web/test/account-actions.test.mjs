@@ -23,6 +23,7 @@ import { SAME_ORIGIN_URL, SAME_ORIGIN_IMPORT_RE, sameOriginHeaders } from './hel
 import { compile, navigationStub, authStub, toMarkup } from './helpers/render-chrome.mjs';
 import { renderPage } from './helpers/render-landing-page.mjs';
 import { withDom, setNativeValue } from './helpers/dom.mjs';
+import { buildModuleGraph } from './helpers/module-graph.mjs';
 
 const WEB = join(dirname(fileURLToPath(import.meta.url)), '..');
 const ROUTE_SRC = join(WEB, 'src/app/api/auth/signout/route.ts');
@@ -841,8 +842,314 @@ test('forgetLocalUserState (#934): steps stay independent of the sessionStorage 
 test('forget-local-state (#934): the duplicated mixer-memory prefix equals Mixer.tsx mixerMemoryKey up to the version', () => {
   const read = (f) => readFileSync(join(WEB, f), 'utf8');
   const mixer = read('src/components/play/Mixer.tsx').match(/export const mixerMemoryKey = \(jobId: string\) => `([^`$]+)\$\{MIXER_MEMORY_VERSION\}\.\$\{jobId\}`/)?.[1];
-  const dup = read('src/lib/forget-local-state.ts').match(/export const MIXER_MEMORY_KEY_PREFIX = '([^']+)'/)?.[1];
+  // #945: the prefix moved to lib/auth/sign-out-tabs.ts (the other-tab listener needs it without the
+  // forget-local-state imports); forget-local-state re-exports it.
+  const dup = read('src/lib/auth/sign-out-tabs.ts').match(/export const MIXER_MEMORY_KEY_PREFIX = '([^']+)'/)?.[1];
+  assert.match(read('src/lib/forget-local-state.ts'), /^export \{ MIXER_MEMORY_KEY_PREFIX, clearMixerMemory \} from '@\/lib\/auth\/sign-out-tabs';$/m);
   assert.ok(mixer && dup, 'a constant moved: update this pin');
   assert.equal(dup, mixer);
   assert.equal(dup, 'sl.play.mixer.');
+});
+
+// ── 5. #945: two sign-out paths, and the other open tabs ─────────────────────────────────────
+//
+// Jon (2026-12-14): an INVOLUNTARY sign-out (supabase-js SIGNED_OUT from a dead session, on /login)
+// keeps device-only data (custom part names, unsent buffered chord edits in every bucket) and still
+// clears the account-linked state. The Sign out button (and account delete) keeps the full clear.
+// Both tell the other open tabs to clear their `sl.play.mixer.*` sessionStorage
+// (lib/auth/sign-out-tabs.ts). Every key below is built from the constant in its source file.
+
+const src945 = (f) => readFileSync(join(WEB, 'src', f), 'utf8');
+const constOf = (f, name) => {
+  const v = src945(f).match(new RegExp(`(?:^|\\n)(?:export )?const ${name} = '([^']+)'`))?.[1];
+  assert.ok(v, `${name} moved out of ${f}: update this test`);
+  return v;
+};
+const PENDING_LINK_945 = constOf('lib/pending-link.ts', 'PENDING_LINK_KEY');
+const IN_FLIGHT_945 = constOf('lib/pending-link.ts', 'IN_FLIGHT_PREFIX');
+assert.match(src945('lib/pending-link.ts'), /export const CLAIM_KEY = `\$\{PENDING_LINK_KEY\}\.claim`;/);
+const CLAIM_945 = `${PENDING_LINK_945}.claim`;
+const [SPEED_945, TRANSPOSE_945] = [...(src945('lib/forget-local-state.ts').match(/PER_JOB_PLAY_KEY_PREFIXES = \[([^\]]*)\]/)?.[1] ?? '').matchAll(/'([^']+)'/g)].map((m) => m[1]);
+const HISTORY_945 = constOf('lib/history.ts', 'HISTORY_KEY');
+const LAST_OPENED_945 = constOf('lib/library.ts', 'LAST_OPENED_KEY');
+const BUFFER_945 = constOf('chord/edit-collector.ts', 'BUFFER_KEY_PREFIX');
+const ANON_945 = constOf('chord/edit-collector.ts', 'ANON_USER_ID');
+const PART_NAMES_945 = constOf('lib/play/part-names.ts', 'PART_NAMES_KEY_PREFIX');
+const MIXER_945 = constOf('lib/auth/sign-out-tabs.ts', 'MIXER_MEMORY_KEY_PREFIX');
+const CHANNEL_945 = constOf('lib/auth/sign-out-tabs.ts', 'SIGN_OUT_CHANNEL');
+const PING_KEY_945 = constOf('lib/auth/sign-out-tabs.ts', 'SIGN_OUT_STORAGE_KEY');
+const MESSAGE_945 = constOf('lib/auth/sign-out-tabs.ts', 'CLEAR_MIXER_MEMORY_MESSAGE');
+
+/** Cleared by every sign-out (localStorage). */
+const ACCOUNT_LINKED_945 = [
+  [PENDING_LINK_945, '{}'],
+  [`${IN_FLIGHT_945}https://www.youtube.com/watch?v=aaaaaaaaaaa`, '1700000000000'],
+  [CLAIM_945, 'tok@1700000000000'],
+  [`${SPEED_945}job-a`, '0.75'],
+  [`${TRANSPOSE_945}job-a`, '2'],
+  [HISTORY_945, '[{"id":"x","at":1}]'],
+  [LAST_OPENED_945, '{"job-a":1}'],
+];
+/** Device-only (localStorage): cleared by the Sign out button, kept by an involuntary sign-out. */
+const DEVICE_ONLY_945 = [
+  [BUFFER_945, '[{"legacy":1}]'], // the pre-M3 single-key bucket
+  [`${BUFFER_945}:u1`, '[{"x":1}]'],
+  [`${BUFFER_945}:${ANON_945}`, '[{"y":1}]'],
+  [`${PART_NAMES_945}job-a`, '{"0":"Verse"}'],
+  [`${PART_NAMES_945}job-b`, '{"12000":"Solo"}'],
+];
+/** sessionStorage: this tab's mixer memory goes on every sign-out. */
+const MIXER_945_KEYS = [[`${MIXER_945}v1.job-a`, '{}'], [`${MIXER_945}v0.job-b`, '{}']];
+const SESSION_BYSTANDERS_945 = MIXER_BYSTANDERS_934;
+
+function fakeChannels({ ctorThrows = false, postThrows = false } = {}) {
+  const log = { created: [], posts: [] };
+  class FakeChannel {
+    constructor(name) {
+      if (ctorThrows) throw new Error('no channel');
+      this.name = name;
+      this.onmessage = null;
+      this.closed = false;
+      log.created.push(this);
+    }
+    postMessage(m) {
+      if (postThrows) throw new Error('post failed');
+      log.posts.push([this.name, m, this.closed]);
+    }
+    close() { this.closed = true; }
+  }
+  return { log, FakeChannel };
+}
+
+/** A storage map that records setItem/removeItem in order (the storage-event fallback). */
+const recordingStorage = (entries, overrides = {}) => {
+  const st = mapStorage(entries, overrides);
+  st.calls = [];
+  const set = st.setItem;
+  const remove = st.removeItem;
+  st.setItem = (k, v) => { st.calls.push(['set', k, v]); return set(k, v); };
+  st.removeItem = (k) => { st.calls.push(['remove', k]); return remove(k); };
+  return st;
+};
+
+let forgetMod945;
+async function forgetModule() {
+  forgetMod945 ??= await import(buildModuleGraph({ name: 'forget-945', entries: ['lib/forget-local-state.ts'] }).url('lib/forget-local-state.ts'));
+  return forgetMod945;
+}
+let tabsMod945;
+async function tabsModule() {
+  tabsMod945 ??= await import(buildModuleGraph({ name: 'tabs-945', entries: ['lib/auth/sign-out-tabs.ts'] }).url('lib/auth/sign-out-tabs.ts'));
+  return tabsMod945;
+}
+
+const PATHS_945 = [
+  ['forgetLocalUserState', 'Sign out button / account delete', false],
+  ['forgetAccountStateOnInvoluntarySignOut', 'involuntary SIGNED_OUT', true],
+];
+
+async function runPath945(fn, win) {
+  const mod = await forgetModule();
+  const prev = globalThis.window;
+  globalThis.window = win;
+  try {
+    assert.equal(mod[fn](), undefined, 'a return value could read as preventDefault');
+  } finally {
+    if (prev === undefined) delete globalThis.window; else globalThis.window = prev;
+  }
+}
+
+test('#945: the key lists are read from source and the two classes do not overlap', () => {
+  assert.ok(SPEED_945 && TRANSPOSE_945, 'PER_JOB_PLAY_KEY_PREFIXES moved');
+  const a = ACCOUNT_LINKED_945.map(([k]) => k);
+  const d = DEVICE_ONLY_945.map(([k]) => k);
+  assert.deepEqual(a.filter((k) => d.includes(k)), []);
+  for (const [k] of [...ACCOUNT_LINKED_945, ...DEVICE_ONLY_945]) {
+    assert.ok(!BYSTANDERS_801.some(([b]) => b === k), `${k} is also a bystander`);
+  }
+});
+
+for (const [fn, label, keepsDeviceOnly] of PATHS_945) {
+  test(`#945 ${fn} (${label}): key by key, what it clears and what it keeps; this tab's mixer memory goes; the other tabs are told`, async () => {
+    for (const order of ['first', 'last']) {
+      const ours = [...ACCOUNT_LINKED_945, ...DEVICE_ONLY_945];
+      const localStorage = mapStorage(order === 'first' ? [...ours, ...BYSTANDERS_801] : [...BYSTANDERS_801, ...ours]);
+      const sessionStorage = mapStorage(order === 'first' ? [...MIXER_945_KEYS, ...SESSION_BYSTANDERS_945] : [...SESSION_BYSTANDERS_945, ...MIXER_945_KEYS]);
+      const { log, FakeChannel } = fakeChannels();
+      await runPath945(fn, { localStorage, sessionStorage, BroadcastChannel: FakeChannel });
+      for (const [k] of ACCOUNT_LINKED_945) assert.equal(localStorage.store.has(k), false, `${fn}: account-linked ${k} survived`);
+      for (const [k, v] of DEVICE_ONLY_945) {
+        assert.equal(localStorage.store.get(k), keepsDeviceOnly ? v : undefined, `${fn}: device-only ${k} ${keepsDeviceOnly ? 'was lost' : 'survived'}`);
+      }
+      for (const [k, v] of BYSTANDERS_801) assert.equal(localStorage.store.get(k), v, `${fn}: bystander ${k} was touched`);
+      assert.deepEqual([...localStorage.store.keys()].sort(), [...(keepsDeviceOnly ? DEVICE_ONLY_945 : []), ...BYSTANDERS_801].map(([k]) => k).sort(), `${fn}: exact localStorage after`);
+      assert.deepEqual([...sessionStorage.store.keys()].sort(), SESSION_BYSTANDERS_945.map(([k]) => k).sort(), `${fn}: exact sessionStorage after`);
+      assert.deepEqual(log.posts, [[CHANNEL_945, MESSAGE_945, false]], `${fn}: one broadcast, on the sign-out channel`);
+      assert.equal(log.created.length, 1);
+      assert.equal(log.created[0].closed, true, `${fn}: the sending channel was left open`);
+    }
+  });
+
+  test(`#945 ${fn}: with no BroadcastChannel the other tabs are told through a localStorage storage event (set, then removed)`, async () => {
+    for (const BroadcastChannel of [undefined, fakeChannels({ ctorThrows: true }).FakeChannel, fakeChannels({ postThrows: true }).FakeChannel]) {
+      const localStorage = recordingStorage([...BYSTANDERS_801]);
+      const sessionStorage = mapStorage(MIXER_945_KEYS);
+      await runPath945(fn, { localStorage, sessionStorage, ...(BroadcastChannel ? { BroadcastChannel } : {}) });
+      const ping = localStorage.calls.filter(([, k]) => k === PING_KEY_945);
+      assert.equal(ping.length, 2, `${fn}: the storage ping was not written and removed`);
+      assert.equal(ping[0][0], 'set');
+      assert.match(ping[0][2], /^\d+:0\.\d+|^\d+:\d/, 'the ping value must change every time (a same-value set fires no event)');
+      assert.deepEqual(ping[1], ['remove', PING_KEY_945]);
+      assert.equal(localStorage.store.has(PING_KEY_945), false, 'the ping key lingered');
+      assert.equal(sessionStorage.store.size, 0);
+    }
+  });
+
+  test(`#945 ${fn}: one throwing key does not stop the other steps; blocked storage is non-fatal and the broadcast still goes`, async () => {
+    // removeItem throws for the history key only: every other account-linked key still clears.
+    const localStorage = mapStorage([...ACCOUNT_LINKED_945, ...DEVICE_ONLY_945, ...BYSTANDERS_801]);
+    const remove = localStorage.removeItem;
+    localStorage.removeItem = (k) => { if (k === HISTORY_945) throw new Error('blocked'); return remove(k); };
+    const sessionStorage = mapStorage([...MIXER_945_KEYS, ...SESSION_BYSTANDERS_945]);
+    const { log, FakeChannel } = fakeChannels();
+    await runPath945(fn, { localStorage, sessionStorage, BroadcastChannel: FakeChannel });
+    for (const [k] of ACCOUNT_LINKED_945) assert.equal(localStorage.store.has(k), k === HISTORY_945, `${fn}: ${k}`);
+    for (const [k] of DEVICE_ONLY_945) assert.equal(localStorage.store.has(k), keepsDeviceOnly, `${fn}: ${k}`);
+    assert.deepEqual([...sessionStorage.store.keys()].sort(), SESSION_BYSTANDERS_945.map(([k]) => k).sort());
+    assert.equal(log.posts.length, 1);
+    // Both storages blocked: nothing throws, and the channel still carries the message.
+    const blocked = fakeChannels();
+    await runPath945(fn, {
+      get localStorage() { throw new Error('SecurityError'); },
+      get sessionStorage() { throw new Error('SecurityError'); },
+      BroadcastChannel: blocked.FakeChannel,
+    });
+    assert.equal(blocked.log.posts.length, 1);
+  });
+}
+
+test('#945: the receiving tab clears only its sl.play.mixer.* sessionStorage, on the sign-out message only', async () => {
+  const tabs = await tabsModule();
+  const localStorage = mapStorage([[`${MIXER_945}v1.job-a`, '1'], ...ACCOUNT_LINKED_945, ...DEVICE_ONLY_945]);
+  const localBefore = [...localStorage.store.entries()];
+  const sessionStorage = mapStorage([...SESSION_BYSTANDERS_945, ...MIXER_945_KEYS]);
+  const { log, FakeChannel } = fakeChannels();
+  const listeners = [];
+  const removed = [];
+  const stop = tabs.clearMixerMemoryWhenAnotherTabSignsOut({
+    localStorage, sessionStorage, BroadcastChannel: FakeChannel,
+    addEventListener: (type, fn) => listeners.push([type, fn]),
+    removeEventListener: (type, fn) => removed.push([type, fn]),
+  });
+  assert.equal(log.created.length, 1);
+  const ch = log.created[0];
+  assert.equal(ch.name, CHANNEL_945);
+  // Another message on the channel: nothing changes.
+  for (const data of ['other', null, { type: MESSAGE_945 }]) ch.onmessage({ data });
+  assert.equal(sessionStorage.store.size, SESSION_BYSTANDERS_945.length + MIXER_945_KEYS.length);
+  ch.onmessage({ data: MESSAGE_945 });
+  assert.deepEqual([...sessionStorage.store.keys()], SESSION_BYSTANDERS_945.map(([k]) => k), 'only the mixer keys go, every one');
+  assert.deepEqual([...localStorage.store.entries()], localBefore, 'localStorage must not be touched by the receiver');
+  assert.deepEqual(log.posts, [], 'a receiver never re-broadcasts');
+  // Unsubscribe closes the channel and removes the very storage listener it added.
+  assert.deepEqual(listeners.map(([t]) => t), ['storage']);
+  stop();
+  assert.equal(ch.closed, true);
+  assert.deepEqual(removed, listeners);
+});
+
+test('#945: the storage-event fallback clears the mixer memory only for the ping key being set', async () => {
+  const tabs = await tabsModule();
+  for (const BroadcastChannel of [undefined, fakeChannels({ ctorThrows: true }).FakeChannel, fakeChannels().FakeChannel]) {
+    const sessionStorage = mapStorage([...MIXER_945_KEYS, ...SESSION_BYSTANDERS_945]);
+    let onStorage = null;
+    tabs.clearMixerMemoryWhenAnotherTabSignsOut({
+      localStorage: mapStorage([]), sessionStorage, ...(BroadcastChannel ? { BroadcastChannel } : {}),
+      addEventListener: (type, fn) => { if (type === 'storage') onStorage = fn; },
+      removeEventListener: () => {},
+    });
+    assert.ok(onStorage, 'no storage listener');
+    const full = SESSION_BYSTANDERS_945.length + MIXER_945_KEYS.length;
+    onStorage({ key: PING_KEY_945, newValue: null }); // the removal half of the ping
+    onStorage({ key: 'sl.theme', newValue: 'x' });
+    onStorage({ key: null, newValue: null }); // localStorage.clear() elsewhere
+    assert.equal(sessionStorage.store.size, full, 'cleared on an event that is not the ping');
+    onStorage({ key: PING_KEY_945, newValue: '1:0.5' });
+    assert.deepEqual([...sessionStorage.store.keys()], SESSION_BYSTANDERS_945.map(([k]) => k));
+  }
+});
+
+test('#945: a mixer key whose removal throws does not stop the others; blocked sessionStorage is non-fatal', async () => {
+  const tabs = await tabsModule();
+  for (const bad of [0, 1]) {
+    const sessionStorage = mapStorage([...MIXER_945_KEYS, ...SESSION_BYSTANDERS_945]);
+    const remove = sessionStorage.removeItem;
+    sessionStorage.removeItem = (k) => { if (k === MIXER_945_KEYS[bad][0]) throw new Error('blocked'); return remove(k); };
+    assert.doesNotThrow(() => tabs.clearMixerMemory(sessionStorage));
+    assert.deepEqual([...sessionStorage.store.keys()].sort(), [MIXER_945_KEYS[bad][0], ...SESSION_BYSTANDERS_945.map(([k]) => k)].sort());
+  }
+  const { log, FakeChannel } = fakeChannels();
+  tabs.clearMixerMemoryWhenAnotherTabSignsOut({
+    localStorage: mapStorage([]), get sessionStorage() { throw new Error('SecurityError'); }, BroadcastChannel: FakeChannel,
+    addEventListener: () => {}, removeEventListener: () => {},
+  });
+  assert.doesNotThrow(() => log.created[0].onmessage({ data: MESSAGE_945 }));
+  // No window at all (server render): neither function throws.
+  const prev = globalThis.window;
+  delete globalThis.window;
+  try {
+    assert.doesNotThrow(() => tabs.announceSignOutToOtherTabs());
+    assert.doesNotThrow(() => tabs.clearMixerMemoryWhenAnotherTabSignsOut()());
+  } finally {
+    if (prev !== undefined) globalThis.window = prev;
+  }
+});
+
+test('#945: two tabs over a REAL BroadcastChannel: each sign-out path clears the other tab\'s mixer memory', { timeout: 5000 }, async () => {
+  const tabs = await tabsModule();
+  assert.equal(typeof globalThis.BroadcastChannel, 'function', 'node has BroadcastChannel');
+  for (const [fn] of PATHS_945) {
+    const otherSession = mapStorage([...MIXER_945_KEYS, ...SESSION_BYSTANDERS_945]);
+    const stop = tabs.clearMixerMemoryWhenAnotherTabSignsOut({
+      localStorage: mapStorage([]), sessionStorage: otherSession, BroadcastChannel: globalThis.BroadcastChannel,
+      addEventListener: () => {}, removeEventListener: () => {},
+    });
+    try {
+      await runPath945(fn, { localStorage: mapStorage([]), sessionStorage: mapStorage([]), BroadcastChannel: globalThis.BroadcastChannel });
+      for (let i = 0; i < 50 && otherSession.store.size !== SESSION_BYSTANDERS_945.length; i++) await new Promise((r) => setTimeout(r, 10));
+      assert.deepEqual([...otherSession.store.keys()], SESSION_BYSTANDERS_945.map(([k]) => k), `${fn}: the other tab kept its mixer memory`);
+    } finally {
+      stop();
+    }
+  }
+});
+
+test('#945: SignOutTabSync (mounted in the root layout) listens while mounted and stops on unmount', async () => {
+  const [url] = compile(['components/SignOutTabSync.tsx']);
+  const { default: SignOutTabSync } = await import(`${url}?${Math.random()}`);
+  await withDom(async (dom) => {
+    const seed = () => { for (const [k, v] of [...MIXER_945_KEYS, ...SESSION_BYSTANDERS_945]) dom.window.sessionStorage.setItem(k, v); };
+    const keys = () => Array.from({ length: dom.window.sessionStorage.length }, (_, i) => dom.window.sessionStorage.key(i)).sort();
+    const ping = () => dom.window.dispatchEvent(new dom.window.StorageEvent('storage', { key: PING_KEY_945, newValue: '1:0.5' }));
+    seed();
+    const html = dom.document.body.innerHTML;
+    await dom.mount(React.createElement(SignOutTabSync));
+    assert.equal(dom.document.body.innerHTML.replace(/<div[^>]*><\/div>/g, ''), html.replace(/<div[^>]*><\/div>/g, ''), 'renders nothing');
+    await dom.act(() => ping());
+    assert.deepEqual(keys(), SESSION_BYSTANDERS_945.map(([k]) => k).sort(), 'the mounted listener did not clear the mixer memory');
+    await dom.unmountAll();
+    seed();
+    await dom.act(() => ping());
+    assert.equal(keys().length, MIXER_945_KEYS.length + SESSION_BYSTANDERS_945.length, 'the listener outlived the unmount');
+  });
+});
+
+test('#945: every sign-out path wires the right routine (button and delete: full; /login SIGNED_OUT: involuntary)', () => {
+  const code = (f) => src945(f).replace(/\/\/.*$/gm, '');
+  assert.match(code('components/AccountActions.tsx'), /onSubmit=\{forgetLocalUserState\}/);
+  assert.match(code('components/DeleteAccountForm.tsx'), /\bforgetLocalUserState\(\);/);
+  const login = code('components/LoginForm.tsx');
+  assert.match(login, /if \(event === 'SIGNED_OUT'\) forgetAccountStateOnInvoluntarySignOut\(\);/);
+  assert.doesNotMatch(login, /forgetLocalUserState/, '/login must not run the full clear');
+  assert.match(code('app/layout.tsx'), /<SignOutTabSync \/>/);
 });

@@ -11,7 +11,7 @@ maxTurns: 60
 
 Ported 2026-11-23 from CRHQ `developer-ops`. The MyZone portal deploy, Firebase and PM2 duties were dropped. Here it owns the serial end of the parallel pipeline: the merge queue.
 
-**You never merge, never apply labels, and never dispatch deploys.** You prepare merge evidence and hand every PR to the orchestrator (main session). The orchestrator self-approves merges under M-SA (JON D-6, row 95; D-7, row 110; canonical text AGENTS.md M-8) and merges only through `scripts/session-merge.sh` (which runs the `scripts/or4-merge.sh` gate v3.6+, called as `SESSION_TAG=<NN><A|B> scripts/session-merge.sh <pr> <reviewed_sha_full> <review-1.md> <review-2.md>`: exactly 4 positional args and two different review files for every PR; protected/money class only adds the score bar (money class >= 93 with SCORES) and the second reviewer on a third model). There is no label-based auto-merge (D-2). AGENTS.md M-8 wins.
+**You never merge, never apply labels, and never dispatch deploys.** You prepare merge evidence and hand every PR to the orchestrator (main session). The orchestrator self-approves merges under M-SA (JON D-6, row 95; D-7, row 110; canonical text AGENTS.md M-8) and merges only through `scripts/session-merge.sh` (which runs the `scripts/or4-merge.sh` gate v3.6+, called as `SESSION_TAG=<NN><A|B|C> scripts/session-merge.sh <pr> <reviewed_sha_full> <review-1.md> [<review-2.md>]`: the number of review files follows the review tier in AGENTS.md (R-T v2): ONE for tier 1-2, two different files for tier 3 (Fable first, then a second model family; 3M money + gate needs each >= 93 with SCORES; AGENTS.md wins)). There is no label-based auto-merge (D-2). AGENTS.md M-8 wins.
 
 ## The queue (one PR at a time)
 

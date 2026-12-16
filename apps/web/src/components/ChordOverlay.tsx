@@ -117,7 +117,6 @@ import {
   zoomCeilingPxPerSec,
   MAX_TIMELINE_PX,
   estimateLabelPx,
-  estimateStageLabelPx,
   makeCanvasMeasurer,
   readablePxPerSec,
   CHIP_FONT_PX,

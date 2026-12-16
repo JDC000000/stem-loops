@@ -1927,7 +1927,7 @@ const PhoneChords: FC<PhoneChordsProps> = ({ runs, model, positionSec, activeIdx
           for (const sq of [false, true]) {
             if (sq && (both ? kC >= 1 && kN >= 1 : kC >= 1)) continue;
             const h = heights(both, sq);
-            const f = z.cands.find((c) => (raisedOk || !c.raised) && (big ? c.px >= NOW_FLOOR_PX : c.px < NOW_FLOOR_PX) && z.need(c, h) <= heightPx);
+            const f = z.cands.find((c) => (raisedOk ? c.raised : !c.raised) && (big ? c.px >= NOW_FLOOR_PX : c.px < NOW_FLOOR_PX) && z.need(c, h) <= heightPx);
             if (f) return { fit: f, both, need: z.need, squeeze: sq ? [kC, both ? kN : 1] : null, basePx: z.basePx, belowPx: z.belowPx };
           }
       }

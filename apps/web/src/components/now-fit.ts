@@ -107,8 +107,9 @@ export function nowFitCandidates(text: string, innerPx: number, nextPx: number, 
 
 /**
  * The stage's choice between plain and raised layouts (#993 PR-26), given its
- * own height search: `search(big, raisedOk)` returns the first layout with Now
- * >= 72 (big) or < 72 that fits, plain candidates only unless raisedOk;
+ * own height search: `search(big, raised)` returns the first layout with Now
+ * >= 72 (big) or < 72 that fits, among the plain candidates, or among the
+ * raised ones only when `raised`;
  * `fallback()` is the least-height plain layout when nothing fits. Plain
  * always comes first, so Now is never smaller than before #993:
  * >= 72 plain, then >= 72 raised; under 72 the plain pick stands unless a
@@ -116,7 +117,7 @@ export function nowFitCandidates(text: string, innerPx: number, nextPx: number, 
  * fits wins only when its Now is at least the fallback's.
  */
 export function chooseNowLayout<T extends { fit: { px: number } }>(
-  search: (big: boolean, raisedOk: boolean) => T | null,
+  search: (big: boolean, raised: boolean) => T | null,
   fallback: () => T | null,
 ): T | null {
   const big = search(true, false) ?? search(true, true);

@@ -973,7 +973,7 @@ for (const [fn, label, keepsDeviceOnly] of PATHS_945) {
   test(`#945 ${fn} (${label}): key by key, what it clears and what it keeps; this tab's mixer memory goes; the other tabs are told`, async () => {
     for (const order of ['first', 'last']) {
       const ours = [...ACCOUNT_LINKED_945, ...DEVICE_ONLY_945];
-      const localStorage = mapStorage(order === 'first' ? [...ours, ...BYSTANDERS_801] : [...BYSTANDERS_801, ...ours]);
+      const localStorage = recordingStorage(order === 'first' ? [...ours, ...BYSTANDERS_801] : [...BYSTANDERS_801, ...ours]);
       const sessionStorage = mapStorage(order === 'first' ? [...MIXER_945_KEYS, ...SESSION_BYSTANDERS_945] : [...SESSION_BYSTANDERS_945, ...MIXER_945_KEYS]);
       const { log, FakeChannel } = fakeChannels();
       await runPath945(fn, { localStorage, sessionStorage, BroadcastChannel: FakeChannel });
@@ -987,6 +987,7 @@ for (const [fn, label, keepsDeviceOnly] of PATHS_945) {
       assert.deepEqual(log.posts, [[CHANNEL_945, MESSAGE_945, false]], `${fn}: one broadcast, on the sign-out channel`);
       assert.equal(log.created.length, 1);
       assert.equal(log.created[0].closed, true, `${fn}: the sending channel was left open`);
+      assert.deepEqual(localStorage.calls.filter(([, k]) => k === PING_KEY_945), [], `${fn}: the storage ping is the fallback only, not sent beside a working channel`);
     }
   });
 

@@ -83,6 +83,16 @@ import {
   splitRaised,
 } from './ChordPhone.helpers.ts';
 import {
+  NOW_PX,
+  NOW_NEXT_GAP_PX,
+  NOW_SIZES,
+  RAISED_SCALE,
+  nameWidthPx,
+  nowFitCandidates,
+  nowFitWidthPx,
+  type NowFit,
+} from './now-fit.ts';
+import {
   type ChordAlternative,
   type ChordEdit,
   type ChordLabelEdit,
@@ -1608,7 +1618,6 @@ const CHORD_NOW = 'var(--chord-now, #f59e0b)';
 // That dash is not a chord, so it is not amber: it drew an amber bar on the stage
 // while "Loading the stems…" showed. Neutral --text-subtle (it is >= 28px, large text).
 const NOW_PLACEHOLDER = 'var(--text-subtle, #666666)';
-const NOW_PX = 72;
 /** Next's size (review of #333, H-4: >= 44px); it grows to GROWN_NEXT_PX on a change's last beat when there is room. */
 const NEXT_PX = 44;
 const GROWN_NEXT_PX = 64;
@@ -2096,105 +2105,18 @@ const PhoneChords: FC<PhoneChordsProps> = ({ runs, model, positionSec, activeIdx
 };
 
 const PHONE_SLOT_PAD_PX = SLOT_PAD_PX;
-const NOW_NEXT_GAP_PX = 12;
 /** When Next sits below Now: room for the big name's glyphs, which overhang its 1.05 line box. */
 const NEXT_BELOW_GAP_PX = 12;
 const LINE_GAP_PX = 6;
-/**
- * The Now name's fit ladder, largest first (design v1.4, P1.2: the shipped
- * ladder extended upward, 72 -> ... -> 28). The card never goes below 28px
- * (A11 asks >= 20). Then the slash bass moves to a second line, then Next
- * moves to its own row.
- */
-export const NOW_SIZES = [NOW_PX, 64, 56, 44, 40, 36, 32, 28] as const;
 /** A stage at least this wide (the desktop column) starts the ladder higher. */
 export const WIDE_STAGE_PX = 700;
 export const WIDE_NOW_SIZES = [128, 96, ...NOW_SIZES] as const;
 export const TALL_NOW_SIZES = [TALL_NOW_PX, ...NOW_SIZES] as const;
 export const TALLER_NOW_SIZES = [TALLER_NOW_PX, TALL_NOW_PX, ...NOW_SIZES] as const;
 const WIDE_NEXT_PX = 48;
-/**
- * Safety on the Now name's estimated width. The stage table already takes the
- * widest advance for ♯/♭ and runs ~1.17x the real bold Inter width (F♯m7 at
- * 72px: 210 estimated, 180 drawn), so 1.05 on top is enough; 1.15 kept Now a
- * whole step smaller than the screen allowed (review of #333, M-3). The
- * real-Chromium gates check Now is never clipped and never overlaps Next.
- */
-const NOW_WIDTH_FACTOR = 1.05;
-/** Bold text width from the headless advance table, widened by `factor` (conservative; see STAGE_WIDEST_GLYPHS). */
-function nameWidthPx(text: string, px: number, factor: number): number {
-  return text ? estimateStageLabelPx(text, px) * factor : 0;
-}
-/**
- * #993 (Jon, 2026-12-16, option A): when the whole name does not fit at a size,
- * the root (letter + accidental) keeps that size and the chord type after it is
- * set smaller and raised, as chord charts print it ("G" + "maj7"). The size the
- * stage reports (and the gates measure) is the root's. Only names that would
- * otherwise drop a size are drawn this way; every other name is unchanged.
- */
-export const RAISED_SCALE = 0.6;
+// Option A render: see now-fit.ts.
 /** Lift of the raised part, in its own em: its cap top meets the root's (cap ~0.72em). */
 const RAISED_LIFT_EM = 0.48;
-function raisedWidthPx(text: string, px: number, factor: number): number {
-  const sp = splitRaised(text);
-  if (!sp) return nameWidthPx(text, px, factor);
-  return nameWidthPx(sp[0], px, factor) + nameWidthPx(sp[1], px * RAISED_SCALE, factor);
-}
-/** The drawn width of a fitted Now name. */
-export function nowFitWidthPx(fit: Pick<NowFit, 'px' | 'lines' | 'raised'>): number {
-  return Math.max(...fit.lines.map((l) => (fit.raised ? raisedWidthPx(l, fit.px, NOW_WIDTH_FACTOR) : nameWidthPx(l, fit.px, NOW_WIDTH_FACTOR))));
-}
-
-/**
- * Fit the Now name beside Next so the two NEVER overlap: the largest size that
- * fits on one line; then, at 28px, the slash bass on a second line ("C♯m7♭5" /
- * "/G♯"); then Next moves to its own row below. The real-Chromium gate checks
- * the two boxes never intersect.
- */
-export function fitNowName(
-  text: string,
-  innerPx: number,
-  nextPx: number,
-  sizes: readonly number[] = NOW_SIZES,
-): { px: number; lines: string[]; nextBelow: boolean; how: string; raised?: boolean } {
-  const room = innerPx - (nextPx > 0 ? nextPx + NOW_NEXT_GAP_PX : 0);
-  const w = (t: string, px: number) => nameWidthPx(t, px, NOW_WIDTH_FACTOR);
-  for (const px of sizes) if (w(text, px) <= room) return { px, lines: [text], nextBelow: false, how: `one-line-${px}` };
-  const min = sizes[sizes.length - 1];
-  const slash = text.indexOf('/');
-  if (slash > 0) {
-    const lines = [text.slice(0, slash), text.slice(slash)];
-    if (Math.max(...lines.map((l) => w(l, min))) <= room) return { px: min, lines, nextBelow: false, how: 'two-line' };
-  }
-  for (const px of sizes) if (w(text, px) <= innerPx) return { px, lines: [text], nextBelow: true, how: `next-below-${px}` };
-  return { px: min, lines: slash > 0 ? [text.slice(0, slash), text.slice(slash)] : [text], nextBelow: true, how: 'next-below-min' };
-}
-
-type NowFit = ReturnType<typeof fitNowName>;
-/**
- * Every way Now can be laid out with Next, largest Now first: one line beside
- * Next, the slash bass on a second line beside Next, or Next on its own row
- * below. The stage picks the first that fits its height (see PhoneChords).
- */
-export function nowFitCandidates(text: string, innerPx: number, nextPx: number, sizes: readonly number[] = NOW_SIZES): NowFit[] {
-  const room = innerPx - (nextPx > 0 ? nextPx + NOW_NEXT_GAP_PX : 0);
-  const w = (t: string, px: number) => nameWidthPx(t, px, NOW_WIDTH_FACTOR);
-  const slash = text.indexOf('/');
-  const split = slash > 0 ? [text.slice(0, slash), text.slice(slash)] : null;
-  const out: NowFit[] = [];
-  const rw = (t: string, px: number) => raisedWidthPx(t, px, NOW_WIDTH_FACTOR);
-  const raisable = splitRaised(text) !== null;
-  for (const px of sizes) {
-    if (w(text, px) <= room) out.push({ px, lines: [text], nextBelow: false, how: `one-line-${px}` });
-    else if (raisable && rw(text, px) <= room) out.push({ px, lines: [text], nextBelow: false, how: `raised-${px}`, raised: true });
-    else if (split && Math.max(...split.map((l) => w(l, px))) <= room) out.push({ px, lines: split, nextBelow: false, how: `two-line-${px}` });
-    if (nextPx > 0 && w(text, px) <= innerPx) out.push({ px, lines: [text], nextBelow: true, how: `next-below-${px}` });
-    else if (nextPx > 0 && raisable && rw(text, px) <= innerPx) out.push({ px, lines: [text], nextBelow: true, how: `next-below-raised-${px}`, raised: true });
-    else if (nextPx > 0 && split && Math.max(...split.map((l) => w(l, px))) <= innerPx) out.push({ px, lines: split, nextBelow: true, how: `next-below-two-line-${px}` });
-  }
-  if (out.length === 0) out.push(fitNowName(text, innerPx, nextPx, sizes));
-  return out;
-}
 
 const raisedStyle: CSSProperties = {
   fontSize: `${RAISED_SCALE}em`,

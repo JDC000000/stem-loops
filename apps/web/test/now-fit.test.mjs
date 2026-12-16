@@ -8,7 +8,7 @@ import { estimateStageLabelPx } from '../src/components/ChordOverlay.helpers.ts'
 import { splitRaised } from '../src/components/ChordPhone.helpers.ts';
 import {
   NOW_SIZES, NOW_NEXT_GAP_PX, NOW_WIDTH_FACTOR, RAISED_SCALE,
-  nowFitCandidates, nowFitWidthPx, raisedWidthPx, nameWidthPx,
+  nowFitCandidates, nowFitWidthPx, raisedWidthPx, nameWidthPx, chooseNowLayout,
 } from '../src/components/now-fit.ts';
 
 // The candidate list as it was on base d53cd0f (ChordOverlay.tsx nowFitCandidates), frozen here.
@@ -38,7 +38,11 @@ test('every plain candidate before #993 is still there, in the same order (slash
         for (const next of [0, 32, 44, 48, 96]) {
           const got = nowFitCandidates(text, inner, next, sizes).filter((c) => !c.raised).map((c) => c.how);
           const want = baseCandidates(text, inner, next, sizes);
-          if (want.length === 0) continue; // the fallback path, unchanged
+          if (want.length === 0) {
+            // the fallback path: exactly one plain candidate, fitNowName's
+            assert.equal(got.length, 1, `${text} inner ${inner} next ${next}`);
+            continue;
+          }
           assert.deepEqual(got, want, `${text} inner ${inner} next ${next} ladder ${sizes[0]}`);
           n++;
         }
@@ -89,4 +93,26 @@ test('a raised fit is measured at its drawn width (root at px + type at 0.6 px),
   assert.ok(Math.abs(nowFitWidthPx(fit) - want) < 1e-9, `${nowFitWidthPx(fit)} vs ${want}`);
   assert.ok(nowFitWidthPx(fit) < nowFitWidthPx({ ...fit, raised: false }));
   assert.equal(RAISED_SCALE, 0.6);
+});
+
+// chooseNowLayout: the stage's plain-vs-raised order (R2b: under 72 a raised pick
+// from an earlier height config must not beat a larger plain one).
+const L = (px, raised = false) => ({ fit: { px, raised } });
+const S = (t) => (big, raisedOk) => t[`${big ? 'big' : 'small'}${raisedOk ? 'R' : 'P'}`] ?? null;
+
+test('chooseNowLayout: a plain >= 72 always wins; raised >= 72 only when no plain >= 72 fits', () => {
+  assert.equal(chooseNowLayout(S({ bigP: L(96), bigR: L(120, true) }), () => L(28)).fit.px, 96);
+  assert.equal(chooseNowLayout(S({ bigR: L(72, true), smallP: L(56) }), () => L(28)).fit.px, 72);
+});
+
+test('chooseNowLayout: under 72 the plain pick stands unless a raised one is strictly larger', () => {
+  assert.equal(chooseNowLayout(S({ smallP: L(44), smallR: L(28, true) }), () => L(28)).fit.px, 44);
+  assert.equal(chooseNowLayout(S({ smallP: L(44), smallR: L(44, true) }), () => L(28)).fit.raised, false);
+  assert.equal(chooseNowLayout(S({ smallP: L(44), smallR: L(56, true) }), () => L(28)).fit.px, 56);
+});
+
+test('chooseNowLayout: nothing plain fits -> a fitting raised layout only if its Now is at least the fallback\'s', () => {
+  assert.equal(chooseNowLayout(S({ smallR: L(32, true) }), () => L(28)).fit.px, 32);
+  assert.equal(chooseNowLayout(S({ smallR: L(28, true) }), () => L(32)).fit.px, 32);
+  assert.equal(chooseNowLayout(S({}), () => L(28)).fit.px, 28);
 });

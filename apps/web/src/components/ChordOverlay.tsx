@@ -90,6 +90,7 @@ import {
   nameWidthPx,
   nowFitCandidates,
   nowFitWidthPx,
+  chooseNowLayout,
   type NowFit,
 } from './now-fit.ts';
 import {
@@ -1918,11 +1919,8 @@ const PhoneChords: FC<PhoneChordsProps> = ({ runs, model, positionSec, activeIdx
       both
         ? sq ? Math.ceil(curH * kC + (nextBox ? nextBox.h * kN + LINE_GAP_PX : 0)) : bothH
         : sq ? Math.ceil(curH * kC) : curH;
-    // #993: a raised chord type is only a way to keep Now at 72px or more. The
-    // plain layouts at that size are tried first, so a name that had a plain
-    // fit keeps it (and its size) exactly.
-    const passes: readonly (readonly [boolean, boolean])[] = [[true, false], [true, true], [false, true]];
-    for (const [big, raisedOk] of passes)
+    // #993: plain vs raised is chosen by chooseNowLayout (now-fit.ts).
+    const search = (big: boolean, raisedOk: boolean): Pick | null => {
       for (const both of [true, false]) {
         if (both && !nextBox) continue;
         for (const z of sized)
@@ -1933,20 +1931,27 @@ const PhoneChords: FC<PhoneChordsProps> = ({ runs, model, positionSec, activeIdx
             if (f) return { fit: f, both, need: z.need, squeeze: sq ? [kC, both ? kN : 1] : null, basePx: z.basePx, belowPx: z.belowPx };
           }
       }
+      return null;
+    };
     // Nothing fits (a phone on its side, 400% zoom): the layout that needs the
-    // least height, so as little as possible goes past the stage.
-    let best: Pick | null = null;
-    let bestNeed = Infinity;
-    const h = heights(false, kC < 1);
-    for (const z of sized)
-      for (const c of z.cands) {
-        const n = z.need(c, h);
-        if (n < bestNeed || (n === bestNeed && best && c.px > best.fit.px)) {
-          bestNeed = n;
-          best = { fit: c, both: false, need: z.need, squeeze: kC < 1 ? [kC, 1] : null, basePx: z.basePx, belowPx: z.belowPx };
+    // least height, so as little as possible goes past the stage (plain
+    // candidates only, as before #993).
+    const fallback = (): Pick | null => {
+      let best: Pick | null = null;
+      let bestNeed = Infinity;
+      const h = heights(false, kC < 1);
+      for (const z of sized)
+        for (const c of z.cands) {
+          if (c.raised) continue;
+          const n = z.need(c, h);
+          if (n < bestNeed || (n === bestNeed && best && c.px > best.fit.px)) {
+            bestNeed = n;
+            best = { fit: c, both: false, need: z.need, squeeze: kC < 1 ? [kC, 1] : null, basePx: z.basePx, belowPx: z.belowPx };
+          }
         }
-      }
-    return best!;
+      return best;
+    };
+    return chooseNowLayout(search, fallback)!;
   };
   const picked = pickLayout();
   const nextPx = picked.basePx;

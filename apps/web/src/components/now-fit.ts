@@ -99,7 +99,32 @@ export function nowFitCandidates(text: string, innerPx: number, nextPx: number, 
     if (raisable && !one && rw(text, px) <= room) out.push({ px, lines: [text], nextBelow: false, how: `raised-${px}`, raised: true });
     if (raisable && nextPx > 0 && !below && rw(text, px) <= innerPx) out.push({ px, lines: [text], nextBelow: true, how: `next-below-raised-${px}`, raised: true });
   }
-  if (out.length === 0) out.push(fitNowName(text, innerPx, nextPx, sizes));
+  // No plain candidate at all: the fallback, as before #993 (raised ones stay extras).
+  if (!out.some((c) => !c.raised)) out.push(fitNowName(text, innerPx, nextPx, sizes));
   return out;
 }
 
+
+/**
+ * The stage's choice between plain and raised layouts (#993 PR-26), given its
+ * own height search: `search(big, raisedOk)` returns the first layout with Now
+ * >= 72 (big) or < 72 that fits, plain candidates only unless raisedOk;
+ * `fallback()` is the least-height plain layout when nothing fits. Plain
+ * always comes first, so Now is never smaller than before #993:
+ * >= 72 plain, then >= 72 raised; under 72 the plain pick stands unless a
+ * raised one is strictly larger; with nothing that fits, a raised layout that
+ * fits wins only when its Now is at least the fallback's.
+ */
+export function chooseNowLayout<T extends { fit: { px: number } }>(
+  search: (big: boolean, raisedOk: boolean) => T | null,
+  fallback: () => T | null,
+): T | null {
+  const big = search(true, false) ?? search(true, true);
+  if (big) return big;
+  const plain = search(false, false);
+  const raised = search(false, true);
+  if (plain) return raised && raised.fit.px > plain.fit.px ? raised : plain;
+  const best = fallback();
+  if (raised && (!best || raised.fit.px >= best.fit.px)) return raised;
+  return best;
+}

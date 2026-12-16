@@ -303,7 +303,17 @@ export function simplifyOverlayRuns(
   const g = grid && grid.measured !== false ? grid : null;
   const out = simplifyChords(runs, { grid: g, anchors }).map((r) => {
     const startFrame = Math.max(0, Math.round(r.startSec * CHORDS_FRAMES_PER_SEC));
-    return { ...r, startFrame, endFrame: Math.max(startFrame, Math.round(r.endSec * CHORDS_FRAMES_PER_SEC)) };
+    // Simplify can rename a run (a merged span no chord holds for half of
+    // becomes 'X'; a held Cmaj7 inside a C family stays Cmaj7). Kind and class
+    // follow the NEW name, or the chip would print "X" as a chord (#991).
+    const kind = classifyLabel(r.label);
+    return {
+      ...r,
+      kind,
+      chordClass: kind === 'chord' ? classIndexOrNull(r.label) : null,
+      startFrame,
+      endFrame: Math.max(startFrame, Math.round(r.endSec * CHORDS_FRAMES_PER_SEC)),
+    };
   });
   return markMonotoneRuns(out);
 }

@@ -31,3 +31,12 @@ test('#991: every Simple run carries the kind and class of its own (final) name'
     assert.equal(r.chordClass, r.kind === 'chord' ? classIndexOrNull(r.label) : null, r.label);
   }
 });
+
+test('#991: a run Simple renames to another chord takes the class of its new name (C:maj7 0.6 s + C 3.4 s -> C)', () => {
+  const raw = mk([[0, 0.6, 'C:maj7'], [0.6, 4, 'C:maj'], [4, 8, 'G:maj']]);
+  assert.equal(raw[0].chordClass, classIndexOrNull('C:maj7'));
+  const out = displayRuns(raw, { simplify: true, grid: null });
+  assert.equal(out[0].label, 'C:maj');
+  assert.equal(out[0].chordClass, classIndexOrNull('C:maj'));
+  assert.notEqual(out[0].chordClass, raw[0].chordClass);
+});

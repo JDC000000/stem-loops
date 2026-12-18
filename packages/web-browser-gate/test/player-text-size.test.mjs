@@ -886,8 +886,9 @@ test('PR-3: six pills + the pills hint fit at 320x568, 390x844, 568x320, 640x360
         const { page, pageErrors } = await openPlayer(browser, built, w, POSITIONS[1].sec, h, { notice, touch: w < 1024, patch });
         const tag = `${notice ? 'notice ' : ''}${inter ? 'Inter ' : ''}${w}x${h} loop ${looping ? 'on' : 'off'}`;
         const landscape = h < 500;
-        // Portrait below 600px tall with a notice: the pills row steps aside (review M1 on #331).
-        const pillsExpected = w < 1024 && !(notice && !landscape && h < 600);
+        // Portrait below 600px tall with a notice: the pills row steps aside (review M1 on #331);
+        // landscape under 352px tall with a notice too (#961, 28C PR-23: 568x320 here).
+        const pillsExpected = w < 1024 && !(notice && (landscape ? h < 352 : h < 600));
         try {
           if (inter) {
             await page.addStyleTag({ content: PR3_INTER });
@@ -931,7 +932,7 @@ test('PR-3: six pills + the pills hint fit at 320x568, 390x844, 568x320, 640x360
           if (w >= 1024) {
             if (m.pillsShown) f.push(`${tag}: pills on desktop`);
           } else if (!pillsExpected) {
-            if (m.pillsShown) f.push(`${tag}: the pills show with a notice below 600px tall`);
+            if (m.pillsShown) f.push(`${tag}: the pills show with a notice below ${landscape ? 352 : 600}px tall`);
             if (m.hint) f.push(`${tag}: the pills hint shows without its pills`);
           } else {
             if (m.mix !== 'Vocals muted') f.push(`${tag}: the mix label is "${m.mix}", the case needs "Vocals muted"`);
@@ -1056,10 +1057,11 @@ test('PR-17 (#922 part 1, T6): Mix\'s state line is visually hidden only in land
 // another at-rule, overridden later, or its bounds drift.
 //   In scope (560x320, 568x320, 600x340, 639x360), with and without a notice: all
 //   six pills on screen, inside their row, unclipped, >= 44x44; the column is 274px;
-//   the chord area's side padding is 4px; no sideways scroll. Without a notice the
-//   pills overlap nothing in the section strip (chips, hint, "+N more") or the
-//   transport. WITH a notice at these sizes the pills still overlap the strip:
-//   that is #961, open (measured and printed, not asserted).
+//   the chord area's side padding is 4px; no sideways scroll. The pills overlap
+//   nothing in the section strip (chips, hint, "+N more") or the transport.
+//   #961 (28C PR-23): WITH a notice under 352px tall (560x320, 568x320, 600x340)
+//   the pills row steps aside (PartPills.module.css) and the column is not
+//   measured from it; at 639x360 the six pills stay, under a one-line notice.
 //   Scope rows (640x360, 667x375 and the four portrait phones): v3/main's values.
 //   Now at 568x320, for short and long names: at least v3/main's size, and the
 //   name not clipped by the chord area.
@@ -1108,7 +1110,7 @@ const pr21Measure = () => {
 };
 const pr21Hit = (a, b) => a.l < b.r - 0.5 && b.l < a.r - 0.5 && a.t < b.b - 0.5 && b.t < a.b - 0.5;
 
-test('PR-21 (#922 part 2): all six part pills fit landscape under 640px (560x320, 568x320, 600x340, 639x360) with and without a notice; without a notice they overlap nothing in the section strip or transport', async () => {
+test('PR-21 (#922 part 2): all six part pills fit landscape under 640px (560x320, 568x320, 600x340, 639x360) with and without a notice (#961: with a notice under 352px tall the row steps aside); they overlap nothing in the section strip or transport', async () => {
   assert.ok(browser && built, 'setup test did not run or failed');
   const f = [];
   let measured = 0;
@@ -1123,6 +1125,14 @@ test('PR-21 (#922 part 2): all six part pills fit landscape under 640px (560x320
       const r1 = (x) => Math.round(x * 10) / 10;
       if (m.notice !== notice) f.push(`${tag}: notice bar ${m.notice ? 'shown' : 'missing'}`);
       if (m.hscroll > 0) f.push(`${tag}: the page scrolls sideways by ${m.hscroll}px`);
+      // #961: with a notice under 352px tall the row steps aside; the rest of this row's checks need it shown.
+      if (notice && h < 352) {
+        if (m.pillsShown) f.push(`${tag}: the pills row shows with a notice under 352px tall (#961: it steps aside)`);
+        console.log(`# PR-21 ${tag}: pills ${m.pillsShown ? 'shown' : 'stepped aside'} (#961); chords pad ${m.chordsPadL}/${m.chordsPadR}; phone ${m.phone && r1(m.phone.w)}`);
+        if (m.chordsPadL !== 4 || m.chordsPadR !== 4) f.push(`${tag}: chord area side padding ${m.chordsPadL}/${m.chordsPadR}px, want 4/4`);
+        assert.deepEqual(pageErrors, []);
+        continue;
+      }
       if (!m.pillsShown || m.pills.length !== 6) f.push(`${tag}: ${m.pillsShown ? m.pills.length : 0} pills shown, want all six`);
       if (!m.root || Math.abs(m.root.w - 274) > 0.5) f.push(`${tag}: the pill column is ${m.root && r1(m.root.w)}px, want 274`);
       if (m.root && Math.abs(m.root.r - m.vw) > 0.5) f.push(`${tag}: the pill column ends at ${r1(m.root.r)}, not the screen edge ${m.vw}`);
@@ -1137,11 +1147,9 @@ test('PR-21 (#922 part 2): all six part pills fit landscape under 640px (560x320
       });
       const hits = [];
       for (const p of m.pills) for (const o of m.others) if (pr21Hit(p, o)) hits.push(`pill ${p.stem} (${r1(p.t)}..${r1(p.b)}) over ${o.name} (${r1(o.t)}..${r1(o.b)})`);
-      // #961 (open): with a notice the right column is ~45px short, so the pills
-      // still overlap the strip there. Without a notice nothing may overlap.
-      if (!notice) for (const x of hits) f.push(`${tag}: ${x}`);
-      else for (const x of hits.filter((x) => !/(chip |section-first-hint|section-more)/.test(x))) f.push(`${tag}: ${x}`);
-      console.log(`# PR-21 ${tag}: column ${m.root && r1(m.root.l)}..${m.root && r1(m.root.r)}; pills ${m.pills.map((p) => r1(p.w)).join('/')} @ ${r1(m.pills[0]?.l)}..${r1(m.pills.at(-1)?.r)}; chords pad ${m.chordsPadL}/${m.chordsPadR}; phone ${m.phone && r1(m.phone.w)}; overlaps ${hits.length}${notice && hits.length ? ' (#961, open)' : ''}`);
+      // #961 (28C PR-23): with or without a notice, nothing may overlap.
+      for (const x of hits) f.push(`${tag}: ${x}`);
+      console.log(`# PR-21 ${tag}: column ${m.root && r1(m.root.l)}..${m.root && r1(m.root.r)}; pills ${m.pills.map((p) => r1(p.w)).join('/')} @ ${r1(m.pills[0]?.l)}..${r1(m.pills.at(-1)?.r)}; chords pad ${m.chordsPadL}/${m.chordsPadR}; phone ${m.phone && r1(m.phone.w)}; overlaps ${hits.length}`);
       assert.deepEqual(pageErrors, []);
     } finally {
       await page.context().close().catch(() => {});

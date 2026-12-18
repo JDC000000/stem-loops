@@ -55,7 +55,7 @@ import {
   sectionAt,
   tapChip,
 } from '@/lib/play/sections';
-import type { LoopRegion } from '@/lib/play/types';
+import type { LoopRegion, TransportStatus } from '@/lib/play/types';
 import type { Notice, PlayerViewProps } from './Player';
 import Mixer from './Mixer';
 import { MixSheet } from './MixSheet';
@@ -87,11 +87,13 @@ export const SIGN_UP_ACTION = 'Start free';
 /** Closing the card keeps it closed for the rest of this browser session. */
 export const SIGN_UP_DISMISSED_KEY = 'sl.play.signUpCardClosed.v1';
 /** Whether the card shows: signed out (an href), not closed, and the visitor has played a
- *  while and paused, or reached the end. Exported for the unit test. */
-export function showSignUpCard(o: { href: string | null; dismissed: boolean; playedSec: number; status: string }): boolean {
+ *  while and paused, or reached the end. A pause is the engine's 'ready' (PlayEngine.pause()
+ *  sets 'ready'; TransportStatus has no 'paused'), and 'ready' before any play has played 0 s.
+ *  Exported for the unit test. */
+export function showSignUpCard(o: { href: string | null; dismissed: boolean; playedSec: number; status: TransportStatus }): boolean {
   if (!o.href || o.dismissed) return false;
   if (o.status === 'ended') return true;
-  return o.status === 'paused' && o.playedSec >= SIGN_UP_AFTER_SEC;
+  return o.status === 'ready' && o.playedSec >= SIGN_UP_AFTER_SEC;
 }
 /** Song info (P1.5): the one honest caveat about the detected facts. */
 export const DETECTED_NOTE = 'Tempo and key are detected automatically and can be off.';

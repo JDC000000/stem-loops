@@ -1,7 +1,7 @@
 // The signed-out sign-up card in the player (29C; 29G funnel check 2026-12-18, item 1: the demo
 // had no next step). components/play/PlayerScreen.tsx, reached through PlayerView and JobView:
 //   * showSignUpCard's rule: signed out (an href), not closed, and played >= SIGN_UP_AFTER_SEC
-//     then paused, or the song ended;
+//     then paused (the engine's 'ready'; there is no 'paused' status), or the song ended;
 //   * rendered: an <aside> with the title, the line and a "Start free" link to the href; none
 //     without an href, none while playing, none on a paused page that was never played;
 //   * in a DOM: 16 s of 1 s playing steps then a pause shows it; a seek (a jump) is not playing;
@@ -83,17 +83,65 @@ function setMedia(desktop) {
 const S = await import(graph.url('components/play/PlayerScreen.tsx'));
 
 test('showSignUpCard: signed out, not closed, and (played >= 15 s then paused) or ended', () => {
-  const at = (o) => S.showSignUpCard({ href: '/login', dismissed: false, playedSec: 20, status: 'paused', ...o });
+  const at = (o) => S.showSignUpCard({ href: '/login', dismissed: false, playedSec: 20, status: 'ready', ...o });
   assert.equal(S.SIGN_UP_AFTER_SEC, 15);
   assert.equal(at({}), true);
   assert.equal(at({ status: 'ended', playedSec: 0 }), true);
   assert.equal(at({ playedSec: 14.9 }), false);
   assert.equal(at({ playedSec: 15 }), true);
-  for (const status of ['playing', 'ready', 'loading', 'idle']) assert.equal(at({ status }), false, status);
+  for (const status of ['playing', 'loading', 'idle', 'error']) assert.equal(at({ status }), false, status);
   assert.equal(at({ href: null }), false);
   assert.equal(at({ href: null, status: 'ended' }), false);
   assert.equal(at({ dismissed: true }), false);
   assert.equal(at({ dismissed: true, status: 'ended' }), false);
+});
+
+test('a pause is the engine status the rule reads (review R4 of #1007: there is no "paused" status)', () => {
+  // TransportStatus is the full list of statuses the engine can report; PlayEngine.pause() sets 'ready'.
+  const types = read('src/lib/play/types.ts');
+  const union = types.match(/export type TransportStatus = ([^;]+);/);
+  assert.ok(union, 'TransportStatus not found');
+  const statuses = [...union[1].matchAll(/'([a-z]+)'/g)].map((m) => m[1]);
+  assert.ok(statuses.includes('ready') && !statuses.includes('paused'), `statuses: ${statuses}`);
+  const pause = read('src/lib/play/engine.ts').match(/\n {2}pause\(\): void \{([\s\S]*?)\n {2}\}/);
+  assert.ok(pause, 'PlayEngine.pause() not found');
+  assert.match(pause[1], /this\.status = 'ready';/, 'pause() no longer sets ready: update showSignUpCard');
+  // Every status the engine can report: the card shows after 20 s played only on a pause or the end.
+  const shown = statuses.filter((status) => S.showSignUpCard({ href: '/login', dismissed: false, playedSec: 20, status }));
+  assert.deepEqual(shown.sort(), ['ended', 'ready']);
+});
+
+test('the card action is not lime (lime is only for Play)', () => {
+  const css = read('src/components/play/Player.module.css');
+  const rules = [...css.matchAll(/\.signUp[A-Za-z]*[^{]*\{[^}]*\}/g)].map((m) => m[0]).join('\n');
+  assert.ok(rules.length > 0, 'no .signUp rules');
+  // The focus ring may use the accent like every other control; fills, text and borders may not.
+  const paint = rules.replace(/outline[a-z-]*:[^;}]*/g, '');
+  assert.doesNotMatch(paint, /a3e635|--lime|lime|--accent/i);
+});
+
+test('DOM: blocked storage (getItem and setItem throw) still shows and closes the card', async () => {
+  await withDom(async (dom) => {
+    setMedia(false);
+    const real = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage');
+    const boom = () => { throw new Error('SecurityError'); };
+    Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, value: { getItem: boom, setItem: boom, removeItem: boom } });
+    const errors = [];
+    const onError = (e) => { errors.push(e.error ?? e.message); e.preventDefault?.(); };
+    globalThis.addEventListener?.('error', onError);
+    try {
+      const host = await dom.mount(React.createElement(Player.PlayerView, viewProps({ signUpHref: '/login', snapshot: snap({ status: 'ended', positionSec: 120 }) })));
+      assert.ok(dom.find('[data-testid="player-signup"]'), 'no card when storage is blocked');
+      await dom.act(() => dom.find('[data-testid="player-signup-close"]').click());
+      assert.equal(dom.find('[data-testid="player-signup"]'), null, 'close failed when storage is blocked');
+      assert.deepEqual(errors.map(String), [], 'blocked storage threw out of the card');
+      void host;
+      await dom.unmountAll();
+    } finally {
+      globalThis.removeEventListener?.('error', onError);
+      if (real) Object.defineProperty(globalThis, 'sessionStorage', real); else delete globalThis.sessionStorage;
+    }
+  });
 });
 
 test('rendered: the card at the end of the song, with the title, the line and "Start free" to the href', () => {
@@ -108,7 +156,7 @@ test('rendered: the card at the end of the song, with the title, the line and "S
 test('rendered: no card without an href (signed in), while playing, or paused before any play', () => {
   assert.ok(!ssr({ snapshot: snap({ status: 'ended' }) }).includes('player-signup'), 'signed in got a card');
   assert.ok(!ssr({ signUpHref: '/login', snapshot: snap({ status: 'playing' }) }).includes('player-signup'), 'card while playing');
-  assert.ok(!ssr({ signUpHref: '/login', snapshot: snap({ status: 'paused' }) }).includes('player-signup'), 'card on a never-played pause');
+  assert.ok(!ssr({ signUpHref: '/login', snapshot: snap({ status: 'ready' }) }).includes('player-signup'), 'card on a never-played pause');
 });
 
 test('the copy makes no chord promise (DB-17: chords may be switched off for new songs)', () => {
@@ -120,10 +168,10 @@ test('DOM: 16 s played then a pause shows the card; close hides it and remembers
     setMedia(false);
     globalThis.sessionStorage?.removeItem(S.SIGN_UP_DISMISSED_KEY);
     const view = (status, positionSec) => React.createElement(Player.PlayerView, viewProps({ signUpHref: '/login', snapshot: snap({ status, positionSec }) }));
-    const host = await dom.mount(view('paused', 0));
+    const host = await dom.mount(view('ready', 0));
     for (let t = 0; t <= 16; t++) await dom.rerender(host, view('playing', t));
     assert.equal(dom.find('[data-testid="player-signup"]'), null, 'card while playing');
-    await dom.rerender(host, view('paused', 16));
+    await dom.rerender(host, view('ready', 16));
     assert.ok(dom.find('[data-testid="player-signup"]'), 'no card after 16 s played and a pause');
     await dom.act(() => dom.find('[data-testid="player-signup-close"]').click());
     assert.equal(dom.find('[data-testid="player-signup"]'), null, 'close did not hide the card');
@@ -142,7 +190,7 @@ test('DOM: a seek is not playing (0 -> 60 s jump, then a pause: no card); closed
     const host = await dom.mount(view('playing', 0));
     await dom.rerender(host, view('playing', 60));
     await dom.rerender(host, view('playing', 61));
-    await dom.rerender(host, view('paused', 61));
+    await dom.rerender(host, view('ready', 61));
     assert.equal(dom.find('[data-testid="player-signup"]'), null, 'a seek counted as playing');
     await dom.unmountAll();
   });
@@ -164,7 +212,7 @@ test('DOM: a loop wrap (a step back) and a seek while paused are not playing (re
     const host = await dom.mount(view('playing', 0));
     for (let t = 1; t <= 14; t++) await dom.rerender(host, view('playing', t));
     await dom.rerender(host, view('playing', 13));
-    await dom.rerender(host, view('paused', 13));
+    await dom.rerender(host, view('ready', 13));
     assert.equal(dom.find('[data-testid="player-signup"]'), null, 'a loop wrap counted as playing');
     await dom.unmountAll();
   });
@@ -174,10 +222,10 @@ test('DOM: a loop wrap (a step back) and a seek while paused are not playing (re
     globalThis.sessionStorage?.removeItem(S.SIGN_UP_DISMISSED_KEY);
     const host = await dom.mount(view('playing', 0));
     for (let t = 1; t <= 10; t++) await dom.rerender(host, view('playing', t));
-    await dom.rerender(host, view('paused', 10));
-    await dom.rerender(host, view('paused', 11.9));
+    await dom.rerender(host, view('ready', 10));
+    await dom.rerender(host, view('ready', 11.9));
     for (let t = 11.9; t <= 15.95; t += 1) await dom.rerender(host, view('playing', t));
-    await dom.rerender(host, view('paused', 15.9));
+    await dom.rerender(host, view('ready', 15.9));
     assert.equal(dom.find('[data-testid="player-signup"]'), null, 'the paused seek counted as playing');
     await dom.unmountAll();
   });

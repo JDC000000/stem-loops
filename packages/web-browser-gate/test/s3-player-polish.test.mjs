@@ -1041,9 +1041,11 @@ const STAIRWAY = 'Led Zeppelin - Stairway to Heaven (Remastered)';
 // Now's font-size at e387e32, measured in this gate's Chromium by running these R6 cases against
 // a `git archive e387e32` copy of apps/web (CHORD_GATE_SRC=<copy>, R6 Jon 12-13; they pass there
 // unchanged). The title is one line for every title there and here, so one number per viewport
-// and state. F♯m7 at 320x568 is 56px (below the 72px floor): pre-existing, #924 closed, design debt.
+// and state. F♯m7 at 320x568 was 56px at e387e32 (below the 72px floor, #924); #993 PR-26 (Jon
+// 12-16, option A: the chord type is set smaller and raised when the whole name does not fit)
+// raises it to 72px. Every other cell is still e387e32's.
 const NOW_E387 = {
-  '320x568': { 'F♯m7': 56, C: 96, loading: 120 },
+  '320x568': { 'F♯m7': 72, C: 96, loading: 120 },
   '375x667': { 'F♯m7': 72, C: 120, loading: 120 },
   '390x844': { 'F♯m7': 96, C: 120, loading: 120 },
   '390x664': { 'F♯m7': 72, C: 120, loading: 120 },

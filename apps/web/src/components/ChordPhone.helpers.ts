@@ -85,6 +85,18 @@ export function leadSheetSymbol(run: Pick<OverlayRun, 'kind' | 'label'>): string
   return spellChord(run.label).text;
 }
 
+/**
+ * #993 option A: the Now name split into its root (letter + accidental) and the
+ * chord type after it, which the stage may set smaller and raised: "G" +
+ * "maj7", "C♯" + "m7♭5/G♯". Null when nothing follows the root ("G", "F♯")
+ * or the name has no root ("?", "N.C.").
+ */
+export function splitRaised(text: string): [string, string] | null {
+  const m = /^[A-G][♯♭#b]?/.exec(text);
+  if (!m || m[0].length >= text.length) return null;
+  return [m[0], text.slice(m[0].length)];
+}
+
 /** The same name in words, for accessible names ("C sharp minor 7 flat 5 over G sharp"). */
 export function spokenSymbol(run: Pick<OverlayRun, 'kind' | 'label'>): string {
   if (run.kind === 'none') return 'No chord';

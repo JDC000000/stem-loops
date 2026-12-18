@@ -1376,7 +1376,9 @@ for (const vp of [[320, 568], [360, 640], [375, 667]]) {
 // its side with the notice bar), the degrade order still holds: the NEXT line
 // is hidden before Now shrinks, and the bars never grow into spare height
 // while Now is under 72px. Not vacuous: Now must be under 72 somewhere.
-for (const vp of [[844, 390], [800, 360], [740, 360]]) {
+// 844x390 left this list in #993 PR-26: with the chord type raised, Now reaches
+// 72px at every bar there, so it no longer exercises the degrade order.
+for (const vp of [[800, 360], [740, 360]]) {
   test(`phone chords @ ${vp[0]}x${vp[1]}: Now < 72 => no next line and no grown bars`, async () => {
     const bars = Array.from({ length: 32 }, (_, k) => A03_BARS[k % 4]);
     const { payload, grid, beat } = synth(bars, 96);

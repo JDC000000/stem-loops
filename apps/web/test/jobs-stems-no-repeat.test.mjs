@@ -13,6 +13,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 import { SAME_ORIGIN_URL, sameOriginHeaders } from './helpers/same-origin.mjs';
+import { UPLOAD_JOB_ID_IMPORT_RE, ANY_UPLOAD_JOB_ID_URL } from './helpers/upload-job-id.mjs';
 import { LINK_JOB_URL, NO_PASTE_HOOKS_URL } from './helpers/create-link-job.mjs';
 
 const WEB = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -78,6 +79,7 @@ const STUBS = {
   '@/lib/trial': dataUrl(`export const consumeTrialInTx = async () => { globalThis.__sr.log.push('consumeTrialInTx'); return { ok: false }; };`),
   '@/lib/billing/credits': dataUrl(`export const consumeCreditInTx = async () => { globalThis.__sr.log.push('consumeCreditInTx'); };`),
   '@/lib/same-origin': SAME_ORIGIN_URL,
+  '@/lib/upload-job-id': ANY_UPLOAD_JOB_ID_URL,
   '@/lib/jobs/create-link-job': LINK_JOB_URL,
   '@/lib/library-server': NO_PASTE_HOOKS_URL,
 };

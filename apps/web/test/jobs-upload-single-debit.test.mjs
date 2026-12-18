@@ -61,6 +61,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 import { SAME_ORIGIN_URL, SAME_ORIGIN_IMPORT_RE, sameOriginHeaders } from './helpers/same-origin.mjs';
+import { UPLOAD_JOB_ID_IMPORT_RE, ANY_UPLOAD_JOB_ID_URL } from './helpers/upload-job-id.mjs';
 import { LINK_JOB_URL, LINK_JOB_IMPORT_RE, NO_PASTE_HOOKS_URL, LIBRARY_SERVER_IMPORT_RE } from './helpers/create-link-job.mjs';
 
 const WEB = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -361,6 +362,7 @@ const ROUTE = dataUrl(
     .replace(/from ['"]@\/lib\/upload['"]/g, `from '${stub.upload}'`)
     .replace(/from ['"]@sentry\/nextjs['"]/g, `from '${stub.sentry}'`)
     .replace(SAME_ORIGIN_IMPORT_RE, `from '${SAME_ORIGIN_URL}'`)
+    .replace(UPLOAD_JOB_ID_IMPORT_RE, `from '${ANY_UPLOAD_JOB_ID_URL}'`)
     .replace(LINK_JOB_IMPORT_RE, `from '${LINK_JOB_URL}'`)
     .replace(LIBRARY_SERVER_IMPORT_RE, `from '${NO_PASTE_HOOKS_URL}'`)
     .replace(/from ['"]next\/server['"]/g, `from '${stub.next}'`),

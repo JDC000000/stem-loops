@@ -659,10 +659,12 @@ function inkPlan(arg) {
     if (r.right < 0 || r.left > W || r.bottom < 0 || r.top > H) return 'out';
     const sr = (c.closest('.co-scroll') || tl).getBoundingClientRect();
     const chars = [];
+    let glyphs = 0; // non-space characters, measurable or not (#978)
     const walker = document.createTreeWalker(c, NodeFilter.SHOW_TEXT);
     for (let n; (n = walker.nextNode()); )
       for (let i = 0; i < n.length; i++) {
         if (/\s/.test(n.data[i])) continue;
+        glyphs++;
         const rg = document.createRange();
         rg.setStart(n, i);
         rg.setEnd(n, i + 1);
@@ -673,7 +675,10 @@ function inkPlan(arg) {
         const hit = !!el && c.contains(el);
         chars.push({ ch: n.data[i], x: b.left, y: b.top, w: b.width, h: b.height, hit, by: hit ? null : el ? el.getAttribute('data-testid') || el.tagName.toLowerCase() : 'nothing' });
       }
-    items.push({ id, text: c.textContent, chars });
+    // #978: a chip with text whose every character box is under 0.5px has nothing
+    // to pixel-check. It is still taken (a window of such chips is the #976
+    // re-measure case), and inkCheck reports it once its window has a box.
+    items.push({ id, text: c.textContent, chars, noBox: glyphs > 0 && chars.length === 0 });
     st.batch.push(c);
     return 'ok';
   };
@@ -818,6 +823,10 @@ async function inkCheck(page, helper, cdp, skipIds, maxBatches, ctx) {
       continue;
     }
     retriedLast = false;
+    // #978: the window has a box, so a chip in it with text and no box is not
+    // a strip that was not there: it is a chip that was not looked at. Say so.
+    for (const it of plan.items)
+      if (it.noBox) findings.push(`${it.id} "${it.text}" has text but no measurable character box (every character under 0.5px), so its pixels were not looked at @ ${ctx}`);
     const a = await shot(cdp, clip);
     await page.evaluate(inkHide, { on: true, css: HIDE_TEXT_CSS });
     const b = await shot(cdp, clip);
@@ -1205,6 +1214,175 @@ test('ink check reports a window whose chips are gone after the re-measure wait 
   const r = await inkRetryFixture('vanish');
   assert.equal(r.findings.length, 1, r.findings.join(' | '));
   assert.match(r.findings[0], /^6 of 6 chip\(s\) of an empty window are not in the timeline two frames later \(timeline absent\) @ fixture vanish$/);
+});
+
+// #978 / #979: inkCheck on a small static page whose __ink hooks are installed by
+// `hooks` (run in the page with `arg`; it may log to window.__fixtureLog). Returns
+// inkCheck's result plus that log.
+async function inkFixture(name, width, body, hooks, arg) {
+  const page = await browser.newPage({ viewport: { width, height: 400 } });
+  const helper = await browser.newPage();
+  try {
+    await page.setContent(`<!doctype html><body style="margin:0">${body}</body>`);
+    await page.evaluate(`window.hookInk = ${hookInk}`); // so `hooks` can call it in the page
+    await page.evaluate(hooks, arg);
+    const cdp = await page.context().newCDPSession(page);
+    const r = await inkCheck(page, helper, cdp, [], null, `fixture ${name}`);
+    return { ...r, log: await page.evaluate(() => window.__fixtureLog ?? []) };
+  } finally {
+    await page.close();
+    await helper.close();
+  }
+}
+const fixtureChip = (i, style, text = `C${i}maj7`) =>
+  `<button data-testid="chord-chip-${i}" style="font-family:sans-serif;padding:4px 8px;margin:4px;border:1px solid #888;background:#fff;color:#000;${style}">${text}</button>`;
+// In the page (inkFixture defines it there): installs `on(done, log)` on every
+// __ink state inkPlan creates (inkCheck resets it).
+function hookInk(on) {
+  window.__fixtureLog = [];
+  let ink = null;
+  Object.defineProperty(window, '__ink', {
+    configurable: true,
+    get: () => ink,
+    set: (v) => {
+      ink = v;
+      if (v) on(v.done, window.__fixtureLog);
+    },
+  });
+}
+
+test('ink check reports a text chip with no measurable character box in a window that has one (#978)', { timeout: 60_000 }, async () => {
+  assert.ok(browser, 'setup test did not run or failed');
+  // Chip 2 has text at font-size 0: no character box, in a window whose other
+  // chips have one. Chip 6 has no text and chip 7 only a space: neither is a
+  // finding (a chip with no text has nothing to look at).
+  const chips =
+    Array.from({ length: 6 }, (_, i) => fixtureChip(i, i === 2 ? 'font-size:0' : 'font-size:16px')).join('') +
+    fixtureChip(6, 'font-size:16px;min-width:20px;min-height:10px', '') +
+    fixtureChip(7, 'font-size:16px;min-width:20px', ' ');
+  const r = await inkFixture('zero-box', 1280, `<div data-testid="chord-timeline" style="display:flex;padding:20px">${chips}</div>`, () => {}, null);
+  assert.equal(r.total, 7, 'six text chips and the space-only chip are in the plan; the empty chip is not');
+  assert.equal(r.checked, 7);
+  assert.equal(r.batches, 1, 'one window, no re-measure');
+  assert.deepEqual(r.findings, [
+    'chord-chip-2 "C2maj7" has text but no measurable character box (every character under 0.5px), so its pixels were not looked at @ fixture zero-box',
+  ]);
+});
+
+// #979 (m5): the re-measure flag is reset after a good window. 24 chips in a
+// 3000px-wide timeline, in two groups of 12 at its two ends, so two windows.
+// Every chip starts at font-size 0 (no character box). The first delete on the
+// done set (window 1's re-measure) gives chips 0-11 their size on the next frame;
+// the first time chord-chip-23 is added to done (window 2, measured empty) gives
+// chips 12-23 theirs. So each window is empty once and must be re-measured once.
+// Chip 3 is transparent: the only findings are its characters.
+test('ink check re-measures a second empty window after a good one (#979)', { timeout: 60_000 }, async () => {
+  assert.ok(browser, 'setup test did not run or failed');
+  const group = (from) =>
+    `<div style="display:flex">${Array.from({ length: 12 }, (_, k) => fixtureChip(from + k, `font-size:0;margin:2px;padding:4px 6px;${from + k === 3 ? 'color:transparent' : ''}`, `C${from + k}`)).join('')}</div>`;
+  const body = `<div data-testid="chord-timeline" style="display:flex;justify-content:space-between;width:3000px">${group(0)}${group(12)}</div>`;
+  const r = await inkFixture('two-windows', 1280, body, () => {
+    const size = (from, to) => requestAnimationFrame(() => {
+      for (let i = from; i < to; i++) document.querySelector(`[data-testid="chord-chip-${i}"]`).style.fontSize = '16px';
+    });
+    hookInk((done, log) => {
+      const del = done.delete.bind(done);
+      const add = done.add.bind(done);
+      let restored = false;
+      let added23 = false;
+      done.delete = (id) => {
+        log.push(`delete ${id}`);
+        if (!restored) { restored = true; size(0, 12); }
+        return del(id);
+      };
+      done.add = (id) => {
+        if (id === 'chord-chip-23' && !added23) { added23 = true; log.push('add chord-chip-23'); size(12, 24); }
+        return add(id);
+      };
+    });
+  }, null);
+  assert.equal(r.total, 24);
+  assert.equal(r.checked, 24, `every chip is looked at: ${JSON.stringify(r)}`);
+  assert.equal(r.batches, 2, 'two windows, each counted once');
+  // Window 1 (chips 0-11) is put back once, then window 2 (chips 12-23) once.
+  const ids = (from) => Array.from({ length: 12 }, (_, k) => `delete chord-chip-${from + k}`);
+  assert.deepEqual(r.log, [...ids(0), 'add chord-chip-23', ...ids(12)]);
+  assert.deepEqual(r.findings.map((f) => f.replace(/ where its box is .*/, '')), [
+    `chord-chip-3 "C3" character 'C' paints no pixels`,
+    `chord-chip-3 "C3" character '3' paints no pixels`,
+  ]);
+  for (const f of r.findings) assert.match(f, / where its box is \(\d+\.\dx\d+\.\d\) @ fixture two-windows$/);
+});
+
+// #979 (m9): the re-measure flag is reset on the unreachable-target step. Six
+// chips at font-size 0 (chip 3 transparent). Window 1 (all six) is empty; its
+// re-measure (the first delete) moves chip 0's text 1500px right of its box, so
+// the re-planned window is chip 0 alone, unreachable. Window 2 (chips 1-5) is
+// empty in turn and must get its own re-measure: its first delete sizes them.
+test('ink check re-measures an empty window that follows an unreachable target (#979)', { timeout: 60_000 }, async () => {
+  assert.ok(browser, 'setup test did not run or failed');
+  const chips = Array.from({ length: 6 }, (_, i) => fixtureChip(i, `font-size:0;${i === 3 ? 'color:transparent' : ''}`)).join('');
+  const r = await inkFixture('unreachable', 820, `<div data-testid="chord-timeline" style="display:flex;width:max-content;padding:20px">${chips}</div>`, () => {
+    const chip = (i) => document.querySelector(`[data-testid="chord-chip-${i}"]`);
+    hookInk((done, log) => {
+      const del = done.delete.bind(done);
+      const add = done.add.bind(done);
+      let phase = 0;
+      done.delete = (id) => {
+        if (phase === 0) {
+          phase = 1;
+          log.push(`delete ${id}: chip 0 out of reach`);
+          requestAnimationFrame(() => Object.assign(chip(0).style, { fontSize: '16px', paddingLeft: '1500px' }));
+        } else if (phase === 2) {
+          phase = 3;
+          log.push(`delete ${id}: chips 1-5 sized`);
+          requestAnimationFrame(() => { for (let i = 1; i < 6; i++) chip(i).style.fontSize = '16px'; });
+        }
+        return del(id);
+      };
+      done.add = (id) => {
+        if (phase === 1 && id === 'chord-chip-0') { phase = 2; log.push('add chord-chip-0'); }
+        return add(id);
+      };
+    });
+  }, null);
+  assert.equal(r.total, 6);
+  assert.equal(r.checked, 6, `every chip is planned: ${JSON.stringify(r)}`);
+  assert.equal(r.batches, 1, 'only window 2 is pixel-checked, once');
+  assert.deepEqual(r.log, ['delete chord-chip-0: chip 0 out of reach', 'add chord-chip-0', 'delete chord-chip-1: chips 1-5 sized']);
+  assert.equal(r.findings[0], 'chord-chip-0 could not be brought fully into view to be looked at @ fixture unreachable');
+  assert.deepEqual(r.findings.slice(1).map((f) => f.replace(/ where its box is .*/, '')), [...'C3maj7'].map((ch) => `chord-chip-3 "C3maj7" character '${ch}' paints no pixels`));
+  assert.equal(r.findings.length, 7, r.findings.join(' | '));
+});
+
+// #979 (mfin): the re-measure flag is reset after a window that stays empty.
+// Two windows of 12 chips at font-size 0, as in the m5 test. Window 1 is never
+// sized: it is re-measured once and then reported. The first time chord-chip-23
+// is added to done (window 2, measured empty) gives chips 12-23 their size, so
+// window 2 must get its own re-measure and is then fine: one finding only.
+test('ink check re-measures an empty window that follows one that stayed empty (#979)', { timeout: 60_000 }, async () => {
+  assert.ok(browser, 'setup test did not run or failed');
+  const group = (from) =>
+    `<div style="display:flex">${Array.from({ length: 12 }, (_, k) => fixtureChip(from + k, 'font-size:0;margin:2px;padding:4px 6px', `C${from + k}`)).join('')}</div>`;
+  const body = `<div data-testid="chord-timeline" style="display:flex;justify-content:space-between;width:3000px">${group(0)}${group(12)}</div>`;
+  const r = await inkFixture('stays-empty', 1280, body, () => {
+    hookInk((done) => {
+      const add = done.add.bind(done);
+      let added23 = false;
+      done.add = (id) => {
+        if (id === 'chord-chip-23' && !added23) {
+          added23 = true;
+          requestAnimationFrame(() => {
+            for (let i = 12; i < 24; i++) document.querySelector(`[data-testid="chord-chip-${i}"]`).style.fontSize = '16px';
+          });
+        }
+        return add(id);
+      };
+    });
+  }, null);
+  assert.equal(r.findings.length, 1, r.findings.join(' | '));
+  assert.match(r.findings[0], /^no usable capture rectangle for a window of 12 chip\(s\), after one re-measure: .* @ fixture stays-empty$/);
+  assert.equal(r.checked, 24);
 });
 
 test('teardown', async () => {

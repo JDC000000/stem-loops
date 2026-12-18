@@ -14,6 +14,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 import { SAME_ORIGIN_URL, SAME_ORIGIN_IMPORT_RE, SAME_ORIGIN_HEADERS } from './helpers/same-origin.mjs';
+import { UPLOAD_JOB_ID_IMPORT_RE, UPLOAD_JOB_ID_URL } from './helpers/upload-job-id.mjs';
 
 const WEB = join(dirname(fileURLToPath(import.meta.url)), '..');
 const toJs = (src) =>
@@ -77,6 +78,7 @@ const route = await import(
       .replace(/from ['"]@\/lib\/auth\/supabase['"]/g, `from '${stub.auth}'`)
       .replace(/from ['"]@sentry\/nextjs['"]/g, `from '${stub.sentry}'`)
       .replace(SAME_ORIGIN_IMPORT_RE, `from '${SAME_ORIGIN_URL}'`)
+      .replace(UPLOAD_JOB_ID_IMPORT_RE, `from '${UPLOAD_JOB_ID_URL}'`)
       .replace(/from ['"]next\/server['"]/g, `from '${stub.next}'`),
   )
 );
@@ -188,4 +190,21 @@ test('cheap refusals first: an invalid file is 400 before any billing read', asy
   assert.deepEqual(gates(), []);
   const order = S().calls.filter((c) => c === 'checkUploadRate' || c === 'checkGlobalCapacity');
   assert.deepEqual(order, ['checkUploadRate', 'checkGlobalCapacity']);
+});
+
+// #895 item 4: the presigned jobId is minted for THIS account (the REAL src/lib/upload-job-id.ts
+// is wired above), so POST /api/jobs can refuse it from any other account before any DB read.
+test('#895: the presigned jobId is bound to the caller (and to no one else), and the key is under it', async () => {
+  const { isUploadJobIdFor } = await import(UPLOAD_JOB_ID_URL);
+  const a = await presign();
+  const b = await presign();
+  assert.equal(a.status, 200);
+  assert.match(a.body.jobId, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/, 'a lowercase v4-shaped UUID');
+  assert.equal(a.body.key, `${a.body.jobId}/_input.mp3`);
+  assert.deepEqual(S().minted, [a.body.key, b.body.key]);
+  assert.notEqual(a.body.jobId, b.body.jobId, 'a fresh id per presign');
+  for (const r of [a, b]) {
+    assert.equal(isUploadJobIdFor(r.body.jobId, U), true, 'bound to the caller');
+    assert.equal(isUploadJobIdFor(r.body.jobId, 'u-2'), false, 'not to another account');
+  }
 });

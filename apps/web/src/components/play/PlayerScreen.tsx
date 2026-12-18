@@ -77,6 +77,22 @@ import { isSetId, setHref } from '@/lib/set-lists';
 import { practiceEvents } from '@/lib/practice-events';
 
 export const DEFAULT_BACK = Object.freeze({ href: '/history', label: 'Back to song library' });
+
+/** The signed-out sign-up card (29C; 29G funnel check 2026-12-18, item 1): it shows once the
+ *  visitor has played this long and then pauses, or when the song ends. */
+export const SIGN_UP_AFTER_SEC = 15;
+export const SIGN_UP_TITLE = 'Play along with your own songs';
+export const SIGN_UP_TEXT = 'Paste a link to a song and play along with its parts, like this one.';
+export const SIGN_UP_ACTION = 'Start free';
+/** Closing the card keeps it closed for the rest of this browser session. */
+export const SIGN_UP_DISMISSED_KEY = 'sl.play.signUpCardClosed.v1';
+/** Whether the card shows: signed out (an href), not closed, and the visitor has played a
+ *  while and paused, or reached the end. Exported for the unit test. */
+export function showSignUpCard(o: { href: string | null; dismissed: boolean; playedSec: number; status: string }): boolean {
+  if (!o.href || o.dismissed) return false;
+  if (o.status === 'ended') return true;
+  return o.status === 'paused' && o.playedSec >= SIGN_UP_AFTER_SEC;
+}
 /** Song info (P1.5): the one honest caveat about the detected facts. */
 export const DETECTED_NOTE = 'Tempo and key are detected automatically and can be off.';
 export const NO_CHORDS_LINE = 'No chords for this song.';
@@ -216,6 +232,7 @@ export function PlayerScreen(props: ScreenProps) {
     // `loopsHref` is no longer rendered (Phase A): the play-along player does
     // not link to the loops product, which stays reachable from Account/nav.
     onBack,
+    signUpHref = null,
     playable,
     chordPosition,
     banner,
@@ -335,6 +352,36 @@ export function PlayerScreen(props: ScreenProps) {
     focusedNotice.current = null;
   }, [phaseKind]);
   const playingNow = snapshot.status === 'playing';
+  // ── the signed-out sign-up card (29C) ──────────────────────────────────────
+  // Seconds actually played (small forward steps while playing; a seek is not playing).
+  const playedRef = useRef<{ last: number | null; sec: number }>({ last: null, sec: 0 });
+  const [playedSec, setPlayedSec] = useState(0);
+  useEffect(() => {
+    const r = playedRef.current;
+    const pos = snapshot.positionSec;
+    if (snapshot.status === 'playing' && r.last !== null && pos > r.last && pos - r.last <= 2) {
+      r.sec += pos - r.last;
+      if (r.sec >= SIGN_UP_AFTER_SEC) setPlayedSec(r.sec);
+    }
+    r.last = snapshot.status === 'playing' ? pos : null;
+  }, [snapshot.status, snapshot.positionSec]);
+  const [signUpClosed, setSignUpClosed] = useState(false);
+  useEffect(() => {
+    try {
+      setSignUpClosed(globalThis.sessionStorage?.getItem(SIGN_UP_DISMISSED_KEY) === '1');
+    } catch {
+      /* blocked storage: the card can show again */
+    }
+  }, []);
+  const closeSignUp = useCallback(() => {
+    setSignUpClosed(true);
+    try {
+      globalThis.sessionStorage?.setItem(SIGN_UP_DISMISSED_KEY, '1');
+    } catch {
+      /* private mode: closed for this page only */
+    }
+  }, []);
+  const signUpShown = showSignUpCard({ href: signUpHref, dismissed: signUpClosed, playedSec, status: snapshot.status });
 
   // ── count-in (Phase C C2; story 4.8) ───────────────────────────────────────
   // Optional, off by default, remembered per browser. One bar of clicks (4 beats
@@ -878,6 +925,25 @@ export function PlayerScreen(props: ScreenProps) {
           transport) and the stage above it are inert: visible, but not in the
           Tab order and not tappable, so focus never lands under the sheet and a
           tap on a chord cannot open the editor half behind it (review M3/M4). */}
+      {signUpShown && signUpHref ? (
+        <aside className={styles.signUp} aria-labelledby="player-signup-title" data-testid="player-signup">
+          <div className={styles.signUpText}>
+            <p className={styles.signUpTitle} id="player-signup-title">
+              {SIGN_UP_TITLE}
+            </p>
+            <p className={styles.signUpBody}>{SIGN_UP_TEXT}</p>
+          </div>
+          <a className={styles.signUpAction} href={signUpHref} data-testid="player-signup-action">
+            {SIGN_UP_ACTION}
+          </a>
+          <button type="button" className={styles.signUpClose} onClick={closeSignUp} aria-label="Close" data-testid="player-signup-close">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true" focusable="false">
+              <path d="M6 6l12 12M18 6L6 18" />
+            </svg>
+          </button>
+        </aside>
+      ) : null}
+
       <div className={styles.body} {...(mixOpen && !desktop ? INERT : {})} data-testid="player-body">
         <div className={styles.main}>
           <div className={styles.stage}>

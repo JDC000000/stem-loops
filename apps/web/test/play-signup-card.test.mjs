@@ -1,0 +1,192 @@
+// The signed-out sign-up card in the player (29C; 29G funnel check 2026-12-18, item 1: the demo
+// had no next step). components/play/PlayerScreen.tsx, reached through PlayerView and JobView:
+//   * showSignUpCard's rule: signed out (an href), not closed, and played >= SIGN_UP_AFTER_SEC
+//     then paused, or the song ended;
+//   * rendered: an <aside> with the title, the line and a "Start free" link to the href; none
+//     without an href, none while playing, none on a paused page that was never played;
+//   * in a DOM: 16 s of 1 s playing steps then a pause shows it; a seek (a jump) is not playing;
+//     the close button hides it and remembers that for the session;
+//   * JobView passes SIGN_UP_HREF only when signed out; the copy makes no chord promise (DB-17).
+import { test } from 'node:test';
+import assert from './helpers/dom-assert.mjs'; // node-safe strict assert: a failing check on an element fails fast, by name (#810)
+import { readFileSync } from 'node:fs';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { buildModuleGraph } from './helpers/module-graph.mjs';
+import { withDom } from './helpers/dom.mjs';
+
+const WEB = join(dirname(fileURLToPath(import.meta.url)), '..');
+const read = (p) => readFileSync(join(WEB, p), 'utf8');
+
+const graph = buildModuleGraph({
+  name: 'play-signup-card',
+  entries: ['components/play/Player.tsx', 'app/jobs/[id]/JobView.tsx'],
+  overrides: {
+    'components/ChordOverlay.tsx': `import { createElement, useEffect } from 'react';
+      export const ChordOverlay = (props) => {
+        useEffect(() => {
+          if (props.onNowNext && globalThis.__nowNext) props.onNowNext(globalThis.__nowNext);
+        }, [props.onNowNext]);
+        useEffect(() => {
+          if (props.onHasChords) props.onHasChords(!globalThis.__noChords);
+        }, [props.onHasChords]);
+        if (props.view === 'stage' && globalThis.__noChords)
+          return typeof props.emptyStage === 'function' ? props.emptyStage(globalThis.__noChordsReason ?? null) : props.emptyStage;
+        return createElement('div', { 'data-testid': 'chord-overlay', 'data-view': String(props.view), 'data-position': String(props.positionSec), 'data-simplify': String(props.simplify), 'data-transpose': String(props.transpose), 'data-key': String(props.musicalKey), 'data-playing': String(props.playing) });
+      };
+      export default ChordOverlay;`,
+    'lib/play/report-failure.ts': 'export function reportDegradedLoad() {} export function reportStemFetchFailure() {}',
+    'components/JobProgress.tsx': "export function JobProgress() { return null; }",
+  },
+  packages: {
+    'next/link': "import { createElement } from 'react'; export default function Link(p) { return createElement('a', p); }",
+  },
+});
+
+const React = (await import('react')).default;
+const { renderToStaticMarkup } = await import('react-dom/server');
+const Player = await import(graph.url('components/play/Player.tsx'));
+const JobViewMod = await import(graph.url('app/jobs/[id]/JobView.tsx'));
+
+const STEMS = ['drums', 'bass', 'guitar', 'keys', 'vocals', 'other'];
+const SECTIONS = [
+  { startSec: 0, endSec: 9, label: 'intro' },
+  { startSec: 9, endSec: 47, label: 'verse' },
+  { startSec: 47, endSec: 66, label: 'chorus' },
+  { startSec: 66, endSec: 104, label: 'verse' },
+];
+const snap = (over = {}) => ({
+  status: 'ready',
+  positionSec: 20,
+  durationSec: 120,
+  stems: STEMS.map((name) => ({ name, availability: 'ready', gain: 0.8, muted: false, soloed: false, effectivelySilent: false })),
+  loop: null,
+  degraded: null,
+  error: null,
+  ...over,
+});
+const noop = () => {};
+const viewProps = (over = {}) => ({
+  jobId: 'job-1', phase: { kind: 'ready' }, snapshot: snap(), sections: SECTIONS,
+  onPlay: noop, onPause: noop, onSeek: noop, onGain: noop, onMute: noop, onSolo: noop, onLoop: noop,
+  title: 'Lucky Ticket', bpm: 101.6, musicalKey: 'A# major',
+  ...over,
+});
+const ssr = (over) => renderToStaticMarkup(React.createElement(Player.PlayerView, viewProps(over)));
+const decode = (h) => h.replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, '&');
+
+
+function setMedia(desktop) {
+  globalThis.matchMedia = () => ({ matches: desktop, addEventListener() {}, removeEventListener() {} });
+}
+const S = await import(graph.url('components/play/PlayerScreen.tsx'));
+
+test('showSignUpCard: signed out, not closed, and (played >= 15 s then paused) or ended', () => {
+  const at = (o) => S.showSignUpCard({ href: '/login', dismissed: false, playedSec: 20, status: 'paused', ...o });
+  assert.equal(S.SIGN_UP_AFTER_SEC, 15);
+  assert.equal(at({}), true);
+  assert.equal(at({ status: 'ended', playedSec: 0 }), true);
+  assert.equal(at({ playedSec: 14.9 }), false);
+  assert.equal(at({ playedSec: 15 }), true);
+  for (const status of ['playing', 'ready', 'loading', 'idle']) assert.equal(at({ status }), false, status);
+  assert.equal(at({ href: null }), false);
+  assert.equal(at({ href: null, status: 'ended' }), false);
+  assert.equal(at({ dismissed: true }), false);
+  assert.equal(at({ dismissed: true, status: 'ended' }), false);
+});
+
+test('rendered: the card at the end of the song, with the title, the line and "Start free" to the href', () => {
+  const h = decode(ssr({ signUpHref: '/login', snapshot: snap({ status: 'ended', positionSec: 120 }) }));
+  assert.ok(h.includes('data-testid="player-signup"'), 'no card at the end of the song');
+  assert.ok(h.includes(S.SIGN_UP_TITLE) && h.includes(S.SIGN_UP_TEXT), 'card copy missing');
+  assert.match(h, /<a[^>]*href="\/login"[^>]*data-testid="player-signup-action"[^>]*>Start free<\/a>/);
+  assert.match(h, /<aside[^>]*aria-labelledby="player-signup-title"/);
+  assert.match(h, /<button[^>]*aria-label="Close"[^>]*data-testid="player-signup-close"/);
+});
+
+test('rendered: no card without an href (signed in), while playing, or paused before any play', () => {
+  assert.ok(!ssr({ snapshot: snap({ status: 'ended' }) }).includes('player-signup'), 'signed in got a card');
+  assert.ok(!ssr({ signUpHref: '/login', snapshot: snap({ status: 'playing' }) }).includes('player-signup'), 'card while playing');
+  assert.ok(!ssr({ signUpHref: '/login', snapshot: snap({ status: 'paused' }) }).includes('player-signup'), 'card on a never-played pause');
+});
+
+test('the copy makes no chord promise (DB-17: chords may be switched off for new songs)', () => {
+  assert.doesNotMatch(`${S.SIGN_UP_TITLE} ${S.SIGN_UP_TEXT} ${S.SIGN_UP_ACTION}`, /chord/i);
+});
+
+test('DOM: 16 s played then a pause shows the card; close hides it and remembers it for the session', async () => {
+  await withDom(async (dom) => {
+    setMedia(false);
+    globalThis.sessionStorage?.removeItem(S.SIGN_UP_DISMISSED_KEY);
+    const view = (status, positionSec) => React.createElement(Player.PlayerView, viewProps({ signUpHref: '/login', snapshot: snap({ status, positionSec }) }));
+    const host = await dom.mount(view('paused', 0));
+    for (let t = 0; t <= 16; t++) await dom.rerender(host, view('playing', t));
+    assert.equal(dom.find('[data-testid="player-signup"]'), null, 'card while playing');
+    await dom.rerender(host, view('paused', 16));
+    assert.ok(dom.find('[data-testid="player-signup"]'), 'no card after 16 s played and a pause');
+    await dom.act(() => dom.find('[data-testid="player-signup-close"]').click());
+    assert.equal(dom.find('[data-testid="player-signup"]'), null, 'close did not hide the card');
+    assert.equal(globalThis.sessionStorage.getItem(S.SIGN_UP_DISMISSED_KEY), '1');
+    await dom.rerender(host, view('ended', 120));
+    assert.equal(dom.find('[data-testid="player-signup"]'), null, 'a closed card came back at the end');
+    await dom.unmountAll();
+  });
+});
+
+test('DOM: a seek is not playing (0 -> 60 s jump, then a pause: no card); closed stays closed on a new page', async () => {
+  await withDom(async (dom) => {
+    setMedia(false);
+    globalThis.sessionStorage?.removeItem(S.SIGN_UP_DISMISSED_KEY);
+    const view = (status, positionSec) => React.createElement(Player.PlayerView, viewProps({ signUpHref: '/login', snapshot: snap({ status, positionSec }) }));
+    const host = await dom.mount(view('playing', 0));
+    await dom.rerender(host, view('playing', 60));
+    await dom.rerender(host, view('playing', 61));
+    await dom.rerender(host, view('paused', 61));
+    assert.equal(dom.find('[data-testid="player-signup"]'), null, 'a seek counted as playing');
+    await dom.unmountAll();
+  });
+  await withDom(async (dom) => {
+    setMedia(false);
+    globalThis.sessionStorage?.setItem(S.SIGN_UP_DISMISSED_KEY, '1');
+    await dom.mount(React.createElement(Player.PlayerView, viewProps({ signUpHref: '/login', snapshot: snap({ status: 'ended', positionSec: 120 }) })));
+    assert.equal(dom.find('[data-testid="player-signup"]'), null, 'closed earlier this session, shown again');
+    await dom.unmountAll();
+  });
+});
+
+test('DOM: a loop wrap (a step back) and a seek while paused are not playing (review R1 of #1007, M5/M7)', async () => {
+  const view = (status, positionSec) => React.createElement(Player.PlayerView, viewProps({ signUpHref: '/login', snapshot: snap({ status, positionSec }) }));
+  // 14 s played, then the loop wraps back 1 s: still 14 s, so a pause shows no card.
+  await withDom(async (dom) => {
+    setMedia(false);
+    globalThis.sessionStorage?.removeItem(S.SIGN_UP_DISMISSED_KEY);
+    const host = await dom.mount(view('playing', 0));
+    for (let t = 1; t <= 14; t++) await dom.rerender(host, view('playing', t));
+    await dom.rerender(host, view('playing', 13));
+    await dom.rerender(host, view('paused', 13));
+    assert.equal(dom.find('[data-testid="player-signup"]'), null, 'a loop wrap counted as playing');
+    await dom.unmountAll();
+  });
+  // 10 s played, pause, a seek while paused (+1.9 s), then 4 s more: 14 s, no card.
+  await withDom(async (dom) => {
+    setMedia(false);
+    globalThis.sessionStorage?.removeItem(S.SIGN_UP_DISMISSED_KEY);
+    const host = await dom.mount(view('playing', 0));
+    for (let t = 1; t <= 10; t++) await dom.rerender(host, view('playing', t));
+    await dom.rerender(host, view('paused', 10));
+    await dom.rerender(host, view('paused', 11.9));
+    for (let t = 11.9; t <= 15.95; t += 1) await dom.rerender(host, view('playing', t));
+    await dom.rerender(host, view('paused', 15.9));
+    assert.equal(dom.find('[data-testid="player-signup"]'), null, 'the paused seek counted as playing');
+    await dom.unmountAll();
+  });
+});
+
+test('JobView: SIGN_UP_HREF goes to the player only when signed out', () => {
+  assert.equal(JobViewMod.SIGN_UP_HREF, '/login');
+  const src = read('src/app/jobs/[id]/JobView.tsx');
+  assert.match(src, /\{\.\.\.\(signedIn \? \{\} : \{ signUpHref: SIGN_UP_HREF \}\)\}/);
+  const player = read('src/components/play/Player.tsx');
+  assert.match(player, /signUpHref=\{signUpHref \?\? null\}/);
+});

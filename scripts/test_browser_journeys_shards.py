@@ -167,7 +167,7 @@ class ShardedJourneysTest(unittest.TestCase):
 
     def test_each_shard_keeps_stack_retry_and_evidence(self):
         s = self.shard
-        self.assertIn("image: postgres:17-alpine@sha256:", s)
+        self.assertIn("image: public.ecr.aws/docker/library/postgres:17-alpine@sha256:", s)
         self.assertIn("packages/web-browser-gate/stack/up.sh", s)
         self.assertIn("if packages/web-browser-gate/stack/journeys.sh; then exit 0; fi", s)
         self.assertIn(".evidence/attempt-2", s)

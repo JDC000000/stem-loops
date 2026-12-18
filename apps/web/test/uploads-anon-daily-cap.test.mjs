@@ -15,6 +15,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 import { SAME_ORIGIN_URL, SAME_ORIGIN_IMPORT_RE, SAME_ORIGIN_HEADERS } from './helpers/same-origin.mjs';
+import { UPLOAD_JOB_ID_IMPORT_RE, ANY_UPLOAD_JOB_ID_URL } from './helpers/upload-job-id.mjs';
 
 const WEB = join(dirname(fileURLToPath(import.meta.url)), '..');
 const toJs = (src) =>
@@ -95,6 +96,7 @@ const route = await import(
       .replace(/from ['"]@\/lib\/auth\/supabase['"]/g, `from '${stub.auth}'`)
       .replace(/from ['"]@sentry\/nextjs['"]/g, `from '${stub.sentry}'`)
       .replace(SAME_ORIGIN_IMPORT_RE, `from '${SAME_ORIGIN_URL}'`)
+      .replace(UPLOAD_JOB_ID_IMPORT_RE, `from '${ANY_UPLOAD_JOB_ID_URL}'`)
       .replace(/from ['"]next\/server['"]/g, `from '${stub.next}'`),
   )
 );

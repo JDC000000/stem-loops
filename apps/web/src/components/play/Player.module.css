@@ -595,7 +595,13 @@
 /* (min-width: a 320px-wide window at 400% zoom is a phone column that scrolls,
    not two 160px columns.) */
 @media (max-height: 499px) and (min-width: 560px) {
-  .head { height: 44px; max-width: none; margin: 0; }
+  /* #993 (29C): the 44px header this rule always meant (the base min-height: 56px
+     won, so it was 56), with the title and the meta line side by side as on desktop.
+     The 12px go to the chord area: Now reaches 72px in every sampled 568x320 cell. */
+  .head { height: 44px; min-height: 44px; max-width: none; margin: 0; }
+  .titles { flex-direction: row; align-items: baseline; gap: 12px; }
+  .title { flex: 0 1 auto; min-width: 0; }
+  .sub { flex: 0 1 auto; margin-top: 0; }
   .body { flex-direction: row; max-width: none; }
   .main {
     display: grid;

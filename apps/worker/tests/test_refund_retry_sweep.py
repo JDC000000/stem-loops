@@ -1344,6 +1344,10 @@ def test_902_the_two_sweeps_track_their_bound_separately(monkeypatch, captured, 
         ("-5", False, None),
         ("abc", False, None),
         ("", False, None),
+        ("1e3", False, None),  # not an int: consumer.REAP_INTERVAL refuses it too
+        ("60.0", False, None),
+        ("inf", False, None),
+        (" 60 ", True, None),  # int() strips whitespace, like consumer.REAP_INTERVAL
     ],
 )
 def test_902_the_cap_is_checked_against_the_configured_interval(capsys, interval, ok, bound):
@@ -1354,6 +1358,7 @@ def test_902_the_cap_is_checked_against_the_configured_interval(capsys, interval
         assert events == []
     else:
         assert [e["event"] for e in events] == ["reaper_report_cap_below_bound"]
+        assert [e["level"] for e in events] == ["ERROR"]
         assert json.loads(events[0]["detail"]) == {
             "interval": interval,
             "bound": bound,

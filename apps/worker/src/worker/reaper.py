@@ -172,6 +172,8 @@ SELECT j.id
 # REPORT_EVERY_SECONDS. The first batch that is short or holds a reported job ends it. A batch of
 # exactly LIMIT unreported jobs cannot tell whether one was left out, so it counts as full: near
 # the bound the pause can start a sweep early, which only delays expiry by that sweep.
+# While over the bound, a reported job that heals waits for the end of the pause (its key does
+# not expire), so it can be retried up to (N - bound) / LIMIT sweeps later than before (#995).
 REPORT_EVERY_SECONDS = 24 * 3600
 REPORTED_MAX_KEYS = 100_000
 _clock: Callable[[], float] = time.monotonic  # injectable: tests replace it

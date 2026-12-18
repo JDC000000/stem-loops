@@ -599,9 +599,17 @@
      won, so it was 56), with the title and the meta line side by side as on desktop.
      The 12px go to the chord area: Now reaches 72px in every sampled 568x320 cell. */
   .head { height: 44px; min-height: 44px; max-width: none; margin: 0; }
-  .titles { flex-direction: row; align-items: baseline; gap: 12px; }
+  .titles { flex-direction: row; align-items: center; gap: 12px; overflow: hidden; }
   .title { flex: 0 1 auto; min-width: 0; }
-  .sub { flex: 0 1 auto; margin-top: 0; }
+  /* ONE row, never taller than the header (review R1 of #1003: the capo badge or a long
+     artist wrapped the meta line past 44px). The meta line gives way before the title
+     (flex-shrink 100) but BPM · key and the capo badge never shrink; only the artist
+     does (ellipsis). Below 740px wide the artist is not shown at all (block below), so
+     it is never cut to "T…"; Song info names it. */
+  .sub,
+  .sub:has(.artist),
+  .subWrap { flex: 0 100 auto; min-width: min-content; flex-wrap: nowrap; margin-top: 0; }
+  .artist { flex: 0 1 auto; }
   .body { flex-direction: row; max-width: none; }
   .main {
     display: grid;
@@ -795,4 +803,10 @@
     clip: rect(0, 0, 0, 0);
     white-space: nowrap;
   }
+}
+
+/* #993 (29C): on a landscape phone narrower than 740px the one-row header has no room
+   for the artist beside the title, BPM · key and the capo badge (review R1 of #1003). */
+@media (max-height: 499px) and (min-width: 560px) and (max-width: 739px) {
+  .artist { display: none; }
 }

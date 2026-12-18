@@ -563,6 +563,28 @@ test('#912 wiring: a late null answer after the cap also keeps null; a cooldown 
   assert.equal(late(COOLDOWN), null);
 });
 
+test('#912 wiring: a late cooldown answer after the cap also keeps null (no cooldown line, no later swap)', async () => {
+  const { cap } = mountTimers(LINK_FAILED);
+  cap.fn();
+  stub.calls[0].resolve(COOLDOWN);
+  await tick();
+  const late = retrySets()[1][1];
+  assert.equal(typeof late, 'function');
+  assert.equal(late(null), null, 'a late cooldown answer replaced "Start a new song" state');
+});
+
+test('#968 wiring: a late answer of ANY action after the cap keeps null', async () => {
+  for (const action of ['eligible', 'none', 'upload_again', 'already_retried', 'cap_reached', 'cooldown', 'trial_used']) {
+    const { cap } = mountTimers(LINK_FAILED);
+    cap.fn();
+    stub.calls[0].resolve({ action });
+    await tick();
+    const late = retrySets()[1][1];
+    assert.equal(typeof late, 'function', action);
+    assert.equal(late(null), null, `a late ${action} answer replaced "Start a new song" state`);
+  }
+});
+
 test('#912 wiring: an answer before the cap is set as is and clears the cap', async () => {
   const { cap } = mountTimers(LINK_FAILED);
   const origC = globalThis.clearTimeout;

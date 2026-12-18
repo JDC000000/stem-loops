@@ -102,3 +102,11 @@ def _refuse_a_database_that_is_not_local(request: pytest.FixtureRequest) -> None
     url = os.environ.get("DATABASE_URL")
     if url and _module_uses_database(str(request.node.fspath)):
         refuse_unless_local(("DATABASE_URL", url))
+
+
+@pytest.fixture(autouse=True)
+def _no_inherited_job_wall_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#888: a shell-exported JOB_WALL_TIMEOUT_SECONDS must not reach any test's
+    `consumer.claim_and_run`: a short one runs the real `_restart_process` (`os._exit(75)`)
+    inside pytest. Tests that want a wall deadline `setenv` it themselves."""
+    monkeypatch.delenv("JOB_WALL_TIMEOUT_SECONDS", raising=False)

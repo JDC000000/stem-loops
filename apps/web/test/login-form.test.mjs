@@ -226,3 +226,21 @@ test('PR-B: /login?mode=signup&return_to=https://evil.example opens Create accou
   assert.equal(h1Text(html), 'Create account');
   assert.doesNotMatch(html, /evil\.example/);
 });
+test('PR-B R1: GET /signup reads only the first return_to, as sent, and no other parameter', () => {
+  const loc = (qs) => signupRoute.GET(new Request(`https://stem-loops.com/signup${qs}`)).headers.get('location');
+  assert.equal(loc('?return_to=/pricing&return_to=/account'), '/login?mode=signup&return_to=%2Fpricing');
+  assert.equal(loc('?return_to=https://evil.example&return_to=/pricing'), '/login?mode=signup');
+  assert.equal(loc('?return_to=%20/pricing'), '/login?mode=signup');
+  assert.equal(loc('?return_to=/pricing%20'), '/login?mode=signup&return_to=%2Fpricing%20');
+  assert.equal(loc('?next=/pricing&error=auth_link_expired&mode=reset&code=abc'), '/login?mode=signup');
+  assert.equal(loc('?return_to=/pricing&error=auth_link_expired&next=/account'), '/login?mode=signup&return_to=%2Fpricing');
+  assert.equal(loc('?return_to=/%252Fevil.example'), '/login?mode=signup&return_to=%2F%252Fevil.example');
+  assert.equal(loc('?return_to=/100%25'), '/login?mode=signup&return_to=%2F100%25');
+  assert.equal(loc('?return_to=/'), '/login?mode=signup&return_to=%2F');
+});
+test('PR-B R1: /login with a return_to but no mode stays on Sign in (only ?mode=signup opens Create account)', () => {
+  for (const return_to of ['/pricing', '/account', '/jobs/abc-123']) {
+    assert.equal(h1Text(renderPage({ return_to })), 'Sign in', return_to);
+    assert.equal(h1Text(renderPage({ return_to, error: 'auth_link_expired' })), 'Sign in', return_to);
+  }
+});

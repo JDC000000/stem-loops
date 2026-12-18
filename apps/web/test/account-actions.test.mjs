@@ -992,7 +992,8 @@ for (const [fn, label, keepsDeviceOnly] of PATHS_945) {
   });
 
   test(`#945 ${fn}: with no BroadcastChannel the other tabs are told through a localStorage storage event (set, then removed)`, async () => {
-    for (const BroadcastChannel of [undefined, fakeChannels({ ctorThrows: true }).FakeChannel, fakeChannels({ postThrows: true }).FakeChannel]) {
+    const failingPost = fakeChannels({ postThrows: true });
+    for (const BroadcastChannel of [undefined, fakeChannels({ ctorThrows: true }).FakeChannel, failingPost.FakeChannel]) {
       const localStorage = recordingStorage([...BYSTANDERS_801]);
       const sessionStorage = mapStorage(MIXER_945_KEYS);
       await runPath945(fn, { localStorage, sessionStorage, ...(BroadcastChannel ? { BroadcastChannel } : {}) });
@@ -1004,6 +1005,7 @@ for (const [fn, label, keepsDeviceOnly] of PATHS_945) {
       assert.equal(localStorage.store.has(PING_KEY_945), false, 'the ping key lingered');
       assert.equal(sessionStorage.store.size, 0);
     }
+    assert.deepEqual(failingPost.log.created.map((c) => c.closed), [true], `${fn}: a channel whose post threw must still be closed`);
   });
 
   test(`#945 ${fn}: one throwing key does not stop the other steps; blocked storage is non-fatal and the broadcast still goes`, async () => {
@@ -1031,7 +1033,7 @@ for (const [fn, label, keepsDeviceOnly] of PATHS_945) {
 
 test('#945: the receiving tab clears only its sl.play.mixer.* sessionStorage, on the sign-out message only', async () => {
   const tabs = await tabsModule();
-  const localStorage = mapStorage([[`${MIXER_945}v1.job-a`, '1'], ...ACCOUNT_LINKED_945, ...DEVICE_ONLY_945]);
+  const localStorage = recordingStorage([[`${MIXER_945}v1.job-a`, '1'], ...ACCOUNT_LINKED_945, ...DEVICE_ONLY_945]);
   const localBefore = [...localStorage.store.entries()];
   const sessionStorage = mapStorage([...SESSION_BYSTANDERS_945, ...MIXER_945_KEYS]);
   const { log, FakeChannel } = fakeChannels();
@@ -1051,21 +1053,36 @@ test('#945: the receiving tab clears only its sl.play.mixer.* sessionStorage, on
   ch.onmessage({ data: MESSAGE_945 });
   assert.deepEqual([...sessionStorage.store.keys()], SESSION_BYSTANDERS_945.map(([k]) => k), 'only the mixer keys go, every one');
   assert.deepEqual([...localStorage.store.entries()], localBefore, 'localStorage must not be touched by the receiver');
+  assert.deepEqual(localStorage.calls, [], 'the receiver must not write localStorage at all (a set-then-remove ping leaves no entry behind)');
   assert.deepEqual(log.posts, [], 'a receiver never re-broadcasts');
+  assert.equal(log.created.length, 1, 'the receiver opened a second channel');
   // Unsubscribe closes the channel and removes the very storage listener it added.
   assert.deepEqual(listeners.map(([t]) => t), ['storage']);
   stop();
   assert.equal(ch.closed, true);
   assert.deepEqual(removed, listeners);
+  // A channel whose close() throws must not stop the storage listener from being removed.
+  const throwing = fakeChannels();
+  throwing.FakeChannel.prototype.close = () => { throw new Error('close failed'); };
+  const gone = [];
+  const stop2 = tabs.clearMixerMemoryWhenAnotherTabSignsOut({
+    localStorage: mapStorage([]), sessionStorage: mapStorage([]), BroadcastChannel: throwing.FakeChannel,
+    addEventListener: () => {}, removeEventListener: (type) => gone.push(type),
+  });
+  assert.doesNotThrow(stop2);
+  assert.deepEqual(gone, ['storage']);
 });
 
 test('#945: the storage-event fallback clears the mixer memory only for the ping key being set', async () => {
   const tabs = await tabsModule();
-  for (const BroadcastChannel of [undefined, fakeChannels({ ctorThrows: true }).FakeChannel, fakeChannels().FakeChannel]) {
+  for (const made of [null, fakeChannels({ ctorThrows: true }), fakeChannels()]) {
+    const BroadcastChannel = made?.FakeChannel;
     const sessionStorage = mapStorage([...MIXER_945_KEYS, ...SESSION_BYSTANDERS_945]);
+    const localStorage = recordingStorage([[`${MIXER_945}v1.job-a`, '1'], ...ACCOUNT_LINKED_945, ...DEVICE_ONLY_945]);
+    const localBefore = [...localStorage.store.entries()];
     let onStorage = null;
     tabs.clearMixerMemoryWhenAnotherTabSignsOut({
-      localStorage: mapStorage([]), sessionStorage, ...(BroadcastChannel ? { BroadcastChannel } : {}),
+      localStorage, sessionStorage, ...(BroadcastChannel ? { BroadcastChannel } : {}),
       addEventListener: (type, fn) => { if (type === 'storage') onStorage = fn; },
       removeEventListener: () => {},
     });
@@ -1077,6 +1094,10 @@ test('#945: the storage-event fallback clears the mixer memory only for the ping
     assert.equal(sessionStorage.store.size, full, 'cleared on an event that is not the ping');
     onStorage({ key: PING_KEY_945, newValue: '1:0.5' });
     assert.deepEqual([...sessionStorage.store.keys()], SESSION_BYSTANDERS_945.map(([k]) => k));
+    assert.deepEqual(localStorage.calls, [], 'the storage receiver must not write localStorage: a re-ping would bounce between two tabs for ever');
+    assert.deepEqual([...localStorage.store.entries()], localBefore, 'localStorage must not be touched by the storage receiver');
+    if (made) assert.deepEqual(made.log.posts, [], 'the storage receiver never re-broadcasts');
+    if (made) assert.ok(made.log.created.length <= 1, 'the storage receiver opened another channel');
   }
 });
 

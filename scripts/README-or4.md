@@ -277,7 +277,7 @@ Fable-author pairs) and `WiringV26`.
 | "Main is red" at a new claim | operator memory | re-derived every claim: GitHub check-runs of the current `v3/main` head **and** MAINCI records (#414 two-page window + local log); RED → **exit 15**, nothing posted |
 | Merge onto pending main | possible (watch ran after RELEASE) | refused: under the live claim the run waits (≤ claim − 5 min, `BASE_WAIT_SECS`) for the head's CI to be complete and green; pending / unreadable / timeout → RELEASE + **exit 14** |
 
-Operator loop (one session; both sessions use the same commands):
+Operator loop (one session; all sessions use the same commands):
 
 ```sh
 SESSION_TAG=25A scripts/session-merge.sh 601 <sha601> r1.md r2.md      # merges, RELEASEs, starts the background watch on the merge sha

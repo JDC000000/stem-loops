@@ -6,6 +6,7 @@ import { checkAdmission, RATE_LIMIT, RATE_WINDOW_MS } from '@/lib/admission';
 import { clientIpHashOf } from '@/lib/client-ip';
 import { canonicalizeYoutubeUrl } from '@/lib/youtube-url';
 import { isValidUploadKey } from '@/lib/upload';
+import { isUploadJobIdFor } from '@/lib/upload-job-id';
 import { getUser } from '@/lib/auth/supabase';
 import { entitlementMessage, RATE_LIMITED_PER_CLIENT_MSG, LINK_CAP_CREDITS_DETAIL } from '@/lib/error-copy';
 import {
@@ -145,11 +146,16 @@ export async function POST(request: NextRequest) {
       // The key must be EXACTLY what POST /api/uploads issues (`{jobId}/_input.{ext}`): the
       // retention sweep deletes a job's objects by the `{jobId}/` prefix, so any other key
       // would never be reaped with the job (and could point the worker at someone's object).
+      // #895 item 4: and the jobId must have been minted by POST /api/uploads for THIS account
+      // (a keyed tag inside the id, lib/upload-job-id.ts). Checked here, before any DB read,
+      // with the same 400 as a malformed id: an id minted for someone else (or never minted)
+      // cannot be started, squatted or probed from this account.
       if (
         typeof jobId !== 'string' ||
         !UUID_RE.test(jobId) ||
         typeof uploadKey !== 'string' ||
-        !isValidUploadKey(jobId, uploadKey)
+        !isValidUploadKey(jobId, uploadKey) ||
+        !isUploadJobIdFor(jobId, user.user_id)
       ) {
         return NextResponse.json(
           { error_code: 'UPLOAD_INVALID', message: 'Missing or invalid upload reference.' },
@@ -180,25 +186,47 @@ export async function POST(request: NextRequest) {
       const uStems = Array.isArray(stems) && stems.length ? stems : DEFAULT_STEMS;
       const filenameTrim = typeof filename === 'string' ? filename.slice(0, 255) : null;
 
+      // Burst limit (3 starts / 60 s per account; records the attempt). #895 item 2: it runs
+      // BEFORE the jobId lookup below, so that lookup is never an unthrottled read, and so also
+      // before the entitlement gate (it used to run after it: a start refused there for credits
+      // now counts as an attempt too).
+      // A retry of a committed job is therefore throttled like any start: it gets this 429 with
+      // Retry-After, the client keeps its jobId (only UPLOAD_INVALID drops it), and the next try
+      // gets the job back with nothing charged. Monthly quota is also checked inside
+      // enforceEntitlement('start_job_upload') for paid plans; the explicit checkMonthlyQuota
+      // call below keeps the counter + response shape identical for the Pro/Studio flow.
+      const burst = await checkBurstLimit(user.user_id);
+      if (burst) {
+        return new NextResponse(
+          JSON.stringify(burstRefusalBody(burst.retry_after_s, RATE_LIMIT_MSG)),
+          {
+            status: 429,
+            headers: {
+              'content-type': 'application/json',
+              'Retry-After': String(burst.retry_after_s),
+            },
+          },
+        );
+      }
+
       // #645 / #640: a retry of a job that already committed (the client lost the first
       // response and sent the same jobId again) is answered from the row BEFORE the entitlement,
-      // burst, quota and admission checks, none of which this request should be counted against:
-      // the job was admitted and charged once, and a caller now at a cap (or out of credits
-      // because of that very job) must still get it back. Same owner check as the 23505 handler
-      // below (#644), which stays for two retries racing past this read.
+      // quota and admission checks, none of which this request should be counted against: the
+      // job was admitted and charged once, and a caller now at a cap (or out of credits because
+      // of that very job) must still get it back.
+      // #895 item 2: only the caller's OWN row is answered here. Any other row (someone else's,
+      // or one with no user_id) falls through to the gates exactly like an unknown id, so a
+      // caller with no entitlement gets the same refusal (status and body) for both, and an
+      // entitled caller reaches the INSERT, whose 23505 handler below answers the generic 400
+      // with nothing charged. (Since item 4 such an id cannot pass the binding check above
+      // anyway; this keeps the lookup from being an existence oracle on its own.)
       const prior = await db.query(
         'SELECT user_id, status FROM jobs WHERE id = $1',
         [jobId],
       );
       const priorRow = prior.rows[0];
-      if (priorRow) {
-        if (priorRow.user_id === user.user_id) {
-          return NextResponse.json({ id: jobId, status: priorRow.status }, { status: 200 });
-        }
-        return NextResponse.json(
-          { error_code: 'UPLOAD_INVALID', message: 'Missing or invalid upload reference.' },
-          { status: 400 },
-        );
+      if (priorRow && priorRow.user_id === user.user_id) {
+        return NextResponse.json({ id: jobId, status: priorRow.status }, { status: 200 });
       }
 
       // §1.2a: upload is NOT the trial path — it's credits/paid. For authed
@@ -236,23 +264,6 @@ export async function POST(request: NextRequest) {
           );
         }
         throw err;
-      }
-      // Keep burst as a secondary guardrail. Monthly quota is already
-      // checked inside enforceEntitlement('start_job_upload') for paid
-      // plans; keep the explicit call here so the counter + response
-      // shape stay identical to pre-r2 code for the Pro/Studio flow.
-      const burst = await checkBurstLimit(user.user_id);
-      if (burst) {
-        return new NextResponse(
-          JSON.stringify(burstRefusalBody(burst.retry_after_s, RATE_LIMIT_MSG)),
-          {
-            status: 429,
-            headers: {
-              'content-type': 'application/json',
-              'Retry-After': String(burst.retry_after_s),
-            },
-          },
-        );
       }
       const quota = await checkMonthlyQuota(user.user_id);
       if (quota) {
@@ -396,7 +407,10 @@ export async function POST(request: NextRequest) {
         // #639: a repeated jobId (client retry after a proxy timeout) raises 23505 on the
         // jobs primary key. The tx has already rolled back, so nothing was charged for THIS
         // request. Same owner -> 200 with the row's real status; anyone else gets the same
-        // generic 400 as an unknown upload reference, so the id's existence is not leaked.
+        // generic 400 as a malformed or unbound upload reference. The id's existence is not
+        // leaked (#895): an id minted for another account is refused by the binding check
+        // before any read, and the pre-gate lookup answers only the caller's own row, so a
+        // caller with no entitlement gets the same refusal for an existing and an unknown id.
         if (isJobsPkeyViolation(err)) {
           const existing = await db.query(
             'SELECT user_id, client_ip_hash, status FROM jobs WHERE id = $1',

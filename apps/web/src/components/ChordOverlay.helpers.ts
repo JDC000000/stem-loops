@@ -89,6 +89,12 @@ export function classifyLabel(label: string): RunKind {
   return 'chord';
 }
 
+/** A run's kind and class, both from its label (one place, so a renamed run cannot keep stale ones). */
+export function kindAndClass(label: string): { kind: RunKind; chordClass: number | null } {
+  const kind = classifyLabel(label);
+  return { kind, chordClass: kind === 'chord' ? classIndexOrNull(label) : null };
+}
+
 /** Class index in the 60-label vocabulary, or null. Never -1. */
 export function classIndexOrNull(label: string): number | null {
   const i = labelIndex(label);
@@ -303,7 +309,15 @@ export function simplifyOverlayRuns(
   const g = grid && grid.measured !== false ? grid : null;
   const out = simplifyChords(runs, { grid: g, anchors }).map((r) => {
     const startFrame = Math.max(0, Math.round(r.startSec * CHORDS_FRAMES_PER_SEC));
-    return { ...r, startFrame, endFrame: Math.max(startFrame, Math.round(r.endSec * CHORDS_FRAMES_PER_SEC)) };
+    // Simplify can rename a run (a merged span no chord holds for half of
+    // becomes 'X'; a held Cmaj7 inside a C family stays Cmaj7). Kind and class
+    // follow the NEW name, or the chip would print the letter X as a name (#991).
+    return {
+      ...r,
+      ...kindAndClass(r.label),
+      startFrame,
+      endFrame: Math.max(startFrame, Math.round(r.endSec * CHORDS_FRAMES_PER_SEC)),
+    };
   });
   return markMonotoneRuns(out);
 }
@@ -358,15 +372,13 @@ export function observationsToRuns(obs: readonly ChordObservation[]): OverlayRun
 
     const startFrame = Math.max(0, Math.round(startSec * CHORDS_FRAMES_PER_SEC));
     const endFrame = Math.max(startFrame, Math.round(endSec * CHORDS_FRAMES_PER_SEC));
-    const kind = classifyLabel(o.label);
     out.push({
       startFrame,
       endFrame,
       startSec,
       endSec,
       label: o.label,
-      kind,
-      chordClass: kind === 'chord' ? classIndexOrNull(o.label) : null,
+      ...kindAndClass(o.label),
     });
   }
   return markMonotoneRuns(out);

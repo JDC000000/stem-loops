@@ -634,7 +634,8 @@
   .sub { flex: 0 1 auto; margin-top: 0; font-size: var(--text-md); }
   .stage { padding: 28px 40px 20px; gap: 20px; }
   .main { padding-bottom: 12px; }
-  .signUp { top: 80px; }
+  /* Over the chord stage only, clear of the right column (presets, mixer): review R2 of #1007. */
+  .signUp { top: 80px; left: 40px; right: auto; margin: 0; width: min(520px, calc(60% - 56px)); }
   .main > fieldset,
   .main > [data-testid='transport'] { padding-left: 40px; padding-right: 40px; }
 }
@@ -671,7 +672,7 @@
   .artist { flex: 0 1 auto; }
   /* The sign-up card (29C PR-2) sits over the chord column only, under the 44px header,
      so it never covers the part pills or the transport in the right column (review R1). */
-  .signUp { top: calc(52px + env(safe-area-inset-top, 0px)); right: auto; width: calc(55% - 24px); max-width: none; margin: 0; }
+  .signUp { top: calc(52px + env(safe-area-inset-top, 0px)); right: auto; width: calc(55% - 24px); max-width: calc(100% - 300px); margin: 0; }
   .body { flex-direction: row; max-width: none; }
   .main {
     display: grid;

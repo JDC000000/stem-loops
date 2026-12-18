@@ -926,7 +926,7 @@ export function PlayerScreen(props: ScreenProps) {
           Tab order and not tappable, so focus never lands under the sheet and a
           tap on a chord cannot open the editor half behind it (review M3/M4). */}
       {signUpShown && signUpHref ? (
-        <aside className={styles.signUp} aria-labelledby="player-signup-title" data-testid="player-signup">
+        <aside className={styles.signUp} aria-labelledby="player-signup-title" aria-live="polite" data-testid="player-signup">
           <div className={styles.signUpText}>
             <p className={styles.signUpTitle} id="player-signup-title">
               {SIGN_UP_TITLE}
@@ -936,7 +936,7 @@ export function PlayerScreen(props: ScreenProps) {
           <a className={styles.signUpAction} href={signUpHref} data-testid="player-signup-action">
             {SIGN_UP_ACTION}
           </a>
-          <button type="button" className={styles.signUpClose} onClick={closeSignUp} aria-label="Close" data-testid="player-signup-close">
+          <button type="button" className={styles.signUpClose} onClick={closeSignUp} aria-label="Close sign-up card" data-testid="player-signup-close">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true" focusable="false">
               <path d="M6 6l12 12M18 6L6 18" />
             </svg>

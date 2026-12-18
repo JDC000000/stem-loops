@@ -102,7 +102,7 @@ test('rendered: the card at the end of the song, with the title, the line and "S
   assert.ok(h.includes(S.SIGN_UP_TITLE) && h.includes(S.SIGN_UP_TEXT), 'card copy missing');
   assert.match(h, /<a[^>]*href="\/login"[^>]*data-testid="player-signup-action"[^>]*>Start free<\/a>/);
   assert.match(h, /<aside[^>]*aria-labelledby="player-signup-title"/);
-  assert.match(h, /<button[^>]*aria-label="Close"[^>]*data-testid="player-signup-close"/);
+  assert.match(h, /<button[^>]*aria-label="Close sign-up card"[^>]*data-testid="player-signup-close"/);
 });
 
 test('rendered: no card without an href (signed in), while playing, or paused before any play', () => {

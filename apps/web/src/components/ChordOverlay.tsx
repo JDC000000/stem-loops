@@ -1750,6 +1750,26 @@ const PhoneLineView: FC<PhoneLineViewProps> = memo(function PhoneLineView({ mode
   );
 });
 
+/**
+ * #993 option C applies only on short portrait phones (the 320x568 class), the same
+ * query as the #951 short-portrait rules in Player.module.css. Landscape phones keep
+ * the current bar on screen always (A-03), as Jon's card said ("every other phone is
+ * unchanged").
+ */
+const SHORT_PORTRAIT_QUERY = '(max-width: 559px) and (max-height: 600px)';
+function useShortPortrait(): boolean {
+  const [on, setOn] = useState(false);
+  useEffect(() => {
+    const mq = typeof window !== 'undefined' ? window.matchMedia?.(SHORT_PORTRAIT_QUERY) : null;
+    if (!mq) return;
+    const set = () => setOn(mq.matches);
+    set();
+    mq.addEventListener?.('change', set);
+    return () => mq.removeEventListener?.('change', set);
+  }, []);
+  return on;
+}
+
 /** prefers-reduced-motion: reduce, live (Phase A: discrete steps only, no transitions). */
 function useReducedMotion(): boolean {
   const [reduce, setReduce] = useState(false);
@@ -1820,6 +1840,7 @@ const Countdown: FC<{ cd: CountdownState; reduceMotion: boolean }> = ({ cd, redu
 
 const PhoneChords: FC<PhoneChordsProps> = ({ runs, model, positionSec, activeIdx, widthPx, loop, onOpen, onNowNext, heightPx = 0, beatGrid = null }) => {
   const reduceMotion = useReducedMotion();
+  const shortPortrait = useShortPortrait();
   const bars = model.mode === 'bars';
   const cur = cellIndexAt(model, positionSec);
   const line = cur >= 0 ? lineIndexOfCell(model, cur) : 0;
@@ -1897,41 +1918,80 @@ const PhoneChords: FC<PhoneChordsProps> = ({ runs, model, positionSec, activeIdx
   const configs: readonly (readonly [number, number])[] = wide
     ? [[WIDE_NEXT_PX, grownNextPx], [WIDE_NEXT_PX, WIDE_NEXT_PX]]
     : [[NEXT_PX, grownNextPx], [NEXT_PX, NEXT_PX], [SHORT_NEXT_PX, SHORT_NEXT_PX]];
-  const sized = configs.map(([basePx, belowPx]) => {
-    const w = nx ? Math.max(nameWidthPx(whenText, 13, 1.05), nameWidthPx(nextText, basePx, 1.12)) : 0;
+  const sizedFor = (nowName: string, nextName: string) => configs.map(([basePx, belowPx]) => {
+    const w = nx ? Math.max(nameWidthPx(whenText, 13, 1.05), nameWidthPx(nextName, basePx, 1.12)) : 0;
     const colH = nextLabelH + Math.ceil(basePx * 1.1) + 6;
     const need = (f: NowFit, lines: number) =>
       stageChromePx(f.lines.length * f.px, !nx) +
       (!nx ? 0 : f.nextBelow ? Math.ceil(belowPx * 1.1) + 6 + NEXT_BELOW_GAP_PX : Math.max(0, colH - Math.ceil(f.lines.length * f.px * 1.05))) +
       lines;
-    const cands = nowFitCandidates(nowText, widthPx - 4, w, ladder);
+    const cands = nowFitCandidates(nowName, widthPx - 4, w, ladder);
     return { basePx, belowPx, need, cands };
   });
-  type Pick = { fit: NowFit; both: boolean; need: (f: NowFit, lines: number) => number; squeeze: [number, number] | null; basePx: number; belowPx: number };
+  const sized = sizedFor(nowText, nextText);
+  type Pick = { fit: NowFit; both: boolean; /** false: no bar lines (#993 option C). */ cur?: boolean; need: (f: NowFit, lines: number) => number; squeeze: [number, number] | null; basePx: number; belowPx: number };
   const pickLayout = (): Pick => {
     const first = sized[0];
     if (!(heightPx > 0)) {
       const plain = first.cands.find((c) => c.px <= (wide ? WIDE_NOW_SIZES[0] : NOW_PX)) ?? first.cands[first.cands.length - 1];
       return { fit: plain, both: !!nextBox, need: first.need, squeeze: null, basePx: first.basePx, belowPx: first.belowPx };
     }
-    const heights = (both: boolean, sq: boolean) =>
-      both
-        ? sq ? Math.ceil(curH * kC + (nextBox ? nextBox.h * kN + LINE_GAP_PX : 0)) : bothH
-        : sq ? Math.ceil(curH * kC) : curH;
+    // `cb` is the current line's box; #993 option C asks it for each chord of the line,
+    // laid out as that chord would be when it is the current one.
+    const heights = (both: boolean, sq: boolean, cb: LineBox | null = curBox) => {
+      const h = cb?.h ?? 0;
+      const k = cb === curBox ? kC : minScale(cb);
+      return both
+        ? sq ? Math.ceil(h * k + (nextBox ? nextBox.h * kN + LINE_GAP_PX : 0)) : h + (nextBox ? nextBox.h + LINE_GAP_PX : 0)
+        : sq ? Math.ceil(h * k) : h;
+    };
     // #993: plain vs raised is chosen by chooseNowLayout (now-fit.ts).
     const search = (big: boolean, raisedOk: boolean): Pick | null => {
+      const r = big && lineNoLines ? null : searchLines(sized, big, raisedOk);
+      if (r || !big || !raisedOk || !shortPortrait) return r;
+      // #993 (29C, Jon's card 2026-12-19, option C): on the smallest phones (320x568, the
+      // Simple view's two-row bar line) Now could not reach 72 even with the NEXT line
+      // dropped. Now >= 72 wins over the bar line: only after the plain AND the raised
+      // layouts with a bar line failed at Now >= 72 (chooseNowLayout tries plain, then
+      // raised), the bar lines are hidden and Now (+ Next) take the stage. Below that, as
+      // before, Now steps down with the current line kept.
+      return noLines(sized) ?? (lineNoLines ? searchLines(sized, true, false) ?? searchLines(sized, true, true) : null);
+    };
+    // Now >= 72 with no bar lines at all (Now + Next only), or null.
+    const noLines = (zs: typeof sized): Pick | null => {
+      for (const z of zs) {
+        const f = z.cands.find((c) => c.px >= NOW_FLOOR_PX && z.need(c, 0) <= heightPx);
+        if (f) return { fit: f, both: false, cur: false, need: z.need, squeeze: null, basePx: z.basePx, belowPx: z.belowPx };
+      }
+      return null;
+    };
+    const searchLines = (zs: typeof sized, big: boolean, raisedOk: boolean, cb: LineBox | null = curBox): Pick | null => {
+      const kc = cb === curBox ? kC : minScale(cb);
       for (const both of [true, false]) {
         if (both && !nextBox) continue;
-        for (const z of sized)
+        for (const z of zs)
           for (const sq of [false, true]) {
-            if (sq && (both ? kC >= 1 && kN >= 1 : kC >= 1)) continue;
-            const h = heights(both, sq);
+            if (sq && (both ? kc >= 1 && kN >= 1 : kc >= 1)) continue;
+            const h = heights(both, sq, cb);
             const f = z.cands.find((c) => (raisedOk ? c.raised : !c.raised) && (big ? c.px >= NOW_FLOOR_PX : c.px < NOW_FLOOR_PX) && z.need(c, h) <= heightPx);
             if (f) return { fit: f, both, need: z.need, squeeze: sq ? [kC, both ? kN : 1] : null, basePx: z.basePx, belowPx: z.belowPx };
           }
       }
       return null;
     };
+    // #993 option C, decided per BAR LINE (not per chord), so the bar line never comes
+    // and goes between the chords of one line: when any chord of the current line could
+    // not get Now >= 72 with a bar line (plain or raised), the whole line is shown
+    // without bar lines. It can only change where the line changes anyway.
+    const lineRuns = curBox ? Array.from(new Set(curBox.cells.flatMap((c) => c.slots.map((x) => x.runIndex)))).filter((i) => runs[i] !== undefined) : [];
+    const lineNoLines = shortPortrait && lineRuns.some((i) => {
+      const own = i === activeIdx;
+      const cb = own ? curBox : layoutLine(model, runs, model.lines[line], widthPx, i);
+      const zs = own ? sized : sizedFor(leadSheetSymbol(runs[i]), nextText);
+      // Only a chord that hiding the bar lines would bring to Now >= 72 counts: a name too
+      // long for 72 either way (e.g. "C♯m7♭5/G♯" on a 320px stage) changes nothing.
+      return !searchLines(zs, true, false, cb) && !searchLines(zs, true, true, cb) && noLines(zs) !== null;
+    });
     // Nothing fits (a phone on its side, 400% zoom): the layout that needs the
     // least height, so as little as possible goes past the stage (plain
     // candidates only, as before #993).
@@ -1958,7 +2018,8 @@ const PhoneChords: FC<PhoneChordsProps> = ({ runs, model, positionSec, activeIdx
   const fit = picked.fit;
   const showNext = picked.both;
   const need = picked.need;
-  const linesH = showNext ? bothH : curH;
+  const showCur = picked.cur !== false;
+  const linesH = !showCur ? 0 : showNext ? bothH : curH;
   // How far Next may grow WITHOUT moving anything or touching Now: its column
   // keeps one fixed height on every beat (the bars below never jump); beside
   // Now it gets the width Now left and stays inside Now's own height; below
@@ -2096,8 +2157,8 @@ const PhoneChords: FC<PhoneChordsProps> = ({ runs, model, positionSec, activeIdx
           ))}
         </div>
       ) : null}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: LINE_GAP_PX, marginTop: 'auto' }}>
-        {curBox ? (
+      <div style={{ display: 'flex', flexDirection: 'column', gap: LINE_GAP_PX, marginTop: 'auto' }} data-testid="phone-bar-lines" data-shown={showCur ? 'true' : 'false'}>
+        {curBox && showCur ? (
           <PhoneLineView model={model} runs={runs} box={curBox} lineIndex={line} role="current" currentCell={cur} activeIdx={activeIdx} positionSec={positionSec} onOpen={onOpen} scale={sq ? sq[0] : lineScale} />
         ) : null}
         {nextBox && showNext ? (

@@ -381,7 +381,7 @@ def refund_breaks_for(monkeypatch):
 
     monkeypatch.setattr(reaper, "refund_if_owed", refund)
     monkeypatch.setattr(reaper, "REFUND_RETRY_WINDOW", "30 days")
-    monkeypatch.setattr(reaper, "_refund_retry_reported", {})
+    monkeypatch.setattr(reaper, "_refund_retry_reported", reaper._ReportMap())
     sent: list[BaseException] = []
     monkeypatch.setattr(reaper.sentry_sdk, "capture_exception", sent.append)
     return broken, attempts, sent

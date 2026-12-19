@@ -467,3 +467,31 @@ def test_hung_decode_under_the_gate_still_fails_and_restarts(db, monkeypatch):
     finally:
         release.set()
     assert (db.row["status"], db.row["code"], len(calls)) == ("failed", "INTERNAL_ERROR", 1)
+
+
+# ---- #1023 R3 (fable): the gate-wait mark must not leak into the next cut on the same task ----
+def test_gate_wait_mark_does_not_leak_into_the_next_cut(db, monkeypatch):
+    """poll_loop calls claim_and_cut from one task, so the context variable outlives a call.
+    After a gate-wait requeue, a later cut whose stem download hangs must still fail + restart."""
+    from worker import pipeline
+
+    monkeypatch.setattr(pipeline, "_CPU_GATE", asyncio.Semaphore(1))
+    release = threading.Event()
+    monkeypatch.setattr(loop_cutter, "_uncut_stems", lambda _j: ["drums"])
+    monkeypatch.setattr(loop_cutter, "_download_stems", lambda _j, _s: {"drums": "x.wav"})
+    monkeypatch.setattr(loop_cutter, "cut_recorded_loops", lambda _j, _p: 1)
+    restart, calls = _restart_recorder(release)
+
+    async def scenario():
+        async with pipeline._CPU_GATE:  # first pass: only waiting for the gate
+            await loop_cutter.claim_and_cut(restart=restart, wall_seconds=0.05)
+        first = (db.row["status"], list(calls))
+        monkeypatch.setattr(loop_cutter, "_download_stems", lambda _j, _s: release.wait(5) or {})
+        await loop_cutter.claim_and_cut(restart=restart, wall_seconds=0.05)  # second: hung thread
+        return first
+
+    try:
+        assert asyncio.run(scenario()) == ("queued", [])
+    finally:
+        release.set()
+    assert (db.row["status"], db.row["code"], len(calls)) == ("failed", "INTERNAL_ERROR", 1)

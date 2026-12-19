@@ -11,7 +11,7 @@ import assert from './helpers/dom-assert.mjs';
 import { withDom } from './helpers/dom.mjs';
 import { loadLoginFormComponent } from './helpers/render-login-form.mjs';
 
-const { React, Form } = await loadLoginFormComponent();
+const { React, Form, Page } = await loadLoginFormComponent();
 
 const mountForm = (dom, props = {}) => dom.mount(React.createElement(Form, props));
 const h1 = (dom) => dom.find('h1');
@@ -268,4 +268,58 @@ test('the heading is focused with focus() and no options (default scroll behavio
     assert.deepEqual(calls, [[]], 'one focus() call, with no arguments');
     isFocused(heading, 'heading');
   });
+});
+
+// ── PR-B: the same switch, reached through the REAL app/login/page.tsx with ?mode= ──────────────
+// /login?mode=signup starts on Create account; the switch still works both ways from either start,
+// the heading takes focus only after a press (never on load), and a refused return_to stays refused.
+const mountPage = (dom, searchParams) => dom.mount(React.createElement(Page, { searchParams }));
+
+for (const [start, searchParams, first, second] of [
+  ['mode=signup', { mode: 'signup' }, ['Already have an account? Sign in', 'Sign in'], ['New here? Create account', 'Create account']],
+  ['no mode', {}, ['New here? Create account', 'Create account'], ['Already have an account? Sign in', 'Sign in']],
+]) {
+  test(`PR-B: /login (${start}) switches both ways, the heading focused after each press and not on load`, async () => {
+    await withDom(async (dom) => {
+      await mountPage(dom, searchParams);
+      assert.equal(h1(dom).textContent, first[0].startsWith('Already') ? 'Create account' : 'Sign in');
+      assert.ok(active() !== h1(dom), 'the heading must not take focus on load');
+      const seen = recordH1Focus();
+      for (const [label, title] of [first, second]) {
+        const btn = buttonByText(dom, label);
+        assert.ok(btn, `${label} is not on the screen`);
+        btn.focus(); // a real press moves focus to the button first
+        await press(dom, btn, label);
+        assert.equal(h1(dom).textContent, title);
+        isFocused(h1(dom), `heading after "${label}"`);
+      }
+      assert.deepEqual(seen, [first[1], second[1]]);
+    });
+  });
+}
+
+test('PR-B: /login?mode=signup&return_to=https://evil.example sends return_to "/account" with the sign-up, never the evil URL', async () => {
+  const realFetch = globalThis.fetch;
+  const bodies = [];
+  globalThis.fetch = async (_url, init) => {
+    bodies.push(JSON.parse(init.body));
+    return { ok: true, status: 200, json: async () => ({ ok: true, needs_confirmation: true }) };
+  };
+  try {
+    for (const [returnTo, want] of [['https://evil.example', '/account'], ['//evil.example', '/account'], ['/pricing', '/pricing']]) {
+      bodies.length = 0;
+      await withDom(async (dom) => {
+        await mountPage(dom, { mode: 'signup', return_to: returnTo });
+        assert.equal(h1(dom).textContent, 'Create account');
+        await dom.act(async () => { typeInto(dom.find('input[type="email"]'), 'jon@example.com'); });
+        await dom.act(async () => { typeInto(dom.find('input[autocomplete="new-password"]'), 'correct-horse-9'); });
+        await submit(dom);
+        await dom.act(async () => {});
+      });
+      assert.equal(bodies.length, 1, returnTo);
+      assert.equal(bodies[0].return_to, want, returnTo);
+    }
+  } finally {
+    globalThis.fetch = realFetch;
+  }
 });

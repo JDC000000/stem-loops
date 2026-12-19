@@ -126,7 +126,7 @@ export const CHECKOUT = Object.freeze({
   // --- on (live). The signed-out purchase link, a route, not copy: app/pricing/page.tsx:233 (plan
   // card sign-in CTA, planCta kind 'sign-in') and :256 (credit-pack card). Every paid/pack card must
   // carry it and none may carry `testid`.
-  liveHref: 'href="/login?return_to=/pricing"',
+  liveHref: 'href="/login?mode=signup&amp;return_to=/pricing"',
   // The cards that MUST be present (and live) in "on" mode, by their stable aria-labels in
   // app/pricing/page.tsx: plan cards are `aria-label={p.display_name}` (:194; 'Pro', 'Studio' in
   // public.plans and PLANS_FALLBACK :51-52), pack cards `${c.credits} credits for ${priceCad(..)}`

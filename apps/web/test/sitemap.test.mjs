@@ -8,7 +8,8 @@ import { DEMO_SONGS, demoHref } from '../src/lib/demo-catalog.ts';
 
 // /pricing is public and indexable since P6 (2026-11-17); it is asserted IN the sitemap by
 // test/pricing-indexable.test.mjs.
-const EXCLUDED = ['/login', '/history', '/account', '/trial', '/success', '/jobs/', '/api/'];
+// PR-B: /signup is only a redirect to /login?mode=signup, so it is not a page to index either.
+const EXCLUDED = ['/login', '/signup', '/history', '/account', '/trial', '/success', '/jobs/', '/api/'];
 
 test('sitemap: absolute, unique, published only, no app routes', () => {
   const urls = sitemap().map((e) => e.url);

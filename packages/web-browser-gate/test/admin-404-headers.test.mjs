@@ -6,6 +6,7 @@ import {
   ADMIN_DENIED_PATH,
   IGNORED_HEADERS,
   REWRITE_HEADER,
+  REWRITTEN_PATH_HEADER,
   headerDiff,
   normaliseHeaders,
 } from '../journeys/admin-404-headers.mjs';
@@ -105,4 +106,15 @@ test('j14 also asks for the encoded spellings of /admin/kpi, each compared like 
   assert.match(j14, /for \(const \[mode, headers\] of MODES\) for \(const target of ADMIN_PATHS\) \{\n\s+const admin = await fetchShape\(ctx, target, headers\);/);
   assert.match(j14, /j\.check\(`\$\{who\}, \$\{mode\}: \$\{target\} is a 404`, admin\.status === 404,/);
   assert.match(j14, /j\.check\(`\$\{who\}, \$\{mode\}: \$\{target\} = \$\{path\}/);
+});
+
+test('Next 15: x-nextjs-rewritten-path follows the same rule as the rewrite header', () => {
+  const adm = (x = {}) => admin({ [REWRITTEN_PATH_HEADER]: '/_admin-not-found', ...x });
+  const miss = { ...base(), 'content-length': '19721', etag: '"def"' };
+  assert.deepEqual(headerDiff(adm(), miss, { outsideAdmin: true }), []);
+  assert.deepEqual(headerDiff(adm(), adm()), []);
+  assert.deepEqual(headerDiff(adm(), admin()), [REWRITTEN_PATH_HEADER]);
+  assert.equal(headerDiff(adm({ [REWRITTEN_PATH_HEADER]: '/admin/kpi' }), miss, { outsideAdmin: true }).length, 1);
+  assert.deepEqual(headerDiff(adm(), { ...miss, [REWRITTEN_PATH_HEADER]: '/_admin-not-found' }, { outsideAdmin: true }),
+    [`${REWRITTEN_PATH_HEADER} (on the path outside /admin)`]);
 });

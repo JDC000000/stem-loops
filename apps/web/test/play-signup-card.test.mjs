@@ -83,7 +83,7 @@ function setMedia(desktop) {
 const S = await import(graph.url('components/play/PlayerScreen.tsx'));
 
 test('showSignUpCard: signed out, not closed, and (played >= 15 s then paused) or ended', () => {
-  const at = (o) => S.showSignUpCard({ href: '/login', dismissed: false, playedSec: 20, status: 'ready', ...o });
+  const at = (o) => S.showSignUpCard({ href: '/signup', dismissed: false, playedSec: 20, status: 'ready', ...o });
   assert.equal(S.SIGN_UP_AFTER_SEC, 15);
   assert.equal(at({}), true);
   assert.equal(at({ status: 'ended', playedSec: 0 }), true);
@@ -107,7 +107,7 @@ test('a pause is the engine status the rule reads (review R4 of #1007: there is 
   assert.ok(pause, 'PlayEngine.pause() not found');
   assert.match(pause[1], /this\.status = 'ready';/, 'pause() no longer sets ready: update showSignUpCard');
   // Every status the engine can report: the card shows after 20 s played only on a pause or the end.
-  const shown = statuses.filter((status) => S.showSignUpCard({ href: '/login', dismissed: false, playedSec: 20, status }));
+  const shown = statuses.filter((status) => S.showSignUpCard({ href: '/signup', dismissed: false, playedSec: 20, status }));
   assert.deepEqual(shown.sort(), ['ended', 'ready']);
 });
 
@@ -130,7 +130,7 @@ test('DOM: blocked storage (getItem and setItem throw) still shows and closes th
     const onError = (e) => { errors.push(e.error ?? e.message); e.preventDefault?.(); };
     globalThis.addEventListener?.('error', onError);
     try {
-      const host = await dom.mount(React.createElement(Player.PlayerView, viewProps({ signUpHref: '/login', snapshot: snap({ status: 'ended', positionSec: 120 }) })));
+      const host = await dom.mount(React.createElement(Player.PlayerView, viewProps({ signUpHref: '/signup', snapshot: snap({ status: 'ended', positionSec: 120 }) })));
       assert.ok(dom.find('[data-testid="player-signup"]'), 'no card when storage is blocked');
       await dom.act(() => dom.find('[data-testid="player-signup-close"]').click());
       assert.equal(dom.find('[data-testid="player-signup"]'), null, 'close failed when storage is blocked');
@@ -145,18 +145,18 @@ test('DOM: blocked storage (getItem and setItem throw) still shows and closes th
 });
 
 test('rendered: the card at the end of the song, with the title, the line and "Start free" to the href', () => {
-  const h = decode(ssr({ signUpHref: '/login', snapshot: snap({ status: 'ended', positionSec: 120 }) }));
+  const h = decode(ssr({ signUpHref: '/signup', snapshot: snap({ status: 'ended', positionSec: 120 }) }));
   assert.ok(h.includes('data-testid="player-signup"'), 'no card at the end of the song');
   assert.ok(h.includes(S.SIGN_UP_TITLE) && h.includes(S.SIGN_UP_TEXT), 'card copy missing');
-  assert.match(h, /<a[^>]*href="\/login"[^>]*data-testid="player-signup-action"[^>]*>Start free<\/a>/);
+  assert.match(h, /<a[^>]*href="\/signup"[^>]*data-testid="player-signup-action"[^>]*>Start free<\/a>/);
   assert.match(h, /<aside[^>]*aria-labelledby="player-signup-title"/);
   assert.match(h, /<button[^>]*aria-label="Close sign-up card"[^>]*data-testid="player-signup-close"/);
 });
 
 test('rendered: no card without an href (signed in), while playing, or paused before any play', () => {
   assert.ok(!ssr({ snapshot: snap({ status: 'ended' }) }).includes('player-signup'), 'signed in got a card');
-  assert.ok(!ssr({ signUpHref: '/login', snapshot: snap({ status: 'playing' }) }).includes('player-signup'), 'card while playing');
-  assert.ok(!ssr({ signUpHref: '/login', snapshot: snap({ status: 'ready' }) }).includes('player-signup'), 'card on a never-played pause');
+  assert.ok(!ssr({ signUpHref: '/signup', snapshot: snap({ status: 'playing' }) }).includes('player-signup'), 'card while playing');
+  assert.ok(!ssr({ signUpHref: '/signup', snapshot: snap({ status: 'ready' }) }).includes('player-signup'), 'card on a never-played pause');
 });
 
 test('the copy makes no chord promise (DB-17: chords may be switched off for new songs)', () => {
@@ -167,7 +167,7 @@ test('DOM: 16 s played then a pause shows the card; close hides it and remembers
   await withDom(async (dom) => {
     setMedia(false);
     globalThis.sessionStorage?.removeItem(S.SIGN_UP_DISMISSED_KEY);
-    const view = (status, positionSec) => React.createElement(Player.PlayerView, viewProps({ signUpHref: '/login', snapshot: snap({ status, positionSec }) }));
+    const view = (status, positionSec) => React.createElement(Player.PlayerView, viewProps({ signUpHref: '/signup', snapshot: snap({ status, positionSec }) }));
     const host = await dom.mount(view('ready', 0));
     for (let t = 0; t <= 16; t++) await dom.rerender(host, view('playing', t));
     assert.equal(dom.find('[data-testid="player-signup"]'), null, 'card while playing');
@@ -186,7 +186,7 @@ test('DOM: a seek is not playing (0 -> 60 s jump, then a pause: no card); closed
   await withDom(async (dom) => {
     setMedia(false);
     globalThis.sessionStorage?.removeItem(S.SIGN_UP_DISMISSED_KEY);
-    const view = (status, positionSec) => React.createElement(Player.PlayerView, viewProps({ signUpHref: '/login', snapshot: snap({ status, positionSec }) }));
+    const view = (status, positionSec) => React.createElement(Player.PlayerView, viewProps({ signUpHref: '/signup', snapshot: snap({ status, positionSec }) }));
     const host = await dom.mount(view('playing', 0));
     await dom.rerender(host, view('playing', 60));
     await dom.rerender(host, view('playing', 61));
@@ -197,14 +197,14 @@ test('DOM: a seek is not playing (0 -> 60 s jump, then a pause: no card); closed
   await withDom(async (dom) => {
     setMedia(false);
     globalThis.sessionStorage?.setItem(S.SIGN_UP_DISMISSED_KEY, '1');
-    await dom.mount(React.createElement(Player.PlayerView, viewProps({ signUpHref: '/login', snapshot: snap({ status: 'ended', positionSec: 120 }) })));
+    await dom.mount(React.createElement(Player.PlayerView, viewProps({ signUpHref: '/signup', snapshot: snap({ status: 'ended', positionSec: 120 }) })));
     assert.equal(dom.find('[data-testid="player-signup"]'), null, 'closed earlier this session, shown again');
     await dom.unmountAll();
   });
 });
 
 test('DOM: a loop wrap (a step back) and a seek while paused are not playing (review R1 of #1007, M5/M7)', async () => {
-  const view = (status, positionSec) => React.createElement(Player.PlayerView, viewProps({ signUpHref: '/login', snapshot: snap({ status, positionSec }) }));
+  const view = (status, positionSec) => React.createElement(Player.PlayerView, viewProps({ signUpHref: '/signup', snapshot: snap({ status, positionSec }) }));
   // 14 s played, then the loop wraps back 1 s: still 14 s, so a pause shows no card.
   await withDom(async (dom) => {
     setMedia(false);
@@ -232,7 +232,10 @@ test('DOM: a loop wrap (a step back) and a seek while paused are not playing (re
 });
 
 test('JobView: SIGN_UP_HREF goes to the player only when signed out', () => {
-  assert.equal(JobViewMod.SIGN_UP_HREF, '/login');
+  assert.equal(JobViewMod.SIGN_UP_HREF, '/signup');
+  // /signup must stay a route that lands on the Create account form (29B #1010).
+  const signupRoute = read('src/app/signup/route.ts');
+  assert.match(signupRoute, /signupHref\(/);
   const src = read('src/app/jobs/[id]/JobView.tsx');
   assert.match(src, /\{\.\.\.\(signedIn \? \{\} : \{ signUpHref: SIGN_UP_HREF \}\)\}/);
   const player = read('src/components/play/Player.tsx');

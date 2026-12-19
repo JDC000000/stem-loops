@@ -6,7 +6,13 @@ import { LastOpenedMarker } from '@/components/library/LastOpenedMarker';
 // segment too, so it is never prerendered (test/signed-in-nav.test.mjs).
 export const dynamic = 'force-dynamic';
 
-export default function JobLayout({ children, params }: { children: React.ReactNode; params?: { id?: string } }) {
+export default async function JobLayout(props: { children: React.ReactNode; params?: Promise<{ id?: string }> }) {
+  const params = await props.params;
+
+  const {
+    children
+  } = props;
+
   return (
     <>
       {children}

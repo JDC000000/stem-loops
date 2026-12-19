@@ -177,7 +177,7 @@ export async function POST(request: NextRequest) {
     Sentry.captureException(failure, { tags: { route: 'api/auth/signout', revoke: 'failed' } });
   }
 
-  const jar = cookies();
+  const jar = await cookies();
   for (const { name } of jar.getAll()) {
     if (AUTH_COOKIE_RE.test(name) || name === HISTORY_COOKIE) jar.delete(name);
   }

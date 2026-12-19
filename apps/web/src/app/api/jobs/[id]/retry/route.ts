@@ -144,7 +144,8 @@ function respond(r: LinkJobResult) {
   return NextResponse.json(r.body, { status: r.status, headers: { ...NO_STORE, ...(r.headers ?? {}) } });
 }
 
-export async function GET(_request: NextRequest, { params }: { params: { id: string } }) {
+export async function GET(_request: NextRequest, props: { params: Promise<{ id: string }> }) {
+  const params = await props.params;
   if (!UUID_RE.test(params.id)) return NextResponse.json(NOT_FOUND, { status: 404, headers: NO_STORE });
   try {
     const user = await getUser();
@@ -176,7 +177,8 @@ export async function GET(_request: NextRequest, { params }: { params: { id: str
   }
 }
 
-export async function POST(request: NextRequest, { params }: { params: { id: string } }) {
+export async function POST(request: NextRequest, props: { params: Promise<{ id: string }> }) {
+  const params = await props.params;
   // CSRF: same-origin browser requests only, before anything is read or spent.
   const originRefusal = crossOriginRefusal(request);
   if (originRefusal) {

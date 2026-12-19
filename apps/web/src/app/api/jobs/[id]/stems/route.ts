@@ -124,7 +124,8 @@ async function wouldRepasteBeFree(jobId: string, userId: string): Promise<boolea
 // QA and smoke briefs that allow "harmless live GETs" against production must EXCLUDE this
 // route. Making the limiter write-free needs a non-DB counter (see lib/read-rate-limit.ts for
 // the in-process one the other job reads use, and why it is weaker); not done here.
-export async function GET(request: NextRequest, { params }: { params: { id: string } }) {
+export async function GET(request: NextRequest, props: { params: Promise<{ id: string }> }) {
+  const params = await props.params;
   if (!UUID_RE.test(params.id)) {
     return NextResponse.json({ error_code: 'NOT_FOUND', message: 'Job not found' }, { status: 404, headers: NO_STORE });
   }

@@ -140,8 +140,8 @@ const renderPage = await loadLoginPage();
 const { signupRoute, loginModeLib } = await loadSignupModules();
 const h1Text = (html) => strip(html).match(/<h1[^>]*>(.*?)<\/h1>/)?.[1];
 
-test('PR-B: /login?mode=signup renders the Create account form (heading, new-password field, the switch back to sign in)', () => {
-  const html = renderPage({ mode: 'signup' });
+test('PR-B: /login?mode=signup renders the Create account form (heading, new-password field, the switch back to sign in)', async () => {
+  const html = await renderPage({ mode: 'signup' });
   assert.equal(h1Text(html), 'Create account');
   assert.match(passwordInput(html), /autoComplete="new-password"/);
   assert.match(strip(html), />Already have an account\? Sign in<\/button>/);
@@ -150,23 +150,23 @@ test('PR-B: /login?mode=signup renders the Create account form (heading, new-pas
   assert.match(html, /aria-expanded="true"/);
 });
 
-test('PR-B: /login with no mode, or any mode other than the exact "signup", is the ordinary sign-in', () => {
+test('PR-B: /login with no mode, or any mode other than the exact "signup", is the ordinary sign-in', async () => {
   const MODES = [undefined, '', 'signin', 'SIGNUP', 'Signup', ' signup', 'signup ', 'reset', 'sign-up', ['signup'], ['signup', 'signup']];
   for (const mode of MODES) {
-    const html = renderPage(mode === undefined ? {} : { mode });
+    const html = await renderPage(mode === undefined ? {} : { mode });
     assert.equal(h1Text(html), 'Sign in', JSON.stringify(mode));
     assert.match(passwordInput(html), /autoComplete="current-password"/, JSON.stringify(mode));
     assert.ok(createButton(html), `${JSON.stringify(mode)}: "New here? Create account" is offered`);
   }
   // mode=reset is not a way in to the reset form: only the in-page "Forgot password?" opens it.
-  assert.doesNotMatch(renderPage({ mode: 'reset' }), /Reset password|Send reset link/);
+  assert.doesNotMatch(await renderPage({ mode: 'reset' }), /Reset password|Send reset link/);
 });
 
-test('PR-B: /login keeps passing return_to and error through unchanged, in either mode', () => {
+test('PR-B: /login keeps passing return_to and error through unchanged, in either mode', async () => {
   for (const mode of [undefined, 'signup']) {
-    const job = renderPage({ mode, return_to: '/jobs/abc-123' });
+    const job = await renderPage({ mode, return_to: '/jobs/abc-123' });
     assert.equal(/open your player/.test(job), mode === undefined, `${mode}: the job line is sign-in only`);
-    const err = renderPage({ mode, error: 'auth_link_expired' });
+    const err = await renderPage({ mode, error: 'auth_link_expired' });
     const alerts = [...strip(err).matchAll(/<p role="alert"[^>]*>(.*?)<\/p>/g)].map((m) => m[1]);
     assert.ok(alerts.some((a) => /has expired/i.test(a)), `${mode}: ${alerts.join(' | ')}`);
   }
@@ -221,10 +221,10 @@ test('PR-B: GET /signup answers 307 to /login?mode=signup, with a valid return_t
   assert.equal(res.headers.get('location'), '/login?mode=signup');
 });
 
-test('PR-B: /login?mode=signup&return_to=https://evil.example opens Create account and the form falls back to /account', () => {
+test('PR-B: /login?mode=signup&return_to=https://evil.example opens Create account and the form falls back to /account', async () => {
   // The page passes return_to through; LoginForm's sanitizeReturnTo (unchanged) is what refuses it.
   // Rendered, the evil host appears nowhere in the markup.
-  const html = renderPage({ mode: 'signup', return_to: 'https://evil.example' });
+  const html = await renderPage({ mode: 'signup', return_to: 'https://evil.example' });
   assert.equal(h1Text(html), 'Create account');
   assert.doesNotMatch(html, /evil\.example/);
 });
@@ -240,15 +240,15 @@ test('PR-B R1: GET /signup reads only the first return_to, as sent, and no other
   assert.equal(loc('?return_to=/100%25'), '/login?mode=signup&return_to=%2F100%25');
   assert.equal(loc('?return_to=/'), '/login?mode=signup&return_to=%2F');
 });
-test('PR-B R1: /login with a return_to but no mode stays on Sign in (only ?mode=signup opens Create account)', () => {
+test('PR-B R1: /login with a return_to but no mode stays on Sign in (only ?mode=signup opens Create account)', async () => {
   for (const return_to of ['/pricing', '/account', '/jobs/abc-123']) {
-    assert.equal(h1Text(renderPage({ return_to })), 'Sign in', return_to);
-    assert.equal(h1Text(renderPage({ return_to, error: 'auth_link_expired' })), 'Sign in', return_to);
+    assert.equal(h1Text(await renderPage({ return_to })), 'Sign in', return_to);
+    assert.equal(h1Text(await renderPage({ return_to, error: 'auth_link_expired' })), 'Sign in', return_to);
   }
 });
-test('PR-B R1s: /login?mode=signup keeps Create account when an error code is also present', () => {
+test('PR-B R1s: /login?mode=signup keeps Create account when an error code is also present', async () => {
   for (const error of ['auth_link_expired', 'auth_signup_link_failed']) {
-    assert.equal(h1Text(renderPage({ mode: 'signup', error })), 'Create account', error);
-    assert.equal(h1Text(renderPage({ error })), 'Sign in', error);
+    assert.equal(h1Text(await renderPage({ mode: 'signup', error })), 'Create account', error);
+    assert.equal(h1Text(await renderPage({ error })), 'Sign in', error);
   }
 });

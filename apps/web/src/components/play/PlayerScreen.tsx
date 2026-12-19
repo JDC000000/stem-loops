@@ -126,10 +126,10 @@ interface ScreenProps extends PlayerViewProps {
 }
 
 /**
- * React 18 renders `inert` only as a string attribute (a boolean `true` is
- * dropped with a warning), while @types/react types it as a boolean.
+ * React 19 takes `inert` as a boolean and renders `inert=""` for true. (React 18
+ * needed the string '', which React 19 now reads as false and drops.)
  */
-const INERT = { inert: '' } as unknown as { inert: boolean };
+const INERT = { inert: true } as const;
 
 /** After the person scrolls the chord area themselves, auto-follow waits this long (F-8). */
 export const AUTO_SCROLL_PAUSE_MS = 4000;

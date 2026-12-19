@@ -213,13 +213,15 @@ def test_fair_claim_two_workers_never_claim_the_same_job_and_never_wait():
 
     _clear_queue()
     run = uuid.uuid4().hex[:8]
-    _seed(f"a-{run}", 2, "queued", 10)
-    _seed(f"b-{run}", 2, "queued", 5)
+    a_ids = _seed(f"a-{run}", 2, "queued", 10)
+    b_ids = _seed(f"b-{run}", 2, "queued", 5)
     with psycopg.connect(DB) as a, psycopg.connect(DB) as b:
         b.execute("SET statement_timeout='300ms'")  # blocking on A's row-lock = test failure
         ra = a.execute(consumer.CLAIM_SQL).fetchone()
         rb = b.execute(consumer.CLAIM_SQL).fetchone()
         assert ra is not None and rb is not None and ra[0] != rb[0]
+        # the skipped row's owner keeps its turn: B gets the NEXT owner's job, not A's 2nd
+        assert (str(ra[0]), str(rb[0])) == (a_ids[0], b_ids[0])
         a.commit()
         b.commit()
     _clear_queue()
@@ -252,3 +254,25 @@ def test_fair_claim_backlog_older_than_one_hour_still_takes_turns():
     a = _seed(f"a-{run}", 3, "queued", 120)
     b = _seed(f"b-{run}", 1, "queued", 5)
     assert _drain_claims() == [a[0], b[0], a[1], a[2]]
+
+
+def test_fair_claim_counts_in_flight_jobs_and_the_window_is_one_hour():
+    """A job still running is a turn taken (matters with 2+ workers); 50 min counts, 70 does not."""
+    _clear_queue()
+    run = uuid.uuid4().hex[:8]
+    flying = _seed(f"a-{run}", 1, "separating", 1)
+    try:
+        a = _seed(f"a-{run}", 1, "queued", 10)
+        b = _seed(f"b-{run}", 2, "queued", 5)
+        assert _drain_claims() == [b[0], a[0], b[1]]
+    finally:
+        with psycopg.connect(DB) as c:
+            c.execute("UPDATE jobs SET status='failed' WHERE id=%s", (flying[0],))
+    _seed(f"c-{run}", 1, "done", 50)
+    c1 = _seed(f"c-{run}", 1, "queued", 10)
+    d1 = _seed(f"d-{run}", 1, "queued", 5)
+    assert _drain_claims() == [d1[0], c1[0]]
+    _seed(f"e-{run}", 1, "done", 70)
+    e1 = _seed(f"e-{run}", 1, "queued", 10)
+    f1 = _seed(f"f-{run}", 1, "queued", 5)
+    assert _drain_claims() == [e1[0], f1[0]]

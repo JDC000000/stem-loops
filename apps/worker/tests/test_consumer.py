@@ -107,6 +107,7 @@ def test_fair_claim_order_owners_take_turns(monkeypatch):
     """Jon 2026-12-19: one account's 25-song burst held a new song for 33 minutes. Owners now
     take turns: A's burst of 3 queued first, then B's 1 song; B's song is claimed second, not
     fourth. Within one owner the order stays oldest first."""
+
     async def scenario():
         async with await psycopg.AsyncConnection.connect(DB) as conn:
             await conn.execute("UPDATE jobs SET status='failed' WHERE status='queued'")
@@ -130,3 +131,124 @@ def test_fair_claim_order_owners_take_turns(monkeypatch):
         assert order == [a[0], b[0], a[1], a[2]], order
 
     asyncio.run(scenario())
+
+
+def _seed(owner: str, n: int, status: str, age_min: int, user_id=None) -> list[str]:
+    ids = []
+    with psycopg.connect(DB) as c:
+        for k in range(n):
+            job_id = str(uuid.uuid4())
+            c.execute(
+                """
+                INSERT INTO jobs(id, youtube_url, requested_stems, loop_length_bars, status,
+                                 client_ip_hash, client_fingerprint, user_id, created_at,
+                                 updated_at)
+                VALUES(%s,'https://www.youtube.com/watch?v=fairqueue00',%s,4,%s,%s,'test',%s,
+                       now() - %s * interval '1 minute' + %s * interval '1 millisecond',
+                       now() - %s * interval '1 minute' + %s * interval '1 millisecond')
+                """,
+                (job_id, ["drums"], status, owner, user_id, age_min, k, age_min, k),
+            )
+            ids.append(job_id)
+    return ids
+
+
+def _drain_claims() -> list[str]:
+    out = []
+    with psycopg.connect(DB) as c:
+        while (row := c.execute(consumer.CLAIM_SQL).fetchone()) is not None:
+            out.append(str(row[0]))
+            c.execute("UPDATE jobs SET status='done' WHERE id=%s", (row[0],))
+            c.commit()
+    return out
+
+
+def _clear_queue() -> None:
+    with psycopg.connect(DB) as c:
+        c.execute("UPDATE jobs SET status='failed' WHERE status IN ('queued','downloading')")
+
+
+def test_fair_claim_counts_recent_claims_of_every_status_for_one_hour():
+    """Claims touched within the hour count (done AND failed); older ones do not."""
+    _clear_queue()
+    run = uuid.uuid4().hex[:8]
+    # A: one done + one failed job from 20 min ago -> A's queued jobs start at turn 3.
+    _seed(f"a-{run}", 1, "done", 20)
+    _seed(f"a-{run}", 1, "failed", 20)
+    a = _seed(f"a-{run}", 2, "queued", 10)
+    b = _seed(f"b-{run}", 2, "queued", 5)  # newer, but turns 1 and 2
+    assert _drain_claims() == [b[0], b[1], a[0], a[1]]
+    # C: 5 jobs from 3 h ago must NOT count, so C's older job beats D's newer one.
+    _clear_queue()
+    _seed(f"c-{run}", 5, "done", 180)
+    c1 = _seed(f"c-{run}", 1, "queued", 10)
+    d1 = _seed(f"d-{run}", 1, "queued", 5)
+    assert _drain_claims() == [c1[0], d1[0]]
+
+
+def test_fair_claim_owner_is_the_account_not_the_ip():
+    """Two accounts behind one IP hash are two owners; each takes its own turn."""
+    _clear_queue()
+    run = uuid.uuid4().hex[:8]
+    u1, u2 = uuid.uuid4(), uuid.uuid4()
+    with psycopg.connect(DB) as c:
+        for u in (u1, u2):
+            c.execute(
+                "INSERT INTO auth.users (id, email) VALUES (%s, %s)", (u, f"{u.hex}@example.test")
+            )
+    try:
+        x = _seed(f"ip-{run}", 3, "queued", 10, user_id=u1)
+        y = _seed(f"ip-{run}", 1, "queued", 5, user_id=u2)
+        assert _drain_claims() == [x[0], y[0], x[1], x[2]]
+    finally:
+        with psycopg.connect(DB) as c:
+            c.execute("UPDATE jobs SET user_id=NULL WHERE user_id IN (%s,%s)", (u1, u2))
+            c.execute("DELETE FROM auth.users WHERE id IN (%s,%s)", (u1, u2))
+
+
+def test_fair_claim_two_workers_never_claim_the_same_job_and_never_wait():
+    """SKIP LOCKED: B must get another job at once while A's claim is still uncommitted;
+    and 12 racing claimers over 60 jobs claim each exactly once."""
+    import threading
+
+    _clear_queue()
+    run = uuid.uuid4().hex[:8]
+    _seed(f"a-{run}", 2, "queued", 10)
+    _seed(f"b-{run}", 2, "queued", 5)
+    with psycopg.connect(DB) as a, psycopg.connect(DB) as b:
+        b.execute("SET statement_timeout='300ms'")  # blocking on A's row-lock = test failure
+        ra = a.execute(consumer.CLAIM_SQL).fetchone()
+        rb = b.execute(consumer.CLAIM_SQL).fetchone()
+        assert ra is not None and rb is not None and ra[0] != rb[0]
+        a.commit()
+        b.commit()
+    _clear_queue()
+    ids = set()
+    for k in range(6):
+        ids |= set(_seed(f"o{k}-{run}", 10, "queued", 10))
+    got: list[str] = []
+    lock = threading.Lock()
+
+    def worker():
+        with psycopg.connect(DB) as c:
+            while (row := c.execute(consumer.CLAIM_SQL).fetchone()) is not None:
+                c.commit()
+                with lock:
+                    got.append(str(row[0]))
+
+    threads = [threading.Thread(target=worker) for _ in range(12)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert sorted(got) == sorted(ids), (len(got), len(set(got)), len(ids))
+
+
+def test_fair_claim_backlog_older_than_one_hour_still_takes_turns():
+    """A burst queued 2 h ago: once A's first job is claimed (updated now), B's newer job
+    goes next, not after A's whole backlog."""
+    _clear_queue()
+    run = uuid.uuid4().hex[:8]
+    a = _seed(f"a-{run}", 3, "queued", 120)
+    b = _seed(f"b-{run}", 1, "queued", 5)
+    assert _drain_claims() == [a[0], b[0], a[1], a[2]]

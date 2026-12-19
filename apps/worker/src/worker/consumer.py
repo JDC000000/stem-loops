@@ -113,7 +113,8 @@ def _job_wall_timeout() -> float:
 # job at a time, so plain FIFO let one account's burst (25 songs queued in 8 minutes) hold
 # every other user's song for 30+ minutes. Owners now take turns. A queued job's turn is
 #   (its place in its owner's queue: 1, 2, 3 ...)
-#   + (how many of that owner's jobs from the last hour have already been claimed)
+#   + (how many of that owner's jobs were claimed, ran or finished in the last hour,
+#      by updated_at, so a backlog queued long ago still takes turns)
 # and the lowest turn goes first, oldest first on a tie. So a new user's first song (turn 1)
 # goes ahead of the 2nd, 3rd ... song of a burst, and an owner who just had a song claimed
 # waits one turn for anyone else who is waiting. A lone job behaves exactly as before.
@@ -141,7 +142,7 @@ CLAIM_SQL = """
                                    count(*) AS claimed
                               FROM jobs
                              WHERE status <> 'queued'
-                               AND created_at > now() - interval '1 hour'
+                               AND updated_at > now() - interval '1 hour'
                              GROUP BY 1
                           ) c ON c.owner = q.owner
                       ) r ON r.id = j.id

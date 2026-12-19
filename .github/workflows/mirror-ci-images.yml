@@ -1,0 +1,71 @@
+# Mirror the pinned CI Postgres images into this repo's GitHub Container Registry (Jon LIMG, 2026-12-19).
+#
+# Why: ci.yml service containers pulled postgres from Docker Hub (rate limits) and then from ECR Public (#999/#1005),
+# and ECR Public answers "Data limit exceeded" to shared GitHub runners (v3/main 206ab5c and dde01a3 went red on it).
+# This workflow copies the exact pinned digests to ghcr.io/<owner>/ci-postgres so ci.yml can pull them from GitHub's
+# own registry. `docker buildx imagetools create` copies the manifest index as-is, so each ghcr tag resolves to the
+# SAME sha256 digest as the source; the job fails if it does not.
+#
+# Scope: the only job in the repo with `packages: write`. No secret beyond the job's own GITHUB_TOKEN. It runs by hand
+# (workflow_dispatch) or when this file changes on v3/main; it never runs on pull_request, so PR code never gets the token.
+name: Mirror CI images
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [v3/main]
+    paths: ['.github/workflows/mirror-ci-images.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mirror-ci-images
+  cancel-in-progress: false
+
+jobs:
+  mirror:
+    name: Mirror postgres digests to ghcr.io
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Keep in step with the digests pinned in .github/workflows/ci.yml.
+          - tag: 16-alpine
+            digest: sha256:aa6cb33cf4c19c765cefcf48d96176258800870a9a1e930ad126200f9d825139
+          - tag: 17-alpine
+            digest: sha256:e5d2edd28b1f8d40a0a6c0c9cdc545b19b56a0d5d88f94bc11a97d970d4700d0
+    steps:
+      - name: Log in to ghcr.io with the job token
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ACTOR: ${{ github.actor }}
+        run: printf '%s' "$TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
+      - name: Copy ${{ matrix.tag }} by digest
+        # ECR Public is the source CI uses today; Docker Hub (same official image, same digest) is the fallback,
+        # because ECR Public itself answers "Data limit exceeded" to shared runners. If both refuse, the job fails
+        # and workflow_dispatch re-runs it; ci.yml moves to ghcr only after both matrix jobs here are green.
+        env:
+          SRC: public.ecr.aws/docker/library/postgres:${{ matrix.tag }}@${{ matrix.digest }}
+          SRC2: docker.io/library/postgres:${{ matrix.tag }}@${{ matrix.digest }}
+          DST: ghcr.io/${{ github.repository_owner }}/ci-postgres:${{ matrix.tag }}
+          DIGEST: ${{ matrix.digest }}
+        run: |
+          set -euo pipefail
+          DST="${DST,,}"
+          ok=0
+          for i in 1 2 3; do
+            for src in "$SRC" "$SRC2"; do
+              docker buildx imagetools create --tag "$DST" "$src" && { ok=1; break 2; }
+            done
+            sleep $((i * 20))
+          done
+          [ "$ok" = 1 ] || { echo "::error::could not copy $DIGEST from either source"; exit 1; }
+          got=$(docker buildx imagetools inspect "$DST" --format '{{json .Manifest}}' | jq -r .digest)
+          echo "mirrored $DST -> $got"
+          [ "$got" = "$DIGEST" ] || { echo "::error::digest mismatch: $got != $DIGEST"; exit 1; }

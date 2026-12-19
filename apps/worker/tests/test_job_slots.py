@@ -380,3 +380,42 @@ def test_loop_cut_runs_under_the_cpu_gate(monkeypatch):
     assert asyncio.run(loop_cutter._cut_request("job-1")) == 1
     assert seen["locked"] is True
     assert pipeline._CPU_GATE._value == 1
+
+
+# ---- R2 (fable) additions: kill m09, m10 (again), L5, L6 ----
+# Captured at import, before the autouse _fresh_gates fixture swaps them: the fixture would
+# otherwise hide a production gate that admits two jobs.
+_PRODUCTION_GATES = (pipeline._DOWNLOAD_GATE, pipeline._CPU_GATE)
+
+
+def test_production_gates_admit_one_job_each():
+    assert [gate._value for gate in _PRODUCTION_GATES] == [1, 1]
+
+
+def test_loop_cut_frees_the_cpu_gate_when_the_cut_raises(monkeypatch):
+    """A failing cut must not keep the gate: every later job would wait at extracting."""
+
+    def boom(job_id, paths):
+        raise RuntimeError("bad stem")
+
+    monkeypatch.setattr(loop_cutter, "_uncut_stems", lambda j: ["drums"])
+    monkeypatch.setattr(loop_cutter, "_download_stems", lambda j, s: {"drums": "x.wav"})
+    monkeypatch.setattr(loop_cutter, "cut_recorded_loops", boom)
+    with pytest.raises(RuntimeError):
+        asyncio.run(loop_cutter._cut_request("job-1"))
+    assert pipeline._CPU_GATE._value == 1
+
+
+def test_loop_cut_downloads_its_stems_outside_the_cpu_gate(monkeypatch):
+    """Only the decode holds the gate: a slow R2 download must not stall a job's extraction."""
+    seen = {}
+
+    def download(job_id, stems):
+        seen["locked"] = pipeline._CPU_GATE.locked()
+        return {"drums": "x.wav"}
+
+    monkeypatch.setattr(loop_cutter, "_uncut_stems", lambda j: ["drums"])
+    monkeypatch.setattr(loop_cutter, "_download_stems", download)
+    monkeypatch.setattr(loop_cutter, "cut_recorded_loops", lambda j, p: 1)
+    assert asyncio.run(loop_cutter._cut_request("job-1")) == 1
+    assert seen["locked"] is False

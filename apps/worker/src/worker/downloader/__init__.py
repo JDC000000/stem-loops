@@ -55,7 +55,11 @@ _ALLOWED = re.compile(r"^https?://(www\.|m\.)?(youtube\.com|youtu\.be)(/|$)", re
 # the video itself, not the network path — retrying those just burns the retry budget
 # on a guaranteed-identical result. Cobalt is also only tried for these classes.
 _RETRYABLE = (DownloadBlockedError, DownloadTimeoutError)
-YTDLP_MAX_ATTEMPTS = int(os.environ.get("YTDLP_MAX_ATTEMPTS", "2"))
+# 4 since 2026-12-19 (block rate): blocks are random per attempt, not per video (14 of 29
+# videos that day had both a blocked and an ok attempt), each attempt gets a fresh sticky
+# proxy session, and a blocked attempt costs ~12 s and almost no proxy bytes. At the measured
+# ~1 in 3 ok per attempt, 2 attempts converted ~55% of songs and 4 convert ~80%.
+YTDLP_MAX_ATTEMPTS = int(os.environ.get("YTDLP_MAX_ATTEMPTS", "4"))
 YTDLP_RETRY_DELAY_S = float(os.environ.get("YTDLP_RETRY_DELAY_S", "2"))
 
 

@@ -43,6 +43,16 @@ def _reset_klangio_breaker(monkeypatch: pytest.MonkeyPatch):
 
 
 @pytest.fixture(autouse=True)
+def _two_ytdlp_attempts(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The fetch-chain tests were written against a 2-attempt budget; prod's default is 4 since
+    2026-12-19 (block rate). Pin 2 here; a test that needs another budget sets its own, and
+    tests/test_ytdlp_js_runtime_pin.py checks the shipped default."""
+    from worker import downloader
+
+    monkeypatch.setattr(downloader, "YTDLP_MAX_ATTEMPTS", 2)
+
+
+@pytest.fixture(autouse=True)
 def _quiet_fetch_alerting(monkeypatch: pytest.MonkeyPatch) -> None:
     """QA-61 fetch alerting is process-global state; give every test a clean slate.
 

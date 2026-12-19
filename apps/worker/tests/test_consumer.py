@@ -83,3 +83,50 @@ def test_poison_job_isolated(monkeypatch):
         assert h_status == "done", f"healthy blocked by poison: {h_status}"
 
     asyncio.run(scenario())
+
+
+async def _insert_queued_as(owner_ip: str, n: int) -> list[str]:
+    ids = []
+    for _ in range(n):
+        job_id = str(uuid.uuid4())
+        async with await psycopg.AsyncConnection.connect(DB) as conn:
+            await conn.execute(
+                """
+                INSERT INTO jobs(id, youtube_url, requested_stems, loop_length_bars,
+                                 status, client_ip_hash, client_fingerprint)
+                VALUES(%s,%s,%s,%s,'queued',%s,'test')
+                """,
+                (job_id, "https://www.youtube.com/watch?v=fairqueue00", ["drums"], 4, owner_ip),
+            )
+            await conn.commit()
+        ids.append(job_id)
+    return ids
+
+
+def test_fair_claim_order_owners_take_turns(monkeypatch):
+    """Jon 2026-12-19: one account's 25-song burst held a new song for 33 minutes. Owners now
+    take turns: A's burst of 3 queued first, then B's 1 song; B's song is claimed second, not
+    fourth. Within one owner the order stays oldest first."""
+    async def scenario():
+        async with await psycopg.AsyncConnection.connect(DB) as conn:
+            await conn.execute("UPDATE jobs SET status='failed' WHERE status='queued'")
+            await conn.commit()
+        run = uuid.uuid4().hex[:8]  # fresh owners: earlier claims in the last hour count
+        a = await _insert_queued_as(f"fair-a-{run}", 3)
+        b = await _insert_queued_as(f"fair-b-{run}", 1)
+
+        order: list[str] = []
+
+        async def fake_pipeline(job_id: str):
+            order.append(job_id)
+            async with await psycopg.AsyncConnection.connect(DB) as conn:
+                await conn.execute("UPDATE jobs SET status='done' WHERE id=%s", (job_id,))
+                await conn.commit()
+
+        monkeypatch.setattr(consumer, "run_pipeline", fake_pipeline, raising=True)
+        for _ in range(4):
+            assert await consumer.claim_and_run() is True
+        assert await consumer.claim_and_run() is False
+        assert order == [a[0], b[0], a[1], a[2]], order
+
+    asyncio.run(scenario())

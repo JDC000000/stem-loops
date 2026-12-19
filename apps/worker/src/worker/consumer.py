@@ -109,6 +109,51 @@ def _job_wall_timeout() -> float:
     return value
 
 
+# FAIR CLAIM ORDER (Jon, 2026-12-19: "why is processing time so long"). One worker runs one
+# job at a time, so plain FIFO let one account's burst (25 songs queued in 8 minutes) hold
+# every other user's song for 30+ minutes. Owners now take turns. A queued job's turn is
+#   (its place in its owner's queue: 1, 2, 3 ...)
+#   + (how many of that owner's jobs from the last hour have already been claimed)
+# and the lowest turn goes first, oldest first on a tie. So a new user's first song (turn 1)
+# goes ahead of the 2nd, 3rd ... song of a burst, and an owner who just had a song claimed
+# waits one turn for anyone else who is waiting. A lone job behaves exactly as before.
+# The owner is the account (user_id), or the client_ip_hash for a job started without one.
+# The window runs in a subquery so FOR UPDATE ... SKIP LOCKED still locks only the jobs row.
+CLAIM_SQL = """
+                UPDATE jobs SET status='downloading', updated_at=now()
+                WHERE id = (
+                    SELECT j.id
+                      FROM jobs j
+                      JOIN (
+                        SELECT q.id,
+                               row_number() OVER (
+                                 PARTITION BY q.owner ORDER BY q.created_at ASC, q.id ASC
+                               ) + COALESCE(MAX(c.claimed) OVER (PARTITION BY q.owner), 0)
+                                 AS turn
+                          FROM (
+                            SELECT id, created_at,
+                                   COALESCE(user_id::text, 'ip:' || client_ip_hash) AS owner
+                              FROM jobs
+                             WHERE status='queued'
+                          ) q
+                          LEFT JOIN (
+                            SELECT COALESCE(user_id::text, 'ip:' || client_ip_hash) AS owner,
+                                   count(*) AS claimed
+                              FROM jobs
+                             WHERE status <> 'queued'
+                               AND created_at > now() - interval '1 hour'
+                             GROUP BY 1
+                          ) c ON c.owner = q.owner
+                      ) r ON r.id = j.id
+                     WHERE j.status='queued'
+                     ORDER BY r.turn ASC, j.created_at ASC, j.id ASC
+                     FOR UPDATE OF j SKIP LOCKED
+                     LIMIT 1
+                )
+                RETURNING id
+                """
+
+
 async def claim_and_run() -> bool:
     """Claim one queued job and run it. Returns True if a job was claimed.
 
@@ -122,16 +167,7 @@ async def claim_and_run() -> bool:
     if (await brake_state(DATABASE_URL)).engaged:
         return False
     async with await psycopg.AsyncConnection.connect(DATABASE_URL) as conn:
-        row = await (await conn.execute("""
-                UPDATE jobs SET status='downloading', updated_at=now()
-                WHERE id = (
-                    SELECT id FROM jobs WHERE status='queued'
-                    ORDER BY created_at ASC
-                    FOR UPDATE SKIP LOCKED
-                    LIMIT 1
-                )
-                RETURNING id
-                """)).fetchone()
+        row = await (await conn.execute(CLAIM_SQL)).fetchone()
         await conn.commit()
     if not row:
         return False

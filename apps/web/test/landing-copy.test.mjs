@@ -282,7 +282,9 @@ test('the landing states the account rule as it is now: a link and a file both s
   assert.match(faq, /When you paste a link or choose a file signed out, you sign in first\. A link starts as soon as you are in; a file you choose again\./);
   assert.doesNotMatch(faq, /starts straight away|asks you to sign in when its player opens/);
   assert.match(faq, /The demo songs open without signing in\./);
-  assert.match(faq, /on the sign-in page/i);
+  // 29C (after #1010): new users go straight to Create account, not the sign-in page.
+  assert.match(RENDER.html, /<a href="\/signup">create a free account<\/a>/);
+  assert.doesNotMatch(faq, /on the sign-in page/i);
   // the tool's own note and the demo poster
   assert.match(ctaNote(), /Free account to play your own songs\./);
   assert.match(RENDER.textSpaced, /Try it now · no account needed/);
@@ -493,7 +495,7 @@ test('the demo loop file is the v3 set', () => {
 //      not"). Anyone who loosens (1) to a pattern is still stopped by (2).
 // The anti-enumeration rule is unaffected: none of this copy depends on the address.
 const tidy = (s) => s.replace(/\s+([.,;:])/g, '$1'); // flatten() leaves "page ." where a link closes
-const ACCOUNT_CLAIM = 'If you are new, you create an account on the sign-in page.';
+const ACCOUNT_CLAIM = 'If you are new, you create a free account.'; // 29C: links to /signup (Create account), #1010
 // Slice 1b (P7): the spec sheet's Account row is gone; the FAQ answer carries both claims.
 const ONE_TIME_LINK_CLAIMS = {
   FAQ: 'A one-time link sent to your email only signs you back in to an account that already exists; it does not create one.',

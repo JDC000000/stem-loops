@@ -36,7 +36,7 @@ export function faqEntries(chords: boolean = chordsLineShown()): Record<string, 
       <p>
         To play your own songs, yes: a free one. When you paste a link or choose a file signed out, you sign in first.
         A link starts as soon as you are in; a file you choose again. The demo songs open without signing in. To open your own songs you sign in, which is where{' '}
-        {chords ? 'the stems and the chord track are shown' : 'the stems are shown'}. If you are new, you create an account on the <a href="/login">sign-in page</a>. A
+        {chords ? 'the stems and the chord track are shown' : 'the stems are shown'}. If you are new, you <a href="/signup">create a free account</a>. A
         one-time link sent to your email only signs you back in to an account that already exists; it does not create
         one.
       </p>

@@ -133,9 +133,8 @@ class ShardedJourneysTest(unittest.TestCase):
     def test_aggregator_judges_evidence_and_needs_result(self):
         self.assertIn("NEEDS_RESULT: ${{ needs.browser-journeys-shard.result }}", self.agg)
         m = re.search(
-            r'node packages/web-browser-gate/journeys/aggregate\.mjs --total ([0-9]+) --dir "\$AGG_DIR" --needs-result "\$NEEDS_RESULT" \\\n'
-            r'\s+--sha "\$GITHUB_SHA" --run-attempt "\$GITHUB_RUN_ATTEMPT"\n'
-            r"\s+rc=\$\?\n(?:.*\n)*?\s+exit \$rc",
+            r'rc=0\n\s+node packages/web-browser-gate/journeys/aggregate\.mjs --total ([0-9]+) --dir "\$AGG_DIR" --needs-result "\$NEEDS_RESULT" \\\n'
+            r'\s+--sha "\$GITHUB_SHA" --run-attempt "\$GITHUB_RUN_ATTEMPT" \|\| rc=\$\?\n(?:.*\n)*?\s+exit \$rc',
             self.agg,
         )
         self.assertIsNotNone(m, "aggregate.mjs must run with --total/--dir/--needs-result and its exit code must be the step's")
@@ -167,7 +166,7 @@ class ShardedJourneysTest(unittest.TestCase):
 
     def test_each_shard_keeps_stack_retry_and_evidence(self):
         s = self.shard
-        self.assertIn("image: postgres:17-alpine@sha256:", s)
+        self.assertIn("image: public.ecr.aws/docker/library/postgres:17-alpine@sha256:", s)
         self.assertIn("packages/web-browser-gate/stack/up.sh", s)
         self.assertIn("if packages/web-browser-gate/stack/journeys.sh; then exit 0; fi", s)
         self.assertIn(".evidence/attempt-2", s)
@@ -250,13 +249,38 @@ class ShardedJourneysTest(unittest.TestCase):
         self.assertEqual(run_block(st), [
             "set -uo pipefail",
             'mkdir -p "$AGG_DIR"',
+            "rc=0",
             f'node packages/web-browser-gate/journeys/aggregate.mjs --total {self.n} --dir "$AGG_DIR" --needs-result "$NEEDS_RESULT" \\',
-            '  --sha "$GITHUB_SHA" --run-attempt "$GITHUB_RUN_ATTEMPT"',
-            "rc=$?",
+            '  --sha "$GITHUB_SHA" --run-attempt "$GITHUB_RUN_ATTEMPT" || rc=$?',
             'cat "$AGG_DIR/summary.md" >> "$GITHUB_STEP_SUMMARY" || true',
             "exit $rc",
         ])
         self.assertEqual(sorted(re.findall(r"^        ([a-z-]+):", st, re.M)), ["env", "run"])
+
+    def test_verdict_step_under_bash_e_keeps_the_exit_code_and_writes_the_summary(self):
+        # #790: GitHub runs `run:` as `bash -e {0}`. Execute the step's own lines that way, with a stub `node` that
+        # writes summary.md and exits with a chosen code: the step must exit with that code AND append the summary
+        # on red runs too (before #790, `rc=$?` was never reached under -e and the summary was lost).
+        import os, subprocess, tempfile
+        st = step(self.agg, "All shards ran their full share and every journey passed")
+        body = "\n".join(run_block(st)) + "\n"
+        for code in (0, 1, 3):
+            with tempfile.TemporaryDirectory() as d:
+                bindir = os.path.join(d, "bin"); os.mkdir(bindir)
+                stub = os.path.join(bindir, "node")
+                with open(stub, "w") as f:
+                    f.write(f'#!/bin/bash\necho "agg-summary-{code}" > "$AGG_DIR/summary.md"\nexit {code}\n')
+                os.chmod(stub, 0o755)
+                script = os.path.join(d, "step.sh")
+                with open(script, "w") as f:
+                    f.write(body)
+                summ = os.path.join(d, "step-summary.md")
+                env = dict(os.environ, PATH=bindir + os.pathsep + os.environ["PATH"], AGG_DIR=os.path.join(d, "agg"),
+                           NEEDS_RESULT="success", GITHUB_SHA="0" * 40, GITHUB_RUN_ATTEMPT="1", GITHUB_STEP_SUMMARY=summ)
+                r = subprocess.run(["bash", "-e", script], env=env)
+                self.assertEqual(r.returncode, code)
+                with open(summ) as f:
+                    self.assertEqual(f.read(), f"agg-summary-{code}\n")
 
     def test_no_shell_default_can_swallow_the_verdict(self):
         # F1 follow-on: a `defaults: run: shell:` at workflow or job level would override the verdict step's shell
@@ -296,6 +320,44 @@ class ShardedJourneysTest(unittest.TestCase):
         with open(here, encoding="utf-8") as f:
             src = f.read()
         self.assertIn("/^browser-journeys-evidence-shard-([0-9]+)-of-([0-9]+)-attempt-([0-9]+)$/", src)
+
+
+class ServiceImagesTest(unittest.TestCase):
+    """#999 (Jon L999): every postgres service image in ci.yml comes from the AWS public mirror of the Docker
+    official image and keeps the version, tag and sha256 digest it had on Docker Hub. The list is exact and in
+    file order, so a line that goes back to Docker Hub, loses or swaps its digest, or names another registry or
+    repository fails here, and so does a new `image:` line that is not added to this list."""
+
+    PG = "public.ecr.aws/docker/library/postgres:"
+    PG16 = PG + "16-alpine@sha256:aa6cb33cf4c19c765cefcf48d96176258800870a9a1e930ad126200f9d825139"
+    PG17 = PG + "17-alpine@sha256:e5d2edd28b1f8d40a0a6c0c9cdc545b19b56a0d5d88f94bc11a97d970d4700d0"
+    EXPECTED = [
+        ("test", PG16),
+        ("worker-tests-pg17", PG17),
+        ("fixture-pipeline", PG16),
+        ("fixture-pipeline", "bitnamilegacy/minio:2025.7.23-debian-12-r5"),
+        ("browser-journeys-shard", PG17),
+        ("supabase-prelude-migrations", PG + "${{ matrix.pg }}-alpine"),
+        ("advisory-diff-mutants", PG17),
+    ]
+
+    @classmethod
+    def setUpClass(cls):
+        with open(CI_YML, encoding="utf-8") as f:
+            cls.jobs = {k: strip_comments(v) for k, v in jobs(f.read()).items()}
+
+    def test_every_service_image_is_exactly_the_pinned_one(self):
+        got = [(job, m.group(1).strip()) for job, body in self.jobs.items() for m in re.finditer(r"^\s*image:(.*)$", body, re.M)]
+        self.assertEqual(got, self.EXPECTED)
+
+    def test_supabase_matrix_is_16_and_17(self):
+        self.assertRegex(self.jobs["supabase-prelude-migrations"], r"\n\s+pg: \['16', '17'\]\n")
+
+    def test_no_job_adds_registry_credentials_or_a_job_container(self):
+        for job, body in self.jobs.items():
+            with self.subTest(job=job):
+                self.assertIsNone(re.search(r"^\s*credentials\s*:", body, re.M))
+                self.assertIsNone(key(body, "container"))
 
 
 if __name__ == "__main__":

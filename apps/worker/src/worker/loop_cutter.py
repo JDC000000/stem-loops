@@ -47,6 +47,7 @@ from collections.abc import Callable
 import psycopg
 import sentry_sdk
 
+from . import pipeline as _pipeline
 from . import tmpdirs
 from .logger import log_structured
 from .pipeline import cut_recorded_loops
@@ -184,7 +185,11 @@ async def _cut_request(job_id: str) -> int:
     if not stems:
         return 0
     stem_paths = await asyncio.to_thread(_download_stems, job_id, stems)
-    return await asyncio.to_thread(cut_recorded_loops, job_id, stem_paths)
+    # Decoding up to six stems is the memory/CPU-heavy part: take the same gate as a job's
+    # extraction, so a cut on the main loop never overlaps another slot's job (#1023 R1).
+    # The wait counts against this cut's wall deadline and the drain cap.
+    async with _pipeline._CPU_GATE:
+        return await asyncio.to_thread(cut_recorded_loops, job_id, stem_paths)
 
 
 def _uncut_stems(job_id: str) -> list[str]:

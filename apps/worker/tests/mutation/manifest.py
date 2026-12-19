@@ -353,8 +353,8 @@ MUTANTS: tuple[Mutant, ...] = (
     Mutant(
         "startup_sweep_removed",
         CO,
-        "    await _safe_reap()\n    await _safe_sweep()\n    last_reap",
-        "    await _safe_reap()\n    last_reap",
+        "    await _safe_reap()\n    await _safe_sweep()\n    extra = ",
+        "    await _safe_reap()\n    extra = ",
         (T_CADENCE, T_CHAIN),
         "`test_consumer_sweep_wiring.py`: the startup sweep removed.",
     ),

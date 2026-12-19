@@ -41,12 +41,14 @@ partial cut is better than a failed one, and the count is reported.
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import os
 from collections.abc import Callable
 
 import psycopg
 import sentry_sdk
 
+from . import pipeline as _pipeline
 from . import tmpdirs
 from .logger import log_structured
 from .pipeline import cut_recorded_loops
@@ -67,6 +69,12 @@ STALE_SECONDS = int(os.environ.get("LOOP_CUT_STALE_SECONDS", "900"))
 # STALE_SECONDS, otherwise the staleness reaper could close a request this worker is still
 # legitimately cutting.
 LOOP_CUT_WALL_DEFAULT = 600.0
+
+# True while this task's cut is only waiting for pipeline._CPU_GATE (no thread of its own is
+# running). claim_and_cut reads it when the wall deadline fires (#1023 R2).
+_WAITING_FOR_GATE: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "loop_cut_waiting_for_gate", default=False
+)
 
 
 def _cut_wall_timeout() -> float:
@@ -133,6 +141,7 @@ async def claim_and_cut(
     budget = _cut_wall_timeout() if wall_seconds is None else wall_seconds
     deadline = asyncio.timeout(budget)
     drain_cap = drain.budget()
+    _WAITING_FOR_GATE.set(False)
     try:
         # Every scratch dir this creates is removed when the scope ends — the
         # retained stem WAVs are user audio and must not survive the cut.
@@ -146,6 +155,14 @@ async def claim_and_cut(
             return True
         if not deadline.expired():  # raised BY the cut (e.g. socket.timeout): ordinary failure
             return await _fail_request(request_id, job_id, exc)
+        if _WAITING_FOR_GATE.get():
+            # No thread is hung: a job in another slot still holds the CPU gate, and a restart
+            # would kill that live job. Hand the request back; the next pass tries again.
+            log_structured(
+                "WARN", "loop_cut_gate_wait_timeout", request_id=request_id, job_id=job_id
+            )
+            await _close_if_running(request_id, "queued", 0)
+            return True
         log_structured(
             "ERROR", "loop_cut_wall_timeout", request_id=request_id, job_id=job_id, budget_s=budget
         )
@@ -184,7 +201,13 @@ async def _cut_request(job_id: str) -> int:
     if not stems:
         return 0
     stem_paths = await asyncio.to_thread(_download_stems, job_id, stems)
-    return await asyncio.to_thread(cut_recorded_loops, job_id, stem_paths)
+    # Decoding up to six stems is the memory/CPU-heavy part: take the same gate as a job's
+    # extraction, so a cut on the main loop never overlaps another slot's job (#1023 R1).
+    # The wait counts against this cut's wall deadline and the drain cap.
+    _WAITING_FOR_GATE.set(True)
+    async with _pipeline._CPU_GATE:
+        _WAITING_FOR_GATE.set(False)
+        return await asyncio.to_thread(cut_recorded_loops, job_id, stem_paths)
 
 
 def _uncut_stems(job_id: str) -> list[str]:

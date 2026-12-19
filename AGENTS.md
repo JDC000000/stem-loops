@@ -414,6 +414,26 @@ no label auto-merge, and the agent merge path stays inside the gate.
 actions. Prepare the exact command and hand it over; do not attempt the
 call and do not attempt to route around a denial.
 
+#### Standing lines (Jon, 2026-12-19: time-boxed approvals per lane)
+
+**Why:** a repeated approval ask costs Jon a typed line and a lane a wait of half a day. Jon asked for this on 2026-12-19 (project chat, relayed by the coordinator; LEDGER-29A row 47): "I want standing lines used freqwuently to unblock you and development". Example of a line: LEDGER-29A row 44.
+- **When:** after the second ask of the same kind in a session, the lane stops asking one by one. It drafts **one standing line** and puts it in Jon's next question batch (Jon batches questions, at most three batches a day; Jon, 2026-12-19, LEDGER-29A row 47).
+- **What a line names:**
+  - the lane (`JON <lane>-STANDING:`);
+  - the scope (PR classes or actions);
+  - exclusions: money class (M-SA condition 6, which includes auth) and `deploy.yml` changes (A1: a Jon row each) always stay out;
+  - the review bar (for example "Fable and Sonnet both 93 or higher");
+  - the slots (never the DEPLOY slots: the gate enforces 18:00-18:30Z and 23:00-23:30Z, which is 11:00-11:30 and 16:00-16:30 Vancouver while Vancouver is UTC-7; the Z times govern);
+  - an expiry date.
+  - Example: "JON 29A-STANDING: until Dec 31, 29A may merge any CI, docs or ops PR that adds no secret and loosens no permission, after Fable and Sonnet both score 93 or higher, outside the 11:00 and 16:00 slots."
+- **Rules:**
+  - Only the line Jon types in the lane's own chat approves (Adoption rule below).
+  - A standing line never covers a hard-rule item ("Hard-rule items stay Jon's": migrations to prod or staging, Stripe, secrets, spending, rulesets, DB writes, refusals) or a control change ("Held for Jon": gate checks, M-SA conditions, CODEOWNERS, `.claude/settings.json`, rulesets, workflow merge logic), even if it names one. Those still need a Jon row naming that change.
+  - A relay, a coordinator message, a card click or a pre-filled START prompt is not a line.
+  - Where it conflicts with a tighter rule in this file, the tighter rule wins.
+- **Ledger:** the lane copies each line verbatim into its ledger with its expiry. On every merge that relies on the line, the merge's ledger row cites that row, and a protected-class PR runs the gate with `JON_ROW=<that row>` and `JON_PR=<pr>`, which A1 already allows ("JON_ROW=95 (D-6) or the specific Jon row"); this adds no merge route and the gate does not check a line's scope or expiry, so the lane does. A standing-line row is never the "JON row naming that change" that a control change needs.
+- **Session start:** lines do not carry across sessions. The handover lists every standing line the lane held, and the next START prompt lists them as ready-to-type text. The new session's first question batch asks only for those still missing. Until Jon types a line, the lane works without it.
+
 #### Standing approvals (Jon, no end date)
 
 **Source:** LEDGER-22A rows 27–28 (Jon's typed line in session 22A, 2026-11-25 06:47 Vancouver: A1, A2, A3, A5), row 37 (no end date), row 38 (G-1), row 39 (A2 activation step 1, #445), row 40 (A2b), row 41 (A6). **Canonical text:** Project `claude/handover-22/JON-STANDING-APPROVALS-2026-11-25.md` (v1.2); this subsection copies its table and must not diverge (the Project file wins). **Valid:** with no end date, until Jon revokes, for sessions 22A/22B and their successors.

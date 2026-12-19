@@ -181,7 +181,11 @@ jobs:
         # test_zz_schema_matches_fresh_migration failed on UNCHANGED code (v3/main
         # dd26855 green at attempt 1, red at attempt 2). This digest is the last
         # build observed green. Bump it deliberately, never by tag drift.
-        image: public.ecr.aws/docker/library/postgres:16-alpine@sha256:aa6cb33cf4c19c765cefcf48d96176258800870a9a1e930ad126200f9d825139
+        # SOURCE (Jon LIMG, 2026-12-19): every postgres service image is pulled from
+        # this repo's public ghcr mirror (mirror-ci-images.yml copies the same
+        # digests from public.ecr.aws / Docker Hub), because anonymous ECR Public
+        # pulls hit "Data limit exceeded" on shared runners. Bump a digest in both files.
+        image: ghcr.io/jdc000000/ci-postgres:16-alpine@sha256:aa6cb33cf4c19c765cefcf48d96176258800870a9a1e930ad126200f9d825139
         env:
           POSTGRES_USER: stemloops
           POSTGRES_PASSWORD: stemloops
@@ -261,7 +265,7 @@ jobs:
         # test_zz_schema_matches_fresh_migration failed on UNCHANGED code (v3/main
         # dd26855 green at attempt 1, red at attempt 2). This digest is the last
         # build observed green. Bump it deliberately, never by tag drift.
-        image: public.ecr.aws/docker/library/postgres:17-alpine@sha256:e5d2edd28b1f8d40a0a6c0c9cdc545b19b56a0d5d88f94bc11a97d970d4700d0
+        image: ghcr.io/jdc000000/ci-postgres:17-alpine@sha256:e5d2edd28b1f8d40a0a6c0c9cdc545b19b56a0d5d88f94bc11a97d970d4700d0
         env:
           POSTGRES_USER: stemloops
           POSTGRES_PASSWORD: stemloops
@@ -322,7 +326,7 @@ jobs:
         # test_zz_schema_matches_fresh_migration failed on UNCHANGED code (v3/main
         # dd26855 green at attempt 1, red at attempt 2). This digest is the last
         # build observed green. Bump it deliberately, never by tag drift.
-        image: public.ecr.aws/docker/library/postgres:16-alpine@sha256:aa6cb33cf4c19c765cefcf48d96176258800870a9a1e930ad126200f9d825139
+        image: ghcr.io/jdc000000/ci-postgres:16-alpine@sha256:aa6cb33cf4c19c765cefcf48d96176258800870a9a1e930ad126200f9d825139
         env:
           POSTGRES_USER: stemloops
           POSTGRES_PASSWORD: stemloops
@@ -1066,7 +1070,7 @@ jobs:
     continue-on-error: true
     services:
       postgres:
-        image: public.ecr.aws/docker/library/postgres:17-alpine@sha256:e5d2edd28b1f8d40a0a6c0c9cdc545b19b56a0d5d88f94bc11a97d970d4700d0
+        image: ghcr.io/jdc000000/ci-postgres:17-alpine@sha256:e5d2edd28b1f8d40a0a6c0c9cdc545b19b56a0d5d88f94bc11a97d970d4700d0
         env:
           POSTGRES_USER: stemloops
           POSTGRES_PASSWORD: stemloops
@@ -1327,7 +1331,7 @@ jobs:
     # leg that must be green before a migration reaches production.
     services:
       postgres:
-        image: public.ecr.aws/docker/library/postgres:${{ matrix.pg }}-alpine
+        image: ghcr.io/jdc000000/ci-postgres:${{ matrix.pg }}-alpine
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -1557,7 +1561,7 @@ jobs:
     services:
       postgres:
         # Same pinned digest as "Worker tests (PG 17 = production parity)"; bump both together.
-        image: public.ecr.aws/docker/library/postgres:17-alpine@sha256:e5d2edd28b1f8d40a0a6c0c9cdc545b19b56a0d5d88f94bc11a97d970d4700d0
+        image: ghcr.io/jdc000000/ci-postgres:17-alpine@sha256:e5d2edd28b1f8d40a0a6c0c9cdc545b19b56a0d5d88f94bc11a97d970d4700d0
         env:
           POSTGRES_USER: stemloops
           POSTGRES_PASSWORD: stemloops

@@ -44,6 +44,25 @@ from .storage.r2_lifecycle_guard import start_r2_lifecycle_check
 
 DATABASE_URL = os.environ.get("DATABASE_URL", "")
 POLL_INTERVAL = 2  # seconds
+
+# JOB SLOTS (Jon, 2026-12-19: several users converting at once, no extra machine). How many
+# jobs this process runs at the same time. Each slot claims with the same SKIP LOCKED query,
+# so slots never share a job; pipeline.py keeps the YouTube fetch and the CPU/memory-heavy
+# stages one at a time (stage gates), so a 2nd slot overlaps job B's download and Replicate
+# separation with job A's extraction. 1 restores the old one-job-at-a-time behaviour.
+WORKER_JOB_SLOTS_DEFAULT = 2
+WORKER_JOB_SLOTS_MAX = 4
+
+
+def _job_slots() -> int:
+    raw = os.environ.get("WORKER_JOB_SLOTS", "").strip()
+    try:
+        n = int(raw) if raw else WORKER_JOB_SLOTS_DEFAULT
+    except ValueError:
+        n = WORKER_JOB_SLOTS_DEFAULT
+    return max(1, min(WORKER_JOB_SLOTS_MAX, n))
+
+
 # How often to sweep for jobs orphaned by a crashed/restarted worker.
 REAP_INTERVAL = int(os.environ.get("REAPER_INTERVAL_SECONDS", "60"))
 # How often to run the retention sweep (T33) — delete content past its 24h TTL. 15 min keeps
@@ -86,7 +105,8 @@ def _restart_process() -> None:
     hangs exhaust the default executor and every later job times out while the worker looks
     alive. Exiting reclaims all of it. The job is normally already failed and refunded (committed);
     if that fail write itself raised it is left for the reaper (see `job_wall_timeout_fail_error`).
-    The worker runs one job at a time, so nothing else is in flight. `os._exit`, not
+    A job running in another slot (WORKER_JOB_SLOTS) dies with the process; it is not lost:
+    the reaper re-queues it once stale, and re-running is safe (reaper.py). `os._exit`, not
     `sys.exit`: interpreter shutdown joins executor threads, i.e. would wait on the hang.
     """
     log_structured("ERROR", "worker_exit_after_wall_timeout", exit_code=RESTART_EXIT_CODE)
@@ -109,6 +129,52 @@ def _job_wall_timeout() -> float:
     return value
 
 
+# FAIR CLAIM ORDER (Jon, 2026-12-19: "why is processing time so long"). One worker runs one
+# job at a time, so plain FIFO let one account's burst (25 songs queued in 8 minutes) hold
+# every other user's song for 30+ minutes. Owners now take turns. A queued job's turn is
+#   (its place in its owner's queue: 1, 2, 3 ...)
+#   + (how many of that owner's jobs were claimed, ran or finished in the last hour,
+#      by updated_at, so a backlog queued long ago still takes turns)
+# and the lowest turn goes first, oldest first on a tie. So a new user's first song (turn 1)
+# goes ahead of the 2nd, 3rd ... song of a burst, and an owner who just had a song claimed
+# waits one turn for anyone else who is waiting. A lone job behaves exactly as before.
+# The owner is the account (user_id), or the client_ip_hash for a job started without one.
+# The window runs in a subquery so FOR UPDATE ... SKIP LOCKED still locks only the jobs row.
+CLAIM_SQL = """
+                UPDATE jobs SET status='downloading', updated_at=now()
+                WHERE id = (
+                    SELECT j.id
+                      FROM jobs j
+                      JOIN (
+                        SELECT q.id,
+                               row_number() OVER (
+                                 PARTITION BY q.owner ORDER BY q.created_at ASC, q.id ASC
+                               ) + COALESCE(MAX(c.claimed) OVER (PARTITION BY q.owner), 0)
+                                 AS turn
+                          FROM (
+                            SELECT id, created_at,
+                                   COALESCE(user_id::text, 'ip:' || client_ip_hash) AS owner
+                              FROM jobs
+                             WHERE status='queued'
+                          ) q
+                          LEFT JOIN (
+                            SELECT COALESCE(user_id::text, 'ip:' || client_ip_hash) AS owner,
+                                   count(*) AS claimed
+                              FROM jobs
+                             WHERE status <> 'queued'
+                               AND updated_at > now() - interval '1 hour'
+                             GROUP BY 1
+                          ) c ON c.owner = q.owner
+                      ) r ON r.id = j.id
+                     WHERE j.status='queued'
+                     ORDER BY r.turn ASC, j.created_at ASC, j.id ASC
+                     FOR UPDATE OF j SKIP LOCKED
+                     LIMIT 1
+                )
+                RETURNING id
+                """
+
+
 async def claim_and_run() -> bool:
     """Claim one queued job and run it. Returns True if a job was claimed.
 
@@ -122,16 +188,7 @@ async def claim_and_run() -> bool:
     if (await brake_state(DATABASE_URL)).engaged:
         return False
     async with await psycopg.AsyncConnection.connect(DATABASE_URL) as conn:
-        row = await (await conn.execute("""
-                UPDATE jobs SET status='downloading', updated_at=now()
-                WHERE id = (
-                    SELECT id FROM jobs WHERE status='queued'
-                    ORDER BY created_at ASC
-                    FOR UPDATE SKIP LOCKED
-                    LIMIT 1
-                )
-                RETURNING id
-                """)).fetchone()
+        row = await (await conn.execute(CLAIM_SQL)).fetchone()
         await conn.commit()
     if not row:
         return False
@@ -296,6 +353,9 @@ async def poll_loop() -> None:
     _safe_start_fetch_canary()
     await _safe_reap()
     await _safe_sweep()
+    extra = [asyncio.create_task(_job_slot_loop(n)) for n in range(1, _job_slots())]
+    if extra:
+        log_structured("INFO", "job_slots_started", slots=len(extra) + 1)
     last_reap = time.monotonic()
     last_cleanup = time.monotonic()
     last_lifecycle_check = time.monotonic()
@@ -328,4 +388,24 @@ async def poll_loop() -> None:
             last_lifecycle_check = time.monotonic()
         if not claimed:
             await asyncio.sleep(POLL_INTERVAL)
+    # Each extra slot returns once its job in hand is finished or released (drain).
+    for result in await asyncio.gather(*extra, return_exceptions=True):
+        if isinstance(result, BaseException):
+            log_structured("ERROR", "job_slot_error", error=str(result)[:200])
     log_structured("INFO", "consumer_drained", signal=drain.signal_name)
+
+
+async def _job_slot_loop(slot: int) -> None:
+    """An extra job slot: claims and runs separation jobs only. Housekeeping (reap, sweep,
+    lifecycle check, loop cuts) stays on the main loop above so it runs once per process.
+    Returns once a drain is requested and the job in hand has finished or been released."""
+    while not drain.requested:
+        try:
+            claimed = await claim_and_run()
+        except Exception as e:  # noqa: BLE001 — DB blips must not kill the slot
+            log_structured("ERROR", "consumer_loop_error", slot=slot, error=str(e)[:200])
+            claimed = False
+        if drain.requested:
+            break
+        if not claimed:
+            await asyncio.sleep(POLL_INTERVAL)

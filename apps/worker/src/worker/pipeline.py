@@ -1834,13 +1834,31 @@ async def _run_stub(job_id: str, requested_stems, bars: int) -> None:
     await set_status(job_id, "done")
 
 
+# STAGE GATES (Jon, 2026-12-19: several users must convert at once, on the one machine).
+# The consumer runs up to WORKER_JOB_SLOTS jobs at the same time (consumer.py). Two stages
+# stay one-at-a-time per process, so running two jobs costs no extra RAM/CPU peak and no
+# extra YouTube load:
+#   * _DOWNLOAD_GATE: the YouTube fetch. A burst of parallel fetches is what YouTube blocks
+#     (2026-12-19: 1 in 3 blocked in a 25-song burst); one at a time keeps today's pattern.
+#   * _CPU_GATE: extracting (decode six stems, loops, tags, chords) through uploading (Opus
+#     encodes + stem retention): the memory/CPU-heavy part, as one job held it before.
+# Separation (Replicate, remote) and the stem fetch run outside both gates, so job B's
+# download/separation overlaps job A's extraction. Gates are always taken D then C, never
+# both at once, so they cannot deadlock. Waiting is heartbeated so the reaper never takes a
+# job that is only waiting its turn.
+_DOWNLOAD_GATE = asyncio.Semaphore(1)
+_CPU_GATE = asyncio.Semaphore(1)
+
+
 async def run_pipeline(job_id: str) -> None:
-    """Run the pipeline; every scratch dir it creates is removed when it ends (retention)."""
-    with tmpdirs.job_scope():
-        await _run_pipeline(job_id)
+    """Run the pipeline; every scratch dir it creates is removed when it ends (retention).
+    The CPU gate, once taken, is released here whatever way the pipeline ends."""
+    async with contextlib.AsyncExitStack() as gates:
+        with tmpdirs.job_scope():
+            await _run_pipeline(job_id, gates)
 
 
-async def _run_pipeline(job_id: str) -> None:
+async def _run_pipeline(job_id: str, gates: contextlib.AsyncExitStack | None = None) -> None:
     """Real pipeline. download_audio + Replicate are gated (S1 bake-off / P2-12+);
     the audio core runs against the produced stems. Typed errors set status=failed."""
     short_stem_report: dict | None = None  # #490: set only while a short stem set is failing
@@ -1898,7 +1916,7 @@ async def _run_pipeline(job_id: str) -> None:
             # N = YTDLP_MAX_ATTEMPTS, default 4 since #1024; an unknown length's last run is bound 30, #511)
             # is past the reaper's 300 s stale window. Heartbeated like every other long stage; a hang
             # here is still cut by the consumer's per-job wall deadline.
-            async with _stage_heartbeat(job_id):
+            async with _stage_heartbeat(job_id), _DOWNLOAD_GATE:
                 dl_result, _source = await asyncio.to_thread(
                     download_audio, url, job_id, _max_upload_duration_sec(), meta=link_meta
                 )
@@ -1983,6 +2001,9 @@ async def _run_pipeline(job_id: str) -> None:
         # job_events.detail->>'cost_usd' over 24h) actually enforces (P4).
         await emit_event(job_id, "separating", "completed", pct=100, detail={"cost_usd": sep_cost})
 
+        if gates is not None:  # held to the end of the job; released by run_pipeline
+            async with _stage_heartbeat(job_id):
+                await gates.enter_async_context(_CPU_GATE)
         await set_status(job_id, "extracting")
         await emit_event(job_id, "extracting", "started", pct=70)
         async with _stage_heartbeat(job_id):

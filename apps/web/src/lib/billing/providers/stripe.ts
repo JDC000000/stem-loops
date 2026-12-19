@@ -20,9 +20,11 @@ import {
   type BillingProvider,
   type BillingSubscription,
   type BillingSubscriptionChange,
+  type CheckoutInterval,
   type OrphanCloseOptions,
   type OrphanSubscriptionResult,
   type PackCode,
+  type PlanCheckoutOptions,
   type PlanCode,
   type SubscriptionStatus,
 } from '../types';
@@ -49,6 +51,14 @@ export const PACK_PRICE_ENV: Readonly<Record<PackCode, string>> = Object.freeze(
 export const PLAN_PRICE_ENV: Readonly<Record<Exclude<PlanCode, 'free'>, string>> = Object.freeze({
   pro: 'STRIPE_PRICE_PRO_MONTHLY',
   studio: 'STRIPE_PRICE_STUDIO_MONTHLY',
+});
+
+// Founding-member offer (29B, 2026-12-18): Pro may also be bought yearly. The annual price is
+// a separate Stripe Price whose amount Jon sets; it maps back to plan 'pro' in priceIdToPlan, so
+// entitlements, the portal and every webhook path treat annual Pro exactly like monthly Pro.
+// Studio has no annual price (createCheckoutSession refuses it).
+export const PLAN_ANNUAL_PRICE_ENV: Readonly<Partial<Record<Exclude<PlanCode, 'free'>, string>>> = Object.freeze({
+  pro: 'STRIPE_PRICE_PRO_ANNUAL',
 });
 
 /** A STRIPE_PRICE_* env var is unset, empty, or not a price id. Checkout
@@ -105,7 +115,21 @@ function priceIdToPlan(priceId: string): Exclude<PlanCode, 'free'> | null {
   for (const plan of Object.keys(PLAN_PRICE_ENV) as Exclude<PlanCode, 'free'>[]) {
     if (priceId && configuredPrice(PLAN_PRICE_ENV[plan]) === priceId) return plan;
   }
+  // Annual prices (founding offer): same plan, same entitlements as monthly.
+  for (const plan of Object.keys(PLAN_ANNUAL_PRICE_ENV) as Exclude<PlanCode, 'free'>[]) {
+    const envName = PLAN_ANNUAL_PRICE_ENV[plan];
+    if (priceId && envName && configuredPrice(envName) === priceId) return plan;
+  }
   return null;
+}
+
+/** The price a plan checkout sells: monthly by default, the annual price for interval 'year'.
+ *  Fails closed like every other SKU (PriceNotConfiguredError, before any Stripe call). */
+function checkoutPlanPriceId(plan: Exclude<PlanCode, 'free'>, interval: CheckoutInterval): string {
+  if (interval === 'month') return planPriceId(plan);
+  const envName = PLAN_ANNUAL_PRICE_ENV[plan];
+  if (!envName) throw new Error(`createCheckoutSession: plan '${plan}' has no annual price`);
+  return requirePrice(envName);
 }
 
 // Lazy singleton; throws at call time if STRIPE_SECRET_KEY unset.
@@ -156,6 +180,19 @@ function _customerId(c: string | { id: string } | null | undefined): string | nu
 
 // Pull the subscription id out of an Invoice across API-version shapes.
 // 2026-03-25.dahlia+ moved it under invoice.parent.subscription_details.
+/** Founding offer: the coupon id when OUR checkout asked for it (metadata, which a customer
+ *  cannot set) AND Stripe really applied it (session.discounts). Either alone is not a sale at
+ *  the founding price, so it is not counted. */
+function _foundingCouponApplied(session: Stripe.Checkout.Session): string | null {
+  const asked = (session.metadata?.founding_coupon_id as string | undefined) ?? '';
+  if (!asked) return null;
+  const applied = (session.discounts ?? []).some((d) => {
+    const c = d?.coupon;
+    return (typeof c === 'string' ? c : c?.id) === asked;
+  });
+  return applied ? asked : null;
+}
+
 function _invoiceSubId(invoice: Stripe.Invoice): string | undefined {
   const legacy = (invoice as unknown as { subscription?: string | Stripe.Subscription }).subscription;
   if (typeof legacy === 'string') return legacy;
@@ -457,27 +494,45 @@ export class StripeProvider implements BillingProvider {
     promoCode?: string | null,
     promoCodeId?: string | null,
     customerId?: string | null,
+    options?: PlanCheckoutOptions,
   ): Promise<BillingCheckoutResult> {
     if (planCode === 'free') {
       throw new Error('createCheckoutSession: "free" plan has no checkout');
     }
+    const interval: CheckoutInterval = options?.interval ?? 'month';
+    if (interval !== 'month' && interval !== 'year') {
+      throw new Error(`createCheckoutSession: unknown interval '${String(interval)}'`);
+    }
+    const couponId = options?.couponId || null;
+    // The founding coupon is sold only with the annual Pro price.
+    if (couponId && interval !== 'year') {
+      throw new Error('createCheckoutSession: a coupon is only applied to an annual checkout');
+    }
+    const priceId = checkoutPlanPriceId(planCode, interval);
     const metadata: Record<string, string> = {
       user_id: userId,
       plan_code: planCode,
-      price_id: planPriceId(planCode),
+      price_id: priceId,
     };
-    // MEDIUM fix: thread promo_code into session metadata so the webhook can
-    // record it in credit_purchases/promo_redemptions. Previously the route
-    // handler accepted promo_code but never passed it to the provider, and
-    // the webhook read session.metadata?.promo_code as always undefined.
-    if (promoCode) metadata.promo_code = promoCode;
-    // M7: resolved at checkout time so the webhook's promo_redemptions insert
-    // has a non-NULL UNIQUE key and Stripe retries de-dup.
-    if (promoCodeId) metadata.stripe_promotion_code_id = promoCodeId;
+    // Founding offer: the coupon is applied server-side. Stripe refuses
+    // `discounts` together with allow_promotion_codes, and a founding
+    // checkout takes no other code, so the promo fields are dropped.
+    if (couponId) {
+      metadata.founding_coupon_id = couponId;
+    } else {
+      // MEDIUM fix: thread promo_code into session metadata so the webhook can
+      // record it in credit_purchases/promo_redemptions. Previously the route
+      // handler accepted promo_code but never passed it to the provider, and
+      // the webhook read session.metadata?.promo_code as always undefined.
+      if (promoCode) metadata.promo_code = promoCode;
+      // M7: resolved at checkout time so the webhook's promo_redemptions insert
+      // has a non-NULL UNIQUE key and Stripe retries de-dup.
+      if (promoCodeId) metadata.stripe_promotion_code_id = promoCodeId;
+    }
     warnIfNoCustomer('createCheckoutSession', customerId);
     const session = await getClient().checkout.sessions.create({
       mode: 'subscription',
-      line_items: [{ price: planPriceId(planCode), quantity: 1 }],
+      line_items: [{ price: priceId, quantity: 1 }],
       success_url: successUrl,
       cancel_url: cancelUrl,
       // Attach the STORED customer. Without it Stripe mints a throwaway
@@ -490,7 +545,7 @@ export class StripeProvider implements BillingProvider {
       // reads user_id from.
       subscription_data: { metadata: { user_id: userId, plan_code: planCode } },
       integration_identifier: INTEGRATION_ID,
-      allow_promotion_codes: true,
+      ...(couponId ? { discounts: [{ coupon: couponId }] } : { allow_promotion_codes: true }),
       // 3DS forcing per TSD §1.1: subscription cards get Radar 'any' rule;
       // nothing to set here — Radar rule is Dashboard-managed per the spec.
     });
@@ -786,6 +841,7 @@ export class StripeProvider implements BillingProvider {
             userId: (session.metadata?.user_id as string | undefined) ?? '',
             providerSubscriptionId: subId,
             providerCustomerId: _customerId(session.customer),
+            foundingCouponId: _foundingCouponApplied(session),
           };
         }
         return { type: 'unhandled', eventType: event.type };

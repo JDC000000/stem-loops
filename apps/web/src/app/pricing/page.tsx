@@ -12,6 +12,8 @@ import { freeViewerHasLiveSubscription } from '@/lib/billing/pricing-plan-state'
 // B-8w "P" (Jon, 2026-11-25): checkout is hidden during the beta unless
 // BILLING_CHECKOUT_ENABLED=true (default off). Prices stay visible; purchase actions do not.
 import { CHECKOUT_DISABLED_LABEL, isCheckoutEnabled } from '@/lib/billing/checkout-switch';
+// Founding-member offer (29B): the banner's open/closed decision is the same one checkout uses.
+import { foundingBannerText, foundingOfferState, readFoundingCount } from '@/lib/billing/founding-offer';
 
 // P6 (Jon, 2026-11-17): /pricing is a public, indexable page. Its metadata comes
 // from the page registry (lib/seo/pages.ts) and is declared in ./layout.tsx, as
@@ -147,6 +149,15 @@ export default async function PricingPage() {
   const enforced = billingEnforcedNow();
   // D6 (2026-12-07): the notice reads the Free row it describes, so it goes when Jon writes 5.
   const quotaNotice = freeQuotaNotice(plans.find((p) => p.code === 'free')?.monthly_job_quota);
+  // Founding offer (29B): only for a signed-out viewer or a Free user, only while checkout is on
+  // and the offer is open. The count is read only when everything else already says open.
+  const foundingAudience = checkoutOn && (!user || currentPlan === 'free');
+  const foundingNow = Date.now();
+  const founding =
+    foundingAudience && foundingOfferState(foundingNow, 0).open
+      ? foundingOfferState(foundingNow, await readFoundingCount(db.query.bind(db)))
+      : null;
+  const proMonthlyCents = plans.find((p) => p.code === 'pro')?.price_cad_cents ?? null;
 
   // The V3-C10 trial banner used to render here, directly above the Free card.
   // It pitched a three-track signup offer to every signed-out viewer, while the
@@ -174,6 +185,26 @@ export default async function PricingPage() {
         <p role="status" className="pr-note">
           Showing standard pricing; live plan data is temporarily unavailable.
         </p>
+      )}
+
+      {founding?.open && (
+        <section className="pr-card pr-founding" aria-label="Founding members" data-testid="founding-banner">
+          <p className="pr-benefit">{foundingBannerText(founding, proMonthlyCents)}</p>
+          {user ? (
+            // Quiet, not lime: the Pro card keeps the page's one lime action (brand rule A5).
+            <BillingButton
+              label="Get the founding price"
+              endpoint="/api/billing/checkout"
+              body={{ plan_code: 'pro', billing_interval: 'year', offer: 'founding' }}
+              returnTo="/pricing"
+              primary={false}
+            />
+          ) : (
+            <a href="/login?return_to=/pricing" className="pr-cta pr-cta-quiet">
+              Sign in to get it
+            </a>
+          )}
+        </section>
       )}
 
       {user && (currentPlan === null || !['free', 'pro', 'studio'].includes(currentPlan)) && (

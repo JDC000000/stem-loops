@@ -23,6 +23,7 @@ import {
   type OrphanCloseOptions,
   type OrphanSubscriptionResult,
   type PackCode,
+  type PlanCheckoutOptions,
   type PlanCode,
   NotImplementedError,
 } from '../types';
@@ -41,6 +42,7 @@ export class PaddleProvider implements BillingProvider {
     _promoCode?: string | null,
     _promoCodeId?: string | null,
     _customerId?: string | null,
+    _options?: PlanCheckoutOptions,
   ): Promise<BillingCheckoutResult> {
     throw new NotImplementedError('createCheckoutSession');
   }

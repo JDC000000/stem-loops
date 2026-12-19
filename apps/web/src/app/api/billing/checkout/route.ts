@@ -2,7 +2,9 @@
 //
 // Body: { pack_code?: 'credits_20'|'credits_60'|'credits_180',
 //         plan_code?: 'pro'|'studio',
-//         promo_code?: string }
+//         promo_code?: string,
+//         billing_interval?: 'month'|'year',   (founding offer, 29B; 'year' is Pro only)
+//         offer?: 'founding' }                 (needs billing_interval 'year')
 //
 // Exactly one of pack_code / plan_code is required. Returns { checkout_url }
 // or an error envelope { error, code } where `code` is an error_copy key.
@@ -36,6 +38,13 @@ import {
   type LiveSubscriptionFinding,
 } from '@/lib/billing/checkout-guard';
 import { CHECKOUT_DISABLED, isCheckoutEnabled } from '@/lib/billing/checkout-switch';
+import {
+  FOUNDING_OFFER_CLOSED,
+  FOUNDING_OFFER_CLOSED_COPY,
+  foundingOfferState,
+  readFoundingCount,
+  userHasFoundingRedemption,
+} from '@/lib/billing/founding-offer';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -60,6 +69,8 @@ type Body = {
   plan_code?: unknown;
   promo_code?: unknown;
   hcaptcha_token?: unknown;
+  billing_interval?: unknown;
+  offer?: unknown;
 };
 
 function badRequest(code: string, message: string) {
@@ -196,6 +207,23 @@ export async function POST(req: NextRequest) {
     return badRequest('CHECKOUT_FAILED', `Unknown plan_code: ${planRaw}`);
   }
 
+  // Founding offer (29B): annual billing exists for Pro only, and the founding
+  // offer is sold only as annual Pro. Input validation, before any I/O.
+  const intervalRaw = body.billing_interval === undefined ? 'month' : body.billing_interval;
+  if (intervalRaw !== 'month' && intervalRaw !== 'year') {
+    return badRequest('CHECKOUT_FAILED', 'billing_interval must be month or year.');
+  }
+  if (intervalRaw === 'year' && planRaw !== 'pro') {
+    return badRequest('CHECKOUT_FAILED', 'Yearly billing is only for the Pro plan.');
+  }
+  if (body.offer !== undefined && body.offer !== 'founding') {
+    return badRequest('CHECKOUT_FAILED', 'Unknown offer.');
+  }
+  const wantsFounding = body.offer === 'founding';
+  if (wantsFounding && intervalRaw !== 'year') {
+    return badRequest('CHECKOUT_FAILED', 'The founding offer is yearly Pro.');
+  }
+
   // V3-C1: credit-pack purchases require a solved hCaptcha challenge.
   // Subscription checkout (plan_code) is NOT gated — authenticated + rate
   // limited already. Runs before the rate limiter so bot-challenge failures
@@ -237,6 +265,30 @@ export async function POST(req: NextRequest) {
       { error: 'Too many checkout attempts. Wait a moment.', code: 'RATE_LIMITED' },
       { status: 429 },
     );
+  }
+
+  // Founding offer (29B): applied only while foundingOfferState says open (flag,
+  // window, env, count < 100) and only once per account. Our count can lag a
+  // checkout in flight; the coupon's max_redemptions (100) at Stripe is the
+  // hard stop. A closed offer is a 409 the button shows, never a silent
+  // full-price checkout the payer did not ask for.
+  let foundingCouponId: string | null = null;
+  if (wantsFounding) {
+    // The count is read only when everything else (flag, window, env) already says open.
+    const now = Date.now();
+    const preCheck = foundingOfferState(now, 0);
+    const state = preCheck.open ? foundingOfferState(now, await readFoundingCount(db.query.bind(db))) : preCheck;
+    const used = state.open ? await userHasFoundingRedemption(db.query.bind(db), user.user_id) : null;
+    if (!state.open || used !== false) {
+      console.warn(
+        `[billing/checkout] founding offer refused (${state.open ? (used ? 'already_used' : 'read_failed') : state.reason}) user=${user.user_id}`,
+      );
+      return NextResponse.json(
+        { error: FOUNDING_OFFER_CLOSED_COPY, code: FOUNDING_OFFER_CLOSED },
+        { status: 409 },
+      );
+    }
+    foundingCouponId = state.couponId;
   }
 
   // QA track B, B-07: redirect targets come from config (lib/app-url.ts), never from the
@@ -305,7 +357,7 @@ export async function POST(req: NextRequest) {
     // metadata and the webhook can de-dup promo_redemptions on retries.
     // Failure/not-found -> null -> checkout proceeds without the audit key.
     let promoCodeId: string | null = null;
-    if (promoCode && provider.resolvePromotionCodeId) {
+    if (promoCode && !foundingCouponId && provider.resolvePromotionCodeId) {
       try {
         promoCodeId = await provider.resolvePromotionCodeId(promoCode);
       } catch {
@@ -340,10 +392,12 @@ export async function POST(req: NextRequest) {
         // resolve, and for subscription_data.metadata to ride on the real
         // customer rather than a throwaway one (#148).
         providerCustomerId,
+        { interval: intervalRaw, couponId: foundingCouponId },
       );
     }
 
-    if (promoCode) {
+    // A founding checkout carries its coupon; Stripe takes no second code.
+    if (promoCode && !foundingCouponId) {
       // Best-effort: Stripe applies promotion codes on the hosted page via
       // allow_promotion_codes, but we attempt a server-side attach in case
       // a future provider honors it. The code is also threaded into session

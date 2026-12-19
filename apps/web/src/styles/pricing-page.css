@@ -44,6 +44,11 @@
   font-size: 13px;
 }
 
+/* Founding-member offer (29B): a plain card above the plans, no lime fill. */
+.pr-founding {
+  margin-top: 16px;
+}
+
 /* Phone first: one column. */
 .pr-plans {
   display: grid;

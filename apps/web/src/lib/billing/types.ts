@@ -43,6 +43,16 @@ export type SubscriptionStatus =
   | 'incomplete'
   | 'paused';
 
+/** How often a plan is billed. 'year' exists only for Pro (founding offer, 29B). */
+export type CheckoutInterval = 'month' | 'year';
+
+/** Extra plan-checkout options (founding offer, 29B). Omitted: monthly, no coupon. */
+export interface PlanCheckoutOptions {
+  interval?: CheckoutInterval;
+  /** A Stripe coupon applied server-side (the founding coupon). Annual only. */
+  couponId?: string | null;
+}
+
 export interface BillingCustomer {
   providerCustomerId: string;
   userId: string;
@@ -211,6 +221,10 @@ export type BillingEvent =
       userId: string;
       providerSubscriptionId: string;
       providerCustomerId: string | null;
+      /** Founding offer (29B): the coupon id when our checkout asked for the
+       *  founding coupon AND Stripe applied it; null otherwise. The route
+       *  records it once per subscription in founding_redemptions. */
+      foundingCouponId?: string | null;
     }
   | {
       type: 'unhandled';
@@ -239,6 +253,7 @@ export interface BillingProvider {
     promoCode?: string | null,
     promoCodeId?: string | null,
     customerId?: string | null,
+    options?: PlanCheckoutOptions,
   ): Promise<BillingCheckoutResult>;
 
   /** See createCheckoutSession re `customerId`. */

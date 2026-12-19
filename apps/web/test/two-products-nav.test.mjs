@@ -84,12 +84,14 @@ for (const [route, file, current] of MARKETING) {
 // NOT in the shared marketing footer, which lists the two products only.
 // A4 (2026-11-21): on a phone the bar is Play · Songs · Account, so Pricing left the phone bar
 // (it stays in the desktop bar) and joined the footer. The landing now carries THREE.
+// 29C (2026-12-19): signed out, Pricing is back in the phone bar (Play · Pricing · Sign in).
 test('S4/P6/A4: the landing carries exactly three /pricing links — the nav item, the teaser line and the footer', async () => {
   const { html } = await landingPage();
   assert.equal((html.match(/href="\/pricing/g) ?? []).length, 3);
   const header = html.match(/<header\b[^>]*class="sin-bar"[\s\S]*?<\/header>/)?.[0] ?? '';
   assert.deepEqual(links(header).filter((l) => l.href === '/pricing').map((l) => l.text), ['Pricing']);
-  assert.match(header, /<a class="sin-item sin-wide-only" href="\/pricing">Pricing<\/a>/, 'the nav item is desktop-only');
+  // 29C (Jon's card 2026-12-19): the landing renders signed out, so the item is in the phone bar too.
+  assert.match(header, /<a class="sin-item" href="\/pricing">Pricing<\/a>/, 'the signed-out nav item is not on phones');
   const footer = html.match(/<footer\b[\s\S]*?<\/footer>/)?.[0] ?? '';
   assert.deepEqual(links(footer).filter((l) => l.href === '/pricing').map((l) => l.text), ['Pricing']);
   const body = html.replace(header, '').replace(footer, '');

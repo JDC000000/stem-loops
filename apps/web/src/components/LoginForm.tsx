@@ -17,7 +17,7 @@ import { sendResetLink } from '@/lib/auth/reset-link';
 import { navigationGrace, trackEvent } from '@/lib/analytics';
 import { fieldStyle, buttonBase, primaryButton, secondaryButton, secondaryEmphasisButton, textButton } from '@/lib/ui/form-styles';
 import { clearPendingLink, hasPendingLink, isPendingReturnTo, resumeNonce } from '@/lib/pending-link';
-import { forgetLocalUserState } from '@/lib/forget-local-state';
+import { forgetAccountStateOnInvoluntarySignOut } from '@/lib/forget-local-state';
 
 type Mode = 'signin' | 'signup' | 'reset';
 type BusyAction = Mode | 'magic' | 'google' | 'resend';
@@ -116,10 +116,13 @@ export default function LoginForm({
     try {
       const supabase = createBrowserClient();
       const { data } = supabase.auth.onAuthStateChange((event, session) => {
-        // A sign-out runs the full local-state clear that the Sign out button runs (#934; it drops
-        // the saved link too). A sign-in that is NOT the pending-link round trip drops a saved link
-        // (lib/pending-link.ts): another person signing in on this device never inherits it.
-        if (event === 'SIGNED_OUT') forgetLocalUserState();
+        // SIGNED_OUT here is involuntary: the Sign out button is a form POST and never reaches this
+        // page, so it is supabase-js noticing a dead session (refresh token revoked or rejected).
+        // It clears the account-linked state (the saved link too, #934) and keeps the device-only
+        // data, custom part names and unsent edits (#945, Jon 2026-12-14). A sign-in that is NOT the
+        // pending-link round trip drops a saved link (lib/pending-link.ts): another person signing
+        // in on this device never inherits it.
+        if (event === 'SIGNED_OUT') forgetAccountStateOnInvoluntarySignOut();
         else if (event === 'SIGNED_IN' && !isPendingReturnTo(dest)) clearPendingLink(safeStorage());
         if (event === 'SIGNED_OUT' || event === 'SIGNED_IN') forgetEmail(safeStorage());
         if (event === 'SIGNED_IN' && session) window.location.assign(dest);

@@ -3,6 +3,7 @@ import localFont from 'next/font/local';
 import './globals.css';
 import FlashBanner from '@/components/FlashBanner';
 import SiteAnalytics from '@/components/SiteAnalytics';
+import SignOutTabSync from '@/components/SignOutTabSync';
 import { siteDescription } from '@/lib/seo/site';
 
 // generateMetadata, not a const: the default description carries the DB-17 chord claim, which
@@ -60,6 +61,8 @@ export default function RootLayout({
         {children}
         {/* Vercel Web Analytics (2A): anonymous page views, no cookies; see lib/analytics.ts. */}
         <SiteAnalytics />
+        {/* #945: another tab's sign-out clears this tab's mixer memory (lib/auth/sign-out-tabs.ts). */}
+        <SignOutTabSync />
       </body>
     </html>
   );

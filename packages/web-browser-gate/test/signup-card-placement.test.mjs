@@ -1,0 +1,162 @@
+// REAL-BROWSER GATE (29C PR-2, #1007): the signed-out sign-up card never covers a control.
+//
+// The card (PlayerScreen, data-testid player-signup) shows when a signed-out visitor pauses
+// after 15 s of play or the demo ends. It is an overlay, so the chord stage keeps its height,
+// and it may cover chords; review R2 of #1007 found it covering the landscape part pills
+// (568x320) and the desktop voice presets (1024-1300 wide). This gate mounts the real
+// PlayerView with the card showing (status 'ended') at phone portrait, landscape phone and
+// desktop sizes and asserts, at every size:
+//   * the card is inside the viewport and below the header (no overlap with it);
+//   * it intersects no visible control outside itself and outside the chord stage (part pills,
+//     section strip, seek line, transport, presets, mixer, header buttons);
+//   * its "Start free" and close buttons are >= 44x44.
+// It FAILS (does not skip) when Chromium, the page or the card is missing.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { readFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const require = createRequire(import.meta.url);
+const { chromium } = require('playwright');
+const esbuild = require('esbuild');
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const WEB = resolve(process.env.CHORD_GATE_SRC ?? join(HERE, '../../../apps/web'));
+const LOG = process.env.CHORD_GATE_LOG === '1';
+const SLUG = 'lucky-ticket';
+const FIX = JSON.parse(readFileSync(join(WEB, 'test/fixtures/demo-chords', `${SLUG}.json`), 'utf8'));
+const ARTIST = 'The Royal Sundowners';
+const TITLE = 'Lucky Ticket';
+const STEMS = ['drums', 'bass', 'guitar', 'keys', 'vocals', 'other'];
+const SIZES = ['320x568', '390x844', '568x320', '640x360', '667x375', '740x360', '844x390', '932x430', '1024x768', '1100x800', '1280x800', '1440x900'];
+
+async function bundle() {
+  const res = await esbuild.build({
+    stdin: {
+      contents: `
+        import React from 'react';
+        import { createRoot } from 'react-dom/client';
+        import { PlayerView } from './src/components/play/Player.tsx';
+        import { deriveSections, beatGridFromLoops } from './src/lib/play/sections.ts';
+        import './src/app/globals.css';
+        const noop = () => {};
+        const root = createRoot(document.getElementById('root'));
+        window.__mount = (o) => {
+          const sections = deriveSections(o.rows, { durationSec: o.snap.durationSec });
+          root.render(React.createElement(PlayerView, {
+            key: JSON.stringify(o.meta) + o.vp, jobId: 'gate-' + o.slug, phase: { kind: 'ready' }, snapshot: o.snap,
+            sections, beatGrid: beatGridFromLoops(o.rows),
+            lightAudio: true, onSpeed: noop, bpm: o.meta.bpm, musicalKey: o.meta.key, title: o.meta.title, artist: o.meta.artist,
+            onPlay: noop, onPause: noop, onSeek: noop, onGain: noop, onMute: noop, onSolo: noop, onLoop: noop, signUpHref: o.signUpHref,
+          }));
+        };
+      `,
+      resolveDir: WEB,
+      loader: 'js',
+      sourcefile: 'signup-card-entry.js',
+    },
+    bundle: true,
+    write: false,
+    outdir: 'out',
+    format: 'iife',
+    jsx: 'automatic',
+    tsconfig: join(WEB, 'tsconfig.json'),
+    define: { 'process.env.NODE_ENV': '"production"' },
+    loader: { '.woff2': 'dataurl', '.woff': 'dataurl', '.svg': 'dataurl', '.png': 'dataurl', '.onnx': 'empty', '.wasm': 'empty' },
+    logLevel: 'silent',
+    plugins: [
+      {
+        name: 'stub-sentry',
+        setup(b) {
+          b.onResolve({ filter: /^@sentry\/nextjs$/ }, () => ({ path: 'sentry-stub', namespace: 'gate-stub' }));
+          b.onLoad({ filter: /.*/, namespace: 'gate-stub' }, () => ({ contents: 'export function captureMessage() {}', loader: 'js' }));
+        },
+      },
+    ],
+  });
+  const js = res.outputFiles.find((f) => f.path.endsWith('.js'));
+  const css = res.outputFiles.find((f) => f.path.endsWith('.css'));
+  assert.ok(js && css, 'esbuild produced no JS/CSS for PlayerView');
+  return { js: js.text, css: css.text };
+}
+
+const payload = { key: null, provider: 'klangio', provider_version: 'demo', duration_sec: FIX.duration_sec, model_ms: 1, segments: FIX.segments.map((s) => ({ ...s, confidence: 1 })) };
+const rows = FIX.sections.map((s) => ({ section_label: s.label, start_sec: s.start_sec, end_sec: s.end_sec, bpm: FIX.bpm }));
+const snap = { status: 'ended', positionSec: 200, durationSec: FIX.duration_sec, stems: STEMS.map((n) => ({ name: n, availability: 'ready', gain: 1, muted: false, soloed: false, effectivelySilent: false })), loop: null, degraded: null, error: null };
+
+async function measure(browser, built, vp, c) {
+  const [width, height] = vp.split('x').map(Number);
+  const ctx = await browser.newContext({ viewport: { width, height }, isMobile: true, hasTouch: true });
+  await ctx.addInitScript((semis) => {
+    localStorage.setItem('sl.play.sectionHintSeen.v1', '1');
+    if (semis) localStorage.setItem('sl.play.transpose.v1.gate-lucky-ticket', String(semis));
+  }, c.semis);
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(String(e)));
+  await page.route('http://gate.test/**', (route) => {
+    const u = new URL(route.request().url());
+    if (u.pathname === '/')
+      return route.fulfill({ contentType: 'text/html', body: '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/out.css"></head><body style="margin:0"><div id="root"></div><script src="/out.js"></script></body></html>' });
+    if (u.pathname === '/out.js') return route.fulfill({ contentType: 'text/javascript', body: built.js });
+    if (u.pathname === '/out.css') return route.fulfill({ contentType: 'text/css', body: built.css });
+    if (u.pathname === `/api/jobs/gate-${SLUG}/play-chords`) return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ signed_url: '/signed.json', expires_in_sec: 60 }) });
+    if (u.pathname === '/signed.json') return route.fulfill({ contentType: 'application/json', body: JSON.stringify(payload) });
+    return route.fulfill({ status: 404, body: '' });
+  });
+  try {
+    await page.goto('http://gate.test/');
+    await page.waitForFunction(() => typeof window.__mount === 'function', null, { timeout: 30000 });
+    await page.evaluate((o) => window.__mount(o), { slug: SLUG, vp, rows, snap, signUpHref: '/login', meta: { title: c.title, artist: c.artist, bpm: 102, key: 'A major' } });
+    await page.waitForSelector('[data-testid="player-signup"]', { timeout: 30000 });
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+    if (process.env.SIGNUP_SHOTS) await page.screenshot({ path: `${process.env.SIGNUP_SHOTS}/signup-${vp}.png` });
+    const m = await page.evaluate(() => {
+      const card = document.querySelector('[data-testid="player-signup"]');
+      const c = card.getBoundingClientRect();
+      const head = document.querySelector('[data-testid="player-title"]').closest('header').getBoundingClientRect();
+      const hits = [];
+      // Every control outside the card and outside the chord stage (the card may cover chords
+      // while paused or ended, never a control the visitor needs: pills, transport, presets, mixer).
+      for (const e of document.querySelectorAll('button, a, input, select, [role="slider"], [role="button"], [role="radio"], [role="checkbox"], [role="switch"]')) {
+        if (e.closest('[data-testid="player-signup"]') || e.closest('[data-testid="player-harmony-track"]')) continue;
+        const s = getComputedStyle(e);
+        if (s.visibility === 'hidden' || s.display === 'none') continue;
+        const r = e.getBoundingClientRect();
+        if (r.width < 1 || r.height < 1) continue;
+        if (r.left < c.right - 0.5 && c.left < r.right - 0.5 && r.top < c.bottom - 0.5 && c.top < r.bottom - 0.5)
+          hits.push(`${e.getAttribute('data-testid') || e.getAttribute('aria-label') || e.textContent.trim().slice(0, 20)} [${[r.left, r.top, r.right, r.bottom].map(Math.round)}]`);
+      }
+      const own = [card.querySelector('[data-testid="player-signup-action"]'), card.querySelector('[data-testid="player-signup-close"]')].map((e) => e.getBoundingClientRect());
+      return { card: { l: c.left, t: c.top, r: c.right, b: c.bottom }, headBottom: head.bottom, vw: innerWidth, vh: innerHeight, hits, own: own.map((r) => [r.width, r.height]) };
+    });
+    assert.deepEqual(errors, [], `page errors: ${errors.join('; ')}`);
+    return m;
+  } finally {
+    await ctx.close();
+  }
+}
+
+
+for (const vp of SIZES) {
+  test(`${vp}: the sign-up card covers no control and stays under the header`, async () => {
+    const m = await measure(browser, built, vp, { semis: 0, title: TITLE, artist: ARTIST });
+    if (LOG) console.log(JSON.stringify({ vp, m }));
+    assert.ok(m.card.l >= -0.5 && m.card.r <= m.vw + 0.5 && m.card.t >= -0.5 && m.card.b <= m.vh + 0.5, `${vp}: card off-screen ${JSON.stringify(m.card)}`);
+    assert.ok(m.card.t >= m.headBottom - 0.5, `${vp}: card top ${m.card.t} overlaps the header (bottom ${m.headBottom})`);
+    assert.deepEqual(m.hits, [], `${vp}: the card covers ${m.hits.join(', ')}`);
+    for (const [w, h] of m.own) assert.ok(w >= 43.99 && h >= 43.99, `${vp}: a card button is ${w}x${h}`);
+  });
+}
+
+let browser;
+let built;
+test.before(async () => {
+  built = await bundle();
+  browser = await chromium.launch(process.env.BROWSER_GATE_CHROME ? { executablePath: process.env.BROWSER_GATE_CHROME } : {});
+});
+test.after(async () => {
+  await browser?.close();
+});

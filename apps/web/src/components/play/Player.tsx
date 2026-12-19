@@ -436,6 +436,8 @@ export interface PlayerProps {
   readonly loopsHref?: string | null;
   /** See PlayerViewProps.onBack. */
   readonly onBack?: () => void;
+  /** See PlayerViewProps.signUpHref. */
+  readonly signUpHref?: string | null;
 }
 
 /** Lock-screen artwork. The app icon; it exists in /public. */
@@ -485,6 +487,7 @@ export default function Player({
   songInfo,
   loopsHref,
   onBack,
+  signUpHref = null,
   isDemo = false,
 }: PlayerProps) {
   const [phase, setPhase] = useState<Phase>({ kind: 'idle' });
@@ -838,6 +841,7 @@ export default function Player({
       songInfo={songInfo}
       loopsHref={loopsHref}
       onBack={onBack}
+      signUpHref={signUpHref ?? null}
     />
   );
 }
@@ -894,6 +898,12 @@ export interface PlayerViewProps {
    * still rendered). Used by the home page's demo layer, which closes in place.
    */
   readonly onBack?: () => void;
+  /**
+   * Signed out only (the demo songs): where "Start free" on the sign-up card goes. The card
+   * shows when the visitor pauses after playing a while, or the song ends (29G funnel
+   * check 2026-12-18, item 1: the demo had no next step). Null or unset: no card.
+   */
+  readonly signUpHref?: string | null;
 }
 
 export { DEFAULT_BACK, DETECTED_NOTE, NO_CHORDS_LINE } from './PlayerScreen';

@@ -313,6 +313,64 @@
   flex: 0 0 auto;
 }
 
+/* ── the signed-out sign-up card (29C; 29G funnel check item 1) ────────────
+   Shows over the top of the chord stage, under the header, only when a signed-out
+   visitor pauses after playing a while or the song ends: it never takes layout room
+   (the stage keeps its height, so Now never shrinks for it). Not lime: lime stays on
+   Play, the one primary action; the card's action is a light filled button. */
+.signUp {
+  position: absolute;
+  z-index: 15;
+  top: calc(72px + env(safe-area-inset-top, 0px));
+  left: 12px;
+  right: 12px;
+  max-width: 520px;
+  margin: 0 auto;
+  box-sizing: border-box;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 12px 52px 12px 14px;
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-md, 4px);
+  background: var(--bg-elevated);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+.signUpText { flex: 1 1 200px; min-width: 0; }
+.signUpTitle { margin: 0; font-size: 17px; line-height: 1.3; font-weight: var(--weight-bold); color: var(--text-primary); }
+.signUpBody { margin: 2px 0 0; font-size: 14px; line-height: 1.35; color: var(--text-secondary); }
+.signUpAction {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--touch-min, 44px);
+  padding: 0 18px;
+  border-radius: var(--radius-md, 4px);
+  background: var(--text-primary);
+  color: var(--bg-elevated);
+  font-weight: var(--weight-bold);
+  font-size: 16px;
+  text-decoration: none;
+}
+.signUpAction:focus-visible,
+.signUpClose:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.signUpClose {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 44px;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 22px;
+  background: none;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
 /* ── the body: the stage takes the remainder ───────────────────────────── */
 .body {
   /* grows, never shrinks below its content: see .root */
@@ -576,6 +634,8 @@
   .sub { flex: 0 1 auto; margin-top: 0; font-size: var(--text-md); }
   .stage { padding: 28px 40px 20px; gap: 20px; }
   .main { padding-bottom: 12px; }
+  /* Over the chord stage only, clear of the right column (presets, mixer): review R2 of #1007. */
+  .signUp { top: 80px; left: 40px; right: auto; margin: 0; width: min(520px, calc(60% - 56px)); }
   .main > fieldset,
   .main > [data-testid='transport'] { padding-left: 40px; padding-right: 40px; }
 }
@@ -610,6 +670,9 @@
   .sub:has(.artist),
   .subWrap { flex: 0 100 auto; min-width: min-content; flex-wrap: nowrap; margin-top: 0; }
   .artist { flex: 0 1 auto; }
+  /* The sign-up card (29C PR-2) sits over the chord column only, under the 44px header,
+     so it never covers the part pills or the transport in the right column (review R1). */
+  .signUp { top: calc(52px + env(safe-area-inset-top, 0px)); right: auto; width: calc(55% - 24px); max-width: calc(100% - 300px); margin: 0; }
   .body { flex-direction: row; max-width: none; }
   .main {
     display: grid;

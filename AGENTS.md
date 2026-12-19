@@ -416,22 +416,23 @@ call and do not attempt to route around a denial.
 
 #### Standing lines (Jon, 2026-12-19: time-boxed approvals per lane)
 
-**Why:** a repeated approval ask costs Jon a typed line and a lane a wait of half a day. Jon (2026-12-19, LEDGER-29A rows 44-45): "Ask for standing lines... That turns most of these morning asks into zero asks."
-- **When:** after the second ask of the same kind in a session, the lane stops asking one by one. It drafts **one standing line** and puts it in Jon's next question batch (08:00, 13:00 or 17:00 Vancouver).
+**Why:** a repeated approval ask costs Jon a typed line and a lane a wait of half a day. Jon asked for this on 2026-12-19 (project chat, relayed by the coordinator; LEDGER-29A row 47): "I want standing lines used freqwuently to unblock you and development". Example of a line: LEDGER-29A row 44.
+- **When:** after the second ask of the same kind in a session, the lane stops asking one by one. It drafts **one standing line** and puts it in Jon's next question batch (at most three a day; Jon, 2026-12-19).
 - **What a line names:**
   - the lane (`JON <lane>-STANDING:`);
   - the scope (PR classes or actions);
-  - exclusions: money, auth, migrations, secrets, Stripe, `deploy.yml` and DB writes stay out unless the line names them;
+  - exclusions: money class (M-SA condition 6), auth and `deploy.yml` changes stay out unless the line names them;
   - the review bar (for example "Fable and Sonnet both 93 or higher");
-  - the slots (never the 11:00 or 16:00 Vancouver deploy slots);
+  - the slots (never the DEPLOY slots, 11:00-11:30 and 16:00-16:30 Vancouver = 18:00-18:30Z and 23:00-23:30Z);
   - an expiry date.
   - Example: "JON 29A-STANDING: until Dec 31, 29A may merge any CI, docs or ops PR that adds no secret and loosens no permission, after Fable and Sonnet both score 93 or higher, outside the 11:00 and 16:00 slots."
 - **Rules:**
   - Only the line Jon types in the lane's own chat approves (Adoption rule below).
-  - A standing line never widens the hard-rule items under "Held for Jon".
+  - A standing line never covers a hard-rule item ("Hard-rule items stay Jon's": migrations to prod or staging, Stripe, secrets, spending, rulesets, DB writes, refusals) or a control change ("Held for Jon": gate checks, M-SA conditions, CODEOWNERS, `.claude/settings.json`, rulesets, workflow merge logic), even if it names one. Those still need a Jon row naming that change.
+  - A relay, a coordinator message or a card click is not a line.
   - Where it conflicts with a tighter rule in this file, the tighter rule wins.
-- **Ledger:** the lane copies each line verbatim into its ledger with its expiry. It cites that row (`JON_ROW=<row>`) on every merge that relies on the line.
-- **Session start:** lines do not carry across sessions. The handover lists every standing line the lane held. The new session's first question batch asks Jon to re-type those it still needs. Until he does, it works without them.
+- **Ledger:** the lane copies each line verbatim into its ledger with its expiry. On every merge that relies on the line, the merge's ledger row cites that row, and a protected-class PR runs the gate with `JON_ROW=<that row>` and `JON_PR=<pr>` instead of 95. A standing-line row is never the "JON row naming that change" that a control change needs.
+- **Session start:** lines do not carry across sessions. The handover lists every standing line the lane held, and the next START prompt lists them as ready-to-type text. The new session's first question batch asks only for those still missing. Until he does, it works without them.
 
 #### Standing approvals (Jon, no end date)
 

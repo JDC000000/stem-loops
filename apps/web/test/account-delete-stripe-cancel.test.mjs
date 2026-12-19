@@ -245,6 +245,25 @@ test('deadline: no Stripe call starts unless it can finish (worst 2 x 6 s) befor
   assert.equal(h.mod.STRIPE_CALL_WORST_MS, 12_000);
 });
 
+test('deadline boundary (#797): a deadline exactly one worst-case call away is allowed; 1 ms less stops before any call', async () => {
+  const W = h.mod.STRIPE_CALL_WORST_MS;
+  const now = 1_000_001; // odd on purpose: the deadlines below are odd and even
+  const real = Date.now;
+  Date.now = () => now;
+  try {
+    h.subs.sub_x = sub('sub_x', 'active');
+    await assert.rejects(
+      () => h.provider.cancelAllForAccountDeletion(['sub_x'], CUS, now + W - 1),
+      (e) => e instanceof h.mod.StripeDeadlineError && e.message === 'Stripe time budget spent before subscriptions.list',
+    );
+    assert.equal(h.calls.length, 0, 'nothing was sent');
+    const r = await h.provider.cancelAllForAccountDeletion(['sub_x'], CUS, now + W);
+    assert.deepEqual(r.cancelled, ['sub_x']);
+  } finally {
+    Date.now = real;
+  }
+});
+
 test('passthrough (real stripe-node): list is one attempt, 6 s timeout', async () => {
   h.harness.passthrough = true;
   await assert.rejects(() => h.provider.cancelAllForAccountDeletion([], CUS, FAR()));

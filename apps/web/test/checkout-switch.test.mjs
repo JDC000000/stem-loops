@@ -206,7 +206,9 @@ for (const [who, user] of [['signed out', null], ['signed in on Free', USER]]) {
     const html = await renderPricingPage({ user, plans: PLANS, packs: PACKS, plan: 'free' });
     for (const p of ['$4.99 CAD', '$12 CAD', '$5 CAD', '$30 CAD']) assert.ok(html.includes(p), `price ${p} missing`);
     assert.doesNotMatch(html, /Get Pro|Get Studio|Buy credits/);
-    assert.doesNotMatch(html, /login\?return_to=\/pricing/, 'a sign-in link to buy is still shown');
+    // PR-B: the signed-out buy links now open Create account (/login?mode=signup&return_to=...);
+    // either shape, or any other /login link, is a way to buy and must not be shown.
+    assert.doesNotMatch(html, /\/login\?/, 'a sign-in or sign-up link to buy is still shown');
     assert.doesNotMatch(html, /plan_code|billing\/checkout/);
     assert.doesNotMatch(html, /<button\b/, 'a button is rendered while checkout is off');
     assert.deepEqual(limeFills(html), []);

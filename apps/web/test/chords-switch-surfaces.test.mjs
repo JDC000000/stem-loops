@@ -357,6 +357,7 @@ const ALLOW = {
   'src/components/ChordOverlay.tsx': [27, 'player chord track: testids, aria-labels and pickers for the job\'s own chords'],
   'src/components/ChordOverlay.helpers.ts': [26, 'player chord track helpers: labels for the job\'s own chord runs ("No chord", "Unknown chord", kind === \'chord\'); +1 QW-9 not_attempted copy, shown only on a job with no chords'],
   'src/components/ChordPhone.helpers.ts': [3, 'player chord track helpers (phone)'],
+  'src/components/now-fit.ts': [0, 'comments only (the phone stage\'s Now fit math, #993 PR-26)'],
   'src/components/tapTarget.ts': [0, 'comments only (the shared tap floor, QA-73)'],
   'src/components/play/PlayerScreen.tsx': [12, 'player: NO_CHORDS_LINE ("No chords for this song.") and no-chords testids; the ⋯ "Chords: Simple / Detailed" view toggle (Phase A, D6) over the job\'s own chords'],
   'src/components/play/TransposeMenuItem.tsx': [1, 'the ⋯ "Capo / transpose" stepper (Phase C, C4): a display shift of the job\'s own chords, no promise about new songs'],
@@ -582,16 +583,16 @@ test('CHORDS_CLAIMS_CHANGED_ON: the flip day moves "Last updated" (and lastModif
   await withEnv({ CHORDS_CLAIMS_CHANGED_ON: 'garbage' }, () => assert.equal(legalUpdated('2026-11-21'), '2026-11-21'));
   // A flip day after both pages' own days (terms moved to 2026-12-14 with the launch copy).
   for (const [file, path] of [[TERMS, '/terms'], [PRIVACY, '/privacy']]) {
-    const r = await renderPage(file, { env: { CHORDS_CLAIMS: 'off', CHORDS_CLAIMS_CHANGED_ON: '2026-12-15' } });
-    assert.match(r.textSpaced, /Last updated 15 December 2026/, path);
-    const lm = await withEnv({ CHORDS_CLAIMS_CHANGED_ON: '2026-12-15' }, async () => {
+    const r = await renderPage(file, { env: { CHORDS_CLAIMS: 'off', CHORDS_CLAIMS_CHANGED_ON: '2026-12-19' } });
+    assert.match(r.textSpaced, /Last updated 19 December 2026/, path);
+    const lm = await withEnv({ CHORDS_CLAIMS_CHANGED_ON: '2026-12-19' }, async () => {
       const { PUBLIC_PAGES } = await import('../src/lib/seo/pages.ts');
       return PUBLIC_PAGES.find((p) => p.path === path).lastModified;
     });
-    assert.equal(lm, '2026-12-15', `${path}: lastModified follows the flip day`);
+    assert.equal(lm, '2026-12-19', `${path}: lastModified follows the flip day`);
   }
   // Unset: the pages' own days.
-  assert.match(ON.terms.textSpaced, /Last updated 14 December 2026/);
+  assert.match(ON.terms.textSpaced, /Last updated 18 December 2026/);
   assert.match(ON.privacy.textSpaced, /Last updated 14 December 2026/, 'privacy text changed with #841 and D11 (#837 round 2)');
   assert.doesNotMatch(ON.privacy.textSpaced, /Last updated 25 November 2026/);
 });

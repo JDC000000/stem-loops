@@ -1,28 +1,40 @@
 // What this browser holds for the user who is leaving: buffered player edits, a link saved for
 // a sign-in round trip, the song history (lib/history.ts), the library's Recent order
 // (`sl-last-opened`, lib/library.ts) and custom part names (lib/play/part-names.ts) (#801), per-song speed and transpose and the link in-flight marks (#889) and the cached stem audio
-// (lib/play/stem-cache.ts, Q2), and the per-song mixer memory in sessionStorage (#934). Shared by
-// sign-out (components/AccountActions.tsx, #486), account deletion
-// (components/DeleteAccountForm.tsx, #659) and the SIGNED_OUT auth event on /login
-// (components/LoginForm.tsx, #934). Each step is best-effort and independent: blocked storage holds nothing, and one
-// failure must not skip the next. The httpOnly `sl-history` cookie is cleared by the routes.
+// (lib/play/stem-cache.ts, Q2), and the per-song mixer memory in sessionStorage (#934). Each step is
+// best-effort and independent: blocked storage holds nothing, and one failure must not skip the
+// next. The httpOnly `sl-history` cookie is cleared by the routes.
+//
+// Two paths (#945, Jon 2026-12-14):
+//   - forgetLocalUserState: the CHOSEN sign-out (the Sign out button, components/AccountActions.tsx,
+//     #486) and account deletion (components/DeleteAccountForm.tsx, #659). Clears everything:
+//     the account-linked state AND the device-only data.
+//   - forgetAccountStateOnInvoluntarySignOut: the SIGNED_OUT auth event on /login
+//     (components/LoginForm.tsx), which supabase-js emits when a session dies (refresh token
+//     revoked or rejected), usually just before the person signs straight back in. Clears the
+//     account-linked state only and KEEPS the device-only data.
+// Account-linked (both paths): the saved link and its in-flight marks and claim token, the
+// anonymous song history, the Recent order, per-song speed/transpose, the stem cache and this
+// tab's mixer memory. Device-only (chosen sign-out only): custom part names and unsent buffered
+// chord edits (every bucket). Both paths tell the other open tabs to clear their mixer memory
+// (lib/auth/sign-out-tabs.ts).
 import { clearBufferedEdits } from '@/chord/edit-collector';
 import { clearPendingLink, clearPendingLinkResidue } from '@/lib/pending-link';
 import { clearHistory } from '@/lib/history';
 import { LAST_OPENED_KEY } from '@/lib/library';
 import { clearAllPartNames } from '@/lib/play/part-names';
 import { clearStemCache } from '@/lib/play/stem-cache';
+import { announceSignOutToOtherTabs, clearMixerMemory } from '@/lib/auth/sign-out-tabs';
+
+// The mixer prefix and its clear live in lib/auth/sign-out-tabs.ts (the other-tab listener needs
+// them without this module's imports); re-exported for the existing callers and tests.
+export { MIXER_MEMORY_KEY_PREFIX, clearMixerMemory } from '@/lib/auth/sign-out-tabs';
 
 // Per-song player settings, one key per job (#889). The prefixes are duplicated from
 // lib/play/stretch.ts (SPEED_KEY_PREFIX) and lib/play/transpose.ts (TRANSPOSE_KEY_PREFIX) so this
 // shared sign-out path does not import the audio engine; test/account-actions.test.mjs pins both
 // stay equal to the originals.
 export const PER_JOB_PLAY_KEY_PREFIXES = ['sl.play.speed.v1.', 'sl.play.transpose.v1.'] as const;
-
-// Per-song mixer memory (Story 2.7), sessionStorage, one key per job and version (#934). The prefix
-// is duplicated from components/play/Mixer.tsx (mixerMemoryKey) for the same reason; it stops at
-// the version so every version's keys go. test/account-actions.test.mjs pins it to mixerMemoryKey.
-export const MIXER_MEMORY_KEY_PREFIX = 'sl.play.mixer.';
 
 type ScannableStorage = Pick<Storage, 'length' | 'key' | 'removeItem'>;
 
@@ -41,17 +53,8 @@ export function clearPerJobPlaySettings(storage: ScannableStorage): void {
   removeKeysWithPrefixes(storage, PER_JOB_PLAY_KEY_PREFIXES);
 }
 
-/** Remove every per-song mixer memory (pass sessionStorage). Throws when storage is blocked. */
-export function clearMixerMemory(storage: ScannableStorage): void {
-  removeKeysWithPrefixes(storage, [MIXER_MEMORY_KEY_PREFIX]);
-}
-
-export function forgetLocalUserState(): void {
-  try {
-    clearBufferedEdits();
-  } catch {
-    /* best-effort */
-  }
+/** Account-linked state: cleared by every sign-out, chosen or involuntary. */
+function clearAccountLinkedState(): void {
   try {
     clearPendingLink(window.localStorage);
   } catch {
@@ -78,11 +81,6 @@ export function forgetLocalUserState(): void {
     /* blocked storage holds nothing */
   }
   try {
-    clearAllPartNames(window.localStorage);
-  } catch {
-    /* blocked storage holds nothing */
-  }
-  try {
     clearMixerMemory(window.sessionStorage);
   } catch {
     /* blocked storage holds nothing */
@@ -91,4 +89,34 @@ export function forgetLocalUserState(): void {
   // started here, synchronously, so sign-out's form submit is not held. If a navigation cuts it
   // short, the next load by anyone else sweeps the leaving user's scope (stem-cache.ts header).
   void clearStemCache();
+}
+
+/** Device-only data: cleared by the chosen sign-out and account deletion, kept on an involuntary one. */
+function clearDeviceOnlyState(): void {
+  try {
+    clearBufferedEdits();
+  } catch {
+    /* best-effort */
+  }
+  try {
+    clearAllPartNames(window.localStorage);
+  } catch {
+    /* blocked storage holds nothing */
+  }
+}
+
+/** The chosen sign-out (Sign out button) and account deletion: everything. Never throws. */
+export function forgetLocalUserState(): void {
+  clearDeviceOnlyState();
+  clearAccountLinkedState();
+  announceSignOutToOtherTabs();
+}
+
+/**
+ * The involuntary sign-out (SIGNED_OUT from a dead session on /login, #945): account-linked state
+ * only; custom part names and unsent buffered chord edits stay on this device. Never throws.
+ */
+export function forgetAccountStateOnInvoluntarySignOut(): void {
+  clearAccountLinkedState();
+  announceSignOutToOtherTabs();
 }

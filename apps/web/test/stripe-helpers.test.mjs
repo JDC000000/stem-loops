@@ -256,3 +256,48 @@ test('STRIPE_CALL_WORST_MS is twice the webhook read timeout (one call + one ret
   assert.equal(mod.STRIPE_CALL_WORST_MS, 2 * mod.STRIPE_WEBHOOK_READ_OPTIONS.timeout);
   assert.equal(mod.STRIPE_CALL_WORST_MS, 12000);
 });
+
+// ---- _budget (#797): the per-call deadline check -----------------------------
+// Throws StripeDeadlineError(step) when one more worst-case call would end after
+// the deadline: Date.now() + STRIPE_CALL_WORST_MS > deadlineMs. Exactly at the
+// deadline is still allowed. Date.now is stubbed so the boundary is exact.
+
+function withNow(ms, fn) {
+  const real = Date.now;
+  Date.now = () => ms;
+  try { return fn(); } finally { Date.now = real; }
+}
+
+test('_budget: exactly at the deadline passes; 1 ms over throws; 1 ms under passes', () => {
+  const W = mod.STRIPE_CALL_WORST_MS;
+  const now = 1_000_000;
+  const check = mod._budget(now + W);
+  withNow(now, () => assert.doesNotThrow(() => check('at')));
+  withNow(now - 1, () => assert.doesNotThrow(() => check('under')));
+  withNow(now + 1, () => {
+    assert.throws(() => check('cancel sub_1'), (e) => {
+      assert.ok(e instanceof mod.StripeDeadlineError);
+      assert.equal(e.name, 'StripeDeadlineError');
+      assert.equal(e.message, 'Stripe time budget spent before cancel sub_1');
+      return true;
+    });
+  });
+});
+
+test('_budget: the margin is STRIPE_CALL_WORST_MS ahead of now, not behind it', () => {
+  const W = mod.STRIPE_CALL_WORST_MS;
+  const now = 5_000_000;
+  // A deadline W/2 away is already too close for one more worst-case call.
+  withNow(now, () => assert.throws(() => mod._budget(now + W / 2)('half'), mod.StripeDeadlineError));
+  // A deadline 2W away leaves room.
+  withNow(now, () => assert.doesNotThrow(() => mod._budget(now + 2 * W)('double')));
+  // A deadline already passed throws.
+  withNow(now, () => assert.throws(() => mod._budget(now - 1)('past'), mod.StripeDeadlineError));
+});
+
+test('_budget: reads the clock on every call, not once when built', () => {
+  const W = mod.STRIPE_CALL_WORST_MS;
+  const check = withNow(0, () => mod._budget(W));
+  withNow(0, () => assert.doesNotThrow(() => check('first')));
+  withNow(1, () => assert.throws(() => check('second'), mod.StripeDeadlineError));
+});

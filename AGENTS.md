@@ -414,6 +414,25 @@ no label auto-merge, and the agent merge path stays inside the gate.
 actions. Prepare the exact command and hand it over; do not attempt the
 call and do not attempt to route around a denial.
 
+#### Standing lines (Jon, 2026-12-19: time-boxed approvals per lane)
+
+**Why:** a repeated approval ask costs Jon a typed line and a lane a wait of half a day. Jon (2026-12-19, LEDGER-29A rows 44-45): "Ask for standing lines... That turns most of these morning asks into zero asks."
+- **When:** after the second ask of the same kind in a session, the lane stops asking one by one. It drafts **one standing line** and puts it in Jon's next question batch (08:00, 13:00 or 17:00 Vancouver).
+- **What a line names:**
+  - the lane (`JON <lane>-STANDING:`);
+  - the scope (PR classes or actions);
+  - exclusions: money, auth, migrations, secrets, Stripe, `deploy.yml` and DB writes stay out unless the line names them;
+  - the review bar (for example "Fable and Sonnet both 93 or higher");
+  - the slots (never the 11:00 or 16:00 Vancouver deploy slots);
+  - an expiry date.
+  - Example: "JON 29A-STANDING: until Dec 31, 29A may merge any CI, docs or ops PR that adds no secret and loosens no permission, after Fable and Sonnet both score 93 or higher, outside the 11:00 and 16:00 slots."
+- **Rules:**
+  - Only the line Jon types in the lane's own chat approves (Adoption rule below).
+  - A standing line never widens the hard-rule items under "Held for Jon".
+  - Where it conflicts with a tighter rule in this file, the tighter rule wins.
+- **Ledger:** the lane copies each line verbatim into its ledger with its expiry. It cites that row (`JON_ROW=<row>`) on every merge that relies on the line.
+- **Session start:** lines do not carry across sessions. The handover lists every standing line the lane held. The new session's first question batch asks Jon to re-type those it still needs. Until he does, it works without them.
+
 #### Standing approvals (Jon, no end date)
 
 **Source:** LEDGER-22A rows 27–28 (Jon's typed line in session 22A, 2026-11-25 06:47 Vancouver: A1, A2, A3, A5), row 37 (no end date), row 38 (G-1), row 39 (A2 activation step 1, #445), row 40 (A2b), row 41 (A6). **Canonical text:** Project `claude/handover-22/JON-STANDING-APPROVALS-2026-11-25.md` (v1.2); this subsection copies its table and must not diverge (the Project file wins). **Valid:** with no end date, until Jon revokes, for sessions 22A/22B and their successors.

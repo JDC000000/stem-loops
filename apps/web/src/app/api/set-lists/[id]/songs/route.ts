@@ -26,14 +26,14 @@ const NO_STORE = { 'Cache-Control': 'private, no-store' } as const;
 
 export type AddSongResponse = { item_id: string; added: boolean };
 
-type Ctx = { params: { id: string } };
+type Ctx = { params: Promise<{ id: string }> };
 
 const fail = (status: number, error_code: string, message: string) =>
   NextResponse.json({ error_code, message }, { status, headers: NO_STORE });
 const notFound = () => fail(404, 'NOT_FOUND', 'Set list not found.');
 
 /** The guard, the session and the list id, in that order, for every write here. */
-async function preamble(req: NextRequest, params: Ctx['params']) {
+async function preamble(req: NextRequest, params: Awaited<Ctx['params']>) {
   const refusal = crossOriginRefusal(req);
   if (refusal) return { res: fail(403, BAD_ORIGIN, refusal) } as const;
   const user = await getUser();
@@ -49,7 +49,8 @@ async function preamble(req: NextRequest, params: Ctx['params']) {
   return { userId: user.user_id, listId: params.id, body } as const;
 }
 
-export async function POST(req: NextRequest, { params }: Ctx) {
+export async function POST(req: NextRequest, props: Ctx) {
+  const params = await props.params;
   try {
     const p = await preamble(req, params);
     if ('res' in p) return p.res;
@@ -69,7 +70,8 @@ export async function POST(req: NextRequest, { params }: Ctx) {
   }
 }
 
-export async function DELETE(req: NextRequest, { params }: Ctx) {
+export async function DELETE(req: NextRequest, props: Ctx) {
+  const params = await props.params;
   try {
     const p = await preamble(req, params);
     if ('res' in p) return p.res;
@@ -89,7 +91,8 @@ export async function DELETE(req: NextRequest, { params }: Ctx) {
   }
 }
 
-export async function PUT(req: NextRequest, { params }: Ctx) {
+export async function PUT(req: NextRequest, props: Ctx) {
+  const params = await props.params;
   try {
     const p = await preamble(req, params);
     if ('res' in p) return p.res;

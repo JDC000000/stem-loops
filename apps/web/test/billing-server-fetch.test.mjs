@@ -262,3 +262,12 @@ test('success is decided by res.ok, not by the status code (non-ok 3xx and ok wi
   stubFetch(() => ({ ok: true, status: 499, json: async () => ({ d: 1 }) }));
   assert.deepEqual(await serverGet('/api/x'), { ok: true, data: { d: 1 } });
 });
+
+test('Next 15: headers() and cookies() return Promises and both are awaited', async () => {
+  globalThis.__headers = async () => ({ get: (n) => (n === 'host' ? 'example.com' : null) });
+  globalThis.__cookies = async () => ({ toString: () => 'sb-x-auth-token=abc' });
+  stubFetch(() => okRes({ n: 1 }));
+  assert.deepEqual(await serverGet('/p'), { ok: true, data: { n: 1 } });
+  assert.equal(calls[0].url, 'https://example.com/p');
+  assert.deepEqual(calls[0].init.headers, { cookie: 'sb-x-auth-token=abc' });
+});

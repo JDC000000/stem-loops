@@ -12,10 +12,15 @@
 //     host strips it). Content-Length and ETag are derived from the bytes, which outside /admin
 //     differ by the document's `urlParts` echo (j14 compares those bytes itself), so they are
 //     skipped there too.
+//   * Next 15 also puts `x-nextjs-rewritten-path: /_admin-not-found` on the RSC answer of every
+//     rewritten request. It says the same thing as `x-middleware-rewrite` and follows the same rule.
 // Under /admin (/admin/kpi vs /admin/no-such-page) every other header must be EQUAL, rewrite included.
 
 export const IGNORED_HEADERS = Object.freeze(['date', 'connection', 'keep-alive', 'transfer-encoding']);
 export const REWRITE_HEADER = 'x-middleware-rewrite';
+/** Next 15 adds this to the RSC answer of a rewritten request. Same rule as REWRITE_HEADER. */
+export const REWRITTEN_PATH_HEADER = 'x-nextjs-rewritten-path';
+const REWRITE_HEADERS = Object.freeze([REWRITE_HEADER, REWRITTEN_PATH_HEADER]);
 /** Must match ADMIN_DENIED_PATH in apps/web/src/middleware.ts (pinned by the unit test). */
 export const ADMIN_DENIED_PATH = '/_admin-not-found';
 const BYTE_DERIVED = Object.freeze(['content-length', 'etag']);
@@ -49,11 +54,13 @@ export function headerDiff(admin, missing, { outsideAdmin = false } = {}) {
   const a = normaliseHeaders(admin);
   const m = normaliseHeaders(missing);
   const diff = [];
-  const rw = a[REWRITE_HEADER];
-  if (rw !== undefined && rewritePath(rw) !== ADMIN_DENIED_PATH) diff.push(`${REWRITE_HEADER} (not ${ADMIN_DENIED_PATH}: ${rw})`);
+  for (const h of REWRITE_HEADERS) {
+    const rw = a[h];
+    if (rw !== undefined && rewritePath(rw) !== ADMIN_DENIED_PATH) diff.push(`${h} (not ${ADMIN_DENIED_PATH}: ${rw})`);
+  }
   if (outsideAdmin) {
-    if (m[REWRITE_HEADER] !== undefined) diff.push(`${REWRITE_HEADER} (on the path outside /admin)`);
-    for (const k of [REWRITE_HEADER, ...BYTE_DERIVED]) {
+    for (const h of REWRITE_HEADERS) if (m[h] !== undefined) diff.push(`${h} (on the path outside /admin)`);
+    for (const k of [...REWRITE_HEADERS, ...BYTE_DERIVED]) {
       delete a[k];
       delete m[k];
     }

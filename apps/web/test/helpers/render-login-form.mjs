@@ -109,7 +109,9 @@ async function build() {
   const loginModeLib = await import(pathToFileURL(join(dir, 'login-mode.mjs')).href);
   built = {
     React, Form, Page, signupRoute, loginModeLib, render: (props = {}) => renderToStaticMarkup(React.createElement(Form, props)),
-    renderPage: (searchParams = {}) => renderToStaticMarkup(React.createElement(Page, { searchParams })),
+    // Next 15: the page is an async Server Component that awaits its searchParams Promise, so
+    // resolve it the way Next does (call it, await the element), then render that element.
+    renderPage: async (searchParams = {}) => renderToStaticMarkup(await Page({ searchParams: Promise.resolve(searchParams) })),
   };
   return built;
 }

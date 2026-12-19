@@ -151,8 +151,9 @@ const actionButton: React.CSSProperties = {
 /**
  * Where the signed-out player's sign-up card sends a visitor (29C; 29G funnel check
  * 2026-12-18, item 1). Signed-out visitors only ever open the demo songs (page.tsx).
+ * /signup (29B #1010) redirects to the Create account form, not the Sign in form.
  */
-export const SIGN_UP_HREF = '/login';
+export const SIGN_UP_HREF = '/signup';
 
 export function backLink(signedIn: boolean): { href: string; label: string } {
   return signedIn ? { href: '/history', label: 'Back to song library' } : { href: '/', label: 'Back to home' };

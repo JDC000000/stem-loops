@@ -95,10 +95,8 @@ async function authorize(jobId: string): Promise<Authorized | Denied> {
   return { job };
 }
 
-export async function POST(
-  request: NextRequest,
-  { params }: { params: { id: string } },
-): Promise<NextResponse> {
+export async function POST(request: NextRequest, props: { params: Promise<{ id: string }> }): Promise<NextResponse> {
+  const params = await props.params;
   // CSRF: same-origin browser requests only (src/lib/same-origin.ts). A cut
   // spends worker time, so a foreign page must not be able to trigger one.
   const originRefusal = crossOriginRefusal(request);
@@ -170,10 +168,8 @@ export async function POST(
   }
 }
 
-export async function GET(
-  request: NextRequest,
-  { params }: { params: { id: string } },
-): Promise<NextResponse> {
+export async function GET(request: NextRequest, props: { params: Promise<{ id: string }> }): Promise<NextResponse> {
+  const params = await props.params;
   try {
     // QA track B, B-11: per-IP read limiter BEFORE any database work (lib/read-rate-limit.ts).
     const readKey = clientIpHashOf(request);

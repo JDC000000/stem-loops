@@ -7,11 +7,12 @@ export const dynamic = 'force-dynamic';
 
 const PACKS = new Set(['20', '60', '180']);
 
-export default async function SuccessPage({
-  searchParams,
-}: {
-  searchParams: { session_id?: string; credits?: string };
-}) {
+export default async function SuccessPage(
+  props: {
+    searchParams: Promise<{ session_id?: string; credits?: string }>;
+  }
+) {
+  const searchParams = await props.searchParams;
   const user = await getUser().catch(() => null);
   const credits = searchParams.credits && PACKS.has(searchParams.credits) ? searchParams.credits : null;
   const balance = user ? await serverGet<CreditsBalance>('/api/billing/credits/balance') : null;

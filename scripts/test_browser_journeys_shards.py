@@ -360,5 +360,39 @@ class ServiceImagesTest(unittest.TestCase):
                 self.assertIsNone(key(body, "container"))
 
 
+class MirrorWorkflowTest(unittest.TestCase):
+    """Jon LIMG: mirror-ci-images.yml copies exactly the digests ci.yml pins, is the only workflow with
+    `packages: write`, and never runs on pull_request (PR code never gets a write token)."""
+
+    WF_DIR = os.path.join(os.path.dirname(CI_YML))
+    MIRROR = os.path.join(WF_DIR, "mirror-ci-images.yml")
+
+    @classmethod
+    def setUpClass(cls):
+        with open(cls.MIRROR, encoding="utf-8") as f:
+            cls.src = f.read()
+        cls.code = "\n".join(l for l in cls.src.splitlines() if not l.lstrip().startswith("#"))
+
+    def test_mirrors_exactly_the_ci_digests(self):
+        want = sorted(p.split(":", 1)[1].replace("@", " ") for p in (ServiceImagesTest.PG16, ServiceImagesTest.PG17))
+        got = sorted(f"{t} {d}" for t, d in re.findall(r"- tag: (\S+)\n\s+digest: (sha256:[0-9a-f]{64})", self.code))
+        self.assertEqual(got, want)
+        self.assertIn('[ "$got" = "${{ matrix.digest }}" ]', self.code)
+
+    def test_triggers_are_dispatch_and_main_push_only(self):
+        self.assertNotRegex(self.code, r"pull_request")
+        self.assertRegex(self.code, r"\non:\n  workflow_dispatch:\n  push:\n    branches: \[v3/main\]\n")
+
+    def test_packages_write_only_in_the_mirror_workflow(self):
+        hits = []
+        for name in sorted(os.listdir(self.WF_DIR)):
+            if name.endswith((".yml", ".yaml")):
+                with open(os.path.join(self.WF_DIR, name), encoding="utf-8") as f:
+                    body = "\n".join(l for l in f.read().splitlines() if not l.lstrip().startswith("#"))
+                hits += [(name, m) for m in re.findall(r"packages:\s*(\w+)", body)]
+        self.assertEqual(hits, [("mirror-ci-images.yml", "write")])
+        self.assertRegex(self.code, r"\npermissions:\n  contents: read\n")
+
+
 if __name__ == "__main__":
     unittest.main()

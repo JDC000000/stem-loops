@@ -487,6 +487,19 @@ test('mounted: every item is in the nav from the first paint, and the signed-out
       .map((a) => (a.querySelector('.sin-l-phone')?.textContent ?? a.textContent).trim());
     assert.deepEqual(phone, ['Play', 'Songs', 'Account']);
   });
+  // Static pages pass signedIn=null: signed out it is the signed-out set; with a session cookie
+  // hint the bar swaps to Account after mount, and the phone set swaps with it (review R1 of #1012).
+  for (const [cookie, want] of [['', ['Play', 'Pricing', 'Sign in']], ['sb-abc-auth-token=x', ['Play', 'Songs', 'Account']]]) {
+    await withDom(async (dom) => {
+      document.cookie = cookie ? `${cookie}; path=/` : 'sb-abc-auth-token=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/';
+      await dom.mount(React.createElement(SignedInNav, { signedIn: null }));
+      const phone = dom.findAll('#sin-menu a.sin-item')
+        .filter((a) => !a.className.split(/\s+/).includes('sin-wide-only'))
+        .map((a) => (a.querySelector('.sin-l-phone')?.textContent ?? a.textContent).trim());
+      assert.deepEqual(phone, want, `signedIn=null, cookie "${cookie}"`);
+      document.cookie = 'sb-abc-auth-token=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/';
+    });
+  }
 });
 
 // ═════════════════════════════════════════════════════════════════════════

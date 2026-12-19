@@ -91,7 +91,7 @@ test('S4/P6/A4: the landing carries exactly three /pricing links — the nav ite
   const header = html.match(/<header\b[^>]*class="sin-bar"[\s\S]*?<\/header>/)?.[0] ?? '';
   assert.deepEqual(links(header).filter((l) => l.href === '/pricing').map((l) => l.text), ['Pricing']);
   // 29C (Jon's card 2026-12-19): the landing renders signed out, so the item is in the phone bar too.
-  assert.match(header, /<a class="sin-item" href="\/pricing">Pricing<\/a>/, 'the signed-out nav item is not on phones');
+  assert.match(header, /<a class="sin-item" href="\/pricing">Pricing<\/a>/, 'the signed-out nav item must be in the phone bar (no sin-wide-only)');
   const footer = html.match(/<footer\b[\s\S]*?<\/footer>/)?.[0] ?? '';
   assert.deepEqual(links(footer).filter((l) => l.href === '/pricing').map((l) => l.text), ['Pricing']);
   const body = html.replace(header, '').replace(footer, '');

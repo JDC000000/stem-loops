@@ -319,6 +319,7 @@ test('route: input validation (400, no Stripe call): interval, Studio yearly, of
     { plan_code: 'pro', billing_interval: 'year', offer: 'friends' },
     { plan_code: 'pro', offer: 'friends' },
     { plan_code: 'pro', billing_interval: 'month', offer: 'friends' },
+    { plan_code: 'studio', billing_interval: 'year', offer: 'founding' },
     { plan_code: 'pro', offer: 'founding' },
     { plan_code: 'pro', billing_interval: 'month', offer: 'founding' },
   ]) {

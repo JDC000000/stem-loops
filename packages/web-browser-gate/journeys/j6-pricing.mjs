@@ -80,7 +80,7 @@ async function runEnabled() {
     j.step('plans and prices shown', 'info', (t.match(/Free.{0,400}/) ?? [t.slice(0, 400)])[0]);
     j.check('no "unlimited" claim on the page', !/unlimited/i.test(t), '');
     const getPro = p.getByRole('link', { name: 'Get Pro' });
-    j.check('signed out: "Get Pro" links to sign-in with return_to=/pricing', (await getPro.getAttribute('href')) === '/login?return_to=/pricing', await getPro.getAttribute('href'));
+    j.check('signed out: "Get Pro" links to sign-up with return_to=/pricing', (await getPro.getAttribute('href')) === '/login?mode=signup&return_to=/pricing', await getPro.getAttribute('href'));
 
     // signed in
     const s = await signed.ctx.newPage();

@@ -116,12 +116,35 @@ test('A-10 / F-1: a Studio subscriber sees "Current plan" on Studio, "Change pla
   for (const n of ['Free', 'Pro', 'Studio']) assert.doesNotMatch(c[n].cls, /\bpr-featured\b/);
 });
 
-test('A-10: signed out is unchanged — Start free, and Get Pro through sign-in is the one lime fill', async () => {
+test('A-10: signed out — Start free, and Get Pro through the sign-up form is the one lime fill', async () => {
   const html = await render(null, 'free');
-  assert.match(html, /<a href="\/" class="pr-cta pr-cta-quiet">Start free<\/a>/);
+  // PR-B (Jon 2026-12-18): a visitor who wants to start lands on Create account, not the home page.
+  assert.match(html, /<a href="\/signup" class="pr-cta pr-cta-quiet">Start free<\/a>/);
   assert.deepEqual(limeFills(html), ['a Get Pro']);
   assert.doesNotMatch(html, /Current plan/);
 });
+
+// PR-B: every signed-out way to start or buy opens Create account; the exact set of links.
+test('PR-B: signed out, Start free goes to /signup and Get Pro / Get Studio / Buy credits to /login?mode=signup&return_to=/pricing', async () => {
+  const html = await render(null, 'free');
+  const links = [...html.matchAll(/<a href="([^"]*)"[^>]*>([^<]*)<\/a>/g)].map((m) => [m[2].trim(), m[1].replace(/&amp;/g, '&')]);
+  const SIGNUP = '/login?mode=signup&return_to=/pricing';
+  assert.deepEqual(links, [
+    ['Start free', '/signup'],
+    ['Get Pro', SIGNUP],
+    ['Get Studio', SIGNUP],
+    ...PACKS.map(() => ['Buy credits', SIGNUP]),
+  ]);
+  assert.doesNotMatch(html, /href="\/login\?return_to=/, 'a plain sign-in link is still offered to a signed-out visitor');
+});
+
+// PR-B: signed in, nothing here points at sign-up or sign-in (the plan buttons stay BillingButton).
+for (const plan of ['free', 'pro', 'studio', null]) {
+  test(`PR-B: signed in (${plan ?? 'unknown plan'}), /pricing has no /signup or /login link`, async () => {
+    const html = await render(USER, plan);
+    assert.doesNotMatch(html, /href="\/signup|href="\/login|mode=signup/);
+  });
+}
 
 test('F-2: signed in but the plan cannot be read — no plan checkout at all, a neutral note, no lime', async () => {
   const html = await render(USER, null);

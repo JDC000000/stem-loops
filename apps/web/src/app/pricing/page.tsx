@@ -201,8 +201,10 @@ export default async function PricingPage() {
               <ul className="pr-features">
                 {features(p, enforced).map((f) => <li key={f}>{f}</li>)}
               </ul>
+              {/* PR-B (Jon 2026-12-18): signed out, Start free and the buy links open Create account
+                  (/signup redirects to /login?mode=signup), not the home page or Sign in. */}
               {cta.kind === 'start-free' ? (
-                <a href="/" className="pr-cta pr-cta-quiet">
+                <a href="/signup" className="pr-cta pr-cta-quiet">
                   Start free
                 </a>
               ) : cta.kind === 'current' ? (
@@ -230,7 +232,7 @@ export default async function PricingPage() {
                   {CHECKOUT_DISABLED_LABEL}
                 </p>
               ) : cta.kind === 'sign-in' ? (
-                <a href="/login?return_to=/pricing" className={cta.primary ? 'pr-cta jp-primary' : 'pr-cta pr-cta-quiet'}>
+                <a href="/login?mode=signup&return_to=/pricing" className={cta.primary ? 'pr-cta jp-primary' : 'pr-cta pr-cta-quiet'}>
                   Get {p.display_name}
                 </a>
               ) : null}
@@ -253,7 +255,7 @@ export default async function PricingPage() {
             {user ? (
               <PackBuyButton packCode={c.pack_code} label="Buy credits" variant="quiet" />
             ) : (
-              <a href="/login?return_to=/pricing" className="pr-cta pr-cta-quiet">
+              <a href="/login?mode=signup&return_to=/pricing" className="pr-cta pr-cta-quiet">
                 Buy credits
               </a>
             )}

@@ -186,17 +186,21 @@ test('getUser throwing degrades to the signed-out bar, not to a dead end', async
 // 2. Accessibility affordances, read off the markup.
 // ═════════════════════════════════════════════════════════════════════════
 
-test('A4: on a phone the bar is three items, Play · Songs · Account, with no menu toggle', async () => {
+test('A4: on a phone the bar is three items, Play · Songs · Account (signed out: Play · Pricing · Sign in), with no menu toggle', async () => {
   // Jon's J1/J8 story (2026-11-21): five items behind a menu became three inline items, so the
   // Song library is one tap from any page. Download loops and Pricing are desktop-only in the bar
   // (signed-in-nav.css hides .sin-wide-only below 760px); on a phone they are on /account and in
-  // the footer.
-  for (const [user, last] of [[{ user_id: 'u', email: 'a@b.c' }, 'Account'], [null, 'Sign in']]) {
+  // the footer. Signed out (29C, Jon's card 2026-12-19) Pricing takes the Songs slot: a visitor's
+  // library is empty until they sign in, and the plans are what they ask before signing up.
+  for (const [user, phoneSet, wideSet] of [
+    [{ user_id: 'u', email: 'a@b.c' }, ['Play', 'Songs', 'Account'], ['Download loops', 'Pricing']],
+    [null, ['Play', 'Pricing', 'Sign in'], ['Download loops', 'Song library']],
+  ]) {
     const html = await chrome({ user, path: '/history' });
     assert.doesNotMatch(html, /sin-toggle|sin-bars|aria-expanded/, 'the phone menu toggle is back');
     const items = links(html).filter((x) => x.text !== 'stem-loops');
-    assert.deepEqual(items.filter((x) => !x.wideOnly).map((x) => x.phone), ['Play', 'Songs', last]);
-    assert.deepEqual(items.filter((x) => x.wideOnly).map((x) => x.text), ['Download loops', 'Pricing']);
+    assert.deepEqual(items.filter((x) => !x.wideOnly).map((x) => x.phone), phoneSet);
+    assert.deepEqual(items.filter((x) => x.wideOnly).map((x) => x.text), wideSet);
   }
   const css = readFileSync(join(APP, '..', 'styles', 'signed-in-nav.css'), 'utf8');
   const phone = css.match(/@media \(max-width: 759px\) \{([\s\S]*?)\n\}/)?.[1] ?? '';
@@ -458,7 +462,7 @@ test('Story 7.3: from Account, both products are one visible click away', async 
 // here; the 360/390 pixels were measured in Chromium and are in the PR.
 // ═════════════════════════════════════════════════════════════════════════
 
-test('mounted: every item is in the nav from the first paint, and the phone set is Play · Songs · Sign in', async () => {
+test('mounted: every item is in the nav from the first paint, and the signed-out phone set is Play · Pricing · Sign in', async () => {
   const [url] = compile(['components/chrome/SignedInNav.tsx'], {
     'next/navigation': navigationStub('/account'),
   });
@@ -473,8 +477,29 @@ test('mounted: every item is in the nav from the first paint, and the phone set 
     const phone = all
       .filter((a) => !a.className.split(/\s+/).includes('sin-wide-only'))
       .map((a) => (a.querySelector('.sin-l-phone')?.textContent ?? a.textContent).trim());
-    assert.deepEqual(phone, ['Play', 'Songs', 'Sign in']);
+    assert.deepEqual(phone, ['Play', 'Pricing', 'Sign in']);
   });
+  // Signed in: the A4 set, Play · Songs · Account (Pricing back to desktop only).
+  await withDom(async (dom) => {
+    await dom.mount(React.createElement(SignedInNav, { signedIn: true }));
+    const phone = dom.findAll('#sin-menu a.sin-item')
+      .filter((a) => !a.className.split(/\s+/).includes('sin-wide-only'))
+      .map((a) => (a.querySelector('.sin-l-phone')?.textContent ?? a.textContent).trim());
+    assert.deepEqual(phone, ['Play', 'Songs', 'Account']);
+  });
+  // Static pages pass signedIn=null: signed out it is the signed-out set; with a session cookie
+  // hint the bar swaps to Account after mount, and the phone set swaps with it (review R1 of #1012).
+  for (const [cookie, want] of [['', ['Play', 'Pricing', 'Sign in']], ['sb-abc-auth-token=x', ['Play', 'Songs', 'Account']]]) {
+    await withDom(async (dom) => {
+      document.cookie = cookie ? `${cookie}; path=/` : 'sb-abc-auth-token=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/';
+      await dom.mount(React.createElement(SignedInNav, { signedIn: null }));
+      const phone = dom.findAll('#sin-menu a.sin-item')
+        .filter((a) => !a.className.split(/\s+/).includes('sin-wide-only'))
+        .map((a) => (a.querySelector('.sin-l-phone')?.textContent ?? a.textContent).trim());
+      assert.deepEqual(phone, want, `signedIn=null, cookie "${cookie}"`);
+      document.cookie = 'sb-abc-auth-token=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/';
+    });
+  }
 });
 
 // ═════════════════════════════════════════════════════════════════════════

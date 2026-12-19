@@ -185,9 +185,10 @@ main[tabindex="-1"]:focus { outline: none; }
 }
 
 /* ── Phone ──────────────────────────────────────────────
-   A4 (2026-11-21): three items inline, no menu: Play · Songs · Account (Sign in signed out).
-   Download loops and Pricing are desktop-only here; on a phone they are on /account and in the
-   footer. Measured in real Chromium at 360 and 390: one row, every item >= 44x44. */
+   A4 (2026-11-21): three items inline, no menu: Play · Songs · Account when signed in.
+   Signed out (29C, 2026-12-19): Play · Pricing · Sign in. Items marked .sin-wide-only
+   (SignedInNav.tsx decides which) are desktop-only; on a phone they are on /account and in
+   the footer. Measured in real Chromium at 320, 360 and 390: one row, every item >= 44x44. */
 @media (max-width: 759px) {
   .sin-wide-only { display: none; }
   .sin-l-wide { display: none; }

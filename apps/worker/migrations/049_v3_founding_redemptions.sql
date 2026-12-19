@@ -26,6 +26,8 @@
 --   are stemloops_app_all (the server role) and cowork_ro_read (A3, only where that role exists).
 --   anon / authenticated get nothing (Supabase grants them ALL on new public tables by default, so
 --   the REVOKE is load-bearing). No auth.uid() policy, so no M-3 stub is needed.
+--   stemloops_app keeps exactly SELECT, INSERT (append-only: UPDATE, DELETE from 011's default
+--   privileges are REVOKEd, the 017 pattern).
 --
 -- DEPLOY ORDER: either order is safe (the web tolerates the table not existing yet).
 --   * web before 049: the count read fails (42P01) -> the founding offer is CLOSED: no banner on
@@ -42,6 +44,8 @@
 --       SELECT relrowsecurity FROM pg_class WHERE oid = 'public.founding_redemptions'::regclass; -- t
 --       SELECT has_table_privilege('anon', 'public.founding_redemptions', 'SELECT');          -- f
 --       SELECT has_table_privilege('stemloops_app', 'public.founding_redemptions', 'INSERT'); -- t
+--       SELECT has_table_privilege('stemloops_app', 'public.founding_redemptions', 'UPDATE'); -- f
+--       SELECT has_table_privilege('stemloops_app', 'public.founding_redemptions', 'DELETE'); -- f
 --       SELECT count(*) FROM public.founding_redemptions;                                    -- 0
 --
 -- Idempotent: IF NOT EXISTS / guarded DO blocks. No DROP of any kind.
@@ -77,6 +81,12 @@ BEGIN
 END $$;
 
 GRANT SELECT, INSERT ON public.founding_redemptions TO stemloops_app;
+-- Append-only for the app (the 017 pattern): 011's default privileges grant stemloops_app
+-- SELECT, INSERT, UPDATE, DELETE on every new public table, and a GRANT does not take those
+-- away. The webhook only inserts (ON CONFLICT DO NOTHING needs no UPDATE) and the web only
+-- counts, so a sale, once counted, cannot be edited or erased by the app role. ON DELETE SET
+-- NULL still works: the FK action runs as the table owner.
+REVOKE UPDATE, DELETE ON public.founding_redemptions FROM stemloops_app;
 GRANT USAGE ON SEQUENCE public.founding_redemptions_id_seq TO stemloops_app;
 REVOKE ALL ON public.founding_redemptions FROM anon, authenticated;
 REVOKE ALL ON SEQUENCE public.founding_redemptions_id_seq FROM anon, authenticated;

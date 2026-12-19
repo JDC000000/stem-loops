@@ -65,7 +65,8 @@ async function loadRateLimit() {
     const no = () => { throw new Error('renewal-quota test: unexpected module-level DB read'); };
     export const db = { query: no, tx: no };
     export const getEntitlementSnapshot = no;
-    export const isPeriodStale = no;`);
+    export const isPeriodStale = no;
+    export const longPeriodWindow = no;`);
   const js = toJs(readFileSync(join(WEB, 'src/lib/billing/rate-limit.ts'), 'utf8'))
     .replace(/from ['"]@\/lib\/db['"]/g, `from '${boom}'`)
     .replace(/from ['"]\.\/entitlements['"]/g, `from '${boom}'`);
@@ -656,4 +657,146 @@ T('PG row 14: rollPeriodIfStale takes the per-user quota lock before it writes',
     `SELECT jobs_used, period_end = date_trunc('month', now()) + interval '1 month' AS rolled
        FROM entitlements WHERE user_id = $1`, [uid])).rows[0];
   assert.deepEqual(r, { jobs_used: 0, rolled: true }, 'rolled once, by the first; the second found nothing to roll');
+});
+
+// ===========================================================================
+// 4. 29B (PR #1015 R1, B1): a YEARLY period keeps a MONTHLY allowance.
+//
+// plans.monthly_job_quota is per month (Pro 50), but a yearly subscription's
+// period is a year. rollPeriodIfStale's second UPDATE moves period_start
+// forward by whole months (UTC, day clamped, like entitlements.ts
+// addMonthsUTC) and resets jobs_used while the period is current; period_end
+// (the plan's end) never moves. No monthly or Free row is ever touched by it.
+// ===========================================================================
+
+/** Put `uid`'s row at the given SQL expressions (relative to now()), roll in
+ *  one tx (optionally under another session TimeZone), report facts. */
+async function rollAnnual(uid, { plan = 'pro', used = 50, start, end, tz = null }) {
+  return inTx(async (c) => {
+    if (tz) await c.query(`SET LOCAL TimeZone = '${tz}'`);
+    await c.query(
+      `UPDATE entitlements SET plan_code = $2, jobs_used = $3, period_start = ${start}, period_end = ${end}
+        WHERE user_id = $1`, [uid, plan, used]);
+    const before_ = (await c.query('SELECT period_start, period_end, now() AS now FROM entitlements WHERE user_id = $1', [uid])).rows[0];
+    await rate.rollPeriodIfStale(c, uid);
+    const after_ = (await c.query('SELECT plan_code, jobs_used, period_start, period_end FROM entitlements WHERE user_id = $1', [uid])).rows[0];
+    return { before: before_, after: after_ };
+  });
+}
+const { addMonthsUTC, longPeriodWindow } = await import('../src/lib/account-usage.ts');
+
+T('PG 29B: yearly Pro 65 days in, 50 used -> 0 used, period_start moved exactly 2 months, period_end unchanged', async () => {
+  for (const tz of [null, 'America/Vancouver', 'Pacific/Auckland']) {
+    const uid = await newUser();
+    const { before: b, after: a } = await rollAnnual(uid, { start: `now() - interval '65 days'`, end: `now() + interval '300 days'`, tz });
+    assert.equal(a.jobs_used, 0, `${tz}: reset`);
+    assert.equal(a.period_end.getTime(), b.period_end.getTime(), `${tz}: the plan's end never moves`);
+    assert.equal(a.period_start.getTime(), addMonthsUTC(b.period_start.getTime(), 2), `${tz}: start + 2 months (UTC)`);
+    assert.equal(a.plan_code, 'pro');
+    // The gate's view agrees with the roll at the same instant.
+    const w = longPeriodWindow(b.period_start, b.period_end, b.now.getTime());
+    assert.deepEqual([w.rolled, w.start], [true, a.period_start.getTime()], `${tz}: JS window = SQL roll`);
+  }
+});
+
+T('PG 29B: yearly Pro inside its first month is left alone (count and period)', async () => {
+  const uid = await newUser();
+  const { before: b, after: a } = await rollAnnual(uid, { start: `now() - interval '10 days'`, end: `now() + interval '355 days'` });
+  assert.equal(a.jobs_used, 50);
+  assert.equal(a.period_start.getTime(), b.period_start.getTime());
+  assert.equal(a.period_end.getTime(), b.period_end.getTime());
+});
+
+T('PG 29B: monthly Pro, monthly Pro with a 31st-day anchor, and a Free calendar month are NOT touched by the yearly roll', async () => {
+  const cases = [
+    ['monthly Pro, 27 days in', 'pro', `now() - interval '27 days'`, `now() - interval '27 days' + interval '1 month'`],
+    // 28 Feb -> 31 Mar shape (end = start + 1 month + 3 days) with start + 1 month already past.
+    ['monthly Pro, 31st anchor', 'pro', `now() - interval '1 month 1 day'`, `now() - interval '1 month 1 day' + interval '1 month 3 days'`],
+    ['Free calendar month', 'free', `date_trunc('month', now())`, `date_trunc('month', now()) + interval '1 month'`],
+    ['exactly start + 1 month + 7 days (the threshold is strict)', 'pro', `now() - interval '1 month 1 day'`, `now() - interval '1 month 1 day' + interval '1 month 7 days'`],
+  ];
+  for (const [name, plan, start, end] of cases) {
+    const uid = await newUser();
+    const { before: b, after: a } = await rollAnnual(uid, { plan, start, end });
+    assert.equal(a.jobs_used, 50, `${name}: count kept`);
+    assert.equal(a.period_start.getTime(), b.period_start.getTime(), `${name}: start kept`);
+    assert.equal(a.period_end.getTime(), b.period_end.getTime(), `${name}: end kept`);
+    assert.equal(longPeriodWindow(b.period_start, b.period_end, b.now.getTime()), null, `${name}: the gates agree (not a long period)`);
+  }
+});
+
+T('PG 29B: one microsecond past the threshold is a long period and rolls (the 7-day line is exact)', async () => {
+  const uid = await newUser();
+  const { before: b, after: a } = await rollAnnual(uid, {
+    start: `now() - interval '1 month 1 day'`, end: `now() - interval '1 month 1 day' + interval '1 month 7 days 1 microsecond'` });
+  assert.equal(a.jobs_used, 0);
+  assert.equal(a.period_end.getTime(), b.period_end.getTime());
+  assert.ok(a.period_start > b.period_start);
+});
+
+T('PG 29B: a yearly period that has ENDED takes the calendar roll (unchanged), not the monthly one', async () => {
+  const uid = await newUser();
+  const r = await rollFrom(uid, { plan: 'pro', used: 50, start: '-400 days', end: '-35 days' });
+  assert.equal(r.jobs_used, 0);
+  assert.deepEqual(pick(r, ROLLED), ROLLED);
+});
+
+T('PG 29B: the roll is idempotent within a window, and runs as the app role', async () => {
+  const uid = await newUser();
+  await admin.query(`UPDATE entitlements SET plan_code = 'pro', jobs_used = 50,
+      period_start = now() - interval '65 days', period_end = now() + interval '300 days' WHERE user_id = $1`, [uid]);
+  const pg = await import('pg');
+  const app = new (pg.default?.Pool ?? pg.Pool)({ connectionString: appUrl(), max: 1 });
+  try {
+    const roll = async () => { const c = await app.connect(); try { await c.query('BEGIN'); await rate.rollPeriodIfStale(c, uid); await c.query('COMMIT'); } finally { c.release(); } };
+    await roll();
+    const first = await ent(uid);
+    assert.equal(first.jobs_used, 0);
+    await setUsed(3, uid);
+    await roll();
+    assert.deepEqual(await ent(uid), { ...first, jobs_used: 3 }, 'same window: no second reset, no move');
+  } finally { await app.end(); }
+});
+
+T('PG 29B: JS addMonthsUTC is Postgres month arithmetic in UTC (any session TimeZone)', async () => {
+  const starts = ['2026-12-30T07:00:00Z', '2026-12-31T07:00:00Z', '2027-01-31T23:59:59.999Z', '2027-02-28T00:00:00Z',
+    '2028-02-29T12:00:00Z', '2027-03-31T07:00:00Z', '2027-10-31T08:00:00Z', '2027-05-15T00:00:00.123Z'];
+  for (const tz of ['UTC', 'America/Vancouver']) {
+    const rows = await inTx(async (c) => {
+      await c.query(`SET LOCAL TimeZone = '${tz}'`);
+      return (await c.query(
+        `SELECT s::text AS s, k, ((s::timestamptz AT TIME ZONE 'UTC') + make_interval(months => k)) AT TIME ZONE 'UTC' AS t
+           FROM unnest($1::text[]) AS s, generate_series(0, 14) AS k`, [starts])).rows;
+    });
+    for (const r of rows) assert.equal(r.t.getTime(), addMonthsUTC(Date.parse(r.s), r.k), `${tz} ${r.s} + ${r.k}`);
+  }
+});
+
+T('PG 29B webhook: a mid-year customer.subscription.updated for the same yearly period neither moves period_start back nor resets jobs_used', async () => {
+  process.env.STRIPE_PRICE_PRO_ANNUAL = PRICE.pro_annual;
+  try {
+    await fresh();
+    const now = Math.floor(Date.now() / 1000);
+    const YEAR = { start: now - 65 * DAY, end: now - 65 * DAY + 365 * DAY };
+    const annual = (over = {}) => subIn(YEAR, over, PRICE.pro_annual);
+    await deliverWith(annual(), envelope('customer.subscription.created', annual()));
+    assert.deepEqual(await ent(), rowFor(YEAR, 0), 'annual price -> Pro for the whole year');
+    await setUsed(50);
+    await inTx((c) => rate.rollPeriodIfStale(c, user));
+    const rolled = await ent();
+    assert.equal(rolled.jobs_used, 0);
+    assert.equal(rolled.period_start, addMonthsUTC(ms(YEAR.start), 2));
+    assert.equal(rolled.period_end, ms(YEAR.end));
+    await setUsed(7);
+    const kept = { ...rolled, jobs_used: 7 };
+    await deliverWith(annual({ cancel_at_period_end: true }),
+      envelope('customer.subscription.updated', annual({ cancel_at_period_end: true }), { cancel_at_period_end: false }));
+    assert.deepEqual(await ent(), kept, 'subscription.updated, same period: rolled start and count kept');
+    await deliverWith(annual(), envelope('invoice.paid', invoice({ id: 'in_rq_annual_same', billing_reason: 'subscription_update' })));
+    assert.deepEqual(await ent(), kept, 'invoice.paid, same period: rolled start and count kept');
+    // The real renewal a year later still resets and moves both columns.
+    const NEXT = { start: YEAR.end, end: YEAR.end + 365 * DAY };
+    await deliverWith(subIn(NEXT, {}, PRICE.pro_annual), envelope('invoice.paid', invoice({ id: 'in_rq_annual_next', billing_reason: 'subscription_cycle' })));
+    assert.deepEqual(await ent(), rowFor(NEXT, 0));
+  } finally { delete process.env.STRIPE_PRICE_PRO_ANNUAL; }
 });

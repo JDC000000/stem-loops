@@ -9,7 +9,12 @@
 // sold out, count unreadable, checkout off). Env values are fake placeholders.
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { renderPricingPage, pricingPageTree, limeFills } from './helpers/render-pricing-page.mjs';
+
+const WEB = join(dirname(fileURLToPath(import.meta.url)), '..');
 
 const USER = { user_id: '22222222-2222-2222-2222-222222222222', email: 'u@x.co' };
 const PLANS = [
@@ -128,4 +133,9 @@ test('the count is read only when the offer could be open (no DB read when the f
   assert.equal(reads.length, 1);
   await render(USER, 'pro', { foundingReads: reads });
   assert.equal(reads.length, 1, 'no read for a paid viewer');
+});
+
+test('BillingButton shows the FOUNDING_OFFER_CLOSED sentence from the 409, not the generic billing error', () => {
+  const src = readFileSync(join(WEB, 'src/components/BillingButton.tsx'), 'utf8');
+  assert.match(src, /j\.code === 'FOUNDING_OFFER_CLOSED' && j\.error\) \{\s*setError\(j\.error\);\s*setBusy\(false\);\s*return;/);
 });

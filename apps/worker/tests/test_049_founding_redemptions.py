@@ -141,9 +141,9 @@ def test_fresh_migrate_creates_a_backend_only_table(scratch):
         assert _privs(conn, "authenticated") == []
         assert not _seq_usage(conn, "anon")
         assert not _seq_usage(conn, "authenticated")
-        # The web (stemloops_app) reads the count and inserts (earlier migrations' default
-        # privileges may grant it more; 049 itself grants exactly these two).
-        assert {"SELECT", "INSERT"} <= set(_privs(conn, "stemloops_app"))
+        # The web (stemloops_app) reads the count and inserts, nothing more: 011's default
+        # privileges grant it UPDATE and DELETE too, and 049 REVOKEs them (append-only).
+        assert _privs(conn, "stemloops_app") == ["SELECT", "INSERT"]
         assert _seq_usage(conn, "stemloops_app")
         assert conn.execute(
             "SELECT count(*) FROM public._migrations WHERE filename = %s", (UP.name,)
@@ -174,7 +174,9 @@ def test_the_file_is_idempotent_when_applied_again(scratch):
 def test_down_drops_the_table_and_its_ledger_row_and_the_runner_reapplies_049(scratch):
     _apply(scratch, DOWN)
     with psycopg.connect(scratch) as conn:
-        assert conn.execute("SELECT to_regclass('public.founding_redemptions')").fetchone() == (None,)
+        assert conn.execute("SELECT to_regclass('public.founding_redemptions')").fetchone() == (
+            None,
+        )
         assert conn.execute(
             "SELECT count(*) FROM public._migrations WHERE filename = %s", (UP.name,)
         ).fetchone() == (0,)
@@ -182,3 +184,42 @@ def test_down_drops_the_table_and_its_ledger_row_and_the_runner_reapplies_049(sc
     with psycopg.connect(scratch) as conn:
         assert _shape(conn)["cols"] == EXPECTED_COLS
         assert conn.execute("SELECT count(*) FROM public.founding_redemptions").fetchone() == (0,)
+
+
+def test_the_app_role_cannot_update_or_delete_a_counted_sale_and_set_null_still_works(scratch):
+    """Under 011's default privileges (CRUD for stemloops_app), 049 leaves the app append-only."""
+    uid = str(uuid.uuid4())
+    with psycopg.connect(scratch) as conn:
+        assert conn.execute(
+            "SELECT has_table_privilege('stemloops_app', 'public.founding_redemptions', 'UPDATE'),"
+            " has_table_privilege('stemloops_app', 'public.founding_redemptions', 'DELETE'),"
+            " has_table_privilege('stemloops_app', 'public.users', 'DELETE')"
+        ).fetchone() == (False, False, True), "precondition: 011 grants the app DELETE on users"
+        # auth stub -> the handle_new_user trigger writes public.users.
+        conn.execute(
+            "INSERT INTO auth.users (id, email) VALUES (%s, %s)",
+            (uid, f"m049-{uid[:8]}@example.test"),
+        )
+        conn.execute("SET ROLE stemloops_app")
+        conn.execute(
+            "INSERT INTO public.founding_redemptions (user_id, provider, provider_subscription_id, "
+            "coupon_id) VALUES (%s, 'stripe', 'sub_app', 'founding100') "
+            "ON CONFLICT (provider, provider_subscription_id) DO NOTHING",
+            (uid,),
+        )
+        assert conn.execute("SELECT count(*) FROM public.founding_redemptions").fetchone() == (1,)
+        for stmt in (
+            "UPDATE public.founding_redemptions SET coupon_id = 'x'",
+            "DELETE FROM public.founding_redemptions",
+        ):
+            conn.execute("SAVEPOINT s")
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                conn.execute(stmt)
+            conn.execute("ROLLBACK TO SAVEPOINT s")
+        # Deleting the account (as the app) keeps the sale counted, anonymous.
+        conn.execute("DELETE FROM public.users WHERE id = %s", (uid,))
+        assert conn.execute(
+            "SELECT user_id, coupon_id FROM public.founding_redemptions"
+        ).fetchall() == [(None, "founding100")]
+        conn.execute("RESET ROLE")
+        conn.rollback()

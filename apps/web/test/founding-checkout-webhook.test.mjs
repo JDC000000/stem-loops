@@ -413,12 +413,18 @@ test('route: monthly Pro is unchanged by the offer (no coupon, monthly price, pr
   assert.equal(globalThis.__foundingDb.sql.filter((s) => /founding_redemptions/.test(s)).length, 0, 'no founding read on a monthly checkout');
 });
 
-test('route: annual Pro without the offer is sold at the annual price, no coupon, no founding read', async () => {
-  setNow(MID);
-  const res = await post({ plan_code: 'pro', billing_interval: 'year' });
-  assert.equal(res.status, 200);
-  const c = creates().at(-1).params;
-  assert.deepEqual(c.line_items, [{ price: PRICE.pro_annual, quantity: 1 }]);
-  assert.equal('discounts' in c, false);
-  assert.equal(globalThis.__foundingDb.sql.filter((s) => /founding_redemptions/.test(s)).length, 0);
+test('route: annual Pro without the offer is refused (400, plain copy): yearly Pro is sold only as the founding offer', async () => {
+  // Flag on and inside the window too: the refusal does not depend on the offer being open.
+  for (const [now, flag] of [[MID, 'on'], [MID, 'off'], [START - 1, 'on'], [END, 'on']]) {
+    setNow(now);
+    process.env.FOUNDING_OFFER = flag;
+    h.calls.length = 0;
+    const res = await post({ plan_code: 'pro', billing_interval: 'year' });
+    assert.equal(res.status, 400, `${flag} @ ${now}`);
+    assert.equal(res.body.code, 'CHECKOUT_FAILED');
+    assert.equal(res.body.error, 'Yearly Pro is only sold as the founding offer.');
+    assert.equal(creates().length, 0, 'no Stripe session');
+    assert.equal(globalThis.__foundingDb.sql.filter((s) => /founding_redemptions/.test(s)).length, 0, 'no founding read');
+  }
+  process.env.FOUNDING_OFFER = 'on';
 });

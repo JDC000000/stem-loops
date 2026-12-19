@@ -33,7 +33,7 @@ export default async function AccountPage() {
     planCode: ent.ok ? ent.data.plan_code : null,
   });
 
-  const usage = ent.ok ? usageParts(ent.data.jobs_used, ent.data.jobs_quota, ent.data.period_end, ent.data.plan_code) : null;
+  const usage = ent.ok ? usageParts(ent.data.jobs_used, ent.data.jobs_quota, ent.data.period_end, ent.data.plan_code, Date.now(), ent.data.period_start) : null;
 
   return (
     <main style={{ minHeight: 'var(--page-min-h)', padding: '24px 16px', maxWidth: 720, margin: '0 auto', boxSizing: 'border-box' }}>

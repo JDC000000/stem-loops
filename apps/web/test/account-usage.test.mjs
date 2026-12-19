@@ -192,7 +192,8 @@ test('missing pieces: no quota drops "of N", no or bad period keeps the stored c
 test('the account page builds the line from usageParts over the entitlements, and has no Recent jobs / jobs query', () => {
   const src = strip('src/app/account/page.tsx');
   assert.match(src, /import \{ usageParts, usageHead \} from '@\/lib\/account-usage';/);
-  assert.match(src, /usageParts\(ent\.data\.jobs_used, ent\.data\.jobs_quota, ent\.data\.period_end, ent\.data\.plan_code\)/);
+  // 29B: period_start too (a yearly period resets at the end of its monthly window).
+  assert.match(src, /usageParts\(ent\.data\.jobs_used, ent\.data\.jobs_quota, ent\.data\.period_end, ent\.data\.plan_code, Date\.now\(\), ent\.data\.period_start\)/);
   assert.match(src, /<UsageLine style=\{muted\} head=\{usageHead\(usage\)\} resetsAt=\{usage\.resetsAt\} \/>/);
   assert.doesNotMatch(src, /Period ends|Monthly allowance used|Recent jobs|aria-label="Recent|recentJobs|db\.query|JOB_RETAINED|usageLine/);
 });

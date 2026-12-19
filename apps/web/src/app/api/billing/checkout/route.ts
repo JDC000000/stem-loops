@@ -3,7 +3,8 @@
 // Body: { pack_code?: 'credits_20'|'credits_60'|'credits_180',
 //         plan_code?: 'pro'|'studio',
 //         promo_code?: string,
-//         billing_interval?: 'month'|'year',   (founding offer, 29B; 'year' is Pro only)
+//         billing_interval?: 'month'|'year',   (founding offer, 29B; 'year' is Pro only,
+//                                               and only with offer 'founding')
 //         offer?: 'founding' }                 (needs billing_interval 'year')
 //
 // Exactly one of pack_code / plan_code is required. Returns { checkout_url }
@@ -222,6 +223,10 @@ export async function POST(req: NextRequest) {
   const wantsFounding = body.offer === 'founding';
   if (wantsFounding && intervalRaw !== 'year') {
     return badRequest('CHECKOUT_FAILED', 'The founding offer is yearly Pro.');
+  }
+  // Yearly Pro is sold only as the founding offer (Jon, 2026-12-19): no general yearly toggle.
+  if (intervalRaw === 'year' && !wantsFounding) {
+    return badRequest('CHECKOUT_FAILED', 'Yearly Pro is only sold as the founding offer.');
   }
 
   // V3-C1: credit-pack purchases require a solved hCaptcha challenge.

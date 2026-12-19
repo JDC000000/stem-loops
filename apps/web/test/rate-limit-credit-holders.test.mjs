@@ -29,7 +29,10 @@ async function loadCheck(snap) {
       // enforceEntitlement() instead of inlining it, so the stub has to
       // provide it. Same semantics as the inline check it replaced.
       `export const isPeriodStale = (pe, now = Date.now()) =>
-         pe !== null && Number.isFinite(Date.parse(pe)) && Date.parse(pe) <= now;`,
+         pe !== null && Number.isFinite(Date.parse(pe)) && Date.parse(pe) <= now;
+` +
+      // 29B: these rows are Free / sentinel shapes (never a long period).
+      `export const longPeriodWindow = () => null;`,
   );
   const dbStub = dataUrl(`export const db = { tx: async () => { throw new Error('unused'); } };`);
   const js = toJs(readFileSync(SRC, 'utf8'))

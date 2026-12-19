@@ -361,37 +361,97 @@ class ServiceImagesTest(unittest.TestCase):
 
 
 class MirrorWorkflowTest(unittest.TestCase):
-    """Jon LIMG: mirror-ci-images.yml copies exactly the digests ci.yml pins, is the only workflow with
-    `packages: write`, and never runs on pull_request (PR code never gets a write token)."""
+    """Jon LIMG: mirror-ci-images.yml copies exactly the digests ci.yml pins, is the only workflow that can get
+    `packages: write`, uses no secret but the job token and no action, and runs only by hand or on a v3/main push."""
 
     WF_DIR = os.path.join(os.path.dirname(CI_YML))
     MIRROR = os.path.join(WF_DIR, "mirror-ci-images.yml")
+    EXPRESSIONS = {
+        "secrets.GITHUB_TOKEN",
+        "github.actor",
+        "github.repository_owner",
+        "matrix.tag",
+        "matrix.digest",
+    }
+
+    @staticmethod
+    def _code(text):
+        return "\n".join(l for l in text.splitlines() if not l.lstrip().startswith("#"))
 
     @classmethod
     def setUpClass(cls):
         with open(cls.MIRROR, encoding="utf-8") as f:
             cls.src = f.read()
-        cls.code = "\n".join(l for l in cls.src.splitlines() if not l.lstrip().startswith("#"))
+        cls.code = cls._code(cls.src)
+
+    def _workflows(self):
+        for name in sorted(os.listdir(self.WF_DIR)):
+            if name.endswith((".yml", ".yaml")):
+                with open(os.path.join(self.WF_DIR, name), encoding="utf-8") as f:
+                    yield name, self._code(f.read())
 
     def test_mirrors_exactly_the_ci_digests(self):
         want = sorted(p.split(":", 1)[1].replace("@", " ") for p in (ServiceImagesTest.PG16, ServiceImagesTest.PG17))
         got = sorted(f"{t} {d}" for t, d in re.findall(r"- tag: (\S+)\n\s+digest: (sha256:[0-9a-f]{64})", self.code))
         self.assertEqual(got, want)
-        self.assertIn('[ "$got" = "${{ matrix.digest }}" ]', self.code)
+        self.assertEqual(len(re.findall(r"(?m)^\s+- tag:", self.code)), 2)
+
+    def test_copy_is_by_digest_into_this_owners_namespace_and_checked(self):
+        lines = [l.strip() for l in self.code.splitlines()]
+        self.assertIn("SRC: public.ecr.aws/docker/library/postgres:${{ matrix.tag }}@${{ matrix.digest }}", lines)
+        self.assertIn("DST: ghcr.io/${{ github.repository_owner }}/ci-postgres:${{ matrix.tag }}", lines)
+        self.assertIn("DIGEST: ${{ matrix.digest }}", lines)
+        self.assertIn("set -euo pipefail", lines)
+        self.assertIn("SRC2: docker.io/library/postgres:${{ matrix.tag }}@${{ matrix.digest }}", lines)
+        self.assertIn('for src in "$SRC" "$SRC2"; do', lines)
+        self.assertIn('docker buildx imagetools create --tag "$DST" "$src" && { ok=1; break 2; }', lines)
+        self.assertIn('[ "$ok" = 1 ] || { echo "::error::could not copy $DIGEST from either source"; exit 1; }', lines)
+        self.assertIn('[ "$got" = "$DIGEST" ] || { echo "::error::digest mismatch: $got != $DIGEST"; exit 1; }', lines)
+        self.assertEqual(lines[-1], '[ "$got" = "$DIGEST" ] || { echo "::error::digest mismatch: $got != $DIGEST"; exit 1; }')
+        self.assertEqual(len(re.findall(r"\bSRC\b\s*[:=]", self.code)), 1)
+        self.assertEqual(len(re.findall(r"\b(?:DST|got|DIGEST)=", self.code)), 2)  # DST="${DST,,}" and got=$(...)
 
     def test_triggers_are_dispatch_and_main_push_only(self):
-        self.assertNotRegex(self.code, r"pull_request")
-        self.assertRegex(self.code, r"\non:\n  workflow_dispatch:\n  push:\n    branches: \[v3/main\]\n")
+        m = re.search(r"\non:\n((?:(?:  .*)?\n)+?)(?=\S)", self.code + "\n")
+        self.assertIsNotNone(m)
+        self.assertEqual(
+            [l for l in m.group(1).splitlines() if l.strip()],
+            [
+                "  workflow_dispatch:",
+                "  push:",
+                "    branches: [v3/main]",
+                "    paths: ['.github/workflows/mirror-ci-images.yml']",
+            ],
+        )
+        self.assertEqual(len(re.findall(r"(?m)^[\"']?on[\"']?\s*:", self.code)), 1)
+        self.assertNotRegex(self.code, r"pull_request|workflow_run|issue_comment|schedule|workflow_call")
 
-    def test_packages_write_only_in_the_mirror_workflow(self):
+    def test_no_expression_in_a_run_script_and_no_secret_but_the_job_token(self):
+        self.assertEqual(set(re.findall(r"\$\{\{\s*(.*?)\s*\}\}", self.code)), self.EXPRESSIONS)
+        self.assertEqual(re.findall(r"secrets\.\w+", self.code), ["secrets.GITHUB_TOKEN"])
+        self.assertNotRegex(self.code, r"(?m)^\s*(?:-\s+)?uses:")
+        in_run = False
+        for line in self.code.splitlines():
+            if re.match(r"\s+run:", line):
+                in_run = line.rstrip().endswith("|")
+                self.assertNotIn("${{", line)
+            elif in_run and re.match(r"\s{10}\S", line):
+                self.assertNotIn("${{", line)
+            else:
+                in_run = False
+
+    def test_packages_write_only_in_the_mirror_job(self):
         hits = []
-        for name in sorted(os.listdir(self.WF_DIR)):
-            if name.endswith((".yml", ".yaml")):
-                with open(os.path.join(self.WF_DIR, name), encoding="utf-8") as f:
-                    body = "\n".join(l for l in f.read().splitlines() if not l.lstrip().startswith("#"))
-                hits += [(name, m) for m in re.findall(r"packages:\s*(\w+)", body)]
+        for name, body in self._workflows():
+            hits += [(name, m) for m in re.findall(r"packages[\"']?\s*:\s*[\"']?([\w-]+)", body)]
+            self.assertNotRegex(body, r"write-all", name)
+            self.assertRegex(body, r"(?m)^permissions:", f"{name}: no top-level permissions, so the repo default applies")
         self.assertEqual(hits, [("mirror-ci-images.yml", "write")])
-        self.assertRegex(self.code, r"\npermissions:\n  contents: read\n")
+        self.assertEqual(re.findall(r"(?m)^  (\S+):\s*$", self.code.split("\njobs:\n", 1)[1]), ["mirror"])
+        self.assertEqual(
+            re.findall(r"(?m)^( *)permissions:\n((?:\1  \S.*\n)+)", self.code + "\n"),
+            [("", "  contents: read\n"), ("    ", "      contents: read\n      packages: write\n")],
+        )
 
 
 if __name__ == "__main__":

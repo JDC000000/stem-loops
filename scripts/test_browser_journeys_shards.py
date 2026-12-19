@@ -166,7 +166,7 @@ class ShardedJourneysTest(unittest.TestCase):
 
     def test_each_shard_keeps_stack_retry_and_evidence(self):
         s = self.shard
-        self.assertIn("image: postgres:17-alpine@sha256:", s)
+        self.assertIn("image: public.ecr.aws/docker/library/postgres:17-alpine@sha256:", s)
         self.assertIn("packages/web-browser-gate/stack/up.sh", s)
         self.assertIn("if packages/web-browser-gate/stack/journeys.sh; then exit 0; fi", s)
         self.assertIn(".evidence/attempt-2", s)
@@ -320,6 +320,44 @@ class ShardedJourneysTest(unittest.TestCase):
         with open(here, encoding="utf-8") as f:
             src = f.read()
         self.assertIn("/^browser-journeys-evidence-shard-([0-9]+)-of-([0-9]+)-attempt-([0-9]+)$/", src)
+
+
+class ServiceImagesTest(unittest.TestCase):
+    """#999 (Jon L999): every postgres service image in ci.yml comes from the AWS public mirror of the Docker
+    official image and keeps the version, tag and sha256 digest it had on Docker Hub. The list is exact and in
+    file order, so a line that goes back to Docker Hub, loses or swaps its digest, or names another registry or
+    repository fails here, and so does a new `image:` line that is not added to this list."""
+
+    PG = "public.ecr.aws/docker/library/postgres:"
+    PG16 = PG + "16-alpine@sha256:aa6cb33cf4c19c765cefcf48d96176258800870a9a1e930ad126200f9d825139"
+    PG17 = PG + "17-alpine@sha256:e5d2edd28b1f8d40a0a6c0c9cdc545b19b56a0d5d88f94bc11a97d970d4700d0"
+    EXPECTED = [
+        ("test", PG16),
+        ("worker-tests-pg17", PG17),
+        ("fixture-pipeline", PG16),
+        ("fixture-pipeline", "bitnamilegacy/minio:2025.7.23-debian-12-r5"),
+        ("browser-journeys-shard", PG17),
+        ("supabase-prelude-migrations", PG + "${{ matrix.pg }}-alpine"),
+        ("advisory-diff-mutants", PG17),
+    ]
+
+    @classmethod
+    def setUpClass(cls):
+        with open(CI_YML, encoding="utf-8") as f:
+            cls.jobs = {k: strip_comments(v) for k, v in jobs(f.read()).items()}
+
+    def test_every_service_image_is_exactly_the_pinned_one(self):
+        got = [(job, m.group(1).strip()) for job, body in self.jobs.items() for m in re.finditer(r"^\s*image:(.*)$", body, re.M)]
+        self.assertEqual(got, self.EXPECTED)
+
+    def test_supabase_matrix_is_16_and_17(self):
+        self.assertRegex(self.jobs["supabase-prelude-migrations"], r"\n\s+pg: \['16', '17'\]\n")
+
+    def test_no_job_adds_registry_credentials_or_a_job_container(self):
+        for job, body in self.jobs.items():
+            with self.subTest(job=job):
+                self.assertIsNone(re.search(r"^\s*credentials\s*:", body, re.M))
+                self.assertIsNone(key(body, "container"))
 
 
 if __name__ == "__main__":

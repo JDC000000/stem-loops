@@ -56,6 +56,10 @@ async def _status(job_id: str) -> tuple[str, str | None]:
 
 def test_poison_job_isolated(monkeypatch):
     async def scenario():
+        # Stale queued rows from other tests would be claimed first: clear them.
+        async with await psycopg.AsyncConnection.connect(DB) as conn:
+            await conn.execute("UPDATE jobs SET status='failed' WHERE status='queued'")
+            await conn.commit()
         # Poison inserted first (older) so it is claimed first.
         poison_id = await _insert_queued("https://www.youtube.com/watch?v=poison00000")
         healthy_id = await _insert_queued("https://www.youtube.com/watch?v=healthy0000")

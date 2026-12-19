@@ -202,7 +202,7 @@ test('PR-B: signupHref keeps a same-origin return_to (encoded) and drops anythin
   assert.equal(signupHref(['/pricing']), '/login?mode=signup', 'a non-string is dropped');
 });
 
-test('PR-B: GET /signup answers 307 to /login?mode=signup, with a valid return_to kept and an unsafe one dropped', () => {
+test('PR-B: GET /signup answers 307 to /login?mode=signup, with a valid return_to kept and an unsafe one dropped', async () => {
   assert.equal(signupRoute.dynamic, 'force-dynamic');
   for (const [raw, want] of SIGNUP_ROWS) {
     const url = new URL('https://stem-loops.com/signup');
@@ -211,6 +211,8 @@ test('PR-B: GET /signup answers 307 to /login?mode=signup, with a valid return_t
     assert.equal(res.status, 307, JSON.stringify(raw));
     assert.equal(res.headers.get('location'), want, JSON.stringify(raw));
     assert.equal(res.headers.get('cache-control'), 'no-store');
+    assert.equal(await res.text(), '', JSON.stringify(raw));
+    assert.deepEqual([...res.headers.keys()].sort(), ['cache-control', 'location'], JSON.stringify(raw));
     // Same-origin by construction: a path on this site, never a host.
     assert.match(res.headers.get('location'), /^\/login\?mode=signup(?:&return_to=%2F[^&]*)?$/);
   }
@@ -242,5 +244,11 @@ test('PR-B R1: /login with a return_to but no mode stays on Sign in (only ?mode=
   for (const return_to of ['/pricing', '/account', '/jobs/abc-123']) {
     assert.equal(h1Text(renderPage({ return_to })), 'Sign in', return_to);
     assert.equal(h1Text(renderPage({ return_to, error: 'auth_link_expired' })), 'Sign in', return_to);
+  }
+});
+test('PR-B R1s: /login?mode=signup keeps Create account when an error code is also present', () => {
+  for (const error of ['auth_link_expired', 'auth_signup_link_failed']) {
+    assert.equal(h1Text(renderPage({ mode: 'signup', error })), 'Create account', error);
+    assert.equal(h1Text(renderPage({ error })), 'Sign in', error);
   }
 });

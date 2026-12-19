@@ -383,6 +383,8 @@ test('subprocess: SMOKE_CHECKOUT unset -> exit 2, no GET; set to on -> live site
 test('on markers pinned to apps/web: signed-out purchase link on plan + pack cards; checkout-on /terms branches', () => {
   const page = readFileSync(join(WEB, 'app', 'pricing', 'page.tsx'), 'utf8');
   assert.equal(page.split(CHECKOUT.liveHref.replace('&amp;', '&')).length - 1, 2, 'plan sign-in CTA + pack sign-in link');
+  assert.doesNotMatch(CHECKOUT.liveHref, /&(?!amp;)/, 'the marker is matched against rendered HTML, where React writes & as &amp;');
+  assert.match(CHECKOUT.liveHref, /mode=signup&amp;return_to=\/pricing"$/, 'the live page carries the escaped &amp; (React escapes & in an attribute)');
   const copy = readFileSync(join(WEB, 'lib', 'pricing-copy.ts'), 'utf8');
   const fn = copy.slice(copy.indexOf('export function termsPaidSentences'));
   const body = fn.slice(0, fn.indexOf('\n}\n'));

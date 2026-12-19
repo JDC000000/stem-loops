@@ -35,7 +35,7 @@ export function SiteFooter({ onLanding = false }: { onLanding?: boolean }) {
           <a href="/">Play along</a>
           <a href="/loops">Download loops</a>
         </nav>
-        {/* A4: the plans link left the phone top bar, so it is here (and on /account). */}
+        {/* A4: signed in, the plans link is not in the phone top bar, so it is here (and on /account). */}
         <nav className="footer-links" aria-label="Help and legal">
           <a href="/pricing">Pricing</a>
           <a href="/help">Help</a>

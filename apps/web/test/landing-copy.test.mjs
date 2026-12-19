@@ -330,8 +330,8 @@ test('the landing shows no price, plan or paywall — there is no payment at lau
       assert.doesNotMatch(text, re, `${where} says ${re}`);
     }
     // No \b: the markup-removed reading joins the nav labels ("LibraryPricingSign in").
-    // A4: two labels may say it — the desktop nav item and the footer link (Pricing left the
-    // phone bar, so the footer carries it).
+    // A4: two labels may say it — the nav item (desktop, and on phones when signed out, 29C)
+    // and the footer link.
     const n = (text.match(/pricing/gi) ?? []).length;
     assert.equal(n, where.startsWith('the page metadata') ? 0 : 2, `${where}: "pricing" ${n} times; only the nav item and the footer link may say it`);
   }

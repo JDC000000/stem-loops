@@ -293,7 +293,7 @@ test('terms (Phase B, PB-1): the song library record and set lists outlive the 2
 
 test('terms (B-8w): no hard-coded Free monthly limit; the sentence points at /pricing', async () => {
   // plans.monthly_job_quota for 'free' is changed in the DB for the beta (30 from 2026-11-30,
-  // back on 2026-12-26, D6) and /pricing reads the row; a number on this page would go false
+  // back on 2027-01-05, D6) and /pricing reads the row; a number on this page would go false
   // without any code change. So NO figure next to songs/tracks/links per month, in either
   // normalisation or in the metadata, and the Free sentence names /pricing as the source.
   const page = await renderPage(TERMS);
@@ -339,7 +339,7 @@ test('terms (D11): no "job" and no song/job IDs in the rendered text or metadata
       'That is the Free plan, and every song started without an account.',
       'a stripped-down shell of any song that charged a credit, so purchases stay accounted for;',
       'Every other song is deleted outright.',
-      'Last updated 14 December 2026',
+      'Last updated 18 December 2026',
     ]) assertSays(assert, page, s, tag);
   }
 });

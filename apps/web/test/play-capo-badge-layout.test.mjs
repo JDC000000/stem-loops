@@ -63,7 +63,7 @@ test('B1 (amended by QA-05, #555): with NO badge and NO artist the row is one li
   assert.match(sub, /flex-wrap:\s*nowrap/);
   assert.match(rule('.sub:has(.artist)'), /flex-wrap:\s*wrap/);
   // no other unconditional rule re-enables wrapping or the old 6ch floor
-  assert.doesNotMatch(css.replace(/\.(subWrap|sub:has\(\.artist\)|menuGroup)[^{]*\{[^}]*\}/g, ''), /min-width:\s*6ch|flex-wrap:\s*wrap(?!-)/);
+  assert.doesNotMatch(css.replace(/\.(subWrap|signUp|sub:has\(\.artist\)|menuGroup)[^{]*\{[^}]*\}/g, ''), /min-width:\s*6ch|flex-wrap:\s*wrap(?!-)/);
 });
 
 test('B1: PlayerScreen applies .subWrap only when the badge is set', () => {

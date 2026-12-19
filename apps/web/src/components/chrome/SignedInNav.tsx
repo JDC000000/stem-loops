@@ -28,9 +28,11 @@
 //     This file still imports nothing from @/lib/auth.
 //
 // PHONES: THREE ITEMS, NO MENU (A4, 2026-11-21; Jon's J1/J8 story). Below 760px the bar shows
-// Play · Songs · Account (Sign in when signed out) inline, so the Song library is one tap from
-// any page. Download loops and Pricing are not in the phone bar: they are on /account and in the
-// footer (components/landing/SiteChrome.tsx). Desktop keeps all five, with their full labels.
+// Play · Songs · Account inline when signed in, so the Song library is one tap from any page.
+// Signed out it shows Play · Pricing · Sign in (29C, Jon's card 2026-12-19): a visitor's library
+// is empty until they sign in, and the plans are what they ask before signing up. Download loops
+// (and Pricing when signed in) are not in the phone bar: they are on /account and in the footer
+// (components/landing/SiteChrome.tsx). Desktop keeps all five, with their full labels.
 // The old hamburger menu is gone: three items fit the bar, and a menu was an extra tap.
 //
 // WHY A CLIENT COMPONENT: marking the current page needs the pathname, and the Account/Sign in
@@ -117,12 +119,14 @@ export default function SignedInNav({ signedIn }: SignedInNavProps) {
     // Current on /history and on the set-list pages, /sets and /sets/<id> (B2 follow-up): set
     // lists have no item of their own (three phone items, A4), and they are lists of library songs.
     // There it is the current section, not the page: aria-current="true" (review R1, S1).
-    { label: 'Song library', short: 'Songs', href: '/history', match: isSongLibraryPath, current: songLibraryCurrent },
+    // Signed out (29C): desktop only, so Pricing takes its phone slot (see PHONES above).
+    { label: 'Song library', short: 'Songs', href: '/history', match: isSongLibraryPath, current: songLibraryCurrent, ...(showAccount ? {} : { wideOnly: true as const }) },
     // P6 (Jon, 2026-11-17): Pricing is in the bar, signed in and out, on every
     // page including the landing. It belongs to neither product, so it carries
     // no `product` tag.
-    // A4: desktop only; on a phone Pricing is on /account and in the footer.
-    { label: 'Pricing', href: '/pricing', match: (p) => p === '/pricing', wideOnly: true },
+    // A4: desktop only when signed in (on a phone it is on /account and in the footer).
+    // Signed out it is in the phone bar too (29C, Jon's card 2026-12-19).
+    { label: 'Pricing', href: '/pricing', match: (p) => p === '/pricing', ...(showAccount ? { wideOnly: true as const } : {}) },
     showAccount
       ? { label: 'Account', href: '/account', match: (p) => p.startsWith('/account'), outlined: true }
       : { label: 'Sign in', href: signInHref, match: (p) => p === '/login', outlined: true },

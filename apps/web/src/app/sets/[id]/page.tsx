@@ -6,6 +6,7 @@ import SetListView from '@/components/setlists/SetListView';
 export const metadata: Metadata = { title: 'Set list', robots: { index: false, follow: false } };
 export const dynamic = 'force-dynamic';
 
-export default function SetPage({ params }: { params: { id: string } }) {
+export default async function SetPage(props: { params: Promise<{ id: string }> }) {
+  const params = await props.params;
   return <SetListView id={params.id} />;
 }

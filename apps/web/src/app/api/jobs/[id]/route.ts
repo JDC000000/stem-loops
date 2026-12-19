@@ -38,7 +38,8 @@ const DEMO_OWNER_ONLY_LOOP_FIELDS = ['r2_key', 'filename'] as const;
 // 040) is returned so the player can say a demo song is a demo (its expires_at is the
 // far-future DEMO_RETAINED_UNTIL; no page shows a per-song countdown, #602). Since Slice 2a it also opens the READ path for that row
 // (lib/job-access.ts); nothing else about the response changes.
-export async function GET(request: NextRequest, { params }: { params: { id: string } }) {
+export async function GET(request: NextRequest, props: { params: Promise<{ id: string }> }) {
+  const params = await props.params;
   // A shape-invalid id (mistyped/truncated bookmark) would otherwise hit Postgres's
   // uuid-cast error → generic 500, which the client poll loop treats as non-terminal
   // and retries forever ("Processing... 0%" loop, QA P1). Return the clean 404 the UI

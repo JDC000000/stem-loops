@@ -24,13 +24,14 @@ const NO_STORE = { 'Cache-Control': 'private, no-store' } as const;
 
 export type SetListResponse = { list: SetListDetail };
 
-type Ctx = { params: { id: string } };
+type Ctx = { params: Promise<{ id: string }> };
 
 const fail = (status: number, error_code: string, message: string) =>
   NextResponse.json({ error_code, message }, { status, headers: NO_STORE });
 const notFound = () => fail(404, 'NOT_FOUND', 'Set list not found.');
 
-export async function GET(_req: NextRequest, { params }: Ctx) {
+export async function GET(_req: NextRequest, props: Ctx) {
+  const params = await props.params;
   try {
     const user = await getUser();
     if (!user) return fail(401, 'AUTH_REQUIRED', 'Sign in to see your set lists.');
@@ -46,7 +47,8 @@ export async function GET(_req: NextRequest, { params }: Ctx) {
   }
 }
 
-export async function PATCH(req: NextRequest, { params }: Ctx) {
+export async function PATCH(req: NextRequest, props: Ctx) {
+  const params = await props.params;
   const refusal = crossOriginRefusal(req);
   if (refusal) return fail(403, BAD_ORIGIN, refusal);
   try {
@@ -71,7 +73,8 @@ export async function PATCH(req: NextRequest, { params }: Ctx) {
   }
 }
 
-export async function DELETE(req: NextRequest, { params }: Ctx) {
+export async function DELETE(req: NextRequest, props: Ctx) {
+  const params = await props.params;
   const refusal = crossOriginRefusal(req);
   if (refusal) return fail(403, BAD_ORIGIN, refusal);
   try {

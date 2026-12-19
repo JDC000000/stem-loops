@@ -93,11 +93,11 @@ export function createBrowserClient(): SupabaseClient {
  * is the right failure mode.
  *
  * `setAll` is best-effort: Server Components themselves can't write
- * cookies in Next 14, and will throw if `setAll` tries to. We swallow
+ * cookies in Next 15, and will throw if `setAll` tries to. We swallow
  * that error — the middleware is the real refresh path (see
  * `src/middleware.ts`). Route handlers CAN set cookies, so `setAll`
  * works there as expected. This is the pattern the Supabase SSR docs
- * prescribe for Next.js 14.
+ * prescribe for Next.js 15 (async `cookies()`).
  *
  * `options.fetch` (optional) replaces the fetch supabase-js uses for this client, e.g. one that
  * adds a timeout signal (api/auth/signout, #514). Omitted, supabase-js uses the global fetch.
@@ -109,7 +109,7 @@ export async function createServerClient(
   // Dynamic import keeps this module compatible with non-Next environments
   // (e.g. the test file under `apps/web/test/`, which mocks it out).
   const { cookies } = await import('next/headers');
-  const cookieStore = cookies();
+  const cookieStore = await cookies();
 
   return createSupabaseServerClient(url, anonKey, {
     // Optional: a caller may bound every Supabase request (api/auth/signout, #514). supabase-js

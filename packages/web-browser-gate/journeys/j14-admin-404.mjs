@@ -5,7 +5,8 @@
 // differently (a document GET, an RSC GET, an RSC prefetch) must get exactly what a path with no
 // route gets: same status, same content type, same cache header, the same bytes (so the same
 // stylesheets), the same response HEADERS (journeys/admin-404-headers.mjs says which may differ,
-// and why: outside /admin, Next's `x-middleware-rewrite`, which every /admin/* path carries alike),
+// and why: outside /admin, Next's `x-middleware-rewrite` and, on Next 15 RSC answers,
+// `x-nextjs-rewritten-path`, which every /admin/* path carries alike),
 // and no KPI text. Before the fix, `RSC: 1` on /admin/kpi answered 200 and the
 // 404 document linked the page's own stylesheet (PR #603 R1, fable F2).
 // src/middleware.ts rewrites /admin/** for non-admins; its unit test is
@@ -25,7 +26,8 @@ const MODES = [
  * route-less path, so /admin/kpi must equal /admin/no-such-page byte for byte: which admin pages
  * exist is not disclosed. Outside /admin the one difference allowed is the document's `urlParts`
  * (Next echoes the path it rendered: `_admin-not-found` for every /admin path, the request's own
- * path elsewhere), plus the `x-middleware-rewrite` header every /admin/* path carries; the RSC
+ * path elsewhere), plus the `x-middleware-rewrite` (and, on Next 15 RSC answers,
+ * `x-nextjs-rewritten-path`) header every /admin/* path carries; the RSC
  * answers and everything else, stylesheets and the other headers included, must be identical.
  */
 const MISSING = [['/admin/no-such-page', (b) => b], ['/no-such-page-j14', (b) => b.replace(/(\\?"urlParts\\?":)\[[^\]]*\]/g, '$1[]')]];

@@ -17,7 +17,8 @@ import JobView from '../../jobs/[id]/JobView';
 // #595: a slug the page below 404s (no playable demo row, even a catalog slug) is titled as the 404
 // it is, noindex. The demo list is cached per instance (DEMO_LIST_TTL_MS), so the page's own
 // resolveDemo costs no second database read.
-export async function generateMetadata({ params }: { params: { slug: string } }): Promise<Metadata> {
+export async function generateMetadata(props: { params: Promise<{ slug: string }> }): Promise<Metadata> {
+  const params = await props.params;
   if (!(await resolveDemo(params.slug))) return { title: DEMO_NOT_FOUND_TITLE, robots: { index: false, follow: false } };
   return demoMetadata(params.slug);
 }
@@ -26,7 +27,8 @@ export const dynamic = 'force-dynamic';
 // The player pads itself with the safe-area insets; see app/jobs/[id]/page.tsx.
 export const viewport: Viewport = { viewportFit: 'cover' };
 
-export default async function DemoPage({ params }: { params: { slug: string } }) {
+export default async function DemoPage(props: { params: Promise<{ slug: string }> }) {
+  const params = await props.params;
   const demo = await resolveDemo(params.slug);
   if (!demo) notFound();
   const user = await getUser();

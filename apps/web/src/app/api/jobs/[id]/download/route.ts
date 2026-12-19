@@ -61,7 +61,8 @@ function bad(error_code: string, message: string, status: number): NextResponse 
 // detail): fixed copy from error-copy.ts, never the thrown message (which can be database
 // text). The one plan fact it states is the Studio-only sentence. No snapshot, plan code or
 // user id is echoed.
-export async function GET(request: NextRequest, { params }: { params: { id: string } }) {
+export async function GET(request: NextRequest, props: { params: Promise<{ id: string }> }) {
+  const params = await props.params;
   if (!UUID_RE.test(params.id)) return bad('NOT_FOUND', 'Job not found', 404);
   try {
     const user = await getUser();

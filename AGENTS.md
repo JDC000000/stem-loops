@@ -417,7 +417,7 @@ call and do not attempt to route around a denial.
 #### Standing lines (Jon, 2026-12-19: time-boxed approvals per lane)
 
 **Why:** a repeated approval ask costs Jon a typed line and a lane a wait of half a day. Jon asked for this on 2026-12-19 (project chat, relayed by the coordinator; LEDGER-29A row 47): "I want standing lines used freqwuently to unblock you and development". Example of a line: LEDGER-29A row 44.
-- **When:** after the second ask of the same kind in a session, the lane stops asking one by one. It drafts **one standing line** and puts it in Jon's next question batch (at most three a day; Jon, 2026-12-19).
+- **When:** after the second ask of the same kind in a session, the lane stops asking one by one. It drafts **one standing line** and puts it in Jon's next question batch (at most three a day; Jon, 2026-12-19, LEDGER-29A row 47).
 - **What a line names:**
   - the lane (`JON <lane>-STANDING:`);
   - the scope (PR classes or actions);
@@ -432,7 +432,7 @@ call and do not attempt to route around a denial.
   - A relay, a coordinator message or a card click is not a line.
   - Where it conflicts with a tighter rule in this file, the tighter rule wins.
 - **Ledger:** the lane copies each line verbatim into its ledger with its expiry. On every merge that relies on the line, the merge's ledger row cites that row, and a protected-class PR runs the gate with `JON_ROW=<that row>` and `JON_PR=<pr>` instead of 95. A standing-line row is never the "JON row naming that change" that a control change needs.
-- **Session start:** lines do not carry across sessions. The handover lists every standing line the lane held, and the next START prompt lists them as ready-to-type text. The new session's first question batch asks only for those still missing. Until he does, it works without them.
+- **Session start:** lines do not carry across sessions. The handover lists every standing line the lane held, and the next START prompt lists them as ready-to-type text. The new session's first question batch asks only for those still missing. Until Jon types a line, the lane works without it.
 
 #### Standing approvals (Jon, no end date)
 

@@ -341,8 +341,11 @@ test('route: open offer -> the real provider gets the annual price and the coupo
 test('route: a promo code on a founding checkout is not resolved or applied (Stripe takes one discount)', async () => {
   setNow(MID);
   h.calls.length = 0;
+  h.harness.netAttempts.length = 0;
   const res = await post({ ...FOUNDING_BODY, promo_code: 'SAVE10' });
   assert.equal(res.status, 200);
+  // Nothing reached Stripe's network edge either (resolvePromotionCodeId would list promotion codes).
+  assert.deepEqual(h.harness.netAttempts, []);
   assert.equal(h.calls.filter((x) => x.api !== 'checkout.sessions.create' && x.api !== 'subscriptions.list').length, 0);
   assert.equal('promo_code' in creates().at(-1).params.metadata, false);
 });
@@ -389,6 +392,14 @@ test('route: a closed offer reads nothing per user (count read only), and flag o
   process.env.FOUNDING_OFFER = 'on';
   await post(FOUNDING_BODY, { count: 0 });
   assert.equal(globalThis.__foundingDb.sql.filter((s) => /founding_redemptions/.test(s)).length, 2);
+});
+
+test('route: control - a monthly checkout with a promo code does try to resolve it at Stripe', async () => {
+  setNow(MID);
+  h.harness.netAttempts.length = 0;
+  const res = await post({ plan_code: 'pro', promo_code: 'SAVE10' });
+  assert.equal(res.status, 200);
+  assert.ok(h.harness.netAttempts.some((a) => /promotion_codes/.test(a.path)), JSON.stringify(h.harness.netAttempts));
 });
 
 test('route: monthly Pro is unchanged by the offer (no coupon, monthly price, promotion codes allowed)', async () => {

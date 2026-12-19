@@ -92,7 +92,25 @@ async function build() {
   const React = (await import('react')).default;
   const { renderToStaticMarkup } = await import('react-dom/server');
   const Form = (await import(pathToFileURL(file).href)).default;
-  built = { React, Form, render: (props = {}) => renderToStaticMarkup(React.createElement(Form, props)) };
+  // PR-B: app/login/page.tsx, with its two imports pointed at the REAL transpiled LoginForm above
+  // and the REAL lib/auth/login-mode.ts (its return_to guard import repointed like the rest).
+  const loginMode = put('login-mode.mjs', toJs(read('src/lib/auth/login-mode.ts'))
+    .replace(/from ['"]\.\/return-to\.ts['"]/g, `from '${returnTo}'`));
+  const pageFile = join(dir, 'login-page.mjs');
+  writeFileSync(pageFile, toJs(read('src/app/login/page.tsx'), true)
+    .replace(/from ['"]@\/components\/LoginForm['"]/g, `from './LoginForm.mjs'`)
+    .replace(/from ['"]@\/lib\/auth\/login-mode['"]/g, `from '${loginMode}'`));
+  const Page = (await import(pathToFileURL(pageFile).href)).default;
+  // PR-B: the /signup route handler, its one import repointed the same way.
+  const routeFile = join(dir, 'signup-route.mjs');
+  writeFileSync(routeFile, toJs(read('src/app/signup/route.ts'))
+    .replace(/from ['"]@\/lib\/auth\/login-mode['"]/g, `from '${loginMode}'`));
+  const signupRoute = await import(pathToFileURL(routeFile).href);
+  const loginModeLib = await import(pathToFileURL(join(dir, 'login-mode.mjs')).href);
+  built = {
+    React, Form, Page, signupRoute, loginModeLib, render: (props = {}) => renderToStaticMarkup(React.createElement(Form, props)),
+    renderPage: (searchParams = {}) => renderToStaticMarkup(React.createElement(Page, { searchParams })),
+  };
   return built;
 }
 
@@ -100,10 +118,21 @@ export async function loadLoginForm() {
   return (await build()).render;
 }
 
-/** { React, Form } for mounting under dom.mjs. */
+/** Server-render app/login/page.tsx for the given searchParams (PR-B: ?mode=signup). */
+export async function loadLoginPage() {
+  return (await build()).renderPage;
+}
+
+/** { React, Form, Page } for mounting under dom.mjs (Page = app/login/page.tsx, PR-B). */
 export async function loadLoginFormComponent() {
-  const { React, Form } = await build();
-  return { React, Form };
+  const { React, Form, Page } = await build();
+  return { React, Form, Page };
+}
+
+/** PR-B: the REAL app/signup/route.ts module and the REAL lib/auth/login-mode.ts, transpiled. */
+export async function loadSignupModules() {
+  const { signupRoute, loginModeLib } = await build();
+  return { signupRoute, loginModeLib };
 }
 
 /** The <input type="password"> tag from rendered markup, or null. */

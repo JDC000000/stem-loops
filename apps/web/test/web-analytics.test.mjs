@@ -89,6 +89,11 @@ test('the root layout renders SiteAnalytics inside <body>, after the page', asyn
     export default function SiteAnalytics() { return jsx('i', { 'data-testid': 'site-analytics' }); }
   `);
   const nothing = dataUrl(`export default function X() { return null; }`);
+  // #945: the other-tab sign-out listener, mounted once in <body> (test/account-actions.test.mjs).
+  const tabSync = dataUrl(`
+    import { jsx } from '${bare('react/jsx-runtime')}';
+    export default function SignOutTabSync() { return jsx('i', { 'data-testid': 'sign-out-tab-sync' }); }
+  `);
   const font = dataUrl(`export default function localFont() { return { variable: 'font-jbm' }; }`);
   const site = dataUrl(`export const siteDescription = () => 'd';`);
   const js = withReact(toJs(read('src/app/layout.tsx')))
@@ -96,6 +101,7 @@ test('the root layout renders SiteAnalytics inside <body>, after the page', asyn
     .replace(/from ['"]next\/font\/local['"]/, `from '${font}'`)
     .replace(/from ['"]@\/components\/FlashBanner['"]/, `from '${nothing}'`)
     .replace(/from ['"]@\/components\/SiteAnalytics['"]/, `from '${marker}'`)
+    .replace(/from ['"]@\/components\/SignOutTabSync['"]/, `from '${tabSync}'`)
     .replace(/from ['"]@\/lib\/seo\/site['"]/, `from '${site}'`);
   const left = [...js.matchAll(/from ['"]([^'"]+)['"]/g)].map((m) => m[1]).filter((s) => !s.startsWith('data:') && !s.startsWith('file:'));
   assert.deepEqual(left, [], 'an import was left unstubbed');
@@ -107,6 +113,8 @@ test('the root layout renders SiteAnalytics inside <body>, after the page', asyn
   assert.ok(body.includes('data-testid="site-analytics"'), 'SiteAnalytics is not rendered in <body>');
   assert.ok(body.indexOf('id="page"') < body.indexOf('site-analytics'), 'Analytics should follow the page');
   assert.equal(html.match(/site-analytics/g).length, 1, 'mounted exactly once');
+  assert.ok(body.includes('data-testid="sign-out-tab-sync"'), '#945: SignOutTabSync is not rendered in <body>');
+  assert.equal(html.match(/sign-out-tab-sync/g).length, 1, '#945: SignOutTabSync mounted exactly once');
 });
 
 test('the installed @vercel/analytics supports this Next/React (peer ranges)', () => {

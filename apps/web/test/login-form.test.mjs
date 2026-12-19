@@ -2,7 +2,7 @@
 // see test/helpers/render-login-form.mjs for what this can and cannot cover.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { loadLoginForm, passwordInput } from './helpers/render-login-form.mjs';
+import { loadLoginForm, loadLoginPage, loadSignupModules, passwordInput } from './helpers/render-login-form.mjs';
 
 const render = await loadLoginForm();
 
@@ -132,4 +132,123 @@ test('?error=auth_signup_link_failed: points at password sign-in, with Forgot pa
   // There is no control that sends a new confirmation link; the old copy told these users to ask for one.
   assert.doesNotMatch(alert, /request a new link|new one/i);
   assert.doesNotMatch(alert, /auth_signup_link_failed/);
+});
+
+// ── PR-B (growth funnel, Jon 2026-12-18): /login?mode=signup opens "Create account" ──────────────
+// The REAL app/login/page.tsx, rendered with the REAL LoginForm and lib/auth/login-mode.ts.
+const renderPage = await loadLoginPage();
+const { signupRoute, loginModeLib } = await loadSignupModules();
+const h1Text = (html) => strip(html).match(/<h1[^>]*>(.*?)<\/h1>/)?.[1];
+
+test('PR-B: /login?mode=signup renders the Create account form (heading, new-password field, the switch back to sign in)', () => {
+  const html = renderPage({ mode: 'signup' });
+  assert.equal(h1Text(html), 'Create account');
+  assert.match(passwordInput(html), /autoComplete="new-password"/);
+  assert.match(strip(html), />Already have an account\? Sign in<\/button>/);
+  assert.equal(createButton(html), null);
+  // Sign-up mode starts with the email options open (LoginForm's own rule, unchanged).
+  assert.match(html, /aria-expanded="true"/);
+});
+
+test('PR-B: /login with no mode, or any mode other than the exact "signup", is the ordinary sign-in', () => {
+  const MODES = [undefined, '', 'signin', 'SIGNUP', 'Signup', ' signup', 'signup ', 'reset', 'sign-up', ['signup'], ['signup', 'signup']];
+  for (const mode of MODES) {
+    const html = renderPage(mode === undefined ? {} : { mode });
+    assert.equal(h1Text(html), 'Sign in', JSON.stringify(mode));
+    assert.match(passwordInput(html), /autoComplete="current-password"/, JSON.stringify(mode));
+    assert.ok(createButton(html), `${JSON.stringify(mode)}: "New here? Create account" is offered`);
+  }
+  // mode=reset is not a way in to the reset form: only the in-page "Forgot password?" opens it.
+  assert.doesNotMatch(renderPage({ mode: 'reset' }), /Reset password|Send reset link/);
+});
+
+test('PR-B: /login keeps passing return_to and error through unchanged, in either mode', () => {
+  for (const mode of [undefined, 'signup']) {
+    const job = renderPage({ mode, return_to: '/jobs/abc-123' });
+    assert.equal(/open your player/.test(job), mode === undefined, `${mode}: the job line is sign-in only`);
+    const err = renderPage({ mode, error: 'auth_link_expired' });
+    const alerts = [...strip(err).matchAll(/<p role="alert"[^>]*>(.*?)<\/p>/g)].map((m) => m[1]);
+    assert.ok(alerts.some((a) => /has expired/i.test(a)), `${mode}: ${alerts.join(' | ')}`);
+  }
+});
+
+test('PR-B: loginInitialMode accepts only the exact string "signup"', () => {
+  const { loginInitialMode } = loginModeLib;
+  assert.equal(loginInitialMode('signup'), 'signup');
+  for (const v of [undefined, null, '', 'SIGNUP', 'reset', 'signin', ' signup', ['signup'], 1, {}]) {
+    assert.equal(loginInitialMode(v), 'signin', JSON.stringify(v));
+  }
+});
+
+// Each row: the raw return_to, and the exact Location /signup must answer with.
+const SIGNUP_ROWS = [
+  [null, '/login?mode=signup'],
+  ['', '/login?mode=signup'],
+  ['/pricing', '/login?mode=signup&return_to=%2Fpricing'],
+  ['/jobs/abc-123?x=1&y=2', `/login?mode=signup&return_to=${encodeURIComponent('/jobs/abc-123?x=1&y=2')}`],
+  ['https://evil.example', '/login?mode=signup'],
+  ['https://evil.example/pricing', '/login?mode=signup'],
+  ['//evil.example', '/login?mode=signup'],
+  ['/\\evil.example', '/login?mode=signup'],
+  ['javascript:alert(1)', '/login?mode=signup'],
+  ['pricing', '/login?mode=signup'],
+  ['/a\nb', '/login?mode=signup'],
+];
+
+test('PR-B: signupHref keeps a same-origin return_to (encoded) and drops anything the guard refuses', () => {
+  const { signupHref } = loginModeLib;
+  for (const [raw, want] of SIGNUP_ROWS) assert.equal(signupHref(raw), want, JSON.stringify(raw));
+  assert.equal(signupHref(undefined), '/login?mode=signup');
+  assert.equal(signupHref(['/pricing']), '/login?mode=signup', 'a non-string is dropped');
+});
+
+test('PR-B: GET /signup answers 307 to /login?mode=signup, with a valid return_to kept and an unsafe one dropped', async () => {
+  assert.equal(signupRoute.dynamic, 'force-dynamic');
+  for (const [raw, want] of SIGNUP_ROWS) {
+    const url = new URL('https://stem-loops.com/signup');
+    if (raw !== null) url.searchParams.set('return_to', raw);
+    const res = signupRoute.GET(new Request(url));
+    assert.equal(res.status, 307, JSON.stringify(raw));
+    assert.equal(res.headers.get('location'), want, JSON.stringify(raw));
+    assert.equal(res.headers.get('cache-control'), 'no-store');
+    assert.equal(await res.text(), '', JSON.stringify(raw));
+    assert.deepEqual([...res.headers.keys()].sort(), ['cache-control', 'location'], JSON.stringify(raw));
+    // Same-origin by construction: a path on this site, never a host.
+    assert.match(res.headers.get('location'), /^\/login\?mode=signup(?:&return_to=%2F[^&]*)?$/);
+  }
+  // Other query parameters are not carried along (only return_to is read).
+  const res = signupRoute.GET(new Request('https://stem-loops.com/signup?mode=reset&next=https://evil.example'));
+  assert.equal(res.headers.get('location'), '/login?mode=signup');
+});
+
+test('PR-B: /login?mode=signup&return_to=https://evil.example opens Create account and the form falls back to /account', () => {
+  // The page passes return_to through; LoginForm's sanitizeReturnTo (unchanged) is what refuses it.
+  // Rendered, the evil host appears nowhere in the markup.
+  const html = renderPage({ mode: 'signup', return_to: 'https://evil.example' });
+  assert.equal(h1Text(html), 'Create account');
+  assert.doesNotMatch(html, /evil\.example/);
+});
+test('PR-B R1: GET /signup reads only the first return_to, as sent, and no other parameter', () => {
+  const loc = (qs) => signupRoute.GET(new Request(`https://stem-loops.com/signup${qs}`)).headers.get('location');
+  assert.equal(loc('?return_to=/pricing&return_to=/account'), '/login?mode=signup&return_to=%2Fpricing');
+  assert.equal(loc('?return_to=https://evil.example&return_to=/pricing'), '/login?mode=signup');
+  assert.equal(loc('?return_to=%20/pricing'), '/login?mode=signup');
+  assert.equal(loc('?return_to=/pricing%20'), '/login?mode=signup&return_to=%2Fpricing%20');
+  assert.equal(loc('?next=/pricing&error=auth_link_expired&mode=reset&code=abc'), '/login?mode=signup');
+  assert.equal(loc('?return_to=/pricing&error=auth_link_expired&next=/account'), '/login?mode=signup&return_to=%2Fpricing');
+  assert.equal(loc('?return_to=/%252Fevil.example'), '/login?mode=signup&return_to=%2F%252Fevil.example');
+  assert.equal(loc('?return_to=/100%25'), '/login?mode=signup&return_to=%2F100%25');
+  assert.equal(loc('?return_to=/'), '/login?mode=signup&return_to=%2F');
+});
+test('PR-B R1: /login with a return_to but no mode stays on Sign in (only ?mode=signup opens Create account)', () => {
+  for (const return_to of ['/pricing', '/account', '/jobs/abc-123']) {
+    assert.equal(h1Text(renderPage({ return_to })), 'Sign in', return_to);
+    assert.equal(h1Text(renderPage({ return_to, error: 'auth_link_expired' })), 'Sign in', return_to);
+  }
+});
+test('PR-B R1s: /login?mode=signup keeps Create account when an error code is also present', () => {
+  for (const error of ['auth_link_expired', 'auth_signup_link_failed']) {
+    assert.equal(h1Text(renderPage({ mode: 'signup', error })), 'Create account', error);
+    assert.equal(h1Text(renderPage({ error })), 'Sign in', error);
+  }
 });

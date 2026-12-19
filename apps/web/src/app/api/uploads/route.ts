@@ -1,5 +1,4 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { randomUUID } from 'crypto';
 import * as Sentry from '@sentry/nextjs';
 import { presignPut } from '@/lib/r2';
 import { validateUpload, MAX_UPLOAD_BYTES } from '@/lib/upload';
@@ -11,6 +10,7 @@ import { enforceEntitlement, EntitlementError } from '@/lib/billing/entitlements
 import { checkMonthlyQuota } from '@/lib/billing/rate-limit';
 import { quotaRefusalBody } from '@/lib/jobs/create-link-job';
 import { BAD_ORIGIN, crossOriginRefusal } from '@/lib/same-origin';
+import { mintUploadJobId } from '@/lib/upload-job-id';
 
 // F72: checkUploadRate is a per-client limit only.
 const RATE_LIMIT_MSG = RATE_LIMITED_PER_CLIENT_MSG;
@@ -104,7 +104,9 @@ export async function POST(request: NextRequest) {
     // Key is under the {jobId}/ prefix — same as this job's loops — so the 24-hour
     // retention sweep (T33) + R2 lifecycle backstop delete the uploaded source
     // alongside the outputs (PRD §6.1: no user content beyond TTL).
-    const jobId = randomUUID();
+    // #895: the jobId is bound to THIS account (lib/upload-job-id.ts); POST /api/jobs refuses it
+    // from any other account with the same 400 as a malformed reference, before any DB read.
+    const jobId = mintUploadJobId(user.user_id);
     const key = `${jobId}/_input.${v.ext}`;
     const uploadUrl = await presignPut(key, v.contentType, size);
 

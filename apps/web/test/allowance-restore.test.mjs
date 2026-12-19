@@ -44,7 +44,8 @@ const dbStub = dataUrl(`
   };`);
 const entStub = dataUrl(`
   export const getEntitlementSnapshot = async () => { throw new Error('not used here'); };
-  export const isPeriodStale = () => false;`);
+  export const isPeriodStale = () => false;
+  export const longPeriodWindow = () => null;`);
 const rate = await import(
   dataUrl(
     toJs(read('src/lib/billing/rate-limit.ts'))

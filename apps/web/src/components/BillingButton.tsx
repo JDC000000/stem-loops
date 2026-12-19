@@ -43,6 +43,12 @@ export default function BillingButton({ label, endpoint, body, returnTo, primary
           setBusy(false);
           return;
         }
+        // Founding offer (29B): closed, sold out, or already used on this account.
+        if (j.code === 'FOUNDING_OFFER_CLOSED' && j.error) {
+          setError(j.error);
+          setBusy(false);
+          return;
+        }
       }
       if (!res.ok) throw new Error(String(res.status));
       const json = (await res.json()) as { checkout_url?: string; portal_url?: string };

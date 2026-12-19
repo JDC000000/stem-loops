@@ -216,6 +216,60 @@ export function isPeriodStale(periodEnd: string | null, now: number = Date.now()
   return Number.isFinite(end) && end <= now;
 }
 
+// ---------------------------------------------------------------------------
+// Monthly allowance inside a longer billing period (29B, founding offer: yearly
+// Pro). plans.monthly_job_quota is a MONTHLY allowance, but the webhook copies
+// the subscription period into entitlements.period_start/period_end, and for a
+// yearly subscription that period is a year. So a period much longer than a
+// month is metered in whole-month windows counted from period_start:
+// [start, start + 1 month), [start + 1 month, start + 2 months), ... The plan's
+// end (period_end, which effectivePlanCode reads) never moves.
+//
+// "Much longer" is period_end > period_start + 1 month + 7 days. A monthly
+// Stripe period is at most 3 days longer than period_start + 1 month (a
+// 31st-day anchor: 28 Feb -> 31 Mar), and a Free row is exactly one calendar
+// month, so no monthly or Free row is ever a long period: their behaviour is
+// unchanged. Month arithmetic is UTC with the day clamped to the month's last
+// day, exactly like Postgres `(ts AT TIME ZONE 'UTC') + interval 'n months'`,
+// which rollPeriodIfStale() (rate-limit.ts) uses for the roll itself.
+//
+// account-usage.ts carries a copy of addMonthsUTC / longPeriodWindow (it must
+// stay import-free); a test asserts the two copies are the same text.
+// ---------------------------------------------------------------------------
+
+export const LONG_PERIOD_SLACK_MS = 7 * 24 * 3600 * 1000;
+
+/** `t` plus `n` calendar months in UTC, the day clamped to the target month's last day. */
+export function addMonthsUTC(t: number, n: number): number {
+  const d = new Date(t);
+  const y = d.getUTCFullYear();
+  const m = d.getUTCMonth() + n;
+  const lastDay = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
+  return Date.UTC(y, m, Math.min(d.getUTCDate(), lastDay), d.getUTCHours(), d.getUTCMinutes(), d.getUTCSeconds(), d.getUTCMilliseconds());
+}
+
+/** The monthly allowance window that holds `now`, for a CURRENT period longer than a month;
+ *  null for every other row (monthly, Free, ended, missing or unparseable), whose allowance
+ *  window is the stored period itself. `rolled` is true when `now` is past the stored window
+ *  (period_start + 1 month <= now): the stored jobs_used belongs to an earlier window and
+ *  rollPeriodIfStale() resets it, in the jobs-insert tx, downstream of every gate. `start` is
+ *  the window start the roll writes; `end` is when that window's allowance resets. */
+export function longPeriodWindow(
+  periodStart: string | Date | null | undefined,
+  periodEnd: string | Date | null | undefined,
+  now: number = Date.now(),
+): { start: number; end: number; rolled: boolean } | null {
+  const start = periodStart == null ? NaN : new Date(periodStart).getTime();
+  const end = periodEnd == null ? NaN : new Date(periodEnd).getTime();
+  if (!Number.isFinite(start) || !Number.isFinite(end) || !(end > now)) return null;
+  if (!(end > addMonthsUTC(start, 1) + LONG_PERIOD_SLACK_MS)) return null;
+  let k = 0;
+  while (k < 1200 && addMonthsUTC(start, k + 1) <= now) k++;
+  const s = addMonthsUTC(start, k);
+  const windowEnd = end > addMonthsUTC(s, 1) + LONG_PERIOD_SLACK_MS ? addMonthsUTC(s, 1) : end;
+  return { start: s, end: windowEnd, rolled: k > 0 };
+}
+
 /** Which plan the user is ENTITLED to right now, as opposed to what the
  *  entitlements row says. The row is only ever written upward by the webhook,
  *  so it is not trusted on its own:
@@ -380,6 +434,8 @@ export async function enforceEntitlement(
         if (!snap.services.includes(service)) {
           throw new EntitlementError('ENTITLEMENT_UNAVAILABLE', 'service not in plan');
         }
+        // A yearly period's monthly window has ended: the roll resets jobs_used (longPeriodWindow).
+        if (longPeriodWindow(snap.period_start, snap.period_end)?.rolled) return { allowed: true, snapshot: snap };
         if (snap.jobs_used < snap.jobs_quota) return { allowed: true, snapshot: snap };
         throw new EntitlementError('ENTITLEMENT_UNAVAILABLE', 'quota exhausted');
       }
@@ -397,6 +453,8 @@ export async function enforceEntitlement(
     case 'start_job_upload': {
       // Upload: Pro/Studio = unlimited; Free = credit-based.
       if (snap.plan_code === 'pro' || snap.plan_code === 'studio') {
+        // A yearly period's monthly window has ended: the roll resets jobs_used (longPeriodWindow).
+        if (longPeriodWindow(snap.period_start, snap.period_end)?.rolled) return { allowed: true, snapshot: snap };
         if (snap.jobs_used < snap.jobs_quota) return { allowed: true, snapshot: snap };
         throw new EntitlementError('ENTITLEMENT_UNAVAILABLE', 'quota exhausted');
       }
@@ -413,6 +471,9 @@ export async function enforceEntitlement(
         // which has ended, and because the period roller runs downstream of
         // here the refusal can never clear itself. See isPeriodStale().
         if (isPeriodStale(snap.period_end)) return { allowed: true, snapshot: snap };
+        // Same escape for an ended monthly window of a longer period: a cancelled yearly Pro
+        // row drops to plan 'free' but keeps its yearly period (checkMonthlyQuota agrees).
+        if (longPeriodWindow(snap.period_start, snap.period_end)?.rolled) return { allowed: true, snapshot: snap };
         if (snap.jobs_used < snap.jobs_quota) return { allowed: true, snapshot: snap };
         // The message, not just the code: /api/jobs returns it verbatim and the
         // landing form renders `json.message`, so a bare code would reach the

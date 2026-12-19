@@ -41,6 +41,7 @@ import { webhookDb as db } from '@/lib/db';
 import { invalidateEntitlement } from '@/lib/billing/entitlements';
 import { computeProRataClawback } from '@/lib/billing/prorata';
 import { ipHashKey } from '@/lib/secret-env';
+import { FOUNDING_INSERT_SQL } from '@/lib/billing/founding-offer';
 import {
   sendPaymentFailed,
   sendPlanEnded,
@@ -769,6 +770,31 @@ async function closeOrphanSubscription(
   }
 }
 
+/** Founding offer (29B): count one founding sale per subscription. Stripe
+ *  retries the event, so the insert is a no-op the second time (UNIQUE
+ *  (provider, provider_subscription_id)). Before Jon applies migration 049 the
+ *  table does not exist (42P01): alert and answer 200, because the plan itself
+ *  is granted by the customer.subscription.* events and a retry cannot create
+ *  the table. Any other failure throws: 500, Stripe retries. */
+async function recordFoundingRedemption(
+  providerName: string,
+  userId: string,
+  providerSubscriptionId: string,
+  couponId: string,
+): Promise<void> {
+  try {
+    await db.query(FOUNDING_INSERT_SQL, [userId, providerName, providerSubscriptionId, couponId]);
+  } catch (err) {
+    if ((err as { code?: unknown } | null)?.code === '42P01') {
+      alertBilling('Founding redemption not recorded: founding_redemptions missing (migration 049 not applied)', {
+        subscription: providerSubscriptionId,
+      });
+      return;
+    }
+    throw err;
+  }
+}
+
 async function handleBillingEvent(
   evt: BillingEvent,
   providerName: 'stripe' | 'paddle',
@@ -1352,7 +1378,12 @@ async function handleBillingEvent(
         customerId: evt.providerCustomerId,
         subscriptionId: evt.providerSubscriptionId,
       });
-      if (uid && !(await userAccountGone(uid))) return;
+      if (uid && !(await userAccountGone(uid))) {
+        if (evt.foundingCouponId) {
+          await recordFoundingRedemption(providerName, uid, evt.providerSubscriptionId, evt.foundingCouponId);
+        }
+        return;
+      }
       await closeOrphanSubscription(providerName, evt.providerSubscriptionId, {
         trigger: 'checkout_session_completed',
         userId: uid || null,

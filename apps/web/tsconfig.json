@@ -1,6 +1,10 @@
 {
   "compilerOptions": {
-    "lib": ["dom", "dom.iterable", "esnext"],
+    "lib": [
+      "dom",
+      "dom.iterable",
+      "esnext"
+    ],
     "allowJs": true,
     "skipLibCheck": true,
     "strict": true,
@@ -11,7 +15,6 @@
     "moduleResolution": "bundler",
     "resolveJsonModule": true,
     "isolatedModules": true,
-    "allowImportingTsExtensions": true,
     "jsx": "preserve",
     "incremental": true,
     "plugins": [
@@ -20,11 +23,24 @@
       }
     ],
     "paths": {
-      "@/*": ["./src/*"],
-      "@stem-loops/types": ["../../packages/types/src/index.ts"]
-    }
+      "@/*": [
+        "./src/*"
+      ],
+      "@stem-loops/types": [
+        "../../packages/types/src/index.ts"
+      ]
+    },
+    "target": "ES2017"
   },
-  "include": ["next-env.d.ts", "**/*.ts", "**/*.tsx", ".next/types/**/*.ts"],
+  "include": [
+    "next-env.d.ts",
+    "**/*.ts",
+    "**/*.tsx",
+    ".next/types/**/*.ts"
+  ],
   "comment_exclude": "SubmitForm is the YouTube-link form (parked post-launch) and imports contract exports that no longer exist; excluded so the file-upload MVP builds. JobProgress/LoopCard/LoopResults/zipLoops are WIRED into the upload results/progress pages.",
-  "exclude": ["node_modules", "src/components/SubmitForm.tsx"]
+  "exclude": [
+    "node_modules",
+    "src/components/SubmitForm.tsx"
+  ]
 }

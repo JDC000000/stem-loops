@@ -47,7 +47,8 @@ export const dynamic = 'force-dynamic';
 // it stays, harmlessly, as a local guarantee for the player.
 export const viewport: Viewport = { viewportFit: 'cover' };
 
-export default async function JobPage({ params }: { params: { id: string } }) {
+export default async function JobPage(props: { params: Promise<{ id: string }> }) {
+  const params = await props.params;
   const user = await getUser();
   if (!user) {
     // DEMO SONGS PLAY SIGNED OUT (Slice 2a; DB-12a, Jon 2026-11-17: "should people play the

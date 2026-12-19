@@ -7,11 +7,11 @@ export type ApiResult<T> = { ok: true; data: T } | { ok: false; status: number }
 
 export async function serverGet<T>(path: string): Promise<ApiResult<T>> {
   try {
-    const h = headers();
+    const h = await headers();
     const host = h.get('x-forwarded-host') ?? h.get('host');
     if (!host) return { ok: false, status: 0 };
     const proto = h.get('x-forwarded-proto') ?? (host.startsWith('localhost') ? 'http' : 'https');
-    const cookie = cookies().toString();
+    const cookie = (await cookies()).toString();
     const res = await fetch(`${proto}://${host}${path}`, {
       headers: cookie ? { cookie } : {},
       cache: 'no-store',

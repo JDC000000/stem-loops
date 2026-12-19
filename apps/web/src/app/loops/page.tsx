@@ -39,11 +39,12 @@ export const dynamic = 'force-dynamic';
 
 const UUID_ONLY = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-export default async function LoopsPage({
-  searchParams,
-}: {
-  searchParams?: { job?: string | string[] };
-}) {
+export default async function LoopsPage(
+  props: {
+    searchParams?: Promise<{ job?: string | string[] }>;
+  }
+) {
+  const searchParams = await props.searchParams;
   const raw = Array.isArray(searchParams?.job) ? searchParams?.job[0] : searchParams?.job;
   const jobId = raw && UUID_ONLY.test(raw) ? jobIdFrom(raw) : null;
 

@@ -273,7 +273,9 @@ test('the heading is focused with focus() and no options (default scroll behavio
 // ── PR-B: the same switch, reached through the REAL app/login/page.tsx with ?mode= ──────────────
 // /login?mode=signup starts on Create account; the switch still works both ways from either start,
 // the heading takes focus only after a press (never on load), and a refused return_to stays refused.
-const mountPage = (dom, searchParams) => dom.mount(React.createElement(Page, { searchParams }));
+// Next 15: the page is an async Server Component (it awaits its searchParams Promise); resolve it
+// the way Next does, then mount the element it returns.
+const mountPage = async (dom, searchParams) => dom.mount(await Page({ searchParams: Promise.resolve(searchParams) }));
 
 for (const [start, searchParams, first, second] of [
   ['mode=signup', { mode: 'signup' }, ['Already have an account? Sign in', 'Sign in'], ['New here? Create account', 'Create account']],

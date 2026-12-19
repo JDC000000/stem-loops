@@ -157,27 +157,62 @@ SELECT j.id
 # sweep reports at most its LIMIT job keys plus "<select>" / "<commit>", so a map holds at most
 # LIMIT x (sweeps per REPORT_EVERY_SECONDS) + 2 = 50 x 1440 + 2 = 72,002 keys at the 60 s
 # REAP_INTERVAL (+50 for the sweep at worker start). REPORTED_MAX_KEYS is only a backstop ABOVE
-# that bound (J-6 review B1). At the cap the oldest report is dropped; an evicted job that still
+# that bound (J-6 review B1; checked against the configured REAPER_INTERVAL_SECONDS at import,
+# see _check_report_cap). At the cap the oldest report is dropped; an evicted job that still
 # fails loses sort-last and is re-reported early, so with more failing jobs than the cap the
-# evicted jobs would refill every batch, cycle, flood Sentry and starve an older healthy owed
-# job. A test pins the cap above the expiry bound so normal operation never reaches it.
+# evicted jobs would refill every batch and starve an older healthy owed job (a memory bound).
+# Overflow (#902): expiry has the same shape below the cap. When a map is at its bound (as many
+# jobs keep failing as one report window re-reports), the keys that expire sort first again and
+# refill every batch, so an older healthy owed job is never retried. A sweep whose batch was
+# full and held no reported job left the sort-last group unread; a map whose every sweep was
+# like that for a whole REPORT_EVERY_SECONDS is over its bound (measured, not derived from the
+# interval: the consumer runs the reaper only between jobs, so sweeps can be further apart).
+# While it is over, nothing expires (every failing job keeps sorting last, so the next batch
+# reaches past them to the older owed jobs) and "<overflow>" is reported once per
+# REPORT_EVERY_SECONDS. The first batch that is short or holds a reported job ends it. A batch of
+# exactly LIMIT unreported jobs cannot tell whether one was left out, so it counts as full: near
+# the bound the pause can start a sweep early, which only delays expiry by that sweep.
+# While over the bound, a reported job that heals waits for the end of the pause (its key does
+# not expire), so it can be retried up to (N - bound) / LIMIT sweeps later than before (#995).
 REPORT_EVERY_SECONDS = 24 * 3600
 REPORTED_MAX_KEYS = 100_000
 _clock: Callable[[], float] = time.monotonic  # injectable: tests replace it
 _SELECT_KEY = "<select>"
 _COMMIT_KEY = "<commit>"
-_allowance_retry_reported: dict[str, float] = {}
-_refund_retry_reported: dict[str, float] = {}
+_OVERFLOW_KEY = "<overflow>"
 
 
-def _prune_reported(reported: dict[str, float], now: float) -> None:
-    """Drop keys whose last report is REPORT_EVERY_SECONDS old (they count as unreported)."""
+class _ReportMap(dict[str, float]):
+    """key -> _clock() time of its last report. `saturated_since` is the start of the current
+    run of sweeps whose batch was full of unreported jobs (None: the last batch had room)."""
+
+    saturated_since: float | None = None
+
+
+class RetryReportOverflow(Exception):
+    """#902: more jobs keep failing than one report window re-reports (sent to Sentry)."""
+
+
+_allowance_retry_reported = _ReportMap()
+_refund_retry_reported = _ReportMap()
+
+
+def _over_bound(reported: _ReportMap, now: float) -> bool:
+    since = reported.saturated_since
+    return since is not None and now - since >= REPORT_EVERY_SECONDS
+
+
+def _prune_reported(reported: _ReportMap, now: float) -> None:
+    """Drop keys whose last report is REPORT_EVERY_SECONDS old (they count as unreported),
+    unless the map is over its bound (#902): then every key keeps sorting last."""
+    if _over_bound(reported, now):
+        return
     for key in [k for k, at in reported.items() if now - at >= REPORT_EVERY_SECONDS]:
         del reported[key]
 
 
 def _report_once(
-    reported: dict[str, float], event: str, key: str, job_id: str | None, exc: Exception
+    reported: _ReportMap, event: str, key: str, job_id: str | None, exc: Exception
 ) -> None:
     now = _clock()
     at = reported.get(key)
@@ -191,18 +226,63 @@ def _report_once(
     sentry_sdk.capture_exception(exc)
 
 
-def _recently_reported(reported: dict[str, float]) -> list[str]:
-    """Prune expired keys and return the rest, sorted, for the SELECT's `reported` param."""
-    _prune_reported(reported, _clock())
+def _recently_reported(
+    reported: _ReportMap, report: Callable[[str, str | None, Exception], None] | None = None
+) -> list[str]:
+    """Prune expired keys and return the rest, sorted, for the SELECT's `reported` param.
+    Over the bound (#902) nothing is pruned and "<overflow>" is reported through `report`."""
+    now = _clock()
+    if report is not None and _over_bound(reported, now):
+        report(
+            _OVERFLOW_KEY,
+            None,
+            RetryReportOverflow(
+                f"{len(reported)} reported keys: every batch was full of unreported jobs for "
+                f"{REPORT_EVERY_SECONDS} s; expiry paused so older owed jobs are still retried"
+            ),
+        )
+    _prune_reported(reported, now)
     return sorted(reported)
 
 
-def _forget_after_good_select(reported: dict[str, float], ids: list[str], limit: int) -> None:
+def _forget_after_good_select(reported: _ReportMap, ids: list[str], limit: int) -> None:
     reported.pop(_SELECT_KEY, None)
+    if len(ids) < limit or any(i in reported for i in ids):
+        reported.saturated_since = None  # the batch reached every unreported candidate
+    elif reported.saturated_since is None:
+        reported.saturated_since = _clock()
     if len(ids) < limit:
         keep = {*ids, _COMMIT_KEY}
         for key in [k for k in reported if k not in keep]:
             del reported[key]
+
+
+def _check_report_cap(interval_text: str) -> bool:
+    """#902: REPORTED_MAX_KEYS must sit above the most keys expiry alone lets a map hold at the
+    configured REAPER_INTERVAL_SECONDS (LIMIT x (sweeps per REPORT_EVERY_SECONDS + 1) + 2), or
+    eviction undoes sort-last below the overflow bound. Never raises: a value that breaks it
+    (below 44 s, not a positive integer) is logged once at import, and the worker runs on with
+    the cap as its memory bound (the overflow pause above still stops expiry starving a job)."""
+    limit = max(REFUND_RETRY_LIMIT, ALLOWANCE_RETRY_LIMIT)
+    try:
+        interval = int(interval_text)
+    except (TypeError, ValueError):
+        interval = 0
+    bound = limit * (-(-REPORT_EVERY_SECONDS // interval) + 1) + 2 if interval > 0 else None
+    if bound is not None and bound < REPORTED_MAX_KEYS:
+        return True
+    log_structured(
+        "ERROR",
+        "reaper_report_cap_below_bound",
+        interval=interval_text,
+        bound=bound,
+        cap=REPORTED_MAX_KEYS,
+    )
+    return False
+
+
+# The consumer reads the same variable with the same default (consumer.REAP_INTERVAL).
+_check_report_cap(os.environ.get("REAPER_INTERVAL_SECONDS", "60"))
 
 
 def _report_allowance_retry_error_once(key: str, job_id: str | None, exc: Exception) -> None:
@@ -263,7 +343,9 @@ async def _retry_failed_refunds(conn: psycopg.AsyncConnection) -> tuple[int, int
                     "never_refunded_codes": list(NEVER_REFUNDED_CODES),
                     "provider": REFUND_PROVIDER,
                     "limit": REFUND_RETRY_LIMIT,
-                    "reported": _recently_reported(_refund_retry_reported),
+                    "reported": _recently_reported(
+                        _refund_retry_reported, _report_refund_retry_error_once
+                    ),
                 },
             )
         ).fetchall()
@@ -307,7 +389,9 @@ async def _retry_failed_restores(conn: psycopg.AsyncConnection) -> tuple[int, in
                     "our_fault_codes": list(OUR_FAULT_CODES),
                     "never_refunded_codes": list(NEVER_REFUNDED_CODES),
                     "limit": ALLOWANCE_RETRY_LIMIT,
-                    "reported": _recently_reported(_allowance_retry_reported),
+                    "reported": _recently_reported(
+                        _allowance_retry_reported, _report_allowance_retry_error_once
+                    ),
                 },
             )
         ).fetchall()

@@ -680,7 +680,7 @@ _WINDOW_S = 7 * 24 * 3600
 
 @pytest.fixture(autouse=True)
 def _fresh_report_state(monkeypatch):
-    monkeypatch.setattr(reaper, "_allowance_retry_reported", {})
+    monkeypatch.setattr(reaper, "_allowance_retry_reported", reaper._ReportMap())
 
 
 def test_699_a_restore_lost_in_both_fail_job_transactions_is_retried_by_the_reaper_once(

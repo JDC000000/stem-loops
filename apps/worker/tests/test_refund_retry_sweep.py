@@ -100,7 +100,7 @@ def clock(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def refund_reported(monkeypatch):
-    reported: dict[str, float] = {}
+    reported = reaper._ReportMap()
     monkeypatch.setattr(reaper, "_refund_retry_reported", reported)
     return reported
 
@@ -581,7 +581,7 @@ def test_cancellation_is_never_swallowed(monkeypatch, captured, where):
 
 @pytest.fixture
 def fresh_reported(monkeypatch):
-    reported: dict[str, float] = {}
+    reported = reaper._ReportMap()
     monkeypatch.setattr(reaper, "_allowance_retry_reported", reported)
     return reported
 
@@ -915,7 +915,7 @@ def _sweep_kind(monkeypatch, kind, *bad):
         return None
 
     _patch_restore(monkeypatch, restore)
-    reported: dict[str, float] = {}
+    reported = reaper._ReportMap()
     monkeypatch.setattr(reaper, "_allowance_retry_reported", reported)
     return reaper._retry_failed_restores, reported
 
@@ -1001,9 +1001,12 @@ def test_j6_an_expired_report_is_pruned_and_no_longer_sorts_last(
         monkeypatch.setattr(reaper, "ALLOWANCE_RETRY_LIMIT", 1)
     asyncio.run(sweep(_Conn(["a"])))  # full batch: never pruned by the candidate rule
     clock.now += DAY - 1
-    conn = _Conn(["x"])
+    # #902: this full batch holds the reported "a", so the sort-last group was reached and the
+    # map is not over its bound (see test_902_* for a day of batches with no room)
+    conn = _Conn(["a"])
     asyncio.run(sweep(conn))
     assert conn.selects[0][1]["reported"] == ["a"] and reported.keys() == {"a"}
+    assert reported.saturated_since is None
     clock.now += 1
     conn = _Conn(["x"])
     asyncio.run(sweep(conn))
@@ -1038,7 +1041,7 @@ def test_j6_the_map_never_holds_more_than_the_cap_and_drops_the_oldest(
 
 def test_j6_the_two_sweeps_throttle_separately(monkeypatch, captured, clock):
     _refund_raising_for(monkeypatch, "a")
-    monkeypatch.setattr(reaper, "_allowance_retry_reported", {})
+    monkeypatch.setattr(reaper, "_allowance_retry_reported", reaper._ReportMap())
     reaper._report_refund_retry_error_once("a", "a", Boom("refund"))
     reaper._report_allowance_retry_error_once("a", "a", Boom("allowance"))
     assert [str(e) for e in captured] == ["refund", "allowance"]
@@ -1110,7 +1113,7 @@ def test_j6_review_b1_with_more_failing_jobs_than_the_old_cap_a_healthy_job_is_s
             return "allowance"
 
         _patch_restore(monkeypatch, restore)
-        reported = {}
+        reported = reaper._ReportMap()
         monkeypatch.setattr(reaper, "_allowance_retry_reported", reported)
         sweep, limit = reaper._retry_failed_restores, reaper.ALLOWANCE_RETRY_LIMIT
     assert limit == 50
@@ -1165,3 +1168,239 @@ def test_j6_review_b1_a_throttled_hit_does_not_scan_the_map(captured, clock):
     reaper._report_refund_retry_error_once("a", "a", Boom("a"))  # throttled
     assert captured == [] and reported.keys() == {"old", "a"}
     assert reaper._recently_reported(reported) == ["a"]
+
+
+# --- #902: past its bound, expiry must not starve an older owed job ---
+
+
+def _ordered_sweep(monkeypatch, kind, pool, served, clock):
+    """Both sweeps over an _OrderedConn pool: every id but "healthy" raises; the healthy one is
+    refunded / restored and leaves the pool. Returns (sweep, reported map, limit)."""
+
+    async def work(job_id):
+        if job_id != "healthy":
+            raise Boom(job_id)
+        served.append(clock.now)
+        pool.remove("healthy")
+
+    if kind == "refund":
+
+        async def refund(c, job_id):
+            await work(job_id)
+            return True
+
+        _patch(monkeypatch, refund)
+        return reaper._retry_failed_refunds, reaper._refund_retry_reported, 50
+
+    async def restore(c, job_id):
+        await work(job_id)
+        return "allowance"
+
+    _patch_restore(monkeypatch, restore)
+    reported = reaper._ReportMap()
+    monkeypatch.setattr(reaper, "_allowance_retry_reported", reported)
+    return reaper._retry_failed_restores, reported, 50
+
+
+@pytest.mark.parametrize("gap", [60, 90])  # 90: sweeps further apart than the window assumes
+@pytest.mark.parametrize("extra", [-50, -1, 0, 1, 3 * 350])  # failing jobs: the bound + extra
+@pytest.mark.parametrize("kind", ["refund", "allowance"])
+def test_902_scaled_down_repro_at_the_bound_the_older_healthy_job_is_still_retried(
+    monkeypatch, captured, capsys, clock, kind, extra, gap
+):
+    """#902 (Fable R2 N1), scaled down: a report window of 10 minutes, LIMIT 50, so the bound is
+    50 x (sweeps per window) keys (500 at a sweep a minute, 350 at one per 90 s). N failing
+    jobs plus one healthy owed job OLDER than all of them. Before #902, N failing jobs starved
+    the healthy job forever (their expired keys refilled every batch). Now it is retried at the
+    sweep where every failing job has been reported once, exactly as below the bound."""
+    window = 600
+    monkeypatch.setattr(reaper, "REPORT_EVERY_SECONDS", window)
+    limit = 50
+    bound = limit * -(-window // gap)
+    n_failing = bound + extra
+    failing = [f"f{i:05d}" for i in range(n_failing)]
+    pool = [*failing, "healthy"]
+    served: list[float] = []
+    sweep, reported, limit = _ordered_sweep(monkeypatch, kind, pool, served, clock)
+
+    reports: dict[str, list[float]] = {}
+    start = clock.now
+
+    async def run(sweeps: int):
+        for _ in range(sweeps):
+            before = len(captured)
+            await sweep(_OrderedConn(pool))
+            for exc in captured[before:]:
+                key = "<overflow>" if isinstance(exc, reaper.RetryReportOverflow) else str(exc)
+                reports.setdefault(key, []).append(clock.now)
+            clock.now += gap
+
+    asyncio.run(run(n_failing // limit + 3 * -(-window // gap) + 5))
+
+    assert served == [start + gap * (n_failing // limit)]  # retried once, then gone
+    assert set(reports) - {"<overflow>"} == set(failing)
+    overflow_events = [e["event"] for e in _events(capsys) if "every batch was full" in e["detail"]]
+    assert overflow_events == [f"reaper_{kind}_retry_error"] * len(reports.get("<overflow>", []))
+    for key, times in reports.items():
+        assert all(b - a >= window for a, b in zip(times, times[1:], strict=False)), key
+    if n_failing <= bound - limit:
+        assert "<overflow>" not in reports  # below the bound nothing changes
+    elif n_failing < bound:
+        # a last batch of exactly LIMIT unreported jobs (49 failing + the healthy one) cannot
+        # tell that nothing was left out: the pause starts once, one sweep early, harmlessly
+        assert reports["<overflow>"] == [start + gap * -(-window // gap)]
+    else:
+        # the first sweep after a whole window of full, unreported batches
+        assert reports["<overflow>"][0] == start + gap * -(-window // gap)
+
+
+def test_902_over_the_bound_nothing_expires_and_overflow_is_reported_once_a_window(
+    captured, capsys, clock
+):
+    reported = reaper._refund_retry_reported
+    reported.update({"old": clock.now - DAY, "a": clock.now - 1})
+    reported.saturated_since = clock.now - DAY  # a whole day of full, unreported batches
+    sent: list[tuple] = []
+
+    def report(key, job_id, exc):
+        sent.append((key, job_id, type(exc).__name__))
+        reaper._report_refund_retry_error_once(key, job_id, exc)
+
+    capsys.readouterr()
+    assert reaper._recently_reported(reported, report) == ["<overflow>", "a", "old"]
+    assert sent == [("<overflow>", None, "RetryReportOverflow")]
+    assert len(captured) == 1 and isinstance(captured[0], reaper.RetryReportOverflow)
+    assert "every batch was full of unreported jobs" in str(captured[0])
+    events = _events(capsys)
+    assert [e["event"] for e in events] == ["reaper_refund_retry_error"]
+    # a real report of another key while over: still nothing expires
+    reaper._report_refund_retry_error_once("b", "b", Boom("b"))
+    assert reported.keys() == {"<overflow>", "a", "old", "b"}
+    # later in the same window: no second <overflow>
+    clock.now += DAY - 1
+    assert "old" in reaper._recently_reported(reported, report)
+    assert len(captured) == 2 and len(sent) == 2  # the call was throttled by the key
+    # one window after the first: reported again
+    clock.now += 1
+    reaper._recently_reported(reported, report)
+    assert len(captured) == 3 and isinstance(captured[2], reaper.RetryReportOverflow)
+
+
+def test_902_just_under_a_window_of_full_batches_still_expires(captured, clock):
+    reported = reaper._refund_retry_reported
+    reported.update({"old": clock.now - DAY})
+    reported.saturated_since = clock.now - DAY + 0.001
+    sent: list = []
+    assert reaper._recently_reported(reported, lambda *a: sent.append(a)) == []
+    assert sent == [] and captured == []
+
+
+def test_902_the_sweep_start_alone_reports_no_overflow_without_a_reporter(captured, clock):
+    reported = reaper._refund_retry_reported
+    reported.update({"old": clock.now - DAY})
+    reported.saturated_since = clock.now - DAY
+    assert reaper._recently_reported(reported) == ["old"]
+    assert captured == []
+
+
+@pytest.mark.parametrize(
+    "ids, held, expected",
+    [
+        (["x", "y"], set(), "now"),  # full batch, nothing reported in it: starts the run
+        (["x", "r"], {"r"}, None),  # full batch that reached a reported job: room
+        (["x"], set(), None),  # short batch: room
+        (["r"], {"r"}, None),  # short batch of a reported job
+    ],
+)
+def test_902_the_batch_decides_whether_the_map_is_saturated(clock, ids, held, expected):
+    reported = reaper._ReportMap({k: clock.now for k in held})
+    reported.saturated_since = None
+    reaper._forget_after_good_select(reported, ids, 2)
+    assert reported.saturated_since == (clock.now if expected == "now" else None)
+    # a run that already started keeps its start (or ends), never restarts
+    reported.saturated_since = 5.0
+    reported.update({k: clock.now for k in held})
+    clock.now += 60
+    reaper._forget_after_good_select(reported, ids, 2)
+    assert reported.saturated_since == (5.0 if expected == "now" else None)
+
+
+def test_902_the_two_sweeps_track_their_bound_separately(monkeypatch, captured, clock):
+    monkeypatch.setattr(reaper, "_allowance_retry_reported", reaper._ReportMap())
+    reaper._forget_after_good_select(reaper._refund_retry_reported, ["x"], 1)
+    assert reaper._refund_retry_reported.saturated_since == clock.now
+    assert reaper._allowance_retry_reported.saturated_since is None
+    assert reaper._ReportMap().saturated_since is None
+
+
+@pytest.mark.parametrize(
+    "interval, ok, bound",
+    [
+        ("60", True, None),  # production default: 50 x 1441 + 2 = 72,052
+        ("44", True, None),  # 50 x 1965 + 2 = 98,252
+        ("43", False, 100_552),  # 50 x 2011 + 2: above the 100,000 cap
+        ("1", False, 4_320_052),
+        ("0", False, None),  # a sweep every loop: no bound at all
+        ("-5", False, None),
+        ("abc", False, None),
+        ("", False, None),
+        ("1e3", False, None),  # not an int: consumer.REAP_INTERVAL refuses it too
+        ("60.0", False, None),
+        ("inf", False, None),
+        (" 60 ", True, None),  # int() strips whitespace, like consumer.REAP_INTERVAL
+    ],
+)
+def test_902_the_cap_is_checked_against_the_configured_interval(capsys, interval, ok, bound):
+    capsys.readouterr()
+    assert reaper._check_report_cap(interval) is ok
+    events = _events(capsys)
+    if ok:
+        assert events == []
+    else:
+        assert [e["event"] for e in events] == ["reaper_report_cap_below_bound"]
+        assert [e["level"] for e in events] == ["ERROR"]
+        assert json.loads(events[0]["detail"]) == {
+            "interval": interval,
+            "bound": bound,
+            "cap": 100_000,
+        }
+
+
+def test_902_a_bound_equal_to_the_cap_is_refused(monkeypatch, capsys):
+    monkeypatch.setattr(reaper, "REPORTED_MAX_KEYS", 72_052)  # the bound at 60 s
+    assert reaper._check_report_cap("60") is False
+    monkeypatch.setattr(reaper, "REPORTED_MAX_KEYS", 72_053)
+    assert reaper._check_report_cap("60") is True
+
+
+@pytest.mark.parametrize("interval, logged", [("43", True), ("60", False), (None, False)])
+def test_902_the_import_checks_the_env_override_and_never_crashes(interval, logged):
+    """REAPER_INTERVAL_SECONDS is read at import, like consumer.REAP_INTERVAL (same variable,
+    same default). A value that breaks the cap is one clear log line; the module still loads."""
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    from worker import consumer
+
+    env = {k: v for k, v in os.environ.items() if k != "REAPER_INTERVAL_SECONDS"}
+    if interval is not None:
+        env["REAPER_INTERVAL_SECONDS"] = interval
+    src_dir = Path(reaper.__file__).resolve().parents[1]
+    env["PYTHONPATH"] = str(src_dir)
+    out = subprocess.run(
+        [sys.executable, "-c", "import worker.reaper as r; print(r.REPORTED_MAX_KEYS)"],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert out.returncode == 0, out.stderr
+    assert out.stdout.strip() == "100000"
+    assert ("reaper_report_cap_below_bound" in out.stderr) is logged
+    reaper_src = inspect.getsource(reaper)
+    consumer_src = inspect.getsource(consumer)
+    read = 'os.environ.get("REAPER_INTERVAL_SECONDS", "60")'
+    assert f"_check_report_cap({read})" in reaper_src and read in consumer_src

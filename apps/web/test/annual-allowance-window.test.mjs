@@ -110,6 +110,10 @@ test('longPeriodWindow: a yearly period is metered in whole months from period_s
   // The last month: the window ends at the plan's end.
   assert.deepEqual(W('2027-11-30T07:00:00Z', E, at('2027-12-10T00:00:00Z')), null, 'one month left: the period itself');
   assert.deepEqual(W(S, E, at('2027-12-10T00:00:00Z')), { start: at('2027-11-30T07:00:00Z'), end: at(E), rolled: true });
+  // A start that drifted to the 28th (31 Jan -> 28 Feb -> 28 Mar ...): the last window runs to the
+  // plan's end (31 Jan), not to start + 1 month (28 Jan), so no 3-day extra window is opened.
+  assert.deepEqual(W('2027-10-28T07:00:00Z', '2028-01-31T07:00:00Z', at('2027-12-30T00:00:00Z')),
+    { start: at('2027-12-28T07:00:00Z'), end: at('2028-01-31T07:00:00Z'), rolled: true });
 });
 
 // --- the gates (Fable R1 rows) ---------------------------------------------------------------

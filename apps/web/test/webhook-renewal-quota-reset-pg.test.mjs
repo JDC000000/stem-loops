@@ -686,7 +686,7 @@ async function rollAnnual(uid, { plan = 'pro', used = 50, start, end, tz = null 
 const { addMonthsUTC, longPeriodWindow } = await import('../src/lib/account-usage.ts');
 
 T('PG 29B: yearly Pro 65 days in, 50 used -> 0 used, period_start moved exactly 2 months, period_end unchanged', async () => {
-  for (const tz of [null, 'America/Vancouver', 'Pacific/Auckland']) {
+  for (const tz of [null, 'America/Vancouver', 'Pacific/Auckland', 'Europe/London']) {
     const uid = await newUser();
     const { before: b, after: a } = await rollAnnual(uid, { start: `now() - interval '65 days'`, end: `now() + interval '300 days'`, tz });
     assert.equal(a.jobs_used, 0, `${tz}: reset`);
@@ -697,6 +697,17 @@ T('PG 29B: yearly Pro 65 days in, 50 used -> 0 used, period_start moved exactly 
     const w = longPeriodWindow(b.period_start, b.period_end, b.now.getTime());
     assert.deepEqual([w.rolled, w.start], [true, a.period_start.getTime()], `${tz}: JS window = SQL roll`);
   }
+});
+
+T('PG 29B: the window boundary instant is already the next window (period_start + 1 month = now rolls)', async () => {
+  // start = now - 1 month in UTC; start + 1 month = now exactly unless the day clamps (29th-31st),
+  // where it is a few days earlier. Either way the row rolls by one month.
+  const uid = await newUser();
+  const { before: b, after: a } = await rollAnnual(uid, {
+    start: `((now() AT TIME ZONE 'UTC') - interval '1 month') AT TIME ZONE 'UTC'`, end: `now() + interval '330 days'` });
+  assert.equal(a.jobs_used, 0);
+  assert.equal(a.period_start.getTime(), addMonthsUTC(b.period_start.getTime(), 1));
+  assert.ok(a.period_start.getTime() <= b.now.getTime());
 });
 
 T('PG 29B: yearly Pro inside its first month is left alone (count and period)', async () => {

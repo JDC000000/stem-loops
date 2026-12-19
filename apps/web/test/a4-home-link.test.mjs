@@ -582,9 +582,11 @@ test('/login: a different user signing in (not this round trip) or a sign-out cl
   }
 });
 
-// #934: SIGNED_OUT on /login runs the SAME full clear as the Sign out button (lib/forget-local-state.ts,
-// the real module through the harness), not just the saved link. An ordinary sign-in still drops only
-// the saved link: wiping in-flight marks there would defeat the double-start guard (pending-link.ts).
+// #934, #945: SIGNED_OUT on /login is an INVOLUNTARY sign-out (a dead session; the Sign out button
+// never reaches /login). It clears the account-linked state (lib/forget-local-state.ts, the real
+// module through the harness) and, since #945 (Jon 2026-12-14), keeps the device-only data: custom
+// part names and unsent buffered edits in every bucket. An ordinary sign-in still drops only the
+// saved link: wiping in-flight marks there would defeat the double-start guard (pending-link.ts).
 const ACCOUNT_LOCAL_934 = [
   [PENDING_LINK_KEY, JSON.stringify({ url: CANON, at: 1, nonce: 'a'.repeat(32) })],
   ['sl.linkStart:https://www.youtube.com/watch?v=aaaaaaaaaaa', '1700000000000'],
@@ -595,17 +597,23 @@ const ACCOUNT_LOCAL_934 = [
   ['sl.play.partNames.v1:job-a', '{"0":"Verse"}'],
   ['stem-loops-history', '[{"id":"x","at":1}]'],
   ['stem-loops-chord-edit-buffer', '[]'],
+  ['stem-loops-chord-edit-buffer:u1', '[{"x":1}]'],
 ];
+// #945: what an involuntary sign-out keeps (device-only), every edit bucket included.
+const DEVICE_ONLY_945 = ['sl.play.partNames.v1:job-a', 'stem-loops-chord-edit-buffer', 'stem-loops-chord-edit-buffer:u1'];
 const RESIDUE_934 = ['sl.linkStart:https://www.youtube.com/watch?v=aaaaaaaaaaa', 'sl.pendingLink.claim', 'sl.play.speed.v1.job-a', 'sl.play.transpose.v1.job-a', 'sl-last-opened', 'sl.play.partNames.v1:job-a', 'stem-loops-history', 'stem-loops-chord-edit-buffer'];
 const MIXER_934 = [['sl.play.mixer.v1.job-a', '{}'], ['sl.play.mixer.v1.job-b', '{}']];
 
-test('/login (#934): a SIGNED_OUT event runs the full sign-out clear: saved link, residue, per-song settings, history, mixer memory', async () => {
+test('/login (#934, #945): a SIGNED_OUT event clears saved link, residue, per-song settings, history, mixer memory; keeps part names and unsent edits; tells the other tabs', async () => {
   const { React: R, Form } = await loadLoginFormComponent();
   let cb = null;
   globalThis.__loginStub = { onAuth: (f) => { cb = f; } };
   try {
     for (const props of [{}, { returnTo: '/account' }, { returnTo: pendingReturnTo(N1) }]) {
       await withDom(async (dom) => {
+        // #945: record the broadcast to the other tabs (happy-dom has no BroadcastChannel of its own).
+        const posts = [];
+        dom.window.BroadcastChannel = class { constructor(name) { this.name = name; } postMessage(m) { posts.push([this.name, m]); } close() {} };
         for (const [k, v] of ACCOUNT_LOCAL_934) dom.window.localStorage.setItem(k, v);
         dom.window.localStorage.setItem('sl.theme', 'dark');
         // The remembered address (lib/auth/remembered-email.ts) goes on SIGNED_OUT too.
@@ -622,8 +630,11 @@ test('/login (#934): a SIGNED_OUT event runs the full sign-out clear: saved link
           await dom.act(() => cb(ev, null));
           assert.deepEqual([left(dom.window.localStorage), left(dom.window.sessionStorage)], before, `${JSON.stringify(props)}: ${ev} changed local storage`);
         }
+        assert.deepEqual(posts, [], 'a non-sign-out event told the other tabs');
         await dom.act(() => cb('SIGNED_OUT', null));
-        assert.deepEqual(left(dom.window.localStorage), ['sl.theme'], `${JSON.stringify(props)}: localStorage after SIGNED_OUT`);
+        assert.deepEqual(left(dom.window.localStorage), [...DEVICE_ONLY_945, 'sl.theme'].sort(), `${JSON.stringify(props)}: localStorage after SIGNED_OUT`);
+        for (const k of DEVICE_ONLY_945) assert.equal(dom.window.localStorage.getItem(k), ACCOUNT_LOCAL_934.find(([n]) => n === k)[1], `${k} changed`);
+        assert.deepEqual(posts, [['sl.signOut.v1', 'clear-mixer-memory']], 'the other tabs were not told');
         assert.deepEqual(left(dom.window.sessionStorage), ['sl.other'], `${JSON.stringify(props)}: the mixer memory survived SIGNED_OUT`);
       });
     }
@@ -651,11 +662,11 @@ test('/login (#934): an ordinary SIGNED_IN drops only the saved link; residue an
   }
 });
 
-test('/login (#934): the SIGNED_OUT path uses the shared forgetLocalUserState (no second clear routine)', () => {
+test('/login (#934, #945): the SIGNED_OUT path uses the shared involuntary routine (no second clear routine)', () => {
   const src = code('src/components/LoginForm.tsx');
-  assert.match(src, /^import \{ forgetLocalUserState \} from '@\/lib\/forget-local-state';$/m);
-  assert.match(src, /if \(event === 'SIGNED_OUT'\) forgetLocalUserState\(\);/);
-  assert.doesNotMatch(src, /clearPendingLinkResidue|clearPerJobPlaySettings|clearMixerMemory|clearHistory/, 'a partial copy of the clear crept into LoginForm');
+  assert.match(src, /^import \{ forgetAccountStateOnInvoluntarySignOut \} from '@\/lib\/forget-local-state';$/m);
+  assert.match(src, /if \(event === 'SIGNED_OUT'\) forgetAccountStateOnInvoluntarySignOut\(\);/);
+  assert.doesNotMatch(src, /clearPendingLinkResidue|clearPerJobPlaySettings|clearMixerMemory|clearHistory|clearAllPartNames|clearBufferedEdits|announceSignOutToOtherTabs/, 'a partial copy of the clear crept into LoginForm');
 });
 
 test('account deletion signs out and clears the saved link too', () => {

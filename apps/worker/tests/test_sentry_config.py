@@ -140,6 +140,9 @@ def test_real_sdk_error_event_is_scrubbed(monkeypatch):
         sentry_sdk.flush()
     finally:
         sentry_sdk.get_client().close()
+        # #888: drop the placeholder DSN first, or this reset builds a live, unscrubbed
+        # client that later tests in the session try to send through.
+        monkeypatch.delenv("SENTRY_DSN", raising=False)
         sentry_sdk.init()
     (event,) = transport.events
     _assert_clean(event)

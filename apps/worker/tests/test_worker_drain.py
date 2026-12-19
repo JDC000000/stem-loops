@@ -41,6 +41,11 @@ WORKER_DIR = Path(__file__).resolve().parents[1]
 @pytest.fixture(autouse=True)
 def _fresh_drain(monkeypatch):
     monkeypatch.delenv("WORKER_DRAIN_SECONDS", raising=False)
+    # #888: tests that want a wall deadline set it themselves. One exported by the shell
+    # reached every other `claim_and_run` and, through `os.environ`, the subprocess harness:
+    # a short one ran the real `_restart_process` (`os._exit(75)`) inside pytest, and the
+    # run stopped mid-file with no failure reported; a longer one failed the slow tests.
+    monkeypatch.delenv("JOB_WALL_TIMEOUT_SECONDS", raising=False)
     drain.reset()
     yield
     drain.reset()

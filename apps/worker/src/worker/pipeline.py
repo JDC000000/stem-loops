@@ -1895,7 +1895,7 @@ async def _run_pipeline(job_id: str) -> None:
             # QK-1 review F2 (#477): fetch + trim + R2 staging run with nothing else bumping
             # updated_at, and their paper worst case (probe 15 + N x (live 15 + bound 120 +
             # kill waits 15) + (N-1) x 2 + trim 30+120+30 + the R2 PUT, bounded since #491;
-            # N = YTDLP_MAX_ATTEMPTS, default 2; an unknown length's last run is bound 30, #511)
+            # N = YTDLP_MAX_ATTEMPTS, default 4 since #1024; an unknown length's last run is bound 30, #511)
             # is past the reaper's 300 s stale window. Heartbeated like every other long stage; a hang
             # here is still cut by the consumer's per-job wall deadline.
             async with _stage_heartbeat(job_id):

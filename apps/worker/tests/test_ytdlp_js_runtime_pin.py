@@ -39,3 +39,20 @@ def test_default_attempt_budget_is_four(monkeypatch):
         assert importlib.reload(downloader).YTDLP_MAX_ATTEMPTS == 4
     finally:
         importlib.reload(downloader)
+
+
+def test_env_override_of_the_attempt_budget_is_honoured(monkeypatch):
+    from worker import downloader
+
+    monkeypatch.setenv("YTDLP_MAX_ATTEMPTS", "3")
+    try:
+        assert importlib.reload(downloader).YTDLP_MAX_ATTEMPTS == 3
+    finally:
+        monkeypatch.delenv("YTDLP_MAX_ATTEMPTS", raising=False)
+        importlib.reload(downloader)
+
+
+def test_constraints_pin_the_default_extras_of_ytdlp_exactly():
+    pins = dict(ln.split("==", 1) for ln in _lines("constraints-prod.txt") if "==" in ln)
+    for name in ("brotli", "mutagen", "pycryptodomex"):
+        assert re.fullmatch(r"\d+(\.\d+)+", pins.get(name, "")), (name, pins.get(name))

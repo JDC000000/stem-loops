@@ -1270,9 +1270,9 @@ jobs:
         run: |
           set -uo pipefail
           mkdir -p "$AGG_DIR"
+          rc=0
           node packages/web-browser-gate/journeys/aggregate.mjs --total 2 --dir "$AGG_DIR" --needs-result "$NEEDS_RESULT" \
-            --sha "$GITHUB_SHA" --run-attempt "$GITHUB_RUN_ATTEMPT"
-          rc=$?
+            --sha "$GITHUB_SHA" --run-attempt "$GITHUB_RUN_ATTEMPT" || rc=$?
           cat "$AGG_DIR/summary.md" >> "$GITHUB_STEP_SUMMARY" || true
           exit $rc
       - name: Upload combined evidence

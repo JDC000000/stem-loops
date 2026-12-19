@@ -16,6 +16,10 @@
 //       order -> the same job.
 //   R2 MF-2: a paste racing a Re-make of the same URL (non-trial) -> 1 job, 1 debit; the loser
 //       is SEEN waiting on the shared link-dedupe lock.
+//   #895 (signed-in UPLOADS, same real graph plus POST /api/uploads): a jobId presigned for one
+//       account is refused for another before any statement (item 4); the pre-gate jobId lookup
+//       runs after the real burst limiter and answers only the caller's own row, so a caller
+//       with no allowance gets the same answer for an existing and an unknown id (item 2).
 //
 // Skips locally without a LOCAL DATABASE_URL and FAILS under CI=true (a skipped gate is not a
 // pass). Never point it at a shared database: it INSERTs into auth.users and jobs.
@@ -40,7 +44,7 @@ else {
 }
 if (skip && process.env.CI) throw new Error(`CI=true but ${skip}`);
 
-let pool, jobs, remake, ent;
+let pool, jobs, remake, ent, uploads, binding;
 if (!skip) {
   const { Pool } = require('pg');
   pool = new Pool({ connectionString: DB_URL, max: 12 });
@@ -51,10 +55,11 @@ if (!skip) {
   process.env.ADMISSION_MAX_IN_FLIGHT = '100000'; // other suites' queued jobs share this database
   const graph = buildModuleGraph({
     name: 'jobs-link-dedupe-pg',
-    entries: ['app/api/jobs/route.ts', 'app/api/library/remake/route.ts', 'lib/billing/entitlements.ts'],
+    entries: ['app/api/jobs/route.ts', 'app/api/library/remake/route.ts', 'lib/billing/entitlements.ts', 'app/api/uploads/route.ts', 'lib/upload-job-id.ts'],
     overrides: {
       'lib/db.ts': `export const db = {
-        query: (t, p) => globalThis.__ldPool.query(t, p),
+        // #895: __ldOnPlainQuery observes the statements sent outside a tx (the pre-gate lookup).
+        query: (t, p) => { globalThis.__ldOnPlainQuery?.(String(t), p); return globalThis.__ldPool.query(t, p); },
         tx: async (fn) => { const c = await globalThis.__ldPool.connect();
           const client = { query: (t, p) => {
             const h = globalThis.__ldOnQuery;
@@ -67,6 +72,8 @@ if (!skip) {
       'lib/client-ip.ts': 'export const clientIpHashOf = () => globalThis.__ldIp;',
       // QW-2: the R2 stem probe (no R2 here). Ids in __ldBroken have no playable stems.
       'lib/jobs/stem-artifacts.ts': 'export const hasPlayableStems = async (id) => !(globalThis.__ldBroken ?? []).includes(id);',
+      // #895: POST /api/uploads mints the jobId; no R2 here.
+      'lib/r2.ts': 'export const presignPut = async () => "https://r2.test/put";',
     },
     packages: {
       '@sentry/nextjs': 'export const captureException = (e) => { (globalThis.__ldCaptured ??= []).push(e); }; export const captureMessage = () => {};',
@@ -78,6 +85,8 @@ if (!skip) {
   jobs = await import(graph.url('app/api/jobs/route.ts'));
   remake = await import(graph.url('app/api/library/remake/route.ts'));
   ent = await import(graph.url('lib/billing/entitlements.ts'));
+  uploads = await import(graph.url('app/api/uploads/route.ts'));
+  binding = await import(graph.url('lib/upload-job-id.ts'));
 }
 
 const EMAIL_PREFIX = 'test-web-link-dedupe-';
@@ -487,4 +496,130 @@ test('R2 MF-2: a paste racing a Re-make of the same URL (non-trial) -> 1 job, 1 
   assert.equal(after.debits - before.debits, 1, 'exactly one job_allowance_debits row');
   assert.equal(after.jobs_used - before.jobs_used, 1, 'one song spent');
   assert.ok(b.sawWait, 'the loser was SEEN waiting on the shared link-dedupe lock (pg_stat_activity)');
+});
+
+// ── #895 (uploads, signed in): the jobId is bound to the account it was minted for (item 4), and
+// the pre-gate jobId lookup runs after the burst limiter and answers only the caller's own row
+// (item 2). The REAL module graph: POST /api/uploads mints, POST /api/jobs checks, the REAL burst
+// limiter (usage_events), entitlements and allowance run on this database. ─────────────────────
+
+const UPLOAD_INVALID_BODY = { error_code: 'UPLOAD_INVALID', message: 'Missing or invalid upload reference.' };
+const startUpload = (jobId, uploadKey = `${jobId}/_input.mp3`) => jobs.POST(req({ jobId, uploadKey, stems: ['drums'] }));
+const presignAs = async (u) => {
+  as(u);
+  const r = await uploads.POST(req({ filename: 'song.mp3', size: 1_000_000 }));
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  return r.body;
+};
+async function seedUploadJob(id, ownerId, status) {
+  await pool.query(
+    `INSERT INTO jobs (id, input_kind, upload_r2_key, requested_stems, loop_length_bars, status, client_ip_hash,
+                       client_fingerprint, user_id)
+     VALUES ($1::uuid, 'upload', $1::text || '/_input.mp3', '{drums}', 4, $2, 'seed-895', '', $3)`,
+    [id, status, ownerId],
+  );
+}
+const attempts = async (u) =>
+  (await one("SELECT count(*)::int AS n FROM usage_events WHERE user_id = $1 AND kind = 'job_start_attempt'", [u.user_id])).n;
+const jobsOf = async (u) => (await one('SELECT count(*)::int AS n FROM jobs WHERE user_id = $1', [u.user_id])).n;
+const rowOf = (id) => one('SELECT user_id::text AS user_id, status FROM jobs WHERE id = $1', [id]);
+async function watchingSql(fn) {
+  const seen = [];
+  globalThis.__ldOnPlainQuery = (t) => seen.push(t);
+  try {
+    const r = await withHook((t, _p, run) => { seen.push(t); return run(); }, fn);
+    return { r, seen };
+  } finally {
+    globalThis.__ldOnPlainQuery = undefined;
+  }
+}
+const freeQuota = async () => (await one("SELECT monthly_job_quota::int AS q FROM plans WHERE code = 'free'")).q;
+
+test('#895 item 4: a jobId presigned for A, started by B -> the malformed-id 400 before ANY statement; A then starts it', { skip }, async () => {
+  const a = await user();
+  const b = await user();
+  const pres = await presignAs(a);
+  assert.equal(binding.isUploadJobIdFor(pres.jobId, a.user_id), true);
+  assert.equal(pres.key, `${pres.jobId}/_input.mp3`);
+
+  as(b);
+  const { r, seen } = await watchingSql(() => startUpload(pres.jobId, pres.key));
+  assert.equal(r.status, 400);
+  assert.deepEqual(r.body, UPLOAD_INVALID_BODY);
+  const malformed = await startUpload('not-a-uuid', 'not-a-uuid/_input.mp3');
+  assert.deepEqual(r.body, malformed.body, 'same body as a malformed id');
+  assert.deepEqual(seen, [], 'no statement at all: no lookup, no burst attempt, no INSERT');
+  assert.equal(await attempts(b), 0, 'nothing recorded against B');
+  assert.equal(await rowOf(pres.jobId), undefined, 'B created no row under A\'s id');
+
+  as(a);
+  const mine = await startUpload(pres.jobId, pres.key);
+  assert.equal(mine.status, 201, JSON.stringify(mine.body));
+  assert.deepEqual(mine.body, { id: pres.jobId, status: 'queued' });
+  assert.deepEqual(await rowOf(pres.jobId), { user_id: a.user_id, status: 'queued' });
+});
+
+test('#895 item 4: B cannot probe or squat an id A already started: same 400, A\'s row untouched', { skip }, async () => {
+  const a = await user();
+  const b = await user();
+  const id = binding.mintUploadJobId(a.user_id);
+  await seedUploadJob(id, a.user_id, 'separating');
+  as(b);
+  const { r, seen } = await watchingSql(() => startUpload(id));
+  assert.equal(r.status, 400);
+  assert.deepEqual(r.body, UPLOAD_INVALID_BODY);
+  assert.deepEqual(seen, []);
+  assert.deepEqual(await rowOf(id), { user_id: a.user_id, status: 'separating' });
+  assert.equal(await jobsOf(b), 0);
+});
+
+test('#895 item 2: no entitlement -> an id that exists (owned by A) and an unknown id get the SAME status and body', { skip }, async () => {
+  const a = await user();
+  const b = await user({ jobsUsed: await freeQuota() }); // Free, allowance spent, no credits
+  const taken = binding.mintUploadJobId(b.user_id);
+  const unknown = binding.mintUploadJobId(b.user_id);
+  await seedUploadJob(taken, a.user_id, 'done'); // A's row under an id that passes B's binding
+  as(b);
+  const rTaken = await startUpload(taken);
+  as(b); // a fresh IP window, same account
+  const rUnknown = await startUpload(unknown);
+  assert.equal(rTaken.status, rUnknown.status);
+  assert.deepEqual(rTaken.body, rUnknown.body, 'existence not leaked');
+  assert.equal(rTaken.status, 402, JSON.stringify(rTaken.body));
+  assert.ok(!JSON.stringify(rTaken.body).includes('done'));
+  assert.deepEqual(await rowOf(taken), { user_id: a.user_id, status: 'done' }, 'A\'s row untouched');
+  assert.equal(await jobsOf(b), 0);
+  assert.equal(await attempts(b), 2, 'both were counted by the burst limiter, which ran first');
+});
+
+test('#895 item 2 / #645: my committed job retried with no allowance left -> 200 with its status, nothing charged; the burst limiter ran first', { skip }, async () => {
+  const q = await freeQuota();
+  const b = await user({ jobsUsed: q });
+  const id = binding.mintUploadJobId(b.user_id);
+  await seedUploadJob(id, b.user_id, 'separating');
+  as(b);
+  const { r, seen } = await watchingSql(() => startUpload(id));
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.deepEqual(r.body, { id, status: 'separating' });
+  const burstAt = seen.findIndex((t) => /INSERT INTO usage_events/.test(t));
+  const lookupAt = seen.findIndex((t) => /SELECT user_id, status FROM jobs WHERE id = \$1/.test(t));
+  assert.ok(burstAt >= 0 && lookupAt > burstAt, `burst attempt recorded before the lookup (${burstAt}, ${lookupAt})`);
+  assert.equal(await attempts(b), 1);
+  assert.equal(await jobsOf(b), 1, 'no second job');
+  assert.equal((await one('SELECT jobs_used::int AS n FROM entitlements WHERE user_id = $1', [b.user_id])).n, q, 'no unit spent');
+});
+
+test('#895 item 2: burst limit reached -> 429 for my committed job, and the jobId lookup never runs', { skip }, async () => {
+  const b = await user();
+  const id = binding.mintUploadJobId(b.user_id);
+  await seedUploadJob(id, b.user_id, 'queued');
+  for (let i = 0; i < 3; i++) {
+    await pool.query("INSERT INTO usage_events (user_id, kind, detail) VALUES ($1, 'job_start_attempt', '{}'::jsonb)", [b.user_id]);
+  }
+  as(b);
+  const { r, seen } = await watchingSql(() => startUpload(id));
+  assert.equal(r.status, 429, JSON.stringify(r.body));
+  assert.equal(r.body.error_code, 'RATE_LIMITED');
+  assert.ok(!seen.some((t) => /FROM jobs WHERE id/.test(t)), 'no jobId lookup behind a refused burst check');
+  assert.equal(await attempts(b), 3, 'a refused attempt is not recorded');
 });

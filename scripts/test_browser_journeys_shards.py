@@ -133,9 +133,8 @@ class ShardedJourneysTest(unittest.TestCase):
     def test_aggregator_judges_evidence_and_needs_result(self):
         self.assertIn("NEEDS_RESULT: ${{ needs.browser-journeys-shard.result }}", self.agg)
         m = re.search(
-            r'node packages/web-browser-gate/journeys/aggregate\.mjs --total ([0-9]+) --dir "\$AGG_DIR" --needs-result "\$NEEDS_RESULT" \\\n'
-            r'\s+--sha "\$GITHUB_SHA" --run-attempt "\$GITHUB_RUN_ATTEMPT"\n'
-            r"\s+rc=\$\?\n(?:.*\n)*?\s+exit \$rc",
+            r'rc=0\n\s+node packages/web-browser-gate/journeys/aggregate\.mjs --total ([0-9]+) --dir "\$AGG_DIR" --needs-result "\$NEEDS_RESULT" \\\n'
+            r'\s+--sha "\$GITHUB_SHA" --run-attempt "\$GITHUB_RUN_ATTEMPT" \|\| rc=\$\?\n(?:.*\n)*?\s+exit \$rc',
             self.agg,
         )
         self.assertIsNotNone(m, "aggregate.mjs must run with --total/--dir/--needs-result and its exit code must be the step's")
@@ -250,13 +249,38 @@ class ShardedJourneysTest(unittest.TestCase):
         self.assertEqual(run_block(st), [
             "set -uo pipefail",
             'mkdir -p "$AGG_DIR"',
+            "rc=0",
             f'node packages/web-browser-gate/journeys/aggregate.mjs --total {self.n} --dir "$AGG_DIR" --needs-result "$NEEDS_RESULT" \\',
-            '  --sha "$GITHUB_SHA" --run-attempt "$GITHUB_RUN_ATTEMPT"',
-            "rc=$?",
+            '  --sha "$GITHUB_SHA" --run-attempt "$GITHUB_RUN_ATTEMPT" || rc=$?',
             'cat "$AGG_DIR/summary.md" >> "$GITHUB_STEP_SUMMARY" || true',
             "exit $rc",
         ])
         self.assertEqual(sorted(re.findall(r"^        ([a-z-]+):", st, re.M)), ["env", "run"])
+
+    def test_verdict_step_under_bash_e_keeps_the_exit_code_and_writes_the_summary(self):
+        # #790: GitHub runs `run:` as `bash -e {0}`. Execute the step's own lines that way, with a stub `node` that
+        # writes summary.md and exits with a chosen code: the step must exit with that code AND append the summary
+        # on red runs too (before #790, `rc=$?` was never reached under -e and the summary was lost).
+        import os, subprocess, tempfile
+        st = step(self.agg, "All shards ran their full share and every journey passed")
+        body = "\n".join(run_block(st)) + "\n"
+        for code in (0, 1, 3):
+            with tempfile.TemporaryDirectory() as d:
+                bindir = os.path.join(d, "bin"); os.mkdir(bindir)
+                stub = os.path.join(bindir, "node")
+                with open(stub, "w") as f:
+                    f.write(f'#!/bin/bash\necho "agg-summary-{code}" > "$AGG_DIR/summary.md"\nexit {code}\n')
+                os.chmod(stub, 0o755)
+                script = os.path.join(d, "step.sh")
+                with open(script, "w") as f:
+                    f.write(body)
+                summ = os.path.join(d, "step-summary.md")
+                env = dict(os.environ, PATH=bindir + os.pathsep + os.environ["PATH"], AGG_DIR=os.path.join(d, "agg"),
+                           NEEDS_RESULT="success", GITHUB_SHA="0" * 40, GITHUB_RUN_ATTEMPT="1", GITHUB_STEP_SUMMARY=summ)
+                r = subprocess.run(["bash", "-e", script], env=env)
+                self.assertEqual(r.returncode, code)
+                with open(summ) as f:
+                    self.assertEqual(f.read(), f"agg-summary-{code}\n")
 
     def test_no_shell_default_can_swallow_the_verdict(self):
         # F1 follow-on: a `defaults: run: shell:` at workflow or job level would override the verdict step's shell

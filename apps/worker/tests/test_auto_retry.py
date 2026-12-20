@@ -157,6 +157,20 @@ def test_blocked_link_job_is_requeued_once_with_a_held_marker(db, code, stage):
 
 
 @needs_db
+def test_requeue_refreshes_updated_at(db):
+    """updated_at is the clock of the web stall panel and the fair-turn window."""
+    job_id = _seed("downloading")
+    with psycopg.connect(DB) as c:
+        c.execute("UPDATE jobs SET updated_at = now() - interval '2 hours' WHERE id=%s", (job_id,))
+    assert asyncio.run(pipeline._schedule_auto_retry(job_id, "DOWNLOAD_BLOCKED")) is True
+    with psycopg.connect(DB) as c:
+        fresh = c.execute(
+            "SELECT updated_at > now() - interval '1 minute' FROM jobs WHERE id=%s", (job_id,)
+        ).fetchone()[0]
+    assert fresh
+
+
+@needs_db
 def test_the_delay_comes_from_the_env(db, monkeypatch):
     monkeypatch.setenv("AUTO_RETRY_DELAY_SECONDS", "120")
     job_id = _seed("downloading")
@@ -264,17 +278,16 @@ def test_a_held_job_takes_no_turn_from_its_owners_other_songs(db):
     assert asyncio.run(pipeline._schedule_auto_retry(held, "DOWNLOAD_BLOCKED")) is True
     other_owner = _seed("queued", owner=f"auto-retry-other-{uuid.uuid4().hex[:8]}")
     mine = _seed("queued", owner=owner)
-    # Make `other_owner` older than `mine`, and give `held` the oldest created_at of all.
+    # `held` oldest; `mine` older than `other_owner`. With the hold counted as a turn, `mine`
+    # would be its owner's turn 2 and go after `other_owner`; with no turn taken it goes first.
     with psycopg.connect(DB) as c:
         c.execute("UPDATE jobs SET created_at = now() - interval '3 minutes' WHERE id=%s", (held,))
+        c.execute("UPDATE jobs SET created_at = now() - interval '2 minutes' WHERE id=%s", (mine,))
         c.execute(
-            "UPDATE jobs SET created_at = now() - interval '2 minutes' WHERE id=%s", (other_owner,)
+            "UPDATE jobs SET created_at = now() - interval '1 minute' WHERE id=%s", (other_owner,)
         )
-        c.execute("UPDATE jobs SET created_at = now() - interval '1 minute' WHERE id=%s", (mine,))
-        # `owner` has one recent non-queued job? No: `held` is queued, so the owner's only
-        # queued, claimable song is `mine`; both owners are at turn 1 and age breaks the tie.
-    assert _claim_one() == other_owner
     assert _claim_one() == mine
+    assert _claim_one() == other_owner
     assert _claim_one() is None
     assert _row(held)[0] == "queued"
 

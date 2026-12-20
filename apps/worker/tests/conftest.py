@@ -53,6 +53,14 @@ def _two_ytdlp_attempts(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _no_auto_retry(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Auto-retry of a blocked link song (2026-12-20) is ON in prod (default 900 s). The
+    pipeline and money-path tests were written for "a block fails the job", so they run with
+    it off; tests/test_auto_retry.py turns it on and checks the shipped default."""
+    monkeypatch.setenv("AUTO_RETRY_DELAY_SECONDS", "0")
+
+
+@pytest.fixture(autouse=True)
 def _quiet_fetch_alerting(monkeypatch: pytest.MonkeyPatch) -> None:
     """QA-61 fetch alerting is process-global state; give every test a clean slate.
 

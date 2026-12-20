@@ -140,6 +140,8 @@ def _job_wall_timeout() -> float:
 # waits one turn for anyone else who is waiting. A lone job behaves exactly as before.
 # The owner is the account (user_id), or the client_ip_hash for a job started without one.
 # The window runs in a subquery so FOR UPDATE ... SKIP LOCKED still locks only the jobs row.
+# AUTO-RETRY (2026-12-20): a blocked link song put back by pipeline._schedule_auto_retry is
+# not claimable, and takes no turn, until its job_events marker's `auto_retry_until` passes.
 CLAIM_SQL = """
                 UPDATE jobs SET status='downloading', updated_at=now()
                 WHERE id = (
@@ -156,6 +158,10 @@ CLAIM_SQL = """
                                    COALESCE(user_id::text, 'ip:' || client_ip_hash) AS owner
                               FROM jobs
                              WHERE status='queued'
+                               AND NOT EXISTS (
+                                   SELECT 1 FROM job_events w
+                                    WHERE w.job_id = jobs.id
+                                      AND (w.detail->>'auto_retry_until')::timestamptz > now())
                           ) q
                           LEFT JOIN (
                             SELECT COALESCE(user_id::text, 'ip:' || client_ip_hash) AS owner,

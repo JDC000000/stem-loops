@@ -2102,6 +2102,12 @@ async def _run_pipeline(job_id: str, gates: contextlib.AsyncExitStack | None = N
         log_structured("WARN", "pipeline_abandoned_terminal_job", job_id=job_id)
         raise
     except StemLoopsError as exc:
+        # AUTO-RETRY (Jon, 2026-12-20): a link song YouTube blocked (or timed out) goes back in
+        # the queue ONCE, held for AUTO_RETRY_DELAY_SECONDS, instead of failing. Blocks come in
+        # bursts, so the same song often downloads fine minutes later. Nothing is charged or
+        # refunded: these codes never restore the allowance, and the job keeps its row.
+        if await _schedule_auto_retry(job_id, exc.error_code):
+            return
         # User/input-caused typed errors (DOWNLOAD_BLOCKED, UPLOAD_TOO_LONG, etc.) are the
         # designed paths working as intended and are NOT sent to Sentry - that would be noise.
         # OUR-fault codes (provider outage, our storage) ARE reported, at warning level:
@@ -2241,6 +2247,88 @@ def _report_our_fault(exc: StemLoopsError) -> None:
         # #490: marked only AFTER a capture that did not raise, so a Sentry transport error
         # does not silence the standing state for the rest of the process.
         _reported_once.add(reason)
+
+
+# AUTO-RETRY of a blocked link song (Jon, 2026-12-20: "yes, build the automatic retry").
+# Only these codes: the video or YouTube's side, retried for free by "Try again" too
+# (apps/web/src/lib/jobs/retry-policy.ts), and never given back an allowance unit
+# (job_failure.OUR_FAULT_CODES excludes them), so putting the SAME job back moves no money.
+# FETCH_PROXY_FAILED is left out on purpose: it is ours and restores the unit on failure.
+AUTO_RETRY_CODES = frozenset({"DOWNLOAD_BLOCKED", "DOWNLOAD_TIMEOUT"})
+AUTO_RETRY_DELAY_DEFAULT_S = 900
+AUTO_RETRY_DELAY_MAX_S = 3600
+
+
+def _auto_retry_delay_s() -> int:
+    """AUTO_RETRY_DELAY_SECONDS: how long the song waits before its one retry. Default 900
+    (15 min). 0 turns auto-retry off. A typo or a negative value falls back to the default;
+    anything above an hour is capped at an hour (the song must stay well inside its 24 h)."""
+    raw = os.environ.get("AUTO_RETRY_DELAY_SECONDS", "").strip()
+    if not raw:
+        return AUTO_RETRY_DELAY_DEFAULT_S
+    try:
+        value = int(raw)
+    except ValueError:
+        log_structured("WARN", "env_int_invalid", name="AUTO_RETRY_DELAY_SECONDS")
+        return AUTO_RETRY_DELAY_DEFAULT_S
+    if value < 0:
+        log_structured("WARN", "env_int_invalid", name="AUTO_RETRY_DELAY_SECONDS")
+        return AUTO_RETRY_DELAY_DEFAULT_S
+    return min(value, AUTO_RETRY_DELAY_MAX_S)
+
+
+# One statement, so the requeue and its marker land together or not at all. The marker is a
+# job_events row whose detail carries `auto_retry_until`: consumer.CLAIM_SQL skips the job
+# until then, and its presence means "already retried once", so a second block fails the job
+# as before. Guarded like set_status: a job already done or failed is never moved. `attempts`
+# is not bumped (that counter is the reaper's poison budget; a block is not a crash).
+_AUTO_RETRY_SQL = """
+WITH moved AS (
+    UPDATE jobs SET status='queued', updated_at=now()
+     WHERE id=%(id)s
+       AND status NOT IN ('queued','done','failed')
+       AND input_kind='youtube'
+       AND NOT EXISTS (
+           SELECT 1 FROM job_events e
+            WHERE e.job_id=%(id)s AND e.detail ? 'auto_retry_until')
+    RETURNING id
+)
+INSERT INTO job_events(job_id, stage, phase, detail)
+SELECT id, 'downloading', 'failed',
+       jsonb_build_object(
+           'auto_retry_until', now() + %(delay)s * interval '1 second',
+           'error_code', %(code)s::text)
+  FROM moved
+RETURNING job_id
+"""
+
+
+async def _schedule_auto_retry(job_id: str, error_code: str) -> bool:
+    """Put a blocked link song back in the queue once, held for the retry delay. True if
+    THIS call requeued it (the caller then stops: no failure is written). Never raises: on
+    any problem the job fails exactly as it did before this feature."""
+    if error_code not in AUTO_RETRY_CODES:
+        return False
+    delay = _auto_retry_delay_s()
+    if delay <= 0:
+        return False
+    try:
+        async with await psycopg.AsyncConnection.connect(DATABASE_URL) as conn:
+            row = await (
+                await conn.execute(
+                    _AUTO_RETRY_SQL, {"id": job_id, "delay": delay, "code": error_code}
+                )
+            ).fetchone()
+            await conn.commit()
+    except Exception as exc:  # noqa: BLE001 -- the normal failure path is the fallback
+        log_structured("WARN", "auto_retry_schedule_failed", job_id=job_id, error=str(exc)[:200])
+        return False
+    if row is None:
+        return False
+    log_structured(
+        "INFO", "auto_retry_scheduled", job_id=job_id, error_code=error_code, delay_s=delay
+    )
+    return True
 
 
 async def _fail(job_id: str, error_code: str, user_message: str) -> bool:

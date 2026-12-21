@@ -1,7 +1,7 @@
 pydantic>=2.7.0
 fastapi>=0.111.0
 uvicorn[standard]>=0.30.0
-psycopg[binary]>=3.1.0
+psycopg[binary]>=3.3.10
 boto3>=1.34.0
 librosa>=0.10.2
 soundfile>=0.12.1
@@ -30,8 +30,8 @@ python-dotenv>=1.0.0
 # not start). Lift the cap only in a PR that ports sentry_options() to the 3.x options;
 # tests/test_dep_guard.py fails while any requirement file here allows a 3.x.
 sentry-sdk>=2.66.0,<3
-ruff>=0.4.0
-black>=24.4.0
-pytest>=8.2.0
-pytest-asyncio>=0.23.0
-imageio-ffmpeg>=0.5.1  # local-dev ffmpeg fallback (Docker image ships system ffmpeg)
+ruff>=0.17.8
+black>=26.12.0
+pytest>=9.2.0
+pytest-asyncio>=1.5.0
+imageio-ffmpeg>=0.8.2  # local-dev ffmpeg fallback (Docker image ships system ffmpeg)

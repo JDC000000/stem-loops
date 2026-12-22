@@ -183,11 +183,10 @@ See `.env.example` for the full list with documentation.
 
 - **AG8** Agents never act on shared state (27B, LEDGER-27B rows 61, 87, 88). Authors and reviewers do not re-run CI jobs or workflows (A1's runner-error re-run is the orchestrator's alone), do not `update-branch`, and do not post on #414 (as the #414 protocol already says); authors push only under the session's git lock (`flock $BASE/git-net.lock git push …`). A runner error goes in the agent's final report. Every brief's DO/DON'T list states this; a deviation is a ledger row and a line to Jon.
 - **AG9** Briefs cite counts and thresholds by their source (file and constant name), never as a copied number (27B, LEDGER-27B row 108: briefs said 60 withDom files after #920 made it 61). The agent reads the value at its own head; a PR that changes such a count updates its source in the same commit.
-- **AG10** Every agent brief starts with three blocks, before any other text (Jon, 2026-12-22, JON 29-DW, LEDGER-29A row 55):
+- **AG10** Every agent brief starts with three blocks, before any other text, and still ends with AG7 (Jon, 2026-12-22, JON 29-DW, LEDGER-29A row 55):
   - `GOAL:` the user outcome, plus the funnel step it moves, or the word `maintenance`.
   - `DONE WHEN:` checks someone else can re-run (the exact command, URL or query, and the result that counts as a pass). The agent pastes each check's output in its final report; a check without pasted output is not done.
-  - `STOP WHEN:` the point where the agent stops and reports even if not done, following the RT-1 review cap (no round past R3 without a Jon line), plus any refusal or hard-rule item (OR-1: never re-route).
-  AG7 still ends every brief.
+  - `STOP WHEN:` the point where the agent stops and reports even if not done, following the RT-1 review cap ("Review tiers (R-T)", RT-1: the brief names its round and the agent starts no round past the cap), plus any refusal or hard-rule item (OR-1: never re-route).
 
 ## §11 Merge Safety Rules (added 2026-11-03 after #21 CI-bypass incident)
 

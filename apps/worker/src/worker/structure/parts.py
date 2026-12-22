@@ -24,8 +24,9 @@ from .stem_check import checked_name, part_sound, window_power
 
 WEIGHTS_DIR = Path(__file__).parent / "weights"
 
-# A first part shorter than this is the silence before the music, not a part.
-MIN_FIRST_PART_SEC = 2.0
+# A first or last part shorter than this is the silence around the music, not a part. So is a
+# longer last part that the model calls "end".
+MIN_EDGE_PART_SEC = 2.0
 
 # The model's class names -> the names the player knows. Its "start" and "end" classes mark the
 # silence around a song, not a part, so they are never chosen.
@@ -73,7 +74,11 @@ def to_payload(parts: list[model.Part], bars: np.ndarray) -> list[dict]:
     if not parts:
         return []
     end = parts[-1].end_sec
-    if len(parts) > 1 and parts[0].end_sec < MIN_FIRST_PART_SEC:
+    while len(parts) > 1 and (
+        parts[-1].label == "end" or end - parts[-1].start_sec < MIN_EDGE_PART_SEC
+    ):
+        parts = parts[:-1]
+    if len(parts) > 1 and parts[0].end_sec < MIN_EDGE_PART_SEC:
         parts = [replace(parts[1], start_sec=parts[0].start_sec), *parts[2:]]
     names = [i for i, label in enumerate(model.LABELS) if label in SHOWN_AS]
     out: list[dict] = []
@@ -90,12 +95,16 @@ def to_payload(parts: list[model.Part], bars: np.ndarray) -> list[dict]:
             "confidence": round(min(1.0, max(0.0, part.probs[best])), 3),
         }
         if out and start <= out[-1]["start_sec"]:
-            continue  # shorter than half a bar: it belongs to the part before it
+            # Both start on one bar line: the part before was under half a bar long. Drop it.
+            out.pop()
         if start >= end:
             continue
         if out:
             out[-1]["end_sec"] = start
         out.append(entry)
+    if len(out) > 1 and out[0]["end_sec"] < MIN_EDGE_PART_SEC:  # the bar line made it this short
+        out[1]["start_sec"] = out[0]["start_sec"]
+        del out[0]
     return out
 
 

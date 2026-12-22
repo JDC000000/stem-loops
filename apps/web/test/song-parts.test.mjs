@@ -1,4 +1,5 @@
 // Detected song parts (verse, chorus, solo, breakdown): worker event -> API -> player sections.
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { MAX_SONG_PARTS, parseSongParts, songPartsFromEvents } from '../src/lib/song-parts.ts';
@@ -81,4 +82,14 @@ test('every part gets a name: unsure ones keep their number and a "?", an unknow
   const regions = songPartRegions(song, 90);
   assert.deepEqual(nameRegions(regions).map((r) => r.name), names);
   assert.deepEqual(phoneSections(regions, 90).map((r) => r.name), names, 'the phone chord view shows the same names');
+});
+
+test('a negative confidence rejects the list', () => {
+  assert.equal(parseSongParts([part(0, 12, 'intro'), part(12, 40, 'verse', -0.1)]), null);
+});
+
+test('the player and the job page are wired to the detected parts', () => {
+  const src = (p) => readFileSync(new URL(`../src/${p}`, import.meta.url), 'utf8');
+  assert.match(src('components/play/Player.tsx'), /songPartRegions\(songParts, snapshot\.durationSec, bpm\) \?\?\s+deriveSections\(/);
+  assert.match(src('app/jobs/[id]/JobView.tsx'), /songParts=\{.*\.song_parts\}/);
 });

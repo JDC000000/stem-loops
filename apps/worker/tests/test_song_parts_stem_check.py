@@ -103,3 +103,20 @@ def test_check_names_changes_only_the_name_and_score(monkeypatch):
     after = parts.check_names(before, stems)
     assert [p["label"] for p in after] == ["verse", "solo", "chorus"]
     assert after[1] == {**before[1], "label": "solo", "confidence": stem_check.GUESS_CONFIDENCE}
+
+
+def test_a_part_that_starts_at_the_very_end_is_measured_on_the_last_window():
+    power = {n: np.ones(40) for n in ("vocals", "drums", "bass", "guitar", "keys", "other")}
+    sound = stem_check.part_sound(power, 19.99, 20.0)
+    assert sound.vocals == 1.0 and sound.rhythm == pytest.approx(2 / 6)
+
+
+def test_an_unsung_solo_with_no_lead_keeps_the_models_name_and_score():
+    sound = stem_check.PartSound(0.0, has_vocals=True, drop_db=0, rhythm=0.5, lead=None)
+    for label in ("solo", "instrumental", "breakdown"):
+        assert stem_check.checked_name(label, 0.9, sound) == (label, 0.9)
+
+
+def test_a_stem_30_db_under_its_loud_passages_is_not_heard():
+    power = np.array([1.0] * 10 + [1e-3] * 10)
+    assert stem_check._heard(power, power).tolist() == [True] * 10 + [False] * 10

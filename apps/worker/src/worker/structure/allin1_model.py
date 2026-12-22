@@ -3,9 +3,9 @@
 Ported to NumPy from "All-In-One Metrical and Functional Structure Analysis with Neighborhood
 Attentions on Demixed Audio" (Kim & Nam, WASPAA 2023), https://github.com/mir-aidj/all-in-one
 (code MIT, (c) 2023 Taejun Kim). The spectrogram front end follows madmom's signal, STFT and
-filterbank CODE (BSD-2-Clause); none of madmom's non-commercial model files are used. Eval
-mode only: every dropout is the identity. Only the part-boundary and part-name heads are
-ported; beats and downbeats already come from extractor/beat_grid.py.
+filterbank CODE (BSD-2-Clause, LICENSE-madmom); none of madmom's non-commercial model files are
+used. Eval mode only: every dropout is the identity. Only the part-boundary and part-name heads
+are ported; beats and downbeats already come from extractor/beat_grid.py.
 
 Why NumPy and not torch: the same reason as chord_providers/btc_model.py. The worker image
 has no torch, and this network is tiny (24 channels, 11 blocks).

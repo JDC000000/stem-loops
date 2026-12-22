@@ -279,3 +279,14 @@ test('autoRetryWaitSec: a newest marker of the wrong shape is null, never a nume
   assert.equal(autoRetryWaitSec('queued', [marker('2026-12-22T02:10:00Z'), marker('soon')], NOW), null, 'newest is unparseable');
   assert.equal(autoRetryWaitSec('queued', [marker('2026-12-22T02:10:00Z'), marker(null)], NOW), null, 'newest is null');
 });
+
+test('GET /api/jobs/:id sends only validated song parts, from the extracting/completed row', async () => {
+  const row = (detail, phase = 'completed') => ({ id: 4, job_id: JOB, stage: 'extracting', phase, pct: 100, duration_ms: null, detail, created_at: 't4' });
+  const good = { start_sec: 0, end_sec: 12, label: 'intro', confidence: 0.9 };
+  globalThis.__trimEvents = [...EVENTS_TRIMMED, row({ song_parts: [{ ...good, cost_usd: 0.4242 }] })];
+  assert.deepEqual((await get()).body.song_parts, [good]);
+  globalThis.__trimEvents = [...EVENTS_TRIMMED, row({ song_parts: [{ ...good, end_sec: 'x' }] })];
+  assert.equal((await get()).body.song_parts, null);
+  globalThis.__trimEvents = [...EVENTS_TRIMMED, row({ song_parts: [good] }, 'started')];
+  assert.equal((await get()).body.song_parts, null);
+});

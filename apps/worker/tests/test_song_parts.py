@@ -1,5 +1,9 @@
 """Song parts: decoding the model's output, bar snapping, and never failing a song."""
 
+import asyncio
+import contextlib
+import threading
+
 import numpy as np
 import pytest
 
@@ -115,12 +119,15 @@ def test_silence_classes_are_never_shown_and_leave_a_low_score():
     assert out == [{"start_sec": 0, "end_sec": 9, "label": "intro", "confidence": 0.15}]
 
 
-def test_a_part_under_half_a_bar_joins_the_one_before():
+def test_a_part_under_half_a_bar_joins_the_next_one():
     bars = np.arange(0, 30, 2.0)
     out = parts.to_payload(
         [_part(0, 10, verse=1), _part(10, 10.6, solo=1), _part(10.6, 30, chorus=1)], bars
     )
-    assert [(p["start_sec"], p["end_sec"]) for p in out] == [(0, 10), (10, 30)]
+    assert [(p["start_sec"], p["end_sec"], p["label"]) for p in out] == [
+        (0, 10, "verse"),
+        (10, 30, "chorus"),
+    ]
 
 
 def test_a_last_part_moved_past_the_end_is_dropped():
@@ -161,8 +168,6 @@ def test_the_names_are_checked_against_the_stems(monkeypatch):
 
 @pytest.mark.parametrize("on", [True, False])
 def test_the_pipeline_stores_parts_on_the_extracting_row_only_when_on(monkeypatch, on):
-    import asyncio
-
     from worker import pipeline
 
     from .test_beatless_finishes_done import _drive
@@ -182,8 +187,6 @@ def test_the_pipeline_stores_parts_on_the_extracting_row_only_when_on(monkeypatc
 
 
 def test_parts_keep_the_other_notes_on_the_row(monkeypatch):
-    import asyncio
-
     from worker import pipeline
 
     from .test_beatless_finishes_done import _drive
@@ -194,3 +197,130 @@ def test_parts_keep_the_other_notes_on_the_row(monkeypatch):
     asyncio.run(pipeline._run_pipeline("11111111-2222-4333-8444-555555555555"))
     row = [d for s, p, d in seen["events"] if (s, p) == ("extracting", "completed")]
     assert row == [{"loops": 0, "reason": "no_reliable_beat", "song_parts": ["part"]}]
+
+
+def test_silence_after_the_music_is_not_a_part():
+    tail = [
+        _part(0, 48, verse=0.9),
+        _part(48, 64, chorus=0.8),
+        _part(64, 70, end=0.87, chorus=0.05),
+    ]
+    out = parts.to_payload(tail, np.array([]))
+    assert [(p["start_sec"], p["end_sec"], p["label"], p["confidence"]) for p in out] == [
+        (0, 48, "verse", 0.9),
+        (48, 70, "chorus", 0.8),
+    ]
+    sliver = [_part(0, 48, verse=0.9), _part(48, 63.98, chorus=0.8), _part(63.98, 64, verse=0.3)]
+    out = parts.to_payload(sliver, np.arange(0, 64, 2.0))
+    assert [(p["start_sec"], p["end_sec"], p["label"]) for p in out] == [
+        (0, 48, "verse"),
+        (48, 64, "chorus"),
+    ]
+
+
+def test_a_first_part_the_bar_line_makes_too_short_is_not_a_part():
+    bars = parts.bar_lines([{"start_sec": 0.3, "start_bar": 0}], 60, 30)
+    out = parts.to_payload([_part(0, 2.1, intro=0.9), _part(2.1, 30, verse=0.9)], bars)
+    assert out == [{"start_sec": 0, "end_sec": 30, "label": "verse", "confidence": 0.9}]
+
+
+def _tone_song(sec=20):
+    t = np.arange(sec * model.SAMPLE_RATE) / model.SAMPLE_RATE
+    beat, half = (t * 2) % 1.0, (t // 16) % 2
+    song = {
+        "bass": 0.3 * np.sin(2 * np.pi * (55 + 27.5 * half) * t),
+        "drums": 0.5 * np.exp(-30 * beat) * np.sin(2 * np.pi * 180 * t * (1 + beat)),
+        "other": 0.2
+        * (np.sin(2 * np.pi * 440 * t) + np.sin(2 * np.pi * 554.37 * t))
+        * (0.3 + 0.7 * half),
+        "vocals": 0.3 * np.sin(2 * np.pi * (660 + 40 * np.sin(2 * np.pi * 5 * t)) * t) * half,
+    }
+    return {name: y.astype(np.float32) for name, y in song.items()}
+
+
+def test_the_committed_weights_give_the_recorded_logits():
+    # Recorded from this port at 5465606 (which matched all-in-one 3.1.0 to 1.3e-6, PR #1047).
+    (fold,) = parts.load_folds()
+    section, labels = model.activations(model.stem_spectrograms(_tone_song()), fold)
+    assert section.shape == (2000,) and labels.shape == (2000, 10)
+    np.testing.assert_allclose(
+        section[[0, 500, 1000, 1500, 1999]],
+        [-1.2703, -8.1223, -8.8775, -10.3071, -2.013],
+        atol=5e-3,
+    )
+    np.testing.assert_allclose(
+        labels[500],
+        [0.064, -6.4271, 6.0017, -2.4104, -1.0165, -1.1871, 2.0386, -2.1112, 0.3544, 0.2733],
+        atol=5e-3,
+    )
+    np.testing.assert_allclose(
+        labels[1500],
+        [-1.6637, -7.398, 5.9279, -3.0917, -1.6572, -1.4276, 2.2179, -2.4928, 0.002, 0.3904],
+        atol=5e-3,
+    )
+
+
+def test_a_boundary_on_the_first_frame_is_not_a_cut():
+    section = 3.0 - 0.01 * np.arange(6000)
+    got = model.decode_parts(section, np.zeros((6000, 10)))
+    assert [(p.start_sec, p.end_sec) for p in got] == [(0, 60)]
+
+
+def test_bar_lines_run_back_to_the_start_of_the_song_in_order():
+    loops = [{"start_sec": 5.0, "start_bar": 0}, {"start_sec": 13.0, "start_bar": 4}]
+    np.testing.assert_allclose(parts.bar_lines(loops, 120, 16), [1, 3, 5, 7, 9, 11, 13, 15])
+
+
+def test_one_short_part_is_kept():
+    out = parts.to_payload([_part(0, 1.5, verse=0.7)], np.array([]))
+    assert out == [{"start_sec": 0, "end_sec": 1.5, "label": "verse", "confidence": 0.7}]
+
+
+def test_weights_are_never_unpickled(tmp_path):
+    np.savez(tmp_path / "bad.npz", w=np.array([{"a": 1}], dtype=object))
+    with pytest.raises(ValueError, match="allow_pickle"):
+        parts.load_folds(tmp_path)
+
+
+def test_stems_are_read_as_mono_44k_and_unknown_names_are_skipped(tmp_path):
+    import soundfile as sf
+
+    stereo = np.zeros((22050, 2), np.float32)
+    for name in ("drums", "vocals", "mix"):
+        sf.write(tmp_path / f"{name}.wav", stereo, 22050)
+    stems = parts._load_stems({n: str(tmp_path / f"{n}.wav") for n in ("drums", "vocals", "mix")})
+    assert sorted(stems) == ["drums", "vocals"]
+    assert stems["drums"].shape == (44100,)
+
+
+def test_song_parts_run_off_the_event_loop_under_a_heartbeat(monkeypatch):
+    from worker import pipeline
+
+    from .test_beatless_finishes_done import _drive
+
+    seen = _drive(monkeypatch, lambda *a, **k: ([], {"bpm": None, "musical_key": None}, {}, {}))
+    beating: list[str] = []
+    where: dict = {}
+
+    @contextlib.asynccontextmanager
+    async def heartbeat(_job_id):
+        beating.append("on")
+        try:
+            yield
+        finally:
+            beating.pop()
+
+    def fake_song_parts(*_a):
+        where["beating"] = bool(beating)
+        where["thread"] = threading.current_thread()
+        return None
+
+    monkeypatch.setattr(pipeline, "_stage_heartbeat", heartbeat)
+    monkeypatch.setattr(pipeline, "song_parts_enabled", lambda: True)
+    monkeypatch.setattr(pipeline, "song_parts", fake_song_parts)
+    asyncio.run(pipeline._run_pipeline("11111111-2222-4333-8444-555555555555"))
+    assert where["beating"], "the reaper must not take a job that is naming its parts"
+    assert where["thread"] is not threading.main_thread(), "it must not block the event loop"
+    row = [d for s, p, d in seen["events"] if (s, p) == ("extracting", "completed")]
+    assert row == [{"loops": 0, "reason": "no_reliable_beat"}], "no parts: the row is unchanged"
+    assert seen["status"][-1] == "done"

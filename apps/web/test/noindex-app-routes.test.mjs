@@ -14,13 +14,19 @@ const SRC = join(dirname(fileURLToPath(import.meta.url)), '..', 'src');
 const STUBS = { '@/components/chrome/SignedInChrome': 'export default function SignedInChrome() { return null; }' };
 
 // Phase B B2 (#322): app/sets joins them.
-for (const f of ['app/login/layout.tsx', 'app/history/layout.tsx', 'app/account/layout.tsx', 'app/sets/layout.tsx']) {
+for (const f of ['app/login/layout.tsx', 'app/history/layout.tsx', 'app/account/layout.tsx', 'app/sets/layout.tsx', 'app/auth/confirm/layout.tsx']) {
   test(`${f}: metadata.robots.index === false`, async () => {
     const [url] = compile([f], STUBS);
     const mod = await import(url);
     assert.equal(mod.metadata?.robots?.index, false);
   });
 }
+
+test('app/auth/confirm/layout.tsx: metadata.robots.follow === false', async () => {
+  const [url] = compile(['app/auth/confirm/layout.tsx'], STUBS);
+  const mod = await import(url);
+  assert.equal(mod.metadata?.robots?.follow, false);
+});
 
 // /pricing left this list in P6 (Jon, 2026-11-17): it is a public page now. Its
 // indexability is gated in test/pricing-indexable.test.mjs.

@@ -323,7 +323,12 @@ def decode_parts(section_logits: np.ndarray, label_logits: np.ndarray) -> list[P
 
 def detect_parts(
     stems: Mapping[str, np.ndarray], folds: list[Mapping[str, np.ndarray]]
-) -> list[list[Part]]:
-    """The song's parts as each trained weight set in ``folds`` hears them."""
+) -> list[Part]:
+    """The song's parts. ``folds`` are one or more trained weight sets; their logits are averaged."""
+    if not folds:
+        raise ValueError("no model weights")
     spec = stem_spectrograms(stems)
-    return [decode_parts(*activations(spec, w)) for w in folds]
+    outs = [activations(spec, w) for w in folds]
+    return decode_parts(
+        np.mean([o[0] for o in outs], axis=0), np.mean([o[1] for o in outs], axis=0)
+    )

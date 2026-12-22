@@ -131,47 +131,6 @@ def test_missing_or_broken_weights_never_raise(monkeypatch, folds):
     assert parts.song_parts("j", {}, [], 120) is None
 
 
-def _named(start, end, label, confidence=0.9):
-    return {"start_sec": start, "end_sec": end, "label": label, "confidence": confidence}
-
-
-@pytest.mark.parametrize(
-    ("other", "confidence"),
-    [
-        ([_named(0, 40, "chorus")], 0.9),
-        ([_named(0, 9, "verse"), _named(9, 40, "chorus")], 0.9),
-        ([_named(0, 10, "verse"), _named(10, 40, "chorus")], 0.5),
-        ([_named(0, 40, "verse")], 0.5),
-    ],
-)
-def test_a_part_the_second_model_hears_differently_is_a_guess(other, confidence):
-    out = parts.second_opinion([_named(0, 40, "chorus")], other)
-    assert out == [_named(0, 40, "chorus", confidence)]
-
-
-def test_half_of_a_short_part_is_enough_to_doubt_it_and_a_low_score_stays_low():
-    mine = [_named(0, 8, "intro"), _named(8, 40, "verse", 0.3)]
-    out = parts.second_opinion(mine, [_named(0, 4, "intro"), _named(4, 40, "chorus")])
-    assert [p["confidence"] for p in out] == [0.5, 0.3]
-
-
-@pytest.mark.parametrize(("count", "confidence"), [(1, 0.9), (2, 0.5)])
-def test_the_first_weights_name_the_parts_and_the_second_only_doubt(monkeypatch, count, confidence):
-    heard = [[_part(0, 30, chorus=0.9)], [_part(0, 30, verse=0.9)]]
-    monkeypatch.setenv("SONG_PARTS", "1")
-    monkeypatch.setattr(parts, "load_folds", lambda: [{}] * count)
-    monkeypatch.setattr(parts, "_load_stems", lambda _: {})
-    monkeypatch.setattr(parts, "check_names", lambda payload, _: payload)
-    monkeypatch.setattr(parts.model, "detect_parts", lambda _, folds: heard[: len(folds)])
-    assert parts.song_parts("j", {}, iter([]), 120) == [_named(0, 30, "chorus", confidence)]
-
-
-def test_the_naming_weights_load_first_whatever_the_file_names(tmp_path):
-    for i, name in enumerate(["a.npz", parts.FIRST_WEIGHTS, "z.npz"]):
-        np.savez(tmp_path / name, which=np.array(i))
-    assert [int(f["which"]) for f in parts.load_folds(tmp_path)] == [1, 0, 2]
-
-
 @pytest.mark.parametrize("on", [True, False])
 def test_the_pipeline_stores_parts_on_the_extracting_row_only_when_on(monkeypatch, on):
     import asyncio

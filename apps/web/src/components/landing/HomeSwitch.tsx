@@ -4,11 +4,12 @@
 // /mnt/project-files/29C/what-do-you-play-2026-12-22/, frames B0 and B1).
 //
 // An eight-bar chorus of Lucky Ticket (the band's own public demo song) loops, and one switch takes
-// the guitar out and puts it back. There is no player to open: the point is to hear what
+// the vocals out and puts it back. There is no player to open: the point is to hear what
 // stem-loops does in the first seconds on the page.
 //
 // HOW IT PLAYS. Two clips, cut from the demo's own stems at the same sample: the full band, and the
-// band without the guitar. Nothing loads until Play is tapped. The tap creates the AudioContext
+// band without the vocals (Jon picked vocals over guitar on 2026-12-22, after listening: the
+// guitar is a quiet rhythm part in this chorus, the vocals are the loudest part). Nothing loads until Play is tapped. The tap creates the AudioContext
 // (which is also what unlocks audio on an iPhone), both clips are fetched and decoded in parallel,
 // and then both start on the same audio clock, looping, with only one of them audible. The switch
 // moves the gain from one to the other over 25 ms, so the change has no gap and no click and the
@@ -32,7 +33,7 @@ import {
   DEMO_OPEN_EVENT,
   chordIndexAt,
   switchLine,
-  type Guitar,
+  type Vocals,
   type SwitchPhase,
 } from '@/lib/home-switch';
 import { setPlaybackAudioSession } from '@/lib/play/background-audio';
@@ -57,7 +58,7 @@ const FADE_SEC = 0.025;
 
 export function HomeSwitch({ chordsShown = true }: { chordsShown?: boolean } = {}) {
   const [phase, setPhase] = useState<SwitchPhase>('idle');
-  const [guitar, setGuitar] = useState<Guitar>('on');
+  const [vocals, setVocals] = useState<Vocals>('on');
   const [chord, setChord] = useState(0);
   const engine = useRef<Engine | null>(null);
   // The context of a load still in flight. Held here from the tap on, so unmounting, an error or
@@ -66,7 +67,7 @@ export function HomeSwitch({ chordsShown = true }: { chordsShown?: boolean } = {
   const disposed = useRef(false);
   // The full demo player is open on this page (the "Open the full song" link leads to it).
   const demoOpen = useRef(false);
-  const guitarRef = useRef<Guitar>('on');
+  const vocalsRef = useRef<Vocals>('on');
   const raf = useRef<number | null>(null);
 
   const stopClock = () => {
@@ -88,7 +89,7 @@ export function HomeSwitch({ chordsShown = true }: { chordsShown?: boolean } = {
     tick();
   }, [tick]);
 
-  const applyGain = (g: Guitar, now = false) => {
+  const applyGain = (g: Vocals, now = false) => {
     const e = engine.current;
     if (!e) return;
     const t = e.ctx.currentTime;
@@ -104,9 +105,9 @@ export function HomeSwitch({ chordsShown = true }: { chordsShown?: boolean } = {
     set(e.gains.band, g === 'off' ? 1 : 0);
   };
 
-  const flip = (g: Guitar) => {
-    guitarRef.current = g;
-    setGuitar(g);
+  const flip = (g: Vocals) => {
+    vocalsRef.current = g;
+    setVocals(g);
     applyGain(g);
   };
 
@@ -173,7 +174,7 @@ export function HomeSwitch({ chordsShown = true }: { chordsShown?: boolean } = {
         return s;
       });
       engine.current = { ctx: c, gains, sources, startedAt: startAt };
-      applyGain(guitarRef.current, true);
+      applyGain(vocalsRef.current, true);
       // The tab went to the background (or the full player opened) while loading: come up paused.
       if (document.visibilityState === 'hidden' || demoOpen.current) {
         await pause();
@@ -188,6 +189,12 @@ export function HomeSwitch({ chordsShown = true }: { chordsShown?: boolean } = {
       if (!disposed.current) setPhase('error');
     }
   }, [startClock, pause]);
+
+  /** "Open the full song": pause now, and if the clips are still loading, come up paused. */
+  const leaveForDemo = useCallback(() => {
+    demoOpen.current = true;
+    void pause();
+  }, [pause]);
 
   /** Play tapped: this is the visitor's choice again, even if the full player opened earlier. */
   const resume = useCallback(() => {
@@ -258,25 +265,25 @@ export function HomeSwitch({ chordsShown = true }: { chordsShown?: boolean } = {
             <Ic name="play" />
           )}
         </button>
-        <div className="switch-toggle" role="group" aria-label="Guitar">
+        <div className="switch-toggle" role="group" aria-label="Vocals">
           {(['on', 'off'] as const).map((g) => (
             <button
               key={g}
               type="button"
-              aria-pressed={guitar === g}
-              data-testid={`home-switch-guitar-${g}`}
+              aria-pressed={vocals === g}
+              data-testid={`home-switch-vocals-${g}`}
               onClick={() => flip(g)}
             >
-              Guitar {g}
+              Vocals {g}
             </button>
           ))}
         </div>
       </div>
       <p className="switch-line" data-testid="home-switch-line">
         <span aria-live="polite">
-          {loading ? 'Getting the band ready…' : phase === 'error' ? SWITCH_ERROR : switchLine(phase, guitar)}
+          {loading ? 'Getting the band ready…' : phase === 'error' ? SWITCH_ERROR : switchLine(phase, vocals)}
         </span>{' '}
-        <a href="#demo" onClick={() => void pause()}>
+        <a href="#demo" onClick={leaveForDemo}>
           Open the full song
         </a>
       </p>

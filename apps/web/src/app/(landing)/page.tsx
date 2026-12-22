@@ -94,7 +94,7 @@ export default function HomePage() {
                   : 'Every part on its own fader, on your phone or your computer.'}
               </p>
             </div>
-            {/* 29C (Jon approved the mockup 2026-12-22): hear it first. One switch takes the guitar out of
+            {/* 29C (Jon approved the mockup 2026-12-22): hear it first. One switch takes the vocals out of
                 a looping chorus, above the paste form on a phone; top right on a desktop. */}
             <HomeSwitch chordsShown={chords} />
             <ToolForm />

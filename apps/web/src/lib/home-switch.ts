@@ -1,10 +1,10 @@
-// Data and pure helpers for the home page's guitar switch (components/landing/HomeSwitch.tsx).
+// Data and pure helpers for the home page's vocals switch (components/landing/HomeSwitch.tsx).
 // Kept free of imports so node's test runner can load it as it is (test/home-switch.test.mjs).
 
 /** The two clips (public/audio/home-switch/), cut from the demo's stems: see that folder's README. */
 export const SWITCH_CLIPS = {
   full: '/audio/home-switch/lucky-ticket-chorus-full.m4a',
-  band: '/audio/home-switch/lucky-ticket-chorus-no-guitar.m4a',
+  band: '/audio/home-switch/lucky-ticket-chorus-no-vocals.m4a',
 } as const;
 
 /** Eight bars at 102 bpm: the loop length, so the chord timeline below wraps with the audio. */
@@ -40,15 +40,15 @@ export const SWITCH_KICKER = 'Try it · no account';
 export const SWITCH_FACTS = 'The Royal Sundowners · the chorus, on repeat';
 export const SWITCH_ERROR = 'The sound didn’t load. Check your connection and try again.';
 
-export type Guitar = 'on' | 'off';
+export type Vocals = 'on' | 'off';
 export type SwitchPhase = 'idle' | 'loading' | 'playing' | 'paused' | 'error';
 
 /** The line under the switch: what you are hearing, in plain words. */
-export function switchLine(phase: SwitchPhase, guitar: Guitar): string {
+export function switchLine(phase: SwitchPhase, vocals: Vocals): string {
   if (phase !== 'playing') return 'Press play, then flip the switch.';
-  return guitar === 'off'
-    ? 'Guitar off: that’s the band without the guitar. Play along with them.'
-    : 'Guitar on: the whole band. Flip the switch to take the guitar out.';
+  return vocals === 'off'
+    ? 'Vocals off: that’s the band without the singer. Sing along with them.'
+    : 'Vocals on: the whole band. Flip the switch to take the vocals out.';
 }
 
 /** Index of the chord sounding at `t` seconds into the loop. */

@@ -307,7 +307,7 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
 .btn-file-alt .ic { width: 20px; height: 20px; }
 
 /* 29C home switch (components/landing/HomeSwitch.tsx; Jon approved the mockup 2026-12-22, frames B0/B1).
-   One card: an eight-bar chorus on repeat and a two-way switch, guitar on / guitar off.
+   One card: an eight-bar chorus on repeat and a two-way switch, vocals on / vocals off.
    - Phone: straight under the H1, above the paste form; at 360x800 the form's button stays on the
      first screen. Desktop (1040+): top of the right column, with the demo card under it.
    - Lime stays with the paste form's button (brand v2.3 A3): this Play is outlined, like the demo's.

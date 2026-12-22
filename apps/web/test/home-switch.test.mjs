@@ -31,14 +31,14 @@ test('order on a phone: H1, the switch card, the paste form, then the demo card 
   assert.equal((html.match(/data-testid="home-demo"/g) ?? []).length, 1);
 });
 
-test('the card: kicker, song, what it is, the switch with guitar ON first, and the way to the full song', () => {
+test('the card: kicker, song, what it is, the switch with vocals ON first, and the way to the full song', () => {
   const c = card(html);
   assert.match(c, /Try it · no account/);
   assert.match(c, />Lucky Ticket</);
   assert.match(c, /The Royal Sundowners · the chorus, on repeat/);
-  assert.match(c, /role="group" aria-label="Guitar"/);
-  assert.match(c, /aria-pressed="true" data-testid="home-switch-guitar-on"[^>]*>Guitar on</);
-  assert.match(c, /aria-pressed="false" data-testid="home-switch-guitar-off"[^>]*>Guitar off</);
+  assert.match(c, /role="group" aria-label="Vocals"/);
+  assert.match(c, /aria-pressed="true" data-testid="home-switch-vocals-on"[^>]*>Vocals on</);
+  assert.match(c, /aria-pressed="false" data-testid="home-switch-vocals-off"[^>]*>Vocals off</);
   assert.doesNotMatch(c, /role="radio/, 'two pressed buttons, not a radiogroup without arrow keys');
   assert.match(c, /aria-label="Play the chorus"/);
   assert.match(c, /<span aria-live="polite">Press play, then flip the switch\.<\/span>/);
@@ -99,8 +99,8 @@ test('chordIndexAt follows the loop and wraps', () => {
 test('the line under the switch says what you hear, in plain words, with no banned phrase', () => {
   assert.equal(lib.switchLine('idle', 'off'), 'Press play, then flip the switch.');
   assert.equal(lib.switchLine('paused', 'on'), 'Press play, then flip the switch.');
-  assert.match(lib.switchLine('playing', 'off'), /^Guitar off: that’s the band without the guitar\./);
-  assert.match(lib.switchLine('playing', 'on'), /^Guitar on: the whole band\./);
+  assert.match(lib.switchLine('playing', 'off'), /^Vocals off: that’s the band without the singer\. Sing along with them\./);
+  assert.match(lib.switchLine('playing', 'on'), /^Vocals on: the whole band\./);
   const all = [lib.SWITCH_KICKER, lib.SWITCH_FACTS, lib.SWITCH_ERROR, ...['idle', 'playing'].flatMap((p) => ['on', 'off'].map((g) => lib.switchLine(p, g)))].join(' ');
   assert.doesNotMatch(all, /downloader|stem separator|\brip\b|unlimited|stem loops|Stem Loops/i);
 });
@@ -122,4 +122,11 @@ test('the two clips ship, cut from the same stems, small enough for a phone', ()
     assert.ok(kb > 50 && kb < 450, `${url} is ${kb.toFixed(0)} KB`);
   }
   assert.ok(existsSync(join(WEB, 'public/audio/home-switch/README.md')), 'how the clips were cut');
+});
+
+test('the demo card tells the switch it is opening the full player, first thing in its open()', () => {
+  const demo = readFileSync(join(WEB, 'src/components/landing/HomeDemo.tsx'), 'utf8');
+  assert.match(demo, /const open = useCallback\(async \(\) => \{\s*(\/\/[^\n]*\n\s*)*window\.dispatchEvent\(new Event\(DEMO_OPEN_EVENT\)\);/);
+  assert.match(demo, /import \{ DEMO_OPEN_EVENT \} from '@\/lib\/home-switch';/);
+  assert.equal(lib.DEMO_OPEN_EVENT, 'stem-loops:demo-open');
 });

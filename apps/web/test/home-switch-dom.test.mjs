@@ -87,7 +87,7 @@ test('Play: marks the audio session as playback in the tap, loads both clips, th
       assert.equal(line(dom).startsWith('Getting the band ready'), true);
       await tap(dom, 'home-switch-play');
       assert.equal(ctxs.length, 1, 'a second tap while loading is the same request');
-      assert.deepEqual(f.waiting.map((w) => w.url).sort(), ['/audio/home-switch/lucky-ticket-chorus-full.m4a', '/audio/home-switch/lucky-ticket-chorus-no-guitar.m4a']);
+      assert.deepEqual(f.waiting.map((w) => w.url).sort(), ['/audio/home-switch/lucky-ticket-chorus-full.m4a', '/audio/home-switch/lucky-ticket-chorus-no-vocals.m4a']);
       await f.settle(dom);
       const [a, b] = ctxs[0].sources;
       assert.deepEqual(a.started, b.started, 'both clips start on the same audio time');
@@ -95,7 +95,7 @@ test('Play: marks the audio session as playback in the tap, loads both clips, th
       assert.equal(a.loop && b.loop, true);
       assert.deepEqual([a.loopStart, b.loopStart], [0.25, 0.25]);
       assert.equal(q(dom, 'home-switch-play').getAttribute('aria-label'), 'Pause');
-      assert.match(line(dom), /^Guitar on: the whole band\./);
+      assert.match(line(dom), /^Vocals on: the whole band\./);
     } finally { f.restore(); await dom.unmountAll(); }
   });
 });
@@ -104,18 +104,18 @@ test('the switch moves the sound between the clips, before Play and while playin
   await withDom(async (dom) => {
     const { ctxs, f } = await setup(dom);
     try {
-      await tap(dom, 'home-switch-guitar-off');
-      assert.equal(q(dom, 'home-switch-guitar-off').getAttribute('aria-pressed'), 'true');
+      await tap(dom, 'home-switch-vocals-off');
+      assert.equal(q(dom, 'home-switch-vocals-off').getAttribute('aria-pressed'), 'true');
       await tap(dom, 'home-switch-play');
       await f.settle(dom);
-      const level = () => ctxs[0].gains.map((g) => g.gain.value); // [full band, band without guitar]
-      assert.deepEqual(level(), [0, 1], 'off before Play: only the no-guitar clip is heard');
-      assert.match(line(dom), /^Guitar off/);
-      await tap(dom, 'home-switch-guitar-on');
+      const level = () => ctxs[0].gains.map((g) => g.gain.value); // [full band, band without vocals]
+      assert.deepEqual(level(), [0, 1], 'off before Play: only the no-vocals clip is heard');
+      assert.match(line(dom), /^Vocals off/);
+      await tap(dom, 'home-switch-vocals-on');
       assert.deepEqual(level(), [1, 0]);
       assert.equal(ctxs[0].gains[0].gain.events.at(-1)[0], 'ramp', 'a short ramp, never a hard cut');
-      assert.equal(q(dom, 'home-switch-guitar-on').getAttribute('aria-pressed'), 'true');
-      assert.match(line(dom), /^Guitar on/);
+      assert.equal(q(dom, 'home-switch-vocals-on').getAttribute('aria-pressed'), 'true');
+      assert.match(line(dom), /^Vocals on/);
     } finally { f.restore(); await dom.unmountAll(); }
   });
 });
@@ -196,6 +196,20 @@ test('a failed load closes its context and shows the error; a retry works and le
       await f.settle(dom);
       assert.equal(ctxs.filter((c) => !c.closed).length, 1);
       assert.equal(ctxs[1].sources.length, 2);
+    } finally { f.restore(); await dom.unmountAll(); }
+  });
+});
+
+test('tapping "Open the full song" while the clips load: the loop comes up paused, not playing off screen', async () => {
+  await withDom(async (dom) => {
+    const { ctxs, f } = await setup(dom);
+    try {
+      await tap(dom, 'home-switch-play');
+      await dom.act(() => { dom.find('[data-testid="home-switch-line"] a').click(); });
+      await f.settle(dom);
+      assert.equal(ctxs[0].sources.length, 2);
+      assert.equal(ctxs[0].state, 'suspended');
+      assert.equal(q(dom, 'home-switch-play').getAttribute('aria-label'), 'Play the chorus');
     } finally { f.restore(); await dom.unmountAll(); }
   });
 });

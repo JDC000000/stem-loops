@@ -4,14 +4,14 @@ import { getUser } from '@/lib/auth/supabase';
 import { serverGet, type CreditsBalance, type Entitlements } from '@/lib/billing/server-fetch';
 import BillingButton from '@/components/BillingButton';
 import AccountActions from '@/components/AccountActions';
-import { usageParts, usageHead } from '@/lib/account-usage';
+import { usageParts, usageHead, localDate } from '@/lib/account-usage';
 import UsageLine from '@/components/UsageLine';
 import { hasPortalSubscription, showManageSubscription } from '@/lib/billing/portal-eligibility';
 
 export const metadata: Metadata = { title: 'Account', robots: { index: false, follow: false } };
 export const dynamic = 'force-dynamic';
 
-const fmt = (d?: string | null) => (d ? new Date(d).toISOString().slice(0, 10) : '—');
+const fmt = (d?: string | null) => (d ? localDate(new Date(d).toISOString(), 'UTC') : '—');
 const section = {
   border: '1px solid var(--border-default, #333)', borderRadius: 'var(--radius-lg)', padding: 16,
   background: 'var(--bg-card, #151515)', marginTop: 16,

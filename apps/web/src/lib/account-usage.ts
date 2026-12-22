@@ -1,5 +1,5 @@
 // The /account plan section's usage line (design audit #10): "3 of 5 monthly songs used · resets
-// 2026-12-01". It replaced "Period ends: … · Monthly allowance used: 3 of 5", which was billing
+// Dec 1, 2026". It replaced "Period ends: … · Monthly allowance used: 3 of 5", which was billing
 // vocabulary.
 //
 // TRUE FOR A CREDIT BUYER. `jobs_used` counts units of the MONTHLY ALLOWANCE spent, and since #233
@@ -72,15 +72,14 @@ export function usageHead(p: Pick<UsageParts, 'used' | 'quota'>): string {
   return p.quota === null ? `${p.used} monthly songs used` : `${p.used} of ${p.quota} monthly songs used`;
 }
 
-/** "2026-11-30": the calendar date of an instant in `timeZone` (the runtime's own when omitted). */
+/** "Nov 30, 2026": the calendar date of an instant in `timeZone` (the runtime's own when omitted). */
 export function localDate(iso: string, timeZone?: string): string | null {
   const t = new Date(iso);
   if (Number.isNaN(t.getTime())) return null;
-  const fmt = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' });
-  return fmt.format(t);
+  return new Intl.DateTimeFormat('en-US', { timeZone, year: 'numeric', month: 'short', day: 'numeric' }).format(t);
 }
 
-/** " · resets 2026-11-30", or "" when there is no date. */
+/** " · resets Nov 30, 2026", or "" when there is no date. */
 export function resetsClause(resetsAt: string | null, timeZone?: string): string {
   const date = resetsAt ? localDate(resetsAt, timeZone) : null;
   return date ? ` · resets ${date}` : '';

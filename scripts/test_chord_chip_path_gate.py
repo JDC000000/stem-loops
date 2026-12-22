@@ -226,21 +226,30 @@ class WiringTests(unittest.TestCase):
         s = next(i for i, l in enumerate(job) if l.strip() == "- name: Script unit tests (scripts/test_*.py, stdlib unittest)")
         e = next((i for i in range(s + 1, len(job)) if job[i].lstrip().startswith("- ")), len(job))
         step = "\n".join(job[s:e])
-        self.assertIn("unittest discover", step)
+        # s29a: sharded. The helper runs unittest's own discovery (scripts/test_unittest_shard.py runs this step for real).
+        self.assertIn("python -I -u scripts/unittest_shard.py --count -s scripts -p 'test_*.py'", step)
+        self.assertIn("python -I -u scripts/unittest_shard.py --shard \"$i/$SHARDS\" -s scripts -p 'test_*.py' > \"$RUNNER_TEMP/ut-$i.log\" 2>&1 &", step)
         # 5 -> 10 with session-merge v2.1 (test_session_merge.py runs here too); 10 -> 20 in s27a (8m44s slowest recent run).
         self.assertRegex(step, r"(?m)^        timeout-minutes: 20$")
         # The job cap must stay above the step cap, or the step timeout is never reached (s27a: 15 -> 25).
         self.assertRegex("\n".join(job), r"(?m)^    timeout-minutes: 25$")
         # s27a review tiers (R1 fable B3): test_review_tiers.py is a named (must-exist) file
         self.assertRegex(step, r"(?m)^\s+scripts/test_ci_merge_group\.py scripts/test_review_tiers\.py \\$")
-        # R-T v2 (s27a, session-merge v2.6): floor 617
-        self.assertIn('[ "${n:-0}" -ge 617 ] || { echo "only ${n:-0} tests ran (floor 617)"; exit 1; }', step)
+        # s29a: test_session_merge.py (split across the shards) and test_unittest_shard.py are named files too
+        self.assertRegex(step, r"(?m)^\s+scripts/test_ci_apt_bounded\.py scripts/test_session_merge\.py \\$")
+        self.assertRegex(step, r"(?m)^\s+scripts/test_unittest_shard\.py; do$")
+        # s29a (CI speed): floor 646 (R-T v2, s27a: 617), held on the summed shard count
+        self.assertIn('[ "${n:-0}" -ge 646 ] || { echo "only ${n:-0} tests ran (floor 646)"; exit 1; }', step)
+        # the sum must equal what one discover collects, and every shard must have partitioned that same suite
+        self.assertIn('[ "$n" = "$total" ] || { echo "the shards ran $n tests but one unittest discover collects $total"; exit 1; }', step)
+        self.assertIn('grep -cxE "unittest_shard: shard $i/$SHARDS selected [0-9]+ of $total digest $want" "$log")" = 1 ]', step)
+        self.assertIn('[ "$bad" = 0 ] || { echo "a shard exited non-zero (see its log above)"; exit 1; }', step)
+        self.assertIn("n=$((n + k))", step)
         self.assertNotIn("|| true", step)
         self.assertNotIn("continue-on-error", step)
         self.assertNotRegex(step, r"(?m)^\s+if:")
         self.assertNotIn("continue-on-error", "\n".join(job))
         self.assertIn("set -euo pipefail", step)
-        self.assertIn("python -I -u -m unittest discover", step)
         # #413: the whole pipeline must stay fail-closed. Kills `exit 1`->`exit 0` in any `|| { ... }` block (a green "Ran 0"),
         # `tee ... || exit 0`, and `set +o pipefail`.
         self.assertNotRegex(step, r"exit\s+0")
@@ -248,16 +257,18 @@ class WiringTests(unittest.TestCase):
         self.assertNotRegex(step, r"(?m)^\s*set\s+\+")
         self.assertRegex(step, r"(?m)^\s*set -euo pipefail$")
         blocks = re.findall(r"\|\|\s*\{.*\}", step)
-        self.assertGreaterEqual(len(blocks), 4)
+        self.assertGreaterEqual(len(blocks), 8)  # s29a: 4 -> 8 (the per-shard, digest and sum checks)
         for b in blocks:
             self.assertRegex(b, r"exit 1;\s*\}$", b)
-        self.assertRegex(step, r"unittest discover[^\n]*2>&1 \| tee \"\$RUNNER_TEMP/ut\.log\"\n")
+        # every shard's log is the one its checks read (was: one discover piped through tee into ut.log)
+        self.assertEqual(step.count('log="$RUNNER_TEMP/ut-$i.log"'), 1)
+        self.assertIn('cat "$RUNNER_TEMP/ut-$i.log"', step)
         self.assertRegex(step, r"-ge (120|1[2-9]\d|[2-9]\d\d|\d{4,}) \]")
         self.assertIn("expected failures|unexpected successes", step)
-        self.assertIn('= "OK" ]', step)
-        self.assertIn("= 1 ]", step)
+        self.assertIn('[ "$(tail -n 1 "$log")" = "OK" ]', step)
+        self.assertIn('[ "$(grep -cE \'^Ran [0-9]+ tests? in \' "$log")" = 1 ]', step)
         self.assertNotRegex(step, r"set \+[a-z]*e|\|\|\s*(:|true\b|echo\b)")
-        self.assertIn("-s scripts -p 'test_*.py'", step)
+        self.assertEqual(step.count("-s scripts -p 'test_*.py'"), 2)
         self.assertNotRegex("\n".join(job), r"(?m)^    if:")
 
     def test_sweep_steps_keep_gate_condition(self):

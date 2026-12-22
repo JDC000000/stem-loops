@@ -42,7 +42,7 @@ export function songPartRegions(
   const cap = durationSec && durationSec > 0 ? durationSec : Infinity;
   const regions = parts
     .filter((p) => p.start_sec < cap)
-    .map((p) => ({ startSec: p.start_sec, endSec: Math.min(p.end_sec, cap), label: p.label, confidence: p.confidence }));
+    .map((p) => ({ startSec: p.start_sec, endSec: Math.min(p.end_sec, cap), label: p.label, confidence: p.confidence, detected: true }));
   if (regions.length === 0) return null;
   const maxSec = maxPartSec(bpm == null ? null : Number(bpm));
   const cuts = regions.map((r) => r.startSec);

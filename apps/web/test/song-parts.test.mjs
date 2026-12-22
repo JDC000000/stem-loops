@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { MAX_SONG_PARTS, parseSongParts, songPartsFromEvents } from '../src/lib/song-parts.ts';
 import { songPartRegions } from '../src/lib/play/song-part-regions.ts';
 import { nameRegions } from '../src/lib/play/sections.ts';
+import { phoneSections } from '../src/components/ChordPhone.helpers.ts';
 
 const part = (start_sec, end_sec, label, confidence = 0.9) => ({ start_sec, end_sec, label, confidence });
 const SONG = [
@@ -12,9 +13,9 @@ const SONG = [
 ];
 const event = (detail, over = {}) => ({ stage: 'extracting', phase: 'completed', detail, ...over });
 
-test('a song shows its part names, numbered when they repeat, and "Part N" where unsure', () => {
+test('a song shows its part names, numbered when they repeat, with "?" where unsure', () => {
   assert.deepEqual(nameRegions(songPartRegions(SONG, 130)).map((r) => r.name),
-    ['Intro', 'Verse', 'Chorus 1', 'Solo', 'Part 5', 'Chorus 2']);
+    ['Intro', 'Verse', 'Chorus 1', 'Solo', 'Breakdown?', 'Chorus 2']);
 });
 
 test('one invalid entry rejects the whole list', () => {
@@ -71,4 +72,13 @@ test('neighbours with one name join; a joined part over the limit splits where t
 test('a joined part is scored by the time-weighted mean, so a sliver cannot change its name', () => {
   const [r] = songPartRegions([part(0, 1, 'verse', 0.1), part(1, 10, 'verse', 0.9)], 10, 120);
   assert.ok(Math.abs(r.confidence - 0.82) < 1e-9);
+});
+
+test('every part gets a name: unsure ones keep their number and a "?", an unknown label is "Part N"', () => {
+  const song = [part(0, 10, 'intro', 0.6), part(10, 30, 'chorus', 0.9), part(30, 50, 'verse', 0.59),
+    part(50, 70, 'chorus', 0.1), part(70, 80, 'mystery'), part(80, 90, 'outro', 0.2)];
+  const names = ['Intro', 'Chorus 1', 'Verse?', 'Chorus 2?', 'Part 5', 'Outro?'];
+  const regions = songPartRegions(song, 90);
+  assert.deepEqual(nameRegions(regions).map((r) => r.name), names);
+  assert.deepEqual(phoneSections(regions, 90).map((r) => r.name), names, 'the phone chord view shows the same names');
 });

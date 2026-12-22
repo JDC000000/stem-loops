@@ -550,19 +550,30 @@ const SECTION_LABEL_NAMES: ReadonlyMap<string, string> = new Map([
   ['instrumental', 'Instrumental'],
 ]);
 
+/** What a section's name is read from. */
+type NamedLabel = Pick<LoopRegion, 'label' | 'confidence' | 'detected'>;
+
 /** "Chorus" when the region's label is scored at or above its bar (see above), else null. */
-export function reliableSectionName(region: { readonly label?: string; readonly confidence?: number }): string | null {
+export function reliableSectionName(region: NamedLabel): string | null {
   const label = normalizeLabel(region.label);
   const name = SECTION_LABEL_NAMES.get(label);
   const c = region.confidence;
   if (name === undefined || !Number.isFinite(c)) return null; // isFinite: false for undefined, null, NaN, strings
-  const min = label === 'intro' || label === 'outro' ? EDGE_SECTION_NAME_MIN_CONFIDENCE : SECTION_NAME_MIN_CONFIDENCE;
+  const edge = !region.detected && (label === 'intro' || label === 'outro'); // a detected edge part is heard, not placed
+  const min = edge ? EDGE_SECTION_NAME_MIN_CONFIDENCE : SECTION_NAME_MIN_CONFIDENCE;
   return (c as number) >= min ? name : null;
 }
 
-/** Section `i`'s (0-based) default name: the detected one when reliable, else "Part N". */
-export function sectionName(region: { readonly label?: string; readonly confidence?: number }, i: number): string {
-  return reliableSectionName(region) ?? partName(i);
+/** "Bridge" for a detected part whose name is below its bar (shown as "Bridge?"), else null. */
+function unsureSectionName(region: NamedLabel): string | null {
+  if (!region.detected || reliableSectionName(region) !== null) return null;
+  return SECTION_LABEL_NAMES.get(normalizeLabel(region.label)) ?? null;
+}
+
+/** Section `i`'s (0-based) default name: the detected one ("Bridge?" when unsure), else "Part N". */
+export function sectionName(region: NamedLabel, i: number): string {
+  const unsure = unsureSectionName(region);
+  return reliableSectionName(region) ?? (unsure === null ? partName(i) : `${unsure}?`);
 }
 
 /**
@@ -571,19 +582,22 @@ export function sectionName(region: { readonly label?: string; readonly confiden
  * occurrence, "Chorus 1", "Chorus 2", ..., whether or not the repeats are
  * adjacent, so no two sections share a name ("Looping Chorus 1 to Chorus 2",
  * never "Chorus to Chorus"). A name that occurs once stays bare ("Bridge").
+ * An unsure name counts too and keeps its mark: "Chorus 1", "Chorus 2?".
  * "Part N" (sectionName's fallback) is already unique and is never renumbered.
  */
-export function sectionNames(regions: readonly { readonly label?: string; readonly confidence?: number }[]): string[] {
-  const detected = regions.map((r) => reliableSectionName(r));
+export function sectionNames(regions: readonly NamedLabel[]): string[] {
+  const unsure = regions.map(unsureSectionName);
+  const detected = regions.map((r, i) => reliableSectionName(r) ?? unsure[i]);
   const total = new Map<string, number>();
   for (const d of detected) if (d !== null) total.set(d, (total.get(d) ?? 0) + 1);
   const seen = new Map<string, number>();
   return detected.map((d, i) => {
     if (d === null) return partName(i);
-    if ((total.get(d) ?? 0) < 2) return d;
+    const mark = unsure[i] === null ? '' : '?';
+    if ((total.get(d) ?? 0) < 2) return `${d}${mark}`;
     const k = (seen.get(d) ?? 0) + 1;
     seen.set(d, k);
-    return `${d} ${k}`;
+    return `${d} ${k}${mark}`;
   });
 }
 

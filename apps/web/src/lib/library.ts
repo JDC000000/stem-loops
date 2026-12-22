@@ -247,11 +247,12 @@ export const UPLOAD_AGAIN_MSG = 'This song was an upload. Upload the file again 
 export const REMOVE_NOTE = 'Its link, title, BPM and key are deleted. This can’t be undone.';
 
 /**
- * The retention line under the page heading (design audit 2026-11-30, #1). Free's 24 h stays
- * exact (PB-1). One line only: the full policy (what is kept, Pro and Studio's 30 days) is on
+ * The retention line under the page heading (design audit 2026-11-30, #1). Free's figure stays
+ * exact (PB-1): 7 days signed in (FREE_RETENTION_HOURS), 24 hours signed out (RETENTION_HOURS).
+ * One line only: the full policy (what is kept, Pro and Studio's 30 days) is on
  * /help (components/landing/faq.tsx) and /pricing (lib/pricing-copy.ts RETENTION).
  */
-export const LIBRARY_NOTE_SIGNED_IN = 'On Free, audio is deleted after 24 hours. Download what you want to keep.';
+export const LIBRARY_NOTE_SIGNED_IN = 'On Free, audio is deleted after 7 days. Download what you want to keep.';
 export const LIBRARY_NOTE_SIGNED_OUT = 'Files are deleted after 24 hours.';
 
 /** The paid plan codes (lib/billing/types.ts PlanCode minus 'free'; plans.code, migrations 013/034). */

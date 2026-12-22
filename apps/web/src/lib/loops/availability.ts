@@ -2,7 +2,8 @@
 //
 // JON, 2026-11-14: loops can be requested only while the song is retained. After
 // that the control is DISABLED with a plain explanation.
-// JON, 2026-11-15: retention is per plan — Free 24 hours; Pro and Studio while
+// JON, 2026-11-15: retention is per plan — Free 7 days signed in (FREE_RETENTION_HOURS, from
+// 2026-12-24; 24 hours without an account); Pro and Studio while
 // subscribed plus 30 days (lib/retention.ts). So the window is per plan too.
 //
 // Why the window IS the retention window: the on-demand cut (migration 033,
@@ -10,8 +11,8 @@
 // with everything else when the job's retention ends. There is nothing to cut
 // from after that. The job routes return that end AS `expires_at`
 // (JOB_RETAINED_UNTIL_SQL), so `expiresAtMs` below is already per plan; the
-// `createdAtMs + LOOPS_WINDOW_MS` fallback is Free's 24 hours, read from
-// RETENTION_MS rather than restated.
+// `createdAtMs + LOOPS_WINDOW_MS` fallback (a browser-only entry: a song started without an
+// account, or not this viewer's) is 24 hours, read from RETENTION_MS rather than restated.
 //
 // The SERVER already refuses: POST /api/jobs/:id/loops selects with
 // `${JOB_RETAINED_UNTIL_SQL} > now()` and answers 404 past it. This module is the
@@ -34,12 +35,12 @@ export type LoopsClosedReason = 'expired' | 'not_found' | 'no_stems';
  */
 export const LOOPS_CLOSED_COPY: Readonly<Record<LoopsClosedReason, string>> = {
   expired:
-    'Loops can only be cut while a song is kept: within 24 hours of splitting it on Free, or while it is in your Pro or Studio library. ' +
+    'Loops can only be cut while a song is kept: within 7 days of splitting it on Free, or while it is in your Pro or Studio library. ' +
     'This song is past that, so its audio has been deleted on our end. To get its loops, start the song again. It counts as a new song.',
   not_found:
-    // #357: since Phase B B1 only the audio and its files go at 24 h. No library promise here:
+    // #357: since Phase B B1 only the audio and its files go (Free: 7 days). No library promise here:
     // a 404 can also be an unfinished, demo, someone else's or mistyped song (PR #358 review).
-    'We could not find that song. On Free, a song’s audio is deleted 24 hours after it is split, so it may be older than that, or the link may be wrong. ' +
+    'We could not find that song. On Free, a song’s audio is deleted 7 days after it is split, so it may be older than that, or the link may be wrong. ' +
     'To get its loops, start the song again. It counts as a new song.',
   no_stems:
     'This song’s stems were not kept, so its loops cannot be cut. To get its loops, start the song again. It counts as a new song.',

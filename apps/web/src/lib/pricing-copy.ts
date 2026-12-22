@@ -34,11 +34,11 @@ export type PlanCopyInput = {
   code?: string;
 };
 
-/** How long each plan keeps a song (Jon, 2026-11-15). Free's 24 hours is exact
- *  (jobs.expires_at, migration 007); Pro and Studio is JOB_RETAINED_UNTIL_SQL in
+/** How long each plan keeps a song (Jon, 2026-11-15; Free 7 days, Jon 2026-12-22). Free's 7 days is
+ *  exact (FREE_RETENTION_HOURS in lib/retention.ts); Pro and Studio is JOB_RETAINED_UNTIL_SQL in
  *  lib/retention.ts and RETAINED_UNTIL_SQL in the worker's cleanup.py. */
 export const RETENTION_BULLET: Readonly<Record<string, string>> = {
-  free: 'Audio deleted after 24 hours; title, BPM and key stay in your library',
+  free: 'Audio deleted after 7 days; title, BPM and key stay in your library',
   pro: 'Song library: kept while you subscribe, plus 30 days',
   studio: 'Song library: kept while you subscribe, plus 30 days',
 };

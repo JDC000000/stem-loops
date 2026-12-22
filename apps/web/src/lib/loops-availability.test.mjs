@@ -10,7 +10,7 @@ import {
   expiresAtMsOf,
   jobIdFrom,
 } from './loops/availability.ts';
-import { RETENTION_MS } from './retention.ts';
+import { FREE_RETENTION_HOURS, RETENTION_MS } from './retention.ts';
 
 const T = Date.parse('2026-11-14T12:00:00.000Z');
 
@@ -70,9 +70,12 @@ test('jobIdFrom reads an id out of a bare id, a job link or a loops link, lowerc
   assert.equal(jobIdFrom(null), null);
 });
 
-test('closed copy: plain, says 24 hours, uses "on our end", and every reason has a sentence', () => {
+test('closed copy: plain, says Free\'s 7 days (FREE_RETENTION_HOURS), uses "on our end", and every reason has a sentence', () => {
   assert.deepEqual(Object.keys(LOOPS_CLOSED_COPY).sort(), ['expired', 'no_stems', 'not_found']);
-  assert.match(LOOPS_CLOSED_COPY.expired, /within 24 hours/);
+  const freeDays = FREE_RETENTION_HOURS / 24;
+  assert.equal(freeDays, 7);
+  assert.match(LOOPS_CLOSED_COPY.expired, new RegExp(`within ${freeDays} days of splitting it on Free`));
+  assert.match(LOOPS_CLOSED_COPY.not_found, new RegExp(`deleted ${freeDays} days after it is split`));
   assert.match(LOOPS_CLOSED_COPY.expired, /on our end/);
   for (const v of Object.values(LOOPS_CLOSED_COPY)) {
     assert.doesNotMatch(v, /on our side/);

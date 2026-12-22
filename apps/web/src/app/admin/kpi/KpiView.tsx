@@ -90,8 +90,8 @@ export function KpiView({ k, sentryUrl }: { k: Kpis; sentryUrl: string | null })
         <h2>Songs</h2>
         <SongsTable w={k.songs} />
         <p className={styles.note}>
-          24 h is complete. 7 d is a lower bound: the retention sweep deletes a Free song after 24 h,
-          and a swept failed song leaves no trace. Swept done songs of signed-in users count as expired.
+          24 h is complete. 7 d is a lower bound: the retention sweep deletes a song started without an account
+          after 24 h, and a swept failed song leaves no trace. Swept done songs of signed-in users count as expired.
         </p>
       </section>
 

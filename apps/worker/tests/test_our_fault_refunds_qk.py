@@ -19,6 +19,7 @@ Postgres in test_failed_job_credit_refund.py and test_allowance_restore.py.
 from __future__ import annotations
 
 import asyncio
+import time
 
 import pytest
 
@@ -370,6 +371,37 @@ def test_retain_stems_with_every_put_failing_is_caught(monkeypatch, tmp_path):
     assert report["play"] == [] and report["download"] == []
     with pytest.raises(UploadFailedError):
         pipeline._require_a_full_stem_set(report)
+
+
+def test_a_put_that_fails_beside_others_deletes_only_after_every_put_ended(monkeypatch, sentry):
+    """The real retain_stems, several files at once, inside the real pipeline: the first PUT
+    fails while others are still going up. The error is the same UPLOAD_FAILED, the heartbeat
+    keeps moving, and no PUT ends after the delete (it would leave an orphan in R2)."""
+    real_retain = pipeline.retain_stems
+    seen = _drive(monkeypatch)
+    order: list[str] = []
+    beats: list[str] = []
+
+    def put(_job, stem, _path, kind):
+        if (stem, kind) == ("bass", "play"):
+            raise RuntimeError("R2 503")
+        time.sleep(0.1)
+        order.append(f"put {stem} {kind}")
+
+    monkeypatch.setattr(pipeline, "retain_stems", real_retain)
+    monkeypatch.setattr(pipeline, "upload_stem", put)
+    monkeypatch.setattr(pipeline, "_encode_stem_opus", lambda path, *_a, **_k: path)
+    monkeypatch.setattr(pipeline.os.path, "exists", lambda _p: True)
+    monkeypatch.setattr(pipeline.sentry_sdk, "capture_message", lambda *a, **k: None)
+    monkeypatch.setattr(pipeline, "delete_objects", lambda keys: order.append("delete"))
+    monkeypatch.setattr(replicate_client, "HEARTBEAT_SECONDS", 0.05)
+    monkeypatch.setattr(replicate_client, "_heartbeat", lambda j: beats.append(j))
+    with pytest.raises(UploadFailedError) as ei:
+        asyncio.run(pipeline._run_pipeline(JOB))
+    assert ei.value.failure_reason == "partial_stem_set"
+    assert [f[1] for f in seen["failed"]] == ["UPLOAD_FAILED"]
+    assert len(order) == 22 and order[11:] == ["delete"] * 11
+    assert len(beats) >= 3
 
 
 # ------------------------------------------------------------------ QK-4 through the pipeline

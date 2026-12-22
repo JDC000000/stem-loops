@@ -72,7 +72,15 @@ const entStub = dataUrl(`
     return { plan_code: row?.plan_code ?? 'free', jobs_quota: row?.monthly_job_quota ?? 0, jobs_used: row?.jobs_used ?? 0,
              period_end: row?.period_end ? new Date(row.period_end).toISOString() : null, credits_remaining: 0 };
   }
-  export async function enforceEntitlement() {}`);
+  // The paid gate as entitlements.ts has it: the stored count, with no way out for an ended period.
+  export async function enforceEntitlement(_action, uid) {
+    const s = await getEntitlementSnapshot(uid);
+    if ((s.plan_code === 'pro' || s.plan_code === 'studio') && !(s.jobs_used < s.jobs_quota)) {
+      throw new EntitlementError('ENTITLEMENT_UNAVAILABLE', 'quota exhausted');
+    }
+  }
+  export const invalidateEntitlement = () => {};
+  export const billingEnforced = () => true;`);
 const rateUrl = dataUrl(
   toJs(read('src/lib/billing/rate-limit.ts'))
     .replace(/from ['"]@\/lib\/db['"]/g, `from '${dbStub}'`)
@@ -103,6 +111,7 @@ const STUBS = {
   '@/lib/retention': dataUrl(toJs(read('src/lib/retention.ts'))),
   '@/lib/jobs/create-link-job': LINK_JOB_URL,
   '@/lib/jobs/retry-policy': policyUrl,
+  '@/lib/account-usage': dataUrl(toJs(read('src/lib/account-usage.ts'))),
 };
 const routeJs = toJs(read('src/app/api/jobs/[id]/retry/route.ts')).replace(/from ['"]([^'"]+)['"]/g, (all, spec) => {
   if (spec === 'crypto') return all;
@@ -760,4 +769,29 @@ T('(h1q) #915 the trial-only path\'s isMissingPlanCodeColumn is the same text as
     return m[0];
   };
   assert.equal(fn(read('src/lib/jobs/create-link-job.ts')), fn(read('src/lib/billing/rate-limit.ts')));
+});
+
+// ── 30B item 3: what else the owner can do, read from the real rows ──────────────────────────
+T('GET options read the real row: refused in a pause just now, no retry; an hour later it is back', async () => {
+  const uid = await mkUser();
+  const p = await failedParent(uid, { spend: 'unit', code: 'INTERNAL_ERROR' });
+  const before = (await get(p)).body;
+  assert.deepEqual([before.action, before.options.links, before.options.upload, before.options.paid], ['eligible', 'ok', 'none', false]);
+  await pool.query(`UPDATE jobs SET error_message_user = 'YouTube links are paused right now. Upload the audio file instead.', updated_at = now() WHERE id = $1`, [p]);
+  const r = (await get(p)).body;
+  assert.deepEqual([r.action, r.options.links, r.options.upload_helps], ['none', 'off', true]);
+  assert.equal((await post(p)).status, 403);
+  await pool.query(`UPDATE jobs SET updated_at = now() - interval '61 minutes' WHERE id = $1`, [p]);
+  assert.equal((await get(p)).body.action, 'eligible');
+});
+
+T('GET and POST agree for a past-due Pro with its month used: no button, and POST is refused', async () => {
+  const uid = await mkUser();
+  const p = await failedParent(uid, { spend: 'unit', code: 'INTERNAL_ERROR' });
+  await pool.query(
+    `UPDATE public.entitlements e SET plan_code = 'pro', period_end = now() - interval '3 days',
+            jobs_used = (SELECT monthly_job_quota FROM public.plans WHERE code = 'pro') WHERE user_id = $1`, [uid]);
+  const r = (await get(p)).body;
+  assert.deepEqual([r.action, r.options.links, r.options.upload], ['none', 'used_up', 'none']);
+  assert.equal((await post(p)).status, 402);
 });

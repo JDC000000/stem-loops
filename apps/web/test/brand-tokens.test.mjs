@@ -399,7 +399,10 @@ test('amber keeps its ONE job: var(--chord-now) / #f59e0b only colour the curren
       for (const decl of body.split(';')) {
         const m = decl.match(/^\s*([\w-]+)\s*:(.*)$/s);
         if (!m || !AMBER.test(m[2])) continue;
-        const ok = relative(WEB, f) === 'src/components/play/MixSheet.module.css' && sel.trim() === '.now' && m[1] === 'color';
+        // 29C home switch: the chord that is sounding in the looping chorus (aria-current, set only while
+        // it plays), its text and its edge, as the player's current bar.
+        const ok = (relative(WEB, f) === 'src/components/play/MixSheet.module.css' && sel.trim() === '.now' && m[1] === 'color')
+          || (relative(WEB, f) === 'src/styles/landing.css' && sel.trim() === '.switch-chords li[aria-current="true"]' && ['color', 'border-color'].includes(m[1]));
         assert.ok(ok, `${relative(WEB, f)}: "${sel.trim()} { ${m[1]} }" is amber (its one job is the current chord)`);
       }
     }

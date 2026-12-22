@@ -36,7 +36,7 @@ import { loadingNoticeText, loadingProgress, type StemProgress } from '@/lib/pla
 import { TransposeMenuItem } from './TransposeMenuItem';
 import { LIGHT_AUDIO_NOTE } from '@/lib/play/device-support';
 import { songFacts } from '@/lib/play/notation';
-import { type Part, type PresetId, type PresetOp, presetOps, resetOps, readPart, writePart, mixStateLabel } from '@/lib/play/presets';
+import { type Part, type PresetId, type PresetOp, presetBlocked, presetOps, resetOps, readPart, writePart, mixStateLabel } from '@/lib/play/presets';
 import {
   NO_RUN,
   RUN_HINT,
@@ -62,6 +62,7 @@ import { MixSheet } from './MixSheet';
 import { PartPills } from './PartPills';
 import { Presets } from './Presets';
 import { SectionLoop } from './SectionLoop';
+import { StartCard, showStartCard } from './StartCard';
 import { RenameParts } from './RenameParts';
 import { applyPartNames, canRenameParts, collectPartNames, readPartNames, writePartNames, type PartNameMap } from '@/lib/play/part-names';
 import { Sheet } from './Sheet';
@@ -443,10 +444,11 @@ export function PlayerScreen(props: ScreenProps) {
    * Run `go` (seek + play) after the count-in, or at once when it is off or the
    * song has no tempo. While counting, the engine is paused: `before` is the
    * seek, done now so the playhead already shows where the music will start.
+   * `force`: the start card's one bar, counted even when the toggle is off.
    */
-  const counted = (before: (() => void) | null, go: () => void): void => {
+  const counted = (before: (() => void) | null, go: () => void, force = false): void => {
     const c = countRef.current;
-    if (!countInReady || !c) {
+    if (!(countInReady || (force && bpmNum !== null)) || !c) {
       before?.();
       go();
       return;
@@ -471,7 +473,8 @@ export function PlayerScreen(props: ScreenProps) {
   // Play from pause (button, Space, Replay, the Mix sheet's Play): count in first.
   const onPlayCounted = () => {
     const c = countRef.current;
-    if (countInReady && c) {
+    // Not gated on the toggle: the start card counts with it off, and that count cancels the same way.
+    if (c) {
       if (c.swallowPlay()) return; // the click of the tap that just cancelled the count
       if (c.active) {
         c.cancel(true);
@@ -565,6 +568,82 @@ export function PlayerScreen(props: ScreenProps) {
   const mixButton = useRef<HTMLButtonElement | null>(null);
   const [nowNext, setNowNext] = useState<NowNext | null>(null);
   const onNowNext = useCallback((v: NowNext | null) => setNowNext(v), []);
+
+  // ── the start card ("What do you play?", StartCard.tsx) ────────────────────
+  const [started, setStarted] = useState(false);
+  const [startClosed, setStartClosed] = useState(false);
+  // A tap that came before the song was ready. `armed`: the song is ready and this screen has
+  // rendered once with it, so `snapshot.stems` is the mix the Mixer has already restored.
+  const [pendingStart, setPendingStart] = useState<{ jobId: string; part: Part | null; armed: boolean } | null>(null);
+  // `jobId` is not a dependency: on a song change the old song's "playing" must not count for the new one.
+  useEffect(() => {
+    if (playingNow || counting) setStarted(true);
+  }, [playingNow, counting]);
+  useEffect(() => {
+    setStarted(false);
+    setStartClosed(false);
+  }, [jobId]);
+  const startShown = showStartCard({
+    phaseKind,
+    loaded: phase.kind === 'loading' ? phase.loaded : 0,
+    playable,
+    status: snapshot.status,
+    positionSec: snapshot.positionSec,
+    counting,
+    started,
+    closed: startClosed,
+    mixOpen,
+  });
+  const beginStart = (p: Part | null) => {
+    if (p) applyOps(presetOps('mine', p, snapshot.stems));
+    counted(null, onPlay, p !== null);
+  };
+  // Set by a tap in the card: once the card is gone, focus goes to Play (never when nobody tapped).
+  const focusPlay = useRef(false);
+  const onStart = (p: Part | null) => {
+    focusPlay.current = true;
+    if (p) onPart(p);
+    if (playable) {
+      beginStart(p);
+      return;
+    }
+    // Inside the tap: iOS lets audio start only from here, not when the load ends.
+    if (bpmNum !== null && (p || countInOn)) sinkRef.current?.prime?.();
+    onPrime?.();
+    setPendingStart({ jobId, part: p, armed: false });
+  };
+  const dropStart = () => {
+    setPendingStart(null);
+    onUnprime?.();
+  };
+  useEffect(() => {
+    if (!pendingStart) return;
+    if (pendingStart.jobId !== jobId || (phaseKind !== 'loading' && !playable)) {
+      dropStart(); // a new song, a load error, no audio
+      return;
+    }
+    if (!playable) return;
+    if (!pendingStart.armed) {
+      setPendingStart({ ...pendingStart, armed: true });
+      return;
+    }
+    // Nobody is looking, or their part is not in this song: back to the card, ready to tap.
+    if (globalThis.document?.hidden || presetBlocked('mine', pendingStart.part, snapshot.stems)) {
+      dropStart();
+      return;
+    }
+    setPendingStart(null);
+    beginStart(pendingStart.part);
+    // Runs on a phase change or a new pending start only; everything else is read as of that render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingStart, phaseKind, playable, jobId]);
+  useEffect(() => {
+    if (startShown || !focusPlay.current) return;
+    focusPlay.current = false;
+    const active = document.activeElement;
+    if ((active && active !== document.body) || document.querySelector('[aria-modal="true"]')) return;
+    (playButtonRef.current ?? retryBtnRef.current ?? menuButton.current)?.focus({ preventScroll: true });
+  }, [startShown]);
 
   // ── sheets and the ⋯ menu ──────────────────────────────────────────────────
   const [menuOpen, setMenuOpen] = useState(false);
@@ -944,6 +1023,26 @@ export function PlayerScreen(props: ScreenProps) {
             </svg>
           </button>
         </aside>
+      ) : null}
+
+      {startShown ? (
+        <StartCard
+          key={jobId}
+          part={part}
+          pending={pendingStart}
+          stems={playable ? snapshot.stems : null}
+          canCount={bpmNum !== null}
+          areaRef={chordsRef}
+          onStart={onStart}
+          onCancel={() => {
+            focusPlay.current = false;
+            dropStart();
+          }}
+          onClose={() => {
+            focusPlay.current = true;
+            setStartClosed(true);
+          }}
+        />
       ) : null}
 
       <div className={styles.body} {...(mixOpen && !desktop ? INERT : {})} data-testid="player-body">

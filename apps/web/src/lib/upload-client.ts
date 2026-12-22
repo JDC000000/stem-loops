@@ -1,16 +1,22 @@
 // Browser-side direct-to-R2 upload (moved unchanged from the old home page so the
 // landing form keeps the same retry/diagnostics behaviour). Client-only: uses XHR.
-import { UPLOAD_STORAGE_REJECTED_MSG } from '@/lib/error-copy';
+import { UPLOAD_CONNECTION_LOST_MSG, UPLOAD_STORAGE_REJECTED_MSG } from '@/lib/error-copy';
 
-type UploadErr = Error & { retriable?: boolean; storageRejected?: boolean };
+/** `status`: our own API's answer to a refused permission refresh (0 or absent: no answer came). */
+type UploadErr = Error & { retriable?: boolean; storageRejected?: boolean; permissionRefused?: boolean; status?: number };
 
-// Statuses R2/S3 document as transient; everything else non-2xx is definitive.
+/** What POST /api/uploads returns: where to PUT the file, and which job it will belong to. */
+export type UploadPermission = { jobId: string; key: string; uploadUrl: string; contentType: string };
+
+// Statuses R2/S3 document as transient; everything else non-2xx is definitive, except an answer
+// that can mean "this permission has expired", which gets one try with a fresh permission.
 const RETRIABLE_STATUSES = new Set([500, 502, 503, 504]);
+const PERMISSION_STATUSES = new Set([400, 403]);
 
 // One PUT attempt to R2. Logs real XHR detail (status/statusText/readyState) to the
 // console so a failure is diagnosable, and tags network/timeout errors and transient
-// storage statuses (500/502/503/504, e.g. R2 503 SlowDown) as retriable while any other
-// storage rejection (4xx such as an expired presign 403, or other statuses) is not.
+// storage statuses (500/502/503/504, e.g. R2 503 SlowDown) as retriable, and a 400/403 as a
+// refused permission, while any other storage rejection is final.
 function putOnce(uploadUrl: string, file: File, contentType: string, onProgress: (pct: number) => void, attempt: number): Promise<void> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
@@ -29,7 +35,8 @@ function putOnce(uploadUrl: string, file: File, contentType: string, onProgress:
       console.error('[upload] storage rejected PUT', { attempt, status: xhr.status, statusText: xhr.statusText, readyState: xhr.readyState, body });
       const err: UploadErr = new Error(UPLOAD_STORAGE_REJECTED_MSG);
       err.storageRejected = true;
-      err.retriable = RETRIABLE_STATUSES.has(xhr.status); // 4xx and other statuses: retrying won't help
+      err.retriable = RETRIABLE_STATUSES.has(xhr.status);
+      err.permissionRefused = PERMISSION_STATUSES.has(xhr.status);
       reject(err);
     };
     // status 0 + no body = network/CORS/DNS failure (browser hides the detail).
@@ -49,43 +56,83 @@ function putOnce(uploadUrl: string, file: File, contentType: string, onProgress:
   });
 }
 
-const defaultDelay = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+// The waits between tries: 45.5 s in all. Every retry takes a fresh permission, so a whole run
+// uses 7 of the 10 a client may take per minute (checkUploadRate), which leaves 3 for the
+// user's own next try.
+const RETRY_WAITS_MS = [1500, 3000, 5000, 8000, 12000, 16000];
+const RETRY_WINDOW_MS = 45_000;
 
-// Upload the file directly to R2 via the presigned PUT URL, with progress.
-// Large real files (50-100MB+) over a real residential connection have more surface
-// for a transient drop, so retry network/timeout failures and transient 5xx with backoff (a definitive
-// 4xx or other-status storage rejection is NOT retried; 500/502/503/504 are). The presign is valid ~15 min, so re-PUTs
-// to the same URL are fine. Final failure surfaces a specific, actionable message.
+/** Wait `ms`, or less when the browser says it is back online. */
+const defaultDelay = (ms: number) =>
+  new Promise<void>((resolve) => {
+    const done = () => {
+      clearTimeout(timer);
+      globalThis.removeEventListener?.('online', done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    globalThis.addEventListener?.('online', done);
+  });
+
+export type UploadHooks = {
+  onProgress: (pct: number) => void;
+  /** A try failed and another will follow. The next onProgress means the file is moving again. */
+  onRetrying: () => void;
+  delay?: (ms: number) => Promise<void>;
+  now?: () => number;
+};
+
+// Upload the file directly to R2 via the presigned PUT URL, with progress. Resolves with the
+// permission of the try that succeeded: its jobId and key are the ones that hold the file.
+// Large real files (50-100MB+) over a real residential connection have more surface for a
+// transient drop, so network/timeout failures and transient 5xx are retried until RETRY_WINDOW_MS
+// has been spent waiting. Time spent sending does not count, so a drop late in a long upload still
+// gets every retry. Each retry asks `refresh` for a new permission, because the presign lives only
+// 15 min and the failed try may have used that up. A refresh error is one more failed try if it is
+// `retriable`; any other (signed out, out of songs) is thrown as it is.
 // #794: the final message reflects the most informative failure across attempts, not just the
-// last one. If storage answered ANY attempt with an HTTP status (a retried 5xx), the network path
-// to R2 was not blocked, so the friendly storage line wins even if a later attempt then hit a
-// network error; the ad-blocker hint is only shown when every attempt failed at the network layer.
-export async function putToR2(uploadUrl: string, file: File, contentType: string, onProgress: (pct: number) => void, delay: (ms: number) => Promise<void> = defaultDelay): Promise<void> {
-  const MAX_ATTEMPTS = 3;
-  let lastErr: UploadErr | undefined;
+// last one. If storage answered ANY attempt, the network path to it was not blocked, so the storage
+// line wins even if a later attempt then hit a network error.
+export async function putToR2(
+  first: UploadPermission,
+  refresh: () => Promise<UploadPermission>,
+  file: File,
+  { onProgress, onRetrying, delay = defaultDelay, now = Date.now }: UploadHooks,
+): Promise<UploadPermission> {
   let storageAnswered = false; // #794: some attempt got an HTTP response from storage
-  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+  let permissionRefused = false; // a fresh permission fixes an expired one, so a second refusal is final
+  let waited = 0;
+  for (let attempt = 1; ; attempt++) {
+    let err: UploadErr;
+    let sending = false;
     try {
-      await putOnce(uploadUrl, file, contentType, onProgress, attempt);
+      const permission = attempt === 1 ? first : await refresh();
+      sending = true;
+      await putOnce(permission.uploadUrl, file, permission.contentType, onProgress, attempt);
       if (attempt > 1) console.info(`[upload] succeeded on attempt ${attempt}`);
-      return;
+      return permission;
     } catch (e) {
-      lastErr = e as UploadErr;
-      if (lastErr.storageRejected) storageAnswered = true;
-      if (!lastErr.retriable || attempt === MAX_ATTEMPTS) break;
-      onProgress(0); // reset the progress bar for the retry
-      await delay(1500 * attempt); // backoff: 1.5s, 3s
+      err = e as UploadErr;
     }
+    if (!sending && !err.retriable) throw err;
+    if (err.storageRejected) storageAnswered = true;
+    const again = err.retriable || (err.permissionRefused && !permissionRefused);
+    if (err.permissionRefused) permissionRefused = true;
+    if (!again || waited >= RETRY_WINDOW_MS) {
+      if (!sending && err.status) throw err; // our own API's sentence (too many tries, at capacity)
+      if (err.retriable && !storageAnswered) throw new Error(UPLOAD_CONNECTION_LOST_MSG);
+      // Every other final failure is a storage answer or something that never reached storage,
+      // e.g. send() throwing synchronously. QW-3: the user gets the fixed line, never raw engine
+      // text; the raw error goes to the console only.
+      if (!err.retriable && !err.storageRejected) console.error('[upload] PUT failed', { error: err });
+      throw new Error(UPLOAD_STORAGE_REJECTED_MSG);
+    }
+    onRetrying();
+    const wait = RETRY_WAITS_MS[Math.min(attempt, RETRY_WAITS_MS.length) - 1];
+    const from = now();
+    await delay(wait);
+    // Count the real time, because the online event can cut a wait short, but never more than was
+    // asked for: a laptop that slept through a wait has not used up its tries.
+    waited += Math.min(Math.max(now() - from, 0), wait);
   }
-  if (lastErr?.retriable && !lastErr.storageRejected) {
-    if (storageAnswered) throw new Error(UPLOAD_STORAGE_REJECTED_MSG);
-    throw new Error(
-      'Upload failed after 3 tries. This is usually a browser extension/ad-blocker blocking r2.cloudflarestorage.com, or a dropped connection — try disabling extensions or switching networks.',
-    );
-  }
-  // Every other final failure is a storage answer (its message is already the friendly line) or
-  // something that never reached storage, e.g. send() throwing synchronously. QW-3: the user
-  // gets the fixed line, never raw engine text; the raw error goes to the console only.
-  if (!lastErr?.storageRejected) console.error('[upload] PUT failed', { error: lastErr });
-  throw new Error(UPLOAD_STORAGE_REJECTED_MSG);
 }

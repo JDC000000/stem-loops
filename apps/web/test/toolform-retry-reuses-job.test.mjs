@@ -19,11 +19,14 @@ const GRAPH = buildModuleGraph({
   overrides: {
     'lib/public-config.ts': 'export const YOUTUBE_INPUT_ENABLED = true;',
     'lib/analytics.ts': 'export function trackEvent() {} export const navigationGrace = async () => {};',
-    'lib/upload-client.ts': `export async function putToR2(url, file) {
+    'lib/upload-client.ts': `export async function putToR2(first, refresh, file, hooks) {
       const p = globalThis.__puts;
+      let used = first;
+      if (p.script) used = await p.script({ first, refresh, hooks });
       if (p.failNext) { p.failNext = false; throw new Error('The upload stopped.'); }
       if (p.onPut) p.onPut(); // e.g. move the injected clock while the file is "sending"
-      p.list.push({ url, name: file.name });
+      p.list.push({ url: used.uploadUrl, name: file.name });
+      return used;
     }`,
   },
   packages: { 'next/navigation': 'export const usePathname = () => null;' },
@@ -36,9 +39,10 @@ const id = (n) => `0000000${n}-0000-4000-8000-000000000000`;
 /**
  * Mount the form signed in. `jobsReplies` answers POST /api/jobs in order: 'lost' (fetch rejects,
  * the response never arrives), a status number (that status with `body`), or 'ok' (201 with the
- * jobId it was sent). `injectNow: false` leaves deps.now unset (the production Date.now default).
+ * jobId it was sent). `presignReplies` answers POST /api/uploads the same way; when it runs out
+ * (or says 'ok') the presign succeeds. `injectNow: false` leaves deps.now unset (the production Date.now default).
  */
-async function withForm({ jobsReplies, injectNow = true }, body) {
+async function withForm({ jobsReplies, injectNow = true, presignReplies = [] }, body) {
   return withDom(async (dom) => {
     const w = dom.window;
     w.document.cookie = 'sb-test-auth-token=x';
@@ -51,6 +55,9 @@ async function withForm({ jobsReplies, injectNow = true }, body) {
         if (u === '/api/auth/me') return new w.Response('{}', { status: 200 });
         if (u === '/api/uploads' && init.method === 'POST') {
           seen.presigns += 1;
+          const r = presignReplies.shift() ?? 'ok';
+          if (r === 'lost') throw new TypeError('network connection was lost');
+          if (r !== 'ok') return new w.Response(typeof r.body === 'string' ? r.body : JSON.stringify(r.body), { status: r.status });
           const jobId = id(seen.presigns);
           return new w.Response(JSON.stringify({ jobId, key: `${jobId}/_input.mp3`, uploadUrl: `https://r2.test/${jobId}`, contentType: 'audio/mpeg' }), { status: 200 });
         }
@@ -88,7 +95,7 @@ async function withForm({ jobsReplies, injectNow = true }, body) {
     };
     const cta = () => dom.find('#cta').textContent;
     try {
-      return await body({ pick, newFile, submit, cta, seen, clock, puts: () => globalThis.__puts });
+      return await body({ pick, newFile, submit, cta, act: dom.act, settle, msg: () => dom.find('#job-msg').textContent, signIn: () => dom.find('#upload-sign-in'), seen, clock, puts: () => globalThis.__puts });
     } finally {
       delete globalThis.__puts; // withDom checks that no global is left behind
     }
@@ -282,4 +289,97 @@ test('production clock (deps.now not injected): Try again still reuses the jobId
     assert.equal(c.seen.presigns, 1);
     assert.deepEqual(jobIds(c.seen), [id(1), id(1)]);
   });
+});
+
+// Uploads recover: a retry takes a fresh permission, so a NEW jobId and key (lib/upload-client.ts).
+test('the job is started with the jobId and key of the try that succeeded, and Try again reuses them', async () => {
+  await withForm({ jobsReplies: ['lost', 'ok'] }, async (c) => {
+    await c.pick();
+    c.puts().script = async ({ refresh }) => { await refresh(); return refresh(); };
+    await c.submit();
+    await c.submit();
+    assert.equal(c.seen.presigns, 3);
+    assert.equal(c.puts().list.length, 1, 'Try again must not send the file again');
+    assert.deepEqual(jobIds(c.seen), [id(3), id(3)]);
+    assert.deepEqual(keys(c.seen), [`${id(3)}/_input.mp3`, `${id(3)}/_input.mp3`]);
+    assert.deepEqual(c.seen.assigned, [`/jobs/${id(3)}`]);
+  });
+});
+
+test('while waiting to retry the form says so in plain words, then shows progress again', async () => {
+  await withForm({ jobsReplies: ['ok'] }, async (c) => {
+    await c.pick();
+    let go;
+    let hooks;
+    c.puts().script = async (a) => { hooks = a.hooks; hooks.onProgress(40); hooks.onRetrying(); await new Promise((r) => { go = r; }); return a.first; };
+    await c.submit();
+    assert.equal(c.cta(), 'Trying again\u2026');
+    assert.equal(c.msg(), 'The upload was interrupted. We\u2019re trying again. Keep this tab open.');
+    await c.act(async () => hooks.onProgress(7));
+    assert.equal(c.cta(), 'Sending file\u2026 7%');
+    go();
+    await c.settle();
+    assert.deepEqual(jobIds(c.seen), [id(1)]);
+  });
+});
+
+/** Run one refresh and hand back what it threw, rethrowing it as the real client does. */
+const refreshOnce = (c) => {
+  const got = {};
+  c.puts().script = async ({ refresh }) => { try { return await refresh(); } catch (e) { got.e = e; throw e; } };
+  return got;
+};
+
+test('a refresh refused with 402 is final and shows that answer', async () => {
+  const e402 = { status: 402, body: { error_code: 'CREDIT_BALANCE_INSUFFICIENT', message: 'You have used your songs.' } };
+  await withForm({ jobsReplies: [], presignReplies: ['ok', e402] }, async (c) => {
+    await c.pick();
+    const got = refreshOnce(c);
+    await c.submit();
+    assert.equal(got.e.retriable, false);
+    assert.match(c.msg(), /couldn\u2019t start that song\. You have used your songs\./);
+    assert.doesNotMatch(c.cta(), /Try again/);
+    assert.equal(c.seen.jobs.length, 0);
+  });
+});
+
+test('a refresh refused with 401 shows the sign-in prompt', async () => {
+  await withForm({ jobsReplies: [], presignReplies: ['ok', { status: 401, body: { error_code: 'AUTH_REQUIRED' } }] }, async (c) => {
+    await c.pick();
+    const got = refreshOnce(c);
+    await c.submit();
+    assert.ok(!got.e.retriable);
+    assert.ok(c.signIn());
+  });
+});
+
+for (const [name, reply, status, message] of [
+  ['a lost request', 'lost', 0, 'We couldn\u2019t reach stem-loops. Check your connection and try again.'],
+  ['an answer cut off half way', { status: 200, body: '{"jobId":"0' }, 0, 'We couldn\u2019t reach stem-loops. Check your connection and try again.'],
+  ['429', { status: 429, body: { message: 'Too many tries.' } }, 429, 'Too many tries.'],
+  ['503', { status: 503, body: { message: 'We are full.' } }, 503, 'We are full.'],
+  ['500', { status: 500, body: { message: 'Our end.' } }, 500, 'Our end.'],
+]) {
+  test(`a refresh that fails for now (${name}) is marked retriable; as the last try it says the upload did not finish`, async () => {
+    await withForm({ jobsReplies: [], presignReplies: ['ok', reply] }, async (c) => {
+      await c.pick();
+      const got = refreshOnce(c);
+      await c.submit();
+      assert.equal(got.e.retriable, true);
+      assert.equal(got.e.status, status);
+      assert.equal(c.msg().trim(), `The upload didn\u2019t finish. ${message}`);
+      assert.match(c.cta(), /Try again/);
+    });
+  });
+}
+
+test('a refresh refused with 400 or 403 is not retriable', async () => {
+  for (const status of [400, 403]) {
+    await withForm({ jobsReplies: [], presignReplies: ['ok', { status, body: { message: 'No.' } }] }, async (c) => {
+      await c.pick();
+      const got = refreshOnce(c);
+      await c.submit();
+      assert.equal(got.e.retriable, false);
+    });
+  }
 });

@@ -2,7 +2,7 @@
 //
 // Pure and import-free. The browser keeps the FIRST touch in localStorage (key
 // SIGNUP_SOURCE_KEY, 30 days); after sign-in it is sent once to POST
-// /api/users/me/signup-source, which re-checks it with parseStoredSource and stores it on
+// /api/users/me/signup-source (once per browser), which re-checks it with parseStoredSource and stores it on
 // public.users.signup_source.
 //
 // Privacy contract (the /privacy line "Where you came from"): only a closed shape leaves the
@@ -41,6 +41,8 @@ export function referrerHost(referrer: string | null | undefined, ownHost: strin
   host = host.replace(/^www\./, '');
   const own = ownHost.toLowerCase().replace(/^www\./, '');
   if (!host || host === own || host.endsWith(`.${own}`)) return null;
+  // The sign-in round trip (Google, our Supabase auth host) is not where anyone came from.
+  if (host === 'accounts.google.com' || host.endsWith('.supabase.co')) return null;
   if (host.length > 100 || !HOST.test(host)) return null;
   return host;
 }
@@ -95,16 +97,15 @@ export function readTouch(raw: string | null, nowMs: number): StoredTouch | null
 
 /**
  * Whether this page view should replace what is stored. First touch wins: a stored, live
- * touch is kept, except that 'direct' is upgraded by a later real source (a visitor who
- * typed the address, then came back from an Instagram link, came from Instagram).
+ * touch is kept, except that 'direct' is upgraded by a later TAGGED link (utm: or ref:). A bare
+ * referrer never upgrades it: the sign-in hop (Google, a webmail confirmation link, Stripe)
+ * arrives with an outside referrer and is not where the visitor came from.
  */
 export function nextTouch(stored: StoredTouch | null, seen: string, nowMs: number): StoredTouch | null {
   if (!stored) return { source: seen, at: nowMs };
-  if (stored.source === 'direct' && seen !== 'direct') return { source: seen, at: nowMs };
+  if (stored.source === 'direct' && /^(utm|ref):/.test(seen)) return { source: seen, at: nowMs };
   return null;
 }
 
-/** Pages only a signed-in visitor reaches: the reporter posts only there (no 401 noise). */
-export function isSignedInArea(pathname: string): boolean {
-  return /^\/(history|account|sets)(\/|$)/.test(pathname);
-}
+/** Set once this browser has had a final answer from the route: it never sends again. */
+export const SIGNUP_SOURCE_SENT_KEY = 'sl_src_sent';

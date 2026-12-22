@@ -69,8 +69,9 @@ export default function PrivacyPage() {
                   (no cookie) and stored once on a new account. Pinned by test/signup-source.test.mjs. */}
               <li>
                 <strong>Where you came from.</strong> When you create an account we note how you first found us: the
-                campaign tag on the link you followed, or the name of the website that sent you, or that you came
-                directly. Never the full address of that page, and no cookie is used.
+                campaign tag or referral code on the link you followed, or the name of the website that sent you, or that
+                you came directly. Your browser keeps that note in its local storage until you sign in. Never the full
+                address of that page, and no cookie is used.
               </li>
               <li>
                 <strong>A hashed IP address,</strong> used only to rate-limit. We store a keyed hash, not the IP itself.

@@ -6,7 +6,7 @@
 // CSRF: same-origin only (lib/same-origin.ts).
 //
 // Writes AT MOST ONCE per account, and only for a NEW account: the UPDATE matches only while
-// signup_source IS NULL and created_at is within the last day, so a replay or an old account
+// signup_source IS NULL and created_at is within the last 7 days (a late email confirmation still counts), so a replay or an old account
 // changes nothing. Answers 204 whether or not a row changed (the browser forgets the source
 // either way), and 204 when migration 050 is not applied yet (42703: not stored, silently).
 
@@ -19,9 +19,10 @@ import { parseStoredSource } from '@/lib/signup-source';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export const SIGNUP_SOURCE_UPDATE_SQL =
+// Not exported: a Next.js route file may export only route fields (POST, runtime, dynamic).
+const SIGNUP_SOURCE_UPDATE_SQL =
   'UPDATE public.users SET signup_source = $2, signup_source_at = now() ' +
-  "WHERE id = $1 AND signup_source IS NULL AND created_at > now() - interval '1 day'";
+  "WHERE id = $1 AND signup_source IS NULL AND created_at > now() - interval '7 days'";
 
 const UNDEFINED_COLUMN = '42703';
 

@@ -15,7 +15,7 @@
 --
 -- WRITER: only POST /api/users/me/signup-source (apps/web/src/app/api/users/me/signup-source/
 --   route.ts) as stemloops_app, which already has UPDATE on public.users. It writes once per
---   account (WHERE signup_source IS NULL) and only within 1 day of created_at, so an old
+--   account (WHERE signup_source IS NULL) and only within 7 days of created_at, so an old
 --   account can never be relabelled. Readers: the KPI board (server-side) and cowork_ro.
 --
 -- RLS / GRANTS: unchanged. public.users keeps its existing policies; no new grant is needed.

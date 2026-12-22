@@ -171,3 +171,74 @@ test('minutes: only my play_minutes since the week start count', { skip }, async
   res = await get({ ids: ids.theirs, since: weekAgo() });
   assert.deepEqual(res.body, { song: { id: ids.theirs, label: 'Someone else' }, minutes_this_week: 5 });
 });
+
+// ---- R1 (PR #1056 review, Fable + Sonnet): origin, caching and DB-error rules. ----
+
+test('R1: every non-same-origin Sec-Fetch-Site is refused; every answer is private, no-store', { skip }, async () => {
+  as(ME);
+  for (const site of ['cross-site', 'same-site', 'none']) {
+    const res = await get({ ids: ids.mine }, { 'sec-fetch-site': site });
+    assert.equal(res.status, 403, site);
+    assert.equal(res.headers['Cache-Control'], 'private, no-store', site);
+    assert.deepEqual(globalThis.__puQueries, [], site);
+  }
+  const ok = await get({ ids: ids.mine }, { 'sec-fetch-site': 'same-origin' });
+  assert.equal(ok.status, 200);
+  assert.equal(ok.headers['Cache-Control'], 'private, no-store');
+  const old = await get({ ids: ids.mine });
+  assert.equal(old.status, 200, 'no Sec-Fetch-Site (older browser): allowed');
+  assert.equal(old.headers['Cache-Control'], 'private, no-store');
+});
+
+test('R1: no song to pick up -> no minutes read; practice_events missing (42P01) -> 0, not a 500', { skip }, async () => {
+  as(ME);
+  await minutes(ME, 2);
+  let res = await get({ ids: ids.theirs, since: weekAgo() });
+  assert.deepEqual(res.body, { song: null, minutes_this_week: 0 });
+  assert.equal(globalThis.__puQueries.length, 1, 'the minutes query is not run without a song');
+  await client.query('SAVEPOINT pu_gone');
+  await client.query('ALTER TABLE public.practice_events RENAME TO practice_events_gone');
+  await client.query('SAVEPOINT pu_q');
+  const realQuery = client.query.bind(client);
+  globalThis.__puClient = {
+    query: async (t, p) => {
+      try {
+        return await realQuery(t, p);
+      } catch (e) {
+        await realQuery('ROLLBACK TO SAVEPOINT pu_q');
+        throw e;
+      }
+    },
+  };
+  try {
+    res = await get({ ids: ids.mine, since: weekAgo() });
+    assert.equal(res.status, 200);
+    assert.deepEqual(res.body, { song: { id: ids.mine, label: 'Mine newest' }, minutes_this_week: 0 });
+  } finally {
+    globalThis.__puClient = client;
+    await client.query('ROLLBACK TO SAVEPOINT pu_gone');
+  }
+});
+
+test('R1: minutes — a missing table reads 0; any other DB error is a 500, not a silent 0', { skip }, async () => {
+  as(ME);
+  const broken = (code) => ({
+    query: (t, p) => (String(t).includes('practice_events') ? Promise.reject(Object.assign(new Error('x'), { code })) : client.query(t, p)),
+  });
+  const realError = console.error;
+  console.error = () => {};
+  try {
+    globalThis.__puClient = broken('42P01');
+    const res = await get({ ids: ids.mine });
+    assert.equal(res.status, 200);
+    assert.equal(res.body.minutes_this_week, 0);
+    globalThis.__puClient = broken('57014');
+    const bad = await get({ ids: ids.mine });
+    assert.equal(bad.status, 500);
+    assert.equal(bad.body.error_code, 'INTERNAL_ERROR');
+    assert.equal(bad.headers['Cache-Control'], 'private, no-store');
+  } finally {
+    console.error = realError;
+    globalThis.__puClient = client;
+  }
+});

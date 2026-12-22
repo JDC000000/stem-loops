@@ -191,3 +191,87 @@ test('pure: the view model — fallback title, part and minutes lines, Play href
   assert.equal(P.pickUpView({ song: null }, 'guitar'), null);
   assert.equal(P.pickUpView(undefined, 'guitar'), null);
 });
+
+// ---- R1 (PR #1056 review, Fable + Sonnet): wiring and bounds the first round did not pin. ----
+
+test('R1 pure: the week-start window is 8 days, and at most 20 distinct ids are parsed', () => {
+  const now = Date.UTC(2026, 11, 27, 23);
+  const DAY = 86_400_000;
+  assert.equal(P.clampWeekStart(String(now - 7 * DAY - 3_600_000), now), now - 7 * DAY - 3_600_000, 'Sunday night of a 169-hour week');
+  assert.equal(P.clampWeekStart(String(now - 8 * DAY), now), now - 8 * DAY);
+  assert.equal(P.clampWeekStart(String(now - 8 * DAY - 1), now), now - 7 * DAY, 'older than 8 days: the 7-day fallback');
+  assert.equal(P.clampWeekStart(String(now - 9 * DAY), now), now - 7 * DAY);
+  const distinct = Array.from({ length: 21 }, (_, i) => `${String(i).padStart(8, '0')}-0000-4000-8000-000000000000`);
+  assert.deepEqual(P.parseIdsParam(distinct.join(',')), distinct.slice(0, 20));
+});
+
+test('R1 wiring: the home page source mounts <PickUpCard /> above <ToolForm />', async () => {
+  const { readFileSync } = await import('node:fs');
+  const src = readFileSync(new URL('../src/app/(landing)/page.tsx', import.meta.url), 'utf8');
+  assert.match(src, /^\s*<PickUpCard \/>[\s\S]*^\s*<ToolForm \/>/m);
+});
+
+test('R1 wiring: the HOME PAGE mounts the card; a returning signed-in player sees it above the paste box', async () => {
+  const g = buildModuleGraph({
+    name: 'pick-up-home',
+    entries: ['app/(landing)/page.tsx', 'lib/library.ts'],
+    packages: {
+      'next/navigation':
+        'export const usePathname = () => "/"; export const useRouter = () => ({ push() {}, replace() {}, refresh() {} }); export const useSearchParams = () => new URLSearchParams();',
+    },
+  });
+  const Home = (await import(g.url('app/(landing)/page.tsx'))).default;
+  const K = (await import(g.url('lib/library.ts'))).LAST_OPENED_KEY;
+  await withDom(async (dom) => {
+    const realFetch = globalThis.fetch;
+    const urls = [];
+    globalThis.fetch = async (url) => {
+      urls.push(String(url));
+      const pick = String(url).startsWith('/api/users/me/pick-up?');
+      return { ok: pick, status: pick ? 200 : 404, json: async () => (pick ? { song: { id: A, label: 'Lucky Ticket' }, minutes_this_week: 2 } : {}) };
+    };
+    try {
+      document.cookie = 'sb-abc-auth-token=x; path=/';
+      window.localStorage.setItem(K, JSON.stringify({ [A]: 5 }));
+      await dom.mount(React.createElement(Home));
+      await dom.act();
+      await settle(dom);
+      const card = q(dom, 'pick-up');
+      assert.ok(card, 'the home page shows the card');
+      assert.equal(q(dom, 'pick-up-play').getAttribute('href'), `/jobs/${A}`);
+      assert.equal(urls.filter((u) => u.startsWith('/api/users/me/pick-up?')).length, 1);
+      const form = dom.find('form');
+      assert.ok(form && (card.compareDocumentPosition(form) & 4) !== 0, 'the card comes before the paste box');
+    } finally {
+      globalThis.fetch = realFetch;
+      document.cookie = 'sb-abc-auth-token=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/';
+      window.localStorage.removeItem(K);
+    }
+  });
+});
+
+test("R1 wiring: with no deps the card reads this browser's cookie, storage, part and fetch", async () => {
+  await withDom(async (dom) => {
+    document.cookie = `${SIGNED_IN}; path=/`;
+    window.localStorage.setItem(LAST_OPENED_KEY, JSON.stringify({ [A]: 1 }));
+    window.localStorage.setItem('sl.play.part.v1', 'bass');
+    const realFetch = globalThis.fetch;
+    const urls = [];
+    globalThis.fetch = async (url) => {
+      urls.push(String(url));
+      return { ok: true, json: async () => ({ song: { id: A, label: 'Song' }, minutes_this_week: 0 }) };
+    };
+    try {
+      await dom.mount(React.createElement(PickUpCard));
+      await dom.act();
+      await settle(dom);
+      assert.equal(urls.length, 1, 'the real fetch is used');
+      assert.equal(new URL(urls[0], 'https://x.test').searchParams.get('ids'), A, 'the real storage is read');
+      assert.equal(q(dom, 'pick-up-part').textContent, 'Your part: Bass');
+    } finally {
+      globalThis.fetch = realFetch;
+      document.cookie = 'sb-abc-auth-token=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/';
+      window.localStorage.clear();
+    }
+  });
+});

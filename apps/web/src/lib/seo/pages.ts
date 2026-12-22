@@ -44,6 +44,31 @@ export const PUBLIC_PAGES: PublicPage[] = [
     section: 'legal', get lastModified() { return privacyUpdatedOn(); }, llms: true, published: true },
   { path: '/terms', title: 'Terms', description: 'The short terms for using stem-loops.',
     section: 'legal', get lastModified() { return termsUpdatedOn(); }, llms: false, published: true },
+  // Search-only pages (components/search/SearchPage.tsx; Jon 2026-12-22): in the sitemap, linked
+  // from nowhere, not in /llms.txt. Chord claims follow the DB-17 switch; /compare/chordify is
+  // about chords, so it is unpublished (notFound, noindex, out of the sitemap) with the switch off.
+  { path: '/compare/moises', title: 'stem-loops vs Moises: which is better for practicing a song?', absoluteTitle: true,
+    get description() {
+      return chordsLineShown()
+      ? 'Moises is a full music toolkit. stem-loops is a practice player: chords in time, loop the hard part, mute your part. Try the demo free.'
+      : 'Moises is a full music toolkit. stem-loops is a practice player: loop the hard part and mute your part. Try the demo free.';
+    },
+    section: 'compare', lastModified: '2026-12-22', llms: false, published: true },
+  { path: '/compare/chordify', title: 'stem-loops vs Chordify: chords, plus the band to play with', absoluteTitle: true,
+    // Unpublished with the switch off; the OFF text names no chords (and no Chordify) all the same.
+    get description() {
+      return chordsLineShown()
+      ? 'Chordify gives you the chords. stem-loops gives you the chords in time and the band, with your part muted, so you can play along.'
+      : 'Play along with the real band, with your part muted and the hard part on loop. Try the demo free.';
+    },
+    section: 'compare', lastModified: '2026-12-22', llms: false, get published() { return chordsLineShown(); } },
+  { path: '/practice/bass', title: 'Practice bass with the real song, bass taken out',
+    get description() {
+      return chordsLineShown()
+      ? 'Add a song, mute the bass and play the part yourself, with the chords in time and the hard part on loop. Free to try.'
+      : 'Add a song, mute the bass and play the part yourself, with the hard part on loop. Free to try.';
+    },
+    section: 'practice', lastModified: '2026-12-22', llms: false, published: true },
 ];
 
 export const publishedPages = () => PUBLIC_PAGES.filter((p) => p.published);

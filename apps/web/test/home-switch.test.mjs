@@ -36,9 +36,10 @@ test('the card: kicker, song, what it is, the switch with guitar ON first, and t
   assert.match(c, /Try it · no account/);
   assert.match(c, />Lucky Ticket</);
   assert.match(c, /The Royal Sundowners · the chorus, on repeat/);
-  assert.match(c, /role="radiogroup" aria-label="Guitar"/);
-  assert.match(c, /role="radio" aria-checked="true" data-testid="home-switch-guitar-on"[^>]*>Guitar on</);
-  assert.match(c, /role="radio" aria-checked="false" data-testid="home-switch-guitar-off"[^>]*>Guitar off</);
+  assert.match(c, /role="group" aria-label="Guitar"/);
+  assert.match(c, /aria-pressed="true" data-testid="home-switch-guitar-on"[^>]*>Guitar on</);
+  assert.match(c, /aria-pressed="false" data-testid="home-switch-guitar-off"[^>]*>Guitar off</);
+  assert.doesNotMatch(c, /role="radio/, 'two pressed buttons, not a radiogroup without arrow keys');
   assert.match(c, /aria-label="Play the chorus"/);
   assert.match(c, /<span aria-live="polite">Press play, then flip the switch\.<\/span>/);
   assert.match(c, /<a href="#demo">Open the full song<\/a>/);

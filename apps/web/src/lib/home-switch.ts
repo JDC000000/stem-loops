@@ -59,3 +59,6 @@ export function chordIndexAt(t: number): number {
   return i;
 }
 
+
+/** HomeDemo fires this on window when it opens the full player, so the switch's loop never plays under it. */
+export const DEMO_OPEN_EVENT = 'stem-loops:demo-open';

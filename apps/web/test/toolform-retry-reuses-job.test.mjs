@@ -291,7 +291,7 @@ test('production clock (deps.now not injected): Try again still reuses the jobId
   });
 });
 
-// Uploads recover: a retry takes a fresh permission, so a NEW jobId and key (lib/upload-client.ts).
+// Uploads recover: a retry can take a fresh permission, so a NEW jobId and key (lib/upload-client.ts).
 test('the job is started with the jobId and key of the try that succeeded, and Try again reuses them', async () => {
   await withForm({ jobsReplies: ['lost', 'ok'] }, async (c) => {
     await c.pick();
@@ -314,6 +314,7 @@ test('while waiting to retry the form says so in plain words, then shows progres
     c.puts().script = async (a) => { hooks = a.hooks; hooks.onProgress(40); hooks.onRetrying(); await new Promise((r) => { go = r; }); return a.first; };
     await c.submit();
     assert.equal(c.cta(), 'Trying again\u2026');
+    assert.equal(document.querySelector('[data-stage="sending"]').className, 'is-now', 'sending is still the step shown');
     assert.equal(c.msg(), 'The upload was interrupted. We\u2019re trying again. Keep this tab open.');
     await c.act(async () => hooks.onProgress(7));
     assert.equal(c.cta(), 'Sending file\u2026 7%');
@@ -382,4 +383,30 @@ test('a refresh refused with 400 or 403 is not retriable', async () => {
       assert.equal(got.e.retriable, false);
     });
   }
+});
+
+test('a permission refresh refused by our own API: a gateway error may be asked again, a 403 may not', async () => {
+  const got = [];
+  const presignReplies = ['ok', { status: 502, body: '' }, { status: 504, body: '' }, { status: 403, body: { error_code: 'BAD_ORIGIN', message: 'x' } }];
+  await withForm({ jobsReplies: ['ok'], presignReplies }, async (c) => {
+    c.puts().script = async ({ first, refresh }) => {
+      for (let i = 0; i < 3; i++) await refresh().catch((e) => got.push(e.retriable));
+      return first;
+    };
+    await c.pick();
+    await c.submit();
+    assert.deepEqual(got, [true, true, false]);
+  });
+});
+
+test('a final refusal of a permission refresh is shown as a refused start, not as a failed upload', async () => {
+  const presignReplies = ['ok', { status: 403, body: { error_code: 'BAD_ORIGIN', message: 'Refused here.' } }];
+  await withForm({ jobsReplies: [], presignReplies }, async (c) => {
+    c.puts().script = async ({ refresh }) => refresh();
+    await c.pick();
+    await c.submit();
+    assert.match(document.body.textContent, /We couldn\u2019t start that song\./);
+    assert.doesNotMatch(document.body.textContent, /The upload didn\u2019t finish\./);
+    assert.equal(c.seen.jobs.length, 0);
+  });
 });

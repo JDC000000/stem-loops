@@ -278,9 +278,10 @@ export const UPLOAD_AGAIN_MSG = "We can't try an uploaded file again. Upload it 
  *  The raw provider body or engine error is never shown; it goes to the browser console only
  *  (lib/upload-client.ts). */
 export const UPLOAD_STORAGE_REJECTED_MSG = 'Choose the file again and retry.';
-/** Every try of the upload failed on the network. Shown under the same head. */
+/** Every try of the upload failed on the network: the connection, or something that blocks storage
+ *  only (an extension, a firewall). Shown under the same head. */
 export const UPLOAD_CONNECTION_LOST_MSG =
-  'Your connection dropped and did not come back in time. Check it, then try again. If this keeps happening, try another network or browser.';
+  'The file could not be sent. Check your connection, then try again. If this keeps happening, try another network or browser.';
 /** RATE_LIMITED parent still cooling down. */
 export const RETRY_COOLDOWN_MSG = 'Wait a minute, then try this song again.';
 /** 402 from a retry whose given-back trial song has been used since. Credit packs never fund a

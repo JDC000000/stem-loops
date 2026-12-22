@@ -56,11 +56,14 @@ function putOnce(uploadUrl: string, file: File, contentType: string, onProgress:
   });
 }
 
-// The waits between tries: 45.5 s in all. Every retry takes a fresh permission, so a whole run
-// uses 7 of the 10 a client may take per minute (checkUploadRate), which leaves 3 for the
-// user's own next try.
+// The waits between tries: 45.5 s in all, 7 tries. The online event can cut waits short, so a
+// flapping connection gets more tries than that, up to MAX_TRIES.
 const RETRY_WAITS_MS = [1500, 3000, 5000, 8000, 12000, 16000];
 const RETRY_WINDOW_MS = 45_000;
+const MAX_TRIES = 12;
+// A presign lives 15 min. A younger one is used again, because each new one counts towards the
+// 10 a minute that everyone on one address shares (checkUploadRate).
+const PERMISSION_REUSE_MS = 10 * 60_000;
 
 /** Wait `ms`, or less when the browser says it is back online. */
 const defaultDelay = (ms: number) =>
@@ -87,9 +90,9 @@ export type UploadHooks = {
 // Large real files (50-100MB+) over a real residential connection have more surface for a
 // transient drop, so network/timeout failures and transient 5xx are retried until RETRY_WINDOW_MS
 // has been spent waiting. Time spent sending does not count, so a drop late in a long upload still
-// gets every retry. Each retry asks `refresh` for a new permission, because the presign lives only
-// 15 min and the failed try may have used that up. A refresh error is one more failed try if it is
-// `retriable`; any other (signed out, out of songs) is thrown as it is.
+// gets every retry. A retry asks `refresh` for a new permission when the one in hand is old or was
+// refused. A refresh error is one more failed try if it is `retriable`; any other (signed out, out
+// of songs) is thrown as it is.
 // #794: the final message reflects the most informative failure across attempts, not just the
 // last one. If storage answered ANY attempt, the network path to it was not blocked, so the storage
 // line wins even if a later attempt then hit a network error.
@@ -101,12 +104,19 @@ export async function putToR2(
 ): Promise<UploadPermission> {
   let storageAnswered = false; // #794: some attempt got an HTTP response from storage
   let permissionRefused = false; // a fresh permission fixes an expired one, so a second refusal is final
+  let permission = first;
+  let grantedAt = now();
+  let usable = true; // false once storage refused it
   let waited = 0;
   for (let attempt = 1; ; attempt++) {
     let err: UploadErr;
     let sending = false;
     try {
-      const permission = attempt === 1 ? first : await refresh();
+      if (!usable || now() - grantedAt > PERMISSION_REUSE_MS) {
+        permission = await refresh();
+        grantedAt = now();
+        usable = true;
+      }
       sending = true;
       await putOnce(permission.uploadUrl, file, permission.contentType, onProgress, attempt);
       if (attempt > 1) console.info(`[upload] succeeded on attempt ${attempt}`);
@@ -117,8 +127,11 @@ export async function putToR2(
     if (!sending && !err.retriable) throw err;
     if (err.storageRejected) storageAnswered = true;
     const again = err.retriable || (err.permissionRefused && !permissionRefused);
-    if (err.permissionRefused) permissionRefused = true;
-    if (!again || waited >= RETRY_WINDOW_MS) {
+    if (err.permissionRefused) {
+      permissionRefused = true;
+      usable = false;
+    }
+    if (!again || waited >= RETRY_WINDOW_MS || attempt >= MAX_TRIES) {
       if (!sending && err.status) throw err; // our own API's sentence (too many tries, at capacity)
       if (err.retriable && !storageAnswered) throw new Error(UPLOAD_CONNECTION_LOST_MSG);
       // Every other final failure is a storage answer or something that never reached storage,

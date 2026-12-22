@@ -1,4 +1,4 @@
-// putToR2 retry/status handling (#682; retry window and fresh permissions, uploads recover). Fake XMLHttpRequest, injected zero-delay backoff; one
+// putToR2 retry/status handling (#682; retry window and permissions, uploads recover). Fake XMLHttpRequest, injected zero-delay backoff; one
 // test injects nothing and drives the production setTimeout default with node's mock timers.
 // upload-client.ts imports '@/lib/error-copy' (itself import-free), so both are transpiled
 // into data: URLs like the other loader-based tests.
@@ -166,14 +166,14 @@ test('synchronous send() throw: the raw exception still reaches the console for 
   assert.match(entry[1].error.message, /InvalidStateError: bad state/);
 });
 
-test('network errors: retries go on for at least 45 s, each with a fresh permission, then the connection message', async () => {
-  const { p, delays } = run(times(9, 'error'));
+test('network errors: retries go on for at least 45 s on the same young permission, then the connection message', async () => {
+  const { p, delays, seen } = run(times(9, 'error'));
   await assert.rejects(p, (e) => e.message === UPLOAD_CONNECTION_LOST_MSG);
   assert.equal(sends, TRIES);
   assert.deepEqual(delays, WAITS);
   assert.ok(delays.reduce((a, b) => a + b) >= 45_000);
-  assert.deepEqual(requests.map((q) => q.url), [1, 2, 3, 4, 5, 6, 7].map((n) => permission(n).uploadUrl), 'no permission is used twice');
-  assert.ok(TRIES <= 7, 'at least 3 of the 10 permissions a minute (lib/admission.ts) are left for the next try');
+  assert.equal(seen.refreshes, 0, 'a failed run costs the shared address (lib/admission.ts) no extra permission');
+  assert.deepEqual([...new Set(requests.map((q) => q.url))], [permission(1).uploadUrl]);
 });
 
 test('network error then 200 resolves', async () => {
@@ -188,13 +188,13 @@ test('network error then 5xx to the end finishes with the friendly message', asy
   assert.equal(sends, TRIES);
 });
 
-test('every attempt is a PUT of the same file to its own presigned URL with the presigned Content-Type', async () => {
+test('every attempt is a PUT of the same file to the presigned URL with the presigned Content-Type', async () => {
   const { p } = run([503, 'error', 200]);
   await p;
   assert.equal(requests.length, 3);
-  for (const [i, r] of requests.entries()) {
+  for (const r of requests) {
     assert.equal(r.method, 'PUT');
-    assert.equal(r.url, permission(i + 1).uploadUrl);
+    assert.equal(r.url, permission(1).uploadUrl);
     assert.deepEqual(r.headers, { 'Content-Type': 'audio/mpeg' });
     assert.equal(r.nargs, 1);
     assert.strictEqual(r.body, file);
@@ -300,7 +300,7 @@ test('the browser coming back online retries at once, and leaves no timer or lis
     cleared.mock.restore();
     await flush();
     assert.equal(sends, 3);
-    assert.equal((await p).jobId, 'job-3');
+    assert.equal((await p).jobId, 'job-1');
     assert.equal(listeners.size, 0);
   } finally {
     mock.timers.reset();
@@ -329,7 +329,36 @@ test('a laptop asleep through a wait, or a clock set back, does not use up or st
 test('resolves with the permission of the try that succeeded', async () => {
   assert.deepEqual(await run([200]).p, permission(1));
   sends = 0;
-  assert.deepEqual(await run(['error', 'error', 200]).p, permission(3));
+  assert.deepEqual(await run(['error', 'error', 200]).p, permission(1));
+  sends = 0;
+  assert.deepEqual(await run([403, 'error', 200]).p, permission(2), 'the new one is then kept too');
+});
+
+test('a permission is used again up to 10 minutes after it was given, then replaced', async () => {
+  for (const [age, job] of [[600_000, 'job-1'], [600_001, 'job-2']]) {
+    sends = 0;
+    const { p, seen } = run(['error', 200], { delay: async (ms, clock) => { clock.t += age; } });
+    assert.equal((await p).jobId, job, String(age));
+    assert.equal(seen.refreshes, job === 'job-2' ? 1 : 0);
+  }
+  // Its age counts from when IT was given, not from the first one.
+  sends = 0;
+  const { p, seen } = run(['error', 'error', 'error', 200], { delay: async (ms, clock) => { clock.t += 400_000; } });
+  assert.equal((await p).jobId, 'job-2');
+  assert.equal(seen.refreshes, 1);
+});
+
+test('waits cut short for ever still end: 12 tries at most', async () => {
+  const { p } = run(times(40, 'error'), { delay: async () => {} });
+  await assert.rejects(p, (e) => e.message === UPLOAD_CONNECTION_LOST_MSG);
+  assert.equal(sends, 12);
+});
+
+test('each try sends the Content-Type of its own permission', async () => {
+  script = [403, 200];
+  const refresh = async () => ({ ...permission(2), contentType: 'audio/wav' });
+  await putToR2(permission(1), refresh, file, { onProgress() {}, onRetrying() {}, now: () => 0, delay: async () => {} });
+  assert.deepEqual(requests.map((r) => r.headers['Content-Type']), ['audio/mpeg', 'audio/wav']);
 });
 
 test('a refused permission (403) is replaced once and the upload finishes', async () => {
@@ -340,7 +369,7 @@ test('a refused permission (403) is replaced once and the upload finishes', asyn
 const refusal = (status, message, retriable) => Object.assign(new Error(message), { status, retriable });
 
 test('a refresh that fails for now is one more failed try: nothing is sent, and the next refresh is used', async () => {
-  const { p, delays, seen } = run(['error', 200], { refreshes: [refusal(0, 'offline', true), refusal(429, 'busy', true)] });
+  const { p, delays, seen } = run([403, 200], { refreshes: [refusal(0, 'offline', true), refusal(429, 'busy', true)] });
   assert.equal((await p).jobId, 'job-4');
   assert.equal(sends, 2);
   assert.equal(seen.retrying, 3);
@@ -349,7 +378,7 @@ test('a refresh that fails for now is one more failed try: nothing is sent, and 
 
 test('a refused refresh is final and is passed on as it is', async () => {
   const no = refusal(402, 'You have used your songs.', false);
-  const { p, delays, seen } = run(['error', 200], { refreshes: [no] });
+  const { p, delays, seen } = run([403, 200], { refreshes: [no] });
   await assert.rejects(p, (e) => e === no);
   assert.equal(sends, 1);
   assert.equal(seen.refreshes, 1);
@@ -357,14 +386,14 @@ test('a refused refresh is final and is passed on as it is', async () => {
   // Signed out: ToolForm throws SignInRequired, which carries neither status nor retriable.
   sends = 0;
   const signedOut = new Error('');
-  await assert.rejects(run(['error', 200], { refreshes: [signedOut] }).p, (e) => e === signedOut);
+  await assert.rejects(run([403, 200], { refreshes: [signedOut] }).p, (e) => e === signedOut);
 });
 
 test('the last try refused by our own API shows that sentence; a refresh that got no answer shows the connection line', async () => {
   const busy = refusal(503, 'The site is full. Try again in a minute.', true);
-  await assert.rejects(run([503], { refreshes: times(6, busy) }).p, (e) => e === busy);
+  await assert.rejects(run([403], { refreshes: times(6, busy) }).p, (e) => e === busy);
   sends = 0;
-  await assert.rejects(run(['error'], { refreshes: times(6, refusal(0, 'raw', true)) }).p, (e) => e.message === UPLOAD_CONNECTION_LOST_MSG);
+  await assert.rejects(run(['error'], { refreshes: times(6, refusal(0, 'raw', true)), delay: async (ms, clock) => { clock.t += 11 * 60_000; } }).p, (e) => e.message === UPLOAD_CONNECTION_LOST_MSG);
 });
 
 // The two recoveries as time-true stories: storage that is out of reach for a while, and storage
@@ -403,7 +432,7 @@ test('a 30 second disconnect recovers and the upload finishes', async () => {
   const w = world({ downFrom: 0, downTo: 30_000 });
   await w.p;
   assert.ok(w.clock.t >= 30_000 && w.clock.t <= 46_000, String(w.clock.t));
-  assert.equal(w.minted.size, 2, 'tries made while offline cost no permission');
+  assert.equal(w.minted.size, 1, 'no second permission');
 });
 
 test('a retry that starts 16 minutes after the first try finishes, on a permission minted then', async () => {
@@ -412,6 +441,10 @@ test('a retry that starts 16 minutes after the first try finishes, on a permissi
   assert.equal(w.puts.length, 2);
   assert.ok(w.puts[1].at >= 16 * 60_000);
   assert.equal(w.puts[1].age, 0);
+});
+
+test('the network line is true whether the connection dropped or only storage is out of reach', () => {
+  assert.equal(UPLOAD_CONNECTION_LOST_MSG, 'The file could not be sent. Check your connection, then try again. If this keeps happening, try another network or browser.');
 });
 
 test('the final lines are plain words: no storage server, status or extension', () => {

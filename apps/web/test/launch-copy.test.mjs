@@ -184,6 +184,22 @@ test('pricing D1: the Free card says links-only + uploads use credits only while
   assert.deepEqual(pc.features({ ...plans(5)[1], code: 'pro' }, true), pc.features({ ...plans(5)[1], code: 'pro' }, false));
 });
 
+test('pricing: the Pro and Studio cards say uploads need no credits, in every switch state; Free never does', async () => {
+  const card = (html, name) => html.match(new RegExp(`<section[^>]*aria-label="${name}"[\\s\\S]*?</section>`))?.[0] ?? '';
+  const li = '<li>Uploads need no credits; they count toward your monthly songs.</li>';
+  for (const env of ENVS) {
+    await withEnv(env, async () => {
+      for (const user of [null, USER]) {
+        const html = decode(await renderPricingPage({ user, plans: plans(5), packs: PACKS }));
+        const tag = `${JSON.stringify(env)} user=${!!user}`;
+        for (const name of ['Pro', 'Studio']) assert.equal(card(html, name).split(li).length - 1, 1, `${name}: ${tag}`);
+        assert.ok(card(html, 'Free'), `no Free card: ${tag}`);
+        assert.ok(!card(html, 'Free').includes('need no credits'), `Free: ${tag}`);
+      }
+    });
+  }
+});
+
 test('pricing D6: the dated notice shows only while Free is above 5 and the return day has not ended', async () => {
   const notice = /data-testid="free-quota-notice"/;
   for (const env of ENVS) {

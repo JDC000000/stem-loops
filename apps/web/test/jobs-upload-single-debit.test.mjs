@@ -504,6 +504,23 @@ for (const plan of ['pro', 'studio']) {
   });
 }
 
+// The /pricing line on the Pro and Studio cards (PAID_UPLOADS_BULLET, lib/pricing-copy.ts), word
+// for word against the ledger: an upload needs no credit (it is served with none held, and spends
+// none that are) and counts as one monthly song, whichever side of BILLING_ENFORCED we are on.
+for (const plan of ['pro', 'studio']) {
+  for (const billing of [false, true]) {
+    for (const credits of [0, 3]) {
+      test(`pricing line: ${plan} upload, billing ${billing ? 'on' : 'off'}, ${credits} credits held: no credit spent, one monthly song`, async () => {
+        seed({ plan, credits, jobsUsed: 7, billing });
+        const [r] = await run(1);
+        assert.equal(r.status, 201, JSON.stringify(r.body));
+        assert.deepEqual(ledger(), { credits, jobs_used: 8, jobs: 1 });
+        assert.deepEqual(f().consumption, []);
+      });
+    }
+  }
+}
+
 // ---------------------------------------------------------------------------
 // 3. The boundary: credits run out mid-month.
 // ---------------------------------------------------------------------------

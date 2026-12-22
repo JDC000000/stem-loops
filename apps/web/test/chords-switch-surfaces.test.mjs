@@ -413,6 +413,12 @@ const ALLOW = {
   'src/components/share/SharedChart.tsx': [5, 'the chart of a song that has chords: loading, error and view-toggle labels, test ids'],
   'src/lib/set-share-server.ts': [0, 'comments and code names only'],
   'src/lib/set-share.ts': [3, 'the share DISCLOSURE (what a link shows), "Chords aren’t available", and the API path'],
+  // A copied set (step 2): chords the shared songs already have, no promise to a new song.
+  'src/app/api/set-lists/[id]/items/[item]/chords/route.ts': [2, 'API: the log line and the "could not load these chords" error'],
+  'src/lib/set-share-join.ts': [2, 'the API path, and the "set is full" refusal (its chords can still be read at the link)'],
+  'src/lib/set-share-join-server.ts': [0, 'comments and code names only'],
+  'src/lib/set-lists-server.ts': [0, 'comments only'],
+  'src/lib/set-lists.ts': [0, 'comment only (the `chart` field)'],
   'src/lib/job-access.ts': [3, "the JobAction name 'edit_chords' (type, list and switch case): code, never rendered"],
   'src/lib/admission.ts': [0, 'comments only (Slice 2a: names the play-chords route)'],
   'src/lib/demo-rate.ts': [0, 'comments only (Slice 2a: names the play-chords route)'],

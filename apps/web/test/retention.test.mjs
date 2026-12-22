@@ -12,6 +12,8 @@ import {
   RETENTION_MS,
   RETENTION_SEC,
   PAID_RETENTION_GRACE_DAYS,
+  FREE_RETENTION_HOURS,
+  FREE_7D_CUTOVER,
   JOB_RETAINED_UNTIL_SQL,
   DEMO_RETAINED_UNTIL,
   isDemoRow,
@@ -130,7 +132,7 @@ test('isDemoRow: only is_demo === true', () => {
 test('DEMO_RETAINED_UNTIL: pinned both ways against the SQL literal, finite', () => {
   assert.ok(JOB_RETAINED_UNTIL_SQL.includes(`THEN '${DEMO_RETAINED_UNTIL}'::timestamptz`));
   const lits = JOB_RETAINED_UNTIL_SQL.match(/'\d{4}-\d{2}-\d{2}T[^']*'/g) ?? [];
-  assert.deepEqual(lits, [`'${DEMO_RETAINED_UNTIL}'`]);
+  assert.deepEqual(lits, [`'${DEMO_RETAINED_UNTIL}'`, `'${FREE_7D_CUTOVER}'`]);
   assert.ok(Number.isFinite(new Date(DEMO_RETAINED_UNTIL).getTime()));
   assert.notEqual(DEMO_RETAINED_UNTIL.toLowerCase(), 'infinity');
   assert.equal(DEMO_RETAINED_UNTIL, '2099-12-31T00:00:00Z');
@@ -140,7 +142,7 @@ test('JOB_RETAINED_UNTIL_SQL: structural pins', () => {
   const sql = JOB_RETAINED_UNTIL_SQL;
   const has = (s) => assert.ok(sql.includes(s), `missing: ${s}`);
   assert.ok(sql.startsWith('(CASE WHEN jobs.is_demo THEN '));
-  assert.ok(sql.endsWith(')) END)'));
+  assert.ok(sql.endsWith(" THEN jobs.created_at + interval '168 hours' END) END)"));
   has(' ELSE GREATEST(jobs.expires_at, (SELECT MAX(p.paid_until) + interval \'30 days\' FROM (');
   has(" WHEN s.status IN ('active','trialing') THEN s.current_period_end");
   has(" WHEN s.status = 'past_due' THEN s.current_period_start + interval '7 days'");
@@ -152,11 +154,18 @@ test('JOB_RETAINED_UNTIL_SQL: structural pins', () => {
   has(' WHERE p.paid_until >= jobs.created_at');
   has(" AND jobs.expires_at = jobs.created_at + interval '24 hours'");
   has(" AND jobs.client_ip_hash <> 'purged'");
+  // Signed-in Free 7 days: the third GREATEST argument (Jon, 2026-12-22).
+  has("), CASE WHEN jobs.user_id IS NOT NULL AND jobs.created_at >= '2026-12-24T00:00:00Z'::timestamptz" +
+    " AND jobs.expires_at = jobs.created_at + interval '24 hours' AND jobs.client_ip_hash <> 'purged'" +
+    " THEN jobs.created_at + interval '168 hours' END) END)");
   assert.ok(!/infinity/i.test(sql));
   assert.ok(!/incomplete/i.test(sql));
   assert.equal((sql.match(/interval '30 days'/g) ?? []).length, 1);
   assert.equal((sql.match(/interval '7 days'/g) ?? []).length, 1);
-  assert.equal((sql.match(/interval '24 hours'/g) ?? []).length, 1);
+  // Both the paid rule and the Free 7-day rule require the untouched INSERT default.
+  assert.equal((sql.match(/interval '24 hours'/g) ?? []).length, 2);
+  assert.equal((sql.match(/interval '168 hours'/g) ?? []).length, 1);
+  assert.equal((sql.match(/<> 'purged'/g) ?? []).length, 2);
   assert.equal((sql.match(/GREATEST\(/g) ?? []).length, 1);
   assert.equal((sql.match(/LEAST\(/g) ?? []).length, 1);
   assert.equal((sql.match(/\(/g) ?? []).length, (sql.match(/\)/g) ?? []).length);
@@ -189,8 +198,30 @@ const GOLDEN_JOB_RETAINED_UNTIL_SQL =
   " WHERE p.paid_until >= jobs.created_at" +
   " AND jobs.expires_at = jobs.created_at + interval '24 hours'" +
   " AND jobs.client_ip_hash <> 'purged'" +
-  ")) END)";
+  "), CASE WHEN jobs.user_id IS NOT NULL" +
+  " AND jobs.created_at >= '2026-12-24T00:00:00Z'::timestamptz" +
+  " AND jobs.expires_at = jobs.created_at + interval '24 hours'" +
+  " AND jobs.client_ip_hash <> 'purged'" +
+  " THEN jobs.created_at + interval '168 hours' END) END)";
 
 test('JOB_RETAINED_UNTIL_SQL: exact golden text (additions fail, not just removals)', () => {
   assert.equal(JOB_RETAINED_UNTIL_SQL, GOLDEN_JOB_RETAINED_UNTIL_SQL);
+});
+
+// ---- signed-in Free 7 days (Jon, 2026-12-22) ----
+test('FREE_RETENTION_HOURS / FREE_7D_CUTOVER: 168 h from 2026-12-24, pinned to the SQL literals', () => {
+  assert.equal(FREE_RETENTION_HOURS, 168);
+  assert.equal(FREE_RETENTION_HOURS, 7 * 24);
+  assert.equal(FREE_7D_CUTOVER, '2026-12-24T00:00:00Z');
+  assert.equal(new Date(FREE_7D_CUTOVER).toISOString(), '2026-12-24T00:00:00.000Z');
+  assert.ok(JOB_RETAINED_UNTIL_SQL.includes(`jobs.created_at >= '${FREE_7D_CUTOVER}'::timestamptz`));
+  assert.ok(JOB_RETAINED_UNTIL_SQL.includes(`THEN jobs.created_at + interval '${FREE_RETENTION_HOURS} hours' END`));
+});
+
+test('signed-in Free 7 days does not widen signed links or the 24 h default', () => {
+  // RETENTION_HOURS caps every signed file link (/privacy); it stays 24 h.
+  assert.equal(RETENTION_HOURS, 24);
+  assert.equal(presignTtlSec(new Date(NOW + FREE_RETENTION_HOURS * HOUR), NOW), RETENTION_SEC);
+  const mig = readFileSync(join(HERE, '..', '..', 'worker', 'migrations', '007_retention_24h.sql'), 'utf8');
+  assert.match(mig, /SET DEFAULT \(now\(\) \+ INTERVAL '24 hours'\)/);
 });

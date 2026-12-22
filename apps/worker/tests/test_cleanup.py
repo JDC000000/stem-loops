@@ -548,7 +548,8 @@ def test_credit_charged_job_is_anonymised_and_later_jobs_still_swept(r2, ledger_
 
     async def scenario():
         uid = _ledger_user(c)
-        ledger_job = _ledger_upload_job(c, uid, 48)  # oldest -> head of ORDER BY expires_at
+        # Owned, so past the signed-in Free 7 days too (cutover 2026-12-24) on any date.
+        ledger_job = _ledger_upload_job(c, uid, 7 * 24 + 48)  # oldest -> head of ORDER BY
         later = [await _insert_job(30 + i) for i in range(3)]
         orphan = str(uuid.uuid4())
         for j in [ledger_job, *later]:
@@ -601,7 +602,7 @@ def test_chord_edit_job_is_anonymised_not_deleted(r2, ledger_db):
 
     async def scenario():
         uid = _ledger_user(c)
-        job = await _insert_job(30)
+        job = await _insert_job(7 * 24 + 30)  # owned: past the signed-in Free 7 days too
         c.execute("UPDATE public.jobs SET user_id=%s WHERE id=%s", (uid, job))
         c.execute(
             "INSERT INTO public.chord_edits (user_id, job_id, track_hash, provider, "
@@ -632,7 +633,7 @@ def test_anonymised_shell_is_not_reselected_so_it_cannot_starve_the_batch(
 
     async def scenario():
         uid = _ledger_user(c)
-        ledger_job = _ledger_upload_job(c, uid, 48)
+        ledger_job = _ledger_upload_job(c, uid, 7 * 24 + 48)  # owned: past the Free 7 days
         newer = await _insert_job(30)
         # Drop expired rows left by other tests so the batch of 1 is deterministic.
         c.execute(

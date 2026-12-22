@@ -47,6 +47,21 @@ test('JOB_RETAINED_UNTIL_SQL: Free 24 h is expires_at; paid adds 30 days; past_d
   assert.ok(sql.includes(`AND jobs.expires_at = jobs.created_at + interval '${RETENTION_HOURS} hours'`));
 });
 
+test('JOB_RETAINED_UNTIL_SQL: signed-in Free songs from FREE_7D_CUTOVER are kept FREE_RETENTION_HOURS', async () => {
+  const { JOB_RETAINED_UNTIL_SQL: sql, FREE_RETENTION_HOURS, FREE_7D_CUTOVER, RETENTION_HOURS } = await import('./retention.ts');
+  assert.equal(FREE_RETENTION_HOURS, 168);
+  assert.equal(FREE_7D_CUTOVER, '2026-12-24T00:00:00Z');
+  // Owner required (signed-out stays 24 h), on or after the cutover (older songs keep their
+  // 24 h), untouched INSERT default (claimed / deleted-account rows stay 24 h), not a shell.
+  assert.ok(sql.includes(
+    `, CASE WHEN jobs.user_id IS NOT NULL AND jobs.created_at >= '${FREE_7D_CUTOVER}'::timestamptz` +
+    ` AND jobs.expires_at = jobs.created_at + interval '${RETENTION_HOURS} hours'` +
+    ` AND jobs.client_ip_hash <> 'purged' THEN jobs.created_at + interval '${FREE_RETENTION_HOURS} hours' END) END)`,
+  ));
+  // Signed links stay capped at 24 h however long the song is kept.
+  assert.equal(RETENTION_HOURS, 24);
+});
+
 // ── demo songs (V3 Slice 0, migration 040) ──
 test('demo: the SQL returns DEMO_RETAINED_UNTIL, a FINITE 2099-12-31, never infinity', async () => {
   const { JOB_RETAINED_UNTIL_SQL: sql, DEMO_RETAINED_UNTIL } = await import('./retention.ts');

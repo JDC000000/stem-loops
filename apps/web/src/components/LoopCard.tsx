@@ -3,6 +3,7 @@
 import { useEffect, useRef } from 'react';
 import type { Loop } from '@stem-loops/types';
 import { useAudition } from '@/hooks/useAudition';
+import { spellKey } from '@/lib/play/notation';
 import { onWaveTokensChange, resolveWaveColors } from '@/lib/wave-colors';
 import '@/styles/loop-card.css';
 
@@ -61,7 +62,7 @@ export function LoopCard({ loop }: { loop: LoopWithUrl }) {
       <div className="tags-row">
         <span className="tag tag-stem">{loop.stem}</span>
         <span className="tag tag-bpm">{loop.bpm} BPM</span>
-        <span className="tag tag-key">{loop.musical_key}</span>
+        <span className="tag tag-key">{spellKey(loop.musical_key)?.text ?? loop.musical_key}</span>
         <span className="tag tag-section">{loop.section_label}</span>
         <span className="tag tag-energy">{loop.energy_class}</span>
       </div>

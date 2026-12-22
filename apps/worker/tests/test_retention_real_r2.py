@@ -126,6 +126,11 @@ def r2(monkeypatch):
     cleanup._failed.clear()
 
 
+# An OWNED job's age past its 24 h and past the signed-in Free 7 days (cutover 2026-12-24,
+# cleanup.FREE_7D_CUTOVER), so the sweep takes it on any date.
+OWNED_PAST_FREE_H = 7 * 24 + 2
+
+
 def _insert_job(
     age_hours: float, status: str = "done", user_id=None, charged=False, job_id=None
 ) -> str:
@@ -286,7 +291,7 @@ def test_credit_charged_job_shell_keeps_none_of_its_objects(r2, tmp_path, ledger
     """
 
     async def scenario():
-        charged = _insert_job(26, user_id=ledger_user, charged=True)
+        charged = _insert_job(OWNED_PAST_FREE_H, user_id=ledger_user, charged=True)
         shapes = job_footprint(charged, str(tmp_path))
         _age_all(r2, shapes, 25.0)
 
@@ -357,7 +362,7 @@ def test_credit_charged_shell_loses_its_chords_object_even_when_young(r2, tmp_pa
     """
 
     async def scenario():
-        charged = _insert_job(26, user_id=ledger_user, charged=True)
+        charged = _insert_job(OWNED_PAST_FREE_H, user_id=ledger_user, charged=True)
         shapes = job_footprint(charged, str(tmp_path))
         _age_all(r2, shapes, 1.0)
         assert shapes[CHORDS_SHAPE] in r2.all_keys(), "fixture: the chords object was seeded"
@@ -669,7 +674,7 @@ def test_a_failed_r2_delete_never_anonymises_a_credit_charged_shell(
     delete has succeeded, and it must be retried once the backoff elapses."""
 
     async def scenario():
-        charged = _insert_job(26, user_id=ledger_user, charged=True)
+        charged = _insert_job(OWNED_PAST_FREE_H, user_id=ledger_user, charged=True)
         shapes = job_footprint(charged, str(tmp_path))
         _age_all(r2, shapes, 25.0)
         state = _inject_delete_failure(monkeypatch, r2, "/bass/intro_0010.wav")
@@ -780,7 +785,7 @@ def test_a_credit_charged_shell_that_finally_succeeds_is_forgotten_not_counted_s
     """
 
     async def scenario():
-        charged = _insert_job(26, user_id=ledger_user, charged=True)
+        charged = _insert_job(OWNED_PAST_FREE_H, user_id=ledger_user, charged=True)
         shapes = job_footprint(charged, str(tmp_path))
         _age_all(r2, shapes, 25.0)
         state = _inject_delete_failure(monkeypatch, r2, "/bass/intro_0010.wav")

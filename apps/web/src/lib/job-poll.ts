@@ -121,7 +121,7 @@ const CHORD_MIX_TIMEOUT_S = 300;
 const KLANGIO_POLL_DEADLINE_S = 120;
 /** pipeline.py:508 `subprocess.run(..., timeout=300)` per stem. */
 const STEM_OPUS_ENCODE_TIMEOUT_S = 300;
-/** pipeline.py:459 `ALL_STEMS` — six, encoded SERIALLY in `retain_stems` (:563-566). */
+/** pipeline.py `ALL_STEMS`: six. The ceiling assumes one encode after another, as with STEM_FILES_AT_ONCE=1. */
 const STEM_COUNT = 6;
 
 /**
@@ -135,7 +135,7 @@ const STEM_COUNT = 6;
  *   fetch 6 stems      540 + 180         720   (6-wide pool, so one stem's budget)
  *   chord harmonic mix                   300
  *   chord recognition poll               120   (600 before #317)
- *   Opus encode        300 x 6          1800   (SERIAL, one subprocess per stem)
+ *   Opus encode        300 x 6          1800   (worst case, one at a time; 2 at once by default)
  *                                      -----
  *                                       3962
  *

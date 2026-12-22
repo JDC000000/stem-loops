@@ -80,6 +80,7 @@ const SAME = { origin: `https://${HOST}`, host: HOST, 'content-type': 'applicati
 const req = (headers, body = {}) => ({
   headers: new Headers(headers),
   json: async () => body,
+  formData: async () => new FormData(),
   text: async () => JSON.stringify(body),
   nextUrl: new URL(`https://${HOST}/api/x`),
   url: `https://${HOST}/api/x`,
@@ -93,6 +94,7 @@ const ROUTES = [
   { name: 'POST /api/jobs/:id/loops', rel: 'jobs/[id]/loops/route.ts', call: (m, r) => m.POST(r, { params: { id: JOB_ID } }) },
   { name: 'POST /api/auth/reset-password-request', rel: 'auth/reset-password-request/route.ts', call: (m, r) => m.POST(r) },
   { name: 'POST /api/auth/reset-password-confirm', rel: 'auth/reset-password-confirm/route.ts', call: (m, r) => m.POST(r) },
+  { name: 'POST /api/auth/confirm', rel: 'auth/confirm/route.ts', call: (m, r) => m.POST(r) },
   { name: 'DELETE /api/users/me', rel: 'users/me/route.ts', call: (m, r) => m.DELETE(r) },
   // QA track B, B-06 (2026-11-18):
   { name: 'POST /api/chord-edits', rel: 'chord-edits/route.ts', call: (m, r) => m.POST(r) },

@@ -31,6 +31,7 @@ import { loadRetryInfo } from '@/lib/job-retry-info';
 import { ProcessingHeading } from '@/components/ProcessingHeading';
 import {
   failedJobMessage,
+  GO_TO_SONGS_LABEL,
   isFinalStartRefusal,
   RETRY_ALREADY_MSG,
   RETRY_BUTTON_LABEL,
@@ -42,10 +43,23 @@ import {
   RETRY_OF_LABEL,
   RETRY_OF_LINK_TEXT,
   RETRY_TRIAL_USED_FALLBACK_MSG,
+  SEE_CREDITS_AND_PRO_LABEL,
+  SEE_PRO_LABEL,
+  songsUsedUpMessage,
   startRefusalMessage,
+  TRY_ANOTHER_LINK_LABEL,
   UPLOAD_AGAIN_LABEL,
+  UPLOAD_FILE_INSTEAD_LABEL,
+  UPLOAD_FILE_LABEL,
+  UPLOAD_ADDED_SENTENCE,
+  UPLOAD_NO_CREDITS_MSG,
+  UPLOAD_USES_PLAN_MSG,
+  uploadUsesCreditMessage,
+  WAIT_CLOSE_MSG,
+  WAIT_MSG,
 } from '@/lib/error-copy';
 import { jobAutoRetryNote, jobTrimNote } from '@/lib/input-trim';
+import type { FailedSongOptions } from '@/lib/jobs/retry-policy';
 import { DEMO_ARTIST, demoForJobId } from '@/lib/demo-catalog';
 import {
   ACTIVE_STALL_MS,
@@ -109,6 +123,8 @@ export type RetryInfo = {
   charge?: 'free' | 'charged';
   retried_by?: string | null;
   retry_after_s?: number;
+  /** What this account can do besides retrying. Absent when it could not be read. */
+  options?: FailedSongOptions;
 };
 
 /**
@@ -408,7 +424,12 @@ export default function JobView({
       // so the button goes and the reason stays. Any other refusal (C-1: a 429 from the rate
       // limit) keeps the button: it can work later.
       if (isFinalStartRefusal(res.status)) {
-        setRetryInfo((cur) => ({ ...(cur && cur !== RETRY_PENDING ? cur : {}), action: 'none' }));
+        setRetryInfo((cur) => {
+          const c: Partial<RetryInfo> = cur && cur !== RETRY_PENDING ? cur : {};
+          // The month ran out since the facts were read, so "Try another link" goes too. A used-up
+          // trial says nothing about the month.
+          return { ...c, action: 'none', ...(c.options && body?.error_code !== 'TRIAL_EXHAUSTED' ? { options: { ...c.options, links: 'used_up' as const } } : {}) };
+        });
       }
       setRetryNote(startRefusalMessage(body, 'We couldn\'t start that just now. Wait a moment and try again.'));
     } catch {
@@ -613,7 +634,7 @@ export default function JobView({
               {RETRY_PENDING_HINT}
             </p>
           ) : (
-            <RetryActions info={retryInfo} note={retryNote} busy={retryBusy} onRetry={startRetry} />
+            <RetryActions info={retryInfo} note={retryNote} freeUploadAdded={failedJobMessage(job).includes(UPLOAD_ADDED_SENTENCE)} busy={retryBusy} onRetry={startRetry} />
           )}
         </div>
       ) : trouble?.kind === 'stalled' ? (
@@ -654,8 +675,13 @@ export default function JobView({
           <ProcessingHeading job={job} />
           <RetryOfLine retryOf={retryInfo?.retry_of ?? null} />
           <TrimNote job={job} />
-          <AutoRetryNote job={job} />
-          <JobProgress job={job} />
+          {jobAutoRetryNote(job as AutoRetryJob) ? (
+            // Nothing is running until the retry, so no bar: it would sit at 0%.
+            <AutoRetryNote job={job} />
+          ) : (
+            <JobProgress job={job} />
+          )}
+          {signedIn ? <WaitNote job={job} /> : null}
         </>
       )}
     </main>
@@ -677,6 +703,19 @@ function TrimNote({ job }: { job: Job }) {
   );
 }
 
+type AutoRetryJob = Job & { auto_retry_in_sec?: number | null };
+
+/** How long it takes and that the page can be closed (30B item 4). Not a live region. */
+function WaitNote({ job }: { job: Job }) {
+  const retrying = jobAutoRetryNote(job as AutoRetryJob) !== null;
+  return (
+    // Lined up with the bar, or centred under the retry line when there is no bar.
+    <p data-testid="wait-note" style={{ width: retrying ? 'auto' : '100%', maxWidth: 560, margin: 0, color: 'var(--text-muted)', fontSize: 'var(--text-sm, 13px)' }}>
+      {retrying ? WAIT_CLOSE_MSG : WAIT_MSG}
+    </p>
+  );
+}
+
 /**
  * "YouTube is busy, retrying in 15 minutes." while a blocked link song waits for its one
  * automatic retry (#1027). Without it the page showed 0% with no reason. The minutes come from
@@ -684,7 +723,7 @@ function TrimNote({ job }: { job: Job }) {
  * worker picks the song up again.
  */
 function AutoRetryNote({ job }: { job: Job }) {
-  const note = jobAutoRetryNote(job as Job & { auto_retry_in_sec?: number | null });
+  const note = jobAutoRetryNote(job as AutoRetryJob);
   if (!note) return null;
   return (
     <p data-testid="auto-retry-note" style={{ margin: 0, color: 'var(--text-muted)', fontSize: 'var(--text-sm, 13px)' }}>
@@ -721,11 +760,14 @@ export function RetryActions({
   info,
   note,
   busy,
+  freeUploadAdded,
   onRetry,
 }: {
   info: RetryInfo | null;
   note: string | null;
   busy: boolean;
+  /** The box's message already says that a free upload was added. */
+  freeUploadAdded: boolean;
   onRetry: () => void;
 }) {
   const eligible = info?.action === 'eligible';
@@ -766,13 +808,75 @@ export function RetryActions({
       {note && info?.action !== 'cap_reached' ? (
         <p role="status" data-testid="job-retry-note" style={{ margin: '8px 0 0' }}>{note}</p>
       ) : null}
-      <Link
-        href="/"
-        className={eligible ? 'jp-back' : 'jp-primary'}
-        style={eligible ? { marginTop: 16, display: 'inline-block', minHeight: 44, lineHeight: '44px' } : { marginTop: 16 }}
-      >
-        Start a new song
-      </Link>
+      {info?.options ? (
+        <OtherWays options={info.options} eligible={eligible} freeUploadAdded={freeUploadAdded} />
+      ) : (
+        <Link
+          href="/"
+          className={eligible ? 'jp-back' : 'jp-primary'}
+          style={eligible ? secondaryAction : { marginTop: 16 }}
+        >
+          Start a new song
+        </Link>
+      )}
+    </>
+  );
+}
+
+const secondaryAction: React.CSSProperties = { marginTop: 16, display: 'inline-block', minHeight: 44, lineHeight: '44px' };
+
+/**
+ * What this account can do about a failed link besides retrying it: upload the file, try another
+ * link, or, with neither, go to its songs. Says what an upload costs, and when songs come back.
+ * Only actions that work are links; one of them is the primary fill when there is no retry.
+ */
+export function OtherWays({ options: o, eligible, freeUploadAdded }: { options: FailedSongOptions; eligible: boolean; freeUploadAdded: boolean }) {
+  const canUpload = o.upload_helps && o.upload !== 'none';
+  const actions: { href: string; label: string; testid: string }[] = [];
+  if (canUpload) {
+    actions.push({ href: '/#tool', label: eligible ? UPLOAD_FILE_INSTEAD_LABEL : UPLOAD_FILE_LABEL, testid: 'job-upload-file' });
+  }
+  if (o.links === 'ok') actions.push({ href: '/#tool', label: TRY_ANOTHER_LINK_LABEL, testid: 'job-another-link' });
+  if (!actions.length) actions.push({ href: '/history', label: GO_TO_SONGS_LABEL, testid: 'job-go-to-songs' });
+
+  const notes: string[] = [];
+  if (o.links === 'used_up') notes.push(songsUsedUpMessage(o.resets_at));
+  if (canUpload) notes.push(o.upload === 'credit' ? uploadUsesCreditMessage(o.credits, freeUploadAdded) : UPLOAD_USES_PLAN_MSG);
+  const needsCredit = o.upload_helps && o.needs_credit;
+  if (needsCredit) notes.push(UPLOAD_NO_CREDITS_MSG);
+  const buy = !o.can_buy || o.paid ? null : needsCredit ? SEE_CREDITS_AND_PRO_LABEL : o.links === 'used_up' ? SEE_PRO_LABEL : null;
+
+  return (
+    <>
+      <div style={{ display: 'flex', flexWrap: 'wrap', columnGap: 20, rowGap: 4, alignItems: 'center', marginTop: eligible ? 8 : 16 }}>
+        {actions.map((a, i) => {
+          const primary = !eligible && i === 0;
+          return (
+            <Link
+              key={a.testid}
+              href={a.href}
+              data-testid={a.testid}
+              className={primary ? 'jp-primary' : 'jp-back'}
+              style={primary ? undefined : { ...secondaryAction, margin: 0, padding: 0 }}
+            >
+              {a.label}
+            </Link>
+          );
+        })}
+      </div>
+      {notes.length ? (
+        <p data-testid="job-options-note" style={{ margin: '12px 0 0', fontSize: 'var(--text-sm, 13px)' }}>
+          {notes.join(' ')}
+          {buy ? (
+            <>
+              {' '}
+              <Link href="/pricing" data-testid="job-see-plans" style={{ color: 'inherit', display: 'inline-block', minHeight: 24, lineHeight: '24px' }}>
+                {buy}
+              </Link>
+            </>
+          ) : null}
+        </p>
+      ) : null}
     </>
   );
 }

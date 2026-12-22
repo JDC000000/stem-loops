@@ -20,7 +20,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ACCEPT_ATTR, validateUpload } from '@/lib/upload';
 import { durationVerdict, probeDurationSec, trimNotice } from '@/lib/upload-duration';
-import { putToR2 } from '@/lib/upload-client';
+import { putToR2, type UploadPermission } from '@/lib/upload-client';
 import { canonicalizeYoutubeUrl, youtubeUrlProblem } from '@/lib/youtube-url';
 import { addToHistory } from '@/lib/history';
 import { navigationGrace, trackEvent } from '@/lib/analytics';
@@ -136,8 +136,13 @@ type Phase =
   | { kind: 'signin' };
 
 class ApiError extends Error {
-  constructor(message: string, readonly final = false, readonly code?: string) {
+  /** `status` 0: no usable answer came back. */
+  constructor(message: string, readonly final = false, readonly code?: string, readonly status = 0) {
     super(message);
+  }
+  /** Passes with time, so an upload in progress asks again (lib/upload-client.ts). */
+  get retriable(): boolean {
+    return this.status === 0 || this.status === 429 || this.status >= 500;
   }
 }
 
@@ -161,12 +166,14 @@ function fmtSize(b: number): string {
   return `${mb >= 10 ? Math.round(mb) : Math.round(mb * 10) / 10} MB`;
 }
 
+const UNREACHABLE = 'We couldn’t reach stem-loops. Check your connection and try again.';
+
 async function postJson<T>(url: string, body: unknown, f: typeof fetch = fetch): Promise<T> {
   let res: Response;
   try {
     res = await f(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   } catch {
-    throw new ApiError('We couldn’t reach stem-loops. Check your connection and try again.');
+    throw new ApiError(UNREACHABLE);
   }
   const json = await res.json().catch(() => ({}));
   // Beta QA S1/S2: the server's sentence (quota, burst) and, for a body without one, the same
@@ -177,6 +184,7 @@ async function postJson<T>(url: string, body: unknown, f: typeof fetch = fetch):
       startRefusalMessage(json, 'Something went wrong on our end. Please try again.'),
       isFinalStartRefusal(res.status),
       typeof (json as { error_code?: unknown }).error_code === 'string' ? (json as { error_code: string }).error_code : undefined,
+      res.status,
     );
   }
   return json as T;
@@ -399,17 +407,27 @@ export function ToolForm({ deps = browserDeps }: { deps?: ToolFormDeps } = {}) {
         } else {
           sentRef.current = null;
           sending(0);
-          const pres = await postJson<{ jobId: string; key: string; uploadUrl: string; contentType: string }>('/api/uploads', {
-            filename: file.name,
-            size: file.size,
-          }, deps.fetch);
+          // Each call is a new jobId and key (POST /api/uploads); nothing is charged for one.
+          const askPermission = async () => {
+            const p = await postJson<UploadPermission>('/api/uploads', { filename: file.name, size: file.size }, deps.fetch);
+            if (!p.uploadUrl) throw new ApiError(UNREACHABLE); // the connection dropped mid-answer
+            return p;
+          };
+          const first = await askPermission();
+          let used: UploadPermission;
           try {
-            await putToR2(pres.uploadUrl, file, pres.contentType, sending);
+            used = await putToR2(first, askPermission, file, {
+              onProgress: sending,
+              onRetrying: () =>
+                setPhase({ kind: 'busy', ...base, now: 'sending', label: 'Trying again…', msg: 'The upload was interrupted. We’re trying again. Keep this tab open.' }),
+            });
           } catch (e) {
+            // A final answer to a retry (signed out, out of songs) is shown like one to the first try.
+            if (e instanceof SignInRequired || (e instanceof ApiError && !e.retriable)) throw e;
             setPhase({ kind: 'failed', head: 'The upload didn’t finish.', body: e instanceof Error ? e.message : 'Please try again.' });
             return false;
           }
-          sent = { file, jobId: pres.jobId, key: pres.key, at: now() };
+          sent = { file, jobId: used.jobId, key: used.key, at: now() };
           sentRef.current = sent;
         }
         setPhase({ kind: 'busy', ...base, now: null, done: 'sending', pct: 100, label: 'Starting…', msg: 'File sent. Starting your song…' });

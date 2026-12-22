@@ -1,0 +1,138 @@
+/* The start card: over the top of the chord stage, like .signUp (Player.module.css), so the
+   stage keeps its height. It hangs from a zero-height line right under the header (and the
+   set-list row, when there is one), so it never moves when the transport appears below.
+   Not lime: lime stays on the transport's Play. */
+.anchor {
+  position: relative;
+  z-index: 15;
+  flex-shrink: 0;
+  width: 100%;
+  height: 0;
+}
+.card {
+  position: absolute;
+  top: 8px;
+  left: 12px;
+  right: 12px;
+  max-width: 520px;
+  margin: 0 auto;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px 12px;
+  container-type: inline-size;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-md, 4px);
+  background: var(--bg-elevated);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+.card > * { flex-shrink: 0; }
+.title {
+  margin: 0;
+  padding-right: 40px;
+  font-size: 17px;
+  line-height: 1.3;
+  font-weight: var(--weight-bold);
+  color: var(--text-primary);
+}
+.text {
+  margin: -6px 0 0;
+  padding-right: 40px;
+  font-size: 14px;
+  line-height: 1.35;
+  color: var(--text-secondary);
+}
+.why { margin: 0; font-size: 13px; line-height: 1.35; color: var(--text-secondary); }
+.row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.part,
+.quiet {
+  box-sizing: border-box;
+  min-height: var(--touch-min, 44px);
+  padding: 4px 12px;
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-md, 4px);
+  font: inherit;
+  cursor: pointer;
+}
+/* Three then two on a narrow card, all five in one row on a wide one (never four and a
+   lone fifth); a bigger text size wraps to fewer, never cut. */
+.part {
+  flex: 1 1 30%;
+  min-width: min-content;
+  background: var(--text-primary);
+  border-color: var(--text-primary);
+  color: var(--bg-elevated);
+  font-size: 16px;
+  font-weight: var(--weight-bold);
+}
+@container (min-width: 390px) {
+  .part { flex-basis: 0; }
+}
+.part.main { flex-basis: 100%; min-height: 52px; font-size: 18px; }
+.part[aria-disabled='true'] {
+  background: none;
+  border-color: var(--border-control);
+  border-style: dashed;
+  color: var(--text-muted);
+  cursor: default;
+}
+.quiet {
+  flex: 1 1 auto;
+  background: none;
+  color: var(--text-primary);
+  font-size: 15px;
+}
+.pending {
+  flex: 1 1 180px;
+  margin: 0;
+  font-size: 16px;
+  line-height: 1.35;
+  color: var(--text-primary);
+}
+.pending ~ .quiet { flex: 0 0 auto; }
+.count { font-size: 14px; color: var(--text-secondary); white-space: nowrap; font-variant-numeric: tabular-nums; }
+/* The load, along the card's top edge: no layout height. */
+.bar { position: absolute; top: 0; left: 0; height: 3px; background: var(--text-primary); }
+.close {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 44px;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 22px;
+  background: none;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.part:focus-visible,
+.quiet:focus-visible,
+.pending:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.close:focus-visible { outline: 2px solid var(--accent); outline-offset: -4px; }
+
+/* The same three placements as .signUp: the centred 560px column, the desktop chord column,
+   and the left column of a short landscape phone. */
+@media (min-width: 560px) {
+  .anchor { max-width: 560px; margin: 0 auto; }
+}
+@media (min-width: 1024px) and (min-height: 500px) {
+  .anchor { max-width: none; margin: 0; }
+  .card { top: 16px; left: 40px; right: auto; margin: 0; width: min(520px, calc(60% - 56px)); }
+}
+@media (max-height: 499px) and (min-width: 560px) {
+  .anchor { max-width: none; margin: 0; }
+  .card { right: auto; margin: 0; width: calc(55% - 24px); max-width: calc(100% - 300px); }
+}
+/* A small portrait phone (320x568): tighter, so the whole card fits above the section strip. */
+@media (max-height: 599px) and (max-width: 559px) {
+  .card { top: 4px; gap: 6px; padding: 6px 10px 8px; }
+  .title { line-height: 1.15; }
+  .text { margin-top: -4px; line-height: 1.3; }
+  .row { gap: 6px; }
+}

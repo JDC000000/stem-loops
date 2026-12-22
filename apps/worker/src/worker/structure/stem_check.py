@@ -1,0 +1,121 @@
+"""Check a part's name against what plays in it: who sings, who leads, what drops out.
+
+The model hears the whole mix; the stems say directly whether anyone sings. Two names follow
+Jon's definitions (2026-12-22): a solo is led by guitar or piano, and a breakdown is quiet,
+usually drums and bass only. A name given here is a guess ("Solo?" in the player) until it has
+been checked against real songs, so it never scores above ``GUESS_CONFIDENCE``.
+
+Intros and outros are left alone: they are named for where they are, not for what plays.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+
+import numpy as np
+
+WINDOW_SEC = 0.5
+GUESS_CONFIDENCE = 0.5
+
+# A stem is heard in a window when it is within this many dB of its own loud passages, and
+# those are themselves within QUIET_STEM_DB of the mix's (separation leaves faint leftovers).
+HEARD_DB = 20.0
+QUIET_STEM_DB = 25.0
+
+# Someone sings in at most this share of a part with no vocals.
+NO_VOCALS_SHARE = 0.15
+
+# A breakdown: this much quieter than the song's middle, and nearly all of it drums and bass.
+BREAKDOWN_DROP_DB = 3.0
+RHYTHM_SHARE = 0.8
+
+# A lead: guitar or keys, this much louder than its own usual level, and the loudest pitched stem.
+LEAD_RISE_DB = 3.0
+
+LEADS = ("guitar", "keys")
+RHYTHM = ("drums", "bass")
+UNCHECKED = frozenset({"intro", "outro"})
+WITHOUT_VOCALS = frozenset({"solo", "instrumental", "breakdown"})
+
+
+@dataclass(frozen=True)
+class PartSound:
+    """What one part sounds like, measured on the stems."""
+
+    vocals: float  # share of the part in which someone sings
+    has_vocals: bool  # whether anyone sings anywhere in the song
+    drop_db: float  # how much quieter than the song's median window (positive = quieter)
+    rhythm: float  # share of the part's energy in drums and bass
+    lead: str | None  # guitar or keys, when it leads the part
+
+
+def _db(power: np.ndarray | float) -> np.ndarray:
+    return 10 * np.log10(np.maximum(power, 1e-12))
+
+
+def window_power(stems: Mapping[str, np.ndarray], sample_rate: int) -> dict[str, np.ndarray]:
+    """Mean power of every stem in each half second; all the same length."""
+    size = int(WINDOW_SEC * sample_rate)
+    count = max(1, max(len(y) for y in stems.values()) // size)
+    out = {}
+    for name, y in stems.items():
+        padded = np.zeros(count * size, dtype=np.float32)
+        padded[: min(len(y), count * size)] = y[: count * size]
+        out[name] = np.mean(padded.reshape(count, size) ** 2, axis=1)
+    return out
+
+
+def _heard(power: np.ndarray, mix: np.ndarray) -> np.ndarray:
+    loud = _db(np.percentile(power, 95))
+    if loud < _db(np.percentile(mix, 95)) - QUIET_STEM_DB:
+        return np.zeros(len(power), dtype=bool)
+    return _db(power) >= loud - HEARD_DB
+
+
+def part_sound(power: Mapping[str, np.ndarray], start_sec: float, end_sec: float) -> PartSound:
+    """Measure one part. ``power`` comes from ``window_power`` and holds all six stems."""
+    mix = np.sum(list(power.values()), axis=0)
+    first = min(int(round(start_sec / WINDOW_SEC)), len(mix) - 1)
+    span = slice(first, max(first + 1, int(round(end_sec / WINDOW_SEC))))
+    sings = _heard(power["vocals"], mix)
+
+    level = {name: float(np.mean(p[span])) for name, p in power.items()}
+    total = sum(level.values())
+    pitched = {name: v for name, v in level.items() if name not in RHYTHM}
+    lead = max(pitched, key=pitched.__getitem__)
+    if lead in LEADS:
+        heard = _heard(power[lead], mix)
+        usual = np.median(power[lead][heard]) if heard.any() else np.inf
+        rises = _db(level[lead]) - _db(usual) >= LEAD_RISE_DB
+    else:
+        rises = False
+
+    return PartSound(
+        vocals=float(np.mean(sings[span])),
+        has_vocals=bool(sings.any()),
+        drop_db=float(_db(np.median(mix)) - _db(total)),
+        rhythm=sum(level[name] for name in RHYTHM) / total if total > 0 else 0.0,
+        lead=lead if rises else None,
+    )
+
+
+def checked_name(label: str, confidence: float, sound: PartSound) -> tuple[str, float]:
+    """The part's name and score once the stems have been heard."""
+    if label in UNCHECKED:
+        return label, confidence
+    if sound.vocals > NO_VOCALS_SHARE:
+        if label in WITHOUT_VOCALS:
+            return label, min(confidence, GUESS_CONFIDENCE)
+        return label, confidence
+    if sound.drop_db >= BREAKDOWN_DROP_DB and sound.rhythm >= RHYTHM_SHARE:
+        better = "breakdown"
+    elif sound.lead is not None:
+        better = "solo"
+    elif label in WITHOUT_VOCALS or not sound.has_vocals:
+        return label, confidence
+    else:
+        better = "instrumental"
+    if better == label:
+        return label, confidence
+    return better, min(confidence, GUESS_CONFIDENCE)

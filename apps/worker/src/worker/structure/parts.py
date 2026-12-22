@@ -20,6 +20,7 @@ import numpy as np
 
 from ..logger import log_structured
 from . import allin1_model as model
+from .stem_check import checked_name, part_sound, window_power
 
 WEIGHTS_DIR = Path(__file__).parent / "weights"
 
@@ -98,6 +99,17 @@ def to_payload(parts: list[model.Part], bars: np.ndarray) -> list[dict]:
     return out
 
 
+def check_names(payload: list[dict], stems: Mapping[str, np.ndarray]) -> list[dict]:
+    """The same parts, each name checked against the stems (see stem_check.py)."""
+    power = window_power(stems, model.SAMPLE_RATE)
+    out = []
+    for part in payload:
+        sound = part_sound(power, part["start_sec"], part["end_sec"])
+        label, confidence = checked_name(part["label"], part["confidence"], sound)
+        out.append({**part, "label": label, "confidence": confidence})
+    return out
+
+
 def _load_stems(stem_paths: Mapping[str, str]) -> dict[str, np.ndarray]:
     wanted = {name for group in model.STEM_GROUPS.values() for name in group}
     return {
@@ -119,8 +131,10 @@ def song_parts(
         if not folds:
             log_structured("WARN", "song_parts_no_weights", job_id=job_id)
             return None
-        found = model.detect_parts(_load_stems(stem_paths), folds)
+        stems = _load_stems(stem_paths)
+        found = model.detect_parts(stems, folds)
         payload = to_payload(found, bar_lines(loops, bpm, found[-1].end_sec))
+        payload = check_names(payload, stems)
     except Exception as exc:  # noqa: BLE001 — part names are optional; the song must finish
         log_structured("WARN", "song_parts_failed", job_id=job_id, error=str(exc)[:200])
         return None

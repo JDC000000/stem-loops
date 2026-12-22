@@ -1,0 +1,90 @@
+"""Part names checked against the stems: no vocals, a guitar or piano lead, a quiet groove."""
+
+import numpy as np
+import pytest
+
+from worker.structure import parts, stem_check
+from worker.structure.stem_check import checked_name, part_sound, window_power
+
+SR = 2000
+STEMS = ("vocals", "drums", "bass", "guitar", "keys", "other")
+FULL = {"vocals": 0.3, "drums": 0.3, "bass": 0.3, "guitar": 0.1, "keys": 0.1, "other": 0.05}
+
+
+def _song(*spans, sec=10):
+    """Noise stems: each span is {stem: level}; a stem left out is silent."""
+    rng = np.random.default_rng(0)
+    n = sec * SR
+    return {
+        s: np.concatenate([rng.normal(0, 1, n) * span.get(s, 0) for span in spans]).astype(
+            np.float32
+        )
+        for s in STEMS
+    }
+
+
+def _sound(third, song=FULL):
+    stems = _song(song, song, third, song, song)
+    return part_sound(window_power(stems, SR), 20, 30)
+
+
+def test_a_sung_part_keeps_its_name_and_score():
+    sound = _sound(FULL)
+    assert sound.vocals == 1 and sound.lead is None
+    for label in ("verse", "chorus", "bridge"):
+        assert checked_name(label, 0.9, sound) == (label, 0.9)
+
+
+@pytest.mark.parametrize("stem", ["guitar", "keys"])
+def test_a_guitar_or_piano_lead_with_no_vocals_is_a_solo(stem):
+    sound = _sound({**FULL, "vocals": 0, stem: 0.4})
+    assert sound.vocals == 0 and sound.lead == stem
+    assert checked_name("verse", 0.9, sound) == ("solo", 0.5)
+    assert checked_name("instrumental", 0.4, sound) == ("solo", 0.4)
+    assert checked_name("solo", 0.9, sound) == ("solo", 0.9), "agreeing keeps the score"
+
+
+def test_quiet_drums_and_bass_only_is_a_breakdown():
+    sound = _sound({"drums": 0.2, "bass": 0.2})
+    assert sound.drop_db > 3 and sound.rhythm > 0.99
+    assert checked_name("verse", 0.9, sound) == ("breakdown", 0.5)
+    assert checked_name("breakdown", 0.7, sound) == ("breakdown", 0.7)
+
+
+def test_loud_drums_and_bass_only_is_not_a_breakdown():
+    sound = _sound({"drums": 0.4, "bass": 0.4})
+    assert checked_name("chorus", 0.9, sound) == ("instrumental", 0.5)
+
+
+def test_a_sung_solo_or_breakdown_is_only_a_guess():
+    for label in ("solo", "breakdown", "instrumental"):
+        assert checked_name(label, 0.9, _sound(FULL)) == (label, 0.5)
+
+
+def test_intro_and_outro_are_never_renamed():
+    for label in ("intro", "outro"):
+        assert checked_name(label, 0.9, _sound({"drums": 0.2, "bass": 0.2})) == (label, 0.9)
+
+
+def test_a_song_with_no_singer_keeps_the_models_names():
+    band = {**FULL, "vocals": 0.0005}  # what separation leaves behind
+    sound = _sound(band, song=band)
+    assert not sound.has_vocals
+    assert checked_name("chorus", 0.9, sound) == ("chorus", 0.9)
+
+
+def test_silence_does_not_break_the_check():
+    sound = part_sound(window_power(_song({}), SR), 0, 10)
+    assert checked_name("verse", 0.9, sound) == ("verse", 0.9)
+
+
+def test_check_names_changes_only_the_name_and_score(monkeypatch):
+    monkeypatch.setattr(parts.model, "SAMPLE_RATE", SR)
+    stems = _song(FULL, {**FULL, "vocals": 0, "guitar": 0.4}, FULL)
+    before = [
+        {"start_sec": s, "end_sec": s + 10, "label": n, "confidence": 0.9}
+        for s, n in ((0, "verse"), (10, "bridge"), (20, "chorus"))
+    ]
+    after = parts.check_names(before, stems)
+    assert [p["label"] for p in after] == ["verse", "solo", "chorus"]
+    assert after[1] == {**before[1], "label": "solo", "confidence": stem_check.GUESS_CONFIDENCE}

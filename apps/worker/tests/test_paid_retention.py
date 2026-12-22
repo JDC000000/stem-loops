@@ -1,5 +1,9 @@
 """Paid-plan retention (Jon, 2026-11-15): Free = 24 h; Pro and Studio = kept while the
 subscription is effective, plus 30 days' grace after it stops being effective; then deleted.
+Signed-in Free 7 days (Jon, 2026-12-22): a song started under its owner's account on or after
+cleanup.FREE_7D_CUTOVER is kept 168 h; signed-out, claimed, deleted-account and pre-cutover
+songs stay at 24 h. DB tests that depend on the cutover pin it RELATIVE to now (the `cutover`
+fixture) so they mean the same thing before and after the real date.
 
 The rule is ONE SQL expression, used by the worker's sweep (cleanup.RETAINED_UNTIL_SQL) and by
 every web route that serves a job (apps/web/src/lib/retention.ts JOB_RETAINED_UNTIL_SQL). This
@@ -46,7 +50,27 @@ def _norm(sql: str) -> str:
     return " ".join(sql.split())
 
 
+# The real rule, captured before any test patches cleanup.RETAINED_UNTIL_SQL.
+REAL_RULE = cleanup.RETAINED_UNTIL_SQL
+_CUTOVER_LITERAL = f"'{cleanup.FREE_7D_CUTOVER}'::timestamptz"
+# Set by the `cutover` fixture: the ISO instant to use instead of FREE_7D_CUTOVER.
+_cutover_override: str | None = None
+
+
+def _at_cutover(sql: str, iso: str | None) -> str:
+    """`sql` with the Free 7-day cutover literal replaced by `iso` (None: unchanged)."""
+    if iso is None:
+        return sql
+    assert sql.count(_CUTOVER_LITERAL) == 1, "the rule must carry the cutover literal exactly once"
+    return sql.replace(_CUTOVER_LITERAL, f"'{iso}'::timestamptz")
+
+
 def _web_sql() -> str:
+    """The web rule as the routes run it (with the test's cutover, if one is pinned)."""
+    return _at_cutover(_web_sql_raw(), _cutover_override)
+
+
+def _web_sql_raw() -> str:
     """JOB_RETAINED_UNTIL_SQL as retention.ts builds it: its string literals, concatenated."""
     src = RETENTION_TS.read_text()
     m = re.search(r"export const JOB_RETAINED_UNTIL_SQL =(.*?);\n", src, re.S)
@@ -64,7 +88,28 @@ def _web_sql() -> str:
 
 
 def test_web_and_worker_use_the_identical_rule():
-    assert _norm(_web_sql()) == _norm(cleanup.RETAINED_UNTIL_SQL)
+    assert _norm(_web_sql_raw()) == _norm(REAL_RULE)
+
+
+def test_free_7d_constants_match_the_web_and_the_rule():
+    """Signed-in Free 7 days (Jon, 2026-12-22): cutover and window are the same in both
+    languages, and the third GREATEST argument is exactly the specified CASE."""
+    web = RETENTION_TS.read_text()
+    assert cleanup.FREE_7D_CUTOVER == "2026-12-24T00:00:00Z"
+    assert cleanup.FREE_RETENTION_HOURS == 168
+    assert f"export const FREE_7D_CUTOVER = '{cleanup.FREE_7D_CUTOVER}';" in web
+    assert f"export const FREE_RETENTION_HOURS = {cleanup.FREE_RETENTION_HOURS};" in web
+    # RETENTION_HOURS caps signed links and stays 24 h; the orphan window stays 24 h.
+    assert "export const RETENTION_HOURS = 24;" in web
+    assert cleanup.RETENTION_SECONDS == 86400 or os.environ.get("JOB_RETENTION_SECONDS")
+    assert REAL_RULE.endswith(
+        "), CASE WHEN jobs.user_id IS NOT NULL"
+        " AND jobs.created_at >= '2026-12-24T00:00:00Z'::timestamptz"
+        " AND jobs.expires_at = jobs.created_at + interval '24 hours'"
+        " AND jobs.client_ip_hash <> 'purged'"
+        " THEN jobs.created_at + interval '168 hours' END) END)"
+    )
+    assert REAL_RULE.count(_CUTOVER_LITERAL) == 1
 
 
 def test_rule_constants_match_the_web_and_the_shell_marker():
@@ -213,10 +258,17 @@ def _sub(
 
 
 def _job(
-    c: Any, user: uuid.UUID | None, age: timedelta, *, killed: bool = False, demo: bool = False
+    c: Any,
+    user: uuid.UUID | None,
+    age: timedelta,
+    *,
+    killed: bool = False,
+    demo: bool = False,
+    claimed: bool = False,
 ) -> str:
-    """A done job `age` old with the default 24 h expires_at (or killed: expires_at = created_at).
-    demo=True sets is_demo with a SEPARATE UPDATE, the way the operator's named write will."""
+    """A done job `age` old with the default 24 h expires_at (or killed: expires_at = created_at;
+    claimed: + 1 microsecond, the shape claim-jobs leaves). demo=True sets is_demo with a
+    SEPARATE UPDATE, the way the operator's named write will."""
     jid = str(uuid.uuid4())
     c.execute(
         "INSERT INTO public.jobs (id, youtube_url, status, client_ip_hash, client_fingerprint, "
@@ -229,7 +281,11 @@ def _job(
             user,
             age,
             age,
-            timedelta(0) if killed else DAY,
+            (
+                timedelta(0)
+                if killed
+                else DAY + (timedelta(microseconds=1) if claimed else timedelta(0))
+            ),
         ),
     )
     if demo:
@@ -265,15 +321,39 @@ def _web_kept(c: Any, ids: list[str]) -> set[str]:
     return {r[0] for r in rows}
 
 
+def _pin_cutover(monkeypatch, ago: timedelta) -> datetime:
+    """Run the sweep and the web rule with the Free 7-day cutover `ago` before now."""
+    at = datetime.now(UTC) - ago
+    iso = at.strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+    monkeypatch.setattr(cleanup, "RETAINED_UNTIL_SQL", _at_cutover(REAL_RULE, iso))
+    monkeypatch.setitem(globals(), "_cutover_override", iso)  # restored after the test
+    return at
+
+
 @pytest.fixture
-def world(conn, r2):
-    """Every case at once, with its expected fate. Each job owns two R2 objects."""
+def cutover(monkeypatch):
+    """The Free 7-day cutover pinned 10 days ago: every job younger than that is after it."""
+    return _pin_cutover(monkeypatch, 10 * DAY)
+
+
+@pytest.fixture
+def world(conn, r2, cutover):
+    """Every case at once, with its expected fate. Each job owns two R2 objects. The Free
+    7-day cutover is pinned 10 days ago (`cutover`), so the cases hold on any date."""
     c = conn
     w: dict[str, tuple[str, bool]] = {}  # name -> (job id, kept?)
 
     free = _user(c, "free")
-    w["free_25h_deleted"] = (_job(c, free, 25 * HOUR), False)
+    # Signed-in Free, started after the cutover: 7 days (Jon, 2026-12-22).
+    w["free_signed_in_25h_kept_7d"] = (_job(c, free, 25 * HOUR), True)
+    w["free_signed_in_6d_kept_7d"] = (_job(c, free, 6 * DAY), True)
+    w["free_signed_in_8d_deleted"] = (_job(c, free, 8 * DAY), False)
     w["free_1h_kept"] = (_job(c, free, 1 * HOUR), True)
+    # Claimed (expires_at + 1 us: started signed out) stays at 24 h.
+    w["free_claimed_25h_deleted"] = (_job(c, free, 25 * HOUR, claimed=True), False)
+    w["free_claimed_1h_kept"] = (_job(c, free, 1 * HOUR, claimed=True), True)
+    # Deleted account (expires_at = created_at): gone at once, not 7 days.
+    w["free_killed_by_account_deletion"] = (_job(c, free, 2 * HOUR, killed=True), False)
 
     w["anonymous_25h_deleted"] = (_job(c, None, 25 * HOUR), False)
     w["anonymous_1h_kept"] = (_job(c, None, 1 * HOUR), True)
@@ -292,8 +372,10 @@ def world(conn, r2):
     canceled_recent = _user(c, "canceled-recent")
     _sub(c, canceled_recent, "canceled", -40 * DAY, -10 * DAY, updated=-10 * DAY)
     w["canceled_10d_ago_within_grace_kept"] = (_job(c, canceled_recent, 40 * DAY), True)
-    # Made AFTER the plan ended: a Free job, 24 h exactly, even inside the library's grace.
-    w["canceled_job_made_after_end_is_free"] = (_job(c, canceled_recent, 2 * DAY), False)
+    # Made AFTER the plan ended: a Free job, so the signed-in Free 7 days (lapsed paid gets
+    # max(paid rule, 7 d); the paid rule does not apply to it), even inside the grace.
+    w["canceled_job_made_after_end_is_free_7d"] = (_job(c, canceled_recent, 2 * DAY), True)
+    w["canceled_job_made_after_end_8d_deleted"] = (_job(c, canceled_recent, 8 * DAY), False)
     w["canceled_job_made_after_end_fresh_kept"] = (_job(c, canceled_recent, 2 * HOUR), True)
 
     canceled_old = _user(c, "canceled-old")
@@ -321,7 +403,8 @@ def world(conn, r2):
 
     incomplete = _user(c, "incomplete")
     _sub(c, incomplete, "incomplete", -1 * DAY, 29 * DAY)
-    w["incomplete_never_retains"] = (_job(c, incomplete, 25 * HOUR), False)
+    # Past the Free 7 days and never paid: deleted.
+    w["incomplete_never_retains"] = (_job(c, incomplete, 8 * DAY), False)
 
     two = _user(c, "two-subs")
     _sub(c, two, "canceled", -400 * DAY, -370 * DAY, updated=-370 * DAY)
@@ -354,8 +437,8 @@ def world(conn, r2):
     w["demo_anonymous_30d_kept"] = (_job(c, None, 30 * DAY, demo=True), True)
     # Even an expires_at = created_at (the account-deletion shape) does not end a demo.
     w["demo_killed_shape_still_kept"] = (_job(c, demo_owner, 2 * DAY, killed=True, demo=True), True)
-    # Control: the same owner's ordinary job is Free's 24 h.
-    w["demo_owner_regular_job_deleted"] = (_job(c, demo_owner, 25 * HOUR), False)
+    # Control: the same owner's ordinary job is Free's (signed-in) 7 days.
+    w["demo_owner_regular_job_deleted"] = (_job(c, demo_owner, 8 * DAY), False)
 
     c.commit()
     for jid, _ in w.values():
@@ -390,6 +473,101 @@ def test_web_rule_serves_exactly_what_the_sweep_keeps(conn, world):
         f"served but should not be: {sorted(by_id[j] for j in kept - expected)}; "
         f"not served but should be: {sorted(by_id[j] for j in expected - kept)}"
     )
+
+
+def _job_at(c: Any, user: uuid.UUID | None, created: datetime, *, extra: timedelta = DAY) -> str:
+    """A done job created at an ABSOLUTE instant, expires_at = created + `extra`."""
+    jid = str(uuid.uuid4())
+    c.execute(
+        "INSERT INTO public.jobs (id, youtube_url, status, client_ip_hash, client_fingerprint, "
+        "user_id, loop_length_bars, created_at, expires_at) "
+        "VALUES (%s, %s, 'done', %s, '', %s, 4, %s, %s)",
+        (jid, f"https://paidret.invalid/{jid}", PROBE, user, created, created + extra),
+    )
+    return jid
+
+
+def _retained_for(c: Any, sql: str, jid: str) -> timedelta:
+    (d,) = c.execute(f"SELECT {sql} - created_at FROM jobs WHERE id = %s", (jid,)).fetchone()
+    return d
+
+
+@needs_db
+def test_real_cutover_splits_at_2026_12_24_in_both_copies(conn):
+    """The REAL constants, date-independent: retained-until is read as a value, not compared
+    with now(). A signed-in song one microsecond before the cutover keeps 24 h; one at the
+    cutover or after gets 168 h; signed-out, claimed and deleted-account songs keep 24 h / 0."""
+    u = _user(conn, "real-cutover")
+    cut = datetime(2026, 12, 24, tzinfo=UTC)
+    before = _job_at(conn, u, cut - timedelta(microseconds=1))
+    at = _job_at(conn, u, cut)
+    later = _job_at(conn, u, cut + 3 * DAY)
+    anon = _job_at(conn, None, cut + 3 * DAY)
+    claimed = _job_at(conn, u, cut + 3 * DAY, extra=DAY + timedelta(microseconds=1))
+    killed = _job_at(conn, u, cut + 3 * DAY, extra=timedelta(0))
+    conn.commit()
+    want = {
+        before: DAY,
+        at: 7 * DAY,
+        later: 7 * DAY,
+        anon: DAY,
+        claimed: DAY + timedelta(microseconds=1),
+        killed: timedelta(0),
+    }
+    for sql in (_web_sql_raw(), REAL_RULE):
+        got = {jid: _retained_for(conn, sql, jid) for jid in want}
+        assert got == want
+
+
+@needs_db
+def test_songs_started_before_the_cutover_keep_their_24_hours(conn, r2, monkeypatch):
+    """Cutover pinned 2 days ago: a signed-in song 3 days old (before it) is deleted at 24 h,
+    a 25 h one (after it) is kept for 7 days, signed-out stays 24 h. Sweep and web agree."""
+    _pin_cutover(monkeypatch, 2 * DAY)
+    u = _user(conn, "pre-cutover")
+    old = _job(conn, u, 3 * DAY)
+    old_26h = _job(conn, u, 2 * DAY + 2 * HOUR)
+    new = _job(conn, u, 25 * HOUR)
+    anon = _job(conn, None, 25 * HOUR)
+    conn.commit()
+    ids = [old, old_26h, new, anon]
+    for jid in ids:
+        r2.put(f"{jid}/_input.wav", 1 * HOUR)
+    assert _web_kept(conn, ids) == {new}
+    _sweep_until_quiet()
+    assert {j for j in ids if _exists(conn, j)} == {new}
+    assert [k for k in r2.objs if new in k]
+
+
+@needs_db
+def test_free_7d_values_and_paid_rules_unchanged(conn, cutover):
+    """Exact retained-until values with the cutover pinned 10 days ago: signed-in Free is
+    created_at + 168 h; an active paid song is still the paid rule (later than 7 d); a lapsed
+    paid owner's song made after the plan ended is max(paid rule, 7 d) = 7 d; one made while
+    paid keeps the paid rule; signed-out is 24 h."""
+    free = _user(conn, "vals-free")
+    paid = _user(conn, "vals-paid")
+    _sub(conn, paid, "active", -5 * DAY, 25 * DAY)
+    lapsed = _user(conn, "vals-lapsed")
+    _sub(conn, lapsed, "canceled", -40 * DAY, -5 * DAY, updated=-5 * DAY)
+    f = _job(conn, free, 2 * DAY)
+    p = _job(conn, paid, 2 * DAY)
+    after_end = _job(conn, lapsed, 2 * DAY)
+    while_paid = _job(conn, lapsed, 9 * DAY)
+    anon = _job(conn, None, 2 * DAY)
+    conn.commit()
+    for sql in (_web_sql(), cleanup.RETAINED_UNTIL_SQL):
+        assert _retained_for(conn, sql, f) == 7 * DAY
+        assert _retained_for(conn, sql, anon) == DAY
+        assert _retained_for(conn, sql, after_end) == 7 * DAY
+        # Paid: period end (+25 d) + 30 d grace, from a job made 2 days ago.
+        assert abs(_retained_for(conn, sql, p) - (2 * DAY + 25 * DAY + 30 * DAY)) < timedelta(
+            seconds=5
+        )
+        # Lapsed while paid: ended 5 days ago + 30 d grace, from a job made 9 days ago.
+        assert abs(_retained_for(conn, sql, while_paid) - (9 * DAY - 5 * DAY + 30 * DAY)) < (
+            timedelta(seconds=5)
+        )
 
 
 @needs_db

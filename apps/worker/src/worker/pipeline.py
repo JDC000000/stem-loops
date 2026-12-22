@@ -985,9 +985,9 @@ def retain_stems(job_id, stem_paths) -> dict:
         played = bool(opus) and _retain_file(job_id, name, opus, "play", took)
         return name, played, _retain_file(job_id, name, path, "download", took), took
 
-    # Leaving the block waits for every thread, also when one raises (map then cancels the
-    # stems not started): nothing is still uploading when the caller fails the job and
-    # deletes what the report names.
+    # Leaving the block waits for every thread, also when one raises (the stems still queued
+    # when map reaches that error are cancelled): nothing is still uploading when the caller
+    # fails the job and deletes what the report names.
     with ThreadPoolExecutor(max_workers=at_once) as ex:
         done = list(ex.map(_one, sorted(stem_paths.items())))
     played = [name for name, play, _, _ in done if play]

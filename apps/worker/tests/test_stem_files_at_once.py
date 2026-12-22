@@ -5,6 +5,7 @@ import threading
 import time
 
 import pytest
+from boto3.exceptions import S3UploadFailedError
 
 from worker import pipeline
 
@@ -145,7 +146,8 @@ def test_a_failed_put_costs_its_own_file_and_nothing_runs_on_after_the_return(fa
 
 def test_an_unexpected_error_comes_out_as_itself_after_the_running_files_ended(fake, stems):
     """Not an upload failure (those are caught): something nobody planned for. It used to end
-    the loop at once. Now the files in hand end first and the stems not started never do."""
+    the loop at once. Now the files in hand end first and the stems still queued then are cancelled.
+    """
     fake.fail[(NAMES[0], "encode")] = KeyError("unplanned")
     fake.slow[(NAMES[1], "encode")] = 0.3
     fake.slow[(NAMES[2], "encode")] = 0.3
@@ -202,3 +204,44 @@ def test_the_timing_line_has_the_time_per_kind_and_no_names(fake, stems, capsys)
     assert 0.12 <= d["play_s"] < 0.3
     assert 0.6 <= d["download_s"] < 0.9
     assert 0.3 <= d["wall_s"] < d["encode_s"] + d["play_s"] + d["download_s"]
+
+
+def test_the_timing_line_sums_each_stem_s_own_time(fake, stems, capsys):
+    fake.slow[(NAMES[0], "encode")] = 0.3
+    pipeline.retain_stems(JOB, stems)
+    ((_, d),) = _events(capsys, "stems_retain_timing")
+    assert 0.45 <= d["encode_s"] < 0.75
+
+
+@pytest.mark.parametrize("at_once", [1, 5])
+def test_the_timing_line_names_the_switch_in_use(fake, stems, monkeypatch, capsys, at_once):
+    monkeypatch.setenv("STEM_FILES_AT_ONCE", str(at_once))
+    pipeline.retain_stems(JOB, stems)
+    ((_, d),) = _events(capsys, "stems_retain_timing")
+    assert d["at_once"] == at_once
+
+
+def test_encode_time_leaves_out_the_wait_for_a_slot(fake, stems, capsys, monkeypatch):
+    monkeypatch.setenv("STEM_FILES_AT_ONCE", "6")
+    for n in NAMES:
+        fake.slow[(n, "encode")] = 0.1
+        fake.slow[(n, "play")] = fake.slow[(n, "download")] = 0.0
+    pipeline.retain_stems(JOB, stems)
+    ((_, d),) = _events(capsys, "stems_retain_timing")
+    assert 0.6 <= d["encode_s"] < 0.9
+
+
+@pytest.mark.parametrize("kind", ["play", "download"])
+def test_the_error_boto_raises_costs_only_its_file(fake, stems, kind):
+    """boto3's errors derive from Exception only, not from OSError or RuntimeError."""
+    fake.fail[(NAMES[0], kind)] = S3UploadFailedError("An error occurred (503)")
+    report = pipeline.retain_stems(JOB, stems)
+    other = "play" if kind == "download" else "download"
+    assert (report[kind], report[other]) == (NAMES[1:], NAMES)
+
+
+def test_a_long_storage_error_is_cut_to_300_characters(fake, stems, capsys):
+    fake.fail[(NAMES[0], "play")] = RuntimeError("x" * 1000)
+    pipeline.retain_stems(JOB, stems)
+    ((_, d),) = _events(capsys, "stem_retain_failed")
+    assert d["error"] == "x" * 300

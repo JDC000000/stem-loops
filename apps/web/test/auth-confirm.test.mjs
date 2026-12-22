@@ -113,15 +113,18 @@ test('POST signs in with verifyOtp in a browser with no PKCE verifier, and lands
   assert.equal(calls[0].method, 'POST');
   assert.equal(new URL(calls[0].url, SITE).pathname, '/auth/v1/verify');
   assert.equal(calls[0].body.token_hash, HASH);
-  assert.equal(calls[0].body.type, 'email');
+  assert.equal(calls[0].body.type, 'signup');
   const names = [...globalThis.__jar.keys()];
   assert.ok(names.some((n) => /^sb-.*-auth-token(\.\d+)?$/.test(n)), `session cookie written: ${names}`);
   assert.equal(globalThis.__sentry.length, 0);
 });
 
-test('POST accepts type=signup and sends it as it is', async () => {
-  assert.equal(loc(await post(good({ type: 'signup' }))), `${SITE}/history`);
-  assert.equal(calls[0].body.type, 'signup');
+test('POST never asks for type=email: that type also spends reset and one-time-link tokens', async () => {
+  for (const type of ['email', 'signup']) {
+    calls = [];
+    assert.equal(loc(await post(good({ type }))), `${SITE}/history`);
+    assert.equal(calls[0].body.type, 'signup', type);
+  }
 });
 
 test('POST lands on a waiting song link or a job', async () => {
@@ -154,6 +157,7 @@ test('POST from another site, or with no usable Origin, is refused before the to
     const res = await post(good(), headers);
     assert.equal(res.status, 403);
     assert.equal((await res.json()).error_code, 'BAD_ORIGIN');
+    assert.equal(res.headers.get('cache-control'), 'no-store');
   }
   assert.equal(calls.length, 0);
   assert.equal(globalThis.__jar.size, 0);
@@ -165,6 +169,13 @@ test('POST with a used, expired or unknown token: the sign-up copy, destination 
   assert.equal(res.status, 303);
   assert.equal(loc(res), failedAt('auth_signup_link_failed', PENDING));
   assert.ok(![...globalThis.__jar].some(([n, c]) => /auth-token/.test(n) && c.value), 'no session cookie');
+});
+
+test('POST refused with any other 4xx: the link-failed copy, not "try again"', async () => {
+  for (const status of [400, 403, 422, 499]) {
+    answer = { status, body: { code: 'validation_failed', message: 'x' } };
+    assert.equal(loc(await post(good())), failedAt('auth_signup_link_failed'), String(status));
+  }
 });
 
 test('POST when the auth server is unreachable, failing or rate limiting: try the same link again', async () => {
@@ -185,6 +196,7 @@ test('POST when the client cannot be built (missing env): try again, reported, n
     process.env.NEXT_PUBLIC_SUPABASE_URL = url;
   }
   assert.equal(globalThis.__sentry.length, 1);
+  assert.equal(globalThis.__sentry[0][1].tags.auth_status, '');
 });
 
 test('POST with a missing or malformed token, or another email type: incomplete link, nothing sent', async () => {
@@ -215,12 +227,12 @@ test('a failure is reported with code and status only: no token, no provider tex
 // ─── the link reader ───────────────────────────────────────────────────────────────────────
 
 test('readConfirmToken: sign-up types only, one plain token', () => {
-  assert.deepEqual(readConfirmToken(HASH, 'email'), { token_hash: HASH, type: 'email' });
+  assert.deepEqual(readConfirmToken(HASH, 'email'), { token_hash: HASH, type: 'signup' });
   assert.deepEqual(readConfirmToken('a'.repeat(256), 'signup'), { token_hash: 'a'.repeat(256), type: 'signup' });
   for (const t of ['recovery', 'magiclink', 'invite', 'email_change', 'Email', 'email ', '', undefined, ['email']]) {
     assert.equal(readConfirmToken(HASH, t), null, JSON.stringify(t));
   }
-  for (const h of [undefined, null, '', 'a b', `${HASH}\n`, `<${HASH}`, `${HASH}>`, 'a'.repeat(257), [HASH]]) {
+  for (const h of [undefined, null, '', 'a b', `${HASH}\n`, `<${HASH}`, `${HASH}>`, 'a.b', 'a/b', 'a+b', 'a=b', 'a%b', 'a'.repeat(257), [HASH]]) {
     assert.equal(readConfirmToken(h, 'email'), null, JSON.stringify(h));
   }
 });
@@ -250,7 +262,7 @@ test('opening the link spends nothing: a form POST with the token, type and dest
   assert.match(html, /<form action="\/api\/auth\/confirm" method="post">/);
   assert.deepEqual(
     [...html.matchAll(/<input type="hidden" name="([^"]+)" value="([^"]*)"/g)].map((m) => [m[1], m[2]]),
-    [['token_hash', HASH], ['type', 'email'], ['next', '/jobs/a']],
+    [['token_hash', HASH], ['type', 'signup'], ['next', '/jobs/a']],
   );
   assert.match(html, /<button type="submit"[^>]*>Confirm and sign in<\/button>/);
   assert.match(html, /If you did not create a stem-loops account, close\s+this page\./);

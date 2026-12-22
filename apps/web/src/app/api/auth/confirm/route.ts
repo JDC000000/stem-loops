@@ -1,7 +1,7 @@
 // POST /api/auth/confirm: spends a sign-up confirmation token and signs the person in, in whatever
 // browser they opened the email (lib/auth/confirm-link.ts). Sent by the form on /auth/confirm.
 //
-// Form fields: token_hash, type, next.
+// Form fields: token_hash, type (email or signup; always sent on as signup), next.
 //
 // Response:
 //   • 303 to the sanitized `next` (default /history), session cookies set

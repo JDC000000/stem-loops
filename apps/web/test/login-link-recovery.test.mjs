@@ -137,6 +137,10 @@ for (const code of ['auth_confirm_incomplete', 'auth_confirm_retry']) {
   });
 }
 
+test('auth_confirm_retry says to open the same link again, not to ask for a new one', () => {
+  assert.equal(LOGIN_ERROR_COPY.auth_confirm_retry, 'We could not confirm your email just now. Wait a minute, then open the link in your email again.');
+});
+
 test('QW-6 no error code: the remembered address is NOT prefilled', async () => {
   await withDom(async (dom) => {
     rememberEmail(dom.window.localStorage, 'jon@example.com');

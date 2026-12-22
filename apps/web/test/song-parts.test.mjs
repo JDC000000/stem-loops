@@ -93,3 +93,15 @@ test('the player and the job page are wired to the detected parts', () => {
   assert.match(src('components/play/Player.tsx'), /songPartRegions\(songParts, snapshot\.durationSec, bpm\) \?\?\s+deriveSections\(/);
   assert.match(src('app/jobs/[id]/JobView.tsx'), /songParts=\{.*\.song_parts\}/);
 });
+
+test('a half-second gap between parts rejects the list', () => {
+  assert.equal(parseSongParts([part(0, 12, 'intro'), part(12.5, 40, 'verse')]), null);
+});
+
+test('before the track length is known (0) the parts are not clamped away', () => {
+  assert.equal(songPartRegions(SONG, 0).length, SONG.length);
+});
+
+test('parts that all start past the end give null, so the loop rows are used', () => {
+  assert.equal(songPartRegions([part(60, 70, 'verse')], 50), null);
+});

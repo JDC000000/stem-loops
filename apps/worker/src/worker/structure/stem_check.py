@@ -32,6 +32,10 @@ BREAKDOWN_DROP_DB = 3.0
 QUIET_RHYTHM_SHARE = 0.8
 ONLY_RHYTHM_SHARE = 0.95
 
+# Silence: at most this share of it comes within SILENT_DB of the song's loud passages.
+SILENT_DB = 25.0
+SILENT_SHARE = 0.2
+
 # A lead: guitar or keys, this much louder than its own usual level, and the loudest pitched stem.
 LEAD_RISE_DB = 3.0
 
@@ -75,11 +79,22 @@ def _heard(power: np.ndarray, mix: np.ndarray) -> np.ndarray:
     return _db(power) >= loud - HEARD_DB
 
 
+def _span(start_sec: float, end_sec: float, count: int) -> slice:
+    first = min(int(round(start_sec / WINDOW_SEC)), count - 1)
+    return slice(first, max(first + 1, int(round(end_sec / WINDOW_SEC))))
+
+
+def is_silent(power: Mapping[str, np.ndarray], start_sec: float, end_sec: float) -> bool:
+    """Whether next to nothing plays from ``start_sec`` to ``end_sec``."""
+    mix = np.sum(list(power.values()), axis=0)
+    heard = _db(mix) >= _db(np.percentile(mix, 95)) - SILENT_DB
+    return bool(np.mean(heard[_span(start_sec, end_sec, len(mix))]) <= SILENT_SHARE)
+
+
 def part_sound(power: Mapping[str, np.ndarray], start_sec: float, end_sec: float) -> PartSound:
     """Measure one part. ``power`` comes from ``window_power`` and holds all six stems."""
     mix = np.sum(list(power.values()), axis=0)
-    first = min(int(round(start_sec / WINDOW_SEC)), len(mix) - 1)
-    span = slice(first, max(first + 1, int(round(end_sec / WINDOW_SEC))))
+    span = _span(start_sec, end_sec, len(mix))
     sings = _heard(power["vocals"], mix)
 
     level = {name: float(np.mean(p[span])) for name, p in power.items()}

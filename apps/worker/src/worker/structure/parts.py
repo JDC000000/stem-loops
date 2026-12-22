@@ -20,12 +20,11 @@ import numpy as np
 
 from ..logger import log_structured
 from . import allin1_model as model
-from .stem_check import checked_name, part_sound, window_power
+from .stem_check import checked_name, is_silent, part_sound, window_power
 
 WEIGHTS_DIR = Path(__file__).parent / "weights"
 
-# A first or last part shorter than this is the silence around the music, not a part. So is a
-# longer last part that the model calls "end".
+# A first or last part shorter than this is the silence around the music, not a part.
 MIN_EDGE_PART_SEC = 2.0
 
 # The model's class names -> the names the player knows. Its "start" and "end" classes mark the
@@ -69,17 +68,28 @@ def bar_lines(loops: Iterable[Mapping], bpm: float | None, end_sec: float) -> np
     return np.concatenate([before, inside, after])
 
 
+def trim_edges(parts: list[model.Part], stems: Mapping[str, np.ndarray]) -> list[model.Part]:
+    """The parts without the silence around the music, which joins the part next to it.
+
+    The model calls that silence "end", but sometimes a quiet ending too, so the stems decide.
+    """
+    power = window_power(stems, model.SAMPLE_RATE)
+    while len(parts) > 1:
+        last = parts[-1]
+        silent = last.label == "end" and is_silent(power, last.start_sec, last.end_sec)
+        if not silent and last.end_sec - last.start_sec >= MIN_EDGE_PART_SEC:
+            break
+        parts = [*parts[:-2], replace(parts[-2], end_sec=last.end_sec)]
+    if len(parts) > 1 and parts[0].end_sec < MIN_EDGE_PART_SEC:
+        parts = [replace(parts[1], start_sec=parts[0].start_sec), *parts[2:]]
+    return parts
+
+
 def to_payload(parts: list[model.Part], bars: np.ndarray) -> list[dict]:
     """Player parts: each inner boundary moves to its nearest bar line; the ends stay put."""
     if not parts:
         return []
     end = parts[-1].end_sec
-    while len(parts) > 1 and (
-        parts[-1].label == "end" or end - parts[-1].start_sec < MIN_EDGE_PART_SEC
-    ):
-        parts = parts[:-1]
-    if len(parts) > 1 and parts[0].end_sec < MIN_EDGE_PART_SEC:
-        parts = [replace(parts[1], start_sec=parts[0].start_sec), *parts[2:]]
     names = [i for i, label in enumerate(model.LABELS) if label in SHOWN_AS]
     out: list[dict] = []
     for part in parts:
@@ -105,6 +115,9 @@ def to_payload(parts: list[model.Part], bars: np.ndarray) -> list[dict]:
     if len(out) > 1 and out[0]["end_sec"] < MIN_EDGE_PART_SEC:  # the bar line made it this short
         out[1]["start_sec"] = out[0]["start_sec"]
         del out[0]
+    if len(out) > 1 and end - out[-1]["start_sec"] < MIN_EDGE_PART_SEC:
+        del out[-1]
+        out[-1]["end_sec"] = round(end, 3)
     return out
 
 
@@ -141,7 +154,7 @@ def song_parts(
             log_structured("WARN", "song_parts_no_weights", job_id=job_id)
             return None
         stems = _load_stems(stem_paths)
-        found = model.detect_parts(stems, folds)
+        found = trim_edges(model.detect_parts(stems, folds), stems)
         payload = to_payload(found, bar_lines(loops, bpm, found[-1].end_sec))
         payload = check_names(payload, stems)
     except Exception as exc:  # noqa: BLE001 — part names are optional; the song must finish

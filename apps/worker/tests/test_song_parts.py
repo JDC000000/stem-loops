@@ -20,6 +20,13 @@ def _part(start_sec, end_sec, **probs):
     return model.Part(start_sec, end_sec, model.LABELS[int(np.argmax(p))], tuple(p))
 
 
+def _shown(found, bars=(), music_sec=1000):
+    """The player's parts for ``found``, in a song that falls silent after ``music_sec``."""
+    y = np.ones(int(found[-1].end_sec * model.SAMPLE_RATE), np.float32)
+    y[int(music_sec * model.SAMPLE_RATE) :] = 0
+    return parts.to_payload(parts.trim_edges(found, {"other": y}), np.array(bars))
+
+
 def _loops(starts, bars=4):
     return [{"start_sec": s, "start_bar": i * bars} for i, s in enumerate(starts)]
 
@@ -138,7 +145,7 @@ def test_a_last_part_moved_past_the_end_is_dropped():
 
 def test_silence_before_the_music_is_not_a_part():
     sliver = [_part(0, 0.4, chorus=0.3), _part(0.4, 16, intro=0.9), _part(16, 30, verse=1)]
-    out = parts.to_payload(sliver, np.array([]))
+    out = _shown(sliver)
     assert [(p["start_sec"], p["label"]) for p in out] == [(0, "intro"), (16, "verse")]
 
 
@@ -159,11 +166,13 @@ def test_missing_or_broken_weights_never_raise(monkeypatch, folds):
 def test_the_names_are_checked_against_the_stems(monkeypatch):
     monkeypatch.setenv("SONG_PARTS", "1")
     monkeypatch.setattr(parts, "load_folds", lambda: [{}])
-    monkeypatch.setattr(parts, "_load_stems", lambda _: "stems")
+    stems = {"drums": np.ones(44100, np.float32)}
+    monkeypatch.setattr(parts, "_load_stems", lambda _: stems)
     monkeypatch.setattr(parts.model, "detect_parts", lambda *_: [_part(0, 30, verse=0.9)])
     monkeypatch.setattr(parts, "check_names", lambda payload, stems: [*payload, stems])
     verse = {"start_sec": 0, "end_sec": 30, "label": "verse", "confidence": 0.9}
-    assert parts.song_parts("j", {}, [], None) == [verse, "stems"]
+    named, heard = parts.song_parts("j", {}, [], None)
+    assert named == verse and heard is stems
 
 
 @pytest.mark.parametrize("on", [True, False])
@@ -205,13 +214,13 @@ def test_silence_after_the_music_is_not_a_part():
         _part(48, 64, chorus=0.8),
         _part(64, 70, end=0.87, chorus=0.05),
     ]
-    out = parts.to_payload(tail, np.array([]))
+    out = _shown(tail, music_sec=64)
     assert [(p["start_sec"], p["end_sec"], p["label"], p["confidence"]) for p in out] == [
         (0, 48, "verse", 0.9),
         (48, 70, "chorus", 0.8),
     ]
     sliver = [_part(0, 48, verse=0.9), _part(48, 63.98, chorus=0.8), _part(63.98, 64, verse=0.3)]
-    out = parts.to_payload(sliver, np.arange(0, 64, 2.0))
+    out = _shown(sliver, np.arange(0, 64, 2.0))
     assert [(p["start_sec"], p["end_sec"], p["label"]) for p in out] == [
         (0, 48, "verse"),
         (48, 64, "chorus"),
@@ -272,7 +281,7 @@ def test_bar_lines_run_back_to_the_start_of_the_song_in_order():
 
 
 def test_one_short_part_is_kept():
-    out = parts.to_payload([_part(0, 1.5, verse=0.7)], np.array([]))
+    out = _shown([_part(0, 1.5, verse=0.7)])
     assert out == [{"start_sec": 0, "end_sec": 1.5, "label": "verse", "confidence": 0.7}]
 
 
@@ -324,3 +333,127 @@ def test_song_parts_run_off_the_event_loop_under_a_heartbeat(monkeypatch):
     row = [d for s, p, d in seen["events"] if (s, p) == ("extracting", "completed")]
     assert row == [{"loops": 0, "reason": "no_reliable_beat"}], "no parts: the row is unchanged"
     assert seen["status"][-1] == "done"
+
+
+def test_a_quiet_ending_the_model_calls_the_end_is_still_a_part():
+    tail = [_part(0, 48, verse=0.9), _part(48, 64, end=0.4, outro=0.3)]
+    assert [p["label"] for p in _shown(tail, music_sec=54)] == ["verse", "outro"]
+    assert [p["label"] for p in _shown(tail, music_sec=50)] == ["verse"]
+
+
+def test_a_silent_break_the_model_calls_a_verse_is_a_part():
+    found = [_part(0, 48, chorus=0.9), _part(48, 64, verse=0.4)]
+    assert [p["label"] for p in _shown(found, music_sec=48)] == ["chorus", "verse"]
+
+
+def test_every_trailing_end_part_and_sliver_goes():
+    # Real weights on 64 s of music + 60 s of silence give two "end" parts, the second 0.01 s.
+    tail = [
+        _part(0, 48, verse=0.9),
+        _part(48, 64, chorus=0.8),
+        _part(64, 123.99, end=0.79, intro=0.08),
+        _part(123.99, 124, end=0.75, intro=0.1),
+    ]
+    out = _shown(tail, music_sec=64)
+    assert [(p["start_sec"], p["end_sec"], p["label"]) for p in out] == [
+        (0, 48, "verse"),
+        (48, 124, "chorus"),
+    ]
+
+
+def test_an_edge_part_of_two_seconds_is_a_part():
+    def spans(found, bars=()):
+        return [(p["start_sec"], p["end_sec"]) for p in _shown(found, bars)]
+
+    assert spans([_part(0, 28, verse=1), _part(28, 30, outro=1)]) == [(0, 28), (28, 30)]
+    assert spans([_part(0, 28.1, verse=1), _part(28.1, 30, outro=1)]) == [(0, 30)]
+    assert spans([_part(0, 2, intro=1), _part(2, 30, verse=1)]) == [(0, 2), (2, 30)]
+    assert spans([_part(0, 1.9, intro=1), _part(1.9, 30, verse=1)]) == [(0, 30)]
+    # A bar line that leaves the first part exactly 2 s long keeps it.
+    bars = np.arange(0, 30, 2.0)
+    assert spans([_part(0, 2.99, intro=1), _part(2.99, 30, verse=1)], bars) == [(0, 2), (2, 30)]
+
+
+def test_a_first_sliver_goes_before_the_bar_lines_are_used():
+    # 80 BPM with the first bar line at 2.5 s: the 0.01 s sliver must not become a 2.5 s part.
+    sliver = [_part(0, 0.01, intro=0.58), _part(0.01, 17, intro=0.93), _part(17, 30, verse=1)]
+    out = _shown(sliver, np.arange(2.5, 30, 3.0))
+    assert [(p["start_sec"], p["end_sec"], p["label"], p["confidence"]) for p in out] == [
+        (0, 17.5, "intro", 0.93),
+        (17.5, 30, "verse", 1.0),
+    ]
+
+
+def test_a_last_part_the_bar_line_makes_too_short_is_not_a_part():
+    bars = np.arange(1.0, 40, 4.0)
+    out = parts.to_payload([_part(0, 27.5, verse=1), _part(27.5, 30, outro=1)], bars)
+    assert [(p["start_sec"], p["end_sec"], p["label"]) for p in out] == [(0, 30, "verse")]
+
+
+@pytest.mark.parametrize("value", ["true", "0", "", "yes"])
+def test_only_1_turns_song_parts_on(monkeypatch, value):
+    monkeypatch.setenv("SONG_PARTS", value)
+    assert not parts.enabled()
+
+
+def test_a_first_part_of_a_second_and_a_half_is_silence():
+    out = _shown([_part(0, 1.5, chorus=0.9), _part(1.5, 30, verse=1)])
+    assert [(p["start_sec"], p["label"]) for p in out] == [(0, "verse")]
+
+
+def test_any_error_is_swallowed(monkeypatch):
+    monkeypatch.setenv("SONG_PARTS", "1")
+    monkeypatch.setattr(parts, "load_folds", lambda: [{}])
+    for error in (RuntimeError, MemoryError, OSError):
+
+        def boom(_, error=error):
+            raise error("x")
+
+        monkeypatch.setattr(parts, "_load_stems", boom)
+        assert parts.song_parts("j", {}, [], 120) is None
+
+
+def test_song_parts_snaps_to_the_songs_bar_lines(monkeypatch):
+    monkeypatch.setenv("SONG_PARTS", "1")
+    monkeypatch.setattr(parts, "load_folds", lambda: [{}])
+    monkeypatch.setattr(parts, "_load_stems", lambda _: {"drums": drums})
+    drums = np.repeat(np.float32([1, 0]), [24 * 44100, 6 * 44100])
+    found = [_part(0, 9.1, verse=1), _part(9.1, 24, chorus=1), _part(24, 30, end=1)]
+    monkeypatch.setattr(parts.model, "detect_parts", lambda *_: found)
+    monkeypatch.setattr(parts, "check_names", lambda payload, _: payload)
+    out = parts.song_parts("j", {}, _loops([0.5, 8.5, 16.5]), 120)
+    assert [(p["start_sec"], p["label"]) for p in out] == [(0, "verse"), (8.5, "chorus")]
+
+
+def test_the_guitar_and_keys_stems_are_read(tmp_path):
+    import soundfile as sf
+
+    names = ("bass", "drums", "other", "vocals", "guitar", "keys")
+    for name in names:
+        sf.write(tmp_path / f"{name}.wav", np.zeros(4410, np.float32), 44100)
+    stems = parts._load_stems({n: str(tmp_path / f"{n}.wav") for n in names})
+    assert sorted(stems) == sorted(names)
+
+
+def test_weight_sets_are_averaged(monkeypatch):
+    monkeypatch.setattr(model, "stem_spectrograms", lambda _: None)
+    monkeypatch.setattr(model, "activations", lambda _, w: (np.full(3, w), np.full((3, 10), w)))
+    monkeypatch.setattr(model, "decode_parts", lambda s, f: (float(s[0]), float(f[0, 0])))
+    assert model.detect_parts({}, [1.0, 3.0]) == (2.0, 2.0)
+
+
+def test_the_pipeline_hands_song_parts_the_loops_and_tempo(monkeypatch):
+    from worker import pipeline
+
+    from .test_beatless_finishes_done import _drive
+
+    loop = {"stem": "drums", "start_sec": 0.0, "end_sec": 8.0, "start_bar": 0}
+    _drive(
+        monkeypatch,
+        lambda *a, **k: ([loop], {"bpm": 120.0, "musical_key": "C major"}, {}, {}),
+    )
+    got = []
+    monkeypatch.setattr(pipeline, "song_parts_enabled", lambda: True)
+    monkeypatch.setattr(pipeline, "song_parts", lambda *a: got.append(a[2:]))
+    asyncio.run(pipeline._run_pipeline("11111111-2222-4333-8444-555555555555"))
+    assert got == [([loop], 120.0)]

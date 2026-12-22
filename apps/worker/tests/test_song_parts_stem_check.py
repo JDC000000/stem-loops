@@ -120,3 +120,20 @@ def test_an_unsung_solo_with_no_lead_keeps_the_models_name_and_score():
 def test_a_stem_30_db_under_its_loud_passages_is_not_heard():
     power = np.array([1.0] * 10 + [1e-3] * 10)
     assert stem_check._heard(power, power).tolist() == [True] * 10 + [False] * 10
+
+
+def test_a_louder_keyboard_pad_or_other_stem_means_no_guitar_solo():
+    sound = _sound({**FULL, "vocals": 0, "guitar": 0.4, "other": 1.5})
+    assert sound.lead is None
+
+
+def test_a_leads_usual_level_is_measured_only_where_it_plays():
+    power = {n: np.full(40, 0.01) for n in STEMS}
+    power["guitar"] = np.array([1e-9] * 25 + [1.0] * 15)
+    assert part_sound(power, 15, 20).lead is None
+
+
+@pytest.mark.parametrize(("drop_db", "silent"), [(-24, False), (-26, True)])
+def test_silence_is_25_db_under_the_loud_passages(drop_db, silent):
+    power = {"other": np.array([1.0] * 20 + [10 ** (drop_db / 10)] * 20)}
+    assert stem_check.is_silent(power, 10, 20) is silent

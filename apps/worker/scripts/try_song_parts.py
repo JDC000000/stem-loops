@@ -21,7 +21,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from worker.structure import allin1_model as model  # noqa: E402
-from worker.structure.parts import check_names, load_folds, to_payload  # noqa: E402
+from worker.structure.parts import check_names, load_folds, to_payload, trim_edges  # noqa: E402
 from worker.structure.stem_check import part_sound, window_power  # noqa: E402
 
 SITE = "https://stem-loops.com"
@@ -69,7 +69,7 @@ def main() -> None:
         sections = np.mean([o[0] for o in outs], axis=0)
         labels = np.mean([o[1] for o in outs], axis=0)
         no_bars = np.array([])
-        everyone = to_payload(model.decode_parts(sections, labels), no_bars)
+        everyone = to_payload(trim_edges(model.decode_parts(sections, labels), stems), no_bars)
         power = window_power(stems, model.SAMPLE_RATE)
         sounds = [part_sound(power, p["start_sec"], p["end_sec"]) for p in everyone]
         results[song] = {
@@ -78,7 +78,7 @@ def main() -> None:
             "all": everyone,
             "checked": check_names(everyone, stems),
             "sounds": [asdict(s) for s in sounds],
-            "each": [to_payload(model.decode_parts(*o), no_bars) for o in outs],
+            "each": [to_payload(trim_edges(model.decode_parts(*o), stems), no_bars) for o in outs],
         }
         print(f"\n{song} ({len(folds)} weight sets, {seconds:.0f} s)")
         for p, c, x in zip(everyone, results[song]["checked"], sounds, strict=True):

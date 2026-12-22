@@ -301,7 +301,7 @@ test('the upload line is on Pro and Studio only, the same on both sides of BILLI
       assert.deepEqual(features(PLANS[code], enforced), EXPECTED[code], `${code} enforced=${enforced}`);
     }
     // A Free upload can cost a credit, and a plan this page does not know promises nothing.
-    for (const code of ['free', 'team', undefined, 'Pro', 'PRO', 'pro_annual', 'studio2', 'prostudio']) {
+    for (const code of ['free', 'team', undefined, 'Pro', 'PRO', 'pro_annual', 'studio2', 'prostudio', 'Studio', 'STUDIO', 'team_pro', ' pro', 'pro ', '']) {
       assert.ok(!features({ ...PLANS.pro, code }, enforced).includes(line), `${code} enforced=${enforced}`);
     }
   }
@@ -311,7 +311,9 @@ test('the upload line follows the plan code only, not the quota', () => {
   const line = 'Uploads need no credits; they count toward your monthly songs.';
   for (const code of ['pro', 'studio']) {
     for (const monthly_job_quota of [1, 5, 500, 100000]) {
-      assert.ok(features({ ...PLANS[code], monthly_job_quota }, true).includes(line), `${code} quota=${monthly_job_quota}`);
+      for (const enforced of [false, true]) {
+        assert.ok(features({ ...PLANS[code], monthly_job_quota }, enforced).includes(line), `${code} quota=${monthly_job_quota} enforced=${enforced}`);
+      }
     }
   }
 });

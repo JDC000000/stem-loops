@@ -813,6 +813,17 @@ T('GET options read the real row: refused in a pause just now, no retry; an hour
   assert.equal((await get(p)).body.action, 'eligible');
 });
 
+// The route and policy only: the real gate's count is pinned in account-usage.test.mjs.
+T('GET and POST agree for a past-due Pro with a song left: the button, and POST starts it', async () => {
+  const uid = await mkUser();
+  const p = await failedParent(uid, { spend: 'unit', code: 'INTERNAL_ERROR' });
+  await pool.query(
+    `UPDATE public.entitlements e SET plan_code = 'pro', period_end = now() - interval '3 days',
+            jobs_used = (SELECT monthly_job_quota FROM public.plans WHERE code = 'pro') - 1 WHERE user_id = $1`, [uid]);
+  assert.equal((await get(p)).body.action, 'eligible');
+  assert.equal((await post(p)).status, 201);
+});
+
 T('GET and POST agree for a past-due Pro with its month used: no button, and POST is refused', async () => {
   const uid = await mkUser();
   const p = await failedParent(uid, { spend: 'unit', code: 'INTERNAL_ERROR' });

@@ -49,6 +49,7 @@ async function loadLoopCard() {
     })
     .outputText.replace(/from ['"]@\/hooks\/useAudition['"]/g, `from '${audUrl}'`)
     .replace(/from ['"]@\/lib\/wave-colors['"]/g, `from '${waveUrl}'`)
+    .replace(/from ['"]@\/lib\/play\/notation['"]/g, `from '${pathToFileURL(join(WEB, 'src/lib/play/notation.ts')).href}'`)
     .replace(/import ['"]@\/styles\/loop-card\.css['"]/g, `import '${cssUrl}'`);
   assert.ok(!/from ['"]@\//.test(js) && !/import ['"]@\//.test(js), 'an @/ import was not stubbed');
 
@@ -110,6 +111,18 @@ test('with a signed_url the WAV control is the same download link', async () => 
     assert.notEqual(a.getAttribute('aria-disabled'), 'true');
     await dom.unmountAll();
   });
+});
+
+test('the key tag is spelled as in the player, and an unreadable one is shown as stored', async () => {
+  setAudition();
+  for (const [stored, shown] of [['A# minor', 'B♭ minor'], ['F# minor', 'F♯ minor'], ['C mixolydian', 'C mixolydian']]) {
+    const el = await render(loop({ musical_key: stored }));
+    await withDom(async (dom) => {
+      await dom.mount(el);
+      assert.equal(dom.find('.tag-key').textContent, shown);
+      await dom.unmountAll();
+    });
+  }
 });
 
 test('null signed_url with a filename (signing failed): not a link, not focusable', async () => {

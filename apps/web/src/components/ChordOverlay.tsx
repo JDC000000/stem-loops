@@ -235,7 +235,7 @@ export interface ChordOverlayProps extends Partial<ChordPlayheadProps> {
    * loaded chord data is not changed. Default 0.
    */
   transpose?: number;
-  /** The song's key ("A# major"), for spelling transposed accidentals. */
+  /** The song's key ("A# major"), for spelling accidentals, shifted or not. */
   musicalKey?: string | null;
   /** Stage view: told whether the song has chords (to show the capo control). */
   onHasChords?: (has: boolean) => void;

@@ -294,6 +294,7 @@ async function loadLoopResults() {
   writeFileSync(zipFile, compile(readFileSync(join(WEB, 'src/lib/zipLoops.ts'), 'utf8')));
   const js = compile(readFileSync(join(WEB, 'src/components/LoopResults.tsx'), 'utf8'))
     .replace(/from ['"]@\/components\/LoopCard['"]/g, `from '${pathToFileURL(cardFile).href}'`)
+    .replace(/from ['"]@\/lib\/play\/notation['"]/g, `from '${pathToFileURL(join(WEB, 'src/lib/play/notation.ts')).href}'`)
     .replace(/from ['"]@\/lib\/zipLoops['"]/g, `from '${pathToFileURL(zipFile).href}'`)
     .replace(
       /from ['"]@\/lib\/loops\/availability['"]/g,

@@ -7,6 +7,7 @@ import { join, dirname, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { renderPage } from './helpers/render-landing-page.mjs';
 import { PUBLIC_PAGES } from '../src/lib/seo/pages.ts';
+import { compile, toMarkup } from './helpers/render-chrome.mjs';
 
 const WEB = join(dirname(fileURLToPath(import.meta.url)), '..');
 const SRC = join(WEB, 'src');
@@ -18,7 +19,9 @@ const PAGES = {
 const PATHS = ['/compare/moises', '/compare/chordify', '/practice/bass'];
 const ON = { CHORDS_CLAIMS: undefined };
 const OFF = { CHORDS_CLAIMS: 'off' };
-const BANNED = [/youtube downloader/i, /stem separator/i, /\brip\b/i, /\bunlimited\b/i, /\$\s?\d/, /C\$/, /US\$/];
+const BANNED = [/youtube downloader/i, /stem separator/i, /\brip\b/i, /\bunlimited\b/i, /\$\s?\d/, /C\$/, /US\$/,
+  // plan numbers without a currency sign (pricing copy is money class; it lives on /pricing)
+  /\b\d+\s+songs?\b/i, /\b(?:a|per)\s+(?:month|year)\b/i, /\/mo\b/i];
 
 const on = {};
 for (const [k, f] of Object.entries(PAGES)) on[k] = await renderPage(f, { env: ON });
@@ -100,4 +103,32 @@ test('linked from nowhere: no file under src/ other than the pages and the regis
   })(SRC);
   assert.deepEqual(hits, []);
   for (const [k, r] of Object.entries(on)) for (const path of PATHS) assert.ok(!r.html.includes(`href="${path}"`), `${k} links to ${path}`);
+});
+
+test('DB-17 switch off: /compare/chordify is not served (notFound), not only unpublished', async () => {
+  await assert.rejects(renderPage(PAGES.chordify, { env: OFF }), (e) => /NEXT_HTTP_ERROR_FALLBACK;404|NEXT_NOT_FOUND/.test(String(e?.digest ?? e?.message ?? e)));
+});
+
+test('every branch of the copy: links FAQ on and off, chords on and off, all free of banned words and prices', async () => {
+  const [url] = compile(['components/search/SearchPage.tsx']);
+  const mod = await import(url);
+  const { FaqItem } = await import(compile(['components/landing/faq.tsx'])[0]);
+  const React = (await import('react')).default;
+  for (const key of ['moises', 'chordify', 'bass']) {
+    for (const chords of [true, false]) {
+      for (const links of [true, false]) {
+        const c = mod.searchPageContent(key, { chords, links });
+        const faq = await Promise.all(c.faq.map((e) => toMarkup(React.createElement(FaqItem, { entry: e }))));
+        const text = [c.h1, c.lead, ...(c.table?.rows.flat() ?? []), ...(c.whoFor ?? []), ...c.steps.items, faq.join(' ')].join(' ');
+        const where = `${key} chords=${chords} links=${links}`;
+        for (const re of BANNED) assert.doesNotMatch(text, re, `${where} matches ${re}`);
+        if (!chords && key !== 'chordify') assert.doesNotMatch(text, /chord/i, where);
+        assert.equal(c.faq.some((e) => e.id === 'sp-links'), links, `${where}: the song-link question follows the flag`);
+        // Speed is Beta everywhere else on the site (what-you-get.ts, faq.tsx): say so here too.
+        for (const m of text.matchAll(/75%[^.]*/g)) assert.match(m[0], /Beta/, `${where}: ${m[0]}`);
+        // Fairness: never a bare "No" for the other app; "Not listed" when its listing is silent.
+        for (const row of c.table?.rows ?? []) assert.notEqual(row[2].trim().toLowerCase(), 'no', `${where}: ${row[0]}`);
+      }
+    }
+  }
 });

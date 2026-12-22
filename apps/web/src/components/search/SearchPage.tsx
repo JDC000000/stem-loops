@@ -18,8 +18,11 @@ import { YOUTUBE_INPUT_ENABLED } from '@/lib/public-config';
 import { demoHref } from '@/lib/demo-catalog';
 import { SiteFooter, SiteHeader } from '@/components/landing/SiteChrome';
 import { FaqItem, type FaqEntry } from '@/components/landing/faq';
+import { Ic } from '@/components/landing/Icons';
 
 export const SEARCH_DEMO_HREF = demoHref('lucky-ticket');
+// The demo's own kicker (HomeDemo.tsx DEMO_KICKER) lives in a client module, so it is restated here.
+export const SEARCH_KICKER = 'The demo song opens without an account.';
 export const COMPETITOR_FACTS_CHECKED = 'December 2026';
 export const SOURCES = {
   moises: { name: 'Moises', url: 'https://apps.apple.com/us/app/id1515796612' },
@@ -37,7 +40,7 @@ type SearchPageContent = {
   faq: readonly FaqEntry[];
 };
 
-function sharedFaq(chords: boolean): FaqEntry[] {
+function sharedFaq(chords: boolean, links: boolean): FaqEntry[] {
   const out: FaqEntry[] = [
     {
       id: 'sp-free',
@@ -51,7 +54,7 @@ function sharedFaq(chords: boolean): FaqEntry[] {
     },
     { id: 'sp-phone', q: 'Does it work on my phone?', a: <p>Yes, in the browser on your phone or your computer. There is no app to install.</p> },
   ];
-  if (YOUTUBE_INPUT_ENABLED) {
+  if (links) {
     out.push({ id: 'sp-links', q: 'Can I paste a link to a song?', a: <p>Yes, a link to a public video of the song. Use music you have the rights to.</p> });
   }
   if (chords) {
@@ -60,7 +63,8 @@ function sharedFaq(chords: boolean): FaqEntry[] {
   return out;
 }
 
-export function searchPageContent(key: SearchPageKey, chords: boolean = chordsLineShown()): SearchPageContent {
+/** `chords`: the DB-17 switch; `links`: song links accepted (YOUTUBE_INPUT_ENABLED). Parameters so tests can render each branch. */
+export function searchPageContent(key: SearchPageKey, { chords = chordsLineShown(), links = YOUTUBE_INPUT_ENABLED }: { chords?: boolean; links?: boolean } = {}): SearchPageContent {
   if (key === 'moises') {
     return {
       h1: 'stem-loops vs Moises: which is better for practicing a song?',
@@ -72,30 +76,30 @@ export function searchPageContent(key: SearchPageKey, chords: boolean = chordsLi
         rows: [
           ['Made for', 'Practicing one song at a time', 'Musicians, producers and teachers'],
           ...(chords ? ([['Chords in time', 'Yes, with the next chord shown', 'Yes, chord detection']] as Row[]) : []),
-          ['Loop a section', 'Hold a part to loop it', 'Yes, loops detected song parts'],
-          ['Mute your part', 'One tap on the part', 'Yes, separates vocals, drums and bass'],
+          ['Loop a section', 'Hold a section to loop it', 'Yes, loops detected song sections'],
+          ['Mute your instrument', 'One tap on the instrument', 'Yes, separates many instruments'],
         ],
       },
       whoFor: [
         'you want a full toolkit: more instruments split out, key changes and studio-style tools, across many songs and projects.',
         chords
-          ? 'you want to open a song and start playing in a minute: the chords in time, the part you keep fumbling on loop, your part turned down.'
-          : 'you want to open a song and start playing in a minute: the part you keep fumbling on loop, your part turned down.',
+          ? 'you want to open a song and start playing in a minute: the chords in time, the section you keep fumbling on loop, your instrument turned down.'
+          : 'you want to open a song and start playing in a minute: the section you keep fumbling on loop, your instrument turned down.',
       ],
-      steps: { heading: 'How it works', items: ['Add a song.', 'Turn your part down.', 'Hold the hard part to loop it.'] },
-      faq: sharedFaq(chords),
+      steps: { heading: 'How it works', items: ['Add a song.', 'Turn your instrument down.', 'Hold the hard section to loop it.'] },
+      faq: sharedFaq(chords, links),
     };
   }
   if (key === 'chordify') {
     return {
       h1: 'stem-loops vs Chordify: chords, plus the band to play with',
-      lead: 'Chordify shows you the chords. stem-loops shows you the chords in time and lets you mute your part, so you play along with the real band.',
+      lead: 'Chordify shows you the chords of a song. stem-loops shows you the chords in time too, and lets you turn your instrument down, so you play along with the real band.',
       table: {
         rival: 'chordify',
         rows: [
           ['Chords in time', 'Yes', 'Yes, animated for guitar, piano and ukulele'],
           ['Mute guitar, keep the band', 'Yes', 'Not listed'],
-          ['Slow down, same pitch', 'Yes, 90% or 75%', 'Premium'],
+          ['Slow down, same pitch', 'Yes, 90% or 75% (Beta)', 'Premium'],
           ['Loop the tricky part', 'Yes', 'Premium'],
         ],
       },
@@ -103,8 +107,8 @@ export function searchPageContent(key: SearchPageKey, chords: boolean = chordsLi
         'you want chords for almost any song, fast, from a huge catalogue, with transpose, capo and exports.',
         'you want to hear the band without your instrument and play the part yourself, with the chords in time.',
       ],
-      steps: { heading: 'How it works', items: ['Add a song.', 'Turn your part down.', 'Play along with the chords in time.'] },
-      faq: sharedFaq(true),
+      steps: { heading: 'How it works', items: ['Add a song.', 'Turn your instrument down.', 'Play along with the chords in time.'] },
+      faq: sharedFaq(true, links),
     };
   }
   return {
@@ -116,7 +120,7 @@ export function searchPageContent(key: SearchPageKey, chords: boolean = chordsLi
       heading: 'A routine that works',
       items: [
         chords ? 'Mute the bass and listen once through, following the chords.' : 'Mute the bass and listen once through.',
-        'Hold the verse to loop it and slow it to 75%.',
+        'Hold the section you are learning to loop it, and slow it to 75% (Speed, in the ⋯ menu, is in Beta).',
         'Back to full speed when it sits right.',
         'Play the whole song, start to finish.',
       ],
@@ -126,7 +130,7 @@ export function searchPageContent(key: SearchPageKey, chords: boolean = chordsLi
       ...(chords
         ? [{ id: 'sp-bass-tabs', q: 'Does it show bass tabs?', a: <p>No. It shows the chords in time; the root of each chord is your guide.</p> }]
         : []),
-      ...sharedFaq(chords).filter((e) => e.id !== 'sp-chords'),
+      ...sharedFaq(chords, links).filter((e) => e.id !== 'sp-chords'),
     ],
   };
 }
@@ -135,10 +139,11 @@ function Ctas({ testId }: { testId: string }): ReactNode {
   return (
     <p className="sp-ctas" data-testid={testId}>
       <a className="btn btn-secondary btn-play" href={SEARCH_DEMO_HREF}>
-        <svg className="ic" aria-hidden="true"><use href="#i-play" /></svg>
+        <Ic name="play" />
         Play the demo
       </a>{' '}
       <a className="btn btn-ghost" href="/signup">Create account</a>
+      <span className="sp-kicker">{SEARCH_KICKER}</span>
     </p>
   );
 }
@@ -156,7 +161,7 @@ export function SearchPage({ page }: { page: SearchPageKey }) {
             <p>{c.lead}</p>
             <Ctas testId="sp-cta-top" />
             {c.table && src ? (
-              <section aria-label="Side by side">
+              <section>
                 <h2>Side by side</h2>
                 <table className="sp-table" data-testid="sp-table">
                   <thead>
@@ -175,17 +180,17 @@ export function SearchPage({ page }: { page: SearchPageKey }) {
               </section>
             ) : null}
             {c.whoFor && src ? (
-              <section aria-label="Who each is for">
+              <section>
                 <h2>Which one is for you</h2>
                 <p><strong>Pick {src.name} if</strong> {c.whoFor[0]}</p>
                 <p><strong>Pick stem-loops if</strong> {c.whoFor[1]}</p>
               </section>
             ) : null}
-            <section aria-label={c.steps.heading}>
+            <section>
               <h2>{c.steps.heading}</h2>
               <ol>{c.steps.items.map((s) => <li key={s}>{s}</li>)}</ol>
             </section>
-            <section aria-label="Questions">
+            <section>
               <h2>Questions</h2>
               <div className="faq">{c.faq.map((e) => <FaqItem key={e.id} entry={e} />)}</div>
             </section>

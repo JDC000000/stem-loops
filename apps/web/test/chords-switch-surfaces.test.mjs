@@ -162,10 +162,10 @@ async function surfaces(flag) {
       'entityOneLiner': site.entityOneLiner(),
       'ogImage + ogAlt': `${site.ogImage()} ${site.ogAlt()}`,
       'every registry page description': pages.PUBLIC_PAGES.map((p) => p.description).join('\n'),
-      // Served pages only: an unpublished page is notFound() and noindex (with the switch off that is
-      // /compare/chordify, whose own name says "Chord"; test/search-pages.test.mjs proves it is
-      // unpublished then). Its description is still in the line above, chord-free.
-      'every registry page metadata': JSON.stringify(pages.PUBLIC_PAGES.filter((p) => p.published).map((p) => meta.pageMetadata(p))),
+      // Every page but /compare/chordify, whose own name says "Chord": with the switch off it is
+      // notFound() and unpublished (test/search-pages.test.mjs renders it OFF and proves both).
+      // Its description is still in the line above, chord-free.
+      'every registry page metadata': JSON.stringify(pages.PUBLIC_PAGES.filter((p) => p.path !== '/compare/chordify').map((p) => meta.pageMetadata(p))),
       'JSON-LD': JSON.stringify(jsonld.homeGraph()),
       'welcome email (subject + text)': `${email.subject}\n${email.text}`,
       'welcome email (html)': email.html,

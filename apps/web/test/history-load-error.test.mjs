@@ -126,6 +126,8 @@ test('200 with zero songs: "No songs yet" and the start link; no error, no retry
       // 30B item 2: a new account lands here, so the empty library offers the three demo songs.
       assert.deepEqual(dom.findAll('a[data-demo]').map((x) => x.getAttribute('href')), ['/demo/lucky-ticket', '/demo/im-asking-you', '/demo/offline']);
       assert.match(text(dom), /Lucky Ticket/);
+      assert.deepEqual(dom.findAll('a[data-demo]').map((x) => x.textContent), ['Lucky TicketThe Royal Sundowners · 102 BPM · A major', 'I’m Asking YouThe Royal Sundowners · 128 BPM · A minor', 'OfflineThe Royal Sundowners · 95 BPM · G major'], 'each demo row shows title, artist, BPM and key');
+      assert.equal(dom.find('[data-testid="starter-songs"] h2').textContent, 'Or play one of ours now', 'the demo list has a real heading');
       assert.equal(dom.find('[data-testid="library-loading"]') === null, true, 'the placeholder is gone');
       assert.equal(status(dom) === null, true, 'no error paragraph');
       assert.equal(text(dom).includes('We could not load your library'), false);

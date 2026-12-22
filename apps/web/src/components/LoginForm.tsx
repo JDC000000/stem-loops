@@ -99,7 +99,7 @@ export default function LoginForm({
 
   // Password-reset emails go through the server callback so the user lands on
   // the set-password form (the SIGNED_IN handler below would send them to
-  // /account instead).
+  // the library instead).
   const recoveryUrl = () =>
     `${window.location.origin}/auth/callback?type=recovery&next=${encodeURIComponent('/account/reset-password')}`;
 

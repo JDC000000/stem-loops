@@ -111,6 +111,12 @@ def test_a_part_under_half_a_bar_joins_the_one_before():
     assert [(p["start_sec"], p["end_sec"]) for p in out] == [(0, 10), (10, 30)]
 
 
+def test_silence_before_the_music_is_not_a_part():
+    sliver = [_part(0, 0.4, chorus=0.3), _part(0.4, 16, intro=0.9), _part(16, 30, verse=1)]
+    out = parts.to_payload(sliver, np.array([]))
+    assert [(p["start_sec"], p["label"]) for p in out] == [(0, "intro"), (16, "verse")]
+
+
 def test_off_by_default(monkeypatch):
     monkeypatch.delenv("SONG_PARTS", raising=False)
     monkeypatch.setattr(parts, "load_folds", lambda: pytest.fail("ran while off"))

@@ -1,7 +1,8 @@
 // Detected song parts (verse, chorus, solo, breakdown): worker event -> API -> player sections.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { MAX_SONG_PARTS, parseSongParts, songPartRegions, songPartsFromEvents } from '../src/lib/song-parts.ts';
+import { MAX_SONG_PARTS, parseSongParts, songPartsFromEvents } from '../src/lib/song-parts.ts';
+import { songPartRegions } from '../src/lib/play/song-part-regions.ts';
 import { nameRegions } from '../src/lib/play/sections.ts';
 
 const part = (start_sec, end_sec, label, confidence = 0.9) => ({ start_sec, end_sec, label, confidence });
@@ -50,4 +51,24 @@ test('regions are clamped to the track; parts past its end are dropped', () => {
   assert.deepEqual(regions.map((r) => [r.startSec, r.endSec]), [[0, 12], [12, 40], [40, 50]]);
   assert.equal(songPartRegions(SONG).length, SONG.length);
   assert.equal(songPartRegions(null, 50), null);
+});
+
+// What the detector found in the demo song "Lucky Ticket" (102 BPM), rounded.
+const LUCKY = [
+  part(0, 19.7, 'intro', 0.97), part(19.7, 38.52, 'verse', 0.97), part(38.52, 57.35, 'verse', 0.97),
+  part(57.35, 76.17, 'chorus', 0.89), part(76.17, 104.4, 'chorus', 0.87), part(104.4, 123.23, 'verse', 0.95),
+  part(123.23, 142.05, 'chorus', 0.57), part(142.05, 160.87, 'chorus', 0.7), part(160.87, 179.69, 'chorus', 0.88),
+  part(179.69, 198.49, 'chorus', 0.67), part(198.49, 213.83, 'outro', 0.71),
+];
+
+test('neighbours with one name join; a joined part over the limit splits where the detector cut it', () => {
+  const regions = songPartRegions(LUCKY, 213.83, '102'); // jobs.bpm can arrive as text
+  assert.deepEqual(regions.map((r) => [r.startSec, r.label]), [[0, 'intro'], [19.7, 'verse'], [57.35, 'chorus'],
+    [104.4, 'verse'], [123.23, 'chorus'], [160.87, 'chorus'], [198.49, 'outro']]);
+  regions.forEach((r, i) => i && assert.equal(r.startSec, regions[i - 1].endSec));
+});
+
+test('a joined part is scored by the time-weighted mean, so a sliver cannot change its name', () => {
+  const [r] = songPartRegions([part(0, 1, 'verse', 0.1), part(1, 10, 'verse', 0.9)], 10, 120);
+  assert.ok(Math.abs(r.confidence - 0.82) < 1e-9);
 });

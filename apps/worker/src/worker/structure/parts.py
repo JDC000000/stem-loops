@@ -12,6 +12,7 @@ from __future__ import annotations
 import os
 import time
 from collections.abc import Iterable, Mapping
+from dataclasses import replace
 from pathlib import Path
 
 import librosa
@@ -21,6 +22,9 @@ from ..logger import log_structured
 from . import allin1_model as model
 
 WEIGHTS_DIR = Path(__file__).parent / "weights"
+
+# A first part shorter than this is the silence before the music, not a part.
+MIN_FIRST_PART_SEC = 2.0
 
 # The model's class names -> the names the player knows. Its "start" and "end" classes mark the
 # silence around a song, not a part, so they are never chosen.
@@ -68,6 +72,8 @@ def to_payload(parts: list[model.Part], bars: np.ndarray) -> list[dict]:
     if not parts:
         return []
     end = parts[-1].end_sec
+    if len(parts) > 1 and parts[0].end_sec < MIN_FIRST_PART_SEC:
+        parts = [replace(parts[1], start_sec=parts[0].start_sec), *parts[2:]]
     names = [i for i, label in enumerate(model.LABELS) if label in SHOWN_AS]
     out: list[dict] = []
     for part in parts:

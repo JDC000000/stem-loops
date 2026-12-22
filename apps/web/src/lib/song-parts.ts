@@ -9,9 +9,9 @@
  * can carry `cost_usd`, which is never sent to the browser. Songs made before the worker
  * detected parts have none, and the player then derives its sections from the loop rows.
  *
- * Relative imports WITH the .ts extension: node:test loads this file directly.
+ * No imports: the API route tests load this file on its own. The player's side is
+ * lib/play/song-part-regions.ts.
  */
-import type { LoopRegion } from './play/types.ts';
 
 export interface SongPart {
   readonly start_sec: number;
@@ -68,15 +68,4 @@ export function songPartsFromEvents(events: readonly EventLike[]): SongPart[] | 
     return parseSongParts((e.detail as Record<string, unknown>).song_parts);
   }
   return null;
-}
-
-/** The player's sections from the detected parts, clamped to the track; null when there are none. */
-export function songPartRegions(raw: unknown, durationSec?: number): LoopRegion[] | null {
-  const parts = parseSongParts(raw);
-  if (!parts) return null;
-  const cap = isNumber(durationSec) && durationSec > 0 ? durationSec : Infinity;
-  const regions = parts
-    .filter((p) => p.start_sec < cap)
-    .map((p) => ({ startSec: p.start_sec, endSec: Math.min(p.end_sec, cap), label: p.label, confidence: p.confidence }));
-  return regions.length > 0 ? regions : null;
 }

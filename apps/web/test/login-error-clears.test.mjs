@@ -96,7 +96,7 @@ test('#887 a sign-in error is gone once the next, unedited attempt succeeds', as
       assert.deepEqual(alerts(dom), [AUTH_BAD_CREDENTIALS], 'harness: the first attempt shows its error');
       await submitForm(dom);
       assert.deepEqual(alerts(dom), [], 'the stale error is still on screen after a successful retry');
-      assert.deepEqual(assigned, ['/account'], 'harness: the retry did sign in');
+      assert.deepEqual(assigned, ['/history'], 'harness: the retry did sign in');
     });
   } finally {
     delete globalThis.__loginStub;
@@ -490,7 +490,7 @@ const NOTICE_STATES = [
   { name: 'the one-time link notice beside a sign-up rules error', mode: 'signup', notice: MAGIC_LINK_SENT, error: validatePassword('abc'), next: ['magic'],
     up: async (dom) => { await typeEmail(dom); await dom.act(async () => { typeInto(dom.find('input[type="password"]'), 'abc'); }); await sendLink(dom); await submitForm(dom); } },
   // Review R1 B3 (X11, X16): the clear does not depend on where the form returns to. Sent here
-  // with a song link waiting (return_to is not /account, and linkWaiting is true).
+  // with a song link waiting (return_to is not the default, and linkWaiting is true).
   { name: 'the one-time link notice with a song link waiting', mode: 'signin', notice: MAGIC_LINK_SENT, returnTo: PENDING_DEST,
     up: async (dom) => {
       assert.ok(dom.find('[data-testid="login-link-waiting"]'), 'harness: a song link is waiting');

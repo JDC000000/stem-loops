@@ -320,6 +320,8 @@ test('options: after "we added a free upload", the cost line says that it is a c
   assert.equal(note({ upload: 'credit', credits: 1 }), 'A free upload is 1 credit. You have 1.');
   assert.equal(note({ upload: 'credit', credits: 4 }), 'A free upload is 1 credit. You have 4.');
   assert.equal(note({ upload: 'plan', paid: true }), 'An upload counts as 1 of your monthly songs.', 'a paid plan now: no credit is spent');
+  const gaveSongOnly = { ...LINK_FAILED, error_message_user: "YouTube blocked it. This didn't count toward your monthly songs." };
+  assert.equal(noteOf(failedBox(decode(render(gaveSongOnly, { action: 'none', options: { ...OPT, needs_credit: false, upload: 'credit', credits: 1 } })))), 'An upload uses your 1 credit.', 'a song given back with no upload added: the usual line');
 });
 
 test('options: the second link is a full 44 px tap target without a retry button too', () => {

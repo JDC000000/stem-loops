@@ -74,6 +74,8 @@ test('the key picks the accidental: A major capo 2 is G shapes, E major -> Eb is
   assert.equal(transposeLabel('A#:maj', 0, 'F minor'), 'Bb:maj');
   assert.equal(transposeLabel('D#:maj7/3', 0, 'F minor'), 'Eb:maj7/3');
   assert.equal(transposeLabel('Db:min', 0, 'E major'), 'C#:min');
+  assert.equal(transposeLabel('A#:maj/D', 0, 'F minor'), 'Bb:maj/D');
+  assert.equal(transposeLabel('F:min/G#', 0, 'F minor'), 'F:min/Ab');
   // no shift and no / bad key: exactly as stored, either spelling
   for (const k of [null, undefined, '', 'garbage']) {
     for (const l of ['A#:maj', 'Bb:maj', 'Cb:min7/b3']) assert.equal(transposeLabel(l, 0, k), l);
@@ -83,6 +85,22 @@ test('the key picks the accidental: A major capo 2 is G shapes, E major -> Eb is
   assert.equal(transposeLabel('C:maj', -1, null), 'B:maj');
   assert.equal(transposeLabel('C:maj', 2, 'garbage'), 'D:maj');
   assert.equal(transposeLabel('D:maj', -1, undefined), 'Db:maj');
+});
+
+test('a diminished chord that leads up to a chord of the key is a sharp, shifted or not', () => {
+  for (const [key, label] of [
+    ['C major', 'G#:dim7'], ['C major', 'C#:dim7'], ['G major', 'D#:dim7/b3'], ['D major', 'A#:dim'], ['C minor', 'F#:hdim7'],
+    ['D minor', 'F#:dim7'], ['D minor', 'G#:dim7'], ['G minor', 'C#:dim7'], ['F major', 'C#:dim'],
+  ]) {
+    assert.equal(transposeLabel(label, 0, key), label, `${key} ${label}`);
+    assert.equal(transposeLabel(label.replace('C#', 'Db').replace('D#', 'Eb').replace('F#', 'Gb').replace('G#', 'Ab').replace('A#', 'Bb'), 0, key), label, `${key} ${label}, stored flat`);
+  }
+  assert.equal(transposeLabel('A#:dim7', -2, 'D major'), 'G#:dim7'); // C major shapes
+  // the same roots with any other quality are the borrowed flats
+  assert.equal(transposeLabel('G#:maj', 0, 'C major'), 'Ab:maj');
+  assert.equal(transposeLabel('C#:maj7', 0, 'C major'), 'Db:maj7');
+  // the diminished chord on the flat 3rd keeps the flat (it is written both ways)
+  assert.equal(transposeLabel('D#:dim7', 0, 'C major'), 'Eb:dim7');
 });
 
 test('slash bass and qualities survive (interval bass moves with the root)', () => {

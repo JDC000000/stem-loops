@@ -813,6 +813,7 @@ T('GET options read the real row: refused in a pause just now, no retry; an hour
   assert.equal((await get(p)).body.action, 'eligible');
 });
 
+// The route and policy only: the real gate's count is pinned in account-usage.test.mjs.
 T('GET and POST agree for a past-due Pro with a song left: the button, and POST starts it', async () => {
   const uid = await mkUser();
   const p = await failedParent(uid, { spend: 'unit', code: 'INTERNAL_ERROR' });

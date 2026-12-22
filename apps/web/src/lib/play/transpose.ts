@@ -107,7 +107,9 @@ const MINOR_SCALE = [0, 2, 3, 5, 7, 8, 10];
  * in a flat key); in a MAJOR key every other root (a borrowed chord) is a flat
  * (Bb, Eb, Ab) except #IV (F# in C major, C# in G major); in a MINOR key the
  * signature spells every root except the flat 2nd (flat) and the raised 7th
- * (sharp: C# in D minor, F# in G minor).
+ * (sharp: C# in D minor, F# in G minor). A diminished chord a semitone below a
+ * chord of the key leads up to it, so it is a sharp: C#dim and G#dim in C major,
+ * F#dim in C minor.
  * A note-name bass of a slash chord follows the same rule. Unknown key: as
  * spellingFor (no per-root rule); with no shift either, the label is as stored.
  */
@@ -119,8 +121,10 @@ export function transposeLabel(label: string, semis: number, musicalKey: unknown
   const keyPc = (((key.pc + semis) % 12) + 12) % 12;
   const diatonic = new Set((key.minor ? MINOR_SCALE : MAJOR_SCALE).map((d) => (keyPc + d) % 12));
   const sharpExtra = key.minor ? (keyPc + 11) % 12 : (keyPc + 6) % 12;
+  const leading = /^\s*[A-G][#b]*:h?dim/.test(label) ? (key.minor ? [4, 6] : [1, 8]).map((d) => (keyPc + d) % 12) : [];
   const namer = (pc: number): string => {
     const p = ((pc % 12) + 12) % 12;
+    if (leading.includes(p)) return noteName(p, 'sharp');
     if (key.minor) {
       // Minor keys: the key signature spells everything, except the flat 2nd
       // (Bb in A minor: flat) and the raised 7th (C# in D minor: sharp).

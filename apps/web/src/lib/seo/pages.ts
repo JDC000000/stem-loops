@@ -50,23 +50,23 @@ export const PUBLIC_PAGES: PublicPage[] = [
   { path: '/compare/moises', title: 'stem-loops vs Moises: which is better for practicing a song?', absoluteTitle: true,
     get description() {
       return chordsLineShown()
-      ? 'Moises is a full music toolkit. stem-loops is a practice player: chords in time, loop the hard part, mute your part. Try the demo free.'
-      : 'Moises is a full music toolkit. stem-loops is a practice player: loop the hard part and mute your part. Try the demo free.';
+      ? 'Moises is a full music toolkit. stem-loops is a practice player: chords in time, loop the hard section, mute your instrument. Try the demo free.'
+      : 'Moises is a full music toolkit. stem-loops is a practice player: loop the hard section and mute your instrument. Try the demo free.';
     },
     section: 'compare', lastModified: '2026-12-22', llms: false, published: true },
   { path: '/compare/chordify', title: 'stem-loops vs Chordify: chords, plus the band to play with', absoluteTitle: true,
     // Unpublished with the switch off; the OFF text names no chords (and no Chordify) all the same.
     get description() {
       return chordsLineShown()
-      ? 'Chordify gives you the chords. stem-loops gives you the chords in time and the band, with your part muted, so you can play along.'
-      : 'Play along with the real band, with your part muted and the hard part on loop. Try the demo free.';
+      ? 'Chordify gives you the chords. stem-loops gives you the chords in time too, and the band, with your instrument muted, so you can play along.'
+      : 'Play along with the real band, with your instrument muted and the hard section on loop. Try the demo free.';
     },
     section: 'compare', lastModified: '2026-12-22', llms: false, get published() { return chordsLineShown(); } },
   { path: '/practice/bass', title: 'Practice bass with the real song, bass taken out',
     get description() {
       return chordsLineShown()
-      ? 'Add a song, mute the bass and play the part yourself, with the chords in time and the hard part on loop. Free to try.'
-      : 'Add a song, mute the bass and play the part yourself, with the hard part on loop. Free to try.';
+      ? 'Add a song, mute the bass and play it yourself, with the chords in time and the hard section on loop. Free to try.'
+      : 'Add a song, mute the bass and play it yourself, with the hard section on loop. Free to try.';
     },
     section: 'practice', lastModified: '2026-12-22', llms: false, published: true },
 ];

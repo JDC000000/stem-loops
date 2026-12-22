@@ -21,7 +21,7 @@ import { FaqItem, type FaqEntry } from '@/components/landing/faq';
 import { Ic } from '@/components/landing/Icons';
 
 export const SEARCH_DEMO_HREF = demoHref('lucky-ticket');
-// The demo's own kicker (HomeDemo.tsx DEMO_KICKER) lives in a client module, so it is restated here.
+// Said under the CTAs. (HomeDemo.tsx's DEMO_KICKER is in a client module, so it is not imported here.)
 export const SEARCH_KICKER = 'The demo song opens without an account.';
 export const COMPETITOR_FACTS_CHECKED = 'December 2026';
 export const SOURCES = {
@@ -77,7 +77,7 @@ export function searchPageContent(key: SearchPageKey, { chords = chordsLineShown
           ['Made for', 'Practicing one song at a time', 'Musicians, producers and teachers'],
           ...(chords ? ([['Chords in time', 'Yes, with the next chord shown', 'Yes, chord detection']] as Row[]) : []),
           ['Loop a section', 'Hold a section to loop it', 'Yes, loops detected song sections'],
-          ['Mute your instrument', 'One tap on the instrument', 'Yes, separates many instruments'],
+          ['Turn your instrument down', 'Tap it: quieter, tap again: muted', 'Yes, separates many instruments'],
         ],
       },
       whoFor: [
@@ -100,11 +100,11 @@ export function searchPageContent(key: SearchPageKey, { chords = chordsLineShown
           ['Chords in time', 'Yes', 'Yes, animated for guitar, piano and ukulele'],
           ['Mute guitar, keep the band', 'Yes', 'Not listed'],
           ['Slow down, same pitch', 'Yes, 90% or 75% (Beta)', 'Premium'],
-          ['Loop the tricky part', 'Yes', 'Premium'],
+          ['Loop the tricky section', 'Yes', 'Premium'],
         ],
       },
       whoFor: [
-        'you want chords for almost any song, fast, from a huge catalogue, with transpose, capo and exports.',
+        'you want chords for almost any song, fast, from a huge catalogue, with exports.',
         'you want to hear the band without your instrument and play the part yourself, with the chords in time.',
       ],
       steps: { heading: 'How it works', items: ['Add a song.', 'Turn your instrument down.', 'Play along with the chords in time.'] },
@@ -120,7 +120,7 @@ export function searchPageContent(key: SearchPageKey, { chords = chordsLineShown
       heading: 'A routine that works',
       items: [
         chords ? 'Mute the bass and listen once through, following the chords.' : 'Mute the bass and listen once through.',
-        'Hold the section you are learning to loop it, and slow it to 75% (Speed, in the ⋯ menu, is in Beta).',
+        'Hold the section you are learning to loop it. Slow it to 75% with Speed (Beta) in the ⋯ menu.',
         'Back to full speed when it sits right.',
         'Play the whole song, start to finish.',
       ],

@@ -132,3 +132,28 @@ test('every branch of the copy: links FAQ on and off, chords on and off, all fre
     }
   }
 });
+
+test('linked from nowhere, rendered: the home page, /help, /privacy and /terms emit no link to these pages', async () => {
+  for (const f of ['app/(landing)/page.tsx', 'app/(landing)/help/page.tsx', 'app/(landing)/privacy/page.tsx', 'app/(landing)/terms/page.tsx']) {
+    const r = await renderPage(f);
+    assert.doesNotMatch(r.html, /href="(?:https?:\/\/[^"]*)?\/(?:compare|practice)\//, f);
+  }
+});
+
+test('competitor columns are pinned to what 29G checked on the listings (December 2026): any edit needs a recheck', async () => {
+  const mod = await import(compile(['components/search/SearchPage.tsx'])[0]);
+  const col = (k) => mod.searchPageContent(k, { chords: true, links: true }).table.rows.map((r) => `${r[0]}: ${r[2]}`);
+  assert.deepEqual(col('moises'), [
+    'Made for: Musicians, producers and teachers',
+    'Chords in time: Yes, chord detection',
+    'Loop a section: Yes, loops detected song sections',
+    'Turn your instrument down: Yes, separates many instruments',
+  ]);
+  assert.deepEqual(col('chordify'), [
+    'Chords in time: Yes, animated for guitar, piano and ukulele',
+    'Mute guitar, keep the band: Not listed',
+    'Slow down, same pitch: Premium',
+    'Loop the tricky section: Premium',
+  ]);
+  assert.equal(mod.COMPETITOR_FACTS_CHECKED, 'December 2026');
+});

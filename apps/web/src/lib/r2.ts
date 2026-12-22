@@ -73,6 +73,29 @@ export async function mintPlayChordsSignedUrl(
   );
 }
 
+/** A chord file is tens of KB; anything past this is not one. */
+export const PLAY_CHORDS_MAX_BYTES = 2_000_000;
+
+/**
+ * The chord file itself, read server-side; null when there is none. For a shared set's public
+ * page: a presigned URL would carry the job id in its path, so that page never gets one.
+ */
+export async function readPlayChords(jobId: string): Promise<unknown | null> {
+  try {
+    const res = await r2.send(
+      new GetObjectCommand({ Bucket: process.env.R2_BUCKET_NAME!, Key: playChordsR2Key(jobId) }),
+      { abortSignal: AbortSignal.timeout(8_000) },
+    );
+    if (!res.Body) return null;
+    if ((res.ContentLength ?? 0) > PLAY_CHORDS_MAX_BYTES) throw new Error('play.chords.json is too large');
+    return JSON.parse(await res.Body.transformToString()) as unknown;
+  } catch (e) {
+    const x = e as { name?: string; $metadata?: { httpStatusCode?: number } } | null;
+    if (x?.name === 'NoSuchKey' || x?.$metadata?.httpStatusCode === 404) return null;
+    throw e;
+  }
+}
+
 // Presigned PUT so the browser uploads the source file DIRECT to R2 — bypassing
 // Vercel's 4.5 MB serverless request-body limit (real songs exceed it).
 // Retention/abuse guard (R9): short expiry + the URL is bound to the exact

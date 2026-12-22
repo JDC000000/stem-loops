@@ -131,7 +131,9 @@ export default function PrivacyPage() {
                 <strong>Counters and diagnostics,</strong> kept without a time limit: that a song was started, that a payment
                 was attempted or refunded (with the payment provider’s reference numbers), that an account was deleted, and how
                 an attempt to fetch audio went. They hold no audio, no file names and no links — a YouTube fetch is
-                recorded against a one-way hash that identifies the video, never the address you pasted.
+                recorded against a one-way hash that identifies the video, never the address you pasted. When a failed link
+                adds a free upload to your account, we keep a one-way hash of your account and that link, so that one
+                link earns one upload.
               </li>
             </ul>
             <p>Deleting your account removes your account details and your chord corrections. It also removes your song library and your set lists.</p>

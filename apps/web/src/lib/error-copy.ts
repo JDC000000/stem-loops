@@ -224,7 +224,8 @@ export const FAILED_JOB_FALLBACK = "We couldn't finish this song. Try another fi
 /**
  * QA-64. The sentence the worker appends to a failed job's stored `error_message_user` when,
  * and only when, it gave back the monthly-allowance unit or trial song that job spent
- * (worker/job_failure.py ALLOWANCE_RETURNED_SENTENCE / TRIAL_RETURNED_SENTENCE, pinned
+ * (worker/job_failure.py ALLOWANCE_RETURNED_SENTENCE / TRIAL_RETURNED_SENTENCE, then
+ * UPLOAD_ADDED_SENTENCE when it also added a free upload; pinned
  * identical by test/allowance-restore.test.mjs). Its presence in the stored message IS
  * the record that it is true for this job, so the job page may repeat it, and never adds it
  * on its own.
@@ -232,6 +233,8 @@ export const FAILED_JOB_FALLBACK = "We couldn't finish this song. Try another fi
 export const USAGE_RETURNED_SENTENCES: readonly string[] = [
   "This didn't count toward your monthly songs.",
   "This didn't use one of your trial songs.",
+  // Follows one of the two above, for a link YouTube blocked (job_failure.py LINK GIVE-BACK).
+  'We added a free upload to your account.',
 ];
 
 /**
@@ -247,8 +250,8 @@ export function failedJobMessage(job: { error_code?: string | null; error_messag
   if (FAILED_JOB_COPY_OVERRIDES.has(code)) {
     const copy = ERROR_COPY[code];
     const stored = job.error_message_user ?? '';
-    const returned = USAGE_RETURNED_SENTENCES.find((s) => stored.endsWith(s));
-    return [copy.headline, copy.action, returned].filter(Boolean).join(' ');
+    const returned = USAGE_RETURNED_SENTENCES.filter((s) => stored.includes(s));
+    return [copy.headline, copy.action, ...returned].filter(Boolean).join(' ');
   }
   return job.error_message_user ?? FAILED_JOB_FALLBACK;
 }

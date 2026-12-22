@@ -62,10 +62,11 @@ function workerSentence(name) {
   return m[1];
 }
 
-test('web and worker say the same sentence, in the same order (allowance, trial)', () => {
+test('web and worker say the same sentence, in the same order (allowance, trial, upload added)', () => {
   assert.deepEqual(USAGE_RETURNED_SENTENCES, [
     workerSentence('ALLOWANCE_RETURNED_SENTENCE'),
     workerSentence('TRIAL_RETURNED_SENTENCE'),
+    workerSentence('UPLOAD_ADDED_SENTENCE'),
   ]);
 });
 
@@ -103,6 +104,19 @@ test('failedJobMessage: an overriding code keeps the returned sentence only when
   }
   assert.equal(failedJobMessage({ error_code: 'SEPARATION_FAILED', error_message_user: 'Stem separation failed.' }), base);
   assert.equal(failedJobMessage({ error_code: 'SEPARATION_FAILED', error_message_user: null }), base);
+});
+
+test('failedJobMessage: the song and the free upload are both still said, in order', () => {
+  const [song, trial, upload] = USAGE_RETURNED_SENTENCES;
+  for (const first of [song, trial]) {
+    const blocked = `YouTube is temporarily blocking automated access for this video. ${first} ${upload}`;
+    assert.equal(failedJobMessage({ error_code: 'DOWNLOAD_BLOCKED', error_message_user: blocked }), blocked);
+    // A code whose message the web map replaces keeps both sentences too.
+    assert.equal(
+      failedJobMessage({ error_code: 'SEPARATION_FAILED', error_message_user: `Stem separation failed. ${first} ${upload}` }),
+      `${ERROR_COPY.SEPARATION_FAILED.headline} ${ERROR_COPY.SEPARATION_FAILED.action} ${first} ${upload}`,
+    );
+  }
 });
 
 // ── 1. recordAllowanceDebit, with a fake client ────────────────────────────

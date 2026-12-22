@@ -244,10 +244,38 @@ T('(a) our-fault, allowance restored → +1 job, +1 jobs_used, +1 debit row (per
   assert.deepEqual(d, { trial_song: false, has_period: true });
 });
 
-T('(b) DOWNLOAD_BLOCKED (user fault, row unclaimed) → free: +1 job, 0 jobs_used, 0 debits', async () => {
+T('(b) DOWNLOAD_BLOCKED (row unclaimed: failed before the give-back, or it errored) → free: +1 job, 0 jobs_used, 0 debits', async () => {
   const uid = await mkUser();
   const p = await failedParent(uid, { spend: 'unit', code: 'DOWNLOAD_BLOCKED' });
   assert.deepEqual(await restoreOf(p), { claimed: false, allowance_restored: null, trial_restored: null });
+  const before = await rowCounts(uid, p);
+  assert.equal((await post(p)).status, 201);
+  assert.deepEqual(delta(before, await rowCounts(uid, p)), { jobs: 1, jobs_used: 0, songs_used: null, debits: 0, burst: 1 });
+});
+
+// The worker's link give-back (job_failure.py LINK GIVE-BACK) passes the job's own code to the same function.
+T('(b2) DOWNLOAD_BLOCKED, given back by the worker → the retry spends that song, and may be given back once more', async () => {
+  const uid = await mkUser();
+  const p = await failedParent(uid, { spend: 'unit', code: 'DOWNLOAD_BLOCKED', restore: false });
+  const giveBack = (id) => pool.query('SELECT * FROM public.restore_job_allowance($1::uuid, $2::text[])', [id, [...OUR_FAULT, 'DOWNLOAD_BLOCKED']]);
+  await giveBack(p);
+  assert.equal((await get(p)).body.charge, 'charged');
+  const before = await rowCounts(uid, p);
+  const r = await post(p);
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+  assert.deepEqual(delta(before, await rowCounts(uid, p)), { jobs: 1, jobs_used: 1, songs_used: null, debits: 1, burst: 1 });
+  await pool.query(`UPDATE jobs SET status = 'failed', error_code = 'DOWNLOAD_BLOCKED' WHERE id = $1`, [r.body.id]);
+  await giveBack(r.body.id);
+  await giveBack(p);
+  assert.equal((await rowCounts(uid, p)).jobs_used, before.jobs_used);
+});
+
+T('(b3) DOWNLOAD_BLOCKED past the monthly give-back cap (row closed, nothing back) → free', async () => {
+  const uid = await mkUser();
+  const p = await failedParent(uid, { spend: 'unit', code: 'DOWNLOAD_BLOCKED', restore: false });
+  // The worker's _LINK_GIVEBACK_CLOSE_SQL.
+  await pool.query('UPDATE public.job_allowance_debits SET restored_at = now(), allowance_restored = false, trial_restored = false WHERE job_id = $1', [p]);
+  assert.equal((await get(p)).body.charge, 'free');
   const before = await rowCounts(uid, p);
   assert.equal((await post(p)).status, 201);
   assert.deepEqual(delta(before, await rowCounts(uid, p)), { jobs: 1, jobs_used: 0, songs_used: null, debits: 0, burst: 1 });

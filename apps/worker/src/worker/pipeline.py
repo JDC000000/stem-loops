@@ -2155,7 +2155,7 @@ async def _run_pipeline(job_id: str, gates: contextlib.AsyncExitStack | None = N
         # AUTO-RETRY (Jon, 2026-12-20): a link song YouTube blocked (or timed out) goes back in
         # the queue ONCE, held for AUTO_RETRY_DELAY_SECONDS, instead of failing. Blocks come in
         # bursts, so the same song often downloads fine minutes later. Nothing is charged or
-        # refunded: these codes never restore the allowance, and the job keeps its row.
+        # refunded here: only the final failure gives anything back (job_failure LINK GIVE-BACK).
         if await _schedule_auto_retry(job_id, exc.error_code):
             return
         # User/input-caused typed errors (DOWNLOAD_BLOCKED, UPLOAD_TOO_LONG, etc.) are the
@@ -2300,9 +2300,9 @@ def _report_our_fault(exc: StemLoopsError) -> None:
 
 
 # AUTO-RETRY of a blocked link song (Jon, 2026-12-20: "yes, build the automatic retry").
-# Only these codes: the video or YouTube's side, retried for free by "Try again" too
-# (apps/web/src/lib/jobs/retry-policy.ts), and never given back an allowance unit
-# (job_failure.OUR_FAULT_CODES excludes them), so putting the SAME job back moves no money.
+# Only these codes: the video or YouTube's side, retried by "Try again" too
+# (apps/web/src/lib/jobs/retry-policy.ts). The song comes back only when the job is marked failed
+# (job_failure.LINK_GIVEBACK_CODES), so putting the SAME job back moves no money.
 # FETCH_PROXY_FAILED is left out on purpose: it is ours and restores the unit on failure.
 AUTO_RETRY_CODES = frozenset({"DOWNLOAD_BLOCKED", "DOWNLOAD_TIMEOUT"})
 AUTO_RETRY_DELAY_DEFAULT_S = 900

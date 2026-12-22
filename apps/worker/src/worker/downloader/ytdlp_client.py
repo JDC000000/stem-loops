@@ -497,10 +497,10 @@ def probe_metadata(youtube_url: str, proxy: str | None = None) -> LinkMetadata:
         return UNKNOWN
     # The metadata resolve worked through this exit, so the first download attempt reuses it
     # (see _take_probe_proxy) instead of rolling a fresh, untested one.
-    _attempt.probe_proxy = proxy or None
     lines = (r.stdout or "").splitlines()
     if not lines:
         return UNKNOWN
+    _attempt.probe_proxy = proxy or None
     duration = _parse_duration(lines[0])
     title = clean_title(" ".join(lines[1:])) if len(lines) > 1 else None
     return LinkMetadata(duration_sec=duration, title=title)
@@ -765,9 +765,19 @@ def fetch_audio_file(youtube_url: str) -> str:
     # calls this function again, generating a fresh session/IP each time.
     begin_attempt()
     stall_cut = _take_stall_cut()
-    proxy = _take_probe_proxy() or _sticky_proxy_url()
+    probed = _take_probe_proxy()
+    proxy = probed or _sticky_proxy_url()
+    if probed:
+        log_structured("INFO", "ytdlp_reused_probe_exit")
     _record_session(proxy)
-    _reject_if_live(youtube_url, proxy)
+    try:
+        _reject_if_live(youtube_url, proxy)
+    except DownloadBlockedError:
+        # Review B-1 (#320) applies here too: only an attempt with another one after it
+        # (``stall_cut``) is failed on the live check alone. The final attempt runs the
+        # download exactly as before, so the fast fail can never cost the last chance.
+        if stall_cut:
+            raise
     tmpdir = tmpdirs.mkdtemp(prefix="sl_ytdlp_")
     # Invoke via `python -m yt_dlp` rather than a bare `yt-dlp` — the worker's venv
     # puts the console-script on .venv/bin, which isn't guaranteed to be on PATH for

@@ -97,9 +97,9 @@ def test_downloader_fetch_clears_a_stale_exit_when_it_does_not_probe():
     from worker import downloader
 
     src = inspect.getsource(downloader._fetch)
-    assert src.index("clear_probe_proxy()") < src.index("probe_metadata("), (
-        "cleared before any probe"
-    )
+    assert src.index("clear_probe_proxy()") < src.index(
+        "probe_metadata("
+    ), "cleared before any probe"
 
 
 # --------------------------------- live check fast fail ---------------------------------
@@ -143,3 +143,110 @@ def test_live_stream_still_rejected(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(ytdlp_client.subprocess, "run", _run(0, "True\n"))
     with pytest.raises(LiveStreamNotSupportedError):
         ytdlp_client._reject_if_live(URL, "http://u:p@h:1")
+
+
+# ------------------------------- R1 (fable) additions -------------------------------
+
+PROXY_DOWN = (
+    "ERROR: [youtube] dQw4w9WgXcQ: Unable to download webpage: ('Unable to connect to proxy', "
+    "OSError('Tunnel connection failed: 502 Bad Gateway'))"
+)
+SECRET = "http://user:s3cr3tpw_session-abcd1234_lifetime-2m@geo.iproyal.com:12321"
+
+
+@pytest.mark.parametrize(
+    "err",
+    [
+        PROXY_DOWN,
+        "ERROR: [youtube] dQw4w9WgXcQ: ConnectionResetError(104, 'Connection reset by peer')",
+        PROXY_DOWN + "\n" + BOT,  # a proxy failure wins over bot words, as in the download
+    ],
+)
+def test_a_proxy_failure_in_the_live_check_is_never_reported_as_blocked(
+    monkeypatch: pytest.MonkeyPatch, err: str
+):
+    monkeypatch.setattr(ytdlp_client.subprocess, "run", _run(1, "", err))
+    ytdlp_client._reject_if_live(URL, "http://u:p@h:1")
+
+
+def test_a_live_check_that_exited_0_never_raises_blocked(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(ytdlp_client.subprocess, "run", _run(0, "False\n", BOT))
+    ytdlp_client._reject_if_live(URL, "http://u:p@h:1")
+
+
+def test_the_live_check_block_never_carries_the_proxy_string(monkeypatch: pytest.MonkeyPatch):
+    logged: list = []
+    monkeypatch.setattr(ytdlp_client, "log_structured", lambda *a, **kw: logged.append((a, kw)))
+    monkeypatch.setattr(ytdlp_client.subprocess, "run", _run(1, "", BOT))
+    with pytest.raises(DownloadBlockedError) as ei:
+        ytdlp_client._reject_if_live(URL, SECRET)
+    assert logged, "the block is logged"
+    for text in (repr(logged), str(ei.value), repr(ei.value), repr(ei.value.__dict__)):
+        assert "s3cr3tpw" not in text and "abcd1234" not in text
+
+
+def _stop_at_mkdtemp(monkeypatch: pytest.MonkeyPatch):
+    class Stop(Exception):
+        pass
+
+    def stop(*a, **kw):
+        raise Stop
+
+    monkeypatch.setattr(ytdlp_client.tmpdirs, "mkdtemp", stop)
+    return Stop
+
+
+def test_the_reused_exit_is_the_one_recorded_for_fetch_attempts(monkeypatch: pytest.MonkeyPatch):
+    import hashlib
+
+    monkeypatch.setattr(ytdlp_client, "_sticky_proxy_url", lambda: "http://u:p_session-fresh_x@h:1")
+    monkeypatch.setattr(ytdlp_client, "_reject_if_live", lambda url, proxy: None)
+    stop = _stop_at_mkdtemp(monkeypatch)
+    ytdlp_client._attempt.probe_proxy = "http://u:p_session-probe_x@h:1"
+    for session in ("probe", "fresh"):
+        with pytest.raises(stop):
+            ytdlp_client.fetch_audio_file(URL)
+        assert ytdlp_client.last_session_hash() == hashlib.sha256(session.encode()).hexdigest()[:16]
+
+
+def test_a_probe_that_exits_0_with_no_output_hands_over_nothing(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(ytdlp_client, "_sticky_proxy_url", lambda: "http://u:p_session-dddd_x@h:1")
+    monkeypatch.setattr(ytdlp_client.subprocess, "run", _run(0, ""))
+    assert ytdlp_client.probe_metadata(URL) == ytdlp_client.UNKNOWN
+    assert ytdlp_client._take_probe_proxy() is None
+
+
+def test_downloader_fetch_drops_a_stale_exit_when_it_does_not_probe(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from worker import downloader
+    from worker.errors import DownloadInvalidUrlError
+
+    seen: list = []
+
+    def fake(url):
+        seen.append(ytdlp_client._take_probe_proxy())
+        raise DownloadInvalidUrlError("stop")
+
+    monkeypatch.setattr(ytdlp_client, "fetch_audio_file", fake)
+    monkeypatch.setattr(downloader.fetch_gates, "log_attempt", lambda **kw: None)
+    monkeypatch.setattr(downloader.fetch_gates, "ytdlp_version", lambda: "x")
+    ytdlp_client._attempt.probe_proxy = "http://u:p_session-stale_x@h:1"
+    with pytest.raises(DownloadInvalidUrlError):
+        downloader._fetch(URL, "dQw4w9WgXcQ", None, None, None)  # max_duration_sec None: no probe
+    assert seen == [None]
+
+
+def test_the_final_attempt_runs_the_download_despite_a_live_check_block(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """B-1 (#320): a fast fail may only move a retry earlier, never cost the last chance."""
+    monkeypatch.setattr(ytdlp_client, "_sticky_proxy_url", lambda: "http://u:p_session-fresh_x@h:1")
+    monkeypatch.setattr(ytdlp_client.subprocess, "run", _run(1, "", BOT))
+    stop = _stop_at_mkdtemp(monkeypatch)
+    ytdlp_client.begin_attempt(stall_cut=True)  # another attempt follows: rotate now
+    with pytest.raises(DownloadBlockedError):
+        ytdlp_client.fetch_audio_file(URL)
+    ytdlp_client.begin_attempt(stall_cut=False)  # the final attempt: reaches the download
+    with pytest.raises(stop):
+        ytdlp_client.fetch_audio_file(URL)

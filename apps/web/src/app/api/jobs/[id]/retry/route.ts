@@ -14,6 +14,7 @@ import {
   RETRY_COOLDOWN_MSG,
   UPLOAD_AGAIN_MSG,
   retryTrialUsedMessage,
+  checkoutEnabledNow,
 } from '@/lib/error-copy';
 import {
   checkBurstLimit,
@@ -26,6 +27,8 @@ import {
 import {
   getEntitlementSnapshot,
   enforceEntitlement,
+  invalidateEntitlement,
+  billingEnforced,
   EntitlementError,
   FREE_QUOTA_EXHAUSTED_MESSAGE,
 } from '@/lib/billing/entitlements';
@@ -33,7 +36,14 @@ import { consumeTrialInTx, TRIAL_SONG_CAP } from '@/lib/trial';
 import { BAD_ORIGIN, crossOriginRefusal } from '@/lib/same-origin';
 import { JOB_RETAINED_UNTIL_SQL } from '@/lib/retention';
 import { createAuthedLinkJob, type LinkJobDeps, type LinkJobResult, type ParentRestore } from '@/lib/jobs/create-link-job';
-import { decideRetry, mirrorRestoreCharge, type RetryCandidate } from '@/lib/jobs/retry-policy';
+import {
+  decideRetry,
+  failedSongOptions,
+  mirrorRestoreCharge,
+  type FailedSongOptions,
+  type RetryCandidate,
+} from '@/lib/jobs/retry-policy';
+import { usageParts } from '@/lib/account-usage';
 
 // /api/jobs/:id/retry — "Try again" on a failed link song (#321; Phase B, B3).
 //   GET:  may the caller retry this job, and what would it cost? Also the job's retry_of, so
@@ -66,7 +76,7 @@ type ParentRow = RetryCandidate & {
 async function readJob(id: string): Promise<ParentRow | null> {
   const r = await db.query(
     `SELECT id, user_id, is_demo, input_kind, status, error_code, youtube_url, requested_stems,
-            loop_length_bars, retry_of, retry_depth, retried_at, updated_at
+            loop_length_bars, retry_of, retry_depth, retried_at, updated_at, error_message_user
        FROM jobs WHERE id = $1 AND ${JOB_RETAINED_UNTIL_SQL} > now()`,
     [id],
   );
@@ -95,6 +105,33 @@ async function trialState(userId: string): Promise<'active' | 'used' | 'none'> {
   const row = r.rows[0] as { songs_used: number; live: boolean } | undefined;
   if (!row || !row.live) return 'none'; // no trial, or expired: that part of the retry is free
   return row.songs_used < TRIAL_SONG_CAP ? 'active' : 'used';
+}
+
+/**
+ * What else the owner can do about a failed link song. Null when the account can't be read:
+ * the page then shows the actions it always had, and the retry facts still arrive.
+ */
+async function optionsFor(userId: string, job: ParentRow): Promise<FailedSongOptions | null> {
+  try {
+    // The failure may have just given a song back; the 30 s cache could still say "used up".
+    invalidateEntitlement(userId);
+    const s = await getEntitlementSnapshot(userId);
+    const u = usageParts(s.jobs_used, s.jobs_quota, s.period_end, s.plan_code);
+    return failedSongOptions({
+      errorCode: job.error_code,
+      errorMessage: job.error_message_user,
+      planCode: s.plan_code,
+      used: u.used,
+      quota: u.quota,
+      resetsAt: u.resetsAt,
+      credits: s.credits_remaining,
+      billingEnforced: billingEnforced(),
+      checkoutEnabled: checkoutEnabledNow(),
+    });
+  } catch (err) {
+    Sentry.captureException(err);
+    return null;
+  }
 }
 
 async function retryChild(id: string): Promise<string | null> {
@@ -170,6 +207,10 @@ export async function GET(_request: NextRequest, props: { params: Promise<{ id: 
     }
     if (d.kind === 'cooldown') body.retry_after_s = d.retry_after_s;
     if (d.kind === 'already_retried') body.retried_by = await retryChild(job.id);
+    if (user && job.status === 'failed' && job.input_kind === 'youtube') {
+      const options = await optionsFor(user.user_id, job);
+      if (options) body.options = options;
+    }
     return NextResponse.json(body, { status: 200, headers: NO_STORE });
   } catch (err) {
     Sentry.captureException(err);

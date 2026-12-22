@@ -36,6 +36,23 @@ export const NEVER_RETRY_CODES: readonly string[] = [
   'DOWNLOAD_AGE_RESTRICTED',
 ];
 
+/**
+ * The worker's sentences for a link refused because links are switched off (errors.py
+ * FetchPausedError and YoutubeInputDisabledError). Both are stored as INTERNAL_ERROR, which is
+ * retryable, but the same link fails the same way until links are back on, so the sentence is
+ * what tells them apart. Pinned to errors.py by test/failed-song-options.test.mjs.
+ */
+export const LINKS_OFF_MESSAGES: readonly string[] = [
+  'YouTube links are paused right now.',
+  "YouTube links aren't available right now.",
+];
+
+/** The stored sentence may be followed by "This didn't count toward your monthly songs." */
+export function linksAreOff(errorMessage: string | null | undefined): boolean {
+  const m = errorMessage ?? '';
+  return LINKS_OFF_MESSAGES.some((s) => m.startsWith(s));
+}
+
 /** RATE_LIMITED: shown again only once this long has passed since the job last changed. */
 export const RATE_LIMITED_COOLDOWN_S = 60;
 
@@ -49,6 +66,7 @@ export interface RetryCandidate {
   retry_depth: number | null | undefined;
   retried_at: string | Date | null | undefined;
   updated_at: string | Date | null | undefined;
+  error_message_user?: string | null;
 }
 
 export type RetryDecision =
@@ -71,6 +89,7 @@ export function decideRetry(job: RetryCandidate, callerId: string | null, nowMs:
   const rateLimited = code === 'RATE_LIMITED';
   if (!rateLimited && !RETRYABLE_CODES.includes(code)) return { kind: 'none' };
   if (job.retried_at !== null && job.retried_at !== undefined) return { kind: 'already_retried' };
+  if (code === 'INTERNAL_ERROR' && linksAreOff(job.error_message_user)) return { kind: 'none' };
   const depth = Number(job.retry_depth ?? 0);
   if (!(depth < RETRY_CAP)) return { kind: 'cap_reached' };
   if (rateLimited) {
@@ -81,4 +100,62 @@ export function decideRetry(job: RetryCandidate, callerId: string | null, nowMs:
     }
   }
   return { kind: 'eligible', retries_left: RETRY_CAP - depth };
+}
+
+// ── What else a failed link song's owner can do ─────────────────────────────────────────────
+// "Upload the file" was said to people who had no way to upload (Free with no credits), and
+// "Start a new song" to people with no songs left. The GET answers what THIS account can do,
+// by the same rules as the gates (enforceEntitlement 'start_job_upload' and the monthly quota).
+
+/** The failures an upload gets round: we could not get the audio from the link. */
+export const UPLOAD_HELPS_CODES: readonly string[] = [
+  'DOWNLOAD_BLOCKED',
+  'DOWNLOAD_TIMEOUT',
+  'DOWNLOAD_PRIVATE',
+  'DOWNLOAD_AGE_RESTRICTED',
+  'FETCH_PROXY_FAILED',
+];
+
+export interface FailedSongOptions {
+  /** Uploading the file would get round this failure. */
+  upload_helps: boolean;
+  /** 'plan': spends a monthly song. 'credit': spends 1 credit. 'none': this account can't. */
+  upload: 'plan' | 'credit' | 'none';
+  credits: number;
+  /** 'used_up': no monthly songs left. 'off': links are switched off for everyone. */
+  links: 'ok' | 'used_up' | 'off';
+  /** When the monthly songs come back, or null when that is not known. */
+  resets_at: string | null;
+  paid: boolean;
+  /** Checkout is open, so the page may point at credits and Pro. */
+  can_buy: boolean;
+}
+
+export function failedSongOptions(a: {
+  errorCode: string | null | undefined;
+  errorMessage: string | null | undefined;
+  planCode: string;
+  used: number;
+  quota: number | null;
+  resetsAt: string | null;
+  credits: number;
+  billingEnforced: boolean;
+  checkoutEnabled: boolean;
+}): FailedSongOptions {
+  const off = linksAreOff(a.errorMessage);
+  const paid = a.planCode === 'pro' || a.planCode === 'studio';
+  const songsLeft = a.used < (a.quota ?? 0);
+  const saysUpload = (a.errorMessage ?? '').includes('pload the audio file instead');
+  let upload: FailedSongOptions['upload'] = 'none';
+  if (!paid && a.credits > 0) upload = 'credit';
+  else if (songsLeft && (paid || !a.billingEnforced)) upload = 'plan';
+  return {
+    upload_helps: UPLOAD_HELPS_CODES.includes(a.errorCode ?? '') || saysUpload,
+    upload,
+    credits: a.credits,
+    links: off ? 'off' : songsLeft ? 'ok' : 'used_up',
+    resets_at: a.resetsAt,
+    paid,
+    can_buy: a.checkoutEnabled,
+  };
 }

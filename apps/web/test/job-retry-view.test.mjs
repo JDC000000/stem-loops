@@ -278,3 +278,55 @@ test('#896: the failed alert holds no retry action, pending line, cost or note, 
     assert.equal((html.match(/role="alert"/g) || []).length, 1, `one alert on the page (${JSON.stringify(info)})`);
   }
 });
+
+// ── 30B item 3: the box offers what THIS account can do (GET options) ───────────────────────
+const OPT = { upload_helps: true, upload: 'none', credits: 0, links: 'ok', resets_at: null, paid: false, can_buy: true };
+const withOptions = (o, action = 'none') => {
+  const info = action === 'eligible' ? { action, retries_left: 2, charge: 'free' } : { action };
+  return failedBox(decode(render(LINK_FAILED, { ...info, options: { ...OPT, ...o } })));
+};
+const links = (html) => [...html.matchAll(/<a ([^>]*)>([^<]*)<\/a>/g)].map((m) => [m[2], m[1].match(/href="([^"]*)"/)[1], /jp-primary/.test(m[1])]);
+const noteOf = (html) => (html.match(/data-testid="job-options-note"[^>]*>(.*?)<\/p>/)?.[1] ?? '').replace(/<[^>]+>/g, '');
+
+test('options: what each account is offered, in order, with one primary, and what it is told', () => {
+  const ANOTHER = (p) => ['Try another link', '/#tool', p];
+  const PLANS = (t) => [t, '/pricing', false];
+  const UP = 'Upload the file';
+  for (const [name, o, wantLinks, wantNote] of [
+    ['Free, no credits', {}, [ANOTHER(true), PLANS('See credits and Pro')], 'Uploading the file costs 1 credit, and you have none. See credits and Pro'],
+    ['Free, checkout off', { can_buy: false }, [ANOTHER(true)], 'Uploading the file costs 1 credit, and you have none.'],
+    ['Free, 1 credit', { upload: 'credit', credits: 1 }, [[UP, '/#tool', true], ANOTHER(false)], 'An upload uses your 1 credit.'],
+    ['Free, 10 credits, out of songs', { upload: 'credit', credits: 10, links: 'used_up' }, [[UP, '/#tool', true], PLANS('See Pro')], "You've used all your songs for this month. An upload uses 1 of your 10 credits. See Pro"],
+    ['Pro', { upload: 'plan', paid: true }, [[UP, '/#tool', true], ANOTHER(false)], 'An upload counts as 1 of your monthly songs.'],
+    ['Pro, out of songs', { paid: true, links: 'used_up' }, [['Go to your songs', '/history', true]], "You've used all your songs for this month."],
+    ['Free, nothing left', { links: 'used_up' }, [['Go to your songs', '/history', true], PLANS('See credits and Pro')], "You've used all your songs for this month. Uploading the file costs 1 credit, and you have none. See credits and Pro"],
+    ['links off, no credits', { links: 'off' }, [['Go to your songs', '/history', true], PLANS('See credits and Pro')], 'Uploading the file costs 1 credit, and you have none. See credits and Pro'],
+    ['a live stream or a bad link', { upload_helps: false }, [ANOTHER(true)], ''],
+    ['an upload would not help, credits held', { upload_helps: false, upload: 'credit', credits: 3 }, [ANOTHER(true)], ''],
+    ['an upload would not help, out of songs', { upload_helps: false, links: 'used_up' }, [['Go to your songs', '/history', true], PLANS('See Pro')], "You've used all your songs for this month. See Pro"],
+  ]) {
+    const html = withOptions(o);
+    assert.deepEqual(links(html), wantLinks, name);
+    assert.equal(noteOf(html), wantNote, name);
+    assert.equal(primaryCount(html), 1, name);
+    assert.doesNotMatch(html, START, name);
+  }
+});
+
+test('options with a retry: the retry is the one primary, the upload is "instead"', () => {
+  const html = withOptions({ upload: 'credit', credits: 2 }, 'eligible');
+  assert.ok(button(html));
+  assert.equal(primaryCount(html), 1);
+  assert.deepEqual(links(html), [['Upload the file instead', '/#tool', false], ['Try another link', '/#tool', false]]);
+  assert.ok(html.indexOf('data-testid="job-retry"') < html.indexOf('data-testid="job-upload-file"'));
+  for (const id of ['job-upload-file', 'job-another-link']) {
+    assert.match(html.match(new RegExp(`<a [^>]*data-testid="${id}"[^>]*>`))[0], /min-height:44px/, 'a 44 px tap target');
+  }
+});
+
+test('the reset day is in the note, and a bad date is left out', () => {
+  assert.equal(copy.songsUsedUpMessage('2027-01-01T12:00:00Z', 'UTC'), "You've used all your songs for this month. You get more on January 1.");
+  assert.equal(copy.songsUsedUpMessage('2027-01-01T00:00:00Z', 'America/Vancouver'), "You've used all your songs for this month. You get more on December 31.");
+  for (const bad of [null, '', 'soon']) assert.equal(copy.songsUsedUpMessage(bad), "You've used all your songs for this month.");
+  assert.match(noteOf(withOptions({ links: 'used_up', resets_at: '2027-01-10T12:00:00Z' })), /You get more on January (9|10|11)\./);
+});

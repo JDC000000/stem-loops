@@ -278,6 +278,35 @@ export const UPLOAD_AGAIN_MSG = "We can't try an uploaded file again. Upload it 
  *  The raw provider body or engine error is never shown; it goes to the browser console only
  *  (lib/upload-client.ts). */
 export const UPLOAD_STORAGE_REJECTED_MSG = 'Choose the file again and retry.';
+
+// ── What else to do about a failed link song (30B items 3 and 4) ────────────────────────────
+// Shown under the reason, from the `options` GET /api/jobs/:id/retry computes for THIS account.
+export const UPLOAD_FILE_LABEL = 'Upload the file';
+export const UPLOAD_FILE_INSTEAD_LABEL = 'Upload the file instead';
+export const TRY_ANOTHER_LINK_LABEL = 'Try another link';
+export const GO_TO_SONGS_LABEL = 'Go to your songs';
+export const UPLOAD_USES_PLAN_MSG = 'An upload counts as 1 of your monthly songs.';
+export const UPLOAD_NO_CREDITS_MSG = 'Uploading the file costs 1 credit, and you have none.';
+export const SEE_CREDITS_AND_PRO_LABEL = 'See credits and Pro';
+export const SEE_PRO_LABEL = 'See Pro';
+export function uploadUsesCreditMessage(credits: number): string {
+  return credits === 1 ? 'An upload uses your 1 credit.' : `An upload uses 1 of your ${credits} credits.`;
+}
+/** `timeZone` is for tests; the page uses the browser's own, as the Account page does. */
+export function songsUsedUpMessage(resetsAt: string | null, timeZone?: string): string {
+  const head = "You've used all your songs for this month.";
+  const t = resetsAt ? new Date(resetsAt) : null;
+  if (!t || Number.isNaN(t.getTime())) return head;
+  const day = new Intl.DateTimeFormat('en-CA', { timeZone, month: 'long', day: 'numeric' }).format(t);
+  return `${head} You get more on ${day}.`;
+}
+
+/** The wait, said honestly. The busy case covers a queue and slow YouTube tries. */
+export const WAIT_MSG =
+  "Usually about 5 minutes. When it's busy it can take 30 or more. You can close this page; your song will be in Songs.";
+/** A song waiting for its automatic retry: the retry line already says how long. */
+export const WAIT_CLOSE_MSG = 'You can close this page.';
+
 /** RATE_LIMITED parent still cooling down. */
 export const RETRY_COOLDOWN_MSG = 'Wait a minute, then try this song again.';
 /** 402 from a retry whose given-back trial song has been used since. Credit packs never fund a

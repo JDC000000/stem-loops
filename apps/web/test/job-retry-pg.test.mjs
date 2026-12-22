@@ -72,7 +72,9 @@ const entStub = dataUrl(`
     return { plan_code: row?.plan_code ?? 'free', jobs_quota: row?.monthly_job_quota ?? 0, jobs_used: row?.jobs_used ?? 0,
              period_end: row?.period_end ? new Date(row.period_end).toISOString() : null, credits_remaining: 0 };
   }
-  export async function enforceEntitlement() {}`);
+  export async function enforceEntitlement() {}
+  export const invalidateEntitlement = () => {};
+  export const billingEnforced = () => true;`);
 const rateUrl = dataUrl(
   toJs(read('src/lib/billing/rate-limit.ts'))
     .replace(/from ['"]@\/lib\/db['"]/g, `from '${dbStub}'`)
@@ -103,6 +105,7 @@ const STUBS = {
   '@/lib/retention': dataUrl(toJs(read('src/lib/retention.ts'))),
   '@/lib/jobs/create-link-job': LINK_JOB_URL,
   '@/lib/jobs/retry-policy': policyUrl,
+  '@/lib/account-usage': dataUrl(toJs(read('src/lib/account-usage.ts'))),
 };
 const routeJs = toJs(read('src/app/api/jobs/[id]/retry/route.ts')).replace(/from ['"]([^'"]+)['"]/g, (all, spec) => {
   if (spec === 'crypto') return all;
@@ -760,4 +763,19 @@ T('(h1q) #915 the trial-only path\'s isMissingPlanCodeColumn is the same text as
     return m[0];
   };
   assert.equal(fn(read('src/lib/jobs/create-link-job.ts')), fn(read('src/lib/billing/rate-limit.ts')));
+});
+
+// ── 30B item 3: what else the owner can do, read from the real rows ──────────────────────────
+T('GET options read the real row: a links-off failure has no retry, and the account is this one', async () => {
+  const uid = await mkUser();
+  const p = await failedParent(uid, { spend: 'unit', code: 'INTERNAL_ERROR' });
+  assert.equal((await get(p)).body.action, 'eligible', 'precondition: INTERNAL_ERROR alone is retryable');
+  await pool.query(`UPDATE jobs SET error_message_user = 'YouTube links are paused right now. Upload the audio file instead.' WHERE id = $1`, [p]);
+  const r = await get(p);
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.action, 'none');
+  assert.equal(r.body.options.links, 'off');
+  assert.equal(r.body.options.upload_helps, true);
+  assert.equal(r.body.options.upload, 'none', 'Free with no credits');
+  assert.equal(r.body.options.paid, false);
 });

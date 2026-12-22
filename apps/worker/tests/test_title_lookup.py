@@ -198,6 +198,25 @@ def test_poll_loop_survives_a_naming_thread_that_cannot_start(monkeypatch):
     assert starts == [1]
 
 
+def test_poll_loop_starts_the_naming_thread_once(monkeypatch):
+    class Stop(Exception):
+        pass
+
+    starts: list = []
+
+    async def reap():
+        raise Stop
+
+    monkeypatch.setattr(consumer.tmpdirs, "sweep_stale", lambda: 0)
+    monkeypatch.setattr(consumer, "_safe_lifecycle_check", lambda: None)
+    monkeypatch.setattr(consumer, "_safe_start_fetch_canary", lambda: None)
+    monkeypatch.setattr(consumer, "start_title_backfill", lambda: starts.append(1))
+    monkeypatch.setattr(consumer, "_safe_reap", reap)
+    with pytest.raises(Stop):
+        asyncio.run(consumer.poll_loop())
+    assert starts == [1]
+
+
 @pytest.mark.parametrize(
     "links, switch, want",
     [("true", "", True), ("true", "off", False), ("true", "0", False), ("false", "", False)],
@@ -289,6 +308,7 @@ def test_only_finished_unnamed_live_link_songs_are_named(conn, monkeypatch):
         _song(conn, status="failed"): None,
         _song(conn, status="downloading"): None,
         _song(conn, kind="upload", url=None): None,
+        _song(conn, kind="upload"): None,
         _song(conn, url=""): None,
         _song(conn, ip="purged"): None,
         _song(conn, age_h=30): None,

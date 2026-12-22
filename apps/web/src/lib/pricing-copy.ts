@@ -106,6 +106,9 @@ export function features(p: PlanCopyInput, billingEnforced: boolean = false): st
   // CREDIT_BALANCE_INSUFFICIENT) and the monthly allowance funds links only. Said on the Free
   // card only, and only while the flag is on, so the card is true on both sides of it.
   if (billingEnforced === true && p.code === 'free') out.push(FREE_ENFORCED_BULLET);
+  // Pro and Studio only, and on both sides of the flag: chargeCredit in app/api/jobs/route.ts is
+  // false for these two plans whatever BILLING_ENFORCED says, and bumpJobsUsed meters the upload.
+  if (p.code === 'pro' || p.code === 'studio') out.push(PAID_UPLOADS_BULLET);
   out.push('Loop download — 24-bit WAV');
   const keep = p.code ? RETENTION_BULLET[p.code] : undefined;
   if (keep) out.push(keep);
@@ -182,6 +185,9 @@ export function billingEnforcedNow(env: Record<string, string | undefined> = pro
 
 /** Free card bullet while BILLING_ENFORCED is on (D1). */
 export const FREE_ENFORCED_BULLET = 'Monthly songs are song links; each file you upload uses 1 credit';
+
+/** Pro and Studio card bullet. test/jobs-upload-single-debit.test.mjs proves it on the real route. */
+export const PAID_UPLOADS_BULLET = 'Uploads need no credits; they count toward your monthly songs.';
 
 /** D3: live prices are tax-inclusive (set per Stripe Price, Part A step 2). The checkout code
  *  never sets automatic_tax (lib/billing/providers/stripe.ts, both sessions.create calls), so

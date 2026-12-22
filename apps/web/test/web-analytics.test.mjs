@@ -102,6 +102,8 @@ test('the root layout renders SiteAnalytics inside <body>, after the page', asyn
     .replace(/from ['"]@\/components\/FlashBanner['"]/, `from '${nothing}'`)
     .replace(/from ['"]@\/components\/SiteAnalytics['"]/, `from '${marker}'`)
     .replace(/from ['"]@\/components\/SignOutTabSync['"]/, `from '${tabSync}'`)
+    // 29B (migration 050): the sign-up source capture renders nothing (test/signup-source.test.mjs).
+    .replace(/from ['"]@\/components\/SignupSourceCapture['"]/, `from '${nothing}'`)
     .replace(/from ['"]@\/lib\/seo\/site['"]/, `from '${site}'`);
   const left = [...js.matchAll(/from ['"]([^'"]+)['"]/g)].map((m) => m[1]).filter((s) => !s.startsWith('data:') && !s.startsWith('file:'));
   assert.deepEqual(left, [], 'an import was left unstubbed');

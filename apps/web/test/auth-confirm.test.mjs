@@ -245,6 +245,7 @@ test('confirmDestination: next of the callback URL, return_to of the /login URL,
   for (const r of [undefined, '', 'not a url', SITE, `${SITE}/pricing`, [callbackUrl('/pricing')]]) {
     assert.equal(confirmDestination(r), '/history', JSON.stringify(r));
   }
+  assert.equal(confirmDestination(`${SITE}/auth/callback?next=/pricing&return_to=/account`), '/pricing');
 });
 
 test('confirmDestination: no other site, by the inner path or by the host of redirect_to', () => {

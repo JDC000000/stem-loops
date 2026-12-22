@@ -100,6 +100,15 @@ def test_the_encode_limit_holds_when_more_files_are_allowed(fake, stems, monkeyp
     assert fake.max_all > 3
 
 
+def test_a_stem_that_is_uploading_does_not_hold_an_encode_slot(fake, stems):
+    """The third stem encodes while the first two are still sending their Opus files."""
+    fake.slow[(NAMES[0], "play")] = fake.slow[(NAMES[1], "play")] = 0.3
+    pipeline.retain_stems(JOB, stems)
+    third = fake.log.index((NAMES[2], "encode"))
+    assert third < fake.log.index((NAMES[0], "download"))
+    assert third < fake.log.index((NAMES[1], "download"))
+
+
 def test_one_at_a_time_is_the_old_order_exactly(fake, stems, monkeypatch):
     monkeypatch.setenv("STEM_FILES_AT_ONCE", "1")
     pipeline.retain_stems(JOB, dict(reversed(stems.items())))

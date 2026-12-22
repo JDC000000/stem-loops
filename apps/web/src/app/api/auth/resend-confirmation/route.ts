@@ -26,7 +26,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 import * as Sentry from '@sentry/nextjs';
 import { createServerClient } from '@/lib/auth/supabase';
 import { validateEmail } from '@/lib/auth/password-rules';
-import { sanitizeReturnTo } from '@/lib/auth/return-to';
+import { AFTER_SIGN_IN, sanitizeReturnTo } from '@/lib/auth/return-to';
 import { verifyHcaptchaToken } from '@/lib/hcaptcha';
 import { BAD_ORIGIN, crossOriginRefusal } from '@/lib/same-origin';
 import { clientIp } from '@/lib/client-ip';
@@ -89,7 +89,7 @@ export async function POST(request: NextRequest) {
   if (admitResendEmail(email)) {
     const dest = sanitizeReturnTo(
       typeof body.return_to === 'string' ? body.return_to : undefined,
-      '/account',
+      AFTER_SIGN_IN,
     );
     const emailRedirectTo = new URL(
       `/auth/callback?type=signup&next=${encodeURIComponent(dest)}`,

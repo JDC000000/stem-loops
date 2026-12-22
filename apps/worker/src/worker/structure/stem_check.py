@@ -26,9 +26,11 @@ QUIET_STEM_DB = 25.0
 # Someone sings in at most this share of a part with no vocals.
 NO_VOCALS_SHARE = 0.15
 
-# A breakdown: this much quieter than the song's middle, and nearly all of it drums and bass.
+# A breakdown is drums and bass alone, or quiet and mostly drums and bass. (Verses and choruses
+# of the three demo songs are at most 0.59 drums and bass.)
 BREAKDOWN_DROP_DB = 3.0
-RHYTHM_SHARE = 0.8
+QUIET_RHYTHM_SHARE = 0.8
+ONLY_RHYTHM_SHARE = 0.95
 
 # A lead: guitar or keys, this much louder than its own usual level, and the loudest pitched stem.
 LEAD_RISE_DB = 3.0
@@ -108,7 +110,8 @@ def checked_name(label: str, confidence: float, sound: PartSound) -> tuple[str, 
         if label in WITHOUT_VOCALS:
             return label, min(confidence, GUESS_CONFIDENCE)
         return label, confidence
-    if sound.drop_db >= BREAKDOWN_DROP_DB and sound.rhythm >= RHYTHM_SHARE:
+    quiet = sound.drop_db >= BREAKDOWN_DROP_DB
+    if sound.rhythm >= (QUIET_RHYTHM_SHARE if quiet else ONLY_RHYTHM_SHARE):
         better = "breakdown"
     elif sound.lead is not None:
         better = "solo"

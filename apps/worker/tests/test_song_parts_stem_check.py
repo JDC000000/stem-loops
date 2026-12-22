@@ -51,9 +51,18 @@ def test_quiet_drums_and_bass_only_is_a_breakdown():
     assert checked_name("breakdown", 0.7, sound) == ("breakdown", 0.7)
 
 
-def test_loud_drums_and_bass_only_is_not_a_breakdown():
+def test_drums_and_bass_alone_is_a_breakdown_at_any_volume():
     sound = _sound({"drums": 0.4, "bass": 0.4})
-    assert checked_name("chorus", 0.9, sound) == ("instrumental", 0.5)
+    assert sound.drop_db < 3
+    assert checked_name("chorus", 0.9, sound) == ("breakdown", 0.5)
+
+
+def test_mostly_drums_and_bass_is_a_breakdown_only_when_quiet():
+    mostly = {"drums": 1.0, "bass": 1.0, "other": 0.5}  # 0.89 of the energy
+    loud = _sound({s: 0.3 * v for s, v in mostly.items()})
+    quiet = _sound({s: 0.15 * v for s, v in mostly.items()})
+    assert checked_name("verse", 0.9, loud) == ("instrumental", 0.5)
+    assert checked_name("verse", 0.9, quiet) == ("breakdown", 0.5)
 
 
 def test_a_sung_solo_or_breakdown_is_only_a_guess():

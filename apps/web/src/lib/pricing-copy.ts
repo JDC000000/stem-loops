@@ -190,11 +190,11 @@ export const PRICES_INCLUDE_TAX = 'All prices are in Canadian dollars and includ
 
 /** The Free monthly quota migration 034 seeds; the beta raised it in the DB by hand. */
 export const STANDARD_FREE_QUOTA = 5;
-/** D6: the day the Free quota goes back to STANDARD_FREE_QUOTA (a prod DB write by Jon, row 28; moved from 2026-12-26 to 2027-01-05 by Jon 2026-12-18, LEDGER-29B row 10). */
-export const FREE_QUOTA_RETURN_DAY = '2027-01-05';
-/** The /pricing notice stops showing at the end of that day in Vancouver: 00:00 on 2027-01-06 in
+/** D6: the day the Free quota goes back to STANDARD_FREE_QUOTA (a prod DB write by Jon, row 28; moved from 2026-12-26 to 2027-01-05 by Jon 2026-12-18, LEDGER-29B row 10; to 2027-01-31 by Jon 2026-12-22, LEDGER-29B row 75). */
+export const FREE_QUOTA_RETURN_DAY = '2027-01-31';
+/** The /pricing notice stops showing at the end of that day in Vancouver: 00:00 on 2027-02-01 in
  *  Vancouver, which is UTC-7 all year since 2026-11-01 (no PST), so 07:00Z. */
-export const FREE_QUOTA_NOTICE_UNTIL = Date.parse('2027-01-06T07:00:00Z');
+export const FREE_QUOTA_NOTICE_UNTIL = Date.parse('2027-02-01T07:00:00Z');
 
 /** /pricing notice (D6), or null. Shown only while the Free row is above the standard quota AND
  *  the return day has not ended: once Jon writes 5 the notice goes, and it can never announce a
@@ -202,13 +202,13 @@ export const FREE_QUOTA_NOTICE_UNTIL = Date.parse('2027-01-06T07:00:00Z');
 export function freeQuotaNotice(freeQuota: number | null | undefined, now: number = Date.now()): string | null {
   if (typeof freeQuota !== 'number' || !(freeQuota > STANDARD_FREE_QUOTA)) return null;
   if (!(now < FREE_QUOTA_NOTICE_UNTIL)) return null;
-  return `Beta: the Free plan's monthly limit is raised for now. It goes back to ${STANDARD_FREE_QUOTA} songs a month on 5 January 2027, and songs already used this month still count.`;
+  return `Beta: the Free plan's monthly limit is raised for now. It goes back to ${STANDARD_FREE_QUOTA} songs a month on 31 January 2027, and songs already used this month still count.`;
 }
 
 /** Terms (D6): no figure (the terms page carries no monthly number), and true before and after
  *  the day, because the page is static and is only rebuilt on a deploy. */
 export const TERMS_FREE_QUOTA_NOTICE =
-  'The higher Free limit set for the beta ends on 5 January 2027; from then the Free limit is the standard one shown on the pricing page.';
+  'The higher Free limit set for the beta ends on 31 January 2027; from then the Free limit is the standard one shown on the pricing page.';
 
 /** What the Free plan's monthly number counts on the terms page: links only once uploads cost credits (D1). */
 export function termsFreeUnit(billingEnforced: boolean): string {

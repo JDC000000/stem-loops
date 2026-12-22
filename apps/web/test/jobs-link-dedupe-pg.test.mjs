@@ -249,7 +249,7 @@ test('(c) re-paste of a done and retained job -> same id, no charge', { skip }, 
   assert.deepEqual([again.status, again.body], [200, HIT(first.body.id)]);
   assert.deepEqual(await counts(u, url), before);
   // Past retention it is no longer live: a fresh, charged job.
-  await pool.query("UPDATE jobs SET created_at = now() - interval '30 hours', expires_at = now() - interval '6 hours' WHERE id = $1", [first.body.id]);
+  await pool.query("UPDATE jobs SET created_at = now() - interval '8 days', expires_at = now() - interval '7 days' WHERE id = $1", [first.body.id]);
   const fresh = await paste(url);
   assert.equal(fresh.status, 201, JSON.stringify(fresh.body));
   assert.notEqual(fresh.body.id, first.body.id);

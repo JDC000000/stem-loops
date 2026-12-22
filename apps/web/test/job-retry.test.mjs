@@ -294,6 +294,7 @@ const STUBS = {
     export const enforceEntitlement = async (...a) => { try { return await ${W}.deps.enforceEntitlement(...a); } catch (e) { if (e.code) throw new EntitlementError(e.code, e.message); throw e; } };
     export const invalidateEntitlement = (u) => { ${W}.st.log.push('invalidate:' + u); };
     export const billingEnforced = () => ${W}.o.billingEnforced !== false;
+    export const isPeriodStale = (pe) => pe !== null && Date.parse(pe) <= Date.now();
     export const FREE_QUOTA_EXHAUSTED_MESSAGE = 'FREE_MSG';`),
   '@/lib/trial': dataUrl(`export const consumeTrialInTx = (...a) => ${W}.deps.consumeTrialInTx(...a); export const TRIAL_SONG_CAP = 3;`),
   '@/lib/same-origin': sameOriginUrl,
@@ -951,7 +952,7 @@ test('GET options: this account, read fresh; a failed read keeps the retry facts
   const r = await get(w);
   assert.equal(r.body.action, 'eligible');
   assert.deepEqual(r.body.options, {
-    upload_helps: true, upload: 'credit', credits: 2, needs_credit: false, links: 'used_up', resets_at: '2999-01-01T00:00:00.000Z', paid: false, can_buy: false,
+    upload_helps: true, upload: 'credit', credits: 2, needs_credit: false, links: 'used_up', monthly_left: false, resets_at: '2999-01-01T00:00:00.000Z', paid: false, can_buy: false,
   });
   assert.deepEqual(w.st.log.filter((l) => /^(invalidate|snapshot):/.test(l)), [`invalidate:${USER}`, `snapshot:${USER}`], 'the 30 s cache is dropped first');
 
@@ -1034,6 +1035,7 @@ test('links off takes a cooldown away too, and leaves answers that start nothing
     assert.equal(r.body.action, 'none');
     assert.equal('retry_after_s' in r.body, false);
     assert.equal((await get(W0({ parent: { retried_at: '2026-11-21T00:00:00Z' } }))).body.action, 'already_retried');
+    assert.notEqual((await post(W0({ parent: { retried_at: '2026-11-21T00:00:00Z' } }))).status, 403, 'the song it became still opens');
   } finally {
     if (prev === undefined) delete process.env.ALLOW_YOUTUBE_INPUT; else process.env.ALLOW_YOUTUBE_INPUT = prev;
   }
@@ -1067,7 +1069,30 @@ test('GET options: a past-due Pro on an ended period is counted as stored, with 
   const w = W0({ parent: { error_code: 'DOWNLOAD_BLOCKED' } });
   w.deps.getEntitlementSnapshot = async () => ({ plan_code: 'pro', jobs_used: 50, jobs_quota: 50, period_end: '2020-01-01T00:00:00Z', credits_remaining: 0 });
   const o = (await get(w)).body.options;
-  assert.deepEqual([o.links, o.upload, o.resets_at, o.paid, o.needs_credit], ['used_up', 'none', null, true, false]);
+  assert.deepEqual([o.links, o.upload, o.resets_at, o.paid, o.needs_credit], ['ok', 'none', null, true, false]);
+}));
+
+test('a past-due Pro on an ended period keeps its charged retry: the link gate lets it through', withYoutube(async () => {
+  const w = W0({ restore: RESTORED });
+  const at = (period_end) => async () => ({ plan_code: 'pro', jobs_used: 50, jobs_quota: 50, period_end, credits_remaining: 0 });
+  w.deps.getEntitlementSnapshot = at('2020-01-01T00:00:00Z');
+  const b = (await get(w)).body;
+  assert.deepEqual([b.action, b.charge, b.options.links, b.options.upload], ['eligible', 'charged', 'ok', 'none']);
+  w.deps.getEntitlementSnapshot = at('2999-01-01T00:00:00Z');
+  assert.equal((await get(w)).body.action, 'none', 'a period still running is counted');
+}));
+
+test('a live trial does not fund a retry that spends a monthly song', withYoutube(async () => {
+  const w = W0({ restore: RESTORED });
+  w.deps.getEntitlementSnapshot = async () => ({ plan_code: 'free', jobs_used: 5, jobs_quota: 5, period_end: '2999-01-01T00:00:00Z', credits_remaining: 0, trial_songs_remaining: 2 });
+  const r = await get(w);
+  assert.deepEqual([r.body.action, r.body.options.links], ['none', 'ok']);
+}));
+
+test('a rate-limited song keeps its cooldown when the month is used up', withYoutube(async () => {
+  const w = W0({ parent: { error_code: 'RATE_LIMITED', updated_at: new Date().toISOString() } });
+  w.deps.getEntitlementSnapshot = async () => ({ plan_code: 'free', jobs_used: 5, jobs_quota: 5, period_end: '2999-01-01T00:00:00Z', credits_remaining: 0 });
+  assert.equal((await get(w)).body.action, 'cooldown');
 }));
 
 test('GET options: a live trial reaches the answer', withYoutube(async () => {
@@ -1092,6 +1117,8 @@ test('failedSongOptions table: the same rules as the upload and link gates', () 
     [{ billingEnforced: false, credits: 1 }, 'credit', 'ok'],
     [{ billingEnforced: false, used: 5 }, 'none', 'used_up'],
     [{ planCode: 'pro' }, 'plan', 'ok'],
+    [{ planCode: 'pro', used: 5, periodStale: true }, 'none', 'ok'],
+    [{ used: 5, periodStale: true }, 'none', 'used_up'],
     [{ planCode: 'studio', credits: 3 }, 'plan', 'ok'],
     [{ planCode: 'pro', used: 5, credits: 3 }, 'none', 'used_up'],
     [{ quota: null }, 'none', 'used_up'],

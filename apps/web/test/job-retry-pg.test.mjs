@@ -806,3 +806,14 @@ T('GET options read the real row: refused in a pause just now, no retry; an hour
   await pool.query(`UPDATE jobs SET updated_at = now() - interval '61 minutes' WHERE id = $1`, [p]);
   assert.equal((await get(p)).body.action, 'eligible');
 });
+
+T('GET and POST agree for a past-due Pro: the period has ended, so the link gate lets the charged retry through', async () => {
+  const uid = await mkUser();
+  const p = await failedParent(uid, { spend: 'unit', code: 'INTERNAL_ERROR' });
+  await pool.query(
+    `UPDATE public.entitlements e SET plan_code = 'pro', period_end = now() - interval '9 days',
+            jobs_used = (SELECT monthly_job_quota FROM public.plans WHERE code = 'pro') WHERE user_id = $1`, [uid]);
+  const r = (await get(p)).body;
+  assert.deepEqual([r.action, r.options.links, r.options.upload], ['eligible', 'ok', 'none']);
+  assert.equal((await post(p)).status, 201);
+});

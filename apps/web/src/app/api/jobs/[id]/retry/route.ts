@@ -31,6 +31,7 @@ import {
   billingEnforced,
   EntitlementError,
   FREE_QUOTA_EXHAUSTED_MESSAGE,
+  isPeriodStale,
 } from '@/lib/billing/entitlements';
 import { consumeTrialInTx, TRIAL_SONG_CAP } from '@/lib/trial';
 import { BAD_ORIGIN, crossOriginRefusal } from '@/lib/same-origin';
@@ -132,6 +133,7 @@ async function optionsFor(userId: string, job: ParentRow, linksOff: boolean): Pr
       used: u.used,
       quota: u.quota,
       resetsAt: u.resetsAt,
+      periodStale: isPeriodStale(s.period_end),
       credits: s.credits_remaining,
       trialSongs: s.trial_songs_remaining,
       linksOff,
@@ -206,11 +208,13 @@ export async function GET(_request: NextRequest, props: { params: Promise<{ id: 
     const linksOff = failedLink && linksOffNow(job);
     const options = failedLink ? await optionsFor(user.user_id, job, linksOff) : null;
     if (options) body.options = options;
+    let spendsMonthlySong = false;
     if (d.kind === 'eligible') {
       body.retries_left = d.retries_left;
       // Say what POST would do: a trial song is spent only from a live trial (expired → that
       // part is free), and a used-up trial refuses the retry (the lib's TRIAL_EXHAUSTED).
       const c = mirrorRestoreCharge(await readRestore(job.id));
+      spendsMonthlySong = c.unit;
       const trial = c.trialSong && user ? await trialState(user.user_id) : 'none';
       if (trial === 'used') {
         body.action = 'trial_used';
@@ -224,7 +228,7 @@ export async function GET(_request: NextRequest, props: { params: Promise<{ id: 
     if (d.kind === 'already_retried') body.retried_by = await retryChild(job.id);
     // POST would refuse both of these, so there is no button: links are switched off, or this
     // retry spends a monthly song and none is left.
-    const dead = linksOff || (body.charge === 'charged' && options?.links === 'used_up');
+    const dead = linksOff || (spendsMonthlySong && options !== null && !options.monthly_left);
     if (dead && (body.action === 'eligible' || body.action === 'cooldown')) {
       body.action = 'none';
       delete body.retries_left;

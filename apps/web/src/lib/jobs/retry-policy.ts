@@ -137,6 +137,8 @@ export interface FailedSongOptions {
   needs_credit: boolean;
   /** 'used_up': no monthly songs left. 'off': links are switched off for everyone. */
   links: 'ok' | 'used_up' | 'off';
+  /** A monthly song is left for a link. A live trial does not count: a retry can't spend it instead. */
+  monthly_left: boolean;
   /** When the monthly songs come back, or null when that is not known. */
   resets_at: string | null;
   paid: boolean;
@@ -152,7 +154,9 @@ export function failedSongOptions(a: {
   quota: number | null;
   resetsAt: string | null;
   credits: number;
-  /** Songs left in a live trial: they fund a link even when the month is used up. */
+  /** The stored period has ended. The link gate then lets a paid plan through; the upload gate does not. */
+  periodStale?: boolean;
+  /** Songs left in a live trial: they fund a new link even when the month is used up. */
   trialSongs: number | null;
   linksOff: boolean;
   billingEnforced: boolean;
@@ -160,6 +164,7 @@ export function failedSongOptions(a: {
 }): FailedSongOptions {
   const paid = a.planCode === 'pro' || a.planCode === 'studio';
   const songsLeft = a.used < (a.quota ?? 0);
+  const monthlyLeft = songsLeft || (paid && a.periodStale === true);
   const saysUpload = (a.errorMessage ?? '').includes('pload the audio file instead');
   let upload: FailedSongOptions['upload'] = 'none';
   if (!paid && a.credits > 0) upload = 'credit';
@@ -169,7 +174,8 @@ export function failedSongOptions(a: {
     upload,
     credits: a.credits,
     needs_credit: !paid && upload === 'none' && a.billingEnforced,
-    links: a.linksOff ? 'off' : songsLeft || (!paid && (a.trialSongs ?? 0) > 0) ? 'ok' : 'used_up',
+    links: a.linksOff ? 'off' : monthlyLeft || (!paid && (a.trialSongs ?? 0) > 0) ? 'ok' : 'used_up',
+    monthly_left: monthlyLeft,
     resets_at: a.resetsAt,
     paid,
     can_buy: a.checkoutEnabled,

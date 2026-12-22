@@ -425,8 +425,9 @@ export default function JobView({
       if (isFinalStartRefusal(res.status)) {
         setRetryInfo((cur) => {
           const c: Partial<RetryInfo> = cur && cur !== RETRY_PENDING ? cur : {};
-          // The songs ran out since the facts were read, so "Try another link" goes too.
-          return { ...c, action: 'none', ...(c.options ? { options: { ...c.options, links: 'used_up' as const } } : {}) };
+          // The month ran out since the facts were read, so "Try another link" goes too. A used-up
+          // trial says nothing about the month.
+          return { ...c, action: 'none', ...(c.options && body?.error_code !== 'TRIAL_EXHAUSTED' ? { options: { ...c.options, links: 'used_up' as const } } : {}) };
         });
       }
       setRetryNote(startRefusalMessage(body, 'We couldn\'t start that just now. Wait a moment and try again.'));

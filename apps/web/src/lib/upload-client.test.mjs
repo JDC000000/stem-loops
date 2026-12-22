@@ -453,3 +453,13 @@ test('the final lines are plain words: no storage server, status or extension', 
     assert.match(m, /^[A-Z].*\.$/);
   }
 });
+
+test('a young permission is used again on a real clock, one that does not start at zero', async () => {
+  script = ['error', 200];
+  let t = Date.UTC(2026, 0, 1);
+  let refreshes = 0;
+  const refresh = async () => { refreshes++; return permission(2); };
+  const used = await putToR2(permission(1), refresh, file, { onProgress() {}, onRetrying() {}, now: () => t, delay: async (ms) => { t += ms; } });
+  assert.equal(used.jobId, 'job-1');
+  assert.equal(refreshes, 0);
+});

@@ -1,0 +1,188 @@
+// Tap a chord to see its shape, through the REAL PlayerView, ChordOverlay and chord loader.
+import { test } from 'node:test';
+import assert from './helpers/dom-assert.mjs';
+import { buildModuleGraph } from './helpers/module-graph.mjs';
+import { withDom } from './helpers/dom.mjs';
+
+const graph = buildModuleGraph({
+  name: 'play-chord-shape',
+  entries: ['components/play/Player.tsx', 'components/play/ChordShapeSheet.tsx', 'components/play/PlayerScreen.tsx', 'components/ChordOverlay.tsx'],
+  overrides: { 'lib/play/report-failure.ts': 'export function reportDegradedLoad() {} export function reportStemFetchFailure() {}' },
+});
+const React = (await import('react')).default;
+const { PlayerView } = await import(graph.url('components/play/Player.tsx'));
+const Sheet = await import(graph.url('components/play/ChordShapeSheet.tsx'));
+const { SHAPE_HINT_SEEN_KEY } = await import(graph.url('components/play/PlayerScreen.tsx'));
+const { SHAPE_HINT, ChordOverlay } = await import(graph.url('components/ChordOverlay.tsx'));
+
+const SONG = ['E:min7', 'A:maj', 'N', 'B:7', 'C/3', 'G:maj'].map((label, i) => ({ start_sec: i * 4, end_sec: (i + 1) * 4, label, confidence: 1 }));
+const STEMS = ['drums', 'bass', 'guitar', 'keys', 'vocals', 'other'].map((name) => ({ name, availability: 'ready', gain: 1, muted: false, soloed: false, effectivelySilent: false }));
+
+async function scene(opts, body) {
+  await withDom(async (dom) => {
+    globalThis.localStorage.clear();
+    globalThis.sessionStorage?.clear();
+    for (const [k, v] of Object.entries(opts.stored ?? {})) globalThis.localStorage.setItem(k, v);
+    globalThis.matchMedia = (q) => ({ matches: !!opts.desktop && /min-width: 1024px/.test(q), addEventListener() {}, removeEventListener() {} });
+    const proto = globalThis.HTMLElement.prototype;
+    const own = Object.getOwnPropertyDescriptor(proto, 'getBoundingClientRect');
+    proto.getBoundingClientRect = function rect() {
+      return { x: 0, y: 0, top: 0, left: 0, right: 375, bottom: 420, width: 375, height: 420 };
+    };
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = async (u) => {
+      const body = String(u).includes('/play-chords') ? { signed_url: 'https://r2.example/c.json', expires_in_sec: 60 } : { segments: SONG };
+      return { ok: true, status: 200, json: async () => body, text: async () => JSON.stringify(body), headers: { get: () => null } };
+    };
+    try {
+      const calls = [];
+      const snap = { status: 'playing', positionSec: 1, durationSec: 24, stems: STEMS, loop: null, degraded: null, error: null };
+      const el = (over = {}, props = {}) =>
+        React.createElement(PlayerView, {
+          jobId: 'j', phase: { kind: 'ready' }, snapshot: { ...snap, ...over }, sections: [], title: 'Lucky Ticket', bpm: null, musicalKey: null,
+          onPlay: () => calls.push('play'), onPause: () => calls.push('pause'), onSeek: () => calls.push('seek'), onGain() {}, onMute() {}, onSolo() {}, onLoop() {}, ...props,
+        });
+      const host = await dom.mount(el(opts.snap));
+      for (let i = 0; i < 6; i += 1) await dom.advance(1);
+      const q = (id) => dom.find(`[data-testid="${id}"]`);
+      const click = (n) => dom.act(() => { n.focus?.(); n.click(); });
+      await body({
+        dom, calls, q, click,
+        tap: (id) => click(q(id)),
+        at: (positionSec, over) => dom.rerender(host, el({ positionSec, ...over })),
+        name: () => q('shape-name')?.textContent,
+        cell: (text) => dom.findAll('[data-shape-tap]').find((b) => b.textContent === text),
+      });
+    } finally {
+      if (own) Object.defineProperty(proto, 'getBoundingClientRect', own);
+      else delete proto.getBoundingClientRect;
+      globalThis.fetch = realFetch;
+    }
+  });
+}
+
+test('a tap on the Now chord shows its shape; the song is not touched', () =>
+  scene({}, async (t) => {
+    const now = t.q('now-shape');
+    assert.equal(now.getAttribute('aria-label'), 'E minor 7, show shape');
+    assert.equal(now.tagName, 'BUTTON');
+    assert.equal(t.q('shape-sheet'), null);
+    await t.tap('now-shape');
+    assert.equal(t.name(), 'Em7');
+    assert.equal(t.q('shape-diagram').getAttribute('aria-label'), 'E minor 7: strings from low to high: open, 2, 2, open, 3, open');
+    assert.equal(t.q('shape-sheet').getAttribute('aria-modal'), null);
+    assert.equal(document.activeElement, t.q('shape-close'));
+    assert.deepEqual(t.calls, []);
+    await t.tap('shape-play');
+    assert.deepEqual(t.calls, ['pause']);
+    await t.tap('shape-close');
+    assert.equal(t.q('shape-sheet'), null);
+    assert.equal(document.activeElement, t.q('now-shape'));
+  }));
+
+test('a tap on a cell shows that chord, another cell switches, N does nothing', () =>
+  scene({}, async (t) => {
+    assert.equal(t.cell('A').getAttribute('aria-label').endsWith(', show shape'), true);
+    await t.click(t.cell('A'));
+    assert.equal(t.name(), 'A');
+    await t.at(5);
+    assert.equal(t.name(), 'A', 'it stays on the tapped chord');
+    await t.click(t.cell('B7'));
+    assert.equal(t.name(), 'B7');
+    const none = t.dom.findAll('[data-testid^="phone-slot-"]').find((s) => s.textContent === 'N.C.');
+    assert.equal(none.tagName, 'SPAN');
+    await t.at(9);
+    assert.equal(t.q('now-shape'), null, 'no chord sounding: nothing to tap');
+  }));
+
+test('a slash chord says whose shape it is; Escape and a tap elsewhere close', () =>
+  scene({}, async (t) => {
+    await t.at(17);
+    await t.tap('now-shape');
+    assert.equal(t.name(), 'C/E');
+    assert.equal(t.q('shape-bass').textContent, 'Shape for C. Bass note: E.');
+    assert.match(t.q('shape-diagram').getAttribute('aria-label'), /^C: /);
+    await t.dom.act(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })));
+    assert.equal(t.q('shape-sheet'), null);
+    await t.tap('now-shape');
+    await t.click(t.q('player-title'));
+    assert.equal(t.q('shape-sheet'), null);
+  }));
+
+test('the instrument and Follow are remembered; Keys starts on Piano', async () => {
+  await scene({ stored: { 'sl.play.part.v1': 'keys' } }, async (t) => {
+    await t.tap('now-shape');
+    assert.equal(t.q('shape-tab-piano').getAttribute('aria-pressed'), 'true');
+    assert.match(t.q('shape-piano').getAttribute('aria-label'), /E, G, B, D$/);
+    await t.tap('shape-tab-ukulele');
+    await t.tap('shape-follow');
+    assert.equal(localStorage.getItem(Sheet.SHAPE_INSTRUMENT_KEY), 'ukulele');
+    assert.equal(localStorage.getItem(Sheet.SHAPE_FOLLOW_KEY), '1');
+  });
+  await scene({ stored: { [Sheet.SHAPE_INSTRUMENT_KEY]: 'ukulele', [Sheet.SHAPE_FOLLOW_KEY]: '1' } }, async (t) => {
+    await t.tap('now-shape');
+    assert.equal(t.q('shape-diagram').dataset.frets, '0 2 0 2');
+    assert.equal(t.q('shape-name').dataset.live, 'true');
+    assert.match(t.q('shape-next').textContent, /Next A/);
+    await t.at(5);
+    assert.equal(t.name(), 'A');
+    assert.equal(t.q('shape-diagram').dataset.frets, '2 1 0 0');
+  });
+});
+
+test('capo: the shape is the one the hand plays', () =>
+  scene({ stored: { 'sl.play.transpose.v1.j': '-2' } }, async (t) => {
+    await t.tap('now-shape');
+    assert.equal(t.name(), 'Dm7');
+    assert.equal(t.q('shape-diagram').dataset.frets, 'x x 0 2 1 1');
+  }));
+
+test('the sheet and the start card never show together', () =>
+  scene({ snap: { status: 'ready', positionSec: 0 } }, async (t) => {
+    assert.ok(t.q('start-card'));
+    assert.equal(t.q('shape-hint'), null, 'the hint would sit under the card');
+    await t.tap('now-shape');
+    assert.ok(t.q('shape-sheet'));
+    assert.equal(t.q('start-card'), null);
+    await t.tap('shape-close');
+    assert.ok(t.q('start-card'));
+  }));
+
+test('what the sheet covers is inert on a phone; on a desktop a control does its own job', async () => {
+  await scene({}, async (t) => {
+    await t.tap('now-shape');
+    assert.equal(t.q('transport').inert, true);
+    await t.tap('shape-close');
+    assert.equal(t.q('transport').inert, false);
+  });
+  await scene({ desktop: true }, async (t) => {
+    await t.tap('now-shape');
+    await t.tap('transport-play');
+    assert.deepEqual(t.calls, ['pause']);
+    assert.ok(t.q('shape-sheet'));
+  });
+});
+
+test('the hint shows until the first tap, on this device', async () => {
+  await scene({}, async (t) => {
+    assert.equal(t.q('shape-hint').textContent, SHAPE_HINT);
+    await t.tap('now-shape');
+    assert.equal(t.q('shape-hint'), null);
+    assert.equal(localStorage.getItem(SHAPE_HINT_SEEN_KEY), '1');
+  });
+  await scene({ stored: { [SHAPE_HINT_SEEN_KEY]: '1' } }, async (t) => assert.equal(t.q('shape-hint'), null));
+});
+
+test('without onShape the chords stay plain text; an editor keeps its tap', () =>
+  scene({}, async (t) => {
+    const asked = [];
+    await t.dom.mount(React.createElement(ChordOverlay, { jobId: 'k', view: 'stage', positionSec: 1 }));
+    for (let i = 0; i < 6; i += 1) await t.dom.advance(1);
+    const last = () => t.dom.findAll('[data-testid="chord-overlay"]').at(-1);
+    assert.equal(last().querySelectorAll('button').length, 0);
+    await t.dom.mount(React.createElement(ChordOverlay, { jobId: 'k2', view: 'stage', positionSec: 1, onChordLabelEdit() {}, onShape: (c) => asked.push(c.name) }));
+    for (let i = 0; i < 6; i += 1) await t.dom.advance(1);
+    await t.click(last().querySelector('[data-testid^="phone-slot-"]'));
+    assert.deepEqual(asked, []);
+    assert.ok(last().querySelector('[data-testid="chord-popover"]'));
+  }));

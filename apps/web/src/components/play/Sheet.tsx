@@ -43,6 +43,8 @@ export interface SheetProps {
    * open and back on close.
    */
   readonly modal?: boolean;
+  /** Extra class on the backdrop layer, for a sheet that sits somewhere else. */
+  readonly className?: string;
 }
 
 /**
@@ -63,7 +65,7 @@ export interface SheetProps {
  * (Sheet.module.css). With `modal={false}` it is the non-modal variant (see
  * the prop).
  */
-export function Sheet({ open, onClose, labelledBy, children, keepMounted = false, returnFocus, testId, handle = true, modal = true }: SheetProps) {
+export function Sheet({ open, onClose, labelledBy, children, keepMounted = false, returnFocus, testId, handle = true, modal = true, className }: SheetProps) {
   const ref = useRef<HTMLDivElement | null>(null);
   const opener = useRef<HTMLElement | null>(null);
   const drag = useRef<number | null>(null);
@@ -136,7 +138,7 @@ export function Sheet({ open, onClose, labelledBy, children, keepMounted = false
 
   return (
     <div
-      className={modal ? styles.backdrop : `${styles.backdrop} ${styles.modeless}`}
+      className={[styles.backdrop, modal ? '' : styles.modeless, className].filter(Boolean).join(' ')}
       hidden={!open}
       data-testid={testId ? `${testId}-backdrop` : undefined}
       data-modal={modal ? undefined : 'false'}

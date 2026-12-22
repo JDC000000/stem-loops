@@ -120,6 +120,12 @@ test('ready: an ordinary Free song that just finished is due, with its email and
 test('ready: never for a demo song, an unfinished song, an anonymous song', { skip }, async () => {
   const u = await user();
   assert.equal((await due(await job(u, { demo: true }))).length, 0, 'demo');
+  // Defence in depth: the demo guard holds on its own, even where retention would not catch it.
+  const sqlNoRetention = lc.SONG_READY_DUE_SQL.replace(/AND \(CASE WHEN jobs\.is_demo[\s\S]*?= jobs\.expires_at/, 'AND true');
+  assert.notEqual(sqlNoRetention, lc.SONG_READY_DUE_SQL, 'sanity: the retention clause was found');
+  const d = await job(u, { demo: true });
+  const rows = (await client.query(sqlNoRetention, [d, lc.READY_SEND_WINDOW_MIN, lc.READY_EMAILS_PER_USER_PER_DAY, lc.READY_MIN_LIFE_LEFT_MIN])).rows;
+  assert.equal(rows.length, 0, 'demo, retention clause removed');
   assert.equal((await due(await job(u, { status: 'separating', doneAgo: null }))).length, 0, 'not done');
   assert.equal((await due(await job(u, { status: 'failed', doneAgo: null }))).length, 0, 'failed');
   assert.equal((await due(await job(null))).length, 0, 'anonymous');
@@ -174,6 +180,7 @@ test('welcome: claimed once per new Free account; never old, paid, deleted or pl
   assert.equal((await claim(fresh)).length, 0, 'a second claim');
   assert.equal((await claim(await user({ createdAgo: `${lc.WELCOME_FREE_MAX_AGE_DAYS + 1} days` }))).length, 0, 'old account');
   assert.equal((await claim(await user({ paid: 'trialing' }))).length, 0, 'paid');
+  assert.equal((await claim(await user({ paid: 'canceled' }))).length, 1, 'a canceled plan is Free again');
   assert.equal((await claim(await user({ deleted: true }))).length, 0, 'deleted');
   assert.equal((await claim(await user({ email: `${randomUUID()}@noemail.local` }))).length, 0, 'placeholder');
 });

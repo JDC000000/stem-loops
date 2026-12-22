@@ -1,8 +1,8 @@
 // /auth/callback contract test — V3 Phase 1a (auth completeness).
 //
 // Verifies the server-side PKCE exchange handler:
-//   • Happy path: valid ?code → exchangeCodeForSession called → 307 to /account.
-//   • Open-redirect defense: ?next=https://evil.com (and // variants) → /account, NOT evil.
+//   • Happy path: valid ?code → exchangeCodeForSession called → 307 to /history (the library).
+//   • Open-redirect defense: ?next=https://evil.com (and // variants) → /history, NOT evil.
 //   • Missing code: redirect to /login?error=auth_callback_failed.
 //   • Exchange error: redirect to /login?error=auth_callback_failed + Sentry capture.
 //   • Method handlers: POST/PUT/PATCH/DELETE/OPTIONS return 405 Allow: GET.
@@ -107,11 +107,11 @@ function makeReq(fullUrl) {
   return { nextUrl: u };
 }
 
-test('GET /auth/callback — happy path: valid code → exchange → redirect to /account', async () => {
+test('GET /auth/callback — happy path: valid code → exchange → redirect to /history', async () => {
   const mod = await loadRoute({ exchangeResult: { error: null } });
   const res = await mod.GET(makeReq('https://stem-loops.com/auth/callback?code=abc123'));
   assert.equal(res.status, 307);
-  assert.equal(res.headers.get('location'), 'https://stem-loops.com/account');
+  assert.equal(res.headers.get('location'), 'https://stem-loops.com/history');
   assert.deepEqual(globalThis.__exchangeCalls, ['abc123']);
   assert.equal(globalThis.__sentryCaptures.length, 0);
 });
@@ -131,7 +131,7 @@ test('GET /auth/callback — honours a valid same-origin ?next', async () => {
   );
 });
 
-test('GET /auth/callback — open-redirect defense: external ?next → /account', async () => {
+test('GET /auth/callback — open-redirect defense: external ?next → /history', async () => {
   const mod = await loadRoute({ exchangeResult: { error: null } });
   for (const evil of [
     'https://evil.com',
@@ -148,7 +148,7 @@ test('GET /auth/callback — open-redirect defense: external ?next → /account'
     );
     assert.equal(res.status, 307, `evil=${evil}`);
     const loc = res.headers.get('location');
-    assert.equal(loc, 'https://stem-loops.com/account', `evil=${evil}`);
+    assert.equal(loc, 'https://stem-loops.com/history', `evil=${evil}`);
     assert.ok(!loc.includes('evil.com'), `location leaked evil host: ${loc}`);
   }
 });
@@ -247,14 +247,14 @@ test('signup link with a destination that has & and ? -> return_to is one encode
   assert.equal(u.searchParams.get('return_to'), next);
 });
 
-test('hostile next on a failed signup link -> return_to falls back to /account, never leaves the origin', async () => {
+test('hostile next on a failed signup link -> return_to falls back to /history, never leaves the origin', async () => {
   const mod = await loadRoute({ exchangeResult: { error: { message: 'x' } } });
   for (const evil of ['//evil.com', '/\\evil.com', '/\t/evil.com', '/\r/evil.com', 'https://evil.com', 'javascript:alert(1)']) {
     const res = await mod.GET(makeReq('https://stem-loops.com/auth/callback?type=signup&code=c1&next=' + encodeURIComponent(evil)));
     const u = new URL(loc(res));
     assert.equal(u.origin + u.pathname, LOGIN, JSON.stringify(evil));
     assert.equal(u.searchParams.get('error'), 'auth_signup_link_failed', JSON.stringify(evil));
-    assert.equal(u.searchParams.get('return_to'), '/account', JSON.stringify(evil));
+    assert.equal(u.searchParams.get('return_to'), '/history', JSON.stringify(evil));
   }
 });
 
@@ -263,7 +263,7 @@ test('duplicate next params: the first one wins and is sanitised', async () => {
   const ok = await mod.GET(makeReq('https://stem-loops.com/auth/callback?code=c&next=/pricing&next=//evil.com'));
   assert.equal(loc(ok), 'https://stem-loops.com/pricing');
   const bad = await mod.GET(makeReq('https://stem-loops.com/auth/callback?code=c&next=//evil.com&next=/pricing'));
-  assert.equal(loc(bad), 'https://stem-loops.com/account');
+  assert.equal(loc(bad), 'https://stem-loops.com/history');
 });
 
 test('a failed RECOVERY link is NOT told "your account was created": it keeps auth_callback_failed', async () => {

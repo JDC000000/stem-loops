@@ -11,6 +11,7 @@
 // #222 + a 2 px #fff edge; pills 22 px; every control >= 44 px.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Sheet } from '@/components/play/Sheet';
+import { StarterSongs } from '@/components/library/StarterSongs';
 import { noteStemRetention } from '@/lib/play/stem-cache';
 import {
   AUDIO_EXPIRED,
@@ -219,9 +220,9 @@ export function LibraryList({ songs, deps = browserLibraryDeps }: { songs: Liste
       </p>
 
       {shown.length === 0 && libraryEmpty ? (
-        <p style={{ color: 'var(--text-muted)' }} data-testid="library-empty">
-          No songs left in your library. <a href="/">Start a new song →</a>
-        </p>
+        <div data-testid="library-empty">
+          <StarterSongs lead="No songs left in your library." />
+        </div>
       ) : shown.length === 0 ? (
         <p style={{ color: 'var(--text-muted)' }} role="status" data-testid="library-no-match">
           No songs match “{query.trim()}”.

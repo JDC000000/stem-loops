@@ -809,6 +809,15 @@ jobs:
     # real ChordOverlay in real Chromium and measures every chip.
     # Source: packages/web-browser-gate/test/chord-chip-fit.test.mjs.
     #
+    # WHY THIS JOB IS NOT SHARDED BY FILE (s29a, measured on the v3/main CI logs). `node --test --test-shard=i/N`
+    # splits by FILE (Node 22 runner: sorted file list, file p goes to shard (p mod N) + 1). One file,
+    # test/chord-phone-view.test.mjs, is 127 sequential tests whose durations add up to 1115-1144 s (18.6-19.1 min)
+    # in runs 51169982592, 51154784389 and 51179944166; the whole test step took 18.7-19.3 min there, because the
+    # other ~34 files already run beside it (node --test runs files concurrently). So file shards would still wait
+    # ~19 min for that one file, on 3 runners instead of 1. Cutting this job needs chord-phone-view split into
+    # several files (or an in-file split), see the s29a notes. Note too: `pnpm ... test --test-shard=1/3` does NOT
+    # shard (Node ignores an option placed after the file list); the flag must come before test/*.test.mjs.
+    #
     # *** NOT YET A REQUIRED STATUS CHECK. *** The v3/main ruleset lists its
     # required contexts by name and only the repo owner can edit it. Until
     # "Chord chip fit (real Chromium)" is added there this job reports but blocks

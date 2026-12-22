@@ -1,8 +1,9 @@
 """Song titles for ``jobs.title`` (design v1.4, P5.1).
 
 ``jobs.title`` has existed since migration 001 and was never written, so the library and
-the player showed a YouTube URL (or a UUID) where a song name belongs. Two sources fill it,
-for NEW songs only -- nothing here backfills an old row:
+the player showed a YouTube URL (or a UUID) where a song name belongs. Two sources fill it
+for a new song (``title_lookup`` asks YouTube again when the first gave nothing, and names
+finished songs that never got a title):
 
   * a YouTube link: the ``title`` field of the yt-dlp metadata call the worker ALREADY makes
     for the duration reading (``ytdlp_client.probe_metadata``) -- same request, no extra

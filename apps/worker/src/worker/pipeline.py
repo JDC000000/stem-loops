@@ -85,6 +85,7 @@ from .storage.r2_uploader import (
     upload_stem,
 )
 from .tagger.bpm_key import detect_bpm_and_key
+from .title_lookup import lookup_title
 from .titles import upload_title
 
 DATABASE_URL = os.environ.get("DATABASE_URL", "")
@@ -1951,6 +1952,11 @@ async def _run_pipeline(job_id: str, gates: contextlib.AsyncExitStack | None = N
                     # trim). If a future change lets one through, this line is the only trace.
                     log_structured("WARN", "link_duration_unenforced_source", job_id=job_id)
                     audio_src = dl_result
+            if not title:
+                # 30B item 1: the metadata probe met a blocked exit, so the song has no name.
+                # Bounded (title_lookup: two short requests at most) and never raises.
+                title = (await asyncio.to_thread(lookup_title, url)).title
+                log_structured("INFO", "title_lookup", job_id=job_id, found=bool(title))
         # P5.1: name the song now, so the library and the job page show it while it processes.
         await asyncio.to_thread(_record_title, job_id, title)
         # `trim` is None for an untouched track (detail stays NULL, as before), else

@@ -534,13 +534,20 @@ export const partName = (i: number) => `Part ${i + 1}`;
 export const SECTION_NAME_MIN_CONFIDENCE = 0.6;
 export const EDGE_SECTION_NAME_MIN_CONFIDENCE = 0.8;
 
-/** The worker's labels (003_loops CHECK) and how each is shown. Anything else is never shown. */
+/**
+ * The worker's labels and how each is shown. Anything else is never shown. The first five are
+ * also the loop rows' labels (003_loops CHECK); the rest come only from detected song parts
+ * (lib/song-parts.ts).
+ */
 const SECTION_LABEL_NAMES: ReadonlyMap<string, string> = new Map([
   ['intro', 'Intro'],
   ['verse', 'Verse'],
   ['chorus', 'Chorus'],
   ['bridge', 'Bridge'],
   ['outro', 'Outro'],
+  ['solo', 'Solo'],
+  ['breakdown', 'Breakdown'],
+  ['instrumental', 'Instrumental'],
 ]);
 
 /** "Chorus" when the region's label is scored at or above its bar (see above), else null. */

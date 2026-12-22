@@ -457,3 +457,17 @@ def test_the_pipeline_hands_song_parts_the_loops_and_tempo(monkeypatch):
     monkeypatch.setattr(pipeline, "song_parts", lambda *a: got.append(a[2:]))
     asyncio.run(pipeline._run_pipeline("11111111-2222-4333-8444-555555555555"))
     assert got == [([loop], 120.0)]
+
+
+def test_silence_joined_to_an_ending_does_not_make_it_silent():
+    found = [_part(0, 48, verse=0.9), _part(48, 64, end=0.5, outro=0.4), _part(64, 130, end=0.9)]
+    out = _shown(found, music_sec=64)
+    assert [(p["start_sec"], p["end_sec"], p["label"]) for p in out] == [
+        (0, 48, "verse"),
+        (48, 130, "outro"),
+    ]
+
+
+def test_only_a_part_the_model_calls_the_end_can_be_silent():
+    found = [_part(0, 48, verse=0.9), _part(48, 64, outro=0.9)]
+    assert [p["label"] for p in _shown(found, music_sec=48)] == ["verse", "outro"]

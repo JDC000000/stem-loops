@@ -137,3 +137,38 @@ def test_a_leads_usual_level_is_measured_only_where_it_plays():
 def test_silence_is_25_db_under_the_loud_passages(drop_db, silent):
     power = {"other": np.array([1.0] * 20 + [10 ** (drop_db / 10)] * 20)}
     assert stem_check.is_silent(power, 10, 20) is silent
+
+
+def test_silence_is_judged_on_all_the_stems_together():
+    power = {n: np.array([1.0] * 20 + [0.0] * 20) for n in STEMS}
+    power["guitar"][20:] = 0.01  # 28 dB under the six together, 20 dB under any one
+    assert stem_check.is_silent(power, 10, 20)
+    power["guitar"][20:] = 1.0
+    assert not stem_check.is_silent(power, 10, 20)
+
+
+def test_one_loud_click_does_not_make_the_rest_silent():
+    power = {"other": np.array([1000.0] + [1.0] * 19 + [0.1] * 20)}
+    assert not stem_check.is_silent(power, 10, 20)
+
+
+@pytest.mark.parametrize(("heard", "silent"), [(4, True), (5, False)])
+def test_a_part_heard_in_a_fifth_of_it_is_still_silent(heard, silent):
+    power = {"other": np.array([1.0] * (20 + heard) + [0.0] * (20 - heard))}
+    assert stem_check.is_silent(power, 10, 20) is silent
+
+
+def test_silence_is_judged_on_the_whole_mix_and_a_fifth_of_the_part():
+    quiet = 10**-2.2  # 22 dB under the usual loud level
+    # One loud click does not set the level the part is measured against.
+    click = {"other": np.array([1.0] * 39 + [100.0] + [quiet] * 20)}
+    assert stem_check.is_silent(click, 20, 30) is False
+    # One stem alone at -20 dB is 27 dB under five stems playing together.
+    full = {n: np.array([1.0] * 20 + [0.0] * 20) for n in ("drums", "bass", "other", "vocals")}
+    full["guitar"] = np.array([1.0] * 20 + [0.01] * 20)
+    assert stem_check.is_silent(full, 10, 20) is True
+    # Music in a fifth of the part is still silence; in a quarter of it, it is a part.
+    fifth = {"other": np.array([1.0] * 22 + [0.0] * 8)}
+    assert stem_check.is_silent(fifth, 10, 15) is True
+    quarter = {"other": np.array([1.0] * 23 + [0.0] * 9)}
+    assert stem_check.is_silent(quarter, 10, 16) is False

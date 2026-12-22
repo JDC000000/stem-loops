@@ -74,9 +74,11 @@ def trim_edges(parts: list[model.Part], stems: Mapping[str, np.ndarray]) -> list
     The model calls that silence "end", but sometimes a quiet ending too, so the stems decide.
     """
     power = window_power(stems, model.SAMPLE_RATE)
+    own_ends = [part.end_sec for part in parts]  # before any joined silence
     while len(parts) > 1:
         last = parts[-1]
-        silent = last.label == "end" and is_silent(power, last.start_sec, last.end_sec)
+        own_end = own_ends[len(parts) - 1]
+        silent = last.label == "end" and is_silent(power, last.start_sec, own_end)
         if not silent and last.end_sec - last.start_sec >= MIN_EDGE_PART_SEC:
             break
         parts = [*parts[:-2], replace(parts[-2], end_sec=last.end_sec)]

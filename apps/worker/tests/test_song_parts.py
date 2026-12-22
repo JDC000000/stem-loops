@@ -62,6 +62,18 @@ def test_decode_cuts_at_boundaries_and_names_by_mean_probability():
     ]
 
 
+def test_the_stronger_of_two_boundaries_within_12_s_wins():
+    i = np.arange(6000)
+    section = np.maximum(3.0 - 0.01 * abs(i - 3000), 2.0 - 0.01 * abs(i - 3800))
+    got = model.decode_parts(section, np.zeros((6000, 10)))
+    assert [p.start_sec for p in got] == [0, 30]
+
+
+def test_a_flat_boundary_curve_is_not_cut():
+    got = model.decode_parts(np.zeros(6000), np.zeros((6000, 10)))
+    assert not [p for p in got if 13 < p.start_sec < 47]
+
+
 def test_six_stems_become_the_models_four_inputs(monkeypatch):
     seen = []
     monkeypatch.setattr(model, "log_spectrogram", lambda y: seen.append(y.copy()) or y)
@@ -111,6 +123,12 @@ def test_a_part_under_half_a_bar_joins_the_one_before():
     assert [(p["start_sec"], p["end_sec"]) for p in out] == [(0, 10), (10, 30)]
 
 
+def test_a_last_part_moved_past_the_end_is_dropped():
+    bars = np.array([0, 10, 20, 31.0])
+    out = parts.to_payload([_part(0, 26, verse=1), _part(26, 30, outro=1)], bars)
+    assert [(p["start_sec"], p["end_sec"], p["label"]) for p in out] == [(0, 30, "verse")]
+
+
 def test_silence_before_the_music_is_not_a_part():
     sliver = [_part(0, 0.4, chorus=0.3), _part(0.4, 16, intro=0.9), _part(16, 30, verse=1)]
     out = parts.to_payload(sliver, np.array([]))
@@ -129,6 +147,16 @@ def test_missing_or_broken_weights_never_raise(monkeypatch, folds):
     monkeypatch.setattr(parts, "load_folds", lambda: folds)
     monkeypatch.setattr(parts, "_load_stems", lambda _: {"drums": np.zeros(44100, np.float32)})
     assert parts.song_parts("j", {}, [], 120) is None
+
+
+def test_the_names_are_checked_against_the_stems(monkeypatch):
+    monkeypatch.setenv("SONG_PARTS", "1")
+    monkeypatch.setattr(parts, "load_folds", lambda: [{}])
+    monkeypatch.setattr(parts, "_load_stems", lambda _: "stems")
+    monkeypatch.setattr(parts.model, "detect_parts", lambda *_: [_part(0, 30, verse=0.9)])
+    monkeypatch.setattr(parts, "check_names", lambda payload, stems: [*payload, stems])
+    verse = {"start_sec": 0, "end_sec": 30, "label": "verse", "confidence": 0.9}
+    assert parts.song_parts("j", {}, [], None) == [verse, "stems"]
 
 
 @pytest.mark.parametrize("on", [True, False])
@@ -151,3 +179,18 @@ def test_the_pipeline_stores_parts_on_the_extracting_row_only_when_on(monkeypatc
     row = [d for s, p, d in seen["events"] if (s, p) == ("extracting", "completed")]
     assert row == [{"song_parts": named} if on else None]
     assert seen["status"][-1] == "done"
+
+
+def test_parts_keep_the_other_notes_on_the_row(monkeypatch):
+    import asyncio
+
+    from worker import pipeline
+
+    from .test_beatless_finishes_done import _drive
+
+    seen = _drive(monkeypatch, lambda *a, **k: ([], {"bpm": None, "musical_key": None}, {}, {}))
+    monkeypatch.setattr(pipeline, "song_parts_enabled", lambda: True)
+    monkeypatch.setattr(pipeline, "song_parts", lambda *a: ["part"])
+    asyncio.run(pipeline._run_pipeline("11111111-2222-4333-8444-555555555555"))
+    row = [d for s, p, d in seen["events"] if (s, p) == ("extracting", "completed")]
+    assert row == [{"loops": 0, "reason": "no_reliable_beat", "song_parts": ["part"]}]

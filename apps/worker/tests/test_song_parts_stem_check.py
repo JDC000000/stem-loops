@@ -35,6 +35,12 @@ def test_a_sung_part_keeps_its_name_and_score():
         assert checked_name(label, 0.9, sound) == (label, 0.9)
 
 
+@pytest.mark.parametrize(("sung", "label"), [(0.1, "instrumental"), (0.2, "verse")])
+def test_a_few_words_do_not_make_a_part_sung(sung, label):
+    sound = stem_check.PartSound(sung, has_vocals=True, drop_db=0, rhythm=0.5, lead=None)
+    assert checked_name("verse", 0.9, sound)[0] == label
+
+
 @pytest.mark.parametrize("stem", ["guitar", "keys"])
 def test_a_guitar_or_piano_lead_with_no_vocals_is_a_solo(stem):
     sound = _sound({**FULL, "vocals": 0, stem: 0.4})

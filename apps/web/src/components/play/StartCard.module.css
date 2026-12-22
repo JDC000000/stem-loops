@@ -92,7 +92,10 @@
   line-height: 1.35;
   color: var(--text-primary);
 }
-.pending + .quiet { flex: 0 0 auto; }
+.pending ~ .quiet { flex: 0 0 auto; }
+.count { font-size: 14px; color: var(--text-secondary); white-space: nowrap; font-variant-numeric: tabular-nums; }
+/* The load, along the card's top edge: no layout height. */
+.bar { position: absolute; top: 0; left: 0; height: 3px; background: var(--text-primary); }
 .close {
   position: absolute;
   top: 0;

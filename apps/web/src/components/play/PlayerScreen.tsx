@@ -575,6 +575,8 @@ export function PlayerScreen(props: ScreenProps) {
   // A tap that came before the song was ready. `armed`: the song is ready and this screen has
   // rendered once with it, so `snapshot.stems` is the mix the Mixer has already restored.
   const [pendingStart, setPendingStart] = useState<{ jobId: string; part: Part | null; armed: boolean } | null>(null);
+  // The song became ready while nobody was looking, so it did not start: the card says so.
+  const [startMissed, setStartMissed] = useState(false);
   // `jobId` is not a dependency: on a song change the old song's "playing" must not count for the new one.
   useEffect(() => {
     if (playingNow || counting) setStarted(true);
@@ -582,6 +584,7 @@ export function PlayerScreen(props: ScreenProps) {
   useEffect(() => {
     setStarted(false);
     setStartClosed(false);
+    setStartMissed(false);
   }, [jobId]);
   const startShown = showStartCard({
     phaseKind,
@@ -595,7 +598,8 @@ export function PlayerScreen(props: ScreenProps) {
     mixOpen,
   });
   const beginStart = (p: Part | null) => {
-    if (p) applyOps(presetOps('mine', p, snapshot.stems));
+    // The whole song means every part: a mix remembered from earlier in this tab is put back first.
+    applyOps(p ? presetOps('mine', p, snapshot.stems) : resetOps(snapshot.stems));
     counted(null, onPlay, p !== null);
   };
   // Set by a tap in the card: once the card is gone, focus goes to Play (never when nobody tapped).
@@ -628,7 +632,9 @@ export function PlayerScreen(props: ScreenProps) {
       return;
     }
     // Nobody is looking, or their part is not in this song: back to the card, ready to tap.
-    if (globalThis.document?.hidden || presetBlocked('mine', pendingStart.part, snapshot.stems)) {
+    const blocked = presetBlocked('mine', pendingStart.part, snapshot.stems) !== null;
+    if (globalThis.document?.hidden || blocked) {
+      setStartMissed(!blocked);
       dropStart();
       return;
     }
@@ -1032,6 +1038,9 @@ export function PlayerScreen(props: ScreenProps) {
           pending={pendingStart}
           stems={playable ? snapshot.stems : null}
           canCount={bpmNum !== null}
+          progress={phase.kind === 'loading' ? loadingProgress(phase) : null}
+          missing={notice ? (noticeParts(notice)?.[0] ?? null) : null}
+          missed={startMissed}
           areaRef={chordsRef}
           onStart={onStart}
           onCancel={() => {

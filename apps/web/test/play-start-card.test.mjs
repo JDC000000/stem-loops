@@ -220,7 +220,7 @@ test('a forced count cancels like any other: Play during it stops it and does no
   });
 });
 
-test('"Play the whole song" leaves the mix alone and follows the count-in setting', async () => {
+test('"Play the whole song" plays every part and follows the count-in setting', async () => {
   await scene({}, async (t) => {
     await t.finish();
     await t.tap('start-whole');
@@ -234,6 +234,68 @@ test('"Play the whole song" leaves the mix alone and follows the count-in settin
     await t.tap('start-whole');
     assert.equal(t.beat(), '4');
     assert.equal(globalThis.localStorage.getItem(COUNT_IN_KEY), '1');
+  });
+});
+
+test('"Play the whole song" unmutes a part muted earlier in this session', async () => {
+  await scene({ part: 'guitar' }, async (t) => {
+    const mod = await import(graph.url('components/play/Mixer.tsx'));
+    globalThis.sessionStorage.setItem(mod.mixerMemoryKey('job-a'), JSON.stringify({ guitar: { gain: 1, muted: true, soloed: false } }));
+    await t.finish();
+    assert.deepEqual(t.muted(), ['guitar'], 'the test did not restore the remembered mix');
+    await t.tap('start-whole');
+    assert.deepEqual(t.muted(), []);
+    assert.equal(t.status(), 'playing');
+  });
+});
+
+test('a ready song is primed the old way (play then pause), never by engine.prime()', async () => {
+  await scene({}, async (t) => {
+    await t.finish();
+    t.rig.calls.length = 0;
+    await t.tap('start-part-guitar');
+    assert.deepEqual(t.rig.calls.filter((c) => /^(engine|element)/.test(c)), ['element.play', 'engine.play', 'engine.pause', 'element.pause', 'element.play']);
+  });
+});
+
+test('a tap during the decode (engine status "loading") primes the engine and never plays', async () => {
+  await scene({}, async (t) => {
+    await t.progress(6);
+    const real = t.rig.engine.getSnapshot;
+    const decoding = { ...real(), status: 'loading' };
+    t.rig.engine.getSnapshot = () => decoding;
+    t.rig.calls.length = 0;
+    await t.tap('start-part-guitar');
+    assert.deepEqual(t.rig.calls, ['click ctx', 'engine.prime', 'element.play']);
+    t.rig.engine.getSnapshot = real;
+  });
+});
+
+test('the click context is opened in the tap only when a count will follow', async () => {
+  for (const [o, id, want] of [
+    [{ bpm: null, countIn: true }, 'start-whole', 0],
+    [{ bpm: null }, 'start-part-guitar', 0],
+    [{ countIn: true }, 'start-whole', 1],
+    [{}, 'start-part-guitar', 1],
+  ])
+    await scene(o, async (t) => {
+      await t.progress();
+      t.rig.calls.length = 0;
+      await t.tap(id);
+      assert.equal(t.rig.calls.filter((c) => c === 'click ctx').length, want, `${JSON.stringify(o)} ${id}`);
+    });
+});
+
+test('the card shows what it covers: the load and the missing parts', async () => {
+  await scene({ missing: ['keys', 'other'] }, async (t) => {
+    await t.progress(3);
+    assert.equal(t.q('start-progress').style.width, '50%');
+    await t.tap('start-part-guitar');
+    assert.match(t.q('start-card').textContent, /\(3 of 6\)/);
+    await t.tap('start-cancel');
+    await t.finish();
+    assert.equal(t.q('start-progress'), null);
+    assert.match(t.q('start-card').textContent, /Keys and Other are not available for this song\./);
   });
 });
 
@@ -333,6 +395,7 @@ test('a hidden tab when the song becomes ready: no start, the card waits for a t
     assert.equal(t.status(), 'ready');
     assert.deepEqual(t.rig.calls, ['element.pause'], 'nothing played or muted; the element is stopped');
     assert.equal(t.q('start-part-guitar').textContent, 'Play without guitar');
+    assert.match(t.q('start-card').textContent, /The song is ready\. Tap to start\./);
     await t.tap('start-part-guitar');
     assert.equal(t.beat(), '4');
   });
@@ -371,6 +434,7 @@ test('a load error drops the waiting start: "Try again" loads the song and does 
     await t.fail();
     assert.equal(t.q('start-card'), null);
     assert.ok(t.rig.calls.includes('element.pause'), 'un-primed');
+    assert.equal(t.focus(), 'player-retry');
     await t.tap('player-retry');
     await t.finish();
     assert.equal(t.status(), 'ready');

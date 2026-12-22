@@ -173,6 +173,8 @@ for (const vp of SIZES) {
     const { ctx, page, errors, show } = await open(browser, built, vp);
     try {
       const a = await check(page, `${tag}-loading`, { transport: false });
+      const bar = await page.$eval('[data-testid="start-progress"]', (e) => e.getBoundingClientRect().width);
+      assert.ok(bar > 10, 'the load is not shown on the card that covers its notice');
       await show({ kind: 'ready' }, ready());
       const b = await check(page, `${tag}-ready`, { transport: true });
       assert.deepEqual(b.box, a.box, 'the card moved when the transport appeared');

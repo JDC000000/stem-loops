@@ -9,6 +9,7 @@
 
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import { PARTS, type Part, partLabel, presetBlocked } from '@/lib/play/presets';
+import type { StemProgress } from '@/lib/play/loading-notice';
 import type { StemState, TransportStatus } from '@/lib/play/types';
 import styles from './StartCard.module.css';
 
@@ -19,6 +20,8 @@ export const START_TEXT = 'Pick your part. We mute it, count you in, and the ban
 export const START_TEXT_NO_COUNT = 'Pick your part. We mute it and the band plays.';
 export const START_WHOLE = 'Play the whole song';
 export const START_CHANGE = 'Change instrument';
+/** A waiting start that did not happen because the page was not on screen. */
+export const START_MISSED = 'The song is ready. Tap to start.';
 export const START_CLOSE = 'Close and show the chords';
 export const withoutLabel = (p: Part): string => `Play without ${partLabel(p).toLowerCase()}`;
 export const pendingText = (p: Part | null): string =>
@@ -53,6 +56,11 @@ export interface StartCardProps {
   /** The stems once loaded; null while loading, when nothing is known to be missing. */
   readonly stems: readonly StemState[] | null;
   readonly canCount: boolean;
+  /** The load, while there is one. The card covers the notice bar on a phone, so it shows both of these. */
+  readonly progress: StemProgress | null;
+  /** "Keys and Other are not available for this song.", when stems are missing. */
+  readonly missing: string | null;
+  readonly missed: boolean;
   /** The chord area: the card is never taller than it, so it cannot reach the pills or the transport. */
   readonly areaRef: RefObject<HTMLElement | null>;
   readonly onStart: (part: Part | null) => void;
@@ -60,7 +68,7 @@ export interface StartCardProps {
   readonly onClose: () => void;
 }
 
-export function StartCard({ part, pending, stems, canCount, areaRef, onStart, onCancel, onClose }: StartCardProps) {
+export function StartCard({ part, pending, stems, canCount, progress, missing, missed, areaRef, onStart, onCancel, onClose }: StartCardProps) {
   const [changing, setChanging] = useState(false);
   const cardRef = useRef<HTMLElement | null>(null);
   const mode = pending ? 'pending' : part && !changing ? 'again' : 'pick';
@@ -115,7 +123,7 @@ export function StartCard({ part, pending, stems, canCount, areaRef, onStart, on
       type="button"
       className={className}
       aria-disabled={blocked(p) ? true : undefined}
-      aria-describedby={blocked(p) ? `start-why-${p}` : undefined}
+      aria-describedby={blocked(p) ? (missing ? 'start-missing' : `start-why-${p}`) : undefined}
       onClick={start(p)}
       data-start-focus={first ? '' : undefined}
       data-testid={`start-part-${p}`}
@@ -124,7 +132,8 @@ export function StartCard({ part, pending, stems, canCount, areaRef, onStart, on
     </button>
   );
   const shownParts: readonly Part[] = mode === 'again' && part ? [part] : PARTS;
-  const reasons = mode === 'pending' ? [] : shownParts.filter((p) => blocked(p));
+  const reasons = missing || mode === 'pending' ? [] : shownParts.filter((p) => blocked(p));
+  const text = missed ? START_MISSED : mode === 'pick' ? (canCount ? START_TEXT : START_TEXT_NO_COUNT) : null;
 
   return (
     <div className={styles.anchor}>
@@ -136,11 +145,20 @@ export function StartCard({ part, pending, stems, canCount, areaRef, onStart, on
         data-testid="start-card"
         data-mode={mode}
       >
+        {/* Drawn only: the notice bar under the card already tells assistive tech. */}
+        {progress ? (
+          <span className={styles.bar} aria-hidden="true" data-testid="start-progress" style={{ width: `${(progress.loaded / progress.total) * 100}%` }} />
+        ) : null}
         {mode === 'pending' ? (
           <div className={styles.row}>
             <p className={styles.pending} id="start-pending" tabIndex={-1} data-start-focus="" data-testid="start-pending">
               {pendingText(pending?.part ?? null)}
             </p>
+            {progress ? (
+              <span className={styles.count} aria-hidden="true">
+                {progress.text}
+              </span>
+            ) : null}
             <button type="button" className={styles.quiet} onClick={act(onCancel)} data-testid="start-cancel">
               Cancel
             </button>
@@ -150,12 +168,17 @@ export function StartCard({ part, pending, stems, canCount, areaRef, onStart, on
             <h2 className={styles.title} id="start-title">
               {mode === 'again' ? START_TITLE_AGAIN : START_TITLE}
             </h2>
-            {mode === 'pick' ? <p className={styles.text}>{canCount ? START_TEXT : START_TEXT_NO_COUNT}</p> : null}
+            {text ? <p className={styles.text}>{text}</p> : null}
             <div className={styles.row} role={mode === 'pick' ? 'group' : undefined} aria-labelledby={mode === 'pick' ? 'start-title' : undefined}>
               {mode === 'again' && part
                 ? partButton(part, withoutLabel(part), `${styles.part} ${styles.main}`, true)
                 : PARTS.map((p, i) => partButton(p, partLabel(p), styles.part, i === 0))}
             </div>
+            {missing ? (
+              <p className={styles.why} id="start-missing">
+                {missing}
+              </p>
+            ) : null}
             {reasons.length > 0 ? (
               <p className={styles.why}>
                 {reasons.map((p, i) => (

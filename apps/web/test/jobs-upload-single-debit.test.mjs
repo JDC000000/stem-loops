@@ -504,6 +504,33 @@ for (const plan of ['pro', 'studio']) {
   });
 }
 
+// The /pricing line on the Pro and Studio cards (PAID_UPLOADS_BULLET, lib/pricing-copy.ts), word
+// for word against the ledger: an upload needs no credit (it is served with none held, and spends
+// none that are) and counts as one monthly song, whichever side of BILLING_ENFORCED we are on.
+for (const plan of ['pro', 'studio']) {
+  for (const billing of [false, true]) {
+    for (const credits of [0, 1, 3, 25]) {
+      for (const jobsUsed of [0, 7, 48]) {
+        test(`pricing line: ${plan} upload, billing ${billing ? 'on' : 'off'}, ${credits} credits held, ${jobsUsed} used: no credit spent, one monthly song`, async () => {
+          seed({ plan, credits, jobsUsed, billing });
+          const [r] = await run(1);
+          assert.equal(r.status, 201, JSON.stringify(r.body));
+          assert.deepEqual(ledger(), { credits, jobs_used: jobsUsed + 1, jobs: 1 });
+          assert.deepEqual(f().consumption, []);
+        });
+      }
+    }
+    test(`pricing line: ${plan} at its monthly limit, billing ${billing ? 'on' : 'off'}, 3 credits held: refused, no credit spent`, async () => {
+      seed({ plan, credits: 3, jobsUsed: PLANS[plan].monthly_job_quota, billing });
+      const [r] = await run(1);
+      assert.equal(r.status, 402);
+      assert.equal(r.body.error_code, 'ENTITLEMENT_UNAVAILABLE');
+      assert.deepEqual(ledger(), { credits: 3, jobs_used: PLANS[plan].monthly_job_quota, jobs: 0 });
+      assert.deepEqual(f().consumption, []);
+    });
+  }
+}
+
 // ---------------------------------------------------------------------------
 // 3. The boundary: credits run out mid-month.
 // ---------------------------------------------------------------------------

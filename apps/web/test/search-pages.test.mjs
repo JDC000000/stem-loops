@@ -133,8 +133,9 @@ test('every branch of the copy: links FAQ on and off, chords on and off, all fre
   }
 });
 
-test('linked from nowhere, rendered: the home page, /help, /privacy and /terms emit no link to these pages', async () => {
+test('linked from nowhere, rendered: the home page, /help, /privacy and /terms (and the shared header and footer) emit no link to these pages', async () => {
   for (const f of ['app/(landing)/page.tsx', 'app/(landing)/help/page.tsx', 'app/(landing)/privacy/page.tsx', 'app/(landing)/terms/page.tsx']) {
+    // (/pricing is an async server component that reads the DB: the helper cannot render it; the header and footer it shares are covered here.)
     const r = await renderPage(f);
     assert.doesNotMatch(r.html, /href="(?:https?:\/\/[^"]*)?\/(?:compare|practice)\//, f);
   }
@@ -143,6 +144,11 @@ test('linked from nowhere, rendered: the home page, /help, /privacy and /terms e
 test('competitor columns are pinned to what 29G checked on the listings (December 2026): any edit needs a recheck', async () => {
   const mod = await import(compile(['components/search/SearchPage.tsx'])[0]);
   const col = (k) => mod.searchPageContent(k, { chords: true, links: true }).table.rows.map((r) => `${r[0]}: ${r[2]}`);
+  // Our own column too: each cell was checked against the player (PartPills tap cycle, Speed Beta).
+  const ours = (k) => mod.searchPageContent(k, { chords: true, links: true }).table.rows.map((r) => `${r[0]}: ${r[1]}`);
+  assert.deepEqual(ours('moises'), ['Made for: Practicing one song at a time', 'Chords in time: Yes, with the next chord shown', 'Loop a section: Hold a section to loop it', 'Turn your instrument down: Tap it: quieter, tap again: muted']);
+  assert.deepEqual(ours('chordify'), ['Chords in time: Yes', 'Mute guitar, keep the band: Yes', 'Slow down, same pitch: Yes, 90% or 75% (Beta)', 'Loop the tricky section: Yes']);
+  for (const k of ['moises', 'chordify', 'bass']) assert.doesNotMatch(JSON.stringify(mod.searchPageContent(k, { chords: true, links: true })), /in a minute|instantly|seconds/i, `${k}: no speed promise (/help: "usually a few minutes")`);
   assert.deepEqual(col('moises'), [
     'Made for: Musicians, producers and teachers',
     'Chords in time: Yes, chord detection',

@@ -69,8 +69,8 @@ export function searchPageContent(key: SearchPageKey, { chords = chordsLineShown
     return {
       h1: 'stem-loops vs Moises: which is better for practicing a song?',
       lead: chords
-        ? 'Moises is a full music toolkit. stem-loops does one job: it helps you practice a song, with the chords in time, the hard part on loop and your part muted.'
-        : 'Moises is a full music toolkit. stem-loops does one job: it helps you practice a song, with the hard part on loop and your part muted.',
+        ? 'Moises is a full music toolkit. stem-loops does one job: it helps you practice a song, with the chords in time, the hard section on loop and your instrument muted.'
+        : 'Moises is a full music toolkit. stem-loops does one job: it helps you practice a song, with the hard section on loop and your instrument muted.',
       table: {
         rival: 'moises',
         rows: [
@@ -83,8 +83,8 @@ export function searchPageContent(key: SearchPageKey, { chords = chordsLineShown
       whoFor: [
         'you want a full toolkit: more instruments split out, key changes and studio-style tools, across many songs and projects.',
         chords
-          ? 'you want to open a song and start playing in a minute: the chords in time, the section you keep fumbling on loop, your instrument turned down.'
-          : 'you want to open a song and start playing in a minute: the section you keep fumbling on loop, your instrument turned down.',
+          ? 'you want to go straight to playing: the chords in time, the section you keep fumbling on loop, your instrument turned down.'
+          : 'you want to go straight to playing: the section you keep fumbling on loop, your instrument turned down.',
       ],
       steps: { heading: 'How it works', items: ['Add a song.', 'Turn your instrument down.', 'Hold the hard section to loop it.'] },
       faq: sharedFaq(chords, links),

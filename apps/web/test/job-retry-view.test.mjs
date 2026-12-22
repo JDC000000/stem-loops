@@ -280,7 +280,7 @@ test('#896: the failed alert holds no retry action, pending line, cost or note, 
 });
 
 // ── 30B item 3: the box offers what THIS account can do (GET options) ───────────────────────
-const OPT = { upload_helps: true, upload: 'none', credits: 0, links: 'ok', resets_at: null, paid: false, can_buy: true };
+const OPT = { upload_helps: true, upload: 'none', credits: 0, needs_credit: true, links: 'ok', resets_at: null, paid: false, can_buy: true };
 const withOptions = (o, action = 'none') => {
   const info = action === 'eligible' ? { action, retries_left: 2, charge: 'free' } : { action };
   return failedBox(decode(render(LINK_FAILED, { ...info, options: { ...OPT, ...o } })));
@@ -295,14 +295,15 @@ test('options: what each account is offered, in order, with one primary, and wha
   for (const [name, o, wantLinks, wantNote] of [
     ['Free, no credits', {}, [ANOTHER(true), PLANS('See credits and Pro')], 'Uploading the file costs 1 credit, and you have none. See credits and Pro'],
     ['Free, checkout off', { can_buy: false }, [ANOTHER(true)], 'Uploading the file costs 1 credit, and you have none.'],
-    ['Free, 1 credit', { upload: 'credit', credits: 1 }, [[UP, '/#tool', true], ANOTHER(false)], 'An upload uses your 1 credit.'],
-    ['Free, 10 credits, out of songs', { upload: 'credit', credits: 10, links: 'used_up' }, [[UP, '/#tool', true], PLANS('See Pro')], "You've used all your songs for this month. An upload uses 1 of your 10 credits. See Pro"],
-    ['Pro', { upload: 'plan', paid: true }, [[UP, '/#tool', true], ANOTHER(false)], 'An upload counts as 1 of your monthly songs.'],
-    ['Pro, out of songs', { paid: true, links: 'used_up' }, [['Go to your songs', '/history', true]], "You've used all your songs for this month."],
+    ['Free, 1 credit', { upload: 'credit', needs_credit: false, credits: 1 }, [[UP, '/#tool', true], ANOTHER(false)], 'An upload uses your 1 credit.'],
+    ['Free, 10 credits, out of songs', { upload: 'credit', needs_credit: false, credits: 10, links: 'used_up' }, [[UP, '/#tool', true], PLANS('See Pro')], "You've used all your songs for this month. An upload uses 1 of your 10 credits. See Pro"],
+    ['Pro', { upload: 'plan', needs_credit: false, paid: true }, [[UP, '/#tool', true], ANOTHER(false)], 'An upload counts as 1 of your monthly songs.'],
+    ['Pro, out of songs', { paid: true, needs_credit: false, links: 'used_up' }, [['Go to your songs', '/history', true]], "You've used all your songs for this month."],
     ['Free, nothing left', { links: 'used_up' }, [['Go to your songs', '/history', true], PLANS('See credits and Pro')], "You've used all your songs for this month. Uploading the file costs 1 credit, and you have none. See credits and Pro"],
+    ['Free, billing off, nothing left', { needs_credit: false, links: 'used_up', can_buy: false }, [['Go to your songs', '/history', true]], "You've used all your songs for this month."],
     ['links off, no credits', { links: 'off' }, [['Go to your songs', '/history', true], PLANS('See credits and Pro')], 'Uploading the file costs 1 credit, and you have none. See credits and Pro'],
     ['a live stream or a bad link', { upload_helps: false }, [ANOTHER(true)], ''],
-    ['an upload would not help, credits held', { upload_helps: false, upload: 'credit', credits: 3 }, [ANOTHER(true)], ''],
+    ['an upload would not help, credits held', { upload_helps: false, needs_credit: false, upload: 'credit', credits: 3 }, [ANOTHER(true)], ''],
     ['an upload would not help, out of songs', { upload_helps: false, links: 'used_up' }, [['Go to your songs', '/history', true], PLANS('See Pro')], "You've used all your songs for this month. See Pro"],
   ]) {
     const html = withOptions(o);
@@ -314,7 +315,7 @@ test('options: what each account is offered, in order, with one primary, and wha
 });
 
 test('options with a retry: the retry is the one primary, the upload is "instead"', () => {
-  const html = withOptions({ upload: 'credit', credits: 2 }, 'eligible');
+  const html = withOptions({ upload: 'credit', needs_credit: false, credits: 2 }, 'eligible');
   assert.ok(button(html));
   assert.equal(primaryCount(html), 1);
   assert.deepEqual(links(html), [['Upload the file instead', '/#tool', false], ['Try another link', '/#tool', false]]);

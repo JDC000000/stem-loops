@@ -943,7 +943,7 @@ test('GET says free for an expired trial, and refuses (no button) for a used-up 
 // ── What else the owner can do (30B item 3): GET's `options` ─────────────────────────────────
 
 test('GET options: this account, read fresh; a failed read keeps the retry facts and is reported', withYoutube(async () => {
-  const w = W0({ restore: RESTORED, parent: { error_code: 'DOWNLOAD_BLOCKED' } });
+  const w = W0({ parent: { error_code: 'DOWNLOAD_BLOCKED' } });
   w.deps.getEntitlementSnapshot = async (uid) => {
     w.st.log.push('snapshot:' + uid);
     return { plan_code: 'free', jobs_used: 5, jobs_quota: 5, period_end: '2999-01-01T00:00:00.000Z', credits_remaining: 2 };
@@ -951,7 +951,7 @@ test('GET options: this account, read fresh; a failed read keeps the retry facts
   const r = await get(w);
   assert.equal(r.body.action, 'eligible');
   assert.deepEqual(r.body.options, {
-    upload_helps: true, upload: 'credit', credits: 2, links: 'used_up', resets_at: '2999-01-01T00:00:00.000Z', paid: false, can_buy: false,
+    upload_helps: true, upload: 'credit', credits: 2, needs_credit: false, links: 'used_up', resets_at: '2999-01-01T00:00:00.000Z', paid: false, can_buy: false,
   });
   assert.deepEqual(w.st.log.filter((l) => /^(invalidate|snapshot):/.test(l)), [`invalidate:${USER}`, `snapshot:${USER}`], 'the 30 s cache is dropped first');
 
@@ -988,26 +988,98 @@ test('GET options: only for a failed LINK song', withYoutube(async () => {
   }
 }));
 
-test('a song failed because links are switched off has no retry, on GET and on POST', withYoutube(async () => {
-  for (const m of ['YouTube links are paused right now. Upload the audio file instead.', "YouTube links aren't available right now. Upload the audio file instead. This didn't count toward your monthly songs."]) {
-    const w = W0({ restore: RESTORED, parent: { error_code: 'INTERNAL_ERROR', error_message_user: m } });
-    const r = await get(w);
-    assert.equal(r.body.action, 'none', m);
-    assert.equal(r.body.options.links, 'off');
-    assert.equal(r.body.options.upload_helps, true);
-    const p = await post(w);
-    assert.equal(p.status, 409);
-    assert.equal(w.st.jobs.size, 1, 'nothing started');
+const PAUSED = 'YouTube links are paused right now. Upload the audio file instead.';
+async function expectLinksOff(w, label) {
+  const r = await get(w);
+  assert.equal(r.body.action, 'none', label);
+  for (const k of ['charge', 'retries_left', 'retry_after_s']) assert.equal(k in r.body, false, `${label} ${k}`);
+  assert.equal(r.body.options.links, 'off', label);
+  assert.equal(r.body.options.upload_helps, true, label);
+  const p = await post(w);
+  assert.deepEqual([p.status, p.body.message], [403, PAUSED], label);
+  assert.equal(w.st.jobs.size, 1, 'nothing started');
+}
+
+test('links switched off in this app: no retry and no other link, whatever the song failed with', async () => {
+  const prev = process.env.ALLOW_YOUTUBE_INPUT;
+  delete process.env.ALLOW_YOUTUBE_INPUT;
+  try {
+    for (const error_code of ['DOWNLOAD_BLOCKED', 'SEPARATION_FAILED', 'INTERNAL_ERROR']) {
+      await expectLinksOff(W0({ restore: RESTORED, parent: { error_code } }), error_code);
+    }
+  } finally {
+    if (prev === undefined) delete process.env.ALLOW_YOUTUBE_INPUT; else process.env.ALLOW_YOUTUBE_INPUT = prev;
   }
-  // Any other INTERNAL_ERROR keeps its retry.
-  const other = W0({ restore: RESTORED, parent: { error_code: 'INTERNAL_ERROR', error_message_user: 'Something went wrong on our end.' } });
-  assert.equal((await get(other)).body.action, 'eligible');
+});
+
+const agoIso = (min) => new Date(Date.now() - min * 60_000).toISOString();
+
+test('a song the worker refused in a pause: no retry for an hour, then it comes back', withYoutube(async () => {
+  for (const m of [PAUSED, "YouTube links aren't available right now. Upload the audio file instead. This didn't count toward your monthly songs."]) {
+    const parent = { error_code: 'INTERNAL_ERROR', error_message_user: m };
+    await expectLinksOff(W0({ restore: RESTORED, parent: { ...parent, updated_at: agoIso(59) } }), m);
+    const later = W0({ restore: RESTORED, parent: { ...parent, updated_at: agoIso(61) } });
+    const r = await get(later);
+    assert.equal(r.body.action, 'eligible', m);
+    assert.equal(r.body.options.links, 'ok');
+    assert.equal((await post(later)).status, 201);
+  }
+}));
+
+test('links off takes a cooldown away too, and leaves answers that start nothing', async () => {
+  const prev = process.env.ALLOW_YOUTUBE_INPUT;
+  delete process.env.ALLOW_YOUTUBE_INPUT;
+  try {
+    const r = await get(W0({ parent: { error_code: 'RATE_LIMITED', updated_at: new Date().toISOString() } }));
+    assert.equal(r.body.action, 'none');
+    assert.equal('retry_after_s' in r.body, false);
+    assert.equal((await get(W0({ parent: { retried_at: '2026-11-21T00:00:00Z' } }))).body.action, 'already_retried');
+  } finally {
+    if (prev === undefined) delete process.env.ALLOW_YOUTUBE_INPUT; else process.env.ALLOW_YOUTUBE_INPUT = prev;
+  }
+});
+
+test('linksOffFor: the sentence must come first and the time must be known', () => {
+  const now = Date.parse('2026-12-22T12:00:00Z');
+  const f = (error_message_user, updated_at, on = true) => policy.linksOffFor({ error_message_user, updated_at }, on, now);
+  assert.equal(f(PAUSED, new Date(now)), true);
+  assert.equal(f(PAUSED, new Date(now - 3600_000)), false);
+  assert.equal(f(`We tried. ${PAUSED}`, new Date(now)), false);
+  for (const at of [null, undefined, 'soon']) assert.equal(f(PAUSED, at), false, String(at));
+  assert.equal(f(null, new Date(now)), false);
+  assert.equal(f(null, null, false), true, "this app's own switch needs no sentence");
+});
+
+test('a retry that would spend a monthly song is not offered when none is left; a free one still is', withYoutube(async () => {
+  const full = async () => ({ plan_code: 'free', jobs_used: 5, jobs_quota: 5, period_end: '2999-01-01T00:00:00Z', credits_remaining: 0 });
+  const charged = W0({ restore: RESTORED });
+  charged.deps.getEntitlementSnapshot = full;
+  const r = await get(charged);
+  assert.equal(r.body.action, 'none');
+  assert.equal('charge' in r.body, false);
+  assert.equal(r.body.options.links, 'used_up');
+  const free = W0({ restore: null });
+  free.deps.getEntitlementSnapshot = full;
+  assert.deepEqual([(await get(free)).body.action, (await get(free)).body.charge], ['eligible', 'free']);
+}));
+
+test('GET options: a past-due Pro on an ended period is counted as stored, with no date in the past', withYoutube(async () => {
+  const w = W0({ parent: { error_code: 'DOWNLOAD_BLOCKED' } });
+  w.deps.getEntitlementSnapshot = async () => ({ plan_code: 'pro', jobs_used: 50, jobs_quota: 50, period_end: '2020-01-01T00:00:00Z', credits_remaining: 0 });
+  const o = (await get(w)).body.options;
+  assert.deepEqual([o.links, o.upload, o.resets_at, o.paid, o.needs_credit], ['used_up', 'none', null, true, false]);
+}));
+
+test('GET options: a live trial reaches the answer', withYoutube(async () => {
+  const w = W0({ parent: { error_code: 'DOWNLOAD_PRIVATE' } });
+  w.deps.getEntitlementSnapshot = async () => ({ plan_code: 'free', jobs_used: 5, jobs_quota: 5, period_end: '2999-01-01T00:00:00Z', credits_remaining: 0, trial_songs_remaining: 1 });
+  assert.equal((await get(w)).body.options.links, 'ok');
 }));
 
 test('failedSongOptions table: the same rules as the upload and link gates', () => {
   const base = {
     errorCode: 'DOWNLOAD_BLOCKED', errorMessage: 'x', planCode: 'free', used: 0, quota: 5, resetsAt: null, credits: 0,
-    billingEnforced: true, checkoutEnabled: true,
+    trialSongs: null, linksOff: false, billingEnforced: true, checkoutEnabled: true,
   };
   const f = (o) => policy.failedSongOptions({ ...base, ...o });
   // [what differs, upload, links]
@@ -1023,6 +1095,11 @@ test('failedSongOptions table: the same rules as the upload and link gates', () 
     [{ planCode: 'studio', credits: 3 }, 'plan', 'ok'],
     [{ planCode: 'pro', used: 5, credits: 3 }, 'none', 'used_up'],
     [{ quota: null }, 'none', 'used_up'],
+    [{ used: 5, trialSongs: 2 }, 'none', 'ok'],
+    [{ used: 5, trialSongs: 0 }, 'none', 'used_up'],
+    [{ planCode: 'pro', used: 5, trialSongs: 2 }, 'none', 'used_up'],
+    [{ linksOff: true }, 'none', 'off'],
+    [{ linksOff: true, used: 5 }, 'none', 'off'],
   ]) {
     const r = f(o);
     assert.equal(r.upload, upload, JSON.stringify(o));
@@ -1030,6 +1107,10 @@ test('failedSongOptions table: the same rules as the upload and link gates', () 
     assert.equal(r.paid, ['pro', 'studio'].includes(o.planCode), JSON.stringify(o));
   }
   assert.equal(f({ checkoutEnabled: false }).can_buy, false);
+  // An upload "costs 1 credit" only where credits are what pays for it.
+  assert.equal(f({}).needs_credit, true);
+  for (const o of [{ billingEnforced: false, used: 5 }, { credits: 1 }, { planCode: 'pro', used: 5 }]) assert.equal(f(o).needs_credit, false, JSON.stringify(o));
+  assert.equal(f({ linksOff: true, errorCode: 'SEPARATION_FAILED' }).upload_helps, true, 'with links off, the file is the way');
   assert.equal(f({ credits: 4 }).credits, 4);
   assert.equal(f({ resetsAt: 'r' }).resets_at, 'r');
   const helps = {
@@ -1040,12 +1121,18 @@ test('failedSongOptions table: the same rules as the upload and link gates', () 
   assert.equal(f({ errorCode: null, errorMessage: null }).upload_helps, false);
 });
 
-test("the links-off and upload sentences are the worker's own", () => {
+test("the 'unreadable' sentence is the worker's own, and an upload gets round it", () => {
   const py = read('../worker/src/worker/errors.py');
-  for (const s of policy.LINKS_OFF_MESSAGES) assert.ok(py.includes(`user_message = "${s} Upload the audio file instead."`), s);
   assert.ok(py.includes('"Try another link, or upload the audio file instead."'));
-  const unreadable = "We couldn't read the audio in that video, so we didn't process it. Try another link, or upload the audio file instead.";
-  const r = policy.failedSongOptions({ errorCode: 'INTERNAL_ERROR', errorMessage: unreadable, planCode: 'free', used: 0, quota: 5, resetsAt: null, credits: 0, billingEnforced: true, checkoutEnabled: true });
+  const r = policy.failedSongOptions({
+    errorCode: 'INTERNAL_ERROR', errorMessage: "We couldn't read the audio in that video, so we didn't process it. Try another link, or upload the audio file instead.",
+    planCode: 'free', used: 0, quota: 5, resetsAt: null, credits: 0, trialSongs: null, linksOff: false, billingEnforced: true, checkoutEnabled: true,
+  });
   assert.equal(r.upload_helps, true);
   assert.equal(r.links, 'ok');
+});
+
+test("the links-off sentences are the worker's own", () => {
+  const py = read('../worker/src/worker/errors.py');
+  for (const m of policy.LINKS_OFF_MESSAGES) assert.ok(py.includes(`user_message = "${m} Upload the audio file instead."`), m);
 });

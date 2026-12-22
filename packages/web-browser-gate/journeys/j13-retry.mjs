@@ -40,6 +40,22 @@ async function box(page) {
   return (await page.locator('.jp-failed').innerText().catch(() => '')).replace(/\s+/g, ' ').trim();
 }
 
+/**
+ * The stack's server has links switched off. Serve this job's REAL retry facts with only that
+ * taken out: `none` because links are off becomes `eligible`; retry_of, the cap and every other
+ * answer stay the server's own.
+ */
+async function asWithLinksOn(page, jobId) {
+  await page.route(`**/api/jobs/${jobId}/retry`, async (route) => {
+    if (route.request().method() !== 'GET') return route.fallback();
+    const response = await route.fetch();
+    const body = await response.json();
+    if (body.action !== 'none' || body.options?.links !== 'off') return route.fulfill({ response });
+    const { options: _off, ...facts } = body;
+    return route.fulfill({ response, json: { ...facts, action: 'eligible', retries_left: 1, charge: 'free' } });
+  });
+}
+
 export default async function run() {
   const j = new Journey(id, 'Try again on a failed link song (cap 2, Upload again, Retry of)');
   const user = mintUser('j13');
@@ -53,8 +69,17 @@ export default async function run() {
       try {
         // ── failed link job: the button ───────────────────────────────────────────────
         const parent = seedLink(user.user_id);
+        // The stack's server has links switched off, so the page offers no retry (30B item 3) ...
         await page.goto(`/jobs/${parent}`);
         const btn = page.locator('[data-testid="job-retry"]');
+        const settled = await page.locator('[data-testid="job-go-to-songs"], [data-testid="job-upload-file"]').first()
+          .waitFor({ timeout: 20_000 }).then(() => true, () => false);
+        j.check(`${tag}: links switched off: no retry button and no "Try another link"`,
+          settled && (await btn.count()) === 0 && (await page.locator('[data-testid="job-another-link"]').count()) === 0,
+          (await box(page)).slice(0, 220));
+        // ... so from here GET answers as it does with links on. POST still reaches the real server.
+        await asWithLinksOn(page, parent);
+        await page.reload();
         const shown = await btn.waitFor({ timeout: 20_000 }).then(() => true, () => false);
         const bb = shown ? await btn.boundingBox() : null;
         j.check(`${tag}: failed link job shows "Try this song again", ≥ 44 px tall`, shown && bb && bb.height >= 44,
@@ -88,6 +113,7 @@ export default async function run() {
 
         // ── success: one tap → the retry's page, which links "Retry of" ───────────────
         const child = seedLink(user.user_id, { code: 'SEPARATION_FAILED', depth: 1, retryOf: parent });
+        await asWithLinksOn(page, child);
         await page.route(`**/api/jobs/${parent}/retry`, (route) =>
           route.request().method() === 'POST'
             ? route.fulfill({ status: 201, contentType: 'application/json', body: JSON.stringify({ id: child, status: 'queued' }) })

@@ -423,7 +423,11 @@ export default function JobView({
       // so the button goes and the reason stays. Any other refusal (C-1: a 429 from the rate
       // limit) keeps the button: it can work later.
       if (isFinalStartRefusal(res.status)) {
-        setRetryInfo((cur) => ({ ...(cur && cur !== RETRY_PENDING ? cur : {}), action: 'none' }));
+        setRetryInfo((cur) => {
+          const c: Partial<RetryInfo> = cur && cur !== RETRY_PENDING ? cur : {};
+          // The songs ran out since the facts were read, so "Try another link" goes too.
+          return { ...c, action: 'none', ...(c.options ? { options: { ...c.options, links: 'used_up' as const } } : {}) };
+        });
       }
       setRetryNote(startRefusalMessage(body, 'We couldn\'t start that just now. Wait a moment and try again.'));
     } catch {
@@ -832,7 +836,7 @@ export function OtherWays({ options: o, eligible }: { options: FailedSongOptions
   const notes: string[] = [];
   if (o.links === 'used_up') notes.push(songsUsedUpMessage(o.resets_at));
   if (canUpload) notes.push(o.upload === 'credit' ? uploadUsesCreditMessage(o.credits) : UPLOAD_USES_PLAN_MSG);
-  const needsCredit = o.upload_helps && o.upload === 'none' && !o.paid;
+  const needsCredit = o.upload_helps && o.needs_credit;
   if (needsCredit) notes.push(UPLOAD_NO_CREDITS_MSG);
   const buy = !o.can_buy || o.paid ? null : needsCredit ? SEE_CREDITS_AND_PRO_LABEL : o.links === 'used_up' ? SEE_PRO_LABEL : null;
 

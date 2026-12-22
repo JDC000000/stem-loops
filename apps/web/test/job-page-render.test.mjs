@@ -600,6 +600,13 @@ test('a processing song says how long it takes and that the page can be closed, 
   }
 });
 
+test('signed out there is no wait note: that visitor has no Songs', () => {
+  shim.__seed([QUEUED_JOB, false, undefined]);
+  const html = renderToStaticMarkup(React.createElement(JobView, { id: QUEUED_JOB.id, signedIn: false }));
+  assert.match(html, /data-testid="job-progress"/);
+  assert.doesNotMatch(html, /wait-note/);
+});
+
 test('the wait note promises no email, and is gone once the song is done or failed', () => {
   assert.doesNotMatch(WAIT, /email/i);
   for (const status of ['done', 'failed']) assert.doesNotMatch(renderJob({ ...DONE_JOB, status }), /wait-note/, status);

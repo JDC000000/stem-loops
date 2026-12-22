@@ -39,6 +39,7 @@ import { createAuthedLinkJob, type LinkJobDeps, type LinkJobResult, type ParentR
 import {
   decideRetry,
   failedSongOptions,
+  linksOffFor,
   mirrorRestoreCharge,
   type FailedSongOptions,
   type RetryCandidate,
@@ -62,6 +63,11 @@ const NOT_RETRYABLE = {
   error_code: 'NOT_RETRYABLE',
   message: "This song can't be tried again. Start a new song instead.",
 } as const;
+// The same answer create-link-job.ts gives while ALLOW_YOUTUBE_INPUT is off.
+const LINKS_OFF = {
+  error_code: 'DOWNLOAD_INVALID_URL',
+  message: 'YouTube links are paused right now. Upload the audio file instead.',
+} as const;
 
 type ParentRow = RetryCandidate & {
   id: string;
@@ -69,7 +75,9 @@ type ParentRow = RetryCandidate & {
   requested_stems: string[] | null;
   loop_length_bars: number | null;
   retry_of: string | null;
+  error_message_user?: string | null;
 };
+const linksOffNow = (job: ParentRow) => linksOffFor(job, process.env.ALLOW_YOUTUBE_INPUT === 'true');
 
 // The job as the retry decision sees it. Past its retention (JOB_RETAINED_UNTIL_SQL) a job is
 // gone, exactly as GET /api/jobs/:id treats it.
@@ -111,7 +119,7 @@ async function trialState(userId: string): Promise<'active' | 'used' | 'none'> {
  * What else the owner can do about a failed link song. Null when the account can't be read:
  * the page then shows the actions it always had, and the retry facts still arrive.
  */
-async function optionsFor(userId: string, job: ParentRow): Promise<FailedSongOptions | null> {
+async function optionsFor(userId: string, job: ParentRow, linksOff: boolean): Promise<FailedSongOptions | null> {
   try {
     // The failure may have just given a song back; the 30 s cache could still say "used up".
     invalidateEntitlement(userId);
@@ -125,6 +133,8 @@ async function optionsFor(userId: string, job: ParentRow): Promise<FailedSongOpt
       quota: u.quota,
       resetsAt: u.resetsAt,
       credits: s.credits_remaining,
+      trialSongs: s.trial_songs_remaining,
+      linksOff,
       billingEnforced: billingEnforced(),
       checkoutEnabled: checkoutEnabledNow(),
     });
@@ -191,6 +201,11 @@ export async function GET(_request: NextRequest, props: { params: Promise<{ id: 
     const d = decideRetry(job, user?.user_id ?? null);
     if (d.kind === 'not_found') return NextResponse.json(NOT_FOUND, { status: 404, headers: NO_STORE });
     const body: Record<string, unknown> = { action: d.kind, retry_of: job.retry_of ?? null };
+    // decideRetry answers not_found without a caller, so `user` is set from here on.
+    const failedLink = !!user && job.status === 'failed' && job.input_kind === 'youtube';
+    const linksOff = failedLink && linksOffNow(job);
+    const options = failedLink ? await optionsFor(user.user_id, job, linksOff) : null;
+    if (options) body.options = options;
     if (d.kind === 'eligible') {
       body.retries_left = d.retries_left;
       // Say what POST would do: a trial song is spent only from a live trial (expired → that
@@ -207,9 +222,14 @@ export async function GET(_request: NextRequest, props: { params: Promise<{ id: 
     }
     if (d.kind === 'cooldown') body.retry_after_s = d.retry_after_s;
     if (d.kind === 'already_retried') body.retried_by = await retryChild(job.id);
-    if (user && job.status === 'failed' && job.input_kind === 'youtube') {
-      const options = await optionsFor(user.user_id, job);
-      if (options) body.options = options;
+    // POST would refuse both of these, so there is no button: links are switched off, or this
+    // retry spends a monthly song and none is left.
+    const dead = linksOff || (body.charge === 'charged' && options?.links === 'used_up');
+    if (dead && (body.action === 'eligible' || body.action === 'cooldown')) {
+      body.action = 'none';
+      delete body.retries_left;
+      delete body.charge;
+      delete body.retry_after_s;
     }
     return NextResponse.json(body, { status: 200, headers: NO_STORE });
   } catch (err) {
@@ -255,6 +275,7 @@ export async function POST(request: NextRequest, props: { params: Promise<{ id: 
       case 'eligible':
         break;
     }
+    if (linksOffNow(job)) return NextResponse.json(LINKS_OFF, { status: 403, headers: NO_STORE });
     const stems = Array.isArray(job.requested_stems) && job.requested_stems.length ? job.requested_stems : undefined;
     const r = await createAuthedLinkJob(
       {

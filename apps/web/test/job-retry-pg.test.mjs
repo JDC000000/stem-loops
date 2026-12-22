@@ -766,16 +766,15 @@ T('(h1q) #915 the trial-only path\'s isMissingPlanCodeColumn is the same text as
 });
 
 // ── 30B item 3: what else the owner can do, read from the real rows ──────────────────────────
-T('GET options read the real row: a links-off failure has no retry, and the account is this one', async () => {
+T('GET options read the real row: refused in a pause just now, no retry; an hour later it is back', async () => {
   const uid = await mkUser();
   const p = await failedParent(uid, { spend: 'unit', code: 'INTERNAL_ERROR' });
-  assert.equal((await get(p)).body.action, 'eligible', 'precondition: INTERNAL_ERROR alone is retryable');
-  await pool.query(`UPDATE jobs SET error_message_user = 'YouTube links are paused right now. Upload the audio file instead.' WHERE id = $1`, [p]);
-  const r = await get(p);
-  assert.equal(r.status, 200, JSON.stringify(r.body));
-  assert.equal(r.body.action, 'none');
-  assert.equal(r.body.options.links, 'off');
-  assert.equal(r.body.options.upload_helps, true);
-  assert.equal(r.body.options.upload, 'none', 'Free with no credits');
-  assert.equal(r.body.options.paid, false);
+  const before = (await get(p)).body;
+  assert.deepEqual([before.action, before.options.links, before.options.upload, before.options.paid], ['eligible', 'ok', 'none', false]);
+  await pool.query(`UPDATE jobs SET error_message_user = 'YouTube links are paused right now. Upload the audio file instead.', updated_at = now() WHERE id = $1`, [p]);
+  const r = (await get(p)).body;
+  assert.deepEqual([r.action, r.options.links, r.options.upload_helps], ['none', 'off', true]);
+  assert.equal((await post(p)).status, 403);
+  await pool.query(`UPDATE jobs SET updated_at = now() - interval '61 minutes' WHERE id = $1`, [p]);
+  assert.equal((await get(p)).body.action, 'eligible');
 });

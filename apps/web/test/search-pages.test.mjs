@@ -150,7 +150,7 @@ test('competitor columns are pinned to what 29G checked on the listings (Decembe
   assert.deepEqual(ours('chordify'), ['Chords in time: Yes', 'Mute guitar, keep the band: Yes', 'Slow down, same pitch: Yes, 90% or 75% (Beta)', 'Loop the tricky section: Yes']);
   for (const k of ['moises', 'chordify', 'bass']) assert.doesNotMatch(JSON.stringify(mod.searchPageContent(k, { chords: true, links: true })), /in a minute|instantly|seconds/i, `${k}: no speed promise (/help: "usually a few minutes")`);
   assert.deepEqual(col('moises'), [
-    'Made for: Musicians, producers and teachers',
+    'Made for: Musicians',
     'Chords in time: Yes, chord detection',
     'Loop a section: Yes, loops detected song sections',
     'Turn your instrument down: Yes, separates many instruments',

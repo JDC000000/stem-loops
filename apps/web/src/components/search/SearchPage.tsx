@@ -74,7 +74,7 @@ export function searchPageContent(key: SearchPageKey, { chords = chordsLineShown
       table: {
         rival: 'moises',
         rows: [
-          ['Made for', 'Practicing one song at a time', 'Musicians, producers and teachers'],
+          ['Made for', 'Practicing one song at a time', 'Musicians'],
           ...(chords ? ([['Chords in time', 'Yes, with the next chord shown', 'Yes, chord detection']] as Row[]) : []),
           ['Loop a section', 'Hold a section to loop it', 'Yes, loops detected song sections'],
           ['Turn your instrument down', 'Tap it: quieter, tap again: muted', 'Yes, separates many instruments'],

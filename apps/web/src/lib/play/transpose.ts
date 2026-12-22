@@ -5,6 +5,9 @@
 // (the names move up). Remembered per job, best-effort (private mode, a full
 // or blocked localStorage means 0, never an error).
 //
+// At 0 the names are still SPELLED for the song's key: the engine stores sharps
+// ("A#:maj"), and a player in F minor reads B♭, not A♯.
+//
 // Pure and dependency-free so node:test loads it directly
 // (test/play-transpose.test.mjs).
 //
@@ -59,7 +62,7 @@ export function parseKey(raw: unknown): { pc: number; minor: boolean } | null {
 }
 
 /**
- * How to spell accidentals for the transposed chords: by the NEW key (the song
+ * How to spell accidentals for the chords shown: by the NEW key (the song
  * key moved by `semis`): flats in a flat key, sharps in a sharp key. No known
  * key: sharps going up, flats going down.
  */
@@ -86,7 +89,6 @@ export function transposeHarte(
   // Only a ':' quality, a '/' bass or the end may follow the root: otherwise
   // this is not a chord we understand ("Bogus"), left alone.
   if (rest !== '' && rest[0] !== ':' && rest[0] !== '/') return label;
-  if (semis === 0) return label;
   const slash = rest.indexOf('/');
   if (slash >= 0) {
     const bass = rest.slice(slash + 1);
@@ -107,12 +109,12 @@ const MINOR_SCALE = [0, 2, 3, 5, 7, 8, 10];
  * signature spells every root except the flat 2nd (flat) and the raised 7th
  * (sharp: C# in D minor, F# in G minor).
  * A note-name bass of a slash chord follows the same rule. Unknown key: as
- * spellingFor (no per-root rule).
+ * spellingFor (no per-root rule); with no shift either, the label is as stored.
  */
 export function transposeLabel(label: string, semis: number, musicalKey: unknown): string {
-  if (semis === 0) return label;
-  const spelling = spellingFor(musicalKey, semis);
   const key = parseKey(musicalKey);
+  if (!key && semis === 0) return label;
+  const spelling = spellingFor(musicalKey, semis);
   if (!key) return transposeHarte(label, semis, spelling);
   const keyPc = (((key.pc + semis) % 12) + 12) % 12;
   const diatonic = new Set((key.minor ? MINOR_SCALE : MAJOR_SCALE).map((d) => (keyPc + d) % 12));

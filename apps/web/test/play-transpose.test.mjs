@@ -35,11 +35,7 @@ test('12 keys x 12 roots: the spelling follows the new key (major and minor)', (
   for (let k = 0; k < 12; k++) {
     for (const minor of [false, true]) {
       const key = `${SHARP[k]} ${minor ? 'minor' : 'major'}`;
-      for (let r = 0; r < 12; r++) {
-        const out = transposeLabel(`${SHARP[r]}:maj`, 0, key);
-        assert.equal(out, `${SHARP[r]}:maj`, 'zero shift is the identity');
-      }
-      for (const t of [-5, -2, 3, 6]) {
+      for (const t of [-5, -2, 0, 3, 6]) {
         const newPc = (k + t + 12) % 12;
         const flats = (minor ? flatMinor : flatMajor).has(newPc);
         assert.equal(spellingFor(key, t), flats ? 'flat' : 'sharp', `${key} ${t}`);
@@ -73,7 +69,15 @@ test('the key picks the accidental: A major capo 2 is G shapes, E major -> Eb is
   assert.equal(transposeLabel('F:maj', 1, 'F major'), 'F#:maj');
   // sharp-spelled storage in a flat target key is re-spelled flat
   assert.equal(transposeLabel('G:maj', 3, 'C major'), 'Bb:maj');
-  assert.equal(transposeLabel('G#:maj', 0, 'C major'), 'G#:maj');
+  // no shift: the engine stores sharps, the song's key still spells them
+  assert.equal(transposeLabel('G#:maj', 0, 'C major'), 'Ab:maj');
+  assert.equal(transposeLabel('A#:maj', 0, 'F minor'), 'Bb:maj');
+  assert.equal(transposeLabel('D#:maj7/3', 0, 'F minor'), 'Eb:maj7/3');
+  assert.equal(transposeLabel('Db:min', 0, 'E major'), 'C#:min');
+  // no shift and no / bad key: exactly as stored, either spelling
+  for (const k of [null, undefined, '', 'garbage']) {
+    for (const l of ['A#:maj', 'Bb:maj', 'Cb:min7/b3']) assert.equal(transposeLabel(l, 0, k), l);
+  }
   // no / bad key: sharps up, flats down
   assert.equal(transposeLabel('C:maj', 1, null), 'C#:maj');
   assert.equal(transposeLabel('C:maj', -1, null), 'B:maj');
@@ -220,8 +224,11 @@ test('displayRuns: simplify THEN transpose, names only, key-aware, sign (Capo 2 
   // N / X are not renamed; the input is not modified; times/classes as loaded
   assert.equal(on.at(-1).label, 'N');
   assert.equal(JSON.stringify(raw), snapshot);
-  const t0 = displayRuns(raw, { ...base, simplify: false, transpose: 0 });
-  assert.equal(t0, raw, 'no shift, no Simple: the same array');
+  assert.equal(displayRuns(raw, { ...base, simplify: false, transpose: 0, musicalKey: null }), raw, 'no key, no shift, no Simple: the same array');
+  // no shift, a known key: only the spelling changes (Capo off is the usual case)
+  const t0 = displayRuns(raw, { ...base, simplify: false, musicalKey: 'F minor' });
+  assert.deepEqual(t0.map((r) => r.label), ['Bb:maj', 'Bb:maj', 'E:min7', 'A:maj/3', 'N']);
+  assert.deepEqual(t0.map(({ label: _l, ...r }) => r), raw.map(({ label: _l, ...r }) => r), 'nothing but the name moves');
   assert.deepEqual(displayRuns(raw, { ...base, simplify: false, transpose: -2 }).map((r) => r.chordClass), raw.map((r) => r.chordClass));
 });
 

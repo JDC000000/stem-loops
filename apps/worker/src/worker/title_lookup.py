@@ -41,6 +41,9 @@ from .titles import clean_title
 OEMBED_URL = "https://www.youtube.com/oembed"
 REQUEST_TIMEOUT_S = 4.0  # per connect and per read
 CALL_BUDGET_S = 6.0  # a slow, dripping body is cut here (checked after every chunk)
+# The two budgets above do not cover slow response headers or name resolution, so a caller with
+# a song waiting (pipeline) stops waiting here, whatever the network does.
+LOOKUP_WALL_S = 20.0
 MAX_BODY_BYTES = 64 * 1024
 _VIDEO_ID = re.compile(r"[A-Za-z0-9_-]{11}")
 
@@ -123,6 +126,7 @@ _SELECT_SQL = (
 _NAME_SQL = f"UPDATE jobs SET title = %s WHERE id = %s AND {_UNNAMED_SQL}"
 
 _no_title: set[str] = set()  # job ids YouTube has no name for; not asked again by this process
+_refused: set[str] = set()  # job ids refused before: asked after the others at the next pass
 _thread: threading.Thread | None = None
 _start_lock = threading.Lock()
 
@@ -134,6 +138,7 @@ def _db():
 def enabled() -> bool:
     return (
         os.environ.get("ALLOW_YOUTUBE_INPUT", "").lower() == "true"
+        and os.environ.get("STUB_MODE", "").lower() != "true"
         and os.environ.get("TITLE_BACKFILL", "").strip().lower() not in ("off", "false", "0")
         and bool(os.environ.get("DATABASE_URL"))
     )
@@ -143,6 +148,9 @@ def name_finished_songs(sleep=time.sleep) -> dict:
     """One pass over the unnamed finished songs, newest first. Returns the counts it logs."""
     with _db() as c:
         rows = c.execute(_SELECT_SQL, (PURGED_MARKER,)).fetchall()
+    # Stable, so newest first within each half: songs YouTube keeps refusing cannot fill the
+    # front of every pass and stop it before the older songs are asked for.
+    rows.sort(key=lambda row: row[0] in _refused)
     counts = {"unnamed": len(rows), "named": 0, "no_title": 0, "refused": 0}
     refused_in_a_row = 0
     for job_id, url in rows:
@@ -155,6 +163,7 @@ def name_finished_songs(sleep=time.sleep) -> dict:
         if found.outcome == REFUSED:
             counts["refused"] += 1
             refused_in_a_row += 1
+            _refused.add(job_id)
             if refused_in_a_row >= MAX_REFUSED_IN_A_ROW:
                 break
         else:

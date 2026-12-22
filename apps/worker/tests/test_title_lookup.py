@@ -218,13 +218,23 @@ def test_poll_loop_starts_the_naming_thread_once(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "links, switch, want",
-    [("true", "", True), ("true", "off", False), ("true", "0", False), ("false", "", False)],
+    "links, switch, stub, database, want",
+    [
+        ("true", "", "", True, True),
+        ("true", "off", "", True, False),
+        ("true", "0", "", True, False),
+        ("false", "", "", True, False),
+        ("true", "", "true", True, False),
+        ("true", "", "", False, False),
+    ],
 )
-def test_the_pass_runs_only_with_links_on_and_can_be_switched_off(monkeypatch, links, switch, want):
+def test_the_pass_runs_only_on_a_real_worker_with_links_on(
+    monkeypatch, links, switch, stub, database, want
+):
     monkeypatch.setenv("ALLOW_YOUTUBE_INPUT", links)
     monkeypatch.setenv("TITLE_BACKFILL", switch)
-    monkeypatch.setenv("DATABASE_URL", "postgresql://localhost/x")
+    monkeypatch.setenv("STUB_MODE", stub)
+    monkeypatch.setenv("DATABASE_URL", "postgresql://localhost/x" if database else "")
     assert title_lookup.enabled() is want
 
 
@@ -274,6 +284,16 @@ TAG = "title-backfill-test"
 @pytest.fixture
 def conn(monkeypatch):
     monkeypatch.setattr(title_lookup, "_no_title", set())
+    monkeypatch.setattr(title_lookup, "_refused", set())
+    # Other test files leave finished link rows behind (tests/test_consumer.py leaves 34); the
+    # pass under test must read only this file's rows, or its exact counts depend on file order.
+    monkeypatch.setattr(
+        title_lookup,
+        "_SELECT_SQL",
+        title_lookup._SELECT_SQL.replace(
+            " ORDER BY", f" AND client_fingerprint = '{TAG}' ORDER BY"
+        ),
+    )
     with psycopg.connect(DB, autocommit=True) as c:
         c.execute("DELETE FROM public.jobs WHERE client_fingerprint = %s", (TAG,))
         yield c
@@ -387,3 +407,169 @@ def test_a_pass_stops_when_the_worker_is_told_to_stop(conn, monkeypatch):
     monkeypatch.setattr(title_lookup, "lookup_title", lookup)
     title_lookup.name_finished_songs(sleep=lambda _s: None)
     assert sorted(_titles(conn).values(), key=str) == [None, "One"]
+
+
+# ------------------------------------------------------------------ waits, stops, logs and paid songs
+
+
+def test_the_loop_waits_a_minute_then_six_hours_and_ends_on_drain(monkeypatch):
+    class Draining:
+        requested = False
+
+    naps: list = []
+    passes: list = []
+
+    def nap(seconds):
+        naps.append(seconds)
+        assert len(naps) < 4, "the loop did not end when the worker was told to stop"
+
+    def one_pass():
+        passes.append(len(naps))
+        Draining.requested = True
+
+    monkeypatch.setattr(title_lookup, "drain", Draining)
+    monkeypatch.setattr(title_lookup.time, "sleep", nap)
+    monkeypatch.setattr(title_lookup, "name_finished_songs", one_pass)
+    title_lookup._loop()
+    assert naps == [title_lookup.FIRST_PASS_DELAY_S, title_lookup.PASS_INTERVAL_S]
+    assert passes == [1], "the first pass runs after the first wait, and only once"
+
+
+def test_a_failed_pass_logs_the_error_class_only(monkeypatch):
+    logs: list = []
+
+    class Stop(Exception):
+        pass
+
+    def sleep(_s):
+        if logs:
+            raise Stop
+
+    def one_pass():
+        raise psycopg.OperationalError(f"connection to {PROXY} failed")
+
+    monkeypatch.setattr(title_lookup.time, "sleep", sleep)
+    monkeypatch.setattr(title_lookup, "name_finished_songs", one_pass)
+    monkeypatch.setattr(title_lookup, "log_structured", lambda *a, **k: logs.append((a, k)))
+    with pytest.raises(Stop):
+        title_lookup._loop()
+    assert logs == [(("WARN", "title_backfill_failed"), {"error": "OperationalError"})]
+
+
+def test_the_pipeline_log_line_carries_no_title_and_no_link(monkeypatch):
+    logs: list = []
+    real = pipeline.log_structured
+
+    def record(level, event, **kw):
+        logs.append((level, event, kw))
+        real(level, event, **kw)
+
+    monkeypatch.setattr(pipeline, "log_structured", record)
+    _run_link_job(monkeypatch, None)
+    assert [x for x in logs if x[1] == "title_lookup"] == [
+        ("INFO", "title_lookup", {"job_id": JOB, "found": True})
+    ]
+
+
+def test_the_budget_also_cuts_a_dripping_body_on_the_proxy_route(youtube, monkeypatch):
+    late = title_lookup.CALL_BUDGET_S + 1
+    clock = iter([0.0, late, 0.0, late])
+    monkeypatch.setattr(title_lookup.time, "monotonic", lambda: next(clock))
+    assert title_lookup.lookup_title(LINK) == Lookup(REFUSED)
+    assert [p for p, _ in youtube.seen] == [None, PROXY]
+
+
+@needs_db
+def test_a_pass_logs_its_counts_and_nothing_else(conn, monkeypatch):
+    _song(conn)
+    logs: list = []
+    monkeypatch.setattr(title_lookup, "lookup_title", lambda _u: Lookup(FOUND, "Lucky Ticket"))
+    monkeypatch.setattr(title_lookup, "log_structured", lambda *a, **k: logs.append((a, k)))
+    title_lookup.name_finished_songs(sleep=lambda _s: None)
+    assert logs == [
+        (
+            ("INFO", "title_backfill_pass"),
+            {"unnamed": 1, "named": 1, "no_title": 0, "refused": 0},
+        )
+    ]
+
+
+@needs_db
+def test_refusals_that_are_not_in_a_row_do_not_stop_the_pass(conn, monkeypatch):
+    n = title_lookup.MAX_REFUSED_IN_A_ROW
+    for _ in range(2 * n - 1):
+        _song(conn)
+    asked: list = []
+
+    def lookup(url):
+        asked.append(url)
+        return Lookup(NO_TITLE) if len(asked) == n else Lookup(REFUSED)
+
+    monkeypatch.setattr(title_lookup, "lookup_title", lookup)
+    counts = title_lookup.name_finished_songs(sleep=lambda _s: None)
+    assert len(asked) == 2 * n - 1
+    assert counts == {"unnamed": 2 * n - 1, "named": 0, "no_title": 1, "refused": 2 * n - 2}
+
+
+@needs_db
+def test_a_paying_owners_song_older_than_a_day_is_still_named(conn, monkeypatch):
+    from tests.test_paid_retention import _cleanup_rows, _sub, _user
+
+    with psycopg.connect(DB) as paid:
+        _cleanup_rows(paid)
+        try:
+            owner = _user(paid, "titles")
+            _sub(paid, owner, "active", timedelta(days=-10), timedelta(days=20))
+            paid.commit()
+            kept, gone = _song(conn, age_h=30), _song(conn, age_h=30)
+            conn.execute("UPDATE public.jobs SET user_id = %s WHERE id = %s", (owner, kept))
+            monkeypatch.setattr(
+                title_lookup, "lookup_title", lambda _u: Lookup(FOUND, "Lucky Ticket")
+            )
+            title_lookup.name_finished_songs(sleep=lambda _s: None)
+            assert _titles(conn) == {kept: "Lucky Ticket", gone: None}
+        finally:
+            conn.execute("DELETE FROM public.jobs WHERE client_fingerprint = %s", (TAG,))
+            _cleanup_rows(paid)
+
+
+@needs_db
+def test_songs_youtube_keeps_refusing_do_not_block_older_ones(conn, monkeypatch):
+    bad = LINK.replace("dQw", "abc")
+    for n in range(title_lookup.MAX_REFUSED_IN_A_ROW):
+        _song(conn, url=bad, age_h=1 + n / 100)
+    old = _song(conn, age_h=3)
+    monkeypatch.setattr(
+        title_lookup,
+        "lookup_title",
+        lambda u: Lookup(REFUSED) if u == bad else Lookup(FOUND, "Old one"),
+    )
+    for _ in range(2):
+        title_lookup.name_finished_songs(sleep=lambda _s: None)
+    assert _titles(conn)[old] == "Old one"
+
+
+def test_a_lookup_that_hangs_does_not_hold_the_song(monkeypatch):
+    import threading
+
+    gate = threading.Event()
+    monkeypatch.setenv("ALLOW_YOUTUBE_INPUT", "true")
+    written: list = []
+    _rig(monkeypatch, (URL, ["drums"], 4, "youtube", None, None), written)
+    monkeypatch.setattr(
+        pipeline, "download_audio", lambda *_a, **_k: ("https://tunnel.example/a.mp3", "cobalt")
+    )
+    monkeypatch.setattr(pipeline, "LOOKUP_WALL_S", 0.05)
+    monkeypatch.setattr(
+        pipeline, "lookup_title", lambda _u: gate.wait(5) and Lookup(FOUND, "Too late")
+    )
+
+    async def run():
+        try:
+            await pipeline._run_pipeline(JOB)
+        finally:
+            gate.set()
+
+    with pytest.raises(SeparationFailedError, match="sentinel"):
+        asyncio.run(run())
+    assert written == [(JOB, None)]

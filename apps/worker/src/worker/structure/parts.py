@@ -4,6 +4,9 @@
 (read by apps/web/src/lib/song-parts.ts), or None when the feature is off, the weights are not
 in the image, or anything goes wrong. It never raises: a song without part names still plays.
 
+The first weight set decides the parts and their names. A second one, when there is one in the
+image, only checks them: a part it hears differently keeps its name but is scored as a guess.
+
 Off unless ``SONG_PARTS=1``.
 """
 
@@ -20,9 +23,15 @@ import numpy as np
 
 from ..logger import log_structured
 from . import allin1_model as model
-from .stem_check import checked_name, part_sound, window_power
+from .stem_check import GUESS_CONFIDENCE, checked_name, part_sound, window_power
 
 WEIGHTS_DIR = Path(__file__).parent / "weights"
+
+# The first weight set to use; any other .npz file next to it gives the second opinion.
+FIRST_WEIGHTS = "harmonix-fold4.npz"
+
+# A second opinion counts against a part once it differs for this long, or for half the part.
+DISPUTED_SEC = 10.0
 
 # A first part shorter than this is the silence before the music, not a part.
 MIN_FIRST_PART_SEC = 2.0
@@ -46,9 +55,10 @@ def enabled() -> bool:
 
 
 def load_folds(weights_dir: Path = WEIGHTS_DIR) -> list[dict[str, np.ndarray]]:
-    """Every trained weight set in ``weights_dir`` (one .npz each); empty when there are none."""
+    """Every trained weight set in ``weights_dir``, FIRST_WEIGHTS first; empty when there are none."""
     folds = []
-    for path in sorted(weights_dir.glob("*.npz")):
+    paths = sorted(weights_dir.glob("*.npz"), key=lambda p: (p.name != FIRST_WEIGHTS, p.name))
+    for path in paths:
         with np.load(path, allow_pickle=False) as npz:
             folds.append({name: npz[name] for name in npz.files})
     return folds
@@ -110,6 +120,22 @@ def check_names(payload: list[dict], stems: Mapping[str, np.ndarray]) -> list[di
     return out
 
 
+def second_opinion(payload: list[dict], other: list[dict]) -> list[dict]:
+    """``payload``, with every part that ``other`` names differently scored as a guess."""
+    out = []
+    for part in payload:
+        start, end = part["start_sec"], part["end_sec"]
+        disputed = sum(
+            max(0.0, min(end, o["end_sec"]) - max(start, o["start_sec"]))
+            for o in other
+            if o["label"] != part["label"]
+        )
+        if disputed >= min(DISPUTED_SEC, (end - start) / 2):
+            part = {**part, "confidence": min(part["confidence"], GUESS_CONFIDENCE)}
+        out.append(part)
+    return out
+
+
 def _load_stems(stem_paths: Mapping[str, str]) -> dict[str, np.ndarray]:
     wanted = {name for group in model.STEM_GROUPS.values() for name in group}
     return {
@@ -132,9 +158,12 @@ def song_parts(
             log_structured("WARN", "song_parts_no_weights", job_id=job_id)
             return None
         stems = _load_stems(stem_paths)
-        found = model.detect_parts(stems, folds)
-        payload = to_payload(found, bar_lines(loops, bpm, found[-1].end_sec))
-        payload = check_names(payload, stems)
+        heard = model.detect_parts(stems, folds[:2])
+        bars = bar_lines(loops, bpm, heard[0][-1].end_sec)
+        opinions = [check_names(to_payload(found, bars), stems) for found in heard]
+        payload = opinions[0]
+        if len(opinions) > 1:
+            payload = second_opinion(payload, opinions[1])
     except Exception as exc:  # noqa: BLE001 — part names are optional; the song must finish
         log_structured("WARN", "song_parts_failed", job_id=job_id, error=str(exc)[:200])
         return None

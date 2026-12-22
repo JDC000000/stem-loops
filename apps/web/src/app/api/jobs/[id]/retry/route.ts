@@ -31,7 +31,6 @@ import {
   billingEnforced,
   EntitlementError,
   FREE_QUOTA_EXHAUSTED_MESSAGE,
-  isPeriodStale,
 } from '@/lib/billing/entitlements';
 import { consumeTrialInTx, TRIAL_SONG_CAP } from '@/lib/trial';
 import { BAD_ORIGIN, crossOriginRefusal } from '@/lib/same-origin';
@@ -133,7 +132,6 @@ async function optionsFor(userId: string, job: ParentRow, linksOff: boolean): Pr
       used: u.used,
       quota: u.quota,
       resetsAt: u.resetsAt,
-      periodStale: isPeriodStale(s.period_end),
       credits: s.credits_remaining,
       trialSongs: s.trial_songs_remaining,
       linksOff,

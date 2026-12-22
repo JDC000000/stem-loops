@@ -154,8 +154,6 @@ export function failedSongOptions(a: {
   quota: number | null;
   resetsAt: string | null;
   credits: number;
-  /** The stored period has ended. The link gate then lets a paid plan through; the upload gate does not. */
-  periodStale?: boolean;
   /** Songs left in a live trial: they fund a new link even when the month is used up. */
   trialSongs: number | null;
   linksOff: boolean;
@@ -164,7 +162,6 @@ export function failedSongOptions(a: {
 }): FailedSongOptions {
   const paid = a.planCode === 'pro' || a.planCode === 'studio';
   const songsLeft = a.used < (a.quota ?? 0);
-  const monthlyLeft = songsLeft || (paid && a.periodStale === true);
   const saysUpload = (a.errorMessage ?? '').includes('pload the audio file instead');
   let upload: FailedSongOptions['upload'] = 'none';
   if (!paid && a.credits > 0) upload = 'credit';
@@ -174,8 +171,8 @@ export function failedSongOptions(a: {
     upload,
     credits: a.credits,
     needs_credit: !paid && upload === 'none' && a.billingEnforced,
-    links: a.linksOff ? 'off' : monthlyLeft || (!paid && (a.trialSongs ?? 0) > 0) ? 'ok' : 'used_up',
-    monthly_left: monthlyLeft,
+    links: a.linksOff ? 'off' : songsLeft || (!paid && (a.trialSongs ?? 0) > 0) ? 'ok' : 'used_up',
+    monthly_left: songsLeft,
     resets_at: a.resetsAt,
     paid,
     can_buy: a.checkoutEnabled,

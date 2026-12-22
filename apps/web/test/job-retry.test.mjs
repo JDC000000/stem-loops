@@ -294,7 +294,6 @@ const STUBS = {
     export const enforceEntitlement = async (...a) => { try { return await ${W}.deps.enforceEntitlement(...a); } catch (e) { if (e.code) throw new EntitlementError(e.code, e.message); throw e; } };
     export const invalidateEntitlement = (u) => { ${W}.st.log.push('invalidate:' + u); };
     export const billingEnforced = () => ${W}.o.billingEnforced !== false;
-    export const isPeriodStale = (pe) => pe !== null && Date.parse(pe) <= Date.now();
     export const FREE_QUOTA_EXHAUSTED_MESSAGE = 'FREE_MSG';`),
   '@/lib/trial': dataUrl(`export const consumeTrialInTx = (...a) => ${W}.deps.consumeTrialInTx(...a); export const TRIAL_SONG_CAP = 3;`),
   '@/lib/same-origin': sameOriginUrl,
@@ -1069,17 +1068,21 @@ test('GET options: a past-due Pro on an ended period is counted as stored, with 
   const w = W0({ parent: { error_code: 'DOWNLOAD_BLOCKED' } });
   w.deps.getEntitlementSnapshot = async () => ({ plan_code: 'pro', jobs_used: 50, jobs_quota: 50, period_end: '2020-01-01T00:00:00Z', credits_remaining: 0 });
   const o = (await get(w)).body.options;
-  assert.deepEqual([o.links, o.upload, o.resets_at, o.paid, o.needs_credit], ['ok', 'none', null, true, false]);
+  assert.deepEqual([o.links, o.upload, o.resets_at, o.paid, o.needs_credit], ['used_up', 'none', null, true, false]);
 }));
 
-test('a past-due Pro on an ended period keeps its charged retry: the link gate lets it through', withYoutube(async () => {
+test('a past-due Pro on an ended period with its month used gets no charged retry: the paid gate counts the stored month', withYoutube(async () => {
   const w = W0({ restore: RESTORED });
-  const at = (period_end) => async () => ({ plan_code: 'pro', jobs_used: 50, jobs_quota: 50, period_end, credits_remaining: 0 });
-  w.deps.getEntitlementSnapshot = at('2020-01-01T00:00:00Z');
+  w.deps.getEntitlementSnapshot = async () => ({ plan_code: 'pro', jobs_used: 50, jobs_quota: 50, period_end: '2020-01-01T00:00:00Z', credits_remaining: 0 });
   const b = (await get(w)).body;
-  assert.deepEqual([b.action, b.charge, b.options.links, b.options.upload], ['eligible', 'charged', 'ok', 'none']);
-  w.deps.getEntitlementSnapshot = at('2999-01-01T00:00:00Z');
-  assert.equal((await get(w)).body.action, 'none', 'a period still running is counted');
+  assert.deepEqual([b.action, b.options.links, b.options.monthly_left], ['none', 'used_up', false]);
+}));
+
+test('a trial-only retry is not blocked by a full month: it spends no monthly song', withYoutube(async () => {
+  const w = W0({ restore: { restored_at: 'x', allowance_restored: false, trial_restored: true }, trial: { used: 0, limit: 3 } });
+  w.deps.getEntitlementSnapshot = async () => ({ plan_code: 'free', jobs_used: 5, jobs_quota: 5, period_end: '2999-01-01T00:00:00Z', credits_remaining: 0, trial_songs_remaining: 3 });
+  const r = await get(w);
+  assert.deepEqual([r.body.action, r.body.charge, r.body.options.monthly_left], ['eligible', 'charged', false]);
 }));
 
 test('a live trial does not fund a retry that spends a monthly song', withYoutube(async () => {
@@ -1117,8 +1120,6 @@ test('failedSongOptions table: the same rules as the upload and link gates', () 
     [{ billingEnforced: false, credits: 1 }, 'credit', 'ok'],
     [{ billingEnforced: false, used: 5 }, 'none', 'used_up'],
     [{ planCode: 'pro' }, 'plan', 'ok'],
-    [{ planCode: 'pro', used: 5, periodStale: true }, 'none', 'ok'],
-    [{ used: 5, periodStale: true }, 'none', 'used_up'],
     [{ planCode: 'studio', credits: 3 }, 'plan', 'ok'],
     [{ planCode: 'pro', used: 5, credits: 3 }, 'none', 'used_up'],
     [{ quota: null }, 'none', 'used_up'],

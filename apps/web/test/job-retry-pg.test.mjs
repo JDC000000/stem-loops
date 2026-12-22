@@ -72,7 +72,13 @@ const entStub = dataUrl(`
     return { plan_code: row?.plan_code ?? 'free', jobs_quota: row?.monthly_job_quota ?? 0, jobs_used: row?.jobs_used ?? 0,
              period_end: row?.period_end ? new Date(row.period_end).toISOString() : null, credits_remaining: 0 };
   }
-  export async function enforceEntitlement() {}
+  // The paid gate as entitlements.ts has it: the stored count, with no way out for an ended period.
+  export async function enforceEntitlement(_action, uid) {
+    const s = await getEntitlementSnapshot(uid);
+    if ((s.plan_code === 'pro' || s.plan_code === 'studio') && !(s.jobs_used < s.jobs_quota)) {
+      throw new EntitlementError('ENTITLEMENT_UNAVAILABLE', 'quota exhausted');
+    }
+  }
   export const invalidateEntitlement = () => {};
   export const billingEnforced = () => true;`);
 const rateUrl = dataUrl(
@@ -807,13 +813,13 @@ T('GET options read the real row: refused in a pause just now, no retry; an hour
   assert.equal((await get(p)).body.action, 'eligible');
 });
 
-T('GET and POST agree for a past-due Pro: the period has ended, so the link gate lets the charged retry through', async () => {
+T('GET and POST agree for a past-due Pro with its month used: no button, and POST is refused', async () => {
   const uid = await mkUser();
   const p = await failedParent(uid, { spend: 'unit', code: 'INTERNAL_ERROR' });
   await pool.query(
-    `UPDATE public.entitlements e SET plan_code = 'pro', period_end = now() - interval '9 days',
+    `UPDATE public.entitlements e SET plan_code = 'pro', period_end = now() - interval '3 days',
             jobs_used = (SELECT monthly_job_quota FROM public.plans WHERE code = 'pro') WHERE user_id = $1`, [uid]);
   const r = (await get(p)).body;
-  assert.deepEqual([r.action, r.options.links, r.options.upload], ['eligible', 'ok', 'none']);
-  assert.equal((await post(p)).status, 201);
+  assert.deepEqual([r.action, r.options.links, r.options.upload], ['none', 'used_up', 'none']);
+  assert.equal((await post(p)).status, 402);
 });

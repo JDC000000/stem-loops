@@ -65,6 +65,13 @@ export default function PrivacyPage() {
                 hash, never in plain text, and we never see it. If you sign in with Google, Google tells us your email address
                 and basic profile; we never see your Google password.
               </li>
+              {/* 29B (migration 050): lib/signup-source.ts closed shape, kept in this browser's local storage
+                  (no cookie) and stored once on a new account. Pinned by test/signup-source.test.mjs. */}
+              <li>
+                <strong>Where you came from.</strong> When you create an account we note how you first found us: the
+                campaign tag on the link you followed, or the name of the website that sent you, or that you came
+                directly. Never the full address of that page, and no cookie is used.
+              </li>
               <li>
                 <strong>A hashed IP address,</strong> used only to rate-limit. We store a keyed hash, not the IP itself.
               </li>

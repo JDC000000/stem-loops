@@ -14,7 +14,7 @@ import { join } from 'node:path';
 import ts from 'typescript';
 import { WEB, dataUrl } from './helpers/billing-harness.mjs';
 import { INPUT_TRIM_URL, INPUT_TRIM_IMPORT_RE } from './helpers/input-trim.mjs';
-import { inputTrimFromEvents, trimNote, jobTrimNote } from '../src/lib/input-trim.ts';
+import { inputTrimFromEvents, trimNote, jobTrimNote, autoRetryWaitSec, jobAutoRetryNote, AUTO_RETRY_MAX_WAIT_SEC } from '../src/lib/input-trim.ts';
 import { wirePureLibs } from './helpers/pure-libs.mjs';
 import { DEMO_RATE_IMPORT_RE, DEMO_RATE_URL, JOB_ACCESS_IMPORT_RE, jobAccessUrl } from './helpers/job-access-stub.mjs';
 
@@ -97,7 +97,7 @@ const dbStub = dataUrl(`
     const t = String(text);
     if (/FROM jobs/.test(t)) {
       if (params[0] !== '${JOB}') return { rows: [], rowCount: 0 };
-      return { rows: [{ user_id: null, id: '${JOB}', status: 'done',
+      return { rows: [{ user_id: null, id: '${JOB}', status: globalThis.__jobStatus ?? 'done',
         expires_at: new Date(Date.now() + 3600e3).toISOString() }], rowCount: 1 };
     }
     if (/FROM job_events/.test(t)) {
@@ -168,4 +168,97 @@ test('GET /api/jobs/:id: an untouched job carries explicit nulls', async () => {
   const res = await get();
   assert.equal(res.body.input_trim_used_sec, null);
   assert.equal(res.body.input_trim_source_sec, null);
+});
+
+// ───────────── automatic retry of a blocked link (#1027): the wait the page shows ─────────────
+
+const NOW = Date.parse('2026-12-22T02:00:00Z');
+const marker = (until, extra = {}) => ev('downloading', 'failed', { auto_retry_until: until, error_code: 'DOWNLOAD_BLOCKED', ...extra });
+
+test('autoRetryWaitSec reads the marker the worker writes (Postgres jsonb timestamptz text)', () => {
+  const events = [ev('downloading', 'started'), marker('2026-12-22T02:15:00.123456+00:00')];
+  assert.equal(autoRetryWaitSec('queued', events, NOW), 901, 'seconds left, rounded up');
+  assert.equal(autoRetryWaitSec('queued', [marker('2026-12-22T02:00:00.5+00:00')], NOW), 1);
+});
+
+test('autoRetryWaitSec is null unless the song is queued and the hold is still ahead', () => {
+  const held = [marker('2026-12-22T02:15:00Z')];
+  for (const st of ['downloading', 'separating', 'done', 'failed', undefined, null]) {
+    assert.equal(autoRetryWaitSec(st, held, NOW), null, String(st));
+  }
+  assert.equal(autoRetryWaitSec('queued', [], NOW), null, 'no marker');
+  assert.equal(autoRetryWaitSec('queued', [marker('2026-12-22T02:00:00Z')], NOW), null, 'hold ends now');
+  assert.equal(autoRetryWaitSec('queued', [marker('2026-12-22T01:45:00Z')], NOW), null, 'hold is over (the retry already ran)');
+  assert.equal(autoRetryWaitSec('queued', held, NaN), null, 'no clock');
+});
+
+test('autoRetryWaitSec trusts nothing but the exact shape, and nothing beyond the worker\'s longest hold', () => {
+  assert.equal(autoRetryWaitSec('queued', [marker('soon')], NOW), null);
+  assert.equal(autoRetryWaitSec('queued', [marker(1766369700000)], NOW), null, 'a number is not the shape');
+  assert.equal(autoRetryWaitSec('queued', [marker(null)], NOW), null);
+  const atMax = new Date(NOW + AUTO_RETRY_MAX_WAIT_SEC * 1000).toISOString();
+  const pastMax = new Date(NOW + AUTO_RETRY_MAX_WAIT_SEC * 1000 + 1000).toISOString();
+  assert.equal(autoRetryWaitSec('queued', [marker(atMax)], NOW), AUTO_RETRY_MAX_WAIT_SEC);
+  assert.equal(autoRetryWaitSec('queued', [marker(pastMax)], NOW), null);
+  assert.equal(AUTO_RETRY_MAX_WAIT_SEC, 3600, 'pipeline.py AUTO_RETRY_DELAY_MAX_S');
+});
+
+test('autoRetryWaitSec takes the NEWEST marker and skips events without one', () => {
+  const events = [
+    marker('2026-12-22T01:30:00Z'),
+    ev('separating', 'completed', { cost_usd: 0.4 }),
+    marker('2026-12-22T02:10:00Z'),
+    ev('downloading', 'started'),
+    ev('downloading', 'started', { note: 'x' }),
+  ];
+  assert.equal(autoRetryWaitSec('queued', events, NOW), 600);
+  // A newest marker that is over wins over an older one still ahead: never resurrect a wait.
+  assert.equal(autoRetryWaitSec('queued', [marker('2026-12-22T02:30:00Z'), marker('2026-12-22T01:59:00Z')], NOW), null);
+});
+
+test('jobAutoRetryNote words the wait in whole minutes, rounded up', () => {
+  assert.equal(jobAutoRetryNote({ status: 'queued', auto_retry_in_sec: 900 }), 'YouTube is busy, retrying in 15 minutes.');
+  assert.equal(jobAutoRetryNote({ status: 'queued', auto_retry_in_sec: 841 }), 'YouTube is busy, retrying in 15 minutes.');
+  assert.equal(jobAutoRetryNote({ status: 'queued', auto_retry_in_sec: 121 }), 'YouTube is busy, retrying in 3 minutes.');
+  assert.equal(jobAutoRetryNote({ status: 'queued', auto_retry_in_sec: 61 }), 'YouTube is busy, retrying in 2 minutes.');
+  assert.equal(jobAutoRetryNote({ status: 'queued', auto_retry_in_sec: 60 }), 'YouTube is busy, retrying in about a minute.');
+  assert.equal(jobAutoRetryNote({ status: 'queued', auto_retry_in_sec: 1 }), 'YouTube is busy, retrying in about a minute.');
+  for (const j of [{}, { status: 'queued' }, { status: 'queued', auto_retry_in_sec: null }, { status: 'queued', auto_retry_in_sec: 0 },
+    { status: 'queued', auto_retry_in_sec: -5 }, { status: 'queued', auto_retry_in_sec: NaN }, { status: 'downloading', auto_retry_in_sec: 900 }]) {
+    assert.equal(jobAutoRetryNote(j), null, JSON.stringify(j));
+  }
+});
+
+test('GET /api/jobs/:id exposes auto_retry_in_sec for a held song, and never the marker itself', async () => {
+  globalThis.__jobStatus = 'queued';
+  const until = new Date(Date.now() + 900e3).toISOString();
+  globalThis.__trimEvents = [
+    { id: 1, job_id: JOB, stage: 'downloading', phase: 'started', pct: 0, duration_ms: null, detail: null, created_at: 't1' },
+    { id: 2, job_id: JOB, stage: 'downloading', phase: 'failed', pct: null, duration_ms: null,
+      detail: { auto_retry_until: until, error_code: 'DOWNLOAD_BLOCKED' }, created_at: 't2' },
+  ];
+  try {
+    const res = await get();
+    assert.equal(res.status, 200);
+    assert.ok(res.body.auto_retry_in_sec > 890 && res.body.auto_retry_in_sec <= 900, String(res.body.auto_retry_in_sec));
+    const body = JSON.stringify(res.body);
+    assert.equal(body.includes('auto_retry_until'), false, 'the raw marker stays on the server');
+    assert.equal(body.includes('DOWNLOAD_BLOCKED'), false);
+    for (const e of res.body.events) assert.equal('detail' in e, false);
+  } finally {
+    globalThis.__jobStatus = undefined;
+  }
+});
+
+test('GET /api/jobs/:id: auto_retry_in_sec is an explicit null when the song is not held', async () => {
+  globalThis.__trimEvents = EVENTS_TRIMMED;
+  assert.equal((await get()).body.auto_retry_in_sec, null, 'done job, no marker');
+  globalThis.__jobStatus = 'downloading';
+  globalThis.__trimEvents = [{ id: 2, job_id: JOB, stage: 'downloading', phase: 'failed', pct: null, duration_ms: null,
+    detail: { auto_retry_until: new Date(Date.now() + 900e3).toISOString() }, created_at: 't2' }];
+  try {
+    assert.equal((await get()).body.auto_retry_in_sec, null, 'the worker has it again');
+  } finally {
+    globalThis.__jobStatus = undefined;
+  }
 });

@@ -8,14 +8,16 @@ import { LOGIN_ERROR_COPY, loginErrorMessage, LOGIN_ERROR_FALLBACK } from '../sr
 
 const WEB = join(dirname(fileURLToPath(import.meta.url)), '..');
 
-test('every ?error= code in the callback route has copy', () => {
-  const src = readFileSync(join(WEB, 'src/app/auth/callback/route.ts'), 'utf8');
-  const emitted = [...src.matchAll(/\/login\?error=([a-z_]+)/g)].map((m) => m[1]);
-  assert.ok(emitted.length >= 1, 'found emitted codes');
-  for (const code of new Set(emitted)) {
-    assert.ok(LOGIN_ERROR_COPY[code], `no LOGIN_ERROR_COPY entry for "${code}"`);
-  }
-});
+for (const file of ['src/app/auth/callback/route.ts', 'src/app/auth/confirm/page.tsx', 'src/app/api/auth/confirm/route.ts']) {
+  test(`every ?error= code in ${file} has copy`, () => {
+    const src = readFileSync(join(WEB, file), 'utf8');
+    const emitted = [...src.matchAll(/\/login\?error=([a-z_]+)/g)].map((m) => m[1]);
+    assert.ok(emitted.length >= 1, 'found emitted codes');
+    for (const code of new Set(emitted)) {
+      assert.ok(LOGIN_ERROR_COPY[code], `no LOGIN_ERROR_COPY entry for "${code}"`);
+    }
+  });
+}
 
 test('loginErrorMessage: null for none, copy for known, fallback for unknown', () => {
   assert.equal(loginErrorMessage(undefined), null);

@@ -213,6 +213,7 @@ test('trackEvent never throws (ad blocker / script missing must not break a flow
 test('beforeSend scrubber drops query string and fragment, keeps the path', async () => {
   const { scrubAnalyticsUrl } = await loadAnalyticsLib();
   const cases = [
+    ['https://stem-loops.com/auth/confirm?token_hash=secret&type=email', 'https://stem-loops.com/auth/confirm'],
     ['https://stem-loops.com/auth/callback?code=secret&next=%2Faccount', 'https://stem-loops.com/auth/callback'],
     ['https://stem-loops.com/success?session_id=cs_live_abc', 'https://stem-loops.com/success'],
     ['https://stem-loops.com/login?return_to=%2Fjobs%2Fx&email=a%40b.c#top', 'https://stem-loops.com/login'],

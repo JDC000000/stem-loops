@@ -1,8 +1,8 @@
 // User-facing copy for `/login?error=<code>`.
 //
-// The codes are emitted by app/auth/callback/route.ts (the only producer).
-// Keep the two in sync: test/login-error-copy.test.mjs fails if the callback
-// can emit a code that has no entry here.
+// The codes are emitted by app/auth/callback/route.ts, app/auth/confirm/page.tsx and
+// app/api/auth/confirm/route.ts. Keep them in sync: test/auth-error-copy.test.mjs fails if one
+// of them can emit a code that has no entry here.
 
 export const LOGIN_ERROR_COPY: Record<string, string> = {
   auth_callback_failed:
@@ -27,6 +27,12 @@ export const LOGIN_ERROR_COPY: Record<string, string> = {
   // browser. Set by LoginForm itself (not the callback route), never sent in a URL.
   auth_signin_link_failed:
     'This link was opened in a different browser, so it could not sign you in here. Sign in with your email and password here, or ask for a new one-time link and open it in this browser.',
+  // The any-browser confirmation link (/auth/confirm) with its token or type missing or cut off.
+  auth_confirm_incomplete:
+    'That link is incomplete. Open it again from your email, or copy the whole link. You can also sign in here with your email and password, and we will offer a new link if your email is not confirmed yet.',
+  // The same link when Supabase could not be reached: the token is most likely still good.
+  auth_confirm_retry:
+    'We could not confirm your email just now. Wait a minute, then open the link in your email again.',
 };
 
 /**
@@ -38,6 +44,8 @@ export const LINK_FAILED_CODES: ReadonlySet<string> = new Set([
   'auth_signup_link_failed',
   'auth_link_other_browser',
   'auth_signin_link_failed',
+  'auth_confirm_incomplete',
+  'auth_confirm_retry',
 ]);
 
 /** Shown under a link-failed message when a song link was waiting but this browser does not hold it. */

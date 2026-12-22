@@ -53,6 +53,7 @@ const SIGNED_IN_ROUTES = [
   '/account',
   '/account/delete',
   '/account/reset-password',
+  '/auth/confirm', // the sign-up email's any-browser link
   '/history',
   '/demo/[slug]', // Slice 2a: a demo song in the player, signed out included
   '/jobs/[id]',
@@ -521,7 +522,7 @@ test('mounted: every item is in the nav from the first paint, and the signed-out
 test('every signed-in layout opts its segment out of static rendering', async () => {
   const layouts = SIGNED_IN_ROUTES.flatMap(layoutChain);
   const unique = [...new Set(layouts)];
-  assert.equal(unique.length, 11, `expected 11 signed-in layouts (Slice 2a added app/demo, Phase B B2 app/sets, B1 app/jobs/[id]), got: ${unique.join(', ')}`);
+  assert.equal(unique.length, 12, `expected 12 signed-in layouts (Slice 2a added app/demo, Phase B B2 app/sets, B1 app/jobs/[id], 30B app/auth/confirm), got: ${unique.join(', ')}`);
 
   const urls = compile(unique, {
     'next/navigation': navigationStub('/account'),

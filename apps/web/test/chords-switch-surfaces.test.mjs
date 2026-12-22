@@ -123,7 +123,7 @@ const PRIVACY_DISCLOSURES = [
   'Chord corrections you save, kept to improve the chord estimates',
   'Deleting your account removes your account details and your chord corrections.',
   'Klangio (Klangio GmbH, Germany) estimates the chords. We send them one audio file made from the instrument stems of your song; the vocal and drum stems are never sent.', // the processor list (B-8w)
-  'anyone with its link can see the set’s name, its song names and their chords, with no account, until you turn the link off or delete the set.', // share links: who can see data that exists
+  'anyone with its link can see the set’s name, its song names, and their chords, keys and sections, with no account, until you turn the link off or delete the set.', // share links: who can see data that exists
 ];
 
 test('C-12 /privacy: the switch OFF removes the promise of chord estimation', () => {

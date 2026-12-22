@@ -1,6 +1,6 @@
 // /s/<token> — a shared set: its name and songs in order, each opening its chord chart.
 import { loadSharedSet } from '@/components/share/load-shared-set';
-import { ShareFooter, ShareRateLimited } from '@/components/share/ShareFooter';
+import { ShareFooter, ShareRateLimited, viewerSignedIn } from '@/components/share/ShareFooter';
 import styles from '@/components/setlists/SetLists.module.css';
 import { CHORDS_UNAVAILABLE, sharedSongPath } from '@/lib/set-share';
 
@@ -41,7 +41,7 @@ export default async function SharedSetPage(props: { params: Promise<{ token: st
           })}
         </ol>
       )}
-      <ShareFooter />
+      <ShareFooter signedIn={await viewerSignedIn()} />
     </main>
   );
 }

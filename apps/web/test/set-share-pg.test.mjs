@@ -77,6 +77,8 @@ const CHORD_FILE = {
     { start_sec: 0, end_sec: 2, label: 'A:min', confidence: 0.9, secret_extra: 'drop-me' },
     { start_sec: 2, end_sec: 4, label: 'F:maj', confidence: 1 },
     { start_sec: 'x', end_sec: 5, label: 'G:maj' },
+    { start_sec: 4, end_sec: 5, label: '' },
+    { start_sec: 5, end_sec: 6, label: 'x'.repeat(41) },
   ],
   provider: 'klangio', provider_version: 'v9', source_key: 'jobs/secret/x',
 };
@@ -329,6 +331,36 @@ test('DB: a tombstoned account loses its links (via 044) and its memberships; a 
   assert.equal((await pool.query('SELECT 1 FROM set_list_shares WHERE id = $1', [shareId])).rowCount, 0);
 });
 
+test('a deleted owner\u2019s link is dead even if their set is still there', { skip }, async () => {
+  const a = await user();
+  const s = await set(a, 'Left behind', [await job(a)]);
+  const token = await turnOn(a, s.id);
+  const c = await pool.connect();
+  try {
+    // 044's trigger normally deletes the set first; this pins the read's own guard.
+    await c.query('ALTER TABLE public.users DISABLE TRIGGER users_tombstone_delete_set_lists');
+    await c.query('UPDATE users SET deleted_at = now() WHERE id = $1', [a.user_id]);
+  } finally {
+    await c.query('ALTER TABLE public.users ENABLE TRIGGER users_tombstone_delete_set_lists');
+    c.release();
+  }
+  assert.equal((await pool.query('SELECT 1 FROM set_lists WHERE id = $1', [s.id])).rowCount, 1, 'the test needs the set to survive');
+  assert.equal(await server.getSharedSet(token), null);
+  assert.deepEqual((await read(token, s.items[0])).body, NOT_FOUND);
+});
+
+test('DB: a copied item can point at the owner\u2019s song, and lets go when that song is deleted', { skip }, async () => {
+  const owner = await user();
+  const mate = await user();
+  const j = await job(owner);
+  const copy = await set(mate, 'Copy', []);
+  const item = (await pool.query(
+    `INSERT INTO set_list_songs (set_list_id, source, title, position, shared_job_id) VALUES ($1, 'upload', 'Theirs', 0, $2) RETURNING item_id`, [copy.id, j],
+  )).rows[0].item_id;
+  await pool.query('DELETE FROM jobs WHERE id = $1', [j]);
+  assert.deepEqual((await pool.query('SELECT shared_job_id FROM set_list_songs WHERE item_id = $1', [item])).rows, [{ shared_job_id: null }]);
+});
+
 test('migration 051: up, up again, down, up again, in a throwaway database', { skip }, async () => {
   const name = `set_share_${randomUUID().slice(0, 8)}`;
   await pool.query(`CREATE DATABASE ${name}`);
@@ -340,6 +372,8 @@ test('migration 051: up, up again, down, up again, in a throwaway database', { s
   try {
     await c.query(`CREATE TABLE users (id uuid PRIMARY KEY, deleted_at timestamptz);
                    CREATE TABLE set_lists (id uuid PRIMARY KEY, user_id uuid REFERENCES users(id));
+                   CREATE TABLE jobs (id uuid PRIMARY KEY);
+                   CREATE TABLE set_list_songs (item_id uuid PRIMARY KEY);
                    CREATE TABLE _migrations (filename text PRIMARY KEY);`);
     const up = readFileSync(join(MIG, '051_v3_set_list_shares.sql'), 'utf8');
     const down = readFileSync(join(MIG, 'down/051_v3_set_list_shares_down.sql'), 'utf8');
@@ -348,15 +382,16 @@ test('migration 051: up, up again, down, up again, in a throwaway database', { s
               (SELECT count(*)::int FROM pg_policies WHERE tablename LIKE 'set_list_share%' AND policyname = 'stemloops_app_all') AS policies,
               (SELECT count(*)::int FROM pg_trigger WHERE tgname = 'users_tombstone_delete_share_members') AS triggers,
               (SELECT count(*)::int FROM pg_proc WHERE proname = 'delete_share_members_for_tombstoned_user') AS functions,
+              (SELECT count(*)::int FROM information_schema.columns WHERE table_name = 'set_list_songs' AND column_name = 'shared_job_id') AS columns,
               (SELECT count(*)::int FROM _migrations) AS ledger`)).rows[0];
-    const on = { tables: 2, policies: 2, triggers: 1, functions: 1, ledger: 1 };
+    const on = { tables: 2, policies: 2, triggers: 1, functions: 1, columns: 1, ledger: 1 };
     await c.query(up);
     await c.query(`INSERT INTO _migrations VALUES ('051_v3_set_list_shares.sql')`);
     assert.deepEqual(await state(), on);
     await c.query(up);
     assert.deepEqual(await state(), on);
     await c.query(down);
-    assert.deepEqual(await state(), { tables: 0, policies: 0, triggers: 0, functions: 0, ledger: 0 });
+    assert.deepEqual(await state(), { tables: 0, policies: 0, triggers: 0, functions: 0, columns: 0, ledger: 0 });
     await c.query(up);
     assert.deepEqual(await state(), { ...on, ledger: 0 });
   } finally {

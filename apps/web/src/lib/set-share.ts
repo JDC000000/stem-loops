@@ -5,7 +5,7 @@
 const SHARE_TOKEN = /^[A-Za-z0-9_-]{32}$/;
 export const isShareToken = (v: unknown): v is string => typeof v === 'string' && SHARE_TOKEN.test(v);
 
-export const SHARE_NOTE = 'Anyone with this link can see the song names and chords. They can’t change your set.';
+export const SHARE_NOTE = 'Anyone with this link can see this set’s name, its song names as shown here, and their chords. They can’t change your set.';
 export const CHORDS_UNAVAILABLE = 'Chords aren’t available for this song right now.';
 export const SHARE_RATE_LIMIT_MSG = 'You’re opening pages too fast. Wait a minute and try again.';
 

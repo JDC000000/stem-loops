@@ -16,6 +16,16 @@
 --        user_id             the bandmate (CASCADE).
 --        copied_set_list_id  the bandmate's own copy; SET NULL when they delete that copy.
 --        UNIQUE (share_id, user_id): a person joins a link once.
+--      The limits the table does not hold are step 2's join transaction's job: it locks the
+--      OWNER's set_lists row (FOR UPDATE), then counts DISTINCT members over ALL of that set's
+--      shares, revoked ones too. So a new link neither lets someone join twice nor resets the
+--      limit of 6 members per set.
+--
+--   2b. public.set_list_songs.shared_job_id (step 2, unused until then): on an item copied from a
+--      shared set, the OWNER's job whose chords it may show. NULLABLE, ON DELETE SET NULL: when
+--      the owner's song goes, so do its chords in the copy. It never gives access to audio, and
+--      it is not job_id on purpose: every existing read of job_id stays "the list owner's own
+--      song". A copy does not depend on the member row, so it outlives the link and the set.
 --
 --   3. Backstop: AFTER UPDATE OF deleted_at ON public.users deletes the tombstoned account's
 --      member rows (the 044 pattern, same reasons: DELETE /api/users/me stamps deleted_at
@@ -81,6 +91,11 @@ CREATE INDEX IF NOT EXISTS set_list_share_members_user_idx ON public.set_list_sh
 CREATE INDEX IF NOT EXISTS set_list_share_members_copy_idx
   ON public.set_list_share_members (copied_set_list_id) WHERE copied_set_list_id IS NOT NULL;
 
+ALTER TABLE public.set_list_songs
+  ADD COLUMN IF NOT EXISTS shared_job_id uuid NULL REFERENCES public.jobs(id) ON DELETE SET NULL;
+CREATE INDEX IF NOT EXISTS set_list_songs_shared_job_idx
+  ON public.set_list_songs (shared_job_id) WHERE shared_job_id IS NOT NULL;
+
 ALTER TABLE public.set_list_shares ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.set_list_share_members ENABLE ROW LEVEL SECURITY;
 
@@ -114,6 +129,8 @@ BEGIN
   END IF;
 END $$;
 
+COMMENT ON COLUMN public.set_list_songs.shared_job_id IS
+  'Item copied from a shared set: the owner''s job whose chords it may show, never its audio. See migration 051 header.';
 COMMENT ON TABLE public.set_list_shares IS
   'Share links of a set list; token is the credential of /s/<token>, live while revoked_at IS NULL. See migration 051 header.';
 COMMENT ON TABLE public.set_list_share_members IS

@@ -1,6 +1,6 @@
 // /s/<token>: a set list someone shared. Public, no sign-in, never indexed. The token is the
 // page's only credential: middleware.ts sends Referrer-Policy: no-referrer, X-Robots-Tag and
-// no-store on every /s/ response (404s too), and these meta tags say the same.
+// no-store on every /s/ page (404s too; not paths ending in an image suffix, which match no page), and these meta tags say the same.
 import type { Metadata } from 'next';
 import SignedInChrome from '@/components/chrome/SignedInChrome';
 

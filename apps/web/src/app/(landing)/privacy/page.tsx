@@ -207,8 +207,8 @@ export default function PrivacyPage() {
               issued, so a file link that someone already has keeps working until it expires.
             </p>
             <p>
-              If you share a set list, anyone with its link can see the set’s name, its song names and their chords, with no
-              account, until you turn the link off or delete the set. The link never gives access to the audio.
+              If you share a set list, anyone with its link can see the set’s name, its song names, and their chords, keys and
+              sections, with no account, until you turn the link off or delete the set. The link never gives access to the audio.
             </p>
 
             <h2>Contact</h2>

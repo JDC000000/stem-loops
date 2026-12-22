@@ -19,6 +19,7 @@ const graph = buildModuleGraph({
   name: 'set-share-ui',
   entries: ['components/setlists/ShareSet.tsx', 'components/setlists/SetListView.tsx', 'components/share/SharedChart.tsx', 'app/s/[token]/page.tsx', 'app/s/[token]/[item]/page.tsx', 'app/s/layout.tsx', 'middleware.ts', 'lib/analytics.ts', 'lib/r2.ts'],
   overrides: {
+    'lib/auth/supabase.ts': 'export const getUser = async () => globalThis.__sharedViewer ?? null;',
     'components/chrome/SignedInChrome.tsx': 'export default function C() { return null; }',
     'lib/set-share-server.ts': 'export const getSharedSet = async (t) => { globalThis.__sharedAsked.push(t); return globalThis.__sharedSet; };',
   },
@@ -40,7 +41,7 @@ const layout = await import(graph.url('app/s/layout.tsx'));
 const LIST = '3f2b8c1e-5a4d-4e6f-8a9b-0c1d2e3f4a5b';
 const TOKEN = 'aB3_dE6-gH9jK2mN5pQ8rS1tU4vW7xYz';
 const ITEM = (n) => `a0000000-0000-4000-8000-00000000000${n}`;
-const NOTE = 'Anyone with this link can see the song names and chords. They can’t change your set.';
+const NOTE = 'Anyone with this link can see this set’s name, its song names as shown here, and their chords. They can’t change your set.';
 
 function stubFetch(handler) {
   const had = Object.prototype.hasOwnProperty.call(globalThis, 'fetch');
@@ -173,7 +174,12 @@ test('/s/<token>: songs in order, each opening its chart; a song without chords 
   assert.deepEqual([...html.matchAll(/href="([^"]+)"/g)].map((m) => m[1]), [`/s/${TOKEN}/${ITEM(1)}`, `/s/${TOKEN}/${ITEM(3)}`, '/signup']);
   assert.ok(html.indexOf('Wonderwall') < html.indexOf('Creep') && html.indexOf('Creep') < html.indexOf('Offline'));
   assert.ok(html.includes('Chords aren’t available for this song right now.'));
-  assert.ok(html.includes('Play along with this set'));
+  assert.ok(html.includes('Create a free account'));
+  assert.ok(!/Play along with this set/.test(html), 'step 2 is not promised');
+  globalThis.__sharedViewer = { user_id: 'someone' };
+  assert.ok(!(await render(SetPage, { token: TOKEN })).includes('/signup'), 'a signed-in visitor is not told to make an account');
+  globalThis.__sharedViewer = null;
+  globalThis.__sharedAsked.pop();
   assert.deepEqual(globalThis.__sharedAsked, [TOKEN]);
 });
 

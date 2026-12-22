@@ -3,7 +3,7 @@
 import { notFound } from 'next/navigation';
 import { SharedChart } from '@/components/share/SharedChart';
 import { loadSharedSet } from '@/components/share/load-shared-set';
-import { ShareFooter, ShareRateLimited } from '@/components/share/ShareFooter';
+import { ShareFooter, ShareRateLimited, viewerSignedIn } from '@/components/share/ShareFooter';
 import styles from '@/components/setlists/SetLists.module.css';
 import { CHORDS_UNAVAILABLE, sharePath, sharedSongPath } from '@/lib/set-share';
 
@@ -40,7 +40,7 @@ export default async function SharedSongPage(props: { params: Promise<{ token: s
           </a>
         ) : null}
       </nav>
-      <ShareFooter />
+      <ShareFooter signedIn={await viewerSignedIn()} />
     </main>
   );
 }

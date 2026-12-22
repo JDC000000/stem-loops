@@ -238,9 +238,10 @@ def test_the_song_and_one_upload_come_back_and_the_message_says_so(conn, code):
         " WHERE user_id = %s",
         uid,
     ) == (1, "adjustment", "worker_link_failed", str(jid))
+    link = _one(conn, "SELECT md5(user_id::text || youtube_url) FROM jobs WHERE id = %s", jid)[0]
     assert _one(conn, "SELECT job_id, detail FROM usage_events WHERE user_id = %s", uid) == (
         jid,
-        {"upload": True},
+        {"upload": True, "link": link},
     )
 
 
@@ -295,6 +296,37 @@ def test_a_trial_link_gets_its_trial_song_and_one_upload(conn):
     assert _state(conn, uid) == (0, 1)
     assert _one(conn, "SELECT songs_used FROM trial_grants WHERE user_id = %s", uid) == (0,)
     assert _message(conn, jid) == f"{MSG} {TRIAL_RETURNED_SENTENCE} {UPLOAD_ADDED_SENTENCE}"
+
+
+def test_a_trial_only_link_as_the_web_writes_it_gets_the_trial_song_and_one_upload(conn):
+    """TRIAL_ONLY_DEBIT_SQL (create-link-job.ts): no monthly song was spent, so none comes back."""
+    uid = _user(conn, trial=True)
+    jid = _job(conn, uid, record=False)
+    conn.execute("UPDATE trial_grants SET songs_used = songs_used + 1 WHERE user_id = %s", (uid,))
+    conn.execute(
+        "INSERT INTO job_allowance_debits (job_id, user_id, allowance_period_start, trial_song)"
+        " VALUES (%s, %s, NULL, true)",
+        (jid, uid),
+    )
+    conn.commit()
+    _fail(jid)
+    assert _one(conn, "SELECT songs_used FROM trial_grants WHERE user_id = %s", uid) == (0,)
+    assert _state(conn, uid) == (0, 1)
+    assert _counted(conn, uid) == 1
+    assert _message(conn, jid) == f"{MSG} {TRIAL_RETURNED_SENTENCE} {UPLOAD_ADDED_SENTENCE}"
+
+
+def test_closing_an_over_cap_failure_leaves_the_accounts_other_songs_alone(conn):
+    uid = _user(conn)
+    for _ in range(CAP):
+        _fail(_job(conn, uid))
+    other = _job(conn, uid)
+    fourth = _job(conn, uid)
+    _fail(fourth)
+    assert _debit(conn, fourth) == (True, False, False)
+    assert _debit(conn, other) == (False, None, None)
+    _fail(other, "INTERNAL_ERROR")
+    assert _debit(conn, other) == (True, True, False)
 
 
 def test_it_works_as_the_runtime_role(conn):
@@ -506,6 +538,11 @@ def test_paid_plans_get_the_song_only_under_the_same_cap(conn, plan):
         _fail(_job(conn, uid))
     assert _state(conn, uid) == (1, 0)
     assert _counted(conn, uid) == CAP
+    assert _one(
+        conn,
+        "SELECT count(*) FROM usage_events WHERE user_id = %s AND detail->>'upload' = 'false'",
+        uid,
+    ) == (CAP,)
 
 
 @pytest.mark.parametrize("case", ["anonymous", "no_debit", "no_entitlement", "demo", "upload"])
@@ -556,6 +593,34 @@ def test_pasting_the_same_link_again_gives_no_second_upload(conn):
     assert _state(conn, uid) == (0, 1)
     _fail(_job(conn, other, url=url))
     assert _state(conn, other) == (0, 1), "another account's failure is its own"
+
+
+def test_the_same_link_pasted_after_the_sweep_gives_no_second_upload(conn):
+    uid = _user(conn)
+    url = "https://www.youtube.com/watch?v=aaaaaaaaaaa"
+    first = _job(conn, uid, url=url)
+    _fail(first)
+    conn.execute("DELETE FROM jobs WHERE id = %s", (first,))
+    conn.execute(
+        "UPDATE usage_events SET created_at = created_at - interval '40 days' WHERE user_id = %s",
+        (uid,),
+    )
+    conn.commit()
+    second = _job(conn, uid, url=url)
+    _fail(second)
+    assert _state(conn, uid) == (0, 1)
+    assert _message(conn, second) == SONG_ONLY
+
+
+def test_a_link_that_gave_only_the_song_can_still_earn_its_upload(conn):
+    """A song-only give-back (a paid plan then) does not use up the link's one upload."""
+    uid = _user(conn, plan="pro")
+    url = "https://www.youtube.com/watch?v=aaaaaaaaaaa"
+    _fail(_job(conn, uid, url=url))
+    conn.execute("UPDATE entitlements SET plan_code = 'free' WHERE user_id = %s", (uid,))
+    conn.commit()
+    _fail(_job(conn, uid, url=url))
+    assert _state(conn, uid) == (0, 1)
 
 
 @pytest.mark.parametrize("retries", [1, 2])

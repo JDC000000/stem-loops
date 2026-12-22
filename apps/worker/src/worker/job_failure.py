@@ -182,8 +182,8 @@ UPDATE jobs
 #   * Over the cap the debit row is claimed with nothing given back, so no later sweep (next
 #     month, say) can still pay it, and "Try again" on that song is free, as it was before.
 #   * The upload goes to Free accounts only (Pro / Studio uploads need no credit), and only
-#     once per song: not when another job of this account for the same link already gave one,
-#     nor when an earlier try was swept and can no longer be checked.
+#     once per account and link, for a retry or a new paste. The usage_events row remembers that,
+#     as a hash, because a Free job is deleted after 24 h and the link with it.
 LINK_GIVEBACK_CODES = ("DOWNLOAD_BLOCKED", "DOWNLOAD_TIMEOUT")
 LINK_GIVEBACK_MONTHLY_CAP = 3
 LINK_GIVEBACK_PROVIDER = "worker_link_failed"
@@ -220,23 +220,24 @@ INSERT INTO credit_adjustments (user_id, credits_delta, reason, provider, provid
 SELECT j.user_id, 1, 'adjustment', %(provider)s, j.id::text
   FROM jobs j
   JOIN entitlements e ON e.user_id = j.user_id AND e.plan_code = 'free'
-  LEFT JOIN jobs p ON p.id = j.retry_of
  WHERE j.id = %(job_id)s
-   AND (j.retry_depth = 0 OR p.id IS NOT NULL)
-   AND (COALESCE(p.retry_depth, 0) = 0 OR p.retry_of IS NOT NULL)
    AND NOT EXISTS (
-         SELECT 1
-           FROM jobs o
-           JOIN credit_adjustments ca
-             ON ca.provider = %(provider)s AND ca.provider_event_id = o.id::text
-          WHERE o.user_id = j.user_id AND o.youtube_url = j.youtube_url)
+         SELECT 1 FROM usage_events u
+          WHERE u.user_id = j.user_id
+            AND u.kind = %(kind)s
+            AND u.detail->>'upload' = 'true'
+            AND u.detail->>'link' = md5(j.user_id::text || j.youtube_url))
 ON CONFLICT (provider, provider_event_id) DO NOTHING
 RETURNING user_id
 """
 
 _LINK_GIVEBACK_RECORD_SQL = """
 INSERT INTO usage_events (user_id, kind, job_id, detail)
-VALUES (%(user_id)s, %(kind)s, %(job_id)s, jsonb_build_object('upload', %(upload)s::boolean))
+SELECT j.user_id, %(kind)s, j.id,
+       jsonb_build_object('upload', %(upload)s::boolean,
+                          'link', md5(j.user_id::text || j.youtube_url))
+  FROM jobs j
+ WHERE j.id = %(job_id)s
 """
 
 # The balance is clamped at 0 (migration 022): after a refund clawback the new upload can go to
@@ -273,12 +274,10 @@ async def refund_if_owed(conn: psycopg.AsyncConnection, job_id: str) -> bool:
 async def _add_link_upload(conn: psycopg.AsyncConnection, job_id: str, user_id: object) -> bool:
     """Count one link give-back and add its free upload if this song is due one. True only when
     the account now has an upload to use (so the sentence is true)."""
-    ids = {"job_id": job_id, "user_id": user_id}
+    ids = {"job_id": job_id, "kind": LINK_GIVEBACK_KIND}
     cur = await conn.execute(_LINK_GIVEBACK_UPLOAD_SQL, {**ids, "provider": LINK_GIVEBACK_PROVIDER})
     added = await cur.fetchone() is not None
-    await conn.execute(
-        _LINK_GIVEBACK_RECORD_SQL, {**ids, "kind": LINK_GIVEBACK_KIND, "upload": added}
-    )
+    await conn.execute(_LINK_GIVEBACK_RECORD_SQL, {**ids, "upload": added})
     if not added:
         return False
     row = await (await conn.execute(_HAS_CREDIT_SQL, (user_id,))).fetchone()

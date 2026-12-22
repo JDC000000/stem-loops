@@ -183,7 +183,7 @@ is red OR pending OR absent, do not merge — fix CI first, then merge. Use
 `scripts/safe_merge.sh <N>`, which enforces this (refuses on failure,
 cancelled, timed_out, pending, and on commits with zero check-runs).
 
-To inspect without merging: the same check is `scripts/safe_merge.sh` lines 43-88 (it refuses zero check-runs, any `failure` / `cancelled` / `timed_out` conclusion, and any check not `completed`).
+The same check is `scripts/safe_merge.sh` lines 43-88; read them, do not run the script to inspect, because it ends in a merge (it refuses zero check-runs, any `failure` / `cancelled` / `timed_out` conclusion, and any check not `completed`).
 
 **M-2 (hard): adversarial reviewers must verify CI is green** before
 scoring ≥93. Local `check_rls.py` passing is not enough — the review prompt

@@ -1,6 +1,6 @@
 ---
 name: deploy-dispatch
-description: Use before dispatching the stem-loops deploy.yml workflow (Jon, or an orchestrator under D-7 or A2): when to dispatch, why an early dispatch blocks merges, and how deploy runs serialize.
+description: "Use before dispatching the stem-loops deploy.yml workflow (Jon, or an orchestrator under D-7 or A2). Covers when to dispatch, why an early dispatch blocks merges, and how deploy runs serialize."
 ---
 
 # Deploy dispatch (AGENTS.md M-SA "After each merge", "Deploy dispatch")

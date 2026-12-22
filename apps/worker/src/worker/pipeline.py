@@ -29,6 +29,7 @@ import os
 import resource
 import shutil
 import subprocess
+import threading
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
@@ -918,64 +919,102 @@ def _encode_stem_opus(src_wav: str, out_dir: str, stem: str, job_id: str = "") -
 # mean "degrade silently" — a reviewer demonstrated that a TOTAL encode failure was
 # indistinguishable from a pre-V3-J2 job, so a short playback set now emits an ERROR
 # log AND a Sentry event, and the route reports a state rather than just a count.
+#
+# SEVERAL STEMS AT ONCE. One stem at a time took 37-39 s in production, and most of that is
+# the Opus encode (5.5 s of one CPU per 5-minute stem on a dev box), not the network. So up to
+# STEM_FILES_AT_ONCE stems are in hand together, each one encoding OR sending one file, and
+# at most STEM_ENCODES_AT_ONCE of them encode: the machine has 2 vCPUs (fly.toml [[vm]]).
+# STEM_FILES_AT_ONCE=1 is the old one-after-another behaviour.
+STEM_FILES_AT_ONCE_DEFAULT = 3
+STEM_ENCODES_AT_ONCE = 2
+
+
+def _stem_files_at_once() -> int:
+    raw = os.environ.get("STEM_FILES_AT_ONCE", "").strip()
+    try:
+        # 0 or less can only mean "switch it off", which is 1.
+        return max(1, int(raw)) if raw else STEM_FILES_AT_ONCE_DEFAULT
+    except ValueError:
+        log_structured("WARN", "env_int_invalid", name="STEM_FILES_AT_ONCE")
+        return STEM_FILES_AT_ONCE_DEFAULT
+
+
+def _retain_file(job_id: str, stem: str, path: str, kind: str, took: dict) -> bool:
+    """Upload one stem file. False (logged) on any failure: it costs this file, not the job."""
+    t0 = time.monotonic()
+    try:
+        upload_stem(job_id, stem, path, kind)
+        return True
+    except Exception as exc:  # noqa: BLE001
+        log_structured(
+            "ERROR",
+            "stem_retain_failed",
+            job_id=job_id,
+            stem=stem,
+            kind=kind,
+            error_type=type(exc).__name__,
+            error=str(exc)[:300],
+        )
+        return False
+    finally:
+        took[kind] = time.monotonic() - t0
+
+
 def retain_stems(job_id, stem_paths) -> dict:
     """Upload Opus (playback) + WAV (download) per stem. Returns a per-kind report."""
     enc_dir = tmpdirs.mkdtemp(prefix="sl_stemopus_")
-    played: list[str] = []
-    downloadable: list[str] = []
-    for name, path in sorted(stem_paths.items()):
-        # QA-63: this runs in a worker thread, which a drain cannot cancel. Once the drain
-        # budget is spent the job has been put back in the queue and its scratch dirs are
-        # being deleted under us, so every remaining stem would "go missing" and be reported
-        # to Sentry as a retention defect. Stop instead; the rerun uploads all six again.
-        if _drain_abandoned():
-            log_structured("WARN", "stems_retain_abandoned_for_drain", job_id=job_id)
-            return {
-                "play": played,
-                "download": downloadable,
-                "expected": list(ALL_STEMS),
-                "complete": False,
-                "abandoned": True,
-            }
-        if name not in ALL_STEMS or not path or not os.path.exists(path):
-            continue
-        opus = _encode_stem_opus(path, enc_dir, name, job_id=job_id)
-        if opus:
-            try:
-                upload_stem(job_id, name, opus, "play")
-                played.append(name)
-            except Exception as exc:  # noqa: BLE001
-                log_structured(
-                    "ERROR",
-                    "stem_retain_failed",
-                    job_id=job_id,
-                    stem=name,
-                    kind="play",
-                    error_type=type(exc).__name__,
-                    error=str(exc)[:300],
-                )
-        try:
-            upload_stem(job_id, name, path, "download")
-            downloadable.append(name)
-        except Exception as exc:  # noqa: BLE001
-            log_structured(
-                "ERROR",
-                "stem_retain_failed",
-                job_id=job_id,
-                stem=name,
-                kind="download",
-                error_type=type(exc).__name__,
-                error=str(exc)[:300],
-            )
+    at_once = _stem_files_at_once()
+    encode_slots = threading.Semaphore(STEM_ENCODES_AT_ONCE)
+    started = time.monotonic()
+
+    def _one(item) -> tuple[str, bool, bool, dict]:
+        name, path = item
+        took: dict[str, float] = {}
+        with encode_slots:
+            # QA-63: this runs in a worker thread, which a drain cannot cancel. Once the drain
+            # budget is spent the job has been put back in the queue and its scratch dirs are
+            # being deleted under us, so every remaining stem would "go missing" and be reported
+            # to Sentry as a retention defect. Stop instead; the rerun uploads all six again.
+            # Asked AFTER the wait for a slot, because the budget can run out during it.
+            if _drain_abandoned():
+                return name, False, False, took
+            if name not in ALL_STEMS or not path or not os.path.exists(path):
+                return name, False, False, took
+            t0 = time.monotonic()
+            opus = _encode_stem_opus(path, enc_dir, name, job_id=job_id)
+            took["encode"] = time.monotonic() - t0
+        played = bool(opus) and _retain_file(job_id, name, opus, "play", took)
+        return name, played, _retain_file(job_id, name, path, "download", took), took
+
+    # Leaving the block waits for every thread, also when one raises (the stems still queued
+    # when map reaches that error are cancelled): nothing is still uploading when the caller
+    # fails the job and deletes what the report names.
+    with ThreadPoolExecutor(max_workers=at_once) as ex:
+        done = list(ex.map(_one, sorted(stem_paths.items())))
+    played = [name for name, play, _, _ in done if play]
+    downloadable = [name for name, _, download, _ in done if download]
     report = {
         "play": played,
         "download": downloadable,
         "expected": list(ALL_STEMS),
         "complete": len(played) == len(ALL_STEMS),
     }
-    if _drain_abandoned():  # QA-63: the last stem's files were removed mid-loop by the drain
+    if _drain_abandoned():  # QA-63: stems were skipped, or their files removed, by the drain
         log_structured("WARN", "stems_retain_abandoned_for_drain", job_id=job_id)
         return {**report, "complete": False, "abandoned": True}
+    # Seconds summed over the files of each kind, so with several at once they add up to more
+    # than wall_s. This is the line to compare before and after a change of STEM_FILES_AT_ONCE.
+    log_structured(
+        "INFO",
+        "stems_retain_timing",
+        job_id=job_id,
+        at_once=at_once,
+        wall_s=round(time.monotonic() - started, 2),
+        **{
+            f"{kind}_s": round(sum(took.get(kind, 0.0) for *_, took in done), 2)
+            for kind in ("encode", "play", "download")
+        },
+    )
     log_structured("INFO", "stems_retained", job_id=job_id, **report)
     # A short playback set means the mixer cannot present this song properly. Make it
     # visible where someone actually looks, not only in a log line nobody greps.

@@ -117,19 +117,26 @@ export async function getSharedChords(token: unknown, itemId: string): Promise<S
     `SELECT musical_key FROM jobs WHERE id = $1::uuid AND status = 'done' AND (user_id = $2::uuid OR is_demo = true)`,
     [item.job_id, s.ownerId],
   );
-  if (!job.rows[0]) return { available: false };
-  const payload = await readPlayChords(item.job_id);
+  return job.rows[0] ? readChart(item.job_id, job.rows[0].musical_key) : { available: false };
+}
+
+/**
+ * The chart of a job the caller has ALREADY been cleared to read chords from: this function
+ * checks nothing. Used by the public route above and by getItemChords (set-share-join-server.ts).
+ */
+export async function readChart(jobId: string, musicalKey: string | null): Promise<SharedChords> {
+  const payload = await readPlayChords(jobId);
   const segments = cleanSegments(payload);
   if (!segments || segments.length === 0) return { available: false };
   // The same bars and section starts the player uses, so a bandmate reads the owner's chart.
   const loops = await db.query<{ section_label: string | null; start_sec: string; end_sec: string; bar_count: number; bpm: string; section_confidence: number | null }>(
     `SELECT section_label, start_sec, end_sec, bar_count, bpm, section_confidence FROM loops WHERE job_id = $1::uuid ORDER BY start_sec, stem`,
-    [item.job_id],
+    [jobId],
   );
   return {
     available: true,
     segments,
-    musical_key: job.rows[0].musical_key ?? null,
+    musical_key: musicalKey ?? null,
     beat_grid: beatGridFromLoops(loops.rows),
     sections: deriveSections(loops.rows, { durationSec: segments[segments.length - 1].end_sec }),
   };

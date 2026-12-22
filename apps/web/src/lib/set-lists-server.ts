@@ -16,6 +16,9 @@
 //   upload  its own job_id, still owned by the list's owner;
 //   demo    its own job_id, only while that row is is_demo.
 // live = done and retained (JOB_RETAINED_UNTIL_SQL), or in flight (IN_FLIGHT_STATUSES).
+// An item copied from a shared set (lib/set-share-join-server.ts) also has shared_job_id, the
+// OWNER's job whose chords it may show. It never makes an item playable and is never returned:
+// it only sets `chart` when the item has no live job of its own.
 //
 // LOCKS. Creating a list takes a per-user advisory lock (the 50-list limit). Every change to
 // a list's items locks the list row FOR UPDATE first (the 200-song limit, compact positions,
@@ -41,7 +44,19 @@ import {
   type SetListSummary,
 } from '@/lib/set-lists';
 
-type Client = { query: typeof db.query };
+export type Client = { query: typeof db.query };
+
+/** Taken by everything that adds a list for a user ($1), so the 50-list count cannot be raced. */
+export const SET_LISTS_LOCK_SQL = `SELECT pg_advisory_xact_lock(hashtextextended('set_lists:' || $1::text, 0))`;
+
+/**
+ * May the chords of this `jobs` row be read through set_list_songs.shared_job_id? Done, still
+ * retained, not an anonymised shell, and its owner's account still there. The query must read
+ * `FROM jobs`, unaliased.
+ */
+export const CHART_JOB_SQL = `(jobs.status = 'done' AND ${JOB_RETAINED_UNTIL_SQL} > now()
+  AND jobs.client_ip_hash IS DISTINCT FROM 'purged'
+  AND EXISTS (SELECT 1 FROM public.users u WHERE u.id = jobs.user_id AND u.deleted_at IS NULL))`;
 
 /** Postgres unique_violation, and the constraint it named. */
 function uniqueViolation(e: unknown): string | null {
@@ -95,7 +110,7 @@ export async function createSetList(ownerId: string, name: string): Promise<Crea
   try {
     return await db.tx(async (c: Client) => {
       // Serialise creates per user so two tabs cannot both pass the count at 49.
-      await c.query(`SELECT pg_advisory_xact_lock(hashtextextended('set_lists:' || $1::text, 0))`, [ownerId]);
+      await c.query(SET_LISTS_LOCK_SQL, [ownerId]);
       const n = await c.query<{ n: number }>(
         `SELECT count(*)::int AS n FROM public.set_lists WHERE user_id = $1::uuid`,
         [ownerId],
@@ -148,6 +163,8 @@ type ItemRow = {
   live_title?: string | null;
   live_id: string | null;
   live_status: string | null;
+  /** The chords of the shared song it was copied from can be read (CHART_JOB_SQL). */
+  chart?: boolean | null;
 };
 
 function stateOf(r: ItemRow): SetListItemState {
@@ -157,6 +174,8 @@ function stateOf(r: ItemRow): SetListItemState {
   return r.source === 'link' ? 'expired' : 'unavailable';
 }
 
+export const UNTITLED_SONG = 'Untitled song';
+
 export function toItem(r: ItemRow): SetListItem {
   const state = stateOf(r);
   return {
@@ -164,22 +183,25 @@ export function toItem(r: ItemRow): SetListItem {
     position: Number(r.position),
     source: r.source,
     // The saved title wins; a song added while still processing saved none, so fall back to the live one.
-    title: clipTitle(r.title) ?? clipTitle(r.live_title) ?? 'Untitled song',
+    title: clipTitle(r.title) ?? clipTitle(r.live_title) ?? UNTITLED_SONG,
     state,
     job_id: state === 'ready' || state === 'processing' ? r.live_id : null,
+    ...(r.chart === true ? { chart: true as const } : {}),
   };
 }
 
-/** The caller's list with its items resolved, or null when it is not theirs (-> 404). */
-export async function getSetList(ownerId: string, listId: string): Promise<SetListDetail | null> {
-  const list = await db.query<{ id: string; name: string }>(
+/** The caller's list with its items resolved, or null when it is not theirs (-> 404). `q`: inside a tx. */
+export async function getSetList(ownerId: string, listId: string, q: Client = db): Promise<SetListDetail | null> {
+  const list = await q.query<{ id: string; name: string }>(
     `SELECT id::text AS id, name FROM public.set_lists WHERE id = $1::uuid AND user_id = $2::uuid`,
     [listId, ownerId],
   );
   if (list.rows.length === 0) return null;
-  const items = await db.query<ItemRow>(
+  const items = await q.query<ItemRow>(
     `SELECT s.item_id::text AS item_id, s.position, s.source, s.title,
-            r.id AS live_id, r.status AS live_status, r.title AS live_title
+            r.id AS live_id, r.status AS live_status, r.title AS live_title,
+            (r.id IS NULL AND s.shared_job_id IS NOT NULL AND EXISTS (
+              SELECT 1 FROM jobs WHERE jobs.id = s.shared_job_id AND ${CHART_JOB_SQL})) AS chart
        FROM public.set_list_songs s
        LEFT JOIN LATERAL (
          SELECT jobs.id::text AS id, jobs.status, jobs.title

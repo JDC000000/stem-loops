@@ -1,0 +1,184 @@
+// SERVER ONLY. Set sharing step 2 (migration 051): a bandmate joins a link and gets their own copy
+// of the set, and reads the chords of the songs in it.
+//
+// WHAT A COPIED ITEM IS (044's constraints on source / job_id / youtube_url hold unchanged)
+//   link    source 'link', youtube_url copied (a link item must have one, and it is what lets the
+//           audio be made in the bandmate's OWN account), job_id NULL.
+//   upload  source 'upload', job_id NULL, no URL: getSetList says "unavailable", as it does for any
+//           upload whose job is gone. Chords only, never audio.
+//   demo    source 'demo', job_id = the demo song, which everyone may play. No shared_job_id.
+//   shared_job_id (link, upload) = the job getSetList resolves for the OWNER at the moment of the
+//   copy, or NULL. Only CHART_JOB_SQL and getItemChords read it: every route under /api/jobs asks
+//   lib/job-access.ts, which knows nothing about it.
+//
+// LOCK ORDER of a join: (1) the OWNER's set_lists row FOR UPDATE, (2) the joiner's set_lists
+// advisory lock (SET_LISTS_LOCK_SQL), (3) the owner's jobs FOR KEY SHARE, in id order, then inserts.
+//   createSetList takes only (2); createShare, revokeShare and the item writes take only one
+//   set_lists row. Nothing takes (1) while holding (2), so no cycle: two people joining each
+//   other's sets hold different rows and different advisory locks, and one person joining two sets
+//   waits at (2) for a transaction that already has its row. The retention sweep deletes one job
+//   per statement and never locks a set_lists row.
+// (1) is what makes the member limit, the double tap and "is the link still on?" exact: createShare
+// and revokeShare take the same lock, and the token is read AGAIN after it is held.
+import { db } from '@/lib/db';
+import {
+  CHART_JOB_SQL,
+  SET_LISTS_LOCK_SQL,
+  UNTITLED_SONG,
+  getSetList,
+  type Client,
+} from '@/lib/set-lists-server';
+import { MAX_SET_LISTS, SET_LIST_NAME_MAX, canAddList } from '@/lib/set-lists';
+import { isShareToken } from '@/lib/set-share';
+import { SHARE_MEMBER_LIMIT, type JoinResponse } from '@/lib/set-share-join';
+import { readChart, type SharedChords } from '@/lib/set-share-server';
+
+export type JoinResult =
+  | ({ ok: true } & JoinResponse)
+  | { ok: false; reason: 'not_found' | 'share_full' | 'list_limit' };
+
+type LiveShare = { share_id: string; list_id: string; owner_id: string; name: string };
+
+async function liveShare(c: Client, token: string): Promise<LiveShare | null> {
+  const r = await c.query<LiveShare>(
+    `SELECT s.id::text AS share_id, l.id::text AS list_id, l.user_id::text AS owner_id, l.name
+       FROM public.set_list_shares s
+       JOIN public.set_lists l ON l.id = s.set_list_id
+       JOIN public.users u ON u.id = l.user_id AND u.deleted_at IS NULL
+      WHERE s.token = $1 AND s.revoked_at IS NULL`,
+    [token],
+  );
+  return r.rows[0] ?? null;
+}
+
+/** "JAMS", then "JAMS (2)", "JAMS (3)"...; the name gives way so the whole fits the 60 characters. */
+export function copyName(name: string, n: number): string {
+  if (n <= 1) return name;
+  const suffix = ` (${n})`;
+  return Array.from(name).slice(0, SET_LIST_NAME_MAX - suffix.length).join('').trimEnd() + suffix;
+}
+
+/** A new list with the first free name. ON CONFLICT, so a rename in another tab cannot break it. */
+async function insertList(c: Client, userId: string, name: string): Promise<{ id: string; name: string }> {
+  // At most MAX_SET_LISTS - 1 names are taken; the slack is for renames while this runs.
+  for (let n = 1; n <= MAX_SET_LISTS * 2; n += 1) {
+    const r = await c.query<{ id: string; name: string }>(
+      `INSERT INTO public.set_lists (user_id, name) VALUES ($1::uuid, $2)
+       ON CONFLICT (user_id, lower(name)) DO NOTHING
+       RETURNING id::text AS id, name`,
+      [userId, copyName(name, n)],
+    );
+    if (r.rows[0]) return r.rows[0];
+  }
+  throw new Error('no free name for the copied set');
+}
+
+async function copyItems(c: Client, from: LiveShare, toListId: string): Promise<void> {
+  const items = (await getSetList(from.owner_id, from.list_id, c))?.items ?? [];
+  if (items.length === 0) return;
+  // Hold the songs so none is deleted between here and the insert; one already gone is null.
+  const held = await c.query<{ id: string }>(
+    `SELECT id::text AS id FROM jobs WHERE id = ANY($1::uuid[]) ORDER BY id FOR KEY SHARE`,
+    [items.map((it) => it.job_id).filter((id) => id !== null)],
+  );
+  const there = new Set(held.rows.map((r) => r.id));
+  await c.query(
+    `INSERT INTO public.set_list_songs (set_list_id, source, youtube_url, video_id, title, position, job_id, shared_job_id)
+     SELECT $1::uuid, s.source, CASE WHEN s.source = 'link' THEN s.youtube_url END, s.video_id, x.title, x.ord - 1,
+            CASE WHEN s.source = 'demo' THEN x.job_id END,
+            CASE WHEN s.source <> 'demo' THEN x.job_id END
+       FROM unnest($3::uuid[], $4::uuid[], $5::text[]) WITH ORDINALITY AS x(item_id, job_id, title, ord)
+       JOIN public.set_list_songs s ON s.item_id = x.item_id AND s.set_list_id = $2::uuid`,
+    [
+      toListId,
+      from.list_id,
+      items.map((it) => it.item_id),
+      items.map((it) => (it.job_id && there.has(it.job_id) ? it.job_id : null)),
+      items.map((it) => (it.title === UNTITLED_SONG ? null : it.title)),
+    ],
+  );
+}
+
+/** Join the set behind a live token: the caller's own copy, made at most once. `userId` is getUser()'s. */
+export async function joinSharedSet(userId: string, token: unknown): Promise<JoinResult> {
+  if (!isShareToken(token)) return { ok: false, reason: 'not_found' };
+  return db.tx(async (c: Client): Promise<JoinResult> => {
+    const seen = await liveShare(c, token);
+    if (!seen) return { ok: false, reason: 'not_found' };
+    await c.query(`SELECT 1 FROM public.set_lists WHERE id = $1::uuid FOR UPDATE`, [seen.list_id]);
+    const src = await liveShare(c, token); // the link may have been turned off while we waited
+    if (!src) return { ok: false, reason: 'not_found' };
+    if (src.owner_id === userId) return { ok: true, set: { id: src.list_id, name: src.name }, joined: false, own: true };
+
+    // Through ANY link of this set, revoked ones too; a membership whose copy is still there first.
+    const mine = await c.query<{ id: string; copy_id: string | null; copy_name: string | null }>(
+      `SELECT m.id::text AS id, l.id::text AS copy_id, l.name AS copy_name
+         FROM public.set_list_share_members m
+         JOIN public.set_list_shares s ON s.id = m.share_id
+         LEFT JOIN public.set_lists l ON l.id = m.copied_set_list_id AND l.user_id = m.user_id
+        WHERE s.set_list_id = $1::uuid AND m.user_id = $2::uuid
+        ORDER BY (l.id IS NULL), m.joined_at
+        LIMIT 1`,
+      [src.list_id, userId],
+    );
+    const member = mine.rows[0];
+    if (member?.copy_id) {
+      return { ok: true, set: { id: member.copy_id, name: member.copy_name ?? src.name }, joined: false, own: false };
+    }
+    if (!member) {
+      const n = await c.query<{ n: number }>(
+        `SELECT count(DISTINCT m.user_id)::int AS n
+           FROM public.set_list_share_members m
+           JOIN public.set_list_shares s ON s.id = m.share_id
+          WHERE s.set_list_id = $1::uuid`,
+        [src.list_id],
+      );
+      if (Number(n.rows[0]?.n ?? 0) >= SHARE_MEMBER_LIMIT) return { ok: false, reason: 'share_full' };
+    }
+
+    await c.query(SET_LISTS_LOCK_SQL, [userId]);
+    const own = await c.query<{ n: number }>(`SELECT count(*)::int AS n FROM public.set_lists WHERE user_id = $1::uuid`, [userId]);
+    if (!canAddList(Number(own.rows[0]?.n ?? 0))) return { ok: false, reason: 'list_limit' };
+
+    const copy = await insertList(c, userId, src.name);
+    await copyItems(c, src, copy.id);
+    if (member) {
+      await c.query(`UPDATE public.set_list_share_members SET copied_set_list_id = $2::uuid WHERE id = $1::uuid`, [member.id, copy.id]);
+    } else {
+      await c.query(
+        `INSERT INTO public.set_list_share_members (share_id, user_id, copied_set_list_id) VALUES ($1::uuid, $2::uuid, $3::uuid)`,
+        [src.share_id, userId, copy.id],
+      );
+    }
+    return { ok: true, set: copy, joined: true, own: false };
+  });
+}
+
+/** The chords of an item of the CALLER's set, through shared_job_id. Null (-> 404): not their item. */
+export async function getItemChords(userId: string, listId: string, itemId: string): Promise<SharedChords | null> {
+  const r = await db.query<{ job_id: string | null; musical_key: string | null }>(
+    `SELECT j.id AS job_id, j.musical_key
+       FROM public.set_list_songs s
+       JOIN public.set_lists l ON l.id = s.set_list_id
+       LEFT JOIN LATERAL (
+         SELECT jobs.id::text AS id, jobs.musical_key FROM jobs WHERE jobs.id = s.shared_job_id AND ${CHART_JOB_SQL}
+       ) j ON true
+      WHERE s.item_id = $1::uuid AND l.id = $2::uuid AND l.user_id = $3::uuid`,
+    [itemId, listId, userId],
+  );
+  const hit = r.rows[0];
+  if (!hit) return null;
+  return hit.job_id ? readChart(hit.job_id, hit.musical_key) : { available: false };
+}
+
+/** The link an item of the CALLER's set was made from. Null: not their item. Never put it in a response. */
+export async function getItemLink(userId: string, listId: string, itemId: string): Promise<{ url: string | null } | null> {
+  const r = await db.query<{ url: string | null }>(
+    `SELECT CASE WHEN s.source = 'link' THEN s.youtube_url END AS url
+       FROM public.set_list_songs s
+       JOIN public.set_lists l ON l.id = s.set_list_id
+      WHERE s.item_id = $1::uuid AND l.id = $2::uuid AND l.user_id = $3::uuid`,
+    [itemId, listId, userId],
+  );
+  return r.rows[0] ?? null;
+}

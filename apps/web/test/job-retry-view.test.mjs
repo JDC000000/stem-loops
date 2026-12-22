@@ -314,6 +314,14 @@ test('options: what each account is offered, in order, with one primary, and wha
   }
 });
 
+test('options: after "we added a free upload", the cost line says that it is a credit', () => {
+  const job = { ...LINK_FAILED, error_message_user: "YouTube blocked it. This didn't count toward your monthly songs. We added a free upload to your account." };
+  const note = (o) => noteOf(failedBox(decode(render(job, { action: 'none', options: { ...OPT, needs_credit: false, ...o } }))));
+  assert.equal(note({ upload: 'credit', credits: 1 }), 'A free upload is 1 credit. You have 1.');
+  assert.equal(note({ upload: 'credit', credits: 4 }), 'A free upload is 1 credit. You have 4.');
+  assert.equal(note({ upload: 'plan', paid: true }), 'An upload counts as 1 of your monthly songs.', 'a paid plan now: no credit is spent');
+});
+
 test('options: the second link is a full 44 px tap target without a retry button too', () => {
   const html = withOptions({ upload: 'credit', needs_credit: false, credits: 1 });
   assert.match(html.match(/<a [^>]*data-testid="job-another-link"[^>]*>/)[0], /min-height:44px/);

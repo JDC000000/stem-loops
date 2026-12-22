@@ -510,7 +510,7 @@ for (const plan of ['pro', 'studio']) {
 for (const plan of ['pro', 'studio']) {
   for (const billing of [false, true]) {
     for (const credits of [0, 1, 3, 25]) {
-      for (const jobsUsed of [0, 7, 48]) {
+      for (const jobsUsed of [0, 7, 48, PLANS[plan].monthly_job_quota - 1]) {
         test(`pricing line: ${plan} upload, billing ${billing ? 'on' : 'off'}, ${credits} credits held, ${jobsUsed} used: no credit spent, one monthly song`, async () => {
           seed({ plan, credits, jobsUsed, billing });
           const [r] = await run(1);

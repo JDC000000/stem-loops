@@ -230,11 +230,12 @@ export const FAILED_JOB_FALLBACK = "We couldn't finish this song. Try another fi
  * the record that it is true for this job, so the job page may repeat it, and never adds it
  * on its own.
  */
+export const UPLOAD_ADDED_SENTENCE = 'We added a free upload to your account.';
 export const USAGE_RETURNED_SENTENCES: readonly string[] = [
   "This didn't count toward your monthly songs.",
   "This didn't use one of your trial songs.",
   // Follows one of the two above, for a link YouTube blocked (job_failure.py LINK GIVE-BACK).
-  'We added a free upload to your account.',
+  UPLOAD_ADDED_SENTENCE,
 ];
 
 /**
@@ -296,7 +297,9 @@ export const UPLOAD_USES_PLAN_MSG = 'An upload counts as 1 of your monthly songs
 export const UPLOAD_NO_CREDITS_MSG = 'Uploading the file costs 1 credit, and you have none.';
 export const SEE_CREDITS_AND_PRO_LABEL = 'See credits and Pro';
 export const SEE_PRO_LABEL = 'See Pro';
-export function uploadUsesCreditMessage(credits: number): string {
+/** `freeUploadAdded`: the message above just said "free upload", so say that it is a credit. */
+export function uploadUsesCreditMessage(credits: number, freeUploadAdded = false): string {
+  if (freeUploadAdded) return `A free upload is 1 credit. You have ${credits}.`;
   return credits === 1 ? 'An upload uses your 1 credit.' : `An upload uses 1 of your ${credits} credits.`;
 }
 /** `timeZone` is for tests; the page uses the browser's own, as the Account page does. */

@@ -250,3 +250,46 @@ def test_the_final_attempt_runs_the_download_despite_a_live_check_block(
     ytdlp_client.begin_attempt(stall_cut=False)  # the final attempt: reaches the download
     with pytest.raises(stop):
         ytdlp_client.fetch_audio_file(URL)
+
+
+def test_a_live_stream_is_rejected_on_the_final_attempt_too(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(ytdlp_client, "_sticky_proxy_url", lambda: "http://u:p_session-fresh_x@h:1")
+    monkeypatch.setattr(ytdlp_client.subprocess, "run", _run(0, "True\n"))
+    _stop_at_mkdtemp(monkeypatch)
+    ytdlp_client.begin_attempt(stall_cut=False)  # the final attempt
+    with pytest.raises(LiveStreamNotSupportedError):
+        ytdlp_client.fetch_audio_file(URL)
+
+
+def test_the_reuse_log_fires_once_and_never_carries_the_proxy_string(monkeypatch):
+    logged: list = []
+    monkeypatch.setattr(ytdlp_client, "log_structured", lambda *a, **kw: logged.append((a, kw)))
+    monkeypatch.setattr(ytdlp_client, "_sticky_proxy_url", lambda: "http://u:p_session-fresh_x@h:1")
+    monkeypatch.setattr(ytdlp_client, "_reject_if_live", lambda url, proxy: None)
+    stop = _stop_at_mkdtemp(monkeypatch)
+    ytdlp_client._attempt.probe_proxy = SECRET
+    for _ in range(2):  # attempt 1 reuses the probed exit, attempt 2 rolls a fresh one
+        with pytest.raises(stop):
+            ytdlp_client.fetch_audio_file(URL)
+    assert logged == [(("INFO", "ytdlp_reused_probe_exit"), {})]
+
+
+@pytest.mark.parametrize("probed", ["http://user:S3CRET_session-probe_x@h:1", None])
+def test_the_reuse_log_names_only_the_event_and_only_when_reused(
+    monkeypatch: pytest.MonkeyPatch, probed: str | None
+):
+    class Stop(Exception):
+        pass
+
+    def stop(url, proxy):
+        raise Stop
+
+    logged: list = []
+    monkeypatch.setattr(ytdlp_client, "log_structured", lambda *a, **kw: logged.append((a, kw)))
+    monkeypatch.setattr(ytdlp_client, "_sticky_proxy_url", lambda: "http://u:p_session-fresh_x@h:1")
+    monkeypatch.setattr(ytdlp_client, "_reject_if_live", stop)
+    ytdlp_client._attempt.probe_proxy = probed
+    with pytest.raises(Stop):
+        ytdlp_client.fetch_audio_file(URL)
+    reused = [entry for entry in logged if "ytdlp_reused_probe_exit" in entry[0]]
+    assert reused == ([(("INFO", "ytdlp_reused_probe_exit"), {})] if probed else [])

@@ -162,10 +162,32 @@ jobs:
         run: pnpm --filter web typecheck
 
   test:
-    name: Tests
+    # SPLIT FOR SPEED (s29a CI speed, change D). This job used to be "Tests" and
+    # ran pytest (~4 min), the web unit tests (~3.5 min) and the Node tests
+    # (~3.5 min) one after another: 12-16 min on the critical path. It is now a
+    # 3-leg matrix, one suite per leg, so the three run at the same time on
+    # separate runners. The REQUIRED context "Tests" (ruleset 26478884,
+    # scripts/ci_green_gate.py REQUIRED_CONTEXTS) is the aggregator job
+    # `tests-aggregate` below, which is green only when every leg succeeded.
+    # The legs are deliberately NOT named "Tests" (or "Tests ..."), so only the
+    # aggregator can report that context.
+    # Why separate runners and not three background processes in one job: the
+    # web unit tests include real-Postgres tests (test/*-pg.test.mjs) that use
+    # DATABASE_URL, and "Node tests" (root `pnpm test`) runs that same web suite
+    # again. Run concurrently in one job they would share one database (and
+    # pytest's) and could race on rows. Each leg here gets its OWN Postgres
+    # service and runs the same migrations first, so no leg sees another's data.
+    # Every leg keeps the job env (DATABASE_URL) and the same Python setup.
+    # Pinned by scripts/test_ci_tests_parts.py (legs, guards, aggregator).
+    name: Test part (${{ matrix.part }})
     runs-on: ubuntu-latest
     permissions:
       contents: read  # F-G4 (s25a): checkout only; no step writes
+    strategy:
+      # Every leg always runs to the end: one red leg must not cancel the others.
+      fail-fast: false
+      matrix:
+        part: [pytest, web-unit, node]
     # Bounded, because a hung test is otherwise a 6-hour runner (the default) rather than a
     # red check: this job has no pytest-timeout. The real-R2 tests start an in-process S3
     # server, and a server that cannot bind used to wait for ever. The suite takes about two
@@ -209,8 +231,11 @@ jobs:
         # requirements-dev.txt holds moto, which tests/real_r2.py needs (not in the prod image).
         run: pip install -r apps/worker/requirements.txt -r apps/worker/requirements-dev.txt -c apps/worker/constraints-prod.txt
       - name: Apply migrations (001-007)
+        # Every leg: the web legs' real-Postgres tests need the migrated schema too.
         run: cd apps/worker && PYTHONPATH=src python -m worker.migrate
       - name: pytest
+        id: pytest
+        if: matrix.part == 'pytest'
         run: cd apps/worker && python -m pytest tests/ -v
         env:
           STUB_MODE: "true"
@@ -219,15 +244,69 @@ jobs:
           R2_ENDPOINT: http://localhost:9000
           R2_BUCKET_NAME: test-bucket
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        if: matrix.part != 'pytest'
         with:
           node-version: '22'  # web unit tests use node's built-in TypeScript stripping (>= 22.6)
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4 -- version from package.json packageManager
+        if: matrix.part != 'pytest'
       - name: pnpm install
+        if: matrix.part != 'pytest'
         run: pnpm install --frozen-lockfile
       - name: Web unit tests
+        id: web_unit
+        if: matrix.part == 'web-unit'
         run: pnpm --filter web test
       - name: Node tests
+        id: node_tests
+        if: matrix.part == 'node'
         run: pnpm test
+      - name: This leg ran its suite
+        # Fail closed on the leg itself: a leg whose suite step was skipped (a
+        # mistyped part or guard) must not end green with nothing run.
+        if: always()
+        env:
+          PART: ${{ matrix.part }}
+          PYTEST_OUTCOME: ${{ steps.pytest.outcome }}
+          WEB_UNIT_OUTCOME: ${{ steps.web_unit.outcome }}
+          NODE_OUTCOME: ${{ steps.node_tests.outcome }}
+        run: |
+          set -euo pipefail
+          case "$PART" in
+            pytest) got="$PYTEST_OUTCOME" ;;
+            web-unit) got="$WEB_UNIT_OUTCOME" ;;
+            node) got="$NODE_OUTCOME" ;;
+            *) echo "::error::unknown test part '$PART'"; exit 1 ;;
+          esac
+          echo "part $PART: suite step outcome '$got'"
+          [ "$got" = "success" ] || { echo "::error::part $PART: its suite step is '$got', not success"; exit 1; }
+
+  tests-aggregate:
+    # THE REQUIRED CHECK "Tests" (ruleset 26478884, scripts/ci_green_gate.py
+    # REQUIRED_CONTEXTS). Do not rename it, and do not give any other job a name
+    # starting with "Tests". It runs no tests: it judges the 3 legs of `test`.
+    #   * if: always() -- a skipped job reads as PASSING for a required context,
+    #     so this job must run (and fail) when a leg failed, was cancelled or
+    #     was skipped.
+    #   * green only when needs.test.result is exactly `success`, which GitHub
+    #     reports for a matrix job only when every leg succeeded. Any other value
+    #     (failure, cancelled, skipped, empty) is red.
+    #   * no continue-on-error anywhere in `test`, so a red leg always shows in
+    #     needs.test.result.
+    name: Tests
+    needs: test
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read  # F-G4 (s25a): reads nothing; no step writes
+    steps:
+      - name: Every test part succeeded
+        env:
+          NEEDS_RESULT: ${{ needs.test.result }}
+        run: |
+          set -euo pipefail
+          echo "test (pytest, web-unit, node): '$NEEDS_RESULT'"
+          [ "$NEEDS_RESULT" = "success" ] || { echo "::error::Tests: the test legs ended '$NEEDS_RESULT', not success"; exit 1; }
 
   worker-tests-pg17:
     # WHY THIS JOB EXISTS, and why it is not just a line in `test:`

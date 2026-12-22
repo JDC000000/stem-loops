@@ -184,6 +184,7 @@ def _fetch(
     # that leg can have. Cobalt is therefore tried only when ``declared`` is a number at or
     # under the cap -- never for an unreadable length and never for a long video.
     declared: float | None = None
+    ytdlp_client.clear_probe_proxy()
     if max_duration_sec is not None:
         probed = ytdlp_client.probe_metadata(fetch_url)
         declared = probed.duration_sec

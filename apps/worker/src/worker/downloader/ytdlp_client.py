@@ -323,6 +323,27 @@ def _record_session(proxy: str) -> None:
     _attempt.session_hash = hashlib.sha256(m.group(1).encode()).hexdigest()[:16] if m else None
 
 
+def clear_probe_proxy() -> None:
+    """Forget any exit a metadata probe proved. Called at the start of every probe and of
+    every fetch (downloader._fetch), so a stale exit can never leak into another job."""
+    _attempt.probe_proxy = None
+
+
+def _take_probe_proxy() -> str | None:
+    """The sticky proxy string of the metadata probe that just SUCCEEDED for this job, once.
+
+    Prod data 2026-12-19..22: about 6 in 10 first attempts were blocked, each on a freshly
+    rolled exit, while the probe a few seconds earlier had already resolved the same video
+    through an exit of its own. Reusing that exit for attempt 1 tries a known-good exit
+    first. The string carries its own `_lifetime-2m` session, which comfortably covers the
+    gap (the probe is bounded at 15 s). Consumed on read: attempt 2+ always roll fresh exits,
+    exactly as before.
+    """
+    proxy = getattr(_attempt, "probe_proxy", None)
+    _attempt.probe_proxy = None
+    return proxy
+
+
 def _pick_cookie_file() -> str | None:
     if not COOKIE_DIR or not os.path.isdir(COOKIE_DIR):
         return None
@@ -387,6 +408,19 @@ def _reject_if_live(youtube_url: str, proxy: str) -> None:
         return
     if r.returncode == 0 and r.stdout.strip().splitlines()[:1] == ["True"]:
         raise LiveStreamNotSupportedError("is_live=True")
+    # A bot check HERE is the same exit and the same video the download would use, so the
+    # download is blocked too: fail this attempt now and let the retry loop roll a fresh exit,
+    # instead of running the full download first (blocked attempts took ~13-23 s in prod,
+    # 2026-12-19..22). Not when a cookie file is configured: the download sends cookies and
+    # this probe does not, so the probe's block would prove nothing. A proxy failure is left
+    # to the download, which classifies it (FETCH_PROXY_FAILED) with its full error mapping.
+    if (
+        r.returncode != 0
+        and _pick_cookie_file() is None
+        and classify_fetch_failure(r.stderr, _video_id(youtube_url)) == YOUTUBE_BOT_CHECK
+    ):
+        log_structured("WARN", "ytdlp_live_check_bot_check", proxied=bool(proxy))
+        raise DownloadBlockedError("yt-dlp: sign in to confirm (live check)")
 
 
 @dataclass(frozen=True)
@@ -444,6 +478,7 @@ def probe_metadata(youtube_url: str, proxy: str | None = None) -> LinkMetadata:
         "--print",
         "title",
     ]
+    clear_probe_proxy()
     if proxy is None:
         proxy = _sticky_proxy_url()
     if proxy:
@@ -460,6 +495,9 @@ def probe_metadata(youtube_url: str, proxy: str | None = None) -> LinkMetadata:
         return UNKNOWN
     if r.returncode != 0:
         return UNKNOWN
+    # The metadata resolve worked through this exit, so the first download attempt reuses it
+    # (see _take_probe_proxy) instead of rolling a fresh, untested one.
+    _attempt.probe_proxy = proxy or None
     lines = (r.stdout or "").splitlines()
     if not lines:
         return UNKNOWN
@@ -727,7 +765,7 @@ def fetch_audio_file(youtube_url: str) -> str:
     # calls this function again, generating a fresh session/IP each time.
     begin_attempt()
     stall_cut = _take_stall_cut()
-    proxy = _sticky_proxy_url()
+    proxy = _take_probe_proxy() or _sticky_proxy_url()
     _record_session(proxy)
     _reject_if_live(youtube_url, proxy)
     tmpdir = tmpdirs.mkdtemp(prefix="sl_ytdlp_")

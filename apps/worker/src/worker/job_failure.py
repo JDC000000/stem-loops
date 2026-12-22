@@ -235,7 +235,8 @@ _LINK_GIVEBACK_RECORD_SQL = """
 INSERT INTO usage_events (user_id, kind, job_id, detail)
 SELECT j.user_id, %(kind)s, j.id,
        jsonb_build_object('upload', %(upload)s::boolean,
-                          'link', md5(j.user_id::text || j.youtube_url))
+                          'link', CASE WHEN %(upload)s::boolean
+                                       THEN md5(j.user_id::text || j.youtube_url) END)
   FROM jobs j
  WHERE j.id = %(job_id)s
 """

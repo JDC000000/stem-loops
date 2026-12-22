@@ -7,7 +7,7 @@ Real database only: exactly-once, the cap and the locks are database facts. Pinn
   2. a 4th in the month gives nothing, now or later, even when all fail at the same moment and
      even after the jobs were swept;
   3. every other failure gives no upload, and our own faults are neither capped nor counted;
-  4. no farming: one upload per song, whether it is retried or pasted again;
+  4. no farming: one upload per account and link, whether it is retried or pasted again;
   5. the stored sentences are true;
   6. an error in the give-back never stops the failure, and the reaper retries it for an hour.
 
@@ -540,9 +540,10 @@ def test_paid_plans_get_the_song_only_under_the_same_cap(conn, plan):
     assert _counted(conn, uid) == CAP
     assert _one(
         conn,
-        "SELECT count(*) FROM usage_events WHERE user_id = %s AND detail->>'upload' = 'false'",
+        "SELECT count(*) FROM usage_events WHERE user_id = %s AND detail->>'upload' = 'false'"
+        " AND detail->'link' = 'null'",
         uid,
-    ) == (CAP,)
+    ) == (CAP,), "the hash is kept only where the rule reads it"
 
 
 @pytest.mark.parametrize("case", ["anonymous", "no_debit", "no_entitlement", "demo", "upload"])
@@ -595,6 +596,22 @@ def test_pasting_the_same_link_again_gives_no_second_upload(conn):
     assert _state(conn, other) == (0, 1), "another account's failure is its own"
 
 
+def test_links_that_differ_only_by_letter_case_are_different_songs(conn):
+    uid = _user(conn)
+    _fail(_job(conn, uid, url="https://www.youtube.com/watch?v=AAAAAAAAAAA"))
+    _fail(_job(conn, uid, url="https://www.youtube.com/watch?v=aaaaaaaaaaa"))
+    assert _state(conn, uid) == (0, 2)
+
+
+def test_the_same_link_failing_twice_at_the_same_moment_gives_one_upload(conn):
+    uid = _user(conn)
+    url = "https://www.youtube.com/watch?v=bbbbbbbbbbb"
+    a, b = _job(conn, uid, url=url), _job(conn, uid, url=url)
+    _parallel([lambda: _fail(a), lambda: _fail(b)])
+    assert _state(conn, uid) == (0, 1)
+    assert _counted(conn, uid) == 2
+
+
 def test_the_same_link_pasted_after_the_sweep_gives_no_second_upload(conn):
     uid = _user(conn)
     url = "https://www.youtube.com/watch?v=aaaaaaaaaaa"
@@ -602,7 +619,7 @@ def test_the_same_link_pasted_after_the_sweep_gives_no_second_upload(conn):
     _fail(first)
     conn.execute("DELETE FROM jobs WHERE id = %s", (first,))
     conn.execute(
-        "UPDATE usage_events SET created_at = created_at - interval '40 days' WHERE user_id = %s",
+        "UPDATE usage_events SET created_at = created_at - interval '400 days' WHERE user_id = %s",
         (uid,),
     )
     conn.commit()

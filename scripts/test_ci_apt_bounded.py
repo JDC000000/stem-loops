@@ -229,7 +229,10 @@ class Structure(unittest.TestCase):
         # #847 kept these exactly; the chord name is not in the ruleset today but is watched by name.
         with open(CI_YML, encoding="utf-8") as f:
             j = jobs(f.read())
-        want = {CHORD: "Chord chip fit (real Chromium)",
+        # s29a CI speed: chord-chip-browser-gate is now the 2-shard matrix; the exact name
+        # "Chord chip fit (real Chromium)" moved to its aggregator chord-chip-fit (test_chord_chip_shards.py).
+        want = {CHORD: "Chord chip fit shard ${{ matrix.shard }}/2 (real Chromium)",
+                "chord-chip-fit": "Chord chip fit (real Chromium)",
                 SHARD: "Browser journeys shard ${{ matrix.shard }}/2 (real Chromium)"}
         for job, name in want.items():
             with self.subTest(job=job):

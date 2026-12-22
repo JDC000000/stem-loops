@@ -832,11 +832,28 @@ jobs:
 
 
   chord-chip-browser-gate:
-    name: Chord chip fit (real Chromium)
+    # SHARDED (s29a CI speed, change C). This job runs the gate's test files on 2
+    # parallel runners (matrix.shard) with node's own --test-shard: node sorts the
+    # file list and gives file number i (0-based) to shard (i mod 2) + 1, so every
+    # test/*.test.mjs runs on exactly one shard, a new file included. The flag must
+    # stay BEFORE the file list (after it, node ignores it and runs every file).
+    # chord-phone-view.test.mjs, once ~19 min of one file, is split into 6 files
+    # (shared code in chord-phone-view.harness.mjs) so that the shards can balance.
+    # The job named exactly "Chord chip fit (real Chromium)" is the aggregator
+    # `chord-chip-fit` below; it is green only when both shards succeeded.
+    # The shard check-runs are deliberately NOT named like it. Keep the 2 here, the
+    # matrix list and the --test-shard total in step:
+    # scripts/test_chord_chip_shards.py pins them.
+    name: Chord chip fit shard ${{ matrix.shard }}/2 (real Chromium)
     runs-on: ubuntu-latest
     permissions:
       contents: read  # F-G4 (s25a): checkout only; no step writes
     timeout-minutes: 45  # #333: the chord-stage sweeps (3 demos x 4 phones x 2 views, every 0.37 s) take ~25 min
+    strategy:
+      # Every shard always runs to the end: one red shard must not cancel the other.
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     # The chord overlay is the product's differentiator and its gate in
     # apps/web/test/chord-default-zoom.test.mjs runs in happy-dom, which has no
     # layout engine and cannot see a clipped chord name. This job renders the
@@ -959,9 +976,41 @@ jobs:
           exit 1
       - name: Chord chips fit (real Chromium)
         if: steps.gate.outputs.run == 'true'
-        run: pnpm --filter @stem-loops/web-browser-gate test
+        # The package's `test` script (node --experimental-strip-types --test
+        # test/*.test.mjs) with --test-shard placed before the file list.
+        working-directory: packages/web-browser-gate
+        run: node --experimental-strip-types --test --test-shard="$SHARD/2" test/*.test.mjs
         env:
           CHORD_GATE_LOG: "1"
+          SHARD: ${{ matrix.shard }}
+
+  chord-chip-fit:
+    # "Chord chip fit (real Chromium)": the name the merge tooling watches
+    # (scripts/ci_green_gate.py, scripts/session-merge) and the one to add to the
+    # ruleset. Do not rename it, and do not give any other job this name. It runs
+    # no browser: it judges the 2 shards of chord-chip-browser-gate.
+    #   * if: always() -- a skipped job reads as PASSING for a required context,
+    #     so this job must run (and fail) when a shard failed, was cancelled or
+    #     was skipped.
+    #   * green only when needs.chord-chip-browser-gate.result is exactly
+    #     `success`, which GitHub reports for a matrix job only when every shard
+    #     succeeded (a shard whose path gate said "no chord path changed" ends
+    #     success with its sweep steps skipped, exactly as the single job did).
+    name: Chord chip fit (real Chromium)
+    needs: chord-chip-browser-gate
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read  # F-G4 (s25a): reads nothing; no step writes
+    steps:
+      - name: Every chord chip shard succeeded
+        env:
+          NEEDS_RESULT: ${{ needs.chord-chip-browser-gate.result }}
+        run: |
+          set -euo pipefail
+          echo "chord-chip-browser-gate (2 shards): '$NEEDS_RESULT'"
+          [ "$NEEDS_RESULT" = "success" ] || { echo "::error::Chord chip fit: the shards ended '$NEEDS_RESULT', not success"; exit 1; }
 
   browser-journeys-shard:
     # SHARDED (s25a, Jon LEDGER-25A row 83 item 6). This job runs the journeys

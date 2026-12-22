@@ -95,7 +95,10 @@ def lookup_title(youtube_url: str | None) -> Lookup:
         return Lookup(NO_TITLE)
     result = _ask(video_id, None)
     if result.outcome == REFUSED:
-        proxy = ytdlp_client._sticky_proxy_url()
+        try:
+            proxy = ytdlp_client._sticky_proxy_url()
+        except Exception:  # noqa: BLE001 - a malformed proxy setting costs the name, not the song
+            proxy = None
         if proxy:
             result = _ask(video_id, proxy)
     return result

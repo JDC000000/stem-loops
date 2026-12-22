@@ -573,3 +573,26 @@ def test_a_lookup_that_hangs_does_not_hold_the_song(monkeypatch):
     with pytest.raises(SeparationFailedError, match="sentinel"):
         asyncio.run(run())
     assert written == [(JOB, None)]
+
+
+def test_a_broken_proxy_setting_costs_the_name_not_the_song(monkeypatch):
+    def broken():
+        raise ValueError("bad proxy setting")
+
+    monkeypatch.setattr(title_lookup, "_ask", lambda _v, _p: Lookup(REFUSED))
+    monkeypatch.setattr(title_lookup.ytdlp_client, "_sticky_proxy_url", broken)
+    assert title_lookup.lookup_title(LINK) == Lookup(REFUSED)
+
+
+def test_the_pipeline_waits_twenty_seconds_at_most():
+    assert pipeline.LOOKUP_WALL_S == 20.0
+
+
+@needs_db
+def test_a_refused_song_is_paced_like_any_other(conn, monkeypatch):
+    _song(conn)
+    _song(conn)
+    naps: list = []
+    monkeypatch.setattr(title_lookup, "lookup_title", lambda _u: Lookup(REFUSED))
+    title_lookup.name_finished_songs(sleep=naps.append)
+    assert naps == [title_lookup.PACE_S, title_lookup.PACE_S]

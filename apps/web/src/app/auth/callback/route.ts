@@ -6,7 +6,7 @@
 // requested, which is why a link opened in a different browser fails).
 //
 // Outcomes:
-//   • success                 -> redirect to the sanitized `?next=` (default /account)
+//   • success                 -> redirect to the sanitized `?next=` (default /history)
 //   • any failure             -> redirect to `/login?error=<code>`; the login page
 //                                renders it via LOGIN_ERROR_COPY
 //                                (lib/auth/login-errors.ts). Codes emitted:
@@ -45,7 +45,7 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import * as Sentry from '@sentry/nextjs';
 import { createServerClient } from '@/lib/auth/supabase';
-import { sanitizeReturnTo } from '@/lib/auth/return-to';
+import { AFTER_SIGN_IN, sanitizeReturnTo } from '@/lib/auth/return-to';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -65,7 +65,7 @@ export async function GET(request: NextRequest) {
   const { searchParams, origin } = request.nextUrl;
   const code = searchParams.get('code');
   const nextRaw = searchParams.get('next');
-  const next = sanitizeReturnTo(nextRaw, '/account');
+  const next = sanitizeReturnTo(nextRaw, AFTER_SIGN_IN);
   const isSignup = searchParams.get('type') === 'signup';
   // Failure redirect that keeps the destination. Only when `next` was supplied, so a bare
   // callback URL still lands on the bare /login?error=... it always did.

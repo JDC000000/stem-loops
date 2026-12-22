@@ -11,6 +11,7 @@ import {
   type PlanRead,
 } from '@/lib/library';
 import { LibraryList } from '@/components/library/LibraryList';
+import { LibraryLoading, StarterSongs } from '@/components/library/StarterSongs';
 import { mayBeSignedIn } from '@/lib/session-hint';
 import { purgeStemCacheExcept } from '@/lib/play/stem-cache';
 import { playerStemCacheScope } from '@/lib/play/stem-cache-scope';
@@ -146,7 +147,9 @@ export default function HistoryPage() {
           </a>
         </p>
       )}
-      {lib.kind === 'loading' ? null : songs.length === 0 && lib.kind === 'signed_out' ? (
+      {lib.kind === 'loading' ? (
+        <LibraryLoading />
+      ) : songs.length === 0 && lib.kind === 'signed_out' ? (
         // QA A-14: signed out on a new device, "No songs yet" read as a lost library.
         <p style={{ color: 'var(--text-muted)' }} data-testid="history-sign-in">
           Sign in to see your library.{' '}
@@ -156,9 +159,7 @@ export default function HistoryPage() {
           </a>
         </p>
       ) : songs.length === 0 && lib.kind === 'error' ? null : songs.length === 0 ? (
-        <p style={{ color: 'var(--text-muted)' }}>
-          No songs yet. <a href="/">Start a new song →</a>
-        </p>
+        <StarterSongs />
       ) : (
         <LibraryList songs={songs} />
       )}

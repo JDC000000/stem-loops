@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import HCaptcha from '@hcaptcha/react-hcaptcha';
 import { createBrowserClient } from '@/lib/auth/supabase';
-import { sanitizeReturnTo } from '@/lib/auth/return-to';
+import { AFTER_SIGN_IN, sanitizeReturnTo } from '@/lib/auth/return-to';
 import { PASSWORD_MIN_LENGTH, PASSWORD_RULE_TEXT, suggestEmailFix, validatePassword, validateSignupEmail } from '@/lib/auth/password-rules';
 import { PasswordField } from '@/components/PasswordField';
 import {
@@ -39,7 +39,7 @@ const safeStorage = (): Storage | null => {
 export default function LoginForm({
   returnTo, initialError, initialMode = 'signin',
 }: { returnTo?: string; initialError?: string; initialMode?: Mode }) {
-  const rawDest = sanitizeReturnTo(returnTo, '/account');
+  const rawDest = sanitizeReturnTo(returnTo, AFTER_SIGN_IN);
   const [mode, setMode] = useState<Mode>(initialMode);
   // The button that changes the mode unmounts when pressed, so focus would drop to <body> and the
   // new form would not be announced. After a mode change the person asked for, focus the heading
@@ -99,7 +99,7 @@ export default function LoginForm({
 
   // Password-reset emails go through the server callback so the user lands on
   // the set-password form (the SIGNED_IN handler below would send them to
-  // /account instead).
+  // the library instead).
   const recoveryUrl = () =>
     `${window.location.origin}/auth/callback?type=recovery&next=${encodeURIComponent('/account/reset-password')}`;
 

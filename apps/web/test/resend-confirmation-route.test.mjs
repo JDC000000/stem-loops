@@ -179,10 +179,10 @@ test('valid request -> resend type=signup, link through /auth/callback?type=sign
   assert.equal(u.searchParams.get('next'), body.return_to);
 });
 
-test('return_to to another host is sanitised to /account', async () => {
+test('return_to to another host is sanitised to /history', async () => {
   await POST(makeReq({ ...valid(), return_to: 'https://evil.example/x' }));
   const u = new URL(globalThis.__resendCalls[0].options.emailRedirectTo);
-  assert.equal(u.searchParams.get('next'), '/account');
+  assert.equal(u.searchParams.get('next'), '/history');
 });
 
 // ─── no account enumeration ────────────────────────────────────────────────────────────────

@@ -221,7 +221,7 @@ test('PR-B: GET /signup answers 307 to /login?mode=signup, with a valid return_t
   assert.equal(res.headers.get('location'), '/login?mode=signup');
 });
 
-test('PR-B: /login?mode=signup&return_to=https://evil.example opens Create account and the form falls back to /account', async () => {
+test('PR-B: /login?mode=signup&return_to=https://evil.example opens Create account and the form falls back to /history', async () => {
   // The page passes return_to through; LoginForm's sanitizeReturnTo (unchanged) is what refuses it.
   // Rendered, the evil host appears nowhere in the markup.
   const html = await renderPage({ mode: 'signup', return_to: 'https://evil.example' });

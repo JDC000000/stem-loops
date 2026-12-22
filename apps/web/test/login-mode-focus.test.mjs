@@ -300,7 +300,7 @@ for (const [start, searchParams, first, second] of [
   });
 }
 
-test('PR-B: /login?mode=signup&return_to=https://evil.example sends return_to "/account" with the sign-up, never the evil URL', async () => {
+test('PR-B: /login?mode=signup&return_to=https://evil.example sends return_to "/history" with the sign-up, never the evil URL', async () => {
   const realFetch = globalThis.fetch;
   const bodies = [];
   globalThis.fetch = async (_url, init) => {
@@ -308,7 +308,7 @@ test('PR-B: /login?mode=signup&return_to=https://evil.example sends return_to "/
     return { ok: true, status: 200, json: async () => ({ ok: true, needs_confirmation: true }) };
   };
   try {
-    for (const [returnTo, want] of [['https://evil.example', '/account'], ['//evil.example', '/account'], ['/pricing', '/pricing']]) {
+    for (const [returnTo, want] of [['https://evil.example', '/history'], ['//evil.example', '/history'], ['/pricing', '/pricing']]) {
       bodies.length = 0;
       await withDom(async (dom) => {
         await mountPage(dom, { mode: 'signup', return_to: returnTo });

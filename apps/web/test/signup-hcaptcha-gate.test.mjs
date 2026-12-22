@@ -152,12 +152,12 @@ test('confirmation link carries return_to as a single, encoded `next`: awkward a
     ['/jobs/abc-123?x=1&next=//evil.com', '/jobs/abc-123?x=1&next=//evil.com'], // nested next stays inside the value
     ['/pricing#frag', '/pricing#frag'],                 // '#' must not become the link's own fragment
     ['/search?q=a b', '/search?q=a b'],
-    ['//evil.com', '/account'],
-    ['/\\evil.com', '/account'],
-    ['/\t/evil.com', '/account'],
-    ['/\r/evil.com', '/account'],
-    ['https://evil.com', '/account'],
-    ['javascript:alert(1)', '/account'],
+    ['//evil.com', '/history'],
+    ['/\\evil.com', '/history'],
+    ['/\t/evil.com', '/history'],
+    ['/\r/evil.com', '/history'],
+    ['https://evil.com', '/history'],
+    ['javascript:alert(1)', '/history'],
   ];
   for (const [sent, expected] of cases) {
     const link = await redirectFor(sent);

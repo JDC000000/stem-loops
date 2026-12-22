@@ -123,6 +123,20 @@ test('QW-6 a failed link prefills the address remembered in this browser', async
   });
 });
 
+for (const code of ['auth_confirm_incomplete', 'auth_confirm_retry']) {
+  test(`?error=${code}: prefills the remembered address and says the waiting song is kept`, async () => {
+    await withDom(async (dom) => {
+      rememberEmail(dom.window.localStorage, 'jon@example.com');
+      dom.window.localStorage.setItem('sl.pendingLink', JSON.stringify({ url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', at: Date.now(), nonce: NONCE }));
+      await dom.mount(React.createElement(Form, { initialError: code, returnTo: PENDING_DEST }));
+      await settle(dom);
+      assert.deepEqual(alerts(dom), [LOGIN_ERROR_COPY[code]]);
+      assert.equal(dom.find('input[type="email"]').value, 'jon@example.com');
+      assert.equal(dom.find('[data-testid="login-link-note"]')?.textContent, LINK_FAILED_LINK_KEPT);
+    });
+  });
+}
+
 test('QW-6 no error code: the remembered address is NOT prefilled', async () => {
   await withDom(async (dom) => {
     rememberEmail(dom.window.localStorage, 'jon@example.com');

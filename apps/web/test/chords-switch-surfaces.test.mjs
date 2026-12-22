@@ -147,15 +147,16 @@ test('C-12 /privacy: every disclosure, Klangio first, is still there with the sw
 const GRAPH = buildModuleGraph({
   name: 'chords-surfaces',
   entries: ['lib/seo/llms.ts', 'lib/seo/site.ts', 'lib/seo/pages.ts', 'lib/seo/meta.ts', 'lib/seo/jsonld.ts',
-    'lib/emails/templates/welcome.ts'],
+    'lib/emails/templates/welcome.ts', 'lib/emails/templates/welcome-free.ts'],
 });
 async function surfaces(flag) {
-  const [llms, site, pages, meta, jsonld, welcome] = await Promise.all(
+  const [llms, site, pages, meta, jsonld, welcome, welcomeFree] = await Promise.all(
     ['lib/seo/llms.ts', 'lib/seo/site.ts', 'lib/seo/pages.ts', 'lib/seo/meta.ts', 'lib/seo/jsonld.ts',
-      'lib/emails/templates/welcome.ts'].map((r) => import(GRAPH.url(r))),
+      'lib/emails/templates/welcome.ts', 'lib/emails/templates/welcome-free.ts'].map((r) => import(GRAPH.url(r))),
   );
   return withEnv(flag ? { CHORDS_CLAIMS: undefined } : OFF_ENV, () => {
     const email = welcome.renderWelcome({ plan_code: 'pro', period_end: '2027-01-15T00:00:00Z', monthly_job_quota: 50 });
+    const free = welcomeFree.renderWelcomeFree({ free_quota: 5 });
     return {
       '/llms.txt': llms.llmsText(),
       'siteDescription (app/layout.tsx default)': site.siteDescription(),
@@ -166,6 +167,8 @@ async function surfaces(flag) {
       'JSON-LD': JSON.stringify(jsonld.homeGraph()),
       'welcome email (subject + text)': `${email.subject}\n${email.text}`,
       'welcome email (html)': email.html,
+      'free welcome email (subject + text)': `${free.subject}\n${free.text}`,
+      'free welcome email (html)': free.html,
     };
   });
 }
@@ -173,7 +176,7 @@ const SURF_ON = await surfaces(true);
 const SURF_OFF = await surfaces(false);
 
 test('C-12: llms.txt, welcome email, default description, OG image/alt, JSON-LD — no chord claim with the switch OFF', () => {
-  for (const k of ['/llms.txt', 'siteDescription (app/layout.tsx default)', 'ogImage + ogAlt', 'welcome email (subject + text)', 'JSON-LD']) {
+  for (const k of ['/llms.txt', 'siteDescription (app/layout.tsx default)', 'ogImage + ogAlt', 'welcome email (subject + text)', 'free welcome email (subject + text)', 'JSON-LD']) {
     assert.match(SURF_ON[k], /chord/i, `sanity: ${k} talks about chords with the switch on`);
   }
   for (const [k, v] of Object.entries(SURF_OFF)) {
@@ -182,6 +185,7 @@ test('C-12: llms.txt, welcome email, default description, OG image/alt, JSON-LD 
   assert.doesNotMatch(SURF_OFF['every registry page metadata'], /og-image-v4/, 'a page still shares the image that draws chord names');
   assert.match(SURF_OFF['/llms.txt'], /each has a fader, mute and solo\. Tempo and pitch change are not available yet\./);
   assert.match(SURF_OFF['welcome email (subject + text)'], /Add a song and it opens in the player: six stems on faders, to play along to\./);
+  assert.match(SURF_OFF['free welcome email (subject + text)'], /Add a song and it opens in the player: six stems on faders, to play along to\./);
 });
 
 // ── 5. C-13: the welcome email no longer says paid plans are upload-only ──────────────────
@@ -437,6 +441,7 @@ const SWITCHED = {
   'src/app/(landing)/terms/page.tsx': 4,
   'src/components/landing/faq.tsx': 7, // +1: the pickup answer (#379 item 3), ON branch only; +1: the capo sentence (QW-4), ON branch only
   'src/lib/emails/templates/welcome.ts': 1,
+  'src/lib/emails/templates/welcome-free.ts': 1, // s29b: the "how" line, ON branch only (OFF render above)
   'src/lib/seo/jsonld.ts': 1,
   'src/lib/seo/llms.ts': 1,
   'src/lib/seo/pages.ts': 2,

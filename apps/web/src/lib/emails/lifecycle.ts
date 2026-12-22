@@ -1,0 +1,221 @@
+// Lifecycle emails for Free accounts (s29b): "your song is ready" and the Free welcome.
+//
+// DORMANT: LIFECYCLE_EMAILS_LIVE is false. These emails have no working way for the recipient
+// to stop them yet (no unsubscribe link, no opt-out store, no postal sender line: the
+// "Lifecycle footers, D1" item in templates/shared.ts). CASL needs both before they go out.
+// Turning them on is a one-line PR that also lands that mechanism.
+//
+// TRIGGER (no new route, secret, table or migration): GET /api/jobs/[id] calls
+// scheduleJobReadEmails() for a read by the job's signed-in OWNER (that route serves an owned
+// job to its owner only). The work runs in next/server after(), once the response is sent, and
+// never throws into the request.
+//   * Free welcome: on any owner read, once per account (users.welcomed_at, migration 019).
+//   * Song ready:   on an owner read of a `done` job.
+// Limit of this trigger: it fires only while some page of the owner polls or opens the job. A
+// user who closed the tab before the song finished is reached only when they come back. A
+// scheduled sweep (sendSongReadyIfDue / sendFreeWelcomeIfDue are written to be called from one)
+// needs a cron entry and a CRON_SECRET: out of scope here, see the s29b report.
+//
+// RULES (each enforced in ONE SQL statement below, so a sweep and the hook share them):
+//   Song ready, per job:
+//     - status 'done', not a demo song (jobs.is_demo), owned (user_id NOT NULL);
+//     - owner not deleted (users.deleted_at IS NULL), real address (not @noemail.local);
+//     - a FREE song: JOB_RETAINED_UNTIL_SQL equals expires_at (no paid extension), so the
+//       "kept for RETENTION_HOURS hours" line is true; and at least an hour of life left;
+//     - finished within READY_SEND_WINDOW_MIN (the uploading/completed event, else updated_at);
+//     - at most READY_EMAILS_PER_USER_PER_DAY in any rolling 24 h (see the constant).
+//   At most one per song, with no table: the Resend Idempotency-Key `song-ready:<job_id>`.
+//   Resend keeps a key 24 h; a send is attempted only inside READY_SEND_WINDOW_MIN after the
+//   song finished, so every attempt for one song falls inside the first attempt's 24 h and is
+//   deduplicated by Resend (same key + same body: the first result; a different body: 409,
+//   nothing sent). The body is a pure function of the job row, so repeats are identical.
+//   Free welcome, per user: atomic claim of users.welcomed_at (NULL -> now()) for an account
+//   created within WELCOME_FREE_MAX_AGE_DAYS with no live paid subscription; released if the
+//   send fails, so a later read retries. Resend key `welcome-free:<user_id>` on top.
+
+import { after } from 'next/server';
+import { db } from '@/lib/db';
+import { JOB_RETAINED_UNTIL_SQL } from '@/lib/retention';
+import { sendEmail } from './resend';
+import { renderSongReady } from './templates/song-ready';
+import { renderWelcomeFree } from './templates/welcome-free';
+
+/** Master switch. False until a working unsubscribe ships (see the header). */
+export const LIFECYCLE_EMAILS_LIVE = false;
+
+/**
+ * N = 3 ready emails per user per rolling 24 h. Free allows plans.monthly_job_quota songs a
+ * month (5 at migration 034), so a normal Free user never reaches 3 in a day and gets an email
+ * for every song. Someone adding 4+ songs in a day is on the site already and needs no
+ * reminder; 3 bounds inbox noise for that user and Resend volume per account (sender
+ * reputation) if a quota is raised or a bug creates many jobs. Counted over ALL of the user's
+ * non-demo jobs created earlier in the 24 h before this job (any status), so the bound holds
+ * whatever order the songs finish in.
+ */
+export const READY_EMAILS_PER_USER_PER_DAY = 3;
+
+/** A ready email is attempted only this long after the song finished (must stay < 24 h). */
+export const READY_SEND_WINDOW_MIN = 30;
+
+/** No ready email for a song with less than this much life left. */
+export const READY_MIN_LIFE_LEFT_MIN = 60;
+
+/** Only accounts created this recently get the Free welcome (not the existing user base). */
+export const WELCOME_FREE_MAX_AGE_DAYS = 7;
+
+/**
+ * $1 job id, $2 window minutes, $3 per-day cap, $4 minimum minutes of life left.
+ * One row when a ready email is due for the job, none otherwise. `jobs` stays unaliased:
+ * JOB_RETAINED_UNTIL_SQL reads `jobs.*`.
+ */
+export const SONG_READY_DUE_SQL = `
+SELECT jobs.id, jobs.title, u.email, ${JOB_RETAINED_UNTIL_SQL} AS retained_until
+  FROM jobs
+  JOIN users u ON u.id = jobs.user_id
+ WHERE jobs.id = $1
+   AND jobs.status = 'done'
+   AND jobs.is_demo IS NOT TRUE
+   AND u.deleted_at IS NULL
+   AND u.email IS NOT NULL
+   AND u.email::text NOT ILIKE '%@noemail.local'
+   AND ${JOB_RETAINED_UNTIL_SQL} = jobs.expires_at
+   AND ${JOB_RETAINED_UNTIL_SQL} > now() + make_interval(mins => $4::int)
+   AND COALESCE(
+         (SELECT max(e.created_at) FROM job_events e
+           WHERE e.job_id = jobs.id AND e.stage = 'uploading' AND e.phase = 'completed'),
+         jobs.updated_at
+       ) > now() - make_interval(mins => $2::int)
+   AND (SELECT count(*) FROM jobs j2
+         WHERE j2.user_id = jobs.user_id
+           AND j2.is_demo IS NOT TRUE
+           AND j2.created_at > jobs.created_at - interval '24 hours'
+           AND (j2.created_at, j2.id) < (jobs.created_at, jobs.id)) < $3::int`;
+
+/**
+ * $1 user id, $2 max account age in days. Claims the welcome: one row (the address) when this
+ * call stamped welcomed_at, none when already welcomed, deleted, too old, paid or a placeholder.
+ */
+export const WELCOME_FREE_CLAIM_SQL = `
+UPDATE users SET welcomed_at = now()
+ WHERE id = $1
+   AND welcomed_at IS NULL
+   AND deleted_at IS NULL
+   AND email IS NOT NULL
+   AND email::text NOT ILIKE '%@noemail.local'
+   AND created_at > now() - make_interval(days => $2::int)
+   AND NOT EXISTS (
+         SELECT 1 FROM subscriptions s
+          WHERE s.user_id = users.id
+            AND s.plan_code IN ('pro','studio')
+            AND s.status IN ('active','trialing','past_due'))
+RETURNING email, welcomed_at::text AS claimed_at`;
+
+function warn(what: string, err: unknown): void {
+  console.warn(`[emails] ${what} failed:`, err instanceof Error ? err.message : err);
+}
+
+/** Sends the ready email for one job if it is due. True only when Resend accepted it. */
+export async function sendSongReadyIfDue(jobId: string): Promise<boolean> {
+  try {
+    const res = await db.query<{ id: string; title: string | null; email: string; retained_until: Date | string }>(
+      SONG_READY_DUE_SQL,
+      [jobId, READY_SEND_WINDOW_MIN, READY_EMAILS_PER_USER_PER_DAY, READY_MIN_LIFE_LEFT_MIN],
+    );
+    const row = res.rows[0];
+    if (!row) return false;
+    const { subject, html, text } = renderSongReady({
+      job_id: row.id,
+      title: row.title,
+      retained_until: row.retained_until,
+    });
+    const sent = await sendEmail({
+      to: row.email,
+      subject,
+      html,
+      text,
+      tag: 'song-ready',
+      idempotencyKey: `song-ready:${row.id}`,
+    });
+    return sent.ok;
+  } catch (err) {
+    warn('song-ready', err);
+    return false;
+  }
+}
+
+/** plans.monthly_job_quota for 'free', or null (the copy then omits it). */
+async function freeQuota(): Promise<number | null> {
+  try {
+    const res = await db.query<{ monthly_job_quota: number | string | null }>(
+      "SELECT monthly_job_quota FROM plans WHERE code = 'free'",
+    );
+    const n = Number(res.rows[0]?.monthly_job_quota);
+    return Number.isFinite(n) && n > 0 ? n : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Sends the Free welcome once per new account. True only when this call sent it. */
+export async function sendFreeWelcomeIfDue(userId: string): Promise<boolean> {
+  // The stamp as TEXT (full microseconds): a JS Date would round it to milliseconds and the
+  // release's equality test would never match.
+  let claimedAt: string | null = null;
+  try {
+    const claim = await db.query<{ email: string; claimed_at: string }>(WELCOME_FREE_CLAIM_SQL, [
+      userId,
+      WELCOME_FREE_MAX_AGE_DAYS,
+    ]);
+    const row = claim.rows[0];
+    if (!row) return false;
+    claimedAt = row.claimed_at;
+    const { subject, html, text } = renderWelcomeFree({ free_quota: await freeQuota() });
+    const sent = await sendEmail({
+      to: row.email,
+      subject,
+      html,
+      text,
+      tag: 'welcome-free',
+      idempotencyKey: `welcome-free:${userId}`,
+    });
+    if (sent.ok) return true;
+  } catch (err) {
+    warn('welcome-free', err);
+  }
+  // Not sent: release OUR claim (only the stamp this call wrote) so a later read retries.
+  if (claimedAt !== null) {
+    try {
+      await db.query('UPDATE users SET welcomed_at = NULL WHERE id = $1 AND welcomed_at = $2::timestamptz', [userId, claimedAt]);
+    } catch (err) {
+      warn('welcome-free release', err);
+    }
+  }
+  return false;
+}
+
+export interface JobReadForEmails {
+  id: string;
+  status: string;
+  is_demo?: boolean | null;
+}
+
+/**
+ * Called by GET /api/jobs/[id] after its access check. `ownerId` is the job's user_id; pass it
+ * only when the reader IS the owner. Never throws, never delays the response.
+ */
+export function scheduleJobReadEmails(
+  job: JobReadForEmails,
+  ownerId: string | null | undefined,
+  live: boolean = LIFECYCLE_EMAILS_LIVE,
+): void {
+  if (!live || !ownerId || job.is_demo === true) return;
+  try {
+    after(async () => {
+      await sendFreeWelcomeIfDue(ownerId);
+      if (job.status === 'done') await sendSongReadyIfDue(job.id);
+    });
+  } catch (err) {
+    // after() outside a request scope (tests, scripts): skip, never fail the read.
+    warn('schedule lifecycle emails', err);
+  }
+}

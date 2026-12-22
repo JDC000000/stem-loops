@@ -36,3 +36,13 @@ export const DEMO_RATE_URL = dataUrl(`
     return globalThis.__demoRateAllowed !== false;
   };
 `);
+
+// `LIFECYCLE_URL`: src/lib/emails/lifecycle.ts, stubbed (s29b). GET /api/jobs/[id] calls
+// scheduleJobReadEmails(job, ownerId) for an owner read; the stub records each call in
+// `globalThis.__lifecycleCalls` and sends nothing.
+export const LIFECYCLE_IMPORT_RE = /from ['"]@\/lib\/emails\/lifecycle['"]/g;
+export const LIFECYCLE_URL = dataUrl(`
+  export const scheduleJobReadEmails = (job, ownerId) => {
+    (globalThis.__lifecycleCalls ??= []).push({ job, ownerId });
+  };
+`);

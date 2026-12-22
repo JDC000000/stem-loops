@@ -8,6 +8,7 @@ import { demoReadAllowed, DEMO_RATE_LIMIT_MSG } from '@/lib/demo-rate';
 import { autoRetryWaitSec, inputTrimFromEvents } from '@/lib/input-trim';
 import { clientIpHashOf } from '@/lib/client-ip';
 import { admitJobRead, jobReadRetryAfterSec } from '@/lib/read-rate-limit';
+import { scheduleJobReadEmails } from '@/lib/emails/lifecycle';
 // OWNERSHIP: a job with a user_id is readable only by that user; an anonymous job
 // (user_id NULL) is readable by anyone holding its id; a DEMO song (is_demo, Slice 2a,
 // DB-12a) is readable by everyone, signed out included, and its reads are rate-limited
@@ -86,6 +87,12 @@ export async function GET(request: NextRequest, props: { params: Promise<{ id: s
     const publicDemoView = job.is_demo === true && !(await mayActOnJob('download', { ownerId, isDemo: true }));
     if (publicDemoView) {
       for (const field of DEMO_OWNER_ONLY_JOB_FIELDS) delete (job as Record<string, unknown>)[field];
+    }
+    // Lifecycle emails (lib/emails/lifecycle.ts; dormant until LIFECYCLE_EMAILS_LIVE): an owned,
+    // non-demo job reaches this line only for its owner (mayReadJob above), so ownerId is the
+    // reader. Runs after the response; never throws.
+    if (ownerId && job.is_demo !== true) {
+      scheduleJobReadEmails({ id: String(job.id), status: String(job.status), is_demo: job.is_demo }, ownerId);
     }
     const urlTtlSec = presignTtlSec(job.expires_at);
 

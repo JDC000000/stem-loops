@@ -111,17 +111,20 @@ test('every worker constant the derivation cites still has the value it was deri
   }
 });
 
-test('the stem count the encode row multiplies by is the real ALL_STEMS, and they are encoded SERIALLY', () => {
+test('the stem count the encode row multiplies by is the real ALL_STEMS, and the x6 row covers one at a time', () => {
   const stems = PIPELINE.match(/^ALL_STEMS = \(([^)]*)\)/m)?.[1] ?? '';
   const names = [...stems.matchAll(/"([a-z]+)"/g)].map((m) => m[1]);
   assert.deepEqual(names, ['vocals', 'drums', 'bass', 'other', 'guitar', 'keys']);
   assert.equal(names.length, 6, 'the Opus-encode row multiplies the per-stem timeout by six');
-  // Serial, not pooled: `retain_stems` is a plain for-loop over sorted(stem_paths).
-  // If it ever becomes a ThreadPoolExecutor the 6x row collapses to 1x and the
-  // threshold may be lowered — which is a deliberate decision, not a silent one.
+  // Pooled since PR 1042, at most 2 encodes at once. STEM_FILES_AT_ONCE=1 still encodes one
+  // stem after another, so six timeouts in a row stays the ceiling and the threshold is kept
+  // on purpose. One encode per stem, inside the slot.
   const retain = PIPELINE.match(/def retain_stems\([^)]*\)[^\n]*\n([\s\S]*?)\ndef /)?.[1] ?? '';
-  assert.match(retain, /for name, path in sorted\(stem_paths\.items\(\)\):/, 'retain_stems is no longer a serial loop');
-  assert.doesNotMatch(retain, /ThreadPoolExecutor/, 'retain_stems now pools the encodes: the x6 row is stale');
+  assert.match(retain, /ex\.map\(_one, sorted\(stem_paths\.items\(\)\)\)/, 'retain_stems changed how it walks the stems: re-check the x6 row');
+  assert.match(retain, /encode_slots = threading\.Semaphore\(STEM_ENCODES_AT_ONCE\)/, 'the encode limit is gone: re-check the x6 row');
+  assert.match(PIPELINE, /^STEM_ENCODES_AT_ONCE = 2$/m, 'the encode limit moved: re-check the x6 row');
+  assert.match(retain, /with encode_slots:\n[\s\S]*?_encode_stem_opus\(/, 'the encode left its slot: re-check the x6 row');
+  assert.equal([...retain.matchAll(/_encode_stem_opus\(/g)].length, 1, 'more than one encode per stem: the x6 row is stale');
 });
 
 test('the stem row is a real bound: the worker checks a total deadline on every read and caps the read wait', () => {

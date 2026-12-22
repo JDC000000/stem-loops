@@ -214,6 +214,7 @@ test('privacy (D11): no "job" and no song/job IDs in the rendered text or metada
       // #950: PRIVACY_UPDATED_ON is pinned here too, not only in chords-switch-surfaces.
       'Where you came from. When you create an account we note how you first found us:',
       'Your browser keeps that note in its local storage until you sign in. Never the full address of that page, and no cookie is used.',
+      'the campaign tag or referral code on the link you followed, or the name of the website that sent you, or that you came directly.',
       'Last updated 22 December 2026',
     ]) assertSays(assert, page, s, `privacy D11 ${JSON.stringify(env)}`);
   }

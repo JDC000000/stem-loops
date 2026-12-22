@@ -83,6 +83,8 @@ test('readTouch / nextTouch: first touch wins for 30 days, direct is upgraded on
   assert.deepEqual(N({ source: 'direct', at: 1 }, 'ref:jon', NOW), { source: 'ref:jon', at: NOW });
   assert.deepEqual(N({ source: 'direct', at: 1 }, 'utm:x/-/-', NOW), { source: 'utm:x/-/-', at: NOW });
   assert.equal(N({ source: 'direct', at: 1 }, 'direct', NOW), null);
+  assert.equal(N({ source: 'ref:jon', at: 1 }, 'utm:x/-/-', NOW), null, 'a later tagged link never replaces a real first touch');
+  assert.equal(N({ source: 'site:google.com', at: 1 }, 'ref:jon', NOW), null, 'nor a referrer first touch');
 });
 
 // ------------------------------------------------------------------ route
@@ -358,4 +360,5 @@ test('R1 rows: precedence, trim, charset, host cap, own www, sign-in hosts, 200 
   assert.equal(L('', 'https://stem-loops.com/', 'www.stem-loops.com'), 'direct', 'own host given with www');
   for (const r of ['https://accounts.google.com/', 'https://abcd.supabase.co/']) assert.equal(L('', r), 'direct', r);
   assert.equal(lib.parseStoredSource('site:a.b'.padEnd(200, 'c')), 'site:a.b'.padEnd(200, 'c'), 'exactly 200 kept');
+  assert.equal(L('', 'https://notsupabase.co/'), 'site:notsupabase.co', 'only *.supabase.co is the auth host');
 });

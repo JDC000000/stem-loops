@@ -173,7 +173,7 @@ See `.env.example` for the full list with documentation.
 - **AG2** Never message a finished agent to stop, close or thank it: a message restarts it with its whole context (~160k tokens). The only reason is a fix or review round on its own earlier output, and only if a fresh agent with staged files and the old review cannot do it as well (exception awaiting Jon's yes). The RUN row says "resumed" and why. Agents from before an environment restart cannot be messaged (re-brief fresh agents).
 - **AG3** Every brief bans scheduling tools by name. If an agent creates a scheduled task anyway the orchestrator records it and tells Jon; it does not delete it for the agent. Subagents do not read the task list either.
 - **AG4** Scratch work and mutants only in the agent's own `mktemp -d`, never a fixed `/tmp/<name>`. **Workspace isolation (26A, LEDGER-26A rows 195, 197):** one private `mktemp -d` per agent holds its tree, mutants, saved originals and logs; scratch work goes only in that dir, deliverables (review files, reports) go only to the paths its brief names, and it never enters another agent's dir. Tests that need Postgres use a private database per agent (its own database name or server), never the shared `make` default or another agent's database. A reviewer proves its tree matches the PR head before its verdict.
-  - **Private Postgres (27B, LEDGER-27B row 43: a reviewer's `worker.migrate` reached another reviewer's server on port 54890).** Start the server as the `postgres` user, not root (`initdb` refuses root), with its socket in the agent's own dir (`pg_ctl -o "-k $D -h 127.0.0.1 -p $PORT"`) after proving the port is free (`ss -ltnH "sport = :$PORT"` exits 0 and prints nothing; where `ss` is not installed, `(exec 3<>/dev/tcp/127.0.0.1/$PORT) 2>/dev/null` must fail), and stop if `initdb` or `pg_ctl start` exits non-zero. Set `DATABASE_URL` explicitly to that server (`postgresql://<user>@127.0.0.1:$PORT/<db>`); never rely on the `make` default (localhost:5432) or on `PGHOST`, which a host in the URL overrides. Before any migrate or test run, assert that `psql "$DATABASE_URL" -Atc 'show data_directory'` starts with `$D`; on a mismatch the agent stops and reports (it does not retry on another port).
+  - **Private Postgres (27B, LEDGER-27B row 43; history: docs/history/AGENTS-history.md#ag4-private-postgres-row-43).** Start the server as the `postgres` user, not root (`initdb` refuses root), with its socket in the agent's own dir (`pg_ctl -o "-k $D -h 127.0.0.1 -p $PORT"`) after proving the port is free (`ss -ltnH "sport = :$PORT"` exits 0 and prints nothing; where `ss` is not installed, `(exec 3<>/dev/tcp/127.0.0.1/$PORT) 2>/dev/null` must fail), and stop if `initdb` or `pg_ctl start` exits non-zero. Set `DATABASE_URL` explicitly to that server (`postgresql://<user>@127.0.0.1:$PORT/<db>`); never rely on the `make` default (localhost:5432) or on `PGHOST`, which a host in the URL overrides. Before any migrate or test run, assert that `psql "$DATABASE_URL" -Atc 'show data_directory'` starts with `$D`; on a mismatch the agent stops and reports (it does not retry on another port).
   - **Cleanup and disk (27B, LEDGER-27B rows 27, 115).** Every agent copies its deliverables to the paths its brief names and, as its last command before its final report, stops any private Postgres it started (`pg_ctl -D "$D/pg" stop -m fast`) and then removes its own dir (`rm -rf "$D"`, in a call of its own; no EXIT trap, because every tool call is a new shell). The orchestrator runs `df -h /` before each launch batch, launches nothing below 5 GB free, deletes only finished agents' dirs, and runs at most 6 agents at once (row 27: an OOM kill).
 - **AG5** Check vendor quotas before asking for an approval that depends on one; if short, put the decision in the same first message to Jon.
 - **AG6** The orchestrator posts final review files as PR comments, when L1 allows, so reviews survive a restart.
@@ -182,7 +182,7 @@ See `.env.example` for the full list with documentation.
 > Rules: Project docs are not readable here; use only the local paths given. Never call send_later, create_trigger, update_trigger, delete_trigger, fire_trigger or any scheduling tool. Do scratch work and mutants only in your own `mktemp -d`. Authors: commit before running mutants. Reviewers: read-only on the copy; no git or gh writes, no WebFetch, no SQL, no messages.
 
 - **AG8** Agents never act on shared state (27B, LEDGER-27B rows 61, 87, 88). Authors and reviewers do not re-run CI jobs or workflows (A1's runner-error re-run is the orchestrator's alone), do not `update-branch`, and do not post on #414 (as the #414 protocol already says); authors push only under the session's git lock (`flock $BASE/git-net.lock git push …`). A runner error goes in the agent's final report. Every brief's DO/DON'T list states this; a deviation is a ledger row and a line to Jon.
-- **AG9** Briefs cite counts and thresholds by their source (file and constant name), never as a copied number (27B, LEDGER-27B row 108: briefs said 60 withDom files after #920 made it 61). The agent reads the value at its own head; a PR that changes such a count updates its source in the same commit.
+- **AG9** Briefs cite counts and thresholds by their source (file and constant name), never as a copied number (27B, LEDGER-27B row 108; history: docs/history/AGENTS-history.md#ag9-row-108). The agent reads the value at its own head; a PR that changes such a count updates its source in the same commit.
 - **AG10** Every agent brief starts with three blocks, before any other text, and still ends with AG7 (Jon, 2026-12-22, JON 29-DW, LEDGER-29A row 55):
   - `GOAL:` the user outcome, plus the funnel step it moves, or the word `maintenance`.
   - `DONE WHEN:` checks someone else can re-run (the exact command, URL or query, and the result that counts as a pass). The agent pastes each check's output in its final report; a check without pasted output is not done.
@@ -190,13 +190,7 @@ See `.env.example` for the full list with documentation.
 
 ## §11 Merge Safety Rules (added 2026-11-03 after #21 CI-bypass incident)
 
-The session that landed PRs #16–#26 used `gh pr merge --admin --squash` to
-bypass CODEOWNERS self-approval and required-check name mismatches. That is
-the intended use — the author-is-reviewer deadlock is why `--admin` exists.
-But on PR #21 it also bypassed THREE FAILING status checks (Fixture pipeline,
-Tests, Lint) and shipped a migration that broke CI on `v3/main` for every
-subsequent PR. Hotfix PR #27 restored green CI. These rules exist so that
-cannot recur.
+(history: docs/history/AGENTS-history.md#s11-intro-21-incident)
 
 **M-1 (hard): `--admin` must not bypass a FAILING status check.** Admin
 bypass is for the CODEOWNERS / required-review layer only. If any check-run
@@ -319,21 +313,9 @@ PR **#161** was merged by `stem-loops-automerge[bot]`, type `Bot`:
       merged_at       = 2026-11-06T21:51:40Z
       labels          = rollback-safe, fast-path
 
-That is the field no amount of timing evidence could supply. Until #161,
-every auto-merge read `JDC000000` / type `User`, because the workflow fell
-back to `BOT_TOKEN` and the API cannot distinguish "Jon's PAT used by
-Actions" from "Jon clicked merge". A `Bot` actor can only come from the App
-installation token.
+(history: docs/history/AGENTS-history.md#m7-landed-why-bot-actor)
 
-**The failure, for the record:** `APP_ID` and `APP_PRIVATE_KEY` both existed
-as repository secrets and the App was correctly installed with
-contents + pull_requests read/write — but the stored PEM had been pasted
-**without its `-----BEGIN RSA PRIVATE KEY-----` and `-----END ...-----`
-lines**. Those are the PEM framing, not decoration; without them the key does
-not parse, `create-github-app-token` fails, and `continue-on-error: true`
-converts that into a silent fallback. Three of issue #143's four suspected
-causes had already been eliminated; this was the fourth, and it was invisible
-in the UI because GitHub never displays a stored secret.
+(history: docs/history/AGENTS-history.md#m7-landed-pem-failure)
 
 **Consequences, now unlocked:**
 - For `auto-merge.yml` merges only, `merged_by` distinguishes the App from a
@@ -399,7 +381,7 @@ The gate cannot verify the ledger row, the reviewer's identity or model, or that
 
 **Deploy dispatch (26A, LEDGER-26A rows 232, 234, 246).** Whoever dispatches `deploy.yml` (Jon, or an orchestrator under D-7 or A2) does so only after every required check of `v3/main` CI is complete and green at the head being deployed, and dispatches once. An early dispatch is refused by the CI green gate and leaves a failed check-run on `v3/main` that the merge gate reads as red. `deploy.yml` serializes each deploy job per target (job-level groups `deploy-web` and `deploy-worker`, cancel-in-progress false) and the worker job skips an already-deployed SHA; at most one run per group is pending, so a later dispatch can cancel a pending one: still check the Actions list for an in-flight deploy run first.
 
-**Owed-work guard (27B, LEDGER-27B rows 55, 97, 104).** Other lanes cannot see that a session has paused: 27B went idle for ~34 h (12-12 05:10Z to 12-13 15:11Z) with a worker deploy owed for three money merges (#890 #903 #905), missed both 12-12 DEPLOY slots, and did not see `v3/main` go RED at its own merge `bbdc5ae` (27A fixed it in #913). So: (1) in the same turn as the ledger row that creates an owed item (a worker-class merge, a merge SHA whose MAINCI watch has died or ended RED or unknown, a handover not yet saved), the orchestrator posts one line on #414, `NOTE <tag> OWED <items> due <slot>`, and edits that one comment as the list changes (one comment, not one per item: every NOTE costs each other lane an ACK); it repeats the list in its reply to Jon; (2) when the last item is done it edits the comment to say so and posts `INFO <tag> OWED-DONE`; (3) a session that resumes after more than 2 h idle first ACKs #414 notes, reads `v3/main` CI and re-arms watches, before any new work; (4) where Jon has adopted A5 in that chat, it also schedules one `send_later` self-reminder for the next DEPLOY slot. A B-session main orchestrator dispatches a deploy only under D-7, A2 or a DEPLOY line Jon typed in its own chat; the OWED line lets Jon or the next B session act when the session cannot.
+**Owed-work guard (27B, LEDGER-27B rows 55, 97, 104).** Other lanes cannot see that a session has paused (history: docs/history/AGENTS-history.md#owed-work-guard-27b-idle). So: (1) in the same turn as the ledger row that creates an owed item (a worker-class merge, a merge SHA whose MAINCI watch has died or ended RED or unknown, a handover not yet saved), the orchestrator posts one line on #414, `NOTE <tag> OWED <items> due <slot>`, and edits that one comment as the list changes (one comment, not one per item: every NOTE costs each other lane an ACK); it repeats the list in its reply to Jon; (2) when the last item is done it edits the comment to say so and posts `INFO <tag> OWED-DONE`; (3) a session that resumes after more than 2 h idle first ACKs #414 notes, reads `v3/main` CI and re-arms watches, before any new work; (4) where Jon has adopted A5 in that chat, it also schedules one `send_later` self-reminder for the next DEPLOY slot. A B-session main orchestrator dispatches a deploy only under D-7, A2 or a DEPLOY line Jon typed in its own chat; the OWED line lets Jon or the next B session act when the session cannot.
 
 **Standing decisions (M-8).** D-2: no label-based auto-merge (`rollback-safe`, `adversarial-reviewed`), and no widening of `auto-merge.yml`; the bot path is closed. D-3: rebase only with REST `PUT …/update-branch`, never force-push or `--force-with-lease`.
 
@@ -563,7 +545,7 @@ merely a different context. Two instances of one model share blind spots
 and will miss the same thing for the same reason, which is the failure R-6
 exists to prevent.
 
-**R-7 pairings (26A, LEDGER-26A rows 170, 200, 203).** The families are opus, sonnet, fable and haiku. A review by the author's own family is advisory and never counts (the 2026-12-07 pairing note that allowed an opus reviewer on an opus PR was wrong; a sonnet second review then found a real money bug, row 203). Reviewers come from the other non-haiku families: opus author → sonnet + fable; sonnet author → opus + fable; fable author → opus + sonnet; haiku author → two of opus, sonnet, fable. Haiku never counts as a reviewer. Review tiers 1-2 need one of these reviewers (Fable when an RT-4 trigger fires), tier 3 two; on 3M one of the two is always Fable, so 3M PRs are not Fable-authored, and on 3P Fable is one of the two unless Fable authored ("Review tiers (R-T)"). **Fable outage:** the orchestrator records the outage in its ledger; when no third model family is available, protected/money merges wait for it or for Jon's typed exception line (see the ledger).
+**R-7 pairings (26A, LEDGER-26A rows 170, 200, 203).** The families are opus, sonnet, fable and haiku. A review by the author's own family is advisory and never counts (history: docs/history/AGENTS-history.md#r7-pairing-note-row-203). Reviewers come from the other non-haiku families: opus author → sonnet + fable; sonnet author → opus + fable; fable author → opus + sonnet; haiku author → two of opus, sonnet, fable. Haiku never counts as a reviewer. Review tiers 1-2 need one of these reviewers (Fable when an RT-4 trigger fires), tier 3 two; on 3M one of the two is always Fable, so 3M PRs are not Fable-authored, and on 3P Fable is one of the two unless Fable authored ("Review tiers (R-T)"). **Fable outage:** the orchestrator records the outage in its ledger; when no third model family is available, protected/money merges wait for it or for Jon's typed exception line (see the ledger).
 
 **Review is mandatory before requesting merge when the change is any of:**
 
@@ -594,19 +576,11 @@ Ask for a score and use it to rank findings. Do **not** gate merge on it (the ex
 Tell the reviewer explicitly **not to inflate the score to be agreeable** —
 a wrong pass is worse than a low score.
 
-**Why the ≥90 bar was replaced.** It ran seven rounds on the drift gate:
-84 → 88 → 89 → 89 → 86 → 85 → 86. Rounds 1–3 and 6 found real, unobvious
-defects — round 6's was that `FATAL:` is the server's *localized* severity,
-so the whole message-matching approach could not work in any language. But
-rounds 4, 5 and 7 mostly found defects **in the previous round's fix**. The
-number created an incentive to keep editing an artifact that was already
-correct, and each edit was a fresh chance to introduce something. Round 7
-met both conditions above at a score of 86, and that was the right moment to
-stop. A bar you can hit by churning is measuring the wrong thing.
+(history: docs/history/AGENTS-history.md#m9-why-90-bar-replaced)
 
 **Every brief must give the reviewer:** the exact refs with literal read
 commands, plus a warning that the checked-out tree is NOT the artifact
-(session 8: a reviewer read a stale tree and refuted three *true* claims);
+(history: docs/history/AGENTS-history.md#m9-brief-session-8);
 an instruction to name the ref for every claim (C-8); the settled context
 so it attacks rather than rediscovers; the author's verification claims
 stated AS claims with an explicit invitation to refute them; a named attack
@@ -614,17 +588,7 @@ surface; permission to say "I could not verify that"; and
 **"do not fix anything, report only"** — a reviewer that edits becomes an
 author and the next round has no independent party.
 
-**Why this is a hard rule.** Session 9 shipped two CI gates, both verified
-against a real database in both directions and believed correct. Round 1
-scored **84** and found nine defects, including a migration role that was
-not the database owner — which made migration 011's `GRANT USAGE ON SCHEMA
-public` execute as `WARNING: no privileges were granted`, swallowed by
-psycopg, green chain, wrong ACL. A silent no-op inside the gate built to
-catch silent no-ops. Round 2 scored **88** and found a **false green**: a
-`--allow-unreachable` flag returning exit 0 for a database that answered
-but whose ledger could not be read. Neither round found a typo. Both found
-what the author could not see because he had decided what the code meant
-before writing it.
+(history: docs/history/AGENTS-history.md#m9-why-hard-rule)
 
 Cost is roughly ten minutes of agent time per round.
 
@@ -764,15 +728,7 @@ gh api --method POST repos/JDC000000/stem-loops/pulls --input body.json
 Auto-merge, review threads and draft state use the CCR routes under
 `/repos/{owner}/{repo}/pulls/{n}/ccr/...`.
 
-**What it bought, within two minutes of being granted.** An open question
-about whether the four Stripe repo secrets existed — which had been queued
-for Jon to check by hand and was blocking a merge — was settled by reading
-one job log: `Expected source: migration 020 seed` / `OK: all credit pack
-prices match Stripe`. That proved the Stripe secrets DO exist (the job runs
-`STRICT_RECON=1`, which exits 2 without them) and that
-`DATABASE_URL_CREDIT_PACKS_RO` does NOT. The second fact retroactively
-justified removing a `ci.yml` secret mapping: had it stayed, every PR would
-have gone red. Two facts, one log, no screenshots.
+(history: docs/history/AGENTS-history.md#m10-what-it-bought)
 
 **The standing limits still apply.** Attachment widens GitHub scope and
 nothing else. It is not permission to merge a held change (M-SA), to

@@ -79,3 +79,55 @@ export function jobTrimNote(job: {
   if (used === null) return null;
   return trimNote(used, positive(job.input_trim_source_sec));
 }
+
+// ───────────────────── automatic retry of a blocked link (#1027) ─────────────────────
+//
+// Lives here, beside the trim reader, because this file is the ONE place GET /api/jobs/:id
+// reads `job_events.detail`: every detail field that reaches a browser is named in this file.
+//
+// When YouTube blocks or times out a link download, the worker (pipeline._schedule_auto_retry)
+// puts the song back in the queue ONCE and writes a downloading/failed event with
+//
+//     job_events.detail = {"auto_retry_until": "<ISO time>", "error_code": "DOWNLOAD_BLOCKED"}
+//
+// and the claim query skips the song until that time. Meanwhile the page used to show
+// "Getting your song ready · 0%" with no reason. The route turns the marker into
+// `auto_retry_in_sec` (seconds left, on the SERVER's clock, so a user's laptop clock that is
+// minutes off cannot skew it) and the page words it (Jon, 2026-12-22: "YouTube is busy,
+// retrying in 15 minutes").
+
+/** The worker's longest hold (AUTO_RETRY_DELAY_MAX_S in pipeline.py). A later time is not trusted. */
+export const AUTO_RETRY_MAX_WAIT_SEC = 3600;
+
+/**
+ * Whole seconds until the song's automatic retry, or null when it is not waiting for one.
+ * Only a QUEUED song waits (once the worker claims it the status moves on); the newest marker
+ * wins; a marker in the past, unparseable, or further off than the worker ever holds is null.
+ */
+export function autoRetryWaitSec(status: unknown, events: readonly EventLike[], nowMs: number): number | null {
+  if (status !== 'queued' || !Number.isFinite(nowMs)) return null;
+  for (let i = events.length - 1; i >= 0; i--) {
+    const d = events[i].detail;
+    if (!d || typeof d !== 'object') continue;
+    const until = (d as Record<string, unknown>).auto_retry_until;
+    if (until === undefined) continue;
+    if (typeof until !== 'string') return null;
+    const t = Date.parse(until);
+    if (!Number.isFinite(t)) return null;
+    const sec = Math.ceil((t - nowMs) / 1000);
+    if (sec <= 0 || sec > AUTO_RETRY_MAX_WAIT_SEC) return null;
+    return sec;
+  }
+  return null;
+}
+
+/** The note for a job JSON as served by GET /api/jobs/:id, or null if it is not waiting. */
+export function jobAutoRetryNote(job: { status?: unknown; auto_retry_in_sec?: number | null }): string | null {
+  if (job.status !== 'queued') return null;
+  const sec = positive(job.auto_retry_in_sec);
+  if (sec === null) return null;
+  const min = Math.ceil(sec / 60);
+  return min <= 1
+    ? 'YouTube is busy, retrying in about a minute.'
+    : `YouTube is busy, retrying in ${min} minutes.`;
+}

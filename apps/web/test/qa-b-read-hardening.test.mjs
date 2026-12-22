@@ -44,7 +44,7 @@ const stubs = {
     `export const DEMO_RATE_LIMIT_MSG = 'slow down';
      export const demoReadAllowed = async () => { globalThis.__dbHits++; return true; };`,
   ),
-  '@/lib/input-trim': dataUrl('export const inputTrimFromEvents = () => null;'),
+  '@/lib/input-trim': dataUrl('export const inputTrimFromEvents = () => null; export const autoRetryWaitSec = () => null;'),
   '@/lib/auth/supabase': dataUrl('export const getUser = async () => null;'),
   '@/lib/admission': dataUrl('export const checkStemListRate = async () => { globalThis.__dbHits++; return { allowed: true, error_code: null }; };'),
   '@aws-sdk/client-s3': dataUrl('export class ListObjectsV2Command {}'),

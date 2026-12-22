@@ -45,7 +45,7 @@ import {
   startRefusalMessage,
   UPLOAD_AGAIN_LABEL,
 } from '@/lib/error-copy';
-import { jobTrimNote } from '@/lib/input-trim';
+import { jobAutoRetryNote, jobTrimNote } from '@/lib/input-trim';
 import { DEMO_ARTIST, demoForJobId } from '@/lib/demo-catalog';
 import {
   ACTIVE_STALL_MS,
@@ -653,6 +653,7 @@ export default function JobView({
           <ProcessingHeading job={job} />
           <RetryOfLine retryOf={retryInfo?.retry_of ?? null} />
           <TrimNote job={job} />
+          <AutoRetryNote job={job} />
           <JobProgress job={job} />
         </>
       )}
@@ -670,6 +671,22 @@ function TrimNote({ job }: { job: Job }) {
   if (!note) return null;
   return (
     <p data-testid="trim-note" style={{ margin: 0, color: 'var(--text-muted)', fontSize: 'var(--text-sm, 13px)' }}>
+      {note}
+    </p>
+  );
+}
+
+/**
+ * "YouTube is busy, retrying in 15 minutes." while a blocked link song waits for its one
+ * automatic retry (#1027). Without it the page showed 0% with no reason. The minutes come from
+ * the server (auto_retry_in_sec) on every poll, so the line counts down; it goes away when the
+ * worker picks the song up again.
+ */
+function AutoRetryNote({ job }: { job: Job }) {
+  const note = jobAutoRetryNote(job as Job & { auto_retry_in_sec?: number | null });
+  if (!note) return null;
+  return (
+    <p data-testid="auto-retry-note" style={{ margin: 0, color: 'var(--text-muted)', fontSize: 'var(--text-sm, 13px)' }}>
       {note}
     </p>
   );

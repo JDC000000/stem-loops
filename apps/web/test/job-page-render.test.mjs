@@ -573,6 +573,40 @@ test('an untouched job renders no trim note', () => {
   }
 });
 
+// ── automatic retry (#1027; Jon 2026-12-22 "YouTube is busy, retrying in 15 minutes") ──
+test('a queued song waiting for its automatic retry says so above the bar', () => {
+  const html = renderJob({ ...QUEUED_JOB, auto_retry_in_sec: 900 });
+  assert.match(html, /data-testid="auto-retry-note"[^>]*>YouTube is busy, retrying in 15 minutes\.</);
+  assert.ok(html.indexOf('auto-retry-note') < html.indexOf('data-testid="job-progress"'), 'the note sits above the bar');
+});
+
+test('the retry note counts down and reads "about a minute" at the end', () => {
+  assert.match(renderJob({ ...QUEUED_JOB, auto_retry_in_sec: 61 }), /retrying in 2 minutes\./);
+  assert.match(renderJob({ ...QUEUED_JOB, auto_retry_in_sec: 60 }), /retrying in about a minute\./);
+  assert.match(renderJob({ ...QUEUED_JOB, auto_retry_in_sec: 1 }), /retrying in about a minute\./);
+});
+
+test('no retry note without a wait, or once the worker has the song again', () => {
+  for (const job of [
+    QUEUED_JOB,
+    { ...QUEUED_JOB, auto_retry_in_sec: null },
+    { ...QUEUED_JOB, auto_retry_in_sec: 0 },
+    { ...QUEUED_JOB, status: 'downloading', auto_retry_in_sec: 900 },
+  ]) {
+    assert.doesNotMatch(renderJob(job), /auto-retry-note|YouTube is busy/, JSON.stringify(job));
+  }
+});
+
+test('the retry note sits between the trim note and the bar, and is not a live region', () => {
+  const html = renderJob({ ...QUEUED_JOB, auto_retry_in_sec: 900, input_trim_used_sec: 300, input_trim_source_sec: 372 });
+  const heading = html.indexOf('</h1>');
+  const trim = html.indexOf('data-testid="trim-note"');
+  const note = html.indexOf('data-testid="auto-retry-note"');
+  const bar = html.indexOf('data-testid="job-progress"');
+  assert.ok(heading >= 0 && heading < trim && trim < note && note < bar, `heading ${heading} < trim ${trim} < note ${note} < bar ${bar}`);
+  assert.match(html, /<p data-testid="auto-retry-note" style="[^"]*">YouTube is busy/, 'no role, no aria-live: the minutes change on every poll');
+});
+
 // ── no per-song deletion countdown (Jon, 2026-11-30: "remove 'deleted in 356 days' from every song") ──
 // The retention stub above still exports formatExpiresIn -> 'in 24 hours' as a TRAP: if JobView
 // ever imports it again, its output reads "in 24 hours" and the negatives below go red. Every

@@ -194,7 +194,7 @@ test('autoRetryWaitSec is null unless the song is queued and the hold is still a
 
 test('autoRetryWaitSec trusts nothing but the exact shape, and nothing beyond the worker\'s longest hold', () => {
   assert.equal(autoRetryWaitSec('queued', [marker('soon')], NOW), null);
-  assert.equal(autoRetryWaitSec('queued', [marker(1766369700000)], NOW), null, 'a number is not the shape');
+  assert.equal(autoRetryWaitSec('queued', [marker(NOW + 900e3)], NOW), null, 'a number (even one still ahead) is not the shape');
   assert.equal(autoRetryWaitSec('queued', [marker(null)], NOW), null);
   const atMax = new Date(NOW + AUTO_RETRY_MAX_WAIT_SEC * 1000).toISOString();
   const pastMax = new Date(NOW + AUTO_RETRY_MAX_WAIT_SEC * 1000 + 1000).toISOString();
@@ -261,4 +261,12 @@ test('GET /api/jobs/:id: auto_retry_in_sec is an explicit null when the song is 
   } finally {
     globalThis.__jobStatus = undefined;
   }
+});
+
+test('autoRetryWaitSec: a newest marker of the wrong shape is null, never a numeric or an older wait', () => {
+  const ahead = NOW + 900e3;
+  assert.equal(autoRetryWaitSec('queued', [marker(ahead)], NOW), null, 'a number still ahead is not the shape');
+  assert.equal(autoRetryWaitSec('queued', [marker('2026-12-22T02:10:00Z'), marker(ahead)], NOW), null, 'newest is a number');
+  assert.equal(autoRetryWaitSec('queued', [marker('2026-12-22T02:10:00Z'), marker('soon')], NOW), null, 'newest is unparseable');
+  assert.equal(autoRetryWaitSec('queued', [marker('2026-12-22T02:10:00Z'), marker(null)], NOW), null, 'newest is null');
 });

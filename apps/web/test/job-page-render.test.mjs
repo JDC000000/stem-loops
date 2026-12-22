@@ -597,6 +597,16 @@ test('no retry note without a wait, or once the worker has the song again', () =
   }
 });
 
+test('the retry note sits between the trim note and the bar, and is not a live region', () => {
+  const html = renderJob({ ...QUEUED_JOB, auto_retry_in_sec: 900, input_trim_used_sec: 300, input_trim_source_sec: 372 });
+  const heading = html.indexOf('</h1>');
+  const trim = html.indexOf('data-testid="trim-note"');
+  const note = html.indexOf('data-testid="auto-retry-note"');
+  const bar = html.indexOf('data-testid="job-progress"');
+  assert.ok(heading >= 0 && heading < trim && trim < note && note < bar, `heading ${heading} < trim ${trim} < note ${note} < bar ${bar}`);
+  assert.match(html, /<p data-testid="auto-retry-note" style="[^"]*">YouTube is busy/, 'no role, no aria-live: the minutes change on every poll');
+});
+
 // ── no per-song deletion countdown (Jon, 2026-11-30: "remove 'deleted in 356 days' from every song") ──
 // The retention stub above still exports formatExpiresIn -> 'in 24 hours' as a TRAP: if JobView
 // ever imports it again, its output reads "in 24 hours" and the negatives below go red. Every

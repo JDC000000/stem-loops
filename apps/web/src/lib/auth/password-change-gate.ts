@@ -16,8 +16,12 @@
 /** How recent the latest sign-in must be, in milliseconds (inclusive). */
 export const FRESH_SIGN_IN_WINDOW_MS = 15 * 60 * 1000;
 
-/** `amr` methods that mean "this session began from an emailed link". */
-export const RECOVERY_LINK_METHODS: readonly string[] = ['recovery', 'otp'];
+/**
+ * `amr` methods that mean "this session began from a password-reset email". Not 'otp': that is what
+ * /auth/confirm (a sign-up link) gives, and it must not open a password change days later. A fresh
+ * 'otp' session still has the 15 minutes.
+ */
+export const RECOVERY_LINK_METHODS: readonly string[] = ['recovery'];
 
 /** Fixed copy for the 403, shared by the route and the page. */
 export const RECENT_SIGN_IN_REQUIRED = 'RECENT_SIGN_IN_REQUIRED';

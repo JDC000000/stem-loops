@@ -643,9 +643,9 @@ test('#722 confirm: recovery-link session (method recovery, old) → 200, other 
   assert.deepEqual(globalThis.__supabaseCalls.signOut, [{ scope: 'others' }]);
 });
 
-test('#722 confirm: recovery-link session (method otp, old) → 200', async () => {
-  const res = await confirmWith(amrAgo('otp', 5 * 24 * 3600));
-  assert.equal(res.status, 200);
+test('#722 confirm: a sign-up link session (method otp) has the 15 minutes, no more', async () => {
+  assert.equal((await confirmWith(amrAgo('otp', 5 * 60))).status, 200);
+  assertRefused(await confirmWith(amrAgo('otp', 5 * 24 * 3600)));
 });
 
 test('#722 confirm: fresh password sign-in 5 min ago → 200', async () => {
@@ -801,7 +801,7 @@ test('#722 confirm: amr in any other claim field (app_metadata, nested) is never
 test('#722 gate: evaluatePasswordChange(amr, nowMs) is a pure function of its arguments', async () => {
   const g = await import(gateUrl);
   assert.equal(g.FRESH_SIGN_IN_WINDOW_MS, 900000);
-  assert.deepEqual([...g.RECOVERY_LINK_METHODS].sort(), ['otp', 'recovery']);
+  assert.deepEqual([...g.RECOVERY_LINK_METHODS].sort(), ['recovery']);
   const now = 1_000_000_000_000;
   const at = (secondsAgo, method = 'password') => [{ method, timestamp: now / 1000 - secondsAgo }];
   assert.deepEqual(g.evaluatePasswordChange(at(900), now), { allowed: true, via: 'fresh-sign-in' });
@@ -809,7 +809,7 @@ test('#722 gate: evaluatePasswordChange(amr, nowMs) is a pure function of its ar
   assert.deepEqual(g.evaluatePasswordChange(at(0), now), { allowed: true, via: 'fresh-sign-in' });
   assert.deepEqual(g.evaluatePasswordChange(at(-30), now), { allowed: true, via: 'fresh-sign-in' });
   assert.deepEqual(g.evaluatePasswordChange(at(99999, 'recovery'), now), { allowed: true, via: 'recovery-link' });
-  assert.deepEqual(g.evaluatePasswordChange(at(99999, 'otp'), now), { allowed: true, via: 'recovery-link' });
+  assert.deepEqual(g.evaluatePasswordChange(at(99999, 'otp'), now), { allowed: false });
   assert.deepEqual(g.evaluatePasswordChange(undefined, now), { allowed: false });
   // Non-finite timestamps cannot travel through JSON, so they are pinned here, not via the route.
   for (const timestamp of [Infinity, -Infinity, NaN]) {

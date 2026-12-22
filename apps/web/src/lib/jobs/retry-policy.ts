@@ -82,3 +82,99 @@ export function decideRetry(job: RetryCandidate, callerId: string | null, nowMs:
   }
   return { kind: 'eligible', retries_left: RETRY_CAP - depth };
 }
+
+// ── What else a failed link song's owner can do ─────────────────────────────────────────────
+// "Upload the file" was said to people who had no way to upload (Free with no credits), and
+// "Start a new song" to people with no songs left. The GET answers what THIS account can do,
+// by the same rules as the gates (enforceEntitlement 'start_job_upload' and the monthly quota).
+
+/** The failures an upload gets round: we could not get the audio from the link. */
+export const UPLOAD_HELPS_CODES: readonly string[] = [
+  'DOWNLOAD_BLOCKED',
+  'DOWNLOAD_TIMEOUT',
+  'DOWNLOAD_PRIVATE',
+  'DOWNLOAD_AGE_RESTRICTED',
+  'FETCH_PROXY_FAILED',
+];
+
+/**
+ * The worker's sentences for a link refused because links are switched off there (errors.py
+ * FetchPausedError and YoutubeInputDisabledError). Both are stored as INTERNAL_ERROR, so only the
+ * sentence tells them apart. Pinned to errors.py by test/job-retry.test.mjs.
+ */
+export const LINKS_OFF_MESSAGES: readonly string[] = [
+  'YouTube links are paused right now.',
+  "YouTube links aren't available right now.",
+];
+/** How long such a failure is taken to mean "still off". After that the retry comes back. */
+export const LINKS_OFF_ASSUMED_MS = 60 * 60 * 1000;
+
+/**
+ * Would starting this link again be refused because links are switched off? Yes while this app's
+ * own switch is off (the first gate of every link start), and for an hour after the worker
+ * refused this very song for that reason. Never for good: a pause ends.
+ */
+export function linksOffFor(
+  job: { error_message_user?: string | null; updated_at?: string | Date | null },
+  linksEnabled: boolean,
+  nowMs: number = Date.now(),
+): boolean {
+  if (!linksEnabled) return true;
+  // The sentence may be followed by "This didn't count toward your monthly songs."
+  const m = job.error_message_user ?? '';
+  if (!LINKS_OFF_MESSAGES.some((s) => m.startsWith(s))) return false;
+  const at = job.updated_at ? new Date(job.updated_at).getTime() : NaN;
+  return Number.isFinite(at) && nowMs - at < LINKS_OFF_ASSUMED_MS;
+}
+
+export interface FailedSongOptions {
+  /** Uploading the file would get round this failure. */
+  upload_helps: boolean;
+  /** 'plan': spends a monthly song. 'credit': spends 1 credit. 'none': this account can't. */
+  upload: 'plan' | 'credit' | 'none';
+  credits: number;
+  /** An upload here costs a credit and there is none. False when a monthly song would pay for it. */
+  needs_credit: boolean;
+  /** 'used_up': no monthly songs left. 'off': links are switched off for everyone. */
+  links: 'ok' | 'used_up' | 'off';
+  /** A monthly song is left for a link. A live trial does not count: a retry can't spend it instead. */
+  monthly_left: boolean;
+  /** When the monthly songs come back, or null when that is not known. */
+  resets_at: string | null;
+  paid: boolean;
+  /** Checkout is open, so the page may point at credits and Pro. */
+  can_buy: boolean;
+}
+
+export function failedSongOptions(a: {
+  errorCode: string | null | undefined;
+  errorMessage: string | null | undefined;
+  planCode: string;
+  used: number;
+  quota: number | null;
+  resetsAt: string | null;
+  credits: number;
+  /** Songs left in a live trial: they fund a new link even when the month is used up. */
+  trialSongs: number | null;
+  linksOff: boolean;
+  billingEnforced: boolean;
+  checkoutEnabled: boolean;
+}): FailedSongOptions {
+  const paid = a.planCode === 'pro' || a.planCode === 'studio';
+  const songsLeft = a.used < (a.quota ?? 0);
+  const saysUpload = (a.errorMessage ?? '').includes('pload the audio file instead');
+  let upload: FailedSongOptions['upload'] = 'none';
+  if (!paid && a.credits > 0) upload = 'credit';
+  else if (songsLeft && (paid || !a.billingEnforced)) upload = 'plan';
+  return {
+    upload_helps: a.linksOff || UPLOAD_HELPS_CODES.includes(a.errorCode ?? '') || saysUpload,
+    upload,
+    credits: a.credits,
+    needs_credit: !paid && upload === 'none' && a.billingEnforced,
+    links: a.linksOff ? 'off' : songsLeft || (!paid && (a.trialSongs ?? 0) > 0) ? 'ok' : 'used_up',
+    monthly_left: songsLeft,
+    resets_at: a.resetsAt,
+    paid,
+    can_buy: a.checkoutEnabled,
+  };
+}

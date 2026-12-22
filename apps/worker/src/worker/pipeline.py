@@ -84,6 +84,8 @@ from .storage.r2_uploader import (
     upload_play_chords,
     upload_stem,
 )
+from .structure.parts import enabled as song_parts_enabled
+from .structure.parts import song_parts
 from .tagger.bpm_key import detect_bpm_and_key
 from .title_lookup import LOOKUP_WALL_S, lookup_title
 from .titles import upload_title
@@ -2055,6 +2057,14 @@ async def _run_pipeline(job_id: str, gates: contextlib.AsyncExitStack | None = N
         extracting_detail = None if loops else {"loops": 0, "reason": "no_reliable_beat"}
         # B-8c: chords ok/unavailable on this same row (best-effort, never raises).
         extracting_detail = _with_chords_marker(job_id, extracting_detail, chords_outcome)
+        # Named song parts (verse, chorus, solo...). Off unless SONG_PARTS=1; never raises.
+        if song_parts_enabled():
+            async with _stage_heartbeat(job_id):
+                named_parts = await asyncio.to_thread(
+                    song_parts, job_id, stem_paths, loops, tags["bpm"]
+                )
+            if named_parts:
+                extracting_detail = {**(extracting_detail or {}), "song_parts": named_parts}
         if shadow:
             # B4: agreement numbers only, on the same row (no new row, stage or phase).
             extracting_detail = {**(extracting_detail or {}), **shadow}

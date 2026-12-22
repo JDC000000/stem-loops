@@ -21,7 +21,7 @@ const MAX_TRACK_MIN = Math.floor(MAX_TRACK_SEC / 60);
 // apps/worker/migrations/034_v3_pricing_model_truth.sql), enforced for accounts by
 // checkMonthlyQuota() / enforceEntitlement() (lib/billing/entitlements.ts) and, for links, by
 // bumpJobsUsedWithinQuota() in app/api/jobs/route.ts. /pricing reads that row at request time.
-// For the beta Jon changes the row in the DB (30 from 2026-11-30, back on 2027-01-05 per D6 (moved from 2026-12-26 by Jon 2026-12-18),
+// For the beta Jon changes the row in the DB (30 from 2026-11-30, back on 2027-01-31 per D6 (moved from 2026-12-26 to 2027-01-05 by Jon 2026-12-18, then to 2027-01-31 by Jon 2026-12-22),
 // Jon 2026-12-07, LEDGER-26A row 122) with no code change, so a number typed here would be false
 // for weeks. The D6 notice below (TERMS_FREE_QUOTA_NOTICE) names the day but no number. The sentence below points at
 // /pricing instead; test/legal-terms-copy.test.mjs pins that no "<n> songs a month" figure

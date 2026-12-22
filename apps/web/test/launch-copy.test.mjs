@@ -4,7 +4,7 @@
 //     monthly allowance covers song links only. /terms and /pricing say so while the flag is on,
 //     and fall back to the old sentences when it is off (a rollback deletes it, gate section 7).
 // D3: live prices are tax-inclusive. /terms and /pricing say prices include tax.
-// D6: the Free monthly quota goes back to 5 on 2027-01-05. /terms names the day with no figure;
+// D6: the Free monthly quota goes back to 5 on 2027-01-31. /terms names the day with no figure;
 //     /pricing shows a dated notice only while the Free row is above 5 and the day has not ended.
 // Also #476 (JobView's client fallback no longer picks a checkout posture) and #453 item 3
 // (TRIAL_EXHAUSTED no longer offers a credit pack, which never funds a link).
@@ -117,15 +117,15 @@ test('terms D6: the return day is named in every switch state, with no figure, a
   for (const env of ENVS) {
     const page = await renderPage(TERMS, { env });
     const tag = `terms ${JSON.stringify(env)}`;
-    assertSays(assert, page, 'The higher Free limit set for the beta ends on 5 January 2027; from then the Free limit is the standard one shown on the pricing page.', tag);
+    assertSays(assert, page, 'The higher Free limit set for the beta ends on 31 January 2027; from then the Free limit is the standard one shown on the pricing page.', tag);
     // The old D6 default was 2026-12-14; the only 14 December left is the 'Last updated' day (launch moved to it).
     assert.doesNotMatch(page.textSpaced, /2026-12-14|14 December/, 'the old D6 default is gone');
     assert.match(page.html, /data-testid="terms-free-quota-notice"/, tag);
     // Paid launch moved to Mon 2026-12-14 (was Fri 2026-12-11, then Sat 2026-12-12).
-    assertSays(assert, page, 'Last updated 18 December 2026', tag);
+    assertSays(assert, page, 'Last updated 22 December 2026', tag);
     assert.doesNotMatch(page.textSpaced, /1[12] December 2026/, tag);
   }
-  assert.match(read(`src/${TERMS}`), /back on 2027-01-05/, 'the source note records the D6 day');
+  assert.match(read(`src/${TERMS}`), /back on 2027-01-31/, 'the source note records the D6 day');
   assert.doesNotMatch(read(`src/${TERMS}`), /2026-12-14/);
 });
 
@@ -192,40 +192,40 @@ test('pricing D6: the dated notice shows only while Free is above 5 and the retu
       await withEnv(env, () => at('2026-12-11T21:00:00Z', async () => {
         const html = decode(await renderPricingPage({ user, plans: plans(30), packs: PACKS }));
         assert.match(html, notice, tag);
-        assert.ok(html.includes("Beta: the Free plan's monthly limit is raised for now. It goes back to 5 songs a month on 5 January 2027, and songs already used this month still count."), tag);
+        assert.ok(html.includes("Beta: the Free plan's monthly limit is raised for now. It goes back to 5 songs a month on 31 January 2027, and songs already used this month still count."), tag);
         // Jon wrote 5 early: no notice.
         assert.doesNotMatch(decode(await renderPricingPage({ user, plans: plans(5), packs: PACKS })), notice, tag);
         // The FALLBACK catalog (DB down) carries 5: no notice.
         assert.doesNotMatch(decode(await renderPricingPage({ user, plans: [], packs: PACKS })), notice, tag);
       }));
-      await withEnv(env, () => at('2027-01-06T06:59:59.999Z', async () => {
-        assert.match(decode(await renderPricingPage({ user, plans: plans(30), packs: PACKS })), notice, `last ms of 2027-01-05 Vancouver: ${tag}`);
+      await withEnv(env, () => at('2027-02-01T06:59:59.999Z', async () => {
+        assert.match(decode(await renderPricingPage({ user, plans: plans(30), packs: PACKS })), notice, `last ms of 2027-01-31 Vancouver: ${tag}`);
       }));
-      await withEnv(env, () => at('2027-01-06T07:00:00Z', async () => {
-        assert.doesNotMatch(decode(await renderPricingPage({ user, plans: plans(30), packs: PACKS })), notice, `00:00 2027-01-06 Vancouver: ${tag}`);
+      await withEnv(env, () => at('2027-02-01T07:00:00Z', async () => {
+        assert.doesNotMatch(decode(await renderPricingPage({ user, plans: plans(30), packs: PACKS })), notice, `00:00 2027-02-01 Vancouver: ${tag}`);
       }));
     }
   }
 });
 
 test('freeQuotaNotice: boundaries pinned', () => {
-  // Vancouver is UTC-7 all year since 2026-11-01 (tzdata 2026e), so 00:00 on 2027-01-06 is 07:00Z.
-  const before = Date.parse('2027-01-06T06:59:59.999Z');
-  const end = Date.parse('2027-01-06T07:00:00Z');
+  // Vancouver is UTC-7 all year since 2026-11-01 (tzdata 2026e), so 00:00 on 2027-02-01 is 07:00Z.
+  const before = Date.parse('2027-02-01T06:59:59.999Z');
+  const end = Date.parse('2027-02-01T07:00:00Z');
   assert.equal(pc.FREE_QUOTA_NOTICE_UNTIL, end);
   // Cross-check with the runtime's own tz database when it knows the 2026 change (tzdata 2026b+).
   // An older tzdata would still say UTC-8 for December; then the literal pins above carry it.
   const day = (ms) => new Date(ms).toLocaleDateString('en-CA', { timeZone: 'America/Vancouver' });
-  const knowsUtc7 = day(Date.parse('2027-01-06T07:30:00Z')) === '2027-01-06';
+  const knowsUtc7 = day(Date.parse('2027-02-01T07:30:00Z')) === '2027-02-01';
   if (knowsUtc7) {
-    assert.equal(day(pc.FREE_QUOTA_NOTICE_UNTIL - 1), '2027-01-05');
-    assert.equal(day(pc.FREE_QUOTA_NOTICE_UNTIL), '2027-01-06');
+    assert.equal(day(pc.FREE_QUOTA_NOTICE_UNTIL - 1), '2027-01-31');
+    assert.equal(day(pc.FREE_QUOTA_NOTICE_UNTIL), '2027-02-01');
   } else {
     console.log('# tzdata predates 2026b (Vancouver still UTC-8 here): Vancouver-day cross-check skipped; literal pins hold');
   }
-  assert.equal(pc.FREE_QUOTA_RETURN_DAY, '2027-01-05');
+  assert.equal(pc.FREE_QUOTA_RETURN_DAY, '2027-01-31');
   assert.equal(pc.STANDARD_FREE_QUOTA, 5);
-  assert.match(pc.freeQuotaNotice(6, before), /goes back to 5 songs a month on 5 January 2027/);
+  assert.match(pc.freeQuotaNotice(6, before), /goes back to 5 songs a month on 31 January 2027/);
   assert.equal(pc.freeQuotaNotice(5, before), null, 'at the standard quota there is nothing to announce');
   assert.equal(pc.freeQuotaNotice(4, before), null);
   assert.equal(pc.freeQuotaNotice(30, end), null, 'the notice may not outlive its day');

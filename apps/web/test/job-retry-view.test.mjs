@@ -314,6 +314,11 @@ test('options: what each account is offered, in order, with one primary, and wha
   }
 });
 
+test('options: the second link is a full 44 px tap target without a retry button too', () => {
+  const html = withOptions({ upload: 'credit', needs_credit: false, credits: 1 });
+  assert.match(html.match(/<a [^>]*data-testid="job-another-link"[^>]*>/)[0], /min-height:44px/);
+});
+
 test('options with a retry: the retry is the one primary, the upload is "instead"', () => {
   const html = withOptions({ upload: 'credit', needs_credit: false, credits: 2 }, 'eligible');
   assert.ok(button(html));

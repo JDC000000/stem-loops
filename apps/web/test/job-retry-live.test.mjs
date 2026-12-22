@@ -385,6 +385,22 @@ test('#778: a new id on the same JobView drops the previous job\'s retry facts a
   });
 });
 
+test('30B: a used-up trial does not say the month is used up: "Try another link" stays', async () => {
+  await withDom(async (dom) => {
+    const options = { upload_helps: false, upload: 'none', credits: 0, needs_credit: true, links: 'ok', resets_at: null, paid: false, can_buy: false };
+    await mount(dom, (url, method) => {
+      if (url.endsWith('/retry') && method === 'POST') return res(402, { error_code: 'TRIAL_EXHAUSTED', message: 'Your trial songs are used up.' });
+      if (url.endsWith('/retry')) return res(200, { action: 'eligible', retries_left: 1, charge: 'charged', retry_of: null, options });
+      return res(200, JOB);
+    });
+    const b = await waitFor(dom, '[data-testid="job-retry"]');
+    await dom.act(async () => { b.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true })); });
+    await waitFor(dom, '[data-testid="job-retry-note"]');
+    assert.equal(dom.find('[data-testid="job-retry"]'), null);
+    assert.ok(dom.find('[data-testid="job-another-link"]'));
+  });
+});
+
 test('30B: a 402 also takes "Try another link" away: the songs ran out since the facts were read', async () => {
   await withDom(async (dom) => {
     const options = { upload_helps: false, upload: 'none', credits: 0, needs_credit: true, links: 'ok', resets_at: null, paid: false, can_buy: false };

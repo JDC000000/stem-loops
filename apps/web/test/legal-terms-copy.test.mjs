@@ -339,7 +339,7 @@ test('terms (D11): no "job" and no song/job IDs in the rendered text or metadata
       'That is the Free plan, for a song you start while signed in from 24 December 2026. A song started without an account, or before that day, is deleted after 24 hours.',
       'a stripped-down shell of any song that charged a credit, so purchases stay accounted for;',
       'Every other song is deleted outright.',
-      'Last updated 23 December 2026',
+      'Last updated 24 December 2026',
     ]) assertSays(assert, page, s, tag);
   }
 });

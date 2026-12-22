@@ -599,7 +599,7 @@ test('CHORDS_CLAIMS_CHANGED_ON: the flip day moves "Last updated" (and lastModif
     assert.equal(lm, '2026-12-24', `${path}: lastModified follows the flip day`);
   }
   // Unset: the pages' own days.
-  assert.match(ON.terms.textSpaced, /Last updated 23 December 2026/);
-  assert.match(ON.privacy.textSpaced, /Last updated 23 December 2026/, 'privacy text changed with 29B Free 7 days');
+  assert.match(ON.terms.textSpaced, /Last updated 24 December 2026/);
+  assert.match(ON.privacy.textSpaced, /Last updated 24 December 2026/, 'privacy text changed with 29B Free 7 days');
   assert.doesNotMatch(ON.privacy.textSpaced, /Last updated 25 November 2026/);
 });

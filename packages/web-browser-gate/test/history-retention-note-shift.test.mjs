@@ -31,7 +31,7 @@ const esbuild = require('esbuild');
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const WEB = resolve(process.env.CHORD_GATE_SRC ?? join(HERE, '../../../apps/web'));
-const FREE_NOTE = 'On Free, audio is deleted after 24 hours. Download what you want to keep.';
+const FREE_NOTE = 'On Free, audio is deleted after 7 days. Download what you want to keep.';
 const SIGNED_OUT_NOTE = 'Files are deleted after 24 hours.';
 
 function library() {

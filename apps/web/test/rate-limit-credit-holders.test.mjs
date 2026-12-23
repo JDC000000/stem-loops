@@ -10,6 +10,7 @@ import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
+import { compedSqlExports } from './helpers/comped-sql.mjs';
 
 const WEB = join(dirname(fileURLToPath(import.meta.url)), '..');
 const SRC = join(WEB, 'src/lib/billing/rate-limit.ts');
@@ -29,7 +30,8 @@ async function loadCheck(snap) {
       // enforceEntitlement() instead of inlining it, so the stub has to
       // provide it. Same semantics as the inline check it replaced.
       `export const isPeriodStale = (pe, now = Date.now()) =>
-         pe !== null && Number.isFinite(Date.parse(pe)) && Date.parse(pe) <= now;`,
+         pe !== null && Number.isFinite(Date.parse(pe)) && Date.parse(pe) <= now;\n` +
+      compedSqlExports(),
   );
   const dbStub = dataUrl(`export const db = { tx: async () => { throw new Error('unused'); } };`);
   const js = toJs(readFileSync(SRC, 'utf8'))

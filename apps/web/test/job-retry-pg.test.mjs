@@ -21,6 +21,7 @@ import { randomUUID } from 'node:crypto';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
+import { compedSqlExports } from './helpers/comped-sql.mjs';
 import { LINK_JOB_URL } from './helpers/create-link-job.mjs';
 
 const WEB = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -80,7 +81,8 @@ const entStub = dataUrl(`
     }
   }
   export const invalidateEntitlement = () => {};
-  export const billingEnforced = () => true;`);
+  export const billingEnforced = () => true;
+  ${compedSqlExports()}`);
 const rateUrl = dataUrl(
   toJs(read('src/lib/billing/rate-limit.ts'))
     .replace(/from ['"]@\/lib\/db['"]/g, `from '${dbStub}'`)

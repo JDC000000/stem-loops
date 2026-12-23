@@ -170,8 +170,9 @@ test('the bar carries every item it claims to', async () => {
   assert.deepEqual(l.map((x) => x.text).filter(Boolean), [
     'stem-loops',
     'Play along',
-    'Download loops',
+    // Jon 2026-12-23: Song library before Download loops.
     'Song library',
+    'Download loops',
     // P6 (Jon, 2026-11-17): Pricing in the top nav, signed in and out.
     'Pricing',
     'Account',
@@ -212,7 +213,7 @@ test('A4: on a phone the bar is three items, Play · Songs · Account (signed ou
   // library is empty until they sign in, and the plans are what they ask before signing up.
   for (const [user, phoneSet, wideSet] of [
     [{ user_id: 'u', email: 'a@b.c' }, ['Play', 'Songs', 'Account'], ['Download loops', 'Pricing']],
-    [null, ['Play', 'Pricing', 'Sign in'], ['Download loops', 'Song library']],
+    [null, ['Play', 'Pricing', 'Sign in'], ['Song library', 'Download loops']],
   ]) {
     const html = await chrome({ user, path: '/history' });
     assert.doesNotMatch(html, /sin-toggle|sin-bars|aria-expanded/, 'the phone menu toggle is back');
@@ -493,7 +494,7 @@ test('mounted: every item is in the nav from the first paint, and the signed-out
     assert.equal(dom.find('.sin-toggle'), null, 'a menu toggle is back');
     const all = dom.findAll('#sin-menu a.sin-item');
     const wide = all.map((a) => (a.querySelector('.sin-l-wide')?.textContent ?? a.textContent).trim());
-    assert.deepEqual(wide, ['Play along', 'Download loops', 'Song library', 'Pricing', 'Sign in']);
+    assert.deepEqual(wide, ['Play along', 'Song library', 'Download loops', 'Pricing', 'Sign in']);
     const phone = all
       .filter((a) => !a.className.split(/\s+/).includes('sin-wide-only'))
       .map((a) => (a.querySelector('.sin-l-phone')?.textContent ?? a.textContent).trim());

@@ -113,6 +113,33 @@
   font-size: 14px;
   color: var(--text-primary);
 }
+/* The songs the owner added since. The white outline is the page's second action: lime stays on Play. */
+.catchUp {
+  margin: 0 0 12px;
+  padding: 12px 16px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  background: var(--bg-card);
+}
+.catchUpTitle { margin: 0; font-size: 16px; font-weight: 600; line-height: 1.4; color: var(--text-primary); }
+.catchUpSongs { margin: 2px 0 12px; font-size: 14px; line-height: 1.4; color: var(--text-secondary); overflow-wrap: anywhere; }
+.catchUpRow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.catchUpAdd {
+  min-height: 48px;
+  padding: 4px 18px;
+  border: 1px solid var(--text-primary);
+  border-radius: var(--radius-md);
+  background: none;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 16px;
+  cursor: pointer;
+}
+.catchUpAdd[aria-disabled='true'], .catchUpRow > [aria-disabled='true'] { opacity: 0.6; cursor: progress; }
+/* Empty, it stays in the page for screen readers and takes no room (as .note). */
+.added { margin: 0 0 12px; font-size: 15px; line-height: 1.4; color: var(--text-secondary); }
+.added:empty { margin: 0; }
+.newLabel { font-family: var(--font-mono); font-size: 12px; color: var(--text-secondary); }
 .rowBtn {
   width: 100%;
   border: 0;

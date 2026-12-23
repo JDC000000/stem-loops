@@ -1196,9 +1196,13 @@ export function PlayerScreen(props: ScreenProps) {
       style={textScale > 1 ? ({ '--text-scale': textScale } as CSSProperties) : undefined}
     >
       <span className={styles.textProbe} ref={textProbe} aria-hidden="true" />
-      <span className={styles.sr} aria-live="polite" data-testid="loop-trainer-live">
-        {trainer.announcement}
-      </span>
+      {/* 29C: the loop trainer's step-ups ("Up to 90%"). Rendered only once the trainer is
+          started, so the screen still has no live region by default (P1.2). */}
+      {trainer.state.on || trainer.announcement ? (
+        <span className={styles.sr} aria-live="polite" data-testid="loop-trainer-live">
+          {trainer.announcement}
+        </span>
+      ) : null}
       <header className={styles.head}>
         <a
           className={styles.back}

@@ -185,6 +185,49 @@ for (const vp of [[1024, 500], [1024, 768], [1200, 680], [1280, 800]])
       await ctx.close();
     }
   });
+// The end of a song in a set: the row counts down to the next one, in the same row, with Stop.
+for (const vp of [[320, 568], [375, 812], [844, 390], [1024, 500], [1024, 768], [1280, 800]])
+  test(`${vp.join('x')}, the end of a song in a set: the countdown and Stop fit the row, and nothing moves`, async () => {
+    const { ctx, page, errors, show } = await open(browser, built, vp, {}, vp[0] < 1000, '?set=demo');
+    try {
+      await page.waitForSelector('[data-testid="set-next"]');
+      const before = await box(page, '[data-testid="set-next-row"]');
+      const wide = vp[0] >= 1000;
+      if (wide) await page.click('[data-testid="now-shape"]'); // the sheet opens at the right, near these buttons
+      await show({ kind: 'ready' }, { ...ready(), status: 'ended', positionSec: AT });
+      await page.waitForSelector('[data-testid="set-next-stop"]');
+      if (SHOTS) await page.screenshot({ path: `${SHOTS}/next-${vp.join('x')}.png` });
+      assert.deepEqual(await box(page, '[data-testid="set-next-row"]'), before, 'the row changed size');
+      const m = await page.evaluate(() => {
+        const at = (id) => document.querySelector(`[data-testid="${id}"]`);
+        const hit = (e) => { const r = e.getBoundingClientRect(); return [[r.left + 2, r.top + r.height / 2], [r.left + r.width / 2, r.top + r.height / 2], [r.right - 2, r.top + r.height / 2]].every(([x, y]) => e.contains(document.elementFromPoint(x, y))); };
+        const size = (e) => { const r = e.getBoundingClientRect(); return Math.min(r.width, r.height); };
+        const count = at('set-next-count');
+        const row = at('set-next-row').getBoundingClientRect();
+        const c = count.getBoundingClientRect();
+        return {
+          hits: ['set-next-stop', 'set-next'].map((id) => hit(at(id))),
+          sizes: ['set-next-stop', 'set-next'].map((id) => size(at(id))),
+          cut: count.scrollWidth > count.clientWidth,
+          inside: c.top >= row.top && c.bottom <= row.bottom,
+          title: at('set-next-text').getBoundingClientRect().width,
+          scroll: document.documentElement.scrollWidth - innerWidth,
+        };
+      });
+      assert.deepEqual(m.hits, [true, true], 'Stop or "Next song" is covered');
+      assert.ok(m.sizes.every((n) => n >= 44), `targets ${m.sizes}`);
+      assert.equal(m.cut, false, '"Starts in 5" is cut');
+      assert.equal(m.inside, true, 'the second line leaves the row');
+      assert.ok(m.title >= 90, `only ${m.title}px for the song's name`);
+      assert.ok(m.scroll <= 0, 'the page scrolls sideways');
+      await page.click('[data-testid="set-next-stop"]');
+      assert.equal(await page.$('[data-testid="set-next-stop"]'), null);
+      assert.deepEqual(errors, []);
+    } finally {
+      await ctx.close();
+    }
+  });
+
 // UI audit 12-23 (29C, review R1 of #1109): the signed-out sign-up bar sits in the flow under the
 // header on a computer. The sheet opens under it: never over the timeline, nor the bar's own buttons.
 for (const [vp, search] of [[[1024, 625], ''], [[1024, 768], ''], [[1100, 800], ''], [[1200, 625], ''], [[1200, 720], ''], [[1280, 720], ''], [[1366, 625], ''], [[1366, 768], ''], [[1440, 900], ''], [[1920, 1080], ''], [[1024, 768], '?set=demo'], [[1200, 720], '?set=demo'], [[1280, 720], '?set=demo'], [[1280, 800], '?set=demo']])
@@ -193,6 +236,7 @@ for (const [vp, search] of [[[1024, 625], ''], [[1024, 768], ''], [[1100, 800], 
     try {
       if (search) await page.waitForSelector('[data-testid="set-next"]');
       await show({ kind: 'ready' }, { ...ready(), status: 'ended', positionSec: AT }, { signUpHref: '/login' });
+      if (search) await page.click('[data-testid="set-next-stop"]'); // the bar waits while the next song is about to start
       await page.waitForSelector('[data-testid="player-signup"]');
       await page.click('[data-testid="now-shape"]');
       await check(page, `${vp.join('x')}-signup${search ? '-set' : ''}`);

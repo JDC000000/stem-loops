@@ -293,6 +293,11 @@ export interface PlayEngineOptions {
   /** See `OutputFactory`. Default: `ctx.destination`. */
   readonly createOutput?: OutputFactory;
   /**
+   * An open context to start with, in place of a new one: the previous song's, which a tap has
+   * already started (lib/play/auto-next.ts). This engine owns it from here on.
+   */
+  readonly audioContext?: AudioContext;
+  /**
    * Phase C C1 (Beta): pitch-kept slow-down. Absent: `setPlaybackRate` only
    * ever accepts 1. See `StretchProvider` and stretch.ts.
    */
@@ -595,6 +600,7 @@ export class WebAudioPlayEngine implements PlayEngine {
       st && typeof st.create === 'function' && typeof st.register === 'function' && typeof st.latencySec === 'function'
         ? st
         : null;
+    if (options.audioContext) this.adoptContext(options.audioContext);
   }
 
   // ── speed (Phase C C1, Beta) ───────────────────────────────────────────────
@@ -1393,7 +1399,17 @@ export class WebAudioPlayEngine implements PlayEngine {
   }
 
   dispose(): void {
-    if (this.disposed) return;
+    const ctx = this.disposeKeepingContext();
+    try {
+      void Promise.resolve(ctx?.close()).catch(() => {});
+    } catch {
+      /* already closed */
+    }
+  }
+
+  /** See PlayEngine.disposeKeepingContext. */
+  disposeKeepingContext(): AudioContext | null {
+    if (this.disposed) return null;
     this.disposed = true;
     this.clearResumeWatch();
     this.stopFrameLoop();
@@ -1428,11 +1444,7 @@ export class WebAudioPlayEngine implements PlayEngine {
       }
     }
     this.listeners.clear();
-    try {
-      void Promise.resolve(ctx?.close()).catch(() => {});
-    } catch {
-      /* already closed */
-    }
+    return ctx;
   }
 
   // ── internals ──────────────────────────────────────────────────────────────

@@ -84,6 +84,7 @@ import {
   type BackgroundOutput,
   type MediaSessionWiring,
 } from '@/lib/play/background-audio';
+import { keepAudio, leavingForNext, takeAudio } from '@/lib/play/auto-next';
 import { playbackProfile, readDeviceSignals } from '@/lib/play/device-support';
 import { createWakeLock } from '@/lib/play/wake-lock';
 import { createPlayEngine } from '@/lib/play/engine';
@@ -531,9 +532,12 @@ export default function Player({
 
     // The engine is referenced by the output's external-pause callback before
     // it exists; the ref is read at call time, never at wiring time.
-    const output = profile.backgroundOutput
-      ? createBackgroundOutput(globalThis.document, { onExternalPause: () => engineRef.current?.pause() })
-      : null;
+    // The song before this one in a set may have left its sound on for it (lib/play/auto-next.ts).
+    const kept = takeAudio(jobId);
+    const onExternalPause = () => engineRef.current?.pause();
+    kept?.output?.onExternalPause(onExternalPause);
+    const output =
+      kept?.output ?? (profile.backgroundOutput ? createBackgroundOutput(globalThis.document, { onExternalPause }) : null);
     if (output) setPlaybackAudioSession(globalThis.navigator);
     outputRef.current = output;
 
@@ -543,6 +547,7 @@ export default function Player({
       // retried through a WASM Opus decoder, imported only on that failure.
       fallbackDecode: createOpusFallback(),
       ...(output ? { createOutput: output.createOutput } : {}),
+      ...(kept ? { audioContext: kept.ctx } : {}),
       // Phase C C1 (Beta): slow-down with pitch kept. Only browsers with
       // AudioWorklet get it; the module is fetched on the first slow speed.
       ...(typeof (globalThis as { AudioWorkletNode?: unknown }).AudioWorkletNode === 'function'
@@ -550,6 +555,7 @@ export default function Player({
         : {}),
     });
     engineRef.current = engine;
+    if (kept) engine.prime?.();
     setSpeedAvailable(!!engine.canChangeSpeed);
     // This song's remembered speed (localStorage, per job). Applied once loaded.
     const savedSpeed = readSpeed(jobId);
@@ -716,8 +722,12 @@ export default function Player({
       unsubscribe();
       practice.stop();
       media?.dispose();
-      engine.dispose();
-      output?.dispose();
+      const ctx = leavingForNext(jobId) ? (engine.disposeKeepingContext?.() ?? null) : null;
+      if (ctx) keepAudio({ ctx, output });
+      else {
+        engine.dispose();
+        output?.dispose();
+      }
       engineRef.current = null;
       outputRef.current = null;
       setSnapshot(IDLE_SNAPSHOT);

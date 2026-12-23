@@ -292,6 +292,11 @@ export interface PlayEngine {
 
   /** Releases AudioContext and buffers. Safe to call twice. */
   dispose(): void;
+  /**
+   * dispose(), but the AudioContext stays open and is handed back (null when there is none), for
+   * the next song's engine (lib/play/auto-next.ts). Optional for fakes.
+   */
+  disposeKeepingContext?(): AudioContext | null;
 }
 
 /**

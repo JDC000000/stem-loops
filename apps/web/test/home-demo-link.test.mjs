@@ -68,17 +68,18 @@ test('it sits after the import form and before the demo card, outside the form',
   assert.ok(html.indexOf('id="tool"') > -1 && formEnd > -1 && link > -1 && demo > -1, 'form, link and demo must all render');
   assert.ok(formEnd < link, `the link (${link}) is not after the form (ends ${formEnd})`);
   assert.ok(link < demo, `the link (${link}) is not before the demo card (${demo})`);
-  // Nothing but the link's own <p> between the form and the demo card.
+  // Nothing but the end of the form's cell (.tool-cell, #1071 R3) and the link's own <p> between the
+  // form and the demo card.
   const between = html.slice(formEnd + '</form>'.length, html.lastIndexOf('<section', demo));
-  assert.match(between, /^<p class="demo-jump more-link"><a [^>]*>Try the demo<\/a><\/p>$/, `unexpected markup between the form and the demo: ${between}`);
+  assert.match(between, /^<\/div><p class="demo-jump more-link"><a [^>]*>Try the demo<\/a><\/p>$/, `unexpected markup between the form and the demo: ${between}`);
   // On a wide screen (>=1040px) the demo card is beside the form, so the link is hidden there
   // (display:none: out of the tab order and the a11y tree), and it takes no grid row of its own.
   const wide = /@media \(min-width: 1040px\) \{[\s\S]*?\n\}/.exec(CSS)?.[0] ?? '';
   assert.match(wide, /\.demo-jump \{ display: none; \}/, 'the link is not hidden on a wide screen');
-  // Row 2 only since 29C 12-23 (#1071): row 3 holds the "Pick up" card when it comes in under the form,
-  // without :has, so no browser can overlap the two.
-  assert.match(wide, /\.tool \{ grid-column: 1; grid-row: 2; \}/, 'the form\'s grid rows changed');
-  assert.match(wide, /\.hero-grid > \.pick-up \{ grid-column: 1; grid-row: 3; align-self: start; \}/, 'the card under the form has its own row');
+  // The form and the "Pick up" card under it share one cell, placed as the form alone was (#1071 R3),
+  // so a page without the card is laid out exactly as before.
+  assert.match(wide, /\.tool-cell \{ grid-column: 1; grid-row: 2 \/ span 2; \}/, 'the form\'s grid rows changed');
+  assert.doesNotMatch(wide, /\.tool \{[^}]*grid-row/, 'the form itself takes no row');
   assert.doesNotMatch(CSS, /:has\(> \.pick-up\)/, 'no :has for the card');
   assert.doesNotMatch(CSS, /\.demo-jump\b[^{}]*\{[^}]*grid-(?:row|column)/, 'the link still has a desktop grid placement');
   // Nothing outside that query shows it again, and no other wide query touches it.

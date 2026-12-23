@@ -15,8 +15,11 @@
 //     cookie), so the card fills a hole that is already there and nothing moves;
 //   * anyone else: UNDER the paste box, where its arrival moves nothing a visitor already sees.
 // Only one of the two ever renders or asks the server. Signed-out and first-time visitors get no
-// reserved space and no jump. If the reserved card turns out to have nothing to show, the class
-// comes off (the space closes once) and the flag is cleared, so it does not happen again.
+// reserved space and no jump. If the reserved card turns out to have nothing to show (no song, a
+// refusal such as 401/403/5xx, a network error) or takes longer than HOLD_MS, the class comes off
+// (the space closes once) and the saved height is cleared, so it does not happen again.
+// The card's height is fixed per screen width (one-line title and facts, cut with an ellipsis), so
+// a longer title than last time does not make it taller than the space held.
 //
 // The page is static and CDN-cached, so all of this happens in the browser after mount.
 import { useEffect, useRef, useState } from 'react';
@@ -46,6 +49,15 @@ export type PickUpDeps = {
   expected: () => boolean;
   /** The space turned out not to be needed: close it. */
   release: () => void;
+  /** Run fn after ms; returns a cancel. Defaults to setTimeout. */
+  after?: (ms: number, fn: () => void) => () => void;
+};
+
+/** How long the held space waits for the card before it closes. */
+export const HOLD_MS = 3000;
+const after = (ms: number, fn: () => void) => {
+  const t = setTimeout(fn, ms);
+  return () => clearTimeout(t);
 };
 
 const browserDeps: PickUpDeps = {
@@ -102,29 +114,43 @@ export function PickUpCard({ deps = browserDeps, place }: { deps?: PickUpDeps; p
     const mine = place === undefined || deps.expected() === top;
     if (!mine) return;
     let shown = false;
+    let late = false;
+    const store = deps.storage();
+    // The held space waits HOLD_MS at most: then it closes, the height is forgotten, and a late
+    // answer shows nothing this visit (it would move the page).
+    const cancel = top
+      ? (deps.after ?? after)(HOLD_MS, () => {
+          if (shown || !live) return;
+          late = true;
+          remember(store, 0);
+          deps.release();
+        })
+      : () => {};
     (async () => {
       try {
         if (!mayBeSignedIn(deps.cookie)) return;
-        const store = deps.storage();
         const ids = pickUpCandidates(readLastOpened(store));
         if (ids.length === 0) return remember(store, 0);
         const qs = new URLSearchParams({ ids: ids.join(','), since: String(localWeekStartMs(deps.now())) });
         const res = await deps.fetch(`/api/users/me/pick-up?${qs.toString()}`, { cache: 'no-store', credentials: 'same-origin' });
-        if (!res.ok) return;
+        if (!res.ok) return remember(store, 0); // a refusal now is likely next time too
         const v = pickUpView(await res.json(), deps.part());
         if (!v) remember(store, 0);
-        if (live && v) {
+        if (live && v && !late) {
           shown = true;
           setView(v);
         }
       } catch {
-        // Nothing to show: the home page stays as it is.
+        // Nothing to show: the home page stays as it is, and no space is held next time.
+        remember(store, 0);
       } finally {
+        cancel();
         if (top && !shown && live) deps.release();
       }
     })();
     return () => {
       live = false;
+      cancel();
     };
   }, [deps, place]);
 

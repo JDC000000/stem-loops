@@ -11,7 +11,7 @@ import '@/styles/landing-color.css';
 // The flag is the card's last height in px ('0' = nothing to show), so the held space matches it.
 const PICK_UP_BOOT =
   `try{var h=+localStorage.getItem('${PICK_UP_SHOWN_KEY}'),d=document.documentElement;if(h>0&&/(?:^|;\\s*)sb-[^=;]+-auth-token(?:\\.\\d+)?=[^;]/.test(document.cookie))` +
-  `{d.classList.add('${PICK_UP_EXPECTED_CLASS}');if(h>=100&&h<=600)d.style.setProperty('--pick-up-h',h+'px')}}catch(e){}`;
+  `{d.classList.add('${PICK_UP_EXPECTED_CLASS}');d.style.setProperty('--pick-up-h',Math.min(Math.max(h,120),400)+'px')}}catch(e){}`;
 
 const INLINE_BOOT =
   PICK_UP_BOOT +

@@ -107,10 +107,14 @@ export default function HomePage() {
             {/* 29C (Jon approved the mockup 2026-12-22): hear it first. One switch takes the vocals out of
                 a looping chorus, above the paste form on a phone; top right on a desktop. */}
             <HomeSwitch chordsShown={chords} />
-            <ToolForm />
-            {/* The same card for anyone else (no space was held): UNDER the paste box, where its arrival
-                after load moves nothing a visitor already sees. Only one of the two ever renders. */}
-            <PickUpCard place="below" />
+            {/* One grid cell for the form and the card under it, so a page without the card is laid out
+                exactly as before (desktop: rows 2-3 of the left column). */}
+            <div className="tool-cell">
+              <ToolForm />
+              {/* The same card for anyone else (no space was held): UNDER the paste box, where its arrival
+                  after load moves nothing a visitor already sees. Only one of the two ever renders. */}
+              <PickUpCard place="below" />
+            </div>
             {/* 28C PR-19: "Try the demo", a text link (never lime) under the form, to the demo card. */}
             <DemoLink />
             <HomeDemo chordsShown={chords} />

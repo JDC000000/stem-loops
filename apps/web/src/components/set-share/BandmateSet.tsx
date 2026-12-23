@@ -142,8 +142,11 @@ export function BandmateSet({ list, part, go = navigate, onEdit }: BandmateSetPr
   const open = (s: SetSong) => {
     const st = songStatus(s);
     if ((st.kind === 'ready' || st.kind === 'getting-ready') && s.job_id) return go(playHref(s.job_id, list.id));
+    // A kept job counts only until the list knows the song's job: from then on the server's status
+    // decides (a job that failed or expired opens the chart, not a dead player).
     const already = made.current.get(s.item_id);
-    if (already) return go(playHref(already, list.id));
+    if (already && !s.job_id) return go(playHref(already, list.id));
+    made.current.delete(s.item_id);
     settle();
     setOpenId(s.item_id);
   };

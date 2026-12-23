@@ -499,6 +499,26 @@ test('S5 a stale answer that made the audio is kept: opening that song again pla
   });
 });
 
+test('S5 a kept job the list later shows as failed or expired does not open: the chart does (#1071 R3)', async () => {
+  await withDom(async (dom) => {
+    const went = [];
+    const f = gatedFetch({ [AUDIO(5)]: [201, { id: JOB(5) }] });
+    try {
+      const view = await dom.mount(React.createElement(BandmateSet, { list: PAIR, part: null, go: (h) => went.push(h) }));
+      await tap(dom, qa(dom, 'bandmate-song')[0].querySelector('button'));
+      await tap(dom, q(dom, 'bandmate-chart-play'));
+      await tap(dom, q(dom, 'bandmate-back'));
+      f.open(AUDIO(5));
+      await drain(dom);
+      const failed = { ...PAIR, items: [{ ...PAIR.items[0], state: 'failed', job_id: JOB(5) }, PAIR.items[1]] };
+      await dom.rerender(view, React.createElement(BandmateSet, { list: failed, part: null, go: (h) => went.push(h) }));
+      await tap(dom, qa(dom, 'bandmate-song')[0].querySelector('button'));
+      assert.deepEqual(went, [], 'no dead player');
+      assert.ok(q(dom, 'bandmate-chart'), 'the chart opens');
+    } finally { f.restore(); await dom.unmountAll(); }
+  });
+});
+
 test('S5 the open song leaves the set on a reload while Play along runs: back to the list, nothing busy, the answer opens nothing', async () => {
   await withDom(async (dom) => {
     const went = [];

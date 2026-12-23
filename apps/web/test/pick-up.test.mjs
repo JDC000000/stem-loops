@@ -327,9 +327,9 @@ test('29C held space: the landing boot script holds it only with this device\'s 
   assert.equal(run('198', 'sb-ref-auth-token=xyz'), true);
   assert.deepEqual(held, ['--pick-up-h', '198px'], 'the space held is the card’s last height');
   assert.equal(run('1', 'sb-ref-auth-token=xyz'), true);
-  assert.equal(held, null, 'no usable height: the CSS default');
+  assert.deepEqual(held, ['--pick-up-h', '120px'], 'too small (no layout): clamped up');
   assert.equal(run('5000', 'sb-ref-auth-token=xyz'), true);
-  assert.equal(held, null, 'an absurd height is ignored');
+  assert.deepEqual(held, ['--pick-up-h', '400px'], 'absurd: clamped down');
   assert.equal(run('1', 'a=1; sb-ref-auth-token=xyz'), true);
   assert.equal(run('1', 'sb-ref-auth-token.0=xyz'), true);
   assert.equal(run('0', 'sb-ref-auth-token=xyz'), false, 'last time: nothing to show');
@@ -362,4 +362,81 @@ test("R1 wiring: with no deps the card reads this browser's cookie, storage, par
       window.localStorage.clear();
     }
   });
+});
+
+// ── #1071 R3 ──
+function heldDeps({ status = 200, throws = false, hang = false, body = { song: { id: A, label: 'Lucky Ticket' }, minutes_this_week: 0 } } = {}) {
+  const kv = store({ [A]: 5 });
+  kv.setItem(P.PICK_UP_SHOWN_KEY, '198');
+  const t = { fire: null, released: 0, cancelled: 0 };
+  return {
+    kv, t,
+    deps: {
+      cookie: () => SIGNED_IN,
+      storage: () => kv,
+      part: () => null,
+      now: () => new Date(2026, 11, 23, 15, 0),
+      fetch: async () => {
+        if (hang) return new Promise(() => {});
+        if (throws) throw new Error('offline');
+        return { ok: status >= 200 && status < 300, json: async () => body };
+      },
+      expected: () => true,
+      release: () => { t.released += 1; },
+      after: (ms, fn) => { assert.equal(ms, 3000); t.fire = fn; return () => { t.cancelled += 1; }; },
+    },
+  };
+}
+
+for (const [name, opts] of [['401', { status: 401 }], ['403', { status: 403 }], ['500', { status: 500 }], ['503', { status: 503 }], ['network error', { throws: true }]]) {
+  test(`R3 held space: a ${name} closes it AND clears the saved height, so it does not come back next visit`, async () => {
+    await withDom(async (dom) => {
+      const { kv, t, deps: d } = heldDeps(opts);
+      await dom.mount(React.createElement(PickUpCard, { deps: d, place: 'top' }));
+      await settle(dom);
+      assert.equal(q(dom, 'pick-up'), null);
+      assert.equal(kv.getItem(P.PICK_UP_SHOWN_KEY), '0');
+      assert.equal(t.released, 1);
+      await dom.unmountAll();
+    });
+  });
+}
+
+test('R3 held space: after 3 s with no answer it closes and the height is forgotten; a late answer shows nothing', async () => {
+  await withDom(async (dom) => {
+    let answer;
+    const { kv, t, deps: d } = heldDeps();
+    d.fetch = () => new Promise((r) => { answer = r; });
+    await dom.mount(React.createElement(PickUpCard, { deps: d, place: 'top' }));
+    await settle(dom);
+    assert.equal(t.released, 0, 'still waiting');
+    await dom.act(() => t.fire());
+    assert.equal(t.released, 1, 'closed at 3 s');
+    assert.equal(kv.getItem(P.PICK_UP_SHOWN_KEY), '0');
+    answer({ ok: true, json: async () => ({ song: { id: A, label: 'Lucky Ticket' }, minutes_this_week: 0 }) });
+    await settle(dom);
+    assert.equal(q(dom, 'pick-up'), null, 'the late card would move the page');
+    await dom.unmountAll();
+  });
+});
+
+test('R3 held space: an answer in time cancels the 3 s limit and keeps the space', async () => {
+  await withDom(async (dom) => {
+    const { t, deps: d } = heldDeps();
+    await dom.mount(React.createElement(PickUpCard, { deps: d, place: 'top' }));
+    await settle(dom);
+    assert.ok(q(dom, 'pick-up'));
+    assert.ok(t.cancelled >= 1);
+    assert.equal(t.released, 0);
+    await dom.unmountAll();
+  });
+});
+
+test('R3 CSS: the held-space rule, the one-line card and the shared form cell are in place', () => {
+  const css = readFileSync(new URL('../src/styles/landing.css', import.meta.url), 'utf8');
+  assert.match(css, /\.pick-up-expected \.pick-up-slot \{[^}]*min-height: var\(--pick-up-h, 186px\);/, 'the rule that holds the space');
+  assert.match(css, /\.pick-up-title, \.pick-up-facts \{ white-space: nowrap; overflow: hidden; text-overflow: ellipsis; \}/, 'one line each, so the height is fixed');
+  assert.doesNotMatch(css, /\.pick-up-title \{[^}]*overflow-wrap/, 'a long title must not wrap');
+  const home = readFileSync(new URL('../src/app/(landing)/page.tsx', import.meta.url), 'utf8');
+  assert.match(home, /<div className="tool-cell">\s*<ToolForm \/>[\s\S]*?<PickUpCard place="below" \/>\s*<\/div>/, 'form and card in one cell');
 });

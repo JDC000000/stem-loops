@@ -114,6 +114,7 @@ test('index signed out: the Demo set is still there, with a sign-in line, no "+ 
       assert.ok(dom.find('[data-testid="sets-demo"]'));
       assert.ok(dom.find('[data-testid="sets-sign-in"]'));
       assert.equal(dom.find('[data-testid="sets-new"]'), null);
+      assert.equal(dom.find('[data-testid="sets-back"]')?.getAttribute('href'), '/history', 'signed out, a link back to the songs (no tabs)');
     } finally {
       f.restore();
       await dom.unmountAll();
@@ -278,7 +279,7 @@ test('UI audit 12-23: one Play for the set (first song that can play), gone whil
   });
 });
 
-test('UI audit 12-23: the index has "‹ Song library" first, "+ New set list" beside the title, and the Demo set last', async () => {
+test('UI audit 12-23: the index has "+ New set list" beside the title, the Songs tab as the way back, and the Demo set last', async () => {
   await withDom(async (dom) => {
     const f = stubFetch(() => [200, { lists: [{ id: LIST, name: 'JAMS', song_count: 1, updated_at: 'x' }] }]);
     try {
@@ -291,9 +292,10 @@ test('UI audit 12-23: the index has "‹ Song library" first, "+ New set list" b
       const rows = [...dom.find('[data-testid="sets-list"]').children];
       assert.ok(rows[rows.length - 1].querySelector('[data-testid="sets-demo"]'), 'Demo set last');
       assert.ok(rows[0].querySelector('[data-testid="sets-row"]'), 'own list first');
-      // The page opens with "‹ Song library" (the way back to the songs).
-      assert.equal(main.firstElementChild.querySelector('a')?.getAttribute('href'), '/history', 'the first element holds the "‹ Song library" back link');
-      assert.equal(main.firstElementChild.querySelector('a')?.textContent, '‹ Song library');
+      // Signed in, the Songs | Set lists tabs right under the title are the way back to the songs.
+      assert.equal(main.children[1]?.getAttribute('aria-label'), 'Library', 'the tabs follow the title row');
+      assert.equal(dom.find('[data-testid="tab-songs"]').getAttribute('href'), '/history');
+      assert.equal(main.querySelector('[data-testid="sets-back"]'), null, 'no extra back link when the tabs show');
     } finally {
       f.restore();
       await dom.unmountAll();

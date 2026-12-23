@@ -106,7 +106,14 @@ export function SetListsIndex() {
           </button>
         ) : null}
       </div>
-      {state.kind === 'signed_out' ? null : <LibraryTabs current="sets" />}
+      {/* Signed out there are no tabs, so a plain link keeps the way back to the songs. */}
+      {state.kind === 'signed_out' ? (
+        <a className={kit.back} href="/history" data-testid="sets-back">
+          ‹ Song library
+        </a>
+      ) : (
+        <LibraryTabs current="sets" />
+      )}
 
       <ul className={styles.list} data-testid="sets-list">
         {lists.map((l) => (

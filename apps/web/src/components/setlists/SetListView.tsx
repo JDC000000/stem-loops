@@ -63,7 +63,10 @@ import type { PointerEvent as ReactPointerEvent } from 'react';
 import { Sheet } from '@/components/play/Sheet';
 import { buttonBase, fieldStyle, primaryButton } from '@/lib/ui/form-styles';
 import {
+  DELETE_COPY_NOTE,
   DELETE_LIST_NOTE,
+  DELETE_MAYBE_SHARED_NOTE,
+  DELETE_SHARED_NOTE,
   DEMO_SET_ID,
   autoScrollStep,
   checkSetListName,
@@ -80,6 +83,12 @@ import {
   type SetListDetail,
   type SetListItem,
 } from '@/lib/set-lists';
+import { deleteCopyNote, shareCopyNote } from '@/lib/demo-sets';
+import { SHARE_COPY_NOTE } from '@/lib/set-share';
+import { ShareSet } from './ShareSet';
+import { BandmateSet } from '@/components/set-share/BandmateSet';
+import { readPart } from '@/lib/play/presets';
+import { CHART_NOW_CHIP } from '@/components/set-share/set-share-ui';
 import styles from './SetLists.module.css';
 
 type State =
@@ -170,8 +179,13 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
   const isDemo = id === DEMO_SET_ID;
   const api = isDemo ? '/api/set-lists/demo' : `/api/set-lists/${encodeURIComponent(id)}`;
   const [state, setState] = useState<State>({ kind: 'loading' });
+  // A bandmate's copy opens on its own view (29C S5); "Edit this set" shows the usual controls.
+  const [editCopy, setEditCopy] = useState(false);
+  const [backFromEdit, setBackFromEdit] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [confirm, setConfirm] = useState(false);
+  /** Is this list's share link on? Null until ShareSet knows (or when it could not find out). */
+  const [linkOn, setLinkOn] = useState<boolean | null>(null);
   const [rename, setRename] = useState(false);
   const [name, setName] = useState('');
   // Busy is tracked per operation, never in one shared flag: a rename that finishes while a song
@@ -182,9 +196,20 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
   const [deleting, setDeleting] = useState(false);
   const busy = songOps > 0; // a song write is in flight: ↑ ↓ × and drag wait
   const [formError, setFormError] = useState<string | null>(null);
+  // Jon 2026-12-23: Share and Delete are also at the top of a long set. The delete sheet gives
+  // focus back to whichever Delete opened it; the top Share works the panel at the bottom.
+  const topDelete = useRef<HTMLButtonElement | null>(null);
+  const deleteFrom = useRef<'top' | 'bottom'>('bottom');
+  const sharePanel = useRef<HTMLDivElement | null>(null);
   const deleteButton = useRef<HTMLButtonElement | null>(null);
   const renameButton = useRef<HTMLButtonElement | null>(null);
   const editButton = useRef<HTMLButtonElement | null>(null);
+  // "Edit this set" on a bandmate's copy swaps the whole view: focus goes to the set's name,
+  // so a keyboard or screen reader user lands at the top of the controls, not on <body>.
+  const setTitle = useRef<HTMLHeadingElement | null>(null);
+  useEffect(() => {
+    if (editCopy) setTitle.current?.focus();
+  }, [editCopy]);
   /** Edit mode: reorder and remove controls are shown only while true (design audit #7). */
   const [editing, setEditing] = useState(false);
   /** What the hidden polite line says about the mode ('' until the first switch). */
@@ -324,6 +349,24 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
     },
     [api],
   );
+  /**
+   * Read a bandmate's copy again after "Add songs", without ever taking the page away: if it fails, the
+   * set stays as it was, without the offer. from_share is kept, as a copy whose shared set is gone can
+   * read as an ordinary set, and that view would drop what the page is saying.
+   */
+  const rereadCopy = async () => {
+    let next: SetListDetail | undefined;
+    try {
+      const res = await fetch(api, { cache: 'no-store' });
+      if (res.ok) next = ((await res.json()) as { list?: SetListDetail }).list;
+    } catch {
+      /* no answer */
+    }
+    setState((s) => {
+      if (next) return { kind: 'ok', list: { ...next, from_share: true } };
+      return s.kind === 'ok' ? { kind: 'ok', list: { ...s.list, new_from_owner: undefined } } : s;
+    });
+  };
 
   useEffect(() => {
     const ac = new AbortController();
@@ -358,12 +401,21 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
   const editable = !!list && !list.is_demo;
   const itemCount = list?.items.length ?? 0;
 
-  const toggleEditing = () => {
+  const toggleEditing = async () => {
     cancelDrag();
+    const next = !editing;
+    // A bandmate's copy came here from its own view by "Edit this set": Done goes back there, with
+    // focus on the set's name. A take-out that fails keeps this view, where its message shows.
+    if (!next && latest.current?.from_share === true) {
+      if (pendingRef.current && !(await commitRemoval())) return;
+      setEditing(false);
+      setBackFromEdit(true);
+      setEditCopy(false);
+      return;
+    }
     // A pending take-out goes now; commitRemoval drops the row synchronously (before its await),
     // so `latest` already holds the list without it.
     if (pendingRef.current) void commitRemoval();
-    const next = !editing;
     setEditing(next);
     setModeLine(next ? 'Editing. Move songs or take them out, then choose Done.' : 'Done editing.');
     // Leaving Edit mode on a list that is (now) empty hides the button: keep focus on the page's
@@ -629,6 +681,18 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
     focusNext.current = { kind: 'remove', item: p.item.item_id };
   };
 
+  /** The top Share: brings the share panel into view and works it, turning the link on (whose
+   *  "Copy link" then takes focus) or, when it is already on, focusing "Copy link". */
+  const shareFromTop = () => {
+    const panel = sharePanel.current;
+    if (!panel) return;
+    const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    panel.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'center' });
+    const on = panel.querySelector<HTMLButtonElement>('[data-share="share"]');
+    if (on) on.click();
+    else panel.querySelector<HTMLButtonElement>('[data-share="copy"]')?.focus({ preventScroll: true });
+  };
+
   const doDelete = async () => {
     setDeleting(true);
     const res = await write(api, 'DELETE');
@@ -684,17 +748,38 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
     );
   }
 
+  // A set joined from a bandmate's share link (29C S5): its own view, refreshed by the same load.
+  if (list.from_share === true && !editCopy)
+    return (
+      <BandmateSet
+        list={list}
+        part={readPart()}
+        focusTitle={backFromEdit}
+        onReload={rereadCopy}
+        onEdit={() => {
+          setBackFromEdit(false);
+          setEditCopy(true);
+          setEditing(true); // straight into edit mode; Done returns to the bandmate view
+        }}
+      />
+    );
+
   return (
     <main className={styles.page} data-testid="set-view" data-state="ok" data-demo={list.is_demo ? 'true' : 'false'}>
       <p className={styles.status} style={{ margin: 0 }}>
         <a className={styles.textLink} href="/sets">‹ Set lists</a>
       </p>
       <div className={styles.head}>
-        <h1 className={styles.title} data-testid="set-name">
+        <h1 className={`${styles.title} ${styles.focusTarget}`} data-testid="set-name" ref={setTitle} tabIndex={-1}>
           {list.name}
         </h1>
         {editable ? (
           <div className={styles.headActions}>
+            {itemCount > 0 ? (
+              <button type="button" className={styles.secondary} data-testid="set-share-top" onClick={shareFromTop}>
+                Share
+              </button>
+            ) : null}
             <button
               ref={renameButton}
               type="button"
@@ -719,6 +804,18 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
                 {editing ? 'Done' : 'Edit'}
               </button>
             ) : null}
+            <button
+              ref={topDelete}
+              type="button"
+              className={styles.danger}
+              data-testid="set-delete-top"
+              onClick={() => {
+                deleteFrom.current = 'top';
+                setConfirm(true);
+              }}
+            >
+              Delete
+            </button>
           </div>
         ) : null}
       </div>
@@ -734,7 +831,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
 
       {list.items.length === 0 ? (
         <p className={styles.status} data-testid="set-empty">
-          No songs yet. Open a song and choose ⋯ then “Add to set list…”.
+          No songs yet. Open a song from your <a href="/history" style={{ color: 'inherit' }}>song library</a> and choose ⋯ then “Add to set list…”.
         </p>
       ) : (
         <ol
@@ -769,7 +866,9 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
                 </li>
               );
             }
-            const label = itemStateLabel(it.state);
+            // On a bandmate's copy a song with a copied chart is readable now, not broken (29C S5).
+            const chartReadable = list.from_share === true && it.chart === true && it.state !== 'ready' && it.state !== 'processing';
+            const label = chartReadable ? CHART_NOW_CHIP : itemStateLabel(it.state);
             const playable = it.state === 'ready' && !!it.job_id;
             const body = (
               <>
@@ -777,7 +876,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
                   {i + 1}
                 </span>
                 <span className={styles.rowText}>
-                  <span className={`${styles.rowTitle} ${playable ? '' : styles.dim}`}>{it.title}</span>
+                  <span className={`${styles.rowTitle} ${playable || chartReadable ? '' : styles.dim}`}>{it.title}</span>
                   {label ? (
                     <span className={styles.chip} data-testid="set-item-state" data-state={it.state}>
                       <span className={styles.chipText}>{label}</span>
@@ -861,22 +960,42 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
       )}
 
       {editable ? (
+        <div ref={sharePanel}>
+          <ShareSet listId={list.id} name={list.name} hasSongs={itemCount > 0} copyNote={list.from_share === true ? shareCopyNote(list.items, SHARE_COPY_NOTE) : undefined} onLink={setLinkOn} />
+        </div>
+      ) : null}
+
+      {editable ? (
         <div className={styles.actions}>
-          <button ref={deleteButton} type="button" className={styles.danger} onClick={() => setConfirm(true)} data-testid="set-delete">
+          <button
+            ref={deleteButton}
+            type="button"
+            className={styles.danger}
+            onClick={() => {
+              deleteFrom.current = 'bottom';
+              setConfirm(true);
+            }}
+            data-testid="set-delete"
+          >
             Delete list
           </button>
         </div>
       ) : null}
-      {editable ? <p className={styles.status}>{DELETE_LIST_NOTE}</p> : null}
+      {editable ? <p className={styles.status}>{list.from_share === true ? deleteCopyNote(list.items, DELETE_COPY_NOTE) : DELETE_LIST_NOTE}</p> : null}
 
-      <Sheet open={confirm} onClose={() => setConfirm(false)} labelledBy="delete-set-title" returnFocus={() => deleteButton.current} testId="set-delete-sheet">
+      <Sheet open={confirm} onClose={() => setConfirm(false)} labelledBy="delete-set-title" returnFocus={() => (deleteFrom.current === 'top' ? topDelete.current : deleteButton.current)} testId="set-delete-sheet">
         <div className={styles.sheetBody}>
           <h2 id="delete-set-title" className={styles.sheetTitle}>
             Delete “{list.name}”?
           </h2>
           <p className={styles.note} style={{ margin: 0 }}>
-            {DELETE_LIST_NOTE} Every song stays in your song library.
+            {list.from_share === true ? deleteCopyNote(list.items, DELETE_COPY_NOTE) : `${DELETE_LIST_NOTE} Songs in your song library stay there.`}
           </p>
+          {linkOn === false ? null : (
+            <p className={styles.note} style={{ margin: 0 }} data-testid="set-delete-link">
+              {linkOn ? DELETE_SHARED_NOTE : DELETE_MAYBE_SHARED_NOTE}
+            </p>
+          )}
           <button type="button" className={styles.danger} disabled={deleting} onClick={doDelete} data-testid="set-delete-confirm">
             Delete list
           </button>
@@ -888,9 +1007,14 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
 
       <Sheet open={rename} onClose={() => setRename(false)} labelledBy="rename-set-title" returnFocus={() => renameButton.current} testId="set-rename-sheet">
         <form className={styles.sheetBody} onSubmit={doRename}>
-          <h2 id="rename-set-title" className={styles.sheetTitle}>
-            Rename set list
-          </h2>
+          <div className={styles.sheetHead}>
+            <h2 id="rename-set-title" className={styles.sheetTitle}>
+              Rename set list
+            </h2>
+            <button type="button" className={styles.secondary} onClick={() => setRename(false)}>
+              Cancel
+            </button>
+          </div>
           <label className={styles.label} htmlFor="rename-set-name">
             Name
           </label>

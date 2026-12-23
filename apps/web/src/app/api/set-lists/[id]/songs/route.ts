@@ -16,6 +16,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import * as Sentry from '@sentry/nextjs';
 import { getUser } from '@/lib/auth/supabase';
 import { BAD_ORIGIN, crossOriginRefusal } from '@/lib/same-origin';
+import { forgetKeptChords } from '@/lib/kept-chords-server';
 import { DEMO_SET_ID, MAX_SET_LIST_SONGS, isUuid } from '@/lib/set-lists';
 import { addSongToSetList, removeSongFromSetList, reorderSetList } from '@/lib/set-lists-server';
 
@@ -83,7 +84,8 @@ export async function DELETE(req: NextRequest, props: Ctx) {
     if (!by) return fail(400, 'INVALID_BODY', 'Say which song to take out.');
     const r = await removeSongFromSetList(p.userId, p.listId, by);
     if (!r.ok) return notFound();
-    return NextResponse.json({ removed: r.removed }, { headers: NO_STORE });
+    await forgetKeptChords(r.item_ids);
+    return NextResponse.json({ removed: r.item_ids.length > 0 }, { headers: NO_STORE });
   } catch (err) {
     Sentry.captureException(err);
     console.error('DELETE /api/set-lists/:id/songs error:', err instanceof Error ? err.message : 'unknown');

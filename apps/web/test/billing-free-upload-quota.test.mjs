@@ -1,3 +1,7 @@
+// JON 30B-UPLOADS (2026-12-23): a Free upload rides the monthly quota whether billing is enforced
+// or not; a held credit is used once the month is spent. The notes below date from when only the
+// "billing off" side did that; (3) now says that both sides of the switch give the same answer.
+//
 // Free-plan uploads fall back to the monthly job quota while billing is off.
 // TSD §1.3 (entitlement checks) + §1.7 ("Upload jobs on the free tier are not
 // affected — free plan always has >=0 upload jobs available").
@@ -13,8 +17,7 @@
 //   (1) switch OFF (default): free + 0 credits + under quota  -> allowed
 //   (2) switch OFF:           free + 0 credits + quota spent  -> 402
 //       FREE_MONTHLY_QUOTA_EXHAUSTED, NOT CREDIT_BALANCE_INSUFFICIENT
-//   (3) switch ON:  every outcome is value-identical to the pre-change gate,
-//       proved against an oracle that reimplements the old predicate, over a
+//   (3) switch ON:  the same outcomes as OFF, against one written-out rule, over a
 //       cross-product of snapshots — not by matching source text.
 //   (4) Pro / Studio are untouched on BOTH sides of the switch.
 //   (5) At the route: a free 0-credit upload returns 201, charges NO credit,
@@ -134,9 +137,9 @@ async function uploadOutcome(fixture, { enforced }) {
   }
 }
 
-/** The pre-change predicate, transcribed from origin/v3/main
- *  entitlements.ts case 'start_job_upload'. The oracle for claim (3). */
-function legacyUploadOutcome(snap) {
+/** The rule, written out: Pro / Studio by the month alone (unchanged); Free by the month, then a
+ *  held credit; the refusal is about the month. The oracle for claim (3). */
+function expectedUploadOutcome(snap) {
   if (snap.plan_code === 'pro' || snap.plan_code === 'studio') {
     if (snap.jobs_used < snap.jobs_quota) return { kind: 'allow', allowed: true, snapshot: snap };
     return {
@@ -149,14 +152,14 @@ function legacyUploadOutcome(snap) {
       isEntitlementError: true,
     };
   }
-  if (snap.credits_remaining > 0) return { kind: 'allow', allowed: true, snapshot: snap };
+  if (snap.jobs_used < snap.jobs_quota || snap.credits_remaining > 0) return { kind: 'allow', allowed: true, snapshot: snap };
   return {
     kind: 'throw',
     name: 'EntitlementError',
-    code: 'CREDIT_BALANCE_INSUFFICIENT',
+    code: 'FREE_MONTHLY_QUOTA_EXHAUSTED',
     status: 402,
-    message: 'CREDIT_BALANCE_INSUFFICIENT',
-    errorCopyKey: 'CREDIT_BALANCE_INSUFFICIENT',
+    message: "You've used all your free songs this month. Your allowance resets at the start of next month.",
+    errorCopyKey: 'FREE_MONTHLY_QUOTA_EXHAUSTED',
     isEntitlementError: true,
   };
 }
@@ -223,8 +226,7 @@ test('switch OFF: free user at the quota is denied with FREE_MONTHLY_QUOTA_EXHAU
 });
 
 test('switch OFF: a credit a user already holds is still honoured, never stranded', async () => {
-  // Over quota but holding credits -> allowed, because the credit branch runs
-  // before the quota fallback.
+  // Over quota but holding credits -> allowed.
   const out = await uploadOutcome(
     { planCode: 'free', jobsUsed: 999, jobsQuota: 90, credits: 2 },
     { enforced: false },
@@ -254,20 +256,20 @@ test('FREE_MONTHLY_QUOTA_EXHAUSTED has user-facing copy', async () => {
 });
 
 // ---------------------------------------------------------------------------
-// (3) — the switch ON returns the old behaviour, proved against an oracle.
+// (3) — both sides of the switch follow one rule, proved against an oracle.
 // ---------------------------------------------------------------------------
 
-test('switch ON: every outcome equals the pre-change gate across the matrix', async () => {
+for (const enforced of [true, false]) test(`switch ${enforced ? 'ON' : 'OFF'}: every outcome equals the written-out rule across the matrix`, async () => {
   assert.equal(MATRIX.length, 24, 'matrix must cover plan x credits x quota');
   for (const fixture of MATRIX) {
-    const actual = await uploadOutcome(fixture, { enforced: true });
+    const actual = await uploadOutcome(fixture, { enforced });
     const snap = {
       plan_code: fixture.planCode,
       jobs_used: fixture.jobsUsed,
       jobs_quota: fixture.jobsQuota,
       credits_remaining: fixture.credits,
     };
-    const expected = legacyUploadOutcome(snap);
+    const expected = expectedUploadOutcome(snap);
     const label = JSON.stringify(fixture);
     assert.equal(actual.kind, expected.kind, `kind differs for ${label}`);
     if (expected.kind === 'allow') {
@@ -301,17 +303,6 @@ test('switch ON: every outcome equals the pre-change gate across the matrix', as
         `denial differs for ${label}`,
       );
     }
-  }
-});
-
-test('switch ON: free + 0 credits is denied with CREDIT_BALANCE_INSUFFICIENT, under quota or not', async () => {
-  for (const jobsUsed of [0, 89]) {
-    const out = await uploadOutcome(
-      { planCode: 'free', jobsUsed, jobsQuota: 90, credits: 0 },
-      { enforced: true },
-    );
-    assert.equal(out.kind, 'throw');
-    assert.equal(out.code, 'CREDIT_BALANCE_INSUFFICIENT');
   }
 });
 
@@ -387,8 +378,8 @@ for (const planCode of ['pro', 'studio']) {
 // (5) — the route. The bound only bounds if the counter moves.
 // ---------------------------------------------------------------------------
 
-function routeStubs({ planCode, credits, quotaDenied = false }) {
-  const cfg = JSON.stringify({ planCode, credits, quotaDenied });
+function routeStubs({ planCode, credits, quotaDenied = false, monthUsed = false }) {
+  const cfg = JSON.stringify({ planCode, credits, quotaDenied, monthUsed });
   return {
     auth: dataUrl(
       `export const getUser = async () => ({ user_id: ${JSON.stringify(USER)}, email: 'u@x.co' });`,
@@ -421,10 +412,6 @@ function routeStubs({ planCode, credits, quotaDenied = false }) {
       export const getEntitlementSnapshot = async () => snap;
       export const enforceEntitlement = async (action) => {
         globalThis.__q.push({ fn: 'enforceEntitlement', action });
-        // Mirrors the real gate for the cases this file drives.
-        if (cfg.planCode === 'free' && cfg.credits === 0 && billingEnforced()) {
-          throw new EntitlementError('CREDIT_BALANCE_INSUFFICIENT');
-        }
         return { allowed: true, snapshot: snap };
       };
       export const invalidateEntitlement = () => {};
@@ -447,6 +434,7 @@ function routeStubs({ planCode, credits, quotaDenied = false }) {
       // Both bumpers record as 'incrementJobsUsed' (so every "a refused job must not be
       // counted" assertion covers both); \`capped\` says which one ran (F2).
       export const bumpJobsUsedWithinQuota = async (_c, userId, quota) => {
+        if (cfg.monthUsed) return false;
         globalThis.__q.push({ fn: 'incrementJobsUsed', userId, capped: true, quota });
         return true;
       };
@@ -535,8 +523,9 @@ const uploadReq = () => ({
   headers: sameOriginHeaders(),
 });
 
-test('route, switch OFF: free 0-credit upload returns 201, charges nothing, counts the job', async () => {
-  delete process.env.BILLING_ENFORCED;
+for (const enforced of [false, true]) test(`route, switch ${enforced ? 'ON' : 'OFF'}: free 0-credit upload returns 201, charges nothing, counts the job`, async (t) => {
+  if (enforced) process.env.BILLING_ENFORCED = 'true'; else delete process.env.BILLING_ENFORCED;
+  t.after(() => { delete process.env.BILLING_ENFORCED; });
   const mod = await loadRoute({ planCode: 'free', credits: 0 });
   const res = await mod.POST(uploadReq());
   assert.equal(res.status, 201);
@@ -575,28 +564,15 @@ test('route, switch OFF: free upload is refused once checkMonthlyQuota denies', 
   );
 });
 
-test('route, switch ON: free 0-credit upload still 402s with CREDIT_BALANCE_INSUFFICIENT', async () => {
-  process.env.BILLING_ENFORCED = 'true';
-  try {
-    const mod = await loadRoute({ planCode: 'free', credits: 0 });
+for (const monthUsed of [false, true]) {
+  test(`route: a free user holding credits, month ${monthUsed ? 'used up: charged one credit' : 'not used up: charged a song'}, never both`, async () => {
+    const mod = await loadRoute({ planCode: 'free', credits: 4, monthUsed });
     const res = await mod.POST(uploadReq());
-    assert.equal(res.status, 402);
-    const body = await res.json();
-    assert.equal(body.error_code, 'CREDIT_BALANCE_INSUFFICIENT');
-    assert.equal(globalThis.__q.find((c) => c.fn === 'incrementJobsUsed'), undefined);
-  } finally {
-    delete process.env.BILLING_ENFORCED;
-  }
-});
-
-test('route, switch OFF: a free user holding credits is still charged one', async () => {
-  delete process.env.BILLING_ENFORCED;
-  const mod = await loadRoute({ planCode: 'free', credits: 4 });
-  const res = await mod.POST(uploadReq());
-  assert.equal(res.status, 201);
-  const charged = globalThis.__q.filter((c) => c.fn === 'consumeCredit');
-  assert.equal(charged.length, 1, 'held credits are spent, not stranded');
-});
+    assert.equal(res.status, 201);
+    assert.equal(globalThis.__q.filter((c) => c.fn === 'consumeCredit').length, monthUsed ? 1 : 0);
+    assert.equal(globalThis.__q.filter((c) => c.fn === 'incrementJobsUsed').length, monthUsed ? 0 : 1);
+  });
+}
 
 for (const planCode of ['pro', 'studio']) {
   test(`route, switch OFF: ${planCode} upload 201s and charges no credit`, async () => {

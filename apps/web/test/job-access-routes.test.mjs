@@ -24,7 +24,7 @@ import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 import { INPUT_TRIM_URL, INPUT_TRIM_IMPORT_RE } from './helpers/input-trim.mjs';
 import { wirePureLibs } from './helpers/pure-libs.mjs';
-import { DEMO_RATE_IMPORT_RE, DEMO_RATE_URL, JOB_ACCESS_IMPORT_RE, jobAccessUrl } from './helpers/job-access-stub.mjs';
+import { DEMO_RATE_IMPORT_RE, DEMO_RATE_URL, JOB_ACCESS_IMPORT_RE, jobAccessUrl , LIFECYCLE_IMPORT_RE, LIFECYCLE_URL } from './helpers/job-access-stub.mjs';
 
 const WEB = join(dirname(fileURLToPath(import.meta.url)), '..');
 const toJs = (file) =>
@@ -78,6 +78,7 @@ async function loadRoute(file) {
     .replace(/from ['"]@\/lib\/db['"]/g, `from '${dbStub}'`)
     .replace(/from ['"]@\/lib\/job-access['"]/g, `from '${access}'`)
     .replace(DEMO_RATE_IMPORT_RE, `from '${DEMO_RATE_URL}'`)
+    .replace(LIFECYCLE_IMPORT_RE, `from '${LIFECYCLE_URL}'`)
     .replace(INPUT_TRIM_IMPORT_RE, `from '${INPUT_TRIM_URL}'`)
     .replace(/from ['"]@\/lib\/auth\/supabase['"]/g, `from '${getUserStub}'`)
     .replace(/from ['"]next\/server['"]/g, `from '${nextStub}'`)
@@ -251,10 +252,10 @@ for (const [name, file] of Object.entries(ROUTES)) {
 
 // The pure rule, cell by cell (DESIGN-PROPOSAL v1.5 P3.1). [signed out, other user, owner].
 const RULE = {
-  demo: { read: [1, 1, 1], download: [0, 0, 1], cut_loops: [0, 0, 1], edit_chords: [0, 0, 1], delete: [0, 0, 1], claim: [0, 0, 1] },
-  'orphaned demo': { read: [1, 1, 1], download: [0, 0, 0], cut_loops: [0, 0, 0], edit_chords: [0, 0, 0], delete: [0, 0, 0], claim: [0, 0, 0] },
-  ordinary: { read: [0, 0, 1], download: [0, 0, 1], cut_loops: [0, 0, 1], edit_chords: [0, 0, 1], delete: [0, 0, 1], claim: [0, 0, 0] },
-  'anonymous ordinary': { read: [1, 1, 1], download: [1, 1, 1], cut_loops: [1, 1, 1], edit_chords: [0, 0, 0], delete: [0, 0, 0], claim: [0, 1, 1] },
+  demo: { read: [1, 1, 1], download: [0, 0, 1], cut_loops: [0, 0, 1], edit_chords: [0, 0, 1], name_parts: [0, 0, 0], delete: [0, 0, 1], claim: [0, 0, 1] },
+  'orphaned demo': { read: [1, 1, 1], download: [0, 0, 0], cut_loops: [0, 0, 0], edit_chords: [0, 0, 0], name_parts: [0, 0, 0], delete: [0, 0, 0], claim: [0, 0, 0] },
+  ordinary: { read: [0, 0, 1], download: [0, 0, 1], cut_loops: [0, 0, 1], edit_chords: [0, 0, 1], name_parts: [0, 0, 1], delete: [0, 0, 1], claim: [0, 0, 0] },
+  'anonymous ordinary': { read: [1, 1, 1], download: [1, 1, 1], cut_loops: [1, 1, 1], edit_chords: [0, 0, 0], name_parts: [0, 0, 0], delete: [0, 0, 0], claim: [0, 1, 1] },
 };
 const FACTS = {
   demo: { ownerId: OWNER, isDemo: true },
@@ -265,7 +266,7 @@ const FACTS = {
 const loadAccess = async () =>
   import(dataUrl(toJs('src/lib/job-access.ts').replace(/from ['"]@\/lib\/auth\/supabase['"]/, `from '${getUserStub}'`)) + '#' + Math.random());
 
-test('decideJobAccess: every cell of the P3.1 rule table (6 actions × 3 callers × 4 job kinds)', async () => {
+test('decideJobAccess: every cell of the P3.1 rule table (7 actions × 3 callers × 4 job kinds)', async () => {
   const access = await loadAccess();
   assert.deepEqual([...access.JOB_ACTIONS].sort(), Object.keys(RULE.demo).sort(), 'an action is missing from the table');
   let cells = 0;
@@ -277,7 +278,7 @@ test('decideJobAccess: every cell of the P3.1 rule table (6 actions × 3 callers
       });
     }
   }
-  assert.equal(cells, 72);
+  assert.equal(cells, 84);
 });
 
 test('decideJobAccess fails closed: is_demo must be a literal true; user_id undefined is owned', async () => {
@@ -301,4 +302,28 @@ test('mayReadJob(owner, isDemo): a demo needs no session lookup; the one-argumen
   assert.equal(await access.mayReadJob(OWNER, false), false);
   globalThis.__sec.user = { user_id: OWNER };
   assert.equal(await access.mayReadJob(OWNER), true);
+});
+
+// s29b lifecycle emails: GET /api/jobs/:id hands an OWNER read (and only that) to
+// scheduleJobReadEmails, with the owner's id. Never a denied read, an anonymous job or a demo.
+test('GET /api/jobs/:id: lifecycle emails are scheduled only for the owner of an ordinary job', async () => {
+  const file = ROUTES['GET /api/jobs/:id'];
+  const cases = [
+    ['owner, ordinary', jobRow(OWNER), { user_id: OWNER }, 1],
+    ['other user', jobRow(OWNER), { user_id: OTHER }, 0],
+    ['signed out', jobRow(OWNER), null, 0],
+    ['anonymous job, signed in', jobRow(null), { user_id: OTHER }, 0],
+    ['demo, its owner', { ...jobRow(OWNER), is_demo: true }, { user_id: OWNER }, 0],
+    ['demo, another user', { ...jobRow(OWNER), is_demo: true }, { user_id: OTHER }, 0],
+  ];
+  for (const [label, job, user, expected] of cases) {
+    globalThis.__sec = { job, user, queries: [] };
+    globalThis.__lifecycleCalls = [];
+    await call(await loadRoute(file));
+    assert.equal(globalThis.__lifecycleCalls.length, expected, `${label}: wrong number of schedule calls`);
+    if (expected) {
+      assert.equal(globalThis.__lifecycleCalls[0].ownerId, OWNER);
+      assert.deepEqual(globalThis.__lifecycleCalls[0].job, { id: JOB, status: 'done', is_demo: undefined });
+    }
+  }
 });

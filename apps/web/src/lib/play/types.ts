@@ -185,6 +185,8 @@ export interface LoopRegion {
   readonly endSec: number;
   /** e.g. "chorus". Absent for a hand-dragged region. */
   readonly label?: string;
+  /** The name the screen shows for it, once decided (saved names included); absent = named from `label`. */
+  readonly name?: string;
   /**
    * D16 phase B: how sure the worker is of `label`, 0..1 (the weakest
    * `loops.section_confidence` among the rows the region was built from).
@@ -192,6 +194,8 @@ export interface LoopRegion {
    * migration 047, stub rows). Read through reliableSectionName.
    */
   readonly confidence?: number;
+  /** True when the whole song was heard to name this part (lib/song-parts.ts): an unsure name shows as "Bridge?". */
+  readonly detected?: boolean;
 }
 
 export interface EngineSnapshot {
@@ -242,6 +246,12 @@ export interface PlayEngine {
   load(input: StemSource[], opts?: EngineLoadOptions): Promise<void>;
   /** Per-stem decode outcome of the last finished load (#partial-load). Optional for fakes. */
   getLoadReport?(): EngineLoadReport | null;
+  /**
+   * Open (or resume) the AudioContext and its output inside a tap that comes BEFORE the song
+   * has loaded: iOS lets audio start only from a tap. Does not change the status; `load()`
+   * reuses both. Optional for fakes.
+   */
+  prime?(): void;
   play(): void;
   pause(): void;
   /** Clamped to [0, durationSec]. Safe while paused. */

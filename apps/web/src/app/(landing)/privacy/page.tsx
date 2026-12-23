@@ -91,7 +91,8 @@ export default function PrivacyPage() {
             <h2>How long</h2>
             <p>
               Uploaded files, fetched audio, stems, loops, the estimated chord track and our processing record for the
-              song are deleted after 7 days.
+              song are deleted after 7 days. Copies of a shared set that other people saved can keep some of this for
+              longer; see “Links to song pages” below.
             </p>
             <p>
               That is the Free plan, for a song you start while signed in from 24 December 2026. A song started without an
@@ -106,9 +107,14 @@ export default function PrivacyPage() {
             <p data-testid="privacy-library-retention">
               Your song library outlives that. For a song you started while signed in, we keep its link (or file name),
               which YouTube video a link points to, title, BPM and key, and when you first added it, after its audio is deleted, so it stays in your library marked “Audio expired”
-              and you can make it again. Nothing made from the audio is kept. That record stays until you remove the song
+              and you can make it again. Nothing made from the audio is kept in your library. That record stays until you remove the song
               from your library or delete your account. Set lists you make (their names and the songs in them) are kept
               until you delete them or your account.
+            </p>
+            {/* One-tap part names (migration 053, song_part_fixes): gone with the song and with the account. */}
+            <p data-testid="privacy-part-names">
+              If you rename the parts of a song you own, we save those names with your account. They are deleted when the
+              song is deleted or when you delete your account.
             </p>
             <p>
               Account details are not on that clock, because an account has to outlive a song to be useful. They stay until you
@@ -207,6 +213,17 @@ export default function PrivacyPage() {
               A song you start while signed in can be opened only by your account. For anyone else, its link behaves as if
               the song did not exist. The file links we hand out for a song last up to 24 hours and cannot be recalled once
               issued, so a file link that someone already has keeps working until it expires.
+            </p>
+            <p>
+              If you share a set list, anyone with its link can see the set’s name, its song names, and their chords, keys and
+              sections, with no account, until you turn the link off or delete the set. The link never gives access to the audio.
+            </p>
+            <p>
+              Up to six people who sign in can save a copy of a shared set to their own account, and they can share their
+              copy with others. A copy holds the set’s name, the song names, the chords, keys and sections, and the web
+              address of each song that came from a link, so that they can make their own audio. Removing a song from your set, turning the link off or
+              deleting the set does not change copies already saved. Copies keep a song’s chords after its audio is deleted,
+              until you remove it from your library or delete your account; names and links stay. A copy never gives access to your audio or your uploads.
             </p>
 
             <h2>Contact</h2>

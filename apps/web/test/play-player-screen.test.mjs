@@ -11,7 +11,7 @@
 // packages/web-browser-gate (player-text-size, chord-phone-view).
 import { test } from 'node:test';
 import assert from './helpers/dom-assert.mjs'; // node-safe strict assert: a failing check on an element fails fast, by name (#810)
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -1896,7 +1896,13 @@ test('S1: the screen scrolls only when its content cannot fit (CSS contract; mea
   assert.doesNotMatch(root, /overflow:\s*hidden/, 'a hidden overflow strands Play/±5/Loop/Mix off-screen at 400% zoom');
   assert.match(css, /\.body\s*\{[^}]*flex:\s*1 0 auto;/, 'the body never shrinks below its content');
   const stage = css.match(/\.stage\s*\{([^}]*)\}/)[1];
-  assert.match(stage, /flex:\s*1 1 0;/, 'the stage takes the remainder');
+  assert.match(stage, /flex-basis:\s*0;/, 'the stage takes the remainder');
+  // Next's CSS step drops the 0 from `flex: 1 1 0`; the stage then grows with its content and Play leaves the screen.
+  // Every stylesheet of the app goes through that step, so none may use the short form.
+  const sheets = readdirSync(join(WEB, 'src'), { recursive: true }).filter((f) => f.endsWith('.css'));
+  assert.ok(sheets.includes(join('components', 'play', 'Mixer.module.css')), 'the stylesheets were not found');
+  const short = sheets.filter((f) => /flex:\s*[\d.]+\s+[\d.]+\s+0(px|%)?\s*[;!}]/.test(read(join('src', f)).replace(/\/\*[\s\S]*?\*\//g, '')));
+  assert.deepEqual(short, [], 'write flex-basis: 0 on its own line here');
   assert.doesNotMatch(stage, /overflow:\s*hidden/, 'the stage must keep its content minimum (notice + chord floor), R2');
   const chords = css.match(/\.chords\s*\{([^}]*)\}/)[1];
   assert.match(chords, /min-height:\s*200px;/, 'the chord area floor (stageChromePx(28) + one 62px line), then the screen scrolls');
@@ -1958,10 +1964,14 @@ test('C4: ⋯ → Capo / transpose steps -6..+6, shows a badge, reaches both cho
     // clamp at both ends
     for (let i = 0; i < 12; i++) await dom.act(() => dom.find('[data-testid="transpose-down"]').click());
     assert.equal(dom.find('[data-view="stage"]').dataset.transpose, '-6');
-    assert.equal(dom.find('[data-testid="transpose-down"]').disabled, true);
+    // at the limit it stays focusable, so the focus (and Escape) stay in the menu
+    assert.equal(dom.find('[data-testid="transpose-down"]').getAttribute('aria-disabled'), 'true');
+    assert.equal(dom.find('[data-testid="transpose-down"]').disabled, false);
+    assert.equal(dom.find('[data-testid="transpose-up"]').getAttribute('aria-disabled'), null);
     for (let i = 0; i < 12; i++) await dom.act(() => dom.find('[data-testid="transpose-up"]').click());
     assert.equal(dom.find('[data-view="stage"]').dataset.transpose, '6');
-    assert.equal(dom.find('[data-testid="transpose-up"]').disabled, true);
+    assert.equal(dom.find('[data-testid="transpose-up"]').getAttribute('aria-disabled'), 'true');
+    assert.equal(dom.find('[data-testid="transpose-up"]').disabled, false);
     assert.equal(dom.find('[data-testid="capo-indicator"]').textContent, '+6');
     await dom.act(() => dom.find('[data-testid="transpose-down"]').click());
     assert.equal(dom.find('[data-testid="transpose-value"]').textContent, '+5 semitones');
@@ -1977,9 +1987,16 @@ test('C4: ⋯ → Capo / transpose steps -6..+6, shows a badge, reaches both cho
     // reset
     await dom.mount(React.createElement(Player.PlayerView, viewProps()));
     await open();
-    await dom.act(() => dom.find('[data-testid="transpose-reset"]').click());
+    await dom.act(() => {
+      dom.find('[data-testid="transpose-reset"]').focus();
+      dom.find('[data-testid="transpose-reset"]').click();
+    });
+    assert.equal(dom.find('[data-testid="transpose-reset"]'), null);
+    assert.equal(dom.window.document.activeElement, dom.find('[data-testid="transpose-group"]'), 'Reset hands the focus to its group');
     assert.equal(dom.find('[data-view="stage"]').dataset.transpose, '0');
     assert.equal(dom.window.localStorage.getItem('sl.play.transpose.v1.job-1'), null);
+    await dom.act(() => dom.window.document.activeElement.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })));
+    assert.equal(dom.find('[data-testid="transpose-group"]'), null, 'Escape still closes the menu');
     await dom.unmountAll();
     // a garbage stored value is 0
     dom.window.localStorage.setItem('sl.play.transpose.v1.job-1', 'junk');
@@ -2172,8 +2189,9 @@ test('#487: ⋯ → Send feedback is the beta feedback mailto (same as /account)
     const menu = dom.find('#player-menu');
     assert.equal(menu.lastElementChild, link, 'Send feedback is the last menu item (menu order = label order)');
     assert.match(link.className, /menuItem/);
+    // Closing the menu would step back in history and could cancel the link (lib/ui/back-to-close.ts).
     await dom.act(() => link.click());
-    assert.equal(dom.find('#player-menu'), null, 'choosing it closes the menu');
+    assert.ok(dom.find('#player-menu'), 'choosing it leaves the menu open');
     await dom.unmountAll();
   });
   // Server render and the no-chords menu name end with it too.
@@ -2408,6 +2426,34 @@ test('B2: ?set=demo -> "Next song ›" (1 tap) to the next PLAYABLE song, skippi
   );
 });
 
+test('B2: the next song has chords and no audio: the row says so and opens its chords inside the set; a skipped song is still named', async () => {
+  const chart = { ...item(2, 'expired', null), chart: true };
+  for (const [items, text] of [
+    [[item(1, 'ready', 'job-1'), chart], 'Next: Song 2 (chords only)'],
+    [[item(1, 'ready', 'job-1'), item(0, 'expired', null), chart], 'Skipped 1 song that can’t play now. Next: Song 2 (chords only)'],
+  ]) {
+    await withDom(
+      async (dom) => {
+        setMedia(false);
+        const f = stubFetch(() => [200, { list: { id: LIST_ID, name: 'JAMS', is_demo: false, from_share: true, items } }]);
+        try {
+          await dom.mount(React.createElement(Player.PlayerView, viewProps()));
+          await dom.act();
+          await dom.act();
+          const next = dom.find('[data-testid="set-next"]');
+          assert.equal(next.getAttribute('href'), `/sets/${LIST_ID}?song=${chart.item_id}`);
+          assert.equal(next.getAttribute('aria-label'), 'Next song: Song 2 (chords only)');
+          assert.equal(dom.find('[data-testid="set-next-text"]').textContent, text);
+        } finally {
+          f.restore();
+          await dom.unmountAll();
+        }
+      },
+      { url: `http://localhost:3000/jobs/job-1?set=${LIST_ID}` },
+    );
+  }
+});
+
 test('B2: at the last playable song there is no Next (it never runs past the end or wraps)', async () => {
   await withDom(
     async (dom) => {
@@ -2434,6 +2480,7 @@ test('B2: "Next song ›" is a >= 44px pill, neutral (the Play button stays the 
   const btn = css.match(/\n\.nextBtn\s*\{([^}]*)\}/)[1];
   assert.match(btn, /min-height:\s*var\(--touch-min\);/);
   assert.match(btn, /border-radius:\s*22px;/);
+  assert.match(css.match(/\n\.nextText\s*\{([^}]*)\}/)[1], /margin:\s*0;/, 'two lines of text still fit the 44px row');
   assert.doesNotMatch(css, /--accent|#a3e635|chord-now/i);
   const row = css.match(/\n\.nextRow\s*\{([^}]*)\}/)[1];
   assert.match(row, /flex-shrink:\s*0;/, 'the header row never squeezes the stage into a scroll');

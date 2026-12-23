@@ -85,6 +85,11 @@ from .storage.r2_uploader import (
     upload_play_chords,
     upload_stem,
 )
+from .structure.allin1_model import FPS as DOWNBEAT_FPS
+from .structure.downbeat import start_on_beat_one
+from .structure.parts import enabled as song_parts_enabled
+from .structure.parts import listen as listen_for_parts
+from .structure.parts import song_parts
 from .tagger.bpm_key import detect_bpm_and_key
 from .title_lookup import LOOKUP_WALL_S, lookup_title
 from .titles import upload_title
@@ -601,8 +606,12 @@ def _key_audio(stem_paths: dict, sr: int) -> np.ndarray:
     return total
 
 
-def extract_and_tag(job_id, stem_paths, requested_stems, bars, sr=44100):
-    """Detect bpm (ref stem grid) and key (all stems), extract loops, classify + label sections."""
+def extract_and_tag(job_id, stem_paths, requested_stems, bars, sr=44100, downbeats=None):
+    """Detect bpm (ref stem grid) and key (all stems), extract loops, classify + label sections.
+
+    ``downbeats``: the song-parts model's downbeat score per frame, when it ran. It moves bar 1
+    onto the beat the model hears as beat 1, when that is clear (structure/downbeat.py).
+    """
     sp = {k: v for k, v in stem_paths.items() if k in (requested_stems or stem_paths)}
     if not sp:
         sp = stem_paths
@@ -616,7 +625,14 @@ def extract_and_tag(job_id, stem_paths, requested_stems, bars, sr=44100):
     # One beat grid (fitted tempo, bar 1 on the first musical downbeat, per-beat times
     # when the tempo drifts — QA-15) drives the reported BPM, the loop length and where
     # loops start, so all three agree. `music_start` lets a drumless intro keep its bars.
-    grid = estimate_beat_grid(y_ref, sr, music_start=detect_music_start(mix, sr))
+    music_start = detect_music_start(mix, sr)
+    grid = estimate_beat_grid(y_ref, sr, music_start=music_start)
+    if downbeats is not None:
+        try:
+            grid, found = start_on_beat_one(grid, downbeats, DOWNBEAT_FPS, music_start)
+            log_structured("INFO", "bar_one_checked", job_id=job_id, **found)
+        except Exception as exc:  # noqa: BLE001 — a correction; the song must finish without it
+            log_structured("WARN", "bar_one_failed", job_id=job_id, error=str(exc)[:200])
     # The KEY must come from the song, not the beat reference. The reference is the drums
     # stem whenever drums exist, and a drum stem carries no tonal centre: chroma over it is
     # cymbal/kick noise plus bleed. Prod wrote three wrong keys this way (2026-11-18).
@@ -2056,9 +2072,16 @@ async def _run_pipeline(job_id: str, gates: contextlib.AsyncExitStack | None = N
                 await gates.enter_async_context(_CPU_GATE)
         await set_status(job_id, "extracting")
         await emit_event(job_id, "extracting", "started", pct=70)
+        # The song's parts and its beat 1, heard before the loops are laid out on the bars.
+        # Off unless SONG_PARTS=1; never raises.
+        heard = None
+        if song_parts_enabled():
+            async with _stage_heartbeat(job_id):
+                heard = await asyncio.to_thread(listen_for_parts, job_id, stem_paths)
+        heard_beat_one = {"downbeats": heard.downbeats} if heard else {}
         async with _stage_heartbeat(job_id):
             loops, tags, seg_label, seg_energy = await asyncio.to_thread(
-                extract_and_tag, job_id, stem_paths, requested_stems, bars
+                extract_and_tag, job_id, stem_paths, requested_stems, bars, **heard_beat_one
             )
         # Y1.1: Chord recognition (feature-flagged). Runs AFTER extract_and_tag succeeds: a
         # too-short track fails the job there, and must do so BEFORE the $0.20 Klangio
@@ -2094,6 +2117,10 @@ async def _run_pipeline(job_id: str, gates: contextlib.AsyncExitStack | None = N
         extracting_detail = None if loops else {"loops": 0, "reason": "no_reliable_beat"}
         # B-8c: chords ok/unavailable on this same row (best-effort, never raises).
         extracting_detail = _with_chords_marker(job_id, extracting_detail, chords_outcome)
+        # Named song parts (verse, chorus, solo...), on the bars the loops use. Never raises.
+        named_parts = song_parts(job_id, heard, loops, tags["bpm"]) if heard else None
+        if named_parts:
+            extracting_detail = {**(extracting_detail or {}), "song_parts": named_parts}
         if shadow:
             # B4: agreement numbers only, on the same row (no new row, stage or phase).
             extracting_detail = {**(extracting_detail or {}), **shadow}

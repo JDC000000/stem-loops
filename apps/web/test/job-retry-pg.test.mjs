@@ -21,6 +21,7 @@ import { randomUUID } from 'node:crypto';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
+import { compedSqlExports } from './helpers/comped-sql.mjs';
 import { LINK_JOB_URL } from './helpers/create-link-job.mjs';
 
 const WEB = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -80,7 +81,8 @@ const entStub = dataUrl(`
     }
   }
   export const invalidateEntitlement = () => {};
-  export const billingEnforced = () => true;`);
+  export const billingEnforced = () => true;
+  ${compedSqlExports()}`);
 const rateUrl = dataUrl(
   toJs(read('src/lib/billing/rate-limit.ts'))
     .replace(/from ['"]@\/lib\/db['"]/g, `from '${dbStub}'`)
@@ -804,13 +806,24 @@ T('GET options read the real row: refused in a pause just now, no retry; an hour
   const uid = await mkUser();
   const p = await failedParent(uid, { spend: 'unit', code: 'INTERNAL_ERROR' });
   const before = (await get(p)).body;
-  assert.deepEqual([before.action, before.options.links, before.options.upload, before.options.paid], ['eligible', 'ok', 'none', false]);
+  assert.deepEqual([before.action, before.options.links, before.options.upload, before.options.paid], ['eligible', 'ok', 'plan', false]);
   await pool.query(`UPDATE jobs SET error_message_user = 'YouTube links are paused right now. Upload the audio file instead.', updated_at = now() WHERE id = $1`, [p]);
   const r = (await get(p)).body;
   assert.deepEqual([r.action, r.options.links, r.options.upload_helps], ['none', 'off', true]);
   assert.equal((await post(p)).status, 403);
   await pool.query(`UPDATE jobs SET updated_at = now() - interval '61 minutes' WHERE id = $1`, [p]);
   assert.equal((await get(p)).body.action, 'eligible');
+});
+
+// The route and policy only: the real gate's count is pinned in account-usage.test.mjs.
+T('GET and POST agree for a past-due Pro with a song left: the button, and POST starts it', async () => {
+  const uid = await mkUser();
+  const p = await failedParent(uid, { spend: 'unit', code: 'INTERNAL_ERROR' });
+  await pool.query(
+    `UPDATE public.entitlements e SET plan_code = 'pro', period_end = now() - interval '3 days',
+            jobs_used = (SELECT monthly_job_quota FROM public.plans WHERE code = 'pro') - 1 WHERE user_id = $1`, [uid]);
+  assert.equal((await get(p)).body.action, 'eligible');
+  assert.equal((await post(p)).status, 201);
 });
 
 T('GET and POST agree for a past-due Pro with its month used: no button, and POST is refused', async () => {

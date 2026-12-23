@@ -5,6 +5,9 @@
 // (the names move up). Remembered per job, best-effort (private mode, a full
 // or blocked localStorage means 0, never an error).
 //
+// At 0 the names are still SPELLED for the song's key: the engine stores sharps
+// ("A#:maj"), and a player in F minor reads B♭, not A♯.
+//
 // Pure and dependency-free so node:test loads it directly
 // (test/play-transpose.test.mjs).
 //
@@ -59,7 +62,7 @@ export function parseKey(raw: unknown): { pc: number; minor: boolean } | null {
 }
 
 /**
- * How to spell accidentals for the transposed chords: by the NEW key (the song
+ * How to spell accidentals for the chords shown: by the NEW key (the song
  * key moved by `semis`): flats in a flat key, sharps in a sharp key. No known
  * key: sharps going up, flats going down.
  */
@@ -75,7 +78,7 @@ export function transposeHarte(
   label: string,
   semis: number,
   spelling: Spelling,
-  namer: (pc: number) => string = (pc) => noteName(pc, spelling),
+  namer: (pc: number, bass?: boolean) => string = (pc) => noteName(pc, spelling),
 ): string {
   if (typeof label !== 'string') return label;
   const m = /^(\s*)([A-G](?:#|b)*)(.*)$/.exec(label);
@@ -86,12 +89,11 @@ export function transposeHarte(
   // Only a ':' quality, a '/' bass or the end may follow the root: otherwise
   // this is not a chord we understand ("Bogus"), left alone.
   if (rest !== '' && rest[0] !== ':' && rest[0] !== '/') return label;
-  if (semis === 0) return label;
   const slash = rest.indexOf('/');
   if (slash >= 0) {
     const bass = rest.slice(slash + 1);
     const bassPc = parseNote(bass); // a note-name bass moves; an interval ("3", "b7") does not
-    if (bassPc !== null) rest = rest.slice(0, slash + 1) + namer(bassPc + semis);
+    if (bassPc !== null) rest = rest.slice(0, slash + 1) + namer(bassPc + semis, true);
   }
   return m[1] + namer(rootPc + semis) + rest;
 }
@@ -104,26 +106,31 @@ const MINOR_SCALE = [0, 2, 3, 5, 7, 8, 10];
  * the NEW key are spelled by that key's signature (sharps in a sharp key, flats
  * in a flat key); in a MAJOR key every other root (a borrowed chord) is a flat
  * (Bb, Eb, Ab) except #IV (F# in C major, C# in G major); in a MINOR key the
- * signature spells every root except the flat 2nd (flat) and the raised 7th
- * (sharp: C# in D minor, F# in G minor).
- * A note-name bass of a slash chord follows the same rule. Unknown key: as
- * spellingFor (no per-root rule).
+ * signature spells every root except the flat 2nd and the flat 5th (flat: Bb in
+ * E minor) and the raised 7th (sharp: C# in D minor, F# in G minor). A diminished chord a semitone below a
+ * chord of the key leads up to it, so it is a sharp: C#dim and G#dim in C major,
+ * F#dim in C minor.
+ * A note-name bass of a slash chord follows the signature rules only: B7/D# in A
+ * minor, C#dim7/Bb in C major. Unknown key: as
+ * spellingFor (no per-root rule); with no shift either, the label is as stored.
  */
 export function transposeLabel(label: string, semis: number, musicalKey: unknown): string {
-  if (semis === 0) return label;
-  const spelling = spellingFor(musicalKey, semis);
   const key = parseKey(musicalKey);
+  if (!key && semis === 0) return label;
+  const spelling = spellingFor(musicalKey, semis);
   if (!key) return transposeHarte(label, semis, spelling);
   const keyPc = (((key.pc + semis) % 12) + 12) % 12;
   const diatonic = new Set((key.minor ? MINOR_SCALE : MAJOR_SCALE).map((d) => (keyPc + d) % 12));
   const sharpExtra = key.minor ? (keyPc + 11) % 12 : (keyPc + 6) % 12;
-  const namer = (pc: number): string => {
+  const leading = /^\s*[A-G][#b]*:h?dim/.test(label) ? (key.minor ? [4, 6] : [1, 8]).map((d) => (keyPc + d) % 12) : [];
+  const namer = (pc: number, bass = false): string => {
     const p = ((pc % 12) + 12) % 12;
+    if (!bass && leading.includes(p)) return noteName(p, 'sharp');
     if (key.minor) {
       // Minor keys: the key signature spells everything, except the flat 2nd
-      // (Bb in A minor: flat) and the raised 7th (C# in D minor: sharp).
+      // and flat 5th (Bb and Eb in A minor: flat) and the raised 7th (C# in D minor: sharp).
       if (p === sharpExtra) return noteName(p, 'sharp');
-      if (p === (keyPc + 1) % 12) return noteName(p, 'flat');
+      if (p === (keyPc + 1) % 12 || (!bass && p === (keyPc + 6) % 12)) return noteName(p, 'flat');
       return noteName(p, spelling);
     }
     if (diatonic.has(p)) return noteName(p, spelling);

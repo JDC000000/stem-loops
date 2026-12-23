@@ -6,7 +6,7 @@
 // against an engine whose state the test controls.
 //
 //   - I-3: the un-prime guard, behaviourally (it used to be a source pattern):
-//     a count cancelled while the engine is PLAYING (lock-screen Play mid-count)
+//     a count cancelled while the engine is PLAYING (started outside the count)
 //     must not pause the phone's <audio> element; cancelled while paused it must.
 //   - F5 + stretch: at 75% the count runs at the slowed tempo AND play() is
 //     called early by the engine's stretch latency on top of the route latency.
@@ -93,7 +93,7 @@ function makeRig({ rate = 1, stretchSec = 0, routeSec = 0, pending = null } = {}
         stretchLatencySec: () => stretchSec,
         onAudioStateChange: () => () => {},
         dispose() {},
-        /** Test hook: something outside the count (the lock screen) starts playback. */
+        /** Test hook: something outside the count starts playback. */
         externalPlay() { set({ status: 'playing' }); },
       };
       rig.engine = e;
@@ -136,7 +136,7 @@ test('I-3: a count cancelled while the engine is PLAYING leaves the <audio> elem
     await dom.act(() => dom.find('[data-testid="transport-play"]').click());
     assert.equal(countNum(dom), '4');
     assert.ok(rig.calls.includes('element.play'), `primed: ${rig.calls}`);
-    // The lock screen starts the music mid-count; then the user taps elsewhere.
+    // Something outside the count starts the music; then the user taps elsewhere.
     rig.engine.externalPlay();
     rig.calls.length = 0;
     await dom.pointer('pointerdown', dom.find('[data-testid="player-title"]'), { pointerType: 'touch', clientX: 1, clientY: 1 });

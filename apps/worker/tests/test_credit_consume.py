@@ -223,8 +223,8 @@ def test_concurrent_consume_blocks_double_spend(conn):
 def test_consume_skipped_for_pro_plan(conn):
     """Pro/Studio uploads never write credit_consumption.
 
-    The skip lives in the /api/jobs route (`chargeCredit` is false for
-    pro/studio), so assert (a) a Pro user's upload job lands with no
+    The skip lives in the /api/jobs route (`freeAllowance` is false for
+    pro/studio, and only that branch can spend a credit), so assert (a) a Pro user's upload job lands with no
     consumption row and an untouched balance, and (b) the route source still
     carries the guard. Route behaviour itself is covered in
     apps/web/test/jobs-trial-channel.test.mjs.
@@ -254,6 +254,22 @@ def test_consume_skipped_for_pro_plan(conn):
         / "route.ts"
     ).read_text()
     assert re.search(
-        r"chargeCredit\s*=\s*entSnap\.plan_code\s*!==\s*'pro'\s*&&\s*entSnap\.plan_code\s*!==\s*'studio'",
+        r"freeAllowance\s*=\s*entSnap\.plan_code\s*!==\s*'pro'\s*&&\s*entSnap\.plan_code\s*!==\s*'studio'",
         route,
     ), "route.ts must skip credit charge for pro/studio"
+    # The one spend sits in the Free branch, after the monthly song was refused; the Pro / Studio
+    # branch (the matching `else`) comes after it and has none.
+    assert len(re.findall(r"\bconsumeCreditInTx\(", route)) == 1
+    # Set twice: to false, then from the plan.
+    assert len(re.findall(r"\bfreeAllowance\s*=[^=]", route)) == 2
+    funding = re.search(
+        r"\n( +)if \(freeAllowance\) \{\n(?P<free>.*?)\n\1\} else \{\n(?P<paid>.*?)\n\1\}\n",
+        route,
+        re.S,
+    )
+    assert funding, "route.ts must fund an upload in if (freeAllowance) {...} else {...}"
+    free, paid = funding["free"], funding["paid"]
+    assert re.search(
+        r"if \(await bumpJobsUsedWithinQuota\(.*?\} else \{.*?await consumeCreditInTx\(", free, re.S
+    ), "Free: a monthly song first, a credit only once the month is used up"
+    assert "consumeCreditInTx" not in paid and "await bumpJobsUsed(client" in paid

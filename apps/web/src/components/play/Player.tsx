@@ -104,6 +104,7 @@ import { playerStemCacheScope } from '@/lib/play/stem-cache-scope';
 import { PLAYABLE_STEMS } from '@/lib/play/types';
 import { demoFlag, practiceEvents } from '@/lib/practice-events';
 import { type BeatGrid, beatGridFromLoops, deriveSections, type SectionLoopRow } from '@/lib/play/sections';
+import { songPartRegions } from '@/lib/play/song-part-regions';
 import type {
   EngineSnapshot,
   LoopRegion,
@@ -420,6 +421,10 @@ export interface PlayerProps {
    * Absent or empty simply means no section chips.
    */
   readonly loops?: readonly SectionLoopRow[] | null;
+  /** The job's `song_parts` (lib/song-parts.ts). When valid they are the sections, not `loops`. */
+  readonly songParts?: unknown;
+  /** The owner's saved part names (`part_fixes` of GET /api/jobs/:id); not a list = names stay on this device. */
+  readonly partFixes?: unknown;
   /**
    * False until the job reaches `done`. The stems route 404s for a job that is
    * not complete, so nothing is fetched before then.
@@ -478,6 +483,8 @@ function reportIfDegraded(jobId: string, loaded: LoadStemsResult, engine: PlayEn
 export default function Player({
   jobId,
   loops,
+  songParts,
+  partFixes,
   enabled = true,
   title,
   bpm,
@@ -498,6 +505,8 @@ export default function Player({
   const engineRef = useRef<PlayEngine | null>(null);
   /** The phone output route; null on the desktop path. */
   const outputRef = useRef<BackgroundOutput | null>(null);
+  // PlayerScreen's rules for a Play or Pause that does not come from its own buttons.
+  const lockScreenRef = useRef<LockScreenRules | null>(null);
   const titleRef = useRef(title);
   titleRef.current = title;
   // Phase C C1: false where this browser has no AudioWorklet (or it failed).
@@ -555,11 +564,13 @@ export default function Player({
         artist: MEDIA_ARTIST,
         artworkUrl: MEDIA_ARTWORK_URL,
         onPlay: () => {
+          if (lockScreenRef.current?.beforePlay() === false) return;
           setPlaybackAudioSession(globalThis.navigator);
           outputRef.current?.play();
           engineRef.current?.play();
         },
         onPause: () => {
+          lockScreenRef.current?.beforePause();
           engineRef.current?.pause();
           outputRef.current?.pause();
         },
@@ -745,7 +756,17 @@ export default function Player({
   // is then started again, because pausing the engine stops it. The engine ends
   // paused with a RUNNING context, an element already playing, and the real
   // onPlay() at the downbeat needs no gesture. Public engine API only.
+  // The start card can be tapped before the song has loaded: there is nothing to play and
+  // pause yet, so the engine opens its context and output instead, and the element (which
+  // that output just created) is started after it. load() then reuses both.
   const onPrime = useCallback(() => {
+    const status = engineRef.current?.getSnapshot().status;
+    if (status === 'idle' || status === 'loading') {
+      setPlaybackAudioSession(globalThis.navigator);
+      engineRef.current?.prime?.();
+      outputRef.current?.play();
+      return;
+    }
     setPlaybackAudioSession(globalThis.navigator);
     outputRef.current?.play();
     const engine = engineRef.current;
@@ -806,8 +827,10 @@ export default function Player({
   }, []);
 
   const sections = useMemo(
-    () => deriveSections(loops ?? null, { durationSec: snapshot.durationSec }),
-    [loops, snapshot.durationSec],
+    () =>
+      songPartRegions(songParts, snapshot.durationSec, bpm) ??
+      deriveSections(loops ?? null, { durationSec: snapshot.durationSec }),
+    [songParts, loops, snapshot.durationSec, bpm],
   );
   // Phone chord view: bars from the job's tempo (the loops rows carry it).
   const beatGrid = useMemo(() => beatGridFromLoops(loops ?? null), [loops]);
@@ -818,10 +841,12 @@ export default function Player({
       phase={phase}
       snapshot={snapshot}
       sections={sections}
+      partFixes={partFixes}
       beatGrid={beatGrid}
       lightAudio={lightAudio}
       chordLatencySec={chordLatencySec}
       onPlay={onPlay}
+      lockScreenRef={lockScreenRef}
       onPause={onPause}
       onPrime={onPrime}
       onUnprime={onUnprime}
@@ -846,11 +871,21 @@ export default function Player({
   );
 }
 
+/** What a Play or Pause from the lock screen or headphones runs before it reaches the engine. */
+export interface LockScreenRules {
+  /** The first start's mute. False = a count-in is running and will start the song itself: do nothing. */
+  beforePlay(): boolean;
+  /** Cancels a running count-in, like the on-screen button. */
+  beforePause(): void;
+}
+
 export interface PlayerViewProps {
   readonly jobId: string;
   readonly phase: Phase;
   readonly snapshot: EngineSnapshot;
   readonly sections: readonly LoopRegion[];
+  /** See PlayerProps.partFixes. */
+  readonly partFixes?: unknown;
   /** The job's beat grid, for the phone chord view's bars. */
   readonly beatGrid?: BeatGrid | null;
   /** True on the phone / low-memory path: LIGHT_AUDIO_NOTE in Song info (no notice bar, design audit #4). */
@@ -858,6 +893,8 @@ export interface PlayerViewProps {
   /** Phone route only: how far to hold the chord playhead behind the engine clock while playing. */
   readonly chordLatencySec?: number;
   readonly onPlay: () => void;
+  /** PlayerScreen puts here what a Play or Pause from the lock screen or headphones runs first. */
+  readonly lockScreenRef?: { current: LockScreenRules | null };
   readonly onPause: () => void;
   /**
    * Count-in: do everything that needs the user's tap (audio session, `<audio>`

@@ -45,6 +45,7 @@ import {
   toMarkup,
 } from './helpers/render-chrome.mjs';
 import { withDom } from './helpers/dom.mjs';
+import { sanitizeReturnTo } from '../src/lib/auth/return-to.ts';
 
 const APP = join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'app');
 
@@ -60,6 +61,8 @@ const SIGNED_IN_ROUTES = [
   '/login',
   '/loops',
   '/pricing',
+  '/s/[token]', // a shared set list: public, signed out included
+  '/s/[token]/[item]',
   '/sets', // Phase B B2 (#322): set lists, the Demo set signed out included
   '/sets/[id]',
   '/success',
@@ -129,6 +132,20 @@ test('signed OUT: the bar offers Sign in and no Account link', async () => {
   assert.equal(l.filter((x) => x.href === '/account').length, 0);
 });
 
+test('signed out on a shared set or one of its songs, Sign in comes back there; any other address gives a plain /login', async () => {
+  const token = 'aB3_dE6-gH9jK2mN5pQ8rS1tU4vW7xYz';
+  const song = `/s/${token}/a0000000-0000-4000-8000-000000000001`;
+  const signIn = async (path) => links(await chrome({ user: null, path })).find((l) => l.text === 'Sign in').href;
+  for (const path of [`/s/${token}`, song]) {
+    assert.equal(await signIn(path), `/login?return_to=${encodeURIComponent(path)}`);
+    assert.equal(sanitizeReturnTo(path), path, 'and the login page takes it');
+  }
+  assert.equal(await signIn(`/s/${token}/`), `/login?return_to=${encodeURIComponent(`/s/${token}`)}`);
+  for (const path of ['/s/short', `/s/${token}/evil`, `${song}/x`, `//evil.example/s/${token}`, `https://evil.example/s/${token}`, `/x/s/${token}`, `/s/${token}?next=//evil.example`, `/s//evil.example`, '/pricing']) {
+    assert.equal(await signIn(path), '/login', path);
+  }
+});
+
 test('signed IN: the bar offers Account and no Sign in link', async () => {
   const html = await chrome({ user: { user_id: 'u1', email: 'a@b.c' }, path: '/pricing' });
   const l = links(html);
@@ -153,8 +170,9 @@ test('the bar carries every item it claims to', async () => {
   assert.deepEqual(l.map((x) => x.text).filter(Boolean), [
     'stem-loops',
     'Play along',
-    'Download loops',
+    // Jon 2026-12-23: Song library before Download loops.
     'Song library',
+    'Download loops',
     // P6 (Jon, 2026-11-17): Pricing in the top nav, signed in and out.
     'Pricing',
     'Account',
@@ -195,7 +213,7 @@ test('A4: on a phone the bar is three items, Play · Songs · Account (signed ou
   // library is empty until they sign in, and the plans are what they ask before signing up.
   for (const [user, phoneSet, wideSet] of [
     [{ user_id: 'u', email: 'a@b.c' }, ['Play', 'Songs', 'Account'], ['Download loops', 'Pricing']],
-    [null, ['Play', 'Pricing', 'Sign in'], ['Download loops', 'Song library']],
+    [null, ['Play', 'Pricing', 'Sign in'], ['Song library', 'Download loops']],
   ]) {
     const html = await chrome({ user, path: '/history' });
     assert.doesNotMatch(html, /sin-toggle|sin-bars|aria-expanded/, 'the phone menu toggle is back');
@@ -387,8 +405,10 @@ test('no routable page is left without chrome', async () => {
     else naked.push(p);
   }
   assert.deepEqual(naked, [], `these routes render with no chrome at all: ${naked.join(', ')}`);
-  // landing, /help (Slice 1b, P7), /privacy, /terms — each renders SiteHeader itself.
-  assert.equal(marketing.length, 4, `marketing pages: ${marketing.join(', ')}`);
+  // landing, /help (Slice 1b, P7), /privacy, /terms, and the three search-only pages
+  // (/compare/moises, /compare/chordify, /practice/bass: components/search/SearchPage.tsx) — each
+  // renders SiteHeader itself.
+  assert.equal(marketing.length, 7, `marketing pages: ${marketing.join(', ')}`);
   assert.equal(covered.length, SIGNED_IN_ROUTES.length, `covered: ${covered.join(', ')}`);
 });
 
@@ -474,7 +494,7 @@ test('mounted: every item is in the nav from the first paint, and the signed-out
     assert.equal(dom.find('.sin-toggle'), null, 'a menu toggle is back');
     const all = dom.findAll('#sin-menu a.sin-item');
     const wide = all.map((a) => (a.querySelector('.sin-l-wide')?.textContent ?? a.textContent).trim());
-    assert.deepEqual(wide, ['Play along', 'Download loops', 'Song library', 'Pricing', 'Sign in']);
+    assert.deepEqual(wide, ['Play along', 'Song library', 'Download loops', 'Pricing', 'Sign in']);
     const phone = all
       .filter((a) => !a.className.split(/\s+/).includes('sin-wide-only'))
       .map((a) => (a.querySelector('.sin-l-phone')?.textContent ?? a.textContent).trim());
@@ -522,7 +542,7 @@ test('mounted: every item is in the nav from the first paint, and the signed-out
 test('every signed-in layout opts its segment out of static rendering', async () => {
   const layouts = SIGNED_IN_ROUTES.flatMap(layoutChain);
   const unique = [...new Set(layouts)];
-  assert.equal(unique.length, 12, `expected 12 signed-in layouts (Slice 2a added app/demo, Phase B B2 app/sets, B1 app/jobs/[id], 30B app/auth/confirm), got: ${unique.join(', ')}`);
+  assert.equal(unique.length, 13, `expected 13 signed-in layouts (Slice 2a added app/demo, Phase B B2 app/sets, B1 app/jobs/[id], 30B app/auth/confirm and app/s), got: ${unique.join(', ')}`);
 
   const urls = compile(unique, {
     'next/navigation': navigationStub('/account'),

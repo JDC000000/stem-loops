@@ -22,10 +22,15 @@
 // player" pipeline section is gone with its implementation detail, and "What you get" is three
 // one-line proof points. The FAQ stays at five, plus the one line linking the plans.
 //
+// v10 (2026-12-22, Jon's idea 5): "Pick up where you left off" under the lead, for a returning
+// signed-in player only (components/landing/PickUpCard.tsx). Nobody else sees any change.
+//
 // Every chord claim here reads the DB-17 switch (lib/chords-claim.ts) when the page is built.
 import { ToolForm } from '@/components/landing/ToolForm';
 import { HomeDemo } from '@/components/landing/HomeDemo';
+import { HomeSwitch } from '@/components/landing/HomeSwitch';
 import { DemoLink } from '@/components/landing/DemoLink';
+import { PickUpCard } from '@/components/landing/PickUpCard';
 import { SiteFooter, SiteHeader } from '@/components/landing/SiteChrome';
 import type { Metadata } from 'next';
 import { FaqItem, homeFaq } from '@/components/landing/faq';
@@ -92,8 +97,24 @@ export default function HomePage() {
                   ? 'The chords in time and every part on its own fader, on your phone or your computer.'
                   : 'Every part on its own fader, on your phone or your computer.'}
               </p>
+              {/* "Pick up where you left off" (Jon 2026-12-22, idea 5), for a returning signed-in player.
+                  Here, above the paste box, only on a device that showed it last time: the landing boot
+                  script holds its space before first paint, so nothing moves (components/landing/PickUpCard.tsx). */}
+              <div className="pick-up-slot">
+                <PickUpCard place="top" />
+              </div>
             </div>
-            <ToolForm />
+            {/* 29C (Jon approved the mockup 2026-12-22): hear it first. One switch takes the vocals out of
+                a looping chorus, above the paste form on a phone; top right on a desktop. */}
+            <HomeSwitch chordsShown={chords} />
+            {/* One grid cell for the form and the card under it, so a page without the card is laid out
+                exactly as before (desktop: rows 2-3 of the left column). */}
+            <div className="tool-cell">
+              <ToolForm />
+              {/* The same card for anyone else (no space was held): UNDER the paste box, where its arrival
+                  after load moves nothing a visitor already sees. Only one of the two ever renders. */}
+              <PickUpCard place="below" />
+            </div>
             {/* 28C PR-19: "Try the demo", a text link (never lime) under the form, to the demo card. */}
             <DemoLink />
             <HomeDemo chordsShown={chords} />

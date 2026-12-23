@@ -12,7 +12,8 @@
 //     interval token is spelled; the bass by its interval's letter (C/B♭, not
 //     C/A♯). Anything not known exactly (a parenthesised extension such as
 //     "min(9)", an unlisted shorthand) is shown as its Harte label, never as a
-//     guess. Roots are spelled as stored (A♯ stays A♯ even in a B♭ song).
+//     guess. Roots are spelled as given (A♯ stays A♯); the player spells them for
+//     the song's key first (transpose.ts).
 //   * Keys: the worker writes "<sharp-spelled root> major|minor" (tagger/
 //     bpm_key.py). Shown with the spelling a musician expects: flats where
 //     conventional (major F B♭ E♭ A♭ D♭; minor D G C F B♭ E♭), sharps for

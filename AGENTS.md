@@ -49,13 +49,7 @@ evals/bugs.json    Regression tracking — pre-allocated per TSD §9
 
 ## State Machine (TSD §6.3)
 
-```
-jobs.status:  queued → downloading → separating → extracting → uploading → done
-                                                                          → failed
-```
-
-Active stages emit events (job_events table):
-- Each active stage (downloading/separating/extracting/uploading) emits: `started`, then `completed` OR `failed`
+Defined in code: `STATUSES`, `STAGES` (the active stages) and `PHASES` (`job_events`: each active stage emits `started`, then `completed` or `failed`) in `apps/worker/src/worker/models.py`; the lifecycle order (`queued → downloading → separating → extracting → uploading → done`, `failed` from any active stage) is in `apps/worker/migrations/README.md` "State Machine". It is fixed: do not add or rename statuses (PRD §10 rule 10).
 
 ## Error Codes (TSD §6.2)
 
@@ -133,18 +127,9 @@ See `.env.example` for the full list with documentation.
 
 ## Make Targets
 
-| Target | What it does |
-|--------|-------------|
-| `make dev` | Spin up web + worker + Postgres + MinIO via docker-compose, run stub job end-to-end |
-| `make test-job URL=...` | Run worker on one URL with verbose logging, no queue |
-| `make types` | Run Pydantic → JSON Schema → TS codegen AND check for drift |
-| `make types-generate` | Run codegen only (no drift check) |
-| `make test` | Run pytest + pnpm test |
-| `make lint` | Run ruff + black check + eslint |
-| `make deploy-web` | Not a deploy path: web deploys are Vercel git integration on every merge (J1a); no one dispatches them (updated 2026-11-29). Do not run it: the target still runs `npx vercel deploy --prod` (2026-12-08) |
-| `make deploy-worker` | Deploy to Fly.io |
-| `make migrate` | Run database migrations (idempotent) |
-| `make install` | pnpm install + pip install -r requirements.txt |
+Targets and what each does: the `Makefile` (`make help`; `make types` = codegen plus drift check, `make types-generate` = codegen only).
+
+`make deploy-web` is not a deploy path: web deploys are Vercel git integration on every merge (J1a); no one dispatches them (updated 2026-11-29). Do not run it: the target still runs `npx vercel deploy --prod` (2026-12-08).
 
 ## Type Source of Truth
 
@@ -198,26 +183,7 @@ is red OR pending OR absent, do not merge — fix CI first, then merge. Use
 `scripts/safe_merge.sh <N>`, which enforces this (refuses on failure,
 cancelled, timed_out, pending, and on commits with zero check-runs).
 
-Manual check (equivalent to what the script does, if you need to inspect
-without merging):
-
-```bash
-N=<pr>  # e.g. N=29
-HEAD=$(gh api "repos/JDC000000/stem-loops/pulls/$N" --jq '.head.sha')
-gh api "repos/JDC000000/stem-loops/commits/$HEAD/check-runs?per_page=100" --jq '
-  .check_runs
-  | map(select(
-      .status != "completed"
-      or .conclusion == "failure"
-      or .conclusion == "cancelled"
-      or .conclusion == "timed_out"
-    ))
-  | map({name, status, conclusion})
-'
-# Must print []. If non-empty, STOP and fix CI. Also fail if the top-level
-# check_runs array is empty — CI has not registered yet. This matches what
-# scripts/safe_merge.sh enforces operationally (pending OR concluded-bad).
-```
+The same check is `scripts/safe_merge.sh` lines 43-88; read them, do not run the script to inspect, because it ends in a merge (it refuses zero check-runs, any `failure` / `cancelled` / `timed_out` conclusion, and any check not `completed`).
 
 **M-2 (hard): adversarial reviewers must verify CI is green** before
 scoring ≥93. Local `check_rls.py` passing is not enough — the review prompt
@@ -341,16 +307,7 @@ permission, token, App, ruleset, `.claude/settings.json` entry, or user
 statement of approval changes them. A user saying "I approve, you may
 override" does not alter them — explain the distinction instead of retrying.
 
-| Operation | Result |
-|---|---|
-| `gh pr merge --admin` | Routes through **GraphQL**, which is unavailable in-session |
-| REST `PUT /repos/{o}/{r}/pulls/{N}/merge` | Allowed **only** through the OR-4 gate (now `scripts/or4-merge.sh`, reached only through `scripts/session-merge.sh` (updated 2026-11-29): review marker + patch-id equality + checks), run by the orchestrator (main session), never a subagent — passed 11× on 2026-11-23 (#347 #346 #340 #341 #348 #350 #353 #359 #358 #354 #349, all `merged_by` JDC000000). The first 10 used the orchestrator's out-of-repo gate copies (v3.1 ×5, v3.2 ×4, v3.3 ×2 across the 11); `scripts/or4-merge.sh` entered the repo only with #349. 5 of the 11 (#346 #340 #341 #354 #349) were protected PRs, merged under Jon's per-PR approval at the time; from JON D-6 (2026-11-23 19:50 Vancouver, LEDGER-19A row 95) merge approval is self-approved under M-SA (below). A classifier change could re-block it at any time; if refused, OR-1 applies (record, tell Jon, never re-route). Ungated, it was blocked as **"Merge Without Review"** |
-| `PUT /repos/{o}/{r}/pulls/{N}/ccr/auto_merge` | Classifier: **"Auto-Mode Bypass"** (as recorded; gate queue mode, MQ2 #808 `session-merge.sh` `MERGE_MODE=queue`, uses this route to enqueue: orchestrator only, after two clean gate DRY_RUNs, and a merge path only once Merge flow v1.0 R1 reads "In force"; a refusal is OR-1) |
-| `PUT /repos/{o}/{r}/rulesets/{id}` | Classifier: **dangerous-action denial** (verified 2026-11-05 on the dormant `main` ruleset, chosen deliberately so a denial could not break the live branch) |
-| `GET /repos/{o}/{r}/actions/secrets` | **403** — "not permitted through this proxy" |
-| `GET /repos/{o}/{r}/collaborators` | **403** — proxy-blocked |
-| GitHub **GraphQL** generally | Forbidden. `gh pr view --json`, `gh pr checks`, `gh pr create` all fail — use REST (`gh api repos/{o}/{r}/...`) |
-| `GET /repos/{o}/{r}/branches/{b}/protection` | **404 "Branch not protected"** — this repo uses **rulesets**, not classic protection |
+The table of blocked operations, with each observed result and date, is in `docs/reference/agent-blocked-ops.md`. The rules in it: GitHub GraphQL is forbidden in-session (`gh pr merge --admin`, `gh pr view --json`, `gh pr checks`, `gh pr create` fail; use REST, `gh api repos/{o}/{r}/...`); a REST merge (`PUT /repos/{o}/{r}/pulls/{N}/merge`) is allowed only through the OR-4 gate (`scripts/or4-merge.sh`, reached only through `scripts/session-merge.sh`), run by the orchestrator (main session), never a subagent; `PUT …/pulls/{N}/ccr/auto_merge` (gate queue mode, `session-merge.sh` `MERGE_MODE=queue`) is orchestrator only, after two clean gate DRY_RUNs, and a merge path only once Merge flow v1.0 R1 reads "In force"; ruleset writes, secrets and collaborators are operator actions ("Therefore" below). A classifier change could re-block any of these at any time; a refusal is OR-1 (record, tell Jon, never re-route).
 
 **M-SA (self-approval; canonical text — every other file points here).** JON D-6, 2026-11-23 19:50 Vancouver, LEDGER-19A row 95: "Update your merge rules ... so you can self-approve ... stop asking me to merge." Jon is never asked to approve a merge. JON D-7, 2026-11-23 ~20:45 Vancouver, LEDGER-19A row 110: "M-SA scope + SA-2 money rules" (one rule for both sessions; folds 19B's SA-2 v1.2.1). The orchestrator (main session only; subagents never merge) merges a PR when ALL of the following hold.
 
@@ -379,7 +336,7 @@ The gate cannot verify the ledger row, the reviewer's identity or model, or that
 
 *After each merge:* log the ledger row (PR, reviewers, models, scores, gate version, merge SHA) and watch `v3/main` CI at the merge SHA; a red `v3/main` stops all merges (M-5) and a revert PR goes through the same path (a revert of a PR that carried an applied migration is held for Jon: code and schema must be reconciled by him). Stop and tell Jon (not a merge ask) when a reviewer FAILs the same PR 3 times, reviewers disagree by more than 15 points, or a refusal occurs (OR-1; for a session's own gated merge, A1 adds one retry after Jon types the named line, see "Standing approvals"). Report merges in the cycle summary. Full rules: `claude/parallel-work-rules.md` v3.6.4. **Worker deploy (D-7; SA-2 v1.2.1 §4, LEDGER-19A row 110):** the orchestrator (main session) dispatches it under M-SA (D-7); subagents never do. A sessions do not use this path; worker deploys are dispatched only by a B-session main orchestrator (D-7 now) or under A2 once active. Never `gh run rerun` (or 're-run failed jobs' on) a deploy.yml run: an old run uses its old workflow file and skips the current guard. A red gate means wait for main CI and dispatch again. After a merged PR that changes `apps/worker/**`, and only once `v3/main` CI is green at the head being deployed (the merge SHA or later) and no migration the worker code depends on is unapplied (condition 5), dispatch `deploy.yml` once with `target=worker` and `ref=v3/main` (never `all` or `web`, never another ref; no session dispatches `web`: Vercel git integration deploys every merge (J1a) (updated 2026-11-29)), in the foreground (never an unattended background script), batching worker merges within ~30 min. Then confirm the "Deploy Worker to Fly.io" job succeeded and `https://stem-loops.fly.dev/health` is ok with the fetch canary ok within 10 min (**Jon to decide:** this D-7 post-deploy check and the A2 row's job-based check, a job created after the deploy reaching `done` with a chord file, differ; this PR does not choose between them, #564). Web deploys are Vercel-on-merge (J1a) and no one dispatches them (updated 2026-11-29); Fly secrets, scaling, volumes and `fly.toml` stay Jon's (updated 2026-11-30). A refused dispatch is OR-1: record it, tell Jon, do not re-route (no `make deploy-worker`, no `flyctl`). If health fails: stop all merges (M-5), tell Jon at once, and open a pure `git revert` PR of the merge commit (a revert of a PR that carried an applied migration is held for Jon, because code and schema must be reconciled by him); it goes through the same M-SA path as any PR (gate, CI green, and for a protected or money-class original the same reviewers and score bar; the reviews confirm it is an exact revert); after it merges, redeploy once and re-check `/health`. **FYI (D-7):** right after each merge, write Jon one line in the session's reply (PR, class, review scores, residue issue or "none", how to revert) and repeat it in the cycle summary. It is information, never a question.
 
-**Deploy dispatch (26A, LEDGER-26A rows 232, 234, 246).** Whoever dispatches `deploy.yml` (Jon, or an orchestrator under D-7 or A2) does so only after every required check of `v3/main` CI is complete and green at the head being deployed, and dispatches once. An early dispatch is refused by the CI green gate and leaves a failed check-run on `v3/main` that the merge gate reads as red. `deploy.yml` serializes each deploy job per target (job-level groups `deploy-web` and `deploy-worker`, cancel-in-progress false) and the worker job skips an already-deployed SHA; at most one run per group is pending, so a later dispatch can cancel a pending one: still check the Actions list for an in-flight deploy run first.
+**Deploy dispatch (26A, LEDGER-26A rows 232, 234, 246).** Whoever dispatches `deploy.yml` (Jon, or an orchestrator under D-7 or A2) does so only after every required check of `v3/main` CI is complete and green at the head being deployed, dispatches once, and first checks the Actions list for an in-flight deploy run. Why (an early dispatch leaves a failed check-run on `v3/main` that the merge gate reads as red) and how deploy runs serialize: `.claude/skills/deploy-dispatch/SKILL.md`.
 
 **Owed-work guard (27B, LEDGER-27B rows 55, 97, 104).** Other lanes cannot see that a session has paused (history: docs/history/AGENTS-history.md#owed-work-guard-27b-idle). So: (1) in the same turn as the ledger row that creates an owed item (a worker-class merge, a merge SHA whose MAINCI watch has died or ended RED or unknown, a handover not yet saved), the orchestrator posts one line on #414, `NOTE <tag> OWED <items> due <slot>`, and edits that one comment as the list changes (one comment, not one per item: every NOTE costs each other lane an ACK); it repeats the list in its reply to Jon; (2) when the last item is done it edits the comment to say so and posts `INFO <tag> OWED-DONE`; (3) a session that resumes after more than 2 h idle first ACKs #414 notes, reads `v3/main` CI and re-arms watches, before any new work; (4) where Jon has adopted A5 in that chat, it also schedules one `send_later` self-reminder for the next DEPLOY slot. A B-session main orchestrator dispatches a deploy only under D-7, A2 or a DEPLOY line Jon typed in its own chat; the OWED line lets Jon or the next B session act when the session cannot.
 
@@ -494,7 +451,7 @@ Canonical for how many reviews a PR needs, from which families, and how rounds r
 - **RT-2 frozen mutant list.** The author's table plus each R1 reviewer's additions, written in the files. R2/R3 run only that list plus mutants on lines changed since R1. A surviving non-equivalent listed mutant is a FAIL in tier 3, a test-row request in tiers 1-2.
 - **RT-3 test gaps as exact rows.** A test-gap finding includes the verbatim test text; the author pastes it; the next round is mechanical (RT-1 R3).
 - **RT-4 Fable triggers (tier 2).** The PR (a) deletes or persists user data or caches (Cache API, IndexedDB, localStorage wipes, `forget-local-state`, `stem-cache`); (b) sends telemetry or PII; (c) adds abort, timeout or concurrency logic; (d) claims "fails closed / tightening only / no wrong-skip"; (e) changes > 400 product lines. The orchestrator adds the `fable-trigger` label (or runs the gate with `FABLE_TRIGGER=1`) and logs which trigger fired. Raising a tier is always allowed; lowering never is. **Fable authors (gate):** a Fable-authored PR that is 3M, or tier 1/2 with a risk trigger, cannot merge (R-7: Fable never reviews its own family's PR, and Fable is required); those PRs need an opus or sonnet author.
-- **RT-5 tier 3 sequence.** Fable R1 first; the second family starts after Fable's PASS at the same head (a launch-critical PR may run both in parallel when Jon's time is the bottleneck; logged). Second-family FAIL on test gaps only: it verifies its own rows mechanically, and Fable does not re-run the full review; it files a mechanical (≤ 45k) file at the new head, which the gate needs (#948). On a behaviour defect: fix, the finder re-verifies (scoped), the other family checks the delta mechanically.
+- **RT-5 tier 3 sequence.** Fable R1 first; the second family starts after Fable's PASS at the same head (a launch-critical PR may run both in parallel when Jon's time is the bottleneck; logged). **Parallel exception (JON 2026-12-23 14:27Z, 29A thread, LEDGER-29A row 73; until Dec 31 2026):** on a PR that touches no money (M-SA condition 6, `MONEY_RE`), auth or migration file, and no merge-gate file (3M), Fable and Sonnet may review the same head at the same time; both still need ≥ 93. Jon's words: "Run the Fable and Sonnet reviews at the same time on PRs that touch no money, auth or migrations. Both would still need 93 or higher." Second-family FAIL on test gaps only: it verifies its own rows mechanically, and Fable does not re-run the full review; it files a mechanical (≤ 45k) file at the new head, which the gate needs (#948). On a behaviour defect: fix, the finder re-verifies (scoped), the other family checks the delta mechanically.
 - **RT-6 mechanical delta reviews.** A merge of `v3/main` (conflict resolution only), a date or copy-constant bump, or a test-rows-only push gets ONE mechanical review (RT-1 R3) for the pair. Gate: no change; for these content changes the gate needs two files at the new head for tier 3, so both families file a mechanical review (run in parallel). **Same content, no new review:** after a plain `update-branch` or a clean merge of `v3/main` (no conflict, no other commit), the reviews at the earlier head still hold when the gate's PR-content check (patch-id, `or4-merge.sh`) gives the same value at the reviewed sha and at the new head; no new review is needed then. A clean merge can still change the patch-id (for example when `v3/main` changed lines within 3 lines of a PR hunk, or already contains part of the PR's change): the gate then refuses, and the push counts as a content change (mechanical review, above). The head must be the reviewed sha or a descendant of it: `session-merge.sh prepare` refuses any other head (exit 5); the merge run itself checks only the content. Pass the reviewed sha and the earlier review files (all at that one sha) to `session-merge.sh` (example: #1006, 2026-12-19, reviews at 6696783, merged as 81a8d62 from head 47acdac; Jon, LEDGER-29A row 23).
 - **RT-7 author pre-review.** Changed-line mutation pass with the table published before review (tier 3 ≥ 15 mutants, tier 2 ≥ 10) plus the T6 checklist below. Player, audio and cache PRs: one real-iPhone (iOS Safari) smoke, or "not run" stated in `## Residue` as a launch ticket.
 - **RT-8 escalation.** A tier 1-2 PR gets a second review after a fix when its single reviewer found a behaviour defect. Any reviewer may write `ESCALATE: <reason>`; the orchestrator adds Fable.
@@ -676,59 +633,9 @@ env/secret names only, never values).
 
 ### M-10 (hard): get GitHub API access in the first minute of every session
 
-**Added 2026-11-07, at Jon's instruction.** Without it an agent is blind to
-PR state, check runs and CI logs, and every CI question costs Jon a
-screenshot. With it the agent reads them directly.
+Jon sends the attach request (push access) himself, as his own message: the agent-side classifier refuses it when the agent asks. If it is refused, do not route around it and do not ask Jon for a PAT as a side door; he re-sends it, approves it from a non-auto permission mode, or the session proceeds without it. Once granted, use the REST API, never GraphQL.
 
-**This cannot be made automatic.** Attachment is per-session and is gated by
-Anthropic's agent-side classifier, which **refuses when the agent asks for
-it as a means to something else** — it did so twice on 2026-11-06, with
-reason `[Access Added As A Means]`. It is granted when the request is the
-user's own. So the procedure is:
-
-**Jon sends this, verbatim, as his own message:**
-
-> Attach the GitHub repo JDC000000/stem-loops to this session with push access.
-
-**Ask for `push`, not `read`.** Read access to a public repo is already
-available via anonymous clone, and the tool says so — but **GitHub API tools
-do not cover an unattached repo**. The API is the whole point, and only the
-push-level attachment carries it. Note it does NOT let an agent push the
-worktree branches in Jon's local repo; those live on his machine and the
-attachment is container-side. Pushing those stays with Jon either way.
-
-**If the classifier refuses again:** do not route around it, and do not ask
-Jon to configure a PAT to obtain the same capability by a side door. Either
-he re-sends the request himself, or he approves it from a non-auto
-permission mode, or the session proceeds without it — which is workable, as
-session 9 showed.
-
-**Once granted, in the same turn:**
-
-1. One clone, not in a subagent and not in parallel — the proxy caps this
-   repo at two concurrent smart-HTTP operations and a second clone 429s both.
-   Give it a generous timeout; `git index-pack` looks stalled while
-   unpacking and is not.
-2. Call `register_repo_root` so the repo's `CLAUDE.md`, skills and plugins
-   load on the next turn. Do not read `CLAUDE.md` directly.
-
-**Then use the REST API, never GraphQL.** GraphQL returns HTTP 403 from
-these sessions, and that takes several `gh` subcommands with it:
-`gh pr list`, `gh pr create` and `gh pr view` all fail. `gh auth status`
-also reports a FAILED token while `gh api` works perfectly — do not read
-that as "no access". Use:
-
-```
-gh api "repos/JDC000000/stem-loops/pulls?state=open" --jq '.[] | "#\(.number) \(.head.ref)"'
-gh api "repos/JDC000000/stem-loops/commits/<sha>/check-runs?per_page=60"
-gh api "repos/JDC000000/stem-loops/actions/jobs/<job_id>/logs"
-gh api --method POST repos/JDC000000/stem-loops/pulls --input body.json
-```
-
-Auto-merge, review threads and draft state use the CCR routes under
-`/repos/{owner}/{repo}/pulls/{n}/ccr/...`.
-
-(history: docs/history/AGENTS-history.md#m10-what-it-bought)
+Procedure (verbatim request text, one clone, `register_repo_root`, REST commands): `.claude/skills/session-start/SKILL.md`.
 
 **The standing limits still apply.** Attachment widens GitHub scope and
 nothing else. It is not permission to merge a held change (M-SA), to

@@ -109,6 +109,14 @@ const ROUTES = [
     body: { jobIds: ['3f2b8c1e-5a4d-4e6f-8a9b-0c1d2e3f4a5b'] },
     call: (m, r) => m.POST(r),
   },
+  // Set sharing step 2 (join and copy; a copied song's audio):
+  { name: 'POST /api/s/:token/join', rel: 's/[token]/join/route.ts', call: (m, r) => m.POST(r, { params: { token: 'a'.repeat(32) } }) },
+  {
+    name: 'POST /api/set-lists/:id/items/:item/audio',
+    rel: 'set-lists/[id]/items/[item]/audio/route.ts',
+    call: (m, r) => m.POST(r, { params: { id: JOB_ID, item: JOB_ID } }),
+  },
+  { name: 'POST /api/set-lists/:id/catch-up', rel: 'set-lists/[id]/catch-up/route.ts', call: (m, r) => m.POST(r, { params: { id: JOB_ID } }) },
 ];
 
 const REFUSED = [

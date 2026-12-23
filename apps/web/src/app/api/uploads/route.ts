@@ -44,8 +44,8 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // #836 (Jon, 2026-12-07): uploads require sign-in. With BILLING_ENFORCED a signed-in Free
-    // upload costs a credit, so a signed-out upload was a free bypass bounded only per IP.
+    // #836 (Jon, 2026-12-07): uploads require sign-in. A signed-in Free
+    // upload spends a monthly song, so a signed-out upload was a free bypass bounded only per IP.
     // Refused here, BEFORE any per-IP counter is spent and before an R2 credential exists;
     // POST /api/jobs refuses a signed-out upload job too (no row is ever created).
     const user = await getUser();
@@ -93,6 +93,10 @@ export async function POST(request: NextRequest) {
       }
     } catch (err) {
       if (err instanceof EntitlementError) {
+        // The same refusal a link gets, reset date included.
+        if (err.code === 'FREE_MONTHLY_QUOTA_EXHAUSTED') {
+          return NextResponse.json(quotaRefusalBody(err.resetsAt ?? '', false, entitlementMessage), { status: 402 });
+        }
         return NextResponse.json(
           { error_code: err.code, message: entitlementMessage(err.code, err.message) },
           { status: err.status },

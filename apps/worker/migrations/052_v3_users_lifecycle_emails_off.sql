@@ -1,0 +1,23 @@
+-- 052_v3_users_lifecycle_emails_off.sql — a user can turn off the emails about their songs
+-- (29B, 2026-12-23). Jon: "JON 29B-052: Add users.lifecycle_emails_off_at (migration 052) for
+-- the unsubscribe link". (051 is the set-sharing migration on another branch.)
+--
+-- WHAT THIS ADDS (one nullable column on public.users, no backfill, no default):
+--   lifecycle_emails_off_at  timestamptz NULL — when the user turned OFF the lifecycle emails
+--                            ("Your song is ready", the Free welcome). NULL = on.
+--   Receipts and billing emails are not lifecycle emails and ignore this column.
+--
+-- WRITER: only PATCH /api/users/me/lifecycle-emails (apps/web/src/app/api/users/me/
+--   lifecycle-emails/route.ts), signed in and same-origin, as stemloops_app, which already has
+--   UPDATE on public.users; it changes the caller's own row only. Reader: the recipient SQL in
+--   apps/web/src/lib/emails/lifecycle.ts (skips every row where it is NOT NULL) and the Account
+--   page.
+--
+-- RLS / GRANTS: unchanged. public.users keeps its existing policies; no new grant is needed.
+-- No Supabase-only object is referenced (M-3: no stub needed).
+--
+-- DEPLOY ORDER: none required. Before 052 is applied the recipient SQL fails with 42703
+--   (undefined_column) and NOTHING is sent (fails closed); the Account toggle says the setting
+--   is not available yet and the route answers 503.
+
+ALTER TABLE public.users ADD COLUMN IF NOT EXISTS lifecycle_emails_off_at timestamptz;

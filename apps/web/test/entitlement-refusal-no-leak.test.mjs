@@ -134,7 +134,7 @@ test('entitlementMessage: paid link before migration 039 ("service not in plan")
 
 test('entitlementMessage: free credit holder at the link cap gets the "credits still work" sentence, keyed on code + detail', () => {
   const msg = copy.entitlementMessage('FREE_MONTHLY_QUOTA_EXHAUSTED', copy.LINK_CAP_CREDITS_DETAIL);
-  assert.equal(msg, "You've used this month's free YouTube links. Your credits still work: upload the audio file instead.");
+  assert.equal(msg, "You've used all your free songs this month. Your credits still work: upload the audio file instead.");
   assertNoLeak(msg, copy.LINK_CAP_CREDITS_DETAIL, 'link cap credits');
   assert.equal(copy.entitlementMessage('FREE_MONTHLY_QUOTA_EXHAUSTED', 'anything else'), expected('FREE_MONTHLY_QUOTA_EXHAUSTED'));
   assert.equal(copy.entitlementMessage('ENTITLEMENT_UNAVAILABLE', copy.LINK_CAP_CREDITS_DETAIL), expected('ENTITLEMENT_UNAVAILABLE'));
@@ -315,16 +315,17 @@ test('upload gate: paid over-quota ("quota exhausted") -> the allowance sentence
 });
 
 // Site 2: refusals thrown inside the jobs-insert transaction.
-test('in-tx: lost the race for the last credit (billing enforced) -> copy only, no leak', async () => {
+test('in-tx: month used up and the last credit lost to a race (billing enforced) -> the month refusal, copy only, no leak', async () => {
   const detail = `insert or update on table "credit_consumption" violates check ${MARKER}`;
   await withEnv({ BILLING_ENFORCED: 'true' }, async () => {
     const mod = await loadRoute({
       ent: { planCode: 'free', credits: 1, freeQuotaMessage: 'unused' },
       credits: { consumeThrows: { code: 'CREDIT_BALANCE_INSUFFICIENT', message: detail } },
+      rate: { withinQuota: false },
     });
     const res = await mod.POST(req(UPLOAD));
     assert.ok(globalThis.__calls.some((c) => c.fn === 'consumeCredit'), 'the refusal came from inside the tx');
-    assertRefusal(res, { code: 'CREDIT_BALANCE_INSUFFICIENT', status: 402, detail, message: expected('CREDIT_BALANCE_INSUFFICIENT') });
+    assertRefusal(res, { code: 'FREE_MONTHLY_QUOTA_EXHAUSTED', status: 402, detail, message: expected('FREE_MONTHLY_QUOTA_EXHAUSTED') });
   });
 });
 
@@ -333,6 +334,7 @@ test('in-tx: free allowance cap hit under the quota lock -> copy only, not FREE_
   await withEnv({ BILLING_ENFORCED: 'false' }, async () => {
     const mod = await loadRoute({
       ent: { planCode: 'free', credits: 0, freeQuotaMessage: detail },
+      credits: { consumeThrows: { code: 'CREDIT_BALANCE_INSUFFICIENT' } },
       rate: { withinQuota: false },
     });
     const res = await mod.POST(req(UPLOAD));

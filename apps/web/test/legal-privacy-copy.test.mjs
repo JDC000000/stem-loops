@@ -103,7 +103,7 @@ test('privacy: the deletion sentence (7 days Free, 24 hours without an account) 
   // (docs/legal/demo-songs-rights.md) and no user's content, so this sentence is unchanged;
   // no application path sets is_demo on a user's job.
   const sentence =
-    'How long Uploaded files, fetched audio, stems, loops, the estimated chord track and our processing record for the song are deleted after 7 days. ' +
+    'How long Uploaded files, fetched audio, stems, loops, the estimated chord track and our processing record for the song are deleted after 7 days. Copies of a shared set that other people saved can keep some of this for longer; see \u201cLinks to song pages\u201d below. ' +
     'That is the Free plan, for a song you start while signed in from 24 December 2026. A song started without an account, or before that day, is deleted after 24 hours. ' +
     'On Pro and Studio, the songs in your account are kept instead, as your library: ' +
     'while your subscription is active (including up to 7 days while a failed renewal payment is retried), and for 30 days after it ends. ' +
@@ -115,16 +115,18 @@ test('privacy: the deletion sentence (7 days Free, 24 hours without an account) 
 
 test('privacy (Phase B, PB-1): the library and set lists outlive the 24 hours, as a whole paragraph', async () => {
   const page = await renderPage(PRIVACY);
-  const lib = section(page, 'Your song library outlives that', 'Account details are not');
+  const lib = section(page, 'Your song library outlives that', 'If you rename the parts');
   const para =
     'Your song library outlives that. For a song you started while signed in, we keep its link (or file name), ' +
     'which YouTube video a link points to, title, BPM and key, and when you first added it, after its audio is deleted, so it stays in your library marked \u201cAudio expired\u201d ' +
-    'and you can make it again. Nothing made from the audio is kept. That record stays until you remove the song ' +
+    'and you can make it again. Nothing made from the audio is kept in your library. That record stays until you remove the song ' +
     'from your library or delete your account. Set lists you make (their names and the songs in them) are kept ' +
     'until you delete them or your account.';
   const re = new RegExp(`^${phrase(para).source}\\s*$`);
   assert.match(lib.textSpaced.trim(), re, 'privacy: the library retention paragraph changed');
   assertSays(assert, page, 'your song library keeps its link or file name, title, BPM and key until you remove it or delete your account', 'privacy');
+  // Migration 053: the names an owner gives a song's parts.
+  assertSays(assert, page, 'If you rename the parts of a song you own, we save those names with your account. They are deleted when the song is deleted or when you delete your account.', 'privacy');
   assertSays(assert, page, 'It also removes your song library and your set lists.', 'privacy');
   // Kept unchanged (PB-1): the saved chord corrections disclosure.
   assertSays(assert, page, 'Chord corrections you save', 'privacy');
@@ -159,6 +161,8 @@ test('privacy: a fragment of each known 24-hour survivor is still present', asyn
   // audit row; six INSERTs across five files. None writes a file name, link or audio.
   assertSays(assert, page, 'refunded', 'privacy');
   assertSays(assert, page, 'that an account was deleted', 'privacy');
+  // The failed-link give-back keeps this hash (30B item 8).
+  assertSays(assert, page, 'we keep a one-way hash of your account and that link, so that one link earns one upload', 'privacy');
 });
 
 test('privacy: metadata is the privacy metadata, not another page’s', async () => {

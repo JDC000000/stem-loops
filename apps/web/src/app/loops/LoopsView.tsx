@@ -63,6 +63,8 @@ export interface SongEntry {
   readonly expiresAtMs?: number | null;
   /** A human name (library entries only). Absent: the short id. */
   readonly label?: string | null;
+  /** The song did not finish splitting (library entries only; a browser-only one is known once picked). */
+  readonly failed?: boolean;
 }
 
 /** What reading the signed-in library came back with. */
@@ -202,6 +204,7 @@ type LibrarySongWire = {
   youtube_url?: string | null;
   created_at: string;
   expires_at: string;
+  status?: string;
 };
 
 export function songFromLibrary(r: LibrarySongWire): SongEntry {
@@ -210,6 +213,7 @@ export function songFromLibrary(r: LibrarySongWire): SongEntry {
     at: new Date(r.created_at).getTime(),
     expiresAtMs: expiresAtMsOf(r.expires_at),
     label: jobLabel(r),
+    failed: r.status === 'failed',
   };
 }
 
@@ -265,6 +269,8 @@ export default function LoopsView({
   const [pasteError, setPasteError] = useState(false);
   const [view, setView] = useState<View>(initialJobId ? { kind: 'loading' } : { kind: 'none' });
   const [attempt, setAttempt] = useState(0);
+  // Songs a pick showed to have failed, so their rows say so too.
+  const [failedIds, setFailedIds] = useState<readonly string[]>([]);
   const [libraryKind, setLibraryKind] = useState<LibraryRead['kind']>('signed_out');
 
   // localStorage only exists in the browser, so it is read in an effect, the
@@ -348,7 +354,10 @@ export default function LoopsView({
         return;
       }
       const job = r.job;
-      if (job.status === 'failed') return setView({ kind: 'failed', job });
+      if (job.status === 'failed') {
+        setFailedIds((ids) => (ids.includes(jobId) ? ids : [...ids, jobId]));
+        return setView({ kind: 'failed', job });
+      }
       if (job.status !== 'done') return setView({ kind: 'processing', job });
       // Story 6.7: a job that kept no stems (pre-V3-J2) cannot be cut on demand,
       // because the cutter slices the retained stem WAVs. Only asked when there
@@ -416,7 +425,8 @@ export default function LoopsView({
         ) : (
           <ul className="lp-song-list" data-testid="lp-song-list">
             {list.map((s) => {
-              const open = loopsWindowOpen({ expiresAtMs: s.expiresAtMs, createdAtMs: s.at }, now);
+              const failed = s.failed === true || failedIds.includes(s.id);
+              const open = !failed && loopsWindowOpen({ expiresAtMs: s.expiresAtMs, createdAtMs: s.at }, now);
               return (
                 <li key={s.id}>
                   <button
@@ -433,7 +443,7 @@ export default function LoopsView({
                     </span>
                     <span className={`lp-song-clock${open ? '' : ' lp-song-closed'}`}>
                       {/* No countdown to the song's deletion (Jon, 2026-11-30): open or closed only. */}
-                      {open ? 'loops open' : 'loops closed'}
+                      {failed ? 'did not finish' : open ? 'loops open' : 'loops closed'}
                     </span>
                   </button>
                 </li>

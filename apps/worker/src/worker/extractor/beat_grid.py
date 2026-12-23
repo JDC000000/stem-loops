@@ -23,7 +23,8 @@ Bar 1 (QA-15): bars are 4-beat groups counted from the first *musical* beat, not
 the first grid beat after t=0. A silent or non-beat lead-in used to leave bar 0 in the
 silence, so loops started before the music or on its beat 4. The first musical beat is
 the first grid beat with a real onset on it that the next beats confirm; it is taken as
-the downbeat (4/4, no downbeat model — music almost always enters on a 1). When the
+the downbeat (4/4). A pickup breaks that rule: structure/downbeat.py corrects the grid
+afterwards when the song-parts model runs and clearly hears beat 1 elsewhere. When the
 caller passes the song's audible start (``music_start``, from the full mix) and the
 reference stem enters later (a drumless intro), the grid is extended back by whole bars
 to cover the intro.
@@ -38,7 +39,7 @@ See apps/worker/evals/beat_alignment/README.md for the evaluation.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import librosa
 import numpy as np
@@ -146,6 +147,17 @@ class BeatGrid:
         if self.beats is None:
             return self.anchor + index * self.bar
         return self.beat_time(4 * index)
+
+    def moved(self, beats: int) -> BeatGrid:
+        """The same beats, with bar 0 starting ``beats`` later (negative = earlier).
+
+        Beats before the first tracked one are laid out at the tempo of the song's start.
+        """
+        anchor = self.beat_time(beats)
+        if self.beats is None:
+            return replace(self, anchor=anchor)
+        before = tuple(self.beat_time(k) for k in range(beats, 0))
+        return replace(self, anchor=anchor, beats=before + self.beats[max(beats, 0) :])
 
     def snap_to_bar(self, t: float) -> float:
         return self.bar_start(self.bar_index(t))

@@ -178,6 +178,8 @@ export function writeCountIn(on: boolean): void {
 /** Makes the clicks. `schedule` is called once per beat, up front, with its offset in seconds. */
 export interface ClickSink {
   schedule(offsetSec: number, accent: boolean): void;
+  /** Open and resume the click context inside a tap whose count comes later (the song is still loading). */
+  prime?(): void;
   stop(): void;
   /** Close the one context (unmount). A later `schedule` may open a new one. */
   close?(): void;
@@ -304,18 +306,23 @@ export function createCountIn(options: CountInOptions): CountIn {
   };
 }
 
+/** Not a key held down (repeat), nor Shift, Ctrl, Alt or Meta by itself: Shift+Enter is one press, the Enter. */
+export function isNewPress(e: Event): boolean {
+  const { repeat, key } = e as KeyboardEvent;
+  return !repeat && !['Shift', 'Control', 'Alt', 'AltGraph', 'Meta'].includes(key);
+}
+
 /**
  * While a count runs, ANY other tap or key press cancels it (the user changed
  * their mind, or is doing something else). Capture phase, so it sees the event
  * before the control that is about to handle it; a chip tap then starts a fresh
- * count of its own. Key repeat (a held Enter) is not a new press. Returns the
- * detacher.
+ * count of its own. See `isNewPress` for the keys that do not count. Returns
+ * the detacher.
  */
 export function cancelOnOtherInput(count: CountIn, target: Pick<Document, 'addEventListener' | 'removeEventListener'> | null | undefined = globalThis.document): () => void {
   if (!target) return () => {};
   const on = (e: Event) => {
-    if ((e as KeyboardEvent).repeat) return;
-    count.cancel(true);
+    if (isNewPress(e)) count.cancel(true);
   };
   target.addEventListener('pointerdown', on, true);
   target.addEventListener('keydown', on, true);
@@ -346,20 +353,26 @@ export function createClickSink(): ClickSink {
     }
     return ctx;
   };
+  // Any state but 'running' ('suspended', or iOS 'interrupted' after a call/Siri) is
+  // resumed; a closed context cannot be. A resume() failure must not drop the click.
+  const wake = (c: AudioContext): void => {
+    if ((c.state as string) === 'running' || (c.state as string) === 'closed') return;
+    try {
+      void Promise.resolve(c.resume()).catch(() => {});
+    } catch {
+      /* resume threw synchronously: still schedule the click */
+    }
+  };
   return {
+    prime() {
+      const c = open();
+      if (c) wake(c);
+    },
     schedule(offsetSec, accent) {
       const c = open();
       if (!c) return;
       try {
-        // Any state but 'running' ('suspended', or iOS 'interrupted' after a call/Siri) is
-        // resumed; a closed context cannot be. A resume() failure must not drop the click.
-        if ((c.state as string) !== 'running' && (c.state as string) !== 'closed') {
-          try {
-            void Promise.resolve(c.resume()).catch(() => {});
-          } catch {
-            /* resume threw synchronously: still schedule the click */
-          }
-        }
+        wake(c);
         const t = c.currentTime + CLICK_LEAD_SEC + offsetSec;
         const osc = c.createOscillator();
         const gain = c.createGain();

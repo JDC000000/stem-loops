@@ -123,6 +123,14 @@ const PRIVACY_DISCLOSURES = [
   'Chord corrections you save, kept to improve the chord estimates',
   'Deleting your account removes your account details and your chord corrections.',
   'Klangio (Klangio GmbH, Germany) estimates the chords. We send them one audio file made from the instrument stems of your song; the vocal and drum stems are never sent.', // the processor list (B-8w)
+  'anyone with its link can see the set’s name, its song names, and their chords, keys and sections, with no account, until you turn the link off or delete the set.', // share links: who can see data that exists
+  // Set sharing step 2: what a bandmate's saved copy holds, and when its chords go.
+  'the chords, keys and sections, and the web address of each song that came from a link, so that they can make their own audio.',
+  'can save a copy of a shared set to their own account, and they can share their copy with others.',
+  'Removing a song from your set, turning the link off or deleting the set does not change copies already saved.',
+  'Copies keep a song’s chords after its audio is deleted, until you remove it from your library or delete your account; names and links stay.', // KEEPCHORDS (#1099, #1095)
+  'A copy never gives access to your audio or your uploads.',
+  'Copies of a shared set that other people saved can keep some of this for longer; see “Links to song pages” below.', // KEEPCHORDS: the How long pointer stays with the switch OFF
 ];
 
 test('C-12 /privacy: the switch OFF removes the promise of chord estimation', () => {
@@ -147,25 +155,31 @@ test('C-12 /privacy: every disclosure, Klangio first, is still there with the sw
 const GRAPH = buildModuleGraph({
   name: 'chords-surfaces',
   entries: ['lib/seo/llms.ts', 'lib/seo/site.ts', 'lib/seo/pages.ts', 'lib/seo/meta.ts', 'lib/seo/jsonld.ts',
-    'lib/emails/templates/welcome.ts'],
+    'lib/emails/templates/welcome.ts', 'lib/emails/templates/welcome-free.ts'],
 });
 async function surfaces(flag) {
-  const [llms, site, pages, meta, jsonld, welcome] = await Promise.all(
+  const [llms, site, pages, meta, jsonld, welcome, welcomeFree] = await Promise.all(
     ['lib/seo/llms.ts', 'lib/seo/site.ts', 'lib/seo/pages.ts', 'lib/seo/meta.ts', 'lib/seo/jsonld.ts',
-      'lib/emails/templates/welcome.ts'].map((r) => import(GRAPH.url(r))),
+      'lib/emails/templates/welcome.ts', 'lib/emails/templates/welcome-free.ts'].map((r) => import(GRAPH.url(r))),
   );
   return withEnv(flag ? { CHORDS_CLAIMS: undefined } : OFF_ENV, () => {
     const email = welcome.renderWelcome({ plan_code: 'pro', period_end: '2027-01-15T00:00:00Z', monthly_job_quota: 50 });
+    const free = welcomeFree.renderWelcomeFree({ free_quota: 5 });
     return {
       '/llms.txt': llms.llmsText(),
       'siteDescription (app/layout.tsx default)': site.siteDescription(),
       'entityOneLiner': site.entityOneLiner(),
       'ogImage + ogAlt': `${site.ogImage()} ${site.ogAlt()}`,
       'every registry page description': pages.PUBLIC_PAGES.map((p) => p.description).join('\n'),
-      'every registry page metadata': JSON.stringify(pages.PUBLIC_PAGES.map((p) => meta.pageMetadata(p))),
+      // Every page but /compare/chordify, whose own name says "Chord": with the switch off it is
+      // notFound() and unpublished (test/search-pages.test.mjs renders it OFF and proves both).
+      // Its description is still in the line above, chord-free.
+      'every registry page metadata': JSON.stringify(pages.PUBLIC_PAGES.filter((p) => p.path !== '/compare/chordify').map((p) => meta.pageMetadata(p))),
       'JSON-LD': JSON.stringify(jsonld.homeGraph()),
       'welcome email (subject + text)': `${email.subject}\n${email.text}`,
       'welcome email (html)': email.html,
+      'free welcome email (subject + text)': `${free.subject}\n${free.text}`,
+      'free welcome email (html)': free.html,
     };
   });
 }
@@ -173,7 +187,7 @@ const SURF_ON = await surfaces(true);
 const SURF_OFF = await surfaces(false);
 
 test('C-12: llms.txt, welcome email, default description, OG image/alt, JSON-LD — no chord claim with the switch OFF', () => {
-  for (const k of ['/llms.txt', 'siteDescription (app/layout.tsx default)', 'ogImage + ogAlt', 'welcome email (subject + text)', 'JSON-LD']) {
+  for (const k of ['/llms.txt', 'siteDescription (app/layout.tsx default)', 'ogImage + ogAlt', 'welcome email (subject + text)', 'free welcome email (subject + text)', 'JSON-LD']) {
     assert.match(SURF_ON[k], /chord/i, `sanity: ${k} talks about chords with the switch on`);
   }
   for (const [k, v] of Object.entries(SURF_OFF)) {
@@ -182,6 +196,7 @@ test('C-12: llms.txt, welcome email, default description, OG image/alt, JSON-LD 
   assert.doesNotMatch(SURF_OFF['every registry page metadata'], /og-image-v4/, 'a page still shares the image that draws chord names');
   assert.match(SURF_OFF['/llms.txt'], /each has a fader, mute and solo\. Tempo and pitch change are not available yet\./);
   assert.match(SURF_OFF['welcome email (subject + text)'], /Add a song and it opens in the player: six stems on faders, to play along to\./);
+  assert.match(SURF_OFF['free welcome email (subject + text)'], /Add a song and it opens in the player: six stems on faders, to play along to\./);
 });
 
 // ── 5. C-13: the welcome email no longer says paid plans are upload-only ──────────────────
@@ -220,25 +235,25 @@ test('QW-4: /help answers the tempo question with the ⋯ menu; the Capo sentenc
 });
 
 // ── 7. C-17: /terms does not call paid plans optional ─────────────────────────────────────
-test('C-17: /terms states the Free cap (by pointing at /pricing, B-8w) and that more needs a plan or credits', async () => {
+test('C-17: /terms states the Free cap (by pointing at /pricing, B-8w) and that more needs a plan', async () => {
   // QP-3: with checkout hidden (the default: BILLING_CHECKOUT_ENABLED unset, #455) the page says
-  // plans and credits are not on sale right now (gate row 11: true after a rollback too); with
+  // plans are not on sale right now (gate row 11: true after a rollback too); with
   // checkout on it says more needs one. BILLING_ENFORCED unset here; test/launch-copy.test.mjs
   // renders the D1-on sentences.
   const CHECKOUT_ON = await renderPage(TERMS, { env: { CHORDS_CLAIMS: undefined, BILLING_CHECKOUT_ENABLED: 'true' } });
   for (const r of [ON.terms, OFF.terms, CHECKOUT_ON]) {
     assert.doesNotMatch(r.textSpaced, /not required|Free to use at the moment/i);
-    assert.match(r.textSpaced, /The Free plan costs nothing and covers a monthly number of songs on your account: the limit shown on the pricing page , which we may change\./);
+    assert.match(r.textSpaced, /The Free plan costs nothing and covers a monthly number of songs on your account, from links and uploads alike: the limit shown on the pricing page , which we may change\./);
     assert.match(r.html, /<a href="\/pricing">pricing page<\/a>/);
     // Review SF-3: credits never extend link jobs, so the page must not offer them as a remedy for links.
     assert.doesNotMatch(r.textSpaced, /\bor credits[;.]/);
-    assert.match(r.textSpaced, /credits for uploaded files \(credits do not add song links\)/);
+    assert.match(r.textSpaced, /If you hold credits on the Free plan, an upload uses one after your monthly songs are used up, not before \(credits do not add song links\)\./);
   }
   for (const r of [ON.terms, OFF.terms]) {
-    assert.match(r.textSpaced, /Paid plans \(Pro or Studio\) and credits for uploaded files \(credits do not add song links\) cover more than that, but they aren\u2019t on sale right now\. Prices are on the same page, in Canadian dollars, and include tax\./);
+    assert.match(r.textSpaced, /Paid plans \(Pro or Studio\) cover more than that, but they aren\u2019t on sale right now\. Plan prices are on the same page, in Canadian dollars, and include tax\./);
     assert.doesNotMatch(r.textSpaced, /you need a paid plan/);
   }
-  assert.match(CHECKOUT_ON.textSpaced, /which we may change\. For more than that you need a paid plan \(Pro or Studio\), or credits for uploaded files \(credits do not add song links\)\. Prices are on the same page, in Canadian dollars, and include tax\./);
+  assert.match(CHECKOUT_ON.textSpaced, /which we may change\. For more than that you need a paid plan \(Pro or Studio\)\. Plan prices are on the same page, in Canadian dollars, and include tax\./);
   assert.doesNotMatch(CHECKOUT_ON.textSpaced, /on sale during the beta/);
 });
 
@@ -264,15 +279,13 @@ test('SF-3: the "credits for uploaded files" claim matches the code: link jobs n
   assert.match(readFileSync(join(dir, '013_v3_commercial.sql'), 'utf8'), /IF _input_kind != 'upload' THEN\s*RAISE EXCEPTION 'credit_consumption rejected/);
 });
 
-test('SF-4 / D1: /terms reads BILLING_ENFORCED for the Free sentence, with its note next to it', () => {
+test('SF-4 / D1: the /terms Free sentence is the same whatever BILLING_ENFORCED says (30B-UPLOADS)', () => {
   const src = readFileSync(join(SRC, 'app/(landing)/terms/page.tsx'), 'utf8');
-  // The switch-on checklist was carried out by the launch copy PR (gate row 11): the Free
-  // sentence now follows the flag (termsFreeUnit / termsPaidSentences, lib/pricing-copy.ts).
-  const i = src.indexOf('covers a monthly number of {termsFreeUnit(enforced)} on your account');
+  const i = src.indexOf('covers a monthly number of songs on your account');
   assert.ok(i > 0);
   assert.match(src.slice(i - 200, i), /no number here; see the C-17 note at the top of this file/);
-  assert.match(src.slice(Math.max(0, i - 4000), i), /BILLING_ENFORCED \(D1[\s\S]*const enforced = billingEnforcedNow\(\)/);
-  assert.match(src.slice(i), /^[\s\S]{0,600}\{termsPaidSentences\(enforced, checkout\)\}/);
+  assert.doesNotMatch(src, /billingEnforcedNow|process\.env\.BILLING_ENFORCED/);
+  assert.match(src.slice(i), /^[\s\S]{0,600}\{termsPaidSentences\(checkout\)\}/);
 });
 
 test('nit: each legal page shows the same day as its registry lastModified', async () => {
@@ -361,12 +374,17 @@ const ALLOW = {
   'src/app/admin/kpi/KpiView.tsx': [2, 'Jon-only /admin/kpi: "Chord edits" count labels, admin copy, no promise to a user'],
   'src/lib/admin/kpi.ts': [4, 'Jon-only /admin/kpi aggregates: the chord_edits table name in SQL and field names, no copy'],
   // the player and its chord track: render THE JOB'S OWN chord data, or "No chords for this song."
-  'src/components/ChordOverlay.tsx': [27, 'player chord track: testids, aria-labels and pickers for the job\'s own chords'],
+  'src/components/ChordOverlay.tsx': [30, 'player chord track: testids, aria-labels, pickers and the "tap a chord" hint for the job\'s own chords'],
   'src/components/ChordOverlay.helpers.ts': [26, 'player chord track helpers: labels for the job\'s own chord runs ("No chord", "Unknown chord", kind === \'chord\'); +1 QW-9 not_attempted copy, shown only on a job with no chords'],
   'src/components/ChordPhone.helpers.ts': [3, 'player chord track helpers (phone)'],
+  'src/lib/home-switch.ts': [0, 'comments only (the home switch\'s chord timeline data; the card that shows it reads the switch as a prop)'],
   'src/components/now-fit.ts': [0, 'comments only (the phone stage\'s Now fit math, #993 PR-26)'],
   'src/components/tapTarget.ts': [0, 'comments only (the shared tap floor, QA-73)'],
   'src/components/play/PlayerScreen.tsx': [12, 'player: NO_CHORDS_LINE ("No chords for this song.") and no-chords testids; the ⋯ "Chords: Simple / Detailed" view toggle (Phase A, D6) over the job\'s own chords'],
+  'src/components/play/ChordShapeSheet.tsx': [0, 'the shape sheet: how to hold one of this job\'s own chords'],
+  'src/components/play/ChordShape.tsx': [0, 'comments only (the chord diagrams)'],
+  'src/lib/play/chord-shapes.ts': [0, 'comments only (the shapes behind the shape sheet)'],
+  'src/components/play/StartCard.tsx': [1, 'the start card\'s close button ("Close and show the chords"): it uncovers this job\'s own chord stage, no promise about new songs'],
   'src/components/play/TransposeMenuItem.tsx': [1, 'the ⋯ "Capo / transpose" stepper (Phase C, C4): a display shift of the job\'s own chords, no promise about new songs'],
   'src/lib/play/transpose.ts': [0, 'comments only (the Capo / transpose display layer, Phase C C4)'],
   'src/lib/play/loading-notice.ts': [1, 'player: "Chords ready · loading audio…" while the stems load (27C PR-2, Jon 12-12), shown only when the overlay reports this job\'s own chords (hasChords); not a promise to a new song'],
@@ -405,13 +423,37 @@ const ALLOW = {
   'src/app/api/jobs/[id]/route.ts': [0, 'comments only'],
   'src/app/api/jobs/[id]/stems/route.ts': [0, 'comments only'],
   // disclosures and plumbing
-  'src/app/account/delete/page.tsx': [1, 'DISCLOSURE: "Any chord corrections you saved" among what deletion removes'],
+  'src/app/account/delete/page.tsx': [2, 'DISCLOSURE: "Any chord corrections you saved" among what deletion removes; saved copies of a set list lose the chords from the owner\'s songs'],
   'src/components/DeleteAccountForm.tsx': [0, 'imports the chord edit collector to clear it: code'],
   'src/lib/forget-local-state.ts': [0, 'imports the chord edit collector to clear it on sign-out and account deletion (#659): code'],
   'src/app/account/layout.tsx': [0, 'comment only'],
   'src/app/jobs/[id]/JobView.tsx': [0, 'comments only (the player owns the chord track)'],
   'src/app/jobs/[id]/page.tsx': [0, 'comment only (names the play-chords route)'],
-  'src/lib/r2.ts': [1, 'storage: the play.chords.json key'],
+  'src/lib/r2.ts': [2, 'storage: the play.chords.json key and the size-limit error that names it'],
+  // Shared sets (/s/<token>): chords that songs in the set already have, no promise to a new song.
+  'src/app/api/s/[token]/songs/[item]/chords/route.ts': [2, 'API: the log line and the "could not load these chords" error'],
+  'src/app/s/[token]/page.tsx': [0, 'comments and the CHORDS_UNAVAILABLE import only'],
+  'src/app/s/[token]/[item]/page.tsx': [0, 'comments and the CHORDS_UNAVAILABLE import only'],
+  'src/components/share/SharedChart.tsx': [5, 'the chart of a song that has chords: loading, error and view-toggle labels, test ids'],
+  'src/lib/set-share-server.ts': [0, 'comments and code names only'],
+  'src/lib/set-share.ts': [5, 'the share DISCLOSURE (what a link shows, and for a copy which chords it does NOT pass on), "Chords aren’t available", and the API path'],
+  // A copied set (step 2): chords the shared songs already have, no promise to a new song.
+  'src/app/api/set-lists/[id]/items/[item]/chords/route.ts': [2, 'API: the log line and the "could not load these chords" error'],
+  'src/lib/set-share-join.ts': [1, 'the API path'],
+  'src/lib/set-share-join-server.ts': [0, 'comments and code names only'],
+  'src/lib/kept-chords-server.ts': [2, 'server log lines (a read, check or delete that failed); never shown'],
+  'src/app/api/set-lists/[id]/route.ts': [0, 'code names only'],
+  'src/app/api/set-lists/[id]/songs/route.ts': [0, 'code names only'],
+  'src/components/set-share/set-share-ui.ts': [11, 'a shared set is its chord charts: the three lines that say a set has none right now, the "No chords here right now" row, the join line, the lead above the button, the "Chords now" chip and the chart button notes (29C S3/S5)'],
+  'src/components/set-share/BandmateSet.tsx': [1, 'the member chords route for a copied chart (29C S5)'],
+  'src/lib/demo-sets.ts': [3, 'deleting a demo set copy takes away the chords that came with it, and sharing it does not pass them on: warnings, not promises'],
+  'src/lib/demo-sets-server.ts': [1, 'the SQL that reads the worker\'s chords marker: not copy'],
+  'src/components/library/DemoSets.tsx': [2, 'the demo sets carry charts already made; a set with one missing is refused (NOT_READY), so this promises nothing about a new song'],
+  'src/lib/set-lists-server.ts': [0, 'comments only'],
+  'src/lib/set-lists.ts': [1, 'deleting a copy takes away the chords that came with it: a warning, not a promise'],
+  'src/components/set-share/JoinSet.tsx': [0, 'comments and code names only'],
+  'src/components/setlists/ShareSet.tsx': [0, 'comments only'],
+  'src/components/setlists/SetListNext.tsx': [2, 'the next song in a copied set has a chart and no audio: "(chords only)" in the row and in the link name'],
   'src/lib/job-access.ts': [3, "the JobAction name 'edit_chords' (type, list and switch case): code, never rendered"],
   'src/lib/admission.ts': [0, 'comments only (Slice 2a: names the play-chords route)'],
   'src/lib/demo-rate.ts': [0, 'comments only (Slice 2a: names the play-chords route)'],
@@ -438,15 +480,18 @@ const ALLOW = {
 // pinned at their exact copy count too (review A3). Every chord literal in them is either inside a
 // switch branch that an OFF render proves gone, or a /privacy or /terms DISCLOSURE.
 const SWITCHED = {
+  'src/components/search/SearchPage.tsx': 26, // search-only pages: ON branches, and Chordify (a name) on its page, which is notFound() with the switch off
+  'src/app/(landing)/compare/chordify/page.tsx': 2, // the path in comments and pageFor(); notFound() with the switch off
   'src/app/(landing)/page.tsx': 2, // A4: the hero lead and the OG description, both ON branches
   'src/app/loops/page.tsx': 0, // reads the switch and passes it to LoopsView
-  'src/app/(landing)/privacy/page.tsx': 8,
+  'src/app/(landing)/privacy/page.tsx': 11, // +3: the share-link and saved-copy DISCLOSURES (PRIVACY_DISCLOSURES)
   'src/app/(landing)/terms/page.tsx': 4,
   'src/components/landing/faq.tsx': 7, // +1: the pickup answer (#379 item 3), ON branch only; +1: the capo sentence (QW-4), ON branch only
   'src/lib/emails/templates/welcome.ts': 1,
+  'src/lib/emails/templates/welcome-free.ts': 1, // s29b: the "how" line, ON branch only (OFF render above)
   'src/lib/seo/jsonld.ts': 1,
   'src/lib/seo/llms.ts': 1,
-  'src/lib/seo/pages.ts': 2,
+  'src/lib/seo/pages.ts': 10, // + the search-only pages: the ON branches of three descriptions, /compare/chordify (path, title, comments)
   'src/lib/seo/site.ts': 3,
 };
 const IMPORT_RE = /import \{[^}]*\bchordsLineShown\b[^}]*\} from '(?:@\/lib\/chords-claim|\.\.\/chords-claim\.ts|\.\/chords-claim)'/;
@@ -455,6 +500,9 @@ const IMPORT_RE = /import \{[^}]*\bchordsLineShown\b[^}]*\} from '(?:@\/lib\/cho
 // test/p7-copy.test.mjs (the home page with CHORDS_CLAIMS=off), LoopsView in test/loops-page.test.mjs.
 const PROP_SWITCHED = {
   'src/components/landing/HomeDemo.tsx': 1, // the demo note: "chords in time", ON branch only
+  // 29C home switch: the chord strip (its "Chords" list label), ON branch only; the OFF home render in
+  // test/home-switch.test.mjs proves no chord word or chord name is left.
+  'src/components/landing/HomeSwitch.tsx': 3,
   'src/app/loops/LoopsView.tsx': 1, // "The stems and chords are still in the player.", ON branch only
   'src/components/landing/what-you-get.ts': 2, // the Chords proof point; whatYouGet(chordsShown) is called by the home page
 };
@@ -588,15 +636,15 @@ test('CHORDS_CLAIMS_CHANGED_ON: the flip day moves "Last updated" (and lastModif
   await withEnv({ CHORDS_CLAIMS_CHANGED_ON: '2026-12-05' }, () => assert.equal(legalUpdated('2026-11-21'), '2026-12-05'));
   await withEnv({ CHORDS_CLAIMS_CHANGED_ON: '2026-11-01' }, () => assert.equal(legalUpdated('2026-11-21'), '2026-11-21', 'an earlier flip day never moves a date back'));
   await withEnv({ CHORDS_CLAIMS_CHANGED_ON: 'garbage' }, () => assert.equal(legalUpdated('2026-11-21'), '2026-11-21'));
-  // A flip day after both pages' own days (terms moved to 2026-12-14 with the launch copy).
+  // A flip day after both pages' own days (both 2026-12-23).
   for (const [file, path] of [[TERMS, '/terms'], [PRIVACY, '/privacy']]) {
-    const r = await renderPage(file, { env: { CHORDS_CLAIMS: 'off', CHORDS_CLAIMS_CHANGED_ON: '2026-12-24' } });
-    assert.match(r.textSpaced, /Last updated 24 December 2026/, path);
-    const lm = await withEnv({ CHORDS_CLAIMS_CHANGED_ON: '2026-12-24' }, async () => {
+    const r = await renderPage(file, { env: { CHORDS_CLAIMS: 'off', CHORDS_CLAIMS_CHANGED_ON: '2026-12-29' } });
+    assert.match(r.textSpaced, /Last updated 29 December 2026/, path);
+    const lm = await withEnv({ CHORDS_CLAIMS_CHANGED_ON: '2026-12-29' }, async () => {
       const { PUBLIC_PAGES } = await import('../src/lib/seo/pages.ts');
       return PUBLIC_PAGES.find((p) => p.path === path).lastModified;
     });
-    assert.equal(lm, '2026-12-24', `${path}: lastModified follows the flip day`);
+    assert.equal(lm, '2026-12-29', `${path}: lastModified follows the flip day`);
   }
   // Unset: the pages' own days.
   assert.match(ON.terms.textSpaced, /Last updated 24 December 2026/);

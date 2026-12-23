@@ -16,6 +16,11 @@
 //   upload  its own job_id, still owned by the list's owner;
 //   demo    its own job_id, only while that row is is_demo.
 // live = done and retained (JOB_RETAINED_UNTIL_SQL), or in flight (IN_FLIGHT_STATUSES).
+// An item copied from a shared set (lib/set-share-join-server.ts) also has shared_job_id, the
+// OWNER's job whose chords it may show. It never makes an item playable and is never returned:
+// it only sets `chart` when the item has no live job of its own. Once that job is swept, `chart`
+// comes from the snapshot the worker kept (lib/kept-chords-server.ts), which only the caller's own
+// GET asks for: getSetList also serves the public page and the join, which must not.
 //
 // LOCKS. Creating a list takes a per-user advisory lock (the 50-list limit). Every change to
 // a list's items locks the list row FOR UPDATE first (the 200-song limit, compact positions,
@@ -41,7 +46,19 @@ import {
   type SetListSummary,
 } from '@/lib/set-lists';
 
-type Client = { query: typeof db.query };
+export type Client = { query: typeof db.query };
+
+/** Taken by everything that adds a list for a user ($1), so the 50-list count cannot be raced. */
+export const SET_LISTS_LOCK_SQL = `SELECT pg_advisory_xact_lock(hashtextextended('set_lists:' || $1::text, 0))`;
+
+/**
+ * May the chords of this `jobs` row be read through set_list_songs.shared_job_id? Done, still
+ * retained, not an anonymised shell, and its owner's account still there. The query must read
+ * `FROM jobs`, unaliased.
+ */
+export const CHART_JOB_SQL = `(jobs.status = 'done' AND ${JOB_RETAINED_UNTIL_SQL} > now()
+  AND jobs.client_ip_hash IS DISTINCT FROM 'purged'
+  AND EXISTS (SELECT 1 FROM public.users u WHERE u.id = jobs.user_id AND u.deleted_at IS NULL))`;
 
 /** Postgres unique_violation, and the constraint it named. */
 function uniqueViolation(e: unknown): string | null {
@@ -95,7 +112,7 @@ export async function createSetList(ownerId: string, name: string): Promise<Crea
   try {
     return await db.tx(async (c: Client) => {
       // Serialise creates per user so two tabs cannot both pass the count at 49.
-      await c.query(`SELECT pg_advisory_xact_lock(hashtextextended('set_lists:' || $1::text, 0))`, [ownerId]);
+      await c.query(SET_LISTS_LOCK_SQL, [ownerId]);
       const n = await c.query<{ n: number }>(
         `SELECT count(*)::int AS n FROM public.set_lists WHERE user_id = $1::uuid`,
         [ownerId],
@@ -131,10 +148,17 @@ export async function renameSetList(ownerId: string, listId: string, name: strin
   }
 }
 
-/** Deletes the list and (FK cascade) its items. Never a job: items are metadata (AC 3). */
-export async function deleteSetList(ownerId: string, listId: string): Promise<boolean> {
-  const res = await db.query(`DELETE FROM public.set_lists WHERE id = $1::uuid AND user_id = $2::uuid`, [listId, ownerId]);
-  return (res.rowCount ?? 0) > 0;
+/**
+ * Deletes the list and (FK cascade) its items. Never a job: items are metadata (AC 3). The ids of
+ * the items that went with it (RETURNING still sees them), or null when it is not the caller's.
+ */
+export async function deleteSetList(ownerId: string, listId: string): Promise<string[] | null> {
+  const res = await db.query<{ item_ids: string[] }>(
+    `DELETE FROM public.set_lists WHERE id = $1::uuid AND user_id = $2::uuid
+     RETURNING ARRAY(SELECT s.item_id::text FROM public.set_list_songs s WHERE s.set_list_id = set_lists.id) AS item_ids`,
+    [listId, ownerId],
+  );
+  return res.rows[0]?.item_ids ?? null;
 }
 
 // ─── one list, resolved ──────────────────────────────────────────────────────
@@ -148,6 +172,8 @@ type ItemRow = {
   live_title?: string | null;
   live_id: string | null;
   live_status: string | null;
+  /** The chords of the shared song it was copied from can be read (CHART_JOB_SQL). */
+  chart?: boolean | null;
 };
 
 function stateOf(r: ItemRow): SetListItemState {
@@ -157,6 +183,8 @@ function stateOf(r: ItemRow): SetListItemState {
   return r.source === 'link' ? 'expired' : 'unavailable';
 }
 
+export const UNTITLED_SONG = 'Untitled song';
+
 export function toItem(r: ItemRow): SetListItem {
   const state = stateOf(r);
   return {
@@ -164,22 +192,31 @@ export function toItem(r: ItemRow): SetListItem {
     position: Number(r.position),
     source: r.source,
     // The saved title wins; a song added while still processing saved none, so fall back to the live one.
-    title: clipTitle(r.title) ?? clipTitle(r.live_title) ?? 'Untitled song',
+    title: clipTitle(r.title) ?? clipTitle(r.live_title) ?? UNTITLED_SONG,
     state,
     job_id: state === 'ready' || state === 'processing' ? r.live_id : null,
+    ...(r.chart === true ? { chart: true as const } : {}),
   };
 }
 
-/** The caller's list with its items resolved, or null when it is not theirs (-> 404). */
-export async function getSetList(ownerId: string, listId: string): Promise<SetListDetail | null> {
-  const list = await db.query<{ id: string; name: string }>(
-    `SELECT id::text AS id, name FROM public.set_lists WHERE id = $1::uuid AND user_id = $2::uuid`,
+/** The caller's list with its items resolved, or null when it is not theirs (-> 404). `q`: inside a tx. */
+export async function getSetList(ownerId: string, listId: string, q: Client = db): Promise<SetListDetail | null> {
+  // member: this set is a copy made by joining a share link. That row goes when the sharer deletes
+  // their set, while the copied charts may stay, so either one makes it from_share. (Lost only when
+  // the shared set is gone and no copied song has a chart: then it is an ordinary set.)
+  const list = await q.query<{ id: string; name: string; member?: boolean }>(
+    `SELECT id::text AS id, name,
+            EXISTS (SELECT 1 FROM public.set_list_share_members m WHERE m.copied_set_list_id = set_lists.id AND m.user_id = $2::uuid) AS member
+       FROM public.set_lists WHERE id = $1::uuid AND user_id = $2::uuid`,
     [listId, ownerId],
   );
   if (list.rows.length === 0) return null;
-  const items = await db.query<ItemRow>(
+  const items = await q.query<ItemRow & { shared?: boolean }>(
     `SELECT s.item_id::text AS item_id, s.position, s.source, s.title,
-            r.id AS live_id, r.status AS live_status, r.title AS live_title
+            r.id AS live_id, r.status AS live_status, r.title AS live_title,
+            (r.status IS DISTINCT FROM 'done' AND s.shared_job_id IS NOT NULL AND EXISTS (
+              SELECT 1 FROM jobs WHERE jobs.id = s.shared_job_id AND ${CHART_JOB_SQL})) AS chart,
+            s.shared_job_id IS NOT NULL AS shared
        FROM public.set_list_songs s
        LEFT JOIN LATERAL (
          SELECT jobs.id::text AS id, jobs.status, jobs.title
@@ -198,7 +235,14 @@ export async function getSetList(ownerId: string, listId: string): Promise<SetLi
       ORDER BY s.position`,
     [listId, ownerId, IN_FLIGHT_STATUSES],
   );
-  return { id: list.rows[0].id, name: list.rows[0].name, is_demo: false, items: items.rows.map(toItem) };
+  const fromShare = list.rows[0].member === true || items.rows.some((r) => r.shared === true);
+  return {
+    id: list.rows[0].id,
+    name: list.rows[0].name,
+    is_demo: false,
+    ...(fromShare ? { from_share: true as const } : {}),
+    items: items.rows.map(toItem),
+  };
 }
 
 /**
@@ -268,8 +312,10 @@ export async function addSongToSetList(ownerId: string, listId: string, jobId: s
       clipTitle(source === 'demo' ? (demoForJobId(j.id)?.title ?? j.title) : j.title) ?? clipTitle(j.original_filename);
     const videoId = (j.video_id && /^[A-Za-z0-9_-]{11}$/.test(j.video_id) ? j.video_id : null) ?? youtubeVideoId(url);
     const ins = await c.query<{ item_id: string }>(
-      `INSERT INTO public.set_list_songs (set_list_id, job_id, source, youtube_url, video_id, title, position)
-       VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7)
+      // Not now(), which is when this transaction began: a join or a catch-up that held the list first
+      // would then look later than this song, and it would never be offered (set-share-join-server.ts).
+      `INSERT INTO public.set_list_songs (set_list_id, job_id, source, youtube_url, video_id, title, position, added_at)
+       VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7, clock_timestamp())
        RETURNING item_id::text AS item_id`,
       [listId, jobId, source, url, videoId, title, count],
     );
@@ -278,9 +324,9 @@ export async function addSongToSetList(ownerId: string, listId: string, jobId: s
   });
 }
 
-export type RemoveResult = { ok: true; removed: boolean } | { ok: false; reason: 'not_found' };
+export type RemoveResult = { ok: true; item_ids: string[] } | { ok: false; reason: 'not_found' };
 
-/** Remove one item (by item id, or by the job it plays) and close the gap in positions. */
+/** Remove one item (by item id, or by the job it plays) and close the gap in positions. `item_ids`: what went. */
 export async function removeSongFromSetList(
   ownerId: string,
   listId: string,
@@ -290,20 +336,20 @@ export async function removeSongFromSetList(
     if (!(await lockOwnedList(c, ownerId, listId))) return { ok: false, reason: 'not_found' } as const;
     const del =
       'itemId' in by
-        ? await c.query<{ position: number }>(
-            `DELETE FROM public.set_list_songs WHERE set_list_id = $1::uuid AND item_id = $2::uuid RETURNING position`,
+        ? await c.query<{ item_id: string }>(
+            `DELETE FROM public.set_list_songs WHERE set_list_id = $1::uuid AND item_id = $2::uuid RETURNING item_id::text AS item_id`,
             [listId, by.itemId],
           )
-        : await c.query<{ position: number }>(
+        : await c.query<{ item_id: string }>(
             `DELETE FROM public.set_list_songs
               WHERE set_list_id = $1::uuid
                 AND (job_id = $2::uuid
                      OR (source = 'link' AND youtube_url = (
                            SELECT j.youtube_url FROM public.jobs j WHERE j.id = $2::uuid AND j.user_id = $3::uuid)))
-              RETURNING position`,
+              RETURNING item_id::text AS item_id`,
             [listId, by.jobId, ownerId],
           );
-    if (del.rows.length === 0) return { ok: true, removed: false } as const;
+    if (del.rows.length === 0) return { ok: true, item_ids: [] };
     // Renumber 0..n-1 in the current order (deferred unique: checked at COMMIT).
     await c.query(
       `UPDATE public.set_list_songs s SET position = o.rn - 1
@@ -313,7 +359,7 @@ export async function removeSongFromSetList(
       [listId],
     );
     await c.query(`UPDATE public.set_lists SET updated_at = now() WHERE id = $1::uuid`, [listId]);
-    return { ok: true, removed: true } as const;
+    return { ok: true, item_ids: del.rows.map((r) => r.item_id) };
   });
 }
 

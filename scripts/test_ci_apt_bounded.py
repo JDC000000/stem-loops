@@ -229,7 +229,10 @@ class Structure(unittest.TestCase):
         # #847 kept these exactly; the chord name is not in the ruleset today but is watched by name.
         with open(CI_YML, encoding="utf-8") as f:
             j = jobs(f.read())
-        want = {CHORD: "Chord chip fit (real Chromium)",
+        # s29a CI speed: chord-chip-browser-gate is now the 2-shard matrix; the exact name
+        # "Chord chip fit (real Chromium)" moved to its aggregator chord-chip-fit (test_chord_chip_shards.py).
+        want = {CHORD: "Chord chip fit shard ${{ matrix.shard }}/2 (real Chromium)",
+                "chord-chip-fit": "Chord chip fit (real Chromium)",
                 SHARD: "Browser journeys shard ${{ matrix.shard }}/2 (real Chromium)"}
         for job, name in want.items():
             with self.subTest(job=job):
@@ -243,7 +246,10 @@ class Structure(unittest.TestCase):
         floors = [int(n) for n in re.findall(r'\[ "\$\{n:-0\}" -ge (\d+) \]', text)]
         self.assertEqual(len(floors), 1, floors)
         self.assertGreaterEqual(floors[0], 509)
-        self.assertIn("scripts/test_ci_apt_bounded.py; do", text)
+        # s29a: no longer the last name of the list (test_session_merge.py, test_unittest_shard.py follow it)
+        named = re.findall(r"^          for f in (.*?); do$", text, re.M | re.S)
+        self.assertEqual(len(named), 1, named)
+        self.assertIn("scripts/test_ci_apt_bounded.py", named[0].split())
 
     def test_install_deps_step_is_bounded_and_never_soft(self):
         for job, want_if in ((CHORD, GATE_IF), (SHARD, None)):

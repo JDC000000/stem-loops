@@ -1,0 +1,280 @@
+'use client';
+
+/**
+ * "What do you play?": the start card over the chord stage. One tap on a part
+ * remembers it, mutes it, counts one bar and plays; a tap while the song is
+ * still loading waits here and starts by itself. PlayerScreen owns the start
+ * (mix, count, engine); this file owns what the card says and its own focus.
+ */
+
+import { useEffect, useRef, useState, type RefObject } from 'react';
+import { PARTS, type Part, partLabel, presetBlocked } from '@/lib/play/presets';
+import type { StemProgress } from '@/lib/play/loading-notice';
+import type { StemState, TransportStatus } from '@/lib/play/types';
+import styles from './StartCard.module.css';
+
+export const START_TITLE = 'What do you play?';
+export const START_TITLE_AGAIN = 'Play along';
+export const START_TEXT = 'Pick your part. We mute it, count one bar, and the band plays.';
+/** No usable tempo: no count-in is possible, so none is promised. */
+export const START_TEXT_NO_COUNT = 'Pick your part. We mute it and the band plays.';
+export const START_WHOLE = 'Play the whole song';
+export const START_CHANGE = 'Change instrument';
+/** A waiting start that did not happen because the page was not on screen. */
+export const START_MISSED = 'The song is ready. Tap to start.';
+export const START_CLOSE = 'Close and show the chords';
+export const withoutLabel = (p: Part): string => `Play without ${partLabel(p).toLowerCase()}`;
+export const pendingText = (p: Part | null): string =>
+  p ? `Starting without ${partLabel(p).toLowerCase()} as soon as the song is ready.` : 'Starting as soon as the song is ready.';
+
+export interface StartCardState {
+  readonly phaseKind: string;
+  /** Stems in hand while loading. 0 = the audio may have expired: show nothing yet. */
+  readonly loaded: number;
+  readonly playable: boolean;
+  readonly status: TransportStatus;
+  readonly positionSec: number;
+  readonly counting: boolean;
+  /** Playback or a count has started once for this song on this page. */
+  readonly started: boolean;
+  readonly closed: boolean;
+  readonly mixOpen: boolean;
+}
+
+/** Whether the card shows. Pure; exported for the unit test. */
+export function showStartCard(s: StartCardState): boolean {
+  if (s.started || s.closed || s.counting || s.mixOpen) return false;
+  if (s.status === 'playing' || s.status === 'ended' || s.positionSec !== 0) return false;
+  return s.phaseKind === 'ready' ? s.playable : s.phaseKind === 'loading' && s.loaded > 0;
+}
+
+export interface StartCardProps {
+  /** The remembered part, or null (ask). */
+  readonly part: Part | null;
+  /** A start waiting for the song to load; its part is null for the whole song. */
+  readonly pending: { readonly part: Part | null } | null;
+  /** The stems once loaded; null while loading, when nothing is known to be missing. */
+  readonly stems: readonly StemState[] | null;
+  readonly canCount: boolean;
+  /** The load, while there is one. The card covers the notice bar on a phone, so it shows both of these. */
+  readonly progress: StemProgress | null;
+  /** "Keys and Other are not available for this song.", when stems are missing. */
+  readonly missing: string | null;
+  readonly missed: boolean;
+  /** The chord area: the card is never taller than it, so it cannot reach the pills or the transport. */
+  readonly areaRef: RefObject<HTMLElement | null>;
+  /** Text drawn larger than asked: the parts come first, the sentence after them. */
+  readonly largeText?: boolean;
+  readonly onStart: (part: Part | null) => void;
+  readonly onCancel: () => void;
+  readonly onClose: () => void;
+}
+
+export function StartCard({ part, pending, stems, canCount, progress, missing, missed, areaRef, largeText = false, onStart, onCancel, onClose }: StartCardProps) {
+  const [changing, setChanging] = useState(false);
+  const cardRef = useRef<HTMLElement | null>(null);
+  const mode = pending ? 'pending' : part && !changing ? 'again' : 'pick';
+
+  // The card only ever scrolls inside itself (large text): it stops where the chord area does.
+  const [maxHeight, setMaxHeight] = useState<number | null>(null);
+  // More of the card lies below its end: a fade over the last line says so.
+  const [more, setMore] = useState(false);
+  const bodyRef = useRef<HTMLDivElement | null>(null);
+  const readMore = () => {
+    const b = bodyRef.current;
+    setMore(!!b && b.scrollHeight - b.scrollTop - b.clientHeight > 4);
+  };
+  useEffect(readMore, [maxHeight, mode, largeText, missing, missed]);
+  // A passive effect: the chord area comes later in the tree, so its ref is set only by then.
+  useEffect(() => {
+    const area = areaRef.current;
+    const fit = () => {
+      const card = cardRef.current;
+      if (!card || !area) return;
+      const room = Math.floor(area.getBoundingClientRect().bottom - card.getBoundingClientRect().top);
+      if (room > 0) setMaxHeight(room);
+      skipCovered();
+      readMore();
+    };
+    // No Tab stop under the card: a chord the card lies over leaves the Tab order while the card is up.
+    // A tap on the part that still shows works, and closing the card gives the stop back.
+    const skipped = new Map<HTMLElement, string | null>();
+    const giveBack = () => {
+      for (const [el, was] of skipped) {
+        if (was === null) el.removeAttribute('tabindex');
+        else el.setAttribute('tabindex', was);
+      }
+      skipped.clear();
+    };
+    const skipCovered = () => {
+      giveBack();
+      const c = cardRef.current?.getBoundingClientRect();
+      if (!c || !area) return;
+      for (const el of area.querySelectorAll<HTMLElement>('button, a[href], [tabindex="0"]')) {
+        const r = el.getBoundingClientRect();
+        if (r.left >= c.right || c.left >= r.right || r.top >= c.bottom || c.top >= r.bottom) continue;
+        skipped.set(el, el.getAttribute('tabindex'));
+        el.setAttribute('tabindex', '-1');
+      }
+    };
+    fit();
+    // The chords can arrive after the card.
+    const mo = area && typeof MutationObserver === 'function' ? new MutationObserver(skipCovered) : null;
+    if (area) mo?.observe(area, { childList: true, subtree: true });
+    if (!area || typeof ResizeObserver !== 'function')
+      return () => {
+        mo?.disconnect();
+        giveBack();
+      };
+    const ro = new ResizeObserver(fit);
+    ro.observe(area);
+    if (cardRef.current) ro.observe(cardRef.current); // bigger text moves the card without resizing the area
+    return () => {
+      ro.disconnect();
+      mo?.disconnect();
+      giveBack();
+    };
+  }, [areaRef]);
+
+  // Focus: never taken when the card appears. After a tap inside it that unmounts the tapped
+  // button, focus goes to the waiting text or to the first choice. The waiting text is read
+  // because it is focused, so it is not a live region too (that would say it twice).
+  const acted = useRef(false);
+  const lastMode = useRef(mode);
+  useEffect(() => {
+    if (lastMode.current === mode) return;
+    lastMode.current = mode;
+    if (!acted.current) return;
+    const active = document.activeElement;
+    if (active && active !== document.body && !cardRef.current?.contains(active)) return;
+    cardRef.current?.querySelector<HTMLElement>('[data-start-focus]')?.focus({ preventScroll: true });
+  }, [mode]);
+  const act = (go: () => void) => () => {
+    acted.current = true;
+    go();
+  };
+
+  // Escape does what the X does; a waiting start has no X, so there it is Cancel. An open menu or
+  // sheet has the key first.
+  const escape = useRef<() => void>(onClose);
+  escape.current = pending ? act(onCancel) : onClose;
+  useEffect(() => {
+    const doc = globalThis.document;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented || doc.querySelector('[aria-modal="true"]')) return;
+      e.preventDefault();
+      escape.current();
+    };
+    doc.addEventListener('keydown', onKey);
+    return () => doc.removeEventListener('keydown', onKey);
+  }, []);
+
+  const blocked = (p: Part) => (stems ? presetBlocked('mine', p, stems) : null);
+  const start = (p: Part) =>
+    act(() => {
+      if (blocked(p)) return;
+      setChanging(false);
+      onStart(p);
+    });
+  const partButton = (p: Part, text: string, className: string, first: boolean) => (
+    <button
+      key={p}
+      type="button"
+      className={className}
+      aria-disabled={blocked(p) ? true : undefined}
+      aria-describedby={blocked(p) ? (missing ? 'start-missing' : `start-why-${p}`) : undefined}
+      onClick={start(p)}
+      data-start-focus={first ? '' : undefined}
+      data-testid={`start-part-${p}`}
+    >
+      {text}
+    </button>
+  );
+  const shownParts: readonly Part[] = mode === 'again' && part ? [part] : PARTS;
+  const reasons = missing || mode === 'pending' ? [] : shownParts.filter((p) => blocked(p));
+  const text = missed ? START_MISSED : mode === 'pick' ? (canCount ? START_TEXT : START_TEXT_NO_COUNT) : null;
+
+  const sentence = text ? <p className={largeText ? `${styles.text} ${styles.after}` : styles.text}>{text}</p> : null;
+
+  return (
+    <div className={styles.anchor}>
+      <section
+        ref={cardRef}
+        className={styles.card}
+        style={maxHeight === null ? undefined : { maxHeight }}
+        aria-labelledby={pending ? 'start-pending' : 'start-title'}
+        data-testid="start-card"
+        data-mode={mode}
+        data-more={more ? '' : undefined}
+      >
+        {/* Drawn only: the notice bar under the card already tells assistive tech. */}
+        {progress ? (
+          <span className={styles.bar} aria-hidden="true" data-testid="start-progress" style={{ width: `${(progress.loaded / progress.total) * 100}%` }} />
+        ) : null}
+        {mode === 'pending' ? (
+          <div className={`${styles.body} ${styles.row}`}>
+            <p className={styles.pending} id="start-pending" tabIndex={-1} data-start-focus="" data-testid="start-pending">
+              {pendingText(pending?.part ?? null)}
+            </p>
+            {progress ? (
+              <span className={styles.count} aria-hidden="true">
+                {progress.text}
+              </span>
+            ) : null}
+            <button type="button" className={styles.quiet} onClick={act(onCancel)} data-testid="start-cancel">
+              Cancel
+            </button>
+          </div>
+        ) : (
+          <>
+            <h2 className={styles.title} id="start-title">
+              {mode === 'again' ? START_TITLE_AGAIN : START_TITLE}
+            </h2>
+            {/* The title and the X stay; what does not fit scrolls between them and the card's end. */}
+            <div className={styles.body} ref={bodyRef} onScroll={readMore}>
+              {largeText ? null : sentence}
+              <div className={styles.row} role={mode === 'pick' ? 'group' : undefined} aria-labelledby={mode === 'pick' ? 'start-title' : undefined}>
+                {mode === 'again' && part
+                  ? partButton(part, withoutLabel(part), `${styles.part} ${styles.main}`, true)
+                  : PARTS.map((p, i) => partButton(p, partLabel(p), styles.part, i === 0))}
+              </div>
+              {largeText ? sentence : null}
+              {missing ? (
+                <p className={styles.why} id="start-missing">
+                  {missing}
+                </p>
+              ) : null}
+              {reasons.length > 0 ? (
+                <p className={styles.why}>
+                  {reasons.map((p, i) => (
+                    <span key={p} id={`start-why-${p}`}>
+                      {i > 0 ? ' ' : ''}
+                      {blocked(p)}
+                    </span>
+                  ))}
+                </p>
+              ) : null}
+              <div className={styles.row}>
+                <button type="button" className={styles.quiet} onClick={act(() => onStart(null))} data-testid="start-whole">
+                  {START_WHOLE}
+                </button>
+                {mode === 'again' ? (
+                  <button type="button" className={styles.quiet} onClick={act(() => setChanging(true))} data-testid="start-change">
+                    {START_CHANGE}
+                  </button>
+                ) : null}
+              </div>
+            </div>
+            <button type="button" className={styles.close} onClick={onClose} aria-label={START_CLOSE} data-testid="start-close">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true" focusable="false">
+                <path d="M6 6l12 12M18 6L6 18" />
+              </svg>
+            </button>
+          </>
+        )}
+      </section>
+    </div>
+  );
+}
+
+export default StartCard;

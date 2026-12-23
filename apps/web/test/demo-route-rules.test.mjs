@@ -21,7 +21,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 import { INPUT_TRIM_URL, INPUT_TRIM_IMPORT_RE } from './helpers/input-trim.mjs';
-import { DEMO_RATE_IMPORT_RE, DEMO_RATE_URL } from './helpers/job-access-stub.mjs';
+import { DEMO_RATE_IMPORT_RE, DEMO_RATE_URL , LIFECYCLE_IMPORT_RE, LIFECYCLE_URL } from './helpers/job-access-stub.mjs';
 import { wirePureLibs } from './helpers/pure-libs.mjs';
 
 const WEB = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -71,6 +71,7 @@ const dbStub = dataUrl(`
     if (/FROM loops/.test(t)) return { rows: [{ id: 'l1', job_id: st.job.id, stem: 'drums', section_label: 'verse', start_sec: 0, end_sec: 8, bpm: 102, musical_key: st.loopKey ?? 'G minor', cut_at: st.cutLoops ? '2026-11-18T00:00:00Z' : null, r2_key: 'jobs/' + st.job.id + '/loops/drums_verse.wav', filename: 'drums_verse.wav' }], rowCount: 1 };
     if (/INSERT INTO loop_requests/.test(t)) return { rows: [{ id: 'req-1', status: 'queued', created_at: 'now' }], rowCount: 1 };
     if (/FROM loop_requests/.test(t)) return { rows: [], rowCount: 0 };
+    if (/song_part_fixes/.test(t)) return { rows: [], rowCount: 0 };
     if (/FROM entitlements e/.test(t)) {
       return { rows: [{ plan_code: 'studio', period_start: new Date(Date.now() - 864e5).toISOString(),
         period_end: new Date(Date.now() + 864e5 * 20).toISOString(), jobs_used: 0, sub_status: 'active',
@@ -112,6 +113,7 @@ async function loadRoute(rel) {
     .replace(/from ['"]@\/lib\/r2['"]/g, `from '${r2Stub}'`)
     .replace(/from ['"]@\/lib\/job-access['"]/g, `from '${jobAccessUrl}'`)
     .replace(DEMO_RATE_IMPORT_RE, `from '${DEMO_RATE_URL}'`)
+    .replace(LIFECYCLE_IMPORT_RE, `from '${LIFECYCLE_URL}'`)
     .replace(/from ['"]@\/lib\/auth\/supabase['"]/g, `from '${authStub}'`)
     .replace(/from ['"]@\/lib\/billing\/entitlements['"]/g, `from '${entitlementsUrl}'`)
     .replace(/from ['"]@\/lib\/error-copy['"]/g, `from '${real('src/lib/error-copy.ts')}'`)

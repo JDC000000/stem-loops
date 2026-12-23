@@ -15,8 +15,8 @@
 //     account-linked state only and KEEPS the device-only data.
 // Account-linked (both paths): the saved link and its in-flight marks and claim token, the
 // anonymous song history, the Recent order, per-song speed/transpose, the stem cache and this
-// tab's mixer memory. Device-only (chosen sign-out only): custom part names and unsent buffered
-// chord edits (every bucket). Both paths tell the other open tabs to clear their mixer memory
+// tab's mixer memory. Device-only (chosen sign-out only): custom part names (with those not yet sent to
+// the account) and unsent buffered chord edits (every bucket). Both paths tell the other open tabs to clear their mixer memory
 // (lib/auth/sign-out-tabs.ts).
 import { clearBufferedEdits } from '@/chord/edit-collector';
 import { clearPendingLink, clearPendingLinkResidue } from '@/lib/pending-link';

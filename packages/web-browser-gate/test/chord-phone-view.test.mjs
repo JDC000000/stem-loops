@@ -35,382 +35,23 @@
 //  #212: the "All chords" chart (the ⋯ menu's sheet since Slice 1a) keeps one
 //   primary chip per segment.
 // It FAILS (never skips) when Chromium or the page is missing.
+//
+// SPLIT (s29a CI speed): this file is one of six chord-phone-view*.test.mjs
+// files cut from the single file along its loop groups, so that node --test
+// runs them in parallel. Shared code: chord-phone-view.harness.mjs (moved
+// verbatim). This file runs: the fixture sweep, loop, gap and no-grid cases; 2+2 bars, long names and QA-01; meter; bar total; A-03 and F-8; squeeze; degrade order.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
-
-const require = createRequire(import.meta.url);
-const { chromium } = require('playwright');
-const esbuild = require('esbuild');
-
-const HERE = dirname(fileURLToPath(import.meta.url));
-const WEB = resolve(process.env.CHORD_GATE_SRC ?? join(HERE, '../../../apps/web'));
-const NOW_MIN_PX = 24;
-const NAME_MIN_PX = 14;
-const TEXT_CONTRAST = 4.5;
-const NONTEXT_CONTRAST = 3;
-
-const FONT_DIR = join(dirname(require.resolve('@fontsource/inter/package.json')), 'files');
-const FONT_CSS =
-  [400, 500, 600, 700].map((w) => `@font-face{font-family:GateInter;font-weight:${w};src:url(/font-${w}.woff2) format('woff2')}`).join('') +
-  '[data-testid="chord-overlay"]{font-family:GateInter,sans-serif !important}';
-
-// ---------------------------------------------------------------------------
-// Fixture truth (independent of the component)
-// ---------------------------------------------------------------------------
-const FIX = JSON.parse(readFileSync(join(WEB, 'test/fixtures/play-chords-4m-two-chord-bars.json'), 'utf8'));
-const F = FIX._fixture;
-const BEAT = 60 / F.bpm;
-const BAR = 4 * BEAT;
-const DOWN = F.first_downbeat_sec;
-const GRID = { beatSec: BEAT, anchorSec: F.anchor_sec, measured: true };
-// The planted sections are intro, verse, chorus, verse, chorus, bridge, chorus,
-// outro. D2 (Jon 2026-11-21): the player names them neutrally by position and
-// never shows the worker's labels, so these are the names the gate expects.
-const NAMES = ['Part 1', 'Part 2', 'Part 3', 'Part 4', 'Part 5', 'Part 6', 'Part 7', 'Part 8'];
-const CHORUS_2 = 4; // the planted second chorus
-const BRIDGE = 5;
-// Section i's true first bar: its worker start is one beat before the downbeat (intro: the first downbeat).
-const SEC_FIRST_BAR = F.sections.map((s, i) => (i === 0 ? 0 : Math.round((s.startSec + BEAT - DOWN) / BAR)));
-const SEC_BARS = SEC_FIRST_BAR.map((b, i) => (i + 1 < SEC_FIRST_BAR.length ? SEC_FIRST_BAR[i + 1] : F.bars) - b);
-
-// Independent lead-sheet spelling for the labels this fixture uses: what is
-// PAINTED (guitarist notation with the ♭/♯ glyphs, design v1.4 P1.5) and what
-// is SPOKEN (the accessible name says "flat"/"sharp" in words).
-const SPELL = {
-  'C:maj': 'C', 'G:maj': 'G', 'A:min': 'Am', 'F:maj': 'F', 'A:min7': 'Am7', 'D:min7': 'Dm7', 'G:7': 'G7', 'E:min7': 'Em7',
-  'C:maj/3': 'C/E', 'E:min': 'Em', 'Bb:maj': 'B\u266d', 'G:maj/3': 'G/B', 'C#:hdim7/5': 'C\u266fm7\u266d5/G\u266f', N: 'N.C.',
-};
-const SPOKEN = {
-  'C:maj': 'C', 'G:maj': 'G', 'A:min': 'A minor', 'F:maj': 'F', 'A:min7': 'A minor 7', 'D:min7': 'D minor 7', 'G:7': 'G 7',
-  'E:min7': 'E minor 7', 'C:maj/3': 'C over E', 'E:min': 'E minor', 'Bb:maj': 'B flat', 'G:maj/3': 'G over B',
-  'C#:hdim7/5': 'C sharp minor 7 flat 5 over G sharp', N: 'No chord',
-};
-const speak = (l) => {
-  assert.ok(l in SPOKEN, `test has no spoken name for ${l}`);
-  return SPOKEN[l];
-};
-const spell = (l) => {
-  assert.ok(l in SPELL, `test has no spelling for ${l}`);
-  return SPELL[l];
-};
-
-function truthAt(t, segs = FIX.segments) {
-  const k = Math.floor((t - DOWN) / BAR + 1e-9);
-  const sec = SEC_FIRST_BAR.findLastIndex((b) => b <= k);
-  const inSec = k - SEC_FIRST_BAR[sec];
-  const heard = segs.find((s) => s.start_sec <= t && t < s.end_sec) ?? null;
-  const nxt = segs.find((s) => s.start_sec > t && s.label !== 'N' && (!heard || s.label !== heard.label)) ?? null;
-  const lineFirst = SEC_FIRST_BAR[sec] + 4 * Math.floor(inSec / 4);
-  const lineLast = Math.min(lineFirst + 3, SEC_FIRST_BAR[sec] + SEC_BARS[sec] - 1);
-  const nextLineFirst = lineLast + 1 < F.bars ? lineLast + 1 : null;
-  return {
-    k,
-    label: `${NAMES[sec]} · bar ${inSec + 1}/${SEC_BARS[sec]}`,
-    beat: Math.floor((t - (DOWN + k * BAR)) / BEAT + 1e-9) + 1,
-    heard,
-    next: nxt,
-    count: nxt ? Math.max(1, Math.ceil((nxt.start_sec - t) / BEAT - 0.05)) : null,
-    lineBars: Array.from({ length: lineLast - lineFirst + 1 }, (_, i) => barTag(lineFirst + i)),
-    nextLineFirst: nextLineFirst === null ? null : barTag(nextLineFirst),
-  };
-}
-function barTag(k) {
-  const sec = SEC_FIRST_BAR.findLastIndex((b) => b <= k);
-  // The bar's chords in order: every segment holding at least half a beat of it.
-  const bs = DOWN + k * BAR;
-  const chords = FIX.segments
-    .filter((s) => Math.min(s.end_sec, bs + BAR) - Math.max(s.start_sec, bs) >= 0.5 * BEAT)
-    .map((s) => speak(s.label));
-  return `Bar ${k - SEC_FIRST_BAR[sec] + 1} of ${SEC_BARS[sec]}, ${NAMES[sec]}: ${chords.join(', ')}`;
-}
-
-const snapAt = (positionSec, loop = null, degraded = null) => ({
-  status: 'playing',
-  positionSec,
-  durationSec: FIX.duration_sec,
-  stems: ['drums', 'bass', 'guitar', 'keys', 'vocals', 'other'].map((name) => ({ name, availability: 'ready', gain: 0.8, muted: false, soloed: false, effectivelySilent: false })),
-  loop,
-  degraded,
-  error: null,
-});
-
-// ---------------------------------------------------------------------------
-// Harness
-// ---------------------------------------------------------------------------
-async function bundle() {
-  const res = await esbuild.build({
-    stdin: {
-      contents: `
-        import React from 'react';
-        import { createRoot } from 'react-dom/client';
-        import { PlayerView } from './src/components/play/Player.tsx';
-        import './src/app/globals.css';
-        const noop = () => {};
-        const root = createRoot(document.getElementById('root'));
-        window.__render = (snapshot) => root.render(React.createElement(PlayerView, {
-          jobId: 'phone-gate', phase: { kind: 'ready' }, snapshot,
-          sections: window.__sections, beatGrid: window.__grid,
-          onPlay: noop, onPause: noop, onSeek: noop, onGain: noop, onMute: noop, onSolo: noop, onLoop: noop,
-        }));
-        window.__render(window.__snap);`,
-      resolveDir: WEB,
-      loader: 'js',
-    },
-    bundle: true,
-    write: false,
-    outdir: 'out',
-    format: 'iife',
-    jsx: 'automatic',
-    tsconfig: join(WEB, 'tsconfig.json'),
-    define: { 'process.env.NODE_ENV': '"production"' },
-    loader: { '.woff2': 'dataurl', '.woff': 'dataurl', '.svg': 'dataurl', '.png': 'dataurl', '.onnx': 'empty', '.wasm': 'empty' },
-    logLevel: 'silent',
-    plugins: [{
-      name: 'stub-sentry',
-      setup(b) {
-        b.onResolve({ filter: /^@sentry\/nextjs$/ }, () => ({ path: 's', namespace: 'stub' }));
-        b.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({ contents: 'export function captureMessage() {}', loader: 'js' }));
-      },
-    }],
-  });
-  const js = res.outputFiles.find((f) => f.path.endsWith('.js'));
-  assert.ok(js, 'esbuild produced no JS');
-  return { js: js.text, css: res.outputFiles.find((f) => f.path.endsWith('.css'))?.text ?? '' };
-}
-
-async function open(browser, built, [w, h], { pos, grid = GRID, sections = F.sections, payload = FIX, loop = null, degraded = null, chordMode = 'detailed', stageH = null }) {
-  const ctx = await browser.newContext({ viewport: { width: w, height: h }, isMobile: true, hasTouch: true });
-  const page = await ctx.newPage();
-  const errors = [];
-  page.on('pageerror', (e) => errors.push(String(e)));
-  await page.route('http://gate.test/**', async (route) => {
-    const u = new URL(route.request().url());
-    if (u.pathname === '/')
-      return route.fulfill({ contentType: 'text/html', body:
-        '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
-        `<link rel="stylesheet" href="/out.css"><style>${FONT_CSS}${stageH ? `[data-testid="player"] [class*="stage"]{flex:0 0 ${stageH}px !important;height:${stageH}px !important;min-height:0 !important;box-sizing:border-box}` : ''}</style></head><body>` +
-        '<main style="max-width:960px;margin:0 auto;padding:24px var(--sl-gutter,16px) 96px"><div id="root"></div></main>' +
-        // The chord view (Phase A, D6). The sweeps below check the DETECTED segments, so
-        // they pin Detailed; the Simple test passes 'simple' (the app's default).
-        `<script>try{localStorage.setItem("sl.play.chordMode.v1",${JSON.stringify(chordMode)})}catch(e){}</script>` +
-        `<script>window.__snap=${JSON.stringify(snapAt(pos, loop, degraded))};window.__sections=${JSON.stringify(sections)};window.__grid=${JSON.stringify(grid)};</script>` +
-        '<script>Promise.all([400,500,600,700].map(function(w){return document.fonts.load(w+" 16px GateInter")})).then(function(){var s=document.createElement("script");s.src="/out.js";document.body.appendChild(s)})</script>' +
-        '</body></html>' });
-    const fm = /^\/font-(\d+)\.woff2$/.exec(u.pathname);
-    if (fm) return route.fulfill({ contentType: 'font/woff2', body: readFileSync(join(FONT_DIR, `inter-latin-${fm[1]}-normal.woff2`)) });
-    if (u.pathname === '/out.js') return route.fulfill({ contentType: 'text/javascript', body: built.js });
-    if (u.pathname === '/out.css') return route.fulfill({ contentType: 'text/css', body: built.css });
-    if (u.pathname.endsWith('/play-chords')) return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ signed_url: '/signed.json', expires_in_sec: 60 }) });
-    if (u.pathname === '/signed.json') return route.fulfill({ contentType: 'application/json', body: JSON.stringify(payload) });
-    return route.fulfill({ status: 404, body: '' });
-  });
-  await page.goto('http://gate.test/');
-  await page.waitForSelector('[data-testid="phone-chords"]', { timeout: 30000 });
-  await settle(page);
-  return { ctx, page, errors };
-}
-
-const settle = (page) => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
-async function moveTo(page, pos, loop = null, degraded = null) {
-  await page.evaluate((s) => window.__render(s), snapAt(pos, loop, degraded));
-  await settle(page);
-}
-
-// ---------------------------------------------------------------------------
-// In-page measurement
-// ---------------------------------------------------------------------------
-function measure() {
-  const px = (v) => parseFloat(v) || 0;
-  const parse = (c) => {
-    const m = /rgba?\(([^)]+)\)/.exec(c);
-    if (!m) return [0, 0, 0, 0];
-    const p = m[1].split(/[,\s/]+/).filter(Boolean).map(Number);
-    return [p[0], p[1], p[2], p.length > 3 ? p[3] : 1];
-  };
-  const over = (top, under) => [0, 1, 2].map((i) => top[i] * top[3] + under[i] * (1 - top[3]));
-  const effBg = (el) => {
-    const layers = [];
-    for (let e = el; e; e = e.parentElement) {
-      const c = parse(getComputedStyle(e).backgroundColor);
-      if (c[3] > 0) layers.push(c);
-      if (c[3] >= 1) break;
-    }
-    let base = [255, 255, 255];
-    for (let i = layers.length - 1; i >= 0; i--) base = over(layers[i], base);
-    return base;
-  };
-  const lum = (rgb) => {
-    const f = (v) => {
-      v /= 255;
-      return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
-    };
-    return 0.2126 * f(rgb[0]) + 0.7152 * f(rgb[1]) + 0.0722 * f(rgb[2]);
-  };
-  const ratio = (a, b) => {
-    const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p);
-    return (x + 0.05) / (y + 0.05);
-  };
-  const textContrast = (el) => {
-    const bg = effBg(el);
-    return ratio(over(parse(getComputedStyle(el).color), bg), bg);
-  };
-  const root = document.querySelector('[data-testid="phone-chords"]');
-  const out = { countdown: null, mode: root?.dataset.mode, beatsPerBar: root?.dataset.beatsPerBar, reason: root?.dataset.reason, now: null, position: null, beat: null, dots: [], next: null, curCells: [], curSlots: [], lineCur: [], lineNextFirst: null, slots: [], barNumbers: [], live: 0, primaries: 0, cellsMulti: 0 };
-  if (!root) return out;
-  const name = root.querySelector('[data-testid="playhead-now-name"]');
-  if (name) {
-    const cs = getComputedStyle(name);
-    const rg = document.createRange();
-    rg.selectNodeContents(name);
-    const t = rg.getBoundingClientRect();
-    const clippedBy = [];
-    for (let e = name.parentElement; e && e !== document.documentElement; e = e.parentElement) {
-      const ecs = getComputedStyle(e);
-      if (ecs.overflowX !== 'visible' || ecs.overflowY !== 'visible') {
-        const er = e.getBoundingClientRect();
-        if (t.left < er.left - 0.02 || t.right > er.right + 0.02 || t.top < er.top - 0.02 || t.bottom > er.bottom + 0.02) clippedBy.push(e.tagName);
-      }
-      // The player is a position:fixed screen (Slice 1a): nothing above its
-      // containing block (the viewport) can clip it, so the walk ends here.
-      if (ecs.position === 'fixed') break;
-    }
-    const nx = root.querySelector('[data-testid="phone-next"]');
-    let overlap = null;
-    if (nx) {
-      // Every box Next paints (label and chord) against the Now name's text box.
-      for (const el of [nx, ...nx.querySelectorAll('*')]) {
-        const r = el.getBoundingClientRect();
-        const ix = Math.min(t.right, r.right) - Math.max(t.left, r.left);
-        const iy = Math.min(t.bottom, r.bottom) - Math.max(t.top, r.top);
-        if (ix > 0.5 && iy > 0.5) overlap = `${el.dataset.testid ?? el.tagName} ${ix.toFixed(1)}x${iy.toFixed(1)}px`;
-      }
-    }
-    out.now = { text: name.textContent, fontPx: px(cs.fontSize), weight: Number(cs.fontWeight), h: t.height, inX: t.left >= -0.02 && t.right <= innerWidth + 0.02, clippedBy, overlap, fit: name.dataset.fit };
-  }
-  out.position = root.querySelector('[data-testid="phone-position"]')?.textContent ?? null;
-  out.beat = root.querySelector('[data-testid="phone-beats"]')?.dataset.beat ?? null;
-  out.dots = [...root.querySelectorAll('[data-testid="phone-beat-dot"]')].map((d) => ({ on: d.dataset.on === 'true', c: ratio(over(parse(getComputedStyle(d).backgroundColor), effBg(d.parentElement)), effBg(d.parentElement)) }));
-  const cd = root.querySelector('[data-testid="phone-countdown"]');
-  if (cd) {
-    const tx = cd.querySelector('[data-testid="phone-countdown-text"]');
-    out.countdown = {
-      kind: cd.dataset.kind,
-      beatsLeft: cd.dataset.beatsLeft === undefined ? null : Number(cd.dataset.beatsLeft),
-      lit: [...cd.querySelectorAll('[data-testid="phone-countdown-seg"]')].filter((x) => x.dataset.on === 'true').length,
-      segs: cd.querySelectorAll('[data-testid="phone-countdown-seg"]').length,
-      text: tx?.textContent ?? '',
-      hasText: !!tx,
-      textPx: tx ? px(getComputedStyle(tx).fontSize) : null,
-      textC: tx ? textContrast(tx) : null,
-      // Design audit #14: with no grid the bar alone fills the row (no empty text slot).
-      trackW: (() => { const tr = cd.querySelector('[data-testid="phone-countdown-track"]'); return tr ? tr.getBoundingClientRect().width : null; })(),
-      rowW: cd.getBoundingClientRect().width,
-    };
-  }
-  const nx = root.querySelector('[data-testid="phone-next"]');
-  if (nx) out.next = { name: nx.querySelector('[data-testid="phone-next-name"]').textContent, when: nx.querySelector('[data-testid="phone-next-when"]').textContent, wraps: nx.dataset.wraps === 'true' };
-  out.curCells = [...root.querySelectorAll('[role="group"][aria-current="true"]')].map((c) => ({ label: c.getAttribute('aria-label'), inCurLine: !!c.closest('[data-testid="phone-line-current"]'), cell: c.dataset.testid }));
-  // Chord cells (Phase A): plain role="img" text while playing / with no editor, so
-  // they are found by test id, not by tag.
-  const SLOT = '[data-testid^="phone-slot-"]';
-  out.curSlots = [...root.querySelectorAll(`${SLOT}[aria-current="true"]`)].map((b) => ({ title: b.title, cell: `phone-cell-${b.dataset.cell}` }));
-  out.lineCur = [...root.querySelectorAll('[data-testid="phone-line-current"] [role="group"]')].map((c) => c.getAttribute('aria-label'));
-  out.lineNextFirst = root.querySelector('[data-testid="phone-line-next"] [role="group"]')?.getAttribute('aria-label') ?? null;
-  out.groups = [];
-  for (const g of root.querySelectorAll('[role="group"]')) {
-    out.groups.push({ cell: g.dataset.cell, label: g.getAttribute('aria-label') ?? '', texts: [...g.querySelectorAll(SLOT)].map((b) => b.textContent), titles: [...g.querySelectorAll(SLOT)].map((b) => b.title) });
-  }
-  for (const b of root.querySelectorAll(`[data-testid="phone-line-current"] ${SLOT}, [data-testid="phone-line-next"] ${SLOT}`)) {
-    const r = b.getBoundingClientRect();
-    out.slots.push({
-      groupCell: b.closest('[role="group"]')?.dataset.cell ?? null,
-      runStart: Number(b.dataset.startSec),
-      runEnd: Number(b.dataset.endSec),
-      barStart: Number(b.closest('[data-start-sec][data-cell]:not([data-run-index])')?.dataset.startSec),
-      barEnd: Number(b.closest('[data-start-sec][data-cell]:not([data-run-index])')?.dataset.endSec),
-      cell: b.dataset.cell,
-      title: b.title,
-      text: b.textContent,
-      aria: b.getAttribute('aria-label') ?? '',
-      fontPx: px(getComputedStyle(b).fontSize),
-      overX: b.scrollWidth - b.clientWidth,
-      overY: b.scrollHeight - b.clientHeight,
-      contrast: textContrast(b),
-      kind: b.title === 'N' ? 'none' : 'chord',
-      w: r.width,
-      h: r.height,
-    });
-  }
-  out.barNumbers = [...root.querySelectorAll('[data-testid="phone-bar-number"]')].map((n) => ({ text: n.textContent, c: textContrast(n) }));
-  out.cellsMulti = [...root.querySelectorAll('[role="group"], [data-testid^="phone-cell-"]')].filter((c) => Number(c.dataset.slots) > 1).length;
-  out.live = root.querySelectorAll('[aria-live]').length;
-  out.primaries = [...document.querySelectorAll('[data-testid^="chord-chip-"]')].filter((c) => /^chord-chip-\d+$/.test(c.dataset.testid)).length;
-  return out;
-}
-
-function checkSlots(m, f, ctx) {
-  if (m.slots.length === 0) f.push(`no chord slots in the lines @ ${ctx}`);
-  if (m.mode === 'bars') {
-    // No bar ever shows a chord that is not sounding during that bar.
-    for (const s of m.slots) {
-      const ov = Math.min(s.runEnd, s.barEnd) - Math.max(s.runStart, s.barStart);
-      if (!(ov > 0.05)) f.push(`chord ${s.title} (${s.runStart}-${s.runEnd}s) is drawn in a bar it does not sound in (${s.barStart}-${s.barEnd}s) @ ${ctx}`);
-    }
-    for (const s of m.slots) if (s.groupCell !== s.cell) f.push(`chord ${s.title} is not inside its bar's group (in ${s.groupCell}, belongs to ${s.cell}) @ ${ctx}`);
-    for (const g of m.groups) {
-      if (g.texts.length === 0) f.push(`bar group "${g.label}" holds no chord buttons @ ${ctx}`);
-      const words = g.titles.map((t) => (t in SPOKEN ? SPOKEN[t] : t));
-      if (!g.label.endsWith(`: ${words.join(', ')}`)) f.push(`bar group "${g.label}" does not name its chords [${words.join(', ')}] in order @ ${ctx}`);
-    }
-  }
-  for (const s of m.slots) {
-    const want = s.title in SPELL ? SPELL[s.title] : null;
-    if (!s.text) f.push(`slot ${s.title} renders NO NAME @ ${ctx}`);
-    else if (want !== null && s.text !== want) f.push(`slot ${s.title} reads "${s.text}", want "${want}" @ ${ctx}`);
-    if (s.fontPx < NAME_MIN_PX) f.push(`slot ${s.title} "${s.text}" is ${s.fontPx}px < ${NAME_MIN_PX}px @ ${ctx}`);
-    if (s.overX > 0 || s.overY > 0) f.push(`slot ${s.title} "${s.text}" is clipped (${s.overX}/${s.overY}px) @ ${ctx}`);
-    // The accessible name is the chord in WORDS (design v1.4 P1.5: "flat" /
-    // "sharp", never a glyph) — the spoken form of exactly what is painted.
-    const said = s.title in SPOKEN ? SPOKEN[s.title] : null;
-    if (said !== null && !s.aria.startsWith(said)) f.push(`slot ${s.title}: accessible name "${s.aria}" does not start with its spoken name "${said}" @ ${ctx}`);
-    if (/[\u266d\u266f#]/.test(s.aria)) f.push(`slot ${s.title}: accessible name "${s.aria}" carries a glyph @ ${ctx}`);
-    if (s.contrast < TEXT_CONTRAST) f.push(`slot ${s.title} "${s.text}" contrast ${s.contrast.toFixed(2)} < ${TEXT_CONTRAST} @ ${ctx}`);
-    if (s.h < 24 || s.w < 24) f.push(`slot ${s.title} target ${s.w.toFixed(1)}x${s.h.toFixed(1)} < 24px @ ${ctx}`);
-  }
-  for (const n of m.barNumbers) {
-    if (!(Number(n.text) >= 1)) f.push(`bar number "${n.text}" is not >= 1 @ ${ctx}`);
-    if (n.c < TEXT_CONTRAST) f.push(`bar number ${n.text} contrast ${n.c.toFixed(2)} @ ${ctx}`);
-  }
-  if (m.live) f.push(`aria-live inside the phone view @ ${ctx}`);
-}
-
-function checkNow(m, f, ctx, wantText) {
-  if (!m.now) return f.push(`no Now name @ ${ctx}`);
-  if (m.now.text !== wantText) f.push(`Now reads "${m.now.text}", want "${wantText}" @ ${ctx}`);
-  if (m.now.fontPx < NOW_MIN_PX || m.now.h < NOW_MIN_PX) f.push(`Now ${m.now.fontPx}px / box ${m.now.h.toFixed(1)}px < ${NOW_MIN_PX} @ ${ctx}`);
-  if (m.now.weight < 600) f.push(`Now weight ${m.now.weight} @ ${ctx}`);
-  if (!m.now.inX || m.now.clippedBy.length) f.push(`Now off screen or clipped (${JSON.stringify(m.now)}) @ ${ctx}`);
-  if (m.now.fontPx < 28) f.push(`Now "${m.now.text}" shrank to ${m.now.fontPx}px < 28px @ ${ctx}`);
-  if (m.now.overlap) f.push(`Now "${m.now.text}" (${m.now.fit}) overlaps Next: ${m.now.overlap} @ ${ctx}`);
-}
-
-// Phase A (J5): the countdown under Now. `n` = beats to the change, from the fixture.
-function checkCountdown(m, f, ctx, n) {
-  const c = m.countdown;
-  if (!c) return f.push(`no countdown @ ${ctx}`);
-  if (c.kind !== 'beats' || c.beatsLeft !== n) f.push(`countdown ${c.kind} ${c.beatsLeft}, want ${n} beats @ ${ctx}`);
-  if (c.text !== `${n} beat${n === 1 ? '' : 's'}`) f.push(`countdown reads "${c.text}" @ ${ctx}`);
-  if (c.textPx < 20) f.push(`countdown text ${c.textPx}px < 20 @ ${ctx}`);
-  if (c.textC < TEXT_CONTRAST) f.push(`countdown text contrast ${c.textC.toFixed(2)} @ ${ctx}`);
-  if (c.segs !== 4 || c.lit !== (n <= 4 ? 5 - n : 0)) f.push(`countdown ${c.lit}/${c.segs} lit for ${n} beats @ ${ctx}`);
-}
-
-const fail = (f, n = 25) => f.length && assert.fail(`GATE-FAIL ${f.length} finding(s):\n  ${f.slice(0, n).join('\n  ')}`);
+import { join } from 'node:path';
+import {
+  WEB, NOW_MIN_PX, NAME_MIN_PX, TEXT_CONTRAST, NONTEXT_CONTRAST, FONT_DIR, FONT_CSS, FIX,
+  F, BEAT, BAR, DOWN, GRID, NAMES, CHORUS_2, BRIDGE,
+  SEC_FIRST_BAR, SEC_BARS, SPELL, SPOKEN, speak, spell, truthAt, barTag,
+  snapAt, bundle, open, settle, moveTo, measure, checkSlots, checkNow,
+  checkCountdown, fail, synth, DEMO_SLUGS, SMALL_NEXT44_FLOOR, chromium, esbuild,
+} from './chord-phone-view.harness.mjs';
 
 // ---------------------------------------------------------------------------
 let browser;
@@ -571,22 +212,6 @@ for (const vp of [[390, 844], [360, 800]]) {
   });
 }
 
-// Synthetic songs: bars of [label, beats], on a grid that starts on the first chord.
-function synth(bars, bpm) {
-  const beat = 60 / bpm;
-  const segments = [];
-  let b = 0;
-  for (const bar of bars)
-    for (const [label, beats] of bar) {
-      const prev = segments.at(-1);
-      const s = 0.5 + b * beat;
-      b += beats;
-      if (prev && prev.label === label) prev.end_sec = 0.5 + b * beat;
-      else segments.push({ start_sec: s, end_sec: 0.5 + b * beat, label, confidence: 1 });
-    }
-  return { payload: { segments, duration_sec: segments.at(-1).end_sec + 0.5 }, grid: { beatSec: beat, anchorSec: 0.5, measured: true }, beat };
-}
-
 for (const vp of [[390, 844], [360, 800]]) {
   test(`phone chords @ ${vp[0]}x${vp[1]}: two chords in EVERY bar -> the bar grid, every split bar names both`, async () => {
     const prog = [[['C:maj', 2], ['A:min', 2]], [['F:maj', 2], ['G:maj', 2]], [['E:min7', 2], ['A:min7', 2]], [['D:min7', 2], ['G:7', 2]]];
@@ -730,9 +355,9 @@ for (const vp of [[390, 844], [360, 800]]) {
           if (heard.end_sec - heard.start_sec < beat * 0.75) curShort++;
         }
       }
-      // Phase A: the chord editor is hidden (it dropped every pick, ChordOverlay's
-      // header) and cells are never interactive while playing. A real tap on the
-      // centre of half-beat cells lands on THAT cell and opens NOTHING.
+      // The chord editor stays hidden (it dropped every pick, ChordOverlay's
+      // header). A cell is a button that opens its chord's shape and nothing
+      // else: a real tap on the centre of a half-beat cell shows THAT chord.
       for (const t of positions.slice(0, 8)) {
         await moveTo(page, t);
         const ids = await page.evaluate((bt) => [...document.querySelectorAll('[data-testid="player-harmony-track"] [data-testid^="phone-slot-"]')]
@@ -743,16 +368,24 @@ for (const vp of [[390, 844], [360, 800]]) {
           const box = await el.boundingBox();
           if (!box) continue;
           const tag = await el.evaluate((e) => `${e.tagName}/${e.getAttribute('role')}`);
-          if (tag !== 'SPAN/img') f.push(`${id} is ${tag}, want a non-interactive SPAN/img @ ${vp.join('x')} t=${t.toFixed(2)}`);
+          if (tag !== 'BUTTON/null') f.push(`${id} is ${tag}, want a BUTTON that opens the shape @ ${vp.join('x')} t=${t.toFixed(2)}`);
           await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
           await settle(page);
           if (await page.locator('[data-testid="chord-popover"]').count()) {
             f.push(`tap on ${id} opened a chord editor @ ${vp.join('x')} t=${t.toFixed(2)}`);
             await page.locator('[data-testid="chord-popover"] button:has-text("Cancel")').click();
-          } else tapped++;
+          } else if (!(await page.locator('[data-testid="shape-sheet"]').count())) {
+            f.push(`tap on ${id} showed no shape @ ${vp.join('x')} t=${t.toFixed(2)}`);
+          } else {
+            const shown = await page.locator('[data-testid="shape-name"]').textContent();
+            const cell = (await el.textContent()).trim();
+            if (!shown || cell !== shown) f.push(`tap on ${id} (${cell}) showed ${shown} @ ${vp.join('x')} t=${t.toFixed(2)}`);
+            await page.locator('[data-testid="shape-close"]').click();
+            tapped++;
+          }
           await settle(page);
         }
-        if (await page.locator('[data-testid="player-harmony-track"] button').count()) f.push(`a button in the chord track while playing @ t=${t.toFixed(2)}`);
+        if (await page.locator('[data-testid="player-harmony-track"] button:not([data-shape-tap]:is([data-testid^="phone-slot-"], [data-testid="now-shape"]))').count()) f.push(`another button in the chord track while playing @ t=${t.toFixed(2)}`);
       }
       if (short < 20) f.push(`only ${short} half-beat buttons measured`);
       if (curShort < 4) f.push(`a half-beat chord was current only ${curShort} times`);
@@ -1111,228 +744,6 @@ test('F-8 / N5 phone chords @ 667x320: a resize makes the next render re-follow 
     await ctx.close();
   }
 });
-
-// Phase A (D6 + J5) and the review of #333 (B-1, H-4, M-3), on the three
-// demo songs' REAL chord data in the app's DEFAULT "Simple" view, every 0.37 s
-// of each song at 390x844 and 360x800:
-//   * Now >= 72px at >= 95% of positions, never < 28px, never overlapping Next;
-//   * Next >= 44px at every position at 390 (the share is logged at 360);
-//     on the last beat it grows (<= 64px) and never shrinks Now;
-//   * the countdown under Now at every position with a next chord ("N beats"
-//     >= 20px, 4 neutral segments), and the beat dots hidden beside it;
-//   * no empty band of 100px or more between the countdown and the bars
-//     unless Now is already at its largest step;
-//   * no button in the chord track.
-const DEMO_SLUGS = ['lucky-ticket', 'im-asking-you', 'offline'];
-function stageGeometry() {
-  const q = (s) => document.querySelector(s);
-  const cd = q('[data-testid="phone-countdown"]');
-  const above = cd ?? q('[data-testid="phone-beats"]') ?? q('[data-testid="playhead-now"]');
-  const line = q('[data-testid="phone-line-current"]');
-  const nn = q('[data-testid="phone-next-name"]');
-  const name = q('[data-testid="playhead-now-name"]');
-  const nx = q('[data-testid="phone-next"]');
-  const area = q('[data-testid="phone-chords"]');
-  return {
-    band: above && line ? line.getBoundingClientRect().top - above.getBoundingClientRect().bottom : 0,
-    nowW: name ? Math.max(...[...name.children].map((c) => c.getBoundingClientRect().width)) : 0,
-    nextW: nx ? nx.getBoundingClientRect().width : 0,
-    areaW: area ? area.getBoundingClientRect().width : 0,
-    nextPx: nn ? parseFloat(nn.style.fontSize) : null,
-    growPx: nn ? Number(nn.dataset.growPx) : null,
-    buttons: document.querySelectorAll('[data-testid="player-harmony-track"] button').length,
-  };
-}
-for (const mode of ['simple', 'detailed']) for (const vp of [[390, 844], [360, 800]]) for (const slug of DEMO_SLUGS) {
-  test(`phone chords @ ${vp[0]}x${vp[1]}: ${slug}, ${mode}${mode === 'simple' ? ' (default)' : ''}: Now >= 72 first, Next >= 44, countdown always, no empty band`, async () => {
-    const D = JSON.parse(readFileSync(join(WEB, 'test/fixtures/demo-chords', `${slug}.json`), 'utf8'));
-    const beat = 60 / D.bpm;
-    const grid = { beatSec: beat, anchorSec: D.sections[0].start_sec, measured: true };
-    const sections = D.sections.map((s) => ({ startSec: s.start_sec, endSec: s.end_sec, label: s.label }));
-    const payload = { key: null, provider: 'klangio', provider_version: 'demo', duration_sec: D.duration_sec, model_ms: 1, segments: D.segments.map((s) => ({ ...s, confidence: 1 })) };
-    const { ctx, page, errors } = await open(browser, built, vp, { pos: 1, grid, sections, payload, chordMode: mode });
-    try {
-      const f = [];
-      const nowPx = [];
-      let nexts = 0;
-      let next44 = 0;
-      let counted = 0;
-      for (let t = 1; t < D.duration_sec - 1; t += 0.37) {
-        await moveTo(page, t);
-        const m = await page.evaluate(measure);
-        const g = await page.evaluate(stageGeometry);
-        const ctxs = `${vp.join('x')} ${mode} t=${t.toFixed(2)}`;
-        if (!m.now) { f.push(`no Now @ ${ctxs}`); continue; }
-        nowPx.push(m.now.fontPx);
-        if (m.now.fontPx < 28) f.push(`Now ${m.now.fontPx}px < 28 @ ${ctxs}`);
-        if (m.now.overlap) f.push(`Now overlaps Next: ${m.now.overlap} @ ${ctxs}`);
-        if (!m.now.inX || m.now.clippedBy.length) f.push(`Now clipped @ ${ctxs}`);
-        // No empty band of >= 100px when that height could hold a bigger Now:
-        // the next ladder step (beside Next if it fits the width, else with
-        // Next on its own ~105px row) would have fitted in the band.
-        if (g.band >= 100 && m.now.fontPx < 120) {
-          const step = m.now.fontPx < 72 ? 72 : m.now.fontPx < 96 ? 96 : 120;
-          // x1.2: the stage sizes names for any phone font, not just this
-          // gate's Inter, so a step that would fit with under 20% headroom is
-          // not counted as missed.
-          const wBig = ((g.nowW * step) / m.now.fontPx) * 1.2;
-          const beside = wBig + g.nextW + 12 <= g.areaW;
-          const cost = (step - m.now.fontPx) * 1.05 + (beside ? 0 : 105);
-          if (wBig <= g.areaW && g.band >= cost + 10)
-            f.push(`empty band ${g.band.toFixed(0)}px with Now at ${m.now.fontPx}px; ${step}px (${beside ? 'beside Next' : 'Next below'}) needs ${cost.toFixed(0)}px @ ${ctxs}`);
-        }
-        if (g.buttons) f.push(`${g.buttons} button(s) in the chord track @ ${ctxs}`);
-        if (m.next) {
-          nexts++;
-          if (g.nextPx >= 44) next44++;
-          else if (vp[0] === 390) f.push(`Next ${g.nextPx}px < 44 @ ${ctxs}`);
-          const c = m.countdown;
-          if (!c || c.kind !== 'beats' || !(c.beatsLeft >= 1)) { f.push(`countdown ${JSON.stringify(c)} @ ${ctxs}`); continue; }
-          const n = c.beatsLeft;
-          if (c.text !== `${n} beat${n === 1 ? '' : 's'}` || c.textPx < 20) f.push(`countdown text "${c.text}" ${c.textPx}px @ ${ctxs}`);
-          if (c.segs !== 4 || c.lit !== (n <= 4 ? 5 - n : 0)) f.push(`countdown ${c.lit}/4 lit for ${n} beats @ ${ctxs}`);
-          if (m.dots.length) f.push(`beat dots beside the countdown @ ${ctxs}`);
-          // Next is 44px, or 32px where only that keeps Now >= 72 and the next
-          // line (allowed at 360, reported; never at 390). On the last beat
-          // it may grow, up to 64px.
-          if (n > 1 && g.nextPx !== 44 && !(g.nextPx === 32 && vp[0] === 360)) f.push(`Next ${g.nextPx}px with ${n} beat(s) left @ ${ctxs}`);
-          if (!(g.growPx >= 32 && g.growPx <= 64) || (vp[0] === 390 && g.growPx < 44)) f.push(`Next grow size ${g.growPx} @ ${ctxs}`);
-          if (n === 1 && g.nextPx !== g.growPx) f.push(`Next ${g.nextPx}px on the last beat (grow ${g.growPx}) @ ${ctxs}`);
-          counted++;
-        }
-      }
-      const under = nowPx.filter((p) => p < 72).length / nowPx.length;
-      if (under > 0.05) f.push(`Now < 72px at ${(under * 100).toFixed(1)}% of positions (min ${Math.min(...nowPx)}), want <= 5%`);
-      if (counted < 150) f.push(`only ${counted} countdowns checked`);
-      if (process.env.CHORD_GATE_LOG) console.log(`DEMO ${slug} ${mode} ${vp.join('x')}: Now<72 ${(under * 100).toFixed(1)}% min ${Math.min(...nowPx)} median ${nowPx.sort((a, b) => a - b)[nowPx.length >> 1]}; Next>=44 ${((next44 / nexts) * 100).toFixed(1)}% of ${nexts}`);
-      assert.deepEqual(errors, []);
-      fail(f);
-    } finally {
-      await ctx.close();
-    }
-  });
-}
-
-// Coordination (A1+A2+A3, 2026-11-21): with the section strip and the stem
-// pills on screen the chord STAGE (padding included) is ~460-516px tall. At a
-// 460px stage Now is >= 72px, the NEXT bar line shows (unless the song has no
-// more bars), and nothing is clipped. Below that (420px) it degrades: the next
-// line may go, Now is never clipped and never under 28px.
-for (const [stageH, full] of [[460, true], [420, false]]) for (const vp of [[390, 844], [360, 800]]) for (const mode of ['simple', 'detailed']) for (const slug of DEMO_SLUGS) {
-  test(`phone chords @ ${vp[0]}x${vp[1]}, stage ${stageH}px: ${slug}, ${mode}: ${full ? 'Now >= 72 AND the next line, nothing clipped' : 'next line may go, Now never clipped'}`, async () => {
-    const D = JSON.parse(readFileSync(join(WEB, 'test/fixtures/demo-chords', `${slug}.json`), 'utf8'));
-    const grid = { beatSec: 60 / D.bpm, anchorSec: D.sections[0].start_sec, measured: true };
-    const sections = D.sections.map((s) => ({ startSec: s.start_sec, endSec: s.end_sec, label: s.label }));
-    const payload = { key: null, provider: 'klangio', provider_version: 'demo', duration_sec: D.duration_sec, model_ms: 1, segments: D.segments.map((s) => ({ ...s, confidence: 1 })) };
-    const { ctx, page, errors } = await open(browser, built, vp, { pos: 1, grid, sections, payload, chordMode: mode, stageH });
-    try {
-      const f = [];
-      const got = await page.evaluate(() => Math.round(document.querySelector('[data-testid="player"] [class*="stage"]').getBoundingClientRect().height));
-      if (Math.abs(got - stageH) > 1) f.push(`stage is ${got}px, the case wants ${stageH}px`);
-      let noNext = 0;
-      let n = 0;
-      for (let t = 1; t < D.duration_sec - 1; t += full ? 0.37 : 0.74) {
-        await moveTo(page, t);
-        const m = await page.evaluate(measure);
-        const g = await page.evaluate(() => {
-          const area = document.querySelector('[data-testid="player-harmony-track"]').getBoundingClientRect();
-          const lines = [...document.querySelectorAll('[data-testid="phone-line-current"], [data-testid="phone-line-next"]')].map((l) => l.getBoundingClientRect());
-          const ends = [...document.querySelectorAll('[data-testid="phone-line-current"] [data-end-sec][data-cell]:not([data-run-index])')].map((c) => Number(c.dataset.endSec));
-          return { areaTop: area.top, areaBottom: area.bottom, lines: lines.map((r) => [r.top, r.bottom]), curEnd: ends.length ? Math.max(...ends) : 0, next: !!document.querySelector('[data-testid="phone-line-next"]') };
-        });
-        const ctxs = `${vp.join('x')} stage ${stageH} ${mode} t=${t.toFixed(2)}`;
-        n++;
-        if (!m.now) { f.push(`no Now @ ${ctxs}`); continue; }
-        if (!m.now.inX || m.now.clippedBy.length) f.push(`Now clipped (${m.now.clippedBy.join(',')}) @ ${ctxs}`);
-        if (m.now.overlap) f.push(`Now overlaps Next: ${m.now.overlap} @ ${ctxs}`);
-        if (m.now.fontPx < (full ? 72 : 28)) f.push(`Now ${m.now.fontPx}px @ ${ctxs}`);
-        for (const [top, bottom] of g.lines) if (top < g.areaTop - 0.5 || bottom > g.areaBottom + 0.5) f.push(`a bar line (${top.toFixed(0)}-${bottom.toFixed(0)}) is outside the chord area (${g.areaTop.toFixed(0)}-${g.areaBottom.toFixed(0)}) @ ${ctxs}`);
-        if (!g.next) {
-          noNext++;
-          // Allowed only on the song's last line: no chord starts after it.
-          if (full && D.segments.some((x) => x.label !== 'N' && x.start_sec >= g.curEnd + 0.05)) f.push(`no next line, but the song goes on after ${g.curEnd.toFixed(2)}s @ ${ctxs}`);
-        }
-      }
-      if (process.env.CHORD_GATE_LOG) console.log(`STAGE ${stageH} ${slug} ${mode} ${vp.join('x')}: ${n} positions, next line hidden at ${noNext}`);
-      assert.deepEqual(errors, []);
-      fail(f);
-    } finally {
-      await ctx.close();
-    }
-  });
-}
-
-// Review of #333 round 2 (B-1r) and Jon (18:35 PT: "hold until it's
-// perfect"): the four target phones, 390x844, 360x800 and the small 375x667 /
-// 390x664, with #331 on screen
-// (the stem pills, the 1-row section strip with its "+N more" cue, the
-// first-run "Tap to jump · hold to loop" line), no CSS override. Every 0.37 s
-// of each demo, both views: Now >= 72px at EVERY position, nothing clipped,
-// no overlap, no bar line outside the chord area. If the NEXT line cannot fit
-// with Now at 72 it is hidden, never the other way round.
-// Measured at the round-2 fix (1 point below): Next falls to 32px only where
-// 44px (not growing) cannot keep Now at 72 with the next line.
-const SMALL_NEXT44_FLOOR = Object.fromEntries(
-  ['390x844', '360x800', '375x667', '390x664'].flatMap((v) => ['simple', 'detailed'].flatMap((m) => DEMO_SLUGS.map((d) => [`${d} ${m} ${v}`, 0.99]))),
-);
-SMALL_NEXT44_FLOOR['lucky-ticket simple 390x664'] = 0.91;
-SMALL_NEXT44_FLOOR['offline simple 390x664'] = 0.93;
-for (const vp of [[390, 844], [360, 800], [375, 667], [390, 664]]) for (const mode of ['simple', 'detailed']) for (const slug of DEMO_SLUGS) {
-  test(`phone chords @ ${vp[0]}x${vp[1]} (pills, 1-row strip, first-run hint): ${slug}, ${mode}: Now >= 72 everywhere`, async () => {
-    const D = JSON.parse(readFileSync(join(WEB, 'test/fixtures/demo-chords', `${slug}.json`), 'utf8'));
-    const grid = { beatSec: 60 / D.bpm, anchorSec: D.sections[0].start_sec, measured: true };
-    const sections = D.sections.map((s) => ({ startSec: s.start_sec, endSec: s.end_sec, label: s.label }));
-    const payload = { key: null, provider: 'klangio', provider_version: 'demo', duration_sec: D.duration_sec, model_ms: 1, segments: D.segments.map((s) => ({ ...s, confidence: 1 })) };
-    const { ctx, page, errors } = await open(browser, built, vp, { pos: 1, grid, sections, payload, chordMode: mode });
-    try {
-      const f = [];
-      const setup = await page.evaluate(() => ({
-        pills: !!document.querySelector('[data-testid="part-pills"]'),
-        hint: !!document.querySelector('[data-testid="section-first-hint"]'),
-        area: Math.round(document.querySelector('[data-testid="player-harmony-track"]').getBoundingClientRect().height),
-        scroll: document.documentElement.scrollHeight - innerHeight,
-      }));
-      if (!setup.pills) f.push('the stem pills are not on screen: this case does not test the small-phone layout');
-      if (!setup.hint) f.push('the first-run hint is not on screen');
-      const now = [];
-      const small = [];
-      let nextHidden = 0;
-      let nexts = 0;
-      let next44 = 0;
-      for (let t = 1; t < D.duration_sec - 1; t += 0.37) {
-        await moveTo(page, t);
-        const m = await page.evaluate(measure);
-        const g = await page.evaluate(() => {
-          const area = document.querySelector('[data-testid="player-harmony-track"]').getBoundingClientRect();
-          const lines = [...document.querySelectorAll('[data-testid="phone-line-current"], [data-testid="phone-line-next"]')].map((l) => l.getBoundingClientRect());
-          return { top: area.top, bottom: area.bottom, lines: lines.map((r) => [r.top, r.bottom]), next: !!document.querySelector('[data-testid="phone-line-next"]') };
-        });
-        const ctxs = `${vp.join('x')} ${mode} t=${t.toFixed(2)}`;
-        if (!m.now) { f.push(`no Now @ ${ctxs}`); continue; }
-        now.push(m.now.fontPx);
-        if (m.now.fontPx < 72) small.push(`${t.toFixed(2)}s "${m.now.text}" ${m.now.fontPx}px${g.next ? ' WITH the next line' : ''}`);
-        if (m.now.fontPx < 72 && g.next) f.push(`Now ${m.now.fontPx}px while the NEXT line is shown @ ${ctxs}`);
-        if (!m.now.inX || m.now.clippedBy.length) f.push(`Now clipped @ ${ctxs}`);
-        if (m.now.overlap) f.push(`Now overlaps Next: ${m.now.overlap} @ ${ctxs}`);
-        for (const [top, bottom] of g.lines) if (top < g.top - 0.5 || bottom > g.bottom + 0.5) f.push(`a bar line is outside the chord area @ ${ctxs}`);
-        if (!g.next) nextHidden++;
-        const npx = await page.evaluate(() => parseFloat(document.querySelector('[data-testid="phone-next-name"]')?.style.fontSize || 'NaN'));
-        if (Number.isFinite(npx)) { nexts++; if (npx >= 44) next44++; }
-      }
-      // Next keeps 44px (not growing) before it drops to 32px: the share is
-      // floored at what the ladder reaches today (SMALL_NEXT44_FLOOR).
-      const share = next44 / Math.max(1, nexts);
-      const floor = SMALL_NEXT44_FLOOR[`${slug} ${mode} ${vp.join('x')}`];
-      if (floor !== undefined && share < floor) f.push(`Next >= 44px at ${(share * 100).toFixed(1)}% of positions, floor ${(floor * 100).toFixed(0)}%`);
-      if (small.length) f.push(`Now < 72px at ${small.length}/${now.length} positions (min ${Math.min(...now)}): ${small.slice(0, 6).join('; ')}`);
-      if (process.env.CHORD_GATE_LOG) console.log(`SMALL ${slug} ${mode} ${vp.join('x')}: chord area ${setup.area}px, page scroll ${setup.scroll}px; Now>=72 ${(((now.length - small.length) / now.length) * 100).toFixed(1)}% min ${Math.min(...now)}; next line hidden at ${nextHidden}/${now.length}; Next>=44 ${(share * 100).toFixed(1)}%`);
-      assert.deepEqual(errors, []);
-      fail(f);
-    } finally {
-      await ctx.close();
-    }
-  });
-}
 
 // Review of #333 round 2 (S08): a squeezed bar line never clips a name.
 // Dense bars (long slash chords, three to a bar) on short narrow phones: every

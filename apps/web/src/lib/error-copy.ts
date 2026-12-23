@@ -83,8 +83,8 @@ export const ERROR_COPY: Record<string, { headline: string; action: string }> = 
   },
   CREDIT_BALANCE_INSUFFICIENT: {
     headline: "You're out of credits.",
-    // #453 item 3 / D1: thrown only for a signed-in non-subscriber upload; Pro and Studio
-    // uploads run on the plan's quota instead (entitlements.ts 'start_job_upload').
+    // Since JON 30B-UPLOADS (2026-12-23) no route answers with this: an upload with no monthly
+    // song and no credit is refused as FREE_MONTHLY_QUOTA_EXHAUSTED. Kept with the credit code.
     action: 'Buy a credit pack or pick a plan to upload more songs.',
   },
   FREE_MONTHLY_QUOTA_EXHAUSTED: {
@@ -175,13 +175,13 @@ export const ANON_UPLOAD_DAILY_MSG =
 export const SERVICE_NOT_IN_PLAN_MSG =
   "YouTube links aren't switched on for your plan yet. Upload the audio file instead, or try again later.";
 
-/** Internal detail (never shown) marking a free credit holder who has spent the
- *  free monthly allowance on YouTube links. Credits fund uploads only (013
+/** Internal detail (never shown) marking a free credit holder who pastes a link
+ *  with the free monthly allowance used up. Credits fund uploads only (013
  *  trigger), and Jon capped links at the free allowance (2026-11-16, "Cap at
  *  5/month"), so the copy points them at the thing their credits do buy. */
 export const LINK_CAP_CREDITS_DETAIL = 'link cap reached, credits held';
 export const LINK_CAP_CREDITS_MSG =
-  "You've used this month's free YouTube links. Your credits still work: upload the audio file instead.";
+  "You've used all your free songs this month. Your credits still work: upload the audio file instead.";
 
 /** The sentence a user sees for an entitlement refusal. Never the thrown message: that can be a bare code or database text. */
 export function entitlementMessage(code: string, detail?: string): string {
@@ -230,11 +230,12 @@ export const FAILED_JOB_FALLBACK = "We couldn't finish this song. Try another fi
  * the record that it is true for this job, so the job page may repeat it, and never adds it
  * on its own.
  */
+export const UPLOAD_ADDED_SENTENCE = 'We added a free upload to your account.';
 export const USAGE_RETURNED_SENTENCES: readonly string[] = [
   "This didn't count toward your monthly songs.",
   "This didn't use one of your trial songs.",
   // Follows one of the two above, for a link YouTube blocked (job_failure.py LINK GIVE-BACK).
-  'We added a free upload to your account.',
+  UPLOAD_ADDED_SENTENCE,
 ];
 
 /**
@@ -293,15 +294,23 @@ export const UPLOAD_FILE_INSTEAD_LABEL = 'Upload the file instead';
 export const TRY_ANOTHER_LINK_LABEL = 'Try another link';
 export const GO_TO_SONGS_LABEL = 'Go to your songs';
 export const UPLOAD_USES_PLAN_MSG = 'An upload counts as 1 of your monthly songs.';
-export const UPLOAD_NO_CREDITS_MSG = 'Uploading the file costs 1 credit, and you have none.';
-export const SEE_CREDITS_AND_PRO_LABEL = 'See credits and Pro';
+/** After "We added a free upload", on Free: the month is spent first, then that upload. */
+export const UPLOAD_USES_PLAN_FIRST_MSG = `${UPLOAD_USES_PLAN_MSG} The free upload is 1 credit, for when those run out.`;
 export const SEE_PRO_LABEL = 'See Pro';
-export function uploadUsesCreditMessage(credits: number): string {
+/** `freeUploadAdded`: the message above just said "free upload", so say that it is a credit. */
+export function uploadUsesCreditMessage(credits: number, freeUploadAdded = false): string {
+  if (freeUploadAdded) return `A free upload is 1 credit. You have ${credits}.`;
   return credits === 1 ? 'An upload uses your 1 credit.' : `An upload uses 1 of your ${credits} credits.`;
 }
 /** `timeZone` is for tests; the page uses the browser's own, as the Account page does. */
 export function songsUsedUpMessage(resetsAt: string | null, timeZone?: string): string {
-  const head = "You've used all your songs for this month.";
+  return withResetDay("You've used all your songs for this month.", resetsAt, timeZone);
+}
+/** Only trial songs are left: they start a link, so the box offers one, but never an upload. */
+export function trialLinksOnlyMessage(resetsAt: string | null, timeZone?: string): string {
+  return withResetDay("Your trial songs work for links, not uploads. You've used all your monthly songs.", resetsAt, timeZone);
+}
+function withResetDay(head: string, resetsAt: string | null, timeZone?: string): string {
   const t = resetsAt ? new Date(resetsAt) : null;
   if (!t || Number.isNaN(t.getTime())) return head;
   const day = new Intl.DateTimeFormat('en-CA', { timeZone, month: 'long', day: 'numeric' }).format(t);

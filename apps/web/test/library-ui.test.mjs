@@ -35,6 +35,7 @@ const NOW = Date.now();
 const D = 24 * 3600e3;
 const iso = (ms) => new Date(ms).toISOString();
 const LINK = '22222222-0000-4000-8000-0000000000e1';
+const LINK2 = '22222222-0000-4000-8000-0000000000e3';
 const UPLOAD = '22222222-0000-4000-8000-0000000000e2';
 const LIVE = 'aaaaaaaa-0000-4000-8000-000000000001';
 const NEWJOB = 'bbbbbbbb-0000-4000-8000-000000000009';
@@ -137,6 +138,105 @@ test('AC 5 (UI): a refused Re-make (at quota) shows the route\'s message on the 
       f.restore();
     }
   });
+});
+
+/** The page with a second expired link song; each Re-make answers only when `answer(i, status, body)` is called. */
+async function withHeldRemakes(run) {
+  await withDom(async (dom) => {
+    const two = { ...LIBRARY, entries: [...LIBRARY.entries, { ...LIBRARY.entries[0], entry_id: LINK2, title: 'Second song' }] };
+    const f = stubFetch(() => [200, two]);
+    const stubbed = globalThis.fetch;
+    const held = [];
+    globalThis.fetch = (url, init) =>
+      String(url) === '/api/library/remake' ? new Promise((r) => held.push(r)) : stubbed(url, init);
+    const nav = stubAssign(dom);
+    const button = (id) => entryRow(dom, id).querySelector('[data-testid="library-remake"]');
+    // The test page never navigates by itself: a link tap is only seen, as the browser would before it leaves.
+    dom.window.document.addEventListener('click', (e) => e.preventDefault());
+    try {
+      await mountPage(dom);
+      await run({
+        dom, nav, held, button,
+        tap: (el, init = {}) => dom.act(() => el.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true, cancelable: true, ...init }))),
+        pageshow: (persisted) => dom.act(() => {
+          const e = new dom.window.Event('pageshow');
+          Object.defineProperty(e, 'persisted', { value: persisted });
+          dom.window.dispatchEvent(e);
+        }),
+        answer: (i, status, body) => dom.act(async () => {
+          held[i]({ ok: status < 300, status, json: async () => body });
+          await new Promise((r) => setTimeout(r, 0));
+        }),
+      });
+    } finally {
+      nav.restore();
+      f.restore();
+    }
+  });
+}
+
+test('#1039 H33: Re-make, then another song opened before the answer: the answer opens nothing and nothing stays busy', async () => {
+  await withHeldRemakes(async ({ dom, nav, button, tap, answer }) => {
+    await tap(button(LINK));
+    assert.equal(button(LINK2).disabled, true, 'one Re-make at a time');
+    await tap(dom.find(`a[href="/jobs/${LIVE}"]`));
+    assert.equal(button(LINK2).disabled, false);
+    assert.equal(button(LINK).getAttribute('aria-busy'), null);
+    await answer(0, 201, { id: NEWJOB });
+    assert.deepEqual(nav.went, [], 'the first song does not take over from the one just opened');
+  });
+});
+
+test('#1039 H33: Re-make, then a way out that is not a song (set lists, a demo set): the answer opens nothing', async () => {
+  for (const out of ['[data-testid="history-sets-link"]', 'button[data-demo-set]']) {
+    await withHeldRemakes(async ({ dom, nav, button, tap, answer }) => {
+      await tap(button(LINK));
+      await tap(dom.find(out));
+      assert.equal(button(LINK).getAttribute('aria-busy'), null, out);
+      await answer(0, 201, { id: NEWJOB });
+      assert.deepEqual(nav.went.filter((u) => u === `/jobs/${NEWJOB}`), [], out);
+    });
+  }
+});
+
+test('#1039 H33: a song opened in a new tab or window leaves the Re-make on this page alone', async () => {
+  for (const key of ['ctrlKey', 'metaKey', 'shiftKey', 'altKey']) {
+    await withHeldRemakes(async ({ dom, nav, button, tap, answer }) => {
+      await tap(button(LINK));
+      await tap(dom.find(`a[href="/jobs/${LIVE}"]`), { [key]: true });
+      assert.equal(button(LINK).getAttribute('aria-busy'), 'true', key);
+      await answer(0, 201, { id: NEWJOB });
+      assert.deepEqual(nav.went, [`/jobs/${NEWJOB}`], key);
+    });
+  }
+});
+
+test('#1039 H33: Back to the library after a Re-make (bfcache): the other song starts clean and opens itself', async () => {
+  await withHeldRemakes(async ({ nav, button, tap, pageshow, answer }) => {
+    await tap(button(LINK));
+    await answer(0, 201, { id: NEWJOB });
+    await pageshow(false);
+    assert.equal(button(LINK2).disabled, true, 'an ordinary load is not a way back');
+    await pageshow(true);
+    assert.equal(button(LINK2).disabled, false);
+    await tap(button(LINK2));
+    await answer(1, 201, { id: 'second-job' });
+    assert.deepEqual(nav.went, [`/jobs/${NEWJOB}`, '/jobs/second-job']);
+  });
+});
+
+test('#1039 H33: Back with a Re-make still in flight: its late answer opens nothing, shows no error, and leaves the next one busy', async () => {
+  for (const [status, body] of [[201, { id: NEWJOB }], [402, { message: 'No songs left.' }]]) {
+    await withHeldRemakes(async ({ dom, nav, button, tap, pageshow, answer }) => {
+      await tap(button(LINK));
+      await pageshow(true);
+      await tap(button(LINK2));
+      await answer(0, status, body);
+      assert.deepEqual(nav.went, []);
+      assert.equal(dom.find('[data-testid="library-remake-error"]') === null, true);
+      assert.equal(button(LINK2).getAttribute('aria-busy'), 'true', 'the second song is still being made');
+    });
+  }
 });
 
 test('Q3: an expired upload offers "Upload again" (home), never Re-make', async () => {
@@ -360,7 +460,7 @@ function watchNotes(dom) {
   const sample = () => {
     const n = doc.querySelector('[data-testid="history-retention-note"]');
     if (n && !seen.notes.includes(n.textContent)) seen.notes.push(n.textContent);
-    const li = doc.querySelector('main ul > li');
+    const li = doc.querySelector('main ul:not([data-demo-sets]) > li');
     const main = doc.querySelector('main');
     if (li && main) {
       const kids = [...main.children];
@@ -398,7 +498,7 @@ async function mountHeld(dom, { ent, slow }) {
   w.sample();
   const note = () => dom.find('[data-testid="history-retention-note"]');
   const pendingNote = note();
-  const pendingRows = dom.findAll('main ul > li').length;
+  const pendingRows = dom.findAll('main ul:not([data-demo-sets]) > li').length;
   await dom.act(async () => { release(); await held.catch(() => {}); });
   await dom.act(() => new Promise((r) => setTimeout(r, 0)));
   await dom.act();
@@ -521,7 +621,7 @@ test('PR-20 R2: the plan read never answers: no note until 8 s, then the Free no
     try {
       const r = await mountBounded(dom, clock);
       try {
-        assert.equal(dom.findAll('main ul > li').length, 3, 'the rows are not held for the plan read');
+        assert.equal(dom.findAll('main ul:not([data-demo-sets]) > li').length, 3, 'the rows are not held for the plan read');
         assert.deepEqual(clock.pending(), [PLAN_BOUND_MS], 'one bound, of 8 s');
         await r.tick(PLAN_BOUND_MS - 1);
         assert.equal(r.note(), null, 'no note before the bound');

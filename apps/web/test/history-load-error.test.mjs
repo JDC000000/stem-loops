@@ -50,7 +50,8 @@ async function mountPage(dom, Page) {
   await dom.act();
 }
 const text = (dom) => dom.window.document.body.textContent;
-const status = (dom) => dom.find('[role="status"]');
+// Not the demo sets' own line for screen readers (demo-sets.test.mjs), which is always there.
+const status = (dom) => dom.find('[role="status"]:not([data-testid="demo-sets-status"])');
 const retry = (dom) => dom.find('[data-testid="history-retry"]');
 const startLink = (dom) => dom.findAll('a').find((a) => /Start a new song/.test(a.textContent)) ?? null;
 

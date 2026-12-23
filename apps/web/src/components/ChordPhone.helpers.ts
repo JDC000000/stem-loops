@@ -162,7 +162,7 @@ export interface PhoneSection {
 
 /** Valid, sorted, non-overlapping, named sections. */
 export function phoneSections(
-  regions: readonly { readonly startSec: number; readonly endSec: number; readonly label?: string; readonly confidence?: number }[] | null | undefined,
+  regions: readonly { readonly startSec: number; readonly endSec: number; readonly label?: string; readonly name?: string; readonly confidence?: number; readonly detected?: boolean }[] | null | undefined,
   durSec: number,
 ): PhoneSection[] {
   if (!Array.isArray(regions)) return [];
@@ -170,16 +170,17 @@ export function phoneSections(
     .filter((r) => r && Number.isFinite(r.startSec) && Number.isFinite(r.endSec) && r.endSec > r.startSec && r.startSec >= 0 && r.startSec < durSec)
     .slice()
     .sort((a, b) => a.startSec - b.startSec);
-  const out: { startSec: number; endSec: number; label?: string; confidence?: number }[] = [];
+  const out: { startSec: number; endSec: number; label?: string; name?: string; confidence?: number; detected?: boolean }[] = [];
   for (const r of ok) {
     const prev = out[out.length - 1];
     if (prev && r.startSec < prev.endSec - 1e-6) continue; // overlap: keep the first
-    out.push({ startSec: r.startSec, endSec: Math.min(r.endSec, durSec), label: r.label, confidence: r.confidence });
+    out.push({ startSec: r.startSec, endSec: Math.min(r.endSec, durSec), label: r.label, name: r.name, confidence: r.confidence, detected: r.detected });
   }
   // D2 (Jon 2026-11-21): "Part N" by position, matching the section strip; the
   // worker's label only where it is sure of it (D16 phase B), numbered when it repeats (#886, sectionNames).
+  // The player hands in the names its strip shows (`name`), so a corrected part reads the same here.
   const names = sectionNames(out);
-  return out.map((r, i) => ({ startSec: r.startSec, endSec: r.endSec, name: names[i] }));
+  return out.map((r, i) => ({ startSec: r.startSec, endSec: r.endSec, name: r.name ?? names[i] }));
 }
 
 // ---------------------------------------------------------------------------
@@ -420,7 +421,7 @@ function sequenceModel(
 export function buildPhoneModel(
   runs: readonly Pick<OverlayRun, 'startSec' | 'endSec' | 'kind'>[],
   grid: BeatGrid | null,
-  regions: readonly { readonly startSec: number; readonly endSec: number; readonly label?: string; readonly confidence?: number }[] | null | undefined,
+  regions: readonly { readonly startSec: number; readonly endSec: number; readonly label?: string; readonly name?: string; readonly confidence?: number; readonly detected?: boolean }[] | null | undefined,
   durSec: number,
 ): PhoneModel {
   const sections = phoneSections(regions, durSec);

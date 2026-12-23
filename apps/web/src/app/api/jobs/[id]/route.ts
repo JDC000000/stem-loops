@@ -6,8 +6,10 @@ import { JOB_RETAINED_UNTIL_SQL, presignTtlSec } from '@/lib/retention';
 import { mayActOnJob, mayReadJob } from '@/lib/job-access';
 import { demoReadAllowed, DEMO_RATE_LIMIT_MSG } from '@/lib/demo-rate';
 import { autoRetryWaitSec, inputTrimFromEvents } from '@/lib/input-trim';
+import { songPartsFromEvents } from '@/lib/song-parts';
 import { clientIpHashOf } from '@/lib/client-ip';
 import { admitJobRead, jobReadRetryAfterSec } from '@/lib/read-rate-limit';
+import { scheduleJobReadEmails } from '@/lib/emails/lifecycle';
 // OWNERSHIP: a job with a user_id is readable only by that user; an anonymous job
 // (user_id NULL) is readable by anyone holding its id; a DEMO song (is_demo, Slice 2a,
 // DB-12a) is readable by everyone, signed out included, and its reads are rate-limited
@@ -87,10 +89,16 @@ export async function GET(request: NextRequest, props: { params: Promise<{ id: s
     if (publicDemoView) {
       for (const field of DEMO_OWNER_ONLY_JOB_FIELDS) delete (job as Record<string, unknown>)[field];
     }
+    // Lifecycle emails (lib/emails/lifecycle.ts; dormant until LIFECYCLE_EMAILS_LIVE): an owned,
+    // non-demo job reaches this line only for its owner (mayReadJob above), so ownerId is the
+    // reader. Runs after the response; never throws.
+    if (ownerId && job.is_demo !== true) {
+      scheduleJobReadEmails({ id: String(job.id), status: String(job.status), is_demo: job.is_demo }, ownerId);
+    }
     const urlTtlSec = presignTtlSec(job.expires_at);
 
-    // `detail` is read ONLY to find the input trim and the automatic-retry wait
-    // (lib/input-trim.ts) and is then dropped from every event: on other events it carries
+    // `detail` is read ONLY to find the input trim, the automatic-retry wait
+    // (lib/input-trim.ts) and the detected song parts (lib/song-parts.ts), and is then dropped from every event: on other events it carries
     // `cost_usd`, which never goes to a browser.
     const eventsRes = await db.query(
       `SELECT id, job_id, stage, phase, pct, duration_ms, detail, created_at
@@ -99,6 +107,7 @@ export async function GET(request: NextRequest, props: { params: Promise<{ id: s
     );
     const trim = inputTrimFromEvents(eventsRes.rows);
     const autoRetryInSec = autoRetryWaitSec(job.status, eventsRes.rows, Date.now());
+    const songParts = songPartsFromEvents(eventsRes.rows);
     const events = eventsRes.rows.map((e: Record<string, unknown>) => {
       const rest = { ...e };
       delete rest.detail;
@@ -148,12 +157,37 @@ export async function GET(request: NextRequest, props: { params: Promise<{ id: s
       })
     );
 
+    // The owner's saved part names (migration 053; written by ./part-fixes). NULL means "this
+    // reader's names stay on the device": a demo song, an anonymous job, a job with no parts yet,
+    // or 053 not applied yet (42P01). Names are an extra, so a failed read never takes the song down
+    // with it: it is reported, and 'unavailable' tells the player to keep changes for the account. An owned, non-demo job got past mayReadJob above only
+    // for its owner, so `ownerId` IS the caller here; the query is still scoped to it.
+    let partFixes: Record<string, unknown>[] | 'unavailable' | null = null;
+    if (typeof ownerId === 'string' && job.is_demo !== true && job.status === 'done') {
+      try {
+        const res = await db.query(
+          `SELECT start_ms, name, updated_at FROM public.song_part_fixes
+            WHERE job_id = $1 AND user_id = $2 ORDER BY start_ms`,
+          [params.id, ownerId]
+        );
+        partFixes = res.rows;
+      } catch (err) {
+        if ((err as { code?: string } | null)?.code !== '42P01') {
+          partFixes = 'unavailable';
+          Sentry.captureException(err);
+          console.error('part_fixes read failed:', err instanceof Error ? err.message : 'unknown');
+        }
+      }
+    }
+
     return NextResponse.json(
       {
         ...job,
         input_trim_used_sec: trim?.usedSec ?? null,
         input_trim_source_sec: trim?.sourceSec ?? null,
         auto_retry_in_sec: autoRetryInSec,
+        song_parts: songParts,
+        part_fixes: partFixes,
         events,
         loops,
       },

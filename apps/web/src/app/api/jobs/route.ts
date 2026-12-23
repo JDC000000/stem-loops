@@ -21,7 +21,6 @@ import {
   getEntitlementSnapshot,
   enforceEntitlement,
   EntitlementError,
-  billingEnforced,
   FREE_QUOTA_EXHAUSTED_MESSAGE,
 } from '@/lib/billing/entitlements';
 import { consumeTrialInTx } from '@/lib/trial';
@@ -188,7 +187,7 @@ export async function POST(request: NextRequest) {
 
       // Burst limit (3 starts / 60 s per account; records the attempt). #895 item 2: it runs
       // BEFORE the jobId lookup below, so that lookup is never an unthrottled read, and so also
-      // before the entitlement gate (it used to run after it: a start refused there for credits
+      // before the entitlement gate (it used to run after it: a start refused there
       // now counts as an attempt too).
       // A retry of a committed job is therefore throttled like any start: it gets this 429 with
       // Retry-After, the client keeps its jobId (only UPLOAD_INVALID drops it), and the next try
@@ -212,7 +211,7 @@ export async function POST(request: NextRequest) {
       // #645 / #640: a retry of a job that already committed (the client lost the first
       // response and sent the same jobId again) is answered from the row BEFORE the entitlement,
       // quota and admission checks, none of which this request should be counted against: the
-      // job was admitted and charged once, and a caller now at a cap (or out of credits because
+      // job was admitted and charged once, and a caller now at a cap (or out of songs because
       // of that very job) must still get it back.
       // #895 item 2: only the caller's OWN row is answered here. Any other row (someone else's,
       // or one with no user_id) falls through to the gates exactly like an unknown id, so a
@@ -229,35 +228,21 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ id: jobId, status: priorRow.status }, { status: 200 });
       }
 
-      // §1.2a: upload is NOT the trial path — it's credits/paid. For authed
-      // users enforce the upload entitlement (Pro/Studio quota, or credits
-      // for free-tier) BEFORE spending Replicate budget.
-      let chargeCredit = false;
+      // §1.2a: upload is NOT the trial path. Enforce the upload entitlement (the plan's monthly
+      // songs, or on Free a held credit) BEFORE spending Replicate budget.
       let allowanceQuota = 0;
       let freeAllowance = false;
       try {
         const { snapshot: entSnap } = await enforceEntitlement('start_job_upload', user.user_id);
         allowanceQuota = entSnap.jobs_quota;
-        // Pro/Studio are unlimited (quota-metered); everyone else who got
-        // past the gate is on the credit path and is charged below.
-        //
-        // With billing NOT enforced, a free user who got past the gate did so
-        // on the monthly-quota path (entitlements.ts) unless they actually
-        // hold credits — charging a credit they do not have would throw
-        // CREDIT_BALANCE_INSUFFICIENT inside the tx and roll the job back,
-        // re-creating the very defect the gate change removes. When
-        // BILLING_ENFORCED=true the `||` short-circuits and this is
-        // character-for-character the old predicate.
-        chargeCredit =
-          entSnap.plan_code !== 'pro' &&
-          entSnap.plan_code !== 'studio' &&
-          (billingEnforced() || entSnap.credits_remaining > 0);
-        // F2: a non-subscriber job NOT charged a credit is funded by the free
-        // monthly allowance, and its cap is enforced where the counter is
-        // written (below), not only by the 30 s-cached gates above.
+        // Free: what this job spends is decided in the tx below, not from this 30 s-cached snapshot.
         freeAllowance = entSnap.plan_code !== 'pro' && entSnap.plan_code !== 'studio';
       } catch (err) {
         if (err instanceof EntitlementError) {
+          // The same refusal a link gets, reset date included.
+          if (err.code === 'FREE_MONTHLY_QUOTA_EXHAUSTED') {
+            return NextResponse.json(quotaRefusalBody(err.resetsAt ?? '', false, entitlementMessage), { status: 402 });
+          }
           return NextResponse.json(
             { error_code: err.code, message: entitlementMessage(err.code, err.message) },
             { status: err.status },
@@ -308,11 +293,6 @@ export async function POST(request: NextRequest) {
                RATE_WINDOW_MS, RATE_LIMIT, user.user_id],
             );
             if (r.rowCount) {
-              // B1/M3: charge the credit in the SAME tx, AFTER the jobs row
-              // exists (check_credit_decrement trigger looks it up). DB-level
-              // advisory lock + conditional INSERT — not the 30 s cache.
-              // Throws CREDIT_BALANCE_INSUFFICIENT -> tx rolls back the job.
-              //
               // ── Period bookkeeping, then metering. Two concerns, two calls.
               //
               // rollPeriodIfStale() runs on EVERY authed upload, whatever
@@ -324,11 +304,8 @@ export async function POST(request: NextRequest) {
               // spent allowance is a refusal no later request can clear.
               await rollPeriodIfStale(client, user.user_id);
               //
-              // One job, one debit. A credit-funded job is metered by the
-              // credit ledger and must NOT also spend a unit of the monthly
-              // allowance: checkMonthlyQuota() waives the quota while credits
-              // remain (review M1), so the extra unit was invisible until the
-              // credits ran out and the allowance they never touched was gone.
+              // One job, one debit: a Free upload spends a monthly song, or a credit once the
+              // month is used up (JON 30B-UPLOADS), never both.
               // Scope note: "one job, one debit" is enforced here, on the
               // authed UPLOAD branch. On the link branch below, a non-trial
               // job is one allowance unit (free) or one bumpJobsUsed (paid);
@@ -341,48 +318,27 @@ export async function POST(request: NextRequest) {
               // upload records nothing here: the worker's REFUND_SQL returns its credit.
               // A #645 retry of a committed jobId is answered before this tx, and job_id is the
               // debit's primary key (ON CONFLICT DO NOTHING), so one job never has two debits.
-              if (chargeCredit) {
-                try {
-                  await consumeCreditInTx(client, user.user_id, jobId);
-                } catch (err) {
-                  // chargeCredit came from a snapshot that may be up to 30 s
-                  // old. With billing NOT enforced, an account whose last
-                  // credit went to a concurrent request (or to its previous
-                  // upload inside the cache TTL) still has its monthly
-                  // allowance, and no credit can be bought — refusing here is
-                  // the very defect the predicate above exists to prevent.
-                  // Fall back to the allowance, capped under the quota lock
-                  // (the gates waived the quota because of the credit, so the
-                  // cap MUST be checked here). Billing enforced: unchanged.
-                  if (
-                    billingEnforced() ||
-                    !(err instanceof EntitlementError) ||
-                    err.code !== 'CREDIT_BALANCE_INSUFFICIENT'
-                  ) {
-                    throw err;
-                  }
-                  if (!(await bumpJobsUsedWithinQuota(client, user.user_id, allowanceQuota))) {
-                    throw new EntitlementError('FREE_MONTHLY_QUOTA_EXHAUSTED', FREE_QUOTA_EXHAUSTED_MESSAGE);
-                  }
-                  // #643: no credit was spent (the INSERT above returned no row), a unit was.
+              if (freeAllowance) {
+                // Capped HERE, under the quota lock: the gates above read a snapshot cached for
+                // up to 30 s, so every request inside that window passes them (F2).
+                if (await bumpJobsUsedWithinQuota(client, user.user_id, allowanceQuota)) {
+                  // #643: record the unit so an our-fault failure gives the monthly song back.
                   noteAllowanceDebitRecorded(
                     await recordAllowanceDebit(client, user.user_id, jobId, { trialSong: false }),
                   );
+                } else {
+                  // The month is used up. A held credit pays: a conditional INSERT under its own
+                  // lock, after the jobs row exists (check_credit_decrement looks it up).
+                  try {
+                    await consumeCreditInTx(client, user.user_id, jobId);
+                  } catch (err) {
+                    // No credit either: the refusal is about the month. Throwing rolls the job back.
+                    if (err instanceof EntitlementError && err.code === 'CREDIT_BALANCE_INSUFFICIENT') {
+                      throw new EntitlementError('FREE_MONTHLY_QUOTA_EXHAUSTED', FREE_QUOTA_EXHAUSTED_MESSAGE);
+                    }
+                    throw err;
+                  }
                 }
-              } else if (freeAllowance) {
-                // F2 (#236 review defect 5): a free, quota-funded upload. The
-                // gates above read a snapshot cached for up to 30 s, so every
-                // request inside that window sees the same jobs_used and passes
-                // (4/5 + three uploads landed on 7/5). The cap is therefore
-                // checked HERE, under the quota lock in the jobs-insert tx;
-                // refusing throws, the tx rolls back, and no job row exists.
-                if (!(await bumpJobsUsedWithinQuota(client, user.user_id, allowanceQuota))) {
-                  throw new EntitlementError('FREE_MONTHLY_QUOTA_EXHAUSTED', FREE_QUOTA_EXHAUSTED_MESSAGE);
-                }
-                // #643: record the unit so an our-fault failure gives the monthly song back.
-                noteAllowanceDebitRecorded(
-                  await recordAllowanceDebit(client, user.user_id, jobId, { trialSong: false }),
-                );
               } else {
                 // Pro / Studio: metered as before (out of scope for F2), uncapped in the tx.
                 await bumpJobsUsed(client, user.user_id);
@@ -397,7 +353,7 @@ export async function POST(request: NextRequest) {
             return r;
           });
       } catch (err) {
-        // Lost the race for the last credit (M3): tx already rolled back.
+        // Lost the race for the last monthly song or credit: tx already rolled back.
         if (err instanceof EntitlementError) {
           return NextResponse.json(
             { error_code: err.code, message: entitlementMessage(err.code, err.message) },

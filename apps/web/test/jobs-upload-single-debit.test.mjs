@@ -51,6 +51,9 @@
 // to error the test out: the route's contract is to answer with a status, so a
 // mutant that makes it explode has to fail an assertion here.
 //
+// JON 30B-UPLOADS (2026-12-23): on Free the ORDER is now the month's songs first, then a held
+// credit, on both sides of BILLING_ENFORCED. The credit cases below therefore start at the quota.
+//
 // Quotas below are the values PR #210 (migration 034) sets: free 5, pro 50,
 // studio 150. They are fixture data here, not read from the migration.
 
@@ -460,34 +463,36 @@ afterEach(() => {
 // ---------------------------------------------------------------------------
 // 1. A credit-funded job debits exactly one thing: the credit.
 // ---------------------------------------------------------------------------
-test('credit-funded job: one credit spent, monthly quota untouched', async () => {
-  seed({ plan: 'free', credits: 3, jobsUsed: 0 });
-  const [r] = await run(1);
-  assert.equal(r.status, 201);
-  assert.deepEqual(ledger(), { credits: 2, jobs_used: 0, jobs: 1 });
-});
+for (const billing of [false, true]) {
+  const sw = `billing ${billing ? 'on' : 'off'}`;
+  test(`credit-funded job (month used up), ${sw}: one credit spent, monthly quota untouched`, async () => {
+    seed({ plan: 'free', credits: 3, jobsUsed: 5, billing });
+    const [r] = await run(1);
+    assert.equal(r.status, 201);
+    assert.deepEqual(ledger(), { credits: 2, jobs_used: 5, jobs: 1 });
+  });
 
-test('credit-funded job, billing enforced: one credit spent, quota untouched', async () => {
-  seed({ plan: 'free', credits: 3, jobsUsed: 0, billing: true });
-  const [r] = await run(1);
-  assert.equal(r.status, 201);
-  assert.deepEqual(ledger(), { credits: 2, jobs_used: 0, jobs: 1 });
-});
+  test(`a credit holder with songs left, ${sw}: one monthly song spent, no credit`, async () => {
+    seed({ plan: 'free', credits: 3, jobsUsed: 0, billing });
+    const [r] = await run(1);
+    assert.equal(r.status, 201);
+    assert.deepEqual(ledger(), { credits: 3, jobs_used: 1, jobs: 1 });
+    assert.deepEqual(f().consumption, []);
+  });
+}
 
-test('credit-funded job with no entitlements row yet creates no quota row', async () => {
+test('a credit holder with no entitlements row yet: the row is seeded at 1, the credit is kept', async () => {
   seed({ plan: 'free', credits: 1, jobsUsed: null });
   const [r] = await run(1);
   assert.equal(r.status, 201);
-  assert.deepEqual(Object.keys(f().ents), [], 'a credit job must not seed a quota counter');
-  assert.deepEqual(f().rolls, [], 'there is no period to roll for a user with no row');
-  assert.deepEqual(ledger(), { credits: 0, jobs_used: 0, jobs: 1 });
+  assert.deepEqual(ledger(), { credits: 1, jobs_used: 1, jobs: 1 });
 });
 
 // ---------------------------------------------------------------------------
 // 2. A quota-funded job debits exactly one thing: the quota unit.
 // ---------------------------------------------------------------------------
-test('quota-funded free job (billing off, 0 credits): one quota unit, no credit', async () => {
-  seed({ plan: 'free', credits: 0, jobsUsed: 0 });
+for (const billing of [false, true]) test(`quota-funded free job (billing ${billing ? 'on' : 'off'}, 0 credits): one quota unit, no credit`, async () => {
+  seed({ plan: 'free', credits: 0, jobsUsed: 0, billing });
   const [r] = await run(1);
   assert.equal(r.status, 201);
   assert.deepEqual(ledger(), { credits: 0, jobs_used: 1, jobs: 1 });
@@ -495,8 +500,7 @@ test('quota-funded free job (billing off, 0 credits): one quota unit, no credit'
 
 for (const plan of ['pro', 'studio']) {
   test(`${plan} job (quota-funded) debits one quota unit even when the account holds credits`, async () => {
-    // Subscribers never pay in credits: chargeCredit is false for pro/studio,
-    // so held credits are left alone and the job is metered by quota alone.
+    // Subscribers never pay in credits, so held credits are left alone and the job is metered by quota alone.
     seed({ plan, credits: 3, jobsUsed: 7 });
     const [r] = await run(1);
     assert.equal(r.status, 201);
@@ -510,7 +514,7 @@ for (const plan of ['pro', 'studio']) {
 for (const plan of ['pro', 'studio']) {
   for (const billing of [false, true]) {
     for (const credits of [0, 1, 3, 25]) {
-      for (const jobsUsed of [0, 7, 48]) {
+      for (const jobsUsed of [0, 7, 48, PLANS[plan].monthly_job_quota - 1]) {
         test(`pricing line: ${plan} upload, billing ${billing ? 'on' : 'off'}, ${credits} credits held, ${jobsUsed} used: no credit spent, one monthly song`, async () => {
           seed({ plan, credits, jobsUsed, billing });
           const [r] = await run(1);
@@ -534,64 +538,59 @@ for (const plan of ['pro', 'studio']) {
 // ---------------------------------------------------------------------------
 // 3. The boundary: credits run out mid-month.
 // ---------------------------------------------------------------------------
-test('boundary: credits spent first leave the whole free allowance intact', async () => {
-  // free quota 5 (migration 034), 3 credits. Three credit jobs, then the
-  // allowance must still serve 5 jobs and refuse the 6th.
-  seed({ plan: 'free', credits: 3, jobsUsed: 0 });
-  const credited = await run(3);
-  assert.deepEqual(credited.map((r) => r.status), [201, 201, 201]);
-  assert.deepEqual(ledger(), { credits: 0, jobs_used: 0, jobs: 3 });
+for (const billing of [false, true]) {
+  const sw = `billing ${billing ? 'on' : 'off'}`;
+  test(`boundary, ${sw}: the whole allowance first, then the credits, then 402`, async () => {
+    seed({ plan: 'free', credits: 3, jobsUsed: 0, billing });
+    const month = await run(5);
+    assert.deepEqual(month.map((r) => r.status), [201, 201, 201, 201, 201]);
+    assert.deepEqual(ledger(), { credits: 3, jobs_used: 5, jobs: 5 });
+    const credited = await run(4);
+    assert.deepEqual(credited.map((r) => r.status), [201, 201, 201, 402]);
+    assert.equal(credited[3].body.error_code, 'FREE_MONTHLY_QUOTA_EXHAUSTED');
+    assert.deepEqual(ledger(), { credits: 0, jobs_used: 5, jobs: 8 });
+  });
 
-  const quota = await run(6);
-  assert.deepEqual(quota.map((r) => r.status), [201, 201, 201, 201, 201, 402]);
-  assert.equal(quota[5].body.error_code, 'FREE_MONTHLY_QUOTA_EXHAUSTED');
-  assert.deepEqual(ledger(), { credits: 0, jobs_used: 5, jobs: 8 });
-});
+  test(`boundary, ${sw}: allowance partly used: its last unit, then the credits`, async () => {
+    seed({ plan: 'free', credits: 2, jobsUsed: 4, billing }); // 1 quota unit left
+    const r = await run(5);
+    assert.deepEqual(r.map((x) => x.status), [201, 201, 201, 402, 402]);
+    assert.deepEqual(f().debits.map((d) => d.job_id), [r[0].jobId]);
+    assert.deepEqual(f().consumption.map((c) => c.job_id), [r[1].jobId, r[2].jobId]);
+    assert.deepEqual(ledger(), { credits: 0, jobs_used: 5, jobs: 3 });
+  });
 
-test('boundary: allowance partly used, then credits spent, then allowance finishes', async () => {
-  seed({ plan: 'free', credits: 2, jobsUsed: 4 }); // 1 quota unit left
-  const r = await run(5);
-  // Two credit-funded jobs (quota check waived while credits remain), then the
-  // one remaining quota unit, then the 402.
-  assert.deepEqual(r.map((x) => x.status), [201, 201, 201, 402, 402]);
-  assert.deepEqual(ledger(), { credits: 0, jobs_used: 5, jobs: 3 });
-});
+  // The snapshot (30 s cache) still says 1 credit; the ledger says 0 because another request
+  // already inserted the consumption row. The refusal comes from the conditional INSERT's own
+  // WHERE, evaluated against the derived balance, and it is about the month: credits are off
+  // the pricing page.
+  test(`boundary, ${sw}: lost race for the last credit, month used up -> 402 FREE_MONTHLY_QUOTA_EXHAUSTED, nothing debited`, async () => {
+    seed({ plan: 'free', credits: 1, jobsUsed: 5, billing });
+    await ent.getEntitlementSnapshot(USER); // prime the cache with credits_remaining = 1
+    f().consumption.push({ user_id: USER, job_id: OTHER_JOB }); // another request took it
+    assert.equal(globalThis.__fakeApi.balance(USER), 0);
+    const r = await post();
+    assert.equal(r.status, 402);
+    assert.equal(r.body.error_code, 'FREE_MONTHLY_QUOTA_EXHAUSTED');
+    assert.equal(r.body.message, ent.FREE_QUOTA_EXHAUSTED_MESSAGE, 'a message, not a bare code');
+    assert.deepEqual(ledger(), { credits: 0, jobs_used: 5, jobs: 0 });
+    assert.deepEqual(f().consumption, [{ user_id: USER, job_id: OTHER_JOB }], 'no second consumption row');
+  });
 
-test('boundary: a credit holder already AT quota is still served by credits, quota unchanged', async () => {
-  seed({ plan: 'free', credits: 2, jobsUsed: 5 });
-  const r = await run(3);
-  assert.deepEqual(r.map((x) => x.status), [201, 201, 402]);
-  assert.deepEqual(ledger(), { credits: 0, jobs_used: 5, jobs: 2 });
-});
+  test(`${sw}, free, 0 credits, month used up: refused at the gate with the reset date, nothing debited`, async () => {
+    seed({ plan: 'free', credits: 0, jobsUsed: 5, billing });
+    const [r] = await run(1);
+    assert.equal(r.status, 402);
+    assert.equal(r.body.error_code, 'FREE_MONTHLY_QUOTA_EXHAUSTED');
+    assert.equal(r.body.resets_at, CUR_END);
+    assert.deepEqual(ledger(), { credits: 0, jobs_used: 5, jobs: 0 });
+  });
+}
 
-test('boundary, billing enforced: lost race for the last credit -> 402, nothing debited, no job row', async () => {
-  // The snapshot (30 s cache) still says 1 credit; the ledger says 0 because
-  // another request already inserted the consumption row. The refusal comes
-  // from the conditional INSERT's own WHERE, evaluated against the derived
-  // balance — not from the cached snapshot. With BILLING_ENFORCED=true a
-  // credit is the only currency, so 402 is right. (Billing OFF: next tests.)
+// W2 overnight QA (2026-11-12): a stale credits_remaining must never refuse an account whose
+// allowance is unused.
+test('a stale credit in the snapshot, songs left -> served by the allowance (one unit, no credit)', async () => {
   seed({ plan: 'free', credits: 1, jobsUsed: 0, billing: true });
-  await ent.getEntitlementSnapshot(USER); // prime the cache with credits_remaining = 1
-  f().consumption.push({ user_id: USER, job_id: OTHER_JOB }); // another request took it
-  assert.equal(globalThis.__fakeApi.balance(USER), 0);
-  const r = await post();
-  assert.equal(r.status, 402);
-  assert.equal(r.body.error_code, 'CREDIT_BALANCE_INSUFFICIENT');
-  assert.deepEqual(ledger(), { credits: 0, jobs_used: 0, jobs: 0 });
-  assert.deepEqual(f().consumption, [{ user_id: USER, job_id: OTHER_JOB }], 'no second consumption row');
-});
-
-// W2 overnight QA (2026-11-12), reproduced 3/3 over HTTP against the real
-// route: with billing NOT enforced (production today), a free account that
-// spends its LAST credit and uploads again inside the 30 s snapshot TTL — or
-// fires two uploads at once with one credit left — is refused 402 with the
-// bare string "CREDIT_BALANCE_INSUFFICIENT", although its whole monthly
-// allowance is unused and no credit can be bought. That is the defect the
-// `billingEnforced() || credits_remaining > 0` predicate exists to prevent;
-// the stale cache re-creates it. The allowance is the fallback, and it is
-// capped under the quota lock, so the fallback cannot overshoot the quota.
-test('billing off: lost the last-credit race -> served by the allowance (one unit, no credit)', async () => {
-  seed({ plan: 'free', credits: 1, jobsUsed: 0 });
   await ent.getEntitlementSnapshot(USER); // cache says credits_remaining = 1
   f().consumption.push({ user_id: USER, job_id: OTHER_JOB }); // another request took it
   const r = await post();
@@ -600,28 +599,8 @@ test('billing off: lost the last-credit race -> served by the allowance (one uni
   assert.deepEqual(f().consumption, [{ user_id: USER, job_id: OTHER_JOB }], 'no second consumption row');
 });
 
-test('billing off: lost the last-credit race with the allowance spent -> 402 FREE_MONTHLY_QUOTA_EXHAUSTED, nothing debited', async () => {
-  seed({ plan: 'free', credits: 1, jobsUsed: 5 });
-  await ent.getEntitlementSnapshot(USER);
-  f().consumption.push({ user_id: USER, job_id: OTHER_JOB });
-  const r = await post();
-  assert.equal(r.status, 402);
-  assert.equal(r.body.error_code, 'FREE_MONTHLY_QUOTA_EXHAUSTED');
-  assert.equal(r.body.message, ent.FREE_QUOTA_EXHAUSTED_MESSAGE, 'a message, not a bare code');
-  assert.deepEqual(ledger(), { credits: 0, jobs_used: 5, jobs: 0 });
-});
-
-test('billing off: last credit spent, next upload inside the cache TTL -> allowance, not 402', async () => {
-  seed({ plan: 'free', credits: 1, jobsUsed: 0 });
-  const a = await post(); // credit-funded; snapshot cached with credits_remaining = 1
-  const b = await post(); // same cache window: the HTTP repro, 1 s apart
-  assert.deepEqual([a.status, b.status], [201, 201], JSON.stringify(b.body));
-  assert.deepEqual(ledger(), { credits: 0, jobs_used: 1, jobs: 2 });
-});
-
-// Review of #236 (M-9): pin the fallback's upper boundary, its lock, and the
-// zero-quota guard, each of which a mutant of the fix got past.
-test('billing off: lost the last-credit race at quota-1 -> the LAST allowance unit serves it; the next is refused', async () => {
+// Review of #236 (M-9): the upper boundary and the zero-quota guard.
+test('a stale credit in the snapshot at quota-1 -> the LAST allowance unit serves it; the next is refused', async () => {
   seed({ plan: 'free', credits: 1, jobsUsed: 4 }); // free quota 5: exactly one unit left
   await ent.getEntitlementSnapshot(USER);
   f().consumption.push({ user_id: USER, job_id: OTHER_JOB });
@@ -634,36 +613,14 @@ test('billing off: lost the last-credit race at quota-1 -> the LAST allowance un
   assert.deepEqual(ledger(), { credits: 0, jobs_used: 5, jobs: 1 }, 'the refusal debits nothing');
 });
 
-test('billing off: the allowance fallback takes the per-(user, period) quota lock', async () => {
-  seed({ plan: 'free', credits: 1, jobsUsed: 0 });
-  await ent.getEntitlementSnapshot(USER);
-  f().consumption.push({ user_id: USER, job_id: OTHER_JOB });
-  const r = await post();
-  assert.equal(r.status, 201, JSON.stringify(r.body));
-  // rollPeriodIfStale() takes it once; the capped bump must take it again.
-  assert.deepEqual(quotaLocks(), [USER, USER]);
-});
-
-test('billing off: zero-quota plan, no entitlements row -> the fallback refuses rather than seed jobs_used = 1', async () => {
-  seed({
-    plan: 'free', credits: 1, jobsUsed: null,
-    plans: { ...PLANS, free: { ...PLANS.free, monthly_job_quota: 0 } },
-  });
-  await ent.getEntitlementSnapshot(USER);
-  f().consumption.push({ user_id: USER, job_id: OTHER_JOB });
-  const r = await post();
-  assert.equal(r.status, 402, JSON.stringify(r.body));
-  assert.equal(r.body.error_code, 'FREE_MONTHLY_QUOTA_EXHAUSTED');
+test('zero-quota plan, no entitlements row: a held credit pays and no row is seeded; without one it is refused', async () => {
+  const plans = { ...PLANS, free: { ...PLANS.free, monthly_job_quota: 0 } };
+  seed({ plan: 'free', credits: 1, jobsUsed: null, plans });
+  const [a, b] = await run(2);
+  assert.deepEqual([a.status, b.status], [201, 402], JSON.stringify(b.body));
+  assert.equal(b.body.error_code, 'FREE_MONTHLY_QUOTA_EXHAUSTED');
   assert.deepEqual(Object.keys(f().ents), [], 'no quota row brought into existence');
-  assert.deepEqual(ledger(), { credits: 0, jobs_used: 0, jobs: 0 });
-});
-
-test('billing enforced, free, 0 credits: refused, nothing debited', async () => {
-  seed({ plan: 'free', credits: 0, jobsUsed: 0, billing: true });
-  const [r] = await run(1);
-  assert.equal(r.status, 402);
-  assert.equal(r.body.error_code, 'CREDIT_BALANCE_INSUFFICIENT');
-  assert.deepEqual(ledger(), { credits: 0, jobs_used: 0, jobs: 0 });
+  assert.deepEqual(ledger(), { credits: 0, jobs_used: 0, jobs: 1 });
 });
 
 // ---------------------------------------------------------------------------
@@ -678,11 +635,11 @@ test('billing enforced, free, 0 credits: refused, nothing debited', async () => 
 // survive the whole suite.
 // ---------------------------------------------------------------------------
 test('rate-limited credit-funded upload: 429, no credit spent, no job row', async () => {
-  seed({ plan: 'free', credits: 2, jobsUsed: 0, ipWindow: IP_CAP });
+  seed({ plan: 'free', credits: 2, jobsUsed: 5, ipWindow: IP_CAP });
   const r = await post();
   assert.equal(r.status, 429, `expected a 429, got ${r.status} ${JSON.stringify(r.body)}`);
   assert.equal(r.body.error_code, 'RATE_LIMITED');
-  assert.deepEqual(ledger(), { credits: 2, jobs_used: 0, jobs: 0 });
+  assert.deepEqual(ledger(), { credits: 2, jobs_used: 5, jobs: 0 });
   assert.deepEqual(f().consumption, [], 'a refused request must not reach the credit ledger');
   assert.deepEqual(f().bumps, [], 'a refused request must not meter the allowance');
   assert.deepEqual(f().rolls, [], 'a refused request must not move the period');
@@ -723,7 +680,7 @@ test('the per-IP cap is the statement own WHERE: last slot serves, next is refus
 // violation or a trigger RAISE.
 // ---------------------------------------------------------------------------
 test('identity: the consumption row names THIS job and THIS user', async () => {
-  seed({ plan: 'free', credits: 2, jobsUsed: 0 });
+  seed({ plan: 'free', credits: 2, jobsUsed: 5 });
   const r = await post();
   assert.equal(r.status, 201, `expected a 201, got ${r.status} ${JSON.stringify(r.body)}`);
   assert.deepEqual(f().consumption, [{ user_id: USER, job_id: r.jobId }]);
@@ -741,11 +698,12 @@ test('identity: the allowance bump moves THIS user counter, and nobody else gets
   assert.equal(f().ents[USER].jobs_used, 1);
 });
 
-test('identity: a credit-funded job takes the quota lock exactly once (the roll), never the bump', async () => {
-  seed({ plan: 'free', credits: 1, jobsUsed: 0 });
+test('identity: a credit-funded job tried the capped bump under the quota lock first, and it wrote nothing', async () => {
+  seed({ plan: 'free', credits: 1, jobsUsed: 5 });
   const r = await post();
   assert.equal(r.status, 201, `expected a 201, got ${r.status} ${JSON.stringify(r.body)}`);
-  assert.deepEqual(quotaLocks(), [USER], 'the roller runs; the bumper does not');
+  assert.deepEqual(f().locks.map((l) => l.tag).filter((t) => t !== 'job_burst'), ['job_quota', 'job_quota', 'credit_consume'],
+    'always quota before credit: one order, so no deadlock');
   assert.deepEqual(f().bumps, []);
 });
 
@@ -760,25 +718,19 @@ test('identity: a credit-funded job takes the quota lock exactly once (the roll)
 // and no way to ever refresh it: refused forever, and told its allowance
 // "resets at the start of next month" after next month had arrived.
 // ---------------------------------------------------------------------------
-test('stale period: a credit-funded job rolls the period forward and spends no allowance unit', async () => {
+test('stale period: a credit holder is served by the fresh month, and keeps the credit', async () => {
   seed({ plan: 'free', credits: 1, jobsUsed: 5, periodStart: STALE_START, periodEnd: STALE_END });
   const r = await post();
   assert.equal(r.status, 201, `expected a 201, got ${r.status} ${JSON.stringify(r.body)}`);
-  assert.deepEqual(f().rolls, [USER], 'the credit path must still roll the period');
+  assert.deepEqual(f().rolls, [USER]);
   assert.equal(f().ents[USER].period_end, CUR_END, 'period rolled to the current month');
-  assert.equal(f().ents[USER].jobs_used, 0, 'rolled to a fresh period, and the credit paid for the job');
-  assert.deepEqual(f().consumption.map((c) => c.user_id), [USER]);
-  assert.deepEqual(f().bumps, [], 'the roller is not the bumper');
+  assert.deepEqual(ledger(), { credits: 1, jobs_used: 1, jobs: 1 });
 });
 
-test('stale period: credits then the fresh allowance — no permanent lockout', async () => {
-  // Month 1: allowance of 5 fully spent, then that period ended. The user
-  // bought 1 credit and spends it now, in a later month. The allowance for
-  // THIS month has never been touched, so it must serve the next 5 jobs.
+test('stale period: the fresh allowance, then the credit, no permanent lockout', async () => {
   seed({ plan: 'free', credits: 1, jobsUsed: 5, periodStart: STALE_START, periodEnd: STALE_END });
   const r = await run(7);
   assert.deepEqual(r.map((x) => x.status), [201, 201, 201, 201, 201, 201, 402],
-    `statuses ${JSON.stringify(r.map((x) => x.status))}; ` +
     `jobs_used=${f().ents[USER]?.jobs_used} period_end=${f().ents[USER]?.period_end}`);
   assert.equal(r[6].body.error_code, 'FREE_MONTHLY_QUOTA_EXHAUSTED');
   assert.deepEqual(ledger(), { credits: 0, jobs_used: 5, jobs: 6 });
@@ -926,23 +878,23 @@ test('#643 stale period: the debit records the ROLLED period, not the one that e
 });
 
 test('#643 credit-funded upload: no debit row (the credit is refunded by REFUND_SQL instead)', async () => {
-  seed({ plan: 'free', credits: 2, jobsUsed: 0 });
+  seed({ plan: 'free', credits: 2, jobsUsed: 5 });
   const rs = await run(2);
   assert.deepEqual(rs.map((x) => x.status), [201, 201]);
   assert.equal(f().consumption.length, 2);
   assert.deepEqual(f().debits, []);
 });
 
-test('#643 billing off, lost the last-credit race: the allowance fallback records its unit', async () => {
-  seed({ plan: 'free', credits: 1, jobsUsed: 0 });
-  const a = await post(); // credit-funded; snapshot cached with credits_remaining = 1
-  const b = await post(); // same cache window: credit refused, the allowance serves it
+test('#643 the last song, then a credit, inside one cache window: a debit row for the first only', async () => {
+  seed({ plan: 'free', credits: 1, jobsUsed: 4 });
+  const a = await post();
+  const b = await post();
   assert.deepEqual([a.status, b.status], [201, 201]);
-  assert.deepEqual(f().debits.map((d) => d.job_id), [b.jobId]);
-  assert.deepEqual(f().consumption.map((c) => c.job_id), [a.jobId]);
+  assert.deepEqual(f().debits.map((d) => d.job_id), [a.jobId]);
+  assert.deepEqual(f().consumption.map((c) => c.job_id), [b.jobId]);
   // Recorded only AFTER the capped bump counted the unit (one statement order for both branches).
   const order = f().sql.filter((x) => /^INSERT INTO (entitlements|public\.job_allowance_debits)/.test(x));
-  assert.deepEqual(order.map((x) => x.split(' ')[2]), ['entitlements', 'public.job_allowance_debits']);
+  assert.deepEqual(order.map((x) => x.split(' ')[2]), ['entitlements', 'public.job_allowance_debits', 'entitlements']);
 });
 
 test('#643 refused at the cap: no job row, no debit row', async () => {

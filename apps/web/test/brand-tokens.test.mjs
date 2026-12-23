@@ -9,6 +9,9 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, dirname, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
+// Jon 12-23: the credit packs are hidden on /pricing unless PRICING_CREDIT_PACKS=on. These tests
+// cover the pack section itself, so they render it on (the default is in pricing-credit-packs).
+process.env.PRICING_CREDIT_PACKS = 'on';
 
 const WEB = join(dirname(fileURLToPath(import.meta.url)), '..');
 const SRC = join(WEB, 'src');
@@ -303,7 +306,7 @@ test('A5/§7.1: one lime button; secondaries have a control edge; the sign-up st
 
 test('A5: in CSS, lime is only a focus outline, a primary fill or the wordmark dash', () => {
   const LIME = /var\(--accent(-hover|-active)?\s*[,)]|#a3e635/i;
-  const PRIMARY = /^\.(play|btn-primary|jp-primary)\b/;
+  const PRIMARY = /^\.(play|btn-primary|jp-primary|primary)\b/; // .primary: set-share/SetShare.module.css (29C)
   const DASH = /^\.(wm-dash|sin-dash)$/;
   for (const f of CSS_FILES.filter((p) => !p.endsWith('design-tokens.css'))) {
     const css = uncomment(readFileSync(f, 'utf8')).replace(/var\(--stem,\s*var\(--accent\)\)/g, 'var(--stem)');
@@ -392,14 +395,17 @@ test('--chord-now reads as text >= 7:1 on the page, a card and the selected bar 
 
 test('amber keeps its ONE job: var(--chord-now) / #f59e0b only colour the current chord', () => {
   const AMBER = /var\(--chord-now|#f59e0b/i;
-  // CSS: only the Mix sheet header's chord, as a text colour.
+  // CSS: only the Mix sheet header's chord and the shape sheet's name while it follows the song, as a text colour.
   for (const f of CSS_FILES.filter((p) => !p.endsWith('design-tokens.css'))) {
     const css = uncomment(readFileSync(f, 'utf8'));
     for (const [, sel, body] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
       for (const decl of body.split(';')) {
         const m = decl.match(/^\s*([\w-]+)\s*:(.*)$/s);
         if (!m || !AMBER.test(m[2])) continue;
-        const ok = relative(WEB, f) === 'src/components/play/MixSheet.module.css' && sel.trim() === '.now' && m[1] === 'color';
+        // 29C home switch: the chord that is sounding in the looping chorus (aria-current, set only while
+        // it plays), its text and its edge, as the player's current bar.
+        const ok = (['src/components/play/MixSheet.module.css .now', 'src/components/play/ChordShapeSheet.module.css .live'].includes(`${relative(WEB, f)} ${sel.trim()}`) && m[1] === 'color')
+          || (relative(WEB, f) === 'src/styles/landing.css' && sel.trim() === '.switch-chords li[aria-current="true"]' && ['color', 'border-color'].includes(m[1]));
         assert.ok(ok, `${relative(WEB, f)}: "${sel.trim()} { ${m[1]} }" is amber (its one job is the current chord)`);
       }
     }

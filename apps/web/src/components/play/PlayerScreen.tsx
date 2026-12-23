@@ -16,14 +16,16 @@
  * remembered part (DB-13), the chord names for the Mix sheet header.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { ChordOverlay, type NowNext } from '@/components/ChordOverlay';
 import { type ChordMode, DEFAULT_CHORD_MODE, readChordMode, writeChordMode } from '@/lib/play/chord-mode';
 import {
+  CANCEL_SWALLOW_MS,
   COUNT_IN_NEEDS_BPM,
   type ClickSink,
   type CountIn,
   cancelOnOtherInput,
+  isNewPress,
   countInBpm,
   createClickSink,
   createCountIn,
@@ -36,7 +38,8 @@ import { loadingNoticeText, loadingProgress, type StemProgress } from '@/lib/pla
 import { TransposeMenuItem } from './TransposeMenuItem';
 import { LIGHT_AUDIO_NOTE } from '@/lib/play/device-support';
 import { songFacts } from '@/lib/play/notation';
-import { type Part, type PresetId, type PresetOp, presetOps, resetOps, readPart, writePart, mixStateLabel } from '@/lib/play/presets';
+import { readMixTouched, writeMixTouched } from '@/lib/play/part-pills';
+import { type Part, type PresetId, type PresetOp, presetBlocked, presetOps, resetOps, partLabel, readPart, writePart, mixStateLabel } from '@/lib/play/presets';
 import {
   NO_RUN,
   RUN_HINT,
@@ -46,6 +49,7 @@ import {
   loopHere,
   nameRegions,
   placeInSong,
+  reliableSectionName,
   restartTarget,
   runFromRegion,
   runReadout,
@@ -62,9 +66,16 @@ import { MixSheet } from './MixSheet';
 import { PartPills } from './PartPills';
 import { Presets } from './Presets';
 import { SectionLoop } from './SectionLoop';
+import { StartCard, showStartCard, withoutLabel } from './StartCard';
+import { ChordShapeSheet } from './ChordShapeSheet';
+import { SHAPE_TAP_ATTR, type ShapeChord } from '@/lib/play/chord-shapes';
 import { RenameParts } from './RenameParts';
-import { applyPartNames, canRenameParts, collectPartNames, readPartNames, writePartNames, type PartNameMap } from '@/lib/play/part-names';
+import { NamePart } from './NamePart';
+import { NameUndo } from './NameUndo';
+import { PART_CHOICES, applyPartNames, canRenameParts, collectPartNames, partNameEdit, savedSlots, type PartNameEdit, type PartNameMap } from '@/lib/play/part-names';
+import { openPartNames, parseAccountNames, type PartNameStore } from '@/lib/play/part-name-sync';
 import { Sheet } from './Sheet';
+import { useBackToClose } from '@/lib/ui/back-to-close';
 import { Transport } from './Transport';
 import styles from './Player.module.css';
 import { SetListMenuItem, SetListPicker } from '@/components/setlists/AddToSetList';
@@ -75,6 +86,7 @@ import { FEEDBACK_URL } from '@/components/landing/legal';
 import setStyles from '@/components/setlists/SetLists.module.css';
 import { isSetId, setHref } from '@/lib/set-lists';
 import { practiceEvents } from '@/lib/practice-events';
+import { useTextScale } from '@/lib/play/text-scale';
 
 export const DEFAULT_BACK = Object.freeze({ href: '/history', label: 'Back to song library' });
 
@@ -100,12 +112,24 @@ export const DETECTED_NOTE = 'Tempo and key are detected automatically and can b
 export const NO_CHORDS_LINE = 'No chords for this song.';
 /** The one-time "Tap to jump · hold to loop" hint (D4) is remembered here once the strip is used. */
 export const STRIP_HINT_SEEN_KEY = 'sl.play.sectionHintSeen.v1';
+/** The "Tap a chord" hint is gone once a chord has been tapped on this device. */
+export const SHAPE_HINT_SEEN_KEY = 'sl.play.shapeHintSeen.v1';
+/** The chord area is never squeezed below this by the shape sheet (its CSS floor, .chords). */
+const CHORDS_MIN_H = 200;
+const CHORDS_MIN_W = 280;
 /** P1.4 rule 4 (desktop): two columns, the mixer always visible. Rule 1 (short) wins first. */
 export const DESKTOP_QUERY = '(min-width: 1024px) and (min-height: 500px)';
+/** The two-column landscape phone (Player.module.css, P1.4 rule 1). */
+const SHORT_LANDSCAPE_QUERY = '(max-height: 499px) and (min-width: 560px)';
 /** How long the one-line set-list result ("Added to JAMS.") stays up. */
 export const SET_TOAST_MS = 3000;
 /** Shown when the browser refuses to keep the part names (private mode, full storage). */
 export const PART_NAMES_NOT_SAVED = 'Names not saved: this browser blocked storage.';
+/** Shown when a name could not reach the account; it is sent when the song is next opened. */
+export const PART_NAMES_SAVED_LATER = 'Saved on this device. We will save it to your account later.';
+export const PART_NAMES_FULL = 'This song has as many saved names as it can hold. This one stays on this device.';
+/** Shown when a name just given lost to one saved later from another device or tab. */
+export const PART_NAME_KEPT = 'This part was renamed somewhere else. We kept that name.';
 
 /** The ⋯ button's accessible name lists what its menu holds (QA S8), in menu
  *  order. Design D6 (audit #2): seven entries at most. The chord entries (all
@@ -211,17 +235,19 @@ export function PlayerScreen(props: ScreenProps) {
     phase,
     snapshot,
     sections: rawSections,
+    partFixes = null,
     beatGrid = null,
     lightAudio = false,
     onPlay,
+    lockScreenRef,
     onPause,
     onPrime,
     onUnprime,
     getEngineLatencySec,
     onSeek,
-    onGain,
-    onMute,
-    onSolo,
+    onGain: setGain,
+    onMute: setMute,
+    onSolo: setSolo,
     onLoop,
     onRetry,
     onSpeed,
@@ -245,10 +271,36 @@ export function PlayerScreen(props: ScreenProps) {
   // D2: neutral names ("Part 3"; the detected name where reliable, D16) + the start time + a cycling colour per section.
   const named = useMemo(() => nameRegions(sections), [sections]);
   const defaultNames = useMemo(() => named.map((n) => n.name), [named]);
-  // Phase C C3: custom part names, this device only (lib/play/part-names).
+  // Saved part names: the owner's account, or this device only (lib/play/part-name-sync).
   const [customNames, setCustomNames] = useState<PartNameMap>({});
-  useEffect(() => setCustomNames(readPartNames(jobId)), [jobId]);
-  const names = useMemo(() => applyPartNames(defaultNames, sections, customNames), [defaultNames, sections, customNames]);
+  const [namesOnAccount, setNamesOnAccount] = useState(false);
+  const nameStore = useRef<PartNameStore | null>(null);
+  useEffect(() => {
+    const store = openPartNames({
+      jobId,
+      account: parseAccountNames(partFixes),
+      onKept: () => {
+        if (nameStore.current !== store) return;
+        setCustomNames(store.names());
+        endUndo();
+        setSetToast(PART_NAME_KEPT);
+      },
+    });
+    nameStore.current = store;
+    setCustomNames(store.names());
+    setNamesOnAccount(store.onAccount);
+    void store.flush();
+    // Names given offline go as soon as the connection is back.
+    const online = () => void store.flush();
+    window.addEventListener('online', online);
+    return () => window.removeEventListener('online', online);
+  }, [jobId, partFixes]);
+  const names = useMemo(() => applyPartNames(sections, customNames), [sections, customNames]);
+  /** The sections with the names on screen, for the chord stage's "where am I". */
+  const namedSections = useMemo(() => sections.map((r, i) => ({ ...r, name: names[i] })), [sections, names]);
+  const slots = useMemo(() => savedSlots(sections, customNames), [sections, customNames]);
+  /** Each part's saved name, or null. */
+  const savedNames = slots.map((k) => (k === null ? null : customNames[k]));
   const times = useMemo(() => named.map((n) => n.time), [named]);
   const tones = useMemo(() => named.map((n) => n.tone), [named]);
   // The run starts from whatever the engine is looping (a gate or a remount may
@@ -354,6 +406,9 @@ export function PlayerScreen(props: ScreenProps) {
     focusedNotice.current = null;
   }, [phaseKind]);
   const playingNow = snapshot.status === 'playing';
+  const [measuredScale, textProbe] = useTextScale();
+  // A phone on its side has no room for the large-text layout: it keeps the normal one.
+  const textScale = useMedia(SHORT_LANDSCAPE_QUERY) ? 1 : measuredScale;
   // ── the signed-out sign-up card (29C) ──────────────────────────────────────
   // Seconds actually played (small forward steps while playing; a seek is not playing).
   const playedRef = useRef<{ last: number | null; sec: number }>({ last: null, sec: 0 });
@@ -443,10 +498,11 @@ export function PlayerScreen(props: ScreenProps) {
    * Run `go` (seek + play) after the count-in, or at once when it is off or the
    * song has no tempo. While counting, the engine is paused: `before` is the
    * seek, done now so the playhead already shows where the music will start.
+   * `force`: the start card's one bar, counted even when the toggle is off.
    */
-  const counted = (before: (() => void) | null, go: () => void): void => {
+  const counted = (before: (() => void) | null, go: () => void, force = false): void => {
     const c = countRef.current;
-    if (!countInReady || !c) {
+    if (!(countInReady || (force && bpmNum !== null)) || !c) {
       before?.();
       go();
       return;
@@ -468,18 +524,73 @@ export function PlayerScreen(props: ScreenProps) {
     if (!counting || !c) return undefined;
     return cancelOnOtherInput(c);
   }, [counting]);
+  // Whether the tap or key now going on began while a count ran, so it is the one that cut it. Added
+  // at mount, before the count's own listener above, so it reads the count before that one cancels it.
+  // Forgotten once the click of that press has had its time: a later click may come without a press.
+  const cutCount = useRef(false);
+  useEffect(() => {
+    const doc = globalThis.document;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const on = (e: Event) => {
+      if (!isNewPress(e)) return;
+      clearTimeout(timer);
+      cutCount.current = countRef.current?.active ?? false;
+    };
+    const off = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => (cutCount.current = false), CANCEL_SWALLOW_MS);
+    };
+    const press = ['pointerdown', 'keydown'];
+    const release = ['pointerup', 'pointercancel', 'keyup'];
+    for (const t of press) doc.addEventListener(t, on, true);
+    for (const t of release) doc.addEventListener(t, off, true);
+    return () => {
+      clearTimeout(timer);
+      for (const t of press) doc.removeEventListener(t, on, true);
+      for (const t of release) doc.removeEventListener(t, off, true);
+    };
+  }, []);
   // Play from pause (button, Space, Replay, the Mix sheet's Play): count in first.
   const onPlayCounted = () => {
     const c = countRef.current;
-    if (countInReady && c) {
+    // Not gated on the toggle: the start card counts with it off, and that count cancels the same way.
+    if (c) {
       if (c.swallowPlay()) return; // the click of the tap that just cancelled the count
       if (c.active) {
         c.cancel(true);
         return;
       }
     }
+    firstStart();
     counted(null, onPlay);
   };
+  // Every control that starts a paused song calls this first (Play, Space, the Mix sheet's Play, a tap
+  // or a hold on a part): the first start mutes the remembered part, like the card's "Play without guitar".
+  // "Tap to resume sound" is not that start: it only brings the sound back, and the next start mutes.
+  const firstStart = () => {
+    if (!snapshot.audioBlocked) setResumed(false);
+    else if (!started) setResumed(true);
+    if (firstPlayPart) applyOps(presetOps('mine', firstPlayPart, snapshot.stems));
+  };
+
+  // A tap or hold on a part: the same, but not when it cuts the count after "Tap to resume sound".
+  // The screen promised no mute then, so it only moves that start; the next one says so and mutes.
+  const firstStartOnPart = () => {
+    if (!playingNow && !counting && !cutCount.current) firstStart();
+  };
+  // Play on the lock screen or headphones: the green Play's rule, without its count (as before). During
+  // a count it does nothing (the count starts the song, on the beat), and Pause cancels the count.
+  if (lockScreenRef) {
+    lockScreenRef.current = {
+      beforePlay: () => {
+        if (countRef.current?.active) return false;
+        if (playable && !playingNow && !counting) firstStart();
+        return true;
+      },
+      // Not `cancel(true)`: no click follows this press, so the next Play must not be swallowed.
+      beforePause: () => countRef.current?.cancel(),
+    };
+  }
 
   // D4: a TAP jumps to the section and plays (a loop that was on goes off);
   // a tap on a chip of the running loop stops the loop.
@@ -490,6 +601,7 @@ export function PlayerScreen(props: ScreenProps) {
     if (state.run !== shown.run || state.on !== shown.on) applyRun(state);
     const target = sections[i];
     if (jump && target) {
+      firstStartOnPart();
       if (countInReady) {
         counted(() => onSeek(target.startSec), onPlay);
       } else {
@@ -515,6 +627,7 @@ export function PlayerScreen(props: ScreenProps) {
     } else {
       setHint(false);
     }
+    firstStartOnPart();
     if (countLoop && region) counted(() => onSeek(region.startSec), onPlay);
     else if (!playingNow) onPlay();
   };
@@ -541,7 +654,7 @@ export function PlayerScreen(props: ScreenProps) {
   const firstHint = !stripHintSeen && sections.length > 0 ? STRIP_HINT : '';
   // The transport's loop readout ("Looping …", "Loop off" or ""). The pills'
   // first-use hint is drawn over that line, so it shows only while it is empty.
-  const readout = runReadout(names, sections, shown);
+  const loopReadout = runReadout(names, sections, shown);
 
   // ── the mix (P1.3) ─────────────────────────────────────────────────────────
   const [part, setPart] = useState<Part | null>(null);
@@ -552,19 +665,133 @@ export function PlayerScreen(props: ScreenProps) {
   };
   const applyOps = (ops: readonly PresetOp[]) => {
     for (const op of ops) {
-      if (op.soloed !== undefined) onSolo(op.stem, op.soloed);
-      if (op.gain !== undefined) onGain(op.stem, op.gain);
-      if (op.muted !== undefined) onMute(op.stem, op.muted);
+      if (op.soloed !== undefined) setSolo(op.stem, op.soloed);
+      if (op.gain !== undefined) setGain(op.stem, op.gain);
+      if (op.muted !== undefined) setMute(op.stem, op.muted);
     }
   };
+  // The player has set this song's mix in this tab, by any control (not the
+  // Mixer putting a remembered mix back): its first Play leaves the mix alone, even when every part is on again.
+  const [touched, setTouched] = useState(false);
+  useEffect(() => setTouched(readMixTouched(jobId)), [jobId]);
+  const touch = () => {
+    setTouched(true);
+    writeMixTouched(jobId);
+  };
+  const touching = <A extends unknown[]>(go: (...a: A) => void) => (...a: A) => {
+    touch();
+    go(...a);
+  };
+  const onGain = touching(setGain);
+  const onMute = touching(setMute);
+  const onSolo = touching(setSolo);
   // Presets are desktop-only since design audit #6; phones get one Reset.
-  const onPreset = (id: PresetId, p: Part) => applyOps(presetOps(id, p, snapshot.stems));
-  const onReset = () => applyOps(resetOps(snapshot.stems));
+  const onPreset = touching((id: PresetId, p: Part) => applyOps(presetOps(id, p, snapshot.stems)));
+  const onReset = touching(() => applyOps(resetOps(snapshot.stems)));
   const desktop = useMedia(DESKTOP_QUERY);
+  const mouse = useMedia('(pointer: fine)');
   const [mixOpen, setMixOpen] = useState(false);
   const mixButton = useRef<HTMLButtonElement | null>(null);
   const [nowNext, setNowNext] = useState<NowNext | null>(null);
   const onNowNext = useCallback((v: NowNext | null) => setNowNext(v), []);
+
+  // ── the start card ("What do you play?", StartCard.tsx) ────────────────────
+  const [started, setStarted] = useState(false);
+  // It started by "Tap to resume sound", so its first real Play is still to come.
+  const [resumed, setResumed] = useState(false);
+  const [startClosed, setStartClosed] = useState(false);
+  // A tap that came before the song was ready. `armed`: the song is ready and this screen has
+  // rendered once with it, so `snapshot.stems` is the mix the Mixer has already restored.
+  const [pendingStart, setPendingStart] = useState<{ jobId: string; part: Part | null; armed: boolean } | null>(null);
+  // The song became ready while nobody was looking, so it did not start: the card says so.
+  const [startMissed, setStartMissed] = useState(false);
+  // `jobId` is not a dependency: on a song change the old song's "playing" must not count for the new one.
+  useEffect(() => {
+    if (playingNow || counting) setStarted(true);
+  }, [playingNow, counting]);
+  useEffect(() => {
+    setStarted(false);
+    setResumed(false);
+    setStartClosed(false);
+    setStartMissed(false);
+  }, [jobId]);
+  const [shape, setShape] = useState<ShapeChord | null>(null);
+  // The shape sheet and the card never show together: the card waits until the sheet closes.
+  const startShown = !shape && showStartCard({
+    phaseKind,
+    loaded: phase.kind === 'loading' ? phase.loaded : 0,
+    playable,
+    status: snapshot.status,
+    positionSec: snapshot.positionSec,
+    counting,
+    started,
+    closed: startClosed,
+    mixOpen,
+  });
+  const beginStart = (p: Part | null) => {
+    // The whole song means every part: a mix remembered from earlier in this tab is put back first.
+    applyOps(p ? presetOps('mine', p, snapshot.stems) : resetOps(snapshot.stems));
+    counted(null, onPlay, p !== null);
+  };
+  // The part the next Play mutes, or null: only the first Play of a song whose mix nobody touched.
+  const firstPlayPart =
+    (!started || resumed) && !playingNow && !snapshot.audioBlocked && !touched && presetBlocked('mine', part, snapshot.stems) === null
+      ? part
+      : null;
+  // Said only while Play is what comes next: a count is already running towards its own start.
+  const saidPart = counting ? null : firstPlayPart;
+  // What Play will do comes first: a long loop text is cut at its end on a narrow phone.
+  const playText = saidPart && `Play mutes ${partLabel(saidPart).toLowerCase()}`;
+  const readout = [playText, loopReadout].filter(Boolean).join(' \u00b7 ');
+  // Set by a tap in the card: once the card is gone, focus goes to Play (never when nobody tapped).
+  const focusPlay = useRef(false);
+  const onStart = (p: Part | null) => {
+    focusPlay.current = true;
+    if (p) onPart(p);
+    else touch();
+    if (playable) {
+      beginStart(p);
+      return;
+    }
+    // Inside the tap: iOS lets audio start only from here, not when the load ends.
+    if (bpmNum !== null && (p || countInOn)) sinkRef.current?.prime?.();
+    onPrime?.();
+    setPendingStart({ jobId, part: p, armed: false });
+  };
+  const dropStart = () => {
+    setPendingStart(null);
+    onUnprime?.();
+  };
+  useEffect(() => {
+    if (!pendingStart) return;
+    if (pendingStart.jobId !== jobId || (phaseKind !== 'loading' && !playable)) {
+      dropStart(); // a new song, a load error, no audio
+      return;
+    }
+    if (!playable) return;
+    if (!pendingStart.armed) {
+      setPendingStart({ ...pendingStart, armed: true });
+      return;
+    }
+    // Nobody is looking, or their part is not in this song: back to the card, ready to tap.
+    const blocked = presetBlocked('mine', pendingStart.part, snapshot.stems) !== null;
+    if (globalThis.document?.hidden || blocked) {
+      setStartMissed(!blocked);
+      dropStart();
+      return;
+    }
+    setPendingStart(null);
+    beginStart(pendingStart.part);
+    // Runs on a phase change or a new pending start only; everything else is read as of that render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingStart, phaseKind, playable, jobId]);
+  useEffect(() => {
+    if (startShown || !focusPlay.current) return;
+    focusPlay.current = false;
+    const active = document.activeElement;
+    if ((active && active !== document.body) || document.querySelector('[aria-modal="true"]')) return;
+    (playButtonRef.current ?? retryBtnRef.current ?? menuButton.current)?.focus({ preventScroll: true });
+  }, [startShown]);
 
   // ── sheets and the ⋯ menu ──────────────────────────────────────────────────
   const [menuOpen, setMenuOpen] = useState(false);
@@ -576,6 +803,10 @@ export function PlayerScreen(props: ScreenProps) {
   // #742: the control that opened "All chords" (the ⋯ button for the menu item, whose own
   // button is unmounted by the same click; the aside button otherwise).
   const chartOpener = useRef<HTMLElement | null>(null);
+  useBackToClose(menuOpen, () => {
+    setMenuOpen(false);
+    menuButton.current?.focus();
+  });
   useEffect(() => {
     if (!menuOpen) return;
     const first = menuRef.current?.querySelector<HTMLElement>('button, a');
@@ -583,8 +814,21 @@ export function PlayerScreen(props: ScreenProps) {
     const onDoc = (e: Event) => {
       if (!menuRef.current?.contains(e.target as Node) && e.target !== menuButton.current) setMenuOpen(false);
     };
-    globalThis.document?.addEventListener('pointerdown', onDoc);
-    return () => globalThis.document?.removeEventListener('pointerdown', onDoc);
+    // Escape closes the menu wherever focus is, before anything under it (the start card, the
+    // non-modal Mix sheet) but after a modal sheet over it: heard on the way down, and marked as used.
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented || doc.querySelector('[aria-modal="true"]')) return;
+      e.preventDefault();
+      setMenuOpen(false);
+      menuButton.current?.focus();
+    };
+    const doc = globalThis.document;
+    doc?.addEventListener('pointerdown', onDoc);
+    doc?.addEventListener('keydown', onKey, true);
+    return () => {
+      doc?.removeEventListener('pointerdown', onDoc);
+      doc?.removeEventListener('keydown', onKey, true);
+    };
   }, [menuOpen]);
 
   // ── Simple / Detailed chords (Phase A, D6) ─────────────────────────────────
@@ -651,6 +895,55 @@ export function PlayerScreen(props: ScreenProps) {
     const t = setTimeout(() => setSetToast(null), SET_TOAST_MS);
     return () => clearTimeout(t);
   }, [setToast]);
+  // ── naming a part ──────────────────────────────────────────────────────────
+  // The part the open sheet names: fixed at the tap, because the song plays on behind it.
+  const [namingPart, setNamingPart] = useState<number | null>(null);
+  const [nameUndo, setNameUndo] = useState<{ text: string; edit: PartNameEdit } | null>(null);
+  const nameUndoRef = useRef(nameUndo);
+  nameUndoRef.current = nameUndo;
+  const nameOpener = useRef<HTMLElement | null>(null);
+  const endUndo = useCallback(() => setNameUndo(null), []);
+  useEffect(() => {
+    setNamingPart(null);
+    setNameUndo(null);
+  }, [jobId]);
+  const saveNames = (edits: readonly PartNameEdit[]) => {
+    const store = nameStore.current;
+    if (!store || edits.length === 0) return;
+    const kept = store.save(edits);
+    setCustomNames(store.names());
+    // Quota or private mode: the names show now but will not survive a reload. Say so.
+    if (!store.onAccount) {
+      if (!kept) setSetToast(PART_NAMES_NOT_SAVED);
+      return;
+    }
+    void store.flush().then((sent) => {
+      if (sent || nameStore.current !== store) return;
+      const text = !kept ? PART_NAMES_NOT_SAVED : store.full() ? PART_NAMES_FULL : PART_NAMES_SAVED_LATER;
+      if (nameUndoRef.current) setNameUndo((u) => u && { ...u, text });
+      else setSetToast(text);
+    });
+  };
+  const pickName = (name: string) => {
+    const i = namingPart;
+    setNamingPart(null);
+    if (i === null || !sections[i] || savedNames[i] === name) return;
+    const edit = partNameEdit(sections, customNames, i, name);
+    setSetToast(null);
+    setNameUndo({ text: `Named ${name}.`, edit: { ...edit, name: savedNames[i] } });
+    saveNames([edit]);
+  };
+  const undoName = () => {
+    if (!nameUndo) return;
+    endUndo();
+    saveNames([nameUndo.edit]);
+    // The button that was used is gone.
+    nameOpener.current?.focus({ preventScroll: true });
+  };
+  const naming = namingPart !== null && sections[namingPart] ? namingPart : null;
+  const namingSaved = naming === null ? null : savedNames[naming];
+  const isChoice = (n: string | null): boolean => (PART_CHOICES as readonly string[]).includes(n ?? '');
+
   const backLink = setInfo ? { href: setHref(setInfo.id), label: `Back to ${setInfo.name}` } : back;
   const backClick = setInfo ? undefined : onBack;
 
@@ -705,6 +998,71 @@ export function PlayerScreen(props: ScreenProps) {
   const playing = snapshot.status === 'playing';
   const togglePlay = () => (playing ? onPause() : onPlayCounted());
 
+  // ── a tap on a chord: its shape (ChordShapeSheet.tsx) ──────────────────────
+  const shapeFrom = useRef<HTMLElement | null>(null);
+  const [shapeHintSeen, setShapeHintSeen] = useState(true);
+  useEffect(() => setShapeHintSeen(readFlag(SHAPE_HINT_SEEN_KEY)), []);
+  const [shapeByPointer, setShapeByPointer] = useState(false);
+  const onShape = useCallback((c: ShapeChord, from: HTMLElement, byPointer: boolean) => {
+    shapeFrom.current = from;
+    setShapeByPointer(byPointer);
+    setShape(c);
+    setShapeHintSeen(true);
+    writeFlag(SHAPE_HINT_SEEN_KEY);
+  }, []);
+  const closeShape = useCallback(() => setShape(null), []);
+  const shapeOpen = shape !== null;
+  // Capo and the chord view are changed in the menu or a sheet, and the click that opens those closes this.
+  useEffect(closeShape, [closeShape, jobId]);
+  // While it is open: the chords move out from under it, what it covers is inert, and a tap
+  // that is not on it, on another chord or (desktop) on a visible control closes it.
+  useLayoutEffect(() => {
+    if (!shapeOpen) return undefined;
+    const chords = chordsRef.current;
+    const layer = globalThis.document?.querySelector<HTMLElement>('[data-testid="shape-sheet"]');
+    if (!chords || !layer) return undefined;
+    const fit = () => {
+      chords.style.margin = '';
+      const c = chords.getBoundingClientRect();
+      const s = layer.getBoundingClientRect();
+      if (s.left > c.left + CHORDS_MIN_W / 2) chords.style.marginRight = `${Math.max(0, Math.min(c.right - s.left + 12, c.width - CHORDS_MIN_W))}px`;
+      else chords.style.marginBottom = `${Math.max(0, Math.min(c.bottom - s.top + 8, c.height - CHORDS_MIN_H))}px`;
+    };
+    fit();
+    const covered = desktop ? [] : Array.from(chords.closest('[data-testid="player-body"]')?.querySelectorAll<HTMLElement>('fieldset, [data-testid="part-pills"], [data-testid="transport"]') ?? []);
+    for (const el of covered) el.inert = true;
+    const onClick = (e: MouseEvent) => {
+      const t = e.target as Element | null;
+      if (!t?.closest || layer.contains(t) || t.closest(`[${SHAPE_TAP_ATTR}]`)) return;
+      if (desktop && t.closest('[data-testid="player-body"]') && t.closest('button, input, [role="slider"]') && !t.closest('[data-opens-sheet]')) return;
+      closeShape();
+    };
+    globalThis.window.addEventListener('resize', fit);
+    globalThis.document.addEventListener('click', onClick, true);
+    return () => {
+      globalThis.window.removeEventListener('resize', fit);
+      globalThis.document.removeEventListener('click', onClick, true);
+      chords.style.margin = '';
+      for (const el of covered) el.inert = false;
+    };
+  }, [shapeOpen, desktop, playable, closeShape]);
+  // A count: the numbers must be seen. The sheet stays only if it is not over them.
+  useLayoutEffect(() => {
+    if (!counting || !shapeOpen) return;
+    const n = globalThis.document.querySelector('[data-testid="count-in"] > span')?.getBoundingClientRect();
+    const s = globalThis.document.querySelector('[data-testid="shape-sheet"]')?.getBoundingClientRect();
+    if (n && s && n.left < s.right && s.left < n.right && n.top < s.bottom && s.top < n.bottom) closeShape();
+  }, [counting, shapeOpen, closeShape]);
+  // Opened by pointer on a big screen or with a mouse: back to the chord area, where Space still plays (on a chord it would reopen the sheet).
+  // The tapped cell may have left the screen as the song moved on: then the Now chord, then Play.
+  const shapeReturn = () => {
+    if ((desktop || mouse) && shapeByPointer && chordsRef.current) return chordsRef.current;
+    const from = shapeFrom.current?.isConnected ? shapeFrom.current : chordsRef.current?.querySelector<HTMLElement>(`[${SHAPE_TAP_ATTR}]`);
+    return from ?? playButtonRef.current ?? menuButton.current;
+  };
+  const shapeNow = useMemo(() => (nowNext?.nowLabel ? { label: nowNext.nowLabel, name: nowNext.now, spoken: nowNext.nowSpoken } : null), [nowNext]);
+  const shapeNext = useMemo(() => (nowNext?.nextLabel ? { label: nowNext.nextLabel, name: nowNext.next, spoken: nowNext.nextSpoken } : null), [nowNext]);
+
   // P1.2: no chords -> the section name large, bar/beat, one line. Design audit
   // #6 (2026-11-30): no presets here any more (they were phone-only here, and
   // phones have none now); the Mix sheet, and the pills where they show, mix.
@@ -739,7 +1097,10 @@ export function PlayerScreen(props: ScreenProps) {
       data-phase={phase.kind}
       data-player-fullscreen=""
       data-layout={desktop ? 'desktop' : 'phone'}
+      data-large-text={textScale > 1 ? '' : undefined}
+      style={textScale > 1 ? ({ '--text-scale': textScale } as CSSProperties) : undefined}
     >
+      <span className={styles.textProbe} ref={textProbe} aria-hidden="true" />
       <header className={styles.head}>
         <a
           className={styles.back}
@@ -799,14 +1160,6 @@ export function PlayerScreen(props: ScreenProps) {
             aria-expanded={menuOpen}
             aria-controls="player-menu"
             onClick={() => setMenuOpen((o) => !o)}
-            onKeyDown={(e) => {
-              // Escape on the ⋯ button itself closes its menu first (and not a
-              // non-modal Mix sheet behind it).
-              if (e.key === 'Escape' && menuOpen) {
-                e.preventDefault();
-                setMenuOpen(false);
-              }
-            }}
             data-testid="player-more"
           >
             <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false">
@@ -820,13 +1173,6 @@ export function PlayerScreen(props: ScreenProps) {
               id="player-menu"
               ref={menuRef}
               className={styles.menu}
-              onKeyDown={(e) => {
-                if (e.key === 'Escape') {
-                  e.preventDefault(); // the menu used the key: a non-modal Mix sheet stays open
-                  setMenuOpen(false);
-                  menuButton.current?.focus();
-                }
-              }}
             >
               {/* #496: the chord items, like Capo / transpose below, show only
                   when the song has chords (reported by the overlay). */}
@@ -907,12 +1253,13 @@ export function PlayerScreen(props: ScreenProps) {
                 Song info
               </button>
               {/* #487 (QA S4): the beta feedback mailto, the same link as /account
-                  (components/landing/legal.ts). No backend. Always last. */}
+                  (components/landing/legal.ts). No backend. Always last. It leaves the menu
+                  open: closing steps back in history, which can cancel the link
+                  (the rule in lib/ui/back-to-close.ts). */}
               <a
                 href={FEEDBACK_URL}
                 className={styles.menuItem}
                 data-testid="menu-send-feedback"
-                onClick={() => setMenuOpen(false)}
               >
                 Send feedback
               </a>
@@ -944,6 +1291,30 @@ export function PlayerScreen(props: ScreenProps) {
             </svg>
           </button>
         </aside>
+      ) : null}
+
+      {startShown ? (
+        <StartCard
+          key={jobId}
+          part={part}
+          pending={pendingStart}
+          stems={playable ? snapshot.stems : null}
+          canCount={bpmNum !== null}
+          progress={phase.kind === 'loading' ? loadingProgress(phase) : null}
+          missing={notice ? (noticeParts(notice)?.[0] ?? null) : null}
+          missed={startMissed}
+          areaRef={chordsRef}
+          largeText={textScale > 1}
+          onStart={onStart}
+          onCancel={() => {
+            focusPlay.current = false;
+            dropStart();
+          }}
+          onClose={() => {
+            focusPlay.current = true;
+            setStartClosed(true);
+          }}
+        />
       ) : null}
 
       <div className={styles.body} {...(mixOpen && !desktop ? INERT : {})} data-testid="player-body">
@@ -1005,6 +1376,7 @@ export function PlayerScreen(props: ScreenProps) {
             <div
               className={styles.chords}
               ref={chordsRef}
+              tabIndex={-1}
               data-testid="player-harmony-track"
               onWheel={onUserScroll}
               onTouchMove={onUserScroll}
@@ -1016,7 +1388,7 @@ export function PlayerScreen(props: ScreenProps) {
                 view="stage"
                 positionSec={chordPosition}
                 beatGrid={beatGrid}
-                sections={sections}
+                sections={namedSections}
                 loop={snapshot.loop}
                 emptyStage={emptyStage}
                 onNowNext={onNowNext}
@@ -1025,6 +1397,9 @@ export function PlayerScreen(props: ScreenProps) {
                 musicalKey={musicalKey}
                 onHasChords={onHasChords}
                 playing={playing}
+                onShape={onShape}
+                shapeHint={!shapeHintSeen && !startShown}
+                textScale={textScale}
               />
             </div>
           </div>
@@ -1041,6 +1416,10 @@ export function PlayerScreen(props: ScreenProps) {
                 onLongPress={onLongPress}
                 hint={hint && runOn ? RUN_HINT : null}
                 firstHint={firstHint || null}
+                onName={(i, button) => {
+                  nameOpener.current = button;
+                  setNamingPart(i);
+                }}
               />
               {/* Phase A D5: lower, mute and solo a part in one tap/hold, chords still on screen.
                   Below the section strip, just above the transport: the strip's "+N more"
@@ -1063,6 +1442,7 @@ export function PlayerScreen(props: ScreenProps) {
                 loopState={sections.length === 0 ? 'disabled' : shown.on ? 'on' : 'off'}
                 onToggleLoop={onToggleLoop}
                 playButtonRef={playButtonRef}
+                playLabel={saidPart ? withoutLabel(saidPart) : null}
                 mix={
                   desktop
                     ? null
@@ -1089,13 +1469,14 @@ export function PlayerScreen(props: ScreenProps) {
             <div className={styles.asideMixer}>
               {/* Story 2.7: `jobId` is what makes the Mixer remember this job's
                   fader positions, mutes and solos for the session. */}
-              <Mixer stems={snapshot.stems} onGain={onGain} onMute={onMute} onSolo={onSolo} jobId={jobId} />
+              <Mixer stems={snapshot.stems} onGain={setGain} onMute={setMute} onSolo={setSolo} onTouch={touch} jobId={jobId} />
             </div>
             {/* #498: gated like the ⋯ chord items (#496): no chords, no empty chord sheet. */}
             {hasChords ? (
               <button
                 type="button"
                 className={styles.asideButton}
+                data-opens-sheet=""
                 onClick={(e) => {
                   chartOpener.current = e.currentTarget;
                   setChartOpen(true);
@@ -1115,17 +1496,33 @@ export function PlayerScreen(props: ScreenProps) {
           returnFocus={() => mixButton.current}
           jobId={jobId}
           stems={snapshot.stems}
-          onGain={onGain}
-          onMute={onMute}
-          onSolo={onSolo}
+          onGain={setGain}
+          onMute={setMute}
+          onSolo={setSolo}
+          onTouch={touch}
           onReset={onReset}
           nowNext={nowNext}
           whereText={nowNext ? null : whereText}
           playing={playing}
+          playLabel={saidPart ? withoutLabel(saidPart) : null}
+          playText={playText}
           canPlay={snapshot.durationSec > 0}
           onTogglePlay={togglePlay}
         />
       ) : null}
+
+      <ChordShapeSheet
+        chord={shape}
+        now={shapeNow}
+        next={shapeNext}
+        defaultInstrument={part === 'keys' ? 'piano' : 'guitar'}
+        playing={playing}
+        canPlay={playable && snapshot.durationSec > 0}
+        onTogglePlay={togglePlay}
+        onClose={closeShape}
+        returnFocus={shapeReturn}
+        byPointer={shapeByPointer}
+      />
 
       <Sheet
         open={chartOpen}
@@ -1169,7 +1566,7 @@ export function PlayerScreen(props: ScreenProps) {
             view="chart"
             positionSec={chordPosition}
             beatGrid={beatGrid}
-            sections={sections}
+            sections={namedSections}
             loop={snapshot.loop}
             simplify={simplify}
             transpose={transpose}
@@ -1192,19 +1589,31 @@ export function PlayerScreen(props: ScreenProps) {
         </p>
       ) : null}
 
+      <NameUndo notice={nameUndo} onUndo={undoName} onDone={endUndo} />
+
+      <NamePart
+        open={naming !== null}
+        onClose={() => setNamingPart(null)}
+        returnFocus={() => (nameOpener.current?.isConnected ? nameOpener.current : menuButton.current)}
+        current={naming === null ? '' : names[naming]}
+        time={naming === null ? '' : times[naming]}
+        chosen={naming === null ? null : namingSaved !== null ? (isChoice(namingSaved) ? namingSaved : null) : reliableSectionName(sections[naming])}
+        typed={namingSaved !== null && !isChoice(namingSaved) ? namingSaved : ''}
+        onAccount={namesOnAccount}
+        onPick={pickName}
+      />
+
       <RenameParts
         open={renameOpen}
         onClose={() => setRenameOpen(false)}
         returnFocus={() => menuButton.current}
         defaults={defaultNames}
-        current={names}
+        current={savedNames.map((n, i) => n ?? defaultNames[i])}
         times={times}
+        onAccount={namesOnAccount}
         onSave={(drafts) => {
-          const next = collectPartNames(drafts, sections, defaultNames);
-          const saved = writePartNames(jobId, next);
-          setCustomNames(next);
-          // Quota or private mode: the names show now but will not survive a reload. Say so.
-          if (!saved) setSetToast(PART_NAMES_NOT_SAVED);
+          setNameUndo(null);
+          saveNames(collectPartNames(drafts, sections, defaultNames, customNames));
           setRenameOpen(false);
         }}
       />

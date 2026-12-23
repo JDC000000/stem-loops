@@ -35,22 +35,18 @@ test('12 keys x 12 roots: the spelling follows the new key (major and minor)', (
   for (let k = 0; k < 12; k++) {
     for (const minor of [false, true]) {
       const key = `${SHARP[k]} ${minor ? 'minor' : 'major'}`;
-      for (let r = 0; r < 12; r++) {
-        const out = transposeLabel(`${SHARP[r]}:maj`, 0, key);
-        assert.equal(out, `${SHARP[r]}:maj`, 'zero shift is the identity');
-      }
-      for (const t of [-5, -2, 3, 6]) {
+      for (const t of [-5, -2, 0, 3, 6]) {
         const newPc = (k + t + 12) % 12;
         const flats = (minor ? flatMinor : flatMajor).has(newPc);
         assert.equal(spellingFor(key, t), flats ? 'flat' : 'sharp', `${key} ${t}`);
         for (let r = 0; r < 12; r++) {
           // diatonic roots follow the new key's signature; borrowed roots are
-          // flats, except #IV of a major key; minor keys: signature, except b2 (flat) and raised 7th (sharp)
+          // flats, except #IV of a major key; minor keys: signature, except b2 and b5 (flat) and raised 7th (sharp)
           const outPc = (r + t + 12) % 12;
           const scale = (minor ? [0, 2, 3, 5, 7, 8, 10] : [0, 2, 4, 5, 7, 9, 11]).map((d) => (newPc + d) % 12);
           const sharpened = outPc === (minor ? (newPc + 11) % 12 : (newPc + 6) % 12);
           const want = (minor
-            ? (sharpened ? SHARP : outPc === (newPc + 1) % 12 ? FLAT : flats ? FLAT : SHARP)
+            ? (sharpened ? SHARP : outPc === (newPc + 1) % 12 || outPc === (newPc + 6) % 12 ? FLAT : flats ? FLAT : SHARP)
             : (scale.includes(outPc) ? (flats ? FLAT : SHARP) : sharpened ? SHARP : FLAT))[outPc];
           assert.equal(transposeLabel(`${SHARP[r]}:min`, t, key), `${want}:min`, `${key} ${t} root ${SHARP[r]}`);
         }
@@ -73,12 +69,53 @@ test('the key picks the accidental: A major capo 2 is G shapes, E major -> Eb is
   assert.equal(transposeLabel('F:maj', 1, 'F major'), 'F#:maj');
   // sharp-spelled storage in a flat target key is re-spelled flat
   assert.equal(transposeLabel('G:maj', 3, 'C major'), 'Bb:maj');
-  assert.equal(transposeLabel('G#:maj', 0, 'C major'), 'G#:maj');
+  // no shift: the engine stores sharps, the song's key still spells them
+  assert.equal(transposeLabel('G#:maj', 0, 'C major'), 'Ab:maj');
+  assert.equal(transposeLabel('A#:maj', 0, 'F minor'), 'Bb:maj');
+  assert.equal(transposeLabel('D#:maj7/3', 0, 'F minor'), 'Eb:maj7/3');
+  assert.equal(transposeLabel('Db:min', 0, 'E major'), 'C#:min');
+  assert.equal(transposeLabel('A#:maj/D', 0, 'F minor'), 'Bb:maj/D');
+  assert.equal(transposeLabel('F:min/G#', 0, 'F minor'), 'F:min/Ab');
+  // no shift and no / bad key: exactly as stored, either spelling
+  for (const k of [null, undefined, '', 'garbage']) {
+    for (const l of ['A#:maj', 'Bb:maj', 'Cb:min7/b3']) assert.equal(transposeLabel(l, 0, k), l);
+  }
   // no / bad key: sharps up, flats down
   assert.equal(transposeLabel('C:maj', 1, null), 'C#:maj');
   assert.equal(transposeLabel('C:maj', -1, null), 'B:maj');
   assert.equal(transposeLabel('C:maj', 2, 'garbage'), 'D:maj');
   assert.equal(transposeLabel('D:maj', -1, undefined), 'Db:maj');
+});
+
+test('minor keys: the chord on the flat 5th is a flat, unless it is a diminished chord leading up', () => {
+  assert.equal(transposeLabel('A#:maj', 0, 'E minor'), 'Bb:maj');
+  assert.equal(transposeLabel('D#:maj7', 0, 'A minor'), 'Eb:maj7');
+  // only a root: the 3rd of B7 in the bass is D#
+  assert.equal(transposeLabel('B:7/D#', 0, 'A minor'), 'B:7/D#');
+  assert.equal(transposeLabel('F#:7/A#', 0, 'E minor'), 'F#:7/A#');
+  assert.equal(transposeLabel('C:maj', -2, 'F# minor'), 'Bb:maj'); // E minor shapes
+  assert.equal(transposeLabel('A#:dim7', 0, 'E minor'), 'A#:dim7');
+  assert.equal(transposeLabel('D#:dim7', 0, 'A minor'), 'D#:dim7');
+});
+
+test('a diminished chord that leads up to a chord of the key is a sharp, shifted or not', () => {
+  for (const [key, label] of [
+    ['C major', 'G#:dim7'], ['C major', 'C#:dim7'], ['G major', 'D#:dim7/b3'], ['D major', 'A#:dim'], ['C minor', 'F#:hdim7'],
+    ['D minor', 'F#:dim7'], ['D minor', 'G#:dim7'], ['G minor', 'C#:dim7'], ['F major', 'C#:dim'],
+  ]) {
+    assert.equal(transposeLabel(label, 0, key), label, `${key} ${label}`);
+    assert.equal(transposeLabel(label.replace('C#', 'Db').replace('D#', 'Eb').replace('F#', 'Gb').replace('G#', 'Ab').replace('A#', 'Bb'), 0, key), label, `${key} ${label}, stored flat`);
+  }
+  assert.equal(transposeLabel('A#:dim7', -2, 'D major'), 'G#:dim7'); // C major shapes
+  // the same roots with any other quality are the borrowed flats
+  assert.equal(transposeLabel('G#:maj', 0, 'C major'), 'Ab:maj');
+  assert.equal(transposeLabel('C#:maj7', 0, 'C major'), 'Db:maj7');
+  // only the ROOT of a diminished chord leads up: a note-name bass keeps the key's spelling
+  assert.equal(transposeLabel('C#:dim7/A#', 0, 'C major'), 'C#:dim7/Bb');
+  assert.equal(transposeLabel('E:dim/C#', 0, 'C major'), 'E:dim/Db');
+  assert.equal(transposeLabel('B:dim/G#', 0, 'C major'), 'B:dim/Ab');
+  // the diminished chord on the flat 3rd keeps the flat (it is written both ways)
+  assert.equal(transposeLabel('D#:dim7', 0, 'C major'), 'Eb:dim7');
 });
 
 test('slash bass and qualities survive (interval bass moves with the root)', () => {
@@ -220,8 +257,11 @@ test('displayRuns: simplify THEN transpose, names only, key-aware, sign (Capo 2 
   // N / X are not renamed; the input is not modified; times/classes as loaded
   assert.equal(on.at(-1).label, 'N');
   assert.equal(JSON.stringify(raw), snapshot);
-  const t0 = displayRuns(raw, { ...base, simplify: false, transpose: 0 });
-  assert.equal(t0, raw, 'no shift, no Simple: the same array');
+  assert.equal(displayRuns(raw, { ...base, simplify: false, transpose: 0, musicalKey: null }), raw, 'no key, no shift, no Simple: the same array');
+  // no shift, a known key: only the spelling changes (Capo off is the usual case)
+  const t0 = displayRuns(raw, { ...base, simplify: false, musicalKey: 'F minor' });
+  assert.deepEqual(t0.map((r) => r.label), ['Bb:maj', 'Bb:maj', 'E:min7', 'A:maj/3', 'N']);
+  assert.deepEqual(t0.map(({ label: _l, ...r }) => r), raw.map(({ label: _l, ...r }) => r), 'nothing but the name moves');
   assert.deepEqual(displayRuns(raw, { ...base, simplify: false, transpose: -2 }).map((r) => r.chordClass), raw.map((r) => r.chordClass));
 });
 
@@ -247,7 +287,7 @@ test('S1: borrowed chords are flats (diatonic to the NEW key by signature), shar
   assert.equal(transposeLabel('C:maj', 1, null), 'C#:maj');
 });
 
-test('S2: minor keys keep signature spelling; only b2 is flat, raised 7th sharp', () => {
+test('S2: minor keys keep signature spelling; only b2 and b5 are flat, raised 7th sharp', () => {
   assert.equal(transposeLabel('D:min', -1, 'F minor'), 'C#:min'); // C#m in E minor
   assert.equal(transposeLabel('G#:min', -2, 'B minor'), 'F#:min'); // F#m in A minor
   assert.equal(transposeLabel('E:dim7', -1, 'A# minor'), 'D#:dim7'); // D#dim7 in A minor

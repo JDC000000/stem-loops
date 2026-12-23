@@ -43,15 +43,16 @@ import {
   RETRY_OF_LABEL,
   RETRY_OF_LINK_TEXT,
   RETRY_TRIAL_USED_FALLBACK_MSG,
-  SEE_CREDITS_AND_PRO_LABEL,
   SEE_PRO_LABEL,
   songsUsedUpMessage,
+  trialLinksOnlyMessage,
   startRefusalMessage,
   TRY_ANOTHER_LINK_LABEL,
   UPLOAD_AGAIN_LABEL,
   UPLOAD_FILE_INSTEAD_LABEL,
   UPLOAD_FILE_LABEL,
-  UPLOAD_NO_CREDITS_MSG,
+  UPLOAD_ADDED_SENTENCE,
+  UPLOAD_USES_PLAN_FIRST_MSG,
   UPLOAD_USES_PLAN_MSG,
   uploadUsesCreditMessage,
   WAIT_CLOSE_MSG,
@@ -521,6 +522,8 @@ export default function JobView({
           jobId={job.id}
           isDemo={isDemoRow(job)}
           loops={job.loops}
+          songParts={(job as Job & { song_parts?: unknown }).song_parts}
+          partFixes={(job as Job & { part_fixes?: unknown }).part_fixes}
           enabled
           title={labels.title}
           bpm={job.bpm ?? null}
@@ -632,7 +635,7 @@ export default function JobView({
               {RETRY_PENDING_HINT}
             </p>
           ) : (
-            <RetryActions info={retryInfo} note={retryNote} busy={retryBusy} onRetry={startRetry} />
+            <RetryActions info={retryInfo} note={retryNote} freeUploadAdded={failedJobMessage(job).includes(UPLOAD_ADDED_SENTENCE)} busy={retryBusy} onRetry={startRetry} />
           )}
         </div>
       ) : trouble?.kind === 'stalled' ? (
@@ -758,11 +761,14 @@ export function RetryActions({
   info,
   note,
   busy,
+  freeUploadAdded,
   onRetry,
 }: {
   info: RetryInfo | null;
   note: string | null;
   busy: boolean;
+  /** The box's message already says that a free upload was added. */
+  freeUploadAdded: boolean;
   onRetry: () => void;
 }) {
   const eligible = info?.action === 'eligible';
@@ -804,7 +810,7 @@ export function RetryActions({
         <p role="status" data-testid="job-retry-note" style={{ margin: '8px 0 0' }}>{note}</p>
       ) : null}
       {info?.options ? (
-        <OtherWays options={info.options} eligible={eligible} />
+        <OtherWays options={info.options} eligible={eligible} freeUploadAdded={freeUploadAdded} />
       ) : (
         <Link
           href="/"
@@ -825,7 +831,7 @@ const secondaryAction: React.CSSProperties = { marginTop: 16, display: 'inline-b
  * link, or, with neither, go to its songs. Says what an upload costs, and when songs come back.
  * Only actions that work are links; one of them is the primary fill when there is no retry.
  */
-export function OtherWays({ options: o, eligible }: { options: FailedSongOptions; eligible: boolean }) {
+export function OtherWays({ options: o, eligible, freeUploadAdded }: { options: FailedSongOptions; eligible: boolean; freeUploadAdded: boolean }) {
   const canUpload = o.upload_helps && o.upload !== 'none';
   const actions: { href: string; label: string; testid: string }[] = [];
   if (canUpload) {
@@ -835,11 +841,14 @@ export function OtherWays({ options: o, eligible }: { options: FailedSongOptions
   if (!actions.length) actions.push({ href: '/history', label: GO_TO_SONGS_LABEL, testid: 'job-go-to-songs' });
 
   const notes: string[] = [];
-  if (o.links === 'used_up') notes.push(songsUsedUpMessage(o.resets_at));
-  if (canUpload) notes.push(o.upload === 'credit' ? uploadUsesCreditMessage(o.credits) : UPLOAD_USES_PLAN_MSG);
-  const needsCredit = o.upload_helps && o.needs_credit;
-  if (needsCredit) notes.push(UPLOAD_NO_CREDITS_MSG);
-  const buy = !o.can_buy || o.paid ? null : needsCredit ? SEE_CREDITS_AND_PRO_LABEL : o.links === 'used_up' ? SEE_PRO_LABEL : null;
+  // Links off and no upload left on Free: say why there is nothing to start.
+  const usedUp = o.links === 'used_up' || (!o.paid && o.links === 'off' && o.upload === 'none');
+  if (usedUp) notes.push(songsUsedUpMessage(o.resets_at));
+  // The month and credits are gone, yet a link still works: only a live trial does that.
+  else if (o.upload_helps && !o.paid && o.upload === 'none') notes.push(trialLinksOnlyMessage(o.resets_at));
+  if (canUpload && o.upload === 'credit') notes.push(uploadUsesCreditMessage(o.credits, freeUploadAdded));
+  else if (canUpload) notes.push(freeUploadAdded && !o.paid && o.credits > 0 ? UPLOAD_USES_PLAN_FIRST_MSG : UPLOAD_USES_PLAN_MSG);
+  const buy = o.can_buy && !o.paid && usedUp ? SEE_PRO_LABEL : null;
 
   return (
     <>

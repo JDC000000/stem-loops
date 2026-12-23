@@ -1,0 +1,107 @@
+// "Pick up where you left off" (Jon 2026-12-22, idea 5 of the 30B thread): the home page shows a
+// returning signed-in player the last song they opened, the part they play and one Play button.
+//
+// WHERE THE DATA COMES FROM (no new table, no new column):
+//   * which song: this browser's last-opened map (lib/library.ts LAST_OPENED_KEY, written by
+//     components/library/LastOpenedMarker on every /jobs/[id] open). The newest ids go to
+//     GET /api/users/me/pick-up, which answers with the newest one the signed-in user OWNS that is
+//     done and still kept. A song that has expired or been deleted is simply not answered: no card.
+//   * the part: lib/play/presets.ts readPart() (localStorage). The player reads the same key when
+//     it opens, so the Play link needs no part parameter: same browser, same part.
+//   * minutes: the user's own play_minutes rows in practice_events (migration 046) since the start
+//     of this week. Recorded only as full minutes; under 1 the line is not shown at all.
+//
+// Pure: no DOM, no fetch. Pinned by test/pick-up.test.mjs.
+import { PARTS, partLabel, type Part } from '@/lib/play/presets';
+
+/** How many of the newest opened ids are offered to the server, newest first. */
+export const PICK_UP_MAX_IDS = 20;
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export const isJobId = (v: unknown): v is string => typeof v === 'string' && UUID_RE.test(v);
+
+/** The ids of a last-opened map, newest first, valid ids only, at most `max`. */
+export function pickUpCandidates(lastOpened: Readonly<Record<string, number>>, max: number = PICK_UP_MAX_IDS): string[] {
+  return Object.entries(lastOpened)
+    .filter(([id, at]) => isJobId(id) && typeof at === 'number' && Number.isFinite(at))
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, Math.max(0, max))
+    .map(([id]) => id.toLowerCase());
+}
+
+/** Parse the route's `ids` parameter: comma-separated uuids, de-duplicated, order kept, capped. */
+export function parseIdsParam(raw: string | null | undefined): string[] {
+  if (typeof raw !== 'string' || raw.length > PICK_UP_MAX_IDS * 40) return [];
+  const out: string[] = [];
+  for (const part of raw.split(',')) {
+    const id = part.trim().toLowerCase();
+    if (isJobId(id) && !out.includes(id)) out.push(id);
+    if (out.length >= PICK_UP_MAX_IDS) break;
+  }
+  return out;
+}
+
+const DAY_MS = 86_400_000;
+
+/**
+ * Midnight at the start of this week (Monday) in the browser's own time zone, as epoch ms.
+ * `now` is a Date so the time zone is the runtime's.
+ */
+export function localWeekStartMs(now: Date = new Date()): number {
+  const d = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const sinceMonday = (d.getDay() + 6) % 7; // Sunday 0 -> 6, Monday 1 -> 0
+  d.setDate(d.getDate() - sinceMonday);
+  return d.getTime();
+}
+
+/**
+ * The week start the server counts from: the browser's own Monday when it is plausible (no more
+ * than 8 days back and not in the future), else 7 days ago. Only ever narrows the user's OWN
+ * count, so a bad value can do no harm beyond a wrong number for themselves.
+ */
+export function clampWeekStart(raw: string | null | undefined, nowMs: number): number {
+  const n = typeof raw === 'string' && /^\d{1,15}$/.test(raw) ? Number(raw) : NaN;
+  if (Number.isFinite(n) && n <= nowMs && n >= nowMs - 8 * DAY_MS) return n;
+  return nowMs - 7 * DAY_MS;
+}
+
+/** The route's answer. `song` null: nothing to pick up (none owned, done and kept). */
+export type PickUpSong = { id: string; label: string };
+export type PickUpResponse = { song: PickUpSong | null; minutes_this_week: number };
+
+/** Copy. Plain words; no competitor names. */
+export const PICK_UP_KICKER = 'Pick up where you left off';
+export const PICK_UP_PLAY = 'Play';
+
+export const partLine = (part: Part): string => `Your part: ${partLabel(part)}`;
+export const minutesLine = (m: number): string => `${m} ${m === 1 ? 'minute' : 'minutes'} played this week`;
+
+export type PickUpView = {
+  title: string;
+  /** Null when no part is remembered: the line is left out. */
+  part: string | null;
+  /** Null under 1 full minute: never "0 minutes". */
+  minutes: string | null;
+  href: string;
+};
+
+/** What the card shows, or null when there is nothing to show. */
+/** The card's height in px the last time this device showed it ('0': nothing to show); read before paint by the landing boot script. */
+export const PICK_UP_SHOWN_KEY = 'sl-pick-up-shown';
+/** Set on <html> before first paint when the card is expected: its space is held above the paste box. */
+export const PICK_UP_EXPECTED_CLASS = 'pick-up-expected';
+
+export function pickUpView(res: unknown, part: Part | null): PickUpView | null {
+  const r = res as Partial<PickUpResponse> | null | undefined;
+  const song = r?.song;
+  if (!song || !isJobId(song.id)) return null;
+  const title = typeof song.label === 'string' && song.label.trim() ? song.label.trim() : 'Your last song';
+  const m = typeof r?.minutes_this_week === 'number' && Number.isFinite(r.minutes_this_week) ? Math.floor(r.minutes_this_week) : 0;
+  const p = part && (PARTS as readonly string[]).includes(part) ? part : null;
+  return {
+    title,
+    part: p ? partLine(p) : null,
+    minutes: m >= 1 ? minutesLine(m) : null,
+    href: `/jobs/${encodeURIComponent(song.id)}`,
+  };
+}

@@ -15,7 +15,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 
-import { MAX_PART_FIXES } from '../src/lib/play/part-names.ts';
+import { CLOCK_SLACK_MS, MAX_PART_FIXES } from '../src/lib/play/part-names.ts';
 import { buildModuleGraph } from './helpers/module-graph.mjs';
 
 const WEB = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -43,10 +43,11 @@ if (!skip) {
     entries: ['app/api/jobs/[id]/part-fixes/route.ts', 'app/api/jobs/[id]/route.ts'],
     overrides: {
       // __pfNoTable: the statements name a table that does not exist, so Postgres itself answers 42P01.
-      'lib/db.ts': `const sql = (t) => { globalThis.__pfQueries?.push(t); return globalThis.__pfNoTable ? t.replaceAll('public.song_part_fixes', 'public.song_part_fixes_absent') : t; };
+      // __pfFail: a statement on the table throws this. __pfBeforeInsert: runs just before the INSERT.
+      'lib/db.ts': `const sql = (t) => { if (globalThis.__pfFail && t.includes('public.song_part_fixes')) throw globalThis.__pfFail; globalThis.__pfQueries?.push(t); return globalThis.__pfNoTable ? t.replaceAll('public.song_part_fixes', 'public.song_part_fixes_absent') : t; };
         export const db = { query: (t, p) => globalThis.__pfPool.query(sql(t), p),
         tx: async (fn) => { const c = await globalThis.__pfPool.connect();
-          try { await c.query('BEGIN'); const r = await fn({ query: (t, p) => c.query(sql(t), p) }); await c.query('COMMIT'); return r; }
+          try { await c.query('BEGIN'); const r = await fn({ query: async (t, p) => { if (t.includes('INSERT INTO public.song_part_fixes')) await globalThis.__pfBeforeInsert?.(); return c.query(sql(t), p); } }); await c.query('COMMIT'); return r; }
           catch (e) { await c.query('ROLLBACK').catch(() => {}); throw e; } finally { c.release(); } } };`,
       'lib/auth/supabase.ts': 'export const getUser = async () => globalThis.__pfUser ?? null;',
       'lib/r2.ts': "export const mintSignedUrl = async () => 'https://signed';",
@@ -75,6 +76,8 @@ after(async () => {
 beforeEach(() => {
   globalThis.__pfSentry = [];
   globalThis.__pfUser = null;
+  globalThis.__pfFail = null;
+  globalThis.__pfBeforeInsert = null;
   limiter?._resetPartFixWindows();
 });
 
@@ -127,6 +130,80 @@ test('owner: PUT saves, the same part again replaces it, GET returns it, DELETE 
   assert.deepEqual((await del(id, { start_ms: 23400 })).body, { removed: true });
   assert.deepEqual((await del(id, { start_ms: 23400 })).body, { removed: false });
   assert.deepEqual((await rows(id)).map((x) => x.start_ms), [0]);
+});
+
+const T0 = Date.now() - 3_600_000;
+const names = async (id) => (await pool.query('SELECT start_ms, name, round(extract(epoch FROM updated_at) * 1000)::float8 AS at FROM public.song_part_fixes WHERE job_id = $1 ORDER BY start_ms', [id])).rows.map((r) => [r.start_ms, r.name, r.at]);
+
+test('the newest change wins, whenever it arrives: an older PUT or DELETE changes nothing and gets the saved name', { skip }, async () => {
+  const a = await user();
+  const id = await job(a);
+  as(a);
+  assert.equal((await put(id, { start_ms: 0, name: 'Chorus', changed_at: T0 })).body.name, 'Chorus');
+  assert.deepEqual(await names(id), [[0, 'Chorus', T0]], 'stored with the time of the change');
+  const older = T0 - CLOCK_SLACK_MS - 1;
+  for (const [call, body] of [[put, { start_ms: 0, name: 'Hook', changed_at: older }], [del, { start_ms: 0, changed_at: older }], [put, { start_ms: 0, name: 'Hook', changed_at: 0 }], [del, { start_ms: 0, changed_at: 0 }]]) {
+    const r = await call(id, body);
+    assert.equal(r.status, 200);
+    assert.deepEqual([r.body.kept.start_ms, r.body.kept.name, Date.parse(r.body.kept.updated_at)], [0, 'Chorus', T0]);
+    assert.deepEqual(Object.keys(r.body.kept).sort(), ['name', 'start_ms', 'updated_at']);
+    assert.deepEqual(await names(id), [[0, 'Chorus', T0]]);
+  }
+  const close = T0 - CLOCK_SLACK_MS;
+  const r = await put(id, { start_ms: 0, name: 'Hook', changed_at: close });
+  assert.deepEqual([r.body.name, r.body.kept], ['Hook', undefined], 'clocks a little apart');
+  assert.deepEqual((await del(id, { start_ms: 0, changed_at: close - CLOCK_SLACK_MS })).body, { removed: true });
+  assert.deepEqual((await del(id, { start_ms: 0, changed_at: close })).body, { removed: false }, 'nothing there: nothing kept');
+});
+
+test('the time of a change: the future and none at all count as now, 0 is older than any name, nonsense is a 400', { skip }, async () => {
+  const a = await user();
+  const id = await job(a);
+  as(a);
+  for (const changed_at of [Date.now() + 86_400_000, 1e300, null, undefined]) {
+    const before = Date.now();
+    assert.equal((await put(id, { start_ms: 0, name: 'A', changed_at })).body.name, 'A', String(changed_at));
+    const at = (await names(id))[0][2];
+    assert.ok(at >= before - 1 && at <= Date.now() + 1, `${changed_at}: ${at}`);
+  }
+  await put(id, { start_ms: 5000, name: 'Old', changed_at: 0 });
+  assert.deepEqual((await names(id))[1], [5000, 'Old', 0]);
+  assert.equal((await put(id, { start_ms: 5000, name: 'Older', changed_at: 0 })).body.kept.name, 'Old', 'two names without a date: the first stays');
+  assert.equal((await put(id, { start_ms: 5000, name: 'New', changed_at: 1 })).body.name, 'New');
+  for (const changed_at of [-1, '5', NaN, {}, true]) for (const call of [put, del]) assert.equal((await call(id, { start_ms: 0, name: 'B', changed_at })).status, 400, String(changed_at));
+  assert.equal((await names(id))[0][1], 'A');
+});
+
+test('GET: a failed read of the names never takes the song down; it is reported', { skip }, async () => {
+  const a = await user();
+  const id = await job(a);
+  as(a);
+  await put(id, { start_ms: 0, name: 'Intro' });
+  for (const code of ['42501', '57014', '55P03', undefined]) {
+    globalThis.__pfSentry = [];
+    globalThis.__pfFail = Object.assign(new Error('read failed'), { code });
+    const r = await read(id);
+    assert.deepEqual([r.status, r.body.id, r.body.part_fixes], [200, id, null], String(code));
+    assert.deepEqual(globalThis.__pfSentry, [globalThis.__pfFail]);
+  }
+});
+
+test("GET: another account's rows on the same song are never returned", { skip }, async () => {
+  const [a, b] = [await user(), await user()];
+  const id = await job(a);
+  await pool.query("INSERT INTO public.song_part_fixes (job_id, user_id, start_ms, name) VALUES ($1, $2, 1000, 'Theirs')", [id, b.user_id]);
+  as(a);
+  assert.deepEqual((await read(id)).body.part_fixes, []);
+});
+
+test('PUT: a song deleted between the check and the write is a 404, not a 500', { skip }, async () => {
+  const a = await user();
+  const id = await job(a);
+  as(a);
+  globalThis.__pfBeforeInsert = () => pool.query('DELETE FROM public.jobs WHERE id = $1', [id]);
+  const r = await put(id, { start_ms: 0, name: 'Verse' });
+  assert.deepEqual([r.status, r.body.error_code], [404, 'NOT_FOUND']);
+  assert.deepEqual(globalThis.__pfSentry, []);
 });
 
 test('everyone else gets the same 404 as for a song that does not exist, and changes nothing', { skip }, async () => {
@@ -223,6 +300,17 @@ test('rate limit: per user, before the database', { skip }, async () => {
   assert.equal(limiter.admitPartFixWrite(a.user_id, Date.now() + limiter.PART_FIX_WINDOW_MS), true, 'the window ends');
 });
 
+test('rate limit: a flood of users cannot grow its memory without end; the oldest is forgotten first', { skip }, () => {
+  const now = 1_000_000;
+  const { admitPartFixWrite: admit, PART_FIX_MAX_KEYS: max, PART_FIX_WRITE_LIMIT: limit } = limiter;
+  for (let i = 0; i < limit; i++) admit('first', now);
+  assert.equal(admit('first', now), false);
+  for (let i = 0; i < max; i++) admit(`u${i}`, now);
+  assert.equal(limiter._partFixWindowCount(), max);
+  assert.equal(admit('first', now), true);
+  assert.equal(limiter._partFixWindowCount(), max);
+});
+
 test('before migration 053: the song still loads with no saved names, and a save says "not ready", quietly', { skip }, async () => {
   const a = await user();
   const id = await job(a);
@@ -267,7 +355,7 @@ async function inScratch(fn) {
     await c.query(`CREATE TABLE public.jobs (id uuid PRIMARY KEY, client_ip_hash text);
       CREATE TABLE public.users (id uuid PRIMARY KEY, deleted_at timestamptz);
       CREATE TABLE public._migrations (filename text)`);
-    return await fn(c);
+    return await fn(c, url.href);
   } finally {
     await c.end();
     await pool.query(`DROP DATABASE IF EXISTS ${name}`);
@@ -293,6 +381,60 @@ test('DB: 053 applied twice changes nothing; down removes all of it; up again gi
     assert.equal((await c.query('SELECT 1 FROM public._migrations')).rowCount, 0);
     await c.query(MIGRATION);
     assert.deepEqual(await shape(c), live);
+  });
+});
+
+test('DB: 053 and its down file give up after 5 s behind a lock instead of holding up every new job', { skip }, async () => {
+  const { Client } = require('pg');
+  const LINE = "SET LOCAL lock_timeout = '5s';";
+  await inScratch(async (c, url) => {
+    const holder = new Client({ connectionString: url });
+    await holder.connect();
+    try {
+      for (const [sql, done] of [[MIGRATION, 't'], [DOWN, null]]) {
+        const first = sql.split('\n').find((l) => l.trim() && !l.startsWith('--'));
+        assert.equal(first, LINE, 'the first statement');
+        await holder.query('BEGIN; LOCK TABLE public.jobs IN ROW EXCLUSIVE MODE');
+        await assert.rejects(c.query(sql.replace(LINE, "SET LOCAL lock_timeout = '50ms';")), { code: '55P03' });
+        await holder.query('ROLLBACK');
+        assert.equal(!!(await c.query("SELECT to_regclass('public.song_part_fixes') AS t")).rows[0].t, done === null, 'nothing changed');
+        await c.query(sql);
+      }
+    } finally {
+      await holder.end();
+    }
+  });
+});
+
+test('DB: on Supabase, where new tables and functions are granted to everyone, 053 takes those rights away', { skip }, async () => {
+  await inScratch(async (c) => {
+    await c.query('ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO anon, authenticated; ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON FUNCTIONS TO anon, authenticated');
+    await c.query('CREATE TABLE public.probe (x int)');
+    assert.equal((await c.query("SELECT has_table_privilege('anon', 'public.probe', 'SELECT') AS g")).rows[0].g, true, 'the scratch database grants like Supabase');
+    await c.query(MIGRATION);
+    for (const role of ['anon', 'authenticated']) {
+      for (const priv of ['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER']) assert.equal((await c.query('SELECT has_table_privilege($1, $2, $3) AS g', [role, 'public.song_part_fixes', priv])).rows[0].g, false, `${role} ${priv}`);
+    }
+    // PUBLIC, anon and authenticated: only the owner is left in either function's list.
+    const { rows: acl } = await c.query(`SELECT p.proname, array_agg(DISTINCT x.grantee = p.proowner) AS owner_only
+      FROM pg_proc p, aclexplode(p.proacl) x WHERE p.proname LIKE 'delete_song_part_fixes%' GROUP BY 1 ORDER BY 1`);
+    assert.deepEqual(acl.map((r) => r.owner_only), [[true], [true]]);
+  });
+});
+
+test('DB: the backstops fire only for a tombstone and a purge, not for other changes of the same columns', { skip }, async () => {
+  await inScratch(async (c) => {
+    await c.query(MIGRATION);
+    const [j, u] = [randomUUID(), randomUUID()];
+    await c.query("INSERT INTO public.jobs VALUES ($1, 'a')", [j]);
+    await c.query('INSERT INTO public.users VALUES ($1, NULL)', [u]);
+    await c.query("INSERT INTO public.song_part_fixes (job_id, user_id, start_ms, name) VALUES ($1, $2, 0, 'Intro')", [j, u]);
+    const count = async () => Number((await c.query('SELECT count(*) AS n FROM public.song_part_fixes')).rows[0].n);
+    await c.query("UPDATE public.jobs SET client_ip_hash = 'b'");
+    await c.query('UPDATE public.jobs SET client_ip_hash = NULL');
+    assert.equal(await count(), 1, 'a new address hash is not a purge');
+    await c.query('UPDATE public.users SET deleted_at = NULL');
+    assert.equal(await count(), 1, 'an account that is not deleted keeps its names');
   });
 });
 

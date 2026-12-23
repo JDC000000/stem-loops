@@ -9,12 +9,15 @@
  *
  * Opening an owned song also moves names saved on this device before accounts held them. Those
  * have no date, so an account name for the same part wins. A queued change does have one: it
- * loses only to an account name saved after it (on another device).
+ * loses only to an account name saved after it (on another device). The route applies the same rule
+ * to what is sent, because the account can change after the song was opened (another device, or
+ * a second tab sending the same queue), and answers with the name that won.
  *
  * Pure apart from the storage and the sender it is given. Relative imports WITH the .ts
  * extension: node:test loads this file directly.
  */
 import {
+  CLOCK_SLACK_MS,
   type NameStorage,
   type PartNameEdit,
   type PartNameMap,
@@ -37,18 +40,19 @@ export interface AccountPartName {
 }
 
 /** A change the account does not have yet. */
-interface QueuedName extends Omit<PartNameEdit, 'slot'> {
+export interface QueuedName extends Omit<PartNameEdit, 'slot'> {
   /** When it was made (Date.now()); 0 for a name from before accounts held them. */
   readonly at: number;
 }
 type Queue = Record<string, QueuedName>;
 
-/** A queued change this close to the account's date counts as the newer one: clocks differ a little. */
-export const CLOCK_SLACK_MS = 5000;
-
-/** `ok`: saved. `skip`: this one was refused, others may work. `stop`: nothing will work now. */
-export type SendResult = 'ok' | 'skip' | 'stop';
-export type SendPartName = (jobId: string, slot: string, change: Omit<PartNameEdit, 'slot'>) => Promise<SendResult>;
+/**
+ * `ok`: saved. `kept`: the account holds a newer name for this part, which won. `invalid`: refused,
+ * and it always will be. `skip`: refused for now (the song is full), others may work. `gone`: the
+ * song is not there any more. `stop`: nothing will work now.
+ */
+export type SendResult = 'ok' | 'invalid' | 'skip' | 'gone' | 'stop' | { readonly kept: string };
+export type SendPartName = (jobId: string, slot: string, change: QueuedName) => Promise<SendResult>;
 
 /** The account's names from the job payload, or null: names stay on this device. */
 export function parseAccountNames(raw: unknown): AccountPartName[] | null {
@@ -72,7 +76,7 @@ function readQueue(jobId: string, storage: NameStorage | null): Queue {
       if (!isPartStartMs(Number(slot)) || !v || typeof v !== 'object') continue;
       const name = v.name === null ? null : sanitizePartName(v.name);
       if (name === '') continue;
-      out[slot] = { name, at: Number(v.at) || 0, label: v.label ?? null, confidence: v.confidence ?? null };
+      out[slot] = { name, at: Math.max(0, Number(v.at) || 0), label: v.label ?? null, confidence: v.confidence ?? null };
     }
   } catch {
     /* bad JSON or blocked storage: nothing is waiting */
@@ -112,7 +116,8 @@ export function mergePartNames(
   matchStarts(slots.map(Number), account.map((a) => a.start_ms)).forEach((j, i) => {
     const change = queued[slots[i]];
     const saved = j < 0 ? null : account[j];
-    if (saved && saved.updated > change.at + CLOCK_SLACK_MS) return; // changed later on another device
+    // Changed later on another device; a change with no date (0) loses to any saved name.
+    if (saved && (change.at === 0 || saved.updated > change.at + CLOCK_SLACK_MS)) return;
     if (!saved && change.name === null) return; // already gone
     // The account's own key, so the change replaces that name instead of adding a second one.
     const slot = saved ? String(saved.start_ms) : slots[i];
@@ -142,12 +147,20 @@ export const sendPartName: SendPartName = async (jobId, slot, change) => {
       keepalive: true,
       body: JSON.stringify(
         change.name === null
-          ? { start_ms }
-          : { start_ms, name: change.name, model_label: change.label ?? null, model_confidence: change.confidence ?? null },
+          ? { start_ms, changed_at: change.at }
+          : { start_ms, name: change.name, changed_at: change.at, model_label: change.label ?? null, model_confidence: change.confidence ?? null },
       ),
     });
-    if (res.ok) return 'ok';
-    return res.status === 400 || res.status === 409 ? 'skip' : 'stop';
+    if (res.ok) {
+      // A body that cannot be read changes nothing: the server has dealt with the change.
+      const kept = sanitizePartName(((await res.json().catch(() => null)) as { kept?: { name?: unknown } } | null)?.kept?.name);
+      return kept && kept !== change.name ? { kept } : 'ok';
+    }
+    if (res.status === 400) return 'invalid';
+    if (res.status === 409) return 'skip';
+    // Only the route's own 404 means the song is gone; any other (a deployment without the route) may pass.
+    if (res.status === 404 && ((await res.json()) as { error_code?: unknown } | null)?.error_code === 'NOT_FOUND') return 'gone';
+    return 'stop';
   } catch {
     return 'stop';
   }
@@ -159,7 +172,7 @@ export interface PartNameStore {
   names(): PartNameMap;
   /** Apply changes now. False: this browser refused to keep them. */
   save(edits: readonly PartNameEdit[]): boolean;
-  /** Send what is waiting. True when nothing is left; always true for a device-only song. */
+  /** Send what is waiting. True when nothing is left to send; always true for a device-only song. */
   flush(): Promise<boolean>;
 }
 
@@ -170,8 +183,10 @@ export function openPartNames(o: {
   readonly storage?: NameStorage | null;
   readonly send?: SendPartName;
   readonly now?: () => number;
+  /** A sent change lost to a newer account name for the same part; names() already has that name. */
+  readonly onKept?: () => void;
 }): PartNameStore {
-  const { jobId, account, storage = defaultStorage(), send = sendPartName, now = Date.now } = o;
+  const { jobId, account, storage = defaultStorage(), send = sendPartName, now = Date.now, onKept } = o;
   const device = readPartNames(jobId, storage);
 
   if (account === null) {
@@ -204,13 +219,24 @@ export function openPartNames(o: {
         const change = queue[slot];
         const result = await send(jobId, slot, change);
         if (result === 'stop') return false;
-        if (result === 'skip') refused.add(change);
+        if (result === 'gone') {
+          for (const k of Object.keys(queue)) delete queue[k];
+          writeQueue(jobId, {}, storage);
+          return true;
+        }
+        if (result === 'skip') {
+          refused.add(change);
+          continue;
+        }
         // A newer change to the same part stays queued and is sent next.
-        else if (queue[slot] === change) {
-          delete queue[slot];
-          updateQueue(jobId, storage, (stored) => {
-            if (stored[slot]?.at === change.at) delete stored[slot];
-          });
+        if (queue[slot] !== change) continue;
+        delete queue[slot];
+        updateQueue(jobId, storage, (stored) => {
+          if (stored[slot]?.at === change.at) delete stored[slot];
+        });
+        if (typeof result === 'object') {
+          names = { ...names, [slot]: result.kept };
+          onKept?.();
         }
       }
     } finally {

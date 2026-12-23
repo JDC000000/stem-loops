@@ -33,6 +33,8 @@ export const PART_NAMES_PENDING_KEY_PREFIX = 'sl.play.partNames.pending.v1:';
 export const PART_CHOICES = ['Intro', 'Verse', 'Chorus', 'Bridge', 'Solo', 'Breakdown', 'Instrumental', 'Outro'] as const;
 /** A name belongs to the nearest part that starts within this many milliseconds of it. */
 export const PART_MATCH_MS = 1500;
+/** A change this close to a saved name's date counts as the newer one: device clocks differ a little. */
+export const CLOCK_SLACK_MS = 5000;
 /** At most this many saved names per song (enforced by the part-fixes route). */
 export const MAX_PART_FIXES = 100;
 /** Longest detected label the route stores beside a name (migration 053). */

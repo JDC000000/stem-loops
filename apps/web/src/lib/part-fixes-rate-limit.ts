@@ -13,7 +13,7 @@
 export const PART_FIX_WINDOW_MS = 60_000;
 export const PART_FIX_WRITE_LIMIT = 120;
 // Bound memory under a flood of distinct keys (the read limiter's rule).
-const MAX_KEYS = 10_000;
+export const PART_FIX_MAX_KEYS = 10_000;
 
 type Window = { start: number; count: number };
 const windows = new Map<string, Window>();
@@ -22,7 +22,7 @@ function prune(now: number): void {
   windows.forEach((w, k) => {
     if (now - w.start >= PART_FIX_WINDOW_MS) windows.delete(k);
   });
-  while (windows.size >= MAX_KEYS) {
+  while (windows.size >= PART_FIX_MAX_KEYS) {
     const oldest = windows.keys().next().value;
     if (oldest === undefined) break;
     windows.delete(oldest);
@@ -33,7 +33,7 @@ function prune(now: number): void {
 export function admitPartFixWrite(userId: string, now: number = Date.now()): boolean {
   let w = windows.get(userId);
   if (!w || now - w.start >= PART_FIX_WINDOW_MS) {
-    if (!w && windows.size >= MAX_KEYS) prune(now);
+    if (!w && windows.size >= PART_FIX_MAX_KEYS) prune(now);
     w = { start: now, count: 0 };
     windows.delete(userId);
     windows.set(userId, w);
@@ -42,6 +42,9 @@ export function admitPartFixWrite(userId: string, now: number = Date.now()): boo
   w.count += 1;
   return true;
 }
+
+/** Test hook: how many users are held in memory. */
+export const _partFixWindowCount = (): number => windows.size;
 
 /** Test hook: forget every window. */
 export function _resetPartFixWindows(): void {

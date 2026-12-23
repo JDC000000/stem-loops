@@ -1,5 +1,5 @@
-// PUT    /api/jobs/:id/part-fixes {start_ms, name, model_label?, model_confidence?}  name one part.
-// DELETE /api/jobs/:id/part-fixes {start_ms}                                         back to the default.
+// PUT    /api/jobs/:id/part-fixes {start_ms, name, changed_at?, model_label?, model_confidence?}  name one part.
+// DELETE /api/jobs/:id/part-fixes {start_ms, changed_at?}                                         back to the default.
 //
 // The names a song's owner gives its parts (migration 053). They are read with the job
 // (GET /api/jobs/:id, `part_fixes`), so there is no GET here.
@@ -8,6 +8,12 @@
 // never the request's. Who may name parts is lib/job-access.ts `name_parts`: the owner of an
 // ordinary song. A demo song, an anonymous job, someone else's job, an expired job and a job that
 // does not exist all get the same 404.
+//
+// NEWEST CHANGE WINS: `changed_at` is when the owner made the change (epoch ms; a future time counts
+// as now, none at all means now, 0 means unknown = older than any saved name). A change older than
+// the saved row by more than CLOCK_SLACK_MS is not applied; the answer is then 200 {kept: <the saved
+// row>}, which the player shows instead. KNOWN: a removed name leaves nothing to compare with, so
+// a change made before the removal, on a device that was offline, brings a name back.
 //
 // LIMIT: MAX_PART_FIXES names per song, counted inside the transaction under an advisory lock on
 // the song, so parallel requests cannot all pass the count. Renaming a part that already has a
@@ -24,7 +30,7 @@ import { decideJobAccess } from '@/lib/job-access';
 import { JOB_RETAINED_UNTIL_SQL } from '@/lib/retention';
 import { BAD_ORIGIN, crossOriginRefusal } from '@/lib/same-origin';
 import { PART_FIX_WINDOW_MS, admitPartFixWrite } from '@/lib/part-fixes-rate-limit';
-import { MAX_MODEL_LABEL_LEN, MAX_PART_FIXES, MAX_PART_NAME_LEN, isPartStartMs, sanitizePartName } from '@/lib/play/part-names';
+import { CLOCK_SLACK_MS, MAX_MODEL_LABEL_LEN, MAX_PART_FIXES, MAX_PART_NAME_LEN, isPartStartMs, sanitizePartName } from '@/lib/play/part-names';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -58,7 +64,9 @@ async function preamble(req: NextRequest, params: Awaited<Ctx['params']>) {
   }
   const body = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
   if (!isPartStartMs(body.start_ms)) return { res: fail(400, 'INVALID_BODY', 'Say which part to name.') } as const;
-  return { userId: user.user_id, jobId: params.id, startMs: body.start_ms, body } as const;
+  const at = body.changed_at ?? Date.now();
+  if (typeof at !== 'number' || !(at >= 0)) return { res: fail(400, 'INVALID_BODY', 'The time of the change is not valid.') } as const;
+  return { userId: user.user_id, jobId: params.id, startMs: body.start_ms, changedAt: Math.min(at, Date.now()), body } as const;
 }
 
 /** The name as it is stored, or null: a string of 1..MAX_PART_NAME_LEN characters, no control characters. */
@@ -83,6 +91,19 @@ async function mayName(c: Client, jobId: string, userId: string): Promise<boolea
   );
   const row = res.rows[0];
   return !!row && decideJobAccess('name_parts', { ownerId: row.user_id, isDemo: row.is_demo }, userId);
+}
+
+/** SQL: the saved row is not newer than the change made at epoch-ms parameter `$n`. */
+const notNewer = (n: number): string =>
+  `$${n}::float8 > 0 AND song_part_fixes.updated_at <= to_timestamp(($${n}::float8 + ${CLOCK_SLACK_MS}) / 1000)`;
+
+/** The saved row a refused change lost to, if it is still there. */
+async function savedRow(c: Client, p: { jobId: string; userId: string; startMs: number }) {
+  const res = await c.query(
+    `SELECT start_ms, name, updated_at FROM public.song_part_fixes WHERE job_id = $1 AND user_id = $2 AND start_ms = $3`,
+    [p.jobId, p.userId, p.startMs],
+  );
+  return res.rows[0] as Record<string, unknown> | undefined;
 }
 
 function onError(method: string, err: unknown): NextResponse {
@@ -118,17 +139,19 @@ export async function PUT(req: NextRequest, props: Ctx) {
         return fail(409, 'PART_FIX_LIMIT', `A song holds up to ${MAX_PART_FIXES} part names.`);
       }
       const saved = await c.query(
-        `INSERT INTO public.song_part_fixes (job_id, user_id, start_ms, name, model_label, model_confidence)
-         VALUES ($1, $2, $3, $4, $5, $6)
+        `INSERT INTO public.song_part_fixes (job_id, user_id, start_ms, name, model_label, model_confidence, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6, to_timestamp($7::float8 / 1000))
          ON CONFLICT (job_id, user_id, start_ms) DO UPDATE SET
            name = EXCLUDED.name,
            model_label = EXCLUDED.model_label,
            model_confidence = EXCLUDED.model_confidence,
-           updated_at = now()
+           updated_at = EXCLUDED.updated_at
+         WHERE ${notNewer(7)}
          RETURNING start_ms, name, updated_at`,
-        [p.jobId, p.userId, p.startMs, name, label, confidence],
+        [p.jobId, p.userId, p.startMs, name, label, confidence, p.changedAt],
       );
-      return NextResponse.json(saved.rows[0], { headers: NO_STORE });
+      // No row back = the saved one is newer (and locked by this statement, so it is still there).
+      return NextResponse.json(saved.rows[0] ?? { kept: await savedRow(c, p) }, { headers: NO_STORE });
     });
   } catch (err) {
     return onError('PUT', err);
@@ -141,10 +164,12 @@ export async function DELETE(req: NextRequest, props: Ctx) {
     if ('res' in p) return p.res;
     if (!(await mayName(db, p.jobId, p.userId))) return notFound();
     const res = await db.query(
-      `DELETE FROM public.song_part_fixes WHERE job_id = $1 AND user_id = $2 AND start_ms = $3`,
-      [p.jobId, p.userId, p.startMs],
+      `DELETE FROM public.song_part_fixes WHERE job_id = $1 AND user_id = $2 AND start_ms = $3 AND ${notNewer(4)}`,
+      [p.jobId, p.userId, p.startMs, p.changedAt],
     );
-    return NextResponse.json({ removed: (res.rowCount ?? 0) > 0 }, { headers: NO_STORE });
+    if (res.rowCount) return NextResponse.json({ removed: true }, { headers: NO_STORE });
+    const kept = await savedRow(db, p);
+    return NextResponse.json({ removed: false, ...(kept ? { kept } : {}) }, { headers: NO_STORE });
   } catch (err) {
     return onError('DELETE', err);
   }

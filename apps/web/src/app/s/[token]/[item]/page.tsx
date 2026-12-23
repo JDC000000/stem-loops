@@ -3,7 +3,7 @@
 import { notFound } from 'next/navigation';
 import { SharedChart } from '@/components/share/SharedChart';
 import { loadSharedSet } from '@/components/share/load-shared-set';
-import { ShareRateLimited, viewerSignedIn } from '@/components/share/ShareFooter';
+import { ShareRateLimited, sharedViewer } from '@/components/share/ShareFooter';
 import { JoinSet } from '@/components/set-share/JoinSet';
 import shareStyles from '@/components/set-share/SetShare.module.css';
 import styles from '@/components/setlists/SetLists.module.css';
@@ -45,8 +45,8 @@ export default async function SharedSongPage(props: { params: Promise<{ token: s
           </a>
         ) : null}
       </nav>
-      {/* The same one action as the set page (S1): get the whole set. */}
-      <JoinSet token={token} setName={set.name} songCount={set.songs.length} signedIn={await viewerSignedIn()} sticky={false} />
+      {/* The same one action as the set page (S1): get the whole set, or open the one they have. */}
+      <JoinSet token={token} setName={set.name} songCount={set.songs.length} {...await sharedViewer(token, set.full)} sticky={false} />
     </main>
   );
 }

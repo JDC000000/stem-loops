@@ -275,6 +275,8 @@ export interface PlayerTransportProps extends TransportProps {
   } | null;
   /** #814: receives the Play button, so the player can focus it without a document-wide query. */
   readonly playButtonRef?: Ref<HTMLButtonElement>;
+  /** Play's name when pressing it does more than play ("Play without guitar"). */
+  readonly playLabel?: string | null;
   /** Phase C C1: "90%" / "75%" when slowed down; null or absent at 100% (no pill). */
   readonly speedLabel?: string | null;
 }
@@ -314,6 +316,7 @@ export function Transport({
   onToggleLoop,
   mix = null,
   playButtonRef,
+  playLabel = null,
   speedLabel = null,
   audioBlocked = false,
 }: PlayerTransportProps) {
@@ -557,7 +560,7 @@ export function Transport({
           ref={playButtonRef}
           onClick={onButton}
           disabled={aff.action === null}
-          aria-label={aff.buttonLabel}
+          aria-label={(aff.action === 'play' && !audioBlocked && playLabel) || aff.buttonLabel}
           data-testid="transport-play"
         >
           {aff.action === 'pause' ? <PauseIcon /> : aff.action === 'replay' ? <ReplayIcon /> : <PlayIcon />}

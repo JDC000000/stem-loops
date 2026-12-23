@@ -179,7 +179,7 @@ async function measure(browser, built, [width, height], c, { pills = true } = {}
       const ro = (a, b) => !!a && !!b && a.width > 0 && b.width > 0 && a.right > b.left + 0.5 && a.left < b.right - 0.5 && a.bottom > b.top + 0.5 && a.top < b.bottom - 0.5;
       const firstHint = fr ? {
         text: fh.textContent,
-        aboveChips: fr.bottom <= firstChip.top + 0.5,
+        aboveChips: fr.bottom <= firstChip.top - 2, // and not touching them
         abovePills: !plr || fr.bottom <= plr.top - 40,
         overCue: ro(fr, cr),
         clipped: fh.scrollWidth > fh.clientWidth + 0.5,

@@ -16,7 +16,7 @@
  * remembered part (DB-13), the chord names for the Mix sheet header.
  */
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { ChordOverlay, type NowNext } from '@/components/ChordOverlay';
 import { type ChordMode, DEFAULT_CHORD_MODE, readChordMode, writeChordMode } from '@/lib/play/chord-mode';
 import {
@@ -36,7 +36,7 @@ import { loadingNoticeText, loadingProgress, type StemProgress } from '@/lib/pla
 import { TransposeMenuItem } from './TransposeMenuItem';
 import { LIGHT_AUDIO_NOTE } from '@/lib/play/device-support';
 import { songFacts } from '@/lib/play/notation';
-import { type Part, type PresetId, type PresetOp, presetBlocked, presetOps, resetOps, readPart, writePart, mixStateLabel } from '@/lib/play/presets';
+import { type Part, type PresetId, type PresetOp, presetBlocked, presetOps, resetOps, partLabel, readPart, writePart, mixStateLabel } from '@/lib/play/presets';
 import {
   NO_RUN,
   RUN_HINT,
@@ -62,7 +62,7 @@ import { MixSheet } from './MixSheet';
 import { PartPills } from './PartPills';
 import { Presets } from './Presets';
 import { SectionLoop } from './SectionLoop';
-import { StartCard, showStartCard } from './StartCard';
+import { StartCard, showStartCard, withoutLabel } from './StartCard';
 import { ChordShapeSheet } from './ChordShapeSheet';
 import { SHAPE_TAP_ATTR, type ShapeChord } from '@/lib/play/chord-shapes';
 import { RenameParts } from './RenameParts';
@@ -79,6 +79,7 @@ import { FEEDBACK_URL } from '@/components/landing/legal';
 import setStyles from '@/components/setlists/SetLists.module.css';
 import { isSetId, setHref } from '@/lib/set-lists';
 import { practiceEvents } from '@/lib/practice-events';
+import { useTextScale } from '@/lib/play/text-scale';
 
 export const DEFAULT_BACK = Object.freeze({ href: '/history', label: 'Back to song library' });
 
@@ -111,6 +112,8 @@ const CHORDS_MIN_H = 200;
 const CHORDS_MIN_W = 280;
 /** P1.4 rule 4 (desktop): two columns, the mixer always visible. Rule 1 (short) wins first. */
 export const DESKTOP_QUERY = '(min-width: 1024px) and (min-height: 500px)';
+/** The two-column landscape phone (Player.module.css, P1.4 rule 1). */
+const SHORT_LANDSCAPE_QUERY = '(max-height: 499px) and (min-width: 560px)';
 /** How long the one-line set-list result ("Added to JAMS.") stays up. */
 export const SET_TOAST_MS = 3000;
 /** Shown when the browser refuses to keep the part names (private mode, full storage). */
@@ -228,9 +231,9 @@ export function PlayerScreen(props: ScreenProps) {
     onUnprime,
     getEngineLatencySec,
     onSeek,
-    onGain,
-    onMute,
-    onSolo,
+    onGain: setGain,
+    onMute: setMute,
+    onSolo: setSolo,
     onLoop,
     onRetry,
     onSpeed,
@@ -363,6 +366,9 @@ export function PlayerScreen(props: ScreenProps) {
     focusedNotice.current = null;
   }, [phaseKind]);
   const playingNow = snapshot.status === 'playing';
+  const [measuredScale, textProbe] = useTextScale();
+  // A phone on its side has no room for the large-text layout: it keeps the normal one.
+  const textScale = useMedia(SHORT_LANDSCAPE_QUERY) ? 1 : measuredScale;
   // ── the signed-out sign-up card (29C) ──────────────────────────────────────
   // Seconds actually played (small forward steps while playing; a seek is not playing).
   const playedRef = useRef<{ last: number | null; sec: number }>({ last: null, sec: 0 });
@@ -489,6 +495,8 @@ export function PlayerScreen(props: ScreenProps) {
         return;
       }
     }
+    // The first Play of a song mutes the remembered part, like the card's "Play without guitar".
+    if (firstPlayPart) applyOps(presetOps('mine', firstPlayPart, snapshot.stems));
     counted(null, onPlay);
   };
 
@@ -552,7 +560,7 @@ export function PlayerScreen(props: ScreenProps) {
   const firstHint = !stripHintSeen && sections.length > 0 ? STRIP_HINT : '';
   // The transport's loop readout ("Looping …", "Loop off" or ""). The pills'
   // first-use hint is drawn over that line, so it shows only while it is empty.
-  const readout = runReadout(names, sections, shown);
+  const loopReadout = runReadout(names, sections, shown);
 
   // ── the mix (P1.3) ─────────────────────────────────────────────────────────
   const [part, setPart] = useState<Part | null>(null);
@@ -563,13 +571,24 @@ export function PlayerScreen(props: ScreenProps) {
   };
   const applyOps = (ops: readonly PresetOp[]) => {
     for (const op of ops) {
-      if (op.soloed !== undefined) onSolo(op.stem, op.soloed);
-      if (op.gain !== undefined) onGain(op.stem, op.gain);
-      if (op.muted !== undefined) onMute(op.stem, op.muted);
+      if (op.soloed !== undefined) setSolo(op.stem, op.soloed);
+      if (op.gain !== undefined) setGain(op.stem, op.gain);
+      if (op.muted !== undefined) setMute(op.stem, op.muted);
     }
   };
+  // The song whose mix the player has set, by any control (or the Mixer put back their earlier one):
+  // its first Play leaves the mix alone, even when every part is on again.
+  const [touchedJob, setTouchedJob] = useState<string | null>(null);
+  const touching = <A extends unknown[]>(go: (...a: A) => void) => (...a: A) => {
+    setTouchedJob(jobId);
+    go(...a);
+  };
+  const onGain = touching(setGain);
+  const onMute = touching(setMute);
+  const onSolo = touching(setSolo);
   // Presets are desktop-only since design audit #6; phones get one Reset.
-  const onPreset = (id: PresetId, p: Part) => applyOps(presetOps(id, p, snapshot.stems));
+  const onPreset = touching((id: PresetId, p: Part) => applyOps(presetOps(id, p, snapshot.stems)));
+  // Offered only on a mix that differs from the full song, so the player has touched it already.
   const onReset = () => applyOps(resetOps(snapshot.stems));
   const desktop = useMedia(DESKTOP_QUERY);
   const mouse = useMedia('(pointer: fine)');
@@ -613,11 +632,16 @@ export function PlayerScreen(props: ScreenProps) {
     applyOps(p ? presetOps('mine', p, snapshot.stems) : resetOps(snapshot.stems));
     counted(null, onPlay, p !== null);
   };
+  // The part the next Play mutes, or null: only the first Play of a song whose mix nobody touched.
+  const firstPlayPart =
+    !started && !mixOpen && touchedJob !== jobId && presetBlocked('mine', part, snapshot.stems) === null ? part : null;
+  const readout = loopReadout || (firstPlayPart ? `Play mutes ${partLabel(firstPlayPart).toLowerCase()}` : '');
   // Set by a tap in the card: once the card is gone, focus goes to Play (never when nobody tapped).
   const focusPlay = useRef(false);
   const onStart = (p: Part | null) => {
     focusPlay.current = true;
     if (p) onPart(p);
+    else setTouchedJob(jobId);
     if (playable) {
       beginStart(p);
       return;
@@ -904,7 +928,10 @@ export function PlayerScreen(props: ScreenProps) {
       data-phase={phase.kind}
       data-player-fullscreen=""
       data-layout={desktop ? 'desktop' : 'phone'}
+      data-large-text={textScale > 1 ? '' : undefined}
+      style={textScale > 1 ? ({ '--text-scale': textScale } as CSSProperties) : undefined}
     >
+      <span className={styles.textProbe} ref={textProbe} aria-hidden="true" />
       <header className={styles.head}>
         <a
           className={styles.back}
@@ -1217,6 +1244,7 @@ export function PlayerScreen(props: ScreenProps) {
                 playing={playing}
                 onShape={onShape}
                 shapeHint={!shapeHintSeen && !startShown}
+                textScale={textScale}
               />
             </div>
           </div>
@@ -1255,6 +1283,7 @@ export function PlayerScreen(props: ScreenProps) {
                 loopState={sections.length === 0 ? 'disabled' : shown.on ? 'on' : 'off'}
                 onToggleLoop={onToggleLoop}
                 playButtonRef={playButtonRef}
+                playLabel={firstPlayPart ? withoutLabel(firstPlayPart) : null}
                 mix={
                   desktop
                     ? null

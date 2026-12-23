@@ -782,3 +782,7 @@
   clip: rect(0, 0, 0, 0);
   white-space: nowrap;
 }
+
+/* Text drawn larger than asked (lib/play/text-scale.ts sets data-large-text and --text-scale): boxes
+   grow with their words instead of cutting them, and what no longer fits one screen scrolls. */
+:global([data-large-text]) .rowName { width: calc(54px * var(--text-scale)); }

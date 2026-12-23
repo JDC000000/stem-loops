@@ -22,6 +22,7 @@ const graph = buildModuleGraph({
     'lib/auth/supabase.ts': 'export const getUser = async () => globalThis.__sharedViewer ?? null;',
     'components/chrome/SignedInChrome.tsx': 'export default function C() { return null; }',
     'lib/set-share-server.ts': 'export const getSharedSet = async (t) => { globalThis.__sharedAsked.push(t); return globalThis.__sharedSet; };',
+    'lib/set-share-join-server.ts': 'export const getSharedViewer = async (u, t) => { globalThis.__viewerAsked.push([u, t]); return globalThis.__sharedMine ?? { mine: null, seat: false }; };',
   },
   packages: {
     'next/headers': 'export const headers = async () => new Headers({ "x-forwarded-for": globalThis.__shareIp ?? "198.51.100.1" });',
@@ -209,13 +210,13 @@ test('a bandmate’s copy: "Edit this set" opens the controls in edit mode, copi
 
 // ── public pages ───────────────────────────────────────────────────────────
 
-const THREE = { name: 'Friday gig', songs: [
+const THREE = { name: 'Friday gig', full: false, songs: [
   { item_id: ITEM(1), title: 'Wonderwall', available: true },
   { item_id: ITEM(2), title: 'Creep', available: false },
   { item_id: ITEM(3), title: 'Offline', available: true },
 ] };
 const render = async (Page, params) => renderToStaticMarkup(await Page({ params: Promise.resolve(params) }));
-const reset = (set) => { globalThis.__sharedAsked = []; globalThis.__sharedSet = set; };
+const reset = (set) => { globalThis.__sharedAsked = []; globalThis.__viewerAsked = []; globalThis.__sharedMine = null; globalThis.__sharedSet = set; };
 
 test('/s/<token>: songs in order, each opening its chart; a song without chords says so', async () => {
   reset(THREE);
@@ -254,7 +255,7 @@ test('/s/<token>/<item>: previous and next song by name; unavailable song; ends 
 });
 
 test('/s/<token> with no songs: no count line and no join bar (29C S1)', async () => {
-  reset({ name: 'Empty gig', songs: [] });
+  reset({ name: 'Empty gig', full: false, songs: [] });
   const html = await render(SetPage, { token: TOKEN });
   assert.ok(html.includes('No songs in this set yet.'));
   assert.ok(!/\d+ songs?</.test(html), 'no "0 songs"');
@@ -283,6 +284,37 @@ test('/s/<token>/<item>: the join action knows who is looking: signed in posts t
         await dom.unmountAll();
       }
     });
+  }
+});
+
+test('both shared pages say what is true for the person looking: owner, earlier joiner, full set, signed out', async () => {
+  const COPY = '9e8d7c6b-5a4d-4e6f-8a9b-0c1d2e3f4a5b';
+  const FULL = { ...THREE, full: true };
+  const me = { user_id: 'someone' };
+  const all = ['join-cta', 'join-lead', 'open-own-set', 'open-copy', 'set-full', 'full-signin'];
+  const cases = [
+    ['owner', me, THREE, { mine: { id: LIST, own: true }, seat: false }, ['open-own-set'], 'Open your set', `/sets/${LIST}`],
+    ['owner, full', me, FULL, { mine: { id: LIST, own: true }, seat: false }, ['open-own-set'], 'Open your set', `/sets/${LIST}`],
+    ['joined', me, THREE, { mine: { id: COPY, own: false }, seat: true }, ['open-copy'], 'Open your copy', `/sets/${COPY}`],
+    ['joined, full', me, FULL, { mine: { id: COPY, own: false }, seat: true }, ['open-copy'], 'Open your copy', `/sets/${COPY}`],
+    ['joined, copy deleted, full', me, FULL, { mine: null, seat: true }, ['join-cta', 'join-lead'], 'Play along with this set', null],
+    ['neither', me, THREE, null, ['join-cta', 'join-lead'], 'Get these songs in your account', null],
+    ['neither, full', me, FULL, null, ['set-full'], 'This set is full, so no one else can join.', null],
+    ['signed out', null, THREE, null, ['join-cta', 'join-lead'], 'Get these songs in a free account', null],
+    ['signed out, full', null, FULL, null, ['full-signin', 'set-full'], 'This set is full, so no one else can join.', `/login?return_to=${encodeURIComponent(`/s/${TOKEN}?join=1`)}`],
+  ];
+  for (const [who, viewer, set, mine, shown, text, href] of cases) {
+    for (const [Page, params] of [[SetPage, { token: TOKEN }], [SongPage, { token: TOKEN, item: ITEM(1) }]]) {
+      reset(set);
+      globalThis.__sharedViewer = viewer;
+      globalThis.__sharedMine = mine;
+      const html = await render(Page, params).finally(() => { globalThis.__sharedViewer = null; });
+      assert.deepEqual(all.filter((id) => html.includes(`data-testid="${id}"`)).sort(), [...shown].sort(), who);
+      assert.ok(html.includes(text), `${who}: ${text}`);
+      if (href) assert.ok(html.includes(`href="${href}"`), `${who}: ${href}`);
+      assert.ok(!html.includes('—'), who);
+      assert.deepEqual(globalThis.__viewerAsked, viewer ? [['someone', TOKEN]] : [], `${who}: the viewer lookup is for signed-in people only`);
+    }
   }
 });
 

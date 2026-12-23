@@ -74,7 +74,7 @@ after(() => browser?.close());
 
 const settle = (page) => page.evaluate(() => new Promise((r) => { let n = 6; const f = () => (n-- ? requestAnimationFrame(f) : r()); f(); }));
 
-async function open([width, height], percent, snap = SNAP, stored = {}) {
+async function open([width, height], percent, snap = SNAP, stored = {}, inSet = true) {
   const ctx = await browser.newContext({ viewport: { width, height }, isMobile: true, hasTouch: true });
   await ctx.addInitScript((kv) => { for (const [k, v] of Object.entries(kv)) localStorage.setItem(k, v); }, stored);
   const page = await ctx.newPage();
@@ -99,9 +99,9 @@ async function open([width, height], percent, snap = SNAP, stored = {}) {
     if (pathname === '/api/set-lists/demo') return route.fulfill(json({ list: LIST }));
     return route.fulfill({ status: 404, body: 'not found' });
   });
-  await page.goto('http://gate.test/?set=demo');
+  await page.goto(`http://gate.test/${inSet ? '?set=demo' : ''}`);
   await page.waitForSelector(snap.positionSec > 0 ? '[data-testid="now-shape"]' : '[data-testid="start-card"]');
-  await page.waitForSelector('[data-testid="set-next"]');
+  if (inSet) await page.waitForSelector('[data-testid="set-next"]');
   await settle(page);
   return { ctx, page, errors };
 }
@@ -225,6 +225,53 @@ for (const vp of [[320, 568], [360, 800], [390, 844]]) {
     }
   });
 }
+
+/** The buttons of the start card that are not whole on the first screen, inside the card. */
+const partsOutOfView = () => {
+  const card = document.querySelector('[data-testid="start-card"]').getBoundingClientRect();
+  return [...document.querySelectorAll('[data-testid^="start-part-"], [data-testid="start-close"]')].filter((e) => {
+    const r = e.getBoundingClientRect();
+    const own = (y) => e.contains(document.elementFromPoint(r.left + r.width / 2, y));
+    return r.bottom > Math.min(card.bottom, innerHeight) || !own(r.top + 2) || !own(r.bottom - 2) || e.scrollWidth > e.clientWidth;
+  }).map((e) => e.dataset.testid);
+};
+
+for (const vp of [[320, 568], [360, 800], [390, 844]])
+  for (const inSet of [false, true])
+    test(`${vp.join('x')}, text at 200 %, ${inSet ? 'in a set' : 'the song alone'}: every part of "What do you play?" is in view, and the X stays`, async () => {
+      const { ctx, page, errors } = await open(vp, 200, { ...SNAP, status: 'ready', positionSec: 0 }, {}, inSet);
+      try {
+        if (SHOTS) await page.screenshot({ path: `${SHOTS}/large-${vp.join('x')}-parts-${inSet ? 'set' : 'alone'}.png` });
+        assert.deepEqual(await page.evaluate(partsOutOfView), []);
+        const more = () => page.$eval('[data-testid="start-card"]', (e) => e.hasAttribute('data-more') && getComputedStyle(e, '::after').height === '28px');
+        assert.equal(await more(), true, 'nothing says that the card goes on');
+        await page.locator('[data-testid="start-whole"]').evaluate((e) => e.scrollIntoView({ block: 'end' }));
+        await settle(page);
+        assert.equal(await more(), false, 'the end of the card is in view');
+        const x = await page.$eval('[data-testid="start-close"]', (e) => { const r = e.getBoundingClientRect(); return e.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)); });
+        assert.ok(x, 'the X scrolled away');
+        assert.deepEqual(errors, []);
+      } finally {
+        await ctx.close();
+      }
+    });
+
+for (const vp of [[320, 568], [360, 800], [390, 844]])
+  test(`${vp.join('x')}, text at 200 %, a remembered part: the start and "Play the whole song" are in view, and a third choice shows below`, async () => {
+    const { ctx, page, errors } = await open(vp, 200, { ...SNAP, status: 'ready', positionSec: 0 }, { 'sl.play.part.v1': 'guitar' });
+    try {
+      if (SHOTS) await page.screenshot({ path: `${SHOTS}/large-${vp.join('x')}-again.png` });
+      assert.deepEqual(await page.evaluate(partsOutOfView), []);
+      const show = await page.evaluate(() => {
+        const box = (id) => document.querySelector(`[data-testid="${id}"]`).getBoundingClientRect();
+        return [box('start-card').bottom - box('start-whole').bottom, box('start-card').bottom - box('start-change').top];
+      });
+      assert.ok(show[0] > 0 && show[1] >= 16, `whole song ${show[0]}px, "Change instrument" ${show[1]}px above the card's end`);
+      assert.deepEqual(errors, []);
+    } finally {
+      await ctx.close();
+    }
+  });
 
 /** The transport's words that leave their own box, lie over other words, or are cut. */
 const transportFaults = () => {

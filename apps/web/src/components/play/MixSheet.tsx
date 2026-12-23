@@ -16,6 +16,8 @@ export interface MixSheetProps {
   readonly onGain: (stem: StemName, gain: number) => void;
   readonly onMute: (stem: StemName, muted: boolean) => void;
   readonly onSolo: (stem: StemName, soloed: boolean) => void;
+  /** The person moved a control in the sheet (Mixer's `onTouch`). */
+  readonly onTouch?: () => void;
   /** Reset (design audit #6): every stem back to unmuted, unsoloed, 100% (`resetOps`). */
   readonly onReset: () => void;
   /** The chord names under the playhead; null when the song has no chords. */
@@ -23,6 +25,8 @@ export interface MixSheetProps {
   /** Shown instead of the chords when there are none ("Pre-chorus 1 · bar 3"). */
   readonly whereText?: string | null;
   readonly playing: boolean;
+  /** Play's name when it does more than play ("Play without guitar"). */
+  readonly playLabel?: string | null;
   readonly canPlay: boolean;
   readonly onTogglePlay: () => void;
 }
@@ -51,10 +55,12 @@ export function MixSheet({
   onGain,
   onMute,
   onSolo,
+  onTouch,
   onReset,
   nowNext,
   whereText = null,
   playing,
+  playLabel = null,
   canPlay,
   onTogglePlay,
 }: MixSheetProps) {
@@ -85,7 +91,7 @@ export function MixSheet({
         <button
           type="button"
           className={styles.round}
-          aria-label={playing ? 'Pause' : 'Play'}
+          aria-label={playing ? 'Pause' : (playLabel ?? 'Play')}
           disabled={!canPlay}
           onClick={onTogglePlay}
         >
@@ -118,7 +124,7 @@ export function MixSheet({
         </button>
       </div>
       <div className={styles.list} role="group" aria-label="Stems">
-        <Mixer stems={stems} onGain={onGain} onMute={onMute} onSolo={onSolo} jobId={jobId} layout="rows" />
+        <Mixer stems={stems} onGain={onGain} onMute={onMute} onSolo={onSolo} onTouch={onTouch} jobId={jobId} layout="rows" />
       </div>
     </Sheet>
   );

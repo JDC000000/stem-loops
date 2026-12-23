@@ -552,11 +552,36 @@ jobs:
         # #845 / PR #847 R1 (s26a): floor 509 = 514 tests on this branch at 2026-12-07 minus 5 (test_ci_apt_bounded 17).
         # Review tiers (s27a, session-merge v2.5): floor 585 = 590 tests on this branch at 2026-12-11 minus 5 (test_review_tiers 20).
         # R-T v2 (s27a, session-merge v2.6): floor 617 = 622 tests on this branch at 2026-12-13 minus 5 (test_review_tiers 33).
+        # s29a (CI speed): floor 646 = 651 tests on this branch at 2026-12-22 minus 5 (test_unittest_shard 20).
+        # PR #1053 R2 (s29a): floor 653 = 658 tests on this branch at 2026-12-23 minus 5 (test_unittest_shard 27).
         # 5 -> 10 min (session-merge v2.1, Jon LEDGER-25A row 83 covers ci.yml): unittest discover also runs
         # scripts/test_session_merge.py (~124 offline tests incl. full 121-poll CI-watch timeouts), which hit 5 min.
         # 10 -> 20 min (s27a, F-G10 ~2-3x the slowest recent run): last 5 v3/main push runs at 2026-12-12 took
         # 5m36s, 8m14s, 7m38s, 5m51s, 8m44s (8m12s on 12-11); slowest 8m44s x ~2.3 = 20. A step timeout on
         # v3/main turns main red and stops every merge.
+        # SHARDED (s29a, CI speed). One process had grown to ~12.6 min on CI (the step took 13m13s on v3/main 20832d3, run 51179944166;
+        # test_session_merge.py alone ~10 min, 208 tests). scripts/unittest_shard.py now runs the SAME
+        # discovery (unittest.TestLoader().discover('scripts', 'test_*.py')) as $SHARDS parallel processes
+        # (ubuntu-latest has 4 vCPUs on this public repo). Each test goes to exactly one shard by its position
+        # in the id-sorted list, so every module, test_session_merge.py included, is spread over all shards.
+        # Measured on a 4-CPU container: 749 s in one process -> 287 s wall for 4 shards (631 tests). On CI at
+        # 97fb6b9 the step took 7m38s (shards 457/393/357/345 s) vs 11m32s-14m09s on the last 6 v3/main runs.
+        # Nothing is lost by sharding, and the old guards hold per shard and in total:
+        #   * --count prints what ONE `unittest discover` collects (<total> <sha256 of the sorted ids>); every
+        #     shard prints the digest of the whole suite IT discovered, and each must equal --count's: all
+        #     processes partitioned the same set of tests;
+        #   * every shard exits 0, has exactly one "Ran N tests" line, and its log ends in a bare OK; no
+        #     skips, expected failures or unexpected successes in any log;
+        #   * every shard writes the id of each test it actually STARTED to ut-<i>.ids; the sha256 of all of them,
+        #     sorted, must equal --count's digest: each test of the suite started exactly once (proven here, not
+        #     taken from the helper's split);
+        #   * the shards' "Ran" counts sum to exactly <total>, and that sum is held to the floor.
+        # What sharding does change: tests of one module/class now run in different processes, so a test that
+        # only fails AFTER another test ran (shared module state) can pass here; one that NEEDS an earlier
+        # test's side effect fails. The real suite passes both ways (one process and 4 shards).
+        # Every shard runs to the end and its log is printed in full, so one red shard does not hide another.
+        # The 20-min timeout is unchanged on purpose: lower it only from measured sharded v3/main runs.
+        # Pinned by scripts/test_unittest_shard.py (runs this block for real) and test_chord_chip_path_gate.py.
         timeout-minutes: 20
         run: |
           set -euo pipefail
@@ -564,15 +589,46 @@ jobs:
                    scripts/test_ci_green_gate.py scripts/test_agent_readonly_guard.py \
                    scripts/test_settings_deny.py scripts/test_browser_journeys_shards.py \
                    scripts/test_ci_merge_group.py scripts/test_review_tiers.py \
-                   scripts/test_ci_apt_bounded.py; do
+                   scripts/test_ci_apt_bounded.py scripts/test_session_merge.py \
+                   scripts/test_unittest_shard.py; do
             [ -f "$f" ] || { echo "missing $f"; exit 1; }
           done
-          python -I -u -m unittest discover -v -s scripts -p 'test_*.py' 2>&1 | tee "$RUNNER_TEMP/ut.log"
-          [ "$(grep -cE '^Ran [0-9]+ tests? in ' "$RUNNER_TEMP/ut.log")" = 1 ] || { echo "expected exactly one unittest summary line"; exit 1; }
-          n=$(sed -nE 's/^Ran ([0-9]+) tests? in .*/\1/p' "$RUNNER_TEMP/ut.log")
-          [ "${n:-0}" -ge 617 ] || { echo "only ${n:-0} tests ran (floor 617)"; exit 1; }
-          [ "$(tail -n 1 "$RUNNER_TEMP/ut.log")" = "OK" ] || { echo "final line is not a bare OK (failures, skips, expected failures or unexpected successes)"; exit 1; }
-          if grep -qE '^(OK|FAILED) \(.*(skipped|expected failures|unexpected successes)=' "$RUNNER_TEMP/ut.log"; then echo "skips, expected failures and unexpected successes are not allowed"; exit 1; fi
+          SHARDS=4
+          meta=$(python -I -u scripts/unittest_shard.py --count -s scripts -p 'test_*.py')
+          [[ "$meta" =~ ^[0-9]+\ [0-9a-f]{64}$ ]] || { echo "unreadable --count output: $meta"; exit 1; }
+          total=${meta%% *}
+          want=${meta#* }
+          echo "one unittest discover collects $total tests (sorted ids sha256 $want); running them as $SHARDS shards"
+          pids=()
+          for i in $(seq 1 "$SHARDS"); do
+            python -I -u scripts/unittest_shard.py --shard "$i/$SHARDS" -s scripts -p 'test_*.py' --ids "$RUNNER_TEMP/ut-$i.ids" > "$RUNNER_TEMP/ut-$i.log" 2>&1 &
+            pids+=("$!")
+          done
+          bad=0
+          for i in $(seq 1 "$SHARDS"); do
+            rc=0
+            wait "${pids[$((i - 1))]}" || rc=$?
+            echo "===== shard $i/$SHARDS: exit $rc ====="
+            cat "$RUNNER_TEMP/ut-$i.log"
+            [ "$rc" = 0 ] || bad=1
+          done
+          [ "$bad" = 0 ] || { echo "a shard exited non-zero (see its log above)"; exit 1; }
+          n=0
+          for i in $(seq 1 "$SHARDS"); do
+            log="$RUNNER_TEMP/ut-$i.log"
+            [ "$(grep -cxE "unittest_shard: shard $i/$SHARDS selected [0-9]+ of $total digest $want" "$log")" = 1 ] || { echo "shard $i did not partition the suite --count saw"; exit 1; }
+            [ "$(grep -cE '^Ran [0-9]+ tests? in ' "$log")" = 1 ] || { echo "shard $i: expected exactly one unittest summary line"; exit 1; }
+            k=$(sed -nE 's/^Ran ([0-9]+) tests? in .*/\1/p' "$log")
+            [ "$(tail -n 1 "$log")" = "OK" ] || { echo "shard $i: final line is not a bare OK (failures, skips, expected failures or unexpected successes)"; exit 1; }
+            if grep -qE '^(OK|FAILED) \(.*(skipped|expected failures|unexpected successes)=' "$log"; then echo "shard $i: skips, expected failures and unexpected successes are not allowed"; exit 1; fi
+            [ -f "$RUNNER_TEMP/ut-$i.ids" ] || { echo "shard $i: wrote no list of the tests it started"; exit 1; }
+            n=$((n + k))
+          done
+          started=$(for i in $(seq 1 "$SHARDS"); do cat "$RUNNER_TEMP/ut-$i.ids"; done | LC_ALL=C sort | sha256sum)
+          [ "${started%% *}" = "$want" ] || { echo "the tests the shards started (sorted ids sha256 ${started%% *}) are not each test --count saw exactly once"; exit 1; }
+          [ "$n" = "$total" ] || { echo "the shards ran $n tests but one unittest discover collects $total"; exit 1; }
+          [ "${n:-0}" -ge 653 ] || { echo "only ${n:-0} tests ran (floor 653)"; exit 1; }
+          echo "all $SHARDS shards OK: $n tests, each exactly once"
       - name: compileall packages/types
         # packages/types has python codegen; compileall its py files.
         run: |
@@ -859,6 +915,15 @@ jobs:
     # layout engine and cannot see a clipped chord name. This job renders the
     # real ChordOverlay in real Chromium and measures every chip.
     # Source: packages/web-browser-gate/test/chord-chip-fit.test.mjs.
+    #
+    # WHY THIS JOB IS NOT SHARDED BY FILE (s29a, measured on the v3/main CI logs). `node --test --test-shard=i/N`
+    # splits by FILE (Node 22 runner: sorted file list, file p goes to shard (p mod N) + 1). One file,
+    # test/chord-phone-view.test.mjs, is 127 sequential tests whose durations add up to 1115-1144 s (18.6-19.1 min)
+    # in runs 51169982592, 51154784389 and 51179944166; the whole test step took 18.7-19.3 min there, because the
+    # other ~34 files already run beside it (node --test runs files concurrently). So file shards would still wait
+    # ~19 min for that one file, on 3 runners instead of 1. Cutting this job needs chord-phone-view split into
+    # several files (or an in-file split), see the s29a notes. Note too: `pnpm ... test --test-shard=1/3` does NOT
+    # shard (Node ignores an option placed after the file list); the flag must come before test/*.test.mjs.
     #
     # *** NOT YET A REQUIRED STATUS CHECK. *** The v3/main ruleset lists its
     # required contexts by name and only the repo owner can edit it. Until

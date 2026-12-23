@@ -30,6 +30,7 @@ const lib = (name) => toJs(readFileSync(join(LIB, name), 'utf8'));
 
 export const SECRET_ENV_URL = dataUrl(lib('secret-env.ts'));
 export const APP_URL_URL = dataUrl(lib('app-url.ts'));
+export const SONG_PARTS_URL = dataUrl(lib('song-parts.ts'));
 export const SAME_ORIGIN_LIB_URL = dataUrl(lib('same-origin.ts'));
 export const CHECKOUT_GUARD_URL = dataUrl(lib('billing/checkout-guard.ts'));
 export const CHECKOUT_SWITCH_URL = dataUrl(lib('billing/checkout-switch.ts'));
@@ -50,6 +51,7 @@ export function wirePureLibs(js) {
   return js
     .replace(/from ['"]@\/lib\/secret-env['"]/g, `from '${SECRET_ENV_URL}'`)
     .replace(/from ['"]@\/lib\/app-url['"]/g, `from '${APP_URL_URL}'`)
+    .replace(/from ['"]@\/lib\/song-parts['"]/g, `from '${SONG_PARTS_URL}'`)
     .replace(/from ['"]@\/lib\/read-rate-limit['"]/g, `from '${readLimit}'`)
     .replace(/from ['"]@\/lib\/same-origin['"]/g, `from '${SAME_ORIGIN_LIB_URL}'`)
     .replace(/from ['"]@\/lib\/client-ip['"]/g, `from '${CLIENT_IP_URL}'`)

@@ -24,7 +24,8 @@ test('the thresholds are 0.6 (verse/chorus/bridge) and 0.8 (intro/outro)', () =>
   assert.equal(EDGE_SECTION_NAME_MIN_CONFIDENCE, 0.8);
 });
 
-for (const [label, name] of [['verse', 'Verse'], ['chorus', 'Chorus'], ['bridge', 'Bridge']]) {
+for (const [label, name] of [['verse', 'Verse'], ['chorus', 'Chorus'], ['bridge', 'Bridge'],
+  ['solo', 'Solo'], ['breakdown', 'Breakdown'], ['instrumental', 'Instrumental']]) {
   test(`${label}: 0.59 -> no name, 0.6 -> "${name}", 1 -> "${name}"`, () => {
     assert.equal(reliableSectionName(at(label, 0.59)), null);
     assert.equal(reliableSectionName(at(label, 0.6)), name);
@@ -48,8 +49,8 @@ test('no score (absent, null, NaN, Infinity, a string) -> no name, whatever the 
   assert.equal(reliableSectionName({ startSec: 0, endSec: 10, label: 'chorus' }), null);
 });
 
-test('only the worker\'s five labels are ever shown; the label is normalised first', () => {
-  for (const label of ['solo', '', undefined, 'constructor', 'toString']) {
+test('only known labels are ever shown; the label is normalised first', () => {
+  for (const label of ['inst', 'break', '', undefined, 'constructor', 'toString']) {
     assert.equal(reliableSectionName(at(label, 1)), null, `label ${String(label)}`);
   }
   assert.equal(reliableSectionName(at('  CHORUS ', 0.6)), 'Chorus');

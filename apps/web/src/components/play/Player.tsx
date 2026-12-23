@@ -104,6 +104,7 @@ import { playerStemCacheScope } from '@/lib/play/stem-cache-scope';
 import { PLAYABLE_STEMS } from '@/lib/play/types';
 import { demoFlag, practiceEvents } from '@/lib/practice-events';
 import { type BeatGrid, beatGridFromLoops, deriveSections, type SectionLoopRow } from '@/lib/play/sections';
+import { songPartRegions } from '@/lib/play/song-part-regions';
 import type {
   EngineSnapshot,
   LoopRegion,
@@ -420,6 +421,8 @@ export interface PlayerProps {
    * Absent or empty simply means no section chips.
    */
   readonly loops?: readonly SectionLoopRow[] | null;
+  /** The job's `song_parts` (lib/song-parts.ts). When valid they are the sections, not `loops`. */
+  readonly songParts?: unknown;
   /**
    * False until the job reaches `done`. The stems route 404s for a job that is
    * not complete, so nothing is fetched before then.
@@ -478,6 +481,7 @@ function reportIfDegraded(jobId: string, loaded: LoadStemsResult, engine: PlayEn
 export default function Player({
   jobId,
   loops,
+  songParts,
   enabled = true,
   title,
   bpm,
@@ -816,8 +820,10 @@ export default function Player({
   }, []);
 
   const sections = useMemo(
-    () => deriveSections(loops ?? null, { durationSec: snapshot.durationSec }),
-    [loops, snapshot.durationSec],
+    () =>
+      songPartRegions(songParts, snapshot.durationSec, bpm) ??
+      deriveSections(loops ?? null, { durationSec: snapshot.durationSec }),
+    [songParts, loops, snapshot.durationSec, bpm],
   );
   // Phone chord view: bars from the job's tempo (the loops rows carry it).
   const beatGrid = useMemo(() => beatGridFromLoops(loops ?? null), [loops]);

@@ -909,6 +909,8 @@
     background: var(--bg-page);
   }
 }
+/* Not under the start card: there the controls stay below the chord area, where the card ends. */
+.root[data-large-text]:has([data-testid='start-card']) .main > [data-testid='transport'] { position: static; }
 /* Two columns: the mixer is taller than the screen, so the chord column stays in view beside it. */
 @media (min-width: 1024px) and (min-height: 500px) {
   .root[data-large-text] .main { position: sticky; top: 0; align-self: flex-start; min-height: calc(100svh - 200px); }

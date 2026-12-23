@@ -683,5 +683,6 @@ test('the delete page says what happens to the song library, set lists, shared l
   const [gone, kept] = src.split('What is kept:');
   assert.match(gone, /<li>Your song library<\/li>/);
   assert.match(gone, /<li>Your set lists\. Any link you shared to one stops working\.<\/li>/);
-  assert.match(kept, /<li>Copies of your set lists that other people saved to their own accounts\.<\/li>/);
+  // 051: a copy reads the owner's chords through shared_job_id, which is emptied when the owner's song goes.
+  assert.match(kept.replace(/\s+/g, ' '), /Copies of your set lists that other people saved\. They keep the song names but lose the chords that came from your songs\./);
 });

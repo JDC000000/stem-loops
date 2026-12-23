@@ -412,7 +412,7 @@ const ALLOW = {
   'src/app/api/jobs/[id]/route.ts': [0, 'comments only'],
   'src/app/api/jobs/[id]/stems/route.ts': [0, 'comments only'],
   // disclosures and plumbing
-  'src/app/account/delete/page.tsx': [1, 'DISCLOSURE: "Any chord corrections you saved" among what deletion removes'],
+  'src/app/account/delete/page.tsx': [2, 'DISCLOSURE: "Any chord corrections you saved" among what deletion removes; saved copies of a set list lose the chords from the owner\'s songs'],
   'src/components/DeleteAccountForm.tsx': [0, 'imports the chord edit collector to clear it: code'],
   'src/lib/forget-local-state.ts': [0, 'imports the chord edit collector to clear it on sign-out and account deletion (#659): code'],
   'src/app/account/layout.tsx': [0, 'comment only'],

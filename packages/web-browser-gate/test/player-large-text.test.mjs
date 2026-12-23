@@ -9,6 +9,9 @@
 //   * no two words lie over each other;
 //   * every control can be scrolled to and tapped; Play is on the first screen;
 //   * nothing sticks out sideways.
+// And with the "What do you play?" card up, at 320x568, 360x800 and 390x844: the card covers no part
+// button and no transport control, and every one of its own buttons can be reached.
+// A phone on its side (844x390) keeps the normal layout: at 130 % every section chip can be tapped.
 // At 100 % the large-text layout is off. It FAILS (does not skip) when Chromium is missing.
 // LARGE_SHOTS=<dir> also saves a screenshot of each state.
 import { test, before, after } from 'node:test';
@@ -70,7 +73,7 @@ after(() => browser?.close());
 
 const settle = (page) => page.evaluate(() => new Promise((r) => { let n = 6; const f = () => (n-- ? requestAnimationFrame(f) : r()); f(); }));
 
-async function open([width, height], percent) {
+async function open([width, height], percent, snap = SNAP) {
   const ctx = await browser.newContext({ viewport: { width, height }, isMobile: true, hasTouch: true });
   const page = await ctx.newPage();
   page.setDefaultTimeout(8000);
@@ -85,7 +88,7 @@ async function open([width, height], percent) {
         body:
           '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/out.css">' +
           `<style>html{-webkit-text-size-adjust:${percent}% !important;text-size-adjust:${percent}% !important}</style></head><body style="margin:0"><div id="root"></div>` +
-          `<script>window.__snap=${JSON.stringify(SNAP)};window.__sections=${JSON.stringify(SECTIONS)};</script><script src="/out.js"></script></body></html>`,
+          `<script>window.__snap=${JSON.stringify(snap)};window.__sections=${JSON.stringify(SECTIONS)};</script><script src="/out.js"></script></body></html>`,
       });
     if (pathname === '/out.js') return route.fulfill({ contentType: 'text/javascript', body: built.js });
     if (pathname === '/out.css') return route.fulfill({ contentType: 'text/css', body: built.css });
@@ -95,7 +98,7 @@ async function open([width, height], percent) {
     return route.fulfill({ status: 404, body: 'not found' });
   });
   await page.goto('http://gate.test/?set=demo');
-  await page.waitForSelector('[data-testid="now-shape"]');
+  await page.waitForSelector(snap === SNAP ? '[data-testid="now-shape"]' : '[data-testid="start-card"]');
   await page.waitForSelector('[data-testid="set-next"]');
   await settle(page);
   return { ctx, page, errors };
@@ -192,10 +195,52 @@ for (const vp of [[390, 844], [360, 800], [1024, 768]]) {
   });
 }
 
+/** The controls whose centre is not theirs, once each is scrolled into view. */
+const unreachable = (sel) => [...document.querySelectorAll(sel)].filter((c) => {
+  c.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+  const r = c.getBoundingClientRect();
+  return !c.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+}).map((c) => c.getAttribute('data-testid') || c.getAttribute('aria-label') || c.textContent.trim());
+
+for (const vp of [[320, 568], [360, 800], [390, 844]]) {
+  test(`${vp.join('x')}, text at 200 %, the start card up: it covers no control and all of it can be reached`, async () => {
+    const { ctx, page, errors } = await open(vp, 200, { ...SNAP, status: 'ready', positionSec: 0 });
+    try {
+      if (SHOTS) await page.screenshot({ path: `${SHOTS}/large-${vp.join('x')}-start.png` });
+      assert.equal(await page.locator('[data-large-text]').count(), 1);
+      assert.deepEqual(await page.evaluate(unreachable, '[data-testid="start-card"] button'), []);
+      const covered = await page.evaluate(() => {
+        const c = document.querySelector('[data-testid="start-card"]').getBoundingClientRect();
+        return [...document.querySelectorAll('[data-testid="part-pills"] button, [data-testid="transport"], [data-testid="transport"] button')]
+          .filter((e) => { const r = e.getBoundingClientRect(); return r.top < c.bottom - 0.5 && c.top < r.bottom - 0.5; })
+          .map((e) => e.getAttribute('data-testid') || e.textContent.trim());
+      });
+      assert.deepEqual(covered, []);
+      assert.deepEqual(await page.evaluate(unreachable, '[data-testid="transport"] button'), []);
+      assert.deepEqual(errors, []);
+    } finally {
+      await ctx.close();
+    }
+  });
+}
+
+for (const percent of [130, 200])
+  test(`844x390, text at ${percent} %: the normal layout, and every section chip can be tapped`, async () => {
+    const { ctx, page } = await open([844, 390], percent);
+    try {
+      if (SHOTS) await page.screenshot({ path: `${SHOTS}/large-844x390-${percent}.png` });
+      assert.equal(await page.locator('[data-large-text]').count(), 0);
+      assert.equal((await page.$$('[data-testid="section-strip"] button')).length, 6);
+      assert.deepEqual(await page.evaluate(unreachable, 'fieldset button, [data-testid="transport"] button'), []);
+    } finally {
+      await ctx.close();
+    }
+  });
+
 test('390x844, text at 100 %: the large-text layout is off', async () => {
   const { ctx, page } = await open([390, 844], 100);
   try {
-    assert.equal(await page.$('[data-large-text]'), null);
+    assert.equal(await page.locator('[data-large-text]').count(), 0);
   } finally {
     await ctx.close();
   }

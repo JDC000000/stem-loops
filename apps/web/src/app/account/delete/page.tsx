@@ -28,7 +28,10 @@ export default async function DeleteAccountPage() {
       </ul>
       <p style={{ color: 'var(--text-primary)', marginBottom: 4 }}>What is kept:</p>
       <ul style={{ color: 'var(--text-secondary)', marginTop: 0, paddingLeft: 20, lineHeight: 1.6 }}>
-        <li>Copies of your set lists that other people saved to their own accounts.</li>
+        <li>
+          Copies of your set lists that other people saved. They keep the song names but lose the chords that came from
+          your songs.
+        </li>
         <li>
           A shell of any job that charged a credit, so purchases and credits stay accounted for. Your file names,
           your links and your audio are gone from it.

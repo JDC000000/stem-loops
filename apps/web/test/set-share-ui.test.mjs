@@ -169,6 +169,10 @@ test('a set joined from a share link (from_share) shows the bandmate view (29C S
       assert.ok(dom.find('[data-testid="bandmate-set"]'));
       assert.equal(dom.find('[data-testid="bandmate-chip"]').textContent, 'Getting ready');
       assert.equal(byShare(dom, 'share'), null, 'no "Share this set" on a bandmate’s copy');
+      // "Edit this set": the usual controls, with focus on the set's name (#1039 H33).
+      await dom.act(async () => { dom.find('[data-testid="bandmate-edit"]').click(); });
+      assert.ok(dom.find('[data-testid="set-view"]'));
+      assert.equal(dom.window.document.activeElement, dom.find('[data-testid="set-name"]'));
     } finally {
       f.restore();
       await dom.unmountAll();

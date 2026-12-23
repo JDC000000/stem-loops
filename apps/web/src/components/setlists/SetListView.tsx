@@ -192,6 +192,12 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
   const deleteButton = useRef<HTMLButtonElement | null>(null);
   const renameButton = useRef<HTMLButtonElement | null>(null);
   const editButton = useRef<HTMLButtonElement | null>(null);
+  // "Edit this set" on a bandmate's copy swaps the whole view: focus goes to the set's name,
+  // so a keyboard or screen reader user lands at the top of the controls, not on <body>.
+  const setTitle = useRef<HTMLHeadingElement | null>(null);
+  useEffect(() => {
+    if (editCopy) setTitle.current?.focus();
+  }, [editCopy]);
   /** Edit mode: reorder and remove controls are shown only while true (design audit #7). */
   const [editing, setEditing] = useState(false);
   /** What the hidden polite line says about the mode ('' until the first switch). */
@@ -721,7 +727,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
         <a className={styles.textLink} href="/sets">‹ Set lists</a>
       </p>
       <div className={styles.head}>
-        <h1 className={styles.title} data-testid="set-name">
+        <h1 className={`${styles.title} ${styles.focusTarget}`} data-testid="set-name" ref={setTitle} tabIndex={-1}>
           {list.name}
         </h1>
         {editable ? (

@@ -416,3 +416,163 @@ test('S5 a song that becomes ready while its view is open plays, with no request
     } finally { f.restore(); await dom.unmountAll(); }
   });
 });
+
+test('S5 Play along, then Back and another song before the answer: the second song is not busy and the first answer opens nothing (#1039 H33)', async () => {
+  const TWO = { ...FIXTURE, items: [
+    { item_id: ITEM(5), position: 1, source: 'link', title: 'Song 5', state: 'expired', job_id: null },
+    { item_id: ITEM(6), position: 2, source: 'link', title: 'Song 6', state: 'expired', job_id: null },
+  ] };
+  await withDom(async (dom) => {
+    const went = [];
+    let release;
+    const gate = new Promise((r) => { release = r; });
+    const f = stubFetch({ [`POST /api/set-lists/${MINE}/items/${ITEM(5)}/audio`]: [201, { id: JOB(5), status: 'queued' }] });
+    const inner = globalThis.fetch;
+    globalThis.fetch = async (...a) => { await gate; return inner(...a); };
+    try {
+      await dom.mount(React.createElement(BandmateSet, { list: TWO, part: null, go: (h) => went.push(h) }));
+      await tap(dom, qa(dom, 'bandmate-song')[0].querySelector('button'));
+      await tap(dom, q(dom, 'bandmate-chart-play'));
+      assert.equal(q(dom, 'bandmate-status').textContent, ui.OPENING);
+      await tap(dom, q(dom, 'bandmate-back'));
+      await tap(dom, qa(dom, 'bandmate-song')[1].querySelector('button'));
+      assert.match(q(dom, 'bandmate-chart').textContent, /Song 6/);
+      assert.equal(q(dom, 'bandmate-chart-play').hasAttribute('aria-disabled'), false, 'the second song is not busy');
+      assert.equal(q(dom, 'bandmate-status').textContent, '');
+      await dom.act(async () => { release(); for (let i = 0; i < 20; i++) await Promise.resolve(); });
+      assert.deepEqual(went, [], 'the first song’s answer opens nothing');
+      assert.match(q(dom, 'bandmate-chart').textContent, /Song 6/);
+    } finally { globalThis.fetch = inner; f.restore(); await dom.unmountAll(); }
+  });
+});
+
+test('S5 status lines stay in the page while empty, so a screen reader hears what they say next (#1039 H33)', () => {
+  const css = readFileSync(join(WEB, 'src/components/set-share/SetShare.module.css'), 'utf8');
+  assert.doesNotMatch(css, /\.note:empty\s*\{[^}]*display:\s*none/);
+});
+
+// Each of these fails if one line of the stale-request guard (#1039 H33, #1071 R1) is taken out.
+function gatedFetch(routes) {
+  const gates = {};
+  const calls = [];
+  const prev = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    const key = `${init.method ?? 'GET'} ${url}`;
+    calls.push(key);
+    const r = routes[key];
+    if (!r) throw new Error(`unexpected fetch ${key}`);
+    await new Promise((res) => { gates[key] = res; });
+    if (r === 'throw') throw new Error('offline');
+    const [status, body] = r;
+    return { ok: status >= 200 && status < 300, status, json: async () => body };
+  };
+  return { calls, open: (key) => gates[key]?.(), restore: () => { globalThis.fetch = prev; } };
+}
+const AUDIO = (n) => `POST /api/set-lists/${MINE}/items/${ITEM(n)}/audio`;
+const PAIR = { ...FIXTURE, items: [
+  { item_id: ITEM(5), position: 1, source: 'link', title: 'Song 5', state: 'expired', job_id: null },
+  { item_id: ITEM(6), position: 2, source: 'link', title: 'Song 6', state: 'expired', job_id: null },
+] };
+const drain = (dom) => dom.act(async () => { for (let i = 0; i < 30; i++) await Promise.resolve(); });
+
+test('S5 stale guard: after Back, the next song can start its own Play along at once (settle frees the busy flag)', async () => {
+  await withDom(async (dom) => {
+    const f = gatedFetch({ [AUDIO(5)]: [201, { id: JOB(5) }], [AUDIO(6)]: [201, { id: JOB(6) }] });
+    try {
+      await dom.mount(React.createElement(BandmateSet, { list: PAIR, part: null, go: () => {} }));
+      await tap(dom, qa(dom, 'bandmate-song')[0].querySelector('button'));
+      await tap(dom, q(dom, 'bandmate-chart-play'));
+      await tap(dom, q(dom, 'bandmate-back'));
+      await tap(dom, qa(dom, 'bandmate-song')[1].querySelector('button'));
+      await tap(dom, q(dom, 'bandmate-chart-play'));
+      assert.deepEqual(f.calls, [AUDIO(5), AUDIO(6)], 'the second song’s tap is not swallowed');
+    } finally { f.restore(); await dom.unmountAll(); }
+  });
+});
+
+test('S5 stale guard: a stale request that ends (well or badly) leaves the next song’s busy state and screen alone', async () => {
+  for (const first of ['throw', [500, { message: 'Nope' }], [201, { id: JOB(5) }]]) {
+    await withDom(async (dom) => {
+      const went = [];
+      const f = gatedFetch({ [AUDIO(5)]: first, [AUDIO(6)]: [201, { id: JOB(6) }] });
+      try {
+        await dom.mount(React.createElement(BandmateSet, { list: PAIR, part: null, go: (h) => went.push(h) }));
+        await tap(dom, qa(dom, 'bandmate-song')[0].querySelector('button'));
+        await tap(dom, q(dom, 'bandmate-chart-play'));
+        await tap(dom, q(dom, 'bandmate-back'));
+        await tap(dom, qa(dom, 'bandmate-song')[1].querySelector('button'));
+        await tap(dom, q(dom, 'bandmate-chart-play'));
+        f.open(AUDIO(5));
+        await drain(dom);
+        assert.equal(q(dom, 'bandmate-error'), null, 'no error from the old song (catch guard)');
+        assert.equal(q(dom, 'bandmate-chart-play').getAttribute('aria-disabled'), 'true', 'song 6 is still busy (finally guard)');
+        assert.equal(q(dom, 'bandmate-status').textContent, ui.OPENING);
+        assert.deepEqual(went, [], 'the old answer opens nothing');
+        f.open(AUDIO(6));
+        await drain(dom);
+        assert.equal(went.length, 1);
+        assert.match(went[0], new RegExp(JOB(6)));
+      } finally { f.restore(); await dom.unmountAll(); }
+    });
+  }
+});
+
+test('S5 a stale answer that made the audio is kept: opening that song again plays it, with no second request', async () => {
+  await withDom(async (dom) => {
+    const went = [];
+    const f = gatedFetch({ [AUDIO(5)]: [201, { id: JOB(5) }] });
+    try {
+      await dom.mount(React.createElement(BandmateSet, { list: PAIR, part: null, go: (h) => went.push(h) }));
+      await tap(dom, qa(dom, 'bandmate-song')[0].querySelector('button'));
+      await tap(dom, q(dom, 'bandmate-chart-play'));
+      await tap(dom, q(dom, 'bandmate-back'));
+      f.open(AUDIO(5));
+      await drain(dom);
+      assert.deepEqual(went, []);
+      await tap(dom, qa(dom, 'bandmate-song')[0].querySelector('button'));
+      assert.equal(went.length, 1, 'the row now opens the player');
+      assert.match(went[0], new RegExp(JOB(5)));
+      assert.deepEqual(f.calls, [AUDIO(5)], 'no second request');
+    } finally { f.restore(); await dom.unmountAll(); }
+  });
+});
+
+test('S5 a kept job the list later shows as failed or expired does not open: the chart does (#1071 R3)', async () => {
+  await withDom(async (dom) => {
+    const went = [];
+    const f = gatedFetch({ [AUDIO(5)]: [201, { id: JOB(5) }] });
+    try {
+      const view = await dom.mount(React.createElement(BandmateSet, { list: PAIR, part: null, go: (h) => went.push(h) }));
+      await tap(dom, qa(dom, 'bandmate-song')[0].querySelector('button'));
+      await tap(dom, q(dom, 'bandmate-chart-play'));
+      await tap(dom, q(dom, 'bandmate-back'));
+      f.open(AUDIO(5));
+      await drain(dom);
+      const failed = { ...PAIR, items: [{ ...PAIR.items[0], state: 'failed', job_id: JOB(5) }, PAIR.items[1]] };
+      await dom.rerender(view, React.createElement(BandmateSet, { list: failed, part: null, go: (h) => went.push(h) }));
+      await tap(dom, qa(dom, 'bandmate-song')[0].querySelector('button'));
+      assert.deepEqual(went, [], 'no dead player');
+      assert.ok(q(dom, 'bandmate-chart'), 'the chart opens');
+    } finally { f.restore(); await dom.unmountAll(); }
+  });
+});
+
+test('S5 the open song leaves the set on a reload while Play along runs: back to the list, nothing busy, the answer opens nothing', async () => {
+  await withDom(async (dom) => {
+    const went = [];
+    const f = gatedFetch({ [AUDIO(5)]: [201, { id: JOB(5) }] });
+    try {
+      const view = await dom.mount(React.createElement(BandmateSet, { list: PAIR, part: null, go: (h) => went.push(h) }));
+      await tap(dom, qa(dom, 'bandmate-song')[0].querySelector('button'));
+      await tap(dom, q(dom, 'bandmate-chart-play'));
+      await dom.rerender(view, React.createElement(BandmateSet, { list: { ...PAIR, items: [PAIR.items[1]] }, part: null, go: (h) => went.push(h) }));
+      await drain(dom);
+      assert.ok(q(dom, 'bandmate-set'), 'back to the list');
+      f.open(AUDIO(5));
+      await drain(dom);
+      assert.deepEqual(went, []);
+      await tap(dom, q(dom, 'bandmate-song').querySelector('button'));
+      assert.equal(q(dom, 'bandmate-chart-play').hasAttribute('aria-disabled'), false);
+    } finally { f.restore(); await dom.unmountAll(); }
+  });
+});

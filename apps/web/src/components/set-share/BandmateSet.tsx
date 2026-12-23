@@ -62,6 +62,12 @@ export function BandmateSet({ list, part, go = navigate, onEdit, focusTitle = fa
   const [opening, setOpening] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const busy = useRef(false);
+  // Which Play along request is current. Back or another song makes any request in flight stale:
+  // its answer then opens nothing and leaves no busy state behind (30B testing, #1039 H33).
+  const req = useRef(0);
+  // Audio a stale request made anyway (they had gone back): opening that song again plays it,
+  // instead of offering Play along as if nothing had happened.
+  const made = useRef(new Map<string, string>());
   const song = openId ? (list.items.find((s) => s.item_id === openId) ?? null) : null;
 
   // Focus follows the view: the song's heading on open (at the top of the page), its row again
@@ -83,7 +89,12 @@ export function BandmateSet({ list, part, go = navigate, onEdit, focusTitle = fa
     }
   }, [openId]);
   useEffect(() => {
-    if (openId && !song) setOpenId(null); // removed from the set meanwhile
+    if (openId && !song) {
+      // Removed from the set meanwhile (a reload): a Play along in flight no longer counts either.
+      settle();
+      setOpenId(null);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- settle only touches refs and setters
   }, [openId, song]);
   // Back from the player (bfcache): the button is live again.
   useEffect(() => {
@@ -100,36 +111,54 @@ export function BandmateSet({ list, part, go = navigate, onEdit, focusTitle = fa
   const makeAndPlay = async (s: SetSong) => {
     if (busy.current) return; // one request per tap, however fast the taps
     busy.current = true;
+    const mine = ++req.current;
     setOpening(true);
     setError(null);
     let leaving = false;
     try {
       const res = await fetch(itemAudioApi(list.id, s.item_id), { method: 'POST', cache: 'no-store' });
       const body = (await res.json().catch(() => null)) as (MakeAudioResponse & { error_code?: string; message?: string }) | null;
+      if (req.current !== mine) {
+        // They went back or opened another song meanwhile: open nothing, but keep what was made.
+        if (res.ok && body?.id) made.current.set(s.item_id, body.id);
+        return;
+      }
       if (res.ok && body?.id) {
         leaving = true; // navigation has started: stay busy until the page goes
         return go(playHref(body.id, list.id));
       }
       setError(body?.error_code === NO_LINK ? NO_LINK_MSG : body?.message || OPEN_FAILED);
     } catch {
-      setError(OPEN_FAILED);
+      if (req.current === mine) setError(OPEN_FAILED);
     } finally {
-      if (!leaving) {
+      if (!leaving && req.current === mine) {
         busy.current = false;
         setOpening(false);
       }
     }
   };
 
+  /** Leave the open song: a Play along still in flight no longer counts. */
+  const settle = () => {
+    req.current += 1;
+    busy.current = false;
+    setOpening(false);
+    setError(null);
+  };
   const open = (s: SetSong) => {
     const st = songStatus(s);
     if ((st.kind === 'ready' || st.kind === 'getting-ready') && s.job_id) return go(playHref(s.job_id, list.id));
-    setError(null);
+    // A kept job counts only until the list knows the song's job: from then on the server's status
+    // decides (a job that failed or expired opens the chart, not a dead player).
+    const already = made.current.get(s.item_id);
+    if (already && !s.job_id) return go(playHref(already, list.id));
+    made.current.delete(s.item_id);
+    settle();
     setOpenId(s.item_id);
   };
   const back = () => {
     backTo.current = openId;
-    setError(null);
+    settle();
     setOpenId(null);
   };
 

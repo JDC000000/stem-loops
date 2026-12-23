@@ -41,7 +41,7 @@ const layout = await import(graph.url('app/s/layout.tsx'));
 const LIST = '3f2b8c1e-5a4d-4e6f-8a9b-0c1d2e3f4a5b';
 const TOKEN = 'aB3_dE6-gH9jK2mN5pQ8rS1tU4vW7xYz';
 const ITEM = (n) => `a0000000-0000-4000-8000-00000000000${n}`;
-const NOTE = 'Anyone with this link can see this set’s name, its song names as shown here, and their chords. They can’t change your set.';
+const NOTE = 'Anyone with this link can see this set’s name, its song names as shown here, and their chords, keys and sections. They can’t change your set.';
 
 function stubFetch(handler) {
   const had = Object.prototype.hasOwnProperty.call(globalThis, 'fetch');
@@ -224,6 +224,7 @@ test('the chart: chords through the share link only; transpose and Simple/Detail
       await dom.act();
       const text = () => dom.find('[data-testid="chord-overlay"]').textContent;
       assert.match(text(), /Am/);
+      assert.equal(dom.findAll('[data-shape-tap], [data-testid="now-shape"]').length, 0, 'the chords are read here, not tapped');
       await dom.act(() => dom.find('[data-testid="transpose-up"]').click());
       await dom.act(() => dom.find('[data-testid="transpose-up"]').click());
       assert.match(text(), /Bm/);

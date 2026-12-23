@@ -125,7 +125,9 @@ const PRIVACY_DISCLOSURES = [
   'Klangio (Klangio GmbH, Germany) estimates the chords. We send them one audio file made from the instrument stems of your song; the vocal and drum stems are never sent.', // the processor list (B-8w)
   'anyone with its link can see the set’s name, its song names, and their chords, keys and sections, with no account, until you turn the link off or delete the set.', // share links: who can see data that exists
   // Set sharing step 2: what a bandmate's saved copy holds, and when its chords go.
-  'the chords and the web address of each song that came from a link',
+  'the chords, keys and sections, and the web address of each song that came from a link, so that they can make their own audio.',
+  'can save a copy of a shared set to their own account, and they can share their copy with others.',
+  'Removing a song from your set, turning the link off or deleting the set does not change copies already saved.',
   'A copy stops showing a song’s chords when that song’s audio is deleted from your account, or when you delete your account; the names and web addresses stay in it.',
 ];
 
@@ -364,6 +366,7 @@ const ALLOW = {
   'src/components/ChordOverlay.tsx': [30, 'player chord track: testids, aria-labels, pickers and the "tap a chord" hint for the job\'s own chords'],
   'src/components/ChordOverlay.helpers.ts': [26, 'player chord track helpers: labels for the job\'s own chord runs ("No chord", "Unknown chord", kind === \'chord\'); +1 QW-9 not_attempted copy, shown only on a job with no chords'],
   'src/components/ChordPhone.helpers.ts': [3, 'player chord track helpers (phone)'],
+  'src/lib/home-switch.ts': [0, 'comments only (the home switch\'s chord timeline data; the card that shows it reads the switch as a prop)'],
   'src/components/now-fit.ts': [0, 'comments only (the phone stage\'s Now fit math, #993 PR-26)'],
   'src/components/tapTarget.ts': [0, 'comments only (the shared tap floor, QA-73)'],
   'src/components/play/PlayerScreen.tsx': [12, 'player: NO_CHORDS_LINE ("No chords for this song.") and no-chords testids; the ⋯ "Chords: Simple / Detailed" view toggle (Phase A, D6) over the job\'s own chords'],
@@ -474,6 +477,9 @@ const IMPORT_RE = /import \{[^}]*\bchordsLineShown\b[^}]*\} from '(?:@\/lib\/cho
 // test/p7-copy.test.mjs (the home page with CHORDS_CLAIMS=off), LoopsView in test/loops-page.test.mjs.
 const PROP_SWITCHED = {
   'src/components/landing/HomeDemo.tsx': 1, // the demo note: "chords in time", ON branch only
+  // 29C home switch: the chord strip (its "Chords" list label), ON branch only; the OFF home render in
+  // test/home-switch.test.mjs proves no chord word or chord name is left.
+  'src/components/landing/HomeSwitch.tsx': 3,
   'src/app/loops/LoopsView.tsx': 1, // "The stems and chords are still in the player.", ON branch only
   'src/components/landing/what-you-get.ts': 2, // the Chords proof point; whatYouGet(chordsShown) is called by the home page
 };

@@ -55,7 +55,8 @@ if (!skip) {
       'lib/r2.ts': `const signed = async () => 'https://r2.example/signed';
         export const readPlayChords = async () => ({ segments: [{ start_sec: 0, end_sec: 2, label: 'A:min', confidence: 0.9 }], provider: 'klangio' });
         export const mintSignedUrl = signed; export const mintPlayChordsSignedUrl = signed; export const PLAY_CHORDS_SIGNED_URL_TTL_SEC = 300;
-        export const r2 = { send: async () => ({ Contents: [] }) };`,
+        export const PLAY_CHORDS_MAX_BYTES = 2_000_000; // no kept chords here: kept-chords-pg.test.mjs
+        export const r2 = { send: async (c) => { if (c.input.Key?.startsWith('set-chords/')) throw Object.assign(new Error('none'), { name: 'NoSuchKey' }); return { Contents: [] }; } };`,
     },
     packages: {
       '@sentry/nextjs': 'export const captureException = (e) => { globalThis.__demoSetErrors.push(e); }; export const captureMessage = (...a) => { globalThis.__demoSetMessages.push(a); };',

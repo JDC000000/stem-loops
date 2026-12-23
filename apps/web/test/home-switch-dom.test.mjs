@@ -10,10 +10,16 @@ import { rmSync } from 'node:fs';
 import { buildModuleGraph } from './helpers/module-graph.mjs';
 import { withDom } from './helpers/dom.mjs';
 
-const graph = buildModuleGraph({ name: 'home-switch-dom', entries: ['components/landing/HomeSwitch.tsx'] });
+const graph = buildModuleGraph({ name: 'home-switch-dom', entries: ['components/landing/HomeSwitch.tsx', 'components/landing/HomeDemo.tsx'],
+  // The demo's player is not under test here, only what opens and closes it.
+  overrides: {
+    'components/landing/DemoPlayerLayer.tsx': `import { createElement } from 'react';
+      export default function DemoPlayerLayer(p) { return createElement('button', { 'data-testid': 'demo-layer', onClick: p.onClose }, 'Back'); }`,
+  } });
 after(() => { rmSync(graph.dir, { recursive: true, force: true }); });
 const React = (await import('react')).default;
 const { HomeSwitch } = await import(graph.url('components/landing/HomeSwitch.tsx'));
+const { HomeDemo } = await import(graph.url('components/landing/HomeDemo.tsx'));
 const { DEMO_OPEN_EVENT, SWITCH_CHORDS } = await import('../src/lib/home-switch.ts');
 
 /** A fake Web Audio graph that records what the component asks of it. */
@@ -211,5 +217,31 @@ test('tapping "Open the full song" while the clips load: the loop comes up pause
       assert.equal(ctxs[0].state, 'suspended');
       assert.equal(q(dom, 'home-switch-play').getAttribute('aria-label'), 'Play the chorus');
     } finally { f.restore(); await dom.unmountAll(); }
+  });
+});
+
+test('home demo: the browser Back closes the demo and stays on home; its own arrow leaves no spare Back', async () => {
+  await withDom(async (dom) => {
+    const prev = globalThis.fetch;
+    globalThis.fetch = async () => ({ ok: true, status: 200, json: async () => ({ demos: [{ id: 'demo-1', slug: 'lucky-ticket' }] }) });
+    const settle = () => dom.act(() => new Promise((r) => setTimeout(r, 50)));
+    const depth = () => dom.window.history.state?.sheetDepth ?? 0;
+    const open = async () => { await tap(dom, 'home-demo-play'); for (let i = 0; i < 40 && !q(dom, 'demo-layer'); i++) await settle(); await settle(); };
+    try {
+      await dom.mount(React.createElement(HomeDemo));
+      await open();
+      assert.ok(q(dom, 'demo-layer'), 'demo open');
+      assert.equal(depth(), 1);
+      await dom.act(() => { dom.window.history.back(); });
+      await settle();
+      assert.equal(q(dom, 'demo-layer'), null, 'Back closed it');
+      assert.ok(dom.document.activeElement === q(dom, 'home-demo-play'), 'focus is on the Play button');
+      await open();
+      assert.equal(depth(), 1);
+      await tap(dom, 'demo-layer');
+      await settle();
+      assert.equal(q(dom, 'demo-layer'), null);
+      assert.equal(depth(), 0, 'the arrow took the entry away');
+    } finally { globalThis.fetch = prev; await dom.unmountAll(); }
   });
 });

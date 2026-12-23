@@ -229,3 +229,118 @@ test('#742 guard: Song info from the ⋯ menu on desktop still returns to ⋯', 
     await dom.unmountAll();
   });
 });
+
+// ── The phone's Back closes what is open and the song stays (lib/ui/back-to-close.ts) ──────────
+// happy-dom keeps a real history list and fires popstate, so the entries can be counted here.
+// CANNOT COVER: Next's router on the same popstate, or an iPhone's edge swipe.
+const depthOf = (dom) => dom.window.history.state?.sheetDepth ?? 0;
+const settle = (dom) => dom.act(() => new Promise((r) => setTimeout(r, 30)));
+const pressBack = async (dom) => { await dom.act(() => { dom.window.history.back(); }); await settle(dom); };
+async function song(dom) {
+  installMedia(false);
+  dom.window.history.replaceState({ __NA: true, tree: 'kept' }, '');
+  await dom.mount(React.createElement(React.StrictMode, null, React.createElement(Player.PlayerView, viewProps())));
+  await settle(dom);
+}
+const SHEETS = [['See all chords', 'chart-sheet'], ['Song info', 'info-sheet']];
+
+for (const [label, id] of SHEETS) {
+  test(`Back closes "${label}", the player stays, and the next Back is the page's own`, async () => {
+    await withDom(async (dom) => {
+      await song(dom);
+      await openFromMenu(dom, label);
+      await settle(dom);
+      assert.equal(depthOf(dom), 1, 'menu then sheet: one entry, not two');
+      assert.equal(dom.window.history.state.tree, 'kept', "Next's own state is copied");
+      await pressBack(dom);
+      assert.equal(dom.find(`[data-testid="${id}"]`), null, 'sheet closed');
+      assert.ok(dom.find('[data-testid="player"]'), 'player still there');
+      assert.equal(depthOf(dom), 0);
+      focusIs(dom, more(dom));
+      await dom.unmountAll();
+    });
+  });
+
+  test(`closing "${label}" with Close or Escape takes its entry away, so Back is not needed twice`, async () => {
+    await withDom(async (dom) => {
+      await song(dom);
+      for (const how of ['Close', 'Escape']) {
+        await openFromMenu(dom, label);
+        await settle(dom);
+        assert.equal(depthOf(dom), 1);
+        if (how === 'Close') await dom.act(() => closeSheet(dom, id).click());
+        else await dom.keydown('Escape', { target: dom.document.activeElement });
+        await settle(dom);
+        assert.equal(depthOf(dom), 0, how);
+      }
+      await dom.unmountAll();
+    });
+  });
+}
+
+test('Back closes the ⋯ menu', async () => {
+  await withDom(async (dom) => {
+    await song(dom);
+    await dom.act(() => more(dom).click());
+    await settle(dom);
+    assert.ok(dom.find('#player-menu'));
+    assert.equal(depthOf(dom), 1);
+    await pressBack(dom);
+    assert.equal(dom.find('#player-menu'), null);
+    focusIs(dom, more(dom));
+    await dom.unmountAll();
+  });
+});
+
+test('reload with a sheet open: the entry left behind is stepped over', async () => {
+  await withDom(async (dom) => {
+    installMedia(false);
+    dom.window.history.scrollRestoration = 'manual'; // as an open sheet leaves both entries
+    dom.window.history.pushState({ __NA: true, sheetDepth: 1 }, '');
+    await dom.mount(React.createElement(Player.PlayerView, viewProps()));
+    await settle(dom);
+    assert.equal(depthOf(dom), 0);
+    assert.equal(dom.window.history.scrollRestoration, 'auto');
+    await dom.unmountAll();
+  });
+});
+
+test('two layers: Back closes the top one only; unmounting both takes both entries away', async () => {
+  await withDom(async (dom) => {
+    const closed = [];
+    const Two = () => {
+      const [a, setA] = React.useState(true);
+      const [b, setB] = React.useState(true);
+      return React.createElement(React.Fragment, null,
+        React.createElement(Sheet.Sheet, { open: a, onClose: () => { closed.push('a'); setA(false); }, labelledBy: 'a' }, 'A'),
+        React.createElement(Sheet.Sheet, { open: b, onClose: () => { closed.push('b'); setB(false); }, labelledBy: 'b' }, 'B'));
+    };
+    await dom.mount(React.createElement(Two));
+    await settle(dom);
+    assert.equal(depthOf(dom), 2);
+    await pressBack(dom);
+    assert.deepEqual(closed, ['b']);
+    assert.equal(depthOf(dom), 1);
+    await dom.unmountAll();
+    await settle(dom);
+    assert.equal(depthOf(dom), 0);
+  });
+});
+
+test('a step back cut short by leaving the page does not break Back when the page is shown again', async () => {
+  await withDom(async (dom) => {
+    await song(dom);
+    await openFromMenu(dom, 'Song info');
+    await settle(dom);
+    const real = dom.window.history.go;
+    dom.window.history.go = () => {}; // the navigation won: no popstate
+    await dom.act(() => closeSheet(dom, 'info-sheet').click());
+    await settle(dom);
+    dom.window.history.go = real;
+    assert.equal(depthOf(dom), 1);
+    await dom.act(() => { dom.window.dispatchEvent(new dom.window.Event('pageshow')); });
+    await settle(dom);
+    assert.equal(depthOf(dom), 0);
+    await dom.unmountAll();
+  });
+});

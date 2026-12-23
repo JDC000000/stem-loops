@@ -15,12 +15,13 @@
 //
 // The player is a fixed, full-screen layer on purpose: on a phone it IS the P1 screen,
 // which was designed to fit 390×844 and 360×800 portrait without turning the phone. Its
-// back arrow closes the layer in place and returns focus to the Play button.
+// back arrow, and the browser's Back, close the layer in place and return focus to the Play button.
 import { useCallback, useEffect, useRef, useState, type ComponentType } from 'react';
 import { DEMO_SONGS, type DemoSong } from '@/lib/demo-catalog';
 import { trackEvent } from '@/lib/analytics';
 import { Ic } from './Icons';
 import { DEMO_OPEN_EVENT } from '@/lib/home-switch';
+import { useBackToClose } from '@/lib/ui/back-to-close';
 
 type LayerComponent = ComponentType<{ jobId: string; onClose: () => void }>;
 
@@ -85,6 +86,7 @@ export function HomeDemo({ chordsShown = true }: { chordsShown?: boolean } = {})
     restoreFocus.current = true;
     setState({ kind: 'poster' });
   }, []);
+  useBackToClose(state.kind === 'open', close);
 
   useEffect(() => {
     if (state.kind === 'poster' && restoreFocus.current) {

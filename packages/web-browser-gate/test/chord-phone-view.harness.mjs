@@ -27,6 +27,7 @@ import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { nextCss } from './next-css.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
@@ -165,7 +166,7 @@ async function bundle() {
   });
   const js = res.outputFiles.find((f) => f.path.endsWith('.js'));
   assert.ok(js, 'esbuild produced no JS');
-  return { js: js.text, css: res.outputFiles.find((f) => f.path.endsWith('.css'))?.text ?? '' };
+  return { js: js.text, css: nextCss(res) };
 }
 
 async function open(browser, built, [w, h], { pos, grid = GRID, sections = F.sections, payload = FIX, loop = null, degraded = null, chordMode = 'detailed', stageH = null }) {

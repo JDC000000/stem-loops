@@ -31,6 +31,7 @@ import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { nextCss } from './next-css.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
@@ -94,9 +95,8 @@ async function bundle() {
     ],
   });
   const js = res.outputFiles.find((f) => f.path.endsWith('.js'));
-  const css = res.outputFiles.find((f) => f.path.endsWith('.css'));
-  assert.ok(js && css, 'esbuild produced no JS/CSS for PlayerView');
-  return { js: js.text, css: css.text };
+  assert.ok(js, 'esbuild produced no JS for PlayerView');
+  return { js: js.text, css: nextCss(res) };
 }
 
 async function open(browser, built, [width, height], { name = 'C', notice = false, hintSeen = false } = {}) {

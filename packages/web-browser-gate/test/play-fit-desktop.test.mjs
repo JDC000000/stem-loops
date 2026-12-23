@@ -17,9 +17,10 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { nextCss } from './next-css.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
@@ -49,16 +50,6 @@ const at = (positionSec, missing = []) => ({
   degraded: missing.length ? { missing } : null,
   stems: STEMS.map((name) => ({ name, availability: missing.includes(name) ? 'unavailable' : 'ready', gain: 1, muted: false, soloed: false, effectivelySilent: false })),
 });
-
-/** Next runs every stylesheet through postcss-flexbugs-fixes, which writes `flex: 1 1 0` as
- *  `flex: 1 1`: a basis of 0%, which in a column of no set height means "as tall as what is in it".
- *  That is how the chords pushed Play off the live page while every check on the source CSS passed. */
-function asNextBuildsIt(css) {
-  const next = createRequire(createRequire(join(WEB, 'package.json')).resolve('next/package.json'));
-  const out = next('postcss')([next('next/dist/compiled/postcss-flexbugs-fixes')]).process(css, { from: undefined }).css;
-  assert.notEqual(out, css, 'the Next step changed nothing: this gate no longer tests the CSS people get');
-  return out;
-}
 
 let browser;
 let built;
@@ -91,7 +82,7 @@ before(async () => {
       },
     }],
   });
-  built = { js: res.outputFiles.find((f) => f.path.endsWith('.js')).text, css: asNextBuildsIt(res.outputFiles.find((f) => f.path.endsWith('.css')).text) };
+  built = { js: res.outputFiles.find((f) => f.path.endsWith('.js')).text, css: nextCss(res) };
   browser = await chromium.launch();
 });
 after(() => browser?.close());
@@ -305,4 +296,15 @@ test('a phone: opening the chord sheet does not push the chords and Play down', 
     }
   }
   assert.deepEqual(all, []);
+});
+
+test('every gate that bundles the player measures the CSS Next serves', () => {
+  assert.equal(nextCss({ outputFiles: [{ path: 'x.css', text: 'a{flex:1 1 0}' }] }), 'a{flex:1 1}', 'nextCss gave back the CSS before the step');
+  const dir = dirname(fileURLToPath(import.meta.url));
+  const gates = readdirSync(dir).filter((f) => {
+    const src = readFileSync(join(dir, f), 'utf8');
+    return f.endsWith('.mjs') && /esbuild\.build\(/.test(src) && /components\/(play\/|ChordOverlay)/.test(src);
+  });
+  assert.ok(gates.includes('play-fit-desktop.test.mjs') && gates.includes('chord-phone-view.harness.mjs'), 'the gates were not found');
+  assert.deepEqual(gates.filter((f) => !/css: nextCss\(res\)/.test(readFileSync(join(dir, f), 'utf8'))), [], 'take the CSS from next-css.mjs');
 });

@@ -20,10 +20,12 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { ChordOverlay, type NowNext } from '@/components/ChordOverlay';
 import { type ChordMode, DEFAULT_CHORD_MODE, readChordMode, writeChordMode } from '@/lib/play/chord-mode';
 import {
+  CANCEL_SWALLOW_MS,
   COUNT_IN_NEEDS_BPM,
   type ClickSink,
   type CountIn,
   cancelOnOtherInput,
+  isNewPress,
   countInBpm,
   createClickSink,
   createCountIn,
@@ -227,6 +229,7 @@ export function PlayerScreen(props: ScreenProps) {
     beatGrid = null,
     lightAudio = false,
     onPlay,
+    beforePlayRef,
     onPause,
     onPrime,
     onUnprime,
@@ -485,6 +488,32 @@ export function PlayerScreen(props: ScreenProps) {
     if (!counting || !c) return undefined;
     return cancelOnOtherInput(c);
   }, [counting]);
+  // Whether the tap or key now going on began while a count ran, so it is the one that cut it. Added
+  // at mount, before the count's own listener above, so it reads the count before that one cancels it.
+  // Forgotten once the click of that press has had its time: a later click may come without a press.
+  const cutCount = useRef(false);
+  useEffect(() => {
+    const doc = globalThis.document;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const on = (e: Event) => {
+      if (!isNewPress(e)) return;
+      clearTimeout(timer);
+      cutCount.current = countRef.current?.active ?? false;
+    };
+    const off = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => (cutCount.current = false), CANCEL_SWALLOW_MS);
+    };
+    const press = ['pointerdown', 'keydown'];
+    const release = ['pointerup', 'pointercancel', 'keyup'];
+    for (const t of press) doc.addEventListener(t, on, true);
+    for (const t of release) doc.addEventListener(t, off, true);
+    return () => {
+      clearTimeout(timer);
+      for (const t of press) doc.removeEventListener(t, on, true);
+      for (const t of release) doc.removeEventListener(t, off, true);
+    };
+  }, []);
   // Play from pause (button, Space, Replay, the Mix sheet's Play): count in first.
   const onPlayCounted = () => {
     const c = countRef.current;
@@ -508,6 +537,14 @@ export function PlayerScreen(props: ScreenProps) {
     if (firstPlayPart) applyOps(presetOps('mine', firstPlayPart, snapshot.stems));
   };
 
+  // A tap or hold on a part: the same, but not when it cuts the count after "Tap to resume sound".
+  // The screen promised no mute then, so it only moves that start; the next one says so and mutes.
+  const firstStartOnPart = () => {
+    if (!playingNow && !counting && !cutCount.current) firstStart();
+  };
+  // Play on the lock screen or headphones: the green Play's rule, without its count (as before).
+  if (beforePlayRef) beforePlayRef.current = playable && !playingNow && !counting ? firstStart : null;
+
   // D4: a TAP jumps to the section and plays (a loop that was on goes off);
   // a tap on a chip of the running loop stops the loop.
   const onTap = (i: number) => {
@@ -517,7 +554,7 @@ export function PlayerScreen(props: ScreenProps) {
     if (state.run !== shown.run || state.on !== shown.on) applyRun(state);
     const target = sections[i];
     if (jump && target) {
-      if (!playingNow) firstStart();
+      firstStartOnPart();
       if (countInReady) {
         counted(() => onSeek(target.startSec), onPlay);
       } else {
@@ -543,7 +580,7 @@ export function PlayerScreen(props: ScreenProps) {
     } else {
       setHint(false);
     }
-    if (!playingNow) firstStart();
+    firstStartOnPart();
     if (countLoop && region) counted(() => onSeek(region.startSec), onPlay);
     else if (!playingNow) onPlay();
   };
@@ -657,7 +694,8 @@ export function PlayerScreen(props: ScreenProps) {
   // Said only while Play is what comes next: a count is already running towards its own start.
   const saidPart = counting ? null : firstPlayPart;
   // What Play will do comes first: a long loop text is cut at its end on a narrow phone.
-  const readout = [saidPart && `Play mutes ${partLabel(saidPart).toLowerCase()}`, loopReadout].filter(Boolean).join(' \u00b7 ');
+  const playText = saidPart && `Play mutes ${partLabel(saidPart).toLowerCase()}`;
+  const readout = [playText, loopReadout].filter(Boolean).join(' \u00b7 ');
   // Set by a tap in the card: once the card is gone, focus goes to Play (never when nobody tapped).
   const focusPlay = useRef(false);
   const onStart = (p: Part | null) => {
@@ -729,8 +767,21 @@ export function PlayerScreen(props: ScreenProps) {
     const onDoc = (e: Event) => {
       if (!menuRef.current?.contains(e.target as Node) && e.target !== menuButton.current) setMenuOpen(false);
     };
-    globalThis.document?.addEventListener('pointerdown', onDoc);
-    return () => globalThis.document?.removeEventListener('pointerdown', onDoc);
+    // Escape closes the menu wherever focus is, before anything under it (the start card, the
+    // non-modal Mix sheet) but after a modal sheet over it: heard on the way down, and marked as used.
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented || doc.querySelector('[aria-modal="true"]')) return;
+      e.preventDefault();
+      setMenuOpen(false);
+      menuButton.current?.focus();
+    };
+    const doc = globalThis.document;
+    doc?.addEventListener('pointerdown', onDoc);
+    doc?.addEventListener('keydown', onKey, true);
+    return () => {
+      doc?.removeEventListener('pointerdown', onDoc);
+      doc?.removeEventListener('keydown', onKey, true);
+    };
   }, [menuOpen]);
 
   // ── Simple / Detailed chords (Phase A, D6) ─────────────────────────────────
@@ -1013,14 +1064,6 @@ export function PlayerScreen(props: ScreenProps) {
             aria-expanded={menuOpen}
             aria-controls="player-menu"
             onClick={() => setMenuOpen((o) => !o)}
-            onKeyDown={(e) => {
-              // Escape on the ⋯ button itself closes its menu first (and not a
-              // non-modal Mix sheet behind it).
-              if (e.key === 'Escape' && menuOpen) {
-                e.preventDefault();
-                setMenuOpen(false);
-              }
-            }}
             data-testid="player-more"
           >
             <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false">
@@ -1034,13 +1077,6 @@ export function PlayerScreen(props: ScreenProps) {
               id="player-menu"
               ref={menuRef}
               className={styles.menu}
-              onKeyDown={(e) => {
-                if (e.key === 'Escape') {
-                  e.preventDefault(); // the menu used the key: a non-modal Mix sheet stays open
-                  setMenuOpen(false);
-                  menuButton.current?.focus();
-                }
-              }}
             >
               {/* #496: the chord items, like Capo / transpose below, show only
                   when the song has chords (reported by the overlay). */}
@@ -1369,6 +1405,7 @@ export function PlayerScreen(props: ScreenProps) {
           whereText={nowNext ? null : whereText}
           playing={playing}
           playLabel={saidPart ? withoutLabel(saidPart) : null}
+          playText={playText}
           canPlay={snapshot.durationSec > 0}
           onTogglePlay={togglePlay}
         />

@@ -27,6 +27,8 @@ export interface MixSheetProps {
   readonly playing: boolean;
   /** Play's name when it does more than play ("Play without guitar"). */
   readonly playLabel?: string | null;
+  /** The same in words on the screen ("Play mutes guitar"): the line above the seek bar is behind the sheet. */
+  readonly playText?: string | null;
   readonly canPlay: boolean;
   readonly onTogglePlay: () => void;
 }
@@ -61,6 +63,7 @@ export function MixSheet({
   whereText = null,
   playing,
   playLabel = null,
+  playText = null,
   canPlay,
   onTogglePlay,
 }: MixSheetProps) {
@@ -122,6 +125,11 @@ export function MixSheet({
         >
           Reset<span className={styles.sr}> mix</span>
         </button>
+        {playText ? (
+          <span className={styles.says} data-testid="mix-play-text">
+            {playText}
+          </span>
+        ) : null}
       </div>
       <div className={styles.list} role="group" aria-label="Stems">
         <Mixer stems={stems} onGain={onGain} onMute={onMute} onSolo={onSolo} onTouch={onTouch} jobId={jobId} layout="rows" />

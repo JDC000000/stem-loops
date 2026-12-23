@@ -232,7 +232,8 @@
 }
 
 .wave > span {
-  flex: 1 1 0;
+  flex: 1 1;
+  flex-basis: 0; /* on its own line: Player.module.css, .stage */
   min-width: 1px;
   /* 8px, so ENVELOPE_BARS bars plus their gaps span the WIDEST slot exactly
      (139.66px at 1280/1440) rather than floating in the middle of it. The bar
@@ -755,7 +756,8 @@
   /* Basis 0, not auto (design audit #6): a range input's intrinsic width
      (~130px) made the slider wrap under the name at 320 wide, doubling the row.
      It now takes what is left of the one line; a note still wraps (100%). */
-  flex: 1 1 0;
+  flex: 1 1;
+  flex-basis: 0; /* on its own line: Player.module.css, .stage */
   min-width: 0;
   height: 44px;
   margin: 0;

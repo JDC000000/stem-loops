@@ -120,7 +120,7 @@
 /* A phone on its side: Sheet's own right-hand panel, at full height. */
 @media (max-height: 499px) and (min-width: 560px) {
   .layer > [role='dialog'] { max-height: none; overflow-y: auto; padding-bottom: 8px; }
-  .view { flex: 1 1 0; height: auto; }
+  .view { flex: 1 1; flex-basis: 0; height: auto; }
 }
 
 /* Text drawn larger than asked (lib/play/text-scale.ts sets data-large-text and --text-scale): boxes

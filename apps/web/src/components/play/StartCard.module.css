@@ -28,12 +28,13 @@
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
 }
 .card > * { flex-shrink: 0; }
-/* Only this scrolls. The 4px all round is room for a focus ring, which the scroll box would cut. */
+/* Only this scrolls. The 4px all round is room for a focus ring, which the scroll box would cut;
+   the 6px above is what .text is pulled up by. */
 .card > .body {
   flex-shrink: 1;
   min-height: 0;
-  margin: -4px;
-  padding: 4px;
+  margin: -6px -4px -4px;
+  padding: 6px 4px 4px;
   overflow-y: auto;
   overscroll-behavior: contain;
 }
@@ -61,7 +62,7 @@
   color: var(--text-primary);
 }
 .text {
-  margin: -4px 0 0;
+  margin: -6px 0 0;
   padding-right: 40px;
   font-size: 14px;
   line-height: 1.35;

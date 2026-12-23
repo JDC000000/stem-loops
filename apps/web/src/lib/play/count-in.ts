@@ -306,18 +306,23 @@ export function createCountIn(options: CountInOptions): CountIn {
   };
 }
 
+/** Not a key held down (repeat), nor Shift, Ctrl, Alt or Meta by itself: Shift+Enter is one press, the Enter. */
+export function isNewPress(e: Event): boolean {
+  const { repeat, key } = e as KeyboardEvent;
+  return !repeat && !['Shift', 'Control', 'Alt', 'AltGraph', 'Meta'].includes(key);
+}
+
 /**
  * While a count runs, ANY other tap or key press cancels it (the user changed
  * their mind, or is doing something else). Capture phase, so it sees the event
  * before the control that is about to handle it; a chip tap then starts a fresh
- * count of its own. Key repeat (a held Enter) is not a new press. Returns the
- * detacher.
+ * count of its own. See `isNewPress` for the keys that do not count. Returns
+ * the detacher.
  */
 export function cancelOnOtherInput(count: CountIn, target: Pick<Document, 'addEventListener' | 'removeEventListener'> | null | undefined = globalThis.document): () => void {
   if (!target) return () => {};
   const on = (e: Event) => {
-    if ((e as KeyboardEvent).repeat) return;
-    count.cancel(true);
+    if (isNewPress(e)) count.cancel(true);
   };
   target.addEventListener('pointerdown', on, true);
   target.addEventListener('keydown', on, true);

@@ -26,6 +26,7 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { nextCss } from './next-css.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
@@ -98,7 +99,7 @@ test('setup: bundle the real PlayerView + WebAudioPlayEngine and launch Chromium
       },
     }],
   });
-  built = { js: res.outputFiles.find((f) => f.path.endsWith('.js')).text, css: res.outputFiles.find((f) => f.path.endsWith('.css'))?.text ?? '' };
+  built = { js: res.outputFiles.find((f) => f.path.endsWith('.js')).text, css: nextCss(res) };
   browser = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required'] });
 });
 

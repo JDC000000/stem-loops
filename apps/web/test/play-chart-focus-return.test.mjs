@@ -147,6 +147,29 @@ test('#742 desktop: "See all chords" from the ⋯ menu, Close button -> focus on
   });
 });
 
+test('desktop: "All chords" opened by keyboard with the ⋯ menu still open: Escape closes the sheet, the next one the menu', async () => {
+  for (const inSheet of [true, false])
+    await withDom(async (dom) => {
+      installMedia(true);
+      await dom.mount(React.createElement(Player.PlayerView, viewProps()));
+      more(dom).focus();
+      await dom.act(() => more(dom).click());
+      asideBtn(dom).focus();
+      await dom.act(() => asideBtn(dom).click());
+      assert.ok(dom.find('[data-testid="chart-sheet"]'), 'chord sheet open');
+      const menuOpen = () => more(dom).getAttribute('aria-expanded');
+      assert.equal(menuOpen(), 'true');
+      await dom.keydown('Escape', { target: inSheet ? dom.document.activeElement : dom.document.body });
+      assert.equal(dom.find('[data-testid="chart-sheet"]'), null, 'the sheet on top closed');
+      assert.equal(menuOpen(), 'true', 'the menu stays');
+      focusIs(dom, asideBtn(dom));
+      await dom.keydown('Escape', { target: dom.document.activeElement });
+      assert.equal(menuOpen(), 'false');
+      focusIs(dom, more(dom));
+      await dom.unmountAll();
+    });
+});
+
 test('#742 desktop: opened from the aside "Show all chords" -> focus returns to that button (unchanged)', async () => {
   await withDom(async (dom) => {
     installMedia(true);

@@ -126,7 +126,7 @@ const PRIVACY_DISCLOSURES = [
   'anyone with its link can see the set’s name, its song names, and their chords, keys and sections, with no account, until you turn the link off or delete the set.', // share links: who can see data that exists
   // Set sharing step 2: what a bandmate's saved copy holds, and when its chords go.
   'the chords and the web address of each song that came from a link',
-  'If you delete a song, its chords go from every copy.',
+  'A copy stops showing a song’s chords when that song’s audio is deleted from your account, or when you delete your account; the names and web addresses stay in it.',
 ];
 
 test('C-12 /privacy: the switch OFF removes the promise of chord estimation', () => {
@@ -358,12 +358,15 @@ const ALLOW = {
   'src/app/admin/kpi/KpiView.tsx': [2, 'Jon-only /admin/kpi: "Chord edits" count labels, admin copy, no promise to a user'],
   'src/lib/admin/kpi.ts': [4, 'Jon-only /admin/kpi aggregates: the chord_edits table name in SQL and field names, no copy'],
   // the player and its chord track: render THE JOB'S OWN chord data, or "No chords for this song."
-  'src/components/ChordOverlay.tsx': [27, 'player chord track: testids, aria-labels and pickers for the job\'s own chords'],
+  'src/components/ChordOverlay.tsx': [30, 'player chord track: testids, aria-labels, pickers and the "tap a chord" hint for the job\'s own chords'],
   'src/components/ChordOverlay.helpers.ts': [26, 'player chord track helpers: labels for the job\'s own chord runs ("No chord", "Unknown chord", kind === \'chord\'); +1 QW-9 not_attempted copy, shown only on a job with no chords'],
   'src/components/ChordPhone.helpers.ts': [3, 'player chord track helpers (phone)'],
   'src/components/now-fit.ts': [0, 'comments only (the phone stage\'s Now fit math, #993 PR-26)'],
   'src/components/tapTarget.ts': [0, 'comments only (the shared tap floor, QA-73)'],
   'src/components/play/PlayerScreen.tsx': [12, 'player: NO_CHORDS_LINE ("No chords for this song.") and no-chords testids; the ⋯ "Chords: Simple / Detailed" view toggle (Phase A, D6) over the job\'s own chords'],
+  'src/components/play/ChordShapeSheet.tsx': [0, 'the shape sheet: how to hold one of this job\'s own chords'],
+  'src/components/play/ChordShape.tsx': [0, 'comments only (the chord diagrams)'],
+  'src/lib/play/chord-shapes.ts': [0, 'comments only (the shapes behind the shape sheet)'],
   'src/components/play/StartCard.tsx': [1, 'the start card\'s close button ("Close and show the chords"): it uncovers this job\'s own chord stage, no promise about new songs'],
   'src/components/play/TransposeMenuItem.tsx': [1, 'the ⋯ "Capo / transpose" stepper (Phase C, C4): a display shift of the job\'s own chords, no promise about new songs'],
   'src/lib/play/transpose.ts': [0, 'comments only (the Capo / transpose display layer, Phase C C4)'],

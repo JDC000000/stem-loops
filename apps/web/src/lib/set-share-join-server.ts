@@ -12,7 +12,7 @@
 //   lib/job-access.ts, which knows nothing about it.
 //
 // LOCK ORDER of a join: (1) the OWNER's set_lists row FOR UPDATE, (2) the joiner's set_lists
-// advisory lock (SET_LISTS_LOCK_SQL), (3) the owner's jobs FOR KEY SHARE, in id order, then inserts.
+// advisory lock (SET_LISTS_LOCK_SQL), then their users row FOR SHARE, (3) the owner's jobs FOR KEY SHARE, in id order, then inserts.
 //   createSetList takes only (2); createShare, revokeShare and the item writes take only one
 //   set_lists row. Nothing takes (1) while holding (2), so no cycle: two people joining each
 //   other's sets hold different rows and different advisory locks, and one person joining two sets
@@ -35,7 +35,7 @@ import { readChart, type SharedChords } from '@/lib/set-share-server';
 
 export type JoinResult =
   | ({ ok: true } & JoinResponse)
-  | { ok: false; reason: 'not_found' | 'share_full' | 'list_limit' };
+  | { ok: false; reason: 'not_found' | 'share_full' | 'list_limit' | 'no_account' };
 
 type LiveShare = { share_id: string; list_id: string; owner_id: string; name: string };
 
@@ -137,6 +137,10 @@ export async function joinSharedSet(userId: string, token: unknown): Promise<Joi
     }
 
     await c.query(SET_LISTS_LOCK_SQL, [userId]);
+    // Held until commit: an account deletion waits, and its triggers then take the copy and the
+    // seat. One already deleted gets neither.
+    const me = await c.query(`SELECT 1 FROM public.users WHERE id = $1::uuid AND deleted_at IS NULL FOR SHARE`, [userId]);
+    if (me.rows.length === 0) return { ok: false, reason: 'no_account' };
     const own = await c.query<{ n: number }>(`SELECT count(*)::int AS n FROM public.set_lists WHERE user_id = $1::uuid`, [userId]);
     if (!canAddList(Number(own.rows[0]?.n ?? 0))) return { ok: false, reason: 'list_limit' };
 

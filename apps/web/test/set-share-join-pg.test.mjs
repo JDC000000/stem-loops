@@ -203,7 +203,8 @@ test('join: the whole set is copied in order, with new ids, and every chart is r
   as(a);
   await m.songs.PUT(req({ order: [s.items[1], s.items[0], s.items[2], s.items[3]] }), ctx({ id: s.id }));
   const token = await turnOn(a, s.id);
-  const jobsBefore = (await one('SELECT count(*)::int AS n FROM jobs')).n;
+  const jobCount = async () => (await one('SELECT count(*)::int AS n FROM jobs WHERE user_id = ANY($1::uuid[])', [[a.user_id, b.user_id]])).n;
+  const jobsBefore = await jobCount();
 
   const r = await joinAs(b, token);
   assert.equal(r.status, 201, JSON.stringify(r.body));
@@ -212,7 +213,7 @@ test('join: the whole set is copied in order, with new ids, and every chart is r
   assert.equal(r.headers.get('cache-control'), 'private, no-store');
   assert.equal(r.headers.get('referrer-policy'), 'no-referrer');
   assert.equal(r.headers.get('x-robots-tag'), 'noindex, nofollow');
-  assert.equal((await one('SELECT count(*)::int AS n FROM jobs')).n, jobsBefore, 'joining starts no job');
+  assert.equal(await jobCount(), jobsBefore, 'joining starts no job');
 
   const rows = await rowsOf(r.body.set.id);
   assert.deepEqual(rows.map((x) => [x.position, x.title, x.source, x.youtube_url, x.job_id, x.shared_job_id]), [
@@ -344,16 +345,53 @@ test('signed out 401, cross-origin 403, bad and revoked links one 404: nothing i
 test('a deleted owner’s link is 404 even if their set is still there', { skip }, async () => {
   const a = await user();
   const b = await user();
+  // A set written after the deletion survives 044's trigger (never switch it off: it is
+  // database-wide, and other test files run at the same time).
+  await pool.query('UPDATE users SET deleted_at = now() WHERE id = $1', [a.user_id]);
   const token = await turnOn(a, (await set(a, 'Left behind')).id);
-  const c = await pool.connect();
-  try {
-    await c.query('ALTER TABLE public.users DISABLE TRIGGER users_tombstone_delete_set_lists');
-    await c.query('UPDATE users SET deleted_at = now() WHERE id = $1', [a.user_id]);
-  } finally {
-    await c.query('ALTER TABLE public.users ENABLE TRIGGER users_tombstone_delete_set_lists');
-    c.release();
-  }
   refused(await joinAs(b, token), 404, 'NOT_FOUND');
+});
+
+test('a person whose account is being deleted cannot join: no copy, no seat', { skip }, async () => {
+  const a = await user();
+  const b = await user();
+  const s = await set(a, 'Friday gig', [await job(a, { url: yt() })]);
+  const token = await turnOn(a, s.id);
+  await pool.query('UPDATE users SET deleted_at = now() WHERE id = $1', [b.user_id]);
+  refused(await joinAs(b, token), 401, 'AUTH_REQUIRED');
+  assert.deepEqual(await membersOf(s.id), []);
+  assert.equal((await one('SELECT count(*)::int AS n FROM set_lists WHERE user_id = $1', [b.user_id])).n, 0);
+});
+
+test('RACE: the account is deleted while the join runs: the copy and the seat go with it', { skip }, async () => {
+  const a = await user();
+  const b = await user();
+  const s = await set(a, 'Friday gig', [await job(a, { url: yt() })]);
+  const token = await turnOn(a, s.id);
+  let gone;
+  globalThis.__joinBefore = async (sql) => {
+    if (gone || !/INSERT INTO public\.set_list_share_members/.test(sql)) return;
+    gone = pool.query('UPDATE users SET deleted_at = now() WHERE id = $1', [b.user_id]);
+    await new Promise((r) => setTimeout(r, 200));
+  };
+  assert.equal((await joinAs(b, token)).status, 201);
+  await gone;
+  assert.deepEqual(await membersOf(s.id), []);
+  assert.equal((await one('SELECT count(*)::int AS n FROM set_lists WHERE user_id = $1', [b.user_id])).n, 0);
+});
+
+test('from_share: also a copy with no songs, and a copy of only demo songs; never a set of your own', { skip }, async () => {
+  const a = await user();
+  const b = await user();
+  const demo = await job(a, { title: 'Demo tune', demo: true });
+  for (const [name, jobs] of [['Empty', []], ['Demos', [demo]]]) {
+    const s = await set(a, name, jobs);
+    const copy = (await joinAs(b, await turnOn(a, s.id))).body.set.id;
+    assert.equal((await detail(b, copy)).from_share, true, name);
+    assert.ok(!('from_share' in (await detail(a, s.id))), name);
+  }
+  const own = await set(b, 'My own', [demo]);
+  assert.ok(!('from_share' in (await detail(b, own.id))));
 });
 
 test('too many taps from one address: 429 with Retry-After, before any database work', { skip }, async () => {

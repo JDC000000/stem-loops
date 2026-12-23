@@ -122,7 +122,7 @@ function makeFake() {
       st.songs = st.songs.filter((s) => !hit.some((l) => l.id === s.set_list_id)); // FK cascade
       return R(hit.map(() => ({})));
     }
-    if (/^SELECT id::text AS id, name FROM public\.set_lists WHERE id = \$1::uuid/.test(q)) {
+    if (/^SELECT id::text AS id, name, EXISTS \(.+\) AS member FROM public\.set_lists WHERE id = \$1::uuid/.test(q)) {
       const owned = /user_id = \$2::uuid/.test(q);
       return R(st.lists.filter((l) => l.id === p[0] && (!owned || l.user_id === p[1])).map((l) => ({ id: l.id, name: l.name })));
     }

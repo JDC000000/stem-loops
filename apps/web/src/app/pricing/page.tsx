@@ -132,9 +132,8 @@ export default async function PricingPage() {
     loadCreditPacks(),
     getUser().catch(() => null),
   ]);
-  // Either catalog being on FALLBACK is enough to show the banner — the two
-  // live in the same DB and typically degrade together.
-  const degraded = plansDegraded || packsDegraded;
+  // Either catalog the page SHOWS being on FALLBACK is enough to show the banner.
+  const degraded = plansDegraded || (packsShown && packsDegraded);
   // The viewer's plan (QA A-10). null when signed out or when it cannot be read:
   // the cards then fall back to offers that are right for anyone (lib/pricing-copy.ts).
   const effectivePlan: string | null = user
@@ -153,7 +152,7 @@ export default async function PricingPage() {
   // Read on the server, per request. Off: no card is featured (nothing to buy, so no lime).
   const checkoutOn = isCheckoutEnabled();
   const featuredCode = checkoutOn ? featuredPlan(plans.map((p) => p.code), !!user, currentPlan) : null;
-  // D1 (2026-12-07): read per request, the same rule the upload gate uses (entitlements.ts).
+  // Handed to features(), which no longer reads it: an upload counts the same on both sides (JON 30B-UPLOADS).
   const enforced = billingEnforcedNow();
   // D6 (2026-12-07): the notice reads the Free row it describes, so it goes when Jon writes 5.
   const quotaNotice = freeQuotaNotice(plans.find((p) => p.code === 'free')?.monthly_job_quota);
@@ -254,7 +253,7 @@ export default async function PricingPage() {
       {packsShown ? (
       <>
       <h2 className="pr-h2">Credits</h2>
-      <p className="pr-lede">One credit is one uploaded song on the Free plan. Credits never expire.</p>
+      <p className="pr-lede">Once your monthly songs are used up, one credit covers one uploaded song on the Free plan. Credits never expire.</p>
       {checkoutOn ? (
       <CreditPackCheckout returnTo="/pricing">
       <div className="pr-packs">

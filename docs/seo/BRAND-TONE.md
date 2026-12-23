@@ -139,7 +139,7 @@ If Jon chooses "Stem Loops", change every instance in one PR, including the pinn
 | **chord track**, **chords** | Lowercase. Symbols as shown: Gm, E♭. Pair with "estimate" on first mention in marketing copy. |
 | **section loop** | Looping a detected section. |
 | **loops** | The second product. Verbs: **cut** and **download**. Never "extract" or "map" in user copy. Nav label when it ships: "Download loops", per Jon's brief and `signed-in-nav.test.mjs:150-157`. |
-| **plans**, **credits** | Free, Pro, Studio are capitalized. "credit pack" and "credits" are lowercase. Each credit covers one uploaded song on the Free plan. |
+| **plans**, **credits** | Free, Pro, Studio are capitalized. "credit pack" and "credits" are lowercase. Each credit covers one uploaded song on the Free plan, once the monthly songs are used up. |
 | **sign in**, **sign-in** | "Sign in" is the verb; "sign-in" is the noun and adjective. Never "log in" or "login". |
 
 ### Use and avoid

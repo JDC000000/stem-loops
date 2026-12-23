@@ -66,7 +66,7 @@ export default async function AccountPage() {
             <BillingButton label="Manage subscription" endpoint="/api/billing/portal" returnTo="/account" primary={false} />
           </div>
         )}
-        <p style={{ ...muted, marginTop: 8 }}><a href="/pricing">See plans and credit packs</a></p>
+        <p style={{ ...muted, marginTop: 8 }}><a href="/pricing">See plans</a></p>
       </section>
 
       {/* A4 (2026-11-21): the phone top bar is Play · Songs · Account, so the second product and

@@ -415,6 +415,16 @@ test('P6: the intro and the credits line are at most two sentences each', async 
   }
 });
 
+test('packs hidden: a failed packs read does not say the plan data is unavailable; a failed plans read still does', async () => {
+  delete process.env.PRICING_CREDIT_PACKS;
+  try {
+    const packsDown = await loadPricing({ user: null, plans: PLANS_034, throwPacks: true });
+    assert.doesNotMatch(textOf(await packsDown.default()), /temporarily unavailable/);
+    const plansDown = await loadPricing({ user: null, throwPlans: true, packs: PACKS_OK });
+    assert.match(textOf(await plansDown.default()), /live plan data is temporarily unavailable/);
+  } finally { process.env.PRICING_CREDIT_PACKS = 'on'; }
+});
+
 test('Jon 12-23: by default /pricing shows no credits section; the plans are unchanged; PRICING_CREDIT_PACKS=on brings it back', async () => {
   const before = process.env.PRICING_CREDIT_PACKS;
   try {

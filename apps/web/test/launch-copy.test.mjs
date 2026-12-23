@@ -121,7 +121,8 @@ test('pricing D3: every render says prices are in CAD and include tax', async ()
         for (const [p, k] of [[plans(5), PACKS], [[], PACKS], [plans(5), []], [[], []]]) {
           const html = decode(await renderPricingPage({ user, plans: p, packs: k }));
           const tag = `${JSON.stringify(env)} user=${!!user} plans=${p.length} packs=${k.length}`;
-          if (!p.length || !k.length) assert.match(html, /live plan data is temporarily unavailable/, `degraded not reached: ${tag}`);
+          // The packs are off the page, so only a plans failure makes this sentence true.
+          assert.equal(/live plan data is temporarily unavailable/.test(html), !p.length, `degraded: ${tag}`);
           assert.match(html, /data-testid="prices-include-tax">All prices are in Canadian dollars and include tax\.</, tag);
         }
       }

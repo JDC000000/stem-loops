@@ -153,7 +153,7 @@ export function faqEntries(chords: boolean = chordsLineShown()): Record<string, 
       <p>
         Yes, with public videos on youtube.com or youtu.be, including Shorts and YouTube Music links. Playlists, private,
         age-restricted and live videos don’t work. If YouTube blocks a fetch, try again in a few minutes or upload the
-        file. A song you add from a link uses 1 of your monthly songs.
+        file. The songs you add, from a link or a file, count toward your monthly songs.
       </p>
     ) : (
       <p>Not right now: YouTube links are paused. Upload the audio or video file instead.</p>

@@ -102,8 +102,7 @@ export function features(p: PlanCopyInput, _billingEnforced: boolean = false): s
   // Never a negative bullet: pricing-features-table.test.mjs bans "uploads only".
   else out.push('Works with audio files you upload');
   // Jon 2026-12-23 (decision card): uploads count toward the monthly songs on every plan, Free
-  // included; credits are off /pricing. So all three cards carry the same line. This is true on
-  // Free only once 30B's upload rule change ships: PR 1093 merges with it or after it.
+  // included; credits are off /pricing. So all three cards carry the same line.
   // (Before: D1, 2026-12-07, a Free upload needed 1 credit while BILLING_ENFORCED was on.)
   if (p.code === 'free' || p.code === 'pro' || p.code === 'studio') out.push(PAID_UPLOADS_BULLET);
   out.push('Loop download — 24-bit WAV');

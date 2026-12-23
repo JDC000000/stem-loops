@@ -182,7 +182,7 @@ test('#512: the pricing Credits lede counts one uploaded song, not a track', () 
   const src = read('app/pricing/page.tsx');
   assert.match(
     src,
-    /<p className="pr-lede">One credit is one uploaded song on the Free plan\. Credits never expire\.<\/p>/,
+    /<p className="pr-lede">Once your monthly songs are used up, one credit covers one uploaded song on the Free plan\. Credits never expire\.<\/p>/,
   );
   assert.doesNotMatch(src, /uploaded track/);
 });

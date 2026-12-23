@@ -11,6 +11,7 @@ import assert from './helpers/dom-assert.mjs';
 import { buildModuleGraph } from './helpers/module-graph.mjs';
 import { withDom } from './helpers/dom.mjs';
 import { COUNT_IN_KEY, createClickSink } from '../src/lib/play/count-in.ts';
+import { MIXER_MEMORY_KEY_PREFIX } from '../src/lib/auth/sign-out-tabs.ts';
 import { PART_STORAGE_KEY } from '../src/lib/play/presets.ts';
 import { WebAudioPlayEngine } from '../src/lib/play/engine.ts';
 
@@ -121,7 +122,7 @@ async function scene(opts, body) {
     if (opts?.part) globalThis.localStorage.setItem(PART_STORAGE_KEY, opts.part);
     if (opts?.countIn) globalThis.localStorage.setItem(COUNT_IN_KEY, '1');
     const el = (jobId) => React.createElement(Player, { jobId, loops: [], title: 'Lucky Ticket', bpm: opts && 'bpm' in opts ? opts.bpm : BPM, musicalKey: null });
-    const host = await dom.mount(el('job-a'));
+    let host = await dom.mount(el('job-a'));
     const q = (id) => dom.find(`[data-testid="${id}"]`);
     const t = {
       dom, rig, q,
@@ -130,6 +131,7 @@ async function scene(opts, body) {
       finish: async () => { await dom.act(async () => { rig.loads.at(-1).finish(); await new Promise((r) => setTimeout(r, 0)); }); for (let i = 0; i < 6; i += 1) await dom.advance(1); },
       fail: async () => { await dom.act(async () => { rig.loads.at(-1).reject(new Error('x')); }); for (let i = 0; i < 4; i += 1) await dom.advance(1); },
       song: (jobId) => dom.rerender(host, el(jobId)),
+      reload: async (jobId) => { await dom.unmountAll(); host = await dom.mount(el(jobId)); },
       beat: () => q('count-in')?.getAttribute('data-beat') ?? null,
       status: () => rig.engine.getSnapshot().status,
       muted: () => rig.engine.getSnapshot().stems.filter((s) => s.muted).map((s) => s.name),
@@ -406,6 +408,40 @@ test('the first Play leaves a mix the player touched alone, also when every part
       assert.deepEqual(t.muted(), [], what);
       assert.equal(t.status(), 'playing', what);
     });
+});
+
+test('every song whose mix was touched in this tab is remembered, also after a reload', async () => {
+  const pill = '[data-testid="part-pills"] [data-stem="guitar"]';
+  const allOnAgain = async (t) => { for (let i = 0; i < 3; i += 1) await t.dom.act(() => t.dom.find(pill).click()); };
+  await scene({ part: 'guitar' }, async (t) => {
+    await t.finish();
+    await allOnAgain(t);
+    await t.song('job-b');
+    await t.finish();
+    await t.tap('start-whole');
+    await t.song('job-c');
+    await t.finish();
+    // The first Play mutes the guitar; Reset puts it back: that is the player's own mix.
+    await t.tap('transport-play');
+    assert.deepEqual(t.muted(), ['guitar'], 'a song nobody touched');
+    await t.tap('transport-mix');
+    await t.tap('mix-reset');
+    for (const id of ['job-a', 'job-b', 'job-c']) {
+      await t.song(id);
+      await t.finish();
+      assert.equal(t.q('transport-play').getAttribute('aria-label'), 'Play', id);
+      await t.tap('transport-play');
+      assert.deepEqual(t.muted(), [], id);
+    }
+    await t.reload('job-a');
+    await t.finish();
+    await t.tap('transport-play');
+    assert.deepEqual(t.muted(), [], 'after a reload');
+    // Signing out clears the mixes by this prefix, and this with them.
+    const keys = Object.keys(globalThis.sessionStorage).filter((k) => k.includes('touched'));
+    assert.equal(keys.length, 3);
+    for (const k of keys) assert.ok(k.startsWith(MIXER_MEMORY_KEY_PREFIX), k);
+  });
 });
 
 test('the first Play leaves a mix from earlier in this tab alone', async () => {

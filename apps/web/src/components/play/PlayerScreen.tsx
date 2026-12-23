@@ -36,6 +36,7 @@ import { loadingNoticeText, loadingProgress, type StemProgress } from '@/lib/pla
 import { TransposeMenuItem } from './TransposeMenuItem';
 import { LIGHT_AUDIO_NOTE } from '@/lib/play/device-support';
 import { songFacts } from '@/lib/play/notation';
+import { readMixTouched, writeMixTouched } from '@/lib/play/part-pills';
 import { type Part, type PresetId, type PresetOp, presetBlocked, presetOps, resetOps, partLabel, readPart, writePart, mixStateLabel } from '@/lib/play/presets';
 import {
   NO_RUN,
@@ -576,11 +577,16 @@ export function PlayerScreen(props: ScreenProps) {
       if (op.muted !== undefined) setMute(op.stem, op.muted);
     }
   };
-  // The song whose mix the player has set, by any control (or the Mixer put back their earlier one):
-  // its first Play leaves the mix alone, even when every part is on again.
-  const [touchedJob, setTouchedJob] = useState<string | null>(null);
+  // The player has set this song's mix in this tab, by any control (or the Mixer put back their earlier
+  // one): its first Play leaves the mix alone, even when every part is on again.
+  const [touched, setTouched] = useState(false);
+  useEffect(() => setTouched(readMixTouched(jobId)), [jobId]);
+  const touch = () => {
+    setTouched(true);
+    writeMixTouched(jobId);
+  };
   const touching = <A extends unknown[]>(go: (...a: A) => void) => (...a: A) => {
-    setTouchedJob(jobId);
+    touch();
     go(...a);
   };
   const onGain = touching(setGain);
@@ -588,8 +594,7 @@ export function PlayerScreen(props: ScreenProps) {
   const onSolo = touching(setSolo);
   // Presets are desktop-only since design audit #6; phones get one Reset.
   const onPreset = touching((id: PresetId, p: Part) => applyOps(presetOps(id, p, snapshot.stems)));
-  // Offered only on a mix that differs from the full song, so the player has touched it already.
-  const onReset = () => applyOps(resetOps(snapshot.stems));
+  const onReset = touching(() => applyOps(resetOps(snapshot.stems)));
   const desktop = useMedia(DESKTOP_QUERY);
   const mouse = useMedia('(pointer: fine)');
   const [mixOpen, setMixOpen] = useState(false);
@@ -634,14 +639,14 @@ export function PlayerScreen(props: ScreenProps) {
   };
   // The part the next Play mutes, or null: only the first Play of a song whose mix nobody touched.
   const firstPlayPart =
-    !started && !mixOpen && touchedJob !== jobId && presetBlocked('mine', part, snapshot.stems) === null ? part : null;
+    !started && !mixOpen && !touched && presetBlocked('mine', part, snapshot.stems) === null ? part : null;
   const readout = loopReadout || (firstPlayPart ? `Play mutes ${partLabel(firstPlayPart).toLowerCase()}` : '');
   // Set by a tap in the card: once the card is gone, focus goes to Play (never when nobody tapped).
   const focusPlay = useRef(false);
   const onStart = (p: Part | null) => {
     focusPlay.current = true;
     if (p) onPart(p);
-    else setTouchedJob(jobId);
+    else touch();
     if (playable) {
       beginStart(p);
       return;

@@ -184,8 +184,8 @@ test('the cards\' style: each genre has its own hue, on its name, the top line a
   const hues = DEMO_SETS.map((s) => css.match(new RegExp(`\\.card\\[data-demo-set='${s.slug}'\\] \\{ --genre: (var\\(--[a-z-]+\\)); \\}`))?.[1]);
   assert.ok(hues.every(Boolean), `a hue for every set: ${hues}`);
   assert.equal(new Set(hues).size, DEMO_SETS.length, 'no two sets share one');
-  assert.match(css, /\.card\[data-demo-set\] \{ background: color-mix\(in oklch, var\(--genre\) 4%, var\(--bg-card\)\); box-shadow: inset 0 3px 0 var\(--genre\); \}/);
-  assert.match(css, /\.card\[data-demo-set\]:hover \{ background: color-mix\(in oklch, var\(--genre\) 8%, var\(--bg-card\)\); \}/);
+  assert.match(css, /\.card\[data-demo-set\] \{ background: color-mix\(in oklch, var\(--genre\) 6%, var\(--bg-card\)\); box-shadow: inset 0 3px 0 var\(--genre\); \}/);
+  assert.match(css, /\.card\[data-demo-set\]:hover \{ background: color-mix\(in oklch, var\(--genre\) 10%, var\(--bg-card\)\); \}/);
   assert.match(css, /\.card\[data-demo-set\]\[data-failed\] \{ border-color: var\(--status-failed\); \}/);
   const tokens = readFileSync(new URL('../src/styles/design-tokens.css', import.meta.url), 'utf8');
   for (const h of hues) assert.match(tokens, new RegExp(`^\\s*${h.slice(4, -1)}:`, 'm'), `${h} is a token`);

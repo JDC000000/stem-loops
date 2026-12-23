@@ -34,8 +34,8 @@
 .card[data-demo-set='rock'] { --genre: var(--stem-drums); }
 .card[data-demo-set='funk'] { --genre: var(--stem-keys); }
 .card[data-demo-set='pop'] { --genre: var(--stem-guitar); }
-.card[data-demo-set] { background: color-mix(in oklch, var(--genre) 4%, var(--bg-card)); box-shadow: inset 0 3px 0 var(--genre); }
-.card[data-demo-set]:hover { background: color-mix(in oklch, var(--genre) 8%, var(--bg-card)); }
+.card[data-demo-set] { background: color-mix(in oklch, var(--genre) 6%, var(--bg-card)); box-shadow: inset 0 3px 0 var(--genre); }
+.card[data-demo-set]:hover { background: color-mix(in oklch, var(--genre) 10%, var(--bg-card)); }
 /* Its message is just below: the red edge ties the two together, whatever the genre's hue. */
 .card[data-demo-set][data-failed] { border-color: var(--status-failed); }
 .card[aria-disabled='true'] { cursor: progress; }

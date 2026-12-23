@@ -656,6 +656,12 @@
   .main { padding-bottom: 0; }
   .aside { padding: 16px 24px; gap: 10px; }
 }
+/* The same, under a set list's "Next song" row (45px): 38px come back, 14 here and 24 in
+   Transport.module.css, so 1024x500 fits without a scroll. */
+@media (min-width: 1024px) and (min-height: 500px) and (max-height: 540px) {
+  .root:not([data-large-text]):has([data-testid='set-next-row']) .head { height: 44px; min-height: 44px; }
+  .root:not([data-large-text]):has([data-testid='set-next-row']) .stage { padding-top: 4px; }
+}
 
 /* ── P1.4 rule 1: short screens (landscape phones) — two columns ───────── */
 /* (min-width: a 320px-wide window at 400% zoom is a phone column that scrolls,

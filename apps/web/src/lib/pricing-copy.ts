@@ -218,3 +218,12 @@ export function termsPaidSentences(checkoutEnabled: boolean): string {
     : ' Paid plans (Pro or Studio) cover more than that, but they aren\u2019t on sale right now.';
   return `${more} Plan prices are on the same page, in Canadian dollars, and include tax. If you hold credits on the Free plan, an upload uses one after your monthly songs are used up, not before (credits do not add song links).`;
 }
+
+/**
+ * Jon 2026-12-23: credit packs are off the pricing page for now ("most people will use Free, Pro
+ * or Studio"). Only the section is hidden: the packs, their checkout and every credit rule stay as
+ * they are. PRICING_CREDIT_PACKS=on shows it again. Read per request, like the checkout switch.
+ */
+export function creditPacksShown(env: Record<string, string | undefined> = process.env): boolean {
+  return env.PRICING_CREDIT_PACKS === 'on';
+}

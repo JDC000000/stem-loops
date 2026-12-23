@@ -4,7 +4,7 @@ import BillingButton, { CreditPackCheckout, PackBuyButton } from '@/components/B
 // The feature bullets live in their own module: a Next.js App Router page may
 // only export a fixed set of fields, so exporting features()/benefitLine() from
 // here passed `tsc --noEmit` but failed `next build`.
-import { benefitLine, billingEnforcedNow, featuredPlan, features, freeQuotaNotice, planCta, PRICES_INCLUDE_TAX } from '@/lib/pricing-copy';
+import { benefitLine, billingEnforcedNow, creditPacksShown, featuredPlan, features, freeQuotaNotice, planCta, PRICES_INCLUDE_TAX } from '@/lib/pricing-copy';
 // Display only (QA A-10): which plan the signed-in viewer is on, to mark it "Current plan".
 import { getEntitlementSnapshot } from '@/lib/billing/entitlements';
 // Read only (review of #301, R2-2): an effective-Free viewer may still hold a live subscription.
@@ -115,15 +115,6 @@ async function loadCreditPacks(): Promise<{ packs: CreditPack[]; degraded: boole
 // included, carries " CAD" (design P6 / copy rules: prices always with
 // currency). One formatter for plans and packs.
 const price = priceCad;
-
-/**
- * Jon 2026-12-23: credit packs are off the pricing page for now ("most people will use Free, Pro
- * or Studio"). Only the section is hidden: the packs, their checkout and every credit rule stay as
- * they are. PRICING_CREDIT_PACKS=on shows it again. Read per request, like the checkout switch.
- */
-export function creditPacksShown(env: Record<string, string | undefined> = process.env): boolean {
-  return env.PRICING_CREDIT_PACKS === 'on';
-}
 
 export default async function PricingPage() {
   const packsShown = creditPacksShown();

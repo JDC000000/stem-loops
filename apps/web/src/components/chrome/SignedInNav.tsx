@@ -116,12 +116,14 @@ export default function SignedInNav({ signedIn }: SignedInNavProps) {
   // product page (2026-11-15), as /loops is Download loops'.
   const items: Item[] = [
     { label: 'Play along', short: 'Play', href: '/', match: (p) => p === '/' || p.startsWith('/jobs/'), product: 'Play along' },
-    { label: 'Download loops', href: '/loops', match: (p) => p === '/loops' || p.startsWith('/loops/'), product: 'Download loops', wideOnly: true },
     // Current on /history and on the set-list pages, /sets and /sets/<id> (B2 follow-up): set
     // lists have no item of their own (three phone items, A4), and they are lists of library songs.
     // There it is the current section, not the page: aria-current="true" (review R1, S1).
     // Signed out (29C): desktop only, so Pricing takes its phone slot (see PHONES above).
     { label: 'Song library', short: 'Songs', href: '/history', match: isSongLibraryPath, current: songLibraryCurrent, ...(showAccount ? {} : { wideOnly: true as const }) },
+    // Jon 2026-12-23: Song library comes second, before Download loops (Play along, Song library,
+    // Download loops, Pricing, Account).
+    { label: 'Download loops', href: '/loops', match: (p) => p === '/loops' || p.startsWith('/loops/'), product: 'Download loops', wideOnly: true },
     // P6 (Jon, 2026-11-17): Pricing is in the bar, signed in and out, on every
     // page including the landing. It belongs to neither product, so it carries
     // no `product` tag.

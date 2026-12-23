@@ -193,6 +193,46 @@ test('AC 3: Delete list asks first and says deleting a list never deletes songs;
   });
 });
 
+test('Jon 12-23: Share and Delete are also at the top; the top Delete gets focus back, the top Share turns the link on', async () => {
+  await withDom(async (dom) => {
+    let on = false;
+    const f = stubFetch((url, init) => {
+      if (url.endsWith('/share')) {
+        if (init.method === 'POST') on = true;
+        return [200, { share: on ? { path: '/s/abc' } : null, full: false }];
+      }
+      return [200, { list: { id: LIST, name: 'JAMS', is_demo: false, items: items3() } }];
+    });
+    try {
+      await dom.mount(React.createElement(SetListView, { id: LIST }));
+      await dom.act();
+      const top = dom.find('[data-testid="set-delete-top"]');
+      assert.ok(top, 'Delete at the top');
+      assert.ok(dom.find('[data-testid="set-delete"]'), 'and still at the bottom');
+      await dom.act(() => top.click());
+      assert.match(dom.find('[data-testid="set-delete-sheet"]').textContent, /Delete “JAMS”\?/);
+      const keep = [...dom.findAll('[data-testid="set-delete-sheet"] button')].find((b) => b.textContent === 'Keep it');
+      await dom.act(() => keep.click());
+      await dom.act(() => new Promise((r) => setTimeout(r, 50)));
+      assert.equal(dom.window.document.activeElement, dom.find('[data-testid="set-delete-top"]'), 'focus back on the Delete that opened it');
+      assert.equal(f.calls.filter((c) => c.method === 'DELETE').length, 0);
+
+      await dom.act(() => dom.find('[data-testid="set-share-top"]').click());
+      await dom.act(() => new Promise((r) => setTimeout(r, 50)));
+      assert.equal(f.calls.filter((c) => c.method === 'POST' && c.url.endsWith('/share')).length, 1, 'the link is turned on');
+      assert.equal(dom.window.document.activeElement?.dataset.share, 'copy', 'focus on Copy link');
+      // On again: the top Share only focuses Copy link, it posts nothing more.
+      dom.window.document.body.focus();
+      await dom.act(() => dom.find('[data-testid="set-share-top"]').click());
+      assert.equal(f.calls.filter((c) => c.method === 'POST').length, 1);
+      assert.equal(dom.window.document.activeElement?.dataset.share, 'copy');
+    } finally {
+      f.restore();
+      await dom.unmountAll();
+    }
+  });
+});
+
 test('AC 6: the Demo set view is read-only (no move, remove, rename or delete) and shows "Unavailable" rows', async () => {
   await withDom(async (dom) => {
     const f = stubFetch((url) => (url === '/api/set-lists/demo' ? [200, { list: { id: 'demo', name: 'Demo set', is_demo: true, items: [
@@ -207,6 +247,8 @@ test('AC 6: the Demo set view is read-only (no move, remove, rename or delete) a
       assert.equal(dom.find('[data-testid="set-name"]').textContent, 'Demo set');
       assert.equal(dom.findAll('[data-move]').length, 0);
       assert.equal(dom.find('[data-testid="set-delete"]'), null);
+      assert.equal(dom.find('[data-testid="set-delete-top"]'), null);
+      assert.equal(dom.find('[data-testid="set-share-top"]'), null);
       assert.ok(![...dom.findAll('button')].some((b) => /Rename|Take/.test(b.textContent + (b.getAttribute('aria-label') ?? ''))));
       const states = [...dom.findAll('[data-testid="set-item"]')].map((r) => [r.dataset.state, r.querySelector('[data-testid="set-item-state"]')?.textContent ?? null]);
       assert.deepEqual(states, [['ready', null], ['unavailable', 'Unavailable'], ['ready', null]]);

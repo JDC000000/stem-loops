@@ -194,6 +194,11 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
   const [deleting, setDeleting] = useState(false);
   const busy = songOps > 0; // a song write is in flight: ↑ ↓ × and drag wait
   const [formError, setFormError] = useState<string | null>(null);
+  // Jon 2026-12-23: Share and Delete are also at the top of a long set. The delete sheet gives
+  // focus back to whichever Delete opened it; the top Share works the panel at the bottom.
+  const topDelete = useRef<HTMLButtonElement | null>(null);
+  const deleteFrom = useRef<'top' | 'bottom'>('bottom');
+  const sharePanel = useRef<HTMLDivElement | null>(null);
   const deleteButton = useRef<HTMLButtonElement | null>(null);
   const renameButton = useRef<HTMLButtonElement | null>(null);
   const editButton = useRef<HTMLButtonElement | null>(null);
@@ -656,6 +661,18 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
     focusNext.current = { kind: 'remove', item: p.item.item_id };
   };
 
+  /** The top Share: brings the share panel into view and works it, turning the link on (whose
+   *  "Copy link" then takes focus) or, when it is already on, focusing "Copy link". */
+  const shareFromTop = () => {
+    const panel = sharePanel.current;
+    if (!panel) return;
+    const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    panel.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'center' });
+    const on = panel.querySelector<HTMLButtonElement>('[data-share="share"]');
+    if (on) on.click();
+    else panel.querySelector<HTMLButtonElement>('[data-share="copy"]')?.focus({ preventScroll: true });
+  };
+
   const doDelete = async () => {
     setDeleting(true);
     const res = await write(api, 'DELETE');
@@ -738,6 +755,11 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
         </h1>
         {editable ? (
           <div className={styles.headActions}>
+            {itemCount > 0 ? (
+              <button type="button" className={styles.secondary} data-testid="set-share-top" onClick={shareFromTop}>
+                Share
+              </button>
+            ) : null}
             <button
               ref={renameButton}
               type="button"
@@ -762,6 +784,18 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
                 {editing ? 'Done' : 'Edit'}
               </button>
             ) : null}
+            <button
+              ref={topDelete}
+              type="button"
+              className={styles.danger}
+              data-testid="set-delete-top"
+              onClick={() => {
+                deleteFrom.current = 'top';
+                setConfirm(true);
+              }}
+            >
+              Delete
+            </button>
           </div>
         ) : null}
       </div>
@@ -905,18 +939,31 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
         </ol>
       )}
 
-      {editable ? <ShareSet listId={list.id} name={list.name} hasSongs={itemCount > 0} copy={list.from_share === true} onLink={setLinkOn} /> : null}
+      {editable ? (
+        <div ref={sharePanel}>
+          <ShareSet listId={list.id} name={list.name} hasSongs={itemCount > 0} copy={list.from_share === true} onLink={setLinkOn} />
+        </div>
+      ) : null}
 
       {editable ? (
         <div className={styles.actions}>
-          <button ref={deleteButton} type="button" className={styles.danger} onClick={() => setConfirm(true)} data-testid="set-delete">
+          <button
+            ref={deleteButton}
+            type="button"
+            className={styles.danger}
+            onClick={() => {
+              deleteFrom.current = 'bottom';
+              setConfirm(true);
+            }}
+            data-testid="set-delete"
+          >
             Delete list
           </button>
         </div>
       ) : null}
       {editable ? <p className={styles.status}>{list.from_share === true ? DELETE_COPY_NOTE : DELETE_LIST_NOTE}</p> : null}
 
-      <Sheet open={confirm} onClose={() => setConfirm(false)} labelledBy="delete-set-title" returnFocus={() => deleteButton.current} testId="set-delete-sheet">
+      <Sheet open={confirm} onClose={() => setConfirm(false)} labelledBy="delete-set-title" returnFocus={() => (deleteFrom.current === 'top' ? topDelete.current : deleteButton.current)} testId="set-delete-sheet">
         <div className={styles.sheetBody}>
           <h2 id="delete-set-title" className={styles.sheetTitle}>
             Delete “{list.name}”?

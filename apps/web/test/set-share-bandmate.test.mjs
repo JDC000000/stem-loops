@@ -969,3 +969,28 @@ catchUpTest('catch-up: with storage blocked, "Not now" still holds for this visi
     else delete globalThis.localStorage;
   }
 });
+
+catchUpTest('catch-up: after a 404 nothing moves until the set has been read again', async (dom, f) => {
+  const page = await catchUpPage(dom, { after: FIXTURE });
+  let release;
+  page.hold = new Promise((ok) => { release = ok; });
+  await tap(dom, q(dom, 'catch-up-add'));
+  await flush(dom, () => f.reply(404, { error_code: 'NOT_FOUND', message: CATCH_UP_COPY.NOT_FOUND }));
+  assert.deepEqual([q(dom, 'catch-up-error'), q(dom, 'catch-up-add').textContent], [null, 'Adding…']);
+  await flush(dom, release);
+  assert.equal(q(dom, 'catch-up'), null);
+  assert.equal(active(dom), q(dom, 'bandmate-title'));
+});
+
+catchUpTest('catch-up: a failed add after an earlier add drops the earlier "Added" line and sends focus to Add', async (dom, f) => {
+  const again = { ...GROWN, items: [...FIXTURE.items, ...ADDED], new_from_owner: { count: 1, titles: ['Later'], latest: '2026-12-23T11:00:00.000Z' } };
+  await catchUpPage(dom, { after: again });
+  await tap(dom, q(dom, 'catch-up-add'));
+  await flush(dom, () => f.reply(200, { added: [ITEM(5), ITEM(6)] }));
+  assert.equal(q(dom, 'catch-up-status').textContent, 'Added 2 songs to the end of your set.');
+  active(dom).blur();
+  await tap(dom, q(dom, 'catch-up-add'));
+  await flush(dom, () => f.drop());
+  assert.equal(q(dom, 'catch-up-status').textContent, '');
+  assert.equal(active(dom), q(dom, 'catch-up-add'));
+});

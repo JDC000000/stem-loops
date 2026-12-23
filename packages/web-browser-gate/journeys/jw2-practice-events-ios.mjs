@@ -30,6 +30,7 @@ export const id = 'jw2-practice-events-ios';
 export const PRACTICE_PROPS = Object.freeze({
   play_start: ['yes', 'no'],
   play_minutes: ['yes', 'no'],
+  play_reach: ['demo1', 'demo10', 'demo20', 'demo30', 'demo45', 'demo60', 'own1', 'own10', 'own20', 'own30', 'own45', 'own60'],
   loop_set: null,
   speed_change: ['100', '90', '75'],
   part_mute: ['drums', 'bass', 'guitar', 'keys', 'vocals', 'other'],

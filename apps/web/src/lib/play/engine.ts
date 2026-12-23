@@ -153,6 +153,13 @@
  * The peak happens during LOAD, before a note plays: a device that survives
  * steady-state playback can still die loading.
  *
+ * TWO AT ONCE (2026-12-23, `EngineLoadOptions.lanes`), AND ONLY THEN. A demo song on a
+ * desktop may decode two stems at a time. That holds at most EIGHT whole-track mono buffers
+ * of live PCM (two stereo decodes beside four monos) instead of seven, but of a short song:
+ * the longest demo is 214 s, and 8 x 214 s is less PCM than the 7 x 300 s this engine already
+ * loads one at a time. Player.tsx picks the number; the default stays 1, and phones,
+ * tablets and low-memory devices always get 1 (WebKit bug 227636, above).
+ *
  * PHONES (2026-11-15). Everything above is the DESKTOP path, 48 kHz. Phones,
  * touch-only tablets and low-memory devices pass `decodeSampleRate` =
  * `LIGHT_DECODE_SAMPLE_RATE` (24 kHz, device-support.ts), which creates the
@@ -816,7 +823,10 @@ export class WebAudioPlayEngine implements PlayEngine {
       if (!src || !PLAYABLE_STEMS.includes(src.name)) continue;
       if (!byName.has(src.name)) byName.set(src.name, src);
     }
-    const supplied = byName.size;
+    // `input` in contract order, or the caller's feed in arrival order (EngineLoadOptions.feed).
+    const queued = PLAYABLE_STEMS.flatMap((name) => byName.get(name) ?? []);
+    const next = opts.feed ?? (async () => queued.shift() ?? null);
+    const superseded = () => myLoad !== this.loadId || this.disposed;
 
     let ctx: AudioContext;
     try {
@@ -828,16 +838,11 @@ export class WebAudioPlayEngine implements PlayEngine {
     }
     if (this.ctx !== ctx) this.adoptContext(ctx);
 
-    const report: Record<string, StemDecodeReport> = {};
+    const report: Partial<Record<StemName, StemDecodeReport>> = {};
     this.loadReport = null;
-    for (const name of PLAYABLE_STEMS) {
-      const source = byName.get(name);
-      if (!source) {
-        this.stems.set(name, blankStem('unavailable'));
-        this.missing.push(name);
-        report[name] = { outcome: 'not_supplied', error: null, retried: false, healed: false };
-        continue;
-      }
+    const taken = new Set<StemName>();
+    const loadOne = async (source: StemSource): Promise<void> => {
+      const name = source.name;
       let availability: StemAvailability = 'ready';
       let error: string | null = null;
       let retried = false;
@@ -845,7 +850,7 @@ export class WebAudioPlayEngine implements PlayEngine {
       try {
         let bytes: ArrayBuffer = source.bytes;
         let got = await this.decodeOne(ctx, bytes);
-        if (myLoad !== this.loadId || this.disposed) return;
+        if (superseded()) return;
         // #partial-load: ONE second chance per stem, never a loop. The caller's `heal`
         // (load-stems.ts healStem) purges a cached copy and downloads a fresh one, or hands
         // network bytes back after a yield. The failed attempt's buffers are already
@@ -859,11 +864,11 @@ export class WebAudioPlayEngine implements PlayEngine {
           } catch {
             fresh = null;
           }
-          if (myLoad !== this.loadId || this.disposed) return;
+          if (superseded()) return;
           if (fresh && fresh.byteLength > 0) {
             bytes = fresh;
             got = await this.decodeOne(ctx, bytes);
-            if (myLoad !== this.loadId || this.disposed) return;
+            if (superseded()) return;
             if (got.buffer) healed = true;
             else error = `${error}>${got.error}`;
           } else {
@@ -889,7 +894,7 @@ export class WebAudioPlayEngine implements PlayEngine {
             } catch {
               /* a store failure must never cost the stem */
             }
-            if (myLoad !== this.loadId || this.disposed) return;
+            if (superseded()) return;
           }
           // #partial-load: give the decoded stem's compressed bytes back.
           // A frozen or sealed input cannot give bytes back; that must not cost the stem (R1 N3).
@@ -903,10 +908,31 @@ export class WebAudioPlayEngine implements PlayEngine {
         availability = 'encode_failed';
         error = error ?? errorName(e);
       }
-      if (myLoad !== this.loadId || this.disposed) return;
+      if (superseded()) return;
       this.stems.set(name, blankStem(availability));
-      if (availability !== 'ready') this.missing.push(name);
       report[name] = { outcome: availability === 'ready' ? 'ok' : 'failed', error, retried, healed };
+    };
+    const lane = async (): Promise<void> => {
+      for (;;) {
+        const source = await next();
+        if (!source || superseded()) return;
+        if (!PLAYABLE_STEMS.includes(source.name) || taken.has(source.name)) continue;
+        taken.add(source.name);
+        await loadOne(source);
+        if (superseded()) return;
+      }
+    };
+    await Promise.all(opts.lanes === 2 ? [lane(), lane()] : [lane()]);
+    if (superseded()) return;
+    const supplied = taken.size;
+    // Back into contract order, whatever order the stems arrived or decoded in. The same state
+    // objects: a mute set on a stem that was already decoded stays.
+    for (const name of PLAYABLE_STEMS) {
+      const stem = this.stems.get(name) ?? blankStem('unavailable');
+      this.stems.delete(name);
+      this.stems.set(name, stem);
+      if (stem.availability !== 'ready') this.missing.push(name);
+      report[name] ??= { outcome: 'not_supplied', error: null, retried: false, healed: false };
     }
     this.loadReport = Object.freeze({
       stems: Object.freeze(report) as Readonly<Record<StemName, StemDecodeReport>>,

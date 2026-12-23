@@ -37,18 +37,19 @@ test('the poster says no account is needed and names the first demo song with it
   assert.doesNotMatch(html, /href="\/demo\/lucky-ticket"/, 'the stand-alone demo link is back');
 });
 
-test('P4.2: nothing loads until Play is tapped — no player, no fetch, no audio in the server render', () => {
+test('P4.2: no player, no fetch and no audio in the server render; the player is a separate chunk', () => {
   assert.doesNotMatch(html, /data-testid="player"/);
   assert.doesNotMatch(html, /data-testid="home-demo-layer"/);
-  // The player module is not a static import of the home page: it is fetched on the tap.
   const code = SRC.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
   assert.doesNotMatch(code, /^import[^;]*DemoPlayerLayer/m, 'the player layer is statically imported');
   assert.doesNotMatch(code, /^import[^;]*(components\/play|jobs\/\[id\])/m, 'the player is statically imported');
-  assert.match(code, /import\('\.\/DemoPlayerLayer'\)/);
-  // The only fetch is inside the tap handler, not at module scope or in an effect.
-  const openFn = /const open = useCallback\(async \(\) => \{([\s\S]*?)\n  \}, \[/.exec(code)?.[1] ?? '';
-  assert.match(openFn, /fetch\('\/api\/demos'\)/);
+  // The player's code and the demo ids are asked for in ONE place, and nothing asks for audio.
+  const warm = /function warmUp\([\s\S]*?\n\}/.exec(code)?.[0] ?? '';
+  assert.match(warm, /import\('\.\/DemoPlayerLayer'\)/);
+  assert.match(warm, /fetch\('\/api\/demos'\)/);
   assert.equal((code.match(/fetch\(/g) ?? []).length, 1, 'a second fetch crept in');
+  assert.equal((code.match(/import\(/g) ?? []).length, 1);
+  assert.doesNotMatch(code, /\/stems|loadStems|requestManifestEarly/, 'the home page asks for audio before the tap');
 });
 
 test('one lime action per view (brand v2.3 A3): the demo Play is not btn-primary', () => {

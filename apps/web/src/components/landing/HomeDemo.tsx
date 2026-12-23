@@ -20,6 +20,7 @@ import { useCallback, useEffect, useRef, useState, type ComponentType } from 're
 import { DEMO_SONGS, type DemoSong } from '@/lib/demo-catalog';
 import { trackEvent } from '@/lib/analytics';
 import { Ic } from './Icons';
+import { DEMO_OPEN_EVENT } from '@/lib/home-switch';
 
 type LayerComponent = ComponentType<{ jobId: string; onClose: () => void }>;
 
@@ -63,6 +64,8 @@ export function HomeDemo({ chordsShown = true }: { chordsShown?: boolean } = {})
   const restoreFocus = useRef(false);
 
   const open = useCallback(async () => {
+    // 29C: the home switch above pauses its loop, so two songs never play at once.
+    window.dispatchEvent(new Event(DEMO_OPEN_EVENT));
     setState({ kind: 'opening' });
     try {
       const [mod, res] = await Promise.all([import('./DemoPlayerLayer'), fetch('/api/demos')]);

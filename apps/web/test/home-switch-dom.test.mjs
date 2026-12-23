@@ -325,3 +325,107 @@ test('"Open the full song" with the demo opening or open leaves it so: no new hi
     } finally { globalThis.fetch = prev; await dom.unmountAll(); }
   });
 });
+
+test('"Open the full song" (round 1): scrolls to the card first, so "Opening the player…" and an error show where the visitor looks; the link tries again after an error; closing gives focus back to the link', async () => {
+  await withDom(async (dom) => {
+    const prev = globalThis.fetch;
+    let pend;
+    globalThis.fetch = () => new Promise((resolve, reject) => { pend = { resolve, reject }; });
+    const settle = () => dom.act(() => new Promise((r) => setTimeout(r, 50)));
+    try {
+      await dom.mount(React.createElement(React.Fragment, null, React.createElement(HomeSwitch), React.createElement(HomeDemo)));
+      const demo = dom.find('#demo');
+      const scrolled = [];
+      demo.scrollIntoView = (o) => { scrolled.push(o); };
+      const link = dom.find('[data-testid="home-switch-line"] a');
+      let last;
+      const press = async (init) => {
+        await dom.act(() => {
+          last = new dom.window.MouseEvent('click', { bubbles: true, cancelable: true, button: 0, ...init });
+          link.dispatchEvent(last);
+        });
+        return last;
+      };
+
+      // A modified click (new tab) is the browser's: nothing scrolls, nothing opens.
+      const ctrl = await press({ ctrlKey: true });
+      assert.equal(ctrl.defaultPrevented, false);
+      assert.equal(scrolled.length, 0);
+      assert.equal(demo.dataset.demoState, 'poster');
+
+      const first = await press();
+      assert.equal(first.defaultPrevented, true, 'the page does not follow #demo (a history entry would close the demo)');
+      assert.equal(scrolled.length, 1, 'the card is scrolled to first');
+      assert.equal(demo.dataset.demoState, 'opening');
+      assert.match(q(dom, 'home-demo-play').textContent, /Opening the player/);
+
+      // The load fails: the error is in the card the page scrolled to.
+      pend.reject(new Error('offline'));
+      await settle();
+      assert.equal(demo.dataset.demoState, 'error');
+      assert.ok(q(dom, 'home-demo-error'));
+
+      // The same link tries again.
+      const again = await press();
+      assert.equal(again.defaultPrevented, true);
+      assert.equal(scrolled.length, 2);
+      assert.equal(demo.dataset.demoState, 'opening');
+      pend.resolve({ ok: true, status: 200, json: async () => ({ demos: [{ id: 'demo-1', slug: 'lucky-ticket' }] }) });
+      for (let i = 0; i < 40 && !q(dom, 'demo-layer'); i++) await settle();
+      assert.ok(q(dom, 'demo-layer'));
+
+      // Closing: focus goes back to the link, not to the card's Play (which would move the page).
+      await tap(dom, 'demo-layer');
+      await settle();
+      assert.equal(dom.window.document.activeElement, link);
+
+      // A tap on Play itself still returns focus to Play.
+      await tap(dom, 'home-demo-play');
+      pend.resolve({ ok: true, status: 200, json: async () => ({ demos: [{ id: 'demo-1', slug: 'lucky-ticket' }] }) });
+      for (let i = 0; i < 40 && !q(dom, 'demo-layer'); i++) await settle();
+      await tap(dom, 'demo-layer');
+      await settle();
+      assert.equal(dom.window.document.activeElement, q(dom, 'home-demo-play'));
+    } finally { globalThis.fetch = prev; await dom.unmountAll(); }
+  });
+});
+
+test('signed in, the window goes under 1040px and CSS hides the card: the chorus pauses (no Pause button left on screen)', async () => {
+  await withDom(async (dom) => {
+    const listeners = new Set();
+    const real = dom.window.matchMedia?.bind(dom.window);
+    dom.window.matchMedia = (query) => (query === '(max-width: 1039px)'
+      ? { matches: false, media: query, addEventListener: (_t, fn) => listeners.add(fn), removeEventListener: (_t, fn) => listeners.delete(fn) }
+      : real(query));
+    const { ctxs, f } = await setup(dom);
+    const cross = () => dom.act(async () => { for (const fn of [...listeners]) fn(); await Promise.resolve(); });
+    try {
+      await tap(dom, 'home-switch-play');
+      await f.settle(dom);
+      assert.equal(q(dom, 'home-switch-play').getAttribute('aria-label'), 'Pause');
+      // Crossing the width with the card still shown (signed out) keeps it playing.
+      await cross();
+      assert.equal(q(dom, 'home-switch-play').getAttribute('aria-label'), 'Pause');
+      // Signed in: landing.css hides the card under 1040px.
+      q(dom, 'home-switch').style.display = 'none';
+      await cross();
+      assert.equal(ctxs[0].state, 'suspended');
+      assert.equal(q(dom, 'home-switch-play').getAttribute('aria-label'), 'Play the chorus');
+    } finally { f.restore(); await dom.unmountAll(); }
+    assert.equal(listeners.size, 0, 'the listener goes with the card');
+  });
+});
+
+test('hidden while the clips load: it comes up paused; and a browser with no matchMedia still mounts', async () => {
+  await withDom(async (dom) => {
+    dom.window.matchMedia = undefined;
+    const { ctxs, f } = await setup(dom);
+    try {
+      await tap(dom, 'home-switch-play');
+      q(dom, 'home-switch').style.display = 'none';
+      await f.settle(dom);
+      assert.equal(ctxs[0].state, 'suspended');
+      assert.equal(q(dom, 'home-switch-play').getAttribute('aria-label'), 'Play the chorus');
+    } finally { f.restore(); await dom.unmountAll(); }
+  });
+});

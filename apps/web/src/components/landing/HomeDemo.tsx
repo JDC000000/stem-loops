@@ -63,12 +63,18 @@ export function HomeDemo({ chordsShown = true }: { chordsShown?: boolean } = {})
   const [Layer, setLayer] = useState<LayerComponent | null>(null);
   const playRef = useRef<HTMLButtonElement | null>(null);
   const restoreFocus = useRef(false);
+  // The link this open came from ("Open the full song"), or null for a tap on Play itself.
+  const opener = useRef<HTMLElement | null>(null);
   // Counts opens and closes: an answer that arrives after Back has cancelled its open is dropped.
   const attempt = useRef(0);
 
   const open = useCallback(async () => {
     // 29C: the home switch above pauses its loop, so two songs never play at once.
     window.dispatchEvent(new Event(DEMO_OPEN_EVENT));
+    // "Open the full song" marked itself (DemoLink.tsx DEMO_OPENER); a tap on Play leaves no mark.
+    const from = document.querySelector<HTMLElement>('[data-demo-opener]');
+    from?.removeAttribute('data-demo-opener');
+    opener.current = from;
     const mine = ++attempt.current;
     setState({ kind: 'opening' });
     try {
@@ -97,7 +103,12 @@ export function HomeDemo({ chordsShown = true }: { chordsShown?: boolean } = {})
   useEffect(() => {
     if (state.kind === 'poster' && restoreFocus.current) {
       restoreFocus.current = false;
-      playRef.current?.focus();
+      // Back to where the visitor was: the link that opened the player while it is still on
+      // the page and shown, else this card's Play button.
+      const back = opener.current;
+      opener.current = null;
+      const shown = back?.isConnected && getComputedStyle(back).display !== 'none' && back.closest('[hidden]') === null;
+      (shown ? back : playRef.current)?.focus();
     }
   }, [state.kind]);
 

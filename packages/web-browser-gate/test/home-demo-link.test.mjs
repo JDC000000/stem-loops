@@ -281,6 +281,28 @@ for (const [w, h] of HIDDEN) {
   });
 }
 
+for (const [w, h] of [[320, 568], [390, 844]]) {
+  test(`"Open the full song" @ ${w}x${h}: the card is scrolled to, and a failed load shows its error and the Play button on the first screen`, async () => {
+    assert.ok(shipped, 'home page bundle (first test) failed');
+    const { ctx, page, errors } = await open(shipped, w, h);
+    try {
+      // The page is about:blank here, so GET /api/demos fails: the error path, as on a dropped network.
+      await page.click('[data-testid="home-switch-line"] a');
+      await page.waitForSelector('[data-testid="home-demo-error"]', { timeout: 10000 });
+      const r = await page.evaluate(() => {
+        const box = (s) => document.querySelector(s).getBoundingClientRect();
+        return { vh: innerHeight, play: box('[data-testid="home-demo-play"]'), error: box('[data-testid="home-demo-error"]') };
+      });
+      if (LOG) console.log(w, h, JSON.stringify(r));
+      assert.ok(r.play.top >= 0 && r.play.bottom <= r.vh, `Play on screen: ${r.play.top}..${r.play.bottom} of ${r.vh}`);
+      assert.ok(r.error.top >= 0 && r.error.bottom <= r.vh, `error on screen: ${r.error.top}..${r.error.bottom} of ${r.vh}`);
+      assert.deepEqual(errors, []);
+    } finally {
+      await ctx.close();
+    }
+  });
+}
+
 test('teardown', async () => {
   await browser?.close();
 });

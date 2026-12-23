@@ -40,3 +40,23 @@ test('returning player on a phone: the boot script marks a session cookie before
   const css = read('src/styles/landing.css');
   assert.match(css, /@media \(max-width: 1039px\) \{ \.signed-in-hint \.home-switch \{ display: none; \} \}/);
 });
+
+test('a focused skip link comes back on screen: :focus undoes the -110% shift', () => {
+  for (const [file, sel] of [['src/styles/landing.css', '\\.skip'], ['src/styles/signed-in-nav.css', '\\.sin-skip']]) {
+    const rule = new RegExp(`${sel}:focus \\{([^}]*)\\}`).exec(read(file))?.[1] ?? '';
+    assert.match(rule, /transform: none/, `${file}: without it the focused link stays above the page`);
+    assert.match(rule, /top: var\(--space-2/, file);
+  }
+});
+
+test('ZIP name: only a media ending AT THE END comes off; a title that is only an ending gets the plain name', async () => {
+  const { withoutMediaEnding, loopZipFilename } = await import('../src/lib/zipLoops.ts');
+  assert.equal(withoutMediaEnding('Fast Car.MP3 '), 'Fast Car');
+  assert.equal(withoutMediaEnding('song.mp3 live take'), 'song.mp3 live take', 'not in the middle');
+  assert.equal(withoutMediaEnding('demo.mp3x'), 'demo.mp3x', 'not a longer ending');
+  assert.equal(withoutMediaEnding('Mr. Brightside'), 'Mr. Brightside');
+  assert.equal(loopZipFilename(withoutMediaEnding('.mp3')), 'loops.zip');
+  // A title can come from stored data as null: it is passed on untouched, not thrown on.
+  assert.equal(withoutMediaEnding(null), null);
+  assert.equal(withoutMediaEnding(undefined), undefined);
+});

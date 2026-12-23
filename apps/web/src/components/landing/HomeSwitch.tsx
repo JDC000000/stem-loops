@@ -37,7 +37,7 @@ import {
   type SwitchPhase,
 } from '@/lib/home-switch';
 import { setPlaybackAudioSession } from '@/lib/play/background-audio';
-import { goToDemo } from './DemoLink';
+import { openDemo } from './DemoLink';
 import { Ic } from './Icons';
 
 /** The four chords the strip shows from index `i`, wrapping round the loop. */
@@ -288,7 +288,7 @@ export function HomeSwitch({ chordsShown = true }: { chordsShown?: boolean } = {
           href="#demo"
           onClick={(e) => {
             leaveForDemo();
-            goToDemo(e);
+            openDemo(e);
           }}
         >
           Open the full song

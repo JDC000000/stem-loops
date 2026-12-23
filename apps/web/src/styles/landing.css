@@ -19,9 +19,9 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
 
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 #tool:focus { outline: none; }
-.skip { position: absolute; left: var(--space-2); top: -64px; z-index: 400; background: var(--text-primary); color: var(--text-inverse);
+.skip { position: absolute; left: var(--space-2); top: 0; transform: translateY(-110%); z-index: 400; background: var(--text-primary); color: var(--text-inverse);
   padding: var(--space-3) var(--space-4); border-radius: var(--radius-md); font-weight: 600; text-decoration: none; }
-.skip:focus { top: var(--space-2); }
+.skip:focus { top: var(--space-2); transform: none; }
 
 .container { width: 100%; max-width: calc(var(--sl-container) + 2 * var(--sl-gutter)); margin-inline: auto; padding-inline: var(--sl-gutter); }
 .reading { max-width: var(--sl-reading); }
@@ -335,6 +335,10 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
    - Amber only on the chord that is sounding (aria-current, set only while playing).
    - The switch is a group of two 44px aria-pressed buttons (54px track, 4px padding, 1px edge); the chosen one is the light fill, so the state
      is shown by fill and name, never colour alone. No transitions. */
+/* A phone that holds a session cookie (html.signed-in-hint, set before paint by the landing's boot
+   script) is a returning player: the home switch card would push the paste box below
+   the first screen, so it is left out there. A wide screen keeps it beside the H1. */
+@media (max-width: 1039px) { .signed-in-hint .home-switch { display: none; } }
 .home-switch { display: flex; flex-direction: column; gap: 10px; padding: var(--space-4); border: 1px solid var(--border-subtle); border-radius: var(--radius-lg); background: var(--bg-card); }
 .switch-kicker { font-size: var(--text-12); color: var(--text-label); text-transform: uppercase; letter-spacing: 0.04em; }
 .switch-title { font-size: var(--text-xl); line-height: 1.2; }

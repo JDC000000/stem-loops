@@ -29,6 +29,20 @@ export function goToDemo(e: MouseEvent<HTMLAnchorElement>): void {
   history.replaceState(history.state, '', '#demo');
 }
 
+/** "Open the full song" (the home switch): opens the demo player at once, from this tap, instead of
+ *  only scrolling to the card where "Play the demo" was one more tap (29C phone test 2). The tap
+ *  is the user's gesture, so the player may start sound. Without the card it behaves as goToDemo. */
+export function openDemo(e: MouseEvent<HTMLAnchorElement>): void {
+  if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+  const demo = document.getElementById('demo');
+  const play = demo?.querySelector<HTMLButtonElement>('.demo-play');
+  // Opening or already open (HomeDemo's data-demo-state): leave it so, as before.
+  const idle = demo?.dataset.demoState === 'poster' || demo?.dataset.demoState === 'error';
+  if (!play || !idle) return goToDemo(e);
+  e.preventDefault();
+  play.click();
+}
+
 export function DemoLink() {
   return (
     <p className="demo-jump more-link">

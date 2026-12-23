@@ -40,6 +40,11 @@ function cleanZipName(title: string): string {
   return WINDOWS_RESERVED.test(name) ? trimTail(capUtf8(`_${name}`, MAX_ZIP_NAME_BYTES)) : name;
 }
 
+/** An upload's title is often its file name ("Fast Car.mp3"): the audio or video ending goes, so the
+ *  download is "Fast Car-loops.zip", not "Fast Car.mp3-loops.zip" (29C phone test 2). */
+const MEDIA_ENDING = /\.(?:mp3|wav|m4a|aac|flac|ogg|oga|opus|aiff?|wma|mp4|m4v|mov|webm|mkv|avi)\s*$/i;
+export const withoutMediaEnding = (title: string) => (typeof title === 'string' ? title.replace(MEDIA_ENDING, '') : title);
+
 /** A title made safe for a download filename: path, reserved and control characters out. */
 export function safeZipName(title: string): string {
   return cleanZipName(title) || 'loops';
@@ -67,7 +72,7 @@ export async function downloadLoopPack(loops: ZipLoop[], title: string): Promise
   const url = URL.createObjectURL(content);
   const a = document.createElement('a');
   a.href = url;
-  a.download = loopZipFilename(title);
+  a.download = loopZipFilename(withoutMediaEnding(title));
   document.body.appendChild(a);
   a.click();
   a.remove();

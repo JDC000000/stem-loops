@@ -159,7 +159,8 @@ test('CSS: off-screen until :focus, readable, main outline suppressed, loaded on
   assert.deepEqual(decls, [
     'position: absolute',
     'left: var(--space-2, 8px)',
-    'top: -64px',
+    'top: 0',
+    'transform: translateY(-110%)',
     'z-index: 400',
     'background: var(--text-primary, #fff)',
     'color: var(--text-inverse, #0d0d0d)',
@@ -172,7 +173,7 @@ test('CSS: off-screen until :focus, readable, main outline suppressed, loaded on
     'cursor: pointer',
   ]);
   const rules = (sel) => [...css.matchAll(new RegExp(`(?:^|[}/])\\s*${sel}\\s*\\{([^}]*)\\}`, 'g'))].map((m) => norm(m[1]));
-  assert.deepEqual(rules('\\.sin-skip:focus'), ['top: var(--space-2, 8px);']);
+  assert.deepEqual(rules('\\.sin-skip:focus'), ['top: var(--space-2, 8px); transform: none;']);
   assert.deepEqual(rules('\\.sin-skip:focus-visible'), ['outline: 2px solid var(--accent, #a3e635); outline-offset: 2px;']);
   assert.deepEqual(rules('main\\[tabindex="-1"\\]:focus'), ['outline: none;']);
   assert.ok(css.indexOf('.sin-skip') < css.indexOf('.sin-bar {'), 'near the top, before the bar rules');

@@ -315,10 +315,13 @@ test('"Open the full song" with the demo opening or open leaves it so: no new hi
       await dom.act(() => { dom.window.history.back(); });
       await settle();
       assert.equal(q(dom, 'demo-layer'), null);
-      // With no demo open it puts the visitor on "Play the demo", as "Try the demo" does.
-      dom.document.activeElement.blur();
+      // With no demo open it OPENS the demo player from that one tap (29C phone test 2: it used to
+      // only scroll to the card, where "Play the demo" was one more tap).
       await link();
-      assert.ok(dom.document.activeElement === q(dom, 'home-demo-play'));
+      assert.ok(q(dom, 'home-demo-play').disabled, 'the player is opening');
+      answer({ ok: true, status: 200, json: async () => ({ demos: [{ id: 'demo-1', slug: 'lucky-ticket' }] }) });
+      for (let i = 0; i < 40 && !q(dom, 'demo-layer'); i++) await settle();
+      assert.ok(q(dom, 'demo-layer'), 'open, with no second tap');
     } finally { globalThis.fetch = prev; await dom.unmountAll(); }
   });
 });

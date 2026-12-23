@@ -103,7 +103,7 @@ export function HomeDemo({ chordsShown = true }: { chordsShown?: boolean } = {})
 
   const busy = state.kind === 'opening';
   return (
-    <section className="hero-demo" id="demo" aria-labelledby="demo-h" data-testid="home-demo">
+    <section className="hero-demo" id="demo" aria-labelledby="demo-h" data-testid="home-demo" data-demo-state={state.kind}>
       <p className="demo-kicker">{DEMO_KICKER}</p>
       <h2 id="demo-h" className="demo-title" data-testid="home-demo-title">
         {chosen.title}

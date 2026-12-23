@@ -11,6 +11,7 @@
 //   * nothing sticks out sideways.
 // And with the "What do you play?" card up, at 320x568, 360x800 and 390x844: the card covers no part
 // button and no transport control, and every one of its own buttons can be reached.
+// The transport while slowed, looping and with a changed mix: every word whole and in its own box.
 // A phone on its side (844x390) keeps the normal layout: at 130 % every section chip can be tapped.
 // At 100 % the large-text layout is off. It FAILS (does not skip) when Chromium is missing.
 // LARGE_SHOTS=<dir> also saves a screenshot of each state.
@@ -73,8 +74,9 @@ after(() => browser?.close());
 
 const settle = (page) => page.evaluate(() => new Promise((r) => { let n = 6; const f = () => (n-- ? requestAnimationFrame(f) : r()); f(); }));
 
-async function open([width, height], percent, snap = SNAP) {
+async function open([width, height], percent, snap = SNAP, stored = {}) {
   const ctx = await browser.newContext({ viewport: { width, height }, isMobile: true, hasTouch: true });
+  await ctx.addInitScript((kv) => { for (const [k, v] of Object.entries(kv)) localStorage.setItem(k, v); }, stored);
   const page = await ctx.newPage();
   page.setDefaultTimeout(8000);
   const errors = [];
@@ -98,7 +100,7 @@ async function open([width, height], percent, snap = SNAP) {
     return route.fulfill({ status: 404, body: 'not found' });
   });
   await page.goto('http://gate.test/?set=demo');
-  await page.waitForSelector(snap === SNAP ? '[data-testid="now-shape"]' : '[data-testid="start-card"]');
+  await page.waitForSelector(snap.positionSec > 0 ? '[data-testid="now-shape"]' : '[data-testid="start-card"]');
   await page.waitForSelector('[data-testid="set-next"]');
   await settle(page);
   return { ctx, page, errors };
@@ -223,6 +225,60 @@ for (const vp of [[320, 568], [360, 800], [390, 844]]) {
     }
   });
 }
+
+/** The transport's words that leave their own box, lie over other words, or are cut. */
+const transportFaults = () => {
+  const out = [];
+  const box = (id) => document.querySelector(`[data-testid="${id}"]`);
+  const loop = box('transport-loop-text');
+  if (loop.scrollWidth > loop.clientWidth) out.push('the line over the seek bar is cut');
+  const words = [];
+  const walker = document.createTreeWalker(box('transport'), NodeFilter.SHOW_TEXT);
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    if (!n.data.trim() || getComputedStyle(n.parentElement).clip !== 'auto') continue;
+    const range = document.createRange();
+    range.selectNodeContents(n);
+    const r = range.getBoundingClientRect();
+    const own = n.parentElement.closest('button, [data-testid="transport-speed"]')?.getBoundingClientRect();
+    if (own && (r.left < own.left || r.right > own.right || r.top < own.top || r.bottom > own.bottom)) out.push(`outside its box: ${n.data}`);
+    if (r.left < 0 || r.right > innerWidth) out.push(`off the side: ${n.data}`);
+    words.push([n.data, r]);
+  }
+  const controls = [...box('transport').querySelectorAll('button')].map((b) => [b.dataset.testid, b.getBoundingClientRect()]);
+  for (const list of [words, controls])
+    for (const [i, [a, p]] of list.entries())
+      for (const [b, q] of list.slice(i + 1)) if (p.left < q.right - 1 && q.left < p.right - 1 && p.top < q.bottom - 1 && q.top < p.bottom - 1) out.push(`${a} lies over ${b}`);
+  for (const [a, p] of controls) if (p.left < 0 || p.right > innerWidth) out.push(`off the side: ${a}`);
+  return out;
+};
+
+for (const vp of [[320, 568], [360, 800], [390, 844]])
+  test(`${vp.join('x')}, text at 200 %, slowed, looping, a changed mix: every word of the transport is whole`, async () => {
+    const { ctx, page } = await open(vp, 200, { ...SNAP, status: 'ready', playbackRate: 0.75, loop: SECTIONS[1] }, { 'sl.play.part.v1': 'guitar' });
+    try {
+      if (SHOTS) await page.screenshot({ path: `${SHOTS}/large-${vp.join('x')}-transport.png` });
+      assert.match(await page.textContent('[data-testid="transport-loop-text"]'), /^Play mutes guitar · Looping /);
+      assert.match(await page.textContent('[data-testid="transport-mix"]'), /muted/);
+      assert.deepEqual(await page.evaluate(transportFaults), []);
+    } finally {
+      await ctx.close();
+    }
+  });
+
+test('360x800, text at 100 %, looping: "Play mutes guitar" is not cut', async () => {
+  const { ctx, page } = await open([360, 800], 100, { ...SNAP, status: 'ready', loop: { ...SECTIONS[1], endSec: SECTIONS[2].endSec } }, { 'sl.play.part.v1': 'guitar' });
+  try {
+    const inside = await page.$eval('[data-testid="transport-loop-text"]', (e) => {
+      const range = document.createRange();
+      range.setStart(e.firstChild, 0);
+      range.setEnd(e.firstChild, 'Play mutes guitar'.length);
+      return range.toString() === 'Play mutes guitar' && range.getBoundingClientRect().right <= e.getBoundingClientRect().right;
+    });
+    assert.ok(inside);
+  } finally {
+    await ctx.close();
+  }
+});
 
 for (const percent of [130, 200])
   test(`844x390, text at ${percent} %: the normal layout, and every section chip can be tapped`, async () => {

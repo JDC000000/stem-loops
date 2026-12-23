@@ -901,12 +901,12 @@ test('audio: one song in the member’s own account, charged once; then the set 
   assert.notEqual(r.body.id, x.j);
   assert.deepEqual(await counts(x.b), { jobs: 1, debits: 1, used: 1 });
   let it = (await detail(x.b, x.id)).items[0];
-  assert.deepEqual([it.state, it.job_id, it.chart], ['processing', r.body.id, undefined]);
+  assert.deepEqual([it.state, it.job_id, it.chart], ['processing', r.body.id, true], 'the chords stay readable while it is made');
   const again = await make(x.b, x.id, x.item);
   assert.deepEqual([again.status, again.body], [200, { id: r.body.id }]);
   await pool.query(`UPDATE jobs SET status = 'done' WHERE id = $1`, [r.body.id]);
   it = (await detail(x.b, x.id)).items[0];
-  assert.deepEqual([it.state, it.job_id], ['ready', r.body.id]);
+  assert.deepEqual([it.state, it.job_id, it.chart], ['ready', r.body.id, undefined]);
   assert.equal((await make(x.b, x.id, x.item)).body.id, r.body.id);
   assert.deepEqual(await counts(x.b), { jobs: 1, debits: 1, used: 1 }, 'nothing more was spent');
 });

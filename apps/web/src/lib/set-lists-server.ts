@@ -214,7 +214,7 @@ export async function getSetList(ownerId: string, listId: string, q: Client = db
   const items = await q.query<ItemRow & { shared?: boolean }>(
     `SELECT s.item_id::text AS item_id, s.position, s.source, s.title,
             r.id AS live_id, r.status AS live_status, r.title AS live_title,
-            (r.id IS NULL AND s.shared_job_id IS NOT NULL AND EXISTS (
+            (r.status IS DISTINCT FROM 'done' AND s.shared_job_id IS NOT NULL AND EXISTS (
               SELECT 1 FROM jobs WHERE jobs.id = s.shared_job_id AND ${CHART_JOB_SQL})) AS chart,
             s.shared_job_id IS NOT NULL AS shared
        FROM public.set_list_songs s

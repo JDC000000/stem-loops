@@ -16,6 +16,7 @@
 // Songs the owner added since (list.new_from_owner) are offered in a card above the list: "Add 2 songs"
 // puts them at the end, "Not now" holds the card back until the owner adds another.
 import { useEffect, useRef, useState } from 'react';
+import { DEMO_PLAY_NOTE, isDemoSetSongTitle } from '@/lib/demo-sets';
 import { catchUpApi, itemAudioApi, itemChordsApi, NO_LINK, NO_LINK_MSG, type CatchUpResponse, type MakeAudioResponse } from '@/lib/set-share-join';
 import { playHref, readSongParam, type SetListDetail } from '@/lib/set-lists';
 import type { Part } from '@/lib/play/presets';
@@ -76,6 +77,9 @@ const replacePage = (href: string) => window.location.replace(href);
 const cameBack = (): boolean =>
   (globalThis.performance?.getEntriesByType?.('navigation')[0] as PerformanceNavigationTiming | undefined)?.type === 'back_forward';
 
+/** Its own audio is on its way and its chart can be read meanwhile: a tap reads, it does not wait. */
+const readsWhileMaking = (song: SetSong): boolean => songStatus(song).kind === 'getting-ready' && song.chart === true;
+
 /** Why a song with no audio can't get any here, or null when Play along can make it. */
 function cannotPlay(song: SetSong): string | null {
   if (song.job_id) return null;
@@ -134,7 +138,7 @@ export function BandmateSet({ list, part, go = navigate, swap = replacePage, onE
   useEffect(() => {
     if (arrived.current) return;
     arrived.current = true;
-    if (byAddress && song?.job_id && !cameBack()) swap(playHref(song.job_id, list.id));
+    if (byAddress && song?.job_id && !readsWhileMaking(song) && !cameBack()) swap(playHref(song.job_id, list.id));
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once, for the address the page came with
   }, []);
   // Back from the player (bfcache): the button is live again.
@@ -188,7 +192,7 @@ export function BandmateSet({ list, part, go = navigate, swap = replacePage, onE
   };
   const open = (s: SetSong) => {
     const st = songStatus(s);
-    if ((st.kind === 'ready' || st.kind === 'getting-ready') && s.job_id) return go(playHref(s.job_id, list.id));
+    if ((st.kind === 'ready' || (st.kind === 'getting-ready' && !readsWhileMaking(s))) && s.job_id) return go(playHref(s.job_id, list.id));
     // A kept job counts only until the list knows the song's job: from then on the server's status
     // decides (a job that failed or expired opens the chart, not a dead player).
     const already = made.current.get(s.item_id);
@@ -281,7 +285,7 @@ export function BandmateSet({ list, part, go = navigate, swap = replacePage, onE
         </h1>
         {/* After the heading, which takes focus: a screen reader going on from there reads this row too. */}
         <SetNextRow list={list} at={list.items.indexOf(song)} />
-        {st.kind === 'chords' ? (
+        {st.kind === 'chords' || readsWhileMaking(song) ? (
           <SharedChart token="" itemId={song.item_id} api={itemChordsApi(list.id, song.item_id)} goneText={CHART_GONE} />
         ) : playable || song.source === 'demo' ? null : (
           <p className={setStyles.status} data-testid="bandmate-no-chart">
@@ -311,8 +315,10 @@ export function BandmateSet({ list, part, go = navigate, swap = replacePage, onE
               <p className={setStyles.error} role="alert" data-testid="bandmate-error">
                 {error}
               </p>
-            ) : playable ? null : (
-              <p className={styles.note}>{CHART_PLAY_NOTE}</p>
+            ) : playable ? (
+              readsWhileMaking(song) && <p className={styles.note}>{gettingReadyLine(song)}</p>
+            ) : (
+              <p className={styles.note}>{isDemoSetSongTitle(song.title) ? DEMO_PLAY_NOTE : CHART_PLAY_NOTE}</p>
             )}
           </div>
         )}

@@ -423,6 +423,8 @@ export interface PlayerProps {
   readonly loops?: readonly SectionLoopRow[] | null;
   /** The job's `song_parts` (lib/song-parts.ts). When valid they are the sections, not `loops`. */
   readonly songParts?: unknown;
+  /** The owner's saved part names (`part_fixes` of GET /api/jobs/:id); not a list = names stay on this device. */
+  readonly partFixes?: unknown;
   /**
    * False until the job reaches `done`. The stems route 404s for a job that is
    * not complete, so nothing is fetched before then.
@@ -482,6 +484,7 @@ export default function Player({
   jobId,
   loops,
   songParts,
+  partFixes,
   enabled = true,
   title,
   bpm,
@@ -837,6 +840,7 @@ export default function Player({
       phase={phase}
       snapshot={snapshot}
       sections={sections}
+      partFixes={partFixes}
       beatGrid={beatGrid}
       lightAudio={lightAudio}
       chordLatencySec={chordLatencySec}
@@ -871,6 +875,8 @@ export interface PlayerViewProps {
   readonly phase: Phase;
   readonly snapshot: EngineSnapshot;
   readonly sections: readonly LoopRegion[];
+  /** See PlayerProps.partFixes. */
+  readonly partFixes?: unknown;
   /** The job's beat grid, for the phone chord view's bars. */
   readonly beatGrid?: BeatGrid | null;
   /** True on the phone / low-memory path: LIGHT_AUDIO_NOTE in Song info (no notice bar, design audit #4). */

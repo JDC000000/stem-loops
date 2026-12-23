@@ -83,7 +83,7 @@ async function bundle() {
   return { js: js.text, css: css?.text ?? '' };
 }
 
-async function open(browser, built, [width, height], stored = {}, phone = width < 1000) {
+async function open(browser, built, [width, height], stored = {}, phone = width < 1000, search = '') {
   const ctx = await browser.newContext({ viewport: { width, height }, isMobile: phone, hasTouch: phone });
   await ctx.addInitScript((kv) => { for (const [k, v] of Object.entries(kv)) if (localStorage.getItem(k) === null) localStorage.setItem(k, v); }, stored);
   const page = await ctx.newPage();
@@ -106,6 +106,10 @@ async function open(browser, built, [width, height], stored = {}, phone = width 
       const m = /song-([^/]+)/.exec(decodeURIComponent(u.pathname));
       return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ signed_url: `/signed.json?l=${m ? m[1] : ''}`, expires_in_sec: 60 }) });
     }
+    if (u.pathname === '/api/set-lists/demo') {
+      const item = (job_id, i) => ({ item_id: `i${i}`, position: i, source: 'demo', title: `Song ${i}`, state: 'ready', job_id });
+      return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ list: { id: 'demo', name: 'Friday gig', is_demo: true, items: [item('shape-gate', 0), item('next-job', 1)] } }) });
+    }
     if (u.pathname === '/signed.json') {
       const l = u.searchParams.get('l');
       const body = l ? { ...CHORDS, segments: CHORDS.segments.map((s) => ({ ...s, label: l })) } : CHORDS;
@@ -113,7 +117,7 @@ async function open(browser, built, [width, height], stored = {}, phone = width 
     }
     return route.fulfill({ status: 404, body: 'not found' });
   });
-  await page.goto('http://gate.test/');
+  await page.goto(`http://gate.test/${search}`);
   const show = async (phase, snap, over) => {
     await page.evaluate(([p, s, o]) => window.__show(p, s, o), [phase, snap, over]);
     await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(r)))));
@@ -162,6 +166,24 @@ async function check(page, tag) {
 
 let browser;
 let built;
+// The panel sits at the top right on a small desktop window, which is where "Next song" is.
+for (const vp of [[1024, 500], [1024, 768], [1200, 680], [1280, 800]])
+  test(`${vp.join('x')}, opened from a set list: "Next song" stays reachable while the sheet is open`, async () => {
+    const { ctx, page, errors } = await open(browser, built, vp, {}, false, '?set=demo');
+    try {
+      await page.waitForSelector('[data-testid="set-next"]');
+      await page.click('[data-testid="now-shape"]');
+      if (vp[1] > 500) await check(page, `${vp.join('x')}-set`); // 1024x500 with this row is 38px too tall, sheet or not: the player scrolls
+      const hit = await page.$eval('[data-testid="set-next"]', (e) => {
+        const r = e.getBoundingClientRect();
+        return [[r.left + 2, r.top + r.height / 2], [r.left + r.width / 2, r.top + r.height / 2], [r.left + r.width / 2, r.bottom - 2]].map(([x, y]) => e.contains(document.elementFromPoint(x, y)));
+      });
+      assert.deepEqual(hit, [true, true, true], 'the sheet covers "Next song"');
+      assert.deepEqual(errors, []);
+    } finally {
+      await ctx.close();
+    }
+  });
 // A real press moves the focus, which jsdom does not do: Space must still be Play and Pause.
 for (const [w, h] of [[1280, 800], [999, 800]])
   test(`${w}x${h}, a mouse: Space plays and pauses after any click on a chord`, async () => {

@@ -765,7 +765,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
 
       {list.items.length === 0 ? (
         <p className={styles.status} data-testid="set-empty">
-          No songs yet. Open a song and choose ⋯ then “Add to set list…”.
+          No songs yet. Open a song from your <a href="/history" style={{ color: 'inherit' }}>song library</a> and choose ⋯ then “Add to set list…”.
         </p>
       ) : (
         <ol
@@ -923,9 +923,14 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
 
       <Sheet open={rename} onClose={() => setRename(false)} labelledBy="rename-set-title" returnFocus={() => renameButton.current} testId="set-rename-sheet">
         <form className={styles.sheetBody} onSubmit={doRename}>
-          <h2 id="rename-set-title" className={styles.sheetTitle}>
-            Rename set list
-          </h2>
+          <div className={styles.sheetHead}>
+            <h2 id="rename-set-title" className={styles.sheetTitle}>
+              Rename set list
+            </h2>
+            <button type="button" className={styles.secondary} onClick={() => setRename(false)}>
+              Cancel
+            </button>
+          </div>
           <label className={styles.label} htmlFor="rename-set-name">
             Name
           </label>

@@ -113,7 +113,7 @@ function makeRig({ missing = [] } = {}) {
 async function scene(opts, body) {
   await withDom(async (dom) => {
     const rig = makeRig(opts);
-    globalThis.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
+    globalThis.matchMedia = (query) => ({ matches: opts?.desktop === true && query.startsWith('(min-width: 1024px)'), addEventListener() {}, removeEventListener() {} });
     globalThis.__startRig = rig;
     globalThis.AudioContext = SilentCtx;
     for (const k of [COUNT_IN_KEY, PART_STORAGE_KEY]) globalThis.localStorage.removeItem(k);
@@ -323,6 +323,129 @@ test('second visit: one button for the remembered part; "Change instrument" asks
     await t.tap('start-part-vocals');
     assert.deepEqual(t.muted(), ['vocals']);
     assert.equal(globalThis.localStorage.getItem(PART_STORAGE_KEY), 'vocals');
+  });
+});
+
+test('the first Play mutes the remembered part and says so before the press; later Plays leave the mix alone', async () => {
+  await scene({ part: 'guitar' }, async (t) => {
+    await t.finish();
+    assert.equal(t.q('transport-play').getAttribute('aria-label'), 'Play without guitar');
+    assert.equal(t.q('transport-loop-text').textContent, 'Play mutes guitar');
+    await t.tap('transport-play');
+    assert.deepEqual(t.muted(), ['guitar']);
+    assert.equal(t.beat(), null, 'the count-in switch is off');
+    assert.equal(t.status(), 'playing');
+    await t.dom.act(() => { t.rig.engine.pause(); t.rig.engine.setMute('guitar', false); });
+    assert.equal(t.q('transport-play').getAttribute('aria-label'), 'Play');
+    assert.equal(t.q('transport-loop-text').textContent, '');
+    await t.tap('transport-play');
+    assert.deepEqual(t.muted(), [], 'the part was put back: Play does not mute it again');
+  });
+  // The switch on: one bar, as for every Play. Card closed first: still the first Play of this song.
+  await scene({ part: 'drums', countIn: true }, async (t) => {
+    await t.finish();
+    await t.tap('start-close');
+    await t.tap('transport-play');
+    assert.deepEqual(t.muted(), ['drums']);
+    assert.equal(t.beat(), '4');
+  });
+  // From the middle of the song: muted, and no count with the switch off.
+  await scene({ part: 'drums' }, async (t) => {
+    await t.finish();
+    await t.dom.act(() => t.rig.engine.seek(60));
+    await t.tap('transport-play');
+    assert.deepEqual(t.muted(), ['drums']);
+    assert.equal(t.beat(), null);
+    assert.equal(t.status(), 'playing');
+  });
+});
+
+test('the first Play leaves the mix alone: nothing remembered, or a part this song lacks', async () => {
+  for (const o of [{}, { part: 'keys', missing: ['keys'] }])
+    await scene(o, async (t) => {
+      await t.finish();
+      assert.equal(t.q('transport-play').getAttribute('aria-label'), 'Play');
+      await t.tap('transport-play');
+      assert.deepEqual(t.muted(), []);
+      assert.equal(t.status(), 'playing');
+    });
+});
+
+test('the first Play leaves a mix the player touched alone, also when every part is on again', async () => {
+  const press = (t, sel) => t.dom.act(() => t.dom.find(sel).click());
+  const pill = '[data-testid="part-pills"] [data-stem="guitar"]';
+  // [what the player does, before Play; screen]
+  for (const [what, desktop, go] of [
+    ['pill: quieter, muted, back to full', false, async (t) => { for (let i = 0; i < 3; i += 1) await press(t, pill); }],
+    ['pill, then Reset in the Mix sheet', false, async (t) => {
+      await press(t, pill);
+      await t.tap('transport-mix');
+      await t.tap('mix-reset');
+      await t.dom.act(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+    }],
+    ['mute twice', true, async (t) => { for (let i = 0; i < 2; i += 1) await press(t, '[aria-label="Mute Guitar"]'); }],
+    ['solo twice', true, async (t) => { for (let i = 0; i < 2; i += 1) await press(t, '[aria-label="Solo Bass"]'); }],
+    ['volume down and up again', true, async (t) => {
+      const fader = t.dom.find('[aria-label="Guitar level"]');
+      for (const v of ['40', '100']) {
+        await t.dom.act(() => {
+          Object.getOwnPropertyDescriptor(Object.getPrototypeOf(fader), 'value').set.call(fader, v);
+          fader.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+        await t.dom.nextFrame(); // the Mixer sends a drag on the next animation frame
+      }
+    }],
+    ['"Full song" while every part is on', true, (t) => press(t, '[data-preset="full"]')],
+  ])
+    await scene({ part: 'guitar', desktop }, async (t) => {
+      await t.finish();
+      await go(t);
+      assert.deepEqual(t.muted(), [], `${what}: every part is on`);
+      assert.equal(t.q('transport-play').getAttribute('aria-label'), 'Play', what);
+      await t.tap('transport-play');
+      assert.deepEqual(t.muted(), [], what);
+      assert.equal(t.status(), 'playing', what);
+    });
+});
+
+test('the first Play leaves a mix from earlier in this tab alone', async () => {
+  await scene({ part: 'guitar' }, async (t) => {
+    const mod = await import(graph.url('components/play/Mixer.tsx'));
+    globalThis.sessionStorage.setItem(mod.mixerMemoryKey('job-a'), JSON.stringify({ drums: { gain: 1, muted: true, soloed: false } }));
+    await t.finish();
+    await t.tap('transport-play');
+    assert.deepEqual(t.muted(), ['drums']);
+  });
+});
+
+test('Play in the open Mix sheet plays the mix it shows', async () => {
+  await scene({ part: 'guitar' }, async (t) => {
+    await t.finish();
+    await t.tap('transport-mix');
+    await t.dom.act(() => t.dom.find('[data-testid="mix-sheet"] button[aria-label="Play"]').click());
+    assert.equal(t.status(), 'playing');
+    assert.deepEqual(t.muted(), []);
+  });
+});
+
+test('"Play the whole song" tapped while loading holds for the green Play too; the next song starts fresh', async () => {
+  await scene({ part: 'guitar' }, async (t) => {
+    await t.progress();
+    await t.tap('start-whole');
+    try {
+      setHidden(true);
+      await t.finish();
+    } finally {
+      delete document.hidden;
+    }
+    assert.equal(t.status(), 'ready', 'nobody was looking, so it waits');
+    await t.tap('transport-play');
+    assert.equal(t.status(), 'playing');
+    assert.deepEqual(t.muted(), []);
+    await t.song('job-b');
+    await t.finish();
+    await t.tap('transport-play');
+    assert.deepEqual(t.muted(), ['guitar']);
   });
 });
 

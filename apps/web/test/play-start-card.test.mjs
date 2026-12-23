@@ -785,6 +785,12 @@ test('Escape closes the card like its X, after an open menu or sheet has had the
     await esc(t, document.body);
     assert.equal(t.q('info-sheet'), null);
     assert.equal(t.q('mix-sheet-backdrop').hidden, false, 'the Mix sheet stays');
+    // The menu over the Mix sheet, with focus moved into the sheet by Tab: the menu only.
+    await t.tap('player-more');
+    await t.dom.act(() => t.q('mix-reset').focus());
+    await esc(t);
+    assert.equal(t.q('player-more').getAttribute('aria-expanded'), 'false');
+    assert.equal(t.q('mix-sheet-backdrop').hidden, false, 'the Mix sheet stays under the menu');
     await esc(t, document.body);
     assert.equal(t.q('mix-sheet-backdrop').hidden, true);
   });

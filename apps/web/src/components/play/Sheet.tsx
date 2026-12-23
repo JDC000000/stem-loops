@@ -120,6 +120,7 @@ export function Sheet({ open, onClose, labelledBy, children, keepMounted = false
   if (!open && !keepMounted) return null;
 
   const onKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (e.defaultPrevented) return; // the open ⋯ menu used it
     if (e.key === 'Escape') {
       e.stopPropagation();
       e.preventDefault();

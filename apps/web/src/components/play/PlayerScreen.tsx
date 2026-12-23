@@ -768,9 +768,9 @@ export function PlayerScreen(props: ScreenProps) {
       if (!menuRef.current?.contains(e.target as Node) && e.target !== menuButton.current) setMenuOpen(false);
     };
     // Escape closes the menu wherever focus is, before anything under it (the start card, the
-    // non-modal Mix sheet): heard on the way down, and marked as used.
+    // non-modal Mix sheet) but after a modal sheet over it: heard on the way down, and marked as used.
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      if (e.key !== 'Escape' || e.defaultPrevented || doc.querySelector('[aria-modal="true"]')) return;
       e.preventDefault();
       setMenuOpen(false);
       menuButton.current?.focus();

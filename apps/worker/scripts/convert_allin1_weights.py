@@ -15,7 +15,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
-UNUSED = ("beat_classifier.", "downbeat_classifier.")
+UNUSED = ("beat_classifier.",)
 
 
 def main() -> None:

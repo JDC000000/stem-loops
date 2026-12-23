@@ -1,8 +1,10 @@
 """The song's parts as the player stores them: named, scored and starting on a bar line.
 
-``song_parts`` returns the ``song_parts`` list for the ``extracting`` / ``completed`` job event
-(read by apps/web/src/lib/song-parts.ts), or None when the feature is off, the weights are not
-in the image, or anything goes wrong. It never raises: a song without part names still plays.
+``listen`` runs the model once, before the loops are laid out, because it also hears where beat 1
+is (downbeat.py). ``song_parts`` then returns the ``song_parts`` list for the ``extracting`` /
+``completed`` job event (read by apps/web/src/lib/song-parts.ts). Both return None when the
+feature is off, the weights are not in the image, or anything goes wrong. They never raise: a
+song without part names still plays.
 
 Off unless ``SONG_PARTS=1``.
 """
@@ -12,7 +14,7 @@ from __future__ import annotations
 import os
 import time
 from collections.abc import Iterable, Mapping
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import librosa
@@ -39,6 +41,16 @@ SHOWN_AS = {
     "break": "breakdown",
     "outro": "outro",
 }
+
+
+@dataclass(frozen=True)
+class Heard:
+    """What the model heard in one song. Holds no audio: it lives while the loops are made."""
+
+    parts: list[model.Part]
+    downbeats: np.ndarray  # per frame, 0..1 (model.FPS frames a second)
+    power: Mapping[str, np.ndarray]  # stem_check.window_power of every stem
+    seconds: float
 
 
 def enabled() -> bool:
@@ -123,9 +135,8 @@ def to_payload(parts: list[model.Part], bars: np.ndarray) -> list[dict]:
     return out
 
 
-def check_names(payload: list[dict], stems: Mapping[str, np.ndarray]) -> list[dict]:
-    """The same parts, each name checked against the stems (see stem_check.py)."""
-    power = window_power(stems, model.SAMPLE_RATE)
+def check_names(payload: list[dict], power: Mapping[str, np.ndarray]) -> list[dict]:
+    """The same parts, each name checked against the stems' ``window_power`` (stem_check.py)."""
     out = []
     for part in payload:
         sound = part_sound(power, part["start_sec"], part["end_sec"])
@@ -143,10 +154,8 @@ def _load_stems(stem_paths: Mapping[str, str]) -> dict[str, np.ndarray]:
     }
 
 
-def song_parts(
-    job_id: str, stem_paths: Mapping[str, str], loops: Iterable[Mapping], bpm: float | None
-) -> list[dict] | None:
-    """The parts of one song, or None (see the module docstring). Never raises."""
+def listen(job_id: str, stem_paths: Mapping[str, str]) -> Heard | None:
+    """Run the model on one song, or None (see the module docstring). Never raises."""
     if not enabled():
         return None
     began = time.monotonic()
@@ -156,17 +165,31 @@ def song_parts(
             log_structured("WARN", "song_parts_no_weights", job_id=job_id)
             return None
         stems = _load_stems(stem_paths)
-        found = trim_edges(model.detect_parts(stems, folds), stems)
-        payload = to_payload(found, bar_lines(loops, bpm, found[-1].end_sec))
-        payload = check_names(payload, stems)
+        found, downbeats = model.listen(stems, folds)
+        return Heard(
+            parts=trim_edges(found, stems),
+            downbeats=downbeats,
+            power=window_power(stems, model.SAMPLE_RATE),
+            seconds=round(time.monotonic() - began, 1),
+        )
+    except Exception as exc:  # noqa: BLE001 — part names are optional; the song must finish
+        log_structured("WARN", "song_parts_failed", job_id=job_id, error=str(exc)[:200])
+        return None
+
+
+def song_parts(
+    job_id: str, heard: Heard | None, loops: Iterable[Mapping], bpm: float | None
+) -> list[dict] | None:
+    """The parts of one song on its bar lines, or None. Never raises."""
+    if heard is None:
+        return None
+    try:
+        bars = bar_lines(loops, bpm, heard.parts[-1].end_sec)
+        payload = check_names(to_payload(heard.parts, bars), heard.power)
     except Exception as exc:  # noqa: BLE001 — part names are optional; the song must finish
         log_structured("WARN", "song_parts_failed", job_id=job_id, error=str(exc)[:200])
         return None
     log_structured(
-        "INFO",
-        "song_parts_done",
-        job_id=job_id,
-        parts=len(payload),
-        seconds=round(time.monotonic() - began, 1),
+        "INFO", "song_parts_done", job_id=job_id, parts=len(payload), seconds=heard.seconds
     )
     return payload or None

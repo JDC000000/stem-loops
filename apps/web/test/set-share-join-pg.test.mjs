@@ -72,7 +72,8 @@ if (!skip) {
       'next/navigation': 'export const notFound = () => { throw new Error("404"); };',
       '@sentry/nextjs': 'export const captureException = (e) => { globalThis.__joinErrors.push(e); }; export const captureMessage = () => {};',
       'next/server': `export class NextResponse { constructor(body, init = {}) { this.status = init.status ?? 200; this.body = body; this.headers = new Headers(init.headers ?? {}); } static json(body, init = {}) { return { status: init.status ?? 200, body, headers: new Headers(init.headers ?? {}) }; } }
-        export class NextRequest {}`,
+        export class NextRequest {}
+        export const after = () => {};`, // lib/emails/lifecycle.ts (PR 1062) imports after(); never runs here
     },
   });
   m = {};

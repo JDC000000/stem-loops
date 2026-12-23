@@ -62,7 +62,7 @@ import { WEB, dataUrl } from './helpers/billing-harness.mjs';
 import { SAME_ORIGIN_URL, SAME_ORIGIN_IMPORT_RE, sameOriginReq } from './helpers/same-origin.mjs';
 import { INPUT_TRIM_URL, INPUT_TRIM_IMPORT_RE } from './helpers/input-trim.mjs';
 import { wirePureLibs } from './helpers/pure-libs.mjs';
-import { DEMO_RATE_IMPORT_RE, DEMO_RATE_URL, JOB_ACCESS_IMPORT_RE, jobAccessUrl } from './helpers/job-access-stub.mjs';
+import { DEMO_RATE_IMPORT_RE, DEMO_RATE_URL, JOB_ACCESS_IMPORT_RE, jobAccessUrl , LIFECYCLE_IMPORT_RE, LIFECYCLE_URL } from './helpers/job-access-stub.mjs';
 
 const toJs = (file) =>
   ts.transpileModule(readFileSync(join(WEB, file), 'utf8'), {
@@ -226,6 +226,7 @@ async function loadRoutes() {
       .replace(/from ['"]@\/lib\/auth\/supabase['"]/g, `from '${supabaseAuth}'`)
       .replace(/from ['"]@\/lib\/job-access['"]/g, `from '${jobAccess}'`)
       .replace(DEMO_RATE_IMPORT_RE, `from '${DEMO_RATE_URL}'`)
+      .replace(LIFECYCLE_IMPORT_RE, `from '${LIFECYCLE_URL}'`)
       .replace(INPUT_TRIM_IMPORT_RE, `from '${INPUT_TRIM_URL}'`)
       .replace(/from ['"]@aws-sdk\/client-s3['"]/g, `from '${resolveBare('@aws-sdk/client-s3')}'`);
   const load = (file) => import(dataUrl(wirePureLibs(wire(toJs(file)))) + '#' + Math.random());

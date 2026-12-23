@@ -16,7 +16,7 @@ import { WEB, dataUrl } from './helpers/billing-harness.mjs';
 import { INPUT_TRIM_URL, INPUT_TRIM_IMPORT_RE } from './helpers/input-trim.mjs';
 import { inputTrimFromEvents, trimNote, jobTrimNote, autoRetryWaitSec, jobAutoRetryNote, AUTO_RETRY_MAX_WAIT_SEC } from '../src/lib/input-trim.ts';
 import { wirePureLibs } from './helpers/pure-libs.mjs';
-import { DEMO_RATE_IMPORT_RE, DEMO_RATE_URL, JOB_ACCESS_IMPORT_RE, jobAccessUrl } from './helpers/job-access-stub.mjs';
+import { DEMO_RATE_IMPORT_RE, DEMO_RATE_URL, JOB_ACCESS_IMPORT_RE, jobAccessUrl , LIFECYCLE_IMPORT_RE, LIFECYCLE_URL } from './helpers/job-access-stub.mjs';
 
 // ───────────────────────────── the pure helper ─────────────────────────────
 
@@ -120,6 +120,7 @@ async function loadRoute() {
     .replace(/from ['"]@\/lib\/db['"]/g, `from '${dbStub}'`)
     .replace(/from ['"]@\/lib\/job-access['"]/g, `from '${dataUrl('export const mayReadJob = async () => true; export const mayActOnJob = async () => true;')}'`)
     .replace(DEMO_RATE_IMPORT_RE, `from '${DEMO_RATE_URL}'`)
+    .replace(LIFECYCLE_IMPORT_RE, `from '${LIFECYCLE_URL}'`)
     .replace(INPUT_TRIM_IMPORT_RE, `from '${INPUT_TRIM_URL}'`)
     .replace(/from ['"]@\/lib\/retention['"]/g, `from '${dataUrl("export const presignTtlSec = () => 900; export const JOB_RETAINED_UNTIL_SQL = 'expires_at';")}'`)
     .replace(/from ['"]@\/lib\/r2['"]/g, `from '${dataUrl("export const mintSignedUrl = async (k) => 'https://signed/' + k;")}'`)

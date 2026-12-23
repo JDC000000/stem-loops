@@ -121,7 +121,7 @@ const price = priceCad;
  * or Studio"). Only the section is hidden: the packs, their checkout and every credit rule stay as
  * they are. PRICING_CREDIT_PACKS=on shows it again. Read per request, like the checkout switch.
  */
-export function creditPacksShown(env: Record<string, string | undefined> = process.env): boolean {
+function creditPacksShown(env: Record<string, string | undefined> = process.env): boolean {
   return env.PRICING_CREDIT_PACKS === 'on';
 }
 

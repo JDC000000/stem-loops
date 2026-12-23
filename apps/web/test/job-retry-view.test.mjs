@@ -296,6 +296,8 @@ test('options: what each account is offered, in order, with one primary, and wha
     ['Free, songs left', { upload: 'plan' }, [[UP, '/#tool', true], ANOTHER(false)], 'An upload counts as 1 of your monthly songs.'],
     ['Free, songs left, credits held', { upload: 'plan', credits: 2 }, [[UP, '/#tool', true], ANOTHER(false)], 'An upload counts as 1 of your monthly songs.'],
     ['Free, 1 credit, out of songs, a trial link left', { upload: 'credit', credits: 1 }, [[UP, '/#tool', true], ANOTHER(false)], 'An upload uses your 1 credit.'],
+    ['Free, out of songs, no credits, a trial link left', {}, [ANOTHER(true)], "Your trial songs work for links, not uploads. You've used all your monthly songs."],
+    ['the same, an upload would not help', { upload_helps: false }, [ANOTHER(true)], ''],
     ['Free, 10 credits, out of songs', { upload: 'credit', credits: 10, links: 'used_up' }, [[UP, '/#tool', true], PLANS('See Pro')], "You've used all your songs for this month. An upload uses 1 of your 10 credits. See Pro"],
     ['Pro', { upload: 'plan', paid: true }, [[UP, '/#tool', true], ANOTHER(false)], 'An upload counts as 1 of your monthly songs.'],
     ['Pro, out of songs', { paid: true, links: 'used_up' }, [['Go to your songs', '/history', true]], "You've used all your songs for this month."],
@@ -348,5 +350,6 @@ test('the reset day is in the note, and a bad date is left out', () => {
   assert.equal(copy.songsUsedUpMessage('2027-01-01T12:00:00Z', 'UTC'), "You've used all your songs for this month. You get more on January 1.");
   assert.equal(copy.songsUsedUpMessage('2027-01-01T00:00:00Z', 'America/Vancouver'), "You've used all your songs for this month. You get more on December 31.");
   for (const bad of [null, '', 'soon']) assert.equal(copy.songsUsedUpMessage(bad), "You've used all your songs for this month.");
+  assert.equal(copy.trialLinksOnlyMessage('2027-01-01T12:00:00Z', 'UTC'), "Your trial songs work for links, not uploads. You've used all your monthly songs. You get more on January 1.");
   assert.match(noteOf(withOptions({ links: 'used_up', resets_at: '2027-01-10T12:00:00Z' })), /You get more on January (9|10|11)\./);
 });

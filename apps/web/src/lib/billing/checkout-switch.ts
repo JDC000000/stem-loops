@@ -12,7 +12,7 @@
 // read it on the server.
 //
 // When OFF:
-//   - /pricing still shows every plan and credit pack with its price, but each purchase
+//   - /pricing still shows every plan (and credit pack, when shown) with its price, but each purchase
 //     action is replaced by non-purchasable copy (CHECKOUT_DISABLED_LABEL), with no
 //     BillingButton, no PackBuyButton, no hCaptcha and no "Get <plan>" sign-in link
 //     (lib/pricing-copy.ts planCta -> kind 'unavailable'; app/pricing/page.tsx);

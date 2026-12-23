@@ -304,7 +304,13 @@ export function uploadUsesCreditMessage(credits: number, freeUploadAdded = false
 }
 /** `timeZone` is for tests; the page uses the browser's own, as the Account page does. */
 export function songsUsedUpMessage(resetsAt: string | null, timeZone?: string): string {
-  const head = "You've used all your songs for this month.";
+  return withResetDay("You've used all your songs for this month.", resetsAt, timeZone);
+}
+/** Only trial songs are left: they start a link, so the box offers one, but never an upload. */
+export function trialLinksOnlyMessage(resetsAt: string | null, timeZone?: string): string {
+  return withResetDay("Your trial songs work for links, not uploads. You've used all your monthly songs.", resetsAt, timeZone);
+}
+function withResetDay(head: string, resetsAt: string | null, timeZone?: string): string {
   const t = resetsAt ? new Date(resetsAt) : null;
   if (!t || Number.isNaN(t.getTime())) return head;
   const day = new Intl.DateTimeFormat('en-CA', { timeZone, month: 'long', day: 'numeric' }).format(t);

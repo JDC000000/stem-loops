@@ -45,6 +45,7 @@ import {
   RETRY_TRIAL_USED_FALLBACK_MSG,
   SEE_PRO_LABEL,
   songsUsedUpMessage,
+  trialLinksOnlyMessage,
   startRefusalMessage,
   TRY_ANOTHER_LINK_LABEL,
   UPLOAD_AGAIN_LABEL,
@@ -843,6 +844,8 @@ export function OtherWays({ options: o, eligible, freeUploadAdded }: { options: 
   // Links off and no upload left on Free: say why there is nothing to start.
   const usedUp = o.links === 'used_up' || (!o.paid && o.links === 'off' && o.upload === 'none');
   if (usedUp) notes.push(songsUsedUpMessage(o.resets_at));
+  // The month and credits are gone, yet a link still works: only a live trial does that.
+  else if (o.upload_helps && !o.paid && o.upload === 'none') notes.push(trialLinksOnlyMessage(o.resets_at));
   if (canUpload && o.upload === 'credit') notes.push(uploadUsesCreditMessage(o.credits, freeUploadAdded));
   else if (canUpload) notes.push(freeUploadAdded && !o.paid && o.credits > 0 ? UPLOAD_USES_PLAN_FIRST_MSG : UPLOAD_USES_PLAN_MSG);
   const buy = o.can_buy && !o.paid && usedUp ? SEE_PRO_LABEL : null;

@@ -11,6 +11,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { buildModuleGraph } from './helpers/module-graph.mjs';
 import { withDom } from './helpers/dom.mjs';
 import { maskJobIds, scrubEvent, beforeBreadcrumb } from '../src/lib/sentry-options.ts';
+import { SHARE_MEMBER_LIMIT } from '../src/lib/set-share-join.ts';
 
 const WEB = join(dirname(fileURLToPath(import.meta.url)), '..');
 const React = (await import('react')).default;
@@ -138,6 +139,31 @@ test('a live link shows at once; no share sheet, no Send button; a failed turn-o
       await dom.unmountAll();
     }
   });
+});
+
+test('the share box says how many can join, and when the set is full', async () => {
+  for (const [full, want] of [
+    [undefined, `Up to ${SHARE_MEMBER_LIMIT} bandmates can join and get their own copy.`],
+    [true, `This set is full: ${SHARE_MEMBER_LIMIT} bandmates have joined, so no one else can. People with the link can still open this set. A new link does not make more room.`],
+  ]) {
+    for (const already of [true, false]) {
+      await withDom(async (dom) => {
+        const f = stubFetch((_u, init) => [200, { share: already || init.method === 'POST' ? { path: `/s/${TOKEN}`, full } : null }]);
+        try {
+          await dom.mount(React.createElement(ShareSet, { listId: LIST, name: 'JAMS', hasSongs: true }));
+          await dom.act();
+          if (!already) {
+            await dom.act(() => byShare(dom, 'share').click());
+            await dom.act();
+          }
+          assert.equal(dom.find('[data-testid="set-share-limit"]').textContent, want);
+        } finally {
+          f.restore();
+          await dom.unmountAll();
+        }
+      });
+    }
+  }
 });
 
 test('the share controls are on an account’s own set and never on the Demo set', async () => {

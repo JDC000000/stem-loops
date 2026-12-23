@@ -12,7 +12,11 @@ export const CHORDS_UNAVAILABLE = 'Chords aren’t available for this song right
 export const SHARE_RATE_LIMIT_MSG = 'You’re opening pages too fast. Wait a minute and try again.';
 
 /** The owner's view of a set's live link (null: sharing is off). */
-export type ShareLink = { path: string };
+export type ShareLink = {
+  path: string;
+  /** No one new can join (SHARE_MEMBER_LIMIT). Absent while there is room. Never how many, never who. */
+  full?: true;
+};
 export type ShareResponse = { share: ShareLink | null };
 
 /** One song as a visitor sees it. Never a job id, a link or anything about the owner. */

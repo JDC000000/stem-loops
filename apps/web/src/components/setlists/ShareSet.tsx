@@ -6,6 +6,7 @@
 // share makes a new one.
 import { useEffect, useRef, useState } from 'react';
 import { SHARE_COPY_NOTE, SHARE_NOTE, type ShareResponse } from '@/lib/set-share';
+import { SHARE_FULL_NOTE, SHARE_LIMIT_NOTE } from '@/lib/set-share-join';
 import { fieldStyle } from '@/lib/ui/form-styles';
 import styles from './SetLists.module.css';
 
@@ -24,6 +25,7 @@ export interface ShareSetProps {
 export function ShareSet({ listId, name, hasSongs, copy: isCopy = false, onLink }: ShareSetProps) {
   const api = `/api/set-lists/${encodeURIComponent(listId)}/share`;
   const [url, setUrl] = useState<string | null>(null);
+  const [full, setFull] = useState(false);
   const [busy, setBusy] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [message, setMessage] = useState('');
@@ -54,6 +56,7 @@ export function ShareSet({ listId, name, hasSongs, copy: isCopy = false, onLink 
         const b = res.ok ? ((await res.json()) as ShareResponse) : null;
         if (ac.signal.aborted || taps.current > 0) return;
         setUrl(linkOf(b));
+        setFull(b?.share?.full === true);
         if (b) onLink?.(linkOf(b) !== null);
       } catch {
         /* see above */
@@ -74,6 +77,7 @@ export function ShareSet({ listId, name, hasSongs, copy: isCopy = false, onLink 
         return false;
       }
       setUrl(linkOf(b));
+      setFull(b?.share?.full === true);
       onLink?.(linkOf(b) !== null);
       return true;
     } catch {
@@ -181,6 +185,9 @@ export function ShareSet({ listId, name, hasSongs, copy: isCopy = false, onLink 
         </button>
       ) : null}
       <p className={styles.status}>{isCopy ? SHARE_COPY_NOTE : SHARE_NOTE}</p>
+      <p className={styles.status} data-testid="set-share-limit">
+        {full ? SHARE_FULL_NOTE : SHARE_LIMIT_NOTE}
+      </p>
       <p className={styles.status} role="status" data-testid="set-share-message">
         {message}
       </p>

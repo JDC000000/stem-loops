@@ -335,3 +335,43 @@ test('(DOM) ⟲ calls onRestart (the screen decides where); the loop button togg
     await dom.unmountAll();
   });
 });
+
+test('Space on a button that was clicked is play/pause; on one reached with Tab it presses the button', async () => {
+  const btn = { tagName: 'BUTTON' };
+  assert.equal(T.spaceKeyAction(sp(btn, { byPointer: true }), 'playing', 100), 'pause');
+  assert.equal(T.spaceKeyAction(sp(btn, { byPointer: false }), 'playing', 100), null);
+  for (const t of [{ tagName: 'SELECT' }, { tagName: 'INPUT', type: 'checkbox' }, { tagName: 'INPUT', type: 'text' }, { tagName: 'TEXTAREA' }]) {
+    assert.equal(T.spaceKeyAction(sp(t, { byPointer: true }), 'playing', 100), null, JSON.stringify(t));
+  }
+  await withDom(async (dom) => {
+    const calls = [];
+    const el = (modalAround) =>
+      React.createElement('div', modalAround ? { 'aria-modal': 'true' } : {},
+        React.createElement(T.Transport, { status: 'playing', positionSec: 5, durationSec: 100, onPlay: noop, onPause: () => calls.push('pause'), onSeek: noop, loopState: 'off', onToggleLoop: noop }),
+        React.createElement('div', { 'aria-modal': 'true' }, React.createElement('button', { id: 'in-modal' }, 'Done')));
+    const { window } = dom;
+    const key = (n, type, k) => {
+      const e = new window.KeyboardEvent(type, { key: k, bubbles: true, cancelable: true });
+      n.dispatchEvent(e);
+      return e.defaultPrevented;
+    };
+    const press = (n) => n.dispatchEvent(new window.Event('pointerdown', { bubbles: true }));
+    for (const layer of [false, true]) {
+      calls.length = 0;
+      await dom.mount(el(layer));
+      const loop = dom.find('[data-testid="transport-loop"]');
+      const inModal = dom.find('#in-modal');
+      assert.equal(key(loop, 'keydown', ' '), false, 'nothing pressed yet: the button keeps its Space');
+      press(loop);
+      assert.equal(key(loop, 'keydown', ' '), true);
+      assert.equal(key(loop, 'keyup', ' '), true, 'the keyup is used too, or Firefox clicks');
+      assert.deepEqual(calls, ['pause']);
+      assert.equal(key(inModal, 'keydown', ' '), false, 'a modal over the player keeps Space');
+      assert.equal(key(inModal, 'keyup', ' '), false);
+      key(loop, 'keydown', 'Tab');
+      assert.equal(key(loop, 'keydown', ' '), false, 'after Tab the button keeps its Space');
+      assert.deepEqual(calls, ['pause']);
+      await dom.unmountAll();
+    }
+  });
+});

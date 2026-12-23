@@ -67,8 +67,15 @@ function ShapeView({ chord, instrument, small = false }: { readonly chord: Shape
   );
 }
 
-/** A mouse press leaves the focus where it was, so Space stays Play and Pause. */
-const keepFocus = (e: ReactMouseEvent) => e.preventDefault();
+/** A mouse press leaves the focus where it was, so Space stays Play and Pause. Focus on one of the
+    sheet's own buttons (Close, when the sheet was opened with a key) moves to the sheet itself. */
+const keepFocus = (e: ReactMouseEvent) => {
+  e.preventDefault();
+  const sheet = e.currentTarget.closest<HTMLElement>('[role="dialog"]');
+  if (!sheet?.contains(globalThis.document.activeElement)) return;
+  sheet.tabIndex = -1;
+  sheet.focus();
+};
 
 export interface ChordShapeSheetProps {
   /** The tapped chord; null = closed. */

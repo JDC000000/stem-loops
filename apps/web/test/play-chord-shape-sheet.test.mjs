@@ -310,3 +310,20 @@ test('on a computer the All chords button closes it: its own sheet comes up', ()
     await t.click(t.dom.find('[data-testid="player-body"] [data-opens-sheet]'));
     assert.equal(t.q('shape-sheet'), null);
   }));
+
+test('opened with a key, then a tab clicked with the mouse: the focus leaves Close for the sheet', () =>
+  scene({}, async (t) => {
+    await t.tap('now-shape');
+    assert.equal(document.activeElement, t.q('shape-close'));
+    const down = () => new MouseEvent('mousedown', { bubbles: true, cancelable: true });
+    for (const id of ['shape-tab-piano', 'shape-follow']) {
+      await t.dom.act(() => t.q('shape-close').focus());
+      const e = down();
+      await t.dom.act(() => t.q(id).dispatchEvent(e));
+      assert.equal(e.defaultPrevented, true);
+      assert.equal(document.activeElement, t.q('shape-sheet'), id);
+    }
+    await t.dom.act(() => t.q('player-more').focus());
+    await t.dom.act(() => t.q('shape-tab-guitar').dispatchEvent(down()));
+    assert.equal(document.activeElement, t.q('player-more'), 'focus outside the sheet stays where it was');
+  }));

@@ -2422,6 +2422,34 @@ test('B2: ?set=demo -> "Next song ›" (1 tap) to the next PLAYABLE song, skippi
   );
 });
 
+test('B2: the next song has chords and no audio: the row says so and opens its chords inside the set; a skipped song is still named', async () => {
+  const chart = { ...item(2, 'expired', null), chart: true };
+  for (const [items, text] of [
+    [[item(1, 'ready', 'job-1'), chart], 'Next: Song 2 (chords only)'],
+    [[item(1, 'ready', 'job-1'), item(0, 'expired', null), chart], 'Skipped 1 song that can’t play now. Next: Song 2 (chords only)'],
+  ]) {
+    await withDom(
+      async (dom) => {
+        setMedia(false);
+        const f = stubFetch(() => [200, { list: { id: LIST_ID, name: 'JAMS', is_demo: false, from_share: true, items } }]);
+        try {
+          await dom.mount(React.createElement(Player.PlayerView, viewProps()));
+          await dom.act();
+          await dom.act();
+          const next = dom.find('[data-testid="set-next"]');
+          assert.equal(next.getAttribute('href'), `/sets/${LIST_ID}?song=${chart.item_id}`);
+          assert.equal(next.getAttribute('aria-label'), 'Next song: Song 2 (chords only)');
+          assert.equal(dom.find('[data-testid="set-next-text"]').textContent, text);
+        } finally {
+          f.restore();
+          await dom.unmountAll();
+        }
+      },
+      { url: `http://localhost:3000/jobs/job-1?set=${LIST_ID}` },
+    );
+  }
+});
+
 test('B2: at the last playable song there is no Next (it never runs past the end or wraps)', async () => {
   await withDom(
     async (dom) => {
@@ -2448,6 +2476,7 @@ test('B2: "Next song ›" is a >= 44px pill, neutral (the Play button stays the 
   const btn = css.match(/\n\.nextBtn\s*\{([^}]*)\}/)[1];
   assert.match(btn, /min-height:\s*var\(--touch-min\);/);
   assert.match(btn, /border-radius:\s*22px;/);
+  assert.match(css.match(/\n\.nextText\s*\{([^}]*)\}/)[1], /margin:\s*0;/, 'two lines of text still fit the 44px row');
   assert.doesNotMatch(css, /--accent|#a3e635|chord-now/i);
   const row = css.match(/\n\.nextRow\s*\{([^}]*)\}/)[1];
   assert.match(row, /flex-shrink:\s*0;/, 'the header row never squeezes the stage into a scroll');

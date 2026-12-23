@@ -558,6 +558,28 @@ test('the shared pages, real SQL: owner, earlier joiner (any link), deleted copy
 
 // ── races ──────────────────────────────────────────────────────────────────
 
+test('an earlier joiner is told how many songs their copy does not have, of every kind, and nothing when it has them all', { skip }, async () => {
+  const a = await user();
+  const b = await user();
+  const gone = await job(a, { title: 'my take' });
+  const s = await set(a, 'Friday gig', [await job(a, { url: yt(), title: 'Wonderwall' }), gone, await job(a, { title: 'Demo tune', demo: true })]);
+  const token = await turnOn(a, s.id);
+  const copy = (await joinAs(b, token)).body.set.id;
+  const mine = async () => (await m.joinServer.getSharedViewer(b.user_id, token)).mine;
+  assert.deepEqual(await mine(), { id: copy, own: false }, 'just joined: nothing is missing');
+  await pool.query('DELETE FROM jobs WHERE id = $1', [gone]);
+  assert.deepEqual(await mine(), { id: copy, own: false }, 'an upload whose audio is gone is still in the copy, by its title');
+  as(a);
+  for (const j of [await job(a, { url: yt(), title: 'Wonderwall' }), await job(a, { title: 'Blackbird' }), await job(a, { title: 'Demo two', demo: true })]) {
+    assert.equal((await m.songs.POST(req({ job_id: j }), ctx({ id: s.id }))).status < 300, true);
+  }
+  assert.deepEqual(await mine(), { id: copy, own: false, missing: 3 });
+  as(b);
+  const html = renderToStaticMarkup(await m.setPage.default({ params: Promise.resolve({ token }) }));
+  assert.ok(html.includes('This set has 3 songs your copy does not have.'), 'and the page says it');
+  assert.deepEqual((await m.joinServer.getSharedViewer(a.user_id, token)).mine, { id: s.id, own: true }, 'never for the owner');
+});
+
 test('RACE: two people join at once when 5 are in: one gets the last seat', { skip }, async () => {
   const a = await user();
   const s = await set(a, 'Last seat');

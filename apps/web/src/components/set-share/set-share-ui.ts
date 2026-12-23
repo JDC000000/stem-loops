@@ -19,6 +19,8 @@ export const JOIN_LEAD_SIGNED_IN = 'Get these songs in your account, in the same
 /** Instead of the join: the owner's link to their own set, and an earlier joiner's own copy. */
 export const OPEN_OWN_SET = 'Open your set';
 export const HAVE_COPY = 'You already have your own copy of this set.';
+/** The shared set has songs the copy lacks (added later, or taken out of the copy). Words only: nothing adds them yet. */
+export const missingSongs = (n: number): string => `This set has ${songCount(n)} your copy does not have. Songs added to this set do not go into your copy.`;
 export const OPEN_COPY = 'Open your copy';
 /** SHARE_MEMBER_LIMIT people joined: said before any tap, instead of the join button. */
 export const SET_FULL = 'This set is full, so no one else can join. You can still read its chords here.';

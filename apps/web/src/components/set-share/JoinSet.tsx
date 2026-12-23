@@ -34,6 +34,7 @@ import {
   OPEN_OWN_SET,
   SET_FULL,
   markJoin,
+  missingSongs,
   signinWithJoin,
   signupWithJoin,
   songCount,
@@ -186,6 +187,11 @@ export function JoinSet({ token, setName, songCount: count, signedIn, mine = nul
     return (
       <div className={bar} data-testid="have-copy">
         <p className={styles.lead}>{HAVE_COPY}</p>
+        {mine.missing ? (
+          <p className={`${styles.lead} ${styles.missing}`} data-testid="copy-missing">
+            {missingSongs(mine.missing)}
+          </p>
+        ) : null}
         <a className={styles.primary} href={setHref(mine.id)} data-testid="open-copy">
           {OPEN_COPY}
         </a>

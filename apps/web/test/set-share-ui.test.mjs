@@ -525,6 +525,7 @@ test('the join bar: not sticky on the song page or at very large text; the set p
   assert.match(css, /\.flat \{ position: static; \}/);
   assert.match(css, /@media \(max-width: 20em\), \(max-height: 20em\) \{ \.bar \{ position: static; \} \}/);
   assert.match(css, /:global\(html\):has\(\.bar:not\(\.flat\)\) \{ scroll-padding-bottom: 140px; \}/);
+  assert.match(css, /:has\(\.bar:not\(\.flat\) > \.missing\) \{ scroll-padding-bottom: 200px; \}/, 'the taller bar of an earlier joiner');
   const song = readFileSync(join(WEB, 'src/app/s/[token]/[item]/page.tsx'), 'utf8');
   assert.match(song, /<JoinSet[^>]*sticky=\{false\}/);
   const set = readFileSync(join(WEB, 'src/app/s/[token]/page.tsx'), 'utf8');

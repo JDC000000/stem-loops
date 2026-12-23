@@ -169,7 +169,7 @@ test('privacy: metadata is the privacy metadata, not another page’s', async ()
   assert.match(page.metaSpaced, /\/privacy/);
 });
 
-test('privacy (B-8w): Klangio is named as Klangio GmbH, Germany, with what it actually receives', async () => {
+test('privacy (B-8w): our own server estimates the chords; Klangio GmbH, Germany, stays named with what it received and until when', async () => {
   // apps/worker/src/worker/pipeline.py: _maybe_run_chord_recognition -> _choose_chord_input sends
   // ONE file built from the separated stems (default: keys + guitar + other, plus bass, mixed;
   // or a single keys/guitar/other stem under CHORDS_STEM). vocals and drums are never
@@ -178,8 +178,8 @@ test('privacy (B-8w): Klangio is named as Klangio GmbH, Germany, with what it ac
   const page = await renderPage(PRIVACY);
   const list = section(page, 'Who else handles it', 'We don');
   const line =
-    'Klangio (Klangio GmbH, Germany) estimates the chords. We send them one audio file made from the ' +
-    'instrument stems of your song; the vocal and drum stems are never sent.';
+    'We estimate the chords on our own server. Until 1 December 2026 Klangio (Klangio GmbH, Germany) did this: ' +
+    'we sent them one audio file made from the instrument stems of a song, never the vocal or drum stems.';
   assert.match(list.textSpaced, phrase(line), 'privacy (tags→space): the Klangio line changed');
   assert.match(list.textTight, phrase(line), 'privacy (tags→nothing): the Klangio line changed');
   // The old wording said the audio itself went to Klangio; the original is never sent.
@@ -193,6 +193,20 @@ test('privacy (B-8w): the Klangio claim matches the worker code (vocals/drums ne
   // The only production call to the chord provider passes the file _choose_chord_input chose.
   assert.match(src, /stem_name, audio_path = chosen[\s\S]*?\.recognize\(\s*_Path\(audio_path\), stem=stem_name/);
   assert.equal([...src.matchAll(/\.recognize\(/g)].length, 1, 'a second chord-provider call site: re-check the Klangio line');
+});
+
+test('privacy: play activity is named, and what it says matches the table (user_id unlinked on account deletion, closed event list)', async () => {
+  const page = await renderPage(PRIVACY);
+  const line =
+    'Play activity, kept without a time limit: that a song was played and for how long, and which practice tools were used. ' +
+    'It is linked to your account when you are signed in, until you delete the account, and otherwise to a code that changes ' +
+    'every week. Never the song’s name.';
+  assert.match(page.textSpaced, phrase(line));
+  assert.match(page.textSpaced, /Four other things outlive those times:/);
+  const list = page.html.split('Four other things outlive')[1].split('</ul>')[0];
+  assert.equal([...list.matchAll(/<li>/g)].length, 4, 'the count in the sentence');
+  const sql = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'worker', 'migrations', '046_v3_practice_events.sql'), 'utf8');
+  assert.match(sql, /user_id\s+uuid[^,]*ON DELETE SET NULL/);
 });
 
 // D11 (design audit #12; #837 round 2): the user-facing copy says "song" (or "upload"), never

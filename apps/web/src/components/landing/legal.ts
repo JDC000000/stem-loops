@@ -23,6 +23,7 @@ export const TERMS_UPDATED_ON = '2026-12-23';
 // 2026-12-22: /privacy adds "Where you came from" (29B, migration 050, LEDGER-29B row 75).
 // 2026-12-23: /privacy adds the saved part names (migration 053).
 // 2026-12-23: /privacy: a bandmate's copy keeps a song's chords after its audio expires, until Remove or account deletion (KEEPCHORDS, #1099 + #1095).
+// 2026-12-23: /privacy: chords are estimated on our own server (Klangio until 1 December 2026); play activity is named.
 export const PRIVACY_UPDATED_ON = '2026-12-23';
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];

@@ -95,6 +95,8 @@ after(async () => {
   await cleanup();
   await pool.end();
   await admin.query('DROP SCHEMA comped_clock CASCADE');
+  // A role belongs to the whole server: leave it only while another database there still uses it.
+  await admin.query(`DROP ROLE ${APP_ROLE}`).catch((e) => { if (e.code !== '2BP01') throw e; });
   await admin.end();
 });
 
@@ -222,6 +224,25 @@ T('the shipped shape: a year row whose year and comp end together goes Free, and
   assert.deepEqual(await view(id), { plan: 'free', start: `2027-11-01${Z}`, end: `2027-12-01${Z}`, used: 0 });
   await song(id);
   assert.deepEqual(await view(id), { plan: 'free', start: `2027-11-01${Z}`, end: `2027-12-01${Z}`, used: 1 });
+});
+
+T('a renewed comp (the ended first-year row still says active) is paid until the later end', async () => {
+  setClock('2027-02-10T12:00:00.000Z');
+  const id = await user({ plan: 'studio', start: '2027-02-01T00:00:00.000Z', end: '2027-03-01T00:00:00.000Z', used: 3, subs: [
+    { start: '2026-01-15T00:00:00.000Z', end: '2027-01-15T00:00:00.000Z' },
+    { start: '2027-01-15T00:00:00.000Z', end: '2028-01-15T00:00:00.000Z' },
+  ] });
+  assert.deepEqual(await view(id), { plan: 'studio', start: '2027-02-01T00:00:00.000Z', end: '2027-03-01T00:00:00.000Z', used: 3 });
+});
+
+T('a comp cut short while its year row runs on is Free with a fresh count, and a song rolls the row', async () => {
+  setClock('2027-02-10T12:00:00.000Z');
+  const id = await user({ plan: 'studio', start: '2026-06-15T00:00:00.000Z', end: '2027-06-15T00:00:00.000Z', used: 139, subs: [
+    { start: '2026-06-15T00:00:00.000Z', end: '2027-01-20T00:00:00.000Z' },
+  ] });
+  assert.deepEqual(await view(id), { plan: 'free', start: '2027-02-01T00:00:00.000Z', end: '2027-03-01T00:00:00.000Z', used: 0 });
+  await song(id);
+  assert.deepEqual(await row(id), { plan: 'studio', start: '2027-02-01T00:00:00.000Z', end: '2027-03-01T00:00:00.000Z', used: 1 });
 });
 
 T('two songs at the roll: one roll, both counted (the second waits for the first)', async () => {

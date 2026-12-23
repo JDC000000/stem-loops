@@ -889,3 +889,26 @@ def test_clean_up_cursor_wraps_to_the_start_of_the_prefix(env, monkeypatch, logs
     c.commit()
     assert asyncio.run(cleanup.sweep_expired())["set_chords_deleted"] == 1, "back at the start"
     assert _snap_key(items[0]) not in fake.objs and _reasons(logs) == ["no_item"]
+
+
+def test_clean_up_cap_on_a_batch_boundary_resumes_after_that_batch(monkeypatch):
+    """Production shape: the cap (2000) is a whole number of listing batches (4 x 500)."""
+    fake = _bound(monkeypatch)
+    monkeypatch.setattr(cleanup, "SET_CHORDS_LIST_BATCH", 2)
+    monkeypatch.setattr(cleanup, "MAX_SET_CHORDS_CHECKED_PER_SWEEP", 2)
+    for n in range(5):
+        fake.put(_late_key(n), b"not json", age_hours=5)
+    reads: list[str] = []
+
+    def get(key):
+        reads.append(key)
+        raise RuntimeError("r2 get 503")  # every snapshot is kept, so only the cursor moves
+
+    monkeypatch.setattr(cleanup, "get_object_bytes", get)
+    for _ in range(3):
+        assert asyncio.run(cleanup._sweep_set_chords(FakeConn(), float("inf"))) == 0
+    assert reads == [_late_key(n) for n in range(5)], "each key once, none skipped or redone"
+    assert cleanup._set_chords_cursor == r2_uploader.SET_CHORDS_PREFIX, "end: starts over"
+    reads.clear()
+    assert asyncio.run(cleanup._sweep_set_chords(FakeConn(), float("inf"))) == 0
+    assert reads == [_late_key(0), _late_key(1)], "the next cycle starts at the first key"

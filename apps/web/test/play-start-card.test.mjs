@@ -605,6 +605,34 @@ test('the count after "Tap to resume sound" does not promise a mute; the next Pl
   });
 });
 
+test('a tap or hold on a part during the count after "Tap to resume sound" mutes nothing; the next Play says so and mutes', async () => {
+  for (const what of ['a tap on a part', 'a long press on a part', 'Shift+Enter on a part'])
+    await scene({ part: 'guitar', loops: TWO_PARTS, countIn: true }, async (t) => {
+      await t.finish();
+      await t.dom.act(() => t.rig.engine.block());
+      await t.tap('transport-play');
+      await t.dom.act(() => t.rig.engine.setPlain());
+      assert.equal(t.beat(), '4');
+      // A real tap: the press cuts the count, the click comes after the screen has drawn that.
+      if (what === 'a tap on a part') {
+        await t.dom.act(() => chip(t).dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerType: 'touch' })));
+        assert.equal(t.beat(), null);
+        await t.dom.act(() => chip(t).dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0, pointerType: 'touch' })));
+      }
+      await STARTS[what](t);
+      assert.equal(t.beat(), '4', what);
+      await t.dom.advance(1100);
+      assert.equal(t.status(), 'playing', what);
+      assert.deepEqual(t.muted(), [], what);
+      await t.dom.act(() => t.rig.engine.pause());
+      assert.equal(t.q('transport-loop-text').textContent.startsWith('Play mutes guitar'), true, what);
+      await t.dom.act(() => chip(t).dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerType: 'touch' })));
+      await t.dom.act(() => chip(t).dispatchEvent(new PointerEvent('pointercancel', { bubbles: true, pointerType: 'touch' })));
+      await t.tap('transport-play');
+      assert.deepEqual(t.muted(), ['guitar'], `${what}: the next Play`);
+    });
+});
+
 test('a resumed song does not leave its waiting mute to the next song', async () => {
   await scene({ part: 'guitar' }, async (t) => {
     await t.finish();

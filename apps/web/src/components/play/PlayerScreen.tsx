@@ -485,6 +485,21 @@ export function PlayerScreen(props: ScreenProps) {
     if (!counting || !c) return undefined;
     return cancelOnOtherInput(c);
   }, [counting]);
+  // Whether the tap or key now going on began while a count ran, so it is the one that cut it. Added
+  // at mount, before the count's own listener above, so it reads the count before that one cancels it.
+  const cutCount = useRef(false);
+  useEffect(() => {
+    const doc = globalThis.document;
+    const on = (e: Event) => {
+      if (!(e as KeyboardEvent).repeat) cutCount.current = countRef.current?.active ?? false;
+    };
+    doc.addEventListener('pointerdown', on, true);
+    doc.addEventListener('keydown', on, true);
+    return () => {
+      doc.removeEventListener('pointerdown', on, true);
+      doc.removeEventListener('keydown', on, true);
+    };
+  }, []);
   // Play from pause (button, Space, Replay, the Mix sheet's Play): count in first.
   const onPlayCounted = () => {
     const c = countRef.current;
@@ -508,6 +523,12 @@ export function PlayerScreen(props: ScreenProps) {
     if (firstPlayPart) applyOps(presetOps('mine', firstPlayPart, snapshot.stems));
   };
 
+  // A tap or hold on a part: the same, but not when it cuts the count after "Tap to resume sound".
+  // The screen promised no mute then, so it only moves that start; the next one says so and mutes.
+  const firstStartOnPart = () => {
+    if (!playingNow && !counting && !cutCount.current) firstStart();
+  };
+
   // D4: a TAP jumps to the section and plays (a loop that was on goes off);
   // a tap on a chip of the running loop stops the loop.
   const onTap = (i: number) => {
@@ -517,7 +538,7 @@ export function PlayerScreen(props: ScreenProps) {
     if (state.run !== shown.run || state.on !== shown.on) applyRun(state);
     const target = sections[i];
     if (jump && target) {
-      if (!playingNow) firstStart();
+      firstStartOnPart();
       if (countInReady) {
         counted(() => onSeek(target.startSec), onPlay);
       } else {
@@ -543,7 +564,7 @@ export function PlayerScreen(props: ScreenProps) {
     } else {
       setHint(false);
     }
-    if (!playingNow) firstStart();
+    firstStartOnPart();
     if (countLoop && region) counted(() => onSeek(region.startSec), onPlay);
     else if (!playingNow) onPlay();
   };

@@ -788,7 +788,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
             </a>
           ) : null}
           {editable && itemCount > 0 && !editing ? (
-            <button type="button" className={kit.tertiary} data-testid="set-share-top" onClick={shareFromTop}>
+            <button type="button" className={kit.secondary} data-testid="set-share-top" onClick={shareFromTop}>
               Share
             </button>
           ) : null}
@@ -808,7 +808,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
             <button
               ref={renameButton}
               type="button"
-              className={kit.tertiary}
+              className={kit.secondary}
               onClick={() => {
                 setName(list.name);
                 setFormError(null);
@@ -858,7 +858,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
       ) : (
         <ol
           id="set-items-list"
-          className={styles.list}
+          className={`${styles.list} ${styles.surface}`}
           data-testid="set-items"
           ref={listRef}
           data-dragging={drag ? 'true' : undefined}

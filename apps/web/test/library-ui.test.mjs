@@ -230,12 +230,17 @@ test('audit #1 #11: one-line retention note; search box named "Search your songs
       assert.equal(box.closest('label'), null, 'no visible <label> for the search box');
       assert.equal(box.id ? tools.querySelector(`label[for="${box.id}"]`) : null, null, 'no <label for> the search box');
       assert.doesNotMatch(tools.textContent, /Search your songs/, 'the label text is not shown as text');
-      // The search box shows a magnifier icon (a background image, so it adds no text). happy-dom
-      // drops the data: URL from inline style, so this reads the source.
-      assert.equal(box.style.backgroundPosition, '14px 50%');
-      const list = read('src/components/library/LibraryList.tsx');
-      assert.match(list, /const SEARCH_ICON =\s*"url\(\\"data:image\/svg\+xml,/);
-      assert.match(list, /backgroundImage: SEARCH_ICON/);
+      // The search box shows a magnifier icon (a background image, so it adds no text). Its style
+      // is the kit's .search class (PageKit.module.css; happy-dom applies no CSS modules), so this
+      // reads the source: one .search rule with the data: URL icon at 14px, and no inline style.
+      assert.equal(box.getAttribute('style'), null, 'the search box has no inline style (it is kit.search)');
+      const kitCss = read('src/components/ui/PageKit.module.css');
+      const search = kitCss.match(/\n\.search \{([^}]*)\}/g);
+      assert.equal(search?.length, 1, 'one .search rule');
+      assert.match(search[0], /background-image: url\("data:image\/svg\+xml,/);
+      assert.match(search[0], /background-position: 14px 50%;/);
+      assert.match(search[0], /font-size: 16px;/, '16px: iOS does not zoom the page on focus');
+      assert.match(read('src/components/library/LibraryList.tsx'), /className=\{kit\.search\}/);
       assert.equal(box.getAttribute('aria-label'), 'Search your songs');
       assert.equal(box.getAttribute('placeholder'), 'Search your songs');
       assert.equal(box.getAttribute('type'), 'search');
@@ -371,7 +376,15 @@ function assertNoteUnderList(dom) {
   const kids = [...main.children];
   const li = dom.find('main ul:not([data-demo-sets]) > li');
   const note = dom.find('[data-testid="history-retention-note"]');
-  assert.ok(kids.indexOf(note) > kids.findIndex((c) => c.contains(li)), 'the retention note sits under the list');
+  // Not vacuous: a missing row or note fails here (findIndex/indexOf would give -1 and pass).
+  assert.ok(li, 'the song list has a row');
+  assert.ok(note && kids.includes(note), 'the retention note is a child of <main>');
+  const listAt = kids.findIndex((c) => c.contains(li));
+  assert.ok(listAt >= 0 && kids.indexOf(note) > listAt, 'the retention note sits under the list');
+  // Directly under it: above the demo sets (four tall cards), so a Free viewer sees the 24 h warning.
+  const demo = dom.find('[data-testid="demo-sets"]');
+  assert.ok(demo, 'the demo sets are on the page');
+  assert.ok(kids.indexOf(note) < kids.findIndex((c) => c.contains(demo)), 'the retention note sits above the demo sets');
 }
 function watchNotes(dom) {
   const doc = dom.window.document;

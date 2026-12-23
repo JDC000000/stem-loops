@@ -47,9 +47,6 @@
   font-weight: 600;
   text-decoration: none;
   cursor: pointer;
-  /* A long song title in a link (the owner's set Play) wraps centred, like the bandmate's button. */
-  text-align: center;
-  padding-block: 8px;
 }
 .primary:hover { background: var(--accent-hover); }
 .primary:active { background: var(--accent-active); }
@@ -153,17 +150,20 @@
   cursor: pointer;
 }
 .rowBtn:disabled { cursor: progress; }
+/* UI audit 2026-12-23: a row's state is plain muted text, no pill; a ready row shows only the
+   list's chevron (its "Ready" is for screen readers, .srOnly). The padding of the row button is
+   the owner's row padding (.surface .rowLink in SetLists.module.css). */
 .chip {
   flex: 0 0 auto;
   margin-left: auto;
-  padding: 3px 10px;
-  border: 1px solid var(--border-control);
-  border-radius: var(--radius-full);
-  font-size: 12px;
+  padding: 0;
+  border: 0;
+  font-size: 13px;
   white-space: nowrap;
-  color: var(--text-secondary);
+  color: var(--text-muted);
 }
-.chipReady { color: var(--text-primary); border-color: var(--text-primary); }
+.chipReady { display: inline-flex; align-items: center; padding: 0 0 0 12px; color: #8f8f8f; font-size: 18px; line-height: 1; }
+.srOnly { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 /* A text button (back, "Edit this set"): looks like the page's text links, not a grey box. */
 .linkBtn {
@@ -182,21 +182,3 @@
 
 /* The one line above the join button: what they get, before any tap. */
 .lead { margin: 0; font-size: 14px; line-height: 1.4; color: var(--text-primary); text-align: center; }
-
-/* UI audit 12-23: the chart view's action row (kit.actions) holds Play along and its notes. */
-.chartActions { flex-direction: column; align-items: stretch; gap: 6px; }
-.chartActions > .note { margin: 0; }
-
-/* UI audit round 2: no "Ready" pill on the normal case. A ready row shows a small play mark;
-   other states are plain muted text. */
-.chip { border: 0; padding: 0; color: var(--text-muted); font-size: 13px; }
-.chipReady { color: var(--text-muted); border: 0; display: inline-flex; align-items: center; }
-.srOnly { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.chipReady { color: rgba(255, 255, 255, 0.38); }
-.chipReady svg { width: 10px; height: 10px; }
-/* Round 8: same chevron as every other row; unavailable rows keep title above subtitle in tone. */
-.chipReady { color: var(--text-muted); font-size: 18px; line-height: 1; padding: 0 12px; }
-/* Round 12: a <button> row has UA padding; zero it so bandmate rows line up with the owner's rows. */
-.rowBtn { padding: 0; }
-.chipReady { padding: 0 0 0 12px; }
-.chipReady { color: #8f8f8f; }

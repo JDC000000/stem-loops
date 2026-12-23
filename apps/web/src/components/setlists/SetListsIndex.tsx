@@ -115,7 +115,7 @@ export function SetListsIndex() {
         <LibraryTabs current="sets" />
       )}
 
-      <ul className={styles.list} data-testid="sets-list">
+      <ul className={`${styles.list} ${styles.surface} ${styles.afterTabs}`} data-testid="sets-list">
         {lists.map((l) => (
           <li key={l.id} className={styles.row}>
             <a className={styles.rowLink} href={setHref(l.id)} data-testid="sets-row">

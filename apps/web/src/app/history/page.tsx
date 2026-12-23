@@ -109,9 +109,9 @@ export default function HistoryPage() {
 
   return (
     <main style={{ minHeight: 'var(--page-min-h)', padding: 'var(--space-4) var(--space-4) var(--space-8)', maxWidth: 640, margin: '0 auto', boxSizing: 'border-box' }}>
-      {/* UI audit 12-23: one header pattern (components/ui/PageKit): title, then the Songs | Set lists
-          switch, then the action row with "+ New song" (the empty library's lime button is in
-          StarterSongs, so a view never has two). */}
+      {/* UI audit 12-23: one header pattern (components/ui/PageKit): the title row with the page's
+          one lime action, "+ New song" (signed in), then the Songs | Set lists tabs. Without the
+          header action (signed out, failed read) the empty panel carries its own link. */}
       <div className={kit.titleRow} data-testid="history-head">
         <h1 className={kit.title}>Song library</h1>
         {signedIn ? (
@@ -151,22 +151,23 @@ export default function HistoryPage() {
           </a>
         </p>
       ) : songs.length === 0 && lib.kind === 'error' ? null : songs.length === 0 ? (
-        <StarterSongs />
+        <StarterSongs newSongInHeader={signedIn} />
       ) : (
-        <LibraryList songs={songs} />
+        <LibraryList songs={songs} newSongInHeader={signedIn} />
       )}
       {lib.kind === 'ok' && lib.truncated && (
         <p style={{ color: 'var(--text-muted)' }}>Showing your newest 500 songs.</p>
       )}
-      {(lib.kind === 'ok' || lib.kind === 'signed_out') && (
-        // Not while loading or after a failed read: whether the viewer is signed in is not known then.
-        <DemoSets signedIn={signedIn} afterStarters={signedIn && songs.length === 0} />
-      )}
-      {/* UI audit round 3: the plan note is a quiet footnote under the list, not between the switch and the search. */}
+      {/* The plan note is a quiet footnote directly under the song list (a Free viewer's 24 h
+          warning), above the demo sets; not between the tabs and the search. */}
       {retentionNote !== null && (
         <p className={kit.meta} style={{ marginTop: 16, fontSize: 13 }} data-testid="history-retention-note">
           {retentionNote}
         </p>
+      )}
+      {(lib.kind === 'ok' || lib.kind === 'signed_out') && (
+        // Not while loading or after a failed read: whether the viewer is signed in is not known then.
+        <DemoSets signedIn={signedIn} afterStarters={signedIn && songs.length === 0} />
       )}
     </main>
   );

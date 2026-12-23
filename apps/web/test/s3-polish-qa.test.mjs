@@ -155,7 +155,9 @@ test('QA-04 /history signed out: no GET /api/library, no console error, "Sign in
       await dom.mount(React.createElement(HistoryPage));
       await settle(dom);
       assert.match(dom.find('[data-testid="history-sign-in"]').textContent, /Sign in to see your library\./);
-      assert.equal(dom.find('[data-testid="history-sets-link"]'), null);
+      // Signed out: no Songs | Set lists tabs and no "+ New song" (both need an account).
+      assert.equal(dom.find('[data-testid="library-tabs"]'), null);
+      assert.equal(dom.find('[data-testid="history-new-song"]'), null);
       assert.equal(dom.find('h1').textContent, 'Song library');
       await dom.unmountAll();
     });

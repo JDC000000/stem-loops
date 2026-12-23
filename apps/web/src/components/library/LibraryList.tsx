@@ -69,8 +69,6 @@ export const browserLibraryDeps: LibraryListDeps = {
   },
 };
 
-const SEARCH_ICON =
-  "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%238f8f8f' stroke-width='1.6'%3E%3Ccircle cx='7' cy='7' r='5'/%3E%3Cpath d='m11 11 3.5 3.5'/%3E%3C/svg%3E\")";
 const SORTS: readonly SortMode[] = ['recent', 'az'];
 
 /** Library rows' server deadlines (never the browser-only guess) for the stem cache sweep. */
@@ -118,7 +116,16 @@ const metaLine: React.CSSProperties = {
   display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8, minHeight: 18, lineHeight: '18px', color: 'var(--text-muted)', fontSize: 13,
 };
 
-export function LibraryList({ songs, deps = browserLibraryDeps }: { songs: ListedSong[]; deps?: LibraryListDeps }) {
+export function LibraryList({
+  songs,
+  deps = browserLibraryDeps,
+  newSongInHeader = true,
+}: {
+  songs: ListedSong[];
+  deps?: LibraryListDeps;
+  /** False when the page header shows no "+ New song" (signed out, failed read): the empty panel then links to it. */
+  newSongInHeader?: boolean;
+}) {
   const [query, setQuery] = useState('');
   const [sort, setSort] = useState<SortMode>('recent');
   const [opened, setOpened] = useState<Record<string, number>>({});
@@ -185,11 +192,7 @@ export function LibraryList({ songs, deps = browserLibraryDeps }: { songs: Liste
           aria-label="Search your songs"
           autoComplete="off"
           data-testid="library-search"
-          style={{
-            flex: '1 1 auto', minWidth: 0, width: '100%', minHeight: 44, padding: '0 14px 0 40px', borderRadius: 12, fontSize: 16,
-            backgroundImage: SEARCH_ICON, backgroundRepeat: 'no-repeat', backgroundPosition: '14px 50%', backgroundSize: '16px',
-            border: '1px solid #262626', backgroundColor: '#171717', color: 'var(--text-primary)', boxSizing: 'border-box',
-          }}
+          className={kit.search}
         />
         {/* UI audit round 5: the sort is a quiet menu, so it can't be mistaken for the Songs | Set lists switch. */}
         <label className={kit.sortWrap} data-testid="library-sort">
@@ -216,14 +219,14 @@ export function LibraryList({ songs, deps = browserLibraryDeps }: { songs: Liste
 
       {shown.length === 0 && libraryEmpty ? (
         <div data-testid="library-empty">
-          <StarterSongs lead="No songs left in your library." />
+          <StarterSongs lead="No songs left in your library." newSongInHeader={newSongInHeader} />
         </div>
       ) : shown.length === 0 ? (
         <p style={{ color: 'var(--text-muted)' }} role="status" data-testid="library-no-match">
           No songs match “{query.trim()}”.
         </p>
       ) : (
-        <ul className="jp-list" style={{ listStyle: 'none', padding: 0, display: 'flex', flexDirection: 'column', gap: 8 }}>
+        <ul className="jp-list">
           {shown.map((s) =>
             s.state === 'expired' ? (
               <ExpiredRow
@@ -291,8 +294,7 @@ function LiveRow({ s }: { s: ListedSong }) {
         data-source={s.source}
         data-state={s.state}
         style={{
-          display: 'flex', minHeight: 48, alignItems: 'center', padding: '8px 14px',
-          borderRadius: 'var(--radius-md)', textDecoration: 'none',
+          display: 'flex', alignItems: 'center', textDecoration: 'none',
           fontFamily: s.source === 'browser' ? 'var(--font-mono, monospace)' : undefined,
           fontSize: 13, gap: 12,
         }}
@@ -341,7 +343,7 @@ function ExpiredRow({
         className="jp-row"
         data-source="entry"
         data-state="expired"
-        style={{ display: 'flex', flexDirection: 'column', gap: 10, padding: '10px 14px', borderRadius: 'var(--radius-md)' }}
+        style={{ display: 'flex', flexDirection: 'column', gap: 10, padding: '10px 14px' }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
           {s.thumbUrl ? <SongThumb url={s.thumbUrl} failed={false} dim /> : null}

@@ -288,7 +288,7 @@ export function BandmateSet({ list, part, go = navigate, swap = replacePage, onE
             {blocked}
           </p>
         ) : (
-          <div className={`${kit.actions} ${styles.chartActions}`}>
+          <div className={`${kit.actions} ${kit.stack}`}>
             <button
               type="button"
               className={kit.primary}
@@ -399,7 +399,7 @@ export function BandmateSet({ list, part, go = navigate, swap = replacePage, onE
           {gettingReadyLine(waiting)}
         </p>
       ) : null}
-      <ol className={setStyles.list} ref={listRef}>
+      <ol className={`${setStyles.list} ${setStyles.surface}`} ref={listRef}>
         {list.items.map((s, i) => {
           const st = songStatus(s);
           return (

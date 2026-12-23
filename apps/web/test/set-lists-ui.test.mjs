@@ -257,9 +257,17 @@ test('UI audit 12-23: one Play for the set (first song that can play), gone whil
       assert.equal(top.className, 'danger');
       assert.equal(top.parentElement, dom.find('[data-testid="set-actions"]'));
       assert.match(read('src/components/ui/PageKit.module.css'), /\.actions > \.danger \{ margin-left: auto; \}/);
+      // The action row, in order: lime Play, then Share, Edit, Rename, and Delete at the far end.
+      const order = () => [...dom.find('[data-testid="set-actions"]').children].map((el) => el.textContent);
+      assert.deepEqual(order(), ['Play my-take.wav', 'Share', 'Edit', 'Rename', 'Delete list']);
       await dom.act(() => dom.find('[data-testid="set-edit"]').click());
       assert.equal(dom.find('[data-testid="set-play"]'), null, 'no Play while editing');
+      // Share is hidden while editing too (the row is for editing then); it is back after Done.
+      assert.equal(dom.find('[data-testid="set-share-top"]'), null, 'no Share while editing');
+      assert.deepEqual(order(), ['Done', 'Rename', 'Delete list']);
       assert.equal(dom.find('[data-testid="set-empty-library"]'), null);
+      await dom.act(() => dom.find('[data-testid="set-edit"]').click());
+      assert.ok(dom.find('[data-testid="set-share-top"]'), 'Share is back after Done');
     } finally {
       f.restore();
       await dom.unmountAll();
@@ -347,4 +355,37 @@ test("a list that is not the caller's reads as not found", async () => {
       await dom.unmountAll();
     }
   });
+});
+
+// R1 review (PR 1111): the owner's and the bandmate's lists are one card that clips its rows
+// (overflow: hidden, for the rounded corners). So the keyboard focus ring is drawn inside the row,
+// the dragged row keeps its selected look (#222 + a 2px white edge) over the hairline and hover
+// rules, and the drop line sits on the row's own edge. Scoped to .surface: the public /s/<token>
+// page keeps its plain rows. CSS contract (happy-dom applies no CSS); the real layout is measured
+// by packages/web-browser-gate/test/set-list-rows.test.mjs.
+test('R1 1111: the set list surface keeps the focus ring, the dragged row and the drop line visible', () => {
+  const css = read('src/components/setlists/SetLists.module.css').replace(/\/\*[\s\S]*?\*\//g, '');
+  const one = (sel) => {
+    const all = [...css.matchAll(new RegExp(`\\n${sel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} \\{([^}]*)\\}`, 'g'))];
+    assert.equal(all.length, 1, `one rule for ${sel}`);
+    return all[0][1];
+  };
+  assert.match(one('.list.surface'), /overflow: hidden;/);
+  assert.match(one('.surface .rowLink:focus-visible'), /outline-offset: -2px;/);
+  const dragged = one('.surface > .row.dragging');
+  assert.match(dragged, /background: var\(--bg-selected\);/);
+  assert.match(dragged, /box-shadow: inset 0 0 0 2px var\(--text-primary\);/);
+  // Later than the hairline and hover rules of the same specificity, so it wins over both.
+  assert.ok(css.indexOf('\n.surface > .row.dragging {') > css.indexOf('\n.surface > .row + .row {'));
+  assert.ok(css.indexOf('\n.surface > .row.dragging {') > css.indexOf('\n.surface > .row:hover {'));
+  assert.match(one(".surface > .row[data-drop='before']::after"), /top: 0;/);
+  assert.match(one(".surface > .row[data-drop='after']::after"), /bottom: 0;/);
+  // Every list that gets the surface says so; the public shared set does not.
+  for (const f of ['src/components/setlists/SetListsIndex.tsx', 'src/components/setlists/SetListView.tsx', 'src/components/set-share/BandmateSet.tsx']) {
+    assert.match(read(f), /\$\{(styles|setStyles)\.list\} \$\{(styles|setStyles)\.surface\}/, f);
+  }
+  assert.doesNotMatch(read('src/app/s/[token]/page.tsx'), /surface/);
+  // The library's list clips the same way (styles/stem-color.css).
+  const lib = read('src/styles/stem-color.css');
+  assert.match(lib, /\.jp-list > li > a\.jp-row:focus-visible \{ outline-offset: -2px; \}/);
 });

@@ -1,5 +1,6 @@
 // REAL-BROWSER GATE: tap a chord to see its shape (ChordShapeSheet.tsx) in real Chromium, with
-// the real PlayerView and the real CSS, at a small phone, a phone, a phone on its side, two small desktop windows and a desktop.
+// the real PlayerView and the real CSS, at a small phone, a phone, a phone on its side, two small desktop windows and a desktop
+// (and 1024x625 to 1920x1080 with the signed-out sign-up bar showing).
 //
 //   * a real tap on the Now chord and on a chord cell opens the sheet, and nothing pauses;
 //   * the Now chord stays in view, clear of the sheet; on desktop so do every chord and the transport, and from 1200px wide the mixer;
@@ -179,6 +180,25 @@ for (const vp of [[1024, 500], [1024, 768], [1200, 680], [1280, 800]])
         return [[r.left + 2, r.top + r.height / 2], [r.left + r.width / 2, r.top + r.height / 2], [r.left + r.width / 2, r.bottom - 2]].map(([x, y]) => e.contains(document.elementFromPoint(x, y)));
       });
       assert.deepEqual(hit, [true, true, true], 'the sheet covers "Next song"');
+      assert.deepEqual(errors, []);
+    } finally {
+      await ctx.close();
+    }
+  });
+// UI audit 12-23 (29C, review R1 of #1109): the signed-out sign-up bar sits in the flow under the
+// header on a computer. The sheet opens under it: never over the timeline, nor the bar's own buttons.
+for (const [vp, search] of [[[1024, 625], ''], [[1024, 768], ''], [[1100, 800], ''], [[1200, 625], ''], [[1200, 720], ''], [[1280, 720], ''], [[1366, 625], ''], [[1366, 768], ''], [[1440, 900], ''], [[1920, 1080], ''], [[1024, 768], '?set=demo'], [[1280, 800], '?set=demo']])
+  test(`${vp.join('x')}${search ? ', from a set list' : ''}, the sign-up bar showing: the sheet covers neither the timeline nor the bar's buttons`, async () => {
+    const { ctx, page, errors, show } = await open(browser, built, vp, {}, false, search);
+    try {
+      if (search) await page.waitForSelector('[data-testid="set-next"]');
+      await show({ kind: 'ready' }, { ...ready(), status: 'ended', positionSec: AT }, { signUpHref: '/login' });
+      await page.waitForSelector('[data-testid="player-signup"]');
+      await page.click('[data-testid="now-shape"]');
+      await check(page, `${vp.join('x')}-signup${search ? '-set' : ''}`);
+      const sheet = await box(page, '[data-testid="shape-sheet"]');
+      for (const sel of ['[data-testid="transport-seek"]', '[data-testid="transport-play"]', '[data-testid="player-signup-action"]', '[data-testid="player-signup-close"]', ...(search ? ['[data-testid="set-next"]'] : [])])
+        assert.ok(!over(sheet, await box(page, sel)), `the sheet ${JSON.stringify(sheet)} covers ${sel}`);
       assert.deepEqual(errors, []);
     } finally {
       await ctx.close();

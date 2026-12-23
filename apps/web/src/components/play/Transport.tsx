@@ -279,6 +279,8 @@ export interface PlayerTransportProps extends TransportProps {
   readonly playLabel?: string | null;
   /** Phase C C1: "90%" / "75%" when slowed down; null or absent at 100% (no pill). */
   readonly speedLabel?: string | null;
+  /** UI audit 12-23 (29C): the computer's one-row transport puts the buttons before the seek line. */
+  readonly buttonsFirst?: boolean;
 }
 
 /** Seek-commit delay for a key burst on the range input, ms. */
@@ -319,6 +321,7 @@ export function Transport({
   playLabel = null,
   speedLabel = null,
   audioBlocked = false,
+  buttonsFirst = false,
 }: PlayerTransportProps) {
   const dur = sanitizeSec(durationSec);
   const aff = affordanceFor(status, dur, audioBlocked);
@@ -436,6 +439,161 @@ export function Transport({
   const valueText = `${formatTime(shown)} of ${formatTime(dur)}`;
   const loopLabel = loopState === 'disabled' ? 'Loop (no sections)' : loopState === 'on' ? 'Loop' : 'Loop this section';
 
+  const seekRow = (
+    <div key="seek" className={s.seek}>
+      <div className={s.loopText} data-testid="transport-loop-text">{loopText}</div>
+      <div className={s.track}>
+        <div className={s.rail} aria-hidden="true" />
+        {loopBand && dur > 0 ? (
+          <div
+            className={s.band}
+            aria-hidden="true"
+            data-testid="transport-loop-band"
+            style={{ left: `${pctOf(loopBand.startSec, dur)}%`, width: `${Math.max(0, pctOf(loopBand.endSec, dur) - pctOf(loopBand.startSec, dur))}%` }}
+          />
+        ) : null}
+        <div className={s.fill} aria-hidden="true" style={{ width: `${pct}%` }} />
+        {dur > 0
+          ? ticks.map((t, i) =>
+              t > 0 && t < dur ? (
+                <div
+                  key={t}
+                  className={s.tick}
+                  data-tone={tickTones?.[i]}
+                  aria-hidden="true"
+                  style={{ left: `${pctOf(t, dur)}%` }}
+                />
+              ) : null,
+            )
+          : null}
+        <input
+          className={s.range}
+          type="range"
+          min={0}
+          max={dur > 0 ? dur : 1}
+          step="any"
+          value={shown}
+          disabled={!aff.seekable}
+          aria-label="Song position"
+          aria-valuetext={valueText}
+          data-testid="transport-seek"
+          onPointerDown={() => {
+            holding.current = true;
+          }}
+          onChange={(e) => {
+            const v = Number(e.currentTarget.value);
+            setOverride(Number.isFinite(v) ? v : 0);
+            if (!holding.current) {
+              // Keyboard (or assistive tech): commit after the burst settles.
+              if (keyTimer.current) clearTimeout(keyTimer.current);
+              keyTimer.current = setTimeout(commit, KEY_COMMIT_MS);
+            }
+          }}
+          onKeyDown={(e) => {
+            // Arrows step 5 s, PageUp/PageDown 15 s, Home/End: the browser's own step for
+            // step="any" depends on the song length, so we own the keys. Unhandled keys
+            // (Tab, Space, ctrl/meta/alt combos) return null and are left alone.
+            if (!aff.seekable) return;
+            // Base = the position being shown, including a pending override. Presses inside
+            // one burst can arrive before React re-renders, so the override is also written
+            // to `latest` synchronously below.
+            const base = latest.current.override ?? shown;
+            const target = keySeekTarget(e.key, base, dur, {
+              ctrlKey: e.ctrlKey, metaKey: e.metaKey, altKey: e.altKey,
+            });
+            if (target === null) return;
+            e.preventDefault(); // else the browser's step also fires onChange
+            latest.current.override = target;
+            setOverride(target);
+            // A commit's settle timer would clear the override mid-burst.
+            if (settleTimer.current) clearTimeout(settleTimer.current);
+            settleTimer.current = null;
+            if (keyTimer.current) clearTimeout(keyTimer.current);
+            keyTimer.current = setTimeout(commit, KEY_COMMIT_MS);
+          }}
+          onPointerUp={commit}
+          onPointerCancel={commit}
+          onBlur={() => {
+            if (holding.current || keyTimer.current) commit();
+          }}
+        />
+        <div className={s.thumb} aria-hidden="true" style={{ left: `${pct}%` }} />
+      </div>
+      {speedLabel ? (
+        <div className={s.times} data-testid="transport-time">
+          <span aria-hidden="true">{formatTime(shown)}</span>
+          {/* Phase C C1: shown whenever the speed is not 100%. Neutral, never lime or amber. */}
+          <span className={s.speed} data-testid="transport-speed">
+            <span className={s.sr}>Speed </span>
+            {speedLabel}
+          </span>
+          <span aria-hidden="true">{remainingText(shown, dur)}</span>
+        </div>
+      ) : (
+        <div className={s.times} data-testid="transport-time" aria-hidden="true">
+          <span>{formatTime(shown)}</span>
+          <span>{remainingText(shown, dur)}</span>
+        </div>
+      )}
+    </div>
+  );
+  const buttonsRow = (
+    <div key="buttons" className={s.buttons}>
+      {onRestart ? (
+        <button
+          type="button"
+          className={s.restart}
+          aria-label={restartLabel(status, loopBand !== null)}
+          title={restartLabel(status, loopBand !== null)}
+          disabled={!aff.seekable}
+          onClick={onRestart}
+          data-testid="transport-restart"
+        >
+          <RestartIcon />
+        </button>
+      ) : null}
+      <button
+        type="button"
+        className={s.play}
+        ref={playButtonRef}
+        onClick={onButton}
+        disabled={aff.action === null}
+        aria-label={(aff.action === 'play' && !audioBlocked && playLabel) || aff.buttonLabel}
+        data-testid="transport-play"
+      >
+        {aff.action === 'pause' ? <PauseIcon /> : aff.action === 'replay' ? <ReplayIcon /> : <PlayIcon />}
+      </button>
+      <button
+        type="button"
+        className={s.loop}
+        data-state={loopState}
+        aria-label={loopLabel}
+        aria-pressed={loopState === 'on'}
+        aria-disabled={loopState === 'disabled' ? true : undefined}
+        data-testid="transport-loop"
+        onClick={() => {
+          if (loopState !== 'disabled') onToggleLoop?.();
+        }}
+      >
+        <LoopIcon />
+      </button>
+      {mix ? (
+        <button
+          type="button"
+          className={s.mix}
+          aria-haspopup="dialog"
+          aria-expanded={mix.open}
+          ref={mix.buttonRef}
+          onClick={mix.onOpen}
+          data-testid="transport-mix"
+        >
+          <span className={s.mixName}>Mix</span>
+          <span className={s.mixState}>{mix.label}</span>
+        </button>
+      ) : null}
+    </div>
+  );
+
   return (
     <div
       ref={root}
@@ -443,157 +601,9 @@ export function Transport({
       data-testid="transport"
       aria-busy={aff.tone === 'busy' ? true : undefined}
     >
-      <div className={s.seek}>
-        <div className={s.loopText} data-testid="transport-loop-text">{loopText}</div>
-        <div className={s.track}>
-          <div className={s.rail} aria-hidden="true" />
-          {loopBand && dur > 0 ? (
-            <div
-              className={s.band}
-              aria-hidden="true"
-              data-testid="transport-loop-band"
-              style={{ left: `${pctOf(loopBand.startSec, dur)}%`, width: `${Math.max(0, pctOf(loopBand.endSec, dur) - pctOf(loopBand.startSec, dur))}%` }}
-            />
-          ) : null}
-          <div className={s.fill} aria-hidden="true" style={{ width: `${pct}%` }} />
-          {dur > 0
-            ? ticks.map((t, i) =>
-                t > 0 && t < dur ? (
-                  <div
-                    key={t}
-                    className={s.tick}
-                    data-tone={tickTones?.[i]}
-                    aria-hidden="true"
-                    style={{ left: `${pctOf(t, dur)}%` }}
-                  />
-                ) : null,
-              )
-            : null}
-          <input
-            className={s.range}
-            type="range"
-            min={0}
-            max={dur > 0 ? dur : 1}
-            step="any"
-            value={shown}
-            disabled={!aff.seekable}
-            aria-label="Song position"
-            aria-valuetext={valueText}
-            data-testid="transport-seek"
-            onPointerDown={() => {
-              holding.current = true;
-            }}
-            onChange={(e) => {
-              const v = Number(e.currentTarget.value);
-              setOverride(Number.isFinite(v) ? v : 0);
-              if (!holding.current) {
-                // Keyboard (or assistive tech): commit after the burst settles.
-                if (keyTimer.current) clearTimeout(keyTimer.current);
-                keyTimer.current = setTimeout(commit, KEY_COMMIT_MS);
-              }
-            }}
-            onKeyDown={(e) => {
-              // Arrows step 5 s, PageUp/PageDown 15 s, Home/End: the browser's own step for
-              // step="any" depends on the song length, so we own the keys. Unhandled keys
-              // (Tab, Space, ctrl/meta/alt combos) return null and are left alone.
-              if (!aff.seekable) return;
-              // Base = the position being shown, including a pending override. Presses inside
-              // one burst can arrive before React re-renders, so the override is also written
-              // to `latest` synchronously below.
-              const base = latest.current.override ?? shown;
-              const target = keySeekTarget(e.key, base, dur, {
-                ctrlKey: e.ctrlKey, metaKey: e.metaKey, altKey: e.altKey,
-              });
-              if (target === null) return;
-              e.preventDefault(); // else the browser's step also fires onChange
-              latest.current.override = target;
-              setOverride(target);
-              // A commit's settle timer would clear the override mid-burst.
-              if (settleTimer.current) clearTimeout(settleTimer.current);
-              settleTimer.current = null;
-              if (keyTimer.current) clearTimeout(keyTimer.current);
-              keyTimer.current = setTimeout(commit, KEY_COMMIT_MS);
-            }}
-            onPointerUp={commit}
-            onPointerCancel={commit}
-            onBlur={() => {
-              if (holding.current || keyTimer.current) commit();
-            }}
-          />
-          <div className={s.thumb} aria-hidden="true" style={{ left: `${pct}%` }} />
-        </div>
-        {speedLabel ? (
-          <div className={s.times} data-testid="transport-time">
-            <span aria-hidden="true">{formatTime(shown)}</span>
-            {/* Phase C C1: shown whenever the speed is not 100%. Neutral, never lime or amber. */}
-            <span className={s.speed} data-testid="transport-speed">
-              <span className={s.sr}>Speed </span>
-              {speedLabel}
-            </span>
-            <span aria-hidden="true">{remainingText(shown, dur)}</span>
-          </div>
-        ) : (
-          <div className={s.times} data-testid="transport-time" aria-hidden="true">
-            <span>{formatTime(shown)}</span>
-            <span>{remainingText(shown, dur)}</span>
-          </div>
-        )}
-      </div>
-
-      <div className={s.buttons}>
-        {onRestart ? (
-          <button
-            type="button"
-            className={s.restart}
-            aria-label={restartLabel(status, loopBand !== null)}
-            title={restartLabel(status, loopBand !== null)}
-            disabled={!aff.seekable}
-            onClick={onRestart}
-            data-testid="transport-restart"
-          >
-            <RestartIcon />
-          </button>
-        ) : null}
-        <button
-          type="button"
-          className={s.play}
-          ref={playButtonRef}
-          onClick={onButton}
-          disabled={aff.action === null}
-          aria-label={(aff.action === 'play' && !audioBlocked && playLabel) || aff.buttonLabel}
-          data-testid="transport-play"
-        >
-          {aff.action === 'pause' ? <PauseIcon /> : aff.action === 'replay' ? <ReplayIcon /> : <PlayIcon />}
-        </button>
-        <button
-          type="button"
-          className={s.loop}
-          data-state={loopState}
-          aria-label={loopLabel}
-          aria-pressed={loopState === 'on'}
-          aria-disabled={loopState === 'disabled' ? true : undefined}
-          data-testid="transport-loop"
-          onClick={() => {
-            if (loopState !== 'disabled') onToggleLoop?.();
-          }}
-        >
-          <LoopIcon />
-        </button>
-        {mix ? (
-          <button
-            type="button"
-            className={s.mix}
-            aria-haspopup="dialog"
-            aria-expanded={mix.open}
-            ref={mix.buttonRef}
-            onClick={mix.onOpen}
-            data-testid="transport-mix"
-          >
-            <span className={s.mixName}>Mix</span>
-            <span className={s.mixState}>{mix.label}</span>
-          </button>
-        ) : null}
-      </div>
+      {/* UI audit 12-23 (29C): on a computer the buttons come first, on screen AND in the Tab
+          order (WCAG 2.4.3); keyed, so a resize moves them without remounting the seek line. */}
+      {buttonsFirst ? [buttonsRow, seekRow] : [seekRow, buttonsRow]}
 
       {aff.hint && aff.tone !== 'normal' ? (
         <div className={s.hint} role={aff.tone === 'error' ? 'alert' : 'status'} data-testid="transport-hint">

@@ -1,7 +1,9 @@
-/* The start card: over the top of the chord stage, like .signUp (Player.module.css), so the
-   stage keeps its height. It hangs from a zero-height line right under the header (and the
-   set-list row, when there is one), so it never moves when the transport appears below.
-   Not lime: lime stays on the transport's Play. Under every sheet (Sheet.module.css: 10). */
+/* The start card: over the top of the chord stage, so the stage keeps its height. It hangs
+   from a zero-height line right under the header (and the set-list row, when there is one),
+   so it never moves when the transport appears. On a computer it sits lower, under the
+   transport row at the top of the chords column (UI audit 12-23, 29C), so Play and the
+   timeline stay in view. Not lime: lime stays on the transport's Play. Under every sheet
+   (Sheet.module.css: 10). */
 .anchor {
   position: relative;
   z-index: 9;
@@ -83,15 +85,17 @@
   cursor: pointer;
 }
 /* Three then two on a narrow card, all five in one row on a wide one (never four and a
-   lone fifth); a bigger text size wraps to fewer, never cut. */
+   lone fifth); a bigger text size wraps to fewer, never cut. Outlined pills, not white slabs
+   (UI audit 12-23, 29C): the edge is --border-control (>= 3:1). */
 .part {
   flex: 1 1 30%;
   min-width: min-content;
-  background: var(--text-primary);
-  border-color: var(--text-primary);
-  color: var(--bg-elevated);
+  border-width: 1.5px;
+  border-radius: 9999px;
+  background: transparent;
+  color: var(--text-primary);
   font-size: 16px;
-  font-weight: var(--weight-bold);
+  font-weight: var(--weight-semibold);
 }
 @container (min-width: 390px) {
   .part { flex-basis: 0; }
@@ -106,9 +110,30 @@
 }
 .quiet {
   flex: 1 1 auto;
+  border-radius: 9999px;
   background: none;
   color: var(--text-primary);
   font-size: 15px;
+}
+/* "Play the whole song" is a quiet text action (UI audit 12-23, 29C). */
+.quiet[data-testid='start-whole'] {
+  border: 0;
+  background: transparent;
+  padding: 0 4px;
+  min-height: 44px;
+  color: var(--text-secondary);
+  font-weight: var(--weight-medium);
+  text-decoration: underline;
+  text-decoration-color: var(--border-control);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 4px;
+}
+.row:has(> .quiet[data-testid='start-whole']) { justify-content: flex-start; }
+/* Hover only where there is a pointer that hovers (a tap would leave it lit), and never on a
+   part that cannot be picked (its dashed edge stays). */
+@media (hover: hover) {
+  .part:not([aria-disabled='true']):hover { border-color: var(--text-secondary); }
+  .quiet[data-testid='start-whole']:hover { color: var(--text-primary); }
 }
 .pending {
   flex: 1 1 180px;
@@ -148,7 +173,35 @@
 }
 @media (min-width: 1024px) and (min-height: 500px) {
   .anchor { max-width: none; margin: 0; }
-  .card { top: 16px; left: 40px; right: auto; margin: 0; width: min(520px, calc(60% - 56px)); }
+  /* Under the transport row at the top of the chords column, clear of the mixer (440px). */
+  .card {
+    top: 148px;
+    left: 40px;
+    right: auto;
+    margin: 0;
+    width: calc(100% - 520px);
+    max-width: none;
+    padding: 22px 24px 12px;
+    border-color: var(--border-strong);
+    border-radius: 14px;
+    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.06);
+  }
+  .title { font-size: 20px; line-height: 26px; font-weight: var(--weight-semibold); letter-spacing: -0.01em; }
+  .close { color: var(--text-muted); }
+  .body > .row[role='group'] { margin-top: 8px; gap: 12px; }
+  /* Natural widths, all five in one row (the card is at least 456px inside). */
+  .part { flex: 0 0 auto; padding: 0 20px; font-weight: var(--weight-medium); }
+  .row:has(> .quiet[data-testid='start-whole']) { margin-top: -4px; }
+  .quiet[data-testid='start-whole'] { flex: 0 0 auto; width: auto; margin-right: auto; padding-inline: 0; font-size: 14px; }
+}
+/* 1024-1099 wide: a little tighter, so the five still make one row (never four and a lone fifth). */
+@media (min-width: 1024px) and (max-width: 1099px) and (min-height: 500px) {
+  .body > .row[role='group'] { gap: 8px; }
+  .part { padding: 0 16px; }
+}
+@media (hover: hover) and (min-width: 1024px) and (min-height: 500px) {
+  .part:not([aria-disabled='true']):hover { border-color: var(--text-muted); }
+  .quiet[data-testid='start-whole']:hover { text-decoration-color: var(--text-secondary); }
 }
 @media (max-height: 499px) and (min-width: 560px) {
   .anchor { max-width: none; margin: 0; }
@@ -161,45 +214,4 @@
   .text { margin-top: -4px; line-height: 1.3; }
   .row,
   .body { gap: 6px; }
-}
-
-/* UI audit 12-23 (29C): the part choices are outlined pills, not white slabs, and "Play the
-   whole song" is a quiet text action. On a computer the picker is a layer over the chord
-   stage, just under the top transport, so Play and the timeline stay in view. */
-.part { background: transparent; border: 1.5px solid var(--border-control); color: var(--text-primary); border-radius: 9999px; font-weight: 600; }
-.part:hover { border-color: var(--text-secondary); }
-.quiet { border-radius: 9999px; }
-.quiet[data-testid='start-whole'] {
-  border: 0;
-  background: transparent;
-  padding: 0 4px;
-  min-height: 44px;
-  color: #d4d4d8;
-  font-weight: 500;
-  text-decoration: underline;
-  text-decoration-color: #71717a;
-  text-decoration-thickness: 1px;
-  text-underline-offset: 4px;
-}
-.quiet[data-testid='start-whole']:hover { color: #fafafa; }
-.row:has(> .quiet[data-testid='start-whole']) { justify-content: flex-start; }
-@media (min-width: 1024px) and (min-height: 500px) {
-  .card {
-    top: 148px;
-    width: calc(100% - 520px);
-    max-width: none;
-    padding: 22px 24px 12px;
-    border: 1px solid #3f3f46;
-    border-radius: 14px;
-    background: #1d1d1f;
-    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.06);
-  }
-  .title { font-size: 20px; line-height: 26px; font-weight: 600; letter-spacing: -0.01em; }
-  .close { color: #a1a1aa; }
-  .body > .row[role='group'] { margin-top: 8px; gap: 12px; }
-  .part { flex: 0 0 auto; padding: 0 20px; border-color: #52525b; font-weight: 500; }
-  .part:hover { border-color: #71717a; }
-  .row:has(> .quiet[data-testid='start-whole']) { margin-top: -4px; }
-  .quiet[data-testid='start-whole'] { flex: 0 0 auto; width: auto; margin-right: auto; padding-inline: 0; font-size: 14px; }
-  .quiet[data-testid='start-whole']:hover { text-decoration-color: #e4e4e7; }
 }

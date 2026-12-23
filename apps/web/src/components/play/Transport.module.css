@@ -269,13 +269,8 @@
   .rail, .fill { top: 19px; height: 6px; }
   .thumb { top: 14px; width: 16px; height: 16px; margin-left: -8px; border-radius: 8px; }
   .times { font-size: 13px; margin-top: 0; }
-  .buttons { justify-content: center; gap: 24px; padding: 0; height: 96px; }
+  .buttons { justify-content: center; padding: 0; }
   .play { width: 72px; height: 72px; border-radius: 36px; }
-}
-
-/* Laptop windows: compact, with Player.module.css's block of the same height. */
-@media (min-width: 1024px) and (min-height: 500px) and (max-height: 760px) {
-  .buttons { height: 80px; }
 }
 
 /* And under a set list's "Next song" row (Player.module.css has the other half). */
@@ -331,10 +326,13 @@
 :global([data-large-text]) .mixState { white-space: normal; overflow-wrap: anywhere; }
 
 /* UI audit 12-23 (29C): on a computer, one transport row at the top of the chords column:
-   the buttons first, then the timeline. The times read in Inter, not mono. */
+   the buttons first, then the timeline (Transport.tsx renders them in that order there; the
+   `order` covers the first paint). A loading or error hint takes its own line under the row,
+   so it never squeezes the timeline. The times read in the UI face, not mono. */
 @media (min-width: 1024px) and (min-height: 500px) {
-  .root { flex-direction: row; align-items: center; gap: 24px; }
+  .root { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 0 24px; }
   .buttons { order: -1; height: 72px; flex: 0 0 auto; gap: 16px; padding: 0; }
-  .seek { flex: 1 1 auto; min-width: 0; padding-left: 12px; }
-  .times { font-family: inherit; font-weight: 500; color: #a1a1aa; }
+  .seek { flex: 1 1 0; min-width: 0; padding-left: 12px; }
+  .hint { flex: 0 0 100%; padding: 0 0 4px; }
+  .times { font-family: inherit; font-weight: 500; color: var(--text-muted); }
 }

@@ -1,15 +1,19 @@
 // REAL-BROWSER GATE (29C PR-2, #1007): the signed-out sign-up card never covers a control.
 //
 // The card (PlayerScreen, data-testid player-signup) shows when a signed-out visitor pauses
-// after 15 s of play or the demo ends. It is an overlay, so the chord stage keeps its height,
-// and it may cover chords; review R2 of #1007 found it covering the landscape part pills
-// (568x320) and the desktop voice presets (1024-1300 wide). This gate mounts the real
-// PlayerView with the card showing (status 'ended') at phone portrait, landscape phone and
-// desktop sizes and asserts, at every size:
+// after 15 s of play or the demo ends. On a computer and on a phone at least 640px tall it is a
+// slim bar in the flow under the header (UI audit 12-23, 29C); on a shorter phone and a phone on
+// its side it is an overlay, so the chord stage keeps its height, and it may cover chords. Review
+// R2 of #1007 found the overlay covering the landscape part pills (568x320) and the desktop voice
+// presets (1024-1300 wide); review R1 of #1109 found the in-flow bar pushing Play off a small
+// phone's first screen. This gate mounts the real PlayerView with the card showing (status
+// 'ended') at phone portrait, landscape phone and desktop sizes and asserts, at every size:
 //   * the card is inside the viewport and below the header (no overlap with it);
 //   * it intersects no visible control outside itself and outside the chord stage (part pills,
 //     section strip, seek line, transport, presets, mixer, header buttons);
-//   * its "Start free" and close buttons are >= 44x44.
+//   * its "Start free" and close buttons are >= 44x44;
+// and on the small phones (320x568, 360x560, 390x844, 568x320): neither the page nor the player
+// scrolls, and Play is whole on the first screen.
 // It FAILS (does not skip) when Chromium, the page or the card is missing.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -31,7 +35,8 @@ const FIX = JSON.parse(readFileSync(join(WEB, 'test/fixtures/demo-chords', `${SL
 const ARTIST = 'The Royal Sundowners';
 const TITLE = 'Lucky Ticket';
 const STEMS = ['drums', 'bass', 'guitar', 'keys', 'vocals', 'other'];
-const SIZES = ['320x568', '390x844', '568x320', '640x360', '667x375', '740x360', '844x390', '932x430', '1024x768', '1100x800', '1280x800', '1440x900'];
+const SIZES = ['320x568', '360x560', '390x844', '568x320', '640x360', '667x375', '740x360', '844x390', '932x430', '1024x768', '1100x450', '1100x800', '1280x480', '1280x800', '1440x900'];
+const SMALL = ['320x568', '360x560', '390x844', '568x320'];
 
 async function bundle() {
   const res = await esbuild.build({
@@ -130,7 +135,13 @@ async function measure(browser, built, vp, c) {
           hits.push(`${e.getAttribute('data-testid') || e.getAttribute('aria-label') || e.textContent.trim().slice(0, 20)} [${[r.left, r.top, r.right, r.bottom].map(Math.round)}]`);
       }
       const own = [card.querySelector('[data-testid="player-signup-action"]'), card.querySelector('[data-testid="player-signup-close"]')].map((e) => e.getBoundingClientRect());
-      return { card: { l: c.left, t: c.top, r: c.right, b: c.bottom }, headBottom: head.bottom, vw: innerWidth, vh: innerHeight, hits, own: own.map((r) => [r.width, r.height]) };
+      const player = document.querySelector('[data-testid="player"]');
+      const p = document.querySelector('[data-testid="transport-play"]').getBoundingClientRect();
+      return {
+        card: { l: c.left, t: c.top, r: c.right, b: c.bottom }, headBottom: head.bottom, vw: innerWidth, vh: innerHeight, hits, own: own.map((r) => [r.width, r.height]),
+        scroll: [document.scrollingElement.scrollHeight - innerHeight, player.scrollHeight - player.clientHeight],
+        play: [p.left, p.top, p.right, p.bottom],
+      };
     });
     assert.deepEqual(errors, [], `page errors: ${errors.join('; ')}`);
     return m;
@@ -148,6 +159,16 @@ for (const vp of SIZES) {
     assert.ok(m.card.t >= m.headBottom - 0.5, `${vp}: card top ${m.card.t} overlaps the header (bottom ${m.headBottom})`);
     assert.deepEqual(m.hits, [], `${vp}: the card covers ${m.hits.join(', ')}`);
     for (const [w, h] of m.own) assert.ok(w >= 43.99 && h >= 43.99, `${vp}: a card button is ${w}x${h}`);
+  });
+}
+
+for (const vp of SMALL) {
+  test(`${vp}: with the sign-up card showing, nothing scrolls and Play is whole on the first screen`, async () => {
+    const m = await measure(browser, built, vp, { semis: 0, title: TITLE, artist: ARTIST });
+    if (LOG) console.log(JSON.stringify({ vp, scroll: m.scroll, play: m.play }));
+    assert.ok(m.scroll[0] <= 0 && m.scroll[1] <= 0, `${vp}: scrolls (page ${m.scroll[0]}px, player ${m.scroll[1]}px)`);
+    const [l, t, r, b] = m.play;
+    assert.ok(l >= -0.5 && t >= -0.5 && r <= m.vw + 0.5 && b <= m.vh + 0.5, `${vp}: Play is not whole on screen [${m.play.map(Math.round)}]`);
   });
 }
 

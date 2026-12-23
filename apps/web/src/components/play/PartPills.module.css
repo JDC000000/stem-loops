@@ -3,7 +3,7 @@
    - One row between the chord stage and the section strip. Each pill is 44px
      tall (A16 touch target) and 22px round (the pill radius).
    - State is shown by FILL and LABEL, never by colour alone:
-       100%     page fill, 1px control edge, the stem-colour bar full width
+       100%     no fill, no edge (UI audit 29C, the rule at the end), the stem-colour bar full width
        30% etc  selected (#222, 2px #fff edge), the bar at that width
        muted    selected, the name struck through, no bar
        solo     selected, "solo" in bold, the bar full width
@@ -241,6 +241,11 @@
 :global([data-large-text]) .pill { height: auto; min-height: var(--touch-min, 44px); padding: 4px 2px 10px; }
 :global([data-large-text]) .hint { position: static; margin: 4px 0; line-height: 1.3; white-space: normal; }
 
-/* UI audit 12-23 (29C): the parts are a quiet strip (label + colour underline), not six outlined pills. */
+/* UI audit 12-23 (29C): the parts are a quiet strip (label + colour underline), not six outlined
+   pills: an unpressed part has no fill and no edge; the pressed one keeps its fill and 2px white
+   edge, a part with no audio its dashed edge. Hover only where a pointer hovers (on touch it
+   would stay lit after a tap and read as pressed), never on a disabled part. */
 .pill { border-color: transparent; background: transparent; border-radius: 8px; }
-.pill[aria-pressed='true'], .pill:hover { background: var(--bg-selected, #222); }
+@media (hover: hover) {
+  .pill:not([aria-disabled='true']):hover { background: var(--bg-selected); }
+}

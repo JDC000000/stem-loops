@@ -315,10 +315,12 @@
 }
 
 /* ── the signed-out sign-up card (29C; 29G funnel check item 1) ────────────
-   Shows over the top of the chord stage, under the header, only when a signed-out
-   visitor pauses after playing a while or the song ends: it never takes layout room
-   (the stage keeps its height, so Now never shrinks for it). Not lime: lime stays on
-   Play, the one primary action; the card's action is a light filled button. */
+   Shows only when a signed-out visitor pauses after playing a while or the song ends.
+   Here (short portrait phones under 640px tall, phones on their side): a card over the
+   top of the chord stage, under the header, that takes no layout room, so Play stays on
+   the first screen. A computer and a phone at least 640px tall get a slim outlined bar in
+   the flow under the header instead (UI audit 12-23, the blocks below). Not lime: lime
+   stays on Play, the one primary action; the card's action is an outlined button. */
 .signUp {
   position: absolute;
   z-index: 9; /* under every sheet (Sheet.module.css: 10) */
@@ -339,17 +341,18 @@
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
 }
 .signUpText { flex: 1 1 200px; min-width: 0; }
-.signUpTitle { margin: 0; font-size: 17px; line-height: 1.3; font-weight: var(--weight-bold); color: var(--text-primary); }
-.signUpBody { margin: 2px 0 0; font-size: 14px; line-height: 1.35; color: var(--text-secondary); }
+.signUpTitle { margin: 0; font-size: 15px; line-height: 1.3; font-weight: var(--weight-bold); color: var(--text-primary); }
+.signUpBody { margin: 2px 0 0; font-size: 13px; line-height: 1.35; color: var(--text-secondary); }
 .signUpAction {
   flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
   min-height: var(--touch-min, 44px);
   padding: 0 18px;
-  border-radius: var(--radius-md, 4px);
-  background: var(--text-primary);
-  color: var(--bg-elevated);
+  border: 1.5px solid var(--border-control);
+  border-radius: 9999px;
+  background: transparent;
+  color: var(--text-primary);
   font-weight: var(--weight-bold);
   font-size: 16px;
   text-decoration: none;
@@ -701,14 +704,34 @@
   .subWrap { flex-shrink: 100; min-width: 250px; }
   .stage { padding: 28px 40px 20px; gap: 20px; }
   .main { padding-bottom: 12px; }
-  /* Over the chord stage only, clear of the right column (presets, mixer): review R2 of #1007. */
-  .signUp { top: 80px; left: 40px; right: auto; margin: 0; width: min(520px, calc(60% - 56px)); }
+  /* UI audit 12-23 (29C): the sign-up card is one slim outlined line in the flow under the
+     header (the title, then the body cut to fit), its action beside the close. It takes its
+     own room, so it covers no chord and no control. */
+  .signUp {
+    position: static;
+    flex: 0 0 auto;
+    flex-wrap: nowrap;
+    justify-content: flex-start;
+    gap: 16px;
+    max-width: none;
+    margin: 16px;
+    padding: 12px 12px 12px 24px;
+    border-color: var(--border-default);
+    border-radius: 12px;
+    background: transparent;
+    box-shadow: none;
+  }
+  .signUpText { display: flex; align-items: baseline; gap: 16px; flex: 0 1 auto; min-width: 0; }
+  .signUpTitle { font-size: 14px; }
+  .signUpBody { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text-muted); }
+  .signUpAction { margin-left: auto; padding: 0 16px; font-size: 14px; }
+  .signUpClose { position: static; flex: 0 0 auto; margin-left: 4px; }
   .main > fieldset,
   .main > [data-testid='transport'] { padding-left: 40px; padding-right: 40px; }
-  /* Where the screen still has to scroll (a notice in a very short window), Play stays on it
-     and a control reached with Tab stops above it. */
-  .root { scroll-padding-bottom: 170px; }
-  .main > [data-testid='transport'] { position: sticky; bottom: 0; z-index: 4; background: var(--bg-page); }
+  /* UI audit 12-23 (29C): Play leads. The transport is the first row of the chords column,
+     under the title bar, with a hairline under it (PlayerScreen renders it first there, so
+     the Tab order is the order on screen; `order` only covers the first paint). */
+  .main > [data-testid='transport'] { order: -2; border-bottom: 1px solid var(--border-default); padding-top: 12px; padding-bottom: 12px; }
 }
 
 /* Laptop windows (a 1366x768 laptop leaves about 620 to 660px): the same two columns with
@@ -987,36 +1010,25 @@
   .root[data-large-text] .main { position: sticky; top: 0; align-self: flex-start; min-height: calc(100svh - 200px); }
 }
 
-/* UI audit 12-23 (29C): Play leads. On a computer the transport moves above the chord stage,
-   under the title bar, with a hairline under it. The sign-up bar is in the flow under the
-   header (never over the chord or a control): outlined, no fill, its action beside the close. */
-.signUp { position: relative; background: transparent; border: 1px solid rgba(255, 255, 255, 0.1); box-shadow: none; }
-.signUpTitle { font-size: 15px; }
-.signUpBody { font-size: 13px; }
-.signUpAction { background: transparent; color: var(--text-primary); border: 1.5px solid var(--border-control); border-radius: 9999px; }
-@media (min-width: 1024px) and (min-height: 500px) {
-  .main > [data-testid='transport'] { order: -2; position: static; border-bottom: 1px solid var(--border-default); padding-top: 12px; padding-bottom: 12px; }
+/* UI audit 12-23 (29C): a phone at least 640px tall (and 560-1023 wide, in the centred 560px
+   column): the sign-up card is one slim outlined line in the flow under the header (no body
+   text); it pushes the stage down a little. Shorter phones keep the card over the chords
+   (the base rule), so Play stays on the first screen (gate: signup-card-placement). */
+@media (max-width: 1023px) and (min-height: 640px) {
   .signUp {
     position: static;
     flex: 0 0 auto;
     flex-wrap: nowrap;
-    justify-content: flex-start;
-    gap: 16px;
-    width: auto;
-    max-width: none;
-    margin: 16px 16px;
-    padding: 12px 12px 12px 24px;
+    gap: 8px;
+    width: calc(100% - 24px);
+    max-width: 536px;
+    margin: 12px auto 16px;
+    padding: 10px 6px 10px 12px;
+    border-color: var(--border-default);
     border-radius: 12px;
+    background: transparent;
+    box-shadow: none;
   }
-  .signUpText { display: flex; align-items: baseline; gap: 16px; flex: 0 1 auto; min-width: 0; }
-  .signUpTitle { font-size: 14px; }
-  .signUpBody { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #a1a1aa; }
-  .signUpAction { margin-left: auto; padding: 0 16px; font-size: 14px; }
-  .signUpClose { position: static; flex: 0 0 auto; margin-left: 4px; }
-}
-/* Phone: one slim line in the flow under the header (no body text); it pushes the stage down a little. */
-@media (max-width: 1023px) {
-  .signUp { position: static; flex: 0 0 auto; flex-wrap: nowrap; gap: 8px; max-width: none; margin: 12px 12px 16px; padding: 10px 6px 10px 12px; border-radius: 12px; }
   .signUpBody { display: none; }
   .signUpTitle { font-size: 14px; text-wrap: balance; }
   .signUpClose { position: static; flex: 0 0 auto; }

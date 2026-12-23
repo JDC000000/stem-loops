@@ -1,0 +1,91 @@
+/* 29C set sharing step 2 (S3 join, S4 part, S5 the bandmate's set). Phone first, 360 wide up.
+   Lime only on .primary: the page's one action. Chips are neutral; nothing here is amber. */
+
+.kicker {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+}
+.meta { margin: 4px 0 12px; font-size: 14px; color: var(--text-secondary); }
+.note { margin: 0; font-size: 13px; line-height: 1.4; color: var(--text-secondary); text-align: center; }
+
+/* The bottom action, kept on screen while the list scrolls. */
+.bar {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 0 calc(12px + env(safe-area-inset-bottom));
+  background: var(--bg-page);
+}
+.primary {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: var(--h-field);
+  padding: 0 16px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: var(--accent);
+  color: var(--accent-text);
+  font: inherit;
+  font-size: 17px;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+}
+.primary:hover { background: var(--accent-hover); }
+.primary:active { background: var(--accent-active); }
+.primary:disabled { opacity: 0.6; cursor: progress; }
+
+/* S3 */
+.join {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px 0 calc(16px + env(safe-area-inset-bottom));
+  border-top: 1px solid var(--border-default);
+}
+.joinTitle { margin: 0; font-size: 24px; line-height: 1.2; color: var(--text-primary); }
+
+/* S4: the start card's look, in the page flow instead of over the chord stage. */
+.sheet { position: static; margin: 16px 0; }
+.partBtn { flex: 1 1 calc(50% - 4px); min-height: 52px; }
+.partBtn[data-part='vocals'] { flex-basis: 100%; }
+
+/* S5 */
+.progress {
+  margin: 0 0 12px;
+  padding: 12px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  background: var(--bg-card);
+  font-size: 14px;
+  color: var(--text-primary);
+}
+.rowBtn {
+  width: 100%;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.rowBtn:disabled { cursor: progress; }
+.chip {
+  flex: 0 0 auto;
+  margin-left: auto;
+  padding: 3px 10px;
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-full);
+  font-size: 12px;
+  white-space: nowrap;
+  color: var(--text-secondary);
+}
+.chipReady { color: var(--text-primary); border-color: var(--text-primary); }

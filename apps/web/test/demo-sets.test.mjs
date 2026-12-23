@@ -1,6 +1,7 @@
 // The four demo sets on /history: the catalog's rules, the cards (happy-dom, fetch stubbed) and
 // where the page shows them. Layout is not checked here (no layout engine).
 import { test } from 'node:test';
+import { readFileSync } from 'node:fs';
 import assert from './helpers/dom-assert.mjs';
 
 import { buildModuleGraph } from './helpers/module-graph.mjs';
@@ -72,7 +73,8 @@ test('signed in: each card is one button with its three songs in order; a tap op
         assert.ok(cards[i].textContent.startsWith(s.genre) && cards[i].textContent.endsWith('Open set →'));
         assert.equal(cards[i].querySelectorAll('a, button').length, 0);
       }
-      assert.match(dom.document.body.textContent, /uses one of your monthly songs\./);
+      assert.match(dom.document.body.textContent, /Chords open right away\. Playing along with a song uses one of your monthly songs\./);
+      assert.ok(cards.every((c) => c.querySelector('[aria-hidden="true"]')?.textContent === '→'), 'the arrow is not read out');
       await dom.act(() => { card(dom, 'funk').click(); card(dom, 'funk').click(); card(dom, 'pop').click(); });
       assert.deepEqual(calls, ['POST /api/demo-sets/funk']);
       assert.match(card(dom, 'funk').textContent, /Opening…$/);
@@ -107,6 +109,7 @@ test('a refusal is said and the cards work again; an ended session goes to sign 
       const tap = async () => { await dom.act(() => card(dom, 'jazz').click()); await tick(dom); };
       await tap();
       assert.equal(errorText(dom), DEMO_SET_COPY.NOT_READY);
+      assert.equal(dom.findAll('[data-waiting]').length, 0, 'no card stays stepped back after a refusal');
       assert.equal(card(dom, 'jazz').closest('li').querySelector('[role="alert"]')?.textContent, DEMO_SET_COPY.NOT_READY, 'said at the card that was tapped');
       assert.equal(dom.findAll('[role="alert"]').length, 1, 'and only there');
       await tap();
@@ -161,7 +164,7 @@ test('/history signed out: the cards are links to sign up that come back here, w
     await withFetch(() => [500, {}], async (calls) => {
       const p = await page(dom, { cookie: false });
       assert.deepEqual(p.sets.map((a) => [a.tagName, a.getAttribute('href')]), DEMO_SETS.map(() => ['A', '/signup?return_to=%2Fhistory']));
-      assert.match(dom.document.body.textContent, /Open one with a free account\./);
+      assert.match(dom.document.body.textContent, /Open one with a free account\. Chords open right away\. Playing along with a song uses one of your monthly songs\./);
       assert.deepEqual(calls.filter((c) => /library|demo-sets/.test(c)), []);
     });
   });
@@ -173,4 +176,14 @@ test('/history: no cards when the library could not be read', async () => {
       assert.equal((await page(dom, {})).sets.length, 0);
     });
   });
+});
+
+test('the cards\' style: each genre has its own hue, on its name, the top line and the tint; waiting cards step back', () => {
+  const css = readFileSync(new URL('../src/components/library/DemoSets.module.css', import.meta.url), 'utf8');
+  const hues = DEMO_SETS.map((s) => css.match(new RegExp(`\\.card\\[data-demo-set='${s.slug}'\\] \\{ --genre: (var\\(--[a-z-]+\\)); \\}`))?.[1]);
+  assert.ok(hues.every(Boolean), `a hue for every set: ${hues}`);
+  assert.equal(new Set(hues).size, DEMO_SETS.length, 'no two sets share one');
+  assert.match(css, /\.card\[data-demo-set\] \{ background: color-mix\(in srgb, var\(--genre\) 8%, var\(--bg-card\)\); box-shadow: inset 0 3px 0 var\(--genre\); \}/);
+  assert.match(css, /\.genre \{[^}]*color: var\(--genre\);/);
+  assert.match(css, /\.card\[data-waiting\] \{ opacity: 0\.6; \}/);
 });

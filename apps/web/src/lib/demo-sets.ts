@@ -16,7 +16,7 @@ export interface DemoSet {
   readonly slug: string;
   /** The name of the caller's copy. */
   readonly name: string;
-  /** In a sentence: "Open the jazz set". */
+  /** The card's title (CSS capitalises it), and in a sentence: "Opening the jazz set…". */
   readonly genre: string;
   readonly songs: readonly DemoSetSong[];
 }

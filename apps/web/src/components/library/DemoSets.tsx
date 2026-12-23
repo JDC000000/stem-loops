@@ -10,7 +10,7 @@ import styles from './DemoSets.module.css';
 
 export const DEMO_SETS_SIGNUP = `/signup?return_to=${encodeURIComponent('/history')}`;
 export const DEMO_SETS_NOTE = 'Chords open right away. Playing along with a song uses one of your monthly songs.';
-export const DEMO_SETS_NOTE_SIGNED_OUT = 'Open one with a free account. Chords open right away.';
+export const DEMO_SETS_NOTE_SIGNED_OUT = 'Open one with a free account. Chords open right away. Playing along with a song uses one of your monthly songs.';
 
 export interface DemoSetsProps {
   readonly signedIn: boolean;
@@ -81,7 +81,7 @@ export function DemoSets({ signedIn, afterStarters = false, go = navigate }: Dem
                   <span className={styles.artist}>{` · ${s.artist}`}</span>
                 </span>
               ))}
-              <span className={styles.open}>{opening === set.slug ? 'Opening…' : 'Open set →'}</span>
+              <span className={styles.open}>{opening === set.slug ? 'Opening…' : <>Open set <span aria-hidden="true">→</span></>}</span>
             </>
           );
           const shared = { className: `jp-row ${styles.card}`, 'data-demo-set': set.slug };

@@ -128,6 +128,7 @@ const PRIVACY_DISCLOSURES = [
   'the chords, keys and sections, and the web address of each song that came from a link, so that they can make their own audio.',
   'can save a copy of a shared set to their own account, and they can share their copy with others.',
   'Removing a song from your set, turning the link off or deleting the set does not change copies already saved.',
+  'Nothing made from the audio is kept, except the chords, key and sections in copies other people saved of a set you shared.',
   'When a song’s audio is deleted from your account, copies keep its chords, key and sections until you remove the song from your library or delete your account; the names and web addresses stay in them.', // KEEPCHORDS (#1099, #1095)
 ];
 
@@ -472,7 +473,7 @@ const SWITCHED = {
   'src/app/(landing)/compare/chordify/page.tsx': 2, // the path in comments and pageFor(); notFound() with the switch off
   'src/app/(landing)/page.tsx': 2, // A4: the hero lead and the OG description, both ON branches
   'src/app/loops/page.tsx': 0, // reads the switch and passes it to LoopsView
-  'src/app/(landing)/privacy/page.tsx': 11, // +3: the share-link and saved-copy DISCLOSURES (PRIVACY_DISCLOSURES)
+  'src/app/(landing)/privacy/page.tsx': 12, // +4: the share-link and saved-copy DISCLOSURES (PRIVACY_DISCLOSURES)
   'src/app/(landing)/terms/page.tsx': 4,
   'src/components/landing/faq.tsx': 7, // +1: the pickup answer (#379 item 3), ON branch only; +1: the capo sentence (QW-4), ON branch only
   'src/lib/emails/templates/welcome.ts': 1,

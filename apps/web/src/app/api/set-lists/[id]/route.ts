@@ -15,6 +15,7 @@ import * as Sentry from '@sentry/nextjs';
 import { getUser } from '@/lib/auth/supabase';
 import { BAD_ORIGIN, crossOriginRefusal } from '@/lib/same-origin';
 import { checkSetListName, isUuid, type SetListDetail } from '@/lib/set-lists';
+import { forgetKeptChords, withKeptCharts } from '@/lib/kept-chords-server';
 import { deleteSetList, getSetList, renameSetList } from '@/lib/set-lists-server';
 
 export const runtime = 'nodejs';
@@ -38,7 +39,7 @@ export async function GET(_req: NextRequest, props: Ctx) {
     if (!isUuid(params?.id)) return notFound();
     const list = await getSetList(user.user_id, params.id);
     if (!list) return notFound();
-    const body: SetListResponse = { list };
+    const body: SetListResponse = { list: await withKeptCharts(list) };
     return NextResponse.json(body, { headers: NO_STORE });
   } catch (err) {
     Sentry.captureException(err);
@@ -81,7 +82,9 @@ export async function DELETE(req: NextRequest, props: Ctx) {
     const user = await getUser();
     if (!user) return fail(401, 'AUTH_REQUIRED', 'Sign in to change your set lists.');
     if (!isUuid(params?.id)) return notFound();
-    if (!(await deleteSetList(user.user_id, params.id))) return notFound();
+    const gone = await deleteSetList(user.user_id, params.id);
+    if (!gone) return notFound();
+    await forgetKeptChords(gone);
     return new NextResponse(null, { status: 204, headers: NO_STORE });
   } catch (err) {
     Sentry.captureException(err);

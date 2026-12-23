@@ -31,6 +31,7 @@ import {
 import { MAX_SET_LISTS, SET_LIST_NAME_MAX, canAddList } from '@/lib/set-lists';
 import { isShareToken, type SharedViewer } from '@/lib/set-share';
 import { SHARE_MEMBER_LIMIT, type JoinResponse } from '@/lib/set-share-join';
+import { readKeptChords } from '@/lib/kept-chords-server';
 import { memberCountSql, readChart, type SharedChords } from '@/lib/set-share-server';
 
 export type JoinResult =
@@ -209,10 +210,13 @@ export async function joinSharedSet(userId: string, token: unknown): Promise<Joi
   });
 }
 
-/** The chords of an item of the CALLER's set, through shared_job_id. Null (-> 404): not their item. */
+/**
+ * The chords of an item of the CALLER's set: through shared_job_id while that song is kept, else the
+ * snapshot the worker left when it expired. Null (-> 404): not their item.
+ */
 export async function getItemChords(userId: string, listId: string, itemId: string): Promise<SharedChords | null> {
-  const r = await db.query<{ job_id: string | null; musical_key: string | null }>(
-    `SELECT j.id AS job_id, j.musical_key
+  const r = await db.query<{ item_id: string; source: string; job_id: string | null; musical_key: string | null }>(
+    `SELECT s.item_id::text AS item_id, s.source, j.id AS job_id, j.musical_key
        FROM public.set_list_songs s
        JOIN public.set_lists l ON l.id = s.set_list_id
        LEFT JOIN LATERAL (
@@ -223,7 +227,8 @@ export async function getItemChords(userId: string, listId: string, itemId: stri
   );
   const hit = r.rows[0];
   if (!hit) return null;
-  return hit.job_id ? readChart(hit.job_id, hit.musical_key) : { available: false };
+  if (hit.job_id) return readChart(hit.job_id, hit.musical_key);
+  return hit.source === 'demo' ? { available: false } : readKeptChords(hit.item_id);
 }
 
 /** The link an item of the CALLER's set was made from. Null: not their item. Never put it in a response. */

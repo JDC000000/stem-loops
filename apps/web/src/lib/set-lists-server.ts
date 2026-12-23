@@ -18,7 +18,9 @@
 // live = done and retained (JOB_RETAINED_UNTIL_SQL), or in flight (IN_FLIGHT_STATUSES).
 // An item copied from a shared set (lib/set-share-join-server.ts) also has shared_job_id, the
 // OWNER's job whose chords it may show. It never makes an item playable and is never returned:
-// it only sets `chart` when the item has no live job of its own.
+// it only sets `chart` when the item has no live job of its own. Once that job is swept, `chart`
+// comes from the snapshot the worker kept (lib/kept-chords-server.ts), which only the caller's own
+// GET asks for: getSetList also serves the public page and the join, which must not.
 //
 // LOCKS. Creating a list takes a per-user advisory lock (the 50-list limit). Every change to
 // a list's items locks the list row FOR UPDATE first (the 200-song limit, compact positions,
@@ -146,10 +148,17 @@ export async function renameSetList(ownerId: string, listId: string, name: strin
   }
 }
 
-/** Deletes the list and (FK cascade) its items. Never a job: items are metadata (AC 3). */
-export async function deleteSetList(ownerId: string, listId: string): Promise<boolean> {
-  const res = await db.query(`DELETE FROM public.set_lists WHERE id = $1::uuid AND user_id = $2::uuid`, [listId, ownerId]);
-  return (res.rowCount ?? 0) > 0;
+/**
+ * Deletes the list and (FK cascade) its items. Never a job: items are metadata (AC 3). The ids of
+ * the items that went with it (RETURNING still sees them), or null when it is not the caller's.
+ */
+export async function deleteSetList(ownerId: string, listId: string): Promise<string[] | null> {
+  const res = await db.query<{ item_ids: string[] }>(
+    `DELETE FROM public.set_lists WHERE id = $1::uuid AND user_id = $2::uuid
+     RETURNING ARRAY(SELECT s.item_id::text FROM public.set_list_songs s WHERE s.set_list_id = set_lists.id) AS item_ids`,
+    [listId, ownerId],
+  );
+  return res.rows[0]?.item_ids ?? null;
 }
 
 // ─── one list, resolved ──────────────────────────────────────────────────────
@@ -313,9 +322,9 @@ export async function addSongToSetList(ownerId: string, listId: string, jobId: s
   });
 }
 
-export type RemoveResult = { ok: true; removed: boolean } | { ok: false; reason: 'not_found' };
+export type RemoveResult = { ok: true; item_ids: string[] } | { ok: false; reason: 'not_found' };
 
-/** Remove one item (by item id, or by the job it plays) and close the gap in positions. */
+/** Remove one item (by item id, or by the job it plays) and close the gap in positions. `item_ids`: what went. */
 export async function removeSongFromSetList(
   ownerId: string,
   listId: string,
@@ -325,20 +334,20 @@ export async function removeSongFromSetList(
     if (!(await lockOwnedList(c, ownerId, listId))) return { ok: false, reason: 'not_found' } as const;
     const del =
       'itemId' in by
-        ? await c.query<{ position: number }>(
-            `DELETE FROM public.set_list_songs WHERE set_list_id = $1::uuid AND item_id = $2::uuid RETURNING position`,
+        ? await c.query<{ item_id: string }>(
+            `DELETE FROM public.set_list_songs WHERE set_list_id = $1::uuid AND item_id = $2::uuid RETURNING item_id::text AS item_id`,
             [listId, by.itemId],
           )
-        : await c.query<{ position: number }>(
+        : await c.query<{ item_id: string }>(
             `DELETE FROM public.set_list_songs
               WHERE set_list_id = $1::uuid
                 AND (job_id = $2::uuid
                      OR (source = 'link' AND youtube_url = (
                            SELECT j.youtube_url FROM public.jobs j WHERE j.id = $2::uuid AND j.user_id = $3::uuid)))
-              RETURNING position`,
+              RETURNING item_id::text AS item_id`,
             [listId, by.jobId, ownerId],
           );
-    if (del.rows.length === 0) return { ok: true, removed: false } as const;
+    if (del.rows.length === 0) return { ok: true, item_ids: [] };
     // Renumber 0..n-1 in the current order (deferred unique: checked at COMMIT).
     await c.query(
       `UPDATE public.set_list_songs s SET position = o.rn - 1
@@ -348,7 +357,7 @@ export async function removeSongFromSetList(
       [listId],
     );
     await c.query(`UPDATE public.set_lists SET updated_at = now() WHERE id = $1::uuid`, [listId]);
-    return { ok: true, removed: true } as const;
+    return { ok: true, item_ids: del.rows.map((r) => r.item_id) };
   });
 }
 

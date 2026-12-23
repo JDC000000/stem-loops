@@ -116,6 +116,7 @@ const ROUTES = [
     rel: 'set-lists/[id]/items/[item]/audio/route.ts',
     call: (m, r) => m.POST(r, { params: { id: JOB_ID, item: JOB_ID } }),
   },
+  { name: 'POST /api/set-lists/:id/catch-up', rel: 'set-lists/[id]/catch-up/route.ts', call: (m, r) => m.POST(r, { params: { id: JOB_ID } }) },
 ];
 
 const REFUSED = [

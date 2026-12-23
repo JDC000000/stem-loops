@@ -6,6 +6,8 @@
 // POST /api/set-lists/:id/items/:item/audio    no body. MakeAudioResponse: the link song's audio,
 //                                              made in the caller's account. It counts as one of
 //                                              their songs, by the same rules as a pasted link.
+// POST /api/set-lists/:id/catch-up             no body. CatchUpResponse: the songs the owner added
+//                                              since, put at the end of the caller's copy.
 // Every refusal is { error_code, message }. Show `message`: it is the plain sentence.
 
 /** At most this many different bandmates per set, over every link it ever had. */
@@ -18,6 +20,8 @@ export const SHARE_FULL_NOTE = `This set is full: ${SHARE_MEMBER_LIMIT} bandmate
 export const joinApi = (token: string): string => `/api/s/${token}/join`;
 export const itemChordsApi = (setId: string, itemId: string): string => `/api/set-lists/${setId}/items/${itemId}/chords`;
 export const itemAudioApi = (setId: string, itemId: string): string => `/api/set-lists/${setId}/items/${itemId}/audio`;
+
+export const catchUpApi = (setId: string): string => `/api/set-lists/${setId}/catch-up`;
 
 export type JoinResponse = {
   /** The caller's own set: open /sets/<id>. The name can end in " (2)" when theirs was taken. */
@@ -45,6 +49,22 @@ export const JOIN_COPY: Readonly<Record<Exclude<JoinErrorCode, 'BAD_ORIGIN'>, st
   SHARE_FULL: `This set already has ${SHARE_MEMBER_LIMIT} bandmates, so no one else can join. You can still look at it here.`,
   SET_LIST_LIMIT: 'You already have 50 set lists. Delete one, then tap again.',
   INTERNAL_ERROR: 'We could not save this set. Please try again.',
+};
+
+/** `added`: the new items' ids, in order. Empty when there was nothing left to add (a second tap). */
+export type CatchUpResponse = { added: string[] };
+export type CatchUpErrorCode =
+  | 'RATE_LIMITED' // 429, with Retry-After
+  | 'AUTH_REQUIRED' // 401
+  | 'NOT_FOUND' // 404: not the caller's copy, or the link or the set it came from is gone
+  | 'SET_LIST_FULL' // 409: they do not all fit under MAX_SET_LIST_SONGS; none is added
+  | 'INTERNAL_ERROR'; // 500
+export const CATCH_UP_COPY: Readonly<Record<CatchUpErrorCode, string>> = {
+  RATE_LIMITED: 'You’re tapping too fast. Wait a minute and try again.',
+  AUTH_REQUIRED: 'Sign in to add these songs.',
+  NOT_FOUND: 'These songs can’t be added now. The set they’re from may not be shared any more.',
+  SET_LIST_FULL: 'A set holds up to 200 songs, and these don’t all fit in yours. Take some out with “Edit this set”, then try again.',
+  INTERNAL_ERROR: 'Those songs weren’t added. Please try again.',
 };
 
 export type ChartSegment = { start_sec: number; end_sec: number; label: string; confidence: number };

@@ -22,7 +22,7 @@ export const JOIN_LEAD_SIGNED_IN_NO_CHORDS = 'Get these songs in your account, i
 /** Instead of the join: the owner's link to their own set, and an earlier joiner's own copy. */
 export const OPEN_OWN_SET = 'Open your set';
 export const HAVE_COPY = 'You already have your own copy of this set.';
-/** Songs of the shared set with no match in the copy (added later, or taken out of the copy). Words only: nothing adds them yet. */
+/** Songs of the shared set with no match in the copy (added later, or taken out of the copy). The copy's own page offers the ones added later. */
 export const missingSongs = (n: number): string => `This set has ${songCount(n)} we can’t find in your copy.`;
 export const OPEN_COPY = 'Open your copy';
 /** SHARE_MEMBER_LIMIT people joined: said before any tap, instead of the join button. */
@@ -106,6 +106,38 @@ export const EDIT_SET = 'Edit this set';
 export const DEMO_GONE = 'This demo song isn’t available right now.';
 /** SharedChart's 404 on the member route: the song is no longer in this set. */
 export const CHART_GONE = 'This song isn’t in your set any more.';
+
+// ── songs the owner added later (design set-catch-up v0.1, C1 to C4) ───────────
+export const newSongsTitle = (n: number): string => `${songCount(n)} ${n === 1 ? 'was' : 'were'} added to the shared set`;
+/** The titles the route sends (3 at most), then how many more there are. */
+export const newSongsList = (titles: readonly string[], count: number): string =>
+  titles.join(', ') + (count > titles.length ? ` and ${count - titles.length} more` : '');
+export const addSongs = (n: number): string => `Add ${songCount(n)}`;
+export const ADDING = 'Adding…';
+export const NOT_NOW = 'Not now';
+export const addedSongs = (n: number): string => `Added ${songCount(n)} to the end of your set.`;
+/** A second tap, another tab, or the owner took them out again: we cannot tell which. */
+export const NOTHING_TO_ADD = 'There’s nothing new to add now.';
+/** No answer: the songs may have been added all the same, so it does not say they weren't. */
+export const ADD_NO_ANSWER = 'We didn’t get an answer. Check your connection and try again.';
+export const NEW_LABEL = 'New';
+
+const notNowKey = (setId: string): string => `sl.set.notnow.${setId}`;
+/** "Not now": hold the card back until the owner adds a song newer than `latest`. */
+export function saveNotNow(setId: string, latest: string): void {
+  try {
+    globalThis.localStorage?.setItem(notNowKey(setId), latest);
+  } catch {
+    /* full or blocked: it holds for this visit only */
+  }
+}
+export function readNotNow(setId: string): string | null {
+  try {
+    return globalThis.localStorage?.getItem(notNowKey(setId)) ?? null;
+  } catch {
+    return null;
+  }
+}
 
 // ── the one-time join marker (S3) ─────────────────────────────────────────────
 /** ?join=1 joins only in the browser that tapped sign-up or sign-in for this set, within an hour. */

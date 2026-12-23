@@ -718,6 +718,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
         list={list}
         part={readPart()}
         focusTitle={backFromEdit}
+        onReload={load}
         onEdit={() => {
           setBackFromEdit(false);
           setEditCopy(true);

@@ -303,8 +303,10 @@ export async function addSongToSetList(ownerId: string, listId: string, jobId: s
       clipTitle(source === 'demo' ? (demoForJobId(j.id)?.title ?? j.title) : j.title) ?? clipTitle(j.original_filename);
     const videoId = (j.video_id && /^[A-Za-z0-9_-]{11}$/.test(j.video_id) ? j.video_id : null) ?? youtubeVideoId(url);
     const ins = await c.query<{ item_id: string }>(
-      `INSERT INTO public.set_list_songs (set_list_id, job_id, source, youtube_url, video_id, title, position)
-       VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7)
+      // Not now(), which is when this transaction began: a join or a catch-up that held the list first
+      // would then look later than this song, and it would never be offered (set-share-join-server.ts).
+      `INSERT INTO public.set_list_songs (set_list_id, job_id, source, youtube_url, video_id, title, position, added_at)
+       VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7, clock_timestamp())
        RETURNING item_id::text AS item_id`,
       [listId, jobId, source, url, videoId, title, count],
     );

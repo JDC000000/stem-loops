@@ -652,3 +652,28 @@ test('the join bar: not sticky on the song page or at very large text; the set p
   const rule = g.match(/html,\s*body\s*\{[^}]*\}/)?.[0] ?? '';
   assert.match(rule, /overflow-x: hidden;\s*overflow-x: clip;/, 'clip last, hidden only as the fallback');
 });
+
+test('a bandmate’s copy reads itself again after "Add 1 song", and keeps the page while it does', async () => {
+  const id = LIST;
+  const items = [{ item_id: ITEM(1), position: 0, source: 'link', title: 'Creep', state: 'expired', job_id: null, chart: true }];
+  const more = [...items, { item_id: ITEM(2), position: 1, source: 'link', title: 'Late', state: 'expired', job_id: null, chart: true }];
+  await withDom(async (dom) => {
+    let posted = false;
+    const f = stubFetch((u, init) => {
+      if (u.endsWith('/catch-up')) { assert.equal(init?.method, 'POST'); posted = true; return [200, { added: [ITEM(2)] }]; }
+      return [200, { list: { id, name: 'Friday gig', is_demo: false, from_share: true, items: posted ? more : items,
+        ...(posted ? {} : { new_from_owner: { count: 1, titles: ['Late'], latest: '2026-12-23T10:00:00.000Z' } }) } }];
+    });
+    try {
+      await dom.mount(React.createElement(SetListView, { id }));
+      await dom.act();
+      await dom.act(async () => { dom.find('[data-testid="catch-up-add"]').click(); for (let i = 0; i < 30; i += 1) await Promise.resolve(); });
+      await dom.act();
+      assert.equal(dom.find('[data-testid="catch-up-status"]').textContent, 'Added 1 song to the end of your set.');
+      assert.equal(dom.window.document.activeElement, dom.find(`[data-item="${ITEM(2)}"] button`));
+    } finally {
+      f.restore();
+      await dom.unmountAll();
+    }
+  });
+});

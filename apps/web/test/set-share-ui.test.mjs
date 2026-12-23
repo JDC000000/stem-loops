@@ -175,6 +175,32 @@ test('a set joined from a share link (from_share) shows the bandmate view (29C S
   });
 });
 
+test('a bandmate’s copy: "Edit this set" opens the controls in edit mode, copied charts say "Chords now", and Done goes back (30B play test #6)', async () => {
+  const id = LIST;
+  await withDom(async (dom) => {
+    const items = [
+      { item_id: ITEM(1), position: 0, source: 'link', title: 'Creep', state: 'expired', job_id: null, chart: true },
+      { item_id: ITEM(2), position: 1, source: 'upload', title: 'Song 2', state: 'unavailable', job_id: null, chart: true },
+      { item_id: ITEM(3), position: 2, source: 'link', title: 'Offline', state: 'expired', job_id: null },
+    ];
+    const f = stubFetch((u) => (u.endsWith('/share') ? [200, { share: null }] : [200, { list: { id, name: 'Friday gig', is_demo: false, from_share: true, items } }]));
+    try {
+      await dom.mount(React.createElement(SetListView, { id }));
+      await dom.act();
+      await dom.act(async () => { dom.find('[data-testid="bandmate-edit"]').click(); });
+      assert.ok(dom.find('[data-testid="set-view"]'));
+      assert.equal(dom.find('[data-testid="set-edit"]').textContent, 'Done', 'straight into edit mode');
+      const chips = [...dom.window.document.querySelectorAll('[data-testid="set-item-state"]')].map((c) => c.textContent);
+      assert.deepEqual(chips, ['Chords now', 'Chords now', 'Audio expired']);
+      await dom.act(async () => { dom.find('[data-testid="set-edit"]').click(); });
+      assert.ok(dom.find('[data-testid="bandmate-set"]'), 'Done: back to the bandmate view');
+    } finally {
+      f.restore();
+      await dom.unmountAll();
+    }
+  });
+});
+
 // ── public pages ───────────────────────────────────────────────────────────
 
 const THREE = { name: 'Friday gig', songs: [
@@ -188,14 +214,18 @@ const reset = (set) => { globalThis.__sharedAsked = []; globalThis.__sharedSet =
 test('/s/<token>: songs in order, each opening its chart; a song without chords says so', async () => {
   reset(THREE);
   const html = await render(SetPage, { token: TOKEN });
-  assert.match(html, /A set shared with you<\/p><h1[^>]*>Friday gig<\/h1><p[^>]*>3 songs<\/p>/);
+  assert.match(html, /A shared set<\/p><h1[^>]*>Friday gig<\/h1><p[^>]*>3 songs<\/p>/);
+  // Before any tap: what they get, and that the account is free (30B play test #3).
+  assert.match(html, /data-testid="join-lead"[^>]*>Get these songs in a free account, in the same order, with their chords\.</);
   assert.deepEqual([...html.matchAll(/href="([^"]+)"/g)].map((m) => m[1]), [`/s/${TOKEN}/${ITEM(1)}`, `/s/${TOKEN}/${ITEM(3)}`]);
   assert.ok(html.indexOf('Wonderwall') < html.indexOf('Creep') && html.indexOf('Creep') < html.indexOf('Offline'));
   assert.ok(html.includes('Chords aren’t available for this song right now.'));
   // Step 2 (29C S3): one lime action; signed out it opens sign-up in place (set-share-bandmate.test.mjs).
   assert.match(html, /data-testid="join-cta"[^>]*>Play along with this set</);
   globalThis.__sharedViewer = { user_id: 'someone' };
-  assert.match(await render(SetPage, { token: TOKEN }), /data-testid="join-cta"/, 'signed in: the same action joins');
+  const signedIn = await render(SetPage, { token: TOKEN });
+  assert.match(signedIn, /data-testid="join-cta"/, 'signed in: the same action joins');
+  assert.match(signedIn, /Get these songs in your account, in the same order, with their chords\./);
   globalThis.__sharedViewer = null;
   globalThis.__sharedAsked.pop();
   assert.deepEqual(globalThis.__sharedAsked, [TOKEN]);
@@ -208,13 +238,46 @@ test('/s/<token>/<item>: previous and next song by name; unavailable song; ends 
   assert.match(mid, new RegExp(`href="/s/${TOKEN}/${ITEM(1)}" aria-label="Previous song: Wonderwall"`));
   assert.match(mid, new RegExp(`href="/s/${TOKEN}/${ITEM(3)}" aria-label="Next song: Offline"`));
   // 29C S2: the set on the left, "2 of 3" on the right, and the same one action as the set page.
-  assert.match(mid, /‹ Friday gig<\/a><span class="position">2 of 3<\/span>/);
+  assert.match(mid, /‹\u00a0Friday gig<\/a><span class="position"><span class="srOnly">Song <\/span>2 of 3<\/span>/);
   assert.match(mid, /data-testid="join-cta"[^>]*>Play along with this set</);
   assert.ok(!mid.includes('/signup'), 'the old footer is gone');
   const first = await render(SongPage, { token: TOKEN, item: ITEM(1) });
   assert.ok(!first.includes('Previous song') && first.includes('Next song'));
   const last = await render(SongPage, { token: TOKEN, item: ITEM(3) });
   assert.ok(last.includes('Previous song') && !last.includes('Next song'));
+});
+
+test('/s/<token> with no songs: no count line and no join bar (29C S1)', async () => {
+  reset({ name: 'Empty gig', songs: [] });
+  const html = await render(SetPage, { token: TOKEN });
+  assert.ok(html.includes('No songs in this set yet.'));
+  assert.ok(!/\d+ songs?</.test(html), 'no "0 songs"');
+  assert.ok(!html.includes('join-cta') && !html.includes('join-lead'));
+});
+
+test('/s/<token>/<item>: the join action knows who is looking: signed in posts the join, signed out opens sign-up with the set', async () => {
+  for (const viewer of [{ user_id: 'someone' }, null]) {
+    reset(THREE);
+    globalThis.__sharedViewer = viewer;
+    const el = await SongPage({ params: Promise.resolve({ token: TOKEN, item: ITEM(1) }) });
+    globalThis.__sharedViewer = null;
+    await withDom(async (dom) => {
+      const f = stubFetch((u) => (u.endsWith('/join') ? [200, { set: { id: LIST, name: 'Friday gig' }, joined: false, own: true }] : [404, {}]));
+      try {
+        await dom.mount(el);
+        await dom.act(async () => { dom.find('[data-testid="join-cta"]').click(); for (let i = 0; i < 10; i++) await Promise.resolve(); });
+        if (viewer) {
+          assert.ok(f.calls.includes(`POST /api/s/${TOKEN}/join`), 'signed in: the tap joins');
+        } else {
+          assert.ok(!f.calls.some((c) => c.startsWith('POST')), 'signed out: nothing is posted');
+          assert.match(dom.find('[data-testid="join-signup"]').textContent, /Friday gig · 3 songs/);
+        }
+      } finally {
+        f.restore();
+        await dom.unmountAll();
+      }
+    });
+  }
 });
 
 test('a dead token and an item outside the set are the app’s 404; the read limit stops before the lookup', async () => {

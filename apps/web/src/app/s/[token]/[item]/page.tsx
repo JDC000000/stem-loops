@@ -23,9 +23,11 @@ export default async function SharedSongPage(props: { params: Promise<{ token: s
       {/* 29C S2: the set on the left, where this song sits in it on the right. */}
       <p className={shareStyles.crumbs}>
         <a className={styles.textLink} href={sharePath(token)}>
-          ‹ {set.name}
+          ‹{'\u00a0'}
+          {set.name}
         </a>
         <span className={shareStyles.position}>
+          <span className={styles.srOnly}>Song </span>
           {i + 1} of {set.songs.length}
         </span>
       </p>

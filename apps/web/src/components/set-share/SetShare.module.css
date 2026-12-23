@@ -46,6 +46,8 @@
 
 /* S1 / S2 */
 .crumbs { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin: 0; font-size: 14px; }
+/* A 60-character set name with no spaces wraps instead of pushing the position off a 360px screen. */
+.crumbs > a { min-width: 0; overflow-wrap: anywhere; }
 .position { flex: 0 0 auto; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
 
 /* S3 */
@@ -133,3 +135,6 @@
 
 /* Headings that take focus when a view opens (tabIndex -1): no ring, since they are not controls. */
 .focusHead:focus { outline: none; }
+
+/* The one line above the join button: what they get, before any tap. */
+.lead { margin: 0; font-size: 14px; line-height: 1.4; color: var(--text-primary); text-align: center; }

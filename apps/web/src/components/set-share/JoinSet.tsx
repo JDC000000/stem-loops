@@ -1,6 +1,6 @@
 'use client';
 
-// S3 (and the join itself): the bottom of a shared set's page, /s/<token>. One lime action,
+// S3 (and the join itself): the bottom of both shared pages, /s/<token> and /s/<token>/<item>. One lime action,
 // "Play along with this set". Signed out, it opens the sign-up panel with the set's name still
 // on screen; the tap on either way in leaves a one-time mark for this set in this browser, and
 // both come back to /s/<token>?join=1. The page joins by itself only when that mark is there, so
@@ -18,6 +18,8 @@ import { PartForSet } from './PartForSet';
 import {
   JOIN_AUDIO_NOTE,
   JOIN_CTA,
+  JOIN_LEAD,
+  JOIN_LEAD_SIGNED_IN,
   JOIN_SIGNIN,
   JOIN_SIGNUP,
   JOIN_TEXT,
@@ -154,6 +156,9 @@ export function JoinSet({ token, setName, songCount: count, signedIn, autoJoin =
 
   return (
     <div className={styles.bar} data-testid="join-bar">
+      <p className={styles.lead} data-testid="join-lead">
+        {signedIn ? JOIN_LEAD_SIGNED_IN : JOIN_LEAD}
+      </p>
       <button type="button" className={styles.primary} onClick={tap} aria-disabled={joining || undefined} data-testid="join-cta">
         {JOIN_CTA}
       </button>

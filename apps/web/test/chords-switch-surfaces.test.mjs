@@ -128,7 +128,9 @@ const PRIVACY_DISCLOSURES = [
   'the chords, keys and sections, and the web address of each song that came from a link, so that they can make their own audio.',
   'can save a copy of a shared set to their own account, and they can share their copy with others.',
   'Removing a song from your set, turning the link off or deleting the set does not change copies already saved.',
-  'A copy stops showing a song’s chords when that song’s audio is deleted from your account, or when you delete your account; the names and web addresses stay in it.',
+  'Copies keep a song’s chords after its audio is deleted, until you remove the song or delete your account.', // KEEPCHORDS (#1099, #1095)
+  'A copy never gives access to your audio or your uploads.',
+  'Copies of a shared set that other people saved can keep some of this for longer; see “Links to song pages” below.', // KEEPCHORDS: the How long pointer stays with the switch OFF
 ];
 
 test('C-12 /privacy: the switch OFF removes the promise of chord estimation', () => {
@@ -432,6 +434,9 @@ const ALLOW = {
   'src/app/api/set-lists/[id]/items/[item]/chords/route.ts': [2, 'API: the log line and the "could not load these chords" error'],
   'src/lib/set-share-join.ts': [1, 'the API path'],
   'src/lib/set-share-join-server.ts': [0, 'comments and code names only'],
+  'src/lib/kept-chords-server.ts': [2, 'server log lines (a read, check or delete that failed); never shown'],
+  'src/app/api/set-lists/[id]/route.ts': [0, 'code names only'],
+  'src/app/api/set-lists/[id]/songs/route.ts': [0, 'code names only'],
   'src/components/set-share/set-share-ui.ts': [11, 'a shared set is its chord charts: the three lines that say a set has none right now, the "No chords here right now" row, the join line, the lead above the button, the "Chords now" chip and the chart button notes (29C S3/S5)'],
   'src/components/set-share/BandmateSet.tsx': [1, 'the member chords route for a copied chart (29C S5)'],
   'src/lib/demo-sets.ts': [3, 'deleting a demo set copy takes away the chords that came with it, and sharing it does not pass them on: warnings, not promises'],

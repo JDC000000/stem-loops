@@ -102,7 +102,7 @@ test('privacy: the 24-hour deletion sentence names the chord track, as a whole s
   // (docs/legal/demo-songs-rights.md) and no user's content, so this sentence is unchanged;
   // no application path sets is_demo on a user's job.
   const sentence =
-    'How long Uploaded files, fetched audio, stems, loops, the estimated chord track and our processing record for the song are deleted after 24 hours. ' +
+    'How long Uploaded files, fetched audio, stems, loops, the estimated chord track and our processing record for the song are deleted after 24 hours. Copies of a shared set that other people saved can keep some of this for longer; see \u201cLinks to song pages\u201d below. ' +
     'That is the Free plan, and every song started without an account. On Pro and Studio, the songs in your account are kept instead, as your library: ' +
     'while your subscription is active (including up to 7 days while a failed renewal payment is retried), and for 30 days after it ends. ' +
     'Then they are deleted the same way. A song you start after your plan has ended is deleted after 24 hours.';
@@ -117,7 +117,7 @@ test('privacy (Phase B, PB-1): the library and set lists outlive the 24 hours, a
   const para =
     'Your song library outlives that. For a song you started while signed in, we keep its link (or file name), ' +
     'which YouTube video a link points to, title, BPM and key, and when you first added it, after its audio is deleted, so it stays in your library marked \u201cAudio expired\u201d ' +
-    'and you can make it again. Nothing made from the audio is kept. That record stays until you remove the song ' +
+    'and you can make it again. Nothing made from the audio is kept in your library. That record stays until you remove the song ' +
     'from your library or delete your account. Set lists you make (their names and the songs in them) are kept ' +
     'until you delete them or your account.';
   const re = new RegExp(`^${phrase(para).source}\\s*$`);

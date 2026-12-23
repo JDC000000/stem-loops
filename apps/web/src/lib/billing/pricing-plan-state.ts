@@ -14,9 +14,11 @@
 //   * an entitlements row on a paid plan with NO subscriptions row yet (webhook
 //     ordering: the subscription upsert has not landed).
 // For those, the page must not treat the viewer as Free. A viewer whose only
-// subscriptions are `canceled` IS Free and may resubscribe, so canceled is not live.
+// subscriptions are `canceled` IS Free and may resubscribe, so canceled is not live. Nor
+// is a comped plan that is over (ENDED_COMP_SQL), though its row still says active.
 
 import { db } from '@/lib/db';
+import { ENDED_COMP_SQL } from '@/lib/billing/checkout-guard';
 import { billingProviderName } from '@/lib/billing/portal-eligibility';
 
 /** Every subscriptions.status (migration 013) except `canceled`. */
@@ -35,7 +37,8 @@ export async function freeViewerHasLiveSubscription(
     const res = await db.query<{ live: boolean; any_sub: boolean; paid_row: boolean }>(
       `SELECT
          EXISTS (SELECT 1 FROM subscriptions
-                  WHERE user_id = $1 AND provider = $2 AND status = ANY($3::text[])) AS live,
+                  WHERE user_id = $1 AND provider = $2 AND status = ANY($3::text[])
+                    AND NOT ${ENDED_COMP_SQL}) AS live,
          EXISTS (SELECT 1 FROM subscriptions WHERE user_id = $1 AND provider = $2) AS any_sub,
          EXISTS (SELECT 1 FROM entitlements WHERE user_id = $1 AND plan_code <> 'free') AS paid_row`,
       [userId, provider, [...LIVE_SUBSCRIPTION_STATUSES]],

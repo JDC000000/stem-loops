@@ -247,9 +247,11 @@ try {
   if (!/aria-label="Studio"/.test(pricingHtml) || !t.includes('$12 CAD')) problems.push('Studio $12 CAD missing');
   const packs = [...stripComments(pricingHtml).matchAll(/aria-label="(\d+) credits for \$([\d.]+) CAD"/g)].map((m) => [Number(m[1]), m[2]]);
   const got = packs.map((p) => p[0]).sort((a, b) => a - b).join(',');
-  if (got !== '20,60,180') problems.push(`credit packs rendered: [${got}] expected [20,60,180]`);
+  // Hidden unless the site has PRICING_CREDIT_PACKS=on (Jon 12-23); set SMOKE_CREDIT_PACKS=on with it.
+  const wantPacks = process.env.SMOKE_CREDIT_PACKS === 'on' ? '20,60,180' : '';
+  if (got !== wantPacks) problems.push(`credit packs rendered: [${got}] expected [${wantPacks}]`);
   if (problems.length) fail('2. Plans catalog', problems.join('; '));
-  else pass('2. Plans catalog', `Pro $4.99, Studio $12, packs ${packs.map((p) => `${p[0]}cr=$${p[1]}`).join(' ')} (CAD)`);
+  else pass('2. Plans catalog', `Pro $4.99, Studio $12, packs ${packs.map((p) => `${p[0]}cr=$${p[1]}`).join(' ') || 'hidden'} (CAD)`);
 }
 
 // ---- Setup gate for authenticated steps --------------------------------------

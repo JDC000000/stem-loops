@@ -68,6 +68,12 @@ test('billingProviderName follows BILLING_PROVIDER, default stripe', () => {
   assert.equal(mod.billingProviderName({ BILLING_PROVIDER: 'Paddle' }), 'paddle');
 });
 
+test('account page: the pricing link promises plans only (credit packs are off /pricing)', () => {
+  const src = readFileSync(join(WEB, 'src/app/account/page.tsx'), 'utf8');
+  assert.match(src, /<a href="\/pricing">See plans<\/a>/);
+  assert.doesNotMatch(src, /credit packs?</i);
+});
+
 test('account page gates the portal button on showManageSubscription, not plan_code', () => {
   const src = readFileSync(join(WEB, 'src/app/account/page.tsx'), 'utf8');
   assert.match(src, /hasPortalSubscription\(user\.user_id\)/);

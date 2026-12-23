@@ -3,7 +3,7 @@
 // getItemChords); a job id is never accepted and never returned.
 //
 // 200 { available: true, segments, musical_key, beat_grid, sections } | { available: false }
-//     (not a copied song, or the bandmate's song is gone), the body of the public chords route.
+//     (not a copied song, or the bandmate deleted theirs, or nothing was kept when it expired), the body of the public chords route.
 // Errors: 401 AUTH_REQUIRED · 404 NOT_FOUND · 429 RATE_LIMITED (per IP, before any database
 //         work) · 500 INTERNAL_ERROR
 import { NextRequest, NextResponse } from 'next/server';

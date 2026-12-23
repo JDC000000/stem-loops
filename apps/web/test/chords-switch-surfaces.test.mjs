@@ -235,25 +235,25 @@ test('QW-4: /help answers the tempo question with the ⋯ menu; the Capo sentenc
 });
 
 // ── 7. C-17: /terms does not call paid plans optional ─────────────────────────────────────
-test('C-17: /terms states the Free cap (by pointing at /pricing, B-8w) and that more needs a plan or credits', async () => {
+test('C-17: /terms states the Free cap (by pointing at /pricing, B-8w) and that more needs a plan', async () => {
   // QP-3: with checkout hidden (the default: BILLING_CHECKOUT_ENABLED unset, #455) the page says
-  // plans and credits are not on sale right now (gate row 11: true after a rollback too); with
+  // plans are not on sale right now (gate row 11: true after a rollback too); with
   // checkout on it says more needs one. BILLING_ENFORCED unset here; test/launch-copy.test.mjs
   // renders the D1-on sentences.
   const CHECKOUT_ON = await renderPage(TERMS, { env: { CHORDS_CLAIMS: undefined, BILLING_CHECKOUT_ENABLED: 'true' } });
   for (const r of [ON.terms, OFF.terms, CHECKOUT_ON]) {
     assert.doesNotMatch(r.textSpaced, /not required|Free to use at the moment/i);
-    assert.match(r.textSpaced, /The Free plan costs nothing and covers a monthly number of songs on your account: the limit shown on the pricing page , which we may change\./);
+    assert.match(r.textSpaced, /The Free plan costs nothing and covers a monthly number of songs on your account, from links and uploads alike: the limit shown on the pricing page , which we may change\./);
     assert.match(r.html, /<a href="\/pricing">pricing page<\/a>/);
     // Review SF-3: credits never extend link jobs, so the page must not offer them as a remedy for links.
     assert.doesNotMatch(r.textSpaced, /\bor credits[;.]/);
-    assert.match(r.textSpaced, /credits for uploaded files \(credits do not add song links\)/);
+    assert.match(r.textSpaced, /If you hold credits on the Free plan, an upload uses one after your monthly songs are used up, not before \(credits do not add song links\)\./);
   }
   for (const r of [ON.terms, OFF.terms]) {
-    assert.match(r.textSpaced, /Paid plans \(Pro or Studio\) and credits for uploaded files \(credits do not add song links\) cover more than that, but they aren\u2019t on sale right now\. Prices are on the same page, in Canadian dollars, and include tax\./);
+    assert.match(r.textSpaced, /Paid plans \(Pro or Studio\) cover more than that, but they aren\u2019t on sale right now\. Plan prices are on the same page, in Canadian dollars, and include tax\./);
     assert.doesNotMatch(r.textSpaced, /you need a paid plan/);
   }
-  assert.match(CHECKOUT_ON.textSpaced, /which we may change\. For more than that you need a paid plan \(Pro or Studio\), or credits for uploaded files \(credits do not add song links\)\. Prices are on the same page, in Canadian dollars, and include tax\./);
+  assert.match(CHECKOUT_ON.textSpaced, /which we may change\. For more than that you need a paid plan \(Pro or Studio\)\. Plan prices are on the same page, in Canadian dollars, and include tax\./);
   assert.doesNotMatch(CHECKOUT_ON.textSpaced, /on sale during the beta/);
 });
 
@@ -279,15 +279,13 @@ test('SF-3: the "credits for uploaded files" claim matches the code: link jobs n
   assert.match(readFileSync(join(dir, '013_v3_commercial.sql'), 'utf8'), /IF _input_kind != 'upload' THEN\s*RAISE EXCEPTION 'credit_consumption rejected/);
 });
 
-test('SF-4 / D1: /terms reads BILLING_ENFORCED for the Free sentence, with its note next to it', () => {
+test('SF-4 / D1: the /terms Free sentence is the same whatever BILLING_ENFORCED says (30B-UPLOADS)', () => {
   const src = readFileSync(join(SRC, 'app/(landing)/terms/page.tsx'), 'utf8');
-  // The switch-on checklist was carried out by the launch copy PR (gate row 11): the Free
-  // sentence now follows the flag (termsFreeUnit / termsPaidSentences, lib/pricing-copy.ts).
-  const i = src.indexOf('covers a monthly number of {termsFreeUnit(enforced)} on your account');
+  const i = src.indexOf('covers a monthly number of songs on your account');
   assert.ok(i > 0);
   assert.match(src.slice(i - 200, i), /no number here; see the C-17 note at the top of this file/);
-  assert.match(src.slice(Math.max(0, i - 4000), i), /BILLING_ENFORCED \(D1[\s\S]*const enforced = billingEnforcedNow\(\)/);
-  assert.match(src.slice(i), /^[\s\S]{0,600}\{termsPaidSentences\(enforced, checkout\)\}/);
+  assert.doesNotMatch(src, /billingEnforcedNow|process\.env\.BILLING_ENFORCED/);
+  assert.match(src.slice(i), /^[\s\S]{0,600}\{termsPaidSentences\(checkout\)\}/);
 });
 
 test('nit: each legal page shows the same day as its registry lastModified', async () => {
@@ -436,8 +434,14 @@ const ALLOW = {
   'src/app/api/set-lists/[id]/items/[item]/chords/route.ts': [2, 'API: the log line and the "could not load these chords" error'],
   'src/lib/set-share-join.ts': [1, 'the API path'],
   'src/lib/set-share-join-server.ts': [0, 'comments and code names only'],
+  'src/lib/kept-chords-server.ts': [2, 'server log lines (a read, check or delete that failed); never shown'],
+  'src/app/api/set-lists/[id]/route.ts': [0, 'code names only'],
+  'src/app/api/set-lists/[id]/songs/route.ts': [0, 'code names only'],
   'src/components/set-share/set-share-ui.ts': [11, 'a shared set is its chord charts: the three lines that say a set has none right now, the "No chords here right now" row, the join line, the lead above the button, the "Chords now" chip and the chart button notes (29C S3/S5)'],
   'src/components/set-share/BandmateSet.tsx': [1, 'the member chords route for a copied chart (29C S5)'],
+  'src/lib/demo-sets.ts': [3, 'deleting a demo set copy takes away the chords that came with it, and sharing it does not pass them on: warnings, not promises'],
+  'src/lib/demo-sets-server.ts': [1, 'the SQL that reads the worker\'s chords marker: not copy'],
+  'src/components/library/DemoSets.tsx': [2, 'the demo sets carry charts already made; a set with one missing is refused (NOT_READY), so this promises nothing about a new song'],
   'src/lib/set-lists-server.ts': [0, 'comments only'],
   'src/lib/set-lists.ts': [1, 'deleting a copy takes away the chords that came with it: a warning, not a promise'],
   'src/components/set-share/JoinSet.tsx': [0, 'comments and code names only'],
@@ -625,18 +629,18 @@ test('CHORDS_CLAIMS_CHANGED_ON: the flip day moves "Last updated" (and lastModif
   await withEnv({ CHORDS_CLAIMS_CHANGED_ON: '2026-12-05' }, () => assert.equal(legalUpdated('2026-11-21'), '2026-12-05'));
   await withEnv({ CHORDS_CLAIMS_CHANGED_ON: '2026-11-01' }, () => assert.equal(legalUpdated('2026-11-21'), '2026-11-21', 'an earlier flip day never moves a date back'));
   await withEnv({ CHORDS_CLAIMS_CHANGED_ON: 'garbage' }, () => assert.equal(legalUpdated('2026-11-21'), '2026-11-21'));
-  // A flip day after both pages' own days (terms moved to 2026-12-14 with the launch copy).
+  // A flip day after both pages' own days (both 2026-12-23).
   for (const [file, path] of [[TERMS, '/terms'], [PRIVACY, '/privacy']]) {
-    const r = await renderPage(file, { env: { CHORDS_CLAIMS: 'off', CHORDS_CLAIMS_CHANGED_ON: '2026-12-24' } });
-    assert.match(r.textSpaced, /Last updated 24 December 2026/, path);
-    const lm = await withEnv({ CHORDS_CLAIMS_CHANGED_ON: '2026-12-24' }, async () => {
+    const r = await renderPage(file, { env: { CHORDS_CLAIMS: 'off', CHORDS_CLAIMS_CHANGED_ON: '2026-12-29' } });
+    assert.match(r.textSpaced, /Last updated 29 December 2026/, path);
+    const lm = await withEnv({ CHORDS_CLAIMS_CHANGED_ON: '2026-12-29' }, async () => {
       const { PUBLIC_PAGES } = await import('../src/lib/seo/pages.ts');
       return PUBLIC_PAGES.find((p) => p.path === path).lastModified;
     });
-    assert.equal(lm, '2026-12-24', `${path}: lastModified follows the flip day`);
+    assert.equal(lm, '2026-12-29', `${path}: lastModified follows the flip day`);
   }
   // Unset: the pages' own days.
-  assert.match(ON.terms.textSpaced, /Last updated 22 December 2026/);
+  assert.match(ON.terms.textSpaced, /Last updated 23 December 2026/);
   assert.match(ON.privacy.textSpaced, /Last updated 23 December 2026/, 'privacy text changed with migration 053 (saved part names)');
   assert.doesNotMatch(ON.privacy.textSpaced, /Last updated 25 November 2026/);
 });

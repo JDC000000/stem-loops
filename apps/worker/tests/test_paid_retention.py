@@ -750,12 +750,15 @@ def test_sweep_never_selects_a_demo_row(conn, r2):
 
         async def execute(self, sql, params=None):
             cur = self.c.execute(sql, params)
-            if sql.lstrip().upper().startswith("SELECT"):
-                self.rows = [r[0] for r in cur.fetchall()]
+            got = cur.fetchall() if cur.description else []
+            # Only the CANDIDATE select is recorded (the bandmate chord-snapshot step runs
+            # its own SELECTs per job; they get their real rows back).
+            if sql.lstrip().upper().startswith("SELECT ID::TEXT FROM JOBS"):
+                self.rows = [r[0] for r in got]
 
             class Cur:
                 async def fetchall(_self):
-                    return [(r,) for r in self.rows]
+                    return got
 
             return Cur()
 

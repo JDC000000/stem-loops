@@ -267,15 +267,15 @@ test('renameSetList: name unique violation -> name_taken; other errors rethrown'
 
 // ------------------------------------------------------------------ deleteSetList
 
-const DELETE_RE = /^DELETE FROM public\.set_lists WHERE id = \$1::uuid AND user_id = \$2::uuid$/;
+const DELETE_RE = /^DELETE FROM public\.set_lists WHERE id = \$1::uuid AND user_id = \$2::uuid RETURNING ARRAY\(SELECT s\.item_id::text FROM public\.set_list_songs s WHERE s\.set_list_id = set_lists\.id\) AS item_ids$/;
 
-test('deleteSetList: true when a row was deleted, false for zero/null; owner-scoped; only the list table', async () => {
-  expect('db', DELETE_RE, [LIST, OWNER], res([], 1));
-  assert.equal(await lib.deleteSetList(OWNER, LIST), true);
-  expect('db', DELETE_RE, [LIST, OWNER], res([], 0));
-  assert.equal(await lib.deleteSetList(OWNER, LIST), false);
-  expect('db', DELETE_RE, [LIST, OWNER], { rows: [], rowCount: null });
-  assert.equal(await lib.deleteSetList(OWNER, LIST), false);
+test('deleteSetList: the ids of its items, [] for an empty list, null when nothing was deleted; owner-scoped; only the list table', async () => {
+  expect('db', DELETE_RE, [LIST, OWNER], res([{ item_ids: [ITEM_A, ITEM_B] }]));
+  assert.deepEqual(await lib.deleteSetList(OWNER, LIST), [ITEM_A, ITEM_B]);
+  expect('db', DELETE_RE, [LIST, OWNER], res([{ item_ids: [] }]));
+  assert.deepEqual(await lib.deleteSetList(OWNER, LIST), []);
+  expect('db', DELETE_RE, [LIST, OWNER], res([]));
+  assert.equal(await lib.deleteSetList(OWNER, LIST), null);
   assert.ok(log.every((l) => !/\bjobs\b/.test(l.sql)), 'never touches jobs');
   done();
 });
@@ -442,7 +442,7 @@ test('getDemoSet: a failing demo read propagates', async () => {
 const JOB_SELECT_RE = /^SELECT jobs\.id::text AS id, jobs\.is_demo, jobs\.youtube_url, jobs\.video_id, jobs\.title, jobs\.original_filename FROM jobs WHERE jobs\.id = \$1::uuid AND \(jobs\.user_id = \$2::uuid OR jobs\.is_demo = true\) AND \(jobs\.status = 'done' OR jobs\.status = ANY\(\$3::text\[\]\)\) AND /;
 const EXISTING_RE = /^SELECT item_id::text AS item_id FROM public\.set_list_songs WHERE set_list_id = \$1::uuid AND \(job_id = \$2::uuid OR \(\$3::text IS NOT NULL AND youtube_url = \$3::text\)\)$/;
 const COUNT_SONGS_RE = /^SELECT count\(\*\)::int AS n FROM public\.set_list_songs WHERE set_list_id = \$1::uuid$/;
-const INSERT_SONG_RE = /^INSERT INTO public\.set_list_songs \(set_list_id, job_id, source, youtube_url, video_id, title, position\) VALUES \(\$1::uuid, \$2::uuid, \$3, \$4, \$5, \$6, \$7\) RETURNING item_id::text AS item_id$/;
+const INSERT_SONG_RE = /^INSERT INTO public\.set_list_songs \(set_list_id, job_id, source, youtube_url, video_id, title, position, added_at\) VALUES \(\$1::uuid, \$2::uuid, \$3, \$4, \$5, \$6, \$7, clock_timestamp\(\)\) RETURNING item_id::text AS item_id$/;
 
 const jobRow = (o = {}) => ({ id: JOB, is_demo: false, youtube_url: YT, video_id: null, title: 'Song', original_filename: null, ...o });
 
@@ -645,8 +645,8 @@ test('add: ids are echoed from the argument into insert; item_id comes from RETU
 
 // ------------------------------------------------------------------ removeSongFromSetList
 
-const DEL_ITEM_RE = /^DELETE FROM public\.set_list_songs WHERE set_list_id = \$1::uuid AND item_id = \$2::uuid RETURNING position$/;
-const DEL_JOB_RE = /^DELETE FROM public\.set_list_songs WHERE set_list_id = \$1::uuid AND \(job_id = \$2::uuid OR \(source = 'link' AND youtube_url = \( SELECT j\.youtube_url FROM public\.jobs j WHERE j\.id = \$2::uuid AND j\.user_id = \$3::uuid\)\)\) RETURNING position$/;
+const DEL_ITEM_RE = /^DELETE FROM public\.set_list_songs WHERE set_list_id = \$1::uuid AND item_id = \$2::uuid RETURNING item_id::text AS item_id$/;
+const DEL_JOB_RE = /^DELETE FROM public\.set_list_songs WHERE set_list_id = \$1::uuid AND \(job_id = \$2::uuid OR \(source = 'link' AND youtube_url = \( SELECT j\.youtube_url FROM public\.jobs j WHERE j\.id = \$2::uuid AND j\.user_id = \$3::uuid\)\)\) RETURNING item_id::text AS item_id$/;
 const RENUMBER_RE = /^UPDATE public\.set_list_songs s SET position = o\.rn - 1 FROM \(SELECT item_id, row_number\(\) OVER \(ORDER BY position\) AS rn FROM public\.set_list_songs WHERE set_list_id = \$1::uuid\) o WHERE s\.item_id = o\.item_id AND s\.position <> o\.rn - 1$/;
 
 test('remove: list not the caller\'s -> not_found after the lock only', async () => {
@@ -659,10 +659,10 @@ test('remove: list not the caller\'s -> not_found after the lock only', async ()
 
 test('remove by itemId: lock, delete, renumber, touch (in that order, one tx)', async () => {
   lockOk();
-  expect('tx', DEL_ITEM_RE, [LIST, ITEM_A], res([{ position: 1 }]));
+  expect('tx', DEL_ITEM_RE, [LIST, ITEM_A], res([{ item_id: ITEM_A }]));
   expect('tx', RENUMBER_RE, [LIST]);
   expect('tx', TOUCH_RE, [LIST]);
-  assert.deepEqual(await lib.removeSongFromSetList(OWNER, LIST, { itemId: ITEM_A }), { ok: true, removed: true });
+  assert.deepEqual(await lib.removeSongFromSetList(OWNER, LIST, { itemId: ITEM_A }), { ok: true, item_ids: [ITEM_A] });
   assert.equal(log.length, 4);
   assert.deepEqual(log.map((l) => l.via), ['tx', 'tx', 'tx', 'tx']);
   done();
@@ -670,28 +670,28 @@ test('remove by itemId: lock, delete, renumber, touch (in that order, one tx)', 
 
 test('remove by jobId: owner id is bound inside the link-URL subselect; params [list, job, owner]', async () => {
   lockOk();
-  expect('tx', DEL_JOB_RE, [LIST, JOB, OWNER], res([{ position: 0 }]));
+  expect('tx', DEL_JOB_RE, [LIST, JOB, OWNER], res([{ item_id: ITEM_A }]));
   expect('tx', RENUMBER_RE, [LIST]);
   expect('tx', TOUCH_RE, [LIST]);
-  assert.deepEqual(await lib.removeSongFromSetList(OWNER, LIST, { jobId: JOB }), { ok: true, removed: true });
+  assert.deepEqual(await lib.removeSongFromSetList(OWNER, LIST, { jobId: JOB }), { ok: true, item_ids: [ITEM_A] });
   done();
 });
 
-test('remove: nothing matched -> removed false; no renumber, no touch (either key)', async () => {
+test('remove: nothing matched -> no ids; no renumber, no touch (either key)', async () => {
   lockOk();
   expect('tx', DEL_ITEM_RE, [LIST, ITEM_A], res([]));
-  assert.deepEqual(await lib.removeSongFromSetList(OWNER, LIST, { itemId: ITEM_A }), { ok: true, removed: false });
+  assert.deepEqual(await lib.removeSongFromSetList(OWNER, LIST, { itemId: ITEM_A }), { ok: true, item_ids: [] });
   assert.equal(log.length, 2);
   lockOk();
   expect('tx', DEL_JOB_RE, [LIST, JOB, OWNER], res([]));
-  assert.deepEqual(await lib.removeSongFromSetList(OWNER, LIST, { jobId: JOB }), { ok: true, removed: false });
+  assert.deepEqual(await lib.removeSongFromSetList(OWNER, LIST, { jobId: JOB }), { ok: true, item_ids: [] });
   assert.equal(log.length, 4);
   done();
 });
 
 test('remove: renumbering closes the gap (0..n-1 in the current order), pinned by SQL shape', async () => {
   lockOk();
-  expect('tx', DEL_ITEM_RE, [LIST, ITEM_B], res([{ position: 1 }]));
+  expect('tx', DEL_ITEM_RE, [LIST, ITEM_B], res([{ item_id: ITEM_A }]));
   expect('tx', RENUMBER_RE, [LIST]);
   expect('tx', TOUCH_RE, [LIST]);
   await lib.removeSongFromSetList(OWNER, LIST, { itemId: ITEM_B });

@@ -16,7 +16,7 @@ import { readPlayChords } from '@/lib/r2';
 import { getSetList } from '@/lib/set-lists-server';
 import { isShareToken, type SharedSet } from '@/lib/set-share';
 import { SHARE_MEMBER_LIMIT } from '@/lib/set-share-join';
-import { songPartsFromEvents } from '@/lib/song-parts';
+import { songPartsFromEvents, type SongPart } from '@/lib/song-parts';
 import { beatGridFromLoops, deriveSections, type BeatGrid } from '@/lib/play/sections';
 import { songPartRegions } from '@/lib/play/song-part-regions';
 import type { LoopRegion } from '@/lib/play/types';
@@ -114,15 +114,17 @@ export type SharedChords =
   | { available: false }
   | { available: true; segments: SharedSegment[]; musical_key: string | null; beat_grid: BeatGrid | null; sections: LoopRegion[] };
 
+const isNumber = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+
 /** Only the four chord fields, only when they are what they should be. Null: not a chord file. */
 function cleanSegments(payload: unknown): SharedSegment[] | null {
   const p = payload as { status?: unknown; segments?: unknown } | null;
   if (!p || typeof p !== 'object' || p.status === 'unavailable' || !Array.isArray(p.segments)) return null;
   const out: SharedSegment[] = [];
   for (const s of p.segments as Array<Record<string, unknown> | null>) {
-    if (!s || typeof s.start_sec !== 'number' || typeof s.end_sec !== 'number' || typeof s.label !== 'string') continue;
+    if (!s || !isNumber(s.start_sec) || !isNumber(s.end_sec) || typeof s.label !== 'string') continue;
     if (s.label === '' || s.label.length > 40) continue;
-    out.push({ start_sec: s.start_sec, end_sec: s.end_sec, label: s.label, confidence: typeof s.confidence === 'number' ? s.confidence : 1 });
+    out.push({ start_sec: s.start_sec, end_sec: s.end_sec, label: s.label, confidence: isNumber(s.confidence) ? s.confidence : 1 });
   }
   return out;
 }
@@ -140,16 +142,31 @@ export async function getSharedChords(token: unknown, itemId: string): Promise<S
   return job.rows[0] ? readChart(item.job_id, job.rows[0].musical_key) : { available: false };
 }
 
+/** The loop columns a chart is built from. */
+export type ChartLoop = { section_label: string | null; start_sec: string; end_sec: string; bar_count: number; bpm: string | null; section_confidence: number | null };
+
+/** A chord file and its loop rows (in start order) as a chart. `parts`: the detected song parts, or null. */
+export function chartFrom(payload: unknown, loops: ChartLoop[], musicalKey: string | null, parts: SongPart[] | null): SharedChords {
+  const segments = cleanSegments(payload);
+  if (!segments || segments.length === 0) return { available: false };
+  // The same bars, section starts and part names the player uses, so a bandmate reads the owner's chart.
+  return {
+    available: true,
+    segments,
+    musical_key: musicalKey ?? null,
+    beat_grid: beatGridFromLoops(loops),
+    sections: songPartRegions(parts, undefined, loops[0]?.bpm) ?? deriveSections(loops, { durationSec: segments[segments.length - 1].end_sec }),
+  };
+}
+
 /**
  * The chart of a job the caller has ALREADY been cleared to read chords from: this function
  * checks nothing. Used by the public route above and by getItemChords (set-share-join-server.ts).
  */
 export async function readChart(jobId: string, musicalKey: string | null): Promise<SharedChords> {
   const payload = await readPlayChords(jobId);
-  const segments = cleanSegments(payload);
-  if (!segments || segments.length === 0) return { available: false };
-  // The same bars, section starts and part names the player uses, so a bandmate reads the owner's chart.
-  const loops = await db.query<{ section_label: string | null; start_sec: string; end_sec: string; bar_count: number; bpm: string; section_confidence: number | null }>(
+  if (!payload) return { available: false };
+  const loops = await db.query<ChartLoop>(
     `SELECT section_label, start_sec, end_sec, bar_count, bpm, section_confidence FROM loops WHERE job_id = $1::uuid ORDER BY start_sec, stem`,
     [jobId],
   );
@@ -159,13 +176,5 @@ export async function readChart(jobId: string, musicalKey: string | null): Promi
       WHERE job_id = $1::uuid AND stage = 'extracting' AND phase = 'completed' ORDER BY created_at`,
     [jobId],
   );
-  return {
-    available: true,
-    segments,
-    musical_key: musicalKey ?? null,
-    beat_grid: beatGridFromLoops(loops.rows),
-    sections:
-      songPartRegions(songPartsFromEvents(events.rows), undefined, loops.rows[0]?.bpm) ??
-      deriveSections(loops.rows, { durationSec: segments[segments.length - 1].end_sec }),
-  };
+  return chartFrom(payload, loops.rows, musicalKey, songPartsFromEvents(events.rows));
 }

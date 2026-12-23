@@ -83,7 +83,7 @@ test('the paid gate really does test the stored count with no stale escape (what
     assert.doesNotMatch(paid, /isPeriodStale/, `${action}: a stale escape for paid plans would make the line above false`);
   }
   // and the Free gate keeps its escape
-  assert.match(src, /if \(isPeriodStale\(snap\.period_end\)\) return \{ allowed: true, snapshot: snap \};/);
+  assert.match(src, /if \(isPeriodStale\(snap\.period_end\) \|\| snap\.jobs_used < snap\.jobs_quota \|\| snap\.credits_remaining > 0\) \{\s*return \{ allowed: true, snapshot: snap \};/);
 });
 
 test('a Free row stale by MORE than a month resets at the next month start after NOW, never in the past', () => {

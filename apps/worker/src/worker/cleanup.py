@@ -27,6 +27,10 @@ RETENTION_SWEEP_SECONDS (default 15 min) from the consumer loop — is what enfo
      (e.g. a presigned upload that never became a job) are deleted too.
   3. upload_rate_events are ephemeral per-IP rate markers (not user content); pruned on a
      short window.
+  4. Bandmate chord snapshots (`set-chords/<item_id>.json`, JON 30B-KEEPCHORDS): written by
+     (1) just before a shared song's R2 delete, and cleaned up by a capped pass once the
+     owner removes the song / deletes the account or the bandmate drops the item. See the
+     "SET CHORDS" block below.
 
 The orphan pass (2) has two safety brakes (QA-57 / QA-59; see the block above
 ORPHAN_SWEEP_BINDING_ENV): it runs only when ORPHAN_SWEEP_BINDING binds this bucket to this
@@ -58,6 +62,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import hashlib
+import json
 import os
 import sys
 import time
@@ -73,10 +78,15 @@ from . import tmpdirs
 from .logger import log_structured
 from .storage.r2_uploader import (
     CHORDS_TOP_PREFIX,
+    SET_CHORDS_PREFIX,
     delete_objects,
     delete_prefix,
+    get_object_bytes,
     job_object_prefixes,
     list_objects_older_than,
+    play_chords_r2_key,
+    put_json_object,
+    set_chords_r2_key,
 )
 
 DATABASE_URL = os.environ.get("DATABASE_URL", "")
@@ -421,6 +431,9 @@ def _job_id_of(key: str) -> str:
     loss.
     """
     k = key.lower()
+    if k.startswith(SET_CHORDS_PREFIX):
+        # A bandmate's chord snapshot names a set-list ITEM, never a job (SET CHORDS below).
+        return ""
     if k.startswith(CHORDS_TOP_PREFIX):
         k = k[len(CHORDS_TOP_PREFIX) :]
     return k.split("/", 1)[0]
@@ -537,6 +550,346 @@ async def _snapshot_library_entry(conn, job_id: str) -> int:
     return max(0, getattr(cur, "rowcount", 0) or 0)
 
 
+# ---------------------------------------------------------------------------------------
+# SET CHORDS (JON 30B-KEEPCHORDS, 2026-12-23; plan: 29B KEEPCHORDS-PLAN.md sections 1 and 4).
+# A bandmate who joined a shared set keeps the chord chart of its songs after the OWNER's audio
+# expires, and loses it once the owner removes the song (its library entry) or deletes the
+# account. No database change: the chart is copied to R2 at the moment the sweep deletes the
+# owner's song, and the web half (30B) serves it only while the owner's library entry lives.
+#
+# WRITE (_snapshot_set_chords, called by _sweep_expired_jobs BEFORE the R2 delete, while the
+# chord file and the loops rows still exist). For every set_list_songs row whose
+# shared_job_id = the job and whose list belongs to someone OTHER than the job's owner, when
+# the job is `done`, not a demo, not an anonymised shell and its owner is not tombstoned, and
+# the chord file exists: one PutObject of `set-chords/<item_id>.json` (contract v1 below).
+# It NEVER blocks retention: any failure logs WARN set_chords_snapshot_failed (job_id,
+# item_id) and the sweep deletes the owner's audio on time. That bandmate then sees the song
+# as "unavailable", which is the safe direction.
+#
+# CONTRACT v1 (fixed; the web half reads exactly this):
+#   {"v": 1, "item_id", "owner_id", "job_id" (logs only), "job_created_at" (jobs.created_at,
+#    UTC isoformat with microseconds and offset), "input_kind" ('youtube'|'upload'),
+#    "youtube_url" (null for an upload), "musical_key", "chords" (play.chords.json as stored,
+#    as an object), "loops" (the web readChart query's columns and order: section_label,
+#    start_sec, end_sec, bar_count, bpm, section_confidence, ORDER BY start_sec, stem; numeric
+#    columns as strings, as pg text), "written_at" (UTC ISO-8601)}
+#
+# CLEAN-UP (_sweep_set_chords, each sweep, capped and deadline-bounded, paged with start_after
+# like the orphan pass). Deletes a snapshot that does not parse, whose item_id has no
+# set_list_songs row, whose owner is missing or tombstoned, or that has no matching
+# library_entries row (link: user_id + youtube_url; upload: user_id + input_kind 'upload' +
+# first_created_at = job_created_at::timestamptz). Snapshots younger than SET_CHORDS_MIN_AGE are
+# skipped so the pass never races a sweep that is still writing them. It deletes on the
+# database's word, so it runs only when the orphan pass's BINDING holds (same bucket + database
+# check, ORPHAN_SWEEP_BINDING) and not after the evidence brake latched: a wrong or empty
+# database would otherwise read as "no such item" for every snapshot.
+# ---------------------------------------------------------------------------------------
+SET_CHORDS_VERSION = 1
+SET_CHORDS_MIN_AGE = timedelta(hours=1)
+SET_CHORDS_LIST_BATCH = 500
+MAX_SET_CHORDS_CHECKED_PER_SWEEP = 2000
+
+SET_CHORDS_ITEMS_SQL = (
+    "SELECT s.item_id::text, jobs.user_id::text, jobs.created_at, jobs.input_kind, "
+    "  jobs.youtube_url, jobs.musical_key "
+    "FROM set_list_songs s "
+    "JOIN set_lists l ON l.id = s.set_list_id "
+    "JOIN jobs ON jobs.id = s.shared_job_id "
+    "WHERE s.shared_job_id = %s "
+    "  AND l.user_id <> jobs.user_id "
+    "  AND jobs.user_id IS NOT NULL "
+    "  AND jobs.status = 'done' "
+    "  AND jobs.is_demo = false "
+    "  AND jobs.client_ip_hash <> %s "
+    "  AND EXISTS (SELECT 1 FROM users u WHERE u.id = jobs.user_id AND u.deleted_at IS NULL) "
+    "ORDER BY s.item_id"
+)
+# = the web readChart query (apps/web/src/lib/set-share-server.ts), numerics as pg text.
+SET_CHORDS_LOOPS_SQL = (
+    "SELECT section_label, start_sec::text, end_sec::text, bar_count, bpm::text, "
+    "  section_confidence::text "
+    "FROM loops WHERE job_id = %s ORDER BY start_sec, stem"
+)
+_set_chords_unmigrated_reported = False
+# Where the next clean-up pass resumes (the last key a pass checked). Kept snapshots count
+# against the cap and the deadline, so a pass that always started at the prefix would never
+# reach the keys sorting after what one pass can check (the B-05 starvation, one level up).
+# It goes back to the start of the prefix when a pass reaches the end of the listing, so every
+# snapshot is looked at within ceil(N / checked-per-pass) + 1 passes.
+_set_chords_cursor = SET_CHORDS_PREFIX
+
+
+def _report_set_chords_unmigrated(exc: Exception) -> None:
+    global _set_chords_unmigrated_reported
+    if not _set_chords_unmigrated_reported:
+        _set_chords_unmigrated_reported = True
+        log_structured(
+            "WARN",
+            "set_chords_unmigrated",
+            error=str(exc)[:200],
+            action="migrations 043/044/051 are not all applied: no bandmate chord snapshots "
+            "are written or cleaned up",
+        )
+
+
+def _is_set_chords_key(key: str) -> bool:
+    return key.lower().startswith(SET_CHORDS_PREFIX)
+
+
+def _iso_utc(ts: datetime) -> str:
+    """isoformat() with microseconds and an offset, in UTC (the contract's job_created_at)."""
+    return ts.astimezone(UTC).isoformat(timespec="microseconds")
+
+
+def _loop_row(r) -> dict:
+    section_label, start_sec, end_sec, bar_count, bpm, confidence = r
+    return {
+        "section_label": section_label,
+        "start_sec": start_sec,
+        "end_sec": end_sec,
+        "bar_count": bar_count,
+        "bpm": bpm,
+        # real -> a JS number, as node-pg's parseFloat of the text form gives the web.
+        "section_confidence": None if confidence is None else float(confidence),
+    }
+
+
+async def _snapshot_set_chords(conn, job_id: str) -> int:
+    """Write the bandmates' chord snapshots of `job_id`. Returns how many were written.
+
+    NEVER raises (the retention delete must not wait on this), and leaves the caller's
+    transaction usable: the reads run in their own SAVEPOINT, rolled back on any error.
+    """
+    try:
+        await conn.execute("SAVEPOINT set_chords_snapshot")
+        try:
+            items = await (
+                await conn.execute(SET_CHORDS_ITEMS_SQL, (job_id, PURGED_MARKER))
+            ).fetchall()
+            loops = []
+            if items:
+                loops = await (await conn.execute(SET_CHORDS_LOOPS_SQL, (job_id,))).fetchall()
+        except Exception:
+            await conn.execute("ROLLBACK TO SAVEPOINT set_chords_snapshot")
+            raise
+        await conn.execute("RELEASE SAVEPOINT set_chords_snapshot")
+    except (pg_errors.UndefinedTable, pg_errors.UndefinedColumn) as e:
+        _report_set_chords_unmigrated(e)
+        return 0
+    except Exception as e:  # noqa: BLE001 — never blocks retention
+        log_structured(
+            "WARN",
+            "set_chords_snapshot_failed",
+            job_id=job_id,
+            item_id=None,
+            stage="query",
+            error=str(e)[:200],
+        )
+        return 0
+    if not items:
+        return 0
+    try:
+        raw = await asyncio.to_thread(get_object_bytes, play_chords_r2_key(job_id))
+        chords = None if raw is None else json.loads(raw)
+    except Exception as e:  # noqa: BLE001 — every bandmate of this job loses the chart
+        for item in items:
+            log_structured(
+                "WARN",
+                "set_chords_snapshot_failed",
+                job_id=job_id,
+                item_id=item[0],
+                stage="chords",
+                error=str(e)[:200],
+            )
+        return 0
+    if chords is None:
+        # No chord file: nothing to keep (the bandmate's song was never chartable).
+        log_structured("INFO", "set_chords_no_chord_file", job_id=job_id, items=len(items))
+        return 0
+    loop_rows = [_loop_row(r) for r in loops]
+    written = 0
+    for item_id, owner_id, created_at, input_kind, youtube_url, musical_key in items:
+        try:
+            body = json.dumps(
+                {
+                    "v": SET_CHORDS_VERSION,
+                    "item_id": item_id,
+                    "owner_id": owner_id,
+                    "job_id": job_id,
+                    "job_created_at": _iso_utc(created_at),
+                    "input_kind": input_kind,
+                    "youtube_url": youtube_url if input_kind == "youtube" else None,
+                    "musical_key": musical_key,
+                    "chords": chords,
+                    "loops": loop_rows,
+                    "written_at": datetime.now(UTC).isoformat(timespec="microseconds"),
+                },
+                separators=(",", ":"),
+            ).encode()
+            await asyncio.to_thread(put_json_object, set_chords_r2_key(item_id), body)
+            written += 1
+        except Exception as e:  # noqa: BLE001 — one bandmate's copy, never the delete
+            log_structured(
+                "WARN",
+                "set_chords_snapshot_failed",
+                job_id=job_id,
+                item_id=item_id,
+                stage="write",
+                error=str(e)[:200],
+            )
+    return written
+
+
+def _parse_set_chords(key: str, raw: bytes | None) -> dict | None:
+    """The snapshot if it is a well-formed v1 file for the item its key names, else None."""
+    if raw is None:
+        return None
+    try:
+        doc = json.loads(raw)
+    except (ValueError, UnicodeDecodeError):
+        return None
+    if not isinstance(doc, dict) or doc.get("v") != SET_CHORDS_VERSION:
+        return None
+    item_id, owner_id = doc.get("item_id"), doc.get("owner_id")
+    if not (isinstance(item_id, str) and _is_uuid(item_id)):
+        return None
+    if not (isinstance(owner_id, str) and _is_uuid(owner_id)):
+        return None
+    if set_chords_r2_key(item_id) != key.lower():
+        return None
+    kind = doc.get("input_kind")
+    if kind == "youtube":
+        if not (isinstance(doc.get("youtube_url"), str) and doc["youtube_url"]):
+            return None
+    elif kind == "upload":
+        ts = doc.get("job_created_at")
+        try:
+            if not isinstance(ts, str) or datetime.fromisoformat(ts).tzinfo is None:
+                return None
+        except ValueError:
+            return None
+    else:
+        return None
+    return doc
+
+
+SET_CHORDS_KEEP_SQL = (
+    "SELECT EXISTS (SELECT 1 FROM set_list_songs WHERE item_id = %(item)s::uuid) AS item, "
+    "  EXISTS (SELECT 1 FROM users WHERE id = %(owner)s::uuid AND deleted_at IS NULL) AS owner, "
+    "  EXISTS (SELECT 1 FROM library_entries e WHERE e.user_id = %(owner)s::uuid AND ("
+    "    (%(kind)s = 'youtube' AND e.youtube_url = %(url)s) OR "
+    "    (%(kind)s = 'upload' AND e.input_kind = 'upload' "
+    "     AND e.first_created_at = %(created)s::timestamptz))) AS entry"
+)
+
+
+def _set_chords_gc_allowed() -> bool:
+    """The orphan pass's binding, without its logging: same bucket + database, not braked."""
+    if _orphan_brake_tripped:
+        return False
+    configured = os.environ.get(ORPHAN_SWEEP_BINDING_ENV, "").strip()
+    return bool(configured) and configured == orphan_sweep_binding()
+
+
+async def _sweep_set_chords(conn, deadline: float | None = None) -> int:
+    """Delete chord snapshots nobody may read any more. Returns the count deleted.
+
+    Lists with StartAfter=_set_chords_cursor through `list_objects_older_than` (which also
+    skips snapshots younger than SET_CHORDS_MIN_AGE) and stops at the first key past the
+    prefix: nothing the pipeline writes sorts after it. A pass cut short by the cap or the
+    deadline leaves the cursor at the last key it checked; one that reaches the end of the
+    prefix puts it back at the start.
+    """
+    global _set_chords_cursor
+    if not _set_chords_gc_allowed():
+        return 0
+    if deadline is None:
+        deadline = time.monotonic() + SWEEP_BUDGET_SECONDS
+    cutoff = datetime.now(UTC) - SET_CHORDS_MIN_AGE
+    checked = 0
+    deleted = 0
+    start_after = done_to = _set_chords_cursor
+    while checked < MAX_SET_CHORDS_CHECKED_PER_SWEEP and time.monotonic() < deadline:
+        listed = await asyncio.to_thread(
+            list_objects_older_than, cutoff, SET_CHORDS_LIST_BATCH, start_after
+        )
+        keys = [k for k in listed if _is_set_chords_key(k)]
+        doomed: list[tuple[str, str]] = []
+        stop = False
+        for key in keys:
+            if checked >= MAX_SET_CHORDS_CHECKED_PER_SWEEP or time.monotonic() >= deadline:
+                stop = True  # the rest waits for the next sweep
+                break
+            checked += 1
+            done_to = key
+            try:
+                raw = await asyncio.to_thread(get_object_bytes, key)
+            except Exception as e:  # noqa: BLE001 — an unreadable file is retried next sweep
+                log_structured("WARN", "set_chords_read_failed", key=key, error=str(e)[:200])
+                continue
+            if raw is None:
+                continue  # already gone
+            doc = _parse_set_chords(key, raw)
+            if doc is None:
+                doomed.append((key, "unparseable"))
+                continue
+            await conn.execute("SAVEPOINT set_chords_gc")
+            try:
+                row = await (
+                    await conn.execute(
+                        SET_CHORDS_KEEP_SQL,
+                        {
+                            "item": doc["item_id"],
+                            "owner": doc["owner_id"],
+                            "kind": doc["input_kind"],
+                            "url": doc.get("youtube_url"),
+                            "created": (
+                                doc["job_created_at"] if doc["input_kind"] == "upload" else None
+                            ),
+                        },
+                    )
+                ).fetchone()
+            except (pg_errors.UndefinedTable, pg_errors.UndefinedColumn) as e:
+                await conn.execute("ROLLBACK TO SAVEPOINT set_chords_gc")
+                _report_set_chords_unmigrated(e)
+                return deleted
+            except Exception:
+                await conn.execute("ROLLBACK TO SAVEPOINT set_chords_gc")
+                raise
+            await conn.execute("RELEASE SAVEPOINT set_chords_gc")
+            has_item, has_owner, has_entry = row
+            if not has_item:
+                doomed.append((key, "no_item"))
+            elif not has_owner:
+                doomed.append((key, "owner_gone"))
+            elif not has_entry:
+                doomed.append((key, "no_library_entry"))
+        if doomed:
+            deleted += await asyncio.to_thread(delete_objects, [k for k, _ in doomed])
+            for key, reason in doomed:
+                log_structured("INFO", "set_chords_deleted", key=key, reason=reason)
+        if stop:
+            break  # cap / deadline: the next pass resumes after done_to
+        if len(listed) < SET_CHORDS_LIST_BATCH or len(keys) < len(listed):
+            done_to = SET_CHORDS_PREFIX  # end of the bucket or of the prefix: start over
+            break
+        start_after = done_to = listed[-1]
+    _set_chords_cursor = done_to
+    return deleted
+
+
+async def _sweep_set_chords_best_effort(conn, deadline: float) -> int:
+    """_sweep_set_chords for sweep_expired: never raises (the pass is best-effort and the
+    upload-event prune after it must still run). Its loop checks the deadline itself."""
+    try:
+        return await _sweep_set_chords(conn, deadline)
+    except Exception as e:  # noqa: BLE001 — snapshot clean-up is best-effort
+        with contextlib.suppress(Exception):
+            await conn.rollback()
+        log_structured("ERROR", "set_chords_sweep_failed", error=str(e)[:200])
+        return 0
+
+
 async def _sweep_expired_jobs(conn, deadline: float) -> tuple[int, int, int]:
     """Returns (swept, stuck, anonymised). Skips jobs in failure backoff; stops at the deadline."""
     now = time.monotonic()
@@ -558,12 +911,16 @@ async def _sweep_expired_jobs(conn, deadline: float) -> tuple[int, int, int]:
     swept = 0
     anonymised = 0
     snapshotted = 0
+    set_chords = 0
     for (job_id,) in rows:
         if time.monotonic() >= deadline:
             log_structured(
                 "INFO", "retention_budget_exhausted", phase="jobs", remaining=len(rows) - swept
             )
             break
+        # Bandmates' chord snapshots FIRST, while the chord file and the loops rows still
+        # exist. Never raises and never holds the delete back (SET CHORDS below).
+        set_chords += await _snapshot_set_chords(conn, job_id)
         try:
             # R2 first; if ANY prefix raises the DB row stays and a later sweep retries
             # the whole footprint. Partial progress is safe — delete_prefix is idempotent.
@@ -604,6 +961,8 @@ async def _sweep_expired_jobs(conn, deadline: float) -> tuple[int, int, int]:
             anonymised += 1
             log_structured("INFO", "retention_job_anonymised", job_id=job_id)
     log_structured("INFO", "library_entry_snapshotted", count=snapshotted)
+    if set_chords:
+        log_structured("INFO", "set_chords_snapshotted", count=set_chords)
     stuck = sum(1 for n, _ in _failed.values() if n >= STUCK_AFTER_FAILURES)
     return swept, stuck, anonymised
 
@@ -676,6 +1035,8 @@ async def _sweep_orphaned_objects(conn, deadline: float | None = None) -> int:
                 _brake_orphan_sweep(len(unknown_processed), len(keys), deleted)
                 return deleted
         orphans = [k for k in keys if _job_id_of(k) not in live]
+        # Snapshots have their own clean-up pass with its own rules; age alone never kills one.
+        orphans = [k for k in orphans if not _is_set_chords_key(k)]
         orphans = orphans[: MAX_ORPHANS_PER_SWEEP - deleted]
         if orphans:
             deleted += await asyncio.to_thread(delete_objects, orphans)
@@ -686,7 +1047,7 @@ async def _sweep_orphaned_objects(conn, deadline: float | None = None) -> int:
 
 
 async def sweep_expired() -> dict[str, int]:
-    """Enforce the retention window. Returns {'jobs','anonymised','orphan_objects','upload_events','stuck'}."""
+    """Enforce the retention window. Returns {'jobs','anonymised','orphan_objects','set_chords_deleted','upload_events','stuck'}."""
     deadline = time.monotonic() + SWEEP_BUDGET_SECONDS
     # Leftover scratch dirs from a crashed job (user audio on local disk) age out too.
     await asyncio.to_thread(tmpdirs.sweep_stale)
@@ -698,6 +1059,7 @@ async def sweep_expired() -> dict[str, int]:
                 orphans = await _sweep_orphaned_objects(conn, deadline)
             except Exception as e:  # noqa: BLE001 — orphan sweep is best-effort
                 log_structured("ERROR", "retention_orphan_sweep_failed", error=str(e)[:200])
+        set_chords_deleted = await _sweep_set_chords_best_effort(conn, deadline)
         upload_events = await (
             await conn.execute(
                 "DELETE FROM upload_rate_events WHERE created_at < now() - (%s * interval '1 second') "
@@ -711,6 +1073,7 @@ async def sweep_expired() -> dict[str, int]:
         "jobs": jobs,
         "anonymised": anonymised,
         "orphan_objects": orphans,
+        "set_chords_deleted": set_chords_deleted,
         "upload_events": len(upload_events),
         "stuck": stuck,
     }

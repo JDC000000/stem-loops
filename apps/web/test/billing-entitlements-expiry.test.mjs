@@ -126,3 +126,34 @@ test('the snapshot query joins the subscription status (SQL contract)', async ()
   const src = readFileSync(join(WEB, 'src/lib/billing/entitlements.ts'), 'utf8');
   assert.match(src, /LEFT JOIN LATERAL[\s\S]*FROM subscriptions/);
 });
+
+// Comped plans: the columns readSnapshot() reads when COMPED_UNTIL_SQL found one. Which rows get
+// them, and with what values, is SQL: comped-monthly-count-pg.test.mjs.
+const compedRow = (over = {}) => row({
+  period_start: iso(Date.now() - 40 * DAY), jobs_used: 139,
+  comped_until: iso(Date.now() + 300 * DAY), count_over: true, month_start: 'MONTH', count_end: 'NEXT', ...over,
+});
+const counted = ({ plan_code, period_start, period_end, jobs_used }) => ({ plan_code, period_start, period_end, jobs_used });
+
+test('comped, stored count is over: the plan holds past the stored period, 0 used in the month', async () => {
+  for (const period_end of [iso(Date.now() + 300 * DAY), iso(Date.now() - 1000)]) {
+    const { snap } = await planFor(compedRow({ period_end }));
+    assert.deepEqual(counted(snap), { plan_code: 'pro', period_start: 'MONTH', period_end: 'NEXT', jobs_used: 0 });
+  }
+});
+
+test('comped, stored count is current: the stored start and count, the month as the end', async () => {
+  const r = compedRow({ count_over: false });
+  assert.deepEqual(counted((await planFor(r)).snap),
+    { plan_code: 'pro', period_start: r.period_start, period_end: 'NEXT', jobs_used: 139 });
+});
+
+test('a comp that is over is FREE even inside a stored month', async () => {
+  assert.equal((await planFor(compedRow({ comped_until: iso(Date.now() - 1000) }))).snap.plan_code, 'free');
+});
+
+test('not comped: the stored row is read as it is, whatever the month columns say', async () => {
+  const r = compedRow({ comped_until: null });
+  assert.deepEqual(counted((await planFor(r)).snap),
+    { plan_code: 'pro', period_start: r.period_start, period_end: r.period_end, jobs_used: 139 });
+});

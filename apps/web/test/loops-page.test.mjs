@@ -944,3 +944,22 @@ test('D9: no row carries a running "split N ago", at any age; open/closed state 
     });
   });
 });
+
+test('a failed song reads "did not finish", never "loops open": at once from the library, and once picked from this browser', async () => {
+  const mod = await loadLoopsModule();
+  const row = (id, status) => mod.songFromLibrary({ id, status, created_at: new Date(NOW - HOUR).toISOString(), expires_at: new Date(NOW + HOUR).toISOString() });
+  const { deps } = harness({ songs: [{ id: FRESH, at: NOW - 2 * HOUR }], jobs: { [FRESH]: { kind: 'ok', job: { ...doneJob(FRESH, []), status: 'failed' } } } });
+  deps.listLibrary = async () => ({ kind: 'ok', songs: [row(OLD, 'failed'), row(STRANGER, 'done')] });
+  await withDom(async (dom) => {
+    await dom.mount(React.createElement(mod.default, { deps }));
+    await settle(dom);
+    const said = () => dom.findAll('[data-testid="lp-song"]').map((r) => `${clockText(r)} ${r.getAttribute('data-open')}`);
+    assert.deepEqual(said(), ['did not finish false', 'loops open true', 'loops open true']);
+    await dom.act(() => dom.findAll('[data-testid="lp-song"]')[2].click());
+    await settle(dom);
+    assert.deepEqual(said(), ['did not finish false', 'loops open true', 'did not finish false']);
+    await dom.act(() => dom.findAll('[data-testid="lp-song"]')[1].click());
+    await settle(dom);
+    assert.equal(said()[2], 'did not finish false', 'it is remembered after another pick');
+  });
+});

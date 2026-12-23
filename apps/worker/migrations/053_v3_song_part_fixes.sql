@@ -9,6 +9,9 @@
 --                          a start (apps/web/src/lib/play/part-names.ts matchStarts).
 --        name              1-24 characters (MAX_PART_NAME_LEN in the same file).
 --        model_label, model_confidence   what the detector had said for that part, when known.
+--        updated_at        when the owner made the change (not when it arrived): a change made on a
+--                          device that was offline must not replace a newer one. 1970 = no date
+--                          known (a name kept on a device from before accounts held names).
 --      PRIMARY KEY (job_id, user_id, start_ms): one name per part start.
 --      Limit: 100 rows per song (MAX_PART_FIXES), enforced by the route under an advisory lock.
 --
@@ -32,6 +35,11 @@
 --   player keeps part names on the device, as before, and they move to the account the next time
 --   the owner opens the song after 053 is applied. The worker does not use this table.
 --
+-- LOCKS: the foreign keys and the triggers lock public.jobs and public.users against writes until
+--   the file commits. lock_timeout (the 048 pattern) makes it give up after 5 s instead of queueing
+--   every new job behind it. "canceling statement due to lock timeout" means nothing was changed:
+--   run it again. Run it in ONE transaction (the runner and the SQL editor do; psql needs -1).
+--
 -- APPLYING IT to staging or production needs Jon (migration on a deployed database):
 --   `make migrate` with that DATABASE_URL, or paste this file into the SQL editor and then
 --       INSERT INTO public._migrations(filename) VALUES ('053_v3_song_part_fixes.sql');
@@ -46,6 +54,8 @@
 -- Down: migrations/down/053_v3_song_part_fixes_down.sql.
 --
 -- rls-backend-only: song_part_fixes
+
+SET LOCAL lock_timeout = '5s';
 
 CREATE TABLE IF NOT EXISTS public.song_part_fixes (
   job_id           uuid        NOT NULL REFERENCES public.jobs(id) ON DELETE CASCADE,

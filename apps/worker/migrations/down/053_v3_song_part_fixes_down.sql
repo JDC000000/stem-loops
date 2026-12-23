@@ -4,6 +4,10 @@
 -- yet" and keeps part names on the device.
 -- The runner never removes a _migrations row, so this file deletes 053's ledger row itself
 -- (the 043 / 044 pattern); without it a re-apply of 053 would be skipped.
+-- LOCKS: dropping the triggers locks public.jobs and public.users. After 5 s of waiting it gives up
+-- and changes nothing: run it again. Run it in ONE transaction (psql needs -1).
+
+SET LOCAL lock_timeout = '5s';
 
 DROP TRIGGER IF EXISTS jobs_purge_delete_song_part_fixes ON public.jobs;
 DROP TRIGGER IF EXISTS users_tombstone_delete_song_part_fixes ON public.users;

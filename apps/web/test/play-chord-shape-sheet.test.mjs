@@ -23,7 +23,7 @@ async function scene(opts, body) {
     globalThis.localStorage.clear();
     globalThis.sessionStorage?.clear();
     for (const [k, v] of Object.entries(opts.stored ?? {})) globalThis.localStorage.setItem(k, v);
-    globalThis.matchMedia = (q) => ({ matches: !!opts.desktop && /min-width: 1024px/.test(q), addEventListener() {}, removeEventListener() {} });
+    globalThis.matchMedia = (q) => ({ matches: (!!opts.desktop && /min-width: 1024px/.test(q)) || (!!(opts.desktop || opts.mouse) && /pointer: fine/.test(q)), addEventListener() {}, removeEventListener() {} });
     const proto = globalThis.HTMLElement.prototype;
     const own = Object.getOwnPropertyDescriptor(proto, 'getBoundingClientRect');
     proto.getBoundingClientRect = function rect() {
@@ -205,7 +205,12 @@ test('following: a tapped chord shows until the next one sounds', () =>
   }));
 
 test('on a computer Space still plays and pauses after a click on a chord; the keyboard gets Close', async () => {
-  const mouse = (n) => { n.focus(); n.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 })); };
+  // As a browser does: the press gives the button the focus, unless the page says no.
+  const mouse = (n) => {
+    if (n.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, detail: 1 }))) n.focus();
+    n.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }));
+  };
+  const escape = () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
   const space = () => (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent('keydown', { key: ' ', code: 'Space', bubbles: true, cancelable: true }));
   await scene({ desktop: true }, async (t) => {
     await t.dom.act(() => mouse(t.q('now-shape')));
@@ -219,7 +224,46 @@ test('on a computer Space still plays and pauses after a click on a chord; the k
     assert.equal(t.q('shape-sheet'), null, 'Space did not open it again');
     await t.tap('now-shape');
     assert.equal(document.activeElement, t.q('shape-close'));
+    await t.dom.act(escape);
+    assert.equal(document.activeElement, t.q('now-shape'), 'the keyboard goes back to the chord');
   });
+  // More clicks on chords while it is open, and a small window of a computer.
+  for (const opts of [{ desktop: true }, { mouse: true }]) {
+    await scene(opts, async (t) => {
+      await t.dom.act(() => mouse(t.q('now-shape')));
+      await t.dom.act(() => mouse(t.cell('B7')));
+      await t.dom.act(() => mouse(t.cell('B7')));
+      assert.equal(t.name(), 'B7');
+      if (opts.desktop) {
+        await t.dom.act(space);
+        assert.deepEqual(t.calls, ['pause']);
+      }
+      await t.dom.act(escape);
+      await t.dom.act(space);
+      assert.equal(t.calls.length, opts.desktop ? 2 : 1);
+      assert.equal(t.q('shape-sheet'), null, 'Space did not open it again');
+    });
+  }
+});
+
+test('the cells are not Tab stops, the Now chord is; a cell that has gone hands the focus to it', () =>
+  scene({}, async (t) => {
+    assert.equal(t.cell('A').tabIndex, -1);
+    assert.equal(t.q('now-shape').tabIndex, 0);
+    const cell = t.cell('A');
+    await t.click(cell);
+    cell.remove();
+    await t.tap('shape-close');
+    assert.equal(document.activeElement, t.q('now-shape'));
+  }));
+
+test('opening the menu, where Capo and the chord view are, closes it', async () => {
+  for (const desktop of [false, true])
+    await scene({ desktop }, async (t) => {
+      await t.tap('now-shape');
+      await t.click(t.dom.findAll('[data-testid="player"] button').find((b) => /more|menu|options/i.test(b.getAttribute('aria-label') ?? '')));
+      assert.equal(t.q('shape-sheet'), null);
+    });
 });
 
 test('up the neck the fret is named and no nut is drawn; a barre is one bar', () =>

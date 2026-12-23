@@ -571,6 +571,7 @@ export function PlayerScreen(props: ScreenProps) {
   const onPreset = (id: PresetId, p: Part) => applyOps(presetOps(id, p, snapshot.stems));
   const onReset = () => applyOps(resetOps(snapshot.stems));
   const desktop = useMedia(DESKTOP_QUERY);
+  const mouse = useMedia('(pointer: fine)');
   const [mixOpen, setMixOpen] = useState(false);
   const mixButton = useRef<HTMLButtonElement | null>(null);
   const [nowNext, setNowNext] = useState<NowNext | null>(null);
@@ -813,7 +814,8 @@ export function PlayerScreen(props: ScreenProps) {
   }, []);
   const closeShape = useCallback(() => setShape(null), []);
   const shapeOpen = shape !== null;
-  useEffect(closeShape, [closeShape, jobId, transpose, chordMode]);
+  // Capo and the chord view are changed in the menu or a sheet, and the click that opens those closes this.
+  useEffect(closeShape, [closeShape, jobId]);
   // While it is open: the chords move out from under it, what it covers is inert, and a tap
   // that is not on it, on another chord or (desktop) on a visible control closes it.
   useLayoutEffect(() => {
@@ -856,7 +858,7 @@ export function PlayerScreen(props: ScreenProps) {
   // Opened with a mouse: back to the chord area, where Space still plays (on a chord it would reopen the sheet).
   // The tapped cell may have left the screen as the song moved on: then the Now chord, then Play.
   const shapeReturn = () => {
-    if (desktop && shapeByPointer && chordsRef.current) return chordsRef.current;
+    if (mouse && shapeByPointer && chordsRef.current) return chordsRef.current;
     const from = shapeFrom.current?.isConnected ? shapeFrom.current : chordsRef.current?.querySelector<HTMLElement>(`[${SHAPE_TAP_ATTR}]`);
     return from ?? playButtonRef.current ?? menuButton.current;
   };

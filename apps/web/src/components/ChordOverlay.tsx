@@ -1661,6 +1661,8 @@ const SHAPE_TARGET = {
   onPointerDown: (e: ReactPointerEvent<HTMLElement>) => {
     pressAt = { x: e.clientX, y: e.clientY };
   },
+  // A mouse press leaves the focus where it was: on a chord, Space would press the chord, not Play.
+  onMouseDown: (e: ReactMouseEvent<HTMLElement>) => e.preventDefault(),
 } as const;
 const shapeTap = (run: OverlayRun, onShape: NonNullable<ChordOverlayProps['onShape']>) => (e: ReactMouseEvent<HTMLElement>) => {
   // detail 0: a key press, a screen reader or a script; it has no place on screen.

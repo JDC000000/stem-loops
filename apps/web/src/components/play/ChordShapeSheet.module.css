@@ -109,7 +109,7 @@
 
 /* A small window has no room beside the chords: over the mixer instead, until it closes. */
 @media (min-width: 1024px) and (min-height: 500px) and (max-width: 1199px),
-  (min-width: 1024px) and (min-height: 500px) and (max-height: 679px) {
+  (min-width: 1024px) and (min-height: 500px) and (max-height: 719px) {
   .layer { padding: 64px 16px 0 0; }
   .layer > [role='dialog'] { width: 408px; max-height: calc(100% - 72px); }
 }

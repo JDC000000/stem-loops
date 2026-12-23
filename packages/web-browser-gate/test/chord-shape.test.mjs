@@ -24,7 +24,7 @@ const WEB = resolve(process.env.CHORD_GATE_SRC ?? join(HERE, '../../../apps/web'
 const SHOTS = process.env.SHAPE_SHOTS;
 const CHORDS = JSON.parse(readFileSync(join(WEB, 'test/fixtures/play-chords-3m33s.json'), 'utf8'));
 const STEMS = ['drums', 'bass', 'guitar', 'keys', 'vocals', 'other'];
-const SIZES = [[320, 568], [375, 812], [844, 390], [1024, 500], [1024, 768], [1280, 800]];
+const SIZES = [[320, 568], [375, 812], [844, 390], [1024, 500], [1024, 768], [1200, 680], [1280, 800]];
 const AT = 41; // seconds: a chord sounds, with one after it
 const SECTIONS = Array.from({ length: 6 }, (_, i) => ({ startSec: i * 35, endSec: (i + 1) * 35, label: 'x' }));
 const ready = (missing = []) => ({
@@ -51,7 +51,7 @@ async function bundle() {
         window.__show = (phase, snap, over = {}) => root.render(React.createElement(PlayerView, {
           jobId: window.__job ?? 'shape-gate', phase, snapshot: snap, sections: window.__sections, lightAudio: true,
           bpm: 102, musicalKey: 'A major', title: 'Lucky Ticket', artist: 'The Royal Sundowners',
-          onPlay: noop, onPause: noop, onSeek: noop, onGain: noop, onMute: noop, onSolo: noop, onLoop: noop, ...over,
+          onPlay: noop, onPause: () => { window.__paused = (window.__paused ?? 0) + 1; }, onSeek: noop, onGain: noop, onMute: noop, onSolo: noop, onLoop: noop, ...over,
         }));
       `,
       resolveDir: WEB,
@@ -83,8 +83,7 @@ async function bundle() {
   return { js: js.text, css: css?.text ?? '' };
 }
 
-async function open(browser, built, [width, height], stored = {}) {
-  const phone = width < 1000;
+async function open(browser, built, [width, height], stored = {}, phone = width < 1000) {
   const ctx = await browser.newContext({ viewport: { width, height }, isMobile: phone, hasTouch: phone });
   await ctx.addInitScript((kv) => { for (const [k, v] of Object.entries(kv)) if (localStorage.getItem(k) === null) localStorage.setItem(k, v); }, stored);
   const page = await ctx.newPage();
@@ -156,13 +155,41 @@ async function check(page, tag) {
   assert.ok(m.diagram >= 90, `${tag}: the diagram is only ${m.diagram}px tall`);
   assert.ok(m.scroll[0] <= 0 && m.scroll[1] <= 0, `${tag}: scrolls ${m.scroll}`);
   const sheet = await box(page, '[data-testid="shape-sheet"]');
-  const keep = ['[data-testid="playhead-now-name"]', ...(vp[1] < 500 ? [] : ['header']), ...(vp[0] >= 1000 ? ['[data-testid="transport"]', '[data-testid="section-strip"]', '[data-testid="player-harmony-track"]'] : []), ...(vp[0] >= 1200 ? ['aside[aria-labelledby="mix-h"]'] : [])];
+  const keep = ['[data-testid="playhead-now-name"]', ...(vp[1] < 500 ? [] : ['header']), ...(vp[0] >= 1000 ? ['[data-testid="transport"]', '[data-testid="section-strip"]', '[data-testid="player-harmony-track"]'] : []), ...(vp[0] >= 1200 && vp[1] >= 720 ? ['aside[aria-labelledby="mix-h"]'] : [])];
   for (const sel of keep) assert.ok(!over(sheet, await box(page, sel)), `${tag}: the sheet covers ${sel}`);
   return m;
 }
 
 let browser;
 let built;
+// A real press moves the focus, which jsdom does not do: Space must still be Play and Pause.
+for (const [w, h] of [[1280, 800], [999, 800]])
+  test(`${w}x${h}, a mouse: Space plays and pauses after any click on a chord`, async () => {
+    const { ctx, page, errors } = await open(browser, built, [w, h], {}, false);
+    const paused = () => page.evaluate(() => window.__paused ?? 0);
+    try {
+      await page.click('[data-testid="now-shape"]');
+      await page.click('[data-testid^="phone-slot-"][data-shape-tap]:not([data-current])');
+      await page.click('[data-testid^="phone-slot-"][data-shape-tap]:not([data-current])');
+      if (w >= 1024) {
+        await page.keyboard.press('Space');
+        assert.equal(await paused(), 1);
+      }
+      const n = await paused();
+      await page.keyboard.press('Escape');
+      await settle(page);
+      assert.equal(await page.$('[data-testid="shape-sheet"]'), null);
+      const ring = await page.evaluate(() => getComputedStyle(document.activeElement).outlineStyle);
+      assert.equal(ring, 'none', 'no ring around the whole chord area');
+      await page.keyboard.press('Space');
+      await settle(page);
+      assert.equal(await paused(), n + 1);
+      assert.equal(await page.$('[data-testid="shape-sheet"]'), null, 'Space opened it again');
+      assert.deepEqual(errors, []);
+    } finally {
+      await ctx.close();
+    }
+  });
 test.before(async () => {
   built = await bundle();
   browser = await chromium.launch(process.env.BROWSER_GATE_CHROME ? { executablePath: process.env.BROWSER_GATE_CHROME } : {});

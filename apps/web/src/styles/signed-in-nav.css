@@ -26,11 +26,13 @@
 /* "Skip to content" button (SkipLink.tsx, #745): off-screen until focused, then pinned top-left above the
    bar. Same look as the landing's `.skip`. Off-screen (not display:none) so it stays a tab stop; it
    is NOT hidden under [data-player-fullscreen] (it jumps to <main>, still useful there) and while
-   unfocused it sits above the viewport, so it cannot cover the player. */
+   unfocused it sits above the viewport, so it cannot cover the player. translateY(-110%), not a
+   fixed -64px: at 200 % text the button is taller than 64px and a strip of it showed (29C). */
 .sin-skip {
   position: absolute;
   left: var(--space-2, 8px);
-  top: -64px;
+  top: 0;
+  transform: translateY(-110%);
   z-index: 400;
   background: var(--text-primary, #fff);
   color: var(--text-inverse, #0d0d0d);
@@ -42,7 +44,7 @@
   line-height: 1.25;
   cursor: pointer;
 }
-.sin-skip:focus { top: var(--space-2, 8px); }
+.sin-skip:focus { top: var(--space-2, 8px); transform: none; }
 .sin-skip:focus-visible { outline: 2px solid var(--accent, #a3e635); outline-offset: 2px; }
 /* A focused <main tabindex="-1"> (the skip link's target) must not wear the page-wide focus ring. */
 main[tabindex="-1"]:focus { outline: none; }
@@ -199,8 +201,11 @@ main[tabindex="-1"]:focus { outline: none; }
      pages the current "Play" item already says it. */
   .sin-brand:has(.sin-product[data-product="Download loops"]) { flex-direction: column; align-items: flex-start; gap: 0; }
   .sin-product[data-product="Download loops"] { display: inline-flex; min-height: 0; padding: 0 6px; font-size: 12px; line-height: 16px; }
-  .sin-inner { flex-wrap: nowrap; gap: 4px; }
-  .sin-nav { gap: 2px; }
+  /* wrap, not nowrap (29C 12-23 phone test 2): with larger text (130 %, 200 %) the items no longer
+     fit beside the wordmark and used to cover it. Wrapping moves them to a second row only when
+     they do not fit, so at normal text the bar is one row, as before. */
+  .sin-inner { flex-wrap: wrap; gap: 4px; }
+  .sin-nav { gap: 2px; flex-wrap: wrap; margin-left: auto; }
   .sin-item { padding: 0 10px; }
   .sin-item.sin-outlined { margin-left: 2px; }
 }

@@ -9,10 +9,15 @@
 // along", which makes the audio (POST itemAudioApi, 30B's route); a song they don't already have
 // uses one of their songs. An uploaded song (or a demo song with nothing to play) has no link, so
 // its view says so and offers no Play along.
+//
+// /sets/<id>?song=<item> opens that song's view straight away (the player's "Next song ›"). That view
+// is the page's own history entry, so Back goes to where the person came from.
 import { useEffect, useRef, useState } from 'react';
 import { itemAudioApi, itemChordsApi, NO_LINK, NO_LINK_MSG, type MakeAudioResponse } from '@/lib/set-share-join';
-import { playHref, type SetListDetail } from '@/lib/set-lists';
+import { playHref, readSongParam, type SetListDetail } from '@/lib/set-lists';
 import type { Part } from '@/lib/play/presets';
+import { useBackToClose } from '@/lib/ui/back-to-close';
+import { SetNextRow } from '@/components/setlists/SetListNext';
 import { SharedChart } from '@/components/share/SharedChart';
 import setStyles from '@/components/setlists/SetLists.module.css';
 import styles from './SetShare.module.css';
@@ -24,8 +29,8 @@ import {
   DEMO_GONE,
   EDIT_SET,
   firstGettingReady,
+  goneLine,
   gettingReadyLine,
-  NO_CHART_YET,
   OPEN_FAILED,
   OPENING,
   primaryAction,
@@ -39,6 +44,8 @@ export interface BandmateSetProps {
   /** The remembered part (readPart), for "You play bass". */
   readonly part: Part | null;
   readonly go?: (href: string) => void;
+  /** Go on without leaving this address in the history (a playable song opened by address). */
+  readonly swap?: (href: string) => void;
   /** Rename, reorder, remove or delete: SetListView's usual controls for this copy. */
   readonly onEdit?: () => void;
   /** Back from editing the copy: the set's name takes focus (not <body>). */
@@ -46,6 +53,11 @@ export interface BandmateSetProps {
 }
 
 const navigate = (href: string) => window.location.assign(href);
+const replacePage = (href: string) => window.location.replace(href);
+
+/** Was this page loaded by the browser's Back or Forward? */
+const cameBack = (): boolean =>
+  (globalThis.performance?.getEntriesByType?.('navigation')[0] as PerformanceNavigationTiming | undefined)?.type === 'back_forward';
 
 /** Why a song with no audio can't get any here, or null when Play along can make it. */
 function cannotPlay(song: SetSong): string | null {
@@ -55,13 +67,21 @@ function cannotPlay(song: SetSong): string | null {
   return null;
 }
 
-export function BandmateSet({ list, part, go = navigate, onEdit, focusTitle = false }: BandmateSetProps) {
+export function BandmateSet({ list, part, go = navigate, swap = replacePage, onEdit, focusTitle = false }: BandmateSetProps) {
   // The open song by id: looked up in the list on every render, so the parent's reloads show
   // here too (a song that became ready plays; one that left the set goes back to the list).
-  const [openId, setOpenId] = useState<string | null>(null);
+  const [openId, setOpenId] = useState<string | null>(() => readSongParam(globalThis.location?.search));
+  // Opened by the page's address, not from the list: Back then leaves the page.
+  const [byAddress, setByAddress] = useState(openId !== null);
   const [opening, setOpening] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const busy = useRef(false);
+  // Which Play along request is current. Back or another song makes any request in flight stale:
+  // its answer then opens nothing and leaves no busy state behind (30B testing, #1039 H33).
+  const req = useRef(0);
+  // Audio a stale request made anyway (they had gone back): opening that song again plays it,
+  // instead of offering Play along as if nothing had happened.
+  const made = useRef(new Map<string, string>());
   const song = openId ? (list.items.find((s) => s.item_id === openId) ?? null) : null;
 
   // Focus follows the view: the song's heading on open (at the top of the page), its row again
@@ -83,8 +103,23 @@ export function BandmateSet({ list, part, go = navigate, onEdit, focusTitle = fa
     }
   }, [openId]);
   useEffect(() => {
-    if (openId && !song) setOpenId(null); // removed from the set meanwhile
+    if (openId && !song) {
+      // Removed from the set meanwhile (a reload): a Play along in flight no longer counts either.
+      close();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- settle and close only touch refs, setters and the address
   }, [openId, song]);
+  // An address that names a song with audio (kept from when it had only chords) opens the player, as
+  // a tap on its row does. The address is replaced, so Back does not land here and go forward again.
+  // Only on arrival: a song that gets its audio while its chords are being read stays put. And not when
+  // the person came Back to this address: they would go forward again, to the player they just left.
+  const arrived = useRef(false);
+  useEffect(() => {
+    if (arrived.current) return;
+    arrived.current = true;
+    if (byAddress && song?.job_id && !cameBack()) swap(playHref(song.job_id, list.id));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, for the address the page came with
+  }, []);
   // Back from the player (bfcache): the button is live again.
   useEffect(() => {
     const onShow = (e: PageTransitionEvent) => {
@@ -100,38 +135,68 @@ export function BandmateSet({ list, part, go = navigate, onEdit, focusTitle = fa
   const makeAndPlay = async (s: SetSong) => {
     if (busy.current) return; // one request per tap, however fast the taps
     busy.current = true;
+    const mine = ++req.current;
     setOpening(true);
     setError(null);
     let leaving = false;
     try {
       const res = await fetch(itemAudioApi(list.id, s.item_id), { method: 'POST', cache: 'no-store' });
       const body = (await res.json().catch(() => null)) as (MakeAudioResponse & { error_code?: string; message?: string }) | null;
+      if (req.current !== mine) {
+        // They went back or opened another song meanwhile: open nothing, but keep what was made.
+        if (res.ok && body?.id) made.current.set(s.item_id, body.id);
+        return;
+      }
       if (res.ok && body?.id) {
         leaving = true; // navigation has started: stay busy until the page goes
         return go(playHref(body.id, list.id));
       }
       setError(body?.error_code === NO_LINK ? NO_LINK_MSG : body?.message || OPEN_FAILED);
     } catch {
-      setError(OPEN_FAILED);
+      if (req.current === mine) setError(OPEN_FAILED);
     } finally {
-      if (!leaving) {
+      if (!leaving && req.current === mine) {
         busy.current = false;
         setOpening(false);
       }
     }
   };
 
+  /** Leave the open song: a Play along still in flight no longer counts. */
+  const settle = () => {
+    req.current += 1;
+    busy.current = false;
+    setOpening(false);
+    setError(null);
+  };
   const open = (s: SetSong) => {
     const st = songStatus(s);
     if ((st.kind === 'ready' || st.kind === 'getting-ready') && s.job_id) return go(playHref(s.job_id, list.id));
-    setError(null);
+    // A kept job counts only until the list knows the song's job: from then on the server's status
+    // decides (a job that failed or expired opens the chart, not a dead player).
+    const already = made.current.get(s.item_id);
+    if (already && !s.job_id) return go(playHref(already, list.id));
+    made.current.delete(s.item_id);
+    settle();
     setOpenId(s.item_id);
+  };
+  const close = () => {
+    settle();
+    setOpenId(null);
+    if (!byAddress) return;
+    // The list shows now: a reload, or "Edit this set" and Done, must not open the song again.
+    setByAddress(false);
+    const url = new URL(window.location.href);
+    url.searchParams.delete('song');
+    window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
   };
   const back = () => {
     backTo.current = openId;
-    setError(null);
-    setOpenId(null);
+    close();
   };
+  // The phone's Back closes a song opened from the list. Mounted all the time, so an entry left
+  // behind (Play along from an open song, a reload) is stepped over when this page shows again.
+  useBackToClose(openId !== null && !byAddress, back);
 
   if (song) {
     const st = songStatus(song);
@@ -145,10 +210,14 @@ export function BandmateSet({ list, part, go = navigate, onEdit, focusTitle = fa
         <h1 className={`${setStyles.title} ${styles.focusHead}`} ref={heading} tabIndex={-1}>
           {song.title}
         </h1>
+        {/* After the heading, which takes focus: a screen reader going on from there reads this row too. */}
+        <SetNextRow list={list} at={list.items.indexOf(song)} />
         {st.kind === 'chords' ? (
           <SharedChart token="" itemId={song.item_id} api={itemChordsApi(list.id, song.item_id)} goneText={CHART_GONE} />
-        ) : blocked || playable ? null : (
-          <p className={setStyles.status}>{NO_CHART_YET}</p>
+        ) : playable || song.source === 'demo' ? null : (
+          <p className={setStyles.status} data-testid="bandmate-no-chart">
+            {goneLine(song)}
+          </p>
         )}
         {blocked ? (
           <p className={setStyles.status} data-testid="bandmate-no-link">
@@ -209,6 +278,11 @@ export function BandmateSet({ list, part, go = navigate, onEdit, focusTitle = fa
                 </span>
                 <span className={setStyles.rowText}>
                   <span className={setStyles.rowTitle}>{s.title}</span>
+                  {st.kind === 'none' ? (
+                    <span className={setStyles.rowMeta} data-testid="bandmate-gone">
+                      {goneLine(s)}
+                    </span>
+                  ) : null}
                 </span>
                 {st.chip ? (
                   <span className={`${styles.chip} ${st.kind === 'ready' ? styles.chipReady : ''}`} data-testid="bandmate-chip">

@@ -21,7 +21,8 @@ export const TERMS_UPDATED_ON = '2026-12-23';
 // 2026-12-14: /privacy text changed (#841 sign-in rule; D11 "song" not "job", #837 round 2),
 // shown from the paid launch (moved from Fri 2026-12-11 to Sat 2026-12-12, then to Mon 2026-12-14), the same day as the terms.
 // 2026-12-22: /privacy adds "Where you came from" (29B, migration 050, LEDGER-29B row 75).
-export const PRIVACY_UPDATED_ON = '2026-12-22';
+// 2026-12-23: /privacy adds the saved part names (migration 053).
+export const PRIVACY_UPDATED_ON = '2026-12-23';
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 /** '2026-11-21' -> '21 November 2026'. */

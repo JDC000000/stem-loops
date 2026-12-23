@@ -108,6 +108,11 @@ export default function PrivacyPage() {
               from your library or delete your account. Set lists you make (their names and the songs in them) are kept
               until you delete them or your account.
             </p>
+            {/* One-tap part names (migration 053, song_part_fixes): gone with the song and with the account. */}
+            <p data-testid="privacy-part-names">
+              If you rename the parts of a song you own, we save those names with your account. They are deleted when the
+              song is deleted or when you delete your account.
+            </p>
             <p>
               Account details are not on that clock, because an account has to outlive a song to be useful. They stay until you
               delete the account, which you can do yourself from your <a href="/account">account page</a> at any time, or by

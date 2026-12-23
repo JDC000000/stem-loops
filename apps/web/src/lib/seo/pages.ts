@@ -29,7 +29,7 @@ export const PUBLIC_PAGES: PublicPage[] = [
     description: 'Bar-length loops cut from each stem of a song you have split, as 24-bit WAV files named by stem, BPM, key, section and number.',
     section: 'product', lastModified: '2026-11-15', llms: true, published: true },
   { path: '/pricing', title: 'Pricing',
-    description: 'Free, Pro and Studio plans in Canadian dollars: how many songs you can add each month, how long they are kept, and one-time credit packs.',
+    description: 'Free, Pro and Studio plans in Canadian dollars: how many songs you can add each month and how long they are kept.',
     section: 'product', lastModified: '2026-11-17', llms: true, published: true },
   { path: '/help', title: 'Help',
     // DB-17: the chords question leaves /help with the switch off, so the description drops it too.

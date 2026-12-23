@@ -462,3 +462,42 @@ test('two layers closed one after the other: no second step while the first is u
     await dom.unmountAll();
   });
 });
+
+// The last component that uses the hook goes while a step is under way, and a sheet opens within
+// the step's 500 ms: one step only, and that sheet has its own Back entry (#1070 R4).
+for (const [how, landsBefore] of [['with its sheet open', false], ['with its sheet open', true], ['just after its sheet closed', false], ['just after its sheet closed', true]]) {
+  test(`the last sheet goes ${how}, a new one opens ${landsBefore ? 'after' : 'before'} the step lands: one step, and Back closes the new one`, async () => {
+    await withDom(async (dom) => {
+      let set;
+      let closed = 0;
+      const One = () => {
+        const [s, setS] = React.useState('first');
+        set = setS;
+        const sheet = (key, open) => React.createElement(Sheet.Sheet, { key, open, onClose: () => { closed++; setS('new-closed'); }, labelledBy: key }, key);
+        return s === 'first' || s === 'first-closed' ? sheet('first', s === 'first') : s === 'none' ? null : sheet('new', s === 'new');
+      };
+      await dom.mount(React.createElement(One));
+      await settle(dom);
+      assert.equal(depthOf(dom), 1);
+      const real = dom.window.history.go.bind(dom.window.history);
+      const gos = [];
+      dom.window.history.go = (n) => { gos.push(n); };
+      if (how.startsWith('just')) { await dom.act(() => set('first-closed')); await settle(dom); }
+      await dom.act(() => set('none'));
+      await settle(dom);
+      const land = async () => { await dom.act(() => real(-1)); await settle(dom); };
+      if (landsBefore) await land();
+      await dom.act(() => set('new'));
+      await settle(dom);
+      if (!landsBefore) await land();
+      assert.deepEqual(gos, [-1], 'one step');
+      dom.window.history.go = real;
+      assert.equal(depthOf(dom), 1, 'the new sheet has its entry');
+      await pressBack(dom);
+      assert.equal(closed, 1);
+      assert.equal(depthOf(dom), 0);
+      await dom.unmountAll();
+      await settle(dom);
+    });
+  });
+}

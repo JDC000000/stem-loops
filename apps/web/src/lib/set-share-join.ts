@@ -11,6 +11,10 @@
 /** At most this many different bandmates per set, over every link it ever had. */
 export const SHARE_MEMBER_LIMIT = 6;
 
+/** The owner's share box: how many can join, and when no one else can. */
+export const SHARE_LIMIT_NOTE = `Up to ${SHARE_MEMBER_LIMIT} bandmates can join and get their own copy.`;
+export const SHARE_FULL_NOTE = `This set is full: ${SHARE_MEMBER_LIMIT} bandmates have joined, so no one else can. A new link does not make more room.`;
+
 export const joinApi = (token: string): string => `/api/s/${token}/join`;
 export const itemChordsApi = (setId: string, itemId: string): string => `/api/set-lists/${setId}/items/${itemId}/chords`;
 export const itemAudioApi = (setId: string, itemId: string): string => `/api/set-lists/${setId}/items/${itemId}/audio`;
@@ -38,7 +42,7 @@ export const JOIN_COPY: Readonly<Record<Exclude<JoinErrorCode, 'BAD_ORIGIN'>, st
   RATE_LIMITED: 'You’re tapping too fast. Wait a minute and try again.',
   AUTH_REQUIRED: 'Sign in to save this set to your account.',
   NOT_FOUND: 'This link doesn’t work anymore. Ask your bandmate for a new one.',
-  SHARE_FULL: `This set already has ${SHARE_MEMBER_LIMIT} bandmates, so no one else can join. You can still read its chords here.`,
+  SHARE_FULL: `This set already has ${SHARE_MEMBER_LIMIT} bandmates, so no one else can join. You can still look at it here.`,
   SET_LIST_LIMIT: 'You already have 50 set lists. Delete one, then tap again.',
   INTERNAL_ERROR: 'We could not save this set. Please try again.',
 };
@@ -61,5 +65,5 @@ export type ItemChordsErrorCode = 'AUTH_REQUIRED' | 'NOT_FOUND' | 'RATE_LIMITED'
 export type MakeAudioResponse = { id: string; status?: 'queued' };
 /** 409: an uploaded song has no link to make audio from. */
 export const NO_LINK = 'NO_LINK';
-export const NO_LINK_MSG = 'This song has no link, so we can’t make its audio here. Upload the song to play along.';
+export const NO_LINK_MSG = 'This song has no link, so we can’t make its audio here. To play it, upload the song yourself and add it to this set. It goes in as a new song at the end, so you can then take this one out with “Edit this set”.';
 /** The other refusals of the audio route are a pasted link's own: 402, 403, 429 and 503. */

@@ -116,7 +116,17 @@ async function loadCreditPacks(): Promise<{ packs: CreditPack[]; degraded: boole
 // currency). One formatter for plans and packs.
 const price = priceCad;
 
+/**
+ * Jon 2026-12-23: credit packs are off the pricing page for now ("most people will use Free, Pro
+ * or Studio"). Only the section is hidden: the packs, their checkout and every credit rule stay as
+ * they are. PRICING_CREDIT_PACKS=on shows it again. Read per request, like the checkout switch.
+ */
+export function creditPacksShown(env: Record<string, string | undefined> = process.env): boolean {
+  return env.PRICING_CREDIT_PACKS === 'on';
+}
+
 export default async function PricingPage() {
+  const packsShown = creditPacksShown();
   const [{ plans, degraded: plansDegraded }, { packs, degraded: packsDegraded }, user] = await Promise.all([
     loadPlans(),
     loadCreditPacks(),
@@ -241,6 +251,8 @@ export default async function PricingPage() {
         })}
       </div>
 
+      {packsShown ? (
+      <>
       <h2 className="pr-h2">Credits</h2>
       <p className="pr-lede">One credit is one uploaded song on the Free plan. Credits never expire.</p>
       {checkoutOn ? (
@@ -279,6 +291,8 @@ export default async function PricingPage() {
         ))}
       </div>
       )}
+      </>
+      ) : null}
     </main>
   );
 }

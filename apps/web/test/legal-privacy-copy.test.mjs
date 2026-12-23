@@ -113,7 +113,7 @@ test('privacy: the 24-hour deletion sentence names the chord track, as a whole s
 
 test('privacy (Phase B, PB-1): the library and set lists outlive the 24 hours, as a whole paragraph', async () => {
   const page = await renderPage(PRIVACY);
-  const lib = section(page, 'Your song library outlives that', 'Account details are not');
+  const lib = section(page, 'Your song library outlives that', 'If you rename the parts');
   const para =
     'Your song library outlives that. For a song you started while signed in, we keep its link (or file name), ' +
     'which YouTube video a link points to, title, BPM and key, and when you first added it, after its audio is deleted, so it stays in your library marked \u201cAudio expired\u201d ' +
@@ -123,6 +123,8 @@ test('privacy (Phase B, PB-1): the library and set lists outlive the 24 hours, a
   const re = new RegExp(`^${phrase(para).source}\\s*$`);
   assert.match(lib.textSpaced.trim(), re, 'privacy: the library retention paragraph changed');
   assertSays(assert, page, 'your song library keeps its link or file name, title, BPM and key until you remove it or delete your account', 'privacy');
+  // Migration 053: the names an owner gives a song's parts.
+  assertSays(assert, page, 'If you rename the parts of a song you own, we save those names with your account. They are deleted when the song is deleted or when you delete your account.', 'privacy');
   assertSays(assert, page, 'It also removes your song library and your set lists.', 'privacy');
   // Kept unchanged (PB-1): the saved chord corrections disclosure.
   assertSays(assert, page, 'Chord corrections you save', 'privacy');
@@ -217,7 +219,7 @@ test('privacy (D11): no "job" and no song/job IDs in the rendered text or metada
       'Where you came from. When you create an account we note how you first found us:',
       'Your browser keeps that note in its local storage until you sign in. Never the full address of that page, and no cookie is used.',
       'the campaign tag or referral code on the link you followed, or the name of the website that sent you, or that you came directly.',
-      'Last updated 22 December 2026',
+      'Last updated 23 December 2026',
     ]) assertSays(assert, page, s, `privacy D11 ${JSON.stringify(env)}`);
   }
 });

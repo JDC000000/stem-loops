@@ -145,7 +145,16 @@ test('the download filename uses the sanitised title', async () => {
     assert.deepEqual(seen.downloads, ['loops.zip'], 'no doubled "loops-loops.zip" fallback (#812)');
     seen.downloads.length = 0;
     await downloadLoopPack(loops, 'nul.mp3');
-    assert.deepEqual(seen.downloads, ['_nul.mp3-loops.zip']);
+    assert.deepEqual(seen.downloads, ['_nul-loops.zip'], 'an upload\'s file ending is not part of the name (29C phone test 2)');
+    seen.downloads.length = 0;
+    await downloadLoopPack(loops, 'Fast Car.mp3');
+    assert.deepEqual(seen.downloads, ['Fast Car-loops.zip']);
+    seen.downloads.length = 0;
+    await downloadLoopPack(loops, 'Live Set.MOV');
+    assert.deepEqual(seen.downloads, ['Live Set-loops.zip']);
+    seen.downloads.length = 0;
+    await downloadLoopPack(loops, 'Mr. Brightside');
+    assert.deepEqual(seen.downloads, ['Mr. Brightside-loops.zip'], 'a dot that is not a file ending stays');
   } finally {
     seen.restore();
   }

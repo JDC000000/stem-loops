@@ -13,20 +13,26 @@ export const songCount = (n: number): string => `${n} ${n === 1 ? 'song' : 'song
 
 // ── S3: get this set in your account ──────────────────────────────────────────
 export const JOIN_CTA = 'Play along with this set';
-/** Above the button, before any tap: what they get and, signed out, that the account is free. */
-export const JOIN_LEAD = 'Get these songs in a free account, in the same order, with the chords we have for them.';
-export const JOIN_LEAD_SIGNED_IN = 'Get these songs in your account, in the same order, with the chords we have for them.';
+/** Above the button, before any tap: what they get and, signed out, that the account is free. "Any": a Ready song can lack a chord file. */
+export const JOIN_LEAD = 'Get these songs in a free account, in the same order, with any chords we have for them.';
+export const JOIN_LEAD_SIGNED_IN = 'Get these songs in your account, in the same order, with any chords we have for them.';
+/** The same when not one song in the set shows chords: no chords are promised. */
+export const JOIN_LEAD_NO_CHORDS = 'Get these songs in a free account, in the same order. There are no chords for them right now.';
+export const JOIN_LEAD_SIGNED_IN_NO_CHORDS = 'Get these songs in your account, in the same order. There are no chords for them right now.';
 /** Instead of the join: the owner's link to their own set, and an earlier joiner's own copy. */
 export const OPEN_OWN_SET = 'Open your set';
 export const HAVE_COPY = 'You already have your own copy of this set.';
+/** Songs of the shared set with no match in the copy (added later, or taken out of the copy). Words only: nothing adds them yet. */
+export const missingSongs = (n: number): string => `This set has ${songCount(n)} we can’t find in your copy.`;
 export const OPEN_COPY = 'Open your copy';
 /** SHARE_MEMBER_LIMIT people joined: said before any tap, instead of the join button. */
-export const SET_FULL = 'This set is full, so no one else can join. You can still read its chords here.';
+export const SET_FULL = 'This set is full, so no one else can join. You can still look at it here.';
 /** Signed out on a full set: someone who joined before still gets to their copy. */
 export const FULL_SIGNIN = 'Already joined? Sign in';
 export const JOIN_TITLE = 'Get this set in your account';
 /** Under the title. True of the join route: the copy keeps the order and every chart. */
-export const JOIN_TEXT = 'A free account. The same songs in the same order, with the chords we have for them.';
+export const JOIN_TEXT = 'A free account. The same songs in the same order, with any chords we have for them.';
+export const JOIN_TEXT_NO_CHORDS = 'A free account. The same songs in the same order. There are no chords for them right now.';
 export const JOIN_SIGNUP = 'Create a free account';
 export const JOIN_SIGNIN = 'I have an account';
 /** Under the buttons: Option A, audio made only when they choose Play along on a song. */
@@ -91,6 +97,10 @@ export const CHART_BACK = '‹ Back to the set';
 export const CHART_PLAY_NOTE = 'This makes the song’s audio in your account, in a few minutes. It uses one of your songs, unless you already have this one.';
 /** A song with no chart to show yet (kind "none"). */
 export const NO_CHART_YET = 'Its chords come with its audio.';
+/** An uploaded song with nothing to show. It says no cause: we cannot tell which one it was. */
+export const CHORDS_GONE = 'No chords here right now.';
+/** Why a song's row has nothing to play or read. A link can still get its chords, whatever happened before. */
+export const goneLine = (song: SetSong): string => (song.source === 'demo' ? DEMO_GONE : song.source === 'link' ? NO_CHART_YET : CHORDS_GONE);
 export const EDIT_SET = 'Edit this set';
 /** A demo song in a copy with nothing to play: it has no link of its own to make audio from. */
 export const DEMO_GONE = 'This demo song isn’t available right now.';

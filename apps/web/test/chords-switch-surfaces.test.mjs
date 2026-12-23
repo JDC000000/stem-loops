@@ -423,15 +423,18 @@ const ALLOW = {
   'src/app/s/[token]/[item]/page.tsx': [0, 'comments and the CHORDS_UNAVAILABLE import only'],
   'src/components/share/SharedChart.tsx': [5, 'the chart of a song that has chords: loading, error and view-toggle labels, test ids'],
   'src/lib/set-share-server.ts': [0, 'comments and code names only'],
-  'src/lib/set-share.ts': [3, 'the share DISCLOSURE (what a link shows), "Chords aren’t available", and the API path'],
+  'src/lib/set-share.ts': [5, 'the share DISCLOSURE (what a link shows, and for a copy which chords it does NOT pass on), "Chords aren’t available", and the API path'],
   // A copied set (step 2): chords the shared songs already have, no promise to a new song.
   'src/app/api/set-lists/[id]/items/[item]/chords/route.ts': [2, 'API: the log line and the "could not load these chords" error'],
-  'src/lib/set-share-join.ts': [2, 'the API path, and the "set is full" refusal (its chords can still be read at the link)'],
+  'src/lib/set-share-join.ts': [1, 'the API path'],
   'src/lib/set-share-join-server.ts': [0, 'comments and code names only'],
-  'src/components/set-share/set-share-ui.ts': [8, 'a shared set is its chord charts: the join line, the lead above the button and the full-set line, the "Chords now" chip and the chart button notes (29C S3/S5)'],
+  'src/components/set-share/set-share-ui.ts': [11, 'a shared set is its chord charts: the three lines that say a set has none right now, the "No chords here right now" row, the join line, the lead above the button, the "Chords now" chip and the chart button notes (29C S3/S5)'],
   'src/components/set-share/BandmateSet.tsx': [1, 'the member chords route for a copied chart (29C S5)'],
   'src/lib/set-lists-server.ts': [0, 'comments only'],
-  'src/lib/set-lists.ts': [0, 'comment only (the `chart` field)'],
+  'src/lib/set-lists.ts': [1, 'deleting a copy takes away the chords that came with it: a warning, not a promise'],
+  'src/components/set-share/JoinSet.tsx': [0, 'comments and code names only'],
+  'src/components/setlists/ShareSet.tsx': [0, 'comments only'],
+  'src/components/setlists/SetListNext.tsx': [2, 'the next song in a copied set has a chart and no audio: "(chords only)" in the row and in the link name'],
   'src/lib/job-access.ts': [3, "the JobAction name 'edit_chords' (type, list and switch case): code, never rendered"],
   'src/lib/admission.ts': [0, 'comments only (Slice 2a: names the play-chords route)'],
   'src/lib/demo-rate.ts': [0, 'comments only (Slice 2a: names the play-chords route)'],
@@ -613,7 +616,7 @@ test('CHORDS_CLAIMS_CHANGED_ON: the flip day moves "Last updated" (and lastModif
   await withEnv({ CHORDS_CLAIMS_CHANGED_ON: '2026-12-05' }, () => assert.equal(legalUpdated('2026-11-21'), '2026-12-05'));
   await withEnv({ CHORDS_CLAIMS_CHANGED_ON: '2026-11-01' }, () => assert.equal(legalUpdated('2026-11-21'), '2026-11-21', 'an earlier flip day never moves a date back'));
   await withEnv({ CHORDS_CLAIMS_CHANGED_ON: 'garbage' }, () => assert.equal(legalUpdated('2026-11-21'), '2026-11-21'));
-  // A flip day after both pages' own days (terms: 2026-12-23).
+  // A flip day after both pages' own days (both 2026-12-23).
   for (const [file, path] of [[TERMS, '/terms'], [PRIVACY, '/privacy']]) {
     const r = await renderPage(file, { env: { CHORDS_CLAIMS: 'off', CHORDS_CLAIMS_CHANGED_ON: '2026-12-29' } });
     assert.match(r.textSpaced, /Last updated 29 December 2026/, path);
@@ -625,6 +628,6 @@ test('CHORDS_CLAIMS_CHANGED_ON: the flip day moves "Last updated" (and lastModif
   }
   // Unset: the pages' own days.
   assert.match(ON.terms.textSpaced, /Last updated 23 December 2026/);
-  assert.match(ON.privacy.textSpaced, /Last updated 22 December 2026/, 'privacy text changed with 29B migration 050 (Where you came from)');
+  assert.match(ON.privacy.textSpaced, /Last updated 23 December 2026/, 'privacy text changed with migration 053 (saved part names)');
   assert.doesNotMatch(ON.privacy.textSpaced, /Last updated 25 November 2026/);
 });

@@ -63,7 +63,10 @@ import type { PointerEvent as ReactPointerEvent } from 'react';
 import { Sheet } from '@/components/play/Sheet';
 import { buttonBase, fieldStyle, primaryButton } from '@/lib/ui/form-styles';
 import {
+  DELETE_COPY_NOTE,
   DELETE_LIST_NOTE,
+  DELETE_MAYBE_SHARED_NOTE,
+  DELETE_SHARED_NOTE,
   DEMO_SET_ID,
   autoScrollStep,
   checkSetListName,
@@ -179,6 +182,8 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
   const [backFromEdit, setBackFromEdit] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [confirm, setConfirm] = useState(false);
+  /** Is this list's share link on? Null until ShareSet knows (or when it could not find out). */
+  const [linkOn, setLinkOn] = useState<boolean | null>(null);
   const [rename, setRename] = useState(false);
   const [name, setName] = useState('');
   // Busy is tracked per operation, never in one shared flag: a rename that finishes while a song
@@ -192,6 +197,12 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
   const deleteButton = useRef<HTMLButtonElement | null>(null);
   const renameButton = useRef<HTMLButtonElement | null>(null);
   const editButton = useRef<HTMLButtonElement | null>(null);
+  // "Edit this set" on a bandmate's copy swaps the whole view: focus goes to the set's name,
+  // so a keyboard or screen reader user lands at the top of the controls, not on <body>.
+  const setTitle = useRef<HTMLHeadingElement | null>(null);
+  useEffect(() => {
+    if (editCopy) setTitle.current?.focus();
+  }, [editCopy]);
   /** Edit mode: reorder and remove controls are shown only while true (design audit #7). */
   const [editing, setEditing] = useState(false);
   /** What the hidden polite line says about the mode ('' until the first switch). */
@@ -721,7 +732,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
         <a className={styles.textLink} href="/sets">‹ Set lists</a>
       </p>
       <div className={styles.head}>
-        <h1 className={styles.title} data-testid="set-name">
+        <h1 className={`${styles.title} ${styles.focusTarget}`} data-testid="set-name" ref={setTitle} tabIndex={-1}>
           {list.name}
         </h1>
         {editable ? (
@@ -893,7 +904,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
         </ol>
       )}
 
-      {editable ? <ShareSet listId={list.id} name={list.name} hasSongs={itemCount > 0} /> : null}
+      {editable ? <ShareSet listId={list.id} name={list.name} hasSongs={itemCount > 0} copy={list.from_share === true} onLink={setLinkOn} /> : null}
 
       {editable ? (
         <div className={styles.actions}>
@@ -902,7 +913,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
           </button>
         </div>
       ) : null}
-      {editable ? <p className={styles.status}>{DELETE_LIST_NOTE}</p> : null}
+      {editable ? <p className={styles.status}>{list.from_share === true ? DELETE_COPY_NOTE : DELETE_LIST_NOTE}</p> : null}
 
       <Sheet open={confirm} onClose={() => setConfirm(false)} labelledBy="delete-set-title" returnFocus={() => deleteButton.current} testId="set-delete-sheet">
         <div className={styles.sheetBody}>
@@ -910,8 +921,13 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
             Delete “{list.name}”?
           </h2>
           <p className={styles.note} style={{ margin: 0 }}>
-            {DELETE_LIST_NOTE} Every song stays in your song library.
+            {list.from_share === true ? DELETE_COPY_NOTE : `${DELETE_LIST_NOTE} Songs in your song library stay there.`}
           </p>
+          {linkOn === false ? null : (
+            <p className={styles.note} style={{ margin: 0 }} data-testid="set-delete-link">
+              {linkOn ? DELETE_SHARED_NOTE : DELETE_MAYBE_SHARED_NOTE}
+            </p>
+          )}
           <button type="button" className={styles.danger} disabled={deleting} onClick={doDelete} data-testid="set-delete-confirm">
             Delete list
           </button>

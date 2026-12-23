@@ -1,0 +1,30 @@
+/* "Name this part" sheet (one-tap fix). Tokens only. Targets >= 44px, pills 22px round. No lime
+   fill: lime is the player's ONE primary fill (Play; brand A5 tests). The name the part already
+   has is the neutral selected style (#222 + 2px white edge). */
+.head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-shrink: 0; }
+.title { margin: 0; font-size: 20px; }
+.body { min-height: 0; padding: 3px; margin: 0 -3px; overflow-y: auto; overscroll-behavior: contain; }
+.note { margin: 0 0 12px; font-size: 14px; line-height: 1.4; color: var(--text-secondary); }
+.current { margin-right: 6px; font-weight: var(--weight-semibold); color: var(--text-primary); }
+.choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.choice, .button, .input {
+  height: 44px;
+  box-sizing: border-box;
+  border-radius: 22px;
+  border: 1px solid var(--border-control);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 16px; /* no iOS zoom on focus */
+}
+.choice, .button { background: var(--bg-elevated); cursor: pointer; }
+.choice { padding: 0 8px; }
+.choice[aria-pressed='true'] { background: var(--bg-selected); border: 2px solid var(--text-primary); font-weight: var(--weight-semibold); }
+.button { flex: none; min-width: 72px; padding: 0 18px; font-size: 15px; }
+.button:disabled { opacity: 0.5; cursor: default; }
+.form { display: flex; gap: 8px; margin-top: 12px; }
+.input { flex: 1 1 auto; min-width: 0; padding: 0 14px; background: var(--bg-page); }
+.input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.choice:focus-visible, .button:focus-visible { outline: 2px solid var(--text-primary); outline-offset: 1px; }
+@media (min-width: 1024px) and (min-height: 500px) {
+  .choices { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}

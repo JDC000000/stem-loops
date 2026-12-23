@@ -23,7 +23,7 @@ const navigate = (href: string) => window.location.assign(href);
 
 export function DemoSets({ signedIn, afterStarters = false, go = navigate }: DemoSetsProps) {
   const [opening, setOpening] = useState<string | null>(null);
-  const [error, setError] = useState('');
+  const [error, setError] = useState<{ slug: string; message: string } | null>(null);
   const busy = useRef(false);
   // Back from the set (bfcache): the cards are live again.
   useEffect(() => {
@@ -40,7 +40,7 @@ export function DemoSets({ signedIn, afterStarters = false, go = navigate }: Dem
     if (busy.current) return; // one request, however fast the taps
     busy.current = true;
     setOpening(set.slug);
-    setError('');
+    setError(null);
     let leaving = false;
     try {
       const res = await fetch(demoSetApi(set.slug), { method: 'POST', cache: 'no-store' });
@@ -53,9 +53,9 @@ export function DemoSets({ signedIn, afterStarters = false, go = navigate }: Dem
         leaving = true; // navigation has started: stay busy until the page goes
         return go(setHref(body.set.id));
       }
-      setError(body?.message || DEMO_SET_COPY.INTERNAL_ERROR);
+      setError({ slug: set.slug, message: body?.message || DEMO_SET_COPY.INTERNAL_ERROR });
     } catch {
-      setError(DEMO_SET_COPY.INTERNAL_ERROR);
+      setError({ slug: set.slug, message: DEMO_SET_COPY.INTERNAL_ERROR });
     } finally {
       if (!leaving) {
         busy.current = false;
@@ -73,7 +73,6 @@ export function DemoSets({ signedIn, afterStarters = false, go = navigate }: Dem
       <ul className={styles.grid} data-demo-sets="">
         {DEMO_SETS.map((set) => {
           const label = `Open the ${set.genre} set`;
-          const name = `${label}: ${set.songs.map((s) => s.title).join(', ')}`;
           const body = (
             <>
               <span className={styles.kicker}>{set.genre}</span>
@@ -85,7 +84,7 @@ export function DemoSets({ signedIn, afterStarters = false, go = navigate }: Dem
               <span className={styles.open}>{opening === set.slug ? 'Opening…' : `${label} →`}</span>
             </>
           );
-          const shared = { className: `jp-row ${styles.card}`, 'aria-label': name, 'data-demo-set': set.slug };
+          const shared = { className: `jp-row ${styles.card}`, 'data-demo-set': set.slug };
           return (
             <li key={set.slug}>
               {signedIn ? (
@@ -97,12 +96,17 @@ export function DemoSets({ signedIn, afterStarters = false, go = navigate }: Dem
                   {body}
                 </a>
               )}
+              {error?.slug === set.slug ? (
+                <p className={styles.error} role="alert" data-testid="demo-sets-error">
+                  {error.message}
+                </p>
+              ) : null}
             </li>
           );
         })}
       </ul>
-      <p className={styles.error} role="alert" data-testid="demo-sets-error">
-        {error}
+      <p className={styles.said} role="status" data-testid="demo-sets-status">
+        {opening ? `Opening the ${DEMO_SETS.find((s) => s.slug === opening)?.genre} set…` : ''}
       </p>
     </section>
   );

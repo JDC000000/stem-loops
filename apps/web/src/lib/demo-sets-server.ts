@@ -68,13 +68,14 @@ export async function openDemoSet(userId: string, set: DemoSet): Promise<OpenDem
       [userId, urls],
     );
     if (mine.rows[0]) {
-      // Reconnect the chords of a song that was made again. Never an item with a song of its own.
+      // Reconnect the chords of a song that was made again: only on an item a demo set made (its
+      // name says so), and never on one with a song of its own. The caller's own list stays theirs.
       await c.query(
         `UPDATE public.set_list_songs s SET shared_job_id = x.chart
-           FROM unnest($2::text[], $3::uuid[]) AS x(url, chart)
-          WHERE s.set_list_id = $1::uuid AND s.youtube_url = x.url AND s.job_id IS NULL
+           FROM unnest($2::text[], $3::uuid[], $4::text[]) AS x(url, chart, title)
+          WHERE s.set_list_id = $1::uuid AND s.youtube_url = x.url AND s.title = x.title AND s.job_id IS NULL
             AND x.chart IS NOT NULL AND s.shared_job_id IS DISTINCT FROM x.chart`,
-        [mine.rows[0].id, urls, await chartJobs(c, urls)],
+        [mine.rows[0].id, urls, await chartJobs(c, urls), set.songs.map(demoSetSongTitle)],
       );
       return { ok: true, set: mine.rows[0], added: false };
     }

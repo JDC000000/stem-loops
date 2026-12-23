@@ -71,18 +71,24 @@ export const demoSetSongUrl = (song: DemoSetSong): string => `https://www.youtub
 /** The song's name in the caller's copy. */
 export const demoSetSongTitle = (song: DemoSetSong): string => `${song.title} · ${song.artist}`;
 
-
 /**
- * The delete note for a copy (SetListView; `copyNote` is lib/set-lists.ts DELETE_COPY_NOTE). A demo
- * set came from us, not from a bandmate, so its note does not speak of one. Told by the songs'
- * names, which a copy keeps and nobody can edit.
+ * Is this copy one of ours? Told by the songs' names, which a copy keeps and nobody can edit. The
+ * notes of a copy speak of a bandmate or someone's link; a demo set came from us.
  */
-export function deleteCopyNote(items: readonly { title: string }[], copyNote: string): string {
+const isDemoCopy = (items: readonly { title: string }[]): boolean => {
   const ours = new Set(DEMO_SETS.flatMap((s) => s.songs.map(demoSetSongTitle)));
-  return items.some((it) => ours.has(it.title)) ? DELETE_DEMO_COPY_NOTE : copyNote;
-}
+  return items.some((it) => ours.has(it.title));
+};
+/** The delete note for a copy (SetListView; `copyNote` is lib/set-lists.ts DELETE_COPY_NOTE). */
+export const deleteCopyNote = (items: readonly { title: string }[], copyNote: string): string =>
+  isDemoCopy(items) ? DELETE_DEMO_COPY_NOTE : copyNote;
+/** The share note for a copy (`copyNote` is lib/set-share.ts SHARE_COPY_NOTE). */
+export const shareCopyNote = (items: readonly { title: string }[], copyNote: string): string =>
+  isDemoCopy(items) ? SHARE_DEMO_COPY_NOTE : copyNote;
 export const DELETE_DEMO_COPY_NOTE =
   'This is your copy. Deleting it also takes away the chords that came with it. Songs in your own song library stay there.';
+export const SHARE_DEMO_COPY_NOTE =
+  'The chords that came with this set are not passed on: people who open your link see chords, keys and sections only for songs that are Ready in this set. They also see this set’s name and its song names, and they can’t change your set.';
 
 export const demoSetApi = (slug: string): string => `/api/demo-sets/${encodeURIComponent(slug)}`;
 

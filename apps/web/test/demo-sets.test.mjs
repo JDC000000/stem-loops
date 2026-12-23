@@ -8,7 +8,7 @@ import { withDom } from './helpers/dom.mjs';
 import { canonicalizeYoutubeUrl } from '../src/lib/youtube-url.ts';
 import { checkSetListName } from '../src/lib/set-lists.ts';
 import {
-  DEMO_SETS, DEMO_SET_COPY, DELETE_DEMO_COPY_NOTE, deleteCopyNote, demoSetBySlug, demoSetSongTitle, demoSetSongUrl,
+  DEMO_SETS, DEMO_SET_COPY, DELETE_DEMO_COPY_NOTE, SHARE_DEMO_COPY_NOTE, deleteCopyNote, shareCopyNote, demoSetBySlug, demoSetSongTitle, demoSetSongUrl,
 } from '../src/lib/demo-sets.ts';
 
 const graph = buildModuleGraph({
@@ -22,7 +22,7 @@ const HistoryPage = (await import(graph.url('app/history/page.tsx'))).default;
 
 const tick = (dom) => dom.act(() => new Promise((r) => setTimeout(r, 0)));
 const card = (dom, slug) => dom.find(`[data-demo-set="${slug}"]`);
-const errorText = (dom) => dom.find('[data-testid="demo-sets-error"]').textContent;
+const errorText = (dom) => dom.find('[data-testid="demo-sets-error"]')?.textContent ?? '';
 async function withFetch(handler, fn) {
   const real = globalThis.fetch;
   const calls = [];
@@ -48,11 +48,14 @@ test('catalog: four sets of three, every link already in the form jobs store, no
   for (const bad of ['Jazz', '', undefined, '__proto__']) assert.equal(demoSetBySlug(bad), null);
 });
 
-test('the delete note of a demo set speaks of no bandmate; any other copy keeps its own', () => {
+test('the notes of a demo set speak of no bandmate and nobody’s link; any other copy keeps its own', () => {
   assert.equal(deleteCopyNote([{ title: 'Other' }, { title: demoSetSongTitle(DEMO_SETS[3].songs[2]) }], 'X'), DELETE_DEMO_COPY_NOTE);
   assert.equal(deleteCopyNote([{ title: 'So What' }], 'X'), 'X');
   assert.equal(deleteCopyNote([], 'X'), 'X');
   assert.doesNotMatch(DELETE_DEMO_COPY_NOTE, /bandmate/);
+  assert.equal(shareCopyNote([{ title: demoSetSongTitle(DEMO_SETS[0].songs[0]) }], 'X'), SHARE_DEMO_COPY_NOTE);
+  assert.equal(shareCopyNote([{ title: 'So What' }], 'X'), 'X');
+  assert.doesNotMatch(SHARE_DEMO_COPY_NOTE, /someone else|bandmate/);
 });
 
 test('signed in: each card is one button with its three songs in order; a tap opens the copy once', async () => {
@@ -65,13 +68,16 @@ test('signed in: each card is one button with its three songs in order; a tap op
       assert.deepEqual(cards.map((c) => [c.tagName, c.getAttribute('data-demo-set')]), DEMO_SETS.map((s) => ['BUTTON', s.slug]));
       for (const [i, s] of DEMO_SETS.entries()) {
         assert.deepEqual([...cards[i].querySelectorAll('[data-testid="demo-set-song"]')].map((x) => x.textContent), s.songs.map(demoSetSongTitle));
-        assert.equal(cards[i].getAttribute('aria-label'), `Open the ${s.genre} set: ${s.songs.map((x) => x.title).join(', ')}`);
+        assert.equal(cards[i].hasAttribute('aria-label'), false, 'named by all it shows, the artists too');
+        assert.ok(cards[i].textContent.endsWith(`Open the ${s.genre} set →`));
         assert.equal(cards[i].querySelectorAll('a, button').length, 0);
       }
       assert.match(dom.document.body.textContent, /uses one of your songs\./);
       await dom.act(() => { card(dom, 'funk').click(); card(dom, 'funk').click(); card(dom, 'pop').click(); });
       assert.deepEqual(calls, ['POST /api/demo-sets/funk']);
       assert.match(card(dom, 'funk').textContent, /Opening…$/);
+      const status = dom.find('[data-testid="demo-sets-status"]');
+      assert.deepEqual([status.getAttribute('role'), status.textContent], ['status', 'Opening the funk set…']);
       assert.equal(card(dom, 'pop').getAttribute('aria-disabled'), 'true');
       await dom.act(() => answer([201, { set: { id: 'abc', name: 'Funk set' }, added: true }]));
       await tick(dom);
@@ -98,7 +104,7 @@ test('a refusal is said and the cards work again; an ended session goes to sign 
       const tap = async () => { await dom.act(() => card(dom, 'jazz').click()); await tick(dom); };
       await tap();
       assert.equal(errorText(dom), DEMO_SET_COPY.NOT_READY);
-      assert.equal(dom.find('[data-testid="demo-sets-error"]').getAttribute('role'), 'alert');
+      assert.equal(card(dom, 'jazz').closest('li').querySelector('[role="alert"]')?.textContent, DEMO_SET_COPY.NOT_READY, 'said at the card that was tapped');
       await tap();
       assert.equal(errorText(dom), DEMO_SET_COPY.INTERNAL_ERROR);
       await tap();

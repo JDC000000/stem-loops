@@ -58,7 +58,7 @@ if (!skip) {
         export const r2 = { send: async () => ({ Contents: [] }) };`,
     },
     packages: {
-      '@sentry/nextjs': 'export const captureException = (e) => { globalThis.__demoSetErrors.push(e); }; export const captureMessage = () => {};',
+      '@sentry/nextjs': 'export const captureException = (e) => { globalThis.__demoSetErrors.push(e); }; export const captureMessage = (...a) => { globalThis.__demoSetMessages.push(a); };',
       'next/server': `export class NextResponse { static json(body, init = {}) { return { status: init.status ?? 200, body, headers: new Headers(init.headers ?? {}) }; } }
         export class NextRequest {}`,
     },
@@ -126,6 +126,7 @@ beforeEach(async () => {
   globalThis.__demoSetUser = null;
   globalThis.__demoSetSql = [];
   globalThis.__demoSetErrors = [];
+  globalThis.__demoSetMessages = [];
   m?.rate._resetJobReadWindows();
   m?.ent._resetEntitlementCacheForTests();
   if (!pool) return;
@@ -208,6 +209,50 @@ test('a list the caller made from the same three links is opened as it is, not t
   assert.equal((await view(u, id)).from_share, undefined);
 });
 
+test('a list the caller made from the same three links stays an ordinary list after its songs are swept or made again', { skip }, async () => {
+  await hosted(JAZZ);
+  const u = await user();
+  const { id } = (await rows(`INSERT INTO set_lists (user_id, name) VALUES ($1, 'Mine') RETURNING id::text AS id`, [u.user_id]))[0];
+  for (const [i, s] of JAZZ.songs.entries()) {
+    const j = await job(u, demoSetSongUrl(s));
+    await pool.query(`INSERT INTO set_list_songs (set_list_id, source, youtube_url, job_id, title, position) VALUES ($1, 'link', $2, $3, 'A song', $4)`,
+      [id, demoSetSongUrl(s), j, i]);
+    await pool.query('DELETE FROM jobs WHERE id = $1', [j]); // the retention sweep: job_id turns NULL
+    if (i === 0) await job(u, demoSetSongUrl(s)); // pasted again: the item plays it by its link, job_id stays NULL
+  }
+  assert.deepEqual((await open(u, 'jazz')).body, { set: { id, name: 'Mine' }, added: false });
+  assert.deepEqual(await charts(id), [null, null, null]);
+  assert.equal((await view(u, id)).from_share, undefined);
+});
+
+test('a bandmate copy holding the three links keeps the chords it came with', { skip }, async () => {
+  await hosted(JAZZ);
+  const mate = await user();
+  const u = await user();
+  const { id } = (await rows(`INSERT INTO set_lists (user_id, name) VALUES ($1, 'Band') RETURNING id::text AS id`, [u.user_id]))[0];
+  const theirs = [];
+  for (const [i, s] of JAZZ.songs.entries()) {
+    theirs.push(await job(mate, demoSetSongUrl(s)));
+    await pool.query(`INSERT INTO set_list_songs (set_list_id, source, youtube_url, title, position, shared_job_id) VALUES ($1, 'link', $2, 'A song', $3, $4)`,
+      [id, demoSetSongUrl(s), i, theirs[i]]);
+  }
+  await open(u, 'jazz');
+  assert.deepEqual(await charts(id), theirs);
+});
+
+test('reconnecting one person’s copy leaves everyone else’s alone', { skip }, async () => {
+  const [a] = await hosted(JAZZ);
+  const u = await user();
+  const other = await user();
+  const { id } = (await open(u, 'jazz')).body.set;
+  const theirs = (await open(other, 'jazz')).body.set.id;
+  await pool.query('DELETE FROM jobs WHERE id = $1', [a]);
+  const a2 = await job(host, demoSetSongUrl(JAZZ.songs[0]));
+  assert.equal((await open(u, 'jazz')).status, 200);
+  assert.equal((await charts(id))[0], a2);
+  assert.equal((await charts(theirs))[0], null, 'only the copy that was tapped');
+});
+
 test('the chords come only from an account that owns a demo song, and only from this link', { skip }, async () => {
   const stranger = await user();
   for (const s of JAZZ.songs) await job(stranger, demoSetSongUrl(s));
@@ -215,6 +260,7 @@ test('the chords come only from an account that owns a demo song, and only from 
   const none = await open(u, 'jazz');
   assert.deepEqual([none.status, none.body], [503, { error_code: 'NOT_READY', message: DEMO_SET_COPY.NOT_READY }]);
   assert.equal((await rows('SELECT 1 FROM set_lists WHERE user_id = $1', [u.user_id])).length, 0, 'no empty copy is left behind');
+  assert.deepEqual(globalThis.__demoSetMessages, [['demo set not ready: jazz', 'warning']], 'we are told');
   const [a, b] = await hosted(JAZZ, [2]);
   await job(host, demoSetSongUrl(ROCK.songs[0]));
   assert.equal((await open(u, 'jazz')).status, 503, 'one song without chords is enough to refuse');

@@ -10,7 +10,7 @@
   padding: 0;
   list-style: none;
 }
-.grid > li { display: flex; min-width: 0; }
+.grid > li { display: flex; flex-direction: column; min-width: 0; }
 .card {
   display: flex;
   flex: 1 1 auto;
@@ -33,4 +33,5 @@
 .title { color: var(--text-primary); }
 .open { margin-top: 6px; color: var(--text-primary); text-decoration: underline; text-underline-offset: 3px; }
 .error { margin: 8px 0 0; color: var(--text-primary); }
-.error:empty { display: none; }
+/* For screen readers: the card itself shows "Opening…". */
+.said { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

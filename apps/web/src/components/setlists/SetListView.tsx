@@ -83,7 +83,8 @@ import {
   type SetListDetail,
   type SetListItem,
 } from '@/lib/set-lists';
-import { deleteCopyNote } from '@/lib/demo-sets';
+import { deleteCopyNote, shareCopyNote } from '@/lib/demo-sets';
+import { SHARE_COPY_NOTE } from '@/lib/set-share';
 import { ShareSet } from './ShareSet';
 import { BandmateSet } from '@/components/set-share/BandmateSet';
 import { readPart } from '@/lib/play/presets';
@@ -905,7 +906,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
         </ol>
       )}
 
-      {editable ? <ShareSet listId={list.id} name={list.name} hasSongs={itemCount > 0} copy={list.from_share === true} onLink={setLinkOn} /> : null}
+      {editable ? <ShareSet listId={list.id} name={list.name} hasSongs={itemCount > 0} copyNote={list.from_share === true ? shareCopyNote(list.items, SHARE_COPY_NOTE) : undefined} onLink={setLinkOn} /> : null}
 
       {editable ? (
         <div className={styles.actions}>

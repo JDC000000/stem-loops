@@ -523,7 +523,11 @@ const STARTS = {
     await t.dom.act(() => chip(t).dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerType: 'touch' })));
     await t.dom.advance(600);
   },
-  'Shift+Enter on a part': (t) => t.dom.act(() => key(chip(t), { key: 'Enter', shiftKey: true })),
+  // A keyboard sends the Shift first, as a key of its own.
+  'Shift+Enter on a part': async (t) => {
+    await t.dom.act(() => key(chip(t), { key: 'Shift', shiftKey: true }));
+    await t.dom.act(() => key(chip(t), { key: 'Enter', shiftKey: true }));
+  },
   Space: (t) => t.dom.act(() => key(document.body, { key: ' ', code: 'Space' })),
 };
 const lockPlay = (t) => t.dom.act(() => t.rig.media.onPlay());
@@ -669,6 +673,27 @@ test('a tap or hold on a part during the count after "Tap to resume sound" mutes
       await t.tap('transport-play');
       assert.deepEqual(t.muted(), ['guitar'], `${what}: the next Play`);
     });
+});
+
+/** The count that runs after "Tap to resume sound": the screen has promised no mute. */
+const resumedCount = async (t) => {
+  await t.finish();
+  await t.dom.act(() => t.rig.engine.block());
+  await t.tap('transport-play');
+  await t.dom.act(() => t.rig.engine.setPlain());
+  assert.equal(t.beat(), '4');
+};
+
+test('Shift pressed between a key that cut the count and its click changes nothing: that click mutes nothing', async () => {
+  await scene({ part: 'guitar', loops: TWO_PARTS, countIn: true }, async (t) => {
+    await resumedCount(t);
+    await t.dom.act(() => key(chip(t), { key: ' ', code: 'Space' }));
+    assert.equal(t.beat(), null);
+    await t.dom.act(() => key(chip(t), { key: 'Shift', shiftKey: true }));
+    await t.dom.act(() => chip(t).click()); // a button's Space clicks on release
+    assert.equal(t.beat(), '4');
+    assert.deepEqual(t.muted(), []);
+  });
 });
 
 test('a resumed song does not leave its waiting mute to the next song', async () => {

@@ -24,6 +24,7 @@ import {
   type ClickSink,
   type CountIn,
   cancelOnOtherInput,
+  isNewPress,
   countInBpm,
   createClickSink,
   createCountIn,
@@ -492,7 +493,7 @@ export function PlayerScreen(props: ScreenProps) {
   useEffect(() => {
     const doc = globalThis.document;
     const on = (e: Event) => {
-      if (!(e as KeyboardEvent).repeat) cutCount.current = countRef.current?.active ?? false;
+      if (isNewPress(e)) cutCount.current = countRef.current?.active ?? false;
     };
     doc.addEventListener('pointerdown', on, true);
     doc.addEventListener('keydown', on, true);

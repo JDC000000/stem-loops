@@ -88,6 +88,13 @@ class FakeConn:
 @pytest.fixture
 def no_r2(monkeypatch):
     monkeypatch.setattr(cleanup, "delete_prefix", lambda prefix: 0)
+
+    # The bandmate chord snapshot step (tests/test_set_chords.py) has its own statement-order
+    # tests; these pin the library transaction only.
+    async def _no_set_chords(conn, job_id):
+        return 0
+
+    monkeypatch.setattr(cleanup, "_snapshot_set_chords", _no_set_chords)
     cleanup._failed.clear()
     yield
     cleanup._failed.clear()

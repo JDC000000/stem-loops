@@ -150,6 +150,24 @@ export async function GET(request: NextRequest, props: { params: Promise<{ id: s
       })
     );
 
+    // The owner's saved part names (migration 053; written by ./part-fixes). NULL means "this
+    // reader's names stay on the device": a demo song, an anonymous job, a job with no parts yet,
+    // or a database without 053 (42P01). An owned, non-demo job got past mayReadJob above only
+    // for its owner, so `ownerId` IS the caller here; the query is still scoped to it.
+    let partFixes: Record<string, unknown>[] | null = null;
+    if (typeof ownerId === 'string' && job.is_demo !== true && job.status === 'done') {
+      try {
+        const res = await db.query(
+          `SELECT start_ms, name, updated_at FROM public.song_part_fixes
+            WHERE job_id = $1 AND user_id = $2 ORDER BY start_ms`,
+          [params.id, ownerId]
+        );
+        partFixes = res.rows;
+      } catch (err) {
+        if ((err as { code?: string } | null)?.code !== '42P01') throw err;
+      }
+    }
+
     return NextResponse.json(
       {
         ...job,
@@ -157,6 +175,7 @@ export async function GET(request: NextRequest, props: { params: Promise<{ id: s
         input_trim_source_sec: trim?.sourceSec ?? null,
         auto_retry_in_sec: autoRetryInSec,
         song_parts: songParts,
+        part_fixes: partFixes,
         events,
         loops,
       },

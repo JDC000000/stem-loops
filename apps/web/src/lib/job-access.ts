@@ -15,7 +15,9 @@
 //   * READ (the job, its stems for playback, its chords and sections): everyone, signed
 //     out included. These are the only actions the is_demo branch OPENS.
 //   * Everything else — WAV/stem download, loop cutting, chord edits, delete, claim —
-//     is the owner (the demo system account, "the operator") ONLY. An explicit is_demo
+//     is the owner (the demo system account, "the operator") ONLY. Part names on a demo song
+//     (`name_parts`) are saved to no account at all, the operator's included: they stay on
+//     the visitor's device. An explicit is_demo
 //     branch, not the anonymous-job rule: if the demo account is ever deleted, `user_id`
 //     becomes NULL (ON DELETE SET NULL), and a NULL-owner demo must NOT turn into an
 //     anonymous job that anyone may download or cut. It is then nobody's: denied to all.
@@ -34,9 +36,9 @@
 import { getUser } from '@/lib/auth/supabase';
 
 /** Every action a job-scoped route performs. The route-rule table is over these. */
-export type JobAction = 'read' | 'download' | 'cut_loops' | 'edit_chords' | 'delete' | 'claim';
+export type JobAction = 'read' | 'download' | 'cut_loops' | 'edit_chords' | 'name_parts' | 'delete' | 'claim';
 
-export const JOB_ACTIONS: readonly JobAction[] = ['read', 'download', 'cut_loops', 'edit_chords', 'delete', 'claim'];
+export const JOB_ACTIONS: readonly JobAction[] = ['read', 'download', 'cut_loops', 'edit_chords', 'name_parts', 'delete', 'claim'];
 
 /** The two columns the rule needs. Pass them straight from the row. */
 export interface JobAccessFacts {
@@ -53,6 +55,7 @@ export interface JobAccessFacts {
  * Non-demo rows: exactly the rules the routes enforced before Slice 2a —
  *   read / download / cut_loops: owner, or anyone when the job is anonymous (download's
  *     own "sign in first" 401 is the route's, before it gets here);
+ *   name_parts (part names saved to the account): the owner, never on a demo song;
  *   edit_chords / delete / claim: never by anyone but the owner here — chord edits
  *     require `user_id = caller` (chord-edits/route.ts), and claim is its own route's
  *     query (`user_id IS NULL`), which this module does not replace for ordinary jobs.
@@ -63,6 +66,7 @@ export function decideJobAccess(action: JobAction, facts: JobAccessFacts, caller
   if (facts.isDemo === true) {
     // The is_demo branch: reads open to everyone; every other action owner-only, and a
     // demo with no owner (NULL after an account deletion) is nobody's.
+    if (action === 'name_parts') return false;
     return action === 'read' ? true : isOwner;
   }
   switch (action) {
@@ -71,6 +75,7 @@ export function decideJobAccess(action: JobAction, facts: JobAccessFacts, caller
     case 'cut_loops':
       return ownerId === null || isOwner;
     case 'edit_chords':
+    case 'name_parts':
     case 'delete':
       return isOwner;
     case 'claim':

@@ -37,7 +37,6 @@ import {
   OPEN_COPY,
   OPEN_OWN_SET,
   SET_FULL,
-  SET_FULL_NO_CHORDS,
   markJoin,
   missingSongs,
   signinWithJoin,
@@ -106,7 +105,6 @@ export function JoinSet({ token, setName, songCount: count, signedIn, chords = t
       if (!res.ok || !body?.set) {
         const code = body?.error_code;
         const known = code && code !== 'BAD_ORIGIN' ? JOIN_COPY[code] : null;
-        if (code === 'SHARE_FULL' && !chords) return setPhase({ kind: 'error', message: SET_FULL_NO_CHORDS });
         return setPhase({ kind: 'error', message: body?.message || known || JOIN_COPY.INTERNAL_ERROR });
       }
       // Their own set, or a part already chosen: straight to the set.
@@ -120,7 +118,7 @@ export function JoinSet({ token, setName, songCount: count, signedIn, chords = t
     } finally {
       if (!leaving) busy.current = false;
     }
-  }, [token, go, chords]);
+  }, [token, go]);
 
   // ?join=1 does its work once: off the address first, so a copied or reloaded address does
   // nothing more; then a join only if this browser left its mark on the way out.
@@ -225,7 +223,7 @@ export function JoinSet({ token, setName, songCount: count, signedIn, chords = t
   if (full) {
     return (
       <div className={bar} data-testid="set-full">
-        <p className={styles.lead}>{chords ? SET_FULL : SET_FULL_NO_CHORDS}</p>
+        <p className={styles.lead}>{SET_FULL}</p>
         {signedIn ? null : (
           <a className={setStyles.secondary} href={signinWithJoin(token)} onClick={() => markJoin(token)} data-testid="full-signin">
             {FULL_SIGNIN}

@@ -26,12 +26,11 @@ import {
   CHART_GONE,
   CHART_PLAY,
   CHART_PLAY_NOTE,
-  CHORDS_GONE,
   DEMO_GONE,
   EDIT_SET,
   firstGettingReady,
+  goneLine,
   gettingReadyLine,
-  NO_CHART_YET,
   OPEN_FAILED,
   OPENING,
   primaryAction,
@@ -55,6 +54,10 @@ export interface BandmateSetProps {
 
 const navigate = (href: string) => window.location.assign(href);
 const replacePage = (href: string) => window.location.replace(href);
+
+/** Was this page loaded by the browser's Back or Forward? */
+const cameBack = (): boolean =>
+  (globalThis.performance?.getEntriesByType?.('navigation')[0] as PerformanceNavigationTiming | undefined)?.type === 'back_forward';
 
 /** Why a song with no audio can't get any here, or null when Play along can make it. */
 function cannotPlay(song: SetSong): string | null {
@@ -108,12 +111,13 @@ export function BandmateSet({ list, part, go = navigate, swap = replacePage, onE
   }, [openId, song]);
   // An address that names a song with audio (kept from when it had only chords) opens the player, as
   // a tap on its row does. The address is replaced, so Back does not land here and go forward again.
-  // Only on arrival: a song that gets its audio while its chords are being read stays put.
+  // Only on arrival: a song that gets its audio while its chords are being read stays put. And not when
+  // the person came Back to this address: they would go forward again, to the player they just left.
   const arrived = useRef(false);
   useEffect(() => {
     if (arrived.current) return;
     arrived.current = true;
-    if (byAddress && song?.job_id) swap(playHref(song.job_id, list.id));
+    if (byAddress && song?.job_id && !cameBack()) swap(playHref(song.job_id, list.id));
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once, for the address the page came with
   }, []);
   // Back from the player (bfcache): the button is live again.
@@ -212,7 +216,7 @@ export function BandmateSet({ list, part, go = navigate, swap = replacePage, onE
           <SharedChart token="" itemId={song.item_id} api={itemChordsApi(list.id, song.item_id)} goneText={CHART_GONE} />
         ) : playable || song.source === 'demo' ? null : (
           <p className={setStyles.status} data-testid="bandmate-no-chart">
-            {blocked ? CHORDS_GONE : NO_CHART_YET}
+            {goneLine(song)}
           </p>
         )}
         {blocked ? (
@@ -276,7 +280,7 @@ export function BandmateSet({ list, part, go = navigate, swap = replacePage, onE
                   <span className={setStyles.rowTitle}>{s.title}</span>
                   {st.kind === 'none' ? (
                     <span className={setStyles.rowMeta} data-testid="bandmate-gone">
-                      {s.source === 'demo' ? DEMO_GONE : CHORDS_GONE}
+                      {goneLine(s)}
                     </span>
                   ) : null}
                 </span>

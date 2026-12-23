@@ -26,8 +26,8 @@ type Ctx = { params: Promise<{ id: string }> };
 const fail = (status: number, error_code: string, message: string) =>
   NextResponse.json({ error_code, message }, { status, headers: NO_STORE });
 const notFound = () => fail(404, 'NOT_FOUND', 'Set list not found.');
-const answer = (token: string | null, full = false) => {
-  const body: ShareResponse = { share: token ? { path: sharePath(token), ...(full ? { full: true as const } : {}) } : null };
+const answer = ({ token, full }: { token: string | null; full: boolean }) => {
+  const body: ShareResponse = { share: token ? { path: sharePath(token) } : null, ...(full ? { full: true as const } : {}) };
   return NextResponse.json(body, { headers: NO_STORE });
 };
 
@@ -44,7 +44,7 @@ export async function GET(_req: NextRequest, props: Ctx) {
     if (!user) return fail(401, 'AUTH_REQUIRED', 'Sign in to share your set lists.');
     if (!isUuid(params?.id)) return notFound();
     const r = await getLiveShare(user.user_id, params.id);
-    return r ? answer(r.token, r.full) : notFound();
+    return r ? answer(r) : notFound();
   } catch (err) {
     return broke(err, 'GET', 'We could not check this set’s link. Please try again.');
   }
@@ -59,7 +59,7 @@ export async function POST(req: NextRequest, props: Ctx) {
     if (!user) return fail(401, 'AUTH_REQUIRED', 'Sign in to share your set lists.');
     if (!isUuid(params?.id)) return notFound();
     const r = await createShare(user.user_id, params.id);
-    return r ? answer(r.token, r.full) : notFound();
+    return r ? answer(r) : notFound();
   } catch (err) {
     return broke(err, 'POST', 'We could not make a link for this set. Please try again.');
   }
@@ -73,7 +73,8 @@ export async function DELETE(req: NextRequest, props: Ctx) {
     const user = await getUser();
     if (!user) return fail(401, 'AUTH_REQUIRED', 'Sign in to share your set lists.');
     if (!isUuid(params?.id)) return notFound();
-    return (await revokeShare(user.user_id, params.id)) ? answer(null) : notFound();
+    const r = await revokeShare(user.user_id, params.id);
+    return r ? answer({ token: null, full: r.full }) : notFound();
   } catch (err) {
     return broke(err, 'DELETE', 'We could not turn off this link. Please try again.');
   }

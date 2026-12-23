@@ -428,9 +428,9 @@ const ALLOW = {
   'src/lib/set-share.ts': [5, 'the share DISCLOSURE (what a link shows, and for a copy which chords it does NOT pass on), "Chords aren’t available", and the API path'],
   // A copied set (step 2): chords the shared songs already have, no promise to a new song.
   'src/app/api/set-lists/[id]/items/[item]/chords/route.ts': [2, 'API: the log line and the "could not load these chords" error'],
-  'src/lib/set-share-join.ts': [2, 'the API path, and the "set is full" refusal (its chords can still be read at the link)'],
+  'src/lib/set-share-join.ts': [1, 'the API path'],
   'src/lib/set-share-join-server.ts': [0, 'comments and code names only'],
-  'src/components/set-share/set-share-ui.ts': [12, 'a shared set is its chord charts: the three lines that say a set has none right now, the "No chords right now" row, the join line, the lead above the button and the full-set line, the "Chords now" chip and the chart button notes (29C S3/S5)'],
+  'src/components/set-share/set-share-ui.ts': [11, 'a shared set is its chord charts: the three lines that say a set has none right now, the "No chords here right now" row, the join line, the lead above the button, the "Chords now" chip and the chart button notes (29C S3/S5)'],
   'src/components/set-share/BandmateSet.tsx': [1, 'the member chords route for a copied chart (29C S5)'],
   'src/lib/set-lists-server.ts': [0, 'comments only'],
   'src/lib/set-lists.ts': [1, 'deleting a copy takes away the chords that came with it: a warning, not a promise'],

@@ -130,6 +130,7 @@ const PRIVACY_DISCLOSURES = [
   'Removing a song from your set, turning the link off or deleting the set does not change copies already saved.',
   'When a song’s audio is deleted from your account, copies keep its chords, key and sections until you remove the song from your library or delete your account; the names and web addresses stay in them.', // KEEPCHORDS (#1099, #1095)
   'A copy never gives access to your audio or your uploads.',
+  'Copies of a shared set that other people saved can keep some of this for longer; see “Links to song pages” below.', // KEEPCHORDS: the How long pointer stays with the switch OFF
 ];
 
 test('C-12 /privacy: the switch OFF removes the promise of chord estimation', () => {

@@ -628,8 +628,11 @@ def extract_and_tag(job_id, stem_paths, requested_stems, bars, sr=44100, downbea
     music_start = detect_music_start(mix, sr)
     grid = estimate_beat_grid(y_ref, sr, music_start=music_start)
     if downbeats is not None:
-        grid, moved = start_on_beat_one(grid, downbeats, DOWNBEAT_FPS, music_start)
-        log_structured("INFO", "bar_one_checked", job_id=job_id, moved_beats=moved)
+        try:
+            grid, found = start_on_beat_one(grid, downbeats, DOWNBEAT_FPS, music_start)
+            log_structured("INFO", "bar_one_checked", job_id=job_id, **found)
+        except Exception as exc:  # noqa: BLE001 — a correction; the song must finish without it
+            log_structured("WARN", "bar_one_failed", job_id=job_id, error=str(exc)[:200])
     # The KEY must come from the song, not the beat reference. The reference is the drums
     # stem whenever drums exist, and a drum stem carries no tonal centre: chroma over it is
     # cymbal/kick noise plus bleed. Prod wrote three wrong keys this way (2026-11-18).
@@ -2075,14 +2078,10 @@ async def _run_pipeline(job_id: str, gates: contextlib.AsyncExitStack | None = N
         if song_parts_enabled():
             async with _stage_heartbeat(job_id):
                 heard = await asyncio.to_thread(listen_for_parts, job_id, stem_paths)
+        heard_beat_one = {"downbeats": heard.downbeats} if heard else {}
         async with _stage_heartbeat(job_id):
             loops, tags, seg_label, seg_energy = await asyncio.to_thread(
-                extract_and_tag,
-                job_id,
-                stem_paths,
-                requested_stems,
-                bars,
-                downbeats=heard.downbeats if heard else None,
+                extract_and_tag, job_id, stem_paths, requested_stems, bars, **heard_beat_one
             )
         # Y1.1: Chord recognition (feature-flagged). Runs AFTER extract_and_tag succeeds: a
         # too-short track fails the job there, and must do so BEFORE the $0.20 Klangio

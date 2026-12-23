@@ -29,7 +29,8 @@ def _scores(grid, phase, seconds=120.0, high=0.6, low=0.01):
 
 
 def _align(grid, curve, music_start=0.0):
-    return downbeat.start_on_beat_one(grid, curve, FPS, music_start)
+    aligned, found = downbeat.start_on_beat_one(grid, curve, FPS, music_start)
+    return aligned, found["moved_beats"]
 
 
 def test_a_grid_that_starts_on_beat_one_is_left_alone():
@@ -163,8 +164,9 @@ def test_the_pipeline_listens_before_it_lays_out_the_loops(monkeypatch, on):
     curve = np.zeros(3)
     heard = parts.Heard(parts=[], downbeats=curve, power={}, seconds=1.0)
 
-    def extract(*_a, downbeats=None, **_k):
-        order.append(("extract", downbeats is curve))
+    def extract(*_a, **extra):
+        assert on or not extra, "switched off, the call is the old one"
+        order.append(("extract", extra.get("downbeats") is curve))
         return [], {"bpm": None, "musical_key": None}, {}, {}
 
     def listen(*_a):
@@ -195,3 +197,126 @@ def test_a_song_the_model_fails_on_still_gets_its_loops(monkeypatch):
     monkeypatch.setattr(pipeline, "listen_for_parts", lambda *_: None)
     asyncio.run(pipeline._run_pipeline("11111111-2222-4333-8444-555555555555"))
     assert got == [None] and seen["status"][-1] == "done"
+
+
+def test_a_peak_a_fifth_of_a_beat_away_belongs_to_no_beat():
+    grid = _grid()  # 120 bpm: 0.2 beat = 10 frames, outside NEAR_BEATS (0.15)
+    assert _align(grid, np.roll(_scores(grid, 1), 10))[1] == 0
+    assert _align(grid, np.roll(_scores(grid, 1), -10))[1] == 0
+
+
+def test_the_window_around_a_beat_is_closed_at_both_ends_and_stops_at_zero():
+    grid = _grid(anchor=0.5, bpm=100.0)  # 0.15 beat = 9 frames around frame 50
+    for frame, want in [(40, 0.0), (41, 1.0), (59, 1.0), (60, 0.0)]:
+        curve = np.zeros(3000)
+        curve[frame] = 1.0
+        assert downbeat.beat_scores(grid, curve, FPS)[0, 0] == want, frame
+    at_zero = np.zeros(3000)
+    at_zero[0] = 1.0  # the window of a beat at t=0 starts before the curve does
+    assert downbeat.beat_scores(_grid(anchor=0.0), at_zero, FPS)[0, 0] == 1.0
+
+
+def test_the_window_follows_the_local_beat_length_of_a_drifting_song():
+    beats = tuple(float(k) for k in range(1, 60))  # 1 s beats under a 120 bpm label
+    grid = BeatGrid(120.0, beats[0], 200, 120.0, beats=beats)
+    curve = np.zeros(6000)
+    curve[112] = 1.0  # 0.12 beat after beat 0 (0.24 of a 120-bpm beat)
+    assert downbeat.beat_scores(grid, curve, FPS)[0, 0] == 1.0
+
+
+def test_one_third_of_the_song_on_another_beat_leaves_it_alone():
+    grid = _grid()
+    curve = _scores(grid, 1, high=0.9)
+    curve[:4000] = _scores(grid, 0, high=0.3)[:4000]
+    scores = downbeat.beat_scores(grid, curve, FPS)
+    mean = scores.mean(axis=0)
+    assert mean[1] > downbeat.MIN_LEAD * mean[0]  # the lead alone would move it
+    assert _align(grid, curve) == (grid, 0)
+    assert _align(grid, _scores(grid, 1, high=0.9))[1] == 1
+
+
+def test_bar_0_never_moves_back_into_the_silence_before_the_song(tmp_path, monkeypatch):
+    import soundfile as sf
+
+    from worker import pipeline
+
+    path = tmp_path / "drums.wav"
+    sf.write(path, _clicks(first=8.5), 44100)  # nothing at all plays before 8.5 s
+    monkeypatch.setattr(pipeline, "_update_job_tags", lambda *_: None)
+    stems = {"drums": str(path)}
+    plain, *_ = pipeline.extract_and_tag("j", stems, ["drums"], 4)
+    first = min(loop["start_sec"] for loop in plain)
+    assert first == pytest.approx(8.5, abs=0.02)
+    curve = _scores(_grid(anchor=first), 3, seconds=60)  # beat 1 is our beat 4
+    fixed, *_ = pipeline.extract_and_tag("j", stems, ["drums"], 4, downbeats=curve)
+    starts = [loop["start_sec"] for loop in fixed]
+    assert min(starts) >= first + 1.4  # forward three beats, not back one into the silence
+    assert [(s - first) % 2 for s in starts] == pytest.approx([1.5] * len(starts), abs=0.02)
+
+
+def test_a_drumless_intro_keeps_its_bars_when_the_model_agrees(tmp_path, monkeypatch):
+    import soundfile as sf
+
+    from worker import pipeline
+
+    t = np.arange(60 * 44100) / 44100
+    sf.write(tmp_path / "drums.wav", _clicks(first=8.5), 44100)
+    sf.write(tmp_path / "other.wav", (0.2 * np.sin(2 * np.pi * 220 * t)).astype(np.float32), 44100)
+    monkeypatch.setattr(pipeline, "_update_job_tags", lambda *_: None)
+    stems = {name: str(tmp_path / f"{name}.wav") for name in ("drums", "other")}
+    plain, *_ = pipeline.extract_and_tag("j", stems, ["drums"], 4)
+    assert min(loop["start_sec"] for loop in plain) < 8.0  # bars reach back into the intro
+    curve = _scores(_grid(anchor=8.5), 0, seconds=60)
+    same, *_ = pipeline.extract_and_tag("j", stems, ["drums"], 4, downbeats=curve)
+    assert [loop["start_sec"] for loop in same] == [loop["start_sec"] for loop in plain]
+
+
+def test_listening_adds_no_job_event_and_no_status(monkeypatch):
+    from worker import pipeline
+
+    from .test_beatless_finishes_done import _drive
+
+    heard = parts.Heard(parts=[], downbeats=np.zeros(3), power={}, seconds=1.0)
+    runs = []
+    for on in (False, True):
+        seen = _drive(
+            monkeypatch, lambda *_a, **_k: ([], {"bpm": None, "musical_key": None}, {}, {})
+        )
+        monkeypatch.setattr(pipeline, "song_parts_enabled", lambda on=on: on)
+        monkeypatch.setattr(pipeline, "listen_for_parts", lambda *_: heard)
+        asyncio.run(pipeline._run_pipeline("11111111-2222-4333-8444-555555555555"))
+        runs.append((seen["status"], seen["events"], seen["calls"]))
+    assert runs[0] == runs[1]
+
+
+def test_a_broken_score_never_moves_the_grid():
+    grid = _grid()
+    curve = _scores(grid, 0)
+    for bar in (3, 25, 50):
+        curve[int(grid.beat_time(4 * bar + 1) * FPS)] = np.nan
+    assert _align(grid, curve) == (grid, 0)
+
+
+def test_the_log_says_how_clear_the_answer_was():
+    grid = _grid()
+    _, found = downbeat.start_on_beat_one(grid, _scores(grid, 1), FPS)
+    assert found == {"moved_beats": 1, "scores": [0.01, 0.6, 0.01, 0.01]}
+
+
+def test_an_error_while_finding_beat_one_keeps_the_song_and_its_loops(tmp_path, monkeypatch):
+    import soundfile as sf
+
+    from worker import pipeline
+
+    path = tmp_path / "drums.wav"
+    sf.write(path, _clicks(), 44100)
+    monkeypatch.setattr(pipeline, "_update_job_tags", lambda *_: None)
+    stems = {"drums": str(path)}
+    plain, *_ = pipeline.extract_and_tag("j", stems, ["drums"], 4)
+
+    def boom(*_):
+        raise ValueError("x")
+
+    monkeypatch.setattr(pipeline, "start_on_beat_one", boom)
+    same, *_ = pipeline.extract_and_tag("j", stems, ["drums"], 4, downbeats=np.zeros(9))
+    assert [loop["start_sec"] for loop in same] == [loop["start_sec"] for loop in plain]

@@ -496,3 +496,23 @@ def test_silence_joined_to_an_ending_does_not_make_it_silent():
 def test_only_a_part_the_model_calls_the_end_can_be_silent():
     found = [_part(0, 48, verse=0.9), _part(48, 64, outro=0.9)]
     assert [p["label"] for p in _shown(found, music_sec=48)] == ["verse", "outro"]
+
+
+def test_a_high_downbeat_logit_is_a_high_score(monkeypatch):
+    monkeypatch.setattr(model, "stem_spectrograms", lambda _: None)
+    monkeypatch.setattr(
+        model, "activations", lambda _, w: (np.zeros(3), np.zeros((3, 10)), np.full(3, w))
+    )
+    monkeypatch.setattr(model, "decode_parts", lambda s, f: [])
+    _, downbeats = model.listen({}, [1.0, 3.0])
+    np.testing.assert_allclose(downbeats, 0.8808, atol=1e-4)  # sigmoid(+2), not sigmoid(-2)
+
+
+def test_listen_hands_on_the_models_own_downbeat_curve(monkeypatch):
+    curve = np.array([0.1, 0.9, 0.2])
+    monkeypatch.setenv("SONG_PARTS", "1")
+    monkeypatch.setattr(parts, "load_folds", lambda: [{}])
+    monkeypatch.setattr(parts, "_load_stems", lambda _: {"drums": np.ones(44100, np.float32)})
+    monkeypatch.setattr(parts.model, "listen", lambda *_: ([_part(0, 30, verse=0.9)], curve))
+    heard = parts.listen("j", {})
+    assert heard.downbeats is curve and len(heard.parts) == 1

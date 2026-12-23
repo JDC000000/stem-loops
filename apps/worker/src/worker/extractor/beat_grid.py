@@ -149,7 +149,10 @@ class BeatGrid:
         return self.beat_time(4 * index)
 
     def moved(self, beats: int) -> BeatGrid:
-        """The same beats, with bar 0 starting ``beats`` later (negative = earlier)."""
+        """The same beats, with bar 0 starting ``beats`` later (negative = earlier).
+
+        Beats before the first tracked one are laid out at the tempo of the song's start.
+        """
         anchor = self.beat_time(beats)
         if self.beats is None:
             return replace(self, anchor=anchor)

@@ -61,17 +61,22 @@ def first_beat(scores: np.ndarray) -> int:
 
 def start_on_beat_one(
     grid: BeatGrid, downbeats: np.ndarray, fps: float, music_start: float = 0.0
-) -> tuple[BeatGrid, int]:
-    """The grid with bar 0 on a real beat 1, and how many beats it moved (0 = unchanged).
+) -> tuple[BeatGrid, dict]:
+    """The grid with bar 0 on a real beat 1, and what was found, for the log.
 
-    Bar 0 moves back when the music already plays there, else forward to the first full bar.
+    ``moved_beats`` is 0 when the grid is unchanged. Bar 0 moves back when the music already
+    plays there, else forward to the first full bar.
     """
-    if grid.bpm <= 0 or not len(downbeats):
-        return grid, 0
-    move = first_beat(beat_scores(grid, downbeats, fps))
+    found = {"moved_beats": 0, "scores": []}
+    if grid.bpm <= 0 or not np.isfinite(downbeats).all():
+        return grid, found
+    scores = beat_scores(grid, downbeats, fps)
+    if len(scores):
+        found["scores"] = [round(float(v), 3) for v in scores.mean(axis=0)]
+    move = first_beat(scores)
     if move == 0:
-        return grid, 0
+        return grid, found
     earlier = grid.beat_time(move - BEATS)
     if earlier >= max(-ANCHOR_WRAP_S, music_start - grid.period / 2):
         move -= BEATS
-    return grid.moved(move), move
+    return grid.moved(move), {**found, "moved_beats": move}

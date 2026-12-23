@@ -42,8 +42,13 @@ const DROP_HEADER_SECRET = /(token|secret|signature|api-?key)/i;
 const DROP_HEADER_VALUE_BEARER = /bearer\s/i;
 const DROP_SPAN_ATTR = /(cookie|authorization|token|secret|client\.address|user\.ip|ip_address)/i;
 
+// A set list's share link, /s/<token> (and its API, /api/s/<token>/...): the token is the only
+// credential of that page, so the whole segment is masked, percent-encoded slashes included.
+const SHARE_TOKEN = /((?:\/|%2[Ff])s(?:\/|%2[Ff]))[^/?#\s'"<>`]+/g;
+
+/** Masks every job id (any UUID) and every share-link token. Analytics uses it too. */
 export function maskJobIds(s: string): string {
-  return s.replace(UUID, '[id]');
+  return s.replace(UUID, '[id]').replace(SHARE_TOKEN, '$1[token]');
 }
 
 const stripUserinfo = (u: string): string => u.replace(/^([a-z][a-z0-9+.-]*:\/\/)[^@/?#]*@/i, '$1[redacted]@');

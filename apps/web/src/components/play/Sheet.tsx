@@ -43,6 +43,10 @@ export interface SheetProps {
    * open and back on close.
    */
   readonly modal?: boolean;
+  /** Focus the dialog itself on open, not a control in it, so the Space key stays the player's. */
+  readonly focusDialog?: boolean;
+  /** Extra class on the backdrop layer, for a sheet that sits somewhere else. */
+  readonly className?: string;
 }
 
 /**
@@ -63,7 +67,7 @@ export interface SheetProps {
  * (Sheet.module.css). With `modal={false}` it is the non-modal variant (see
  * the prop).
  */
-export function Sheet({ open, onClose, labelledBy, children, keepMounted = false, returnFocus, testId, handle = true, modal = true }: SheetProps) {
+export function Sheet({ open, onClose, labelledBy, children, keepMounted = false, returnFocus, testId, handle = true, modal = true, focusDialog = false, className }: SheetProps) {
   const ref = useRef<HTMLDivElement | null>(null);
   const opener = useRef<HTMLElement | null>(null);
   const drag = useRef<number | null>(null);
@@ -74,13 +78,15 @@ export function Sheet({ open, onClose, labelledBy, children, keepMounted = false
   close.current = onClose;
   const back = useRef(returnFocus);
   back.current = returnFocus;
+  const whole = useRef(focusDialog);
+  whole.current = focusDialog;
 
   useEffect(() => {
     if (!open) return;
     const doc = globalThis.document;
     opener.current = (doc?.activeElement as HTMLElement | null) ?? null;
     const el = ref.current;
-    const first = el?.querySelector<HTMLElement>('[data-autofocus]') ?? el?.querySelector<HTMLElement>(FOCUSABLE);
+    const first = (whole.current ? el : null) ?? el?.querySelector<HTMLElement>('[data-autofocus]') ?? el?.querySelector<HTMLElement>(FOCUSABLE);
     first?.focus();
     return () => {
       // The caller's target (the Mix button, the ⋯ button) when it names one;
@@ -136,7 +142,7 @@ export function Sheet({ open, onClose, labelledBy, children, keepMounted = false
 
   return (
     <div
-      className={modal ? styles.backdrop : `${styles.backdrop} ${styles.modeless}`}
+      className={[styles.backdrop, modal ? '' : styles.modeless, className].filter(Boolean).join(' ')}
       hidden={!open}
       data-testid={testId ? `${testId}-backdrop` : undefined}
       data-modal={modal ? undefined : 'false'}
@@ -159,6 +165,7 @@ export function Sheet({ open, onClose, labelledBy, children, keepMounted = false
         ref={ref}
         className={styles.sheet}
         role="dialog"
+        tabIndex={focusDialog ? -1 : undefined}
         aria-modal={modal ? 'true' : undefined}
         aria-labelledby={labelledBy}
         data-testid={testId}

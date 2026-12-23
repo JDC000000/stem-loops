@@ -228,7 +228,7 @@ class WiringTests(unittest.TestCase):
         step = "\n".join(job[s:e])
         # s29a: sharded. The helper runs unittest's own discovery (scripts/test_unittest_shard.py runs this step for real).
         self.assertIn("python -I -u scripts/unittest_shard.py --count -s scripts -p 'test_*.py'", step)
-        self.assertIn("python -I -u scripts/unittest_shard.py --shard \"$i/$SHARDS\" -s scripts -p 'test_*.py' > \"$RUNNER_TEMP/ut-$i.log\" 2>&1 &", step)
+        self.assertIn("python -I -u scripts/unittest_shard.py --shard \"$i/$SHARDS\" -s scripts -p 'test_*.py' --ids \"$RUNNER_TEMP/ut-$i.ids\" > \"$RUNNER_TEMP/ut-$i.log\" 2>&1 &", step)
         # 5 -> 10 with session-merge v2.1 (test_session_merge.py runs here too); 10 -> 20 in s27a (8m44s slowest recent run).
         self.assertRegex(step, r"(?m)^        timeout-minutes: 20$")
         # The job cap must stay above the step cap, or the step timeout is never reached (s27a: 15 -> 25).
@@ -238,12 +238,23 @@ class WiringTests(unittest.TestCase):
         # s29a: test_session_merge.py (split across the shards) and test_unittest_shard.py are named files too
         self.assertRegex(step, r"(?m)^\s+scripts/test_ci_apt_bounded\.py scripts/test_session_merge\.py \\$")
         self.assertRegex(step, r"(?m)^\s+scripts/test_unittest_shard\.py; do$")
-        # s29a (CI speed): floor 646 (R-T v2, s27a: 617), held on the summed shard count
-        self.assertIn('[ "${n:-0}" -ge 646 ] || { echo "only ${n:-0} tests ran (floor 646)"; exit 1; }', step)
+        # PR #1053 R2 (s29a): floor 652 (s29a: 646, R-T v2: 617), held on the summed shard count
+        self.assertIn('[ "${n:-0}" -ge 652 ] || { echo "only ${n:-0} tests ran (floor 652)"; exit 1; }', step)
         # the sum must equal what one discover collects, and every shard must have partitioned that same suite
         self.assertIn('[ "$n" = "$total" ] || { echo "the shards ran $n tests but one unittest discover collects $total"; exit 1; }', step)
         self.assertIn('grep -cxE "unittest_shard: shard $i/$SHARDS selected [0-9]+ of $total digest $want" "$log")" = 1 ]', step)
         self.assertIn('[ "$bad" = 0 ] || { echo "a shard exited non-zero (see its log above)"; exit 1; }', step)
+        # PR #1053 R1 fable B1: the exit-code path. Each shard's own pid is waited for, its code kept and checked;
+        # a bare `wait` (always 0), `wait "${pids[0]}"` or `bad=0` swallowed a shard's non-zero exit.
+        self.assertIn('pids+=("$!")', step)
+        self.assertIn('wait "${pids[$((i - 1))]}" || rc=$?', step)
+        self.assertIn('[ "$rc" = 0 ] || bad=1', step)
+        self.assertEqual(step.count("wait "), 1)
+        self.assertEqual(step.count("bad="), 2)  # bad=0 before the loop, bad=1 on a non-zero exit; nothing else
+        # PR #1053 R1 fable B2 (fix 2): the step itself proves every test started exactly once
+        self.assertIn('[ -f "$RUNNER_TEMP/ut-$i.ids" ] || { echo "shard $i: wrote no list of the tests it started"; exit 1; }', step)
+        self.assertIn('started=$(for i in $(seq 1 "$SHARDS"); do cat "$RUNNER_TEMP/ut-$i.ids"; done | LC_ALL=C sort | sha256sum)', step)
+        self.assertIn('[ "${started%% *}" = "$want" ] || { echo "the tests the shards started', step)
         self.assertIn("n=$((n + k))", step)
         self.assertNotIn("|| true", step)
         self.assertNotIn("continue-on-error", step)
@@ -257,7 +268,7 @@ class WiringTests(unittest.TestCase):
         self.assertNotRegex(step, r"(?m)^\s*set\s+\+")
         self.assertRegex(step, r"(?m)^\s*set -euo pipefail$")
         blocks = re.findall(r"\|\|\s*\{.*\}", step)
-        self.assertGreaterEqual(len(blocks), 8)  # s29a: 4 -> 8 (the per-shard, digest and sum checks)
+        self.assertGreaterEqual(len(blocks), 10)  # s29a: 4 -> 8 (the per-shard, digest and sum checks); R2: 10 (ids)
         for b in blocks:
             self.assertRegex(b, r"exit 1;\s*\}$", b)
         # every shard's log is the one its checks read (was: one discover piped through tee into ut.log)
@@ -265,6 +276,8 @@ class WiringTests(unittest.TestCase):
         self.assertIn('cat "$RUNNER_TEMP/ut-$i.log"', step)
         self.assertRegex(step, r"-ge (120|1[2-9]\d|[2-9]\d\d|\d{4,}) \]")
         self.assertIn("expected failures|unexpected successes", step)
+        # PR #1053 R1 fable N5: the whole skip line (`skipped` -> `skippedx` survived the substring pin)
+        self.assertIn('''if grep -qE '^(OK|FAILED) \\(.*(skipped|expected failures|unexpected successes)=' "$log"; then echo "shard $i: skips, expected failures and unexpected successes are not allowed"; exit 1; fi''', step)
         self.assertIn('[ "$(tail -n 1 "$log")" = "OK" ]', step)
         self.assertIn('[ "$(grep -cE \'^Ran [0-9]+ tests? in \' "$log")" = 1 ]', step)
         self.assertNotRegex(step, r"set \+[a-z]*e|\|\|\s*(:|true\b|echo\b)")

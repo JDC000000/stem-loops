@@ -8,10 +8,13 @@ parallel shards. These tests check that:
   * --count reports what `unittest discover` itself collects (the real scripts/ suite included), and the digest is
     the same for any discovery order and changes when a test is added, removed or renamed;
   * a module that fails to import still fails a shard (unittest's _FailedTest is a test like any other);
+  * --ids lists exactly the tests a shard STARTED, and the shards' lists, sorted, hash to the --count digest;
   * the CI step itself, extracted verbatim from ci.yml and run with bash in a throwaway tree: green only when every
     shard passes, ends in a bare OK and the shards ran exactly the tests a single discover collects. It goes red on a
     failure, an error, a skip, an expected failure, a shard that saw a different set of tests, a count that did not
-    see what the shards ran, a missing named file, and a total below the floor.
+    see what the shards ran, a missing named file, a total below the floor, a shard that exits non-zero with a clean
+    log, a shard whose process renamed a test (same count), and a split that runs one test twice and another never
+    (same count and same whole-suite digest: only the started-ids check sees it).
 
 Stdlib only. Run: python3 -m unittest scripts/test_unittest_shard.py
 """
@@ -162,9 +165,17 @@ class Discovery(unittest.TestCase):
             out = subprocess.run(cmd + ["--count", "-s", s, "-p", "test_*.py"], capture_output=True, text=True, check=True)
             total, dg = out.stdout.split()
             self.assertEqual(total, "9")
-            ran, rcs = 0, []
+            # R1 fable B2: --count prints the digest of the WHOLE suite (h4: digest(tests[:1]) survived)
+            self.assertEqual(dg, us.digest(us.discover(s, "test_*.py")))
+            ran, rcs, started = 0, [], []
             for i in (1, 2, 3):
-                p = subprocess.run(cmd + ["--shard", f"{i}/3", "-s", s, "-p", "test_*.py"], capture_output=True, text=True)
+                ids = os.path.join(d, f"ut-{i}.ids")
+                p = subprocess.run(cmd + ["--shard", f"{i}/3", "-s", s, "-p", "test_*.py", "--ids", ids],
+                                   capture_output=True, text=True)
+                with open(ids, encoding="utf-8") as f:
+                    mine = f.read().splitlines()
+                started += mine
+                self.assertEqual(len(mine), 3, mine)
                 self.assertEqual(p.stdout, "")
                 first = p.stderr.split("\n", 1)[0]
                 self.assertRegex(first, rf"^unittest_shard: shard {i}/3 selected 3 of 9 digest {dg}$")
@@ -178,10 +189,39 @@ class Discovery(unittest.TestCase):
                     self.assertEqual(p.stderr.rstrip("\n").rsplit("\n", 1)[-1], "OK")
             self.assertEqual(ran, 9)
             self.assertEqual(sorted(rcs), [0, 0, 1])
+            self.assertIn("unittest.loader._FailedTest.test_broken", started)
+            self.assertEqual(us.hashlib.sha256("".join(x + "\n" for x in sorted(started)).encode()).hexdigest(), dg)
+
+    def test_ids_lists_only_the_tests_that_started(self):
+        # a class whose setUpClass fails never starts its tests: they must not be in the --ids file
+        with tempfile.TemporaryDirectory() as d:
+            s = os.path.join(d, "s")
+            write(s, "test_a.py", module(3, "test_a"))
+            write(s, "test_c.py", "import unittest\n\n\nclass C(unittest.TestCase):\n"
+                                  "    @classmethod\n    def setUpClass(cls):\n        raise RuntimeError('no')\n\n"
+                                  "    def test_c_1(self):\n        pass\n\n    def test_c_2(self):\n        pass\n")
+            ids = os.path.join(d, "ids")
+            p = subprocess.run([sys.executable, "-I", "-u", HELPER, "--shard", "1/1", "-s", s, "-p", "test_*.py",
+                                "--ids", ids], capture_output=True, text=True)
+            self.assertEqual(p.returncode, 1, p.stderr)
+            with open(ids, encoding="utf-8") as f:
+                self.assertEqual(f.read(), "test_a.T.test_a_000\ntest_a.T.test_a_001\ntest_a.T.test_a_002\n")
+
+    def test_ids_file_is_created_even_when_the_shard_is_empty(self):
+        with tempfile.TemporaryDirectory() as d:
+            s = os.path.join(d, "s")
+            write(s, "test_a.py", module(1, "test_a"))
+            ids = os.path.join(d, "ids")
+            p = subprocess.run([sys.executable, "-I", "-u", HELPER, "--shard", "2/2", "-s", s, "-p", "test_*.py",
+                                "--ids", ids], capture_output=True, text=True)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            with open(ids, encoding="utf-8") as f:
+                self.assertEqual(f.read(), "")
 
     def test_cli_refuses_bad_arguments(self):
         cmd = [sys.executable, "-I", "-u", HELPER]
-        for args in (["--shard", "0/4"], ["--shard", "5/4"], ["--shard", "x"], [], ["--count", "--shard", "1/2"]):
+        for args in (["--shard", "0/4"], ["--shard", "5/4"], ["--shard", "x"], [], ["--count", "--shard", "1/2"],
+                     ["--count", "--ids", os.devnull]):
             with self.subTest(args=args):
                 p = subprocess.run(cmd + args + ["-s", ROOT, "-p", "test_nothing_*.py"], capture_output=True, text=True)
                 self.assertEqual(p.returncode, 2, p.stderr)
@@ -215,19 +255,22 @@ NAMED = re.findall(r"scripts/test_[a-z0-9_]+\.py", BODY.split("; do", 1)[0])
 class CiStep(unittest.TestCase):
     """Runs the shipped step under `bash -e` (what Actions uses) in a tree with fixture tests."""
 
-    def tree(self, d, floor, extra=None):
+    def tree(self, d, floor, extra=None, helper=None):
         # every named file exists and holds tests; the floor is lowered so a small tree can pass it
         for k, rel in enumerate(NAMED):
             write(d, rel, module(3, f"test_n{k}"))
         with open(HELPER, encoding="utf-8") as f:
-            write(d, "scripts/unittest_shard.py", f.read())
+            src = f.read()
+        write(d, "scripts/unittest_shard.py", helper(src) if helper else src)
         for rel, text in (extra or {}).items():
             write(d, rel, text)
         return BODY.replace(f"-ge {FLOOR} ]", f"-ge {floor} ]").replace(f"(floor {FLOOR})", f"(floor {floor})")
 
-    def run_step(self, extra=None, floor=1, drop=None):
+    def run_step(self, extra=None, floor=1, drop=None, helper=None, body=None):
         with tempfile.TemporaryDirectory() as d:
-            script = self.tree(d, floor, extra)
+            script = self.tree(d, floor, extra, helper)
+            if body:
+                script = body(script)
             if drop:
                 os.remove(os.path.join(d, drop))
             rt = os.path.join(d, "rt")
@@ -245,7 +288,10 @@ class CiStep(unittest.TestCase):
         rc, out = self.run_step({"scripts/test_more.py": module(7, "test_more")})
         self.assertEqual(rc, 0, out)
         total = 3 * len(NAMED) + 7
-        self.assertIn(f"{total} tests", out)
+        self.assertIn(f"all 4 shards OK: {total} tests, each exactly once", out)
+        # R1 fable N6: verbosity=2, so every shard log names each test it ran
+        for k in range(7):
+            self.assertRegex(out, rf"(?m)^test_more_{k:03d} \(test_more\.T\.test_more_{k:03d}\) \.\.\. ok$")
 
     def test_floor_is_enforced_on_the_summed_count(self):
         total = 3 * len(NAMED)
@@ -275,6 +321,50 @@ class CiStep(unittest.TestCase):
             """)
         rc, out = self.run_step({"scripts/test_varies.py": src})
         self.assertNotEqual(rc, 0, out)
+
+    def test_red_when_a_shard_exits_non_zero_with_a_clean_log(self):
+        # R1 fable B1: only the --shard 2/ process exits 7 after printing a clean log (bare OK last)
+        src = module(4, "test_e") + textwrap.dedent("""
+            import atexit, os, sys
+            if "--shard" in sys.argv and sys.argv[sys.argv.index("--shard") + 1].startswith("2/"):
+                atexit.register(lambda: os._exit(7))
+            """)
+        rc, out = self.run_step({"scripts/test_exit7.py": src})
+        self.assertNotEqual(rc, 0, out)
+        self.assertIn("===== shard 2/4: exit 7 =====", out)
+        self.assertIn("a shard exited non-zero", out)
+
+    RENAME = module(4, "test_a") + textwrap.dedent("""
+        import sys
+        if "--shard" in sys.argv and sys.argv[sys.argv.index("--shard") + 1].startswith("2/"):
+            T.test_zzz = T.test_a_000
+            del T.test_a_000
+        """)
+
+    def test_red_when_a_shard_renames_a_test_without_changing_the_count(self):
+        # R1 fable B2 fix 1: same count in every process, different ids in shard 2's
+        rc, out = self.run_step({"scripts/test_f2.py": self.RENAME})
+        self.assertNotEqual(rc, 0, out)
+        self.assertIn("shard 2 did not partition the suite --count saw", out)
+
+    def test_started_ids_check_alone_catches_the_rename(self):
+        # R1 fable B2 fix 2: with the per-shard digest line gone, the started-ids hash still goes red
+        line = next(l for l in BODY.split("\n") if "did not partition the suite" in l)
+        rc, out = self.run_step({"scripts/test_f2.py": self.RENAME}, body=lambda b: b.replace(line + "\n", ""))
+        self.assertNotEqual(rc, 0, out)
+        self.assertIn("are not each test --count saw exactly once", out)
+
+    def test_red_when_the_split_runs_one_test_twice_and_another_never(self):
+        # R1 fable B2 fix 2: a select() bug keeps every count and every whole-suite digest; only the ids see it
+        def bad_select(src):
+            a = "    mine = select(tests, i, n)\n"
+            self.assertEqual(src.count(a), 1)
+            return src.replace(a, a + "    if i == 2:\n        mine[0] = mine[1]\n")
+        rc, out = self.run_step({"scripts/test_more.py": module(9, "test_more")}, helper=bad_select)
+        self.assertNotEqual(rc, 0, out)
+        self.assertIn("are not each test --count saw exactly once", out)
+        self.assertNotIn("did not partition", out)
+        self.assertNotIn("a shard exited non-zero", out)
 
     def test_red_when_the_count_misses_tests_the_shards_run(self):
         src = module(4, "test_c") + textwrap.dedent("""
@@ -309,7 +399,8 @@ class CiStepText(unittest.TestCase):
         self.assertIn("scripts/test_session_merge.py", NAMED)
         self.assertGreaterEqual(len(NAMED), 11)
         self.assertIn("python -I -u scripts/unittest_shard.py --count -s scripts -p 'test_*.py'", BODY)
-        self.assertIn("python -I -u scripts/unittest_shard.py --shard \"$i/$SHARDS\" -s scripts -p 'test_*.py'", BODY)
+        self.assertIn("python -I -u scripts/unittest_shard.py --shard \"$i/$SHARDS\" -s scripts -p 'test_*.py'"
+                      " --ids \"$RUNNER_TEMP/ut-$i.ids\"", BODY)
 
     def test_shard_count_is_at_least_two(self):
         self.assertGreaterEqual(int(re.search(r"^SHARDS=([0-9]+)$", BODY, re.M).group(1)), 2)

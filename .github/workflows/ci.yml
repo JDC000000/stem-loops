@@ -474,6 +474,7 @@ jobs:
         # Review tiers (s27a, session-merge v2.5): floor 585 = 590 tests on this branch at 2026-12-11 minus 5 (test_review_tiers 20).
         # R-T v2 (s27a, session-merge v2.6): floor 617 = 622 tests on this branch at 2026-12-13 minus 5 (test_review_tiers 33).
         # s29a (CI speed): floor 646 = 651 tests on this branch at 2026-12-22 minus 5 (test_unittest_shard 20).
+        # PR #1053 R2 (s29a): floor 652 = 657 tests on this branch at 2026-12-23 minus 5 (test_unittest_shard 26).
         # 5 -> 10 min (session-merge v2.1, Jon LEDGER-25A row 83 covers ci.yml): unittest discover also runs
         # scripts/test_session_merge.py (~124 offline tests incl. full 121-poll CI-watch timeouts), which hit 5 min.
         # 10 -> 20 min (s27a, F-G10 ~2-3x the slowest recent run): last 5 v3/main push runs at 2026-12-12 took
@@ -484,14 +485,21 @@ jobs:
         # discovery (unittest.TestLoader().discover('scripts', 'test_*.py')) as $SHARDS parallel processes
         # (ubuntu-latest has 4 vCPUs on this public repo). Each test goes to exactly one shard by its position
         # in the id-sorted list, so every module, test_session_merge.py included, is spread over all shards.
-        # Measured on a 4-CPU container: 749 s in one process -> 287 s wall for 4 shards (631 tests).
+        # Measured on a 4-CPU container: 749 s in one process -> 287 s wall for 4 shards (631 tests). On CI at
+        # 97fb6b9 the step took 7m38s (shards 457/393/357/345 s) vs 11m32s-14m09s on the last 6 v3/main runs.
         # Nothing is lost by sharding, and the old guards hold per shard and in total:
         #   * --count prints what ONE `unittest discover` collects (<total> <sha256 of the sorted ids>); every
         #     shard prints the digest of the whole suite IT discovered, and each must equal --count's: all
         #     processes partitioned the same set of tests;
         #   * every shard exits 0, has exactly one "Ran N tests" line, and its log ends in a bare OK; no
         #     skips, expected failures or unexpected successes in any log;
+        #   * every shard writes the id of each test it actually STARTED to ut-<i>.ids; the sha256 of all of them,
+        #     sorted, must equal --count's digest: each test of the suite started exactly once (proven here, not
+        #     taken from the helper's split);
         #   * the shards' "Ran" counts sum to exactly <total>, and that sum is held to the floor.
+        # What sharding does change: tests of one module/class now run in different processes, so a test that
+        # only fails AFTER another test ran (shared module state) can pass here; one that NEEDS an earlier
+        # test's side effect fails. The real suite passes both ways (one process and 4 shards).
         # Every shard runs to the end and its log is printed in full, so one red shard does not hide another.
         # The 20-min timeout is unchanged on purpose: lower it only from measured sharded v3/main runs.
         # Pinned by scripts/test_unittest_shard.py (runs this block for real) and test_chord_chip_path_gate.py.
@@ -514,7 +522,7 @@ jobs:
           echo "one unittest discover collects $total tests (sorted ids sha256 $want); running them as $SHARDS shards"
           pids=()
           for i in $(seq 1 "$SHARDS"); do
-            python -I -u scripts/unittest_shard.py --shard "$i/$SHARDS" -s scripts -p 'test_*.py' > "$RUNNER_TEMP/ut-$i.log" 2>&1 &
+            python -I -u scripts/unittest_shard.py --shard "$i/$SHARDS" -s scripts -p 'test_*.py' --ids "$RUNNER_TEMP/ut-$i.ids" > "$RUNNER_TEMP/ut-$i.log" 2>&1 &
             pids+=("$!")
           done
           bad=0
@@ -534,10 +542,13 @@ jobs:
             k=$(sed -nE 's/^Ran ([0-9]+) tests? in .*/\1/p' "$log")
             [ "$(tail -n 1 "$log")" = "OK" ] || { echo "shard $i: final line is not a bare OK (failures, skips, expected failures or unexpected successes)"; exit 1; }
             if grep -qE '^(OK|FAILED) \(.*(skipped|expected failures|unexpected successes)=' "$log"; then echo "shard $i: skips, expected failures and unexpected successes are not allowed"; exit 1; fi
+            [ -f "$RUNNER_TEMP/ut-$i.ids" ] || { echo "shard $i: wrote no list of the tests it started"; exit 1; }
             n=$((n + k))
           done
+          started=$(for i in $(seq 1 "$SHARDS"); do cat "$RUNNER_TEMP/ut-$i.ids"; done | LC_ALL=C sort | sha256sum)
+          [ "${started%% *}" = "$want" ] || { echo "the tests the shards started (sorted ids sha256 ${started%% *}) are not each test --count saw exactly once"; exit 1; }
           [ "$n" = "$total" ] || { echo "the shards ran $n tests but one unittest discover collects $total"; exit 1; }
-          [ "${n:-0}" -ge 646 ] || { echo "only ${n:-0} tests ran (floor 646)"; exit 1; }
+          [ "${n:-0}" -ge 652 ] || { echo "only ${n:-0} tests ran (floor 652)"; exit 1; }
           echo "all $SHARDS shards OK: $n tests, each exactly once"
       - name: compileall packages/types
         # packages/types has python codegen; compileall its py files.

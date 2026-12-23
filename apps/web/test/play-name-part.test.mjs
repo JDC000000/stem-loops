@@ -1,7 +1,7 @@
 // "Name this part" (one-tap fix) in the real player screen: the control beside the chips, the
 // sheet, Undo, the messages, and what is sent to the account. Real module graph; only ChordOverlay
 // is stubbed (it pulls onnxruntime-web). Layout is measured in packages/web-browser-gate.
-import { test } from 'node:test';
+import { mock, test } from 'node:test';
 import assert from './helpers/dom-assert.mjs';
 
 import { buildModuleGraph } from './helpers/module-graph.mjs';
@@ -18,7 +18,9 @@ const graph = buildModuleGraph({
 });
 const React = (await import('react')).default;
 const { PlayerView } = await import(graph.url('components/play/Player.tsx'));
-const { NAME_UNDO_MS, PART_NAMES_NOT_SAVED, PART_NAMES_SAVED_LATER } = await import(graph.url('components/play/PlayerScreen.tsx'));
+const { PART_NAME_KEPT, PART_NAMES_NOT_SAVED, PART_NAMES_SAVED_LATER } = await import(graph.url('components/play/PlayerScreen.tsx'));
+const { NAME_UNDO_MS } = await import(graph.url('components/play/NameUndo.tsx'));
+const { SectionLoop } = await import(graph.url('components/play/SectionLoop.tsx'));
 
 const JOB = 'job-1';
 const DEVICE = `sl.play.partNames.v1:${JOB}`;
@@ -37,17 +39,20 @@ const view = (over = {}) => React.createElement(PlayerView, {
 const id = (dom, x) => dom.find(`[data-testid="${x}"]`);
 const chips = (dom) => dom.findAll('button[data-index]').map((b) => b.querySelector('.name').textContent);
 const click = (dom, x) => dom.act(async () => { id(dom, x).click(); });
-/** Run `fn(dom, calls)` with a fetch that records part-fixes requests and answers `status()`. */
-const run = (fn, status = () => 200) =>
+const said = (dom) => id(dom, 'name-undo-status').textContent;
+/** Run `fn(dom, calls)` with a fetch that records part-fixes requests and answers `status()`, with `body()`. */
+const run = (fn, status = () => 200, body = () => ({})) =>
   withDom(async (dom) => {
     const real = globalThis.fetch;
     const calls = [];
     globalThis.fetch = async (url, init) => {
       if (!String(url).includes('part-fixes')) throw new TypeError('offline');
-      calls.push([init.method, JSON.parse(init.body)]);
-      const s = status();
+      const { changed_at, ...sent } = JSON.parse(init.body);
+      assert.ok(Math.abs(Date.now() - changed_at) < 60_000, 'the time of the change is sent');
+      calls.push([init.method, sent]);
+      const s = await status();
       if (s === 0) throw new TypeError('offline');
-      return { ok: s < 300, status: s };
+      return { ok: s < 300, status: s, json: async () => body() };
     };
     try {
       await fn(dom, calls);
@@ -72,7 +77,8 @@ test('owner: one tap names the part under the playhead, drops the "?", saves to 
     assert.deepEqual(chips(dom), ['Intro', 'Chorus', 'Solo', 'Outro']);
     assert.equal(id(dom, 'stage-names').textContent, 'Intro|Chorus|Solo|Outro', 'the chord stage says the same');
     assert.equal(dom.document.activeElement === id(dom, 'name-part'), true, 'focus is back on the control');
-    assert.equal(id(dom, 'name-undo').querySelector('[role="status"]').textContent, 'Named Solo.');
+    assert.equal(said(dom), 'Named Solo. Undo is available.');
+    assert.equal(id(dom, 'name-undo').textContent, 'Named Solo.Undo');
     assert.deepEqual(calls, [['PUT', { start_ms: 60000, name: 'Solo', model_label: 'chorus', model_confidence: 0.4 }]]);
     assert.equal(dom.window.localStorage.getItem(DEVICE), null);
     assert.equal(dom.window.localStorage.getItem(QUEUE), null);
@@ -98,7 +104,7 @@ test('tapping the name the model guessed confirms it: the "?" goes and the numbe
   });
 });
 
-test('Undo restores the name the part had before, and goes away by itself', async () => {
+test('Undo restores the name the part had before', async () => {
   await run(async (dom, calls) => {
     await dom.mount(view({ partFixes: [{ start_ms: 60470, name: 'Hook', updated_at: '2026-12-23T00:00:00Z' }] }));
     assert.equal(chips(dom)[2], 'Hook', 'matched although the start moved');
@@ -108,14 +114,119 @@ test('Undo restores the name the part had before, and goes away by itself', asyn
     await click(dom, 'name-undo-button');
     assert.equal(chips(dom)[2], 'Hook');
     assert.deepEqual(calls.map((c) => [c[1].start_ms, c[1].name]), [[60470, 'Bridge'], [60470, 'Hook']]);
-    await click(dom, 'name-part');
-    await click(dom, 'name-part-verse');
-    await dom.advance(NAME_UNDO_MS - 100);
-    assert.ok(id(dom, 'name-undo'));
-    await dom.advance(200);
-    assert.equal(id(dom, 'name-undo'), null);
-    assert.equal(chips(dom)[2], 'Verse');
   });
+});
+
+/** Name the current part "Verse" on a fake clock, then `fn(dom, tick)`. */
+const withClock = (fn) =>
+  run(async (dom) => {
+    await dom.mount(view({ partFixes: [] }));
+    await click(dom, 'name-part');
+    mock.timers.enable({ apis: ['setTimeout'] });
+    try {
+      await click(dom, 'name-part-verse');
+      await fn(dom, (ms) => dom.act(async () => { mock.timers.tick(ms); }));
+      assert.equal(chips(dom)[2], 'Verse');
+    } finally {
+      mock.timers.reset();
+    }
+  });
+
+test('Undo goes away by itself after NAME_UNDO_MS', async () => {
+  await withClock(async (dom, tick) => {
+    await tick(NAME_UNDO_MS - 1);
+    assert.ok(id(dom, 'name-undo'));
+    await tick(1);
+    assert.equal(id(dom, 'name-undo'), null);
+  });
+});
+
+test('Undo stays while it has focus or the pointer is on it, and gets its full time again after', async () => {
+  await withClock(async (dom, tick) => {
+    const undo = id(dom, 'name-undo-button');
+    const bar = id(dom, 'name-undo');
+    // React's enter / leave come from the over / out events.
+    const pointer = (type) => dom.act(async () => { bar.dispatchEvent(new dom.window.PointerEvent(type, { bubbles: true, relatedTarget: dom.document.body })); });
+    await tick(NAME_UNDO_MS - 1);
+    await dom.act(async () => { undo.focus(); });
+    await tick(NAME_UNDO_MS * 10);
+    assert.ok(id(dom, 'name-undo'), 'not taken away under the focus');
+    assert.equal(dom.document.activeElement === undo, true);
+    await pointer('pointerover');
+    await dom.act(async () => { undo.blur(); });
+    await tick(NAME_UNDO_MS * 10);
+    assert.ok(id(dom, 'name-undo'), 'the pointer is still on it');
+    await pointer('pointerout');
+    await tick(NAME_UNDO_MS - 1);
+    assert.ok(id(dom, 'name-undo'), 'the full time again');
+    await tick(1);
+    assert.equal(id(dom, 'name-undo'), null);
+  });
+});
+
+test('the status region is in the page before there is anything to say, and is filled, not replaced', async () => {
+  await run(async (dom) => {
+    await dom.mount(view({ partFixes: [] }));
+    const region = id(dom, 'name-undo-status');
+    assert.deepEqual([region.getAttribute('role'), region.textContent], ['status', '']);
+    await click(dom, 'name-part');
+    await click(dom, 'name-part-solo');
+    assert.equal(id(dom, 'name-undo-status') === region, true);
+    assert.equal(region.textContent, 'Named Solo. Undo is available.');
+    await click(dom, 'name-undo-button');
+    assert.equal(id(dom, 'name-undo-status') === region, true);
+    assert.equal(region.textContent, '');
+  });
+});
+
+test('the control says and opens the same part: the current one, the first before any, none without parts', async () => {
+  await run(async (dom) => {
+    const opened = [];
+    const strip = (names, current) => React.createElement(SectionLoop, { names, current, state: { on: false, run: null }, onTap: noop, onLongPress: noop, onName: (i) => opened.push(names[i]) });
+    const host = await dom.mount(strip(['A', 'B'], 1));
+    for (const [names, current, want] of [[['A', 'B'], 1, 'B'], [['A', 'B'], -1, 'A'], [['A', 'B'], 2, 'B']]) {
+      await dom.rerender(host, strip(names, current));
+      assert.equal(id(dom, 'name-part').getAttribute('aria-label'), `Name this part: ${want}`);
+      await click(dom, 'name-part');
+      assert.equal(opened.pop(), want);
+    }
+    await dom.rerender(host, strip([], -1));
+    assert.equal(id(dom, 'name-part'), null);
+  });
+  await run(async (dom) => {
+    // The chords can run a little behind the audio: the strip, and so the control, follow the chords.
+    await dom.mount(view({ chordPosition: 59.9, chordLatencySec: 0.2, snapshot: { ...view().props.snapshot, positionSec: 60.05 } }));
+    const label = id(dom, 'name-part').getAttribute('aria-label').replace('Name this part: ', '');
+    await click(dom, 'name-part');
+    assert.ok(id(dom, 'name-part-sheet').querySelector('strong').textContent.startsWith(`${label} · `));
+  });
+});
+
+test('a name that lost to a newer one from another device: that name is shown, Undo goes, and it says so', async () => {
+  await run(async (dom) => {
+    await dom.mount(view({ partFixes: [] }));
+    await click(dom, 'name-part');
+    await click(dom, 'name-part-solo');
+    assert.equal(chips(dom)[2], 'Hook');
+    assert.equal(id(dom, 'name-undo'), null);
+    assert.equal(id(dom, 'set-toast').textContent, PART_NAME_KEPT);
+  }, () => 200, () => ({ kept: { start_ms: 60000, name: 'Hook', updated_at: '2026-12-23T00:00:00Z' } }));
+});
+
+test('a save that fails after the player moved to another song says nothing there', async () => {
+  let answer;
+  await run(async (dom, calls) => {
+    const host = await dom.mount(view({ partFixes: [] }));
+    await click(dom, 'name-part');
+    await click(dom, 'name-part-solo');
+    assert.equal(calls.length, 1);
+    await dom.rerender(host, view({ jobId: 'job-2', partFixes: null }));
+    assert.equal(id(dom, 'name-undo'), null);
+    await dom.act(async () => { answer(500); });
+    assert.equal(id(dom, 'set-toast'), null);
+    assert.equal(said(dom), '');
+    assert.equal(JSON.parse(dom.window.localStorage.getItem(QUEUE))['60000'].name, 'Solo', 'still waiting for its own song');
+  }, () => new Promise((r) => { answer = r; }));
 });
 
 test('a typed name: trimmed, at most 24 characters, not saved while empty', async () => {
@@ -165,7 +276,7 @@ test('a failed save keeps the name, says so, keeps Undo, and is sent when the so
     await click(dom, 'name-part');
     await click(dom, 'name-part-solo');
     assert.equal(chips(dom)[2], 'Solo');
-    assert.equal(id(dom, 'name-undo').querySelector('[role="status"]').textContent, PART_NAMES_SAVED_LATER);
+    assert.equal(said(dom), `${PART_NAMES_SAVED_LATER} Undo is available.`);
     assert.ok(id(dom, 'name-undo-button'));
     assert.equal(JSON.parse(dom.window.localStorage.getItem(QUEUE))['60000'].name, 'Solo');
     await dom.unmountAll();
@@ -180,14 +291,19 @@ test('a failed save keeps the name, says so, keeps Undo, and is sent when the so
 test('Rename parts works on the same names and saves only what changed', async () => {
   await run(async (dom, calls) => {
     await dom.mount(view({ partFixes: [{ start_ms: 0, name: 'Intro', updated_at: '2026-12-23T00:00:00Z' }, { start_ms: 60000, name: 'Hook', updated_at: '2026-12-23T00:00:00Z' }] }));
+    await click(dom, 'name-part');
+    await click(dom, 'name-part-solo');
+    calls.length = 0;
+    assert.ok(id(dom, 'name-undo'));
     await click(dom, 'player-more');
     await dom.act(async () => { dom.findAll('#player-menu button').find((b) => b.textContent === 'Song info').click(); });
     await click(dom, 'info-rename-parts');
     assert.match(id(dom, 'rename-parts-sheet').textContent, /Names are saved to your account\. Leave a field empty/);
-    assert.deepEqual(dom.findAll('[data-testid^="rename-part-input-"]').map((i) => i.value), ['', '', 'Hook', '']);
+    assert.deepEqual(dom.findAll('[data-testid^="rename-part-input-"]').map((i) => i.value), ['', '', 'Solo', '']);
     await dom.act(async () => { setNativeValue(id(dom, 'rename-part-input-2'), ''); setNativeValue(id(dom, 'rename-part-input-3'), 'Fade'); });
     await dom.act(async () => { id(dom, 'rename-parts-form').dispatchEvent(new dom.window.Event('submit', { bubbles: true, cancelable: true })); });
     assert.deepEqual(chips(dom), ['Intro', 'Chorus 1', 'Chorus 2?', 'Fade']);
+    assert.equal(id(dom, 'name-undo'), null, 'an older Undo cannot take back what the sheet changed');
     assert.deepEqual(calls.map(([m, b]) => [m, b.start_ms, b.name]), [['DELETE', 60000, undefined], ['PUT', 90000, 'Fade']]);
   });
 });

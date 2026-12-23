@@ -68,6 +68,7 @@ import { ChordShapeSheet } from './ChordShapeSheet';
 import { SHAPE_TAP_ATTR, type ShapeChord } from '@/lib/play/chord-shapes';
 import { RenameParts } from './RenameParts';
 import { NamePart } from './NamePart';
+import { NameUndo } from './NameUndo';
 import { PART_CHOICES, applyPartNames, canRenameParts, collectPartNames, partNameEdit, savedSlots, type PartNameEdit, type PartNameMap } from '@/lib/play/part-names';
 import { openPartNames, parseAccountNames, type PartNameStore } from '@/lib/play/part-name-sync';
 import { Sheet } from './Sheet';
@@ -119,8 +120,8 @@ export const SET_TOAST_MS = 3000;
 export const PART_NAMES_NOT_SAVED = 'Names not saved: this browser blocked storage.';
 /** Shown when a name could not reach the account; it is sent when the song is next opened. */
 export const PART_NAMES_SAVED_LATER = 'Saved on this device. We will save it to your account later.';
-/** How long "Named Chorus. Undo" stays up. */
-export const NAME_UNDO_MS = 6000;
+/** Shown when a name just given lost to one saved later from another device or tab. */
+export const PART_NAME_KEPT = 'This part was renamed somewhere else. We kept that name.';
 
 /** The ⋯ button's accessible name lists what its menu holds (QA S8), in menu
  *  order. Design D6 (audit #2): seven entries at most. The chord entries (all
@@ -266,7 +267,16 @@ export function PlayerScreen(props: ScreenProps) {
   const [namesOnAccount, setNamesOnAccount] = useState(false);
   const nameStore = useRef<PartNameStore | null>(null);
   useEffect(() => {
-    const store = openPartNames({ jobId, account: parseAccountNames(partFixes) });
+    const store = openPartNames({
+      jobId,
+      account: parseAccountNames(partFixes),
+      onKept: () => {
+        if (nameStore.current !== store) return;
+        setCustomNames(store.names());
+        endUndo();
+        setSetToast(PART_NAME_KEPT);
+      },
+    });
     nameStore.current = store;
     setCustomNames(store.names());
     setNamesOnAccount(store.onAccount);
@@ -774,15 +784,11 @@ export function PlayerScreen(props: ScreenProps) {
   const nameUndoRef = useRef(nameUndo);
   nameUndoRef.current = nameUndo;
   const nameOpener = useRef<HTMLElement | null>(null);
+  const endUndo = useCallback(() => setNameUndo(null), []);
   useEffect(() => {
     setNamingPart(null);
     setNameUndo(null);
   }, [jobId]);
-  useEffect(() => {
-    if (!nameUndo) return;
-    const t = setTimeout(() => setNameUndo(null), NAME_UNDO_MS);
-    return () => clearTimeout(t);
-  }, [nameUndo]);
   const saveNames = (edits: readonly PartNameEdit[]) => {
     const store = nameStore.current;
     if (!store || edits.length === 0) return;
@@ -811,9 +817,9 @@ export function PlayerScreen(props: ScreenProps) {
   };
   const undoName = () => {
     if (!nameUndo) return;
-    setNameUndo(null);
+    endUndo();
     saveNames([nameUndo.edit]);
-    // The button that had focus is gone.
+    // The button that was used is gone.
     nameOpener.current?.focus({ preventScroll: true });
   };
   const naming = namingPart !== null && sections[namingPart] ? namingPart : null;
@@ -1301,9 +1307,9 @@ export function PlayerScreen(props: ScreenProps) {
                 onLongPress={onLongPress}
                 hint={hint && runOn ? RUN_HINT : null}
                 firstHint={firstHint || null}
-                onName={(button) => {
+                onName={(i, button) => {
                   nameOpener.current = button;
-                  setNamingPart(Math.max(0, sectionAt(sections, chordPosition ?? snapshot.positionSec)));
+                  setNamingPart(i);
                 }}
               />
               {/* Phase A D5: lower, mute and solo a part in one tap/hold, chords still on screen.
@@ -1470,14 +1476,7 @@ export function PlayerScreen(props: ScreenProps) {
         </p>
       ) : null}
 
-      {nameUndo ? (
-        <div className={styles.undo} data-testid="name-undo">
-          <span role="status">{nameUndo.text}</span>
-          <button type="button" className={styles.undoButton} onClick={undoName} data-testid="name-undo-button">
-            Undo
-          </button>
-        </div>
-      ) : null}
+      <NameUndo notice={nameUndo} onUndo={undoName} onDone={endUndo} />
 
       <NamePart
         open={naming !== null}

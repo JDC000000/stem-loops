@@ -53,8 +53,8 @@ export interface SectionStripProps {
    * solo), and costs the stage above no height (PR #331 r2 M-1).
    */
   readonly firstHint?: string | null;
-  /** The small control beside the chips that names the current part; absent = no control. */
-  readonly onName?: (button: HTMLElement) => void;
+  /** The small control beside the chips that names part `i`, the one its label says; absent = no control. */
+  readonly onName?: (i: number, button: HTMLElement) => void;
 }
 
 /** How many chips sit outside the strip's visible box, above and below (the "+N" cue). */
@@ -177,6 +177,8 @@ export function SectionLoop({ names, times, tones, current = -1, state, onTap, o
   }, [count, namesKey, measure]);
 
   if (names.length === 0) return null;
+  // The part the name control is for: its label and what it opens both come from this.
+  const namePart = Math.min(Math.max(0, current), names.length - 1);
 
   const down = (i: number) => (e: ReactPointerEvent<HTMLButtonElement>) => {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
@@ -268,10 +270,10 @@ export function SectionLoop({ names, times, tones, current = -1, state, onTap, o
           <button
             type="button"
             className={styles.nameButton}
-            aria-label={`Name this part: ${names[Math.max(0, current)]}`}
+            aria-label={`Name this part: ${names[namePart]}`}
             aria-haspopup="dialog"
             title="Name this part"
-            onClick={(e) => onName(e.currentTarget)}
+            onClick={(e) => onName(namePart, e.currentTarget)}
             data-testid="name-part"
           >
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">

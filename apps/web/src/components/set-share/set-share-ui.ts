@@ -16,6 +16,9 @@ export const JOIN_CTA = 'Play along with this set';
 /** Above the button, before any tap: what they get and, signed out, that the account is free. */
 export const JOIN_LEAD = 'Get these songs in a free account, in the same order, with the chords we have for them.';
 export const JOIN_LEAD_SIGNED_IN = 'Get these songs in your account, in the same order, with the chords we have for them.';
+/** The same when not one song in the set shows chords: no chords are promised. */
+export const JOIN_LEAD_NO_CHORDS = 'Get these songs in a free account, in the same order. There are no chords for them right now.';
+export const JOIN_LEAD_SIGNED_IN_NO_CHORDS = 'Get these songs in your account, in the same order. There are no chords for them right now.';
 /** Instead of the join: the owner's link to their own set, and an earlier joiner's own copy. */
 export const OPEN_OWN_SET = 'Open your set';
 export const HAVE_COPY = 'You already have your own copy of this set.';
@@ -24,11 +27,13 @@ export const missingSongs = (n: number): string => `This set has ${songCount(n)}
 export const OPEN_COPY = 'Open your copy';
 /** SHARE_MEMBER_LIMIT people joined: said before any tap, instead of the join button. */
 export const SET_FULL = 'This set is full, so no one else can join. You can still read its chords here.';
+export const SET_FULL_NO_CHORDS = 'This set is full, so no one else can join.';
 /** Signed out on a full set: someone who joined before still gets to their copy. */
 export const FULL_SIGNIN = 'Already joined? Sign in';
 export const JOIN_TITLE = 'Get this set in your account';
 /** Under the title. True of the join route: the copy keeps the order and every chart. */
 export const JOIN_TEXT = 'A free account. The same songs in the same order, with the chords we have for them.';
+export const JOIN_TEXT_NO_CHORDS = 'A free account. The same songs in the same order. There are no chords for them right now.';
 export const JOIN_SIGNUP = 'Create a free account';
 export const JOIN_SIGNIN = 'I have an account';
 /** Under the buttons: Option A, audio made only when they choose Play along on a song. */

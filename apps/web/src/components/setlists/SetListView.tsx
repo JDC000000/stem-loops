@@ -899,7 +899,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
         </ol>
       )}
 
-      {editable ? <ShareSet listId={list.id} name={list.name} hasSongs={itemCount > 0} /> : null}
+      {editable ? <ShareSet listId={list.id} name={list.name} hasSongs={itemCount > 0} copy={list.from_share === true} /> : null}
 
       {editable ? (
         <div className={styles.actions}>

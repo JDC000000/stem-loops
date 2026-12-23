@@ -5,7 +5,7 @@ import { JoinSet } from '@/components/set-share/JoinSet';
 import styles from '@/components/setlists/SetLists.module.css';
 import shareStyles from '@/components/set-share/SetShare.module.css';
 import { SHARED_KICKER, songCount } from '@/components/set-share/set-share-ui';
-import { CHORDS_UNAVAILABLE, sharedSongPath } from '@/lib/set-share';
+import { anyChords, CHORDS_UNAVAILABLE, sharedSongPath } from '@/lib/set-share';
 
 export default async function SharedSetPage(props: {
   params: Promise<{ token: string }>;
@@ -53,7 +53,7 @@ export default async function SharedSetPage(props: {
         </ol>
       )}
       {set.songs.length > 0 ? (
-        <JoinSet token={token} setName={set.name} songCount={set.songs.length} {...await sharedViewer(token, set.full)} autoJoin={autoJoin} />
+        <JoinSet token={token} setName={set.name} songCount={set.songs.length} chords={anyChords(set.songs)} {...await sharedViewer(token, set.full)} autoJoin={autoJoin} />
       ) : null}
     </main>
   );

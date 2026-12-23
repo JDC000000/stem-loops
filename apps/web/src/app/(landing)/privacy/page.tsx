@@ -221,7 +221,7 @@ export default function PrivacyPage() {
               copy with others. A copy holds the set’s name, the song names, the chords, keys and sections, and the web
               address of each song that came from a link, so that they can make their own audio. Removing a song from your set, turning the link off or
               deleting the set does not change copies already saved. Copies keep a song’s chords after its audio is deleted,
-              until you remove the song or delete your account. A copy never gives access to your audio or your uploads.
+              until you remove it from your library or delete your account; names and links stay. A copy never gives access to your audio or your uploads.
             </p>
 
             <h2>Contact</h2>

@@ -233,6 +233,7 @@
 }
 .nextText {
   flex: 1 1 auto;
+  margin: 0;
   min-width: 0;
   color: var(--text-label);
   font-size: var(--text-12);
@@ -240,6 +241,12 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* A chart comes next: the title gives way, "(chords only)" never does. With a notice above it the
+   two lines still fit the row's 44 px. */
+.nextNotice { display: block; overflow: hidden; text-overflow: ellipsis; }
+.nextChart { display: flex; white-space: pre; }
+.nextChart > * { flex: 0 0 auto; }
+.nextChart > .nextTitle { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .nextBtn {
   flex: 0 0 auto;
   min-height: var(--touch-min);
@@ -258,6 +265,7 @@
 /* In the player with text drawn larger than asked (lib/play/text-scale.ts): wrap, never cut. */
 :global([data-large-text]) .nextRow { flex-wrap: wrap; }
 :global([data-large-text]) .nextText { flex-basis: 40%; white-space: normal; overflow-wrap: anywhere; }
+:global([data-large-text]) .nextChart { display: block; white-space: normal; }
 /* On a wide screen the button stands beside the text: the chord shape sheet opens at the right. */
 @media (min-width: 1024px) {
   :global([data-large-text]) .nextText { flex: 0 1 auto; max-width: 320px; }
@@ -426,3 +434,8 @@
 .sharePage {
   max-width: 580px;
 }
+
+/* A heading that takes focus by script ("Edit this set" on a bandmate's copy): a ring for keyboard
+   users, none after a tap or click. */
+.focusTarget:focus { outline: none; }
+.focusTarget:focus-visible { outline: 2px solid var(--text-primary); outline-offset: 2px; }

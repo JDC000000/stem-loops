@@ -2,16 +2,18 @@
 
 // "Next song ›" (#322; Phase B, B2; AC 7): the player opened from a set list (?set=<id>) shows
 // one slim row under its header — where you are in the set, and a ≥ 44 px "Next song ›" that
-// opens the next song that can play, in ONE tap. Items that cannot play (audio expired,
-// unavailable, still processing) are skipped and the row says so in one line. At the last
-// song there is no Next: it never runs past the end and never wraps.
+// opens the next song that can play, in ONE tap. A song without audio whose chart can be read (in
+// a bandmate's copy) opens its chart instead, and the row says so first. Songs with neither
+// (expired, unavailable, still processing) are skipped and the row says so in one line. At the
+// last song there is no Next: it never runs past the end and never wraps.
 //
 // The row also hands the set's name up, so the header's back link reads "Back to <set name>".
 import { useEffect, useState } from 'react';
 import {
   DEMO_SET_ID,
-  nextInSet,
-  playHref,
+  chartOnly,
+  nextAfter,
+  nextHref,
   skippedNotice,
   type SetListDetail,
 } from '@/lib/set-lists';
@@ -48,21 +50,37 @@ export function SetListNext({ setId, jobId, onSet }: SetListNextProps) {
   }, [list, onSet]);
 
   if (!list) return null;
-  const { next, skipped, index } = nextInSet(list.items, jobId);
-  if (index < 0) return null; // this song is not in that list: show nothing rather than guess
-  const where = `${index + 1} of ${list.items.length} · ${list.name}`;
-  const line = skippedNotice(skipped) || (next ? where : `Last song in ${list.name}.`);
+  const at = list.items.findIndex((it) => it.job_id === jobId);
+  return at < 0 ? null : <SetNextRow list={list} at={at} />; // not in that list: show nothing rather than guess
+}
+
+/** The row itself, for the song at `at`: under the player's header, and above an open chart (BandmateSet). */
+export function SetNextRow({ list, at }: { readonly list: SetListDetail; readonly at: number }) {
+  const { next, skipped } = nextAfter(list.items, at);
+  const onlyChart = next !== null && chartOnly(next);
+  const notice = skippedNotice(skipped);
+  const where = `${at + 1} of ${list.items.length} · ${list.name}`;
 
   return (
     <div className={styles.nextRow} data-testid="set-next-row">
       <p className={styles.nextText} role="status" data-testid="set-next-text">
-        {line}
+        {onlyChart ? (
+          <>
+            {notice ? <span className={styles.nextNotice}>{notice} </span> : null}
+            <span className={styles.nextChart}>
+              <span className={styles.nextTitle}>Next: {next.title}</span>
+              <span> (chords only)</span>
+            </span>
+          </>
+        ) : (
+          notice || (next ? where : `Last song in ${list.name}.`)
+        )}
       </p>
       {next ? (
         <a
           className={styles.nextBtn}
-          href={playHref(next.job_id as string, list.id)}
-          aria-label={`Next song: ${next.title}`}
+          href={nextHref(next, list.id)}
+          aria-label={`Next song: ${next.title}${onlyChart ? ' (chords only)' : ''}`}
           data-testid="set-next"
         >
           Next song ›

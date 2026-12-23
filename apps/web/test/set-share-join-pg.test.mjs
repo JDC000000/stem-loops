@@ -474,6 +474,21 @@ test('the limit: 6 different people over every link; a 7th is refused, a member 
   assert.equal((await joinAs(late, token)).status, 201);
 });
 
+test('the owner’s share box knows when the set is full, through any link, and only then', { skip }, async () => {
+  const a = await user();
+  const s = await set(a, 'Six', [await job(a)]);
+  const token = await turnOn(a, s.id);
+  const asked = async (verb) => { as(a); return (await m.share[verb](req(), ctx({ id: s.id }))).body; };
+  for (let i = 0; i < SHARE_MEMBER_LIMIT; i += 1) {
+    assert.deepEqual([await asked('GET'), await asked('POST')], [{ share: { path: `/s/${token}` } }, { share: { path: `/s/${token}` } }], `${i} joined`);
+    assert.equal((await joinAs(await user(), token)).status, 201);
+  }
+  assert.deepEqual([await asked('GET'), await asked('POST')], [{ share: { path: `/s/${token}` }, full: true }, { share: { path: `/s/${token}` }, full: true }]);
+  assert.deepEqual(await asked('DELETE'), { share: null, full: true }, 'turning the link off frees no seat');
+  assert.deepEqual(await asked('GET'), { share: null, full: true }, 'and the owner still reads that it is full');
+  assert.equal((await asked('POST')).full, true, 'a new link does not make more room');
+});
+
 test('the joiner’s own 50 lists: refused with a clear message, and no seat is taken', { skip }, async () => {
   const a = await user();
   const b = await user();
@@ -557,6 +572,67 @@ test('the shared pages, real SQL: owner, earlier joiner (any link), deleted copy
 });
 
 // ── races ──────────────────────────────────────────────────────────────────
+
+test('an earlier joiner is told how many songs their copy does not have, of every kind, and nothing when it has them all', { skip }, async () => {
+  const a = await user();
+  const b = await user();
+  const gone = await job(a, { title: 'my take' });
+  const s = await set(a, 'Friday gig', [await job(a, { url: yt(), title: 'Wonderwall' }), gone, await job(a, { title: 'Demo tune', demo: true })]);
+  const token = await turnOn(a, s.id);
+  const copy = (await joinAs(b, token)).body.set.id;
+  const mine = async () => (await m.joinServer.getSharedViewer(b.user_id, token)).mine;
+  assert.deepEqual(await mine(), { id: copy, own: false }, 'just joined: nothing is missing');
+  await pool.query('DELETE FROM jobs WHERE id = $1', [gone]);
+  assert.deepEqual(await mine(), { id: copy, own: false }, 'an upload whose audio is gone is still in the copy, by its title');
+  as(a);
+  for (const j of [await job(a, { url: yt(), title: 'Wonderwall' }), await job(a, { title: 'Blackbird' }), await job(a, { title: 'Demo two', demo: true })]) {
+    assert.equal((await m.songs.POST(req({ job_id: j }), ctx({ id: s.id }))).status < 300, true);
+  }
+  assert.deepEqual(await mine(), { id: copy, own: false, missing: 3 });
+  as(b);
+  const html = renderToStaticMarkup(await m.setPage.default({ params: Promise.resolve({ token }) }));
+  assert.ok(html.includes('This set has 3 songs we can’t find in your copy.'), 'and the page says it');
+  assert.deepEqual((await m.joinServer.getSharedViewer(a.user_id, token)).mine, { id: s.id, own: true }, 'never for the owner');
+});
+
+test('a song the copy has in another form is never counted as missing', { skip }, async () => {
+  const a = await user();
+  const b = await user();
+  const mine = async (token) => (await m.joinServer.getSharedViewer(b.user_id, token)).mine;
+  const addTo = async (u, id, j) => { as(u); assert.ok((await m.songs.POST(req({ job_id: j }), ctx({ id }))).status < 300); };
+  const share = async (name, jobs) => {
+    const s = await set(a, name, jobs);
+    const token = await turnOn(a, s.id);
+    return { s, token, join: async () => (await joinAs(b, token)).body.set.id };
+  };
+
+  // The owner's row saved no title (added while processing), the copy kept the late one, then the audio goes.
+  const late = await job(a, { title: 'Blackbird' });
+  const lateDemo = await job(a, { title: 'Late demo', demo: true });
+  const one = await share('Late title', [late, lateDemo]);
+  await pool.query('UPDATE set_list_songs SET title = NULL WHERE set_list_id = $1', [one.s.id]);
+  const oneCopy = await one.join();
+  await pool.query('DELETE FROM jobs WHERE id = ANY($1::uuid[])', [[late, lateDemo]]);
+  assert.deepEqual(await mine(one.token), { id: oneCopy, own: false }, 'no link, job or title left to go by');
+
+  // A demo song that was not there when they joined, and one that goes away afterwards.
+  const demos = [await job(a, { title: 'Demo gone', demo: true }), await job(a, { title: 'Demo going', demo: true })];
+  const two = await share('Demos', demos);
+  await pool.query("UPDATE jobs SET status = 'failed' WHERE id = $1", [demos[0]]);
+  const twoCopy = await two.join();
+  assert.deepEqual(await mine(two.token), { id: twoCopy, own: false });
+  await pool.query('DELETE FROM jobs WHERE id = $1', [demos[1]]);
+  assert.deepEqual(await mine(two.token), { id: twoCopy, own: false });
+
+  // What NO_LINK_MSG asks for: their own upload, under its file's name, and the old row taken out.
+  const three = await share('Own upload', [await job(a, { title: 'Blackbird (band mix)' }), await job(a, { url: yt(), title: 'Creep' })]);
+  const threeCopy = await three.join();
+  await addTo(b, threeCopy, await job(b, { title: 'blackbird.mp3' }));
+  await pool.query("DELETE FROM set_list_songs WHERE set_list_id = $1 AND title = 'Blackbird (band mix)'", [threeCopy]);
+  assert.deepEqual(await mine(three.token), { id: threeCopy, own: false });
+  await addTo(a, three.s.id, await job(a, { url: yt(), title: 'New link song' }));
+  assert.deepEqual(await mine(three.token), { id: threeCopy, own: false, missing: 1 }, 'a new link song still counts');
+});
 
 test('RACE: two people join at once when 5 are in: one gets the last seat', { skip }, async () => {
   const a = await user();
@@ -769,6 +845,22 @@ test('the owner turns the link off, takes the song out or deletes the set: the c
   assert.deepEqual([(await x.chart())[0], (await x.chart())[1].available], [true, true]);
   assert.equal((await one('SELECT count(*)::int AS n FROM set_list_share_members WHERE user_id = $1', [x.b.user_id])).n, 0);
   assert.equal((await detail(x.b, x.id)).from_share, true, 'still a bandmate’s set');
+});
+
+test('an uploaded song whose chords went away: the member’s own upload goes in at the end as a second song, as the page says', { skip }, async () => {
+  const a = await user();
+  const b = await user();
+  const theirs = await job(a, { title: 'Blackbird' });
+  const s = await set(a, 'Expired', [theirs, await job(a, { url: yt(), title: 'Creep' })]);
+  const id = (await joinAs(b, await turnOn(a, s.id))).body.set.id;
+  await pool.query('DELETE FROM jobs WHERE id = $1', [theirs]);
+  const mine = await job(b, { title: 'Blackbird' });
+  as(b);
+  assert.ok((await m.songs.POST(req({ job_id: mine }), ctx({ id }))).status < 300);
+  assert.deepEqual((await detail(b, id)).items.map((it) => [it.title, it.state, it.chart]), [
+    ['Blackbird', 'unavailable', undefined], ['Creep', 'expired', true], ['Blackbird', 'ready', undefined],
+  ]);
+  assert.match(NO_LINK_MSG, /upload the song yourself and add it to this set\. It goes in as a new song at the end/);
 });
 
 test('a deleted member account keeps no copy and no membership; the owner’s set is untouched', { skip }, async () => {

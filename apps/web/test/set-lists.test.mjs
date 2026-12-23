@@ -22,7 +22,10 @@ import {
   isSetId,
   itemStateLabel,
   moveItem,
+  nextAfter,
+  nextHref,
   nextInSet,
+  readSongParam,
   playHref,
   skippedNotice,
 } from '../src/lib/set-lists.ts';
@@ -111,6 +114,20 @@ test('next song: never runs past the end, never wraps to the top', () => {
   const r = nextInSet(tail, 'j1');
   assert.equal(r.next, null);
   assert.equal(r.skipped, 1);
+});
+
+test('next song: a song with a chart and no audio is next too, and opens its own address in the set', () => {
+  const chart = (i, state) => ({ ...it(i, state), chart: true });
+  const items = [it(0, 'ready'), it(1, 'expired'), chart(2, 'expired'), chart(3, 'unavailable'), it(4, 'ready')];
+  const r = nextInSet(items, 'j0');
+  assert.deepEqual([r.next?.item_id, r.skipped], ['i2', 1], 'neither audio nor chart: skipped');
+  assert.equal(nextHref(r.next, 'demo'), '/sets/demo?song=i2');
+  assert.equal(nextAfter(items, 2).next?.item_id, 'i3', 'one chart to the next');
+  assert.equal(nextHref(nextAfter(items, 3).next, 'demo'), '/jobs/j4?set=demo', 'and on to a song that plays');
+  assert.equal(nextAfter(items, 4).next, null);
+  assert.equal(readSongParam('?song=i2'), 'i2');
+  assert.equal(readSongParam('?song='), null);
+  assert.equal(readSongParam(''), null);
 });
 
 test('next song: a song that is not in the list has no next (index -1)', () => {

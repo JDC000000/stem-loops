@@ -391,8 +391,12 @@
   /* The stage takes the remainder (basis 0). Its own minimum is its content's:
      the notice bar (when there is one) plus the chord area's floor below, so a
      notice never pushes the chords under the section strip — the screen scrolls
-     instead (WCAG 1.4.10, .root; review R2/R3 on #288). */
-  flex: 1 1 0;
+     instead (WCAG 1.4.10, .root; review R2/R3 on #288).
+     The basis stands on its own line, here and twice below: Next's CSS step turns
+     `flex: 1 1 0` into `flex: 1 1` (basis 0%), which in this column means "as tall as
+     the content", and on a laptop that pushed Play off the screen. */
+  flex: 1 1;
+  flex-basis: 0;
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
@@ -418,7 +422,8 @@
      row and the current bar line (ChordPhone.helpers stageChromePx(28) + one
      62px line = 198px, floored at 200px). The chord view sizes itself to this box's measured height: it picks
      the Now step, drops the NEXT line and grows the bars to fit, never past it. */
-  flex: 1 1 0;
+  flex: 1 1;
+  flex-basis: 0;
   min-height: 200px;
   display: flex;
   flex-direction: column;
@@ -534,7 +539,7 @@
   min-height: 0;
 }
 .asideTitle { margin: 0; font-size: 18px; }
-.asideMixer { flex: 1 1 0; min-height: 0; overflow-y: auto; }
+.asideMixer { flex: 1 1; flex-basis: 0; min-height: 0; overflow-y: auto; }
 .asideButton {
   min-height: var(--touch-min, 44px);
   border-radius: 22px;
@@ -637,18 +642,26 @@
   /* 27C PR-2: the same hierarchy as the phone: the title first and largest, then the
      one quiet meta line beside it. */
   .title { flex: 0 1 auto; min-width: 0; font-size: var(--text-2xl); font-weight: var(--weight-bold); }
-  .sub { flex: 0 1 auto; margin-top: 0; font-size: var(--text-md); }
+  /* BPM and key are never cut: an artist or the capo badge goes to a second line first
+     (250px holds the widest BPM and key), then the title is shortened. */
+  .sub { flex: 0 0 auto; margin-top: 0; font-size: var(--text-md); }
+  .sub:has(.artist),
+  .subWrap { flex-shrink: 100; min-width: 250px; }
   .stage { padding: 28px 40px 20px; gap: 20px; }
   .main { padding-bottom: 12px; }
   /* Over the chord stage only, clear of the right column (presets, mixer): review R2 of #1007. */
   .signUp { top: 80px; left: 40px; right: auto; margin: 0; width: min(520px, calc(60% - 56px)); }
   .main > fieldset,
   .main > [data-testid='transport'] { padding-left: 40px; padding-right: 40px; }
+  /* Where the screen still has to scroll (a notice in a very short window), Play stays on it
+     and a control reached with Tab stops above it. */
+  .root { scroll-padding-bottom: 170px; }
+  .main > [data-testid='transport'] { position: sticky; bottom: 0; z-index: 4; background: var(--bg-page); }
 }
 
-/* Short desktop windows (1024x500 to ~1366x620): the same two columns with
-   compact chrome, so the floor still fits without a scroll (review R5). */
-@media (min-width: 1024px) and (min-height: 500px) and (max-height: 620px) {
+/* Laptop windows (a 1366x768 laptop leaves about 620 to 660px): the same two columns with
+   compact chrome, so the gaps give way before the big chord and the next line of chords do. */
+@media (min-width: 1024px) and (min-height: 500px) and (max-height: 760px) {
   .head { height: 56px; }
   .stage { padding: 6px 40px 6px; gap: 8px; }
   /* QA-06: room under the chords for the strip's first-run hint / "+N more" cue. */

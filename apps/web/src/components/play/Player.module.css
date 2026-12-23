@@ -293,7 +293,8 @@
   gap: 6px;
 }
 .stepper .segment { padding: 0; }
-.segment:disabled { opacity: 0.4; cursor: default; }
+.segment:disabled,
+.segment[aria-disabled='true'] { opacity: 0.4; cursor: default; }
 .stepperValue {
   text-align: center;
   font-size: 15px;

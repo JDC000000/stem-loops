@@ -127,10 +127,10 @@
   position: absolute;
   right: 0;
   top: -18px;
-  padding: 2px 8px;
+  padding: 1px 8px;
   border-radius: 10px;
   font-size: 12px;
-  line-height: 16px;
+  line-height: 14px;
   color: var(--text-primary);
   background: var(--bg-selected);
   border: 1px solid var(--border-control);
@@ -144,10 +144,10 @@
   left: 0;
   top: -18px;
   max-width: calc(100% - 96px);
-  padding: 2px 8px;
+  padding: 1px 8px;
   border-radius: 10px;
   font-size: 12px;
-  line-height: 16px;
+  line-height: 14px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;

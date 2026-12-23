@@ -1130,7 +1130,7 @@ test('F-8 / N5 phone chords @ 667x320: a resize makes the next render re-follow 
 //     >= 20px, 4 neutral segments), and the beat dots hidden beside it;
 //   * no empty band of 100px or more between the countdown and the bars
 //     unless Now is already at its largest step;
-//   * no button in the chord track.
+//   * no button in the chord track except a chord that opens its shape (A5).
 const DEMO_SLUGS = ['lucky-ticket', 'im-asking-you', 'offline'];
 function stageGeometry() {
   const q = (s) => document.querySelector(s);
@@ -1148,7 +1148,7 @@ function stageGeometry() {
     areaW: area ? area.getBoundingClientRect().width : 0,
     nextPx: nn ? parseFloat(nn.style.fontSize) : null,
     growPx: nn ? Number(nn.dataset.growPx) : null,
-    buttons: document.querySelectorAll('[data-testid="player-harmony-track"] button').length,
+    buttons: document.querySelectorAll('[data-testid="player-harmony-track"] button:not([data-shape-tap])').length,
   };
 }
 for (const mode of ['simple', 'detailed']) for (const vp of [[390, 844], [360, 800]]) for (const slug of DEMO_SLUGS) {
@@ -1189,7 +1189,7 @@ for (const mode of ['simple', 'detailed']) for (const vp of [[390, 844], [360, 8
           if (wBig <= g.areaW && g.band >= cost + 10)
             f.push(`empty band ${g.band.toFixed(0)}px with Now at ${m.now.fontPx}px; ${step}px (${beside ? 'beside Next' : 'Next below'}) needs ${cost.toFixed(0)}px @ ${ctxs}`);
         }
-        if (g.buttons) f.push(`${g.buttons} button(s) in the chord track @ ${ctxs}`);
+        if (g.buttons) f.push(`${g.buttons} button(s) that are not a chord shape in the chord track @ ${ctxs}`);
         if (m.next) {
           nexts++;
           if (g.nextPx >= 44) next44++;

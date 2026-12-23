@@ -3,7 +3,7 @@
 //   • the page (lib/practice-queue.ts) drops anything off it before it is queued, and
 //   • POST /api/events refuses a batch with anything off it (400), so a caller that skips
 //     the page code still cannot store an id, a URL, a song or a file name.
-// The database repeats the names (CHECK in migration 046) and the prop length (≤ 16).
+// The database repeats the names (CHECK: migration 046, widened by 054) and the prop length (≤ 16).
 //
 // Each event carries at most ONE prop, a short word from a fixed set, or none (null).
 // Pure and import-free: the route tests load it as-is (data-URL transpile).
@@ -13,6 +13,11 @@ export const PRACTICE_EVENT_PROPS = {
   play_start: ['yes', 'no'],
   /** One completed minute of audio actually played (engine clock). demo song or not. */
   play_minutes: ['yes', 'no'],
+  /**
+   * How far into a song someone played: one event per step, once per opened song. The step is the
+   * seconds of audio actually played (engine clock), after "demo" for a demo song or "own" for any other.
+   */
+  play_reach: ['demo1', 'demo10', 'demo20', 'demo30', 'demo45', 'demo60', 'own1', 'own10', 'own20', 'own30', 'own45', 'own60'],
   /** A loop was set and left on. No prop. */
   loop_set: null,
   /** The speed settled at one of the three offered rates, in percent. */

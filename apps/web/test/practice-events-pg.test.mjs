@@ -18,6 +18,8 @@ import { buildModuleGraph } from './helpers/module-graph.mjs';
 
 const WEB = join(dirname(fileURLToPath(import.meta.url)), '..');
 const MIGRATION = readFileSync(join(WEB, '..', 'worker', 'migrations', '046_v3_practice_events.sql'), 'utf8');
+const M054 = readFileSync(join(WEB, '..', 'worker', 'migrations', '054_v3_practice_events_play_reach.sql'), 'utf8');
+const DOWN054 = readFileSync(join(WEB, '..', 'worker', 'migrations', 'down', '054_v3_practice_events_play_reach_down.sql'), 'utf8');
 const require = createRequire(join(WEB, 'package.json'));
 
 const DB_URL = process.env.DATABASE_URL;
@@ -221,7 +223,7 @@ test('DB: re-applying 046 over drift restores it: Supabase-style ALL grants to a
   assert.equal(q.rows[0].g, true);
 });
 
-test('DB: columns, CHECKs (7 names, prop <= 16), user_id FK ON DELETE SET NULL', { skip }, async () => {
+test('DB: columns, CHECKs (closed names, prop <= 16), user_id FK ON DELETE SET NULL', { skip }, async () => {
   const cols = (await pool.query(`SELECT column_name, data_type, is_nullable, column_default FROM information_schema.columns
      WHERE table_schema = 'public' AND table_name = 'practice_events' ORDER BY ordinal_position`)).rows;
   assert.deepEqual(cols.map((c) => [c.column_name, c.data_type, c.is_nullable]), [
@@ -235,6 +237,65 @@ test('DB: columns, CHECKs (7 names, prop <= 16), user_id FK ON DELETE SET NULL',
   await assert.rejects(pool.query(`INSERT INTO public.practice_events (anon_hash, name) VALUES ('pg-test', 'signup')`), { code: '23514' });
   await assert.rejects(pool.query(`INSERT INTO public.practice_events (anon_hash, name, prop) VALUES ('pg-test', 'part_mute', $1)`, ['x'.repeat(17)]), { code: '23514' });
   await pool.query(`INSERT INTO public.practice_events (anon_hash, name, prop) VALUES ('pg-test', 'part_mute', $1)`, ['x'.repeat(16)]);
+});
+
+test('DB: 054 from the 046 CHECK: play_reach is accepted, every old name still is, nothing else is; a second run changes nothing; down goes back', { skip }, async () => {
+  const c = await pool.connect();
+  const NAMES = ['play_start', 'play_minutes', 'loop_set', 'speed_change', 'part_mute', 'chords_view', 'set_list_add'];
+  const def = async () => (await c.query(`SELECT oid::text, pg_get_constraintdef(oid) AS d FROM pg_constraint WHERE conrelid = 'public.practice_events'::regclass AND conname = 'practice_events_name_check'`)).rows;
+  const accepts = async (name) => {
+    await c.query('SAVEPOINT s');
+    try {
+      await c.query(`INSERT INTO public.practice_events (anon_hash, name) VALUES ('pg-test-054', $1)`, [name]);
+      return true;
+    } catch (e) {
+      assert.equal(e.code, '23514');
+      return false;
+    } finally {
+      await c.query('ROLLBACK TO SAVEPOINT s');
+    }
+  };
+  try {
+    await c.query('BEGIN'); // rolled back at the end: the shared table keeps its CHECK
+    await c.query('CREATE TABLE IF NOT EXISTS public._migrations (filename text PRIMARY KEY)');
+    await c.query(DOWN054);
+    assert.equal(await accepts('play_reach'), false, '046 alone refuses it');
+    await c.query(`INSERT INTO public.practice_events (anon_hash, name) SELECT 'pg-test-054', n FROM unnest($1::text[]) n`, [NAMES]);
+    await c.query(M054);
+    const first = await def();
+    assert.equal(first.length, 1);
+    for (const n of [...NAMES, 'play_reach']) assert.equal(await accepts(n), true, n);
+    for (const n of ['play_reached', 'signup', '']) assert.equal(await accepts(n), false, n);
+    await c.query(M054);
+    assert.deepEqual(await def(), first, 'the second run left the same constraint (same oid)');
+    await c.query(`INSERT INTO public.practice_events (anon_hash, name, prop) VALUES ('pg-test-054', 'play_reach', 'own10')`);
+    await c.query(`INSERT INTO public._migrations (filename) VALUES ('054_v3_practice_events_play_reach.sql') ON CONFLICT DO NOTHING`);
+    await c.query(DOWN054);
+    assert.equal(await accepts('play_reach'), false);
+    assert.equal((await c.query(`SELECT 1 FROM public._migrations WHERE filename LIKE '054%'`)).rowCount, 0, 'down removes the ledger row, or 054 could not be applied again');
+    const left = (await c.query(`SELECT name FROM public.practice_events WHERE anon_hash = 'pg-test-054' ORDER BY id`)).rows.map((r) => r.name);
+    assert.deepEqual(left, NAMES, 'down takes only the play_reach rows');
+  } finally {
+    await c.query('ROLLBACK').catch(() => {});
+    c.release();
+  }
+});
+
+test('route: a play_reach batch is stored (054 applied), and the query in 054 runs as written and can leave an account out', { skip }, async () => {
+  RL._resetEventsWindows();
+  const u = await user();
+  globalThis.__peUser = u;
+  const reach = (...p) => req({ events: p.map((prop) => ({ name: 'play_reach', prop })) }, IPS[0]);
+  assert.equal((await route.POST(reach('own1', 'own10'))).status, 204);
+  assert.equal((await route.POST(reach('demo1'))).status, 204);
+  globalThis.__peUser = null;
+  const sql = M054.match(/^(--   SELECT [\s\S]*?;)$/m)[1].replace(/^--/gm, '');
+  const at = async (q) => Object.fromEntries((await pool.query(q)).rows.map((r) => [r.seconds, [r.plays_demo, r.plays_own, r.visitors].map(Number)]));
+  const all = await at(sql); // exactly as the file has it
+  const without = await at(sql.replace('ARRAY[]', `ARRAY['${u.user_id}']`));
+  const mine = (s) => all[s].map((n, i) => n - (without[s]?.[i] ?? 0));
+  assert.deepEqual(mine(1), [1, 1, 1]);
+  assert.deepEqual(mine(10), [0, 1, 1]);
 });
 
 test('DB: RLS on; no client policy; anon and authenticated can neither SELECT nor INSERT (directly, as those roles)', { skip }, async () => {

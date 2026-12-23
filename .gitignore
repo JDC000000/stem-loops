@@ -36,10 +36,12 @@ dist/
 # and then negate the subpaths we DO want committed:
 #   - .claude/agents/     behavioural role definitions (see docs/agent-registry.md)
 #   - .claude/hooks.json  PostToolUse hook wiring (see docs/ops/langfuse-tracing.md)
+#   - .claude/skills/     procedures moved out of AGENTS.md (AMD step 2)
 .claude/*
 !.claude/agents/
 !.claude/hooks.json
 !.claude/settings.json
+!.claude/skills/
 
 # Audio files (fixtures/ are committed; loose audio is not)
 *.wav

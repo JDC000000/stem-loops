@@ -274,7 +274,9 @@ def _job(
     *,
     url: str | None = None,
     status: str = "done",
-    age_h: float = 25,
+    # Past the 24 h AND the signed-in Free 7 days (cutover 2026-12-24), so an owned job is
+    # swept on any date.
+    age_h: float = 7 * 24 + 1,
     title: str | None = "Song",
     bpm: float | None = 120.0,
     key: str | None = "A minor",
@@ -415,9 +417,9 @@ def test_ac3_no_entry_for_demo_anonymous_failed_deleted_or_tombstoned(conn):
 def test_ac7_one_entry_per_url_when_the_same_song_is_swept_twice(conn):
     u = _user(conn, "twice")
     url = "https://www.youtube.com/watch?v=twice000001"
-    _job(conn, u, url=url, age_h=50, title="Old title", bpm=None)
+    _job(conn, u, url=url, age_h=7 * 24 + 50, title="Old title", bpm=None)
     _sweep()
-    _job(conn, u, url=url, age_h=26, title="New title", bpm=99.0)
+    _job(conn, u, url=url, age_h=7 * 24 + 26, title="New title", bpm=99.0)
     _sweep()
     rows = _entries(conn, u)
     assert len(rows) == 1 and rows[0][3] == "New title" and rows[0][5] == 99.0

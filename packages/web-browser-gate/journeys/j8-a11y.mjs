@@ -128,12 +128,13 @@ export default async function run() {
     j.step('upload submitted with the keyboard (Enter on the CTA)', 'pass', page.url());
     await page.locator('[data-testid="player"][data-phase="ready"]').waitFor({ timeout: 240_000 });
     await page.locator('[data-testid="playhead-now-name"]').first().waitFor({ timeout: 30_000 }).catch(() => {});
-    const pstops = await tabWalk(page, 40);
+    // 48: the start card (StartCard.tsx) adds up to 7 stops before the chords.
+    const pstops = await tabWalk(page, 48);
     const pnames = pstops.map((s) => s.name);
-    j.step('player: tab order (first 40 stops)', 'info', pnames.join(' → '));
+    j.step('player: tab order (first 48 stops)', 'info', pnames.join(' → '));
     // Slice 1a (design v1.4 P1.1): the screen reads top to bottom — the chord
-    // stage, then the transport, then (desktop) the mixer column.
-    const ip = pnames.findIndex((n) => /^(Play|Pause)/.test(n));
+    // stage, then the transport (named exactly "Play"; the start card has "Play the whole song"), then (desktop) the mixer column.
+    const ip = pnames.findIndex((n) => /^(Play|Pause)$/.test(n));
     const im = pnames.findIndex((n) => /^Mute /.test(n));
     const ic = pnames.findIndex((n) => / — edit$/.test(n));
     j.check('player: chords → transport → mixer in reading order', ip >= 0 && ip < im && (ic < 0 || ic < ip), `chords@${ic} play@${ip} mute@${im}`);

@@ -32,6 +32,11 @@ BEFORE separation with a non-our-fault code (corrupt / unreadable / invalid file
 Studio uploads all record. A user-fault failure AFTER separation (a paid call was made) is not
 given back on any plan.
 
+LINK GIVE-BACK (Jon, 2026-12-22, plan item 8 "A failed link costs nothing"). A link that finally
+fails with a ``LINK_GIVEBACK_CODES`` code gives back the song it spent and adds one free upload,
+at most ``LINK_GIVEBACK_MONTHLY_CAP`` times a calendar month (UTC) per account. See the block
+above ``_LINK_GIVEBACK_LOCK_SQL``.
+
 This module deliberately imports nothing heavy (no audio stack), so the reaper can use it.
 """
 
@@ -49,8 +54,9 @@ from .logger import log_structured
 # upload jobs only: migrations 013 and 039), so REFUND_SQL's join on credit_consumption never
 # matches one. What a failed link job DOES use -- a unit of the monthly allowance and, on the
 # trial path, a trial song -- is given back by restore_allowance_if_owed (QA-64), keyed on this
-# same tuple. DOWNLOAD_BLOCKED / DOWNLOAD_TIMEOUT / DOWNLOAD_PRIVATE / ... are NOT here: the
-# repo classes them as the video's or the user's, so neither a credit nor a song comes back.
+# same tuple. DOWNLOAD_PRIVATE / DOWNLOAD_AGE_RESTRICTED / ... are NOT here: the repo classes them
+# as the video's or the user's, so neither a credit nor a song comes back. DOWNLOAD_BLOCKED /
+# DOWNLOAD_TIMEOUT are not here either: they have their own capped rule, LINK_GIVEBACK_CODES.
 # Q-B (Jon 2026-11-21): a final DOWNLOAD_BLOCKED raised while the fetch canary reports our
 # path failing (fresh result) is reclassified AT THE SOURCE to FETCH_PROXY_FAILED
 # (downloader._attribute_block_to_outage), so the stored code is ours and this tuple is unchanged.
@@ -118,6 +124,8 @@ RETURNING id
 # apps/web/test/allowance-restore.test.mjs).
 ALLOWANCE_RETURNED_SENTENCE = "This didn't count toward your monthly songs."
 TRIAL_RETURNED_SENTENCE = "This didn't use one of your trial songs."
+# Follows one of the two above when the link give-back also added an upload the account can use.
+UPLOAD_ADDED_SENTENCE = "We added a free upload to your account."
 
 # J-5 (Jon, 2026-12-11, LEDGER-27B row 67): allowance parity with REFUND_SQL's second arm, for
 # ALL plans (Free, Pro and Studio alike; no plan gating). A failed UPLOAD that made no paid
@@ -163,6 +171,80 @@ UPDATE jobs
  WHERE id = %s
 """
 
+# LINK GIVE-BACK. All of it runs in restore_allowance_if_owed's savepoint, so the song, the
+# upload, the count and the sentence land together or not at all.
+#   * Exactly once: it happens only when restore_job_allowance() claimed the job's debit row in
+#     this savepoint, and the upload is a credit_adjustments row whose event id is the job id
+#     (UNIQUE (provider, provider_event_id)).
+#   * The cap: one usage_events row per give-back, counted under a per-user advisory lock.
+#     usage_events is append-only and outlives the job (job_id is ON DELETE SET NULL), so the
+#     24 h retention sweep cannot lower the count, and it also counts give-backs with no upload.
+#   * Over the cap the debit row is claimed with nothing given back, so no later sweep (next
+#     month, say) can still pay it, and "Try again" on that song is free, as it was before.
+#   * The upload goes to Free accounts only (Pro / Studio uploads need no credit), and only
+#     once per account and link, for a retry or a new paste. The usage_events row remembers that,
+#     as a hash, because a Free job is deleted after 24 h and the link with it.
+LINK_GIVEBACK_CODES = ("DOWNLOAD_BLOCKED", "DOWNLOAD_TIMEOUT")
+LINK_GIVEBACK_MONTHLY_CAP = 3
+LINK_GIVEBACK_PROVIDER = "worker_link_failed"
+LINK_GIVEBACK_KIND = "link_giveback"
+
+# A row = this job is a link give-back candidate, and this transaction holds its owner's lock.
+# The count below is a separate statement so it sees what the previous holder committed.
+_LINK_GIVEBACK_LOCK_SQL = """
+SELECT j.user_id, pg_advisory_xact_lock(hashtext('link_giveback:' || j.user_id::text))
+  FROM jobs j
+ WHERE j.id = %(job_id)s
+   AND j.status = 'failed'
+   AND j.input_kind = 'youtube'
+   AND NOT j.is_demo
+   AND j.user_id IS NOT NULL
+   AND j.error_code = ANY(%(codes)s)
+"""
+
+_LINK_GIVEBACK_COUNT_SQL = """
+SELECT count(*) FROM usage_events
+ WHERE user_id = %(user_id)s
+   AND kind = %(kind)s
+   AND created_at >= date_trunc('month', now(), 'UTC')
+"""
+
+_LINK_GIVEBACK_CLOSE_SQL = """
+UPDATE job_allowance_debits
+   SET restored_at = now(), allowance_restored = false, trial_restored = false
+ WHERE job_id = %(job_id)s AND restored_at IS NULL
+"""
+
+_LINK_GIVEBACK_UPLOAD_SQL = """
+INSERT INTO credit_adjustments (user_id, credits_delta, reason, provider, provider_event_id)
+SELECT j.user_id, 1, 'adjustment', %(provider)s, j.id::text
+  FROM jobs j
+  JOIN entitlements e ON e.user_id = j.user_id AND e.plan_code = 'free'
+ WHERE j.id = %(job_id)s
+   AND NOT EXISTS (
+         SELECT 1 FROM usage_events u
+          WHERE u.user_id = j.user_id
+            AND u.kind = %(kind)s
+            AND u.detail->>'upload' = 'true'
+            AND u.detail->>'link' = md5(j.user_id::text || j.youtube_url))
+ON CONFLICT (provider, provider_event_id) DO NOTHING
+RETURNING user_id
+"""
+
+_LINK_GIVEBACK_RECORD_SQL = """
+INSERT INTO usage_events (user_id, kind, job_id, detail)
+SELECT j.user_id, %(kind)s, j.id,
+       jsonb_build_object('upload', %(upload)s::boolean,
+                          'link', CASE WHEN %(upload)s::boolean
+                                       THEN md5(j.user_id::text || j.youtube_url) END)
+  FROM jobs j
+ WHERE j.id = %(job_id)s
+"""
+
+# The balance is clamped at 0 (migration 022): after a refund clawback the new upload can go to
+# the shortfall, and then "We added a free upload" would not be true.
+_HAS_CREDIT_SQL = "SELECT credits_remaining > 0 FROM v_credit_balance WHERE user_id = %s"
+
 # One warning per process while migration 042 is not applied (see restore_allowance_if_owed).
 _restore_unmigrated_warned = False
 
@@ -190,11 +272,25 @@ async def refund_if_owed(conn: psycopg.AsyncConnection, job_id: str) -> bool:
     return refunded
 
 
+async def _add_link_upload(conn: psycopg.AsyncConnection, job_id: str, user_id: object) -> bool:
+    """Count one link give-back and add its free upload if this song is due one. True only when
+    the account now has an upload to use (so the sentence is true)."""
+    ids = {"job_id": job_id, "kind": LINK_GIVEBACK_KIND}
+    cur = await conn.execute(_LINK_GIVEBACK_UPLOAD_SQL, {**ids, "provider": LINK_GIVEBACK_PROVIDER})
+    added = await cur.fetchone() is not None
+    await conn.execute(_LINK_GIVEBACK_RECORD_SQL, {**ids, "upload": added})
+    if not added:
+        return False
+    row = await (await conn.execute(_HAS_CREDIT_SQL, (user_id,))).fetchone()
+    return bool(row and row[0])
+
+
 async def restore_allowance_if_owed(conn: psycopg.AsyncConnection, job_id: str) -> str | None:
     """Give back, once, the allowance unit / trial song a failed job spent, if the job's
     STORED error_code is ours, or it is an upload rejected before separation (J-5,
-    ``PRE_SEPARATION_UPLOAD_SQL``) (migration 042 restore_job_allowance; the caller commits). Also
-    appends the matching sentence to the stored error_message_user, in the same savepoint, so
+    ``PRE_SEPARATION_UPLOAD_SQL``), or it is a blocked / timed-out link under the monthly cap,
+    which also adds a free upload (LINK GIVE-BACK above). Uses migration 042's
+    restore_job_allowance; the caller commits. Also appends the matching sentence to the stored error_message_user, in the same savepoint, so
     the message says so exactly when it happened.
 
     Returns "trial" or "allowance" for what THIS call gave back, else None (nothing owed, a
@@ -208,12 +304,29 @@ async def restore_allowance_if_owed(conn: psycopg.AsyncConnection, job_id: str) 
     global _restore_unmigrated_warned
     try:
         async with conn.transaction():
+            codes = list(OUR_FAULT_CODES)
+            link = await (
+                await conn.execute(
+                    _LINK_GIVEBACK_LOCK_SQL,
+                    {"job_id": job_id, "codes": list(LINK_GIVEBACK_CODES)},
+                )
+            ).fetchone()
+            if link is not None:
+                used = await (
+                    await conn.execute(
+                        _LINK_GIVEBACK_COUNT_SQL, {"user_id": link[0], "kind": LINK_GIVEBACK_KIND}
+                    )
+                ).fetchone()
+                if used[0] >= LINK_GIVEBACK_MONTHLY_CAP:
+                    await conn.execute(_LINK_GIVEBACK_CLOSE_SQL, {"job_id": job_id})
+                    return None
+                codes += LINK_GIVEBACK_CODES
             row = await (
                 await conn.execute(
                     RESTORE_SQL,
                     {
                         "job_id": job_id,
-                        "our_fault_codes": list(OUR_FAULT_CODES),
+                        "our_fault_codes": codes,
                         "never_refunded_codes": list(NEVER_REFUNDED_CODES),
                     },
                 )
@@ -225,6 +338,9 @@ async def restore_allowance_if_owed(conn: psycopg.AsyncConnection, job_id: str) 
                 return None
             restored = "trial" if trial_back else "allowance"
             sentence = TRIAL_RETURNED_SENTENCE if trial_back else ALLOWANCE_RETURNED_SENTENCE
+            upload_added = link is not None and await _add_link_upload(conn, job_id, link[0])
+            if upload_added:
+                sentence = f"{sentence} {UPLOAD_ADDED_SENTENCE}"
             await conn.execute(_NOTE_RESTORED_SQL, (sentence, job_id))
     except psycopg.errors.UndefinedFunction:
         if not _restore_unmigrated_warned:
@@ -237,6 +353,7 @@ async def restore_allowance_if_owed(conn: psycopg.AsyncConnection, job_id: str) 
         job_id=job_id,
         allowance=allowance_back,
         trial=trial_back,
+        upload=upload_added,
     )
     return restored
 

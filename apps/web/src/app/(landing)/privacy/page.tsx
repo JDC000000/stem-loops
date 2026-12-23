@@ -65,6 +65,14 @@ export default function PrivacyPage() {
                 hash, never in plain text, and we never see it. If you sign in with Google, Google tells us your email address
                 and basic profile; we never see your Google password.
               </li>
+              {/* 29B (migration 050): lib/signup-source.ts closed shape, kept in this browser's local storage
+                  (no cookie) and stored once on a new account. Pinned by test/signup-source.test.mjs. */}
+              <li>
+                <strong>Where you came from.</strong> When you create an account we note how you first found us: the
+                campaign tag or referral code on the link you followed, or the name of the website that sent you, or that
+                you came directly. Your browser keeps that note in its local storage until you sign in. Never the full
+                address of that page, and no cookie is used.
+              </li>
               <li>
                 <strong>A hashed IP address,</strong> used only to rate-limit. We store a keyed hash, not the IP itself.
               </li>
@@ -123,7 +131,9 @@ export default function PrivacyPage() {
                 <strong>Counters and diagnostics,</strong> kept without a time limit: that a song was started, that a payment
                 was attempted or refunded (with the payment provider’s reference numbers), that an account was deleted, and how
                 an attempt to fetch audio went. They hold no audio, no file names and no links — a YouTube fetch is
-                recorded against a one-way hash that identifies the video, never the address you pasted.
+                recorded against a one-way hash that identifies the video, never the address you pasted. When a failed link
+                adds a free upload to your account, we keep a one-way hash of your account and that link, so that one
+                link earns one upload.
               </li>
             </ul>
             <p>Deleting your account removes your account details and your chord corrections. It also removes your song library and your set lists.</p>

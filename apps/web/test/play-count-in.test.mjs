@@ -658,9 +658,15 @@ test('NOT on a loop wrap: the count only ever starts from a user action (source 
   // snapshot/position change to `counted`/`start`: assert that structurally.
   const src = read('src/components/play/PlayerScreen.tsx');
   const callers = [...src.matchAll(/\bcounted\(/g)].length;
-  assert.equal(callers, 4, 'tap + hold + ⟲ + Play: nothing else starts a count');
+  assert.equal(callers, 5, 'tap + hold + ⟲ + Play + the start card: nothing else starts a count');
   const effects = [...src.matchAll(/useEffect\(\(\) => \{[^]*?\}, \[[^\]]*\]\);/g)].map((m) => m[0]);
   for (const e of effects) assert.doesNotMatch(e, /counted\(|\.start\(/, 'no effect starts a count');
+  // One effect starts the song: the start card's tap that was waiting for the load. It does
+  // nothing without that tap, and it reads no position and no loop, so a wrap cannot reach it.
+  const starters = effects.filter((e) => /beginStart\(/.test(e));
+  assert.equal(starters.length, 1, 'only the waiting start-card tap starts from an effect');
+  assert.match(starters[0], /^useEffect\(\(\) => \{\s*if \(!pendingStart\) return;/);
+  assert.match(starters[0], /\}, \[pendingStart, phaseKind, playable, jobId\]\);$/);
   // Comments may mention the count-in (#383's engine comment does); code may not.
   const engineCode = read('src/lib/play/engine.ts').replace(/\/\*[^]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
   assert.doesNotMatch(engineCode, /count-in|countIn/i, 'the engine knows nothing of it');

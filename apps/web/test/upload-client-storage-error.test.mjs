@@ -23,6 +23,8 @@ const XML = '<?xml version="1.0" encoding="UTF-8"?><Error><Code>SignatureDoesNot
 
 let script = [];
 let puts = 0;
+let clock = 0;
+const PERMISSION = { jobId: 'j', key: 'j/_input.mp3', uploadUrl: 'https://acct.r2.cloudflarestorage.com/bucket/k?X-Amz-Signature=x', contentType: 'audio/mpeg' };
 class FakeXHR {
   constructor() { this.upload = {}; this.status = 0; this.statusText = ''; this.readyState = 0; this.responseText = ''; }
   open() {}
@@ -46,7 +48,9 @@ async function run(steps, delay) {
   const orig = console.error;
   console.error = (...a) => logged.push(a);
   try {
-    await putToR2('https://acct.r2.cloudflarestorage.com/bucket/k?X-Amz-Signature=x', { size: 1 }, 'audio/mpeg', () => {}, delay);
+    await putToR2(PERMISSION, async () => PERMISSION, { size: 1 }, {
+      onProgress() {}, onRetrying() {}, now: () => clock, delay: async (ms) => { clock += ms; delay?.(ms); },
+    });
     return { err: null, logged };
   } catch (e) {
     return { err: e, logged };
@@ -55,18 +59,19 @@ async function run(steps, delay) {
   }
 }
 
-for (const [status, statusText, body] of [
-  [403, 'Forbidden', XML],
-  [400, 'Bad Request', '<Error><Code>ExpiredRequest</Code></Error>'],
+for (const [status, statusText, body, tries] of [
+  // An expired permission: one try with a fresh one, then final.
+  [403, 'Forbidden', XML, 2],
+  [400, 'Bad Request', '<Error><Code>ExpiredRequest</Code></Error>', 2],
   // #682: 500/502/503/504 are retried first (test below); 501 is a definitive 5xx.
-  [501, 'Not Implemented', ''],
+  [501, 'Not Implemented', '', 1],
 ]) {
   test(`QW-3: HTTP ${status} from storage → the friendly line, no XML / status / host; raw body logged`, async () => {
-    const { err, logged } = await run([{ status, statusText, body }]);
+    const { err, logged } = await run([0, 1, 2].map(() => ({ status, statusText, body })));
     assert.ok(err instanceof Error);
     assert.equal(err.message, UPLOAD_STORAGE_REJECTED_MSG);
     assert.doesNotMatch(err.message, /<|HTTP|\d{3}|Storage rejected|cloudflarestorage|Code/);
-    assert.equal(puts, 1, 'a definitive storage answer is not retried');
+    assert.equal(puts, tries);
     const entry = logged.find((a) => a[0] === '[upload] storage rejected PUT');
     assert.ok(entry, 'the raw answer is still logged for diagnosis');
     assert.equal(entry[1].status, status);
@@ -74,17 +79,17 @@ for (const [status, statusText, body] of [
   });
 }
 
-test('QW-3 + #682: HTTP 500 three times → retried, then the same friendly line; each raw answer logged', async () => {
+test('QW-3 + #682: HTTP 500 every time → retried for the whole window, then the same friendly line; each raw answer logged', async () => {
   const delays = [];
-  const steps = [0, 1, 2].map(() => ({ status: 500, statusText: 'Internal Server Error', body: XML }));
-  const { err, logged } = await run(steps, async (ms) => { delays.push(ms); });
+  const steps = [1, 2, 3, 4, 5, 6, 7].map(() => ({ status: 500, statusText: 'Internal Server Error', body: XML }));
+  const { err, logged } = await run(steps, (ms) => delays.push(ms));
   assert.ok(err instanceof Error);
   assert.equal(err.message, UPLOAD_STORAGE_REJECTED_MSG);
   assert.doesNotMatch(err.message, /<|HTTP|\d{3}|Storage rejected|cloudflarestorage|Code|ad-blocker/);
-  assert.equal(puts, 3, 'a transient 5xx is retried up to 3 PUTs');
-  assert.deepEqual(delays, [1500, 3000]);
+  assert.equal(puts, 7);
+  assert.deepEqual(delays, [1500, 3000, 5000, 8000, 12000, 16000]);
   const entries = logged.filter((a) => a[0] === '[upload] storage rejected PUT');
-  assert.deepEqual(entries.map((a) => [a[1].attempt, a[1].status]), [[1, 500], [2, 500], [3, 500]]);
+  assert.deepEqual(entries.map((a) => [a[1].attempt, a[1].status]), [1, 2, 3, 4, 5, 6, 7].map((n) => [n, 500]));
   assert.equal(entries[2][1].body, XML.slice(0, 300));
 });
 
@@ -95,16 +100,10 @@ test('QW-3: the copy is one short sentence from error-copy.ts', () => {
   assert.doesNotMatch(src, /Storage rejected the upload/);
 });
 
-test('QW-3: a network error then a storage rejection → still the friendly line (retry path unchanged)', async () => {
-  const realSetTimeout = globalThis.setTimeout;
-  globalThis.setTimeout = (fn) => realSetTimeout(fn, 0); // skip the 1.5 s backoff
-  try {
-    const { err } = await run([{ kind: 'network' }, { status: 403, statusText: 'Forbidden', body: XML }]);
-    assert.equal(puts, 2);
-    assert.equal(err.message, UPLOAD_STORAGE_REJECTED_MSG);
-  } finally {
-    globalThis.setTimeout = realSetTimeout;
-  }
+test('QW-3: a network error then a storage rejection → still the friendly line', async () => {
+  const { err } = await run([{ kind: 'network' }, ...[0, 1].map(() => ({ status: 403, statusText: 'Forbidden', body: XML }))]);
+  assert.equal(puts, 3);
+  assert.equal(err.message, UPLOAD_STORAGE_REJECTED_MSG);
 });
 
 test('QW-3: a 2xx resolves (no error)', async () => {

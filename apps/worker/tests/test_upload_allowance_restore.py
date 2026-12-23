@@ -38,7 +38,12 @@ import pytest
 
 from worker import consumer, job_failure, pipeline, reaper
 from worker.errors import ALL_ERROR_CODES
-from worker.job_failure import ALLOWANCE_RETURNED_SENTENCE, NEVER_REFUNDED_CODES, OUR_FAULT_CODES
+from worker.job_failure import (
+    ALLOWANCE_RETURNED_SENTENCE,
+    LINK_GIVEBACK_CODES,
+    NEVER_REFUNDED_CODES,
+    OUR_FAULT_CODES,
+)
 
 DB = os.environ.get("DATABASE_URL")
 pytestmark = pytest.mark.skipif(not DB, reason="DATABASE_URL not set")
@@ -419,6 +424,8 @@ def test_699_sweep_restores_a_pre_separation_upload_and_skips_what_is_not_owed(c
                     reaper._ALLOWANCE_RETRY_SELECT,
                     {
                         "window": reaper.ALLOWANCE_RETRY_WINDOW,
+                        "link_giveback_codes": list(LINK_GIVEBACK_CODES),
+                        "link_giveback_window": reaper.LINK_GIVEBACK_RETRY_WINDOW,
                         "our_fault_codes": list(OUR_FAULT_CODES),
                         "never_refunded_codes": list(NEVER_REFUNDED_CODES),
                         "limit": 1000,

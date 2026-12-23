@@ -61,6 +61,7 @@ import psycopg
 import sentry_sdk
 
 from .job_failure import (
+    LINK_GIVEBACK_CODES,
     NEVER_REFUNDED_CODES,
     OUR_FAULT_CODES,
     PRE_SEPARATION_UPLOAD_SQL,
@@ -127,6 +128,12 @@ SELECT j.id
 # #905 (F-7). On the first sweep after the J-5 worker deploy this also gives back Free uploads
 # rejected before separation in the last ALLOWANCE_RETRY_WINDOW, in their own period only
 # (Pro / Studio uploads failed before #905 deployed have no debit row, so nothing for them).
+# LINK GIVE-BACK (job_failure): a blocked / timed-out link whose give-back errored in both of
+# fail_job's transactions is retried too, but only for LINK_GIVEBACK_RETRY_WINDOW. A link that
+# failed before the give-back shipped looks exactly the same (an unclaimed debit row), and the
+# short window is what keeps a deploy from paying a week of those. Over-cap failures are claimed
+# by restore_allowance_if_owed, so they never come back here.
+LINK_GIVEBACK_RETRY_WINDOW = "1 hour"
 ALLOWANCE_RETRY_WINDOW = "7 days"
 ALLOWANCE_RETRY_LIMIT = 50
 _ALLOWANCE_RETRY_SELECT = f"""
@@ -136,7 +143,10 @@ SELECT j.id
  WHERE j.status = 'failed'
    AND j.updated_at > now() - %(window)s::interval
    AND j.error_code IS NOT NULL
-   AND (j.error_code = ANY(%(our_fault_codes)s) OR {PRE_SEPARATION_UPLOAD_SQL})
+   AND (j.error_code = ANY(%(our_fault_codes)s) OR {PRE_SEPARATION_UPLOAD_SQL}
+        OR (j.input_kind = 'youtube' AND NOT j.is_demo
+            AND j.error_code = ANY(%(link_giveback_codes)s)
+            AND j.updated_at > now() - %(link_giveback_window)s::interval))
    AND d.restored_at IS NULL
    AND j.user_id = d.user_id
  ORDER BY j.id::text = ANY(%(reported)s), j.updated_at DESC, j.id
@@ -374,7 +384,8 @@ async def _retry_failed_refunds(conn: psycopg.AsyncConnection) -> tuple[int, int
 
 async def _retry_failed_restores(conn: psycopg.AsyncConnection) -> tuple[int, int]:
     """Re-run the allowance / trial-song restore for recently failed our-fault jobs (and, J-5,
-    allowance-funded uploads rejected before separation) whose job_allowance_debits row is not
+    allowance-funded uploads rejected before separation, and links that were blocked or timed out
+    in the last LINK_GIVEBACK_RETRY_WINDOW) whose job_allowance_debits row is not
     restored yet (#699). Each restore runs in its own savepoint
     (restore_allowance_if_owed), so one bad row never rolls back another. NEVER raises: an
     error is logged (``reaper_allowance_retry_error``) and sent to Sentry at most once per
@@ -386,6 +397,8 @@ async def _retry_failed_restores(conn: psycopg.AsyncConnection) -> tuple[int, in
                 _ALLOWANCE_RETRY_SELECT,
                 {
                     "window": ALLOWANCE_RETRY_WINDOW,
+                    "link_giveback_codes": list(LINK_GIVEBACK_CODES),
+                    "link_giveback_window": LINK_GIVEBACK_RETRY_WINDOW,
                     "our_fault_codes": list(OUR_FAULT_CODES),
                     "never_refunded_codes": list(NEVER_REFUNDED_CODES),
                     "limit": ALLOWANCE_RETRY_LIMIT,

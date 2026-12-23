@@ -364,6 +364,7 @@ const ALLOW = {
   'src/components/now-fit.ts': [0, 'comments only (the phone stage\'s Now fit math, #993 PR-26)'],
   'src/components/tapTarget.ts': [0, 'comments only (the shared tap floor, QA-73)'],
   'src/components/play/PlayerScreen.tsx': [12, 'player: NO_CHORDS_LINE ("No chords for this song.") and no-chords testids; the ⋯ "Chords: Simple / Detailed" view toggle (Phase A, D6) over the job\'s own chords'],
+  'src/components/play/StartCard.tsx': [1, 'the start card\'s close button ("Close and show the chords"): it uncovers this job\'s own chord stage, no promise about new songs'],
   'src/components/play/TransposeMenuItem.tsx': [1, 'the ⋯ "Capo / transpose" stepper (Phase C, C4): a display shift of the job\'s own chords, no promise about new songs'],
   'src/lib/play/transpose.ts': [0, 'comments only (the Capo / transpose display layer, Phase C C4)'],
   'src/lib/play/loading-notice.ts': [1, 'player: "Chords ready · loading audio…" while the stems load (27C PR-2, Jon 12-12), shown only when the overlay reports this job\'s own chords (hasChords); not a promise to a new song'],
@@ -598,6 +599,6 @@ test('CHORDS_CLAIMS_CHANGED_ON: the flip day moves "Last updated" (and lastModif
   }
   // Unset: the pages' own days.
   assert.match(ON.terms.textSpaced, /Last updated 22 December 2026/);
-  assert.match(ON.privacy.textSpaced, /Last updated 14 December 2026/, 'privacy text changed with #841 and D11 (#837 round 2)');
+  assert.match(ON.privacy.textSpaced, /Last updated 22 December 2026/, 'privacy text changed with 29B migration 050 (Where you came from)');
   assert.doesNotMatch(ON.privacy.textSpaced, /Last updated 25 November 2026/);
 });

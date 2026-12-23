@@ -80,6 +80,20 @@ def _quiet_fetch_alerting(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _no_title_lookups(monkeypatch: pytest.MonkeyPatch) -> None:
+    """30B item 1: no test may ask the real YouTube for a title, and none that drives
+    ``consumer.poll_loop`` may start the naming thread. tests/test_title_lookup.py installs its
+    own client and turns the pass on."""
+    from worker import title_lookup
+
+    def no_network(_proxy):
+        raise RuntimeError("tests must not reach YouTube")
+
+    monkeypatch.setattr(title_lookup, "_client", no_network)
+    monkeypatch.setenv("TITLE_BACKFILL", "off")
+
+
+@pytest.fixture(autouse=True)
 def _fresh_ytdlp_attempt_state(monkeypatch: pytest.MonkeyPatch) -> None:
     """#513: ``ytdlp_client._attempt`` is process-wide (thread-local) per-attempt state.
 

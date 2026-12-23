@@ -157,6 +157,8 @@ test('privacy: a fragment of each known 24-hour survivor is still present', asyn
   // audit row; six INSERTs across five files. None writes a file name, link or audio.
   assertSays(assert, page, 'refunded', 'privacy');
   assertSays(assert, page, 'that an account was deleted', 'privacy');
+  // The failed-link give-back keeps this hash (30B item 8).
+  assertSays(assert, page, 'we keep a one-way hash of your account and that link, so that one link earns one upload', 'privacy');
 });
 
 test('privacy: metadata is the privacy metadata, not another page’s', async () => {
@@ -212,7 +214,10 @@ test('privacy (D11): no "job" and no song/job IDs in the rendered text or metada
       'Supabase hosts our database and handles sign-in and password storage.',
       'Links to song pages',
       // #950: PRIVACY_UPDATED_ON is pinned here too, not only in chords-switch-surfaces.
-      'Last updated 14 December 2026',
+      'Where you came from. When you create an account we note how you first found us:',
+      'Your browser keeps that note in its local storage until you sign in. Never the full address of that page, and no cookie is used.',
+      'the campaign tag or referral code on the link you followed, or the name of the website that sent you, or that you came directly.',
+      'Last updated 22 December 2026',
     ]) assertSays(assert, page, s, `privacy D11 ${JSON.stringify(env)}`);
   }
 });

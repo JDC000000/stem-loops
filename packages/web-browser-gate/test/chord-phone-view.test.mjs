@@ -753,8 +753,8 @@ for (const vp of [[390, 844], [360, 800]]) {
             f.push(`tap on ${id} showed no shape @ ${vp.join('x')} t=${t.toFixed(2)}`);
           } else {
             const shown = await page.locator('[data-testid="shape-name"]').textContent();
-            const cell = await el.textContent();
-            if (!shown || !cell.includes(shown)) f.push(`tap on ${id} (${cell}) showed ${shown} @ ${vp.join('x')} t=${t.toFixed(2)}`);
+            const cell = (await el.textContent()).trim();
+            if (!shown || cell !== shown) f.push(`tap on ${id} (${cell}) showed ${shown} @ ${vp.join('x')} t=${t.toFixed(2)}`);
             await page.locator('[data-testid="shape-close"]').click();
             tapped++;
           }

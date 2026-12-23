@@ -253,7 +253,7 @@ export interface ChordOverlayProps extends Partial<ChordPlayheadProps> {
    * shape, playing or paused. A cell that would open the editor still does.
    * "No chord" and "?" are not tappable. Omitted: the chords are plain text.
    */
-  onShape?: (chord: ShapeChord, from: HTMLElement) => void;
+  onShape?: (chord: ShapeChord, from: HTMLElement, byPointer: boolean) => void;
   /** Stage view: show the "tap a chord" line, where it fits beside the position. */
   shapeHint?: boolean;
 }
@@ -1665,7 +1665,7 @@ const SHAPE_TARGET = {
 const shapeTap = (run: OverlayRun, onShape: NonNullable<ChordOverlayProps['onShape']>) => (e: ReactMouseEvent<HTMLElement>) => {
   // detail 0: a key press, a screen reader or a script; it has no place on screen.
   if (e.detail > 0 && Math.hypot(e.clientX - pressAt.x, e.clientY - pressAt.y) > DRAG_PX) return;
-  onShape({ label: run.label, name: leadSheetSymbol(run), spoken: spokenSymbol(run) }, e.currentTarget);
+  onShape({ label: run.label, name: leadSheetSymbol(run), spoken: spokenSymbol(run) }, e.currentTarget, e.detail > 0);
 };
 
 interface PhoneLineViewProps {
@@ -1744,6 +1744,8 @@ const PhoneLineView: FC<PhoneLineViewProps> = memo(function PhoneLineView({ mode
                 <Slot
                   type={tap ? 'button' : undefined}
                   role={tap ? undefined : 'img'}
+                  // Not a Tab stop: up to 32 cells would stand before Play. The Now chord is the stop.
+                  tabIndex={shape ? -1 : undefined}
                   {...(shape ? SHAPE_TARGET : null)}
                   key={sb.runIndex}
                   data-testid={`phone-slot-${sb.runIndex}`}

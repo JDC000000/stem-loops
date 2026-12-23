@@ -9,7 +9,7 @@
 // shapes (slid up the neck by root). test/play-chord-shapes.test.mjs works out
 // the notes of EVERY shape for every root and kind: nothing outside the chord,
 // the root and every note that names the chord present (only a perfect fifth may
-// be left out, and the 9th of an 11 or 13), guitar's lowest string on the root,
+// be left out, the 9th of an 11 or 13, and the 3rd of an 11, which clashes), guitar's lowest string on the root,
 // at most 4 fingers, at most 4 frets. A kind with no shape says so; no guesses.
 
 export type Fretted = 'guitar' | 'ukulele';
@@ -108,6 +108,16 @@ function noteAbove(rootName: string, rootPc: number, semis: number, degree: numb
   return { pc, name: (acc < 0 ? FLATS : SHARPS)[pc] };
 }
 
+/**
+ * The chord's notes. Where one needs a double accidental (A♯ major's C double sharp), the
+ * others drop E♯, B♯, C♭ and F♭ too, so the whole chord reads in plain names.
+ */
+function spell(rootName: string, rootPc: number, kind: string): ChordNote[] {
+  const notes = KINDS[kind].map(([s, d]) => noteAbove(rootName, rootPc, s, d));
+  const plain = KINDS[kind].some(([, d], i) => LETTERS[(LETTERS.indexOf(rootName[0]) + d - 1) % 7] !== notes[i].name[0]);
+  return plain ? notes.map((n, i) => (i > 0 && /^([EB]♯|[CF]♭)$/.test(n.name) ? { pc: n.pc, name: SHARPS[n.pc] } : n)) : notes;
+}
+
 /** A Harte label as notes, or null for N, X and anything this cannot read exactly. */
 export function parseChord(label: string): ParsedChord | null {
   const m = /^\s*([A-G])(#|b)?(?::([^/]*))?(?:\/(.+?))?\s*$/.exec(typeof label === 'string' ? label : '');
@@ -125,33 +135,55 @@ export function parseChord(label: string): ParsedChord | null {
     bass = noteAbove(m[1], pc, semis + (b[1].startsWith('#') ? 1 : -1) * b[1].length, Number(b[2]));
     if (bass.pc === pc) bass = null;
   }
-  return { kind, root, notes: KINDS[kind].map(([s, d]) => noteAbove(m[1], pc, s, d)), bass };
+  return { kind, root, notes: spell(m[1], pc, kind), bass };
 }
 
 // "x32010": one character per string, low to high.
 type Table = Readonly<Record<string, readonly (readonly [root: number, frets: string])[]>>;
 const C = 0, D = 2, E = 4, F = 5, G = 7, A = 9, B = 11;
 
-/** Shapes for ONE root, preferred over the movable ones. */
+/** The shape players know for ONE root, preferred over the movable ones. */
 const FIXED: Readonly<Record<Fretted, Table>> = {
   guitar: {
     maj: [[C, 'x32010'], [G, '320003']],
     '7': [[C, 'x32310'], [G, '320001'], [B, 'x21202']],
-    maj7: [[C, 'x32000'], [G, '320002']],
-    maj6: [[C, 'x32210'], [G, '320000']],
+    maj7: [[C, 'x32000'], [E, '021100'], [F, 'xx3210'], [G, '320002']],
+    maj6: [[C, 'x32210'], [E, '022120'], [G, '320000']],
+    min6: [[C, 'x31213'], [E, '022020'], [A, 'x02212'], [B, 'x20102']],
     min7: [[E, '022030']],
-    sus2: [[G, '3x0233'], [E, '024400']],
-    add9: [[C, 'x32030']],
+    aug: [[C, 'x32110'], [E, '032110'], [F, 'xx3221'], [G, '321003'], [A, 'x03221']],
+    sus2: [[C, 'x30013'], [E, '024400'], [F, 'xx3011'], [G, '3x0233']],
+    sus4: [[C, 'x33011'], [G, '3x0013']],
+    'sus4(b7)': [[G, '3x0011']],
+    maj9: [[E, '021102'], [G, '3x0202'], [A, 'x02424']],
+    '9': [[G, '3x0201'], [A, 'x02423']],
+    add9: [[C, 'x32030'], [D, 'x54230'], [E, '024100'], [F, 'xx3213'], [G, '320203'], [A, 'x02420']],
     add11: [[C, 'x33010']],
     minmaj7: [[A, 'x02110']],
   },
   ukulele: {
     maj: [[E, '1402'], [3, '0331']],
-    '5': [[A, '2400']],
-    '9': [[G, '0552'], [8, '1021']],
-    maj9: [[G, '4630'], [8, '1031']],
-    min9: [[G, '3530']],
-    add9: [[8, '1041']],
+    min: [[1, '1104'], [E, '0432'], [6, '2120']],
+    dim: [[1, '0104'], [3, '2320'], [E, '0401'], [F, '4542'], [6, '2020'], [G, '0131'], [10, '3101']],
+    aug: [[3, '0332'], [G, '0332'], [B, '0332']],
+    sus2: [[10, '3011'], [B, '4122']],
+    sus4: [[F, '3011'], [6, '4122']],
+    '5': [[E, '4402'], [F, 'x013'], [6, 'x124'], [G, '0235'], [8, 'x346'], [A, '2400']],
+    maj6: [[E, '1102'], [F, '2213'], [6, '3324'], [10, '0211'], [B, '1322']],
+    min6: [[1, '1101'], [D, '2212'], [3, '3323'], [E, '0102'], [10, '0111'], [B, '1222']],
+    min7: [[1, '1102']],
+    '7': [[F, '2310']],
+    hdim7: [[C, '3323'], [1, '0102'], [G, '0111'], [8, '1222'], [10, '1101'], [B, '2212']],
+    minmaj7: [[1, '1103'], [D, '2214'], [3, '3325'], [E, '0302'], [F, '1413'], [6, '2524']],
+    aug7: [[G, '0312'], [8, '1423']],
+    'sus4(b7)': [[E, '2202'], [F, '3313'], [6, '4424'], [G, '0213'], [8, '1324']],
+    maj9: [[C, '4203'], [D, '6605'], [F, '0500'], [G, '4630'], [8, '1031']],
+    min9: [[1, '4304'], [D, '5505'], [E, '0605'], [F, '0546'], [6, '1420'], [G, '3530']],
+    '9': [[C, '3203'], [1, '4314'], [D, '5425'], [3, '0314'], [E, '7647'], [F, '0310'], [6, '1421'], [G, '0552'], [8, '1021']],
+    '11': [[1, '4524'], [D, '0223'], [3, '1334'], [E, '1200'], [F, '2311']],
+    '13': [[E, '1204'], [F, '7556'], [G, '0412']],
+    add9: [[C, '0203'], [1, '1314'], [D, '2425'], [3, '0311'], [E, '1422'], [F, '0010'], [6, '1121'], [G, '0252'], [8, '1041']],
+    add11: [[C, '0413'], [D, '0225'], [3, '1331'], [A, '2204']],
   },
 };
 
@@ -178,7 +210,7 @@ const MOVABLE: Readonly<Record<Fretted, Table>> = {
     maj9: [[E, '0x11x2'], [B, 'x2132x']],
     min9: [[E, '020002'], [B, 'x20222']],
     '9': [[E, '020102'], [B, 'x21222']],
-    '11': [[E, '000100'], [B, 'x21200']],
+    '11': [[E, '000100'], [A, 'x00000']],
     '13': [[E, '0x012x'], [B, 'x21224']],
     add9: [[E, '0x21x2'], [C, 'x3203x']],
     add11: [[E, '002100'], [D, 'xx0032']],
@@ -211,8 +243,8 @@ const MOVABLE: Readonly<Record<Fretted, Table>> = {
   },
 };
 
-/** Past the 12th fret a small ukulele has no room left to hold a chord. */
-const MAX_FRET = 12;
+/** Higher than this a small ukulele has little room to hold a chord: no shape, rather than a bad one. */
+const MAX_FRET: Readonly<Record<Fretted, number>> = { guitar: 12, ukulele: 7 };
 const read = (s: string, up = 0): Frets => Array.from(s, (c) => (c === 'x' ? null : Number(c) + up));
 const top = (f: Frets): number => Math.max(...f.map((x) => x ?? 0));
 
@@ -249,7 +281,7 @@ export function shapeFor(chord: ParsedChord, instrument: Fretted): Shape | null 
     const f = read(s, mod12(chord.root.pc - root));
     if (!best || top(f) < top(best)) best = f;
   }
-  return best && top(best) <= MAX_FRET ? withBarres(best) : null;
+  return best && top(best) <= MAX_FRET[instrument] ? withBarres(best) : null;
 }
 
 /** The first fret a diagram draws: 1 (the nut) unless the shape does not fit in `rows` frets from there. */

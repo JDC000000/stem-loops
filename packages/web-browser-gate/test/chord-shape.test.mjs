@@ -1,8 +1,8 @@
 // REAL-BROWSER GATE: tap a chord to see its shape (ChordShapeSheet.tsx) in real Chromium, with
-// the real PlayerView and the real CSS, at a small phone, a phone, a phone on its side and a desktop.
+// the real PlayerView and the real CSS, at a small phone, a phone, a phone on its side, two small desktop windows and a desktop.
 //
 //   * a real tap on the Now chord and on a chord cell opens the sheet, and nothing pauses;
-//   * the Now chord stays in view, clear of the sheet; on desktop so do the mixer and the transport;
+//   * the Now chord stays in view, clear of the sheet; on desktop so do every chord and the transport, and from 1200px wide the mixer;
 //   * nothing in the sheet is cut or out of sight, every target is >= 44x44, and neither the
 //     page nor the player scrolls, for each instrument, with "Follow the song" off and on;
 //   * the hint takes no height; closing puts the chords back exactly where they were.
@@ -24,7 +24,7 @@ const WEB = resolve(process.env.CHORD_GATE_SRC ?? join(HERE, '../../../apps/web'
 const SHOTS = process.env.SHAPE_SHOTS;
 const CHORDS = JSON.parse(readFileSync(join(WEB, 'test/fixtures/play-chords-3m33s.json'), 'utf8'));
 const STEMS = ['drums', 'bass', 'guitar', 'keys', 'vocals', 'other'];
-const SIZES = [[320, 568], [375, 812], [844, 390], [1280, 800]];
+const SIZES = [[320, 568], [375, 812], [844, 390], [1024, 500], [1024, 768], [1280, 800]];
 const AT = 41; // seconds: a chord sounds, with one after it
 const SECTIONS = Array.from({ length: 6 }, (_, i) => ({ startSec: i * 35, endSec: (i + 1) * 35, label: 'x' }));
 const ready = (missing = []) => ({
@@ -156,7 +156,7 @@ async function check(page, tag) {
   assert.ok(m.diagram >= 90, `${tag}: the diagram is only ${m.diagram}px tall`);
   assert.ok(m.scroll[0] <= 0 && m.scroll[1] <= 0, `${tag}: scrolls ${m.scroll}`);
   const sheet = await box(page, '[data-testid="shape-sheet"]');
-  const keep = ['[data-testid="playhead-now-name"]', ...(vp[1] < 500 ? [] : ['header']), ...(tag.startsWith('1280') ? ['aside[aria-labelledby="mix-h"]', '[data-testid="transport"]', '[data-testid="section-strip"]'] : [])];
+  const keep = ['[data-testid="playhead-now-name"]', ...(vp[1] < 500 ? [] : ['header']), ...(vp[0] >= 1000 ? ['[data-testid="transport"]', '[data-testid="section-strip"]', '[data-testid="player-harmony-track"]'] : []), ...(vp[0] >= 1200 ? ['aside[aria-labelledby="mix-h"]'] : [])];
   for (const sel of keep) assert.ok(!over(sheet, await box(page, sel)), `${tag}: the sheet covers ${sel}`);
   return m;
 }
@@ -207,7 +207,7 @@ for (const vp of SIZES) {
       await settle(page);
       assert.equal(await page.$('[data-testid="shape-sheet"]'), null);
       assert.deepEqual(await box(page, '[data-testid="playhead-now-name"]'), before, 'the chords did not go back');
-      assert.equal(await page.evaluate(() => document.activeElement?.dataset.testid), 'now-shape', 'focus did not go back to the chord');
+      assert.equal(await page.evaluate(() => document.activeElement?.dataset.testid), phone ? 'now-shape' : 'player-harmony-track', 'focus did not go back to the chords');
       if (phone && vp[1] > 500) {
         const cell = '[data-testid^="phone-slot-"][data-shape-tap]';
         if (await page.$(cell)) {

@@ -80,9 +80,11 @@ export interface ChordShapeSheetProps {
   readonly onTogglePlay: () => void;
   readonly onClose: () => void;
   readonly returnFocus?: () => HTMLElement | null;
+  /** Opened with a mouse or finger: focus goes to the sheet, not to Close, so Space still plays. */
+  readonly byPointer?: boolean;
 }
 
-export function ChordShapeSheet({ chord, now, next, defaultInstrument, playing, canPlay, onTogglePlay, onClose, returnFocus }: ChordShapeSheetProps) {
+export function ChordShapeSheet({ chord, now, next, defaultInstrument, playing, canPlay, onTogglePlay, onClose, returnFocus, byPointer = false }: ChordShapeSheetProps) {
   const [picked, setPicked] = useState<Instrument | null>(null);
   const [follow, setFollow] = useState(false);
   useEffect(() => {
@@ -91,11 +93,17 @@ export function ChordShapeSheet({ chord, now, next, defaultInstrument, playing, 
     setFollow(readKey(SHAPE_FOLLOW_KEY) === '1');
   }, []);
   const instrument = picked ?? defaultInstrument;
-  // Following, with nothing sounding yet: the tapped chord stays.
-  const live = follow && now !== null;
+  // Following: a tapped chord is shown until the next chord sounds. With nothing sounding yet it stays.
+  const [tapped, setTapped] = useState<ShapeChord | null>(null);
+  const [heldBy, setHeldBy] = useState<string | null>(null);
+  if (chord !== tapped) {
+    setTapped(chord);
+    setHeldBy(chord ? (now?.label ?? null) : null);
+  } else if (heldBy !== null && now?.label !== heldBy) setHeldBy(null);
+  const live = follow && now !== null && heldBy === null;
   const shown = live ? now : chord;
   return (
-    <Sheet open={chord !== null} onClose={onClose} labelledBy="shape-title" modal={false} returnFocus={returnFocus} testId="shape-sheet" className={styles.layer}>
+    <Sheet open={chord !== null} onClose={onClose} labelledBy="shape-title" modal={false} focusDialog={byPointer} returnFocus={returnFocus} testId="shape-sheet" className={styles.layer}>
       <div className={styles.head}>
         <h2 id="shape-title" className={styles.title}>
           <span className={live ? `${styles.name} ${styles.live}` : styles.name} aria-hidden="true" data-testid="shape-name" data-live={live ? 'true' : undefined}>
@@ -149,6 +157,7 @@ export function ChordShapeSheet({ chord, now, next, defaultInstrument, playing, 
           className={styles.follow}
           onClick={() => {
             setFollow(!follow);
+            setHeldBy(null);
             writeKey(SHAPE_FOLLOW_KEY, follow ? '0' : '1');
           }}
           data-testid="shape-follow"

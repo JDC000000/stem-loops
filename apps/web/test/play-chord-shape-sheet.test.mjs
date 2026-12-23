@@ -50,6 +50,7 @@ async function scene(opts, body) {
         dom, calls, q, click,
         tap: (id) => click(q(id)),
         at: (positionSec, over) => dom.rerender(host, el({ positionSec, ...over })),
+        song: (jobId) => dom.rerender(host, el({}, { jobId })),
         name: () => q('shape-name')?.textContent,
         cell: (text) => dom.findAll('[data-shape-tap]').find((b) => b.textContent === text),
       });
@@ -122,9 +123,9 @@ test('the instrument and Follow are remembered; Keys starts on Piano', async () 
   await scene({ stored: { [Sheet.SHAPE_INSTRUMENT_KEY]: 'ukulele', [Sheet.SHAPE_FOLLOW_KEY]: '1' } }, async (t) => {
     await t.tap('now-shape');
     assert.equal(t.q('shape-diagram').dataset.frets, '0 2 0 2');
-    assert.equal(t.q('shape-name').dataset.live, 'true');
-    assert.match(t.q('shape-next').textContent, /Next A/);
+    assert.equal(t.q('shape-name').dataset.live, undefined, 'the tapped chord first');
     await t.at(5);
+    assert.equal(t.q('shape-name').dataset.live, 'true');
     assert.equal(t.name(), 'A');
     assert.equal(t.q('shape-diagram').dataset.frets, '2 1 0 0');
   });
@@ -185,4 +186,59 @@ test('without onShape the chords stay plain text; an editor keeps its tap', () =
     await t.click(last().querySelector('[data-testid^="phone-slot-"]'));
     assert.deepEqual(asked, []);
     assert.ok(last().querySelector('[data-testid="chord-popover"]'));
+  }));
+
+test('following: a tapped chord shows until the next one sounds', () =>
+  scene({ stored: { [Sheet.SHAPE_FOLLOW_KEY]: '1' } }, async (t) => {
+    await t.click(t.cell('B7'));
+    assert.equal(t.name(), 'B7');
+    await t.at(2);
+    assert.equal(t.name(), 'B7', 'the same chord still sounds');
+    await t.at(5);
+    assert.equal(t.name(), 'A');
+    assert.match(t.q('shape-next').textContent, /Next/);
+    await t.click(t.cell('B7'));
+    assert.equal(t.name(), 'B7');
+    await t.tap('shape-follow');
+    await t.tap('shape-follow');
+    assert.equal(t.name(), 'A', 'switched on again: the chord sounding');
+  }));
+
+test('on a computer Space still plays and pauses after a click on a chord; the keyboard gets Close', async () => {
+  const mouse = (n) => { n.focus(); n.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 })); };
+  const space = () => (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent('keydown', { key: ' ', code: 'Space', bubbles: true, cancelable: true }));
+  await scene({ desktop: true }, async (t) => {
+    await t.dom.act(() => mouse(t.q('now-shape')));
+    assert.equal(document.activeElement, t.q('shape-sheet'));
+    await t.dom.act(space);
+    assert.deepEqual(t.calls, ['pause']);
+    await t.dom.act(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })));
+    assert.equal(t.q('shape-sheet'), null);
+    await t.dom.act(space);
+    assert.deepEqual(t.calls, ['pause', 'pause']);
+    assert.equal(t.q('shape-sheet'), null, 'Space did not open it again');
+    await t.tap('now-shape');
+    assert.equal(document.activeElement, t.q('shape-close'));
+  });
+});
+
+test('up the neck the fret is named and no nut is drawn; a barre is one bar', () =>
+  scene({}, async (t) => {
+    const { ChordShapeSheet } = Sheet;
+    const show = (label, name) => t.dom.mount(React.createElement(ChordShapeSheet, { chord: { label, name, spoken: name }, now: null, next: null, defaultInstrument: 'guitar', playing: false, canPlay: true, onTogglePlay() {}, onClose() {} }));
+    const last = (id) => t.dom.findAll(`[data-testid="shape-sheet"]`).at(-1).querySelector(`[data-testid="${id}"]`);
+    await show('G#:dim', 'G♯dim');
+    assert.equal(last('shape-fret').textContent, '6fr');
+    assert.equal(last('shape-nut'), null);
+    await show('F', 'F');
+    assert.equal(last('shape-fret'), null);
+    assert.ok(last('shape-nut'));
+    assert.equal(t.dom.findAll('[data-testid="shape-sheet"]').at(-1).querySelectorAll('[data-testid="shape-barre"]').length, 1);
+  }));
+
+test('a new song closes it: the chord it showed is gone', () =>
+  scene({}, async (t) => {
+    await t.tap('now-shape');
+    await t.song('other');
+    assert.equal(t.q('shape-sheet'), null);
   }));

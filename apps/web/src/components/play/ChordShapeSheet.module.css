@@ -107,6 +107,13 @@
   .layer > [role='dialog'] { width: 336px; max-height: calc(100% - 232px); padding-top: 8px; border: 1px solid var(--border-control); overflow-y: auto; }
 }
 
+/* A small window has no room beside the chords: over the mixer instead, until it closes. */
+@media (min-width: 1024px) and (min-height: 500px) and (max-width: 1199px),
+  (min-width: 1024px) and (min-height: 500px) and (max-height: 679px) {
+  .layer { padding: 64px 16px 0 0; }
+  .layer > [role='dialog'] { width: 408px; max-height: calc(100% - 72px); }
+}
+
 /* A phone on its side: Sheet's own right-hand panel, at full height. */
 @media (max-height: 499px) and (min-width: 560px) {
   .layer > [role='dialog'] { max-height: none; overflow-y: auto; padding-bottom: 8px; }

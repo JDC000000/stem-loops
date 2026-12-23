@@ -803,15 +803,17 @@ export function PlayerScreen(props: ScreenProps) {
   const shapeFrom = useRef<HTMLElement | null>(null);
   const [shapeHintSeen, setShapeHintSeen] = useState(true);
   useEffect(() => setShapeHintSeen(readFlag(SHAPE_HINT_SEEN_KEY)), []);
-  const onShape = useCallback((c: ShapeChord, from: HTMLElement) => {
+  const [shapeByPointer, setShapeByPointer] = useState(false);
+  const onShape = useCallback((c: ShapeChord, from: HTMLElement, byPointer: boolean) => {
     shapeFrom.current = from;
+    setShapeByPointer(byPointer);
     setShape(c);
     setShapeHintSeen(true);
     writeFlag(SHAPE_HINT_SEEN_KEY);
   }, []);
   const closeShape = useCallback(() => setShape(null), []);
   const shapeOpen = shape !== null;
-  useEffect(closeShape, [closeShape, jobId, transpose]);
+  useEffect(closeShape, [closeShape, jobId, transpose, chordMode]);
   // While it is open: the chords move out from under it, what it covers is inert, and a tap
   // that is not on it, on another chord or (desktop) on a visible control closes it.
   useLayoutEffect(() => {
@@ -851,9 +853,13 @@ export function PlayerScreen(props: ScreenProps) {
     const s = globalThis.document.querySelector('[data-testid="shape-sheet"]')?.getBoundingClientRect();
     if (n && s && n.left < s.right && s.left < n.right && n.top < s.bottom && s.top < n.bottom) closeShape();
   }, [counting, shapeOpen, closeShape]);
+  // Opened with a mouse: back to the chord area, where Space still plays (on a chord it would reopen the sheet).
   // The tapped cell may have left the screen as the song moved on: then the Now chord, then Play.
-  const shapeReturn = () =>
-    (shapeFrom.current?.isConnected ? shapeFrom.current : chordsRef.current?.querySelector<HTMLElement>(`[${SHAPE_TAP_ATTR}]`)) ?? playButtonRef.current ?? menuButton.current;
+  const shapeReturn = () => {
+    if (desktop && shapeByPointer && chordsRef.current) return chordsRef.current;
+    const from = shapeFrom.current?.isConnected ? shapeFrom.current : chordsRef.current?.querySelector<HTMLElement>(`[${SHAPE_TAP_ATTR}]`);
+    return from ?? playButtonRef.current ?? menuButton.current;
+  };
   const shapeNow = useMemo(() => (nowNext?.nowLabel ? { label: nowNext.nowLabel, name: nowNext.now, spoken: nowNext.nowSpoken } : null), [nowNext]);
   const shapeNext = useMemo(() => (nowNext?.nextLabel ? { label: nowNext.nextLabel, name: nowNext.next, spoken: nowNext.nextSpoken } : null), [nowNext]);
 
@@ -1180,6 +1186,7 @@ export function PlayerScreen(props: ScreenProps) {
             <div
               className={styles.chords}
               ref={chordsRef}
+              tabIndex={-1}
               data-testid="player-harmony-track"
               onWheel={onUserScroll}
               onTouchMove={onUserScroll}
@@ -1315,6 +1322,7 @@ export function PlayerScreen(props: ScreenProps) {
         onTogglePlay={togglePlay}
         onClose={closeShape}
         returnFocus={shapeReturn}
+        byPointer={shapeByPointer}
       />
 
       <Sheet

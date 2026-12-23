@@ -543,7 +543,7 @@ const AUDIT_29C_TRANSPORT = [
   '@media (min-width: 1024px) and (min-height: 500px) {',
   '  .root { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 0 24px; }',
   '  .buttons { order: -1; height: 72px; flex: 0 0 auto; gap: 16px; padding: 0; }',
-  '  .seek { flex: 1 1 0; min-width: 0; padding-left: 12px; }',
+  '  .seek { flex: 1 1; flex-basis: 0; min-width: 0; padding-left: 12px; }',
   '  .hint { flex: 0 0 100%; padding: 0 0 4px; }',
   '  .times { font-family: inherit; font-weight: 500; color: var(--text-muted); }',
   '}',

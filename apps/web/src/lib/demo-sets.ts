@@ -7,6 +7,9 @@
 // (POST /api/set-lists/:id/items/:item/audio), by the same rules as a link they paste.
 //
 // `videoId` is each label's or artist's own upload, checked 2026-12-23.
+//
+// Before adding a song, look at its chart: a finished song can still be mostly "no chord", and these
+// charts are the first thing a new user sees.
 export interface DemoSetSong {
   readonly title: string;
   readonly artist: string;
@@ -37,8 +40,8 @@ export const DEMO_SETS: readonly DemoSet[] = [
     name: 'Rock set',
     genre: 'rock',
     songs: [
-      { title: 'Highway to Hell', artist: 'AC/DC', videoId: 'ikFFVfObwss' },
-      { title: 'You Really Got Me', artist: 'The Kinks', videoId: 'fTTsY-oz6Go' },
+      { title: 'You Shook Me All Night Long', artist: 'AC/DC', videoId: 'Lo2qQmj0_h4' },
+      { title: 'Lola', artist: 'The Kinks', videoId: 'LemG0cvc4oU' },
       { title: 'Come Together', artist: 'The Beatles', videoId: 'oolpPmuK2I8' },
     ],
   },

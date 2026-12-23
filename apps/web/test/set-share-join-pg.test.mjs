@@ -13,6 +13,7 @@ import { createRequire } from 'node:module';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
+import { renderToStaticMarkup } from 'react-dom/server';
 
 import { buildModuleGraph } from './helpers/module-graph.mjs';
 import { JOIN_COPY, NO_LINK_MSG, SHARE_MEMBER_LIMIT, itemAudioApi, itemChordsApi, joinApi } from '../src/lib/set-share-join.ts';
@@ -44,6 +45,7 @@ if (!skip) {
     publicChords: 'app/api/s/[token]/songs/[item]/chords/route.ts',
     job: 'app/api/jobs/[id]/route.ts', stems: 'app/api/jobs/[id]/stems/route.ts', download: 'app/api/jobs/[id]/download/route.ts',
     loops: 'app/api/jobs/[id]/loops/route.ts', playChords: 'app/api/jobs/[id]/play-chords/route.ts',
+    setPage: 'app/s/[token]/page.tsx', songPage: 'app/s/[token]/[item]/page.tsx',
     joinServer: 'lib/set-share-join-server.ts', shareServer: 'lib/set-share-server.ts', rate: 'lib/read-rate-limit.ts', ent: 'lib/billing/entitlements.ts',
   };
   const graph = buildModuleGraph({
@@ -66,6 +68,8 @@ if (!skip) {
         export const r2 = { send: async () => { globalThis.__joinSigned += 1; return { Contents: [] }; } };`,
     },
     packages: {
+      'next/headers': 'export const headers = async () => new Headers({ "x-forwarded-for": `198.19.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250)}` });',
+      'next/navigation': 'export const notFound = () => { throw new Error("404"); };',
       '@sentry/nextjs': 'export const captureException = (e) => { globalThis.__joinErrors.push(e); }; export const captureMessage = () => {};',
       'next/server': `export class NextResponse { constructor(body, init = {}) { this.status = init.status ?? 200; this.body = body; this.headers = new Headers(init.headers ?? {}); } static json(body, init = {}) { return { status: init.status ?? 200, body, headers: new Headers(init.headers ?? {}) }; } }
         export class NextRequest {}`,
@@ -481,6 +485,75 @@ test('the joiner’s own 50 lists: refused with a clear message, and no seat is 
   await pool.query(`DELETE FROM set_lists WHERE user_id = $1 AND name = 'L50'`, [b.user_id]);
   assert.equal((await joinAs(b, token)).status, 201);
   assert.equal(await listsOf(b), 50);
+});
+
+// ── who is looking at the page ─────────────────────────────────────────────
+
+/** Both pages as `u` gets them: the HTML and every prop that goes to the browser, and the SQL. */
+async function look(u, token, item) {
+  as(u);
+  const out = [];
+  const sql = [];
+  for (const [page, params] of [[m.setPage, { token }], [m.songPage, { token, item }]]) {
+    globalThis.__joinSql = [];
+    const el = await page.default(ctx(params));
+    sql.push(globalThis.__joinSql.slice());
+    out.push(renderToStaticMarkup(el) + JSON.stringify(el));
+  }
+  return { out, sql, text: out.join('') };
+}
+const SHOWS = ['open-own-set', 'open-copy', 'set-full', 'join-cta'];
+const shows = (v) => { const got = v.out.map((h) => SHOWS.filter((id) => h.includes(`data-testid="${id}"`))); assert.deepEqual(got[0], got[1], 'both pages agree'); return got[0]; };
+
+test('the shared pages, real SQL: owner, earlier joiner (any link), deleted copy, stranger and signed out, before and after the set is full', { skip }, async () => {
+  const a = await user();
+  const s = await set(a, 'Who looks', [await job(a)]);
+  let token = await turnOn(a, s.id);
+  const item = s.items[0];
+  const stranger = await user();
+  const empty = { out: await look(null, token, item), stranger: await look(stranger, token, item) };
+  assert.deepEqual([shows(empty.out), shows(empty.stranger)], [['join-cta'], ['join-cta']]);
+
+  const mates = [];
+  const copies = [];
+  for (let i = 0; i < 5; i += 1) {
+    mates.push(await user());
+    copies.push((await joinAs(mates[i], token)).body.set.id);
+  }
+  // Five people in: nobody else can tell.
+  assert.deepEqual((await look(null, token, item)).out, empty.out.out, 'signed out: byte for byte the same');
+  assert.deepEqual((await look(stranger, token, item)).out, empty.stranger.out, 'another account: the same');
+
+  mates.push(await user());
+  copies.push((await joinAs(mates[5], token)).body.set.id);
+  await turnOff(a, s.id);
+  token = await turnOn(a, s.id); // the seats and the copies are the set's, not the link's
+  const owner = await look(a, token, item);
+  assert.deepEqual(shows(owner), ['open-own-set']);
+  assert.ok(owner.out.every((h) => h.includes(`href="/sets/${s.id}"`)));
+  const mate = await look(mates[0], token, item);
+  assert.deepEqual(shows(mate), ['open-copy']);
+  assert.ok(mate.out.every((h) => h.includes(`href="/sets/${copies[0]}"`)));
+  await pool.query('DELETE FROM set_lists WHERE id = $1', [copies[1]]);
+  assert.deepEqual(shows(await look(mates[1], token, item)), ['join-cta'], 'their seat is still theirs');
+  assert.equal((await joinAs(mates[1], token)).status, 201, 'and the route agrees');
+
+  const out = await look(null, token, item);
+  const other = await look(stranger, token, item);
+  assert.deepEqual([shows(out), shows(other)], [['set-full'], ['set-full']]);
+  refused(await joinAs(stranger, token), 409, 'SHARE_FULL');
+  const people = [a, ...mates];
+  const secrets = [s.id, ...copies, ...people.flatMap((p) => [p.user_id, p.email])];
+  for (const v of [out, other]) for (const x of secrets) assert.ok(!v.text.includes(x), `the page gives away ${x}`);
+  for (const x of secrets.filter((x) => x !== copies[0])) assert.ok(!mate.text.includes(x), `a member's page gives away ${x}`);
+
+  // What it costs: one more read for a signed-in person, none for anyone else.
+  assert.deepEqual(out.sql.map((q) => q.length), empty.out.sql.map((q) => q.length));
+  for (const v of [owner, mate, other]) assert.deepEqual(v.sql.map((q) => q.length), out.sql.map((q) => q.length + 1));
+  console.log(`# page statements, signed out: ${out.sql.map((q) => q.length)}; signed in: ${mate.sql.map((q) => q.length)}`);
+  // A link that is off tells even the owner nothing.
+  await turnOff(a, s.id);
+  assert.deepEqual(await m.joinServer.getSharedViewer(a.user_id, token), { mine: null, seat: false });
 });
 
 // ── races ──────────────────────────────────────────────────────────────────

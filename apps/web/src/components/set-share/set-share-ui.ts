@@ -7,7 +7,7 @@ import type { SetListItem } from '@/lib/set-lists';
 import { partLabel, type Part } from '@/lib/play/presets';
 
 // ── S1 / S2: the shared pages ─────────────────────────────────────────────────
-// True for everyone who opens the link, the owner included (the page does not look up who it is).
+// True for everyone who opens the link, the owner included (who is looking only changes the bottom of the page).
 export const SHARED_KICKER = 'A shared set';
 export const songCount = (n: number): string => `${n} ${n === 1 ? 'song' : 'songs'}`;
 
@@ -16,6 +16,14 @@ export const JOIN_CTA = 'Play along with this set';
 /** Above the button, before any tap: what they get and, signed out, that the account is free. */
 export const JOIN_LEAD = 'Get these songs in a free account, in the same order, with the chords we have for them.';
 export const JOIN_LEAD_SIGNED_IN = 'Get these songs in your account, in the same order, with the chords we have for them.';
+/** Instead of the join: the owner's link to their own set, and an earlier joiner's own copy. */
+export const OPEN_OWN_SET = 'Open your set';
+export const HAVE_COPY = 'You already have your own copy of this set.';
+export const OPEN_COPY = 'Open your copy';
+/** SHARE_MEMBER_LIMIT people joined: said before any tap, instead of the join button. */
+export const SET_FULL = 'This set is full, so no one else can join. You can still read its chords here.';
+/** Signed out on a full set: someone who joined before still gets to their copy. */
+export const FULL_SIGNIN = 'Already joined? Sign in';
 export const JOIN_TITLE = 'Get this set in your account';
 /** Under the title. True of the join route: the copy keeps the order and every chart. */
 export const JOIN_TEXT = 'A free account. The same songs in the same order, with the chords we have for them.';

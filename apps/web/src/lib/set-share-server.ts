@@ -15,6 +15,7 @@ import { db } from '@/lib/db';
 import { readPlayChords } from '@/lib/r2';
 import { getSetList } from '@/lib/set-lists-server';
 import { isShareToken, type SharedSet } from '@/lib/set-share';
+import { SHARE_MEMBER_LIMIT } from '@/lib/set-share-join';
 import { beatGridFromLoops, deriveSections, type BeatGrid } from '@/lib/play/sections';
 import type { LoopRegion } from '@/lib/play/types';
 
@@ -62,11 +63,20 @@ export async function revokeShare(ownerId: string, listId: string): Promise<bool
 
 // ─── public ──────────────────────────────────────────────────────────────────
 
+/** How many people hold a seat in a set, over every link it ever had. The join route and the page
+ * both ask this, so "full" on the page is the route's own limit. `listId` is SQL, never input. */
+export const memberCountSql = (listId: string): string =>
+  `SELECT count(DISTINCT m.user_id)::int AS n
+     FROM public.set_list_share_members m
+     JOIN public.set_list_shares s ON s.id = m.share_id
+    WHERE s.set_list_id = ${listId}`;
+
 /** The set behind a live token, with its owner. NEVER hand this result to a response. */
-async function resolveToken(token: unknown) {
+async function resolveToken(token: unknown, askFull = false) {
   if (!isShareToken(token)) return null;
-  const r = await db.query<{ list_id: string; owner_id: string }>(
-    `SELECT l.id::text AS list_id, l.user_id::text AS owner_id
+  const r = await db.query<{ list_id: string; owner_id: string; full: boolean }>(
+    `SELECT l.id::text AS list_id, l.user_id::text AS owner_id,
+            ${askFull ? `(${memberCountSql('l.id')}) >= ${SHARE_MEMBER_LIMIT}` : 'false'} AS full
        FROM public.set_list_shares s
        JOIN public.set_lists l ON l.id = s.set_list_id
        JOIN public.users u ON u.id = l.user_id AND u.deleted_at IS NULL
@@ -76,15 +86,16 @@ async function resolveToken(token: unknown) {
   const hit = r.rows[0];
   if (!hit) return null;
   const list = await getSetList(hit.owner_id, hit.list_id);
-  return list ? { ownerId: hit.owner_id, list } : null;
+  return list ? { ownerId: hit.owner_id, list, full: hit.full } : null;
 }
 
 /** What /s/<token> shows, or null (-> 404) for an unknown, revoked or malformed token. */
 export async function getSharedSet(token: unknown): Promise<SharedSet | null> {
-  const s = await resolveToken(token);
+  const s = await resolveToken(token, true);
   if (!s) return null;
   return {
     name: s.list.name,
+    full: s.full,
     songs: s.list.items.map((it) => ({ item_id: it.item_id, title: it.title, available: it.state === 'ready' && !!it.job_id })),
   };
 }

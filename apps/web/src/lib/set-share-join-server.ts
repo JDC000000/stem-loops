@@ -29,9 +29,9 @@ import {
   type Client,
 } from '@/lib/set-lists-server';
 import { MAX_SET_LISTS, SET_LIST_NAME_MAX, canAddList } from '@/lib/set-lists';
-import { isShareToken } from '@/lib/set-share';
+import { isShareToken, type SharedViewer } from '@/lib/set-share';
 import { SHARE_MEMBER_LIMIT, type JoinResponse } from '@/lib/set-share-join';
-import { readChart, type SharedChords } from '@/lib/set-share-server';
+import { memberCountSql, readChart, type SharedChords } from '@/lib/set-share-server';
 
 export type JoinResult =
   | ({ ok: true } & JoinResponse)
@@ -49,6 +49,36 @@ async function liveShare(c: Client, token: string): Promise<LiveShare | null> {
     [token],
   );
   return r.rows[0] ?? null;
+}
+
+/** One person's membership of a set, through ANY link of it, revoked ones too; one whose copy is
+ * still there first. Both arguments are SQL, never input (and never the aliases m, s or l). */
+const membershipSql = (listId: string, userId: string): string =>
+  `SELECT m.id::text AS id, l.id::text AS copy_id, l.name AS copy_name
+     FROM public.set_list_share_members m
+     JOIN public.set_list_shares s ON s.id = m.share_id
+     LEFT JOIN public.set_lists l ON l.id = m.copied_set_list_id AND l.user_id = m.user_id
+    WHERE s.set_list_id = ${listId} AND m.user_id = ${userId}
+    ORDER BY (l.id IS NULL), m.joined_at
+    LIMIT 1`;
+
+/**
+ * What a shared page may tell the SIGNED-IN person looking about themselves: this is their set, or
+ * they have a copy, or neither. `userId` is getUser()'s. One read; nothing about anyone else.
+ */
+export async function getSharedViewer(userId: string, token: unknown): Promise<SharedViewer> {
+  if (!isShareToken(token)) return { mine: null, seat: false };
+  const r = await db.query<{ own_id: string | null; seat: boolean; copy_id: string | null }>(
+    `SELECT CASE WHEN src.user_id = $2::uuid THEN src.id::text END AS own_id, me.id IS NOT NULL AS seat, me.copy_id
+       FROM public.set_list_shares link
+       JOIN public.set_lists src ON src.id = link.set_list_id
+       LEFT JOIN LATERAL (${membershipSql('src.id', '$2::uuid')}) me ON true
+      WHERE link.token = $1 AND link.revoked_at IS NULL`,
+    [token, userId],
+  );
+  const hit = r.rows[0];
+  if (hit?.own_id) return { mine: { id: hit.own_id, own: true }, seat: false };
+  return { mine: hit?.copy_id ? { id: hit.copy_id, own: false } : null, seat: hit?.seat ?? false };
 }
 
 /** "JAMS", then "JAMS (2)", "JAMS (3)"...; the name gives way so the whole fits the 60 characters. */
@@ -110,15 +140,8 @@ export async function joinSharedSet(userId: string, token: unknown): Promise<Joi
     if (!src) return { ok: false, reason: 'not_found' };
     if (src.owner_id === userId) return { ok: true, set: { id: src.list_id, name: src.name }, joined: false, own: true };
 
-    // Through ANY link of this set, revoked ones too; a membership whose copy is still there first.
     const mine = await c.query<{ id: string; copy_id: string | null; copy_name: string | null }>(
-      `SELECT m.id::text AS id, l.id::text AS copy_id, l.name AS copy_name
-         FROM public.set_list_share_members m
-         JOIN public.set_list_shares s ON s.id = m.share_id
-         LEFT JOIN public.set_lists l ON l.id = m.copied_set_list_id AND l.user_id = m.user_id
-        WHERE s.set_list_id = $1::uuid AND m.user_id = $2::uuid
-        ORDER BY (l.id IS NULL), m.joined_at
-        LIMIT 1`,
+      membershipSql('$1::uuid', '$2::uuid'),
       [src.list_id, userId],
     );
     const member = mine.rows[0];
@@ -126,13 +149,7 @@ export async function joinSharedSet(userId: string, token: unknown): Promise<Joi
       return { ok: true, set: { id: member.copy_id, name: member.copy_name ?? src.name }, joined: false, own: false };
     }
     if (!member) {
-      const n = await c.query<{ n: number }>(
-        `SELECT count(DISTINCT m.user_id)::int AS n
-           FROM public.set_list_share_members m
-           JOIN public.set_list_shares s ON s.id = m.share_id
-          WHERE s.set_list_id = $1::uuid`,
-        [src.list_id],
-      );
+      const n = await c.query<{ n: number }>(memberCountSql('$1::uuid'), [src.list_id]);
       if (Number(n.rows[0]?.n ?? 0) >= SHARE_MEMBER_LIMIT) return { ok: false, reason: 'share_full' };
     }
 

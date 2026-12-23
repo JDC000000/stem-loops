@@ -7,15 +7,20 @@
 // an address with ?join=1 that was passed on, typed or opened elsewhere joins nobody: it just
 // shows the button. Signed in, the button joins (POST /api/s/<token>/join, 30B's route), asks S4
 // once if no part is remembered, then opens the bandmate's own copy of the set.
+// The page says who is looking (sharedViewer): the owner gets a quiet link to their own set, someone
+// who joined before gets "Open your copy", and a full set says so with no join button.
 // Uses the existing sign-up and sign-in: no new auth.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { JOIN_COPY, joinApi, type JoinErrorCode, type JoinResponse } from '@/lib/set-share-join';
 import { readPart } from '@/lib/play/presets';
 import { setHref } from '@/lib/set-lists';
+import type { SharedViewer } from '@/lib/set-share';
 import setStyles from '@/components/setlists/SetLists.module.css';
 import styles from './SetShare.module.css';
 import { PartForSet } from './PartForSet';
 import {
+  FULL_SIGNIN,
+  HAVE_COPY,
   JOIN_AUDIO_NOTE,
   JOIN_CTA,
   JOIN_LEAD,
@@ -25,6 +30,9 @@ import {
   JOIN_TEXT,
   JOIN_TITLE,
   JOINING,
+  OPEN_COPY,
+  OPEN_OWN_SET,
+  SET_FULL,
   markJoin,
   signinWithJoin,
   signupWithJoin,
@@ -44,6 +52,10 @@ export interface JoinSetProps {
   readonly setName: string;
   readonly songCount: number;
   readonly signedIn: boolean;
+  /** The viewer's own set (own) or the copy they already have. Null: neither, or signed out. */
+  readonly mine?: SharedViewer['mine'];
+  /** No one new can join. False for someone who already has a seat. */
+  readonly full?: boolean;
   /** The page was opened with ?join=1 (back from sign-up or sign-in). Joins only with this browser's mark. */
   readonly autoJoin?: boolean;
   /** false on the song page: the bar stays in the page instead of over the chart. */
@@ -54,7 +66,7 @@ export interface JoinSetProps {
 
 const navigate = (href: string) => window.location.assign(href);
 
-export function JoinSet({ token, setName, songCount: count, signedIn, autoJoin = false, sticky = true, go = navigate }: JoinSetProps) {
+export function JoinSet({ token, setName, songCount: count, signedIn, mine = null, full = false, autoJoin = false, sticky = true, go = navigate }: JoinSetProps) {
   const [phase, setPhase] = useState<Phase>({ kind: 'idle' });
   const busy = useRef(false);
   const live = useRef(true);
@@ -104,6 +116,7 @@ export function JoinSet({ token, setName, songCount: count, signedIn, autoJoin =
   // ?join=1 does its work once: off the address first, so a copied or reloaded address does
   // nothing more; then a join only if this browser left its mark on the way out.
   const asked = useRef(false);
+  const mineId = mine?.id;
   useEffect(() => {
     if (!autoJoin || asked.current) return;
     asked.current = true;
@@ -114,8 +127,10 @@ export function JoinSet({ token, setName, songCount: count, signedIn, autoJoin =
     } catch {
       /* the mark still decides */
     }
-    if (takeJoinMark(token) && signedIn) void join();
-  }, [autoJoin, signedIn, join, token]);
+    if (!takeJoinMark(token) || !signedIn) return;
+    if (mineId) go(setHref(mineId)); // back from sign-in, and it is theirs already: straight there
+    else if (!full) void join();
+  }, [autoJoin, signedIn, mineId, full, go, join, token]);
 
   // The sign-up panel replaces the tapped button: its heading takes focus.
   const signupTitle = useRef<HTMLHeadingElement | null>(null);
@@ -156,8 +171,42 @@ export function JoinSet({ token, setName, songCount: count, signedIn, autoJoin =
     );
   }
 
+  if (mine?.own) {
+    return (
+      <p className={setStyles.status}>
+        <a className={setStyles.textLink} href={setHref(mine.id)} data-testid="open-own-set">
+          {OPEN_OWN_SET}
+        </a>
+      </p>
+    );
+  }
+
+  const bar = sticky ? styles.bar : `${styles.bar} ${styles.flat}`;
+  if (mine) {
+    return (
+      <div className={bar} data-testid="have-copy">
+        <p className={styles.lead}>{HAVE_COPY}</p>
+        <a className={styles.primary} href={setHref(mine.id)} data-testid="open-copy">
+          {OPEN_COPY}
+        </a>
+      </div>
+    );
+  }
+  if (full) {
+    return (
+      <div className={bar} data-testid="set-full">
+        <p className={styles.lead}>{SET_FULL}</p>
+        {signedIn ? null : (
+          <a className={setStyles.secondary} href={signinWithJoin(token)} onClick={() => markJoin(token)} data-testid="full-signin">
+            {FULL_SIGNIN}
+          </a>
+        )}
+      </div>
+    );
+  }
+
   return (
-    <div className={sticky ? styles.bar : `${styles.bar} ${styles.flat}`} data-testid="join-bar">
+    <div className={bar} data-testid="join-bar">
       <p className={styles.lead} data-testid="join-lead">
         {signedIn ? JOIN_LEAD_SIGNED_IN : JOIN_LEAD}
       </p>

@@ -17,7 +17,7 @@ const React = (await import('react')).default;
 
 const graph = buildModuleGraph({
   name: 'set-share-ui',
-  entries: ['components/setlists/ShareSet.tsx', 'components/setlists/SetListView.tsx', 'components/share/SharedChart.tsx', 'app/s/[token]/page.tsx', 'app/s/[token]/[item]/page.tsx', 'app/s/layout.tsx', 'middleware.ts', 'lib/analytics.ts', 'lib/r2.ts'],
+  entries: ['components/setlists/ShareSet.tsx', 'components/setlists/SetListView.tsx', 'components/share/SharedChart.tsx', 'app/s/[token]/page.tsx', 'app/s/[token]/[item]/page.tsx', 'app/s/[token]/not-found.tsx', 'app/s/layout.tsx', 'middleware.ts', 'lib/analytics.ts', 'lib/r2.ts'],
   overrides: {
     'lib/auth/supabase.ts': 'export const getUser = async () => globalThis.__sharedViewer ?? null;',
     'components/chrome/SignedInChrome.tsx': 'export default function C() { return null; }',
@@ -345,4 +345,14 @@ test('copy: no em-dash in the words a person reads, and every control is at leas
   for (const c of ['secondary', 'textLink', 'rowLink']) assert.match(css.match(new RegExp(`\\n\\.${c} \\{([^}]*)\\}`))[1], /min-height: var\(--touch-min\)/, c);
   reset(THREE);
   return render(SetPage, { token: TOKEN }).then((html) => assert.ok(!html.includes('—')));
+});
+
+test('a link that opens nothing says so in its own 404, without saying why, and links home', async () => {
+  const NotFound = (await import(graph.url('app/s/[token]/not-found.tsx'))).default;
+  const html = renderToStaticMarkup(React.createElement(NotFound));
+  assert.match(html, /<h1[^>]*>This link doesn’t open anything any more\.<\/h1>/);
+  assert.match(html, /The person who shared it may have turned it off or taken the song out\. Ask them for a new link\./);
+  assert.match(html, /<a [^>]*href="\/"[^>]*>Go to the home page<\/a>/);
+  assert.equal(NotFound.length, 0, 'it is given nothing, so a dead link and one that never existed read the same');
+  assert.deepEqual(layout.metadata.robots, { index: false, follow: false });
 });

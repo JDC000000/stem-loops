@@ -7,6 +7,7 @@
 //   * it covers no part pill, no transport control, nothing outside the chord stage;
 //   * it does not move when the song becomes ready and the transport appears;
 //   * neither the page nor the player scrolls; every target is >= 44x44;
+//   * an open sheet (Song info) covers the card;
 //   * text at twice the size (320 wide): the card scrolls inside itself and still covers no control.
 // It FAILS (does not skip) when Chromium, the page or the card is missing.
 // START_SHOTS=<dir> also saves a screenshot of each state.
@@ -224,6 +225,26 @@ test('320x568 with the text twice as big: the card stays clear of the controls a
       return hit?.closest('[data-testid="start-whole"]') !== null;
     });
     assert.ok(ok, 'the last choice cannot be reached');
+    assert.deepEqual(errors, []);
+  } finally {
+    await ctx.close();
+  }
+});
+
+test('375x812: an open sheet covers the card, so a tap there does not reach it', async () => {
+  const { ctx, page, errors, show } = await open(browser, built, [375, 812]);
+  try {
+    await show({ kind: 'ready' }, ready());
+    const hit = () => page.evaluate(() => {
+      const c = document.querySelector('[data-testid="start-card"]').getBoundingClientRect();
+      const e = document.elementFromPoint(c.left + c.width / 2, c.top + c.height / 2);
+      return e?.closest('[data-testid="start-card"]') ? 'card' : e?.closest('[data-testid="info-sheet-backdrop"]') ? 'sheet' : 'other';
+    });
+    assert.equal(await hit(), 'card', 'nothing is open yet');
+    await page.click('[data-testid="player"] header button[aria-haspopup]');
+    await page.getByText('Song info', { exact: true }).click();
+    await page.waitForSelector('[data-testid="info-sheet"]');
+    assert.equal(await hit(), 'sheet');
     assert.deepEqual(errors, []);
   } finally {
     await ctx.close();

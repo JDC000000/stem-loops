@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { localDate } from '@/lib/account-usage';
 
 /**
- * " · Nov 30, 2026": the date of an instant in the visitor's own time zone, added after the
+ * " · Bought Nov 30, 2026": the date of a purchase in the visitor's own time zone, added after the
  * page mounts (the server only knows UTC, which can be a day out). Same rule as UsageLine.
  */
 export default function LocalDate({ at }: { at?: string | null }) {
@@ -12,5 +12,5 @@ export default function LocalDate({ at }: { at?: string | null }) {
   useEffect(() => {
     setDate(at ? localDate(at) : null);
   }, [at]);
-  return date ? <> · {date}</> : null;
+  return date ? <> · Bought {date}</> : null;
 }

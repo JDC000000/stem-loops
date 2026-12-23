@@ -49,6 +49,7 @@ export async function POST(req: NextRequest, props: Ctx) {
     if (!r.ok) {
       if (r.reason === 'share_full') return refuse(409, 'SHARE_FULL');
       if (r.reason === 'list_limit') return refuse(409, 'SET_LIST_LIMIT');
+      if (r.reason === 'no_account') return refuse(401, 'AUTH_REQUIRED');
       return refuse(404, 'NOT_FOUND');
     }
     const body: JoinResponse = { set: { id: r.set.id, name: r.set.name }, joined: r.joined, own: r.own };

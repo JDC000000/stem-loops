@@ -126,7 +126,7 @@ const PRIVACY_DISCLOSURES = [
   'anyone with its link can see the set’s name, its song names, and their chords, keys and sections, with no account, until you turn the link off or delete the set.', // share links: who can see data that exists
   // Set sharing step 2: what a bandmate's saved copy holds, and when its chords go.
   'the chords and the web address of each song that came from a link',
-  'If you delete a song, its chords go from every copy.',
+  'A copy stops showing a song’s chords when that song’s audio is deleted from your account, or when you delete your account; the names and web addresses stay in it.',
 ];
 
 test('C-12 /privacy: the switch OFF removes the promise of chord estimation', () => {

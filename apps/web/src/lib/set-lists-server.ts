@@ -192,21 +192,22 @@ export function toItem(r: ItemRow): SetListItem {
 
 /** The caller's list with its items resolved, or null when it is not theirs (-> 404). `q`: inside a tx. */
 export async function getSetList(ownerId: string, listId: string, q: Client = db): Promise<SetListDetail | null> {
-  const list = await q.query<{ id: string; name: string }>(
-    `SELECT id::text AS id, name FROM public.set_lists WHERE id = $1::uuid AND user_id = $2::uuid`,
+  // member: this set is a copy made by joining a share link. That row goes when the sharer deletes
+  // their set, while the copied charts may stay, so either one makes it from_share. (Lost only when
+  // the shared set is gone and no copied song has a chart: then it is an ordinary set.)
+  const list = await q.query<{ id: string; name: string; member?: boolean }>(
+    `SELECT id::text AS id, name,
+            EXISTS (SELECT 1 FROM public.set_list_share_members m WHERE m.copied_set_list_id = set_lists.id AND m.user_id = $2::uuid) AS member
+       FROM public.set_lists WHERE id = $1::uuid AND user_id = $2::uuid`,
     [listId, ownerId],
   );
   if (list.rows.length === 0) return null;
-  // from_share: a copy made by joining a share link. The member row goes when the sharer deletes
-  // their set, while the copied charts may stay, so either one says it.
-  const items = await q.query<ItemRow & { from_share?: boolean }>(
+  const items = await q.query<ItemRow & { shared?: boolean }>(
     `SELECT s.item_id::text AS item_id, s.position, s.source, s.title,
             r.id AS live_id, r.status AS live_status, r.title AS live_title,
             (r.id IS NULL AND s.shared_job_id IS NOT NULL AND EXISTS (
               SELECT 1 FROM jobs WHERE jobs.id = s.shared_job_id AND ${CHART_JOB_SQL})) AS chart,
-            (s.shared_job_id IS NOT NULL OR EXISTS (
-              SELECT 1 FROM public.set_list_share_members m
-               WHERE m.copied_set_list_id = s.set_list_id AND m.user_id = $2::uuid)) AS from_share
+            s.shared_job_id IS NOT NULL AS shared
        FROM public.set_list_songs s
        LEFT JOIN LATERAL (
          SELECT jobs.id::text AS id, jobs.status, jobs.title
@@ -225,7 +226,14 @@ export async function getSetList(ownerId: string, listId: string, q: Client = db
       ORDER BY s.position`,
     [listId, ownerId, IN_FLIGHT_STATUSES],
   );
-  return { id: list.rows[0].id, name: list.rows[0].name, is_demo: false, ...(items.rows.some((r) => r.from_share === true) ? { from_share: true as const } : {}), items: items.rows.map(toItem) };
+  const fromShare = list.rows[0].member === true || items.rows.some((r) => r.shared === true);
+  return {
+    id: list.rows[0].id,
+    name: list.rows[0].name,
+    is_demo: false,
+    ...(fromShare ? { from_share: true as const } : {}),
+    items: items.rows.map(toItem),
+  };
 }
 
 /**

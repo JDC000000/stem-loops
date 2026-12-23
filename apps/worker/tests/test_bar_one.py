@@ -320,3 +320,61 @@ def test_an_error_while_finding_beat_one_keeps_the_song_and_its_loops(tmp_path, 
     monkeypatch.setattr(pipeline, "start_on_beat_one", boom)
     same, *_ = pipeline.extract_and_tag("j", stems, ["drums"], 4, downbeats=np.zeros(9))
     assert [loop["start_sec"] for loop in same] == [loop["start_sec"] for loop in plain]
+
+
+def test_a_bar_that_starts_exactly_half_a_beat_before_the_music_is_in_it():
+    grid = _grid(anchor=10.0)
+    assert _align(grid, _scores(grid, 3), music_start=9.75)[1] == -1
+
+
+def test_a_beat_one_heard_strongly_in_under_half_the_bars_still_counts():
+    grid = _grid()
+    curve = _scores(grid, 1, high=0.9)
+    for bar in range(0, 60):
+        if bar % 5 >= 2:
+            curve[int(round(grid.beat_time(4 * bar + 1) * FPS))] = 0.01
+    assert _align(grid, curve)[1] == 1
+
+
+def _extract_with(tmp_path, monkeypatch, align):
+    import soundfile as sf
+
+    from worker import pipeline
+
+    path = tmp_path / "drums.wav"
+    sf.write(path, _clicks(), 44100)
+    logs = []
+    monkeypatch.setattr(pipeline, "_update_job_tags", lambda *_: None)
+    monkeypatch.setattr(pipeline, "log_structured", lambda lvl, ev, **k: logs.append((lvl, ev, k)))
+    monkeypatch.setattr(pipeline, "start_on_beat_one", align)
+    loops, *_ = pipeline.extract_and_tag("j", {"drums": str(path)}, ["drums"], 4, downbeats=[0.0])
+    return loops, logs
+
+
+def test_any_error_while_finding_beat_one_is_logged_and_survived(tmp_path, monkeypatch):
+    def boom(*_):
+        raise IndexError("x")
+
+    loops, logs = _extract_with(tmp_path, monkeypatch, boom)
+    assert loops
+    assert ("WARN", "bar_one_failed", {"job_id": "j", "error": "x"}) in logs
+
+
+def test_the_check_is_logged(tmp_path, monkeypatch):
+    def keep(grid, *_):
+        return grid, {"moved_beats": 0, "scores": []}
+
+    _, logs = _extract_with(tmp_path, monkeypatch, keep)
+    assert ("INFO", "bar_one_checked", {"job_id": "j", "moved_beats": 0, "scores": []}) in logs
+
+
+def test_the_models_time_is_kept_for_the_log(monkeypatch):
+    clock = iter([10.0, 14.24])
+    monkeypatch.setenv("SONG_PARTS", "1")
+    monkeypatch.setattr(parts.time, "monotonic", lambda: next(clock))
+    monkeypatch.setattr(parts, "load_folds", lambda: [{}])
+    monkeypatch.setattr(parts, "_load_stems", lambda _: {})
+    monkeypatch.setattr(parts, "trim_edges", lambda f, _: f)
+    monkeypatch.setattr(parts, "window_power", lambda *_: {})
+    monkeypatch.setattr(parts.model, "listen", lambda *_: ([], None))
+    assert parts.listen("j", {}).seconds == 4.2

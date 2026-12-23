@@ -98,6 +98,11 @@ export const CHART_BACK = '‹ Back to the set';
 export const CHART_PLAY_NOTE = 'This makes the song’s audio in your account, in a few minutes. It uses one of your songs, unless you already have this one.';
 /** A song with no chart to show yet (kind "none"). */
 export const NO_CHART_YET = 'Its chords come with its audio.';
+/**
+ * On the row of a song with nothing to show. True of every way it gets there: the sharer's audio ran
+ * out or was removed, was never finished, or belonged to someone further back. We cannot tell which.
+ */
+export const CHORDS_GONE = 'No chords right now. The audio they came from isn’t available.';
 export const EDIT_SET = 'Edit this set';
 /** A demo song in a copy with nothing to play: it has no link of its own to make audio from. */
 export const DEMO_GONE = 'This demo song isn’t available right now.';

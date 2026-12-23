@@ -230,6 +230,17 @@ test('S5 renders the fixture: same order, a chip per song, the progress line, on
   });
 });
 
+test('S5 a row with nothing to play or read says why, in the list; a row with chords or audio does not', async () => {
+  const items = [...FIXTURE.items, { item_id: ITEM(5), position: 5, source: 'demo', title: 'Demo', state: 'unavailable', job_id: null }];
+  await withDom(async (dom) => {
+    await dom.mount(React.createElement(BandmateSet, { list: { ...FIXTURE, items }, part: null, go: () => {} }));
+    assert.deepEqual(qa(dom, 'bandmate-song').map((li) => li.querySelector('[data-testid="bandmate-gone"]')?.textContent ?? null), [
+      null, null, null, 'No chords right now. The audio they came from isn’t available.', 'This demo song isn’t available right now.',
+    ]);
+    await dom.unmountAll();
+  });
+});
+
 test('S5 taps: ready and getting-ready open the player; chords open the chart and make audio only on "Play along"', async () => {
   await withDom(async (dom) => {
     const went = [];
@@ -256,7 +267,8 @@ test('S5 an uploaded song: its view says why up front, with no Play along and no
     try {
       await dom.mount(React.createElement(BandmateSet, { list: FIXTURE, part: null, go: () => assert.fail('must not navigate') }));
       await tap(dom, qa(dom, 'bandmate-song')[3].querySelector('button'));
-      assert.equal(q(dom, 'bandmate-no-link').textContent, 'This song has no link, so we can’t make its audio here. Upload the song to play along.');
+      assert.equal(q(dom, 'bandmate-no-chart').textContent, 'No chords right now. The audio they came from isn’t available.');
+      assert.equal(q(dom, 'bandmate-no-link').textContent, 'This song has no link, so we can’t make its audio here. To play it, upload the song yourself and add it to this set. It goes in as a new song at the end, so you can then take this one out with “Edit this set”.');
       assert.equal(dom.window.document.querySelector('[data-testid="bandmate-chart-play"]'), null);
       assert.deepEqual(f.calls, []);
     } finally { f.restore(); await dom.unmountAll(); }

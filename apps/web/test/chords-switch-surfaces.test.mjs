@@ -125,7 +125,9 @@ const PRIVACY_DISCLOSURES = [
   'Klangio (Klangio GmbH, Germany) estimates the chords. We send them one audio file made from the instrument stems of your song; the vocal and drum stems are never sent.', // the processor list (B-8w)
   'anyone with its link can see the set’s name, its song names, and their chords, keys and sections, with no account, until you turn the link off or delete the set.', // share links: who can see data that exists
   // Set sharing step 2: what a bandmate's saved copy holds, and when its chords go.
-  'the chords and the web address of each song that came from a link',
+  'the chords, keys and sections, and the web address of each song that came from a link, so that they can make their own audio.',
+  'can save a copy of a shared set to their own account, and they can share their copy with others.',
+  'Removing a song from your set, turning the link off or deleting the set does not change copies already saved.',
   'A copy stops showing a song’s chords when that song’s audio is deleted from your account, or when you delete your account; the names and web addresses stay in it.',
 ];
 

@@ -127,6 +127,8 @@
   outline-offset: 2px;
 }
 .lp-song-id {
+  min-width: 0;
+  overflow-wrap: anywhere;
   font-family: var(--font-mono);
   font-size: var(--text-md);
   color: var(--text-primary);

@@ -90,7 +90,8 @@ export default function PrivacyPage() {
             <h2>How long</h2>
             <p>
               Uploaded files, fetched audio, stems, loops, the estimated chord track and our processing record for the
-              song are deleted after 24 hours.
+              song are deleted after 24 hours. Copies of a shared set that other people saved can keep some of this for
+              longer; see “Links to song pages” below.
             </p>
             <p>
               That is the Free plan, and every song started without an account. On Pro and Studio, the songs in your account
@@ -104,7 +105,7 @@ export default function PrivacyPage() {
             <p data-testid="privacy-library-retention">
               Your song library outlives that. For a song you started while signed in, we keep its link (or file name),
               which YouTube video a link points to, title, BPM and key, and when you first added it, after its audio is deleted, so it stays in your library marked “Audio expired”
-              and you can make it again. Nothing made from the audio is kept. That record stays until you remove the song
+              and you can make it again. Nothing made from the audio is kept in your library. That record stays until you remove the song
               from your library or delete your account. Set lists you make (their names and the songs in them) are kept
               until you delete them or your account.
             </p>

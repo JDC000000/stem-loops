@@ -86,6 +86,11 @@ export type PickUpView = {
 };
 
 /** What the card shows, or null when there is nothing to show. */
+/** The card's height in px the last time this device showed it ('0': nothing to show); read before paint by the landing boot script. */
+export const PICK_UP_SHOWN_KEY = 'sl-pick-up-shown';
+/** Set on <html> before first paint when the card is expected: its space is held above the paste box. */
+export const PICK_UP_EXPECTED_CLASS = 'pick-up-expected';
+
 export function pickUpView(res: unknown, part: Part | null): PickUpView | null {
   const r = res as Partial<PickUpResponse> | null | undefined;
   const song = r?.song;

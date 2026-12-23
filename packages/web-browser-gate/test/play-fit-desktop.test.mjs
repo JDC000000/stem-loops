@@ -299,6 +299,7 @@ test('a phone: opening the chord sheet does not push the chords and Play down', 
 });
 
 test('every gate that bundles the player measures the CSS Next serves', () => {
+  assert.equal(nextCss({ outputFiles: [{ path: 'x.css', text: 'a{flex:1 1 0}' }] }), 'a{flex:1 1}', 'nextCss gave back the CSS before the step');
   const dir = dirname(fileURLToPath(import.meta.url));
   const gates = readdirSync(dir).filter((f) => {
     const src = readFileSync(join(dir, f), 'utf8');

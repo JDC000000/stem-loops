@@ -2,6 +2,7 @@
 // through (postcss-flexbugs-fixes, the copy inside apps/web's own `next`). It writes `flex: 1 1 0` as
 // `flex: 1 1`, a basis of 0%, which in a column of no set height means "as tall as what is in it".
 // That is how the chords pushed Play off the live page while every check on the source CSS passed.
+// Only that step: the vendor prefixes Next also adds are not needed in the gates' Chromium.
 // Every gate that measures the player takes its CSS from here (held by play-fit-desktop.test.mjs).
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';

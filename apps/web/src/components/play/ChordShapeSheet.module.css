@@ -112,6 +112,9 @@
   (min-width: 1024px) and (min-height: 500px) and (max-height: 719px) {
   .layer { padding: 64px 16px 0 0; }
   .layer > [role='dialog'] { width: 408px; max-height: calc(100% - 72px); }
+  /* A song opened from a set list: the sheet starts under the "Next song" row (44px and its line). */
+  :global([data-testid='player']:has([data-testid='set-next-row'])) .layer { padding-top: 117px; }
+  :global([data-testid='player']:has([data-testid='set-next-row'])) .layer > [role='dialog'] { max-height: calc(100% - 8px); }
 }
 
 /* A phone on its side: Sheet's own right-hand panel, at full height. */

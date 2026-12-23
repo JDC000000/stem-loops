@@ -152,6 +152,23 @@ export function remakeHooks(entryId: string, userId: string) {
   };
 }
 
+/**
+ * Hooks for making a set-list item's audio (POST /api/set-lists/:id/items/:item/audio). Re-make's
+ * reuse rule without its library entry: any live job of this user + URL is the one the set plays
+ * (getSetList), so it is reused whatever its stems. Same link-dedupe lock, so a double tap, a
+ * paste and a Re-make of one link make one job.
+ */
+export function setItemHooks() {
+  return {
+    findExisting: (db: Queryable, ctx: { userId: string; canonicalUrl: string }): Promise<string | null> =>
+      findLiveJobByUrl(db, ctx.userId, ctx.canonicalUrl),
+    beforeInsert: async (client: Queryable, ctx: { userId: string; canonicalUrl: string }): Promise<string | null> => {
+      await client.query(LINK_DEDUPE_LOCK_SQL, [ctx.userId, ctx.canonicalUrl]);
+      return findLiveJobByUrl(client, ctx.userId, ctx.canonicalUrl);
+    },
+  };
+}
+
 type HookCtx = { userId: string; canonicalUrl: string; requestedStems: readonly string[]; loopLengthBars: number };
 
 /** The paste lookup: live job of this user + URL with the same stem set and loop length,

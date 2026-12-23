@@ -1,0 +1,329 @@
+// Set share links in the browser: the owner's "Share this set" controls, the public chart, the
+// two /s/ pages, and the places a share token must never reach (Referer, caches, Sentry,
+// analytics). The server rules are in set-share-pg.test.mjs.
+import { test } from 'node:test';
+import assert from './helpers/dom-assert.mjs';
+import { readFileSync } from 'node:fs';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { renderToStaticMarkup } from 'react-dom/server';
+
+import { buildModuleGraph } from './helpers/module-graph.mjs';
+import { withDom } from './helpers/dom.mjs';
+import { maskJobIds, scrubEvent, beforeBreadcrumb } from '../src/lib/sentry-options.ts';
+
+const WEB = join(dirname(fileURLToPath(import.meta.url)), '..');
+const React = (await import('react')).default;
+
+const graph = buildModuleGraph({
+  name: 'set-share-ui',
+  entries: ['components/setlists/ShareSet.tsx', 'components/setlists/SetListView.tsx', 'components/share/SharedChart.tsx', 'app/s/[token]/page.tsx', 'app/s/[token]/[item]/page.tsx', 'app/s/layout.tsx', 'middleware.ts', 'lib/analytics.ts', 'lib/r2.ts'],
+  overrides: {
+    'lib/auth/supabase.ts': 'export const getUser = async () => globalThis.__sharedViewer ?? null;',
+    'components/chrome/SignedInChrome.tsx': 'export default function C() { return null; }',
+    'lib/set-share-server.ts': 'export const getSharedSet = async (t) => { globalThis.__sharedAsked.push(t); return globalThis.__sharedSet; };',
+  },
+  packages: {
+    'next/headers': 'export const headers = async () => new Headers({ "x-forwarded-for": globalThis.__shareIp ?? "198.51.100.1" });',
+    'next/navigation': 'export const notFound = () => { throw Object.assign(new Error("404"), { digest: "NEXT_HTTP_ERROR_FALLBACK;404" }); };',
+    'next/server': `export class NextResponse { constructor() { this.headers = new Headers(); this.cookies = { getAll: () => [], set() {} }; } static next() { return new NextResponse(); } static rewrite() { return new NextResponse(); } }`,
+    '@supabase/ssr': 'export const createServerClient = () => ({ auth: { getUser: async () => ({ data: { user: null }, error: null }) } });',
+    '@vercel/analytics': 'export const track = () => {};',
+  },
+});
+const { ShareSet } = await import(graph.url('components/setlists/ShareSet.tsx'));
+const { SetListView } = await import(graph.url('components/setlists/SetListView.tsx'));
+const { SharedChart } = await import(graph.url('components/share/SharedChart.tsx'));
+const SetPage = (await import(graph.url('app/s/[token]/page.tsx'))).default;
+const SongPage = (await import(graph.url('app/s/[token]/[item]/page.tsx'))).default;
+const layout = await import(graph.url('app/s/layout.tsx'));
+
+const LIST = '3f2b8c1e-5a4d-4e6f-8a9b-0c1d2e3f4a5b';
+const TOKEN = 'aB3_dE6-gH9jK2mN5pQ8rS1tU4vW7xYz';
+const ITEM = (n) => `a0000000-0000-4000-8000-00000000000${n}`;
+const NOTE = 'Anyone with this link can see this set’s name, its song names as shown here, and their chords. They can’t change your set.';
+
+function stubFetch(handler) {
+  const had = Object.prototype.hasOwnProperty.call(globalThis, 'fetch');
+  const real = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, init = {}) => {
+    calls.push(`${init.method ?? 'GET'} ${url}`);
+    const [status, body] = handler(String(url), init);
+    return { ok: status >= 200 && status < 300, status, json: async () => body };
+  };
+  return { calls, restore: () => { if (had) globalThis.fetch = real; else delete globalThis.fetch; } };
+}
+/** navigator.clipboard / navigator.share for one test. */
+function stubNavigator(props) {
+  const nav = globalThis.navigator;
+  const before = Object.keys(props).map((k) => [k, Object.getOwnPropertyDescriptor(nav, k)]);
+  for (const [k, value] of Object.entries(props)) Object.defineProperty(nav, k, { value, configurable: true });
+  return () => { for (const [k, d] of before) { if (d) Object.defineProperty(nav, k, d); else delete nav[k]; } };
+}
+const byShare = (dom, k) => dom.find(`[data-share="${k}"]`);
+const API = `/api/set-lists/${LIST}/share`;
+
+// ── owner ──────────────────────────────────────────────────────────────────
+
+test('share, copy, send, then turn off with a confirm in the page; focus is never lost', async () => {
+  await withDom(async (dom) => {
+    let on = false;
+    const f = stubFetch((_u, init) => {
+      if (init.method === 'POST') on = true;
+      if (init.method === 'DELETE') on = false;
+      return [200, { share: on ? { path: `/s/${TOKEN}` } : null }];
+    });
+    const copied = [];
+    const sent = [];
+    const undo = stubNavigator({ clipboard: { writeText: async (t) => copied.push(t) }, share: async (d) => sent.push(d) });
+    const active = () => dom.window.document.activeElement.getAttribute('data-share');
+    const said = () => dom.find('[data-testid="set-share-message"]').textContent;
+    try {
+      await dom.mount(React.createElement(ShareSet, { listId: LIST, name: 'JAMS', hasSongs: true }));
+      await dom.act();
+      assert.equal(byShare(dom, 'share').textContent, 'Share this set');
+      assert.ok(dom.find('[data-testid="set-share"]').textContent.includes(NOTE));
+      await dom.act(() => byShare(dom, 'share').click());
+      await dom.act();
+      const url = `${dom.window.location.origin}/s/${TOKEN}`;
+      assert.equal(dom.find('#set-share-link').value, url);
+      assert.equal(active(), 'copy');
+      await dom.act(() => byShare(dom, 'copy').click());
+      await dom.act();
+      assert.deepEqual(copied, [url]);
+      assert.equal(said(), 'Link copied.');
+      await dom.act(() => byShare(dom, 'send').click());
+      assert.deepEqual(sent, [{ title: 'JAMS', url }]);
+      await dom.act(() => byShare(dom, 'off').click());
+      assert.equal(active(), 'keep');
+      assert.ok(!f.calls.includes(`DELETE ${API}`), 'nothing is turned off before the confirm');
+      await dom.act(() => byShare(dom, 'keep').click());
+      assert.equal(active(), 'off');
+      await dom.act(() => byShare(dom, 'off').click());
+      await dom.act(() => byShare(dom, 'confirm').click());
+      await dom.act();
+      assert.equal(active(), 'share');
+      assert.equal(said(), 'Link turned off. It no longer opens this set.');
+      assert.deepEqual(f.calls, [`GET ${API}`, `POST ${API}`, `DELETE ${API}`]);
+    } finally {
+      undo();
+      f.restore();
+      await dom.unmountAll();
+    }
+  });
+});
+
+test('a live link shows at once; no share sheet, no Send button; a failed turn-off keeps the link and says so', async () => {
+  await withDom(async (dom) => {
+    const f = stubFetch((_u, init) => (init.method === 'DELETE' ? [500, { message: 'We could not turn off this link. Please try again.' }] : [200, { share: { path: `/s/${TOKEN}` } }]));
+    const undo = stubNavigator({ share: undefined, clipboard: undefined });
+    try {
+      await dom.mount(React.createElement(ShareSet, { listId: LIST, name: 'JAMS', hasSongs: false }));
+      await dom.act();
+      assert.ok(byShare(dom, 'copy'), 'a set emptied after sharing can still be turned off');
+      assert.equal(byShare(dom, 'send'), null);
+      await dom.act(() => byShare(dom, 'copy').click()); // no clipboard: the link is selected instead
+      await dom.act();
+      assert.equal(dom.find('[data-testid="set-share-message"]').textContent, 'Copy the selected link.');
+      await dom.act(() => byShare(dom, 'off').click());
+      await dom.act(() => byShare(dom, 'confirm').click());
+      await dom.act();
+      assert.match(dom.find('[data-testid="set-share-message"]').textContent, /could not turn off/);
+      assert.ok(dom.find('#set-share-link'));
+    } finally {
+      undo();
+      f.restore();
+      await dom.unmountAll();
+    }
+  });
+});
+
+test('the share controls are on an account’s own set and never on the Demo set', async () => {
+  for (const [id, isDemo] of [[LIST, false], ['demo', true]]) {
+    await withDom(async (dom) => {
+      const items = [{ item_id: ITEM(1), position: 0, source: 'link', title: 'Creep', state: 'ready', job_id: 'j1' }];
+      const f = stubFetch((u) => (u.endsWith('/share') ? [200, { share: null }] : [200, { list: { id, name: 'X', is_demo: isDemo, items } }]));
+      try {
+        await dom.mount(React.createElement(SetListView, { id }));
+        await dom.act();
+        assert.equal(!!byShare(dom, 'share'), !isDemo);
+        assert.equal(f.calls.some((c) => c.endsWith('/share')), !isDemo);
+      } finally {
+        f.restore();
+        await dom.unmountAll();
+      }
+    });
+  }
+});
+
+// ── public pages ───────────────────────────────────────────────────────────
+
+const THREE = { name: 'Friday gig', songs: [
+  { item_id: ITEM(1), title: 'Wonderwall', available: true },
+  { item_id: ITEM(2), title: 'Creep', available: false },
+  { item_id: ITEM(3), title: 'Offline', available: true },
+] };
+const render = async (Page, params) => renderToStaticMarkup(await Page({ params: Promise.resolve(params) }));
+const reset = (set) => { globalThis.__sharedAsked = []; globalThis.__sharedSet = set; };
+
+test('/s/<token>: songs in order, each opening its chart; a song without chords says so', async () => {
+  reset(THREE);
+  const html = await render(SetPage, { token: TOKEN });
+  assert.match(html, /<h1[^>]*>Friday gig<\/h1>/);
+  assert.deepEqual([...html.matchAll(/href="([^"]+)"/g)].map((m) => m[1]), [`/s/${TOKEN}/${ITEM(1)}`, `/s/${TOKEN}/${ITEM(3)}`, '/signup']);
+  assert.ok(html.indexOf('Wonderwall') < html.indexOf('Creep') && html.indexOf('Creep') < html.indexOf('Offline'));
+  assert.ok(html.includes('Chords aren’t available for this song right now.'));
+  assert.ok(html.includes('Create a free account'));
+  assert.ok(!/Play along with this set/.test(html), 'step 2 is not promised');
+  globalThis.__sharedViewer = { user_id: 'someone' };
+  assert.ok(!(await render(SetPage, { token: TOKEN })).includes('/signup'), 'a signed-in visitor is not told to make an account');
+  globalThis.__sharedViewer = null;
+  globalThis.__sharedAsked.pop();
+  assert.deepEqual(globalThis.__sharedAsked, [TOKEN]);
+});
+
+test('/s/<token>/<item>: previous and next song by name; unavailable song; ends of the set', async () => {
+  reset(THREE);
+  const mid = await render(SongPage, { token: TOKEN, item: ITEM(2) });
+  assert.ok(mid.includes('Chords aren’t available for this song right now.'));
+  assert.match(mid, new RegExp(`href="/s/${TOKEN}/${ITEM(1)}" aria-label="Previous song: Wonderwall"`));
+  assert.match(mid, new RegExp(`href="/s/${TOKEN}/${ITEM(3)}" aria-label="Next song: Offline"`));
+  const first = await render(SongPage, { token: TOKEN, item: ITEM(1) });
+  assert.ok(!first.includes('Previous song') && first.includes('Next song'));
+  const last = await render(SongPage, { token: TOKEN, item: ITEM(3) });
+  assert.ok(last.includes('Previous song') && !last.includes('Next song'));
+});
+
+test('a dead token and an item outside the set are the app’s 404; the read limit stops before the lookup', async () => {
+  const is404 = (e) => /404/.test(e.digest);
+  reset(null);
+  await assert.rejects(SetPage({ params: Promise.resolve({ token: 'x' }) }), is404);
+  await assert.rejects(SongPage({ params: Promise.resolve({ token: 'x', item: ITEM(1) }) }), is404);
+  reset(THREE);
+  await assert.rejects(SongPage({ params: Promise.resolve({ token: TOKEN, item: ITEM(9) }) }), is404);
+  globalThis.__shareIp = '198.51.100.99';
+  try {
+    for (let i = 0; i < 180; i += 1) await SetPage({ params: Promise.resolve({ token: TOKEN }) });
+    reset(THREE);
+    assert.match(await render(SetPage, { token: TOKEN }), /too fast/);
+    assert.deepEqual(globalThis.__sharedAsked, []);
+  } finally {
+    delete globalThis.__shareIp;
+  }
+});
+
+test('the chart: chords through the share link only; transpose and Simple/Detailed change what is shown', async () => {
+  await withDom(async (dom) => {
+    const f = stubFetch(() => [200, {
+      available: true, musical_key: 'A minor', beat_grid: null, sections: [],
+      segments: [{ start_sec: 0, end_sec: 4, label: 'A:min', confidence: 1 }, { start_sec: 4, end_sec: 8, label: 'F:maj', confidence: 1 }],
+    }]);
+    try {
+      await dom.mount(React.createElement(SharedChart, { token: TOKEN, itemId: ITEM(1) }));
+      await dom.act();
+      const text = () => dom.find('[data-testid="chord-overlay"]').textContent;
+      assert.match(text(), /Am/);
+      await dom.act(() => dom.find('[data-testid="transpose-up"]').click());
+      await dom.act(() => dom.find('[data-testid="transpose-up"]').click());
+      assert.match(text(), /Bm/);
+      assert.doesNotMatch(text(), /Am/);
+      const detailed = [...dom.findAll('button')].find((b) => b.textContent === 'Detailed');
+      await dom.act(() => detailed.click());
+      assert.equal(detailed.getAttribute('aria-pressed'), 'true');
+      assert.deepEqual(f.calls, [`GET /api/s/${TOKEN}/songs/${ITEM(1)}/chords`]);
+    } finally {
+      f.restore();
+      await dom.unmountAll();
+    }
+  });
+});
+
+test('the chart says what happened: no chords, a link turned off meanwhile, or a failure with Try again', async () => {
+  for (const [res, want] of [
+    [[200, { available: false }], /Chords aren’t available for this song right now\./],
+    [[404, {}], /This link doesn’t open this song any more\./],
+    [[500, {}], /We could not load these chords just now\.Try again/],
+  ]) {
+    await withDom(async (dom) => {
+      const f = stubFetch(() => res);
+      try {
+        const host = await dom.mount(React.createElement(SharedChart, { token: TOKEN, itemId: ITEM(1) }));
+        await dom.act();
+        assert.match((host?.textContent ?? dom.window.document.body.textContent), want);
+      } finally {
+        f.restore();
+        await dom.unmountAll();
+      }
+    });
+  }
+});
+
+// ── the token stays put ────────────────────────────────────────────────────
+
+test('middleware: /s/ and /api/s/ get no-referrer, noindex and no-store; other paths are unchanged', async () => {
+  const mw = await import(graph.url('middleware.ts'));
+  const run = async (path) => (await mw.middleware({ nextUrl: new URL(`https://stem-loops.com${path}`), cookies: { getAll: () => [], set() {} } })).headers;
+  const saved = [process.env.NEXT_PUBLIC_SUPABASE_URL, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY];
+  try {
+    for (const env of [undefined, 'https://proj.supabase.co']) {
+      if (env) { process.env.NEXT_PUBLIC_SUPABASE_URL = env; process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = 'k'; }
+      else { delete process.env.NEXT_PUBLIC_SUPABASE_URL; delete process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY; }
+      for (const p of [`/s/${TOKEN}`, `/s/${TOKEN}/${ITEM(1)}`, `/api/s/${TOKEN}/songs/x/chords`, `/%73/${TOKEN}`, '/s/%E0%A4%A']) {
+        const h = await run(p);
+        assert.deepEqual([h.get('referrer-policy'), h.get('x-robots-tag'), h.get('cache-control')], ['no-referrer', 'noindex, nofollow', 'private, no-store'], p);
+        assert.ok(h.get('content-security-policy'), p);
+      }
+      for (const p of ['/', '/sets/x', '/signup', '/api/set-lists', '/api/stems/s/x', '/x/s/y']) {
+        const h = await run(p);
+        assert.deepEqual([h.get('referrer-policy'), h.get('x-robots-tag'), h.get('cache-control')], ['strict-origin', null, null], p);
+      }
+    }
+  } finally {
+    for (const [i, k] of ['NEXT_PUBLIC_SUPABASE_URL', 'NEXT_PUBLIC_SUPABASE_ANON_KEY'].entries()) { if (saved[i] === undefined) delete process.env[k]; else process.env[k] = saved[i]; }
+  }
+  const m = new RegExp(`^${mw.config.matcher[0]}$`);
+  assert.ok(m.test(`/s/${TOKEN}`) && m.test(`/api/s/${TOKEN}/songs/x/chords`), 'the matcher covers them');
+  assert.deepEqual([layout.metadata.robots, layout.metadata.referrer], [{ index: false, follow: false }, 'no-referrer']);
+});
+
+test('Sentry and analytics never carry the token', async () => {
+  const { scrubAnalyticsUrl } = await import(graph.url('lib/analytics.ts'));
+  assert.equal(scrubAnalyticsUrl({ type: 'pageview', url: `https://stem-loops.com/s/${TOKEN}/${ITEM(1)}?x=1` }).url, 'https://stem-loops.com/s/[token]/[id]');
+  assert.equal(maskJobIds(`/api/s/${TOKEN}/songs/${ITEM(1)}/chords`), '/api/s/[token]/songs/[id]/chords');
+  assert.equal(maskJobIds(`%2Fs%2F${TOKEN}`), '%2Fs%2F[token]');
+  assert.equal(maskJobIds('/sets/abc /jobs/abc'), '/sets/abc /jobs/abc');
+  const ev = scrubEvent({
+    request: { url: `https://stem-loops.com/s/${TOKEN}`, headers: { referer: `https://stem-loops.com/s/${TOKEN}`, 'next-url': `/s/${TOKEN}` } },
+    transaction: `GET /s/${TOKEN}`,
+    contexts: { nextjs: { request_path: `/api/s/${TOKEN}/songs/x/chords` } },
+  });
+  const crumbs = [
+    beforeBreadcrumb({ message: `GET https://stem-loops.com/s/${TOKEN}`, data: { url: `/api/s/${TOKEN}/songs/x/chords` } }),
+    beforeBreadcrumb({ data: { from: `/s/${TOKEN}`, to: `/s/${TOKEN}/${ITEM(2)}` } }),
+  ];
+  assert.ok(!JSON.stringify([ev, crumbs]).includes(TOKEN));
+});
+
+test('readPlayChords: the file; null when it does not exist; any other fault throws', async () => {
+  const { r2, readPlayChords } = await import(graph.url('lib/r2.ts'));
+  let next;
+  const keys = [];
+  r2.send = async (cmd) => { keys.push(cmd.input.Key); return next(); };
+  next = () => ({ Body: { transformToString: async () => '{"segments":[]}' }, ContentLength: 15 });
+  assert.deepEqual(await readPlayChords('JOB'), { segments: [] });
+  assert.deepEqual(keys, ['jobs/JOB/play.chords.json']);
+  next = () => { throw Object.assign(new Error('x'), { name: 'NoSuchKey' }); };
+  assert.equal(await readPlayChords('JOB'), null);
+  next = () => { throw Object.assign(new Error('denied'), { name: 'AccessDenied', $metadata: { httpStatusCode: 403 } }); };
+  await assert.rejects(readPlayChords('JOB'), /denied/);
+  next = () => ({ Body: { transformToString: async () => '{}' }, ContentLength: 3_000_000 });
+  await assert.rejects(readPlayChords('JOB'), /too large/);
+});
+
+test('copy: no em-dash in the words a person reads, and every control is at least 44px', () => {
+  const css = readFileSync(join(WEB, 'src/components/setlists/SetLists.module.css'), 'utf8');
+  for (const c of ['secondary', 'textLink', 'rowLink']) assert.match(css.match(new RegExp(`\\n\\.${c} \\{([^}]*)\\}`))[1], /min-height: var\(--touch-min\)/, c);
+  reset(THREE);
+  return render(SetPage, { token: TOKEN }).then((html) => assert.ok(!html.includes('—')));
+});

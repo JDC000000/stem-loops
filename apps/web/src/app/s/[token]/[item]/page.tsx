@@ -3,7 +3,9 @@
 import { notFound } from 'next/navigation';
 import { SharedChart } from '@/components/share/SharedChart';
 import { loadSharedSet } from '@/components/share/load-shared-set';
-import { ShareFooter, ShareRateLimited, viewerSignedIn } from '@/components/share/ShareFooter';
+import { ShareRateLimited, viewerSignedIn } from '@/components/share/ShareFooter';
+import { JoinSet } from '@/components/set-share/JoinSet';
+import shareStyles from '@/components/set-share/SetShare.module.css';
 import styles from '@/components/setlists/SetLists.module.css';
 import { CHORDS_UNAVAILABLE, sharePath, sharedSongPath } from '@/lib/set-share';
 
@@ -18,15 +20,18 @@ export default async function SharedSongPage(props: { params: Promise<{ token: s
   const next = set.songs[i + 1];
   return (
     <main className={`${styles.page} ${styles.sharePage}`} data-testid="shared-song-page">
-      <p className={styles.status} style={{ margin: 0 }}>
+      {/* 29C S2: the set on the left, where this song sits in it on the right. */}
+      <p className={shareStyles.crumbs}>
         <a className={styles.textLink} href={sharePath(token)}>
-          ‹ {set.name}
+          ‹{'\u00a0'}
+          {set.name}
         </a>
+        <span className={shareStyles.position}>
+          <span className={styles.srOnly}>Song </span>
+          {i + 1} of {set.songs.length}
+        </span>
       </p>
       <h1 className={styles.title}>{song.title}</h1>
-      <p className={styles.status}>
-        Song {i + 1} of {set.songs.length}
-      </p>
       {song.available ? <SharedChart token={token} itemId={song.item_id} /> : <p className={styles.status}>{CHORDS_UNAVAILABLE}</p>}
       <nav className={styles.shareNav} aria-label="Songs in this set">
         {prev ? (
@@ -40,7 +45,8 @@ export default async function SharedSongPage(props: { params: Promise<{ token: s
           </a>
         ) : null}
       </nav>
-      <ShareFooter signedIn={await viewerSignedIn()} />
+      {/* The same one action as the set page (S1): get the whole set. */}
+      <JoinSet token={token} setName={set.name} songCount={set.songs.length} signedIn={await viewerSignedIn()} sticky={false} />
     </main>
   );
 }

@@ -9,7 +9,25 @@
 // page scrolls to the demo card and focus lands on the card's "Play the demo" button, so a keyboard
 // or screen-reader user is where a tap would put them. Off the home page (no #demo) it is followed.
 // It shows only below 1040px: on a wide screen the demo card is already beside the form (landing.css).
+import type { MouseEvent } from 'react';
+
 export const DEMO_LINK_TEXT = 'Try the demo';
+
+/** The click handler of every in-page link to #demo (the home switch has one too). Following the
+ *  link itself would add a history entry, which closes a demo that is open (lib/ui/back-to-close). */
+export function goToDemo(e: MouseEvent<HTMLAnchorElement>): void {
+  // A modified or non-primary click (new tab, new window, download...) is the browser's.
+  if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+  const demo = document.getElementById('demo');
+  if (!demo) return;
+  e.preventDefault();
+  const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  demo.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
+  demo.querySelector<HTMLButtonElement>('.demo-play')?.focus({ preventScroll: true });
+  // The URL says #demo, as it would without JS. replaceState neither scrolls nor adds a
+  // history entry; history.state is passed back so Next's router state is kept.
+  history.replaceState(history.state, '', '#demo');
+}
 
 export function DemoLink() {
   return (
@@ -17,19 +35,7 @@ export function DemoLink() {
       <a
         href="#demo"
         data-testid="home-demo-link"
-        onClick={(e) => {
-          // A modified or non-primary click (new tab, new window, download...) is the browser's.
-          if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-          const demo = document.getElementById('demo');
-          if (!demo) return;
-          e.preventDefault();
-          const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-          demo.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
-          demo.querySelector<HTMLButtonElement>('.demo-play')?.focus({ preventScroll: true });
-          // The URL says #demo, as it would without JS. replaceState neither scrolls nor adds a
-          // history entry; history.state is passed back so Next's router state is kept.
-          history.replaceState(history.state, '', '#demo');
-        }}
+        onClick={goToDemo}
       >
         {DEMO_LINK_TEXT}
       </a>

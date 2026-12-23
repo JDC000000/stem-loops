@@ -6,10 +6,16 @@
 import type { SetListItem } from '@/lib/set-lists';
 import { partLabel, type Part } from '@/lib/play/presets';
 
+// ── S1 / S2: the shared pages ─────────────────────────────────────────────────
+// True for everyone who opens the link, the owner included (the page does not look up who it is).
+export const SHARED_KICKER = 'A shared set';
 export const songCount = (n: number): string => `${n} ${n === 1 ? 'song' : 'songs'}`;
 
 // ── S3: get this set in your account ──────────────────────────────────────────
 export const JOIN_CTA = 'Play along with this set';
+/** Above the button, before any tap: what they get and, signed out, that the account is free. */
+export const JOIN_LEAD = 'Get these songs in a free account, in the same order, with the chords we have for them.';
+export const JOIN_LEAD_SIGNED_IN = 'Get these songs in your account, in the same order, with the chords we have for them.';
 export const JOIN_TITLE = 'Get this set in your account';
 /** Under the title. True of the join route: the copy keeps the order and every chart. */
 export const JOIN_TEXT = 'A free account. The same songs in the same order, with the chords we have for them.';
@@ -39,6 +45,8 @@ export const yourSetLine = (part: Part | null, count: number): string =>
 export type SetSong = SetListItem & { eta_min?: number };
 
 export type SongStatusKind = 'ready' | 'getting-ready' | 'chords' | 'none';
+/** A copied song whose chart reads now (S5 chip, and the copy's edit view). */
+export const CHART_NOW_CHIP = 'Chords now';
 export type SongStatus = { kind: SongStatusKind; chip: string | null };
 
 /** What a song can do now. Pure: the chip text and whether a tap plays, waits or reads chords. */
@@ -48,7 +56,7 @@ export function songStatus(song: SetSong): SongStatus {
     const m = song.eta_min;
     return { kind: 'getting-ready', chip: typeof m === 'number' && m > 0 ? `Ready in ${Math.ceil(m)} min` : 'Getting ready' };
   }
-  if (song.chart) return { kind: 'chords', chip: 'Chords now' };
+  if (song.chart) return { kind: 'chords', chip: CHART_NOW_CHIP };
   return { kind: 'none', chip: null };
 }
 

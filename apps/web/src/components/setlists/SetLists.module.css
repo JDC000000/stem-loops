@@ -413,11 +413,6 @@
 .shareNav {
   margin-top: var(--space-4);
 }
-.shareFoot {
-  margin-top: var(--space-6);
-  padding-top: var(--space-4);
-  border-top: 1px solid var(--border-subtle);
-}
 /* Kept narrow at every screen width: under the chart's 560px breakpoint it wraps into rows, so the
    whole song reads down the page. Wider, it is one strip to scroll sideways. */
 .sharePage {

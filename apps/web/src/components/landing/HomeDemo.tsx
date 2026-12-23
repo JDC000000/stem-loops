@@ -15,12 +15,13 @@
 //
 // The player is a fixed, full-screen layer on purpose: on a phone it IS the P1 screen,
 // which was designed to fit 390×844 and 360×800 portrait without turning the phone. Its
-// back arrow closes the layer in place and returns focus to the Play button.
+// back arrow, and the browser's Back, close the layer in place and return focus to the Play button.
 import { useCallback, useEffect, useRef, useState, type ComponentType } from 'react';
 import { DEMO_SONGS, type DemoSong } from '@/lib/demo-catalog';
 import { trackEvent } from '@/lib/analytics';
 import { Ic } from './Icons';
 import { DEMO_OPEN_EVENT } from '@/lib/home-switch';
+import { useBackToClose } from '@/lib/ui/back-to-close';
 
 type LayerComponent = ComponentType<{ jobId: string; onClose: () => void }>;
 
@@ -62,14 +63,18 @@ export function HomeDemo({ chordsShown = true }: { chordsShown?: boolean } = {})
   const [Layer, setLayer] = useState<LayerComponent | null>(null);
   const playRef = useRef<HTMLButtonElement | null>(null);
   const restoreFocus = useRef(false);
+  // Counts opens and closes: an answer that arrives after Back has cancelled its open is dropped.
+  const attempt = useRef(0);
 
   const open = useCallback(async () => {
     // 29C: the home switch above pauses its loop, so two songs never play at once.
     window.dispatchEvent(new Event(DEMO_OPEN_EVENT));
+    const mine = ++attempt.current;
     setState({ kind: 'opening' });
     try {
       const [mod, res] = await Promise.all([import('./DemoPlayerLayer'), fetch('/api/demos')]);
       const body = (await res.json().catch(() => null)) as { demos?: ApiDemo[] } | null;
+      if (mine !== attempt.current) return;
       const id = res.ok && body?.demos ? pickDemoJob(body.demos, chosen.slug) : null;
       // A component goes into state through the updater form, or React would call it.
       setLayer(() => mod.default);
@@ -77,14 +82,17 @@ export function HomeDemo({ chordsShown = true }: { chordsShown?: boolean } = {})
       // 2A: the public catalog slug only; this poster is the no-account entry to the demo.
       if (id) trackEvent('demo_play', { song: chosen.slug });
     } catch {
-      setState({ kind: 'error' });
+      if (mine === attempt.current) setState({ kind: 'error' });
     }
   }, [chosen.slug]);
 
   const close = useCallback(() => {
+    attempt.current++;
     restoreFocus.current = true;
     setState({ kind: 'poster' });
   }, []);
+  // From the tap on, not only once the player is up: Back on "Opening the player…" cancels it.
+  useBackToClose(state.kind === 'opening' || state.kind === 'open', close);
 
   useEffect(() => {
     if (state.kind === 'poster' && restoreFocus.current) {

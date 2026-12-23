@@ -1,6 +1,6 @@
 'use client';
 
-// S3 (and the join itself): the bottom of a shared set's page, /s/<token>. One lime action,
+// S3 (and the join itself): the bottom of both shared pages, /s/<token> and /s/<token>/<item>. One lime action,
 // "Play along with this set". Signed out, it opens the sign-up panel with the set's name still
 // on screen; the tap on either way in leaves a one-time mark for this set in this browser, and
 // both come back to /s/<token>?join=1. The page joins by itself only when that mark is there, so
@@ -18,6 +18,8 @@ import { PartForSet } from './PartForSet';
 import {
   JOIN_AUDIO_NOTE,
   JOIN_CTA,
+  JOIN_LEAD,
+  JOIN_LEAD_SIGNED_IN,
   JOIN_SIGNIN,
   JOIN_SIGNUP,
   JOIN_TEXT,
@@ -44,13 +46,15 @@ export interface JoinSetProps {
   readonly signedIn: boolean;
   /** The page was opened with ?join=1 (back from sign-up or sign-in). Joins only with this browser's mark. */
   readonly autoJoin?: boolean;
+  /** false on the song page: the bar stays in the page instead of over the chart. */
+  readonly sticky?: boolean;
   /** Navigation, injectable for tests. */
   readonly go?: (href: string) => void;
 }
 
 const navigate = (href: string) => window.location.assign(href);
 
-export function JoinSet({ token, setName, songCount: count, signedIn, autoJoin = false, go = navigate }: JoinSetProps) {
+export function JoinSet({ token, setName, songCount: count, signedIn, autoJoin = false, sticky = true, go = navigate }: JoinSetProps) {
   const [phase, setPhase] = useState<Phase>({ kind: 'idle' });
   const busy = useRef(false);
   const live = useRef(true);
@@ -153,7 +157,10 @@ export function JoinSet({ token, setName, songCount: count, signedIn, autoJoin =
   }
 
   return (
-    <div className={styles.bar} data-testid="join-bar">
+    <div className={sticky ? styles.bar : `${styles.bar} ${styles.flat}`} data-testid="join-bar">
+      <p className={styles.lead} data-testid="join-lead">
+        {signedIn ? JOIN_LEAD_SIGNED_IN : JOIN_LEAD}
+      </p>
       <button type="button" className={styles.primary} onClick={tap} aria-disabled={joining || undefined} data-testid="join-cta">
         {JOIN_CTA}
       </button>

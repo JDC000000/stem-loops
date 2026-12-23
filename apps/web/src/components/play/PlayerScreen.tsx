@@ -68,6 +68,7 @@ import { SHAPE_TAP_ATTR, type ShapeChord } from '@/lib/play/chord-shapes';
 import { RenameParts } from './RenameParts';
 import { applyPartNames, canRenameParts, collectPartNames, readPartNames, writePartNames, type PartNameMap } from '@/lib/play/part-names';
 import { Sheet } from './Sheet';
+import { useBackToClose } from '@/lib/ui/back-to-close';
 import { Transport } from './Transport';
 import styles from './Player.module.css';
 import { SetListMenuItem, SetListPicker } from '@/components/setlists/AddToSetList';
@@ -671,6 +672,10 @@ export function PlayerScreen(props: ScreenProps) {
   // #742: the control that opened "All chords" (the ⋯ button for the menu item, whose own
   // button is unmounted by the same click; the aside button otherwise).
   const chartOpener = useRef<HTMLElement | null>(null);
+  useBackToClose(menuOpen, () => {
+    setMenuOpen(false);
+    menuButton.current?.focus();
+  });
   useEffect(() => {
     if (!menuOpen) return;
     const first = menuRef.current?.querySelector<HTMLElement>('button, a');
@@ -1067,12 +1072,13 @@ export function PlayerScreen(props: ScreenProps) {
                 Song info
               </button>
               {/* #487 (QA S4): the beta feedback mailto, the same link as /account
-                  (components/landing/legal.ts). No backend. Always last. */}
+                  (components/landing/legal.ts). No backend. Always last. It leaves the menu
+                  open: closing steps back in history, which can cancel the link
+                  (the rule in lib/ui/back-to-close.ts). */}
               <a
                 href={FEEDBACK_URL}
                 className={styles.menuItem}
                 data-testid="menu-send-feedback"
-                onClick={() => setMenuOpen(false)}
               >
                 Send feedback
               </a>

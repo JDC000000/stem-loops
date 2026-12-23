@@ -41,6 +41,8 @@ export interface BandmateSetProps {
   readonly go?: (href: string) => void;
   /** Rename, reorder, remove or delete: SetListView's usual controls for this copy. */
   readonly onEdit?: () => void;
+  /** Back from editing the copy: the set's name takes focus (not <body>). */
+  readonly focusTitle?: boolean;
 }
 
 const navigate = (href: string) => window.location.assign(href);
@@ -53,7 +55,7 @@ function cannotPlay(song: SetSong): string | null {
   return null;
 }
 
-export function BandmateSet({ list, part, go = navigate, onEdit }: BandmateSetProps) {
+export function BandmateSet({ list, part, go = navigate, onEdit, focusTitle = false }: BandmateSetProps) {
   // The open song by id: looked up in the list on every render, so the parent's reloads show
   // here too (a song that became ready plays; one that left the set goes back to the list).
   const [openId, setOpenId] = useState<string | null>(null);
@@ -67,6 +69,10 @@ export function BandmateSet({ list, part, go = navigate, onEdit }: BandmateSetPr
   const heading = useRef<HTMLHeadingElement | null>(null);
   const backTo = useRef<string | null>(null);
   const listRef = useRef<HTMLOListElement | null>(null);
+  const title = useRef<HTMLHeadingElement | null>(null);
+  useEffect(() => {
+    if (focusTitle) title.current?.focus();
+  }, [focusTitle]);
   useEffect(() => {
     if (openId) {
       window.scrollTo?.(0, 0);
@@ -181,7 +187,9 @@ export function BandmateSet({ list, part, go = navigate, onEdit }: BandmateSetPr
   return (
     <main className={setStyles.page} data-testid="bandmate-set">
       <p className={styles.kicker}>Your set</p>
-      <h1 className={setStyles.title}>{list.name}</h1>
+      <h1 className={`${setStyles.title} ${styles.focusHead}`} ref={title} tabIndex={-1} data-testid="bandmate-title">
+        {list.name}
+      </h1>
       <p className={styles.meta} data-testid="bandmate-meta">
         {yourSetLine(part, list.items.length)}
       </p>

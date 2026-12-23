@@ -64,7 +64,7 @@ async function bundle({ withoutLink }) {
         }));
         if (withoutLink) {
           b.onLoad({ filter: /components\/landing\/DemoLink\.tsx$/ }, () => ({
-            contents: 'export const DEMO_LINK_TEXT = ""; export function DemoLink() { return null; }',
+            contents: 'export const DEMO_LINK_TEXT = ""; export function goToDemo() {} export function DemoLink() { return null; }',
             loader: 'js',
           }));
         }

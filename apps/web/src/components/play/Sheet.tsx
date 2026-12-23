@@ -2,6 +2,7 @@
 
 import { useEffect, useRef } from 'react';
 import type { KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent, ReactNode } from 'react';
+import { useBackToClose } from '@/lib/ui/back-to-close';
 import styles from './Sheet.module.css';
 
 const FOCUSABLE =
@@ -53,7 +54,7 @@ export interface SheetProps {
  * A modal bottom sheet (design v1.4, P1.3): `role="dialog"`, `aria-modal`,
  * focus moved in on open, Tab trapped inside, Escape / Close / a tap on the
  * backdrop / a swipe down on the handle dismiss it, and focus goes back to
- * whatever opened it.
+ * whatever opened it. The browser's Back closes it too (lib/ui/back-to-close.ts).
  *
  * The backdrop closes the sheet on `click`, not `pointerdown` (#706): closing
  * on pointerdown unmounts the backdrop while the finger is still down, and the
@@ -80,6 +81,7 @@ export function Sheet({ open, onClose, labelledBy, children, keepMounted = false
   back.current = returnFocus;
   const whole = useRef(focusDialog);
   whole.current = focusDialog;
+  useBackToClose(open, onClose);
 
   useEffect(() => {
     if (!open) return;

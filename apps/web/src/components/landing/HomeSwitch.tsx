@@ -37,6 +37,7 @@ import {
   type SwitchPhase,
 } from '@/lib/home-switch';
 import { setPlaybackAudioSession } from '@/lib/play/background-audio';
+import { goToDemo } from './DemoLink';
 import { Ic } from './Icons';
 
 /** The four chords the strip shows from index `i`, wrapping round the loop. */
@@ -283,7 +284,13 @@ export function HomeSwitch({ chordsShown = true }: { chordsShown?: boolean } = {
         <span aria-live="polite">
           {loading ? 'Getting the band ready…' : phase === 'error' ? SWITCH_ERROR : switchLine(phase, vocals)}
         </span>{' '}
-        <a href="#demo" onClick={leaveForDemo}>
+        <a
+          href="#demo"
+          onClick={(e) => {
+            leaveForDemo();
+            goToDemo(e);
+          }}
+        >
           Open the full song
         </a>
       </p>

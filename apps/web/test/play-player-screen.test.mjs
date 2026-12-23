@@ -2183,8 +2183,9 @@ test('#487: ⋯ → Send feedback is the beta feedback mailto (same as /account)
     const menu = dom.find('#player-menu');
     assert.equal(menu.lastElementChild, link, 'Send feedback is the last menu item (menu order = label order)');
     assert.match(link.className, /menuItem/);
+    // Closing the menu would step back in history and could cancel the link (lib/ui/back-to-close.ts).
     await dom.act(() => link.click());
-    assert.equal(dom.find('#player-menu'), null, 'choosing it closes the menu');
+    assert.ok(dom.find('#player-menu'), 'choosing it leaves the menu open');
     await dom.unmountAll();
   });
   // Server render and the no-chords menu name end with it too.

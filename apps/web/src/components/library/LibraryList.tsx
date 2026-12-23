@@ -127,6 +127,26 @@ export function LibraryList({ songs, deps = browserLibraryDeps }: { songs: Liste
   const opener = useRef<HTMLElement | null>(null);
   const note = useRef<HTMLParagraphElement | null>(null);
   const [removedNote, setRemovedNote] = useState('');
+  // Which Re-make is current. Opening another song, or coming Back to this page (bfcache), makes one
+  // in flight stale: its answer then opens nothing and leaves no busy row behind (#1039 H33). Its
+  // song is still made; tapping Re-make again opens it and spends nothing (api/library/remake).
+  const req = useRef(0);
+  const settle = () => {
+    req.current += 1;
+    setBusy(null);
+  };
+  useEffect(() => {
+    const onShow = (e: PageTransitionEvent) => {
+      if (e.persisted) settle();
+    };
+    window.addEventListener('pageshow', onShow);
+    return () => window.removeEventListener('pageshow', onShow);
+  }, []);
+  /** A row's link opens in this tab (a new tab or window leaves this page as it is). */
+  const onRowLink = (e: React.MouseEvent) => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    if ((e.target as Element).closest('a')) settle();
+  };
 
   useEffect(() => setOpened(deps.lastOpened()), [deps]);
   // Q2: the server's deletion deadlines, so the on-device stem copy of a song is swept once its
@@ -144,9 +164,11 @@ export function LibraryList({ songs, deps = browserLibraryDeps }: { songs: Liste
 
   async function remake(s: ListedSong) {
     if (!s.entryId || busy) return;
+    const mine = ++req.current;
     setBusy(s.entryId);
     setRowError(null);
     const r = await deps.remake(s.entryId);
+    if (req.current !== mine) return;
     if (r.ok) {
       deps.go(`/jobs/${r.id}`);
       return;
@@ -228,7 +250,7 @@ export function LibraryList({ songs, deps = browserLibraryDeps }: { songs: Liste
           No songs match “{query.trim()}”.
         </p>
       ) : (
-        <ul style={{ listStyle: 'none', padding: 0, display: 'flex', flexDirection: 'column', gap: 8 }}>
+        <ul onClick={onRowLink} style={{ listStyle: 'none', padding: 0, display: 'flex', flexDirection: 'column', gap: 8 }}>
           {shown.map((s) =>
             s.state === 'expired' ? (
               <ExpiredRow

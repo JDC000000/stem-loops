@@ -56,10 +56,8 @@ test('postureMismatch: only two different known postures are a mismatch', () => 
 const PRICING_HTML = `<html><body>
 <section aria-label="Pro"><p>$4.99 CAD</p></section>
 <section aria-label="Studio"><p>$12 CAD</p></section>
-<section aria-label="20 credits for $3.99 CAD"></section>
-<section aria-label="60 credits for $9.99 CAD"></section>
-<section aria-label="180 credits for $24.99 CAD"></section>
 </body></html>`;
+const PACK_CARDS = [[20, '3.99'], [60, '9.99'], [180, '24.99']].map(([n, p]) => `<section aria-label="${n} credits for $${p} CAD"></section>`);
 
 const json = (res, status, body) => {
   res.writeHead(status, { 'Content-Type': 'application/json' });
@@ -67,7 +65,7 @@ const json = (res, status, body) => {
 };
 
 /** A stub of staging + Supabase. `checkoutReplies` answers POST /api/billing/checkout in order. */
-async function startStub(checkoutReplies) {
+async function startStub(checkoutReplies, pricing = PRICING_HTML) {
   const USER_ID = '22222222-2222-2222-2222-222222222222';
   const state = { email: null, deleted: false, grants: 0, checkoutCalls: [], unexpected: [] };
   const server = createServer((req, res) => {
@@ -76,7 +74,7 @@ async function startStub(checkoutReplies) {
     req.on('end', () => {
       const path = req.url.split('?')[0];
       const key = `${req.method} ${path}`;
-      if (key === 'GET /pricing') { res.writeHead(200, { 'Content-Type': 'text/html' }); return res.end(PRICING_HTML); }
+      if (key === 'GET /pricing') { res.writeHead(200, { 'Content-Type': 'text/html' }); return res.end(pricing); }
       if (key === 'POST /auth/v1/admin/users') { state.email = JSON.parse(raw).email; return json(res, 200, { id: USER_ID, email: state.email }); }
       if (key === `GET /auth/v1/admin/users/${USER_ID}`) return state.deleted ? json(res, 404, {}) : json(res, 200, { id: USER_ID, email: state.email });
       if (key === `DELETE /auth/v1/admin/users/${USER_ID}`) { state.deleted = true; return json(res, 200, {}); }
@@ -105,7 +103,7 @@ async function startStub(checkoutReplies) {
   return { base, state, close: () => new Promise((r) => server.close(r)) };
 }
 
-function runSmoke(base) {
+function runSmoke(base, env = {}) {
   return new Promise((resolve) => {
     const child = spawn(process.execPath, [SCRIPT], {
       env: {
@@ -118,6 +116,7 @@ function runSmoke(base) {
         STRIPE_SECRET_KEY: '',
         VERCEL_AUTOMATION_BYPASS_SECRET: '',
         SMOKE_ALLOW_PROD: '1', // only so the staging-host guard accepts 127.0.0.1
+        ...env,
       },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
@@ -131,10 +130,10 @@ function runSmoke(base) {
 
 const row = (out, re) => out.split('\n').find((l) => re.test(l)) ?? '';
 
-async function scenario(replies) {
-  const stub = await startStub(replies);
+async function scenario(replies, { pricing, env } = {}) {
+  const stub = await startStub(replies, pricing);
   try {
-    const r = await runSmoke(stub.base);
+    const r = await runSmoke(stub.base, env);
     assert.deepEqual(stub.state.unexpected, [], `stub saw unexpected routes:\n${r.out}`);
     assert.equal(stub.state.deleted, true, `cleanup must still run:\n${r.out}`);
     return { ...r, calls: stub.state.checkoutCalls };
@@ -209,4 +208,28 @@ test('checkout open: the bot-gate assertion is unchanged (a 200 pack checkout is
   const r = await scenario([[200, { checkout_url: 'https://checkout.stripe.invalid/x' }], [500, { code: 'X' }]]);
   assert.equal(r.code, 1, r.out);
   assert.match(row(r.out, /7\. Credit-pack bot gate armed/), /\| FAIL +\| pack checkout SUCCEEDED with no hCaptcha token/);
+});
+
+test('step 2, credit packs: hidden by default; SMOKE_CREDIT_PACKS=on expects all three; each refuses the other page', async () => {
+  const withPacks = (cards) => PRICING_HTML.replace('</body>', `${cards.join('\n')}</body>`);
+  const step2 = async (pricing, packs) => {
+    const r = await scenario([HIDDEN, HIDDEN], { pricing, env: { SMOKE_CREDIT_PACKS: packs } });
+    return { code: r.code, line: row(r.out, /2\. Plans catalog/) };
+  };
+  const hidden = await step2(PRICING_HTML, '');
+  assert.equal(hidden.code, 0, hidden.line);
+  assert.match(hidden.line, /\| PASS +\|.*packs hidden/);
+  const shown = await step2(withPacks(PACK_CARDS), 'on');
+  assert.equal(shown.code, 0, shown.line);
+  assert.match(shown.line, /\| PASS +\|.*20cr=\$3\.99 60cr=\$9\.99 180cr=\$24\.99/);
+  for (const [pricing, packs, re] of [
+    [withPacks([PACK_CARDS[1]]), '', /rendered: \[60\] expected \[\]/],
+    [PRICING_HTML, 'on', /rendered: \[\] expected \[20,60,180\]/],
+    [withPacks(PACK_CARDS.slice(0, 2)), 'on', /rendered: \[20,60\] expected \[20,60,180\]/],
+  ]) {
+    const r = await step2(pricing, packs);
+    assert.equal(r.code, 1, r.line);
+    assert.match(r.line, /\| FAIL +\|/);
+    assert.match(r.line, re);
+  }
 });

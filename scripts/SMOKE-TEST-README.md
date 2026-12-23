@@ -8,7 +8,7 @@ staging (Vercel + Supabase + Stripe BC sandbox). Zero npm dependencies (Node 18+
 | # | Step | Result type |
 |---|------|-------------|
 | 1 | `GET /pricing` returns 200 and does not contain `live plan data is temporarily unavailable` (else FAIL, bail out) | PASS/FAIL |
-| 2 | Pricing page shows Pro $4.99 CAD, Studio $12 CAD, and the 20/60/180 credit packs | PASS/FAIL |
+| 2 | Pricing page shows Pro $4.99 CAD, Studio $12 CAD, and no credit pack (the packs are hidden since 2026-12-23). With `SMOKE_CREDIT_PACKS=on`, for a site that has `PRICING_CREDIT_PACKS=on`: exactly the 20/60/180 packs | PASS/FAIL |
 | 3 | Create `smoke-test-<ts>@stemloops.test` via Supabase Admin API, confirm it exists; 3b mint its session via the Admin API (`admin/generate_link` + `verify`) and build the `@supabase/ssr` session cookie | PASS/FAIL |
 | 4 | `POST /api/users/me/trial/grant` twice | PASS/FAIL |
 | 5 | `GET /api/entitlements` -> `plan_code: free`, `services: [youtube]`, `jobs_quota: 5` | PASS/FAIL |
@@ -303,7 +303,8 @@ checkout session.
    - Exit `1`: any FAIL, including a dpl mismatch, or zero checks ran.
    - Exit `2`: unusable `SMOKE_BASE_URL`, `SMOKE_TIMEOUT_MS` or
      `SMOKE_DEADLINE_MS`, `EXPECT_DPL` unset, empty or not a `dpl_` id, or
-     `SMOKE_CHECKOUT` not exactly `on` or `off`.
+     `SMOKE_CHECKOUT` not exactly `on` or `off`, or `SMOKE_CREDIT_PACKS` set to
+     anything else.
 
    Runtime is a few seconds.
 
@@ -316,7 +317,8 @@ freeze forbids adding one. Step 2 is how a SHA becomes a checkable id.
 | `/`, `/pricing`, `/login`, `/help`, `/terms`, `/privacy` | HTTP 200 (redirects are not followed). The page's `<title>`, plus a body marker in the rendered markup (not inside a `<script>` payload or a comment). |
 | security headers on `/` | `X-Frame-Options: DENY`, `nosniff`, CSP `frame-ancestors 'none'` |
 | `/pricing` health | no "live plan data is temporarily unavailable" banner (DB down) |
-| checkout live (`on` only) | Every card except Free carries the signed-out purchase link `href="/login?mode=signup&amp;return_to=/pricing"` (a route, not copy) and none carries `data-testid="checkout-unavailable"`; that testid is nowhere on the page. The Pro and Studio plan cards (exact name) and the 20, 60 and 180 credit-pack cards (label starts "N credits for ") must all be present. |
+| checkout live (`on` only) | Every card except Free carries the signed-out purchase link `href="/login?mode=signup&amp;return_to=/pricing"` (a route, not copy) and none carries `data-testid="checkout-unavailable"`; that testid is nowhere on the page. The Pro and Studio plan cards (exact name) must be present. |
+| credit packs (both modes) | None on the page, unless `SMOKE_CREDIT_PACKS=on` (use it when the web server has `PRICING_CREDIT_PACKS=on`): then the 20, 60 and 180 cards (label starts "N credits for ") must all be present. |
 | checkout hidden (`off` only) | Every card except Free shows `data-testid="checkout-unavailable"` and a label starting "Coming soon" ("Coming soon — check back later" after #837, "Coming soon — free during the beta" before it; only the prefix is matched, so copy edits do not break the smoke). The page has none of `Get Pro`, `Get Studio`, `Buy credits`, `return_to=/pricing`, `/api/billing/checkout` or the hCaptcha label. |
 | `/terms` launch copy (`on` only) | has "include tax" (the #837 launch copy, every branch) and does NOT have "aren’t on sale" |
 | `/terms` checkout-off copy (`off` only) | "aren’t on sale" (the shared stem of "aren’t on sale right now" after #837 and "aren’t on sale during the beta" before it) |

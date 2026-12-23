@@ -5,13 +5,21 @@
 // "Turn off link" with a confirm in the page. Turned off, a link never works again: the next
 // share makes a new one.
 import { useEffect, useRef, useState } from 'react';
-import { SHARE_NOTE, type ShareResponse } from '@/lib/set-share';
+import { SHARE_COPY_NOTE, SHARE_NOTE, type ShareResponse } from '@/lib/set-share';
 import { fieldStyle } from '@/lib/ui/form-styles';
 import styles from './SetLists.module.css';
 
 const FAILED = 'We could not reach stem-loops. Check your connection and try again.';
 
-export function ShareSet({ listId, name, hasSongs }: { listId: string; name: string; hasSongs: boolean }) {
+export interface ShareSetProps {
+  readonly listId: string;
+  readonly name: string;
+  readonly hasSongs: boolean;
+  /** This set is itself a copy made from someone's link: its copied chords do not go further. */
+  readonly copy?: boolean;
+}
+
+export function ShareSet({ listId, name, hasSongs, copy: isCopy = false }: ShareSetProps) {
   const api = `/api/set-lists/${encodeURIComponent(listId)}/share`;
   const [url, setUrl] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -167,7 +175,7 @@ export function ShareSet({ listId, name, hasSongs }: { listId: string; name: str
           Share this set
         </button>
       ) : null}
-      <p className={styles.status}>{SHARE_NOTE}</p>
+      <p className={styles.status}>{isCopy ? SHARE_COPY_NOTE : SHARE_NOTE}</p>
       <p className={styles.status} role="status" data-testid="set-share-message">
         {message}
       </p>

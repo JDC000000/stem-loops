@@ -7,7 +7,7 @@ import { ShareRateLimited, sharedViewer } from '@/components/share/ShareFooter';
 import { JoinSet } from '@/components/set-share/JoinSet';
 import shareStyles from '@/components/set-share/SetShare.module.css';
 import styles from '@/components/setlists/SetLists.module.css';
-import { CHORDS_UNAVAILABLE, sharePath, sharedSongPath } from '@/lib/set-share';
+import { anyChords, CHORDS_UNAVAILABLE, sharePath, sharedSongPath } from '@/lib/set-share';
 
 export default async function SharedSongPage(props: { params: Promise<{ token: string; item: string }> }) {
   const { token, item } = await props.params;
@@ -46,7 +46,7 @@ export default async function SharedSongPage(props: { params: Promise<{ token: s
         ) : null}
       </nav>
       {/* The same one action as the set page (S1): get the whole set, or open the one they have. */}
-      <JoinSet token={token} setName={set.name} songCount={set.songs.length} {...await sharedViewer(token, set.full)} sticky={false} />
+      <JoinSet token={token} setName={set.name} songCount={set.songs.length} chords={anyChords(set.songs)} {...await sharedViewer(token, set.full)} sticky={false} />
     </main>
   );
 }

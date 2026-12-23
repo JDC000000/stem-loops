@@ -173,6 +173,11 @@ test('a set joined from a share link (from_share) shows the bandmate view (29C S
       await dom.act(async () => { dom.find('[data-testid="bandmate-edit"]').click(); });
       assert.ok(dom.find('[data-testid="set-view"]'));
       assert.equal(dom.window.document.activeElement, dom.find('[data-testid="set-name"]'));
+      // Sharing a copy on: the chords that came with it stay behind, and the sheet says so.
+      await dom.act();
+      const share = dom.find('[data-testid="set-share"]').textContent;
+      assert.match(share, /The chords that came with it are not passed on: people who open your link see chords only for songs that are Ready in your own account\./);
+      assert.ok(!share.includes(NOTE), 'not the line for a set of your own');
     } finally {
       f.restore();
       await dom.unmountAll();
@@ -240,6 +245,36 @@ test('/s/<token>: songs in order, each opening its chart; a song without chords 
   globalThis.__sharedViewer = null;
   globalThis.__sharedAsked.pop();
   assert.deepEqual(globalThis.__sharedAsked, [TOKEN]);
+});
+
+test('a set without one readable chart promises no chords, on either page, in any state; one chart is enough to say them', async () => {
+  const bare = (full) => ({ name: 'Copy of a copy', full, songs: THREE.songs.map((s) => ({ ...s, available: false })) });
+  const promise = /with the chords we have|read its chords/;
+  for (const viewer of [null, { user_id: 'someone' }]) {
+    for (const full of [false, true]) {
+      for (const [Page, params] of [[SetPage, { token: TOKEN }], [SongPage, { token: TOKEN, item: ITEM(1) }]]) {
+        globalThis.__sharedViewer = viewer;
+        reset(bare(full));
+        const html = await render(Page, params);
+        assert.doesNotMatch(html, promise);
+        assert.match(html, full ? /This set is full, so no one else can join\.</ : /in the same order\. There are no chords for them right now\.</);
+        reset({ ...THREE, full });
+        assert.match(await render(Page, params), promise);
+      }
+    }
+  }
+  globalThis.__sharedViewer = null;
+  // Signed out, the sign-up panel says the same.
+  reset(bare(false));
+  const el = await SongPage({ params: Promise.resolve({ token: TOKEN, item: ITEM(1) }) });
+  await withDom(async (dom) => {
+    await dom.mount(el);
+    await dom.act(async () => { dom.find('[data-testid="join-cta"]').click(); });
+    const text = dom.find('[data-testid="join-signup"]').textContent;
+    assert.doesNotMatch(text, promise);
+    assert.match(text, /There are no chords for them right now\./);
+    await dom.unmountAll();
+  });
 });
 
 test('/s/<token>/<item>: previous and next song by name; unavailable song; ends of the set', async () => {

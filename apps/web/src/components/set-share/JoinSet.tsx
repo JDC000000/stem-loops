@@ -24,15 +24,19 @@ import {
   JOIN_AUDIO_NOTE,
   JOIN_CTA,
   JOIN_LEAD,
+  JOIN_LEAD_NO_CHORDS,
   JOIN_LEAD_SIGNED_IN,
+  JOIN_LEAD_SIGNED_IN_NO_CHORDS,
   JOIN_SIGNIN,
   JOIN_SIGNUP,
   JOIN_TEXT,
+  JOIN_TEXT_NO_CHORDS,
   JOIN_TITLE,
   JOINING,
   OPEN_COPY,
   OPEN_OWN_SET,
   SET_FULL,
+  SET_FULL_NO_CHORDS,
   markJoin,
   missingSongs,
   signinWithJoin,
@@ -53,6 +57,8 @@ export interface JoinSetProps {
   readonly setName: string;
   readonly songCount: number;
   readonly signedIn: boolean;
+  /** false: not one song of this set shows chords (its page says so per song), so none are promised. */
+  readonly chords?: boolean;
   /** The viewer's own set (own) or the copy they already have. Null: neither, or signed out. */
   readonly mine?: SharedViewer['mine'];
   /** No one new can join. False for someone who already has a seat. */
@@ -67,7 +73,7 @@ export interface JoinSetProps {
 
 const navigate = (href: string) => window.location.assign(href);
 
-export function JoinSet({ token, setName, songCount: count, signedIn, mine = null, full = false, autoJoin = false, sticky = true, go = navigate }: JoinSetProps) {
+export function JoinSet({ token, setName, songCount: count, signedIn, chords = true, mine = null, full = false, autoJoin = false, sticky = true, go = navigate }: JoinSetProps) {
   const [phase, setPhase] = useState<Phase>({ kind: 'idle' });
   const busy = useRef(false);
   const live = useRef(true);
@@ -99,6 +105,7 @@ export function JoinSet({ token, setName, songCount: count, signedIn, mine = nul
       if (!res.ok || !body?.set) {
         const code = body?.error_code;
         const known = code && code !== 'BAD_ORIGIN' ? JOIN_COPY[code] : null;
+        if (code === 'SHARE_FULL' && !chords) return setPhase({ kind: 'error', message: SET_FULL_NO_CHORDS });
         return setPhase({ kind: 'error', message: body?.message || known || JOIN_COPY.INTERNAL_ERROR });
       }
       // Their own set, or a part already chosen: straight to the set.
@@ -112,7 +119,7 @@ export function JoinSet({ token, setName, songCount: count, signedIn, mine = nul
     } finally {
       if (!leaving) busy.current = false;
     }
-  }, [token, go]);
+  }, [token, go, chords]);
 
   // ?join=1 does its work once: off the address first, so a copied or reloaded address does
   // nothing more; then a join only if this browser left its mark on the way out.
@@ -160,7 +167,7 @@ export function JoinSet({ token, setName, songCount: count, signedIn, mine = nul
         <h2 className={`${styles.joinTitle} ${styles.focusHead}`} id="join-title" ref={signupTitle} tabIndex={-1}>
           {JOIN_TITLE}
         </h2>
-        <p className={setStyles.status}>{JOIN_TEXT}</p>
+        <p className={setStyles.status}>{chords ? JOIN_TEXT : JOIN_TEXT_NO_CHORDS}</p>
         <a className={styles.primary} href={signupWithJoin(token)} onClick={() => markJoin(token)} data-testid="join-signup-link">
           {JOIN_SIGNUP}
         </a>
@@ -201,7 +208,7 @@ export function JoinSet({ token, setName, songCount: count, signedIn, mine = nul
   if (full) {
     return (
       <div className={bar} data-testid="set-full">
-        <p className={styles.lead}>{SET_FULL}</p>
+        <p className={styles.lead}>{chords ? SET_FULL : SET_FULL_NO_CHORDS}</p>
         {signedIn ? null : (
           <a className={setStyles.secondary} href={signinWithJoin(token)} onClick={() => markJoin(token)} data-testid="full-signin">
             {FULL_SIGNIN}
@@ -214,7 +221,7 @@ export function JoinSet({ token, setName, songCount: count, signedIn, mine = nul
   return (
     <div className={bar} data-testid="join-bar">
       <p className={styles.lead} data-testid="join-lead">
-        {signedIn ? JOIN_LEAD_SIGNED_IN : JOIN_LEAD}
+        {signedIn ? (chords ? JOIN_LEAD_SIGNED_IN : JOIN_LEAD_SIGNED_IN_NO_CHORDS) : chords ? JOIN_LEAD : JOIN_LEAD_NO_CHORDS}
       </p>
       <button type="button" className={styles.primary} onClick={tap} aria-disabled={joining || undefined} data-testid="join-cta">
         {JOIN_CTA}

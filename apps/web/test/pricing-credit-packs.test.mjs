@@ -15,6 +15,9 @@ import { readdirSync, statSync } from 'node:fs';
 import { relative } from 'node:path';
 import ts from 'typescript';
 import { renderPricingPage, loadBillingButton, limeFills } from './helpers/render-pricing-page.mjs';
+// Jon 12-23: the credit packs are hidden on /pricing unless PRICING_CREDIT_PACKS=on. These tests
+// cover the pack section itself, so they render it on (the default is in pricing-credit-packs).
+process.env.PRICING_CREDIT_PACKS = 'on';
 // B-8w "P": checkout is OFF unless BILLING_CHECKOUT_ENABLED is exactly 'true' (lib/billing/
 // checkout-switch.ts). These cases pin the ENABLED behaviour; the OFF state is pinned in
 // test/checkout-switch.test.mjs.
@@ -409,5 +412,27 @@ test('P6: the intro and the credits line are at most two sentences each', async 
     const sentences = l.split(/(?<=\.)\s+/).filter(Boolean);
     assert.ok(sentences.length <= 2, `${sentences.length} sentences: ${l}`);
     assert.ok(l.length <= 120, `${l.length} characters: ${l}`);
+  }
+});
+
+test('Jon 12-23: by default /pricing shows no credits section; the plans are unchanged; PRICING_CREDIT_PACKS=on brings it back', async () => {
+  const before = process.env.PRICING_CREDIT_PACKS;
+  try {
+    for (const user of [null, { user_id: 'u1', email: 'a@b.c' }]) {
+      delete process.env.PRICING_CREDIT_PACKS;
+      const off = await renderPricingPage({ user });
+      assert.doesNotMatch(off, />Credits<\/h2>/);
+      assert.doesNotMatch(off, /pr-packs|Buy credits|credits for /);
+      assert.match(off, /Pro/);
+      assert.match(off, /Studio/);
+      process.env.PRICING_CREDIT_PACKS = 'on';
+      const on = await renderPricingPage({ user });
+      assert.match(on, />Credits<\/h2>/);
+      assert.match(on, /pr-packs/);
+    }
+    process.env.PRICING_CREDIT_PACKS = 'yes';
+    assert.doesNotMatch(await renderPricingPage({ user: null }), />Credits<\/h2>/, 'only "on" shows it');
+  } finally {
+    if (before === undefined) delete process.env.PRICING_CREDIT_PACKS; else process.env.PRICING_CREDIT_PACKS = before;
   }
 });

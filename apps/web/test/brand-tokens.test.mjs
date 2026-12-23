@@ -9,6 +9,9 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, dirname, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
+// Jon 12-23: the credit packs are hidden on /pricing unless PRICING_CREDIT_PACKS=on. These tests
+// cover the pack section itself, so they render it on (the default is in pricing-credit-packs).
+process.env.PRICING_CREDIT_PACKS = 'on';
 
 const WEB = join(dirname(fileURLToPath(import.meta.url)), '..');
 const SRC = join(WEB, 'src');

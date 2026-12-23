@@ -7,6 +7,8 @@ import AccountActions from '@/components/AccountActions';
 import { usageParts, usageHead, localDate } from '@/lib/account-usage';
 import UsageLine from '@/components/UsageLine';
 import { hasPortalSubscription, showManageSubscription } from '@/lib/billing/portal-eligibility';
+import LifecycleEmailsToggle from '@/components/LifecycleEmailsToggle';
+import { LIFECYCLE_EMAILS_SECTION_ID, readLifecycleEmailsSetting } from '@/lib/emails/lifecycle-optout';
 
 export const metadata: Metadata = { title: 'Account', robots: { index: false, follow: false } };
 export const dynamic = 'force-dynamic';
@@ -23,10 +25,11 @@ export default async function AccountPage() {
   const user = await getUser();
   if (!user) redirect('/login?return_to=/account');
 
-  const [ent, bal, billingCustomer] = await Promise.all([
+  const [ent, bal, billingCustomer, emailsSetting] = await Promise.all([
     serverGet<Entitlements>('/api/entitlements'),
     serverGet<CreditsBalance>('/api/billing/credits/balance'),
     hasPortalSubscription(user.user_id),
+    readLifecycleEmailsSetting(user.user_id),
   ]);
   const showPortal = showManageSubscription({
     hasPortalSubscription: billingCustomer,
@@ -97,6 +100,13 @@ export default async function AccountPage() {
         ) : (
           <p style={muted}>Credit balance is temporarily unavailable.</p>
         )}
+      </section>
+
+      {/* 29B (migration 052): every lifecycle email links here (/account#emails) to turn them off.
+          components/LifecycleEmailsToggle.tsx, lib/emails/lifecycle-optout.ts. */}
+      <section id={LIFECYCLE_EMAILS_SECTION_ID} style={section} aria-label="Emails">
+        <h2 style={h2}>Emails</h2>
+        <LifecycleEmailsToggle initial={emailsSetting} />
       </section>
 
       {/* Beta QA S4/S5: Send feedback (mailto) and Sign out. components/AccountActions.tsx. */}

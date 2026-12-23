@@ -1,9 +1,16 @@
 // Lifecycle emails for Free accounts (s29b): "your song is ready" and the Free welcome.
 //
-// DORMANT: LIFECYCLE_EMAILS_LIVE is false. These emails have no working way for the recipient
-// to stop them yet (no unsubscribe link, no opt-out store, no postal sender line: the
-// "Lifecycle footers, D1" item in templates/shared.ts). CASL needs both before they go out.
-// Turning them on is a one-line PR that also lands that mechanism.
+// DORMANT: LIFECYCLE_EMAILS_LIVE is false, and stays false until Jon turns it on (3 paying
+// users). The way to stop them now exists (29B, migration 052): every lifecycle email links to
+// the Account setting "Emails about your songs" (lib/emails/lifecycle-optout.ts), and both
+// recipient statements below skip users.lifecycle_emails_off_at IS NOT NULL. Still missing
+// before go-live: the postal sender line (CASL) and, optionally, a one-click
+// List-Unsubscribe header (needs its own signing secret; a follow-up).
+//
+// OPT-OUT, FAILS CLOSED: the opt-out is checked INSIDE the statement that picks the recipient,
+// so a user who turns emails off is never picked by a later statement, whatever the timing.
+// Before migration 052 is applied that column is missing: Postgres answers 42703, the send
+// function catches it and sends NOTHING (never "send anyway").
 //
 // TRIGGER (no new route, secret, table or migration): GET /api/jobs/[id] calls
 // scheduleJobReadEmails() for a read by the job's signed-in OWNER (that route serves an owned
@@ -20,6 +27,7 @@
 //   Song ready, per job:
 //     - status 'done', not a demo song (jobs.is_demo), owned (user_id NOT NULL);
 //     - owner not deleted (users.deleted_at IS NULL), real address (not @noemail.local);
+//     - owner has not turned these emails off (users.lifecycle_emails_off_at IS NULL, 052);
 //     - a FREE song: JOB_RETAINED_UNTIL_SQL equals expires_at (no paid extension), so the
 //       "kept for RETENTION_HOURS hours" line is true; and at least an hour of life left;
 //     - finished within READY_SEND_WINDOW_MIN (the uploading/completed event, else updated_at);
@@ -30,8 +38,8 @@
 //   deduplicated by Resend (same key + same body: the first result; a different body: 409,
 //   nothing sent). The body is a pure function of the job row, so repeats are identical.
 //   Free welcome, per user: atomic claim of users.welcomed_at (NULL -> now()) for an account
-//   created within WELCOME_FREE_MAX_AGE_DAYS with no live paid subscription; released if the
-//   send fails, so a later read retries. Resend key `welcome-free:<user_id>` on top.
+//   created within WELCOME_FREE_MAX_AGE_DAYS, not opted out, with no live paid subscription;
+//   released if the send fails, so a later read retries. Resend key `welcome-free:<user_id>` on top.
 
 import { after } from 'next/server';
 import { db } from '@/lib/db';
@@ -40,7 +48,7 @@ import { sendEmail } from './resend';
 import { renderSongReady } from './templates/song-ready';
 import { renderWelcomeFree } from './templates/welcome-free';
 
-/** Master switch. False until a working unsubscribe ships (see the header). */
+/** Master switch. False until Jon turns the lifecycle emails on (see the header). */
 export const LIFECYCLE_EMAILS_LIVE = false;
 
 /**
@@ -76,6 +84,7 @@ SELECT jobs.id, jobs.title, u.email, ${JOB_RETAINED_UNTIL_SQL} AS retained_until
    AND jobs.status = 'done'
    AND jobs.is_demo IS NOT TRUE
    AND u.deleted_at IS NULL
+   AND u.lifecycle_emails_off_at IS NULL
    AND u.email IS NOT NULL
    AND u.email::text NOT ILIKE '%@noemail.local'
    AND ${JOB_RETAINED_UNTIL_SQL} = jobs.expires_at
@@ -100,6 +109,7 @@ UPDATE users SET welcomed_at = now()
  WHERE id = $1
    AND welcomed_at IS NULL
    AND deleted_at IS NULL
+   AND lifecycle_emails_off_at IS NULL
    AND email IS NOT NULL
    AND email::text NOT ILIKE '%@noemail.local'
    AND created_at > now() - make_interval(days => $2::int)
@@ -110,7 +120,15 @@ UPDATE users SET welcomed_at = now()
             AND s.status IN ('active','trialing','past_due'))
 RETURNING email, welcomed_at::text AS claimed_at`;
 
+/** Postgres undefined_column (same value as lifecycle-optout.ts; kept local so this module's
+ *  only imports stay the ones the tests stub). */
+const UNDEFINED_COLUMN = '42703';
+
 function warn(what: string, err: unknown): void {
+  if ((err as { code?: unknown } | null)?.code === UNDEFINED_COLUMN) {
+    console.warn(`[emails] ${what} not sent: migration 052 (lifecycle_emails_off_at) is not applied`);
+    return;
+  }
   console.warn(`[emails] ${what} failed:`, err instanceof Error ? err.message : err);
 }
 

@@ -9,7 +9,7 @@
 import { chordsLineShown } from '@/lib/chords-claim';
 import { MAX_TRACK_SEC } from '@/lib/play/types';
 import { RETENTION_HOURS } from '@/lib/retention';
-import { footerFor, h1, p, plainText, shell, siteBaseOf, type RenderedEmail } from './shared';
+import { footerFor, h1, lifecycleStopUrl, p, plainText, shell, siteBaseOf, type RenderedEmail } from './shared';
 
 export interface WelcomeFreeVars {
   /** plans.monthly_job_quota for 'free'; null omits the sentence. */
@@ -39,9 +39,10 @@ export function renderWelcomeFree(vars: WelcomeFreeVars = {}): RenderedEmail {
     `Free songs are kept for ${RETENTION_HOURS}${NB}hours.`;
   const cta = { label: 'Add a song', url: `${base}/` };
   const footer = footerFor('service');
+  const stopUrl = lifecycleStopUrl(base);
 
   const bodyHtml = [h1(WELCOME_FREE_SUBJECT), p(lead), p(how), p(limits)].join('\n');
-  const html = shell({ subject, preheader, bodyHtml, cta, footer, siteBase: base });
-  const text = plainText({ paragraphs: [lead, how, limits], cta, footer });
+  const html = shell({ subject, preheader, bodyHtml, cta, footer, siteBase: base, stopUrl });
+  const text = plainText({ paragraphs: [lead, how, limits], cta, footer, stopUrl });
   return { subject, html, text };
 }

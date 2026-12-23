@@ -10,6 +10,7 @@ import {
   footerFor,
   formatDateProse,
   h1,
+  lifecycleStopUrl,
   p,
   plainText,
   shell,
@@ -62,9 +63,10 @@ export function renderSongReady(vars: SongReadyVars): RenderedEmail {
   const preheader = `Ready to play. Free songs are kept for ${RETENTION_HOURS}${NB}hours.`;
   const cta = { label: 'Play your song', url: `${base}/jobs/${encodeURIComponent(vars.job_id)}` };
   const footer = footerFor('service');
+  const stopUrl = lifecycleStopUrl(base);
 
   const bodyHtml = [h1(SONG_READY_SUBJECT), p(lead), p(kept)].join('\n');
-  const html = shell({ subject, preheader, bodyHtml, cta, footer, siteBase: base });
-  const text = plainText({ paragraphs: [lead, kept], cta, footer });
+  const html = shell({ subject, preheader, bodyHtml, cta, footer, siteBase: base, stopUrl });
+  const text = plainText({ paragraphs: [lead, kept], cta, footer, stopUrl });
   return { subject, html, text };
 }

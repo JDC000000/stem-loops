@@ -177,7 +177,14 @@ export default async function run() {
     // ALLOWANCE_RETURNED_SENTENCE only when a monthly song came back.
     const PARTIAL_COPY = "We separated your stems but couldn't save them. Add the song again to retry.";
     const SONG_BACK = "This didn't count toward your monthly songs.";
+    // The app takes 3 uploads per account per minute (lib/billing/rate-limit.ts). These steps are
+    // quicker than that on a fast runner, so wait for room instead of running into the refusal.
+    const burstRoom = async () => {
+      const recent = () => Number(sql(`SELECT count(*) FROM usage_events WHERE user_id='${user.user_id}' AND kind='job_start_attempt' AND created_at >= now() - interval '61 seconds'`));
+      for (let i = 0; i < 65 && recent() >= 3; i += 1) await sleep(1_000);
+    };
     const partial = async (paidBy, copy) => {
+      await burstRoom();
       const pid = await uploadViaLanding(page, j);
       const pFailed = await page.locator('.jp-failed').waitFor({ timeout: 180_000 }).then(() => true, () => false);
       const pRow = sql(`SELECT status || '|' || coalesce(error_code,'') FROM jobs WHERE id='${pid}'`);
@@ -211,6 +218,7 @@ export default async function run() {
 
     // ── Klangio at cap: tombstone copy ──────────────────────────────────────
     stack('worker', 'KLANGIO_MONTHLY_CAP=1');
+    await burstRoom();
     const cid = await uploadViaLanding(page, j);
     const done = await page.locator('[data-testid="player"]').waitFor({ timeout: 180_000 }).then(() => true, () => false);
     // the message starts as "Loading chords…"; wait for the settled state

@@ -793,6 +793,22 @@ test('the owner turns the link off, takes the song out or deletes the set: the c
   assert.equal((await detail(x.b, x.id)).from_share, true, 'still a bandmate’s set');
 });
 
+test('an uploaded song whose chords went away: the member’s own upload goes in at the end as a second song, as the page says', { skip }, async () => {
+  const a = await user();
+  const b = await user();
+  const theirs = await job(a, { title: 'Blackbird' });
+  const s = await set(a, 'Expired', [theirs, await job(a, { url: yt(), title: 'Creep' })]);
+  const id = (await joinAs(b, await turnOn(a, s.id))).body.set.id;
+  await pool.query('DELETE FROM jobs WHERE id = $1', [theirs]);
+  const mine = await job(b, { title: 'Blackbird' });
+  as(b);
+  assert.ok((await m.songs.POST(req({ job_id: mine }), ctx({ id }))).status < 300);
+  assert.deepEqual((await detail(b, id)).items.map((it) => [it.title, it.state, it.chart]), [
+    ['Blackbird', 'unavailable', undefined], ['Creep', 'expired', true], ['Blackbird', 'ready', undefined],
+  ]);
+  assert.match(NO_LINK_MSG, /upload the song yourself and add it to this set\. It goes in as a new song at the end/);
+});
+
 test('a deleted member account keeps no copy and no membership; the owner’s set is untouched', { skip }, async () => {
   const x = await joined();
   await pool.query('UPDATE users SET deleted_at = now() WHERE id = $1', [x.b.user_id]);

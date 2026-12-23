@@ -26,6 +26,7 @@ import {
   CHART_GONE,
   CHART_PLAY,
   CHART_PLAY_NOTE,
+  CHORDS_GONE,
   DEMO_GONE,
   EDIT_SET,
   firstGettingReady,
@@ -195,8 +196,10 @@ export function BandmateSet({ list, part, go = navigate, onEdit, focusTitle = fa
         </h1>
         {st.kind === 'chords' ? (
           <SharedChart token="" itemId={song.item_id} api={itemChordsApi(list.id, song.item_id)} goneText={CHART_GONE} />
-        ) : blocked || playable ? null : (
-          <p className={setStyles.status}>{NO_CHART_YET}</p>
+        ) : playable || song.source === 'demo' ? null : (
+          <p className={setStyles.status} data-testid="bandmate-no-chart">
+            {blocked ? CHORDS_GONE : NO_CHART_YET}
+          </p>
         )}
         {blocked ? (
           <p className={setStyles.status} data-testid="bandmate-no-link">
@@ -257,6 +260,11 @@ export function BandmateSet({ list, part, go = navigate, onEdit, focusTitle = fa
                 </span>
                 <span className={setStyles.rowText}>
                   <span className={setStyles.rowTitle}>{s.title}</span>
+                  {st.kind === 'none' ? (
+                    <span className={setStyles.rowMeta} data-testid="bandmate-gone">
+                      {s.source === 'demo' ? DEMO_GONE : CHORDS_GONE}
+                    </span>
+                  ) : null}
                 </span>
                 {st.chip ? (
                   <span className={`${styles.chip} ${st.kind === 'ready' ? styles.chipReady : ''}`} data-testid="bandmate-chip">

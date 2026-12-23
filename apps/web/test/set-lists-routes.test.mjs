@@ -40,6 +40,8 @@ const graph = buildModuleGraph({
     };`,
     'lib/auth/supabase.ts': `export const getUser = async () => { (globalThis.__touched ??= []).push('getUser'); return globalThis.__user ?? null; };
       export const deleteAuthUser = async () => {};`,
+    'lib/r2.ts': `export const PLAY_CHORDS_MAX_BYTES = 2_000_000; export const readPlayChords = async () => null;
+      export const r2 = { send: async () => { throw Object.assign(new Error('none'), { name: 'NoSuchKey' }); } };`,
     'lib/demo-rate.ts': `export const DEMO_RATE_LIMIT_MSG = ${JSON.stringify(DEMO_MSG)};
       export async function demoReadAllowed(req) { globalThis.__demoRate = (globalThis.__demoRate ?? 0) + 1; return globalThis.__demoAllowed !== false; }`,
   },
@@ -118,9 +120,10 @@ function makeFake() {
     if (/^DELETE FROM public\.set_lists WHERE/.test(q)) {
       const owned = /user_id = \$2::uuid/.test(q);
       const hit = st.lists.filter((l) => l.id === p[0] && (!owned || l.user_id === p[1]));
+      const ids = hit.map((l) => ({ item_ids: listOf(l.id).map((s) => s.item_id) }));
       st.lists = st.lists.filter((l) => !hit.includes(l));
       st.songs = st.songs.filter((s) => !hit.some((l) => l.id === s.set_list_id)); // FK cascade
-      return R(hit.map(() => ({})));
+      return R(ids);
     }
     if (/^SELECT id::text AS id, name, EXISTS \(.+\) AS member FROM public\.set_lists WHERE id = \$1::uuid/.test(q)) {
       const owned = /user_id = \$2::uuid/.test(q);
@@ -179,7 +182,7 @@ function makeFake() {
     if (/^DELETE FROM public\.set_list_songs WHERE set_list_id = \$1::uuid AND item_id = \$2::uuid/.test(q)) {
       const hit = listOf(p[0]).filter((s) => s.item_id === p[1]);
       st.songs = st.songs.filter((s) => !hit.includes(s));
-      return R(hit.map((s) => ({ position: s.position })));
+      return R(hit.map((s) => ({ item_id: s.item_id })));
     }
     if (/^DELETE FROM public\.set_list_songs WHERE set_list_id = \$1::uuid AND \(job_id = \$2::uuid/.test(q)) {
       const owned = /j\.id = \$2::uuid AND j\.user_id = \$3::uuid/.test(q);
@@ -187,7 +190,7 @@ function makeFake() {
       const url = job && (!owned || job.user_id === p[2]) ? job.youtube_url : null;
       const hit = listOf(p[0]).filter((s) => s.job_id === p[1] || (s.source === 'link' && url && s.youtube_url === url));
       st.songs = st.songs.filter((s) => !hit.includes(s));
-      return R(hit.map((s) => ({ position: s.position })));
+      return R(hit.map((s) => ({ item_id: s.item_id })));
     }
     if (/^UPDATE public\.set_list_songs s SET position = o\.rn - 1/.test(q)) {
       listOf(p[0]).forEach((s, i) => { s.position = i; });

@@ -148,4 +148,13 @@
   /* At 720 tall that leaves too little for a whole diagram: 48px lower, still above the section strip. */
   :global([data-testid='player']:has([data-testid='player-signup'])) .layer > [role='dialog'] { max-height: calc(100% - 140px); }
   :global([data-testid='player']:has([data-testid='set-next-row']):has([data-testid='player-signup'])) .layer { padding-top: 327px; }
+  /* Both rows: 20px lower again, so the whole sheet fits at 720 tall (its last row was cut, review
+     R2 of #1109); it still ends above the section strip (vh - 116). */
+  :global([data-testid='player']:has([data-testid='set-next-row']):has([data-testid='player-signup'])) .layer > [role='dialog'] { max-height: calc(100% - 120px); }
+}
+/* The same up to 760 tall, under the laptop's 56px header (the transport ends at 306, the strip
+   starts at vh - 104): 8px higher and 12px lower, so the diagram keeps 90px at 720. */
+@media (min-width: 1200px) and (min-height: 720px) and (max-height: 760px) {
+  :global([data-testid='player']:has([data-testid='set-next-row']):has([data-testid='player-signup'])) .layer { padding-top: 319px; }
+  :global([data-testid='player']:has([data-testid='set-next-row']):has([data-testid='player-signup'])) .layer > [role='dialog'] { max-height: calc(100% - 108px); }
 }

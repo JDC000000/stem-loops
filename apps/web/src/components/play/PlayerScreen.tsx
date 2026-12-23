@@ -677,7 +677,31 @@ export function PlayerScreen(props: ScreenProps) {
   // Presets are desktop-only since design audit #6; phones get one Reset.
   const onPreset = touching((id: PresetId, p: Part) => applyOps(presetOps(id, p, snapshot.stems)));
   const onReset = touching(() => applyOps(resetOps(snapshot.stems)));
+  // Created before useMedia's own list (in render, not in an effect), so its 'change' listener runs
+  // first, while the old transport still has the focus (see below).
+  const [desktopList] = useState(() => globalThis.matchMedia?.(DESKTOP_QUERY) ?? null);
   const desktop = useMedia(DESKTOP_QUERY);
+  // Review R2 of #1109: the transport sits in a different place on a computer and on a phone, so
+  // crossing DESKTOP_QUERY (a resize, a tablet turned) remounts it and the focus would drop to
+  // <body>. The control that had it is noted as the query flips (before React renders the new
+  // layout) and focused again once the new transport is in the DOM.
+  const transportFocus = useRef<string | null>(null);
+  useEffect(() => {
+    const mq = desktopList;
+    if (!mq) return;
+    const note = () => {
+      const a = document.activeElement;
+      transportFocus.current = a?.closest('[data-testid="transport"]') ? (a.closest('[data-testid]')?.getAttribute('data-testid') ?? null) : null;
+    };
+    mq.addEventListener?.('change', note);
+    return () => mq.removeEventListener?.('change', note);
+  }, [desktopList]);
+  useLayoutEffect(() => {
+    const id = transportFocus.current;
+    transportFocus.current = null;
+    if (!id || (document.activeElement && document.activeElement !== document.body)) return;
+    document.querySelector<HTMLElement>(`[data-testid="transport"] [data-testid="${id}"], [data-testid="${id}"]`)?.focus();
+  }, [desktop]);
   const mouse = useMedia('(pointer: fine)');
   const [mixOpen, setMixOpen] = useState(false);
   const mixButton = useRef<HTMLButtonElement | null>(null);

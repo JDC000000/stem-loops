@@ -318,7 +318,7 @@
    Shows only when a signed-out visitor pauses after playing a while or the song ends.
    Here (short portrait phones under 640px tall, phones on their side): a card over the
    top of the chord stage, under the header, that takes no layout room, so Play stays on
-   the first screen. A computer and a phone at least 640px tall get a slim outlined bar in
+   the first screen. A computer and a phone at least 760px tall get a slim outlined bar in
    the flow under the header instead (UI audit 12-23, the blocks below). Not lime: lime
    stays on Play, the one primary action; the card's action is an outlined button. */
 .signUp {
@@ -744,6 +744,15 @@
   .main { padding-bottom: 0; }
   .aside { padding: 16px 24px; gap: 10px; }
 }
+/* Laptop windows with the sign-up bar (review R2 of #1109): the bar spans the chords column
+   only, and the mixer column rises beside it (102px: the bar's 70 and its 16px margins), so
+   the bar costs the mixer no height and Mute and Solo stay clear of "Show all chords".
+   Up to 799px tall: a 1366x768 or 1280x720 window in a set list needs it too; 1280x800 and
+   taller keep the bar across the window. Not with large text: the bar's height is not 70. */
+@media (min-width: 1024px) and (min-height: 500px) and (max-height: 799px) {
+  .root:not([data-large-text]) .signUp { height: 70px; margin-right: 456px; }
+  .root:not([data-large-text]):has([data-testid='player-signup']) .aside { margin-top: -102px; }
+}
 /* The same, under a set list's "Next song" row (45px): 38px come back, 14 here and 24 in
    Transport.module.css, so 1024x500 fits without a scroll. */
 @media (min-width: 1024px) and (min-height: 500px) and (max-height: 540px) {
@@ -1010,11 +1019,18 @@
   .root[data-large-text] .main { position: sticky; top: 0; align-self: flex-start; min-height: calc(100svh - 200px); }
 }
 
-/* UI audit 12-23 (29C): a phone at least 640px tall (and 560-1023 wide, in the centred 560px
+/* UI audit 12-23 (29C): a phone at least 760px tall (and 560-1023 wide, in the centred 560px
    column): the sign-up card is one slim outlined line in the flow under the header (no body
    text); it pushes the stage down a little. Shorter phones keep the card over the chords
-   (the base rule), so Play stays on the first screen (gate: signup-card-placement). */
-@media (max-width: 1023px) and (min-height: 640px) {
+   (the base rule), so Play stays on the first screen even under a set list's "Next song" row
+   and a missing-part notice (review R2 of #1109: at 640px 375x667 and 390x664 lost Play;
+   320x750 with both rows still cut 5px; gate: signup-card-placement). */
+/* A shorter phone opened from a set list: the overlay starts under the "Next song" row (it ends
+   at 112px), never over its button (review R2 of #1109). */
+@media (max-width: 1023px) and (min-height: 500px) and (max-height: 759px) {
+  .root:has([data-testid='set-next-row']) .signUp { top: calc(118px + env(safe-area-inset-top, 0px)); }
+}
+@media (max-width: 1023px) and (min-height: 760px) {
   .signUp {
     position: static;
     flex: 0 0 auto;

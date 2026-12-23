@@ -187,7 +187,7 @@ for (const vp of [[1024, 500], [1024, 768], [1200, 680], [1280, 800]])
   });
 // UI audit 12-23 (29C, review R1 of #1109): the signed-out sign-up bar sits in the flow under the
 // header on a computer. The sheet opens under it: never over the timeline, nor the bar's own buttons.
-for (const [vp, search] of [[[1024, 625], ''], [[1024, 768], ''], [[1100, 800], ''], [[1200, 625], ''], [[1200, 720], ''], [[1280, 720], ''], [[1366, 625], ''], [[1366, 768], ''], [[1440, 900], ''], [[1920, 1080], ''], [[1024, 768], '?set=demo'], [[1280, 800], '?set=demo']])
+for (const [vp, search] of [[[1024, 625], ''], [[1024, 768], ''], [[1100, 800], ''], [[1200, 625], ''], [[1200, 720], ''], [[1280, 720], ''], [[1366, 625], ''], [[1366, 768], ''], [[1440, 900], ''], [[1920, 1080], ''], [[1024, 768], '?set=demo'], [[1200, 720], '?set=demo'], [[1280, 720], '?set=demo'], [[1280, 800], '?set=demo']])
   test(`${vp.join('x')}${search ? ', from a set list' : ''}, the sign-up bar showing: the sheet covers neither the timeline nor the bar's buttons`, async () => {
     const { ctx, page, errors, show } = await open(browser, built, vp, {}, false, search);
     try {
@@ -204,6 +204,24 @@ for (const [vp, search] of [[[1024, 625], ''], [[1024, 768], ''], [[1100, 800], 
       await ctx.close();
     }
   });
+// Review R2 of #1109: the transport sits in another place on each side of 1024px; a resize across it
+// keeps the keyboard focus on the same control (it fell to <body>).
+for (const [from, to] of [[[1280, 800], [1000, 800]], [[1000, 800], [1280, 800]]])
+  for (const id of ['transport-play', 'transport-seek'])
+    test(`${from.join('x')} to ${to.join('x')}: ${id} keeps the focus`, async () => {
+      const { ctx, page, errors } = await open(browser, built, from, {}, false);
+      try {
+        await page.focus(`[data-testid="${id}"]`);
+        assert.equal(await page.evaluate(() => document.activeElement?.dataset.testid), id);
+        await page.setViewportSize({ width: to[0], height: to[1] });
+        await page.waitForFunction((d) => document.querySelector('[data-testid="player"]')?.dataset.layout === d, to[0] >= 1024 ? 'desktop' : 'phone');
+        await settle(page);
+        assert.equal(await page.evaluate(() => document.activeElement?.dataset.testid ?? document.activeElement?.tagName), id);
+        assert.deepEqual(errors, []);
+      } finally {
+        await ctx.close();
+      }
+    });
 // A real press moves the focus, which jsdom does not do: Space must still be Play and Pause.
 for (const [w, h] of [[1280, 800], [999, 800]])
   test(`${w}x${h}, a mouse: Space plays and pauses after any click on a chord`, async () => {

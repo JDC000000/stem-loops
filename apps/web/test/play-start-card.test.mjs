@@ -94,7 +94,8 @@ function makeRig({ missing = [] } = {}) {
           set({ status: 'ready', durationSec: 120, degraded: missing.length ? { missing } : null, stems: STEMS.map((name) => ({ name, availability: missing.includes(name) ? 'unavailable' : 'ready', gain: 1, muted: false, soloed: false, effectivelySilent: false })) });
         },
         prime() { rig.calls.push('engine.prime'); },
-        play() { rig.calls.push('engine.play'); set({ status: 'playing' }); },
+        play() { rig.calls.push('engine.play'); set({ status: 'playing', audioBlocked: false }); },
+        block() { set({ status: 'ready', audioBlocked: true }); }, // iOS would not start the sound
         pause() { rig.calls.push('engine.pause'); set({ status: 'ready' }); },
         seek(t) { set({ positionSec: t }); },
         setGain(n, gain) { stem(n, { gain }); },
@@ -372,6 +373,31 @@ test('"Play mutes guitar" stays, before the loop text, after a tap on Loop, unti
     await t.tap('transport-play');
     assert.deepEqual(t.muted(), ['guitar']);
     assert.match(t.q('transport-loop-text').textContent, /^Loop/);
+  });
+});
+
+test('"Tap to resume sound" only resumes; the next Play mutes the part, once', async () => {
+  await scene({ part: 'guitar' }, async (t) => {
+    await t.finish();
+    await t.dom.act(() => t.rig.engine.block());
+    assert.equal(t.q('transport-play').getAttribute('aria-label'), 'Tap to resume sound');
+    assert.equal(t.q('transport-loop-text').textContent, '');
+    await t.tap('transport-play');
+    assert.equal(t.status(), 'playing');
+    assert.deepEqual(t.muted(), []);
+    assert.equal(t.q('transport-loop-text').textContent, '');
+    await t.dom.act(() => t.rig.engine.pause());
+    assert.equal(t.q('transport-play').getAttribute('aria-label'), 'Play without guitar');
+    assert.equal(t.q('transport-loop-text').textContent, 'Play mutes guitar');
+    await t.tap('transport-play');
+    assert.deepEqual(t.muted(), ['guitar']);
+    // Blocked again later: the first Play has been.
+    await t.dom.act(() => { t.rig.engine.setMute('guitar', false); t.rig.engine.block(); });
+    await t.tap('transport-play');
+    await t.dom.act(() => t.rig.engine.pause());
+    assert.equal(t.q('transport-play').getAttribute('aria-label'), 'Play');
+    await t.tap('transport-play');
+    assert.deepEqual(t.muted(), []);
   });
 });
 

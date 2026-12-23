@@ -497,6 +497,9 @@ export function PlayerScreen(props: ScreenProps) {
       }
     }
     // The first Play of a song mutes the remembered part, like the card's "Play without guitar".
+    // "Tap to resume sound" is not that Play: it only brings the sound back, and the next Play mutes.
+    if (!snapshot.audioBlocked) setResumed(false);
+    else if (!started) setResumed(true);
     if (firstPlayPart) applyOps(presetOps('mine', firstPlayPart, snapshot.stems));
     counted(null, onPlay);
   };
@@ -604,6 +607,8 @@ export function PlayerScreen(props: ScreenProps) {
 
   // ── the start card ("What do you play?", StartCard.tsx) ────────────────────
   const [started, setStarted] = useState(false);
+  // It started by "Tap to resume sound", so its first real Play is still to come.
+  const [resumed, setResumed] = useState(false);
   const [startClosed, setStartClosed] = useState(false);
   // A tap that came before the song was ready. `armed`: the song is ready and this screen has
   // rendered once with it, so `snapshot.stems` is the mix the Mixer has already restored.
@@ -616,6 +621,7 @@ export function PlayerScreen(props: ScreenProps) {
   }, [playingNow, counting]);
   useEffect(() => {
     setStarted(false);
+    setResumed(false);
     setStartClosed(false);
     setStartMissed(false);
   }, [jobId]);
@@ -639,7 +645,9 @@ export function PlayerScreen(props: ScreenProps) {
   };
   // The part the next Play mutes, or null: only the first Play of a song whose mix nobody touched.
   const firstPlayPart =
-    !started && !mixOpen && !touched && presetBlocked('mine', part, snapshot.stems) === null ? part : null;
+    (!started || resumed) && !playingNow && !snapshot.audioBlocked && !mixOpen && !touched && presetBlocked('mine', part, snapshot.stems) === null
+      ? part
+      : null;
   // What Play will do comes first: a long loop text is cut at its end on a narrow phone.
   const readout = [firstPlayPart && `Play mutes ${partLabel(firstPlayPart).toLowerCase()}`, loopReadout].filter(Boolean).join(' \u00b7 ');
   // Set by a tap in the card: once the card is gone, focus goes to Play (never when nobody tapped).

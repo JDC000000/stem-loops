@@ -15,6 +15,7 @@ import { JOIN_COPY, joinApi, type JoinErrorCode, type JoinResponse } from '@/lib
 import { readPart } from '@/lib/play/presets';
 import { setHref } from '@/lib/set-lists';
 import type { SharedViewer } from '@/lib/set-share';
+import { useBackToClose } from '@/lib/ui/back-to-close';
 import setStyles from '@/components/setlists/SetLists.module.css';
 import styles from './SetShare.module.css';
 import { PartForSet } from './PartForSet';
@@ -140,15 +141,31 @@ export function JoinSet({ token, setName, songCount: count, signedIn, chords = t
     else if (!full) void join();
   }, [autoJoin, signedIn, mineId, full, go, join, token]);
 
-  // The sign-up panel replaces the tapped button: its heading takes focus.
+  // The sign-up panel replaces the tapped button at the end of the page: all of it comes into view
+  // (its buttons, not only its heading) and its heading takes focus. The phone's Back closes it:
+  // the songs are where they were at the tap, with focus on the button again.
+  const signupPanel = useRef<HTMLElement | null>(null);
   const signupTitle = useRef<HTMLHeadingElement | null>(null);
+  const cta = useRef<HTMLButtonElement | null>(null);
+  const scrollAtTap = useRef(0);
+  const wasSignup = useRef(false);
+  const signup = phase.kind === 'signup';
   useEffect(() => {
-    if (phase.kind === 'signup') signupTitle.current?.focus();
-  }, [phase.kind]);
+    if (signup) {
+      signupTitle.current?.focus({ preventScroll: true });
+      signupPanel.current?.scrollIntoView?.({ block: 'nearest' });
+    } else if (wasSignup.current) {
+      window.scrollTo?.(0, scrollAtTap.current);
+      cta.current?.focus({ preventScroll: true });
+    }
+    wasSignup.current = signup;
+  }, [signup]);
+  useBackToClose(signup, () => setPhase({ kind: 'idle' }));
 
   const joining = phase.kind === 'joining';
   const tap = () => {
     if (joining) return;
+    scrollAtTap.current = window.scrollY;
     if (signedIn) void join();
     else setPhase({ kind: 'signup' });
   };
@@ -160,7 +177,7 @@ export function JoinSet({ token, setName, songCount: count, signedIn, chords = t
 
   if (phase.kind === 'signup') {
     return (
-      <section className={styles.join} aria-labelledby="join-title" data-testid="join-signup">
+      <section ref={signupPanel} className={styles.join} aria-labelledby="join-title" data-testid="join-signup">
         <p className={styles.kicker}>
           {setName} · {songCount(count)}
         </p>
@@ -223,7 +240,7 @@ export function JoinSet({ token, setName, songCount: count, signedIn, chords = t
       <p className={styles.lead} data-testid="join-lead">
         {signedIn ? (chords ? JOIN_LEAD_SIGNED_IN : JOIN_LEAD_SIGNED_IN_NO_CHORDS) : chords ? JOIN_LEAD : JOIN_LEAD_NO_CHORDS}
       </p>
-      <button type="button" className={styles.primary} onClick={tap} aria-disabled={joining || undefined} data-testid="join-cta">
+      <button ref={cta} type="button" className={styles.primary} onClick={tap} aria-disabled={joining || undefined} data-testid="join-cta">
         {JOIN_CTA}
       </button>
       <p className={styles.note} role="status" data-testid="join-status">

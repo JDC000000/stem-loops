@@ -659,3 +659,38 @@ test('S5 /sets/<id>?song=<item> opens that song’s chords with no extra Back en
     await dom.unmountAll();
   }, { url: `http://localhost:3000/sets/${MINE}?song=${ITEM(9)}` });
 });
+
+test('S3 the sign-up panel comes into view whole, and the phone’s Back returns to the songs, not to the page before', async () => {
+  await withDom(async (dom) => {
+    const w = dom.window;
+    w.history.replaceState({ __NA: true, tree: 'kept' }, '');
+    const shown = [];
+    const scrolled = [];
+    const real = w.Element.prototype.scrollIntoView;
+    w.Element.prototype.scrollIntoView = function (o) { shown.push([this.getAttribute('data-testid'), o?.block]); };
+    Object.defineProperty(w, 'scrollY', { configurable: true, value: 120 });
+    w.scrollTo = (x, y) => scrolled.push([x, y]);
+    try {
+      await dom.mount(React.createElement(React.StrictMode, null, React.createElement(JoinSet, { token: TOKEN, setName: 'x', songCount: 14, signedIn: false })));
+      await settled(dom);
+      assert.deepEqual([depthOf(dom), scrolled], [0, []], 'nothing moves before the tap');
+      for (let i = 1; i <= 2; i += 1) {
+        await tap(dom, q(dom, 'join-cta'));
+        await settled(dom);
+        assert.equal(depthOf(dom), 1);
+        assert.deepEqual(shown.at(-1), ['join-signup', 'nearest']);
+        assert.equal(w.document.activeElement.textContent, 'Get this set in your account');
+        await pressBack(dom);
+        assert.ok(q(dom, 'join-cta'), 'the songs and the button again');
+        assert.equal(q(dom, 'join-signup'), null);
+        assert.equal(depthOf(dom), 0);
+        assert.equal(w.document.activeElement, q(dom, 'join-cta'));
+        assert.deepEqual(scrolled.at(-1), [0, 120]);
+      }
+      assert.equal(w.history.state.tree, 'kept');
+    } finally {
+      w.Element.prototype.scrollIntoView = real;
+      await dom.unmountAll();
+    }
+  });
+});

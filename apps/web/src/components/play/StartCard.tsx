@@ -15,7 +15,7 @@ import styles from './StartCard.module.css';
 
 export const START_TITLE = 'What do you play?';
 export const START_TITLE_AGAIN = 'Play along';
-export const START_TEXT = 'Pick your part. We mute it, count you in, and the band plays.';
+export const START_TEXT = 'Pick your part. We mute it, count one bar, and the band plays.';
 /** No usable tempo: no count-in is possible, so none is promised. */
 export const START_TEXT_NO_COUNT = 'Pick your part. We mute it and the band plays.';
 export const START_WHOLE = 'Play the whole song';
@@ -63,18 +63,28 @@ export interface StartCardProps {
   readonly missed: boolean;
   /** The chord area: the card is never taller than it, so it cannot reach the pills or the transport. */
   readonly areaRef: RefObject<HTMLElement | null>;
+  /** Text drawn larger than asked: the parts come first, the sentence after them. */
+  readonly largeText?: boolean;
   readonly onStart: (part: Part | null) => void;
   readonly onCancel: () => void;
   readonly onClose: () => void;
 }
 
-export function StartCard({ part, pending, stems, canCount, progress, missing, missed, areaRef, onStart, onCancel, onClose }: StartCardProps) {
+export function StartCard({ part, pending, stems, canCount, progress, missing, missed, areaRef, largeText = false, onStart, onCancel, onClose }: StartCardProps) {
   const [changing, setChanging] = useState(false);
   const cardRef = useRef<HTMLElement | null>(null);
   const mode = pending ? 'pending' : part && !changing ? 'again' : 'pick';
 
   // The card only ever scrolls inside itself (large text): it stops where the chord area does.
   const [maxHeight, setMaxHeight] = useState<number | null>(null);
+  // More of the card lies below its end: a fade over the last line says so.
+  const [more, setMore] = useState(false);
+  const bodyRef = useRef<HTMLDivElement | null>(null);
+  const readMore = () => {
+    const b = bodyRef.current;
+    setMore(!!b && b.scrollHeight - b.scrollTop - b.clientHeight > 4);
+  };
+  useEffect(readMore, [maxHeight, mode, largeText, missing, missed]);
   // A passive effect: the chord area comes later in the tree, so its ref is set only by then.
   useEffect(() => {
     const area = areaRef.current;
@@ -83,13 +93,47 @@ export function StartCard({ part, pending, stems, canCount, progress, missing, m
       if (!card || !area) return;
       const room = Math.floor(area.getBoundingClientRect().bottom - card.getBoundingClientRect().top);
       if (room > 0) setMaxHeight(room);
+      skipCovered();
+      readMore();
+    };
+    // No Tab stop under the card: a chord the card lies over leaves the Tab order while the card is up.
+    // A tap on the part that still shows works, and closing the card gives the stop back.
+    const skipped = new Map<HTMLElement, string | null>();
+    const giveBack = () => {
+      for (const [el, was] of skipped) {
+        if (was === null) el.removeAttribute('tabindex');
+        else el.setAttribute('tabindex', was);
+      }
+      skipped.clear();
+    };
+    const skipCovered = () => {
+      giveBack();
+      const c = cardRef.current?.getBoundingClientRect();
+      if (!c || !area) return;
+      for (const el of area.querySelectorAll<HTMLElement>('button, a[href], [tabindex="0"]')) {
+        const r = el.getBoundingClientRect();
+        if (r.left >= c.right || c.left >= r.right || r.top >= c.bottom || c.top >= r.bottom) continue;
+        skipped.set(el, el.getAttribute('tabindex'));
+        el.setAttribute('tabindex', '-1');
+      }
     };
     fit();
-    if (!area || typeof ResizeObserver !== 'function') return undefined;
+    // The chords can arrive after the card.
+    const mo = area && typeof MutationObserver === 'function' ? new MutationObserver(skipCovered) : null;
+    if (area) mo?.observe(area, { childList: true, subtree: true });
+    if (!area || typeof ResizeObserver !== 'function')
+      return () => {
+        mo?.disconnect();
+        giveBack();
+      };
     const ro = new ResizeObserver(fit);
     ro.observe(area);
     if (cardRef.current) ro.observe(cardRef.current); // bigger text moves the card without resizing the area
-    return () => ro.disconnect();
+    return () => {
+      ro.disconnect();
+      mo?.disconnect();
+      giveBack();
+    };
   }, [areaRef]);
 
   // Focus: never taken when the card appears. After a tap inside it that unmounts the tapped
@@ -109,6 +153,21 @@ export function StartCard({ part, pending, stems, canCount, progress, missing, m
     acted.current = true;
     go();
   };
+
+  // Escape does what the X does; a waiting start has no X, so there it is Cancel. An open menu or
+  // sheet has the key first.
+  const escape = useRef<() => void>(onClose);
+  escape.current = pending ? act(onCancel) : onClose;
+  useEffect(() => {
+    const doc = globalThis.document;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented || doc.querySelector('[aria-modal="true"]')) return;
+      e.preventDefault();
+      escape.current();
+    };
+    doc.addEventListener('keydown', onKey);
+    return () => doc.removeEventListener('keydown', onKey);
+  }, []);
 
   const blocked = (p: Part) => (stems ? presetBlocked('mine', p, stems) : null);
   const start = (p: Part) =>
@@ -135,6 +194,8 @@ export function StartCard({ part, pending, stems, canCount, progress, missing, m
   const reasons = missing || mode === 'pending' ? [] : shownParts.filter((p) => blocked(p));
   const text = missed ? START_MISSED : mode === 'pick' ? (canCount ? START_TEXT : START_TEXT_NO_COUNT) : null;
 
+  const sentence = text ? <p className={largeText ? `${styles.text} ${styles.after}` : styles.text}>{text}</p> : null;
+
   return (
     <div className={styles.anchor}>
       <section
@@ -144,13 +205,14 @@ export function StartCard({ part, pending, stems, canCount, progress, missing, m
         aria-labelledby={pending ? 'start-pending' : 'start-title'}
         data-testid="start-card"
         data-mode={mode}
+        data-more={more ? '' : undefined}
       >
         {/* Drawn only: the notice bar under the card already tells assistive tech. */}
         {progress ? (
           <span className={styles.bar} aria-hidden="true" data-testid="start-progress" style={{ width: `${(progress.loaded / progress.total) * 100}%` }} />
         ) : null}
         {mode === 'pending' ? (
-          <div className={styles.row}>
+          <div className={`${styles.body} ${styles.row}`}>
             <p className={styles.pending} id="start-pending" tabIndex={-1} data-start-focus="" data-testid="start-pending">
               {pendingText(pending?.part ?? null)}
             </p>
@@ -168,36 +230,40 @@ export function StartCard({ part, pending, stems, canCount, progress, missing, m
             <h2 className={styles.title} id="start-title">
               {mode === 'again' ? START_TITLE_AGAIN : START_TITLE}
             </h2>
-            {text ? <p className={styles.text}>{text}</p> : null}
-            <div className={styles.row} role={mode === 'pick' ? 'group' : undefined} aria-labelledby={mode === 'pick' ? 'start-title' : undefined}>
-              {mode === 'again' && part
-                ? partButton(part, withoutLabel(part), `${styles.part} ${styles.main}`, true)
-                : PARTS.map((p, i) => partButton(p, partLabel(p), styles.part, i === 0))}
-            </div>
-            {missing ? (
-              <p className={styles.why} id="start-missing">
-                {missing}
-              </p>
-            ) : null}
-            {reasons.length > 0 ? (
-              <p className={styles.why}>
-                {reasons.map((p, i) => (
-                  <span key={p} id={`start-why-${p}`}>
-                    {i > 0 ? ' ' : ''}
-                    {blocked(p)}
-                  </span>
-                ))}
-              </p>
-            ) : null}
-            <div className={styles.row}>
-              <button type="button" className={styles.quiet} onClick={act(() => onStart(null))} data-testid="start-whole">
-                {START_WHOLE}
-              </button>
-              {mode === 'again' ? (
-                <button type="button" className={styles.quiet} onClick={act(() => setChanging(true))} data-testid="start-change">
-                  {START_CHANGE}
-                </button>
+            {/* The title and the X stay; what does not fit scrolls between them and the card's end. */}
+            <div className={styles.body} ref={bodyRef} onScroll={readMore}>
+              {largeText ? null : sentence}
+              <div className={styles.row} role={mode === 'pick' ? 'group' : undefined} aria-labelledby={mode === 'pick' ? 'start-title' : undefined}>
+                {mode === 'again' && part
+                  ? partButton(part, withoutLabel(part), `${styles.part} ${styles.main}`, true)
+                  : PARTS.map((p, i) => partButton(p, partLabel(p), styles.part, i === 0))}
+              </div>
+              {largeText ? sentence : null}
+              {missing ? (
+                <p className={styles.why} id="start-missing">
+                  {missing}
+                </p>
               ) : null}
+              {reasons.length > 0 ? (
+                <p className={styles.why}>
+                  {reasons.map((p, i) => (
+                    <span key={p} id={`start-why-${p}`}>
+                      {i > 0 ? ' ' : ''}
+                      {blocked(p)}
+                    </span>
+                  ))}
+                </p>
+              ) : null}
+              <div className={styles.row}>
+                <button type="button" className={styles.quiet} onClick={act(() => onStart(null))} data-testid="start-whole">
+                  {START_WHOLE}
+                </button>
+                {mode === 'again' ? (
+                  <button type="button" className={styles.quiet} onClick={act(() => setChanging(true))} data-testid="start-change">
+                    {START_CHANGE}
+                  </button>
+                ) : null}
+              </div>
             </div>
             <button type="button" className={styles.close} onClick={onClose} aria-label={START_CLOSE} data-testid="start-close">
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true" focusable="false">

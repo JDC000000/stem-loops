@@ -36,6 +36,7 @@ import { loadingNoticeText, loadingProgress, type StemProgress } from '@/lib/pla
 import { TransposeMenuItem } from './TransposeMenuItem';
 import { LIGHT_AUDIO_NOTE } from '@/lib/play/device-support';
 import { songFacts } from '@/lib/play/notation';
+import { readMixTouched, writeMixTouched } from '@/lib/play/part-pills';
 import { type Part, type PresetId, type PresetOp, presetBlocked, presetOps, resetOps, partLabel, readPart, writePart, mixStateLabel } from '@/lib/play/presets';
 import {
   NO_RUN,
@@ -495,9 +496,16 @@ export function PlayerScreen(props: ScreenProps) {
         return;
       }
     }
-    // The first Play of a song mutes the remembered part, like the card's "Play without guitar".
-    if (firstPlayPart) applyOps(presetOps('mine', firstPlayPart, snapshot.stems));
+    firstStart();
     counted(null, onPlay);
+  };
+  // Every control that starts a paused song calls this first (Play, Space, the Mix sheet's Play, a tap
+  // or a hold on a part): the first start mutes the remembered part, like the card's "Play without guitar".
+  // "Tap to resume sound" is not that start: it only brings the sound back, and the next start mutes.
+  const firstStart = () => {
+    if (!snapshot.audioBlocked) setResumed(false);
+    else if (!started) setResumed(true);
+    if (firstPlayPart) applyOps(presetOps('mine', firstPlayPart, snapshot.stems));
   };
 
   // D4: a TAP jumps to the section and plays (a loop that was on goes off);
@@ -509,6 +517,7 @@ export function PlayerScreen(props: ScreenProps) {
     if (state.run !== shown.run || state.on !== shown.on) applyRun(state);
     const target = sections[i];
     if (jump && target) {
+      if (!playingNow) firstStart();
       if (countInReady) {
         counted(() => onSeek(target.startSec), onPlay);
       } else {
@@ -534,6 +543,7 @@ export function PlayerScreen(props: ScreenProps) {
     } else {
       setHint(false);
     }
+    if (!playingNow) firstStart();
     if (countLoop && region) counted(() => onSeek(region.startSec), onPlay);
     else if (!playingNow) onPlay();
   };
@@ -576,11 +586,16 @@ export function PlayerScreen(props: ScreenProps) {
       if (op.muted !== undefined) setMute(op.stem, op.muted);
     }
   };
-  // The song whose mix the player has set, by any control (or the Mixer put back their earlier one):
-  // its first Play leaves the mix alone, even when every part is on again.
-  const [touchedJob, setTouchedJob] = useState<string | null>(null);
+  // The player has set this song's mix in this tab, by any control (not the
+  // Mixer putting a remembered mix back): its first Play leaves the mix alone, even when every part is on again.
+  const [touched, setTouched] = useState(false);
+  useEffect(() => setTouched(readMixTouched(jobId)), [jobId]);
+  const touch = () => {
+    setTouched(true);
+    writeMixTouched(jobId);
+  };
   const touching = <A extends unknown[]>(go: (...a: A) => void) => (...a: A) => {
-    setTouchedJob(jobId);
+    touch();
     go(...a);
   };
   const onGain = touching(setGain);
@@ -588,8 +603,7 @@ export function PlayerScreen(props: ScreenProps) {
   const onSolo = touching(setSolo);
   // Presets are desktop-only since design audit #6; phones get one Reset.
   const onPreset = touching((id: PresetId, p: Part) => applyOps(presetOps(id, p, snapshot.stems)));
-  // Offered only on a mix that differs from the full song, so the player has touched it already.
-  const onReset = () => applyOps(resetOps(snapshot.stems));
+  const onReset = touching(() => applyOps(resetOps(snapshot.stems)));
   const desktop = useMedia(DESKTOP_QUERY);
   const mouse = useMedia('(pointer: fine)');
   const [mixOpen, setMixOpen] = useState(false);
@@ -599,6 +613,8 @@ export function PlayerScreen(props: ScreenProps) {
 
   // ── the start card ("What do you play?", StartCard.tsx) ────────────────────
   const [started, setStarted] = useState(false);
+  // It started by "Tap to resume sound", so its first real Play is still to come.
+  const [resumed, setResumed] = useState(false);
   const [startClosed, setStartClosed] = useState(false);
   // A tap that came before the song was ready. `armed`: the song is ready and this screen has
   // rendered once with it, so `snapshot.stems` is the mix the Mixer has already restored.
@@ -611,6 +627,7 @@ export function PlayerScreen(props: ScreenProps) {
   }, [playingNow, counting]);
   useEffect(() => {
     setStarted(false);
+    setResumed(false);
     setStartClosed(false);
     setStartMissed(false);
   }, [jobId]);
@@ -634,14 +651,19 @@ export function PlayerScreen(props: ScreenProps) {
   };
   // The part the next Play mutes, or null: only the first Play of a song whose mix nobody touched.
   const firstPlayPart =
-    !started && !mixOpen && touchedJob !== jobId && presetBlocked('mine', part, snapshot.stems) === null ? part : null;
-  const readout = loopReadout || (firstPlayPart ? `Play mutes ${partLabel(firstPlayPart).toLowerCase()}` : '');
+    (!started || resumed) && !playingNow && !snapshot.audioBlocked && !touched && presetBlocked('mine', part, snapshot.stems) === null
+      ? part
+      : null;
+  // Said only while Play is what comes next: a count is already running towards its own start.
+  const saidPart = counting ? null : firstPlayPart;
+  // What Play will do comes first: a long loop text is cut at its end on a narrow phone.
+  const readout = [saidPart && `Play mutes ${partLabel(saidPart).toLowerCase()}`, loopReadout].filter(Boolean).join(' \u00b7 ');
   // Set by a tap in the card: once the card is gone, focus goes to Play (never when nobody tapped).
   const focusPlay = useRef(false);
   const onStart = (p: Part | null) => {
     focusPlay.current = true;
     if (p) onPart(p);
-    else setTouchedJob(jobId);
+    else touch();
     if (playable) {
       beginStart(p);
       return;
@@ -1150,6 +1172,7 @@ export function PlayerScreen(props: ScreenProps) {
           missing={notice ? (noticeParts(notice)?.[0] ?? null) : null}
           missed={startMissed}
           areaRef={chordsRef}
+          largeText={textScale > 1}
           onStart={onStart}
           onCancel={() => {
             focusPlay.current = false;
@@ -1283,7 +1306,7 @@ export function PlayerScreen(props: ScreenProps) {
                 loopState={sections.length === 0 ? 'disabled' : shown.on ? 'on' : 'off'}
                 onToggleLoop={onToggleLoop}
                 playButtonRef={playButtonRef}
-                playLabel={firstPlayPart ? withoutLabel(firstPlayPart) : null}
+                playLabel={saidPart ? withoutLabel(saidPart) : null}
                 mix={
                   desktop
                     ? null
@@ -1310,7 +1333,7 @@ export function PlayerScreen(props: ScreenProps) {
             <div className={styles.asideMixer}>
               {/* Story 2.7: `jobId` is what makes the Mixer remember this job's
                   fader positions, mutes and solos for the session. */}
-              <Mixer stems={snapshot.stems} onGain={onGain} onMute={onMute} onSolo={onSolo} jobId={jobId} />
+              <Mixer stems={snapshot.stems} onGain={setGain} onMute={setMute} onSolo={setSolo} onTouch={touch} jobId={jobId} />
             </div>
             {/* #498: gated like the ⋯ chord items (#496): no chords, no empty chord sheet. */}
             {hasChords ? (
@@ -1337,13 +1360,15 @@ export function PlayerScreen(props: ScreenProps) {
           returnFocus={() => mixButton.current}
           jobId={jobId}
           stems={snapshot.stems}
-          onGain={onGain}
-          onMute={onMute}
-          onSolo={onSolo}
+          onGain={setGain}
+          onMute={setMute}
+          onSolo={setSolo}
+          onTouch={touch}
           onReset={onReset}
           nowNext={nowNext}
           whereText={nowNext ? null : whereText}
           playing={playing}
+          playLabel={saidPart ? withoutLabel(saidPart) : null}
           canPlay={snapshot.durationSec > 0}
           onTogglePlay={togglePlay}
         />

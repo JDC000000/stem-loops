@@ -697,6 +697,15 @@ test('Shift pressed between a key that cut the count and its click changes nothi
   });
 });
 
+test('a click on a part that comes without a press during that count mutes nothing', async () => {
+  await scene({ part: 'guitar', loops: TWO_PARTS, countIn: true }, async (t) => {
+    await resumedCount(t);
+    await t.dom.act(() => chip(t).click());
+    assert.equal(t.beat(), '4');
+    assert.deepEqual(t.muted(), []);
+  });
+});
+
 test('a count cut earlier by another press: a click on a part that comes without a press (a screen reader) mutes, as the screen says', async () => {
   const touch = (type) => document.body.dispatchEvent(new PointerEvent(type, { bubbles: true, button: 0, pointerType: 'touch' }));
   for (const [what, down, up] of [

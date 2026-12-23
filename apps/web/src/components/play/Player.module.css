@@ -437,6 +437,43 @@
   pointer-events: none;
 }
 
+/* "Named Chorus. Undo" (one-tap fix): the toast's place and look, but it has a button, so it
+   takes taps. It shows only while the song is playable, when no notice has a Retry under it. */
+.undo {
+  position: fixed;
+  top: calc(56px + env(safe-area-inset-top, 0px) + 8px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 30;
+  width: max-content;
+  max-width: calc(100vw - 32px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px));
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 4px 4px 14px;
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  font-size: var(--text-md);
+  box-shadow: var(--shadow-float);
+}
+.undoButton {
+  flex: none;
+  min-width: 64px;
+  height: var(--touch-min, 44px);
+  padding: 0 12px;
+  border: 1px solid var(--border-control);
+  border-radius: 22px;
+  background: var(--bg-selected);
+  color: var(--text-primary);
+  font: inherit;
+  font-weight: var(--weight-semibold);
+  cursor: pointer;
+}
+.undoButton:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
 /* The one notice bar at the top of the stage (P1.1). */
 .notice,
 .error {

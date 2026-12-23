@@ -46,6 +46,7 @@ import {
   loopHere,
   nameRegions,
   placeInSong,
+  reliableSectionName,
   restartTarget,
   runFromRegion,
   runReadout,
@@ -64,7 +65,9 @@ import { Presets } from './Presets';
 import { SectionLoop } from './SectionLoop';
 import { StartCard, showStartCard } from './StartCard';
 import { RenameParts } from './RenameParts';
-import { applyPartNames, canRenameParts, collectPartNames, readPartNames, writePartNames, type PartNameMap } from '@/lib/play/part-names';
+import { NamePart } from './NamePart';
+import { PART_CHOICES, applyPartNames, canRenameParts, collectPartNames, partNameEdit, savedSlots, type PartNameEdit, type PartNameMap } from '@/lib/play/part-names';
+import { openPartNames, parseAccountNames, type PartNameStore } from '@/lib/play/part-name-sync';
 import { Sheet } from './Sheet';
 import { Transport } from './Transport';
 import styles from './Player.module.css';
@@ -107,6 +110,10 @@ export const DESKTOP_QUERY = '(min-width: 1024px) and (min-height: 500px)';
 export const SET_TOAST_MS = 3000;
 /** Shown when the browser refuses to keep the part names (private mode, full storage). */
 export const PART_NAMES_NOT_SAVED = 'Names not saved: this browser blocked storage.';
+/** Shown when a name could not reach the account; it is sent when the song is next opened. */
+export const PART_NAMES_SAVED_LATER = 'Saved on this device. We will save it to your account later.';
+/** How long "Named Chorus. Undo" stays up. */
+export const NAME_UNDO_MS = 6000;
 
 /** The ⋯ button's accessible name lists what its menu holds (QA S8), in menu
  *  order. Design D6 (audit #2): seven entries at most. The chord entries (all
@@ -212,6 +219,7 @@ export function PlayerScreen(props: ScreenProps) {
     phase,
     snapshot,
     sections: rawSections,
+    partFixes = null,
     beatGrid = null,
     lightAudio = false,
     onPlay,
@@ -246,10 +254,23 @@ export function PlayerScreen(props: ScreenProps) {
   // D2: neutral names ("Part 3"; the detected name where reliable, D16) + the start time + a cycling colour per section.
   const named = useMemo(() => nameRegions(sections), [sections]);
   const defaultNames = useMemo(() => named.map((n) => n.name), [named]);
-  // Phase C C3: custom part names, this device only (lib/play/part-names).
+  // Saved part names: the owner's account, or this device only (lib/play/part-name-sync).
   const [customNames, setCustomNames] = useState<PartNameMap>({});
-  useEffect(() => setCustomNames(readPartNames(jobId)), [jobId]);
-  const names = useMemo(() => applyPartNames(defaultNames, sections, customNames), [defaultNames, sections, customNames]);
+  const [namesOnAccount, setNamesOnAccount] = useState(false);
+  const nameStore = useRef<PartNameStore | null>(null);
+  useEffect(() => {
+    const store = openPartNames({ jobId, account: parseAccountNames(partFixes) });
+    nameStore.current = store;
+    setCustomNames(store.names());
+    setNamesOnAccount(store.onAccount);
+    void store.flush();
+  }, [jobId, partFixes]);
+  const names = useMemo(() => applyPartNames(sections, customNames), [sections, customNames]);
+  /** The sections with the names on screen, for the chord stage's "where am I". */
+  const namedSections = useMemo(() => sections.map((r, i) => ({ ...r, name: names[i] })), [sections, names]);
+  const slots = useMemo(() => savedSlots(sections, customNames), [sections, customNames]);
+  /** Each part's saved name, or null. */
+  const savedNames = slots.map((k) => (k === null ? null : customNames[k]));
   const times = useMemo(() => named.map((n) => n.time), [named]);
   const tones = useMemo(() => named.map((n) => n.tone), [named]);
   // The run starts from whatever the engine is looping (a gate or a remount may
@@ -736,6 +757,59 @@ export function PlayerScreen(props: ScreenProps) {
     const t = setTimeout(() => setSetToast(null), SET_TOAST_MS);
     return () => clearTimeout(t);
   }, [setToast]);
+  // ── naming a part ──────────────────────────────────────────────────────────
+  // The part the open sheet names: fixed at the tap, because the song plays on behind it.
+  const [namingPart, setNamingPart] = useState<number | null>(null);
+  const [nameUndo, setNameUndo] = useState<{ text: string; edit: PartNameEdit } | null>(null);
+  const nameUndoRef = useRef(nameUndo);
+  nameUndoRef.current = nameUndo;
+  const nameOpener = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    setNamingPart(null);
+    setNameUndo(null);
+  }, [jobId]);
+  useEffect(() => {
+    if (!nameUndo) return;
+    const t = setTimeout(() => setNameUndo(null), NAME_UNDO_MS);
+    return () => clearTimeout(t);
+  }, [nameUndo]);
+  const saveNames = (edits: readonly PartNameEdit[]) => {
+    const store = nameStore.current;
+    if (!store || edits.length === 0) return;
+    const kept = store.save(edits);
+    setCustomNames(store.names());
+    // Quota or private mode: the names show now but will not survive a reload. Say so.
+    if (!store.onAccount) {
+      if (!kept) setSetToast(PART_NAMES_NOT_SAVED);
+      return;
+    }
+    void store.flush().then((sent) => {
+      if (sent || nameStore.current !== store) return;
+      const text = kept ? PART_NAMES_SAVED_LATER : PART_NAMES_NOT_SAVED;
+      if (nameUndoRef.current) setNameUndo((u) => u && { ...u, text });
+      else setSetToast(text);
+    });
+  };
+  const pickName = (name: string) => {
+    const i = namingPart;
+    setNamingPart(null);
+    if (i === null || !sections[i] || savedNames[i] === name) return;
+    const edit = partNameEdit(sections, customNames, i, name);
+    setSetToast(null);
+    setNameUndo({ text: `Named ${name}.`, edit: { ...edit, name: savedNames[i] } });
+    saveNames([edit]);
+  };
+  const undoName = () => {
+    if (!nameUndo) return;
+    setNameUndo(null);
+    saveNames([nameUndo.edit]);
+    // The button that had focus is gone.
+    nameOpener.current?.focus({ preventScroll: true });
+  };
+  const naming = namingPart !== null && sections[namingPart] ? namingPart : null;
+  const namingSaved = naming === null ? null : savedNames[naming];
+  const isChoice = (n: string | null): boolean => (PART_CHOICES as readonly string[]).includes(n ?? '');
+
   const backLink = setInfo ? { href: setHref(setInfo.id), label: `Back to ${setInfo.name}` } : back;
   const backClick = setInfo ? undefined : onBack;
 
@@ -1124,7 +1198,7 @@ export function PlayerScreen(props: ScreenProps) {
                 view="stage"
                 positionSec={chordPosition}
                 beatGrid={beatGrid}
-                sections={sections}
+                sections={namedSections}
                 loop={snapshot.loop}
                 emptyStage={emptyStage}
                 onNowNext={onNowNext}
@@ -1149,6 +1223,10 @@ export function PlayerScreen(props: ScreenProps) {
                 onLongPress={onLongPress}
                 hint={hint && runOn ? RUN_HINT : null}
                 firstHint={firstHint || null}
+                onName={(button) => {
+                  nameOpener.current = button;
+                  setNamingPart(Math.max(0, sectionAt(sections, chordPosition ?? snapshot.positionSec)));
+                }}
               />
               {/* Phase A D5: lower, mute and solo a part in one tap/hold, chords still on screen.
                   Below the section strip, just above the transport: the strip's "+N more"
@@ -1277,7 +1355,7 @@ export function PlayerScreen(props: ScreenProps) {
             view="chart"
             positionSec={chordPosition}
             beatGrid={beatGrid}
-            sections={sections}
+            sections={namedSections}
             loop={snapshot.loop}
             simplify={simplify}
             transpose={transpose}
@@ -1300,19 +1378,38 @@ export function PlayerScreen(props: ScreenProps) {
         </p>
       ) : null}
 
+      {nameUndo ? (
+        <div className={styles.undo} data-testid="name-undo">
+          <span role="status">{nameUndo.text}</span>
+          <button type="button" className={styles.undoButton} onClick={undoName} data-testid="name-undo-button">
+            Undo
+          </button>
+        </div>
+      ) : null}
+
+      <NamePart
+        open={naming !== null}
+        onClose={() => setNamingPart(null)}
+        returnFocus={() => (nameOpener.current?.isConnected ? nameOpener.current : menuButton.current)}
+        current={naming === null ? '' : names[naming]}
+        time={naming === null ? '' : times[naming]}
+        chosen={naming === null ? null : namingSaved !== null ? (isChoice(namingSaved) ? namingSaved : null) : reliableSectionName(sections[naming])}
+        typed={namingSaved !== null && !isChoice(namingSaved) ? namingSaved : ''}
+        onAccount={namesOnAccount}
+        onPick={pickName}
+      />
+
       <RenameParts
         open={renameOpen}
         onClose={() => setRenameOpen(false)}
         returnFocus={() => menuButton.current}
         defaults={defaultNames}
-        current={names}
+        current={savedNames.map((n, i) => n ?? defaultNames[i])}
         times={times}
+        onAccount={namesOnAccount}
         onSave={(drafts) => {
-          const next = collectPartNames(drafts, sections, defaultNames);
-          const saved = writePartNames(jobId, next);
-          setCustomNames(next);
-          // Quota or private mode: the names show now but will not survive a reload. Say so.
-          if (!saved) setSetToast(PART_NAMES_NOT_SAVED);
+          setNameUndo(null);
+          saveNames(collectPartNames(drafts, sections, defaultNames, customNames));
           setRenameOpen(false);
         }}
       />

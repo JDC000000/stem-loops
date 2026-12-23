@@ -53,6 +53,8 @@ export interface SectionStripProps {
    * solo), and costs the stage above no height (PR #331 r2 M-1).
    */
   readonly firstHint?: string | null;
+  /** The small control beside the chips that names the current part; absent = no control. */
+  readonly onName?: (button: HTMLElement) => void;
 }
 
 /** How many chips sit outside the strip's visible box, above and below (the "+N" cue). */
@@ -106,8 +108,11 @@ export function scrollChipIntoList(list: HTMLElement, chip: HTMLElement): void {
  * cancelled when the pointer moves (so scrolling the strip never triggers it),
  * and the click that follows its release is SWALLOWED, or the release would
  * read as a tap and stop the loop it just started.
+ *
+ * Those gestures are taken, so naming a part has its own button after the chips
+ * (`onName`): it names the part under the playhead, which a tap on a chip moves.
  */
-export function SectionLoop({ names, times, tones, current = -1, state, onTap, onLongPress, hint = null, firstHint = null }: SectionStripProps) {
+export function SectionLoop({ names, times, tones, current = -1, state, onTap, onLongPress, hint = null, firstHint = null, onName }: SectionStripProps) {
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const start = useRef<{ x: number; y: number } | null>(null);
   const swallow = useRef(false);
@@ -139,15 +144,17 @@ export function SectionLoop({ names, times, tones, current = -1, state, onTap, o
     [],
   );
 
+  const namesKey = names.join('\u0000');
   // Keep the current section in view when the strip is taller than two rows
-  // and scrolls. Only the strip moves, and instantly (nothing to reduce).
+  // and scrolls, also when a rename re-flows the chips. Only the strip moves, and
+  // instantly (nothing to reduce).
   useEffect(() => {
     const el = listRef.current;
     if (!el || current < 0 || !(el.scrollHeight > el.clientHeight)) return;
     const chip = el.querySelector<HTMLElement>(`button[data-index="${current}"]`);
     if (chip) scrollChipIntoList(el, chip);
     measure();
-  }, [current, measure]);
+  }, [current, namesKey, measure]);
 
   // The "+N more" cue (review B1/M2 on #330): whenever chips do not all fit
   // (a short phone, a long song), say how many are out of view and which way.
@@ -155,7 +162,6 @@ export function SectionLoop({ names, times, tones, current = -1, state, onTap, o
   // A rename changes the chips' widths (so how many fit) without changing the
   // count or the list's own box, so the names are a dependency too (Phase C C3,
   // review R1 F1): the cue must be right the moment a name changes.
-  const namesKey = names.join('\u0000');
   useIsoLayoutEffect(() => {
     measure();
     const el = listRef.current;
@@ -210,7 +216,7 @@ export function SectionLoop({ names, times, tones, current = -1, state, onTap, o
             const tone = tones?.[i];
             return (
               <button
-                key={`${i}-${name}`}
+                key={i}
                 type="button"
                 className={styles.chip}
                 data-index={i}
@@ -258,6 +264,21 @@ export function SectionLoop({ names, times, tones, current = -1, state, onTap, o
             );
           })}
         </div>
+        {onName ? (
+          <button
+            type="button"
+            className={styles.nameButton}
+            aria-label={`Name this part: ${names[Math.max(0, current)]}`}
+            aria-haspopup="dialog"
+            title="Name this part"
+            onClick={(e) => onName(e.currentTarget)}
+            data-testid="name-part"
+          >
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
+              <path d="M12 20h9M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4z" />
+            </svg>
+          </button>
+        ) : null}
         {firstHint ? (
           <span className={styles.first} data-testid="section-first-hint">
             {firstHint}

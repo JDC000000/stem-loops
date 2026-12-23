@@ -523,6 +523,7 @@ export default function JobView({
           isDemo={isDemoRow(job)}
           loops={job.loops}
           songParts={(job as Job & { song_parts?: unknown }).song_parts}
+          partFixes={(job as Job & { part_fixes?: unknown }).part_fixes}
           enabled
           title={labels.title}
           bpm={job.bpm ?? null}

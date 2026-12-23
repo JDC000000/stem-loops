@@ -6,14 +6,20 @@ import { MAX_PART_NAME_LEN } from '@/lib/play/part-names';
 import { Sheet } from './Sheet';
 import styles from './RenameParts.module.css';
 
+/** Where part names are kept; both naming sheets say it. */
+export const SAVED_TO_ACCOUNT = 'Names are saved to your account.';
+export const SAVED_ON_DEVICE = 'Saved on this device only.';
+
 export interface RenamePartsProps {
   readonly open: boolean;
   readonly onClose: () => void;
   readonly returnFocus?: () => HTMLElement | null;
   /** The default names ("Part 1", ...), in strip order. */
   readonly defaults: readonly string[];
-  /** What each chip shows now (custom name or the default). */
+  /** Each part's saved name, or the default. */
   readonly current: readonly string[];
+  /** Whether names are saved to the account (else to this device only). */
+  readonly onAccount?: boolean;
   /** Each part's start time, shown beside its field. */
   readonly times: readonly string[];
   /** Save: the text of every field, in strip order (the caller trims and drops defaults). */
@@ -22,11 +28,11 @@ export interface RenamePartsProps {
 
 /**
  * "Rename parts" (Phase C C3). A sheet with one text field per part: max 24
- * characters, an empty field puts the default name back. Names are kept on
- * this device only (lib/play/part-names). Reached from the player's ⋯ menu;
+ * characters, an empty field puts the default name back. Names are
+ * saved to the owner's account, or on this device only (lib/play/part-name-sync). Reached from the player's ⋯ menu;
  * the chips' tap / long-press gestures are untouched.
  */
-export function RenameParts({ open, onClose, returnFocus, defaults, current, times, onSave }: RenamePartsProps) {
+export function RenameParts({ open, onClose, returnFocus, defaults, current, times, onAccount = false, onSave }: RenamePartsProps) {
   const [drafts, setDrafts] = useState<string[]>([]);
   // Fresh copy of the saved names each time the sheet opens.
   useEffect(() => {
@@ -45,7 +51,9 @@ export function RenameParts({ open, onClose, returnFocus, defaults, current, tim
         <h2 id="rename-parts-title" className={styles.title}>
           Rename parts
         </h2>
-        <p className={styles.note}>Saved on this device only. Leave a field empty to use the default name.</p>
+        <p className={styles.note}>
+          {onAccount ? SAVED_TO_ACCOUNT : SAVED_ON_DEVICE} Leave a field empty to use the default name.
+        </p>
         <ul className={styles.list}>
           {defaults.map((d, i) => (
             <li key={i} className={styles.row}>

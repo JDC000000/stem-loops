@@ -18,7 +18,11 @@
 //     the "+N more" cue is shown and its N is exactly the number of chips out
 //     of view;
 //   * at all four sizes: the page itself does not scroll (the S1 rule), and
-//     every chip is >= 44px tall.
+//     every chip is >= 44px tall;
+//   * as shipped, the "Name this part" control is on screen, at least 44x44, and clear of
+//     every visible chip, the cue and the pills. The no-pills bands are about the chips alone
+//     and measure a screen no phone shows (the pills are always there), so they take the
+//     control out together with the pills.
 //
 // HOW IT IS KEPT HONEST. It FAILS (does not skip) when Chromium or the page is
 // missing, asserts it measured the number of chips it rendered, and prints the
@@ -153,7 +157,7 @@ async function measure(browser, built, [width, height], c, { pills = true } = {}
     await page.goto('http://gate.test/');
     await page.waitForSelector('[data-testid="section-strip"] button', { timeout: 30000 });
     await page.waitForSelector('[data-testid="phone-chords"]', { timeout: 30000 });
-    if (!pills) await page.evaluate(() => document.querySelector('[data-testid="part-pills"]')?.remove());
+    if (!pills) await page.evaluate(() => { for (const id of ['part-pills', 'name-part']) document.querySelector(`[data-testid="${id}"]`)?.remove(); });
     await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
     await page.evaluate(() => new Promise((r) => setTimeout(r, 50)));
     const m = await page.evaluate(() => {
@@ -184,9 +188,17 @@ async function measure(browser, built, [width, height], c, { pills = true } = {}
         overCue: ro(fr, cr),
         clipped: fh.scrollWidth > fh.clientWidth + 0.5,
       } : null;
+      const nb = document.querySelector('[data-testid="name-part"]')?.getBoundingClientRect() ?? null;
+      const visibleChips = [...list.querySelectorAll('button[data-index]')].map((b) => b.getBoundingClientRect()).filter((r) => r.top >= l.top - 0.5 && r.bottom <= l.bottom + 0.5);
+      const nameButton = nb ? {
+        w: nb.width, h: nb.height,
+        onScreen: nb.left >= -0.5 && nb.top >= -0.5 && nb.right <= innerWidth + 0.5 && nb.bottom <= innerHeight + 0.5,
+        clear: ![...visibleChips, cr, plr].some((r) => ro(nb, r)),
+      } : null;
       const chipH = 44;
       return {
         firstHint,
+        nameButton,
         pills: !!plr,
         cueCoversPills: covered,
         rows: Math.round((l.height - 8 + 8) / (chipH + 8)),
@@ -265,6 +277,8 @@ for (const vp of [...FULL, ...SHORT]) {
         if (!m.cue || !want.test(m.cue) || !m.cueVisible) f.push(`${ctx}: ${hidden.length} chip(s) hidden but the cue is ${JSON.stringify(m.cue)}${m.cueVisible ? '' : ' (not visible)'}`);
       } else if (m.cue) f.push(`${ctx}: the cue "${m.cue}" shows although every chip fits`);
       if (m.cueCoversPills) f.push(`${ctx}: the cue covers the pills row`);
+      if (!m.nameButton) f.push(`${ctx}: no "Name this part" control`);
+      else if (!m.nameButton.onScreen || !m.nameButton.clear || m.nameButton.w < MIN_CHIP_PX || m.nameButton.h < MIN_CHIP_PX) f.push(`${ctx}: the "Name this part" control is off screen, too small or over something: ${JSON.stringify(m.nameButton)}`);
       if (!m.firstHint) f.push(`${ctx}: no first-run hint (a first visit must show it)`);
       else {
         if (!m.firstHint.aboveChips || !m.firstHint.abovePills) f.push(`${ctx}: the first-run hint is not above the chips and clear of the pills`);

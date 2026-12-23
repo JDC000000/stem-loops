@@ -1,4 +1,4 @@
-// Rename song parts (Phase C C3): device-only storage + the chip strip + the
+// Rename song parts (Phase C C3) and the one-tap fix: names, device storage + the chip strip + the
 // player wiring. Pure module imported directly; SectionLoop is transpiled the
 // way test/play-sections.test.mjs does (no browser: markup + DOM harness only).
 import { test } from 'node:test';
@@ -9,7 +9,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import ts from 'typescript';
 
 import {
-  MAX_PART_NAME_LEN, partNamesKey, partNameSlot, sanitizePartName, readPartNames, writePartNames, applyPartNames, collectPartNames, canRenameParts,
+  MAX_PART_NAME_LEN, PART_CHOICES, PART_NAMES_PENDING_KEY_PREFIX, clearAllPartNames, editPartNames, isPartStartMs, matchStarts, partNameEdit, savedSlots, partNamesKey, partNameSlot, sanitizePartName, readPartNames, writePartNames, applyPartNames, collectPartNames, canRenameParts,
 } from '../src/lib/play/part-names.ts';
 import { nameRegions, NO_RUN } from '../src/lib/play/sections.ts';
 import { withDom, setNativeValue } from './helpers/dom.mjs';
@@ -34,13 +34,13 @@ test('storage round-trip: save, read back, per section start time', () => {
   assert.equal(writePartNames('job-1', { [partNameSlot(REGIONS[1])]: 'Verse', [partNameSlot(REGIONS[3])]: 'Outro' }, st), true);
   const back = readPartNames('job-1', st);
   assert.deepEqual(back, { 23400: 'Verse', 110200: 'Outro' });
-  assert.deepEqual(applyPartNames(DEFAULTS, REGIONS, back), ['Part 1', 'Verse', 'Part 3', 'Outro']);
+  assert.deepEqual(applyPartNames(REGIONS, back), ['Part 1', 'Verse', 'Part 3', 'Outro']);
 });
 
 test('default fallback: nothing saved, bad JSON, wrong shapes, no storage, throwing storage', () => {
   const st = fakeStorage();
   assert.deepEqual(readPartNames('j', st), {});
-  assert.deepEqual(applyPartNames(DEFAULTS, REGIONS, {}), DEFAULTS);
+  assert.deepEqual(applyPartNames(REGIONS, {}), DEFAULTS);
   for (const bad of ['{not json', '[]', '"x"', 'null', '42', '{"23":7,"0":"   "}', '["Intro","Verse"]']) {
     st.m.set(partNamesKey('j'), bad);
     assert.deepEqual(readPartNames('j', st), {}, bad);
@@ -52,7 +52,8 @@ test('default fallback: nothing saved, bad JSON, wrong shapes, no storage, throw
   assert.equal(writePartNames('j', { 0: 'A' }, boom), false);
   // an empty name returns that part to its default and an empty map removes the entry
   writePartNames('j', { 0: 'Intro' }, st);
-  writePartNames('j', collectPartNames(['', 'Part 2', '  ', ''], REGIONS, DEFAULTS), st);
+  const names = readPartNames('j', st);
+  writePartNames('j', editPartNames(names, collectPartNames(['', 'Part 2', '  ', ''], REGIONS, DEFAULTS, names)), st);
   assert.equal(st.m.has(partNamesKey('j')), false);
 });
 
@@ -66,7 +67,8 @@ test('max length 24 and trim: spaces trimmed, inner runs collapsed, long names c
   const st = fakeStorage();
   writePartNames('j', { 0: '  Solo  ', 23400: 'y'.repeat(60) }, st);
   assert.deepEqual(JSON.parse(st.m.get(partNamesKey('j'))), { 0: 'Solo', 23400: 'y'.repeat(24) });
-  assert.deepEqual(collectPartNames(['  Hook ', 'Part 2', '', 'z'.repeat(30)], REGIONS, DEFAULTS), { 0: 'Hook', 110200: 'z'.repeat(24) });
+  assert.deepEqual(collectPartNames(['  Hook ', 'Part 2', '', 'z'.repeat(30)], REGIONS, DEFAULTS).map((e) => [e.slot, e.name]), [['0', 'Hook'], ['110200', 'z'.repeat(24)]]);
+  assert.equal(sanitizePartName('A\u0000B\u0007'), 'A B', 'control characters are not stored');
 });
 
 test('per-job isolation: one job\'s names never show on another', () => {
@@ -105,7 +107,7 @@ const flat = (html) => html.replace(/<[^>]+>/g, '|').replace(/\|+/g, '|');
 
 test('chip shows the custom name, keeps the start time and the colour; others keep "Part N"', async () => {
   const { render } = await loadStrip();
-  const names = applyPartNames(DEFAULTS, REGIONS, { [partNameSlot(REGIONS[1])]: 'Verse' });
+  const names = applyPartNames(REGIONS, { [partNameSlot(REGIONS[1])]: 'Verse' });
   const html = render({ names, times: TIMES, tones: NAMED.map((n) => n.tone), state: NO_RUN, onTap: noop, onLongPress: noop });
   const text = flat(html);
   assert.match(text, /\|Verse\| · \|0:23\|/);
@@ -133,7 +135,7 @@ test('gestures unchanged with a custom name: tap = jump (onTap), 500 ms hold = l
   await withDom(async (dom) => {
     const taps = [];
     const longs = [];
-    const names = applyPartNames(DEFAULTS, REGIONS, { [partNameSlot(REGIONS[1])]: 'Verse' });
+    const names = applyPartNames(REGIONS, { [partNameSlot(REGIONS[1])]: 'Verse' });
     await dom.mount(React.createElement(mod.SectionLoop, { names, state: NO_RUN, onTap: (i) => taps.push(i), onLongPress: (i) => longs.push(i) }));
     const chip = dom.findAll('button')[1];
     assert.match(chip.textContent, /Verse/);
@@ -154,11 +156,11 @@ test('player: "Rename parts" is a Song info button (D6) that opens the sheet; ch
   const src = readFileSync(join(WEB, 'src/components/play/PlayerScreen.tsx'), 'utf8');
   assert.match(src, /data-testid="info-rename-parts"[\s\S]{0,200}setRenameOpen\(true\)[\s\S]{0,80}Rename parts/);
   assert.doesNotMatch(src, /menu-rename-parts/, 'D6 (audit #2): not a ⋯ menu item any more');
-  assert.match(src, /applyPartNames\(defaultNames, sections, customNames\)/);
-  assert.match(src, /readPartNames\(jobId\)/);
-  assert.match(src, /writePartNames\(jobId, next\)/);
+  assert.match(src, /applyPartNames\(sections, customNames\)/);
+  assert.match(src, /openPartNames\(\{ jobId, account: parseAccountNames\(partFixes\) \}\)/);
+  assert.match(src, /saveNames\(collectPartNames\(drafts, sections, defaultNames, customNames\)\)/);
   assert.match(src, /<SectionLoop[\s\S]{0,80}names=\{names\}/);
-  assert.doesNotMatch(readFileSync(join(WEB, 'src/lib/play/part-names.ts'), 'utf8'), /fetch\(|\/api\//, 'device only: no network, no route');
+  assert.doesNotMatch(readFileSync(join(WEB, 'src/lib/play/part-names.ts'), 'utf8'), /fetch\(|\/api\//, 'the rules and the device copy: the network is part-name-sync alone');
   const sheet = readFileSync(join(WEB, 'src/components/play/RenameParts.tsx'), 'utf8');
   assert.match(sheet, /maxLength=\{MAX_PART_NAME_LEN\}/);
   assert.match(sheet, /type="submit"[\s\S]{0,120}Save/);
@@ -173,15 +175,15 @@ test('a stored ARRAY is rejected (its indexes would land on real slots)', () => 
   const st = fakeStorage();
   st.m.set(partNamesKey('j'), JSON.stringify(['Intro', 'Verse']));
   assert.deepEqual(readPartNames('j', st), {});
-  assert.deepEqual(applyPartNames(['Part 1', 'Part 2'], [{ startSec: 0, endSec: 1 }, { startSec: 0.001, endSec: 2 }], readPartNames('j', st)), ['Part 1', 'Part 2']);
+  assert.deepEqual(applyPartNames([{ startSec: 0, endSec: 1 }, { startSec: 0.001, endSec: 2 }], readPartNames('j', st)), ['Part 1', 'Part 2']);
 });
 
 test('two parts that start in the same second keep separate names (ms key)', () => {
   const two = [{ startSec: 10, endSec: 10.4 }, { startSec: 10.4, endSec: 20 }];
   const d = ['Part 1', 'Part 2'];
-  const m = collectPartNames(['Hook', 'Bridge'], two, d);
+  const m = editPartNames({}, collectPartNames(['Hook', 'Bridge'], two, d));
   assert.equal(Object.keys(m).length, 2);
-  assert.deepEqual(applyPartNames(d, two, m), ['Hook', 'Bridge']);
+  assert.deepEqual(applyPartNames(two, m), ['Hook', 'Bridge']);
 });
 
 test('"Rename parts" is offered only for a playable song with at least one part', () => {
@@ -192,9 +194,64 @@ test('"Rename parts" is offered only for a playable song with at least one part'
   assert.match(src, /canRenameParts\(playable, sections\.length\) \? \([\s\S]{0,200}info-rename-parts/);
 });
 
-test('a failed save is surfaced, not swallowed', () => {
-  const src = readFileSync(join(WEB, 'src/components/play/PlayerScreen.tsx'), 'utf8');
-  assert.match(src, /const saved = writePartNames\(jobId, next\);[\s\S]{0,200}if \(!saved\) setSetToast\(PART_NAMES_NOT_SAVED\)/);
+const part = (startSec, label, confidence) => ({ startSec, endSec: startSec + 10, label, confidence, detected: true });
+const SONG = [part(0, 'intro', 0.9), part(10, 'chorus', 0.9), part(20, 'verse', 0.9), part(30, 'chorus', 0.3), part(40, 'mystery', 0.9)];
+
+test('a choice removes the "?" and is numbered with the other parts of that name; a typed name is shown as typed', () => {
+  assert.deepEqual(applyPartNames(SONG, {}), nameRegions(SONG).map((n) => n.name));
+  assert.deepEqual(applyPartNames(SONG, {}), ['Intro', 'Chorus 1', 'Verse', 'Chorus 2?', 'Part 5']);
+  assert.deepEqual(applyPartNames(SONG, { 30000: 'Chorus' }), ['Intro', 'Chorus 1', 'Verse', 'Chorus 2', 'Part 5'], 'the guess confirmed');
+  assert.deepEqual(applyPartNames(SONG, { 20000: 'Chorus' }), ['Intro', 'Chorus 1', 'Chorus 2', 'Chorus 3?', 'Part 5']);
+  assert.deepEqual(applyPartNames(SONG, { 30000: 'Verse', 40000: 'Solo' }), ['Intro', 'Chorus', 'Verse 1', 'Verse 2', 'Solo']);
+  assert.deepEqual(applyPartNames(SONG, { 10000: 'Hook' }), ['Intro', 'Hook', 'Verse', 'Chorus 2?', 'Part 5'], 'the others keep their names');
+  for (const c of PART_CHOICES) assert.equal(applyPartNames([part(0, 'verse', 0.1)], { 0: c })[0], c);
+});
+
+test('matching: nearest start within 1.5 s, closest pair first, each name used once', () => {
+  assert.deepEqual(matchStarts([10000], [11500]), [0]);
+  assert.deepEqual(matchStarts([10000], [11501]), [-1]);
+  assert.deepEqual(matchStarts([10000], [8500]), [0]);
+  assert.deepEqual(matchStarts([10000, 11000], [10900]), [-1, 0], 'the nearer part gets it, not the first one');
+  assert.deepEqual(matchStarts([10000, 11000], [10900, 10400]), [1, 0]);
+  assert.deepEqual(matchStarts([10000], [10600, 9900]), [1]);
+  assert.deepEqual(matchStarts([10000], [NaN]), [-1]);
+  assert.deepEqual(matchStarts([], [1]), []);
+  // Bar lines corrected by one beat: every name follows its part.
+  const moved = SONG.map((r) => ({ ...r, startSec: r.startSec + 0.47 }));
+  assert.deepEqual(applyPartNames(moved, { 0: 'Verse', 30000: 'Hook' }), ['Verse 1', 'Chorus 1', 'Verse 2', 'Hook', 'Part 5']);
+});
+
+test('an edit reuses the key of the name the part already shows, so a moved start never leaves a second name behind', () => {
+  const moved = SONG.map((r) => ({ ...r, startSec: r.startSec + 0.47 }));
+  assert.deepEqual(savedSlots(moved, { 30000: 'Hook' }), [null, null, null, '30000', null]);
+  assert.deepEqual(partNameEdit(moved, { 30000: 'Hook' }, 3, 'Verse'), { slot: '30000', name: 'Verse', label: 'chorus', confidence: 0.3 });
+  assert.equal(partNameEdit(moved, {}, 3, 'Verse').slot, '30470');
+  const odd = partNameEdit([{ startSec: 0, endSec: 1, label: 'x'.repeat(60), confidence: NaN }], {}, 0, 'Solo');
+  assert.deepEqual([odd.label.length, odd.confidence], [40, null]);
+  assert.deepEqual(partNameEdit([{ startSec: 0, endSec: 1 }], {}, 0, null), { slot: '0', name: null, label: null, confidence: null });
+});
+
+test('rename sheet: only changed fields are saved; a confirmed guess left alone stays confirmed', () => {
+  const d = nameRegions(SONG).map((n) => n.name);
+  const custom = { 0: 'Intro', 30000: 'Chorus', 10000: 'Hook' };
+  const shown = SONG.map((_, i) => custom[i * 10000] ?? d[i]).map((n, i) => (n === d[i] ? '' : n));
+  assert.deepEqual(shown, ['', 'Hook', '', 'Chorus', '']);
+  assert.deepEqual(collectPartNames(shown, SONG, d, custom), []);
+  assert.deepEqual(collectPartNames(['', '', 'Bridge', 'Chorus 2?', ''], SONG, d, custom).map((e) => [e.slot, e.name]), [['10000', null], ['20000', 'Bridge'], ['30000', null]]);
+});
+
+test('isPartStartMs: whole milliseconds, 0 to 24 h', () => {
+  for (const ok of [0, 1, 86_400_000]) assert.equal(isPartStartMs(ok), true);
+  for (const bad of [-1, 1.5, 86_400_001, NaN, Infinity, '0', null, undefined]) assert.equal(isPartStartMs(bad), false, String(bad));
+});
+
+test('sign-out clears the names waiting to be sent as well', () => {
+  const st = fakeStorage();
+  Object.defineProperty(st, 'length', { get: () => st.m.size });
+  st.key = (i) => [...st.m.keys()][i] ?? null;
+  st.m.set(`${PART_NAMES_PENDING_KEY_PREFIX}a`, '{}').set(partNamesKey('a'), '{}').set('other', '1');
+  clearAllPartNames(st);
+  assert.deepEqual([...st.m.keys()], ['other']);
 });
 
 // ── #386: the storage-failure toast does not cover the my-part pills ──────
@@ -331,6 +388,30 @@ test('rename sheet (DOM): reopening starts from the saved names, not the discard
     await dom.rerender(host, React.createElement(RenameParts, { ...base, open: false }));
     await dom.rerender(host, React.createElement(RenameParts, { ...base, open: true }));
     assert.deepEqual(dom.findAll('input[type="text"]').map((i) => i.value), ['', '', '', '']);
+    await dom.unmountAll();
+  });
+});
+
+test('the chord stage shows the name it is given, and names the part itself when it is given none', async () => {
+  const { phoneSections } = await import('../src/components/ChordPhone.helpers.ts');
+  assert.deepEqual(phoneSections(SONG, 60).map((s) => s.name), ['Intro', 'Chorus 1', 'Verse', 'Chorus 2?', 'Part 5']);
+  const names = applyPartNames(SONG, { 30000: 'Hook' });
+  assert.deepEqual(phoneSections(SONG.map((r, i) => ({ ...r, name: names[i] })), 60).map((s) => s.name), ['Intro', 'Chorus 1', 'Verse', 'Hook', 'Part 5']);
+});
+
+test('strip (DOM): a rename keeps the current part in view', async () => {
+  const { mod, React } = await loadStrip();
+  await withDom(async (dom) => {
+    const host = await dom.mount(React.createElement(mod.SectionLoop, { names: DEFAULTS, current: 3, state: NO_RUN, onTap: noop, onLongPress: noop }));
+    const chip = dom.find('button[data-index="3"]');
+    const list = chip.parentElement;
+    Object.defineProperty(list, 'scrollHeight', { configurable: true, value: 208 });
+    Object.defineProperty(list, 'clientHeight', { configurable: true, value: 52 });
+    list.getBoundingClientRect = () => ({ top: 0, bottom: 52 });
+    chip.getBoundingClientRect = () => ({ top: 160, bottom: 204 });
+    await dom.rerender(host, React.createElement(mod.SectionLoop, { names: ['Part 1', 'Part 2', 'Part 3', 'Bridge'], current: 3, state: NO_RUN, onTap: noop, onLongPress: noop }));
+    assert.equal(dom.find('button[data-index="3"]') === chip, true, 'the same button, so focus and scroll stay');
+    assert.equal(list.scrollTop, 152);
     await dom.unmountAll();
   });
 });

@@ -100,18 +100,18 @@ async function user() {
   await pool.query('INSERT INTO auth.users (id, email) VALUES ($1, $2)', [id, email]);
   return { user_id: id, email };
 }
-async function job(owner, url, { status = 'done', demo = false, age = 0 } = {}) {
+async function job(owner, url, { status = 'done', age = 0 } = {}) {
   const id = randomUUID();
   await pool.query(
     `INSERT INTO jobs (id, youtube_url, input_kind, upload_r2_key, requested_stems, loop_length_bars, status,
-                       client_ip_hash, client_fingerprint, user_id, title, musical_key, is_demo, created_at, expires_at)
-     VALUES ($1, $2, $3, $4, ARRAY['drums'], 4, $5, 'demo-sets', '', $6, 'A song', 'A minor', $7,
-             now() - make_interval(hours => $8), now() - make_interval(hours => $8) + interval '24 hours')`,
-    [id, url, url ? 'youtube' : 'upload', url ? null : `uploads/${id}`, status, owner.user_id, demo, age],
+                       client_ip_hash, client_fingerprint, user_id, title, musical_key, created_at, expires_at)
+     VALUES ($1, $2, $3, $4, ARRAY['drums'], 4, $5, 'demo-sets', '', $6, 'A song', 'A minor',
+             now() - make_interval(hours => $7), now() - make_interval(hours => $7) + interval '24 hours')`,
+    [id, url, url ? 'youtube' : 'upload', url ? null : `uploads/${id}`, status, owner.user_id, age],
   );
   return id;
 }
-/** The account that owns a demo song, with a song made from each of the set's links. */
+/** The account in DEMO_SET_OWNER_ID, with a song made from each of the set's links. */
 let host;
 async function hosted(set, skipAt = []) {
   const ids = [];
@@ -132,8 +132,7 @@ beforeEach(async () => {
   if (!pool) return;
   await wipe();
   host = await user();
-  // Queued: a done demo song here would show up in demo-songs-pg.test.mjs, which runs in parallel.
-  await job(host, null, { demo: true, status: 'queued' });
+  process.env.DEMO_SET_OWNER_ID = host.user_id;
 });
 
 test('opening a set makes the caller’s own copy: three songs in order, chords now, no audio, no job', { skip }, async () => {
@@ -202,8 +201,8 @@ test('a list the caller made from the same three links is opened as it is, not t
   const u = await user();
   const { id } = (await rows(`INSERT INTO set_lists (user_id, name) VALUES ($1, 'Mine') RETURNING id::text AS id`, [u.user_id]))[0];
   for (const [i, s] of JAZZ.songs.entries()) {
-    await pool.query(`INSERT INTO set_list_songs (set_list_id, source, youtube_url, job_id, position) VALUES ($1, 'link', $2, $3, $4)`,
-      [id, demoSetSongUrl(s), await job(u, demoSetSongUrl(s)), i]);
+    await pool.query(`INSERT INTO set_list_songs (set_list_id, source, youtube_url, job_id, title, position) VALUES ($1, 'link', $2, $3, $4, $5)`,
+      [id, demoSetSongUrl(s), await job(u, demoSetSongUrl(s)), demoSetSongTitle(s), i]); // even under the same names
   }
   assert.deepEqual((await open(u, 'jazz')).body, { set: { id, name: 'Mine' }, added: false });
   assert.deepEqual(await charts(id), [null, null, null]);
@@ -254,7 +253,7 @@ test('reconnecting one person’s copy leaves everyone else’s alone', { skip }
   assert.equal((await charts(theirs))[0], null, 'only the copy that was tapped');
 });
 
-test('the chords come only from an account that owns a demo song, and only from this link', { skip }, async () => {
+test('the chords come only from the account in DEMO_SET_OWNER_ID, and only from this link', { skip }, async () => {
   const stranger = await user();
   for (const s of JAZZ.songs) await job(stranger, demoSetSongUrl(s));
   const u = await user();
@@ -269,6 +268,12 @@ test('the chords come only from an account that owns a demo song, and only from 
   const r = await open(u, 'jazz');
   assert.equal(r.status, 201);
   assert.deepEqual(await charts(r.body.set.id), [a, b, c]);
+  for (const bad of [undefined, '', 'me', stranger.user_id.slice(1)]) {
+    if (bad === undefined) delete process.env.DEMO_SET_OWNER_ID;
+    else process.env.DEMO_SET_OWNER_ID = bad;
+    assert.equal((await open(await user(), 'jazz')).status, 503, `no set opens when the setting is ${bad}`);
+  }
+  assert.deepEqual(globalThis.__demoSetErrors, []);
 });
 
 test('the newest finished, kept song of a link is used: not a failed, unfinished or expired one', { skip }, async () => {

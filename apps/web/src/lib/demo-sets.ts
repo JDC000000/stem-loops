@@ -58,7 +58,7 @@ export const DEMO_SETS: readonly DemoSet[] = [
     genre: 'pop',
     songs: [
       { title: 'Treasure', artist: 'Bruno Mars', videoId: 'cy6Arnjp-hQ' },
-      { title: 'Come Down', artist: 'Anderson .Paak', videoId: '5srlMjz5ePs' },
+      { title: 'Come Down', artist: 'Anderson .Paak', videoId: '-OqrcUvrbRY' },
       { title: 'Dive', artist: 'Olivia Dean', videoId: '6Pev7OKZDhY' },
     ],
   },

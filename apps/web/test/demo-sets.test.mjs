@@ -105,6 +105,7 @@ test('a refusal is said and the cards work again; an ended session goes to sign 
       await tap();
       assert.equal(errorText(dom), DEMO_SET_COPY.NOT_READY);
       assert.equal(card(dom, 'jazz').closest('li').querySelector('[role="alert"]')?.textContent, DEMO_SET_COPY.NOT_READY, 'said at the card that was tapped');
+      assert.equal(dom.findAll('[role="alert"]').length, 1, 'and only there');
       await tap();
       assert.equal(errorText(dom), DEMO_SET_COPY.INTERNAL_ERROR);
       await tap();

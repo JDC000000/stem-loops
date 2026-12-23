@@ -3,10 +3,11 @@
 // THE COPY is what a joined set is (lib/set-share-join-server.ts, migration 051): three 'link'
 // items with job_id NULL, so nothing plays until the caller makes the audio in their own account,
 // and shared_job_id = a song whose CHORDS the item may show. That song is only ever one that
-//   * is owned by an account that owns a demo song (is_demo is set by hand, for Jon's own), and
+//   * is owned by the ONE account named in DEMO_SET_OWNER_ID (a Vercel setting: that account's user
+//     id, not a secret; absent or malformed: no set opens), and
 //   * was made from exactly this link, and
 //   * passes CHART_JOB_SQL (done, retained, its account still there).
-// So nobody else's song can be picked, and shared_job_id never gives access to audio.
+// So no user's song can be picked, and shared_job_id never gives access to audio.
 //
 // WHEN SUCH A SONG GOES, its shared_job_id turns NULL (051) and the copies lose those chords; a song
 // can still be played. Making the song again brings them back: new copies use it at once, and an
@@ -20,7 +21,7 @@
 // then the songs FOR KEY SHARE in id order: steps 2 and 3 of a join, in its order.
 import { db } from '@/lib/db';
 import { CHART_JOB_SQL, SET_LISTS_LOCK_SQL, type Client } from '@/lib/set-lists-server';
-import { MAX_SET_LISTS, canAddList } from '@/lib/set-lists';
+import { MAX_SET_LISTS, canAddList, isUuid } from '@/lib/set-lists';
 import { copyName } from '@/lib/set-share-join-server';
 import { demoSetSongTitle, demoSetSongUrl, type DemoSet, type OpenDemoSetResponse } from '@/lib/demo-sets';
 
@@ -30,14 +31,16 @@ export type OpenDemoSetResult =
 
 /** The song whose chords each link shows: the newest one, or null. In the order of `urls`. */
 async function chartJobs(c: Client, urls: string[]): Promise<(string | null)[]> {
+  const owner = process.env.DEMO_SET_OWNER_ID?.trim();
+  if (!isUuid(owner)) return urls.map(() => null);
   const found = await c.query<{ id: string; url: string }>(
     `SELECT DISTINCT ON (jobs.youtube_url) jobs.id::text AS id, jobs.youtube_url AS url
        FROM jobs
       WHERE jobs.youtube_url = ANY($1::text[])
-        AND jobs.user_id IN (SELECT d.user_id FROM jobs d WHERE d.is_demo AND d.user_id IS NOT NULL)
+        AND jobs.user_id = $2::uuid
         AND ${CHART_JOB_SQL}
       ORDER BY jobs.youtube_url, jobs.created_at DESC`,
-    [urls],
+    [urls, owner],
   );
   // Hold them, so none is deleted before the insert; one already gone is null.
   const held = await c.query<{ id: string }>(

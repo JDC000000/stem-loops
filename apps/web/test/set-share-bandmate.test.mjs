@@ -576,3 +576,32 @@ test('S5 the open song leaves the set on a reload while Play along runs: back to
     } finally { f.restore(); await dom.unmountAll(); }
   });
 });
+
+// ── the phone's Back (lib/ui/back-to-close.ts) ────────────────────────────────
+const settled = (dom) => dom.act(() => new Promise((r) => setTimeout(r, 30)));
+const depthOf = (dom) => dom.window.history.state?.sheetDepth ?? 0;
+const pressBack = async (dom) => { await dom.act(() => { dom.window.history.back(); }); await settled(dom); };
+
+test('S5 Back closes a song opened from the list; "Back to the set" leaves no spare Back; an entry left behind is stepped over', async () => {
+  await withDom(async (dom) => {
+    const el = React.createElement(React.StrictMode, null, React.createElement(BandmateSet, { list: FIXTURE, part: null, go: () => {} }));
+    dom.window.history.replaceState({ __NA: true, sheetDepth: 0 }, '');
+    dom.window.history.pushState({ __NA: true, sheetDepth: 1 }, ''); // left behind: Play along, then Back
+    await dom.mount(el);
+    await settled(dom);
+    assert.equal(depthOf(dom), 0, 'stepped over, with no song open');
+    const row = () => qa(dom, 'bandmate-song')[1].querySelector('button');
+    for (const leave of [() => pressBack(dom), () => tap(dom, q(dom, 'bandmate-back'))]) {
+      await tap(dom, row());
+      await settled(dom);
+      assert.ok(q(dom, 'bandmate-chart'));
+      assert.equal(depthOf(dom), 1);
+      await leave();
+      await settled(dom);
+      assert.ok(q(dom, 'bandmate-set'), 'the set is showing');
+      assert.equal(depthOf(dom), 0);
+      assert.equal(dom.window.document.activeElement, row(), 'focus is on the song’s row');
+    }
+    await dom.unmountAll();
+  });
+});

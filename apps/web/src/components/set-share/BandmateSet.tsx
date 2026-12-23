@@ -13,6 +13,7 @@ import { useEffect, useRef, useState } from 'react';
 import { itemAudioApi, itemChordsApi, NO_LINK, NO_LINK_MSG, type MakeAudioResponse } from '@/lib/set-share-join';
 import { playHref, type SetListDetail } from '@/lib/set-lists';
 import type { Part } from '@/lib/play/presets';
+import { useBackToClose } from '@/lib/ui/back-to-close';
 import { SharedChart } from '@/components/share/SharedChart';
 import setStyles from '@/components/setlists/SetLists.module.css';
 import styles from './SetShare.module.css';
@@ -161,6 +162,9 @@ export function BandmateSet({ list, part, go = navigate, onEdit, focusTitle = fa
     settle();
     setOpenId(null);
   };
+  // The phone's Back closes a song opened from the list. Mounted all the time, so an entry left
+  // behind (Play along from an open song, a reload) is stepped over when this page shows again.
+  useBackToClose(openId !== null, back);
 
   if (song) {
     const st = songStatus(song);

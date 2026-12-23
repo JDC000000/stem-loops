@@ -1958,10 +1958,14 @@ test('C4: ⋯ → Capo / transpose steps -6..+6, shows a badge, reaches both cho
     // clamp at both ends
     for (let i = 0; i < 12; i++) await dom.act(() => dom.find('[data-testid="transpose-down"]').click());
     assert.equal(dom.find('[data-view="stage"]').dataset.transpose, '-6');
-    assert.equal(dom.find('[data-testid="transpose-down"]').disabled, true);
+    // at the limit it stays focusable, so the focus (and Escape) stay in the menu
+    assert.equal(dom.find('[data-testid="transpose-down"]').getAttribute('aria-disabled'), 'true');
+    assert.equal(dom.find('[data-testid="transpose-down"]').disabled, false);
+    assert.equal(dom.find('[data-testid="transpose-up"]').getAttribute('aria-disabled'), null);
     for (let i = 0; i < 12; i++) await dom.act(() => dom.find('[data-testid="transpose-up"]').click());
     assert.equal(dom.find('[data-view="stage"]').dataset.transpose, '6');
-    assert.equal(dom.find('[data-testid="transpose-up"]').disabled, true);
+    assert.equal(dom.find('[data-testid="transpose-up"]').getAttribute('aria-disabled'), 'true');
+    assert.equal(dom.find('[data-testid="transpose-up"]').disabled, false);
     assert.equal(dom.find('[data-testid="capo-indicator"]').textContent, '+6');
     await dom.act(() => dom.find('[data-testid="transpose-down"]').click());
     assert.equal(dom.find('[data-testid="transpose-value"]').textContent, '+5 semitones');
@@ -1977,9 +1981,16 @@ test('C4: ⋯ → Capo / transpose steps -6..+6, shows a badge, reaches both cho
     // reset
     await dom.mount(React.createElement(Player.PlayerView, viewProps()));
     await open();
-    await dom.act(() => dom.find('[data-testid="transpose-reset"]').click());
+    await dom.act(() => {
+      dom.find('[data-testid="transpose-reset"]').focus();
+      dom.find('[data-testid="transpose-reset"]').click();
+    });
+    assert.equal(dom.find('[data-testid="transpose-reset"]'), null);
+    assert.equal(dom.window.document.activeElement, dom.find('[data-testid="transpose-group"]'), 'Reset hands the focus to its group');
     assert.equal(dom.find('[data-view="stage"]').dataset.transpose, '0');
     assert.equal(dom.window.localStorage.getItem('sl.play.transpose.v1.job-1'), null);
+    await dom.act(() => dom.window.document.activeElement.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })));
+    assert.equal(dom.find('[data-testid="transpose-group"]'), null, 'Escape still closes the menu');
     await dom.unmountAll();
     // a garbage stored value is 0
     dom.window.localStorage.setItem('sl.play.transpose.v1.job-1', 'junk');

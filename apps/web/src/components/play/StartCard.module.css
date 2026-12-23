@@ -1,10 +1,10 @@
 /* The start card: over the top of the chord stage, like .signUp (Player.module.css), so the
    stage keeps its height. It hangs from a zero-height line right under the header (and the
    set-list row, when there is one), so it never moves when the transport appears below.
-   Not lime: lime stays on the transport's Play. */
+   Not lime: lime stays on the transport's Play. Under every sheet (Sheet.module.css: 10). */
 .anchor {
   position: relative;
-  z-index: 15;
+  z-index: 9;
   flex-shrink: 0;
   width: 100%;
   height: 0;

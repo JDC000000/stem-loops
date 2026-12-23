@@ -193,3 +193,11 @@ test('the cards\' style: each genre has its own hue, on its name, the top line a
   assert.match(css, /\.artist \{[^}]*color: #a8a8a8;/);
   assert.match(css, /\.card\[data-waiting\] \{ opacity: 0\.6; \}/);
 });
+
+test('the rock set is these three songs, each chart looked at (2026-12-23)', () => {
+  assert.deepEqual(demoSetBySlug('rock').songs.map((s) => [s.videoId, demoSetSongTitle(s)]), [
+    ['Lo2qQmj0_h4', 'You Shook Me All Night Long · AC/DC'],
+    ['LemG0cvc4oU', 'Lola · The Kinks'],
+    ['oolpPmuK2I8', 'Come Together · The Beatles'],
+  ]);
+});

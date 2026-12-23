@@ -12,8 +12,8 @@
 //
 // WHEN SUCH A SONG GOES, its shared_job_id turns NULL (051); a song can still be played. If it
 // expired, a copy keeps its chords (lib/kept-chords-server.ts). If it was removed, the copies lose
-// them. Making the song again brings them back: new copies use it at once, and an older copy does
-// the next time its owner taps the card (the UPDATE below).
+// them. Making the song again brings them back: new copies use it at once, and an older copy that
+// still holds all the set's links does the next time its owner taps the card (the UPDATE below).
 //
 // NO MEMBERSHIP: there is no set_list_share_members row, because there is no set behind the copy
 // that someone could change, turn off or be told about.

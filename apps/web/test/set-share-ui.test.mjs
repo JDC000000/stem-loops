@@ -157,6 +157,24 @@ test('the share controls are on an account’s own set and never on the Demo set
   }
 });
 
+test('a set joined from a share link (from_share) shows the bandmate view (29C S5), with no owner controls', async () => {
+  const id = LIST;
+  await withDom(async (dom) => {
+    const items = [{ item_id: ITEM(1), position: 0, source: 'link', title: 'Creep', state: 'processing', job_id: 'j1' }];
+    const f = stubFetch((u) => (u.endsWith('/share') ? [200, { share: null }] : [200, { list: { id, name: 'Friday gig', is_demo: false, from_share: true, items } }]));
+    try {
+      await dom.mount(React.createElement(SetListView, { id }));
+      await dom.act();
+      assert.ok(dom.find('[data-testid="bandmate-set"]'));
+      assert.equal(dom.find('[data-testid="bandmate-chip"]').textContent, 'Getting ready');
+      assert.equal(byShare(dom, 'share'), null, 'no "Share this set" on a bandmate’s copy');
+    } finally {
+      f.restore();
+      await dom.unmountAll();
+    }
+  });
+});
+
 // ── public pages ───────────────────────────────────────────────────────────
 
 const THREE = { name: 'Friday gig', songs: [
@@ -171,13 +189,13 @@ test('/s/<token>: songs in order, each opening its chart; a song without chords 
   reset(THREE);
   const html = await render(SetPage, { token: TOKEN });
   assert.match(html, /<h1[^>]*>Friday gig<\/h1>/);
-  assert.deepEqual([...html.matchAll(/href="([^"]+)"/g)].map((m) => m[1]), [`/s/${TOKEN}/${ITEM(1)}`, `/s/${TOKEN}/${ITEM(3)}`, '/signup']);
+  assert.deepEqual([...html.matchAll(/href="([^"]+)"/g)].map((m) => m[1]), [`/s/${TOKEN}/${ITEM(1)}`, `/s/${TOKEN}/${ITEM(3)}`]);
   assert.ok(html.indexOf('Wonderwall') < html.indexOf('Creep') && html.indexOf('Creep') < html.indexOf('Offline'));
   assert.ok(html.includes('Chords aren’t available for this song right now.'));
-  assert.ok(html.includes('Create a free account'));
-  assert.ok(!/Play along with this set/.test(html), 'step 2 is not promised');
+  // Step 2 (29C S3): one lime action; signed out it opens sign-up in place (set-share-bandmate.test.mjs).
+  assert.match(html, /data-testid="join-cta"[^>]*>Play along with this set</);
   globalThis.__sharedViewer = { user_id: 'someone' };
-  assert.ok(!(await render(SetPage, { token: TOKEN })).includes('/signup'), 'a signed-in visitor is not told to make an account');
+  assert.match(await render(SetPage, { token: TOKEN }), /data-testid="join-cta"/, 'signed in: the same action joins');
   globalThis.__sharedViewer = null;
   globalThis.__sharedAsked.pop();
   assert.deepEqual(globalThis.__sharedAsked, [TOKEN]);

@@ -81,6 +81,8 @@ import {
   type SetListItem,
 } from '@/lib/set-lists';
 import { ShareSet } from './ShareSet';
+import { BandmateSet } from '@/components/set-share/BandmateSet';
+import { readPart } from '@/lib/play/presets';
 import styles from './SetLists.module.css';
 
 type State =
@@ -684,6 +686,9 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
       </main>
     );
   }
+
+  // A set joined from a bandmate's share link (29C S5): its own view, refreshed by the same load.
+  if ((list as { from_share?: boolean }).from_share === true) return <BandmateSet list={list} part={readPart()} />;
 
   return (
     <main className={styles.page} data-testid="set-view" data-state="ok" data-demo={list.is_demo ? 'true' : 'false'}>

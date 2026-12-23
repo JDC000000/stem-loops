@@ -47,6 +47,8 @@
    tree, and a screen reader could miss what it says next); it just takes no room. */
 .note:empty { min-height: 0; margin: 0; }
 .bar > .note:empty { margin-top: calc(-1 * var(--bar-gap)); } /* and no extra gap in the bar */
+/* ...except for keyboard users: the heading that took focus shows where they are (#1071 R1). */
+.focusHead:focus-visible { outline: 2px solid var(--text-primary); outline-offset: 2px; }
 
 /* S3 */
 .join {
@@ -131,6 +133,5 @@
   cursor: pointer;
 }
 
-/* Headings that take focus when a view opens (tabIndex -1): a ring for keyboard users only. */
+/* Headings that take focus when a view opens (tabIndex -1): no ring, since they are not controls. */
 .focusHead:focus { outline: none; }
-.focusHead:focus-visible { outline: 2px solid var(--text-primary); outline-offset: 2px; }

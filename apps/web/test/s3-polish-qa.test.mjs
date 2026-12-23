@@ -188,7 +188,11 @@ test('QA-04 /history with a session cookie reads the library', async () => {
     const w = await watch(() => [200, { songs: [], entries: [], truncated: false }], async () => {
       await dom.mount(React.createElement(HistoryPage));
       await settle(dom);
-      assert.equal(dom.find('h1').textContent, 'Your song library');
+      // UI audit 12-23: the title reads "Song library" either way; the signed-in header adds
+      // "+ New song" and the Songs | Set lists switch.
+      assert.equal(dom.find('h1').textContent, 'Song library');
+      assert.ok(dom.find('[data-testid="history-new-song"]'), 'the signed-in header (+ New song)');
+      assert.ok(dom.find('[data-testid="library-tabs"]'), 'the signed-in Songs | Set lists switch');
       await dom.unmountAll();
     });
     // 27C S3: plus the effective plan, so a paid viewer sees no Free retention note.

@@ -104,7 +104,9 @@ test('#7 default: each row is number, title and status only; no handle, no ↑ �
     try {
       await dom.mount(React.createElement(SetListView, { id: LIST }));
       await dom.act();
-      assert.deepEqual(rows(dom).map((r) => r.textContent), ['1Wonderwall', '2CreepAudio expired', '3my-take.wav']);
+      // UI audit 12-23: a playable row ends in a quiet "›" play mark (aria-hidden), not a chip.
+      assert.deepEqual(rows(dom).map((r) => r.textContent), ['1Wonderwall›', '2CreepAudio expired', '3my-take.wav›']);
+      assert.equal(rows(dom)[0].querySelector('a').lastElementChild.getAttribute('aria-hidden'), 'true', 'the › is decorative');
       for (const r of rows(dom)) {
         assert.equal(r.querySelectorAll('button').length, 0, 'no buttons in a row by default');
         assert.equal(r.querySelector('[data-testid="set-drag"]'), null, 'no drag handle by default');

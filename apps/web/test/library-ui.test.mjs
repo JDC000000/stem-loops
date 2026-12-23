@@ -221,10 +221,21 @@ test('audit #1 #11: one-line retention note; search box named "Search your songs
       const note = dom.find('[data-testid="history-retention-note"]');
       assert.equal(note.textContent, 'On Free, audio is deleted after 24 hours. Download what you want to keep.');
       assertShown(note, 'signed-in /history note');
+      assertNoteUnderList(dom);
       const tools = dom.find('[data-testid="library-tools"]');
-      assert.equal(tools.querySelectorAll('label').length, 0, 'no visible <label>');
-      assert.doesNotMatch(tools.textContent, /Search your songs/, 'the label text is not shown as text');
       const box = dom.find('[data-testid="library-search"]');
+      // UI audit round 5: the only <label> in the tools wraps the sort menu (its text is sr-only);
+      // the search box still has none.
+      assert.deepEqual([...tools.querySelectorAll('label')].map((l) => l.dataset.testid), ['library-sort'], 'no <label> but the sort menu\'s');
+      assert.equal(box.closest('label'), null, 'no visible <label> for the search box');
+      assert.equal(box.id ? tools.querySelector(`label[for="${box.id}"]`) : null, null, 'no <label for> the search box');
+      assert.doesNotMatch(tools.textContent, /Search your songs/, 'the label text is not shown as text');
+      // The search box shows a magnifier icon (a background image, so it adds no text). happy-dom
+      // drops the data: URL from inline style, so this reads the source.
+      assert.equal(box.style.backgroundPosition, '14px 50%');
+      const list = read('src/components/library/LibraryList.tsx');
+      assert.match(list, /const SEARCH_ICON =\s*"url\(\\"data:image\/svg\+xml,/);
+      assert.match(list, /backgroundImage: SEARCH_ICON/);
       assert.equal(box.getAttribute('aria-label'), 'Search your songs');
       assert.equal(box.getAttribute('placeholder'), 'Search your songs');
       assert.equal(box.getAttribute('type'), 'search');
@@ -310,7 +321,7 @@ for (const [name, ent, want] of [
       try {
         await mountPage(dom);
         assert.ok(f.calls.some((c) => c.url === '/api/entitlements'), 'the page reads the effective plan');
-        assert.equal(dom.find('h1').textContent, 'Your song library');
+        assert.equal(dom.find('h1').textContent, 'Song library');
         const note = dom.find('[data-testid="history-retention-note"]');
         if (want === null) {
           assert.equal(note, null, 'a paid viewer gets no retention note element');
@@ -354,6 +365,14 @@ const ENT_503 = [503, { error: 'Entitlements unavailable.' }];
 const THROWS = 'throws';
 // LibraryList's search/sort tools and its (empty) removed-note live region sit above its <ul>.
 const TOOLS = 'library-tools > library-removed-note';
+/** UI audit round 3: the retention note is a footnote after the song list, never above the rows. */
+function assertNoteUnderList(dom) {
+  const main = dom.find('main');
+  const kids = [...main.children];
+  const li = dom.find('main ul:not([data-demo-sets]) > li');
+  const note = dom.find('[data-testid="history-retention-note"]');
+  assert.ok(kids.indexOf(note) > kids.findIndex((c) => c.contains(li)), 'the retention note sits under the list');
+}
 function watchNotes(dom) {
   const doc = dom.window.document;
   const seen = { notes: [], above: [] };
@@ -426,7 +445,7 @@ for (const slow of ['/api/entitlements', '/api/library']) {
         // The rows are not held for the plan read; they wait only for the library.
         assert.equal(r.pendingRows, slow === '/api/library' ? 0 : 3, 'rows while pending');
         assert.deepEqual(r.asked, ['GET /api/entitlements', 'GET /api/library']);
-        assert.equal(dom.find('h1').textContent, 'Your song library');
+        assert.equal(dom.find('h1').textContent, 'Song library');
         // UI audit 12-23: a library with songs offers "+ New song" beside its title.
         assert.equal(dom.find('[data-testid="history-new-song"]')?.getAttribute('href'), '/#tool');
         assert.ok(dom.find('h1').parentElement.contains(dom.find('[data-testid="history-new-song"]')));
@@ -437,16 +456,13 @@ for (const slow of ['/api/entitlements', '/api/library']) {
         } else {
           assert.equal(r.note(), null, 'paid: no retention note element');
           // No jump for a paid viewer: what sits above the first row never changed.
-          assert.deepEqual(r.seen.above, [`history-head > history-sets-link > ${TOOLS}`], 'paid: the elements above the first row');
+          assert.deepEqual(r.seen.above, [`history-head > library-tabs > ${TOOLS}`], 'paid: the elements above the first row');
         }
-        if (name === 'free' && slow === '/api/library') {
-          // Plan first, then the library: the rows first appear under the Free note; one shape.
-          assert.deepEqual(r.seen.above, [`history-head > history-retention-note > history-sets-link > ${TOOLS}`]);
-        }
-        if (want.length && slow === '/api/entitlements') {
-          // Plan last: the Free note is inserted once above the painted rows (residue, measured
-          // in packages/web-browser-gate/test/history-retention-note-shift.test.mjs).
-          assert.deepEqual(r.seen.above, [`history-head > history-sets-link > ${TOOLS}`, `history-head > history-retention-note > history-sets-link > ${TOOLS}`]);
+        if (want.length) {
+          // UI audit round 3: the Free note is a footnote under the list, so whichever read
+          // answers last, nothing is ever inserted above the painted rows; one shape.
+          assert.deepEqual(r.seen.above, [`history-head > library-tabs > ${TOOLS}`], 'Free: the elements above the first row');
+          assertNoteUnderList(dom);
         }
       });
     });
@@ -536,7 +552,8 @@ test('PR-20 R2: the plan read never answers: no note until 8 s, then the Free no
         await r.settle(PRO);
         assert.equal(r.note()?.textContent, FREE_NOTE, 'a late Pro answer removed the note');
         assert.deepEqual(r.seen.notes, [FREE_NOTE], 'every retention note text that was ever in the DOM');
-        assert.deepEqual(r.seen.above, [`history-head > history-sets-link > ${TOOLS}`, `history-head > history-retention-note > history-sets-link > ${TOOLS}`]);
+        assert.deepEqual(r.seen.above, [`history-head > library-tabs > ${TOOLS}`], 'the note at the bound moved nothing above the rows');
+        assertNoteUnderList(dom);
       } finally {
         r.done();
       }
@@ -558,7 +575,7 @@ for (const [name, ent, want] of [['pro', PRO, []], ['studio', STUDIO, []], ['fre
           assert.deepEqual(clock.pending(), [], 'the answer cleared the bound');
           await r.tick(60_000);
           assert.deepEqual(r.seen.notes, want, 'every retention note text that was ever in the DOM');
-          if (!want.length) assert.deepEqual(r.seen.above, [`history-head > history-sets-link > ${TOOLS}`], 'paid: nothing moved above the rows');
+          if (!want.length) assert.deepEqual(r.seen.above, [`history-head > library-tabs > ${TOOLS}`], 'paid: nothing moved above the rows');
         } finally {
           r.done();
         }
@@ -623,22 +640,34 @@ test('PR-20: first render (before any read is asked) has no retention note, cook
   }
 });
 
-test('AC 10 / audit #11: the sort control has Recent (default) / A–Z only, one pressed, neutral selected state', async () => {
+test('AC 10 / audit #11: the sort control has Recent (default) / A–Z only, one selected, named "Sort songs"', async () => {
   await withDom(async (dom) => {
     const f = stubFetch(() => [200, LIBRARY]);
     try {
       await mountPage(dom);
-      const btns = [...dom.find('[data-testid="library-sort"]').querySelectorAll('button')];
-      assert.deepEqual(btns.map((b) => b.textContent), ['Recent', 'A–Z']);
-      assert.deepEqual(btns.map((b) => b.getAttribute('aria-pressed')), ['true', 'false']);
-      assert.match(btns[0].style.background, /#222|rgb\(34, 34, 34\)/);
-      assert.match(btns[0].style.border, /2px solid (#fff|rgb\(255, 255, 255\)|white)/);
-      await dom.act(() => btns[1].click());
+      // UI audit round 5: a quiet <select> menu, not pressed buttons, so it is not mistaken for the
+      // Songs | Set lists switch.
+      const sort = dom.find('[data-testid="library-sort"]');
+      assert.equal(sort.querySelectorAll('button').length, 0, 'no sort buttons');
+      const select = sort.querySelector('select');
+      assert.ok(select, 'a <select>');
+      assert.equal(select.getAttribute('aria-label'), 'Sort songs');
+      assert.deepEqual([...select.options].map((o) => o.textContent), ['Recent', 'A–Z']);
+      assert.deepEqual([...select.options].map((o) => o.dataset.sort), ['recent', 'az']);
+      assert.equal(select.value, 'recent', 'Recent is the default');
+      // React tracks a <select>'s value; set it through the prototype setter, then fire change.
+      const setSelect = Object.getOwnPropertyDescriptor(dom.window.HTMLSelectElement.prototype, 'value').set;
+      const pick = async (v) => dom.act(() => {
+        setSelect.call(select, v);
+        select.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+      });
+      await pick('az');
       const titles = [...dom.window.document.querySelectorAll('[data-testid="song-title"]')].map((t) => t.textContent);
       assert.deepEqual(titles, ['band take', 'Never Gonna', 'Offline cover']);
-      assert.deepEqual(btns.map((b) => b.getAttribute('aria-pressed')), ['false', 'true']);
-      await dom.act(() => btns[0].click());
-      assert.deepEqual(btns.map((b) => b.getAttribute('aria-pressed')), ['true', 'false']);
+      assert.equal(select.value, 'az');
+      await pick('recent');
+      assert.equal(select.value, 'recent');
+      assert.deepEqual([...dom.window.document.querySelectorAll('[data-testid="song-title"]')].map((t) => t.textContent), ['Offline cover', 'Never Gonna', 'band take']);
     } finally {
       f.restore();
     }
@@ -660,17 +689,37 @@ test('the /jobs/[id] layout only marks last-opened (no data, no fetch)', () => {
   assert.doesNotMatch(marker, /fetch\(/);
 });
 
+// UI audit 12-23: the set lists link is now the "Set lists" tab of the Songs | Set lists switch
+// (components/ui/PageKit LibraryTabs), under the title row with "+ New song".
+/** The last `min-height` given to `.tab` in PageKit.module.css (later rules win the cascade). */
+function tabMinHeight() {
+  const css = read('src/components/ui/PageKit.module.css').replace(/\/\*[\s\S]*?\*\//g, '');
+  const all = [...css.matchAll(/(?:^|[},])\s*\.tab\s*\{([^}]*)\}/g)].map((m) => /min-height:\s*([^;]+);/.exec(m[1])?.[1]).filter(Boolean);
+  return all[all.length - 1];
+}
 test('signed in, the library links to the set lists (/sets) with a 44 px tap target', async () => {
   await withDom(async (dom) => {
     const f = stubFetch(() => [200, LIBRARY]);
     try {
       await mountPage(dom);
-      const a = dom.find('[data-testid="history-sets-link"]');
+      const tabs = dom.find('[data-testid="library-tabs"]');
+      assert.ok(tabs, 'the Songs | Set lists switch is shown');
+      assert.equal(tabs.tagName, 'NAV');
+      assert.equal(tabs.getAttribute('aria-label'), 'Library');
+      const a = dom.find('[data-testid="tab-sets"]');
       assert.ok(a, 'the set lists link is shown');
       assert.equal(a.tagName, 'A');
       assert.equal(a.getAttribute('href'), '/sets');
-      assert.equal(a.textContent, 'Your set lists →');
-      assert.equal(a.style.minHeight, 'var(--touch-min)');
+      assert.equal(a.textContent, 'Set lists');
+      assert.equal(a.getAttribute('aria-current'), null);
+      const songsTab = dom.find('[data-testid="tab-songs"]');
+      assert.deepEqual([songsTab.getAttribute('href'), songsTab.getAttribute('aria-current')], ['/history', 'page']);
+      assert.equal(tabMinHeight(), 'var(--touch-min)', 'the tab tap target is 44 px');
+      // "+ New song" is the page's primary, beside the title, and opens the paste box.
+      const add = dom.find('[data-testid="history-new-song"]');
+      assert.equal(add.getAttribute('href'), '/#tool');
+      assert.equal(add.textContent, '+ New song');
+      assert.equal(add.parentElement, dom.find('[data-testid="history-head"]'));
     } finally {
       f.restore();
     }
@@ -682,7 +731,10 @@ test('signed out, the library does not show the set lists link', async () => {
     const f = stubFetch(() => [401, {}]);
     try {
       await mountPage(dom);
-      assert.equal(dom.find('[data-testid="history-sets-link"]') === null, true, 'signed out: no set lists link');
+      assert.equal(dom.find('[data-testid="tab-sets"]') === null, true, 'signed out: no set lists link');
+      assert.equal(dom.find('[data-testid="library-tabs"]'), null, 'signed out: no Songs | Set lists switch');
+      assert.equal(dom.find('[data-testid="history-new-song"]'), null, 'signed out: no + New song');
+      assert.equal(dom.find('h1').textContent, 'Song library');
       assert.ok(dom.find('[data-testid="history-sign-in"]'), 'the sign-in prompt shows instead');
     } finally {
       f.restore();
@@ -696,7 +748,8 @@ test('library fetch error (500): the set lists link is hidden', async () => {
     const f = stubFetch(() => [500, {}]);
     try {
       await mountPage(dom);
-      assert.equal(dom.find('[data-testid="history-sets-link"]') === null, true, 'fetch error: no set lists link');
+      assert.equal(dom.find('[data-testid="tab-sets"]') === null, true, 'fetch error: no set lists link');
+      assert.equal(dom.find('[data-testid="library-tabs"]'), null, 'fetch error: no Songs | Set lists switch');
       assert.match(dom.window.document.body.textContent, /We could not load your library just now\./, 'the error note shows');
     } finally {
       f.restore();

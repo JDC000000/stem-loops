@@ -33,16 +33,18 @@ const openAndConfirm = async (dom, n) => {
   await tick(dom);
 };
 
-test('removing the only row shows the empty-library sentence and link, not the no-match text', async () => {
+test('removing the only row shows the empty-library sentence (pointing at + New song), not the no-match text', async () => {
   await withDom(async (dom) => {
     await mount(dom, ONE, deps(async () => true));
     await openAndConfirm(dom, 1);
     const empty = q(dom, 'library-empty');
     assert.ok(empty, 'empty-library sentence shown');
-    assert.match(empty.textContent, /^No songs left in your library\. Start a new song →Or play one of ours now/);
-    const a = empty.querySelector('a');
-    assert.equal(a.getAttribute('href'), '/');
-    assert.equal(a.textContent, 'Start a new song →');
+    // UI audit 12-23: the start link is the page header's "+ New song" (app/history/page.tsx,
+    // pinned in library-ui.test.mjs); the empty panel names it instead of linking a second time.
+    assert.match(empty.textContent, /^No songs left in your library\.Use \+ New song to paste a link, then play along with its parts\.Play one of ours/);
+    assert.equal(q(dom, 'library-empty-panel').textContent, 'No songs left in your library.Use + New song to paste a link, then play along with its parts.');
+    assert.equal(empty.querySelectorAll('a:not([data-demo])').length, 0, 'no second start link in the panel');
+    assert.equal(empty.querySelectorAll('a[data-demo]').length, 3, 'the demo songs follow');
     assert.equal(q(dom, 'library-no-match') === null, true, 'no no-match text');
     assert.doesNotMatch(dom.document.body.textContent, /No songs match/);
   });
@@ -109,8 +111,8 @@ test('removing the last row while a search that matches it is typed: empty-libra
     await openAndConfirm(dom, 1);
     const empty = q(dom, 'library-empty');
     assert.ok(empty, 'empty-library sentence shown');
-    assert.match(empty.textContent, /^No songs left in your library\. Start a new song →Or play one of ours now/);
-    assert.equal(empty.querySelector('a').getAttribute('href'), '/');
+    assert.match(empty.textContent, /^No songs left in your library\.Use \+ New song to paste a link, then play along with its parts\.Play one of ours/);
+    assert.equal(empty.querySelectorAll('a:not([data-demo])').length, 0, 'no second start link in the panel');
     assert.equal(q(dom, 'library-no-match') === null, true, 'no no-match text');
     assert.doesNotMatch(dom.document.body.textContent, /No songs match/);
     const note = q(dom, 'library-removed-note');

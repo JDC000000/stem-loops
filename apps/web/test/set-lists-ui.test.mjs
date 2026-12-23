@@ -92,7 +92,9 @@ test('index: two lists show with their counts; the next prefill skips a taken na
       dom.window.document.cookie = SESSION_COOKIE; // signed in: QA-04 (#555) reads only with a session cookie
       await dom.mount(React.createElement(SetListsIndex));
       await dom.act();
-      assert.deepEqual([...dom.findAll('[data-testid="sets-row"]')].map((r) => r.textContent), ['Set list 13 songs', 'JAMS1 song']);
+      // UI audit 12-23: each row ends in a quiet "›" mark, hidden from screen readers.
+      assert.deepEqual([...dom.findAll('[data-testid="sets-row"]')].map((r) => r.textContent), ['Set list 13 songs›', 'JAMS1 song›']);
+      assert.ok([...dom.findAll('[data-testid="sets-row"]')].every((r) => r.lastElementChild.getAttribute('aria-hidden') === 'true'), 'the › is decorative');
       await dom.act(() => dom.find('[data-testid="sets-new"]').click());
       assert.equal(dom.find('[data-testid="sets-new-name"]').value, 'Set list 2');
     } finally {
@@ -249,7 +251,11 @@ test('UI audit 12-23: one Play for the set (first song that can play), gone whil
       // Delete sits apart and says the same as the bottom one.
       const top = dom.find('[data-testid="set-delete-top"]');
       assert.equal(top.textContent, dom.find('[data-testid="set-delete"]').textContent);
-      assert.match(top.className, /apart/);
+      assert.equal(top.textContent, 'Delete list');
+      // Apart = the kit's quiet red Delete, pushed to the far end of the action row by PageKit.module.css.
+      assert.equal(top.className, 'danger');
+      assert.equal(top.parentElement, dom.find('[data-testid="set-actions"]'));
+      assert.match(read('src/components/ui/PageKit.module.css'), /\.actions > \.danger \{ margin-left: auto; \}/);
       await dom.act(() => dom.find('[data-testid="set-edit"]').click());
       assert.equal(dom.find('[data-testid="set-play"]'), null, 'no Play while editing');
       assert.equal(dom.find('[data-testid="set-empty-library"]'), null);
@@ -280,12 +286,14 @@ test('UI audit 12-23: the index has "‹ Song library" first, "+ New set list" b
       await dom.mount(React.createElement(SetListsIndex));
       await dom.act();
       const main = dom.find('[data-testid="sets-index"]');
-      assert.equal(main.firstElementChild.querySelector('a').getAttribute('href'), '/history');
       const h1 = main.querySelector('h1');
       assert.ok(h1.parentElement.contains(dom.find('[data-testid="sets-new"]')), '+ New set list in the title row');
       const rows = [...dom.find('[data-testid="sets-list"]').children];
       assert.ok(rows[rows.length - 1].querySelector('[data-testid="sets-demo"]'), 'Demo set last');
       assert.ok(rows[0].querySelector('[data-testid="sets-row"]'), 'own list first');
+      // The page opens with "‹ Song library" (the way back to the songs).
+      assert.equal(main.firstElementChild.querySelector('a')?.getAttribute('href'), '/history', 'the first element holds the "‹ Song library" back link');
+      assert.equal(main.firstElementChild.querySelector('a')?.textContent, '‹ Song library');
     } finally {
       f.restore();
       await dom.unmountAll();

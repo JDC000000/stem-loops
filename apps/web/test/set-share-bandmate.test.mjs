@@ -605,3 +605,32 @@ test('S5 Back closes a song opened from the list; "Back to the set" leaves no sp
     await dom.unmountAll();
   });
 });
+
+test('S5 /sets/<id>?song=<item> opens that song’s chords with no extra Back entry, Next goes on, and "Back to the set" clears the address', async () => {
+  await withDom(async (dom) => {
+    const mount = () => dom.mount(React.createElement(React.StrictMode, null, React.createElement(BandmateSet, { list: FIXTURE, part: null, go: () => {} })));
+    dom.window.history.replaceState({ __NA: true, tree: 'kept' }, '');
+    await mount();
+    await settled(dom);
+    assert.match(q(dom, 'bandmate-chart').querySelector('h1').textContent, /Offline/);
+    assert.equal(depthOf(dom), 0, 'Back leaves this page for the one before it');
+    assert.equal(q(dom, 'set-next').getAttribute('href'), `/jobs/${JOB(3)}?set=${MINE}`);
+    assert.equal(q(dom, 'set-next-text').textContent, '2 of 4 · Friday at the Fox');
+    await tap(dom, q(dom, 'bandmate-back'));
+    await settled(dom);
+    assert.equal(dom.window.document.activeElement, qa(dom, 'bandmate-song')[1].querySelector('button'));
+    assert.equal(dom.window.location.href, `http://localhost:3000/sets/${MINE}?x=1`);
+    assert.equal(dom.window.history.state.tree, 'kept');
+    await dom.unmountAll();
+    await mount();
+    assert.ok(q(dom, 'bandmate-set'), 'the set again, not the song');
+    await dom.unmountAll();
+  }, { url: `http://localhost:3000/sets/${MINE}?song=${ITEM(2)}&x=1` });
+  await withDom(async (dom) => {
+    await dom.mount(React.createElement(BandmateSet, { list: FIXTURE, part: null, go: () => {} }));
+    await settled(dom);
+    assert.ok(q(dom, 'bandmate-set'), 'a song that is not in the set opens the set');
+    assert.equal(dom.window.location.search, '');
+    await dom.unmountAll();
+  }, { url: `http://localhost:3000/sets/${MINE}?song=${ITEM(9)}` });
+});

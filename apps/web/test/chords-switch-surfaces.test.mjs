@@ -434,6 +434,7 @@ const ALLOW = {
   'src/components/set-share/BandmateSet.tsx': [1, 'the member chords route for a copied chart (29C S5)'],
   'src/lib/set-lists-server.ts': [0, 'comments only'],
   'src/lib/set-lists.ts': [0, 'comment only (the `chart` field)'],
+  'src/components/setlists/SetListNext.tsx': [2, 'the next song in a copied set has a chart and no audio: "(chords only)" in the row and in the link name'],
   'src/lib/job-access.ts': [3, "the JobAction name 'edit_chords' (type, list and switch case): code, never rendered"],
   'src/lib/admission.ts': [0, 'comments only (Slice 2a: names the play-chords route)'],
   'src/lib/demo-rate.ts': [0, 'comments only (Slice 2a: names the play-chords route)'],

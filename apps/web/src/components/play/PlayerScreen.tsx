@@ -1175,7 +1175,7 @@ export function PlayerScreen(props: ScreenProps) {
                     setChartOpen(true);
                   }}
                 >
-                  See all chords
+                  Show all chords
                 </button>
               ) : null}
               {onSpeed ? (

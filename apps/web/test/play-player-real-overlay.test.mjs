@@ -86,7 +86,7 @@ for (const source of [NO_ARTIFACT, ALL_N]) {
     await withSong(source, false, async (dom) => {
       assert.equal(dom.find('[data-testid="player-more"]').getAttribute('aria-label'), 'More: speed, count-in, add to set list, song info, send feedback');
       await dom.act(() => dom.find('[data-testid="player-more"]').click());
-      assert.ok(!menuItems(dom).includes('See all chords'), menuItems(dom).join(' | '));
+      assert.ok(!menuItems(dom).includes('Show all chords'), menuItems(dom).join(' | '));
       assert.equal(dom.find('[data-testid="chord-mode-simple"]'), null);
       assert.equal(dom.find('[data-testid="transpose-group"]'), null);
       assert.ok(menuItems(dom).includes('Song info'));
@@ -105,11 +105,11 @@ test('#498 real overlay, the committed golden artifact: phone ⋯ offers the cho
   await withSong(WITH_CHORDS, false, async (dom) => {
     assert.equal(dom.find('[data-testid="player-more"]').getAttribute('aria-label'), 'More: all chords, speed, capo, count-in, add to set list, song info, send feedback');
     await dom.act(() => dom.find('[data-testid="player-more"]').click());
-    assert.ok(menuItems(dom).includes('See all chords'), menuItems(dom).join(' | '));
+    assert.ok(menuItems(dom).includes('Show all chords'), menuItems(dom).join(' | '));
     // D6 (audit #2): Simple / Detailed is in the All chords sheet, not the menu.
     assert.equal(dom.find('[data-testid="chord-mode-simple"]'), null);
     assert.ok(dom.find('[data-testid="transpose-group"]'));
-    await dom.act(() => dom.findAll('#player-menu button').find((b) => b.textContent === 'See all chords').click());
+    await dom.act(() => dom.findAll('#player-menu button').find((b) => b.textContent === 'Show all chords').click());
     assert.ok(dom.find('[data-testid="chart-sheet"] [data-testid="chord-mode-simple"]'));
   });
 });

@@ -95,18 +95,22 @@ export function SetListsIndex() {
 
   return (
     <main className={styles.page} data-testid="sets-index">
-      <h1 className={styles.title}>Set lists</h1>
+      {/* UI audit 12-23: the way back sits above the title, as on a set's page ("‹ Set lists"). */}
+      <p className={styles.status} style={{ margin: 0 }}>
+        <a className={styles.textLink} href="/history" data-testid="sets-library">‹ Song library</a>
+      </p>
+      {/* UI audit 12-23: "+ New set list" sits in the header, where it stays put as lists are added. */}
+      <div className={styles.head}>
+        <h1 className={styles.title}>Set lists</h1>
+        {state.kind === 'ok' && !full ? (
+          <button ref={newButton} type="button" className={styles.secondary} onClick={openSheet} data-testid="sets-new">
+            + New set list
+          </button>
+        ) : null}
+      </div>
       <p className={styles.note}>Group songs in the order you play them.</p>
 
       <ul className={styles.list} data-testid="sets-list">
-        <li className={styles.row}>
-          <a className={styles.rowLink} href={setHref(DEMO_SET_ID)} data-testid="sets-demo">
-            <span className={styles.rowText}>
-              <span className={styles.rowTitle}>{DEMO_SET_NAME}</span>
-              <span className={styles.rowMeta}>{songs(DEMO_SET.length)} · read-only</span>
-            </span>
-          </a>
-        </li>
         {lists.map((l) => (
           <li key={l.id} className={styles.row}>
             <a className={styles.rowLink} href={setHref(l.id)} data-testid="sets-row">
@@ -117,6 +121,15 @@ export function SetListsIndex() {
             </a>
           </li>
         ))}
+        {/* UI audit 12-23: the read-only demo comes after the account's own lists. */}
+        <li className={styles.row}>
+          <a className={styles.rowLink} href={setHref(DEMO_SET_ID)} data-testid="sets-demo">
+            <span className={styles.rowText}>
+              <span className={styles.rowTitle}>{DEMO_SET_NAME}</span>
+              <span className={styles.rowMeta}>{songs(DEMO_SET.length)} · read-only</span>
+            </span>
+          </a>
+        </li>
       </ul>
 
       {state.kind === 'loading' ? null : state.kind === 'signed_out' ? (
@@ -136,17 +149,10 @@ export function SetListsIndex() {
           ) : null}
           {full ? (
             <p className={styles.status}>You have {MAX_SET_LISTS} set lists, the most there can be. Delete one to make room.</p>
-          ) : (
-            <button ref={newButton} type="button" className={styles.secondary} onClick={openSheet} data-testid="sets-new">
-              + New set list
-            </button>
-          )}
+          ) : null}
         </>
       )}
 
-      <p className={styles.status}>
-        <a className={styles.textLink} href="/history">Song library</a>
-      </p>
 
       <Sheet open={sheet} onClose={() => setSheet(false)} labelledBy="new-set-title" returnFocus={() => newButton.current} testId="sets-new-sheet">
         <form onSubmit={create} className={styles.sheetBody}>

@@ -107,9 +107,31 @@ export default function HistoryPage() {
 
   return (
     <main style={{ minHeight: 'var(--page-min-h)', padding: 24, maxWidth: 640, margin: '0 auto', boxSizing: 'border-box' }}>
-      <h1 style={{ color: 'var(--text-primary)', fontSize: 'var(--text-2xl)' }}>
-        {signedIn ? 'Your song library' : 'Song library'}
-      </h1>
+      {/* UI audit 12-23: a full library still offers "+ New song" in its header, not only the empty state. */}
+      <div data-testid="history-head" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+        <h1 style={{ color: 'var(--text-primary)', fontSize: 'var(--text-2xl)' }}>
+          {signedIn ? 'Your song library' : 'Song library'}
+        </h1>
+        {signedIn && songs.length > 0 ? (
+          <a
+            href="/#tool"
+            data-testid="history-new-song"
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              minHeight: 'var(--touch-min)',
+              padding: '0 16px',
+              borderRadius: 'var(--radius-md)',
+              border: '1.5px solid var(--border-control)',
+              color: 'var(--text-secondary)',
+              fontWeight: 500,
+              textDecoration: 'none',
+            }}
+          >
+            + New song
+          </a>
+        ) : null}
+      </div>
       {retentionNote !== null && (
         <p style={{ color: 'var(--text-muted)', marginTop: 4 }} data-testid="history-retention-note">
           {retentionNote}

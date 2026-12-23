@@ -324,10 +324,22 @@ export function BandmateSet({ list, part, go = navigate, swap = replacePage, onE
   const primary = primaryAction(list.items);
   return (
     <main className={setStyles.page} data-testid="bandmate-set">
+      {/* UI audit 12-23: the same way back as the owner's set page. */}
+      <p className={setStyles.status} style={{ margin: 0 }}>
+        <a className={setStyles.textLink} href="/sets" data-testid="bandmate-sets-back">‹ Set lists</a>
+      </p>
       <p className={styles.kicker}>Your set</p>
-      <h1 className={`${setStyles.title} ${styles.focusHead}`} ref={title} tabIndex={-1} data-testid="bandmate-title">
-        {list.name}
-      </h1>
+      {/* UI audit 12-23: Edit sits beside the name, as on the owner's page, not under a long list. */}
+      <div className={setStyles.head}>
+        <h1 className={`${setStyles.title} ${styles.focusHead}`} ref={title} tabIndex={-1} data-testid="bandmate-title">
+          {list.name}
+        </h1>
+        {onEdit ? (
+          <button type="button" className={setStyles.secondary} onClick={onEdit} data-testid="bandmate-edit">
+            {EDIT_SET}
+          </button>
+        ) : null}
+      </div>
       <p className={styles.meta} data-testid="bandmate-meta">
         {yourSetLine(part, list.items.length)}
       </p>
@@ -410,11 +422,6 @@ export function BandmateSet({ list, part, go = navigate, swap = replacePage, onE
             {primary.label}
           </button>
         </div>
-      ) : null}
-      {onEdit ? (
-        <button type="button" className={`${setStyles.textLink} ${styles.linkBtn}`} onClick={onEdit} data-testid="bandmate-edit">
-          {EDIT_SET}
-        </button>
       ) : null}
     </main>
   );

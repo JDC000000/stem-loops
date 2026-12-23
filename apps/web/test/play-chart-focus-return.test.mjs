@@ -117,12 +117,12 @@ async function openFromMenu(dom, label) {
 }
 const closeSheet = (dom, id) => [...dom.find(`[data-testid="${id}"]`).querySelectorAll('button')].find((b) => b.textContent === 'Close');
 
-test('#742 desktop: "See all chords" from the ⋯ menu, Escape -> focus on the ⋯ button', async () => {
+test('#742 desktop: "Show all chords" from the ⋯ menu, Escape -> focus on the ⋯ button', async () => {
   await withDom(async (dom) => {
     installMedia(true);
     await dom.mount(React.createElement(Player.PlayerView, viewProps()));
     assert.equal(dom.find('[data-testid="player"]').dataset.layout, 'desktop');
-    await openFromMenu(dom, 'See all chords');
+    await openFromMenu(dom, 'Show all chords');
     assert.ok(dom.find('[data-testid="chart-sheet"]'), 'chord sheet open');
     assert.ok(dom.document.activeElement !== dom.document.body, 'focus is inside the sheet');
     await dom.keydown('Escape', { target: dom.document.activeElement });
@@ -132,11 +132,11 @@ test('#742 desktop: "See all chords" from the ⋯ menu, Escape -> focus on the �
   });
 });
 
-test('#742 desktop: "See all chords" from the ⋯ menu, Close button -> focus on the ⋯ button', async () => {
+test('#742 desktop: "Show all chords" from the ⋯ menu, Close button -> focus on the ⋯ button', async () => {
   await withDom(async (dom) => {
     installMedia(true);
     await dom.mount(React.createElement(Player.PlayerView, viewProps()));
-    await openFromMenu(dom, 'See all chords');
+    await openFromMenu(dom, 'Show all chords');
     const close = closeSheet(dom, 'chart-sheet');
     assert.ok(close);
     close.focus();
@@ -186,12 +186,12 @@ test('#742 desktop: opened from the aside "Show all chords" -> focus returns to 
   });
 });
 
-test('#742 phone: "See all chords" from the ⋯ menu -> focus returns to the ⋯ button (unchanged)', async () => {
+test('#742 phone: "Show all chords" from the ⋯ menu -> focus returns to the ⋯ button (unchanged)', async () => {
   await withDom(async (dom) => {
     installMedia(false);
     await dom.mount(React.createElement(Player.PlayerView, viewProps()));
     assert.equal(dom.find('[data-testid="player"]').dataset.layout, 'phone');
-    await openFromMenu(dom, 'See all chords');
+    await openFromMenu(dom, 'Show all chords');
     assert.ok(dom.find('[data-testid="chart-sheet"]'));
     await dom.keydown('Escape', { target: dom.document.activeElement });
     assert.equal(dom.find('[data-testid="chart-sheet"]'), null);
@@ -228,7 +228,7 @@ test('#742 opener is per open: aside open + close, then ⋯ menu open + close on
     await dom.act(() => btn.click());
     await dom.keydown('Escape', { target: dom.document.activeElement });
     focusIs(dom, btn, '');
-    await openFromMenu(dom, 'See all chords');
+    await openFromMenu(dom, 'Show all chords');
     await dom.keydown('Escape', { target: dom.document.activeElement });
     focusIs(dom, more(dom), 'the menu opened this one, so ⋯, not the aside button');
     // and the other way round
@@ -266,7 +266,7 @@ async function song(dom) {
   await dom.mount(React.createElement(React.StrictMode, null, React.createElement(Player.PlayerView, viewProps())));
   await settle(dom);
 }
-const SHEETS = [['See all chords', 'chart-sheet'], ['Song info', 'info-sheet']];
+const SHEETS = [['Show all chords', 'chart-sheet'], ['Song info', 'info-sheet']];
 
 for (const [label, id] of SHEETS) {
   test(`Back closes "${label}", the player stays, and the next Back is the page's own`, async () => {
@@ -403,7 +403,7 @@ test('a step whose popstate never comes does not switch Back off for good', asyn
     const now = Date.now;
     Date.now = () => now() + 600;
     try {
-      await openFromMenu(dom, 'See all chords');
+      await openFromMenu(dom, 'Show all chords');
       await settle(dom);
       assert.equal(depthOf(dom), 1, 'the next sheet gets its entry');
       await pressBack(dom);
@@ -425,7 +425,7 @@ test('a sheet opened while the step back of the last close is under way stays op
     await dom.act(() => closeSheet(dom, 'info-sheet').click());
     await settle(dom);
     assert.deepEqual(gos, [-1]);
-    await openFromMenu(dom, 'See all chords');
+    await openFromMenu(dom, 'Show all chords');
     await settle(dom);
     dom.window.history.go = real;
     await dom.act(() => real(-1));

@@ -2,7 +2,7 @@
 //
 // #711 (residue of #709/#710): after a pick, /loops focuses the result heading (#lp-job-h) and
 // scrolls it to the top (loops-page-pick-focus.test.mjs). The heading must show the brand ring
-// (2px var(--accent), like every other focus ring on the page), only for keyboard focus
+// (2px var(--text-primary) since the UI audit of 2026-12-23, like every other focus ring on the page), only for keyboard focus
 // (:focus-visible, never plain :focus), and keep a little room above it, including the notch
 // inset in landscape. Static, like selected-state-fill.test.mjs: reads the CSS from disk.
 import { test } from 'node:test';
@@ -48,11 +48,11 @@ const decls = (body) => {
 
 test('#711: the result heading has the brand focus ring on :focus-visible (same ring as the page controls)', () => {
   const ring = decls(bodyOf('#lp-job-h:focus-visible', { exact: true }));
-  assert.deepEqual(ring, { outline: '2px solid var(--accent)', 'outline-offset': '2px' });
+  assert.deepEqual(ring, { outline: '2px solid var(--text-primary)', 'outline-offset': '2px' });
   // the same ring the page's buttons use, so the two cannot drift apart
   assert.deepEqual(decls(bodyOf('.lp-cut:focus-visible')), ring);
-  // --accent is the brand token
-  assert.match(read('src/styles/design-tokens.css'), /--accent\s*:/);
+  // --text-primary is the focus-ring token (brand rule: lime only on the one primary action)
+  assert.match(read('src/styles/design-tokens.css'), /--text-primary\s*:/);
 });
 
 test('#711: the heading ring is keyboard-only (no plain :focus rule, no outline removed)', () => {
@@ -96,7 +96,7 @@ test('#711: the two heading rules are top-level and nothing else in the sheet ta
   // the expected declarations, and every other outline rule in the sheet must be the same brand ring.
   const PINNED = {
     '#lp-job-h': [['scroll-margin-top', 'calc(16px + env(safe-area-inset-top, 0px))']],
-    '#lp-job-h:focus-visible': [['outline', '2px solid var(--accent)'], ['outline-offset', '2px']],
+    '#lp-job-h:focus-visible': [['outline', '2px solid var(--text-primary)'], ['outline-offset', '2px']],
   };
   for (const [sel, want] of Object.entries(PINNED)) {
     const body = bodyOf(sel, { exact: true });

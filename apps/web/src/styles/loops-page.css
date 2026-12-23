@@ -123,7 +123,7 @@
 .lp-input:focus-visible,
 .lp-secondary:focus-visible,
 .lp-cut:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--text-primary);
   outline-offset: 2px;
 }
 .lp-song-id {
@@ -197,7 +197,7 @@
   scroll-margin-top: calc(16px + env(safe-area-inset-top, 0px));
 }
 #lp-job-h:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--text-primary);
   outline-offset: 2px;
 }
 .lp-to-player {
@@ -290,7 +290,7 @@
 .lp-cta:focus-visible,
 .lp-link:focus-visible,
 .lp-file-dl:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--text-primary);
   outline-offset: 2px;
 }
 .lp-intro-block {

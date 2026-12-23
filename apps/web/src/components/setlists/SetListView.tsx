@@ -88,6 +88,7 @@ import { BandmateSet } from '@/components/set-share/BandmateSet';
 import { readPart } from '@/lib/play/presets';
 import { CHART_NOW_CHIP } from '@/components/set-share/set-share-ui';
 import styles from './SetLists.module.css';
+import shareStyles from '@/components/set-share/SetShare.module.css';
 
 type State =
   | { kind: 'loading' }
@@ -744,6 +745,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
       />
     );
 
+  const firstPlayable = list.items.find((it) => it.state === 'ready' && !!it.job_id) ?? null;
   return (
     <main className={styles.page} data-testid="set-view" data-state="ok" data-demo={list.is_demo ? 'true' : 'false'}>
       <p className={styles.status} style={{ margin: 0 }}>
@@ -787,14 +789,14 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
             <button
               ref={topDelete}
               type="button"
-              className={styles.danger}
+              className={`${styles.danger} ${styles.apart}`}
               data-testid="set-delete-top"
               onClick={() => {
                 deleteFrom.current = 'top';
                 setConfirm(true);
               }}
             >
-              Delete
+              Delete list
             </button>
           </div>
         ) : null}
@@ -810,9 +812,17 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
       </p>
 
       {list.items.length === 0 ? (
-        <p className={styles.status} data-testid="set-empty">
-          No songs yet. Open a song from your <a href="/history" style={{ color: 'inherit' }}>song library</a> and choose ⋯ then “Add to set list…”.
-        </p>
+        <>
+          <p className={styles.status} data-testid="set-empty">
+            No songs yet. Open a song from your <a href="/history" style={{ color: 'inherit' }}>song library</a> and choose ⋯ then “Add to set list…”.
+          </p>
+          {/* UI audit 12-23: the empty set's next step is a button, not only a sentence. */}
+          {editable ? (
+            <a className={styles.secondary} href="/history" data-testid="set-empty-library">
+              Add songs from your library
+            </a>
+          ) : null}
+        </>
       ) : (
         <ol
           id="set-items-list"
@@ -938,6 +948,16 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
           })}
         </ol>
       )}
+
+      {/* UI audit 12-23 (both reviewers): the page's one primary action, as on a bandmate's copy.
+          The first song that can play now; hidden while editing, when rows are not links. */}
+      {firstPlayable && !editing ? (
+        <div className={shareStyles.bar}>
+          <a className={shareStyles.primary} href={playHref(firstPlayable.job_id as string, list.id)} data-testid="set-play">
+            Play {firstPlayable.title}
+          </a>
+        </div>
+      ) : null}
 
       {editable ? (
         <div ref={sharePanel}>

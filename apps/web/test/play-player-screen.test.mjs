@@ -1830,7 +1830,7 @@ test('Phase A: the ⋯ menu and Song info do not link to the loops product, even
     await dom.mount(React.createElement(Player.PlayerView, viewProps({ loopsHref: '/loops?job=job-1' })));
     await dom.act(() => dom.find('[data-testid="player-more"]').click());
     const items = dom.findAll('#player-menu button, #player-menu a').map((b) => b.textContent);
-    assert.ok(items.includes('See all chords') && items.includes('Song info'), `the menu opened: ${items.join(' | ')}`);
+    assert.ok(items.includes('Show all chords') && items.includes('Song info'), `the menu opened: ${items.join(' | ')}`);
     assert.equal(dom.findAll('#player-menu a[href*="/loops"]').length, 0);
     assert.doesNotMatch(dom.find('#player-menu').textContent, /Download loops/);
     await dom.act(() => [...dom.findAll('#player-menu button')].find((b) => b.textContent === 'Song info').click());
@@ -1957,8 +1957,8 @@ test('C4: ⋯ → Capo / transpose steps -6..+6, shows a badge, reaches both cho
     assert.equal(dom.find('[data-testid="transpose-value"]').textContent, 'Capo 2');
     assert.equal(dom.find('[data-testid="capo-indicator"]').textContent, 'Capo 2');
     assert.equal(dom.window.localStorage.getItem('sl.play.transpose.v1.job-1'), '-2');
-    // the "See all chords" sheet gets the same shift
-    await dom.act(() => dom.findAll('button').find((b) => b.textContent === 'See all chords').click());
+    // the "Show all chords" sheet gets the same shift
+    await dom.act(() => dom.findAll('button').find((b) => b.textContent === 'Show all chords').click());
     assert.equal(dom.find('[data-view="chart"]').dataset.transpose, '-2');
     await dom.act(() => dom.find('[data-testid="player-more"]').click());
     // clamp at both ends
@@ -2026,7 +2026,7 @@ test('C4: a song with no chords has no Capo / transpose control and no badge', a
   }
 });
 
-test('#496: a song with no chords has no "See all chords" and no Capo in the ⋯ menu (Simple / Detailed is never in it, D6)', async () => {
+test('#496: a song with no chords has no "Show all chords" and no Capo in the ⋯ menu (Simple / Detailed is never in it, D6)', async () => {
   globalThis.__noChords = true;
   try {
     await withDom(async (dom) => {
@@ -2034,7 +2034,7 @@ test('#496: a song with no chords has no "See all chords" and no Capo in the ⋯
       await dom.mount(React.createElement(Player.PlayerView, viewProps({ onSpeed: noop })));
       await dom.act(() => dom.find('[data-testid="player-more"]').click());
       const items = dom.findAll('#player-menu button').map((b) => b.textContent);
-      assert.ok(!items.includes('See all chords'), items.join(' | '));
+      assert.ok(!items.includes('Show all chords'), items.join(' | '));
       assert.equal(dom.find('[data-testid="chord-mode-simple"]'), null);
       assert.equal(dom.find('[data-testid="chord-mode-detailed"]'), null);
       assert.equal(dom.find('#player-chord-mode'), null);
@@ -2054,7 +2054,7 @@ test('#496: a song with no chords has no "See all chords" and no Capo in the ⋯
     await dom.mount(React.createElement(Player.PlayerView, viewProps({ onSpeed: noop })));
     await dom.act(() => dom.find('[data-testid="player-more"]').click());
     const items = dom.findAll('#player-menu button').map((b) => b.textContent);
-    assert.ok(items.includes('See all chords'), items.join(' | '));
+    assert.ok(items.includes('Show all chords'), items.join(' | '));
     assert.equal(dom.find('[data-testid="chord-mode-simple"]'), null, 'D6: the chord view is in the All chords sheet, not the menu');
     assert.ok(dom.find('[data-testid="transpose-group"]'));
     assert.equal(dom.find('[data-testid="player-more"]').getAttribute('aria-label'), 'More: all chords, speed, capo, count-in, add to set list, song info, send feedback');
@@ -2135,7 +2135,7 @@ test('D6 (audit #2): the ⋯ menu is exactly All chords, Speed, Capo, Count-in, 
     if (id === 'count-in-item') return 'Count-in';
     if (id === 'player-add-to-set') return 'Add to set list';
     if (id === 'menu-send-feedback') return 'Send feedback';
-    if (el.textContent === 'See all chords') return 'All chords';
+    if (el.textContent === 'Show all chords') return 'All chords';
     if (el.textContent === 'Song info') return 'Song info';
     return `?${el.tagName}:${el.textContent}`;
   };
@@ -2203,7 +2203,7 @@ test('D6: chords are Simple by default; All chords sheet → Chords: Simple / De
     setMedia(false);
     const open = async () => {
       await dom.act(() => dom.find('[data-testid="player-more"]').click());
-      await dom.act(() => [...dom.findAll('#player-menu button')].find((b) => b.textContent === 'See all chords').click());
+      await dom.act(() => [...dom.findAll('#player-menu button')].find((b) => b.textContent === 'Show all chords').click());
       assert.ok(dom.find('[data-testid="chart-sheet"] [data-testid="chord-mode-simple"]'), 'the toggle is in the All chords sheet');
     };
     await dom.mount(React.createElement(Player.PlayerView, viewProps()));

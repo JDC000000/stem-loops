@@ -124,6 +124,9 @@ const PRIVACY_DISCLOSURES = [
   'Deleting your account removes your account details and your chord corrections.',
   'Klangio (Klangio GmbH, Germany) estimates the chords. We send them one audio file made from the instrument stems of your song; the vocal and drum stems are never sent.', // the processor list (B-8w)
   'anyone with its link can see the set’s name, its song names, and their chords, keys and sections, with no account, until you turn the link off or delete the set.', // share links: who can see data that exists
+  // Set sharing step 2: what a bandmate's saved copy holds, and when its chords go.
+  'the chords and the web address of each song that came from a link',
+  'A copy stops showing a song’s chords when that song’s audio is deleted from your account, or when you delete your account; the names and web addresses stay in it.',
 ];
 
 test('C-12 /privacy: the switch OFF removes the promise of chord estimation', () => {
@@ -417,6 +420,12 @@ const ALLOW = {
   'src/components/share/SharedChart.tsx': [5, 'the chart of a song that has chords: loading, error and view-toggle labels, test ids'],
   'src/lib/set-share-server.ts': [0, 'comments and code names only'],
   'src/lib/set-share.ts': [3, 'the share DISCLOSURE (what a link shows), "Chords aren’t available", and the API path'],
+  // A copied set (step 2): chords the shared songs already have, no promise to a new song.
+  'src/app/api/set-lists/[id]/items/[item]/chords/route.ts': [2, 'API: the log line and the "could not load these chords" error'],
+  'src/lib/set-share-join.ts': [2, 'the API path, and the "set is full" refusal (its chords can still be read at the link)'],
+  'src/lib/set-share-join-server.ts': [0, 'comments and code names only'],
+  'src/lib/set-lists-server.ts': [0, 'comments only'],
+  'src/lib/set-lists.ts': [0, 'comment only (the `chart` field)'],
   'src/lib/job-access.ts': [3, "the JobAction name 'edit_chords' (type, list and switch case): code, never rendered"],
   'src/lib/admission.ts': [0, 'comments only (Slice 2a: names the play-chords route)'],
   'src/lib/demo-rate.ts': [0, 'comments only (Slice 2a: names the play-chords route)'],
@@ -445,7 +454,7 @@ const ALLOW = {
 const SWITCHED = {
   'src/app/(landing)/page.tsx': 2, // A4: the hero lead and the OG description, both ON branches
   'src/app/loops/page.tsx': 0, // reads the switch and passes it to LoopsView
-  'src/app/(landing)/privacy/page.tsx': 9, // +1: the share-link DISCLOSURE (PRIVACY_DISCLOSURES)
+  'src/app/(landing)/privacy/page.tsx': 11, // +3: the share-link and saved-copy DISCLOSURES (PRIVACY_DISCLOSURES)
   'src/app/(landing)/terms/page.tsx': 4,
   'src/components/landing/faq.tsx': 7, // +1: the pickup answer (#379 item 3), ON branch only; +1: the capo sentence (QW-4), ON branch only
   'src/lib/emails/templates/welcome.ts': 1,

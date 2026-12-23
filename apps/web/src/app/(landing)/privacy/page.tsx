@@ -210,6 +210,14 @@ export default function PrivacyPage() {
               If you share a set list, anyone with its link can see the set’s name, its song names, and their chords, keys and
               sections, with no account, until you turn the link off or delete the set. The link never gives access to the audio.
             </p>
+            <p>
+              Up to six people who sign in can save a copy of a shared set to their own account, and they can share their
+              copy with others. A copy holds the set’s name, the song names, the chords and the web address of each song that
+              came from a link, so that they can make their own audio. Removing a song from your set, turning the link off or
+              deleting the set does not change copies already saved. A copy stops showing a song’s chords when that song’s
+              audio is deleted from your account, or when you delete your account; the names and web addresses stay in it. A
+              copy never gives access to your audio or your uploads.
+            </p>
 
             <h2>Contact</h2>
             <p>

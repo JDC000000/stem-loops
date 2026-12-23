@@ -1,15 +1,22 @@
 // REAL-BROWSER GATE (29C PR-2, #1007): the signed-out sign-up card never covers a control.
 //
 // The card (PlayerScreen, data-testid player-signup) shows when a signed-out visitor pauses
-// after 15 s of play or the demo ends. It is an overlay, so the chord stage keeps its height,
-// and it may cover chords; review R2 of #1007 found it covering the landscape part pills
-// (568x320) and the desktop voice presets (1024-1300 wide). This gate mounts the real
-// PlayerView with the card showing (status 'ended') at phone portrait, landscape phone and
-// desktop sizes and asserts, at every size:
+// after 15 s of play or the demo ends. On a computer and on a phone at least 640px tall it is a
+// slim bar in the flow under the header (UI audit 12-23, 29C); on a shorter phone and a phone on
+// its side it is an overlay, so the chord stage keeps its height, and it may cover chords. Review
+// R2 of #1007 found the overlay covering the landscape part pills (568x320) and the desktop voice
+// presets (1024-1300 wide); review R1 of #1109 found the in-flow bar pushing Play off a small
+// phone's first screen. This gate mounts the real PlayerView with the card showing (status
+// 'ended') at phone portrait, landscape phone and desktop sizes and asserts, at every size:
 //   * the card is inside the viewport and below the header (no overlap with it);
 //   * it intersects no visible control outside itself and outside the chord stage (part pills,
 //     section strip, seek line, transport, presets, mixer, header buttons);
-//   * its "Start free" and close buttons are >= 44x44.
+//   * its "Start free" and close buttons are >= 44x44;
+// and on the small phones (320x568, 360x560, 390x844, 568x320): neither the page nor the player
+// scrolls, and Play is whole on the first screen. Review R2 of #1109: the same on phones 640 to
+// 759px tall opened from a set list ("Next song" row) and/or with a missing-part notice, which
+// keep the overlay (the in-flow bar starts at 760px: 360x759 overlay, 390x760 in the flow); and on
+// laptop windows the bar costs the mixer column no height (every Mute and Solo hit-tests to itself).
 // It FAILS (does not skip) when Chromium, the page or the card is missing.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -31,7 +38,12 @@ const FIX = JSON.parse(readFileSync(join(WEB, 'test/fixtures/demo-chords', `${SL
 const ARTIST = 'The Royal Sundowners';
 const TITLE = 'Lucky Ticket';
 const STEMS = ['drums', 'bass', 'guitar', 'keys', 'vocals', 'other'];
-const SIZES = ['320x568', '390x844', '568x320', '640x360', '667x375', '740x360', '844x390', '932x430', '1024x768', '1100x800', '1280x800', '1440x900'];
+const SIZES = ['320x568', '360x560', '390x844', '568x320', '640x360', '667x375', '740x360', '844x390', '932x430', '1024x768', '1100x450', '1100x800', '1280x480', '1280x800', '1440x900'];
+const SMALL = ['320x568', '360x560', '390x844', '568x320'];
+// [viewport, from a set list, a missing part] (review R2 of #1109).
+const TALLER = [['360x640', true, false], ['360x640', false, true], ['375x667', true, false], ['375x667', true, true], ['390x664', true, true], ['393x659', true, false], ['320x640', true, false], ['320x750', true, true], ['360x759', true, true]];
+// Laptop windows with the bar: [viewport, from a set list]. (1024x625 and 1366x625 in a set already cover Solo on main, without the bar.)
+const LAPTOP = [['1024x625', false], ['1366x625', false], ['1366x657', false], ['1280x720', true], ['1366x768', true], ['1199x719', true], ['1280x800', false]];
 
 async function bundle() {
   const res = await esbuild.build({
@@ -103,16 +115,23 @@ async function measure(browser, built, vp, c) {
     if (u.pathname === '/out.js') return route.fulfill({ contentType: 'text/javascript', body: built.js });
     if (u.pathname === '/out.css') return route.fulfill({ contentType: 'text/css', body: built.css });
     if (u.pathname === `/api/jobs/gate-${SLUG}/play-chords`) return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ signed_url: '/signed.json', expires_in_sec: 60 }) });
+    if (u.pathname === '/api/set-lists/demo') {
+      const item = (job_id, i) => ({ item_id: `i${i}`, position: i, source: 'demo', title: `Song ${i}`, state: 'ready', job_id });
+      return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ list: { id: 'demo', name: 'Friday gig', is_demo: true, items: [item(`gate-${SLUG}`, 0), item('next-job', 1)] } }) });
+    }
     if (u.pathname === '/signed.json') return route.fulfill({ contentType: 'application/json', body: JSON.stringify(payload) });
     return route.fulfill({ status: 404, body: '' });
   });
   try {
-    await page.goto('http://gate.test/');
+    await page.goto(`http://gate.test/${c.set ? '?set=demo' : ''}`);
     await page.waitForFunction(() => typeof window.__mount === 'function', null, { timeout: 30000 });
-    await page.evaluate((o) => window.__mount(o), { slug: SLUG, vp, rows, snap, signUpHref: '/login', meta: { title: c.title, artist: c.artist, bpm: 102, key: 'A major' } });
+    const sn = c.missing ? { ...snap, degraded: { missing: ['keys'] }, stems: snap.stems.map((s) => (s.name === 'keys' ? { ...s, availability: 'unavailable' } : s)) } : snap;
+    await page.evaluate((o) => window.__mount(o), { slug: SLUG, vp, rows, snap: sn, signUpHref: '/login', meta: { title: c.title, artist: c.artist, bpm: 102, key: 'A major' } });
     await page.waitForSelector('[data-testid="player-signup"]', { timeout: 30000 });
+    if (c.set) await page.waitForSelector('[data-testid="set-next-row"]', { timeout: 30000 });
+    if (c.missing) await page.waitForSelector('[data-testid="player-notice"]', { timeout: 30000 });
     await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
-    if (process.env.SIGNUP_SHOTS) await page.screenshot({ path: `${process.env.SIGNUP_SHOTS}/signup-${vp}.png` });
+    if (process.env.SIGNUP_SHOTS) await page.screenshot({ path: `${process.env.SIGNUP_SHOTS}/signup-${vp}${c.set ? '-set' : ''}${c.missing ? '-missing' : ''}.png` });
     const m = await page.evaluate(() => {
       const card = document.querySelector('[data-testid="player-signup"]');
       const c = card.getBoundingClientRect();
@@ -130,7 +149,24 @@ async function measure(browser, built, vp, c) {
           hits.push(`${e.getAttribute('data-testid') || e.getAttribute('aria-label') || e.textContent.trim().slice(0, 20)} [${[r.left, r.top, r.right, r.bottom].map(Math.round)}]`);
       }
       const own = [card.querySelector('[data-testid="player-signup-action"]'), card.querySelector('[data-testid="player-signup-close"]')].map((e) => e.getBoundingClientRect());
-      return { card: { l: c.left, t: c.top, r: c.right, b: c.bottom }, headBottom: head.bottom, vw: innerWidth, vh: innerHeight, hits, own: own.map((r) => [r.width, r.height]) };
+      const player = document.querySelector('[data-testid="player"]');
+      const p = document.querySelector('[data-testid="transport-play"]').getBoundingClientRect();
+      // Every mixer Mute and Solo (computer): on screen and not under another box.
+      const mix = [];
+      for (const e of document.querySelectorAll('aside [aria-label^="Mute "], aside [aria-label^="Solo "]')) {
+        const r = e.getBoundingClientRect();
+        const x = (r.left + r.right) / 2;
+        const top = document.elementFromPoint(x, r.top + 3);
+        const bottom = document.elementFromPoint(x, r.bottom - 3);
+        if (!(r.top >= 0 && r.bottom <= innerHeight && top && e.contains(top) && bottom && e.contains(bottom))) mix.push(`${e.getAttribute('aria-label')} [${[r.left, r.top, r.right, r.bottom].map(Math.round)}]`);
+      }
+      const mixCount = document.querySelectorAll('aside [aria-label^="Mute "], aside [aria-label^="Solo "]').length;
+      return {
+        mix, mixCount,
+        card: { l: c.left, t: c.top, r: c.right, b: c.bottom }, headBottom: head.bottom, vw: innerWidth, vh: innerHeight, hits, own: own.map((r) => [r.width, r.height]),
+        scroll: [document.scrollingElement.scrollHeight - innerHeight, player.scrollHeight - player.clientHeight],
+        play: [p.left, p.top, p.right, p.bottom],
+      };
     });
     assert.deepEqual(errors, [], `page errors: ${errors.join('; ')}`);
     return m;
@@ -148,6 +184,38 @@ for (const vp of SIZES) {
     assert.ok(m.card.t >= m.headBottom - 0.5, `${vp}: card top ${m.card.t} overlaps the header (bottom ${m.headBottom})`);
     assert.deepEqual(m.hits, [], `${vp}: the card covers ${m.hits.join(', ')}`);
     for (const [w, h] of m.own) assert.ok(w >= 43.99 && h >= 43.99, `${vp}: a card button is ${w}x${h}`);
+  });
+}
+
+for (const [vp, set, missing] of TALLER) {
+  test(`${vp}${set ? ', from a set list' : ''}${missing ? ', a part missing' : ''}: with the sign-up card showing, nothing scrolls and Play is whole on the first screen`, async () => {
+    const m = await measure(browser, built, vp, { semis: 0, title: TITLE, artist: ARTIST, set, missing });
+    if (LOG) console.log(JSON.stringify({ vp, set, missing, scroll: m.scroll, play: m.play, card: m.card }));
+    assert.ok(m.scroll[0] <= 0 && m.scroll[1] <= 0, `${vp}: scrolls (page ${m.scroll[0]}px, player ${m.scroll[1]}px)`);
+    const [l, t, r, b] = m.play;
+    assert.ok(l >= -0.5 && t >= -0.5 && r <= m.vw + 0.5 && b <= m.vh + 0.5, `${vp}: Play is not whole on screen [${m.play.map(Math.round)}]`);
+    assert.deepEqual(m.hits, [], `${vp}: the card covers ${m.hits.join(', ')}`);
+  });
+}
+
+for (const [vp, set] of LAPTOP) {
+  test(`${vp}${set ? ', from a set list' : ''}: with the sign-up bar showing, every Mute and Solo is on screen, uncovered`, async () => {
+    const m = await measure(browser, built, vp, { semis: 0, title: TITLE, artist: ARTIST, set });
+    if (LOG) console.log(JSON.stringify({ vp, set, mix: m.mix, card: m.card, scroll: m.scroll }));
+    assert.equal(m.mixCount, STEMS.length * 2, `${vp}: ${m.mixCount} Mute/Solo buttons`);
+    assert.deepEqual(m.mix, [], `${vp}: not reachable without a scroll: ${m.mix.join(', ')}`);
+    assert.ok(m.scroll[0] <= 0, `${vp}: the page scrolls ${m.scroll[0]}px`);
+    assert.deepEqual(m.hits, [], `${vp}: the card covers ${m.hits.join(', ')}`);
+  });
+}
+
+for (const vp of SMALL) {
+  test(`${vp}: with the sign-up card showing, nothing scrolls and Play is whole on the first screen`, async () => {
+    const m = await measure(browser, built, vp, { semis: 0, title: TITLE, artist: ARTIST });
+    if (LOG) console.log(JSON.stringify({ vp, scroll: m.scroll, play: m.play }));
+    assert.ok(m.scroll[0] <= 0 && m.scroll[1] <= 0, `${vp}: scrolls (page ${m.scroll[0]}px, player ${m.scroll[1]}px)`);
+    const [l, t, r, b] = m.play;
+    assert.ok(l >= -0.5 && t >= -0.5 && r <= m.vw + 0.5 && b <= m.vh + 0.5, `${vp}: Play is not whole on screen [${m.play.map(Math.round)}]`);
   });
 }
 

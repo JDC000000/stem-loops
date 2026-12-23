@@ -122,3 +122,9 @@ test('#711: the two heading rules are top-level and nothing else in the sheet ta
     for (const s of r.selectors) assert.match(s, /:focus-visible$/, `outline rule not on :focus-visible: ${s}`);
   }
 });
+
+test('a long song name with no spaces breaks inside its box', () => {
+  const d = decls(bodyOf('.lp-song-id', { exact: true }));
+  assert.equal(d['overflow-wrap'], 'anywhere');
+  assert.equal(d['min-width'], '0');
+});

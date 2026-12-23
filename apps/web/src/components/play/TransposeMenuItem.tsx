@@ -2,6 +2,9 @@
 // -6..+6 semitones: below 0 it reads "Capo N" (shapes drop by N), above 0 "+N".
 // Display only (lib/play/transpose.ts); the pills use the brand's pill radius
 // and 44px targets, and no accent fill (selected is #222 + 2px #fff only).
+// The focus never leaves the menu (Escape is heard there): a button at its limit is
+// aria-disabled, not disabled, and Reset hands the focus to the group before it goes.
+import { useRef } from 'react';
 import styles from './Player.module.css';
 import { MAX_TRANSPOSE, MIN_TRANSPOSE, transposeSummary } from '@/lib/play/transpose';
 
@@ -12,8 +15,11 @@ import { MAX_TRANSPOSE, MIN_TRANSPOSE, transposeSummary } from '@/lib/play/trans
 const RESET_NAME = 'Reset to original chords';
 
 export function TransposeMenuItem({ value, onChange }: { value: number; onChange: (n: number) => void }) {
+  const group = useRef<HTMLDivElement | null>(null);
+  const atMin = value <= MIN_TRANSPOSE;
+  const atMax = value >= MAX_TRANSPOSE;
   return (
-    <div className={styles.menuGroup} role="group" aria-labelledby="player-transpose" data-testid="transpose-group">
+    <div ref={group} tabIndex={-1} className={styles.menuGroup} role="group" aria-labelledby="player-transpose" data-testid="transpose-group">
       <span id="player-transpose" className={styles.menuLabel}>
         Capo / transpose
       </span>
@@ -22,8 +28,8 @@ export function TransposeMenuItem({ value, onChange }: { value: number; onChange
           type="button"
           className={styles.segment}
           aria-label="Lower by one semitone"
-          disabled={value <= MIN_TRANSPOSE}
-          onClick={() => onChange(value - 1)}
+          aria-disabled={atMin || undefined}
+          onClick={() => (atMin ? undefined : onChange(value - 1))}
           data-testid="transpose-down"
         >
           {'−'}
@@ -42,8 +48,8 @@ export function TransposeMenuItem({ value, onChange }: { value: number; onChange
           type="button"
           className={styles.segment}
           aria-label="Raise by one semitone"
-          disabled={value >= MAX_TRANSPOSE}
-          onClick={() => onChange(value + 1)}
+          aria-disabled={atMax || undefined}
+          onClick={() => (atMax ? undefined : onChange(value + 1))}
           data-testid="transpose-up"
         >
           +
@@ -53,7 +59,10 @@ export function TransposeMenuItem({ value, onChange }: { value: number; onChange
         <button
           type="button"
           className={styles.segment}
-          onClick={() => onChange(0)}
+          onClick={() => {
+            group.current?.focus();
+            onChange(0);
+          }}
           data-testid="transpose-reset"
           aria-label={RESET_NAME}
         >

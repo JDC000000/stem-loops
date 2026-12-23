@@ -81,6 +81,8 @@ import {
   type SetListItem,
 } from '@/lib/set-lists';
 import { ShareSet } from './ShareSet';
+import { BandmateSet } from '@/components/set-share/BandmateSet';
+import { readPart } from '@/lib/play/presets';
 import styles from './SetLists.module.css';
 
 type State =
@@ -171,6 +173,8 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
   const isDemo = id === DEMO_SET_ID;
   const api = isDemo ? '/api/set-lists/demo' : `/api/set-lists/${encodeURIComponent(id)}`;
   const [state, setState] = useState<State>({ kind: 'loading' });
+  // A bandmate's copy opens on its own view (29C S5); "Edit this set" shows the usual controls.
+  const [editCopy, setEditCopy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [confirm, setConfirm] = useState(false);
   const [rename, setRename] = useState(false);
@@ -684,6 +688,9 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
       </main>
     );
   }
+
+  // A set joined from a bandmate's share link (29C S5): its own view, refreshed by the same load.
+  if (list.from_share === true && !editCopy) return <BandmateSet list={list} part={readPart()} onEdit={() => setEditCopy(true)} />;
 
   return (
     <main className={styles.page} data-testid="set-view" data-state="ok" data-demo={list.is_demo ? 'true' : 'false'}>

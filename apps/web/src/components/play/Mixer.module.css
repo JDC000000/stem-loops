@@ -785,5 +785,4 @@
 
 /* Text drawn larger than asked (lib/play/text-scale.ts sets data-large-text and --text-scale): boxes
    grow with their words instead of cutting them, and what no longer fits one screen scrolls. */
-:global([data-large-text]) .rail { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 :global([data-large-text]) .rowName { width: calc(54px * var(--text-scale)); }

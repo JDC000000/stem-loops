@@ -4,7 +4,8 @@
 //
 // WHAT IT CHECKS at 390x844, 360x800 and 1024x768, with the player itself, the menu, the chord
 // shape sheet and (phones) the Mix sheet open:
-//   * no word is cut by its box (a scroll area may hold more than it shows);
+//   * no word is cut by its box (a scroll area may hold more than it shows; the song title is one
+//     line with an ellipsis at every size, and Song info has it whole);
 //   * no two words lie over each other;
 //   * every control can be scrolled to and tapped; Play is on the first screen;
 //   * nothing sticks out sideways.
@@ -109,7 +110,7 @@ const faults = (scope) => {
   for (let n = walker.nextNode(); n; n = walker.nextNode()) {
     const word = n.data.trim();
     const el = n.parentElement;
-    if (!word || !el.checkVisibility({ visibilityProperty: true })) continue;
+    if (!word || el.tagName === 'H1' || !el.checkVisibility({ visibilityProperty: true })) continue;
     const range = document.createRange();
     range.selectNodeContents(n);
     const r = range.getBoundingClientRect();

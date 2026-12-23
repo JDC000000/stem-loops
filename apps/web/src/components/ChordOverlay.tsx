@@ -2150,12 +2150,12 @@ const PhoneChords: FC<PhoneChordsProps> = ({ runs, model, positionSec, activeIdx
             data-fit={fit.how}
             data-placeholder={nowRun ? undefined : 'true'}
             aria-hidden={nowRun ? true : undefined}
-            style={{ fontSize: fit.px / textScale, fontWeight: 700, lineHeight: 1.05, letterSpacing: '-0.02em', color: nowRun ? CHORD_NOW : NOW_PLACEHOLDER, whiteSpace: 'nowrap' }}
+            style={{ fontSize: fit.px, fontWeight: 700, lineHeight: 1.05, letterSpacing: '-0.02em', color: nowRun ? CHORD_NOW : NOW_PLACEHOLDER, whiteSpace: 'nowrap' }}
           >
             {fit.lines.map((l, i) => {
               const sp = fit.raised ? splitRaised(l) : null;
               return (
-                <span key={i} style={{ display: 'block' }}>
+                <span key={i} style={{ display: 'block', fontSize: textScale > 1 ? `${1 / textScale}em` : undefined }}>
                   {sp ? (
                     <>
                       {sp[0]}

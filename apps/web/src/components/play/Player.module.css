@@ -888,25 +888,18 @@
    grow with their words instead of cutting them, and what no longer fits one screen scrolls. */
 .root[data-large-text] .head { height: auto; padding-top: 4px; padding-bottom: 4px; }
 /* The two largest lines stop at 32px and 28px, so the header leaves room for the song. */
-.root[data-large-text] .title {
-  font-size: min(22px, calc(32px / var(--text-scale)));
-  white-space: normal;
-  overflow-wrap: anywhere;
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
-}
+.root[data-large-text] .title { font-size: min(22px, calc(32px / var(--text-scale))); }
 .root[data-large-text] .titles { flex-direction: column; align-items: stretch; gap: 0; }
-.root[data-large-text] .sub { flex-wrap: wrap; }
 .root[data-large-text] .artist { flex-shrink: 1; white-space: normal; }
 .root[data-large-text] .facts { flex-shrink: 1; font-size: min(20px, calc(28px / var(--text-scale))); line-height: 1.2; white-space: normal; }
 .root[data-large-text] .chords { min-height: calc(200px + 60px * (var(--text-scale) - 1)); }
 .root[data-large-text] .menu { width: auto; max-width: calc(100vw - 16px); max-height: calc(100svh - 136px); }
 .root[data-large-text] .menuGroup { flex-direction: column; align-items: stretch; flex-wrap: nowrap; }
 .root[data-large-text] .menuGroup > * { flex: none; }
-.root[data-large-text] .chartMode { flex-wrap: wrap; }
-.root[data-large-text] .chartMode > .segmented { flex: 1 1 100%; }
+.root[data-large-text] .chartMode { flex-direction: column; align-items: stretch; }
+.root[data-large-text] .chartMode > .segmented { flex: none; }
 .root[data-large-text] .asideMixer { flex: 1 0 auto; }
+.root[data-large-text] .asideMixer div:has(> [role='group'][data-stem]) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 /* The screen scrolls now, so Play stays on it. */
 @media (min-height: 500px) {
   .root[data-large-text] .main > [data-testid='transport'] {

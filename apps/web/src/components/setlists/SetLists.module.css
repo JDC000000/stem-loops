@@ -255,6 +255,14 @@
   white-space: nowrap;
 }
 
+/* In the player with text drawn larger than asked (lib/play/text-scale.ts): wrap, never cut. */
+:global([data-large-text]) .nextRow { flex-wrap: wrap; }
+:global([data-large-text]) .nextText { flex-basis: 40%; white-space: normal; overflow-wrap: anywhere; }
+/* On a wide screen the button stands beside the text: the chord shape sheet opens at the right. */
+@media (min-width: 1024px) {
+  :global([data-large-text]) .nextText { flex: 0 1 auto; max-width: 320px; }
+}
+
 /* The player's one-line result after an add ("Added to JAMS."). Above the transport. */
 .toast {
   position: fixed;
@@ -417,12 +425,4 @@
    whole song reads down the page. Wider, it is one strip to scroll sideways. */
 .sharePage {
   max-width: 580px;
-}
-
-/* In the player with text drawn larger than asked (lib/play/text-scale.ts): wrap, never cut. */
-:global([data-large-text]) .nextRow { flex-wrap: wrap; }
-:global([data-large-text]) .nextText { flex-basis: 40%; white-space: normal; overflow-wrap: anywhere; }
-/* On a wide screen the button stands beside the text: the chord shape sheet opens at the right. */
-@media (min-width: 1024px) {
-  :global([data-large-text]) .nextText { flex: 0 1 auto; max-width: 320px; }
 }

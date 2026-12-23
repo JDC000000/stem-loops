@@ -19,9 +19,10 @@ export type SharedSong = { item_id: string; title: string; available: boolean };
 export type SharedSet = { name: string; songs: SharedSong[]; full: boolean };
 /**
  * What the person looking may know about THEMSELVES in a shared set. `mine`: their own set (own)
- * or the copy they made earlier. `seat`: they joined before, so a full set still lets them in.
+ * or the copy they made earlier. `missing`: how many songs of the shared set that copy does not
+ * have (absent when none). `seat`: they joined before, so a full set still lets them in.
  */
-export type SharedViewer = { mine: { id: string; own: boolean } | null; seat: boolean };
+export type SharedViewer = { mine: { id: string; own: boolean; missing?: number } | null; seat: boolean };
 
 export const sharePath = (token: string): string => `/s/${token}`;
 export const sharedSongPath = (token: string, itemId: string): string => `/s/${token}/${itemId}`;

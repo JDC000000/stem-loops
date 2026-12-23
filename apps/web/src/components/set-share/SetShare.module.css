@@ -29,6 +29,8 @@
 @media (max-width: 20em), (max-height: 20em) { .bar { position: static; } }
 /* On the set page, a link that takes focus scrolls clear of the bar. */
 :global(html):has(.bar:not(.flat)) { scroll-padding-bottom: 140px; }
+/* With the line about songs the copy lacks, the bar is taller. */
+:global(html):has(.bar:not(.flat) > .missing) { scroll-padding-bottom: 200px; }
 .primary {
   display: flex;
   align-items: center;

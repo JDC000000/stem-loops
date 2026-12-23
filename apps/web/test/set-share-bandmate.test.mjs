@@ -101,6 +101,19 @@ test('signed out on a full set: "Already joined? Sign in" leaves the mark, so th
 });
 
 // ── pure ──────────────────────────────────────────────────────────────────────
+test('someone with a copy is told how many songs it does not have; a copy with all of them says nothing', async () => {
+  for (const [missing, want] of [[undefined, null], [1, /^This set has 1 song your copy does not have\./], [2, /^This set has 2 songs your copy does not have\. Songs added to this set do not go into your copy\.$/]]) {
+    await withDom(async (dom) => {
+      await dom.mount(React.createElement(JoinSet, { token: TOKEN, setName: 'x', songCount: 3, signedIn: true, mine: { id: MINE, own: false, missing } }));
+      const said = q(dom, 'copy-missing');
+      if (want) assert.match(said.textContent, want);
+      else assert.equal(said, null);
+      assert.equal(q(dom, 'open-copy').getAttribute('href'), `/sets/${MINE}`);
+      await dom.unmountAll();
+    });
+  }
+});
+
 test('S5 status: ready plays, getting ready says minutes, a copied chart says chords now, else nothing', () => {
   assert.deepEqual(FIXTURE.items.map((s) => ui.songStatus(s)), [
     { kind: 'getting-ready', chip: 'Ready in 2 min' },

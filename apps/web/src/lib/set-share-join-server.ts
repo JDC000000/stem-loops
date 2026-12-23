@@ -63,13 +63,35 @@ const membershipSql = (listId: string, userId: string): string =>
     LIMIT 1`;
 
 /**
+ * How many songs of the shared set a copy does not have. Copied items keep no pointer to the item
+ * they came from, so a song is matched by what the copy kept: a link by its address, a demo or an
+ * upload by its job, and an upload whose job is gone by its title. In doubt a song counts as there:
+ * too few is better than telling someone they lack a song they have. Arguments are SQL, never input.
+ */
+const missingSql = (listId: string, copyId: string): string => {
+  const title = (song: string, job: string) => `lower(COALESCE(NULLIF(btrim(${song}.title), ''), btrim(${job}.title), ''))`;
+  return `SELECT count(*)::int
+     FROM public.set_list_songs theirs
+     LEFT JOIN jobs tj ON tj.id = theirs.job_id
+    WHERE theirs.set_list_id = ${listId}
+      AND NOT EXISTS (
+        SELECT 1 FROM public.set_list_songs c
+          LEFT JOIN jobs cj ON cj.id = c.job_id
+         WHERE c.set_list_id = ${copyId}
+           AND (c.youtube_url = theirs.youtube_url
+                OR theirs.job_id IN (c.job_id, c.shared_job_id)
+                OR (theirs.source = 'upload' AND ${title('c', 'cj')} = ${title('theirs', 'tj')})))`;
+};
+
+/**
  * What a shared page may tell the SIGNED-IN person looking about themselves: this is their set, or
  * they have a copy, or neither. `userId` is getUser()'s. One read; nothing about anyone else.
  */
 export async function getSharedViewer(userId: string, token: unknown): Promise<SharedViewer> {
   if (!isShareToken(token)) return { mine: null, seat: false };
-  const r = await db.query<{ own_id: string | null; seat: boolean; copy_id: string | null }>(
-    `SELECT CASE WHEN src.user_id = $2::uuid THEN src.id::text END AS own_id, me.id IS NOT NULL AS seat, me.copy_id
+  const r = await db.query<{ own_id: string | null; seat: boolean; copy_id: string | null; missing: number | null }>(
+    `SELECT CASE WHEN src.user_id = $2::uuid THEN src.id::text END AS own_id, me.id IS NOT NULL AS seat, me.copy_id,
+            CASE WHEN me.copy_id IS NOT NULL THEN (${missingSql('src.id', 'me.copy_id::uuid')}) END AS missing
        FROM public.set_list_shares link
        JOIN public.set_lists src ON src.id = link.set_list_id
        LEFT JOIN LATERAL (${membershipSql('src.id', '$2::uuid')}) me ON true
@@ -78,7 +100,8 @@ export async function getSharedViewer(userId: string, token: unknown): Promise<S
   );
   const hit = r.rows[0];
   if (hit?.own_id) return { mine: { id: hit.own_id, own: true }, seat: false };
-  return { mine: hit?.copy_id ? { id: hit.copy_id, own: false } : null, seat: hit?.seat ?? false };
+  const missing = Number(hit?.missing ?? 0);
+  return { mine: hit?.copy_id ? { id: hit.copy_id, own: false, ...(missing > 0 ? { missing } : {}) } : null, seat: hit?.seat ?? false };
 }
 
 /** "JAMS", then "JAMS (2)", "JAMS (3)"...; the name gives way so the whole fits the 60 characters. */

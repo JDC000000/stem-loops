@@ -45,6 +45,8 @@ export interface BandmateSetProps {
   /** The remembered part (readPart), for "You play bass". */
   readonly part: Part | null;
   readonly go?: (href: string) => void;
+  /** Go on without leaving this address in the history (a playable song opened by address). */
+  readonly swap?: (href: string) => void;
   /** Rename, reorder, remove or delete: SetListView's usual controls for this copy. */
   readonly onEdit?: () => void;
   /** Back from editing the copy: the set's name takes focus (not <body>). */
@@ -52,6 +54,7 @@ export interface BandmateSetProps {
 }
 
 const navigate = (href: string) => window.location.assign(href);
+const replacePage = (href: string) => window.location.replace(href);
 
 /** Why a song with no audio can't get any here, or null when Play along can make it. */
 function cannotPlay(song: SetSong): string | null {
@@ -61,7 +64,7 @@ function cannotPlay(song: SetSong): string | null {
   return null;
 }
 
-export function BandmateSet({ list, part, go = navigate, onEdit, focusTitle = false }: BandmateSetProps) {
+export function BandmateSet({ list, part, go = navigate, swap = replacePage, onEdit, focusTitle = false }: BandmateSetProps) {
   // The open song by id: looked up in the list on every render, so the parent's reloads show
   // here too (a song that became ready plays; one that left the set goes back to the list).
   const [openId, setOpenId] = useState<string | null>(() => readSongParam(globalThis.location?.search));
@@ -103,6 +106,16 @@ export function BandmateSet({ list, part, go = navigate, onEdit, focusTitle = fa
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- settle and close only touch refs, setters and the address
   }, [openId, song]);
+  // An address that names a song with audio (kept from when it had only chords) opens the player, as
+  // a tap on its row does. The address is replaced, so Back does not land here and go forward again.
+  // Only on arrival: a song that gets its audio while its chords are being read stays put.
+  const arrived = useRef(false);
+  useEffect(() => {
+    if (arrived.current) return;
+    arrived.current = true;
+    if (byAddress && song?.job_id) swap(playHref(song.job_id, list.id));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, for the address the page came with
+  }, []);
   // Back from the player (bfcache): the button is live again.
   useEffect(() => {
     const onShow = (e: PageTransitionEvent) => {
@@ -190,10 +203,11 @@ export function BandmateSet({ list, part, go = navigate, onEdit, focusTitle = fa
         <button type="button" className={`${setStyles.textLink} ${styles.linkBtn}`} onClick={back} data-testid="bandmate-back">
           {CHART_BACK}
         </button>
-        <SetNextRow list={list} at={list.items.indexOf(song)} />
         <h1 className={`${setStyles.title} ${styles.focusHead}`} ref={heading} tabIndex={-1}>
           {song.title}
         </h1>
+        {/* After the heading, which takes focus: a screen reader going on from there reads this row too. */}
+        <SetNextRow list={list} at={list.items.indexOf(song)} />
         {st.kind === 'chords' ? (
           <SharedChart token="" itemId={song.item_id} api={itemChordsApi(list.id, song.item_id)} goneText={CHART_GONE} />
         ) : playable || song.source === 'demo' ? null : (

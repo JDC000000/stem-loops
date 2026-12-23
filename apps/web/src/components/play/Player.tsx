@@ -505,8 +505,8 @@ export default function Player({
   const engineRef = useRef<PlayEngine | null>(null);
   /** The phone output route; null on the desktop path. */
   const outputRef = useRef<BackgroundOutput | null>(null);
-  // PlayerScreen's first-start rule, for a Play that does not come from its own buttons.
-  const beforePlayRef = useRef<(() => void) | null>(null);
+  // PlayerScreen's rules for a Play or Pause that does not come from its own buttons.
+  const lockScreenRef = useRef<LockScreenRules | null>(null);
   const titleRef = useRef(title);
   titleRef.current = title;
   // Phase C C1: false where this browser has no AudioWorklet (or it failed).
@@ -564,12 +564,13 @@ export default function Player({
         artist: MEDIA_ARTIST,
         artworkUrl: MEDIA_ARTWORK_URL,
         onPlay: () => {
-          beforePlayRef.current?.();
+          if (lockScreenRef.current?.beforePlay() === false) return;
           setPlaybackAudioSession(globalThis.navigator);
           outputRef.current?.play();
           engineRef.current?.play();
         },
         onPause: () => {
+          lockScreenRef.current?.beforePause();
           engineRef.current?.pause();
           outputRef.current?.pause();
         },
@@ -845,7 +846,7 @@ export default function Player({
       lightAudio={lightAudio}
       chordLatencySec={chordLatencySec}
       onPlay={onPlay}
-      beforePlayRef={beforePlayRef}
+      lockScreenRef={lockScreenRef}
       onPause={onPause}
       onPrime={onPrime}
       onUnprime={onUnprime}
@@ -870,6 +871,14 @@ export default function Player({
   );
 }
 
+/** What a Play or Pause from the lock screen or headphones runs before it reaches the engine. */
+export interface LockScreenRules {
+  /** The first start's mute. False = a count-in is running and will start the song itself: do nothing. */
+  beforePlay(): boolean;
+  /** Cancels a running count-in, like the on-screen button. */
+  beforePause(): void;
+}
+
 export interface PlayerViewProps {
   readonly jobId: string;
   readonly phase: Phase;
@@ -884,8 +893,8 @@ export interface PlayerViewProps {
   /** Phone route only: how far to hold the chord playhead behind the engine clock while playing. */
   readonly chordLatencySec?: number;
   readonly onPlay: () => void;
-  /** PlayerScreen puts here what a Play from the lock screen or headphones runs first (the first start's mute). */
-  readonly beforePlayRef?: { current: (() => void) | null };
+  /** PlayerScreen puts here what a Play or Pause from the lock screen or headphones runs first. */
+  readonly lockScreenRef?: { current: LockScreenRules | null };
   readonly onPause: () => void;
   /**
    * Count-in: do everything that needs the user's tap (audio session, `<audio>`

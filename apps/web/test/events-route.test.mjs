@@ -106,14 +106,14 @@ test('a valid batch: 204, an EMPTY body (no echo), private no-store, one INSERT 
   assert.deepEqual(q.params.slice(2), [['play_start', 'play_minutes', 'loop_set'], ['no', 'no', null]]);
 });
 
-test('every one of the 7 events, with each listed value, is accepted', async () => {
+test('every one of the 8 events, with each listed value, is accepted', async () => {
   for (const [name, values] of Object.entries(AL.PRACTICE_EVENT_PROPS)) {
     for (const prop of values ?? [null]) {
       const r = await post(batch(ev(name, prop)), { ip: `198.51.100.${(name.length * 7 + String(prop).length) % 250}` });
       assert.equal(r.status, 204, `${name} ${prop}`);
     }
   }
-  assert.equal(ev0().queries.length, 2 + 2 + 1 + 3 + 6 + 2 + 1);
+  assert.equal(ev0().queries.length, 2 + 2 + 12 + 1 + 3 + 6 + 2 + 1);
 });
 
 test('exactly 20 events is one batch; 21 is refused', async () => {
@@ -444,13 +444,14 @@ test('EVERY answer is private, no-store with an empty body: 400, 403, 413, 429, 
 
 // ─── the closed list ────────────────────────────────────────────────────────
 
-test('the closed list: exactly the 7 events; each prop one short fixed word that cannot carry an id or a URL', () => {
-  assert.deepEqual(AL.PRACTICE_EVENT_NAMES, ['play_start', 'play_minutes', 'loop_set', 'speed_change', 'part_mute', 'chords_view', 'set_list_add']);
+test('the closed list: exactly the 8 events; each prop one short fixed word that cannot carry an id or a URL', () => {
+  assert.deepEqual(AL.PRACTICE_EVENT_NAMES, ['play_start', 'play_minutes', 'play_reach', 'loop_set', 'speed_change', 'part_mute', 'chords_view', 'set_list_add']);
   assert.deepEqual(AL.PRACTICE_EVENT_PROPS.part_mute, [...PLAYABLE_STEMS]);
   assert.deepEqual(AL.PRACTICE_EVENT_PROPS.speed_change, ['100', '90', '75']);
   assert.deepEqual(AL.PRACTICE_EVENT_PROPS.chords_view, ['simple', 'detailed']);
   assert.deepEqual(AL.PRACTICE_EVENT_PROPS.play_start, ['yes', 'no']);
   assert.deepEqual(AL.PRACTICE_EVENT_PROPS.play_minutes, ['yes', 'no']);
+  assert.deepEqual(AL.PRACTICE_EVENT_PROPS.play_reach, ['demo', 'own'].flatMap((k) => [1, 10, 20, 30, 45, 60].map((n) => `${k}${n}`)));
   assert.equal(AL.PRACTICE_EVENT_PROPS.loop_set, null);
   assert.equal(AL.PRACTICE_EVENT_PROPS.set_list_add, null);
   assert.equal(AL.MAX_PROP_LEN, 16);
@@ -475,9 +476,10 @@ test('a prop longer than 16 is refused even if a future list allowed it', () => 
   }
 });
 
-test('the database repeats the list: migration 046 CHECKs exactly these 7 names and prop length 16', () => {
+test('the database repeats the list: migration 054 CHECKs exactly these 8 names, 046 the prop length 16', () => {
   const sql = readFileSync(join(REPO, 'apps/worker/migrations/046_v3_practice_events.sql'), 'utf8');
-  const names = sql.match(/CHECK \(name IN \(([^)]*)\)\)/)[1].match(/'([a-z_]+)'/g).map((s) => s.slice(1, -1));
+  const wide = readFileSync(join(REPO, 'apps/worker/migrations/054_v3_practice_events_play_reach.sql'), 'utf8');
+  const names = wide.match(/CHECK \(name IN \(([^)]*)\)\)/)[1].match(/'([a-z_]+)'/g).map((s) => s.slice(1, -1));
   assert.deepEqual(names, AL.PRACTICE_EVENT_NAMES);
   assert.match(sql, /CHECK \(prop IS NULL OR char_length\(prop\) <= 16\)/);
 });

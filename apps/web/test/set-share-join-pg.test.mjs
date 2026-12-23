@@ -245,6 +245,8 @@ test('join: the whole set is copied in order, with new ids, and every chart is r
   }
   assert.deepEqual((await readChords(b, mine.id, mine.items[3].item_id)).body, { available: false });
   assert.ok((await detail(a, s.id)).items.every((it) => !('chart' in it)), 'the owner’s own set has no chart field');
+  assert.equal(mine.from_share, true);
+  assert.ok(!('from_share' in (await detail(a, s.id))), 'the owner’s set is not a copy');
 });
 
 test('no response to a member holds the owner’s job id, user id, email, set id or link', { skip }, async () => {
@@ -654,6 +656,8 @@ test('the owner turns the link off, takes the song out or deletes the set: the c
   as(x.a);
   assert.equal((await m.list.DELETE(req(), ctx({ id: x.s.id }))).status, 204);
   assert.deepEqual([(await x.chart())[0], (await x.chart())[1].available], [true, true]);
+  assert.equal((await one('SELECT count(*)::int AS n FROM set_list_share_members WHERE user_id = $1', [x.b.user_id])).n, 0);
+  assert.equal((await detail(x.b, x.id)).from_share, true, 'still a bandmate’s set');
 });
 
 test('a deleted member account keeps no copy and no membership; the owner’s set is untouched', { skip }, async () => {

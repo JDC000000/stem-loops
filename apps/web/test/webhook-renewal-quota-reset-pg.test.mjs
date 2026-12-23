@@ -34,6 +34,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import ts from 'typescript';
+import { compedSqlExports } from './helpers/comped-sql.mjs';
 import {
   WEB, dataUrl, PRICE, loadStripeProvider, loadWebhookRoute, makeState, envelope, deliver,
   subscriptionFixture, invoiceFixture, sentryStubUrl,
@@ -65,7 +66,8 @@ async function loadRateLimit() {
     const no = () => { throw new Error('renewal-quota test: unexpected module-level DB read'); };
     export const db = { query: no, tx: no };
     export const getEntitlementSnapshot = no;
-    export const isPeriodStale = no;`);
+    export const isPeriodStale = no;
+    ${compedSqlExports()}`);
   const js = toJs(readFileSync(join(WEB, 'src/lib/billing/rate-limit.ts'), 'utf8'))
     .replace(/from ['"]@\/lib\/db['"]/g, `from '${boom}'`)
     .replace(/from ['"]\.\/entitlements['"]/g, `from '${boom}'`);

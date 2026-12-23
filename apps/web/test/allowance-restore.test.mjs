@@ -21,6 +21,7 @@ import { randomUUID } from 'node:crypto';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
+import { compedSqlExports } from './helpers/comped-sql.mjs';
 
 const WEB = join(dirname(fileURLToPath(import.meta.url)), '..');
 const REPO = join(WEB, '..', '..');
@@ -44,7 +45,8 @@ const dbStub = dataUrl(`
   };`);
 const entStub = dataUrl(`
   export const getEntitlementSnapshot = async () => { throw new Error('not used here'); };
-  export const isPeriodStale = () => false;`);
+  export const isPeriodStale = () => false;
+  ${compedSqlExports()}`);
 const rate = await import(
   dataUrl(
     toJs(read('src/lib/billing/rate-limit.ts'))

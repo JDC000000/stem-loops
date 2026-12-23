@@ -347,6 +347,24 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
     },
     [api],
   );
+  /**
+   * Read a bandmate's copy again after "Add songs", without ever taking the page away: if it fails, the
+   * set stays as it was, without the offer. from_share is kept, as a copy whose shared set is gone can
+   * read as an ordinary set, and that view would drop what the page is saying.
+   */
+  const rereadCopy = async () => {
+    let next: SetListDetail | undefined;
+    try {
+      const res = await fetch(api, { cache: 'no-store' });
+      if (res.ok) next = ((await res.json()) as { list?: SetListDetail }).list;
+    } catch {
+      /* no answer */
+    }
+    setState((s) => {
+      if (next) return { kind: 'ok', list: { ...next, from_share: true } };
+      return s.kind === 'ok' ? { kind: 'ok', list: { ...s.list, new_from_owner: undefined } } : s;
+    });
+  };
 
   useEffect(() => {
     const ac = new AbortController();
@@ -735,6 +753,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
         list={list}
         part={readPart()}
         focusTitle={backFromEdit}
+        onReload={rereadCopy}
         onEdit={() => {
           setBackFromEdit(false);
           setEditCopy(true);

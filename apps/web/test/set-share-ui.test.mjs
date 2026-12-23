@@ -655,3 +655,93 @@ test('the join bar: not sticky on the song page or at very large text; the set p
   const rule = g.match(/html,\s*body\s*\{[^}]*\}/)?.[0] ?? '';
   assert.match(rule, /overflow-x: hidden;\s*overflow-x: clip;/, 'clip last, hidden only as the fallback');
 });
+
+test('a bandmate’s copy reads itself again after "Add 1 song", and keeps the page while it does', async () => {
+  const id = LIST;
+  const items = [{ item_id: ITEM(1), position: 0, source: 'link', title: 'Creep', state: 'expired', job_id: null, chart: true }];
+  const more = [...items, { item_id: ITEM(2), position: 1, source: 'link', title: 'Late', state: 'expired', job_id: null, chart: true }];
+  await withDom(async (dom) => {
+    let posted = false;
+    const f = stubFetch((u, init) => {
+      if (u.endsWith('/catch-up')) { assert.equal(init?.method, 'POST'); posted = true; return [200, { added: [ITEM(2)] }]; }
+      return [200, { list: { id, name: 'Friday gig', is_demo: false, from_share: true, items: posted ? more : items,
+        ...(posted ? {} : { new_from_owner: { count: 1, titles: ['Late'], latest: '2026-12-23T10:00:00.000Z' } }) } }];
+    });
+    try {
+      await dom.mount(React.createElement(SetListView, { id }));
+      await dom.act();
+      await dom.act(async () => { dom.find('[data-testid="catch-up-add"]').click(); for (let i = 0; i < 30; i += 1) await Promise.resolve(); });
+      await dom.act();
+      assert.equal(dom.find('[data-testid="catch-up-status"]').textContent, 'Added 1 song to the end of your set.');
+      assert.equal(dom.window.document.activeElement, dom.find(`[data-item="${ITEM(2)}"] button`));
+    } finally {
+      f.restore();
+      await dom.unmountAll();
+    }
+  });
+});
+
+/** A bandmate's copy in the real SetListView; `post` answers the add, `reread` the GET after it. */
+async function copyPage(post, reread, check) {
+  const items = [{ item_id: ITEM(1), position: 0, source: 'link', title: 'Creep', state: 'expired', job_id: null, chart: true }];
+  const list = { id: LIST, name: 'Friday gig', is_demo: false, from_share: true, items };
+  await withDom(async (dom) => {
+    let posted = false;
+    const f = stubFetch((u) => {
+      if (u.endsWith('/catch-up')) { posted = true; return post; }
+      return posted ? reread(list) : [200, { list: { ...list, new_from_owner: { count: 1, titles: ['Late'], latest: '2026-12-23T10:00:00.000Z' } } }];
+    });
+    const $ = (id) => dom.find(`[data-testid="${id}"]`);
+    const tap = async (id) => { await dom.act(async () => { $(id).click(); for (let i = 0; i < 30; i += 1) await Promise.resolve(); }); await dom.act(); };
+    try {
+      await dom.mount(React.createElement(SetListView, { id: LIST }));
+      await dom.act();
+      await tap('catch-up-add');
+      await check({ $, tap, active: () => dom.window.document.activeElement, calls: f.calls });
+    } finally {
+      f.restore();
+      await dom.unmountAll();
+    }
+  });
+}
+
+test('a bandmate’s copy: the song was added but the set can’t be read again: the set stays, and the line says to reload', async () => {
+  const failures = {
+    offline: () => { throw new TypeError('offline'); },
+    'a broken body': () => [200, {}],
+    'signed out': () => [401, {}],
+    'not found': () => [404, {}],
+    'too many requests': () => [429, { message: 'no' }],
+    'our fault': (list) => [500, { list: { ...list, items: [] } }],
+  };
+  for (const [why, reread] of Object.entries(failures)) {
+    await copyPage([200, { added: [ITEM(2)] }], reread, async ({ $, tap, active, calls }) => {
+      assert.equal(calls.length, 3, why);
+      assert.equal($('bandmate-song')?.textContent.includes('Creep'), true, why);
+      assert.equal($('catch-up-status').textContent, 'Added 1 song. Reload the page to see it.', why);
+      assert.deepEqual([$('catch-up'), $('catch-up-error')], [null, null], why);
+      assert.equal(active(), $('bandmate-title'), why);
+      // Editing and coming back mounts the page again: the answered offer does not come back with it.
+      await tap('bandmate-edit');
+      await tap('set-edit');
+      assert.ok($('bandmate-set'), why);
+      assert.equal($('catch-up'), null, why);
+    });
+  }
+});
+
+test('a bandmate’s copy: when the songs can’t be added any more, the card goes and the message stays, however the set reads now', async () => {
+  const gone = [404, { error_code: 'NOT_FOUND', message: 'These songs can’t be added now.' }];
+  for (const reread of [
+    (list) => [200, { list }],
+    ({ from_share: _shared, ...plain }) => [200, { list: plain }], // the shared set was deleted: an ordinary set
+    () => [500, {}],
+  ]) {
+    await copyPage(gone, reread, async ({ $, active }) => {
+      assert.ok($('bandmate-set'));
+      assert.equal($('catch-up'), null);
+      assert.equal($('catch-up-error').textContent, 'These songs can’t be added now.');
+      assert.equal(active(), $('bandmate-title'));
+    });
+  }
+});

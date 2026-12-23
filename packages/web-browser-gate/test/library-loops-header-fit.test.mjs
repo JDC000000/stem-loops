@@ -5,9 +5,11 @@
 // the first song started far down the screen. /loops had ~200 words of intro before "Pick a song".
 // This renders the REAL /history page and the REAL signed-in /loops view (LoopsView) with the
 // real CSS in real Chromium, the APIs answered here, at 390x844 and 360x800, and checks:
-//   * /history: the retention note is the one-line sentence, at most two lines tall; the search
-//     box has no visible <label> but the accessible name "Search your songs"; the sort pills are
-//     exactly Recent and A–Z; the first song row starts within FIRST_ROW_MAX px of the heading;
+//   * /history: the retention note is the one-line sentence, at most two lines tall, visible on
+//     the first screen under the song list; the search box has no visible <label> but the
+//     accessible name "Search your songs"; the sort is one 44px menu named "Sort songs" (its
+//     label is visually hidden) with exactly Recent and A–Z, at 16px so iOS does not zoom on
+//     focus (UI audit 12-23); the first song row starts within FIRST_ROW_MAX px of the heading;
 //   * /loops: the intro (lede + note) is at most LOOPS_INTRO_MAX_WORDS words, still says
 //     "Download what you want to keep", and "Pick a song" starts within PICK_MAX px of the heading;
 //   * neither page scrolls sideways.
@@ -263,10 +265,21 @@ for (const [w, h] of [[390, 844], [360, 800]]) {
         return {
           note: note.textContent,
           noteLines: Math.round(note.getBoundingClientRect().height / lh),
-          labels: tools.querySelectorAll('label').length,
-          visibleText: tools.innerText.trim(),
+          // The only <label> is the sort menu's; its words are visually hidden (1px clip).
+          labels: [...tools.querySelectorAll('label')].map((l) => {
+            const span = l.querySelector('span');
+            const r = span?.getBoundingClientRect();
+            return { id: l.dataset.testid, text: span?.textContent ?? null, hidden: !!r && r.width <= 1 && r.height <= 1 };
+          }),
+          searchLabelShown: /Search your songs/.test(tools.innerText),
           placeholder: document.querySelector('[data-testid="library-search"]').placeholder,
-          sorts: [...document.querySelectorAll('[data-testid="library-sort"] button')].map((b) => b.textContent),
+          sorts: [...document.querySelectorAll('[data-testid="library-sort"] select option')].map((o) => o.textContent),
+          sortBox: (() => {
+            const sel = document.querySelector('[data-testid="library-sort"] select');
+            if (!sel) return null;
+            const r = sel.getBoundingClientRect();
+            return { h: r.height, font: parseFloat(getComputedStyle(sel).fontSize), value: sel.value, shown: sel.selectedOptions[0]?.textContent };
+          })(),
           firstRow: document.querySelector('li').getBoundingClientRect().top - top,
           docOver: document.scrollingElement.scrollWidth - innerWidth,
         };
@@ -277,10 +290,14 @@ for (const [w, h] of [[390, 844], [360, 800]]) {
       if (m.noteLines > 2) f.push(`${tag}: the note runs to ${m.noteLines} lines, want at most 2`);
       const v = await seen(page, '[data-testid="history-retention-note"]');
       if (!v.ok) f.push(`${tag}: the retention note is not visible (${v.why})`);
-      if (m.labels !== 0) f.push(`${tag}: ${m.labels} visible <label> in the tools`);
-      if (m.visibleText !== 'Recent\nA–Z' && m.visibleText !== 'RecentA–Z' && m.visibleText !== 'Recent A–Z') f.push(`${tag}: the tools show "${m.visibleText}" (want only the two pills)`);
+      if (JSON.stringify(m.labels) !== JSON.stringify([{ id: 'library-sort', text: 'Sort songs', hidden: true }])) f.push(`${tag}: the tools' labels are ${JSON.stringify(m.labels)} (want only the sort menu's, visually hidden)`);
+      if (m.searchLabelShown) f.push(`${tag}: "Search your songs" is shown as text in the tools`);
       if (m.placeholder !== 'Search your songs') f.push(`${tag}: placeholder is "${m.placeholder}"`);
       if (JSON.stringify(m.sorts) !== JSON.stringify(['Recent', 'A–Z'])) f.push(`${tag}: sorts are ${JSON.stringify(m.sorts)}`);
+      if (await page.getByRole('combobox', { name: 'Sort songs', exact: true }).count() !== 1) f.push(`${tag}: no sort menu named "Sort songs"`);
+      if (!m.sortBox || m.sortBox.h < 44) f.push(`${tag}: the sort menu is ${m.sortBox?.h}px tall, want >= 44`);
+      if (m.sortBox && m.sortBox.font < 16) f.push(`${tag}: the sort menu text is ${m.sortBox.font}px; under 16px iOS zooms the page on focus`);
+      if (m.sortBox?.value !== 'recent' || m.sortBox?.shown !== 'Recent') f.push(`${tag}: the sort menu starts at ${JSON.stringify(m.sortBox)}, want Recent`);
       if (m.firstRow > FIRST_ROW_MAX) f.push(`${tag}: the first song starts ${m.firstRow.toFixed(0)}px below the heading, want <= ${FIRST_ROW_MAX}`);
       if (m.docOver > 0) f.push(`${tag}: the page scrolls sideways by ${m.docOver}px`);
       console.log(`# ${tag} /history first row at +${m.firstRow.toFixed(0)}px, note ${m.noteLines} line(s)`);

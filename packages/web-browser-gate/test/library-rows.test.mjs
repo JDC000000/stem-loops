@@ -12,10 +12,12 @@
 //   * a long title gets most of the row's width and up to two lines (it is
 //     never cut to one line while a second would fit);
 //   * a failed song shows a visible "Failed" chip (a 22 px pill) and no video
-//     still; a processing song a "Processing" chip; a ready song no chip;
+//     still; a processing song a "Processing" chip (UI audit 12-23: a quiet 18 px
+//     filled chip whose 11 px+ text fits it); a ready song no chip;
 //   * no <img> is left on the page in a broken state, and each broken one is
 //     replaced by a placeholder of the same size;
-//   * the page does not scroll sideways, and every row is a >= 44 px target.
+//   * the page does not scroll sideways, and every row is a >= 44 px target (the
+//     audit's rows are 60 px).
 // It FAILS (never skips) when Chromium or the page is missing.
 
 import { test } from 'node:test';
@@ -125,7 +127,11 @@ for (const [w, h] of [[390, 844], [360, 800]]) {
             titleClipped: t.scrollHeight > t.clientHeight + 1,
             rowW: ar.width,
             rowH: ar.height,
-            chip: chip ? { text: chip.textContent, h: cr.height, r: cs.borderTopLeftRadius, visible: cr.width > 0 && cs.visibility !== 'hidden' } : null,
+            chip: chip ? {
+              text: chip.textContent, h: cr.height, r: cs.borderTopLeftRadius, visible: cr.width > 0 && cs.visibility !== 'hidden',
+              font: parseFloat(cs.fontSize), fits: chip.scrollWidth <= chip.clientWidth + 1 && chip.scrollHeight <= chip.clientHeight + 1,
+              color: cs.color,
+            } : null,
             imgs: [...a.querySelectorAll('img')].map((i) => ({ broken: i.complete && i.naturalWidth === 0 })),
             ph: ph ? { w: ph.getBoundingClientRect().width, h: ph.getBoundingClientRect().height } : null,
           });
@@ -154,7 +160,13 @@ for (const [w, h] of [[390, 844], [360, 800]]) {
         } else if (r.state === 'processing') {
           if (!r.chip || r.chip.text !== 'Processing') f.push(`${rt}: no "Processing" chip`);
         } else if (r.chip) f.push(`${rt}: a ${r.state} song carries a chip "${r.chip.text}"`);
-        if (r.chip && (Math.abs(r.chip.h - 22) > 0.5 || parseFloat(r.chip.r) < 11)) f.push(`${rt}: chip is ${r.chip.h}px tall, radius ${r.chip.r} (want a 22px pill)`);
+        // "Failed" keeps the 22px outlined pill; the neutral chip is the audit's 18px filled chip.
+        // Either way its text is >= 11px, fits inside it, and the row stays a >= 60px target.
+        if (r.chip && r.state === 'failed' && (Math.abs(r.chip.h - 22) > 0.5 || parseFloat(r.chip.r) < 11)) f.push(`${rt}: chip is ${r.chip.h}px tall, radius ${r.chip.r} (want a 22px pill)`);
+        if (r.chip && r.state !== 'failed' && Math.abs(r.chip.h - 18) > 0.5) f.push(`${rt}: chip is ${r.chip.h}px tall (want the 18px chip)`);
+        if (r.chip && (r.chip.font < 11 || !r.chip.fits)) f.push(`${rt}: chip text is not readable (${r.chip.font}px, fits ${r.chip.fits})`);
+        if (r.chip && r.chip.color === 'rgba(0, 0, 0, 0)') f.push(`${rt}: chip text is transparent`);
+        if (r.rowH < 60 - 0.5) f.push(`${rt}: row is ${r.rowH.toFixed(1)}px tall, want the 60px row`);
       }
       // Every linked song (all but the upload) had its thumbnail fail: each must have a stand-in.
       for (const r of m.rows.filter((x) => x.title !== 'take-5.mp3')) {
@@ -162,6 +174,36 @@ for (const [w, h] of [[390, 844], [360, 800]]) {
         else if (Math.abs(r.ph.w - 64) > 0.5 || Math.abs(r.ph.h - 36) > 0.5) f.push(`${tag}: placeholder is ${r.ph.w}x${r.ph.h}, want 64x36`);
       }
       if (m.docOver > 0) f.push(`${tag}: the page scrolls sideways by ${m.docOver}px`);
+      // R1 review of PR 1111: the list is one card that clips its rows (overflow: hidden), so a
+      // row's keyboard focus ring must be drawn inside the row, whole, on the first and last row.
+      const links = page.locator('ul.jp-list > li > a.jp-row');
+      const n = await links.count();
+      for (const i of [0, n - 1]) {
+        await links.nth(i).evaluate((a) => {
+          const all = [...document.querySelectorAll('a[href], button, input, select')];
+          const before = all[all.indexOf(a) - 1];
+          before.focus();
+        });
+        await page.keyboard.press('Tab');
+        const ring = await links.nth(i).evaluate((a) => {
+          const list = a.closest('ul');
+          const cs = getComputedStyle(a);
+          const lcs = getComputedStyle(list);
+          const grow = (parseFloat(cs.outlineOffset) || 0) + (parseFloat(cs.outlineWidth) || 0);
+          const r = a.getBoundingClientRect();
+          const l = list.getBoundingClientRect();
+          const bw = parseFloat(lcs.borderLeftWidth) || 0;
+          return {
+            focused: document.activeElement === a && a.matches(':focus-visible'),
+            style: cs.outlineStyle, w: parseFloat(cs.outlineWidth) || 0, clips: lcs.overflowX !== 'visible',
+            inside: r.left - grow >= l.left + bw - 0.5 && r.right + grow <= l.right - bw + 0.5 && r.top - grow >= l.top + bw - 0.5 && r.bottom + grow <= l.bottom - bw + 0.5,
+          };
+        });
+        if (!ring.focused) f.push(`${tag} row ${i + 1}: the row link did not take keyboard focus`);
+        if (ring.style === 'none' || ring.w < 2) f.push(`${tag} row ${i + 1}: no 2px focus ring (${ring.style} ${ring.w}px)`);
+        if (!ring.clips) f.push(`${tag}: the list no longer clips: the focus check is vacuous, update it`);
+        if (!ring.inside) f.push(`${tag} row ${i + 1}: the focus ring reaches outside the list, which clips it`);
+      }
       assert.deepEqual(errors, [], 'the page threw');
       if (f.length) assert.fail(`GATE-FAIL ${f.length}:\n  ${f.join('\n  ')}`);
     } finally {

@@ -25,6 +25,7 @@ import { SetNextRow } from '@/components/setlists/SetListNext';
 import { SharedChart } from '@/components/share/SharedChart';
 import setStyles from '@/components/setlists/SetLists.module.css';
 import styles from './SetShare.module.css';
+import { PlayIcon, kit } from '@/components/ui/PageKit';
 import {
   ADD_NO_ANSWER,
   addedSongs,
@@ -285,27 +286,22 @@ export function BandmateSet({ list, part, go = navigate, swap = replacePage, onE
         </h1>
         {/* After the heading, which takes focus: a screen reader going on from there reads this row too. */}
         <SetNextRow list={list} at={list.items.indexOf(song)} />
-        {st.kind === 'chords' || readsWhileMaking(song) ? (
-          <SharedChart token="" itemId={song.item_id} api={itemChordsApi(list.id, song.item_id)} goneText={CHART_GONE} />
-        ) : playable || song.source === 'demo' ? null : (
-          <p className={setStyles.status} data-testid="bandmate-no-chart">
-            {goneLine(song)}
-          </p>
-        )}
+        {/* UI audit 12-23: Play along sits above the chart, not under it. */}
         {blocked ? (
           <p className={setStyles.status} data-testid="bandmate-no-link">
             {blocked}
           </p>
         ) : (
-          <div className={styles.bar}>
+          <div className={`${kit.actions} ${kit.stack}`}>
             <button
               type="button"
-              className={styles.primary}
+              className={kit.primary}
               // Became ready while this view was open: it plays, and spends nothing.
               onClick={() => (playable ? go(playHref(song.job_id as string, list.id)) : void makeAndPlay(song))}
               aria-disabled={opening || undefined}
               data-testid="bandmate-chart-play"
             >
+              <PlayIcon />
               {CHART_PLAY}
             </button>
             <p className={styles.note} role="status" data-testid="bandmate-status">
@@ -322,6 +318,13 @@ export function BandmateSet({ list, part, go = navigate, swap = replacePage, onE
             )}
           </div>
         )}
+        {st.kind === 'chords' || readsWhileMaking(song) ? (
+          <SharedChart token="" itemId={song.item_id} api={itemChordsApi(list.id, song.item_id)} goneText={CHART_GONE} />
+        ) : playable || song.source === 'demo' ? null : (
+          <p className={setStyles.status} data-testid="bandmate-no-chart">
+            {goneLine(song)}
+          </p>
+        )}
       </main>
     );
   }
@@ -335,13 +338,30 @@ export function BandmateSet({ list, part, go = navigate, swap = replacePage, onE
   }
   return (
     <main className={setStyles.page} data-testid="bandmate-set">
-      <p className={styles.kicker}>Your set</p>
-      <h1 className={`${setStyles.title} ${styles.focusHead}`} ref={title} tabIndex={-1} data-testid="bandmate-title">
+      {/* UI audit 12-23 (Jon: "Play at the top"): the owner's header pattern (components/ui/PageKit):
+          back, kicker, title, meta, then the action row with the one lime Play first. */}
+      <a className={kit.back} href="/sets" data-testid="bandmate-sets-back">‹ Set lists</a>
+      <h1 className={`${kit.title} ${styles.focusHead}`} ref={title} tabIndex={-1} data-testid="bandmate-title">
         {list.name}
       </h1>
-      <p className={styles.meta} data-testid="bandmate-meta">
-        {yourSetLine(part, list.items.length)}
+      <p className={kit.meta} data-testid="bandmate-meta">
+        Your copy · {yourSetLine(part, list.items.length)}
       </p>
+      {primary || onEdit ? (
+        <div className={kit.actions}>
+          {primary ? (
+            <button type="button" className={kit.primary} onClick={() => open(primary.song)} data-testid="bandmate-primary">
+              <PlayIcon />
+              <span className={kit.label}>{primary.label}</span>
+            </button>
+          ) : null}
+          {onEdit ? (
+            <button type="button" className={kit.secondary} onClick={onEdit} data-testid="bandmate-edit">
+              {EDIT_SET}
+            </button>
+          ) : null}
+        </div>
+      ) : null}
       {offer ? (
         <div className={styles.catchUp} role="group" aria-labelledby="catch-up-title" data-testid="catch-up">
           <p className={styles.catchUpTitle} id="catch-up-title">
@@ -385,7 +405,7 @@ export function BandmateSet({ list, part, go = navigate, swap = replacePage, onE
           {gettingReadyLine(waiting)}
         </p>
       ) : null}
-      <ol className={setStyles.list} ref={listRef}>
+      <ol className={`${setStyles.list} ${setStyles.surface}`} ref={listRef}>
         {list.items.map((s, i) => {
           const st = songStatus(s);
           return (
@@ -395,7 +415,7 @@ export function BandmateSet({ list, part, go = navigate, swap = replacePage, onE
                   {i + 1}
                 </span>
                 <span className={setStyles.rowText}>
-                  <span className={setStyles.rowTitle}>
+                  <span className={`${setStyles.rowTitle} ${st.kind === 'none' ? setStyles.dim : ''}`}>
                     {s.title}
                     {added?.includes(s.item_id) ? <span className={styles.newLabel}> {NEW_LABEL}</span> : null}
                   </span>
@@ -407,7 +427,14 @@ export function BandmateSet({ list, part, go = navigate, swap = replacePage, onE
                 </span>
                 {st.chip ? (
                   <span className={`${styles.chip} ${st.kind === 'ready' ? styles.chipReady : ''}`} data-testid="bandmate-chip">
-                    {st.chip}
+                    {st.kind === 'ready' ? (
+                      <>
+                        <span aria-hidden="true">›</span>
+                        <span className={styles.srOnly}>{st.chip}</span>
+                      </>
+                    ) : (
+                      st.chip
+                    )}
                   </span>
                 ) : null}
               </button>
@@ -415,18 +442,6 @@ export function BandmateSet({ list, part, go = navigate, swap = replacePage, onE
           );
         })}
       </ol>
-      {primary ? (
-        <div className={styles.bar}>
-          <button type="button" className={styles.primary} onClick={() => open(primary.song)} data-testid="bandmate-primary">
-            {primary.label}
-          </button>
-        </div>
-      ) : null}
-      {onEdit ? (
-        <button type="button" className={`${setStyles.textLink} ${styles.linkBtn}`} onClick={onEdit} data-testid="bandmate-edit">
-          {EDIT_SET}
-        </button>
-      ) : null}
     </main>
   );
 }

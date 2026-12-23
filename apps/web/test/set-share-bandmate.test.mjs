@@ -222,11 +222,19 @@ test('S3 refusals: the route’s plain sentence shows; 401 opens sign-up; a doub
 test('S5 renders the fixture: same order, a chip per song, the progress line, one lime action', async () => {
   await withDom(async (dom) => {
     await dom.mount(React.createElement(BandmateSet, { list: FIXTURE, part: 'bass', go: () => {} }));
-    assert.equal(q(dom, 'bandmate-meta').textContent, 'You play bass · 4 songs');
+    // UI audit 12-23: the meta says it is their copy (the "Your set" kicker line above the title is gone).
+    assert.equal(q(dom, 'bandmate-meta').textContent, 'Your copy · You play bass · 4 songs');
     assert.equal(q(dom, 'bandmate-progress').textContent, 'Lucky Ticket is getting ready. About 2 min.');
     assert.deepEqual(qa(dom, 'bandmate-song').map((li) => li.getAttribute('data-kind')), ['getting-ready', 'chords', 'ready', 'none']);
-    assert.deepEqual(qa(dom, 'bandmate-chip').map((c) => c.textContent), ['Ready in 2 min', 'Chords now', 'Ready']);
+    // UI audit 12-23: a ready row shows a quiet "›" (aria-hidden); "Ready" stays for screen readers (sr-only).
+    assert.deepEqual(qa(dom, 'bandmate-chip').map((c) => c.textContent), ['Ready in 2 min', 'Chords now', '›Ready']);
+    const ready = qa(dom, 'bandmate-chip')[2];
+    assert.deepEqual([...ready.children].map((c) => [c.getAttribute('aria-hidden'), c.className, c.textContent]), [['true', '', '›'], [null, 'srOnly', 'Ready']]);
     assert.equal(q(dom, 'bandmate-primary').textContent, 'Open Lucky Ticket');
+    // Play at the top: the one lime action sits in the header action row, before the song list.
+    assert.equal(q(dom, 'bandmate-primary').className, 'primary');
+    assert.equal(dom.findAll('.primary').length, 1, 'one lime action');
+    assert.ok(q(dom, 'bandmate-primary').compareDocumentPosition(q(dom, 'bandmate-song')) & dom.window.Node.DOCUMENT_POSITION_FOLLOWING, 'Play before the songs');
     await dom.unmountAll();
   });
 });
@@ -298,7 +306,7 @@ test('S5 a song being made whose chart reads: a tap shows the chords, and Play a
 });
 
 test('S5 a demo set’s song says it does not count; any other song says it does', async () => {
-  for (const [title, note] of [['So What · Miles Davis', /Demo songs don’t count toward your monthly songs\.$/], ['So What', /It uses one of your songs, unless you already have this one\.$/]]) {
+  for (const [title, note] of [['So What · Miles Davis', /Demo songs don’t count toward your monthly songs\./], ['So What', /It uses one of your songs, unless you already have this one\./]]) {
     await withDom(async (dom) => {
       await dom.mount(React.createElement(BandmateSet, { list: { ...FIXTURE, items: [{ item_id: ITEM(5), position: 0, source: 'link', title, state: 'expired', job_id: null }] }, part: null, go: () => {} }));
       await tap(dom, q(dom, 'bandmate-song').querySelector('button'));
@@ -331,7 +339,9 @@ test('S5 a link song with no chart yet: a row tap only opens its view; Play alon
       await dom.mount(React.createElement(BandmateSet, { list: LINKED, part: null, go: (h) => went.push(h) }));
       await tap(dom, q(dom, 'bandmate-song').querySelector('button'));
       assert.deepEqual(f.calls, [], 'a plain row tap spends nothing');
-      assert.match(q(dom, 'bandmate-chart').textContent, /Its chords come with its audio\..*It uses one of your songs, unless you already have this one\./);
+      // UI audit 12-23: Play along sits above the chart (or its "no chart yet" line), not under it.
+      assert.match(q(dom, 'bandmate-chart').textContent, /Play along.*It uses one of your songs, unless you already have this one\.Its chords come with its audio\./);
+      assert.ok(q(dom, 'bandmate-chart-play').compareDocumentPosition(q(dom, 'bandmate-no-chart')) & dom.window.Node.DOCUMENT_POSITION_FOLLOWING, 'Play along before the no-chart line');
       assert.equal(dom.window.document.activeElement.tagName, 'H1', 'focus moves to the song’s heading');
       await tap(dom, q(dom, 'bandmate-chart-play'));
       assert.equal(f.calls.length, 1);
@@ -347,6 +357,14 @@ test('S5 "Edit this set" hands over to the usual controls', async () => {
   await withDom(async (dom) => {
     let edited = 0;
     await dom.mount(React.createElement(BandmateSet, { list: FIXTURE, part: null, go: () => {}, onEdit: () => { edited += 1; } }));
+    // UI audit 12-23: Edit sits in the header action row (title, meta, then Play and Edit), and
+    // "‹ Set lists" leads back, as on the owner's page.
+    const row = q(dom, 'bandmate-meta').nextElementSibling;
+    assert.equal(q(dom, 'bandmate-edit').parentElement, row, 'Edit in the header action row, right under the title and meta');
+    assert.deepEqual([...row.children].map((c) => c.dataset.testid), ['bandmate-primary', 'bandmate-edit']);
+    assert.equal(q(dom, 'bandmate-title').previousElementSibling, q(dom, 'bandmate-sets-back'), '"‹ Set lists" first');
+    assert.equal(q(dom, 'bandmate-sets-back').textContent, '‹ Set lists');
+    assert.equal(q(dom, 'bandmate-sets-back').getAttribute('href'), '/sets');
     await tap(dom, q(dom, 'bandmate-edit'));
     assert.equal(edited, 1);
     await dom.unmountAll();
@@ -873,7 +891,7 @@ catchUpTest('catch-up: one request however fast the taps; then the songs, "New",
   assert.equal(q(dom, 'catch-up'), null);
   assert.equal(q(dom, 'catch-up-status').textContent, 'Added 2 songs to the end of your set.');
   assert.equal(q(dom, 'catch-up-status').getAttribute('role'), 'status');
-  assert.equal(q(dom, 'bandmate-meta').textContent, 'You play bass · 6 songs');
+  assert.equal(q(dom, 'bandmate-meta').textContent, 'Your copy · You play bass · 6 songs');
   assert.deepEqual(qa(dom, 'bandmate-song').map((li) => /New$/.test(li.querySelector('button').textContent.replace('Chords now', ''))), [false, false, false, false, true, true]);
   assert.equal(active(dom), qa(dom, 'bandmate-song')[4].querySelector('button'));
 });

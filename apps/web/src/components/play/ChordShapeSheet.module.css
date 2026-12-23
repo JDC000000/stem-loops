@@ -104,7 +104,8 @@
 
 .sr { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 
-/* Desktop: a panel at the right edge of the chord stage: not over the mixer (440px), not over the transport. */
+/* Desktop: a panel at the right edge of the chord stage: not over the mixer (440px), not over the transport
+   (from 1200x720 the block at the end of this file moves it under the top transport row). */
 @media (min-width: 1024px) and (min-height: 500px) {
   .layer { align-items: flex-end; justify-content: flex-start; padding: 72px 456px 0 0; }
   .layer > [role='dialog'] { width: 336px; max-height: calc(100% - 232px); padding-top: 8px; border: 1px solid var(--border-control); overflow-y: auto; }
@@ -118,6 +119,10 @@
   /* A song opened from a set list: the sheet starts under the "Next song" row (44px and its line). */
   :global([data-testid='player']:has([data-testid='set-next-row'])) .layer { padding-top: 117px; }
   :global([data-testid='player']:has([data-testid='set-next-row'])) .layer > [role='dialog'] { max-height: calc(100% - 8px); }
+  /* The signed-out sign-up bar (Player.module.css, in the flow under the header, 102px with its
+     margins) spans the window: the sheet starts under it, never over "Start free" or the close. */
+  :global([data-testid='player']:has([data-testid='player-signup'])) .layer { padding-top: 166px; }
+  :global([data-testid='player']:has([data-testid='set-next-row']):has([data-testid='player-signup'])) .layer { padding-top: 219px; }
 }
 
 /* A phone on its side: Sheet's own right-hand panel, at full height. */
@@ -139,3 +144,25 @@
 :global([data-large-text]) .tab.capo { order: 2; margin-left: 0; }
 :global([data-large-text]) .tab { padding: 0 12px; }
 :global([data-large-text]) .foot { flex-wrap: wrap; }
+
+/* UI audit 12-23 (29C): the transport sits at the top of the chords column, so the chord shape
+   opens under it (never over Play or the timeline), and under the sign-up bar (102px) and the
+   set list's "Next song" row (53px) when they show. */
+@media (min-width: 1200px) and (min-height: 720px) {
+  .layer { padding-top: 172px; }
+  .layer > [role='dialog'] { max-height: calc(100% - 188px); }
+  :global([data-testid='player']:has([data-testid='set-next-row'])) .layer { padding-top: 225px; }
+  :global([data-testid='player']:has([data-testid='player-signup'])) .layer { padding-top: 274px; }
+  /* At 720 tall that leaves too little for a whole diagram: 48px lower, still above the section strip. */
+  :global([data-testid='player']:has([data-testid='player-signup'])) .layer > [role='dialog'] { max-height: calc(100% - 140px); }
+  :global([data-testid='player']:has([data-testid='set-next-row']):has([data-testid='player-signup'])) .layer { padding-top: 327px; }
+  /* Both rows: 20px lower again, so the whole sheet fits at 720 tall (its last row was cut, review
+     R2 of #1109); it still ends above the section strip (vh - 116). */
+  :global([data-testid='player']:has([data-testid='set-next-row']):has([data-testid='player-signup'])) .layer > [role='dialog'] { max-height: calc(100% - 120px); }
+}
+/* The same up to 760 tall, under the laptop's 56px header (the transport ends at 306, the strip
+   starts at vh - 104): 8px higher and 12px lower, so the diagram keeps 90px at 720. */
+@media (min-width: 1200px) and (min-height: 720px) and (max-height: 760px) {
+  :global([data-testid='player']:has([data-testid='set-next-row']):has([data-testid='player-signup'])) .layer { padding-top: 319px; }
+  :global([data-testid='player']:has([data-testid='set-next-row']):has([data-testid='player-signup'])) .layer > [role='dialog'] { max-height: calc(100% - 108px); }
+}

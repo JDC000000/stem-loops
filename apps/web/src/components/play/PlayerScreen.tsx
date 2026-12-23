@@ -689,7 +689,31 @@ export function PlayerScreen(props: ScreenProps) {
   // Presets are desktop-only since design audit #6; phones get one Reset.
   const onPreset = touching((id: PresetId, p: Part) => applyOps(presetOps(id, p, snapshot.stems)));
   const onReset = touching(() => applyOps(resetOps(snapshot.stems)));
+  // Created before useMedia's own list (in render, not in an effect), so its 'change' listener runs
+  // first, while the old transport still has the focus (see below).
+  const [desktopList] = useState(() => globalThis.matchMedia?.(DESKTOP_QUERY) ?? null);
   const desktop = useMedia(DESKTOP_QUERY);
+  // Review R2 of #1109: the transport sits in a different place on a computer and on a phone, so
+  // crossing DESKTOP_QUERY (a resize, a tablet turned) remounts it and the focus would drop to
+  // <body>. The control that had it is noted as the query flips (before React renders the new
+  // layout) and focused again once the new transport is in the DOM.
+  const transportFocus = useRef<string | null>(null);
+  useEffect(() => {
+    const mq = desktopList;
+    if (!mq) return;
+    const note = () => {
+      const a = document.activeElement;
+      transportFocus.current = a?.closest('[data-testid="transport"]') ? (a.closest('[data-testid]')?.getAttribute('data-testid') ?? null) : null;
+    };
+    mq.addEventListener?.('change', note);
+    return () => mq.removeEventListener?.('change', note);
+  }, [desktopList]);
+  useLayoutEffect(() => {
+    const id = transportFocus.current;
+    transportFocus.current = null;
+    if (!id || (document.activeElement && document.activeElement !== document.body)) return;
+    document.querySelector<HTMLElement>(`[data-testid="transport"] [data-testid="${id}"], [data-testid="${id}"]`)?.focus();
+  }, [desktop]);
   const mouse = useMedia('(pointer: fine)');
   const [mixOpen, setMixOpen] = useState(false);
   const mixButton = useRef<HTMLButtonElement | null>(null);
@@ -1109,6 +1133,43 @@ export function PlayerScreen(props: ScreenProps) {
     </div>
   );
 
+  // UI audit 12-23 (29C): on a computer the transport is the first row of the chords column, so it
+  // comes first in the DOM there too (the Tab order follows the screen, WCAG 2.4.3).
+  const transport = (
+    <Transport
+      buttonsFirst={desktop}
+      status={snapshot.status}
+      audioBlocked={!!snapshot.audioBlocked}
+      positionSec={snapshot.positionSec}
+      durationSec={snapshot.durationSec}
+      onPlay={onPlayCounted}
+      onPause={onPause}
+      onSeek={onSeek}
+      ticks={sections.slice(1).map((r: LoopRegion) => r.startSec)}
+      tickTones={tones.slice(1)}
+      onRestart={onRestart}
+      loopBand={band}
+      speedLabel={speedLabel(snapshot.playbackRate)}
+      loopText={readout}
+      loopState={sections.length === 0 ? 'disabled' : shown.on ? 'on' : 'off'}
+      onToggleLoop={onToggleLoop}
+      playButtonRef={playButtonRef}
+      playLabel={saidPart ? withoutLabel(saidPart) : null}
+      mix={
+        desktop
+          ? null
+          : {
+              label: mixStateLabel(snapshot.stems),
+              open: mixOpen,
+              onOpen: () => setMixOpen(true),
+              buttonRef: (el) => {
+                mixButton.current = el;
+              },
+            }
+      }
+    />
+  );
+
   return (
     <section
       className={styles.root}
@@ -1339,6 +1400,7 @@ export function PlayerScreen(props: ScreenProps) {
 
       <div className={styles.body} {...(mixOpen && !desktop ? INERT : {})} data-testid="player-body">
         <div className={styles.main}>
+          {playable && desktop ? transport : null}
           <div className={styles.stage}>
             {notice ? (
               <div className={notice.tone === 'error' ? styles.error : styles.notice} data-testid="player-notice">
@@ -1446,37 +1508,7 @@ export function PlayerScreen(props: ScreenProps) {
                   Below the section strip, just above the transport: the strip's "+N more"
                   cue sits on the strip's top edge, over the stage, and must not cover a pill. */}
               {desktop ? null : <PartPills stems={snapshot.stems} onGain={onGain} onMute={onMute} onSolo={onSolo} reasonId={notice?.testId === 'player-degraded' ? 'player-notice-text' : null} hintRoom={readout === ''} />}
-              <Transport
-                status={snapshot.status}
-                audioBlocked={!!snapshot.audioBlocked}
-                positionSec={snapshot.positionSec}
-                durationSec={snapshot.durationSec}
-                onPlay={onPlayCounted}
-                onPause={onPause}
-                onSeek={onSeek}
-                ticks={sections.slice(1).map((r: LoopRegion) => r.startSec)}
-                tickTones={tones.slice(1)}
-                onRestart={onRestart}
-                loopBand={band}
-                speedLabel={speedLabel(snapshot.playbackRate)}
-                loopText={readout}
-                loopState={sections.length === 0 ? 'disabled' : shown.on ? 'on' : 'off'}
-                onToggleLoop={onToggleLoop}
-                playButtonRef={playButtonRef}
-                playLabel={saidPart ? withoutLabel(saidPart) : null}
-                mix={
-                  desktop
-                    ? null
-                    : {
-                        label: mixStateLabel(snapshot.stems),
-                        open: mixOpen,
-                        onOpen: () => setMixOpen(true),
-                        buttonRef: (el) => {
-                          mixButton.current = el;
-                        },
-                      }
-                }
-              />
+              {desktop ? null : transport}
             </>
           ) : null}
         </div>

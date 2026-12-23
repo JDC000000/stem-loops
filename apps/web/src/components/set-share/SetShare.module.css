@@ -150,17 +150,20 @@
   cursor: pointer;
 }
 .rowBtn:disabled { cursor: progress; }
+/* UI audit 2026-12-23: a row's state is plain muted text, no pill; a ready row shows only the
+   list's chevron (its "Ready" is for screen readers, .srOnly). The padding of the row button is
+   the owner's row padding (.surface .rowLink in SetLists.module.css). */
 .chip {
   flex: 0 0 auto;
   margin-left: auto;
-  padding: 3px 10px;
-  border: 1px solid var(--border-control);
-  border-radius: var(--radius-full);
-  font-size: 12px;
+  padding: 0;
+  border: 0;
+  font-size: 13px;
   white-space: nowrap;
-  color: var(--text-secondary);
+  color: var(--text-muted);
 }
-.chipReady { color: var(--text-primary); border-color: var(--text-primary); }
+.chipReady { display: inline-flex; align-items: center; padding: 0 0 0 12px; color: #8f8f8f; font-size: 18px; line-height: 1; }
+.srOnly { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 /* A text button (back, "Edit this set"): looks like the page's text links, not a grey box. */
 .linkBtn {

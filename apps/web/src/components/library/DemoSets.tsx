@@ -9,8 +9,8 @@ import { setHref } from '@/lib/set-lists';
 import styles from './DemoSets.module.css';
 
 export const DEMO_SETS_SIGNUP = `/signup?return_to=${encodeURIComponent('/history')}`;
-export const DEMO_SETS_NOTE = 'Chords open right away. Playing along with a song uses one of your monthly songs.';
-export const DEMO_SETS_NOTE_SIGNED_OUT = 'Open one with a free account. Chords open right away. Playing along with a song uses one of your monthly songs.';
+export const DEMO_SETS_NOTE = 'Chords open right away. These songs don’t count toward your monthly songs.';
+export const DEMO_SETS_NOTE_SIGNED_OUT = 'Open one with a free account. Chords open right away. These songs don’t count toward your monthly songs.';
 
 export interface DemoSetsProps {
   readonly signedIn: boolean;

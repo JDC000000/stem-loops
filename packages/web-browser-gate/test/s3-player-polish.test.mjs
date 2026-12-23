@@ -247,6 +247,7 @@ export function menuFindings(tag, st, m) {
   for (const x of ['Simple', 'Detailed', 'Rename parts']) if (names.some((n) => n.startsWith(x))) f.push(`${tag}: "${x}" is in the ⋯ menu (D6 moved it out)`);
   if (names.some((n) => n.startsWith('Add to ') && n !== 'Add to set list…')) f.push(`${tag}: a quick "Add to <list>" is in the ⋯ menu (D6: one set-list item)`);
   if (st.chords === false && names.some((n) => n.startsWith('See all chords'))) f.push(`${tag}: chord items shown with no chords`);
+  if (Boolean(st.easiest) !== names.some((n) => n.startsWith('Easiest: Capo '))) f.push(`${tag}: the easiest capo pill ${st.easiest ? 'is missing' : 'shows'}`);
   if (m.scroll > 0) f.push(`${tag}: the menu scrolls by ${m.scroll}px`);
   // overlapPairs skips null: with chords the value text must have been measured (#593 R5).
   if (st.chords !== false && !m.valText) f.push(`${tag}: no transpose value text measured`);
@@ -403,6 +404,8 @@ test('setup: bundle PlayerView and launch Chromium', async () => {
 // ("Capo 6"); count-in on; no tempo (count-in disabled, its sr-only reason, no BPM chip) while
 // transposed; no chords (no chord items); a loop on. Every item inside the screen, no scroll
 // inside the menu, every target >= 44px tall.
+const UP = { A: 'A#', B: 'C', C: 'C#', D: 'D#', E: 'F', F: 'F#', G: 'G#', 'A#': 'B', 'C#': 'D', 'D#': 'E', 'F#': 'G', 'G#': 'A' };
+const SEMITONE_UP = CHORDS.segments.map((s) => ({ ...s, label: s.label.replace(/^[A-G]#?/, (r) => UP[r]) }));
 const MENU_STATES = [
   { name: 'all items' },
   { name: 'transposed +1', act: ['transpose-up'] },
@@ -410,6 +413,9 @@ const MENU_STATES = [
   { name: 'count-in on', act: ['count-in-toggle'] },
   { name: 'no tempo (count-in disabled) + transposed', bpm: null, act: ['transpose-up'] },
   { name: 'no chords', chords: false },
+  // The same song a semitone up: a capo helps, so the "Easiest" pill takes a full row (the longest: transposed too).
+  { name: 'easiest capo', easiest: true },
+  { name: 'easiest capo picked', easiest: true, act: ['easiest-capo'] },
   { name: 'a loop on', loop: { startSec: LUCKY.rows[1] ? Number(LUCKY.rows[1].start_sec) : 20, endSec: LUCKY.rows[2] ? Number(LUCKY.rows[2].start_sec) : 40 } },
 ];
 // 318 wide: 2px under the narrowest phone, so the "Capo 6" row is checked with room to spare
@@ -420,7 +426,7 @@ for (const vp of [[318, 568], [320, 568], [375, 667], [360, 740]]) {
     const f = [];
     const log = [];
     for (const st of MENU_STATES) {
-      const { ctx, page, errors } = await open(browser, built, vp, { signedIn: true, bpm: st.bpm === undefined ? 102 : st.bpm, chords: st.chords !== false, loop: st.loop ?? null });
+      const { ctx, page, errors } = await open(browser, built, vp, { signedIn: true, bpm: st.bpm === undefined ? 102 : st.bpm, chords: st.chords !== false, loop: st.loop ?? null, ...(st.easiest ? { chordSegments: SEMITONE_UP, key: 'Bb major' } : {}) });
       const tag = `${st.name} @ ${vp.join('x')}`;
       try {
         await page.click('[data-testid="player-more"]');

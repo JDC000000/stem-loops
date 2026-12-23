@@ -14,6 +14,9 @@
 .title { margin: 0; min-width: 0; font-size: 28px; line-height: 1.15; }
 .name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-primary); }
 .live { color: var(--chord-now); }
+/* A long name ("C♯m7♭5/G♯") beside the capo pill on a small phone: smaller, never cut. */
+.nameSmall { font-size: 20px; }
+.tab.capo { flex: none; margin-left: auto; padding: 0 12px; font-size: 14px; white-space: nowrap; }
 .close {
   width: 44px;
   height: 44px;
@@ -134,6 +137,11 @@
 /* The diagram keeps its size; the sheet scrolls. */
 :global([data-large-text]) .view { flex: none; height: 170px; }
 :global([data-large-text]) .tabs { flex-wrap: wrap; }
+/* The capo pill goes under the name, which then has the row but for Close. */
+:global([data-large-text]) .head:has(.capo) { flex-wrap: wrap; }
+:global([data-large-text]) .head:has(.capo) .title { flex: 1 1 calc(100% - 52px); }
+:global([data-large-text]) .head:has(.capo) .close { order: 1; }
+:global([data-large-text]) .tab.capo { order: 2; margin-left: 0; }
 :global([data-large-text]) .tab { padding: 0 12px; }
 :global([data-large-text]) .foot { flex-wrap: wrap; }
 

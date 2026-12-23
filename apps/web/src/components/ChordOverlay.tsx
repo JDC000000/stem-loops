@@ -53,6 +53,7 @@ import {
 } from '../chord/tab-capture.ts';
 import type { ChordPlayheadProps, LoopRegion } from '../lib/play/types.ts';
 import { SHAPE_TAP_ATTR, type ShapeChord } from '../lib/play/chord-shapes.ts';
+import { type CapoAdvice, easiestCapo } from '../lib/play/easiest-capo.ts';
 import {
   type BeatGrid,
   type LineBox,
@@ -248,6 +249,9 @@ export interface ChordOverlayProps extends Partial<ChordPlayheadProps> {
   musicalKey?: string | null;
   /** Stage view: told whether the song has chords (to show the capo control). */
   onHasChords?: (has: boolean) => void;
+  /** Told the capo that makes these chords easiest on guitar (lib/play/easiest-capo.ts);
+   *  null without chords. Pass a stable function: each new one is told the advice again. */
+  onEasiestCapo?: (advice: CapoAdvice | null) => void;
   /**
    * The audio is playing. While it is, chord cells are never interactive, so
    * a strumming hand cannot open anything (Phase A). Only matters when an
@@ -275,6 +279,8 @@ export interface NowNext {
   /** The same chords as Harte labels, as shown (after transpose); '' when there is none. */
   readonly nowLabel: string;
   readonly nextLabel: string;
+  /** When the current chord starts, in seconds: a capo renames a chord, this stays. */
+  readonly nowAt: number;
 }
 
 export const SHAPE_HINT = 'Tap a chord to see how to play it';
@@ -313,6 +319,7 @@ export const ChordOverlay: FC<ChordOverlayProps> = ({
   transpose = 0,
   musicalKey = null,
   onHasChords,
+  onEasiestCapo,
   playing = false,
   onShape,
   shapeHint = false,
@@ -515,6 +522,15 @@ export const ChordOverlay: FC<ChordOverlayProps> = ({
   useEffect(() => {
     onHasChords?.(hasChordRuns);
   }, [onHasChords, hasChordRuns]);
+  // From the chords as shown (Simple or Detailed) before any capo, so picking one never changes the advice.
+  // A string, so equal advice is not told twice.
+  const capoAdvice = useMemo(
+    () => (onEasiestCapo ? JSON.stringify(easiestCapo(displayRuns(state.runs, { simplify, grid: beatGrid, anchors: sectionStarts }), musicalKey)) : 'null'),
+    [onEasiestCapo, simplify, state.runs, beatGrid, sectionStarts, musicalKey],
+  );
+  useEffect(() => {
+    onEasiestCapo?.(JSON.parse(capoAdvice) as CapoAdvice | null);
+  }, [onEasiestCapo, capoAdvice]);
 
   // O(n) over the runs, so memoised: `positionSec` changes every frame and
   // must not re-walk 159 runs to re-derive a duration that cannot have moved.
@@ -2108,11 +2124,12 @@ const PhoneChords: FC<PhoneChordsProps> = ({ runs, model, positionSec, activeIdx
   const nextSpoken = nextRun ? spokenSymbol(nextRun) : '';
   const nowLabel = nowRun?.label ?? '';
   const nextLabel = nextRun?.label ?? '';
+  const nowAt = nowRun?.startSec ?? 0;
   const where = cur >= 0 ? positionLabel(model, cur, positionSec) : 'Now';
   useEffect(() => {
     if (!onNowNext) return;
-    onNowNext(nowRun ? { now: nowText, nowSpoken, next: nextText, nextSpoken, nowLabel, nextLabel } : null);
-  }, [onNowNext, nowRun, nowText, nowSpoken, nextText, nextSpoken, nowLabel, nextLabel]);
+    onNowNext(nowRun ? { now: nowText, nowSpoken, next: nextText, nextSpoken, nowLabel, nextLabel, nowAt } : null);
+  }, [onNowNext, nowRun, nowText, nowSpoken, nextText, nextSpoken, nowLabel, nextLabel, nowAt]);
   useEffect(() => () => onNowNext?.(null), [onNowNext]);
 
   return (

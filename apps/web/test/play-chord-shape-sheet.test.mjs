@@ -31,7 +31,7 @@ async function scene(opts, body) {
     };
     const realFetch = globalThis.fetch;
     globalThis.fetch = async (u) => {
-      const body = String(u).includes('/play-chords') ? { signed_url: 'https://r2.example/c.json', expires_in_sec: 60 } : { segments: SONG };
+      const body = String(u).includes('/play-chords') ? { signed_url: 'https://r2.example/c.json', expires_in_sec: 60 } : { segments: opts.song ? opts.song.map((label, i) => ({ start_sec: i * 4, end_sec: (i + 1) * 4, label, confidence: 1 })) : SONG };
       return { ok: true, status: 200, json: async () => body, text: async () => JSON.stringify(body), headers: { get: () => null } };
     };
     try {
@@ -39,7 +39,7 @@ async function scene(opts, body) {
       const snap = { status: 'playing', positionSec: 1, durationSec: 24, stems: STEMS, loop: null, degraded: null, error: null };
       const el = (over = {}, props = {}) =>
         React.createElement(PlayerView, {
-          jobId: 'j', phase: { kind: 'ready' }, snapshot: { ...snap, ...over }, sections: [], title: 'Lucky Ticket', bpm: null, musicalKey: null,
+          jobId: 'j', phase: { kind: 'ready' }, snapshot: { ...snap, ...over }, sections: [], title: 'Lucky Ticket', bpm: null, musicalKey: opts.key ?? null,
           onPlay: () => calls.push('play'), onPause: () => calls.push('pause'), onSeek: () => calls.push('seek'), onGain() {}, onMute() {}, onSolo() {}, onLoop() {}, ...props,
         });
       const host = await dom.mount(el(opts.snap));
@@ -326,4 +326,136 @@ test('opened with a key, then a tab clicked with the mouse: the focus leaves Clo
     await t.dom.act(() => t.q('player-more').focus());
     await t.dom.act(() => t.q('shape-tab-guitar').dispatchEvent(down()));
     assert.equal(document.activeElement, t.q('player-more'), 'focus outside the sheet stays where it was');
+  }));
+
+// Bb F Gm Eb: capo 3 makes them G D Em C.
+const FLAT_SONG = { song: ['A#:maj', 'F:maj', 'G:min', 'D#:maj'], key: 'Bb major' };
+const openMenu = (t) => t.click(t.q('player-more'));
+const saved = () => localStorage.getItem('sl.play.transpose.v1.j');
+
+test('easiest capo in the menu: one tap sets it, another takes it off', () =>
+  scene(FLAT_SONG, async (t) => {
+    await openMenu(t);
+    const pill = () => t.q('easiest-capo');
+    assert.equal(pill().textContent, 'Easiest: Capo 3G D Em C. Chords: G, D, E minor, C');
+    assert.equal(pill().querySelector('[aria-hidden="true"]').textContent, 'G D Em C');
+    assert.equal(pill().getAttribute('aria-pressed'), 'false');
+    await t.tap('easiest-capo');
+    assert.equal(saved(), '-3');
+    assert.equal(t.q('transpose-value').textContent, 'Capo 3');
+    assert.equal(t.q('capo-indicator').textContent, 'Capo 3');
+    assert.equal(pill().getAttribute('aria-pressed'), 'true');
+    assert.match(pill().textContent, /^Easiest: Capo 3G D Em C/, 'the advice does not move with the capo');
+    await t.tap('transpose-down');
+    assert.equal(pill().getAttribute('aria-pressed'), 'false', 'capo 4 is not the easiest one');
+    await t.tap('easiest-capo');
+    assert.equal(saved(), '-3');
+    await t.tap('easiest-capo');
+    assert.equal(saved(), null);
+    assert.equal(t.q('transpose-value').textContent, 'Off');
+  }));
+
+test('easiest capo: a song that needs none says so; no advice for a part a capo is no use to', async () => {
+  await scene({}, async (t) => {
+    await openMenu(t);
+    assert.equal(t.q('easiest-none').textContent, 'No capo needed');
+    assert.equal(t.q('easiest-capo'), null);
+  });
+  for (const [part, shown] of [['keys', false], ['bass', false], ['drums', false], ['guitar', true], ['vocals', true]])
+    await scene({ ...FLAT_SONG, stored: { 'sl.play.part.v1': part } }, async (t) => {
+      await openMenu(t);
+      assert.equal(t.q('easiest-capo') !== null, shown, part);
+      assert.ok(t.q('transpose-group'), 'the stepper stays for every part');
+    });
+});
+
+test('easiest capo in the sheet: the tapped chord turns into its easier shape and back, the sheet stays', () =>
+  scene(FLAT_SONG, async (t) => {
+    await t.tap('now-shape');
+    assert.equal(t.name(), 'B♭');
+    assert.equal(t.q('shape-capo').textContent, 'Easiest: Capo 3');
+    assert.equal(t.q('shape-capo').getAttribute('aria-pressed'), 'false');
+    await t.tap('shape-capo');
+    assert.equal(saved(), '-3');
+    assert.equal(t.name(), 'G');
+    assert.equal(t.q('shape-diagram').dataset.frets, '3 2 0 0 0 3');
+    assert.equal(t.q('shape-capo').getAttribute('aria-pressed'), 'true');
+    assert.equal(document.activeElement, t.q('shape-capo'), 'the keyboard stays on it');
+    await t.tap('shape-capo');
+    assert.equal(saved(), null);
+    assert.equal(t.name(), 'B♭');
+    assert.deepEqual(t.calls, [], 'the song is not touched');
+  }));
+
+test('easiest capo in the sheet: only on Guitar, only when one helps, not over a capo the player chose', async () => {
+  await scene(FLAT_SONG, async (t) => {
+    await t.tap('now-shape');
+    for (const id of ['ukulele', 'piano']) {
+      await t.tap(`shape-tab-${id}`);
+      assert.equal(t.q('shape-capo'), null, id);
+    }
+    await t.tap('shape-tab-guitar');
+    assert.ok(t.q('shape-capo'));
+  });
+  await scene({}, async (t) => {
+    await t.tap('now-shape');
+    assert.equal(t.q('shape-capo'), null);
+  });
+  for (const [semis, shown] of [['-1', false], ['2', false], ['-3', true]])
+    await scene({ ...FLAT_SONG, stored: { 'sl.play.transpose.v1.j': semis } }, async (t) => {
+      await t.tap('now-shape');
+      assert.equal(t.q('shape-capo') !== null, shown, semis);
+    });
+});
+
+test('easiest capo in the sheet, following: a held tapped chord stays the tapped chord; the live chord stays live', () =>
+  scene({ ...FLAT_SONG, stored: { [Sheet.SHAPE_FOLLOW_KEY]: '1' } }, async (t) => {
+    await t.click(t.cell('Gm'));
+    await t.at(2);
+    await t.tap('shape-capo');
+    await t.at(2.5);
+    assert.equal(t.name(), 'Em', 'B♭ still sounds: the tapped Gm, at capo 3');
+    await t.tap('shape-capo');
+    await t.at(3);
+    assert.equal(t.name(), 'Gm', 'and back');
+    await t.tap('shape-capo');
+    await t.at(5);
+    assert.equal(t.name(), 'D', 'the next chord sounds: F at capo 3');
+    await t.tap('shape-capo');
+    await t.at(5.5);
+    assert.equal(t.name(), 'F', 'live stays live');
+    assert.equal(t.q('shape-name').dataset.live, 'true');
+  }));
+
+test('easiest capo reads the chords as shown: Simple and Detailed can differ', async () => {
+  // Detailed: F is 4 s of 48 (under a tenth), Fmaj7 is open: no capo. Simple joins Fmaj7 and F into 8 s of F: capo 5.
+  const song = { song: ['C:maj', 'F:maj7', 'F:maj', 'G:maj', 'A:min', 'C:maj', 'G:maj', 'A:min', 'C:maj', 'G:maj', 'C:maj', 'G:maj'], key: 'C major' };
+  await scene({ ...song, stored: { 'sl.play.chordMode.v1': 'detailed' } }, async (t) => {
+    await openMenu(t);
+    assert.equal(t.q('easiest-none').textContent, 'No capo needed');
+  });
+  await scene({ ...song, stored: { 'sl.play.chordMode.v1': 'simple' } }, async (t) => {
+    await openMenu(t);
+    assert.match(t.q('easiest-capo').textContent, /^Easiest: Capo 5/);
+  });
+});
+
+test('easiest capo in the sheet: capo on and off gives the chord back exactly as tapped, with no key known', () =>
+  scene({ song: ['Bb:maj', 'F:maj', 'G:min', 'Eb:maj'] }, async (t) => {
+    await t.tap('now-shape');
+    assert.equal(t.name(), 'B♭');
+    await t.tap('shape-capo');
+    assert.equal(t.name(), 'G');
+    await t.tap('shape-capo');
+    assert.equal(t.name(), 'B♭');
+  }));
+
+test('easiest capo in the sheet: a mouse press on it leaves Close for the sheet, so Space still plays', () =>
+  scene(FLAT_SONG, async (t) => {
+    await t.tap('now-shape');
+    assert.equal(document.activeElement, t.q('shape-close'));
+    const e = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
+    await t.dom.act(() => t.q('shape-capo').dispatchEvent(e));
+    assert.equal(e.defaultPrevented, true);
+    assert.equal(document.activeElement, t.q('shape-sheet'));
   }));

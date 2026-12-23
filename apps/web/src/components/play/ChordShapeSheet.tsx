@@ -80,8 +80,10 @@ const keepFocus = (e: ReactMouseEvent) => {
 export interface ChordShapeSheetProps {
   /** The tapped chord; null = closed. */
   readonly chord: ShapeChord | null;
+  /** Which tap that is, when `chord` can change without a new one (a capo moves it). Default: `chord` itself. */
+  readonly tap?: object | null;
   /** The chord sounding now and the one after it, for "Follow the song". */
-  readonly now: ShapeChord | null;
+  readonly now: (ShapeChord & { readonly at: number }) | null;
   readonly next: ShapeChord | null;
   /** The instrument shown until one is picked on this device. */
   readonly defaultInstrument: Instrument;
@@ -92,9 +94,11 @@ export interface ChordShapeSheetProps {
   readonly returnFocus?: () => HTMLElement | null;
   /** Opened with a mouse or finger: focus goes to the sheet, not to Close, so Space still plays. */
   readonly byPointer?: boolean;
+  /** The capo that makes the whole song easiest on guitar, shown on the Guitar tab. */
+  readonly easiest?: { readonly capo: number; readonly on: boolean; readonly onToggle: () => void } | null;
 }
 
-export function ChordShapeSheet({ chord, now, next, defaultInstrument, playing, canPlay, onTogglePlay, onClose, returnFocus, byPointer = false }: ChordShapeSheetProps) {
+export function ChordShapeSheet({ chord, tap = chord, now, next, defaultInstrument, playing, canPlay, onTogglePlay, onClose, returnFocus, byPointer = false, easiest = null }: ChordShapeSheetProps) {
   const [picked, setPicked] = useState<Instrument | null>(null);
   const [follow, setFollow] = useState(false);
   useEffect(() => {
@@ -104,23 +108,29 @@ export function ChordShapeSheet({ chord, now, next, defaultInstrument, playing, 
   }, []);
   const instrument = picked ?? defaultInstrument;
   // Following: a tapped chord is shown until the next chord sounds. With nothing sounding yet it stays.
-  const [tapped, setTapped] = useState<ShapeChord | null>(null);
-  const [heldBy, setHeldBy] = useState<string | null>(null);
-  if (chord !== tapped) {
-    setTapped(chord);
-    setHeldBy(chord ? (now?.label ?? null) : null);
-  } else if (heldBy !== null && now?.label !== heldBy) setHeldBy(null);
+  const [tapped, setTapped] = useState<object | null>(null);
+  const [heldBy, setHeldBy] = useState<number | null>(null);
+  if (tap !== tapped) {
+    setTapped(tap);
+    setHeldBy(tap ? (now?.at ?? null) : null);
+  } else if (heldBy !== null && now?.at !== heldBy) setHeldBy(null);
   const live = follow && now !== null && heldBy === null;
   const shown = live ? now : chord;
+  const capo = instrument === 'guitar' ? easiest : null;
   return (
     <Sheet open={chord !== null} onClose={onClose} labelledBy="shape-title" modal={false} focusDialog={byPointer} returnFocus={returnFocus} testId="shape-sheet" className={styles.layer}>
       <div className={styles.head}>
         <h2 id="shape-title" className={styles.title}>
-          <span className={live ? `${styles.name} ${styles.live}` : styles.name} aria-hidden="true" data-testid="shape-name" data-live={live ? 'true' : undefined}>
+          <span className={[styles.name, live && styles.live, capo && (shown?.name.length ?? 0) > 5 && styles.nameSmall].filter(Boolean).join(' ')} aria-hidden="true" data-testid="shape-name" data-live={live ? 'true' : undefined}>
             {shown?.name}
           </span>
           <span className={styles.sr}>{`How to play ${shown?.spoken ?? ''}`}</span>
         </h2>
+        {capo ? (
+          <button type="button" className={`${styles.tab} ${styles.capo}`} aria-pressed={capo.on} onMouseDown={keepFocus} onClick={capo.onToggle} data-testid="shape-capo">
+            {`Easiest: Capo ${capo.capo}`}
+          </button>
+        ) : null}
         <button type="button" className={styles.close} onClick={onClose} aria-label="Close" data-autofocus data-testid="shape-close">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true" focusable="false">
             <path d="M6 6l12 12M18 6L6 18" />

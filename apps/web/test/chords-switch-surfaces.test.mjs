@@ -430,7 +430,7 @@ const ALLOW = {
   'src/app/api/set-lists/[id]/items/[item]/chords/route.ts': [2, 'API: the log line and the "could not load these chords" error'],
   'src/lib/set-share-join.ts': [2, 'the API path, and the "set is full" refusal (its chords can still be read at the link)'],
   'src/lib/set-share-join-server.ts': [0, 'comments and code names only'],
-  'src/components/set-share/set-share-ui.ts': [7, 'a shared set is its chord charts: the join line and the lead above the button, the "Chords now" chip and the chart button notes (29C S3/S5)'],
+  'src/components/set-share/set-share-ui.ts': [8, 'a shared set is its chord charts: the join line, the lead above the button and the full-set line, the "Chords now" chip and the chart button notes (29C S3/S5)'],
   'src/components/set-share/BandmateSet.tsx': [1, 'the member chords route for a copied chart (29C S5)'],
   'src/lib/set-lists-server.ts': [0, 'comments only'],
   'src/lib/set-lists.ts': [0, 'comment only (the `chart` field)'],

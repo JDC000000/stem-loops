@@ -190,6 +190,7 @@ test('visitor: the set name, songs in order and chords, signed out; no secret in
   const shared = await server.getSharedSet(token);
   assert.deepEqual(shared, {
     name: 'Friday gig',
+    full: false,
     songs: [
       { item_id: s.items[0], title: 'Wonderwall', available: true },
       { item_id: s.items[1], title: 'my take', available: true },

@@ -62,6 +62,44 @@ const q = (dom, id) => dom.find(`[data-testid="${id}"]`);
 const qa = (dom, id) => [...dom.window.document.querySelectorAll(`[data-testid="${id}"]`)];
 const tap = (dom, el) => dom.act(async () => { el.click(); for (let i = 0; i < 10; i++) await Promise.resolve(); });
 
+// ── back from sign-in on a set they already have, or a full one ───────────────
+test('back from sign-in: an earlier joiner and the owner go straight to theirs; a full set joins nobody', async () => {
+  for (const [props, want] of [
+    [{ mine: { id: MINE, own: false } }, [`/sets/${MINE}`]],
+    [{ mine: { id: SET, own: true } }, [`/sets/${SET}`]],
+    [{ full: true }, []],
+  ]) {
+    await withDom(async (dom) => {
+      const f = stubFetch({}); // any request throws, and is recorded
+      const went = [];
+      ui.markJoin(TOKEN);
+      try {
+        await dom.mount(React.createElement(JoinSet, { token: TOKEN, setName: 'x', songCount: 3, signedIn: true, autoJoin: true, go: (h) => went.push(h), ...props }));
+        await dom.act();
+        assert.deepEqual([went, f.calls], [want, []]);
+        assert.equal(ui.takeJoinMark(TOKEN), false, 'the mark is spent');
+      } finally {
+        f.restore();
+        await dom.unmountAll();
+      }
+    });
+  }
+});
+
+test('signed out on a full set: "Already joined? Sign in" leaves the mark, so they come back to their copy', async () => {
+  await withDom(async (dom) => {
+    try {
+      await dom.mount(React.createElement(JoinSet, { token: TOKEN, setName: 'x', songCount: 3, signedIn: false, full: true }));
+      const a = q(dom, 'full-signin');
+      a.addEventListener('click', (e) => e.preventDefault());
+      await tap(dom, a);
+      assert.equal(ui.takeJoinMark(TOKEN), true);
+    } finally {
+      await dom.unmountAll();
+    }
+  });
+});
+
 // ── pure ──────────────────────────────────────────────────────────────────────
 test('S5 status: ready plays, getting ready says minutes, a copied chart says chords now, else nothing', () => {
   assert.deepEqual(FIXTURE.items.map((s) => ui.songStatus(s)), [

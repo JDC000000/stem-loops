@@ -675,3 +675,13 @@ test('#659: every refusal and failure leaves sl-history alone (no Set-Cookie), a
     assert.equal(res.headers.has('set-cookie'), false, `${label}: the cookie was expired though the account still exists`);
   }
 });
+
+// The song library (043), set lists (044) and their share links (051) go with the account by FK
+// cascade; a bandmate's own copy of a set does not depend on it. The page has to say so.
+test('the delete page says what happens to the song library, set lists, shared links and saved copies', () => {
+  const src = readFileSync(join(WEB, 'src/app/account/delete/page.tsx'), 'utf8');
+  const [gone, kept] = src.split('What is kept:');
+  assert.match(gone, /<li>Your song library<\/li>/);
+  assert.match(gone, /<li>Your set lists\. Any link you shared to one stops working\.<\/li>/);
+  assert.match(kept, /<li>Copies of your set lists that other people saved to their own accounts\.<\/li>/);
+});

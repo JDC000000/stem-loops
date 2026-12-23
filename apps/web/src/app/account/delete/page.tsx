@@ -20,12 +20,15 @@ export default async function DeleteAccountPage() {
       <p style={{ color: 'var(--text-primary)', marginBottom: 4 }}>What will be deleted:</p>
       <ul style={{ color: 'var(--text-secondary)', marginTop: 0, paddingLeft: 20, lineHeight: 1.6 }}>
         <li>Your sign-in account (email, password and Google sign-in)</li>
+        <li>Your song library</li>
+        <li>Your set lists. Any link you shared to one stops working.</li>
         <li>Any chord corrections you saved</li>
         <li>Your remaining credit balance. Unused credits are not refunded.</li>
         <li>Any active subscription, which is cancelled immediately</li>
       </ul>
       <p style={{ color: 'var(--text-primary)', marginBottom: 4 }}>What is kept:</p>
       <ul style={{ color: 'var(--text-secondary)', marginTop: 0, paddingLeft: 20, lineHeight: 1.6 }}>
+        <li>Copies of your set lists that other people saved to their own accounts.</li>
         <li>
           A shell of any job that charged a credit, so purchases and credits stay accounted for. Your file names,
           your links and your audio are gone from it.

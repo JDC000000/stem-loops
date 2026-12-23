@@ -195,10 +195,10 @@ test('the control says and opens the same part: the current one, the first befor
   });
   await run(async (dom) => {
     // The chords can run a little behind the audio: the strip, and so the control, follow the chords.
-    await dom.mount(view({ chordPosition: 59.9, chordLatencySec: 0.2, snapshot: { ...view().props.snapshot, positionSec: 60.05 } }));
-    const label = id(dom, 'name-part').getAttribute('aria-label').replace('Name this part: ', '');
+    await dom.mount(view({ chordLatencySec: 0.2, snapshot: { ...view().props.snapshot, status: 'playing', positionSec: 60.05 } }));
+    assert.equal(id(dom, 'name-part').getAttribute('aria-label'), 'Name this part: Chorus 1');
     await click(dom, 'name-part');
-    assert.ok(id(dom, 'name-part-sheet').querySelector('strong').textContent.startsWith(`${label} · `));
+    assert.equal(id(dom, 'name-part-sheet').querySelector('strong').textContent, 'Chorus 1 · 0:20');
   });
 });
 

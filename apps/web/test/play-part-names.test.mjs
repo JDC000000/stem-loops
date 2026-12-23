@@ -157,7 +157,7 @@ test('player: "Rename parts" is a Song info button (D6) that opens the sheet; ch
   assert.match(src, /data-testid="info-rename-parts"[\s\S]{0,200}setRenameOpen\(true\)[\s\S]{0,80}Rename parts/);
   assert.doesNotMatch(src, /menu-rename-parts/, 'D6 (audit #2): not a ⋯ menu item any more');
   assert.match(src, /applyPartNames\(sections, customNames\)/);
-  assert.match(src, /openPartNames\(\{ jobId, account: parseAccountNames\(partFixes\) \}\)/);
+  assert.match(src, /openPartNames\(\{\s+jobId,\s+account: parseAccountNames\(partFixes\),/);
   assert.match(src, /saveNames\(collectPartNames\(drafts, sections, defaultNames, customNames\)\)/);
   assert.match(src, /<SectionLoop[\s\S]{0,80}names=\{names\}/);
   assert.doesNotMatch(readFileSync(join(WEB, 'src/lib/play/part-names.ts'), 'utf8'), /fetch\(|\/api\//, 'the rules and the device copy: the network is part-name-sync alone');

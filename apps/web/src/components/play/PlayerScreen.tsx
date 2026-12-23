@@ -730,8 +730,21 @@ export function PlayerScreen(props: ScreenProps) {
     const onDoc = (e: Event) => {
       if (!menuRef.current?.contains(e.target as Node) && e.target !== menuButton.current) setMenuOpen(false);
     };
-    globalThis.document?.addEventListener('pointerdown', onDoc);
-    return () => globalThis.document?.removeEventListener('pointerdown', onDoc);
+    // Escape closes the menu wherever focus is, before anything under it (the start card, the
+    // non-modal Mix sheet): heard on the way down, and marked as used.
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      e.preventDefault();
+      setMenuOpen(false);
+      menuButton.current?.focus();
+    };
+    const doc = globalThis.document;
+    doc?.addEventListener('pointerdown', onDoc);
+    doc?.addEventListener('keydown', onKey, true);
+    return () => {
+      doc?.removeEventListener('pointerdown', onDoc);
+      doc?.removeEventListener('keydown', onKey, true);
+    };
   }, [menuOpen]);
 
   // ── Simple / Detailed chords (Phase A, D6) ─────────────────────────────────
@@ -1014,14 +1027,6 @@ export function PlayerScreen(props: ScreenProps) {
             aria-expanded={menuOpen}
             aria-controls="player-menu"
             onClick={() => setMenuOpen((o) => !o)}
-            onKeyDown={(e) => {
-              // Escape on the ⋯ button itself closes its menu first (and not a
-              // non-modal Mix sheet behind it).
-              if (e.key === 'Escape' && menuOpen) {
-                e.preventDefault();
-                setMenuOpen(false);
-              }
-            }}
             data-testid="player-more"
           >
             <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false">
@@ -1035,13 +1040,6 @@ export function PlayerScreen(props: ScreenProps) {
               id="player-menu"
               ref={menuRef}
               className={styles.menu}
-              onKeyDown={(e) => {
-                if (e.key === 'Escape') {
-                  e.preventDefault(); // the menu used the key: a non-modal Mix sheet stays open
-                  setMenuOpen(false);
-                  menuButton.current?.focus();
-                }
-              }}
             >
               {/* #496: the chord items, like Capo / transpose below, show only
                   when the song has chords (reported by the overlay). */}

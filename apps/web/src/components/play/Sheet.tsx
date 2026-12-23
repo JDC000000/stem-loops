@@ -100,14 +100,16 @@ export function Sheet({ open, onClose, labelledBy, children, keepMounted = false
     };
   }, [open]);
 
-  // Non-modal: focus may be anywhere on the page (the sheet does not trap it),
-  // so Escape is heard at the document. A handler that already used the key
-  // (the ⋯ menu closing itself, a modal sheet) calls preventDefault and wins.
+  // Focus may be anywhere on the page (a non-modal sheet does not trap it, and a
+  // modal one loses it when the focused control goes away), so Escape is heard at
+  // the document. A handler that already used the key (the ⋯ menu closing itself, a
+  // modal sheet) calls preventDefault and wins; a non-modal sheet waits for a modal one.
   useEffect(() => {
-    if (!open || modal) return;
+    if (!open) return;
     const doc = globalThis.document;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || e.defaultPrevented) return;
+      if (!modal && doc.querySelector('[aria-modal="true"]')) return;
       e.preventDefault();
       close.current();
     };

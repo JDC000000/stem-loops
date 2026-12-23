@@ -646,8 +646,27 @@ test('Escape closes the card like its X, after an open menu or sheet has had the
     await t.tap('player-more');
     await t.dom.act(() => [...document.querySelectorAll('#player-menu button')].find((b) => b.textContent === 'Song info').click());
     assert.ok(t.q('info-sheet'));
-    await esc(t, document.body); // focus lost to the page: still not the card's key
+    await esc(t, document.body); // focus lost to the page: the sheet still closes first
+    assert.equal(t.q('info-sheet'), null);
     assert.ok(t.q('start-card'));
+    // The menu does not trap Tab: with focus on the card's X, Escape closes the menu and only the menu.
+    await t.tap('player-more');
+    await t.dom.act(() => t.q('start-close').focus());
+    await esc(t);
+    assert.equal(t.q('player-more').getAttribute('aria-expanded'), 'false');
+    assert.ok(t.q('start-card'));
+    assert.equal(t.focus(), 'player-more');
+    await esc(t);
+    assert.equal(t.q('start-card'), null, 'then the card');
+    // A modal sheet over the open Mix sheet, focus on the page: the one on top closes.
+    await t.tap('transport-mix');
+    await t.tap('player-more');
+    await t.dom.act(() => [...document.querySelectorAll('#player-menu button')].find((b) => b.textContent === 'Song info').click());
+    await esc(t, document.body);
+    assert.equal(t.q('info-sheet'), null);
+    assert.equal(t.q('mix-sheet-backdrop').hidden, false, 'the Mix sheet stays');
+    await esc(t, document.body);
+    assert.equal(t.q('mix-sheet-backdrop').hidden, true);
   });
 });
 

@@ -83,6 +83,8 @@ import {
   type SetListDetail,
   type SetListItem,
 } from '@/lib/set-lists';
+import { deleteCopyNote, shareCopyNote } from '@/lib/demo-sets';
+import { SHARE_COPY_NOTE } from '@/lib/set-share';
 import { ShareSet } from './ShareSet';
 import { BandmateSet } from '@/components/set-share/BandmateSet';
 import { readPart } from '@/lib/play/presets';
@@ -959,7 +961,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
 
       {editable ? (
         <div ref={sharePanel}>
-          <ShareSet listId={list.id} name={list.name} hasSongs={itemCount > 0} copy={list.from_share === true} onLink={setLinkOn} />
+          <ShareSet listId={list.id} name={list.name} hasSongs={itemCount > 0} copyNote={list.from_share === true ? shareCopyNote(list.items, SHARE_COPY_NOTE) : undefined} onLink={setLinkOn} />
         </div>
       ) : null}
 
@@ -979,7 +981,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
           </button>
         </div>
       ) : null}
-      {editable ? <p className={styles.status}>{list.from_share === true ? DELETE_COPY_NOTE : DELETE_LIST_NOTE}</p> : null}
+      {editable ? <p className={styles.status}>{list.from_share === true ? deleteCopyNote(list.items, DELETE_COPY_NOTE) : DELETE_LIST_NOTE}</p> : null}
 
       <Sheet open={confirm} onClose={() => setConfirm(false)} labelledBy="delete-set-title" returnFocus={() => (deleteFrom.current === 'top' ? topDelete.current : deleteButton.current)} testId="set-delete-sheet">
         <div className={styles.sheetBody}>
@@ -987,7 +989,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
             Delete “{list.name}”?
           </h2>
           <p className={styles.note} style={{ margin: 0 }}>
-            {list.from_share === true ? DELETE_COPY_NOTE : `${DELETE_LIST_NOTE} Songs in your song library stay there.`}
+            {list.from_share === true ? deleteCopyNote(list.items, DELETE_COPY_NOTE) : `${DELETE_LIST_NOTE} Songs in your song library stay there.`}
           </p>
           {linkOn === false ? null : (
             <p className={styles.note} style={{ margin: 0 }} data-testid="set-delete-link">

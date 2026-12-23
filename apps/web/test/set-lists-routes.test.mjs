@@ -414,8 +414,9 @@ test('AC 3: one song in two lists; deleting a list removes its items only, never
 
 test('AC 3: the list page says deleting a list never deletes songs, beside the delete control and in the confirm', () => {
   const src = read('src/components/setlists/SetListView.tsx');
-  // A copy of a bandmate's set says something else in both places (set-share-ui.test.mjs).
-  assert.equal((src.match(/from_share === true \? DELETE_COPY_NOTE : (`\$\{)?DELETE_LIST_NOTE/g) ?? []).length, 2);
+  // A copy of a bandmate's set says something else in both places (set-share-ui.test.mjs), and a demo set drops the bandmate (demo-sets.test.mjs).
+  assert.equal((src.match(/from_share === true \? deleteCopyNote\(list\.items, DELETE_COPY_NOTE\) : (`\$\{)?DELETE_LIST_NOTE/g) ?? []).length, 2);
+  assert.match(src, /<ShareSet .*copyNote=\{list\.from_share === true \? shareCopyNote\(list\.items, SHARE_COPY_NOTE\) : undefined\}/);
 });
 
 // ═══ AC 4: reorder ═══════════════════════════════════════════════════════════

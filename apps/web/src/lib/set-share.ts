@@ -34,4 +34,14 @@ export type SharedViewer = { mine: { id: string; own: boolean; missing?: number 
 
 export const sharePath = (token: string): string => `/s/${token}`;
 export const sharedSongPath = (token: string, itemId: string): string => `/s/${token}/${itemId}`;
+/**
+ * The shared page an address names, built again from its token and item id, or null for any other
+ * address. Never the given text: what comes back can only be a page of this site.
+ */
+export function sharedPageOf(pathname: string): string | null {
+  const [root, s, token, item, ...rest] = pathname.split('/');
+  if (root !== '' || s !== 's' || !isShareToken(token) || rest.length > 0) return null;
+  if (item === undefined || item === '') return sharePath(token);
+  return /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(item) ? sharedSongPath(token, item) : null;
+}
 export const sharedChordsApi = (token: string, itemId: string): string => `/api/s/${token}/songs/${itemId}/chords`;

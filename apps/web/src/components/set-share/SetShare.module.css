@@ -22,6 +22,12 @@
   padding: 12px 0 calc(12px + env(safe-area-inset-bottom));
   background: var(--bg-page);
 }
+/* The song page's bar stays where it is (a chart under a 119 px bar is hard to read), and so does
+   any bar when the text is very large: 20em is 320 px at normal text, 640 px at double. */
+.flat { position: static; }
+@media (max-width: 20em), (max-height: 20em) { .bar { position: static; } }
+/* On the set page, a link that takes focus scrolls clear of the bar. */
+:global(html):has(.bar:not(.flat)) { scroll-padding-bottom: 140px; }
 .primary {
   display: flex;
   align-items: center;
@@ -43,6 +49,12 @@
 .primary:active { background: var(--accent-active); }
 .primary[aria-disabled='true'] { opacity: 0.6; cursor: progress; }
 .note:empty { display: none; }
+
+/* S1 / S2 */
+.crumbs { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin: 0; font-size: 14px; }
+/* A 60-character set name with no spaces wraps instead of pushing the position off a 360px screen. */
+.crumbs > a { min-width: 0; overflow-wrap: anywhere; }
+.position { flex: 0 0 auto; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
 
 /* S3 */
 .join {
@@ -129,3 +141,6 @@
 
 /* Headings that take focus when a view opens (tabIndex -1): no ring, since they are not controls. */
 .focusHead:focus { outline: none; }
+
+/* The one line above the join button: what they get, before any tap. */
+.lead { margin: 0; font-size: 14px; line-height: 1.4; color: var(--text-primary); text-align: center; }

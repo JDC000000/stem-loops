@@ -55,6 +55,9 @@ export function openDemo(e: MouseEvent<HTMLAnchorElement>): void {
   if (!play || !idle) return;
   // HomeDemo's open() takes this mark (DEMO_OPENER), so closing the player focuses this link.
   e.currentTarget.setAttribute(DEMO_OPENER, '');
+  // #demo already in the address ("Try the demo", or arriving at /#demo): take it off first, or
+  // Back (which closes the player) scrolls to the card and drops focus, as above (round 3).
+  if (location.hash === '#demo') history.replaceState(history.state, '', location.pathname + location.search);
   play.click();
 }
 

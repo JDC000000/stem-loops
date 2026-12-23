@@ -115,7 +115,8 @@ export function HomeDemo({ chordsShown = true }: { chordsShown?: boolean } = {})
     // A failed load: Play was disabled while it held focus, which drops focus to the body. Give it
     // back, so a keyboard or screen-reader user is on the button that tries again.
     if (state.kind === 'error' && (document.activeElement === null || document.activeElement === document.body)) {
-      playRef.current?.focus();
+      // preventScroll: the visitor may have scrolled away while it loaded; don't pull the page back.
+      playRef.current?.focus({ preventScroll: true });
     }
   }, [state.kind]);
 

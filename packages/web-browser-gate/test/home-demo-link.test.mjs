@@ -306,9 +306,9 @@ for (const [w, h] of [[320, 568], [390, 844]]) {
 }
 
 /** The real home page at a real origin, so GET /api/demos answers (the player layer is stubbed). */
-async function openServed(built, w, h, { failSlow = false } = {}) {
+async function openServed(built, w, h, { failSlow = false, motion = 'reduce', path = '/' } = {}) {
   const phone = w < 760;
-  const ctx = await browser.newContext({ viewport: { width: w, height: h }, isMobile: phone, hasTouch: phone, reducedMotion: 'reduce' });
+  const ctx = await browser.newContext({ viewport: { width: w, height: h }, isMobile: phone, hasTouch: phone, reducedMotion: motion });
   const page = await ctx.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
@@ -324,7 +324,7 @@ async function openServed(built, w, h, { failSlow = false } = {}) {
         `<style>${built.css}</style></head><body><div id="root"></div><script>${built.js}</script></body></html>`,
     });
   });
-  await page.goto('http://gate.test/');
+  await page.goto(`http://gate.test${path}`);
   await page.waitForSelector('#cta', { timeout: 30000 });
   return { ctx, page, errors };
 }
@@ -371,6 +371,60 @@ for (const via of ['link', 'play']) {
     }
   });
 }
+
+test('arriving at /#demo: "Open the full song" then Back still puts focus on the link, on screen', async () => {
+  assert.ok(shipped, 'home page bundle (first test) failed');
+  const { ctx, page, errors } = await openServed(shipped, 390, 844, { path: '/#demo' });
+  try {
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.click('[data-testid="home-switch-line"] a');
+    await page.waitForSelector('#demo[data-demo-state="open"]');
+    await page.goBack();
+    await page.waitForSelector('#demo[data-demo-state="poster"]');
+    await page.waitForTimeout(100);
+    assert.equal(await focused(page), 'switch-link');
+    const r = await page.evaluate(() => {
+      const b = document.querySelector('[data-testid="home-switch-line"] a').getBoundingClientRect();
+      return { top: b.top, bottom: b.bottom, vh: innerHeight };
+    });
+    assert.ok(r.top >= 0 && r.bottom <= r.vh, `link on screen: ${r.top}..${r.bottom} of ${r.vh}`);
+    assert.deepEqual(errors, []);
+  } finally {
+    await ctx.close();
+  }
+});
+
+test('a slow load that fails, without reduced motion, after the visitor scrolled away: focus returns to Play without moving the page', async () => {
+  assert.ok(shipped, 'home page bundle (first test) failed');
+  const { ctx, page } = await openServed(shipped, 390, 844, { failSlow: true, motion: 'no-preference' });
+  try {
+    await page.click('[data-testid="home-demo-play"]');
+    await page.evaluate(() => window.scrollTo(0, 0));
+    const before = await page.evaluate(() => scrollY);
+    await page.waitForSelector('[data-testid="home-demo-error"]', { timeout: 10000 });
+    await page.waitForTimeout(400);
+    assert.equal(await focused(page), 'home-demo-play');
+    assert.equal(await page.evaluate(() => scrollY), before, 'the page stays where the visitor put it');
+  } finally {
+    await ctx.close();
+  }
+});
+
+test('a slow load that fails while the visitor has moved focus elsewhere: focus stays where they put it', async () => {
+  assert.ok(shipped, 'home page bundle (first test) failed');
+  const { ctx, page } = await openServed(shipped, 390, 844, { failSlow: true });
+  try {
+    await page.click('[data-testid="home-demo-play"]');
+    await page.focus('.demo-song >> nth=1');
+    const mine = await page.evaluate(() => document.activeElement?.textContent);
+    await page.waitForSelector('[data-testid="home-demo-error"]', { timeout: 10000 });
+    await page.waitForTimeout(100);
+    assert.equal(await page.evaluate(() => document.activeElement?.textContent), mine);
+    assert.ok(mine && !/Play the demo/.test(mine), `focus was moved to a song button: ${mine}`);
+  } finally {
+    await ctx.close();
+  }
+});
 
 test('signed in, opened at 1180 and turned to 820 (the switch card is now hidden), then Back: focus is on "Play the demo", not the body', async () => {
   assert.ok(shipped, 'home page bundle (first test) failed');

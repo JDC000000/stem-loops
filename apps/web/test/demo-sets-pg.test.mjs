@@ -132,7 +132,8 @@ beforeEach(async () => {
   if (!pool) return;
   await wipe();
   host = await user();
-  await job(host, null, { demo: true });
+  // Queued: a done demo song here would show up in demo-songs-pg.test.mjs, which runs in parallel.
+  await job(host, null, { demo: true, status: 'queued' });
 });
 
 test('opening a set makes the caller’s own copy: three songs in order, chords now, no audio, no job', { skip }, async () => {

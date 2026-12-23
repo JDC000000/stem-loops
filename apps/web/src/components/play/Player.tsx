@@ -502,6 +502,8 @@ export default function Player({
   const engineRef = useRef<PlayEngine | null>(null);
   /** The phone output route; null on the desktop path. */
   const outputRef = useRef<BackgroundOutput | null>(null);
+  // PlayerScreen's first-start rule, for a Play that does not come from its own buttons.
+  const beforePlayRef = useRef<(() => void) | null>(null);
   const titleRef = useRef(title);
   titleRef.current = title;
   // Phase C C1: false where this browser has no AudioWorklet (or it failed).
@@ -559,6 +561,7 @@ export default function Player({
         artist: MEDIA_ARTIST,
         artworkUrl: MEDIA_ARTWORK_URL,
         onPlay: () => {
+          beforePlayRef.current?.();
           setPlaybackAudioSession(globalThis.navigator);
           outputRef.current?.play();
           engineRef.current?.play();
@@ -838,6 +841,7 @@ export default function Player({
       lightAudio={lightAudio}
       chordLatencySec={chordLatencySec}
       onPlay={onPlay}
+      beforePlayRef={beforePlayRef}
       onPause={onPause}
       onPrime={onPrime}
       onUnprime={onUnprime}
@@ -874,6 +878,8 @@ export interface PlayerViewProps {
   /** Phone route only: how far to hold the chord playhead behind the engine clock while playing. */
   readonly chordLatencySec?: number;
   readonly onPlay: () => void;
+  /** PlayerScreen puts here what a Play from the lock screen or headphones runs first (the first start's mute). */
+  readonly beforePlayRef?: { current: (() => void) | null };
   readonly onPause: () => void;
   /**
    * Count-in: do everything that needs the user's tap (audio session, `<audio>`

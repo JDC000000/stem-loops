@@ -52,7 +52,7 @@ const graph = buildModuleGraph({
       export function routeLatencySec(src, routed) { return routed ? globalThis.__startRig.routeSec : 0; }
       export function setPlaybackAudioSession() { return true; }
       export function wireAudioResume() { return () => {}; }
-      export function wireMediaSession() { return null; }`,
+      export function wireMediaSession(_, o) { globalThis.__startRig.media = o; return null; }`,
   },
 });
 const React = (await import('react')).default;
@@ -526,6 +526,7 @@ const STARTS = {
   'Shift+Enter on a part': (t) => t.dom.act(() => key(chip(t), { key: 'Enter', shiftKey: true })),
   Space: (t) => t.dom.act(() => key(document.body, { key: ' ', code: 'Space' })),
 };
+const lockPlay = (t) => t.dom.act(() => t.rig.media.onPlay());
 
 test('every way to start a song for the first time mutes the remembered part, once', async () => {
   for (const [what, go] of Object.entries(STARTS)) {
@@ -602,6 +603,43 @@ test('the count after "Tap to resume sound" does not promise a mute; the next Pl
     assert.deepEqual(t.muted(), []);
     await t.dom.act(() => t.rig.engine.pause());
     assert.equal(t.q('transport-play').getAttribute('aria-label'), 'Play without guitar');
+  });
+});
+
+test('Play on the lock screen or headphones: the first one mutes the remembered part, and follows the green Play otherwise', async () => {
+  await scene({ part: 'guitar', countIn: true }, async (t) => {
+    await t.finish();
+    await lockPlay(t);
+    assert.equal(t.status(), 'playing', 'at once: no count');
+    assert.deepEqual(t.muted(), ['guitar']);
+    await t.dom.act(() => { t.rig.engine.setMute('guitar', false); t.rig.engine.pause(); });
+    await lockPlay(t);
+    assert.deepEqual(t.muted(), [], 'only the first');
+  });
+  await scene({ part: 'guitar' }, async (t) => {
+    await t.finish();
+    await t.dom.act(() => t.dom.find('[data-testid="part-pills"] [data-stem="bass"]').click());
+    await lockPlay(t);
+    assert.deepEqual(t.muted(), [], 'a mix the player touched');
+  });
+  await scene({ part: 'guitar' }, async (t) => {
+    await t.finish();
+    await t.dom.act(() => t.rig.engine.block());
+    await lockPlay(t);
+    assert.deepEqual(t.muted(), [], 'it only brought the sound back');
+    await t.dom.act(() => t.rig.engine.pause());
+    await lockPlay(t);
+    assert.deepEqual(t.muted(), ['guitar']);
+  });
+  // The count after "Tap to resume sound" promised no mute.
+  await scene({ part: 'guitar', countIn: true }, async (t) => {
+    await t.finish();
+    await t.dom.act(() => t.rig.engine.block());
+    await t.tap('transport-play');
+    await t.dom.act(() => t.rig.engine.setPlain());
+    assert.equal(t.beat(), '4');
+    await lockPlay(t);
+    assert.deepEqual(t.muted(), []);
   });
 });
 

@@ -227,6 +227,7 @@ export function PlayerScreen(props: ScreenProps) {
     beatGrid = null,
     lightAudio = false,
     onPlay,
+    beforePlayRef,
     onPause,
     onPrime,
     onUnprime,
@@ -528,6 +529,8 @@ export function PlayerScreen(props: ScreenProps) {
   const firstStartOnPart = () => {
     if (!playingNow && !counting && !cutCount.current) firstStart();
   };
+  // Play on the lock screen or headphones: the green Play's rule, without its count (as before).
+  if (beforePlayRef) beforePlayRef.current = playable && !playingNow && !counting ? firstStart : null;
 
   // D4: a TAP jumps to the section and plays (a loop that was on goes off);
   // a tap on a chip of the running loop stops the loop.

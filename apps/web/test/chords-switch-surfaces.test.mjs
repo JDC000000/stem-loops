@@ -166,7 +166,10 @@ async function surfaces(flag) {
       'entityOneLiner': site.entityOneLiner(),
       'ogImage + ogAlt': `${site.ogImage()} ${site.ogAlt()}`,
       'every registry page description': pages.PUBLIC_PAGES.map((p) => p.description).join('\n'),
-      'every registry page metadata': JSON.stringify(pages.PUBLIC_PAGES.map((p) => meta.pageMetadata(p))),
+      // Every page but /compare/chordify, whose own name says "Chord": with the switch off it is
+      // notFound() and unpublished (test/search-pages.test.mjs renders it OFF and proves both).
+      // Its description is still in the line above, chord-free.
+      'every registry page metadata': JSON.stringify(pages.PUBLIC_PAGES.filter((p) => p.path !== '/compare/chordify').map((p) => meta.pageMetadata(p))),
       'JSON-LD': JSON.stringify(jsonld.homeGraph()),
       'welcome email (subject + text)': `${email.subject}\n${email.text}`,
       'welcome email (html)': email.html,
@@ -452,6 +455,8 @@ const ALLOW = {
 // pinned at their exact copy count too (review A3). Every chord literal in them is either inside a
 // switch branch that an OFF render proves gone, or a /privacy or /terms DISCLOSURE.
 const SWITCHED = {
+  'src/components/search/SearchPage.tsx': 26, // search-only pages: ON branches, and Chordify (a name) on its page, which is notFound() with the switch off
+  'src/app/(landing)/compare/chordify/page.tsx': 2, // the path in comments and pageFor(); notFound() with the switch off
   'src/app/(landing)/page.tsx': 2, // A4: the hero lead and the OG description, both ON branches
   'src/app/loops/page.tsx': 0, // reads the switch and passes it to LoopsView
   'src/app/(landing)/privacy/page.tsx': 11, // +3: the share-link and saved-copy DISCLOSURES (PRIVACY_DISCLOSURES)
@@ -460,7 +465,7 @@ const SWITCHED = {
   'src/lib/emails/templates/welcome.ts': 1,
   'src/lib/seo/jsonld.ts': 1,
   'src/lib/seo/llms.ts': 1,
-  'src/lib/seo/pages.ts': 2,
+  'src/lib/seo/pages.ts': 10, // + the search-only pages: the ON branches of three descriptions, /compare/chordify (path, title, comments)
   'src/lib/seo/site.ts': 3,
 };
 const IMPORT_RE = /import \{[^}]*\bchordsLineShown\b[^}]*\} from '(?:@\/lib\/chords-claim|\.\.\/chords-claim\.ts|\.\/chords-claim)'/;

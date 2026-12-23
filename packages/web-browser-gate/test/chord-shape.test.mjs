@@ -310,6 +310,20 @@ for (const vp of SIZES) {
           assert.match(await page.textContent('[data-testid="shape-view"]'), /No shape yet/);
           assert.equal(await page.$('[data-testid="shape-diagram"]'), null);
         } else await check(page, `${tag}-${name}`);
+        if (name !== 'none') {
+          // Every chord of this song is a barre: the capo pill, then the open shape it gives.
+          const pill = '[data-testid="shape-capo"]';
+          const cut = () => page.$eval('[data-testid="shape-name"]', (e) => e.scrollWidth - e.clientWidth);
+          assert.equal(await cut(), 0, 'the chord name is cut beside the capo pill');
+          if (name === 'barre') assert.equal(await page.textContent(pill), 'Easiest: Capo 2');
+          if (await page.$(pill)) {
+            await (phone ? page.tap(pill) : page.click(pill));
+            await check(page, `${tag}-${name}-capo`);
+            assert.equal(await page.getAttribute(pill, 'aria-pressed'), 'true');
+            assert.equal(await cut(), 0, 'the chord name is cut beside the capo pill, capo on');
+            if (name === 'barre') assert.equal(await page.textContent('[data-testid="shape-name"]'), 'Em');
+          }
+        }
         await page.click('[data-testid="shape-close"]');
       }
       assert.deepEqual(errors, []);

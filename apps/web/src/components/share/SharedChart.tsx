@@ -11,6 +11,7 @@ import styles from '@/components/setlists/SetLists.module.css';
 import { toObservations, type PlayChordsResult } from '@/chord/play-chords-loader';
 import { DEFAULT_CHORD_MODE, readChordMode, writeChordMode, type ChordMode } from '@/lib/play/chord-mode';
 import type { BeatGrid } from '@/lib/play/sections';
+import type { CapoAdvice } from '@/lib/play/easiest-capo';
 import { readTranspose, writeTranspose } from '@/lib/play/transpose';
 import type { LoopRegion } from '@/lib/play/types';
 import { CHORDS_UNAVAILABLE, sharedChordsApi } from '@/lib/set-share';
@@ -28,6 +29,7 @@ const LOAD_FAILED = 'We could not load these chords just now.';
 export function SharedChart({ token, itemId, api, goneText }: { token: string; itemId: string; api?: string; goneText?: string }) {
   const [state, setState] = useState<State>({ kind: 'loading' });
   const [transpose, setTranspose] = useState(0);
+  const [easiest, setEasiest] = useState<CapoAdvice | null>(null);
   const [mode, setMode] = useState<ChordMode>(DEFAULT_CHORD_MODE);
   useEffect(() => {
     setTranspose(readTranspose(itemId));
@@ -88,6 +90,7 @@ export function SharedChart({ token, itemId, api, goneText }: { token: string; i
     <div data-testid="shared-chart">
       <TransposeMenuItem
         value={transpose}
+        easiest={easiest}
         onChange={(n) => {
           setTranspose(n);
           writeTranspose(itemId, n);
@@ -122,6 +125,7 @@ export function SharedChart({ token, itemId, api, goneText }: { token: string; i
         simplify={mode === 'simple'}
         transpose={transpose}
         musicalKey={song.musicalKey}
+        onEasiestCapo={setEasiest}
       />
     </div>
   );

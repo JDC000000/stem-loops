@@ -92,9 +92,11 @@ export interface ChordShapeSheetProps {
   readonly returnFocus?: () => HTMLElement | null;
   /** Opened with a mouse or finger: focus goes to the sheet, not to Close, so Space still plays. */
   readonly byPointer?: boolean;
+  /** The capo that makes the whole song easiest on guitar, shown on the Guitar tab. */
+  readonly easiest?: { readonly capo: number; readonly on: boolean; readonly onToggle: () => void } | null;
 }
 
-export function ChordShapeSheet({ chord, now, next, defaultInstrument, playing, canPlay, onTogglePlay, onClose, returnFocus, byPointer = false }: ChordShapeSheetProps) {
+export function ChordShapeSheet({ chord, now, next, defaultInstrument, playing, canPlay, onTogglePlay, onClose, returnFocus, byPointer = false, easiest = null }: ChordShapeSheetProps) {
   const [picked, setPicked] = useState<Instrument | null>(null);
   const [follow, setFollow] = useState(false);
   useEffect(() => {
@@ -112,15 +114,21 @@ export function ChordShapeSheet({ chord, now, next, defaultInstrument, playing, 
   } else if (heldBy !== null && now?.label !== heldBy) setHeldBy(null);
   const live = follow && now !== null && heldBy === null;
   const shown = live ? now : chord;
+  const capo = instrument === 'guitar' ? easiest : null;
   return (
     <Sheet open={chord !== null} onClose={onClose} labelledBy="shape-title" modal={false} focusDialog={byPointer} returnFocus={returnFocus} testId="shape-sheet" className={styles.layer}>
       <div className={styles.head}>
         <h2 id="shape-title" className={styles.title}>
-          <span className={live ? `${styles.name} ${styles.live}` : styles.name} aria-hidden="true" data-testid="shape-name" data-live={live ? 'true' : undefined}>
+          <span className={[styles.name, live && styles.live, capo && (shown?.name.length ?? 0) > 5 && styles.nameSmall].filter(Boolean).join(' ')} aria-hidden="true" data-testid="shape-name" data-live={live ? 'true' : undefined}>
             {shown?.name}
           </span>
           <span className={styles.sr}>{`How to play ${shown?.spoken ?? ''}`}</span>
         </h2>
+        {capo ? (
+          <button type="button" className={`${styles.tab} ${styles.capo}`} aria-pressed={capo.on} onMouseDown={keepFocus} onClick={capo.onToggle} data-testid="shape-capo">
+            {`Easiest: Capo ${capo.capo}`}
+          </button>
+        ) : null}
         <button type="button" className={styles.close} onClick={onClose} aria-label="Close" data-autofocus data-testid="shape-close">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true" focusable="false">
             <path d="M6 6l12 12M18 6L6 18" />

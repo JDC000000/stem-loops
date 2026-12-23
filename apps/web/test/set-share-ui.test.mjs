@@ -503,6 +503,10 @@ test('the chart: chords through the share link only; transpose and Simple/Detail
       await dom.act(() => dom.find('[data-testid="transpose-up"]').click());
       assert.match(text(), /Bm/);
       assert.doesNotMatch(text(), /Am/);
+      // Easiest capo, here too: Am and F become Em and C.
+      await dom.act(() => dom.find('[data-testid="easiest-capo"]').click());
+      assert.match(text(), /Em/);
+      assert.equal(dom.find('[data-testid="transpose-value"]').textContent, 'Capo 5');
       const detailed = [...dom.findAll('button')].find((b) => b.textContent === 'Detailed');
       await dom.act(() => detailed.click());
       assert.equal(detailed.getAttribute('aria-pressed'), 'true');

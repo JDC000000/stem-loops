@@ -14,6 +14,9 @@
 .title { margin: 0; min-width: 0; font-size: 28px; line-height: 1.15; }
 .name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-primary); }
 .live { color: var(--chord-now); }
+/* A long name ("C♯m7♭5/G♯") beside the capo pill on a small phone: smaller, never cut. */
+.nameSmall { font-size: 20px; }
+.tab.capo { flex: none; margin-left: auto; padding: 0 12px; font-size: 14px; white-space: nowrap; }
 .close {
   width: 44px;
   height: 44px;

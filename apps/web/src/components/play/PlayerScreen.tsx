@@ -33,6 +33,7 @@ import {
   readCountIn,
   writeCountIn,
 } from '@/lib/play/count-in';
+import { type CapoAdvice, moveShapeChord } from '@/lib/play/easiest-capo';
 import { readTranspose, transposeBadge, writeTranspose } from '@/lib/play/transpose';
 import { loadingNoticeText, loadingProgress, type StemProgress } from '@/lib/play/loading-notice';
 import { TransposeMenuItem } from './TransposeMenuItem';
@@ -858,6 +859,9 @@ export function PlayerScreen(props: ScreenProps) {
     if (hasChords) practiceEvents.chordsView(jobId, chordMode);
   }, [hasChords, chordMode, jobId]);
   const badge = hasChords ? transposeBadge(transpose) : '';
+  // The capo that makes this song easiest, for someone who may play guitar (a capo is no use on the others).
+  const [capoAdvice, setCapoAdvice] = useState<CapoAdvice | null>(null);
+  const easiest = part === null || part === 'guitar' || part === 'vocals' ? capoAdvice : null;
 
   // ── the notice bar: real problems only (a missing stem, a load error) ──────
   // Design audit #4 (2026-11-30): the phone's lighter audio is no longer a
@@ -1045,7 +1049,8 @@ export function PlayerScreen(props: ScreenProps) {
       chords.style.margin = '';
       for (const el of covered) el.inert = false;
     };
-  }, [shapeOpen, desktop, playable, closeShape]);
+    // transpose: a capo picked in the sheet can add a line to the header, so what fits changes.
+  }, [shapeOpen, desktop, playable, closeShape, transpose]);
   // A count: the numbers must be seen. The sheet stays only if it is not over them.
   useLayoutEffect(() => {
     if (!counting || !shapeOpen) return;
@@ -1060,6 +1065,19 @@ export function PlayerScreen(props: ScreenProps) {
     const from = shapeFrom.current?.isConnected ? shapeFrom.current : chordsRef.current?.querySelector<HTMLElement>(`[${SHAPE_TAP_ATTR}]`);
     return from ?? playButtonRef.current ?? menuButton.current;
   };
+  // Offered in the sheet with no capo on, or with this one on; a capo or key the player chose stays.
+  const shapeCapo =
+    easiest && easiest.capo > 0 && (transpose === 0 || transpose === -easiest.capo)
+      ? {
+          capo: easiest.capo,
+          on: transpose !== 0,
+          onToggle: () => {
+            const to = transpose === 0 ? -easiest.capo : 0;
+            pickTranspose(to);
+            setShape((c) => c && moveShapeChord(c, transpose, to, musicalKey ?? null));
+          },
+        }
+      : null;
   const shapeNow = useMemo(() => (nowNext?.nowLabel ? { label: nowNext.nowLabel, name: nowNext.now, spoken: nowNext.nowSpoken } : null), [nowNext]);
   const shapeNext = useMemo(() => (nowNext?.nextLabel ? { label: nowNext.nextLabel, name: nowNext.next, spoken: nowNext.nextSpoken } : null), [nowNext]);
 
@@ -1212,7 +1230,7 @@ export function PlayerScreen(props: ScreenProps) {
                   </div>
                 </div>
               ) : null}
-              {hasChords ? <TransposeMenuItem value={transpose} onChange={pickTranspose} /> : null}
+              {hasChords ? <TransposeMenuItem value={transpose} onChange={pickTranspose} easiest={easiest} /> : null}
               {/* D6: the toggle only. The one case that needs words (no detected
                   tempo, so the toggle is disabled) keeps its reason for screen
                   readers; there is no note line under the item. */}
@@ -1396,6 +1414,7 @@ export function PlayerScreen(props: ScreenProps) {
                 transpose={transpose}
                 musicalKey={musicalKey}
                 onHasChords={onHasChords}
+                onEasiestCapo={setCapoAdvice}
                 playing={playing}
                 onShape={onShape}
                 shapeHint={!shapeHintSeen && !startShown}
@@ -1522,6 +1541,7 @@ export function PlayerScreen(props: ScreenProps) {
         onClose={closeShape}
         returnFocus={shapeReturn}
         byPointer={shapeByPointer}
+        easiest={shapeCapo}
       />
 
       <Sheet

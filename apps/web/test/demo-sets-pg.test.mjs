@@ -1,0 +1,276 @@
+// The four demo sets (lib/demo-sets.ts) against a REAL Postgres: POST /api/demo-sets/:slug and what
+// the copy then does through the set-list routes, with the real module graph and real SQL. The
+// routes' pool runs as stemloops_app, the web's role on production. Stubbed: getUser, Sentry,
+// next/server, R2. Job creation runs its real gates.
+//
+// Skips locally without a LOCAL DATABASE_URL and FAILS under CI=true, as set-lists-pg does.
+import { test, after, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { randomUUID } from 'node:crypto';
+
+import { buildModuleGraph } from './helpers/module-graph.mjs';
+import { DEMO_SETS, DEMO_SET_COPY, demoSetSongTitle, demoSetSongUrl } from '../src/lib/demo-sets.ts';
+
+const WEB = join(dirname(fileURLToPath(import.meta.url)), '..');
+const require = createRequire(join(WEB, 'package.json'));
+
+const DB_URL = process.env.DATABASE_URL;
+let skip = false;
+if (!DB_URL) skip = 'DATABASE_URL not set';
+else {
+  const host = new URL(DB_URL).hostname;
+  if (!['localhost', '127.0.0.1', '::1', ''].includes(host)) skip = `DATABASE_URL host ${host} is not local`;
+}
+if (skip && process.env.CI) throw new Error(`CI=true but ${skip}`);
+
+let pool, appPool, m;
+if (!skip) {
+  const { Pool } = require('pg');
+  pool = new Pool({ connectionString: DB_URL, max: 4 });
+  appPool = new Pool({ connectionString: DB_URL, max: 8, options: '-c role=stemloops_app' });
+  globalThis.__demoSetPool = appPool;
+  process.env.ALLOW_YOUTUBE_INPUT = 'true';
+  process.env.ADMISSION_MAX_IN_FLIGHT = '100000'; // other suites' queued jobs share this database
+  const entries = {
+    open: 'app/api/demo-sets/[slug]/route.ts', lists: 'app/api/set-lists/route.ts', list: 'app/api/set-lists/[id]/route.ts',
+    chords: 'app/api/set-lists/[id]/items/[item]/chords/route.ts', audio: 'app/api/set-lists/[id]/items/[item]/audio/route.ts',
+    share: 'app/api/set-lists/[id]/share/route.ts', rate: 'lib/read-rate-limit.ts', ent: 'lib/billing/entitlements.ts',
+  };
+  const graph = buildModuleGraph({
+    name: 'demo-sets-pg',
+    entries: Object.values(entries),
+    overrides: {
+      'lib/db.ts': `
+        export const db = {
+          query: async (t, p) => { globalThis.__demoSetSql.push(String(t)); return globalThis.__demoSetPool.query(t, p); },
+          tx: async (fn) => { const c = await globalThis.__demoSetPool.connect();
+            const client = { query: async (t, p) => { globalThis.__demoSetSql.push(String(t)); return c.query(t, p); } };
+            try { await c.query('BEGIN'); const r = await fn(client); await c.query('COMMIT'); return r; }
+            catch (e) { await c.query('ROLLBACK').catch(() => {}); throw e; } finally { c.release(); } },
+        };`,
+      'lib/auth/supabase.ts': 'export const getUser = async () => globalThis.__demoSetUser ?? null; export const deleteAuthUser = async () => {};',
+      'lib/r2.ts': `const signed = async () => 'https://r2.example/signed';
+        export const readPlayChords = async () => ({ segments: [{ start_sec: 0, end_sec: 2, label: 'A:min', confidence: 0.9 }], provider: 'klangio' });
+        export const mintSignedUrl = signed; export const mintPlayChordsSignedUrl = signed; export const PLAY_CHORDS_SIGNED_URL_TTL_SEC = 300;
+        export const r2 = { send: async () => ({ Contents: [] }) };`,
+    },
+    packages: {
+      '@sentry/nextjs': 'export const captureException = (e) => { globalThis.__demoSetErrors.push(e); }; export const captureMessage = () => {};',
+      'next/server': `export class NextResponse { static json(body, init = {}) { return { status: init.status ?? 200, body, headers: new Headers(init.headers ?? {}) }; } }
+        export class NextRequest {}`,
+    },
+  });
+  m = {};
+  for (const [k, rel] of Object.entries(entries)) m[k] = await import(graph.url(rel));
+}
+
+const EMAIL_PREFIX = 'test-web-demo-sets-';
+const wipe = async () => {
+  const like = `(SELECT id FROM public.users WHERE email LIKE '${EMAIL_PREFIX}%')`;
+  await pool.query(`DELETE FROM public.set_lists WHERE user_id IN ${like}`);
+  await pool.query(`DELETE FROM public.jobs WHERE user_id IN ${like}`);
+  await pool.query(`DELETE FROM auth.users WHERE email LIKE '${EMAIL_PREFIX}%'`);
+};
+after(async () => {
+  if (!pool) return;
+  await wipe();
+  await appPool.end();
+  await pool.end();
+});
+
+const HOST = 'stem-loops.com';
+let ip = 0;
+const req = (body, headers = {}) => ({
+  headers: new Headers({ origin: `https://${HOST}`, host: HOST, 'x-forwarded-for': `198.20.${(ip >> 8) & 255}.${ip++ & 255}`, ...headers }),
+  json: async () => body,
+  nextUrl: new URL(`https://${HOST}/api/x`),
+  url: `https://${HOST}/api/x`,
+});
+const ctx = (params) => ({ params: Promise.resolve(params) });
+const as = (u) => { globalThis.__demoSetUser = u; };
+const [JAZZ, ROCK] = DEMO_SETS;
+const rows = async (sql, p) => (await pool.query(sql, p)).rows;
+
+async function user() {
+  const id = randomUUID();
+  const email = `${EMAIL_PREFIX}${id.slice(0, 8)}@example.test`;
+  await pool.query('INSERT INTO auth.users (id, email) VALUES ($1, $2)', [id, email]);
+  return { user_id: id, email };
+}
+async function job(owner, url, { status = 'done', demo = false, age = 0 } = {}) {
+  const id = randomUUID();
+  await pool.query(
+    `INSERT INTO jobs (id, youtube_url, input_kind, upload_r2_key, requested_stems, loop_length_bars, status,
+                       client_ip_hash, client_fingerprint, user_id, title, musical_key, is_demo, created_at, expires_at)
+     VALUES ($1, $2, $3, $4, ARRAY['drums'], 4, $5, 'demo-sets', '', $6, 'A song', 'A minor', $7,
+             now() - make_interval(hours => $8), now() - make_interval(hours => $8) + interval '24 hours')`,
+    [id, url, url ? 'youtube' : 'upload', url ? null : `uploads/${id}`, status, owner.user_id, demo, age],
+  );
+  return id;
+}
+/** The account that owns a demo song, with a song made from each of the set's links. */
+let host;
+async function hosted(set, skipAt = []) {
+  const ids = [];
+  for (const [i, s] of set.songs.entries()) ids.push(skipAt.includes(i) ? null : await job(host, demoSetSongUrl(s)));
+  return ids;
+}
+const open = (u, slug) => { as(u); return m.open.POST(req(), ctx({ slug })); };
+const view = async (u, id) => { as(u); return (await m.list.GET(req(), ctx({ id }))).body.list; };
+const charts = async (id) => (await rows('SELECT shared_job_id::text AS j FROM set_list_songs WHERE set_list_id = $1 ORDER BY position', [id])).map((r) => r.j);
+
+beforeEach(async () => {
+  globalThis.__demoSetUser = null;
+  globalThis.__demoSetSql = [];
+  globalThis.__demoSetErrors = [];
+  m?.rate._resetJobReadWindows();
+  m?.ent._resetEntitlementCacheForTests();
+  if (!pool) return;
+  await wipe();
+  host = await user();
+  await job(host, null, { demo: true });
+});
+
+test('opening a set makes the caller’s own copy: three songs in order, chords now, no audio, no job', { skip }, async () => {
+  const ids = await hosted(JAZZ);
+  const u = await user();
+  const r = await open(u, 'jazz');
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+  assert.deepEqual(Object.keys(r.body).sort(), ['added', 'set']);
+  assert.deepEqual([r.body.added, r.body.set.name], [true, 'Jazz set']);
+  assert.equal(r.headers.get('cache-control'), 'private, no-store');
+  const list = await view(u, r.body.set.id);
+  assert.equal(list.from_share, true, 'it opens in the view that shows chords first');
+  assert.deepEqual(list.items.map((it) => [it.position, it.title, it.source, it.state, it.job_id, it.chart]),
+    JAZZ.songs.map((s, i) => [i, demoSetSongTitle(s), 'link', 'expired', null, true]));
+  assert.deepEqual(await charts(list.id), ids);
+  assert.deepEqual(await rows('SELECT youtube_url AS u, video_id AS v FROM set_list_songs WHERE set_list_id = $1 ORDER BY position', [list.id]),
+    JAZZ.songs.map((s) => ({ u: demoSetSongUrl(s), v: s.videoId })));
+  assert.equal((await rows('SELECT 1 FROM jobs WHERE user_id = $1', [u.user_id])).length, 0, 'nothing is made or counted');
+  const c = await m.chords.GET(req(), ctx({ id: list.id, item: list.items[0].item_id }));
+  assert.deepEqual([c.status, c.body.available, c.body.segments[0].label], [200, true, 'A:min']);
+});
+
+test('Play along makes the song in the caller’s account, and only that one', { skip }, async () => {
+  await hosted(JAZZ);
+  const u = await user();
+  const { id } = (await open(u, 'jazz')).body.set;
+  const item = (await view(u, id)).items[1];
+  const r = await m.audio.POST(req(), ctx({ id, item: item.item_id }));
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+  assert.deepEqual(await rows('SELECT id::text AS id, youtube_url AS u FROM jobs WHERE user_id = $1', [u.user_id]),
+    [{ id: r.body.id, u: demoSetSongUrl(JAZZ.songs[1]) }]);
+  assert.deepEqual((await view(u, id)).items.map((it) => it.state), ['expired', 'processing', 'expired']);
+});
+
+test('a second tap opens the same copy, renamed or not; two at once make one', { skip }, async () => {
+  await hosted(JAZZ);
+  await hosted(ROCK);
+  const u = await user();
+  as(u);
+  const both = await Promise.all([m.open.POST(req(), ctx({ slug: 'jazz' })), m.open.POST(req(), ctx({ slug: 'jazz' }))]);
+  assert.deepEqual(both.map((r) => r.status).sort(), [200, 201]);
+  assert.equal(both[0].body.set.id, both[1].body.set.id);
+  const { id } = both[0].body.set;
+  await pool.query(`UPDATE set_lists SET name = 'Tuesday' WHERE id = $1`, [id]);
+  const again = await open(u, 'jazz');
+  assert.deepEqual([again.status, again.body], [200, { set: { id, name: 'Tuesday' }, added: false }]);
+  // Another set, and another person, get their own.
+  assert.equal((await open(u, 'rock')).status, 201);
+  const other = await open(await user(), 'jazz');
+  assert.equal(other.status, 201);
+  assert.notEqual(other.body.set.id, id);
+});
+
+test('a copy with a song taken out is not "the set": the card makes a whole one, under a free name', { skip }, async () => {
+  await hosted(JAZZ);
+  const u = await user();
+  const first = (await open(u, 'jazz')).body.set;
+  await pool.query('DELETE FROM set_list_songs WHERE set_list_id = $1 AND position = 2', [first.id]);
+  const r = await open(u, 'jazz');
+  assert.deepEqual([r.status, r.body.set.name], [201, 'Jazz set (2)']);
+  assert.equal((await view(u, r.body.set.id)).items.length, 3);
+});
+
+test('the chords come only from an account that owns a demo song, and only from this link', { skip }, async () => {
+  const stranger = await user();
+  for (const s of JAZZ.songs) await job(stranger, demoSetSongUrl(s));
+  const u = await user();
+  const none = await open(u, 'jazz');
+  assert.deepEqual([none.status, none.body], [503, { error_code: 'NOT_READY', message: DEMO_SET_COPY.NOT_READY }]);
+  assert.equal((await rows('SELECT 1 FROM set_lists WHERE user_id = $1', [u.user_id])).length, 0, 'no empty copy is left behind');
+  const [a, b] = await hosted(JAZZ, [2]);
+  await job(host, demoSetSongUrl(ROCK.songs[0]));
+  assert.equal((await open(u, 'jazz')).status, 503, 'one song without chords is enough to refuse');
+  const c = await job(host, demoSetSongUrl(JAZZ.songs[2]));
+  const r = await open(u, 'jazz');
+  assert.equal(r.status, 201);
+  assert.deepEqual(await charts(r.body.set.id), [a, b, c]);
+});
+
+test('the newest finished, kept song of a link is used: not a failed, unfinished or expired one', { skip }, async () => {
+  const url = demoSetSongUrl(JAZZ.songs[0]);
+  await job(host, url, { age: 5 });
+  const newest = await job(host, url, { age: 3 });
+  await job(host, url, { status: 'failed', age: 1 });
+  await job(host, url, { status: 'separating' });
+  const last = await job(host, demoSetSongUrl(JAZZ.songs[2]));
+  await job(host, demoSetSongUrl(JAZZ.songs[1]), { age: 24 * 30 });
+  const u = await user();
+  assert.equal((await open(u, 'jazz')).status, 503, 'the only song of link 2 has expired');
+  const second = await job(host, demoSetSongUrl(JAZZ.songs[1]));
+  assert.deepEqual(await charts((await open(u, 'jazz')).body.set.id), [newest, second, last]);
+});
+
+test('a song that goes takes its chords with it, and a tap on the card reconnects one made again', { skip }, async () => {
+  const [a, b, c] = await hosted(JAZZ);
+  const u = await user();
+  const { id } = (await open(u, 'jazz')).body.set;
+  await pool.query('DELETE FROM jobs WHERE id = $1', [a]);
+  assert.deepEqual(await charts(id), [null, b, c]);
+  const gone = await view(u, id);
+  assert.deepEqual([gone.from_share, gone.items[0].state, gone.items[0].chart], [true, 'expired', undefined]);
+  const a2 = await job(host, demoSetSongUrl(JAZZ.songs[0]));
+  assert.equal((await open(u, 'jazz')).status, 200);
+  assert.deepEqual(await charts(id), [a2, b, c]);
+  // Nothing to reconnect to: what is there stays.
+  await pool.query('UPDATE jobs SET status = $2 WHERE id = $1', [b, 'failed']);
+  await open(u, 'jazz');
+  assert.deepEqual(await charts(id), [a2, b, c]);
+});
+
+test('no membership row and no share link: nothing that follows an owner’s set can find these', { skip }, async () => {
+  await hosted(JAZZ);
+  const u = await user();
+  const { id } = (await open(u, 'jazz')).body.set;
+  assert.equal((await rows('SELECT 1 FROM set_list_share_members WHERE copied_set_list_id = $1 OR user_id = $2', [id, u.user_id])).length, 0);
+  assert.equal((await rows('SELECT 1 FROM set_list_shares WHERE set_list_id = $1', [id])).length, 0);
+});
+
+test('refusals, in order: another site, too many taps, signed out, unknown set, deleted account, 50 lists', { skip }, async () => {
+  await hosted(JAZZ);
+  const u = await user();
+  as(u);
+  const cross = await m.open.POST(req(undefined, { origin: 'https://evil.example' }), ctx({ slug: 'jazz' }));
+  assert.deepEqual([cross.status, cross.body.error_code], [403, 'BAD_ORIGIN']);
+  const same = { 'x-forwarded-for': '198.20.99.99' };
+  let last;
+  for (let i = 0; i < 2000 && last?.status !== 429; i += 1) last = await m.open.POST(req(undefined, same), ctx({ slug: 'nope' }));
+  assert.deepEqual([last.status, last.body.error_code], [429, 'RATE_LIMITED']);
+  assert.ok(Number(last.headers.get('retry-after')) > 0);
+  globalThis.__demoSetSql = [];
+  const out = await open(null, 'jazz');
+  assert.deepEqual([out.status, out.body], [401, { error_code: 'AUTH_REQUIRED', message: DEMO_SET_COPY.AUTH_REQUIRED }]);
+  assert.equal((await open(u, 'JAZZ')).status, 404);
+  assert.deepEqual(globalThis.__demoSetSql, [], 'none of these reads the database');
+  await pool.query(`INSERT INTO set_lists (user_id, name) SELECT $1, 'L' || g FROM generate_series(1, 50) g`, [u.user_id]);
+  const full = await open(u, 'jazz');
+  assert.deepEqual([full.status, full.body.error_code], [409, 'SET_LIST_LIMIT']);
+  const gone = await user();
+  await pool.query('UPDATE users SET deleted_at = now() WHERE id = $1', [gone.user_id]);
+  assert.equal((await open(gone, 'jazz')).status, 401);
+  assert.deepEqual(globalThis.__demoSetErrors, []);
+});

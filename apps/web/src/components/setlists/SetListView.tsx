@@ -83,6 +83,7 @@ import {
   type SetListDetail,
   type SetListItem,
 } from '@/lib/set-lists';
+import { deleteCopyNote } from '@/lib/demo-sets';
 import { ShareSet } from './ShareSet';
 import { BandmateSet } from '@/components/set-share/BandmateSet';
 import { readPart } from '@/lib/play/presets';
@@ -913,7 +914,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
           </button>
         </div>
       ) : null}
-      {editable ? <p className={styles.status}>{list.from_share === true ? DELETE_COPY_NOTE : DELETE_LIST_NOTE}</p> : null}
+      {editable ? <p className={styles.status}>{list.from_share === true ? deleteCopyNote(list.items, DELETE_COPY_NOTE) : DELETE_LIST_NOTE}</p> : null}
 
       <Sheet open={confirm} onClose={() => setConfirm(false)} labelledBy="delete-set-title" returnFocus={() => deleteButton.current} testId="set-delete-sheet">
         <div className={styles.sheetBody}>
@@ -921,7 +922,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
             Delete “{list.name}”?
           </h2>
           <p className={styles.note} style={{ margin: 0 }}>
-            {list.from_share === true ? DELETE_COPY_NOTE : `${DELETE_LIST_NOTE} Songs in your song library stay there.`}
+            {list.from_share === true ? deleteCopyNote(list.items, DELETE_COPY_NOTE) : `${DELETE_LIST_NOTE} Songs in your song library stay there.`}
           </p>
           {linkOn === false ? null : (
             <p className={styles.note} style={{ margin: 0 }} data-testid="set-delete-link">

@@ -11,6 +11,7 @@ import {
   type PlanRead,
 } from '@/lib/library';
 import { LibraryList } from '@/components/library/LibraryList';
+import { DemoSets } from '@/components/library/DemoSets';
 import { LibraryLoading, StarterSongs } from '@/components/library/StarterSongs';
 import { mayBeSignedIn } from '@/lib/session-hint';
 import { purgeStemCacheExcept } from '@/lib/play/stem-cache';
@@ -165,6 +166,10 @@ export default function HistoryPage() {
       )}
       {lib.kind === 'ok' && lib.truncated && (
         <p style={{ color: 'var(--text-muted)' }}>Showing your newest 500 songs.</p>
+      )}
+      {(lib.kind === 'ok' || lib.kind === 'signed_out') && (
+        // Not while loading or after a failed read: whether the viewer is signed in is not known then.
+        <DemoSets signedIn={signedIn} afterStarters={signedIn && songs.length === 0} />
       )}
     </main>
   );

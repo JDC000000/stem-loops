@@ -1,0 +1,36 @@
+/* The four demo sets on /history (29C design v0.1): one column on a phone, 2 x 2 where two fit.
+   No lime: the page has no primary fill. The card's colours and edge are .jp-row's. */
+.head { margin: 20px 0 0; font-size: 16px; color: var(--text-primary); }
+.note { margin: 4px 0 0; font-size: 14px; line-height: 1.4; color: var(--text-muted); }
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16.5em), 1fr));
+  gap: 8px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.grid > li { display: flex; min-width: 0; }
+.card {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  min-height: var(--touch-min);
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  font: inherit;
+  font-size: 15px;
+  line-height: 1.4;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+}
+.card[aria-disabled='true'] { cursor: progress; }
+.kicker { font-family: var(--font-mono); font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-secondary); }
+.song { overflow-wrap: anywhere; color: var(--text-secondary); }
+.title { color: var(--text-primary); }
+.open { margin-top: 6px; color: var(--text-primary); text-decoration: underline; text-underline-offset: 3px; }
+.error { margin: 8px 0 0; color: var(--text-primary); }
+.error:empty { display: none; }

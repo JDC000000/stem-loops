@@ -42,13 +42,11 @@ export async function POST(req: NextRequest, props: Ctx) {
     const set = demoSetBySlug(params?.slug);
     if (!set) return refuse(404, 'NOT_FOUND');
     const r = await openDemoSet(user.user_id, set);
+    // The songs behind the cards are ours to keep: say so, or a card could refuse everyone unseen.
+    if (r.ok ? r.chartsMissing : r.reason === 'not_ready') Sentry.captureMessage(`demo set not ready: ${set.slug}`, 'warning');
     if (!r.ok) {
       if (r.reason === 'list_limit') return refuse(409, 'SET_LIST_LIMIT');
-      if (r.reason === 'not_ready') {
-        // The songs behind the cards are ours to keep: say so, or a card could refuse everyone unseen.
-        Sentry.captureMessage(`demo set not ready: ${set.slug}`, 'warning');
-        return refuse(503, 'NOT_READY');
-      }
+      if (r.reason === 'not_ready') return refuse(503, 'NOT_READY');
       return refuse(401, 'AUTH_REQUIRED');
     }
     const body: OpenDemoSetResponse = { set: { id: r.set.id, name: r.set.name }, added: r.added };

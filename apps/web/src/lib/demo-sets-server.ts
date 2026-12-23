@@ -6,7 +6,8 @@
 //   * is owned by the ONE account named in DEMO_SET_OWNER_ID (a Vercel setting: that account's user
 //     id, not a secret; absent or malformed: no set opens), and
 //   * was made from exactly this link, and
-//   * passes CHART_JOB_SQL (done, retained, its account still there).
+//   * passes CHART_JOB_SQL (done, retained, its account still there), and
+//   * has chords: a song can be done without them, and the worker says which (CHORDS_OK below).
 // So no user's song can be picked, and shared_job_id never gives access to audio.
 //
 // WHEN SUCH A SONG GOES, its shared_job_id turns NULL (051) and the copies lose those chords; a song
@@ -17,7 +18,7 @@
 // that someone could change, turn off or be told about.
 //
 // ONE COPY EACH: a list of the caller's that still holds all of the set's links is opened again,
-// whatever it is called now. LOCKS: SET_LISTS_LOCK_SQL, then the caller's users row FOR SHARE,
+// whatever it is called now. Never a bandmate's copy, which follows the bandmate's set. LOCKS: SET_LISTS_LOCK_SQL, then the caller's users row FOR SHARE,
 // then the songs FOR KEY SHARE in id order: steps 2 and 3 of a join, in its order.
 import { db } from '@/lib/db';
 import { CHART_JOB_SQL, SET_LISTS_LOCK_SQL, type Client } from '@/lib/set-lists-server';
@@ -26,8 +27,15 @@ import { copyName } from '@/lib/set-share-join-server';
 import { demoSetSongTitle, demoSetSongUrl, type DemoSet, type OpenDemoSetResponse } from '@/lib/demo-sets';
 
 export type OpenDemoSetResult =
-  | ({ ok: true } & OpenDemoSetResponse)
+  /** `chartsMissing`: a song of this demo set has no chords to give right now (for our own alert). */
+  | ({ ok: true; chartsMissing: boolean } & OpenDemoSetResponse)
   | { ok: false; reason: 'no_account' | 'list_limit' | 'not_ready' };
+
+/** The worker's own word that this song's chords were made and stored (pipeline.py, the chords
+ *  marker on extracting/completed). No marker is a no: the cards promise chords. */
+const CHORDS_OK = `(SELECT e.detail->>'chords' FROM job_events e
+         WHERE e.job_id = jobs.id AND e.stage = 'extracting' AND e.phase = 'completed'
+         ORDER BY e.created_at DESC LIMIT 1) = 'ok'`;
 
 /** The song whose chords each link shows: the newest one, or null. In the order of `urls`. */
 async function chartJobs(c: Client, urls: string[]): Promise<(string | null)[]> {
@@ -39,6 +47,7 @@ async function chartJobs(c: Client, urls: string[]): Promise<(string | null)[]> 
       WHERE jobs.youtube_url = ANY($1::text[])
         AND jobs.user_id = $2::uuid
         AND ${CHART_JOB_SQL}
+        AND ${CHORDS_OK}
       ORDER BY jobs.youtube_url, jobs.created_at DESC`,
     [urls, owner],
   );
@@ -64,6 +73,7 @@ export async function openDemoSet(userId: string, set: DemoSet): Promise<OpenDem
          FROM public.set_lists l
          JOIN public.set_list_songs s ON s.set_list_id = l.id AND s.youtube_url = ANY($2::text[])
         WHERE l.user_id = $1::uuid
+          AND NOT EXISTS (SELECT 1 FROM public.set_list_share_members m WHERE m.copied_set_list_id = l.id)
         GROUP BY l.id
        HAVING count(*) = cardinality($2::text[])
         ORDER BY l.created_at
@@ -71,16 +81,18 @@ export async function openDemoSet(userId: string, set: DemoSet): Promise<OpenDem
       [userId, urls],
     );
     if (mine.rows[0]) {
-      // Reconnect the chords of a song that was made again: only on an item a demo set made (its
+      // Reconnect LOST chords to a song that was made again: only on an item a demo set made (its
       // name says so), and never on one with a song of its own. The caller's own list stays theirs.
+      const charts = await chartJobs(c, urls);
       await c.query(
         `UPDATE public.set_list_songs s SET shared_job_id = x.chart
            FROM unnest($2::text[], $3::uuid[], $4::text[]) AS x(url, chart, title)
           WHERE s.set_list_id = $1::uuid AND s.youtube_url = x.url AND s.title = x.title AND s.job_id IS NULL
-            AND x.chart IS NOT NULL AND s.shared_job_id IS DISTINCT FROM x.chart`,
-        [mine.rows[0].id, urls, await chartJobs(c, urls), set.songs.map(demoSetSongTitle)],
+            AND x.chart IS NOT NULL
+            AND NOT EXISTS (SELECT 1 FROM jobs WHERE jobs.id = s.shared_job_id AND ${CHART_JOB_SQL})`,
+        [mine.rows[0].id, urls, charts, set.songs.map(demoSetSongTitle)],
       );
-      return { ok: true, set: mine.rows[0], added: false };
+      return { ok: true, set: mine.rows[0], added: false, chartsMissing: charts.some((id) => id === null) };
     }
 
     const own = await c.query<{ n: number }>(`SELECT count(*)::int AS n FROM public.set_lists WHERE user_id = $1::uuid`, [userId]);
@@ -109,6 +121,6 @@ export async function openDemoSet(userId: string, set: DemoSet): Promise<OpenDem
          FROM unnest($2::text[], $3::text[], $4::text[], $5::uuid[]) WITH ORDINALITY AS x(url, video_id, title, chart, ord)`,
       [copy.id, urls, set.songs.map((s) => s.videoId), set.songs.map(demoSetSongTitle), charts],
     );
-    return { ok: true, set: copy, added: true };
+    return { ok: true, set: copy, added: true, chartsMissing: false };
   });
 }

@@ -84,6 +84,8 @@ test('signed in: each card is one button with its three songs in order; a tap op
       assert.deepEqual(went, ['/sets/abc']);
       await dom.act(() => card(dom, 'pop').click());
       assert.equal(calls.length, 1, 'the page is leaving: nothing more is sent');
+      await dom.act(() => dom.window.dispatchEvent(new dom.window.Event('pageshow')));
+      assert.equal(card(dom, 'pop').getAttribute('aria-disabled'), 'true', 'only a page that comes back is reset');
       // Back from the set through the back/forward cache: live again.
       const show = new dom.window.Event('pageshow');
       Object.defineProperty(show, 'persisted', { value: true });

@@ -37,7 +37,7 @@ if (!skip) {
   const entries = {
     open: 'app/api/demo-sets/[slug]/route.ts', lists: 'app/api/set-lists/route.ts', list: 'app/api/set-lists/[id]/route.ts',
     chords: 'app/api/set-lists/[id]/items/[item]/chords/route.ts', audio: 'app/api/set-lists/[id]/items/[item]/audio/route.ts',
-    share: 'app/api/set-lists/[id]/share/route.ts', rate: 'lib/read-rate-limit.ts', ent: 'lib/billing/entitlements.ts',
+    share: 'app/api/set-lists/[id]/share/route.ts', join: 'app/api/s/[token]/join/route.ts', rate: 'lib/read-rate-limit.ts', ent: 'lib/billing/entitlements.ts',
   };
   const graph = buildModuleGraph({
     name: 'demo-sets-pg',
@@ -100,7 +100,7 @@ async function user() {
   await pool.query('INSERT INTO auth.users (id, email) VALUES ($1, $2)', [id, email]);
   return { user_id: id, email };
 }
-async function job(owner, url, { status = 'done', age = 0 } = {}) {
+async function job(owner, url, { status = 'done', age = 0, chords = 'ok' } = {}) {
   const id = randomUUID();
   await pool.query(
     `INSERT INTO jobs (id, youtube_url, input_kind, upload_r2_key, requested_stems, loop_length_bars, status,
@@ -109,6 +109,9 @@ async function job(owner, url, { status = 'done', age = 0 } = {}) {
              now() - make_interval(hours => $7), now() - make_interval(hours => $7) + interval '24 hours')`,
     [id, url, url ? 'youtube' : 'upload', url ? null : `uploads/${id}`, status, owner.user_id, age],
   );
+  if (status === 'done' && chords) {
+    await pool.query(`INSERT INTO job_events (job_id, stage, phase, detail) VALUES ($1, 'extracting', 'completed', jsonb_build_object('chords', $2::text))`, [id, chords]);
+  }
   return id;
 }
 /** The account in DEMO_SET_OWNER_ID, with a song made from each of the set's links. */
@@ -132,7 +135,7 @@ beforeEach(async () => {
   if (!pool) return;
   await wipe();
   host = await user();
-  process.env.DEMO_SET_OWNER_ID = host.user_id;
+  process.env.DEMO_SET_OWNER_ID = `${host.user_id}\n`; // as it can be pasted
 });
 
 test('opening a set makes the caller’s own copy: three songs in order, chords now, no audio, no job', { skip }, async () => {
@@ -238,6 +241,65 @@ test('a bandmate copy holding the three links keeps the chords it came with', { 
   }
   await open(u, 'jazz');
   assert.deepEqual(await charts(id), theirs);
+});
+
+test('a bandmate’s copy of a shared demo set keeps the sharer’s chords; the card gives the bandmate a set of their own', { skip }, async () => {
+  const ours = await hosted(JAZZ);
+  const sharer = await user();
+  const { id } = (await open(sharer, 'jazz')).body.set;
+  const theirs = [];
+  for (const s of JAZZ.songs) theirs.push(await job(sharer, demoSetSongUrl(s))); // Ready in the sharer's set
+  as(sharer);
+  assert.equal((await m.share.POST(req({}), ctx({ id }))).status, 200);
+  const { token } = (await rows('SELECT token FROM set_list_shares WHERE set_list_id = $1 AND revoked_at IS NULL', [id]))[0];
+  const mate = await user();
+  as(mate);
+  const copy = (await m.join.POST(req({}), ctx({ token }))).body.set.id;
+  assert.deepEqual(await charts(copy), theirs);
+  const r = await open(mate, 'jazz');
+  assert.deepEqual(await charts(copy), theirs, 'the bandmate copy is left as it came');
+  assert.equal(r.status, 201);
+  assert.notEqual(r.body.set.id, copy);
+  assert.deepEqual(await charts(r.body.set.id), ours);
+  // The shared set and its membership gone, the copy may be found again: chords that still work stay.
+  await pool.query('DELETE FROM set_list_share_members WHERE copied_set_list_id = $1', [copy]);
+  await pool.query('DELETE FROM set_lists WHERE id = $1', [r.body.set.id]);
+  assert.equal((await open(mate, 'jazz')).body.set.id, copy);
+  assert.deepEqual(await charts(copy), theirs);
+});
+
+test('a finished song without chords, or with no word on them, opens no set and replaces no chords', { skip }, async () => {
+  const first = demoSetSongUrl(JAZZ.songs[0]);
+  await hosted(JAZZ, [0]);
+  const u = await user();
+  for (const chords of ['unavailable', null]) {
+    await job(host, first, { chords, age: 2 });
+    assert.equal((await open(u, 'jazz')).status, 503, `marker ${chords}`);
+  }
+  const good = await job(host, first, { age: 1 });
+  const { id } = (await open(u, 'jazz')).body.set;
+  await job(host, first, { chords: 'unavailable' });
+  await open(u, 'jazz');
+  assert.equal((await charts(id))[0], good, 'an open copy');
+  assert.equal((await charts((await open(await user(), 'jazz')).body.set.id))[0], good, 'a new one');
+  // The last word counts: a second run of the same song that lost its chords.
+  await pool.query(`INSERT INTO job_events (job_id, stage, phase, detail, created_at) VALUES ($1, 'extracting', 'completed', '{"chords":"unavailable"}', now() + interval '1 second')`, [good]);
+  assert.equal((await open(await user(), 'jazz')).status, 503);
+});
+
+test('songs that ran out (the row stays, emptied): an open copy still opens, we are told, and new songs reconnect it', { skip }, async () => {
+  const old = await hosted(JAZZ);
+  const u = await user();
+  const { id } = (await open(u, 'jazz')).body.set;
+  assert.deepEqual(globalThis.__demoSetMessages, []);
+  await pool.query(`UPDATE jobs SET client_ip_hash = 'purged', expires_at = created_at WHERE id = ANY($1::uuid[])`, [old]);
+  const r = await open(u, 'jazz');
+  assert.deepEqual([r.status, r.body], [200, { set: { id, name: 'Jazz set' }, added: false }]);
+  assert.deepEqual(globalThis.__demoSetMessages, [['demo set not ready: jazz', 'warning']]);
+  assert.deepEqual(await charts(id), old);
+  const again = await hosted(JAZZ);
+  await open(u, 'jazz');
+  assert.deepEqual(await charts(id), again);
 });
 
 test('reconnecting one person’s copy leaves everyone else’s alone', { skip }, async () => {

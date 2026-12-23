@@ -57,25 +57,24 @@ async function loadCredits() {
   return { credits: await import(dataUrl(js) + '#' + Math.random()), ent };
 }
 
-test('zero-credit free upload -> CREDIT_BALANCE_INSUFFICIENT (not CREDITS_DEPLETED)', async () => {
+test('free upload, no credits, month used up -> FREE_MONTHLY_QUOTA_EXHAUSTED (30B-UPLOADS: never a credit code)', async () => {
   const mod = await loadEntitlements([
-    { rows: [{ plan_code: 'free', period_start: '2026-11-01T00:00:00Z', period_end: '2026-12-01T00:00:00Z', jobs_used: 0 }] },
+    { rows: [{ plan_code: 'free', period_start: '2026-11-01T00:00:00Z', period_end: '2099-01-01T00:00:00Z', jobs_used: 90 }] },
     { rows: [{ credits_remaining: 0 }] },
     { rows: [] },
     { rows: [{ code: 'free', monthly_job_quota: 90, services: ['youtube'], export_stems: false, export_wav24: false }] },
   ]);
   mod._resetEntitlementCacheForTests();
-  // The credit gate is what this test is about, so arm it. With
-  // BILLING_ENFORCED unset the same call rides the free plan's monthly quota
-  // instead — see billing-free-upload-quota.test.mjs.
+  // Armed: the switch no longer changes this. See billing-free-upload-quota.test.mjs.
   process.env.BILLING_ENFORCED = 'true';
   try {
     await assert.rejects(
       () => mod.enforceEntitlement('start_job_upload', USER),
       (err) =>
         err instanceof mod.EntitlementError &&
-        err.code === 'CREDIT_BALANCE_INSUFFICIENT' &&
-        err.errorCopyKey === 'CREDIT_BALANCE_INSUFFICIENT' &&
+        err.code === 'FREE_MONTHLY_QUOTA_EXHAUSTED' &&
+        err.errorCopyKey === 'FREE_MONTHLY_QUOTA_EXHAUSTED' &&
+        err.resetsAt === '2099-01-01T00:00:00Z' &&
         err.status === 402,
     );
   } finally {

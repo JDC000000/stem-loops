@@ -194,7 +194,7 @@ test('#512: the credit-pack receipt note counts one uploaded song, not a track (
     .replace(/from ['"]\.\/shared['"]/g, `from '${sharedUrl}'`);
   const { renderReceipt } = await import(dataUrl(js) + '#512');
   const pack = renderReceipt({ amount_cad_cents: 500, plan_or_pack_label: '20 credits', invoice_url: null, kind: 'credit_pack', paid_on: '2026-11-13T10:00:00Z' });
-  assert.match(pack.text, /Credits never expire\. Each one covers one uploaded song on the Free plan\./);
+  assert.match(pack.text, /Credits never expire\. Each one covers one uploaded song on the Free plan, once your monthly songs are used up\./);
   assert.doesNotMatch(pack.text + pack.html, /uploaded track/);
 });
 

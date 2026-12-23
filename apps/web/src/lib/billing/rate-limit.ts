@@ -125,10 +125,9 @@ export async function checkMonthlyQuota(userId: string): Promise<QuotaDenial | n
   const snap = await getEntitlementSnapshot(userId);
   // Pro / Studio sentinel: do not gate.
   if (snap.jobs_quota >= UNLIMITED_QUOTA_SENTINEL) return null;
-  // Credit-holders (review M1): a free-plan user who bought credits keeps
-  // entitlements.plan_code = 'free', so the free 90-jobs/mo quota would block
-  // jobs they have already paid for. Their spend is metered by the credit
-  // consume path (credits.ts), so skip the monthly quota while credits remain.
+  // Credit-holders (review M1): once the month is used up, their credits still
+  // pay for uploads, so skip this check while credits remain. The jobs-insert tx
+  // decides what each job spends: a monthly song first, then (uploads only) a credit.
   if (snap.plan_code === 'free' && snap.credits_remaining > 0) return null;
   // Period rollover (PR #33 round-2 fix #3): if the current wall-clock time is
   // past the user's period_end, the stored jobs_used belongs to a stale period
@@ -222,16 +221,11 @@ export async function rollPeriodIfStale(
 /** Spend one unit of the monthly allowance ONLY while the account is under
  *  `quota`; returns false (nothing written) when it is not.
  *
- *  Two callers in POST /api/jobs (upload), both funded by the FREE allowance:
- *   1. the billing-off upload whose cached snapshot said "holds a credit" (so
- *      enforceEntitlement and checkMonthlyQuota both waived the quota) but
- *      whose credit INSERT then found the ledger empty — the last credit was
- *      spent by a concurrent request or inside the 30 s cache TTL (#236);
- *   2. every ordinary free, quota-funded upload (F2): the gates checked the
- *      quota, but against a snapshot up to 30 s old, so concurrent or rapid
- *      uploads all saw the same jobs_used and passed.
- *  The cap is evaluated here, under the quota lock and in the jobs-insert tx,
- *  so neither path can overshoot the allowance. Call after
+ *  Called for every FREE link and upload. The gates checked the quota against a
+ *  snapshot up to 30 s old, so concurrent or rapid jobs all pass them (F2), and a
+ *  credit holder passes them at any count. The cap is evaluated here, under the
+ *  quota lock and in the jobs-insert tx, so none of them can overshoot the
+ *  allowance. On false an upload may spend a credit instead (POST /api/jobs). Call after
  *  rollPeriodIfStale() in the same tx, so the row it bumps is current. */
 export async function bumpJobsUsedWithinQuota(
   client: QuotaTxClient,
@@ -332,8 +326,7 @@ export async function bumpJobsUsed(
  *     account's trial path also spent a trial song (trialSong: true). Re-make
  *     (app/api/library/remake) runs this same path;
  *   - uploads: Free since #643; Pro / Studio since F-7 (#905), right after bumpJobsUsed, as a
- *     paid link job does; and a credit upload whose credit was gone in the tx and that fell
- *     back to the allowance (billing not enforced). A credit-funded upload records nothing
+ *     paid link job does. A credit-funded upload records nothing
  *     (the worker's REFUND_SQL returns the credit);
  *   - a "Try again" retry (app/api/jobs/[id]/retry, runMirrorRestore) only when it spends a
  *     unit, i.e. its parent's unit was given back; trialSong is whether it also spent a trial

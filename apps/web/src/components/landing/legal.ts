@@ -15,8 +15,9 @@ export const FEEDBACK_URL = `${CONTACT_URL}?subject=${encodeURIComponent(FEEDBAC
 // No imports beyond that relative one, so lib/seo (loaded directly by node in tests) can read this.
 import { legalUpdated } from '../../lib/chords-claim.ts';
 
-export const TERMS_UPDATED_ON = '2026-12-22';
-// 2026-12-18: /terms D6 day moved to 5 January 2027 (LEDGER-29B row 10); 2026-12-22: to 31 January 2027 (row 75).
+export const TERMS_UPDATED_ON = '2026-12-23';
+// 2026-12-18: /terms D6 day moved to 5 January 2027 (LEDGER-29B row 10); 2026-12-22: to 31 January 2027 (row 75);
+// 2026-12-23: Free uploads count as monthly songs (JON 30B-UPLOADS).
 // 2026-12-14: /privacy text changed (#841 sign-in rule; D11 "song" not "job", #837 round 2),
 // shown from the paid launch (moved from Fri 2026-12-11 to Sat 2026-12-12, then to Mon 2026-12-14), the same day as the terms.
 // 2026-12-22: /privacy adds "Where you came from" (29B, migration 050, LEDGER-29B row 75).

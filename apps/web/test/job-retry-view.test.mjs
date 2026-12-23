@@ -280,7 +280,7 @@ test('#896: the failed alert holds no retry action, pending line, cost or note, 
 });
 
 // ── 30B item 3: the box offers what THIS account can do (GET options) ───────────────────────
-const OPT = { upload_helps: true, upload: 'none', credits: 0, needs_credit: true, links: 'ok', resets_at: null, paid: false, can_buy: true };
+const OPT = { upload_helps: true, upload: 'none', credits: 0, links: 'ok', resets_at: null, paid: false, can_buy: true };
 const withOptions = (o, action = 'none') => {
   const info = action === 'eligible' ? { action, retries_left: 2, charge: 'free' } : { action };
   return failedBox(decode(render(LINK_FAILED, { ...info, options: { ...OPT, ...o } })));
@@ -293,17 +293,19 @@ test('options: what each account is offered, in order, with one primary, and wha
   const PLANS = (t) => [t, '/pricing', false];
   const UP = 'Upload the file';
   for (const [name, o, wantLinks, wantNote] of [
-    ['Free, no credits', {}, [ANOTHER(true), PLANS('See credits and Pro')], 'Uploading the file costs 1 credit, and you have none. See credits and Pro'],
-    ['Free, checkout off', { can_buy: false }, [ANOTHER(true)], 'Uploading the file costs 1 credit, and you have none.'],
-    ['Free, 1 credit', { upload: 'credit', needs_credit: false, credits: 1 }, [[UP, '/#tool', true], ANOTHER(false)], 'An upload uses your 1 credit.'],
-    ['Free, 10 credits, out of songs', { upload: 'credit', needs_credit: false, credits: 10, links: 'used_up' }, [[UP, '/#tool', true], PLANS('See Pro')], "You've used all your songs for this month. An upload uses 1 of your 10 credits. See Pro"],
-    ['Pro', { upload: 'plan', needs_credit: false, paid: true }, [[UP, '/#tool', true], ANOTHER(false)], 'An upload counts as 1 of your monthly songs.'],
-    ['Pro, out of songs', { paid: true, needs_credit: false, links: 'used_up' }, [['Go to your songs', '/history', true]], "You've used all your songs for this month."],
-    ['Free, nothing left', { links: 'used_up' }, [['Go to your songs', '/history', true], PLANS('See credits and Pro')], "You've used all your songs for this month. Uploading the file costs 1 credit, and you have none. See credits and Pro"],
-    ['Free, billing off, nothing left', { needs_credit: false, links: 'used_up', can_buy: false }, [['Go to your songs', '/history', true]], "You've used all your songs for this month."],
-    ['links off, no credits', { links: 'off' }, [['Go to your songs', '/history', true], PLANS('See credits and Pro')], 'Uploading the file costs 1 credit, and you have none. See credits and Pro'],
+    ['Free, songs left', { upload: 'plan' }, [[UP, '/#tool', true], ANOTHER(false)], 'An upload counts as 1 of your monthly songs.'],
+    ['Free, songs left, credits held', { upload: 'plan', credits: 2 }, [[UP, '/#tool', true], ANOTHER(false)], 'An upload counts as 1 of your monthly songs.'],
+    ['Free, 1 credit, out of songs, a trial link left', { upload: 'credit', credits: 1 }, [[UP, '/#tool', true], ANOTHER(false)], 'An upload uses your 1 credit.'],
+    ['Free, 10 credits, out of songs', { upload: 'credit', credits: 10, links: 'used_up' }, [[UP, '/#tool', true], PLANS('See Pro')], "You've used all your songs for this month. An upload uses 1 of your 10 credits. See Pro"],
+    ['Pro', { upload: 'plan', paid: true }, [[UP, '/#tool', true], ANOTHER(false)], 'An upload counts as 1 of your monthly songs.'],
+    ['Pro, out of songs', { paid: true, links: 'used_up' }, [['Go to your songs', '/history', true]], "You've used all your songs for this month."],
+    ['Free, nothing left', { links: 'used_up' }, [['Go to your songs', '/history', true], PLANS('See Pro')], "You've used all your songs for this month. See Pro"],
+    ['Free, checkout off, nothing left', { links: 'used_up', can_buy: false }, [['Go to your songs', '/history', true]], "You've used all your songs for this month."],
+    ['links off, songs left', { links: 'off', upload: 'plan' }, [[UP, '/#tool', true]], 'An upload counts as 1 of your monthly songs.'],
+    ['links off, nothing left', { links: 'off' }, [['Go to your songs', '/history', true], PLANS('See Pro')], "You've used all your songs for this month. See Pro"],
+    ['links off, month used up, a credit held', { links: 'off', upload: 'credit', credits: 1 }, [[UP, '/#tool', true]], 'An upload uses your 1 credit.'],
     ['a live stream or a bad link', { upload_helps: false }, [ANOTHER(true)], ''],
-    ['an upload would not help, credits held', { upload_helps: false, needs_credit: false, upload: 'credit', credits: 3 }, [ANOTHER(true)], ''],
+    ['an upload would not help, credits held', { upload_helps: false, upload: 'credit', credits: 3 }, [ANOTHER(true)], ''],
     ['an upload would not help, out of songs', { upload_helps: false, links: 'used_up' }, [['Go to your songs', '/history', true], PLANS('See Pro')], "You've used all your songs for this month. See Pro"],
   ]) {
     const html = withOptions(o);
@@ -316,21 +318,23 @@ test('options: what each account is offered, in order, with one primary, and wha
 
 test('options: after "we added a free upload", the cost line says that it is a credit', () => {
   const job = { ...LINK_FAILED, error_message_user: "YouTube blocked it. This didn't count toward your monthly songs. We added a free upload to your account." };
-  const note = (o) => noteOf(failedBox(decode(render(job, { action: 'none', options: { ...OPT, needs_credit: false, ...o } }))));
+  const note = (o) => noteOf(failedBox(decode(render(job, { action: 'none', options: { ...OPT, ...o } }))));
   assert.equal(note({ upload: 'credit', credits: 1 }), 'A free upload is 1 credit. You have 1.');
   assert.equal(note({ upload: 'credit', credits: 4 }), 'A free upload is 1 credit. You have 4.');
-  assert.equal(note({ upload: 'plan', paid: true }), 'An upload counts as 1 of your monthly songs.', 'a paid plan now: no credit is spent');
+  assert.equal(note({ upload: 'plan', credits: 1 }), 'An upload counts as 1 of your monthly songs. The free upload is 1 credit, for when those run out.');
+  assert.equal(note({ upload: 'plan', credits: 0 }), 'An upload counts as 1 of your monthly songs.', 'the added credit is already spent');
+  assert.equal(note({ upload: 'plan', paid: true, credits: 1 }), 'An upload counts as 1 of your monthly songs.', 'a paid plan now: no credit is spent');
   const gaveSongOnly = { ...LINK_FAILED, error_message_user: "YouTube blocked it. This didn't count toward your monthly songs." };
-  assert.equal(noteOf(failedBox(decode(render(gaveSongOnly, { action: 'none', options: { ...OPT, needs_credit: false, upload: 'credit', credits: 1 } })))), 'An upload uses your 1 credit.', 'a song given back with no upload added: the usual line');
+  assert.equal(noteOf(failedBox(decode(render(gaveSongOnly, { action: 'none', options: { ...OPT, upload: 'credit', credits: 1 } })))), 'An upload uses your 1 credit.', 'a song given back with no upload added: the usual line');
 });
 
 test('options: the second link is a full 44 px tap target without a retry button too', () => {
-  const html = withOptions({ upload: 'credit', needs_credit: false, credits: 1 });
+  const html = withOptions({ upload: 'credit', credits: 1 });
   assert.match(html.match(/<a [^>]*data-testid="job-another-link"[^>]*>/)[0], /min-height:44px/);
 });
 
 test('options with a retry: the retry is the one primary, the upload is "instead"', () => {
-  const html = withOptions({ upload: 'credit', needs_credit: false, credits: 2 }, 'eligible');
+  const html = withOptions({ upload: 'credit', credits: 2 }, 'eligible');
   assert.ok(button(html));
   assert.equal(primaryCount(html), 1);
   assert.deepEqual(links(html), [['Upload the file instead', '/#tool', false], ['Try another link', '/#tool', false]]);

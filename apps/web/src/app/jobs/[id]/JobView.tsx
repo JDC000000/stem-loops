@@ -43,7 +43,6 @@ import {
   RETRY_OF_LABEL,
   RETRY_OF_LINK_TEXT,
   RETRY_TRIAL_USED_FALLBACK_MSG,
-  SEE_CREDITS_AND_PRO_LABEL,
   SEE_PRO_LABEL,
   songsUsedUpMessage,
   startRefusalMessage,
@@ -52,7 +51,7 @@ import {
   UPLOAD_FILE_INSTEAD_LABEL,
   UPLOAD_FILE_LABEL,
   UPLOAD_ADDED_SENTENCE,
-  UPLOAD_NO_CREDITS_MSG,
+  UPLOAD_USES_PLAN_FIRST_MSG,
   UPLOAD_USES_PLAN_MSG,
   uploadUsesCreditMessage,
   WAIT_CLOSE_MSG,
@@ -840,11 +839,12 @@ export function OtherWays({ options: o, eligible, freeUploadAdded }: { options: 
   if (!actions.length) actions.push({ href: '/history', label: GO_TO_SONGS_LABEL, testid: 'job-go-to-songs' });
 
   const notes: string[] = [];
-  if (o.links === 'used_up') notes.push(songsUsedUpMessage(o.resets_at));
-  if (canUpload) notes.push(o.upload === 'credit' ? uploadUsesCreditMessage(o.credits, freeUploadAdded) : UPLOAD_USES_PLAN_MSG);
-  const needsCredit = o.upload_helps && o.needs_credit;
-  if (needsCredit) notes.push(UPLOAD_NO_CREDITS_MSG);
-  const buy = !o.can_buy || o.paid ? null : needsCredit ? SEE_CREDITS_AND_PRO_LABEL : o.links === 'used_up' ? SEE_PRO_LABEL : null;
+  // Links off and no upload left on Free: say why there is nothing to start.
+  const usedUp = o.links === 'used_up' || (!o.paid && o.links === 'off' && o.upload === 'none');
+  if (usedUp) notes.push(songsUsedUpMessage(o.resets_at));
+  if (canUpload && o.upload === 'credit') notes.push(uploadUsesCreditMessage(o.credits, freeUploadAdded));
+  else if (canUpload) notes.push(freeUploadAdded && !o.paid && o.credits > 0 ? UPLOAD_USES_PLAN_FIRST_MSG : UPLOAD_USES_PLAN_MSG);
+  const buy = o.can_buy && !o.paid && usedUp ? SEE_PRO_LABEL : null;
 
   return (
     <>

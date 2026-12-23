@@ -306,14 +306,14 @@ test('terms (B-8w): no hard-coded Free monthly limit; the sentence points at /pr
   // "<n> a month" or "<n>/month" in any form, too.
   assert.doesNotMatch(page.textSpaced, /\b\d+\s*(?:\/\s*mo(?:nth)?\b|a\s*month\b|per\s*month\b)/i);
   // Split at the link: the tags->space channel renders "pricing page , which".
-  assertSays(assert, page, 'The Free plan costs nothing and covers a monthly number of songs on your account: the limit shown on the pricing page', 'terms');
+  assertSays(assert, page, 'The Free plan costs nothing and covers a monthly number of songs on your account, from links and uploads alike: the limit shown on the pricing page', 'terms');
   assertSays(assert, page, 'which we may change. Paid plans', 'terms');
   // QP-3: checkout is hidden by default (BILLING_CHECKOUT_ENABLED unset, #455), so the default
-  // render says plans and credits are not on sale; the checkout-on render keeps the old sentence.
+  // render says plans are not on sale; the checkout-on render keeps the old sentence.
   // Gate row 11: "right now", not "during the beta", so the sentence stays true after a rollback.
-  assertSays(assert, page, 'Paid plans (Pro or Studio) and credits for uploaded files (credits do not add song links) cover more than that, but they aren\u2019t on sale right now.', 'terms');
+  assertSays(assert, page, 'Paid plans (Pro or Studio) cover more than that, but they aren\u2019t on sale right now.', 'terms');
   const on = await renderPage(TERMS, { env: { BILLING_CHECKOUT_ENABLED: 'true' } });
-  assertSays(assert, on, 'For more than that you need a paid plan (Pro or Studio), or credits for uploaded files (credits do not add song links).', 'terms (checkout on)');
+  assertSays(assert, on, 'For more than that you need a paid plan (Pro or Studio).', 'terms (checkout on)');
   // The pointer is a real link to /pricing inside the Free sentence, not just the word.
   assert.match(page.html, /the limit shown on\s*the\s*<a href="\/pricing">pricing page<\/a>, which we may change\./);
   // Source too: the old constant must not come back as a number typed into the page.
@@ -339,7 +339,7 @@ test('terms (D11): no "job" and no song/job IDs in the rendered text or metadata
       'That is the Free plan, and every song started without an account.',
       'a stripped-down shell of any song that charged a credit, so purchases stay accounted for;',
       'Every other song is deleted outright.',
-      'Last updated 22 December 2026',
+      'Last updated 23 December 2026',
     ]) assertSays(assert, page, s, tag);
   }
 });

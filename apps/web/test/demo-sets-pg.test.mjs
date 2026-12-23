@@ -109,6 +109,8 @@ async function job(owner, url, { status = 'done', age = 0, chords = 'ok' } = {})
              now() - make_interval(hours => $7), now() - make_interval(hours => $7) + interval '24 hours')`,
     [id, url, url ? 'youtube' : 'upload', url ? null : `uploads/${id}`, status, owner.user_id, age],
   );
+  // A later stage, as every finished song has: its event says nothing of chords.
+  if (status === 'done') await pool.query(`INSERT INTO job_events (job_id, stage, phase, detail, created_at) VALUES ($1, 'uploading', 'completed', '{"stems":{}}', now() + interval '1 second')`, [id]);
   if (status === 'done' && chords) {
     await pool.query(`INSERT INTO job_events (job_id, stage, phase, detail) VALUES ($1, 'extracting', 'completed', jsonb_build_object('chords', $2::text))`, [id, chords]);
   }
@@ -300,6 +302,15 @@ test('songs that ran out (the row stays, emptied): an open copy still opens, we 
   const again = await hosted(JAZZ);
   await open(u, 'jazz');
   assert.deepEqual(await charts(id), again);
+});
+
+test('one template song gone: an open copy still opens and we are told', { skip }, async () => {
+  const [a] = await hosted(JAZZ);
+  const u = await user();
+  await open(u, 'jazz');
+  await pool.query(`UPDATE jobs SET client_ip_hash = 'purged', expires_at = created_at WHERE id = $1::uuid`, [a]);
+  assert.equal((await open(u, 'jazz')).status, 200);
+  assert.deepEqual(globalThis.__demoSetMessages, [['demo set not ready: jazz', 'warning']]);
 });
 
 test('reconnecting one person’s copy leaves everyone else’s alone', { skip }, async () => {

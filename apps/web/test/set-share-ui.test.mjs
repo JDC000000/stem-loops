@@ -188,7 +188,7 @@ const reset = (set) => { globalThis.__sharedAsked = []; globalThis.__sharedSet =
 test('/s/<token>: songs in order, each opening its chart; a song without chords says so', async () => {
   reset(THREE);
   const html = await render(SetPage, { token: TOKEN });
-  assert.match(html, /<h1[^>]*>Friday gig<\/h1>/);
+  assert.match(html, /A set shared with you<\/p><h1[^>]*>Friday gig<\/h1><p[^>]*>3 songs<\/p>/);
   assert.deepEqual([...html.matchAll(/href="([^"]+)"/g)].map((m) => m[1]), [`/s/${TOKEN}/${ITEM(1)}`, `/s/${TOKEN}/${ITEM(3)}`]);
   assert.ok(html.indexOf('Wonderwall') < html.indexOf('Creep') && html.indexOf('Creep') < html.indexOf('Offline'));
   assert.ok(html.includes('Chords aren’t available for this song right now.'));
@@ -207,6 +207,10 @@ test('/s/<token>/<item>: previous and next song by name; unavailable song; ends 
   assert.ok(mid.includes('Chords aren’t available for this song right now.'));
   assert.match(mid, new RegExp(`href="/s/${TOKEN}/${ITEM(1)}" aria-label="Previous song: Wonderwall"`));
   assert.match(mid, new RegExp(`href="/s/${TOKEN}/${ITEM(3)}" aria-label="Next song: Offline"`));
+  // 29C S2: the set on the left, "2 of 3" on the right, and the same one action as the set page.
+  assert.match(mid, /‹ Friday gig<\/a><span class="position">2 of 3<\/span>/);
+  assert.match(mid, /data-testid="join-cta"[^>]*>Play along with this set</);
+  assert.ok(!mid.includes('/signup'), 'the old footer is gone');
   const first = await render(SongPage, { token: TOKEN, item: ITEM(1) });
   assert.ok(!first.includes('Previous song') && first.includes('Next song'));
   const last = await render(SongPage, { token: TOKEN, item: ITEM(3) });

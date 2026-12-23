@@ -6,6 +6,8 @@
 import type { SetListItem } from '@/lib/set-lists';
 import { partLabel, type Part } from '@/lib/play/presets';
 
+// ── S1 / S2: the shared pages ─────────────────────────────────────────────────
+export const SHARED_KICKER = 'A set shared with you';
 export const songCount = (n: number): string => `${n} ${n === 1 ? 'song' : 'songs'}`;
 
 // ── S3: get this set in your account ──────────────────────────────────────────

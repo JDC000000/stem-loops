@@ -3,6 +3,8 @@ import { loadSharedSet } from '@/components/share/load-shared-set';
 import { ShareRateLimited, viewerSignedIn } from '@/components/share/ShareFooter';
 import { JoinSet } from '@/components/set-share/JoinSet';
 import styles from '@/components/setlists/SetLists.module.css';
+import shareStyles from '@/components/set-share/SetShare.module.css';
+import { SHARED_KICKER, songCount } from '@/components/set-share/set-share-ui';
 import { CHORDS_UNAVAILABLE, sharedSongPath } from '@/lib/set-share';
 
 export default async function SharedSetPage(props: {
@@ -16,7 +18,10 @@ export default async function SharedSetPage(props: {
   if (set === 'rate_limited') return <ShareRateLimited />;
   return (
     <main className={styles.page} data-testid="shared-set">
+      {/* 29C S1: who it is from stays out (the page never names the sharer); what it is, and how big. */}
+      <p className={shareStyles.kicker}>{SHARED_KICKER}</p>
       <h1 className={styles.title}>{set.name}</h1>
+      {set.songs.length > 0 ? <p className={shareStyles.meta}>{songCount(set.songs.length)}</p> : null}
       {set.songs.length === 0 ? (
         <p className={styles.status}>No songs in this set yet.</p>
       ) : (

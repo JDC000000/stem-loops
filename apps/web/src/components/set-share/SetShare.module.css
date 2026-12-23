@@ -44,6 +44,10 @@
 .primary[aria-disabled='true'] { opacity: 0.6; cursor: progress; }
 .note:empty { display: none; }
 
+/* S1 / S2 */
+.crumbs { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin: 0; font-size: 14px; }
+.position { flex: 0 0 auto; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+
 /* S3 */
 .join {
   display: flex;

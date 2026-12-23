@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 
 import { buildModuleGraph } from './helpers/module-graph.mjs';
-import { DEMO_SETS, DEMO_SET_COPY, demoSetSongTitle, demoSetSongUrl } from '../src/lib/demo-sets.ts';
+import { DEMO_SETS, DEMO_SET_COPY, DEMO_SONG_LIMIT_MSG, demoSetSongTitle, demoSetSongUrl } from '../src/lib/demo-sets.ts';
 
 const WEB = join(dirname(fileURLToPath(import.meta.url)), '..');
 const require = createRequire(join(WEB, 'package.json'));
@@ -37,7 +37,7 @@ if (!skip) {
   const entries = {
     open: 'app/api/demo-sets/[slug]/route.ts', lists: 'app/api/set-lists/route.ts', list: 'app/api/set-lists/[id]/route.ts',
     chords: 'app/api/set-lists/[id]/items/[item]/chords/route.ts', audio: 'app/api/set-lists/[id]/items/[item]/audio/route.ts',
-    share: 'app/api/set-lists/[id]/share/route.ts', join: 'app/api/s/[token]/join/route.ts', rate: 'lib/read-rate-limit.ts', ent: 'lib/billing/entitlements.ts',
+    share: 'app/api/set-lists/[id]/share/route.ts', join: 'app/api/s/[token]/join/route.ts', retry: 'app/api/jobs/[id]/retry/route.ts', rate: 'lib/read-rate-limit.ts', ent: 'lib/billing/entitlements.ts',
   };
   const graph = buildModuleGraph({
     name: 'demo-sets-pg',
@@ -128,6 +128,17 @@ const open = (u, slug) => { as(u); return m.open.POST(req(), ctx({ slug })); };
 const view = async (u, id) => { as(u); return (await m.list.GET(req(), ctx({ id }))).body.list; };
 const charts = async (id) => (await rows('SELECT shared_job_id::text AS j FROM set_list_songs WHERE set_list_id = $1 ORDER BY position', [id])).map((r) => r.j);
 
+const made = async (u) => (await rows('SELECT youtube_url AS u FROM jobs WHERE user_id = $1 ORDER BY created_at', [u.user_id])).map((r) => r.u);
+/** Everything a song can cost: monthly songs, trial songs, the record a give-back reads, a "too fast" mark. */
+const spent = async (u) => (await rows(
+  `SELECT (SELECT COALESCE(max(jobs_used), 0)::int FROM entitlements WHERE user_id = $1) AS used,
+          (SELECT COALESCE(max(songs_used), 0)::int FROM trial_grants WHERE user_id = $1) AS trial,
+          (SELECT count(*)::int FROM job_allowance_debits WHERE user_id = $1) AS debits,
+          (SELECT count(*)::int FROM usage_events WHERE user_id = $1 AND kind = 'job_start_attempt') AS starts`, [u.user_id]))[0];
+const NOTHING = { used: 0, trial: 0, debits: 0, starts: 0 };
+const play = async (u, id, n) => { const { item_id: item } = (await view(u, id)).items[n]; return m.audio.POST(req(), ctx({ id, item })); };
+const end = (u, status = 'failed') => pool.query('UPDATE jobs SET status = $2 WHERE user_id = $1', [u.user_id, status]);
+
 beforeEach(async () => {
   globalThis.__demoSetUser = null;
   globalThis.__demoSetSql = [];
@@ -141,7 +152,7 @@ beforeEach(async () => {
   process.env.DEMO_SET_OWNER_ID = `${host.user_id}\n`; // as it can be pasted
 });
 
-test('opening a set makes the caller’s own copy: three songs in order, chords now, no audio, no job', { skip }, async () => {
+test('opening a set makes the caller’s own copy: three songs in order, chords now, song 1 on its way', { skip }, async () => {
   const ids = await hosted(JAZZ);
   const u = await user();
   const r = await open(u, 'jazz');
@@ -152,25 +163,26 @@ test('opening a set makes the caller’s own copy: three songs in order, chords 
   const list = await view(u, r.body.set.id);
   assert.equal(list.from_share, true, 'it opens in the view that shows chords first');
   assert.deepEqual(list.items.map((it) => [it.position, it.title, it.source, it.state, it.job_id, it.chart]),
-    JAZZ.songs.map((s, i) => [i, demoSetSongTitle(s), 'link', 'expired', null, true]));
+    JAZZ.songs.map((s, i) => [i, demoSetSongTitle(s), 'link', i ? 'expired' : 'processing', i ? null : list.items[0].job_id, true]), 'chords on all three, the one being made too');
   assert.deepEqual(await charts(list.id), ids);
   assert.deepEqual(await rows('SELECT youtube_url AS u, video_id AS v FROM set_list_songs WHERE set_list_id = $1 ORDER BY position', [list.id]),
     JAZZ.songs.map((s) => ({ u: demoSetSongUrl(s), v: s.videoId })));
-  assert.equal((await rows('SELECT 1 FROM jobs WHERE user_id = $1', [u.user_id])).length, 0, 'nothing is made or counted');
+  assert.deepEqual(await made(u), [demoSetSongUrl(JAZZ.songs[0])]);
+  assert.deepEqual(await spent(u), NOTHING);
   const c = await m.chords.GET(req(), ctx({ id: list.id, item: list.items[0].item_id }));
   assert.deepEqual([c.status, c.body.available, c.body.segments[0].label], [200, true, 'A:min']);
 });
 
-test('Play along makes the song in the caller’s account, and only that one', { skip }, async () => {
+test('Play along makes the song in the caller’s account, and only that one, and it counts toward nothing', { skip }, async () => {
   await hosted(JAZZ);
   const u = await user();
   const { id } = (await open(u, 'jazz')).body.set;
   const item = (await view(u, id)).items[1];
   const r = await m.audio.POST(req(), ctx({ id, item: item.item_id }));
   assert.equal(r.status, 201, JSON.stringify(r.body));
-  assert.deepEqual(await rows('SELECT id::text AS id, youtube_url AS u FROM jobs WHERE user_id = $1', [u.user_id]),
-    [{ id: r.body.id, u: demoSetSongUrl(JAZZ.songs[1]) }]);
-  assert.deepEqual((await view(u, id)).items.map((it) => it.state), ['expired', 'processing', 'expired']);
+  assert.deepEqual(await made(u), [demoSetSongUrl(JAZZ.songs[0]), demoSetSongUrl(JAZZ.songs[1])]);
+  assert.deepEqual((await view(u, id)).items.map((it) => [it.state, it.job_id === r.body.id]), [['processing', false], ['processing', true], ['expired', false]]);
+  assert.deepEqual(await spent(u), NOTHING);
 });
 
 test('a second tap opens the same copy, renamed or not; two at once make one', { skip }, async () => {
@@ -371,7 +383,7 @@ test('a song that goes takes its chords with it, and a tap on the card reconnect
   await pool.query('DELETE FROM jobs WHERE id = $1', [a]);
   assert.deepEqual(await charts(id), [null, b, c]);
   const gone = await view(u, id);
-  assert.deepEqual([gone.from_share, gone.items[0].state, gone.items[0].chart], [true, 'expired', undefined]);
+  assert.deepEqual([gone.from_share, gone.items[0].state, gone.items[0].chart], [true, 'processing', undefined]);
   const a2 = await job(host, demoSetSongUrl(JAZZ.songs[0]));
   assert.equal((await open(u, 'jazz')).status, 200);
   assert.deepEqual(await charts(id), [a2, b, c]);
@@ -412,4 +424,148 @@ test('refusals, in order: another site, too many taps, signed out, unknown set, 
   await pool.query('UPDATE users SET deleted_at = now() WHERE id = $1', [gone.user_id]);
   assert.equal((await open(gone, 'jazz')).status, 401);
   assert.deepEqual(globalThis.__demoSetErrors, []);
+});
+
+test('with no monthly songs left, on Free, on a live trial and on Pro, a demo song is made and nothing changes; another link is refused', { skip }, async () => {
+  await hosted(JAZZ);
+  for (const plan of ['free', 'trial', 'pro']) {
+    const u = await user();
+    const quota = (await rows('SELECT monthly_job_quota AS q FROM plans WHERE code = $1', [plan === 'pro' ? 'pro' : 'free']))[0].q;
+    await pool.query(
+      `INSERT INTO entitlements (user_id, plan_code, period_start, period_end, jobs_used) VALUES ($1, $2, date_trunc('month', now()), date_trunc('month', now()) + interval '1 month', $3)
+       ON CONFLICT (user_id) DO UPDATE SET plan_code = $2, jobs_used = $3, period_start = date_trunc('month', now()), period_end = date_trunc('month', now()) + interval '1 month'`,
+      [u.user_id, plan === 'pro' ? 'pro' : 'free', quota]);
+    if (plan === 'pro') {
+      await pool.query(`INSERT INTO subscriptions (user_id, plan_code, provider, provider_subscription_id, status, current_period_start, current_period_end)
+        VALUES ($1, 'pro', 'stripe', $2, 'active', now(), now() + interval '20 days')`, [u.user_id, `sub_${u.user_id}`]);
+    }
+    if (plan === 'trial') await pool.query(`INSERT INTO trial_grants (user_id, songs_used, expires_at) VALUES ($1, 0, now() + interval '5 days') ON CONFLICT (user_id) DO UPDATE SET songs_used = 0, expires_at = now() + interval '5 days'`, [u.user_id]);
+    const before = await spent(u);
+    assert.equal(before.used, quota);
+    const { id } = (await open(u, 'jazz')).body.set;
+    assert.equal((await play(u, id, 1)).status, 201, plan);
+    assert.equal((await made(u)).length, 2, plan);
+    assert.deepEqual(await spent(u), before, plan);
+    if (plan === 'trial') continue; // a trial song would pay for it
+    // The same video in a list of their own, under its own name, is not a demo song.
+    const own = (await rows(`INSERT INTO set_lists (user_id, name) VALUES ($1, 'Mine') RETURNING id::text AS id`, [u.user_id]))[0].id;
+    for (const [i, [url, title]] of [[demoSetSongUrl(JAZZ.songs[2]), 'Four on Six (Official Audio)'], ['https://www.youtube.com/watch?v=aaaaaaaaaaa', demoSetSongTitle(JAZZ.songs[2])]].entries()) {
+      await pool.query(`INSERT INTO set_list_songs (set_list_id, source, youtube_url, title, position) VALUES ($1, 'link', $2, $3, $4)`, [own, url, title, i]);
+      m.ent._resetEntitlementCacheForTests();
+      assert.equal((await play(u, own, i)).status, 402, `${plan}: ${title}`);
+    }
+    assert.equal((await made(u)).length, 2, plan);
+  }
+});
+
+test('repeated opens and plays: one job while it lives, three in 30 days once it is gone, then a refusal that still opens the set', { skip }, async () => {
+  await hosted(JAZZ);
+  const u = await user();
+  const { id } = (await open(u, 'jazz')).body.set;
+  for (let i = 0; i < 4; i += 1) await open(u, 'jazz');
+  await end(u, 'done');
+  await open(u, 'jazz');
+  assert.equal((await made(u)).length, 1, 'live: reused');
+  await end(u);
+  await open(u, 'jazz');
+  await pool.query('DELETE FROM jobs WHERE user_id = $1', [u.user_id]); // removed: the count remembers
+  assert.equal((await play(u, id, 0)).status, 201);
+  await end(u);
+  const r = await play(u, id, 0);
+  assert.deepEqual([r.status, r.body], [429, { error_code: 'DEMO_SONG_LIMIT', message: DEMO_SONG_LIMIT_MSG }]);
+  assert.equal((await open(u, 'jazz')).status, 200);
+  assert.equal((await made(u)).length, 1, 'no fourth');
+  assert.equal((await play(u, id, 1)).status, 201, 'another song has its own count');
+  const other = await user();
+  await open(other, 'jazz');
+  assert.equal((await made(other)).length, 1, 'and so has another person');
+  assert.deepEqual(await spent(u), NOTHING);
+});
+
+test('the count starts afresh after 30 days', { skip }, async () => {
+  await hosted(JAZZ);
+  const u = await user();
+  const seed = (days) => pool.query(`INSERT INTO usage_events (user_id, kind, detail, created_at)
+    SELECT $1, 'demo_song_made', jsonb_build_object('url', $2::text), now() - make_interval(days => $3) FROM generate_series(1, 3)`, [u.user_id, demoSetSongUrl(JAZZ.songs[0]), days]);
+  await seed(31);
+  const { id } = (await open(u, 'jazz')).body.set;
+  assert.equal((await made(u)).length, 1);
+  await end(u);
+  await seed(29);
+  assert.equal((await play(u, id, 0)).status, 429);
+});
+
+test('two at once make one song, counted once', { skip }, async () => {
+  await hosted(JAZZ);
+  const u = await user();
+  const { id } = (await open(u, 'jazz')).body.set;
+  const { item_id: item } = (await view(u, id)).items[1];
+  const both = await Promise.all([1, 2, 3].map(() => m.audio.POST(req(), ctx({ id, item }))));
+  assert.deepEqual(both.map((r) => r.status).sort(), [200, 200, 201]);
+  assert.equal(new Set(both.map((r) => r.body.id)).size, 1);
+  assert.equal((await rows(`SELECT 1 FROM usage_events WHERE user_id = $1 AND kind = 'demo_song_made'`, [u.user_id])).length, 2);
+});
+
+test('all four sets opened at once: four songs start, and the user’s own next song is not "too fast"', { skip }, async () => {
+  for (const s of DEMO_SETS) await hosted(s);
+  const u = await user();
+  for (const s of DEMO_SETS) assert.equal((await open(u, s.slug)).status, 201);
+  assert.deepEqual(await made(u), DEMO_SETS.map((s) => demoSetSongUrl(s.songs[0])));
+  assert.deepEqual(await spent(u), NOTHING);
+});
+
+test('song 1 cannot be started (links paused, the queue full, one address too often, a failure): the set opens all the same', { skip }, async () => {
+  await hosted(JAZZ);
+  const same = { 'x-forwarded-for': '198.20.77.77' };
+  const from = (u) => { as(u); return m.open.POST(req(undefined, same), ctx({ slug: 'jazz' })); };
+  for (const [key, value] of [['ALLOW_YOUTUBE_INPUT', 'false'], ['ADMISSION_MAX_IN_FLIGHT', '1']]) {
+    const was = process.env[key];
+    process.env[key] = value;
+    try {
+      const u = await user();
+      if (key.startsWith('ADM')) await job(host, demoSetSongUrl(ROCK.songs[0]), { status: 'queued' });
+      assert.equal((await open(u, 'jazz')).status, 201, key);
+      assert.deepEqual(await made(u), [], key);
+      assert.equal((await rows(`SELECT 1 FROM usage_events WHERE user_id = $1`, [u.user_id])).length, 0, 'a start that did not happen is not counted');
+    } finally { process.env[key] = was; }
+  }
+  let last;
+  for (let i = 0; i < 6; i += 1) { last = await user(); assert.equal((await from(last)).status, 201); }
+  assert.deepEqual(await made(last), [], 'the per-address limit still holds');
+  assert.equal((await rows(`SELECT 1 FROM usage_events WHERE user_id = $1`, [last.user_id])).length, 0);
+  assert.deepEqual(globalThis.__demoSetErrors, []);
+  const real = globalThis.__demoSetPool;
+  globalThis.__demoSetPool = { query: (t, p) => (/FROM jobs\s+WHERE jobs\.user_id/.test(t) ? Promise.reject(new Error('down')) : real.query(t, p)), connect: () => real.connect() };
+  try {
+    assert.equal((await open(await user(), 'jazz')).status, 201);
+  } finally { globalThis.__demoSetPool = real; }
+  assert.deepEqual(globalThis.__demoSetErrors.map((e) => e.message), ['down']);
+});
+
+test('a demo song that fails gives nothing back, and its "Try again" is free too', { skip }, async () => {
+  await hosted(JAZZ);
+  const u = await user();
+  await pool.query(`INSERT INTO entitlements (user_id, plan_code, period_start, period_end, jobs_used) VALUES ($1, 'free', date_trunc('month', now()), date_trunc('month', now()) + interval '1 month', 2)
+    ON CONFLICT (user_id) DO UPDATE SET jobs_used = 2`, [u.user_id]);
+  await open(u, 'jazz');
+  const [{ id }] = await rows('SELECT id::text AS id FROM jobs WHERE user_id = $1', [u.user_id]);
+  await pool.query(`UPDATE jobs SET status = 'failed', error_code = 'DOWNLOAD_BLOCKED', updated_at = now() - interval '1 hour' WHERE id = $1`, [id]);
+  await rows(`SELECT * FROM public.restore_job_allowance($1::uuid, ARRAY['DOWNLOAD_BLOCKED'])`, [id]); // what the worker runs
+  assert.equal((await spent(u)).used, 2, 'none was spent, so none comes back');
+  as(u);
+  const r = await m.retry.POST(req(), ctx({ id }));
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+  assert.deepEqual([(await spent(u)).used, (await spent(u)).debits], [2, 0]);
+});
+
+test('the request cannot ask for a free song: the same link in the user’s own list counts, whatever the body says', { skip }, async () => {
+  await hosted(JAZZ);
+  const u = await user();
+  const { id } = (await rows(`INSERT INTO set_lists (user_id, name) VALUES ($1, 'Mine') RETURNING id::text AS id`, [u.user_id]))[0];
+  const { item } = (await rows(`INSERT INTO set_list_songs (set_list_id, source, youtube_url, title, position) VALUES ($1, 'link', $2, 'So What (Official Audio)', 0) RETURNING item_id::text AS item`, [id, demoSetSongUrl(JAZZ.songs[0])]))[0];
+  as(u);
+  const r = await m.audio.POST(req({ demoFree: { limitMessage: '' }, title: demoSetSongTitle(JAZZ.songs[0]) }), ctx({ id, item }));
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+  const cost = await spent(u);
+  assert.deepEqual([cost.used, cost.debits], [1, 1]);
 });

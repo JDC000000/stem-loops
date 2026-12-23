@@ -224,6 +224,13 @@ export interface CreateAuthedLinkJobInput {
    * skipped as unplayable, read once after it misses. See "FREE RE-PASTE" above.
    */
   repasteSources?: () => readonly string[];
+  /** A demo-set song (lib/demo-set-audio.ts, the only caller): see "FREE DEMO SONG" below. */
+  demoFree?: DemoFree;
+}
+
+export interface DemoFree {
+  /** The refusal once this account has had this song made DEMO_FREE_LIMIT times lately. */
+  limitMessage: string;
 }
 
 export interface MirrorRestoreFunding {
@@ -364,6 +371,8 @@ async function run(input: CreateAuthedLinkJobInput, deps: LinkJobDeps): Promise<
   if (input.funding && input.funding.mode === 'mirror_restore') {
     return runMirrorRestore(input, input.funding, deps, ctx, bars);
   }
+
+  if (input.demoFree) return runDemoFree(input, input.demoFree, deps, ctx, bars);
 
   // #494 item 1: a re-paste after our encode failure is funded by the failed job's debit.
   const sources = input.repasteSources ? [...input.repasteSources()] : [];
@@ -899,23 +908,10 @@ async function runFreeRepaste(
   sources: readonly string[],
   sourceJobId: string,
 ): Promise<LinkJobResult> {
-  const { user } = input;
-  const { db } = deps;
-
   // Admission and the burst limit apply to a free re-paste exactly as to a free retry (B3).
-  const clientIpHash = input.clientIpHash();
-  const adm = await deps.checkAdmission(clientIpHash);
-  if (!adm.allowed) {
-    if (adm.error_code === 'AT_CAPACITY') {
-      return json(
-        503,
-        { error_code: adm.error_code, message: adm.message },
-        { 'Retry-After': String(adm.retry_after_s) },
-      );
-    }
-    return json(429, { error_code: adm.error_code, message: adm.message });
-  }
-  const burst = await deps.checkBurstLimit(user.user_id);
+  const refused = await freeAdmission(input, deps);
+  if (refused) return refused;
+  const burst = await deps.checkBurstLimit(input.user.user_id);
   if (burst) {
     return {
       status: 429,
@@ -924,7 +920,41 @@ async function runFreeRepaste(
       raw: true,
     };
   }
+  let claimed = '';
+  const result = await insertUnmetered(input, deps, ctx, bars, async (client) => {
+    // The claim. 0 rows: the source was claimed since the lock-free read.
+    const c = await client.query(CLAIM_REPASTE_SOURCE_SQL, [[...sources], input.user.user_id]);
+    const got = (c.rows[0] as { job_id: string } | undefined)?.job_id;
+    if (!got) {
+      throw new MirrorRefusal(json(409, { error_code: 'RETRY_CONFLICT', message: 'Something changed while starting this. Try again.' }));
+    }
+    claimed = got;
+  });
+  if (result.status === 201) {
+    console.info('paste dedupe: free re-paste after an unplayable done job', { jobId: result.body.id, sourceJobId: claimed, readSource: sourceJobId });
+  }
+  return result;
+}
 
+/** checkAdmission's refusal, or null. */
+async function freeAdmission(input: CreateAuthedLinkJobInput, deps: LinkJobDeps): Promise<LinkJobResult | null> {
+  const adm = await deps.checkAdmission(input.clientIpHash());
+  if (adm.allowed) return null;
+  if (adm.error_code === 'AT_CAPACITY') {
+    return json(503, { error_code: adm.error_code, message: adm.message }, { 'Retry-After': String(adm.retry_after_s) });
+  }
+  return json(429, { error_code: adm.error_code, message: adm.message });
+}
+
+/** One tx: the hook (a hit → 200), `allow` (throws MirrorRefusal to refuse), then the job. No debit of any kind. */
+async function insertUnmetered(
+  input: CreateAuthedLinkJobInput,
+  deps: LinkJobDeps,
+  ctx: LinkJobHookContext,
+  bars: number,
+  allow: (client: LinkJobTxClient, jobId: string) => Promise<void>,
+): Promise<LinkJobResult> {
+  const userId = input.user.user_id;
   const id = deps.randomUUID();
   const RATE_SENTINEL = Symbol('rate_limited');
   const INSERT_SQL = `INSERT INTO jobs (id, youtube_url, requested_stems, loop_length_bars, status, client_ip_hash, client_fingerprint, user_id)
@@ -932,25 +962,18 @@ async function runFreeRepaste(
              WHERE (SELECT COUNT(*) FROM jobs WHERE client_ip_hash = $5
                     AND created_at >= NOW() - ($6::int * INTERVAL '1 millisecond')) < $7
              RETURNING id`;
-  let claimed: string;
   try {
-    claimed = await db.tx(async (client) => {
-      // 1. The link-dedupe lock and the in-tx lookup: a concurrent re-paste that won made a
-      //    queued job, which this answers (200, nothing claimed).
+    await deps.db.tx(async (client) => {
+      // The link-dedupe lock and the in-tx lookup: a concurrent request that won made a queued
+      // job, which this answers (200, nothing written).
       await runBeforeInsert(input, client, ctx);
-      // 2. The claim. 0 rows: the source was claimed since the lock-free read.
-      const c = await client.query(CLAIM_REPASTE_SOURCE_SQL, [[...sources], user.user_id]);
-      const got = (c.rows[0] as { job_id: string } | undefined)?.job_id;
-      if (!got) {
-        throw new MirrorRefusal(json(409, { error_code: 'RETRY_CONFLICT', message: 'Something changed while starting this. Try again.' }));
-      }
-      // 3. The job. A refused per-IP window rolls the claim back with it.
+      await allow(client, id);
+      // A refused per-IP window rolls back what `allow` wrote.
       const r = await client.query(INSERT_SQL, [
-        id, ctx.canonicalUrl, ctx.requestedStems, bars, clientIpHash, deps.RATE_WINDOW_MS, deps.RATE_LIMIT, user.user_id,
+        id, ctx.canonicalUrl, ctx.requestedStems, bars, input.clientIpHash(), deps.RATE_WINDOW_MS, deps.RATE_LIMIT, userId,
       ]);
       if (!r.rowCount) throw RATE_SENTINEL;
-      await deps.rollPeriodIfStale(client, user.user_id);
-      return got;
+      await deps.rollPeriodIfStale(client, userId);
     });
   } catch (err) {
     if (err === RATE_SENTINEL) return json(429, { error_code: 'RATE_LIMITED', message: deps.RATE_LIMIT_MSG });
@@ -958,6 +981,53 @@ async function runFreeRepaste(
     if (err instanceof MirrorRefusal) return err.result;
     throw err;
   }
-  console.info('paste dedupe: free re-paste after an unplayable done job', { jobId: id, sourceJobId: claimed, readSource: sourceJobId });
   return json(201, { id, status: 'queued' });
+}
+
+// ── FREE DEMO SONG (JON 30M-DEMOFREE, 2026-12-23) ───────────────────────────────────────────
+//
+// The songs of the demo sets do not count toward a user's monthly songs, on any plan:
+//
+//   ALLOW_YOUTUBE_INPUT → url → [findExisting] → checkAdmission
+//   → db.tx { [beforeInsert] (link-dedupe lock; a live job → 200)
+//             → fewer than DEMO_FREE_LIMIT of this song in DEMO_FREE_DAYS, else 429
+//             → its usage_events row → INSERT → rollPeriodIfStale }
+//
+// No entitlement, trial, quota, bump or debit row, so a failure has nothing to give back and its
+// "Try again" is free too (mirror_restore: no row).
+//
+// WHAT BOUNDS IT, since nothing is spent: while a song is live it is reused, so each of the few
+// demo links has at most one job at a time; once gone (removed, expired or failed) it can be made
+// again only DEMO_FREE_LIMIT times. The count is of usage_events rows, which are append-only and
+// outlive the job, read under the link-dedupe lock. The burst limit is not used or fed: opening
+// several sets would otherwise get the user's own next song refused as "too fast".
+
+export const DEMO_FREE_LIMIT = 3;
+export const DEMO_FREE_DAYS = 30;
+
+const DEMO_FREE_COUNT_SQL = `SELECT count(*)::int AS n FROM usage_events
+             WHERE user_id = $1::uuid AND kind = 'demo_song_made' AND detail->>'url' = $2
+               AND created_at > now() - make_interval(days => $3::int)`;
+const DEMO_FREE_RECORD_SQL = `INSERT INTO usage_events (user_id, kind, detail)
+             VALUES ($1::uuid, 'demo_song_made', jsonb_build_object('url', $2::text, 'job_id', $3::text))`;
+
+async function runDemoFree(
+  input: CreateAuthedLinkJobInput,
+  demo: DemoFree,
+  deps: LinkJobDeps,
+  ctx: LinkJobHookContext,
+  bars: number,
+): Promise<LinkJobResult> {
+  // The count is only exact under the lock the hook takes.
+  if (!input.beforeInsert) throw new Error('demoFree needs the link-dedupe hook');
+  const refused = await freeAdmission(input, deps);
+  if (refused) return refused;
+  const userId = input.user.user_id;
+  return insertUnmetered(input, deps, ctx, bars, async (client, jobId) => {
+    const made = await client.query(DEMO_FREE_COUNT_SQL, [userId, ctx.canonicalUrl, DEMO_FREE_DAYS]);
+    if (Number((made.rows[0] as { n: number } | undefined)?.n ?? 0) >= DEMO_FREE_LIMIT) {
+      throw new MirrorRefusal(json(429, { error_code: 'DEMO_SONG_LIMIT', message: demo.limitMessage }));
+    }
+    await client.query(DEMO_FREE_RECORD_SQL, [userId, ctx.canonicalUrl, jobId]);
+  });
 }

@@ -19,7 +19,7 @@ const graph = buildModuleGraph({
   entries: ['components/set-share/JoinSet.tsx', 'components/set-share/BandmateSet.tsx', 'components/set-share/set-share-ui.ts'],
   overrides: {
     'components/share/SharedChart.tsx':
-      'export function SharedChart(p) { return null; }',
+      'export function SharedChart(p) { globalThis.__charts?.add(p.api); return null; }',
   },
 });
 after(() => rmSync(graph.dir, { recursive: true, force: true }));
@@ -264,6 +264,45 @@ test('S5 taps: ready and getting-ready open the player; chords open the chart an
       assert.equal(went.at(-1), `/jobs/${JOB(9)}?set=${MINE}`);
     } finally { f.restore(); await dom.unmountAll(); }
   });
+});
+
+test('S5 a song being made whose chart reads: a tap shows the chords, and Play along goes to its player with no request', async () => {
+  const item = { ...FIXTURE.items[0], chart: true };
+  const list = { ...FIXTURE, items: [item] };
+  for (const search of ['', `?song=${ITEM(1)}`]) {
+    await withDom(async (dom) => {
+      const went = [];
+      const f = stubFetch({});
+      globalThis.__charts = new Set();
+      try {
+        await dom.mount(React.createElement(BandmateSet, { list, part: null, go: (h) => went.push(h), swap: () => assert.fail('the address opens the chords too') }));
+        if (!search) {
+          assert.equal(q(dom, 'bandmate-chip').textContent, 'Ready in 2 min');
+          await tap(dom, q(dom, 'bandmate-song').querySelector('button'));
+        }
+        assert.ok(q(dom, 'bandmate-chart'));
+        assert.deepEqual([...globalThis.__charts], [`/api/set-lists/${MINE}/items/${ITEM(1)}/chords`]);
+        assert.equal(q(dom, 'bandmate-no-chart'), null);
+        assert.match(q(dom, 'bandmate-chart').textContent, /Lucky Ticket is getting ready\. About 2 min\./);
+        assert.doesNotMatch(q(dom, 'bandmate-chart').textContent, /uses one of your songs/);
+        assert.deepEqual(went, []);
+        await tap(dom, q(dom, 'bandmate-chart-play'));
+        assert.deepEqual(went, [`/jobs/${JOB(1)}?set=${MINE}`]);
+        assert.deepEqual(f.calls, []);
+      } finally { delete globalThis.__charts; f.restore(); await dom.unmountAll(); }
+    }, { url: `http://localhost:3000/sets/${MINE}${search}` });
+  }
+});
+
+test('S5 a demo set’s song says it does not count; any other song says it does', async () => {
+  for (const [title, note] of [['So What · Miles Davis', /Demo songs don’t count toward your monthly songs\.$/], ['So What', /It uses one of your songs, unless you already have this one\.$/]]) {
+    await withDom(async (dom) => {
+      await dom.mount(React.createElement(BandmateSet, { list: { ...FIXTURE, items: [{ item_id: ITEM(5), position: 0, source: 'link', title, state: 'expired', job_id: null }] }, part: null, go: () => {} }));
+      await tap(dom, q(dom, 'bandmate-song').querySelector('button'));
+      assert.match(q(dom, 'bandmate-chart').textContent, note);
+      await dom.unmountAll();
+    });
+  }
 });
 
 test('S5 an uploaded song: its view says why up front, with no Play along and no request', async () => {

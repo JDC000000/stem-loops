@@ -3,17 +3,20 @@
 //
 // 201 { set: { id, name }, added: true } the copy was made by this request.
 // 200 added: false: they already have it, and that one is returned.
-// It starts no job and spends nothing: a song's audio is made when they ask for it
-// (POST /api/set-lists/:id/items/:item/audio).
+// Either way the audio of the set's first song is started too, unless they have it (Jon, 2026-12-23),
+// so it is on its way while they look at the set. It counts toward nothing (lib/demo-set-audio.ts).
+// If it can't be started the set opens all the same: Play along asks again. The other songs' audio
+// is made when they ask for it (POST /api/set-lists/:id/items/:item/audio).
 //
-// Order: same-origin guard, rate limit (per IP, before any database work), getUser(), the copy.
+// Order: same-origin guard, rate limit (per IP, before any database work), getUser(), the copy, song 1.
 // Errors (copy: lib/demo-sets.ts): 401 AUTH_REQUIRED · 403 BAD_ORIGIN · 404 NOT_FOUND ·
 // 409 SET_LIST_LIMIT · 429 RATE_LIMITED · 500 INTERNAL_ERROR · 503 NOT_READY
 import { NextRequest, NextResponse } from 'next/server';
 import * as Sentry from '@sentry/nextjs';
 import { getUser } from '@/lib/auth/supabase';
 import { clientIpHashOf } from '@/lib/client-ip';
-import { DEMO_SET_COPY, demoSetBySlug, type OpenDemoSetResponse } from '@/lib/demo-sets';
+import { makeDemoSongAudio } from '@/lib/demo-set-audio';
+import { DEMO_SET_COPY, demoSetBySlug, demoSetSongUrl, type OpenDemoSetResponse } from '@/lib/demo-sets';
 import { openDemoSet } from '@/lib/demo-sets-server';
 import { admitJobRead, jobReadRetryAfterSec } from '@/lib/read-rate-limit';
 import { BAD_ORIGIN, crossOriginRefusal } from '@/lib/same-origin';
@@ -48,6 +51,11 @@ export async function POST(req: NextRequest, props: Ctx) {
       if (r.reason === 'list_limit') return refuse(409, 'SET_LIST_LIMIT');
       if (r.reason === 'not_ready') return refuse(503, 'NOT_READY');
       return refuse(401, 'AUTH_REQUIRED');
+    }
+    try {
+      await makeDemoSongAudio(user.user_id, demoSetSongUrl(set.songs[0]), () => key);
+    } catch (err) {
+      Sentry.captureException(err);
     }
     const body: OpenDemoSetResponse = { set: { id: r.set.id, name: r.set.name }, added: r.added };
     return NextResponse.json(body, { status: r.added ? 201 : 200, headers: NO_STORE });

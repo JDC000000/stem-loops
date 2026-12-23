@@ -106,7 +106,7 @@ const realError = console.error;
 beforeEach((t) => {
   files.clear();
   sent.length = 0;
-  most = 0;
+  most = inFlight = 0;
   onDelete = null;
   globalThis.__keptUser = null;
   globalThis.__keptErrors = [];
@@ -322,7 +322,7 @@ test('anything that is not a v1 snapshot of this item is "no chart", never an er
     'a start that is no number': { loops: [{ ...loop, start_sec: 'soon' }] }, 'an end that is blank': { loops: [{ ...loop, end_sec: ' ' }] },
     'a bpm that is an object': { loops: [{ ...loop, bpm: {} }] }, 'half a bar': { loops: [{ ...loop, bar_count: 0.5 }] },
     'a label that is an object': { loops: [{ ...loop, section_label: {} }] }, 'a score that is text': { loops: [{ ...loop, section_confidence: '1' }] },
-    'an infinite time': JSON.stringify({ ...good, chords: { segments: [{ start_sec: 0, end_sec: 12345, label: 'C' }] } }).replace('12345', '1e999'),
+    'an infinite time': JSON.stringify({ ...good, chords: { segments: [{ start_sec: 0, end_sec: 987654321, label: 'C' }] } }).replace('987654321', '1e999'),
     'too large': () => ({ ContentLength: 2_500_001, Body: { transformToString: async () => JSON.stringify(good) } }),
     'no body': () => ({}),
   };
@@ -365,7 +365,7 @@ test('storage that hangs holds the set up for a moment only, and the charts alre
   await expire(x.jobs[0], x.items[0]);
   await expire(x.jobs[1], x.items[1]);
   let aborted = false;
-  files.set(keyOf(x.items[1]), ({ abortSignal }) => new Promise((_ok, no) => { abortSignal.addEventListener('abort', () => { aborted = true; no(new Error('aborted')); }); }));
+  files.set(keyOf(x.items[1]), ({ abortSignal }) => new Promise(() => { abortSignal.addEventListener('abort', () => { aborted = true; }); })); // never settles, even when told to stop
   const t0 = Date.now();
   const list = await detail(x.b, x.id);
   assert.ok(Date.now() - t0 < 5_000, `${Date.now() - t0} ms`);

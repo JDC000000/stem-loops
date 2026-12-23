@@ -12,6 +12,7 @@ import {
 } from '@/lib/library';
 import { LibraryList } from '@/components/library/LibraryList';
 import { DemoSets } from '@/components/library/DemoSets';
+import { LibraryTabs, kit } from '@/components/ui/PageKit';
 import { LibraryLoading, StarterSongs } from '@/components/library/StarterSongs';
 import { mayBeSignedIn } from '@/lib/session-hint';
 import { purgeStemCacheExcept } from '@/lib/play/stem-cache';
@@ -107,29 +108,19 @@ export default function HistoryPage() {
   );
 
   return (
-    <main style={{ minHeight: 'var(--page-min-h)', padding: 24, maxWidth: 640, margin: '0 auto', boxSizing: 'border-box' }}>
-      <h1 style={{ color: 'var(--text-primary)', fontSize: 'var(--text-2xl)' }}>
-        {signedIn ? 'Your song library' : 'Song library'}
-      </h1>
-      {retentionNote !== null && (
-        <p style={{ color: 'var(--text-muted)', marginTop: 4 }} data-testid="history-retention-note">
-          {retentionNote}
-        </p>
-      )}
-      {signedIn && (
-        // Set lists have no nav item of their own (A4: three phone items), so the library links
-        // to them. A real link with a 44 px tap target; its focus ring is the global :focus-visible
-        // style (styles/stem-color.css).
-        <p style={{ margin: '4px 0 0' }}>
-          <a
-            href="/sets"
-            data-testid="history-sets-link"
-            style={{ display: 'inline-flex', alignItems: 'center', minHeight: 'var(--touch-min)', padding: '0 2px' }}
-          >
-            Your set lists →
+    <main style={{ minHeight: 'var(--page-min-h)', padding: 'var(--space-4) var(--space-4) var(--space-8)', maxWidth: 640, margin: '0 auto', boxSizing: 'border-box' }}>
+      {/* UI audit 12-23: one header pattern (components/ui/PageKit): title, then the Songs | Set lists
+          switch, then the action row with "+ New song" (the empty library's lime button is in
+          StarterSongs, so a view never has two). */}
+      <div className={kit.titleRow} data-testid="history-head">
+        <h1 className={kit.title}>Song library</h1>
+        {signedIn ? (
+          <a href="/#tool" className={kit.primary} data-testid="history-new-song">
+            + New song
           </a>
-        </p>
-      )}
+        ) : null}
+      </div>
+      {signedIn ? <LibraryTabs current="songs" /> : null}
       {lib.kind === 'error' && (
         <p style={{ color: 'var(--text-muted)' }} role="status">
           We could not load your library just now. This is on our end.
@@ -170,6 +161,12 @@ export default function HistoryPage() {
       {(lib.kind === 'ok' || lib.kind === 'signed_out') && (
         // Not while loading or after a failed read: whether the viewer is signed in is not known then.
         <DemoSets signedIn={signedIn} afterStarters={signedIn && songs.length === 0} />
+      )}
+      {/* UI audit round 3: the plan note is a quiet footnote under the list, not between the switch and the search. */}
+      {retentionNote !== null && (
+        <p className={kit.meta} style={{ marginTop: 16, fontSize: 13 }} data-testid="history-retention-note">
+          {retentionNote}
+        </p>
       )}
     </main>
   );

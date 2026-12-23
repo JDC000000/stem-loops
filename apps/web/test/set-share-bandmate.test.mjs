@@ -305,6 +305,9 @@ test('S5 "Edit this set" hands over to the usual controls', async () => {
   await withDom(async (dom) => {
     let edited = 0;
     await dom.mount(React.createElement(BandmateSet, { list: FIXTURE, part: null, go: () => {}, onEdit: () => { edited += 1; } }));
+    // UI audit 12-23: Edit sits beside the set's name, and "‹ Set lists" leads back, as on the owner's page.
+    assert.ok(q(dom, 'bandmate-title').parentElement.contains(q(dom, 'bandmate-edit')), 'Edit in the title row');
+    assert.equal(q(dom, 'bandmate-sets-back').getAttribute('href'), '/sets');
     await tap(dom, q(dom, 'bandmate-edit'));
     assert.equal(edited, 1);
     await dom.unmountAll();

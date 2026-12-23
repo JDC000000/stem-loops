@@ -370,11 +370,22 @@
   }
 }
 
+/* UI audit 12-23: the red Delete sits apart from Share, Rename and Edit. */
+.apart { margin-left: var(--space-4); }
+
+
 /* Edit mode (design audit #7): Rename and Edit/Done sit together beside the list name. */
 .headActions {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);
+}
+/* UI audit 12-23: on a phone the actions take their own row under the name, Delete at its far
+   end. After the base rule so it wins; tight enough that "Done" (edit mode) still fits at 360. */
+@media (max-width: 520px) {
+  .headActions { width: 100%; gap: 4px; }
+  .headActions > button { padding: 0 10px; }
+  .apart { margin-left: auto; }
 }
 /* The mode line ("Editing…" / "Done editing.") is for screen readers only. */
 .srOnly {
@@ -439,3 +450,78 @@
    users, none after a tap or click. */
 .focusTarget:focus { outline: none; }
 .focusTarget:focus-visible { outline: 2px solid var(--text-primary); outline-offset: 2px; }
+/* UI audit 12-23: "Next song ›" keeps the right-hand side, also on the first song (no Previous). */
+.shareNav > a[aria-label^='Next song'] { margin-left: auto; }
+
+/* ── UI audit round 2 (2026-12-23; Fable + Opus): one divided surface, not a stack of boxes ──
+   The list is one 12px-radius card; rows are separated by a hairline and carry no box of their
+   own. Status shows only for exceptions, as plain text. Drag still works: the drop line now
+   sits on the hairline (no gap between rows). */
+.list {
+  gap: 0;
+  border-radius: 12px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-default);
+  overflow: hidden;
+  margin: var(--space-4) 0;
+}
+.row {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  min-height: 56px;
+  padding: 4px 8px 4px 12px;
+  transition: background-color 120ms ease;
+}
+.row + .row { box-shadow: inset 0 1px 0 var(--border-default); }
+.row:hover { background: var(--bg-selected); }
+.row.dragging { border: 0; }
+.row[data-drop='before']::after { top: -1px; }
+.row[data-drop='after']::after { bottom: -1px; }
+.rowTitle { font-size: 16px; font-weight: 500; }
+.rowMeta { font-size: 13px; color: var(--text-muted); }
+.pos { font-family: inherit; font-variant-numeric: tabular-nums; font-size: 13px; width: 22px; color: var(--text-muted); }
+.chip {
+  border: 0;
+  padding: 0;
+  min-height: 0;
+  border-radius: 0;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+.rowPlay { margin-left: auto; padding: 0 8px; display: inline-flex; color: var(--text-muted); }
+.row:hover .rowPlay, .rowLink:focus-visible .rowPlay { color: var(--text-primary); }
+
+.rowCount { margin-left: auto; padding: 0 12px; color: var(--text-muted); font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* Round 4: play glyph always shown on playable rows; 16px chevrons on navigation rows; titles one line. */
+.rowCount { font-size: 18px; line-height: 1; color: var(--text-muted); }
+.rowTitle { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.exampleTag { display: inline-flex; align-items: center; margin-left: 8px; padding: 1px 8px; border: 0; background: rgba(255, 255, 255, 0.08); border-radius: var(--radius-full); color: var(--text-secondary); font-size: 11px; font-weight: 500; vertical-align: 2px; }
+/* Round 5: titles may take two lines; the row play glyph is quiet until hover/focus. */
+.rowTitle { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.rowPlay { opacity: 0.45; }
+.row:hover .rowPlay, .rowLink:focus-visible .rowPlay { opacity: 1; }
+.rowPlay { opacity: 1; color: rgba(255, 255, 255, 0.38); }
+.rowPlay svg { width: 10px; height: 10px; }
+.row:hover .rowPlay, .rowLink:focus-visible .rowPlay { color: rgba(255, 255, 255, 0.7); }
+.rowTitle { font-weight: 500; }
+/* Round 9: unavailable rows stay readable (AA); the missing chevron is the "can't play" cue. */
+.rowTitle.dim { color: #a3a3a3; }
+.rowMeta { color: #8f8f8f; }
+.rowTitle.dim + .chip { color: #a1a1aa; font-size: 12px; }
+/* Round 14: legible track numbers; owner rows match the library row height. */
+.pos { color: #8f8f8f; }
+.rowLink { min-height: 60px; }
+/* Round 15: one list row on every tab: 60px tall, 14px text inset, chevron 16px from the edge (same as the song library rows). */
+.row { padding: 0 16px 0 14px; }
+.rowCount { padding: 0 0 0 12px; }
+.rowCount { color: #8f8f8f; }
+/* Round 18: right-aligned numbers so 10+ line up; expired second line stays readable. */
+.pos { text-align: right; flex: none; margin-right: 4px; }
+.rowTitle.dim { color: rgba(255,255,255,.6); }
+.rowTitle.dim + .chip { color: #8f8f8f; }
+/* Round 19: the set-lists index starts its list 24px under the tabs, like the library's search row. */
+.list[data-testid='sets-list'] { margin-top: 24px; }
+.rowMeta[data-testid='bandmate-gone'] { color: #8f8f8f; }
+/* Wrapped two-line titles get air; one-line rows stay 60px. */
+.rowLink { padding: 8px 0; box-sizing: border-box; }

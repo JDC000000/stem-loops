@@ -427,6 +427,9 @@ for (const slow of ['/api/entitlements', '/api/library']) {
         assert.equal(r.pendingRows, slow === '/api/library' ? 0 : 3, 'rows while pending');
         assert.deepEqual(r.asked, ['GET /api/entitlements', 'GET /api/library']);
         assert.equal(dom.find('h1').textContent, 'Your song library');
+        // UI audit 12-23: a library with songs offers "+ New song" beside its title.
+        assert.equal(dom.find('[data-testid="history-new-song"]')?.getAttribute('href'), '/#tool');
+        assert.ok(dom.find('h1').parentElement.contains(dom.find('[data-testid="history-new-song"]')));
         assert.deepEqual(r.seen.notes, want, 'every retention note text that was ever in the DOM');
         if (want.length) {
           assert.equal(r.note().textContent, FREE_NOTE);
@@ -434,16 +437,16 @@ for (const slow of ['/api/entitlements', '/api/library']) {
         } else {
           assert.equal(r.note(), null, 'paid: no retention note element');
           // No jump for a paid viewer: what sits above the first row never changed.
-          assert.deepEqual(r.seen.above, [`h1 > history-sets-link > ${TOOLS}`], 'paid: the elements above the first row');
+          assert.deepEqual(r.seen.above, [`history-head > history-sets-link > ${TOOLS}`], 'paid: the elements above the first row');
         }
         if (name === 'free' && slow === '/api/library') {
           // Plan first, then the library: the rows first appear under the Free note; one shape.
-          assert.deepEqual(r.seen.above, [`h1 > history-retention-note > history-sets-link > ${TOOLS}`]);
+          assert.deepEqual(r.seen.above, [`history-head > history-retention-note > history-sets-link > ${TOOLS}`]);
         }
         if (want.length && slow === '/api/entitlements') {
           // Plan last: the Free note is inserted once above the painted rows (residue, measured
           // in packages/web-browser-gate/test/history-retention-note-shift.test.mjs).
-          assert.deepEqual(r.seen.above, [`h1 > history-sets-link > ${TOOLS}`, `h1 > history-retention-note > history-sets-link > ${TOOLS}`]);
+          assert.deepEqual(r.seen.above, [`history-head > history-sets-link > ${TOOLS}`, `history-head > history-retention-note > history-sets-link > ${TOOLS}`]);
         }
       });
     });
@@ -533,7 +536,7 @@ test('PR-20 R2: the plan read never answers: no note until 8 s, then the Free no
         await r.settle(PRO);
         assert.equal(r.note()?.textContent, FREE_NOTE, 'a late Pro answer removed the note');
         assert.deepEqual(r.seen.notes, [FREE_NOTE], 'every retention note text that was ever in the DOM');
-        assert.deepEqual(r.seen.above, [`h1 > history-sets-link > ${TOOLS}`, `h1 > history-retention-note > history-sets-link > ${TOOLS}`]);
+        assert.deepEqual(r.seen.above, [`history-head > history-sets-link > ${TOOLS}`, `history-head > history-retention-note > history-sets-link > ${TOOLS}`]);
       } finally {
         r.done();
       }
@@ -555,7 +558,7 @@ for (const [name, ent, want] of [['pro', PRO, []], ['studio', STUDIO, []], ['fre
           assert.deepEqual(clock.pending(), [], 'the answer cleared the bound');
           await r.tick(60_000);
           assert.deepEqual(r.seen.notes, want, 'every retention note text that was ever in the DOM');
-          if (!want.length) assert.deepEqual(r.seen.above, [`h1 > history-sets-link > ${TOOLS}`], 'paid: nothing moved above the rows');
+          if (!want.length) assert.deepEqual(r.seen.above, [`history-head > history-sets-link > ${TOOLS}`], 'paid: nothing moved above the rows');
         } finally {
           r.done();
         }

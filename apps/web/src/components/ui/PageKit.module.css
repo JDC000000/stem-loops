@@ -1,0 +1,199 @@
+/* UI audit 2026-12-23 (Jon: "Play at the top, not the bottom"; one button system).
+   One header pattern for the library, set-list and set pages:
+     back link (small, quiet) · title · meta · ACTION ROW (the page's one lime action first, then
+     outlined secondaries, then a quiet red Delete at the far end).
+   Tiers: lime fill = the one primary per view; 1.5px outline = secondary; plain text = tertiary;
+   red text (no box) = destructive, always confirmed by a sheet. Tokens only. */
+
+.back {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--touch-min);
+  margin: 0 0 0 -2px;
+  padding: 0 2px;
+  color: var(--text-muted);
+  font-size: 14px;
+  text-decoration: none;
+}
+.back:hover { color: var(--text-primary); }
+
+.titleRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.titleRow > .title { min-width: 0; }
+.titleRow > .primary, .titleRow > .secondary, .titleRow > .tertiary { flex: 0 0 auto; }
+.title {
+  margin: 4px 0;
+  color: var(--text-primary);
+  font-size: 28px;
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
+}
+.meta { margin: 2px 0 0; color: var(--text-muted); font-size: 14px; font-variant-numeric: tabular-nums; }
+
+/* Songs | Set lists: two views of one library, as a segmented switch under the title. */
+.tabs {
+  display: inline-flex;
+  gap: 2px;
+  margin: 12px 0 0;
+  padding: 3px;
+  border-radius: var(--radius-full);
+  background: var(--bg-elevated, #1a1a1a);
+  border: 1px solid var(--border-default);
+}
+.tab {
+  display: inline-flex;
+  align-items: center;
+  min-height: 38px;
+  padding: 0 16px;
+  border-radius: var(--radius-full);
+  color: var(--text-secondary);
+  font-size: 14px;
+  font-weight: 500;
+  text-decoration: none;
+}
+.tab[aria-current='page'] { background: var(--border-default); color: var(--text-primary); font-weight: 600; box-shadow: inset 0 0 0 1px var(--border-control); }
+.tab:not([aria-current='page']):hover { color: var(--text-primary); }
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 20px 0 8px;
+}
+
+.primary,
+.secondary,
+.tertiary,
+.danger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: var(--touch-min);
+  padding: 0 18px;
+  border-radius: var(--radius-full);
+  font: inherit;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.2;
+  text-decoration: none;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.primary {
+  border: 0;
+  background: var(--accent);
+  color: var(--accent-text);
+  max-width: 100%;
+}
+.primary:hover { background: var(--accent-hover); }
+.primary > .label { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.secondary {
+  border: 1.5px solid var(--border-control);
+  background: transparent;
+  color: var(--text-primary);
+  font-weight: 500;
+}
+.secondary:hover { border-color: var(--text-secondary); }
+.danger {
+  border: 0;
+  background: transparent;
+  color: var(--status-failed);
+  font-weight: 500;
+  padding: 0 8px;
+}
+.tertiary {
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  font-weight: 500;
+  padding: 0 10px;
+}
+.tertiary:hover { color: var(--text-primary); }
+.danger:hover { text-decoration: underline; text-underline-offset: 3px; }
+.icon { width: 14px; height: 14px; flex: 0 0 auto; }
+
+/* Phone: the primary takes the whole first row; secondaries share the next. */
+@media (max-width: 520px) {
+  .actions .primary { flex: 1 1 100%; }
+  .titleRow .primary { flex: 0 0 auto; padding: 0 14px; }
+  .title { font-size: 24px; }
+  .actions .secondary { flex: 1 1 0; padding: 0 10px; }
+  .actions .tertiary, .actions .danger { flex: 0 0 auto; }
+}
+
+/* Round 4 (reviewers R3: one control system). Every non-primary action is the same ghost pill
+   (44px, 1px control border); Delete stays visible but sits apart at the far end of the row. */
+.secondary,
+.tertiary {
+  border: 1px solid var(--border-control);
+  background: transparent;
+  color: var(--text-primary);
+  font-weight: 500;
+  padding: 0 16px;
+}
+.secondary:hover,
+.tertiary:hover { border-color: var(--text-secondary); color: var(--text-primary); }
+.actions > .danger { margin-left: auto; }
+.back { font-size: 14px; color: var(--text-secondary); }
+.tabs { margin: 16px 0 4px; }
+.tabs + .meta { margin-top: 12px; }
+.tab { border: 0; background: transparent; font: inherit; font-size: 14px; cursor: pointer; }
+.tab[aria-pressed='true'] { background: var(--border-default); color: var(--text-primary); font-weight: 600; box-shadow: inset 0 0 0 1px var(--border-control); }
+.tab[aria-pressed='false'] { color: var(--text-secondary); font-weight: 500; }
+
+/* Round 5. */
+.srOnly { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.sortWrap { position: relative; flex: 0 0 auto; display: inline-flex; }
+.sort {
+  appearance: none;
+  min-height: var(--touch-min);
+  padding: 0 30px 0 12px;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.sort:hover { color: var(--text-primary); }
+.sortWrap::after { content: '▾'; position: absolute; right: 12px; top: 50%; transform: translateY(-50%); color: var(--text-muted); font-size: 12px; pointer-events: none; }
+
+
+/* Round 6: Songs | Set lists are underline tabs (one pill system was too many pills). */
+.tabs { display: flex; gap: 24px; margin: 16px 0 16px; padding: 0; border: 0; border-bottom: 1px solid var(--border-default); border-radius: 0; background: transparent; }
+.tab { min-height: var(--touch-min); padding: 0; border-radius: 0; color: var(--text-muted); font-size: 15px; font-weight: 500; }
+.tab[aria-current='page'] { background: transparent; box-shadow: inset 0 -2px 0 var(--text-primary); color: var(--text-primary); font-weight: 600; }
+.actions > .primary { padding: 0 22px; }
+@media (min-width: 521px) { .actions > .primary { margin-right: 16px; } }
+@media (max-width: 520px) {
+  .actions:has(> :nth-child(2):last-child) > .primary { flex: 1 1 0; }
+  .actions:has(> :nth-child(2):last-child) > .secondary { flex: 0 0 auto; padding: 0 18px; }
+}
+
+/* Round 7: quieter ghost pills; sort is a 44px box like the search field. */
+.secondary, .tertiary { border-color: rgba(255, 255, 255, 0.16); color: #d4d4d8; }
+.secondary:hover, .tertiary:hover { border-color: rgba(255, 255, 255, 0.32); color: var(--text-primary); }
+.sort { height: 44px; padding: 0 34px 0 14px; border: 1px solid var(--border-control); border-radius: 12px; background: var(--bg-elevated); color: var(--text-primary); }
+.sortWrap::after { content: ''; right: 14px; width: 7px; height: 7px; border-right: 1.5px solid #737373; border-bottom: 1.5px solid #737373; transform: translateY(-70%) rotate(45deg); }
+
+.meta { margin-top: 4px; }
+@media (max-width: 520px) { .actions { row-gap: 12px; margin-bottom: 20px; } }
+.sort { height: 44px; border-color: #262626; background: #171717; }
+.tabs { margin-bottom: 0; }
+@media (max-width: 520px) { .actions > .secondary, .actions > .tertiary { padding: 0 12px; } }
+/* Round 13: natural-width ghost pills (no stretched pills); one header rhythm on all widths. */
+@media (max-width: 520px) { .actions > .secondary, .actions > .tertiary { flex: 0 0 auto; padding: 0 18px; } }
+.back + .title, .back + .titleRow > .title { margin-top: 12px; }
+.actions { margin: 20px 0 24px; row-gap: 12px; }
+.tabs { margin-top: 20px; }
+.meta { margin-top: 6px; }

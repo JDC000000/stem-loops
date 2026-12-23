@@ -110,3 +110,36 @@ a.jp-primary { display: inline-flex; align-items: center; min-height: var(--h-fi
      restate a visible 2px focus ring in the system highlight colour */
   .jp-filter:focus-visible, .play-btn:focus-visible, .jp-primary:focus-visible { outline: 2px solid Highlight; outline-offset: 2px; }
 }
+
+/* UI audit round 2 (2026-12-23): a list of .jp-row inside .jp-list is one divided surface, not a
+   stack of boxes (library, starter songs). Rows keep their own colours and hover. */
+.jp-list { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 0 !important;
+  border: 1px solid var(--border-default); border-radius: 12px; overflow: hidden; background: var(--bg-card); }
+.jp-list > li + li { box-shadow: inset 0 1px 0 var(--border-default); }
+.jp-list .jp-row { border: 0 !important; border-radius: 0 !important; background: transparent; }
+.jp-list .jp-row:hover { background: var(--bg-hover); }
+/* UI audit round 5: every navigation row in a .jp-list ends with the same muted chevron. */
+.jp-list > li > a.jp-row { position: relative; padding-right: 40px !important; }
+.jp-list > li > a.jp-row::after { content: '›'; position: absolute; right: 16px; top: 50%; transform: translateY(-50%); color: var(--text-muted); font-size: 18px; line-height: 1; }
+/* Round 6: one quiet chip style (matches the Example tag on set lists). */
+.jp-chip:not([data-state="failed"]) { height: 20px; padding: 0 8px; font-size: 11px; font-weight: 500; border: 1px solid rgba(255, 255, 255, 0.2); background: transparent; color: var(--text-secondary); }
+.jp-chip:not([data-state="failed"]) { border: 0; background: rgba(255, 255, 255, 0.08); color: #a1a1aa; }
+.jp-list .jp-row-id { font-weight: 500; }
+.jp-list > li > a.jp-row { min-height: 56px; }
+.jp-chip:not([data-state="failed"]) { height: 18px; line-height: 18px; }
+.jp-chip:not([data-state="failed"]) { color: #e5e5e5; border: 1px solid #404040; background: transparent; }
+.jp-list > li > a.jp-row:hover { background: rgba(255, 255, 255, 0.03); }
+.jp-list > li > a.jp-row::after { color: rgba(255, 255, 255, 0.45); }
+#library-search::placeholder { color: #8f8f8f; }
+.jp-list > li > a.jp-row::after { color: #737373; }
+.jp-list > li > a.jp-row:hover { background: #1c1c1c; }
+.jp-list > li > a.jp-row:hover::after { color: #e5e5e5; }
+#library-search:focus-visible { border-color: rgba(255,255,255,.4) !important; outline: 2px solid var(--accent); outline-offset: 2px; }
+.jp-chip:not([data-state="failed"]) { height: 18px; line-height: 16px; padding: 0 6px; }
+.jp-list > li > a.jp-row::after { color: #71717a; }
+.jp-list > li > a.jp-row { min-height: 60px; }
+/* Round 16: every song row (library and starter songs) is 60px; chips are filled like the Example tag. */
+a.jp-row { box-sizing: border-box; min-height: 60px !important; }
+.jp-chip:not([data-state=failed]) { background: rgba(255,255,255,.08); border-color: transparent; color: #a3a3a3; }
+/* Round 17: chevrons readable enough to say "tap me" (one value on every list). */
+.jp-list > li > a.jp-row::after { color: #8f8f8f; }

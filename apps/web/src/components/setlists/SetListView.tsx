@@ -90,6 +90,7 @@ import { BandmateSet } from '@/components/set-share/BandmateSet';
 import { readPart } from '@/lib/play/presets';
 import { CHART_NOW_CHIP } from '@/components/set-share/set-share-ui';
 import styles from './SetLists.module.css';
+import { PlayIcon, kit } from '@/components/ui/PageKit';
 
 type State =
   | { kind: 'loading' }
@@ -764,26 +765,50 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
       />
     );
 
+  const firstPlayable = list.items.find((it) => it.state === 'ready' && !!it.job_id) ?? null;
   return (
     <main className={styles.page} data-testid="set-view" data-state="ok" data-demo={list.is_demo ? 'true' : 'false'}>
-      <p className={styles.status} style={{ margin: 0 }}>
-        <a className={styles.textLink} href="/sets">‹ Set lists</a>
+      {/* UI audit 12-23 (Jon: "Play at the top"): the shared header pattern (components/ui/PageKit):
+          back, title, meta, then ONE action row: the lime Play first, outlined Share / Edit / Rename,
+          and a quiet red "Delete list" at the far end (it still asks first). */}
+      <a className={kit.back} href="/sets">‹ Set lists</a>
+      <h1 className={`${kit.title} ${styles.focusTarget}`} data-testid="set-name" ref={setTitle} tabIndex={-1}>
+        {list.name}
+      </h1>
+      <p className={kit.meta} data-testid="set-meta">
+        {itemCount === 1 ? '1 song' : `${itemCount} songs`}
+        {list.is_demo ? ' · Three songs to try. This set can’t be changed.' : ''}
       </p>
-      <div className={styles.head}>
-        <h1 className={`${styles.title} ${styles.focusTarget}`} data-testid="set-name" ref={setTitle} tabIndex={-1}>
-          {list.name}
-        </h1>
-        {editable ? (
-          <div className={styles.headActions}>
-            {itemCount > 0 ? (
-              <button type="button" className={styles.secondary} data-testid="set-share-top" onClick={shareFromTop}>
-                Share
-              </button>
-            ) : null}
+      {(firstPlayable && !editing) || editable ? (
+        <div className={kit.actions} data-testid="set-actions">
+          {firstPlayable && !editing ? (
+            <a className={kit.primary} href={playHref(firstPlayable.job_id as string, list.id)} data-testid="set-play">
+              <PlayIcon />
+              <span className={kit.label}>Play {firstPlayable.title}</span>
+            </a>
+          ) : null}
+          {editable && itemCount > 0 && !editing ? (
+            <button type="button" className={kit.tertiary} data-testid="set-share-top" onClick={shareFromTop}>
+              Share
+            </button>
+          ) : null}
+          {editable && (itemCount > 0 || editing) ? (
+            <button
+              ref={editButton}
+              type="button"
+              className={kit.secondary}
+              data-testid="set-edit"
+              aria-controls="set-items-list"
+              onClick={toggleEditing}
+            >
+              {editing ? 'Done' : 'Edit'}
+            </button>
+          ) : null}
+          {editable ? (
             <button
               ref={renameButton}
               type="button"
-              className={styles.secondary}
+              className={kit.tertiary}
               onClick={() => {
                 setName(list.name);
                 setFormError(null);
@@ -792,47 +817,44 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
             >
               Rename
             </button>
-            {itemCount > 0 || editing ? (
-              <button
-                ref={editButton}
-                type="button"
-                className={styles.secondary}
-                data-testid="set-edit"
-                aria-controls="set-items-list"
-                onClick={toggleEditing}
-              >
-                {editing ? 'Done' : 'Edit'}
-              </button>
-            ) : null}
+          ) : null}
+          {editable ? (
             <button
               ref={topDelete}
               type="button"
-              className={styles.danger}
+              className={kit.danger}
               data-testid="set-delete-top"
               onClick={() => {
                 deleteFrom.current = 'top';
                 setConfirm(true);
               }}
             >
-              Delete
+              Delete list
             </button>
-          </div>
-        ) : null}
-      </div>
+          ) : null}
+        </div>
+      ) : null}
       {editable ? (
         <p className={styles.srOnly} aria-live="polite" data-testid="set-mode-line">
           {modeLine}
         </p>
       ) : null}
-      {list.is_demo ? <p className={styles.note}>Three songs to try. This set can’t be changed.</p> : null}
       <p className={styles.status} role="status" aria-live="polite" data-testid="set-notice">
         {notice ?? ''}
       </p>
 
       {list.items.length === 0 ? (
-        <p className={styles.status} data-testid="set-empty">
-          No songs yet. Open a song from your <a href="/history" style={{ color: 'inherit' }}>song library</a> and choose ⋯ then “Add to set list…”.
-        </p>
+        <>
+          <p className={styles.status} data-testid="set-empty">
+            No songs yet. Open a song from your <a href="/history" style={{ color: 'inherit' }}>song library</a> and choose ⋯ then “Add to set list…”.
+          </p>
+          {/* UI audit 12-23: the empty set's next step is a button, not only a sentence. */}
+          {editable ? (
+            <a className={styles.secondary} href="/history" data-testid="set-empty-library">
+              Open song library
+            </a>
+          ) : null}
+        </>
       ) : (
         <ol
           id="set-items-list"
@@ -915,6 +937,8 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
                 {playable && !editing ? (
                   <a className={styles.rowLink} href={playHref(it.job_id as string, list.id)}>
                     {body}
+                    {/* UI audit round 2: a playable row says so with a quiet play mark, not a chip. */}
+                    <span className={styles.rowCount} aria-hidden="true">›</span>
                   </a>
                 ) : (
                   <span className={styles.rowLink}>{body}</span>

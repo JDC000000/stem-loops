@@ -233,6 +233,66 @@ test('Jon 12-23: Share and Delete are also at the top; the top Delete gets focus
   });
 });
 
+test('UI audit 12-23: one Play for the set (first song that can play), gone while editing; empty set offers the library', async () => {
+  await withDom(async (dom) => {
+    let items = items3().map((it, i) => (i === 0 ? { ...it, state: 'expired', job_id: null } : it));
+    const f = stubFetch(() => [200, { list: { id: LIST, name: 'JAMS', is_demo: false, items } }]);
+    try {
+      await dom.mount(React.createElement(SetListView, { id: LIST }));
+      await dom.act();
+      const play = dom.find('[data-testid="set-play"]');
+      assert.ok(play, 'a Play action');
+      // The first song cannot play, so it is the first one that can (my-take.wav, job j3).
+      assert.equal(play.textContent, 'Play my-take.wav');
+      assert.match(play.getAttribute('href'), /j3/);
+      assert.equal(dom.findAll('[data-testid="set-play"]').length, 1);
+      // Delete sits apart and says the same as the bottom one.
+      const top = dom.find('[data-testid="set-delete-top"]');
+      assert.equal(top.textContent, dom.find('[data-testid="set-delete"]').textContent);
+      assert.match(top.className, /apart/);
+      await dom.act(() => dom.find('[data-testid="set-edit"]').click());
+      assert.equal(dom.find('[data-testid="set-play"]'), null, 'no Play while editing');
+      assert.equal(dom.find('[data-testid="set-empty-library"]'), null);
+    } finally {
+      f.restore();
+      await dom.unmountAll();
+    }
+  });
+  await withDom(async (dom) => {
+    const f = stubFetch(() => [200, { list: { id: LIST, name: 'Empty', is_demo: false, items: [] } }]);
+    try {
+      await dom.mount(React.createElement(SetListView, { id: LIST }));
+      await dom.act();
+      assert.equal(dom.find('[data-testid="set-play"]'), null, 'nothing to play');
+      assert.equal(dom.find('[data-testid="set-empty-library"]').getAttribute('href'), '/history');
+    } finally {
+      f.restore();
+      await dom.unmountAll();
+    }
+  });
+});
+
+test('UI audit 12-23: the index has "‹ Song library" first, "+ New set list" beside the title, and the Demo set last', async () => {
+  await withDom(async (dom) => {
+    const f = stubFetch(() => [200, { lists: [{ id: LIST, name: 'JAMS', song_count: 1, updated_at: 'x' }] }]);
+    try {
+      dom.window.document.cookie = SESSION_COOKIE;
+      await dom.mount(React.createElement(SetListsIndex));
+      await dom.act();
+      const main = dom.find('[data-testid="sets-index"]');
+      assert.equal(main.firstElementChild.querySelector('a').getAttribute('href'), '/history');
+      const h1 = main.querySelector('h1');
+      assert.ok(h1.parentElement.contains(dom.find('[data-testid="sets-new"]')), '+ New set list in the title row');
+      const rows = [...dom.find('[data-testid="sets-list"]').children];
+      assert.ok(rows[rows.length - 1].querySelector('[data-testid="sets-demo"]'), 'Demo set last');
+      assert.ok(rows[0].querySelector('[data-testid="sets-row"]'), 'own list first');
+    } finally {
+      f.restore();
+      await dom.unmountAll();
+    }
+  });
+});
+
 test('AC 6: the Demo set view is read-only (no move, remove, rename or delete) and shows "Unavailable" rows', async () => {
   await withDom(async (dom) => {
     const f = stubFetch((url) => (url === '/api/set-lists/demo' ? [200, { list: { id: 'demo', name: 'Demo set', is_demo: true, items: [

@@ -15,7 +15,9 @@ import { db } from '@/lib/db';
 import { readPlayChords } from '@/lib/r2';
 import { getSetList } from '@/lib/set-lists-server';
 import { isShareToken, type SharedSet } from '@/lib/set-share';
+import { songPartsFromEvents } from '@/lib/song-parts';
 import { beatGridFromLoops, deriveSections, type BeatGrid } from '@/lib/play/sections';
+import { songPartRegions } from '@/lib/play/song-part-regions';
 import type { LoopRegion } from '@/lib/play/types';
 
 type Client = { query: typeof db.query };
@@ -128,9 +130,15 @@ export async function readChart(jobId: string, musicalKey: string | null): Promi
   const payload = await readPlayChords(jobId);
   const segments = cleanSegments(payload);
   if (!segments || segments.length === 0) return { available: false };
-  // The same bars and section starts the player uses, so a bandmate reads the owner's chart.
+  // The same bars, section starts and part names the player uses, so a bandmate reads the owner's chart.
   const loops = await db.query<{ section_label: string | null; start_sec: string; end_sec: string; bar_count: number; bpm: string; section_confidence: number | null }>(
     `SELECT section_label, start_sec, end_sec, bar_count, bpm, section_confidence FROM loops WHERE job_id = $1::uuid ORDER BY start_sec, stem`,
+    [jobId],
+  );
+  // Only the part list is taken from the event: `detail` also carries costs and never leaves here.
+  const events = await db.query<{ stage: string; phase: string; detail: unknown }>(
+    `SELECT stage, phase, detail FROM job_events
+      WHERE job_id = $1::uuid AND stage = 'extracting' AND phase = 'completed' ORDER BY created_at`,
     [jobId],
   );
   return {
@@ -138,6 +146,8 @@ export async function readChart(jobId: string, musicalKey: string | null): Promi
     segments,
     musical_key: musicalKey ?? null,
     beat_grid: beatGridFromLoops(loops.rows),
-    sections: deriveSections(loops.rows, { durationSec: segments[segments.length - 1].end_sec }),
+    sections:
+      songPartRegions(songPartsFromEvents(events.rows), undefined, loops.rows[0]?.bpm) ??
+      deriveSections(loops.rows, { durationSec: segments[segments.length - 1].end_sec }),
   };
 }

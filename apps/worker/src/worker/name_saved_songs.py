@@ -1,6 +1,6 @@
 """Give the songs made before part names existed their verse, chorus and solo names (one-off).
 
-Run by hand on the worker machine; nothing calls it:
+Run by hand on the worker machine, from /app; nothing calls it:
 
     python -m src.worker.name_saved_songs --limit 3            # shows the names, saves nothing
     python -m src.worker.name_saved_songs --limit 200 --write  # saves them
@@ -11,16 +11,20 @@ their six stems back from R2, runs the same model as the pipeline (structure/par
 place the web reads them from. Loops, stems and bar lines are not touched. When the saved bar
 lines start on the wrong beat (structure/downbeat.py) the parts are laid on the right ones.
 
-Songs people are waiting for come first: it pauses while any job is queued or running. It can be
-stopped and started again at any time, because a song that has its names is not picked again.
-One song that fails is logged and skipped.
+Songs people are waiting for come first: it pauses while any job is queued or running, before the
+download and again before the model, and runs at the lowest priority. One song takes about a
+minute of CPU, 0.9 GB of memory (1.6 GB for ten minutes of music) and 0.3 GB of disk. It can be
+stopped and started again at any time: a song that has its names is not picked again. A song that
+cannot be named is logged and picked again next time, so use --skip to get past it.
 
-Undo for one song:  UPDATE job_events SET detail = detail - 'song_parts' WHERE id = <event id>;
+Undo for one song (its event id is in the saved_song_named log line):
+    UPDATE job_events SET detail = detail - 'song_parts' WHERE id = <event id>;
 """
 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import shutil
@@ -53,7 +57,7 @@ SONGS_SQL = (
     "WHERE jobs.status = 'done' AND NOT jobs.is_demo AND jobs.client_ip_hash <> %s "
     f"AND {RETAINED_UNTIL_SQL} > now() "
     "AND NOT COALESCE(ev.detail, '{}'::jsonb) ? 'song_parts' "
-    "ORDER BY jobs.created_at DESC LIMIT %s"
+    "ORDER BY jobs.created_at DESC, jobs.id LIMIT %s OFFSET %s"
 )
 BUSY_SQL = "SELECT EXISTS (SELECT 1 FROM jobs WHERE status NOT IN ('done', 'failed') AND expires_at > now())"
 # The conditions are asked again: the song may have been deleted or blanked while it was read.
@@ -95,6 +99,7 @@ def name_song(job_id: str, bpm: float | None, loops: Sequence[Mapping]) -> list[
             )
             for stem in STEMS
         }
+        _wait_until_idle()  # the download took a while
         heard = listen(job_id, paths)
         if heard is None:
             return None
@@ -110,13 +115,21 @@ def _wait_until_idle() -> None:
         with _db() as c:
             if not c.execute(BUSY_SQL).fetchone()[0]:
                 return
+        log_structured("INFO", "saved_songs_waiting", seconds=IDLE_POLL_SEC)
         time.sleep(IDLE_POLL_SEC)
 
 
-def run(limit: int, write: bool) -> dict[str, int]:
+def _step_aside() -> None:
+    """User jobs get the CPU first, and this process is the one stopped if memory runs out."""
+    os.nice(19)
+    with contextlib.suppress(OSError), open("/proc/self/oom_score_adj", "w") as f:
+        f.write("1000")
+
+
+def run(limit: int, write: bool, skip: int = 0) -> dict[str, int]:
     os.environ["SONG_PARTS"] = "1"  # this process only
     with _db() as c:
-        songs = c.execute(SONGS_SQL, (PURGED_MARKER, limit)).fetchall()
+        songs = c.execute(SONGS_SQL, (PURGED_MARKER, limit, skip)).fetchall()
     out = {"songs": len(songs), "named": 0, "saved": 0, "skipped": 0}
     for job_id, event_id, bpm in songs:
         try:
@@ -138,6 +151,8 @@ def run(limit: int, write: bool) -> dict[str, int]:
                 with _db() as c:
                     saved = c.execute(SAVE_SQL, (json.dumps(found), event_id, PURGED_MARKER))
                     out["saved"] += saved.rowcount
+                if saved.rowcount:
+                    log_structured("INFO", "saved_song_named", job_id=job_id, event_id=event_id)
         except Exception as exc:  # noqa: BLE001 — one song must not stop the others
             out["skipped"] += 1
             log_structured("WARN", "saved_song_not_named", job_id=job_id, error=str(exc)[:200])
@@ -149,8 +164,10 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--limit", type=int, default=3, help="how many songs at most")
     ap.add_argument("--write", action="store_true", help="save the names (default: only show them)")
+    ap.add_argument("--skip", type=int, default=0, help="leave out this many of the newest songs")
     args = ap.parse_args()
-    print(run(args.limit, args.write))
+    _step_aside()
+    print(run(args.limit, args.write, args.skip))
 
 
 if __name__ == "__main__":

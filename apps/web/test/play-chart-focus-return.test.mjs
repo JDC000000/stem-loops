@@ -236,6 +236,7 @@ test('#742 guard: Song info from the ⋯ menu on desktop still returns to ⋯', 
 const depthOf = (dom) => dom.window.history.state?.sheetDepth ?? 0;
 const settle = (dom) => dom.act(() => new Promise((r) => setTimeout(r, 30)));
 const pressBack = async (dom) => { await dom.act(() => { dom.window.history.back(); }); await settle(dom); };
+const pageShow = (dom, persisted) => Object.assign(new dom.window.Event('pageshow'), { persisted });
 async function song(dom) {
   installMedia(false);
   dom.window.history.replaceState({ __NA: true, tree: 'kept' }, '');
@@ -338,9 +339,86 @@ test('a step back cut short by leaving the page does not break Back when the pag
     await settle(dom);
     dom.window.history.go = real;
     assert.equal(depthOf(dom), 1);
-    await dom.act(() => { dom.window.dispatchEvent(new dom.window.Event('pageshow')); });
+    await dom.act(() => { dom.window.dispatchEvent(pageShow(dom, true)); });
     await settle(dom);
     assert.equal(depthOf(dom), 0);
+    await dom.unmountAll();
+  });
+});
+
+test('reload: the pageshow of an ordinary load, before our step has landed, sends no second step', async () => {
+  await withDom(async (dom) => {
+    installMedia(false);
+    dom.window.history.pushState({ __NA: true, sheetDepth: 1 }, '');
+    const real = dom.window.history.go.bind(dom.window.history);
+    const gos = [];
+    dom.window.history.go = (n) => { gos.push(n); }; // held back: the page is still loading
+    await dom.mount(React.createElement(Player.PlayerView, viewProps()));
+    await settle(dom);
+    await dom.act(() => { dom.window.dispatchEvent(pageShow(dom, false)); });
+    await settle(dom);
+    assert.deepEqual(gos, [-1]);
+    await dom.act(() => real(-1));
+    await settle(dom);
+    assert.deepEqual(gos, [-1]);
+    assert.equal(depthOf(dom), 0);
+    await dom.unmountAll();
+  });
+});
+
+// The held step lands one entry back when the browser counts from the new page, two when it
+// had already counted from the sheet's entry (Chromium does either, by timing).
+for (const lands of [-1, -2]) test(`a new page pushed right after a close, before the step back has landed, stays (${lands})`, async () => {
+  await withDom(async (dom) => {
+    await song(dom);
+    const home = dom.window.location.href;
+    await openFromMenu(dom, 'Song info');
+    await settle(dom);
+    const heard = [];
+    const next = () => heard.push(dom.window.location.pathname); // stands for Next's own listener
+    dom.window.addEventListener('popstate', next);
+    const real = dom.window.history.go.bind(dom.window.history);
+    const gos = [];
+    dom.window.history.go = (n) => { gos.push(n); };
+    await dom.act(() => closeSheet(dom, 'info-sheet').click());
+    await settle(dom);
+    assert.deepEqual(gos, [-1]);
+    // As router.push does: the new page's entry, and the player unmounts with its listeners.
+    dom.window.history.pushState({ __NA: true, tree: 'next' }, '', '/next');
+    await dom.unmountAll();
+    dom.window.history.go = real;
+    await dom.act(() => real(lands));
+    await settle(dom);
+    assert.equal(dom.window.location.pathname, '/next');
+    assert.deepEqual(heard, [], 'the router is told of neither move');
+    // One Back is still enough to be on the song's own entry.
+    await pressBack(dom);
+    assert.equal(dom.window.location.href, home);
+    assert.equal(depthOf(dom), 0);
+    dom.window.removeEventListener('popstate', next);
+  });
+});
+
+test('a step whose popstate never comes does not switch Back off for good', async () => {
+  await withDom(async (dom) => {
+    await song(dom);
+    await openFromMenu(dom, 'Song info');
+    await settle(dom);
+    const real = dom.window.history.go;
+    dom.window.history.go = () => {};
+    await dom.act(() => closeSheet(dom, 'info-sheet').click());
+    await settle(dom);
+    dom.window.history.go = real;
+    const now = Date.now;
+    Date.now = () => now() + 1500;
+    try {
+      await openFromMenu(dom, 'See all chords');
+      await settle(dom);
+      assert.equal(depthOf(dom), 1);
+      await pressBack(dom);
+      assert.equal(dom.find('[data-testid="chart-sheet"]'), null, 'Back closes the next sheet');
+      assert.ok(dom.find('[data-testid="player"]'));
+    } finally { Date.now = now; }
     await dom.unmountAll();
   });
 });

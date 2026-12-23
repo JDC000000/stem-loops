@@ -12,6 +12,8 @@
 //   on Back to an entry without it. With it, Back to the same url keeps everything mounted.
 // - An entry left behind (a reload with a sheet open, a link followed from inside a sheet, then
 //   Back; the browser's Forward) has no open layer, so sync() steps back over it.
+// - router.push right after a close is safe (see onPopState). A full page load is not: the step
+//   back can cancel it, so do not close a layer in the handler that sets window.location.
 import { useEffect, useRef } from 'react';
 
 const KEY = 'sheetDepth';
@@ -20,10 +22,12 @@ interface Layer {
 }
 
 const layers: Layer[] = [];
-let users = 0;
 let queued = false;
-/** history.go() is asynchronous: true until its popstate arrives. */
-let stepping = false;
+/** history.go() is asynchronous: our own step, until its popstate arrives. `until` because that
+ *  popstate can stay away (the step was cancelled), and Back must not stay broken after it. */
+let step: { until: number; pushed?: { state: unknown; url: string } } | null = null;
+const STEP_MS = 1000;
+let watched: Window | null = null;
 
 function depth(): number {
   const n = (window.history.state as Record<string, unknown> | null)?.[KEY];
@@ -32,10 +36,10 @@ function depth(): number {
 
 function sync(): void {
   queued = false;
-  if (typeof window === 'undefined' || stepping) return;
+  if (typeof window === 'undefined' || (step && Date.now() < step.until)) return;
   const have = depth();
   if (have > layers.length) {
-    stepping = true;
+    step = { until: Date.now() + STEP_MS };
     window.history.go(layers.length - have);
     return;
   }
@@ -54,18 +58,42 @@ function queueSync(): void {
   queueMicrotask(sync);
 }
 
-function onPopState(): void {
-  if (stepping) stepping = false;
-  else while (layers.length > depth()) layers.pop()?.close();
+function onPopState(e: PopStateEvent): void {
+  const own = step && Date.now() < step.until ? step : null;
+  step = null;
+  if (!own) {
+    while (layers.length > depth()) layers.pop()?.close();
+  } else if (own.pushed) {
+    // A new page was pushed between go() and now, and the step has gone back from it. Push it
+    // again; Next.js does not hear of the step and keeps showing the new page.
+    e.stopImmediatePropagation();
+    window.history.pushState(own.pushed.state, '', own.pushed.url);
+  }
   // After the browser has put the scroll back (or, in manual, left it alone).
   setTimeout(queueSync, 0);
 }
 
 /** A step cut short by a link to another page never gets its popstate; the page can still come
- *  back whole from the browser's back/forward cache. */
-function onPageShow(): void {
-  stepping = false;
+ *  back whole from the browser's back/forward cache. An ordinary load fires pageshow too, while
+ *  our step may be under way: a second step then would leave the page. */
+function onPageShow(e: PageTransitionEvent): void {
+  if (!e.persisted) return;
+  step = null;
   queueSync();
+}
+
+/** Once per page load, and kept: a step can land after the page that sent it is gone. */
+function watch(): void {
+  if (watched === window) return;
+  watched = window;
+  // Capture: before Next.js's own popstate listener.
+  window.addEventListener('popstate', onPopState, true);
+  window.addEventListener('pageshow', onPageShow);
+  const push = window.history.pushState;
+  window.history.pushState = function (...args) {
+    push.apply(window.history, args);
+    if (step) step.pushed = { state: window.history.state, url: window.location.href };
+  };
 }
 
 /** While `open`, the browser's Back calls `onClose` and the page stays. */
@@ -74,17 +102,8 @@ export function useBackToClose(open: boolean, onClose: () => void): void {
   close.current = onClose;
 
   useEffect(() => {
-    if (users++ === 0) {
-      stepping = false;
-      window.addEventListener('popstate', onPopState);
-      window.addEventListener('pageshow', onPageShow);
-    }
+    watch();
     queueSync();
-    return () => {
-      if (--users > 0) return;
-      window.removeEventListener('popstate', onPopState);
-      window.removeEventListener('pageshow', onPageShow);
-    };
   }, []);
 
   useEffect(() => {

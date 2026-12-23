@@ -57,7 +57,8 @@ if (!skip) {
     packages: {
       '@sentry/nextjs': 'export const captureException = (e) => { globalThis.__pfSentry.push(e); }; export const captureMessage = () => {};',
       'next/server': `export class NextResponse { static json(body, init = {}) { return { status: init.status ?? 200, body: JSON.parse(JSON.stringify(body)), headers: init.headers ?? {} }; } }
-        export class NextRequest {}`,
+        export class NextRequest {}
+        export const after = () => {};`,
     },
   });
   fixes = await import(graph.url('app/api/jobs/[id]/part-fixes/route.ts'));

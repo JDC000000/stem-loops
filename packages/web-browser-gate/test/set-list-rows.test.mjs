@@ -257,7 +257,7 @@ for (const [w, h] of [[390, 844], [320, 568]]) {
 //   * `.removedText { overflow-wrap: anywhere }`: a long title with no spaces or hyphens (a file name) in the
 //     "Removed …" row breaks inside its column; it never runs under Undo or off the row.
 const LONG_FILE = 'my_very_long_upload_file_name_with_no_spaces_or_hyphens_at_all_final_mix.wav';
-test('#7 @ 320x568: Rename and Edit/Done wrap at 200 % page zoom; a long unbroken title in the Removed row stays in its row', async () => {
+test('#7 @ 320x568: the header buttons wrap at 200 % page zoom; a long unbroken title in the Removed row stays in its row', async () => {
   assert.ok(browser && built, 'setup test did not run or failed');
   const ctx = await browser.newContext({ viewport: { width: 320, height: 568 }, isMobile: true, hasTouch: true });
   const page = await ctx.newPage();
@@ -334,9 +334,9 @@ test('#7 @ 320x568: Rename and Edit/Done wrap at 200 % page zoom; a long unbroke
         docOver: document.scrollingElement.scrollWidth - document.scrollingElement.clientWidth,
       };
     });
-    if (JSON.stringify(hd.buttons.map((b) => b.text)) !== JSON.stringify(['Rename', 'Edit'])) f.push(`head buttons are ${JSON.stringify(hd.buttons.map((b) => b.text))}`);
-    if (hd.boxOver > 1) f.push(`at 200 % zoom Rename and Edit overflow their box by ${hd.boxOver}px (they must wrap)`);
-    if (hd.buttons.length === 2 && Math.abs(hd.buttons[0].y - hd.buttons[1].y) < 1) f.push('at 200 % zoom Rename and Edit are still side by side (expected to wrap; check is vacuous otherwise)');
+    if (JSON.stringify(hd.buttons.map((b) => b.text)) !== JSON.stringify(['Share', 'Rename', 'Edit', 'Delete'])) f.push(`head buttons are ${JSON.stringify(hd.buttons.map((b) => b.text))}`);
+    if (hd.boxOver > 1) f.push(`at 200 % zoom the header buttons overflow their box by ${hd.boxOver}px (they must wrap)`);
+    if (new Set(hd.buttons.map((b) => Math.round(b.y))).size < 2) f.push('at 200 % zoom the header buttons are still on one line (expected to wrap; check is vacuous otherwise)');
     if (hd.docOver > 0) f.push(`at 200 % zoom the read-mode page scrolls sideways by ${hd.docOver}px`);
     if (errors.length) f.push(`page errors: ${errors.join(' | ')}`);
   } finally {

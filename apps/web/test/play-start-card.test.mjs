@@ -326,6 +326,50 @@ test('second visit: one button for the remembered part; "Change instrument" asks
   });
 });
 
+test('the first Play uses the remembered part exactly like the card does; later Plays leave the mix alone', async () => {
+  await scene({ part: 'guitar' }, async (t) => {
+    await t.finish();
+    await t.tap('transport-play');
+    assert.deepEqual(t.muted(), ['guitar']);
+    assert.equal(t.beat(), '4', 'the same one bar of count-in');
+    await t.dom.advance(1100);
+    assert.equal(t.status(), 'playing');
+    await t.dom.act(() => { t.rig.engine.pause(); t.rig.engine.setMute('guitar', false); });
+    await t.tap('transport-play');
+    assert.deepEqual(t.muted(), [], 'the part was put back by hand: Play does not mute it again');
+    assert.equal(t.status(), 'playing');
+  });
+  // Card closed first: still the first Play of this song.
+  await scene({ part: 'drums' }, async (t) => {
+    await t.finish();
+    await t.tap('start-close');
+    await t.tap('transport-play');
+    assert.deepEqual(t.muted(), ['drums']);
+  });
+});
+
+test('the first Play leaves the mix alone: nothing remembered, a mix made by hand, or a part this song lacks', async () => {
+  await scene({}, async (t) => {
+    await t.finish();
+    await t.tap('transport-play');
+    assert.deepEqual(t.muted(), []);
+    assert.equal(t.status(), 'playing', 'no count was asked for');
+  });
+  await scene({ part: 'guitar' }, async (t) => {
+    await t.finish();
+    await t.dom.act(() => t.rig.engine.setMute('drums', true));
+    await t.tap('transport-play');
+    assert.deepEqual(t.muted(), ['drums']);
+    assert.equal(t.status(), 'playing');
+  });
+  await scene({ part: 'keys', missing: ['keys'] }, async (t) => {
+    await t.finish();
+    await t.tap('transport-play');
+    assert.deepEqual(t.muted(), []);
+    assert.equal(t.status(), 'playing');
+  });
+});
+
 test('a tap while loading: audio is opened inside the tap, then the song starts by itself', async () => {
   await scene({}, async (t) => {
     await t.progress();

@@ -36,7 +36,7 @@ import { loadingNoticeText, loadingProgress, type StemProgress } from '@/lib/pla
 import { TransposeMenuItem } from './TransposeMenuItem';
 import { LIGHT_AUDIO_NOTE } from '@/lib/play/device-support';
 import { songFacts } from '@/lib/play/notation';
-import { type Part, type PresetId, type PresetOp, presetBlocked, presetOps, resetOps, readPart, writePart, mixStateLabel } from '@/lib/play/presets';
+import { type Part, type PresetId, type PresetOp, activePreset, presetBlocked, presetOps, resetOps, readPart, writePart, mixStateLabel } from '@/lib/play/presets';
 import {
   NO_RUN,
   RUN_HINT,
@@ -489,6 +489,11 @@ export function PlayerScreen(props: ScreenProps) {
         return;
       }
     }
+    // The first Play of a song starts it like the card's "Play without guitar" does.
+    if (firstPlayPart) {
+      beginStart(firstPlayPart);
+      return;
+    }
     counted(null, onPlay);
   };
 
@@ -569,8 +574,16 @@ export function PlayerScreen(props: ScreenProps) {
     }
   };
   // Presets are desktop-only since design audit #6; phones get one Reset.
-  const onPreset = (id: PresetId, p: Part) => applyOps(presetOps(id, p, snapshot.stems));
-  const onReset = () => applyOps(resetOps(snapshot.stems));
+  // "Full song" or Reset chosen for this song: its first Play then keeps every part.
+  const [wholeAsked, setWholeAsked] = useState(false);
+  const onPreset = (id: PresetId, p: Part) => {
+    setWholeAsked(id === 'full');
+    applyOps(presetOps(id, p, snapshot.stems));
+  };
+  const onReset = () => {
+    setWholeAsked(true);
+    applyOps(resetOps(snapshot.stems));
+  };
   const desktop = useMedia(DESKTOP_QUERY);
   const mouse = useMedia('(pointer: fine)');
   const [mixOpen, setMixOpen] = useState(false);
@@ -594,6 +607,7 @@ export function PlayerScreen(props: ScreenProps) {
     setStarted(false);
     setStartClosed(false);
     setStartMissed(false);
+    setWholeAsked(false);
   }, [jobId]);
   const [shape, setShape] = useState<ShapeChord | null>(null);
   // The shape sheet and the card never show together: the card waits until the sheet closes.
@@ -613,6 +627,12 @@ export function PlayerScreen(props: ScreenProps) {
     applyOps(p ? presetOps('mine', p, snapshot.stems) : resetOps(snapshot.stems));
     counted(null, onPlay, p !== null);
   };
+  // The remembered part for the first Play, or null: the song has started, the part is missing, the
+  // mix is on screen, or the mix is one the player made by hand, which Play leaves alone.
+  const firstPlayPart =
+    part && !started && !mixOpen && !wholeAsked && presetBlocked('mine', part, snapshot.stems) === null && ['full', 'mine'].includes(activePreset(snapshot.stems, part))
+      ? part
+      : null;
   // Set by a tap in the card: once the card is gone, focus goes to Play (never when nobody tapped).
   const focusPlay = useRef(false);
   const onStart = (p: Part | null) => {

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Job, Loop } from '@stem-loops/types';
 import { LoopCard } from '@/components/LoopCard';
+import { spellKey } from '@/lib/play/notation';
 import { downloadLoopPack } from '@/lib/zipLoops';
 import {
   LOOPS_CLOSED_COPY,
@@ -190,7 +191,7 @@ export function LoopResults({
           </h2>
           <p style={{ margin: '4px 0 0', color: 'var(--text-muted)' }}>
             {cutLoops.length ? `${cutLoops.length} ${cutLoops.length === 1 ? 'loop' : 'loops'} · ` : ''}
-            {job.bpm} BPM · {job.musical_key}
+            {job.bpm} BPM · {spellKey(job.musical_key)?.text ?? job.musical_key}
           </p>
         </div>
         {pending > 0 ? (

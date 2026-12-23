@@ -39,7 +39,7 @@ test('removing the only row shows the empty-library sentence and link, not the n
     await openAndConfirm(dom, 1);
     const empty = q(dom, 'library-empty');
     assert.ok(empty, 'empty-library sentence shown');
-    assert.match(empty.textContent, /^No songs left in your library\. Start a new song →$/);
+    assert.match(empty.textContent, /^No songs left in your library\. Start a new song →Or play one of ours now/);
     const a = empty.querySelector('a');
     assert.equal(a.getAttribute('href'), '/');
     assert.equal(a.textContent, 'Start a new song →');
@@ -109,7 +109,7 @@ test('removing the last row while a search that matches it is typed: empty-libra
     await openAndConfirm(dom, 1);
     const empty = q(dom, 'library-empty');
     assert.ok(empty, 'empty-library sentence shown');
-    assert.match(empty.textContent, /^No songs left in your library\. Start a new song →$/);
+    assert.match(empty.textContent, /^No songs left in your library\. Start a new song →Or play one of ours now/);
     assert.equal(empty.querySelector('a').getAttribute('href'), '/');
     assert.equal(q(dom, 'library-no-match') === null, true, 'no no-match text');
     assert.doesNotMatch(dom.document.body.textContent, /No songs match/);

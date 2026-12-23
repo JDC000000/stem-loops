@@ -102,6 +102,8 @@ test('the root layout renders SiteAnalytics inside <body>, after the page', asyn
     .replace(/from ['"]@\/components\/FlashBanner['"]/, `from '${nothing}'`)
     .replace(/from ['"]@\/components\/SiteAnalytics['"]/, `from '${marker}'`)
     .replace(/from ['"]@\/components\/SignOutTabSync['"]/, `from '${tabSync}'`)
+    // 29B (migration 050): the sign-up source capture renders nothing (test/signup-source.test.mjs).
+    .replace(/from ['"]@\/components\/SignupSourceCapture['"]/, `from '${nothing}'`)
     .replace(/from ['"]@\/lib\/seo\/site['"]/, `from '${site}'`);
   const left = [...js.matchAll(/from ['"]([^'"]+)['"]/g)].map((m) => m[1]).filter((s) => !s.startsWith('data:') && !s.startsWith('file:'));
   assert.deepEqual(left, [], 'an import was left unstubbed');
@@ -213,6 +215,7 @@ test('trackEvent never throws (ad blocker / script missing must not break a flow
 test('beforeSend scrubber drops query string and fragment, keeps the path', async () => {
   const { scrubAnalyticsUrl } = await loadAnalyticsLib();
   const cases = [
+    ['https://stem-loops.com/auth/confirm?token_hash=secret&type=email', 'https://stem-loops.com/auth/confirm'],
     ['https://stem-loops.com/auth/callback?code=secret&next=%2Faccount', 'https://stem-loops.com/auth/callback'],
     ['https://stem-loops.com/success?session_id=cs_live_abc', 'https://stem-loops.com/success'],
     ['https://stem-loops.com/login?return_to=%2Fjobs%2Fx&email=a%40b.c#top', 'https://stem-loops.com/login'],

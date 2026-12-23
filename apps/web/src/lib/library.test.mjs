@@ -168,6 +168,10 @@ test('an expired entry is listed with state expired, its BPM · key, Re-make for
 test('bpmKey: either half, rounded, nothing for neither', () => {
   assert.equal(bpmKey(119.6, 'G minor'), '120 BPM · G minor');
   assert.equal(bpmKey(null, 'G minor'), 'G minor');
+  // spelled as in the player, not as stored; a key it cannot read is shown as it is
+  assert.equal(bpmKey(131, 'D# major'), '131 BPM · E♭ major');
+  assert.equal(bpmKey(null, 'C# minor'), 'C♯ minor');
+  assert.equal(bpmKey(null, ' C mixolydian '), 'C mixolydian');
   assert.equal(bpmKey(96, null), '96 BPM');
   assert.equal(bpmKey(0, ' '), null);
   assert.equal(bpmKey(NaN, undefined), null);

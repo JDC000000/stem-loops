@@ -274,12 +274,15 @@ const EXPECTED = {
   pro: [
     // Jon, 2026-11-16 (migration 039): paid plans paste YouTube links too.
     'Link import: YouTube',
+    // Session 30 plan item 6. jobs-upload-single-debit.test.mjs proves it on the real route.
+    'Uploads need no credits; they count toward your monthly songs.',
     'Loop download — 24-bit WAV',
     // Jon, 2026-11-15: paid plans keep songs while subscribed + 30 days' grace.
     'Song library: kept while you subscribe, plus 30 days',
   ],
   studio: [
     'Link import: YouTube',
+    'Uploads need no credits; they count toward your monthly songs.',
     'Loop download — 24-bit WAV',
     'Song library: kept while you subscribe, plus 30 days',
   ],
@@ -290,6 +293,30 @@ for (const code of ['free', 'pro', 'studio']) {
     assert.deepEqual(features(PLANS[code]), EXPECTED[code]);
   });
 }
+
+test('the upload line is on Pro and Studio only, the same on both sides of BILLING_ENFORCED', () => {
+  const line = 'Uploads need no credits; they count toward your monthly songs.';
+  for (const enforced of [false, true]) {
+    for (const code of ['pro', 'studio']) {
+      assert.deepEqual(features(PLANS[code], enforced), EXPECTED[code], `${code} enforced=${enforced}`);
+    }
+    // A Free upload can cost a credit, and a plan this page does not know promises nothing.
+    for (const code of ['free', 'team', undefined, 'Pro', 'PRO', 'pro_annual', 'studio2', 'prostudio', 'Studio', 'STUDIO', 'team_pro', ' pro', 'pro ', '']) {
+      assert.ok(!features({ ...PLANS.pro, code }, enforced).includes(line), `${code} enforced=${enforced}`);
+    }
+  }
+});
+
+test('the upload line follows the plan code only, not the quota', () => {
+  const line = 'Uploads need no credits; they count toward your monthly songs.';
+  for (const code of ['pro', 'studio']) {
+    for (const monthly_job_quota of [1, 5, 500, 100000]) {
+      for (const enforced of [false, true]) {
+        assert.ok(features({ ...PLANS[code], monthly_job_quota }, enforced).includes(line), `${code} quota=${monthly_job_quota} enforced=${enforced}`);
+      }
+    }
+  }
+});
 
 test('the quota sentence is DERIVED from monthly_job_quota, not typed', () => {
   // The defect this replaces: the sentence sat behind a `>= 100000` test, so
@@ -340,6 +367,7 @@ test('a plan with no implemented service claims no link import, and no loss', ()
   const bullets = features({ ...PLANS.pro, services: ['spotify'] });
   assert.deepEqual(bullets, [
     'Works with audio files you upload',
+    'Uploads need no credits; they count toward your monthly songs.',
     'Loop download — 24-bit WAV',
     'Song library: kept while you subscribe, plus 30 days',
   ]);

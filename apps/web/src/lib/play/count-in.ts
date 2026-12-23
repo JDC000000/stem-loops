@@ -178,6 +178,8 @@ export function writeCountIn(on: boolean): void {
 /** Makes the clicks. `schedule` is called once per beat, up front, with its offset in seconds. */
 export interface ClickSink {
   schedule(offsetSec: number, accent: boolean): void;
+  /** Open and resume the click context inside a tap whose count comes later (the song is still loading). */
+  prime?(): void;
   stop(): void;
   /** Close the one context (unmount). A later `schedule` may open a new one. */
   close?(): void;
@@ -346,20 +348,26 @@ export function createClickSink(): ClickSink {
     }
     return ctx;
   };
+  // Any state but 'running' ('suspended', or iOS 'interrupted' after a call/Siri) is
+  // resumed; a closed context cannot be. A resume() failure must not drop the click.
+  const wake = (c: AudioContext): void => {
+    if ((c.state as string) === 'running' || (c.state as string) === 'closed') return;
+    try {
+      void Promise.resolve(c.resume()).catch(() => {});
+    } catch {
+      /* resume threw synchronously: still schedule the click */
+    }
+  };
   return {
+    prime() {
+      const c = open();
+      if (c) wake(c);
+    },
     schedule(offsetSec, accent) {
       const c = open();
       if (!c) return;
       try {
-        // Any state but 'running' ('suspended', or iOS 'interrupted' after a call/Siri) is
-        // resumed; a closed context cannot be. A resume() failure must not drop the click.
-        if ((c.state as string) !== 'running' && (c.state as string) !== 'closed') {
-          try {
-            void Promise.resolve(c.resume()).catch(() => {});
-          } catch {
-            /* resume threw synchronously: still schedule the click */
-          }
-        }
+        wake(c);
         const t = c.currentTime + CLICK_LEAD_SEC + offsetSec;
         const osc = c.createOscillator();
         const gain = c.createGain();

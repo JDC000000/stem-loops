@@ -8,7 +8,7 @@ INSERT and pins the worker's:
 
   1. our-fault codes (job_failure.OUR_FAULT_CODES, incl. FETCH_PROXY_FAILED) give the unit
      back, through every failure path (pipeline._fail / consumer.mark_failed / the reaper);
-  2. user-fault codes (DOWNLOAD_BLOCKED, DOWNLOAD_TIMEOUT, DOWNLOAD_PRIVATE, ...) do not, and
+  2. user-fault codes (DOWNLOAD_PRIVATE, DOWNLOAD_AGE_RESTRICTED, ...) do not, and
      a later our-fault attempt on the same job cannot turn one into a restore;
   3. exactly once: repeated failure paths, a reaper rerun and CONCURRENT callers on separate
      connections restore at most one unit;
@@ -53,9 +53,8 @@ if DB and not any(h in DB for h in ("127.0.0.1", "localhost")):
 EMAIL_PREFIX = "test-allowance-restore-"
 IP = "test-allowance-restore-ip"
 MSG = "Something went wrong on our end fetching this video. Try again later."
+# DOWNLOAD_BLOCKED / DOWNLOAD_TIMEOUT have their own capped rule: tests/test_link_giveback.py.
 USER_FAULT_CODES = [
-    "DOWNLOAD_BLOCKED",
-    "DOWNLOAD_TIMEOUT",
     "DOWNLOAD_PRIVATE",
     "DOWNLOAD_AGE_RESTRICTED",
     "DOWNLOAD_INVALID_URL",
@@ -194,7 +193,7 @@ def _call_restore(conninfo: str, jid) -> list[tuple]:
 # --------------------------------------------------------------------------- policy pins
 def test_our_fault_codes_are_ours_and_no_download_code_is():
     assert "FETCH_PROXY_FAILED" in OUR_FAULT_CODES
-    for code in USER_FAULT_CODES:
+    for code in [*USER_FAULT_CODES, "DOWNLOAD_BLOCKED", "DOWNLOAD_TIMEOUT"]:
         assert code not in OUR_FAULT_CODES, code
 
 
@@ -263,10 +262,10 @@ def test_user_fault_failure_is_not_given_back(conn, code):
 def test_a_later_our_fault_attempt_cannot_turn_a_user_fault_failure_into_a_restore(conn):
     uid = _user(conn)
     jid = _link_job(conn, uid)
-    _fail(jid, "DOWNLOAD_BLOCKED")
+    _fail(jid, "DOWNLOAD_PRIVATE")
     _fail(jid, "INTERNAL_ERROR")  # the wall deadline landing late: first failure wins
     asyncio.run(consumer.mark_failed(str(jid), "INTERNAL_ERROR", MSG))
-    assert _job(conn, jid)[1] == "DOWNLOAD_BLOCKED"
+    assert _job(conn, jid)[1] == "DOWNLOAD_PRIVATE"
     assert _used(conn, uid) == 1
 
 
@@ -630,17 +629,23 @@ def test_qk4_our_link_refusals_give_the_song_back_once(conn, monkeypatch, case, 
     assert _job(conn, jid)[2].count(sentence) == 1
 
 
-def test_qk4_a_real_youtube_block_still_keeps_the_song(conn, monkeypatch):
+def test_qk4_a_real_youtube_block_takes_the_link_giveback_path(conn, monkeypatch):
     from worker.errors import DownloadBlockedError
 
     uid = _user(conn)
     jid = _link_job(conn, uid, status="queued")
+    monkeypatch.setenv("AUTO_RETRY_DELAY_SECONDS", "0")  # straight to the final failure
     _drive_link(monkeypatch, flag=True, raises=DownloadBlockedError("bot wall"))
     with pytest.raises(DownloadBlockedError):
         asyncio.run(pipeline._run_pipeline(str(jid)))
-    assert _job(conn, jid)[:2] == ("failed", "DOWNLOAD_BLOCKED")
-    assert _used(conn, uid) == 1
-    assert _debit(conn, jid) == (False, None, None)
+    assert _job(conn, jid) == (
+        "failed",
+        "DOWNLOAD_BLOCKED",
+        f"{DownloadBlockedError.user_message} {ALLOWANCE_RETURNED_SENTENCE}"
+        f" {job_failure.UPLOAD_ADDED_SENTENCE}",
+    )
+    assert _used(conn, uid) == 0
+    assert _debit(conn, jid) == (True, True, False)
 
 
 # ------------------------------------------------- #699: the reaper retries a lost restore

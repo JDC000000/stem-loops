@@ -612,6 +612,8 @@ def test_restore_sweep_select_is_bounded_and_keyed_on_the_unrestored_debit(
     ((sql, params),) = conn.selects
     assert params == {
         "window": "7 days",
+        "link_giveback_codes": ["DOWNLOAD_BLOCKED", "DOWNLOAD_TIMEOUT"],
+        "link_giveback_window": "1 hour",
         "our_fault_codes": list(job_failure.OUR_FAULT_CODES),
         "never_refunded_codes": list(job_failure.NEVER_REFUNDED_CODES),
         "limit": 50,

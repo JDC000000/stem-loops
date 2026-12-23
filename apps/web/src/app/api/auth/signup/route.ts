@@ -12,7 +12,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 import * as Sentry from '@sentry/nextjs';
 import { createServerClient } from '@/lib/auth/supabase';
 import { validateSignupEmail, validatePassword } from '@/lib/auth/password-rules';
-import { sanitizeReturnTo } from '@/lib/auth/return-to';
+import { AFTER_SIGN_IN, sanitizeReturnTo } from '@/lib/auth/return-to';
 import { verifyHcaptchaToken } from '@/lib/hcaptcha';
 import { SIGNUP_GENERIC, safeAuthCode, signupErrorReply } from '@/lib/auth/signup-errors';
 
@@ -57,7 +57,7 @@ export async function POST(request: NextRequest) {
   const email = String(body.email).trim();
   const dest = sanitizeReturnTo(
     typeof body.return_to === 'string' ? body.return_to : undefined,
-    '/account',
+    AFTER_SIGN_IN,
   );
   // Through the server callback, not /login: /login only reacts to a successful
   // SIGNED_IN, so a failed PKCE exchange (link opened in a different browser than

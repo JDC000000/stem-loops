@@ -123,6 +123,12 @@ test('200 with zero songs: "No songs yet" and the start link; no error, no retry
       const a = startLink(dom);
       assert.ok(a, 'the Start a new song link shows');
       assert.equal(a.getAttribute('href'), '/');
+      // 30B item 2: a new account lands here, so the empty library offers the three demo songs.
+      assert.deepEqual(dom.findAll('a[data-demo]').map((x) => x.getAttribute('href')), ['/demo/lucky-ticket', '/demo/im-asking-you', '/demo/offline']);
+      assert.match(text(dom), /Lucky Ticket/);
+      assert.deepEqual(dom.findAll('a[data-demo]').map((x) => x.textContent), ['Lucky TicketThe Royal Sundowners · 102 BPM · A major', 'I’m Asking YouThe Royal Sundowners · 128 BPM · A minor', 'OfflineThe Royal Sundowners · 95 BPM · G major'], 'each demo row shows title, artist, BPM and key');
+      assert.equal(dom.find('[data-testid="starter-songs"] h2').textContent, 'Or play one of ours now', 'the demo list has a real heading');
+      assert.equal(dom.find('[data-testid="library-loading"]') === null, true, 'the placeholder is gone');
       assert.equal(status(dom) === null, true, 'no error paragraph');
       assert.equal(text(dom).includes('We could not load your library'), false);
       assert.equal(retry(dom) === null, true, 'no retry link');
@@ -166,6 +172,8 @@ test('unmount while the request is in flight aborts it and shows no error', asyn
       assert.equal(retry(dom) === null, true, 'no retry link while loading');
       assert.equal(text(dom).includes('No songs yet'), false, 'no "No songs yet" while loading');
       assert.equal(startLink(dom) === null, true, 'no "Start a new song" link while loading');
+      assert.match(dom.find('[data-testid="library-loading"] [role="status"]').textContent, /Loading your songs/, 'never a blank page');
+      assert.equal(dom.findAll('a[data-demo]').length, 0, 'no demo songs until the library is known to be empty');
       assert.equal(signal.aborted, false);
       await dom.unmountAll();
       assert.equal(signal.aborted, true, 'unmount aborts the request');

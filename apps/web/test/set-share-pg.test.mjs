@@ -333,17 +333,12 @@ test('DB: a tombstoned account loses its links (via 044) and its memberships; a 
 
 test('a deleted owner\u2019s link is dead even if their set is still there', { skip }, async () => {
   const a = await user();
+  // 044's trigger deletes a person's sets when the account is deleted; a set written after that
+  // moment survives it. This pins the read's own guard, with the trigger left on: switching it off
+  // is database-wide and other test files run at the same time.
+  await pool.query('UPDATE users SET deleted_at = now() WHERE id = $1', [a.user_id]);
   const s = await set(a, 'Left behind', [await job(a)]);
   const token = await turnOn(a, s.id);
-  const c = await pool.connect();
-  try {
-    // 044's trigger normally deletes the set first; this pins the read's own guard.
-    await c.query('ALTER TABLE public.users DISABLE TRIGGER users_tombstone_delete_set_lists');
-    await c.query('UPDATE users SET deleted_at = now() WHERE id = $1', [a.user_id]);
-  } finally {
-    await c.query('ALTER TABLE public.users ENABLE TRIGGER users_tombstone_delete_set_lists');
-    c.release();
-  }
   assert.equal((await pool.query('SELECT 1 FROM set_lists WHERE id = $1', [s.id])).rowCount, 1, 'the test needs the set to survive');
   assert.equal(await server.getSharedSet(token), null);
   assert.deepEqual((await read(token, s.items[0])).body, NOT_FOUND);

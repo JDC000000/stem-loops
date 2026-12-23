@@ -14,6 +14,7 @@ import { readFileSync, writeFileSync, mkdirSync, mkdtempSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import ts from 'typescript';
+import { CHECKOUT_GUARD_URL } from './pure-libs.mjs';
 
 const WEB = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const read = (p) => readFileSync(join(WEB, p), 'utf8');
@@ -74,6 +75,7 @@ async function build() {
     .replace(/from ['"]@\/lib\/db['"]/g, `from '${db}'`));
   const planState = put('pricing-plan-state.mjs', toJs(read('src/lib/billing/pricing-plan-state.ts'))
     .replace(/from ['"]@\/lib\/db['"]/g, `from '${db}'`)
+    .replace(/from ['"]@\/lib\/billing\/checkout-guard['"]/g, `from '${CHECKOUT_GUARD_URL}'`)
     .replace(/from ['"]@\/lib\/billing\/portal-eligibility['"]/g, `from '${portal}'`));
 
   const billing = put('BillingButton.mjs', toJs(read('src/components/BillingButton.tsx'), true)

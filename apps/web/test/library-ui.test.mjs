@@ -187,14 +187,28 @@ test('#1039 H33: Re-make, then another song opened before the answer: the answer
   });
 });
 
-test('#1039 H33: a song opened in a new tab leaves the Re-make on this page alone', async () => {
-  await withHeldRemakes(async ({ dom, nav, button, tap, answer }) => {
-    await tap(button(LINK));
-    await tap(dom.find(`a[href="/jobs/${LIVE}"]`), { ctrlKey: true });
-    assert.equal(button(LINK).getAttribute('aria-busy'), 'true');
-    await answer(0, 201, { id: NEWJOB });
-    assert.deepEqual(nav.went, [`/jobs/${NEWJOB}`]);
-  });
+test('#1039 H33: Re-make, then a way out that is not a song (set lists, a demo set): the answer opens nothing', async () => {
+  for (const out of ['[data-testid="history-sets-link"]', 'button[data-demo-set]']) {
+    await withHeldRemakes(async ({ dom, nav, button, tap, answer }) => {
+      await tap(button(LINK));
+      await tap(dom.find(out));
+      assert.equal(button(LINK).getAttribute('aria-busy'), null, out);
+      await answer(0, 201, { id: NEWJOB });
+      assert.deepEqual(nav.went.filter((u) => u === `/jobs/${NEWJOB}`), [], out);
+    });
+  }
+});
+
+test('#1039 H33: a song opened in a new tab or window leaves the Re-make on this page alone', async () => {
+  for (const key of ['ctrlKey', 'metaKey', 'shiftKey', 'altKey']) {
+    await withHeldRemakes(async ({ dom, nav, button, tap, answer }) => {
+      await tap(button(LINK));
+      await tap(dom.find(`a[href="/jobs/${LIVE}"]`), { [key]: true });
+      assert.equal(button(LINK).getAttribute('aria-busy'), 'true', key);
+      await answer(0, 201, { id: NEWJOB });
+      assert.deepEqual(nav.went, [`/jobs/${NEWJOB}`], key);
+    });
+  }
 });
 
 test('#1039 H33: Back to the library after a Re-make (bfcache): the other song starts clean and opens itself', async () => {

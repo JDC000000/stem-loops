@@ -127,9 +127,10 @@ export function LibraryList({ songs, deps = browserLibraryDeps }: { songs: Liste
   const opener = useRef<HTMLElement | null>(null);
   const note = useRef<HTMLParagraphElement | null>(null);
   const [removedNote, setRemovedNote] = useState('');
-  // Which Re-make is current. Opening another song, or coming Back to this page (bfcache), makes one
-  // in flight stale: its answer then opens nothing and leaves no busy row behind (#1039 H33). Its
-  // song is still made; tapping Re-make again opens it and spends nothing (api/library/remake).
+  // Which Re-make is current. Going anywhere else in this tab (another song, the menu, a demo set),
+  // or coming Back to this page (bfcache), makes one in flight stale: its answer then opens nothing
+  // and leaves no busy row behind (#1039 H33). Its song is still made; tapping Re-make again opens it
+  // and spends nothing (api/library/remake).
   const req = useRef(0);
   const settle = () => {
     req.current += 1;
@@ -139,14 +140,18 @@ export function LibraryList({ songs, deps = browserLibraryDeps }: { songs: Liste
     const onShow = (e: PageTransitionEvent) => {
       if (e.persisted) settle();
     };
+    const onClick = (e: MouseEvent) => {
+      // A new tab or window leaves this page as it is; so does a jump within it.
+      if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      if ((e.target as Element | null)?.closest?.('a[href]:not([target="_blank"]):not([href^="#"]), button[data-demo-set]')) settle();
+    };
     window.addEventListener('pageshow', onShow);
-    return () => window.removeEventListener('pageshow', onShow);
+    document.addEventListener('click', onClick);
+    return () => {
+      window.removeEventListener('pageshow', onShow);
+      document.removeEventListener('click', onClick);
+    };
   }, []);
-  /** A row's link opens in this tab (a new tab or window leaves this page as it is). */
-  const onRowLink = (e: React.MouseEvent) => {
-    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-    if ((e.target as Element).closest('a')) settle();
-  };
 
   useEffect(() => setOpened(deps.lastOpened()), [deps]);
   // Q2: the server's deletion deadlines, so the on-device stem copy of a song is swept once its
@@ -250,7 +255,7 @@ export function LibraryList({ songs, deps = browserLibraryDeps }: { songs: Liste
           No songs match “{query.trim()}”.
         </p>
       ) : (
-        <ul onClick={onRowLink} style={{ listStyle: 'none', padding: 0, display: 'flex', flexDirection: 'column', gap: 8 }}>
+        <ul style={{ listStyle: 'none', padding: 0, display: 'flex', flexDirection: 'column', gap: 8 }}>
           {shown.map((s) =>
             s.state === 'expired' ? (
               <ExpiredRow

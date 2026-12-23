@@ -97,6 +97,12 @@ def _patch_r2(monkeypatch, fake: FakeR2) -> None:
         monkeypatch.setattr(cleanup, name, fn)
 
 
+@pytest.fixture(autouse=True)
+def _fresh_cursor(monkeypatch):
+    """Every test starts the clean-up pass at the start of the prefix (it is process state)."""
+    monkeypatch.setattr(cleanup, "_set_chords_cursor", r2_uploader.SET_CHORDS_PREFIX)
+
+
 @pytest.fixture
 def logs(monkeypatch):
     seen: list[tuple[str, str, dict]] = []
@@ -308,6 +314,7 @@ def env(monkeypatch):
     _patch_r2(monkeypatch, fake)
     monkeypatch.setenv(cleanup.ORPHAN_SWEEP_BINDING_ENV, cleanup.orphan_sweep_binding())
     cleanup._reset_orphan_brake()
+    monkeypatch.setattr(cleanup, "_set_chords_cursor", r2_uploader.SET_CHORDS_PREFIX)
     cleanup._failed.clear()
     with psycopg.connect(DB) as c:  # type: ignore[arg-type]
         _purge(c)
@@ -689,3 +696,196 @@ def test_clean_up_pages_past_kept_snapshots(env, monkeypatch, logs):
     assert _sweep()["set_chords_deleted"] == 3
     assert _snap_key(kept) in fake.objs and _snap_key(kept2) in fake.objs
     assert not [k for k in bad if k in fake.objs]
+
+
+# ---- R1 additions (PR 1099: fable + sonnet rows, de-duplicated)
+
+
+def _late_key(n: int) -> str:
+    """A snapshot key that sorts after the random item ids the tests make."""
+    return _snap_key(f"ffffffff-ffff-4fff-bfff-{n:012x}")
+
+
+def _bound(monkeypatch) -> FakeR2:
+    fake = FakeR2()
+    _patch_r2(monkeypatch, fake)
+    monkeypatch.setenv(cleanup.ORPHAN_SWEEP_BINDING_ENV, cleanup.orphan_sweep_binding())
+    monkeypatch.setattr(cleanup, "_orphan_brake_tripped", False)
+    return fake
+
+
+def test_clean_up_never_touches_a_key_outside_the_prefix(monkeypatch):
+    fake = _bound(monkeypatch)
+    fake.put(_late_key(1), b"not json", age_hours=5)
+    others = ["set-chords0/x.json", "tmp/not-a-snapshot", "uploads/zz.json", "zz"]
+    for other in others:
+        fake.put(other, b"not json", age_hours=5)
+    reads: list[str] = []
+    real_get = fake.get_object_bytes
+
+    def get(key):
+        reads.append(key)
+        return real_get(key)
+
+    monkeypatch.setattr(cleanup, "get_object_bytes", get)
+    assert asyncio.run(cleanup._sweep_set_chords(FakeConn(), float("inf"))) == 1
+    assert sorted(fake.objs) == others
+    assert reads == [_late_key(1)], "nothing outside set-chords/ is even read"
+
+
+def test_clean_up_stops_at_its_cap_and_at_the_deadline(monkeypatch):
+    fake = _bound(monkeypatch)
+    monkeypatch.setattr(cleanup, "MAX_SET_CHORDS_CHECKED_PER_SWEEP", 2)
+    for n in range(3):
+        fake.put(_late_key(n), b"not json", age_hours=5)
+    assert asyncio.run(cleanup._sweep_set_chords(FakeConn(), 0.0)) == 0, "deadline passed"
+    assert len(fake.objs) == 3
+    assert asyncio.run(cleanup._sweep_set_chords(FakeConn(), float("inf"))) == 2, "cap"
+    assert sorted(fake.objs) == [_late_key(2)]
+    assert cleanup._set_chords_cursor == _late_key(1), "resumes after the last key checked"
+    assert asyncio.run(cleanup._sweep_set_chords(FakeConn(), float("inf"))) == 1
+    assert cleanup._set_chords_cursor == r2_uploader.SET_CHORDS_PREFIX, "end: starts over"
+
+
+def test_clean_up_keeps_a_snapshot_it_could_not_read(monkeypatch, logs):
+    fake = _bound(monkeypatch)
+    fake.put(_late_key(1), b"not json", age_hours=5)
+    fake.fail_get = RuntimeError("r2 get 503")
+    assert asyncio.run(cleanup._sweep_set_chords(FakeConn(), float("inf"))) == 0
+    assert _late_key(1) in fake.objs
+    assert [ev for _l, ev, _k in logs] == ["set_chords_read_failed"]
+
+
+def test_clean_up_failure_never_escapes_the_sweep(monkeypatch, logs):
+    _bound(monkeypatch)
+
+    def boom(*a, **k):
+        raise RuntimeError("r2 list 503")
+
+    monkeypatch.setattr(cleanup, "list_objects_older_than", boom)
+    conn = FakeConn()
+    assert asyncio.run(cleanup._sweep_set_chords_best_effort(conn, float("inf"))) == 0
+    assert conn.log == ["ROLLBACK"]
+    assert [(lvl, ev) for lvl, ev, _k in logs] == [("ERROR", "set_chords_sweep_failed")]
+
+
+@pytest.mark.parametrize("code", ["NoSuchKey", "404", "SlowDown", "AccessDenied"])
+def test_get_object_bytes_is_none_only_for_a_missing_key(monkeypatch, code):
+    from botocore.exceptions import ClientError
+
+    class C:
+        def get_object(self, **kw):
+            raise ClientError({"Error": {"Code": code}}, "GetObject")
+
+    monkeypatch.setenv("R2_BUCKET_NAME", "b")
+    monkeypatch.setattr(r2_uploader, "_r2", lambda: C())
+    if code in ("NoSuchKey", "404"):
+        assert r2_uploader.get_object_bytes("k") is None
+    else:
+        with pytest.raises(ClientError):
+            r2_uploader.get_object_bytes("k")
+
+
+@needs_db
+def test_one_failed_put_does_not_cost_the_other_bandmate(env, monkeypatch, logs):
+    c, fake = env
+    owner, a, b = _user(c, "owner"), _user(c, "a"), _user(c, "b")
+    j = _job(c, fake, owner)
+    first, second = sorted([_item(c, a, j), _item(c, b, j)])
+    real_put = fake.put_json_object
+
+    def put(key, body):
+        if key == _snap_key(first):
+            raise RuntimeError("r2 put 503")
+        real_put(key, body)
+
+    monkeypatch.setattr(cleanup, "put_json_object", put)
+    _sweep()
+    assert not _exists(c, j)
+    assert fake.puts == [_snap_key(second)]
+    assert _snap_key(first) not in fake.objs and _snap_key(second) in fake.objs
+    assert [kw["item_id"] for _l, ev, kw in logs if ev == "set_chords_snapshot_failed"] == [first]
+
+
+@needs_db
+def test_clean_up_keeps_a_real_snapshot_it_cannot_read(env, logs):
+    c, fake = env
+    _o, _m, item = _snapshot_for(c, fake)
+    fake.fail_get = RuntimeError("r2 get 503")
+    assert _sweep()["set_chords_deleted"] == 0
+    assert _snap_key(item) in fake.objs
+    assert "set_chords_read_failed" in [ev for _l, ev, _k in logs]
+
+
+@needs_db
+def test_clean_up_deletes_a_link_when_the_owner_kept_only_another_song(env, logs):
+    c, fake = env
+    owner, _m, item = _snapshot_for(c, fake)
+    c.execute(
+        "UPDATE public.library_entries SET youtube_url = 'https://youtu.be/kcother0001' "
+        "WHERE user_id = %s",
+        (owner,),
+    )
+    c.commit()
+    assert _sweep()["set_chords_deleted"] == 1
+    assert _snap_key(item) not in fake.objs and _reasons(logs) == ["no_library_entry"]
+
+
+@needs_db
+def test_clean_up_another_users_entry_for_the_same_link_does_not_keep_it(env, logs):
+    c, fake = env
+    owner, mate, item = _snapshot_for(c, fake)
+    c.execute("UPDATE public.library_entries SET user_id = %s WHERE user_id = %s", (mate, owner))
+    c.commit()
+    assert _sweep()["set_chords_deleted"] == 1
+    assert _snap_key(item) not in fake.objs and _reasons(logs) == ["no_library_entry"]
+
+
+@needs_db
+def test_clean_up_deletes_an_upload_when_only_a_link_entry_has_its_timestamp(env, logs):
+    c, fake = env
+    owner, _m, item = _snapshot_for(c, fake, url=None)
+    c.execute(
+        "UPDATE public.library_entries SET input_kind = 'youtube', original_filename = NULL, "
+        "  youtube_url = 'https://youtu.be/kcother0002' WHERE user_id = %s",
+        (owner,),
+    )
+    c.commit()
+    assert _sweep()["set_chords_deleted"] == 1
+    assert _snap_key(item) not in fake.objs and _reasons(logs) == ["no_library_entry"]
+
+
+@needs_db
+def test_clean_up_pages_past_a_full_batch_of_kept_snapshots(env, monkeypatch):
+    c, fake = env
+    monkeypatch.setattr(cleanup, "SET_CHORDS_LIST_BATCH", 2)
+    kept = [_snapshot_for(c, fake)[2] for _ in range(2)]
+    fake.put(_late_key(1), b"not json", age_hours=2)
+    assert _sweep()["set_chords_deleted"] == 1
+    assert _late_key(1) not in fake.objs and all(_snap_key(k) in fake.objs for k in kept)
+
+
+@needs_db
+def test_clean_up_cap_resumes_so_later_dead_snapshots_are_reached(env, monkeypatch):
+    c, fake = env
+    monkeypatch.setattr(cleanup, "MAX_SET_CHORDS_CHECKED_PER_SWEEP", 2)
+    kept = [_snapshot_for(c, fake)[2] for _ in range(2)]
+    dead = _late_key(1)  # sorts after every kept one
+    fake.put(dead, b"x", age_hours=2)
+    first = asyncio.run(cleanup.sweep_expired())["set_chords_deleted"]
+    assert first == 0 and dead in fake.objs, "the cap stops this pass at the two kept ones"
+    assert asyncio.run(cleanup.sweep_expired())["set_chords_deleted"] == 1
+    assert dead not in fake.objs and all(_snap_key(k) in fake.objs for k in kept)
+
+
+@needs_db
+def test_clean_up_cursor_wraps_to_the_start_of_the_prefix(env, monkeypatch, logs):
+    c, fake = env
+    monkeypatch.setattr(cleanup, "MAX_SET_CHORDS_CHECKED_PER_SWEEP", 2)
+    items = sorted(_snapshot_for(c, fake)[2] for _ in range(3))
+    for _ in range(2):  # pass 1 checks items 0 and 1, pass 2 checks item 2 and hits the end
+        assert asyncio.run(cleanup.sweep_expired())["set_chords_deleted"] == 0
+    c.execute("DELETE FROM public.set_list_songs WHERE item_id = %s", (items[0],))
+    c.commit()
+    assert asyncio.run(cleanup.sweep_expired())["set_chords_deleted"] == 1, "back at the start"
+    assert _snap_key(items[0]) not in fake.objs and _reasons(logs) == ["no_item"]

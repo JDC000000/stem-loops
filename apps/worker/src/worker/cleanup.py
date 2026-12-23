@@ -611,6 +611,12 @@ SET_CHORDS_LOOPS_SQL = (
     "FROM loops WHERE job_id = %s ORDER BY start_sec, stem"
 )
 _set_chords_unmigrated_reported = False
+# Where the next clean-up pass resumes (the last key a pass checked). Kept snapshots count
+# against the cap and the deadline, so a pass that always started at the prefix would never
+# reach the keys sorting after what one pass can check (the B-05 starvation, one level up).
+# It goes back to the start of the prefix when a pass reaches the end of the listing, so every
+# snapshot is looked at within ceil(N / checked-per-pass) + 1 passes.
+_set_chords_cursor = SET_CHORDS_PREFIX
 
 
 def _report_set_chords_unmigrated(exc: Exception) -> None:
@@ -788,10 +794,13 @@ def _set_chords_gc_allowed() -> bool:
 async def _sweep_set_chords(conn, deadline: float | None = None) -> int:
     """Delete chord snapshots nobody may read any more. Returns the count deleted.
 
-    Lists with StartAfter=SET_CHORDS_PREFIX through `list_objects_older_than` (which also
+    Lists with StartAfter=_set_chords_cursor through `list_objects_older_than` (which also
     skips snapshots younger than SET_CHORDS_MIN_AGE) and stops at the first key past the
-    prefix: nothing the pipeline writes sorts after it.
+    prefix: nothing the pipeline writes sorts after it. A pass cut short by the cap or the
+    deadline leaves the cursor at the last key it checked; one that reaches the end of the
+    prefix puts it back at the start.
     """
+    global _set_chords_cursor
     if not _set_chords_gc_allowed():
         return 0
     if deadline is None:
@@ -799,7 +808,7 @@ async def _sweep_set_chords(conn, deadline: float | None = None) -> int:
     cutoff = datetime.now(UTC) - SET_CHORDS_MIN_AGE
     checked = 0
     deleted = 0
-    start_after = SET_CHORDS_PREFIX
+    start_after = done_to = _set_chords_cursor
     while checked < MAX_SET_CHORDS_CHECKED_PER_SWEEP and time.monotonic() < deadline:
         listed = await asyncio.to_thread(
             list_objects_older_than, cutoff, SET_CHORDS_LIST_BATCH, start_after
@@ -812,6 +821,7 @@ async def _sweep_set_chords(conn, deadline: float | None = None) -> int:
                 stop = True  # the rest waits for the next sweep
                 break
             checked += 1
+            done_to = key
             try:
                 raw = await asyncio.to_thread(get_object_bytes, key)
             except Exception as e:  # noqa: BLE001 — an unreadable file is retried next sweep
@@ -858,9 +868,13 @@ async def _sweep_set_chords(conn, deadline: float | None = None) -> int:
             deleted += await asyncio.to_thread(delete_objects, [k for k, _ in doomed])
             for key, reason in doomed:
                 log_structured("INFO", "set_chords_deleted", key=key, reason=reason)
-        if stop or len(listed) < SET_CHORDS_LIST_BATCH or len(keys) < len(listed):
-            break  # cap / deadline, end of the bucket, or the listing walked past the prefix
-        start_after = listed[-1]
+        if stop:
+            break  # cap / deadline: the next pass resumes after done_to
+        if len(listed) < SET_CHORDS_LIST_BATCH or len(keys) < len(listed):
+            done_to = SET_CHORDS_PREFIX  # end of the bucket or of the prefix: start over
+            break
+        start_after = done_to = listed[-1]
+    _set_chords_cursor = done_to
     return deleted
 
 

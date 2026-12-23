@@ -1,11 +1,17 @@
 // /s/<token> — a shared set: its name and songs in order, each opening its chord chart.
 import { loadSharedSet } from '@/components/share/load-shared-set';
-import { ShareFooter, ShareRateLimited, viewerSignedIn } from '@/components/share/ShareFooter';
+import { ShareRateLimited, viewerSignedIn } from '@/components/share/ShareFooter';
+import { JoinSet } from '@/components/set-share/JoinSet';
 import styles from '@/components/setlists/SetLists.module.css';
 import { CHORDS_UNAVAILABLE, sharedSongPath } from '@/lib/set-share';
 
-export default async function SharedSetPage(props: { params: Promise<{ token: string }> }) {
+export default async function SharedSetPage(props: {
+  params: Promise<{ token: string }>;
+  searchParams?: Promise<{ join?: string | string[] }>;
+}) {
   const { token } = await props.params;
+  // ?join=1: back from sign-up or sign-in (29C S3), so the set is saved without a second tap.
+  const autoJoin = (await props.searchParams)?.join === '1';
   const set = await loadSharedSet(token);
   if (set === 'rate_limited') return <ShareRateLimited />;
   return (
@@ -41,7 +47,9 @@ export default async function SharedSetPage(props: { params: Promise<{ token: st
           })}
         </ol>
       )}
-      <ShareFooter signedIn={await viewerSignedIn()} />
+      {set.songs.length > 0 ? (
+        <JoinSet token={token} setName={set.name} songCount={set.songs.length} signedIn={await viewerSignedIn()} autoJoin={autoJoin} />
+      ) : null}
     </main>
   );
 }

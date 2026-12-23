@@ -303,7 +303,7 @@ test('A5/§7.1: one lime button; secondaries have a control edge; the sign-up st
 
 test('A5: in CSS, lime is only a focus outline, a primary fill or the wordmark dash', () => {
   const LIME = /var\(--accent(-hover|-active)?\s*[,)]|#a3e635/i;
-  const PRIMARY = /^\.(play|btn-primary|jp-primary)\b/;
+  const PRIMARY = /^\.(play|btn-primary|jp-primary|primary)\b/; // .primary: set-share/SetShare.module.css (29C)
   const DASH = /^\.(wm-dash|sin-dash)$/;
   for (const f of CSS_FILES.filter((p) => !p.endsWith('design-tokens.css'))) {
     const css = uncomment(readFileSync(f, 'utf8')).replace(/var\(--stem,\s*var\(--accent\)\)/g, 'var(--stem)');

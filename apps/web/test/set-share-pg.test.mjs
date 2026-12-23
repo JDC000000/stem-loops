@@ -45,7 +45,8 @@ if (!skip) {
           catch (e) { await c.query('ROLLBACK').catch(() => {}); throw e; } finally { c.release(); } },
       };`,
       'lib/auth/supabase.ts': 'export const getUser = async () => globalThis.__shareUser ?? null;',
-      'lib/r2.ts': 'export const readPlayChords = async (id) => { globalThis.__shareReads.push(id); return globalThis.__shareR2(id); };',
+      'lib/r2.ts': `export const readPlayChords = async (id) => { globalThis.__shareReads.push(id); return globalThis.__shareR2(id); };
+        export const PLAY_CHORDS_MAX_BYTES = 2_000_000; export const r2 = { send: async () => ({}) };`,
     },
     packages: {
       '@sentry/nextjs': 'export const captureException = () => {}; export const captureMessage = () => {};',

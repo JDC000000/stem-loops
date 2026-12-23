@@ -67,7 +67,8 @@ if (!skip) {
       'lib/r2.ts': `const signed = async () => { globalThis.__joinSigned += 1; return 'https://r2.example/signed'; };
         export const readPlayChords = async (id) => { globalThis.__joinReads.push(id); return globalThis.__joinR2(id); };
         export const mintSignedUrl = signed; export const mintPlayChordsSignedUrl = signed; export const PLAY_CHORDS_SIGNED_URL_TTL_SEC = 300;
-        export const r2 = { send: async () => { globalThis.__joinSigned += 1; return { Contents: [] }; } };`,
+        export const PLAY_CHORDS_MAX_BYTES = 2_000_000; // no kept chords here: kept-chords-pg.test.mjs
+        export const r2 = { send: async (c) => { if (c.input.Key?.startsWith('set-chords/')) throw Object.assign(new Error('none'), { name: 'NoSuchKey' }); globalThis.__joinSigned += 1; return { Contents: [] }; } };`,
     },
     packages: {
       'next/headers': 'export const headers = async () => new Headers({ "x-forwarded-for": `198.19.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250)}` });',

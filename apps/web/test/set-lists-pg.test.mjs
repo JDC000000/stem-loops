@@ -46,6 +46,8 @@ if (!skip) {
           catch (e) { await c.query('ROLLBACK').catch(() => {}); throw e; } finally { c.release(); } },
       };`,
       'lib/auth/supabase.ts': 'export const getUser = async () => globalThis.__slUser ?? null; export const deleteAuthUser = async () => {};',
+      'lib/r2.ts': `export const PLAY_CHORDS_MAX_BYTES = 2_000_000; export const readPlayChords = async () => null;
+        export const r2 = { send: async () => { throw Object.assign(new Error('none'), { name: 'NoSuchKey' }); } };`,
       'lib/demo-rate.ts': `export const DEMO_RATE_LIMIT_MSG = ${JSON.stringify(DEMO_MSG)}; export async function demoReadAllowed() { return true; }`,
     },
     packages: {

@@ -210,7 +210,8 @@ export function openPartNames(o: {
   // The account's names are unknown, so nothing is merged, moved or sent: a change waits in the
   // queue, with its date, for the next time the song opens.
   if (account === 'unavailable') {
-    let names = mergePartNames([], readQueue(jobId, storage), device).names;
+    const opened = mergePartNames([], readQueue(jobId, storage), device).names;
+    let names = opened;
     return {
       onAccount: true,
       names: () => names,
@@ -218,7 +219,10 @@ export function openPartNames(o: {
         names = editPartNames(names, edits);
         const at = now();
         const kept = updateQueue(jobId, storage, (stored) => {
-          for (const { slot, ...change } of edits) stored[slot] = { ...change, at };
+          for (const { slot, ...change } of edits) {
+            if (change.name === null && !(slot in opened)) delete stored[slot]; // Undo of a name given here: the account may hold one we could not read
+            else stored[slot] = { ...change, at };
+          }
         });
         // The change replaces an undated name for the same part, so a removal is not undone by it.
         const old = readPartNames(jobId, storage);
@@ -260,6 +264,7 @@ export function openPartNames(o: {
           full = true;
           continue;
         }
+        if (change.name === null) { refused.clear(); full = false; } // there is room again
         // A newer change to the same part stays queued and is sent next.
         if (queue[slot] !== change) continue;
         delete queue[slot];

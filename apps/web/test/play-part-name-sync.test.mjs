@@ -108,6 +108,7 @@ test('the account names could not be read: a change waits with its date and wins
   assert.equal(await s.flush(), false);
   assert.deepEqual(send.sent, [], 'nothing is sent blind');
   assert.equal(st.json(QUEUE)[5000].at, T + 60_000);
+  assert.equal(st.json(QUEUE)[9000].name, null, 'a name that was there at open is really removed');
 
   const again = openPartNames({ jobId: JOB, account: [acc(5000, 'Verse')], storage: st, send, now: () => T });
   assert.deepEqual(again.names(), { 0: 'Old intro', 5000: 'Chorus', 7000: 'Bridge' });
@@ -117,11 +118,32 @@ test('the account names could not be read: a change waits with its date and wins
   assert.equal(await openPartNames({ jobId: JOB, account: 'unavailable', storage: st, send }).flush(), true, 'nothing waiting');
 });
 
+test('Undo while the account names could not be read removes nothing from the account', async () => {
+  const st = fakeStorage();
+  const send = sender();
+  const s = openPartNames({ jobId: JOB, account: 'unavailable', storage: st, send, now: () => T + 1 });
+  s.save([edit('5000', 'Solo')]);
+  s.save([edit('5000', null)]);
+  assert.deepEqual([s.names(), st.m.size], [{}, 0]);
+  const again = openPartNames({ jobId: JOB, account: [acc(5000, 'Hook')], storage: st, send });
+  assert.equal(await again.flush(), true);
+  assert.deepEqual([again.names(), send.sent], [{ 5000: 'Hook' }, []]);
+});
+
+test('a full song: a removal makes room, so the name that was refused is sent again', async () => {
+  const send = sender('skip', 'ok', 'ok');
+  const s = openPartNames({ jobId: JOB, account: [acc(9000, 'Outro')], storage: fakeStorage(), send, now: () => T });
+  s.save([edit('5000', 'Verse'), edit('9000', null)]);
+  assert.deepEqual([await s.flush(), s.full()], [true, false]);
+  assert.deepEqual(send.sent.map((x) => x.slice(1)), [['5000', 'Verse'], ['9000', null], ['5000', 'Verse']]);
+});
+
 test('full(): only while the last flush left a name out because the song is full', async () => {
-  const s = openPartNames({ jobId: JOB, account: [], storage: fakeStorage(), send: sender('stop', 'skip'), now: () => T });
+  const s = openPartNames({ jobId: JOB, account: [], storage: fakeStorage(), send: sender('stop', 'skip', 'stop'), now: () => T });
   s.save([edit('5000', 'Verse')]);
   assert.deepEqual([await s.flush(), s.full()], [false, false]);
   assert.deepEqual([await s.flush(), s.full()], [false, true]);
+  assert.deepEqual([await s.flush(), s.full()], [false, false], 'offline again: not known to be full');
   assert.deepEqual([await s.flush(), s.full()], [true, false]);
 });
 

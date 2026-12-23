@@ -120,8 +120,8 @@ export const SET_TOAST_MS = 3000;
 export const PART_NAMES_NOT_SAVED = 'Names not saved: this browser blocked storage.';
 /** Shown when a name could not reach the account; it is sent when the song is next opened. */
 export const PART_NAMES_SAVED_LATER = 'Saved on this device. We will save it to your account later.';
-/** Shown when a name just given lost to one saved later from another device or tab. */
 export const PART_NAMES_FULL = 'This song has as many saved names as it can hold. This one stays on this device.';
+/** Shown when a name just given lost to one saved later from another device or tab. */
 export const PART_NAME_KEPT = 'This part was renamed somewhere else. We kept that name.';
 
 /** The ⋯ button's accessible name lists what its menu holds (QA S8), in menu

@@ -17,7 +17,7 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
 .ic { width: 24px; height: 24px; flex: none; }
 [hidden] { display: none !important; }
 
-:focus-visible { outline: 2px solid var(--text-primary); outline-offset: 2px; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 #tool:focus { outline: none; }
 .skip { position: absolute; left: var(--space-2); top: 0; transform: translateY(-110%); z-index: 400; background: var(--text-primary); color: var(--text-inverse);
   padding: var(--space-3) var(--space-4); border-radius: var(--radius-md); font-weight: 600; text-decoration: none; }
@@ -65,7 +65,7 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
 .demo-song { min-height: 44px; padding-inline: var(--space-4); border-radius: var(--radius-full); border: 1.5px solid var(--border-control); background: transparent; color: var(--text-secondary); font: inherit; font-size: var(--text-md); font-weight: 600; cursor: pointer; }
 .demo-song:hover { border-color: var(--text-primary); color: var(--text-primary); }
 .demo-song[aria-pressed="true"] { background: var(--bg-selected); border: 2px solid var(--text-primary); color: var(--text-primary); }
-.demo-song:focus-visible, .demo-play:focus-visible { outline: 2px solid var(--text-primary); outline-offset: 2px; }
+.demo-song:focus-visible, .demo-play:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .demo-play { width: 100%; min-height: 48px; color: var(--text-primary); border-color: var(--text-secondary); }
 .demo-play[aria-busy="true"] { cursor: progress; }
 
@@ -86,7 +86,7 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
    even when empty. So the card's height does not depend on what it says. */
 .pick-up-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pick-up-play { width: 100%; min-height: 48px; margin-top: var(--space-1); color: var(--text-primary); border-color: var(--text-secondary); text-decoration: none; }
-.pick-up-play:focus-visible { outline: 2px solid var(--text-primary); outline-offset: 2px; }
+.pick-up-play:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .demo-note { font-size: var(--text-md); line-height: 1.5; color: var(--text-muted); }
 .demo-note a { color: var(--text-secondary); text-underline-offset: 3px; }
 .demo-error { font-size: var(--text-md); color: var(--status-failed); }
@@ -109,7 +109,7 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
   padding-inline: var(--space-4); font-size: var(--text-lg); color: var(--text-primary); }
 #source::placeholder { color: var(--text-label); opacity: 1; }
 #source:hover { border-color: var(--text-muted); }
-#source:focus-visible { outline: 2px solid var(--text-primary); outline-offset: 2px; border-color: var(--text-primary); }
+#source:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-color: var(--text-primary); }
 .is-invalid #source, .is-invalid #source:focus-visible { border: 2px solid var(--status-failed); background: var(--status-failed-bg); }
 .is-invalid #source:focus-visible { outline-color: var(--status-failed); }
 .is-dragging .source, .is-dragging .picked { outline: 2px dashed var(--text-primary); outline-offset: 4px; }
@@ -143,7 +143,7 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
   transition: background var(--sl-dur-1) var(--sl-ease), border-color var(--sl-dur-1) var(--sl-ease), color var(--sl-dur-1) var(--sl-ease); white-space: nowrap; }
 .chip:hover .chip-face { border-color: var(--text-muted); color: var(--text-secondary); }
 .chip input:checked + .chip-face { background: var(--bg-selected); border-color: var(--text-secondary); color: var(--text-primary); }
-.chip input:focus-visible + .chip-face { outline: 2px solid var(--text-primary); outline-offset: 2px; }
+.chip input:focus-visible + .chip-face { outline: 2px solid var(--accent); outline-offset: 2px; }
 .chip-check { width: 16px; height: 16px; display: none; }
 .chip input:checked + .chip-face .chip-check { display: block; }
 .readout { color: var(--text-muted); }
@@ -362,7 +362,7 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
 .switch-toggle { flex: 1; min-width: 0; display: flex; padding: 4px; height: 54px; border-radius: var(--radius-full); border: 1px solid var(--border-control); background: var(--bg-elevated); }
 .switch-toggle button { flex: 1; min-width: 0; border: 0; border-radius: var(--radius-full); background: transparent; color: var(--text-muted); font: inherit; font-size: var(--text-md); font-weight: 600; cursor: pointer; }
 .switch-toggle button[aria-pressed="true"] { background: var(--text-secondary); color: var(--text-inverse); }
-.switch-play:focus-visible, .switch-toggle button:focus-visible, .switch-line a:focus-visible { outline: 2px solid var(--text-primary); outline-offset: 2px; }
+.switch-play:focus-visible, .switch-toggle button:focus-visible, .switch-line a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .switch-line { font-size: var(--text-md); line-height: 1.45; color: var(--text-muted); min-height: 2.9em; } /* two lines, so the card never jumps */
 .switch-line a { color: var(--text-secondary); text-underline-offset: 3px; white-space: nowrap; }
 @media (min-width: 1040px) {

@@ -372,18 +372,20 @@
 
 /* UI audit 12-23: the red Delete sits apart from Share, Rename and Edit. */
 .apart { margin-left: var(--space-4); }
-/* On a phone the actions take their own row under the name, Delete at its far end. */
-@media (max-width: 520px) {
-  .headActions { width: 100%; gap: 6px; }
-  .headActions > button { padding: 0 12px; }
-  .apart { margin-left: auto; }
-}
+
 
 /* Edit mode (design audit #7): Rename and Edit/Done sit together beside the list name. */
 .headActions {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);
+}
+/* UI audit 12-23: on a phone the actions take their own row under the name, Delete at its far
+   end. After the base rule so it wins; tight enough that "Done" (edit mode) still fits at 360. */
+@media (max-width: 520px) {
+  .headActions { width: 100%; gap: 4px; }
+  .headActions > button { padding: 0 10px; }
+  .apart { margin-left: auto; }
 }
 /* The mode line ("Editing…" / "Done editing.") is for screen readers only. */
 .srOnly {

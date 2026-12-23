@@ -819,7 +819,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
           {/* UI audit 12-23: the empty set's next step is a button, not only a sentence. */}
           {editable ? (
             <a className={styles.secondary} href="/history" data-testid="set-empty-library">
-              Add songs from your library
+              Open song library
             </a>
           ) : null}
         </>

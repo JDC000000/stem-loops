@@ -23,7 +23,7 @@
 .button:disabled { opacity: 0.5; cursor: default; }
 .form { display: flex; gap: 8px; margin-top: 12px; }
 .input { flex: 1 1 auto; min-width: 0; padding: 0 14px; background: var(--bg-page); }
-.input:focus-visible { outline: 2px solid var(--text-primary); outline-offset: 1px; }
+.input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .choice:focus-visible, .button:focus-visible { outline: 2px solid var(--text-primary); outline-offset: 1px; }
 @media (min-width: 1024px) and (min-height: 500px) {
   .choices { grid-template-columns: repeat(4, minmax(0, 1fr)); }

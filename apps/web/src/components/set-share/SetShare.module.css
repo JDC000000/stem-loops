@@ -47,6 +47,9 @@
   font-weight: 600;
   text-decoration: none;
   cursor: pointer;
+  /* A long song title in a link (the owner's set Play) wraps centred, like the bandmate's button. */
+  text-align: center;
+  padding-block: 8px;
 }
 .primary:hover { background: var(--accent-hover); }
 .primary:active { background: var(--accent-active); }

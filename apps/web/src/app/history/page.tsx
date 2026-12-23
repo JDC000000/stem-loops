@@ -126,6 +126,7 @@ export default function HistoryPage() {
               color: 'var(--text-secondary)',
               fontWeight: 500,
               textDecoration: 'none',
+              marginLeft: 'auto',
             }}
           >
             + New song

@@ -503,10 +503,21 @@ test('the chart: chords through the share link only; transpose and Simple/Detail
       await dom.act(() => dom.find('[data-testid="transpose-up"]').click());
       assert.match(text(), /Bm/);
       assert.doesNotMatch(text(), /Am/);
+      // Easiest capo, here too: Am and F become Em and C.
+      await dom.act(() => dom.find('[data-testid="easiest-capo"]').click());
+      assert.match(text(), /Em/);
+      assert.equal(dom.find('[data-testid="transpose-value"]').textContent, 'Capo 5');
+      // Not for someone who plays keys: a capo is no use to them.
+      globalThis.localStorage.setItem('sl.play.part.v1', 'keys');
+      const other = await dom.mount(React.createElement(SharedChart, { token: TOKEN, itemId: ITEM(2) }));
+      await dom.act();
+      assert.ok(other.querySelector('[data-testid="transpose-group"]'));
+      assert.equal(other.querySelector('[data-testid="easiest-capo"]'), null);
+      globalThis.localStorage.removeItem('sl.play.part.v1');
       const detailed = [...dom.findAll('button')].find((b) => b.textContent === 'Detailed');
       await dom.act(() => detailed.click());
       assert.equal(detailed.getAttribute('aria-pressed'), 'true');
-      assert.deepEqual(f.calls, [`GET /api/s/${TOKEN}/songs/${ITEM(1)}/chords`]);
+      assert.deepEqual(f.calls, [1, 2].map((n) => `GET /api/s/${TOKEN}/songs/${ITEM(n)}/chords`));
     } finally {
       f.restore();
       await dom.unmountAll();

@@ -245,3 +245,46 @@ test('home demo: the browser Back closes the demo and stays on home; its own arr
     } finally { globalThis.fetch = prev; await dom.unmountAll(); }
   });
 });
+
+test('home demo: Back while the player is still opening cancels it, and the late answer opens nothing', async () => {
+  await withDom(async (dom) => {
+    const prev = globalThis.fetch;
+    const answers = [];
+    globalThis.fetch = () => new Promise((resolve, reject) => answers.push({ resolve, reject }));
+    const ok = { ok: true, status: 200, json: async () => ({ demos: [{ id: 'demo-1', slug: 'lucky-ticket' }] }) };
+    const settle = () => dom.act(() => new Promise((r) => setTimeout(r, 50)));
+    const depth = () => dom.window.history.state?.sheetDepth ?? 0;
+    const back = async () => { await dom.act(() => { dom.window.history.back(); }); await settle(); };
+    const start = async () => { await tap(dom, 'home-demo-play'); await settle(); assert.equal(depth(), 1); assert.ok(q(dom, 'home-demo-play').disabled); };
+    try {
+      await dom.mount(React.createElement(HomeDemo));
+      for (const late of ['answer', 'failure']) {
+        await start();
+        await back();
+        assert.equal(q(dom, 'home-demo-play').disabled, false, 'Play can be tapped again');
+        assert.ok(dom.document.activeElement === q(dom, 'home-demo-play'), 'focus is on the Play button');
+        if (late === 'answer') answers.pop().resolve(ok);
+        else answers.pop().reject(new Error('offline'));
+        await settle();
+        assert.equal(q(dom, 'demo-layer'), null, `late ${late}: no player`);
+        assert.equal(q(dom, 'home-demo-error'), null, `late ${late}: no error`);
+        assert.equal(depth(), 0);
+      }
+      // A load that fails by itself shows the error and leaves no spare Back.
+      await start();
+      answers.pop().reject(new Error('offline'));
+      await settle();
+      assert.ok(q(dom, 'home-demo-error'));
+      assert.equal(depth(), 0);
+      // The entry made at the tap is the one the open player uses.
+      await start();
+      answers.pop().resolve(ok);
+      for (let i = 0; i < 40 && !q(dom, 'demo-layer'); i++) await settle();
+      assert.ok(q(dom, 'demo-layer'));
+      assert.equal(depth(), 1);
+      await back();
+      assert.equal(q(dom, 'demo-layer'), null);
+      assert.equal(depth(), 0);
+    } finally { globalThis.fetch = prev; await dom.unmountAll(); }
+  });
+});

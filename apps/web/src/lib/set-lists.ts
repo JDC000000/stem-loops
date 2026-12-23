@@ -32,6 +32,13 @@ export const DEMO_SET = Object.freeze(
 /** The one sentence the list page and the delete confirm both say (AC 3). */
 export const DELETE_LIST_NOTE = 'Deleting a list never deletes songs.';
 
+/** The same place, for a copy made from a bandmate's link: its chords are only here. */
+export const DELETE_COPY_NOTE = 'This is your copy. Deleting it also takes away the chords that came with it. Songs in your own song library stay there, and your bandmate’s set does not change.';
+/** In the delete confirm, when the list's own link is on. */
+export const DELETE_SHARED_NOTE = 'Its link stops working. People who already joined keep their copy.';
+/** The same when we could not check for a link. */
+export const DELETE_MAYBE_SHARED_NOTE = 'If you shared it, its link stops working. People who already joined keep their copy.';
+
 /** Where an item stands right now (resolved at read time, never stored). */
 export type SetListItemState = 'ready' | 'processing' | 'expired' | 'unavailable';
 export type SetListItemSource = 'link' | 'upload' | 'demo';

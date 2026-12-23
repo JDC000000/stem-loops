@@ -63,7 +63,10 @@ import type { PointerEvent as ReactPointerEvent } from 'react';
 import { Sheet } from '@/components/play/Sheet';
 import { buttonBase, fieldStyle, primaryButton } from '@/lib/ui/form-styles';
 import {
+  DELETE_COPY_NOTE,
   DELETE_LIST_NOTE,
+  DELETE_MAYBE_SHARED_NOTE,
+  DELETE_SHARED_NOTE,
   DEMO_SET_ID,
   autoScrollStep,
   checkSetListName,
@@ -179,6 +182,8 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
   const [backFromEdit, setBackFromEdit] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [confirm, setConfirm] = useState(false);
+  /** Is this list's share link on? Null until ShareSet knows (or when it could not find out). */
+  const [linkOn, setLinkOn] = useState<boolean | null>(null);
   const [rename, setRename] = useState(false);
   const [name, setName] = useState('');
   // Busy is tracked per operation, never in one shared flag: a rename that finishes while a song
@@ -899,7 +904,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
         </ol>
       )}
 
-      {editable ? <ShareSet listId={list.id} name={list.name} hasSongs={itemCount > 0} copy={list.from_share === true} /> : null}
+      {editable ? <ShareSet listId={list.id} name={list.name} hasSongs={itemCount > 0} copy={list.from_share === true} onLink={setLinkOn} /> : null}
 
       {editable ? (
         <div className={styles.actions}>
@@ -908,7 +913,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
           </button>
         </div>
       ) : null}
-      {editable ? <p className={styles.status}>{DELETE_LIST_NOTE}</p> : null}
+      {editable ? <p className={styles.status}>{list.from_share === true ? DELETE_COPY_NOTE : DELETE_LIST_NOTE}</p> : null}
 
       <Sheet open={confirm} onClose={() => setConfirm(false)} labelledBy="delete-set-title" returnFocus={() => deleteButton.current} testId="set-delete-sheet">
         <div className={styles.sheetBody}>
@@ -916,8 +921,13 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
             Delete “{list.name}”?
           </h2>
           <p className={styles.note} style={{ margin: 0 }}>
-            {DELETE_LIST_NOTE} Every song stays in your song library.
+            {list.from_share === true ? DELETE_COPY_NOTE : `${DELETE_LIST_NOTE} Every song stays in your song library.`}
           </p>
+          {linkOn === false ? null : (
+            <p className={styles.note} style={{ margin: 0 }} data-testid="set-delete-link">
+              {linkOn ? DELETE_SHARED_NOTE : DELETE_MAYBE_SHARED_NOTE}
+            </p>
+          )}
           <button type="button" className={styles.danger} disabled={deleting} onClick={doDelete} data-testid="set-delete-confirm">
             Delete list
           </button>

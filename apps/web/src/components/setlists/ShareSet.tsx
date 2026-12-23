@@ -17,9 +17,11 @@ export interface ShareSetProps {
   readonly hasSongs: boolean;
   /** This set is itself a copy made from someone's link: its copied chords do not go further. */
   readonly copy?: boolean;
+  /** Told whether a link is on, once known and after every change (the delete confirm says so). */
+  readonly onLink?: (on: boolean) => void;
 }
 
-export function ShareSet({ listId, name, hasSongs, copy: isCopy = false }: ShareSetProps) {
+export function ShareSet({ listId, name, hasSongs, copy: isCopy = false, onLink }: ShareSetProps) {
   const api = `/api/set-lists/${encodeURIComponent(listId)}/share`;
   const [url, setUrl] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -50,13 +52,15 @@ export function ShareSet({ listId, name, hasSongs, copy: isCopy = false }: Share
       try {
         const res = await fetch(api, { cache: 'no-store', signal: ac.signal });
         const b = res.ok ? ((await res.json()) as ShareResponse) : null;
-        if (!ac.signal.aborted && taps.current === 0) setUrl(linkOf(b));
+        if (ac.signal.aborted || taps.current > 0) return;
+        setUrl(linkOf(b));
+        if (b) onLink?.(linkOf(b) !== null);
       } catch {
         /* see above */
       }
     })();
     return () => ac.abort();
-  }, [api]);
+  }, [api, onLink]);
 
   const send = async (method: 'POST' | 'DELETE'): Promise<boolean> => {
     taps.current += 1;
@@ -70,6 +74,7 @@ export function ShareSet({ listId, name, hasSongs, copy: isCopy = false }: Share
         return false;
       }
       setUrl(linkOf(b));
+      onLink?.(linkOf(b) !== null);
       return true;
     } catch {
       setMessage(FAILED);
@@ -126,7 +131,7 @@ export function ShareSet({ listId, name, hasSongs, copy: isCopy = false }: Share
           {confirming ? (
             <div role="group" aria-labelledby="set-share-confirm">
               <p id="set-share-confirm" className={styles.status}>
-                Turn off this link? People who have it won’t be able to open this set.
+                Turn off this link? People who have it won’t be able to open this set. People who already joined keep their copy.
               </p>
               <div className={styles.shareActions}>
                 <button type="button" className={styles.danger} aria-disabled={busy} onClick={turnOff} data-share="confirm">

@@ -158,6 +158,60 @@ test('the share controls are on an account’s own set and never on the Demo set
   }
 });
 
+test('delete confirm: a shared set says its link stops working and copies stay; a copy says its chords go with it', async () => {
+  const items = [{ item_id: ITEM(1), position: 0, source: 'link', title: 'Creep', state: 'ready', job_id: 'j1' }];
+  const LINK = 'Its link stops working. People who already joined keep their copy.';
+  for (const [copy, share, want, link] of [
+    [false, [200, { share: { path: `/s/${TOKEN}` } }], /Deleting a list never deletes songs\. Every song stays in your song library\./, LINK],
+    [false, [200, { share: null }], /Every song stays in your song library\./, null],
+    [false, [500, {}], /Every song stays in your song library\./, 'If you shared it, its link stops working. People who already joined keep their copy.'],
+    [true, [200, { share: null }], /This is your copy\. Deleting it also takes away the chords that came with it\. Songs in your own song library stay there, and your bandmate’s set does not change\./, null],
+  ]) {
+    await withDom(async (dom) => {
+      const f = stubFetch((u) => (u.endsWith('/share') ? share : [200, { list: { id: LIST, name: 'X', is_demo: false, ...(copy ? { from_share: true } : {}), items } }]));
+      try {
+        await dom.mount(React.createElement(SetListView, { id: LIST }));
+        await dom.act();
+        if (copy) await dom.act(async () => { dom.find('[data-testid="bandmate-edit"]').click(); });
+        await dom.act();
+        await dom.act(() => dom.find('[data-testid="set-delete"]').click());
+        const sheet = dom.find('[data-testid="set-delete-sheet"]');
+        assert.match(sheet.textContent, want);
+        assert.equal(dom.find('[data-testid="set-delete-link"]')?.textContent ?? null, link);
+        if (copy) assert.ok(!dom.window.document.body.textContent.includes('Every song stays') && !dom.window.document.body.textContent.includes('never deletes songs'));
+      } finally {
+        f.restore();
+        await dom.unmountAll();
+      }
+    });
+  }
+});
+
+test('turning the link on, then off, is what the delete confirm goes by; the turn-off question says copies stay', async () => {
+  await withDom(async (dom) => {
+    const items = [{ item_id: ITEM(1), position: 0, source: 'link', title: 'Creep', state: 'ready', job_id: 'j1' }];
+    const f = stubFetch((u, init) => (u.endsWith('/share') ? [200, { share: init.method === 'POST' ? { path: `/s/${TOKEN}` } : null }] : [200, { list: { id: LIST, name: 'X', is_demo: false, items } }]));
+    const note = () => dom.find('[data-testid="set-delete-link"]')?.textContent ?? null;
+    try {
+      await dom.mount(React.createElement(SetListView, { id: LIST }));
+      await dom.act();
+      await dom.act(() => dom.find('[data-testid="set-delete"]').click());
+      assert.equal(note(), null);
+      await dom.act(() => byShare(dom, 'share').click());
+      await dom.act();
+      assert.match(note(), /^Its link stops working\./);
+      await dom.act(() => byShare(dom, 'off').click());
+      assert.match(dom.find('#set-share-confirm').textContent, /won’t be able to open this set\. People who already joined keep their copy\.$/);
+      await dom.act(() => byShare(dom, 'confirm').click());
+      await dom.act();
+      assert.equal(note(), null);
+    } finally {
+      f.restore();
+      await dom.unmountAll();
+    }
+  });
+});
+
 test('a set joined from a share link (from_share) shows the bandmate view (29C S5), with no owner controls', async () => {
   const id = LIST;
   await withDom(async (dom) => {

@@ -62,6 +62,10 @@ class Shards(unittest.TestCase):
         t = code(SH)
         self.assertRegex(t, r"\n    strategy:\n      fail-fast: false\n      matrix:\n        shard: \[1, 2\]\n")
         self.assertIn("\n    name: Chord chip fit shard ${{ matrix.shard }}/2 (real Chromium)\n", t)
+        # PR #1060 R1 sonnet B1: no exclude/include may drop a shard while the matrix result stays success
+        self.assertNotRegex(t, r"(?m)^\s+(exclude|include):")
+        block = re.search(r"\n    strategy:\n((?:      .*\n|        .*\n)+)", t).group(1)
+        self.assertEqual(block, "      fail-fast: false\n      matrix:\n        shard: [1, 2]\n")
         self.assertRegex(t, r"(?m)^    timeout-minutes: 45\b")
         self.assertNotIn("continue-on-error", t)
 
@@ -93,6 +97,10 @@ class Aggregator(unittest.TestCase):
         self.assertIn("NEEDS_RESULT: ${{ needs.chord-chip-browser-gate.result }}", t)
         self.assertNotIn("continue-on-error", t)
         self.assertEqual(len([l for l in AGG if re.match(r"^      - ", l)]), 1)
+        # PR #1060 R1 sonnet B2: the verdict step itself must never carry an if:
+        verdict = [l.strip() for l in step(AGG, "Every chord chip shard succeeded")]
+        self.assertEqual([l for l in verdict if l.startswith("if:")], [])
+        self.assertNotIn("continue-on-error", "\n".join(verdict))
 
     def test_verdict_green_only_on_success(self):
         body = run_body(step(AGG, "Every chord chip shard succeeded"))

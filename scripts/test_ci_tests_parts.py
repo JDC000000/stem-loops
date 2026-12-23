@@ -98,6 +98,10 @@ class Legs(unittest.TestCase):
     def test_matrix_is_the_three_parts_and_never_fails_fast(self):
         self.assertRegex(self.text, r"\n    strategy:\n      fail-fast: false\n      matrix:\n        part: \[pytest, web-unit, node\]\n")
         self.assertEqual(len(re.findall(r"(?m)^\s+part:", self.text)), 1)
+        # PR #1060 R1 sonnet B1: an exclude/include under the matrix could drop a leg while needs.test.result stays success
+        self.assertNotRegex(self.text, r"(?m)^\s+(exclude|include):")
+        block = re.search(r"\n    strategy:\n((?:      .*\n|        .*\n)+)", self.text).group(1)
+        self.assertEqual(block, "      fail-fast: false\n      matrix:\n        part: [pytest, web-unit, node]\n")
 
     def test_no_continue_on_error_and_timeouts_kept(self):
         for job in (LEGS, AGG):
@@ -109,7 +113,8 @@ class Legs(unittest.TestCase):
         self.assertIn("\n    services:\n      postgres:\n", self.text)
         self.assertIn("\n    env:\n      DATABASE_URL: postgresql://stemloops:stemloops@localhost:5432/stemloops\n", self.text)
         mig = "\n".join(step(LEGS, "Apply migrations (001-007)"))
-        self.assertIn("run: cd apps/worker && PYTHONPATH=src python -m worker.migrate", mig)
+        # R1 fable N3: compare the whole stripped line, so "... worker.migrate || true" is caught
+        self.assertIn("run: cd apps/worker && PYTHONPATH=src python -m worker.migrate", [l.strip() for l in step(LEGS, "Apply migrations (001-007)")])
         self.assertNotIn("if:", mig)
         deps = "\n".join(step(LEGS, "Install Python deps"))
         self.assertNotIn("if:", deps)
@@ -154,6 +159,10 @@ class Verdicts(unittest.TestCase):
         self.assertRegex(t, r"(?m)^    if: always\(\)$")
         self.assertIn("NEEDS_RESULT: ${{ needs.test.result }}", t)
         self.assertEqual(len([l for l in AGG if re.match(r"^      - ", l)]), 1)
+        # PR #1060 R1 sonnet B2: the verdict step itself must never carry an if: (if: false would leave the job green)
+        verdict = [l.strip() for l in step(AGG, "Every test part succeeded")]
+        self.assertEqual([l for l in verdict if l.startswith("if:")], [])
+        self.assertNotIn("continue-on-error", "\n".join(verdict))
 
     def test_aggregator_green_only_on_success(self):
         self.assertEqual(bash(self.AGGREGATE, {"NEEDS_RESULT": "success"})[0], 0)

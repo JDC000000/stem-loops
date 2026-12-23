@@ -31,6 +31,7 @@ const skip = URL_ ? false : 'DATABASE_URL not set (runs in CI "Tests")';
 
 let client;
 let lc;
+let cutover; // lib/retention.ts FREE_7D_CUTOVER (pinned equal to the SQL literal by retention.test.mjs)
 
 before(async () => {
   if (skip) return;
@@ -51,6 +52,7 @@ before(async () => {
     .replace(/from ['"]\.\/templates\/song-ready['"]/g, `from '${tpl('renderSongReady')}'`)
     .replace(/from ['"]\.\/templates\/welcome-free['"]/g, `from '${tpl('renderWelcomeFree')}'`);
   lc = await import(dataUrl(js));
+  ({ FREE_7D_CUTOVER: cutover } = await import(dataUrl(toJs('src/lib/retention.ts'))));
 });
 
 after(async () => {
@@ -85,7 +87,7 @@ async function user({ email, createdAgo = '1 hour', deleted = false, paid = null
 }
 
 /** A job; `doneAgo` writes the uploading/completed event that marks when it finished. */
-async function job(owner, { createdAgo = '10 minutes', status = 'done', demo = false, doneAgo = '5 minutes', updatedAgo = '5 minutes' } = {}) {
+async function job(owner, { createdAgo = '10 minutes', status = 'done', demo = false, doneAgo = '5 minutes', updatedAgo = '5 minutes', claimed = false } = {}) {
   const id = randomUUID();
   await client.query(
     `INSERT INTO jobs (id, youtube_url, loop_length_bars, client_ip_hash, status, user_id, is_demo,
@@ -94,6 +96,9 @@ async function job(owner, { createdAgo = '10 minutes', status = 'done', demo = f
              now() - $5::interval, now() - $6::interval, now() - $5::interval + interval '24 hours')`,
     [id, status, owner, demo, createdAgo, updatedAgo],
   );
+  // A song started without an account and claimed later (claim-jobs adds 1 µs): keeps its 24 h
+  // on both sides of the FREE_7D_CUTOVER (lib/retention.ts).
+  if (claimed) await client.query(`UPDATE jobs SET expires_at = expires_at + interval '1 microsecond' WHERE id = $1`, [id]);
   if (doneAgo) {
     await client.query(
       `INSERT INTO job_events (job_id, stage, phase, pct, created_at)
@@ -113,19 +118,30 @@ test('ready: an ordinary Free song that just finished is due, with its email and
   const rows = await due(j);
   assert.equal(rows.length, 1);
   assert.match(rows[0].email, /^test-lifecycle-/);
-  const exp = (await client.query(`SELECT expires_at FROM jobs WHERE id = $1`, [j])).rows[0].expires_at;
-  assert.equal(new Date(rows[0].retained_until).getTime(), new Date(exp).getTime());
+  // Date-proof: 24 h before FREE_7D_CUTOVER, 7 days from it (an account-started Free song).
+  const r = (await client.query(`SELECT created_at + interval '168 hours' AS w7, expires_at AS w24, created_at >= $2::timestamptz AS after FROM jobs WHERE id = $1`, [j, cutover])).rows[0];
+  assert.equal(new Date(rows[0].retained_until).getTime(), new Date(r.after ? r.w7 : r.w24).getTime());
+});
+
+test('ready: due for a claimed 24 h song and for an account-started song, before and after the 7-day cutover', { skip }, async () => {
+  const u = await user();
+  const claimed = await job(u);
+  await client.query(`UPDATE jobs SET expires_at = expires_at + interval '1 microsecond' WHERE id = $1`, [claimed]);
+  assert.equal((await due(claimed)).length, 1, 'claimed song');
+  assert.equal((await due(await job(u))).length, 1, 'account-started song');
 });
 
 test('ready: never for a demo song, an unfinished song, an anonymous song', { skip }, async () => {
   const u = await user();
   assert.equal((await due(await job(u, { demo: true }))).length, 0, 'demo');
-  // Defence in depth: the demo guard holds on its own, even where retention would not catch it.
-  const sqlNoRetention = lc.SONG_READY_DUE_SQL.replace(/AND \(CASE WHEN jobs\.is_demo[\s\S]*?= jobs\.expires_at/, 'AND true');
-  assert.notEqual(sqlNoRetention, lc.SONG_READY_DUE_SQL, 'sanity: the retention clause was found');
+  // The demo guard is load-bearing: nothing else in the rule stops a demo song (kept to 2099,
+  // owned by a Free user), so without the guard the same row is due.
+  const sqlNoDemoGuard = lc.SONG_READY_DUE_SQL.replace('AND jobs.is_demo IS NOT TRUE', 'AND true');
+  assert.notEqual(sqlNoDemoGuard, lc.SONG_READY_DUE_SQL, 'sanity: the demo guard was found');
   const d = await job(u, { demo: true });
-  const rows = (await client.query(sqlNoRetention, [d, lc.READY_SEND_WINDOW_MIN, lc.READY_EMAILS_PER_USER_PER_DAY, lc.READY_MIN_LIFE_LEFT_MIN])).rows;
-  assert.equal(rows.length, 0, 'demo, retention clause removed');
+  const rows = (await client.query(sqlNoDemoGuard, [d, lc.READY_SEND_WINDOW_MIN, lc.READY_EMAILS_PER_USER_PER_DAY, lc.READY_MIN_LIFE_LEFT_MIN])).rows;
+  assert.equal(rows.length, 1, 'demo, guard removed');
+  assert.equal((await due(d)).length, 0, 'demo, guard in place');
   assert.equal((await due(await job(u, { status: 'separating', doneAgo: null }))).length, 0, 'not done');
   assert.equal((await due(await job(u, { status: 'failed', doneAgo: null }))).length, 0, 'failed');
   assert.equal((await due(await job(null))).length, 0, 'anonymous');
@@ -137,8 +153,15 @@ test('ready: never for a deleted account or a placeholder address', { skip }, as
   assert.equal((await due(await job(ph))).length, 0, 'noemail.local');
 });
 
-test('ready: never for a Pro song (its retention is not the Free 24 h the email promises)', { skip }, async () => {
+test('ready: never for a song whose owner has a live paid plan (the email is for Free songs)', { skip }, async () => {
   assert.equal((await due(await job(await user({ paid: 'active' })))).length, 0);
+  for (const plan of ['pro', 'studio']) {
+    for (const status of ['active', 'trialing', 'past_due']) {
+      const p = await user({ paid: status });
+      await client.query('UPDATE subscriptions SET plan_code = $2 WHERE user_id = $1', [p, plan]);
+      assert.equal((await due(await job(p))).length, 0, `${plan} ${status}`);
+    }
+  }
   // A canceled plan long gone does not extend: still a Free song.
   const c = await user({ paid: 'incomplete' });
   assert.equal((await due(await job(c))).length, 1);
@@ -147,7 +170,8 @@ test('ready: never for a Pro song (its retention is not the Free 24 h the email 
 test('ready: only inside the send window after finishing, and only with an hour of life left', { skip }, async () => {
   const u = await user();
   assert.equal((await due(await job(u, { doneAgo: `${lc.READY_SEND_WINDOW_MIN + 1} minutes`, createdAgo: '2 hours' }))).length, 0, 'finished too long ago');
-  assert.equal((await due(await job(u, { createdAgo: '23 hours 30 minutes' }))).length, 0, 'about to be deleted');
+  // A claimed song is a 24 h song on both sides of the cutover: 30 minutes of life left.
+  assert.equal((await due(await job(u, { createdAgo: '23 hours 30 minutes', claimed: true }))).length, 0, 'about to be deleted');
   // No event (an old row): falls back to updated_at.
   assert.equal((await due(await job(u, { doneAgo: null, updatedAgo: '2 minutes' }))).length, 1, 'updated_at fallback, recent');
   assert.equal((await due(await job(u, { doneAgo: null, updatedAgo: '3 hours', createdAgo: '4 hours' }))).length, 0, 'updated_at fallback, old');
@@ -197,4 +221,29 @@ test('welcome: a failed send releases the claim; a later send succeeds once', { 
   assert.equal(await lc.sendFreeWelcomeIfDue(u), false);
   assert.equal(globalThis.__lcSent.length, 2);
   assert.equal(globalThis.__lcSent[1].idempotencyKey, `welcome-free:${u}`);
+});
+
+test('welcome: every live paid status and both paid plans block the Free welcome', { skip }, async () => {
+  // A savepoint, not BEGIN: the whole file already runs in one rolled-back transaction.
+  await client.query('SAVEPOINT t');
+  try {
+    const claim = async (id) => (await client.query(lc.WELCOME_FREE_CLAIM_SQL, [id, lc.WELCOME_FREE_MAX_AGE_DAYS])).rows;
+    for (const plan of ['pro', 'studio']) {
+      for (const status of ['active', 'trialing', 'past_due']) {
+        const u = await user({ paid: status });
+        await client.query('UPDATE subscriptions SET plan_code = $2 WHERE user_id = $1', [u, plan]);
+        assert.equal((await claim(u)).length, 0, `${plan} ${status}`);
+      }
+    }
+  } finally { await client.query('ROLLBACK TO SAVEPOINT t'); }
+});
+
+test('ready: demo songs do not use up the daily cap', { skip }, async () => {
+  // A savepoint, not BEGIN: the whole file already runs in one rolled-back transaction.
+  await client.query('SAVEPOINT t');
+  try {
+    const u = await user();
+    for (const ago of ['50 minutes', '45 minutes', '40 minutes']) await job(u, { createdAgo: ago, demo: true });
+    assert.equal((await due(await job(u, { createdAgo: '10 minutes' }))).length, 1);
+  } finally { await client.query('ROLLBACK TO SAVEPOINT t'); }
 });

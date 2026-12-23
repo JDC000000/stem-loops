@@ -8,6 +8,8 @@
 // `initial` comes from the server (lib/emails/lifecycle-optout.ts readLifecycleEmailsSetting);
 // 'unavailable' (migration 052 not applied, or the read failed) shows a disabled switch and a
 // plain note, so the page never claims a state it does not know.
+// `live` is LIFECYCLE_EMAILS_LIVE (lib/emails/lifecycle.ts), passed by the Account page: while it
+// is false a note says these emails are not being sent yet, so no one waits for one.
 //
 // PHONE: the switch is >= 44x44 (--h-control) and the row wraps.
 import { useState, type CSSProperties } from 'react';
@@ -25,7 +27,7 @@ const switchButton: CSSProperties = {
 };
 const muted: CSSProperties = { color: 'var(--text-muted)', fontSize: 14, margin: '8px 0 0' };
 
-export default function LifecycleEmailsToggle({ initial }: { initial: LifecycleEmailsInitial }) {
+export default function LifecycleEmailsToggle({ initial, live = false }: { initial: LifecycleEmailsInitial; live?: boolean }) {
   const [on, setOn] = useState<boolean | null>(initial === 'unavailable' ? null : initial === 'on');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -79,6 +81,7 @@ export default function LifecycleEmailsToggle({ initial }: { initial: LifecycleE
         An email when a song you added is ready, and a welcome when you join. Receipts and billing
         emails are always sent.
       </p>
+      {!live && <p style={muted}>These emails are not being sent yet. Your choice is saved for when they start.</p>}
       {on === null && <p style={muted}>This setting is not available yet. Try again later.</p>}
       {error && (
         <p role="alert" style={{ ...muted, color: 'var(--status-failed, #f66)' }}>

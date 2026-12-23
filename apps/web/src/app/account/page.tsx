@@ -9,6 +9,7 @@ import UsageLine from '@/components/UsageLine';
 import { hasPortalSubscription, showManageSubscription } from '@/lib/billing/portal-eligibility';
 import LifecycleEmailsToggle from '@/components/LifecycleEmailsToggle';
 import { LIFECYCLE_EMAILS_SECTION_ID, readLifecycleEmailsSetting } from '@/lib/emails/lifecycle-optout';
+import { LIFECYCLE_EMAILS_LIVE } from '@/lib/emails/lifecycle';
 
 export const metadata: Metadata = { title: 'Account', robots: { index: false, follow: false } };
 export const dynamic = 'force-dynamic';
@@ -106,7 +107,7 @@ export default async function AccountPage() {
           components/LifecycleEmailsToggle.tsx, lib/emails/lifecycle-optout.ts. */}
       <section id={LIFECYCLE_EMAILS_SECTION_ID} style={section} aria-label="Emails">
         <h2 style={h2}>Emails</h2>
-        <LifecycleEmailsToggle initial={emailsSetting} />
+        <LifecycleEmailsToggle initial={emailsSetting} live={LIFECYCLE_EMAILS_LIVE} />
       </section>
 
       {/* Beta QA S4/S5: Send feedback (mailto) and Sign out. components/AccountActions.tsx. */}

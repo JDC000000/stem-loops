@@ -37,7 +37,7 @@ const welcomeFreeUrl = dataUrl(wire(toJs(read('src/lib/emails/templates/welcome-
 
 const { renderSongReady, keptUntilProse, SONG_READY_TITLE_MAX } = await import(songReadyUrl);
 const { renderWelcomeFree } = await import(welcomeFreeUrl);
-const { RETENTION_HOURS } = await import(retentionUrl);
+const { FREE_RETENTION_HOURS } = await import(retentionUrl);
 const { MAX_TRACK_SEC } = await import(playTypesUrl);
 
 // ── stubs for lifecycle.ts ──────────────────────────────────────────────
@@ -85,11 +85,14 @@ beforeEach(() => {
 
 // ── templates ───────────────────────────────────────────────────────────
 
-test('song-ready: subject, lead, retention from RETENTION_HOURS, the deadline and the job link', () => {
+test('song-ready: subject, lead, the song\'s own deadline and the job link', () => {
   const e = renderSongReady({ job_id: JOB, title: 'Hey Jude', retained_until: UNTIL });
   assert.equal(e.subject, 'Your song is ready');
   assert.match(e.text, /“Hey Jude” is ready to play\./);
-  assert.match(e.text, new RegExp(`Free songs are kept for ${RETENTION_HOURS}\\u00a0hours, so this one is kept until 15:04\\u00a0UTC on 23 December 2026\\. After that it is deleted\\.`));
+  assert.match(e.text, /\nThis song is kept until 15:04\u00a0UTC on 23 December 2026\. After that it is deleted\.\n/);
+  assert.match(e.html, /This song is kept until 15:04\u00a0UTC on 23 December 2026\./);
+  // No retention window is stated: the deadline (JOB_RETAINED_UNTIL_SQL) is the only fact.
+  assert.doesNotMatch(e.text + e.html, /Free songs are kept|hours|days/);
   assert.match(e.text, new RegExp(`Play your song: https://stem-loops\\.com/jobs/${JOB}`));
   assert.match(e.html, new RegExp(`href="https://stem-loops\\.com/jobs/${JOB}"`));
   assert.match(e.text, /You got this email because you have a stem-loops account\./);
@@ -97,10 +100,10 @@ test('song-ready: subject, lead, retention from RETENTION_HOURS, the deadline an
   assert.doesNotMatch(e.text + e.html, /pricing|upgrade|subscribe|Pro|Studio/i);
 });
 
-test('song-ready: the retention copy follows the constant, not a literal 24', () => {
-  const src = read('src/lib/emails/templates/song-ready.ts');
-  assert.doesNotMatch(src.replace(/\/\/.*$/gm, ''), /\b24\b/, 'a literal 24 in song-ready.ts');
-  assert.match(src, /import \{ RETENTION_HOURS \} from '@\/lib\/retention'/);
+test('song-ready: no typed retention window (24 h or 7 days) in the template', () => {
+  const src = read('src/lib/emails/templates/song-ready.ts').replace(/\/\/.*$/gm, '');
+  assert.doesNotMatch(src, /\b(24|7|168)\b/, 'a typed retention number in song-ready.ts');
+  assert.doesNotMatch(src, /RETENTION_HOURS/);
 });
 
 test('song-ready: a NULL or blank title falls back to "Your song"; a hostile title is escaped and cut', () => {
@@ -121,7 +124,8 @@ test('song-ready: a NULL or blank title falls back to "Your song"; a hostile tit
 test('song-ready: an unreadable deadline drops the time, never prints "Invalid Date"', () => {
   assert.equal(keptUntilProse('nope'), '');
   const e = renderSongReady({ job_id: JOB, retained_until: 'nope' });
-  assert.match(e.text, new RegExp(`Free songs are kept for ${RETENTION_HOURS}\\u00a0hours\\. After that they are deleted\\.`));
+  assert.doesNotMatch(e.text + e.html, /kept until|Free songs are kept/, 'no deadline sentence without a deadline');
+  assert.doesNotMatch(e.html, /<p[^>]*>\s*<\/p>/, 'an empty paragraph');
   assert.doesNotMatch(e.text + e.html, /Invalid|NaN/);
 });
 
@@ -132,14 +136,17 @@ test('welcome-free: quota from the plans row, length cap and retention from thei
   const min = Math.floor(MAX_TRACK_SEC / 60);
   assert.match(
     e.text,
-    new RegExp(`The Free plan covers 5 songs a month\\. Songs longer than ${min}\\u00a0minutes use the first ${min}\\u00a0minutes\\. Free songs are kept for ${RETENTION_HOURS}\\u00a0hours\\.`),
+    new RegExp(`The Free plan covers 5 songs a month\\. Songs longer than ${min}\\u00a0minutes use the first ${min}\\u00a0minutes\\. Free songs are kept for ${FREE_RETENTION_HOURS / 24}\\u00a0days\\.`),
   );
   assert.match(e.text, /Add a song: https:\/\/stem-loops\.com\//);
   assert.doesNotMatch(e.text + e.html, /pricing|upgrade|subscribe|Pro\b|Studio/i);
   const noQuota = renderWelcomeFree({ free_quota: null });
   assert.doesNotMatch(noQuota.text, /songs a month/);
-  const src = read('src/lib/emails/templates/welcome-free.ts').replace(/\/\/.*$/gm, '');
-  assert.doesNotMatch(src, /\b(24|5|300)\b/, 'a typed number in welcome-free.ts');
+  assert.equal(FREE_RETENTION_HOURS / 24, 7, 'the welcome says 7 days');
+  // The one allowed typed number: hours per day in FREE_RETENTION_HOURS / 24.
+  const src = read('src/lib/emails/templates/welcome-free.ts').replace(/\/\/.*$/gm, '').replace('FREE_RETENTION_HOURS / 24', 'FREE_RETENTION_HOURS');
+  assert.doesNotMatch(src, /\b(24|5|7|168|300)\b/, 'a typed number in welcome-free.ts');
+  assert.match(src, /import \{ FREE_RETENTION_HOURS \} from '@\/lib\/retention'/);
 });
 
 // ── lifecycle.ts ────────────────────────────────────────────────────────

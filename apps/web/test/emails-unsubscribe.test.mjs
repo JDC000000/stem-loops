@@ -249,7 +249,7 @@ test('LIFECYCLE_EMAILS_LIVE is still false', () => {
 
 // ── 4. The toggle and its mount ─────────────────────────────────────────
 
-async function withToggle(initial, respond, body) {
+async function withToggle(initial, respond, body, props = {}) {
   const [url] = compile(['components/LifecycleEmailsToggle.tsx']);
   const { default: Toggle } = await import(`${url}?${Math.random()}`);
   const fetches = [];
@@ -260,7 +260,7 @@ async function withToggle(initial, respond, body) {
       return respond(JSON.parse(init.body));
     };
     try {
-      await dom.mount(React.createElement(Toggle, { initial }));
+      await dom.mount(React.createElement(Toggle, { initial, ...props }));
       const sw = () => dom.find('[role="switch"]');
       const state = () => dom.find('[data-testid="lifecycle-emails-state"]').textContent;
       const alert = () => dom.find('[role="alert"]')?.textContent ?? null;
@@ -268,7 +268,8 @@ async function withToggle(initial, respond, body) {
         await dom.act(async () => sw().click());
         await dom.act(() => new Promise((r) => setTimeout(r, 0)));
       };
-      await body({ sw, state, alert, click });
+      const root = () => dom.find('[data-testid="lifecycle-emails"]');
+      await body({ sw, state, alert, click, root });
     } finally {
       globalThis.fetch = realFetch;
     }
@@ -317,10 +318,45 @@ test('toggle: unavailable shows a disabled switch and sends nothing', async () =
   assert.equal(fetches.length, 0);
 });
 
+test('toggle: the switch is disabled while saving and a second tap sends nothing', async () => {
+  let release;
+  const gate = new Promise((r) => (release = r));
+  const fetches = await withToggle('on', async () => { await gate; return ok(false); }, async ({ sw, state, click }) => {
+    await click();
+    assert.equal(sw().disabled, true);
+    await click();
+    release(); await new Promise((r) => setTimeout(r, 20));
+    assert.equal(state(), 'Off'); assert.equal(sw().disabled, false);
+  });
+  assert.equal(fetches.length, 1);
+});
+
+test('toggle: shows the state the server stored, not the one it asked for', async () => {
+  // A tap from On asks for {on:false}; the server answers on:true -> the switch stays On.
+  const fetches = await withToggle('on', () => ok(true), async ({ state, click }) => {
+    await click();
+    assert.equal(state(), 'On');
+  });
+  assert.deepEqual(fetches.map((f) => f.body), [{ on: false }]);
+});
+
+test('toggle: while the emails are not live it says they are not being sent yet', async () => {
+  const NOTE = 'These emails are not being sent yet. Your choice is saved for when they start.';
+  for (const [props, shown] of [[{}, true], [{ live: false }, true], [{ live: true }, false]]) {
+    for (const initial of ['on', 'off', 'unavailable']) {
+      await withToggle(initial, () => ok(true), async ({ root }) => {
+        const text = root().textContent;
+        assert.equal(text.includes(NOTE), shown, `${JSON.stringify(props)} ${initial}`);
+      }, props);
+    }
+  }
+});
+
 test('Account page mounts the toggle under id="emails" with the server-read setting', () => {
   const page = read('src/app/account/page.tsx');
   assert.match(page, /<section id=\{LIFECYCLE_EMAILS_SECTION_ID\}[^>]*aria-label="Emails">/);
-  assert.match(page, /<LifecycleEmailsToggle initial=\{emailsSetting\} \/>/);
+  assert.match(page, /<LifecycleEmailsToggle initial=\{emailsSetting\} live=\{LIFECYCLE_EMAILS_LIVE\} \/>/);
+  assert.match(page, /import \{ LIFECYCLE_EMAILS_LIVE \} from '@\/lib\/emails\/lifecycle';/);
   assert.match(page, /readLifecycleEmailsSetting\(user\.user_id\)/);
   // Signed-in only: the page still redirects signed-out visitors before reading anything.
   assert.ok(page.indexOf("redirect('/login?return_to=/account')") < page.indexOf('readLifecycleEmailsSetting(user.user_id)'));

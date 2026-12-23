@@ -1,4 +1,19 @@
 // Lifecycle emails for Free accounts (s29b): "your song is ready" and the Free welcome.
+// BEFORE LIVE FLIPS (R1 reviews of #1062; none of these block while LIFECYCLE_EMAILS_LIVE is false):
+//   G1 users.welcomed_at is shared with the subscriber welcome (dispatch.ts shouldSendWelcome):
+//      a user sent the Free welcome who later subscribes gets no subscriber welcome. Decide, or
+//      use a separate marker.
+//   G2 CASL postal sender line in both emails; one-click List-Unsubscribe header (its own
+//      signing secret).
+//   G3 Load while live: every owner poll of GET /api/jobs/[id] runs the welcome claim UPDATE and,
+//      on done jobs, the due SELECT; gate on a cheap read or once per job. No backoff on a
+//      permanent Resend error (the welcome claim is released and retried on every poll).
+//   G4 The trigger fires only while the owner polls: a scheduled sweep (cron + CRON_SECRET) is
+//      needed to reach the user who left. Signed-out stop link drops #emails after sign-in.
+//   G5 A done job re-run that writes a second uploading/completed event more than 24 h after the
+//      first would outlive the Resend key and send again (no such path today). The cap counts
+//      existing job rows; hard-deleted rows can let it be exceeded.
+//
 //
 // DORMANT: LIFECYCLE_EMAILS_LIVE is false, and stays false until Jon turns it on (3 paying
 // users). The way to stop them now exists (29B, migration 052): every lifecycle email links to
@@ -28,8 +43,10 @@
 //     - status 'done', not a demo song (jobs.is_demo), owned (user_id NOT NULL);
 //     - owner not deleted (users.deleted_at IS NULL), real address (not @noemail.local);
 //     - owner has not turned these emails off (users.lifecycle_emails_off_at IS NULL, 052);
-//     - a FREE song: JOB_RETAINED_UNTIL_SQL equals expires_at (no paid extension), so the
-//       "kept for RETENTION_HOURS hours" line is true; and at least an hour of life left;
+//     - a FREE song: owner has no live paid plan (NO_LIVE_PAID_PLAN_SQL, the same clause the
+//       welcome uses); at least an hour of life left. The email states the song's REAL deadline,
+//       JOB_RETAINED_UNTIL_SQL (24 h, or 7 days for a signed-in Free song started on or after
+//       FREE_7D_CUTOVER, lib/retention.ts), never a typed window;
 //     - finished within READY_SEND_WINDOW_MIN (the uploading/completed event, else updated_at);
 //     - at most READY_EMAILS_PER_USER_PER_DAY in any rolling 24 h (see the constant).
 //   At most one per song, with no table: the Resend Idempotency-Key `song-ready:<job_id>`.
@@ -72,6 +89,13 @@ export const READY_MIN_LIFE_LEFT_MIN = 60;
 export const WELCOME_FREE_MAX_AGE_DAYS = 7;
 
 /**
+ * True when the owner has NO live paid plan (pro/studio, active/trialing/past_due). `userCol` is
+ * the SQL column holding the user id. One clause for both emails, so "Free" cannot drift.
+ */
+const noLivePaidPlanSql = (userCol: string): string =>
+  `NOT EXISTS (SELECT 1 FROM subscriptions s WHERE s.user_id = ${userCol} AND s.plan_code IN ('pro','studio') AND s.status IN ('active','trialing','past_due'))`;
+
+/**
  * $1 job id, $2 window minutes, $3 per-day cap, $4 minimum minutes of life left.
  * One row when a ready email is due for the job, none otherwise. `jobs` stays unaliased:
  * JOB_RETAINED_UNTIL_SQL reads `jobs.*`.
@@ -87,7 +111,7 @@ SELECT jobs.id, jobs.title, u.email, ${JOB_RETAINED_UNTIL_SQL} AS retained_until
    AND u.lifecycle_emails_off_at IS NULL
    AND u.email IS NOT NULL
    AND u.email::text NOT ILIKE '%@noemail.local'
-   AND ${JOB_RETAINED_UNTIL_SQL} = jobs.expires_at
+   AND ${noLivePaidPlanSql('jobs.user_id')}
    AND ${JOB_RETAINED_UNTIL_SQL} > now() + make_interval(mins => $4::int)
    AND COALESCE(
          (SELECT max(e.created_at) FROM job_events e
@@ -113,11 +137,7 @@ UPDATE users SET welcomed_at = now()
    AND email IS NOT NULL
    AND email::text NOT ILIKE '%@noemail.local'
    AND created_at > now() - make_interval(days => $2::int)
-   AND NOT EXISTS (
-         SELECT 1 FROM subscriptions s
-          WHERE s.user_id = users.id
-            AND s.plan_code IN ('pro','studio')
-            AND s.status IN ('active','trialing','past_due'))
+   AND ${noLivePaidPlanSql('users.id')}
 RETURNING email, welcomed_at::text AS claimed_at`;
 
 /** Postgres undefined_column (same value as lifecycle-optout.ts; kept local so this module's

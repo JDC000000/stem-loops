@@ -3,12 +3,13 @@
 //
 // Factual only: no pricing link, no prompt to buy (D3, emails v1.2 §2.8). Every number is read
 // from its source: the monthly quota from plans.monthly_job_quota (passed in by lifecycle.ts),
-// the retention from RETENTION_HOURS (lib/retention.ts), the length cap from MAX_TRACK_SEC
-// (lib/play/types.ts).
+// the retention from FREE_RETENTION_HOURS (lib/retention.ts; every recipient is signed in, so
+// their songs get the signed-in Free 7 days), the length cap from MAX_TRACK_SEC
+// (lib/play/types.ts). The only typed number is 24, hours per day (hours -> days).
 
 import { chordsLineShown } from '@/lib/chords-claim';
 import { MAX_TRACK_SEC } from '@/lib/play/types';
-import { RETENTION_HOURS } from '@/lib/retention';
+import { FREE_RETENTION_HOURS } from '@/lib/retention';
 import { footerFor, h1, lifecycleStopUrl, p, plainText, shell, siteBaseOf, type RenderedEmail } from './shared';
 
 export interface WelcomeFreeVars {
@@ -36,7 +37,7 @@ export function renderWelcomeFree(vars: WelcomeFreeVars = {}): RenderedEmail {
       : '';
   const limits =
     `${quota}Songs longer than ${minutes}${NB}minutes use the first ${minutes}${NB}minutes. ` +
-    `Free songs are kept for ${RETENTION_HOURS}${NB}hours.`;
+    `Free songs are kept for ${FREE_RETENTION_HOURS / 24}${NB}days.`;
   const cta = { label: 'Add a song', url: `${base}/` };
   const footer = footerFor('service');
   const stopUrl = lifecycleStopUrl(base);

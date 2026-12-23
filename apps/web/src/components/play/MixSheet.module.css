@@ -63,9 +63,11 @@
   outline-offset: 2px;
 }
 
-/* One Reset (the old "Full song"), pinned under the header. */
+/* One Reset (the old "Full song"), pinned under the header, and what the first Play does. */
 .tools {
   display: flex;
+  align-items: center;
+  gap: 10px;
   flex-shrink: 0;
   padding: 4px 0;
 }
@@ -79,6 +81,13 @@
   font: inherit;
   font-size: 15px;
   cursor: pointer;
+}
+.says {
+  margin-left: auto;
+  min-width: 0;
+  font-size: 15px;
+  text-align: right;
+  color: var(--text-secondary);
 }
 .reset[aria-disabled='true'] {
   color: var(--text-disabled);
@@ -108,3 +117,9 @@
   white-space: nowrap;
   border: 0;
 }
+
+/* Text drawn larger than asked (lib/play/text-scale.ts sets data-large-text and --text-scale): boxes
+   grow with their words instead of cutting them, and what no longer fits one screen scrolls. */
+:global([data-large-text]) .head { flex-wrap: wrap; }
+/* The next chord is on the stage above the sheet, whole. */
+:global([data-large-text]) .next[aria-hidden] { display: none; }

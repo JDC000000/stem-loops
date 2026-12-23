@@ -1,0 +1,143 @@
+// Set sharing step 2, the bandmate's side (29C design v0.1, frames S3, S4, S5): what the join
+// panel, the "What do you play?" question and the song chips say, and the pure decisions behind
+// them. CLIENT-SAFE and import-light: the routes and their types are 30B's (lib/set-share-join.ts).
+//
+// Deliberately absent: any line about shared songs and free songs (Jon has not decided that).
+import type { SetListItem } from '@/lib/set-lists';
+import { partLabel, type Part } from '@/lib/play/presets';
+
+// ── S1 / S2: the shared pages ─────────────────────────────────────────────────
+// True for everyone who opens the link, the owner included (who is looking only changes the bottom of the page).
+export const SHARED_KICKER = 'A shared set';
+export const songCount = (n: number): string => `${n} ${n === 1 ? 'song' : 'songs'}`;
+
+// ── S3: get this set in your account ──────────────────────────────────────────
+export const JOIN_CTA = 'Play along with this set';
+/** Above the button, before any tap: what they get and, signed out, that the account is free. */
+export const JOIN_LEAD = 'Get these songs in a free account, in the same order, with the chords we have for them.';
+export const JOIN_LEAD_SIGNED_IN = 'Get these songs in your account, in the same order, with the chords we have for them.';
+/** Instead of the join: the owner's link to their own set, and an earlier joiner's own copy. */
+export const OPEN_OWN_SET = 'Open your set';
+export const HAVE_COPY = 'You already have your own copy of this set.';
+export const OPEN_COPY = 'Open your copy';
+/** SHARE_MEMBER_LIMIT people joined: said before any tap, instead of the join button. */
+export const SET_FULL = 'This set is full, so no one else can join. You can still read its chords here.';
+/** Signed out on a full set: someone who joined before still gets to their copy. */
+export const FULL_SIGNIN = 'Already joined? Sign in';
+export const JOIN_TITLE = 'Get this set in your account';
+/** Under the title. True of the join route: the copy keeps the order and every chart. */
+export const JOIN_TEXT = 'A free account. The same songs in the same order, with the chords we have for them.';
+export const JOIN_SIGNUP = 'Create a free account';
+export const JOIN_SIGNIN = 'I have an account';
+/** Under the buttons: Option A, audio made only when they choose Play along on a song. */
+export const JOIN_AUDIO_NOTE = 'A song’s audio is made when you choose Play along on it, in a few minutes. A song you don’t already have uses one of your songs.';
+export const JOINING = 'Adding this set to your account…';
+
+/** Where a signed-out visitor comes back to: the same shared page, which then joins by itself
+ * (JoinSet takes ?join off the address first, so a passed-on copy of it does nothing more). */
+export const joinReturnTo = (token: string): string => `/s/${token}?join=1`;
+export const signupWithJoin = (token: string): string => `/signup?return_to=${encodeURIComponent(joinReturnTo(token))}`;
+export const signinWithJoin = (token: string): string => `/login?return_to=${encodeURIComponent(joinReturnTo(token))}`;
+
+
+// ── S4: what do you play, once for the set ────────────────────────────────────
+export const PART_TITLE = 'What do you play?';
+export const partText = (setName: string): string => `Songs in ${setName} will open with your part taken out.`;
+export const PART_LATER = 'Decide later';
+
+// ── S5: the set in the bandmate's account ─────────────────────────────────────
+export const yourSetLine = (part: Part | null, count: number): string =>
+  part ? `You play ${partLabel(part).toLowerCase()} · ${songCount(count)}` : songCount(count);
+
+/** One song as the bandmate's set shows it. `eta_min` is optional until the route sends it. */
+export type SetSong = SetListItem & { eta_min?: number };
+
+export type SongStatusKind = 'ready' | 'getting-ready' | 'chords' | 'none';
+/** A copied song whose chart reads now (S5 chip, and the copy's edit view). */
+export const CHART_NOW_CHIP = 'Chords now';
+export type SongStatus = { kind: SongStatusKind; chip: string | null };
+
+/** What a song can do now. Pure: the chip text and whether a tap plays, waits or reads chords. */
+export function songStatus(song: SetSong): SongStatus {
+  if (song.state === 'ready' && song.job_id) return { kind: 'ready', chip: 'Ready' };
+  if (song.state === 'processing' && song.job_id) {
+    const m = song.eta_min;
+    return { kind: 'getting-ready', chip: typeof m === 'number' && m > 0 ? `Ready in ${Math.ceil(m)} min` : 'Getting ready' };
+  }
+  if (song.chart) return { kind: 'chords', chip: CHART_NOW_CHIP };
+  return { kind: 'none', chip: null };
+}
+
+/** The first song that is getting ready, for the progress line at the top (S5). */
+export const firstGettingReady = (songs: readonly SetSong[]): SetSong | null =>
+  songs.find((s) => songStatus(s).kind === 'getting-ready') ?? null;
+
+export const gettingReadyLine = (song: SetSong): string => {
+  const m = song.eta_min;
+  return typeof m === 'number' && m > 0 ? `${song.title} is getting ready. About ${Math.ceil(m)} min.` : `${song.title} is getting ready.`;
+};
+
+/** The one primary action, always the first song: 'Play' when it is ready, else 'Open'. */
+export function primaryAction(songs: readonly SetSong[]): { song: SetSong; label: string } | null {
+  const first = songs[0];
+  if (!first) return null;
+  const ready = songStatus(first).kind === 'ready';
+  return { song: first, label: `${ready ? 'Play' : 'Open'} ${first.title}` };
+}
+export const OPENING = 'Getting this song ready…';
+export const CHART_PLAY = 'Play along';
+export const CHART_BACK = '‹ Back to the set';
+/** Under "Play along" on a chords-only song: what the tap does, before it is done. */
+export const CHART_PLAY_NOTE = 'This makes the song’s audio in your account, in a few minutes. It uses one of your songs, unless you already have this one.';
+/** A song with no chart to show yet (kind "none"). */
+export const NO_CHART_YET = 'Its chords come with its audio.';
+export const EDIT_SET = 'Edit this set';
+/** A demo song in a copy with nothing to play: it has no link of its own to make audio from. */
+export const DEMO_GONE = 'This demo song isn’t available right now.';
+/** SharedChart's 404 on the member route: the song is no longer in this set. */
+export const CHART_GONE = 'This song isn’t in your set any more.';
+
+// ── the one-time join marker (S3) ─────────────────────────────────────────────
+/** ?join=1 joins only in the browser that tapped sign-up or sign-in for this set, within an hour. */
+export const JOIN_MARK_TTL_MS = 60 * 60 * 1000;
+const joinMarkKey = (token: string): string => `sl.share.join.${token}`;
+type KV = { getItem(k: string): string | null; setItem(k: string, v: string): void; removeItem(k: string): void };
+const stores = (): KV[] => {
+  const out: KV[] = [];
+  try {
+    if (globalThis.sessionStorage) out.push(globalThis.sessionStorage);
+  } catch {
+    /* blocked */
+  }
+  try {
+    if (globalThis.localStorage) out.push(globalThis.localStorage);
+  } catch {
+    /* blocked */
+  }
+  return out;
+};
+/** On the tap that leaves for sign-up or sign-in. Both stores: an email link can open a new tab. */
+export function markJoin(token: string, now = Date.now()): void {
+  for (const s of stores()) {
+    try {
+      s.setItem(joinMarkKey(token), String(now));
+    } catch {
+      /* full or blocked: they tap once more */
+    }
+  }
+}
+/** True once if this browser tapped for this token within the hour; the mark is spent either way. */
+export function takeJoinMark(token: string, now = Date.now()): boolean {
+  let ok = false;
+  for (const s of stores()) {
+    try {
+      const at = Number(s.getItem(joinMarkKey(token)));
+      if (at > 0 && now - at >= 0 && now - at < JOIN_MARK_TTL_MS) ok = true;
+      s.removeItem(joinMarkKey(token));
+    } catch {
+      /* treat as no mark */
+    }
+  }
+  return ok;
+}
+export const OPEN_FAILED = 'We could not open this song. Please try again.';

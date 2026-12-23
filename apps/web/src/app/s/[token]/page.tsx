@@ -1,0 +1,60 @@
+// /s/<token> — a shared set: its name and songs in order, each opening its chord chart.
+import { loadSharedSet } from '@/components/share/load-shared-set';
+import { ShareRateLimited, sharedViewer } from '@/components/share/ShareFooter';
+import { JoinSet } from '@/components/set-share/JoinSet';
+import styles from '@/components/setlists/SetLists.module.css';
+import shareStyles from '@/components/set-share/SetShare.module.css';
+import { SHARED_KICKER, songCount } from '@/components/set-share/set-share-ui';
+import { CHORDS_UNAVAILABLE, sharedSongPath } from '@/lib/set-share';
+
+export default async function SharedSetPage(props: {
+  params: Promise<{ token: string }>;
+  searchParams?: Promise<{ join?: string | string[] }>;
+}) {
+  const { token } = await props.params;
+  // ?join=1: back from sign-up or sign-in (29C S3), so the set is saved without a second tap.
+  const autoJoin = (await props.searchParams)?.join === '1';
+  const set = await loadSharedSet(token);
+  if (set === 'rate_limited') return <ShareRateLimited />;
+  return (
+    <main className={styles.page} data-testid="shared-set">
+      {/* 29C S1: who it is from stays out (the page never names the sharer); what it is, and how big. */}
+      <p className={shareStyles.kicker}>{SHARED_KICKER}</p>
+      <h1 className={styles.title}>{set.name}</h1>
+      {set.songs.length > 0 ? <p className={shareStyles.meta}>{songCount(set.songs.length)}</p> : null}
+      {set.songs.length === 0 ? (
+        <p className={styles.status}>No songs in this set yet.</p>
+      ) : (
+        <ol className={styles.list}>
+          {set.songs.map((song, i) => {
+            const body = (
+              <>
+                <span className={styles.pos} aria-hidden="true">
+                  {i + 1}
+                </span>
+                <span className={styles.rowText}>
+                  <span className={`${styles.rowTitle} ${song.available ? '' : styles.dim}`}>{song.title}</span>
+                  {song.available ? null : <span className={styles.rowMeta}>{CHORDS_UNAVAILABLE}</span>}
+                </span>
+              </>
+            );
+            return (
+              <li key={song.item_id} className={styles.row} data-testid="shared-song">
+                {song.available ? (
+                  <a className={styles.rowLink} href={sharedSongPath(token, song.item_id)}>
+                    {body}
+                  </a>
+                ) : (
+                  <span className={styles.rowLink}>{body}</span>
+                )}
+              </li>
+            );
+          })}
+        </ol>
+      )}
+      {set.songs.length > 0 ? (
+        <JoinSet token={token} setName={set.name} songCount={set.songs.length} {...await sharedViewer(token, set.full)} autoJoin={autoJoin} />
+      ) : null}
+    </main>
+  );
+}

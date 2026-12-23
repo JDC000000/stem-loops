@@ -49,6 +49,7 @@ import { createRequire } from 'node:module';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { nextCss } from './next-css.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
@@ -209,9 +210,8 @@ async function bundle() {
     ],
   });
   const js = res.outputFiles.find((f) => f.path.endsWith('.js'));
-  const css = res.outputFiles.find((f) => f.path.endsWith('.css'));
   assert.ok(js, 'esbuild produced no JS for PlayerView');
-  return { js: js.text, css: css?.text ?? '' };
+  return { js: js.text, css: nextCss(res) };
 }
 
 async function openPlayer(browser, built, width, positionSec, height = 900, { notice = true, touch = false, chordMode = 'simple', patch = null, chords = null } = {}) {

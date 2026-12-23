@@ -293,7 +293,8 @@
   gap: 6px;
 }
 .stepper .segment { padding: 0; }
-.segment:disabled { opacity: 0.4; cursor: default; }
+.segment:disabled,
+.segment[aria-disabled='true'] { opacity: 0.4; cursor: default; }
 .stepperValue {
   text-align: center;
   font-size: 15px;
@@ -320,7 +321,7 @@
    Play, the one primary action; the card's action is a light filled button. */
 .signUp {
   position: absolute;
-  z-index: 15;
+  z-index: 9; /* under every sheet (Sheet.module.css: 10) */
   top: calc(72px + env(safe-area-inset-top, 0px));
   left: 12px;
   right: 12px;
@@ -390,8 +391,12 @@
   /* The stage takes the remainder (basis 0). Its own minimum is its content's:
      the notice bar (when there is one) plus the chord area's floor below, so a
      notice never pushes the chords under the section strip — the screen scrolls
-     instead (WCAG 1.4.10, .root; review R2/R3 on #288). */
-  flex: 1 1 0;
+     instead (WCAG 1.4.10, .root; review R2/R3 on #288).
+     The basis stands on its own line, here and twice below: Next's CSS step turns
+     `flex: 1 1 0` into `flex: 1 1` (basis 0%), which in this column means "as tall as
+     the content", and on a laptop that pushed Play off the screen. */
+  flex: 1 1;
+  flex-basis: 0;
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
@@ -417,11 +422,17 @@
      row and the current bar line (ChordPhone.helpers stageChromePx(28) + one
      62px line = 198px, floored at 200px). The chord view sizes itself to this box's measured height: it picks
      the Now step, drops the NEXT line and grows the bars to fit, never past it. */
-  flex: 1 1 0;
+  flex: 1 1;
+  flex-basis: 0;
   min-height: 200px;
   display: flex;
   flex-direction: column;
   overflow: hidden;
+}
+/* Focus rests here after a click on a chord (tabindex -1, never a Tab stop): nothing to outline. */
+.chords:focus,
+.chords:focus-visible {
+  outline: none;
 }
 
 /* #386: the player's toast (set-list adds, "Names not saved") sits just under the 56px header, over the
@@ -528,7 +539,7 @@
   min-height: 0;
 }
 .asideTitle { margin: 0; font-size: 18px; }
-.asideMixer { flex: 1 1 0; min-height: 0; overflow-y: auto; }
+.asideMixer { flex: 1 1; flex-basis: 0; min-height: 0; overflow-y: auto; }
 .asideButton {
   min-height: var(--touch-min, 44px);
   border-radius: 22px;
@@ -631,24 +642,38 @@
   /* 27C PR-2: the same hierarchy as the phone: the title first and largest, then the
      one quiet meta line beside it. */
   .title { flex: 0 1 auto; min-width: 0; font-size: var(--text-2xl); font-weight: var(--weight-bold); }
-  .sub { flex: 0 1 auto; margin-top: 0; font-size: var(--text-md); }
+  /* BPM and key are never cut: an artist or the capo badge goes to a second line first
+     (250px holds the widest BPM and key), then the title is shortened. */
+  .sub { flex: 0 0 auto; margin-top: 0; font-size: var(--text-md); }
+  .sub:has(.artist),
+  .subWrap { flex-shrink: 100; min-width: 250px; }
   .stage { padding: 28px 40px 20px; gap: 20px; }
   .main { padding-bottom: 12px; }
   /* Over the chord stage only, clear of the right column (presets, mixer): review R2 of #1007. */
   .signUp { top: 80px; left: 40px; right: auto; margin: 0; width: min(520px, calc(60% - 56px)); }
   .main > fieldset,
   .main > [data-testid='transport'] { padding-left: 40px; padding-right: 40px; }
+  /* Where the screen still has to scroll (a notice in a very short window), Play stays on it
+     and a control reached with Tab stops above it. */
+  .root { scroll-padding-bottom: 170px; }
+  .main > [data-testid='transport'] { position: sticky; bottom: 0; z-index: 4; background: var(--bg-page); }
 }
 
-/* Short desktop windows (1024x500 to ~1366x620): the same two columns with
-   compact chrome, so the floor still fits without a scroll (review R5). */
-@media (min-width: 1024px) and (min-height: 500px) and (max-height: 620px) {
+/* Laptop windows (a 1366x768 laptop leaves about 620 to 660px): the same two columns with
+   compact chrome, so the gaps give way before the big chord and the next line of chords do. */
+@media (min-width: 1024px) and (min-height: 500px) and (max-height: 760px) {
   .head { height: 56px; }
   .stage { padding: 6px 40px 6px; gap: 8px; }
   /* QA-06: room under the chords for the strip's first-run hint / "+N more" cue. */
   .main:has([data-testid='section-first-hint'], [data-testid='section-more']) .stage { padding-bottom: 20px; }
   .main { padding-bottom: 0; }
   .aside { padding: 16px 24px; gap: 10px; }
+}
+/* The same, under a set list's "Next song" row (45px): 38px come back, 14 here and 24 in
+   Transport.module.css, so 1024x500 fits without a scroll. */
+@media (min-width: 1024px) and (min-height: 500px) and (max-height: 540px) {
+  .root:not([data-large-text]):has([data-testid='set-next-row']) .head { height: 44px; min-height: 44px; }
+  .root:not([data-large-text]):has([data-testid='set-next-row']) .stage { padding-top: 4px; }
 }
 
 /* ── P1.4 rule 1: short screens (landscape phones) — two columns ───────── */
@@ -872,4 +897,40 @@
    for the artist beside the title, BPM · key and the capo badge (review R1 of #1003). */
 @media (max-height: 499px) and (min-width: 560px) and (max-width: 739px) {
   .artist { display: none; }
+}
+
+/* The hidden letter lib/play/text-scale.ts measures. */
+.textProbe { position: absolute; visibility: hidden; pointer-events: none; font-size: 20px; line-height: 1; }
+.textProbe::before { content: 'A'; }
+
+/* Text drawn larger than asked (lib/play/text-scale.ts sets data-large-text and --text-scale): boxes
+   grow with their words instead of cutting them, and what no longer fits one screen scrolls. */
+.root[data-large-text] .head { height: auto; padding-top: 4px; padding-bottom: 4px; }
+/* The two largest lines stop at 32px and 28px, so the header leaves room for the song. */
+.root[data-large-text] .title { font-size: min(22px, calc(32px / var(--text-scale))); }
+.root[data-large-text] .titles { flex-direction: column; align-items: stretch; gap: 0; }
+.root[data-large-text] .artist { flex-shrink: 1; white-space: normal; }
+.root[data-large-text] .facts { flex-shrink: 1; font-size: min(20px, calc(28px / var(--text-scale))); line-height: 1.2; white-space: normal; }
+.root[data-large-text] .chords { min-height: calc(200px + 60px * (var(--text-scale) - 1)); }
+.root[data-large-text] .menu { width: auto; max-width: calc(100vw - 16px); max-height: calc(100svh - 136px); }
+.root[data-large-text] .menuGroup { flex-direction: column; align-items: stretch; flex-wrap: nowrap; }
+.root[data-large-text] .menuGroup > * { flex: none; }
+.root[data-large-text] .chartMode { flex-direction: column; align-items: stretch; }
+.root[data-large-text] .chartMode > .segmented { flex: none; }
+.root[data-large-text] .asideMixer { flex: 1 0 auto; }
+.root[data-large-text] .asideMixer div:has(> [role='group'][data-stem]) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+/* The screen scrolls now, so Play stays on it. */
+@media (min-height: 500px) {
+  .root[data-large-text] .main > [data-testid='transport'] {
+    position: sticky;
+    bottom: 0;
+    z-index: 4;
+    background: var(--bg-page);
+  }
+}
+/* Not under the start card: there the controls stay below the chord area, where the card ends. */
+.root[data-large-text]:has([data-testid='start-card']) .main > [data-testid='transport'] { position: static; }
+/* Two columns: the mixer is taller than the screen, so the chord column stays in view beside it. */
+@media (min-width: 1024px) and (min-height: 500px) {
+  .root[data-large-text] .main { position: sticky; top: 0; align-self: flex-start; min-height: calc(100svh - 200px); }
 }

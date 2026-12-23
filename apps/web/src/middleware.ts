@@ -173,11 +173,34 @@ const STATIC_SECURITY_HEADERS: Record<string, string> = {
  * header the downstream handler set — the middleware is the single source
  * of truth for these so a route can't accidentally relax the policy.
  */
-function applySecurityHeaders(response: NextResponse): void {
+function applySecurityHeaders(response: NextResponse, share = false): void {
   response.headers.set('Content-Security-Policy', buildCsp());
   for (const [k, v] of Object.entries(STATIC_SECURITY_HEADERS)) {
     response.headers.set(k, v);
   }
+  if (share) for (const [k, v] of Object.entries(SHARE_HEADERS)) response.headers.set(k, v);
+}
+
+/**
+ * Extra headers for a shared set, /s/<token> and /api/s/<token>/...: the token in the path is the
+ * page's only credential. No Referer at all (stricter than the site's strict-origin), never
+ * indexed, never stored by a cache.
+ */
+const SHARE_HEADERS: Record<string, string> = {
+  'Referrer-Policy': 'no-referrer',
+  'X-Robots-Tag': 'noindex, nofollow',
+  'Cache-Control': 'private, no-store',
+};
+
+/** True for /s/... and /api/s/..., read raw or percent-decoded as Next's router may read it. */
+export function isSharePath(pathname: string): boolean {
+  let p = pathname;
+  try {
+    p = decodeURIComponent(pathname);
+  } catch {
+    p = decodeAsciiEscapes(pathname);
+  }
+  return [pathname, p].some((x) => /^\/(?:api\/)?s(?:\/|$)/i.test(squashPath(x)));
 }
 
 // ──────────────────────── session refresh ────────────────────────
@@ -305,7 +328,7 @@ export async function middleware(request: NextRequest) {
   // Sign-out takes the same path: no Supabase client, no network call (#534).
   if (!url || !anonKey || request.nextUrl.pathname === SIGNOUT_PATH) {
     const bare = NextResponse.next({ request });
-    applySecurityHeaders(bare);
+    applySecurityHeaders(bare, isSharePath(request.nextUrl.pathname));
     return bare;
   }
 
@@ -359,7 +382,7 @@ export async function middleware(request: NextRequest) {
     return denyAdmin(request, response);
   }
 
-  applySecurityHeaders(response);
+  applySecurityHeaders(response, isSharePath(request.nextUrl.pathname));
   return response;
 }
 

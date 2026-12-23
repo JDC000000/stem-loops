@@ -530,6 +530,26 @@ test('#7 a bfcache restore after a keepalive DELETE that never arrived brings th
   });
 });
 
+test('Rename has a Cancel: it closes the sheet and sends nothing; an empty list links to the songs', async () => {
+  await withDom(async (dom) => {
+    const f = stubServer([]);
+    try {
+      await dom.mount(React.createElement(SetListView, { id: LIST }));
+      await dom.act();
+      assert.equal(dom.find('[data-testid="set-empty"] a').getAttribute('href'), '/history');
+      const press = (text) => dom.act(() => [...dom.findAll('button')].find((b) => b.textContent === text).click());
+      await press('Rename');
+      assert.ok(dom.find('#rename-set-name'));
+      await press('Cancel');
+      assert.equal(dom.find('#rename-set-name'), null);
+      assert.equal(f.calls.filter((c) => c.method === 'PATCH').length, 0);
+    } finally {
+      f.restore();
+      await dom.unmountAll();
+    }
+  });
+});
+
 test('#7 a rename in flight when the Undo window ends: the removed song stays gone and the new name shows', async () => {
   await withDom(async (dom) => {
     const g = gate();

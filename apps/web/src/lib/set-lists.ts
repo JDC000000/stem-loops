@@ -46,6 +46,11 @@ export type SetListItem = {
   state: SetListItemState;
   /** The job that plays now (null unless state is ready or processing). */
   job_id: string | null;
+  /**
+   * Only on a song copied from a shared set that has no live job of its own: its chords can be
+   * read now at itemChordsApi (lib/set-share-join.ts). Absent otherwise; `state` is unchanged.
+   */
+  chart?: true;
 };
 
 /** A list with its items. `is_demo` marks the read-only, code-defined Demo set. */
@@ -53,6 +58,9 @@ export type SetListDetail = {
   id: string;
   name: string;
   is_demo: boolean;
+  /** The caller's own copy of a set a bandmate shared. Absent on every other set, and on a copy once
+   *  the shared set is deleted and none of its songs came with a chart: then it is an ordinary set. */
+  from_share?: true;
   items: SetListItem[];
 };
 

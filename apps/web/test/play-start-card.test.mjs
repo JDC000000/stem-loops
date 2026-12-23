@@ -5,11 +5,13 @@
 //     part, no tempo, the count-in toggle, a second visit, a load error, a new song, focus;
 //   * the real engine and click sink: prime() opens ONE context in the tap and load() reuses it.
 import { test } from 'node:test';
+import { readFileSync } from 'node:fs';
 import assert from './helpers/dom-assert.mjs';
 
 import { buildModuleGraph } from './helpers/module-graph.mjs';
 import { withDom } from './helpers/dom.mjs';
 import { COUNT_IN_KEY, createClickSink } from '../src/lib/play/count-in.ts';
+import { MIXER_MEMORY_KEY_PREFIX } from '../src/lib/auth/sign-out-tabs.ts';
 import { PART_STORAGE_KEY } from '../src/lib/play/presets.ts';
 import { WebAudioPlayEngine } from '../src/lib/play/engine.ts';
 
@@ -50,7 +52,7 @@ const graph = buildModuleGraph({
       export function routeLatencySec(src, routed) { return routed ? globalThis.__startRig.routeSec : 0; }
       export function setPlaybackAudioSession() { return true; }
       export function wireAudioResume() { return () => {}; }
-      export function wireMediaSession() { return null; }`,
+      export function wireMediaSession(_, o) { globalThis.__startRig.media = o; return null; }`,
   },
 });
 const React = (await import('react')).default;
@@ -92,13 +94,15 @@ function makeRig({ missing = [] } = {}) {
           set({ status: 'ready', durationSec: 120, degraded: missing.length ? { missing } : null, stems: STEMS.map((name) => ({ name, availability: missing.includes(name) ? 'unavailable' : 'ready', gain: 1, muted: false, soloed: false, effectivelySilent: false })) });
         },
         prime() { rig.calls.push('engine.prime'); },
-        play() { rig.calls.push('engine.play'); set({ status: 'playing' }); },
+        play() { rig.calls.push('engine.play'); set({ status: 'playing', audioBlocked: false }); },
+        block() { set({ status: 'ready', audioBlocked: true }); }, // iOS would not start the sound
+        setPlain() { set({ audioBlocked: false }); },
         pause() { rig.calls.push('engine.pause'); set({ status: 'ready' }); },
         seek(t) { set({ positionSec: t }); },
         setGain(n, gain) { stem(n, { gain }); },
         setMute(n, muted) { rig.calls.push(`mute ${n} ${muted}`); stem(n, { muted }); },
         setSolo(n, soloed) { stem(n, { soloed }); },
-        setLoop() {}, setPlaybackRate() {}, resumeAudio() {},
+        setLoop(loop) { set({ loop }); }, setPlaybackRate() {}, resumeAudio() {},
         audioLatency: () => ({ outputLatency: 0, baseLatency: 0 }), stretchLatencySec: () => 0,
         onAudioStateChange: () => () => {}, dispose() {},
       };
@@ -112,15 +116,15 @@ function makeRig({ missing = [] } = {}) {
 async function scene(opts, body) {
   await withDom(async (dom) => {
     const rig = makeRig(opts);
-    globalThis.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
+    globalThis.matchMedia = (query) => ({ matches: opts?.desktop === true && query.startsWith('(min-width: 1024px)'), addEventListener() {}, removeEventListener() {} });
     globalThis.__startRig = rig;
     globalThis.AudioContext = SilentCtx;
     for (const k of [COUNT_IN_KEY, PART_STORAGE_KEY]) globalThis.localStorage.removeItem(k);
     globalThis.sessionStorage?.clear();
     if (opts?.part) globalThis.localStorage.setItem(PART_STORAGE_KEY, opts.part);
     if (opts?.countIn) globalThis.localStorage.setItem(COUNT_IN_KEY, '1');
-    const el = (jobId) => React.createElement(Player, { jobId, loops: [], title: 'Lucky Ticket', bpm: opts && 'bpm' in opts ? opts.bpm : BPM, musicalKey: null });
-    const host = await dom.mount(el('job-a'));
+    const el = (jobId) => React.createElement(Player, { jobId, loops: opts?.loops ?? [], title: 'Lucky Ticket', bpm: opts && 'bpm' in opts ? opts.bpm : BPM, musicalKey: null });
+    let host = await dom.mount(el('job-a'));
     const q = (id) => dom.find(`[data-testid="${id}"]`);
     const t = {
       dom, rig, q,
@@ -129,6 +133,7 @@ async function scene(opts, body) {
       finish: async () => { await dom.act(async () => { rig.loads.at(-1).finish(); await new Promise((r) => setTimeout(r, 0)); }); for (let i = 0; i < 6; i += 1) await dom.advance(1); },
       fail: async () => { await dom.act(async () => { rig.loads.at(-1).reject(new Error('x')); }); for (let i = 0; i < 4; i += 1) await dom.advance(1); },
       song: (jobId) => dom.rerender(host, el(jobId)),
+      reload: async (jobId) => { await dom.unmountAll(); host = await dom.mount(el(jobId)); },
       beat: () => q('count-in')?.getAttribute('data-beat') ?? null,
       status: () => rig.engine.getSnapshot().status,
       muted: () => rig.engine.getSnapshot().stems.filter((s) => s.muted).map((s) => s.name),
@@ -163,6 +168,7 @@ test('copy: plain words, no em-dash; the count is promised only when there is on
   assert.equal(Card.pendingText('guitar'), 'Starting without guitar as soon as the song is ready.');
   assert.equal(Card.pendingText(null), 'Starting as soon as the song is ready.');
   assert.equal(Card.withoutLabel('drums'), 'Play without drums');
+  assert.match(Card.START_TEXT, /count one bar/, 'it counts with the menu\'s Count-in off, so it says how much');
   assert.doesNotMatch(Card.START_TEXT_NO_COUNT, /count/);
   for (const s of Object.values(Card).filter((v) => typeof v === 'string')) assert.doesNotMatch(s, /\u2014|\u2013/);
 });
@@ -322,6 +328,492 @@ test('second visit: one button for the remembered part; "Change instrument" asks
     await t.tap('start-part-vocals');
     assert.deepEqual(t.muted(), ['vocals']);
     assert.equal(globalThis.localStorage.getItem(PART_STORAGE_KEY), 'vocals');
+  });
+});
+
+test('the first Play mutes the remembered part and says so before the press; later Plays leave the mix alone', async () => {
+  await scene({ part: 'guitar' }, async (t) => {
+    await t.finish();
+    assert.equal(t.q('transport-play').getAttribute('aria-label'), 'Play without guitar');
+    assert.equal(t.q('transport-loop-text').textContent, 'Play mutes guitar');
+    await t.tap('transport-play');
+    assert.deepEqual(t.muted(), ['guitar']);
+    assert.equal(t.beat(), null, 'the count-in switch is off');
+    assert.equal(t.status(), 'playing');
+    await t.dom.act(() => { t.rig.engine.pause(); t.rig.engine.setMute('guitar', false); });
+    assert.equal(t.q('transport-play').getAttribute('aria-label'), 'Play');
+    assert.equal(t.q('transport-loop-text').textContent, '');
+    await t.tap('transport-play');
+    assert.deepEqual(t.muted(), [], 'the part was put back: Play does not mute it again');
+  });
+  // The switch on: one bar, as for every Play. Card closed first: still the first Play of this song.
+  await scene({ part: 'drums', countIn: true }, async (t) => {
+    await t.finish();
+    await t.tap('start-close');
+    await t.tap('transport-play');
+    assert.deepEqual(t.muted(), ['drums']);
+    assert.equal(t.beat(), '4');
+  });
+  // From the middle of the song: muted, and no count with the switch off.
+  await scene({ part: 'drums' }, async (t) => {
+    await t.finish();
+    await t.dom.act(() => t.rig.engine.seek(60));
+    await t.tap('transport-play');
+    assert.deepEqual(t.muted(), ['drums']);
+    assert.equal(t.beat(), null);
+    assert.equal(t.status(), 'playing');
+  });
+});
+
+test('"Play mutes guitar" stays, before the loop text, after a tap on Loop, until the first Play', async () => {
+  const loops = [[0, 9], [9, 47]].map(([start_sec, end_sec], i) => ({ stem: 'drums', section_label: ['intro', 'verse'][i], start_sec, end_sec, bpm: BPM }));
+  await scene({ part: 'guitar', loops }, async (t) => {
+    await t.finish();
+    await t.tap('transport-loop');
+    assert.equal(t.q('transport-loop').getAttribute('aria-pressed'), 'true');
+    assert.match(t.q('transport-loop-text').textContent, /^Play mutes guitar · Looping /);
+    await t.tap('transport-play');
+    assert.deepEqual(t.muted(), ['guitar']);
+    assert.match(t.q('transport-loop-text').textContent, /^Loop/);
+  });
+});
+
+test('"Tap to resume sound" only resumes; the next Play mutes the part, once', async () => {
+  await scene({ part: 'guitar' }, async (t) => {
+    await t.finish();
+    await t.dom.act(() => t.rig.engine.block());
+    assert.equal(t.q('transport-play').getAttribute('aria-label'), 'Tap to resume sound');
+    assert.equal(t.q('transport-loop-text').textContent, '');
+    await t.tap('transport-play');
+    assert.equal(t.status(), 'playing');
+    assert.deepEqual(t.muted(), []);
+    assert.equal(t.q('transport-loop-text').textContent, '');
+    await t.dom.act(() => t.rig.engine.pause());
+    assert.equal(t.q('transport-play').getAttribute('aria-label'), 'Play without guitar');
+    assert.equal(t.q('transport-loop-text').textContent, 'Play mutes guitar');
+    await t.tap('transport-play');
+    assert.deepEqual(t.muted(), ['guitar']);
+    // Blocked again later: the first Play has been.
+    await t.dom.act(() => { t.rig.engine.setMute('guitar', false); t.rig.engine.block(); });
+    await t.tap('transport-play');
+    await t.dom.act(() => t.rig.engine.pause());
+    assert.equal(t.q('transport-play').getAttribute('aria-label'), 'Play');
+    await t.tap('transport-play');
+    assert.deepEqual(t.muted(), []);
+  });
+});
+
+test('the first Play leaves the mix alone: nothing remembered, or a part this song lacks', async () => {
+  for (const o of [{}, { part: 'keys', missing: ['keys'] }])
+    await scene(o, async (t) => {
+      await t.finish();
+      assert.equal(t.q('transport-play').getAttribute('aria-label'), 'Play');
+      await t.tap('transport-play');
+      assert.deepEqual(t.muted(), []);
+      assert.equal(t.status(), 'playing');
+    });
+});
+
+test('the first Play leaves a mix the player touched alone, also when every part is on again', async () => {
+  const press = (t, sel) => t.dom.act(() => t.dom.find(sel).click());
+  const pill = '[data-testid="part-pills"] [data-stem="guitar"]';
+  // [what the player does, before Play; screen]
+  for (const [what, desktop, go] of [
+    ['pill: quieter, muted, back to full', false, async (t) => { for (let i = 0; i < 3; i += 1) await press(t, pill); }],
+    ['pill, then Reset in the Mix sheet', false, async (t) => {
+      await press(t, pill);
+      await t.tap('transport-mix');
+      await t.tap('mix-reset');
+      await t.dom.act(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+    }],
+    ['mute twice', true, async (t) => { for (let i = 0; i < 2; i += 1) await press(t, '[aria-label="Mute Guitar"]'); }],
+    ['solo twice', true, async (t) => { for (let i = 0; i < 2; i += 1) await press(t, '[aria-label="Solo Bass"]'); }],
+    ['volume down and up again', true, async (t) => {
+      const fader = t.dom.find('[aria-label="Guitar level"]');
+      for (const v of ['40', '100']) {
+        await t.dom.act(() => {
+          Object.getOwnPropertyDescriptor(Object.getPrototypeOf(fader), 'value').set.call(fader, v);
+          fader.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+        await t.dom.nextFrame(); // the Mixer sends a drag on the next animation frame
+      }
+    }],
+    ['"Full song" while every part is on', true, (t) => press(t, '[data-preset="full"]')],
+  ])
+    await scene({ part: 'guitar', desktop }, async (t) => {
+      await t.finish();
+      await go(t);
+      assert.deepEqual(t.muted(), [], `${what}: every part is on`);
+      assert.equal(t.q('transport-play').getAttribute('aria-label'), 'Play', what);
+      await t.tap('transport-play');
+      assert.deepEqual(t.muted(), [], what);
+      assert.equal(t.status(), 'playing', what);
+    });
+});
+
+test('every song whose mix was touched in this tab is remembered, also after a reload', async () => {
+  const pill = '[data-testid="part-pills"] [data-stem="guitar"]';
+  const allOnAgain = async (t) => { for (let i = 0; i < 3; i += 1) await t.dom.act(() => t.dom.find(pill).click()); };
+  await scene({ part: 'guitar' }, async (t) => {
+    await t.finish();
+    await allOnAgain(t);
+    await t.song('job-b');
+    await t.finish();
+    await t.tap('start-whole');
+    await t.song('job-c');
+    await t.finish();
+    // The first Play mutes the guitar; Reset puts it back: that is the player's own mix.
+    await t.tap('transport-play');
+    assert.deepEqual(t.muted(), ['guitar'], 'a song nobody touched');
+    await t.tap('transport-mix');
+    await t.tap('mix-reset');
+    for (const id of ['job-a', 'job-b', 'job-c']) {
+      await t.song(id);
+      await t.finish();
+      assert.equal(t.q('transport-play').getAttribute('aria-label'), 'Play', id);
+      await t.tap('transport-play');
+      assert.deepEqual(t.muted(), [], id);
+    }
+    await t.reload('job-a');
+    await t.finish();
+    await t.tap('transport-play');
+    assert.deepEqual(t.muted(), [], 'after a reload');
+    // Signing out clears the mixes by this prefix, and this with them.
+    const keys = Object.keys(globalThis.sessionStorage).filter((k) => k.includes('touched'));
+    assert.equal(keys.length, 3);
+    for (const k of keys) assert.ok(k.startsWith(MIXER_MEMORY_KEY_PREFIX), k);
+  });
+});
+
+test('the first Play leaves a mix from earlier in this tab alone', async () => {
+  await scene({ part: 'guitar' }, async (t) => {
+    await t.finish();
+    for (let i = 0; i < 2; i += 1) await t.dom.act(() => t.dom.find('[data-testid="part-pills"] [data-stem="drums"]').click());
+    assert.deepEqual(t.muted(), ['drums']);
+    await t.reload('job-a');
+    await t.finish();
+    await t.tap('transport-play');
+    assert.deepEqual(t.muted(), ['drums']);
+  });
+});
+
+test('a mix the Mixer puts back by itself is not one the player touched', async () => {
+  for (const desktop of [false, true])
+    await scene({ part: 'guitar', desktop }, async (t) => {
+      await t.finish(); // job-a: opened, nothing pressed
+      await t.song('job-b');
+      await t.finish();
+      await t.tap('transport-play');
+      assert.deepEqual(t.muted(), ['guitar']);
+      await t.song('job-a');
+      assert.deepEqual(Object.keys(globalThis.sessionStorage).filter((k) => k.includes('touched')), []);
+      await t.finish();
+      assert.equal(t.q('transport-play').getAttribute('aria-label'), 'Play without guitar');
+      await t.tap('transport-play');
+      assert.deepEqual(t.muted(), ['guitar']);
+    });
+});
+
+const TWO_PARTS = [[0, 9], [9, 47]].map(([start_sec, end_sec], i) => ({ stem: 'drums', section_label: ['intro', 'verse'][i], start_sec, end_sec, bpm: BPM }));
+const chip = (t) => t.dom.find('[data-testid="section-strip"] button[data-index="1"]');
+const key = (el, init) => el.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init }));
+const STARTS = {
+  'a tap on a part': (t) => t.dom.act(() => chip(t).click()),
+  'a long press on a part': async (t) => {
+    await t.dom.act(() => chip(t).dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerType: 'touch' })));
+    await t.dom.advance(600);
+  },
+  // A keyboard sends the Shift first, as a key of its own.
+  'Shift+Enter on a part': async (t) => {
+    await t.dom.act(() => key(chip(t), { key: 'Shift', shiftKey: true }));
+    await t.dom.act(() => key(chip(t), { key: 'Enter', shiftKey: true }));
+  },
+  Space: (t) => t.dom.act(() => key(document.body, { key: ' ', code: 'Space' })),
+};
+const lockPlay = (t) => t.dom.act(() => t.rig.media.onPlay());
+
+test('every way to start a song for the first time mutes the remembered part, once', async () => {
+  for (const [what, go] of Object.entries(STARTS)) {
+    await scene({ part: 'guitar', loops: TWO_PARTS }, async (t) => {
+      await t.finish();
+      await go(t);
+      assert.equal(t.status(), 'playing', what);
+      assert.deepEqual(t.muted(), ['guitar'], what);
+      // Put back while it plays or after: later starts leave the mix alone.
+      await t.dom.act(() => { t.rig.engine.setMute('guitar', false); t.rig.engine.pause(); t.rig.engine.setLoop(null); });
+      await go(t);
+      assert.deepEqual(t.muted(), [], `${what}, again`);
+    });
+    await scene({ part: 'guitar', loops: TWO_PARTS, countIn: true }, async (t) => {
+      await t.finish();
+      await go(t);
+      assert.equal(t.beat(), '4', `${what}: the count-in switch is on`);
+      assert.deepEqual(t.muted(), ['guitar'], `${what}, counted`);
+    });
+    await scene({ part: 'guitar', loops: TWO_PARTS }, async (t) => {
+      await t.finish();
+      for (let i = 0; i < 3; i += 1) await t.dom.act(() => t.dom.find('[data-testid="part-pills"] [data-stem="guitar"]').click());
+      await go(t);
+      assert.equal(t.status(), 'playing', what);
+      assert.deepEqual(t.muted(), [], `${what}: a mix the player touched`);
+    });
+    await scene({ part: 'guitar', loops: TWO_PARTS }, async (t) => {
+      await t.finish();
+      await t.dom.act(() => t.rig.engine.block());
+      await go(t);
+      assert.deepEqual(t.muted(), [], `${what}: it only brought the sound back`);
+      await t.dom.act(() => t.rig.engine.pause());
+      assert.equal(t.q('transport-play').getAttribute('aria-label'), 'Play without guitar', what);
+    });
+  }
+});
+
+test('Play in the open Mix sheet: mutes the part of a mix nobody touched and says so; a touched mix plays as shown', async () => {
+  const play = (t) => t.dom.find('[data-testid="mix-sheet"] button[aria-label^="Play"]');
+  await scene({ part: 'guitar' }, async (t) => {
+    await t.finish();
+    await t.tap('transport-mix');
+    assert.equal(play(t).getAttribute('aria-label'), 'Play without guitar');
+    assert.equal(t.q('mix-play-text').textContent, 'Play mutes guitar', 'the line above the seek bar is behind the sheet');
+    await t.dom.act(() => play(t).click());
+    assert.equal(t.status(), 'playing');
+    assert.deepEqual(t.muted(), ['guitar']);
+    assert.equal(t.q('mix-play-text'), null, 'said once');
+  });
+  await scene({ part: 'guitar' }, async (t) => {
+    await t.finish();
+    await t.tap('transport-mix');
+    for (let i = 0; i < 2; i += 1) await t.dom.act(() => t.dom.find('[data-testid="mix-sheet"] [aria-label="Mute Guitar"]').click());
+    assert.equal(play(t).getAttribute('aria-label'), 'Play');
+    assert.equal(t.q('mix-play-text'), null);
+    await t.dom.act(() => play(t).click());
+    assert.equal(t.status(), 'playing');
+    assert.deepEqual(t.muted(), []);
+  });
+});
+
+test('the count after "Tap to resume sound" does not promise a mute; the next Play does', async () => {
+  await scene({ part: 'guitar', countIn: true }, async (t) => {
+    await t.finish();
+    await t.dom.act(() => t.rig.engine.block());
+    await t.tap('transport-play');
+    assert.equal(t.beat(), '4');
+    // The press answers the block; what is left is the count.
+    await t.dom.act(() => t.rig.engine.setPlain());
+    assert.equal(t.q('transport-play').getAttribute('aria-label'), 'Play');
+    assert.equal(t.q('transport-loop-text').textContent, '');
+    await t.dom.advance(1100);
+    assert.equal(t.status(), 'playing');
+    assert.deepEqual(t.muted(), []);
+    await t.dom.act(() => t.rig.engine.pause());
+    assert.equal(t.q('transport-play').getAttribute('aria-label'), 'Play without guitar');
+  });
+});
+
+test('Play on the lock screen or headphones: the first one mutes the remembered part, and follows the green Play otherwise', async () => {
+  await scene({ part: 'guitar', countIn: true }, async (t) => {
+    await t.finish();
+    await lockPlay(t);
+    assert.equal(t.status(), 'playing', 'at once: no count');
+    assert.deepEqual(t.muted(), ['guitar']);
+    await t.dom.act(() => { t.rig.engine.setMute('guitar', false); t.rig.engine.pause(); });
+    await lockPlay(t);
+    assert.deepEqual(t.muted(), [], 'only the first');
+  });
+  await scene({ part: 'guitar' }, async (t) => {
+    await t.finish();
+    await t.dom.act(() => t.dom.find('[data-testid="part-pills"] [data-stem="bass"]').click());
+    await lockPlay(t);
+    assert.deepEqual(t.muted(), [], 'a mix the player touched');
+  });
+  await scene({ part: 'guitar' }, async (t) => {
+    await t.finish();
+    await t.dom.act(() => t.rig.engine.block());
+    await lockPlay(t);
+    assert.deepEqual(t.muted(), [], 'it only brought the sound back');
+    await t.dom.act(() => t.rig.engine.pause());
+    await lockPlay(t);
+    assert.deepEqual(t.muted(), ['guitar']);
+  });
+  // The count after "Tap to resume sound" promised no mute.
+  await scene({ part: 'guitar', countIn: true }, async (t) => {
+    await t.finish();
+    await t.dom.act(() => t.rig.engine.block());
+    await t.tap('transport-play');
+    await t.dom.act(() => t.rig.engine.setPlain());
+    assert.equal(t.beat(), '4');
+    await lockPlay(t);
+    assert.deepEqual(t.muted(), []);
+  });
+});
+
+test('a tap or hold on a part during the count after "Tap to resume sound" mutes nothing; the next Play says so and mutes', async () => {
+  for (const what of ['a tap on a part', 'a long press on a part', 'Shift+Enter on a part'])
+    await scene({ part: 'guitar', loops: TWO_PARTS, countIn: true }, async (t) => {
+      await t.finish();
+      await t.dom.act(() => t.rig.engine.block());
+      await t.tap('transport-play');
+      await t.dom.act(() => t.rig.engine.setPlain());
+      assert.equal(t.beat(), '4');
+      // A real tap: the press cuts the count, the click comes after the screen has drawn that.
+      if (what === 'a tap on a part') {
+        await t.dom.act(() => chip(t).dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerType: 'touch' })));
+        assert.equal(t.beat(), null);
+        await t.dom.act(() => chip(t).dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0, pointerType: 'touch' })));
+        await t.dom.advance(50); // a phone sends the click a little later
+      }
+      await STARTS[what](t);
+      assert.equal(t.beat(), '4', what);
+      await t.dom.advance(1100);
+      assert.equal(t.status(), 'playing', what);
+      assert.deepEqual(t.muted(), [], what);
+      await t.dom.act(() => t.rig.engine.pause());
+      assert.equal(t.q('transport-loop-text').textContent.startsWith('Play mutes guitar'), true, what);
+      await t.dom.act(() => chip(t).dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerType: 'touch' })));
+      await t.dom.act(() => chip(t).dispatchEvent(new PointerEvent('pointercancel', { bubbles: true, pointerType: 'touch' })));
+      await t.tap('transport-play');
+      assert.deepEqual(t.muted(), ['guitar'], `${what}: the next Play`);
+    });
+});
+
+/** The count that runs after "Tap to resume sound": the screen has promised no mute. */
+const resumedCount = async (t) => {
+  await t.finish();
+  await t.dom.act(() => t.rig.engine.block());
+  await t.tap('transport-play');
+  await t.dom.act(() => t.rig.engine.setPlain());
+  assert.equal(t.beat(), '4');
+};
+
+test('Shift pressed between a key that cut the count and its click changes nothing: that click mutes nothing', async () => {
+  await scene({ part: 'guitar', loops: TWO_PARTS, countIn: true }, async (t) => {
+    await resumedCount(t);
+    await t.dom.act(() => key(chip(t), { key: ' ', code: 'Space' }));
+    assert.equal(t.beat(), null);
+    await t.dom.act(() => key(chip(t), { key: 'Shift', shiftKey: true }));
+    await t.dom.act(() => chip(t).click()); // a button's Space clicks on release
+    assert.equal(t.beat(), '4');
+    assert.deepEqual(t.muted(), []);
+  });
+});
+
+test('a click on a part that comes without a press during that count mutes nothing', async () => {
+  await scene({ part: 'guitar', loops: TWO_PARTS, countIn: true }, async (t) => {
+    await resumedCount(t);
+    await t.dom.act(() => chip(t).click());
+    assert.equal(t.beat(), '4');
+    assert.deepEqual(t.muted(), []);
+  });
+});
+
+test('a count cut earlier by another press: a click on a part that comes without a press (a screen reader) mutes, as the screen says', async () => {
+  const touch = (type) => document.body.dispatchEvent(new PointerEvent(type, { bubbles: true, button: 0, pointerType: 'touch' }));
+  for (const [what, down, up] of [
+    ['a tap', () => touch('pointerdown'), () => touch('pointerup')],
+    ['a touch that became a scroll', () => touch('pointerdown'), () => touch('pointercancel')],
+    ['a key', () => key(document.body, { key: 'a' }), () => document.body.dispatchEvent(new KeyboardEvent('keyup', { key: 'a', bubbles: true }))],
+  ])
+    await scene({ part: 'guitar', loops: TWO_PARTS, countIn: true }, async (t) => {
+      await resumedCount(t);
+      await t.dom.act(down);
+      assert.equal(t.beat(), null, what);
+      await t.dom.act(up);
+      await t.dom.advance(700);
+      assert.match(t.q('transport-loop-text').textContent, /^Play mutes guitar/, what);
+      await t.dom.act(() => chip(t).click());
+      assert.deepEqual(t.muted(), ['guitar'], what);
+    });
+});
+
+test('a resumed song does not leave its waiting mute to the next song', async () => {
+  await scene({ part: 'guitar' }, async (t) => {
+    await t.finish();
+    await t.dom.act(() => t.rig.engine.block());
+    await t.tap('transport-play');
+    await t.song('job-b');
+    await t.finish();
+    await t.tap('start-part-guitar');
+    await t.dom.advance(1100);
+    assert.equal(t.status(), 'playing');
+    await t.dom.act(() => { t.rig.engine.setMute('guitar', false); t.rig.engine.pause(); });
+    assert.equal(t.q('transport-play').getAttribute('aria-label'), 'Play');
+  });
+});
+
+test('Escape closes the card like its X, after an open menu or sheet has had the key; while a start waits it is Cancel', async () => {
+  const esc = (t, el = document.activeElement ?? document.body) => t.dom.act(() => key(el, { key: 'Escape' }));
+  await scene({ part: 'guitar' }, async (t) => {
+    await t.progress();
+    await t.tap('start-part-guitar');
+    assert.ok(t.q('start-pending'));
+    await esc(t);
+    assert.equal(t.q('start-pending'), null);
+    assert.ok(t.q('start-card'), 'the choice is back');
+    await t.finish();
+    assert.equal(t.status(), 'ready', 'the waiting start is off');
+    await t.tap('player-more');
+    await esc(t);
+    assert.equal(t.q('player-more').getAttribute('aria-expanded'), 'false');
+    assert.ok(t.q('start-card'), 'the menu had the key');
+    await t.dom.act(() => document.activeElement.blur());
+    await esc(t);
+    assert.equal(t.q('start-card'), null);
+    assert.equal(t.focus(), 'transport-play');
+    assert.equal(t.status(), 'ready');
+  });
+  await scene({}, async (t) => {
+    await t.finish();
+    await t.tap('player-more');
+    await t.dom.act(() => [...document.querySelectorAll('#player-menu button')].find((b) => b.textContent === 'Song info').click());
+    assert.ok(t.q('info-sheet'));
+    await esc(t, document.body); // focus lost to the page: the sheet still closes first
+    assert.equal(t.q('info-sheet'), null);
+    assert.ok(t.q('start-card'));
+    // The menu does not trap Tab: with focus on the card's X, Escape closes the menu and only the menu.
+    await t.tap('player-more');
+    await t.dom.act(() => t.q('start-close').focus());
+    await esc(t);
+    assert.equal(t.q('player-more').getAttribute('aria-expanded'), 'false');
+    assert.ok(t.q('start-card'));
+    assert.equal(t.focus(), 'player-more');
+    await esc(t);
+    assert.equal(t.q('start-card'), null, 'then the card');
+    // A modal sheet over the open Mix sheet, focus on the page: the one on top closes.
+    await t.tap('transport-mix');
+    await t.tap('player-more');
+    await t.dom.act(() => [...document.querySelectorAll('#player-menu button')].find((b) => b.textContent === 'Song info').click());
+    await esc(t, document.body);
+    assert.equal(t.q('info-sheet'), null);
+    assert.equal(t.q('mix-sheet-backdrop').hidden, false, 'the Mix sheet stays');
+    // The menu over the Mix sheet, with focus moved into the sheet by Tab: the menu only.
+    await t.tap('player-more');
+    await t.dom.act(() => t.q('mix-reset').focus());
+    await esc(t);
+    assert.equal(t.q('player-more').getAttribute('aria-expanded'), 'false');
+    assert.equal(t.q('mix-sheet-backdrop').hidden, false, 'the Mix sheet stays under the menu');
+    await esc(t, document.body);
+    assert.equal(t.q('mix-sheet-backdrop').hidden, true);
+  });
+});
+
+test('"Play the whole song" tapped while loading holds for the green Play too; the next song starts fresh', async () => {
+  await scene({ part: 'guitar' }, async (t) => {
+    await t.progress();
+    await t.tap('start-whole');
+    try {
+      setHidden(true);
+      await t.finish();
+    } finally {
+      delete document.hidden;
+    }
+    assert.equal(t.status(), 'ready', 'nobody was looking, so it waits');
+    await t.tap('transport-play');
+    assert.equal(t.status(), 'playing');
+    assert.deepEqual(t.muted(), []);
+    await t.song('job-b');
+    await t.finish();
+    await t.tap('transport-play');
+    assert.deepEqual(t.muted(), ['guitar']);
   });
 });
 
@@ -560,4 +1052,12 @@ test('ClickSink.prime(): one context, opened and resumed in the tap, reused by t
   } finally {
     if (had === undefined) delete globalThis.AudioContext; else globalThis.AudioContext = had;
   }
+});
+
+test('the cards over the chords are under every sheet', () => {
+  const css = (f) => readFileSync(new URL(`../src/components/play/${f}`, import.meta.url), 'utf8');
+  const z = (f, cls) => Number(css(f).match(new RegExp(`\\n\\.${cls} \\{[^}]*?z-index: (\\d+)`))[1]);
+  const sheet = z('Sheet.module.css', 'backdrop');
+  assert.ok(z('StartCard.module.css', 'anchor') < sheet, 'start card');
+  assert.ok(z('Player.module.css', 'signUp') < sheet, 'sign-up card');
 });

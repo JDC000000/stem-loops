@@ -273,10 +273,16 @@
   .play { width: 72px; height: 72px; border-radius: 36px; }
 }
 
-/* Short desktop windows: compact, so 1024x500 fits (review R5). */
-@media (min-width: 1024px) and (min-height: 500px) and (max-height: 620px) {
+/* Laptop windows: compact, with Player.module.css's block of the same height. */
+@media (min-width: 1024px) and (min-height: 500px) and (max-height: 760px) {
   .buttons { height: 80px; }
-  .play { width: 64px; height: 64px; border-radius: 32px; }
+}
+
+/* And under a set list's "Next song" row (Player.module.css has the other half). */
+@media (min-width: 1024px) and (min-height: 500px) and (max-height: 540px) {
+  :global([data-testid='player']:not([data-large-text]):has([data-testid='set-next-row'])) .times { margin-top: -8px; }
+  :global([data-testid='player']:not([data-large-text]):has([data-testid='set-next-row'])) .buttons { height: 64px; }
+  :global([data-testid='player']:not([data-large-text]):has([data-testid='set-next-row'])) .play { width: 56px; height: 56px; border-radius: 28px; }
 }
 
 /* Landscape phones (the right column is ~45% of the width): every target stays
@@ -315,3 +321,11 @@
     border: 0;
   }
 }
+
+/* Text drawn larger than asked (lib/play/text-scale.ts sets data-large-text and --text-scale): boxes
+   grow with their words instead of cutting them, and what no longer fits one screen scrolls. */
+:global([data-large-text]) .loopText { white-space: normal; }
+:global([data-large-text]) .speed { line-height: 1.3; }
+:global([data-large-text]) .buttons { height: auto; min-height: 84px; gap: 8px; padding-top: 6px; padding-bottom: 6px; }
+:global([data-large-text]) .mix { flex-shrink: 1; height: auto; min-height: 48px; padding: 4px 14px; }
+:global([data-large-text]) .mixState { white-space: normal; overflow-wrap: anywhere; }

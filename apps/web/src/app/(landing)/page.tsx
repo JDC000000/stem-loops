@@ -22,10 +22,15 @@
 // player" pipeline section is gone with its implementation detail, and "What you get" is three
 // one-line proof points. The FAQ stays at five, plus the one line linking the plans.
 //
+// v10 (2026-12-22, Jon's idea 5): "Pick up where you left off" under the lead, for a returning
+// signed-in player only (components/landing/PickUpCard.tsx). Nobody else sees any change.
+//
 // Every chord claim here reads the DB-17 switch (lib/chords-claim.ts) when the page is built.
 import { ToolForm } from '@/components/landing/ToolForm';
 import { HomeDemo } from '@/components/landing/HomeDemo';
+import { HomeSwitch } from '@/components/landing/HomeSwitch';
 import { DemoLink } from '@/components/landing/DemoLink';
+import { PickUpCard } from '@/components/landing/PickUpCard';
 import { SiteFooter, SiteHeader } from '@/components/landing/SiteChrome';
 import type { Metadata } from 'next';
 import { FaqItem, homeFaq } from '@/components/landing/faq';
@@ -92,7 +97,13 @@ export default function HomePage() {
                   ? 'The chords in time and every part on its own fader, on your phone or your computer.'
                   : 'Every part on its own fader, on your phone or your computer.'}
               </p>
+              {/* Jon 2026-12-22, idea 5: a returning signed-in player's last song, part and one
+                  Play. Client island; renders nothing for anyone else (components/landing/PickUpCard.tsx). */}
+              <PickUpCard />
             </div>
+            {/* 29C (Jon approved the mockup 2026-12-22): hear it first. One switch takes the vocals out of
+                a looping chorus, above the paste form on a phone; top right on a desktop. */}
+            <HomeSwitch chordsShown={chords} />
             <ToolForm />
             {/* 28C PR-19: "Try the demo", a text link (never lime) under the form, to the demo card. */}
             <DemoLink />

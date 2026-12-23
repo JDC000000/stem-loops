@@ -151,6 +151,8 @@ test('cancelOnOtherInput: a pointerdown or key press anywhere cancels; key repea
   const fire = (t, e = {}) => listeners.find((l) => l[0] === t)[1](e);
   fire('keydown', { repeat: true });
   assert.equal(h.c.active, true, 'a held key is not a new press');
+  for (const k of ['Shift', 'Control', 'Alt', 'AltGraph', 'Meta']) fire('keydown', { key: k });
+  assert.equal(h.c.active, true, 'a modifier alone is not a press');
   fire('pointerdown');
   assert.equal(h.c.active, false);
   assert.equal(h.thens, 0);

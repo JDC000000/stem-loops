@@ -7,6 +7,7 @@
 //   * it covers no part pill, no transport control, nothing outside the chord stage;
 //   * it does not move when the song becomes ready and the transport appears;
 //   * neither the page nor the player scrolls; every target is >= 44x44;
+//   * an open sheet (Song info) covers the card;
 //   * text at twice the size (320 wide): the card scrolls inside itself and still covers no control.
 // It FAILS (does not skip) when Chromium, the page or the card is missing.
 // START_SHOTS=<dir> also saves a screenshot of each state.
@@ -16,6 +17,7 @@ import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { nextCss } from './next-css.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
@@ -77,9 +79,8 @@ async function bundle() {
     ],
   });
   const js = res.outputFiles.find((f) => f.path.endsWith('.js'));
-  const css = res.outputFiles.find((f) => f.path.endsWith('.css'));
   assert.ok(js, 'esbuild produced no JS for PlayerView');
-  return { js: js.text, css: css?.text ?? '' };
+  return { js: js.text, css: nextCss(res) };
 }
 
 async function open(browser, built, [width, height], part = null) {
@@ -131,7 +132,7 @@ const measure = () => {
   const player = document.querySelector('[data-testid="player"]');
   return {
     box: [c.left, c.top, c.right, c.bottom], head: player.querySelector('header').getBoundingClientRect().bottom,
-    vw: innerWidth, vh: innerHeight, hits, inner: card.scrollHeight - card.clientHeight, innerX: card.scrollWidth - card.clientWidth,
+    vw: innerWidth, vh: innerHeight, hits, inner: Math.max(...[card, ...card.querySelectorAll('div')].map((e) => e.scrollHeight - e.clientHeight)), innerX: Math.max(...[card, ...card.querySelectorAll('div')].map((e) => e.scrollWidth - e.clientWidth)),
     small: [...card.querySelectorAll('button')].filter((b) => { const r = b.getBoundingClientRect(); return r.width < 43.99 || r.height < 43.99; }).map(name),
     cut: [...card.querySelectorAll('button')].filter((b) => b.scrollWidth > b.clientWidth).map(name),
     transport: !!document.querySelector('[data-testid="transport-play"]'),
@@ -150,6 +151,7 @@ async function check(page, tag, want = {}) {
   assert.deepEqual(m.cut, [], `${tag}: cut labels`);
   assert.ok(m.innerX <= 0, `${tag}: the card scrolls sideways`);
   if (!want.bigText) {
+    assert.equal(await page.locator('[data-testid="start-card"][data-more]').count(), 0, `${tag}: nothing is below, so no fade`);
     assert.ok(m.inner <= 0, `${tag}: ${m.inner}px of the card is out of sight`);
     assert.ok(m.pageScroll <= 0 && m.playerScroll <= 0, `${tag}: scrolls (${m.pageScroll}/${m.playerScroll})`);
   }
@@ -173,6 +175,10 @@ for (const vp of SIZES) {
     const { ctx, page, errors, show } = await open(browser, built, vp);
     try {
       const a = await check(page, `${tag}-loading`, { transport: false });
+      // The sentence stands close under the title, and the box it scrolls in does not cut its top.
+      const near = await page.$eval('#start-title + div > p', (p) => { const at = (e) => e.getBoundingClientRect(); return [at(p).top - at(p.parentElement.previousElementSibling).bottom, at(p).top - at(p.parentElement).top]; });
+      assert.ok(Math.abs(near[0] - 2) < 0.1, `the sentence is ${near[0]}px under the title, not 2px`);
+      assert.ok(near[1] >= -0.1, 'the top of the sentence is cut');
       const bar = await page.$eval('[data-testid="start-progress"]', (e) => e.getBoundingClientRect().width);
       assert.ok(bar > 10, 'the load is not shown on the card that covers its notice');
       await show({ kind: 'ready' }, ready());
@@ -229,3 +235,63 @@ test('320x568 with the text twice as big: the card stays clear of the controls a
     await ctx.close();
   }
 });
+
+test('375x812: an open sheet covers the card, so a tap there does not reach it', async () => {
+  const { ctx, page, errors, show } = await open(browser, built, [375, 812]);
+  try {
+    await show({ kind: 'ready' }, ready());
+    const hit = () => page.evaluate(() => {
+      const c = document.querySelector('[data-testid="start-card"]').getBoundingClientRect();
+      const e = document.elementFromPoint(c.left + c.width / 2, c.top + c.height / 2);
+      return e?.closest('[data-testid="start-card"]') ? 'card' : e?.closest('[data-testid="info-sheet-backdrop"]') ? 'sheet' : 'other';
+    });
+    assert.equal(await hit(), 'card', 'nothing is open yet');
+    await page.click('[data-testid="player"] header button[aria-haspopup]');
+    await page.getByText('Song info', { exact: true }).click();
+    await page.waitForSelector('[data-testid="info-sheet"]');
+    assert.equal(await hit(), 'sheet');
+    assert.deepEqual(errors, []);
+  } finally {
+    await ctx.close();
+  }
+});
+
+/** Every Tab stop from here to the page's end (or with Shift+Tab, its start), and those the card lies over. */
+async function tabStops(page, press = 'Tab') {
+  const stops = [];
+  await page.evaluate(() => { document.activeElement?.blur(); });
+  for (let i = 0; i < 60; i += 1) {
+    await page.keyboard.press(press);
+    const s = await page.evaluate(() => {
+      const e = document.activeElement;
+      if (!e || e === document.body) return null;
+      const card = document.querySelector('[data-testid="start-card"]');
+      const r = e.getBoundingClientRect();
+      const c = card?.getBoundingClientRect();
+      return {
+        name: e.getAttribute('data-testid') || e.getAttribute('aria-label') || e.textContent.trim().slice(0, 30),
+        under: !!c && !card.contains(e) && r.left < c.right && c.left < r.right && r.top < c.bottom && c.top < r.bottom,
+      };
+    });
+    if (!s) break;
+    stops.push(s);
+  }
+  return stops;
+}
+for (const vp of [[375, 812], [1280, 800]])
+  test(`${vp.join('x')}: Tab never stops under the card; Escape closes it and gives the chords their stop back`, async () => {
+    const { ctx, page, errors, show } = await open(browser, built, vp);
+    try {
+      await show({ kind: 'ready' }, ready());
+      const before = await tabStops(page);
+      assert.ok(before.some((s) => s.name === 'start-close'), 'Tab reaches the card');
+      assert.deepEqual(before.filter((s) => s.under), []);
+      await page.keyboard.press('Escape');
+      assert.equal(await page.locator('[data-testid="start-card"]').count(), 0);
+      const after = await tabStops(page, 'Shift+Tab'); // focus went to Play
+      assert.ok(after.some((s) => s.name === 'now-shape'), JSON.stringify(after));
+      assert.deepEqual(errors, []);
+    } finally {
+      await ctx.close();
+    }
+  });

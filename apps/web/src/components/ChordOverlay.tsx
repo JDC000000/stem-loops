@@ -25,6 +25,8 @@
 import {
   type CSSProperties,
   type FC,
+  type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
   type ReactNode,
   memo,
   useCallback,
@@ -42,7 +44,7 @@ import {
 } from '../chord/chordnet-session.ts';
 import { computeCQT, loadCqtPlan } from '../chord/cqt-frontend.ts';
 import { collapseRuns, smoothChordLogits } from '../chord/smoother.ts';
-import { usePlayChords } from '../chord/play-chords-loader.ts';
+import { type PlayChordsResult, usePlayChords } from '../chord/play-chords-loader.ts';
 import {
   type TabCapture,
   UnsupportedBrowserError,
@@ -50,6 +52,7 @@ import {
   startTabCapture,
 } from '../chord/tab-capture.ts';
 import type { ChordPlayheadProps, LoopRegion } from '../lib/play/types.ts';
+import { SHAPE_TAP_ATTR, type ShapeChord } from '../lib/play/chord-shapes.ts';
 import {
   type BeatGrid,
   type LineBox,
@@ -191,6 +194,12 @@ export interface ChordOverlayProps extends Partial<ChordPlayheadProps> {
    */
   jobId?: string | null;
   /**
+   * Completed-job mode with the chords handed in instead of loaded by job id: a shared set's
+   * page (/s/<token>), whose visitor may not know the job id. Nothing is fetched. Keep the
+   * object stable between renders (it is an effect dependency).
+   */
+  chords?: PlayChordsResult | null;
+  /**
    * The job's beat grid (from its loops rows; see beatGridFromLoops). The
    * phone view draws bars with it when it fits the chords; absent or a poor
    * fit, the phone view shows a plain chord sequence (no invented beats).
@@ -245,6 +254,16 @@ export interface ChordOverlayProps extends Partial<ChordPlayheadProps> {
    * edit handler is passed; without one they are never interactive.
    */
   playing?: boolean;
+  /**
+   * Stage view: a tap on the Now chord or a chord cell asks for that chord's
+   * shape, playing or paused. A cell that would open the editor still does.
+   * "No chord" and "?" are not tappable. Omitted: the chords are plain text.
+   */
+  onShape?: (chord: ShapeChord, from: HTMLElement, byPointer: boolean) => void;
+  /** Stage view: show the "tap a chord" line, where it fits beside the position. */
+  shapeHint?: boolean;
+  /** Stage view: how much larger than asked the browser draws text (lib/play/text-scale.ts). */
+  textScale?: number;
 }
 
 /** The chord names the Mix sheet header shows (P1.3 "mixing by ear"). */
@@ -253,7 +272,12 @@ export interface NowNext {
   readonly nowSpoken: string;
   readonly next: string;
   readonly nextSpoken: string;
+  /** The same chords as Harte labels, as shown (after transpose); '' when there is none. */
+  readonly nowLabel: string;
+  readonly nextLabel: string;
 }
+
+export const SHAPE_HINT = 'Tap a chord to see how to play it';
 
 export { observationsToRuns };
 
@@ -275,6 +299,7 @@ export const ChordOverlay: FC<ChordOverlayProps> = ({
   onChordLabelEdit,
   modelUrl,
   jobId,
+  chords = null,
   // Story 3. `null`/absent = not playing: no marker, no auto-scroll, and the
   // timeline renders exactly as it did before this prop existed.
   positionSec = null,
@@ -289,6 +314,9 @@ export const ChordOverlay: FC<ChordOverlayProps> = ({
   musicalKey = null,
   onHasChords,
   playing = false,
+  onShape,
+  shapeHint = false,
+  textScale = 1,
 }) => {
   // The chord editor exists only when someone consumes its picks (see the
   // file header). Cells open it only while paused.
@@ -319,8 +347,9 @@ export const ChordOverlay: FC<ChordOverlayProps> = ({
   // Completed-job mode: load the worker-written chord timeline from R2 instead
   // of running tab capture. A truthy jobId makes the component ignore the
   // feature-detect path below and swap the start/stop controls out of the UI.
-  const completedJobChords = usePlayChords(jobId ?? null);
-  const isCompletedJobMode = Boolean(jobId);
+  const loadedChords = usePlayChords(chords ? null : (jobId ?? null));
+  const completedJobChords = chords ?? loadedChords;
+  const isCompletedJobMode = Boolean(jobId) || chords !== null;
 
   // Early feature-detect so we can show the banner without starting capture.
   // Completed-job mode bypasses this: tab capture never runs there.
@@ -874,6 +903,9 @@ export const ChordOverlay: FC<ChordOverlayProps> = ({
             onNowNext={onNowNext}
             beatGrid={beatGrid}
             heightPx={heightPx}
+            onShape={onShape}
+            shapeHint={shapeHint}
+            textScale={textScale}
           />
         ) : (
           <p role="status" style={stageWaitStyle} data-testid="completed-job-message" data-state={completedJobChords.status}>
@@ -1599,8 +1631,11 @@ interface PhoneChordsProps {
   /** Opens the chord editor; null = cells are plain text (no editor, or playing). */
   onOpen: ((v: { run: OverlayRun; idx: number }) => void) | null;
   onNowNext?: (v: NowNext | null) => void;
+  onShape?: ChordOverlayProps['onShape'];
+  shapeHint?: boolean;
   /** The stage's height (stage view); 0 = unknown, nothing grows. */
   heightPx?: number;
+  textScale?: number;
   /** The job's beat grid: the countdown counts its beats in every mode, sequence included. */
   beatGrid?: BeatGrid | null;
 }
@@ -1630,6 +1665,24 @@ function phoneCellBg(current: boolean): string {
   return current ? 'var(--bg-selected, #222222)' : 'var(--bg-card, #161616)';
 }
 
+/** Where the press began. A touch scroll sends no click, but a mouse drag that ends on the same chord does. */
+let pressAt = { x: 0, y: 0 };
+const DRAG_PX = 10;
+const SHAPE_TARGET = {
+  [SHAPE_TAP_ATTR]: '',
+  'aria-haspopup': 'dialog',
+  onPointerDown: (e: ReactPointerEvent<HTMLElement>) => {
+    pressAt = { x: e.clientX, y: e.clientY };
+  },
+  // A mouse press leaves the focus where it was: on a chord, Space would press the chord, not Play.
+  onMouseDown: (e: ReactMouseEvent<HTMLElement>) => e.preventDefault(),
+} as const;
+const shapeTap = (run: OverlayRun, onShape: NonNullable<ChordOverlayProps['onShape']>) => (e: ReactMouseEvent<HTMLElement>) => {
+  // detail 0: a key press, a screen reader or a script; it has no place on screen.
+  if (e.detail > 0 && Math.hypot(e.clientX - pressAt.x, e.clientY - pressAt.y) > DRAG_PX) return;
+  onShape({ label: run.label, name: leadSheetSymbol(run), spoken: spokenSymbol(run) }, e.currentTarget, e.detail > 0);
+};
+
 interface PhoneLineViewProps {
   model: PhoneModel;
   runs: readonly OverlayRun[];
@@ -1640,11 +1693,13 @@ interface PhoneLineViewProps {
   activeIdx: number;
   positionSec: number | null;
   onOpen: PhoneChordsProps['onOpen'];
+  onShape?: PhoneChordsProps['onShape'];
   /** Vertical growth into spare stage height (1 = the laid-out size). Widths and fonts are untouched. */
   scale?: number;
+  textScale?: number;
 }
 
-const PhoneLineView: FC<PhoneLineViewProps> = memo(function PhoneLineView({ model, runs, box, lineIndex, role, currentCell, activeIdx, positionSec, onOpen, scale = 1 }) {
+const PhoneLineView: FC<PhoneLineViewProps> = memo(function PhoneLineView({ model, runs, box, lineIndex, role, currentCell, activeIdx, positionSec, onOpen, onShape, scale = 1, textScale = 1 }) {
   const bars = model.mode === 'bars';
   const k = Number.isFinite(scale) && scale > 0 ? Math.max(MIN_LINE_SCALE, scale) : 1;
   return (
@@ -1690,7 +1745,7 @@ const PhoneLineView: FC<PhoneLineViewProps> = memo(function PhoneLineView({ mode
             }}
           >
             {bars ? (
-              <span style={barNumberStyle} aria-hidden="true" data-testid="phone-bar-number">
+              <span style={textScale > 1 ? { ...barNumberStyle, fontSize: 12 / textScale } : barNumberStyle} aria-hidden="true" data-testid="phone-bar-number">
                 {cell.numberInSection}
               </span>
             ) : null}
@@ -1698,11 +1753,16 @@ const PhoneLineView: FC<PhoneLineViewProps> = memo(function PhoneLineView({ mode
               const run = runs[sb.runIndex];
               const slot = cell.slots[i];
               const isCurSlot = isCur && sb.runIndex === activeIdx;
-              const Slot = onOpen ? 'button' : 'span';
+              const shape = !onOpen && onShape && run.kind === 'chord' ? onShape : null;
+              const tap = onOpen ? () => onOpen({ run, idx: sb.runIndex }) : shape ? shapeTap(run, shape) : undefined;
+              const Slot = tap ? 'button' : 'span';
               return (
                 <Slot
-                  type={onOpen ? 'button' : undefined}
-                  role={onOpen ? undefined : 'img'}
+                  type={tap ? 'button' : undefined}
+                  role={tap ? undefined : 'img'}
+                  // Not a Tab stop: up to 32 cells would stand before Play. The Now chord is the stop.
+                  tabIndex={shape ? -1 : undefined}
+                  {...(shape ? SHAPE_TARGET : null)}
                   key={sb.runIndex}
                   data-testid={`phone-slot-${sb.runIndex}`}
                   data-cell={cb.cell}
@@ -1711,9 +1771,9 @@ const PhoneLineView: FC<PhoneLineViewProps> = memo(function PhoneLineView({ mode
                   data-end-sec={run.endSec.toFixed(3)}
                   data-current={isCurSlot ? 'true' : undefined}
                   aria-current={isCurSlot ? 'true' : undefined}
-                  aria-label={phoneSlotLabel(run, slot.beats, !!onOpen)}
+                  aria-label={shape ? `${phoneSlotLabel(run, slot.beats, false)}, show shape` : phoneSlotLabel(run, slot.beats, !!onOpen)}
                   title={run.label}
-                  onClick={onOpen ? () => onOpen({ run, idx: sb.runIndex }) : undefined}
+                  onClick={tap}
                   style={{
                     position: 'absolute',
                     left: sb.x - cb.x,
@@ -1730,13 +1790,13 @@ const PhoneLineView: FC<PhoneLineViewProps> = memo(function PhoneLineView({ mode
                     alignItems: 'center',
                     justifyContent: 'center',
                     textAlign: 'center',
-                    fontSize: grownFontPx(sb.text, sb.fontPx, sb.w, sb.wrap, k),
+                    fontSize: grownFontPx(sb.text, sb.fontPx, sb.w, sb.wrap, k) / textScale,
                     lineHeight: sb.wrap ? 1.05 : 1.2,
                     fontWeight: isCurSlot ? 700 : 500,
                     whiteSpace: sb.wrap ? 'normal' : 'nowrap',
                     overflowWrap: sb.wrap ? 'anywhere' : undefined,
                     overflow: 'hidden',
-                    cursor: onOpen ? 'pointer' : 'default',
+                    cursor: tap ? 'pointer' : 'default',
                   }}
                 >
                   {sb.text}
@@ -1793,7 +1853,7 @@ function useReducedMotion(): boolean {
  * time bar is drawn as the same four discrete segments; nothing transitions.
  * Hidden from screen readers: the sr-only Now line says "Next in 3 beats".
  */
-const Countdown: FC<{ cd: CountdownState; reduceMotion: boolean }> = ({ cd, reduceMotion }) => {
+const Countdown: FC<{ cd: CountdownState; reduceMotion: boolean; textScale: number }> = ({ cd, reduceMotion, textScale }) => {
   const continuous = cd.kind === 'time' && !reduceMotion;
   const cdText = countdownText(cd);
   const pct = `${(cd.fraction * 100).toFixed(1)}%`;
@@ -1807,7 +1867,7 @@ const Countdown: FC<{ cd: CountdownState; reduceMotion: boolean }> = ({ cd, redu
       data-continuous={continuous ? 'true' : undefined}
       // Pulled 4px up to Now (it reads as Now's own time left) so the stage's
       // short landscape layouts keep the current bar on screen.
-      style={{ display: 'flex', alignItems: 'center', gap: 12, height: COUNTDOWN_ROW_PX, flex: 'none', marginTop: -4 }}
+      style={{ display: 'flex', alignItems: 'center', gap: 12, height: COUNTDOWN_ROW_PX * textScale, flex: 'none', marginTop: -4 }}
     >
       {continuous ? (
         <span style={{ ...countdownTrackStyle, flex: '1 1 auto' }} data-testid="phone-countdown-track">
@@ -1838,7 +1898,7 @@ const Countdown: FC<{ cd: CountdownState; reduceMotion: boolean }> = ({ cd, redu
   );
 };
 
-const PhoneChords: FC<PhoneChordsProps> = ({ runs, model, positionSec, activeIdx, widthPx, loop, onOpen, onNowNext, heightPx = 0, beatGrid = null }) => {
+const PhoneChords: FC<PhoneChordsProps> = ({ runs, model, positionSec, activeIdx, widthPx, loop, onOpen, onNowNext, heightPx = 0, beatGrid = null, onShape, shapeHint = false, textScale = 1 }) => {
   const reduceMotion = useReducedMotion();
   const shortPortrait = useShortPortrait();
   const bars = model.mode === 'bars';
@@ -1892,7 +1952,10 @@ const PhoneChords: FC<PhoneChordsProps> = ({ runs, model, positionSec, activeIdx
   const curH = curBox?.h ?? 0;
   const bothH = curH + (nextBox ? nextBox.h + LINE_GAP_PX : 0);
   const ladder = wide ? WIDE_NOW_SIZES : TALLER_NOW_SIZES;
-  const nextLabelH = Math.ceil(13 * 1.3);
+  const nextLabelH = Math.ceil(13 * 1.3 * textScale);
+  // Larger text (lib/play/text-scale.ts): the words around the chords grow, so their rows do. The
+  // chord names are already as large as the stage allows: they are drawn at the size chosen here.
+  const wordsH = Math.ceil((textScale - 1) * (20 + COUNTDOWN_ROW_PX));
   // THE LADDER (review of #333, rounds 1 and 2). Now >= 72px comes first,
   // then the NEXT bar line, then Next's own size:
   //   for Now >= 72, then (only if nothing fits) Now < 72:
@@ -1919,10 +1982,11 @@ const PhoneChords: FC<PhoneChordsProps> = ({ runs, model, positionSec, activeIdx
     ? [[WIDE_NEXT_PX, grownNextPx], [WIDE_NEXT_PX, WIDE_NEXT_PX]]
     : [[NEXT_PX, grownNextPx], [NEXT_PX, NEXT_PX], [SHORT_NEXT_PX, SHORT_NEXT_PX]];
   const sizedFor = (nowName: string, nextName: string) => configs.map(([basePx, belowPx]) => {
-    const w = nx ? Math.max(nameWidthPx(whenText, 13, 1.05), nameWidthPx(nextName, basePx, 1.12)) : 0;
+    const w = nx ? Math.max(nameWidthPx(whenText, 13 * textScale, 1.05), nameWidthPx(nextName, basePx, 1.12)) : 0;
     const colH = nextLabelH + Math.ceil(basePx * 1.1) + 6;
     const need = (f: NowFit, lines: number) =>
       stageChromePx(f.lines.length * f.px, !nx) +
+      wordsH +
       (!nx ? 0 : f.nextBelow ? Math.ceil(belowPx * 1.1) + 6 + NEXT_BELOW_GAP_PX : Math.max(0, colH - Math.ceil(f.lines.length * f.px * 1.05))) +
       lines;
     const cands = nowFitCandidates(nowName, widthPx - 4, w, ladder);
@@ -2042,10 +2106,13 @@ const PhoneChords: FC<PhoneChordsProps> = ({ runs, model, positionSec, activeIdx
   // The Mix sheet header reads these. Fired on a CHANGE of name, never per frame.
   const nowSpoken = nowRun ? spokenSymbol(nowRun) : '';
   const nextSpoken = nextRun ? spokenSymbol(nextRun) : '';
+  const nowLabel = nowRun?.label ?? '';
+  const nextLabel = nextRun?.label ?? '';
+  const where = cur >= 0 ? positionLabel(model, cur, positionSec) : 'Now';
   useEffect(() => {
     if (!onNowNext) return;
-    onNowNext(nowRun ? { now: nowText, nowSpoken, next: nextText, nextSpoken } : null);
-  }, [onNowNext, nowRun, nowText, nowSpoken, nextText, nextSpoken]);
+    onNowNext(nowRun ? { now: nowText, nowSpoken, next: nextText, nextSpoken, nowLabel, nextLabel } : null);
+  }, [onNowNext, nowRun, nowText, nowSpoken, nextText, nextSpoken, nowLabel, nextLabel]);
   useEffect(() => () => onNowNext?.(null), [onNowNext]);
 
   return (
@@ -2058,10 +2125,16 @@ const PhoneChords: FC<PhoneChordsProps> = ({ runs, model, positionSec, activeIdx
       data-squeeze={sq ? sq.map((k) => k.toFixed(2)).join('/') : undefined}
       style={{ display: 'flex', flexDirection: 'column', gap: STAGE_GAP_PX, flex: '1 1 auto', minHeight: 0 }}
     >
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, minHeight: 20 }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, minHeight: 20 * textScale }}>
         <span style={positionStyle} data-testid="phone-position">
-          {cur >= 0 ? positionLabel(model, cur, positionSec) : 'Now'}
+          {where}
         </span>
+        {/* In the position row's empty half, so it takes no height; left out where it does not fit. */}
+        {shapeHint && onShape && (where.length * 9 + SHAPE_HINT_PX) * textScale <= widthPx ? (
+          <span style={shapeHintStyle} data-testid="shape-hint">
+            {SHAPE_HINT}
+          </span>
+        ) : null}
       </div>
       {nowRun ? (
         // The names in words, for a screen reader (the glyph text is hidden from it).
@@ -2071,7 +2144,7 @@ const PhoneChords: FC<PhoneChordsProps> = ({ runs, model, positionSec, activeIdx
         </p>
       ) : null}
       <div style={{ display: 'flex', flexWrap: fit.nextBelow ? 'wrap' : 'nowrap', alignItems: 'flex-end', justifyContent: 'space-between', columnGap: NOW_NEXT_GAP_PX, rowGap: NEXT_BELOW_GAP_PX }}>
-        <span data-testid="playhead-now" data-run-index={activeIdx} style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+        <span data-testid="playhead-now" data-run-index={activeIdx} style={{ display: 'flex', flexDirection: 'column', minWidth: 0, position: 'relative' }}>
           <span
             data-testid="playhead-now-name"
             data-fit={fit.how}
@@ -2082,7 +2155,7 @@ const PhoneChords: FC<PhoneChordsProps> = ({ runs, model, positionSec, activeIdx
             {fit.lines.map((l, i) => {
               const sp = fit.raised ? splitRaised(l) : null;
               return (
-                <span key={i} style={{ display: 'block' }}>
+                <span key={i} style={{ display: 'block', fontSize: textScale > 1 ? `${1 / textScale}em` : undefined }}>
                   {sp ? (
                     <>
                       {sp[0]}
@@ -2097,6 +2170,10 @@ const PhoneChords: FC<PhoneChordsProps> = ({ runs, model, positionSec, activeIdx
               );
             })}
           </span>
+          {/* Laid over the big name, so the name's own size and layout do not change. */}
+          {onShape && nowRun?.kind === 'chord' ? (
+            <button type="button" {...SHAPE_TARGET} aria-label={`${nowSpoken}, show shape`} onClick={shapeTap(nowRun, onShape)} style={nowTapStyle} data-testid="now-shape" />
+          ) : null}
         </span>
         {nextRun && nx ? (
           <span
@@ -2117,7 +2194,7 @@ const PhoneChords: FC<PhoneChordsProps> = ({ runs, model, positionSec, activeIdx
             <span
               aria-hidden="true"
               style={{
-                fontSize: nextNowPx,
+                fontSize: nextNowPx / textScale,
                 lineHeight: 1.1,
                 fontWeight: cd.lastBeat ? 700 : 600,
                 color: cd.lastBeat ? 'var(--text-primary, #ffffff)' : 'var(--text-secondary, #e0e0e0)',
@@ -2135,7 +2212,7 @@ const PhoneChords: FC<PhoneChordsProps> = ({ runs, model, positionSec, activeIdx
           </span>
         ) : null}
       </div>
-      {nx ? <Countdown cd={cd} reduceMotion={reduceMotion} /> : null}
+      {nx ? <Countdown cd={cd} reduceMotion={reduceMotion} textScale={textScale} /> : null}
       {/* The beat-in-bar row only when there is no countdown: two 4-segment
           bars that can disagree read as one (review of #333, H-1). The bar
           number is still in the line above ("Verse · bar 3/16"). */}
@@ -2159,10 +2236,10 @@ const PhoneChords: FC<PhoneChordsProps> = ({ runs, model, positionSec, activeIdx
       ) : null}
       <div style={{ display: 'flex', flexDirection: 'column', gap: LINE_GAP_PX, marginTop: 'auto' }} data-testid="phone-bar-lines" data-shown={showCur ? 'true' : 'false'}>
         {curBox && showCur ? (
-          <PhoneLineView model={model} runs={runs} box={curBox} lineIndex={line} role="current" currentCell={cur} activeIdx={activeIdx} positionSec={positionSec} onOpen={onOpen} scale={sq ? sq[0] : lineScale} />
+          <PhoneLineView model={model} runs={runs} box={curBox} lineIndex={line} role="current" currentCell={cur} activeIdx={activeIdx} positionSec={positionSec} onOpen={onOpen} onShape={onShape} scale={sq ? sq[0] : lineScale} textScale={textScale} />
         ) : null}
         {nextBox && showNext ? (
-          <PhoneLineView model={model} runs={runs} box={nextBox} lineIndex={next} role="next" currentCell={-1} activeIdx={-1} positionSec={null} onOpen={onOpen} scale={sq ? sq[1] : lineScale} />
+          <PhoneLineView model={model} runs={runs} box={nextBox} lineIndex={next} role="next" currentCell={-1} activeIdx={-1} positionSec={null} onOpen={onOpen} onShape={onShape} scale={sq ? sq[1] : lineScale} textScale={textScale} />
         ) : null}
       </div>
     </div>
@@ -2234,6 +2311,10 @@ const positionStyle: CSSProperties = {
   overflow: 'hidden',
   textOverflow: 'ellipsis',
 };
+/** The hint's room: 33 letters at 13px (about 205px) and a gap. */
+const SHAPE_HINT_PX = 220;
+const shapeHintStyle: CSSProperties = { fontSize: 13, color: 'var(--text-label, #8a8a8a)', whiteSpace: 'nowrap', flex: 'none' };
+const nowTapStyle: CSSProperties = { position: 'absolute', inset: 0, minWidth: 44, minHeight: 44, padding: 0, border: 0, borderRadius: 6, background: 'transparent', cursor: 'pointer', WebkitTapHighlightColor: 'transparent' };
 const stageLabelStyle: CSSProperties = {
   fontSize: 13,
   color: 'var(--text-muted, #999999)',

@@ -1,0 +1,146 @@
+/* 29C set sharing step 2 (S3 join, S4 part, S5 the bandmate's set). Phone first, 360 wide up.
+   Lime only on .primary: the page's one action. Chips are neutral; nothing here is amber. */
+
+.kicker {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+}
+.meta { margin: 4px 0 12px; font-size: 14px; color: var(--text-secondary); }
+.note { margin: 0; font-size: 13px; line-height: 1.4; color: var(--text-secondary); text-align: center; }
+
+/* The bottom action, kept on screen while the list scrolls. */
+.bar {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 0 calc(12px + env(safe-area-inset-bottom));
+  background: var(--bg-page);
+}
+/* The song page's bar stays where it is (a chart under a 119 px bar is hard to read), and so does
+   any bar when the text is very large: 20em is 320 px at normal text, 640 px at double. */
+.flat { position: static; }
+@media (max-width: 20em), (max-height: 20em) { .bar { position: static; } }
+/* On the set page, a link that takes focus scrolls clear of the bar. */
+:global(html):has(.bar:not(.flat)) { scroll-padding-bottom: 140px; }
+.primary {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: var(--h-field);
+  padding: 0 16px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: var(--accent);
+  color: var(--accent-text);
+  font: inherit;
+  font-size: 17px;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+}
+.primary:hover { background: var(--accent-hover); }
+.primary:active { background: var(--accent-active); }
+.primary[aria-disabled='true'] { opacity: 0.6; cursor: progress; }
+.note:empty { display: none; }
+
+/* S1 / S2 */
+.crumbs { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin: 0; font-size: 14px; }
+/* A 60-character set name with no spaces wraps instead of pushing the position off a 360px screen. */
+.crumbs > a { min-width: 0; overflow-wrap: anywhere; }
+.position { flex: 0 0 auto; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+
+/* S3 */
+.join {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px 0 calc(16px + env(safe-area-inset-bottom));
+  border-top: 1px solid var(--border-default);
+}
+.joinTitle { margin: 0; font-size: 24px; line-height: 1.2; color: var(--text-primary); }
+
+/* S4: the start card's look (StartCard.module.css), with its own classes and in the page flow. */
+.partCard {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 16px 0 calc(16px + env(safe-area-inset-bottom));
+  padding: 14px 12px;
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+}
+.partTitle { margin: 0; font-size: 20px; line-height: 1.25; font-weight: var(--weight-bold); color: var(--text-primary); }
+.partText { margin: 0; font-size: 14px; line-height: 1.4; color: var(--text-secondary); }
+.partRow { display: flex; flex-wrap: wrap; gap: 8px; }
+.partBtn,
+.partLater {
+  box-sizing: border-box;
+  min-height: 52px;
+  padding: 4px 12px;
+  border: 1px solid var(--text-primary);
+  border-radius: var(--radius-md);
+  font: inherit;
+  font-size: 16px;
+  cursor: pointer;
+}
+.partBtn { flex: 1 1 calc(50% - 4px); background: var(--text-primary); color: var(--bg-elevated); font-weight: var(--weight-bold); }
+.partBtn[data-part='vocals'] { flex-basis: 100%; }
+.partLater { min-height: 44px; border-color: var(--border-control); background: none; color: var(--text-primary); }
+
+/* S5 */
+.progress {
+  margin: 0 0 12px;
+  padding: 12px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  background: var(--bg-card);
+  font-size: 14px;
+  color: var(--text-primary);
+}
+.rowBtn {
+  width: 100%;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.rowBtn:disabled { cursor: progress; }
+.chip {
+  flex: 0 0 auto;
+  margin-left: auto;
+  padding: 3px 10px;
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-full);
+  font-size: 12px;
+  white-space: nowrap;
+  color: var(--text-secondary);
+}
+.chipReady { color: var(--text-primary); border-color: var(--text-primary); }
+
+/* A text button (back, "Edit this set"): looks like the page's text links, not a grey box. */
+.linkBtn {
+  margin: 0;
+  border: 0;
+  background: none;
+  color: var(--text-primary);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+/* Headings that take focus when a view opens (tabIndex -1): no ring, since they are not controls. */
+.focusHead:focus { outline: none; }
+
+/* The one line above the join button: what they get, before any tap. */
+.lead { margin: 0; font-size: 14px; line-height: 1.4; color: var(--text-primary); text-align: center; }

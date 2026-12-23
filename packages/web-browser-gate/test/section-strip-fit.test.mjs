@@ -30,6 +30,7 @@ import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { nextCss } from './next-css.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
@@ -112,9 +113,8 @@ async function bundle() {
     ],
   });
   const js = res.outputFiles.find((f) => f.path.endsWith('.js'));
-  const css = res.outputFiles.find((f) => f.path.endsWith('.css'));
   assert.ok(js, 'esbuild produced no JS for PlayerView');
-  return { js: js.text, css: css?.text ?? '' };
+  return { js: js.text, css: nextCss(res) };
 }
 
 async function measure(browser, built, [width, height], c, { pills = true } = {}) {
@@ -179,7 +179,7 @@ async function measure(browser, built, [width, height], c, { pills = true } = {}
       const ro = (a, b) => !!a && !!b && a.width > 0 && b.width > 0 && a.right > b.left + 0.5 && a.left < b.right - 0.5 && a.bottom > b.top + 0.5 && a.top < b.bottom - 0.5;
       const firstHint = fr ? {
         text: fh.textContent,
-        aboveChips: fr.bottom <= firstChip.top + 0.5,
+        aboveChips: fr.bottom <= firstChip.top - 2, // and not touching them
         abovePills: !plr || fr.bottom <= plr.top - 40,
         overCue: ro(fr, cr),
         clipped: fh.scrollWidth > fh.clientWidth + 0.5,

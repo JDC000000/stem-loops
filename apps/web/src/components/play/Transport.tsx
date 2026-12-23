@@ -148,6 +148,11 @@ export function hasNativeSpace(t: TargetInfo | null | undefined): boolean {
   return ['button', 'checkbox', 'switch', 'radio', 'menuitem', 'tab'].includes(role);
 }
 
+/** A button or link: Space only repeats its click. Not a select, checkbox or file field. */
+function isPlainButton(t: TargetInfo | null | undefined): boolean {
+  return ['BUTTON', 'A'].includes((t?.tagName ?? '').toUpperCase());
+}
+
 export interface SpaceKeyInfo {
   readonly key?: string;
   readonly code?: string;
@@ -159,11 +164,15 @@ export interface SpaceKeyInfo {
   readonly altKey?: boolean;
   readonly shiftKey?: boolean;
   readonly target?: TargetInfo | null;
+  /** The target was reached with a mouse or finger, not with Tab. */
+  readonly byPointer?: boolean;
 }
 
 /**
  * The space-bar decision. Returns the action to perform, or null to leave the
  * event completely alone (no preventDefault) so typing and page scroll work.
+ * A button reached with Tab keeps its own Space; one that was only clicked does
+ * not, so Space after a click on Mute or Loop is still play/pause.
  */
 export function spaceKeyAction(
   e: SpaceKeyInfo,
@@ -174,7 +183,8 @@ export function spaceKeyAction(
   if (!isSpace) return null;
   if (e.defaultPrevented || e.isComposing || e.repeat) return null;
   if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return null;
-  if (isTypingTarget(e.target) || hasNativeSpace(e.target)) return null;
+  if (isTypingTarget(e.target)) return null;
+  if (hasNativeSpace(e.target) && !(e.byPointer && isPlainButton(e.target))) return null;
   return affordanceFor(status, durationSec).action;
 }
 
@@ -265,6 +275,8 @@ export interface PlayerTransportProps extends TransportProps {
   } | null;
   /** #814: receives the Play button, so the player can focus it without a document-wide query. */
   readonly playButtonRef?: Ref<HTMLButtonElement>;
+  /** Play's name when pressing it does more than play ("Play without guitar"). */
+  readonly playLabel?: string | null;
   /** Phase C C1: "90%" / "75%" when slowed down; null or absent at 100% (no pill). */
   readonly speedLabel?: string | null;
 }
@@ -285,7 +297,8 @@ const SETTLE_MS = 500;
  * ONE `onSeek` on release. The engine rebuilds its source nodes on every seek,
  * so seeking per pointermove would thrash it.
  *
- * Space anywhere that does not type or activate something = play/pause.
+ * Space anywhere that does not type or activate something = play/pause; also on a
+ * button that was clicked, not tabbed to.
  */
 export function Transport({
   status,
@@ -303,6 +316,7 @@ export function Transport({
   onToggleLoop,
   mix = null,
   playButtonRef,
+  playLabel = null,
   speedLabel = null,
   audioBlocked = false,
 }: PlayerTransportProps) {
@@ -353,26 +367,62 @@ export function Transport({
 
   useEffect(() => clearTimers, []);
 
+  const root = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
+    // How the focus got where it is: a press, or the keyboard / a screen reader. Capture, so a handler that stops the event does not hide it.
+    let byPointer = false;
+    let handled = false;
+    const onPress = () => {
+      byPointer = true;
+    };
+    const onAnyKey = (e: KeyboardEvent) => {
+      if (e.key === ' ' || e.code === 'Space') {
+        if (!e.repeat) handled = false; // the last keyup may be lost with the window's focus
+      } else if (!['Escape', 'Shift', 'Control', 'Alt', 'AltGraph', 'Meta'].includes(e.key)) byPointer = false;
+    };
+    const onClick = (e: MouseEvent) => {
+      if (e.detail === 0) byPointer = false; // pressed by a key, a script or a screen reader
+    };
+    // Firefox clicks a focused button on keyup even when the keydown was prevented.
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (handled && (e.key === ' ' || e.code === 'Space')) {
+        handled = false;
+        e.preventDefault();
+      }
+    };
     const onKey = (e: KeyboardEvent) => {
+      // A modal sheet over the player keeps Space for its own buttons.
+      const modal = (e.target as Element | null)?.closest?.('[aria-modal="true"]');
       const { status: st, dur: d, onPlay: play, onPause: pause, onSeek: seek } = latest.current;
       const action = spaceKeyAction(
         {
           key: e.key, code: e.code, repeat: e.repeat, isComposing: e.isComposing,
           defaultPrevented: e.defaultPrevented, ctrlKey: e.ctrlKey, metaKey: e.metaKey,
           altKey: e.altKey, shiftKey: e.shiftKey, target: describeTarget(e.target),
+          byPointer: byPointer && (!modal || modal.contains(root.current)),
         },
         st,
         d,
       );
       if (!action) return;
       e.preventDefault(); // only when handled: stops the page scrolling
+      handled = true;
       if (action === 'pause') pause();
       else if (action === 'replay') { seek(0); play(); }
       else play();
     };
+    window.addEventListener('pointerdown', onPress, true);
+    window.addEventListener('keydown', onAnyKey, true);
+    window.addEventListener('click', onClick, true);
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    window.addEventListener('keyup', onKeyUp);
+    return () => {
+      window.removeEventListener('pointerdown', onPress, true);
+      window.removeEventListener('keydown', onAnyKey, true);
+      window.removeEventListener('click', onClick, true);
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('keyup', onKeyUp);
+    };
   }, []);
 
   const onButton = () => {
@@ -388,6 +438,7 @@ export function Transport({
 
   return (
     <div
+      ref={root}
       className={`${s.root} ${aff.tone === 'busy' ? s.busy : ''} ${aff.tone === 'error' ? s.error : ''}`}
       data-testid="transport"
       aria-busy={aff.tone === 'busy' ? true : undefined}
@@ -509,7 +560,7 @@ export function Transport({
           ref={playButtonRef}
           onClick={onButton}
           disabled={aff.action === null}
-          aria-label={aff.buttonLabel}
+          aria-label={(aff.action === 'play' && !audioBlocked && playLabel) || aff.buttonLabel}
           data-testid="transport-play"
         >
           {aff.action === 'pause' ? <PauseIcon /> : aff.action === 'replay' ? <ReplayIcon /> : <PlayIcon />}

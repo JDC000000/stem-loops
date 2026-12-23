@@ -16,14 +16,16 @@
  * remembered part (DB-13), the chord names for the Mix sheet header.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { ChordOverlay, type NowNext } from '@/components/ChordOverlay';
 import { type ChordMode, DEFAULT_CHORD_MODE, readChordMode, writeChordMode } from '@/lib/play/chord-mode';
 import {
+  CANCEL_SWALLOW_MS,
   COUNT_IN_NEEDS_BPM,
   type ClickSink,
   type CountIn,
   cancelOnOtherInput,
+  isNewPress,
   countInBpm,
   createClickSink,
   createCountIn,
@@ -36,7 +38,8 @@ import { loadingNoticeText, loadingProgress, type StemProgress } from '@/lib/pla
 import { TransposeMenuItem } from './TransposeMenuItem';
 import { LIGHT_AUDIO_NOTE } from '@/lib/play/device-support';
 import { songFacts } from '@/lib/play/notation';
-import { type Part, type PresetId, type PresetOp, presetBlocked, presetOps, resetOps, readPart, writePart, mixStateLabel } from '@/lib/play/presets';
+import { readMixTouched, writeMixTouched } from '@/lib/play/part-pills';
+import { type Part, type PresetId, type PresetOp, presetBlocked, presetOps, resetOps, partLabel, readPart, writePart, mixStateLabel } from '@/lib/play/presets';
 import {
   NO_RUN,
   RUN_HINT,
@@ -62,10 +65,13 @@ import { MixSheet } from './MixSheet';
 import { PartPills } from './PartPills';
 import { Presets } from './Presets';
 import { SectionLoop } from './SectionLoop';
-import { StartCard, showStartCard } from './StartCard';
+import { StartCard, showStartCard, withoutLabel } from './StartCard';
+import { ChordShapeSheet } from './ChordShapeSheet';
+import { SHAPE_TAP_ATTR, type ShapeChord } from '@/lib/play/chord-shapes';
 import { RenameParts } from './RenameParts';
 import { applyPartNames, canRenameParts, collectPartNames, readPartNames, writePartNames, type PartNameMap } from '@/lib/play/part-names';
 import { Sheet } from './Sheet';
+import { useBackToClose } from '@/lib/ui/back-to-close';
 import { Transport } from './Transport';
 import styles from './Player.module.css';
 import { SetListMenuItem, SetListPicker } from '@/components/setlists/AddToSetList';
@@ -76,6 +82,7 @@ import { FEEDBACK_URL } from '@/components/landing/legal';
 import setStyles from '@/components/setlists/SetLists.module.css';
 import { isSetId, setHref } from '@/lib/set-lists';
 import { practiceEvents } from '@/lib/practice-events';
+import { useTextScale } from '@/lib/play/text-scale';
 
 export const DEFAULT_BACK = Object.freeze({ href: '/history', label: 'Back to song library' });
 
@@ -101,8 +108,15 @@ export const DETECTED_NOTE = 'Tempo and key are detected automatically and can b
 export const NO_CHORDS_LINE = 'No chords for this song.';
 /** The one-time "Tap to jump · hold to loop" hint (D4) is remembered here once the strip is used. */
 export const STRIP_HINT_SEEN_KEY = 'sl.play.sectionHintSeen.v1';
+/** The "Tap a chord" hint is gone once a chord has been tapped on this device. */
+export const SHAPE_HINT_SEEN_KEY = 'sl.play.shapeHintSeen.v1';
+/** The chord area is never squeezed below this by the shape sheet (its CSS floor, .chords). */
+const CHORDS_MIN_H = 200;
+const CHORDS_MIN_W = 280;
 /** P1.4 rule 4 (desktop): two columns, the mixer always visible. Rule 1 (short) wins first. */
 export const DESKTOP_QUERY = '(min-width: 1024px) and (min-height: 500px)';
+/** The two-column landscape phone (Player.module.css, P1.4 rule 1). */
+const SHORT_LANDSCAPE_QUERY = '(max-height: 499px) and (min-width: 560px)';
 /** How long the one-line set-list result ("Added to JAMS.") stays up. */
 export const SET_TOAST_MS = 3000;
 /** Shown when the browser refuses to keep the part names (private mode, full storage). */
@@ -215,14 +229,15 @@ export function PlayerScreen(props: ScreenProps) {
     beatGrid = null,
     lightAudio = false,
     onPlay,
+    beforePlayRef,
     onPause,
     onPrime,
     onUnprime,
     getEngineLatencySec,
     onSeek,
-    onGain,
-    onMute,
-    onSolo,
+    onGain: setGain,
+    onMute: setMute,
+    onSolo: setSolo,
     onLoop,
     onRetry,
     onSpeed,
@@ -355,6 +370,9 @@ export function PlayerScreen(props: ScreenProps) {
     focusedNotice.current = null;
   }, [phaseKind]);
   const playingNow = snapshot.status === 'playing';
+  const [measuredScale, textProbe] = useTextScale();
+  // A phone on its side has no room for the large-text layout: it keeps the normal one.
+  const textScale = useMedia(SHORT_LANDSCAPE_QUERY) ? 1 : measuredScale;
   // ── the signed-out sign-up card (29C) ──────────────────────────────────────
   // Seconds actually played (small forward steps while playing; a seek is not playing).
   const playedRef = useRef<{ last: number | null; sec: number }>({ last: null, sec: 0 });
@@ -470,6 +488,32 @@ export function PlayerScreen(props: ScreenProps) {
     if (!counting || !c) return undefined;
     return cancelOnOtherInput(c);
   }, [counting]);
+  // Whether the tap or key now going on began while a count ran, so it is the one that cut it. Added
+  // at mount, before the count's own listener above, so it reads the count before that one cancels it.
+  // Forgotten once the click of that press has had its time: a later click may come without a press.
+  const cutCount = useRef(false);
+  useEffect(() => {
+    const doc = globalThis.document;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const on = (e: Event) => {
+      if (!isNewPress(e)) return;
+      clearTimeout(timer);
+      cutCount.current = countRef.current?.active ?? false;
+    };
+    const off = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => (cutCount.current = false), CANCEL_SWALLOW_MS);
+    };
+    const press = ['pointerdown', 'keydown'];
+    const release = ['pointerup', 'pointercancel', 'keyup'];
+    for (const t of press) doc.addEventListener(t, on, true);
+    for (const t of release) doc.addEventListener(t, off, true);
+    return () => {
+      clearTimeout(timer);
+      for (const t of press) doc.removeEventListener(t, on, true);
+      for (const t of release) doc.removeEventListener(t, off, true);
+    };
+  }, []);
   // Play from pause (button, Space, Replay, the Mix sheet's Play): count in first.
   const onPlayCounted = () => {
     const c = countRef.current;
@@ -481,8 +525,25 @@ export function PlayerScreen(props: ScreenProps) {
         return;
       }
     }
+    firstStart();
     counted(null, onPlay);
   };
+  // Every control that starts a paused song calls this first (Play, Space, the Mix sheet's Play, a tap
+  // or a hold on a part): the first start mutes the remembered part, like the card's "Play without guitar".
+  // "Tap to resume sound" is not that start: it only brings the sound back, and the next start mutes.
+  const firstStart = () => {
+    if (!snapshot.audioBlocked) setResumed(false);
+    else if (!started) setResumed(true);
+    if (firstPlayPart) applyOps(presetOps('mine', firstPlayPart, snapshot.stems));
+  };
+
+  // A tap or hold on a part: the same, but not when it cuts the count after "Tap to resume sound".
+  // The screen promised no mute then, so it only moves that start; the next one says so and mutes.
+  const firstStartOnPart = () => {
+    if (!playingNow && !counting && !cutCount.current) firstStart();
+  };
+  // Play on the lock screen or headphones: the green Play's rule, without its count (as before).
+  if (beforePlayRef) beforePlayRef.current = playable && !playingNow && !counting ? firstStart : null;
 
   // D4: a TAP jumps to the section and plays (a loop that was on goes off);
   // a tap on a chip of the running loop stops the loop.
@@ -493,6 +554,7 @@ export function PlayerScreen(props: ScreenProps) {
     if (state.run !== shown.run || state.on !== shown.on) applyRun(state);
     const target = sections[i];
     if (jump && target) {
+      firstStartOnPart();
       if (countInReady) {
         counted(() => onSeek(target.startSec), onPlay);
       } else {
@@ -518,6 +580,7 @@ export function PlayerScreen(props: ScreenProps) {
     } else {
       setHint(false);
     }
+    firstStartOnPart();
     if (countLoop && region) counted(() => onSeek(region.startSec), onPlay);
     else if (!playingNow) onPlay();
   };
@@ -544,7 +607,7 @@ export function PlayerScreen(props: ScreenProps) {
   const firstHint = !stripHintSeen && sections.length > 0 ? STRIP_HINT : '';
   // The transport's loop readout ("Looping …", "Loop off" or ""). The pills'
   // first-use hint is drawn over that line, so it shows only while it is empty.
-  const readout = runReadout(names, sections, shown);
+  const loopReadout = runReadout(names, sections, shown);
 
   // ── the mix (P1.3) ─────────────────────────────────────────────────────────
   const [part, setPart] = useState<Part | null>(null);
@@ -555,15 +618,31 @@ export function PlayerScreen(props: ScreenProps) {
   };
   const applyOps = (ops: readonly PresetOp[]) => {
     for (const op of ops) {
-      if (op.soloed !== undefined) onSolo(op.stem, op.soloed);
-      if (op.gain !== undefined) onGain(op.stem, op.gain);
-      if (op.muted !== undefined) onMute(op.stem, op.muted);
+      if (op.soloed !== undefined) setSolo(op.stem, op.soloed);
+      if (op.gain !== undefined) setGain(op.stem, op.gain);
+      if (op.muted !== undefined) setMute(op.stem, op.muted);
     }
   };
+  // The player has set this song's mix in this tab, by any control (not the
+  // Mixer putting a remembered mix back): its first Play leaves the mix alone, even when every part is on again.
+  const [touched, setTouched] = useState(false);
+  useEffect(() => setTouched(readMixTouched(jobId)), [jobId]);
+  const touch = () => {
+    setTouched(true);
+    writeMixTouched(jobId);
+  };
+  const touching = <A extends unknown[]>(go: (...a: A) => void) => (...a: A) => {
+    touch();
+    go(...a);
+  };
+  const onGain = touching(setGain);
+  const onMute = touching(setMute);
+  const onSolo = touching(setSolo);
   // Presets are desktop-only since design audit #6; phones get one Reset.
-  const onPreset = (id: PresetId, p: Part) => applyOps(presetOps(id, p, snapshot.stems));
-  const onReset = () => applyOps(resetOps(snapshot.stems));
+  const onPreset = touching((id: PresetId, p: Part) => applyOps(presetOps(id, p, snapshot.stems)));
+  const onReset = touching(() => applyOps(resetOps(snapshot.stems)));
   const desktop = useMedia(DESKTOP_QUERY);
+  const mouse = useMedia('(pointer: fine)');
   const [mixOpen, setMixOpen] = useState(false);
   const mixButton = useRef<HTMLButtonElement | null>(null);
   const [nowNext, setNowNext] = useState<NowNext | null>(null);
@@ -571,6 +650,8 @@ export function PlayerScreen(props: ScreenProps) {
 
   // ── the start card ("What do you play?", StartCard.tsx) ────────────────────
   const [started, setStarted] = useState(false);
+  // It started by "Tap to resume sound", so its first real Play is still to come.
+  const [resumed, setResumed] = useState(false);
   const [startClosed, setStartClosed] = useState(false);
   // A tap that came before the song was ready. `armed`: the song is ready and this screen has
   // rendered once with it, so `snapshot.stems` is the mix the Mixer has already restored.
@@ -583,10 +664,13 @@ export function PlayerScreen(props: ScreenProps) {
   }, [playingNow, counting]);
   useEffect(() => {
     setStarted(false);
+    setResumed(false);
     setStartClosed(false);
     setStartMissed(false);
   }, [jobId]);
-  const startShown = showStartCard({
+  const [shape, setShape] = useState<ShapeChord | null>(null);
+  // The shape sheet and the card never show together: the card waits until the sheet closes.
+  const startShown = !shape && showStartCard({
     phaseKind,
     loaded: phase.kind === 'loading' ? phase.loaded : 0,
     playable,
@@ -602,11 +686,22 @@ export function PlayerScreen(props: ScreenProps) {
     applyOps(p ? presetOps('mine', p, snapshot.stems) : resetOps(snapshot.stems));
     counted(null, onPlay, p !== null);
   };
+  // The part the next Play mutes, or null: only the first Play of a song whose mix nobody touched.
+  const firstPlayPart =
+    (!started || resumed) && !playingNow && !snapshot.audioBlocked && !touched && presetBlocked('mine', part, snapshot.stems) === null
+      ? part
+      : null;
+  // Said only while Play is what comes next: a count is already running towards its own start.
+  const saidPart = counting ? null : firstPlayPart;
+  // What Play will do comes first: a long loop text is cut at its end on a narrow phone.
+  const playText = saidPart && `Play mutes ${partLabel(saidPart).toLowerCase()}`;
+  const readout = [playText, loopReadout].filter(Boolean).join(' \u00b7 ');
   // Set by a tap in the card: once the card is gone, focus goes to Play (never when nobody tapped).
   const focusPlay = useRef(false);
   const onStart = (p: Part | null) => {
     focusPlay.current = true;
     if (p) onPart(p);
+    else touch();
     if (playable) {
       beginStart(p);
       return;
@@ -661,6 +756,10 @@ export function PlayerScreen(props: ScreenProps) {
   // #742: the control that opened "All chords" (the ⋯ button for the menu item, whose own
   // button is unmounted by the same click; the aside button otherwise).
   const chartOpener = useRef<HTMLElement | null>(null);
+  useBackToClose(menuOpen, () => {
+    setMenuOpen(false);
+    menuButton.current?.focus();
+  });
   useEffect(() => {
     if (!menuOpen) return;
     const first = menuRef.current?.querySelector<HTMLElement>('button, a');
@@ -668,8 +767,21 @@ export function PlayerScreen(props: ScreenProps) {
     const onDoc = (e: Event) => {
       if (!menuRef.current?.contains(e.target as Node) && e.target !== menuButton.current) setMenuOpen(false);
     };
-    globalThis.document?.addEventListener('pointerdown', onDoc);
-    return () => globalThis.document?.removeEventListener('pointerdown', onDoc);
+    // Escape closes the menu wherever focus is, before anything under it (the start card, the
+    // non-modal Mix sheet) but after a modal sheet over it: heard on the way down, and marked as used.
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented || doc.querySelector('[aria-modal="true"]')) return;
+      e.preventDefault();
+      setMenuOpen(false);
+      menuButton.current?.focus();
+    };
+    const doc = globalThis.document;
+    doc?.addEventListener('pointerdown', onDoc);
+    doc?.addEventListener('keydown', onKey, true);
+    return () => {
+      doc?.removeEventListener('pointerdown', onDoc);
+      doc?.removeEventListener('keydown', onKey, true);
+    };
   }, [menuOpen]);
 
   // ── Simple / Detailed chords (Phase A, D6) ─────────────────────────────────
@@ -790,6 +902,71 @@ export function PlayerScreen(props: ScreenProps) {
   const playing = snapshot.status === 'playing';
   const togglePlay = () => (playing ? onPause() : onPlayCounted());
 
+  // ── a tap on a chord: its shape (ChordShapeSheet.tsx) ──────────────────────
+  const shapeFrom = useRef<HTMLElement | null>(null);
+  const [shapeHintSeen, setShapeHintSeen] = useState(true);
+  useEffect(() => setShapeHintSeen(readFlag(SHAPE_HINT_SEEN_KEY)), []);
+  const [shapeByPointer, setShapeByPointer] = useState(false);
+  const onShape = useCallback((c: ShapeChord, from: HTMLElement, byPointer: boolean) => {
+    shapeFrom.current = from;
+    setShapeByPointer(byPointer);
+    setShape(c);
+    setShapeHintSeen(true);
+    writeFlag(SHAPE_HINT_SEEN_KEY);
+  }, []);
+  const closeShape = useCallback(() => setShape(null), []);
+  const shapeOpen = shape !== null;
+  // Capo and the chord view are changed in the menu or a sheet, and the click that opens those closes this.
+  useEffect(closeShape, [closeShape, jobId]);
+  // While it is open: the chords move out from under it, what it covers is inert, and a tap
+  // that is not on it, on another chord or (desktop) on a visible control closes it.
+  useLayoutEffect(() => {
+    if (!shapeOpen) return undefined;
+    const chords = chordsRef.current;
+    const layer = globalThis.document?.querySelector<HTMLElement>('[data-testid="shape-sheet"]');
+    if (!chords || !layer) return undefined;
+    const fit = () => {
+      chords.style.margin = '';
+      const c = chords.getBoundingClientRect();
+      const s = layer.getBoundingClientRect();
+      if (s.left > c.left + CHORDS_MIN_W / 2) chords.style.marginRight = `${Math.max(0, Math.min(c.right - s.left + 12, c.width - CHORDS_MIN_W))}px`;
+      else chords.style.marginBottom = `${Math.max(0, Math.min(c.bottom - s.top + 8, c.height - CHORDS_MIN_H))}px`;
+    };
+    fit();
+    const covered = desktop ? [] : Array.from(chords.closest('[data-testid="player-body"]')?.querySelectorAll<HTMLElement>('fieldset, [data-testid="part-pills"], [data-testid="transport"]') ?? []);
+    for (const el of covered) el.inert = true;
+    const onClick = (e: MouseEvent) => {
+      const t = e.target as Element | null;
+      if (!t?.closest || layer.contains(t) || t.closest(`[${SHAPE_TAP_ATTR}]`)) return;
+      if (desktop && t.closest('[data-testid="player-body"]') && t.closest('button, input, [role="slider"]') && !t.closest('[data-opens-sheet]')) return;
+      closeShape();
+    };
+    globalThis.window.addEventListener('resize', fit);
+    globalThis.document.addEventListener('click', onClick, true);
+    return () => {
+      globalThis.window.removeEventListener('resize', fit);
+      globalThis.document.removeEventListener('click', onClick, true);
+      chords.style.margin = '';
+      for (const el of covered) el.inert = false;
+    };
+  }, [shapeOpen, desktop, playable, closeShape]);
+  // A count: the numbers must be seen. The sheet stays only if it is not over them.
+  useLayoutEffect(() => {
+    if (!counting || !shapeOpen) return;
+    const n = globalThis.document.querySelector('[data-testid="count-in"] > span')?.getBoundingClientRect();
+    const s = globalThis.document.querySelector('[data-testid="shape-sheet"]')?.getBoundingClientRect();
+    if (n && s && n.left < s.right && s.left < n.right && n.top < s.bottom && s.top < n.bottom) closeShape();
+  }, [counting, shapeOpen, closeShape]);
+  // Opened by pointer on a big screen or with a mouse: back to the chord area, where Space still plays (on a chord it would reopen the sheet).
+  // The tapped cell may have left the screen as the song moved on: then the Now chord, then Play.
+  const shapeReturn = () => {
+    if ((desktop || mouse) && shapeByPointer && chordsRef.current) return chordsRef.current;
+    const from = shapeFrom.current?.isConnected ? shapeFrom.current : chordsRef.current?.querySelector<HTMLElement>(`[${SHAPE_TAP_ATTR}]`);
+    return from ?? playButtonRef.current ?? menuButton.current;
+  };
+  const shapeNow = useMemo(() => (nowNext?.nowLabel ? { label: nowNext.nowLabel, name: nowNext.now, spoken: nowNext.nowSpoken } : null), [nowNext]);
+  const shapeNext = useMemo(() => (nowNext?.nextLabel ? { label: nowNext.nextLabel, name: nowNext.next, spoken: nowNext.nextSpoken } : null), [nowNext]);
+
   // P1.2: no chords -> the section name large, bar/beat, one line. Design audit
   // #6 (2026-11-30): no presets here any more (they were phone-only here, and
   // phones have none now); the Mix sheet, and the pills where they show, mix.
@@ -824,7 +1001,10 @@ export function PlayerScreen(props: ScreenProps) {
       data-phase={phase.kind}
       data-player-fullscreen=""
       data-layout={desktop ? 'desktop' : 'phone'}
+      data-large-text={textScale > 1 ? '' : undefined}
+      style={textScale > 1 ? ({ '--text-scale': textScale } as CSSProperties) : undefined}
     >
+      <span className={styles.textProbe} ref={textProbe} aria-hidden="true" />
       <header className={styles.head}>
         <a
           className={styles.back}
@@ -884,14 +1064,6 @@ export function PlayerScreen(props: ScreenProps) {
             aria-expanded={menuOpen}
             aria-controls="player-menu"
             onClick={() => setMenuOpen((o) => !o)}
-            onKeyDown={(e) => {
-              // Escape on the ⋯ button itself closes its menu first (and not a
-              // non-modal Mix sheet behind it).
-              if (e.key === 'Escape' && menuOpen) {
-                e.preventDefault();
-                setMenuOpen(false);
-              }
-            }}
             data-testid="player-more"
           >
             <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false">
@@ -905,13 +1077,6 @@ export function PlayerScreen(props: ScreenProps) {
               id="player-menu"
               ref={menuRef}
               className={styles.menu}
-              onKeyDown={(e) => {
-                if (e.key === 'Escape') {
-                  e.preventDefault(); // the menu used the key: a non-modal Mix sheet stays open
-                  setMenuOpen(false);
-                  menuButton.current?.focus();
-                }
-              }}
             >
               {/* #496: the chord items, like Capo / transpose below, show only
                   when the song has chords (reported by the overlay). */}
@@ -992,12 +1157,13 @@ export function PlayerScreen(props: ScreenProps) {
                 Song info
               </button>
               {/* #487 (QA S4): the beta feedback mailto, the same link as /account
-                  (components/landing/legal.ts). No backend. Always last. */}
+                  (components/landing/legal.ts). No backend. Always last. It leaves the menu
+                  open: closing steps back in history, which can cancel the link
+                  (the rule in lib/ui/back-to-close.ts). */}
               <a
                 href={FEEDBACK_URL}
                 className={styles.menuItem}
                 data-testid="menu-send-feedback"
-                onClick={() => setMenuOpen(false)}
               >
                 Send feedback
               </a>
@@ -1042,6 +1208,7 @@ export function PlayerScreen(props: ScreenProps) {
           missing={notice ? (noticeParts(notice)?.[0] ?? null) : null}
           missed={startMissed}
           areaRef={chordsRef}
+          largeText={textScale > 1}
           onStart={onStart}
           onCancel={() => {
             focusPlay.current = false;
@@ -1113,6 +1280,7 @@ export function PlayerScreen(props: ScreenProps) {
             <div
               className={styles.chords}
               ref={chordsRef}
+              tabIndex={-1}
               data-testid="player-harmony-track"
               onWheel={onUserScroll}
               onTouchMove={onUserScroll}
@@ -1133,6 +1301,9 @@ export function PlayerScreen(props: ScreenProps) {
                 musicalKey={musicalKey}
                 onHasChords={onHasChords}
                 playing={playing}
+                onShape={onShape}
+                shapeHint={!shapeHintSeen && !startShown}
+                textScale={textScale}
               />
             </div>
           </div>
@@ -1171,6 +1342,7 @@ export function PlayerScreen(props: ScreenProps) {
                 loopState={sections.length === 0 ? 'disabled' : shown.on ? 'on' : 'off'}
                 onToggleLoop={onToggleLoop}
                 playButtonRef={playButtonRef}
+                playLabel={saidPart ? withoutLabel(saidPart) : null}
                 mix={
                   desktop
                     ? null
@@ -1197,13 +1369,14 @@ export function PlayerScreen(props: ScreenProps) {
             <div className={styles.asideMixer}>
               {/* Story 2.7: `jobId` is what makes the Mixer remember this job's
                   fader positions, mutes and solos for the session. */}
-              <Mixer stems={snapshot.stems} onGain={onGain} onMute={onMute} onSolo={onSolo} jobId={jobId} />
+              <Mixer stems={snapshot.stems} onGain={setGain} onMute={setMute} onSolo={setSolo} onTouch={touch} jobId={jobId} />
             </div>
             {/* #498: gated like the ⋯ chord items (#496): no chords, no empty chord sheet. */}
             {hasChords ? (
               <button
                 type="button"
                 className={styles.asideButton}
+                data-opens-sheet=""
                 onClick={(e) => {
                   chartOpener.current = e.currentTarget;
                   setChartOpen(true);
@@ -1223,17 +1396,33 @@ export function PlayerScreen(props: ScreenProps) {
           returnFocus={() => mixButton.current}
           jobId={jobId}
           stems={snapshot.stems}
-          onGain={onGain}
-          onMute={onMute}
-          onSolo={onSolo}
+          onGain={setGain}
+          onMute={setMute}
+          onSolo={setSolo}
+          onTouch={touch}
           onReset={onReset}
           nowNext={nowNext}
           whereText={nowNext ? null : whereText}
           playing={playing}
+          playLabel={saidPart ? withoutLabel(saidPart) : null}
+          playText={playText}
           canPlay={snapshot.durationSec > 0}
           onTogglePlay={togglePlay}
         />
       ) : null}
+
+      <ChordShapeSheet
+        chord={shape}
+        now={shapeNow}
+        next={shapeNext}
+        defaultInstrument={part === 'keys' ? 'piano' : 'guitar'}
+        playing={playing}
+        canPlay={playable && snapshot.durationSec > 0}
+        onTogglePlay={togglePlay}
+        onClose={closeShape}
+        returnFocus={shapeReturn}
+        byPointer={shapeByPointer}
+      />
 
       <Sheet
         open={chartOpen}

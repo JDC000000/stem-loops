@@ -2,6 +2,7 @@
 
 import { useEffect, useRef } from 'react';
 import type { KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent, ReactNode } from 'react';
+import { useBackToClose } from '@/lib/ui/back-to-close';
 import styles from './Sheet.module.css';
 
 const FOCUSABLE =
@@ -43,13 +44,17 @@ export interface SheetProps {
    * open and back on close.
    */
   readonly modal?: boolean;
+  /** Focus the dialog itself on open, not a control in it, so the Space key stays the player's. */
+  readonly focusDialog?: boolean;
+  /** Extra class on the backdrop layer, for a sheet that sits somewhere else. */
+  readonly className?: string;
 }
 
 /**
  * A modal bottom sheet (design v1.4, P1.3): `role="dialog"`, `aria-modal`,
  * focus moved in on open, Tab trapped inside, Escape / Close / a tap on the
  * backdrop / a swipe down on the handle dismiss it, and focus goes back to
- * whatever opened it.
+ * whatever opened it. The browser's Back closes it too (lib/ui/back-to-close.ts).
  *
  * The backdrop closes the sheet on `click`, not `pointerdown` (#706): closing
  * on pointerdown unmounts the backdrop while the finger is still down, and the
@@ -63,7 +68,7 @@ export interface SheetProps {
  * (Sheet.module.css). With `modal={false}` it is the non-modal variant (see
  * the prop).
  */
-export function Sheet({ open, onClose, labelledBy, children, keepMounted = false, returnFocus, testId, handle = true, modal = true }: SheetProps) {
+export function Sheet({ open, onClose, labelledBy, children, keepMounted = false, returnFocus, testId, handle = true, modal = true, focusDialog = false, className }: SheetProps) {
   const ref = useRef<HTMLDivElement | null>(null);
   const opener = useRef<HTMLElement | null>(null);
   const drag = useRef<number | null>(null);
@@ -74,13 +79,16 @@ export function Sheet({ open, onClose, labelledBy, children, keepMounted = false
   close.current = onClose;
   const back = useRef(returnFocus);
   back.current = returnFocus;
+  const whole = useRef(focusDialog);
+  whole.current = focusDialog;
+  useBackToClose(open, onClose);
 
   useEffect(() => {
     if (!open) return;
     const doc = globalThis.document;
     opener.current = (doc?.activeElement as HTMLElement | null) ?? null;
     const el = ref.current;
-    const first = el?.querySelector<HTMLElement>('[data-autofocus]') ?? el?.querySelector<HTMLElement>(FOCUSABLE);
+    const first = (whole.current ? el : null) ?? el?.querySelector<HTMLElement>('[data-autofocus]') ?? el?.querySelector<HTMLElement>(FOCUSABLE);
     first?.focus();
     return () => {
       // The caller's target (the Mix button, the ⋯ button) when it names one;
@@ -92,14 +100,16 @@ export function Sheet({ open, onClose, labelledBy, children, keepMounted = false
     };
   }, [open]);
 
-  // Non-modal: focus may be anywhere on the page (the sheet does not trap it),
-  // so Escape is heard at the document. A handler that already used the key
-  // (the ⋯ menu closing itself, a modal sheet) calls preventDefault and wins.
+  // Focus may be anywhere on the page (a non-modal sheet does not trap it, and a
+  // modal one loses it when the focused control goes away), so Escape is heard at
+  // the document. A handler that already used the key (the ⋯ menu closing itself, a
+  // modal sheet) calls preventDefault and wins; a non-modal sheet waits for a modal one.
   useEffect(() => {
-    if (!open || modal) return;
+    if (!open) return;
     const doc = globalThis.document;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || e.defaultPrevented) return;
+      if (!modal && doc.querySelector('[aria-modal="true"]')) return;
       e.preventDefault();
       close.current();
     };
@@ -110,6 +120,7 @@ export function Sheet({ open, onClose, labelledBy, children, keepMounted = false
   if (!open && !keepMounted) return null;
 
   const onKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (e.defaultPrevented) return; // the open ⋯ menu used it
     if (e.key === 'Escape') {
       e.stopPropagation();
       e.preventDefault();
@@ -136,7 +147,7 @@ export function Sheet({ open, onClose, labelledBy, children, keepMounted = false
 
   return (
     <div
-      className={modal ? styles.backdrop : `${styles.backdrop} ${styles.modeless}`}
+      className={[styles.backdrop, modal ? '' : styles.modeless, className].filter(Boolean).join(' ')}
       hidden={!open}
       data-testid={testId ? `${testId}-backdrop` : undefined}
       data-modal={modal ? undefined : 'false'}
@@ -159,6 +170,7 @@ export function Sheet({ open, onClose, labelledBy, children, keepMounted = false
         ref={ref}
         className={styles.sheet}
         role="dialog"
+        tabIndex={focusDialog ? -1 : undefined}
         aria-modal={modal ? 'true' : undefined}
         aria-labelledby={labelledBy}
         data-testid={testId}

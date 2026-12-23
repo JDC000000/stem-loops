@@ -1,0 +1,237 @@
+'use client';
+
+// S5: a shared set in the bandmate's own account. Same order as the owner's. Every song says what
+// it has now: "Ready" (plays), "Getting ready" (its audio is being made) or "Chords now" (a copied
+// chart, readable at once). A progress line names the first song getting ready. One lime action
+// at the bottom: play or open the first song.
+//
+// A song that has no audio yet opens its own view first: the chart if there is one, then "Play
+// along", which makes the audio (POST itemAudioApi, 30B's route); a song they don't already have
+// uses one of their songs. An uploaded song (or a demo song with nothing to play) has no link, so
+// its view says so and offers no Play along.
+import { useEffect, useRef, useState } from 'react';
+import { itemAudioApi, itemChordsApi, NO_LINK, NO_LINK_MSG, type MakeAudioResponse } from '@/lib/set-share-join';
+import { playHref, type SetListDetail } from '@/lib/set-lists';
+import type { Part } from '@/lib/play/presets';
+import { SharedChart } from '@/components/share/SharedChart';
+import setStyles from '@/components/setlists/SetLists.module.css';
+import styles from './SetShare.module.css';
+import {
+  CHART_BACK,
+  CHART_GONE,
+  CHART_PLAY,
+  CHART_PLAY_NOTE,
+  DEMO_GONE,
+  EDIT_SET,
+  firstGettingReady,
+  gettingReadyLine,
+  NO_CHART_YET,
+  OPEN_FAILED,
+  OPENING,
+  primaryAction,
+  songStatus,
+  yourSetLine,
+  type SetSong,
+} from './set-share-ui';
+
+export interface BandmateSetProps {
+  readonly list: Omit<SetListDetail, 'items'> & { items: SetSong[] };
+  /** The remembered part (readPart), for "You play bass". */
+  readonly part: Part | null;
+  readonly go?: (href: string) => void;
+  /** Rename, reorder, remove or delete: SetListView's usual controls for this copy. */
+  readonly onEdit?: () => void;
+  /** Back from editing the copy: the set's name takes focus (not <body>). */
+  readonly focusTitle?: boolean;
+}
+
+const navigate = (href: string) => window.location.assign(href);
+
+/** Why a song with no audio can't get any here, or null when Play along can make it. */
+function cannotPlay(song: SetSong): string | null {
+  if (song.job_id) return null;
+  if (song.source === 'upload') return NO_LINK_MSG;
+  if (song.source === 'demo') return DEMO_GONE;
+  return null;
+}
+
+export function BandmateSet({ list, part, go = navigate, onEdit, focusTitle = false }: BandmateSetProps) {
+  // The open song by id: looked up in the list on every render, so the parent's reloads show
+  // here too (a song that became ready plays; one that left the set goes back to the list).
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [opening, setOpening] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const busy = useRef(false);
+  const song = openId ? (list.items.find((s) => s.item_id === openId) ?? null) : null;
+
+  // Focus follows the view: the song's heading on open (at the top of the page), its row again
+  // on the way back.
+  const heading = useRef<HTMLHeadingElement | null>(null);
+  const backTo = useRef<string | null>(null);
+  const listRef = useRef<HTMLOListElement | null>(null);
+  const title = useRef<HTMLHeadingElement | null>(null);
+  useEffect(() => {
+    if (focusTitle) title.current?.focus();
+  }, [focusTitle]);
+  useEffect(() => {
+    if (openId) {
+      window.scrollTo?.(0, 0);
+      heading.current?.focus({ preventScroll: true });
+    } else if (backTo.current) {
+      listRef.current?.querySelector<HTMLElement>(`[data-item="${backTo.current}"] button`)?.focus();
+      backTo.current = null;
+    }
+  }, [openId]);
+  useEffect(() => {
+    if (openId && !song) setOpenId(null); // removed from the set meanwhile
+  }, [openId, song]);
+  // Back from the player (bfcache): the button is live again.
+  useEffect(() => {
+    const onShow = (e: PageTransitionEvent) => {
+      if (!e.persisted) return;
+      busy.current = false;
+      setOpening(false);
+    };
+    window.addEventListener('pageshow', onShow);
+    return () => window.removeEventListener('pageshow', onShow);
+  }, []);
+
+  /** Make the song's audio in this account, then open the player. */
+  const makeAndPlay = async (s: SetSong) => {
+    if (busy.current) return; // one request per tap, however fast the taps
+    busy.current = true;
+    setOpening(true);
+    setError(null);
+    let leaving = false;
+    try {
+      const res = await fetch(itemAudioApi(list.id, s.item_id), { method: 'POST', cache: 'no-store' });
+      const body = (await res.json().catch(() => null)) as (MakeAudioResponse & { error_code?: string; message?: string }) | null;
+      if (res.ok && body?.id) {
+        leaving = true; // navigation has started: stay busy until the page goes
+        return go(playHref(body.id, list.id));
+      }
+      setError(body?.error_code === NO_LINK ? NO_LINK_MSG : body?.message || OPEN_FAILED);
+    } catch {
+      setError(OPEN_FAILED);
+    } finally {
+      if (!leaving) {
+        busy.current = false;
+        setOpening(false);
+      }
+    }
+  };
+
+  const open = (s: SetSong) => {
+    const st = songStatus(s);
+    if ((st.kind === 'ready' || st.kind === 'getting-ready') && s.job_id) return go(playHref(s.job_id, list.id));
+    setError(null);
+    setOpenId(s.item_id);
+  };
+  const back = () => {
+    backTo.current = openId;
+    setError(null);
+    setOpenId(null);
+  };
+
+  if (song) {
+    const st = songStatus(song);
+    const playable = (st.kind === 'ready' || st.kind === 'getting-ready') && !!song.job_id;
+    const blocked = cannotPlay(song);
+    return (
+      <main className={setStyles.page} data-testid="bandmate-chart">
+        <button type="button" className={`${setStyles.textLink} ${styles.linkBtn}`} onClick={back} data-testid="bandmate-back">
+          {CHART_BACK}
+        </button>
+        <h1 className={`${setStyles.title} ${styles.focusHead}`} ref={heading} tabIndex={-1}>
+          {song.title}
+        </h1>
+        {st.kind === 'chords' ? (
+          <SharedChart token="" itemId={song.item_id} api={itemChordsApi(list.id, song.item_id)} goneText={CHART_GONE} />
+        ) : blocked || playable ? null : (
+          <p className={setStyles.status}>{NO_CHART_YET}</p>
+        )}
+        {blocked ? (
+          <p className={setStyles.status} data-testid="bandmate-no-link">
+            {blocked}
+          </p>
+        ) : (
+          <div className={styles.bar}>
+            <button
+              type="button"
+              className={styles.primary}
+              // Became ready while this view was open: it plays, and spends nothing.
+              onClick={() => (playable ? go(playHref(song.job_id as string, list.id)) : void makeAndPlay(song))}
+              aria-disabled={opening || undefined}
+              data-testid="bandmate-chart-play"
+            >
+              {CHART_PLAY}
+            </button>
+            <p className={styles.note} role="status" data-testid="bandmate-status">
+              {opening ? OPENING : ''}
+            </p>
+            {error ? (
+              <p className={setStyles.error} role="alert" data-testid="bandmate-error">
+                {error}
+              </p>
+            ) : playable ? null : (
+              <p className={styles.note}>{CHART_PLAY_NOTE}</p>
+            )}
+          </div>
+        )}
+      </main>
+    );
+  }
+
+  const waiting = firstGettingReady(list.items);
+  const primary = primaryAction(list.items);
+  return (
+    <main className={setStyles.page} data-testid="bandmate-set">
+      <p className={styles.kicker}>Your set</p>
+      <h1 className={`${setStyles.title} ${styles.focusHead}`} ref={title} tabIndex={-1} data-testid="bandmate-title">
+        {list.name}
+      </h1>
+      <p className={styles.meta} data-testid="bandmate-meta">
+        {yourSetLine(part, list.items.length)}
+      </p>
+      {waiting ? (
+        <p className={styles.progress} role="status" data-testid="bandmate-progress">
+          {gettingReadyLine(waiting)}
+        </p>
+      ) : null}
+      <ol className={setStyles.list} ref={listRef}>
+        {list.items.map((s, i) => {
+          const st = songStatus(s);
+          return (
+            <li key={s.item_id} className={setStyles.row} data-testid="bandmate-song" data-kind={st.kind} data-item={s.item_id}>
+              <button type="button" className={`${setStyles.rowLink} ${styles.rowBtn}`} onClick={() => open(s)}>
+                <span className={setStyles.pos} aria-hidden="true">
+                  {i + 1}
+                </span>
+                <span className={setStyles.rowText}>
+                  <span className={setStyles.rowTitle}>{s.title}</span>
+                </span>
+                {st.chip ? (
+                  <span className={`${styles.chip} ${st.kind === 'ready' ? styles.chipReady : ''}`} data-testid="bandmate-chip">
+                    {st.chip}
+                  </span>
+                ) : null}
+              </button>
+            </li>
+          );
+        })}
+      </ol>
+      {primary ? (
+        <div className={styles.bar}>
+          <button type="button" className={styles.primary} onClick={() => open(primary.song)} data-testid="bandmate-primary">
+            {primary.label}
+          </button>
+        </div>
+      ) : null}
+      {onEdit ? (
+        <button type="button" className={`${setStyles.textLink} ${styles.linkBtn}`} onClick={onEdit} data-testid="bandmate-edit">
+          {EDIT_SET}
+        </button>
+      ) : null}
+    </main>
+  );
+}

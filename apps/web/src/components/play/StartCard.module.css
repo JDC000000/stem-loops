@@ -1,10 +1,10 @@
 /* The start card: over the top of the chord stage, like .signUp (Player.module.css), so the
    stage keeps its height. It hangs from a zero-height line right under the header (and the
    set-list row, when there is one), so it never moves when the transport appears below.
-   Not lime: lime stays on the transport's Play. */
+   Not lime: lime stays on the transport's Play. Under every sheet (Sheet.module.css: 10). */
 .anchor {
   position: relative;
-  z-index: 15;
+  z-index: 9;
   flex-shrink: 0;
   width: 100%;
   height: 0;
@@ -22,18 +22,41 @@
   gap: 8px;
   padding: 10px 12px 12px;
   container-type: inline-size;
-  overflow-y: auto;
-  overscroll-behavior: contain;
   border: 1px solid var(--border-control);
   border-radius: var(--radius-md, 4px);
   background: var(--bg-elevated);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
 }
 .card > * { flex-shrink: 0; }
+/* Only this scrolls. The 4px all round is room for a focus ring, which the scroll box would cut;
+   the 6px above is what .text is pulled up by. */
+.card > .body {
+  flex-shrink: 1;
+  min-height: 0;
+  margin: -6px -4px -4px;
+  padding: 6px 4px 4px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+/* More below (large text): the card's last line fades out. It takes no tap. */
+.card[data-more]::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 28px;
+  background: linear-gradient(transparent, var(--bg-elevated));
+  pointer-events: none;
+}
+.body { display: flex; flex-direction: column; gap: 8px; }
+.body.row { flex-direction: row; }
+.body > * { flex-shrink: 0; }
 .title {
   margin: 0;
   padding-right: 40px;
-  font-size: 17px;
+  /* Large text (--text-scale, Player.module.css): it stops at 28px, one line on a phone, so the parts fit. */
+  font-size: min(17px, calc(28px / var(--text-scale, 1)));
   line-height: 1.3;
   font-weight: var(--weight-bold);
   color: var(--text-primary);
@@ -45,6 +68,8 @@
   line-height: 1.35;
   color: var(--text-secondary);
 }
+/* Large text: the sentence stands under the parts, clear of the X. */
+.text.after { margin: 0; padding-right: 0; }
 .why { margin: 0; font-size: 13px; line-height: 1.35; color: var(--text-secondary); }
 .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .part,
@@ -71,7 +96,7 @@
 @container (min-width: 390px) {
   .part { flex-basis: 0; }
 }
-.part.main { flex-basis: 100%; min-height: 52px; font-size: 18px; }
+.part.main { flex-basis: 100%; min-height: 52px; font-size: min(18px, calc(28px / var(--text-scale, 1))); }
 .part[aria-disabled='true'] {
   background: none;
   border-color: var(--border-control);
@@ -134,5 +159,6 @@
   .card { top: 4px; gap: 6px; padding: 6px 10px 8px; }
   .title { line-height: 1.15; }
   .text { margin-top: -4px; line-height: 1.3; }
-  .row { gap: 6px; }
+  .row,
+  .body { gap: 6px; }
 }

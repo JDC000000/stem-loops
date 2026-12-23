@@ -80,6 +80,10 @@ import {
   type SetListDetail,
   type SetListItem,
 } from '@/lib/set-lists';
+import { ShareSet } from './ShareSet';
+import { BandmateSet } from '@/components/set-share/BandmateSet';
+import { readPart } from '@/lib/play/presets';
+import { CHART_NOW_CHIP } from '@/components/set-share/set-share-ui';
 import styles from './SetLists.module.css';
 
 type State =
@@ -170,6 +174,9 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
   const isDemo = id === DEMO_SET_ID;
   const api = isDemo ? '/api/set-lists/demo' : `/api/set-lists/${encodeURIComponent(id)}`;
   const [state, setState] = useState<State>({ kind: 'loading' });
+  // A bandmate's copy opens on its own view (29C S5); "Edit this set" shows the usual controls.
+  const [editCopy, setEditCopy] = useState(false);
+  const [backFromEdit, setBackFromEdit] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [confirm, setConfirm] = useState(false);
   const [rename, setRename] = useState(false);
@@ -358,12 +365,21 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
   const editable = !!list && !list.is_demo;
   const itemCount = list?.items.length ?? 0;
 
-  const toggleEditing = () => {
+  const toggleEditing = async () => {
     cancelDrag();
+    const next = !editing;
+    // A bandmate's copy came here from its own view by "Edit this set": Done goes back there, with
+    // focus on the set's name. A take-out that fails keeps this view, where its message shows.
+    if (!next && latest.current?.from_share === true) {
+      if (pendingRef.current && !(await commitRemoval())) return;
+      setEditing(false);
+      setBackFromEdit(true);
+      setEditCopy(false);
+      return;
+    }
     // A pending take-out goes now; commitRemoval drops the row synchronously (before its await),
     // so `latest` already holds the list without it.
     if (pendingRef.current) void commitRemoval();
-    const next = !editing;
     setEditing(next);
     setModeLine(next ? 'Editing. Move songs or take them out, then choose Done.' : 'Done editing.');
     // Leaving Edit mode on a list that is (now) empty hides the button: keep focus on the page's
@@ -684,6 +700,21 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
     );
   }
 
+  // A set joined from a bandmate's share link (29C S5): its own view, refreshed by the same load.
+  if (list.from_share === true && !editCopy)
+    return (
+      <BandmateSet
+        list={list}
+        part={readPart()}
+        focusTitle={backFromEdit}
+        onEdit={() => {
+          setBackFromEdit(false);
+          setEditCopy(true);
+          setEditing(true); // straight into edit mode; Done returns to the bandmate view
+        }}
+      />
+    );
+
   return (
     <main className={styles.page} data-testid="set-view" data-state="ok" data-demo={list.is_demo ? 'true' : 'false'}>
       <p className={styles.status} style={{ margin: 0 }}>
@@ -734,7 +765,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
 
       {list.items.length === 0 ? (
         <p className={styles.status} data-testid="set-empty">
-          No songs yet. Open a song and choose ⋯ then “Add to set list…”.
+          No songs yet. Open a song from your <a href="/history" style={{ color: 'inherit' }}>song library</a> and choose ⋯ then “Add to set list…”.
         </p>
       ) : (
         <ol
@@ -769,7 +800,9 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
                 </li>
               );
             }
-            const label = itemStateLabel(it.state);
+            // On a bandmate's copy a song with a copied chart is readable now, not broken (29C S5).
+            const chartReadable = list.from_share === true && it.chart === true && it.state !== 'ready' && it.state !== 'processing';
+            const label = chartReadable ? CHART_NOW_CHIP : itemStateLabel(it.state);
             const playable = it.state === 'ready' && !!it.job_id;
             const body = (
               <>
@@ -777,7 +810,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
                   {i + 1}
                 </span>
                 <span className={styles.rowText}>
-                  <span className={`${styles.rowTitle} ${playable ? '' : styles.dim}`}>{it.title}</span>
+                  <span className={`${styles.rowTitle} ${playable || chartReadable ? '' : styles.dim}`}>{it.title}</span>
                   {label ? (
                     <span className={styles.chip} data-testid="set-item-state" data-state={it.state}>
                       <span className={styles.chipText}>{label}</span>
@@ -860,6 +893,8 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
         </ol>
       )}
 
+      {editable ? <ShareSet listId={list.id} name={list.name} hasSongs={itemCount > 0} /> : null}
+
       {editable ? (
         <div className={styles.actions}>
           <button ref={deleteButton} type="button" className={styles.danger} onClick={() => setConfirm(true)} data-testid="set-delete">
@@ -888,9 +923,14 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
 
       <Sheet open={rename} onClose={() => setRename(false)} labelledBy="rename-set-title" returnFocus={() => renameButton.current} testId="set-rename-sheet">
         <form className={styles.sheetBody} onSubmit={doRename}>
-          <h2 id="rename-set-title" className={styles.sheetTitle}>
-            Rename set list
-          </h2>
+          <div className={styles.sheetHead}>
+            <h2 id="rename-set-title" className={styles.sheetTitle}>
+              Rename set list
+            </h2>
+            <button type="button" className={styles.secondary} onClick={() => setRename(false)}>
+              Cancel
+            </button>
+          </div>
           <label className={styles.label} htmlFor="rename-set-name">
             Name
           </label>

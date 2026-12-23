@@ -60,6 +60,9 @@ before(async () => {
   if (skip) return;
   client = new pg.Client({ connectionString: DB_URL });
   await client.connect();
+  // One lock shared with practice-events-pg.test.mjs: that file DROPs/ALTERs/RENAMEs practice_events while
+  // this one holds row locks in a long transaction; run in parallel they deadlock (R2 B2).
+  await client.query("SELECT pg_advisory_lock(hashtext('test:practice_events'))");
   await client.query('BEGIN');
   globalThis.__puClient = client;
   for (const id of [ME, OTHER]) {
@@ -240,5 +243,21 @@ test('R1: minutes — a missing table reads 0; any other DB error is a 500, not 
   } finally {
     console.error = realError;
     globalThis.__puClient = client;
+  }
+});
+
+test('R2: the route clamps `since` — rows older than the window never count, a future value falls back', { skip }, async () => {
+  as(ME);
+  await client.query('SAVEPOINT pu_r2');
+  try {
+    await client.query('DELETE FROM public.practice_events WHERE user_id = $1::uuid', [ME]);
+    await minutes(ME, 2);
+    await minutes(ME, 7, "interval '30 days'");
+    for (const since of ['0', '1', String(Date.now() - 30 * 86_400_000), String(Date.now() + 86_400_000), 'abc']) {
+      const res = await get({ ids: ids.mine, since });
+      assert.equal(res.body.minutes_this_week, 2, since);
+    }
+  } finally {
+    await client.query('ROLLBACK TO SAVEPOINT pu_r2');
   }
 });

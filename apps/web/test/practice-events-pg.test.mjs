@@ -33,6 +33,10 @@ let pool, route, SV, RL;
 if (!skip) {
   const { Pool } = require('pg');
   pool = new Pool({ connectionString: DB_URL, max: 4 });
+  // Shared with pick-up-pg.test.mjs (R2 B2): this file DROPs/ALTERs/RENAMEs practice_events, so it must not
+  // run while that file holds practice_events row locks. Session lock on a dedicated connection.
+  globalThis.__peLock = await pool.connect();
+  await globalThis.__peLock.query("SELECT pg_advisory_lock(hashtext('test:practice_events'))");
   globalThis.__pePool = pool;
   const graph = buildModuleGraph({
     name: 'practice-events-pg',
@@ -69,6 +73,7 @@ after(async () => {
     await pool.query('ALTER TABLE IF EXISTS public.practice_events_hidden_by_test RENAME TO practice_events').catch(() => {});
     await cleanup();
     await pool.query(`DELETE FROM public.practice_events WHERE user_id IS NULL AND anon_hash IS NULL AND prop = 'pgtest'`).catch(() => {});
+    globalThis.__peLock?.release(true);
     await pool.end();
   }
 });

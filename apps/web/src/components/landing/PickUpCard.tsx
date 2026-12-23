@@ -9,15 +9,30 @@
 //   * a first visit on this browser (no song ever opened here: no request is made);
 //   * a song that is gone, not theirs or not finished (the route answers song: null);
 //   * any error. The home page is then exactly as it was.
-// No space is reserved, so first-time and signed-out visitors see no jump. A returning player
-// sees the card appear once, above the paste box.
+// WHERE IT GOES (29C, 12-23; the home page mounts it twice, place="top" and place="below"):
+//   * a device that showed the card last time: ABOVE the paste box, in space the landing's boot
+//     script reserves before first paint (html.pick-up-expected: this device's flag plus a session
+//     cookie), so the card fills a hole that is already there and nothing moves;
+//   * anyone else: UNDER the paste box, where its arrival moves nothing a visitor already sees.
+// Only one of the two ever renders or asks the server. Signed-out and first-time visitors get no
+// reserved space and no jump. If the reserved card turns out to have nothing to show, the class
+// comes off (the space closes once) and the flag is cleared, so it does not happen again.
 //
 // The page is static and CDN-cached, so all of this happens in the browser after mount.
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { mayBeSignedIn } from '@/lib/session-hint';
 import { readLastOpened } from '@/lib/library';
 import { readPart, type Part } from '@/lib/play/presets';
-import { PICK_UP_KICKER, PICK_UP_PLAY, localWeekStartMs, pickUpCandidates, pickUpView, type PickUpView } from '@/lib/pick-up';
+import {
+  PICK_UP_EXPECTED_CLASS,
+  PICK_UP_SHOWN_KEY,
+  PICK_UP_KICKER,
+  PICK_UP_PLAY,
+  localWeekStartMs,
+  pickUpCandidates,
+  pickUpView,
+  type PickUpView,
+} from '@/lib/pick-up';
 
 type KV = { getItem(k: string): string | null; setItem(k: string, v: string): void };
 
@@ -27,6 +42,10 @@ export type PickUpDeps = {
   part: () => Part | null;
   fetch: (url: string, init?: RequestInit) => Promise<{ ok: boolean; json(): Promise<unknown> }>;
   now: () => Date;
+  /** Did the boot script reserve the space above the paste box (html.pick-up-expected)? */
+  expected: () => boolean;
+  /** The space turned out not to be needed: close it. */
+  release: () => void;
 };
 
 const browserDeps: PickUpDeps = {
@@ -41,35 +60,77 @@ const browserDeps: PickUpDeps = {
   part: () => readPart(),
   fetch: (url, init) => fetch(url, init),
   now: () => new Date(),
+  expected: () => {
+    try {
+      return document.documentElement.classList.contains(PICK_UP_EXPECTED_CLASS);
+    } catch {
+      return false;
+    }
+  },
+  release: () => {
+    try {
+      document.documentElement.classList.remove(PICK_UP_EXPECTED_CLASS);
+    } catch {
+      /* nothing reserved */
+    }
+  },
 };
 
-export function PickUpCard({ deps = browserDeps }: { deps?: PickUpDeps }) {
+/** Remember for the next visit how tall the card was, or 0 for none (read by the boot script). */
+function remember(store: KV | null, height: number) {
+  try {
+    store?.setItem(PICK_UP_SHOWN_KEY, String(Math.max(0, Math.round(height))));
+  } catch {
+    /* private mode: no reserved space next time, the card goes under the paste box */
+  }
+}
+
+export type PickUpPlace = 'top' | 'below';
+
+export function PickUpCard({ deps = browserDeps, place }: { deps?: PickUpDeps; place?: PickUpPlace }) {
   const [view, setView] = useState<PickUpView | null>(null);
+  const card = useRef<HTMLElement | null>(null);
+  // Once shown, its height is what the next visit holds before paint (1 when it can't be measured).
+  useEffect(() => {
+    if (view) remember(deps.storage(), card.current?.offsetHeight || 1);
+  }, [view, deps]);
 
   useEffect(() => {
     let live = true;
+    // With a place, only the instance that matches the reserved space does anything.
+    const top = place === 'top';
+    const mine = place === undefined || deps.expected() === top;
+    if (!mine) return;
+    let shown = false;
     (async () => {
       try {
         if (!mayBeSignedIn(deps.cookie)) return;
-        const ids = pickUpCandidates(readLastOpened(deps.storage()));
-        if (ids.length === 0) return;
+        const store = deps.storage();
+        const ids = pickUpCandidates(readLastOpened(store));
+        if (ids.length === 0) return remember(store, 0);
         const qs = new URLSearchParams({ ids: ids.join(','), since: String(localWeekStartMs(deps.now())) });
         const res = await deps.fetch(`/api/users/me/pick-up?${qs.toString()}`, { cache: 'no-store', credentials: 'same-origin' });
         if (!res.ok) return;
         const v = pickUpView(await res.json(), deps.part());
-        if (live && v) setView(v);
+        if (!v) remember(store, 0);
+        if (live && v) {
+          shown = true;
+          setView(v);
+        }
       } catch {
         // Nothing to show: the home page stays as it is.
+      } finally {
+        if (top && !shown && live) deps.release();
       }
     })();
     return () => {
       live = false;
     };
-  }, [deps]);
+  }, [deps, place]);
 
   if (!view) return null;
   return (
-    <section className="pick-up" aria-labelledby="pick-up-h" data-testid="pick-up">
+    <section ref={card} className="pick-up" aria-labelledby="pick-up-h" data-testid="pick-up">
       <p className="pick-up-kicker">{PICK_UP_KICKER}</p>
       <h2 id="pick-up-h" className="pick-up-title" data-testid="pick-up-title">
         {view.title}

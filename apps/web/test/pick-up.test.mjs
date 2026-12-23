@@ -10,6 +10,7 @@
 //     rendered, and for signed out / first visit no request is even made;
 //   * the static home page renders no card and reserves no space (no flash, no jump).
 // happy-dom only: no layout, not run in a browser or on a phone.
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import assert from './helpers/dom-assert.mjs';
 
@@ -159,7 +160,9 @@ test('song gone (expired or deleted), a bad answer, a server error or offline: n
 
 test('the static home page renders no card and no placeholder for it', async () => {
   const home = await renderPage('app/(landing)/page.tsx');
-  assert.doesNotMatch(home.html, /pick-up/);
+  // Only the empty slot above the paste box: it has no size unless the boot script held the space.
+  assert.equal((home.html.match(/<div class="pick-up-slot"><\/div>/g) ?? []).length, 1);
+  assert.doesNotMatch(home.html.replace('<div class="pick-up-slot"></div>', ''), /pick-up/);
   assert.doesNotMatch(home.textSpaced, /Pick up where you left off/);
 });
 
@@ -205,11 +208,11 @@ test('R1 pure: the week-start window is 8 days, and at most 20 distinct ids are 
   assert.deepEqual(P.parseIdsParam(distinct.join(',')), distinct.slice(0, 20));
 });
 
-test('R1 wiring: the home page source mounts <PickUpCard /> under <ToolForm /> (it comes in after load, so nothing above the paste box moves)', async () => {
+test('R1 wiring: the card is mounted twice: above the paste box in the held slot, and under <ToolForm /> for everyone else', async () => {
   const { readFileSync } = await import('node:fs');
   const src = readFileSync(new URL('../src/app/(landing)/page.tsx', import.meta.url), 'utf8');
-  assert.match(src, /^\s*<ToolForm \/>[\s\S]*^\s*<PickUpCard \/>/m);
-  assert.doesNotMatch(src, /<div className="hero-copy">(?:(?!<\/div>)[\s\S])*<PickUpCard/, 'not inside the copy, above the switch and the paste box');
+  assert.match(src, /<div className="hero-copy">[\s\S]*<div className="pick-up-slot">\s*<PickUpCard place="top" \/>\s*<\/div>[\s\S]*^\s*<ToolForm \/>[\s\S]*^\s*<PickUpCard place="below" \/>/m);
+  assert.equal((src.match(/<PickUpCard /g) ?? []).length, 2);
 });
 
 test('R1 wiring: the HOME PAGE mounts the card; a returning signed-in player sees it under the paste box', async () => {
@@ -250,6 +253,89 @@ test('R1 wiring: the HOME PAGE mounts the card; a returning signed-in player see
       window.localStorage.removeItem(K);
     }
   });
+});
+
+test('29C held space: a device that showed the card last time gets it ABOVE the paste box, in the slot; one request; its height is kept', async () => {
+  const g = buildModuleGraph({
+    name: 'pick-up-home-top',
+    entries: ['app/(landing)/page.tsx', 'lib/library.ts', 'lib/pick-up.ts'],
+    packages: {
+      'next/navigation':
+        'export const usePathname = () => "/"; export const useRouter = () => ({ push() {}, replace() {}, refresh() {} }); export const useSearchParams = () => new URLSearchParams();',
+    },
+  });
+  const Home = (await import(g.url('app/(landing)/page.tsx'))).default;
+  const K = (await import(g.url('lib/library.ts'))).LAST_OPENED_KEY;
+  const PU = await import(g.url('lib/pick-up.ts'));
+  for (const song of [{ id: A, label: 'Lucky Ticket' }, null]) {
+    await withDom(async (dom) => {
+      const realFetch = globalThis.fetch;
+      const urls = [];
+      globalThis.fetch = async (url) => {
+        urls.push(String(url));
+        const pick = String(url).startsWith('/api/users/me/pick-up?');
+        return { ok: pick, status: pick ? 200 : 404, json: async () => (pick ? { song, minutes_this_week: 0 } : {}) };
+      };
+      try {
+        document.cookie = 'sb-abc-auth-token=x; path=/';
+        window.localStorage.setItem(K, JSON.stringify({ [A]: 5 }));
+        window.localStorage.setItem(PU.PICK_UP_SHOWN_KEY, '1');
+        document.documentElement.classList.add(PU.PICK_UP_EXPECTED_CLASS); // what the boot script does
+        await dom.mount(React.createElement(Home));
+        await dom.act();
+        await settle(dom);
+        assert.equal(urls.filter((u) => u.startsWith('/api/users/me/pick-up?')).length, 1, 'only one of the two asks');
+        const card = q(dom, 'pick-up');
+        if (song) {
+          assert.ok(card && card.closest('.pick-up-slot'), 'in the held slot');
+          assert.ok((card.compareDocumentPosition(dom.find('form')) & 4) !== 0, 'above the paste box');
+          assert.ok(document.documentElement.classList.contains(PU.PICK_UP_EXPECTED_CLASS), 'the space stays held');
+          assert.ok(Number(window.localStorage.getItem(PU.PICK_UP_SHOWN_KEY)) > 0, 'a height (happy-dom has no layout: 1)');
+        } else {
+          assert.equal(card, null, 'nothing to show, anywhere');
+          assert.ok(!document.documentElement.classList.contains(PU.PICK_UP_EXPECTED_CLASS), 'the held space closes');
+          assert.equal(window.localStorage.getItem(PU.PICK_UP_SHOWN_KEY), '0', 'and is not held next time');
+        }
+      } finally {
+        globalThis.fetch = realFetch;
+        document.documentElement.classList.remove(PU.PICK_UP_EXPECTED_CLASS);
+        document.cookie = 'sb-abc-auth-token=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/';
+        window.localStorage.removeItem(K);
+        window.localStorage.removeItem(PU.PICK_UP_SHOWN_KEY);
+      }
+    });
+  }
+});
+
+test('29C held space: the landing boot script holds it only with this device\'s flag AND a session cookie', async () => {
+  const src = readFileSync(new URL('../src/app/(landing)/layout.tsx', import.meta.url), 'utf8');
+  const tpl = /const PICK_UP_BOOT =\s*`([^`]*)` \+\s*`([^`]*)`;/.exec(src);
+  assert.ok(tpl, 'PICK_UP_BOOT found');
+  const code = (tpl[1] + tpl[2]).replace(/\$\{PICK_UP_SHOWN_KEY\}/g, P.PICK_UP_SHOWN_KEY).replace(/\$\{PICK_UP_EXPECTED_CLASS\}/g, P.PICK_UP_EXPECTED_CLASS).replace(/\\\\/g, '\\');
+  assert.match(src, /INLINE_BOOT =\s*PICK_UP_BOOT \+/);
+  let held = null;
+  const run = (flag, cookie) => {
+    const cls = new Set();
+    held = null;
+    const store = new Map(flag === undefined ? [] : [[P.PICK_UP_SHOWN_KEY, flag]]);
+    new Function('localStorage', 'document', code)(
+      { getItem: (k) => store.get(k) ?? null },
+      { cookie, documentElement: { classList: { add: (c) => cls.add(c) }, style: { setProperty: (k, v) => { held = [k, v]; } } } },
+    );
+    return cls.has(P.PICK_UP_EXPECTED_CLASS);
+  };
+  assert.equal(run('198', 'sb-ref-auth-token=xyz'), true);
+  assert.deepEqual(held, ['--pick-up-h', '198px'], 'the space held is the card’s last height');
+  assert.equal(run('1', 'sb-ref-auth-token=xyz'), true);
+  assert.equal(held, null, 'no usable height: the CSS default');
+  assert.equal(run('5000', 'sb-ref-auth-token=xyz'), true);
+  assert.equal(held, null, 'an absurd height is ignored');
+  assert.equal(run('1', 'a=1; sb-ref-auth-token=xyz'), true);
+  assert.equal(run('1', 'sb-ref-auth-token.0=xyz'), true);
+  assert.equal(run('0', 'sb-ref-auth-token=xyz'), false, 'last time: nothing to show');
+  assert.equal(run(undefined, 'sb-ref-auth-token=xyz'), false, 'never shown on this device');
+  assert.equal(run('1', 'a=1'), false, 'signed out');
+  assert.equal(run('1', 'sb-ref-auth-token-code-verifier=xyz'), false, 'half-finished sign-in');
 });
 
 test("R1 wiring: with no deps the card reads this browser's cookie, storage, part and fetch", async () => {

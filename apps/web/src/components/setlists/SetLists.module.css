@@ -423,3 +423,8 @@
 .sharePage {
   max-width: 580px;
 }
+
+/* A heading that takes focus by script ("Edit this set" on a bandmate's copy): a ring for keyboard
+   users, none after a tap or click. */
+.focusTarget:focus { outline: none; }
+.focusTarget:focus-visible { outline: 2px solid var(--text-primary); outline-offset: 2px; }

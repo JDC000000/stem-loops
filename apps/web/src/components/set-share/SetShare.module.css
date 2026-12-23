@@ -18,7 +18,8 @@
   bottom: 0;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  --bar-gap: 8px;
+  gap: var(--bar-gap);
   padding: 12px 0 calc(12px + env(safe-area-inset-bottom));
   background: var(--bg-page);
 }
@@ -45,7 +46,7 @@
 /* An empty status line stays in the page (display:none would drop it from the accessibility
    tree, and a screen reader could miss what it says next); it just takes no room. */
 .note:empty { min-height: 0; margin: 0; }
-.bar > .note:empty { margin-top: -8px; } /* and no extra gap in the bar */
+.bar > .note:empty { margin-top: calc(-1 * var(--bar-gap)); } /* and no extra gap in the bar */
 
 /* S3 */
 .join {
@@ -130,5 +131,6 @@
   cursor: pointer;
 }
 
-/* Headings that take focus when a view opens (tabIndex -1): no ring, since they are not controls. */
+/* Headings that take focus when a view opens (tabIndex -1): a ring for keyboard users only. */
 .focusHead:focus { outline: none; }
+.focusHead:focus-visible { outline: 2px solid var(--text-primary); outline-offset: 2px; }

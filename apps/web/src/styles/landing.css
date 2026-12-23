@@ -45,8 +45,9 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
 @media (min-width: 1040px) {
   .hero-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); grid-template-rows: auto auto 1fr; column-gap: var(--space-16); row-gap: var(--space-8); }
   .hero-copy { grid-column: 1; grid-row: 1; }
-  .tool { grid-column: 1; grid-row: 2 / span 2; }
-  .hero-grid:has(> .pick-up) > .tool { grid-row: 2; }
+  /* Row 2 only (no :has, so older browsers never overlap it with the card); row 3 is the
+     "Pick up" card when it comes in under the form, else empty beside the demo card. */
+  .tool { grid-column: 1; grid-row: 2; }
   .hero-grid > .pick-up { grid-column: 1; grid-row: 3; align-self: start; }
   /* Design P4.1 desktop: the live demo to the right of the H1 and the input. */
   .hero-demo { grid-column: 2; grid-row: 1 / span 2; align-self: start; }
@@ -71,10 +72,13 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
 .demo-play[aria-busy="true"] { cursor: progress; }
 
 /* "Pick up where you left off" (Jon 2026-12-22, idea 5; components/landing/PickUpCard.tsx). Shown
-   only to a returning signed-in player, after mount; nothing is reserved for anyone else. It comes
-   in after load, so it is placed where it moves nothing a visitor already sees: under the paste box
-   on a phone, and in column 1 under the form on desktop (beside the demo card, which spans both
-   rows). Its Play is the secondary style: lime stays with the tool's one CTA (brand v2.3 A3). */
+   only to a returning signed-in player, after mount. Two places, so its arrival never moves anything:
+   above the paste box (in .hero-copy) when the landing boot script held its space before paint
+   (html.pick-up-expected: this device showed it last time), else under the paste box (phone) / under
+   the form in column 1 (desktop). Its Play is the secondary style: lime stays with the tool's one CTA
+   (brand v2.3 A3). The held space is the card's height on this device last time (--pick-up-h). */
+.pick-up-slot { max-width: 46ch; }
+.pick-up-expected .pick-up-slot { margin-top: var(--space-4); min-height: var(--pick-up-h, 186px); }
 .pick-up { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-4); border: 1px solid var(--border-subtle); border-radius: var(--radius-lg); background: var(--bg-card); }
 .pick-up-kicker { font-size: var(--text-md); font-weight: 600; color: var(--text-secondary); }
 .pick-up-title { font-size: var(--text-h2); line-height: 1.15; letter-spacing: -0.01em; overflow-wrap: anywhere; }

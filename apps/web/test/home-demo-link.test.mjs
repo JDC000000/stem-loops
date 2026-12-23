@@ -75,7 +75,11 @@ test('it sits after the import form and before the demo card, outside the form',
   // (display:none: out of the tab order and the a11y tree), and it takes no grid row of its own.
   const wide = /@media \(min-width: 1040px\) \{[\s\S]*?\n\}/.exec(CSS)?.[0] ?? '';
   assert.match(wide, /\.demo-jump \{ display: none; \}/, 'the link is not hidden on a wide screen');
-  assert.match(wide, /\.tool \{ grid-column: 1; grid-row: 2 \/ span 2; \}/, 'the form\'s grid rows changed');
+  // Row 2 only since 29C 12-23 (#1071): row 3 holds the "Pick up" card when it comes in under the form,
+  // without :has, so no browser can overlap the two.
+  assert.match(wide, /\.tool \{ grid-column: 1; grid-row: 2; \}/, 'the form\'s grid rows changed');
+  assert.match(wide, /\.hero-grid > \.pick-up \{ grid-column: 1; grid-row: 3; align-self: start; \}/, 'the card under the form has its own row');
+  assert.doesNotMatch(CSS, /:has\(> \.pick-up\)/, 'no :has for the card');
   assert.doesNotMatch(CSS, /\.demo-jump\b[^{}]*\{[^}]*grid-(?:row|column)/, 'the link still has a desktop grid placement');
   // Nothing outside that query shows it again, and no other wide query touches it.
   const others = CSS.replace(wide, '');

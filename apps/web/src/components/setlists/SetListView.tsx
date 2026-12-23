@@ -704,7 +704,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
         <a className={styles.textLink} href="/sets">‹ Set lists</a>
       </p>
       <div className={styles.head}>
-        <h1 className={styles.title} data-testid="set-name" ref={setTitle} tabIndex={-1} style={{ outline: 'none' }}>
+        <h1 className={`${styles.title} ${styles.focusTarget}`} data-testid="set-name" ref={setTitle} tabIndex={-1}>
           {list.name}
         </h1>
         {editable ? (

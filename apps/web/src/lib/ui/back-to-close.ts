@@ -12,8 +12,9 @@
 //   on Back to an entry without it. With it, Back to the same url keeps everything mounted.
 // - An entry left behind (a reload with a sheet open, a link followed from inside a sheet, then
 //   Back; the browser's Forward) has no open layer, so sync() steps back over it.
-// - router.push right after a close is safe (see onPopState). A full page load is not: the step
-//   back can cancel it, so do not close a layer in the handler that sets window.location.
+// - RULE: never navigate (router.push, router.replace, window.location) in the handler that
+//   closes a layer. The step back that follows a close takes a few ms and would undo or cancel
+//   the navigation. Navigate with the layer left open: its entry is stepped over later.
 import { useEffect, useRef } from 'react';
 
 const KEY = 'sheetDepth';
@@ -23,11 +24,11 @@ interface Layer {
 
 const layers: Layer[] = [];
 let queued = false;
-/** history.go() is asynchronous: our own step, until its popstate arrives. `until` because that
- *  popstate can stay away (the step was cancelled), and Back must not stay broken after it. */
-let step: { until: number; pushed?: { state: unknown; url: string } } | null = null;
-const STEP_MS = 1000;
-let watched: Window | null = null;
+/** history.go() is asynchronous: until its popstate arrives (a few ms), the step under way is
+ *  ours. It has an end time because a cancelled step gets no popstate, and Back must work after. */
+let stepUntil = 0;
+const STEP_MS = 500;
+const stepping = () => Date.now() < stepUntil;
 
 function depth(): number {
   const n = (window.history.state as Record<string, unknown> | null)?.[KEY];
@@ -36,10 +37,10 @@ function depth(): number {
 
 function sync(): void {
   queued = false;
-  if (typeof window === 'undefined' || (step && Date.now() < step.until)) return;
+  if (typeof window === 'undefined' || stepping()) return;
   const have = depth();
   if (have > layers.length) {
-    step = { until: Date.now() + STEP_MS };
+    stepUntil = Date.now() + STEP_MS;
     window.history.go(layers.length - have);
     return;
   }
@@ -58,17 +59,10 @@ function queueSync(): void {
   queueMicrotask(sync);
 }
 
-function onPopState(e: PopStateEvent): void {
-  const own = step && Date.now() < step.until ? step : null;
-  step = null;
-  if (!own) {
-    while (layers.length > depth()) layers.pop()?.close();
-  } else if (own.pushed) {
-    // A new page was pushed between go() and now, and the step has gone back from it. Push it
-    // again; Next.js does not hear of the step and keeps showing the new page.
-    e.stopImmediatePropagation();
-    window.history.pushState(own.pushed.state, '', own.pushed.url);
-  }
+function onPopState(): void {
+  const own = stepping();
+  stepUntil = 0;
+  if (!own) while (layers.length > depth()) layers.pop()?.close();
   // After the browser has put the scroll back (or, in manual, left it alone).
   setTimeout(queueSync, 0);
 }
@@ -78,22 +72,8 @@ function onPopState(e: PopStateEvent): void {
  *  our step may be under way: a second step then would leave the page. */
 function onPageShow(e: PageTransitionEvent): void {
   if (!e.persisted) return;
-  step = null;
+  stepUntil = 0;
   queueSync();
-}
-
-/** Once per page load, and kept: a step can land after the page that sent it is gone. */
-function watch(): void {
-  if (watched === window) return;
-  watched = window;
-  // Capture: before Next.js's own popstate listener.
-  window.addEventListener('popstate', onPopState, true);
-  window.addEventListener('pageshow', onPageShow);
-  const push = window.history.pushState;
-  window.history.pushState = function (...args) {
-    push.apply(window.history, args);
-    if (step) step.pushed = { state: window.history.state, url: window.location.href };
-  };
 }
 
 /** While `open`, the browser's Back calls `onClose` and the page stays. */
@@ -102,7 +82,10 @@ export function useBackToClose(open: boolean, onClose: () => void): void {
   close.current = onClose;
 
   useEffect(() => {
-    watch();
+    // Adding the same listener again does nothing. They stay after the last layer closes: a
+    // reload's step, and Forward to a closed layer's entry, happen with no layer open.
+    window.addEventListener('popstate', onPopState);
+    window.addEventListener('pageshow', onPageShow);
     queueSync();
   }, []);
 

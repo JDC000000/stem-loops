@@ -366,39 +366,6 @@ test('reload: the pageshow of an ordinary load, before our step has landed, send
   });
 });
 
-// The held step lands one entry back when the browser counts from the new page, two when it
-// had already counted from the sheet's entry (Chromium does either, by timing).
-for (const lands of [-1, -2]) test(`a new page pushed right after a close, before the step back has landed, stays (${lands})`, async () => {
-  await withDom(async (dom) => {
-    await song(dom);
-    const home = dom.window.location.href;
-    await openFromMenu(dom, 'Song info');
-    await settle(dom);
-    const heard = [];
-    const next = () => heard.push(dom.window.location.pathname); // stands for Next's own listener
-    dom.window.addEventListener('popstate', next);
-    const real = dom.window.history.go.bind(dom.window.history);
-    const gos = [];
-    dom.window.history.go = (n) => { gos.push(n); };
-    await dom.act(() => closeSheet(dom, 'info-sheet').click());
-    await settle(dom);
-    assert.deepEqual(gos, [-1]);
-    // As router.push does: the new page's entry, and the player unmounts with its listeners.
-    dom.window.history.pushState({ __NA: true, tree: 'next' }, '', '/next');
-    await dom.unmountAll();
-    dom.window.history.go = real;
-    await dom.act(() => real(lands));
-    await settle(dom);
-    assert.equal(dom.window.location.pathname, '/next');
-    assert.deepEqual(heard, [], 'the router is told of neither move');
-    // One Back is still enough to be on the song's own entry.
-    await pressBack(dom);
-    assert.equal(dom.window.location.href, home);
-    assert.equal(depthOf(dom), 0);
-    dom.window.removeEventListener('popstate', next);
-  });
-});
-
 test('a step whose popstate never comes does not switch Back off for good', async () => {
   await withDom(async (dom) => {
     await song(dom);
@@ -409,16 +376,39 @@ test('a step whose popstate never comes does not switch Back off for good', asyn
     await dom.act(() => closeSheet(dom, 'info-sheet').click());
     await settle(dom);
     dom.window.history.go = real;
+    dom.window.history.replaceState({ __NA: true }, ''); // on an entry of the page's own again
     const now = Date.now;
-    Date.now = () => now() + 1500;
+    Date.now = () => now() + 600;
     try {
       await openFromMenu(dom, 'See all chords');
       await settle(dom);
-      assert.equal(depthOf(dom), 1);
+      assert.equal(depthOf(dom), 1, 'the next sheet gets its entry');
       await pressBack(dom);
       assert.equal(dom.find('[data-testid="chart-sheet"]'), null, 'Back closes the next sheet');
       assert.ok(dom.find('[data-testid="player"]'));
     } finally { Date.now = now; }
+    await dom.unmountAll();
+  });
+});
+
+test('a sheet opened while the step back of the last close is under way stays open and gets its entry', async () => {
+  await withDom(async (dom) => {
+    await song(dom);
+    await openFromMenu(dom, 'Song info');
+    await settle(dom);
+    const real = dom.window.history.go.bind(dom.window.history);
+    const gos = [];
+    dom.window.history.go = (n) => { gos.push(n); };
+    await dom.act(() => closeSheet(dom, 'info-sheet').click());
+    await settle(dom);
+    assert.deepEqual(gos, [-1]);
+    await openFromMenu(dom, 'See all chords');
+    await settle(dom);
+    dom.window.history.go = real;
+    await dom.act(() => real(-1));
+    await settle(dom);
+    assert.ok(dom.find('[data-testid="chart-sheet"]'), 'still open');
+    assert.equal(depthOf(dom), 1);
     await dom.unmountAll();
   });
 });

@@ -1072,12 +1072,13 @@ export function PlayerScreen(props: ScreenProps) {
                 Song info
               </button>
               {/* #487 (QA S4): the beta feedback mailto, the same link as /account
-                  (components/landing/legal.ts). No backend. Always last. */}
+                  (components/landing/legal.ts). No backend. Always last. It leaves the menu
+                  open: closing steps back in history, which can cancel the link
+                  (the rule in lib/ui/back-to-close.ts). */}
               <a
                 href={FEEDBACK_URL}
                 className={styles.menuItem}
                 data-testid="menu-send-feedback"
-                onClick={() => setMenuOpen(false)}
               >
                 Send feedback
               </a>

@@ -288,3 +288,37 @@ test('home demo: Back while the player is still opening cancels it, and the late
     } finally { globalThis.fetch = prev; await dom.unmountAll(); }
   });
 });
+
+test('"Open the full song" with the demo opening or open leaves it so: no new history entry, and Back still closes it', async () => {
+  await withDom(async (dom) => {
+    const prev = globalThis.fetch;
+    let answer;
+    globalThis.fetch = () => new Promise((resolve) => { answer = resolve; });
+    const settle = () => dom.act(() => new Promise((r) => setTimeout(r, 50)));
+    const link = () => dom.act(() => { dom.find('[data-testid="home-switch-line"] a').click(); });
+    try {
+      await dom.mount(React.createElement(React.Fragment, null, React.createElement(HomeSwitch), React.createElement(HomeDemo)));
+      await tap(dom, 'home-demo-play');
+      await settle();
+      const entries = dom.window.history.length;
+      await link();
+      await settle();
+      assert.ok(q(dom, 'home-demo-play').disabled, 'still opening');
+      answer({ ok: true, status: 200, json: async () => ({ demos: [{ id: 'demo-1', slug: 'lucky-ticket' }] }) });
+      for (let i = 0; i < 40 && !q(dom, 'demo-layer'); i++) await settle();
+      await link();
+      await settle();
+      assert.ok(q(dom, 'demo-layer'), 'still open');
+      assert.equal(dom.window.location.hash, '#demo');
+      assert.equal(dom.window.history.length, entries);
+      assert.equal(dom.window.history.state?.sheetDepth, 1);
+      await dom.act(() => { dom.window.history.back(); });
+      await settle();
+      assert.equal(q(dom, 'demo-layer'), null);
+      // With no demo open it puts the visitor on "Play the demo", as "Try the demo" does.
+      dom.document.activeElement.blur();
+      await link();
+      assert.ok(dom.document.activeElement === q(dom, 'home-demo-play'));
+    } finally { globalThis.fetch = prev; await dom.unmountAll(); }
+  });
+});

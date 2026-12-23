@@ -183,7 +183,7 @@ test('GET: a failed read of the names never takes the song down; it is reported'
     globalThis.__pfSentry = [];
     globalThis.__pfFail = Object.assign(new Error('read failed'), { code });
     const r = await read(id);
-    assert.deepEqual([r.status, r.body.id, r.body.part_fixes], [200, id, null], String(code));
+    assert.deepEqual([r.status, r.body.id, r.body.part_fixes], [200, id, 'unavailable'], String(code));
     assert.deepEqual(globalThis.__pfSentry, [globalThis.__pfFail]);
   }
 });
@@ -495,6 +495,9 @@ test('DB: names go with the song, with the account, with a tombstoned account, a
   // DELETE /api/users/me, step 4: the tombstone.
   const stamped = await give(a);
   await pool.query('UPDATE public.users SET deleted_at = now() WHERE id = $1', [a.user_id]);
+  assert.deepEqual(await rows(stamped), []);
+  as(a);
+  assert.equal((await put(stamped, { start_ms: 0, name: 'Intro' })).status, 404, 'a tab still signed in cannot write them again');
   assert.deepEqual(await rows(stamped), []);
 
   // ... and step 6: the auth user goes, the rows cascade.

@@ -18,7 +18,7 @@ const graph = buildModuleGraph({
 });
 const React = (await import('react')).default;
 const { PlayerView } = await import(graph.url('components/play/Player.tsx'));
-const { PART_NAME_KEPT, PART_NAMES_NOT_SAVED, PART_NAMES_SAVED_LATER } = await import(graph.url('components/play/PlayerScreen.tsx'));
+const { PART_NAME_KEPT, PART_NAMES_FULL, PART_NAMES_NOT_SAVED, PART_NAMES_SAVED_LATER } = await import(graph.url('components/play/PlayerScreen.tsx'));
 const { NAME_UNDO_MS } = await import(graph.url('components/play/NameUndo.tsx'));
 const { SectionLoop } = await import(graph.url('components/play/SectionLoop.tsx'));
 
@@ -227,6 +227,63 @@ test('a save that fails after the player moved to another song says nothing ther
     assert.equal(said(dom), '');
     assert.equal(JSON.parse(dom.window.localStorage.getItem(QUEUE))['60000'].name, 'Solo', 'still waiting for its own song');
   }, () => new Promise((r) => { answer = r; }));
+});
+
+test('a name that lost, answered after the player moved to another song: that song keeps its own names', async () => {
+  let answer;
+  await run(async (dom) => {
+    const host = await dom.mount(view({ partFixes: [] }));
+    await click(dom, 'name-part');
+    await click(dom, 'name-part-solo');
+    await dom.rerender(host, view({ jobId: 'job-2', partFixes: [] }));
+    const before = chips(dom);
+    await dom.act(async () => { answer(200); });
+    assert.deepEqual(chips(dom), before);
+    assert.equal(id(dom, 'set-toast'), null);
+  }, () => new Promise((r) => { answer = r; }), () => ({ kept: { start_ms: 60000, name: 'Hook', updated_at: '2026-12-23T00:00:00Z' } }));
+});
+
+test('a full song says so instead of promising to save later', async () => {
+  await run(async (dom) => {
+    await dom.mount(view({ partFixes: [] }));
+    await click(dom, 'name-part');
+    await click(dom, 'name-part-solo');
+    assert.equal(said(dom), `${PART_NAMES_FULL} Undo is available.`);
+  }, () => 409);
+});
+
+test('back online: a waiting name is sent without reopening the song; a closed player sends nothing', async () => {
+  let status = 0;
+  await run(async (dom, calls) => {
+    await dom.mount(view({ partFixes: [] }));
+    await click(dom, 'name-part');
+    await click(dom, 'name-part-solo');
+    assert.equal(calls.length, 1);
+    status = 200;
+    const online = () => dom.act(async () => { dom.window.dispatchEvent(new dom.window.Event('online')); });
+    await online();
+    assert.equal(calls.length, 2);
+    assert.equal(dom.window.localStorage.getItem(QUEUE), null);
+    status = 0;
+    await click(dom, 'name-part');
+    await click(dom, 'name-part-bridge');
+    assert.equal(calls.length, 3);
+    await dom.unmountAll();
+    await online();
+    assert.equal(calls.length, 3);
+  }, () => status);
+});
+
+test('the account names could not be read: a new name waits on this device and nothing is sent', async () => {
+  await run(async (dom, calls) => {
+    await dom.mount(view({ partFixes: 'unavailable' }));
+    await click(dom, 'name-part');
+    await click(dom, 'name-part-solo');
+    assert.equal(chips(dom)[2], 'Solo');
+    assert.equal(said(dom), `${PART_NAMES_SAVED_LATER} Undo is available.`);
+    assert.equal(JSON.parse(dom.window.localStorage.getItem(QUEUE))['60000'].name, 'Solo');
+    assert.deepEqual(calls, []);
+  });
 });
 
 test('a typed name: trimmed, at most 24 characters, not saved while empty', async () => {

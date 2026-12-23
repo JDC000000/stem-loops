@@ -54,8 +54,10 @@ type Queue = Record<string, QueuedName>;
 export type SendResult = 'ok' | 'invalid' | 'skip' | 'gone' | 'stop' | { readonly kept: string };
 export type SendPartName = (jobId: string, slot: string, change: QueuedName) => Promise<SendResult>;
 
-/** The account's names from the job payload, or null: names stay on this device. */
-export function parseAccountNames(raw: unknown): AccountPartName[] | null {
+/** The account's names from the job payload; null: names stay on this device; 'unavailable': the
+ *  account holds this song's names, but they could not be read this time. */
+export function parseAccountNames(raw: unknown): AccountPartName[] | 'unavailable' | null {
+  if (raw === 'unavailable') return raw;
   if (!Array.isArray(raw)) return null;
   return raw.flatMap((r) => {
     const { start_ms, name, updated_at } = (r ?? {}) as Record<string, unknown>;
@@ -174,12 +176,14 @@ export interface PartNameStore {
   save(edits: readonly PartNameEdit[]): boolean;
   /** Send what is waiting. True when nothing is left to send; always true for a device-only song. */
   flush(): Promise<boolean>;
+  /** Whether the last flush left names unsent because the song holds as many as it can. */
+  full(): boolean;
 }
 
 /** Open a song's names. `account` is parseAccountNames of the job payload. */
 export function openPartNames(o: {
   readonly jobId: string;
-  readonly account: readonly AccountPartName[] | null;
+  readonly account: readonly AccountPartName[] | 'unavailable' | null;
   readonly storage?: NameStorage | null;
   readonly send?: SendPartName;
   readonly now?: () => number;
@@ -199,6 +203,31 @@ export function openPartNames(o: {
         return writePartNames(jobId, names, storage);
       },
       flush: async () => true,
+      full: () => false,
+    };
+  }
+
+  // The account's names are unknown, so nothing is merged, moved or sent: a change waits in the
+  // queue, with its date, for the next time the song opens.
+  if (account === 'unavailable') {
+    let names = mergePartNames([], readQueue(jobId, storage), device).names;
+    return {
+      onAccount: true,
+      names: () => names,
+      save: (edits) => {
+        names = editPartNames(names, edits);
+        const at = now();
+        const kept = updateQueue(jobId, storage, (stored) => {
+          for (const { slot, ...change } of edits) stored[slot] = { ...change, at };
+        });
+        // The change replaces an undated name for the same part, so a removal is not undone by it.
+        const old = readPartNames(jobId, storage);
+        const replaced = edits.filter((e) => e.slot in old);
+        if (kept && replaced.length > 0) writePartNames(jobId, editPartNames(old, replaced.map((e) => ({ ...e, name: null }))), storage);
+        return kept;
+      },
+      flush: async () => Object.keys(readQueue(jobId, storage)).length === 0,
+      full: () => false,
     };
   }
 
@@ -209,8 +238,10 @@ export function openPartNames(o: {
   if (writeQueue(jobId, queue, storage)) writePartNames(jobId, {}, storage);
 
   let running: Promise<boolean> | null = null;
+  let full = false;
   const drain = async (): Promise<boolean> => {
     const refused = new Set<QueuedName>();
+    full = false;
     await null; // so `running` is set before the `finally` below can clear it
     try {
       for (;;) {
@@ -226,6 +257,7 @@ export function openPartNames(o: {
         }
         if (result === 'skip') {
           refused.add(change);
+          full = true;
           continue;
         }
         // A newer change to the same part stays queued and is sent next.
@@ -257,5 +289,6 @@ export function openPartNames(o: {
       });
     },
     flush: () => (running ??= drain()),
+    full: () => full,
   };
 }

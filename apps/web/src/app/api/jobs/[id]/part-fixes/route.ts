@@ -83,10 +83,11 @@ const isLabel = (v: unknown): v is string =>
   typeof v === 'string' && v.length > 0 && v.length <= MAX_MODEL_LABEL_LEN && !/[\u0000-\u001f\u007f]/.test(v);
 const isConfidence = (v: unknown): v is number => typeof v === 'number' && v >= 0 && v <= 1;
 
-/** Whether the caller may name this song's parts (the central rule; expired = gone). */
+/** Whether the caller may name this song's parts (the central rule; expired = gone, and so is a deleted account's song). */
 async function mayName(c: Client, jobId: string, userId: string): Promise<boolean> {
   const res = await c.query<{ user_id: string | null; is_demo: boolean }>(
-    `SELECT user_id, is_demo FROM jobs WHERE id = $1 AND ${JOB_RETAINED_UNTIL_SQL} > now()`,
+    `SELECT user_id, is_demo FROM jobs WHERE id = $1 AND ${JOB_RETAINED_UNTIL_SQL} > now()
+        AND NOT EXISTS (SELECT 1 FROM public.users u WHERE u.id = jobs.user_id AND u.deleted_at IS NOT NULL)`,
     [jobId],
   );
   const row = res.rows[0];

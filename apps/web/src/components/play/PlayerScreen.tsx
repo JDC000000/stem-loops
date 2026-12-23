@@ -121,6 +121,7 @@ export const PART_NAMES_NOT_SAVED = 'Names not saved: this browser blocked stora
 /** Shown when a name could not reach the account; it is sent when the song is next opened. */
 export const PART_NAMES_SAVED_LATER = 'Saved on this device. We will save it to your account later.';
 /** Shown when a name just given lost to one saved later from another device or tab. */
+export const PART_NAMES_FULL = 'This song has as many saved names as it can hold. This one stays on this device.';
 export const PART_NAME_KEPT = 'This part was renamed somewhere else. We kept that name.';
 
 /** The ⋯ button's accessible name lists what its menu holds (QA S8), in menu
@@ -281,6 +282,10 @@ export function PlayerScreen(props: ScreenProps) {
     setCustomNames(store.names());
     setNamesOnAccount(store.onAccount);
     void store.flush();
+    // Names given offline go as soon as the connection is back.
+    const online = () => void store.flush();
+    window.addEventListener('online', online);
+    return () => window.removeEventListener('online', online);
   }, [jobId, partFixes]);
   const names = useMemo(() => applyPartNames(sections, customNames), [sections, customNames]);
   /** The sections with the names on screen, for the chord stage's "where am I". */
@@ -801,7 +806,7 @@ export function PlayerScreen(props: ScreenProps) {
     }
     void store.flush().then((sent) => {
       if (sent || nameStore.current !== store) return;
-      const text = kept ? PART_NAMES_SAVED_LATER : PART_NAMES_NOT_SAVED;
+      const text = !kept ? PART_NAMES_NOT_SAVED : store.full() ? PART_NAMES_FULL : PART_NAMES_SAVED_LATER;
       if (nameUndoRef.current) setNameUndo((u) => u && { ...u, text });
       else setSetToast(text);
     });

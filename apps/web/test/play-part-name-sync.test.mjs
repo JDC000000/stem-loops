@@ -23,6 +23,7 @@ const sender = (...answers) => {
 
 test('parseAccountNames: null unless the server sent a list; bad rows are dropped', () => {
   for (const raw of [undefined, null, {}, 'x', 1]) assert.equal(parseAccountNames(raw), null);
+  assert.equal(parseAccountNames('unavailable'), 'unavailable');
   assert.deepEqual(parseAccountNames([]), []);
   assert.deepEqual(
     parseAccountNames([{ start_ms: 5, name: ' Verse ', updated_at: '2026-12-23T12:00:00Z' }, null, 7, { start_ms: -1, name: 'A' }, { start_ms: '5', name: 'A' }, { start_ms: 5, name: ' ' }, { start_ms: 9, name: 'B' }]),
@@ -93,6 +94,35 @@ test('a name given while another is being sent is sent too, the newest one last'
   release('ok');
   assert.equal(await first, true);
   assert.equal(st.m.size, 0);
+});
+
+test('the account names could not be read: a change waits with its date and wins the next time they can', async () => {
+  const st = fakeStorage({ [partNamesKey(JOB)]: { 0: 'Old intro', 9000: 'Old solo' }, [QUEUE]: { 7000: { name: 'Bridge', at: T } } });
+  const send = sender();
+  const s = openPartNames({ jobId: JOB, account: 'unavailable', storage: st, send, now: () => T + 60_000 });
+  assert.equal(s.onAccount, true);
+  assert.deepEqual(s.names(), { 0: 'Old intro', 7000: 'Bridge', 9000: 'Old solo' });
+  assert.equal(st.json(partNamesKey(JOB))[0], 'Old intro', 'nothing is moved yet');
+  assert.equal(s.save([edit('5000', 'Chorus'), edit('9000', null)]), true);
+  assert.deepEqual(s.names(), { 0: 'Old intro', 5000: 'Chorus', 7000: 'Bridge' });
+  assert.equal(await s.flush(), false);
+  assert.deepEqual(send.sent, [], 'nothing is sent blind');
+  assert.equal(st.json(QUEUE)[5000].at, T + 60_000);
+
+  const again = openPartNames({ jobId: JOB, account: [acc(5000, 'Verse')], storage: st, send, now: () => T });
+  assert.deepEqual(again.names(), { 0: 'Old intro', 5000: 'Chorus', 7000: 'Bridge' });
+  assert.equal(await again.flush(), true);
+  assert.deepEqual(send.sent.map((x) => x.slice(1)).sort(), [['0', 'Old intro'], ['5000', 'Chorus'], ['7000', 'Bridge']]);
+  assert.equal(st.m.size, 0);
+  assert.equal(await openPartNames({ jobId: JOB, account: 'unavailable', storage: st, send }).flush(), true, 'nothing waiting');
+});
+
+test('full(): only while the last flush left a name out because the song is full', async () => {
+  const s = openPartNames({ jobId: JOB, account: [], storage: fakeStorage(), send: sender('stop', 'skip'), now: () => T });
+  s.save([edit('5000', 'Verse')]);
+  assert.deepEqual([await s.flush(), s.full()], [false, false]);
+  assert.deepEqual([await s.flush(), s.full()], [false, true]);
+  assert.deepEqual([await s.flush(), s.full()], [true, false]);
 });
 
 test('one refused name does not hold back the others, and is kept', async () => {

@@ -152,10 +152,10 @@ export async function GET(request: NextRequest, props: { params: Promise<{ id: s
 
     // The owner's saved part names (migration 053; written by ./part-fixes). NULL means "this
     // reader's names stay on the device": a demo song, an anonymous job, a job with no parts yet,
-    // or a read that failed. Names are an extra, so a failed read never takes the song down with it;
-    // anything but "053 is not applied yet" (42P01) is reported. An owned, non-demo job got past mayReadJob above only
+    // or 053 not applied yet (42P01). Names are an extra, so a failed read never takes the song down
+    // with it: it is reported, and 'unavailable' tells the player to keep changes for the account. An owned, non-demo job got past mayReadJob above only
     // for its owner, so `ownerId` IS the caller here; the query is still scoped to it.
-    let partFixes: Record<string, unknown>[] | null = null;
+    let partFixes: Record<string, unknown>[] | 'unavailable' | null = null;
     if (typeof ownerId === 'string' && job.is_demo !== true && job.status === 'done') {
       try {
         const res = await db.query(
@@ -166,6 +166,7 @@ export async function GET(request: NextRequest, props: { params: Promise<{ id: s
         partFixes = res.rows;
       } catch (err) {
         if ((err as { code?: string } | null)?.code !== '42P01') {
+          partFixes = 'unavailable';
           Sentry.captureException(err);
           console.error('part_fixes read failed:', err instanceof Error ? err.message : 'unknown');
         }

@@ -360,7 +360,7 @@ function watchNotes(dom) {
   const sample = () => {
     const n = doc.querySelector('[data-testid="history-retention-note"]');
     if (n && !seen.notes.includes(n.textContent)) seen.notes.push(n.textContent);
-    const li = doc.querySelector('main ul > li');
+    const li = doc.querySelector('main ul:not([data-demo-sets]) > li');
     const main = doc.querySelector('main');
     if (li && main) {
       const kids = [...main.children];
@@ -398,7 +398,7 @@ async function mountHeld(dom, { ent, slow }) {
   w.sample();
   const note = () => dom.find('[data-testid="history-retention-note"]');
   const pendingNote = note();
-  const pendingRows = dom.findAll('main ul > li').length;
+  const pendingRows = dom.findAll('main ul:not([data-demo-sets]) > li').length;
   await dom.act(async () => { release(); await held.catch(() => {}); });
   await dom.act(() => new Promise((r) => setTimeout(r, 0)));
   await dom.act();
@@ -521,7 +521,7 @@ test('PR-20 R2: the plan read never answers: no note until 8 s, then the Free no
     try {
       const r = await mountBounded(dom, clock);
       try {
-        assert.equal(dom.findAll('main ul > li').length, 3, 'the rows are not held for the plan read');
+        assert.equal(dom.findAll('main ul:not([data-demo-sets]) > li').length, 3, 'the rows are not held for the plan read');
         assert.deepEqual(clock.pending(), [PLAN_BOUND_MS], 'one bound, of 8 s');
         await r.tick(PLAN_BOUND_MS - 1);
         assert.equal(r.note(), null, 'no note before the bound');

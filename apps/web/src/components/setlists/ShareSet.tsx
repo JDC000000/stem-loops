@@ -5,7 +5,7 @@
 // "Turn off link" with a confirm in the page. Turned off, a link never works again: the next
 // share makes a new one.
 import { useEffect, useRef, useState } from 'react';
-import { SHARE_COPY_NOTE, SHARE_NOTE, type ShareResponse } from '@/lib/set-share';
+import { SHARE_NOTE, type ShareResponse } from '@/lib/set-share';
 import { SHARE_FULL_NOTE, SHARE_LIMIT_NOTE } from '@/lib/set-share-join';
 import { fieldStyle } from '@/lib/ui/form-styles';
 import styles from './SetLists.module.css';
@@ -16,13 +16,13 @@ export interface ShareSetProps {
   readonly listId: string;
   readonly name: string;
   readonly hasSongs: boolean;
-  /** This set is itself a copy made from someone's link: its copied chords do not go further. */
-  readonly copy?: boolean;
+  /** The note when this set is itself a copy, whose copied chords do not go further. */
+  readonly copyNote?: string;
   /** Told whether a link is on, once known and after every change (the delete confirm says so). */
   readonly onLink?: (on: boolean) => void;
 }
 
-export function ShareSet({ listId, name, hasSongs, copy: isCopy = false, onLink }: ShareSetProps) {
+export function ShareSet({ listId, name, hasSongs, copyNote, onLink }: ShareSetProps) {
   const api = `/api/set-lists/${encodeURIComponent(listId)}/share`;
   const [url, setUrl] = useState<string | null>(null);
   const [full, setFull] = useState(false);
@@ -184,7 +184,7 @@ export function ShareSet({ listId, name, hasSongs, copy: isCopy = false, onLink 
           Share this set
         </button>
       ) : null}
-      <p className={styles.status}>{isCopy ? SHARE_COPY_NOTE : SHARE_NOTE}</p>
+      <p className={styles.status}>{copyNote ?? SHARE_NOTE}</p>
       <p className={styles.status} data-testid="set-share-limit">
         {full ? SHARE_FULL_NOTE : SHARE_LIMIT_NOTE}
       </p>

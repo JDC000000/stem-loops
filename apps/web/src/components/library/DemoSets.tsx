@@ -1,0 +1,113 @@
+'use client';
+
+// The four demo sets on /history (lib/demo-sets.ts; 29C design v0.1): each card is one control.
+// Signed in, a tap puts a copy in the account (or finds the one already there) and opens it.
+// Signed out, the card is a link to sign up that comes back here.
+import { useEffect, useRef, useState } from 'react';
+import { DEMO_SETS, DEMO_SET_COPY, demoSetApi, type DemoSet, type OpenDemoSetResponse } from '@/lib/demo-sets';
+import { setHref } from '@/lib/set-lists';
+import styles from './DemoSets.module.css';
+
+export const DEMO_SETS_SIGNUP = `/signup?return_to=${encodeURIComponent('/history')}`;
+export const DEMO_SETS_NOTE = 'Chords open right away. Playing along with a song uses one of your monthly songs.';
+export const DEMO_SETS_NOTE_SIGNED_OUT = 'Open one with a free account. Chords open right away. Playing along with a song uses one of your monthly songs.';
+
+export interface DemoSetsProps {
+  readonly signedIn: boolean;
+  /** The three demo songs are listed just above. */
+  readonly afterStarters?: boolean;
+  readonly go?: (href: string) => void;
+}
+
+const navigate = (href: string) => window.location.assign(href);
+
+export function DemoSets({ signedIn, afterStarters = false, go = navigate }: DemoSetsProps) {
+  const [opening, setOpening] = useState<string | null>(null);
+  const [error, setError] = useState<{ slug: string; message: string } | null>(null);
+  const busy = useRef(false);
+  // Back from the set (bfcache): the cards are live again.
+  useEffect(() => {
+    const onShow = (e: PageTransitionEvent) => {
+      if (!e.persisted) return;
+      busy.current = false;
+      setOpening(null);
+    };
+    window.addEventListener('pageshow', onShow);
+    return () => window.removeEventListener('pageshow', onShow);
+  }, []);
+
+  const open = async (set: DemoSet) => {
+    if (busy.current) return; // one request, however fast the taps
+    busy.current = true;
+    setOpening(set.slug);
+    setError(null);
+    let leaving = false;
+    try {
+      const res = await fetch(demoSetApi(set.slug), { method: 'POST', cache: 'no-store' });
+      if (res.status === 401) {
+        leaving = true; // the session ended while the page was open
+        return go(DEMO_SETS_SIGNUP);
+      }
+      const body = (await res.json().catch(() => null)) as (Partial<OpenDemoSetResponse> & { message?: string }) | null;
+      if (res.ok && body?.set) {
+        leaving = true; // navigation has started: stay busy until the page goes
+        return go(setHref(body.set.id));
+      }
+      setError({ slug: set.slug, message: body?.message || DEMO_SET_COPY.INTERNAL_ERROR });
+    } catch {
+      setError({ slug: set.slug, message: DEMO_SET_COPY.INTERNAL_ERROR });
+    } finally {
+      if (!leaving) {
+        busy.current = false;
+        setOpening(null);
+      }
+    }
+  };
+
+  return (
+    <section aria-labelledby="demo-sets-title" data-testid="demo-sets">
+      <h2 id="demo-sets-title" className={styles.head}>
+        {afterStarters ? 'Or try a three-song set' : 'Try a three-song set'}
+      </h2>
+      <p className={styles.note}>{signedIn ? DEMO_SETS_NOTE : DEMO_SETS_NOTE_SIGNED_OUT}</p>
+      <ul className={styles.grid} data-demo-sets="">
+        {DEMO_SETS.map((set) => {
+          const body = (
+            <>
+              <span className={styles.genre}>{set.genre}</span>
+              {set.songs.map((s) => (
+                <span key={s.videoId} className={styles.song} data-testid="demo-set-song">
+                  <span className={styles.title}>{s.title}</span>
+                  <span className={styles.artist}>{` · ${s.artist}`}</span>
+                </span>
+              ))}
+              <span className={styles.open}>{opening === set.slug ? 'Opening…' : <>Open set <span aria-hidden="true">→</span></>}</span>
+            </>
+          );
+          const shared = { className: `jp-row ${styles.card}`, 'data-demo-set': set.slug };
+          return (
+            <li key={set.slug}>
+              {signedIn ? (
+                <button type="button" {...shared} aria-disabled={opening !== null || undefined} data-waiting={(opening !== null && opening !== set.slug) || undefined} data-failed={error?.slug === set.slug || undefined} onClick={() => void open(set)}>
+                  {body}
+                </button>
+              ) : (
+                <a href={DEMO_SETS_SIGNUP} {...shared}>
+                  {body}
+                </a>
+              )}
+              {error?.slug === set.slug ? (
+                <p className={styles.error} role="alert" data-testid="demo-sets-error">
+                  {error.message}
+                </p>
+              ) : null}
+            </li>
+          );
+        })}
+      </ul>
+      <p className={styles.said} role="status" data-testid="demo-sets-status">
+        {opening ? `Opening the ${DEMO_SETS.find((s) => s.slug === opening)?.genre} set…` : ''}
+      </p>
+    </section>
+  );
+}

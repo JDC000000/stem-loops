@@ -1,0 +1,195 @@
+// The four demo sets on /history: the catalog's rules, the cards (happy-dom, fetch stubbed) and
+// where the page shows them. Layout is not checked here (no layout engine).
+import { test } from 'node:test';
+import { readFileSync } from 'node:fs';
+import assert from './helpers/dom-assert.mjs';
+
+import { buildModuleGraph } from './helpers/module-graph.mjs';
+import { withDom } from './helpers/dom.mjs';
+import { canonicalizeYoutubeUrl } from '../src/lib/youtube-url.ts';
+import { checkSetListName } from '../src/lib/set-lists.ts';
+import {
+  DEMO_SETS, DEMO_SET_COPY, DELETE_DEMO_COPY_NOTE, SHARE_DEMO_COPY_NOTE, deleteCopyNote, shareCopyNote, demoSetBySlug, demoSetSongTitle, demoSetSongUrl,
+} from '../src/lib/demo-sets.ts';
+
+const graph = buildModuleGraph({
+  name: 'demo-sets',
+  entries: ['components/library/DemoSets.tsx', 'app/history/page.tsx'],
+  overrides: { 'lib/history.ts': 'export const getHistoryEntries = () => [];' },
+});
+const React = (await import('react')).default;
+const { DemoSets, DEMO_SETS_SIGNUP } = await import(graph.url('components/library/DemoSets.tsx'));
+const HistoryPage = (await import(graph.url('app/history/page.tsx'))).default;
+
+const tick = (dom) => dom.act(() => new Promise((r) => setTimeout(r, 0)));
+const card = (dom, slug) => dom.find(`[data-demo-set="${slug}"]`);
+const errorText = (dom) => dom.find('[data-testid="demo-sets-error"]')?.textContent ?? '';
+async function withFetch(handler, fn) {
+  const real = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, init = {}) => {
+    calls.push(`${init.method ?? 'GET'} ${url}`);
+    const [status, body] = await handler(String(url));
+    return { ok: status >= 200 && status < 300, status, json: async () => body };
+  };
+  try {
+    await fn(calls);
+  } finally {
+    globalThis.fetch = real;
+  }
+}
+
+test('catalog: four sets of three, every link already in the form jobs store, no song twice', () => {
+  assert.deepEqual(DEMO_SETS.map((s) => [s.slug, s.songs.length]), [['jazz', 3], ['rock', 3], ['pop', 3], ['funk', 3]]);
+  const songs = DEMO_SETS.flatMap((s) => s.songs);
+  for (const s of songs) assert.equal(canonicalizeYoutubeUrl(demoSetSongUrl(s)), demoSetSongUrl(s), s.title);
+  assert.equal(new Set(songs.map((s) => s.videoId)).size, 12);
+  for (const s of DEMO_SETS) assert.deepEqual(checkSetListName(s.name), { ok: true, name: s.name });
+  assert.equal(demoSetBySlug('jazz'), DEMO_SETS[0]);
+  for (const bad of ['Jazz', '', undefined, '__proto__']) assert.equal(demoSetBySlug(bad), null);
+});
+
+test('the notes of a demo set speak of no bandmate and nobody’s link; any other copy keeps its own', () => {
+  assert.equal(deleteCopyNote([{ title: 'Other' }, { title: demoSetSongTitle(DEMO_SETS[3].songs[2]) }], 'X'), DELETE_DEMO_COPY_NOTE);
+  assert.equal(deleteCopyNote([{ title: 'So What' }], 'X'), 'X');
+  assert.equal(deleteCopyNote([], 'X'), 'X');
+  assert.doesNotMatch(DELETE_DEMO_COPY_NOTE, /bandmate/);
+  assert.equal(shareCopyNote([{ title: demoSetSongTitle(DEMO_SETS[0].songs[0]) }], 'X'), SHARE_DEMO_COPY_NOTE);
+  assert.equal(shareCopyNote([{ title: 'So What' }], 'X'), 'X');
+  assert.doesNotMatch(SHARE_DEMO_COPY_NOTE, /someone else|bandmate/);
+});
+
+test('signed in: each card is one button with its three songs in order; a tap opens the copy once', async () => {
+  await withDom(async (dom) => {
+    let answer;
+    await withFetch(() => new Promise((r) => { answer = r; }), async (calls) => {
+      const went = [];
+      await dom.mount(React.createElement(DemoSets, { signedIn: true, go: (h) => went.push(h) }));
+      const cards = dom.findAll('[data-demo-set]');
+      assert.deepEqual(cards.map((c) => [c.tagName, c.getAttribute('data-demo-set')]), DEMO_SETS.map((s) => ['BUTTON', s.slug]));
+      for (const [i, s] of DEMO_SETS.entries()) {
+        assert.deepEqual([...cards[i].querySelectorAll('[data-testid="demo-set-song"]')].map((x) => x.textContent), s.songs.map(demoSetSongTitle));
+        assert.equal(cards[i].hasAttribute('aria-label'), false, 'named by all it shows, the artists too');
+        assert.ok(cards[i].textContent.startsWith(s.genre) && cards[i].textContent.endsWith('Open set →'));
+        assert.equal(cards[i].querySelectorAll('a, button').length, 0);
+      }
+      assert.match(dom.document.body.textContent, /Chords open right away\. Playing along with a song uses one of your monthly songs\./);
+      assert.ok(cards.every((c) => c.querySelector('[aria-hidden="true"]')?.textContent === '→'), 'the arrow is not read out');
+      await dom.act(() => { card(dom, 'funk').click(); card(dom, 'funk').click(); card(dom, 'pop').click(); });
+      assert.deepEqual(calls, ['POST /api/demo-sets/funk']);
+      assert.match(card(dom, 'funk').textContent, /Opening…$/);
+      const status = dom.find('[data-testid="demo-sets-status"]');
+      assert.deepEqual([status.getAttribute('role'), status.textContent], ['status', 'Opening the funk set…']);
+      assert.equal(card(dom, 'pop').getAttribute('aria-disabled'), 'true');
+      assert.deepEqual(DEMO_SETS.map((x) => card(dom, x.slug).hasAttribute('data-waiting')), [true, true, true, false], 'the others step back');
+      await dom.act(() => answer([201, { set: { id: 'abc', name: 'Funk set' }, added: true }]));
+      await tick(dom);
+      assert.deepEqual(went, ['/sets/abc']);
+      await dom.act(() => card(dom, 'pop').click());
+      assert.equal(calls.length, 1, 'the page is leaving: nothing more is sent');
+      await dom.act(() => dom.window.dispatchEvent(new dom.window.Event('pageshow')));
+      assert.equal(card(dom, 'pop').getAttribute('aria-disabled'), 'true', 'only a page that comes back is reset');
+      // Back from the set through the back/forward cache: live again.
+      const show = new dom.window.Event('pageshow');
+      Object.defineProperty(show, 'persisted', { value: true });
+      await dom.act(() => dom.window.dispatchEvent(show));
+      assert.equal(card(dom, 'pop').hasAttribute('aria-disabled'), false);
+      await dom.act(() => card(dom, 'pop').click());
+      assert.deepEqual(calls, ['POST /api/demo-sets/funk', 'POST /api/demo-sets/pop']);
+    });
+  });
+});
+
+test('a refusal is said and the cards work again; an ended session goes to sign up', async () => {
+  await withDom(async (dom) => {
+    const replies = [[503, { message: DEMO_SET_COPY.NOT_READY }], [500, null], [200, {}], [401, {}]];
+    await withFetch(() => replies.shift() ?? Promise.reject(new Error('offline')), async () => {
+      const went = [];
+      await dom.mount(React.createElement(DemoSets, { signedIn: true, go: (h) => went.push(h) }));
+      const tap = async () => { await dom.act(() => card(dom, 'jazz').click()); await tick(dom); };
+      await tap();
+      assert.equal(errorText(dom), DEMO_SET_COPY.NOT_READY);
+      assert.equal(dom.findAll('[data-waiting]').length, 0, 'no card stays stepped back after a refusal');
+      assert.deepEqual(dom.findAll('[data-failed]').map((c) => c.getAttribute('data-demo-set')), ['jazz'], 'its card is marked');
+      assert.equal(card(dom, 'jazz').closest('li').querySelector('[role="alert"]')?.textContent, DEMO_SET_COPY.NOT_READY, 'said at the card that was tapped');
+      assert.equal(dom.findAll('[role="alert"]').length, 1, 'and only there');
+      await tap();
+      assert.equal(errorText(dom), DEMO_SET_COPY.INTERNAL_ERROR);
+      await tap();
+      assert.equal(errorText(dom), DEMO_SET_COPY.INTERNAL_ERROR);
+      assert.deepEqual(went, []);
+      await tap();
+      assert.deepEqual([went, errorText(dom)], [[DEMO_SETS_SIGNUP], '']);
+    });
+  });
+});
+
+test('offline: it says so and the cards work again', async () => {
+  await withDom(async (dom) => {
+    await withFetch(() => Promise.reject(new Error('offline')), async () => {
+      await dom.mount(React.createElement(DemoSets, { signedIn: true, go: () => {} }));
+      await dom.act(() => card(dom, 'jazz').click());
+      await tick(dom);
+      assert.equal(errorText(dom), DEMO_SET_COPY.INTERNAL_ERROR);
+      assert.equal(card(dom, 'jazz').hasAttribute('aria-disabled'), false);
+    });
+  });
+});
+
+const SONG = { id: 'cccccccc-0000-4000-8000-000000000001', title: 'Mine', status: 'done', created_at: new Date().toISOString(), expires_at: new Date(Date.now() + 9e6).toISOString() };
+async function page(dom, { cookie = true, library }) {
+  if (cookie) dom.window.document.cookie = 'sb-test-auth-token=x';
+  await dom.mount(React.createElement(HistoryPage));
+  await tick(dom);
+  await dom.act();
+  return { sets: dom.findAll('[data-demo-set]'), heading: dom.find('#demo-sets-title')?.textContent ?? null, library };
+}
+
+test('/history: under the three demo songs when the library is empty, and under the list when it is not', async () => {
+  for (const [songs, heading] of [[[], 'Or try a three-song set'], [[SONG], 'Try a three-song set']]) {
+    await withDom(async (dom) => {
+      await withFetch((u) => (u === '/api/library' ? [200, { songs, entries: [], truncated: false }] : [200, { plan_code: 'free' }]), async () => {
+        const p = await page(dom, {});
+        assert.deepEqual([p.sets.length, p.sets[0].tagName, p.heading], [4, 'BUTTON', heading]);
+        const starters = dom.find('[data-testid="starter-songs"]');
+        assert.equal(starters === null, songs.length > 0);
+        const above = starters ?? dom.findAll('a').find((a) => /Mine/.test(a.textContent));
+        assert.ok(above.compareDocumentPosition(p.sets[0]) & 4, 'the sets come after');
+      });
+    });
+  }
+});
+
+test('/history signed out: the cards are links to sign up that come back here, with no request', async () => {
+  await withDom(async (dom) => {
+    await withFetch(() => [500, {}], async (calls) => {
+      const p = await page(dom, { cookie: false });
+      assert.deepEqual(p.sets.map((a) => [a.tagName, a.getAttribute('href')]), DEMO_SETS.map(() => ['A', '/signup?return_to=%2Fhistory']));
+      assert.match(dom.document.body.textContent, /Open one with a free account\. Chords open right away\. Playing along with a song uses one of your monthly songs\./);
+      assert.deepEqual(calls.filter((c) => /library|demo-sets/.test(c)), []);
+    });
+  });
+});
+
+test('/history: no cards when the library could not be read', async () => {
+  await withDom(async (dom) => {
+    await withFetch(() => [500, {}], async () => {
+      assert.equal((await page(dom, {})).sets.length, 0);
+    });
+  });
+});
+
+test('the cards\' style: each genre has its own hue, on its name, the top line and the tint; waiting cards step back', () => {
+  const css = readFileSync(new URL('../src/components/library/DemoSets.module.css', import.meta.url), 'utf8');
+  const hues = DEMO_SETS.map((s) => css.match(new RegExp(`\\.card\\[data-demo-set='${s.slug}'\\] \\{ --genre: (var\\(--[a-z-]+\\)); \\}`))?.[1]);
+  assert.ok(hues.every(Boolean), `a hue for every set: ${hues}`);
+  assert.equal(new Set(hues).size, DEMO_SETS.length, 'no two sets share one');
+  assert.match(css, /\.card\[data-demo-set\] \{ background: color-mix\(in oklch, var\(--genre\) 6%, var\(--bg-card\)\); box-shadow: inset 0 3px 0 var\(--genre\); \}/);
+  assert.match(css, /\.card\[data-demo-set\]:hover \{ background: color-mix\(in oklch, var\(--genre\) 10%, var\(--bg-card\)\); \}/);
+  assert.match(css, /\.card\[data-demo-set\]\[data-failed\] \{ border-color: var\(--status-failed\); \}/);
+  const tokens = readFileSync(new URL('../src/styles/design-tokens.css', import.meta.url), 'utf8');
+  for (const h of hues) assert.match(tokens, new RegExp(`^\\s*${h.slice(4, -1)}:`, 'm'), `${h} is a token`);
+  assert.match(css, /\.genre \{[^}]*color: var\(--genre\);/);
+  assert.match(css, /\.artist \{[^}]*color: #a8a8a8;/);
+  assert.match(css, /\.card\[data-waiting\] \{ opacity: 0\.6; \}/);
+});

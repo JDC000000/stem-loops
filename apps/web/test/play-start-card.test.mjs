@@ -569,15 +569,18 @@ test('Play in the open Mix sheet: mutes the part of a mix nobody touched and say
     await t.finish();
     await t.tap('transport-mix');
     assert.equal(play(t).getAttribute('aria-label'), 'Play without guitar');
+    assert.equal(t.q('mix-play-text').textContent, 'Play mutes guitar', 'the line above the seek bar is behind the sheet');
     await t.dom.act(() => play(t).click());
     assert.equal(t.status(), 'playing');
     assert.deepEqual(t.muted(), ['guitar']);
+    assert.equal(t.q('mix-play-text'), null, 'said once');
   });
   await scene({ part: 'guitar' }, async (t) => {
     await t.finish();
     await t.tap('transport-mix');
     for (let i = 0; i < 2; i += 1) await t.dom.act(() => t.dom.find('[data-testid="mix-sheet"] [aria-label="Mute Guitar"]').click());
     assert.equal(play(t).getAttribute('aria-label'), 'Play');
+    assert.equal(t.q('mix-play-text'), null);
     await t.dom.act(() => play(t).click());
     assert.equal(t.status(), 'playing');
     assert.deepEqual(t.muted(), []);

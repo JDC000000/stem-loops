@@ -63,9 +63,11 @@
   outline-offset: 2px;
 }
 
-/* One Reset (the old "Full song"), pinned under the header. */
+/* One Reset (the old "Full song"), pinned under the header, and what the first Play does. */
 .tools {
   display: flex;
+  align-items: center;
+  gap: 10px;
   flex-shrink: 0;
   padding: 4px 0;
 }
@@ -79,6 +81,13 @@
   font: inherit;
   font-size: 15px;
   cursor: pointer;
+}
+.says {
+  margin-left: auto;
+  min-width: 0;
+  font-size: 15px;
+  text-align: right;
+  color: var(--text-secondary);
 }
 .reset[aria-disabled='true'] {
   color: var(--text-disabled);

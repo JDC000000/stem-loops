@@ -657,7 +657,8 @@ export function PlayerScreen(props: ScreenProps) {
   // Said only while Play is what comes next: a count is already running towards its own start.
   const saidPart = counting ? null : firstPlayPart;
   // What Play will do comes first: a long loop text is cut at its end on a narrow phone.
-  const readout = [saidPart && `Play mutes ${partLabel(saidPart).toLowerCase()}`, loopReadout].filter(Boolean).join(' \u00b7 ');
+  const playText = saidPart && `Play mutes ${partLabel(saidPart).toLowerCase()}`;
+  const readout = [playText, loopReadout].filter(Boolean).join(' \u00b7 ');
   // Set by a tap in the card: once the card is gone, focus goes to Play (never when nobody tapped).
   const focusPlay = useRef(false);
   const onStart = (p: Part | null) => {
@@ -1369,6 +1370,7 @@ export function PlayerScreen(props: ScreenProps) {
           whereText={nowNext ? null : whereText}
           playing={playing}
           playLabel={saidPart ? withoutLabel(saidPart) : null}
+          playText={playText}
           canPlay={snapshot.durationSec > 0}
           onTogglePlay={togglePlay}
         />

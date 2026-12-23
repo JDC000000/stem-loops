@@ -269,8 +269,10 @@ test('DB: 054 from the 046 CHECK: play_reach is accepted, every old name still i
     await c.query(M054);
     assert.deepEqual(await def(), first, 'the second run left the same constraint (same oid)');
     await c.query(`INSERT INTO public.practice_events (anon_hash, name, prop) VALUES ('pg-test-054', 'play_reach', 'own10')`);
+    await c.query(`INSERT INTO public._migrations (filename) VALUES ('054_v3_practice_events_play_reach.sql') ON CONFLICT DO NOTHING`);
     await c.query(DOWN054);
     assert.equal(await accepts('play_reach'), false);
+    assert.equal((await c.query(`SELECT 1 FROM public._migrations WHERE filename LIKE '054%'`)).rowCount, 0, 'down removes the ledger row, or 054 could not be applied again');
     const left = (await c.query(`SELECT name FROM public.practice_events WHERE anon_hash = 'pg-test-054' ORDER BY id`)).rows.map((r) => r.name);
     assert.deepEqual(left, NAMES, 'down takes only the play_reach rows');
   } finally {
@@ -279,7 +281,7 @@ test('DB: 054 from the 046 CHECK: play_reach is accepted, every old name still i
   }
 });
 
-test('route: a play_reach batch is stored (054 applied), and the query in 054 reads plays and people per step', { skip }, async () => {
+test('route: a play_reach batch is stored (054 applied), and the query in 054 runs as written and can leave an account out', { skip }, async () => {
   RL._resetEventsWindows();
   const u = await user();
   globalThis.__peUser = u;
@@ -287,13 +289,13 @@ test('route: a play_reach batch is stored (054 applied), and the query in 054 re
   assert.equal((await route.POST(reach('own1', 'own10'))).status, 204);
   assert.equal((await route.POST(reach('demo1'))).status, 204);
   globalThis.__peUser = null;
-  const sql = M054.match(/^-- READ IT[^\n]*\n([\s\S]*?;)$/m)[1].replace(/^--/gm, '');
-  const mine = sql.replace("(user_id IS NULL OR user_id NOT IN (/* our accounts */))", 'user_id = $1');
-  assert.notEqual(mine, sql);
-  assert.deepEqual((await pool.query(mine, [u.user_id])).rows, [
-    { seconds: 1, plays: '2', people: '1' },
-    { seconds: 10, plays: '1', people: '1' },
-  ]);
+  const sql = M054.match(/^(--   SELECT [\s\S]*?;)$/m)[1].replace(/^--/gm, '');
+  const at = async (q) => Object.fromEntries((await pool.query(q)).rows.map((r) => [r.seconds, [r.plays_demo, r.plays_own, r.visitors].map(Number)]));
+  const all = await at(sql); // exactly as the file has it
+  const without = await at(sql.replace('ARRAY[]', `ARRAY['${u.user_id}']`));
+  const mine = (s) => all[s].map((n, i) => n - (without[s]?.[i] ?? 0));
+  assert.deepEqual(mine(1), [1, 1, 1]);
+  assert.deepEqual(mine(10), [0, 1, 1]);
 });
 
 test('DB: RLS on; no client policy; anon and authenticated can neither SELECT nor INSERT (directly, as those roles)', { skip }, async () => {

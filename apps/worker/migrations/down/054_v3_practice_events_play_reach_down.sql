@@ -6,6 +6,8 @@
 
 SET LOCAL lock_timeout = '5s';
 
+LOCK TABLE public.practice_events IN ACCESS EXCLUSIVE MODE; -- no play_reach row can arrive between the two steps
+
 DELETE FROM public.practice_events WHERE name = 'play_reach';
 ALTER TABLE public.practice_events
   DROP CONSTRAINT IF EXISTS practice_events_name_check,

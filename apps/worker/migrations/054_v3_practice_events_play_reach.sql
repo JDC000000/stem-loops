@@ -13,12 +13,17 @@
 --   'own10' (apps/web/src/lib/practice-allowlist.ts). As with every practice event: no job, song,
 --   link or file name.
 --
--- READ IT (plays per step; leave out our own accounts with the NOT IN list):
---   SELECT substring(prop FROM '[0-9]+$')::int AS seconds, count(*) AS plays,
---          count(DISTINCT coalesce(user_id::text, anon_hash)) AS people
+-- READ IT (by hand; runs as it stands). Put our own accounts' ids in the ARRAY to leave them out.
+-- plays_demo and plays_own are opened songs that reached the step. visitors is approximate: a
+-- signed-out visitor is a hash of the network address that changes every Monday, so the window is
+-- 7 days, and one person can still count twice (two networks, or before and after signing in).
+--   SELECT substring(prop FROM '[0-9]+$')::int AS seconds,
+--          count(*) FILTER (WHERE prop LIKE 'demo%') AS plays_demo,
+--          count(*) FILTER (WHERE prop LIKE 'own%') AS plays_own,
+--          count(DISTINCT coalesce(user_id::text, anon_hash)) AS visitors
 --     FROM public.practice_events
---    WHERE name = 'play_reach' AND created_at >= now() - interval '30 days'
---      AND (user_id IS NULL OR user_id NOT IN (/* our accounts */))
+--    WHERE name = 'play_reach' AND created_at >= now() - interval '7 days'
+--      AND (user_id IS NULL OR user_id <> ALL (ARRAY[]::uuid[]))
 --    GROUP BY 1 ORDER BY 1;
 --
 -- DEPLOY ORDER: apply this BEFORE the web that sends play_reach. Without it the whole batch that

@@ -156,11 +156,16 @@ test('play_reach: one late sample that passes several steps sends each of them',
   assert.deepEqual(reached(h), ['own1', 'own10', 'own20', 'own30']);
 });
 
-test('play_reach is capped at 20 songs of 6 steps per page', () => {
-  assert.equal(PE.REACH_CAP, 120);
+test('play_reach: the first 20 songs a page, each with all its steps or none (short songs do not make room for a cut one)', () => {
+  assert.equal(PE.REACH_SONGS_CAP, 20);
   const h = harness();
-  for (let i = 0; i < 22; i += 1) { const e = engine(h); e.start(); e.play(60, 60); e.hb.stop(); }
-  assert.equal(reached(h).length, 120);
+  const open = (sec) => { const e = engine(h); e.start(); e.play(sec); e.hb.stop(); };
+  open(12); // 2 steps
+  for (let i = 0; i < 19; i += 1) open(61);
+  assert.equal(reached(h).length, 2 + 19 * 6);
+  assert.equal(reached(h).at(-1), 'own60', 'song 20 is whole');
+  open(61); open(61);
+  assert.equal(reached(h).length, 2 + 19 * 6, 'song 21 and later send nothing');
 });
 
 // ─── heartbeat: real playback minutes ───────────────────────────────────────

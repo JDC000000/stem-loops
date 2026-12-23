@@ -368,6 +368,9 @@ test('/s/<token>/<item>: previous and next song by name; unavailable song; ends 
   // 29C S2: the set on the left, "2 of 3" on the right, and the same one action as the set page.
   assert.match(mid, /‹\u00a0Friday gig<\/a><span class="position"><span class="srOnly">Song <\/span>2 of 3<\/span>/);
   assert.match(mid, /data-testid="join-cta"[^>]*>Play along with this set</);
+  // Jon 12-23: the join comes right after the title, before the chart and the song nav.
+  const at = (k) => mid.indexOf(k);
+  assert.ok(at('</h1>') < at('join-cta') && at('join-cta') < at('Chords aren’t available') && at('join-cta') < at('Previous song'), 'join above the chart');
   assert.ok(!mid.includes('/signup'), 'the old footer is gone');
   const first = await render(SongPage, { token: TOKEN, item: ITEM(1) });
   assert.ok(!first.includes('Previous song') && first.includes('Next song'));

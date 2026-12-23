@@ -32,6 +32,9 @@ export default async function SharedSongPage(props: { params: Promise<{ token: s
         </span>
       </p>
       <h1 className={styles.title}>{song.title}</h1>
+      {/* The same one action as the set page (S1): get the whole set, or open the one they have.
+          Jon 2026-12-23: above the chart, not under it, so it is seen without scrolling a long chart. */}
+      <JoinSet token={token} setName={set.name} songCount={set.songs.length} chords={anyChords(set.songs)} {...await sharedViewer(token, set.full)} sticky={false} />
       {song.available ? <SharedChart token={token} itemId={song.item_id} /> : <p className={styles.status}>{CHORDS_UNAVAILABLE}</p>}
       <nav className={styles.shareNav} aria-label="Songs in this set">
         {prev ? (
@@ -45,8 +48,6 @@ export default async function SharedSongPage(props: { params: Promise<{ token: s
           </a>
         ) : null}
       </nav>
-      {/* The same one action as the set page (S1): get the whole set, or open the one they have. */}
-      <JoinSet token={token} setName={set.name} songCount={set.songs.length} chords={anyChords(set.songs)} {...await sharedViewer(token, set.full)} sticky={false} />
     </main>
   );
 }

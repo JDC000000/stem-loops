@@ -42,7 +42,7 @@ import {
 } from '../chord/chordnet-session.ts';
 import { computeCQT, loadCqtPlan } from '../chord/cqt-frontend.ts';
 import { collapseRuns, smoothChordLogits } from '../chord/smoother.ts';
-import { usePlayChords } from '../chord/play-chords-loader.ts';
+import { type PlayChordsResult, usePlayChords } from '../chord/play-chords-loader.ts';
 import {
   type TabCapture,
   UnsupportedBrowserError,
@@ -191,6 +191,12 @@ export interface ChordOverlayProps extends Partial<ChordPlayheadProps> {
    */
   jobId?: string | null;
   /**
+   * Completed-job mode with the chords handed in instead of loaded by job id: a shared set's
+   * page (/s/<token>), whose visitor may not know the job id. Nothing is fetched. Keep the
+   * object stable between renders (it is an effect dependency).
+   */
+  chords?: PlayChordsResult | null;
+  /**
    * The job's beat grid (from its loops rows; see beatGridFromLoops). The
    * phone view draws bars with it when it fits the chords; absent or a poor
    * fit, the phone view shows a plain chord sequence (no invented beats).
@@ -275,6 +281,7 @@ export const ChordOverlay: FC<ChordOverlayProps> = ({
   onChordLabelEdit,
   modelUrl,
   jobId,
+  chords = null,
   // Story 3. `null`/absent = not playing: no marker, no auto-scroll, and the
   // timeline renders exactly as it did before this prop existed.
   positionSec = null,
@@ -319,8 +326,9 @@ export const ChordOverlay: FC<ChordOverlayProps> = ({
   // Completed-job mode: load the worker-written chord timeline from R2 instead
   // of running tab capture. A truthy jobId makes the component ignore the
   // feature-detect path below and swap the start/stop controls out of the UI.
-  const completedJobChords = usePlayChords(jobId ?? null);
-  const isCompletedJobMode = Boolean(jobId);
+  const loadedChords = usePlayChords(chords ? null : (jobId ?? null));
+  const completedJobChords = chords ?? loadedChords;
+  const isCompletedJobMode = Boolean(jobId) || chords !== null;
 
   // Early feature-detect so we can show the banner without starting capture.
   // Completed-job mode bypasses this: tab capture never runs there.

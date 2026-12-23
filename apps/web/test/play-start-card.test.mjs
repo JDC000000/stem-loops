@@ -660,6 +660,7 @@ test('a tap or hold on a part during the count after "Tap to resume sound" mutes
         await t.dom.act(() => chip(t).dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerType: 'touch' })));
         assert.equal(t.beat(), null);
         await t.dom.act(() => chip(t).dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0, pointerType: 'touch' })));
+        await t.dom.advance(50); // a phone sends the click a little later
       }
       await STARTS[what](t);
       assert.equal(t.beat(), '4', what);
@@ -694,6 +695,25 @@ test('Shift pressed between a key that cut the count and its click changes nothi
     assert.equal(t.beat(), '4');
     assert.deepEqual(t.muted(), []);
   });
+});
+
+test('a count cut earlier by another press: a click on a part that comes without a press (a screen reader) mutes, as the screen says', async () => {
+  const touch = (type) => document.body.dispatchEvent(new PointerEvent(type, { bubbles: true, button: 0, pointerType: 'touch' }));
+  for (const [what, down, up] of [
+    ['a tap', () => touch('pointerdown'), () => touch('pointerup')],
+    ['a touch that became a scroll', () => touch('pointerdown'), () => touch('pointercancel')],
+    ['a key', () => key(document.body, { key: 'a' }), () => document.body.dispatchEvent(new KeyboardEvent('keyup', { key: 'a', bubbles: true }))],
+  ])
+    await scene({ part: 'guitar', loops: TWO_PARTS, countIn: true }, async (t) => {
+      await resumedCount(t);
+      await t.dom.act(down);
+      assert.equal(t.beat(), null, what);
+      await t.dom.act(up);
+      await t.dom.advance(700);
+      assert.match(t.q('transport-loop-text').textContent, /^Play mutes guitar/, what);
+      await t.dom.act(() => chip(t).click());
+      assert.deepEqual(t.muted(), ['guitar'], what);
+    });
 });
 
 test('a resumed song does not leave its waiting mute to the next song', async () => {

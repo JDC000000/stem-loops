@@ -20,6 +20,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { ChordOverlay, type NowNext } from '@/components/ChordOverlay';
 import { type ChordMode, DEFAULT_CHORD_MODE, readChordMode, writeChordMode } from '@/lib/play/chord-mode';
 import {
+  CANCEL_SWALLOW_MS,
   COUNT_IN_NEEDS_BPM,
   type ClickSink,
   type CountIn,
@@ -489,17 +490,28 @@ export function PlayerScreen(props: ScreenProps) {
   }, [counting]);
   // Whether the tap or key now going on began while a count ran, so it is the one that cut it. Added
   // at mount, before the count's own listener above, so it reads the count before that one cancels it.
+  // Forgotten once the click of that press has had its time: a later click may come without a press.
   const cutCount = useRef(false);
   useEffect(() => {
     const doc = globalThis.document;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const on = (e: Event) => {
-      if (isNewPress(e)) cutCount.current = countRef.current?.active ?? false;
+      if (!isNewPress(e)) return;
+      clearTimeout(timer);
+      cutCount.current = countRef.current?.active ?? false;
     };
-    doc.addEventListener('pointerdown', on, true);
-    doc.addEventListener('keydown', on, true);
+    const off = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => (cutCount.current = false), CANCEL_SWALLOW_MS);
+    };
+    const press = ['pointerdown', 'keydown'];
+    const release = ['pointerup', 'pointercancel', 'keyup'];
+    for (const t of press) doc.addEventListener(t, on, true);
+    for (const t of release) doc.addEventListener(t, off, true);
     return () => {
-      doc.removeEventListener('pointerdown', on, true);
-      doc.removeEventListener('keydown', on, true);
+      clearTimeout(timer);
+      for (const t of press) doc.removeEventListener(t, on, true);
+      for (const t of release) doc.removeEventListener(t, off, true);
     };
   }, []);
   // Play from pause (button, Space, Replay, the Mix sheet's Play): count in first.

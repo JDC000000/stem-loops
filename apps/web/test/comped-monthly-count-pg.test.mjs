@@ -361,3 +361,19 @@ T("another user's comp changes nothing for this one", async () => {
   await song(id);
   assert.deepEqual(await row(id), { plan: 'studio', ...NOV15, used: 5 });
 });
+
+T('an ended comp beside a real past_due subscription changes nothing: grace for 7 days, then Free', async () => {
+  const real = { kind: 'sub', status: 'past_due', plan: 'pro', start: '2027-02-01T00:00:00.000Z', end: '2027-03-01T00:00:00.000Z' };
+  const oldComp = { start: '2026-01-15T00:00:00.000Z', end: '2027-01-15T00:00:00.000Z' };
+  // [clock, stored entitlements period, plan]: inside the grace (row not advanced), and after it (row advanced by the renewal event).
+  for (const [clock, start, end, plan] of [
+    ['2027-02-02T12:00:00.000Z', '2027-01-01T00:00:00.000Z', '2027-02-01T00:00:00.000Z', 'pro'],
+    ['2027-02-10T12:00:00.000Z', '2027-02-01T00:00:00.000Z', '2027-03-01T00:00:00.000Z', 'free'],
+  ]) {
+    setClock(clock);
+    const plain = await user({ plan: 'pro', start, end, used: 3, subs: [real] });
+    const exComp = await user({ plan: 'pro', start, end, used: 3, subs: [oldComp, real] });
+    assert.deepEqual(await view(plain), { plan, start, end, used: 3 }, `no comp, ${clock}`);
+    assert.deepEqual(await view(exComp), await view(plain), `ended comp beside it, ${clock}`);
+  }
+});

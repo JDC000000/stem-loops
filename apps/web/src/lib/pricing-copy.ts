@@ -187,7 +187,7 @@ export function billingEnforcedNow(env: Record<string, string | undefined> = pro
 export const FREE_ENFORCED_BULLET = 'Monthly songs are song links; each file you upload uses 1 credit';
 
 /** Pro and Studio card bullet. test/jobs-upload-single-debit.test.mjs proves it on the real route. */
-export const PAID_UPLOADS_BULLET = 'Uploads need no credits; they count toward your monthly songs.';
+export const PAID_UPLOADS_BULLET = 'Uploads count toward your monthly songs.';
 
 /** D3: live prices are tax-inclusive (set per Stripe Price, Part A step 2). The checkout code
  *  never sets automatic_tax (lib/billing/providers/stripe.ts, both sessions.create calls), so

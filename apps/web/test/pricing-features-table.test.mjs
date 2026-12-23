@@ -275,14 +275,14 @@ const EXPECTED = {
     // Jon, 2026-11-16 (migration 039): paid plans paste YouTube links too.
     'Link import: YouTube',
     // Session 30 plan item 6. jobs-upload-single-debit.test.mjs proves it on the real route.
-    'Uploads need no credits; they count toward your monthly songs.',
+    'Uploads count toward your monthly songs.',
     'Loop download — 24-bit WAV',
     // Jon, 2026-11-15: paid plans keep songs while subscribed + 30 days' grace.
     'Song library: kept while you subscribe, plus 30 days',
   ],
   studio: [
     'Link import: YouTube',
-    'Uploads need no credits; they count toward your monthly songs.',
+    'Uploads count toward your monthly songs.',
     'Loop download — 24-bit WAV',
     'Song library: kept while you subscribe, plus 30 days',
   ],
@@ -295,7 +295,7 @@ for (const code of ['free', 'pro', 'studio']) {
 }
 
 test('the upload line is on Pro and Studio only, the same on both sides of BILLING_ENFORCED', () => {
-  const line = 'Uploads need no credits; they count toward your monthly songs.';
+  const line = 'Uploads count toward your monthly songs.';
   for (const enforced of [false, true]) {
     for (const code of ['pro', 'studio']) {
       assert.deepEqual(features(PLANS[code], enforced), EXPECTED[code], `${code} enforced=${enforced}`);
@@ -308,7 +308,7 @@ test('the upload line is on Pro and Studio only, the same on both sides of BILLI
 });
 
 test('the upload line follows the plan code only, not the quota', () => {
-  const line = 'Uploads need no credits; they count toward your monthly songs.';
+  const line = 'Uploads count toward your monthly songs.';
   for (const code of ['pro', 'studio']) {
     for (const monthly_job_quota of [1, 5, 500, 100000]) {
       for (const enforced of [false, true]) {
@@ -367,7 +367,7 @@ test('a plan with no implemented service claims no link import, and no loss', ()
   const bullets = features({ ...PLANS.pro, services: ['spotify'] });
   assert.deepEqual(bullets, [
     'Works with audio files you upload',
-    'Uploads need no credits; they count toward your monthly songs.',
+    'Uploads count toward your monthly songs.',
     'Loop download — 24-bit WAV',
     'Song library: kept while you subscribe, plus 30 days',
   ]);

@@ -186,7 +186,7 @@ test('pricing D1: the Free card says links-only + uploads use credits only while
 
 test('pricing: the Pro and Studio cards say uploads need no credits, in every switch state; Free never does', async () => {
   const card = (html, name) => html.match(new RegExp(`<section[^>]*aria-label="${name}"[\\s\\S]*?</section>`))?.[0] ?? '';
-  const li = '<li>Uploads need no credits; they count toward your monthly songs.</li>';
+  const li = '<li>Uploads count toward your monthly songs.</li>';
   for (const env of ENVS) {
     await withEnv(env, async () => {
       for (const user of [null, USER]) {

@@ -242,6 +242,12 @@ export interface PlayEngine {
   load(input: StemSource[], opts?: EngineLoadOptions): Promise<void>;
   /** Per-stem decode outcome of the last finished load (#partial-load). Optional for fakes. */
   getLoadReport?(): EngineLoadReport | null;
+  /**
+   * Open (or resume) the AudioContext and its output inside a tap that comes BEFORE the song
+   * has loaded: iOS lets audio start only from a tap. Does not change the status; `load()`
+   * reuses both. Optional for fakes.
+   */
+  prime?(): void;
   play(): void;
   pause(): void;
   /** Clamped to [0, durationSec]. Safe while paused. */

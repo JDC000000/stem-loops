@@ -1,0 +1,231 @@
+// REAL-BROWSER GATE: the start card ("What do you play?", StartCard.tsx) in real Chromium,
+// with the real PlayerView and the real CSS, at a phone, a small phone, a landscape phone and
+// a desktop size.
+//
+// WHAT IT CHECKS, in each state (asking, a remembered part, a missing part, a waiting start):
+//   * the card is on screen, under the header, and nothing in it is cut or needs scrolling;
+//   * it covers no part pill, no transport control, nothing outside the chord stage;
+//   * it does not move when the song becomes ready and the transport appears;
+//   * neither the page nor the player scrolls; every target is >= 44x44;
+//   * text at twice the size (320 wide): the card scrolls inside itself and still covers no control.
+// It FAILS (does not skip) when Chromium, the page or the card is missing.
+// START_SHOTS=<dir> also saves a screenshot of each state.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { readFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const require = createRequire(import.meta.url);
+const { chromium } = require('playwright');
+const esbuild = require('esbuild');
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const WEB = resolve(process.env.CHORD_GATE_SRC ?? join(HERE, '../../../apps/web'));
+const SHOTS = process.env.START_SHOTS;
+const CHORDS = JSON.parse(readFileSync(join(WEB, 'test/fixtures/play-chords-3m33s.json'), 'utf8'));
+const STEMS = ['drums', 'bass', 'guitar', 'keys', 'vocals', 'other'];
+const SIZES = [[320, 568], [375, 812], [844, 390], [1280, 800]];
+const SECTIONS = Array.from({ length: 6 }, (_, i) => ({ startSec: i * 35, endSec: (i + 1) * 35, label: 'x' }));
+const IDLE = { status: 'idle', positionSec: 0, durationSec: 0, stems: [], loop: null, degraded: null, error: null };
+const LOADING = { kind: 'loading', loaded: 3, total: 6 };
+const ready = (missing = []) => ({
+  status: 'ready', positionSec: 0, durationSec: 210, loop: null, error: null,
+  degraded: missing.length ? { missing } : null,
+  stems: STEMS.map((name) => ({ name, availability: missing.includes(name) ? 'unavailable' : 'ready', gain: 1, muted: false, soloed: false, effectivelySilent: false })),
+});
+
+async function bundle() {
+  const res = await esbuild.build({
+    stdin: {
+      contents: `
+        import React from 'react';
+        import { createRoot } from 'react-dom/client';
+        import { PlayerView } from './src/components/play/Player.tsx';
+        import './src/app/globals.css';
+        const noop = () => {};
+        const root = createRoot(document.getElementById('root'));
+        // One mounted player, re-rendered: loading then ready is what the visitor sees.
+        window.__show = (phase, snap, over = {}) => root.render(React.createElement(PlayerView, {
+          jobId: 'start-gate', phase, snapshot: snap, sections: window.__sections, lightAudio: true,
+          bpm: 102, musicalKey: 'A major', title: 'Lucky Ticket', artist: 'The Royal Sundowners',
+          onPlay: noop, onPause: noop, onSeek: noop, onGain: noop, onMute: noop, onSolo: noop, onLoop: noop, ...over,
+        }));
+      `,
+      resolveDir: WEB,
+      loader: 'js',
+      sourcefile: 'start-card-entry.js',
+    },
+    bundle: true,
+    write: false,
+    outdir: 'out',
+    format: 'iife',
+    jsx: 'automatic',
+    tsconfig: join(WEB, 'tsconfig.json'),
+    define: { 'process.env.NODE_ENV': '"production"' },
+    loader: { '.woff2': 'dataurl', '.woff': 'dataurl', '.svg': 'dataurl', '.png': 'dataurl', '.onnx': 'empty', '.wasm': 'empty' },
+    logLevel: 'silent',
+    plugins: [
+      {
+        name: 'stub-sentry',
+        setup(b) {
+          b.onResolve({ filter: /^@sentry\/nextjs$/ }, () => ({ path: 'sentry-stub', namespace: 'gate-stub' }));
+          b.onLoad({ filter: /.*/, namespace: 'gate-stub' }, () => ({ contents: 'export function captureMessage() {}', loader: 'js' }));
+        },
+      },
+    ],
+  });
+  const js = res.outputFiles.find((f) => f.path.endsWith('.js'));
+  const css = res.outputFiles.find((f) => f.path.endsWith('.css'));
+  assert.ok(js, 'esbuild produced no JS for PlayerView');
+  return { js: js.text, css: css?.text ?? '' };
+}
+
+async function open(browser, built, [width, height], part = null) {
+  const phone = width < 1000;
+  const ctx = await browser.newContext({ viewport: { width, height }, isMobile: phone, hasTouch: phone });
+  if (part) await ctx.addInitScript((p) => localStorage.setItem('sl.play.part.v1', p), part);
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(String(e)));
+  await page.route('http://gate.test/**', async (route) => {
+    const u = new URL(route.request().url());
+    if (u.pathname === '/')
+      return route.fulfill({
+        contentType: 'text/html',
+        body:
+          '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
+          '<link rel="stylesheet" href="/out.css"></head><body style="margin:0"><div id="root"></div>' +
+          `<script>window.__sections=${JSON.stringify(SECTIONS)};</script><script src="/out.js"></script></body></html>`,
+      });
+    if (u.pathname === '/out.js') return route.fulfill({ contentType: 'text/javascript', body: built.js });
+    if (u.pathname === '/out.css') return route.fulfill({ contentType: 'text/css', body: built.css });
+    if (u.pathname.endsWith('/play-chords')) return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ signed_url: '/signed.json', expires_in_sec: 60 }) });
+    if (u.pathname === '/signed.json') return route.fulfill({ contentType: 'application/json', body: JSON.stringify(CHORDS) });
+    return route.fulfill({ status: 404, body: 'not found' });
+  });
+  await page.goto('http://gate.test/');
+  const show = async (phase, snap, over) => {
+    await page.evaluate(([p, s, o]) => window.__show(p, s, o), [phase, snap, over]);
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(r)))));
+  };
+  await show(LOADING, IDLE);
+  await page.waitForSelector('[data-testid="start-card"]', { timeout: 30000 });
+  await page.waitForFunction(() => /[A-G]/.test(document.querySelector('[data-testid="player-harmony-track"]').textContent), null, { timeout: 30000 });
+  return { ctx, page, errors, show };
+}
+
+const measure = () => {
+  const card = document.querySelector('[data-testid="start-card"]');
+  if (!card) return null;
+  const c = card.getBoundingClientRect();
+  const seen = (e) => { const s = getComputedStyle(e); const r = e.getBoundingClientRect(); return s.visibility !== 'hidden' && s.display !== 'none' && r.width >= 1 && r.height >= 1; };
+  const name = (e) => e.getAttribute('data-testid') || e.getAttribute('aria-label') || e.textContent.trim().slice(0, 24);
+  const hits = [];
+  for (const e of document.querySelectorAll('button, a, input, select, [role="slider"], [data-testid="part-pills"], [data-testid="transport"]')) {
+    if (card.contains(e) || e.closest('[data-testid="player-harmony-track"]') || !seen(e)) continue;
+    const r = e.getBoundingClientRect();
+    if (r.left < c.right - 0.5 && c.left < r.right - 0.5 && r.top < c.bottom - 0.5 && c.top < r.bottom - 0.5) hits.push(name(e));
+  }
+  const player = document.querySelector('[data-testid="player"]');
+  return {
+    box: [c.left, c.top, c.right, c.bottom], head: player.querySelector('header').getBoundingClientRect().bottom,
+    vw: innerWidth, vh: innerHeight, hits, inner: card.scrollHeight - card.clientHeight, innerX: card.scrollWidth - card.clientWidth,
+    small: [...card.querySelectorAll('button')].filter((b) => { const r = b.getBoundingClientRect(); return r.width < 43.99 || r.height < 43.99; }).map(name),
+    cut: [...card.querySelectorAll('button')].filter((b) => b.scrollWidth > b.clientWidth).map(name),
+    transport: !!document.querySelector('[data-testid="transport-play"]'),
+    pageScroll: document.scrollingElement.scrollHeight - innerHeight, playerScroll: player.scrollHeight - player.clientHeight,
+  };
+};
+
+async function check(page, tag, want = {}) {
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/start-${tag}.png` });
+  const m = await page.evaluate(measure);
+  assert.ok(m, `${tag}: no card`);
+  const [l, t, r, b] = m.box;
+  assert.ok(l >= 0 && r <= m.vw && t >= m.head - 0.5 && b <= m.vh, `${tag}: off screen or over the header ${JSON.stringify(m)}`);
+  assert.deepEqual(m.hits, [], `${tag}: the card covers ${m.hits.join(', ')} (${JSON.stringify(m.box)})`);
+  assert.deepEqual(m.small, [], `${tag}: targets under 44px`);
+  assert.deepEqual(m.cut, [], `${tag}: cut labels`);
+  assert.ok(m.innerX <= 0, `${tag}: the card scrolls sideways`);
+  if (!want.bigText) {
+    assert.ok(m.inner <= 0, `${tag}: ${m.inner}px of the card is out of sight`);
+    assert.ok(m.pageScroll <= 0 && m.playerScroll <= 0, `${tag}: scrolls (${m.pageScroll}/${m.playerScroll})`);
+  }
+  if (want.transport !== undefined) assert.equal(m.transport, want.transport, `${tag}: transport`);
+  return m;
+}
+
+let browser;
+let built;
+test.before(async () => {
+  built = await bundle();
+  browser = await chromium.launch(process.env.BROWSER_GATE_CHROME ? { executablePath: process.env.BROWSER_GATE_CHROME } : {});
+});
+test.after(async () => {
+  await browser?.close();
+});
+
+for (const vp of SIZES) {
+  const tag = vp.join('x');
+  test(`${tag}: asking, loading then ready: clear of every control, and it does not move`, async () => {
+    const { ctx, page, errors, show } = await open(browser, built, vp);
+    try {
+      const a = await check(page, `${tag}-loading`, { transport: false });
+      const bar = await page.$eval('[data-testid="start-progress"]', (e) => e.getBoundingClientRect().width);
+      assert.ok(bar > 10, 'the load is not shown on the card that covers its notice');
+      await show({ kind: 'ready' }, ready());
+      const b = await check(page, `${tag}-ready`, { transport: true });
+      assert.deepEqual(b.box, a.box, 'the card moved when the transport appeared');
+      const rows = await page.$$eval('[data-testid^="start-part-"]', (els) => Object.values(els.reduce((n, e) => { const t = e.offsetTop; n[t] = (n[t] ?? 0) + 1; return n; }, {})));
+      assert.deepEqual(rows, vp[0] < 560 ? [3, 2] : [5], 'the five parts: one row, or three then two');
+      // Two parts missing: the longest card there is.
+      await show({ kind: 'ready' }, ready(['keys', 'vocals']));
+      await check(page, `${tag}-missing`, { transport: true });
+      assert.deepEqual(errors, []);
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  test(`${tag}: a remembered part, then a waiting start`, async () => {
+    const { ctx, page, errors, show } = await open(browser, built, vp, 'guitar');
+    try {
+      await check(page, `${tag}-again`, { transport: false });
+      await page.click('[data-testid="start-part-guitar"]');
+      await page.waitForSelector('[data-testid="start-pending"]');
+      await check(page, `${tag}-waiting`, { transport: false });
+      assert.equal(await page.evaluate(() => document.activeElement?.id), 'start-pending');
+      await page.click('[data-testid="start-cancel"]');
+      await show({ kind: 'ready' }, ready());
+      await check(page, `${tag}-again-ready`, { transport: true });
+      assert.deepEqual(errors, []);
+    } finally {
+      await ctx.close();
+    }
+  });
+}
+
+test('320x568 with the text twice as big: the card stays clear of the controls and every choice can be reached', async () => {
+  const { ctx, page, errors, show } = await open(browser, built, [320, 568]);
+  try {
+    await show({ kind: 'ready' }, ready());
+    await page.evaluate(() => {
+      const els = [...document.querySelectorAll('[data-testid="player"] *')].map((e) => [e, parseFloat(getComputedStyle(e).fontSize)]);
+      for (const [e, px] of els) e.style.fontSize = `${px * 2}px`;
+    });
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+    await check(page, '320x568-bigtext', { bigText: true });
+    await page.locator('[data-testid="start-whole"]').scrollIntoViewIfNeeded();
+    const ok = await page.evaluate(() => {
+      const b = document.querySelector('[data-testid="start-whole"]').getBoundingClientRect();
+      const hit = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
+      return hit?.closest('[data-testid="start-whole"]') !== null;
+    });
+    assert.ok(ok, 'the last choice cannot be reached');
+    assert.deepEqual(errors, []);
+  } finally {
+    await ctx.close();
+  }
+});

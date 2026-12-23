@@ -10,6 +10,7 @@ import { readFileSync, rmSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildModuleGraph } from './helpers/module-graph.mjs';
+import { JOIN_COPY } from '../src/lib/set-share-join.ts';
 import { withDom } from './helpers/dom.mjs';
 
 const WEB = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -102,7 +103,7 @@ test('signed out on a full set: "Already joined? Sign in" leaves the mark, so th
 
 // ── pure ──────────────────────────────────────────────────────────────────────
 test('someone with a copy is told how many songs it does not have; a copy with all of them says nothing', async () => {
-  for (const [missing, want] of [[undefined, null], [1, /^This set has 1 song your copy does not have\./], [2, /^This set has 2 songs your copy does not have\. Songs added to this set do not go into your copy\.$/]]) {
+  for (const [missing, want] of [[undefined, null], [1, /^This set has 1 song we can’t find in your copy\.$/], [2, /^This set has 2 songs we can’t find in your copy\.$/]]) {
     await withDom(async (dom) => {
       await dom.mount(React.createElement(JoinSet, { token: TOKEN, setName: 'x', songCount: 3, signedIn: true, mine: { id: MINE, own: false, missing } }));
       const said = q(dom, 'copy-missing');
@@ -202,7 +203,7 @@ test('S4 "Decide later" saves nothing; a remembered part or their own set skips 
 
 test('S3 refusals: the route’s plain sentence shows; 401 opens sign-up; a double tap joins once', async () => {
   await withDom(async (dom) => {
-    let answer = [409, { error_code: 'SHARE_FULL', message: 'This set already has 6 bandmates, so no one else can join. You can still read its chords here.' }];
+    let answer = [409, { error_code: 'SHARE_FULL', message: 'This set already has 6 bandmates, so no one else can join. You can still look at it here.' }];
     const f = stubFetch({ [`POST /api/s/${TOKEN}/join`]: () => answer });
     try {
       await dom.mount(React.createElement(JoinSet, { token: TOKEN, setName: 'x', songCount: 3, signedIn: true, go: () => {} }));
@@ -231,11 +232,15 @@ test('S5 renders the fixture: same order, a chip per song, the progress line, on
 });
 
 test('S5 a row with nothing to play or read says why, in the list; a row with chords or audio does not', async () => {
-  const items = [...FIXTURE.items, { item_id: ITEM(5), position: 5, source: 'demo', title: 'Demo', state: 'unavailable', job_id: null }];
+  const items = [
+    ...FIXTURE.items,
+    { item_id: ITEM(5), position: 5, source: 'demo', title: 'Demo', state: 'unavailable', job_id: null },
+    { item_id: ITEM(6), position: 6, source: 'link', title: 'Never had audio', state: 'expired', job_id: null },
+  ];
   await withDom(async (dom) => {
     await dom.mount(React.createElement(BandmateSet, { list: { ...FIXTURE, items }, part: null, go: () => {} }));
     assert.deepEqual(qa(dom, 'bandmate-song').map((li) => li.querySelector('[data-testid="bandmate-gone"]')?.textContent ?? null), [
-      null, null, null, 'No chords right now. The audio they came from isn’t available.', 'This demo song isn’t available right now.',
+      null, null, null, 'No chords here right now.', 'This demo song isn’t available right now.', 'Its chords come with its audio.',
     ]);
     await dom.unmountAll();
   });
@@ -267,7 +272,7 @@ test('S5 an uploaded song: its view says why up front, with no Play along and no
     try {
       await dom.mount(React.createElement(BandmateSet, { list: FIXTURE, part: null, go: () => assert.fail('must not navigate') }));
       await tap(dom, qa(dom, 'bandmate-song')[3].querySelector('button'));
-      assert.equal(q(dom, 'bandmate-no-chart').textContent, 'No chords right now. The audio they came from isn’t available.');
+      assert.equal(q(dom, 'bandmate-no-chart').textContent, 'No chords here right now.');
       assert.equal(q(dom, 'bandmate-no-link').textContent, 'This song has no link, so we can’t make its audio here. To play it, upload the song yourself and add it to this set. It goes in as a new song at the end, so you can then take this one out with “Edit this set”.');
       assert.equal(dom.window.document.querySelector('[data-testid="bandmate-chart-play"]'), null);
       assert.deepEqual(f.calls, []);
@@ -693,6 +698,37 @@ test('S3 the sign-up panel comes into view whole, and the phone’s Back returns
       await dom.unmountAll();
     }
   });
+});
+
+test('a full set that shows no chords promises none when the last seat goes during the tap', async () => {
+  await withDom(async (dom) => {
+    const f = stubFetch({ [`POST /api/s/${TOKEN}/join`]: () => [409, { error_code: 'SHARE_FULL', message: JOIN_COPY.SHARE_FULL }] });
+    try {
+      await dom.mount(React.createElement(JoinSet, { token: TOKEN, setName: 'x', songCount: 3, signedIn: true, chords: false, go: () => assert.fail('must not navigate') }));
+      await tap(dom, q(dom, 'join-cta'));
+      assert.equal(q(dom, 'join-error').textContent, 'This set already has 6 bandmates, so no one else can join. You can still look at it here.');
+      assert.doesNotMatch(q(dom, 'join-error').textContent + ui.SET_FULL, /chord/i);
+    } finally { f.restore(); await dom.unmountAll(); }
+  });
+});
+
+test('S5 Back to /sets/<id>?song=<item> with audio stays on the song; a tap, a link or a reload goes on to the player', async () => {
+  for (const [type, want] of [['back_forward', []], ['navigate', [`/jobs/${JOB(1)}?set=${MINE}`]], ['reload', [`/jobs/${JOB(1)}?set=${MINE}`]]]) {
+    await withDom(async (dom) => {
+      const swapped = [];
+      const real = performance.getEntriesByType;
+      performance.getEntriesByType = (kind) => (kind === 'navigation' ? [{ type }] : []);
+      try {
+        await dom.mount(React.createElement(React.StrictMode, null, React.createElement(BandmateSet, { list: FIXTURE, part: null, go: () => {}, swap: (h) => swapped.push(h) })));
+        await settled(dom);
+        assert.deepEqual(swapped, want, type);
+        if (type === 'back_forward') assert.ok(q(dom, 'bandmate-chart-play'), 'the song, with its Play along');
+      } finally {
+        performance.getEntriesByType = real;
+        await dom.unmountAll();
+      }
+    }, { url: `http://localhost:3000/sets/${MINE}?song=${ITEM(1)}` });
+  }
 });
 
 test('S5 /sets/<id>?song=<item> with audio opens the player in place of this address; a chords-only one stays, also when its audio comes', async () => {

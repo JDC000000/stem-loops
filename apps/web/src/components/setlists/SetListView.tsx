@@ -921,7 +921,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
             Delete “{list.name}”?
           </h2>
           <p className={styles.note} style={{ margin: 0 }}>
-            {list.from_share === true ? DELETE_COPY_NOTE : `${DELETE_LIST_NOTE} Every song stays in your song library.`}
+            {list.from_share === true ? DELETE_COPY_NOTE : `${DELETE_LIST_NOTE} Songs in your song library stay there.`}
           </p>
           {linkOn === false ? null : (
             <p className={styles.note} style={{ margin: 0 }} data-testid="set-delete-link">

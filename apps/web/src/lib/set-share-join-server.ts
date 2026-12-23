@@ -65,8 +65,11 @@ const membershipSql = (listId: string, userId: string): string =>
 /**
  * How many songs of the shared set a copy does not have. Copied items keep no pointer to the item
  * they came from, so a song is matched by what the copy kept: a link by its address, a demo or an
- * upload by its job, and an upload whose job is gone by its title. In doubt a song counts as there:
- * too few is better than telling someone they lack a song they have. Arguments are SQL, never input.
+ * upload by its job or its title. In doubt a song counts as there: too few is better than telling
+ * someone they lack a song they have. So not counted: a song that kept no link, job or title, and any
+ * upload once the copy holds an upload without a shared job (the member's own, mostly) that fits none of the shared set's by
+ * title (it may be that song, under their file's name: NO_LINK_MSG asks for exactly that).
+ * Arguments are SQL, never input.
  */
 const missingSql = (listId: string, copyId: string): string => {
   const title = (song: string, job: string) => `lower(COALESCE(NULLIF(btrim(${song}.title), ''), btrim(${job}.title), ''))`;
@@ -74,13 +77,21 @@ const missingSql = (listId: string, copyId: string): string => {
      FROM public.set_list_songs theirs
      LEFT JOIN jobs tj ON tj.id = theirs.job_id
     WHERE theirs.set_list_id = ${listId}
+      AND (theirs.source = 'link' OR ${title('theirs', 'tj')} <> '')
+      AND NOT (theirs.source = 'upload' AND EXISTS (
+        SELECT 1 FROM public.set_list_songs own
+          LEFT JOIN jobs oj ON oj.id = own.job_id
+         WHERE own.set_list_id = ${copyId} AND own.source = 'upload' AND own.shared_job_id IS NULL
+           AND NOT EXISTS (
+             SELECT 1 FROM public.set_list_songs o LEFT JOIN jobs j ON j.id = o.job_id
+              WHERE o.set_list_id = ${listId} AND o.source = 'upload' AND ${title('o', 'j')} = ${title('own', 'oj')})))
       AND NOT EXISTS (
         SELECT 1 FROM public.set_list_songs c
           LEFT JOIN jobs cj ON cj.id = c.job_id
          WHERE c.set_list_id = ${copyId}
            AND (c.youtube_url = theirs.youtube_url
                 OR theirs.job_id IN (c.job_id, c.shared_job_id)
-                OR (theirs.source = 'upload' AND ${title('c', 'cj')} = ${title('theirs', 'tj')})))`;
+                OR (theirs.source IN ('upload', 'demo') AND ${title('c', 'cj')} = ${title('theirs', 'tj')})))`;
 };
 
 /**

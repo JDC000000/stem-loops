@@ -56,7 +56,7 @@ export function ShareSet({ listId, name, hasSongs, copy: isCopy = false, onLink 
         const b = res.ok ? ((await res.json()) as ShareResponse) : null;
         if (ac.signal.aborted || taps.current > 0) return;
         setUrl(linkOf(b));
-        setFull(b?.share?.full === true);
+        setFull(b?.full === true);
         if (b) onLink?.(linkOf(b) !== null);
       } catch {
         /* see above */
@@ -77,7 +77,7 @@ export function ShareSet({ listId, name, hasSongs, copy: isCopy = false, onLink 
         return false;
       }
       setUrl(linkOf(b));
-      setFull(b?.share?.full === true);
+      setFull(b?.full === true);
       onLink?.(linkOf(b) !== null);
       return true;
     } catch {

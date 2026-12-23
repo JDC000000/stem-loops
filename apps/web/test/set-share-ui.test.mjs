@@ -144,19 +144,20 @@ test('a live link shows at once; no share sheet, no Send button; a failed turn-o
 test('the share box says how many can join, and when the set is full', async () => {
   for (const [full, want] of [
     [undefined, `Up to ${SHARE_MEMBER_LIMIT} bandmates can join and get their own copy.`],
-    [true, `This set is full: ${SHARE_MEMBER_LIMIT} bandmates have joined, so no one else can. People with the link can still open this set. A new link does not make more room.`],
+    [true, `This set is full: ${SHARE_MEMBER_LIMIT} bandmates have joined, so no one else can. A new link does not make more room.`],
   ]) {
-    for (const already of [true, false]) {
+    for (const state of ['on', 'made now', 'off', 'turned off']) {
+      const already = state === 'on' || state === 'turned off';
       await withDom(async (dom) => {
-        const f = stubFetch((_u, init) => [200, { share: already || init.method === 'POST' ? { path: `/s/${TOKEN}`, full } : null }]);
+        const f = stubFetch((_u, init) => [200, { share: (already && init.method !== 'DELETE') || init.method === 'POST' ? { path: `/s/${TOKEN}` } : null, full }]);
         try {
           await dom.mount(React.createElement(ShareSet, { listId: LIST, name: 'JAMS', hasSongs: true }));
           await dom.act();
-          if (!already) {
-            await dom.act(() => byShare(dom, 'share').click());
+          for (const b of { 'made now': ['share'], 'turned off': ['off', 'confirm'] }[state] ?? []) {
+            await dom.act(() => byShare(dom, b).click());
             await dom.act();
           }
-          assert.equal(dom.find('[data-testid="set-share-limit"]').textContent, want);
+          assert.equal(dom.find('[data-testid="set-share-limit"]').textContent, want, state);
         } finally {
           f.restore();
           await dom.unmountAll();
@@ -188,9 +189,9 @@ test('delete confirm: a shared set says its link stops working and copies stay; 
   const items = [{ item_id: ITEM(1), position: 0, source: 'link', title: 'Creep', state: 'ready', job_id: 'j1' }];
   const LINK = 'Its link stops working. People who already joined keep their copy.';
   for (const [copy, share, want, link] of [
-    [false, [200, { share: { path: `/s/${TOKEN}` } }], /Deleting a list never deletes songs\. Every song stays in your song library\./, LINK],
-    [false, [200, { share: null }], /Every song stays in your song library\./, null],
-    [false, [500, {}], /Every song stays in your song library\./, 'If you shared it, its link stops working. People who already joined keep their copy.'],
+    [false, [200, { share: { path: `/s/${TOKEN}` } }], /Deleting a list never deletes songs\. Songs in your song library stay there\./, LINK],
+    [false, [200, { share: null }], /Songs in your song library stay there\./, null],
+    [false, [500, {}], /Songs in your song library stay there\./, 'If you shared it, its link stops working. People who already joined keep their copy.'],
     [true, [200, { share: null }], /This is your copy\. Deleting it also takes away the chords that came with it\. Songs in your own song library stay there, and your bandmate’s set does not change\./, null],
   ]) {
     await withDom(async (dom) => {
@@ -204,7 +205,7 @@ test('delete confirm: a shared set says its link stops working and copies stay; 
         const sheet = dom.find('[data-testid="set-delete-sheet"]');
         assert.match(sheet.textContent, want);
         assert.equal(dom.find('[data-testid="set-delete-link"]')?.textContent ?? null, link);
-        if (copy) assert.ok(!dom.window.document.body.textContent.includes('Every song stays') && !dom.window.document.body.textContent.includes('never deletes songs'));
+        if (copy) assert.ok(!dom.window.document.body.textContent.includes('Songs in your song library') && !dom.window.document.body.textContent.includes('never deletes songs'));
       } finally {
         f.restore();
         await dom.unmountAll();
@@ -256,7 +257,7 @@ test('a set joined from a share link (from_share) shows the bandmate view (29C S
       // Sharing a copy on: the chords that came with it stay behind, and the sheet says so.
       await dom.act();
       const share = dom.find('[data-testid="set-share"]').textContent;
-      assert.match(share, /The chords that came with it are not passed on: people who open your link see chords only for songs that are Ready in your own account\./);
+      assert.match(share, /The chords that came with it are not passed on: people who open your link see chords, keys and sections only for songs that are Ready in this set\./);
       assert.ok(!share.includes(NOTE), 'not the line for a set of your own');
     } finally {
       f.restore();
@@ -312,7 +313,7 @@ test('/s/<token>: songs in order, each opening its chart; a song without chords 
   const html = await render(SetPage, { token: TOKEN });
   assert.match(html, /A shared set<\/p><h1[^>]*>Friday gig<\/h1><p[^>]*>3 songs<\/p>/);
   // Before any tap: what they get, and that the account is free (30B play test #3).
-  assert.match(html, /data-testid="join-lead"[^>]*>Get these songs in a free account, in the same order, with the chords we have for them\.</);
+  assert.match(html, /data-testid="join-lead"[^>]*>Get these songs in a free account, in the same order, with any chords we have for them\.</);
   assert.deepEqual([...html.matchAll(/href="([^"]+)"/g)].map((m) => m[1]), [`/s/${TOKEN}/${ITEM(1)}`, `/s/${TOKEN}/${ITEM(3)}`]);
   assert.ok(html.indexOf('Wonderwall') < html.indexOf('Creep') && html.indexOf('Creep') < html.indexOf('Offline'));
   assert.ok(html.includes('Chords aren’t available for this song right now.'));
@@ -321,15 +322,15 @@ test('/s/<token>: songs in order, each opening its chart; a song without chords 
   globalThis.__sharedViewer = { user_id: 'someone' };
   const signedIn = await render(SetPage, { token: TOKEN });
   assert.match(signedIn, /data-testid="join-cta"/, 'signed in: the same action joins');
-  assert.match(signedIn, /Get these songs in your account, in the same order, with the chords we have for them\./);
+  assert.match(signedIn, /Get these songs in your account, in the same order, with any chords we have for them\./);
   globalThis.__sharedViewer = null;
   globalThis.__sharedAsked.pop();
   assert.deepEqual(globalThis.__sharedAsked, [TOKEN]);
 });
 
-test('a set without one readable chart promises no chords, on either page, in any state; one chart is enough to say them', async () => {
+test('a set without one readable chart promises no chords, on either page, in any state; one Ready song is enough to say “any chords”', async () => {
   const bare = (full) => ({ name: 'Copy of a copy', full, songs: THREE.songs.map((s) => ({ ...s, available: false })) });
-  const promise = /with the chords we have|read its chords/;
+  const promise = /with any chords we have|read its chords/;
   for (const viewer of [null, { user_id: 'someone' }]) {
     for (const full of [false, true]) {
       for (const [Page, params] of [[SetPage, { token: TOKEN }], [SongPage, { token: TOKEN, item: ITEM(1) }]]) {
@@ -337,9 +338,10 @@ test('a set without one readable chart promises no chords, on either page, in an
         reset(bare(full));
         const html = await render(Page, params);
         assert.doesNotMatch(html, promise);
-        assert.match(html, full ? /This set is full, so no one else can join\.</ : /in the same order\. There are no chords for them right now\.</);
+        assert.match(html, full ? /This set is full, so no one else can join\. You can still look at it here\.</ : /in the same order\. There are no chords for them right now\.</);
         reset({ ...THREE, full });
-        assert.match(await render(Page, params), promise);
+        if (full) assert.doesNotMatch(await render(Page, params), promise);
+        else assert.match(await render(Page, params), promise);
       }
     }
   }

@@ -7,17 +7,15 @@ export const isShareToken = (v: unknown): v is string => typeof v === 'string' &
 
 export const SHARE_NOTE = 'Anyone with this link can see this set’s name, its song names as shown here, and their chords, keys and sections. They can’t change your set.';
 /** The same for a copy of someone else's set: a link passes on chords only of songs that are Ready in the sharer's own account. */
-export const SHARE_COPY_NOTE = 'This set came from someone else’s link. The chords that came with it are not passed on: people who open your link see chords only for songs that are Ready in your own account. They also see this set’s name and its song names, and they can’t change your set.';
+export const SHARE_COPY_NOTE = 'This set came from someone else’s link. The chords that came with it are not passed on: people who open your link see chords, keys and sections only for songs that are Ready in this set. They also see this set’s name and its song names, and they can’t change your set.';
 export const CHORDS_UNAVAILABLE = 'Chords aren’t available for this song right now.';
 export const SHARE_RATE_LIMIT_MSG = 'You’re opening pages too fast. Wait a minute and try again.';
 
-/** The owner's view of a set's live link (null: sharing is off). */
-export type ShareLink = {
-  path: string;
-  /** No one new can join (SHARE_MEMBER_LIMIT). Absent while there is room. Never how many, never who. */
-  full?: true;
-};
-export type ShareResponse = { share: ShareLink | null };
+/**
+ * The owner's view: the set's live link (null: sharing is off), and `full` when no one new can join
+ * (SHARE_MEMBER_LIMIT), link on or off. Absent while there is room. Never how many, never who.
+ */
+export type ShareResponse = { share: { path: string } | null; full?: true };
 
 /** One song as a visitor sees it. Never a job id, a link or anything about the owner. */
 export type SharedSong = { item_id: string; title: string; available: boolean };

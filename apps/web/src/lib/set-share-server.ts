@@ -37,15 +37,19 @@ export async function getLiveShare(ownerId: string, listId: string): Promise<{ t
   return r.rows[0] ? { token: r.rows[0].token, full: r.rows[0].full === true } : null;
 }
 
+/** The seats are the set's, over every link it ever had: a new link can be full from the start. */
+async function isFull(c: Client, listId: string): Promise<boolean> {
+  const seats = await c.query<{ n: number }>(memberCountSql('$1::uuid'), [listId]);
+  return Number(seats.rows[0]?.n ?? 0) >= SHARE_MEMBER_LIMIT;
+}
+
 /** Turn sharing on: the live token if there is one, else a new one. Null: not the caller's list. */
 export async function createShare(ownerId: string, listId: string): Promise<{ token: string; full: boolean } | null> {
   return db.tx(async (c: Client) => {
     // The row lock serialises two taps (or two tabs), so both get the same link.
     const own = await c.query(`SELECT 1 FROM public.set_lists WHERE id = $1::uuid AND user_id = $2::uuid FOR UPDATE`, [listId, ownerId]);
     if (own.rows.length === 0) return null;
-    // The seats are the set's, over every link it ever had: a new link can be full from the start.
-    const seats = await c.query<{ n: number }>(memberCountSql('$1::uuid'), [listId]);
-    const full = Number(seats.rows[0]?.n ?? 0) >= SHARE_MEMBER_LIMIT;
+    const full = await isFull(c, listId);
     const live = await c.query<{ token: string }>(LIVE_TOKEN_SQL, [listId]);
     if (live.rows[0]) return { token: live.rows[0].token, full };
     const token = randomBytes(24).toString('base64url');
@@ -54,13 +58,13 @@ export async function createShare(ownerId: string, listId: string): Promise<{ to
   });
 }
 
-/** Turn sharing off. True when the list is the caller's (whether or not a link was live). */
-export async function revokeShare(ownerId: string, listId: string): Promise<boolean> {
+/** Turn sharing off (whether or not a link was live). Null: not the caller's list. */
+export async function revokeShare(ownerId: string, listId: string): Promise<{ full: boolean } | null> {
   return db.tx(async (c: Client) => {
     const own = await c.query(`SELECT 1 FROM public.set_lists WHERE id = $1::uuid AND user_id = $2::uuid FOR UPDATE`, [listId, ownerId]);
-    if (own.rows.length === 0) return false;
+    if (own.rows.length === 0) return null;
     await c.query(`UPDATE public.set_list_shares SET revoked_at = now() WHERE set_list_id = $1::uuid AND revoked_at IS NULL`, [listId]);
-    return true;
+    return { full: await isFull(c, listId) };
   });
 }
 

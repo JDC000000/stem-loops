@@ -13,7 +13,7 @@ export const SHARE_MEMBER_LIMIT = 6;
 
 /** The owner's share box: how many can join, and when no one else can. */
 export const SHARE_LIMIT_NOTE = `Up to ${SHARE_MEMBER_LIMIT} bandmates can join and get their own copy.`;
-export const SHARE_FULL_NOTE = `This set is full: ${SHARE_MEMBER_LIMIT} bandmates have joined, so no one else can. People with the link can still open this set. A new link does not make more room.`;
+export const SHARE_FULL_NOTE = `This set is full: ${SHARE_MEMBER_LIMIT} bandmates have joined, so no one else can. A new link does not make more room.`;
 
 export const joinApi = (token: string): string => `/api/s/${token}/join`;
 export const itemChordsApi = (setId: string, itemId: string): string => `/api/set-lists/${setId}/items/${itemId}/chords`;
@@ -42,7 +42,7 @@ export const JOIN_COPY: Readonly<Record<Exclude<JoinErrorCode, 'BAD_ORIGIN'>, st
   RATE_LIMITED: 'You’re tapping too fast. Wait a minute and try again.',
   AUTH_REQUIRED: 'Sign in to save this set to your account.',
   NOT_FOUND: 'This link doesn’t work anymore. Ask your bandmate for a new one.',
-  SHARE_FULL: `This set already has ${SHARE_MEMBER_LIMIT} bandmates, so no one else can join. You can still read its chords here.`,
+  SHARE_FULL: `This set already has ${SHARE_MEMBER_LIMIT} bandmates, so no one else can join. You can still look at it here.`,
   SET_LIST_LIMIT: 'You already have 50 set lists. Delete one, then tap again.',
   INTERNAL_ERROR: 'We could not save this set. Please try again.',
 };

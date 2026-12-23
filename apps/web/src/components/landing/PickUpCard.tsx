@@ -17,9 +17,11 @@
 // Only one of the two ever renders or asks the server. Signed-out and first-time visitors get no
 // reserved space and no jump. If the reserved card turns out to have nothing to show (no song, a
 // refusal such as 401/403/5xx, a network error) or takes longer than HOLD_MS, the class comes off
-// (the space closes once) and the saved height is cleared, so it does not happen again.
-// The card's height is fixed per screen width (one-line title and facts, cut with an ellipsis), so
-// a longer title than last time does not make it taller than the space held.
+// (the space closes once) and the saved height is cleared, so the next visit holds nothing. On a
+// network that is always slower than HOLD_MS, that close (the paste box moves up once) comes back on
+// every second visit: the visit after it shows the card below and saves its height again.
+// The card's height depends only on the screen width: a one-line title cut with an ellipsis, and a
+// facts line that always keeps room for two lines, even when empty.
 //
 // The page is static and CDN-cached, so all of this happens in the browser after mount.
 import { useEffect, useRef, useState } from 'react';
@@ -161,13 +163,11 @@ export function PickUpCard({ deps = browserDeps, place }: { deps?: PickUpDeps; p
       <h2 id="pick-up-h" className="pick-up-title" data-testid="pick-up-title">
         {view.title}
       </h2>
-      {view.part || view.minutes ? (
-        <p className="pick-up-facts">
-          {view.part ? <span data-testid="pick-up-part">{view.part}</span> : null}
-          {view.part && view.minutes ? <span aria-hidden="true"> · </span> : null}
-          {view.minutes ? <span data-testid="pick-up-minutes">{view.minutes}</span> : null}
-        </p>
-      ) : null}
+      <p className="pick-up-facts">
+        {view.part ? <span data-testid="pick-up-part">{view.part}</span> : null}
+        {view.part && view.minutes ? <span aria-hidden="true"> · </span> : null}
+        {view.minutes ? <span data-testid="pick-up-minutes">{view.minutes}</span> : null}
+      </p>
       <a className="btn btn-secondary btn-play pick-up-play" href={view.href} data-testid="pick-up-play">
         {PICK_UP_PLAY}
         <span className="sr-only"> {view.title}</span>

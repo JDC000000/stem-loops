@@ -110,7 +110,7 @@ test('no part remembered: the part line is left out, the rest stays', async () =
   await withDom(async (dom) => {
     await mount(dom, deps({ part: null, body: { song: { id: B, label: 'Song' }, minutes_this_week: 0 } }).deps);
     assert.ok(q(dom, 'pick-up'));
-    assert.equal(dom.find('.pick-up-facts'), null, 'no empty facts line');
+    assert.equal(dom.find('.pick-up-facts').textContent, '', 'an empty facts line keeps its room, so the card is the same height (#1071 R3)');
   });
 });
 
@@ -435,7 +435,9 @@ test('R3 held space: an answer in time cancels the 3 s limit and keeps the space
 test('R3 CSS: the held-space rule, the one-line card and the shared form cell are in place', () => {
   const css = readFileSync(new URL('../src/styles/landing.css', import.meta.url), 'utf8');
   assert.match(css, /\.pick-up-expected \.pick-up-slot \{[^}]*min-height: var\(--pick-up-h, 186px\);/, 'the rule that holds the space');
-  assert.match(css, /\.pick-up-title, \.pick-up-facts \{ white-space: nowrap; overflow: hidden; text-overflow: ellipsis; \}/, 'one line each, so the height is fixed');
+  assert.match(css, /\.pick-up-title \{ white-space: nowrap; overflow: hidden; text-overflow: ellipsis; \}/, 'a one-line title');
+  assert.match(css, /\.pick-up-facts \{[^}]*min-height: 2\.8em; \}/, 'room for two lines of facts, even when empty');
+  assert.doesNotMatch(css, /\.pick-up-facts[^{]*\{[^}]*nowrap/, 'the facts are never cut');
   assert.doesNotMatch(css, /\.pick-up-title \{[^}]*overflow-wrap/, 'a long title must not wrap');
   const home = readFileSync(new URL('../src/app/(landing)/page.tsx', import.meta.url), 'utf8');
   assert.match(home, /<div className="tool-cell">\s*<ToolForm \/>[\s\S]*?<PickUpCard place="below" \/>\s*<\/div>/, 'form and card in one cell');

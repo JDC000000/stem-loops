@@ -5,8 +5,8 @@ import styles from '@/components/setlists/SetLists.module.css';
 export default function SharedLinkNotFound() {
   return (
     <main className={styles.page} data-testid="shared-not-found">
-      <h1 className={styles.title}>This link doesn’t open a set any more.</h1>
-      <p className={styles.status}>The person who shared it may have turned it off. Ask them for a new link.</p>
+      <h1 className={styles.title}>This link doesn’t open anything any more.</h1>
+      <p className={styles.status}>The person who shared it may have turned it off or taken the song out. Ask them for a new link.</p>
       <p className={styles.status}>
         <a className={styles.textLink} href="/">
           Go to the home page

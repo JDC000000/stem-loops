@@ -332,8 +332,8 @@ test('copy: no em-dash in the words a person reads, and every control is at leas
 test('a link that opens nothing says so in its own 404, without saying why, and links home', async () => {
   const NotFound = (await import(graph.url('app/s/[token]/not-found.tsx'))).default;
   const html = renderToStaticMarkup(React.createElement(NotFound));
-  assert.match(html, /<h1[^>]*>This link doesn’t open a set any more\.<\/h1>/);
-  assert.match(html, /The person who shared it may have turned it off\. Ask them for a new link\./);
+  assert.match(html, /<h1[^>]*>This link doesn’t open anything any more\.<\/h1>/);
+  assert.match(html, /The person who shared it may have turned it off or taken the song out\. Ask them for a new link\./);
   assert.match(html, /<a [^>]*href="\/"[^>]*>Go to the home page<\/a>/);
   assert.equal(NotFound.length, 0, 'it is given nothing, so a dead link and one that never existed read the same');
   assert.deepEqual(layout.metadata.robots, { index: false, follow: false });

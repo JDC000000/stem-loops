@@ -370,6 +370,26 @@ test('Space on a button that was clicked is play/pause; on one reached with Tab 
       assert.equal(key(inModal, 'keyup', ' '), false);
       key(loop, 'keydown', 'Tab');
       assert.equal(key(loop, 'keydown', ' '), false, 'after Tab the button keeps its Space');
+      for (const k of ['Escape', 'Shift', 'Control', 'Alt', 'Meta']) {
+        press(loop);
+        key(loop, 'keydown', k);
+        assert.equal(key(loop, 'keydown', ' '), true, `${k} does not move the focus`);
+        key(loop, 'keyup', ' ');
+      }
+      calls.length = 1;
+      for (const [how, move] of [['an arrow key', () => key(loop, 'keydown', 'ArrowRight')], ['a click without a pointer', () => loop.click()]]) {
+        press(loop);
+        move();
+        assert.equal(key(loop, 'keydown', ' '), false, `after ${how} the button keeps its Space`);
+      }
+      press(loop);
+      loop.dispatchEvent(new window.MouseEvent('click', { bubbles: true, detail: 1 }));
+      assert.equal(key(loop, 'keydown', ' '), true, 'a real click does not give Space back');
+      calls.length = 1;
+      // That keyup never came (the window lost the focus): the next press is not swallowed.
+      key(loop, 'keydown', 'Tab');
+      assert.equal(key(loop, 'keydown', ' '), false);
+      assert.equal(key(loop, 'keyup', ' '), false, 'a lost keyup does not cost the next press');
       assert.deepEqual(calls, ['pause']);
       await dom.unmountAll();
     }

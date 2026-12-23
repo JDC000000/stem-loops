@@ -366,14 +366,19 @@ export function Transport({
 
   const root = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
-    // How the focus got where it is: a press, or Tab. Capture, so a handler that stops the event does not hide it.
+    // How the focus got where it is: a press, or the keyboard / a screen reader. Capture, so a handler that stops the event does not hide it.
     let byPointer = false;
     let handled = false;
     const onPress = () => {
       byPointer = true;
     };
-    const onTab = (e: KeyboardEvent) => {
-      if (e.key === 'Tab') byPointer = false;
+    const onAnyKey = (e: KeyboardEvent) => {
+      if (e.key === ' ' || e.code === 'Space') {
+        if (!e.repeat) handled = false; // the last keyup may be lost with the window's focus
+      } else if (!['Escape', 'Shift', 'Control', 'Alt', 'AltGraph', 'Meta'].includes(e.key)) byPointer = false;
+    };
+    const onClick = (e: MouseEvent) => {
+      if (e.detail === 0) byPointer = false; // pressed by a key, a script or a screen reader
     };
     // Firefox clicks a focused button on keyup even when the keydown was prevented.
     const onKeyUp = (e: KeyboardEvent) => {
@@ -404,12 +409,14 @@ export function Transport({
       else play();
     };
     window.addEventListener('pointerdown', onPress, true);
-    window.addEventListener('keydown', onTab, true);
+    window.addEventListener('keydown', onAnyKey, true);
+    window.addEventListener('click', onClick, true);
     window.addEventListener('keydown', onKey);
     window.addEventListener('keyup', onKeyUp);
     return () => {
       window.removeEventListener('pointerdown', onPress, true);
-      window.removeEventListener('keydown', onTab, true);
+      window.removeEventListener('keydown', onAnyKey, true);
+      window.removeEventListener('click', onClick, true);
       window.removeEventListener('keydown', onKey);
       window.removeEventListener('keyup', onKeyUp);
     };

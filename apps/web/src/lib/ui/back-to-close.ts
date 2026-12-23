@@ -24,6 +24,9 @@ interface Layer {
 
 const layers: Layer[] = [];
 let queued = false;
+/** Components on the page that use the hook. The listeners stay while there is one, open or
+ *  not: a reload's step, and Forward to a closed layer's entry, happen with no layer open. */
+let users = 0;
 /** history.go() is asynchronous: until its popstate arrives (a few ms), the step under way is
  *  ours. It has an end time because a cancelled step gets no popstate, and Back must work after. */
 let stepUntil = 0;
@@ -40,7 +43,7 @@ function sync(): void {
   if (typeof window === 'undefined' || stepping()) return;
   const have = depth();
   if (have > layers.length) {
-    stepUntil = Date.now() + STEP_MS;
+    if (users > 0) stepUntil = Date.now() + STEP_MS; // else nobody hears its popstate
     window.history.go(layers.length - have);
     return;
   }
@@ -82,11 +85,16 @@ export function useBackToClose(open: boolean, onClose: () => void): void {
   close.current = onClose;
 
   useEffect(() => {
-    // Adding the same listener again does nothing. They stay after the last layer closes: a
-    // reload's step, and Forward to a closed layer's entry, happen with no layer open.
-    window.addEventListener('popstate', onPopState);
-    window.addEventListener('pageshow', onPageShow);
+    if (users++ === 0) {
+      window.addEventListener('popstate', onPopState);
+      window.addEventListener('pageshow', onPageShow);
+    }
     queueSync();
+    return () => {
+      if (--users > 0) return;
+      window.removeEventListener('popstate', onPopState);
+      window.removeEventListener('pageshow', onPageShow);
+    };
   }, []);
 
   useEffect(() => {

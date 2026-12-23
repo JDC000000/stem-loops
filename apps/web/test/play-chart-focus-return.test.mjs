@@ -412,3 +412,30 @@ test('a sheet opened while the step back of the last close is under way stays op
     await dom.unmountAll();
   });
 });
+
+test('two layers closed one after the other: no second step while the first is under way', async () => {
+  await withDom(async (dom) => {
+    let set;
+    const Two = () => {
+      const [open, setOpen] = React.useState({ a: true, b: true });
+      set = setOpen;
+      return ['a', 'b'].map((k) => React.createElement(Sheet.Sheet, { key: k, open: open[k], onClose: () => {}, labelledBy: k }, k));
+    };
+    await dom.mount(React.createElement(Two));
+    await settle(dom);
+    assert.equal(depthOf(dom), 2);
+    const real = dom.window.history.go.bind(dom.window.history);
+    const gos = [];
+    dom.window.history.go = (n) => { gos.push(n); };
+    await dom.act(() => set({ a: true, b: false }));
+    await settle(dom);
+    await dom.act(() => set({ a: false, b: false }));
+    await settle(dom);
+    assert.deepEqual(gos, [-1], 'the second close waits for the first step to land');
+    dom.window.history.go = real;
+    await dom.act(() => real(-1));
+    await settle(dom);
+    assert.equal(depthOf(dom), 0, 'then one more step takes the last entry away');
+    await dom.unmountAll();
+  });
+});

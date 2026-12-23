@@ -115,6 +115,7 @@ test('index signed out: the Demo set is still there, with a sign-in line, no "+ 
       assert.ok(dom.find('[data-testid="sets-sign-in"]'));
       assert.equal(dom.find('[data-testid="sets-new"]'), null);
       assert.equal(dom.find('[data-testid="sets-back"]')?.getAttribute('href'), '/history', 'signed out, a link back to the songs (no tabs)');
+      assert.equal(dom.find('[data-testid="library-tabs"]'), null, 'signed out, no Songs | Set lists tabs');
     } finally {
       f.restore();
       await dom.unmountAll();

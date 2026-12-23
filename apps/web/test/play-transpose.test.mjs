@@ -90,7 +90,9 @@ test('the key picks the accidental: A major capo 2 is G shapes, E major -> Eb is
 test('minor keys: the chord on the flat 5th is a flat, unless it is a diminished chord leading up', () => {
   assert.equal(transposeLabel('A#:maj', 0, 'E minor'), 'Bb:maj');
   assert.equal(transposeLabel('D#:maj7', 0, 'A minor'), 'Eb:maj7');
-  assert.equal(transposeLabel('E:min/A#', 0, 'E minor'), 'E:min/Bb');
+  // only a root: the 3rd of B7 in the bass is D#
+  assert.equal(transposeLabel('B:7/D#', 0, 'A minor'), 'B:7/D#');
+  assert.equal(transposeLabel('F#:7/A#', 0, 'E minor'), 'F#:7/A#');
   assert.equal(transposeLabel('C:maj', -2, 'F# minor'), 'Bb:maj'); // E minor shapes
   assert.equal(transposeLabel('A#:dim7', 0, 'E minor'), 'A#:dim7');
   assert.equal(transposeLabel('D#:dim7', 0, 'A minor'), 'D#:dim7');
@@ -285,7 +287,7 @@ test('S1: borrowed chords are flats (diatonic to the NEW key by signature), shar
   assert.equal(transposeLabel('C:maj', 1, null), 'C#:maj');
 });
 
-test('S2: minor keys keep signature spelling; only b2 is flat, raised 7th sharp', () => {
+test('S2: minor keys keep signature spelling; only b2 and b5 are flat, raised 7th sharp', () => {
   assert.equal(transposeLabel('D:min', -1, 'F minor'), 'C#:min'); // C#m in E minor
   assert.equal(transposeLabel('G#:min', -2, 'B minor'), 'F#:min'); // F#m in A minor
   assert.equal(transposeLabel('E:dim7', -1, 'A# minor'), 'D#:dim7'); // D#dim7 in A minor

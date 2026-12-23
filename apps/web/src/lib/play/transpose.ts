@@ -110,8 +110,8 @@ const MINOR_SCALE = [0, 2, 3, 5, 7, 8, 10];
  * E minor) and the raised 7th (sharp: C# in D minor, F# in G minor). A diminished chord a semitone below a
  * chord of the key leads up to it, so it is a sharp: C#dim and G#dim in C major,
  * F#dim in C minor.
- * A note-name bass of a slash chord follows the same rules, except that one: only
- * the root of a diminished chord leads up. Unknown key: as
+ * A note-name bass of a slash chord follows the signature rules only: B7/D# in A
+ * minor, C#dim7/Bb in C major. Unknown key: as
  * spellingFor (no per-root rule); with no shift either, the label is as stored.
  */
 export function transposeLabel(label: string, semis: number, musicalKey: unknown): string {
@@ -130,7 +130,7 @@ export function transposeLabel(label: string, semis: number, musicalKey: unknown
       // Minor keys: the key signature spells everything, except the flat 2nd
       // and flat 5th (Bb and Eb in A minor: flat) and the raised 7th (C# in D minor: sharp).
       if (p === sharpExtra) return noteName(p, 'sharp');
-      if (p === (keyPc + 1) % 12 || p === (keyPc + 6) % 12) return noteName(p, 'flat');
+      if (p === (keyPc + 1) % 12 || (!bass && p === (keyPc + 6) % 12)) return noteName(p, 'flat');
       return noteName(p, spelling);
     }
     if (diatonic.has(p)) return noteName(p, spelling);

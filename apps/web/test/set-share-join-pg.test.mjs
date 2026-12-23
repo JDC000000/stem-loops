@@ -474,6 +474,21 @@ test('the limit: 6 different people over every link; a 7th is refused, a member 
   assert.equal((await joinAs(late, token)).status, 201);
 });
 
+test('the owner’s share box knows when the set is full, through any link, and only then', { skip }, async () => {
+  const a = await user();
+  const s = await set(a, 'Six', [await job(a)]);
+  const token = await turnOn(a, s.id);
+  const asked = async (verb) => { as(a); return (await m.share[verb](req(), ctx({ id: s.id }))).body.share; };
+  for (let i = 0; i < SHARE_MEMBER_LIMIT; i += 1) {
+    assert.deepEqual([await asked('GET'), await asked('POST')], [{ path: `/s/${token}` }, { path: `/s/${token}` }], `${i} joined`);
+    assert.equal((await joinAs(await user(), token)).status, 201);
+  }
+  assert.deepEqual([await asked('GET'), await asked('POST')], [{ path: `/s/${token}`, full: true }, { path: `/s/${token}`, full: true }]);
+  await turnOff(a, s.id);
+  assert.equal(await asked('GET'), null);
+  assert.equal((await asked('POST')).full, true, 'a new link does not make more room');
+});
+
 test('the joiner’s own 50 lists: refused with a clear message, and no seat is taken', { skip }, async () => {
   const a = await user();
   const b = await user();

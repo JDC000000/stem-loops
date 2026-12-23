@@ -11,6 +11,10 @@
 /** At most this many different bandmates per set, over every link it ever had. */
 export const SHARE_MEMBER_LIMIT = 6;
 
+/** The owner's share box: how many can join, and when no one else can. */
+export const SHARE_LIMIT_NOTE = `Up to ${SHARE_MEMBER_LIMIT} bandmates can join and get their own copy.`;
+export const SHARE_FULL_NOTE = `This set is full: ${SHARE_MEMBER_LIMIT} bandmates have joined, so no one else can. People with the link can still open this set. A new link does not make more room.`;
+
 export const joinApi = (token: string): string => `/api/s/${token}/join`;
 export const itemChordsApi = (setId: string, itemId: string): string => `/api/set-lists/${setId}/items/${itemId}/chords`;
 export const itemAudioApi = (setId: string, itemId: string): string => `/api/set-lists/${setId}/items/${itemId}/audio`;

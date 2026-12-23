@@ -26,28 +26,31 @@ type Client = { query: typeof db.query };
 const LIVE_TOKEN_SQL = `SELECT token FROM public.set_list_shares WHERE set_list_id = $1::uuid AND revoked_at IS NULL`;
 
 /** The live token of the caller's list (null: not shared), or null when the list is not theirs. */
-export async function getLiveShare(ownerId: string, listId: string): Promise<{ token: string | null } | null> {
-  const r = await db.query<{ token: string | null }>(
-    `SELECT s.token
+export async function getLiveShare(ownerId: string, listId: string): Promise<{ token: string | null; full: boolean } | null> {
+  const r = await db.query<{ token: string | null; full: boolean }>(
+    `SELECT s.token, (${memberCountSql('l.id')}) >= ${SHARE_MEMBER_LIMIT} AS full
        FROM public.set_lists l
        LEFT JOIN public.set_list_shares s ON s.set_list_id = l.id AND s.revoked_at IS NULL
       WHERE l.id = $1::uuid AND l.user_id = $2::uuid`,
     [listId, ownerId],
   );
-  return r.rows[0] ? { token: r.rows[0].token } : null;
+  return r.rows[0] ? { token: r.rows[0].token, full: r.rows[0].full === true } : null;
 }
 
 /** Turn sharing on: the live token if there is one, else a new one. Null: not the caller's list. */
-export async function createShare(ownerId: string, listId: string): Promise<{ token: string } | null> {
+export async function createShare(ownerId: string, listId: string): Promise<{ token: string; full: boolean } | null> {
   return db.tx(async (c: Client) => {
     // The row lock serialises two taps (or two tabs), so both get the same link.
     const own = await c.query(`SELECT 1 FROM public.set_lists WHERE id = $1::uuid AND user_id = $2::uuid FOR UPDATE`, [listId, ownerId]);
     if (own.rows.length === 0) return null;
+    // The seats are the set's, over every link it ever had: a new link can be full from the start.
+    const seats = await c.query<{ n: number }>(memberCountSql('$1::uuid'), [listId]);
+    const full = Number(seats.rows[0]?.n ?? 0) >= SHARE_MEMBER_LIMIT;
     const live = await c.query<{ token: string }>(LIVE_TOKEN_SQL, [listId]);
-    if (live.rows[0]) return { token: live.rows[0].token };
+    if (live.rows[0]) return { token: live.rows[0].token, full };
     const token = randomBytes(24).toString('base64url');
     await c.query(`INSERT INTO public.set_list_shares (set_list_id, token) VALUES ($1::uuid, $2)`, [listId, token]);
-    return { token };
+    return { token, full };
   });
 }
 

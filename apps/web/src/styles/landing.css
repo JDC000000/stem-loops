@@ -305,3 +305,13 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
 .btn-paste { padding-inline: var(--space-4); min-width: 44px; }
 .btn-file-alt { align-self: flex-start; margin-top: calc(-1 * var(--space-2)); padding-inline: var(--space-1); }
 .btn-file-alt .ic { width: 20px; height: 20px; }
+
+/* Search-only pages (components/search/SearchPage.tsx): a plain table and two link CTAs. */
+.search-page .sp-ctas { display: flex; flex-wrap: wrap; gap: var(--space-3); margin-top: var(--space-5); }
+.search-page .sp-ctas .btn-secondary { color: var(--text-primary); text-decoration: none; }
+.search-page .sp-table { width: 100%; margin-top: var(--space-4); border-collapse: collapse; font-size: var(--text-md); }
+.search-page .sp-table th, .search-page .sp-table td { padding: var(--space-2) var(--space-2); border-bottom: 1px solid var(--border-control); text-align: left; vertical-align: top; color: var(--text-muted); }
+.search-page .sp-table thead th, .search-page .sp-table tbody th { color: var(--text-secondary); font-weight: 600; }
+.search-page .sp-source { font-size: var(--text-md); color: var(--text-label); }
+.search-page .sp-kicker { flex-basis: 100%; font-size: var(--text-md); color: var(--text-label); }
+.search-page ol { list-style: decimal; padding-left: var(--space-5); }

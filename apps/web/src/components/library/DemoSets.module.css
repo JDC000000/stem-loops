@@ -28,10 +28,14 @@
   cursor: pointer;
 }
 .card[aria-disabled='true'] { cursor: progress; }
-.kicker { font-family: var(--font-mono); font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-secondary); }
-.song { overflow-wrap: anywhere; color: var(--text-secondary); }
-.title { color: var(--text-primary); }
-.open { margin-top: 6px; color: var(--text-primary); text-decoration: underline; text-underline-offset: 3px; }
-.error { margin: 8px 0 0; color: var(--text-primary); }
+.card[data-waiting] { opacity: 0.6; }
+.genre { font-size: 17px; font-weight: 600; color: var(--text-primary); }
+.genre::first-letter { text-transform: uppercase; }
+/* One line each, so the cards of a row are equally tall. The title gives way last. */
+.song { display: flex; min-width: 0; font-size: 14px; white-space: pre; }
+.title { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; color: var(--text-primary); }
+.artist { flex: 0 9999 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--text-muted); }
+.open { margin-top: auto; padding-top: 10px; color: var(--text-primary); }
+.error { margin: 8px 0 0; font-size: var(--text-md); color: var(--status-failed); }
 /* For screen readers: the card itself shows "Opening…". */
 .said { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

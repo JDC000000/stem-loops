@@ -69,16 +69,17 @@ test('signed in: each card is one button with its three songs in order; a tap op
       for (const [i, s] of DEMO_SETS.entries()) {
         assert.deepEqual([...cards[i].querySelectorAll('[data-testid="demo-set-song"]')].map((x) => x.textContent), s.songs.map(demoSetSongTitle));
         assert.equal(cards[i].hasAttribute('aria-label'), false, 'named by all it shows, the artists too');
-        assert.ok(cards[i].textContent.endsWith(`Open the ${s.genre} set →`));
+        assert.ok(cards[i].textContent.startsWith(s.genre) && cards[i].textContent.endsWith('Open set →'));
         assert.equal(cards[i].querySelectorAll('a, button').length, 0);
       }
-      assert.match(dom.document.body.textContent, /uses one of your songs\./);
+      assert.match(dom.document.body.textContent, /uses one of your monthly songs\./);
       await dom.act(() => { card(dom, 'funk').click(); card(dom, 'funk').click(); card(dom, 'pop').click(); });
       assert.deepEqual(calls, ['POST /api/demo-sets/funk']);
       assert.match(card(dom, 'funk').textContent, /Opening…$/);
       const status = dom.find('[data-testid="demo-sets-status"]');
       assert.deepEqual([status.getAttribute('role'), status.textContent], ['status', 'Opening the funk set…']);
       assert.equal(card(dom, 'pop').getAttribute('aria-disabled'), 'true');
+      assert.deepEqual(DEMO_SETS.map((x) => card(dom, x.slug).hasAttribute('data-waiting')), [true, true, false, true], 'the others step back');
       await dom.act(() => answer([201, { set: { id: 'abc', name: 'Funk set' }, added: true }]));
       await tick(dom);
       assert.deepEqual(went, ['/sets/abc']);
@@ -141,7 +142,7 @@ async function page(dom, { cookie = true, library }) {
 }
 
 test('/history: under the three demo songs when the library is empty, and under the list when it is not', async () => {
-  for (const [songs, heading] of [[[], 'Or try a set: three songs in a row'], [[SONG], 'Try a set: three songs in a row']]) {
+  for (const [songs, heading] of [[[], 'Or try a three-song set'], [[SONG], 'Try a three-song set']]) {
     await withDom(async (dom) => {
       await withFetch((u) => (u === '/api/library' ? [200, { songs, entries: [], truncated: false }] : [200, { plan_code: 'free' }]), async () => {
         const p = await page(dom, {});

@@ -9,8 +9,8 @@ import { setHref } from '@/lib/set-lists';
 import styles from './DemoSets.module.css';
 
 export const DEMO_SETS_SIGNUP = `/signup?return_to=${encodeURIComponent('/history')}`;
-export const DEMO_SETS_NOTE = 'The chords are there right away. A song’s audio is made when you choose Play along on it: it takes a few minutes and uses one of your songs.';
-export const DEMO_SETS_NOTE_SIGNED_OUT = 'Open one with a free account. The chords are there right away.';
+export const DEMO_SETS_NOTE = 'Chords open right away. Playing along with a song uses one of your monthly songs.';
+export const DEMO_SETS_NOTE_SIGNED_OUT = 'Open one with a free account. Chords open right away.';
 
 export interface DemoSetsProps {
   readonly signedIn: boolean;
@@ -67,28 +67,28 @@ export function DemoSets({ signedIn, afterStarters = false, go = navigate }: Dem
   return (
     <section aria-labelledby="demo-sets-title" data-testid="demo-sets">
       <h2 id="demo-sets-title" className={styles.head}>
-        {afterStarters ? 'Or try a set: three songs in a row' : 'Try a set: three songs in a row'}
+        {afterStarters ? 'Or try a three-song set' : 'Try a three-song set'}
       </h2>
       <p className={styles.note}>{signedIn ? DEMO_SETS_NOTE : DEMO_SETS_NOTE_SIGNED_OUT}</p>
       <ul className={styles.grid} data-demo-sets="">
         {DEMO_SETS.map((set) => {
-          const label = `Open the ${set.genre} set`;
           const body = (
             <>
-              <span className={styles.kicker}>{set.genre}</span>
+              <span className={styles.genre}>{set.genre}</span>
               {set.songs.map((s) => (
                 <span key={s.videoId} className={styles.song} data-testid="demo-set-song">
-                  <span className={styles.title}>{s.title}</span> · {s.artist}
+                  <span className={styles.title}>{s.title}</span>
+                  <span className={styles.artist}>{` · ${s.artist}`}</span>
                 </span>
               ))}
-              <span className={styles.open}>{opening === set.slug ? 'Opening…' : `${label} →`}</span>
+              <span className={styles.open}>{opening === set.slug ? 'Opening…' : 'Open set →'}</span>
             </>
           );
           const shared = { className: `jp-row ${styles.card}`, 'data-demo-set': set.slug };
           return (
             <li key={set.slug}>
               {signedIn ? (
-                <button type="button" {...shared} aria-disabled={opening !== null || undefined} onClick={() => void open(set)}>
+                <button type="button" {...shared} aria-disabled={opening !== null || undefined} data-waiting={(opening !== null && opening !== set.slug) || undefined} onClick={() => void open(set)}>
                   {body}
                 </button>
               ) : (

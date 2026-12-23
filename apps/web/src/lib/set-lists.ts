@@ -60,6 +60,15 @@ export type SetListItem = {
   chart?: true;
 };
 
+/** Songs the owner added to a shared set that this copy does not have. Nothing here says whose they are. */
+export type NewFromOwner = {
+  count: number;
+  /** The first 3, in the owner's order. */
+  titles: string[];
+  /** When the newest was added: "Not now" holds until this changes. */
+  latest: string;
+};
+
 /** A list with its items. `is_demo` marks the read-only, code-defined Demo set. */
 export type SetListDetail = {
   id: string;
@@ -68,6 +77,8 @@ export type SetListDetail = {
   /** The caller's own copy of a set a bandmate shared. Absent on every other set, and on a copy once
    *  the shared set is deleted and none of its songs came with a chart: then it is an ordinary set. */
   from_share?: true;
+  /** Only on a copy whose shared set has songs added since the copy last took any (GET /api/set-lists/:id). */
+  new_from_owner?: NewFromOwner;
   items: SetListItem[];
 };
 

@@ -15,7 +15,7 @@ import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import ts from 'typescript';
 import pg from 'pg';
-import { wirePureLibs } from './helpers/pure-libs.mjs';
+import { CHECKOUT_GUARD_URL, wirePureLibs } from './helpers/pure-libs.mjs';
 // B-8w "P": checkout is OFF unless BILLING_CHECKOUT_ENABLED is exactly 'true' (lib/billing/
 // checkout-switch.ts). These cases pin the ENABLED behaviour; the OFF state is pinned in
 // test/checkout-switch.test.mjs.
@@ -39,6 +39,7 @@ const skip = !URL_ ? 'DATABASE_URL not set (runs in CI "Tests")' : !LOCAL ? 'ref
 
 let client;
 let guard;
+let pricing;
 
 before(async () => {
   if (skip) return;
@@ -46,6 +47,12 @@ before(async () => {
   await client.connect();
   await client.query('BEGIN');
   guard = await import(dataUrl(toJs('src/lib/billing/checkout-guard.ts')));
+  globalThis.__guardDb = client;
+  const db = dataUrl('export const db = { query: (t, p) => globalThis.__guardDb.query(t, p) };');
+  pricing = await import(dataUrl(toJs('src/lib/billing/pricing-plan-state.ts')
+    .replace(/from ['"]@\/lib\/db['"]/g, `from '${db}'`)
+    .replace(/from ['"]@\/lib\/billing\/checkout-guard['"]/g, `from '${CHECKOUT_GUARD_URL}'`)
+    .replace(/from ['"]@\/lib\/billing\/portal-eligibility['"]/g, `from '${dataUrl("export const billingProviderName = () => 'stripe';")}'`)));
 });
 
 after(async () => {
@@ -66,11 +73,11 @@ async function freshUser() {
   await client.query(`INSERT INTO public.users (id, email) VALUES ($1, $2) ON CONFLICT (id) DO NOTHING`, [id, email]);
   return id;
 }
-const addSub = (user, status, { provider = 'stripe', plan = 'pro' } = {}) =>
+const addSub = (user, status, { provider = 'stripe', plan = 'pro', kind = 'sub', days = 29 } = {}) =>
   client.query(
     `INSERT INTO subscriptions (user_id, provider, provider_subscription_id, plan_code, status, current_period_start, current_period_end)
-     VALUES ($1, $2, $3, $4, $5, now() - interval '1 day', now() + interval '29 days')`,
-    [user, provider, 'sub_guard_' + randomUUID().slice(0, 12), plan, status],
+     VALUES ($1, $2, $3, $4, $5, now() - interval '400 days', now() + make_interval(days => $6))`,
+    [user, provider, `${kind}_guard_` + randomUUID().slice(0, 12), plan, status, days],
   );
 const setEntitlement = (user, plan) =>
   client.query(
@@ -141,6 +148,40 @@ test('PG 1A: another provider\'s live row does not block this provider; another 
   const other = await freshUser();
   await addSub(other, 'active');
   assert.equal(await check(await freshUser()), null);
+});
+
+/** Would a plan checkout be refused? The checkout guard and the pricing page must say the same. */
+async function blocked(user) {
+  const guardSays = (await check(user)) !== null;
+  await client.query('SAVEPOINT pricing_read');
+  await client.query('SET LOCAL ROLE stemloops_app');
+  try {
+    assert.equal(await pricing.freeViewerHasLiveSubscription(user), guardSays, 'pricing page and checkout agree');
+  } finally { await client.query('ROLLBACK TO SAVEPOINT pricing_read'); }
+  return guardSays;
+}
+
+test('PG 1A: a comped plan blocks until its end; from that instant the user may buy, though its row says active', { skip }, async () => {
+  // [name, subscriptions, blocked]. now() is fixed in this transaction, so days: 0 is the end instant.
+  const cases = [
+    ['running comp', [{ kind: 'comp', days: 1 }], true],
+    ['comp at its end instant', [{ kind: 'comp', days: 0 }], false],
+    ['comp ended a month ago', [{ kind: 'comp', days: -30 }], false],
+    ['ended comp, renewed by a second one', [{ kind: 'comp', days: -30 }, { kind: 'comp', days: 335 }], true],
+    ['ended comp and a real subscription', [{ kind: 'comp', days: -30 }, {}], true],
+    ['ended comp and a paused real subscription', [{ kind: 'comp', days: -30 }, { status: 'paused' }], true],
+    ['real subscription past its period (renewal webhook late)', [{ days: -30 }], true],
+    ['an id that only resembles comp_', [{ kind: 'compx', days: -30 }], true],
+  ];
+  for (const [name, subs, want] of cases) {
+    const u = await freshUser();
+    await setEntitlement(u, 'studio'); // an ended comp leaves the paid plan code behind
+    for (const { status = 'active', ...o } of subs) await addSub(u, status, { plan: 'studio', ...o });
+    assert.equal(await blocked(u), want, name);
+  }
+  const paddle = await freshUser();
+  await addSub(paddle, 'active', { provider: 'paddle', kind: 'comp', days: -30 });
+  assert.equal((await check(paddle, 'paddle'))?.status, 'active', 'only our own stripe rows are comps');
 });
 
 // The route end to end on the real DB for the refusal path (it answers before the rate

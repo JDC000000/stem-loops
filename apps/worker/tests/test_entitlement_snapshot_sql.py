@@ -48,7 +48,15 @@ def _snapshot_sql() -> str:
     body = src[src.index("async function readSnapshot") :]
     m = re.search(r"db\.query<EntitlementRow>\(\s*`([^`]*)`", body)
     assert m, "readSnapshot's entitlements query not found in entitlements.ts"
-    return re.sub(r"\$(\d+)", r"%(p\1)s", m.group(1))
+    sql = re.sub(r"\$\{(\w+)\}", lambda n: _exported_sql(src, n.group(1)), m.group(1))
+    return re.sub(r"\$(\d+)", r"%(p\1)s", sql)
+
+
+def _exported_sql(src: str, name: str) -> str:
+    """The text of `export const NAME = `...`` that the statement interpolates."""
+    m = re.search(rf"export const {name} =\s*`([^`]*)`;", src)
+    assert m, f"{name} not found in entitlements.ts"
+    return m.group(1)
 
 
 @pytest.fixture

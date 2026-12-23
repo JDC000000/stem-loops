@@ -442,7 +442,7 @@ test('getDemoSet: a failing demo read propagates', async () => {
 const JOB_SELECT_RE = /^SELECT jobs\.id::text AS id, jobs\.is_demo, jobs\.youtube_url, jobs\.video_id, jobs\.title, jobs\.original_filename FROM jobs WHERE jobs\.id = \$1::uuid AND \(jobs\.user_id = \$2::uuid OR jobs\.is_demo = true\) AND \(jobs\.status = 'done' OR jobs\.status = ANY\(\$3::text\[\]\)\) AND /;
 const EXISTING_RE = /^SELECT item_id::text AS item_id FROM public\.set_list_songs WHERE set_list_id = \$1::uuid AND \(job_id = \$2::uuid OR \(\$3::text IS NOT NULL AND youtube_url = \$3::text\)\)$/;
 const COUNT_SONGS_RE = /^SELECT count\(\*\)::int AS n FROM public\.set_list_songs WHERE set_list_id = \$1::uuid$/;
-const INSERT_SONG_RE = /^INSERT INTO public\.set_list_songs \(set_list_id, job_id, source, youtube_url, video_id, title, position\) VALUES \(\$1::uuid, \$2::uuid, \$3, \$4, \$5, \$6, \$7\) RETURNING item_id::text AS item_id$/;
+const INSERT_SONG_RE = /^INSERT INTO public\.set_list_songs \(set_list_id, job_id, source, youtube_url, video_id, title, position, added_at\) VALUES \(\$1::uuid, \$2::uuid, \$3, \$4, \$5, \$6, \$7, clock_timestamp\(\)\) RETURNING item_id::text AS item_id$/;
 
 const jobRow = (o = {}) => ({ id: JOB, is_demo: false, youtube_url: YT, video_id: null, title: 'Song', original_filename: null, ...o });
 

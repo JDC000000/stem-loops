@@ -35,7 +35,9 @@
 //                        the monthly allowance.
 
 import { db } from '@/lib/db';
-import { getEntitlementSnapshot, isPeriodStale } from './entitlements';
+import {
+  COMPED_UNTIL_SQL, COUNT_END_SQL, COUNT_OVER_SQL, getEntitlementSnapshot, isPeriodStale,
+} from './entitlements';
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -196,7 +198,10 @@ async function takeQuotaLock(client: QuotaTxClient, userId: string): Promise<voi
  *  Conditional UPDATE, not an UPSERT, on purpose: a user with no entitlements
  *  row has no period to roll (period_end is NULL, jobs_used reads as 0, no
  *  gate can refuse them), and a credit-funded job must not bring a quota
- *  counter into existence. 0 rows updated is the normal, correct outcome. */
+ *  counter into existence. 0 rows updated is the normal, correct outcome.
+ *
+ *  A comped plan counts by calendar month: its row is also rolled when it
+ *  started before this month (COUNT_OVER_SQL), however far off its end is. */
 export async function rollPeriodIfStale(
   client: QuotaTxClient,
   userId: string,
@@ -206,9 +211,10 @@ export async function rollPeriodIfStale(
     `UPDATE entitlements
         SET jobs_used    = 0,
             period_start = date_trunc('month', now()),
-            period_end   = date_trunc('month', now()) + interval '1 month'
+            period_end   = ${COUNT_END_SQL}
+       FROM (SELECT ${COMPED_UNTIL_SQL} AS comped_until) c
       WHERE user_id = $1::uuid
-        AND period_end <= now()`,
+        AND ${COUNT_OVER_SQL}`,
     [userId],
   );
 }

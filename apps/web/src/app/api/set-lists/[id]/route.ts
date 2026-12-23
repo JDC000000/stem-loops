@@ -15,6 +15,7 @@ import * as Sentry from '@sentry/nextjs';
 import { getUser } from '@/lib/auth/supabase';
 import { BAD_ORIGIN, crossOriginRefusal } from '@/lib/same-origin';
 import { checkSetListName, isUuid, type SetListDetail } from '@/lib/set-lists';
+import { getNewFromOwner } from '@/lib/set-share-join-server';
 import { deleteSetList, getSetList, renameSetList } from '@/lib/set-lists-server';
 
 export const runtime = 'nodejs';
@@ -38,7 +39,8 @@ export async function GET(_req: NextRequest, props: Ctx) {
     if (!isUuid(params?.id)) return notFound();
     const list = await getSetList(user.user_id, params.id);
     if (!list) return notFound();
-    const body: SetListResponse = { list };
+    const fresh = list.from_share ? await getNewFromOwner(user.user_id, list.id) : null;
+    const body: SetListResponse = { list: fresh ? { ...list, new_from_owner: fresh } : list };
     return NextResponse.json(body, { headers: NO_STORE });
   } catch (err) {
     Sentry.captureException(err);

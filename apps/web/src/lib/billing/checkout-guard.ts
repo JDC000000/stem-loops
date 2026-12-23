@@ -67,6 +67,12 @@ type Query = (
   params: unknown[],
 ) => Promise<{ rows: Array<Record<string, unknown>> }>;
 
+/** A comped plan (COMPED_UNTIL_SQL in entitlements.ts) that is over. Nothing sets its row to
+ *  'canceled', so it still says 'active', but the user is on Free and may buy a plan. Also
+ *  used by pricing-plan-state.ts, so the page and the checkout agree. */
+export const ENDED_COMP_SQL =
+  `(provider = 'stripe' AND starts_with(provider_subscription_id, 'comp_') AND current_period_end <= now())`;
+
 /**
  * Zero rows: nothing blocks. One row: the first thing that does. A live
  * subscription is preferred over the entitlements-only case. Deliberately not a
@@ -79,6 +85,7 @@ export const LIVE_SUBSCRIPTION_SQL = `
     SELECT 'db_subscription' AS source, s.status::text AS status, 0 AS rank, s.updated_at AS at
       FROM subscriptions s
      WHERE s.user_id = $1 AND s.provider = $2 AND s.status = ANY($3::text[])
+       AND NOT ${ENDED_COMP_SQL}
     UNION ALL
     SELECT 'db_paid_entitlement', e.plan_code::text, 1, NULL
       FROM entitlements e

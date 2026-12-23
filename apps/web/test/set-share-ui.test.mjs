@@ -22,7 +22,7 @@ const graph = buildModuleGraph({
     'lib/auth/supabase.ts': 'export const getUser = async () => globalThis.__sharedViewer ?? null;',
     'components/chrome/SignedInChrome.tsx': 'export default function C() { return null; }',
     'lib/set-share-server.ts': 'export const getSharedSet = async (t) => { globalThis.__sharedAsked.push(t); return globalThis.__sharedSet; };',
-    'lib/set-share-join-server.ts': 'export const getSharedViewer = async (u, t) => { globalThis.__viewerAsked.push([u, t]); return globalThis.__sharedMine ?? { mine: null, seat: false }; };',
+    'lib/set-share-join-server.ts': 'export const getSharedViewer = async (u, t) => { globalThis.__viewerAsked.push([u, t]); if (globalThis.__viewerFails) throw new Error("db down"); return globalThis.__sharedMine ?? { mine: null, seat: false }; };',
   },
   packages: {
     'next/headers': 'export const headers = async () => new Headers({ "x-forwarded-for": globalThis.__shareIp ?? "198.51.100.1" });',
@@ -319,6 +319,33 @@ test('both shared pages say what is true for the person looking: owner, earlier 
       assert.ok(!html.includes('—'), who);
       assert.deepEqual(globalThis.__viewerAsked, viewer ? [['someone', TOKEN]] : [], `${who}: the viewer lookup is for signed-in people only`);
     }
+  }
+});
+
+test('both shared pages: when the look-up of who is looking fails, the songs and chords still show, as for someone who is neither', async () => {
+  const log = console.error;
+  const logged = [];
+  console.error = (...a) => logged.push(a.join(' '));
+  globalThis.__sharedViewer = { user_id: 'someone' };
+  globalThis.__viewerFails = true;
+  try {
+    for (const [full, shown] of [[false, 'join-cta'], [true, 'set-full']]) {
+      reset({ ...THREE, full });
+      const set = await render(SetPage, { token: TOKEN });
+      assert.ok(set.includes(`href="/s/${TOKEN}/${ITEM(1)}"`), 'the songs still open');
+      const song = await render(SongPage, { token: TOKEN, item: ITEM(1) });
+      assert.ok(song.includes('Loading chords'), 'the chart is on the page');
+      for (const html of [set, song]) {
+        assert.ok(html.includes(`data-testid="${shown}"`), shown);
+        assert.ok(!/open-own-set|open-copy/.test(html));
+      }
+    }
+    assert.equal(logged.length, 4);
+    assert.ok(!logged.join().includes(TOKEN) && !logged.join().includes('someone'), 'the log names no token and no person');
+  } finally {
+    console.error = log;
+    globalThis.__sharedViewer = null;
+    globalThis.__viewerFails = false;
   }
 });
 

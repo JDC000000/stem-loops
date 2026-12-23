@@ -287,6 +287,9 @@ async function readSnapshot(userId: string): Promise<EntitlementSnapshot> {
            SELECT status, current_period_start
              FROM subscriptions
             WHERE user_id = e.user_id
+              -- An ended comp says 'active' for ever: beside a real subscription it must not hide past_due.
+              AND NOT (provider = 'stripe' AND starts_with(provider_subscription_id, 'comp_')
+                       AND current_period_end <= now())
             ORDER BY (status IN ('active','trialing')) DESC,
                      (status = 'past_due') DESC,
                      current_period_end DESC

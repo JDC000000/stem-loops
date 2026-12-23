@@ -736,11 +736,13 @@ export interface MixerComponentProps extends MixerProps {
    * props-driven and whoever owns the engine owns persistence.
    */
   readonly jobId?: string;
+  /** The person moved a control here. Not called when the Mixer puts a remembered mix back. */
+  readonly onTouch?: () => void;
   /** See MixerLayout. Default 'columns' (the layout every earlier caller got). */
   readonly layout?: MixerLayout;
 }
 
-export default function Mixer({ stems, onGain, onMute, onSolo, jobId, layout = 'columns' }: MixerComponentProps) {
+export default function Mixer({ stems, onGain, onMute, onSolo, onTouch, jobId, layout = 'columns' }: MixerComponentProps) {
   const rows = useMemo(() => mixerRows(stems), [stems]);
 
   // One figure per stem, for THIS song. Memoised on the song key alone, so a
@@ -755,8 +757,8 @@ export default function Mixer({ stems, onGain, onMute, onSolo, jobId, layout = '
 
   // Latest callbacks behind a ref, so the handlers below stay referentially
   // stable and `Channel`'s memo actually bites.
-  const callbacks = useRef({ onGain, onMute, onSolo });
-  callbacks.current = { onGain, onMute, onSolo };
+  const callbacks = useRef({ onGain, onMute, onSolo, onTouch });
+  callbacks.current = { onGain, onMute, onSolo, onTouch };
 
   const coalescer = useMemo<GainCoalescer>(
     () => makeGainCoalescer((stem, gain) => callbacks.current.onGain(stem, gain)),
@@ -786,6 +788,7 @@ export default function Mixer({ stems, onGain, onMute, onSolo, jobId, layout = '
   const handleInput = useCallback(
     (stem: StemName, percent: number) => {
       const gain = percentToGain(percent);
+      callbacks.current.onTouch?.();
       setDraft((current) => (current[stem] === gain ? current : { ...current, [stem]: gain }));
       coalescer.push(stem, gain);
     },
@@ -797,12 +800,14 @@ export default function Mixer({ stems, onGain, onMute, onSolo, jobId, layout = '
   const handleMuteToggle = useCallback(
     (stem: StemName, next: boolean) => {
       coalescer.flush(); // never let a queued gain land after the mute
+      callbacks.current.onTouch?.();
       callbacks.current.onMute(stem, next);
     },
     [coalescer],
   );
 
   const handleSoloToggle = useCallback((stem: StemName, next: boolean) => {
+    callbacks.current.onTouch?.();
     callbacks.current.onSolo(stem, next);
   }, []);
 

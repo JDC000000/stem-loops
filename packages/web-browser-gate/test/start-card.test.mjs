@@ -132,7 +132,7 @@ const measure = () => {
   const player = document.querySelector('[data-testid="player"]');
   return {
     box: [c.left, c.top, c.right, c.bottom], head: player.querySelector('header').getBoundingClientRect().bottom,
-    vw: innerWidth, vh: innerHeight, hits, inner: card.scrollHeight - card.clientHeight, innerX: card.scrollWidth - card.clientWidth,
+    vw: innerWidth, vh: innerHeight, hits, inner: Math.max(...[card, ...card.querySelectorAll('div')].map((e) => e.scrollHeight - e.clientHeight)), innerX: Math.max(...[card, ...card.querySelectorAll('div')].map((e) => e.scrollWidth - e.clientWidth)),
     small: [...card.querySelectorAll('button')].filter((b) => { const r = b.getBoundingClientRect(); return r.width < 43.99 || r.height < 43.99; }).map(name),
     cut: [...card.querySelectorAll('button')].filter((b) => b.scrollWidth > b.clientWidth).map(name),
     transport: !!document.querySelector('[data-testid="transport-play"]'),
@@ -151,6 +151,7 @@ async function check(page, tag, want = {}) {
   assert.deepEqual(m.cut, [], `${tag}: cut labels`);
   assert.ok(m.innerX <= 0, `${tag}: the card scrolls sideways`);
   if (!want.bigText) {
+    assert.equal(await page.locator('[data-testid="start-card"][data-more]').count(), 0, `${tag}: nothing is below, so no fade`);
     assert.ok(m.inner <= 0, `${tag}: ${m.inner}px of the card is out of sight`);
     assert.ok(m.pageScroll <= 0 && m.playerScroll <= 0, `${tag}: scrolls (${m.pageScroll}/${m.playerScroll})`);
   }
@@ -250,3 +251,43 @@ test('375x812: an open sheet covers the card, so a tap there does not reach it',
     await ctx.close();
   }
 });
+
+/** Every Tab stop from here to the page's end (or with Shift+Tab, its start), and those the card lies over. */
+async function tabStops(page, press = 'Tab') {
+  const stops = [];
+  await page.evaluate(() => { document.activeElement?.blur(); });
+  for (let i = 0; i < 60; i += 1) {
+    await page.keyboard.press(press);
+    const s = await page.evaluate(() => {
+      const e = document.activeElement;
+      if (!e || e === document.body) return null;
+      const card = document.querySelector('[data-testid="start-card"]');
+      const r = e.getBoundingClientRect();
+      const c = card?.getBoundingClientRect();
+      return {
+        name: e.getAttribute('data-testid') || e.getAttribute('aria-label') || e.textContent.trim().slice(0, 30),
+        under: !!c && !card.contains(e) && r.left < c.right && c.left < r.right && r.top < c.bottom && c.top < r.bottom,
+      };
+    });
+    if (!s) break;
+    stops.push(s);
+  }
+  return stops;
+}
+for (const vp of [[375, 812], [1280, 800]])
+  test(`${vp.join('x')}: Tab never stops under the card; Escape closes it and gives the chords their stop back`, async () => {
+    const { ctx, page, errors, show } = await open(browser, built, vp);
+    try {
+      await show({ kind: 'ready' }, ready());
+      const before = await tabStops(page);
+      assert.ok(before.some((s) => s.name === 'start-close'), 'Tab reaches the card');
+      assert.deepEqual(before.filter((s) => s.under), []);
+      await page.keyboard.press('Escape');
+      assert.equal(await page.locator('[data-testid="start-card"]').count(), 0);
+      const after = await tabStops(page, 'Shift+Tab'); // focus went to Play
+      assert.ok(after.some((s) => s.name === 'now-shape'), JSON.stringify(after));
+      assert.deepEqual(errors, []);
+    } finally {
+      await ctx.close();
+    }
+  });

@@ -89,6 +89,26 @@ export function writePillHintSeen(scope: unknown = globalThis): void {
   }
 }
 
+// Starts like the mix's own key, so signing out clears both (lib/auth/sign-out-tabs.ts).
+const mixTouchedKey = (jobId: string) => `sl.play.mixer.touched.${jobId}`;
+
+/** Has the player set this song's mix in this tab? Every part on again counts too. Never throws. */
+export function readMixTouched(jobId: string, scope: unknown = globalThis): boolean {
+  try {
+    return sessionStore(scope)?.getItem(mixTouchedKey(jobId)) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function writeMixTouched(jobId: string, scope: unknown = globalThis): void {
+  try {
+    sessionStore(scope)?.setItem(mixTouchedKey(jobId), '1');
+  } catch {
+    /* storage full or blocked */
+  }
+}
+
 export type PillLevel = 'full' | 'partial' | 'muted';
 
 export interface PillView {

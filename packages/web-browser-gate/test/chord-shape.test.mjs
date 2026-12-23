@@ -173,7 +173,7 @@ for (const vp of [[1024, 500], [1024, 768], [1200, 680], [1280, 800]])
     try {
       await page.waitForSelector('[data-testid="set-next"]');
       await page.click('[data-testid="now-shape"]');
-      if (vp[1] > 500) await check(page, `${vp.join('x')}-set`); // 1024x500 with this row is 38px too tall, sheet or not: the player scrolls
+      await check(page, `${vp.join('x')}-set`);
       const hit = await page.$eval('[data-testid="set-next"]', (e) => {
         const r = e.getBoundingClientRect();
         return [[r.left + 2, r.top + r.height / 2], [r.left + r.width / 2, r.top + r.height / 2], [r.left + r.width / 2, r.bottom - 2]].map(([x, y]) => e.contains(document.elementFromPoint(x, y)));

@@ -301,6 +301,7 @@ test('options: what each account is offered, in order, with one primary, and wha
     ['Free, 10 credits, out of songs', { upload: 'credit', credits: 10, links: 'used_up' }, [[UP, '/#tool', true], PLANS('See Pro')], "You've used all your songs for this month. An upload uses 1 of your 10 credits. See Pro"],
     ['Pro', { upload: 'plan', paid: true }, [[UP, '/#tool', true], ANOTHER(false)], 'An upload counts as 1 of your monthly songs.'],
     ['Pro, out of songs', { paid: true, links: 'used_up' }, [['Go to your songs', '/history', true]], "You've used all your songs for this month."],
+    ['Pro, out of songs, links switched off', { paid: true, links: 'off' }, [['Go to your songs', '/history', true]], ''],
     ['Free, nothing left', { links: 'used_up' }, [['Go to your songs', '/history', true], PLANS('See Pro')], "You've used all your songs for this month. See Pro"],
     ['Free, checkout off, nothing left', { links: 'used_up', can_buy: false }, [['Go to your songs', '/history', true]], "You've used all your songs for this month."],
     ['links off, songs left', { links: 'off', upload: 'plan' }, [[UP, '/#tool', true]], 'An upload counts as 1 of your monthly songs.'],

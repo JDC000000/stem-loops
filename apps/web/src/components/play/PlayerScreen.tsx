@@ -640,7 +640,8 @@ export function PlayerScreen(props: ScreenProps) {
   // The part the next Play mutes, or null: only the first Play of a song whose mix nobody touched.
   const firstPlayPart =
     !started && !mixOpen && !touched && presetBlocked('mine', part, snapshot.stems) === null ? part : null;
-  const readout = loopReadout || (firstPlayPart ? `Play mutes ${partLabel(firstPlayPart).toLowerCase()}` : '');
+  // What Play will do comes first: a long loop text is cut at its end on a narrow phone.
+  const readout = [firstPlayPart && `Play mutes ${partLabel(firstPlayPart).toLowerCase()}`, loopReadout].filter(Boolean).join(' \u00b7 ');
   // Set by a tap in the card: once the card is gone, focus goes to Play (never when nobody tapped).
   const focusPlay = useRef(false);
   const onStart = (p: Part | null) => {

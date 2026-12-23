@@ -100,7 +100,7 @@ function makeRig({ missing = [] } = {}) {
         setGain(n, gain) { stem(n, { gain }); },
         setMute(n, muted) { rig.calls.push(`mute ${n} ${muted}`); stem(n, { muted }); },
         setSolo(n, soloed) { stem(n, { soloed }); },
-        setLoop() {}, setPlaybackRate() {}, resumeAudio() {},
+        setLoop(loop) { set({ loop }); }, setPlaybackRate() {}, resumeAudio() {},
         audioLatency: () => ({ outputLatency: 0, baseLatency: 0 }), stretchLatencySec: () => 0,
         onAudioStateChange: () => () => {}, dispose() {},
       };
@@ -121,7 +121,7 @@ async function scene(opts, body) {
     globalThis.sessionStorage?.clear();
     if (opts?.part) globalThis.localStorage.setItem(PART_STORAGE_KEY, opts.part);
     if (opts?.countIn) globalThis.localStorage.setItem(COUNT_IN_KEY, '1');
-    const el = (jobId) => React.createElement(Player, { jobId, loops: [], title: 'Lucky Ticket', bpm: opts && 'bpm' in opts ? opts.bpm : BPM, musicalKey: null });
+    const el = (jobId) => React.createElement(Player, { jobId, loops: opts?.loops ?? [], title: 'Lucky Ticket', bpm: opts && 'bpm' in opts ? opts.bpm : BPM, musicalKey: null });
     let host = await dom.mount(el('job-a'));
     const q = (id) => dom.find(`[data-testid="${id}"]`);
     const t = {
@@ -359,6 +359,19 @@ test('the first Play mutes the remembered part and says so before the press; lat
     assert.deepEqual(t.muted(), ['drums']);
     assert.equal(t.beat(), null);
     assert.equal(t.status(), 'playing');
+  });
+});
+
+test('"Play mutes guitar" stays, before the loop text, after a tap on Loop, until the first Play', async () => {
+  const loops = [[0, 9], [9, 47]].map(([start_sec, end_sec], i) => ({ stem: 'drums', section_label: ['intro', 'verse'][i], start_sec, end_sec, bpm: BPM }));
+  await scene({ part: 'guitar', loops }, async (t) => {
+    await t.finish();
+    await t.tap('transport-loop');
+    assert.equal(t.q('transport-loop').getAttribute('aria-pressed'), 'true');
+    assert.match(t.q('transport-loop-text').textContent, /^Play mutes guitar · Looping /);
+    await t.tap('transport-play');
+    assert.deepEqual(t.muted(), ['guitar']);
+    assert.match(t.q('transport-loop-text').textContent, /^Loop/);
   });
 });
 

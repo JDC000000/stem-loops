@@ -1,0 +1,203 @@
+// One-tap part names: where a name is kept and how it reaches the account
+// (src/lib/play/part-name-sync.ts). Pure module, imported directly.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+
+import { PART_NAMES_PENDING_KEY_PREFIX, partNamesKey } from '../src/lib/play/part-names.ts';
+import { CLOCK_SLACK_MS, mergePartNames, openPartNames, parseAccountNames, sendPartName } from '../src/lib/play/part-name-sync.ts';
+
+const JOB = 'job-1';
+const QUEUE = PART_NAMES_PENDING_KEY_PREFIX + JOB;
+const T = Date.parse('2026-12-23T12:00:00Z');
+const fakeStorage = (init = {}) => {
+  const m = new Map(Object.entries(init).map(([k, v]) => [k, JSON.stringify(v)]));
+  return { m, getItem: (k) => m.get(k) ?? null, setItem: (k, v) => void m.set(k, String(v)), removeItem: (k) => void m.delete(k), json: (k) => (m.has(k) ? JSON.parse(m.get(k)) : null) };
+};
+const acc = (start_ms, name, updated = T) => ({ start_ms, name, updated });
+const edit = (slot, name) => ({ slot, name, label: 'verse', confidence: 0.4 });
+/** A sender that records calls and answers from `answers` (then 'ok'). */
+const sender = (...answers) => {
+  const sent = [];
+  return Object.assign(async (job, slot, c) => { sent.push([job, slot, c.name]); return answers.length ? answers.shift() : 'ok'; }, { sent });
+};
+
+test('parseAccountNames: null unless the server sent a list; bad rows are dropped', () => {
+  for (const raw of [undefined, null, {}, 'x', 1]) assert.equal(parseAccountNames(raw), null);
+  assert.deepEqual(parseAccountNames([]), []);
+  assert.deepEqual(
+    parseAccountNames([{ start_ms: 5, name: ' Verse ', updated_at: '2026-12-23T12:00:00Z' }, null, 7, { start_ms: -1, name: 'A' }, { start_ms: '5', name: 'A' }, { start_ms: 5, name: ' ' }, { start_ms: 9, name: 'B' }]),
+    [acc(5, 'Verse'), acc(9, 'B', 0)],
+  );
+});
+
+test('device-only song (demo, signed out, not the owner): saved here exactly as before, nothing is ever sent', async () => {
+  const st = fakeStorage({ [partNamesKey(JOB)]: { 0: 'Intro' } });
+  const send = sender();
+  const s = openPartNames({ jobId: JOB, account: null, storage: st, send });
+  assert.equal(s.onAccount, false);
+  assert.equal(s.save([edit('5000', 'Verse')]), true);
+  assert.deepEqual(s.names(), { 0: 'Intro', 5000: 'Verse' });
+  assert.equal(await s.flush(), true);
+  assert.deepEqual(send.sent, []);
+  assert.deepEqual(st.json(partNamesKey(JOB)), { 0: 'Intro', 5000: 'Verse' });
+  assert.equal(st.m.has(QUEUE), false);
+  s.save([edit('0', null), edit('5000', null)]);
+  assert.equal(st.m.size, 0);
+});
+
+test('owned song: a name is kept on the device first, sent, then taken off the device', async () => {
+  const st = fakeStorage();
+  const send = sender();
+  const s = openPartNames({ jobId: JOB, account: [acc(0, 'Intro')], storage: st, send, now: () => T });
+  assert.equal(s.onAccount, true);
+  assert.equal(s.save([edit('5000', 'Verse')]), true);
+  assert.deepEqual(st.json(QUEUE), { 5000: { name: 'Verse', label: 'verse', confidence: 0.4, at: T } });
+  assert.deepEqual(s.names(), { 0: 'Intro', 5000: 'Verse' });
+  assert.equal(await s.flush(), true);
+  assert.deepEqual(send.sent, [[JOB, '5000', 'Verse']]);
+  assert.equal(st.m.size, 0);
+  assert.equal(await s.flush(), true);
+  assert.equal(send.sent.length, 1, 'sent once');
+});
+
+test('offline: the name stays, and is sent the next time the song is opened', async () => {
+  const st = fakeStorage();
+  const s = openPartNames({ jobId: JOB, account: [], storage: st, send: sender('stop'), now: () => T });
+  s.save([edit('5000', 'Verse'), edit('9000', 'Solo')]);
+  assert.equal(await s.flush(), false);
+  assert.deepEqual(Object.keys(st.json(QUEUE)), ['5000', '9000']);
+  const send = sender();
+  const again = openPartNames({ jobId: JOB, account: [], storage: st, send, now: () => T });
+  assert.deepEqual(again.names(), { 5000: 'Verse', 9000: 'Solo' }, 'shown before it is sent');
+  assert.equal(await again.flush(), true);
+  assert.deepEqual(send.sent.map((x) => x[1]), ['5000', '9000']);
+  assert.equal(st.m.size, 0);
+});
+
+test('a name given while another is being sent is sent too, the newest one last', async () => {
+  const st = fakeStorage();
+  let release;
+  const sent = [];
+  const send = (job, slot, c) => { sent.push([slot, c.name]); return new Promise((r) => { release = r; }); };
+  let t = T;
+  const s = openPartNames({ jobId: JOB, account: [], storage: st, send, now: () => t++ });
+  s.save([edit('0', 'Verse')]);
+  const first = s.flush();
+  await new Promise(setImmediate);
+  s.save([edit('0', 'Chorus')]);
+  assert.equal(s.flush(), first, 'one sender at a time');
+  release('ok');
+  await new Promise(setImmediate);
+  assert.deepEqual(st.json(QUEUE)['0'].name, 'Chorus', 'the newer change is still waiting');
+  assert.deepEqual(sent, [['0', 'Verse'], ['0', 'Chorus']]);
+  release('ok');
+  assert.equal(await first, true);
+  assert.equal(st.m.size, 0);
+});
+
+test('one refused name does not hold back the others, and is kept', async () => {
+  const st = fakeStorage();
+  const send = sender('skip', 'ok');
+  const s = openPartNames({ jobId: JOB, account: [], storage: st, send, now: () => T });
+  s.save([edit('0', 'A'), edit('5000', 'B')]);
+  assert.equal(await s.flush(), false);
+  assert.deepEqual(send.sent.map((x) => x[1]), ['0', '5000']);
+  assert.deepEqual(Object.keys(st.json(QUEUE)), ['0']);
+});
+
+test('two open tabs: sending from one never drops a name waiting in the other', async () => {
+  const st = fakeStorage();
+  const a = openPartNames({ jobId: JOB, account: [], storage: st, send: sender(), now: () => T });
+  const b = openPartNames({ jobId: JOB, account: [], storage: st, send: sender('stop'), now: () => T });
+  a.save([edit('0', 'A')]);
+  b.save([edit('5000', 'B')]);
+  assert.equal(await b.flush(), false);
+  assert.equal(await a.flush(), true);
+  assert.deepEqual(Object.keys(st.json(QUEUE)), ['5000']);
+});
+
+test('names from before accounts held them move over once; an account name for the same part wins', async () => {
+  const st = fakeStorage({ [partNamesKey(JOB)]: { 0: 'Old intro', 5470: 'Old verse', 20000: 'Solo', junk: 'x' } });
+  const send = sender();
+  const s = openPartNames({ jobId: JOB, account: [acc(0, 'Intro'), acc(5000, 'Verse')], storage: st, send, now: () => T });
+  assert.deepEqual(s.names(), { 0: 'Intro', 5000: 'Verse', 20000: 'Solo' });
+  assert.equal(st.m.has(partNamesKey(JOB)), false);
+  assert.deepEqual(Object.keys(st.json(QUEUE)), ['20000']);
+  assert.equal(await s.flush(), true);
+  assert.deepEqual(send.sent, [[JOB, '20000', 'Solo']]);
+  assert.equal(st.m.size, 0);
+});
+
+test('a moved-over name that never got sent still loses to an account name made meanwhile', () => {
+  const queued = { 5000: { name: 'Old', at: 0 } };
+  assert.deepEqual(mergePartNames([acc(5000, 'New')], queued, {}), { names: { 5000: 'New' }, queue: {} });
+});
+
+test('a waiting change beats an older account name and loses to one made later elsewhere', () => {
+  const at = (d) => ({ 5000: { name: 'Mine', at: T + d } });
+  assert.equal(mergePartNames([acc(5000, 'Theirs')], at(1), {}).names[5000], 'Mine');
+  assert.equal(mergePartNames([acc(5000, 'Theirs')], at(-CLOCK_SLACK_MS), {}).names[5000], 'Mine', 'clocks a little apart');
+  const lost = mergePartNames([acc(5000, 'Theirs')], at(-CLOCK_SLACK_MS - 1), {});
+  assert.deepEqual(lost, { names: { 5000: 'Theirs' }, queue: {} });
+});
+
+test('a waiting change is sent under the account\'s own key, so a moved start leaves no second name', () => {
+  const r = mergePartNames([acc(5000, 'Old')], { 5470: { name: 'New', at: T + 1 } }, {});
+  assert.deepEqual([r.names, Object.keys(r.queue)], [{ 5000: 'New' }, ['5000']]);
+});
+
+test('a waiting removal: hides the account name, is dropped when there is nothing to remove, and is not undone by an old device name', () => {
+  const gone = { 5000: { name: null, at: T + 1 } };
+  const r = mergePartNames([acc(5000, 'Old')], gone, { 5000: 'Older' });
+  assert.deepEqual(r, { names: {}, queue: gone });
+  assert.deepEqual(mergePartNames([], gone, {}), { names: {}, queue: {} });
+});
+
+test('blocked storage: the name shows, save says it was not kept, and it is still sent', async () => {
+  const boom = { getItem() { throw new Error('x'); }, setItem() { throw new Error('x'); }, removeItem() { throw new Error('x'); } };
+  for (const storage of [boom, null]) {
+    const send = sender();
+    const s = openPartNames({ jobId: JOB, account: [], storage, send });
+    assert.equal(s.save([edit('0', 'A')]), false);
+    assert.deepEqual(s.names(), { 0: 'A' });
+    assert.equal(await s.flush(), true);
+    assert.equal(send.sent.length, 1);
+  }
+});
+
+test('a full disk: old device names are not deleted before the queue holds them', () => {
+  const st = fakeStorage({ [partNamesKey(JOB)]: { 0: 'Intro' } });
+  st.setItem = () => { throw new Error('quota'); };
+  const s = openPartNames({ jobId: JOB, account: [], storage: st, send: sender() });
+  assert.deepEqual(s.names(), { 0: 'Intro' });
+  assert.deepEqual(st.json(partNamesKey(JOB)), { 0: 'Intro' });
+});
+
+test('a damaged queue is ignored, entry by entry', () => {
+  const st = fakeStorage({ [QUEUE]: { x: { name: 'A', at: 1 }, '-1': { name: 'A', at: 1 }, 1: null, 2: { name: 7, at: 1 }, 3: { name: ' ok ', at: 'soon' } } });
+  assert.deepEqual(openPartNames({ jobId: JOB, account: [], storage: st, send: sender() }).names(), { 3: 'ok' });
+  st.m.set(QUEUE, '{broken');
+  assert.deepEqual(openPartNames({ jobId: JOB, account: [], storage: st, send: sender() }).names(), {});
+});
+
+test('sendPartName: PUT a name, DELETE a removal; which answers stop, skip or finish', async () => {
+  const real = globalThis.fetch;
+  const calls = [];
+  try {
+    globalThis.fetch = async (url, init) => { calls.push([url, init.method, JSON.parse(init.body), init.keepalive]); return { ok: true, status: 200 }; };
+    assert.equal(await sendPartName('a b', '5000', { name: 'Solo', label: 'verse', confidence: 0.4 }), 'ok');
+    assert.equal(await sendPartName('a b', '5000', { name: null }), 'ok');
+    assert.deepEqual(calls, [
+      ['/api/jobs/a%20b/part-fixes', 'PUT', { start_ms: 5000, name: 'Solo', model_label: 'verse', model_confidence: 0.4 }, true],
+      ['/api/jobs/a%20b/part-fixes', 'DELETE', { start_ms: 5000 }, true],
+    ]);
+    for (const [status, want] of [[400, 'skip'], [409, 'skip'], [401, 'stop'], [403, 'stop'], [404, 'stop'], [429, 'stop'], [500, 'stop'], [503, 'stop']]) {
+      globalThis.fetch = async () => ({ ok: false, status });
+      assert.equal(await sendPartName('a', '0', { name: 'A' }), want, String(status));
+    }
+    globalThis.fetch = async () => { throw new TypeError('offline'); };
+    assert.equal(await sendPartName('a', '0', { name: 'A' }), 'stop');
+  } finally {
+    globalThis.fetch = real;
+  }
+});

@@ -167,16 +167,11 @@ test('enforceEntitlement maps actions to allow/deny per plan', async () => {
     () => mod.enforceEntitlement('export_stems', USER),
     (err) => err instanceof mod.EntitlementError && err.code === 'ENTITLEMENT_UNAVAILABLE',
   );
-  // start_job_upload on free with 0 credits -> CREDIT_BALANCE_INSUFFICIENT,
-  // but ONLY with billing enforced. With the switch off (the default while no
-  // payment provider is connected) the same call rides the monthly quota —
-  // see billing-free-upload-quota.test.mjs for both sides.
+  // start_job_upload on free with 0 credits and songs left -> allowed, billing enforced or not
+  // (30B-UPLOADS). See billing-free-upload-quota.test.mjs for the used-up month.
   process.env.BILLING_ENFORCED = 'true';
   try {
-    await assert.rejects(
-      () => mod.enforceEntitlement('start_job_upload', USER),
-      (err) => err instanceof mod.EntitlementError && err.code === 'CREDIT_BALANCE_INSUFFICIENT',
-    );
+    assert.equal((await mod.enforceEntitlement('start_job_upload', USER)).allowed, true);
   } finally {
     delete process.env.BILLING_ENFORCED;
   }

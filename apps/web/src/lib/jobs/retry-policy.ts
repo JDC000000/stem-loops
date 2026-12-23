@@ -84,7 +84,7 @@ export function decideRetry(job: RetryCandidate, callerId: string | null, nowMs:
 }
 
 // ── What else a failed link song's owner can do ─────────────────────────────────────────────
-// "Upload the file" was said to people who had no way to upload (Free with no credits), and
+// "Upload the file" was said to people who had no way to upload (then: Free with no credits), and
 // "Start a new song" to people with no songs left. The GET answers what THIS account can do,
 // by the same rules as the gates (enforceEntitlement 'start_job_upload' and the monthly quota).
 
@@ -130,11 +130,9 @@ export function linksOffFor(
 export interface FailedSongOptions {
   /** Uploading the file would get round this failure. */
   upload_helps: boolean;
-  /** 'plan': spends a monthly song. 'credit': spends 1 credit. 'none': this account can't. */
+  /** 'plan': spends a monthly song. 'credit': the month is used up, so 1 credit. 'none': this account can't. */
   upload: 'plan' | 'credit' | 'none';
   credits: number;
-  /** An upload here costs a credit and there is none. False when a monthly song would pay for it. */
-  needs_credit: boolean;
   /** 'used_up': no monthly songs left. 'off': links are switched off for everyone. */
   links: 'ok' | 'used_up' | 'off';
   /** A monthly song is left for a link. A live trial does not count: a retry can't spend it instead. */
@@ -157,20 +155,18 @@ export function failedSongOptions(a: {
   /** Songs left in a live trial: they fund a new link even when the month is used up. */
   trialSongs: number | null;
   linksOff: boolean;
-  billingEnforced: boolean;
   checkoutEnabled: boolean;
 }): FailedSongOptions {
   const paid = a.planCode === 'pro' || a.planCode === 'studio';
   const songsLeft = a.used < (a.quota ?? 0);
   const saysUpload = (a.errorMessage ?? '').includes('pload the audio file instead');
   let upload: FailedSongOptions['upload'] = 'none';
-  if (!paid && a.credits > 0) upload = 'credit';
-  else if (songsLeft && (paid || !a.billingEnforced)) upload = 'plan';
+  if (songsLeft) upload = 'plan';
+  else if (!paid && a.credits > 0) upload = 'credit';
   return {
     upload_helps: a.linksOff || UPLOAD_HELPS_CODES.includes(a.errorCode ?? '') || saysUpload,
     upload,
     credits: a.credits,
-    needs_credit: !paid && upload === 'none' && a.billingEnforced,
     links: a.linksOff ? 'off' : songsLeft || (!paid && (a.trialSongs ?? 0) > 0) ? 'ok' : 'used_up',
     monthly_left: songsLeft,
     resets_at: a.resetsAt,

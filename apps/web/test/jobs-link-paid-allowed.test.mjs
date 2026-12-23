@@ -112,12 +112,13 @@ function entitlementsStub({ planCode = 'free', services, jobsUsed = 0, quota, cr
   `);
 }
 
-function creditsStub() {
+function creditsStub({ empty = false } = {}, entUrl) {
   // consumeCreditInTx records itself so tests can assert the B1 wiring.
   return dataUrl(`
     globalThis.__calls = globalThis.__calls || [];
     export const consumeCreditInTx = async (_client, userId, jobId) => {
       globalThis.__calls.push({ fn: 'consumeCredit', userId, jobId });
+      if (${empty}) throw new (await import(${JSON.stringify(entUrl)})).EntitlementError('CREDIT_BALANCE_INSUFFICIENT');
     };
   `);
 }
@@ -238,6 +239,7 @@ async function loadRoute({
   entitlements,
   rateLimit,
   admission,
+  credits,
 } = {}) {
   globalThis.__calls = [];
   let js = toJs(readFileSync(SRC, 'utf8'));
@@ -245,7 +247,7 @@ async function loadRoute({
     .replace(/from ['"]@\/lib\/auth\/supabase['"]/g, `from '${authStub(user)}'`)
     .replace(/from ['"]@\/lib\/trial['"]/g, `from '${trialStub(trial ?? {})}'`)
     .replace(/from ['"]@\/lib\/billing\/entitlements['"]/g, `from '${entitlementsStub(entitlements ?? {})}'`)
-    .replace(/from ['"]@\/lib\/billing\/credits['"]/g, `from '${creditsStub()}'`)
+    .replace(/from ['"]@\/lib\/billing\/credits['"]/g, `from '${creditsStub(credits, entitlementsStub(entitlements ?? {}))}'`)
     .replace(/from ['"]@\/lib\/billing\/rate-limit['"]/g, `from '${rateLimitStub(rateLimit ?? {})}'`)
     .replace(/from ['"]@\/lib\/admission['"]/g, `from '${admissionStub(admission ?? {})}'`)
     .replace(/from ['"]@\/lib\/error-copy['"]/g, `from '${dataUrl(toJs(readFileSync(join(WEB, 'src/lib/error-copy.ts'), 'utf8')))}'`)
@@ -425,7 +427,7 @@ test('free credit holder at the link cap -> 402, copy says credits still work on
   });
   assert.equal(res.status, 402);
   assert.equal(res.body.error_code, 'FREE_MONTHLY_QUOTA_EXHAUSTED');
-  assert.equal(res.body.message, "You've used this month's free YouTube links. Your credits still work: upload the audio file instead.");
+  assert.equal(res.body.message, "You've used all your free songs this month. Your credits still work: upload the audio file instead.");
   assert.doesNotMatch(res.body.message, /[A-Z]{2,}_[A-Z_]+|link cap reached|credits held/);
   assert.equal(count(calls, 'consumeCredit'), 0, 'still no credit spent on a link');
 });
@@ -531,15 +533,16 @@ test('#643 free allowance upload records exactly one debit, after the unit is co
 });
 
 test('#643 free upload refused at the cap records no debit', async () => {
-  const mod = await loadRoute({ user: USER, entitlements: { planCode: 'free', credits: 0 }, rateLimit: { withinQuota: false } });
+  const mod = await loadRoute({ user: USER, entitlements: { planCode: 'free', credits: 0 }, rateLimit: { withinQuota: false }, credits: { empty: true } });
   const res = await mod.POST(makeReq({ jobId: JOB_ID, uploadKey: UPLOAD_KEY, loop_length_bars: 4 }));
   assert.equal(res.status, 402);
+  assert.equal(res.body.error_code, 'FREE_MONTHLY_QUOTA_EXHAUSTED');
   assert.equal(debits(globalThis.__calls).length, 0);
 });
 
 test('#643 credit-funded upload records no debit', async () => {
   const ent = { planCode: 'free', credits: 3 };
-  const mod = await loadRoute({ user: USER, entitlements: ent });
+  const mod = await loadRoute({ user: USER, entitlements: ent, rateLimit: { withinQuota: false } });
   const res = await mod.POST(makeReq({ jobId: JOB_ID, uploadKey: UPLOAD_KEY, loop_length_bars: 4 }));
   assert.equal(res.status, 201);
   assert.equal(count(globalThis.__calls, 'consumeCredit'), 1);

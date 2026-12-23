@@ -28,7 +28,6 @@ import {
   getEntitlementSnapshot,
   enforceEntitlement,
   invalidateEntitlement,
-  billingEnforced,
   EntitlementError,
   FREE_QUOTA_EXHAUSTED_MESSAGE,
 } from '@/lib/billing/entitlements';
@@ -135,7 +134,6 @@ async function optionsFor(userId: string, job: ParentRow, linksOff: boolean): Pr
       credits: s.credits_remaining,
       trialSongs: s.trial_songs_remaining,
       linksOff,
-      billingEnforced: billingEnforced(),
       checkoutEnabled: checkoutEnabledNow(),
     });
   } catch (err) {

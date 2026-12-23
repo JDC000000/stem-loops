@@ -34,9 +34,12 @@ export class EntitlementError extends Error {
   readonly code: EntitlementErrorCode;
   readonly status: number;
   readonly errorCopyKey: EntitlementErrorCode;
+  /** When the used-up month ends (FREE_MONTHLY_QUOTA_EXHAUSTED from the upload gate only). */
+  readonly resetsAt?: string;
 
-  constructor(code: EntitlementErrorCode, message?: string) {
+  constructor(code: EntitlementErrorCode, message?: string, resetsAt?: string) {
     super(message ?? code);
+    this.resetsAt = resetsAt;
     this.name = 'EntitlementError';
     this.code = code;
     // 402 Payment Required — consistent across billing-gated denials; the
@@ -60,7 +63,7 @@ export type EntitlementAction =
   | 'start_job_youtube'   // service=youtube ingest
   | 'start_job_spotify'   // service=spotify ingest (no plan lists it; unbuilt)
   | 'start_job_soundcloud'// service=soundcloud ingest (no plan lists it; unbuilt)
-  | 'start_job_upload'    // own-file upload (any tier; consumes credit on free + no-plan)
+  | 'start_job_upload'    // own-file upload (any tier; a monthly song, or on free a credit once those are used up)
   // export_stems is a LIVE gate: GET /api/jobs/[id]/download calls it before
   // signing a full-length stem WAV. Migration 037 sets plans.export_stems true
   // on studio only (free and pro false). export_wav24 is false on every plan
@@ -90,23 +93,9 @@ export type EntitlementSnapshot = {
 export type EntitlementAllow = { allowed: true; snapshot: EntitlementSnapshot };
 
 // ---------------------------------------------------------------------------
-// Billing enforcement switch (TSD §1.3 / §1.7).
-//
-// While no payment provider is connected there is no way for anyone to buy a
-// credit, so gating free uploads on `credits_remaining > 0` charges a currency
-// that cannot be obtained — a signed-in free account can do nothing at all.
-// With the switch OFF (the default), a free / no-plan upload falls back to the
-// plan's own `monthly_job_quota` instead: still a hard, metered spend bound
-// (Replicate bills per GPU-second), already seeded in plans, already counted by
-// incrementJobsUsed(). TSD §1.7 already assumes this shape — "Upload jobs on
-// the free tier are not affected (free plan always has >=0 upload jobs
-// available)".
-//
-// Set BILLING_ENFORCED=true (one Fly secret / env var, no deploy of this file)
-// the day Stripe goes live and the credit gate below returns exactly as it is
-// today. Read at CALL time — never captured at module load — so the flag can be
-// flipped without a rebuild and so tests can exercise both sides, same shape as
-// `dailySpendCeilingUsd()` / `uploadRateLimit()` in lib/admission.ts.
+// Billing enforcement switch (TSD §1.3 / §1.7). NO GATE READS IT since JON 30B-UPLOADS
+// (2026-12-23): a Free upload spends a monthly song on both sides of it. Kept with the rest of
+// the credit code; lib/pricing-copy.ts billingEnforcedNow() is pinned to the same rule.
 export const billingEnforced = (): boolean => process.env.BILLING_ENFORCED === 'true';
 
 /** Human-readable denial for a free account that has spent its monthly job
@@ -434,32 +423,18 @@ export async function enforceEntitlement(
       throw new EntitlementError('ENTITLEMENT_UNAVAILABLE', 'service not in plan');
     }
     case 'start_job_upload': {
-      // Upload: Pro/Studio = unlimited; Free = credit-based.
+      // Upload: a monthly song on every plan; on Free, a held credit once those are used up.
       if (snap.plan_code === 'pro' || snap.plan_code === 'studio') {
         if (snap.jobs_used < snap.jobs_quota) return { allowed: true, snapshot: snap };
         throw new EntitlementError('ENTITLEMENT_UNAVAILABLE', 'quota exhausted');
       }
-      // Free / no-plan: a credit always works, whichever side of the switch
-      // we are on — a credit someone already holds is never stranded.
-      if (snap.credits_remaining > 0) return { allowed: true, snapshot: snap };
-      // Billing not enforced (no payment provider connected): fall back to the
-      // plan's monthly job quota so the account is bounded but usable. The
-      // counter this reads is the one incrementJobsUsed() writes in the jobs
-      // INSERT tx, and checkMonthlyQuota() re-checks it on the same request.
-      if (!billingEnforced()) {
-        // Stale period: the same escape checkMonthlyQuota() has (rate-limit.ts).
-        // Without it this gate refuses on a jobs_used that belongs to a period
-        // which has ended, and because the period roller runs downstream of
-        // here the refusal can never clear itself. See isPeriodStale().
-        if (isPeriodStale(snap.period_end)) return { allowed: true, snapshot: snap };
-        if (snap.jobs_used < snap.jobs_quota) return { allowed: true, snapshot: snap };
-        // The message, not just the code: /api/jobs returns it verbatim and the
-        // landing form renders `json.message`, so a bare code would reach the
-        // user as the string FREE_MONTHLY_QUOTA_EXHAUSTED. Kept in step with
-        // ERROR_COPY by a test rather than by importing it here.
-        throw new EntitlementError('FREE_MONTHLY_QUOTA_EXHAUSTED', FREE_QUOTA_EXHAUSTED_MESSAGE);
+      // Free / no-plan. A period that has ended is not used up: the roll happens later, in the
+      // jobs-insert tx (see isPeriodStale()). POST /api/jobs decides again there, under the locks.
+      if (isPeriodStale(snap.period_end) || snap.jobs_used < snap.jobs_quota || snap.credits_remaining > 0) {
+        return { allowed: true, snapshot: snap };
       }
-      throw new EntitlementError('CREDIT_BALANCE_INSUFFICIENT');
+      // The sentence, not just the code: kept in step with ERROR_COPY by a test.
+      throw new EntitlementError('FREE_MONTHLY_QUOTA_EXHAUSTED', FREE_QUOTA_EXHAUSTED_MESSAGE, snap.period_end ?? '');
     }
     // Data-driven — the flag is read, not hardcoded. export_stems is true on
     // studio only (migration 037) and is enforced by the /download route, so

@@ -951,7 +951,7 @@ test('GET options: this account, read fresh; a failed read keeps the retry facts
   const r = await get(w);
   assert.equal(r.body.action, 'eligible');
   assert.deepEqual(r.body.options, {
-    upload_helps: true, upload: 'credit', credits: 2, needs_credit: false, links: 'used_up', monthly_left: false, resets_at: '2999-01-01T00:00:00.000Z', paid: false, can_buy: false,
+    upload_helps: true, upload: 'credit', credits: 2, links: 'used_up', monthly_left: false, resets_at: '2999-01-01T00:00:00.000Z', paid: false, can_buy: false,
   });
   assert.deepEqual(w.st.log.filter((l) => /^(invalidate|snapshot):/.test(l)), [`invalidate:${USER}`, `snapshot:${USER}`], 'the 30 s cache is dropped first');
 
@@ -968,11 +968,11 @@ test('GET options: a Free period that has ended counts as fresh; a song failed a
   const prev = process.env.BILLING_CHECKOUT_ENABLED;
   process.env.BILLING_CHECKOUT_ENABLED = 'true';
   try {
-    const w = W0({ parent: { error_code: 'DOWNLOAD_PRIVATE' }, billingEnforced: false });
+    const w = W0({ parent: { error_code: 'DOWNLOAD_PRIVATE' } });
     w.deps.getEntitlementSnapshot = async () => ({ plan_code: 'free', jobs_used: 5, jobs_quota: 5, period_end: '2020-01-01T00:00:00Z', credits_remaining: 0 });
     const o = (await get(w)).body.options;
     assert.equal(o.links, 'ok');
-    assert.equal(o.upload, 'plan', 'billing off: an upload spends a monthly song');
+    assert.equal(o.upload, 'plan', 'an upload spends a monthly song');
     assert.equal(o.can_buy, true);
   } finally {
     if (prev === undefined) delete process.env.BILLING_CHECKOUT_ENABLED; else process.env.BILLING_CHECKOUT_ENABLED = prev;
@@ -1068,7 +1068,7 @@ test('GET options: a past-due Pro on an ended period is counted as stored, with 
   const w = W0({ parent: { error_code: 'DOWNLOAD_BLOCKED' } });
   w.deps.getEntitlementSnapshot = async () => ({ plan_code: 'pro', jobs_used: 50, jobs_quota: 50, period_end: '2020-01-01T00:00:00Z', credits_remaining: 0 });
   const o = (await get(w)).body.options;
-  assert.deepEqual([o.links, o.upload, o.resets_at, o.paid, o.needs_credit], ['used_up', 'none', null, true, false]);
+  assert.deepEqual([o.links, o.upload, o.resets_at, o.paid], ['used_up', 'none', null, true]);
 }));
 
 test('a past-due Pro on an ended period with its month used gets no charged retry: the paid gate counts the stored month', withYoutube(async () => {
@@ -1107,18 +1107,16 @@ test('GET options: a live trial reaches the answer', withYoutube(async () => {
 test('failedSongOptions table: the same rules as the upload and link gates', () => {
   const base = {
     errorCode: 'DOWNLOAD_BLOCKED', errorMessage: 'x', planCode: 'free', used: 0, quota: 5, resetsAt: null, credits: 0,
-    trialSongs: null, linksOff: false, billingEnforced: true, checkoutEnabled: true,
+    trialSongs: null, linksOff: false, checkoutEnabled: true,
   };
   const f = (o) => policy.failedSongOptions({ ...base, ...o });
   // [what differs, upload, links]
   for (const [o, upload, links] of [
-    [{}, 'none', 'ok'],
-    [{ credits: 1 }, 'credit', 'ok'],
+    [{}, 'plan', 'ok'],
+    [{ credits: 1 }, 'plan', 'ok'],
+    [{ used: 4, credits: 1 }, 'plan', 'ok'],
     [{ credits: 1, used: 5 }, 'credit', 'used_up'],
     [{ used: 5 }, 'none', 'used_up'],
-    [{ billingEnforced: false }, 'plan', 'ok'],
-    [{ billingEnforced: false, credits: 1 }, 'credit', 'ok'],
-    [{ billingEnforced: false, used: 5 }, 'none', 'used_up'],
     [{ planCode: 'pro' }, 'plan', 'ok'],
     [{ planCode: 'studio', credits: 3 }, 'plan', 'ok'],
     [{ planCode: 'pro', used: 5, credits: 3 }, 'none', 'used_up'],
@@ -1126,7 +1124,9 @@ test('failedSongOptions table: the same rules as the upload and link gates', () 
     [{ used: 5, trialSongs: 2 }, 'none', 'ok'],
     [{ used: 5, trialSongs: 0 }, 'none', 'used_up'],
     [{ planCode: 'pro', used: 5, trialSongs: 2 }, 'none', 'used_up'],
-    [{ linksOff: true }, 'none', 'off'],
+    [{ used: 5, trialSongs: 2, credits: 1 }, 'credit', 'ok'],
+    [{ linksOff: true }, 'plan', 'off'],
+    [{ linksOff: true, used: 5, credits: 1 }, 'credit', 'off'],
     [{ linksOff: true, used: 5 }, 'none', 'off'],
   ]) {
     const r = f(o);
@@ -1135,9 +1135,6 @@ test('failedSongOptions table: the same rules as the upload and link gates', () 
     assert.equal(r.paid, ['pro', 'studio'].includes(o.planCode), JSON.stringify(o));
   }
   assert.equal(f({ checkoutEnabled: false }).can_buy, false);
-  // An upload "costs 1 credit" only where credits are what pays for it.
-  assert.equal(f({}).needs_credit, true);
-  for (const o of [{ billingEnforced: false, used: 5 }, { credits: 1 }, { planCode: 'pro', used: 5 }]) assert.equal(f(o).needs_credit, false, JSON.stringify(o));
   assert.equal(f({ linksOff: true, errorCode: 'SEPARATION_FAILED' }).upload_helps, true, 'with links off, the file is the way');
   assert.equal(f({ credits: 4 }).credits, 4);
   assert.equal(f({ resetsAt: 'r' }).resets_at, 'r');
@@ -1154,7 +1151,7 @@ test("the 'unreadable' sentence is the worker's own, and an upload gets round it
   assert.ok(py.includes('"Try another link, or upload the audio file instead."'));
   const r = policy.failedSongOptions({
     errorCode: 'INTERNAL_ERROR', errorMessage: "We couldn't read the audio in that video, so we didn't process it. Try another link, or upload the audio file instead.",
-    planCode: 'free', used: 0, quota: 5, resetsAt: null, credits: 0, trialSongs: null, linksOff: false, billingEnforced: true, checkoutEnabled: true,
+    planCode: 'free', used: 0, quota: 5, resetsAt: null, credits: 0, trialSongs: null, linksOff: false, checkoutEnabled: true,
   });
   assert.equal(r.upload_helps, true);
   assert.equal(r.links, 'ok');

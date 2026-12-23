@@ -14,6 +14,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { renderPricingPage, limeFills, pricingPageTree } from './helpers/render-pricing-page.mjs';
 import { featuredPlan, planCta } from '../src/lib/pricing-copy.ts';
+// Jon 12-23: the credit packs are hidden on /pricing unless PRICING_CREDIT_PACKS=on. These tests
+// cover the pack section itself, so they render it on (the default is in pricing-credit-packs).
+process.env.PRICING_CREDIT_PACKS = 'on';
 // B-8w "P": checkout is OFF unless BILLING_CHECKOUT_ENABLED is exactly 'true' (lib/billing/
 // checkout-switch.ts). These cases pin the ENABLED behaviour; the OFF state is pinned in
 // test/checkout-switch.test.mjs.

@@ -124,8 +124,8 @@ function creditsStub() {
   `);
 }
 
-function rateLimitStub({ burst = false, quota = false } = {}) {
-  const payload = JSON.stringify({ burst, quota });
+function rateLimitStub({ burst = false, quota = false, withinQuota = true } = {}) {
+  const payload = JSON.stringify({ burst, quota, withinQuota });
   return dataUrl(`
     const cfg = ${payload};
     globalThis.__calls = globalThis.__calls || [];
@@ -137,7 +137,7 @@ function rateLimitStub({ burst = false, quota = false } = {}) {
       globalThis.__calls.push({ fn: 'checkMonthlyQuota', userId });
       return cfg.quota ? { kind: 'quota_exceeded', resets_at: '2099-01-01T00:00:00Z' } : null;
     };
-    export const bumpJobsUsedWithinQuota = async () => true; export const bumpJobsUsed = async () => {};
+    export const bumpJobsUsedWithinQuota = async () => cfg.withinQuota; export const bumpJobsUsed = async () => {};
     export const rollPeriodIfStale = async () => {};
     export const recordAllowanceDebit = async (_c, userId, jobId, opts) => {
       globalThis.__calls.push({ fn: 'recordAllowanceDebit', userId, jobId, trialSong: opts.trialSong });
@@ -534,13 +534,10 @@ test('POST /api/jobs — consume returning {ok:false} falls through to burst/quo
 // B1 — credit consume wiring on the upload branch (credit-ledger review).
 // ---------------------------------------------------------------------------
 
-test('POST /api/jobs — free user UPLOAD charges a credit in the jobs tx (B1)', async () => {
-  // BILLING_ENFORCED=true is the credit-gate world this test was written for.
-  // With the switch off the free upload rides the monthly quota instead and
-  // charges nothing — asserted separately below.
+test('POST /api/jobs — free user UPLOAD, month used up, charges a credit in the jobs tx (B1)', async () => {
   process.env.BILLING_ENFORCED = 'true';
   try {
-    const mod = await loadRoute({ user: USER, entitlements: { planCode: 'free' } });
+    const mod = await loadRoute({ user: USER, entitlements: { planCode: 'free' }, rateLimit: { withinQuota: false } });
     const res = await mod.POST(makeReq({ jobId: JOB_ID, uploadKey: UPLOAD_KEY, loop_length_bars: 4 }));
     assert.equal(res.status, 201);
     const charged = globalThis.__calls.filter((c) => c.fn === 'consumeCredit');

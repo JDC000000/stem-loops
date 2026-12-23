@@ -806,7 +806,7 @@ T('GET options read the real row: refused in a pause just now, no retry; an hour
   const uid = await mkUser();
   const p = await failedParent(uid, { spend: 'unit', code: 'INTERNAL_ERROR' });
   const before = (await get(p)).body;
-  assert.deepEqual([before.action, before.options.links, before.options.upload, before.options.paid], ['eligible', 'ok', 'none', false]);
+  assert.deepEqual([before.action, before.options.links, before.options.upload, before.options.paid], ['eligible', 'ok', 'plan', false]);
   await pool.query(`UPDATE jobs SET error_message_user = 'YouTube links are paused right now. Upload the audio file instead.', updated_at = now() WHERE id = $1`, [p]);
   const r = (await get(p)).body;
   assert.deepEqual([r.action, r.options.links, r.options.upload_helps], ['none', 'off', true]);

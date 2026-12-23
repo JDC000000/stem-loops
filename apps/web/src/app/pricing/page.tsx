@@ -4,7 +4,7 @@ import BillingButton, { CreditPackCheckout, PackBuyButton } from '@/components/B
 // The feature bullets live in their own module: a Next.js App Router page may
 // only export a fixed set of fields, so exporting features()/benefitLine() from
 // here passed `tsc --noEmit` but failed `next build`.
-import { benefitLine, billingEnforcedNow, featuredPlan, features, freeQuotaNotice, planCta, PRICES_INCLUDE_TAX } from '@/lib/pricing-copy';
+import { benefitLine, billingEnforcedNow, creditPacksShown, featuredPlan, features, freeQuotaNotice, planCta, PRICES_INCLUDE_TAX } from '@/lib/pricing-copy';
 // Display only (QA A-10): which plan the signed-in viewer is on, to mark it "Current plan".
 import { getEntitlementSnapshot } from '@/lib/billing/entitlements';
 // Read only (review of #301, R2-2): an effective-Free viewer may still hold a live subscription.
@@ -117,14 +117,14 @@ async function loadCreditPacks(): Promise<{ packs: CreditPack[]; degraded: boole
 const price = priceCad;
 
 export default async function PricingPage() {
+  const packsShown = creditPacksShown();
   const [{ plans, degraded: plansDegraded }, { packs, degraded: packsDegraded }, user] = await Promise.all([
     loadPlans(),
     loadCreditPacks(),
     getUser().catch(() => null),
   ]);
-  // Either catalog being on FALLBACK is enough to show the banner — the two
-  // live in the same DB and typically degrade together.
-  const degraded = plansDegraded || packsDegraded;
+  // Either catalog the page SHOWS being on FALLBACK is enough to show the banner.
+  const degraded = plansDegraded || (packsShown && packsDegraded);
   // The viewer's plan (QA A-10). null when signed out or when it cannot be read:
   // the cards then fall back to offers that are right for anyone (lib/pricing-copy.ts).
   const effectivePlan: string | null = user
@@ -143,7 +143,7 @@ export default async function PricingPage() {
   // Read on the server, per request. Off: no card is featured (nothing to buy, so no lime).
   const checkoutOn = isCheckoutEnabled();
   const featuredCode = checkoutOn ? featuredPlan(plans.map((p) => p.code), !!user, currentPlan) : null;
-  // D1 (2026-12-07): read per request, the same rule the upload gate uses (entitlements.ts).
+  // Handed to features(), which no longer reads it: an upload counts the same on both sides (JON 30B-UPLOADS).
   const enforced = billingEnforcedNow();
   // D6 (2026-12-07): the notice reads the Free row it describes, so it goes when Jon writes 5.
   const quotaNotice = freeQuotaNotice(plans.find((p) => p.code === 'free')?.monthly_job_quota);
@@ -241,8 +241,10 @@ export default async function PricingPage() {
         })}
       </div>
 
+      {packsShown ? (
+      <>
       <h2 className="pr-h2">Credits</h2>
-      <p className="pr-lede">One credit is one uploaded song on the Free plan. Credits never expire.</p>
+      <p className="pr-lede">Once your monthly songs are used up, one credit covers one uploaded song on the Free plan. Credits never expire.</p>
       {checkoutOn ? (
       <CreditPackCheckout returnTo="/pricing">
       <div className="pr-packs">
@@ -279,6 +281,8 @@ export default async function PricingPage() {
         ))}
       </div>
       )}
+      </>
+      ) : null}
     </main>
   );
 }

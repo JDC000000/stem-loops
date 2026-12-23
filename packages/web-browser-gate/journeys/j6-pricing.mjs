@@ -5,14 +5,24 @@
 // B-8w "P" (Jon, 2026-11-25): checkout is hidden during the beta unless the web server has
 // BILLING_CHECKOUT_ENABLED=true (apps/web/src/lib/billing/checkout-switch.ts; unset = OFF).
 // The stack does not set it, so CI checks the OFF posture: prices shown, the beta copy on
-// every paid plan and pack, no purchase button or link, and the checkout API refusing with
+// every paid plan, no purchase button or link, and the checkout API refusing with
 // 403 CHECKOUT_DISABLED. Export BILLING_CHECKOUT_ENABLED=true for BOTH the stack and this
-// runner to check the enabled path instead (the original checks, unchanged).
+// runner to check the enabled path instead.
+//
+// Jon 12-23: the credit packs are off the page unless the web server has PRICING_CREDIT_PACKS=on
+// (lib/pricing-copy.ts creditPacksShown; the stack does not set it). Give this runner the same
+// value to check the page with the packs.
 import { Journey, mintUser, newContext } from './lib.mjs';
 
 export const id = 'j6-pricing';
 
 const BETA_COPY = 'Coming soon — check back later'; // #835: CHECKOUT_DISABLED_LABEL
+const PACKS = process.env.PRICING_CREDIT_PACKS === 'on' ? 3 : 0;
+/** Every card on the page that is a credit pack: none, or all three with the switch on. */
+async function checkPacks(j, who, pg) {
+  const packs = await pg.locator('section[aria-label*=" credits for "]').count();
+  j.check(`${who}: ${PACKS ? 'the 3 credit packs' : 'no credit pack'} on the page`, packs === PACKS, `count=${packs}`);
+}
 const PURCHASE = /^(Get Pro|Get Studio|Get Free|Buy credits)$/i;
 
 export default async function run() {
@@ -36,8 +46,9 @@ async function runDisabled() {
       j.check(`${who}: no "unlimited" claim on the page`, !/unlimited/i.test(t), '');
       j.check(`${who}: plan prices visible`, t.includes('$4.99 CAD') && t.includes('$12 CAD'), '');
       const beta = await pg.getByText(BETA_COPY, { exact: true }).count();
-      // Pro + Studio + at least one credit pack.
-      j.check(`${who}: "${BETA_COPY}" on every paid plan and pack`, beta >= 3, `count=${beta}`);
+      // Pro + Studio, and the packs when they are shown.
+      j.check(`${who}: "${BETA_COPY}" on every paid plan and pack`, beta === 2 + PACKS, `count=${beta}`);
+      await checkPacks(j, who, pg);
       const buttons = await pg.getByRole('button', { name: PURCHASE }).count();
       const links = await pg.getByRole('link', { name: PURCHASE }).count();
       j.check(`${who}: no purchase button or link (Get Pro / Get Studio / Buy credits)`, buttons === 0 && links === 0, `buttons=${buttons} links=${links}`);
@@ -64,7 +75,7 @@ async function runDisabled() {
   return j.result(log);
 }
 
-/** Checkout ON (BILLING_CHECKOUT_ENABLED=true): the original journey, unchanged. */
+/** Checkout ON (BILLING_CHECKOUT_ENABLED=true): the purchase buttons and what they do. */
 async function runEnabled() {
   const j = new Journey(id, 'Pricing: Get Pro / Get Studio / Buy Credits');
   const anon = await newContext();
@@ -100,8 +111,11 @@ async function runEnabled() {
       if (!url.includes('/pricing')) await s.goto('/pricing');
     }
     // credit pack
+    await checkPacks(j, 'signed in', s);
     const buy = s.getByRole('button', { name: 'Buy Credits' }).first();
-    if (await buy.count()) {
+    if (!PACKS) {
+      j.check('signed in: no "Buy Credits" button while the packs are hidden', (await buy.count()) === 0, '');
+    } else if (await buy.count()) {
       await buy.click();
       await s.waitForTimeout(1500);
       const grp = s.locator('[aria-label="Verify you are human to continue to checkout"]');

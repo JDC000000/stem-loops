@@ -19,10 +19,11 @@
 //     of view;
 //   * at all four sizes: the page itself does not scroll (the S1 rule), and
 //     every chip is >= 44px tall;
-//   * as shipped, the "Name this part" control is on screen, at least 44x44, and clear of
-//     every visible chip, the cue and the pills. The no-pills bands are about the chips alone
-//     and measure a screen no phone shows (the pills are always there), so they take the
-//     control out together with the pills.
+//   * the "Name this part" control, which takes a column beside the chips, is on screen, at
+//     least 44x44, and clear of every visible chip, the cue and the pills, with and without the
+//     pills. One case no longer fits beside it: 12 sections at 360x800 without the pills (a
+//     screen no phone shows, the pills are always there). There the rule is the short phones'
+//     one, the cue counts what is hidden, and "every chip visible" is measured without the control.
 //
 // HOW IT IS KEPT HONEST. It FAILS (does not skip) when Chromium or the page is
 // missing, asserts it measured the number of chips it rendered, and prints the
@@ -50,6 +51,8 @@ const STEMS = ['drums', 'bass', 'guitar', 'keys', 'vocals', 'other'];
 const FULL = [[390, 844], [360, 800]];
 const SHORT = [[375, 667], [320, 568]];
 const MIN_CHIP_PX = 44;
+/** The full-size, no-pills case whose chips do not all fit beside the "Name this part" control. */
+const TIGHT = '12 sections @ 360x800';
 
 /** n contiguous sections over the track (the shape deriveSections returns). */
 const even = (n, dur = DURATION) =>
@@ -121,7 +124,7 @@ async function bundle() {
   return { js: js.text, css: css?.text ?? '' };
 }
 
-async function measure(browser, built, [width, height], c, { pills = true } = {}) {
+async function measure(browser, built, [width, height], c, { pills = true, control = true } = {}) {
   const ctx = await browser.newContext({ viewport: { width, height }, isMobile: true, hasTouch: true });
   if (c.stored) {
     await ctx.addInitScript(([k, v]) => {
@@ -157,7 +160,7 @@ async function measure(browser, built, [width, height], c, { pills = true } = {}
     await page.goto('http://gate.test/');
     await page.waitForSelector('[data-testid="section-strip"] button', { timeout: 30000 });
     await page.waitForSelector('[data-testid="phone-chords"]', { timeout: 30000 });
-    if (!pills) await page.evaluate(() => { for (const id of ['part-pills', 'name-part']) document.querySelector(`[data-testid="${id}"]`)?.remove(); });
+    await page.evaluate((ids) => { for (const id of ids) document.querySelector(`[data-testid="${id}"]`)?.remove(); }, [...(pills ? [] : ['part-pills']), ...(control ? [] : ['name-part'])]);
     await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
     await page.evaluate(() => new Promise((r) => setTimeout(r, 50)));
     const m = await page.evaluate(() => {
@@ -219,6 +222,12 @@ async function measure(browser, built, [width, height], c, { pills = true } = {}
   }
 }
 
+/** What is wrong with the "Name this part" control, or null. */
+const controlProblem = ({ nameButton: b }) => {
+  if (!b) return 'no "Name this part" control';
+  return !b.onScreen || !b.clear || b.w < MIN_CHIP_PX || b.h < MIN_CHIP_PX ? `the "Name this part" control is off screen, too small or over something: ${JSON.stringify(b)}` : null;
+};
+
 let browser;
 let built;
 test('setup: bundle PlayerView and launch Chromium', async () => {
@@ -232,9 +241,15 @@ for (const vp of [...FULL, ...SHORT]) {
     assert.ok(browser && built, 'setup test did not run or failed');
     const f = [];
     const log = [];
-    for (const c of CASES) {
-      const m = await measure(browser, built, vp, c, { pills: false });
-      const ctx = `${c.name} @ ${vp[0]}x${vp[1]} (no pills)`;
+    const runs = CASES.flatMap((c) => {
+      const tight = `${c.name} @ ${vp[0]}x${vp[1]}` === TIGHT;
+      return tight ? [{ c, control: true, all: false }, { c, control: false, all: true }] : [{ c, control: true, all: full }];
+    });
+    for (const { c, control, all } of runs) {
+      const m = await measure(browser, built, vp, c, { pills: false, control });
+      const ctx = `${c.name} @ ${vp[0]}x${vp[1]} (no pills${control ? '' : ', no control'})`;
+      const problem = control ? controlProblem(m) : m.nameButton && 'the control is still there';
+      if (problem) f.push(`${ctx}: ${problem}`);
       const hidden = m.chips.filter((x) => !x.visible);
       log.push(`${ctx}: ${m.chips.length} chips, ${hidden.length} hidden, rows ${m.rows}, list ${m.listScroll.join('/')}, cue ${JSON.stringify(m.cue)}, page scroll ${m.pageScroll}`);
       if (m.pills) f.push(`${ctx}: the pills row is still there`);
@@ -242,7 +257,7 @@ for (const vp of [...FULL, ...SHORT]) {
       if (m.chips.length !== m.count || m.count < 5) f.push(`${ctx}: measured ${m.chips.length} chips for ${m.count} sections`);
       if (m.pageScroll > 0 || m.playerScroll > 0) f.push(`${ctx}: the screen scrolls (page ${m.pageScroll}px, player ${m.playerScroll}px)`);
       for (const x of m.chips) if (x.h + 0.02 < MIN_CHIP_PX) f.push(`${ctx}: chip "${x.text}" is ${x.h.toFixed(1)}px tall`);
-      if (full) {
+      if (all) {
         if (hidden.length) f.push(`${ctx}: ${hidden.length} chip(s) off-screen: ${hidden.map((x) => x.text).join(', ')}`);
         if (m.listScroll[0] > m.listScroll[1]) f.push(`${ctx}: the strip needs to scroll (${m.listScroll.join(' > ')})`);
         if (m.cue) f.push(`${ctx}: the cue "${m.cue}" shows although every chip fits`);
@@ -277,8 +292,7 @@ for (const vp of [...FULL, ...SHORT]) {
         if (!m.cue || !want.test(m.cue) || !m.cueVisible) f.push(`${ctx}: ${hidden.length} chip(s) hidden but the cue is ${JSON.stringify(m.cue)}${m.cueVisible ? '' : ' (not visible)'}`);
       } else if (m.cue) f.push(`${ctx}: the cue "${m.cue}" shows although every chip fits`);
       if (m.cueCoversPills) f.push(`${ctx}: the cue covers the pills row`);
-      if (!m.nameButton) f.push(`${ctx}: no "Name this part" control`);
-      else if (!m.nameButton.onScreen || !m.nameButton.clear || m.nameButton.w < MIN_CHIP_PX || m.nameButton.h < MIN_CHIP_PX) f.push(`${ctx}: the "Name this part" control is off screen, too small or over something: ${JSON.stringify(m.nameButton)}`);
+      if (controlProblem(m)) f.push(`${ctx}: ${controlProblem(m)}`);
       if (!m.firstHint) f.push(`${ctx}: no first-run hint (a first visit must show it)`);
       else {
         if (!m.firstHint.aboveChips || !m.firstHint.abovePills) f.push(`${ctx}: the first-run hint is not above the chips and clear of the pills`);

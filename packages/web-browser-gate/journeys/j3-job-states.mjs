@@ -5,7 +5,7 @@
 //   spend brake engaged (job stays queued; what does the user see) then released ·
 //   failed (Replicate mock answers `failed`) · degraded player (a done job, one stem fails to
 //   load in the browser) · partial stem set (#490: 5 of 6 stems ends FAILED UPLOAD_FAILED and
-//   the credit comes back once) · Klangio at-cap tombstone (KLANGIO_MONTHLY_CAP=1).
+//   the monthly song, or with the month used up the credit, comes back once) · Klangio at-cap tombstone (KLANGIO_MONTHLY_CAP=1).
 // Needs JOURNEY_STACK_CMD (worker / stopworker / ctl) and JOURNEY_DB_URL.
 import { Journey, mintUser, newContext, sleep, sql, stack, uploadViaLanding } from './lib.mjs';
 
@@ -160,38 +160,65 @@ export default async function run() {
       `corrupt=${corrupted} ready=${hReady} live faders=${hChans} degraded notice=${hNotice} stem GETs=${healGets.join(',') || 'none'} cached bass head=${healedHead}`,
     );
 
-    // ── partial: provider returns 5 of 6 stems → FAILED, credit back once ───
+    // ── partial: provider returns 5 of 6 stems → FAILED, what it spent comes back once ───
     // #490: fewer than six playable stems fails the job UPLOAD_FAILED (failure_reason
-    // partial_stem_set, a Sentry tag only) and returns the credit (job_failure.REFUND_SQL).
-    // A quota-funded upload spends no credit and gets nothing back, so the user is given one
-    // credit first: this upload is then credit-funded (api/jobs: chargeCredit). The web reads
-    // credits through a 30 s entitlement cache (lib/billing/entitlements.ts CACHE_TTL_MS), so
-    // wait it out, or the upload is charged from a stale 0-credit snapshot.
+    // partial_stem_set, a Sentry tag only) and gives back what the upload spent. A Free upload
+    // spends a monthly song first and a held credit only once the month is used up (JON
+    // 30B-UPLOADS), so both are driven, by one user who holds one credit throughout. The web
+    // reads credits through a 30 s entitlement cache (lib/billing/entitlements.ts CACHE_TTL_MS);
+    // wait it out, so the server knows of the credit while the first upload must not touch it.
+    const entitlement = (col) => sql(`SELECT ${col} FROM entitlements WHERE user_id='${user.user_id}'`);
     sql(`INSERT INTO credit_adjustments (user_id, credits_delta, reason, provider, provider_event_id) VALUES ('${user.user_id}', 1, 'manual_grant', 'beta', 'w4-j3-partial-${user.user_id}')`);
     await sleep(31_000);
     stack('ctl', JSON.stringify({ output: 'five' }));
-    const pid = await uploadViaLanding(page, j);
-    const pFailed = await page.locator('.jp-failed').waitFor({ timeout: 180_000 }).then(() => true, () => false);
-    const pRow = sql(`SELECT status || '|' || coalesce(error_code,'') FROM jobs WHERE id='${pid}'`);
     // The job page shows the worker's stored sentence for UPLOAD_FAILED (lib/error-copy.ts
     // failedJobMessage: only SEPARATION_FAILED is overridden by ERROR_COPY). Worker copy:
-    // apps/worker/src/worker/errors.py UploadFailedError.user_message. A credit-funded upload
-    // gets no "didn't count" sentence (that is the link-job allowance, QA-64).
+    // apps/worker/src/worker/errors.py UploadFailedError.user_message, plus job_failure.py
+    // ALLOWANCE_RETURNED_SENTENCE only when a monthly song came back.
     const PARTIAL_COPY = "We separated your stems but couldn't save them. Add the song again to retry.";
-    const pMsg = (await page.locator('.jp-failed p').first().innerText().catch(() => '')).replace(/\s+/g, ' ').trim();
-    const tp = await panelText(page);
-    const uploadAgain = await page.locator('[data-testid="job-upload-again"]').count();
-    const pPlayer = await page.locator('[data-testid="player"]').count();
-    j.check('partial (5 stems): job ends failed UPLOAD_FAILED, not done', pRow === 'failed|UPLOAD_FAILED', `db=${pRow}`);
-    j.check('partial (5 stems): failed panel with the "couldn\'t save them" copy and Upload again, no player', pFailed && /Something went wrong/.test(tp) && pMsg === PARTIAL_COPY && uploadAgain === 1 && pPlayer === 0, `msg="${pMsg}" uploadAgain=${uploadAgain} player=${pPlayer}`);
-    const spent = sql(`SELECT count(*) FROM credit_consumption WHERE job_id='${pid}'`);
-    const refunds = sql(`SELECT count(*) FROM credit_adjustments WHERE provider='worker_job_failed' AND provider_event_id='${pid}'`);
-    j.check('partial (5 stems): the credit it spent comes back exactly once', spent === '1' && refunds === '1', `credit_consumption=${spent} refunds=${refunds}`);
-    await j.shot(page, 'partial-five-stems-failed');
+    const SONG_BACK = "This didn't count toward your monthly songs.";
+    // The app takes 3 uploads per account per minute (lib/billing/rate-limit.ts). These steps are
+    // quicker than that on a fast runner, so wait for room instead of running into the refusal.
+    const burstRoom = async () => {
+      const recent = () => Number(sql(`SELECT count(*) FROM usage_events WHERE user_id='${user.user_id}' AND kind='job_start_attempt' AND created_at >= now() - interval '61 seconds'`));
+      for (let i = 0; i < 65 && recent() >= 3; i += 1) await sleep(1_000);
+    };
+    const partial = async (paidBy, copy) => {
+      await burstRoom();
+      const pid = await uploadViaLanding(page, j);
+      const pFailed = await page.locator('.jp-failed').waitFor({ timeout: 180_000 }).then(() => true, () => false);
+      const pRow = sql(`SELECT status || '|' || coalesce(error_code,'') FROM jobs WHERE id='${pid}'`);
+      const pMsg = (await page.locator('.jp-failed p').first().innerText().catch(() => '')).replace(/\s+/g, ' ').trim();
+      const tp = await panelText(page);
+      const uploadAgain = await page.locator('[data-testid="job-upload-again"]').count();
+      const pPlayer = await page.locator('[data-testid="player"]').count();
+      j.check(`partial (5 stems), ${paidBy}: job ends failed UPLOAD_FAILED, not done`, pRow === 'failed|UPLOAD_FAILED', `db=${pRow}`);
+      j.check(`partial (5 stems), ${paidBy}: failed panel with the "couldn't save them" copy and Upload again, no player`, pFailed && /Something went wrong/.test(tp) && pMsg === copy && uploadAgain === 1 && pPlayer === 0, `msg="${pMsg}" uploadAgain=${uploadAgain} player=${pPlayer}`);
+      await j.shot(page, `partial-five-stems-failed-${paidBy.replace(/ /g, '-')}`);
+      return {
+        used: entitlement('jobs_used'),
+        spent: sql(`SELECT count(*) FROM credit_consumption WHERE job_id='${pid}'`),
+        refunds: sql(`SELECT count(*) FROM credit_adjustments WHERE provider='worker_job_failed' AND provider_event_id='${pid}'`),
+        // "songs spent|songs given back" for this job
+        songs: sql(`SELECT count(allowance_period_start) || '|' || count(*) FILTER (WHERE allowance_restored) FROM job_allowance_debits WHERE job_id='${pid}'`),
+        credits: sql(`SELECT credits_remaining FROM v_credit_balance WHERE user_id='${user.user_id}'`),
+      };
+    };
+    const usedBefore = entitlement('jobs_used');
+    const bySong = await partial('paid by a monthly song', `${PARTIAL_COPY} ${SONG_BACK}`);
+    j.check('partial (5 stems), songs left: it spent a monthly song, not the held credit, and the song comes back exactly once', bySong.songs === '1|1' && bySong.used === usedBefore && bySong.spent === '0' && bySong.refunds === '0' && bySong.credits === '1', `before=${usedBefore} ${JSON.stringify(bySong)}`);
+
+    // the month used up: the same upload now spends the credit
+    const quota = sql(`SELECT p.monthly_job_quota FROM plans p JOIN entitlements e ON e.plan_code = p.code WHERE e.user_id='${user.user_id}'`);
+    sql(`UPDATE entitlements SET jobs_used = ${quota} WHERE user_id='${user.user_id}'`);
+    const byCredit = await partial('paid by a credit', PARTIAL_COPY);
+    j.check('partial (5 stems), month used up: the credit it spent comes back exactly once, and no song is counted', byCredit.spent === '1' && byCredit.refunds === '1' && byCredit.credits === '1' && byCredit.songs === '0|0' && byCredit.used === quota, `quota=${quota} ${JSON.stringify(byCredit)}`);
+    sql(`UPDATE entitlements SET jobs_used = ${usedBefore} WHERE user_id='${user.user_id}'`);
     stack('ctl', JSON.stringify({ output: 'fixed' }));
 
     // ── Klangio at cap: tombstone copy ──────────────────────────────────────
     stack('worker', 'KLANGIO_MONTHLY_CAP=1');
+    await burstRoom();
     const cid = await uploadViaLanding(page, j);
     const done = await page.locator('[data-testid="player"]').waitFor({ timeout: 180_000 }).then(() => true, () => false);
     // the message starts as "Loading chords…"; wait for the settled state

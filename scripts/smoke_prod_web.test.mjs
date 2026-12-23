@@ -49,11 +49,10 @@ const PRICING_BODY =
   '<h1 class="pr-h1">Pricing</h1>' +
   card('Free', '<a href="/">Start free</a>') +
   card('Pro', `<p>$4.99 CAD</p>${hidden}`) +
-  card('Studio', `<p>$12 CAD</p>${hidden}`) +
-  card('20 credits for $5 CAD', hidden) +
-  card('60 credits for $12 CAD', hidden) +
-  card('180 credits for $30 CAD', hidden);
+  card('Studio', `<p>$12 CAD</p>${hidden}`);
+const packCards = (inner) => card('20 credits for $5 CAD', inner) + card('60 credits for $12 CAD', inner) + card('180 credits for $30 CAD', inner);
 const PRICING_OK = html('Pricing · stem-loops', PRICING_BODY);
+const PRICING_OK_PACKS = html('Pricing · stem-loops', PRICING_BODY + packCards(hidden)); // PRICING_CREDIT_PACKS=on
 const json = (o, status = 200) => [status, { 'content-type': 'application/json' }, JSON.stringify(o)];
 const demoJob = (d, extra = {}) => ({ id: d.id, status: 'done', is_demo: true, loops: [{ id: 1, stem: 'bass', signed_url: null }], ...extra });
 
@@ -108,7 +107,7 @@ async function withStub(overrides, fn) {
 
 const quiet = () => {};
 const run = (base, opts = {}) =>
-  runSmoke({ base, expectSha: '', expectDpl: DPL, checkout: 'off', timeoutMs: 2000, deadlineMs: 20_000, retryDelayMs: 10, log: quiet, ...opts });
+  runSmoke({ base, expectSha: '', expectDpl: DPL, checkout: 'off', timeoutMs: 2000, deadlineMs: 20_000, retryDelayMs: 10, creditPacks: 'off', log: quiet, ...opts });
 const byName = (results, prefix) => results.find((r) => r.name.startsWith(prefix));
 const failsOnly = (results) => results.filter((r) => r.status === 'FAIL').map((r) => r.name);
 // 8 page/posture checks (home, headers, pricing, checkout, login, help, terms, privacy), demo list,
@@ -170,25 +169,25 @@ test('markers pinned to apps/web: CHECKOUT_DISABLED_LABEL and the /terms checkou
   const copy = readFileSync(join(WEB, 'lib', 'pricing-copy.ts'), 'utf8').replaceAll('\\u2019', '’');
   const fn = copy.slice(copy.indexOf('export function termsPaidSentences'));
   const offs = fn.slice(0, fn.indexOf('\n}\n')).match(/aren’t on sale[^.]*/g) || [];
-  assert.equal(offs.length, 2, 'expected the two checkout-off branches (enforced / not)');
+  assert.equal(offs.length, 1, 'expected the one checkout-off branch');
   for (const o of offs) assert.equal(o, TERMS_OFF);
   for (const t of CHECKOUT.termsSentences) assert.ok(t.startsWith(CHECKOUT.termsCheckoutOff), t);
 });
 
 // ------------------------------------------- SMOKE_CHECKOUT=on (launch: checkout live)
 const LIVE_LINK = (text) => `<a ${CHECKOUT.liveHref} class="pr-cta pr-cta-quiet">${text}</a>`;
-const PRICING_LIVE = html('Pricing · stem-loops',
+const LIVE_BODY =
   '<h1 class="pr-h1">Pricing</h1>' +
   card('Free', '<a href="/">Start free</a>') +
   card('Pro', `<p>$4.99 CAD</p><a ${CHECKOUT.liveHref} class="pr-cta jp-primary">Get <!-- -->Pro</a>`) +
-  card('Studio', `<p>$12 CAD</p>${LIVE_LINK('Get <!-- -->Studio')}`) +
-  card('20 credits for $5 CAD', LIVE_LINK('Buy credits')) +
-  card('60 credits for $12 CAD', LIVE_LINK('Buy credits')) +
-  card('180 credits for $30 CAD', LIVE_LINK('Buy credits')));
+  card('Studio', `<p>$12 CAD</p>${LIVE_LINK('Get <!-- -->Studio')}`);
+const PRICING_LIVE_PLANS = html('Pricing · stem-loops', LIVE_BODY); // the packs hidden, the default
+const PRICING_LIVE = html('Pricing · stem-loops', LIVE_BODY + packCards(LIVE_LINK('Buy credits')));
 const TERMS_LIVE_SENTENCE = 'Paid plans (Pro or Studio) cover more songs, from links and uploads alike. Prices are on the same page, in Canadian dollars, and include tax.';
 const TERMS_LIVE = html('Terms · stem-loops', `<h1>Terms</h1><p>${TERMS_LIVE_SENTENCE}</p>`);
 const liveRoutes = (extra = {}) => ({ '/pricing': [200, {}, PRICING_LIVE], '/terms': [200, {}, TERMS_LIVE], ...extra });
-const runLive = (base, opts = {}) => run(base, { checkout: 'on', ...opts });
+// Most live cases run with the packs shown: the page then has every card this smoke can require.
+const runLive = (base, opts = {}) => run(base, { checkout: 'on', creditPacks: 'on', ...opts });
 
 test('on: live site PASSes every check, "checkout live" replaces "checkout hidden", GET only', async () => {
   await withStub(liveRoutes(), async (base, seen) => {
@@ -204,6 +203,57 @@ test('on: live site PASSes every check, "checkout live" replaces "checkout hidde
     // never starts a checkout: GETs only, nothing to the checkout API
     assert.ok(seen.every((r) => r.method === 'GET' && !r.url.startsWith('/api/billing/checkout')));
   });
+});
+
+// Jon 12-23: the packs are off the page by default. Each setting refuses the other's page.
+for (const [checkout, check, plans, packs, n] of [
+  ['on', 'checkout live', PRICING_LIVE_PLANS, PRICING_LIVE, 2],
+  ['off', 'checkout hidden', PRICING_OK, PRICING_OK_PACKS, 2],
+]) {
+  const site = (page) => (checkout === 'on' ? liveRoutes({ '/pricing': [200, {}, page] }) : { '/pricing': [200, {}, page] });
+  test(`credit packs, checkout ${checkout}: hidden is the default and PASSes; a pack card then FAILs, one is enough`, async () => {
+    await withStub(site(plans), async (base) => {
+      const { results, code } = await run(base, { checkout, creditPacks: undefined });
+      assert.equal(code, 0, JSON.stringify(results.filter((r) => r.status !== 'PASS')));
+      assert.match(byName(results, check).detail, new RegExp(`all ${n} paid/pack card`));
+    });
+    const one = plans.replace('</body>', `${packs.match(/<section[^>]*aria-label="60 credits[\s\S]*?<\/section>/)[0]}</body>`);
+    for (const page of [packs, one]) {
+      assert.notEqual(page, plans);
+      await withStub(site(page), async (base) => {
+        const { results, code } = await run(base, { checkout, creditPacks: 'off' });
+        assert.equal(code, 1);
+        assert.match(byName(results, check).detail, /should be hidden: .*"60 credits for \$12 CAD"/);
+      });
+    }
+  });
+  test(`credit packs, checkout ${checkout}: SMOKE_CREDIT_PACKS=on needs all three`, async () => {
+    await withStub(site(packs), async (base) => {
+      const { results, code } = await run(base, { checkout, creditPacks: 'on' });
+      assert.equal(code, 0, JSON.stringify(results.filter((r) => r.status !== 'PASS')));
+      assert.match(byName(results, check).detail, /all 5 paid\/pack card/);
+    });
+    await withStub(site(plans), async (base) => {
+      const { results, code } = await run(base, { checkout, creditPacks: 'on' });
+      assert.equal(code, 1);
+      assert.match(byName(results, check).detail, /missing: "20 credits for …", "60 credits for …", "180 credits for …"$/);
+    });
+  });
+}
+
+test('SMOKE_CREDIT_PACKS other than on or off is a config error before any GET, and is not echoed', async () => {
+  await withStub({}, async (base, seen) => {
+    const lines = [];
+    const { code } = await run(base, { creditPacks: 'yes-please', log: (l) => lines.push(l) });
+    assert.equal(code, 2);
+    assert.equal(seen.length, 0);
+    assert.ok(!lines.join('\n').includes('yes-please'));
+  });
+});
+
+test('SMOKE_CREDIT_PACKS=off is the product default: apps/web shows the packs only for PRICING_CREDIT_PACKS=on', () => {
+  const copy = readFileSync(join(WEB, 'lib', 'pricing-copy.ts'), 'utf8');
+  assert.match(copy, /export function creditPacksShown\([^)]*\)[^{]*\{\s*return env\.PRICING_CREDIT_PACKS === 'on';\s*\}/);
 });
 
 const PRO_LIVE = `<a ${CHECKOUT.liveHref} class="pr-cta jp-primary">Get <!-- -->Pro</a>`;
@@ -224,7 +274,7 @@ const liveFail = [
   ['card links to sign-in but not back to /pricing (not the purchase CTA)',
     { '/pricing': [200, {}, PRICING_LIVE.replace(LIVE_LINK('Get <!-- -->Studio'), '<a href="/login?return_to=/account" class="pr-cta">Get Studio</a>')] }, 'checkout live', /"Studio"/],
   ['no paid cards at all', { '/pricing': [200, {}, html('Pricing · stem-loops', `<h1 class="pr-h1">Pricing</h1>${card('Free', 'Start free')}`)] }, 'checkout live', /no paid plan or credit-pack card/],
-  ['today\'s hidden /pricing (flag not flipped)', { '/pricing': [200, {}, PRICING_OK] }, 'checkout live', /"Pro", "Studio", "20 credits/],
+  ['today\'s hidden /pricing (flag not flipped)', { '/pricing': [200, {}, PRICING_OK_PACKS] }, 'checkout live', /"Pro", "Studio", "20 credits/],
   ['/terms still says "aren\'t on sale" (static page not redeployed)',
     { '/terms': [200, {}, html('Terms · stem-loops', `<h1>Terms</h1><p>but they ${TERMS_OFF}. Prices are on the same page, in Canadian dollars, and include tax.</p>`)] },
     'terms /terms', /must not: "aren’t on sale"/],
@@ -374,7 +424,7 @@ test('subprocess: SMOKE_CHECKOUT unset -> exit 2, no GET; set to on -> live site
       assert.match(r.out, /FAIL {2}config: SMOKE_CHECKOUT is required/);
     }
     assert.equal(seen.length, 0);
-    const ok = await runScript(SCRIPT, { SMOKE_BASE_URL: base, SMOKE_TIMEOUT_MS: '2000', EXPECT_DPL: DPL, SMOKE_CHECKOUT: 'on' });
+    const ok = await runScript(SCRIPT, { SMOKE_BASE_URL: base, SMOKE_TIMEOUT_MS: '2000', EXPECT_DPL: DPL, SMOKE_CHECKOUT: 'on', SMOKE_CREDIT_PACKS: 'on' });
     assert.equal(ok.code, 0, ok.out);
     assert.match(ok.out, /PASS {2}checkout live \(\/pricing\)/);
   });
@@ -388,13 +438,12 @@ test('on markers pinned to apps/web: signed-out purchase link on plan + pack car
   const copy = readFileSync(join(WEB, 'lib', 'pricing-copy.ts'), 'utf8');
   const fn = copy.slice(copy.indexOf('export function termsPaidSentences'));
   const body = fn.slice(0, fn.indexOf('\n}\n'));
-  assert.match(body, new RegExp(`const prices = '[^']*${CHECKOUT.termsLaunch}\\.';`));
+  // One sentence about prices, said on every branch.
+  assert.equal(body.split('return ').length, 2);
+  assert.match(body, new RegExp('return `\\$\\{more\\} [^`]*' + CHECKOUT.termsLaunch + '\\.'));
   const onBranches = body.split('\n').filter((l) => /^\s*\?\s*[`']/.test(l)); // `checkoutEnabled === true ? <on> : <off>`
-  assert.equal(onBranches.length, 2, 'enforced and not');
-  for (const l of onBranches) {
-    assert.ok(l.includes('${prices}'), l);
-    assert.ok(!l.includes('aren'), l);
-  }
+  assert.equal(onBranches.length, 1);
+  for (const l of onBranches) assert.ok(!l.includes('aren'), l);
 });
 
 // ------------------------------------------------------------ read-only pins (M-11)

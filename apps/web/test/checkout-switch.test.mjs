@@ -17,6 +17,9 @@ import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 import { wirePureLibs } from './helpers/pure-libs.mjs';
 import { renderPricingPage, pricingPageTree, limeFills } from './helpers/render-pricing-page.mjs';
+// Jon 12-23: the credit packs are hidden on /pricing unless PRICING_CREDIT_PACKS=on. These tests
+// cover the pack section itself, so they render it on (the default is in pricing-credit-packs).
+process.env.PRICING_CREDIT_PACKS = 'on';
 
 const WEB = join(dirname(fileURLToPath(import.meta.url)), '..');
 const read = (p) => readFileSync(join(WEB, p), 'utf8');

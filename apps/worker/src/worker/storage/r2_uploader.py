@@ -11,6 +11,7 @@ from functools import lru_cache
 
 import boto3
 from botocore.config import Config
+from botocore.exceptions import ClientError
 
 from ..logger import log_structured
 
@@ -212,6 +213,43 @@ def job_object_prefixes(job_id: str) -> tuple[str, ...]:
     age-based, best-effort and capped at MAX_ORPHANS_PER_SWEEP — happened to reach it.
     """
     return (f"{job_id}/", f"{CHORDS_TOP_PREFIX}{job_id}/")
+
+
+# Bandmate chord snapshots (JON 30B-KEEPCHORDS, 2026-12-23; docs: cleanup.py, "SET CHORDS").
+# `set-chords/<item_id>.json`, one per copied set-list item whose owner's song expired. NOT a
+# job prefix: it is never under `job_object_prefixes`, so no per-job delete touches it, and
+# the orphan sweep skips it by name. It sorts AFTER every job key ("s" > "jobs/" and > every
+# hex digit), which is what lets the clean-up pass list it with StartAfter alone.
+# Mirrored in apps/web (30B's read path): the key shape is the v1 contract.
+SET_CHORDS_PREFIX = "set-chords/"
+
+
+def set_chords_r2_key(item_id: str) -> str:
+    """Key of the chord snapshot of the set-list item `item_id` (lowercase uuid)."""
+    return f"{SET_CHORDS_PREFIX}{item_id.lower()}.json"
+
+
+def get_object_bytes(r2_key: str) -> bytes | None:
+    """The object's body, or None when it does not exist (NoSuchKey / 404). Other errors raise."""
+    try:
+        resp = _r2().get_object(Bucket=os.environ["R2_BUCKET_NAME"], Key=r2_key)
+    except ClientError as e:
+        code = str(e.response.get("Error", {}).get("Code", ""))
+        if code in ("NoSuchKey", "404", "NotFound"):
+            return None
+        raise
+    return resp["Body"].read()
+
+
+def put_json_object(r2_key: str, body: bytes) -> None:
+    """Write `body` as application/json in ONE PutObject (overwrites; a retry is safe)."""
+    _r2().put_object(
+        Bucket=os.environ["R2_BUCKET_NAME"],
+        Key=r2_key,
+        Body=body,
+        ContentType="application/json",
+        CacheControl="private, max-age=0",
+    )
 
 
 def upload_play_chords(job_id: str, body: bytes) -> str:

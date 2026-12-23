@@ -256,9 +256,9 @@ test('home form (26B, fable note 1): every aria-describedby id it renders exists
   assert.deepEqual(refs.filter((r) => !ids.has(r)), [], 'aria-describedby points at an id that is not rendered');
 });
 
-test('home FAQ: the link allowance is disclosed, true to the code (every signed-in link job is metered)', () => {
+test('home FAQ: the monthly allowance is disclosed for links and files, true to the code (every signed-in link job is metered)', () => {
   const yt = HOME.html.match(/<details id="faq-youtube">([\s\S]*?)<\/details>/)?.[1] ?? '';
-  assert.match(yt.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' '), /A song you add from a link uses 1 of your monthly songs\./);
+  assert.match(yt.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' '), /The songs you add, from a link or a file, count toward your monthly songs\./);
   assert.doesNotMatch(yt, /just like an upload/, 'not true for a signed-out upload (anonymous caps)');
   // The code it describes: every signed-in link path bumps the monthly count. Since Phase B B0
   // the route hands every signed-in link to lib/jobs/create-link-job.ts, so the assertions

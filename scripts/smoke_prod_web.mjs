@@ -27,6 +27,10 @@
 // no "aren't on sale"). Both modes are GET-only: "on" never POSTs /api/billing/checkout, so it can
 // never start a checkout session.
 //
+// CREDIT PACKS: hidden on /pricing since 2026-12-23 unless the web server has
+// PRICING_CREDIT_PACKS=on. SMOKE_CREDIT_PACKS=on|off (unset = off, the product default) says which
+// one to expect, in both checkout modes: off = no pack card, on = exactly the 20, 60 and 180 cards.
+//
 // READ-ONLY BY CONSTRUCTION: every request is a GET with no credential, no cookie and no body.
 // No sign-in, no POST, no job creation, no spend. The one helper that talks to the network
 // (get()) has no method parameter.
@@ -34,7 +38,8 @@
 // Dependencies: none (global fetch). Node >= 18.
 // Exit codes: 0 all PASS/SKIP (and at least one check ran), 1 any FAIL or zero checks ran,
 // 2 bad configuration (SMOKE_BASE_URL, SMOKE_TIMEOUT_MS or SMOKE_DEADLINE_MS unusable, EXPECT_DPL
-//   unset, empty or not a dpl_ id, or SMOKE_CHECKOUT not exactly 'on' or 'off').
+//   unset, empty or not a dpl_ id, SMOKE_CHECKOUT not exactly 'on' or 'off', or SMOKE_CREDIT_PACKS
+//   set to anything else).
 //
 // Bounds: per-request timeout 15 s (SMOKE_TIMEOUT_MS), overall deadline 100 s
 // (SMOKE_DEADLINE_MS): no request is given longer than what is left of the deadline, and a check
@@ -133,6 +138,7 @@ export const CHECKOUT = Object.freeze({
   // (:248; credits 20/60/180 in migration 020 and CREDIT_PACKS_FALLBACK :61-63). Packs are matched
   // on the credit count only, so a DB price change does not break the smoke.
   livePlans: Object.freeze(['Pro', 'Studio']),
+  // They are required, in either checkout mode, only with SMOKE_CREDIT_PACKS=on.
   livePackCredits: Object.freeze([20, 60, 180]),
   // /terms launch copy (D3, #837): lib/pricing-copy.ts termsPaidSentences() ends every branch with
   // "...in Canadian dollars, and include tax."; pre-#837 /terms has no tax wording. With
@@ -204,6 +210,7 @@ export async function runSmoke({
   only = null,
   // 'on' | 'off', required, no default (see the header).
   checkout = process.env.SMOKE_CHECKOUT,
+  creditPacks = process.env.SMOKE_CREDIT_PACKS || 'off',
 } = {}) {
   const results = [];
   const configError = (why) => {
@@ -223,6 +230,8 @@ export async function runSmoke({
   // The value is not echoed either (it came from the environment).
   if (!CHECKOUT_MODES.includes(checkout))
     return configError("SMOKE_CHECKOUT is required: 'on' (checkout live, from launch) or 'off' (checkout hidden); there is no default (SMOKE-TEST-README.md, step 3)");
+  if (!CHECKOUT_MODES.includes(creditPacks))
+    return configError("SMOKE_CREDIT_PACKS must be 'on' (packs on /pricing) or 'off' (hidden, the default)");
   const live = checkout === 'on';
   // `only` is a list of check-name prefixes (tests only; no env var reaches it).
   const want = (name) => !only || only.some((o) => name.startsWith(o));
@@ -287,7 +296,7 @@ export async function runSmoke({
     }
   }
 
-  log(`stem-loops production web smoke (read-only GETs)\n  target: ${base}\n  expect: ${expectDpl}${expectSha ? ` / sha ${clean(expectSha)}` : ''}\n  checkout: ${checkout} (${live ? 'live' : 'hidden'})\n`);
+  log(`stem-loops production web smoke (read-only GETs)\n  target: ${base}\n  expect: ${expectDpl}${expectSha ? ` / sha ${clean(expectSha)}` : ''}\n  checkout: ${checkout} (${live ? 'live' : 'hidden'})\n  credit packs: ${creditPacks}\n`);
 
   // Every HTML page's deployment id(s), for the build-identity check.
   const builds = []; // { path, dpls: string[], buildId }
@@ -348,6 +357,14 @@ export async function runSmoke({
     [...visibleHtml(raw).matchAll(/<section\b[^>]*\baria-label="([^"]+)"[^>]*>([\s\S]*?)<\/section>/g)]
       .map((m) => ({ label: decode(m[1]), body: m[2] }))
       .filter((c) => c.label !== CHECKOUT.freeCard);
+  const isPack = (c) => /^\d+ credits for /.test(c.label);
+  const packsOn = creditPacks === 'on';
+  const mustHidePacks = (cards) => {
+    const shown = packsOn ? [] : cards.filter(isPack);
+    must(!shown.length, `credit pack card(s) on the page while they should be hidden: ${names(shown)}`);
+  };
+  const missingPacks = (cards) => (packsOn ? CHECKOUT.livePackCredits : [])
+    .map((n) => `${n} credits for `).filter((pre) => !cards.some((c) => c.label.startsWith(pre))).map((pre) => `${pre}…`);
   const names = (cs) => cs.map((c) => JSON.stringify(c.label)).join(', ');
 
   if (live && want('checkout live (/pricing)')) await check('checkout live (/pricing)', async () => {
@@ -357,13 +374,14 @@ export async function runSmoke({
     must(cards.length > 0, 'no paid plan or credit-pack card found');
     const absentCards = [
       ...CHECKOUT.livePlans.filter((n) => !cards.some((c) => c.label === n)),
-      ...CHECKOUT.livePackCredits.map((n) => `${n} credits for `).filter((pre) => !cards.some((c) => c.label.startsWith(pre))).map((pre) => `${pre}…`),
+      ...missingPacks(cards),
     ];
     must(!absentCards.length, `expected card(s) missing: ${absentCards.map((x) => JSON.stringify(x)).join(', ')}`);
+    mustHidePacks(cards);
     const shut = cards.filter((c) => c.body.includes(CHECKOUT.testid) || !c.body.includes(CHECKOUT.liveHref));
     must(!shut.length, `card(s) without ${CHECKOUT.liveHref} or still ${CHECKOUT.testid}: ${names(shut)}`);
     must(!visibleHtml(raw).includes(CHECKOUT.testid), `${CHECKOUT.testid} still on the page (checkout not live)`);
-    return `live purchase link on all ${cards.length} paid/pack card(s) (Pro, Studio, 3 packs present); no unavailable marker (GET only, no checkout started)`;
+    return `live purchase link on all ${cards.length} paid/pack card(s) (Pro, Studio${packsOn ? ', 3 packs' : ''} present${packsOn ? '' : ', packs hidden'}); no unavailable marker (GET only, no checkout started)`;
   });
 
   if (!live && want('checkout hidden (/pricing)')) await check('checkout hidden (/pricing)', async () => {
@@ -373,6 +391,9 @@ export async function runSmoke({
     const cards = pricingCards(raw);
     must(t.includes(CHECKOUT.labelMarker), `missing checkout-off label ${JSON.stringify(CHECKOUT.labelMarker)}`);
     must(cards.length > 0, 'no paid plan or credit-pack card found');
+    mustHidePacks(cards);
+    const absentPacks = missingPacks(cards);
+    must(!absentPacks.length, `expected card(s) missing: ${absentPacks.map((x) => JSON.stringify(x)).join(', ')}`);
     const open = cards.filter((c) => !c.body.includes(CHECKOUT.testid) || !textOf(c.body).includes(CHECKOUT.labelMarker));
     must(!open.length, `card(s) without ${CHECKOUT.testid} + label: ${names(open)}`);
     const n = cards.length;

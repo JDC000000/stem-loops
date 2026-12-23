@@ -6,7 +6,7 @@ import { CONTACT_LABEL, CONTACT_URL, formatDay, termsUpdatedOn } from '@/compone
 import { MAX_TRACK_SEC } from '@/lib/play/types';
 import { chordsLineShown } from '@/lib/chords-claim';
 import { isCheckoutEnabled } from '@/lib/billing/checkout-switch';
-import { billingEnforcedNow, TERMS_FREE_QUOTA_NOTICE, termsFreeUnit, termsPaidSentences } from '@/lib/pricing-copy';
+import { TERMS_FREE_QUOTA_NOTICE, termsPaidSentences } from '@/lib/pricing-copy';
 
 // Read from the one ceiling, exactly as the landing page does, rather than typed as a word.
 // A legal page is the worst place to carry a number that a single env change can falsify, and
@@ -29,16 +29,12 @@ const MAX_TRACK_MIN = Math.floor(MAX_TRACK_SEC / 60);
 //
 // Credits are for UPLOADED files only: the credit_consumption trigger (migration 013) accepts
 // upload jobs only, and a Free account holding credits is still capped at the free monthly limit
-// for links (app/api/jobs/route.ts, link branch). Hence "credits for uploaded files" below (QA
+// for links (app/api/jobs/route.ts, link branch). Hence "credits do not add song links" below (QA
 // follow-up SF-3).
 //
-// BILLING_ENFORCED (D1, Jon 2026-12-07: ON at launch). With BILLING_ENFORCED=true a signed-in
-// Free upload with no credits is refused (CREDIT_BALANCE_INSUFFICIENT, lib/billing/entitlements.ts)
-// and the allowance covers LINKS only; a signed-out upload is still bounded by the per-IP caps
-// only (app/api/jobs/route.ts, `if (user)` around enforceEntitlement). The page reads the flag
-// at build, like the checkout switch, through billingEnforcedNow() (lib/pricing-copy.ts, the same
-// rule as entitlements.ts billingEnforced()), so a rollback that deletes it and redeploys rebuilds
-// the page into the matching sentence. Pinned by test/launch-copy.test.mjs.
+// JON 30B-UPLOADS (2026-12-23): on Free the monthly number counts links and uploads alike, and a
+// held credit pays for an upload only once it is used up. BILLING_ENFORCED no longer changes this
+// page. Pinned by test/launch-copy.test.mjs.
 
 // SEO-06: registry-driven, so the page gets canonical, Open Graph and Twitter tags.
 // generateMetadata: the shared Open Graph image is a DB-17 chord claim (read at build: static page).
@@ -53,7 +49,6 @@ export function generateMetadata(): Metadata {
 export default function TermsPage() {
   const chords = chordsLineShown(); // DB-17, read at build (the page is static)
   const checkout = isCheckoutEnabled(); // QP-3 (#455), read at build (the page is static)
-  const enforced = billingEnforcedNow(); // D1, read at build (the page is static)
   return (
     <>
       <SiteHeader />
@@ -72,11 +67,11 @@ export default function TermsPage() {
             </p>
             <p>
               {/* B-8w: no number here; see the C-17 note at the top of this file. */}
-              The Free plan costs nothing and covers a monthly number of {termsFreeUnit(enforced)} on your account: the
-              limit shown on the <a href="/pricing">pricing page</a>, which we may change.
-              {/* QP-3 (#455) and D1/D3 (2026-12-07): one sentence set per side of each switch, all in
+              The Free plan costs nothing and covers a monthly number of songs on your account, from links and
+              uploads alike: the limit shown on the <a href="/pricing">pricing page</a>, which we may change.
+              {/* QP-3 (#455) and D3 (2026-12-07): one sentence set per side of the checkout switch, in
                   lib/pricing-copy.ts termsPaidSentences(). Read at build, like the chords switch. */}
-              {termsPaidSentences(enforced, checkout)}
+              {termsPaidSentences(checkout)}
             </p>
             {/* D6 (2026-12-07): no figure, true before and after the day (the page is static). */}
             <p data-testid="terms-free-quota-notice">{TERMS_FREE_QUOTA_NOTICE}</p>

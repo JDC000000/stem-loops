@@ -191,10 +191,10 @@ test('missing pieces: no quota drops "of N", no or bad period keeps the stored c
 
 test('the account page builds the line from usageParts over the entitlements, and has no Recent jobs / jobs query', () => {
   const src = strip('src/app/account/page.tsx');
-  assert.match(src, /import \{ usageParts, usageHead, localDate \} from '@\/lib\/account-usage';/);
+  assert.match(src, /import \{ usageParts, usageHead \} from '@\/lib\/account-usage';/);
   assert.match(src, /usageParts\(ent\.data\.jobs_used, ent\.data\.jobs_quota, ent\.data\.period_end, ent\.data\.plan_code\)/);
   assert.match(src, /<UsageLine style=\{muted\} head=\{usageHead\(usage\)\} resetsAt=\{usage\.resetsAt\} \/>/);
-  assert.match(src, /const fmt = .*localDate\(new Date\(d\)\.toISOString\(\), 'UTC'\)/, 'a credit purchase is dated the same way');
+  assert.match(src, /credits<LocalDate at=\{p\.created_at\} \/>/, 'a credit purchase is dated in the browser, like the reset');
   assert.doesNotMatch(src, /Period ends|Monthly allowance used|Recent jobs|aria-label="Recent|recentJobs|db\.query|JOB_RETAINED|usageLine/);
 });
 
@@ -227,6 +227,36 @@ test('UsageLine: the server sends the sentence only; the browser adds the date i
     await dom.act(async () => {});
     assert.equal(dom.find('[data-testid="usage-line"]').textContent, '3 monthly songs used');
   });
+});
+
+test('LocalDate: a purchase is dated in the visitor\'s own zone, and the server sends no date', async () => {
+  const cache = join(WEB, 'node_modules/.cache');
+  mkdirSync(cache, { recursive: true });
+  const dir = mkdtempSync(join(cache, 'local-date-'));
+  const lib = join(dir, 'account-usage.mjs');
+  writeFileSync(lib, ts.transpileModule(readFileSync(join(WEB, 'src/lib/account-usage.ts'), 'utf8'), { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText);
+  const out = join(dir, 'LocalDate.mjs');
+  writeFileSync(out, ts.transpileModule(readFileSync(join(WEB, 'src/components/LocalDate.tsx'), 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
+  }).outputText.replace(/from ['"]@\/lib\/account-usage['"]/g, `from '${pathToFileURL(lib).href}'`));
+  const LocalDate = (await import(pathToFileURL(out).href)).default;
+  const { renderToStaticMarkup } = await import('react-dom/server');
+  const line = (at) => React.createElement('p', { 'data-testid': 'buy' }, '10 credits', React.createElement(LocalDate, { at }));
+  assert.equal(renderToStaticMarkup(line('2026-12-01T02:00:00Z')), '<p data-testid="buy">10 credits</p>');
+  for (const [zone, at, want] of [
+    ['America/Vancouver', '2026-12-01T02:00:00Z', '10 credits · Nov 30, 2026'],
+    ['UTC', '2026-12-01T02:00:00Z', '10 credits · Dec 1, 2026'],
+    ['UTC', null, '10 credits'],
+    ['UTC', 'garbage', '10 credits'],
+  ]) {
+    await withTZ(zone, () =>
+      withDom(async (dom) => {
+        await dom.mount(line(at));
+        await dom.act(async () => {});
+        assert.equal(dom.find('[data-testid="buy"]').textContent, want, `${zone} ${at}`);
+      }),
+    );
+  }
 });
 
 test('R3: a stale Free row with nothing used still rolls (the credit buyer: jobs_used stays 0)', () => {

@@ -6,7 +6,7 @@
 //     UUID in the path masked to [id] (scrubAnalyticsUrl). Auth codes, Stripe session ids,
 //     return_to targets never leave the app, and neither does a job id: for a job started
 //     without an account its id is the only credential (lib/job-access.ts), and for an owned
-//     one it is a per-user identifier. Same mask as Sentry (lib/sentry-options.ts maskJobIds).
+//     one it is a per-user identifier. A share link's token (/s/<token>) is masked the same way. Same mask as Sentry (lib/sentry-options.ts maskJobIds).
 //   • Referrers: the middleware sends Referrer-Policy: strict-origin, so document.referrer
 //     (which Vercel records and beforeSend cannot touch) is at most the bare origin.
 //   • Custom events carry only the closed, non-personal props typed below — never an email,

@@ -1,0 +1,121 @@
+/* The chord shape sheet's contents, and where it sits (over Sheet.module.css).
+   White dots and names; amber only when the name is the chord sounding now. Play is
+   neutral, like the Mix sheet's: the one lime fill is the transport's Play (brand-tokens A5). */
+
+/* Phones upright: a little taller than the Mix sheet on small screens, so a whole
+   diagram fits, and never over the Now chord (gate: chord-shape.test.mjs). */
+.layer > [role='dialog'] {
+  max-height: max(50svh, min(356px, 63svh));
+  gap: 6px;
+  padding-bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+}
+
+.head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 44px; flex-shrink: 0; }
+.title { margin: 0; min-width: 0; font-size: 28px; line-height: 1.15; }
+.name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-primary); }
+.live { color: var(--chord-now); }
+.close {
+  width: 44px;
+  height: 44px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  margin-right: -8px;
+  border: 0;
+  border-radius: 22px;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.tabs { display: flex; gap: 8px; flex-shrink: 0; }
+.tab {
+  min-height: 44px;
+  padding: 0 16px;
+  border-radius: 22px;
+  border: 1px solid var(--border-control);
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 15px;
+  cursor: pointer;
+}
+.tab[aria-pressed='true'] { background: var(--bg-selected); border-color: var(--text-primary); color: var(--text-primary); font-weight: var(--weight-semibold); }
+
+/* One height for every instrument and chord, so nothing jumps while following. */
+.view { flex: 0 1 216px; height: 216px; min-height: 96px; display: flex; align-items: stretch; justify-content: center; gap: 24px; }
+.viewPiano { flex-direction: column; justify-content: center; align-items: center; gap: 8px; }
+.main { flex: 0 1 auto; min-width: 0; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+.viewPiano .main { width: 100%; }
+.frets { flex: 0 1 auto; min-height: 0; height: 100%; max-width: 100%; }
+.piano { width: 100%; max-width: 420px; min-height: 0; max-height: 160px; }
+.next { flex: none; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; color: var(--text-muted); }
+.viewPiano .next { flex-direction: row; gap: 12px; }
+.nextLabel { font-size: 14px; }
+.nextLabel b { color: var(--text-primary); }
+.fretsSmall { width: 92px; height: auto; max-height: 100px; }
+.bass { margin: 2px 0 0; font-size: 14px; color: var(--text-secondary); text-align: center; flex-shrink: 0; }
+.none { margin: 0; font-size: 16px; color: var(--text-primary); text-align: center; }
+.next .none { font-size: 13px; color: var(--text-muted); width: 92px; }
+.noneNotes { display: block; margin-top: 6px; color: var(--text-secondary); }
+.notes { font-weight: var(--weight-semibold); }
+
+.foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-shrink: 0; }
+.follow {
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 8px 0 0;
+  border: 0;
+  border-radius: 22px;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 15px;
+  cursor: pointer;
+}
+.track { width: 44px; height: 26px; border-radius: 13px; border: 1px solid var(--border-control); box-sizing: border-box; padding: 3px; display: flex; }
+.thumb { width: 18px; height: 18px; border-radius: 9px; background: var(--text-secondary); }
+.follow[aria-checked='true'] .track { background: var(--bg-selected); border-color: var(--text-primary); justify-content: flex-end; }
+.play {
+  width: 48px;
+  height: 48px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 1px solid var(--border-control);
+  border-radius: 24px;
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  cursor: pointer;
+}
+.play:disabled { background: transparent; border: 1.5px solid var(--border-control); color: var(--text-muted); cursor: not-allowed; }
+
+.close:focus-visible,
+.tab:focus-visible,
+.follow:focus-visible,
+.play:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.sr { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+
+/* Desktop: a panel at the right edge of the chord stage: not over the mixer (440px), not over the transport. */
+@media (min-width: 1024px) and (min-height: 500px) {
+  .layer { align-items: flex-end; justify-content: flex-start; padding: 72px 456px 0 0; }
+  .layer > [role='dialog'] { width: 336px; max-height: calc(100% - 232px); padding-top: 8px; border: 1px solid var(--border-control); overflow-y: auto; }
+}
+
+/* A small window has no room beside the chords: over the mixer instead, until it closes. */
+@media (min-width: 1024px) and (min-height: 500px) and (max-width: 1199px),
+  (min-width: 1024px) and (min-height: 500px) and (max-height: 719px) {
+  .layer { padding: 64px 16px 0 0; }
+  .layer > [role='dialog'] { width: 408px; max-height: calc(100% - 72px); }
+}
+
+/* A phone on its side: Sheet's own right-hand panel, at full height. */
+@media (max-height: 499px) and (min-width: 560px) {
+  .layer > [role='dialog'] { max-height: none; overflow-y: auto; padding-bottom: 8px; }
+  .view { flex: 1 1 0; height: auto; }
+}

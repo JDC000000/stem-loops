@@ -11,7 +11,7 @@
 // packages/web-browser-gate (player-text-size, chord-phone-view).
 import { test } from 'node:test';
 import assert from './helpers/dom-assert.mjs'; // node-safe strict assert: a failing check on an element fails fast, by name (#810)
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -1898,7 +1898,11 @@ test('S1: the screen scrolls only when its content cannot fit (CSS contract; mea
   const stage = css.match(/\.stage\s*\{([^}]*)\}/)[1];
   assert.match(stage, /flex-basis:\s*0;/, 'the stage takes the remainder');
   // Next's CSS step drops the 0 from `flex: 1 1 0`; the stage then grows with its content and Play leaves the screen.
-  assert.doesNotMatch(css.replace(/\/\*[\s\S]*?\*\//g, ''), /flex:\s*1 1 0/, 'write flex-basis: 0 on its own line here');
+  // Every stylesheet of the app goes through that step, so none may use the short form.
+  const sheets = readdirSync(join(WEB, 'src'), { recursive: true }).filter((f) => f.endsWith('.css'));
+  assert.ok(sheets.includes(join('components', 'play', 'Mixer.module.css')), 'the stylesheets were not found');
+  const short = sheets.filter((f) => /flex:\s*[\d.]+\s+[\d.]+\s+0(px|%)?\s*[;!}]/.test(read(join('src', f)).replace(/\/\*[\s\S]*?\*\//g, '')));
+  assert.deepEqual(short, [], 'write flex-basis: 0 on its own line here');
   assert.doesNotMatch(stage, /overflow:\s*hidden/, 'the stage must keep its content minimum (notice + chord floor), R2');
   const chords = css.match(/\.chords\s*\{([^}]*)\}/)[1];
   assert.match(chords, /min-height:\s*200px;/, 'the chord area floor (stageChromePx(28) + one 62px line), then the screen scrolls');

@@ -207,6 +207,20 @@ class Discovery(unittest.TestCase):
             with open(ids, encoding="utf-8") as f:
                 self.assertEqual(f.read(), "test_a.T.test_a_000\ntest_a.T.test_a_001\ntest_a.T.test_a_002\n")
 
+    def test_warnings_are_shown_as_python_m_unittest_shows_them(self):
+        # R1 fable N4: TextTestRunner(warnings="default"), as unittest.main passes when no -W is given
+        with tempfile.TemporaryDirectory() as d:
+            s = os.path.join(d, "s")
+            write(s, "test_w.py", "import unittest, warnings\n\n\nclass T(unittest.TestCase):\n"
+                                  "    def test_w(self):\n        warnings.warn('old_s29a', DeprecationWarning)\n")
+            cmd = [sys.executable, "-I", "-u", HELPER, "--shard", "1/1", "-s", s, "-p", "test_*.py"]
+            p = subprocess.run(cmd, capture_output=True, text=True)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            self.assertIn("DeprecationWarning: old_s29a", p.stderr)
+            ref = subprocess.run([sys.executable, "-I", "-u", "-m", "unittest", "discover", "-s", s, "-p", "test_*.py"],
+                                 capture_output=True, text=True)
+            self.assertIn("DeprecationWarning: old_s29a", ref.stderr)
+
     def test_ids_file_is_created_even_when_the_shard_is_empty(self):
         with tempfile.TemporaryDirectory() as d:
             s = os.path.join(d, "s")

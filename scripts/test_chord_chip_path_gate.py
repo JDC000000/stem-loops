@@ -238,8 +238,8 @@ class WiringTests(unittest.TestCase):
         # s29a: test_session_merge.py (split across the shards) and test_unittest_shard.py are named files too
         self.assertRegex(step, r"(?m)^\s+scripts/test_ci_apt_bounded\.py scripts/test_session_merge\.py \\$")
         self.assertRegex(step, r"(?m)^\s+scripts/test_unittest_shard\.py; do$")
-        # PR #1053 R2 (s29a): floor 652 (s29a: 646, R-T v2: 617), held on the summed shard count
-        self.assertIn('[ "${n:-0}" -ge 652 ] || { echo "only ${n:-0} tests ran (floor 652)"; exit 1; }', step)
+        # PR #1053 R2 (s29a): floor 653 (s29a: 646, R-T v2: 617), held on the summed shard count
+        self.assertIn('[ "${n:-0}" -ge 653 ] || { echo "only ${n:-0} tests ran (floor 653)"; exit 1; }', step)
         # the sum must equal what one discover collects, and every shard must have partitioned that same suite
         self.assertIn('[ "$n" = "$total" ] || { echo "the shards ran $n tests but one unittest discover collects $total"; exit 1; }', step)
         self.assertIn('grep -cxE "unittest_shard: shard $i/$SHARDS selected [0-9]+ of $total digest $want" "$log")" = 1 ]', step)

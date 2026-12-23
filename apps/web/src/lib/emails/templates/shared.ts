@@ -116,7 +116,8 @@ export function planLabel(code: PlanCode | string): string {
  * Which "why" line the footer carries.
  *   service  — "You got this email because you have a stem-loops account."
  *   records  — receipts: "Keep this email for your records."
- * Lifecycle footers (unsubscribe + postal sender line, D1) are not built yet.
+ * Lifecycle emails (song ready, Free welcome) also pass `stopLink` to shell() and plainText():
+ * the way to turn them off (29B, migration 052). The postal sender line (D1) is not built yet.
  */
 export type FooterKind = 'service' | 'records';
 
@@ -124,6 +125,25 @@ export const WHY_LINE: Record<FooterKind, string> = {
   service: 'You got this email because you have a stem-loops account.',
   records: 'Keep this email for your records.',
 };
+
+/**
+ * Where a lifecycle email sends a user who wants them to stop: the Account page section
+ * "Emails about your songs" (app/account/page.tsx, id LIFECYCLE_EMAILS_SECTION_ID in
+ * lib/emails/lifecycle-optout.ts). A plain link, no token: the page asks for a sign-in.
+ */
+export const LIFECYCLE_EMAILS_SETTING_PATH = '/account#emails';
+
+/** The stop line. `label` is the linked words; the rest is plain text around it. */
+export const STOP_LINE = {
+  before: 'Don’t want these emails? ',
+  label: 'Turn them off on your Account page',
+  after: '. You may need to sign in first.',
+} as const;
+
+/** The full stop link for a site base (default stem-loops.com). */
+export function lifecycleStopUrl(siteBase?: string): string {
+  return `${siteBaseOf(siteBase)}${LIFECYCLE_EMAILS_SETTING_PATH}`;
+}
 
 export const REPLY_LINE = 'Reply if something doesn’t work. A person reads it.';
 
@@ -205,12 +225,20 @@ export interface ShellInput {
   cta: Cta;
   footer: string[];
   siteBase?: string;
+  /** Lifecycle emails only: the URL of the "turn these emails off" setting (lifecycleStopUrl). */
+  stopUrl?: string;
 }
 
 /** Wrap a body in the dark shell from emails v1.2 §2.4. */
 export function shell(input: ShellInput): string {
   const base = siteBaseOf(input.siteBase);
-  const footerHtml = input.footer.map(escapeHtml).join('<br>\n          ');
+  const footerLines = input.footer.map(escapeHtml);
+  if (input.stopUrl) {
+    footerLines.push(
+      `${escapeHtml(STOP_LINE.before)}<a href="${hrefFor(input.stopUrl)}" style="color:${EMAIL_COLOURS.muted};text-decoration:underline;">${escapeHtml(STOP_LINE.label)}</a>${escapeHtml(STOP_LINE.after)}`,
+    );
+  }
+  const footerHtml = footerLines.join('<br>\n          ');
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -248,6 +276,8 @@ export interface PlainTextInput {
   paragraphs: string[];
   cta: Cta;
   footer: string[];
+  /** Lifecycle emails only: adds the stop line with this URL after the footer lines. */
+  stopUrl?: string;
 }
 
 /**
@@ -257,7 +287,11 @@ export interface PlainTextInput {
 export function plainText(input: PlainTextInput): string {
   const blocks = ['stem-loops', ...input.paragraphs.filter((s) => s.trim() !== '')];
   blocks.push(`${input.cta.label}: ${safeUrl(input.cta.url)}`);
-  return `${blocks.join('\n\n')}\n\n—\n${[...input.footer, 'stem-loops.com'].join('\n')}\n`;
+  const footer = [...input.footer];
+  if (input.stopUrl) {
+    footer.push(`${STOP_LINE.before}${STOP_LINE.label}${STOP_LINE.after}`, safeUrl(input.stopUrl));
+  }
+  return `${blocks.join('\n\n')}\n\n—\n${[...footer, 'stem-loops.com'].join('\n')}\n`;
 }
 
 /** Detail rows as plain-text lines ("Label: value"), one block. */

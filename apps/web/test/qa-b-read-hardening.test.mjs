@@ -32,6 +32,8 @@ const next = dataUrl(`
 const db = dataUrl(`export const db = { query: async () => { globalThis.__dbHits++; return { rows: [], rowCount: 0 }; } };`);
 const stubs = {
   'next/server': next,
+  // s29b: lifecycle emails are dormant and out of scope here; a no-op stub.
+  '@/lib/emails/lifecycle': dataUrl('export const scheduleJobReadEmails = () => {};'),
   '@sentry/nextjs': dataUrl('export const captureException = () => {};'),
   '@/lib/db': db,
   '@/lib/retention': dataUrl("export const presignTtlSec = () => 900; export const JOB_RETAINED_UNTIL_SQL = 'expires_at';"),

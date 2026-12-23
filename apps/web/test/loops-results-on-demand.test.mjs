@@ -64,6 +64,7 @@ async function loadLoopResults() {
       },
     })
     .outputText.replace(/from ['"]@\/components\/LoopCard['"]/g, `from '${cardUrl}'`)
+    .replace(/from ['"]@\/lib\/play\/notation['"]/g, `from '${pathToFileURL(join(WEB, 'src/lib/play/notation.ts')).href}'`)
     .replace(/from ['"]@\/lib\/zipLoops['"]/g, `from '${zipUrl}'`)
     // The 24-hour window (lib/loops/availability.ts) is the REAL module: it is
     // erasable TS with only a relative .ts import, so node's type stripping loads it.
@@ -123,6 +124,17 @@ function counters() {
     },
   };
 }
+
+test('the key is spelled as in the player, and an unreadable one is shown as stored', async () => {
+  const { LoopResults } = await loadLoopResults();
+  for (const [stored, shown] of [['D# major', 'E♭ major'], ['C# minor', 'C♯ minor'], ['C mixolydian', 'C mixolydian']]) {
+    await withDom(async (dom) => {
+      await dom.mount(React.createElement(LoopResults, { job: { ...job([loop('a', 'drums', false)]), musical_key: stored }, deps: counters().deps }));
+      assert.match(dom.find('.loop-results header p').textContent, new RegExp(`120 BPM · ${shown}$`));
+      await dom.unmountAll();
+    });
+  }
+});
 
 test('nothing is requested on mount, and the cut happens only on the click', async () => {
   const { LoopResults } = await loadLoopResults();

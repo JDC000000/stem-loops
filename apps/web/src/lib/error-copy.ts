@@ -224,14 +224,18 @@ export const FAILED_JOB_FALLBACK = "We couldn't finish this song. Try another fi
 /**
  * QA-64. The sentence the worker appends to a failed job's stored `error_message_user` when,
  * and only when, it gave back the monthly-allowance unit or trial song that job spent
- * (worker/job_failure.py ALLOWANCE_RETURNED_SENTENCE / TRIAL_RETURNED_SENTENCE, pinned
+ * (worker/job_failure.py ALLOWANCE_RETURNED_SENTENCE / TRIAL_RETURNED_SENTENCE, then
+ * UPLOAD_ADDED_SENTENCE when it also added a free upload; pinned
  * identical by test/allowance-restore.test.mjs). Its presence in the stored message IS
  * the record that it is true for this job, so the job page may repeat it, and never adds it
  * on its own.
  */
+export const UPLOAD_ADDED_SENTENCE = 'We added a free upload to your account.';
 export const USAGE_RETURNED_SENTENCES: readonly string[] = [
   "This didn't count toward your monthly songs.",
   "This didn't use one of your trial songs.",
+  // Follows one of the two above, for a link YouTube blocked (job_failure.py LINK GIVE-BACK).
+  UPLOAD_ADDED_SENTENCE,
 ];
 
 /**
@@ -247,8 +251,8 @@ export function failedJobMessage(job: { error_code?: string | null; error_messag
   if (FAILED_JOB_COPY_OVERRIDES.has(code)) {
     const copy = ERROR_COPY[code];
     const stored = job.error_message_user ?? '';
-    const returned = USAGE_RETURNED_SENTENCES.find((s) => stored.endsWith(s));
-    return [copy.headline, copy.action, returned].filter(Boolean).join(' ');
+    const returned = USAGE_RETURNED_SENTENCES.filter((s) => stored.includes(s));
+    return [copy.headline, copy.action, ...returned].filter(Boolean).join(' ');
   }
   return job.error_message_user ?? FAILED_JOB_FALLBACK;
 }
@@ -272,12 +276,47 @@ export const RETRY_OF_LINK_TEXT = 'your earlier try';
 export const UPLOAD_AGAIN_LABEL = 'Upload again';
 export const UPLOAD_AGAIN_MSG = "We can't try an uploaded file again. Upload it again to start over.";
 /** QW-3: storage (R2) answered the upload PUT with an error status (expired presign, CORS 403,
- *  SignatureDoesNotMatch, or a 5xx that still failed after 3 tries; 500/502/503/504 are retried
- *  first), or the PUT failed before reaching storage in a way that is not a network/timeout error
+ *  SignatureDoesNotMatch, or a 5xx; 500/502/503/504 are retried for 45 s first, and a 400/403
+ *  once with a fresh presign), or the PUT failed before reaching storage in a way that is not a network/timeout error
  *  (e.g. xhr.send() throwing synchronously, RETRO868). Shown under the ToolForm upload-failed head.
  *  The raw provider body or engine error is never shown; it goes to the browser console only
  *  (lib/upload-client.ts). */
 export const UPLOAD_STORAGE_REJECTED_MSG = 'Choose the file again and retry.';
+/** Every try of the upload failed on the network: the connection, or something that blocks storage
+ *  only (an extension, a firewall). Shown under the same head. */
+export const UPLOAD_CONNECTION_LOST_MSG =
+  'The file could not be sent. Check your connection, then try again. If this keeps happening, try another network or browser.';
+
+// ── What else to do about a failed link song (30B items 3 and 4) ────────────────────────────
+// Shown under the reason, from the `options` GET /api/jobs/:id/retry computes for THIS account.
+export const UPLOAD_FILE_LABEL = 'Upload the file';
+export const UPLOAD_FILE_INSTEAD_LABEL = 'Upload the file instead';
+export const TRY_ANOTHER_LINK_LABEL = 'Try another link';
+export const GO_TO_SONGS_LABEL = 'Go to your songs';
+export const UPLOAD_USES_PLAN_MSG = 'An upload counts as 1 of your monthly songs.';
+export const UPLOAD_NO_CREDITS_MSG = 'Uploading the file costs 1 credit, and you have none.';
+export const SEE_CREDITS_AND_PRO_LABEL = 'See credits and Pro';
+export const SEE_PRO_LABEL = 'See Pro';
+/** `freeUploadAdded`: the message above just said "free upload", so say that it is a credit. */
+export function uploadUsesCreditMessage(credits: number, freeUploadAdded = false): string {
+  if (freeUploadAdded) return `A free upload is 1 credit. You have ${credits}.`;
+  return credits === 1 ? 'An upload uses your 1 credit.' : `An upload uses 1 of your ${credits} credits.`;
+}
+/** `timeZone` is for tests; the page uses the browser's own, as the Account page does. */
+export function songsUsedUpMessage(resetsAt: string | null, timeZone?: string): string {
+  const head = "You've used all your songs for this month.";
+  const t = resetsAt ? new Date(resetsAt) : null;
+  if (!t || Number.isNaN(t.getTime())) return head;
+  const day = new Intl.DateTimeFormat('en-CA', { timeZone, month: 'long', day: 'numeric' }).format(t);
+  return `${head} You get more on ${day}.`;
+}
+
+/** The wait, said honestly. The busy case covers a queue and slow YouTube tries. */
+export const WAIT_MSG =
+  "Usually about 5 minutes. When it's busy it can take 30 or more. You can close this page; your song will be in Songs.";
+/** A song waiting for its automatic retry: the retry line already says how long. */
+export const WAIT_CLOSE_MSG = 'You can close this page.';
+
 /** RATE_LIMITED parent still cooling down. */
 export const RETRY_COOLDOWN_MSG = 'Wait a minute, then try this song again.';
 /** 402 from a retry whose given-back trial song has been used since. Credit packs never fund a

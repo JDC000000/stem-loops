@@ -1,10 +1,12 @@
 """Retention sweep (T33) — delete user content when its retention ends.
 
-Product promise (Jon, 2026-11-15): Free = deleted 24 hours after the job was created.
+Product promise (Jon, 2026-11-15): Free = deleted 24 hours after the job was created
+(signed-in Free songs started on or after FREE_7D_CUTOVER: 7 days, Jon 2026-12-22).
 Pro and Studio = kept while the subscription is effective, plus 30 days' grace after it
 stops being effective, then deleted the normal way. Each job carries expires_at
 (created_at + 24h, migration 007); a job's REAL end of retention is RETAINED_UNTIL_SQL
-below, which is expires_at pushed later by its owner's paid plan. This sweep — run every
+below, which is expires_at pushed later by its owner's paid plan or the signed-in Free
+7 days. This sweep — run every
 RETENTION_SWEEP_SECONDS (default 15 min) from the consumer loop — is what enforces it:
 
   1. For every job past RETAINED_UNTIL_SQL: delete its R2 objects — EVERY prefix in
@@ -126,13 +128,20 @@ MAX_BACKOFF_SECONDS = 6 * 3600
 # and it applies only when
 #   * the job has an owner (anonymous jobs are always 24 h),
 #   * the job was created while (or before) that plan was effective — a job made AFTER the
-#     plan ended is a Free job and gets Free's exact 24 h,
+#     plan ended is a Free job and gets the Free window (below),
 #   * the job was STARTED under its owner's account: its expires_at is still the untouched
 #     INSERT default, exactly created_at + 24 h (both defaults read one now()). Account
 #     deletion sets expires_at = created_at and claim-jobs adds 1 microsecond, so a killed
 #     job and a job started WITHOUT an account (later claimed) both stay on the 24 h clock,
 #   * the job is not an anonymised shell (its content is already gone).
 # Every term is a finite timestamp, so every job is eventually deleted.
+#
+# SIGNED-IN FREE 7 DAYS (Jon, 2026-12-22): a third GREATEST argument keeps a job until
+# created_at + FREE_RETENTION_HOURS (168 h) when it has an owner, was created on or after
+# FREE_7D_CUTOVER, still has the untouched INSERT-default expires_at (so claimed jobs, +1 us,
+# and account deletion, expires_at = created_at, stay at 24 h) and is not an anonymised
+# shell. Anonymous jobs and jobs created before the cutover stay at 24 h; a lapsed paid job
+# gets the later of the paid rule and 7 days. RETENTION_SECONDS below is NOT this window.
 #
 # DEMO SONGS (V3 Slice 0, migration 040): a row with jobs.is_demo is retained until
 # DEMO_RETAINED_UNTIL whatever its expires_at or owner's plan, so this sweep never selects
@@ -145,6 +154,10 @@ PAID_RETENTION_GRACE = "30 days"
 PAST_DUE_GRACE = "7 days"
 # = DEMO_RETAINED_UNTIL in apps/web/src/lib/retention.ts.
 DEMO_RETAINED_UNTIL = "2099-12-31T00:00:00Z"
+# Signed-in Free 7 days (Jon, 2026-12-22). = FREE_7D_CUTOVER / FREE_RETENTION_HOURS in
+# apps/web/src/lib/retention.ts. Songs created before the cutover keep their 24 h.
+FREE_7D_CUTOVER = "2026-12-24T00:00:00Z"
+FREE_RETENTION_HOURS = 168
 RETAINED_UNTIL_SQL = (
     f"(CASE WHEN jobs.is_demo THEN '{DEMO_RETAINED_UNTIL}'::timestamptz ELSE "
     "GREATEST(jobs.expires_at, ("
@@ -160,7 +173,11 @@ RETAINED_UNTIL_SQL = (
     " WHERE p.paid_until >= jobs.created_at"
     " AND jobs.expires_at = jobs.created_at + interval '24 hours'"
     " AND jobs.client_ip_hash <> 'purged'"
-    ")) END)"
+    "), CASE WHEN jobs.user_id IS NOT NULL"
+    f" AND jobs.created_at >= '{FREE_7D_CUTOVER}'::timestamptz"
+    " AND jobs.expires_at = jobs.created_at + interval '24 hours'"
+    " AND jobs.client_ip_hash <> 'purged'"
+    f" THEN jobs.created_at + interval '{FREE_RETENTION_HOURS} hours' END) END)"
 )
 # Written to client_ip_hash / client_fingerprint of an anonymised job shell. Real values are
 # hex digests so this cannot collide, and it is how the sweep recognises a shell it has already

@@ -745,7 +745,17 @@ export default function Player({
   // is then started again, because pausing the engine stops it. The engine ends
   // paused with a RUNNING context, an element already playing, and the real
   // onPlay() at the downbeat needs no gesture. Public engine API only.
+  // The start card can be tapped before the song has loaded: there is nothing to play and
+  // pause yet, so the engine opens its context and output instead, and the element (which
+  // that output just created) is started after it. load() then reuses both.
   const onPrime = useCallback(() => {
+    const status = engineRef.current?.getSnapshot().status;
+    if (status === 'idle' || status === 'loading') {
+      setPlaybackAudioSession(globalThis.navigator);
+      engineRef.current?.prime?.();
+      outputRef.current?.play();
+      return;
+    }
     setPlaybackAudioSession(globalThis.navigator);
     outputRef.current?.play();
     const engine = engineRef.current;

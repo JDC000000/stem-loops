@@ -157,6 +157,8 @@ test('privacy: a fragment of each known 24-hour survivor is still present', asyn
   // audit row; six INSERTs across five files. None writes a file name, link or audio.
   assertSays(assert, page, 'refunded', 'privacy');
   assertSays(assert, page, 'that an account was deleted', 'privacy');
+  // The failed-link give-back keeps this hash (30B item 8).
+  assertSays(assert, page, 'we keep a one-way hash of your account and that link, so that one link earns one upload', 'privacy');
 });
 
 test('privacy: metadata is the privacy metadata, not another page’s', async () => {

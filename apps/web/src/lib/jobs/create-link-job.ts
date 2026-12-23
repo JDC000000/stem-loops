@@ -247,8 +247,9 @@ export interface ParentRestore {
 /**
  * What a retry spends: exactly what the parent's failure gave back. Only an explicit `true`
  * restore counts. No row (an anonymous or pre-042 job, a free retry), an unclaimed row (a
- * user-fault failure such as DOWNLOAD_BLOCKED) and a claimed row that gave nothing back
- * (restored_at set, the period had rolled over) are all free.
+ * user-fault failure such as DOWNLOAD_PRIVATE) and a claimed row that gave nothing back
+ * (restored_at set: the period had rolled over, or a blocked link past the worker's monthly
+ * give-back cap) are all free.
  */
 export function mirrorRestoreCharge(r: ParentRestore | null): { unit: boolean; trialSong: boolean } {
   if (!r || r.restored_at === null || r.restored_at === undefined) return { unit: false, trialSong: false };

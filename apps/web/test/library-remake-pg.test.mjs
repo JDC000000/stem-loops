@@ -274,7 +274,7 @@ test('AC 1 + AC 7: GET /api/library lists the entry as expired, and ONE row per 
   res = await library.GET();
   assert.deepEqual(res.body.entries.map((x) => x.entry_id), [e.id]);
   // Past retention (the sweep has not run yet): the entry is the row again.
-  await pool.query("UPDATE jobs SET status = 'done', created_at = now() - interval '30 hours', expires_at = now() - interval '6 hours' WHERE id = $1", [r.body.id]);
+  await pool.query("UPDATE jobs SET status = 'done', created_at = now() - interval '8 days', expires_at = now() - interval '7 days' WHERE id = $1", [r.body.id]);
   res = await library.GET();
   assert.deepEqual(res.body.entries.map((x) => x.entry_id), [e.id]);
   assert.ok(!res.body.songs.some((s) => s.id === r.body.id));

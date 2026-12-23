@@ -58,7 +58,8 @@ export type SetListDetail = {
   id: string;
   name: string;
   is_demo: boolean;
-  /** The caller's own copy of a set a bandmate shared. Absent on every other set. */
+  /** The caller's own copy of a set a bandmate shared. Absent on every other set, and on a copy once
+   *  the shared set is deleted and none of its songs came with a chart: then it is an ordinary set. */
   from_share?: true;
   items: SetListItem[];
 };

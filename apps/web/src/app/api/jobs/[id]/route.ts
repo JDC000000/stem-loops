@@ -6,6 +6,7 @@ import { JOB_RETAINED_UNTIL_SQL, presignTtlSec } from '@/lib/retention';
 import { mayActOnJob, mayReadJob } from '@/lib/job-access';
 import { demoReadAllowed, DEMO_RATE_LIMIT_MSG } from '@/lib/demo-rate';
 import { autoRetryWaitSec, inputTrimFromEvents } from '@/lib/input-trim';
+import { songPartsFromEvents } from '@/lib/song-parts';
 import { clientIpHashOf } from '@/lib/client-ip';
 import { admitJobRead, jobReadRetryAfterSec } from '@/lib/read-rate-limit';
 // OWNERSHIP: a job with a user_id is readable only by that user; an anonymous job
@@ -89,8 +90,8 @@ export async function GET(request: NextRequest, props: { params: Promise<{ id: s
     }
     const urlTtlSec = presignTtlSec(job.expires_at);
 
-    // `detail` is read ONLY to find the input trim and the automatic-retry wait
-    // (lib/input-trim.ts) and is then dropped from every event: on other events it carries
+    // `detail` is read ONLY to find the input trim, the automatic-retry wait
+    // (lib/input-trim.ts) and the detected song parts (lib/song-parts.ts), and is then dropped from every event: on other events it carries
     // `cost_usd`, which never goes to a browser.
     const eventsRes = await db.query(
       `SELECT id, job_id, stage, phase, pct, duration_ms, detail, created_at
@@ -99,6 +100,7 @@ export async function GET(request: NextRequest, props: { params: Promise<{ id: s
     );
     const trim = inputTrimFromEvents(eventsRes.rows);
     const autoRetryInSec = autoRetryWaitSec(job.status, eventsRes.rows, Date.now());
+    const songParts = songPartsFromEvents(eventsRes.rows);
     const events = eventsRes.rows.map((e: Record<string, unknown>) => {
       const rest = { ...e };
       delete rest.detail;
@@ -154,6 +156,7 @@ export async function GET(request: NextRequest, props: { params: Promise<{ id: s
         input_trim_used_sec: trim?.usedSec ?? null,
         input_trim_source_sec: trim?.sourceSec ?? null,
         auto_retry_in_sec: autoRetryInSec,
+        song_parts: songParts,
         events,
         loops,
       },

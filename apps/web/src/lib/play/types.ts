@@ -192,6 +192,8 @@ export interface LoopRegion {
    * migration 047, stub rows). Read through reliableSectionName.
    */
   readonly confidence?: number;
+  /** True when the whole song was heard to name this part (lib/song-parts.ts): an unsure name shows as "Bridge?". */
+  readonly detected?: boolean;
 }
 
 export interface EngineSnapshot {

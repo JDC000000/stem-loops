@@ -1,0 +1,215 @@
+// 29C home switch, behaviour (PR #1054 round 1 findings). The REAL HomeSwitch is mounted under
+// happy-dom (test/helpers/dom.mjs) with a fake AudioContext and a fetch whose two clip requests
+// this file resolves by hand, so "still loading" is a state held open on purpose (no sleeps).
+//
+// CANNOT COVER: real decoding or sound, an iPhone's silent switch (only that the session type is
+// set inside the tap), or sample-accurate sync (the fake only records what was scheduled).
+import { test, after } from 'node:test';
+import assert from './helpers/dom-assert.mjs';
+import { rmSync } from 'node:fs';
+import { buildModuleGraph } from './helpers/module-graph.mjs';
+import { withDom } from './helpers/dom.mjs';
+
+const graph = buildModuleGraph({ name: 'home-switch-dom', entries: ['components/landing/HomeSwitch.tsx'] });
+after(() => { rmSync(graph.dir, { recursive: true, force: true }); });
+const React = (await import('react')).default;
+const { HomeSwitch } = await import(graph.url('components/landing/HomeSwitch.tsx'));
+const { DEMO_OPEN_EVENT, SWITCH_CHORDS } = await import('../src/lib/home-switch.ts');
+
+/** A fake Web Audio graph that records what the component asks of it. */
+function fakeAudio(win) {
+  const made = [];
+  class Param {
+    constructor() { this.value = 1; this.events = []; }
+    cancelScheduledValues() { this.events = []; }
+    setValueAtTime(v) { this.value = v; this.events.push(['set', v]); }
+    linearRampToValueAtTime(v) { this.value = v; this.events.push(['ramp', v]); }
+  }
+  class Ctx {
+    constructor() { this.state = 'suspended'; this.currentTime = 0; this.sources = []; this.gains = []; this.closed = false; made.push(this); }
+    resume() { if (!this.closed) this.state = 'running'; return Promise.resolve(); }
+    suspend() { this.state = 'suspended'; return Promise.resolve(); }
+    close() { this.closed = true; this.state = 'closed'; return Promise.resolve(); }
+    decodeAudioData(buf) { return Promise.resolve({ duration: 19.32, tag: buf.tag }); }
+    createGain() { const g = { gain: new Param(), connect: (n) => n }; this.gains.push(g); return g; }
+    get destination() { return {}; }
+    createBufferSource() {
+      const s = { connect: (g) => g, start: (at, off) => { s.started = [at, off]; } };
+      this.sources.push(s);
+      return s;
+    }
+  }
+  win.AudioContext = Ctx;
+  return made;
+}
+
+/** fetch for the two clips: each waits until settle(ok). */
+function fakeFetch() {
+  const waiting = [];
+  const prev = globalThis.fetch;
+  globalThis.fetch = (url) => new Promise((resolve) => waiting.push({ url, resolve }));
+  return {
+    waiting,
+    async settle(dom, ok = true) {
+      await dom.act(async () => {
+        for (const w of waiting.splice(0)) w.resolve({ ok, status: ok ? 200 : 404, arrayBuffer: async () => ({ tag: w.url }) });
+        for (let i = 0; i < 10; i++) await Promise.resolve();
+      });
+      await dom.act();
+    },
+    restore() { globalThis.fetch = prev; },
+  };
+}
+
+const q = (dom, id) => dom.find(`[data-testid="${id}"]`);
+const line = (dom) => q(dom, 'home-switch-line').textContent;
+const tap = (dom, id) => dom.act(() => { q(dom, id).click(); });
+const setHidden = (dom, hidden) => dom.act(() => {
+  Object.defineProperty(dom.window.document, 'visibilityState', { configurable: true, get: () => (hidden ? 'hidden' : 'visible') });
+  dom.window.document.dispatchEvent(new dom.window.Event('visibilitychange'));
+});
+
+async function setup(dom) {
+  const ctxs = fakeAudio(dom.window);
+  const f = fakeFetch();
+  dom.window.navigator.audioSession = { type: 'auto' };
+  await dom.mount(React.createElement(HomeSwitch, { chordsShown: true }));
+  return { ctxs, f };
+}
+
+test('Play: marks the audio session as playback in the tap, loads both clips, then starts both at one time past the pad', async () => {
+  await withDom(async (dom) => {
+    const { ctxs, f } = await setup(dom);
+    try {
+      await tap(dom, 'home-switch-play');
+      assert.equal(dom.window.navigator.audioSession.type, 'playback', 'silent-switch fix, inside the tap');
+      assert.equal(ctxs.length, 1);
+      assert.equal(line(dom).startsWith('Getting the band ready'), true);
+      await tap(dom, 'home-switch-play');
+      assert.equal(ctxs.length, 1, 'a second tap while loading is the same request');
+      assert.deepEqual(f.waiting.map((w) => w.url).sort(), ['/audio/home-switch/lucky-ticket-chorus-full.m4a', '/audio/home-switch/lucky-ticket-chorus-no-vocals.m4a']);
+      await f.settle(dom);
+      const [a, b] = ctxs[0].sources;
+      assert.deepEqual(a.started, b.started, 'both clips start on the same audio time');
+      assert.equal(a.started[1], 0.25);
+      assert.equal(a.loop && b.loop, true);
+      assert.deepEqual([a.loopStart, b.loopStart], [0.25, 0.25]);
+      assert.equal(q(dom, 'home-switch-play').getAttribute('aria-label'), 'Pause');
+      assert.match(line(dom), /^Vocals on: the whole band\./);
+    } finally { f.restore(); await dom.unmountAll(); }
+  });
+});
+
+test('the switch moves the sound between the clips, before Play and while playing', async () => {
+  await withDom(async (dom) => {
+    const { ctxs, f } = await setup(dom);
+    try {
+      await tap(dom, 'home-switch-vocals-off');
+      assert.equal(q(dom, 'home-switch-vocals-off').getAttribute('aria-pressed'), 'true');
+      await tap(dom, 'home-switch-play');
+      await f.settle(dom);
+      const level = () => ctxs[0].gains.map((g) => g.gain.value); // [full band, band without vocals]
+      assert.deepEqual(level(), [0, 1], 'off before Play: only the no-vocals clip is heard');
+      assert.match(line(dom), /^Vocals off/);
+      await tap(dom, 'home-switch-vocals-on');
+      assert.deepEqual(level(), [1, 0]);
+      assert.equal(ctxs[0].gains[0].gain.events.at(-1)[0], 'ramp', 'a short ramp, never a hard cut');
+      assert.equal(q(dom, 'home-switch-vocals-on').getAttribute('aria-pressed'), 'true');
+      assert.match(line(dom), /^Vocals on/);
+    } finally { f.restore(); await dom.unmountAll(); }
+  });
+});
+
+test('no chord is amber at the start: a clock just before the loop starts shows the first chord, not the last', async () => {
+  await withDom(async (dom) => {
+    const { ctxs, f } = await setup(dom);
+    try {
+      await tap(dom, 'home-switch-play');
+      await f.settle(dom);
+      const cur = dom.find('[data-testid="home-switch-chords"] li[aria-current="true"]');
+      assert.equal(cur.textContent, 'A', `first chord, not ${SWITCH_CHORDS.at(-1)[1]}`);
+      ctxs[0].currentTime = 0.05 + 2.6; // into the second chord
+      await dom.nextFrame();
+      assert.equal(dom.find('[data-testid="home-switch-chords"] li[aria-current="true"]').textContent, 'Em7');
+      assert.equal(dom.findAll('[data-testid="home-switch-chords"] li[aria-current="true"]').length, 1);
+    } finally { f.restore(); await dom.unmountAll(); }
+  });
+});
+
+test('unmounting while the clips load closes the context and never starts a loop', async () => {
+  await withDom(async (dom) => {
+    const { ctxs, f } = await setup(dom);
+    try {
+      await tap(dom, 'home-switch-play');
+      await dom.unmountAll();
+      assert.equal(ctxs[0].closed, true, 'closed on unmount, mid-load');
+      await f.settle(dom);
+      assert.equal(ctxs[0].sources.length, 0, 'no source was started after unmount');
+    } finally { f.restore(); }
+  });
+});
+
+test('a tab hidden while loading comes up paused; hiding while playing pauses', async () => {
+  await withDom(async (dom) => {
+    const { ctxs, f } = await setup(dom);
+    try {
+      await tap(dom, 'home-switch-play');
+      await setHidden(dom, true);
+      await f.settle(dom);
+      assert.equal(ctxs[0].state, 'suspended', 'never plays in a background tab');
+      assert.equal(q(dom, 'home-switch-play').getAttribute('aria-label'), 'Play the chorus');
+      await setHidden(dom, false);
+      await tap(dom, 'home-switch-play');
+      assert.equal(ctxs[0].state, 'running');
+      await setHidden(dom, true);
+      assert.equal(ctxs[0].state, 'suspended');
+    } finally { f.restore(); await dom.unmountAll(); }
+  });
+});
+
+test('the full demo player opening pauses the loop, and so does the "Open the full song" link', async () => {
+  await withDom(async (dom) => {
+    const { ctxs, f } = await setup(dom);
+    try {
+      await tap(dom, 'home-switch-play');
+      await f.settle(dom);
+      assert.equal(ctxs[0].state, 'running');
+      await dom.act(() => { dom.window.dispatchEvent(new dom.window.Event(DEMO_OPEN_EVENT)); });
+      assert.equal(ctxs[0].state, 'suspended');
+      await tap(dom, 'home-switch-play');
+      assert.equal(ctxs[0].state, 'running', 'Play again is the visitor\'s choice');
+      await dom.act(() => { dom.find('[data-testid="home-switch-line"] a').click(); });
+      assert.equal(ctxs[0].state, 'suspended');
+    } finally { f.restore(); await dom.unmountAll(); }
+  });
+});
+
+test('a failed load closes its context and shows the error; a retry works and leaves one context open', async () => {
+  await withDom(async (dom) => {
+    const { ctxs, f } = await setup(dom);
+    try {
+      await tap(dom, 'home-switch-play');
+      await f.settle(dom, false);
+      assert.equal(ctxs[0].closed, true, 'the failed context is closed');
+      assert.match(line(dom), /didn’t load/);
+      await tap(dom, 'home-switch-play');
+      await f.settle(dom);
+      assert.equal(ctxs.filter((c) => !c.closed).length, 1);
+      assert.equal(ctxs[1].sources.length, 2);
+    } finally { f.restore(); await dom.unmountAll(); }
+  });
+});
+
+test('tapping "Open the full song" while the clips load: the loop comes up paused, not playing off screen', async () => {
+  await withDom(async (dom) => {
+    const { ctxs, f } = await setup(dom);
+    try {
+      await tap(dom, 'home-switch-play');
+      await dom.act(() => { dom.find('[data-testid="home-switch-line"] a').click(); });
+      await f.settle(dom);
+      assert.equal(ctxs[0].sources.length, 2);
+      assert.equal(ctxs[0].state, 'suspended');
+      assert.equal(q(dom, 'home-switch-play').getAttribute('aria-label'), 'Play the chorus');
+    } finally { f.restore(); await dom.unmountAll(); }
+  });
+});

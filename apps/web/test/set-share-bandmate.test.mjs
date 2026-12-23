@@ -694,3 +694,35 @@ test('S3 the sign-up panel comes into view whole, and the phone’s Back returns
     }
   });
 });
+
+test('S5 /sets/<id>?song=<item> with audio opens the player in place of this address; a chords-only one stays, also when its audio comes', async () => {
+  for (const n of [1, 3]) {
+    await withDom(async (dom) => {
+      const swapped = [];
+      const el = React.createElement(BandmateSet, { list: FIXTURE, part: null, go: () => assert.fail('must not add to the history'), swap: (h) => swapped.push(h) });
+      await dom.mount(React.createElement(React.StrictMode, null, el));
+      await settled(dom);
+      assert.deepEqual(swapped, [`/jobs/${JOB(n)}?set=${MINE}`]);
+      await dom.unmountAll();
+    }, { url: `http://localhost:3000/sets/${MINE}?song=${ITEM(n)}` });
+  }
+  await withDom(async (dom) => {
+    const swapped = [];
+    let setList;
+    const Host = () => {
+      const [list, set] = React.useState(FIXTURE);
+      setList = set;
+      return React.createElement(BandmateSet, { list, part: null, go: () => {}, swap: (h) => swapped.push(h) });
+    };
+    await dom.mount(React.createElement(Host));
+    await settled(dom);
+    await dom.act(() => setList({ ...FIXTURE, items: FIXTURE.items.map((s) => (s.item_id === ITEM(2) ? { ...s, state: 'ready', job_id: JOB(2) } : s)) }));
+    await settled(dom);
+    assert.deepEqual(swapped, []);
+    assert.ok(q(dom, 'bandmate-chart'));
+    // Reading order: the heading, then where they are in the set and Next (#1039 H36).
+    const order = [...q(dom, 'bandmate-chart').querySelectorAll('h1, [data-testid="set-next-row"]')].map((e) => e.tagName);
+    assert.deepEqual(order, ['H1', 'DIV']);
+    await dom.unmountAll();
+  }, { url: `http://localhost:3000/sets/${MINE}?song=${ITEM(2)}` });
+});

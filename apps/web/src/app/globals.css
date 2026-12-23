@@ -25,7 +25,7 @@ body {
   font-family: var(--font-sans);
   /* No horizontal scroll on mobile (375px first-class). `clip`, not `hidden`: hidden on both html
      and body makes body its own scroll container, so `position: sticky` never engaged anywhere
-     (the shared set's join bar, the mobile submit CTA). `hidden` stays only for browsers that
+     (the shared set's join bar). `hidden` stays only for browsers that
      lack `clip` (Safari before 16). */
   overflow-x: hidden;
   overflow-x: clip;

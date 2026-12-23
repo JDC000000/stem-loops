@@ -46,7 +46,7 @@ export default async function SharedSongPage(props: { params: Promise<{ token: s
         ) : null}
       </nav>
       {/* The same one action as the set page (S1): get the whole set. */}
-      <JoinSet token={token} setName={set.name} songCount={set.songs.length} signedIn={await viewerSignedIn()} />
+      <JoinSet token={token} setName={set.name} songCount={set.songs.length} signedIn={await viewerSignedIn()} sticky={false} />
     </main>
   );
 }

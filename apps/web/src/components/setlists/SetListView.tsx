@@ -176,6 +176,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
   const [state, setState] = useState<State>({ kind: 'loading' });
   // A bandmate's copy opens on its own view (29C S5); "Edit this set" shows the usual controls.
   const [editCopy, setEditCopy] = useState(false);
+  const [backFromEdit, setBackFromEdit] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [confirm, setConfirm] = useState(false);
   const [rename, setRename] = useState(false);
@@ -364,18 +365,22 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
   const editable = !!list && !list.is_demo;
   const itemCount = list?.items.length ?? 0;
 
-  const toggleEditing = () => {
+  const toggleEditing = async () => {
     cancelDrag();
-    // A pending take-out goes now; commitRemoval drops the row synchronously (before its await),
-    // so `latest` already holds the list without it.
-    if (pendingRef.current) void commitRemoval();
     const next = !editing;
-    setEditing(next);
-    // A bandmate's copy came here from its own view by "Edit this set": Done goes back there.
+    // A bandmate's copy came here from its own view by "Edit this set": Done goes back there, with
+    // focus on the set's name. A take-out that fails keeps this view, where its message shows.
     if (!next && latest.current?.from_share === true) {
+      if (pendingRef.current && !(await commitRemoval())) return;
+      setEditing(false);
+      setBackFromEdit(true);
       setEditCopy(false);
       return;
     }
+    // A pending take-out goes now; commitRemoval drops the row synchronously (before its await),
+    // so `latest` already holds the list without it.
+    if (pendingRef.current) void commitRemoval();
+    setEditing(next);
     setModeLine(next ? 'Editing. Move songs or take them out, then choose Done.' : 'Done editing.');
     // Leaving Edit mode on a list that is (now) empty hides the button: keep focus on the page's
     // next control. Read the count after the commit, not the render's itemCount (review R2 of #611:
@@ -701,7 +706,9 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
       <BandmateSet
         list={list}
         part={readPart()}
+        focusTitle={backFromEdit}
         onEdit={() => {
+          setBackFromEdit(false);
           setEditCopy(true);
           setEditing(true); // straight into edit mode; Done returns to the bandmate view
         }}

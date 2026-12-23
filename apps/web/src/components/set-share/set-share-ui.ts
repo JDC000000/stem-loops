@@ -14,8 +14,8 @@ export const songCount = (n: number): string => `${n} ${n === 1 ? 'song' : 'song
 // ── S3: get this set in your account ──────────────────────────────────────────
 export const JOIN_CTA = 'Play along with this set';
 /** Above the button, before any tap: what they get and, signed out, that the account is free. */
-export const JOIN_LEAD = 'Get these songs in a free account, in the same order, with their chords.';
-export const JOIN_LEAD_SIGNED_IN = 'Get these songs in your account, in the same order, with their chords.';
+export const JOIN_LEAD = 'Get these songs in a free account, in the same order, with the chords we have for them.';
+export const JOIN_LEAD_SIGNED_IN = 'Get these songs in your account, in the same order, with the chords we have for them.';
 export const JOIN_TITLE = 'Get this set in your account';
 /** Under the title. True of the join route: the copy keeps the order and every chart. */
 export const JOIN_TEXT = 'A free account. The same songs in the same order, with the chords we have for them.';

@@ -16,7 +16,7 @@
  * remembered part (DB-13), the chord names for the Mix sheet header.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ChordOverlay, type NowNext } from '@/components/ChordOverlay';
 import { type ChordMode, DEFAULT_CHORD_MODE, readChordMode, writeChordMode } from '@/lib/play/chord-mode';
 import {
@@ -64,6 +64,8 @@ import { PartPills } from './PartPills';
 import { Presets } from './Presets';
 import { SectionLoop } from './SectionLoop';
 import { StartCard, showStartCard } from './StartCard';
+import { ChordShapeSheet } from './ChordShapeSheet';
+import { SHAPE_TAP_ATTR, type ShapeChord } from '@/lib/play/chord-shapes';
 import { RenameParts } from './RenameParts';
 import { NamePart } from './NamePart';
 import { PART_CHOICES, applyPartNames, canRenameParts, collectPartNames, partNameEdit, savedSlots, type PartNameEdit, type PartNameMap } from '@/lib/play/part-names';
@@ -104,6 +106,11 @@ export const DETECTED_NOTE = 'Tempo and key are detected automatically and can b
 export const NO_CHORDS_LINE = 'No chords for this song.';
 /** The one-time "Tap to jump · hold to loop" hint (D4) is remembered here once the strip is used. */
 export const STRIP_HINT_SEEN_KEY = 'sl.play.sectionHintSeen.v1';
+/** The "Tap a chord" hint is gone once a chord has been tapped on this device. */
+export const SHAPE_HINT_SEEN_KEY = 'sl.play.shapeHintSeen.v1';
+/** The chord area is never squeezed below this by the shape sheet (its CSS floor, .chords). */
+const CHORDS_MIN_H = 200;
+const CHORDS_MIN_W = 280;
 /** P1.4 rule 4 (desktop): two columns, the mixer always visible. Rule 1 (short) wins first. */
 export const DESKTOP_QUERY = '(min-width: 1024px) and (min-height: 500px)';
 /** How long the one-line set-list result ("Added to JAMS.") stays up. */
@@ -585,6 +592,7 @@ export function PlayerScreen(props: ScreenProps) {
   const onPreset = (id: PresetId, p: Part) => applyOps(presetOps(id, p, snapshot.stems));
   const onReset = () => applyOps(resetOps(snapshot.stems));
   const desktop = useMedia(DESKTOP_QUERY);
+  const mouse = useMedia('(pointer: fine)');
   const [mixOpen, setMixOpen] = useState(false);
   const mixButton = useRef<HTMLButtonElement | null>(null);
   const [nowNext, setNowNext] = useState<NowNext | null>(null);
@@ -607,7 +615,9 @@ export function PlayerScreen(props: ScreenProps) {
     setStartClosed(false);
     setStartMissed(false);
   }, [jobId]);
-  const startShown = showStartCard({
+  const [shape, setShape] = useState<ShapeChord | null>(null);
+  // The shape sheet and the card never show together: the card waits until the sheet closes.
+  const startShown = !shape && showStartCard({
     phaseKind,
     loaded: phase.kind === 'loading' ? phase.loaded : 0,
     playable,
@@ -863,6 +873,71 @@ export function PlayerScreen(props: ScreenProps) {
 
   const playing = snapshot.status === 'playing';
   const togglePlay = () => (playing ? onPause() : onPlayCounted());
+
+  // ── a tap on a chord: its shape (ChordShapeSheet.tsx) ──────────────────────
+  const shapeFrom = useRef<HTMLElement | null>(null);
+  const [shapeHintSeen, setShapeHintSeen] = useState(true);
+  useEffect(() => setShapeHintSeen(readFlag(SHAPE_HINT_SEEN_KEY)), []);
+  const [shapeByPointer, setShapeByPointer] = useState(false);
+  const onShape = useCallback((c: ShapeChord, from: HTMLElement, byPointer: boolean) => {
+    shapeFrom.current = from;
+    setShapeByPointer(byPointer);
+    setShape(c);
+    setShapeHintSeen(true);
+    writeFlag(SHAPE_HINT_SEEN_KEY);
+  }, []);
+  const closeShape = useCallback(() => setShape(null), []);
+  const shapeOpen = shape !== null;
+  // Capo and the chord view are changed in the menu or a sheet, and the click that opens those closes this.
+  useEffect(closeShape, [closeShape, jobId]);
+  // While it is open: the chords move out from under it, what it covers is inert, and a tap
+  // that is not on it, on another chord or (desktop) on a visible control closes it.
+  useLayoutEffect(() => {
+    if (!shapeOpen) return undefined;
+    const chords = chordsRef.current;
+    const layer = globalThis.document?.querySelector<HTMLElement>('[data-testid="shape-sheet"]');
+    if (!chords || !layer) return undefined;
+    const fit = () => {
+      chords.style.margin = '';
+      const c = chords.getBoundingClientRect();
+      const s = layer.getBoundingClientRect();
+      if (s.left > c.left + CHORDS_MIN_W / 2) chords.style.marginRight = `${Math.max(0, Math.min(c.right - s.left + 12, c.width - CHORDS_MIN_W))}px`;
+      else chords.style.marginBottom = `${Math.max(0, Math.min(c.bottom - s.top + 8, c.height - CHORDS_MIN_H))}px`;
+    };
+    fit();
+    const covered = desktop ? [] : Array.from(chords.closest('[data-testid="player-body"]')?.querySelectorAll<HTMLElement>('fieldset, [data-testid="part-pills"], [data-testid="transport"]') ?? []);
+    for (const el of covered) el.inert = true;
+    const onClick = (e: MouseEvent) => {
+      const t = e.target as Element | null;
+      if (!t?.closest || layer.contains(t) || t.closest(`[${SHAPE_TAP_ATTR}]`)) return;
+      if (desktop && t.closest('[data-testid="player-body"]') && t.closest('button, input, [role="slider"]') && !t.closest('[data-opens-sheet]')) return;
+      closeShape();
+    };
+    globalThis.window.addEventListener('resize', fit);
+    globalThis.document.addEventListener('click', onClick, true);
+    return () => {
+      globalThis.window.removeEventListener('resize', fit);
+      globalThis.document.removeEventListener('click', onClick, true);
+      chords.style.margin = '';
+      for (const el of covered) el.inert = false;
+    };
+  }, [shapeOpen, desktop, playable, closeShape]);
+  // A count: the numbers must be seen. The sheet stays only if it is not over them.
+  useLayoutEffect(() => {
+    if (!counting || !shapeOpen) return;
+    const n = globalThis.document.querySelector('[data-testid="count-in"] > span')?.getBoundingClientRect();
+    const s = globalThis.document.querySelector('[data-testid="shape-sheet"]')?.getBoundingClientRect();
+    if (n && s && n.left < s.right && s.left < n.right && n.top < s.bottom && s.top < n.bottom) closeShape();
+  }, [counting, shapeOpen, closeShape]);
+  // Opened with a mouse: back to the chord area, where Space still plays (on a chord it would reopen the sheet).
+  // The tapped cell may have left the screen as the song moved on: then the Now chord, then Play.
+  const shapeReturn = () => {
+    if (mouse && shapeByPointer && chordsRef.current) return chordsRef.current;
+    const from = shapeFrom.current?.isConnected ? shapeFrom.current : chordsRef.current?.querySelector<HTMLElement>(`[${SHAPE_TAP_ATTR}]`);
+    return from ?? playButtonRef.current ?? menuButton.current;
+  };
+  const shapeNow = useMemo(() => (nowNext?.nowLabel ? { label: nowNext.nowLabel, name: nowNext.now, spoken: nowNext.nowSpoken } : null), [nowNext]);
+  const shapeNext = useMemo(() => (nowNext?.nextLabel ? { label: nowNext.nextLabel, name: nowNext.next, spoken: nowNext.nextSpoken } : null), [nowNext]);
 
   // P1.2: no chords -> the section name large, bar/beat, one line. Design audit
   // #6 (2026-11-30): no presets here any more (they were phone-only here, and
@@ -1187,6 +1262,7 @@ export function PlayerScreen(props: ScreenProps) {
             <div
               className={styles.chords}
               ref={chordsRef}
+              tabIndex={-1}
               data-testid="player-harmony-track"
               onWheel={onUserScroll}
               onTouchMove={onUserScroll}
@@ -1207,6 +1283,8 @@ export function PlayerScreen(props: ScreenProps) {
                 musicalKey={musicalKey}
                 onHasChords={onHasChords}
                 playing={playing}
+                onShape={onShape}
+                shapeHint={!shapeHintSeen && !startShown}
               />
             </div>
           </div>
@@ -1282,6 +1360,7 @@ export function PlayerScreen(props: ScreenProps) {
               <button
                 type="button"
                 className={styles.asideButton}
+                data-opens-sheet=""
                 onClick={(e) => {
                   chartOpener.current = e.currentTarget;
                   setChartOpen(true);
@@ -1312,6 +1391,19 @@ export function PlayerScreen(props: ScreenProps) {
           onTogglePlay={togglePlay}
         />
       ) : null}
+
+      <ChordShapeSheet
+        chord={shape}
+        now={shapeNow}
+        next={shapeNext}
+        defaultInstrument={part === 'keys' ? 'piano' : 'guitar'}
+        playing={playing}
+        canPlay={playable && snapshot.durationSec > 0}
+        onTogglePlay={togglePlay}
+        onClose={closeShape}
+        returnFocus={shapeReturn}
+        byPointer={shapeByPointer}
+      />
 
       <Sheet
         open={chartOpen}

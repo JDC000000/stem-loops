@@ -80,6 +80,7 @@ import {
   type SetListDetail,
   type SetListItem,
 } from '@/lib/set-lists';
+import { ShareSet } from './ShareSet';
 import styles from './SetLists.module.css';
 
 type State =
@@ -859,6 +860,8 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
           })}
         </ol>
       )}
+
+      {editable ? <ShareSet listId={list.id} name={list.name} hasSongs={itemCount > 0} /> : null}
 
       {editable ? (
         <div className={styles.actions}>

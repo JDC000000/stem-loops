@@ -18,7 +18,8 @@
   bottom: 0;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  --bar-gap: 8px;
+  gap: var(--bar-gap);
   padding: 12px 0 calc(12px + env(safe-area-inset-bottom));
   background: var(--bg-page);
 }
@@ -28,6 +29,8 @@
 @media (max-width: 20em), (max-height: 20em) { .bar { position: static; } }
 /* On the set page, a link that takes focus scrolls clear of the bar. */
 :global(html):has(.bar:not(.flat)) { scroll-padding-bottom: 140px; }
+/* With the line about songs the copy lacks, the bar is taller. */
+:global(html):has(.bar:not(.flat) > .missing) { scroll-padding-bottom: 200px; }
 .primary {
   display: flex;
   align-items: center;
@@ -48,7 +51,12 @@
 .primary:hover { background: var(--accent-hover); }
 .primary:active { background: var(--accent-active); }
 .primary[aria-disabled='true'] { opacity: 0.6; cursor: progress; }
-.note:empty { display: none; }
+/* An empty status line stays in the page (display:none would drop it from the accessibility
+   tree, and a screen reader could miss what it says next); it just takes no room. */
+.note:empty { min-height: 0; margin: 0; }
+.bar > .note:empty { margin-top: calc(-1 * var(--bar-gap)); } /* and no extra gap in the bar */
+/* .focusHead (its no-ring rule is below) keeps a ring for keyboard users, so they see where focus went (#1071 R1); the extra :focus outranks that rule. */
+.focusHead:focus:focus-visible { outline: 2px solid var(--text-primary); outline-offset: 2px; }
 
 /* S1 / S2 */
 .crumbs { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin: 0; font-size: 14px; }

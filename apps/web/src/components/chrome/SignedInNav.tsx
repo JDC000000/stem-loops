@@ -41,6 +41,7 @@ import { usePathname } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { isSongLibraryPath, songLibraryCurrent, type AriaCurrent } from '@/lib/nav-current';
 import { hasSessionCookie } from '@/lib/session-hint';
+import { sharedPageOf } from '@/lib/set-share';
 
 export type SignedInNavProps = {
   /**
@@ -87,11 +88,11 @@ export default function SignedInNav({ signedIn }: SignedInNavProps) {
   }, [signedIn]);
   const showAccount = signedIn ?? hinted;
 
-  // Sign in from the Download loops page comes back to it, as the page's own button does. Only
-  // there: elsewhere the login page's default landing is the right one, and no other item may
-  // carry a query (test/signed-in-nav.test.mjs).
-  const onLoops = pathname === '/loops';
-  const signInHref = onLoops ? `/login?return_to=${encodeURIComponent('/loops')}` : '/login';
+  // Sign in from the Download loops page, or from a shared set or one of its songs, comes back to
+  // it, as the page's own button does. Only there: elsewhere the login page's default landing is
+  // the right one, and no other item may carry a query (test/signed-in-nav.test.mjs).
+  const comeBack = pathname === '/loops' ? '/loops' : sharedPageOf(pathname);
+  const signInHref = comeBack ? `/login?return_to=${encodeURIComponent(comeBack)}` : '/login';
 
   // Story 7.2: the tool, Download loops, Song library and Account, in the
   // order the design canvas shows (kept from PR #208); Pricing (P6) sits just

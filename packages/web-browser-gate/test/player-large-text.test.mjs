@@ -334,7 +334,7 @@ for (const percent of [130, 200])
     try {
       if (SHOTS) await page.screenshot({ path: `${SHOTS}/large-844x390-${percent}.png` });
       assert.equal(await page.locator('[data-large-text]').count(), 0);
-      assert.equal((await page.$$('[data-testid="section-strip"] button')).length, 6);
+      assert.equal((await page.$$('[data-testid="section-strip"] button[data-index]')).length, 6);
       assert.deepEqual(await page.evaluate(unreachable, 'fieldset button, [data-testid="transport"] button'), []);
     } finally {
       await ctx.close();

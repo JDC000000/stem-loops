@@ -1,2 +1,4 @@
 .vercel
 .env*
+# local layout-measure scratch (29C)
+.ssr-tmp*

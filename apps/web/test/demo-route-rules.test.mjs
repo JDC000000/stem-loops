@@ -71,6 +71,7 @@ const dbStub = dataUrl(`
     if (/FROM loops/.test(t)) return { rows: [{ id: 'l1', job_id: st.job.id, stem: 'drums', section_label: 'verse', start_sec: 0, end_sec: 8, bpm: 102, musical_key: st.loopKey ?? 'G minor', cut_at: st.cutLoops ? '2026-11-18T00:00:00Z' : null, r2_key: 'jobs/' + st.job.id + '/loops/drums_verse.wav', filename: 'drums_verse.wav' }], rowCount: 1 };
     if (/INSERT INTO loop_requests/.test(t)) return { rows: [{ id: 'req-1', status: 'queued', created_at: 'now' }], rowCount: 1 };
     if (/FROM loop_requests/.test(t)) return { rows: [], rowCount: 0 };
+    if (/song_part_fixes/.test(t)) return { rows: [], rowCount: 0 };
     if (/FROM entitlements e/.test(t)) {
       return { rows: [{ plan_code: 'studio', period_start: new Date(Date.now() - 864e5).toISOString(),
         period_end: new Date(Date.now() + 864e5 * 20).toISOString(), jobs_used: 0, sub_status: 'active',

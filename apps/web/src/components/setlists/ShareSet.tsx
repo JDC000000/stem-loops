@@ -5,15 +5,27 @@
 // "Turn off link" with a confirm in the page. Turned off, a link never works again: the next
 // share makes a new one.
 import { useEffect, useRef, useState } from 'react';
-import { SHARE_NOTE, type ShareResponse } from '@/lib/set-share';
+import { SHARE_COPY_NOTE, SHARE_NOTE, type ShareResponse } from '@/lib/set-share';
+import { SHARE_FULL_NOTE, SHARE_LIMIT_NOTE } from '@/lib/set-share-join';
 import { fieldStyle } from '@/lib/ui/form-styles';
 import styles from './SetLists.module.css';
 
 const FAILED = 'We could not reach stem-loops. Check your connection and try again.';
 
-export function ShareSet({ listId, name, hasSongs }: { listId: string; name: string; hasSongs: boolean }) {
+export interface ShareSetProps {
+  readonly listId: string;
+  readonly name: string;
+  readonly hasSongs: boolean;
+  /** This set is itself a copy made from someone's link: its copied chords do not go further. */
+  readonly copy?: boolean;
+  /** Told whether a link is on, once known and after every change (the delete confirm says so). */
+  readonly onLink?: (on: boolean) => void;
+}
+
+export function ShareSet({ listId, name, hasSongs, copy: isCopy = false, onLink }: ShareSetProps) {
   const api = `/api/set-lists/${encodeURIComponent(listId)}/share`;
   const [url, setUrl] = useState<string | null>(null);
+  const [full, setFull] = useState(false);
   const [busy, setBusy] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [message, setMessage] = useState('');
@@ -42,13 +54,16 @@ export function ShareSet({ listId, name, hasSongs }: { listId: string; name: str
       try {
         const res = await fetch(api, { cache: 'no-store', signal: ac.signal });
         const b = res.ok ? ((await res.json()) as ShareResponse) : null;
-        if (!ac.signal.aborted && taps.current === 0) setUrl(linkOf(b));
+        if (ac.signal.aborted || taps.current > 0) return;
+        setUrl(linkOf(b));
+        setFull(b?.full === true);
+        if (b) onLink?.(linkOf(b) !== null);
       } catch {
         /* see above */
       }
     })();
     return () => ac.abort();
-  }, [api]);
+  }, [api, onLink]);
 
   const send = async (method: 'POST' | 'DELETE'): Promise<boolean> => {
     taps.current += 1;
@@ -62,6 +77,8 @@ export function ShareSet({ listId, name, hasSongs }: { listId: string; name: str
         return false;
       }
       setUrl(linkOf(b));
+      setFull(b?.full === true);
+      onLink?.(linkOf(b) !== null);
       return true;
     } catch {
       setMessage(FAILED);
@@ -118,7 +135,7 @@ export function ShareSet({ listId, name, hasSongs }: { listId: string; name: str
           {confirming ? (
             <div role="group" aria-labelledby="set-share-confirm">
               <p id="set-share-confirm" className={styles.status}>
-                Turn off this link? People who have it won’t be able to open this set.
+                Turn off this link? People who have it won’t be able to open this set. People who already joined keep their copy.
               </p>
               <div className={styles.shareActions}>
                 <button type="button" className={styles.danger} aria-disabled={busy} onClick={turnOff} data-share="confirm">
@@ -167,7 +184,10 @@ export function ShareSet({ listId, name, hasSongs }: { listId: string; name: str
           Share this set
         </button>
       ) : null}
-      <p className={styles.status}>{SHARE_NOTE}</p>
+      <p className={styles.status}>{isCopy ? SHARE_COPY_NOTE : SHARE_NOTE}</p>
+      <p className={styles.status} data-testid="set-share-limit">
+        {full ? SHARE_FULL_NOTE : SHARE_LIMIT_NOTE}
+      </p>
       <p className={styles.status} role="status" data-testid="set-share-message">
         {message}
       </p>

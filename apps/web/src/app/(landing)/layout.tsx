@@ -1,12 +1,23 @@
 import { IconSprite } from '@/components/landing/Icons';
+import { PICK_UP_EXPECTED_CLASS, PICK_UP_SHOWN_KEY } from '@/lib/pick-up';
 import '@/styles/landing.css';
 import '@/styles/landing-color.css';
 
 // JetBrains Mono is loaded app-wide by app/layout.tsx (it sets --font-jbm on <html>).
 
+// (3) a device that showed "Pick up where you left off" last time, and still holds a session
+// cookie, gets html.pick-up-expected: its space above the paste box is held before first paint
+// (components/landing/PickUpCard.tsx). The cookie test is lib/session-hint.ts hasSessionCookie.
+// The flag is the card's last height in px ('0' = nothing to show), so the held space matches it.
+const PICK_UP_BOOT =
+  `try{var h=+localStorage.getItem('${PICK_UP_SHOWN_KEY}'),d=document.documentElement;if(h>0&&/(?:^|;\\s*)sb-[^=;]+-auth-token(?:\\.\\d+)?=[^;]/.test(document.cookie))` +
+  `{d.classList.add('${PICK_UP_EXPECTED_CLASS}');d.style.setProperty('--pick-up-h',Math.min(Math.max(h,120),400)+'px')}}catch(e){}`;
+
 const INLINE_BOOT =
+  PICK_UP_BOOT +
   "document.documentElement.classList.add('js');" +
-  "document.addEventListener('submit',function(e){if(e.target&&e.target.id==='tool')e.preventDefault()},true);";
+  "document.addEventListener('submit',function(e){if(e.target&&e.target.id==='tool')e.preventDefault()},true);" +
+  signedInHint();
 
 // Landing, /terms and /privacy. The job and history pages keep their own styles: this
 // group's stylesheet only loads here, and the landing hands off to a job with a full
@@ -25,4 +36,11 @@ export default function LandingLayout({ children }: { children: React.ReactNode 
       {children}
     </div>
   );
+}
+
+/** (3) html.signed-in-hint when this browser holds a session cookie (lib/session-hint.ts
+ *  hasSessionCookie): a returning player's phone skips the home switch card (landing.css),
+ *  decided before first paint so nothing moves. A hint only: no auth decision rests on it. */
+function signedInHint(): string {
+  return `try{if(/(?:^|;\\s*)sb-[^=;]+-auth-token(?:\\.\\d+)?=[^;]/.test(document.cookie))document.documentElement.classList.add('signed-in-hint')}catch(e){}`;
 }

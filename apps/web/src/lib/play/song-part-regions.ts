@@ -11,8 +11,8 @@ import type { LoopRegion } from './types.ts';
  * Neighbouring parts with one name become one part (the detector cuts a long chorus every few
  * bars), scored by the time-weighted mean of their confidences.
  */
-function joinSameName(regions: readonly Required<LoopRegion>[]): Required<LoopRegion>[] {
-  const out: Required<LoopRegion>[] = [];
+function joinSameName(regions: readonly Required<Omit<LoopRegion, 'name'>>[]): Required<Omit<LoopRegion, 'name'>>[] {
+  const out: Required<Omit<LoopRegion, 'name'>>[] = [];
   for (const r of regions) {
     const last = out[out.length - 1];
     if (last?.label !== r.label) {

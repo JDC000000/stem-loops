@@ -15,6 +15,7 @@ import { JOIN_COPY, joinApi, type JoinErrorCode, type JoinResponse } from '@/lib
 import { readPart } from '@/lib/play/presets';
 import { setHref } from '@/lib/set-lists';
 import type { SharedViewer } from '@/lib/set-share';
+import { useBackToClose } from '@/lib/ui/back-to-close';
 import setStyles from '@/components/setlists/SetLists.module.css';
 import styles from './SetShare.module.css';
 import { PartForSet } from './PartForSet';
@@ -24,16 +25,20 @@ import {
   JOIN_AUDIO_NOTE,
   JOIN_CTA,
   JOIN_LEAD,
+  JOIN_LEAD_NO_CHORDS,
   JOIN_LEAD_SIGNED_IN,
+  JOIN_LEAD_SIGNED_IN_NO_CHORDS,
   JOIN_SIGNIN,
   JOIN_SIGNUP,
   JOIN_TEXT,
+  JOIN_TEXT_NO_CHORDS,
   JOIN_TITLE,
   JOINING,
   OPEN_COPY,
   OPEN_OWN_SET,
   SET_FULL,
   markJoin,
+  missingSongs,
   signinWithJoin,
   signupWithJoin,
   songCount,
@@ -52,6 +57,8 @@ export interface JoinSetProps {
   readonly setName: string;
   readonly songCount: number;
   readonly signedIn: boolean;
+  /** false: not one song of this set shows chords (its page says so per song), so none are promised. */
+  readonly chords?: boolean;
   /** The viewer's own set (own) or the copy they already have. Null: neither, or signed out. */
   readonly mine?: SharedViewer['mine'];
   /** No one new can join. False for someone who already has a seat. */
@@ -66,7 +73,7 @@ export interface JoinSetProps {
 
 const navigate = (href: string) => window.location.assign(href);
 
-export function JoinSet({ token, setName, songCount: count, signedIn, mine = null, full = false, autoJoin = false, sticky = true, go = navigate }: JoinSetProps) {
+export function JoinSet({ token, setName, songCount: count, signedIn, chords = true, mine = null, full = false, autoJoin = false, sticky = true, go = navigate }: JoinSetProps) {
   const [phase, setPhase] = useState<Phase>({ kind: 'idle' });
   const busy = useRef(false);
   const live = useRef(true);
@@ -132,15 +139,31 @@ export function JoinSet({ token, setName, songCount: count, signedIn, mine = nul
     else if (!full) void join();
   }, [autoJoin, signedIn, mineId, full, go, join, token]);
 
-  // The sign-up panel replaces the tapped button: its heading takes focus.
+  // The sign-up panel replaces the tapped button at the end of the page: all of it comes into view
+  // (its buttons, not only its heading) and its heading takes focus. The phone's Back closes it:
+  // the songs are where they were at the tap, with focus on the button again.
+  const signupPanel = useRef<HTMLElement | null>(null);
   const signupTitle = useRef<HTMLHeadingElement | null>(null);
+  const cta = useRef<HTMLButtonElement | null>(null);
+  const scrollAtTap = useRef(0);
+  const wasSignup = useRef(false);
+  const signup = phase.kind === 'signup';
   useEffect(() => {
-    if (phase.kind === 'signup') signupTitle.current?.focus();
-  }, [phase.kind]);
+    if (signup) {
+      signupTitle.current?.focus({ preventScroll: true });
+      signupPanel.current?.scrollIntoView?.({ block: 'nearest' });
+    } else if (wasSignup.current) {
+      window.scrollTo?.(0, scrollAtTap.current);
+      cta.current?.focus({ preventScroll: true });
+    }
+    wasSignup.current = signup;
+  }, [signup]);
+  useBackToClose(signup, () => setPhase({ kind: 'idle' }));
 
   const joining = phase.kind === 'joining';
   const tap = () => {
     if (joining) return;
+    scrollAtTap.current = window.scrollY;
     if (signedIn) void join();
     else setPhase({ kind: 'signup' });
   };
@@ -152,14 +175,14 @@ export function JoinSet({ token, setName, songCount: count, signedIn, mine = nul
 
   if (phase.kind === 'signup') {
     return (
-      <section className={styles.join} aria-labelledby="join-title" data-testid="join-signup">
+      <section ref={signupPanel} className={styles.join} aria-labelledby="join-title" data-testid="join-signup">
         <p className={styles.kicker}>
           {setName} · {songCount(count)}
         </p>
         <h2 className={`${styles.joinTitle} ${styles.focusHead}`} id="join-title" ref={signupTitle} tabIndex={-1}>
           {JOIN_TITLE}
         </h2>
-        <p className={setStyles.status}>{JOIN_TEXT}</p>
+        <p className={setStyles.status}>{chords ? JOIN_TEXT : JOIN_TEXT_NO_CHORDS}</p>
         <a className={styles.primary} href={signupWithJoin(token)} onClick={() => markJoin(token)} data-testid="join-signup-link">
           {JOIN_SIGNUP}
         </a>
@@ -186,6 +209,11 @@ export function JoinSet({ token, setName, songCount: count, signedIn, mine = nul
     return (
       <div className={bar} data-testid="have-copy">
         <p className={styles.lead}>{HAVE_COPY}</p>
+        {mine.missing ? (
+          <p className={`${styles.lead} ${styles.missing}`} data-testid="copy-missing">
+            {missingSongs(mine.missing)}
+          </p>
+        ) : null}
         <a className={styles.primary} href={setHref(mine.id)} data-testid="open-copy">
           {OPEN_COPY}
         </a>
@@ -208,9 +236,9 @@ export function JoinSet({ token, setName, songCount: count, signedIn, mine = nul
   return (
     <div className={bar} data-testid="join-bar">
       <p className={styles.lead} data-testid="join-lead">
-        {signedIn ? JOIN_LEAD_SIGNED_IN : JOIN_LEAD}
+        {signedIn ? (chords ? JOIN_LEAD_SIGNED_IN : JOIN_LEAD_SIGNED_IN_NO_CHORDS) : chords ? JOIN_LEAD : JOIN_LEAD_NO_CHORDS}
       </p>
-      <button type="button" className={styles.primary} onClick={tap} aria-disabled={joining || undefined} data-testid="join-cta">
+      <button ref={cta} type="button" className={styles.primary} onClick={tap} aria-disabled={joining || undefined} data-testid="join-cta">
         {JOIN_CTA}
       </button>
       <p className={styles.note} role="status" data-testid="join-status">

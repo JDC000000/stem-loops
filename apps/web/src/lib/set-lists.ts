@@ -32,6 +32,13 @@ export const DEMO_SET = Object.freeze(
 /** The one sentence the list page and the delete confirm both say (AC 3). */
 export const DELETE_LIST_NOTE = 'Deleting a list never deletes songs.';
 
+/** The same place, for a copy made from a bandmate's link: its chords are only here. */
+export const DELETE_COPY_NOTE = 'This is your copy. Deleting it also takes away the chords that came with it. Songs in your own song library stay there, and your bandmate’s set does not change.';
+/** In the delete confirm, when the list's own link is on. */
+export const DELETE_SHARED_NOTE = 'Its link stops working. People who already joined keep their copy.';
+/** The same when we could not check for a link. */
+export const DELETE_MAYBE_SHARED_NOTE = 'If you shared it, its link stops working. People who already joined keep their copy.';
+
 /** Where an item stands right now (resolved at read time, never stored). */
 export type SetListItemState = 'ready' | 'processing' | 'expired' | 'unavailable';
 export type SetListItemSource = 'link' | 'upload' | 'demo';
@@ -122,29 +129,36 @@ export const canAddSong = (count: number): boolean => count < MAX_SET_LIST_SONGS
 
 /** Where "Next song ›" goes from the song playing now (AC 7). */
 export type NextInSet = {
-  /** The next playable item after the current one, or null at the end of the list. */
+  /** The next item after the current one that plays or has a chart to read, or null at the end. */
   next: SetListItem | null;
-  /** How many items after the current one were skipped (expired, unavailable, processing). */
+  /** How many items were skipped on the way to it: no audio now, and no chart either. */
   skipped: number;
   /** 0-based index of the current song in the list, -1 when it is not in it. */
   index: number;
 };
 
+/** Does the item play now? */
+const plays = (it: SetListItem): boolean => it.state === 'ready' && !!it.job_id;
+/** No audio, but its chart can be read (a song in a bandmate's copy, SetListItem.chart). */
+export const chartOnly = (it: SetListItem): boolean => !it.job_id && it.chart === true;
+
 /**
- * From the job playing now, the next item that can play. Items that are not `ready` are
- * skipped and counted, so the player can say so in one line. Never wraps past the end.
+ * From the item at `index`, the next one that plays or has a chart. The others are skipped and
+ * counted, so the row can say so in one line. Never wraps past the end.
  */
-export function nextInSet(items: readonly SetListItem[], currentJobId: string): NextInSet {
-  const index = items.findIndex((it) => it.job_id === currentJobId);
+export function nextAfter(items: readonly SetListItem[], index: number): NextInSet {
   if (index < 0) return { next: null, skipped: 0, index };
   let skipped = 0;
   for (let i = index + 1; i < items.length; i += 1) {
-    const it = items[i];
-    if (it.state === 'ready' && it.job_id) return { next: it, skipped, index };
+    if (plays(items[i]) || chartOnly(items[i])) return { next: items[i], skipped, index };
     skipped += 1;
   }
   return { next: null, skipped, index };
 }
+
+/** nextAfter, from the job playing now. */
+export const nextInSet = (items: readonly SetListItem[], currentJobId: string): NextInSet =>
+  nextAfter(items, items.findIndex((it) => it.job_id === currentJobId));
 
 /** The one-line notice for skipped items ('' when none were skipped). */
 export function skippedNotice(skipped: number): string {
@@ -160,6 +174,21 @@ export function playHref(jobId: string, setId: string): string {
 /** The list page for a set id. */
 export function setHref(setId: string): string {
   return `/sets/${encodeURIComponent(setId)}`;
+}
+
+/** The address of one song's chart inside its set (BandmateSet opens it straight away). */
+export function chartHref(setId: string, itemId: string): string {
+  return `${setHref(setId)}?song=${encodeURIComponent(itemId)}`;
+}
+
+/** The `?song=` of a set page's address, or null. An id that is not in the set opens nothing. */
+export function readSongParam(search: string | null | undefined): string | null {
+  return new URLSearchParams(search ?? '').get('song') || null;
+}
+
+/** Where "Next song ›" goes: the player, or the chart of a song that has no audio. */
+export function nextHref(item: SetListItem, setId: string): string {
+  return chartOnly(item) ? chartHref(setId, item.item_id) : playHref(item.job_id as string, setId);
 }
 
 /** The order after moving item `i` by `delta` (-1 up, +1 down); the same order at an edge. */

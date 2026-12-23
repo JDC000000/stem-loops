@@ -185,6 +185,8 @@ export interface LoopRegion {
   readonly endSec: number;
   /** e.g. "chorus". Absent for a hand-dragged region. */
   readonly label?: string;
+  /** The name the screen shows for it, once decided (saved names included); absent = named from `label`. */
+  readonly name?: string;
   /**
    * D16 phase B: how sure the worker is of `label`, 0..1 (the weakest
    * `loops.section_confidence` among the rows the region was built from).

@@ -217,6 +217,33 @@ test('visitor: the set name, songs in order and chords, signed out; no secret in
   }
 });
 
+test("the chart has the player's part names; without any it falls back to the loops; nothing else of the event leaves", { skip }, async () => {
+  const a = await user();
+  const song = await job(a, { title: 'Parts' });
+  const s = await set(a, 'Named', [song]);
+  await pool.query(
+    `INSERT INTO loops (id, job_id, stem, section_label, energy_class, start_sec, end_sec, start_bar, bar_count, bpm, r2_key, filename)
+     VALUES (gen_random_uuid(), $1, 'drums', 'verse', 'mid', 0, 8, 0, 4, 120, 'k', 'f')`,
+    [song],
+  );
+  const token = await turnOn(a, s.id);
+  const sections = async () => (await read(token, s.items[0])).body.sections.map((x) => [x.startSec, x.endSec, x.label, x.confidence]);
+  const loopsOnly = await sections();
+  const event = (stage, detail, ago) => pool.query(
+    `INSERT INTO job_events (job_id, stage, phase, detail, created_at) VALUES ($1, $2, 'completed', $3, now() - $4 * interval '1 minute')`,
+    [song, stage, detail, ago],
+  );
+  const parts = (label) => [{ start_sec: 0, end_sec: 10, label: 'intro', confidence: 0.9 }, { start_sec: 10, end_sec: 30, label, confidence: 0.4 }];
+  await event('separating', { cost_usd: 9.87 }, 9);
+  await event('extracting', { cost_usd: 9.87, song_parts: parts('bridge') }, 8);
+  assert.deepEqual(await sections(), [[0, 10, 'intro', 0.9], [10, 30, 'bridge', 0.4]]);
+  assert.ok(!JSON.stringify((await read(token, s.items[0])).body).includes('cost'));
+  await event('extracting', { song_parts: parts('solo') }, 7);
+  assert.deepEqual((await sections())[1], [10, 30, 'solo', 0.4], 'a re-run replaces them');
+  await event('extracting', { song_parts: 'junk' }, 6);
+  assert.deepEqual(await sections(), loopsOnly);
+});
+
 test('revoked, unknown and malformed tokens, and an item of another set, are all the same 404', { skip }, async () => {
   const a = await user();
   const b = await user();

@@ -252,10 +252,10 @@ for (const [name, file] of Object.entries(ROUTES)) {
 
 // The pure rule, cell by cell (DESIGN-PROPOSAL v1.5 P3.1). [signed out, other user, owner].
 const RULE = {
-  demo: { read: [1, 1, 1], download: [0, 0, 1], cut_loops: [0, 0, 1], edit_chords: [0, 0, 1], delete: [0, 0, 1], claim: [0, 0, 1] },
-  'orphaned demo': { read: [1, 1, 1], download: [0, 0, 0], cut_loops: [0, 0, 0], edit_chords: [0, 0, 0], delete: [0, 0, 0], claim: [0, 0, 0] },
-  ordinary: { read: [0, 0, 1], download: [0, 0, 1], cut_loops: [0, 0, 1], edit_chords: [0, 0, 1], delete: [0, 0, 1], claim: [0, 0, 0] },
-  'anonymous ordinary': { read: [1, 1, 1], download: [1, 1, 1], cut_loops: [1, 1, 1], edit_chords: [0, 0, 0], delete: [0, 0, 0], claim: [0, 1, 1] },
+  demo: { read: [1, 1, 1], download: [0, 0, 1], cut_loops: [0, 0, 1], edit_chords: [0, 0, 1], name_parts: [0, 0, 0], delete: [0, 0, 1], claim: [0, 0, 1] },
+  'orphaned demo': { read: [1, 1, 1], download: [0, 0, 0], cut_loops: [0, 0, 0], edit_chords: [0, 0, 0], name_parts: [0, 0, 0], delete: [0, 0, 0], claim: [0, 0, 0] },
+  ordinary: { read: [0, 0, 1], download: [0, 0, 1], cut_loops: [0, 0, 1], edit_chords: [0, 0, 1], name_parts: [0, 0, 1], delete: [0, 0, 1], claim: [0, 0, 0] },
+  'anonymous ordinary': { read: [1, 1, 1], download: [1, 1, 1], cut_loops: [1, 1, 1], edit_chords: [0, 0, 0], name_parts: [0, 0, 0], delete: [0, 0, 0], claim: [0, 1, 1] },
 };
 const FACTS = {
   demo: { ownerId: OWNER, isDemo: true },
@@ -266,7 +266,7 @@ const FACTS = {
 const loadAccess = async () =>
   import(dataUrl(toJs('src/lib/job-access.ts').replace(/from ['"]@\/lib\/auth\/supabase['"]/, `from '${getUserStub}'`)) + '#' + Math.random());
 
-test('decideJobAccess: every cell of the P3.1 rule table (6 actions × 3 callers × 4 job kinds)', async () => {
+test('decideJobAccess: every cell of the P3.1 rule table (7 actions × 3 callers × 4 job kinds)', async () => {
   const access = await loadAccess();
   assert.deepEqual([...access.JOB_ACTIONS].sort(), Object.keys(RULE.demo).sort(), 'an action is missing from the table');
   let cells = 0;
@@ -278,7 +278,7 @@ test('decideJobAccess: every cell of the P3.1 rule table (6 actions × 3 callers
       });
     }
   }
-  assert.equal(cells, 72);
+  assert.equal(cells, 84);
 });
 
 test('decideJobAccess fails closed: is_demo must be a literal true; user_id undefined is owned', async () => {

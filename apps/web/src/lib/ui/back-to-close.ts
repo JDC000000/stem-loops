@@ -25,13 +25,28 @@ interface Layer {
 const layers: Layer[] = [];
 let queued = false;
 /** Components on the page that use the hook. The listeners stay while there is one, open or
- *  not: a reload's step, and Forward to a closed layer's entry, happen with no layer open. */
+ *  not: a reload's step, and Forward to a closed layer's entry, happen with no layer open. They
+ *  also stay for a step still under way when the last one goes, so its popstate is heard. */
 let users = 0;
 /** history.go() is asynchronous: until its popstate arrives (a few ms), the step under way is
  *  ours. It has an end time because a cancelled step gets no popstate, and Back must work after. */
 let stepUntil = 0;
 const STEP_MS = 500;
 const stepping = () => Date.now() < stepUntil;
+
+let listening = false;
+function listen(): void {
+  if (listening) return;
+  listening = true;
+  window.addEventListener('popstate', onPopState);
+  window.addEventListener('pageshow', onPageShow);
+}
+function unlisten(): void {
+  if (users > 0 || stepping()) return;
+  listening = false;
+  window.removeEventListener('popstate', onPopState);
+  window.removeEventListener('pageshow', onPageShow);
+}
 
 function depth(): number {
   const n = (window.history.state as Record<string, unknown> | null)?.[KEY];
@@ -43,7 +58,8 @@ function sync(): void {
   if (typeof window === 'undefined' || stepping()) return;
   const have = depth();
   if (have > layers.length) {
-    if (users > 0) stepUntil = Date.now() + STEP_MS; // else nobody hears its popstate
+    stepUntil = Date.now() + STEP_MS;
+    listen(); // the last user may just have gone: this step's popstate must be heard all the same
     window.history.go(layers.length - have);
     return;
   }
@@ -65,6 +81,7 @@ function queueSync(): void {
 function onPopState(): void {
   const own = stepping();
   stepUntil = 0;
+  unlisten();
   if (!own) while (layers.length > depth()) layers.pop()?.close();
   // After the browser has put the scroll back (or, in manual, left it alone).
   setTimeout(queueSync, 0);
@@ -85,15 +102,12 @@ export function useBackToClose(open: boolean, onClose: () => void): void {
   close.current = onClose;
 
   useEffect(() => {
-    if (users++ === 0) {
-      window.addEventListener('popstate', onPopState);
-      window.addEventListener('pageshow', onPageShow);
-    }
+    users++;
+    listen();
     queueSync();
     return () => {
-      if (--users > 0) return;
-      window.removeEventListener('popstate', onPopState);
-      window.removeEventListener('pageshow', onPageShow);
+      users--;
+      unlisten();
     };
   }, []);
 

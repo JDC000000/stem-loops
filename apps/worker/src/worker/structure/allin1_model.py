@@ -4,8 +4,8 @@ Ported to NumPy from "All-In-One Metrical and Functional Structure Analysis with
 Attentions on Demixed Audio" (Kim & Nam, WASPAA 2023), https://github.com/mir-aidj/all-in-one
 (code MIT, (c) 2023 Taejun Kim). The spectrogram front end follows madmom's signal, STFT and
 filterbank CODE (BSD-2-Clause, LICENSE-madmom); none of madmom's non-commercial model files are
-used. Eval mode only: every dropout is the identity. Only the part-boundary and part-name heads
-are ported; beats and downbeats already come from extractor/beat_grid.py.
+used. Eval mode only: every dropout is the identity. The part-boundary, part-name and downbeat
+heads are ported; the beats themselves come from extractor/beat_grid.py.
 
 Why NumPy and not torch: the same reason as chord_providers/btc_model.py. The worker image
 has no torch, and this network is tiny (24 channels, 11 blocks).
@@ -282,15 +282,18 @@ def _block(x: np.ndarray, p: _Params, dilation: int) -> np.ndarray:
 
 
 def activations(spec: np.ndarray, weights: Mapping[str, np.ndarray]) -> tuple:
-    """Logits of the boundary head (T,) and the part-name head (T, 10) for a (4, T, 81) input."""
+    """Logits of the boundary (T,), part-name (T, 10) and downbeat (T,) heads for (4, T, 81)."""
     p = _Params(weights)
     x = np.stack([_embed(s, p.at("embeddings")) for s in spec.astype(np.float32)])
     for i in range(DEPTH):
         x = _block(x, p.at(f"encoder.layers.{i}"), 2**i)
     x = _layer_norm(x, p.at("norm"))
     x = np.moveaxis(x, 0, 1).reshape(x.shape[1], -1)
-    section = _linear(x, p.at("section_classifier.classifier"))[:, 0]
-    return section, _linear(x, p.at("function_classifier.classifier"))
+    return (
+        _linear(x, p.at("section_classifier.classifier"))[:, 0],
+        _linear(x, p.at("function_classifier.classifier")),
+        _linear(x, p.at("downbeat_classifier.classifier"))[:, 0],
+    )
 
 
 # ------------------------------------------------------------------------------ decoding
@@ -321,14 +324,16 @@ def decode_parts(section_logits: np.ndarray, label_logits: np.ndarray) -> list[P
     return parts
 
 
-def detect_parts(
+def listen(
     stems: Mapping[str, np.ndarray], folds: list[Mapping[str, np.ndarray]]
-) -> list[Part]:
-    """The song's parts. ``folds`` are one or more trained weight sets; their logits are averaged."""
+) -> tuple[list[Part], np.ndarray]:
+    """The song's parts, and how likely each frame (``FPS`` a second) is a downbeat.
+
+    ``folds`` are one or more trained weight sets; their logits are averaged.
+    """
     if not folds:
         raise ValueError("no model weights")
     spec = stem_spectrograms(stems)
     outs = [activations(spec, w) for w in folds]
-    return decode_parts(
-        np.mean([o[0] for o in outs], axis=0), np.mean([o[1] for o in outs], axis=0)
-    )
+    section, label, downbeat = (np.mean(head, axis=0) for head in zip(*outs, strict=True))
+    return decode_parts(section, label), expit(downbeat)

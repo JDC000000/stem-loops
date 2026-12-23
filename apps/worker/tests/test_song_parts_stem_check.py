@@ -93,14 +93,13 @@ def test_silence_does_not_break_the_check():
     assert checked_name("verse", 0.9, sound) == ("verse", 0.9)
 
 
-def test_check_names_changes_only_the_name_and_score(monkeypatch):
-    monkeypatch.setattr(parts.model, "SAMPLE_RATE", SR)
+def test_check_names_changes_only_the_name_and_score():
     stems = _song(FULL, {**FULL, "vocals": 0, "guitar": 0.4}, FULL)
     before = [
         {"start_sec": s, "end_sec": s + 10, "label": n, "confidence": 0.9}
         for s, n in ((0, "verse"), (10, "bridge"), (20, "chorus"))
     ]
-    after = parts.check_names(before, stems)
+    after = parts.check_names(before, window_power(stems, SR))
     assert [p["label"] for p in after] == ["verse", "solo", "chorus"]
     assert after[1] == {**before[1], "label": "solo", "confidence": stem_check.GUESS_CONFIDENCE}
 

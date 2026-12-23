@@ -62,7 +62,7 @@ interface SignedUrlEnvelope {
  * Returns an empty array if `segments` is missing / not an array — a valid JSON
  * doc with zero segments is a legal "no chords recognised" response.
  */
-function toObservations(payload: unknown): ChordObservation[] {
+export function toObservations(payload: unknown): ChordObservation[] {
   if (!payload || typeof payload !== 'object') return [];
   const segs = (payload as PlayChordsPayload).segments;
   if (!Array.isArray(segs)) return [];

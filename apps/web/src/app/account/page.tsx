@@ -4,14 +4,14 @@ import { getUser } from '@/lib/auth/supabase';
 import { serverGet, type CreditsBalance, type Entitlements } from '@/lib/billing/server-fetch';
 import BillingButton from '@/components/BillingButton';
 import AccountActions from '@/components/AccountActions';
-import { usageParts, usageHead, localDate } from '@/lib/account-usage';
+import { usageParts, usageHead } from '@/lib/account-usage';
 import UsageLine from '@/components/UsageLine';
+import LocalDate from '@/components/LocalDate';
 import { hasPortalSubscription, showManageSubscription } from '@/lib/billing/portal-eligibility';
 
 export const metadata: Metadata = { title: 'Account', robots: { index: false, follow: false } };
 export const dynamic = 'force-dynamic';
 
-const fmt = (d?: string | null) => (d ? localDate(new Date(d).toISOString(), 'UTC') : '—');
 const section = {
   border: '1px solid var(--border-default, #333)', borderRadius: 'var(--radius-lg)', padding: 16,
   background: 'var(--bg-card, #151515)', marginTop: 16,
@@ -87,7 +87,7 @@ export default async function AccountPage() {
             {bal.data.purchases?.length ? (
               <ul style={{ margin: 0, paddingLeft: 18, ...muted }}>
                 {bal.data.purchases.slice(0, 5).map((p, i) => (
-                  <li key={i}>{p.credits_granted ?? '?'} credits · {fmt(p.created_at)}</li>
+                  <li key={i}>{p.credits_granted ?? '?'} credits<LocalDate at={p.created_at} /></li>
                 ))}
               </ul>
             ) : (

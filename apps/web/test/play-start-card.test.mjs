@@ -1,0 +1,563 @@
+// The start card ("What do you play?", components/play/StartCard.tsx).
+//   * showStartCard: the whole rule for when it shows;
+//   * the REAL Player (load effect, callbacks, count wiring) with a fake engine, stem loader
+//     and phone output: a tap when ready, a tap while loading, Cancel, a hidden tab, a missing
+//     part, no tempo, the count-in toggle, a second visit, a load error, a new song, focus;
+//   * the real engine and click sink: prime() opens ONE context in the tap and load() reuses it.
+import { test } from 'node:test';
+import assert from './helpers/dom-assert.mjs';
+
+import { buildModuleGraph } from './helpers/module-graph.mjs';
+import { withDom } from './helpers/dom.mjs';
+import { COUNT_IN_KEY, createClickSink } from '../src/lib/play/count-in.ts';
+import { PART_STORAGE_KEY } from '../src/lib/play/presets.ts';
+import { WebAudioPlayEngine } from '../src/lib/play/engine.ts';
+
+const graph = buildModuleGraph({
+  name: 'play-start-card',
+  entries: ['components/play/Player.tsx', 'components/play/StartCard.tsx'],
+  overrides: {
+    'components/ChordOverlay.tsx': `import { createElement } from 'react';
+      export const ChordOverlay = () => createElement('div', { 'data-testid': 'chord-overlay' });
+      export default ChordOverlay;`,
+    'lib/play/report-failure.ts': 'export function reportDegradedLoad() {} export function reportStemFetchFailure() {}',
+    // The engine: state and calls live on globalThis.__startRig (set per test).
+    'lib/play/engine.ts': `
+      export const PLAYBACK_RATES = [1, 0.9, 0.75];
+      export const isPlaybackRate = (r) => PLAYBACK_RATES.includes(r);
+      export function createPlayEngine() { return globalThis.__startRig.makeEngine(); }`,
+    'lib/play/load-stems.ts': `
+      export class StemLoadError extends Error {}
+      export function loadStems(jobId, o) { return globalThis.__startRig.load(jobId, o); }
+      export function zeroSourceReason() { return null; }`,
+    // The phone: the <audio> output route is taken.
+    'lib/play/device-support.ts': `
+      export const LIGHT_AUDIO_NOTE = 'Lower audio quality here.';
+      export function readDeviceSignals() { return {}; }
+      export function playbackProfile() { return { backgroundOutput: true, decodeSampleRate: 24000, reason: 'mobile' }; }`,
+    'lib/play/background-audio.ts': `
+      export function createBackgroundOutput() {
+        const rig = globalThis.__startRig;
+        return {
+          routed: true,
+          createOutput: () => ({}),
+          play() { rig.calls.push('element.play'); },
+          pause() { rig.calls.push('element.pause'); },
+          ensurePlaying() {},
+          dispose() {},
+        };
+      }
+      export function routeLatencySec(src, routed) { return routed ? globalThis.__startRig.routeSec : 0; }
+      export function setPlaybackAudioSession() { return true; }
+      export function wireAudioResume() { return () => {}; }
+      export function wireMediaSession() { return null; }`,
+  },
+});
+const React = (await import('react')).default;
+const Player = (await import(graph.url('components/play/Player.tsx'))).default;
+const Card = await import(graph.url('components/play/StartCard.tsx'));
+
+const STEMS = ['drums', 'bass', 'guitar', 'keys', 'vocals', 'other'];
+const BPM = 240; // one bar = 1 s
+
+class SilentCtx {
+  constructor() { this.state = 'suspended'; this.currentTime = 0; this.destination = {}; globalThis.__startRig?.calls.push('click ctx'); }
+  resume() { this.state = 'running'; return Promise.resolve(); }
+  close() { return Promise.resolve(); }
+  createOscillator() { return { frequency: {}, connect() {}, start() {}, stop() {} }; }
+  createGain() { return { gain: { setValueAtTime() {}, exponentialRampToValueAtTime() {} }, connect() {} }; }
+}
+
+function makeRig({ missing = [] } = {}) {
+  const rig = {
+    calls: [], routeSec: 0, loads: [], engine: null,
+    load(jobId, o) {
+      return new Promise((resolve, reject) => {
+        rig.loads.push({ jobId, progress: (n) => o.onProgress(n, 6), reject, finish: () => resolve({
+          sources: [{ name: 'drums', bytes: new ArrayBuffer(8) }], stemFailures: [], stemOutcome: {},
+          healStem: async () => null, healOutcome: () => null, commitStem: async () => false, finish: async () => {},
+        }) });
+      });
+    },
+    makeEngine() {
+      const subs = new Set();
+      let snap = { status: 'idle', positionSec: 0, durationSec: 0, loop: null, degraded: null, error: null, playbackRate: 1, stems: [] };
+      const set = (over) => { snap = { ...snap, ...over }; for (const f of subs) f(snap); };
+      const stem = (name, over) => set({ stems: snap.stems.map((s) => (s.name === name ? { ...s, ...over } : s)) });
+      rig.engine = {
+        canChangeSpeed: true,
+        getSnapshot: () => snap,
+        subscribe: (f) => { subs.add(f); return () => subs.delete(f); },
+        async load() {
+          set({ status: 'ready', durationSec: 120, degraded: missing.length ? { missing } : null, stems: STEMS.map((name) => ({ name, availability: missing.includes(name) ? 'unavailable' : 'ready', gain: 1, muted: false, soloed: false, effectivelySilent: false })) });
+        },
+        prime() { rig.calls.push('engine.prime'); },
+        play() { rig.calls.push('engine.play'); set({ status: 'playing' }); },
+        pause() { rig.calls.push('engine.pause'); set({ status: 'ready' }); },
+        seek(t) { set({ positionSec: t }); },
+        setGain(n, gain) { stem(n, { gain }); },
+        setMute(n, muted) { rig.calls.push(`mute ${n} ${muted}`); stem(n, { muted }); },
+        setSolo(n, soloed) { stem(n, { soloed }); },
+        setLoop() {}, setPlaybackRate() {}, resumeAudio() {},
+        audioLatency: () => ({ outputLatency: 0, baseLatency: 0 }), stretchLatencySec: () => 0,
+        onAudioStateChange: () => () => {}, dispose() {},
+      };
+      return rig.engine;
+    },
+  };
+  return rig;
+}
+
+/** Mounts the real Player over a stem load the test finishes itself. */
+async function scene(opts, body) {
+  await withDom(async (dom) => {
+    const rig = makeRig(opts);
+    globalThis.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
+    globalThis.__startRig = rig;
+    globalThis.AudioContext = SilentCtx;
+    for (const k of [COUNT_IN_KEY, PART_STORAGE_KEY]) globalThis.localStorage.removeItem(k);
+    globalThis.sessionStorage?.clear();
+    if (opts?.part) globalThis.localStorage.setItem(PART_STORAGE_KEY, opts.part);
+    if (opts?.countIn) globalThis.localStorage.setItem(COUNT_IN_KEY, '1');
+    const el = (jobId) => React.createElement(Player, { jobId, loops: [], title: 'Lucky Ticket', bpm: opts && 'bpm' in opts ? opts.bpm : BPM, musicalKey: null });
+    const host = await dom.mount(el('job-a'));
+    const q = (id) => dom.find(`[data-testid="${id}"]`);
+    const t = {
+      dom, rig, q,
+      tap: (id) => dom.act(() => { q(id).focus(); q(id).click(); }),
+      progress: async (n = 3) => { await dom.act(() => rig.loads.at(-1).progress(n)); },
+      finish: async () => { await dom.act(async () => { rig.loads.at(-1).finish(); await new Promise((r) => setTimeout(r, 0)); }); for (let i = 0; i < 6; i += 1) await dom.advance(1); },
+      fail: async () => { await dom.act(async () => { rig.loads.at(-1).reject(new Error('x')); }); for (let i = 0; i < 4; i += 1) await dom.advance(1); },
+      song: (jobId) => dom.rerender(host, el(jobId)),
+      beat: () => q('count-in')?.getAttribute('data-beat') ?? null,
+      status: () => rig.engine.getSnapshot().status,
+      muted: () => rig.engine.getSnapshot().stems.filter((s) => s.muted).map((s) => s.name),
+      focus: () => document.activeElement?.getAttribute('data-testid') ?? document.activeElement?.tagName,
+    };
+    try {
+      await body(t);
+    } finally {
+      await dom.unmountAll();
+      delete globalThis.__startRig;
+      delete globalThis.AudioContext;
+      for (const k of [COUNT_IN_KEY, PART_STORAGE_KEY]) globalThis.localStorage.removeItem(k);
+    }
+  });
+}
+const setHidden = (hidden) => Object.defineProperty(document, 'hidden', { configurable: true, value: hidden });
+
+test('showStartCard: before the song has started, once it can be played or is really loading', () => {
+  const base = { phaseKind: 'ready', loaded: 0, playable: true, status: 'ready', positionSec: 0, counting: false, started: false, closed: false, mixOpen: false };
+  const at = (o) => Card.showStartCard({ ...base, ...o });
+  const loading = { phaseKind: 'loading', playable: false, status: 'idle' };
+  assert.equal(at({}), true);
+  assert.equal(at({ playable: false }), false, 'ready with an engine error');
+  assert.equal(at({ ...loading, loaded: 1 }), true);
+  assert.equal(at({ ...loading, loaded: 0 }), false, 'nothing in hand: the audio may have expired');
+  for (const phaseKind of ['idle', 'no-stems', 'load-error', 'unsupported']) assert.equal(at({ phaseKind, playable: false, loaded: 3 }), false, phaseKind);
+  for (const o of [{ status: 'playing' }, { status: 'ended' }, { positionSec: 4 }, { counting: true }, { started: true }, { closed: true }, { mixOpen: true }])
+    assert.equal(at(o), false, JSON.stringify(o));
+});
+
+test('copy: plain words, no em-dash; the count is promised only when there is one', () => {
+  assert.equal(Card.pendingText('guitar'), 'Starting without guitar as soon as the song is ready.');
+  assert.equal(Card.pendingText(null), 'Starting as soon as the song is ready.');
+  assert.equal(Card.withoutLabel('drums'), 'Play without drums');
+  assert.doesNotMatch(Card.START_TEXT_NO_COUNT, /count/);
+  for (const s of Object.values(Card).filter((v) => typeof v === 'string')) assert.doesNotMatch(s, /\u2014|\u2013/);
+});
+
+test('ready: one tap on a part remembers it, mutes it, counts one bar with the toggle off, then plays', async () => {
+  await scene({}, async (t) => {
+    assert.equal(t.q('start-card'), null, 'nothing before a stem is in hand');
+    await t.finish();
+    assert.equal(t.q('start-card').querySelector('h2').textContent, 'What do you play?');
+    assert.deepEqual([...t.dom.findAll('[data-testid^="start-part-"]')].map((b) => b.textContent), ['Guitar', 'Bass', 'Keys', 'Drums', 'Vocals']);
+    assert.equal(t.q('start-close').getAttribute('aria-label'), 'Close and show the chords');
+    assert.equal(t.focus(), 'BODY', 'the card took focus when it appeared');
+    await t.tap('start-part-bass');
+    assert.equal(globalThis.localStorage.getItem(PART_STORAGE_KEY), 'bass');
+    assert.deepEqual(t.muted(), ['bass']);
+    assert.equal(t.beat(), '4');
+    assert.equal(t.status(), 'ready', 'the music waits for the count');
+    assert.equal(t.q('start-card'), null);
+    assert.equal(t.focus(), 'transport-play');
+    await t.dom.advance(1100);
+    assert.equal(t.status(), 'playing');
+    assert.equal(globalThis.localStorage.getItem(COUNT_IN_KEY), null, 'the stored toggle is not touched');
+    // Paused: the card is gone for good, and Play goes back to the user's own setting (no count).
+    await t.dom.act(() => t.rig.engine.pause());
+    assert.equal(t.q('start-card'), null);
+    await t.tap('transport-play');
+    assert.equal(t.beat(), null);
+    assert.equal(t.status(), 'playing');
+  });
+});
+
+test('a forced count cancels like any other: Play during it stops it and does not start it again', async () => {
+  await scene({}, async (t) => {
+    await t.finish();
+    await t.tap('start-part-guitar');
+    assert.equal(t.beat(), '4');
+    t.rig.calls.length = 0;
+    // A real tap: the pointerdown cancels, then the same gesture's click must be swallowed.
+    await t.dom.pointer('pointerdown', t.q('transport-play'), { pointerType: 'touch', clientX: 1, clientY: 1 });
+    await t.dom.act(() => t.q('transport-play').click());
+    assert.equal(t.beat(), null);
+    assert.equal(t.status(), 'ready');
+    assert.deepEqual(t.rig.calls, ['element.pause'], 'un-primed, nothing played');
+    // A click with no pointerdown (assistive tech) cancels too.
+    await t.dom.advance(650);
+    await t.dom.act(() => t.q('transport-play').click());
+    assert.equal(t.status(), 'playing');
+  });
+  await scene({}, async (t) => {
+    await t.finish();
+    await t.tap('start-part-guitar');
+    await t.dom.act(() => t.q('transport-play').click());
+    assert.equal(t.beat(), null);
+    assert.equal(t.status(), 'ready');
+  });
+});
+
+test('"Play the whole song" plays every part and follows the count-in setting', async () => {
+  await scene({}, async (t) => {
+    await t.finish();
+    await t.tap('start-whole');
+    assert.equal(t.beat(), null);
+    assert.equal(t.status(), 'playing');
+    assert.deepEqual(t.muted(), []);
+    assert.equal(globalThis.localStorage.getItem(PART_STORAGE_KEY), null);
+  });
+  await scene({ countIn: true }, async (t) => {
+    await t.finish();
+    await t.tap('start-whole');
+    assert.equal(t.beat(), '4');
+    assert.equal(globalThis.localStorage.getItem(COUNT_IN_KEY), '1');
+  });
+});
+
+test('"Play the whole song" unmutes a part muted earlier in this session', async () => {
+  await scene({ part: 'guitar' }, async (t) => {
+    const mod = await import(graph.url('components/play/Mixer.tsx'));
+    globalThis.sessionStorage.setItem(mod.mixerMemoryKey('job-a'), JSON.stringify({ guitar: { gain: 1, muted: true, soloed: false } }));
+    await t.finish();
+    assert.deepEqual(t.muted(), ['guitar'], 'the test did not restore the remembered mix');
+    await t.tap('start-whole');
+    assert.deepEqual(t.muted(), []);
+    assert.equal(t.status(), 'playing');
+  });
+});
+
+test('a ready song is primed the old way (play then pause), never by engine.prime()', async () => {
+  await scene({}, async (t) => {
+    await t.finish();
+    t.rig.calls.length = 0;
+    await t.tap('start-part-guitar');
+    assert.deepEqual(t.rig.calls.filter((c) => /^(engine|element)/.test(c)), ['element.play', 'engine.play', 'engine.pause', 'element.pause', 'element.play']);
+  });
+});
+
+test('a tap during the decode (engine status "loading") primes the engine and never plays', async () => {
+  await scene({}, async (t) => {
+    await t.progress(6);
+    const real = t.rig.engine.getSnapshot;
+    const decoding = { ...real(), status: 'loading' };
+    t.rig.engine.getSnapshot = () => decoding;
+    t.rig.calls.length = 0;
+    await t.tap('start-part-guitar');
+    assert.deepEqual(t.rig.calls, ['click ctx', 'engine.prime', 'element.play']);
+    t.rig.engine.getSnapshot = real;
+  });
+});
+
+test('the click context is opened in the tap only when a count will follow', async () => {
+  for (const [o, id, want] of [
+    [{ bpm: null, countIn: true }, 'start-whole', 0],
+    [{ bpm: null }, 'start-part-guitar', 0],
+    [{ countIn: true }, 'start-whole', 1],
+    [{}, 'start-part-guitar', 1],
+  ])
+    await scene(o, async (t) => {
+      await t.progress();
+      t.rig.calls.length = 0;
+      await t.tap(id);
+      assert.equal(t.rig.calls.filter((c) => c === 'click ctx').length, want, `${JSON.stringify(o)} ${id}`);
+    });
+});
+
+test('the card shows what it covers: the load and the missing parts', async () => {
+  await scene({ missing: ['keys', 'other'] }, async (t) => {
+    await t.progress(3);
+    assert.equal(t.q('start-progress').style.width, '50%');
+    await t.tap('start-part-guitar');
+    assert.match(t.q('start-card').textContent, /\(3 of 6\)/);
+    await t.tap('start-cancel');
+    await t.finish();
+    assert.equal(t.q('start-progress'), null);
+    assert.match(t.q('start-card').textContent, /Keys and Other are not available for this song\./);
+  });
+});
+
+test('no usable tempo: no count is promised and the part plays at once', async () => {
+  await scene({ bpm: null }, async (t) => {
+    await t.finish();
+    assert.match(t.q('start-card').textContent, /We mute it and the band plays\./);
+    await t.tap('start-part-drums');
+    assert.equal(t.beat(), null);
+    assert.equal(t.status(), 'playing');
+    assert.deepEqual(t.muted(), ['drums']);
+  });
+});
+
+test('second visit: one button for the remembered part; "Change instrument" asks again', async () => {
+  await scene({ part: 'keys' }, async (t) => {
+    await t.finish();
+    assert.equal(t.q('start-card').querySelector('h2').textContent, 'Play along');
+    assert.equal(t.q('start-part-keys').textContent, 'Play without keys');
+    assert.equal(t.dom.findAll('[data-testid^="start-part-"]').length, 1);
+    await t.tap('start-change');
+    assert.equal(t.dom.findAll('[data-testid^="start-part-"]').length, 5);
+    assert.equal(t.focus(), 'start-part-guitar', 'focus moved to the first choice, not to the page');
+    await t.tap('start-part-vocals');
+    assert.deepEqual(t.muted(), ['vocals']);
+    assert.equal(globalThis.localStorage.getItem(PART_STORAGE_KEY), 'vocals');
+  });
+});
+
+test('a tap while loading: audio is opened inside the tap, then the song starts by itself', async () => {
+  await scene({}, async (t) => {
+    await t.progress();
+    assert.ok(t.q('start-card'));
+    assert.equal(t.q('transport-play'), null, 'no transport while loading');
+    t.rig.calls.length = 0;
+    await t.dom.act(() => {
+      t.q('start-part-guitar').focus();
+      t.q('start-part-guitar').click();
+      // Still inside the tap: the click context, the engine's context, then the element it made.
+      assert.deepEqual(t.rig.calls, ['click ctx', 'engine.prime', 'element.play']);
+    });
+    assert.equal(t.q('start-pending').textContent, 'Starting without guitar as soon as the song is ready.');
+    assert.equal(t.focus(), 'start-pending');
+    await t.progress(5);
+    assert.ok(t.q('start-pending'), 'more stems arriving do not drop it');
+    t.rig.calls.length = 0;
+    await t.finish();
+    assert.equal(t.beat(), '4');
+    assert.deepEqual(t.muted(), ['guitar']);
+    assert.equal(t.rig.calls.filter((c) => c === 'click ctx').length, 0, 'the click context is reused');
+    assert.equal(t.focus(), 'transport-play');
+    await t.dom.advance(1100);
+    assert.equal(t.status(), 'playing');
+  });
+});
+
+test('a tap on the whole song while loading: starts by itself, no click context, no count, no mute', async () => {
+  await scene({}, async (t) => {
+    await t.progress();
+    t.rig.calls.length = 0;
+    await t.tap('start-whole');
+    assert.deepEqual(t.rig.calls, ['engine.prime', 'element.play']);
+    assert.equal(t.q('start-pending').textContent, 'Starting as soon as the song is ready.');
+    await t.finish();
+    assert.equal(t.status(), 'playing');
+    assert.deepEqual(t.muted(), []);
+  });
+});
+
+test('Cancel stops the silent element and nothing starts when the song is ready', async () => {
+  await scene({}, async (t) => {
+    await t.progress();
+    await t.tap('start-part-guitar');
+    t.rig.calls.length = 0;
+    await t.tap('start-cancel');
+    assert.deepEqual(t.rig.calls, ['element.pause']);
+    assert.equal(t.q('start-pending'), null);
+    assert.equal(t.focus(), 'start-part-guitar');
+    await t.finish();
+    assert.equal(t.status(), 'ready');
+    assert.equal(t.beat(), null);
+    assert.ok(t.q('start-card'), 'the card is there to tap');
+  });
+});
+
+test('a hidden tab when the song becomes ready: no start, the card waits for a tap', async () => {
+  await scene({}, async (t) => {
+    await t.progress();
+    await t.tap('start-part-guitar');
+    t.rig.calls.length = 0;
+    try {
+      setHidden(true);
+      await t.finish();
+    } finally {
+      delete document.hidden;
+    }
+    assert.equal(t.status(), 'ready');
+    assert.deepEqual(t.rig.calls, ['element.pause'], 'nothing played or muted; the element is stopped');
+    assert.equal(t.q('start-part-guitar').textContent, 'Play without guitar');
+    assert.match(t.q('start-card').textContent, /The song is ready\. Tap to start\./);
+    await t.tap('start-part-guitar');
+    assert.equal(t.beat(), '4');
+  });
+});
+
+test('a part this song does not have: disabled with the reason; a waiting start for it falls back to the card', async () => {
+  await scene({ missing: ['keys'] }, async (t) => {
+    await t.finish();
+    const b = t.q('start-part-keys');
+    assert.equal(b.getAttribute('aria-disabled'), 'true');
+    assert.equal(document.getElementById(b.getAttribute('aria-describedby')).textContent, 'Keys is not available for this song.');
+    assert.equal(t.q('start-part-bass').getAttribute('aria-disabled'), null);
+    await t.tap('start-part-keys');
+    assert.equal(t.status(), 'ready');
+    assert.equal(t.beat(), null);
+    assert.equal(globalThis.localStorage.getItem(PART_STORAGE_KEY), null);
+  });
+  await scene({ missing: ['keys'] }, async (t) => {
+    await t.progress();
+    await t.tap('start-part-keys');
+    assert.ok(t.q('start-pending'));
+    await t.finish();
+    assert.equal(t.status(), 'ready');
+    assert.equal(t.beat(), null);
+    assert.deepEqual(t.muted(), []);
+    assert.equal(t.q('start-part-keys').getAttribute('aria-disabled'), 'true');
+    assert.ok(t.q('start-change'));
+  });
+});
+
+test('a load error drops the waiting start: "Try again" loads the song and does not start it', async () => {
+  await scene({}, async (t) => {
+    await t.progress();
+    await t.tap('start-part-guitar');
+    t.rig.calls.length = 0;
+    await t.fail();
+    assert.equal(t.q('start-card'), null);
+    assert.ok(t.rig.calls.includes('element.pause'), 'un-primed');
+    assert.equal(t.focus(), 'player-retry');
+    await t.tap('player-retry');
+    await t.finish();
+    assert.equal(t.status(), 'ready');
+    assert.equal(t.beat(), null);
+    assert.ok(t.q('start-card'));
+  });
+});
+
+test('a new song: the waiting start is dropped, and a card that was closed or used comes back', async () => {
+  await scene({}, async (t) => {
+    await t.progress();
+    await t.tap('start-part-guitar');
+    await t.song('job-b');
+    await t.progress();
+    assert.equal(t.q('start-pending'), null);
+    await t.finish();
+    assert.equal(t.status(), 'ready');
+    await t.tap('start-close');
+    assert.equal(t.q('start-card'), null);
+    assert.equal(t.focus(), 'transport-play');
+    await t.song('job-c');
+    await t.finish();
+    await t.tap('start-whole');
+    assert.equal(t.status(), 'playing');
+    await t.song('job-d'); // changed while playing
+    await t.finish();
+    assert.ok(t.q('start-card'), 'the old song playing hid the new song\'s card');
+  });
+});
+
+test('the waiting start mutes over the mix this song was left with, so only the part is muted', async () => {
+  await scene({}, async (t) => {
+    // What the Mixer remembers for this song in this session: bass muted.
+    const mod = await import(graph.url('components/play/Mixer.tsx'));
+    globalThis.sessionStorage.setItem(mod.mixerMemoryKey('job-a'), JSON.stringify({ bass: { gain: 1, muted: true, soloed: false } }));
+    await t.progress();
+    await t.tap('start-part-guitar');
+    await t.finish();
+    assert.ok(t.rig.calls.includes('mute bass true'), 'the test did not restore the remembered mix');
+    assert.deepEqual(t.muted(), ['guitar']);
+  });
+});
+
+// ── the real engine and click sink ──────────────────────────────────────────
+
+const param = () => ({ value: 1, setValueAtTime() {}, linearRampToValueAtTime() {}, setTargetAtTime() {}, cancelScheduledValues() {} });
+function audioRig() {
+  const ctxs = [];
+  let outputs = 0;
+  const engine = new WebAudioPlayEngine({
+    createAudioContext: () => {
+      const listeners = [];
+      const c = {
+        state: 'suspended', currentTime: 0, sampleRate: 8000, destination: {}, resumes: 0, listeners,
+        addEventListener: (_t, cb) => listeners.push(cb), removeEventListener() {},
+        resume() { c.resumes += 1; c.state = 'running'; for (const cb of listeners) cb(); return Promise.resolve(); },
+        close() { c.state = 'closed'; return Promise.resolve(); },
+        createGain: () => ({ gain: param(), connect() {}, disconnect() {} }),
+        createBufferSource: () => ({ playbackRate: param(), connect() {}, disconnect() {}, start() {}, stop() {} }),
+        async decodeAudioData() { const d = new Float32Array(80000); return { numberOfChannels: 1, length: 80000, sampleRate: 8000, duration: 10, getChannelData: () => d }; },
+      };
+      ctxs.push(c);
+      return c;
+    },
+    createOutput: (c) => { outputs += 1; return c.destination; },
+    scheduleFrame: () => () => {},
+  });
+  return { engine, ctxs, outputs: () => outputs };
+}
+
+test('engine.prime(): opens and resumes one context in the call, keeps the status, and load() reuses it', async () => {
+  const r = audioRig();
+  const seen = [];
+  r.engine.subscribe((s) => seen.push(s.status));
+  r.engine.prime();
+  assert.equal(r.ctxs.length, 1);
+  assert.equal(r.ctxs[0].resumes, 1, 'resumed synchronously, inside the tap');
+  assert.equal(r.engine.getSnapshot().status, 'idle');
+  assert.deepEqual(seen, []);
+  r.engine.prime(); // a second tap
+  await r.engine.load(STEMS.map((name) => ({ name, bytes: new ArrayBuffer(8) })));
+  assert.equal(r.engine.getSnapshot().status, 'ready');
+  assert.equal(r.ctxs.length, 1, 'load opened a second context');
+  assert.equal(r.outputs(), 1, 'load built a second output');
+  assert.equal(r.ctxs[0].listeners.length, 1, 'one state listener');
+  r.engine.play();
+  assert.equal(r.engine.getSnapshot().status, 'playing');
+  assert.equal(r.ctxs[0].resumes, 1, 'already running: play() needed no tap');
+  r.engine.dispose();
+  r.engine.prime();
+  assert.equal(r.ctxs.length, 1, 'nothing is opened after dispose');
+});
+
+test('engine.prime() during the decode resumes the context load() opened; no Web Audio is left to load() to report', async () => {
+  const r = audioRig();
+  const loading = r.engine.load(STEMS.map((name) => ({ name, bytes: new ArrayBuffer(8) })));
+  assert.equal(r.engine.getSnapshot().status, 'loading');
+  r.engine.prime();
+  assert.equal(r.ctxs.length, 1);
+  assert.equal(r.ctxs[0].state, 'running');
+  assert.equal(r.engine.getSnapshot().status, 'loading');
+  await loading;
+  r.engine.dispose();
+
+  const none = new WebAudioPlayEngine({ createAudioContext: () => { throw new Error('no audio'); } });
+  assert.doesNotThrow(() => none.prime());
+  assert.equal(none.getSnapshot().error, null);
+  none.dispose();
+});
+
+test('ClickSink.prime(): one context, opened and resumed in the tap, reused by the clicks', () => {
+  const made = [];
+  const had = globalThis.AudioContext;
+  globalThis.AudioContext = class extends SilentCtx { constructor() { super(); made.push(this); } };
+  try {
+    const sink = createClickSink();
+    sink.prime();
+    assert.equal(made.length, 1);
+    assert.equal(made[0].state, 'running');
+    sink.schedule(0, true);
+    assert.equal(made.length, 1);
+    sink.close();
+  } finally {
+    if (had === undefined) delete globalThis.AudioContext; else globalThis.AudioContext = had;
+  }
+});

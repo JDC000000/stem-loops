@@ -423,6 +423,11 @@
   flex-direction: column;
   overflow: hidden;
 }
+/* Focus rests here after a click on a chord (tabindex -1, never a Tab stop): nothing to outline. */
+.chords:focus,
+.chords:focus-visible {
+  outline: none;
+}
 
 /* #386: the player's toast (set-list adds, "Names not saved") sits just under the 56px header, over the
    top of the chord stage, never over the my-part pills or the transport at the bottom. The shared

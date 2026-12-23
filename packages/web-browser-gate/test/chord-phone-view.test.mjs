@@ -730,9 +730,9 @@ for (const vp of [[390, 844], [360, 800]]) {
           if (heard.end_sec - heard.start_sec < beat * 0.75) curShort++;
         }
       }
-      // Phase A: the chord editor is hidden (it dropped every pick, ChordOverlay's
-      // header) and cells are never interactive while playing. A real tap on the
-      // centre of half-beat cells lands on THAT cell and opens NOTHING.
+      // The chord editor stays hidden (it dropped every pick, ChordOverlay's
+      // header). A cell is a button that opens its chord's shape and nothing
+      // else: a real tap on the centre of a half-beat cell shows THAT chord.
       for (const t of positions.slice(0, 8)) {
         await moveTo(page, t);
         const ids = await page.evaluate((bt) => [...document.querySelectorAll('[data-testid="player-harmony-track"] [data-testid^="phone-slot-"]')]
@@ -743,16 +743,24 @@ for (const vp of [[390, 844], [360, 800]]) {
           const box = await el.boundingBox();
           if (!box) continue;
           const tag = await el.evaluate((e) => `${e.tagName}/${e.getAttribute('role')}`);
-          if (tag !== 'SPAN/img') f.push(`${id} is ${tag}, want a non-interactive SPAN/img @ ${vp.join('x')} t=${t.toFixed(2)}`);
+          if (tag !== 'BUTTON/null') f.push(`${id} is ${tag}, want a BUTTON that opens the shape @ ${vp.join('x')} t=${t.toFixed(2)}`);
           await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
           await settle(page);
           if (await page.locator('[data-testid="chord-popover"]').count()) {
             f.push(`tap on ${id} opened a chord editor @ ${vp.join('x')} t=${t.toFixed(2)}`);
             await page.locator('[data-testid="chord-popover"] button:has-text("Cancel")').click();
-          } else tapped++;
+          } else if (!(await page.locator('[data-testid="shape-sheet"]').count())) {
+            f.push(`tap on ${id} showed no shape @ ${vp.join('x')} t=${t.toFixed(2)}`);
+          } else {
+            const shown = await page.locator('[data-testid="shape-name"]').textContent();
+            const cell = (await el.textContent()).trim();
+            if (!shown || cell !== shown) f.push(`tap on ${id} (${cell}) showed ${shown} @ ${vp.join('x')} t=${t.toFixed(2)}`);
+            await page.locator('[data-testid="shape-close"]').click();
+            tapped++;
+          }
           await settle(page);
         }
-        if (await page.locator('[data-testid="player-harmony-track"] button').count()) f.push(`a button in the chord track while playing @ t=${t.toFixed(2)}`);
+        if (await page.locator('[data-testid="player-harmony-track"] button:not([data-shape-tap])').count()) f.push(`another button in the chord track while playing @ t=${t.toFixed(2)}`);
       }
       if (short < 20) f.push(`only ${short} half-beat buttons measured`);
       if (curShort < 4) f.push(`a half-beat chord was current only ${curShort} times`);
@@ -1122,7 +1130,7 @@ test('F-8 / N5 phone chords @ 667x320: a resize makes the next render re-follow 
 //     >= 20px, 4 neutral segments), and the beat dots hidden beside it;
 //   * no empty band of 100px or more between the countdown and the bars
 //     unless Now is already at its largest step;
-//   * no button in the chord track.
+//   * no button in the chord track except a chord that opens its shape (A5).
 const DEMO_SLUGS = ['lucky-ticket', 'im-asking-you', 'offline'];
 function stageGeometry() {
   const q = (s) => document.querySelector(s);
@@ -1140,7 +1148,7 @@ function stageGeometry() {
     areaW: area ? area.getBoundingClientRect().width : 0,
     nextPx: nn ? parseFloat(nn.style.fontSize) : null,
     growPx: nn ? Number(nn.dataset.growPx) : null,
-    buttons: document.querySelectorAll('[data-testid="player-harmony-track"] button').length,
+    buttons: document.querySelectorAll('[data-testid="player-harmony-track"] button:not([data-shape-tap])').length,
   };
 }
 for (const mode of ['simple', 'detailed']) for (const vp of [[390, 844], [360, 800]]) for (const slug of DEMO_SLUGS) {
@@ -1181,7 +1189,7 @@ for (const mode of ['simple', 'detailed']) for (const vp of [[390, 844], [360, 8
           if (wBig <= g.areaW && g.band >= cost + 10)
             f.push(`empty band ${g.band.toFixed(0)}px with Now at ${m.now.fontPx}px; ${step}px (${beside ? 'beside Next' : 'Next below'}) needs ${cost.toFixed(0)}px @ ${ctxs}`);
         }
-        if (g.buttons) f.push(`${g.buttons} button(s) in the chord track @ ${ctxs}`);
+        if (g.buttons) f.push(`${g.buttons} button(s) that are not a chord shape in the chord track @ ${ctxs}`);
         if (m.next) {
           nexts++;
           if (g.nextPx >= 44) next44++;

@@ -60,6 +60,8 @@ const SIGNED_IN_ROUTES = [
   '/login',
   '/loops',
   '/pricing',
+  '/s/[token]', // a shared set list: public, signed out included
+  '/s/[token]/[item]',
   '/sets', // Phase B B2 (#322): set lists, the Demo set signed out included
   '/sets/[id]',
   '/success',
@@ -387,8 +389,10 @@ test('no routable page is left without chrome', async () => {
     else naked.push(p);
   }
   assert.deepEqual(naked, [], `these routes render with no chrome at all: ${naked.join(', ')}`);
-  // landing, /help (Slice 1b, P7), /privacy, /terms — each renders SiteHeader itself.
-  assert.equal(marketing.length, 4, `marketing pages: ${marketing.join(', ')}`);
+  // landing, /help (Slice 1b, P7), /privacy, /terms, and the three search-only pages
+  // (/compare/moises, /compare/chordify, /practice/bass: components/search/SearchPage.tsx) — each
+  // renders SiteHeader itself.
+  assert.equal(marketing.length, 7, `marketing pages: ${marketing.join(', ')}`);
   assert.equal(covered.length, SIGNED_IN_ROUTES.length, `covered: ${covered.join(', ')}`);
 });
 
@@ -522,7 +526,7 @@ test('mounted: every item is in the nav from the first paint, and the signed-out
 test('every signed-in layout opts its segment out of static rendering', async () => {
   const layouts = SIGNED_IN_ROUTES.flatMap(layoutChain);
   const unique = [...new Set(layouts)];
-  assert.equal(unique.length, 12, `expected 12 signed-in layouts (Slice 2a added app/demo, Phase B B2 app/sets, B1 app/jobs/[id], 30B app/auth/confirm), got: ${unique.join(', ')}`);
+  assert.equal(unique.length, 13, `expected 13 signed-in layouts (Slice 2a added app/demo, Phase B B2 app/sets, B1 app/jobs/[id], 30B app/auth/confirm and app/s), got: ${unique.join(', ')}`);
 
   const urls = compile(unique, {
     'next/navigation': navigationStub('/account'),

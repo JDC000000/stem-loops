@@ -195,6 +195,19 @@ test('a copy with a song taken out is not "the set": the card makes a whole one,
   assert.equal((await view(u, r.body.set.id)).items.length, 3);
 });
 
+test('a list the caller made from the same three links is opened as it is, not turned into a copy', { skip }, async () => {
+  await hosted(JAZZ);
+  const u = await user();
+  const { id } = (await rows(`INSERT INTO set_lists (user_id, name) VALUES ($1, 'Mine') RETURNING id::text AS id`, [u.user_id]))[0];
+  for (const [i, s] of JAZZ.songs.entries()) {
+    await pool.query(`INSERT INTO set_list_songs (set_list_id, source, youtube_url, job_id, position) VALUES ($1, 'link', $2, $3, $4)`,
+      [id, demoSetSongUrl(s), await job(u, demoSetSongUrl(s)), i]);
+  }
+  assert.deepEqual((await open(u, 'jazz')).body, { set: { id, name: 'Mine' }, added: false });
+  assert.deepEqual(await charts(id), [null, null, null]);
+  assert.equal((await view(u, id)).from_share, undefined);
+});
+
 test('the chords come only from an account that owns a demo song, and only from this link', { skip }, async () => {
   const stranger = await user();
   for (const s of JAZZ.songs) await job(stranger, demoSetSongUrl(s));

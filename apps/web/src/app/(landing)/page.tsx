@@ -25,6 +25,7 @@
 // Every chord claim here reads the DB-17 switch (lib/chords-claim.ts) when the page is built.
 import { ToolForm } from '@/components/landing/ToolForm';
 import { HomeDemo } from '@/components/landing/HomeDemo';
+import { HomeSwitch } from '@/components/landing/HomeSwitch';
 import { DemoLink } from '@/components/landing/DemoLink';
 import { SiteFooter, SiteHeader } from '@/components/landing/SiteChrome';
 import type { Metadata } from 'next';
@@ -93,6 +94,9 @@ export default function HomePage() {
                   : 'Every part on its own fader, on your phone or your computer.'}
               </p>
             </div>
+            {/* 29C (Jon approved the mockup 2026-12-22): hear it first. One switch takes the vocals out of
+                a looping chorus, above the paste form on a phone; top right on a desktop. */}
+            <HomeSwitch chordsShown={chords} />
             <ToolForm />
             {/* 28C PR-19: "Try the demo", a text link (never lime) under the form, to the demo card. */}
             <DemoLink />

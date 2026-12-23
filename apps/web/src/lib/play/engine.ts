@@ -826,18 +826,7 @@ export class WebAudioPlayEngine implements PlayEngine {
       this.fail(ENGINE_ERROR.NO_AUDIO, messageOf(e, 'Web Audio is unavailable'));
       return;
     }
-    if (this.ctx !== ctx) {
-      this.ctx = ctx;
-      this.output = this.openOutput(ctx);
-      try {
-        (ctx as { addEventListener?: (t: string, cb: () => void) => void }).addEventListener?.(
-          'statechange',
-          this.onCtxStateChange,
-        );
-      } catch {
-        /* an engine without the event still works; callers also re-sample */
-      }
-    }
+    if (this.ctx !== ctx) this.adoptContext(ctx);
 
     const report: Record<string, StemDecodeReport> = {};
     this.loadReport = null;
@@ -1003,6 +992,20 @@ export class WebAudioPlayEngine implements PlayEngine {
     return { buffer: null, error };
   }
 
+  /** Make a freshly opened context THE context: its one output and its state listener. */
+  private adoptContext(ctx: AudioContext): void {
+    this.ctx = ctx;
+    this.output = this.openOutput(ctx);
+    try {
+      (ctx as { addEventListener?: (t: string, cb: () => void) => void }).addEventListener?.(
+        'statechange',
+        this.onCtxStateChange,
+      );
+    } catch {
+      /* an engine without the event still works; callers also re-sample */
+    }
+  }
+
   private openContext(): AudioContext {
     try {
       return this.createCtx({ sampleRate: this.decodeRate });
@@ -1079,6 +1082,19 @@ export class WebAudioPlayEngine implements PlayEngine {
   }
 
   // ── transport ──────────────────────────────────────────────────────────────
+
+  /** See PlayEngine.prime: the tap came before the song was loaded. */
+  prime(): void {
+    if (this.disposed) return;
+    if (!this.ctx) {
+      try {
+        this.adoptContext(this.openContext());
+      } catch {
+        return; // no Web Audio: load() reports it
+      }
+    }
+    this.kickContext();
+  }
 
   play(): void {
     if (this.disposed || !this.ctx) return;

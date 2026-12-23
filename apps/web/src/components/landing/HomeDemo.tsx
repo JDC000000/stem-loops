@@ -107,8 +107,15 @@ export function HomeDemo({ chordsShown = true }: { chordsShown?: boolean } = {})
       // the page and shown, else this card's Play button.
       const back = opener.current;
       opener.current = null;
-      const shown = back?.isConnected && getComputedStyle(back).display !== 'none' && back.closest('[hidden]') === null;
+      // getClientRects is empty when the link or any card around it is not rendered (display:none:
+      // the switch card hides for a signed-in visitor under 1040px, e.g. an iPad turned upright).
+      const shown = back !== null && back.isConnected && back.getClientRects().length > 0;
       (shown ? back : playRef.current)?.focus();
+    }
+    // A failed load: Play was disabled while it held focus, which drops focus to the body. Give it
+    // back, so a keyboard or screen-reader user is on the button that tries again.
+    if (state.kind === 'error' && (document.activeElement === null || document.activeElement === document.body)) {
+      playRef.current?.focus();
     }
   }, [state.kind]);
 

@@ -296,12 +296,100 @@ for (const [w, h] of [[320, 568], [390, 844]]) {
       if (LOG) console.log(w, h, JSON.stringify(r));
       assert.ok(r.play.top >= 0 && r.play.bottom <= r.vh, `Play on screen: ${r.play.top}..${r.play.bottom} of ${r.vh}`);
       assert.ok(r.error.top >= 0 && r.error.bottom <= r.vh, `error on screen: ${r.error.top}..${r.error.bottom} of ${r.vh}`);
+      // Play was disabled while it held focus: focus is given back to it, not left on the body.
+      assert.equal(await page.evaluate(() => document.activeElement?.dataset.testid ?? document.activeElement?.tagName), 'home-demo-play');
       assert.deepEqual(errors, []);
     } finally {
       await ctx.close();
     }
   });
 }
+
+/** The real home page at a real origin, so GET /api/demos answers (the player layer is stubbed). */
+async function openServed(built, w, h, { failSlow = false } = {}) {
+  const phone = w < 760;
+  const ctx = await browser.newContext({ viewport: { width: w, height: h }, isMobile: phone, hasTouch: phone, reducedMotion: 'reduce' });
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(String(e)));
+  await page.route('http://gate.test/**', (route) => {
+    if (route.request().url().endsWith('/api/demos')) {
+      // A slow network that then drops: Play stays disabled for a few frames.
+      if (failSlow) return new Promise((r) => setTimeout(r, 600)).then(() => route.abort());
+      return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ demos: [{ id: 'demo-1', slug: 'lucky-ticket' }] }) });
+    }
+    return route.fulfill({
+      contentType: 'text/html',
+      body: '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
+        `<style>${built.css}</style></head><body><div id="root"></div><script>${built.js}</script></body></html>`,
+    });
+  });
+  await page.goto('http://gate.test/');
+  await page.waitForSelector('#cta', { timeout: 30000 });
+  return { ctx, page, errors };
+}
+const focused = (page) => page.evaluate(() => {
+  const a = document.activeElement;
+  return a?.closest('[data-testid="home-switch-line"]') ? 'switch-link' : a?.dataset?.testid ?? a?.tagName;
+});
+
+for (const [w, h] of [[320, 568], [390, 844], [1180, 820]]) {
+  test(`"Open the full song" @ ${w}x${h}: the browser's Back closes the player and focus is back on the link, on screen; the URL is left alone`, async () => {
+    assert.ok(shipped, 'home page bundle (first test) failed');
+    const { ctx, page, errors } = await openServed(shipped, w, h);
+    try {
+      await page.click('[data-testid="home-switch-line"] a');
+      await page.waitForSelector('#demo[data-demo-state="open"]');
+      assert.equal(new URL(page.url()).hash, '', 'no #demo in the URL');
+      await page.goBack();
+      await page.waitForSelector('#demo[data-demo-state="poster"]');
+      await page.waitForTimeout(100);
+      assert.equal(await focused(page), 'switch-link');
+      const r = await page.evaluate(() => {
+        const b = document.querySelector('[data-testid="home-switch-line"] a').getBoundingClientRect();
+        return { top: b.top, bottom: b.bottom, vh: innerHeight };
+      });
+      assert.ok(r.top >= 0 && r.bottom <= r.vh, `link on screen: ${r.top}..${r.bottom} of ${r.vh}`);
+      assert.deepEqual(errors, []);
+    } finally {
+      await ctx.close();
+    }
+  });
+}
+
+for (const via of ['link', 'play']) {
+  test(`a slow load that fails (opened from the ${via}): focus is on "Play the demo" again, not the body`, async () => {
+    assert.ok(shipped, 'home page bundle (first test) failed');
+    const { ctx, page } = await openServed(shipped, 390, 844, { failSlow: true });
+    try {
+      await page.click(via === 'link' ? '[data-testid="home-switch-line"] a' : '[data-testid="home-demo-play"]');
+      await page.waitForSelector('[data-testid="home-demo-error"]', { timeout: 10000 });
+      await page.waitForTimeout(100);
+      assert.equal(await focused(page), 'home-demo-play');
+    } finally {
+      await ctx.close();
+    }
+  });
+}
+
+test('signed in, opened at 1180 and turned to 820 (the switch card is now hidden), then Back: focus is on "Play the demo", not the body', async () => {
+  assert.ok(shipped, 'home page bundle (first test) failed');
+  const { ctx, page, errors } = await openServed(shipped, 1180, 820);
+  try {
+    await page.evaluate(() => document.documentElement.classList.add('signed-in-hint'));
+    await page.click('[data-testid="home-switch-line"] a');
+    await page.waitForSelector('#demo[data-demo-state="open"]');
+    await page.setViewportSize({ width: 820, height: 1180 });
+    assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('[data-testid="home-switch"]')).display), 'none');
+    await page.goBack();
+    await page.waitForSelector('#demo[data-demo-state="poster"]');
+    await page.waitForTimeout(100);
+    assert.equal(await focused(page), 'home-demo-play');
+    assert.deepEqual(errors, []);
+  } finally {
+    await ctx.close();
+  }
+});
 
 test('teardown', async () => {
   await browser?.close();

@@ -309,7 +309,8 @@ test('"Open the full song" with the demo opening or open leaves it so: no new hi
       await link();
       await settle();
       assert.ok(q(dom, 'demo-layer'), 'still open');
-      assert.equal(dom.window.location.hash, '#demo');
+      // #1082 round 2: the link leaves the URL alone (with #demo, Back scrolled to the card and lost focus).
+      assert.equal(dom.window.location.hash, '');
       assert.equal(dom.window.history.length, entries);
       assert.equal(dom.window.history.state?.sheetDepth, 1);
       await dom.act(() => { dom.window.history.back(); });

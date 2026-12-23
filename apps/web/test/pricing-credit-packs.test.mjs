@@ -126,7 +126,10 @@ async function loadPricing({ user = null, plans = null, packs = null, throwPlans
     // these tests render the page, and stubbing the bullets would make the
     // rendered output stop being the page's own.
     .replace(/from ['"]@\/lib\/billing\/checkout-switch['"]/g, `from '${dataUrl(toJs(readFileSync(join(WEB, 'src/lib/billing/checkout-switch.ts'), 'utf8')))}'`)
-    .replace(/from ['"]@\/lib\/pricing-copy['"]/g, `from '${pricingCopyModule()}'`);
+    .replace(/from ['"]@\/lib\/pricing-copy['"]/g, `from '${pricingCopyModule()}'`)
+    // 29B: the REAL founding-offer module. FOUNDING_OFFER is unset here, so the offer is closed
+    // (flag_off) and no banner renders; the banner is pinned in founding-offer-pricing.test.mjs.
+    .replace(/from ['"]@\/lib\/billing\/founding-offer['"]/g, `from '${dataUrl(toJs(readFileSync(join(WEB, 'src/lib/billing/founding-offer.ts'), 'utf8')))}'`);
   // Cache-bust so successive tests get fresh module state.
   return await import(dataUrl(js) + '#' + Math.random());
 }
@@ -393,7 +396,8 @@ test('PackBuyButton: the default (no variant) is unchanged — the lime primary'
 test('P6: nothing the catalog cannot back — no annual price, no tempo/pitch, no implementation names', async () => {
   const mod = await loadPricing({ user: null, plans: PLANS_034, packs: PACKS_OK });
   const t = textOf(await mod.default());
-  // public.plans has no annual price column (migrations through 039), so none is shown.
+  // public.plans has no annual price column (migrations through 039), so none is shown. (The 29B
+  // founding banner names its env-set annual price, and only while the offer is open.)
   assert.doesNotMatch(t, /annual|yearly|\/yr\b|per year|a year/i);
   // Tempo and pitch are not built; they may only appear under "Coming soon", and this page has none.
   assert.doesNotMatch(t, /tempo|pitch|slow (?:a song )?down/i);

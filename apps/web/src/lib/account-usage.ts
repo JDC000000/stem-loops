@@ -36,7 +36,14 @@
 // No "(unlimited)" branch (#210): migration 034 gives every plan a real monthly number (5 / 50 /
 // 150), so no plan reaches the 100000 sentinel and that branch could only ever lie.
 //
-// Pure and dependency-free so test/account-usage.test.mjs can load it directly.
+// A PERIOD LONGER THAN A MONTH (yearly Pro, 29B) is metered in monthly windows from
+// period_start (lib/billing/entitlements.ts longPeriodWindow): it resets at the end of the current
+// window, not at period_end, and a window that has ended is shown as the next song will find it
+// (0 used; rollPeriodIfStale resets it in the jobs tx). Monthly and Free rows never match.
+//
+// Pure and dependency-free so test/account-usage.test.mjs can load it directly. That is why
+// addMonthsUTC / longPeriodWindow below are a COPY of entitlements.ts's (which imports the db);
+// test/annual-allowance-window.test.mjs asserts the two copies are the same text.
 
 export type UsageParts = { used: number; quota: number | null; resetsAt: string | null };
 
@@ -46,14 +53,49 @@ export function nextPeriodStart(now: number): string {
   return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1)).toISOString();
 }
 
+export const LONG_PERIOD_SLACK_MS = 7 * 24 * 3600 * 1000;
+
+/** `t` plus `n` calendar months in UTC, the day clamped to the target month's last day. */
+export function addMonthsUTC(t: number, n: number): number {
+  const d = new Date(t);
+  const y = d.getUTCFullYear();
+  const m = d.getUTCMonth() + n;
+  const lastDay = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
+  return Date.UTC(y, m, Math.min(d.getUTCDate(), lastDay), d.getUTCHours(), d.getUTCMinutes(), d.getUTCSeconds(), d.getUTCMilliseconds());
+}
+
+/** The monthly allowance window that holds `now`, for a CURRENT period longer than a month;
+ *  null for every other row (monthly, Free, ended, missing or unparseable), whose allowance
+ *  window is the stored period itself. `rolled` is true when `now` is past the stored window
+ *  (period_start + 1 month <= now): the stored jobs_used belongs to an earlier window and
+ *  rollPeriodIfStale() resets it, in the jobs-insert tx, downstream of every gate. `start` is
+ *  the window start the roll writes; `end` is when that window's allowance resets. */
+export function longPeriodWindow(
+  periodStart: string | Date | null | undefined,
+  periodEnd: string | Date | null | undefined,
+  now: number = Date.now(),
+): { start: number; end: number; rolled: boolean } | null {
+  const start = periodStart == null ? NaN : new Date(periodStart).getTime();
+  const end = periodEnd == null ? NaN : new Date(periodEnd).getTime();
+  if (!Number.isFinite(start) || !Number.isFinite(end) || !(end > now)) return null;
+  if (!(end > addMonthsUTC(start, 1) + LONG_PERIOD_SLACK_MS)) return null;
+  let k = 0;
+  while (k < 1200 && addMonthsUTC(start, k + 1) <= now) k++;
+  const s = addMonthsUTC(start, k);
+  const windowEnd = end > addMonthsUTC(s, 1) + LONG_PERIOD_SLACK_MS ? addMonthsUTC(s, 1) : end;
+  return { start: s, end: windowEnd, rolled: k > 0 };
+}
+
 /** What the plan section should say, given the stored row, the clock and the EFFECTIVE plan
- *  (`plan_code` of GET /api/entitlements, which is the plan the gates enforce). */
+ *  (`plan_code` of GET /api/entitlements, which is the plan the gates enforce). `periodStart`
+ *  matters only for a period longer than a month (see longPeriodWindow). */
 export function usageParts(
   used: number | null | undefined,
   quota: number | null | undefined,
   periodEnd: string | null | undefined,
   planCode: string | null | undefined,
   now: number = Date.now(),
+  periodStart: string | null | undefined = null,
 ): UsageParts {
   const q = typeof quota === 'number' ? quota : null;
   const end = periodEnd ? Date.parse(periodEnd) : NaN;
@@ -64,6 +106,8 @@ export function usageParts(
     if (planCode !== 'free') return { used: used ?? 0, quota: q, resetsAt: null };
     return { used: 0, quota: q, resetsAt: nextPeriodStart(now) };
   }
+  const w = longPeriodWindow(periodStart, periodEnd, now);
+  if (w) return { used: w.rolled ? 0 : used ?? 0, quota: q, resetsAt: new Date(w.end).toISOString() };
   return { used: used ?? 0, quota: q, resetsAt: new Date(end).toISOString() };
 }
 
@@ -90,8 +134,8 @@ export function usageLine(
   used: number | null | undefined,
   quota: number | null | undefined,
   periodEnd: string | null | undefined,
-  opts: { now?: number; timeZone?: string; planCode?: string | null } = {},
+  opts: { now?: number; timeZone?: string; planCode?: string | null; periodStart?: string | null } = {},
 ): string {
-  const p = usageParts(used, quota, periodEnd, opts.planCode, opts.now);
+  const p = usageParts(used, quota, periodEnd, opts.planCode, opts.now, opts.periodStart);
   return usageHead(p) + resetsClause(p.resetsAt, opts.timeZone);
 }

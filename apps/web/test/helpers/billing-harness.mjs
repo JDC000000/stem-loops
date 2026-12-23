@@ -15,7 +15,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import ts from 'typescript';
-import { SECRET_ENV_URL } from './pure-libs.mjs';
+import { SECRET_ENV_URL, FOUNDING_OFFER_URL } from './pure-libs.mjs';
 
 export const WEB = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const require = createRequire(import.meta.url);
@@ -28,6 +28,9 @@ export const PRICE = {
   credits_20: 'price_test_c20',
   credits_60: 'price_test_c60',
   credits_180: 'price_test_c180',
+  // 29B: the annual Pro price. NOT set by setStripeEnv (Production may not have it); the
+  // founding tests set STRIPE_PRICE_PRO_ANNUAL themselves.
+  pro_annual: 'price_test_pro_annual',
 };
 
 const assert = (ok, msg) => { if (!ok) throw new Error('fakeDb: ' + msg); };
@@ -319,6 +322,9 @@ export function makeState() {
     adjustments: [],
     usage: [],
     promo: [],
+    // 29B: founding_redemptions rows ({ user_id, provider, provider_subscription_id, coupon_id }).
+    // Set state.foundingMissing to model migration 049 not applied (42P01).
+    founding: [],
     invalidated: [],
     // Every email dispatcher call the route makes: { fn, userId, vars }.
     emails: [],
@@ -447,6 +453,16 @@ export function fakeDb(state) {
       return { rows: [], rowCount: 1 };
     }
     if (/^INSERT INTO usage_events/.test(q)) { state.usage.push(p); return r([]); }
+    // 29B: FOUNDING_INSERT_SQL (lib/billing/founding-offer.ts), modelled exactly: the user id
+    // only when that users row exists, UNIQUE (provider, provider_subscription_id) DO NOTHING.
+    if (/^INSERT INTO public\.founding_redemptions \(user_id, provider, provider_subscription_id, coupon_id\) SELECT \(SELECT id FROM public\.users WHERE id = \$1::uuid\), \$2, \$3, \$4 ON CONFLICT \(provider, provider_subscription_id\) DO NOTHING$/.test(q.trim())) {
+      if (state.foundingMissing) throw Object.assign(new Error('relation "public.founding_redemptions" does not exist'), { code: '42P01' });
+      const [user_id, provider, provider_subscription_id, coupon_id] = p;
+      if (state.founding.some((f) => f.provider === provider && f.provider_subscription_id === provider_subscription_id))
+        return { rows: [], rowCount: 0 };
+      state.founding.push({ user_id: state.users.some((u) => u.id === user_id) ? user_id : null, provider, provider_subscription_id, coupon_id });
+      return { rows: [], rowCount: 1 };
+    }
     // QA-72 review M-2: the webhook's proof of an in-app deletion.
     if (/^SELECT max\(created_at\) AS deleted_at FROM usage_events WHERE kind = 'account_deleted' AND detail->>'user_hash' = \$1$/.test(q.trim())) {
       const ts = (state.accountDeleted ?? []).filter((a) => a.user_hash === p[0]).map((a) => new Date(a.created_at).getTime());
@@ -570,7 +586,9 @@ export async function loadWebhookRoute(provider, state, { transform } = {}) {
     .replace(/from ['"]next\/server['"]/g, `from '${next}'`)
     .replace(/from ['"]@sentry\/nextjs['"]/g, `from '${sentryStubUrl()}'`)
     // QA-72: the route keys its alert user_hash with IP_HASH_KEY.
-    .replace(/from ['"]@\/lib\/secret-env['"]/g, `from '${SECRET_ENV_URL}'`);
+    .replace(/from ['"]@\/lib\/secret-env['"]/g, `from '${SECRET_ENV_URL}'`)
+    // 29B: the real founding-offer module (its insert SQL; import-free).
+    .replace(/from ['"]@\/lib\/billing\/founding-offer['"]/g, `from '${FOUNDING_OFFER_URL}'`);
   return import(dataUrl(js) + '#' + Math.random());
 }
 

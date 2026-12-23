@@ -35,6 +35,8 @@ async function build() {
 
   const formStyles = put('form-styles.mjs', toJs(read('src/lib/ui/form-styles.ts')));
   const pricingCopy = put('pricing-copy.mjs', toJs(read('src/lib/pricing-copy.ts')));
+  // Founding offer (29B): the REAL module; it reads process.env per render.
+  const founding = put('founding-offer.mjs', toJs(read('src/lib/billing/founding-offer.ts')));
   // B-8w "P": the REAL switch; it reads process.env.BILLING_CHECKOUT_ENABLED per render.
   const checkoutSwitch = put('checkout-switch.mjs', toJs(read('src/lib/billing/checkout-switch.ts')));
   const hcaptcha = put('hcaptcha.mjs', 'export default function HCaptcha() { return null; }');
@@ -47,6 +49,12 @@ async function build() {
         const cfg = globalThis.__pricingRender;
         if (/public\\.plans/.test(text)) return { rows: cfg.plans };
         if (/public\\.credit_packs/.test(text)) return { rows: cfg.packs };
+        // Founding offer (29B): the count. undefined = the table is missing (42P01).
+        if (/founding_redemptions/.test(text)) {
+          (cfg.foundingReads ??= []).push(text);
+          if (cfg.foundingCount === undefined) throw Object.assign(new Error('relation "public.founding_redemptions" does not exist'), { code: '42P01' });
+          return { rows: [{ n: cfg.foundingCount }] };
+        }
         if (/FROM subscriptions/.test(text)) {
           if (cfg.subsThrow) throw new Error('subscriptions down');
           const [, provider, statuses] = params;
@@ -86,7 +94,8 @@ async function build() {
     .replace(/from ['"]@\/lib\/billing\/pricing-plan-state['"]/g, `from '${planState}'`)
     .replace(/from ['"]@\/components\/BillingButton['"]/g, `from '${billing}'`)
     .replace(/from ['"]@\/lib\/billing\/checkout-switch['"]/g, `from '${checkoutSwitch}'`)
-    .replace(/from ['"]@\/lib\/pricing-copy['"]/g, `from '${pricingCopy}'`));
+    .replace(/from ['"]@\/lib\/pricing-copy['"]/g, `from '${pricingCopy}'`)
+    .replace(/from ['"]@\/lib\/billing\/founding-offer['"]/g, `from '${founding}'`));
 
   const React = (await import('react')).default;
   const { renderToStaticMarkup } = await import('react-dom/server');
@@ -97,18 +106,18 @@ async function build() {
 }
 
 /** Render /pricing for `user` (null = signed out) against the given catalog rows. */
-export async function renderPricingPage({ user, plans, packs, plan = 'free', subs = [], entPlan = null, subsThrow = false }) {
+export async function renderPricingPage({ user, plans, packs, plan = 'free', subs = [], entPlan = null, subsThrow = false, foundingCount, foundingReads }) {
   const { renderToStaticMarkup, Page } = await build();
-  globalThis.__pricingRender = { user, plans, packs, plan, subs, entPlan, subsThrow };
+  globalThis.__pricingRender = { user, plans, packs, plan, subs, entPlan, subsThrow, foundingCount, foundingReads };
   // The page is an async server component: resolve it, then render the client tree it returns.
   return renderToStaticMarkup(await Page());
 }
 
 /** The page's React element tree, unrendered: client components (BillingButton,
  *  PackBuyButton) appear as elements with the props the page passed them. */
-export async function pricingPageTree({ user, plans, packs, plan = 'free', subs = [], entPlan = null, subsThrow = false }) {
+export async function pricingPageTree({ user, plans, packs, plan = 'free', subs = [], entPlan = null, subsThrow = false, foundingCount, foundingReads }) {
   const { Page } = await build();
-  globalThis.__pricingRender = { user, plans, packs, plan, subs, entPlan, subsThrow };
+  globalThis.__pricingRender = { user, plans, packs, plan, subs, entPlan, subsThrow, foundingCount, foundingReads };
   return Page();
 }
 

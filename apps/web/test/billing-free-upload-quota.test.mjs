@@ -59,7 +59,9 @@ function entRows({ planCode, jobsUsed, jobsQuota, credits, services = [] }) {
       rows: [
         {
           plan_code: planCode,
-          period_start: '2026-11-01T00:00:00Z',
+          // One calendar month (a monthly row). 29B: a 2026-11-01 start with this end was a
+          // 72-year period, which longPeriodWindow meters in monthly windows.
+          period_start: '2098-12-01T00:00:00Z',
           period_end: '2099-01-01T00:00:00Z',
           jobs_used: jobsUsed,
           sub_status: planCode === 'free' ? null : 'active',

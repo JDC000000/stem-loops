@@ -65,6 +65,7 @@ const entStub = dataUrl(`
       this.status = code === 'PAID_LINK_INGEST_DISALLOWED' ? 400 : 402; } }
   export const FREE_QUOTA_EXHAUSTED_MESSAGE = "You've used all your free songs this month.";
   export const isPeriodStale = (pe) => !pe || new Date(pe).getTime() <= Date.now();
+  export const longPeriodWindow = () => null; // monthly / Free rows only here (annual-allowance-window tests)
   export async function getEntitlementSnapshot(uid) {
     const r = await ${P}.query(
       'SELECT e.plan_code, e.jobs_used, e.period_end, p.monthly_job_quota FROM public.entitlements e JOIN public.plans p ON p.code = e.plan_code WHERE e.user_id = $1', [uid]);

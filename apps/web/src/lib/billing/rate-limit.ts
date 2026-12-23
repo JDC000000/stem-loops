@@ -35,7 +35,7 @@
 //                        the monthly allowance.
 
 import { db } from '@/lib/db';
-import { getEntitlementSnapshot, isPeriodStale } from './entitlements';
+import { getEntitlementSnapshot, isPeriodStale, longPeriodWindow } from './entitlements';
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -135,10 +135,16 @@ export async function checkMonthlyQuota(userId: string): Promise<QuotaDenial | n
   // Shared predicate: enforceEntitlement()'s free branch calls the same
   // function, so the two gates cannot disagree about staleness again.
   if (isPeriodStale(snap.period_end)) return null;
+  // A period longer than a month (yearly Pro) is metered in monthly windows: once the stored
+  // window has ended, allow; rollPeriodIfStale() resets jobs_used in the jobs tx. null for
+  // every monthly and Free row, which keep the two lines above and below exactly as before.
+  const window = longPeriodWindow(snap.period_start, snap.period_end);
+  if (window?.rolled) return null;
   if (snap.jobs_used < snap.jobs_quota) return null;
   // period_end can be null in degraded reads; return an empty string rather
-  // than crash — caller surfaces resets_at verbatim in the 402 body.
-  return { kind: 'quota_exceeded', resets_at: snap.period_end ?? '' };
+  // than crash — caller surfaces resets_at verbatim in the 402 body. A long
+  // period resets at the end of its monthly window, not at period_end.
+  return { kind: 'quota_exceeded', resets_at: window ? new Date(window.end).toISOString() : snap.period_end ?? '' };
 }
 
 // ---------------------------------------------------------------------------
@@ -209,6 +215,28 @@ export async function rollPeriodIfStale(
             period_end   = date_trunc('month', now()) + interval '1 month'
       WHERE user_id = $1::uuid
         AND period_end <= now()`,
+    [userId],
+  );
+  // A CURRENT period longer than a month (yearly Pro, 29B) is metered in monthly
+  // windows from period_start (entitlements.ts longPeriodWindow, same arithmetic
+  // in UTC): when period_start + 1 month <= now, move period_start forward by
+  // the most whole months that are <= now and reset jobs_used. period_end (the
+  // plan's end) never moves. A monthly or Free row is never "longer than
+  // period_start + 1 month + 7 days", so this matches no such row. Runs after
+  // the calendar roll above, under the same lock: a row that roll just reset
+  // is a calendar month and is not matched.
+  await client.query(
+    `UPDATE entitlements e
+        SET jobs_used    = 0,
+            period_start = w.new_start
+       FROM (SELECT max(((p.period_start AT TIME ZONE 'UTC') + make_interval(months => k)) AT TIME ZONE 'UTC') AS new_start
+               FROM entitlements p, generate_series(1, 1200) AS k
+              WHERE p.user_id = $1::uuid
+                AND ((p.period_start AT TIME ZONE 'UTC') + make_interval(months => k)) AT TIME ZONE 'UTC' <= now()) w
+      WHERE e.user_id = $1::uuid
+        AND w.new_start IS NOT NULL
+        AND e.period_end > now()
+        AND e.period_end > ((e.period_start AT TIME ZONE 'UTC') + interval '1 month 7 days') AT TIME ZONE 'UTC'`,
     [userId],
   );
 }

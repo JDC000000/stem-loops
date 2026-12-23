@@ -67,6 +67,12 @@ export const ERROR_COPY: Record<string, { headline: string; action: string }> = 
     headline: 'You already have a plan.',
     action: 'To change or cancel it, use Manage subscription on your Account page.',
   },
+  // Founding offer (29B): POST /api/billing/checkout with offer 'founding' while the offer is
+  // closed (not started, ended, sold out, switched off) or already used on this account (HTTP 409).
+  FOUNDING_OFFER_CLOSED: {
+    headline: 'The founding offer is not available for this account right now.',
+    action: 'You can still get Pro at the monthly price.',
+  },
   ENTITLEMENT_UNAVAILABLE: {
     headline: "We couldn't verify your plan right now.",
     action: 'Refresh in a moment — your access will be back as soon as billing is reachable.',

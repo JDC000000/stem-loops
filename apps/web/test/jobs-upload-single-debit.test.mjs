@@ -101,7 +101,9 @@ const STALE_END = new Date(Date.UTC(N.getUTCFullYear(), N.getUTCMonth() - 1, 1))
 // ---------------------------------------------------------------------------
 // The fake database (shared via globalThis so every data: module sees it).
 // ---------------------------------------------------------------------------
+const ACCOUNT_USAGE_URL = new URL('../src/lib/account-usage.ts', import.meta.url).href;
 const dbStub = dataUrl(`
+  import { longPeriodWindow } from '${ACCOUNT_USAGE_URL}';
   const F = () => globalThis.__fake;
   const PLANS = ${JSON.stringify(PLANS)};
   const CUR_START = ${JSON.stringify(CUR_START)};
@@ -196,6 +198,18 @@ const dbStub = dataUrl(`
       const kind = /'upload'/.test(s) ? 'upload' : 'youtube';
       f.jobs.push({ id: params[0], input_kind: kind, user_id: userId, client_ip_hash: ipHash });
       return ok([{ id: params[0] }]);
+    }
+
+    if (/^UPDATE entitlements e\\s+SET jobs_used\\s*=\\s*0,\\s*period_start = w\\.new_start/.test(s)) {
+      // rollPeriodIfStale()'s second UPDATE (29B): a CURRENT period longer than a
+      // month moves period_start by whole months. Emulated with the same JS window
+      // the gates use; every row in this file is a calendar month, so it matches none.
+      const row = f.ents[params[0]];
+      const w = row && longPeriodWindow(row.period_start, row.period_end, NOW());
+      if (!w?.rolled) return no();
+      row.jobs_used = 0;
+      row.period_start = new Date(w.start).toISOString();
+      return { rows: [], rowCount: 1 };
     }
 
     if (/^UPDATE entitlements/.test(s)) {

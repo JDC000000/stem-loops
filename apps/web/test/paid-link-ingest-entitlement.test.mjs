@@ -27,8 +27,11 @@ const QUOTA = { free: 5, pro: 50, studio: 150 };
 
 async function load(plan, services, { jobsUsed = 0, quota = QUOTA[plan], credits = 0, trial = null } = {}) {
   const future = new Date(Date.now() + 7 * 864e5).toISOString();
+  // A monthly period (23 days in, 7 left). It used to start on a fixed 2026-11-01, which by
+  // mid-December made a 55-day period: a "longer than a month" row (29B, longPeriodWindow).
+  const start = new Date(Date.now() - 23 * 864e5).toISOString();
   const rows = [
-    { rows: [{ plan_code: plan, period_start: '2026-11-01T00:00:00Z', period_end: future, jobs_used: jobsUsed, sub_status: plan === 'free' ? null : 'active', sub_period_start: '2026-11-01T00:00:00Z' }] },
+    { rows: [{ plan_code: plan, period_start: start, period_end: future, jobs_used: jobsUsed, sub_status: plan === 'free' ? null : 'active', sub_period_start: start }] },
     { rows: [{ credits_remaining: credits }] },
     { rows: trial ? [trial] : [] },
     { rows: [{ code: plan, monthly_job_quota: quota, services, export_stems: false, export_wav24: false }] },

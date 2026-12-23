@@ -244,8 +244,8 @@ test('LocalDate: a purchase is dated in the visitor\'s own zone, and the server 
   const line = (at) => React.createElement('p', { 'data-testid': 'buy' }, '10 credits', React.createElement(LocalDate, { at }));
   assert.equal(renderToStaticMarkup(line('2026-12-01T02:00:00Z')), '<p data-testid="buy">10 credits</p>');
   for (const [zone, at, want] of [
-    ['America/Vancouver', '2026-12-01T02:00:00Z', '10 credits · Nov 30, 2026'],
-    ['UTC', '2026-12-01T02:00:00Z', '10 credits · Dec 1, 2026'],
+    ['America/Vancouver', '2026-12-01T02:00:00Z', '10 credits · Bought Nov 30, 2026'],
+    ['UTC', '2026-12-01T02:00:00Z', '10 credits · Bought Dec 1, 2026'],
     ['UTC', null, '10 credits'],
     ['UTC', 'garbage', '10 credits'],
   ]) {

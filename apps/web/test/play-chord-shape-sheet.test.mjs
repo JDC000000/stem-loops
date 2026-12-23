@@ -23,7 +23,7 @@ async function scene(opts, body) {
     globalThis.localStorage.clear();
     globalThis.sessionStorage?.clear();
     for (const [k, v] of Object.entries(opts.stored ?? {})) globalThis.localStorage.setItem(k, v);
-    globalThis.matchMedia = (q) => ({ matches: (!!opts.desktop && /min-width: 1024px/.test(q)) || (!!(opts.desktop || opts.mouse) && /pointer: fine/.test(q)), addEventListener() {}, removeEventListener() {} });
+    globalThis.matchMedia = (q) => ({ matches: (!!(opts.desktop || opts.tablet) && /min-width: 1024px/.test(q)) || (!!(opts.desktop || opts.mouse) && /pointer: fine/.test(q)), addEventListener() {}, removeEventListener() {} });
     const proto = globalThis.HTMLElement.prototype;
     const own = Object.getOwnPropertyDescriptor(proto, 'getBoundingClientRect');
     proto.getBoundingClientRect = function rect() {
@@ -233,6 +233,9 @@ test('on a computer Space still plays and pauses after a click on a chord; the k
       await t.dom.act(() => mouse(t.q('now-shape')));
       await t.dom.act(() => mouse(t.cell('B7')));
       await t.dom.act(() => mouse(t.cell('B7')));
+      await t.dom.act(() => mouse(t.q('shape-tab-ukulele')));
+      await t.dom.act(() => mouse(t.q('shape-follow')));
+      await t.dom.act(() => mouse(t.q('shape-follow')));
       assert.equal(t.name(), 'B7');
       if (opts.desktop) {
         await t.dom.act(space);
@@ -285,4 +288,42 @@ test('a new song closes it: the chord it showed is gone', () =>
     await t.tap('now-shape');
     await t.song('other');
     assert.equal(t.q('shape-sheet'), null);
+  }));
+
+test('a finger: on a phone the focus goes back to the chord; on a big touch screen Space does not open it again', async () => {
+  const finger = (n) => { n.focus(); n.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 })); };
+  await scene({}, async (t) => {
+    await t.dom.act(() => finger(t.q('now-shape')));
+    await t.tap('shape-close');
+    assert.equal(document.activeElement, t.q('now-shape'));
+  });
+  await scene({ tablet: true }, async (t) => {
+    await t.dom.act(() => finger(t.q('now-shape')));
+    await t.tap('shape-close');
+    assert.equal(document.activeElement, t.q('player-harmony-track'));
+  });
+});
+
+test('on a computer the All chords button closes it: its own sheet comes up', () =>
+  scene({ desktop: true }, async (t) => {
+    await t.tap('now-shape');
+    await t.click(t.dom.find('[data-testid="player-body"] [data-opens-sheet]'));
+    assert.equal(t.q('shape-sheet'), null);
+  }));
+
+test('opened with a key, then a tab clicked with the mouse: the focus leaves Close for the sheet', () =>
+  scene({}, async (t) => {
+    await t.tap('now-shape');
+    assert.equal(document.activeElement, t.q('shape-close'));
+    const down = () => new MouseEvent('mousedown', { bubbles: true, cancelable: true });
+    for (const id of ['shape-tab-piano', 'shape-follow']) {
+      await t.dom.act(() => t.q('shape-close').focus());
+      const e = down();
+      await t.dom.act(() => t.q(id).dispatchEvent(e));
+      assert.equal(e.defaultPrevented, true);
+      assert.equal(document.activeElement, t.q('shape-sheet'), id);
+    }
+    await t.dom.act(() => t.q('player-more').focus());
+    await t.dom.act(() => t.q('shape-tab-guitar').dispatchEvent(down()));
+    assert.equal(document.activeElement, t.q('player-more'), 'focus outside the sheet stays where it was');
   }));

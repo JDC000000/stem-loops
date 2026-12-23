@@ -20,7 +20,12 @@ type State = { kind: 'loading' } | { kind: 'ready'; song: Song } | { kind: 'unav
 
 const LOAD_FAILED = 'We could not load these chords just now.';
 
-export function SharedChart({ token, itemId }: { token: string; itemId: string }) {
+/**
+ * `goneText`: what a 404 means there (the public route's sentence is about a link).
+ * `api` reads the chart from somewhere else with the same answer: a bandmate's own copy of the
+ * song (itemChordsApi, lib/set-share-join.ts; 29C S5). Default: the public share route.
+ */
+export function SharedChart({ token, itemId, api, goneText }: { token: string; itemId: string; api?: string; goneText?: string }) {
   const [state, setState] = useState<State>({ kind: 'loading' });
   const [transpose, setTranspose] = useState(0);
   const [mode, setMode] = useState<ChordMode>(DEFAULT_CHORD_MODE);
@@ -33,7 +38,7 @@ export function SharedChart({ token, itemId }: { token: string; itemId: string }
     async (signal?: AbortSignal) => {
       setState({ kind: 'loading' });
       try {
-        const res = await fetch(sharedChordsApi(token, itemId), { cache: 'no-store', signal });
+        const res = await fetch(api ?? sharedChordsApi(token, itemId), { cache: 'no-store', signal });
         if (res.status === 404) return setState({ kind: 'gone' });
         const b = await res.json();
         if (!res.ok) return setState({ kind: 'error', message: res.status === 429 ? b.message : LOAD_FAILED });
@@ -51,7 +56,7 @@ export function SharedChart({ token, itemId }: { token: string; itemId: string }
         if (!signal?.aborted) setState({ kind: 'error', message: LOAD_FAILED });
       }
     },
-    [token, itemId],
+    [token, itemId, api],
   );
   useEffect(() => {
     const ac = new AbortController();
@@ -74,7 +79,7 @@ export function SharedChart({ token, itemId }: { token: string; itemId: string }
   if (state.kind !== 'ready') {
     return (
       <p className={styles.status} role="status" data-testid="shared-chart-message">
-        {state.kind === 'loading' ? 'Loading chords…' : state.kind === 'gone' ? 'This link doesn’t open this song any more.' : CHORDS_UNAVAILABLE}
+        {state.kind === 'loading' ? 'Loading chords…' : state.kind === 'gone' ? (goneText ?? 'This link doesn’t open this song any more.') : CHORDS_UNAVAILABLE}
       </p>
     );
   }

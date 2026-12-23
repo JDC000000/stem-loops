@@ -17,7 +17,7 @@ const React = (await import('react')).default;
 
 const graph = buildModuleGraph({
   name: 'set-share-ui',
-  entries: ['components/setlists/ShareSet.tsx', 'components/setlists/SetListView.tsx', 'components/share/SharedChart.tsx', 'app/s/[token]/page.tsx', 'app/s/[token]/[item]/page.tsx', 'app/s/layout.tsx', 'middleware.ts', 'lib/analytics.ts', 'lib/r2.ts'],
+  entries: ['components/setlists/ShareSet.tsx', 'components/setlists/SetListView.tsx', 'components/share/SharedChart.tsx', 'app/s/[token]/page.tsx', 'app/s/[token]/[item]/page.tsx', 'app/s/[token]/not-found.tsx', 'app/s/layout.tsx', 'middleware.ts', 'lib/analytics.ts', 'lib/r2.ts'],
   overrides: {
     'lib/auth/supabase.ts': 'export const getUser = async () => globalThis.__sharedViewer ?? null;',
     'components/chrome/SignedInChrome.tsx': 'export default function C() { return null; }',
@@ -41,7 +41,7 @@ const layout = await import(graph.url('app/s/layout.tsx'));
 const LIST = '3f2b8c1e-5a4d-4e6f-8a9b-0c1d2e3f4a5b';
 const TOKEN = 'aB3_dE6-gH9jK2mN5pQ8rS1tU4vW7xYz';
 const ITEM = (n) => `a0000000-0000-4000-8000-00000000000${n}`;
-const NOTE = 'Anyone with this link can see this set’s name, its song names as shown here, and their chords. They can’t change your set.';
+const NOTE = 'Anyone with this link can see this set’s name, its song names as shown here, and their chords, keys and sections. They can’t change your set.';
 
 function stubFetch(handler) {
   const had = Object.prototype.hasOwnProperty.call(globalThis, 'fetch');
@@ -157,6 +157,24 @@ test('the share controls are on an account’s own set and never on the Demo set
   }
 });
 
+test('a set joined from a share link (from_share) shows the bandmate view (29C S5), with no owner controls', async () => {
+  const id = LIST;
+  await withDom(async (dom) => {
+    const items = [{ item_id: ITEM(1), position: 0, source: 'link', title: 'Creep', state: 'processing', job_id: 'j1' }];
+    const f = stubFetch((u) => (u.endsWith('/share') ? [200, { share: null }] : [200, { list: { id, name: 'Friday gig', is_demo: false, from_share: true, items } }]));
+    try {
+      await dom.mount(React.createElement(SetListView, { id }));
+      await dom.act();
+      assert.ok(dom.find('[data-testid="bandmate-set"]'));
+      assert.equal(dom.find('[data-testid="bandmate-chip"]').textContent, 'Getting ready');
+      assert.equal(byShare(dom, 'share'), null, 'no "Share this set" on a bandmate’s copy');
+    } finally {
+      f.restore();
+      await dom.unmountAll();
+    }
+  });
+});
+
 // ── public pages ───────────────────────────────────────────────────────────
 
 const THREE = { name: 'Friday gig', songs: [
@@ -171,13 +189,13 @@ test('/s/<token>: songs in order, each opening its chart; a song without chords 
   reset(THREE);
   const html = await render(SetPage, { token: TOKEN });
   assert.match(html, /<h1[^>]*>Friday gig<\/h1>/);
-  assert.deepEqual([...html.matchAll(/href="([^"]+)"/g)].map((m) => m[1]), [`/s/${TOKEN}/${ITEM(1)}`, `/s/${TOKEN}/${ITEM(3)}`, '/signup']);
+  assert.deepEqual([...html.matchAll(/href="([^"]+)"/g)].map((m) => m[1]), [`/s/${TOKEN}/${ITEM(1)}`, `/s/${TOKEN}/${ITEM(3)}`]);
   assert.ok(html.indexOf('Wonderwall') < html.indexOf('Creep') && html.indexOf('Creep') < html.indexOf('Offline'));
   assert.ok(html.includes('Chords aren’t available for this song right now.'));
-  assert.ok(html.includes('Create a free account'));
-  assert.ok(!/Play along with this set/.test(html), 'step 2 is not promised');
+  // Step 2 (29C S3): one lime action; signed out it opens sign-up in place (set-share-bandmate.test.mjs).
+  assert.match(html, /data-testid="join-cta"[^>]*>Play along with this set</);
   globalThis.__sharedViewer = { user_id: 'someone' };
-  assert.ok(!(await render(SetPage, { token: TOKEN })).includes('/signup'), 'a signed-in visitor is not told to make an account');
+  assert.match(await render(SetPage, { token: TOKEN }), /data-testid="join-cta"/, 'signed in: the same action joins');
   globalThis.__sharedViewer = null;
   globalThis.__sharedAsked.pop();
   assert.deepEqual(globalThis.__sharedAsked, [TOKEN]);
@@ -224,6 +242,7 @@ test('the chart: chords through the share link only; transpose and Simple/Detail
       await dom.act();
       const text = () => dom.find('[data-testid="chord-overlay"]').textContent;
       assert.match(text(), /Am/);
+      assert.equal(dom.findAll('[data-shape-tap], [data-testid="now-shape"]').length, 0, 'the chords are read here, not tapped');
       await dom.act(() => dom.find('[data-testid="transpose-up"]').click());
       await dom.act(() => dom.find('[data-testid="transpose-up"]').click());
       assert.match(text(), /Bm/);
@@ -326,4 +345,14 @@ test('copy: no em-dash in the words a person reads, and every control is at leas
   for (const c of ['secondary', 'textLink', 'rowLink']) assert.match(css.match(new RegExp(`\\n\\.${c} \\{([^}]*)\\}`))[1], /min-height: var\(--touch-min\)/, c);
   reset(THREE);
   return render(SetPage, { token: TOKEN }).then((html) => assert.ok(!html.includes('—')));
+});
+
+test('a link that opens nothing says so in its own 404, without saying why, and links home', async () => {
+  const NotFound = (await import(graph.url('app/s/[token]/not-found.tsx'))).default;
+  const html = renderToStaticMarkup(React.createElement(NotFound));
+  assert.match(html, /<h1[^>]*>This link doesn’t open anything any more\.<\/h1>/);
+  assert.match(html, /The person who shared it may have turned it off or taken the song out\. Ask them for a new link\./);
+  assert.match(html, /<a [^>]*href="\/"[^>]*>Go to the home page<\/a>/);
+  assert.equal(NotFound.length, 0, 'it is given nothing, so a dead link and one that never existed read the same');
+  assert.deepEqual(layout.metadata.robots, { index: false, follow: false });
 });

@@ -7,7 +7,7 @@
  * The page that opens it decides what stays live around it and when a tap closes it.
  */
 
-import { useEffect, useState } from 'react';
+import { type MouseEvent as ReactMouseEvent, useEffect, useState } from 'react';
 import { type Instrument, type ShapeChord, parseChord, shapeFor, spokenNote } from '@/lib/play/chord-shapes';
 import { FretDiagram, PianoDiagram } from './ChordShape';
 import { Sheet } from './Sheet';
@@ -67,6 +67,16 @@ function ShapeView({ chord, instrument, small = false }: { readonly chord: Shape
   );
 }
 
+/** A mouse press leaves the focus where it was, so Space stays Play and Pause. Focus on one of the
+    sheet's own buttons (Close, when the sheet was opened with a key) moves to the sheet itself. */
+const keepFocus = (e: ReactMouseEvent) => {
+  e.preventDefault();
+  const sheet = e.currentTarget.closest<HTMLElement>('[role="dialog"]');
+  if (!sheet?.contains(globalThis.document.activeElement)) return;
+  sheet.tabIndex = -1;
+  sheet.focus();
+};
+
 export interface ChordShapeSheetProps {
   /** The tapped chord; null = closed. */
   readonly chord: ShapeChord | null;
@@ -124,6 +134,7 @@ export function ChordShapeSheet({ chord, now, next, defaultInstrument, playing, 
             type="button"
             className={styles.tab}
             aria-pressed={instrument === id}
+            onMouseDown={keepFocus}
             onClick={() => {
               setPicked(id);
               writeKey(SHAPE_INSTRUMENT_KEY, id);
@@ -155,6 +166,7 @@ export function ChordShapeSheet({ chord, now, next, defaultInstrument, playing, 
           role="switch"
           aria-checked={follow}
           className={styles.follow}
+          onMouseDown={keepFocus}
           onClick={() => {
             setFollow(!follow);
             setHeldBy(null);

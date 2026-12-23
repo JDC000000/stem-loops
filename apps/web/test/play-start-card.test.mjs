@@ -5,6 +5,7 @@
 //     part, no tempo, the count-in toggle, a second visit, a load error, a new song, focus;
 //   * the real engine and click sink: prime() opens ONE context in the tap and load() reuses it.
 import { test } from 'node:test';
+import { readFileSync } from 'node:fs';
 import assert from './helpers/dom-assert.mjs';
 
 import { buildModuleGraph } from './helpers/module-graph.mjs';
@@ -560,4 +561,12 @@ test('ClickSink.prime(): one context, opened and resumed in the tap, reused by t
   } finally {
     if (had === undefined) delete globalThis.AudioContext; else globalThis.AudioContext = had;
   }
+});
+
+test('the cards over the chords are under every sheet', () => {
+  const css = (f) => readFileSync(new URL(`../src/components/play/${f}`, import.meta.url), 'utf8');
+  const z = (f, cls) => Number(css(f).match(new RegExp(`\\n\\.${cls} \\{[^}]*?z-index: (\\d+)`))[1]);
+  const sheet = z('Sheet.module.css', 'backdrop');
+  assert.ok(z('StartCard.module.css', 'anchor') < sheet, 'start card');
+  assert.ok(z('Player.module.css', 'signUp') < sheet, 'sign-up card');
 });

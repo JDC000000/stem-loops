@@ -385,7 +385,7 @@ for (const vp of [[390, 844], [360, 800]]) {
           }
           await settle(page);
         }
-        if (await page.locator('[data-testid="player-harmony-track"] button:not([data-shape-tap])').count()) f.push(`another button in the chord track while playing @ t=${t.toFixed(2)}`);
+        if (await page.locator('[data-testid="player-harmony-track"] button:not([data-shape-tap]:is([data-testid^="phone-slot-"], [data-testid="now-shape"]))').count()) f.push(`another button in the chord track while playing @ t=${t.toFixed(2)}`);
       }
       if (short < 20) f.push(`only ${short} half-beat buttons measured`);
       if (curShort < 4) f.push(`a half-beat chord was current only ${curShort} times`);

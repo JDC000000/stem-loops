@@ -45,6 +45,7 @@ import {
   toMarkup,
 } from './helpers/render-chrome.mjs';
 import { withDom } from './helpers/dom.mjs';
+import { sanitizeReturnTo } from '../src/lib/auth/return-to.ts';
 
 const APP = join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'app');
 
@@ -129,6 +130,20 @@ test('signed OUT: the bar offers Sign in and no Account link', async () => {
   assert.ok(l.some((x) => x.text === 'Sign in' && x.href === '/login'), html);
   assert.equal(l.filter((x) => x.text === 'Account').length, 0);
   assert.equal(l.filter((x) => x.href === '/account').length, 0);
+});
+
+test('signed out on a shared set or one of its songs, Sign in comes back there; any other address gives a plain /login', async () => {
+  const token = 'aB3_dE6-gH9jK2mN5pQ8rS1tU4vW7xYz';
+  const song = `/s/${token}/a0000000-0000-4000-8000-000000000001`;
+  const signIn = async (path) => links(await chrome({ user: null, path })).find((l) => l.text === 'Sign in').href;
+  for (const path of [`/s/${token}`, song]) {
+    assert.equal(await signIn(path), `/login?return_to=${encodeURIComponent(path)}`);
+    assert.equal(sanitizeReturnTo(path), path, 'and the login page takes it');
+  }
+  assert.equal(await signIn(`/s/${token}/`), `/login?return_to=${encodeURIComponent(`/s/${token}`)}`);
+  for (const path of ['/s/short', `/s/${token}/evil`, `${song}/x`, `//evil.example/s/${token}`, `https://evil.example/s/${token}`, `/x/s/${token}`, `/s/${token}?next=//evil.example`, `/s//evil.example`, '/pricing']) {
+    assert.equal(await signIn(path), '/login', path);
+  }
 });
 
 test('signed IN: the bar offers Account and no Sign in link', async () => {

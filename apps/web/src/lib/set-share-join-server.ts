@@ -327,9 +327,9 @@ export async function getItemChords(userId: string, listId: string, itemId: stri
 }
 
 /** The link an item of the CALLER's set was made from. Null: not their item. Never put it in a response. */
-export async function getItemLink(userId: string, listId: string, itemId: string): Promise<{ url: string | null } | null> {
-  const r = await db.query<{ url: string | null }>(
-    `SELECT CASE WHEN s.source = 'link' THEN s.youtube_url END AS url
+export async function getItemLink(userId: string, listId: string, itemId: string): Promise<{ url: string | null; title: string } | null> {
+  const r = await db.query<{ url: string | null; title: string }>(
+    `SELECT CASE WHEN s.source = 'link' THEN s.youtube_url END AS url, s.title
        FROM public.set_list_songs s
        JOIN public.set_lists l ON l.id = s.set_list_id
       WHERE s.item_id = $1::uuid AND l.id = $2::uuid AND l.user_id = $3::uuid`,

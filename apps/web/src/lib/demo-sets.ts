@@ -4,7 +4,8 @@
 // These are not the demo songs (lib/demo-catalog.ts), which are Jon's own recordings and play for
 // everyone from one stored copy. A demo set holds LINKS only: opening one puts a copy in the
 // caller's own set lists, and a song's audio is made in their own account when they ask for it
-// (POST /api/set-lists/:id/items/:item/audio), by the same rules as a link they paste.
+// (POST /api/set-lists/:id/items/:item/audio), but it does not count toward their monthly songs
+// (JON 30M-DEMOFREE; lib/demo-set-audio.ts).
 //
 // `videoId` is each label's or artist's own upload, checked 2026-12-23.
 //
@@ -74,14 +75,15 @@ export const demoSetSongUrl = (song: DemoSetSong): string => `https://www.youtub
 /** The song's name in the caller's copy. */
 export const demoSetSongTitle = (song: DemoSetSong): string => `${song.title} · ${song.artist}`;
 
+const TITLES: ReadonlySet<string> = new Set(DEMO_SETS.flatMap((s) => s.songs.map(demoSetSongTitle)));
+/** Is this set item a demo set's song (its name in every copy)? The server checks its link too. */
+export const isDemoSetSongTitle = (title: string): boolean => TITLES.has(title);
+
 /**
  * Is this copy one of ours? Told by the songs' names, which a copy keeps and nobody can edit. The
  * notes of a copy speak of a bandmate or someone's link; a demo set came from us.
  */
-const isDemoCopy = (items: readonly { title: string }[]): boolean => {
-  const ours = new Set(DEMO_SETS.flatMap((s) => s.songs.map(demoSetSongTitle)));
-  return items.some((it) => ours.has(it.title));
-};
+const isDemoCopy = (items: readonly { title: string }[]): boolean => items.some((it) => isDemoSetSongTitle(it.title));
 /** The delete note for a copy (SetListView; `copyNote` is lib/set-lists.ts DELETE_COPY_NOTE). */
 export const deleteCopyNote = (items: readonly { title: string }[], copyNote: string): string =>
   isDemoCopy(items) ? DELETE_DEMO_COPY_NOTE : copyNote;
@@ -92,6 +94,11 @@ export const DELETE_DEMO_COPY_NOTE =
   'This is your copy. Deleting it also takes away the chords that came with it. Songs in your own song library stay there.';
 export const SHARE_DEMO_COPY_NOTE =
   'The chords that came with this set are not passed on: people who open your link see chords, keys and sections only for songs that are Ready in this set. They also see this set’s name and its song names, and they can’t change your set.';
+
+/** 429 from Play along: the song was made for this account as often as we make it for free. */
+export const DEMO_SONG_LIMIT_MSG = 'You’ve already had this demo song made 3 times in the last 30 days. Please try again later.';
+/** Under "Play along" on a demo set's song. */
+export const DEMO_PLAY_NOTE = 'This makes the song’s audio in your account, in a few minutes. Demo songs don’t count toward your monthly songs.';
 
 export const demoSetApi = (slug: string): string => `/api/demo-sets/${encodeURIComponent(slug)}`;
 

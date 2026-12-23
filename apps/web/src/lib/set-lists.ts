@@ -54,8 +54,8 @@ export type SetListItem = {
   /** The job that plays now (null unless state is ready or processing). */
   job_id: string | null;
   /**
-   * Only on a song copied from a shared set that has no live job of its own: its chords can be
-   * read now at itemChordsApi (lib/set-share-join.ts). Absent otherwise; `state` is unchanged.
+   * Only on a song copied from a shared set (or a demo set) that has no finished job of its own (none, or
+   * one still being made): its chords can be read now at itemChordsApi (lib/set-share-join.ts). Absent otherwise; `state` is unchanged.
    */
   chart?: true;
 };

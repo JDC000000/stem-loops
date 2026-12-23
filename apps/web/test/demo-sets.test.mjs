@@ -73,7 +73,7 @@ test('signed in: each card is one button with its three songs in order; a tap op
         assert.ok(cards[i].textContent.startsWith(s.genre) && cards[i].textContent.endsWith('Open set →'));
         assert.equal(cards[i].querySelectorAll('a, button').length, 0);
       }
-      assert.match(dom.document.body.textContent, /Chords open right away\. Playing along with a song uses one of your monthly songs\./);
+      assert.match(dom.document.body.textContent, /Chords open right away\. These songs don’t count toward your monthly songs\./);
       assert.ok(cards.every((c) => c.querySelector('[aria-hidden="true"]')?.textContent === '→'), 'the arrow is not read out');
       await dom.act(() => { card(dom, 'funk').click(); card(dom, 'funk').click(); card(dom, 'pop').click(); });
       assert.deepEqual(calls, ['POST /api/demo-sets/funk']);
@@ -165,7 +165,7 @@ test('/history signed out: the cards are links to sign up that come back here, w
     await withFetch(() => [500, {}], async (calls) => {
       const p = await page(dom, { cookie: false });
       assert.deepEqual(p.sets.map((a) => [a.tagName, a.getAttribute('href')]), DEMO_SETS.map(() => ['A', '/signup?return_to=%2Fhistory']));
-      assert.match(dom.document.body.textContent, /Open one with a free account\. Chords open right away\. Playing along with a song uses one of your monthly songs\./);
+      assert.match(dom.document.body.textContent, /Open one with a free account\. Chords open right away\. These songs don’t count toward your monthly songs\./);
       assert.deepEqual(calls.filter((c) => /library|demo-sets/.test(c)), []);
     });
   });

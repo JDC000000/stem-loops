@@ -664,7 +664,11 @@ test('AC 10 / audit #11: the sort control has Recent (default) / A–Z only, one
       assert.equal(sort.querySelectorAll('button').length, 0, 'no sort buttons');
       const select = sort.querySelector('select');
       assert.ok(select, 'a <select>');
-      assert.equal(select.getAttribute('aria-label'), 'Sort songs');
+      // Named by its wrapping <label> (its words visually hidden), not a second aria-label.
+      assert.equal(select.closest('label'), sort, 'the <select> sits in its <label>');
+      assert.equal(sort.textContent.replace(/Recent|A–Z/g, ''), 'Sort songs', 'the label names it "Sort songs"');
+      assert.equal(sort.querySelector('span').className, 'srOnly', 'the label words are visually hidden');
+      assert.equal(select.hasAttribute('aria-label'), false, 'no redundant aria-label');
       assert.deepEqual([...select.options].map((o) => o.textContent), ['Recent', 'A–Z']);
       assert.deepEqual([...select.options].map((o) => o.dataset.sort), ['recent', 'az']);
       assert.equal(select.value, 'recent', 'Recent is the default');

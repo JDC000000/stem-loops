@@ -197,7 +197,7 @@ export function LibraryList({
         {/* UI audit round 5: the sort is a quiet menu, so it can't be mistaken for the Songs | Set lists switch. */}
         <label className={kit.sortWrap} data-testid="library-sort">
           <span className={kit.srOnly}>Sort songs</span>
-          <select className={kit.sort} value={sort} onChange={(e) => setSort(e.target.value as typeof sort)} aria-label="Sort songs">
+          <select className={kit.sort} value={sort} onChange={(e) => setSort(e.target.value as typeof sort)}>
             {SORTS.map((m) => (
               <option key={m} value={m} data-sort={m}>
                 {SORT_LABELS[m]}

@@ -174,6 +174,36 @@ for (const [w, h] of [[390, 844], [360, 800]]) {
         else if (Math.abs(r.ph.w - 64) > 0.5 || Math.abs(r.ph.h - 36) > 0.5) f.push(`${tag}: placeholder is ${r.ph.w}x${r.ph.h}, want 64x36`);
       }
       if (m.docOver > 0) f.push(`${tag}: the page scrolls sideways by ${m.docOver}px`);
+      // R1 review of PR 1111: the list is one card that clips its rows (overflow: hidden), so a
+      // row's keyboard focus ring must be drawn inside the row, whole, on the first and last row.
+      const links = page.locator('ul.jp-list > li > a.jp-row');
+      const n = await links.count();
+      for (const i of [0, n - 1]) {
+        await links.nth(i).evaluate((a) => {
+          const all = [...document.querySelectorAll('a[href], button, input, select')];
+          const before = all[all.indexOf(a) - 1];
+          before.focus();
+        });
+        await page.keyboard.press('Tab');
+        const ring = await links.nth(i).evaluate((a) => {
+          const list = a.closest('ul');
+          const cs = getComputedStyle(a);
+          const lcs = getComputedStyle(list);
+          const grow = (parseFloat(cs.outlineOffset) || 0) + (parseFloat(cs.outlineWidth) || 0);
+          const r = a.getBoundingClientRect();
+          const l = list.getBoundingClientRect();
+          const bw = parseFloat(lcs.borderLeftWidth) || 0;
+          return {
+            focused: document.activeElement === a && a.matches(':focus-visible'),
+            style: cs.outlineStyle, w: parseFloat(cs.outlineWidth) || 0, clips: lcs.overflowX !== 'visible',
+            inside: r.left - grow >= l.left + bw - 0.5 && r.right + grow <= l.right - bw + 0.5 && r.top - grow >= l.top + bw - 0.5 && r.bottom + grow <= l.bottom - bw + 0.5,
+          };
+        });
+        if (!ring.focused) f.push(`${tag} row ${i + 1}: the row link did not take keyboard focus`);
+        if (ring.style === 'none' || ring.w < 2) f.push(`${tag} row ${i + 1}: no 2px focus ring (${ring.style} ${ring.w}px)`);
+        if (!ring.clips) f.push(`${tag}: the list no longer clips: the focus check is vacuous, update it`);
+        if (!ring.inside) f.push(`${tag} row ${i + 1}: the focus ring reaches outside the list, which clips it`);
+      }
       assert.deepEqual(errors, [], 'the page threw');
       if (f.length) assert.fail(`GATE-FAIL ${f.length}:\n  ${f.join('\n  ')}`);
     } finally {

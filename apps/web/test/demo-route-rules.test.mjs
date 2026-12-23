@@ -21,7 +21,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 import { INPUT_TRIM_URL, INPUT_TRIM_IMPORT_RE } from './helpers/input-trim.mjs';
-import { DEMO_RATE_IMPORT_RE, DEMO_RATE_URL } from './helpers/job-access-stub.mjs';
+import { DEMO_RATE_IMPORT_RE, DEMO_RATE_URL , LIFECYCLE_IMPORT_RE, LIFECYCLE_URL } from './helpers/job-access-stub.mjs';
 import { wirePureLibs } from './helpers/pure-libs.mjs';
 
 const WEB = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -113,6 +113,7 @@ async function loadRoute(rel) {
     .replace(/from ['"]@\/lib\/r2['"]/g, `from '${r2Stub}'`)
     .replace(/from ['"]@\/lib\/job-access['"]/g, `from '${jobAccessUrl}'`)
     .replace(DEMO_RATE_IMPORT_RE, `from '${DEMO_RATE_URL}'`)
+    .replace(LIFECYCLE_IMPORT_RE, `from '${LIFECYCLE_URL}'`)
     .replace(/from ['"]@\/lib\/auth\/supabase['"]/g, `from '${authStub}'`)
     .replace(/from ['"]@\/lib\/billing\/entitlements['"]/g, `from '${entitlementsUrl}'`)
     .replace(/from ['"]@\/lib\/error-copy['"]/g, `from '${real('src/lib/error-copy.ts')}'`)

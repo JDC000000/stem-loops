@@ -16,7 +16,8 @@ import { randomUUID } from 'node:crypto';
 import { renderToStaticMarkup } from 'react-dom/server';
 
 import { buildModuleGraph } from './helpers/module-graph.mjs';
-import { JOIN_COPY, NO_LINK_MSG, SHARE_MEMBER_LIMIT, itemAudioApi, itemChordsApi, joinApi } from '../src/lib/set-share-join.ts';
+import { MAX_SET_LIST_SONGS } from '../src/lib/set-lists.ts';
+import { CATCH_UP_COPY, JOIN_COPY, NO_LINK_MSG, SHARE_MEMBER_LIMIT, catchUpApi, itemAudioApi, itemChordsApi, joinApi } from '../src/lib/set-share-join.ts';
 
 const WEB = join(dirname(fileURLToPath(import.meta.url)), '..');
 const require = createRequire(join(WEB, 'package.json'));
@@ -42,6 +43,7 @@ if (!skip) {
     lists: 'app/api/set-lists/route.ts', list: 'app/api/set-lists/[id]/route.ts', songs: 'app/api/set-lists/[id]/songs/route.ts',
     share: 'app/api/set-lists/[id]/share/route.ts', join: 'app/api/s/[token]/join/route.ts',
     itemChords: 'app/api/set-lists/[id]/items/[item]/chords/route.ts', audio: 'app/api/set-lists/[id]/items/[item]/audio/route.ts',
+    catchUp: 'app/api/set-lists/[id]/catch-up/route.ts',
     publicChords: 'app/api/s/[token]/songs/[item]/chords/route.ts',
     job: 'app/api/jobs/[id]/route.ts', stems: 'app/api/jobs/[id]/stems/route.ts', download: 'app/api/jobs/[id]/download/route.ts',
     loops: 'app/api/jobs/[id]/loops/route.ts', playChords: 'app/api/jobs/[id]/play-chords/route.ts',
@@ -72,7 +74,8 @@ if (!skip) {
       'next/navigation': 'export const notFound = () => { throw new Error("404"); };',
       '@sentry/nextjs': 'export const captureException = (e) => { globalThis.__joinErrors.push(e); }; export const captureMessage = () => {};',
       'next/server': `export class NextResponse { constructor(body, init = {}) { this.status = init.status ?? 200; this.body = body; this.headers = new Headers(init.headers ?? {}); } static json(body, init = {}) { return { status: init.status ?? 200, body, headers: new Headers(init.headers ?? {}) }; } }
-        export class NextRequest {}`,
+        export class NextRequest {}
+        export const after = () => {};`, // lib/emails/lifecycle.ts (PR 1062) imports after(); never runs here
     },
   });
   m = {};
@@ -960,7 +963,329 @@ test('audio: signed out, cross-origin, someone else’s item, an uploaded song, 
   for (const u of [x.b, up.b, stranger]) assert.equal((await counts(u)).jobs, 0);
 });
 
+// ── songs the owner adds later (catch-up) ──────────────────────────────────
+
+const addTo = async (u, id, j) => {
+  as(u);
+  const r = await m.songs.POST(req({ job_id: j }), ctx({ id }));
+  assert.ok(r.status < 300, JSON.stringify(r.body));
+  return r.body.item_id;
+};
+const takeOut = async (u, id, item) => { as(u); assert.ok((await m.songs.DELETE(req({ item_id: item }), ctx({ id }))).status < 300); };
+/** Not async, as joinAs: getUser() must read this user, also when two taps run at once. */
+const catchUp = (u, id, headers) => { globalThis.__joinUser = u; return m.catchUp.POST(req(undefined, headers), ctx({ id })); };
+const offered = async (u, id) => (await detail(u, id)).new_from_owner ?? null;
+const titlesOf = async (id) => (await rowsOf(id)).map((x) => x.title);
+const noCatchUp = (r, status, code) => assert.deepEqual([r.status, r.body], [status, { error_code: code, message: CATCH_UP_COPY[code] }]);
+const COPY_ROW_LOCK = /SELECT 1 FROM public\.set_lists WHERE id = \$1::uuid AND user_id = \$2::uuid FOR UPDATE/;
+const seconds = (n) => new Promise((r) => setTimeout(r, n * 1000));
+
+test('catch-up: every kind of new song is offered, then added at the end in the owner’s order; a second tap adds nothing', { skip }, async () => {
+  const x = await joined({ title: 'First' });
+  const own = await job(x.b, { url: yt(), title: 'Theirs' });
+  await addTo(x.b, x.id, own);
+  assert.equal(await offered(x.b, x.id), null, 'just joined: no card');
+  noCatchUp(await catchUp(x.b, randomUUID()), 404, 'NOT_FOUND');
+  assert.deepEqual((await catchUp(x.b, x.id)).body, { added: [] });
+
+  const url = yt();
+  const link = await job(x.a, { url, title: 'Link song' });
+  const upload = await job(x.a, { title: 'Upload song' });
+  const demo = await job(x.a, { title: 'Demo song', demo: true });
+  const goneLink = await job(x.a, { url: yt(), title: 'Gone link' });
+  const goneUpload = await job(x.a, { title: 'Gone upload' });
+  const items = [];
+  for (const j of [link, upload, demo, goneLink, goneUpload]) items.push(await addTo(x.a, x.s.id, j));
+  await pool.query('DELETE FROM jobs WHERE id = ANY($1::uuid[])', [[goneLink, goneUpload]]);
+  as(x.a);
+  await m.songs.PUT(req({ order: [items[2], x.s.items[0], items[0], items[1], items[3], items[4]] }), ctx({ id: x.s.id }));
+
+  const card = await offered(x.b, x.id);
+  assert.deepEqual(card, { count: 5, titles: ['Demo song', 'Link song', 'Upload song'], latest: card.latest });
+  assert.equal(new Date(card.latest).toISOString(), card.latest);
+  assert.equal(await offered(x.a, x.s.id), null, 'never for the owner');
+  const spent = async () => [await counts(x.b), await counts(x.a)];
+  const before = await spent();
+  const r = await catchUp(x.b, x.id);
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.headers.get('cache-control'), 'private, no-store');
+  const rows = await rowsOf(x.id);
+  assert.deepEqual(rows.map((q) => [q.position, q.title, q.source, q.job_id, q.shared_job_id]), [
+    [0, 'First', 'link', null, x.j],
+    [1, 'Theirs', 'link', own, null],
+    [2, 'Demo song', 'demo', demo, null],
+    [3, 'Link song', 'link', null, link],
+    [4, 'Upload song', 'upload', null, upload],
+    [5, 'Gone link', 'link', null, null],
+    [6, 'Gone upload', 'upload', null, null],
+  ]);
+  assert.equal(rows[3].youtube_url, url);
+  assert.deepEqual(r.body, { added: rows.slice(2).map((q) => q.item_id) });
+  assert.deepEqual(await spent(), before, 'no job, no charge');
+  assert.equal((await readChords(x.b, x.id, rows[3].item_id)).body.available, true, 'its chords show at once');
+  assert.equal(await offered(x.b, x.id), null);
+  assert.deepEqual((await catchUp(x.b, x.id)).body, { added: [] });
+  assert.equal((await rowsOf(x.id)).length, 7);
+  assert.equal((await rowsOf(x.s.id)).length, 6, 'the owner’s set is untouched');
+});
+
+test('catch-up: nothing in the read or the answer says whose the songs are, and opening a set costs one query more', { skip }, async () => {
+  const x = await joined();
+  const url = yt();
+  const j = await job(x.a, { url, title: 'New one' });
+  const item = await addTo(x.a, x.s.id, j);
+  const queries = async (u, id) => { globalThis.__joinSql = []; await detail(u, id); return globalThis.__joinSql.length; };
+  assert.deepEqual([await queries(x.b, x.id), await queries(x.a, x.s.id)], [3, 2]);
+  const said = JSON.stringify([await detail(x.b, x.id), (await catchUp(x.b, x.id)).body, await detail(x.b, x.id)]);
+  assert.match(said, /New one/);
+  for (const secret of [j, x.j, item, url, url.slice(-11), x.a.user_id, x.a.email, x.s.id, x.token]) assert.ok(!said.includes(secret), secret);
+});
+
+test('catch-up: an untitled new song uses its audio’s title, else "Untitled song"', { skip }, async () => {
+  const x = await joined();
+  const late = await job(x.a, { url: yt(), title: 'Late title' });
+  await addTo(x.a, x.s.id, late);
+  await addTo(x.a, x.s.id, await job(x.a, { url: yt(), title: null }));
+  await pool.query('UPDATE set_list_songs SET title = NULL WHERE job_id = $1', [late]);
+  assert.deepEqual((await offered(x.b, x.id)).titles, ['Late title', 'Untitled song']);
+});
+
+test('catch-up: a song the member took out never comes back, whether it came with the join, a catch-up or a second join', { skip }, async () => {
+  const x = await joined({ title: 'First' });
+  await takeOut(x.b, x.id, x.item);
+  assert.equal(await offered(x.b, x.id), null);
+  await addTo(x.a, x.s.id, await job(x.a, { url: yt(), title: 'Second' }));
+  assert.deepEqual((await offered(x.b, x.id)).titles, ['Second']);
+  const [second] = (await catchUp(x.b, x.id)).body.added;
+  assert.deepEqual(await titlesOf(x.id), ['Second']);
+  await takeOut(x.b, x.id, second); // the copy is empty: only joined_at remembers
+  assert.equal(await offered(x.b, x.id), null);
+  assert.deepEqual((await catchUp(x.b, x.id)).body, { added: [] });
+
+  as(x.b);
+  assert.equal((await m.list.DELETE(req(), ctx({ id: x.id }))).status, 204);
+  await addTo(x.a, x.s.id, await job(x.a, { url: yt(), title: 'Third' }));
+  const again = (await joinAs(x.b, x.token)).body.set.id;
+  const rows = await rowsOf(again);
+  assert.deepEqual(rows.map((q) => q.title), ['First', 'Second', 'Third']);
+  await takeOut(x.b, again, rows[2].item_id);
+  assert.equal(await offered(x.b, again), null);
+});
+
+test('catch-up: a song the copy already has is not offered: their own link, a demo song, or an upload the owner put back', { skip }, async () => {
+  const x = await joined();
+  const url = yt();
+  await addTo(x.b, x.id, await job(x.b, { url, title: 'Same link' }));
+  const demo = await job(x.a, { title: 'Demo', demo: true });
+  await addTo(x.b, x.id, demo);
+  const upload = await job(x.a, { title: 'Upload' });
+  const item = await addTo(x.a, x.s.id, upload);
+  assert.equal((await catchUp(x.b, x.id)).body.added.length, 1);
+  await takeOut(x.a, x.s.id, item);
+  for (const j of [upload, demo, await job(x.a, { url, title: 'Same link' })]) await addTo(x.a, x.s.id, j);
+  assert.equal(await offered(x.b, x.id), null);
+  await addTo(x.a, x.s.id, await job(x.a, { url: yt(), title: 'Really new' }));
+  assert.deepEqual([(await offered(x.b, x.id)).count, (await catchUp(x.b, x.id)).body.added.length], [1, 1]);
+  assert.equal((await rowsOf(x.id)).length, 5);
+});
+
+test('catch-up: no card and a refusal once the link is off, the set is deleted, the owner is gone, or the copy is not theirs', { skip }, async () => {
+  const grown = async () => {
+    const x = await joined();
+    await addTo(x.a, x.s.id, await job(x.a, { url: yt() }));
+    assert.equal((await offered(x.b, x.id)).count, 1);
+    return x;
+  };
+  const nothing = async (x, why) => {
+    assert.equal(await offered(x.b, x.id), null, why);
+    noCatchUp(await catchUp(x.b, x.id), 404, 'NOT_FOUND');
+    assert.equal((await rowsOf(x.id)).length, 1, why);
+  };
+  let x = await grown();
+  await turnOff(x.a, x.s.id);
+  await nothing(x, 'link off');
+  const newer = await turnOn(x.a, x.s.id);
+  await nothing(x, 'a newer link is not the one they joined through');
+  as(x.b);
+  await m.list.DELETE(req(), ctx({ id: x.id }));
+  x.id = (await joinAs(x.b, newer)).body.set.id;
+  await addTo(x.a, x.s.id, await job(x.a, { url: yt() }));
+  assert.equal((await offered(x.b, x.id)).count, 1, 'joined again through the newer link: offered again');
+
+  x = await grown();
+  as(x.a);
+  await m.list.DELETE(req(), ctx({ id: x.s.id }));
+  await nothing(x, 'set deleted');
+
+  // A set written after the deletion survives 044's trigger, so only the check on the owner refuses it.
+  x = await grown();
+  await pool.query('UPDATE users SET deleted_at = now() WHERE id = $1', [x.a.user_id]);
+  const left = await set(x.a, 'Left behind', [await job(x.a, { url: yt() })]);
+  await turnOn(x.a, left.id);
+  await pool.query(
+    `INSERT INTO set_list_share_members (share_id, user_id, copied_set_list_id, joined_at)
+     SELECT id, $2, $3, now() - interval '1 day' FROM set_list_shares WHERE set_list_id = $1`, [left.id, x.b.user_id, x.id]);
+  await nothing(x, 'owner’s account deleted');
+
+  x = await grown();
+  const stranger = await user();
+  noCatchUp(await catchUp(stranger, x.id), 404, 'NOT_FOUND');
+  noCatchUp(await catchUp(x.a, x.id), 404, 'NOT_FOUND');
+  noCatchUp(await catchUp(x.a, x.s.id), 404, 'NOT_FOUND');
+  noCatchUp(await catchUp(x.b, 'nope'), 404, 'NOT_FOUND');
+  noCatchUp(await catchUp(null, x.id), 401, 'AUTH_REQUIRED');
+  assert.equal((await rowsOf(x.id)).length, 1);
+  // A copy nobody joined for (no member row), its songs still carrying shared charts.
+  await pool.query('DELETE FROM set_list_share_members WHERE copied_set_list_id = $1', [x.id]);
+  assert.equal((await detail(x.b, x.id)).from_share, true);
+  await nothing(x, 'no membership');
+});
+
+test('catch-up: over 200 songs it adds none and says so; with room again it adds them all', { skip }, async () => {
+  const x = await joined();
+  await pool.query(
+    `INSERT INTO set_list_songs (set_list_id, source, title, position) SELECT $1, 'upload', 'S' || n, n FROM generate_series(1, 198) n`, [x.id]);
+  for (const title of ['New 1', 'New 2']) await addTo(x.a, x.s.id, await job(x.a, { url: yt(), title }));
+  noCatchUp(await catchUp(x.b, x.id), 409, 'SET_LIST_FULL');
+  assert.match(CATCH_UP_COPY.SET_LIST_FULL, new RegExp(`up to ${MAX_SET_LIST_SONGS} songs`));
+  assert.equal((await rowsOf(x.id)).length, 199);
+  assert.equal((await offered(x.b, x.id)).count, 2, 'still offered');
+  await takeOut(x.b, x.id, (await rowsOf(x.id))[5].item_id);
+  assert.equal((await catchUp(x.b, x.id)).body.added.length, 2, 'exactly 200 fit');
+  assert.deepEqual((await titlesOf(x.id)).slice(-2), ['New 1', 'New 2']);
+});
+
+test('catch-up: too many taps from one address: 429 with Retry-After, before any database work', { skip }, async () => {
+  const b = await user();
+  const from = { 'x-forwarded-for': '203.0.113.77' };
+  for (let i = 0; i < m.rate.DEFAULT_JOB_READ_RATE_LIMIT; i += 1) await catchUp(b, 'bad', from);
+  globalThis.__joinSql = [];
+  const r = await catchUp(b, randomUUID(), from);
+  noCatchUp(r, 429, 'RATE_LIMITED');
+  assert.ok(Number(r.headers.get('retry-after')) > 0);
+  assert.deepEqual(globalThis.__joinSql, []);
+});
+
+test('catch-up: a failed write answers 500 and leaves the copy and the offer as they were', { skip }, async () => {
+  const x = await joined();
+  await addTo(x.a, x.s.id, await job(x.a, { url: yt() }));
+  globalThis.__joinBefore = async (t) => { if (/SET joined_at/.test(t)) throw new Error('boom'); };
+  noCatchUp(await catchUp(x.b, x.id), 500, 'INTERNAL_ERROR');
+  globalThis.__joinBefore = null;
+  assert.equal((await rowsOf(x.id)).length, 1);
+  assert.equal((await offered(x.b, x.id)).count, 1);
+});
+
+test('RACE: two taps at once add the songs once', { skip }, async () => {
+  const x = await joined();
+  for (let i = 0; i < 2; i += 1) await addTo(x.a, x.s.id, await job(x.a, { url: yt() }));
+  const arrived = hold(OWNER_ROW_LOCK, 2);
+  const r = await Promise.all([catchUp(x.b, x.id), catchUp(x.b, x.id)]);
+  assert.equal(arrived(), 2);
+  assert.deepEqual(r.map((q) => [q.status, q.body.added?.length]).sort(), [[200, 0], [200, 2]], JSON.stringify(r.map((q) => q.body)));
+  assert.equal((await rowsOf(x.id)).length, 3);
+});
+
+test('RACE: the member adds a song of their own while a catch-up runs: both land, and positions stay whole', { skip }, async () => {
+  const x = await joined();
+  await addTo(x.a, x.s.id, await job(x.a, { url: yt(), title: 'New' }));
+  const own = await job(x.b, { url: yt(), title: 'Own' });
+  const arrived = hold(/count\(\*\)::int AS n FROM public\.set_list_songs/, 2);
+  const tap = catchUp(x.b, x.id);
+  const add = m.songs.POST(req({ job_id: own }), ctx({ id: x.id }));
+  assert.deepEqual((await Promise.all([tap, add])).map((q) => q.status < 300), [true, true]);
+  assert.equal(arrived(), 2);
+  const rows = await rowsOf(x.id);
+  assert.deepEqual([rows.map((q) => q.position), rows.map((q) => q.title).sort()], [[0, 1, 2], ['A song', 'New', 'Own']]);
+});
+
+test('RACE: the link goes off, or the copy is deleted, while a catch-up waits: refused, nothing added', { skip }, async () => {
+  for (const sql of ['UPDATE set_list_shares SET revoked_at = now() WHERE set_list_id = $1', 'DELETE FROM set_lists WHERE id = $2']) {
+    const x = await joined();
+    await addTo(x.a, x.s.id, await job(x.a, { url: yt() }));
+    let hit = 0;
+    globalThis.__joinBefore = async (t) => {
+      if (!COPY_ROW_LOCK.test(t)) return;
+      hit += 1;
+      await pool.query(`WITH ids AS (SELECT $1::uuid, $2::uuid) ${sql}`, [x.s.id, x.id]);
+    };
+    noCatchUp(await catchUp(x.b, x.id), 404, 'NOT_FOUND');
+    globalThis.__joinBefore = null;
+    assert.equal(hit, 1);
+    assert.ok((await rowsOf(x.id)).length <= 1);
+  }
+});
+
+// Each transaction below begins first and gets the row last: now() would date it before the other one.
+/** Stop the first transaction to reach `re`, run `meanwhile`, then let it go on. */
+async function overtake(re, start, meanwhile) {
+  let reached;
+  const there = new Promise((r) => { reached = r; });
+  let go;
+  const on = new Promise((r) => { go = r; });
+  let first = true;
+  globalThis.__joinBefore = async (t) => { if (first && re.test(t)) { first = false; reached(); await on; } };
+  const running = start();
+  await there;
+  await seconds(0.02);
+  const got = await meanwhile();
+  await seconds(0.02);
+  go();
+  const r = await running;
+  globalThis.__joinBefore = null;
+  return [r, got];
+}
+
+test('ORDER: a song whose add began before the join or the catch-up but landed after it is still offered', { skip }, async () => {
+  const x = await joined();
+  const c = await user();
+  const late = async (title, meanwhile) => {
+    const j = await job(x.a, { url: yt(), title });
+    as(x.a);
+    return overtake(COPY_ROW_LOCK, () => m.songs.POST(req({ job_id: j }), ctx({ id: x.s.id })), meanwhile);
+  };
+  const [, r] = await late('Late 1', () => joinAs(c, x.token));
+  assert.deepEqual((await offered(c, r.body.set.id)).titles, ['Late 1']);
+  await addTo(x.a, x.s.id, await job(x.a, { url: yt(), title: 'Late 2' }));
+  await late('Late 3', () => catchUp(c, r.body.set.id));
+  assert.deepEqual((await offered(c, r.body.set.id)).titles, ['Late 3']);
+});
+
+test('ORDER: a song added while a join, a second join or a catch-up waits comes with it, and once taken out stays out', { skip }, async () => {
+  const x = await joined();
+  const c = await user();
+  const during = async (title, start) => overtake(OWNER_ROW_LOCK, start, async () => {
+    const j = await job(x.a, { url: yt(), title });
+    await addTo(x.a, x.s.id, j);
+  });
+  const goneFor = async (id, title) => {
+    const row = (await rowsOf(id)).find((q) => q.title === title);
+    assert.ok(row, title);
+    await takeOut(c, id, row.item_id);
+    assert.equal(await offered(c, id), null, title);
+  };
+  let [r] = await during('In the join', () => joinAs(c, x.token));
+  await goneFor(r.body.set.id, 'In the join');
+  await addTo(x.a, x.s.id, await job(x.a, { url: yt() }));
+  await during('In the catch-up', () => catchUp(c, r.body.set.id));
+  await goneFor(r.body.set.id, 'In the catch-up');
+  as(c);
+  await m.list.DELETE(req(), ctx({ id: r.body.set.id }));
+  [r] = await during('In the second join', () => joinAs(c, x.token));
+  await goneFor(r.body.set.id, 'In the second join');
+});
+
+test('ORDER: a copy shared on offers its own catch-up to the next person', { skip }, async () => {
+  const x = await joined();
+  await addTo(x.a, x.s.id, await job(x.a, { url: yt(), title: 'Passed on' }));
+  const token = await turnOn(x.b, x.id);
+  const c = await user();
+  as(x.b);
+  const [, r] = await overtake(OWNER_ROW_LOCK, () => catchUp(x.b, x.id), () => joinAs(c, token));
+  assert.deepEqual((await offered(c, r.body.set.id)).titles, ['Passed on']);
+});
+
 test('the paths the page calls, and no em-dash in what it says', () => {
-  assert.deepEqual([joinApi('T'), itemChordsApi('S', 'I'), itemAudioApi('S', 'I')], ['/api/s/T/join', '/api/set-lists/S/items/I/chords', '/api/set-lists/S/items/I/audio']);
-  for (const s of [...Object.values(JOIN_COPY), NO_LINK_MSG]) assert.doesNotMatch(s, /—|\bfree\b/i);
+  assert.deepEqual([joinApi('T'), catchUpApi('S'), itemChordsApi('S', 'I'), itemAudioApi('S', 'I')], ['/api/s/T/join', '/api/set-lists/S/catch-up', '/api/set-lists/S/items/I/chords', '/api/set-lists/S/items/I/audio']);
+  for (const s of [...Object.values(JOIN_COPY), ...Object.values(CATCH_UP_COPY), NO_LINK_MSG]) assert.doesNotMatch(s, /—|\bfree\b/i);
 });

@@ -162,10 +162,32 @@ jobs:
         run: pnpm --filter web typecheck
 
   test:
-    name: Tests
+    # SPLIT FOR SPEED (s29a CI speed, change D). This job used to be "Tests" and
+    # ran pytest (~4 min), the web unit tests (~3.5 min) and the Node tests
+    # (~3.5 min) one after another: 12-16 min on the critical path. It is now a
+    # 3-leg matrix, one suite per leg, so the three run at the same time on
+    # separate runners. The REQUIRED context "Tests" (ruleset 26478884,
+    # scripts/ci_green_gate.py REQUIRED_CONTEXTS) is the aggregator job
+    # `tests-aggregate` below, which is green only when every leg succeeded.
+    # The legs are deliberately NOT named "Tests" (or "Tests ..."), so only the
+    # aggregator can report that context.
+    # Why separate runners and not three background processes in one job: the
+    # web unit tests include real-Postgres tests (test/*-pg.test.mjs) that use
+    # DATABASE_URL, and "Node tests" (root `pnpm test`) runs that same web suite
+    # again. Run concurrently in one job they would share one database (and
+    # pytest's) and could race on rows. Each leg here gets its OWN Postgres
+    # service and runs the same migrations first, so no leg sees another's data.
+    # Every leg keeps the job env (DATABASE_URL) and the same Python setup.
+    # Pinned by scripts/test_ci_tests_parts.py (legs, guards, aggregator).
+    name: Test part (${{ matrix.part }})
     runs-on: ubuntu-latest
     permissions:
       contents: read  # F-G4 (s25a): checkout only; no step writes
+    strategy:
+      # Every leg always runs to the end: one red leg must not cancel the others.
+      fail-fast: false
+      matrix:
+        part: [pytest, web-unit, node]
     # Bounded, because a hung test is otherwise a 6-hour runner (the default) rather than a
     # red check: this job has no pytest-timeout. The real-R2 tests start an in-process S3
     # server, and a server that cannot bind used to wait for ever. The suite takes about two
@@ -209,8 +231,11 @@ jobs:
         # requirements-dev.txt holds moto, which tests/real_r2.py needs (not in the prod image).
         run: pip install -r apps/worker/requirements.txt -r apps/worker/requirements-dev.txt -c apps/worker/constraints-prod.txt
       - name: Apply migrations (001-007)
+        # Every leg: the web legs' real-Postgres tests need the migrated schema too.
         run: cd apps/worker && PYTHONPATH=src python -m worker.migrate
       - name: pytest
+        id: pytest
+        if: matrix.part == 'pytest'
         run: cd apps/worker && python -m pytest tests/ -v
         env:
           STUB_MODE: "true"
@@ -219,15 +244,69 @@ jobs:
           R2_ENDPOINT: http://localhost:9000
           R2_BUCKET_NAME: test-bucket
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        if: matrix.part != 'pytest'
         with:
           node-version: '22'  # web unit tests use node's built-in TypeScript stripping (>= 22.6)
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4 -- version from package.json packageManager
+        if: matrix.part != 'pytest'
       - name: pnpm install
+        if: matrix.part != 'pytest'
         run: pnpm install --frozen-lockfile
       - name: Web unit tests
+        id: web_unit
+        if: matrix.part == 'web-unit'
         run: pnpm --filter web test
       - name: Node tests
+        id: node_tests
+        if: matrix.part == 'node'
         run: pnpm test
+      - name: This leg ran its suite
+        # Fail closed on the leg itself: a leg whose suite step was skipped (a
+        # mistyped part or guard) must not end green with nothing run.
+        if: always()
+        env:
+          PART: ${{ matrix.part }}
+          PYTEST_OUTCOME: ${{ steps.pytest.outcome }}
+          WEB_UNIT_OUTCOME: ${{ steps.web_unit.outcome }}
+          NODE_OUTCOME: ${{ steps.node_tests.outcome }}
+        run: |
+          set -euo pipefail
+          case "$PART" in
+            pytest) got="$PYTEST_OUTCOME" ;;
+            web-unit) got="$WEB_UNIT_OUTCOME" ;;
+            node) got="$NODE_OUTCOME" ;;
+            *) echo "::error::unknown test part '$PART'"; exit 1 ;;
+          esac
+          echo "part $PART: suite step outcome '$got'"
+          [ "$got" = "success" ] || { echo "::error::part $PART: its suite step is '$got', not success"; exit 1; }
+
+  tests-aggregate:
+    # THE REQUIRED CHECK "Tests" (ruleset 26478884, scripts/ci_green_gate.py
+    # REQUIRED_CONTEXTS). Do not rename it, and do not give any other job a name
+    # starting with "Tests". It runs no tests: it judges the 3 legs of `test`.
+    #   * if: always() -- a skipped job reads as PASSING for a required context,
+    #     so this job must run (and fail) when a leg failed, was cancelled or
+    #     was skipped.
+    #   * green only when needs.test.result is exactly `success`, which GitHub
+    #     reports for a matrix job only when every leg succeeded. Any other value
+    #     (failure, cancelled, skipped, empty) is red.
+    #   * no continue-on-error anywhere in `test`, so a red leg always shows in
+    #     needs.test.result.
+    name: Tests
+    needs: test
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read  # F-G4 (s25a): reads nothing; no step writes
+    steps:
+      - name: Every test part succeeded
+        env:
+          NEEDS_RESULT: ${{ needs.test.result }}
+        run: |
+          set -euo pipefail
+          echo "test (pytest, web-unit, node): '$NEEDS_RESULT'"
+          [ "$NEEDS_RESULT" = "success" ] || { echo "::error::Tests: the test legs ended '$NEEDS_RESULT', not success"; exit 1; }
 
   worker-tests-pg17:
     # WHY THIS JOB EXISTS, and why it is not just a line in `test:`
@@ -473,11 +552,36 @@ jobs:
         # #845 / PR #847 R1 (s26a): floor 509 = 514 tests on this branch at 2026-12-07 minus 5 (test_ci_apt_bounded 17).
         # Review tiers (s27a, session-merge v2.5): floor 585 = 590 tests on this branch at 2026-12-11 minus 5 (test_review_tiers 20).
         # R-T v2 (s27a, session-merge v2.6): floor 617 = 622 tests on this branch at 2026-12-13 minus 5 (test_review_tiers 33).
+        # s29a (CI speed): floor 646 = 651 tests on this branch at 2026-12-22 minus 5 (test_unittest_shard 20).
+        # PR #1053 R2 (s29a): floor 653 = 658 tests on this branch at 2026-12-23 minus 5 (test_unittest_shard 27).
         # 5 -> 10 min (session-merge v2.1, Jon LEDGER-25A row 83 covers ci.yml): unittest discover also runs
         # scripts/test_session_merge.py (~124 offline tests incl. full 121-poll CI-watch timeouts), which hit 5 min.
         # 10 -> 20 min (s27a, F-G10 ~2-3x the slowest recent run): last 5 v3/main push runs at 2026-12-12 took
         # 5m36s, 8m14s, 7m38s, 5m51s, 8m44s (8m12s on 12-11); slowest 8m44s x ~2.3 = 20. A step timeout on
         # v3/main turns main red and stops every merge.
+        # SHARDED (s29a, CI speed). One process had grown to ~12.6 min on CI (the step took 13m13s on v3/main 20832d3, run 51179944166;
+        # test_session_merge.py alone ~10 min, 208 tests). scripts/unittest_shard.py now runs the SAME
+        # discovery (unittest.TestLoader().discover('scripts', 'test_*.py')) as $SHARDS parallel processes
+        # (ubuntu-latest has 4 vCPUs on this public repo). Each test goes to exactly one shard by its position
+        # in the id-sorted list, so every module, test_session_merge.py included, is spread over all shards.
+        # Measured on a 4-CPU container: 749 s in one process -> 287 s wall for 4 shards (631 tests). On CI at
+        # 97fb6b9 the step took 7m38s (shards 457/393/357/345 s) vs 11m32s-14m09s on the last 6 v3/main runs.
+        # Nothing is lost by sharding, and the old guards hold per shard and in total:
+        #   * --count prints what ONE `unittest discover` collects (<total> <sha256 of the sorted ids>); every
+        #     shard prints the digest of the whole suite IT discovered, and each must equal --count's: all
+        #     processes partitioned the same set of tests;
+        #   * every shard exits 0, has exactly one "Ran N tests" line, and its log ends in a bare OK; no
+        #     skips, expected failures or unexpected successes in any log;
+        #   * every shard writes the id of each test it actually STARTED to ut-<i>.ids; the sha256 of all of them,
+        #     sorted, must equal --count's digest: each test of the suite started exactly once (proven here, not
+        #     taken from the helper's split);
+        #   * the shards' "Ran" counts sum to exactly <total>, and that sum is held to the floor.
+        # What sharding does change: tests of one module/class now run in different processes, so a test that
+        # only fails AFTER another test ran (shared module state) can pass here; one that NEEDS an earlier
+        # test's side effect fails. The real suite passes both ways (one process and 4 shards).
+        # Every shard runs to the end and its log is printed in full, so one red shard does not hide another.
+        # The 20-min timeout is unchanged on purpose: lower it only from measured sharded v3/main runs.
+        # Pinned by scripts/test_unittest_shard.py (runs this block for real) and test_chord_chip_path_gate.py.
         timeout-minutes: 20
         run: |
           set -euo pipefail
@@ -485,15 +589,46 @@ jobs:
                    scripts/test_ci_green_gate.py scripts/test_agent_readonly_guard.py \
                    scripts/test_settings_deny.py scripts/test_browser_journeys_shards.py \
                    scripts/test_ci_merge_group.py scripts/test_review_tiers.py \
-                   scripts/test_ci_apt_bounded.py; do
+                   scripts/test_ci_apt_bounded.py scripts/test_session_merge.py \
+                   scripts/test_unittest_shard.py; do
             [ -f "$f" ] || { echo "missing $f"; exit 1; }
           done
-          python -I -u -m unittest discover -v -s scripts -p 'test_*.py' 2>&1 | tee "$RUNNER_TEMP/ut.log"
-          [ "$(grep -cE '^Ran [0-9]+ tests? in ' "$RUNNER_TEMP/ut.log")" = 1 ] || { echo "expected exactly one unittest summary line"; exit 1; }
-          n=$(sed -nE 's/^Ran ([0-9]+) tests? in .*/\1/p' "$RUNNER_TEMP/ut.log")
-          [ "${n:-0}" -ge 617 ] || { echo "only ${n:-0} tests ran (floor 617)"; exit 1; }
-          [ "$(tail -n 1 "$RUNNER_TEMP/ut.log")" = "OK" ] || { echo "final line is not a bare OK (failures, skips, expected failures or unexpected successes)"; exit 1; }
-          if grep -qE '^(OK|FAILED) \(.*(skipped|expected failures|unexpected successes)=' "$RUNNER_TEMP/ut.log"; then echo "skips, expected failures and unexpected successes are not allowed"; exit 1; fi
+          SHARDS=4
+          meta=$(python -I -u scripts/unittest_shard.py --count -s scripts -p 'test_*.py')
+          [[ "$meta" =~ ^[0-9]+\ [0-9a-f]{64}$ ]] || { echo "unreadable --count output: $meta"; exit 1; }
+          total=${meta%% *}
+          want=${meta#* }
+          echo "one unittest discover collects $total tests (sorted ids sha256 $want); running them as $SHARDS shards"
+          pids=()
+          for i in $(seq 1 "$SHARDS"); do
+            python -I -u scripts/unittest_shard.py --shard "$i/$SHARDS" -s scripts -p 'test_*.py' --ids "$RUNNER_TEMP/ut-$i.ids" > "$RUNNER_TEMP/ut-$i.log" 2>&1 &
+            pids+=("$!")
+          done
+          bad=0
+          for i in $(seq 1 "$SHARDS"); do
+            rc=0
+            wait "${pids[$((i - 1))]}" || rc=$?
+            echo "===== shard $i/$SHARDS: exit $rc ====="
+            cat "$RUNNER_TEMP/ut-$i.log"
+            [ "$rc" = 0 ] || bad=1
+          done
+          [ "$bad" = 0 ] || { echo "a shard exited non-zero (see its log above)"; exit 1; }
+          n=0
+          for i in $(seq 1 "$SHARDS"); do
+            log="$RUNNER_TEMP/ut-$i.log"
+            [ "$(grep -cxE "unittest_shard: shard $i/$SHARDS selected [0-9]+ of $total digest $want" "$log")" = 1 ] || { echo "shard $i did not partition the suite --count saw"; exit 1; }
+            [ "$(grep -cE '^Ran [0-9]+ tests? in ' "$log")" = 1 ] || { echo "shard $i: expected exactly one unittest summary line"; exit 1; }
+            k=$(sed -nE 's/^Ran ([0-9]+) tests? in .*/\1/p' "$log")
+            [ "$(tail -n 1 "$log")" = "OK" ] || { echo "shard $i: final line is not a bare OK (failures, skips, expected failures or unexpected successes)"; exit 1; }
+            if grep -qE '^(OK|FAILED) \(.*(skipped|expected failures|unexpected successes)=' "$log"; then echo "shard $i: skips, expected failures and unexpected successes are not allowed"; exit 1; fi
+            [ -f "$RUNNER_TEMP/ut-$i.ids" ] || { echo "shard $i: wrote no list of the tests it started"; exit 1; }
+            n=$((n + k))
+          done
+          started=$(for i in $(seq 1 "$SHARDS"); do cat "$RUNNER_TEMP/ut-$i.ids"; done | LC_ALL=C sort | sha256sum)
+          [ "${started%% *}" = "$want" ] || { echo "the tests the shards started (sorted ids sha256 ${started%% *}) are not each test --count saw exactly once"; exit 1; }
+          [ "$n" = "$total" ] || { echo "the shards ran $n tests but one unittest discover collects $total"; exit 1; }
+          [ "${n:-0}" -ge 653 ] || { echo "only ${n:-0} tests ran (floor 653)"; exit 1; }
+          echo "all $SHARDS shards OK: $n tests, each exactly once"
       - name: compileall packages/types
         # packages/types has python codegen; compileall its py files.
         run: |
@@ -753,16 +888,38 @@ jobs:
 
 
   chord-chip-browser-gate:
-    name: Chord chip fit (real Chromium)
+    # SHARDED (s29a CI speed, change C). This job runs the gate's test files on 2
+    # parallel runners (matrix.shard) with node's own --test-shard: node sorts the
+    # file list and gives file number i (0-based) to shard (i mod 2) + 1, so every
+    # test/*.test.mjs runs on exactly one shard, a new file included. The flag must
+    # stay BEFORE the file list (after it, node ignores it and runs every file).
+    # chord-phone-view.test.mjs, once ~19 min of one file, is split into 6 files
+    # (shared code in chord-phone-view.harness.mjs) so that the shards can balance.
+    # The job named exactly "Chord chip fit (real Chromium)" is the aggregator
+    # `chord-chip-fit` below; it is green only when both shards succeeded.
+    # The shard check-runs are deliberately NOT named like it. Keep the 2 here, the
+    # matrix list and the --test-shard total in step:
+    # scripts/test_chord_chip_shards.py pins them.
+    name: Chord chip fit shard ${{ matrix.shard }}/2 (real Chromium)
     runs-on: ubuntu-latest
     permissions:
       contents: read  # F-G4 (s25a): checkout only; no step writes
     timeout-minutes: 45  # #333: the chord-stage sweeps (3 demos x 4 phones x 2 views, every 0.37 s) take ~25 min
+    strategy:
+      # Every shard always runs to the end: one red shard must not cancel the other.
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     # The chord overlay is the product's differentiator and its gate in
     # apps/web/test/chord-default-zoom.test.mjs runs in happy-dom, which has no
     # layout engine and cannot see a clipped chord name. This job renders the
     # real ChordOverlay in real Chromium and measures every chip.
     # Source: packages/web-browser-gate/test/chord-chip-fit.test.mjs.
+    #
+    # SHARDED BY FILE (s29a, PR #1060). `node --test --test-shard=i/N` splits by FILE (Node 22: sorted file
+    # list), so the old single file chord-phone-view.test.mjs (127 sequential tests, ~19 min) was split into
+    # six files sharing chord-phone-view.harness.mjs; this matrix runs them on 2 shards. The flag must come
+    # BEFORE the file list (Node ignores it after). The aggregator job keeps the check name above.
     #
     # *** NOT YET A REQUIRED STATUS CHECK. *** The v3/main ruleset lists its
     # required contexts by name and only the repo owner can edit it. Until
@@ -880,9 +1037,41 @@ jobs:
           exit 1
       - name: Chord chips fit (real Chromium)
         if: steps.gate.outputs.run == 'true'
-        run: pnpm --filter @stem-loops/web-browser-gate test
+        # The package's `test` script (node --experimental-strip-types --test
+        # test/*.test.mjs) with --test-shard placed before the file list.
+        working-directory: packages/web-browser-gate
+        run: node --experimental-strip-types --test --test-shard="$SHARD/2" test/*.test.mjs
         env:
           CHORD_GATE_LOG: "1"
+          SHARD: ${{ matrix.shard }}
+
+  chord-chip-fit:
+    # "Chord chip fit (real Chromium)": the name the merge tooling watches
+    # (scripts/ci_green_gate.py, scripts/session-merge) and the one to add to the
+    # ruleset. Do not rename it, and do not give any other job this name. It runs
+    # no browser: it judges the 2 shards of chord-chip-browser-gate.
+    #   * if: always() -- a skipped job reads as PASSING for a required context,
+    #     so this job must run (and fail) when a shard failed, was cancelled or
+    #     was skipped.
+    #   * green only when needs.chord-chip-browser-gate.result is exactly
+    #     `success`, which GitHub reports for a matrix job only when every shard
+    #     succeeded (a shard whose path gate said "no chord path changed" ends
+    #     success with its sweep steps skipped, exactly as the single job did).
+    name: Chord chip fit (real Chromium)
+    needs: chord-chip-browser-gate
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read  # F-G4 (s25a): reads nothing; no step writes
+    steps:
+      - name: Every chord chip shard succeeded
+        env:
+          NEEDS_RESULT: ${{ needs.chord-chip-browser-gate.result }}
+        run: |
+          set -euo pipefail
+          echo "chord-chip-browser-gate (2 shards): '$NEEDS_RESULT'"
+          [ "$NEEDS_RESULT" = "success" ] || { echo "::error::Chord chip fit: the shards ended '$NEEDS_RESULT', not success"; exit 1; }
 
   browser-journeys-shard:
     # SHARDED (s25a, Jon LEDGER-25A row 83 item 6). This job runs the journeys

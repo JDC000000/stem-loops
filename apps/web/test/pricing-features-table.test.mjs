@@ -267,6 +267,8 @@ test("the page's FALLBACK array matches migrations 034 + 037 + 039 field for fie
 const EXPECTED = {
   free: [
     'Link import: YouTube',
+    // Jon 2026-12-23 (decision card): Free uploads count toward the monthly songs too.
+    'Uploads count toward your monthly songs.',
     'Loop download — 24-bit WAV',
     // Jon, 2026-11-15: Free keeps its exact 24-hour promise.
     'Audio deleted after 24 hours; title, BPM and key stay in your library',
@@ -294,14 +296,14 @@ for (const code of ['free', 'pro', 'studio']) {
   });
 }
 
-test('the upload line is on Pro and Studio only, the same on both sides of BILLING_ENFORCED', () => {
+test('the upload line is on Free, Pro and Studio only, the same on both sides of BILLING_ENFORCED', () => {
   const line = 'Uploads count toward your monthly songs.';
   for (const enforced of [false, true]) {
-    for (const code of ['pro', 'studio']) {
+    for (const code of ['free', 'pro', 'studio']) {
       assert.deepEqual(features(PLANS[code], enforced), EXPECTED[code], `${code} enforced=${enforced}`);
     }
-    // A Free upload can cost a credit, and a plan this page does not know promises nothing.
-    for (const code of ['free', 'team', undefined, 'Pro', 'PRO', 'pro_annual', 'studio2', 'prostudio', 'Studio', 'STUDIO', 'team_pro', ' pro', 'pro ', '']) {
+    // A plan this page does not know promises nothing.
+    for (const code of ['team', undefined, 'Pro', 'PRO', 'pro_annual', 'studio2', 'prostudio', 'Studio', 'STUDIO', 'team_pro', ' pro', 'pro ', '']) {
       assert.ok(!features({ ...PLANS.pro, code }, enforced).includes(line), `${code} enforced=${enforced}`);
     }
   }

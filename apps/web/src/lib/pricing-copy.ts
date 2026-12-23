@@ -93,7 +93,7 @@ export function benefitLine(p: PlanCopyInput): string {
  *  download button: when that lands, gate a "Stem export" bullet on
  *  p.export_stems here AND change "turning export flags on cannot add a
  *  bullet" in pricing-features-table.test.mjs in the same change. */
-export function features(p: PlanCopyInput, billingEnforced: boolean = false): string[] {
+export function features(p: PlanCopyInput, _billingEnforced: boolean = false): string[] {
   const out: string[] = [];
   const named = p.services.map((s) => SERVICE_LABEL[s]).filter((l): l is string => !!l);
   if (named.length) out.push(`Link import: ${named.join(', ')}`);
@@ -101,14 +101,11 @@ export function features(p: PlanCopyInput, billingEnforced: boolean = false): st
   // the plan works on, neutrally.
   // Never a negative bullet: pricing-features-table.test.mjs bans "uploads only".
   else out.push('Works with audio files you upload');
-  // D1 (Jon, 2026-12-07, LEDGER-26A row 122): with BILLING_ENFORCED on, a Free account's
-  // upload is refused without a credit (entitlements.ts enforceEntitlement 'start_job_upload':
-  // CREDIT_BALANCE_INSUFFICIENT) and the monthly allowance funds links only. Said on the Free
-  // card only, and only while the flag is on, so the card is true on both sides of it.
-  if (billingEnforced === true && p.code === 'free') out.push(FREE_ENFORCED_BULLET);
-  // Pro and Studio only, and on both sides of the flag: chargeCredit in app/api/jobs/route.ts is
-  // false for these two plans whatever BILLING_ENFORCED says, and bumpJobsUsed meters the upload.
-  if (p.code === 'pro' || p.code === 'studio') out.push(PAID_UPLOADS_BULLET);
+  // Jon 2026-12-23 (decision card): uploads count toward the monthly songs on every plan, Free
+  // included; credits are off /pricing. So all three cards carry the same line. This is true on
+  // Free only once 30B's upload rule change ships: PR 1093 merges with it or after it.
+  // (Before: D1, 2026-12-07, a Free upload needed 1 credit while BILLING_ENFORCED was on.)
+  if (p.code === 'free' || p.code === 'pro' || p.code === 'studio') out.push(PAID_UPLOADS_BULLET);
   out.push('Loop download — 24-bit WAV');
   const keep = p.code ? RETENTION_BULLET[p.code] : undefined;
   if (keep) out.push(keep);
@@ -183,10 +180,7 @@ export function billingEnforcedNow(env: Record<string, string | undefined> = pro
   return env.BILLING_ENFORCED === 'true';
 }
 
-/** Free card bullet while BILLING_ENFORCED is on (D1). */
-export const FREE_ENFORCED_BULLET = 'Monthly songs are song links; each file you upload uses 1 credit';
-
-/** Pro and Studio card bullet. test/jobs-upload-single-debit.test.mjs proves it on the real route. */
+/** The upload line on the Free, Pro and Studio cards (Jon 2026-12-23). test/jobs-upload-single-debit.test.mjs proves it on the real route. */
 export const PAID_UPLOADS_BULLET = 'Uploads count toward your monthly songs.';
 
 /** D3: live prices are tax-inclusive (set per Stripe Price, Part A step 2). The checkout code

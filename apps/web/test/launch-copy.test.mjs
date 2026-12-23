@@ -146,58 +146,30 @@ test('pricing D3: every render says prices are in CAD and include tax', async ()
   }
 });
 
-test('pricing D1: the Free card says links-only + uploads use credits only while BILLING_ENFORCED is on', async () => {
-  const freeCard = (html) => html.match(/<section[^>]*aria-label="Free"[\s\S]*?<\/section>/)?.[0] ?? '';
-  const otherCards = (html) => html.replace(/<section[^>]*aria-label="Free"[\s\S]*?<\/section>/, '');
-  // The money claim itself, by literal (not the constant against itself).
-  assert.equal(pc.FREE_ENFORCED_BULLET, 'Monthly songs are song links; each file you upload uses 1 credit');
-  // Rendered: the bullet follows BILLING_ENFORCED alone, whatever checkout says, signed in or out.
-  for (const env of ENVS) {
-    await withEnv(env, async () => {
-      for (const user of [null, USER]) {
-        const html = decode(await renderPricingPage({ user, plans: plans(5), packs: PACKS }));
-        const tag = `${JSON.stringify(env)} user=${!!user}`;
-        if (env.BILLING_ENFORCED === 'true') {
-          assert.ok(freeCard(html).includes('<li>Monthly songs are song links; each file you upload uses 1 credit</li>'), `Free card lacks the D1 bullet: ${tag}`);
-        } else {
-          assert.ok(!html.includes('uses 1 credit'), `bullet shown with D1 off: ${tag}`);
-        }
-        assert.ok(!otherCards(html).includes('uses 1 credit'), `the D1 bullet leaked onto a paid card: ${tag}`);
-      }
-    });
-  }
-  await withEnv({ BILLING_ENFORCED: 'true', BILLING_CHECKOUT_ENABLED: 'true' }, async () => {
-    const html = decode(await renderPricingPage({ user: USER, plans: plans(5), packs: PACKS }));
-    assert.ok(freeCard(html).includes(`<li>${pc.FREE_ENFORCED_BULLET}</li>`), 'Free card lacks the D1 bullet');
-    assert.ok(!otherCards(html).includes(pc.FREE_ENFORCED_BULLET), 'the D1 bullet leaked onto a paid card');
-  });
-  for (const v of [undefined, 'TRUE', '1']) {
-    await withEnv({ BILLING_ENFORCED: v, BILLING_CHECKOUT_ENABLED: 'true' }, async () => {
-      const html = decode(await renderPricingPage({ user: USER, plans: plans(5), packs: PACKS }));
-      assert.ok(!html.includes(pc.FREE_ENFORCED_BULLET), `bullet shown with BILLING_ENFORCED=${JSON.stringify(v)}`);
-    });
-  }
-  // The pure function: Free only, flag only, appended after the link bullet.
-  const free = plans(5)[0];
-  assert.deepEqual(pc.features(free, true), ['Link import: YouTube', pc.FREE_ENFORCED_BULLET, 'Loop download — 24-bit WAV', pc.RETENTION_BULLET.free]);
-  assert.deepEqual(pc.features(free), ['Link import: YouTube', 'Loop download — 24-bit WAV', pc.RETENTION_BULLET.free]);
-  assert.deepEqual(pc.features({ ...plans(5)[1], code: 'pro' }, true), pc.features({ ...plans(5)[1], code: 'pro' }, false));
-});
-
-test('pricing: the Pro and Studio cards say uploads need no credits, in every switch state; Free never does', async () => {
+test('pricing (Jon 2026-12-23): every plan card says uploads count toward monthly songs; no card says credits, in every switch state', async () => {
   const card = (html, name) => html.match(new RegExp(`<section[^>]*aria-label="${name}"[\\s\\S]*?</section>`))?.[0] ?? '';
+  // The claim itself, by literal (not the constant against itself).
   const li = '<li>Uploads count toward your monthly songs.</li>';
+  assert.equal(pc.PAID_UPLOADS_BULLET, 'Uploads count toward your monthly songs.');
   for (const env of ENVS) {
     await withEnv(env, async () => {
       for (const user of [null, USER]) {
         const html = decode(await renderPricingPage({ user, plans: plans(5), packs: PACKS }));
         const tag = `${JSON.stringify(env)} user=${!!user}`;
-        for (const name of ['Pro', 'Studio']) assert.equal(card(html, name).split(li).length - 1, 1, `${name}: ${tag}`);
-        assert.ok(card(html, 'Free'), `no Free card: ${tag}`);
-        assert.ok(!card(html, 'Free').includes('need no credits'), `Free: ${tag}`);
+        for (const name of ['Free', 'Pro', 'Studio']) {
+          assert.equal(card(html, name).split(li).length - 1, 1, `${name}: ${tag}`);
+          assert.doesNotMatch(card(html, name), /credit/i, `${name} card mentions credits: ${tag}`);
+        }
       }
     });
   }
+  // The pure function: the same bullets on both sides of BILLING_ENFORCED, Free included.
+  const free = plans(5)[0];
+  const want = ['Link import: YouTube', pc.PAID_UPLOADS_BULLET, 'Loop download — 24-bit WAV', pc.RETENTION_BULLET.free];
+  assert.deepEqual(pc.features(free, true), want);
+  assert.deepEqual(pc.features(free), want);
+  assert.deepEqual(pc.features({ ...plans(5)[1], code: 'pro' }, true), pc.features({ ...plans(5)[1], code: 'pro' }, false));
+  assert.equal('FREE_ENFORCED_BULLET' in pc, false, 'the old Free credit line is gone');
 });
 
 test('pricing D6: the dated notice shows only while Free is above 5 and the return day has not ended', async () => {

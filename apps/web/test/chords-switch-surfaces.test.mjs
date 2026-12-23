@@ -92,6 +92,7 @@ test('C-12 /help: the switch OFF leaves no chord claim in text, markup or metada
   assert.ok(/chord/i.test(ON.help.textSpaced), 'sanity: with the switch on, /help talks about chords');
   assert.match(ON.help.textSpaced, /a chord track running above them/);
   assert.match(ON.help.textSpaced, /How good are the chords\?/);
+  assert.match(ON.help.textSpaced, /the audio goes to an outside service that splits it into stems\. We estimate the chords on our own server\./);
   assert.deepEqual(chordHits(OFF.help), []);
   // The rest of /help is intact.
   assert.match(OFF.help.textSpaced, /What do I actually get\? A player, in your browser, with the song’s six stems on their own faders\. Mute the guitar/);

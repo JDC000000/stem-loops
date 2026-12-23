@@ -53,8 +53,9 @@
 // FLIP-DAY CHECKLIST (review SF-5), for the operator:
 //   1. in Vercel production set CHORDS_CLAIMS=off AND CHORDS_CLAIMS_CHANGED_ON=<today, YYYY-MM-DD>,
 //      then Redeploy (the rebuild re-reads both into the static pages);
-//   2. clear CHORDS_PROVIDER on the worker (Fly secret) the same day, so new songs get no
-//      chords once nothing promises them; /privacy keeps naming Klangio while any chord data exists.
+//   2. set CHORDS_PROVIDER on the worker (Fly secret) to an EMPTY value the same day, so new songs get no
+//      chords once nothing promises them. Do NOT unset it: a missing value means 'klangio' in the worker
+//      code, which would send audio there again; /privacy keeps naming Klangio while any chord data exists.
 //   The OFF text of /terms and /privacy is reviewed and pinned today by
 //   test/chords-switch-surfaces.test.mjs, so what readers see on flip day is already reviewed.
 //

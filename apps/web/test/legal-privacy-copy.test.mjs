@@ -195,12 +195,17 @@ test('privacy (B-8w): the Klangio claim matches the worker code (vocals/drums ne
   assert.equal([...src.matchAll(/\.recognize\(/g)].length, 1, 'a second chord-provider call site: re-check the Klangio line');
 });
 
-test('privacy: play activity is named, and what it says matches the table (user_id unlinked on account deletion, closed event list)', async () => {
+test('privacy: play activity is named, and what it says matches the table (user_id unlinked on account deletion)', async () => {
   const page = await renderPage(PRIVACY);
   const line =
-    'Play activity, kept without a time limit: that a song was played and for how long, and which practice tools were used. ' +
-    'It is linked to your account when you are signed in, until you delete the account, and otherwise to a code that changes ' +
-    'every week. Never the song’s name.';
+    'Play activity, kept without a time limit: when a song was played and for how long, whether it was one of our demo songs, and which ' +
+    'practice tools were used. We use it to see what helps people practise. It is linked to your account when you are signed in, ' +
+    'until you delete the account, and otherwise to a code made from your IP address that changes every week. Never the song’s name.';
+  const ip =
+    'A code made from your IP address, used to limit how often one visitor can do something, and to count people who play ' +
+    'without signing in. We store the code (a keyed hash), not the IP itself.';
+  assert.match(page.textSpaced, phrase(ip), 'the two uses of the IP hash (jobs.client_ip_hash; practice_events.anon_hash)');
+  assert.doesNotMatch(page.textSpaced, /used only to rate-limit/);
   assert.match(page.textSpaced, phrase(line));
   assert.match(page.textSpaced, /Four other things outlive those times:/);
   const list = page.html.split('Four other things outlive')[1].split('</ul>')[0];

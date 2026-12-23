@@ -74,7 +74,8 @@ export default function PrivacyPage() {
                 address of that page, and no cookie is used.
               </li>
               <li>
-                <strong>A hashed IP address,</strong> used only to rate-limit. We store a keyed hash, not the IP itself.
+                <strong>A code made from your IP address,</strong> used to limit how often one visitor can do something, and to
+                count people who play without signing in. We store the code (a keyed hash), not the IP itself.
               </li>
               <li>
                 <strong>Error reports and server logs.</strong> When something breaks we record technical details. They are used
@@ -141,12 +142,13 @@ export default function PrivacyPage() {
                 adds a free upload to your account, we keep a one-way hash of your account and that link, so that one
                 link earns one upload.
               </li>
-              {/* practice_events (migrations 046, 054): user_id ON DELETE SET NULL; anon_hash changes every Monday.
+              {/* practice_events (migration 046): user_id ON DELETE SET NULL; anon_hash = practiceAnonHash (week + IP), new every Monday.
                   Names and props: lib/practice-allowlist.ts. */}
               <li>
-                <strong>Play activity,</strong> kept without a time limit: that a song was played and for how long, and which
-                practice tools were used. It is linked to your account when you are signed in, until you delete the account,
-                and otherwise to a code that changes every week. Never the song’s name.
+                <strong>Play activity,</strong> kept without a time limit: when a song was played and for how long, whether it
+                was one of our demo songs, and which practice tools were used. We use it to see what helps people practise. It
+                is linked to your account when you are signed in, until you delete the account, and otherwise to a code made
+                from your IP address that changes every week. Never the song’s name.
               </li>
             </ul>
             <p>Deleting your account removes your account details and your chord corrections. It also removes your song library and your set lists.</p>

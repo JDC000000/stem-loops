@@ -21,6 +21,7 @@ export const TERMS_UPDATED_ON = '2026-12-22';
 // shown from the paid launch (moved from Fri 2026-12-11 to Sat 2026-12-12, then to Mon 2026-12-14), the same day as the terms.
 // 2026-12-22: /privacy adds "Where you came from" (29B, migration 050, LEDGER-29B row 75).
 // 2026-12-23: /privacy adds the saved part names (migration 053).
+// 2026-12-23: /privacy: a bandmate's copy keeps a song's chords after its audio expires, until Remove or account deletion (KEEPCHORDS, #1099 + #1095).
 export const PRIVACY_UPDATED_ON = '2026-12-23';
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];

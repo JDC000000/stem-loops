@@ -219,9 +219,9 @@ export default function PrivacyPage() {
               Up to six people who sign in can save a copy of a shared set to their own account, and they can share their
               copy with others. A copy holds the set’s name, the song names, the chords, keys and sections, and the web
               address of each song that came from a link, so that they can make their own audio. Removing a song from your set, turning the link off or
-              deleting the set does not change copies already saved. A copy stops showing a song’s chords when that song’s
-              audio is deleted from your account, or when you delete your account; the names and web addresses stay in it. A
-              copy never gives access to your audio or your uploads.
+              deleting the set does not change copies already saved. When a song’s audio is deleted from your
+              account, copies keep its chords, key and sections until you remove the song from your library or delete your
+              account; the names and web addresses stay in them. A copy never gives access to your audio or your uploads.
             </p>
 
             <h2>Contact</h2>

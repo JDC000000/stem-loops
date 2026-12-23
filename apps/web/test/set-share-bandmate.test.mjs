@@ -198,15 +198,63 @@ test('S5 taps: ready and getting-ready open the player; chords open the chart an
   });
 });
 
-test('S5 an uploaded song with no link says why, on its own row', async () => {
+test('S5 an uploaded song: its view says why up front, with no Play along and no request', async () => {
   await withDom(async (dom) => {
-    const f = stubFetch({ [`POST /api/set-lists/${MINE}/items/${ITEM(4)}/audio`]: [409, { error_code: 'NO_LINK', message: 'x' }] });
+    const f = stubFetch({});
     try {
       await dom.mount(React.createElement(BandmateSet, { list: FIXTURE, part: null, go: () => assert.fail('must not navigate') }));
       await tap(dom, qa(dom, 'bandmate-song')[3].querySelector('button'));
-      assert.equal(q(dom, 'bandmate-error').textContent, 'This song has no link, so we can’t make its audio here. Upload the song to play along.');
+      assert.equal(q(dom, 'bandmate-no-link').textContent, 'This song has no link, so we can’t make its audio here. Upload the song to play along.');
+      assert.equal(dom.window.document.querySelector('[data-testid="bandmate-chart-play"]'), null);
+      assert.deepEqual(f.calls, []);
     } finally { f.restore(); await dom.unmountAll(); }
   });
+});
+
+test('S5 a link song with no chart yet: a row tap only opens its view; Play along (one of their songs) makes the audio', async () => {
+  const LINKED = { ...FIXTURE, items: [{ item_id: ITEM(5), position: 1, source: 'link', title: 'Song 5', state: 'expired', job_id: null }] };
+  await withDom(async (dom) => {
+    const went = [];
+    const f = stubFetch({ [`POST /api/set-lists/${MINE}/items/${ITEM(5)}/audio`]: [409, { error_code: 'AT_CAPACITY', message: 'We’re busy. Try again in a minute.' }] });
+    try {
+      await dom.mount(React.createElement(BandmateSet, { list: LINKED, part: null, go: (h) => went.push(h) }));
+      await tap(dom, q(dom, 'bandmate-song').querySelector('button'));
+      assert.deepEqual(f.calls, [], 'a plain row tap spends nothing');
+      assert.match(q(dom, 'bandmate-chart').textContent, /Its chords come with its audio\..*It uses one of your songs\./);
+      assert.equal(dom.window.document.activeElement.tagName, 'H1', 'focus moves to the song’s heading');
+      await tap(dom, q(dom, 'bandmate-chart-play'));
+      assert.equal(f.calls.length, 1);
+      assert.match(q(dom, 'bandmate-chart').textContent, /We’re busy\. Try again in a minute\./);
+      assert.deepEqual(went, []);
+      await tap(dom, q(dom, 'bandmate-back'));
+      assert.equal(dom.window.document.activeElement, q(dom, 'bandmate-song').querySelector('button'), 'back: focus returns to the row');
+    } finally { f.restore(); await dom.unmountAll(); }
+  });
+});
+
+test('S5 "Edit this set" hands over to the usual controls', async () => {
+  await withDom(async (dom) => {
+    let edited = 0;
+    await dom.mount(React.createElement(BandmateSet, { list: FIXTURE, part: null, go: () => {}, onEdit: () => { edited += 1; } }));
+    await tap(dom, q(dom, 'bandmate-edit'));
+    assert.equal(edited, 1);
+    await dom.unmountAll();
+  });
+});
+
+test('S3 ?join=1 is taken off the address before the join, so a passed-on copy cannot join again', async () => {
+  await withDom(async (dom) => {
+    const f = stubFetch({ [`POST /api/s/${TOKEN}/join`]: [200, { set: { id: MINE, name: 'x' }, joined: false, own: false }] });
+    try {
+      dom.window.localStorage.setItem('sl.play.part.v1', 'keys');
+      await dom.act(async () => {
+        await dom.mount(React.createElement(JoinSet, { token: TOKEN, setName: 'x', songCount: 3, signedIn: true, autoJoin: true, go: () => {} }));
+        for (let i = 0; i < 10; i++) await Promise.resolve();
+      });
+      assert.equal(dom.window.location.href, `http://localhost:3000/s/${TOKEN}?x=1`);
+      assert.deepEqual(f.calls, [`POST /api/s/${TOKEN}/join`]);
+    } finally { f.restore(); await dom.unmountAll(); }
+  }, { url: `http://localhost:3000/s/${TOKEN}?join=1&x=1` });
 });
 
 test('S5 the chart of a copied song is read from the member route, not the public share route', () => {

@@ -78,10 +78,18 @@ export function JoinSet({ token, setName, songCount, signedIn, autoJoin = false,
 
   const asked = useRef(false);
   useEffect(() => {
-    if (autoJoin && signedIn && !asked.current) {
-      asked.current = true;
-      void join();
+    if (!autoJoin || asked.current) return;
+    asked.current = true;
+    // ?join=1 does its work once: take it off the address before anything else, so a copied or
+    // reloaded address never joins again.
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.delete('join');
+      window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
+    } catch {
+      /* the join still happens */
     }
+    if (signedIn) void join();
   }, [autoJoin, signedIn, join]);
 
   const tap = () => (signedIn ? void join() : setPhase({ kind: 'signup' }));

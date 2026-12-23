@@ -10,14 +10,15 @@ import { partLabel, type Part } from '@/lib/play/presets';
 export const JOIN_CTA = 'Play along with this set';
 export const JOIN_TITLE = 'Get this set in your account';
 /** Under the title. True of the join route: the copy keeps the order and every chart. */
-export const JOIN_TEXT = 'A free account. Every song comes with its chords, in the same order.';
+export const JOIN_TEXT = 'A free account. The same songs in the same order, with the chords we have for them.';
 export const JOIN_SIGNUP = 'Create a free account';
 export const JOIN_SIGNIN = 'I have an account';
-/** Under the buttons: Option A, audio made when a song is first opened. */
-export const JOIN_AUDIO_NOTE = 'Each song’s audio is made the first time you open it, in about 3 minutes.';
+/** Under the buttons: Option A, audio made only when they choose Play along on a song. */
+export const JOIN_AUDIO_NOTE = 'A song’s audio is made when you choose Play along on it, in a few minutes. Each one uses one of your songs.';
 export const JOINING = 'Adding this set to your account…';
 
-/** Where a signed-out visitor comes back to: the same shared page, which then joins by itself. */
+/** Where a signed-out visitor comes back to: the same shared page, which then joins by itself
+ * (JoinSet takes ?join off the address first, so a passed-on copy of it does nothing more). */
 export const joinReturnTo = (token: string): string => `/s/${token}?join=1`;
 export const signupWithJoin = (token: string): string => `/signup?return_to=${encodeURIComponent(joinReturnTo(token))}`;
 export const signinWithJoin = (token: string): string => `/login?return_to=${encodeURIComponent(joinReturnTo(token))}`;
@@ -67,10 +68,13 @@ export function primaryAction(songs: readonly SetSong[]): { song: SetSong; label
   const ready = songStatus(first).kind === 'ready';
   return { song: first, label: `${ready ? 'Play' : 'Open'} ${first.title}` };
 }
-export const OPEN_NOTE = 'Any song’s chords open now. Its audio starts when you open it.';
+export const OPEN_NOTE = 'Open a song to read its chords. Play along makes its audio.';
 export const OPENING = 'Getting this song ready…';
 export const CHART_PLAY = 'Play along';
 export const CHART_BACK = '‹ Back to the set';
 /** Under "Play along" on a chords-only song: what the tap does, before it is done. */
-export const CHART_PLAY_NOTE = 'This makes the song’s audio in your account, in about 3 minutes.';
+export const CHART_PLAY_NOTE = 'This makes the song’s audio in your account, in a few minutes. It uses one of your songs.';
+/** A song with no chart to show yet (kind "none"). */
+export const NO_CHART_YET = 'Its chords come with its audio.';
+export const EDIT_SET = 'Edit this set';
 export const OPEN_FAILED = 'We could not open this song. Please try again.';

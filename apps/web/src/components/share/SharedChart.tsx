@@ -21,10 +21,11 @@ type State = { kind: 'loading' } | { kind: 'ready'; song: Song } | { kind: 'unav
 const LOAD_FAILED = 'We could not load these chords just now.';
 
 /**
+ * `goneText`: what a 404 means there (the public route's sentence is about a link).
  * `api` reads the chart from somewhere else with the same answer: a bandmate's own copy of the
  * song (itemChordsApi, lib/set-share-join.ts; 29C S5). Default: the public share route.
  */
-export function SharedChart({ token, itemId, api }: { token: string; itemId: string; api?: string }) {
+export function SharedChart({ token, itemId, api, goneText }: { token: string; itemId: string; api?: string; goneText?: string }) {
   const [state, setState] = useState<State>({ kind: 'loading' });
   const [transpose, setTranspose] = useState(0);
   const [mode, setMode] = useState<ChordMode>(DEFAULT_CHORD_MODE);
@@ -78,7 +79,7 @@ export function SharedChart({ token, itemId, api }: { token: string; itemId: str
   if (state.kind !== 'ready') {
     return (
       <p className={styles.status} role="status" data-testid="shared-chart-message">
-        {state.kind === 'loading' ? 'Loading chords…' : state.kind === 'gone' ? 'This link doesn’t open this song any more.' : CHORDS_UNAVAILABLE}
+        {state.kind === 'loading' ? 'Loading chords…' : state.kind === 'gone' ? (goneText ?? 'This link doesn’t open this song any more.') : CHORDS_UNAVAILABLE}
       </p>
     );
   }

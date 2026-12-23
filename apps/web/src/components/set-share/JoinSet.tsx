@@ -2,12 +2,15 @@
 
 // S3 (and the join itself): the bottom of a shared set's page, /s/<token>. One lime action,
 // "Play along with this set". Signed out, it opens the sign-up panel with the set's name still
-// on screen, and both ways in come back to /s/<token>?join=1, which joins by itself. Signed in,
-// it joins (POST /api/s/<token>/join, 30B's route), asks S4 once if no part is remembered, then
-// opens the bandmate's own copy of the set. Uses the existing sign-up and sign-in: no new auth.
+// on screen; the tap on either way in leaves a one-time mark for this set in this browser, and
+// both come back to /s/<token>?join=1. The page joins by itself only when that mark is there, so
+// an address with ?join=1 that was passed on, typed or opened elsewhere joins nobody: it just
+// shows the button. Signed in, the button joins (POST /api/s/<token>/join, 30B's route), asks S4
+// once if no part is remembered, then opens the bandmate's own copy of the set.
+// Uses the existing sign-up and sign-in: no new auth.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { JOIN_COPY, joinApi, type JoinErrorCode, type JoinResponse } from '@/lib/set-share-join';
-import { readPart, type Part } from '@/lib/play/presets';
+import { readPart } from '@/lib/play/presets';
 import { setHref } from '@/lib/set-lists';
 import setStyles from '@/components/setlists/SetLists.module.css';
 import styles from './SetShare.module.css';
@@ -20,8 +23,11 @@ import {
   JOIN_TEXT,
   JOIN_TITLE,
   JOINING,
+  markJoin,
   signinWithJoin,
   signupWithJoin,
+  songCount,
+  takeJoinMark,
 } from './set-share-ui';
 
 type Phase =
@@ -36,7 +42,7 @@ export interface JoinSetProps {
   readonly setName: string;
   readonly songCount: number;
   readonly signedIn: boolean;
-  /** The page was opened with ?join=1 (back from sign-up or sign-in): join without a second tap. */
+  /** The page was opened with ?join=1 (back from sign-up or sign-in). Joins only with this browser's mark. */
   readonly autoJoin?: boolean;
   /** Navigation, injectable for tests. */
   readonly go?: (href: string) => void;
@@ -44,18 +50,30 @@ export interface JoinSetProps {
 
 const navigate = (href: string) => window.location.assign(href);
 
-export function JoinSet({ token, setName, songCount, signedIn, autoJoin = false, go = navigate }: JoinSetProps) {
+export function JoinSet({ token, setName, songCount: count, signedIn, autoJoin = false, go = navigate }: JoinSetProps) {
   const [phase, setPhase] = useState<Phase>({ kind: 'idle' });
   const busy = useRef(false);
   const live = useRef(true);
-  useEffect(() => () => {
-    live.current = false;
+  useEffect(() => {
+    live.current = true;
+    // Back from the set (bfcache, usual on iPhone Safari): the page is live again, not "Adding…".
+    const onShow = (e: PageTransitionEvent) => {
+      if (!e.persisted) return;
+      busy.current = false;
+      setPhase({ kind: 'idle' });
+    };
+    window.addEventListener('pageshow', onShow);
+    return () => {
+      live.current = false;
+      window.removeEventListener('pageshow', onShow);
+    };
   }, []);
 
   const join = useCallback(async () => {
     if (busy.current) return; // a second tap while the first is in flight does nothing
     busy.current = true;
     setPhase({ kind: 'joining' });
+    let leaving = false;
     try {
       const res = await fetch(joinApi(token), { method: 'POST', cache: 'no-store' });
       const body = (await res.json().catch(() => null)) as (JoinResponse & { error_code?: JoinErrorCode; message?: string }) | null;
@@ -67,53 +85,66 @@ export function JoinSet({ token, setName, songCount, signedIn, autoJoin = false,
         return setPhase({ kind: 'error', message: body?.message || known || JOIN_COPY.INTERNAL_ERROR });
       }
       // Their own set, or a part already chosen: straight to the set.
-      if (body.own || readPart() !== null) return go(setHref(body.set.id));
+      if (body.own || readPart() !== null) {
+        leaving = true; // navigation has started: stay busy until the page goes
+        return go(setHref(body.set.id));
+      }
       setPhase({ kind: 'part', set: body.set });
     } catch {
       if (live.current) setPhase({ kind: 'error', message: JOIN_COPY.INTERNAL_ERROR });
     } finally {
-      busy.current = false;
+      if (!leaving) busy.current = false;
     }
   }, [token, go]);
 
+  // ?join=1 does its work once: off the address first, so a copied or reloaded address does
+  // nothing more; then a join only if this browser left its mark on the way out.
   const asked = useRef(false);
   useEffect(() => {
     if (!autoJoin || asked.current) return;
     asked.current = true;
-    // ?join=1 does its work once: take it off the address before anything else, so a copied or
-    // reloaded address never joins again.
     try {
       const url = new URL(window.location.href);
       url.searchParams.delete('join');
       window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
     } catch {
-      /* the join still happens */
+      /* the mark still decides */
     }
-    if (signedIn) void join();
-  }, [autoJoin, signedIn, join]);
+    if (takeJoinMark(token) && signedIn) void join();
+  }, [autoJoin, signedIn, join, token]);
 
-  const tap = () => (signedIn ? void join() : setPhase({ kind: 'signup' }));
+  // The sign-up panel replaces the tapped button: its heading takes focus.
+  const signupTitle = useRef<HTMLHeadingElement | null>(null);
+  useEffect(() => {
+    if (phase.kind === 'signup') signupTitle.current?.focus();
+  }, [phase.kind]);
+
+  const joining = phase.kind === 'joining';
+  const tap = () => {
+    if (joining) return;
+    if (signedIn) void join();
+    else setPhase({ kind: 'signup' });
+  };
 
   if (phase.kind === 'part') {
     const set = phase.set;
-    return <PartForSet setName={set.name} onDone={(_p: Part | null) => go(setHref(set.id))} />;
+    return <PartForSet setName={set.name} onDone={() => go(setHref(set.id))} />;
   }
 
   if (phase.kind === 'signup') {
-    const count = `${songCount} ${songCount === 1 ? 'song' : 'songs'}`;
     return (
       <section className={styles.join} aria-labelledby="join-title" data-testid="join-signup">
         <p className={styles.kicker}>
-          {setName} · {count}
+          {setName} · {songCount(count)}
         </p>
-        <h2 className={styles.joinTitle} id="join-title">
+        <h2 className={`${styles.joinTitle} ${styles.focusHead}`} id="join-title" ref={signupTitle} tabIndex={-1}>
           {JOIN_TITLE}
         </h2>
         <p className={setStyles.status}>{JOIN_TEXT}</p>
-        <a className={styles.primary} href={signupWithJoin(token)} data-testid="join-signup-link">
+        <a className={styles.primary} href={signupWithJoin(token)} onClick={() => markJoin(token)} data-testid="join-signup-link">
           {JOIN_SIGNUP}
         </a>
-        <a className={setStyles.secondary} href={signinWithJoin(token)} data-testid="join-signin-link">
+        <a className={setStyles.secondary} href={signinWithJoin(token)} onClick={() => markJoin(token)} data-testid="join-signin-link">
           {JOIN_SIGNIN}
         </a>
         <p className={styles.note}>{JOIN_AUDIO_NOTE}</p>
@@ -123,16 +154,12 @@ export function JoinSet({ token, setName, songCount, signedIn, autoJoin = false,
 
   return (
     <div className={styles.bar} data-testid="join-bar">
-      <button
-        type="button"
-        className={styles.primary}
-        onClick={tap}
-        aria-busy={phase.kind === 'joining' || undefined}
-        disabled={phase.kind === 'joining'}
-        data-testid="join-cta"
-      >
-        {phase.kind === 'joining' ? JOINING : JOIN_CTA}
+      <button type="button" className={styles.primary} onClick={tap} aria-disabled={joining || undefined} data-testid="join-cta">
+        {JOIN_CTA}
       </button>
+      <p className={styles.note} role="status" data-testid="join-status">
+        {joining ? JOINING : ''}
+      </p>
       {phase.kind === 'error' ? (
         <p className={setStyles.error} role="alert" data-testid="join-error">
           {phase.message}

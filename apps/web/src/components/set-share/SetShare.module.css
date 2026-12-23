@@ -41,7 +41,8 @@
 }
 .primary:hover { background: var(--accent-hover); }
 .primary:active { background: var(--accent-active); }
-.primary:disabled { opacity: 0.6; cursor: progress; }
+.primary[aria-disabled='true'] { opacity: 0.6; cursor: progress; }
+.note:empty { display: none; }
 
 /* S3 */
 .join {
@@ -53,10 +54,34 @@
 }
 .joinTitle { margin: 0; font-size: 24px; line-height: 1.2; color: var(--text-primary); }
 
-/* S4: the start card's look, in the page flow instead of over the chord stage. */
-.sheet { position: static; margin: 16px 0; }
-.partBtn { flex: 1 1 calc(50% - 4px); min-height: 52px; }
+/* S4: the start card's look (StartCard.module.css), with its own classes and in the page flow. */
+.partCard {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 16px 0 calc(16px + env(safe-area-inset-bottom));
+  padding: 14px 12px;
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+}
+.partTitle { margin: 0; font-size: 20px; line-height: 1.25; font-weight: var(--weight-bold); color: var(--text-primary); }
+.partText { margin: 0; font-size: 14px; line-height: 1.4; color: var(--text-secondary); }
+.partRow { display: flex; flex-wrap: wrap; gap: 8px; }
+.partBtn,
+.partLater {
+  box-sizing: border-box;
+  min-height: 52px;
+  padding: 4px 12px;
+  border: 1px solid var(--text-primary);
+  border-radius: var(--radius-md);
+  font: inherit;
+  font-size: 16px;
+  cursor: pointer;
+}
+.partBtn { flex: 1 1 calc(50% - 4px); background: var(--text-primary); color: var(--bg-elevated); font-weight: var(--weight-bold); }
 .partBtn[data-part='vocals'] { flex-basis: 100%; }
+.partLater { min-height: 44px; border-color: var(--border-control); background: none; color: var(--text-primary); }
 
 /* S5 */
 .progress {
@@ -89,3 +114,18 @@
   color: var(--text-secondary);
 }
 .chipReady { color: var(--text-primary); border-color: var(--text-primary); }
+
+/* A text button (back, "Edit this set"): looks like the page's text links, not a grey box. */
+.linkBtn {
+  margin: 0;
+  border: 0;
+  background: none;
+  color: var(--text-primary);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+/* Headings that take focus when a view opens (tabIndex -1): no ring, since they are not controls. */
+.focusHead:focus { outline: none; }

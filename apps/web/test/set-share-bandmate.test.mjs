@@ -113,6 +113,7 @@ test('S3 back from sign-up (?join=1): joins once by itself, asks S4, saves the p
     const went = [];
     const f = stubFetch({ [`POST /api/s/${TOKEN}/join`]: [201, { set: { id: MINE, name: 'Friday at the Fox' }, joined: true, own: false }] });
     try {
+      ui.markJoin(TOKEN); // left by the tap on "Sign up free" before the round trip
       await dom.act(async () => {
         await dom.mount(React.createElement(JoinSet, { token: TOKEN, setName: 'Friday at the Fox', songCount: 12, signedIn: true, autoJoin: true, go: (h) => went.push(h) }));
         for (let i = 0; i < 10; i++) await Promise.resolve();
@@ -220,7 +221,7 @@ test('S5 a link song with no chart yet: a row tap only opens its view; Play alon
       await dom.mount(React.createElement(BandmateSet, { list: LINKED, part: null, go: (h) => went.push(h) }));
       await tap(dom, q(dom, 'bandmate-song').querySelector('button'));
       assert.deepEqual(f.calls, [], 'a plain row tap spends nothing');
-      assert.match(q(dom, 'bandmate-chart').textContent, /Its chords come with its audio\..*It uses one of your songs\./);
+      assert.match(q(dom, 'bandmate-chart').textContent, /Its chords come with its audio\..*It uses one of your songs, unless you already have this one\./);
       assert.equal(dom.window.document.activeElement.tagName, 'H1', 'focus moves to the song’s heading');
       await tap(dom, q(dom, 'bandmate-chart-play'));
       assert.equal(f.calls.length, 1);
@@ -247,6 +248,7 @@ test('S3 ?join=1 is taken off the address before the join, so a passed-on copy c
     const f = stubFetch({ [`POST /api/s/${TOKEN}/join`]: [200, { set: { id: MINE, name: 'x' }, joined: false, own: false }] });
     try {
       dom.window.localStorage.setItem('sl.play.part.v1', 'keys');
+      ui.markJoin(TOKEN);
       await dom.act(async () => {
         await dom.mount(React.createElement(JoinSet, { token: TOKEN, setName: 'x', songCount: 3, signedIn: true, autoJoin: true, go: () => {} }));
         for (let i = 0; i < 10; i++) await Promise.resolve();
@@ -259,7 +261,120 @@ test('S3 ?join=1 is taken off the address before the join, so a passed-on copy c
 
 test('S5 the chart of a copied song is read from the member route, not the public share route', () => {
   const src = readFileSync(join(WEB, 'src/components/set-share/BandmateSet.tsx'), 'utf8');
-  assert.match(src, /<SharedChart token="" itemId=\{song\.item_id\} api=\{itemChordsApi\(list\.id, song\.item_id\)\} \/>/);
+  assert.match(src, /<SharedChart token="" itemId=\{song\.item_id\} api=\{itemChordsApi\(list\.id, song\.item_id\)\} goneText=\{CHART_GONE\} \/>/);
   const chart = readFileSync(join(WEB, 'src/components/share/SharedChart.tsx'), 'utf8');
   assert.match(chart, /fetch\(api \?\? sharedChordsApi\(token, itemId\)/);
+});
+
+test('S3 ?join=1 without this browser’s mark (a passed-on or typed address) joins nobody: the button shows', async () => {
+  await withDom(async (dom) => {
+    const f = stubFetch({});
+    try {
+      await dom.act(async () => {
+        await dom.mount(React.createElement(JoinSet, { token: TOKEN, setName: 'x', songCount: 3, signedIn: true, autoJoin: true, go: () => {} }));
+        for (let i = 0; i < 10; i++) await Promise.resolve();
+      });
+      assert.deepEqual(f.calls, [], 'no join without the mark');
+      assert.equal(dom.window.location.href, `http://localhost:3000/s/${TOKEN}`);
+      assert.equal(q(dom, 'join-cta').textContent, 'Play along with this set');
+    } finally { f.restore(); await dom.unmountAll(); }
+  }, { url: `http://localhost:3000/s/${TOKEN}?join=1` });
+});
+
+test('S3 signed out with ?join=1 and a mark: no request; the link taps leave the mark, spent on first read', async () => {
+  await withDom(async (dom) => {
+    const f = stubFetch({});
+    try {
+      ui.markJoin(TOKEN);
+      await dom.act(async () => {
+        await dom.mount(React.createElement(JoinSet, { token: TOKEN, setName: 'x', songCount: 3, signedIn: false, autoJoin: true, go: () => {} }));
+        for (let i = 0; i < 10; i++) await Promise.resolve();
+      });
+      assert.deepEqual(f.calls, []);
+      assert.equal(ui.takeJoinMark(TOKEN), false, 'the mark was spent by the visit');
+      await tap(dom, q(dom, 'join-cta'));
+      assert.equal(dom.window.document.activeElement, dom.find('#join-title'), 'focus moves to the sign-up heading');
+      q(dom, 'join-signin-link').addEventListener('click', (e) => e.preventDefault());
+      await tap(dom, q(dom, 'join-signin-link'));
+      assert.equal(ui.takeJoinMark(TOKEN), true);
+      assert.equal(ui.takeJoinMark(TOKEN), false, 'one use');
+    } finally { f.restore(); await dom.unmountAll(); }
+  });
+});
+
+test('S3 busy: aria-disabled with a status line, two fast taps join once, and it stays busy once the set opens', async () => {
+  await withDom(async (dom) => {
+    const went = [];
+    let release;
+    const gate = new Promise((r) => { release = r; });
+    const f = stubFetch({ [`POST /api/s/${TOKEN}/join`]: [200, { set: { id: MINE, name: 'x' }, joined: true, own: true }] });
+    const inner = globalThis.fetch;
+    globalThis.fetch = async (...a) => { await gate; return inner(...a); };
+    try {
+      await dom.mount(React.createElement(JoinSet, { token: TOKEN, setName: 'x', songCount: 3, signedIn: true, go: (h) => went.push(h) }));
+      await tap(dom, q(dom, 'join-cta'));
+      assert.equal(q(dom, 'join-cta').getAttribute('aria-disabled'), 'true');
+      assert.equal(q(dom, 'join-cta').hasAttribute('disabled'), false, 'still focusable');
+      assert.equal(q(dom, 'join-status').textContent, ui.JOINING);
+      await tap(dom, q(dom, 'join-cta'));
+      await dom.act(async () => { release(); for (let i = 0; i < 20; i++) await Promise.resolve(); });
+      assert.deepEqual(f.calls, [`POST /api/s/${TOKEN}/join`]);
+      assert.deepEqual(went, [`/sets/${MINE}`]);
+      assert.equal(q(dom, 'join-cta').getAttribute('aria-disabled'), 'true', 'busy until the page goes');
+      await dom.act(async () => {
+        const e = new dom.window.Event('pageshow');
+        Object.defineProperty(e, 'persisted', { value: true });
+        dom.window.dispatchEvent(e);
+      });
+      assert.equal(q(dom, 'join-cta').hasAttribute('aria-disabled'), false, 'live again after a back to this page');
+    } finally { globalThis.fetch = inner; f.restore(); await dom.unmountAll(); }
+  });
+});
+
+test('S5 Play along: two fast taps make one request; it stays busy once the player opens', async () => {
+  const LINKED = { ...FIXTURE, items: [{ item_id: ITEM(5), position: 1, source: 'link', title: 'Song 5', state: 'expired', job_id: null }] };
+  await withDom(async (dom) => {
+    const went = [];
+    let release;
+    const gate = new Promise((r) => { release = r; });
+    const f = stubFetch({ [`POST /api/set-lists/${MINE}/items/${ITEM(5)}/audio`]: [201, { id: JOB(5), status: 'queued' }] });
+    const inner = globalThis.fetch;
+    globalThis.fetch = async (...a) => { await gate; return inner(...a); };
+    try {
+      await dom.mount(React.createElement(BandmateSet, { list: LINKED, part: null, go: (h) => went.push(h) }));
+      await tap(dom, q(dom, 'bandmate-song').querySelector('button'));
+      await tap(dom, q(dom, 'bandmate-chart-play'));
+      await tap(dom, q(dom, 'bandmate-chart-play'));
+      assert.equal(q(dom, 'bandmate-status').textContent, ui.OPENING);
+      await dom.act(async () => { release(); for (let i = 0; i < 20; i++) await Promise.resolve(); });
+      assert.equal(f.calls.length, 1, 'one request');
+      assert.equal(went.length, 1);
+      assert.match(went[0], new RegExp(JOB(5)));
+      assert.equal(q(dom, 'bandmate-chart-play').getAttribute('aria-disabled'), 'true');
+    } finally { globalThis.fetch = inner; f.restore(); await dom.unmountAll(); }
+  });
+});
+
+test('S5 a song that becomes ready while its view is open plays, with no request; a demo song with nothing to play has no Play along', async () => {
+  const one = (item) => ({ ...FIXTURE, items: [item] });
+  const WAITING = { item_id: ITEM(6), position: 1, source: 'link', title: 'Song 6', state: 'expired', job_id: null, chart: true };
+  await withDom(async (dom) => {
+    const went = [];
+    const f = stubFetch({});
+    try {
+      const view = await dom.mount(React.createElement(BandmateSet, { list: one(WAITING), part: null, go: (h) => went.push(h) }));
+      await tap(dom, q(dom, 'bandmate-song').querySelector('button'));
+      await dom.rerender(view, React.createElement(BandmateSet, { list: one({ ...WAITING, state: 'ready', job_id: JOB(6) }), part: null, go: (h) => went.push(h) }));
+      assert.ok(q(dom, 'bandmate-chart'), 'the view stays open on the fresh list');
+      await tap(dom, q(dom, 'bandmate-chart-play'));
+      assert.deepEqual(f.calls, []);
+      assert.equal(went.length, 1);
+      assert.match(went[0], new RegExp(JOB(6)));
+      await dom.rerender(view, React.createElement(BandmateSet, { list: one({ item_id: ITEM(7), position: 1, source: 'demo', title: 'Demo', state: 'unavailable', job_id: null }), part: null, go: () => {} }));
+      assert.ok(q(dom, 'bandmate-set'), 'the open song left the set: back to the list');
+      await tap(dom, q(dom, 'bandmate-song').querySelector('button'));
+      assert.equal(q(dom, 'bandmate-no-link').textContent, ui.DEMO_GONE);
+      assert.equal(q(dom, 'bandmate-chart-play'), null);
+    } finally { f.restore(); await dom.unmountAll(); }
+  });
 });

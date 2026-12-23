@@ -318,3 +318,63 @@ test('sendPartName: PUT a name, DELETE a removal; what each answer means', async
     globalThis.fetch = real;
   }
 });
+
+test('Undo after a failed read leaves a queued name with its own date', async () => {
+  const st = fakeStorage();
+  const send = sender();
+  openPartNames({ jobId: JOB, account: 'unavailable', storage: st, send, now: () => T - 86_400_000 }).save([edit('5000', 'Old')]);
+  const s = openPartNames({ jobId: JOB, account: 'unavailable', storage: st, send, now: () => T });
+  s.save([edit('5000', 'Chorus')]);
+  s.save([edit('5000', 'Old')]);
+  const again = openPartNames({ jobId: JOB, account: [acc(5000, 'Verse')], storage: st, send });
+  await again.flush();
+  assert.deepEqual(send.sent, []);
+});
+
+test('Undo after a failed read keeps a removal that was waiting', async () => {
+  const st = fakeStorage();
+  const send = sender();
+  openPartNames({ jobId: JOB, account: [acc(5000, 'Verse')], storage: st, send, now: () => T + 1e9 }).save([edit('5000', null)]);
+  const s = openPartNames({ jobId: JOB, account: 'unavailable', storage: st, send, now: () => T + 2e9 });
+  s.save([edit('5000', 'Chorus')]);
+  s.save([edit('5000', null)]);
+  await openPartNames({ jobId: JOB, account: [acc(5000, 'Verse')], storage: st, send }).flush();
+  assert.equal(send.sent.length, 1);
+  assert.equal(send.sent[0][2], null);
+});
+
+test('Undo while the names could not be read keeps a removal that was already waiting', async () => {
+  const st = fakeStorage({ [partNamesKey(JOB)]: { 9000: 'Outro' } });
+  const send = sender();
+  openPartNames({ jobId: JOB, account: 'unavailable', storage: st, send, now: () => T + 1000 }).save([edit('9000', null)]);
+  const s = openPartNames({ jobId: JOB, account: 'unavailable', storage: st, send, now: () => T + 2000 });
+  s.save([edit('9000', 'Solo')]);
+  s.save([edit('9000', null)]);
+  assert.equal(st.json(QUEUE)[9000].name, null);
+  const again = openPartNames({ jobId: JOB, account: [acc(9000, 'Outro')], storage: st, send, now: () => T + 3000 });
+  assert.equal(await again.flush(), true);
+  assert.deepEqual([again.names(), send.sent], [{}, [[JOB, '9000', null]]]);
+});
+
+test('Undo after a failed read leaves an undated device name as it was, so it still loses to the account', async () => {
+  const st = fakeStorage({ [partNamesKey(JOB)]: { 5000: 'Old', 9000: 'Outro' } });
+  const s = openPartNames({ jobId: JOB, account: 'unavailable', storage: st, now: () => T });
+  s.save([edit('5000', 'Chorus')]);
+  assert.deepEqual(st.json(partNamesKey(JOB)), { 9000: 'Outro' });
+  s.save([edit('5000', 'Old')]);
+  assert.deepEqual([st.json(partNamesKey(JOB)), st.m.has(QUEUE)], [{ 5000: 'Old', 9000: 'Outro' }, false]);
+  const send = sender();
+  const again = openPartNames({ jobId: JOB, account: [acc(5000, 'Verse')], storage: st, send });
+  await again.flush();
+  assert.deepEqual(again.names(), { 5000: 'Verse', 9000: 'Outro' });
+  assert.deepEqual(send.sent, [[JOB, '9000', 'Outro']]);
+});
+
+test('a full disk after a failed read: the old device name stays, and save says it was not kept', () => {
+  const st = fakeStorage({ [partNamesKey(JOB)]: { 5000: 'Old', 9000: 'Outro' } });
+  const set = st.setItem;
+  st.setItem = (k, v) => { if (k === QUEUE) throw new Error('quota'); set(k, v); };
+  const s = openPartNames({ jobId: JOB, account: 'unavailable', storage: st, now: () => T });
+  assert.equal(s.save([edit('5000', 'Chorus')]), false);
+  assert.deepEqual(st.json(partNamesKey(JOB)), { 5000: 'Old', 9000: 'Outro' });
+});

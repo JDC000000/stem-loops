@@ -210,7 +210,9 @@ export function openPartNames(o: {
   // The account's names are unknown, so nothing is merged, moved or sent: a change waits in the
   // queue, with its date, for the next time the song opens.
   if (account === 'unavailable') {
-    const opened = mergePartNames([], readQueue(jobId, storage), device).names;
+    const waiting = readQueue(jobId, storage);
+    const opened = mergePartNames([], waiting, device).names;
+    const changed = new Set<string>(); // parts whose name differs from the one shown at open
     let names = opened;
     return {
       onAccount: true,
@@ -220,14 +222,21 @@ export function openPartNames(o: {
         const at = now();
         const kept = updateQueue(jobId, storage, (stored) => {
           for (const { slot, ...change } of edits) {
-            if (change.name === null && !(slot in opened)) delete stored[slot]; // Undo of a name given here: the account may hold one we could not read
-            else stored[slot] = { ...change, at };
+            // Undo puts back what was here at open, date and all: the account may hold a newer name.
+            if (change.name !== (opened[slot] ?? null)) {
+              changed.add(slot);
+              stored[slot] = { ...change, at };
+            } else {
+              changed.delete(slot);
+              if (waiting[slot]) stored[slot] = waiting[slot];
+              else delete stored[slot];
+            }
           }
         });
-        // The change replaces an undated name for the same part, so a removal is not undone by it.
-        const old = readPartNames(jobId, storage);
-        const replaced = edits.filter((e) => e.slot in old);
-        if (kept && replaced.length > 0) writePartNames(jobId, editPartNames(old, replaced.map((e) => ({ ...e, name: null }))), storage);
+        // A change replaces an undated name for the same part, so a removal is not undone by it.
+        if (kept && edits.some((e) => e.slot in device)) {
+          writePartNames(jobId, Object.fromEntries(Object.entries(device).filter(([slot]) => !changed.has(slot))), storage);
+        }
         return kept;
       },
       flush: async () => Object.keys(readQueue(jobId, storage)).length === 0,

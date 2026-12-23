@@ -10,10 +10,16 @@ import { rmSync } from 'node:fs';
 import { buildModuleGraph } from './helpers/module-graph.mjs';
 import { withDom } from './helpers/dom.mjs';
 
-const graph = buildModuleGraph({ name: 'home-switch-dom', entries: ['components/landing/HomeSwitch.tsx'] });
+const graph = buildModuleGraph({ name: 'home-switch-dom', entries: ['components/landing/HomeSwitch.tsx', 'components/landing/HomeDemo.tsx'],
+  // The demo's player is not under test here, only what opens and closes it.
+  overrides: {
+    'components/landing/DemoPlayerLayer.tsx': `import { createElement } from 'react';
+      export default function DemoPlayerLayer(p) { return createElement('button', { 'data-testid': 'demo-layer', onClick: p.onClose }, 'Back'); }`,
+  } });
 after(() => { rmSync(graph.dir, { recursive: true, force: true }); });
 const React = (await import('react')).default;
 const { HomeSwitch } = await import(graph.url('components/landing/HomeSwitch.tsx'));
+const { HomeDemo } = await import(graph.url('components/landing/HomeDemo.tsx'));
 const { DEMO_OPEN_EVENT, SWITCH_CHORDS } = await import('../src/lib/home-switch.ts');
 
 /** A fake Web Audio graph that records what the component asks of it. */
@@ -211,5 +217,108 @@ test('tapping "Open the full song" while the clips load: the loop comes up pause
       assert.equal(ctxs[0].state, 'suspended');
       assert.equal(q(dom, 'home-switch-play').getAttribute('aria-label'), 'Play the chorus');
     } finally { f.restore(); await dom.unmountAll(); }
+  });
+});
+
+test('home demo: the browser Back closes the demo and stays on home; its own arrow leaves no spare Back', async () => {
+  await withDom(async (dom) => {
+    const prev = globalThis.fetch;
+    globalThis.fetch = async () => ({ ok: true, status: 200, json: async () => ({ demos: [{ id: 'demo-1', slug: 'lucky-ticket' }] }) });
+    const settle = () => dom.act(() => new Promise((r) => setTimeout(r, 50)));
+    const depth = () => dom.window.history.state?.sheetDepth ?? 0;
+    const open = async () => { await tap(dom, 'home-demo-play'); for (let i = 0; i < 40 && !q(dom, 'demo-layer'); i++) await settle(); await settle(); };
+    try {
+      await dom.mount(React.createElement(HomeDemo));
+      await open();
+      assert.ok(q(dom, 'demo-layer'), 'demo open');
+      assert.equal(depth(), 1);
+      await dom.act(() => { dom.window.history.back(); });
+      await settle();
+      assert.equal(q(dom, 'demo-layer'), null, 'Back closed it');
+      assert.ok(dom.document.activeElement === q(dom, 'home-demo-play'), 'focus is on the Play button');
+      await open();
+      assert.equal(depth(), 1);
+      await tap(dom, 'demo-layer');
+      await settle();
+      assert.equal(q(dom, 'demo-layer'), null);
+      assert.equal(depth(), 0, 'the arrow took the entry away');
+    } finally { globalThis.fetch = prev; await dom.unmountAll(); }
+  });
+});
+
+test('home demo: Back while the player is still opening cancels it, and the late answer opens nothing', async () => {
+  await withDom(async (dom) => {
+    const prev = globalThis.fetch;
+    const answers = [];
+    globalThis.fetch = () => new Promise((resolve, reject) => answers.push({ resolve, reject }));
+    const ok = { ok: true, status: 200, json: async () => ({ demos: [{ id: 'demo-1', slug: 'lucky-ticket' }] }) };
+    const settle = () => dom.act(() => new Promise((r) => setTimeout(r, 50)));
+    const depth = () => dom.window.history.state?.sheetDepth ?? 0;
+    const back = async () => { await dom.act(() => { dom.window.history.back(); }); await settle(); };
+    const start = async () => { await tap(dom, 'home-demo-play'); await settle(); assert.equal(depth(), 1); assert.ok(q(dom, 'home-demo-play').disabled); };
+    try {
+      await dom.mount(React.createElement(HomeDemo));
+      for (const late of ['answer', 'failure']) {
+        await start();
+        await back();
+        assert.equal(q(dom, 'home-demo-play').disabled, false, 'Play can be tapped again');
+        assert.ok(dom.document.activeElement === q(dom, 'home-demo-play'), 'focus is on the Play button');
+        if (late === 'answer') answers.pop().resolve(ok);
+        else answers.pop().reject(new Error('offline'));
+        await settle();
+        assert.equal(q(dom, 'demo-layer'), null, `late ${late}: no player`);
+        assert.equal(q(dom, 'home-demo-error'), null, `late ${late}: no error`);
+        assert.equal(depth(), 0);
+      }
+      // A load that fails by itself shows the error and leaves no spare Back.
+      await start();
+      answers.pop().reject(new Error('offline'));
+      await settle();
+      assert.ok(q(dom, 'home-demo-error'));
+      assert.equal(depth(), 0);
+      // The entry made at the tap is the one the open player uses.
+      await start();
+      answers.pop().resolve(ok);
+      for (let i = 0; i < 40 && !q(dom, 'demo-layer'); i++) await settle();
+      assert.ok(q(dom, 'demo-layer'));
+      assert.equal(depth(), 1);
+      await back();
+      assert.equal(q(dom, 'demo-layer'), null);
+      assert.equal(depth(), 0);
+    } finally { globalThis.fetch = prev; await dom.unmountAll(); }
+  });
+});
+
+test('"Open the full song" with the demo opening or open leaves it so: no new history entry, and Back still closes it', async () => {
+  await withDom(async (dom) => {
+    const prev = globalThis.fetch;
+    let answer;
+    globalThis.fetch = () => new Promise((resolve) => { answer = resolve; });
+    const settle = () => dom.act(() => new Promise((r) => setTimeout(r, 50)));
+    const link = () => dom.act(() => { dom.find('[data-testid="home-switch-line"] a').click(); });
+    try {
+      await dom.mount(React.createElement(React.Fragment, null, React.createElement(HomeSwitch), React.createElement(HomeDemo)));
+      await tap(dom, 'home-demo-play');
+      await settle();
+      const entries = dom.window.history.length;
+      await link();
+      await settle();
+      assert.ok(q(dom, 'home-demo-play').disabled, 'still opening');
+      answer({ ok: true, status: 200, json: async () => ({ demos: [{ id: 'demo-1', slug: 'lucky-ticket' }] }) });
+      for (let i = 0; i < 40 && !q(dom, 'demo-layer'); i++) await settle();
+      await link();
+      await settle();
+      assert.ok(q(dom, 'demo-layer'), 'still open');
+      assert.equal(dom.window.location.hash, '#demo');
+      assert.equal(dom.window.history.length, entries);
+      assert.equal(dom.window.history.state?.sheetDepth, 1);
+      await dom.act(() => { dom.window.history.back(); });
+      await settle();
+      assert.equal(q(dom, 'demo-layer'), null);
+      // With no demo open it puts the visitor on "Play the demo", as "Try the demo" does.
+      dom.document.activeElement.blur();
+      await link();
+      assert.ok(dom.document.activeElement === q(dom, 'home-demo-play'));
+    } finally { globalThis.fetch = prev; await dom.unmountAll(); }
   });
 });

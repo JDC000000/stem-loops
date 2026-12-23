@@ -175,6 +175,10 @@ for (const vp of SIZES) {
     const { ctx, page, errors, show } = await open(browser, built, vp);
     try {
       const a = await check(page, `${tag}-loading`, { transport: false });
+      // The sentence stands close under the title, and the box it scrolls in does not cut its top.
+      const near = await page.$eval('#start-title + div > p', (p) => { const at = (e) => e.getBoundingClientRect(); return [at(p).top - at(p.parentElement.previousElementSibling).bottom, at(p).top - at(p.parentElement).top]; });
+      assert.ok(Math.abs(near[0] - 2) < 0.1, `the sentence is ${near[0]}px under the title, not 2px`);
+      assert.ok(near[1] >= -0.1, 'the top of the sentence is cut');
       const bar = await page.$eval('[data-testid="start-progress"]', (e) => e.getBoundingClientRect().width);
       assert.ok(bar > 10, 'the load is not shown on the card that covers its notice');
       await show({ kind: 'ready' }, ready());

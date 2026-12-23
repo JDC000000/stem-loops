@@ -1896,7 +1896,9 @@ test('S1: the screen scrolls only when its content cannot fit (CSS contract; mea
   assert.doesNotMatch(root, /overflow:\s*hidden/, 'a hidden overflow strands Play/±5/Loop/Mix off-screen at 400% zoom');
   assert.match(css, /\.body\s*\{[^}]*flex:\s*1 0 auto;/, 'the body never shrinks below its content');
   const stage = css.match(/\.stage\s*\{([^}]*)\}/)[1];
-  assert.match(stage, /flex:\s*1 1 0;/, 'the stage takes the remainder');
+  assert.match(stage, /flex-basis:\s*0;/, 'the stage takes the remainder');
+  // Next's CSS step drops the 0 from `flex: 1 1 0`; the stage then grows with its content and Play leaves the screen.
+  assert.doesNotMatch(css.replace(/\/\*[\s\S]*?\*\//g, ''), /flex:\s*1 1 0/, 'write flex-basis: 0 on its own line here');
   assert.doesNotMatch(stage, /overflow:\s*hidden/, 'the stage must keep its content minimum (notice + chord floor), R2');
   const chords = css.match(/\.chords\s*\{([^}]*)\}/)[1];
   assert.match(chords, /min-height:\s*200px;/, 'the chord area floor (stageChromePx(28) + one 62px line), then the screen scrolls');

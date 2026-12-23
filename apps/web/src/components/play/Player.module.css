@@ -320,7 +320,7 @@
    Play, the one primary action; the card's action is a light filled button. */
 .signUp {
   position: absolute;
-  z-index: 15;
+  z-index: 9; /* under every sheet (Sheet.module.css: 10) */
   top: calc(72px + env(safe-area-inset-top, 0px));
   left: 12px;
   right: 12px;

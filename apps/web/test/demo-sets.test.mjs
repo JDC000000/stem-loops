@@ -190,5 +190,6 @@ test('the cards\' style: each genre has its own hue, on its name, the top line a
   const tokens = readFileSync(new URL('../src/styles/design-tokens.css', import.meta.url), 'utf8');
   for (const h of hues) assert.match(tokens, new RegExp(`^\\s*${h.slice(4, -1)}:`, 'm'), `${h} is a token`);
   assert.match(css, /\.genre \{[^}]*color: var\(--genre\);/);
+  assert.match(css, /\.artist \{[^}]*color: #a8a8a8;/);
   assert.match(css, /\.card\[data-waiting\] \{ opacity: 0\.6; \}/);
 });

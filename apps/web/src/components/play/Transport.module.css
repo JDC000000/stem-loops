@@ -329,3 +329,12 @@
 :global([data-large-text]) .buttons { height: auto; min-height: 84px; gap: 8px; padding-top: 6px; padding-bottom: 6px; }
 :global([data-large-text]) .mix { flex-shrink: 1; height: auto; min-height: 48px; padding: 4px 14px; }
 :global([data-large-text]) .mixState { white-space: normal; overflow-wrap: anywhere; }
+
+/* UI audit 12-23 (29C): on a computer, one transport row at the top of the chords column:
+   the buttons first, then the timeline. The times read in Inter, not mono. */
+@media (min-width: 1024px) and (min-height: 500px) {
+  .root { flex-direction: row; align-items: center; gap: 24px; }
+  .buttons { order: -1; height: 72px; flex: 0 0 auto; gap: 16px; padding: 0; }
+  .seek { flex: 1 1 auto; min-width: 0; padding-left: 12px; }
+  .times { font-family: inherit; font-weight: 500; color: #a1a1aa; }
+}

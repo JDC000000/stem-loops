@@ -553,7 +553,12 @@ test('#951 CSS: .noticeMore is hidden (sr-only clip, never display/visibility) O
   assert.doesNotMatch(p.inner, /^\s*\.stage \{/m, 'no unconditional .stage rule in the #951 block');
   const t = block(read('src/components/play/Transport.module.css'));
   assert.match(t.inner, /^\s*:global\(\[data-testid='player'\]:has\(\[data-testid='player-notice'\]\)\) \.buttons \{ height: 72px; \}\s*$/);
-  assert.doesNotMatch(t.outside, /\.buttons \{[^}]*height: 72px/, 'the 72px row is only in the #951 block');
+  // 29C UI audit: the computer's one-row transport (buttons, then the timeline) is 72px tall too;
+  // that is its own computer-only rule, not the #951 notice row.
+  const audit = t.outside.indexOf('/* UI audit 12-23 (29C)');
+  assert.ok(audit >= 0, 'the 29C UI audit block is in Transport.module.css');
+  assert.doesNotMatch(t.outside.slice(0, audit), /\.buttons \{[^}]*height: 72px/, 'the 72px row is only in the #951 block');
+  assert.match(t.outside.slice(audit), /^@media \(min-width: 1024px\) and \(min-height: 500px\) \{\n {2}\.root \{ flex-direction: row;[^}]*\}\n {2}\.buttons \{[^}]*height: 72px/m, 'the 29C 72px row is computer-only');
 });
 
 test('#961 CSS: on landscape phones .noticeMore is hidden (sr-only clip) and nothing else changes there; under 352px tall the pills row steps aside ONLY while a notice shows', () => {

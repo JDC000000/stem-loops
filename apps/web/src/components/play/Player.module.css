@@ -986,3 +986,38 @@
 @media (min-width: 1024px) and (min-height: 500px) {
   .root[data-large-text] .main { position: sticky; top: 0; align-self: flex-start; min-height: calc(100svh - 200px); }
 }
+
+/* UI audit 12-23 (29C): Play leads. On a computer the transport moves above the chord stage,
+   under the title bar, with a hairline under it. The sign-up bar is in the flow under the
+   header (never over the chord or a control): outlined, no fill, its action beside the close. */
+.signUp { position: relative; background: transparent; border: 1px solid rgba(255, 255, 255, 0.1); box-shadow: none; }
+.signUpTitle { font-size: 15px; }
+.signUpBody { font-size: 13px; }
+.signUpAction { background: transparent; color: var(--text-primary); border: 1.5px solid var(--border-control); border-radius: 9999px; }
+@media (min-width: 1024px) and (min-height: 500px) {
+  .main > [data-testid='transport'] { order: -2; position: static; border-bottom: 1px solid var(--border-default); padding-top: 12px; padding-bottom: 12px; }
+  .signUp {
+    position: static;
+    flex: 0 0 auto;
+    flex-wrap: nowrap;
+    justify-content: flex-start;
+    gap: 16px;
+    width: auto;
+    max-width: none;
+    margin: 16px 16px;
+    padding: 12px 12px 12px 24px;
+    border-radius: 12px;
+  }
+  .signUpText { display: flex; align-items: baseline; gap: 16px; flex: 0 1 auto; min-width: 0; }
+  .signUpTitle { font-size: 14px; }
+  .signUpBody { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #a1a1aa; }
+  .signUpAction { margin-left: auto; padding: 0 16px; font-size: 14px; }
+  .signUpClose { position: static; flex: 0 0 auto; margin-left: 4px; }
+}
+/* Phone: one slim line in the flow under the header (no body text); it pushes the stage down a little. */
+@media (max-width: 1023px) {
+  .signUp { position: static; flex: 0 0 auto; flex-wrap: nowrap; gap: 8px; max-width: none; margin: 12px 12px 16px; padding: 10px 6px 10px 12px; border-radius: 12px; }
+  .signUpBody { display: none; }
+  .signUpTitle { font-size: 14px; text-wrap: balance; }
+  .signUpClose { position: static; flex: 0 0 auto; }
+}

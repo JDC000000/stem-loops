@@ -131,3 +131,11 @@
 :global([data-large-text]) .tabs { flex-wrap: wrap; }
 :global([data-large-text]) .tab { padding: 0 12px; }
 :global([data-large-text]) .foot { flex-wrap: wrap; }
+
+/* UI audit 12-23 (29C): the transport sits at the top of the chords column, so the chord shape
+   opens under it (never over Play or the timeline). */
+@media (min-width: 1200px) and (min-height: 720px) {
+  .layer { padding-top: 172px; }
+  .layer > [role='dialog'] { max-height: calc(100% - 188px); }
+  :global([data-testid='player']:has([data-testid='set-next-row'])) .layer { padding-top: 225px; }
+}

@@ -642,7 +642,7 @@ function LoopIcon() {
 }
 function ReplayIcon() {
   return (
-    <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false">
+    <svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true" focusable="false">
       <path d="M12 5V2L7 6l5 4V7a6 6 0 1 1-6 6H4a8 8 0 1 0 8-8z" fill="currentColor" />
     </svg>
   );

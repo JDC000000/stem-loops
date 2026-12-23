@@ -1,0 +1,201 @@
+// REAL-BROWSER GATE: the player with text drawn at 200 % (issue #1039), in real Chromium, with the
+// real PlayerView and the real CSS. A phone's text-size setting enlarges the letters only: the px
+// boxes and media queries stay, so words were cut in their pills and ran over each other.
+//
+// WHAT IT CHECKS at 390x844, 360x800 and 1024x768, with the player itself, the menu, the chord
+// shape sheet and (phones) the Mix sheet open:
+//   * no word is cut by its box (a scroll area may hold more than it shows);
+//   * no two words lie over each other;
+//   * every control can be scrolled to and tapped; Play is on the first screen;
+//   * nothing sticks out sideways.
+// At 100 % the large-text layout is off. It FAILS (does not skip) when Chromium is missing.
+// LARGE_SHOTS=<dir> also saves a screenshot of each state.
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { readFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const require = createRequire(import.meta.url);
+const { chromium } = require('playwright');
+const esbuild = require('esbuild');
+
+const WEB = resolve(process.env.CHORD_GATE_SRC ?? join(dirname(fileURLToPath(import.meta.url)), '../../../apps/web'));
+const SHOTS = process.env.LARGE_SHOTS;
+const CHORDS = JSON.parse(readFileSync(join(WEB, 'test/fixtures/play-chords-3m33s.json'), 'utf8'));
+const STEMS = ['drums', 'bass', 'guitar', 'keys', 'vocals', 'other'];
+const SECTIONS = Array.from({ length: 6 }, (_, i) => ({ startSec: i * 35, endSec: (i + 1) * 35, label: 'x' }));
+const SNAP = {
+  status: 'playing', positionSec: 41, durationSec: 210, loop: null, error: null, degraded: null,
+  stems: STEMS.map((name) => ({ name, availability: 'ready', gain: 1, muted: name === 'vocals', soloed: false, effectivelySilent: false })),
+};
+const LIST = { id: 'demo', name: 'Friday gig', is_demo: true, items: ['large-gate', 'next'].map((job_id, position) => ({ item_id: `i${position}`, position, source: 'demo', title: `Song ${position}`, state: 'ready', job_id })) };
+
+let browser;
+let built;
+before(async () => {
+  const res = await esbuild.build({
+    stdin: {
+      contents: `
+        import React from 'react';
+        import { createRoot } from 'react-dom/client';
+        import { PlayerView } from './src/components/play/Player.tsx';
+        import './src/app/globals.css';
+        const noop = () => {};
+        createRoot(document.getElementById('root')).render(React.createElement(PlayerView, {
+          jobId: 'large-gate', phase: { kind: 'ready' }, snapshot: window.__snap, sections: window.__sections, lightAudio: true,
+          bpm: 120, musicalKey: 'A minor', title: 'Everybody Sings Along', artist: 'The Royal Sundowners',
+          onPlay: noop, onPause: noop, onSeek: noop, onGain: noop, onMute: noop, onSolo: noop, onLoop: noop, onSpeed: noop,
+        }));`,
+      resolveDir: WEB, loader: 'js', sourcefile: 'large-text-entry.js',
+    },
+    bundle: true, write: false, outdir: 'out', format: 'iife', jsx: 'automatic', logLevel: 'silent',
+    tsconfig: join(WEB, 'tsconfig.json'),
+    define: { 'process.env.NODE_ENV': '"production"' },
+    loader: { '.woff2': 'dataurl', '.woff': 'dataurl', '.svg': 'dataurl', '.png': 'dataurl', '.onnx': 'empty', '.wasm': 'empty' },
+    plugins: [{
+      name: 'stub-sentry',
+      setup(b) {
+        b.onResolve({ filter: /^@sentry\/nextjs$/ }, () => ({ path: 'sentry-stub', namespace: 'gate-stub' }));
+        b.onLoad({ filter: /.*/, namespace: 'gate-stub' }, () => ({ contents: 'export function captureMessage() {}', loader: 'js' }));
+      },
+    }],
+  });
+  built = { js: res.outputFiles.find((f) => f.path.endsWith('.js')).text, css: res.outputFiles.find((f) => f.path.endsWith('.css')).text };
+  browser = await chromium.launch();
+});
+after(() => browser?.close());
+
+const settle = (page) => page.evaluate(() => new Promise((r) => { let n = 6; const f = () => (n-- ? requestAnimationFrame(f) : r()); f(); }));
+
+async function open([width, height], percent) {
+  const ctx = await browser.newContext({ viewport: { width, height }, isMobile: true, hasTouch: true });
+  const page = await ctx.newPage();
+  page.setDefaultTimeout(8000);
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(String(e)));
+  const json = (body) => ({ contentType: 'application/json', body: JSON.stringify(body) });
+  await page.route('http://gate.test/**', async (route) => {
+    const { pathname } = new URL(route.request().url());
+    if (pathname === '/')
+      return route.fulfill({
+        contentType: 'text/html',
+        body:
+          '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/out.css">' +
+          `<style>html{-webkit-text-size-adjust:${percent}% !important;text-size-adjust:${percent}% !important}</style></head><body style="margin:0"><div id="root"></div>` +
+          `<script>window.__snap=${JSON.stringify(SNAP)};window.__sections=${JSON.stringify(SECTIONS)};</script><script src="/out.js"></script></body></html>`,
+      });
+    if (pathname === '/out.js') return route.fulfill({ contentType: 'text/javascript', body: built.js });
+    if (pathname === '/out.css') return route.fulfill({ contentType: 'text/css', body: built.css });
+    if (pathname.endsWith('/play-chords')) return route.fulfill(json({ signed_url: '/signed.json', expires_in_sec: 60 }));
+    if (pathname === '/signed.json') return route.fulfill(json(CHORDS));
+    if (pathname === '/api/set-lists/demo') return route.fulfill(json({ list: LIST }));
+    return route.fulfill({ status: 404, body: 'not found' });
+  });
+  await page.goto('http://gate.test/?set=demo');
+  await page.waitForSelector('[data-testid="now-shape"]');
+  await page.waitForSelector('[data-testid="set-next"]');
+  await settle(page);
+  return { ctx, page, errors };
+}
+
+/** Everything wrong with the words and controls inside `scope` now. */
+const faults = (scope) => {
+  const root = document.querySelector(scope);
+  const out = [];
+  const texts = [];
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    const word = n.data.trim();
+    const el = n.parentElement;
+    if (!word || !el.checkVisibility({ visibilityProperty: true })) continue;
+    const range = document.createRange();
+    range.selectNodeContents(n);
+    const r = range.getBoundingClientRect();
+    if (r.width < 2) continue;
+    // The letters, not the line box: about a fifth of the box above and below is empty.
+    const slack = r.height * 0.2;
+    let hidden = false;
+    for (let a = el; a && a !== document.body; a = a.parentElement) {
+      const cs = getComputedStyle(a);
+      if (cs.clip !== 'auto') { hidden = true; break; } // for screen readers only
+      if (cs.overflowX === 'visible' && cs.overflowY === 'visible') continue;
+      const b = a.getBoundingClientRect();
+      if (r.left < b.left - 1 || r.right > b.right + 1) out.push(`cut sideways: "${word}"`);
+      if (cs.overflowY === 'hidden' && (r.top + slack < b.top - 1 || r.bottom - slack > b.bottom + 1)) out.push(`cut: "${word}"`);
+      if (cs.overflowY !== 'hidden') {
+        if (r.bottom - slack > b.bottom || r.top + slack < b.top) hidden = true; // scrolled out of view, not cut
+        if (a !== document.querySelector('[data-testid="player"]')) continue;
+      }
+    }
+    if (!hidden && !el.closest('[data-testid="transport"]')) texts.push({ word, el, l: r.left, r: r.right, t: r.top + slack, b: r.bottom - slack });
+  }
+  for (let i = 0; i < texts.length; i += 1)
+    for (let j = i + 1; j < texts.length; j += 1) {
+      const a = texts[i];
+      const b = texts[j];
+      if (a.l < b.r - 1 && b.l < a.r - 1 && a.t < b.b - 1 && b.t < a.b - 1) out.push(`"${a.word}" lies over "${b.word}"`);
+    }
+  for (const c of root.querySelectorAll('button, a, input')) {
+    if (c.disabled || !c.checkVisibility() || c.closest('[inert]')) continue;
+    c.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
+    const r = c.getBoundingClientRect();
+    const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    const name = c.getAttribute('data-testid') || c.getAttribute('aria-label') || c.textContent.trim();
+    if (!hit || !(c === hit || c.contains(hit))) out.push(`cannot be tapped: ${name}`);
+    if (r.left < -0.5 || r.right > innerWidth + 0.5) out.push(`off the side: ${name}`);
+  }
+  document.querySelector('[data-testid="player"]').scrollTop = 0;
+  return [...new Set(out)];
+};
+
+for (const vp of [[390, 844], [360, 800], [1024, 768]]) {
+  const tag = vp.join('x');
+  const phone = vp[0] < 1024;
+  test(`${tag}, text at 200 %: no word cut or covered, every control in reach`, async () => {
+    const { ctx, page, errors } = await open(vp, 200);
+    const all = [];
+    const look = async (name, scope) => {
+      await settle(page);
+      if (SHOTS) await page.screenshot({ path: `${SHOTS}/large-${tag}-${name}.png` });
+      for (const f of await page.evaluate(faults, scope)) all.push(`${name}: ${f}`);
+      await settle(page);
+    };
+    try {
+      const play = await page.$eval('[data-testid="transport-play"]', (e) => { const r = e.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; });
+      if (!play) all.push('Play is not on the first screen');
+      await look('player', '[data-testid="player"]');
+      if (SHOTS) {
+        await page.$eval('[data-testid="player"]', (e) => { e.scrollTop = 9999; });
+        await page.screenshot({ path: `${SHOTS}/large-${tag}-end.png` });
+        await page.$eval('[data-testid="player"]', (e) => { e.scrollTop = 0; });
+      }
+      await page.tap('[data-testid="player-more"]');
+      await look('menu', '#player-menu');
+      await page.keyboard.press('Escape');
+      await page.tap('[data-testid="now-shape"]');
+      await look('shape', '[data-testid="shape-sheet"]');
+      const next = await page.$eval('[data-testid="set-next"]', (e) => { const r = e.getBoundingClientRect(); return e.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)); });
+      if (!next) all.push('the shape sheet covers "Next song"');
+      await page.tap('[data-testid="shape-close"]');
+      if (phone) {
+        await page.tap('[data-testid="transport"] button[aria-label^="Mix"], [data-testid="transport"] button:has-text("Mix")');
+        await look('mix', '[data-testid="mix-sheet"]');
+      }
+      assert.deepEqual(all, []);
+      assert.deepEqual(errors, []);
+    } finally {
+      await ctx.close();
+    }
+  });
+}
+
+test('390x844, text at 100 %: the large-text layout is off', async () => {
+  const { ctx, page } = await open([390, 844], 100);
+  try {
+    assert.equal(await page.$('[data-large-text]'), null);
+  } finally {
+    await ctx.close();
+  }
+});

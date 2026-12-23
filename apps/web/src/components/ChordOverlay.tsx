@@ -262,6 +262,8 @@ export interface ChordOverlayProps extends Partial<ChordPlayheadProps> {
   onShape?: (chord: ShapeChord, from: HTMLElement, byPointer: boolean) => void;
   /** Stage view: show the "tap a chord" line, where it fits beside the position. */
   shapeHint?: boolean;
+  /** Stage view: how much larger than asked the browser draws text (lib/play/text-scale.ts). */
+  textScale?: number;
 }
 
 /** The chord names the Mix sheet header shows (P1.3 "mixing by ear"). */
@@ -314,6 +316,7 @@ export const ChordOverlay: FC<ChordOverlayProps> = ({
   playing = false,
   onShape,
   shapeHint = false,
+  textScale = 1,
 }) => {
   // The chord editor exists only when someone consumes its picks (see the
   // file header). Cells open it only while paused.
@@ -902,6 +905,7 @@ export const ChordOverlay: FC<ChordOverlayProps> = ({
             heightPx={heightPx}
             onShape={onShape}
             shapeHint={shapeHint}
+            textScale={textScale}
           />
         ) : (
           <p role="status" style={stageWaitStyle} data-testid="completed-job-message" data-state={completedJobChords.status}>
@@ -1631,6 +1635,7 @@ interface PhoneChordsProps {
   shapeHint?: boolean;
   /** The stage's height (stage view); 0 = unknown, nothing grows. */
   heightPx?: number;
+  textScale?: number;
   /** The job's beat grid: the countdown counts its beats in every mode, sequence included. */
   beatGrid?: BeatGrid | null;
 }
@@ -1691,9 +1696,10 @@ interface PhoneLineViewProps {
   onShape?: PhoneChordsProps['onShape'];
   /** Vertical growth into spare stage height (1 = the laid-out size). Widths and fonts are untouched. */
   scale?: number;
+  textScale?: number;
 }
 
-const PhoneLineView: FC<PhoneLineViewProps> = memo(function PhoneLineView({ model, runs, box, lineIndex, role, currentCell, activeIdx, positionSec, onOpen, onShape, scale = 1 }) {
+const PhoneLineView: FC<PhoneLineViewProps> = memo(function PhoneLineView({ model, runs, box, lineIndex, role, currentCell, activeIdx, positionSec, onOpen, onShape, scale = 1, textScale = 1 }) {
   const bars = model.mode === 'bars';
   const k = Number.isFinite(scale) && scale > 0 ? Math.max(MIN_LINE_SCALE, scale) : 1;
   return (
@@ -1739,7 +1745,7 @@ const PhoneLineView: FC<PhoneLineViewProps> = memo(function PhoneLineView({ mode
             }}
           >
             {bars ? (
-              <span style={barNumberStyle} aria-hidden="true" data-testid="phone-bar-number">
+              <span style={textScale > 1 ? { ...barNumberStyle, fontSize: 12 / textScale } : barNumberStyle} aria-hidden="true" data-testid="phone-bar-number">
                 {cell.numberInSection}
               </span>
             ) : null}
@@ -1784,7 +1790,7 @@ const PhoneLineView: FC<PhoneLineViewProps> = memo(function PhoneLineView({ mode
                     alignItems: 'center',
                     justifyContent: 'center',
                     textAlign: 'center',
-                    fontSize: grownFontPx(sb.text, sb.fontPx, sb.w, sb.wrap, k),
+                    fontSize: grownFontPx(sb.text, sb.fontPx, sb.w, sb.wrap, k) / textScale,
                     lineHeight: sb.wrap ? 1.05 : 1.2,
                     fontWeight: isCurSlot ? 700 : 500,
                     whiteSpace: sb.wrap ? 'normal' : 'nowrap',
@@ -1847,7 +1853,7 @@ function useReducedMotion(): boolean {
  * time bar is drawn as the same four discrete segments; nothing transitions.
  * Hidden from screen readers: the sr-only Now line says "Next in 3 beats".
  */
-const Countdown: FC<{ cd: CountdownState; reduceMotion: boolean }> = ({ cd, reduceMotion }) => {
+const Countdown: FC<{ cd: CountdownState; reduceMotion: boolean; textScale: number }> = ({ cd, reduceMotion, textScale }) => {
   const continuous = cd.kind === 'time' && !reduceMotion;
   const cdText = countdownText(cd);
   const pct = `${(cd.fraction * 100).toFixed(1)}%`;
@@ -1861,7 +1867,7 @@ const Countdown: FC<{ cd: CountdownState; reduceMotion: boolean }> = ({ cd, redu
       data-continuous={continuous ? 'true' : undefined}
       // Pulled 4px up to Now (it reads as Now's own time left) so the stage's
       // short landscape layouts keep the current bar on screen.
-      style={{ display: 'flex', alignItems: 'center', gap: 12, height: COUNTDOWN_ROW_PX, flex: 'none', marginTop: -4 }}
+      style={{ display: 'flex', alignItems: 'center', gap: 12, height: COUNTDOWN_ROW_PX * textScale, flex: 'none', marginTop: -4 }}
     >
       {continuous ? (
         <span style={{ ...countdownTrackStyle, flex: '1 1 auto' }} data-testid="phone-countdown-track">
@@ -1892,7 +1898,7 @@ const Countdown: FC<{ cd: CountdownState; reduceMotion: boolean }> = ({ cd, redu
   );
 };
 
-const PhoneChords: FC<PhoneChordsProps> = ({ runs, model, positionSec, activeIdx, widthPx, loop, onOpen, onNowNext, heightPx = 0, beatGrid = null, onShape, shapeHint = false }) => {
+const PhoneChords: FC<PhoneChordsProps> = ({ runs, model, positionSec, activeIdx, widthPx, loop, onOpen, onNowNext, heightPx = 0, beatGrid = null, onShape, shapeHint = false, textScale = 1 }) => {
   const reduceMotion = useReducedMotion();
   const shortPortrait = useShortPortrait();
   const bars = model.mode === 'bars';
@@ -1946,7 +1952,10 @@ const PhoneChords: FC<PhoneChordsProps> = ({ runs, model, positionSec, activeIdx
   const curH = curBox?.h ?? 0;
   const bothH = curH + (nextBox ? nextBox.h + LINE_GAP_PX : 0);
   const ladder = wide ? WIDE_NOW_SIZES : TALLER_NOW_SIZES;
-  const nextLabelH = Math.ceil(13 * 1.3);
+  const nextLabelH = Math.ceil(13 * 1.3 * textScale);
+  // Larger text (lib/play/text-scale.ts): the words around the chords grow, so their rows do. The
+  // chord names are already as large as the stage allows: they are drawn at the size chosen here.
+  const wordsH = Math.ceil((textScale - 1) * (20 + COUNTDOWN_ROW_PX));
   // THE LADDER (review of #333, rounds 1 and 2). Now >= 72px comes first,
   // then the NEXT bar line, then Next's own size:
   //   for Now >= 72, then (only if nothing fits) Now < 72:
@@ -1973,10 +1982,11 @@ const PhoneChords: FC<PhoneChordsProps> = ({ runs, model, positionSec, activeIdx
     ? [[WIDE_NEXT_PX, grownNextPx], [WIDE_NEXT_PX, WIDE_NEXT_PX]]
     : [[NEXT_PX, grownNextPx], [NEXT_PX, NEXT_PX], [SHORT_NEXT_PX, SHORT_NEXT_PX]];
   const sizedFor = (nowName: string, nextName: string) => configs.map(([basePx, belowPx]) => {
-    const w = nx ? Math.max(nameWidthPx(whenText, 13, 1.05), nameWidthPx(nextName, basePx, 1.12)) : 0;
+    const w = nx ? Math.max(nameWidthPx(whenText, 13 * textScale, 1.05), nameWidthPx(nextName, basePx, 1.12)) : 0;
     const colH = nextLabelH + Math.ceil(basePx * 1.1) + 6;
     const need = (f: NowFit, lines: number) =>
       stageChromePx(f.lines.length * f.px, !nx) +
+      wordsH +
       (!nx ? 0 : f.nextBelow ? Math.ceil(belowPx * 1.1) + 6 + NEXT_BELOW_GAP_PX : Math.max(0, colH - Math.ceil(f.lines.length * f.px * 1.05))) +
       lines;
     const cands = nowFitCandidates(nowName, widthPx - 4, w, ladder);
@@ -2115,12 +2125,12 @@ const PhoneChords: FC<PhoneChordsProps> = ({ runs, model, positionSec, activeIdx
       data-squeeze={sq ? sq.map((k) => k.toFixed(2)).join('/') : undefined}
       style={{ display: 'flex', flexDirection: 'column', gap: STAGE_GAP_PX, flex: '1 1 auto', minHeight: 0 }}
     >
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, minHeight: 20 }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, minHeight: 20 * textScale }}>
         <span style={positionStyle} data-testid="phone-position">
           {where}
         </span>
         {/* In the position row's empty half, so it takes no height; left out where it does not fit. */}
-        {shapeHint && onShape && where.length * 9 + SHAPE_HINT_PX <= widthPx ? (
+        {shapeHint && onShape && (where.length * 9 + SHAPE_HINT_PX) * textScale <= widthPx ? (
           <span style={shapeHintStyle} data-testid="shape-hint">
             {SHAPE_HINT}
           </span>
@@ -2140,7 +2150,7 @@ const PhoneChords: FC<PhoneChordsProps> = ({ runs, model, positionSec, activeIdx
             data-fit={fit.how}
             data-placeholder={nowRun ? undefined : 'true'}
             aria-hidden={nowRun ? true : undefined}
-            style={{ fontSize: fit.px, fontWeight: 700, lineHeight: 1.05, letterSpacing: '-0.02em', color: nowRun ? CHORD_NOW : NOW_PLACEHOLDER, whiteSpace: 'nowrap' }}
+            style={{ fontSize: fit.px / textScale, fontWeight: 700, lineHeight: 1.05, letterSpacing: '-0.02em', color: nowRun ? CHORD_NOW : NOW_PLACEHOLDER, whiteSpace: 'nowrap' }}
           >
             {fit.lines.map((l, i) => {
               const sp = fit.raised ? splitRaised(l) : null;
@@ -2184,7 +2194,7 @@ const PhoneChords: FC<PhoneChordsProps> = ({ runs, model, positionSec, activeIdx
             <span
               aria-hidden="true"
               style={{
-                fontSize: nextNowPx,
+                fontSize: nextNowPx / textScale,
                 lineHeight: 1.1,
                 fontWeight: cd.lastBeat ? 700 : 600,
                 color: cd.lastBeat ? 'var(--text-primary, #ffffff)' : 'var(--text-secondary, #e0e0e0)',
@@ -2202,7 +2212,7 @@ const PhoneChords: FC<PhoneChordsProps> = ({ runs, model, positionSec, activeIdx
           </span>
         ) : null}
       </div>
-      {nx ? <Countdown cd={cd} reduceMotion={reduceMotion} /> : null}
+      {nx ? <Countdown cd={cd} reduceMotion={reduceMotion} textScale={textScale} /> : null}
       {/* The beat-in-bar row only when there is no countdown: two 4-segment
           bars that can disagree read as one (review of #333, H-1). The bar
           number is still in the line above ("Verse · bar 3/16"). */}
@@ -2226,10 +2236,10 @@ const PhoneChords: FC<PhoneChordsProps> = ({ runs, model, positionSec, activeIdx
       ) : null}
       <div style={{ display: 'flex', flexDirection: 'column', gap: LINE_GAP_PX, marginTop: 'auto' }} data-testid="phone-bar-lines" data-shown={showCur ? 'true' : 'false'}>
         {curBox && showCur ? (
-          <PhoneLineView model={model} runs={runs} box={curBox} lineIndex={line} role="current" currentCell={cur} activeIdx={activeIdx} positionSec={positionSec} onOpen={onOpen} onShape={onShape} scale={sq ? sq[0] : lineScale} />
+          <PhoneLineView model={model} runs={runs} box={curBox} lineIndex={line} role="current" currentCell={cur} activeIdx={activeIdx} positionSec={positionSec} onOpen={onOpen} onShape={onShape} scale={sq ? sq[0] : lineScale} textScale={textScale} />
         ) : null}
         {nextBox && showNext ? (
-          <PhoneLineView model={model} runs={runs} box={nextBox} lineIndex={next} role="next" currentCell={-1} activeIdx={-1} positionSec={null} onOpen={onOpen} onShape={onShape} scale={sq ? sq[1] : lineScale} />
+          <PhoneLineView model={model} runs={runs} box={nextBox} lineIndex={next} role="next" currentCell={-1} activeIdx={-1} positionSec={null} onOpen={onOpen} onShape={onShape} scale={sq ? sq[1] : lineScale} textScale={textScale} />
         ) : null}
       </div>
     </div>

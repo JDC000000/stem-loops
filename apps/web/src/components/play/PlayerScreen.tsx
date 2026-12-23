@@ -16,7 +16,7 @@
  * remembered part (DB-13), the chord names for the Mix sheet header.
  */
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { ChordOverlay, type NowNext } from '@/components/ChordOverlay';
 import { type ChordMode, DEFAULT_CHORD_MODE, readChordMode, writeChordMode } from '@/lib/play/chord-mode';
 import {
@@ -79,6 +79,7 @@ import { FEEDBACK_URL } from '@/components/landing/legal';
 import setStyles from '@/components/setlists/SetLists.module.css';
 import { isSetId, setHref } from '@/lib/set-lists';
 import { practiceEvents } from '@/lib/practice-events';
+import { useTextScale } from '@/lib/play/text-scale';
 
 export const DEFAULT_BACK = Object.freeze({ href: '/history', label: 'Back to song library' });
 
@@ -363,6 +364,7 @@ export function PlayerScreen(props: ScreenProps) {
     focusedNotice.current = null;
   }, [phaseKind]);
   const playingNow = snapshot.status === 'playing';
+  const [textScale, textProbe] = useTextScale();
   // ── the signed-out sign-up card (29C) ──────────────────────────────────────
   // Seconds actually played (small forward steps while playing; a seek is not playing).
   const playedRef = useRef<{ last: number | null; sec: number }>({ last: null, sec: 0 });
@@ -924,7 +926,10 @@ export function PlayerScreen(props: ScreenProps) {
       data-phase={phase.kind}
       data-player-fullscreen=""
       data-layout={desktop ? 'desktop' : 'phone'}
+      data-large-text={textScale > 1 ? '' : undefined}
+      style={textScale > 1 ? ({ '--text-scale': textScale } as CSSProperties) : undefined}
     >
+      <span className={styles.textProbe} ref={textProbe} aria-hidden="true" />
       <header className={styles.head}>
         <a
           className={styles.back}
@@ -1237,6 +1242,7 @@ export function PlayerScreen(props: ScreenProps) {
                 playing={playing}
                 onShape={onShape}
                 shapeHint={!shapeHintSeen && !startShown}
+                textScale={textScale}
               />
             </div>
           </div>

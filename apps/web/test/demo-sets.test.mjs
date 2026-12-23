@@ -40,7 +40,7 @@ async function withFetch(handler, fn) {
 }
 
 test('catalog: four sets of three, every link already in the form jobs store, no song twice', () => {
-  assert.deepEqual(DEMO_SETS.map((s) => [s.slug, s.songs.length]), [['jazz', 3], ['rock', 3], ['funk', 3], ['pop', 3]]);
+  assert.deepEqual(DEMO_SETS.map((s) => [s.slug, s.songs.length]), [['jazz', 3], ['rock', 3], ['pop', 3], ['funk', 3]]);
   const songs = DEMO_SETS.flatMap((s) => s.songs);
   for (const s of songs) assert.equal(canonicalizeYoutubeUrl(demoSetSongUrl(s)), demoSetSongUrl(s), s.title);
   assert.equal(new Set(songs.map((s) => s.videoId)).size, 12);
@@ -81,7 +81,7 @@ test('signed in: each card is one button with its three songs in order; a tap op
       const status = dom.find('[data-testid="demo-sets-status"]');
       assert.deepEqual([status.getAttribute('role'), status.textContent], ['status', 'Opening the funk set…']);
       assert.equal(card(dom, 'pop').getAttribute('aria-disabled'), 'true');
-      assert.deepEqual(DEMO_SETS.map((x) => card(dom, x.slug).hasAttribute('data-waiting')), [true, true, false, true], 'the others step back');
+      assert.deepEqual(DEMO_SETS.map((x) => card(dom, x.slug).hasAttribute('data-waiting')), [true, true, true, false], 'the others step back');
       await dom.act(() => answer([201, { set: { id: 'abc', name: 'Funk set' }, added: true }]));
       await tick(dom);
       assert.deepEqual(went, ['/sets/abc']);
@@ -110,6 +110,7 @@ test('a refusal is said and the cards work again; an ended session goes to sign 
       await tap();
       assert.equal(errorText(dom), DEMO_SET_COPY.NOT_READY);
       assert.equal(dom.findAll('[data-waiting]').length, 0, 'no card stays stepped back after a refusal');
+      assert.deepEqual(dom.findAll('[data-failed]').map((c) => c.getAttribute('data-demo-set')), ['jazz'], 'its card is marked');
       assert.equal(card(dom, 'jazz').closest('li').querySelector('[role="alert"]')?.textContent, DEMO_SET_COPY.NOT_READY, 'said at the card that was tapped');
       assert.equal(dom.findAll('[role="alert"]').length, 1, 'and only there');
       await tap();
@@ -183,7 +184,11 @@ test('the cards\' style: each genre has its own hue, on its name, the top line a
   const hues = DEMO_SETS.map((s) => css.match(new RegExp(`\\.card\\[data-demo-set='${s.slug}'\\] \\{ --genre: (var\\(--[a-z-]+\\)); \\}`))?.[1]);
   assert.ok(hues.every(Boolean), `a hue for every set: ${hues}`);
   assert.equal(new Set(hues).size, DEMO_SETS.length, 'no two sets share one');
-  assert.match(css, /\.card\[data-demo-set\] \{ background: color-mix\(in srgb, var\(--genre\) 8%, var\(--bg-card\)\); box-shadow: inset 0 3px 0 var\(--genre\); \}/);
+  assert.match(css, /\.card\[data-demo-set\] \{ background: color-mix\(in oklch, var\(--genre\) 4%, var\(--bg-card\)\); box-shadow: inset 0 3px 0 var\(--genre\); \}/);
+  assert.match(css, /\.card\[data-demo-set\]:hover \{ background: color-mix\(in oklch, var\(--genre\) 8%, var\(--bg-card\)\); \}/);
+  assert.match(css, /\.card\[data-demo-set\]\[data-failed\] \{ border-color: var\(--status-failed\); \}/);
+  const tokens = readFileSync(new URL('../src/styles/design-tokens.css', import.meta.url), 'utf8');
+  for (const h of hues) assert.match(tokens, new RegExp(`^\\s*${h.slice(4, -1)}:`, 'm'), `${h} is a token`);
   assert.match(css, /\.genre \{[^}]*color: var\(--genre\);/);
   assert.match(css, /\.card\[data-waiting\] \{ opacity: 0\.6; \}/);
 });

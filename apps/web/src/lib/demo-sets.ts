@@ -43,16 +43,6 @@ export const DEMO_SETS: readonly DemoSet[] = [
     ],
   },
   {
-    slug: 'funk',
-    name: 'Funk set',
-    genre: 'funk',
-    songs: [
-      { title: 'Cissy Strut', artist: 'The Meters', videoId: 'Nd3yDoOyvbY' },
-      { title: 'I Got You (I Feel Good)', artist: 'James Brown', videoId: 'iSLwVaebsJg' },
-      { title: 'Dean Town', artist: 'Vulfpeck', videoId: 'le0BLAEO93g' },
-    ],
-  },
-  {
     slug: 'pop',
     name: 'Pop set',
     genre: 'pop',
@@ -60,6 +50,16 @@ export const DEMO_SETS: readonly DemoSet[] = [
       { title: 'Treasure', artist: 'Bruno Mars', videoId: 'cy6Arnjp-hQ' },
       { title: 'Come Down', artist: 'Anderson .Paak', videoId: '-OqrcUvrbRY' },
       { title: 'Dive', artist: 'Olivia Dean', videoId: '6Pev7OKZDhY' },
+    ],
+  },
+  {
+    slug: 'funk',
+    name: 'Funk set',
+    genre: 'funk',
+    songs: [
+      { title: 'Cissy Strut', artist: 'The Meters', videoId: 'Nd3yDoOyvbY' },
+      { title: 'I Got You (I Feel Good)', artist: 'James Brown', videoId: 'iSLwVaebsJg' },
+      { title: 'Dean Town', artist: 'Vulfpeck', videoId: 'le0BLAEO93g' },
     ],
   },
 ];

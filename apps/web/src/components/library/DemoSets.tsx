@@ -88,7 +88,7 @@ export function DemoSets({ signedIn, afterStarters = false, go = navigate }: Dem
           return (
             <li key={set.slug}>
               {signedIn ? (
-                <button type="button" {...shared} aria-disabled={opening !== null || undefined} data-waiting={(opening !== null && opening !== set.slug) || undefined} onClick={() => void open(set)}>
+                <button type="button" {...shared} aria-disabled={opening !== null || undefined} data-waiting={(opening !== null && opening !== set.slug) || undefined} data-failed={error?.slug === set.slug || undefined} onClick={() => void open(set)}>
                   {body}
                 </button>
               ) : (

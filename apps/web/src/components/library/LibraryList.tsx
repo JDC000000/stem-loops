@@ -9,6 +9,7 @@
 // Brand (brief §1): no lime here (the page has no primary fill: Re-make appears once per row,
 // so it is a secondary control); no amber (amber belongs to the play screen); selected =
 // #222 + a 2 px #fff edge; pills 22 px; every control >= 44 px.
+import { kit } from '@/components/ui/PageKit';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Sheet } from '@/components/play/Sheet';
 import { StarterSongs } from '@/components/library/StarterSongs';
@@ -112,10 +113,19 @@ const textBtn: React.CSSProperties = {
   WebkitTapHighlightColor: 'transparent',
 };
 const metaLine: React.CSSProperties = {
-  display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8, color: 'var(--text-muted)', fontSize: 13,
+  display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8, minHeight: 18, lineHeight: '18px', color: 'var(--text-muted)', fontSize: 13,
 };
 
-export function LibraryList({ songs, deps = browserLibraryDeps }: { songs: ListedSong[]; deps?: LibraryListDeps }) {
+export function LibraryList({
+  songs,
+  deps = browserLibraryDeps,
+  newSongInHeader = true,
+}: {
+  songs: ListedSong[];
+  deps?: LibraryListDeps;
+  /** False when the page header shows no "+ New song" (signed out, failed read): the empty panel then links to it. */
+  newSongInHeader?: boolean;
+}) {
   const [query, setQuery] = useState('');
   const [sort, setSort] = useState<SortMode>('recent');
   const [opened, setOpened] = useState<Record<string, number>>({});
@@ -197,7 +207,7 @@ export function LibraryList({ songs, deps = browserLibraryDeps }: { songs: Liste
 
   return (
     <>
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 8, margin: '12px 0' }} data-testid="library-tools">
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, margin: '24px 0 16px' }} data-testid="library-tools">
         {/* Design audit 2026-11-30, #11: no visible label; the placeholder says it, and
             aria-label keeps the box's accessible name for screen readers. */}
         <input
@@ -209,31 +219,19 @@ export function LibraryList({ songs, deps = browserLibraryDeps }: { songs: Liste
           aria-label="Search your songs"
           autoComplete="off"
           data-testid="library-search"
-          style={{
-            width: '100%', minHeight: 48, padding: '0 12px', borderRadius: 'var(--radius-md)', fontSize: 16,
-            border: '1.5px solid var(--border-control)', background: 'var(--bg-elevated)', color: 'var(--text-primary)', boxSizing: 'border-box',
-          }}
+          className={kit.search}
         />
-        <div role="group" aria-label="Sort songs" style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }} data-testid="library-sort">
-          {SORTS.map((m) => (
-            <button
-              key={m}
-              type="button"
-              aria-pressed={sort === m}
-              data-sort={m}
-              onClick={() => setSort(m)}
-              style={{
-                ...secondary,
-                fontWeight: sort === m ? 700 : 500,
-                background: sort === m ? '#222' : 'transparent',
-                border: sort === m ? '2px solid #fff' : '1.5px solid var(--border-control)',
-                color: sort === m ? 'var(--text-primary)' : 'var(--text-secondary)',
-              }}
-            >
-              {SORT_LABELS[m]}
-            </button>
-          ))}
-        </div>
+        {/* UI audit round 5: the sort is a quiet menu, so it can't be mistaken for the Songs | Set lists switch. */}
+        <label className={kit.sortWrap} data-testid="library-sort">
+          <span className={kit.srOnly}>Sort songs</span>
+          <select className={kit.sort} value={sort} onChange={(e) => setSort(e.target.value as typeof sort)}>
+            {SORTS.map((m) => (
+              <option key={m} value={m} data-sort={m}>
+                {SORT_LABELS[m]}
+              </option>
+            ))}
+          </select>
+        </label>
       </div>
 
       <p
@@ -248,14 +246,14 @@ export function LibraryList({ songs, deps = browserLibraryDeps }: { songs: Liste
 
       {shown.length === 0 && libraryEmpty ? (
         <div data-testid="library-empty">
-          <StarterSongs lead="No songs left in your library." />
+          <StarterSongs lead="No songs left in your library." newSongInHeader={newSongInHeader} />
         </div>
       ) : shown.length === 0 ? (
         <p style={{ color: 'var(--text-muted)' }} role="status" data-testid="library-no-match">
           No songs match “{query.trim()}”.
         </p>
       ) : (
-        <ul style={{ listStyle: 'none', padding: 0, display: 'flex', flexDirection: 'column', gap: 8 }}>
+        <ul className="jp-list">
           {shown.map((s) =>
             s.state === 'expired' ? (
               <ExpiredRow
@@ -323,8 +321,7 @@ function LiveRow({ s }: { s: ListedSong }) {
         data-source={s.source}
         data-state={s.state}
         style={{
-          display: 'flex', minHeight: 48, alignItems: 'center', padding: '8px 14px',
-          borderRadius: 'var(--radius-md)', textDecoration: 'none',
+          display: 'flex', alignItems: 'center', textDecoration: 'none',
           fontFamily: s.source === 'browser' ? 'var(--font-mono, monospace)' : undefined,
           fontSize: 13, gap: 12,
         }}
@@ -373,7 +370,7 @@ function ExpiredRow({
         className="jp-row"
         data-source="entry"
         data-state="expired"
-        style={{ display: 'flex', flexDirection: 'column', gap: 10, padding: '10px 14px', borderRadius: 'var(--radius-md)' }}
+        style={{ display: 'flex', flexDirection: 'column', gap: 10, padding: '10px 14px' }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
           {s.thumbUrl ? <SongThumb url={s.thumbUrl} failed={false} dim /> : null}

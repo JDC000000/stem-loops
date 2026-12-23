@@ -647,6 +647,47 @@ test('Play on the lock screen or headphones: the first one mutes the remembered 
   });
 });
 
+test('Play on the lock screen or headphones during a count starts nothing: one start, when the count ends', async () => {
+  for (const [what, opts, start] of [['the count-in switch', { countIn: true }, 'start-whole'], ['the start card', {}, 'start-part-guitar']]) {
+    await scene(opts, async (t) => {
+      await t.finish();
+      await t.tap(start);
+      assert.equal(t.beat(), '4', what);
+      t.rig.calls.length = 0;
+      await t.dom.advance(500);
+      await lockPlay(t);
+      await lockPlay(t);
+      assert.equal(t.status(), 'ready', `${what}: the music still waits for the count`);
+      assert.notEqual(t.beat(), null, `${what}: the count goes on`);
+      await t.dom.advance(600);
+      assert.equal(t.beat(), null);
+      assert.equal(t.status(), 'playing', what);
+      assert.deepEqual(t.rig.calls.filter((c) => c === 'engine.play'), ['engine.play'], `${what}: one start`);
+    });
+  }
+});
+
+test('Pause on the lock screen or headphones during a count cancels it, and the next Play works at once', async () => {
+  for (const [what, opts, start] of [['the count-in switch', { countIn: true }, 'start-whole'], ['the start card', {}, 'start-part-guitar']]) {
+    await scene(opts, async (t) => {
+      await t.finish();
+      await t.tap(start);
+      assert.equal(t.beat(), '4', what);
+      t.rig.calls.length = 0;
+      await t.dom.act(() => t.rig.media.onPause());
+      assert.equal(t.beat(), null, `${what}: the count is gone`);
+      assert.ok(t.rig.calls.includes('element.pause'), `${what}: un-primed`);
+      await t.dom.advance(1200);
+      assert.ok(!t.rig.calls.includes('engine.play'), `${what}: nothing starts later`);
+      assert.equal(t.status(), 'ready');
+      await lockPlay(t);
+      assert.equal(t.status(), 'playing', what);
+      await t.dom.act(() => t.rig.media.onPause());
+      assert.equal(t.status(), 'ready', `${what}: pause while playing is as before`);
+    });
+  }
+});
+
 test('a tap or hold on a part during the count after "Tap to resume sound" mutes nothing; the next Play says so and mutes', async () => {
   for (const what of ['a tap on a part', 'a long press on a part', 'Shift+Enter on a part'])
     await scene({ part: 'guitar', loops: TWO_PARTS, countIn: true }, async (t) => {

@@ -228,6 +228,16 @@ test('after the audio expires the bandmate still reads the same chart, for a lin
   assert.equal((await chords(x.b, x.id, x.items[0].toUpperCase())).available, true);
 });
 
+test('one answer holds both: the songs the owner added since, and the charts kept after expiry', { skip }, async () => {
+  const x = await joined();
+  await expire(x.jobs[0], x.items[0]);
+  as(x.a);
+  await m.songs.POST(req({ job_id: await job(x.a, { url: yt(), title: 'Later' }) }), ctx({ id: x.s.id }));
+  const list = await detail(x.b, x.id);
+  assert.deepEqual([list.new_from_owner?.count, list.new_from_owner?.titles], [1, ['Later']]);
+  assert.deepEqual(list.items.map((it) => [it.title, it.chart]), [['Link', true], ['Upload', true]]);
+});
+
 test('nobody else gets it: a stranger, the owner, another set of the bandmate, or their own share link', { skip }, async () => {
   const x = await joined();
   await expire(x.jobs[0], x.items[0]);

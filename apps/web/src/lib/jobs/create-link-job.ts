@@ -229,7 +229,8 @@ export interface CreateAuthedLinkJobInput {
 }
 
 export interface DemoFree {
-  /** The refusal once this account has had this song made DEMO_FREE_LIMIT times lately. */
+  /** Refuse once this account has had this song made this many times in DEMO_FREE_DAYS. */
+  limit: number;
   limitMessage: string;
 }
 
@@ -990,7 +991,7 @@ async function insertUnmetered(
 //
 //   ALLOW_YOUTUBE_INPUT → url → [findExisting] → checkAdmission
 //   → db.tx { [beforeInsert] (link-dedupe lock; a live job → 200)
-//             → fewer than DEMO_FREE_LIMIT of this song in DEMO_FREE_DAYS, else 429
+//             → fewer than `limit` of this song in DEMO_FREE_DAYS, else 429
 //             → its usage_events row → INSERT → rollPeriodIfStale }
 //
 // No entitlement, trial, quota, bump or debit row, so a failure has nothing to give back and its
@@ -998,11 +999,10 @@ async function insertUnmetered(
 //
 // WHAT BOUNDS IT, since nothing is spent: while a song is live it is reused, so each of the few
 // demo links has at most one job at a time; once gone (removed, expired or failed) it can be made
-// again only DEMO_FREE_LIMIT times. The count is of usage_events rows, which are append-only and
+// again only `limit` times. The count is of usage_events rows, which are append-only and
 // outlive the job, read under the link-dedupe lock. The burst limit is not used or fed: opening
 // several sets would otherwise get the user's own next song refused as "too fast".
 
-export const DEMO_FREE_LIMIT = 3;
 export const DEMO_FREE_DAYS = 30;
 
 const DEMO_FREE_COUNT_SQL = `SELECT count(*)::int AS n FROM usage_events
@@ -1025,7 +1025,7 @@ async function runDemoFree(
   const userId = input.user.user_id;
   return insertUnmetered(input, deps, ctx, bars, async (client, jobId) => {
     const made = await client.query(DEMO_FREE_COUNT_SQL, [userId, ctx.canonicalUrl, DEMO_FREE_DAYS]);
-    if (Number((made.rows[0] as { n: number } | undefined)?.n ?? 0) >= DEMO_FREE_LIMIT) {
+    if (Number((made.rows[0] as { n: number } | undefined)?.n ?? 0) >= demo.limit) {
       throw new MirrorRefusal(json(429, { error_code: 'DEMO_SONG_LIMIT', message: demo.limitMessage }));
     }
     await client.query(DEMO_FREE_RECORD_SQL, [userId, ctx.canonicalUrl, jobId]);

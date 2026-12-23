@@ -458,23 +458,26 @@ test('with no monthly songs left, on Free, on a live trial and on Pro, a demo so
   }
 });
 
-test('repeated opens and plays: one job while it lives, three in 30 days once it is gone, then a refusal that still opens the set', { skip }, async () => {
+test('repeated opens and plays: one job while it lives; an open makes song 1 once in 30 days, Play along up to three in all', { skip }, async () => {
   await hosted(JAZZ);
   const u = await user();
   const { id } = (await open(u, 'jazz')).body.set;
   for (let i = 0; i < 4; i += 1) await open(u, 'jazz');
   await end(u, 'done');
   await open(u, 'jazz');
+  assert.equal((await play(u, id, 0)).status, 200);
   assert.equal((await made(u)).length, 1, 'live: reused');
-  await end(u);
-  await open(u, 'jazz');
   await pool.query('DELETE FROM jobs WHERE user_id = $1', [u.user_id]); // removed: the count remembers
-  assert.equal((await play(u, id, 0)).status, 201);
-  await end(u);
+  for (let i = 0; i < 4; i += 1) assert.equal((await open(u, 'jazz')).status, 200);
+  assert.deepEqual(await made(u), [], 'opening again makes nothing and uses nothing up');
+  for (const status of [201, 201]) {
+    assert.equal((await play(u, id, 0)).status, status);
+    await end(u);
+  }
   const r = await play(u, id, 0);
   assert.deepEqual([r.status, r.body], [429, { error_code: 'DEMO_SONG_LIMIT', message: DEMO_SONG_LIMIT_MSG }]);
   assert.equal((await open(u, 'jazz')).status, 200);
-  assert.equal((await made(u)).length, 1, 'no fourth');
+  assert.equal((await made(u)).length, 2, 'no fourth');
   assert.equal((await play(u, id, 1)).status, 201, 'another song has its own count');
   const other = await user();
   await open(other, 'jazz');
@@ -482,17 +485,44 @@ test('repeated opens and plays: one job while it lives, three in 30 days once it
   assert.deepEqual(await spent(u), NOTHING);
 });
 
-test('the count starts afresh after 30 days', { skip }, async () => {
+test('the count starts afresh after 30 days, for an open and for Play along', { skip }, async () => {
   await hosted(JAZZ);
+  const seed = (u, n, hours) => pool.query(`INSERT INTO usage_events (user_id, kind, detail, created_at)
+    SELECT $1, 'demo_song_made', jsonb_build_object('url', $2::text), now() - make_interval(hours => $3) FROM generate_series(1, $4::int)`, [u.user_id, demoSetSongUrl(JAZZ.songs[0]), hours, n]);
   const u = await user();
-  const seed = (days) => pool.query(`INSERT INTO usage_events (user_id, kind, detail, created_at)
-    SELECT $1, 'demo_song_made', jsonb_build_object('url', $2::text), now() - make_interval(days => $3) FROM generate_series(1, 3)`, [u.user_id, demoSetSongUrl(JAZZ.songs[0]), days]);
-  await seed(31);
+  await seed(u, 3, 30 * 24 + 1);
   const { id } = (await open(u, 'jazz')).body.set;
   assert.equal((await made(u)).length, 1);
   await end(u);
-  await seed(29);
+  await seed(u, 2, 30 * 24 - 1);
   assert.equal((await play(u, id, 0)).status, 429);
+  const late = await user();
+  await seed(late, 1, 30 * 24 - 1);
+  await open(late, 'jazz');
+  assert.deepEqual(await made(late), []);
+});
+
+test('a set that does not open starts no song', { skip }, async () => {
+  const u = await user();
+  assert.equal((await open(u, 'jazz')).status, 503);
+  await hosted(JAZZ);
+  await pool.query(`INSERT INTO set_lists (user_id, name) SELECT $1, 'L' || g FROM generate_series(1, 50) g`, [u.user_id]);
+  assert.equal((await open(u, 'jazz')).status, 409);
+  assert.deepEqual(await made(u), []);
+});
+
+test('a demo song in a bandmate’s copy of a shared demo set does not count either', { skip }, async () => {
+  await hosted(JAZZ);
+  const sharer = await user();
+  const { id } = (await open(sharer, 'jazz')).body.set;
+  as(sharer);
+  await m.share.POST(req({}), ctx({ id }));
+  const { token } = (await rows('SELECT token FROM set_list_shares WHERE set_list_id = $1 AND revoked_at IS NULL', [id]))[0];
+  const mate = await user();
+  as(mate);
+  const copy = (await m.join.POST(req({}), ctx({ token }))).body.set.id;
+  assert.equal((await play(mate, copy, 2)).status, 201);
+  assert.deepEqual([await made(mate), await spent(mate)], [[demoSetSongUrl(JAZZ.songs[2])], NOTHING]);
 });
 
 test('two at once make one song, counted once', { skip }, async () => {

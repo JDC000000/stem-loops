@@ -275,7 +275,7 @@ test('S5 a song being made whose chart reads: a tap shows the chords, and Play a
       const f = stubFetch({});
       globalThis.__charts = new Set();
       try {
-        await dom.mount(React.createElement(BandmateSet, { list, part: null, go: (h) => went.push(h), swap: () => assert.fail('the address opens the chords too') }));
+        const host = await dom.mount(React.createElement(BandmateSet, { list, part: null, go: (h) => went.push(h), swap: () => assert.fail('the address opens the chords too') }));
         if (!search) {
           assert.equal(q(dom, 'bandmate-chip').textContent, 'Ready in 2 min');
           await tap(dom, q(dom, 'bandmate-song').querySelector('button'));
@@ -289,6 +289,9 @@ test('S5 a song being made whose chart reads: a tap shows the chords, and Play a
         await tap(dom, q(dom, 'bandmate-chart-play'));
         assert.deepEqual(went, [`/jobs/${JOB(1)}?set=${MINE}`]);
         assert.deepEqual(f.calls, []);
+        // It became ready meanwhile (the page read the set again): nothing is getting ready any more.
+        await dom.rerender(host, React.createElement(BandmateSet, { list: { ...list, items: [{ ...item, state: 'ready', chart: undefined }] }, part: null, go: (h) => went.push(h) }));
+        assert.doesNotMatch(q(dom, 'bandmate-chart').textContent, /getting ready/);
       } finally { delete globalThis.__charts; f.restore(); await dom.unmountAll(); }
     }, { url: `http://localhost:3000/sets/${MINE}${search}` });
   }

@@ -3,7 +3,8 @@
 //
 // 201 { set: { id, name }, added: true } the copy was made by this request.
 // 200 added: false: they already have it, and that one is returned.
-// Either way the audio of the set's first song is started too, unless they have it (Jon, 2026-12-23),
+// Either way the audio of the set's first song is started too (Jon, 2026-12-23), unless they have it or
+// it was made for them in the last 30 days,
 // so it is on its way while they look at the set. It counts toward nothing (lib/demo-set-audio.ts).
 // If it can't be started the set opens all the same: Play along asks again. The other songs' audio
 // is made when they ask for it (POST /api/set-lists/:id/items/:item/audio).
@@ -15,7 +16,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import * as Sentry from '@sentry/nextjs';
 import { getUser } from '@/lib/auth/supabase';
 import { clientIpHashOf } from '@/lib/client-ip';
-import { makeDemoSongAudio } from '@/lib/demo-set-audio';
+import { DEMO_SONG_LIMIT_ON_OPEN, makeDemoSongAudio } from '@/lib/demo-set-audio';
 import { DEMO_SET_COPY, demoSetBySlug, demoSetSongUrl, type OpenDemoSetResponse } from '@/lib/demo-sets';
 import { openDemoSet } from '@/lib/demo-sets-server';
 import { admitJobRead, jobReadRetryAfterSec } from '@/lib/read-rate-limit';
@@ -53,7 +54,7 @@ export async function POST(req: NextRequest, props: Ctx) {
       return refuse(401, 'AUTH_REQUIRED');
     }
     try {
-      await makeDemoSongAudio(user.user_id, demoSetSongUrl(set.songs[0]), () => key);
+      await makeDemoSongAudio(user.user_id, demoSetSongUrl(set.songs[0]), () => key, DEMO_SONG_LIMIT_ON_OPEN);
     } catch (err) {
       Sentry.captureException(err);
     }

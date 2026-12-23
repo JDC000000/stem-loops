@@ -58,6 +58,8 @@ export type SetListDetail = {
   id: string;
   name: string;
   is_demo: boolean;
+  /** The caller's own copy of a set a bandmate shared. Absent on every other set. */
+  from_share?: true;
   items: SetListItem[];
 };
 

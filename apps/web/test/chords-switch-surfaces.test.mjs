@@ -124,6 +124,9 @@ const PRIVACY_DISCLOSURES = [
   'Deleting your account removes your account details and your chord corrections.',
   'Klangio (Klangio GmbH, Germany) estimates the chords. We send them one audio file made from the instrument stems of your song; the vocal and drum stems are never sent.', // the processor list (B-8w)
   'anyone with its link can see the set’s name, its song names, and their chords, keys and sections, with no account, until you turn the link off or delete the set.', // share links: who can see data that exists
+  // Set sharing step 2: what a bandmate's saved copy holds, and when its chords go.
+  'the chords and the web address of each song that came from a link',
+  'If you delete a song, its chords go from every copy.',
 ];
 
 test('C-12 /privacy: the switch OFF removes the promise of chord estimation', () => {
@@ -450,7 +453,7 @@ const ALLOW = {
 const SWITCHED = {
   'src/app/(landing)/page.tsx': 2, // A4: the hero lead and the OG description, both ON branches
   'src/app/loops/page.tsx': 0, // reads the switch and passes it to LoopsView
-  'src/app/(landing)/privacy/page.tsx': 9, // +1: the share-link DISCLOSURE (PRIVACY_DISCLOSURES)
+  'src/app/(landing)/privacy/page.tsx': 11, // +3: the share-link and saved-copy DISCLOSURES (PRIVACY_DISCLOSURES)
   'src/app/(landing)/terms/page.tsx': 4,
   'src/components/landing/faq.tsx': 7, // +1: the pickup answer (#379 item 3), ON branch only; +1: the capo sentence (QW-4), ON branch only
   'src/lib/emails/templates/welcome.ts': 1,

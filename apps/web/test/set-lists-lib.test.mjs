@@ -293,7 +293,7 @@ test('getSetList: not the caller\'s list -> null after ONE statement (no items r
 
 test('getSetList: items query is owner-scoped, carries the live-job predicate, params [list, owner, in-flight]', async () => {
   expect('db', LIST_LOOKUP_RE, [LIST, OWNER], res([{ id: LIST, name: 'Gig' }]));
-  expect('db', /^SELECT s\.item_id::text AS item_id, s\.position, s\.source, s\.title, r\.id AS live_id, r\.status AS live_status, r\.title AS live_title, \(r\.id IS NULL AND s\.shared_job_id IS NOT NULL AND EXISTS \( SELECT 1 FROM jobs WHERE jobs\.id = s\.shared_job_id AND .+\)\) AS chart FROM public\.set_list_songs s LEFT JOIN LATERAL \(/, [LIST, OWNER, IN_FLIGHT_STATUSES], res([]));
+  expect('db', /^SELECT s\.item_id::text AS item_id, s\.position, s\.source, s\.title, r\.id AS live_id, r\.status AS live_status, r\.title AS live_title, \(r\.id IS NULL AND s\.shared_job_id IS NOT NULL AND EXISTS \( SELECT 1 FROM jobs WHERE jobs\.id = s\.shared_job_id AND .+\)\) AS chart, \(s\.shared_job_id IS NOT NULL OR EXISTS \( SELECT 1 FROM public\.set_list_share_members m WHERE m\.copied_set_list_id = s\.set_list_id AND m\.user_id = \$2::uuid\)\) AS from_share FROM public\.set_list_songs s LEFT JOIN LATERAL \(/, [LIST, OWNER, IN_FLIGHT_STATUSES], res([]));
   const out = await lib.getSetList(OWNER, LIST);
   assert.deepEqual(out, { id: LIST, name: 'Gig', is_demo: false, items: [] });
   const sql = log[1].sql;

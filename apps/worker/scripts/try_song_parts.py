@@ -76,9 +76,11 @@ def main() -> None:
             "seconds": round(seconds, 1),
             "folds": len(folds),
             "all": everyone,
-            "checked": check_names(everyone, stems),
+            "checked": check_names(everyone, power),
             "sounds": [asdict(s) for s in sounds],
-            "each": [to_payload(trim_edges(model.decode_parts(*o), stems), no_bars) for o in outs],
+            "each": [
+                to_payload(trim_edges(model.decode_parts(*o[:2]), stems), no_bars) for o in outs
+            ],
         }
         print(f"\n{song} ({len(folds)} weight sets, {seconds:.0f} s)")
         for p, c, x in zip(everyone, results[song]["checked"], sounds, strict=True):

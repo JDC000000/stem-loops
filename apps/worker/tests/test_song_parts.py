@@ -149,10 +149,23 @@ def test_silence_before_the_music_is_not_a_part():
     assert [(p["start_sec"], p["label"]) for p in out] == [(0, "intro"), (16, "verse")]
 
 
+NO_DOWNBEATS = np.zeros(1)
+HEARD = parts.Heard(parts=[], downbeats=NO_DOWNBEATS, power={}, seconds=0.0)
+
+
+def _run(loops, bpm):
+    """Both halves of the feature, as the pipeline runs them."""
+    return parts.song_parts("j", parts.listen("j", {}), loops, bpm)
+
+
+def _hears(found):
+    return lambda *_: (found, NO_DOWNBEATS)
+
+
 def test_off_by_default(monkeypatch):
     monkeypatch.delenv("SONG_PARTS", raising=False)
     monkeypatch.setattr(parts, "load_folds", lambda: pytest.fail("ran while off"))
-    assert parts.song_parts("j", {}, [], 120) is None
+    assert _run([], 120) is None
 
 
 @pytest.mark.parametrize("folds", [[], [{}]])
@@ -160,7 +173,7 @@ def test_missing_or_broken_weights_never_raise(monkeypatch, folds):
     monkeypatch.setenv("SONG_PARTS", "1")
     monkeypatch.setattr(parts, "load_folds", lambda: folds)
     monkeypatch.setattr(parts, "_load_stems", lambda _: {"drums": np.zeros(44100, np.float32)})
-    assert parts.song_parts("j", {}, [], 120) is None
+    assert _run([], 120) is None
 
 
 def test_the_names_are_checked_against_the_stems(monkeypatch):
@@ -168,11 +181,11 @@ def test_the_names_are_checked_against_the_stems(monkeypatch):
     monkeypatch.setattr(parts, "load_folds", lambda: [{}])
     stems = {"drums": np.ones(44100, np.float32)}
     monkeypatch.setattr(parts, "_load_stems", lambda _: stems)
-    monkeypatch.setattr(parts.model, "detect_parts", lambda *_: [_part(0, 30, verse=0.9)])
-    monkeypatch.setattr(parts, "check_names", lambda payload, stems: [*payload, stems])
+    monkeypatch.setattr(parts.model, "listen", _hears([_part(0, 30, verse=0.9)]))
+    monkeypatch.setattr(parts, "check_names", lambda payload, power: [*payload, power])
     verse = {"start_sec": 0, "end_sec": 30, "label": "verse", "confidence": 0.9}
-    named, heard = parts.song_parts("j", {}, [], None)
-    assert named == verse and heard is stems
+    named, heard = _run([], None)
+    assert named == verse and list(heard) == ["drums"] and len(heard["drums"]) == 2
 
 
 @pytest.mark.parametrize("on", [True, False])
@@ -188,7 +201,8 @@ def test_the_pipeline_stores_parts_on_the_extracting_row_only_when_on(monkeypatc
         lambda *a, **k: ([loop], {"bpm": 120.0, "musical_key": "C major"}, {}, {}),
     )
     monkeypatch.setattr(pipeline, "song_parts_enabled", lambda: on)
-    monkeypatch.setattr(pipeline, "song_parts", lambda *a: named)
+    monkeypatch.setattr(pipeline, "listen_for_parts", lambda *_: HEARD)
+    monkeypatch.setattr(pipeline, "song_parts", lambda _job, heard, *_: named if heard else None)
     asyncio.run(pipeline._run_pipeline("11111111-2222-4333-8444-555555555555"))
     row = [d for s, p, d in seen["events"] if (s, p) == ("extracting", "completed")]
     assert row == [{"song_parts": named} if on else None]
@@ -202,6 +216,7 @@ def test_parts_keep_the_other_notes_on_the_row(monkeypatch):
 
     seen = _drive(monkeypatch, lambda *a, **k: ([], {"bpm": None, "musical_key": None}, {}, {}))
     monkeypatch.setattr(pipeline, "song_parts_enabled", lambda: True)
+    monkeypatch.setattr(pipeline, "listen_for_parts", lambda *_: HEARD)
     monkeypatch.setattr(pipeline, "song_parts", lambda *a: ["part"])
     asyncio.run(pipeline._run_pipeline("11111111-2222-4333-8444-555555555555"))
     row = [d for s, p, d in seen["events"] if (s, p) == ("extracting", "completed")]
@@ -250,8 +265,8 @@ def _tone_song(sec=20):
 def test_the_committed_weights_give_the_recorded_logits():
     # Recorded from this port at 5465606 (which matched all-in-one 3.1.0 to 1.3e-6, PR #1047).
     (fold,) = parts.load_folds()
-    section, labels = model.activations(model.stem_spectrograms(_tone_song()), fold)
-    assert section.shape == (2000,) and labels.shape == (2000, 10)
+    section, labels, downbeats = model.activations(model.stem_spectrograms(_tone_song()), fold)
+    assert section.shape == downbeats.shape == (2000,) and labels.shape == (2000, 10)
     np.testing.assert_allclose(
         section[[0, 500, 1000, 1500, 1999]],
         [-1.2703, -8.1223, -8.8775, -10.3071, -2.013],
@@ -265,6 +280,11 @@ def test_the_committed_weights_give_the_recorded_logits():
     np.testing.assert_allclose(
         labels[1500],
         [-1.6637, -7.398, 5.9279, -3.0917, -1.6572, -1.4276, 2.2179, -2.4928, 0.002, 0.3904],
+        atol=5e-3,
+    )
+    np.testing.assert_allclose(
+        downbeats[[0, 500, 1000, 1500, 1999]],
+        [-0.7294, -1.2816, -1.5991, -6.9012, -1.5631],
         atol=5e-3,
     )
 
@@ -319,14 +339,14 @@ def test_song_parts_run_off_the_event_loop_under_a_heartbeat(monkeypatch):
         finally:
             beating.pop()
 
-    def fake_song_parts(*_a):
+    def fake_listen(*_a):
         where["beating"] = bool(beating)
         where["thread"] = threading.current_thread()
         return None
 
     monkeypatch.setattr(pipeline, "_stage_heartbeat", heartbeat)
     monkeypatch.setattr(pipeline, "song_parts_enabled", lambda: True)
-    monkeypatch.setattr(pipeline, "song_parts", fake_song_parts)
+    monkeypatch.setattr(pipeline, "listen_for_parts", fake_listen)
     asyncio.run(pipeline._run_pipeline("11111111-2222-4333-8444-555555555555"))
     assert where["beating"], "the reaper must not take a job that is naming its parts"
     assert where["thread"] is not threading.main_thread(), "it must not block the event loop"
@@ -410,7 +430,7 @@ def test_any_error_is_swallowed(monkeypatch):
             raise error("x")
 
         monkeypatch.setattr(parts, "_load_stems", boom)
-        assert parts.song_parts("j", {}, [], 120) is None
+        assert _run([], 120) is None
 
 
 def test_song_parts_snaps_to_the_songs_bar_lines(monkeypatch):
@@ -419,9 +439,9 @@ def test_song_parts_snaps_to_the_songs_bar_lines(monkeypatch):
     monkeypatch.setattr(parts, "_load_stems", lambda _: {"drums": drums})
     drums = np.repeat(np.float32([1, 0]), [24 * 44100, 6 * 44100])
     found = [_part(0, 9.1, verse=1), _part(9.1, 24, chorus=1), _part(24, 30, end=1)]
-    monkeypatch.setattr(parts.model, "detect_parts", lambda *_: found)
+    monkeypatch.setattr(parts.model, "listen", _hears(found))
     monkeypatch.setattr(parts, "check_names", lambda payload, _: payload)
-    out = parts.song_parts("j", {}, _loops([0.5, 8.5, 16.5]), 120)
+    out = _run(_loops([0.5, 8.5, 16.5]), 120)
     assert [(p["start_sec"], p["label"]) for p in out] == [(0, "verse"), (8.5, "chorus")]
 
 
@@ -437,9 +457,13 @@ def test_the_guitar_and_keys_stems_are_read(tmp_path):
 
 def test_weight_sets_are_averaged(monkeypatch):
     monkeypatch.setattr(model, "stem_spectrograms", lambda _: None)
-    monkeypatch.setattr(model, "activations", lambda _, w: (np.full(3, w), np.full((3, 10), w)))
+    monkeypatch.setattr(
+        model, "activations", lambda _, w: (np.full(3, w), np.full((3, 10), w), np.full(3, w - 2))
+    )
     monkeypatch.setattr(model, "decode_parts", lambda s, f: (float(s[0]), float(f[0, 0])))
-    assert model.detect_parts({}, [1.0, 3.0]) == (2.0, 2.0)
+    found, downbeats = model.listen({}, [1.0, 3.0])
+    assert found == (2.0, 2.0)
+    np.testing.assert_allclose(downbeats, 0.5)  # a logit of 0
 
 
 def test_the_pipeline_hands_song_parts_the_loops_and_tempo(monkeypatch):
@@ -454,9 +478,10 @@ def test_the_pipeline_hands_song_parts_the_loops_and_tempo(monkeypatch):
     )
     got = []
     monkeypatch.setattr(pipeline, "song_parts_enabled", lambda: True)
-    monkeypatch.setattr(pipeline, "song_parts", lambda *a: got.append(a[2:]))
+    monkeypatch.setattr(pipeline, "listen_for_parts", lambda *_: HEARD)
+    monkeypatch.setattr(pipeline, "song_parts", lambda *a: got.append(a[1:]))
     asyncio.run(pipeline._run_pipeline("11111111-2222-4333-8444-555555555555"))
-    assert got == [([loop], 120.0)]
+    assert got == [(HEARD, [loop], 120.0)]
 
 
 def test_silence_joined_to_an_ending_does_not_make_it_silent():
@@ -471,3 +496,23 @@ def test_silence_joined_to_an_ending_does_not_make_it_silent():
 def test_only_a_part_the_model_calls_the_end_can_be_silent():
     found = [_part(0, 48, verse=0.9), _part(48, 64, outro=0.9)]
     assert [p["label"] for p in _shown(found, music_sec=48)] == ["verse", "outro"]
+
+
+def test_a_high_downbeat_logit_is_a_high_score(monkeypatch):
+    monkeypatch.setattr(model, "stem_spectrograms", lambda _: None)
+    monkeypatch.setattr(
+        model, "activations", lambda _, w: (np.zeros(3), np.zeros((3, 10)), np.full(3, w))
+    )
+    monkeypatch.setattr(model, "decode_parts", lambda s, f: [])
+    _, downbeats = model.listen({}, [1.0, 3.0])
+    np.testing.assert_allclose(downbeats, 0.8808, atol=1e-4)  # sigmoid(+2), not sigmoid(-2)
+
+
+def test_listen_hands_on_the_models_own_downbeat_curve(monkeypatch):
+    curve = np.array([0.1, 0.9, 0.2])
+    monkeypatch.setenv("SONG_PARTS", "1")
+    monkeypatch.setattr(parts, "load_folds", lambda: [{}])
+    monkeypatch.setattr(parts, "_load_stems", lambda _: {"drums": np.ones(44100, np.float32)})
+    monkeypatch.setattr(parts.model, "listen", lambda *_: ([_part(0, 30, verse=0.9)], curve))
+    heard = parts.listen("j", {})
+    assert heard.downbeats is curve and len(heard.parts) == 1

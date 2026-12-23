@@ -378,3 +378,37 @@ test('S5 a song that becomes ready while its view is open plays, with no request
     } finally { f.restore(); await dom.unmountAll(); }
   });
 });
+
+test('S5 Play along, then Back and another song before the answer: the second song is not busy and the first answer opens nothing (#1039 H33)', async () => {
+  const TWO = { ...FIXTURE, items: [
+    { item_id: ITEM(5), position: 1, source: 'link', title: 'Song 5', state: 'expired', job_id: null },
+    { item_id: ITEM(6), position: 2, source: 'link', title: 'Song 6', state: 'expired', job_id: null },
+  ] };
+  await withDom(async (dom) => {
+    const went = [];
+    let release;
+    const gate = new Promise((r) => { release = r; });
+    const f = stubFetch({ [`POST /api/set-lists/${MINE}/items/${ITEM(5)}/audio`]: [201, { id: JOB(5), status: 'queued' }] });
+    const inner = globalThis.fetch;
+    globalThis.fetch = async (...a) => { await gate; return inner(...a); };
+    try {
+      await dom.mount(React.createElement(BandmateSet, { list: TWO, part: null, go: (h) => went.push(h) }));
+      await tap(dom, qa(dom, 'bandmate-song')[0].querySelector('button'));
+      await tap(dom, q(dom, 'bandmate-chart-play'));
+      assert.equal(q(dom, 'bandmate-status').textContent, ui.OPENING);
+      await tap(dom, q(dom, 'bandmate-back'));
+      await tap(dom, qa(dom, 'bandmate-song')[1].querySelector('button'));
+      assert.match(q(dom, 'bandmate-chart').textContent, /Song 6/);
+      assert.equal(q(dom, 'bandmate-chart-play').hasAttribute('aria-disabled'), false, 'the second song is not busy');
+      assert.equal(q(dom, 'bandmate-status').textContent, '');
+      await dom.act(async () => { release(); for (let i = 0; i < 20; i++) await Promise.resolve(); });
+      assert.deepEqual(went, [], 'the first song’s answer opens nothing');
+      assert.match(q(dom, 'bandmate-chart').textContent, /Song 6/);
+    } finally { globalThis.fetch = inner; f.restore(); await dom.unmountAll(); }
+  });
+});
+
+test('S5 status lines stay in the page while empty, so a screen reader hears what they say next (#1039 H33)', () => {
+  const css = readFileSync(join(WEB, 'src/components/set-share/SetShare.module.css'), 'utf8');
+  assert.doesNotMatch(css, /\.note:empty\s*\{[^}]*display:\s*none/);
+});

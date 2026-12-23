@@ -42,7 +42,10 @@
 .primary:hover { background: var(--accent-hover); }
 .primary:active { background: var(--accent-active); }
 .primary[aria-disabled='true'] { opacity: 0.6; cursor: progress; }
-.note:empty { display: none; }
+/* An empty status line stays in the page (display:none would drop it from the accessibility
+   tree, and a screen reader could miss what it says next); it just takes no room. */
+.note:empty { min-height: 0; margin: 0; }
+.bar > .note:empty { margin-top: -8px; } /* and no extra gap in the bar */
 
 /* S3 */
 .join {

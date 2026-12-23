@@ -60,6 +60,9 @@ export function BandmateSet({ list, part, go = navigate, onEdit }: BandmateSetPr
   const [opening, setOpening] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const busy = useRef(false);
+  // Which Play along request is current. Back or another song makes any request in flight stale:
+  // its answer then opens nothing and leaves no busy state behind (30B testing, #1039 H33).
+  const req = useRef(0);
   const song = openId ? (list.items.find((s) => s.item_id === openId) ?? null) : null;
 
   // Focus follows the view: the song's heading on open (at the top of the page), its row again
@@ -94,36 +97,45 @@ export function BandmateSet({ list, part, go = navigate, onEdit }: BandmateSetPr
   const makeAndPlay = async (s: SetSong) => {
     if (busy.current) return; // one request per tap, however fast the taps
     busy.current = true;
+    const mine = ++req.current;
     setOpening(true);
     setError(null);
     let leaving = false;
     try {
       const res = await fetch(itemAudioApi(list.id, s.item_id), { method: 'POST', cache: 'no-store' });
       const body = (await res.json().catch(() => null)) as (MakeAudioResponse & { error_code?: string; message?: string }) | null;
+      if (req.current !== mine) return; // they went back or opened another song meanwhile
       if (res.ok && body?.id) {
         leaving = true; // navigation has started: stay busy until the page goes
         return go(playHref(body.id, list.id));
       }
       setError(body?.error_code === NO_LINK ? NO_LINK_MSG : body?.message || OPEN_FAILED);
     } catch {
-      setError(OPEN_FAILED);
+      if (req.current === mine) setError(OPEN_FAILED);
     } finally {
-      if (!leaving) {
+      if (!leaving && req.current === mine) {
         busy.current = false;
         setOpening(false);
       }
     }
   };
 
+  /** Leave the open song: a Play along still in flight no longer counts. */
+  const settle = () => {
+    req.current += 1;
+    busy.current = false;
+    setOpening(false);
+    setError(null);
+  };
   const open = (s: SetSong) => {
     const st = songStatus(s);
     if ((st.kind === 'ready' || st.kind === 'getting-ready') && s.job_id) return go(playHref(s.job_id, list.id));
-    setError(null);
+    settle();
     setOpenId(s.item_id);
   };
   const back = () => {
     backTo.current = openId;
-    setError(null);
+    settle();
     setOpenId(null);
   };
 

@@ -205,13 +205,14 @@ test('R1 pure: the week-start window is 8 days, and at most 20 distinct ids are 
   assert.deepEqual(P.parseIdsParam(distinct.join(',')), distinct.slice(0, 20));
 });
 
-test('R1 wiring: the home page source mounts <PickUpCard /> above <ToolForm />', async () => {
+test('R1 wiring: the home page source mounts <PickUpCard /> under <ToolForm /> (it comes in after load, so nothing above the paste box moves)', async () => {
   const { readFileSync } = await import('node:fs');
   const src = readFileSync(new URL('../src/app/(landing)/page.tsx', import.meta.url), 'utf8');
-  assert.match(src, /^\s*<PickUpCard \/>[\s\S]*^\s*<ToolForm \/>/m);
+  assert.match(src, /^\s*<ToolForm \/>[\s\S]*^\s*<PickUpCard \/>/m);
+  assert.doesNotMatch(src, /<div className="hero-copy">(?:(?!<\/div>)[\s\S])*<PickUpCard/, 'not inside the copy, above the switch and the paste box');
 });
 
-test('R1 wiring: the HOME PAGE mounts the card; a returning signed-in player sees it above the paste box', async () => {
+test('R1 wiring: the HOME PAGE mounts the card; a returning signed-in player sees it under the paste box', async () => {
   const g = buildModuleGraph({
     name: 'pick-up-home',
     entries: ['app/(landing)/page.tsx', 'lib/library.ts'],
@@ -241,7 +242,8 @@ test('R1 wiring: the HOME PAGE mounts the card; a returning signed-in player see
       assert.equal(q(dom, 'pick-up-play').getAttribute('href'), `/jobs/${A}`);
       assert.equal(urls.filter((u) => u.startsWith('/api/users/me/pick-up?')).length, 1);
       const form = dom.find('form');
-      assert.ok(form && (card.compareDocumentPosition(form) & 4) !== 0, 'the card comes before the paste box');
+      assert.ok(form && (card.compareDocumentPosition(form) & 2) !== 0, 'the card comes after the paste box');
+      assert.equal(card.closest('.hero-copy'), null, 'not in the copy above the paste box');
     } finally {
       globalThis.fetch = realFetch;
       document.cookie = 'sb-abc-auth-token=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/';

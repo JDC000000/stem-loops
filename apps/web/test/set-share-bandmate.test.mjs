@@ -770,11 +770,11 @@ const ADDED = [5, 6].map((n) => ({ item_id: ITEM(n), position: n, source: 'link'
 const CATCH_UP = `POST /api/set-lists/${MINE}/catch-up`;
 /** The page: BandmateSet inside a parent that reads the set again when asked, as SetListView does. */
 function catchUpPage(dom, { list = GROWN, after = { ...FIXTURE, items: [...FIXTURE.items, ...ADDED] } } = {}) {
-  const page = { reloads: 0, onEdit: () => {} };
+  const page = { reloads: 0, onEdit: () => {}, hold: null };
   function Parent() {
     const [now, setNow] = React.useState(list);
     page.set = setNow;
-    return React.createElement(BandmateSet, { list: now, part: 'bass', go: () => {}, onEdit: page.onEdit, onReload: async () => { page.reloads += 1; setNow(after); } });
+    return React.createElement(BandmateSet, { list: now, part: 'bass', go: () => {}, onEdit: page.onEdit, onReload: async () => { page.reloads += 1; await page.hold; setNow(after); } });
   }
   return dom.mount(React.createElement(Parent)).then(() => page);
 }
@@ -799,6 +799,8 @@ test('catch-up words: one song, two songs, and more than the three titles shown'
   assert.deepEqual([ui.newSongsTitle(2), ui.addSongs(2)], ['2 songs were added to the shared set', 'Add 2 songs']);
   assert.equal(ui.newSongsList(['A', 'B'], 2), 'A, B');
   assert.equal(ui.newSongsList(['A', 'B', 'C'], 5), 'A, B, C and 2 more');
+  assert.deepEqual([ui.addedUnseen(1), ui.addedUnseen(2)], ['Added 1 song. Reload the page to see it.', 'Added 2 songs. Reload the page to see them.']);
+  assert.doesNotMatch(CATCH_UP_COPY.RATE_LIMITED, /you/i, 'the limit is shared: it blames nobody');
   for (const s of [ui.ADD_NO_ANSWER, ui.NOTHING_TO_ADD, ...Object.values(CATCH_UP_COPY)]) assert.doesNotMatch(s, /\u2014/);
 });
 
@@ -842,14 +844,56 @@ catchUpTest('catch-up: focus moves also when the tap left it on the page (Safari
   assert.equal(active(dom), qa(dom, 'bandmate-song')[4].querySelector('button'));
   await dom.unmountAll();
 
-  for (const reply of [() => f.reply(200, { added: [ITEM(5)] }), () => f.drop()]) {
+  for (const [reply, at] of [[() => f.reply(200, { added: [ITEM(5)] }), 'bandmate-edit'], [() => f.drop(), 'bandmate-edit'], [() => f.drop(), 'catch-up-later']]) {
     await catchUpPage(dom);
     await tap(dom, q(dom, 'catch-up-add'));
-    q(dom, 'bandmate-edit').focus();
+    q(dom, at).focus();
     await flush(dom, reply);
-    assert.equal(active(dom), q(dom, 'bandmate-edit'));
+    assert.equal(active(dom), q(dom, at));
     await dom.unmountAll();
   }
+});
+
+catchUpTest('catch-up: nothing is said and focus stays put until the set has been read again; then focus goes where it should at that moment', async (dom, f) => {
+  for (const movedOn of [false, true]) {
+    const page = await catchUpPage(dom);
+    let release;
+    page.hold = new Promise((ok) => { release = ok; });
+    q(dom, 'catch-up-add').focus();
+    await tap(dom, q(dom, 'catch-up-add'));
+    await flush(dom, () => f.reply(200, { added: [ITEM(5), ITEM(6)] }));
+    assert.equal(page.reloads, 1);
+    assert.deepEqual([q(dom, 'catch-up-status').textContent, q(dom, 'catch-up-add').textContent], ['', 'Adding…']);
+    assert.equal(active(dom), q(dom, 'catch-up-add'));
+    const row = qa(dom, 'bandmate-song')[2].querySelector('button');
+    if (movedOn) row.focus();
+    await flush(dom, release);
+    assert.equal(q(dom, 'catch-up-status').textContent, 'Added 2 songs to the end of your set.');
+    assert.equal(active(dom), movedOn ? row : qa(dom, 'bandmate-song')[4].querySelector('button'));
+    await dom.unmountAll();
+  }
+});
+
+catchUpTest('catch-up: a 404 reads the set again: the card goes, its message stays, and focus goes to the set’s name', async (dom, f) => {
+  const page = await catchUpPage(dom, { after: FIXTURE });
+  q(dom, 'catch-up-add').focus();
+  await tap(dom, q(dom, 'catch-up-add'));
+  await flush(dom, () => f.reply(404, { error_code: 'NOT_FOUND', message: CATCH_UP_COPY.NOT_FOUND }));
+  assert.equal(page.reloads, 1);
+  assert.equal(q(dom, 'catch-up'), null);
+  assert.equal(q(dom, 'catch-up-error').textContent, CATCH_UP_COPY.NOT_FOUND);
+  assert.equal(q(dom, 'catch-up-status').textContent, '');
+  assert.equal(active(dom), q(dom, 'bandmate-title'));
+});
+
+catchUpTest('catch-up: "Not now" after a failure takes the message away too', async (dom, f) => {
+  await catchUpPage(dom);
+  await tap(dom, q(dom, 'catch-up-add'));
+  await flush(dom, () => f.drop());
+  assert.ok(q(dom, 'catch-up-error'));
+  await tap(dom, q(dom, 'catch-up-later'));
+  assert.deepEqual([q(dom, 'catch-up'), q(dom, 'catch-up-error')], [null, null]);
+  assert.equal(active(dom), q(dom, 'bandmate-title'));
 });
 
 catchUpTest('catch-up: a song opened while it runs stays open; the line and the songs are there on the way back', async (dom, f) => {

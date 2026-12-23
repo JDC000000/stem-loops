@@ -60,7 +60,8 @@ export type CatchUpErrorCode =
   | 'SET_LIST_FULL' // 409: they do not all fit under MAX_SET_LIST_SONGS; none is added
   | 'INTERNAL_ERROR'; // 500
 export const CATCH_UP_COPY: Readonly<Record<CatchUpErrorCode, string>> = {
-  RATE_LIMITED: 'You’re tapping too fast. Wait a minute and try again.',
+  // Counted per network, with everyone else on it: one tap can meet it.
+  RATE_LIMITED: 'Too many requests just now. Wait a minute and try again.',
   AUTH_REQUIRED: 'Sign in to add these songs.',
   NOT_FOUND: 'These songs can’t be added now. The set they’re from may not be shared any more.',
   SET_LIST_FULL: 'A set holds up to 200 songs, and these don’t all fit in yours. Take some out with “Edit this set”, then try again.',

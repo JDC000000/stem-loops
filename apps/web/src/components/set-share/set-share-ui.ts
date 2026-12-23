@@ -116,6 +116,8 @@ export const addSongs = (n: number): string => `Add ${songCount(n)}`;
 export const ADDING = 'Adding…';
 export const NOT_NOW = 'Not now';
 export const addedSongs = (n: number): string => `Added ${songCount(n)} to the end of your set.`;
+/** They were added, but the set could not be read again, so they are not on screen. */
+export const addedUnseen = (n: number): string => `Added ${songCount(n)}. Reload the page to see ${n === 1 ? 'it' : 'them'}.`;
 /** A second tap, another tab, or the owner took them out again: we cannot tell which. */
 export const NOTHING_TO_ADD = 'There’s nothing new to add now.';
 /** No answer: the songs may have been added all the same, so it does not say they weren't. */

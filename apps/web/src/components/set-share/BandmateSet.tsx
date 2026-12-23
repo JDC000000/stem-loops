@@ -27,6 +27,7 @@ import styles from './SetShare.module.css';
 import {
   ADD_NO_ANSWER,
   addedSongs,
+  addedUnseen,
   ADDING,
   addSongs,
   CHART_BACK,
@@ -64,7 +65,7 @@ export interface BandmateSetProps {
   readonly onEdit?: () => void;
   /** Back from editing the copy: the set's name takes focus (not <body>). */
   readonly focusTitle?: boolean;
-  /** Read the set again (after songs were added to it). */
+  /** Read the set again (after songs were added to it, or can't be). If that fails, this page stays, without the offer. */
   readonly onReload?: () => Promise<void>;
 }
 
@@ -221,15 +222,8 @@ export function BandmateSet({ list, part, go = navigate, swap = replacePage, onE
   /** What the last add did, for the status line, and the rows it made ("New" for this visit). */
   const [added, setAdded] = useState<readonly string[] | null>(null);
   const [notNow, setNotNow] = useState(() => readNotNow(list.id));
-  const card = useRef<HTMLDivElement | null>(null);
   const addButton = useRef<HTMLButtonElement | null>(null);
-  const focusAdded = useRef(false);
   const offer = list.new_from_owner && !(notNow && list.new_from_owner.latest <= notNow) ? list.new_from_owner : null;
-  /** Is focus still where the tap left it (Safari does not focus a tapped button)? Else leave it alone. */
-  const focusIsOurs = () => {
-    const at = document.activeElement;
-    return !!card.current && (!at || at === document.body || card.current.contains(at));
-  };
   const addNewSongs = async () => {
     if (addingNow.current) return;
     addingNow.current = true;
@@ -239,31 +233,37 @@ export function BandmateSet({ list, part, go = navigate, swap = replacePage, onE
     let failed: string | null = ADD_NO_ANSWER;
     try {
       const res = await fetch(catchUpApi(list.id), { method: 'POST', cache: 'no-store' });
-      const body = (await res.json().catch(() => null)) as (Partial<CatchUpResponse> & { message?: string }) | null;
+      const body = (await res.json().catch(() => null)) as (Partial<CatchUpResponse> & { error_code?: string; message?: string }) | null;
       if (res.ok && body?.added) {
         failed = null;
-        focusAdded.current = focusIsOurs();
         await onReload?.();
         setAdded(body.added);
-      } else if (body?.message) failed = body.message;
+      } else if (body?.message) {
+        failed = body.message;
+        // No retry can work, so the card goes. Its message stays.
+        if (body.error_code === 'NOT_FOUND') await onReload?.();
+      }
     } catch {
       /* no answer */
     }
     addingNow.current = false;
     setAdding(false);
     setAddError(failed);
-    if (failed && focusIsOurs()) addButton.current?.focus();
   };
-  // The card has gone: focus goes to the first new song, or to the set's name when there is none.
+  // Focus goes to the first new song, back to Add after a failure, else to the set's name. Only from the
+  // page itself, where it is when the card has gone or Safari did not focus the tapped button.
   useEffect(() => {
-    if (!added || !focusAdded.current) return;
-    focusAdded.current = false;
-    (listRef.current?.querySelector<HTMLElement>(`[data-item="${added[0]}"] button`) ?? title.current)?.focus();
-  }, [added]);
+    if (!added && !addError) return;
+    const at = document.activeElement;
+    if (at && at !== document.body) return;
+    const next = added ? listRef.current?.querySelector<HTMLElement>(`[data-item="${added[0]}"] button`) : addButton.current;
+    (next ?? title.current)?.focus();
+  }, [added, addError]);
   const later = () => {
     if (addingNow.current || !offer) return;
     saveNotNow(list.id, offer.latest);
     setNotNow(offer.latest);
+    setAddError(null);
     title.current?.focus();
   };
 
@@ -322,6 +322,11 @@ export function BandmateSet({ list, part, go = navigate, swap = replacePage, onE
 
   const waiting = firstGettingReady(list.items);
   const primary = primaryAction(list.items);
+  let addedLine = '';
+  if (added) {
+    if (added.length === 0) addedLine = NOTHING_TO_ADD;
+    else addedLine = list.items.some((s) => added.includes(s.item_id)) ? addedSongs(added.length) : addedUnseen(added.length);
+  }
   return (
     <main className={setStyles.page} data-testid="bandmate-set">
       <p className={styles.kicker}>Your set</p>
@@ -332,7 +337,7 @@ export function BandmateSet({ list, part, go = navigate, swap = replacePage, onE
         {yourSetLine(part, list.items.length)}
       </p>
       {offer ? (
-        <div className={styles.catchUp} ref={card} role="group" aria-labelledby="catch-up-title" data-testid="catch-up">
+        <div className={styles.catchUp} role="group" aria-labelledby="catch-up-title" data-testid="catch-up">
           <p className={styles.catchUpTitle} id="catch-up-title">
             {newSongsTitle(offer.count)}
           </p>
@@ -359,15 +364,15 @@ export function BandmateSet({ list, part, go = navigate, swap = replacePage, onE
               {NOT_NOW}
             </button>
           </div>
-          {addError ? (
-            <p className={setStyles.error} role="alert" data-testid="catch-up-error">
-              {addError}
-            </p>
-          ) : null}
         </div>
       ) : null}
+      {addError ? (
+        <p className={setStyles.error} role="alert" data-testid="catch-up-error">
+          {addError}
+        </p>
+      ) : null}
       <p className={styles.added} role="status" data-testid="catch-up-status">
-        {added ? (added.length > 0 ? addedSongs(added.length) : NOTHING_TO_ADD) : ''}
+        {addedLine}
       </p>
       {waiting ? (
         <p className={styles.progress} role="status" data-testid="bandmate-progress">

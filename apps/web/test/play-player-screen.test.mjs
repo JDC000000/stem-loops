@@ -538,6 +538,17 @@ function assertNoticeMoreClip(inner, where) {
 // #961 (28C PR-23): the second sentence is also hidden on landscape phones (the short-landscape query, exact).
 const LANDSCAPE_961 = '@media (max-height: 499px) and (min-width: 560px) {\n  .noticeMore {';
 
+// The 29C UI audit's computer transport row (Transport.module.css), verbatim: the one other place a 72px .buttons row may be.
+const AUDIT_29C_TRANSPORT = [
+  '@media (min-width: 1024px) and (min-height: 500px) {',
+  '  .root { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 0 24px; }',
+  '  .buttons { order: -1; height: 72px; flex: 0 0 auto; gap: 16px; padding: 0; }',
+  '  .seek { flex: 1 1; flex-basis: 0; min-width: 0; padding-left: 12px; }',
+  '  .hint { flex: 0 0 100%; padding: 0 0 4px; }',
+  '  .times { font-family: inherit; font-weight: 500; color: var(--text-muted); }',
+  '}',
+].join('\n');
+
 test('#951 CSS: .noticeMore is hidden (sr-only clip, never display/visibility) ONLY inside (max-width: 559px) and (max-height: 600px) and the #961 landscape block; stage and buttons rows too, only while a notice shows', () => {
   const QUERY = '@media (max-width: 559px) and (max-height: 600px) {';
   const block = (css) => mediaBlock(css, QUERY, '#951');
@@ -553,7 +564,13 @@ test('#951 CSS: .noticeMore is hidden (sr-only clip, never display/visibility) O
   assert.doesNotMatch(p.inner, /^\s*\.stage \{/m, 'no unconditional .stage rule in the #951 block');
   const t = block(read('src/components/play/Transport.module.css'));
   assert.match(t.inner, /^\s*:global\(\[data-testid='player'\]:has\(\[data-testid='player-notice'\]\)\) \.buttons \{ height: 72px; \}\s*$/);
-  assert.doesNotMatch(t.outside, /\.buttons \{[^}]*height: 72px/, 'the 72px row is only in the #951 block');
+  // 29C UI audit: the computer's one-row transport (buttons, then the timeline) is 72px tall too.
+  // Exactly that one block is cut out (verbatim, once); the rest of the file is held to the
+  // original rule, so a 72px row anywhere else (unconditional, phone-wide, or the audit block
+  // split around one) fails here.
+  const parts = t.outside.split(AUDIT_29C_TRANSPORT);
+  assert.equal(parts.length, 2, 'the 29C computer transport block is in Transport.module.css once, verbatim');
+  assert.doesNotMatch(parts.join('\n'), /\.buttons \{[^}]*height: 72px/, 'the 72px row is only in the #951 block (and the 29C computer block)');
 });
 
 test('#961 CSS: on landscape phones .noticeMore is hidden (sr-only clip) and nothing else changes there; under 352px tall the pills row steps aside ONLY while a notice shows', () => {

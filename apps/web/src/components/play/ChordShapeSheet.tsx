@@ -80,8 +80,10 @@ const keepFocus = (e: ReactMouseEvent) => {
 export interface ChordShapeSheetProps {
   /** The tapped chord; null = closed. */
   readonly chord: ShapeChord | null;
+  /** Which tap that is, when `chord` can change without a new one (a capo moves it). Default: `chord` itself. */
+  readonly tap?: object | null;
   /** The chord sounding now and the one after it, for "Follow the song". */
-  readonly now: ShapeChord | null;
+  readonly now: (ShapeChord & { readonly at: number }) | null;
   readonly next: ShapeChord | null;
   /** The instrument shown until one is picked on this device. */
   readonly defaultInstrument: Instrument;
@@ -96,7 +98,7 @@ export interface ChordShapeSheetProps {
   readonly easiest?: { readonly capo: number; readonly on: boolean; readonly onToggle: () => void } | null;
 }
 
-export function ChordShapeSheet({ chord, now, next, defaultInstrument, playing, canPlay, onTogglePlay, onClose, returnFocus, byPointer = false, easiest = null }: ChordShapeSheetProps) {
+export function ChordShapeSheet({ chord, tap = chord, now, next, defaultInstrument, playing, canPlay, onTogglePlay, onClose, returnFocus, byPointer = false, easiest = null }: ChordShapeSheetProps) {
   const [picked, setPicked] = useState<Instrument | null>(null);
   const [follow, setFollow] = useState(false);
   useEffect(() => {
@@ -106,12 +108,12 @@ export function ChordShapeSheet({ chord, now, next, defaultInstrument, playing, 
   }, []);
   const instrument = picked ?? defaultInstrument;
   // Following: a tapped chord is shown until the next chord sounds. With nothing sounding yet it stays.
-  const [tapped, setTapped] = useState<ShapeChord | null>(null);
-  const [heldBy, setHeldBy] = useState<string | null>(null);
-  if (chord !== tapped) {
-    setTapped(chord);
-    setHeldBy(chord ? (now?.label ?? null) : null);
-  } else if (heldBy !== null && now?.label !== heldBy) setHeldBy(null);
+  const [tapped, setTapped] = useState<object | null>(null);
+  const [heldBy, setHeldBy] = useState<number | null>(null);
+  if (tap !== tapped) {
+    setTapped(tap);
+    setHeldBy(tap ? (now?.at ?? null) : null);
+  } else if (heldBy !== null && now?.at !== heldBy) setHeldBy(null);
   const live = follow && now !== null && heldBy === null;
   const shown = live ? now : chord;
   const capo = instrument === 'guitar' ? easiest : null;

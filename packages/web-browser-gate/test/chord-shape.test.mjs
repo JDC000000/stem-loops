@@ -315,14 +315,12 @@ for (const vp of SIZES) {
           const pill = '[data-testid="shape-capo"]';
           const cut = () => page.$eval('[data-testid="shape-name"]', (e) => e.scrollWidth - e.clientWidth);
           assert.equal(await cut(), 0, 'the chord name is cut beside the capo pill');
-          if (name === 'barre') assert.equal(await page.textContent(pill), 'Easiest: Capo 2');
-          if (await page.$(pill)) {
-            await (phone ? page.tap(pill) : page.click(pill));
-            await check(page, `${tag}-${name}-capo`);
-            assert.equal(await page.getAttribute(pill, 'aria-pressed'), 'true');
-            assert.equal(await cut(), 0, 'the chord name is cut beside the capo pill, capo on');
-            if (name === 'barre') assert.equal(await page.textContent('[data-testid="shape-name"]'), 'Em');
-          }
+          assert.equal(await page.textContent(pill), name === 'barre' ? 'Easiest: Capo 2' : 'Easiest: Capo 4');
+          await (phone ? page.tap(pill) : page.click(pill));
+          await check(page, `${tag}-${name}-capo`);
+          assert.equal(await page.getAttribute(pill, 'aria-pressed'), 'true');
+          assert.equal(await cut(), 0, 'the chord name is cut beside the capo pill, capo on');
+          if (name === 'barre') assert.equal(await page.textContent('[data-testid="shape-name"]'), 'Em');
         }
         await page.click('[data-testid="shape-close"]');
       }

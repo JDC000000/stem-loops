@@ -48,6 +48,8 @@ test('no capo when the song is already open, or when none is worth it', () => {
   assert.equal(easiestCapo(song(['C:maj', 10], ['G:maj', 10], ['A:min', 10], ['F:maj', 2])).capo, 0);
   // Exactly a tenth is worth it: only F is hard, and capo 5 (G D Em C) frees all of it.
   assert.equal(easiestCapo(song(['C:maj', 6], ['G:maj', 6], ['A:min', 6], ['F:maj', 2])).capo, 5);
+  // 1 - 0.9 is a hair under 0.1 in floating point: still a tenth. C minor 11 has no shape anywhere.
+  assert.equal(easiestCapo(song(['C:min11', 9], ['F:maj', 1])).capo, 1);
 });
 
 test('the time a chord sounds counts, not how often it comes', () => {
@@ -61,6 +63,7 @@ test('of two equally easy capos the lower one; never past fret 5', () => {
   assert.equal(easiestCapo(song('A#:maj')).capo, 1);
   // Bb and a moment of Gm: capo 3 frees the Gm too, but two frets for a hundredth of the song is not worth it.
   assert.equal(easiestCapo(song(['A#:maj', 99], ['G:min', 1])).capo, 1);
+  assert.equal(easiestCapo(song(['A#:maj', 98], ['G:min', 2])).capo, 1, 'an exact tie in cost: the lower capo');
   assert.equal(easiestCapo(song(['A#:maj', 90], ['G:min', 10])).capo, 3);
   for (let pc = 0; pc < 12; pc++) {
     const root = (n) => ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'][(pc + n) % 12];

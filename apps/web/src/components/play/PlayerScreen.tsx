@@ -33,7 +33,7 @@ import {
   readCountIn,
   writeCountIn,
 } from '@/lib/play/count-in';
-import { type CapoAdvice, moveShapeChord } from '@/lib/play/easiest-capo';
+import { type CapoAdvice, capoSuits, moveShapeChord } from '@/lib/play/easiest-capo';
 import { readTranspose, transposeBadge, writeTranspose } from '@/lib/play/transpose';
 import { loadingNoticeText, loadingProgress, type StemProgress } from '@/lib/play/loading-notice';
 import { TransposeMenuItem } from './TransposeMenuItem';
@@ -716,7 +716,8 @@ export function PlayerScreen(props: ScreenProps) {
     setStartClosed(false);
     setStartMissed(false);
   }, [jobId]);
-  const [shape, setShape] = useState<ShapeChord | null>(null);
+  // The chord as it was tapped, and the capo / transpose it was tapped at.
+  const [shape, setShape] = useState<{ readonly chord: ShapeChord; readonly semis: number } | null>(null);
   // The shape sheet and the card never show together: the card waits until the sheet closes.
   const startShown = !shape && showStartCard({
     phaseKind,
@@ -861,7 +862,7 @@ export function PlayerScreen(props: ScreenProps) {
   const badge = hasChords ? transposeBadge(transpose) : '';
   // The capo that makes this song easiest, for someone who may play guitar (a capo is no use on the others).
   const [capoAdvice, setCapoAdvice] = useState<CapoAdvice | null>(null);
-  const easiest = part === null || part === 'guitar' || part === 'vocals' ? capoAdvice : null;
+  const easiest = capoSuits(part) ? capoAdvice : null;
 
   // ── the notice bar: real problems only (a missing stem, a load error) ──────
   // Design audit #4 (2026-11-30): the phone's lighter audio is no longer a
@@ -1010,10 +1011,10 @@ export function PlayerScreen(props: ScreenProps) {
   const onShape = useCallback((c: ShapeChord, from: HTMLElement, byPointer: boolean) => {
     shapeFrom.current = from;
     setShapeByPointer(byPointer);
-    setShape(c);
+    setShape({ chord: c, semis: transpose });
     setShapeHintSeen(true);
     writeFlag(SHAPE_HINT_SEEN_KEY);
-  }, []);
+  }, [transpose]);
   const closeShape = useCallback(() => setShape(null), []);
   const shapeOpen = shape !== null;
   // Capo and the chord view are changed in the menu or a sheet, and the click that opens those closes this.
@@ -1071,14 +1072,15 @@ export function PlayerScreen(props: ScreenProps) {
       ? {
           capo: easiest.capo,
           on: transpose !== 0,
-          onToggle: () => {
-            const to = transpose === 0 ? -easiest.capo : 0;
-            pickTranspose(to);
-            setShape((c) => c && moveShapeChord(c, transpose, to, musicalKey ?? null));
-          },
+          onToggle: () => pickTranspose(transpose === 0 ? -easiest.capo : 0),
         }
       : null;
-  const shapeNow = useMemo(() => (nowNext?.nowLabel ? { label: nowNext.nowLabel, name: nowNext.now, spoken: nowNext.nowSpoken } : null), [nowNext]);
+  // The tapped chord as it reads now: a capo picked in the sheet moves it.
+  const shapeChord = useMemo(
+    () => shape && (shape.semis === transpose ? shape.chord : moveShapeChord(shape.chord, shape.semis, transpose, musicalKey ?? null)),
+    [shape, transpose, musicalKey],
+  );
+  const shapeNow = useMemo(() => (nowNext?.nowLabel ? { label: nowNext.nowLabel, name: nowNext.now, spoken: nowNext.nowSpoken, at: nowNext.nowAt } : null), [nowNext]);
   const shapeNext = useMemo(() => (nowNext?.nextLabel ? { label: nowNext.nextLabel, name: nowNext.next, spoken: nowNext.nextSpoken } : null), [nowNext]);
 
   // P1.2: no chords -> the section name large, bar/beat, one line. Design audit
@@ -1531,7 +1533,8 @@ export function PlayerScreen(props: ScreenProps) {
       ) : null}
 
       <ChordShapeSheet
-        chord={shape}
+        chord={shapeChord}
+        tap={shape}
         now={shapeNow}
         next={shapeNext}
         defaultInstrument={part === 'keys' ? 'piano' : 'guitar'}

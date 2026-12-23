@@ -249,7 +249,8 @@ export interface ChordOverlayProps extends Partial<ChordPlayheadProps> {
   musicalKey?: string | null;
   /** Stage view: told whether the song has chords (to show the capo control). */
   onHasChords?: (has: boolean) => void;
-  /** Told the capo that makes these chords easiest on guitar (lib/play/easiest-capo.ts); null without chords. */
+  /** Told the capo that makes these chords easiest on guitar (lib/play/easiest-capo.ts);
+   *  null without chords. Pass a stable function: each new one is told the advice again. */
   onEasiestCapo?: (advice: CapoAdvice | null) => void;
   /**
    * The audio is playing. While it is, chord cells are never interactive, so
@@ -278,6 +279,8 @@ export interface NowNext {
   /** The same chords as Harte labels, as shown (after transpose); '' when there is none. */
   readonly nowLabel: string;
   readonly nextLabel: string;
+  /** When the current chord starts, in seconds: a capo renames a chord, this stays. */
+  readonly nowAt: number;
 }
 
 export const SHAPE_HINT = 'Tap a chord to see how to play it';
@@ -2121,11 +2124,12 @@ const PhoneChords: FC<PhoneChordsProps> = ({ runs, model, positionSec, activeIdx
   const nextSpoken = nextRun ? spokenSymbol(nextRun) : '';
   const nowLabel = nowRun?.label ?? '';
   const nextLabel = nextRun?.label ?? '';
+  const nowAt = nowRun?.startSec ?? 0;
   const where = cur >= 0 ? positionLabel(model, cur, positionSec) : 'Now';
   useEffect(() => {
     if (!onNowNext) return;
-    onNowNext(nowRun ? { now: nowText, nowSpoken, next: nextText, nextSpoken, nowLabel, nextLabel } : null);
-  }, [onNowNext, nowRun, nowText, nowSpoken, nextText, nextSpoken, nowLabel, nextLabel]);
+    onNowNext(nowRun ? { now: nowText, nowSpoken, next: nextText, nextSpoken, nowLabel, nextLabel, nowAt } : null);
+  }, [onNowNext, nowRun, nowText, nowSpoken, nextText, nextSpoken, nowLabel, nextLabel, nowAt]);
   useEffect(() => () => onNowNext?.(null), [onNowNext]);
 
   return (

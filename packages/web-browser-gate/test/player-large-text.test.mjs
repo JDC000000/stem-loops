@@ -75,7 +75,7 @@ after(() => browser?.close());
 
 const settle = (page) => page.evaluate(() => new Promise((r) => { let n = 6; const f = () => (n-- ? requestAnimationFrame(f) : r()); f(); }));
 
-async function open([width, height], percent, snap = SNAP, stored = {}, inSet = true) {
+async function open([width, height], percent, snap = SNAP, stored = {}, inSet = true, chords = CHORDS) {
   const ctx = await browser.newContext({ viewport: { width, height }, isMobile: true, hasTouch: true });
   await ctx.addInitScript((kv) => { for (const [k, v] of Object.entries(kv)) localStorage.setItem(k, v); }, stored);
   const page = await ctx.newPage();
@@ -96,7 +96,7 @@ async function open([width, height], percent, snap = SNAP, stored = {}, inSet = 
     if (pathname === '/out.js') return route.fulfill({ contentType: 'text/javascript', body: built.js });
     if (pathname === '/out.css') return route.fulfill({ contentType: 'text/css', body: built.css });
     if (pathname.endsWith('/play-chords')) return route.fulfill(json({ signed_url: '/signed.json', expires_in_sec: 60 }));
-    if (pathname === '/signed.json') return route.fulfill(json(CHORDS));
+    if (pathname === '/signed.json') return route.fulfill(json(chords));
     if (pathname === '/api/set-lists/demo') return route.fulfill(json({ list: LIST }));
     return route.fulfill({ status: 404, body: 'not found' });
   });
@@ -197,6 +197,35 @@ for (const vp of [[390, 844], [360, 800], [1024, 768]]) {
     }
   });
 }
+
+// Every chord a barre with a long name, so the easiest capo shows in the menu and on the chord shape.
+const HARD = (label) => ({ ...CHORDS, segments: CHORDS.segments.map((s, i) => ({ ...s, label: i % 2 ? 'F#:min' : label })) });
+for (const [w, h, percent] of [[320, 568, 130], [320, 568, 200], [390, 844, 200], [1024, 768, 200]])
+  for (const label of ['C#:min7', 'G#:min7/b7'])
+    test(`${w}x${h}, text at ${percent} %, the easiest capo with ${label}: no word cut or covered, before and after it is picked`, async () => {
+      const { ctx, page, errors } = await open([w, h], percent, SNAP, {}, false, HARD(label));
+      const all = [];
+      const look = async (name, scope) => {
+        await settle(page);
+        if (SHOTS) await page.screenshot({ path: `${SHOTS}/large-${w}-${percent}-${label.replace(/\W/g, '')}-${name}.png` });
+        for (const f of await page.evaluate(faults, scope)) all.push(`${name}: ${f}`);
+      };
+      try {
+        await page.tap('[data-testid="player-more"]');
+        assert.match(await page.textContent('[data-testid="easiest-capo"]'), /^Easiest: Capo \d/);
+        await look('menu', '#player-menu');
+        await page.keyboard.press('Escape');
+        await page.tap('[data-testid="now-shape"]');
+        assert.ok(await page.$('[data-testid="shape-capo"]'));
+        await look('shape', '[data-testid="shape-sheet"]');
+        await page.tap('[data-testid="shape-capo"]');
+        await look('shape-on', '[data-testid="shape-sheet"]');
+        assert.deepEqual(all, []);
+        assert.deepEqual(errors, []);
+      } finally {
+        await ctx.close();
+      }
+    });
 
 /** The controls whose centre is not theirs, once each is scrolled into view. */
 const unreachable = (sel) => [...document.querySelectorAll(sel)].filter((c) => {

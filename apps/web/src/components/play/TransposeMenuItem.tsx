@@ -15,8 +15,8 @@ import { MAX_TRANSPOSE, MIN_TRANSPOSE, transposeSummary } from '@/lib/play/trans
  */
 const RESET_NAME = 'Reset to original chords';
 
-/** Shown when no capo makes the song easier on guitar. */
-export const NO_CAPO_NEEDED = 'Easiest without a capo';
+/** Shown when no capo makes the song enough easier on guitar. */
+export const NO_CAPO_NEEDED = 'No capo needed';
 
 /** `easiest`: the capo that makes the song easiest on guitar; null or absent shows nothing about it. */
 export function TransposeMenuItem({ value, onChange, easiest = null }: { value: number; onChange: (n: number) => void; easiest?: CapoAdvice | null }) {

@@ -19,7 +19,7 @@ const EASY_TOP_FRET = 4;
 const MAX_NAMES = 4;
 
 export interface CapoAdvice {
-  /** 0 = no capo makes the song easier. */
+  /** 0 = no capo makes the song enough easier. */
   readonly capo: number;
   /** The chords played most at that capo, most played first (at most four). Empty at capo 0. */
   readonly chords: readonly { readonly text: string; readonly spoken: string }[];
@@ -32,7 +32,10 @@ export interface TimedChord {
   readonly label: string;
 }
 
-/** True when a hand needs a barre or a move up the neck for it; null when the label is not a chord this can read. */
+/** Whether someone who plays this part may want a capo. No part picked: may be a guitarist. */
+export const capoSuits = (part: string | null): boolean => part === null || part === 'guitar' || part === 'vocals';
+
+/** True when a hand needs a barre, a long stretch or a move up the neck for it; null when the label is not a chord this can read. */
 export function isHardShape(label: string): boolean | null {
   const chord = parseChord(label);
   if (!chord) return null;
@@ -67,7 +70,7 @@ export function easiestCapo(runs: readonly TimedChord[], musicalKey: string | nu
   for (let capo = 1; capo <= MAX_EASY_CAPO; capo++) {
     const share = hardShare(capo);
     const cost = share + capo * PER_FRET;
-    if (open - share >= MIN_CAPO_GAIN && cost < bestCost - 1e-9) {
+    if (open - share >= MIN_CAPO_GAIN - 1e-9 && cost < bestCost - 1e-9) {
       best = capo;
       bestCost = cost;
     }

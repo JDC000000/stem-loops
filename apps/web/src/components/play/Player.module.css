@@ -973,6 +973,7 @@
 .root[data-large-text] .menu { width: auto; max-width: calc(100vw - 16px); max-height: calc(100svh - 136px); }
 .root[data-large-text] .menuGroup { flex-direction: column; align-items: stretch; flex-wrap: nowrap; }
 .root[data-large-text] .menuGroup > * { flex: none; }
+.root[data-large-text] .easiest { flex-direction: column; align-items: flex-start; gap: 0; padding: 4px 12px; white-space: normal; text-align: left; }
 .root[data-large-text] .chartMode { flex-direction: column; align-items: stretch; }
 .root[data-large-text] .chartMode > .segmented { flex: none; }
 .root[data-large-text] .asideMixer { flex: 1 0 auto; }

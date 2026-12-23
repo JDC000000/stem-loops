@@ -358,7 +358,7 @@ test('easiest capo in the menu: one tap sets it, another takes it off', () =>
 test('easiest capo: a song that needs none says so; no advice for a part a capo is no use to', async () => {
   await scene({}, async (t) => {
     await openMenu(t);
-    assert.equal(t.q('easiest-none').textContent, 'Easiest without a capo');
+    assert.equal(t.q('easiest-none').textContent, 'No capo needed');
     assert.equal(t.q('easiest-capo'), null);
   });
   for (const [part, shown] of [['keys', false], ['bass', false], ['drums', false], ['guitar', true], ['vocals', true]])
@@ -407,3 +407,55 @@ test('easiest capo in the sheet: only on Guitar, only when one helps, not over a
       assert.equal(t.q('shape-capo') !== null, shown, semis);
     });
 });
+
+test('easiest capo in the sheet, following: a held tapped chord stays the tapped chord; the live chord stays live', () =>
+  scene({ ...FLAT_SONG, stored: { [Sheet.SHAPE_FOLLOW_KEY]: '1' } }, async (t) => {
+    await t.click(t.cell('Gm'));
+    await t.at(2);
+    await t.tap('shape-capo');
+    await t.at(2.5);
+    assert.equal(t.name(), 'Em', 'B♭ still sounds: the tapped Gm, at capo 3');
+    await t.tap('shape-capo');
+    await t.at(3);
+    assert.equal(t.name(), 'Gm', 'and back');
+    await t.tap('shape-capo');
+    await t.at(5);
+    assert.equal(t.name(), 'D', 'the next chord sounds: F at capo 3');
+    await t.tap('shape-capo');
+    await t.at(5.5);
+    assert.equal(t.name(), 'F', 'live stays live');
+    assert.equal(t.q('shape-name').dataset.live, 'true');
+  }));
+
+test('easiest capo reads the chords as shown: Simple and Detailed can differ', async () => {
+  // Detailed: F is 4 s of 48 (under a tenth), Fmaj7 is open: no capo. Simple joins Fmaj7 and F into 8 s of F: capo 5.
+  const song = { song: ['C:maj', 'F:maj7', 'F:maj', 'G:maj', 'A:min', 'C:maj', 'G:maj', 'A:min', 'C:maj', 'G:maj', 'C:maj', 'G:maj'], key: 'C major' };
+  await scene({ ...song, stored: { 'sl.play.chordMode.v1': 'detailed' } }, async (t) => {
+    await openMenu(t);
+    assert.equal(t.q('easiest-none').textContent, 'No capo needed');
+  });
+  await scene({ ...song, stored: { 'sl.play.chordMode.v1': 'simple' } }, async (t) => {
+    await openMenu(t);
+    assert.match(t.q('easiest-capo').textContent, /^Easiest: Capo 5/);
+  });
+});
+
+test('easiest capo in the sheet: capo on and off gives the chord back exactly as tapped, with no key known', () =>
+  scene({ song: ['Bb:maj', 'F:maj', 'G:min', 'Eb:maj'] }, async (t) => {
+    await t.tap('now-shape');
+    assert.equal(t.name(), 'B♭');
+    await t.tap('shape-capo');
+    assert.equal(t.name(), 'G');
+    await t.tap('shape-capo');
+    assert.equal(t.name(), 'B♭');
+  }));
+
+test('easiest capo in the sheet: a mouse press on it leaves Close for the sheet, so Space still plays', () =>
+  scene(FLAT_SONG, async (t) => {
+    await t.tap('now-shape');
+    assert.equal(document.activeElement, t.q('shape-close'));
+    const e = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
+    await t.dom.act(() => t.q('shape-capo').dispatchEvent(e));
+    assert.equal(e.defaultPrevented, true);
+    assert.equal(document.activeElement, t.q('shape-sheet'));
+  }));

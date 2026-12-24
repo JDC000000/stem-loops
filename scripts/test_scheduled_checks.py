@@ -172,6 +172,25 @@ class ShapeTests(unittest.TestCase):
             self.assertNotIn("secrets.", head)
             self.assertEqual([key(s, "id") for s in steps if "secrets.CI_SENTRY_DSN" in s], ["report"])
 
+    def test_runs_of_one_workflow_wait_for_each_other(self):
+        for name, text, _, _ in self.each():
+            self.assertIn("\nconcurrency:\n  group: %s\n  cancel-in-progress: false\n" % name[:-4], code(text))
+
+    def test_a_site_that_fails_both_tries_fails_the_step(self):
+        steps = {key(s, "id"): s for s in job(read("live-site-check.yml"))[1]}
+        with tempfile.TemporaryDirectory() as d:
+            for tool in ("node", "sleep", "curl"):
+                path = os.path.join(d, tool)
+                with open(path, "w") as f:
+                    f.write("#!/bin/bash\nexit %d\n" % (1 if tool == "node" else 0))
+                os.chmod(path, 0o755)
+            p = subprocess.run(["bash", "-e", "-c", script(steps["site"])], env={"PATH": f"{d}:{os.environ['PATH']}"}, capture_output=True, timeout=30)
+        self.assertEqual(p.returncode, 1)
+
+    def test_the_webkit_run_is_webkit_with_the_policy_on(self):
+        step = [s for s in job(read("webkit-journeys.yml"))[1] if key(s, "id") == "journeys"][0]
+        self.assertIn("          JOURNEY_BROWSER: webkit\n          JOURNEY_ENFORCE_CSP: '1'\n", step)
+
 
 class ReportTests(unittest.TestCase):
     """The report script, run as Actions runs it (`bash -e`), with a curl that only writes down what it got."""

@@ -1,7 +1,9 @@
 // node --test scripts/queue_test_staging.test.mjs
 // The queue test against an in-memory stand-in for the test site, its database and Stripe. No network.
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { BASE, busy, EMAIL_RE, PACE_MS, refusal, runQueueTest, SB_URL, sweep } from './queue_test_staging.mjs';
 
 const ENV = { SUPABASE_SERVICE_ROLE_KEY: 'service-key-0123456789', STRIPE_SECRET_KEY: 'sk_test_0123456789', VERCEL_AUTOMATION_BYPASS_SECRET: 'bypass-0123456789' };
@@ -277,4 +279,51 @@ test('sweep prints no secret in the lines for accounts it could not delete', asy
   assert.match(lines.join('\n'), /queue-test-1790000000000-paid-0@stemloops\.test: .*\[REDACTED\]/s);
   assert.ok(!lines.join('\n').includes('56789abcdef'));
   assert.ok(s.st.users.some((u) => u.id === 'left'));
+});
+
+test('a Stripe 403 on the customer delete keeps the account and is red', async () => {
+  const s = site(); s.st.users.push({ ...LEFT }); s.st.customers.set('left', 'cus_left');
+  const deny = (url, init) => (String(url).startsWith('https://api.stripe.com') ? new Response('{}', { status: 403 }) : s.fetchImpl(url, init));
+  assert.equal(await sweep({ env: ENV, fetchImpl: deny, log() {} }), 1);
+  assert.deepEqual(s.st.users.map((u) => u.id), ['person', 'left']);
+});
+
+test('one account that cannot be deleted does not stop the others', async () => {
+  const s = site(); s.st.users.push({ ...LEFT }, { ...LEFT, id: 'left2', email: 'queue-test-1790000000000-free-1@stemloops.test' });
+  const stuck = (url, init = {}) => (path(url) === '/auth/v1/admin/users/left' && init.method === 'DELETE' ? new Response('{}', { status: 500 }) : s.fetchImpl(url, init));
+  assert.equal(await sweep({ env: ENV, fetchImpl: stuck, log() {} }), 1);
+  assert.deepEqual(s.st.users.map((u) => u.id), ['person', 'left']);
+});
+
+test('a customer id that only starts like one is never sent to Stripe', async () => {
+  const s = site(); s.st.users.push({ ...LEFT }); s.st.customers.set('left', 'cus_a/../../subscriptions/sub_1');
+  await sweep({ env: ENV, fetchImpl: s.fetchImpl, log() {} });
+  assert.ok(!s.st.calls.some((c) => c.host === 'https://api.stripe.com'));
+});
+
+test('the run deletes the customers it saw at checkout, also when the billing table has no row', async () => {
+  const s = site();
+  const noRow = (url, init) => (path(url) === '/rest/v1/customers_billing' ? new Response('[]', { status: 200 }) : s.fetchImpl(url, init));
+  assert.equal(await runQueueTest({ env: ENV, fetchImpl: noRow, sleep: s.sleep, log() {} }), 0);
+  assert.equal(s.st.customers.size, 0);
+});
+
+test('busy means AT_CAPACITY, a sentence, and a wait above zero', () => {
+  const ok = { status: 503, json: { error_code: 'AT_CAPACITY', message: 'We are busy right now, sorry.' }, retryAfter: '120' };
+  assert.ok(busy(ok));
+  assert.ok(!busy({ ...ok, json: { ...ok.json, error_code: 'INTERNAL_ERROR' } }));
+  assert.ok(!busy({ ...ok, json: { ...ok.json, message: '' } }));
+  assert.ok(!busy({ ...ok, retryAfter: '0' }));
+});
+
+const cli = (mode, env) => spawnSync(process.execPath, ['--import', 'data:text/javascript,globalThis.fetch=async()=>new Response(\'{"users":[]}\')', fileURLToPath(new URL('./queue_test_staging.mjs', import.meta.url)), mode], { env, encoding: 'utf8', timeout: 20_000 });
+
+test('the command line: sweep sweeps, a refusal exits 2, an unknown mode runs nothing', () => {
+  const ok = cli('sweep', ENV);
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.match(ok.stdout, /^sweep: 0 account\(s\) found/);
+  assert.equal(cli('run', {}).status, 2);
+  const odd = cli('seep', ENV);
+  assert.equal(odd.status, 2);
+  assert.match(odd.stderr, /usage:/);
 });

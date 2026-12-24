@@ -202,7 +202,7 @@ test('24h: picking an old song shows Cut DISABLED with the plain reason, WITHOUT
     assert.equal(btn.disabled, true, 'the Cut control is live on a song older than 24 hours');
     assert.equal(btn.getAttribute('aria-describedby'), 'lp-closed-why');
     const why = dom.find('#lp-closed-why').textContent;
-    assert.match(why, /within 24 hours/);
+    assert.match(why, /within 7 days/);
     assert.match(why, /on our end/);
     assert.doesNotMatch(why, /on our side/);
     assert.ok(!dom.find('[data-testid="loop-results"]'));
@@ -281,7 +281,7 @@ test('a pasted link to a song this browser has never seen, answered 404, is clos
     assert.equal(dom.find('[data-testid="cut-loops"]').disabled, true);
     // #357: since B1 only the audio goes at 24 h on Free.
     const closed = dom.find('[data-testid="lp-closed"]').textContent;
-    assert.match(closed, /On Free, a song’s audio is deleted 24 hours after it is split/);
+    assert.match(closed, /On Free, a song’s audio is deleted 7 days after it is split/);
     assert.doesNotMatch(closed, /songs are deleted 24 hours after they are split/);
     // A 404 may be a demo, unfinished, someone else's or mistyped song: no library promise.
     assert.doesNotMatch(closed, /library|title, BPM and key/i);
@@ -435,7 +435,7 @@ test('library: signed out behaves exactly as before (old browser song closed wit
 // the "Download what you want to keep" data-safety line; the footer keeps only the rights line.
 const INTRO_LEDE = 'Bar-length loops from each stem, as 24-bit WAV files.';
 const INTRO_NOTE =
-  'Loops are cut only when you ask, while the song is kept: on Free, 24 hours after you split it; on Pro and Studio, while you subscribe plus 30 days. Download what you want to keep.';
+  'Loops are cut only when you ask, while the song is kept: on Free, 7 days after you split it; on Pro and Studio, while you subscribe plus 30 days. Download what you want to keep.';
 const FOOT = 'Splitting a song does not change who owns it; see the terms.';
 
 // #344: an anonymous job gets no library row, so no state may promise one; the copy is the
@@ -446,7 +446,7 @@ for (const [name, mk] of [
   ['library unreadable', (d) => libraryDeps(d, { kind: 'error' })],
   ['no library dep', (d) => d],
 ]) {
-  test(`copy (#15, #344): ${name}, a ~40-word intro with Free's exact 24 hours and "Download what you want to keep"`, async () => {
+  test(`copy (#15, #344): ${name}, a ~40-word intro with Free's exact 7 days and "Download what you want to keep"`, async () => {
     const LoopsView = await loadLoopsView();
     const { deps } = harness();
     await withDom(async (dom) => {

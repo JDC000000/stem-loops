@@ -239,7 +239,7 @@ test('/loops intro: names the product, links sign-in with a return path to /loop
   assert.ok(words.length >= 30 && words.length <= 45, `intro is ${words.length} words: ${main}`);
   assert.match(html, /<p class="lp-lede">\s*Bar-length loops from each stem, as 24-bit WAV files\.\s*<\/p>/);
   const when = html.match(/data-testid="loops-intro-retention"[^>]*>([\s\S]*?)<\/p>/)[1].replace(/\s+/g, ' ').trim();
-  assert.equal(when, 'On Free, songs are kept 24 hours after you split them. Download what you want to keep.');
+  assert.equal(when, 'On Free, songs are kept 7 days after you split them. Download what you want to keep.');
   assert.equal((flat.match(/Download what you want to keep\./g) ?? []).length, 1);
   for (const gone of [/What you get/, /How it works/, /Hear one first/, /Can I use the loops commercially/, /press Cut/i, /\bjob\b/i, /separate tool from Play along/i])
     assert.doesNotMatch(flat, gone);

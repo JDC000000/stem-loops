@@ -125,16 +125,18 @@ export default function TermsPage() {
             </p>
 
             <h2>Deletion</h2>
-            {/* Source of truth: 24 hours = RETENTION_HOURS, 30 days = PAID_RETENTION_GRACE_DAYS (lib/retention.ts;
+            {/* Source of truth: 7 days = FREE_RETENTION_HOURS / 24 from FREE_7D_CUTOVER, 24 hours = RETENTION_HOURS,
+                30 days = PAID_RETENTION_GRACE_DAYS (lib/retention.ts;
                 jobs.expires_at default, migration 007). Pinned by test/chords-switch-surfaces.test.mjs. The
                 "chord corrections" line below is a DISCLOSURE of data that exists, so DB-17 leaves it on. */}
             <p>
-              Your files, stems, loops and song details are deleted after 24 hours — download what you want to keep.
+              Your files, stems, loops and song details are deleted after 7 days — download what you want to keep.
             </p>
             <p>
-              That is the Free plan, and every song started without an account. On Pro and Studio, the songs in your account
+              That is the Free plan, for a song you start while signed in from 24 December 2026. A song started without an
+              account, or before that day, is deleted after 24 hours. On Pro and Studio, the songs in your account
               are kept as your library while your subscription is active, and for 30 days after it ends; then they are
-              deleted the same way. A song you start after your plan has ended is deleted after 24 hours.
+              deleted the same way. A song you start after your plan has ended is deleted after 7 days.
             </p>
             <p>
               Some things outlive that: your account, until you delete it; your song library’s record of each song you

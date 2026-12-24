@@ -273,12 +273,12 @@ test('terms: metadata is the terms metadata, not another page’s', async () => 
   assert.match(page.metaSpaced, /\/terms/);
 });
 
-test('terms: Free\'s 24 hours stays exact, and the paid library is stated with its 30 days (2026-11-15)', async () => {
+test('terms: Free\'s 7 days and the 24 hours without an account stay exact, and the paid library is stated with its 30 days (2026-11-15)', async () => {
   const page = await renderPage(TERMS);
-  assertSays(assert, page, 'Your files, stems, loops and song details are deleted after 24 hours', 'terms');
-  assertSays(assert, page, 'That is the Free plan, and every song started without an account.', 'terms');
+  assertSays(assert, page, 'Your files, stems, loops and song details are deleted after 7 days', 'terms');
+  assertSays(assert, page, 'That is the Free plan, for a song you start while signed in from 24 December 2026. A song started without an account, or before that day, is deleted after 24 hours.', 'terms');
   assertSays(assert, page, 'On Pro and Studio, the songs in your account are kept as your library while your subscription is active, and for 30 days after it ends', 'terms');
-  assertSays(assert, page, 'A song you start after your plan has ended is deleted after 24 hours.', 'terms');
+  assertSays(assert, page, 'A song you start after your plan has ended is deleted after 7 days.', 'terms');
 });
 
 test('terms (Phase B, PB-1): the song library record and set lists outlive the 24 hours until removed or the account is deleted', async () => {
@@ -335,11 +335,11 @@ test('terms (D11): no "job" and no song/job IDs in the rendered text or metadata
     for (const s of [
       'Processing the song also finds bar-length loops you can cut and download.',
       'You need an account to start a song: uploading a file or adding a song link on the home page asks you to sign in first.',
-      'Your files, stems, loops and song details are deleted after 24 hours',
-      'That is the Free plan, and every song started without an account.',
+      'Your files, stems, loops and song details are deleted after 7 days',
+      'That is the Free plan, for a song you start while signed in from 24 December 2026. A song started without an account, or before that day, is deleted after 24 hours.',
       'a stripped-down shell of any song that charged a credit, so purchases stay accounted for;',
       'Every other song is deleted outright.',
-      'Last updated 23 December 2026',
+      'Last updated 24 December 2026',
     ]) assertSays(assert, page, s, tag);
   }
 });

@@ -23,7 +23,7 @@ export default function LoopsIntro() {
             Bar-length loops from each stem, as 24-bit WAV files.
           </p>
           <p className="lp-note" data-testid="loops-intro-retention">
-            On Free, songs are kept 24 hours after you split them. Download what
+            On Free, songs are kept 7 days after you split them. Download what
             you want to keep.
           </p>
           <div className="lp-cta-row">

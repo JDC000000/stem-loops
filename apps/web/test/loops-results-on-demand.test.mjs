@@ -593,7 +593,7 @@ test('24h: a job past expires_at shows Cut DISABLED with the plain reason, and a
     const why = dom.find('#cut-closed');
     assert.ok(why, 'no explanation beside the disabled control');
     assert.equal(why.getAttribute('data-reason'), 'expired');
-    assert.match(why.textContent, /within 24 hours/);
+    assert.match(why.textContent, /within 7 days/);
     assert.match(why.textContent, /on our end/);
     assert.ok(!dom.find('[data-testid="cut-explainer"]'), 'the "ready to cut" line must not sit beside a disabled button');
 

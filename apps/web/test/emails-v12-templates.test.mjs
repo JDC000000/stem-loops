@@ -335,7 +335,7 @@ test('library retention: R5 names the 30 days after the end date; R6 says 30 mor
   }
   assert.match(endingNoDate.text, /keep their audio for 30 days after your plan ends\. Then the audio, stems, loops/);
   const ended = renderPlanEnded({ plan_code: 'pro', period_end: null, now: '2026-11-14T00:00:00Z', free_quota: 5 });
-  assert.match(ended.text, /Songs already in your library keep their audio for 30 more days\. Then the audio, stems, loops and other files made from it are deleted, but each song stays in your library with its title, and its BPM and key where we found them\. On the Free plan, a new song’s audio is deleted after 24 hours\./);
+  assert.match(ended.text, /Songs already in your library keep their audio for 30 more days\. Then the audio, stems, loops and other files made from it are deleted, but each song stays in your library with its title, and its BPM and key where we found them\. On the Free plan, a new song’s audio is deleted after 7 days\./);
   // #344: R6 must never again say library songs are deleted outright, with or without an end date.
   const endedDated = renderPlanEnded({ plan_code: 'studio', period_end: '2027-01-15T00:00:00Z', now: '2027-01-15T12:00:00Z', free_quota: 5 });
   for (const o of [ended, endedDated]) {

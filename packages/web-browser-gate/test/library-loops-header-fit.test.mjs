@@ -286,7 +286,7 @@ for (const [w, h] of [[390, 844], [360, 800]]) {
       });
       const tag = `${w}x${h}`;
       const f = [];
-      if (m.note !== 'On Free, audio is deleted after 24 hours. Download what you want to keep.') f.push(`${tag}: note reads "${m.note}"`);
+      if (m.note !== 'On Free, audio is deleted after 7 days. Download what you want to keep.') f.push(`${tag}: note reads "${m.note}"`);
       if (m.noteLines > 2) f.push(`${tag}: the note runs to ${m.noteLines} lines, want at most 2`);
       const v = await seen(page, '[data-testid="history-retention-note"]');
       if (!v.ok) f.push(`${tag}: the retention note is not visible (${v.why})`);

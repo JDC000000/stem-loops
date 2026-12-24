@@ -124,10 +124,12 @@
 .btn-download-wav { width: 44px; padding: 0; }
 .btn-download-wav .lc-icon { width: 16px; height: 16px; }
 
-/* round 3 (R2 minor 8): a tighter row pitch on wide screens with a fine pointer. The 44px play and
-   WAV targets still fit: 44 + 2 x 9px padding + the 1px rule = 63px. */
+/* round 3 (R2 minor 8): a tighter row pitch on wide screens with a fine pointer, 84px -> 63px: the
+   46px name-over-waveform + 2 x 8px padding + the 1px rule, and no row gap (globals.css gives
+   .loop-grid a 12px gap; the rules already separate the rows). The 44px play and WAV targets fit. */
 @media (min-width: 1024px) and (pointer: fine) {
-  .loop-card { min-height: 0; padding: 9px 0; }
+  .loop-grid { row-gap: 0; }
+  .loop-card { min-height: 0; padding: 8px 0; }
 }
 
 /* No horizontal overflow on any viewport. Not `overflow-x: hidden`: that would make the results a

@@ -121,8 +121,10 @@
   .lp-wrap[data-empty='true'] { grid-template-columns: minmax(0, 560px); }
   .lp-master {
     position: sticky;
-    top: 0;
-    max-height: 100vh;
+    /* round 3: the column's bottom edge sits inside the viewport under the nav (about 82px), so the
+       end-of-list fade below is on screen, not 130px under the fold */
+    top: 16px;
+    max-height: calc(100vh - 96px);
     overflow-y: auto;
     overscroll-behavior: contain;
     /* room for the focus ring of the rows, which the scroll box would clip */

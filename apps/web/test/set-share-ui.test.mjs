@@ -350,7 +350,7 @@ test('a link found on after the sheet opened: focus goes from "Create link" to "
 });
 
 test('a turn-off that fails after the sheet was closed opens it again: the link is still on (own set and a bandmate’s copy)', async () => {
-  for (const from_share of [false, true]) {
+  for (const [from_share, over] of [[false, 'delete'], [false, 'rename'], [true]]) {
     await withDom(async (dom) => {
       const had = globalThis.fetch;
       let fail;
@@ -376,10 +376,10 @@ test('a turn-off that fails after the sheet was closed opens it again: the link 
         await click(dom, byShare(dom, 'confirm'));
         await closeShare(dom);
         assert.ok(!sheetOpen(dom));
-        if (!from_share) {
+        if (over) {
           await click(dom, byId(dom, 'set-edit'));
-          await click(dom, byId(dom, 'set-delete'));
-          assert.equal(byId(dom, 'set-delete-sheet').closest('[hidden]'), null);
+          await click(dom, byId(dom, `set-${over}`));
+          assert.ok(byId(dom, `set-${over}-sheet`));
         }
         await dom.act(async () => { fail(); });
         await dom.act();
@@ -387,7 +387,7 @@ test('a turn-off that fails after the sheet was closed opens it again: the link 
         assert.equal(byId(dom, 'set-share-message').textContent, 'We could not turn off your link, so it is still on. Please try again.');
         assert.ok(byShare(dom, 'copy') && dom.find('#set-share-link').value.endsWith(TOKEN));
         assert.equal(dom.window.document.activeElement, byId(dom, 'set-share-message'), 'so it is read out');
-        assert.ok(!byId(dom, 'set-delete-sheet'), 'not under another sheet');
+        assert.ok(!byId(dom, `set-${over}-sheet`), 'not under another sheet');
       } finally {
         globalThis.fetch = had;
         await dom.unmountAll();

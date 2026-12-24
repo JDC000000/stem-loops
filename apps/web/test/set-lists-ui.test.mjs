@@ -574,6 +574,7 @@ test('QA R7: renaming after the session ended (401) shows the Sign in line in th
       assert.ok(line, 'the line is in the sheet, where they are looking');
       assert.equal(line.querySelector('a').textContent, 'Sign in');
       assert.equal(form.querySelector('[role="alert"]:not([data-testid])'), null, 'no bare "Sign in to change your set lists." line');
+      assert.equal(dom.findAll('[data-testid="set-signed-out"]').length, 1, 'said once: not again on the page behind the sheet');
     } finally { f.restore(); await dom.unmountAll(); }
   });
 });

@@ -1146,7 +1146,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
       <p className={styles.status} role="status" aria-live="polite" data-testid="set-notice">
         {addingLine && !addOpen && notice !== STILL_SAVING ? addingLine : (notice ?? '')}
       </p>
-      {signedOut ? <SignedOutLine id={id} /> : null}
+      {signedOut && !rename ? <SignedOutLine id={id} /> : null}
 
       {list.items.length === 0 ? (
         <>

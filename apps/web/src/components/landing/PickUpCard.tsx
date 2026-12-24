@@ -3,11 +3,15 @@
 // "Pick up where you left off" on the home page (Jon 2026-12-22, idea 5; lib/pick-up.ts).
 // For a returning signed-in player: the last song they opened, the part they play and one Play
 // button.
+// A SONG STILL BEING MADE comes first (29B QA R2): after Back from the waiting page the card says
+// "Your song is being made", its title when known, and "Open it" back to /jobs/<id>, so the same
+// song is not sent again. Once it is done the card is the last song, as before.
 //
 // RENDERS NOTHING until it knows, and nothing at all for:
 //   * a signed-out visitor (no session cookie: no request is made, lib/session-hint.ts);
 //   * a first visit on this browser (no song ever opened here: no request is made);
-//   * a song that is gone, not theirs or not finished (the route answers song: null);
+//   * a song that is gone or not theirs, and nothing being made (the route answers song: null,
+//     making: null);
 //   * any error. The home page is then exactly as it was.
 // WHERE IT GOES (29C, 12-23; the home page mounts it twice, place="top" and place="below"):
 //   * a device that showed the card last time: ABOVE the paste box, in space the landing's boot
@@ -50,6 +54,8 @@ export type PickUpDeps = {
   expected: () => boolean;
   /** The space turned out not to be needed: close it. */
   release: () => void;
+  /** A restored page has a card for the space above the paste box: hold it again. */
+  hold?: () => void;
   /** Run fn after ms; returns a cancel. Defaults to setTimeout. */
   after?: (ms: number, fn: () => void) => () => void;
 };
@@ -85,6 +91,13 @@ const browserDeps: PickUpDeps = {
       document.documentElement.classList.remove(PICK_UP_EXPECTED_CLASS);
     } catch {
       /* nothing reserved */
+    }
+  },
+  hold: () => {
+    try {
+      document.documentElement.classList.add(PICK_UP_EXPECTED_CLASS);
+    } catch {
+      /* the card stays hidden, as before */
     }
   },
 };
@@ -127,7 +140,13 @@ export function PickUpCard({ deps = browserDeps, place }: { deps?: PickUpDeps; p
           deps.release();
         })
       : () => {};
-    (async () => {
+    // restored: Back brought this page back from the back/forward cache (pageshow, persisted).
+    // React keeps its old state and runs no mount effect, so the card asks again: the song sent
+    // just before leaving may now be in the making (29B QA R2). The page is already laid out, so
+    // the answer replaces what the card shows, card or none, and the held-space timer is not used;
+    // above the paste box the space is held again for a card and closed for none.
+    const load = async (restored: boolean) => {
+      const store = deps.storage();
       try {
         if (!mayBeSignedIn(deps.cookie)) return;
         const ids = pickUpCandidates(readLastOpened(store));
@@ -137,7 +156,14 @@ export function PickUpCard({ deps = browserDeps, place }: { deps?: PickUpDeps; p
         if (!res.ok) return remember(store, 0); // a refusal now is likely next time too
         const v = pickUpView(await res.json(), deps.part(), (id) => readResume(id, store));
         if (!v) remember(store, 0);
-        if (live && v && !late) {
+        if (live && restored) {
+          shown = shown || !!v;
+          // The top slot is shown only with html.pick-up-expected: hold it again for a card,
+          // close it when there is none (no empty hole above the paste box).
+          if (top && v) deps.hold?.();
+          if (top && !v) deps.release();
+          setView(v);
+        } else if (live && v && !late) {
           shown = true;
           setView(v);
         }
@@ -145,19 +171,33 @@ export function PickUpCard({ deps = browserDeps, place }: { deps?: PickUpDeps; p
         // Nothing to show: the home page stays as it is, and no space is held next time.
         remember(store, 0);
       } finally {
-        cancel();
-        if (top && !shown && live) deps.release();
+        if (!restored) {
+          cancel();
+          if (top && !shown && live) deps.release();
+        }
       }
-    })();
+    };
+    void load(false);
+    const onShow = (e: PageTransitionEvent) => {
+      if (e.persisted) void load(true);
+    };
+    window.addEventListener('pageshow', onShow);
     return () => {
       live = false;
       cancel();
+      window.removeEventListener('pageshow', onShow);
     };
   }, [deps, place]);
 
   if (!view) return null;
   return (
-    <section ref={card} className="pick-up" aria-labelledby="pick-up-h" data-testid="pick-up">
+    <section
+      ref={card}
+      className="pick-up"
+      aria-labelledby="pick-up-h"
+      data-testid="pick-up"
+      data-state={view.making ? 'making' : 'last'}
+    >
       <p className="pick-up-kicker">{view.kicker}</p>
       <h2 id="pick-up-h" className="pick-up-title" data-testid="pick-up-title">
         {view.title}

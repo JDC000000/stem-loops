@@ -206,3 +206,20 @@ test('#816 the welcomed_at read before the "active" email hangs: 200, and the pl
   assert.deepEqual(globalThis.__asked, ['sendWelcomeIfFirstTime']);
   assert.equal(state.subscriptions[0].status, 'active');
 });
+
+test('#816 time spent before the handler (verifying the event) counts against the 55 s', async (t) => {
+  const { post } = await silentEmails(t);
+  const parse = h.provider.handleWebhook.bind(h.provider);
+  t.mock.method(h.provider, 'handleWebhook', async (...a) => { const e = await parse(...a); t.mock.timers.tick(45_000); return e; });
+  h.subs.sub_test_1 = sub();
+  assert.deepEqual(await post('invoice.paid', invoiceFixture()), { status: 200, seconds: 55 });
+});
+
+test('#816 an email step that fails is logged, and Stripe still gets its 200', async (t) => {
+  const log = t.mock.method(console, 'error', () => {});
+  const state = makeState(); state.users.push({ id: USER, email: 'payer@example.com' });
+  const boom = dataUrl(NAMES.map((n) => `export const ${n} = async () => { throw new Error('boom'); };`).join('\n'));
+  const route = await loadWebhookRoute(h.provider, state, { transform: (s) => s.replace("'@/lib/emails/dispatch'", `'${boom}'`) });
+  assert.equal((await deliver(route, envelope('customer.subscription.created', sub()))).status, 200);
+  assert.ok(log.mock.calls.some((c) => String(c.arguments[0]).includes('email dispatch failed (welcome:first_time)')));
+});

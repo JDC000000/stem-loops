@@ -297,7 +297,8 @@ async function loadLoopResults() {
   const cardFile = join(outDir, 'card.mjs');
   writeFileSync(
     cardFile,
-    `import { jsx } from 'react/jsx-runtime'; export const LoopCard = () => jsx('div', {});`,
+    `import { jsx } from 'react/jsx-runtime'; export const LoopCard = () => jsx('div', {});
+     export const sectionTitles = (rows) => rows.map((r) => r.section_label || 'Loop');`,
   );
   const zipFile = join(outDir, 'zipLoops.mjs');
   writeFileSync(zipFile, compile(readFileSync(join(WEB, 'src/lib/zipLoops.ts'), 'utf8')));

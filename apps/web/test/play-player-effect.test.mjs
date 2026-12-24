@@ -157,8 +157,12 @@ function workingContext(opts) {
     },
     createBuffer(c, length, sampleRate) { return fakeBuf(length, sampleRate); },
     async decodeAudioData() {
-      globalThis.__decodeProbe.started += 1;
-      if (globalThis.__decodeProbe.gate) await globalThis.__decodeProbe.gate;
+      const probe = globalThis.__decodeProbe;
+      probe.started += 1;
+      probe.peak = Math.max(probe.peak, ++probe.live);
+      if (probe.gate) await probe.gate;
+      await Promise.resolve();
+      probe.live -= 1;
       // #partial-load R1 B2: `__decodeFail` makes every decode reject, as WebKit does.
       if (globalThis.__decodeFail) throw new DOMException('Decoding failed', 'EncodingError');
       return fakeBuf(120 * ctx.sampleRate, ctx.sampleRate);
@@ -207,7 +211,7 @@ globalThis.__decodeFail = false;
 // count of decodes started. One object, mutated in place: the harness reverts global writes.
 globalThis.__stemScope = null;
 globalThis.__cacheStorage = null;
-globalThis.__decodeProbe = { started: 0, gate: null };
+globalThis.__decodeProbe = { started: 0, gate: null, live: 0, peak: 0 };
 globalThis.caches = {
   open: async (name) => {
     if (!globalThis.__cacheStorage) throw new DOMException('no cache in this test', 'SecurityError');
@@ -1266,4 +1270,33 @@ test('faster first sound: a demo song with no reachable stem shows the same mess
     assert.equal(p.phase(), 'load-error');
     assert.match(p.banner() ?? '', new RegExp(FETCH_HTTP_MESSAGE.slice(0, 20).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
   }, { isDemo: true });
+});
+
+test('faster first sound: two decodes at once ONLY for a demo song in a desktop Chromium browser', async () => {
+  const cases = [
+    { isDemo: true, chromium: true, peak: 2 },
+    { isDemo: true, chromium: false, peak: 1 }, // Safari, an iPad with a trackpad, Firefox
+    { isDemo: true, chromium: true, mobile: true, peak: 1 },
+    { isDemo: false, chromium: true, peak: 1 },
+  ];
+  globalThis.__audioMode = 'fake';
+  for (const c of cases) {
+    Object.assign(globalThis.__decodeProbe, { started: 0, live: 0, peak: 0 });
+    await mountPlayer(
+      router(() => ({ body: manifest('ready') }), () => ({ bytes: new Uint8Array([1, 2, 3]) })),
+      async (p) => {
+        await p.untilLoaded();
+        assert.equal(p.phase(), 'ready');
+        assert.equal(globalThis.__decodeProbe.started, PLAYABLE_STEMS.length);
+        assert.equal(globalThis.__decodeProbe.peak, c.peak, JSON.stringify(c));
+      },
+      { isDemo: c.isDemo },
+      () => {
+        if (!c.chromium) return () => {};
+        Object.defineProperty(globalThis.navigator, 'userAgentData', { configurable: true, value: { mobile: !!c.mobile } });
+        return () => { delete globalThis.navigator.userAgentData; };
+      },
+    );
+  }
+  globalThis.__audioMode = 'throw';
 });

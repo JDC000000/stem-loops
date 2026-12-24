@@ -313,8 +313,8 @@ export interface EngineLoadOptions {
    */
   readonly feed?: () => Promise<StemSource | null>;
   /**
-   * How many stems may decode at once; default 1. 2 is for a short song on a desktop only:
-   * see "TWO AT ONCE" in engine.ts. Any other value is 1.
+   * How many stems may decode at once; default 1. 2 is for a desktop only, and the engine
+   * keeps to 1 for a long song: see "TWO AT ONCE" in engine.ts. Any other value is 1.
    */
   readonly lanes?: 1 | 2;
 }

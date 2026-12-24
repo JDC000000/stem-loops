@@ -1730,3 +1730,17 @@ test('#896: the failed alert holds the heading and reason only, so the actions b
     },
   );
 });
+
+test('a demo page asks for the stem list while the job read is still out; any other page does not', async () => {
+  for (const demo of [true, false]) {
+    const list = [];
+    // The job read (and the early list) never answer: only the requests matter.
+    await drive(
+      () => { list.push(fetches.at(-1)); return new Promise(() => {}); },
+      async () => {
+        assert.deepEqual(list.slice().sort(), demo ? ['/api/jobs/demo-early', '/api/jobs/demo-early/stems'] : ['/api/jobs/demo-early']);
+      },
+      { id: 'demo-early', demo },
+    );
+  }
+});

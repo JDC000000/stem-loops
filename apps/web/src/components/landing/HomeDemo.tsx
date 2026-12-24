@@ -32,6 +32,8 @@ interface ApiDemo {
   readonly slug: string | null;
 }
 
+const DEMOS_TIMEOUT_MS = 10_000;
+
 interface Warm {
   readonly mod: Promise<{ default: LayerComponent }>;
   readonly demos: Promise<readonly ApiDemo[] | null>;
@@ -42,7 +44,8 @@ function warmUp(ref: { current: Warm | null }): Warm {
   if (ref.current) return ref.current;
   const warm: Warm = {
     mod: import('./DemoPlayerLayer'),
-    demos: fetch('/api/demos').then(async (res) => {
+    // A request that hangs must not leave a later tap on "Opening the player…" for good.
+    demos: fetch('/api/demos', { signal: AbortSignal.timeout?.(DEMOS_TIMEOUT_MS) }).then(async (res) => {
       const body = (await res.json().catch(() => null)) as { demos?: ApiDemo[] } | null;
       return res.ok ? body?.demos ?? null : null;
     }),
@@ -52,7 +55,7 @@ function warmUp(ref: { current: Warm | null }): Warm {
     if (ref.current === warm) ref.current = null;
   };
   warm.mod.catch(drop);
-  warm.demos.then((d) => d || drop(), drop);
+  warm.demos.then((d) => d?.length || drop(), drop);
   return warm;
 }
 

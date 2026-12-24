@@ -155,10 +155,12 @@
  *
  * TWO AT ONCE (2026-12-23, `EngineLoadOptions.lanes`), AND ONLY THEN. A demo song on a
  * desktop may decode two stems at a time. That holds at most EIGHT whole-track mono buffers
- * of live PCM (two stereo decodes beside four monos) instead of seven, but of a short song:
- * the longest demo is 214 s, and 8 x 214 s is less PCM than the 7 x 300 s this engine already
- * loads one at a time. Player.tsx picks the number; the default stays 1, and phones,
- * tablets and low-memory devices always get 1 (WebKit bug 227636, above).
+ * of live PCM (two stereo decodes beside four monos) instead of seven, so `load()` allows it
+ * only for a song of at most 262.5 s, measured on its first decoded stem: 8 x 262.5 s is the
+ * 7 x 300 s this engine already loads one at a time. That bounds LIVE PCM only. The process
+ * peak is set inside `decodeAudioData` (above), and two of those at once has NOT been
+ * measured. Player.tsx asks for it; the default stays 1, and phones, tablets, low-memory
+ * devices and WebKit always get 1 (WebKit bug 227636, above).
  *
  * PHONES (2026-11-15). Everything above is the DESKTOP path, 48 kHz. Phones,
  * touch-only tablets and low-memory devices pass `decodeSampleRate` =
@@ -880,14 +882,14 @@ export class WebAudioPlayEngine implements PlayEngine {
         if (!got.buffer) {
           availability = 'encode_failed';
         } else {
-          // One stem at a time, and `downmixToMono` CONSUMES the decode: the
+          // One stem at a time per lane, and `downmixToMono` CONSUMES the decode: the
           // stereo channels are freed inside that call, not left for GC, so
           // the next decode starts from the mono-only floor.
           this.buffers.set(name, downmixToMono(ctx, got.buffer));
           got = { buffer: null, error: null };
           // #partial-load: the caller stores the stem now that it is known to decode
           // here (load-stems.ts commitStem), BETWEEN decodes, so the store's copy of the
-          // bytes never coexists with a decode. Bounded by the caller; a throw is ignored.
+          // bytes never coexists with a decode in this lane. Bounded by the caller; a throw is ignored.
           if (opts.onDecoded) {
             try {
               await opts.onDecoded(name, bytes);
@@ -912,6 +914,11 @@ export class WebAudioPlayEngine implements PlayEngine {
       this.stems.set(name, blankStem(availability));
       report[name] = { outcome: availability === 'ready' ? 'ok' : 'failed', error, retried, healed };
     };
+    // TWO AT ONCE (top of file): the second lane opens only once a decoded stem has shown that
+    // the song is short enough, so the bound never rests on who asked for it.
+    let second: Promise<void> | null = null;
+    const shortEnough = () =>
+      Array.from(this.buffers.values()).some((b) => b.duration * (PLAYABLE_STEMS.length + 2) <= MAX_TRACK_SEC * (PLAYABLE_STEMS.length + 1));
     const lane = async (): Promise<void> => {
       for (;;) {
         const source = await next();
@@ -920,9 +927,11 @@ export class WebAudioPlayEngine implements PlayEngine {
         taken.add(source.name);
         await loadOne(source);
         if (superseded()) return;
+        if (opts.lanes === 2 && !second && shortEnough()) second = lane();
       }
     };
-    await Promise.all(opts.lanes === 2 ? [lane(), lane()] : [lane()]);
+    await lane();
+    await second;
     if (superseded()) return;
     const supplied = taken.size;
     // Back into contract order, whatever order the stems arrived or decoded in. The same state

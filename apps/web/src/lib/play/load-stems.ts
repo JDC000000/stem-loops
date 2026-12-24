@@ -149,7 +149,7 @@ import type { LoadedStems, StemName, StemSource } from './types.ts';
 import { STEM_SIGNED_URL_TTL_SEC } from '../stem-keys.ts';
 import { CACHE_OP_TIMEOUT_MS, CACHE_TAIL_TIMEOUT_MS, openStemCache, purgeStemCacheJob, withTimeout } from './stem-cache.ts';
 import type { StemCacheConfig, StemCacheHandle } from './stem-cache.ts';
-import { stemManifestUrl } from './early-manifest.ts';
+import { stemManifestUrl, type EarlyManifest } from './early-manifest.ts';
 
 export const MAX_MANIFEST_REFRESHES = 2;
 
@@ -396,7 +396,8 @@ export interface LoadStemsOptions {
    * one with `commitStem` once it has DECODED, then calls `finish`. So no Response copy of
    * a stem's bytes is alive while the six stems download or while the engine decodes, and a
    * stem that does not decode on this device is never cached. Default false (store during
-   * the load, as Q2 shipped). The Player passes true.
+   * the load, as Q2 shipped). The Player passes true. (With `onStem`, a decoded stem is stored
+   * while others still download: one compressed copy at a time per decode lane.)
    */
   readonly deferStore?: boolean;
   /**
@@ -411,7 +412,7 @@ export interface LoadStemsOptions {
    * An answer to the stem-list request that the page already asked for (early-manifest.ts). Used
    * for the FIRST read only; if that request failed at the network, the loader asks itself.
    */
-  readonly firstManifest?: Promise<Response> | null;
+  readonly firstManifest?: EarlyManifest | null;
 }
 
 /** Macrotask yield before a network stem's one re-decode (healStem): lets the failed attempt's garbage go. */
@@ -609,10 +610,12 @@ export async function loadStems(jobId: string, opts: LoadStemsOptions = {}): Pro
   };
 
   let early = opts.firstManifest ?? null;
+  /** Settles (null) when the load is cancelled: the early request has its own life. */
+  const aborted = new Promise<null>((resolve) => ctl.signal.addEventListener('abort', () => resolve(null), { once: true }));
   async function fetchManifest(): Promise<ParsedManifest> {
     let res: Response;
     try {
-      const first = early && (await early.catch(() => null));
+      const first = early && (await Promise.race([early.response.catch(() => null), aborted]));
       early = null;
       throwIfAborted();
       res = first ?? (await doFetch(manifestUrl, { signal: ctl.signal, cache: 'no-store' }));
@@ -656,7 +659,7 @@ export async function loadStems(jobId: string, opts: LoadStemsOptions = {}): Pro
     let current = first.urls;
     // When the URLs in `current` were handed to us, and for how long the route
     // said they live. Only read on the transient-retry path (note 6).
-    let issuedAt = now();
+    let issuedAt = opts.firstManifest?.at ?? now();
     let expiresInSec = first.expiresInSec;
     let manifestState = first.state;
     let freeRepaste = first.freeRepaste;

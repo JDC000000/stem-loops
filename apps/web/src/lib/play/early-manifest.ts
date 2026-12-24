@@ -12,29 +12,39 @@
  */
 export const EARLY_MANIFEST_MAX_AGE_MS = 15_000;
 
-interface Held {
-  readonly jobId: string;
+export interface EarlyManifest {
+  /** When it was asked for (ms): its signed URLs are at most this old. */
   readonly at: number;
   readonly response: Promise<Response>;
 }
-let held: Held | null = null;
-
-const fresh = (h: Held, jobId: string, now: number) => h.jobId === jobId && now - h.at < EARLY_MANIFEST_MAX_AGE_MS;
+let held: (EarlyManifest & { readonly jobId: string; readonly timer: ReturnType<typeof setTimeout> }) | null = null;
 
 export function stemManifestUrl(jobId: string, baseUrl = ''): string {
   return `${baseUrl}/api/jobs/${encodeURIComponent(jobId)}/stems`;
 }
 
-export function requestManifestEarly(jobId: string, now: number = Date.now()): void {
-  if (held && fresh(held, jobId, now)) return;
-  const response = Promise.resolve().then(() => fetch(stemManifestUrl(jobId), { cache: 'no-store' }));
-  // Nobody may ever take it (the visitor went back): that must not be an unhandled rejection.
-  response.catch(() => {});
-  held = { jobId, at: now, response };
-}
-
-export function takeEarlyManifest(jobId: string, now: number = Date.now()): Promise<Response> | null {
+function letGo(): typeof held {
   const h = held;
   held = null;
-  return h && fresh(h, jobId, now) ? h.response : null;
+  if (h) clearTimeout(h.timer);
+  return h;
+}
+
+export function requestManifestEarly(jobId: string): void {
+  if (held?.jobId === jobId) return;
+  const response = Promise.resolve().then(() => fetch(stemManifestUrl(jobId), { cache: 'no-store' }));
+  const drop = () => {
+    if (held === mine) letGo();
+  };
+  letGo();
+  const mine = { jobId, at: Date.now(), response, timer: setTimeout(drop, EARLY_MANIFEST_MAX_AGE_MS) };
+  held = mine;
+  // A refusal or a network failure nobody has taken yet is not kept: the player asks itself.
+  // (The catch also stops an untaken failure from being an unhandled rejection.)
+  response.then((res) => res.ok || drop(), drop);
+}
+
+export function takeEarlyManifest(jobId: string): EarlyManifest | null {
+  const h = letGo();
+  return h?.jobId === jobId ? { at: h.at, response: h.response } : null;
 }

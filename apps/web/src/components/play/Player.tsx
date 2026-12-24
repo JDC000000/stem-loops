@@ -667,6 +667,8 @@ export default function Player({
                     heal: tools.healStem,
                     onDecoded: tools.commitStem,
                   });
+                  // Awaited below; until then a failure must not count as unhandled.
+                  decoding.catch(() => {});
                 },
               }
             : {}),

@@ -27,6 +27,7 @@ const manifest = (stems = PLAYABLE_STEMS) =>
     }),
     { status: 200 },
   );
+const early = (response) => ({ at: Date.now(), response });
 const stemOf = (url) => String(url).split('/').pop().replace('.opus', '');
 
 /** fetch: the manifest at once, each stem when `gates[stem]` resolves (at once when it has none). */
@@ -43,7 +44,7 @@ function fakeFetch({ stems = PLAYABLE_STEMS, gates = {}, status = {} } = {}) {
 }
 
 /** An AudioContext whose decodes wait for `gate(stem)`; counts how many run at once. */
-function fakeCtx({ gate = () => null, fail = () => false } = {}) {
+function fakeCtx({ gate = () => null, fail = () => false, durationSec = 1 } = {}) {
   const log = { started: [], live: 0, peak: 0 };
   const param = () => ({ value: 1, setValueAtTime() {}, cancelScheduledValues() {}, linearRampToValueAtTime() {}, setTargetAtTime() {} });
   const buffer = (length, sampleRate) => ({ numberOfChannels: 1, length, sampleRate, duration: length / sampleRate, getChannelData: () => new Float32Array(length) });
@@ -65,7 +66,7 @@ function fakeCtx({ gate = () => null, fail = () => false } = {}) {
       await tick();
       log.live -= 1;
       if (fail(stem)) throw new DOMException('no', 'EncodingError');
-      return buffer(100, 100);
+      return { ...buffer(100, 100), duration: durationSec };
     },
     resume: async () => {},
     close: async () => {},
@@ -171,7 +172,7 @@ test('without onStem the loader returns the bytes, as before', async () => {
 
 test('firstManifest replaces the first stem-list request; a refresh asks for a new one', async () => {
   const { f, calls } = fakeFetch();
-  await loadStems(JOB, { fetch: f, firstManifest: Promise.resolve(manifest()) });
+  await loadStems(JOB, { fetch: f, firstManifest: early(Promise.resolve(manifest())) });
   assert.equal(calls.filter((u) => u.endsWith('/stems')).length, 0);
 
   let once = true;
@@ -183,20 +184,22 @@ test('firstManifest replaces the first stem-list request; a refresh asks for a n
     return f(url);
   };
   calls.length = 0;
-  const r = await loadStems(JOB, { fetch: expired, firstManifest: Promise.resolve(manifest()) });
+  const r = await loadStems(JOB, { fetch: expired, firstManifest: early(Promise.resolve(manifest())) });
   assert.equal(calls.filter((u) => u.endsWith('/stems')).length, 1, 'the refresh is a real request');
   assert.deepEqual(r.missing, []);
 });
 
 test('firstManifest: a network failure falls back to asking; an HTTP refusal is the answer', async () => {
   const { f, calls } = fakeFetch();
-  const r = await loadStems(JOB, { fetch: f, firstManifest: Promise.reject(new TypeError('offline')) });
+  const r = await loadStems(JOB, { fetch: f, firstManifest: early(Promise.reject(new TypeError('offline'))) });
   assert.equal(r.sources.length, PLAYABLE_STEMS.length);
   assert.equal(calls.filter((u) => u.endsWith('/stems')).length, 1);
-  await assert.rejects(loadStems(JOB, { fetch: f, firstManifest: Promise.resolve(new Response(null, { status: 429 })) }), { code: 'RATE_LIMITED' });
+  await assert.rejects(loadStems(JOB, { fetch: f, firstManifest: early(Promise.resolve(new Response(null, { status: 429 }))) }), { code: 'RATE_LIMITED' });
 });
 
-test('early manifest: one request, taken once, only for its own job and only while fresh', async () => {
+test('early manifest: one request, taken once, only for its own job, and dropped when old, refused or failed', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const flush = async () => { for (let i = 0; i < 5; i++) await Promise.resolve(); };
   const realFetch = globalThis.fetch;
   const calls = [];
   globalThis.fetch = async (url, init) => {
@@ -204,25 +207,57 @@ test('early manifest: one request, taken once, only for its own job and only whi
     return manifest();
   };
   try {
-    requestManifestEarly(JOB, 1000);
-    requestManifestEarly(JOB, 1001);
-    await tick();
+    const asked = Date.now();
+    requestManifestEarly(JOB);
+    requestManifestEarly(JOB);
+    await flush();
     assert.deepEqual(calls, [[`/api/jobs/${JOB}/stems`, 'no-store']], 'a second ask joins the first');
-    assert.equal((await takeEarlyManifest(JOB, 1002)).status, 200);
-    assert.equal(takeEarlyManifest(JOB, 1003), null, 'taken once: "Try again" asks for real');
+    t.mock.timers.tick(500);
+    const taken = takeEarlyManifest(JOB);
+    assert.equal(taken.at, asked, 'the age of its links counts from the request');
+    assert.equal((await taken.response).status, 200);
+    assert.equal(takeEarlyManifest(JOB), null, 'taken once: "Try again" asks for real');
 
-    requestManifestEarly(JOB, 1000);
-    assert.equal(takeEarlyManifest('another-job', 1001), null);
-    requestManifestEarly(JOB, 1000);
-    assert.equal(takeEarlyManifest(JOB, 1000 + EARLY_MANIFEST_MAX_AGE_MS), null, 'old signed links are not used');
+    requestManifestEarly(JOB);
+    assert.equal(takeEarlyManifest('another-job'), null);
+
+    requestManifestEarly(JOB);
+    t.mock.timers.tick(EARLY_MANIFEST_MAX_AGE_MS);
+    assert.equal(takeEarlyManifest(JOB), null, 'old signed links are not used');
+
+    globalThis.fetch = async () => new Response(null, { status: 429 });
+    requestManifestEarly(JOB);
+    await flush();
+    assert.equal(takeEarlyManifest(JOB), null, 'an old refusal is not shown to the next visitor of this page');
 
     globalThis.fetch = async () => { throw new TypeError('offline'); };
-    requestManifestEarly(JOB, 1000);
-    await tick(); // nobody takes it: must not become an unhandled rejection
-    await assert.rejects(takeEarlyManifest(JOB, 1001), TypeError);
+    requestManifestEarly(JOB);
+    await flush(); // nobody takes it: must not become an unhandled rejection
+    assert.equal(takeEarlyManifest(JOB), null);
   } finally {
     globalThis.fetch = realFetch;
   }
+});
+
+test('firstManifest still pending when the load is cancelled: the load ends at once', async () => {
+  const ctl = new AbortController();
+  const p = loadStems(JOB, { fetch: fakeFetch().f, signal: ctl.signal, firstManifest: early(new Promise(() => {})) });
+  await tick();
+  ctl.abort();
+  await assert.rejects(p, { code: 'ABORTED' });
+});
+
+test('a load cancelled mid-download hands over nothing more', async () => {
+  const slow = PLAYABLE_STEMS[0];
+  const gates = { [slow]: deferred() };
+  const ctl = new AbortController();
+  const got = [];
+  const p = loadStems(JOB, { fetch: fakeFetch({ gates }).f, signal: ctl.signal, onStem: (s) => got.push(s.name) });
+  while (got.length < PLAYABLE_STEMS.length - 1) await tick();
+  ctl.abort();
+  gates[slow].resolve();
+  await assert.rejects(p, { code: 'ABORTED' });
+  assert.ok(!got.includes(slow));
 });
 
 // ─── the engine ──────────────────────────────────────────────────────────────
@@ -256,6 +291,16 @@ test('engine lanes: 2 decodes two at once and never three; anything else is one'
   }
 });
 
+test('engine lanes: a song too long for two decodes at once keeps to one, whatever was asked', async () => {
+  for (const [durationSec, peak] of [[262.5, 2], [262.6, 1], [300, 1]]) {
+    const ctx = fakeCtx({ durationSec });
+    const engine = engineOn(ctx);
+    await engine.load(PLAYABLE_STEMS.map((name) => ({ name, bytes: bytesFor(name) })), { lanes: 2 });
+    assert.equal(engine.getSnapshot().status, 'ready');
+    assert.equal(ctx.log.peak, peak, `${durationSec} s`);
+  }
+});
+
 test('engine feed: a stem that never came is unavailable, one that does not decode is encode_failed, repeats and strangers are skipped', async () => {
   const [absent, broken, ...ok] = PLAYABLE_STEMS;
   const ctx = fakeCtx({ fail: (s) => s === broken });
@@ -284,7 +329,7 @@ test('engine feed: a load that is disposed or replaced while it decodes publishe
   engine.dispose();
   gate.resolve();
   await old;
-  assert.equal(ctx.log.started.length, 2, 'no lane takes another stem after dispose');
+  assert.equal(ctx.log.started.length, 1, 'no other stem is taken after dispose');
   assert.notEqual(engine.getSnapshot().status, 'ready');
 });
 

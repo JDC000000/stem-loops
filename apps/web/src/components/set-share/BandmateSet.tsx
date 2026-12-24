@@ -3,7 +3,7 @@
 // S5: a shared set in the bandmate's own account. Same order as the owner's. Every song says what
 // it has now: a play mark (plays; only in a set that also has chords-only songs) or "Getting ready"
 // (its audio is being made). One line under the name says what a tap on the others does. A progress line names the first song getting ready. One lime action
-// at the bottom: play or open the first song.
+// in the top row, once a song can play: Play the set.
 //
 // A song that has no audio yet opens its own view first: "Get the audio" and the chords if there are
 // any. The button makes the audio (POST itemAudioApi, 30B's route); a song they don't already have
@@ -16,9 +16,8 @@
 // Songs the owner added since (list.new_from_owner) are offered in a card above the list: "Add 2 songs"
 // puts them at the end, "Not now" holds the card back until the owner adds another.
 import { useEffect, useRef, useState } from 'react';
-import { DEMO_PLAY_NOTE, isDemoSetSongTitle, shareCopyNote } from '@/lib/demo-sets';
-import { SHARE_COPY_NOTE } from '@/lib/set-share';
-import { ShareSet } from '@/components/setlists/ShareSet';
+import type { Ref } from 'react';
+import { DEMO_PLAY_NOTE, isDemoSetSongTitle } from '@/lib/demo-sets';
 import { catchUpApi, itemAudioApi, itemChordsApi, NO_LINK, NO_LINK_MSG, type CatchUpResponse, type MakeAudioResponse } from '@/lib/set-share-join';
 import { playHref, readSongParam, type SetListDetail } from '@/lib/set-lists';
 import { songName } from '@/lib/song-title';
@@ -79,6 +78,11 @@ export interface BandmateSetProps {
   readonly onReload?: () => Promise<void>;
   /** Songs added in Edit that are still on their way, or did not get in. */
   readonly news?: string | null;
+  /** Open the Share sheet (SetListView's, over this page). */
+  readonly onShare?: () => void;
+  readonly shareRef?: Ref<HTMLButtonElement>;
+  /** The set's own link is on: an empty copy can still be shared and turned off. */
+  readonly linkOn?: boolean;
 }
 
 const navigate = (href: string) => window.location.assign(href);
@@ -99,7 +103,7 @@ function cannotPlay(song: SetSong): string | null {
   return null;
 }
 
-export function BandmateSet({ list, part, go = navigate, swap = replacePage, onEdit, focusTitle = false, onReload, news }: BandmateSetProps) {
+export function BandmateSet({ list, part, go = navigate, swap = replacePage, onEdit, focusTitle = false, onReload, news, onShare, shareRef, linkOn = false }: BandmateSetProps) {
   // The open song by id: looked up in the list on every render, so the parent's reloads show
   // here too (a song that became ready plays; one that left the set goes back to the list).
   const [openId, setOpenId] = useState<string | null>(() => readSongParam(globalThis.location?.search));
@@ -229,11 +233,6 @@ export function BandmateSet({ list, part, go = navigate, swap = replacePage, onE
   // The phone's Back closes a song opened from the list. Mounted all the time, so an entry left
   // behind (the player opened from an open song, a reload) is stepped over when this page shows again.
   useBackToClose(openId !== null && !byAddress, back);
-
-  // Share opens its sheet over the page (ShareSet).
-  const [sharing, setSharing] = useState(false);
-  const [linkOn, setLinkOn] = useState(false);
-  const shareButton = useRef<HTMLButtonElement | null>(null);
 
   // The songs the owner added since.
   const [adding, setAdding] = useState(false);
@@ -384,7 +383,7 @@ export function BandmateSet({ list, part, go = navigate, swap = replacePage, onE
             </button>
           ) : null}
           {list.items.length > 0 || linkOn ? (
-            <button ref={shareButton} type="button" className={kit.secondary} onClick={() => setSharing(true)} data-testid="bandmate-share">
+            <button ref={shareRef} type="button" className={kit.secondary} onClick={onShare} data-testid="bandmate-share">
               Share
             </button>
           ) : null}
@@ -483,17 +482,6 @@ export function BandmateSet({ list, part, go = navigate, swap = replacePage, onE
           );
         })}
       </ol>
-      <ShareSet
-        open={sharing}
-        onClose={() => setSharing(false)}
-        onReopen={() => setSharing(true)}
-        returnFocus={() => shareButton.current ?? title.current}
-        listId={list.id}
-        name={list.name}
-        hasSongs={list.items.length > 0}
-        copyNote={shareCopyNote(list.items, SHARE_COPY_NOTE)}
-        onLink={setLinkOn}
-      />
     </main>
   );
 }

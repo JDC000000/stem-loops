@@ -65,7 +65,7 @@
 // request is sent here. Opening it sends a pending take-out, as every other change does, so the sheet says what the set has now.
 // An add waits for the order and take-outs on their way, and they are not read back over it: see `edits` and `posts`.
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { PointerEvent as ReactPointerEvent } from 'react';
+import type { PointerEvent as ReactPointerEvent, ReactNode } from 'react';
 import { Sheet } from '@/components/play/Sheet';
 import { buttonBase, fieldStyle, primaryButton } from '@/lib/ui/form-styles';
 import {
@@ -484,6 +484,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
       const sent = pendingRef.current ? commitRemoval() : sendingRef.current;
       if (sent && !(await sent)) return;
       setEditing(false);
+      setMoveOpen(null);
       setBackFromEdit(true);
       setEditCopy(false);
       return;
@@ -949,7 +950,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
       return;
     }
     setConfirm(false);
-    if (res) setNotice('We could not delete that set list. Please try again.');
+    if (res) setNotice('We could not delete that set. Please try again.');
   };
 
   const doRename = async (e: React.FormEvent) => {
@@ -967,7 +968,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
       return;
     }
     const b = (await res?.json().catch(() => ({}))) as { message?: string } | undefined;
-    setFormError(b?.message ?? 'We could not rename that set list. Please try again.');
+    setFormError(b?.message ?? 'We could not rename that set. Please try again.');
   };
 
   if (state.kind !== 'ok' || !list) {
@@ -995,10 +996,36 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
     );
   }
 
+  // One Share sheet for every view of the set (a bandmate's copy, its songs, Edit): what it is still
+  // waiting for when the view changes is told in the next one.
+  const withShare = (view: ReactNode) => (
+    <>
+      {view}
+      {editable ? (
+        <ShareSet
+          open={sharing}
+          onClose={() => setSharing(false)}
+          onReopen={() => {
+            // Over the page, not under another sheet.
+            setConfirm(false);
+            setRename(false);
+            setSharing(true);
+          }}
+          returnFocus={() => shareButton.current ?? editButton.current ?? globalThis.document?.querySelector<HTMLElement>('main h1')}
+          listId={list.id}
+          name={list.name}
+          hasSongs={itemCount > 0}
+          copyNote={list.from_share === true ? shareCopyNote(list.items, SHARE_COPY_NOTE) : undefined}
+          onLink={setLinkOn}
+        />
+      ) : null}
+    </>
+  );
+
   // A set joined from a bandmate's share link (29C S5): its own view, refreshed by the same load.
   const addingLine = adding.length === 0 ? null : adding.length === 1 ? 'Adding 1 song…' : `Adding ${adding.length} songs…`;
   if (list.from_share === true && !editCopy)
-    return (
+    return withShare(
       <BandmateSet
         list={list}
         part={readPart()}
@@ -1010,11 +1037,14 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
           setEditCopy(true);
           setEditing(true); // straight into edit mode; Done returns to the bandmate view
         }}
-      />
+        onShare={() => setSharing(true)}
+        shareRef={shareButton}
+        linkOn={linkOn === true}
+      />,
     );
 
   const firstPlayable = list.items.find((it) => it.state === 'ready' && !!it.job_id) ?? null;
-  return (
+  return withShare(
     <main className={styles.page} data-testid="set-view" data-state="ok" data-demo={list.is_demo ? 'true' : 'false'}>
       {/* UI audit 12-23 (Jon: "Play at the top"): the shared header pattern (components/ui/PageKit):
           back, title, meta, then ONE action row: Play the set, Share, Edit. In Edit mode it is
@@ -1306,24 +1336,6 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
           Delete set
         </button>
       ) : null}
-      {editable ? (
-        <ShareSet
-          open={sharing}
-          onClose={() => setSharing(false)}
-          onReopen={() => {
-            // Over the page, not under another sheet.
-            setConfirm(false);
-            setRename(false);
-            setSharing(true);
-          }}
-          returnFocus={() => shareButton.current ?? editButton.current}
-          listId={list.id}
-          name={list.name}
-          hasSongs={itemCount > 0}
-          copyNote={list.from_share === true ? shareCopyNote(list.items, SHARE_COPY_NOTE) : undefined}
-          onLink={setLinkOn}
-        />
-      ) : null}
 
       {editable ? (
         <AddSongs open={addOpen} onClose={closeAdd} returnFocus={() => addButton.current} inSet={list.items.map((it) => it.job_id)} adding={adding} errors={Object.fromEntries(Object.entries(addErrors).map(([job, e]) => [job, e.message]))} full={!canAddSong(itemCount)} onAdd={addSong} />
@@ -1375,7 +1387,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
           </button>
         </form>
       </Sheet>
-    </main>
+    </main>,
   );
 }
 

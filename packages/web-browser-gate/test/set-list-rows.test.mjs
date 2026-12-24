@@ -694,6 +694,43 @@ for (const [w, h] of [[390, 844], [320, 568]]) {
     assert.deepEqual(f, []);
   });
 }
+test('the three actions @ 320x568: "Play the set" has a row to itself, Share and Edit share the next in equal parts; @ 390x844 all three are on one row', async () => {
+  assert.ok(browser && built, 'setup test did not run or failed');
+  for (const [w, h, want] of [[320, 568, 2], [390, 844, 1]]) {
+    const ctx = await browser.newContext({ viewport: { width: w, height: h }, isMobile: true, hasTouch: true });
+    const page = await ctx.newPage();
+    await page.route('**/*', async (route) => {
+      const u = new URL(route.request().url());
+      if (u.hostname !== 'gate.test') return route.abort();
+      if (u.pathname === '/')
+        return route.fulfill({ contentType: 'text/html', body:
+          '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
+          '<link rel="stylesheet" href="/out.css"></head><body><div id="root"></div><script src="/out.js"></script></body></html>' });
+      if (u.pathname === '/out.js') return route.fulfill({ contentType: 'text/javascript', body: built.js });
+      if (u.pathname === '/out.css') return route.fulfill({ contentType: 'text/css', body: built.css });
+      if (u.pathname === `/api/set-lists/${LIST}`)
+        return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ list: { id: LIST, name: 'JAMS', is_demo: false, items: ITEMS } }) });
+      return route.fulfill({ status: 404, body: '' });
+    });
+    try {
+      await page.goto('http://gate.test/');
+      await page.waitForSelector('[data-testid="set-play"]', { timeout: 30000 });
+      const box = (id) => page.locator(`[data-testid="${id}"]`).boundingBox();
+      const [row, play, share, edit] = [await box('set-actions'), await box('set-play'), await box('set-share-top'), await box('set-edit')];
+      const rows = new Set([play, share, edit].map((b) => Math.round(b.y))).size;
+      assert.equal(rows, want, `${w}px: the actions stand on ${rows} row(s): ${JSON.stringify({ play, share, edit })}`);
+      assert.ok(edit.x + edit.width <= w + 0.5, `${w}px: Edit ends at ${edit.x + edit.width}`);
+      if (want === 2) {
+        assert.ok(Math.abs(play.width - row.width) <= 1, `Play is ${play.width} wide, the row ${row.width}`);
+        assert.equal(Math.round(share.y), Math.round(edit.y));
+        assert.ok(share.y >= play.y + play.height, 'Share and Edit are under Play');
+        assert.ok(Math.abs(share.width - edit.width) <= 1, `Share ${share.width}, Edit ${edit.width}`);
+      }
+    } finally {
+      await ctx.close();
+    }
+  }
+});
 
 test('close Chromium', async () => {
   await browser?.close();

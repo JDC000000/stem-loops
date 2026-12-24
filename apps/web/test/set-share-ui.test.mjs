@@ -349,12 +349,12 @@ test('a link found on after the sheet opened: focus goes from "Create link" to "
   });
 });
 
-test('a turn-off that fails after the sheet was closed opens it again: the link is still on (own set and a bandmate’s copy)', async () => {
-  for (const [from_share, over] of [[false, 'delete'], [false, 'rename'], [true]]) {
+test('a turn-off that fails after the sheet was closed opens it again: the link may still be on (own set; a bandmate’s copy, also after opening a song or Edit)', async () => {
+  for (const [from_share, over] of [[false, 'delete'], [false, 'rename'], [true, 'list'], [true, 'song'], [true, 'edit']]) {
     await withDom(async (dom) => {
       const had = globalThis.fetch;
       let fail;
-      const items = [{ item_id: ITEM(1), position: 0, source: 'link', title: 'Creep', state: 'ready', job_id: 'j1' }];
+      const items = [{ item_id: ITEM(1), position: 0, source: 'link', title: 'Creep', state: 'expired', job_id: null, chart: true }];
       globalThis.fetch = (url, init = {}) => {
         if (init.method === 'DELETE') return new Promise((_r, reject) => { fail = () => reject(new TypeError('Failed to fetch')); });
         const body = String(url).endsWith('/share') ? { share: { path: `/s/${TOKEN}` } } : { list: { id: LIST, name: 'X', is_demo: false, from_share, items } };
@@ -376,7 +376,13 @@ test('a turn-off that fails after the sheet was closed opens it again: the link 
         await click(dom, byShare(dom, 'confirm'));
         await closeShare(dom);
         assert.ok(!sheetOpen(dom));
-        if (over) {
+        if (over === 'song') {
+          await click(dom, dom.find(`[data-item="${ITEM(1)}"] button`));
+          assert.ok(byId(dom, 'bandmate-chart'));
+        } else if (over === 'edit') {
+          await click(dom, byId(dom, 'bandmate-edit'));
+          assert.ok(byId(dom, 'set-view'));
+        } else if (over !== 'list') {
           await click(dom, byId(dom, 'set-edit'));
           await click(dom, byId(dom, `set-${over}`));
           assert.ok(byId(dom, `set-${over}-sheet`));
@@ -384,10 +390,10 @@ test('a turn-off that fails after the sheet was closed opens it again: the link 
         await dom.act(async () => { fail(); });
         await dom.act();
         assert.ok(sheetOpen(dom));
-        assert.equal(byId(dom, 'set-share-message').textContent, 'We could not turn off your link, so it is still on. Please try again.');
+        assert.equal(byId(dom, 'set-share-message').textContent, 'We could not turn off your link. It may still be on. Please try again.');
         assert.ok(byShare(dom, 'copy') && dom.find('#set-share-link').value.endsWith(TOKEN));
         assert.equal(dom.window.document.activeElement, byId(dom, 'set-share-message'), 'so it is read out');
-        assert.ok(!byId(dom, `set-${over}-sheet`), 'not under another sheet');
+        if (!from_share) assert.ok(!byId(dom, `set-${over}-sheet`), 'not under another sheet');
       } finally {
         globalThis.fetch = had;
         await dom.unmountAll();
@@ -1233,4 +1239,87 @@ test('a bandmate’s copy: when the songs can’t be added any more, the card go
       assert.equal(active(), $('bandmate-title'));
     });
   }
+});
+
+test('an empty bandmate copy whose link is on keeps Share; turned off, the button goes and focus is on the set’s name', async () => {
+  await withDom(async (dom) => {
+    let on = true;
+    const f = stubFetch((u, init) => {
+      if (!u.endsWith('/share')) return [200, { list: { id: LIST, name: 'X', is_demo: false, from_share: true, items: [] } }];
+      if (init.method === 'DELETE') on = false;
+      return [200, { share: on ? { path: `/s/${TOKEN}` } : null }];
+    });
+    try {
+      await dom.mount(React.createElement(SetListView, { id: LIST }));
+      await dom.act();
+      await click(dom, byId(dom, 'bandmate-share'));
+      await click(dom, byShare(dom, 'off'));
+      await click(dom, byShare(dom, 'confirm'));
+      await dom.act();
+      await closeShare(dom);
+      assert.equal(byId(dom, 'bandmate-share'), null);
+      assert.equal(dom.window.document.activeElement, byId(dom, 'bandmate-title'));
+    } finally {
+      f.restore();
+      await dom.unmountAll();
+    }
+  });
+});
+
+test('SetLists.module.css keeps the under-360 px rule for the player’s "Next song" row', () => {
+  const css = readFileSync(join(WEB, 'src/components/setlists/SetLists.module.css'), 'utf8');
+  assert.match(css, /@media \(max-width: 359px\) \{\s*\.nextRow \{ gap: 6px; padding: 0 var\(--space-2\); \}\s*\.nextRow \.nextBtn \{ padding: 0 9px; \}\s*\}/);
+});
+
+test('SetLists.module.css dims an answer in the Share sheet that waits for the request', () => {
+  const css = readFileSync(join(WEB, 'src/components/setlists/SetLists.module.css'), 'utf8');
+  assert.match(css, /^\.shareActions > \[aria-disabled='true'\] \{ opacity: 0\.5; cursor: default; \}$/m);
+});
+
+test('a first read that answers late never takes back the link "Create link" just made', async () => {
+  await withDom(async (dom) => {
+    const had = Object.prototype.hasOwnProperty.call(globalThis, 'fetch');
+    const real = globalThis.fetch;
+    let answerRead;
+    globalThis.fetch = (url, init = {}) => {
+      if ((init.method ?? 'GET') === 'GET') return new Promise((res) => { answerRead = () => res({ ok: true, status: 200, json: async () => ({ share: null }) }); });
+      return Promise.resolve({ ok: true, status: 200, json: async () => ({ share: { path: `/s/${TOKEN}` } }) });
+    };
+    try {
+      await dom.mount(openShare({ hasSongs: true }));
+      await dom.act(async () => { await new Promise((r) => setTimeout(r, SHARE_REPEAT_GUARD_MS + 50)); });
+      await click(dom, byShare(dom, 'share'));
+      await dom.act();
+      assert.ok(byShare(dom, 'copy'), 'the link shows');
+      await dom.act(async () => { answerRead(); });
+      await dom.act();
+      assert.ok(byShare(dom, 'copy'), 'the late read did not bring "Create link" back');
+      assert.equal(byShare(dom, 'share'), null);
+    } finally {
+      if (had) globalThis.fetch = real; else delete globalThis.fetch;
+      await dom.unmountAll();
+    }
+  });
+});
+
+test('on a bandmate’s copy Done closes a song’s Up and Down: Edit again starts without them', async () => {
+  await withDom(async (dom) => {
+    const items = [1, 2].map((n) => ({ item_id: ITEM(n), position: n - 1, source: 'link', title: `Song ${n}`, state: 'ready', job_id: `j${n}` }));
+    const f = stubFetch((u) => [200, u.endsWith('/share') ? { share: null } : { list: { id: LIST, name: 'X', is_demo: false, from_share: true, items } }]);
+    try {
+      await dom.mount(React.createElement(SetListView, { id: LIST }));
+      await dom.act();
+      await click(dom, byId(dom, 'bandmate-edit'));
+      await click(dom, dom.find('[data-move-toggle]'));
+      assert.equal(dom.findAll('[data-move]').length, 2);
+      await click(dom, byId(dom, 'set-edit'));
+      await dom.act();
+      await click(dom, byId(dom, 'bandmate-edit'));
+      assert.ok(dom.find('[data-move-toggle]'));
+      assert.equal(dom.findAll('[data-move]').length, 0);
+    } finally {
+      f.restore();
+      await dom.unmountAll();
+    }
+  });
 });

@@ -282,7 +282,7 @@ test('the scroll bar: a scroll the sheet did not make itself lets go too; the sh
 
 // ── in the player: a tap on a bar goes there ────────────────────────────────
 
-async function withPlayer(snapshot, body, song = SONG) {
+async function withPlayer(snapshot, body, song = SONG, sections = SECTIONS) {
   await withDom(async (dom) => {
     globalThis.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
     const had = Object.prototype.hasOwnProperty.call(globalThis, 'fetch');
@@ -292,7 +292,7 @@ async function withPlayer(snapshot, body, song = SONG) {
     const log = [];
     try {
       const props = {
-        jobId: 'job-1', phase: { kind: 'ready' }, sections: SECTIONS, beatGrid: GRID, title: 'x', bpm: 120, musicalKey: 'C major',
+        jobId: 'job-1', phase: { kind: 'ready' }, sections, beatGrid: GRID, title: 'x', bpm: 120, musicalKey: 'C major',
         snapshot: { status: 'ready', positionSec: 1, durationSec: 24, loop: null, degraded: null, error: null, stems: ['drums', 'bass'].map((name) => ({ name, availability: 'ready', gain: 0.8, muted: false, soloed: false, effectivelySilent: false })), ...snapshot },
         onPlay: () => log.push('play'), onPause: () => log.push('pause'), onSeek: (t) => log.push(`seek ${t}`), onLoop: (l) => log.push(l ? `loop ${l.startSec}-${l.endSec}` : 'loop off'),
         onGain() {}, onMute() {}, onSolo() {}, onSpeed() {},
@@ -347,6 +347,30 @@ test('All chords while a part loops: a bar inside the loop keeps it, a bar outsi
     await dom.act(() => bars(dom)[6].click());
     assert.deepEqual(log, ['loop off', 'seek 12']);
   });
+});
+
+test('All chords while the last section loops: its last bar keeps the loop, though the song ends early in that bar', async () => {
+  const song = [...SONG.slice(0, -1), obs(22, 24.6, 'G:maj')];
+  const sections = [SECTIONS[0], { ...SECTIONS[1], endSec: 24.6 }];
+  await withPlayer({ status: 'playing', positionSec: 13, durationSec: 24.6, loop: { startSec: 12, endSec: 24.6, label: 'chorus' } }, async (dom, log) => {
+    assert.match(bars(dom).at(-1).getAttribute('aria-label'), /^Bar 7 of 7, Part 2/);
+    await dom.act(() => bars(dom).at(-1).click());
+    assert.deepEqual(log, ['seek 24']);
+  }, song, sections);
+});
+
+test('All chords while a part loops, bar lines half a bar after the sections: the bar over the edge belongs to the section it is listed under', async () => {
+  // Every chord changes a second after the worker's section line, so a bar runs from 11 to 13 s, listed under Part 1.
+  const late = NAMES.concat('C:maj').map((n, i) => obs(Math.max(0, i * BAR - 1), Math.min(24, i * BAR + 1), n));
+  const last = (dom) => bars(dom)[bars(dom).findIndex((b) => /^Bar 1 of \d+, Part 2/.test(b.getAttribute('aria-label'))) - 1];
+  await withPlayer({ status: 'playing', positionSec: 1, loop: { startSec: 0, endSec: 12, label: 'verse' } }, async (dom, log) => {
+    await dom.act(() => last(dom).click());
+    assert.deepEqual(log, ['seek 11'], 'the loop on Part 1 stays');
+  }, late);
+  await withPlayer({ status: 'playing', positionSec: 13, loop: { startSec: 12, endSec: 24, label: 'chorus' } }, async (dom, log) => {
+    await dom.act(() => last(dom).click());
+    assert.deepEqual(log, ['loop off', 'seek 11'], 'it is outside the loop on Part 2');
+  }, late);
 });
 
 test('All chords while a part loops, bar lines half a second before the sections: the section\u2019s own first bar keeps the loop', async () => {

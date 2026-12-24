@@ -27,7 +27,9 @@ export const SET_NO_CHORDS = 'There are no chords for these songs right now.';
 const REMAKE_NOTE = 'Each new song made from a link uses 1 of your monthly songs.';
 /** Signed out: only the cost, which nothing else on the page says before the tap. */
 export const JOIN_LEAD_NO_CHORDS = REMAKE_NOTE;
-export const JOIN_LEAD_SIGNED_IN_NO_CHORDS = `Get this set in your account. ${REMAKE_NOTE}`;
+/** Every song is a demo set's: none uses a monthly song, so no cost is said. */
+export const JOIN_LEAD_SIGNED_IN_DEMO = 'Get this set in your account.';
+export const JOIN_LEAD_SIGNED_IN_NO_CHORDS = `${JOIN_LEAD_SIGNED_IN_DEMO} ${REMAKE_NOTE}`;
 /** Instead of the join: the owner's link to their own set, and an earlier joiner's own copy. */
 export const OPEN_OWN_SET = 'Open your set';
 export const HAVE_COPY = 'You already have your own copy of this set.';

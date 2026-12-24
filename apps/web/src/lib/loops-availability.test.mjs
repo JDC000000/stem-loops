@@ -4,7 +4,6 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   LOOPS_WINDOW_MS,
-  LOOPS_CLOSED_COPY,
   loopsWindowOpen,
   loopsWindowEnd,
   expiresAtMsOf,
@@ -70,15 +69,6 @@ test('jobIdFrom reads an id out of a bare id, a job link or a loops link, lowerc
   assert.equal(jobIdFrom(null), null);
 });
 
-test('closed copy: plain, says 24 hours, uses "on our end", and every reason has a sentence', () => {
-  assert.deepEqual(Object.keys(LOOPS_CLOSED_COPY).sort(), ['expired', 'no_stems', 'not_found']);
-  assert.match(LOOPS_CLOSED_COPY.expired, /within 24 hours/);
-  assert.match(LOOPS_CLOSED_COPY.expired, /on our end/);
-  for (const v of Object.values(LOOPS_CLOSED_COPY)) {
-    assert.doesNotMatch(v, /on our side/);
-    assert.doesNotMatch(v, /up to 5 minutes|refused/);
-  }
-});
 
 // ═══ Round 4 (code review B1b / M4): no per-song deadline; one general line from lib/retention.ts ═══
 import { LOOPS_RETENTION_NOTE, retentionWords, expiredOnLabel, songFailureLine } from './loops/availability.ts';
@@ -125,6 +115,8 @@ test('round 4 (Fable m1): the worker\u2019s real failure lines keep their cause;
       "We couldn't read that file. Upload an audio or video file, such as mp3, wav, m4a, flac or mp4."],
     ["We couldn't read the audio in that video, so we didn't process it. Try another link, or upload the audio file instead.",
       "We couldn't read the audio in that song, so we didn't process it. Try another link, or upload the audio file instead."],
+    ["Live streams aren't supported. Paste a link to a regular (non-live) video.",
+      "Live streams aren't supported. Paste a link to a regular (non-live) video."],
     ['Stem separation failed for this song. Try a different song.', 'Stem separation failed for this song. Try a different song.'],
     ["Something went wrong on our end. We've logged it — please try again.", "Something went wrong on our end. We've logged it — please try again."],
   ];

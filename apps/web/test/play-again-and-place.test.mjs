@@ -363,3 +363,52 @@ for (const file of ['StartCard.module.css', 'PartLine.module.css', 'PracticeShee
     assert.ok(css.includes(':hover'), `${file}: no :hover rule at all`);
     assert.doesNotMatch(outside, /:hover/, `${file}: a :hover rule outside @media (hover: hover)`);
   });
+
+// ── the same on a computer ──────────────────────────────────────────────────
+
+test('computer: at the end the green button stands in the card under the name, keeps the focus, and the mixer is put away', async () => {
+  await scene({ desktop: true }, async (t) => {
+    const aside = () => t.dom.find('aside[aria-labelledby="mix-h"]');
+    await t.set({ status: 'playing', positionSec: 119 });
+    t.q('transport-play').focus();
+    await t.set({ status: 'ended', positionSec: 120 });
+    assert.ok(t.q('transport').contains(t.q('transport-play')), 'the last chord rings out first');
+    await t.dom.advance(700);
+    const card = t.q('end-card');
+    assert.ok(card.contains(t.q('transport-play')));
+    assert.equal(t.dom.findAll('[data-testid="transport-play"]').length, 1, 'one green button');
+    const order = [...card.querySelectorAll('h2, [data-testid="transport-play"], [data-testid="end-loop"]')].map((e) => e.getAttribute('data-testid') ?? e.tagName);
+    assert.deepEqual(order, ['H2', 'transport-play', 'end-loop']);
+    assert.equal(t.focus(), 'transport-play');
+    assert.ok(aside().hasAttribute('data-away'));
+    // Picking a section keeps it in the card.
+    await t.tap('end-loop');
+    assert.ok(t.q('end-card').contains(t.q('transport-play')));
+    await t.tap('end-loop-1');
+    assert.equal(t.q('end-card'), null);
+    assert.ok(t.q('transport').contains(t.q('transport-play')), 'back in its row');
+    assert.equal(t.focus(), 'transport-play', 'with the focus');
+    assert.ok(!aside().hasAttribute('data-away'));
+  });
+});
+
+test('computer: focus in the mixer when the song ends goes to the green button; a tap on it plays from the start', async () => {
+  await scene({ desktop: true }, async (t) => {
+    await t.set({ status: 'playing', positionSec: 119 });
+    t.dom.find('aside[aria-labelledby="mix-h"] button').focus();
+    await t.set({ status: 'ended', positionSec: 120 });
+    await t.dom.advance(700);
+    assert.equal(t.focus(), 'transport-play');
+    t.calls.length = 0;
+    await t.tap('transport-play');
+    assert.deepEqual(t.calls.slice(0, 2), [['seek', 0], ['play']]);
+    assert.equal(t.q('end-card'), null);
+    assert.equal(t.focus(), 'transport-play');
+  });
+});
+
+test('computer: what is put away keeps its room, so nothing moves', () => {
+  const css = (f) => readFileSync(new URL(`../src/components/play/${f}`, import.meta.url), 'utf8');
+  assert.match(css('Player.module.css'), /\.aside\[data-away\] \{ visibility: hidden; \}/);
+  assert.match(css('Transport.module.css'), /\.playGap \{ flex: none; width: 128px; height: 56px; \}/);
+});

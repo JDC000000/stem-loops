@@ -224,6 +224,9 @@
 .buttons[data-end-card] { justify-content: center; }
 .buttons[data-end-card] .again { flex: 1 1 auto; max-width: 360px; }
 .buttons[data-end-card] .tool { display: none; }
+/* The green button stands in the card (a computer only): the room of the arrow, the gap and Play stays. */
+.playGap { flex: none; width: 128px; height: 56px; }
+@media (min-width: 1024px) and (max-width: 1279px) { .playGap { width: 124px; } }
 @media (min-width: 1024px) and (min-height: 500px) {
   .buttons[data-end-card] .again { flex: none; }
   .buttons[data-end-card] .tool { display: flex; visibility: hidden; }

@@ -2,15 +2,15 @@
 
 /**
  * The end of a song, in the space the chords had: the song's name and what else there is to do.
- * Playing again is not here: that is the green button's job, in the place where it always is
- * (Transport.tsx: "Play again"). After the last song of a set that button plays the set, so there the
+ * Playing again is the green button's job (Transport.tsx: "Play again"). On a phone it stands where it
+ * always is; on a computer, where that is a far corner, it stands here, under the title (`playSlot`). After the last song of a set that button plays the set, so there the
  * song itself is a link here. Leaving is the back arrow's job.
  * NextCard is the same card in the middle of a set, while the next song counts down: there the green
  * button is "Next song", and playing this one again is the quiet choice.
  * PlayerScreen decides when it shows (never while a next song is on its way) and does the work.
  * It takes no focus and covers no control.
  */
-import { useEffect, useRef, useState } from 'react';
+import { type Ref, useEffect, useRef, useState } from 'react';
 import { NEXT_COUNT_SEC } from '@/lib/play/auto-next';
 import styles from './EndCard.module.css';
 
@@ -35,9 +35,11 @@ export interface EndCardProps {
   readonly setHref: string;
   /** Set where the green button plays the set. */
   readonly onSongAgain: (() => void) | null;
+  /** Given on a computer: the place for the green button. */
+  readonly playSlot?: Ref<HTMLDivElement>;
 }
 
-export function EndCard({ song, artist, setName, sections, onLoop, setHref, onSongAgain }: EndCardProps) {
+export function EndCard({ song, artist, setName, sections, onLoop, setHref, onSongAgain, playSlot }: EndCardProps) {
   const [picking, setPicking] = useState(false);
   const card = useRef<HTMLElement | null>(null);
   // The button that was tapped is gone: the focus stays here.
@@ -68,6 +70,7 @@ export function EndCard({ song, artist, setName, sections, onLoop, setHref, onSo
                 </button>
               ))}
             </div>
+            {playSlot ? <div className={styles.play} ref={playSlot} data-testid="end-play" /> : null}
             <button type="button" className={styles.quiet} onClick={() => pick(false)} data-testid="end-loop-cancel">
               Cancel
             </button>
@@ -75,6 +78,7 @@ export function EndCard({ song, artist, setName, sections, onLoop, setHref, onSo
         ) : (
           <>
             {setDone || artist ? <p className={styles.sub}>{setDone ? setName : artist}</p> : null}
+            {playSlot ? <div className={styles.play} ref={playSlot} data-testid="end-play" /> : null}
             {!setDone && sections.length > 1 ? (
               <button type="button" className={styles.pill} onClick={() => pick(true)} data-testid="end-loop">
                 {END_LOOP}
@@ -111,7 +115,7 @@ export interface NextCardProps {
 
 /** In a set, between two songs: what comes, when, and the two ways out of it. Starting it now is the
  *  green button's job (Transport.tsx `next`). */
-export function NextCard({ song, left, notice, onStop, onAgain }: Pick<NextCardProps, 'song' | 'left' | 'notice' | 'onStop'> & { readonly onAgain: () => void }) {
+export function NextCard({ song, left, notice, onStop, onAgain, playSlot }: Pick<NextCardProps, 'song' | 'left' | 'notice' | 'onStop'> & { readonly onAgain: () => void; readonly playSlot?: Ref<HTMLDivElement> }) {
   return (
     <section className={styles.root} aria-labelledby="next-title" data-testid="next-card">
       <div className={styles.inner}>
@@ -122,6 +126,7 @@ export function NextCard({ song, left, notice, onStop, onAgain }: Pick<NextCardP
           {left === null ? '\u00a0' : left > 0 ? `Starts in ${left}` : 'Starting…'}
         </p>
         {notice ? <p className={styles.sub}>{notice}</p> : null}
+        {playSlot ? <div className={styles.play} ref={playSlot} data-testid="end-play" /> : null}
         <div className={styles.pair}>
           <button type="button" className={styles.pill} onClick={onStop} data-testid="set-next-stop">
             Stay here

@@ -677,6 +677,12 @@ test('on a computer the Mix is part of the page, so it does not hold the countdo
     assert.equal(t.q('player').getAttribute('data-layout'), 'desktop');
     await t.end();
     assert.equal(t.text(), 'Starts in 5');
+    // The green "Next song" stands in the card, and "Stay here" keeps it in the card that follows.
+    assert.ok(t.q('next-card').contains(t.q('transport-play')));
+    assert.equal(t.q('transport-play').textContent, 'Next song');
+    await t.tap('set-next-stop');
+    assert.ok(t.q('end-card').contains(t.q('transport-play')));
+    assert.equal(document.activeElement, t.q('transport-play'));
   });
 });
 

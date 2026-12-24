@@ -18,7 +18,8 @@
  * harness: effects and real pointer events cannot run under node:test.
  */
 
-import { type ReactNode, type Ref, useCallback, useEffect, useRef, useState } from 'react';
+import { type ReactNode, type Ref, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import type { TransportProps, TransportStatus } from '@/lib/play/types';
 import s from './Transport.module.css';
 
@@ -288,6 +289,8 @@ export interface PlayerTransportProps extends TransportProps {
   readonly onNextSong?: (() => void) | null;
   /** An end card is up: only the green button and the timeline. Loop and Speed are for a song that goes on. */
   readonly endCard?: boolean;
+  /** Where the green button stands instead, while a card on a computer has a place for it. */
+  readonly playSlot?: HTMLElement | null;
   /** UI audit 12-23 (29C): the computer's one-row transport puts the buttons before the seek line. */
   readonly buttonsFirst?: boolean;
 }
@@ -333,6 +336,7 @@ export function Transport({
   onPlaySet = null,
   onNextSong = null,
   endCard = false,
+  playSlot = null,
   audioBlocked = false,
   buttonsFirst = false,
 }: PlayerTransportProps) {
@@ -541,6 +545,47 @@ export function Transport({
     </div>
   );
   const speedText = speed ? `${Math.round(speed.rate * 100)}%` : '';
+  // On a computer an end card holds the green button. It is the same button in another place; React makes
+  // it anew there, so the focus it had goes along (React keeps quiet about blurs it causes itself).
+  const playFocused = useRef(false);
+  const playNode = useRef<HTMLButtonElement | null>(null);
+  const setPlayNode = useCallback(
+    (el: HTMLButtonElement | null) => {
+      playNode.current = el;
+      if (typeof playButtonRef === 'function') playButtonRef(el);
+      else if (playButtonRef) playButtonRef.current = el;
+    },
+    [playButtonRef],
+  );
+  useLayoutEffect(() => {
+    if (playFocused.current && document.activeElement !== playNode.current) playNode.current?.focus({ preventScroll: true });
+  }, [playSlot]);
+  const playButton = (
+    <button
+      type="button"
+      className={aff.action === 'replay' ? `${s.play} ${s.again}` : s.play}
+      ref={setPlayNode}
+      onFocus={() => {
+        playFocused.current = true;
+      }}
+      onBlur={() => {
+        playFocused.current = false;
+      }}
+      onClick={onButton}
+      disabled={aff.action === null}
+      aria-label={(aff.action === 'play' && !audioBlocked && playLabel) || (aff.action === 'replay' ? endLabel : aff.buttonLabel)}
+      data-testid="transport-play"
+    >
+      {aff.action === 'pause' ? <PauseIcon /> : aff.action === 'replay' ? (
+        <>
+          {onNextSong ? <NextIcon /> : <ReplayIcon />}
+          <span>{endLabel}</span>
+        </>
+      ) : (
+        <PlayIcon />
+      )}
+    </button>
+  );
   const buttonsRow = (
     <div key="buttons" className={s.buttons} data-end-card={endCard ? '' : undefined}>
       {/* At the end the green button says what it does and takes the arrow's room: one way to play again. */}
@@ -557,24 +602,7 @@ export function Transport({
           <RestartIcon />
         </button>
       ) : null}
-      <button
-        type="button"
-        className={aff.action === 'replay' ? `${s.play} ${s.again}` : s.play}
-        ref={playButtonRef}
-        onClick={onButton}
-        disabled={aff.action === null}
-        aria-label={(aff.action === 'play' && !audioBlocked && playLabel) || (aff.action === 'replay' ? endLabel : aff.buttonLabel)}
-        data-testid="transport-play"
-      >
-        {aff.action === 'pause' ? <PauseIcon /> : aff.action === 'replay' ? (
-          <>
-            {onNextSong ? <NextIcon /> : <ReplayIcon />}
-            <span>{endLabel}</span>
-          </>
-        ) : (
-          <PlayIcon />
-        )}
-      </button>
+      {playSlot ? <span className={s.playGap} aria-hidden="true" /> : playButton}
       {/* No sections: nothing to loop, so no button that does nothing. */}
       {loopState === 'disabled' ? null : (
         <button
@@ -626,6 +654,7 @@ export function Transport({
       {/* UI audit 12-23 (29C): on a computer the buttons come first, on screen AND in the Tab
           order (WCAG 2.4.3); keyed, so a resize moves them without remounting the seek line. */}
       {buttonsFirst ? [buttonsRow, seekRow] : [seekRow, buttonsRow]}
+      {playSlot ? createPortal(playButton, playSlot) : null}
 
       {aff.hint && aff.tone !== 'normal' ? (
         <div className={s.hint} role={aff.tone === 'error' ? 'alert' : 'status'} data-testid="transport-hint">

@@ -590,6 +590,9 @@
   border-left: 1px solid var(--border-subtle);
   min-height: 0;
 }
+/* The song is over: there is nothing to mix until it plays again. The column keeps its room, so nothing
+   moves (visibility also takes it from the keyboard and from screen readers). */
+.aside[data-away] { visibility: hidden; }
 .asideTitle { margin: 0; font-size: 18px; }
 .asideMixer { flex: 1 1; flex-basis: 0; min-height: 0; overflow-y: auto; }
 .asideButton {

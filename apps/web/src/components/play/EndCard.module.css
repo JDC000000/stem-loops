@@ -54,6 +54,9 @@
 }
 .pill { text-decoration: none; border: 1.5px solid var(--border-control); background: transparent; font-weight: var(--weight-medium); }
 .inner > .pill { margin-top: 28px; }
+/* The green button's place, on a computer. */
+.play { margin-top: 28px; display: flex; justify-content: center; }
+.play + .pill, .play + .pair { margin-top: 12px; }
 .quiet {
   margin-top: 8px;
   border: 0;
@@ -82,7 +85,7 @@
 @media (min-width: 1024px) and (min-height: 500px) { .title { font-size: 40px; } }
 @media (max-height: 599px) {
   .title { font-size: 24px; }
-  .inner > .pill, .pair { margin-top: 12px; }
+  .inner > .pill, .pair, .play { margin-top: 12px; }
   .sections { margin-top: 8px; }
   .quiet { margin-top: 2px; }
 }

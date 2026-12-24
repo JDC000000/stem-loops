@@ -3,13 +3,14 @@
 /**
  * The end of a demo song for someone signed out (30M audit 12-24): the space the chords had holds the
  * next step, their own song, and the next demo. A pause keeps the quiet strip (PlayerScreen's sign-up
- * card); both close with the same button, for the rest of the visit.
+ * card), which has a close button; this has none, because "Play again" brings the chords back.
  * While it shows, its "Start free" is the page's one lime action and the replay button is outlined.
+ * On a computer the replay button stands here too (`playSlot`), after the two ways on.
  * It covers the chords only. Focus that was on a chord moves to the chord area (a hidden button would
- * drop it to the page), and closing leaves it there too. PlayerScreen decides when it shows.
+ * drop it to the page). PlayerScreen decides when it shows.
  * Its own test id, not the strip's `player-signup`: the player's CSS makes room for the strip by that id.
  */
-import { useLayoutEffect, useRef } from 'react';
+import { type Ref, useLayoutEffect, useRef } from 'react';
 import { demoForJobId, demoHref, DEMO_SONGS, type DemoSong } from '@/lib/demo-catalog';
 import styles from './DemoEnd.module.css';
 
@@ -27,14 +28,15 @@ export function nextDemo(jobId: string): DemoSong | null {
 export interface DemoEndProps {
   readonly next: DemoSong;
   readonly signUpHref: string;
-  readonly onClose: () => void;
+  /** Given on a computer: the place for the replay button. */
+  readonly playSlot?: Ref<HTMLDivElement>;
 }
 
-export function DemoEnd({ next, signUpHref, onClose }: DemoEndProps) {
+export function DemoEnd({ next, signUpHref, playSlot }: DemoEndProps) {
   const root = useRef<HTMLElement>(null);
-  const focusChords = () => root.current?.parentElement?.focus({ preventScroll: true });
   useLayoutEffect(() => {
-    if (root.current?.parentElement?.contains(document.activeElement)) focusChords();
+    const chords = root.current?.parentElement;
+    if (chords?.contains(document.activeElement)) chords.focus({ preventScroll: true });
   }, []);
   return (
     <section className={styles.root} ref={root} aria-labelledby="demo-end-title" aria-live="polite" data-testid="player-demo-end">
@@ -52,22 +54,9 @@ export function DemoEnd({ next, signUpHref, onClose }: DemoEndProps) {
               Next demo: {next.title}
             </a>
           </div>
+          {playSlot ? <div className={styles.play} ref={playSlot} data-testid="end-play" /> : null}
         </div>
       </div>
-      <button
-        type="button"
-        className={styles.close}
-        onClick={() => {
-          focusChords();
-          onClose();
-        }}
-        aria-label="Close sign-up card"
-        data-testid="player-signup-close"
-      >
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true" focusable="false">
-          <path d="M6 6l12 12M18 6L6 18" />
-        </svg>
-      </button>
     </section>
   );
 }

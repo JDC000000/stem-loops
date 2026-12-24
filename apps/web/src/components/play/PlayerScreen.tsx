@@ -1118,6 +1118,13 @@ export function PlayerScreen(props: ScreenProps) {
   const cardUp = endShown || nextShown;
   // The end of a demo, signed out, is a card in the same place: it puts the same controls away.
   const toolsAway = cardUp || demoAfter !== null;
+  // On a computer the green button stands in that card, and the mixer beside it is put away too: focus in
+  // there goes to the green button.
+  const [playSlot, setPlaySlot] = useState<HTMLElement | null>(null);
+  const asideRef = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    if (toolsAway && asideRef.current?.contains(document.activeElement)) playButtonRef.current?.focus({ preventScroll: true });
+  }, [toolsAway]);
   // Focus comes back from a sheet to its button, or to the green one where a card has put the others away.
   const backTo = (el: { readonly current: HTMLElement | null }) => (playable && songOver && (!signUpShown || demoAfter) ? playButtonRef.current : el.current);
   const loopSection = (i: number) => {
@@ -1354,6 +1361,7 @@ export function PlayerScreen(props: ScreenProps) {
           : null
       }
       endCard={toolsAway}
+      playSlot={playSlot}
       speed={
         onSpeed
           ? { rate, climb: trainerPass(trainer.state), pending: !!snapshot.speedPending, open: speedOpen, onOpen: () => setSpeedOpen(true), buttonRef: speedButton }
@@ -1665,6 +1673,7 @@ export function PlayerScreen(props: ScreenProps) {
                   onLoop={loopSection}
                   setHref={backLink.href}
                   onSongAgain={playSet ? playSongAgain : null}
+                  playSlot={desktop ? setPlaySlot : undefined}
                 />
               ) : null}
               {nextShown && nextUp ? (
@@ -1673,6 +1682,7 @@ export function PlayerScreen(props: ScreenProps) {
                   left={nextUp.left}
                   notice={nextUp.notice}
                   onAgain={playSongAgain}
+                  playSlot={desktop ? setPlaySlot : undefined}
                   onStop={() => {
                     setStayed(true);
                     nextUp.onStop();
@@ -1686,7 +1696,7 @@ export function PlayerScreen(props: ScreenProps) {
                   {FROM_START}
                 </button>
               ) : null}
-              {demoAfter && signUpHref ? <DemoEnd next={demoAfter} signUpHref={signUpHref} onClose={closeSignUp} /> : null}
+              {demoAfter && signUpHref ? <DemoEnd next={demoAfter} signUpHref={signUpHref} playSlot={desktop ? setPlaySlot : undefined} /> : null}
               <ChordOverlay
                 jobId={jobId}
                 view="stage"
@@ -1736,7 +1746,7 @@ export function PlayerScreen(props: ScreenProps) {
           </div>
         ) : null}
         {playable && desktop ? (
-          <aside className={styles.aside} aria-labelledby="mix-h">
+          <aside className={styles.aside} ref={asideRef} data-away={toolsAway ? '' : undefined} aria-labelledby="mix-h">
             <h2 id="mix-h" className={styles.asideTitle}>
               Mix
             </h2>

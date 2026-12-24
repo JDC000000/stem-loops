@@ -15,7 +15,7 @@
   padding: 4px 4px 8px;
   text-align: center;
 }
-.title { margin: 0 44px; font-size: 26px; line-height: 1.15; font-weight: var(--weight-bold); color: var(--text-primary); text-wrap: balance; }
+.title { margin: 0; font-size: 26px; line-height: 1.15; font-weight: var(--weight-bold); color: var(--text-primary); text-wrap: balance; }
 .text { margin: 8px 0 0; font-size: 16px; line-height: 1.4; color: var(--text-secondary); text-wrap: balance; }
 .actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 20px; }
 .primary,
@@ -35,25 +35,10 @@
 .primary { background: var(--accent); color: var(--accent-text); }
 .second { border: 1.5px solid var(--border-control); color: var(--text-primary); }
 .primary:focus-visible,
-.second:focus-visible,
-.close:focus-visible { outline: 2px solid var(--text-primary); outline-offset: -4px; }
+.second:focus-visible { outline: 2px solid var(--text-primary); outline-offset: -4px; }
 .primary:focus-visible { outline-color: var(--accent-text); }
-.close {
-  position: absolute;
-  top: 0;
-  /* On a wide screen it stays by the words, not in the far corner. */
-  right: max(0px, calc(50% - 320px));
-  width: var(--touch-min, 44px);
-  height: var(--touch-min, 44px);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border: 0;
-  border-radius: 22px;
-  background: none;
-  color: var(--text-secondary);
-  cursor: pointer;
-}
+/* The replay button's place, on a computer. */
+.play { display: flex; justify-content: center; margin-top: 12px; }
 @media (hover: hover) {
   .primary:hover { background: var(--accent-hover); }
   .second:hover { border-color: var(--text-secondary); }
@@ -72,7 +57,7 @@
    phone the buttons come before the sentence, which moves under them. */
 :global([data-large-text]) .inner { display: flex; flex-direction: column; text-align: left; }
 :global([data-large-text]) .text { order: 1; }
-:global([data-large-text]) .title { margin: 0 44px 0 0; font-size: min(26px, calc(28px / var(--text-scale))); }
+:global([data-large-text]) .title { margin: 0; font-size: min(26px, calc(28px / var(--text-scale))); }
 :global([data-large-text]) .actions { margin-top: 6px; align-items: flex-start; }
 :global([data-large-text]) .primary,
 :global([data-large-text]) .second { flex: 1 1 130px; min-height: 44px; padding: 2px 10px; border-radius: 24px; font-size: 14px; }

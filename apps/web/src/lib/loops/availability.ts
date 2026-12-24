@@ -46,6 +46,16 @@ export const LOOPS_CLOSED_COPY: Readonly<Record<LoopsClosedReason, string>> = {
 };
 
 /**
+ * 29C loops redesign (inventory CP-3, PA-5): the one short sentence shown under "Make this song
+ * again". The long copy above stays for the places that still explain the whole rule.
+ */
+export const LOOPS_CLOSED_SHORT: Readonly<Record<LoopsClosedReason, string>> = {
+  expired: 'This song’s audio was deleted when its time ran out. Making it again counts as a new song.',
+  not_found: 'We couldn’t find this song: the link may be wrong, or the song was deleted. Making it again counts as a new song.',
+  no_stems: 'This song’s parts weren’t kept, so loops can’t be made from it. Making it again counts as a new song.',
+};
+
+/**
  * Is the loops window still open for a job?
  *
  * Prefers the job's own `expires_at` (the server's clock decided it) and falls

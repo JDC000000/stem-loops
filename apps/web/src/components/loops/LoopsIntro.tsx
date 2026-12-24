@@ -11,6 +11,8 @@
 //
 // Server component, no client JS. Styled by styles/loops-page.css (`lp-` classes).
 
+import LoopPackPreview from "./LoopPackPreview";
+
 export const LOOPS_SIGN_IN_HREF = `/login?return_to=${encodeURIComponent("/loops")}`;
 
 export default function LoopsIntro() {
@@ -20,12 +22,10 @@ export default function LoopsIntro() {
         <header className="lp-head">
           <h1 className="lp-h1">Download loops</h1>
           <p className="lp-lede">
-            Bar-length loops from each stem, as 24-bit WAV files.
+            Choose the parts of a song you want and get one-bar WAV loops for your DAW.
           </p>
-          <p className="lp-note" data-testid="loops-intro-retention">
-            On Free, songs are kept 24 hours after you split them. Download what
-            you want to keep.
-          </p>
+          {/* 29C (ST-8): the primary action is the first thing after the promise, then a picture
+              of the product, then the retention rule once, quietly. */}
           <div className="lp-cta-row">
             <a
               className="jp-primary lp-cta"
@@ -35,10 +35,15 @@ export default function LoopsIntro() {
               Sign in to download loops
             </a>
             <a className="lp-link" href="/">
-              No song yet? Split one in Play along →
+              No song yet? Split one in Play along
             </a>
           </div>
         </header>
+        <LoopPackPreview />
+        <p className="lp-window" data-testid="loops-intro-retention">
+          On Free, songs are kept 24 hours after you split them. Download what
+          you want to keep.
+        </p>
       </main>
       {/* The marketing footer's links, in this page's own styles (landing.css does not load here). */}
       <footer

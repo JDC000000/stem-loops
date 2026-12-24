@@ -76,11 +76,12 @@ function setAudition(over = {}) {
 
 async function render(l) {
   const { LoopCard } = await loadLoopCard();
-  return LoopCard && React.createElement(LoopCard, { loop: l });
+  // 29C: a card is an <li> of its part's list, numbered within the part.
+  return LoopCard && React.createElement('ul', null, React.createElement(LoopCard, { loop: l, n: 3 }));
 }
 
 /** The WAV control: whatever element in the action row carries the class. */
-const wav = (dom) => dom.find('.action-row .btn-download-wav');
+const wav = (dom) => dom.find('.loop-card .btn-download-wav');
 
 /** Shared "this is not a live control" assertions for the no-URL cases. */
 function assertDeadWav(dom) {
@@ -113,16 +114,27 @@ test('with a signed_url the WAV control is the same download link', async () => 
   });
 });
 
-test('the key tag is spelled as in the player, and an unreadable one is shown as stored', async () => {
+test('29C: BPM and key are said once in the song header, not on every card (CP-5)', async () => {
   setAudition();
-  for (const [stored, shown] of [['A# minor', 'B♭ minor'], ['F# minor', 'F♯ minor'], ['C mixolydian', 'C mixolydian']]) {
-    const el = await render(loop({ musical_key: stored }));
-    await withDom(async (dom) => {
-      await dom.mount(el);
-      assert.equal(dom.find('.tag-key').textContent, shown);
-      await dom.unmountAll();
-    });
-  }
+  const el = await render(loop({ musical_key: 'A# minor' }));
+  await withDom(async (dom) => {
+    await dom.mount(el);
+    const text = dom.find('.loop-card').textContent;
+    assert.doesNotMatch(text, /BPM|minor|major/);
+    assert.equal(dom.find('.lc-section').textContent, 'verse');
+    await dom.unmountAll();
+  });
+});
+
+test('29C: the WAV link is named for its loop, with no glyph in the name (A-4)', async () => {
+  setAudition();
+  const el = await render(loop());
+  await withDom(async (dom) => {
+    await dom.mount(el);
+    assert.equal(wav(dom).getAttribute('aria-label'), 'Download drums loop 3, verse (WAV)');
+    assert.equal(dom.find('.play-btn').getAttribute('aria-label'), 'Play drums loop 3, verse');
+    await dom.unmountAll();
+  });
 });
 
 test('null signed_url with a filename (signing failed): not a link, not focusable', async () => {
@@ -171,23 +183,23 @@ test('loading: Play has an accessible name and is disabled', async () => {
   await withDom(async (dom) => {
     await dom.mount(el);
     const play = dom.find('.play-btn');
-    assert.equal(play.getAttribute('aria-label'), 'Loading loop', 'the "…" button needs a name');
+    assert.equal(play.getAttribute('aria-label'), 'Loading drums loop 3, verse', 'the loading button needs a name');
     assert.equal(play.disabled, true);
     await dom.unmountAll();
   });
 });
 
-test('not loading: no aria-label, the visible text names the button', async () => {
+test('not loading: the name says which loop, the visible text says Play or Stop', async () => {
   for (const [playing, text] of [
-    [false, '▶ Play'],
-    [true, '⏸ Stop'],
+    [false, 'Play'],
+    [true, 'Stop'],
   ]) {
     setAudition({ playing });
     const el = await render(loop());
     await withDom(async (dom) => {
       await dom.mount(el);
       const play = dom.find('.play-btn');
-      assert.equal(play.hasAttribute('aria-label'), false);
+      assert.equal(play.getAttribute('aria-label'), 'Play drums loop 3, verse');
       assert.equal(play.textContent.trim(), text);
       assert.equal(play.disabled, false);
       assert.equal(play.getAttribute('aria-pressed'), String(playing));

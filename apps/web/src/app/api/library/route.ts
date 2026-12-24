@@ -57,6 +57,11 @@ export type LibrarySong = {
   expires_at: string;
   /** A demo song (migration 040): kept until DEMO_RETAINED_UNTIL; the page labels it a demo (no countdown, #602). */
   is_demo: boolean;
+  /**
+   * 29C loops redesign: every loop of the song is already cut, so /loops can say "Loops ready"
+   * (else "Ready to make loops") without opening each song. Read-only; no schema change.
+   */
+  loops_cut: boolean;
 };
 
 /** A song whose audio is gone (migration 043). `entry_id` is what Re-make and Remove take. */
@@ -87,6 +92,8 @@ export async function GET() {
     }
     const res = await db.query<LibrarySong>(
       `SELECT id::text AS id, title, original_filename, youtube_url, video_id, bpm, musical_key, status, created_at,
+              (EXISTS (SELECT 1 FROM loops l WHERE l.job_id = jobs.id)
+               AND NOT EXISTS (SELECT 1 FROM loops l WHERE l.job_id = jobs.id AND l.cut_at IS NULL)) AS loops_cut,
               is_demo, ${JOB_RETAINED_UNTIL_SQL} AS expires_at
          FROM jobs
         WHERE user_id = $1::uuid AND ${JOB_RETAINED_UNTIL_SQL} > now()

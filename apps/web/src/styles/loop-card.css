@@ -1,8 +1,23 @@
-/* loop-card.css (P3-2) — mobile-first layout for LoopCard. Consumes design tokens. */
+/* loop-card.css: one loop on /loops (components/LoopCard.tsx). Consumes design tokens.
+ * 29C loops redesign: a card with its waveform on a computer; on a phone (<640px) a compact
+ * ~72px row: Play, the loop's name over a small waveform, WAV. BPM and key are said once in the
+ * song header, not on every card (inventory CP-5, MD-4). */
+.loop-grid {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+}
 .loop-card {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-areas:
+    'body body body'
+    'play . wav';
+  align-items: center;
+  gap: 10px 8px;
   padding: 12px;
   min-width: 0;
   background: var(--bg-card);
@@ -12,16 +27,36 @@
      DAW clip carries its track colour (inset, so no box changes) */
   box-shadow: inset 0 2px 0 var(--stem, transparent);
 }
-
-.loop-card .section-marker {
-  /* 11px is the floor for all-caps mono labels with +0.08em (design-standards 4); was 10px */
-  font-family: var(--font-mono);
-  font-size: 11px;
-  line-height: 1; /* caps only: keeps the marker's 11px line, so the card does not grow */
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  color: var(--text-muted);
+.loop-card[draggable='true'] { cursor: grab; }
+.loop-card .play-btn { grid-area: play; }
+.loop-card .btn-download-wav { grid-area: wav; }
+.lc-body { grid-area: body; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.lc-title {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0;
+  min-width: 0;
+  font-size: 14px;
+  line-height: 1.3;
 }
+.lc-n {
+  color: var(--text-label);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.lc-section {
+  color: var(--text-primary);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lc-energy {
+  color: var(--text-muted);
+  font-size: 13px;
+}
+.lc-error { grid-column: 1 / -1; margin: 0; color: var(--text-muted); font-size: 13px; }
 
 .loop-card-waveform {
   width: 100%;
@@ -46,105 +81,76 @@
   .loop-card, .loop-card[data-stem] { --wf-idle: CanvasText; --wf-played: Highlight; }
 }
 
-.action-row {
-  display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
-  align-items: center;
-}
-
 /* Touch targets >= 44px (PRD mobile rule). */
 .play-btn,
 .btn-download-wav,
 .action-row button,
 .action-row a {
-  min-height: 44px;
-  min-width: 44px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
+  min-height: 44px;
+  min-width: 44px;
   padding: 0 14px;
-  border-radius: var(--radius-md); /* buttons take --radius-md (brand book §6, M12) */
-  cursor: pointer;
-  touch-action: manipulation;
-  font-size: 14px; /* was --text-sm (11px), under the 12px floor */
+  border-radius: var(--radius-md);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  text-decoration: none;
+  transition: background var(--sl-dur-1, 120ms) ease;
 }
-
-.play-btn,
-.btn-download-wav {
-  transition: background var(--sl-dur-1) var(--sl-ease), border-color var(--sl-dur-1) var(--sl-ease), box-shadow var(--sl-dur-1) var(--sl-ease), color var(--sl-dur-1) var(--sl-ease);
-}
-/* Play is a secondary action (the page's one lime fill is "Download All"), but it leads "WAV":
-   its edge is the card's stem hue (66% on the card, 3.37-6.03:1) while WAV stays neutral #737373.
-   The edge is drawn inset, so the box is the same size as before. While it sounds it takes the
-   full hue, 2px, and a 20% tint. */
+.lc-icon { width: 14px; height: 14px; flex: 0 0 auto; }
 .play-btn {
+  border: 0;
   background: transparent;
   color: var(--text-primary);
-  border: none;
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--stem, var(--border-control)) 66%, var(--bg-card));
-  font-weight: 700;
+  box-shadow: inset 0 0 0 1px var(--border-control);
+  cursor: pointer;
 }
 .play-btn:hover:not(:disabled) { box-shadow: inset 0 0 0 1px var(--text-primary); background: var(--bg-hover); }
 .play-btn[aria-pressed="true"] {
-  background: color-mix(in srgb, var(--stem, var(--text-secondary)) 20%, var(--bg-card));
-  box-shadow: inset 0 0 0 2px var(--stem, var(--text-secondary));
+  box-shadow: inset 0 0 0 1px var(--stem, var(--text-primary));
+  background: color-mix(in srgb, var(--stem, #fff) 14%, var(--bg-card));
 }
 .play-btn:disabled { color: var(--text-label); box-shadow: inset 0 0 0 1px var(--border-default); cursor: not-allowed; }
 .btn-download-wav {
-  background: var(--bg-elevated);
-  color: var(--text-primary);
   border: 1px solid var(--border-control);
-  text-decoration: none;
-}
-.btn-download-wav:hover { border-color: var(--text-primary); }
-.btn-download-wav[aria-disabled="true"] { color: var(--text-label); border-color: var(--border-default); cursor: not-allowed; }
-
-.tags-row {
-  display: flex;
-  gap: 4px;
-  flex-wrap: wrap;
-  /* 12px (was --text-xs, 10px, under the 12px floor). A 13px line and 6px side padding keep the
-     five tags on one 19px row in a 3-column card at 1440 and at 320 (it was a 17px row) */
-  font-size: 12px;
-  line-height: 13px;
-}
-.tags-row .tag {
-  padding: 2px 6px;
-  border-radius: var(--radius-full, 9999px);
-  background: var(--bg-elevated);
   color: var(--text-secondary);
-  border: 1px solid var(--border-subtle, #1e1e1e);
+  background: transparent;
 }
-.tags-row .tag-stem {
-  /* stem names stay lowercase, as written everywhere else (brand book §3.5, M24) */
-  /* the stem tag: hue edge + 14% tint, white text (same recipe as the landing's stem chips) */
-  border-color: var(--stem, var(--border-control));
-  background: color-mix(in srgb, var(--stem, transparent) 14%, var(--bg-elevated));
-  color: var(--text-primary);
-}
-
-.drag-handle {
-  cursor: grab;
-  color: var(--text-muted);
-}
+.btn-download-wav:hover { border-color: var(--text-primary); color: var(--text-primary); }
+.btn-download-wav[aria-disabled="true"] { color: var(--text-label); border-color: var(--border-default); cursor: not-allowed; }
 
 @media (prefers-reduced-motion: reduce) {
   .play-btn, .btn-download-wav { transition: none; }
 }
 
-@media (max-width: 375px) {
+/* Phone: compact ~72px rows, Play | name over a small waveform | WAV. */
+@media (max-width: 639px) {
+  .loop-grid { grid-template-columns: 1fr; gap: 0; border-top: 1px solid var(--border-subtle); }
   .loop-card {
-    padding: 8px;
+    grid-template-columns: 44px minmax(0, 1fr) auto;
+    grid-template-areas: 'play body wav';
+    gap: 12px;
+    min-height: 72px;
+    padding: 10px 0;
+    background: transparent;
+    border: 0;
+    border-bottom: 1px solid var(--border-subtle);
+    border-radius: 0;
+    box-shadow: none;
   }
-  .loop-card-waveform {
-    min-height: 40px;
-  }
+  .lc-body { gap: 4px; }
+  .loop-card-waveform { min-height: 24px; }
+  .play-btn { width: 44px; padding: 0; border-radius: 50%; }
+  .play-btn .lc-btn-text { display: none; }
+  .btn-download-wav { padding: 0 12px; }
 }
 
-/* No horizontal overflow on any viewport. */
+/* No horizontal overflow on any viewport. Not `overflow-x: hidden`: that would make the results a
+   scroll container and break the sticky parts-and-action dock inside them. */
 .loop-results {
-  overflow-x: hidden;
   max-width: 100%;
+  min-width: 0;
 }

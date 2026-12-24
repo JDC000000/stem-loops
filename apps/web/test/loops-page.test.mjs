@@ -56,6 +56,9 @@ async function loadLoopsModule() {
      }`,
   );
   const historyUrl = stub('history', `export const getStoredHistoryEntries = () => [];`);
+  // 29C loops redesign: the loop-pack picture is markup only; stubbed so the loader stays TS-only.
+  const previewUrl = stub('loop-pack-preview', `import { jsx } from 'react/jsx-runtime';
+    export default function LoopPackPreview() { return jsx('figure', { 'data-testid': 'lp-preview' }); }`);
 
   const js = ts
     .transpileModule(readFileSync(join(WEB, 'src/app/loops/LoopsView.tsx'), 'utf8'), {
@@ -63,6 +66,9 @@ async function loadLoopsModule() {
     })
     .outputText.replace(/from ['"]@\/components\/LoopResults['"]/g, `from '${resultsUrl}'`)
     .replace(/from ['"]@\/lib\/history['"]/g, `from '${historyUrl}'`)
+    .replace(/from ['"]@\/components\/loops\/LoopPackPreview['"]/g, `from '${previewUrl}'`)
+    .replace(/from ['"]@\/lib\/job-retry-info['"]/g, `from '${real('src/lib/job-retry-info.ts')}'`)
+    .replace(/from ['"]@\/lib\/play\/notation['"]/g, `from '${real('src/lib/play/notation.ts')}'`)
     .replace(/from ['"]@\/lib\/retention['"]/g, `from '${real('src/lib/retention.ts')}'`)
     // DB-17: LoopsView no longer reads the switch itself (a client component cannot read the
     // server environment); the page passes it as the `chordsShown` prop (A4). Kept as a mapping
@@ -150,13 +156,14 @@ test('nothing is auto-selected: the list renders and no job is fetched until a s
     assert.equal(rows.length, 2);
     assert.deepEqual(calls.fetchJob, [], 'a job was fetched before anyone picked one');
     assert.ok(!dom.find('[data-testid="lp-job"]'));
-    assert.ok(rows.every((r) => r.getAttribute('aria-pressed') === 'false'));
+    // 29C: rows are links (aria-current on the open song), not toggle buttons.
+    assert.ok(rows.every((r) => !r.hasAttribute('aria-current') && !r.hasAttribute('aria-pressed')));
 
     await dom.act(() => rows[0].click());
     await settle(dom);
     assert.deepEqual(calls.fetchJob, [FRESH]);
     assert.deepEqual(calls.setUrl, [FRESH], 'the address bar did not follow the pick');
-    assert.equal(rows[0].getAttribute('aria-pressed'), 'true');
+    assert.equal(dom.findAll('[data-testid="lp-song"]')[0].getAttribute('aria-current'), 'true');
   });
 });
 
@@ -164,7 +171,12 @@ test('nothing is auto-selected: the list renders and no job is fetched until a s
 // the loops window closes when the song's audio is deleted). The row says open or closed only.
 // D9 (audit #3): no running relative time on a song row, in any wording.
 const NO_RUNNING_AGO = /\bsplit\b[^·]*\bago\b|\bago\b|just now/i;
-const clockText = (row) => row.querySelector('.lp-song-clock')?.textContent;
+// 29C: the row's state in plain words (LoopsView ROW_STATE_COPY). An open song not yet cut is
+// "Ready to make loops"; a closed one "Expired"; a failed one "Didn’t finish".
+const clockText = (row) => row.querySelector('[data-testid="lp-song-state"]')?.textContent;
+const OPEN = 'Ready to make loops';
+const CLOSED = 'Expired';
+const FAILED = 'Didn’t finish';
 const NO_COUNTDOWN = /close in|deleted|\bin \d[\d,]* (days?|hours?|minutes?)\b|in under a minute/i;
 
 test('24h: the list marks a song older than 24 hours as closed and a fresh one open, with no time left shown', async () => {
@@ -175,11 +187,11 @@ test('24h: the list marks a song older than 24 hours as closed and a fresh one o
     await settle(dom);
     const [fresh, old] = dom.findAll('[data-testid="lp-song"]');
     assert.equal(fresh.getAttribute('data-open'), 'true');
-    assert.equal(clockText(fresh), 'loops open');
+    assert.equal(clockText(fresh), OPEN);
     assert.doesNotMatch(fresh.textContent, NO_COUNTDOWN);
     assert.doesNotMatch(fresh.textContent, NO_RUNNING_AGO);
     assert.equal(old.getAttribute('data-open'), 'false');
-    assert.equal(clockText(old), 'loops closed');
+    assert.equal(clockText(old), CLOSED);
     assert.doesNotMatch(old.textContent, NO_COUNTDOWN);
     assert.doesNotMatch(old.textContent, NO_RUNNING_AGO);
   });
@@ -198,13 +210,14 @@ test('24h: picking an old song shows Cut DISABLED with the plain reason, WITHOUT
     const closed = dom.find('[data-testid="lp-closed"]');
     assert.ok(closed, 'no closed state');
     assert.equal(closed.getAttribute('data-reason'), 'expired');
-    const btn = closed.querySelector('[data-testid="cut-loops"]');
-    assert.equal(btn.disabled, true, 'the Cut control is live on a song older than 24 hours');
-    assert.equal(btn.getAttribute('aria-describedby'), 'lp-closed-why');
+    // 29C (PA-5, CP-3): no dead Cut button. The primary is "Make this song again", then one sentence.
+    assert.ok(!closed.querySelector('[data-testid="cut-loops"]'), 'a Make control is offered on a song past its window');
+    const remake = closed.querySelector('[data-testid="remake-song"]');
+    assert.equal(remake.textContent, 'Make this song again');
+    assert.equal(remake.getAttribute('href'), '/');
     const why = dom.find('#lp-closed-why').textContent;
-    assert.match(why, /within 24 hours/);
-    assert.match(why, /on our end/);
-    assert.doesNotMatch(why, /on our side/);
+    assert.match(why, /time ran out/);
+    assert.match(why, /counts as a new song/);
     assert.ok(!dom.find('[data-testid="loop-results"]'));
   });
 });
@@ -278,10 +291,11 @@ test('a pasted link to a song this browser has never seen, answered 404, is clos
     await settle(dom);
     assert.deepEqual(calls.fetchJob, [STRANGER], 'the pasted id was not lowercased or not used');
     assert.equal(dom.find('[data-testid="lp-closed"]')?.getAttribute('data-reason'), 'not_found');
-    assert.equal(dom.find('[data-testid="cut-loops"]').disabled, true);
-    // #357: since B1 only the audio goes at 24 h on Free.
+    assert.ok(dom.find('[data-testid="remake-song"]'));
+    assert.ok(!dom.find('[data-testid="cut-loops"]'));
+    // 29C (CP-3): one short sentence. #357 still holds: it never says the song itself is deleted at 24 h.
     const closed = dom.find('[data-testid="lp-closed"]').textContent;
-    assert.match(closed, /On Free, a song’s audio is deleted 24 hours after it is split/);
+    assert.match(closed, /We couldn’t find this song: the link may be wrong, or the song was deleted\./);
     assert.doesNotMatch(closed, /songs are deleted 24 hours after they are split/);
     // A 404 may be a demo, unfinished, someone else's or mistyped song: no library promise.
     assert.doesNotMatch(closed, /library|title, BPM and key/i);
@@ -321,8 +335,8 @@ test('pasting something that is not a song link says so and fetches nothing', as
 test('a job still processing, one that failed, and one with no loops each say so, without LoopResults', async () => {
   const LoopsView = await loadLoopsView();
   for (const [job, expect] of [
-    [{ ...doneJob(FRESH, []), status: 'separating' }, /still being split/],
-    [{ ...doneJob(FRESH, []), status: 'failed' }, /did not finish splitting/],
+    [{ ...doneJob(FRESH, []), status: 'separating' }, /Still splitting this song/],
+    [{ ...doneJob(FRESH, []), status: 'failed' }, /didn’t finish splitting/],
     [doneJob(FRESH, []), /no steady beat/],
   ]) {
     const { deps } = harness({ songs: SONGS, jobs: { [FRESH]: { kind: 'ok', job } } });
@@ -380,7 +394,7 @@ test('library: a subscriber\'s song older than 24 hours is listed OPEN, by the s
     const paid = rows.find((r) => r.textContent.includes('my-song.mp3'));
     assert.ok(paid, 'the library entry is labelled by its file name');
     assert.equal(paid.getAttribute('data-open'), 'true');
-    assert.equal(clockText(paid), 'loops open', 'a paid song 40 days from deletion says only "loops open"');
+    assert.equal(clockText(paid), OPEN, 'a paid song 40 days from deletion says only "loops open"');
     assert.doesNotMatch(paid.textContent, NO_COUNTDOWN);
     // Free's browser-only old song keeps its 24-hour clock.
     // (the browser's own entries carry no label, so they read "Your song"; the closed one is the old one)
@@ -433,9 +447,10 @@ test('library: signed out behaves exactly as before (old browser song closed wit
 
 // Design audit 2026-11-30, #15: the intro is ~40 words and states the retention rule once, with
 // the "Download what you want to keep" data-safety line; the footer keeps only the rights line.
-const INTRO_LEDE = 'Bar-length loops from each stem, as 24-bit WAV files.';
+const INTRO_LEDE = 'Pick a song, choose the parts you want, and get one-bar WAV loops for your DAW.';
+// 29C (CP-1): the retention rule is one quiet line under the list, not bold, not in the header.
 const INTRO_NOTE =
-  'Loops are cut only when you ask, while the song is kept: on Free, 24 hours after you split it; on Pro and Studio, while you subscribe plus 30 days. Download what you want to keep.';
+  'Loops stay while your song does: 24 hours on Free, while you subscribe plus 30 days on Pro and Studio.';
 const FOOT = 'Splitting a song does not change who owns it; see the terms.';
 
 // #344: an anonymous job gets no library row, so no state may promise one; the copy is the
@@ -455,8 +470,8 @@ for (const [name, mk] of [
       const t = (sel) => dom.find(sel).textContent.replace(/\s+/g, ' ').trim();
       assert.equal(t('.lp-lede'), INTRO_LEDE);
       assert.equal(t('[data-testid="lp-window-note"]'), INTRO_NOTE);
-      assert.equal(dom.find('[data-testid="lp-window-note"] strong').textContent.replace(/\s+/g, ' '), 'Loops are cut only when you ask, while the song is kept:');
-      assert.equal(dom.findAll('.lp-head p').length, 2, 'two intro paragraphs');
+      assert.equal(dom.find('[data-testid="lp-window-note"] strong'), null, 'the retention line is not bold');
+      assert.equal(dom.findAll('.lp-head p').length, 1, 'one intro paragraph');
       // 26B (fable f15): the lede is shown too, not only present in the DOM.
       for (let el = dom.find('.lp-lede'); el; el = el.parentElement) {
         assert.equal(el.hidden, false, `<${el.tagName.toLowerCase()}> around the lede is hidden (${name})`);
@@ -470,7 +485,7 @@ for (const [name, mk] of [
         assert.notEqual(el.getAttribute('aria-hidden'), 'true');
       }
       // 26B (fable c14): no stray copy paragraph directly under <main>, outside the header.
-      assert.deepEqual([...dom.find('main.lp-wrap').children].filter((c) => c.tagName === 'P').map((c) => c.textContent), []);
+      assert.deepEqual([...dom.find('main.lp-wrap').children].filter((c) => c.tagName === 'P' && !c.classList.contains('lp-sr')).map((c) => c.textContent), []);
       assert.equal(t('.lp-foot'), FOOT);
       assert.equal(dom.find('.lp-foot a[href="/terms"]').textContent, 'terms');
       assert.doesNotMatch(t('.lp-foot') + t('.lp-head'), /song library|title, BPM and key|named by stem/);
@@ -489,9 +504,11 @@ for (const [name, songs] of [['with songs', SONGS], ['no songs', []]]) {
       await settle(dom);
       const sec = dom.find('section.lp-songs');
       const kids = [...sec.children].map((c) => c.tagName.toLowerCase() + (c.getAttribute('data-testid') ? `#${c.getAttribute('data-testid')}` : c.className ? `.${c.className}` : ''));
-      assert.deepEqual(kids, ['h2.lp-h2', songs.length ? 'ul#lp-song-list' : 'p#lp-no-songs', 'form.lp-paste']);
-      assert.equal(sec.querySelector('h2').textContent.trim(), 'Pick a song');
-      assert.doesNotMatch(sec.textContent, /WAV|named by|24-bit|bars?\b/i);
+      // 29C: a hidden h2 names the list; the retention line and the "Have a song link?"
+      // disclosure follow it. The empty state carries its own line, button and loop-pack picture.
+      assert.deepEqual(kids, ['h2.lp-sr', songs.length ? 'ul#lp-song-list' : 'div#lp-no-songs', 'p#lp-window-note', 'details.lp-paste-box']);
+      assert.equal(sec.querySelector('h2').textContent.trim(), 'Your songs');
+      if (songs.length) assert.doesNotMatch(sec.textContent, /WAV|named by|24-bit|bars?\b/i);
     });
   });
 }
@@ -542,7 +559,7 @@ for (const chordsOff of [false, true]) {
       const note = dom.find('[data-testid="lp-no-loops"]');
       assert.ok(note, 'no "no loops" note for a done job with no loops');
       const text = note.textContent.replace(/\s+/g, ' ');
-      assert.match(text, /We found no steady beat in this song, so there are no bar-length loops to cut\./);
+      assert.match(text, /We found no steady beat in this song, so there are no bar-length loops to make\./);
       if (chordsOff) {
         assert.doesNotMatch(text, /chord/i, 'the switch is off but the note still claims chords');
         assert.match(text, /The stems are still in the player\./);
@@ -594,25 +611,25 @@ test('idle page: "loops open" flips to "loops closed" at the closing moment, one
     await settle(dom);
     const row = (id) => dom.findAll('[data-testid="lp-song"]').find((r) => r.querySelector('.lp-song-id').textContent === `song ${id}`);
     assert.deepEqual(live().map((t) => t.ms), [HOUR], 'one timer, to the NEXT closing moment');
-    assert.equal(clockText(row(SOON)), 'loops open');
+    assert.equal(clockText(row(SOON)), OPEN);
 
     // A timer that fires a millisecond early changes nothing and re-arms for that millisecond.
     clock.ms = NOW + HOUR - 1;
     await fire(dom, live()[0]);
-    assert.equal(clockText(row(SOON)), 'loops open');
+    assert.equal(clockText(row(SOON)), OPEN);
     assert.deepEqual(live().map((t) => t.ms), [1]);
 
     clock.ms = NOW + HOUR;
     await fire(dom, live()[0]);
-    assert.equal(clockText(row(SOON)), 'loops closed', 'still "loops open" past the deadline');
+    assert.equal(clockText(row(SOON)), CLOSED, 'still "loops open" past the deadline');
     assert.equal(row(SOON).getAttribute('data-open'), 'false');
     assert.doesNotMatch(row(SOON).textContent, NO_COUNTDOWN);
-    assert.equal(clockText(row(FRESH)), 'loops open');
+    assert.equal(clockText(row(FRESH)), OPEN);
     assert.deepEqual(live().map((t) => t.ms), [21 * HOUR], 'then one timer to the next song');
 
     clock.ms = NOW + 22 * HOUR;
     await fire(dom, live()[0]);
-    assert.equal(clockText(row(FRESH)), 'loops closed');
+    assert.equal(clockText(row(FRESH)), CLOSED);
     assert.deepEqual(live(), [], 'every song closed: no timer left');
   });
 });
@@ -627,11 +644,11 @@ test('idle page with a song OPEN: the list still flips "loops open" to "loops cl
     await dom.mount(React.createElement(LoopsView, { deps, initialJobId: SOON }));
     await settle(dom);
     const row = () => dom.find('[data-testid="lp-song"]');
-    assert.equal(clockText(row()), 'loops open');
+    assert.equal(clockText(row()), OPEN);
     assert.deepEqual(live().map((t) => t.ms), [HOUR], 'a timer is armed even while a song is open');
     clock.ms = NOW + HOUR;
     await fire(dom, live()[0]);
-    assert.equal(clockText(row()), 'loops closed', 'the open pane left the list saying "loops open" past the deadline');
+    assert.equal(clockText(row()), CLOSED, 'the open pane left the list saying "loops open" past the deadline');
   });
 });
 
@@ -787,12 +804,12 @@ test('idle page: with NO setTimer injected, the mounted view flips "loops open" 
       await dom.mount(React.createElement(LoopsView, { deps }));
       await settle(dom);
       const row = () => dom.findAll('[data-testid="lp-song"]').find((r) => r.querySelector('.lp-song-id').textContent === `song ${SOON}`);
-      assert.equal(clockText(row()), 'loops open');
+      assert.equal(clockText(row()), OPEN);
       assert.deepEqual(live().map((q) => q.ms), [HOUR], 'the default seam armed one timer, to the closing moment');
 
       clock.ms = NOW + HOUR;
       await fire(dom, live()[0]);
-      assert.equal(clockText(row()), 'loops closed', 'the default timer never flipped the page');
+      assert.equal(clockText(row()), CLOSED, 'the default timer never flipped the page');
       assert.equal(row().getAttribute('data-open'), 'false');
       assert.deepEqual(live(), [], 'every song closed: no timer left');
     } finally {
@@ -939,8 +956,8 @@ test('D9: no row carries a running "split N ago", at any age; open/closed state 
       assert.doesNotMatch(text, /\bsplit\b/i, text);
       const open = left > 0;
       assert.equal(row.getAttribute('data-open'), String(open), `song ${i} open=${open}`);
-      assert.equal(clockText(row), open ? 'loops open' : 'loops closed', text);
-      assert.equal(row.querySelector('.lp-song-clock').classList.contains('lp-song-closed'), !open, `song ${i} closed class`);
+      assert.equal(clockText(row), open ? OPEN : CLOSED, text);
+      assert.equal(row.getAttribute('data-state'), open ? 'make' : 'expired', `song ${i} state`);
     });
   });
 });
@@ -954,12 +971,12 @@ test('a failed song reads "did not finish", never "loops open": at once from the
     await dom.mount(React.createElement(mod.default, { deps }));
     await settle(dom);
     const said = () => dom.findAll('[data-testid="lp-song"]').map((r) => `${clockText(r)} ${r.getAttribute('data-open')}`);
-    assert.deepEqual(said(), ['did not finish false', 'loops open true', 'loops open true']);
+    assert.deepEqual(said(), [`${FAILED} false`, `${OPEN} true`, `${OPEN} true`]);
     await dom.act(() => dom.findAll('[data-testid="lp-song"]')[2].click());
     await settle(dom);
-    assert.deepEqual(said(), ['did not finish false', 'loops open true', 'did not finish false']);
+    assert.deepEqual(said(), [`${FAILED} false`, `${OPEN} true`, `${FAILED} false`]);
     await dom.act(() => dom.findAll('[data-testid="lp-song"]')[1].click());
     await settle(dom);
-    assert.equal(said()[2], 'did not finish false', 'it is remembered after another pick');
+    assert.equal(said()[2], `${FAILED} false`, 'it is remembered after another pick');
   });
 });

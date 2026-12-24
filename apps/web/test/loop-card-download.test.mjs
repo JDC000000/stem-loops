@@ -193,19 +193,25 @@ test('an empty-string signed_url is treated as no URL', async () => {
   });
 });
 
-test('loading: Play has an accessible name and is disabled', async () => {
-  setAudition({ loading: true });
+test('loading: Play keeps focus, has an accessible name and ignores a press', async () => {
+  let presses = 0;
+  setAudition({ loading: true, toggle: () => { presses += 1; } });
   const el = await render(loop());
   await withDom(async (dom) => {
     await dom.mount(el);
     const play = dom.find('.play-btn');
     assert.equal(play.getAttribute('aria-label'), 'Loading drums loop 3, Bars 9-12', 'the loading button needs a name');
-    assert.equal(play.disabled, true);
+    assert.equal(play.disabled, false, 'a disabled button would drop keyboard focus');
+    assert.equal(play.getAttribute('aria-disabled'), 'true');
+    play.focus();
+    await dom.act(() => play.click());
+    assert.equal(presses, 0, 'a press while loading does nothing');
+    assert.equal(dom.window.document.activeElement, play, 'focus stays on the button');
     await dom.unmountAll();
   });
 });
 
-test('not loading: the name says which loop, the visible text says Play or Stop', async () => {
+test('not loading: the name says which loop and starts with the word on the button, Play or Stop', async () => {
   for (const [playing, text] of [
     [false, 'Play'],
     [true, 'Stop'],
@@ -215,10 +221,12 @@ test('not loading: the name says which loop, the visible text says Play or Stop'
     await withDom(async (dom) => {
       await dom.mount(el);
       const play = dom.find('.play-btn');
-      assert.equal(play.getAttribute('aria-label'), 'Play drums loop 3, Bars 9-12');
+      assert.equal(play.getAttribute('aria-label'), `${text} drums loop 3, Bars 9-12`);
       assert.equal(play.textContent.trim(), text);
       assert.equal(play.disabled, false);
-      assert.equal(play.getAttribute('aria-pressed'), String(playing));
+      assert.equal(play.hasAttribute('aria-disabled'), false);
+      assert.equal(play.hasAttribute('aria-pressed'), false, 'the name says the state: never "Stop, pressed"');
+      assert.equal(play.getAttribute('data-playing'), String(playing));
       await dom.unmountAll();
     });
   }

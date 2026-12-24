@@ -75,6 +75,7 @@ export function LoopCard({ loop, n = 1, title }: { loop: LoopWithUrl; n?: number
   const wsRef = useRef<{ destroy: () => void } | null>(null);
   const { playing, loading, error, toggle } = useAudition(loop.signed_url);
   const name = loopName(loop, n, shown);
+  const word = loading ? 'Loading' : playing ? 'Stop' : 'Play';
 
   // Render the waveform from precomputed peaks — never fetch the full WAV just to draw.
   useEffect(() => {
@@ -118,13 +119,18 @@ export function LoopCard({ loop, n = 1, title }: { loop: LoopWithUrl; n?: number
       <button
         type="button"
         className="play-btn"
-        onClick={toggle}
-        disabled={loading || !loop.signed_url}
-        aria-pressed={playing}
-        aria-label={loading ? `Loading ${name}` : `Play ${name}`}
+        // While loading it stays focusable (aria-disabled, never disabled): a disabled button drops
+        // the keyboard's place on the page. A press then does nothing.
+        onClick={loading ? undefined : toggle}
+        disabled={!loop.signed_url}
+        aria-disabled={loading || undefined}
+        data-playing={playing}
+        // The name starts with the word on the button, so "click Stop" works (WCAG 2.5.3). It says the
+        // state by itself, so there is no aria-pressed ("Stop, pressed" would read as stopped).
+        aria-label={`${word} ${name}`}
       >
         <PlayGlyph playing={playing} />
-        <span className="lc-btn-text">{loading ? 'Loading' : playing ? 'Stop' : 'Play'}</span>
+        <span className="lc-btn-text">{word}</span>
       </button>
 
       <div className="lc-body">

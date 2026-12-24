@@ -97,7 +97,7 @@ a.jp-primary { display: inline-flex; align-items: center; min-height: var(--h-fi
 @media (forced-colors: active) {
   .jp-filter[aria-pressed="true"] { outline: 3px solid Highlight; outline-offset: -3px; }
   .play-btn, .jp-primary { outline: 1px solid ButtonText; outline-offset: -1px; }
-  .play-btn[aria-pressed="true"] { outline: 3px solid Highlight; outline-offset: -3px; }
+  .play-btn[data-playing="true"] { outline: 3px solid Highlight; outline-offset: -3px; }
   .jp-progress-fill { forced-color-adjust: none; background: CanvasText; }
   .jp-progress { outline: 1px solid CanvasText; }
   .jp-failed { border: 1px solid CanvasText; }

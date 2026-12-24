@@ -785,3 +785,29 @@ test('an ordinary job is unchanged: its own label, no artist prop, "Download loo
   assert.deepEqual(p.songInfo, []);
   assert.equal('onBack' in p, false);
 });
+
+// ── 29B (design jury round 1 on 30B's package E): the waiting page's order and the bar's name ──
+const waitSeen = (await import(pathToFileURL(join(dir, 'WaitDemo.mjs')).href)).seen;
+
+test('29B: the waiting page offers the demo, and "Start a new song" is the LAST thing on it', () => {
+  const html = renderJob({ ...QUEUED_JOB, status: 'separating', updated_at: new Date().toISOString() });
+  const demoAt = html.indexOf('data-testid="wait-demo"');
+  const newAt = html.indexOf('Start a new song');
+  assert.ok(demoAt > -1, 'the demo card is offered while the song is made');
+  assert.ok(html.indexOf('data-testid="job-progress"') > -1 && html.indexOf('data-testid="job-progress"') < demoAt, 'progress first, then the demo');
+  assert.ok(newAt > demoAt, '"Start a new song" comes after the demo card');
+  const links = [...html.matchAll(/<a [^>]*>([^<]*)<\/a>/g)].map((m) => m[1]);
+  assert.match(links.at(-1), /^Start a new song/, `the last link is "Start a new song" (links: ${links.join(' | ')})`);
+  assert.equal(html.slice(newAt).includes('data-testid='), false, 'nothing with a test id renders after it');
+});
+
+test('29B: the demo bar is handed the song\'s own name, or null when there is none yet', () => {
+  renderJob({ ...QUEUED_JOB, status: 'separating', title: 'Lucky Ticket', updated_at: new Date().toISOString() });
+  assert.equal(waitSeen.props.songName, 'Lucky Ticket');
+  assert.equal(waitSeen.props.offer, true);
+  renderJob({ ...QUEUED_JOB, status: 'downloading', original_filename: null, youtube_url: 'https://www.youtube.com/watch?v=abcdefghijk', updated_at: new Date().toISOString() });
+  assert.equal(waitSeen.props.songName, null, 'a link with no title yet is not named "YouTube song"');
+  renderJob({ ...DONE_JOB, status: 'failed', title: 'Lucky Ticket', error_message_user: 'nope' });
+  assert.equal(waitSeen.props.offer, false, 'no demo offered on a failed page');
+  assert.deepEqual(waitSeen.props.state, { kind: 'failed' });
+});

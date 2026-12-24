@@ -28,7 +28,7 @@ const graph = buildModuleGraph({
   overrides: {
     'components/ChordOverlay.tsx': `import { createElement } from 'react';
    export const ChordOverlay = (props) =>
-     createElement('div', { 'data-testid': 'chord-overlay', 'data-view': String(props.view), 'data-position': String(props.positionSec) });
+     createElement('div', { 'data-testid': 'chord-overlay', 'data-view': String(props.view), 'data-position': String(props.positionSec), 'data-retry': String(props.retryKey) });
    export default ChordOverlay;`,
     'lib/play/report-failure.ts': `export function reportDegradedLoad() {} export function reportStemFetchFailure(reason, summary) {
      (globalThis.__stemFetchReports ??= []).push({ reason, summary });
@@ -785,4 +785,26 @@ test('#814 retry succeeds: focus goes to THIS player\'s Play, not another transp
     assert.ok(doc.querySelector('[data-testid="transport-play"]') === decoy, 'precondition: the decoy comes first');
     assert.ok(active(p) === own);
   }, {}, fakeAudio);
+});
+
+// QA R10 (29C, 12-24): "Try again" reaches the chords too: each press bumps the retryKey that every
+// ChordOverlay hands to usePlayChords (which fetches again only after a failed load).
+test('QA R10: Try again bumps the chords\' retryKey on every chord view', async () => {
+  await mountPlayer(FAIL, async (p) => {
+    const keys = () => [...p.dom.findAll('[data-testid="chord-overlay"]')].map((el) => el.getAttribute('data-retry'));
+    const before = keys();
+    assert.ok(before.length > 0, 'the chord views are on screen behind the notice');
+    assert.ok(before.every((k) => k === '0'), 'starts at 0');
+    p.serve(gated(FAIL).server);
+    await p.click('[data-testid="player-retry"]');
+    await p.settle();
+    const after = keys();
+    assert.equal(after.length, before.length);
+    assert.ok(after.every((k) => k === '1'), `every chord view got the new key: ${after}`);
+  });
+});
+
+test('QA R10: ChordOverlay hands its retryKey to the chord loader', () => {
+  const src = readFileSync(new URL('../src/components/ChordOverlay.tsx', import.meta.url), 'utf8');
+  assert.match(src, /usePlayChords\(chords \? null : \(jobId \?\? null\), retryKey\)/);
 });

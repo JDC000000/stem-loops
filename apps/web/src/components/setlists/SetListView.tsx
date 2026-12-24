@@ -833,8 +833,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
     setNotice((n) => (n === before ? notInSet(rest) : n));
   }, [listed, addErrors]);
   const addSong = (song: AddableSong): Promise<AddResult> => {
-    const { [song.job_id]: _again, ...others } = errorsNow.current;
-    noteErrors(others);
+    noteErrors(Object.fromEntries(Object.entries(errorsNow.current).filter(([job]) => job !== song.job_id)));
     setSongOps((n) => n + 1); // ↑ ↓ × and drag wait for it
     setAdding((ids) => [...ids, song.job_id]);
     unsent.current.add(song.job_id);

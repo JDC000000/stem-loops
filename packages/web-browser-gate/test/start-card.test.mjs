@@ -5,7 +5,10 @@
 // WHAT IT CHECKS, in each state (asking, a remembered part, a missing part, a waiting start):
 //   * the card is on screen, under the header, and nothing in it is cut or needs scrolling;
 //   * it covers no part pill, no transport control, nothing outside the chord stage;
-//   * it does not move when the song becomes ready and the transport appears;
+//   * it does not move when the song becomes ready and the transport appears (on a phone; on a
+//     computer it follows the big chord down, and keeps its sides);
+//   * on a computer (29C) it lies over exactly the big chord: its top is the big chord's top, the
+//     chord grid starts below its bottom edge, and no line of the big chord shows past that edge;
 //   * neither the page nor the player scrolls; every target is >= 44x44;
 //   * an open sheet (Song info) covers the card;
 //   * text at twice the size (320 wide): the card scrolls inside itself and still covers no control.
@@ -137,6 +140,25 @@ const measure = () => {
     small: [...card.querySelectorAll('button')].filter((b) => { const r = b.getBoundingClientRect(); return r.width < 43.99 || r.height < 43.99; }).map(name),
     cut: [...card.querySelectorAll('button')].filter((b) => b.scrollWidth > b.clientWidth).map(name),
     transport: !!document.querySelector('[data-testid="transport-play"]'),
+    // The chord grid's top, and every line of the stage above it that shows and crosses the card's bottom edge.
+    grid: (() => {
+      const g = document.querySelector('[data-testid="phone-bar-lines"]');
+      const r = g && g.getBoundingClientRect();
+      return r && r.height >= 1 ? r.top : null;
+    })(),
+    hero: document.querySelector('[data-testid="phone-hero"]')?.getBoundingClientRect().top ?? null,
+    cutLines: (() => {
+      const out = [];
+      const st = document.querySelector('[data-testid="phone-chords"]');
+      if (!st) return out;
+      for (const e of st.querySelectorAll('*')) {
+        if (e.closest('[data-testid="phone-bar-lines"]') || e.children.length > 0 || !seen(e) || getComputedStyle(e).clip !== 'auto') continue;
+        const r = e.getBoundingClientRect();
+        if (r.left >= c.right || c.left >= r.right) continue;
+        if (r.top < c.bottom - 0.5 && r.bottom > c.bottom + 0.5) out.push(name(e) || e.getAttribute('style')?.slice(0, 40));
+      }
+      return out;
+    })(),
     pageScroll: document.scrollingElement.scrollHeight - innerHeight, playerScroll: player.scrollHeight - player.clientHeight,
   };
 };
@@ -157,6 +179,13 @@ async function check(page, tag, want = {}) {
     assert.ok(m.pageScroll <= 0 && m.playerScroll <= 0, `${tag}: scrolls (${m.pageScroll}/${m.playerScroll})`);
   }
   if (want.transport !== undefined) assert.equal(m.transport, want.transport, `${tag}: transport`);
+  // A computer (29C): the card lies over exactly the big chord. The grid starts below its bottom
+  // edge, and no line of the big-chord block shows past that edge.
+  if (m.vw >= 1024 && m.vh >= 500) {
+    if (m.hero !== null) assert.ok(Math.abs(t - m.hero) <= 1, `${tag}: the card's top (${t}) is not the big chord's top (${m.hero})`);
+    if (m.grid !== null) assert.ok(b <= m.grid + 0.5, `${tag}: the card (bottom ${b}) runs over the chord grid (top ${m.grid})`);
+    assert.deepEqual(m.cutLines, [], `${tag}: the card cuts a line of the big chord`);
+  }
   return m;
 }
 
@@ -184,7 +213,10 @@ for (const vp of SIZES) {
       assert.ok(bar > 10, 'the load is not shown on the card that covers its notice');
       await show({ kind: 'ready' }, ready());
       const b = await check(page, `${tag}-ready`, { transport: true });
-      assert.deepEqual(b.box, a.box, 'the card moved when the transport appeared');
+      // On a computer the card follows the big chord, which the transport row moves down (29C):
+      // there it keeps its sides, and check() holds its top to the big chord's.
+      if (vp[0] >= 1024) assert.deepEqual([b.box[0], b.box[2]], [a.box[0], a.box[2]], 'the card moved sideways when the transport appeared');
+      else assert.deepEqual(b.box, a.box, 'the card moved when the transport appeared');
       const rows = await page.$$eval('[data-testid^="start-part-"]', (els) => Object.values(els.reduce((n, e) => { const t = e.offsetTop; n[t] = (n[t] ?? 0) + 1; return n; }, {})));
       assert.deepEqual(rows, vp[0] < 560 ? [3, 2] : [5], 'the five parts: one row, or three then two');
       // Two parts missing: the longest card there is.

@@ -65,12 +65,19 @@ export interface StartCardProps {
   readonly areaRef: RefObject<HTMLElement | null>;
   /** Text drawn larger than asked: the parts come first, the sentence after them. */
   readonly largeText?: boolean;
+  /**
+   * A computer (DESKTOP_QUERY): the card lies over exactly the big-chord block. Its top is the
+   * block's top, measured, and `onCover` hands its height to the chord stage, which makes the
+   * block that tall and hides it, so the bars start below the card (29C).
+   */
+  readonly desktop?: boolean;
+  readonly onCover?: (px: number) => void;
   readonly onStart: (part: Part | null) => void;
   readonly onCancel: () => void;
   readonly onClose: () => void;
 }
 
-export function StartCard({ part, pending, stems, canCount, progress, missing, missed, areaRef, largeText = false, onStart, onCancel, onClose }: StartCardProps) {
+export function StartCard({ part, pending, stems, canCount, progress, missing, missed, areaRef, largeText = false, desktop = false, onCover, onStart, onCancel, onClose }: StartCardProps) {
   const [changing, setChanging] = useState(false);
   const cardRef = useRef<HTMLElement | null>(null);
   const mode = pending ? 'pending' : part && !changing ? 'again' : 'pick';
@@ -85,11 +92,31 @@ export function StartCard({ part, pending, stems, canCount, progress, missing, m
     setMore(!!b && b.scrollHeight - b.scrollTop - b.clientHeight > 4);
   };
   useEffect(readMore, [maxHeight, mode, largeText, missing, missed]);
+  const cover = useRef(onCover);
+  cover.current = onCover;
+
   // A passive effect: the chord area comes later in the tree, so its ref is set only by then.
   useEffect(() => {
     const area = areaRef.current;
+    // On a computer: the card's top is the big-chord block's top, and its height is the block's.
+    let coverPx = -1;
+    const place = () => {
+      const card = cardRef.current;
+      const hero = desktop ? area?.querySelector<HTMLElement>('[data-testid="phone-hero"]') : null;
+      const anchor = card?.offsetParent;
+      if (!card || !hero || !anchor) return;
+      // Set here, not through React: the room below (maxHeight) is read from it straight after.
+      // React never writes `top` (it is not in the style prop), so it stays.
+      card.style.top = `${Math.round(hero.getBoundingClientRect().top - anchor.getBoundingClientRect().top)}px`;
+      const h = Math.ceil(card.getBoundingClientRect().height);
+      if (h !== coverPx) {
+        coverPx = h;
+        cover.current?.(h);
+      }
+    };
     const fit = () => {
       const card = cardRef.current;
+      place();
       if (!card || !area) return;
       const room = Math.floor(area.getBoundingClientRect().bottom - card.getBoundingClientRect().top);
       if (room > 0) setMaxHeight(room);
@@ -119,22 +146,32 @@ export function StartCard({ part, pending, stems, canCount, progress, missing, m
     };
     fit();
     // The chords can arrive after the card.
-    const mo = area && typeof MutationObserver === 'function' ? new MutationObserver(skipCovered) : null;
+    const changed = () => {
+      place();
+      skipCovered();
+    };
+    const mo = area && typeof MutationObserver === 'function' ? new MutationObserver(changed) : null;
     if (area) mo?.observe(area, { childList: true, subtree: true });
-    if (!area || typeof ResizeObserver !== 'function')
-      return () => {
-        mo?.disconnect();
-        giveBack();
-      };
+    // The block moves without the card resizing (the transport appears, the window changes).
+    if (desktop) globalThis.addEventListener?.('resize', fit);
+    const off = () => {
+      mo?.disconnect();
+      if (desktop) globalThis.removeEventListener?.('resize', fit);
+      giveBack();
+      if (desktop) {
+        cardRef.current?.style.removeProperty('top');
+        cover.current?.(0);
+      }
+    };
+    if (!area || typeof ResizeObserver !== 'function') return off;
     const ro = new ResizeObserver(fit);
     ro.observe(area);
     if (cardRef.current) ro.observe(cardRef.current); // bigger text moves the card without resizing the area
     return () => {
       ro.disconnect();
-      mo?.disconnect();
-      giveBack();
+      off();
     };
-  }, [areaRef]);
+  }, [areaRef, desktop]);
 
   // Focus: never taken when the card appears. After a tap inside it that unmounts the tapped
   // button, focus goes to the waiting text or to the first choice. The waiting text is read

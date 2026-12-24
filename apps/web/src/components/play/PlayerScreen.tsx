@@ -754,6 +754,8 @@ export function PlayerScreen(props: ScreenProps) {
   const [pendingStart, setPendingStart] = useState<{ jobId: string; part: Part | null; armed: boolean; auto?: true } | null>(null);
   // The song became ready while nobody was looking, so it did not start: the card says so.
   const [startMissed, setStartMissed] = useState(false);
+  // The card's height while it lies over the big chord on a computer (StartCard `onCover`, 29C).
+  const [startCover, setStartCover] = useState(0);
   // `jobId` is not a dependency: on a song change the old song's "playing" must not count for the new one.
   useEffect(() => {
     if (playingNow || counting) setStarted(true);
@@ -1471,6 +1473,8 @@ export function PlayerScreen(props: ScreenProps) {
           missed={startMissed}
           areaRef={chordsRef}
           largeText={textScale > 1}
+          desktop={desktop}
+          onCover={setStartCover}
           onStart={onStart}
           onCancel={() => {
             focusPlay.current = false;
@@ -1568,6 +1572,7 @@ export function PlayerScreen(props: ScreenProps) {
                 onShape={onShape}
                 shapeHint={shapeHintSeen || startShown ? null : mouse ? 'click' : 'tap'}
                 textScale={textScale}
+                coverPx={startShown && desktop ? startCover : 0}
               />
             </div>
           </div>

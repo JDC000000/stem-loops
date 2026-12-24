@@ -79,7 +79,7 @@ const stubs = {
     export const rollPeriodIfStale = async () => {};
     export const recordAllowanceDebit = async () => true;`,
   admission: `
-    export const checkAdmission = async () => {
+    export const claimAccountSlot = async () => ({ allowed: true, error_code: null }); export const checkAdmission = async () => {
       globalThis.__calls.push({ fn: 'gate', name: 'admission' });
       return globalThis.__cfg.refuse.admission
         ? { allowed: false, error_code: 'RATE_LIMITED', message: 'too many', retry_after_s: 60 }

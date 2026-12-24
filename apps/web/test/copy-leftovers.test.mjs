@@ -144,7 +144,7 @@ test('F72: the stems route literal is the per-client sentence from error-copy.ts
 
 test('F72: admission.ts routes the spend ceiling to its own result, not the per-client one', () => {
   const src = read('lib/admission.ts');
-  assert.match(src, /spendCeilingUsd\(\)\) return SPEND_CEILING;/);
+  assert.match(src, /if \(total >= ceiling\) return SPEND_CEILING;/);
   assert.match(src, /reason: 'spend_ceiling',\s*message: RATE_LIMITED_SPEND_CEILING_MSG/);
   assert.match(src, /reason: 'per_client',\s*message: RATE_LIMITED_PER_CLIENT_MSG/);
 });

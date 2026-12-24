@@ -27,6 +27,8 @@ const toJs = (src) =>
     compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
   }).outputText;
 const dataUrl = (js) => 'data:text/javascript;base64,' + Buffer.from(js).toString('base64');
+// admission.ts reports the spend thresholds; not this file's subject.
+const SENTRY_URL = dataUrl('export const captureException = () => {}; export const captureMessage = () => {};');
 const read = (p) => toJs(readFileSync(SRC(p), 'utf8'));
 
 const dbStub = dataUrl(`
@@ -51,6 +53,7 @@ const dbStub = dataUrl(`
 const ERRCOPY = dataUrl(read('lib/error-copy.ts'));
 const ADMISSION = dataUrl(
   read('lib/admission.ts')
+    .replace(/from ['"]@sentry\/nextjs['"]/g, `from '${SENTRY_URL}'`)
     .replace(/from ['"]@\/lib\/db['"]/g, `from '${dbStub}'`)
     .replace(/from ['"]@\/lib\/error-copy['"]/g, `from '${ERRCOPY}'`),
 );
@@ -66,7 +69,7 @@ const BLOCKED = {
 };
 const admit = (total) => {
   globalThis.__spend.total = total;
-  return checkAdmission('iphash').catch((e) => ({ thrown: String(e) }));
+  return checkAdmission('iphash', true).catch((e) => ({ thrown: String(e) }));
 };
 
 let saved;

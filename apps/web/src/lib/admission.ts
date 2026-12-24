@@ -1,9 +1,13 @@
+import * as Sentry from '@sentry/nextjs';
 import { db } from '@/lib/db';
 import {
+  accountInFlightMessage,
+  accountUploadDailyMessage,
   ANON_JOB_DAILY_MSG,
   ANON_JOB_IN_FLIGHT_MSG,
   ANON_UPLOAD_DAILY_MSG,
   ERROR_COPY,
+  RATE_LIMITED_FREE_SPEND_MSG,
   RATE_LIMITED_PER_CLIENT_MSG,
   RATE_LIMITED_SPEND_CEILING_MSG,
 } from '@/lib/error-copy';
@@ -17,7 +21,7 @@ export type AdmissionResult =
   // `message` is the sentence for that cause, so a user who did nothing wrong (the site-wide
   // spend ceiling) is never told they went too fast. The wire contract is unchanged: the
   // HTTP layer still answers 429 { error_code: 'RATE_LIMITED', message }.
-  | { allowed: false; error_code: 'RATE_LIMITED'; reason: RateLimitReason; message: string }
+  | { allowed: false; error_code: 'RATE_LIMITED'; reason: RateLimitReason; message: string; retry_after_s?: number }
   // B8: the GLOBAL in-flight cap is a different refusal from the per-client limit. The
   // user did nothing wrong — other people's songs fill the queue — so it gets its own
   // code, its own copy, and the HTTP layer answers 503 + Retry-After rather than 429.
@@ -28,7 +32,10 @@ export type RateLimitReason =
   | 'spend_ceiling'
   | 'anon_job_in_flight'
   | 'anon_job_daily'
-  | 'anon_upload_daily';
+  | 'anon_upload_daily'
+  | 'free_spend_share'
+  | 'account_in_flight'
+  | 'account_upload_daily';
 
 export const RATE_WINDOW_MS = 60_000;
 export const RATE_LIMIT = 5; // per-client jobs per minute
@@ -88,6 +95,27 @@ export function spendCeilingUsd(): number {
   }
   return DEFAULT_SPEND_CEILING_USD;
 }
+
+// ─── The Free plan's share ──────────────────────────────────────────────────────────────
+// A Free start is refused once the site is at 70% of either global limit above, so paid plans
+// always have the rest. Measured against the TOTAL (everyone's songs, everyone's spend), which
+// needs no record of who was on which plan: Free work can never use more than 70%. Paid starts
+// are measured against the whole limit, unchanged. Both follow the live limits.
+//
+// "Paid" is the plan the entitlement snapshot gives (lib/billing/entitlements.ts
+// effectivePlanCode): pro or studio, including a comped plan, a Stripe trial of a plan and the
+// past_due grace week. An account on the 3-song trial or holding only credits is on Free.
+const freeShare = (limit: number): number => (limit * 7) / 10;
+/** At least 1, so a very small cap never closes the site to Free. */
+export const freeMaxInFlight = (): number => Math.max(1, Math.floor(freeShare(maxInFlight())));
+export const freeSpendCeilingUsd = (): number => freeShare(spendCeilingUsd());
+
+// Songs one account may have in progress at once, whatever started them (upload, link, demo
+// song, Re-make, Try again).
+export const FREE_ACCOUNT_MAX_IN_FLIGHT = 3;
+export const PAID_ACCOUNT_MAX_IN_FLIGHT = 10;
+export const accountMaxInFlight = (paid: boolean): number =>
+  paid ? PAID_ACCOUNT_MAX_IN_FLIGHT : FREE_ACCOUNT_MAX_IN_FLIGHT;
 
 // Per-client presign minting cap for POST /api/uploads (security review BLOCKER #2).
 // checkAdmission() can't cover this: it counts `jobs` rows, but an upload flood never
@@ -233,6 +261,12 @@ const SPEND_CEILING: AdmissionResult = {
   reason: 'spend_ceiling',
   message: RATE_LIMITED_SPEND_CEILING_MSG,
 };
+const FREE_SPEND_SHARE: AdmissionResult = {
+  allowed: false,
+  error_code: 'RATE_LIMITED',
+  reason: 'free_spend_share',
+  message: RATE_LIMITED_FREE_SPEND_MSG,
+};
 const ALLOWED: AdmissionResult = { allowed: true, error_code: null };
 const AT_CAPACITY: AdmissionResult = {
   allowed: false,
@@ -248,15 +282,88 @@ const AT_CAPACITY: AdmissionResult = {
  * Counts every job in a non-terminal status with no age bound: the worker is serial and
  * the reaper deliberately never touches `queued`, so a long queue is real load, not rot.
  */
-export async function checkGlobalCapacity(): Promise<AdmissionResult> {
+export async function checkGlobalCapacity(paid = false): Promise<AdmissionResult> {
   const inFlight = await db.query(
     `SELECT COUNT(*)::int AS count FROM jobs WHERE status = ANY($1)`,
     [IN_FLIGHT_STATUSES],
   );
-  return inFlight.rows[0].count >= maxInFlight() ? AT_CAPACITY : ALLOWED;
+  return inFlight.rows[0].count >= (paid ? maxInFlight() : freeMaxInFlight()) ? AT_CAPACITY : ALLOWED;
 }
 
-export async function checkAdmission(clientIpHash: string): Promise<AdmissionResult> {
+type InFlightClient = { query: (text: string, params?: unknown[]) => Promise<{ rows: unknown[] }> };
+
+/** Is this account at its songs-in-progress cap? `jobId` (the song being started) is not counted,
+ *  so a repeated start of one upload is answered by its row and not by this cap. Exact only
+ *  inside lockAccountStarts(); on its own it is an early answer (POST /api/uploads). */
+export async function checkAccountInFlight(
+  userId: string,
+  paid: boolean,
+  jobId: string | null = null,
+  client: InFlightClient = db,
+): Promise<AdmissionResult> {
+  const r = await client.query(
+    `SELECT COUNT(*)::int AS in_flight FROM jobs
+      WHERE user_id = $1::uuid AND status = ANY($2::text[]) AND id IS DISTINCT FROM $3::uuid`,
+    [userId, IN_FLIGHT_STATUSES, jobId],
+  );
+  const max = accountMaxInFlight(paid);
+  if ((r.rows[0] as { in_flight: number }).in_flight < max) return ALLOWED;
+  return {
+    allowed: false,
+    error_code: 'RATE_LIMITED',
+    reason: 'account_in_flight',
+    message: accountInFlightMessage(max),
+    retry_after_s: AT_CAPACITY_RETRY_AFTER_S,
+  };
+}
+
+/** The deciding check. Call it in the jobs-INSERT tx, as its own statement right before the INSERT
+ *  (lockAnonIp above says why): it takes the per-user start lock of checkBurstLimit
+ *  (lib/billing/rate-limit.ts, tag 'job_burst'), held to COMMIT, so one account's starts are
+ *  counted one after another. LOCK ORDER: after the trial, retry and link-dedupe locks, before
+ *  the quota and credit locks. checkBurstLimit's own tx takes nothing else, so there is no cycle. */
+export async function claimAccountSlot(
+  client: InFlightClient,
+  userId: string,
+  paid: boolean,
+  jobId: string,
+): Promise<AdmissionResult> {
+  await client.query(`SELECT pg_advisory_xact_lock(hashtext($1 || ':' || $2::text))`, ['job_burst', userId]);
+  return checkAccountInFlight(userId, paid, jobId, client);
+}
+
+// One Sentry alert when the 24 h spend passes 50% of the ceiling, and one at 80%. "Already sent"
+// is a row in upload_rate_events (one per threshold per rolling 24 h, atomic across instances;
+// the worker sweep prunes it), so it needs no table of its own. Read on every start that reaches
+// the spend gate; each instance asks the database at most once an hour per threshold.
+const SPEND_ALERT_PERCENTS = [50, 80] as const;
+const SPEND_ALERT_WINDOW_MS = 24 * 3600 * 1000;
+const SPEND_ALERT_RECHECK_MS = 3600 * 1000;
+const spendAlertCheckedAt = new Map<number, number>();
+async function alertOnSpend(total: number, ceiling: number): Promise<void> {
+  for (const percent of SPEND_ALERT_PERCENTS) {
+    if (!(total * 100 >= ceiling * percent)) continue;
+    const now = Date.now();
+    if (now - (spendAlertCheckedAt.get(percent) ?? -Infinity) < SPEND_ALERT_RECHECK_MS) continue;
+    try {
+      const first = await rollingWindowAdmission(`spend-alert:${percent}`, SPEND_ALERT_WINDOW_MS, 1);
+      spendAlertCheckedAt.set(percent, now);
+      if (!first.allowed) continue;
+      Sentry.captureMessage(`song processing spend passed ${percent}% of the 24 h ceiling`, {
+        level: percent >= 80 ? 'error' : 'warning',
+        tags: { spend_alert: String(percent) },
+        fingerprint: ['spend-ceiling', String(percent)],
+        extra: { spent_usd: total, ceiling_usd: ceiling },
+      });
+    } catch (err) {
+      // An alert that cannot be sent never decides whether a song starts.
+      console.error('[admission] spend alert failed:', err instanceof Error ? err.message : 'unknown');
+    }
+  }
+}
+
+/** `paid`: see "The Free plan's share". Not known to be paid = Free. */
+export async function checkAdmission(clientIpHash: string, paid = false): Promise<AdmissionResult> {
   // 1. Per-client rolling window (parameterized interval — no SQL string interpolation).
   const recent = await db.query(
     `SELECT COUNT(*)::int AS count FROM jobs
@@ -268,7 +375,7 @@ export async function checkAdmission(clientIpHash: string): Promise<AdmissionRes
 
   // 2. Global in-flight cap — AT_CAPACITY, not RATE_LIMITED (B8): this refusal is about
   //    everyone else's jobs, so it must not tell this client they went too fast.
-  const capacity = await checkGlobalCapacity();
+  const capacity = await checkGlobalCapacity(paid);
   if (!capacity.allowed) return capacity;
 
   // 3. Rolling 24h Replicate spend ceiling (cost_usd persisted to job_events.detail by the
@@ -278,7 +385,11 @@ export async function checkAdmission(clientIpHash: string): Promise<AdmissionRes
      FROM job_events
      WHERE created_at >= NOW() - INTERVAL '24 hours'`,
   );
-  if (parseFloat(spend.rows[0].total) >= spendCeilingUsd()) return SPEND_CEILING;
+  const total = parseFloat(spend.rows[0].total);
+  const ceiling = spendCeilingUsd();
+  await alertOnSpend(total, ceiling);
+  if (total >= ceiling) return SPEND_CEILING;
+  if (!paid && total >= freeSpendCeilingUsd()) return FREE_SPEND_SHARE;
 
   return ALLOWED;
 }
@@ -311,6 +422,33 @@ export async function checkAnonUploadDailyRate(clientIpHash: string): Promise<Ad
   return r.allowed
     ? r
     : { allowed: false, error_code: 'RATE_LIMITED', reason: 'anon_upload_daily', message: ANON_UPLOAD_DAILY_MSG };
+}
+
+// Upload URLs one signed-in account may be given in a rolling 24 h. A URL spends no song, so the
+// plan's allowance does not bound them. Same table and statement, a `uploads-acct:` key.
+export const FREE_ACCOUNT_UPLOAD_DAILY_CAP = 30;
+export const PAID_ACCOUNT_UPLOAD_DAILY_CAP = 300;
+export const accountUploadDailyCap = (paid: boolean): number =>
+  paid ? PAID_ACCOUNT_UPLOAD_DAILY_CAP : FREE_ACCOUNT_UPLOAD_DAILY_CAP;
+export async function checkAccountUploadDailyRate(userId: string, paid: boolean): Promise<AdmissionResult> {
+  const key = `uploads-acct:${userId}`;
+  const max = accountUploadDailyCap(paid);
+  if ((await rollingWindowAdmission(key, ANON_UPLOAD_DAY_MS, max)).allowed) return ALLOWED;
+  // There is room again when the max-th newest URL is 24 h old.
+  const r = await db.query(
+    `SELECT CEIL(EXTRACT(EPOCH FROM created_at - NOW()) + $2::int)::int AS wait_s
+       FROM upload_rate_events WHERE client_ip_hash = $1
+      ORDER BY created_at DESC OFFSET $3::int LIMIT 1`,
+    [key, ANON_UPLOAD_DAY_MS / 1000, max - 1],
+  );
+  const wait = Number((r.rows[0] as { wait_s: number } | undefined)?.wait_s);
+  return {
+    allowed: false,
+    error_code: 'RATE_LIMITED',
+    reason: 'account_upload_daily',
+    message: accountUploadDailyMessage(max),
+    retry_after_s: Number.isFinite(wait) ? Math.max(1, wait) : 60,
+  };
 }
 
 // Per-IP rate limit for GET /api/jobs/:id/stems (M-11 owner decision OD-B). Same

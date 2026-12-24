@@ -79,7 +79,7 @@ before(async () => {
     '@sentry/nextjs': dataUrl('export const captureException = (e) => { globalThis.__uplCaptured.push(e); };'),
     '@/lib/db': dataUrl('export const db = globalThis.__uplDb;'),
     '@/lib/admission': dataUrl(`const ok = async () => ({ allowed: true, error_code: null });
-      export const checkAdmission = ok; export const checkUploadRate = ok; export const checkGlobalCapacity = ok;
+      export const claimAccountSlot = async () => ({ allowed: true, error_code: null }); export const checkAdmission = ok; export const checkUploadRate = ok; export const checkAccountInFlight = async () => ({ allowed: true, error_code: null }); export const checkAccountUploadDailyRate = checkAccountInFlight; export const checkGlobalCapacity = ok;
       export const RATE_LIMIT = 100000; export const RATE_WINDOW_MS = 60000;`),
     '@/lib/client-ip': dataUrl(`export const clientIpHashOf = () => 'upload-song-ip';`),
     '@/lib/auth/supabase': dataUrl('export const getUser = async () => globalThis.__uplUser();'),

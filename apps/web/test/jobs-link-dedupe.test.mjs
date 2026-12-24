@@ -139,7 +139,7 @@ const graph = buildModuleGraph({
       const L = (n) => globalThis.__dd.log.push(n);
       export const IN_FLIGHT_STATUSES = ${JSON.stringify(IN_FLIGHT)};
       export const RATE_LIMIT = 10, RATE_WINDOW_MS = 60000;
-      export const checkAdmission = async () => { L('checkAdmission');
+      export const claimAccountSlot = async () => ({ allowed: true, error_code: null }); export const checkAdmission = async () => { L('checkAdmission');
         return globalThis.__dd.admissionRefused ? { allowed: false, error_code: 'RATE_LIMITED', message: 'ADM' } : { allowed: true }; };
       export const anonJobCapsWhere = () => 'TRUE', anonPresignedWhere = () => 'TRUE', presignRecordKey = () => 'k';
       export const anonJobDailyCap = () => 10, anonJobMaxInFlight = () => 2;

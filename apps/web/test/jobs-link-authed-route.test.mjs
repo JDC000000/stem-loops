@@ -50,7 +50,7 @@ const STUBS = {
     export const db = { query: client.query, tx: async (fn) => fn(client) };`),
   '@/lib/admission': dataUrl(`
     const no = (n) => async () => { throw new Error('not on the signed-in link path: ' + n); };
-    export const checkAdmission = async (h) => { globalThis.__lr.log.push('checkAdmission:' + h); return globalThis.__lr.admission; };
+    export const claimAccountSlot = async () => ({ allowed: true, error_code: null }); export const checkAdmission = async (h) => { globalThis.__lr.log.push('checkAdmission:' + h); return globalThis.__lr.admission; };
     export const RATE_LIMIT = 10, RATE_WINDOW_MS = 60000, IN_FLIGHT_STATUSES = ['queued'];
     export const anonJobCapsWhere = () => 'TRUE', anonPresignedWhere = () => 'TRUE', presignRecordKey = () => 'k';
     export const anonJobDailyCap = () => 10, anonJobMaxInFlight = () => 2;

@@ -319,6 +319,7 @@ test('peekStemListRate: one SELECT on the stems counter, no INSERT; refuses at t
   const adm = await import(
     dataUrl(
       toJs(readFileSync(P('src/lib/admission.ts'), 'utf8'))
+        .replace(/from ['"]@sentry\/nextjs['"]/g, `from '${dataUrl('export const captureException = () => {}; export const captureMessage = () => {};')}'`)
         .replace(/from ['"]@\/lib\/db['"]/g, `from '${db}'`)
         .replace(/from ['"]@\/lib\/error-copy['"]/g, `from '${errCopy}'`),
     ) + '#peek'

@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { randomUUID } from 'crypto';
 import * as Sentry from '@sentry/nextjs';
 import { db } from '@/lib/db';
-import { checkAdmission, RATE_LIMIT, RATE_WINDOW_MS } from '@/lib/admission';
+import { checkAdmission, claimAccountSlot, RATE_LIMIT, RATE_WINDOW_MS } from '@/lib/admission';
 import { clientIpHashOf } from '@/lib/client-ip';
 import { canonicalizeYoutubeUrl } from '@/lib/youtube-url';
 import { getUser } from '@/lib/auth/supabase';
@@ -163,6 +163,7 @@ function linkJobDeps(): LinkJobDeps {
     randomUUID,
     canonicalizeYoutubeUrl,
     checkAdmission,
+    claimAccountSlot,
     RATE_LIMIT,
     RATE_WINDOW_MS,
     checkBurstLimit,

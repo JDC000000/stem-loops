@@ -154,7 +154,7 @@ function admissionStub({ allowed = true } = {}) {
   return dataUrl(`
     const cfg = ${payload};
     globalThis.__calls = globalThis.__calls || [];
-    export const checkAdmission = async (hash) => {
+    export const claimAccountSlot = async () => ({ allowed: true, error_code: null }); export const checkAdmission = async (hash) => {
       globalThis.__calls.push({ fn: 'checkAdmission', hash });
       return cfg.allowed ? { allowed: true, error_code: null } : { allowed: false, error_code: 'RATE_LIMITED' };
     };

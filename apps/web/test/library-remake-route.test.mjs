@@ -71,6 +71,7 @@ const OVERRIDES = {
     'lib/admission.ts': `
       export const RATE_LIMIT = 5; export const RATE_WINDOW_MS = 60000;
       export const IN_FLIGHT_STATUSES = ['queued', 'downloading', 'separating', 'extracting', 'uploading'];
+      export async function claimAccountSlot() { return { allowed: true, error_code: null }; }
       export async function checkAdmission() { globalThis.__rm.calls.push('checkAdmission'); return globalThis.__rm.admission; }`,
     'lib/client-ip.ts': 'export const clientIpHashOf = () => "iphash";',
     'lib/billing/rate-limit.ts': `

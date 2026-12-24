@@ -41,6 +41,7 @@ const clientIp = dataUrl(toJs(read('src/lib/client-ip.ts')).replace(/from ['"]@\
 const errorCopy = dataUrl(toJs(read('src/lib/error-copy.ts')));
 const admission = dataUrl(
   toJs(read('src/lib/admission.ts'))
+    .replace(/from ['"]@sentry\/nextjs['"]/g, `from '${dataUrl('export const captureException = () => {}; export const captureMessage = () => {};')}'`)
     .replace(/from ['"]@\/lib\/db['"]/g, `from '${dbStub}'`)
     .replace(/from ['"]@\/lib\/error-copy['"]/g, `from '${errorCopy}'`),
 );

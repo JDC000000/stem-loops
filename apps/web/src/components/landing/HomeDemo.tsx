@@ -190,7 +190,7 @@ export function HomeDemo({ chordsShown = true }: { chordsShown?: boolean } = {})
     }
     // A failed load: the message stands under the card, so bring it on screen, but only for a visitor
     // who has not scrolled since the tap.
-    if (state.kind === 'error' && window.scrollY === scrollAtTap.current) errorRef.current?.scrollIntoView?.({ block: 'nearest' });
+    if (state.kind === 'error' && window.scrollY === scrollAtTap.current) errorRef.current?.scrollIntoView?.({ block: 'nearest', behavior: 'instant' });
     // The button was disabled while it held focus, which drops focus to the body. Give it
     // back, so a keyboard or screen-reader user is on the button that tries again.
     if (state.kind === 'error' && (document.activeElement === null || document.activeElement === document.body)) {

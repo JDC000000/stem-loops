@@ -4,7 +4,7 @@
 // Signed in, a tap puts a copy in the account (or finds the one already there) and opens it.
 // Signed out, the card is a link to sign up that comes back here with ?open=<slug>, and the set they
 // picked opens by itself. Only in the browser that tapped the card, within the hour: an address
-// with ?open= that was passed on just brings that card into view, one tap away.
+// with ?open= that was passed on opens nothing. Signed in, it brings that card into view, one tap away.
 import { useEffect, useRef, useState } from 'react';
 import { markJoin, takeJoinMark } from '@/components/set-share/set-share-ui';
 import {
@@ -43,7 +43,7 @@ export function DemoSets({ signedIn, afterStarters = false, go = navigate }: Dem
     return () => window.removeEventListener('pageshow', onShow);
   }, []);
 
-  const open = async (set: DemoSet) => {
+  const open = async (set: DemoSet, byItself = false) => {
     if (busy.current) return; // one request, however fast the taps
     busy.current = true;
     setOpening(set.slug);
@@ -53,7 +53,7 @@ export function DemoSets({ signedIn, afterStarters = false, go = navigate }: Dem
       const res = await fetch(demoSetApi(set.slug), { method: 'POST', cache: 'no-store' });
       if (res.status === 401) {
         leaving = true; // the session ended while the page was open
-        markJoin(pickMark(set));
+        if (!byItself) markJoin(pickMark(set)); // a tap only: an opening by itself must not go round again
         return go(demoSetSignup(set));
       }
       const body = (await res.json().catch(() => null)) as (Partial<OpenDemoSetResponse> & { message?: string }) | null;
@@ -88,7 +88,7 @@ export function DemoSets({ signedIn, afterStarters = false, go = navigate }: Dem
     const card = cards.current?.querySelector<HTMLElement>(`[data-demo-set="${picked.slug}"]`);
     card?.scrollIntoView?.({ block: 'center' });
     card?.focus({ preventScroll: true });
-    if (takeJoinMark(pickMark(picked))) void open(picked);
+    if (takeJoinMark(pickMark(picked))) void open(picked, true);
   });
 
   return (

@@ -1,4 +1,4 @@
-// GET /api/set-lists/demo — the code-defined "Demo set" (#322; brief D-c).
+// GET /api/set-lists/demo — the code-defined Demo set, on screen "Example set" (#322; brief D-c).
 //
 // Shape: { list: { id: 'demo', name: 'Example set', is_demo: true, items: [...] } } — the three
 // demo songs in #322's order (I'm Asking You, Offline, Lucky Ticket), each resolved ONLY

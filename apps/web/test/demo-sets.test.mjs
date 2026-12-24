@@ -230,6 +230,52 @@ test('an address with ?open= that this browser did not ask for opens nothing: th
   }
 });
 
+test('an ended session (401 on a tap): the tap is marked, so signing in again opens that set', async () => {
+  await withDom(async (dom) => {
+    const replies = [[401, {}], [201, { set: { id: 'S1', name: 'Jazz set' }, added: true }]];
+    await withFetch(() => replies.shift(), async (calls) => {
+      const went = [];
+      const props = { signedIn: true, go: (h) => went.push(h) };
+      await dom.mount(React.createElement(DemoSets, props));
+      await dom.act(() => card(dom, 'jazz').click());
+      await tick(dom);
+      assert.deepEqual(went, ['/signup?return_to=%2Fhistory%3Fopen%3Djazz']);
+      await dom.unmountAll();
+      dom.window.history.replaceState(null, '', 'https://stem-loops.test/history?open=jazz'); // back, signed in
+      await dom.mount(React.createElement(DemoSets, props));
+      await tick(dom);
+      assert.deepEqual([calls, went.slice(1)], [['POST /api/demo-sets/jazz', 'POST /api/demo-sets/jazz'], ['/sets/S1']]);
+    });
+  }, { url: 'https://stem-loops.test/history' });
+});
+
+test('back from sign-up and the answer is 401: one trip to sign up, and no new mark (it cannot go round by itself)', async () => {
+  await withDom(async (dom) => {
+    await withFetch(() => [401, {}], async (calls) => {
+      await tapSignedOut(dom, 'rock');
+      const went = [];
+      const props = { signedIn: true, go: (h) => went.push(h) };
+      await dom.mount(React.createElement(DemoSets, props));
+      await tick(dom);
+      assert.deepEqual([calls, went], [['POST /api/demo-sets/rock'], ['/signup?return_to=%2Fhistory%3Fopen%3Drock']]);
+      await dom.unmountAll();
+      dom.window.history.replaceState(null, '', BACK.url); // sent straight back, still "signed in"
+      await dom.mount(React.createElement(DemoSets, props));
+      await tick(dom);
+      assert.equal(calls.length, 1, 'nothing is sent without a tap');
+    });
+  }, BACK);
+});
+
+test('back from sign-up and the library cannot be read: Try again keeps the picked set', async () => {
+  await withDom(async (dom) => {
+    await withFetch(() => [500, {}], async () => {
+      await page(dom, {});
+      assert.equal(dom.find('[data-testid="history-retry"]').getAttribute('href'), '/history?open=rock&x=1');
+    });
+  }, BACK);
+});
+
 test('one name each: the library has demo sets, Set lists has the read-only Example set', async () => {
   await withDom(async (dom) => {
     await withFetch(() => [401, {}], async () => {

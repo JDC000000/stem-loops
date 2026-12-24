@@ -563,6 +563,12 @@ test('AC 6: writes aimed at the Demo set through /demo/songs are 405; nothing is
     await songs.PUT(req({ order: [] }), ctx('demo')),
   ];
   assert.deepEqual(r.map((x) => [x.status, x.body.error_code]), Array(3).fill([405, 'DEMO_SET_READ_ONLY']));
+  assert.deepEqual(r.map((x) => x.body.message), Array(3).fill('The example set can’t be changed.'));
+  // No answer of these two routes names it "Demo set" (on screen it is "Example set").
+  for (const f of ['src/app/api/set-lists/demo/route.ts', 'src/app/api/set-lists/[id]/songs/route.ts']) {
+    const code = read(f).split('\n').filter((l) => !/^\s*(\/\/|\/\*|\*)/.test(l)).join('\n');
+    assert.doesNotMatch(code, /Demo set/, f);
+  }
   as(A);
   assert.equal((await one.PATCH(req({ name: 'x' }), ctx('demo'))).status, 404);
   as(A);

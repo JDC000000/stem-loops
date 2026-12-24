@@ -32,6 +32,8 @@
 :global(html):has(.bar:not(.flat)) { scroll-padding-bottom: 140px; }
 /* With the line about songs the copy lacks, the bar is taller. */
 :global(html):has(.bar:not(.flat) > .missing) { scroll-padding-bottom: 240px; }
+/* And on a full set, with its second way on. */
+:global(html):has(.bar:not(.flat) > .quietLink) { scroll-padding-bottom: 190px; }
 .primary {
   display: flex;
   align-items: center;
@@ -180,6 +182,11 @@
 
 /* Headings that take focus when a view opens (tabIndex -1): no ring, since they are not controls. */
 .focusHead:focus { outline: none; }
+
+/* The quiet way on under the lime one. */
+.quietLink { align-self: center; font-size: 14px; color: var(--text-secondary); }
+/* A link that opens nothing: the two ways on. */
+.deadLink { display: flex; flex-direction: column; margin-top: 24px; }
 
 /* The one line above the join button: what they get, before any tap. */
 .lead { margin: 0; font-size: 14px; line-height: 1.4; color: var(--text-primary); text-align: center; }

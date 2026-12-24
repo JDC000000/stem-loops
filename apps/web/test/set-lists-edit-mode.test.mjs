@@ -121,10 +121,11 @@ test('#7 default: each row is number, title and status only; no handle, no Up or
       await dom.mount(React.createElement(SetListView, { id: LIST }));
       await dom.act();
       // UI audit 12-23: a playable row ends in a quiet "›" play mark (aria-hidden), not a chip.
-      assert.deepEqual(rows(dom).map((r) => r.textContent), ['1Wonderwall›', '2CreepAudio expired', '3my-take.wav›']);
+      assert.deepEqual(rows(dom).map((r) => r.textContent), ['1Wonderwall›', '2CreepAudio expiredMake it again: CreepUses 1 of your monthly songs', '3my-take.wav›']);
       assert.equal(rows(dom)[0].querySelector('a').lastElementChild.getAttribute('aria-hidden'), 'true', 'the › is decorative');
-      for (const r of rows(dom)) {
-        assert.equal(r.querySelectorAll('button').length, 0, 'no buttons in a row by default');
+      for (const [i, r] of rows(dom).entries()) {
+        // Only the song whose audio is gone has one: the way to bring it back (add-songs.test.mjs).
+        assert.deepEqual([...r.querySelectorAll('button')].map((b) => b.dataset.testid), i === 1 ? ['set-make-again'] : [], 'no other button in a row by default');
         assert.equal(r.querySelector('[data-testid="set-drag"]'), null, 'no drag handle by default');
       }
       assert.equal(dom.findAll('[data-move], [data-remove], [data-move-toggle]').length, 0);
@@ -646,13 +647,13 @@ test('#7 a bfcache restore after a keepalive DELETE that never arrived brings th
   });
 });
 
-test('Rename has a Cancel: it closes the sheet and sends nothing; an empty set links to the songs', async () => {
+test('Rename has a Cancel: it closes the sheet and sends nothing; an empty set offers Add songs', async () => {
   await withDom(async (dom) => {
     const f = stubServer([]);
     try {
       await dom.mount(React.createElement(SetListView, { id: LIST }));
       await dom.act();
-      assert.equal(dom.find('[data-testid="set-empty-library"]').getAttribute('href'), '/history');
+      assert.equal(dom.find('[data-testid="set-add"]').textContent, '+ Add songs');
       await dom.act(() => edit(dom).click()); // Rename is in Edit
       const press = (text) => dom.act(() => [...dom.findAll('button')].find((b) => b.textContent === text).click());
       await press('Rename');

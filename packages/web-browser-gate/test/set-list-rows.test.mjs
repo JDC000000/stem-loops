@@ -6,7 +6,8 @@
 // This renders the REAL SetListView (src/components/setlists/SetListView.tsx) with the real CSS
 // in real Chromium, its GET /api/set-lists/<id> answered here, at 390x844 and 320x568 (touch),
 // and checks that:
-//   * by default a row has no button and no handle; the long title takes most of the row and
+//   * by default a row has no handle, and no button but "Make it again" (>= 44 px, inside the row) on
+//     the song whose audio is gone; the long title takes most of the row and
 //     at most two lines; the row number is visible; every row is a >= 44 px target;
 //   * "Edit" is on the first screen and >= 44 px tall;
 //   * after "Edit" (keyboard: focus + Enter), focus is still on the button, which now reads
@@ -152,7 +153,13 @@ for (const [w, h] of [[390, 844], [320, 568]]) {
         if (rick.titleW < rick.row.w * 0.6) f.push(`${tag}: read mode: the title gets ${rick.titleW.toFixed(0)}px of a ${rick.row.w.toFixed(0)}px row`);
       }
       for (const x of r.rows) {
-        if (x.buttons.length) f.push(`${tag}: read mode: "${x.title}" has buttons ${JSON.stringify(x.buttons.map((b) => b.text))}`);
+        const want = x.title === 'Creep' ? 'Make it again: Creep' : '';
+        const got = x.buttons.map((b) => b.kind).join(' | ');
+        if (got !== want) f.push(`${tag}: read mode: "${x.title}" has buttons "${got}", want "${want}"`);
+        for (const b of x.buttons) {
+          if (b.w < 44 || b.h < 44) f.push(`${tag}: read mode: "${b.kind}" is ${b.w.toFixed(1)}x${b.h.toFixed(1)}`);
+          if (b.x < x.row.x - 0.5 || b.r > x.row.r + 0.5 || b.b > x.row.b + 0.5) f.push(`${tag}: read mode: "${b.kind}" sticks out of its row`);
+        }
         if (x.handle) f.push(`${tag}: read mode: "${x.title}" has a drag handle`);
         if (!x.posVisible) f.push(`${tag}: read mode: "${x.title}" shows no row number`);
         if (x.row.h < 44) f.push(`${tag}: read mode: "${x.title}" row is ${x.row.h.toFixed(1)}px tall`);
@@ -162,6 +169,12 @@ for (const [w, h] of [[390, 844], [320, 568]]) {
         if (r.edit.h < 44) f.push(`${tag}: "Edit" is ${r.edit.h.toFixed(1)}px tall`);
         if (r.edit.b > r.vh) f.push(`${tag}: "Edit" is below the first screen (bottom ${r.edit.b.toFixed(0)} of ${r.vh})`);
       }
+      const add = await page.evaluate(() => {
+        const b = document.querySelector('[data-testid="set-add"]').getBoundingClientRect();
+        const l = document.querySelector('[data-testid="set-items"]').getBoundingClientRect();
+        return { h: b.height, wide: Math.abs(b.width - l.width) < 1, under: b.top >= l.bottom };
+      });
+      if (add.h < 44 || !add.wide || !add.under) f.push(`${tag}: "+ Add songs" is not a full-width row under the list (${JSON.stringify(add)})`);
       if (r.docOver > 0) f.push(`${tag}: read mode: the page scrolls sideways by ${r.docOver}px`);
       await page.screenshot({ path: process.env.SET_LIST_SHOTS ? join(process.env.SET_LIST_SHOTS, `${tag}-read.png`) : undefined });
 
@@ -245,7 +258,7 @@ for (const [w, h] of [[390, 844], [320, 568]]) {
       await page.waitForSelector('[data-testid="set-drag"]', { state: 'detached', timeout: 5000 });
       const d = await page.evaluate(measure);
       if (!d.edit || d.edit.text !== 'Edit' || !d.edit.focused) f.push(`${tag}: after Done, want focus on "Edit" (${JSON.stringify(d.edit)})`);
-      if (d.rows.some((x) => x.buttons.length || x.handle)) f.push(`${tag}: after Done, a row still has controls`);
+      if (d.rows.some((x) => x.buttons.length !== (x.title === 'Creep' ? 1 : 0) || x.handle)) f.push(`${tag}: after Done, a row still has controls`);
       if (errors.length) f.push(`${tag}: page errors: ${errors.join(' | ')}`);
       // For the PR body: how many lines the long title takes in each mode.
       process.stdout.write(`# ${tag}: "${RICK}" read=${rick?.lines} lines, edit=${editLines} lines\n`);
@@ -392,7 +405,7 @@ test('#7 @ 390x844: a focused row shows its whole ring inside the list; the drag
     // Keyboard focus on the first and the last playable row (Tab, so :focus-visible applies).
     for (const idx of [0, 2]) {
       await page.evaluate((i) => {
-        const links = [...document.querySelectorAll('[data-testid="set-item"] a')];
+        const links = [...document.querySelectorAll('[data-testid="set-item"] :is(a, button)')]; // every Tab stop
         const target = document.querySelectorAll('[data-testid="set-item"]')[i].querySelector('a');
         const before = links[links.indexOf(target) - 1] ?? document.querySelector('[data-testid="set-edit"]');
         before.focus();

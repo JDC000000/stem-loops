@@ -455,7 +455,7 @@ test('/s/<token>: songs in order, each opening its chart; a song without chords 
 test('a set without one readable chart promises no chords, on either page, in any state; one Ready song is enough to say there are chords', async () => {
   const bare = (full) => ({ name: 'Copy of a copy', full, songs: THREE.songs.map((s) => ({ ...s, available: false })) });
   const promise = /with any chords we have|read its chords|see its chords/;
-  const NONE = /There are no chords for them right now/;
+  const NONE = /There are no chords for|shared-bare|made again/;
   for (const viewer of [null, { user_id: 'someone' }]) {
     for (const full of [false, true]) {
       for (const [Page, params] of [[SetPage, { token: TOKEN }], [SongPage, { token: TOKEN, item: ITEM(1) }]]) {
@@ -463,7 +463,12 @@ test('a set without one readable chart promises no chords, on either page, in an
         reset(bare(full));
         const html = await render(Page, params);
         assert.doesNotMatch(html, promise);
-        assert.match(html, full ? /This set is full, so no one else can join\. You can still look at it here\.</ : /in the same order\. There are no chords for them right now\.</);
+        assert.match(html, full
+          ? /This set is full: 6 people have joined, the most a set allows\. You can still see its song names here\.</
+          : /in the same order\. You can have a song from a link made again there, with its chords: each one you don’t already have uses one of your monthly songs\.</);
+        // Said once: over the list on the set page (not on every row), on the song itself on its page.
+        assert.equal((html.match(/There are no chords for these songs right now\./g) ?? []).length, Page === SetPage ? 1 : 0);
+        assert.equal((html.match(/Chords aren’t available for this song right now\./g) ?? []).length, Page === SetPage ? 0 : 1);
         // With chords: the set page says a tap shows them (also when full: the songs still open).
         // The song page has the chart itself, so its bar only must not say there are none.
         reset({ ...THREE, full });
@@ -582,7 +587,7 @@ test('both shared pages say what is true for the person looking: owner, earlier 
   const COPY = '9e8d7c6b-5a4d-4e6f-8a9b-0c1d2e3f4a5b';
   const FULL = { ...THREE, full: true };
   const me = { user_id: 'someone' };
-  const all = ['join-cta', 'join-lead', 'open-own-set', 'open-copy', 'set-full', 'full-signin'];
+  const all = ['join-cta', 'join-lead', 'open-own-set', 'open-copy', 'set-full', 'full-signin', 'full-play-own', 'full-own-set'];
   const cases = [
     ['owner', me, THREE, { mine: { id: LIST, own: true }, seat: false }, ['open-own-set'], 'Open your set', `/sets/${LIST}`],
     ['owner, full', me, FULL, { mine: { id: LIST, own: true }, seat: false }, ['open-own-set'], 'Open your set', `/sets/${LIST}`],
@@ -590,9 +595,9 @@ test('both shared pages say what is true for the person looking: owner, earlier 
     ['joined, full', me, FULL, { mine: { id: COPY, own: false }, seat: true }, ['open-copy'], 'Open your copy', `/sets/${COPY}`],
     ['joined, copy deleted, full', me, FULL, { mine: null, seat: true }, ['join-cta', 'join-lead'], 'Add to my set lists', null],
     ['neither', me, THREE, null, ['join-cta', 'join-lead'], 'Keep the set in your account and play along.', null],
-    ['neither, full', me, FULL, null, ['set-full'], 'This set is full, so no one else can join.', null],
+    ['neither, full', me, FULL, null, ['set-full', 'full-own-set'], 'the most a set allows. You can still open its songs here.', '/sets'],
     ['signed out', null, THREE, null, ['join-cta', 'join-lead'], 'Keep the set in a free account and play along.', null],
-    ['signed out, full', null, FULL, null, ['full-signin', 'set-full'], 'This set is full, so no one else can join.', `/login?return_to=${encodeURIComponent(`/s/${TOKEN}?join=1`)}`],
+    ['signed out, full', null, FULL, null, ['full-play-own', 'full-signin', 'set-full'], 'the most a set allows. You can still open its songs here.', `/login?return_to=${encodeURIComponent(`/s/${TOKEN}?join=1`)}`],
   ];
   for (const [who, viewer, set, mine, shown, text, href] of cases) {
     for (const [Page, params] of [[SetPage, { token: TOKEN }], [SongPage, { token: TOKEN, item: ITEM(1) }]]) {
@@ -604,6 +609,10 @@ test('both shared pages say what is true for the person looking: owner, earlier 
       assert.ok(html.includes(text), `${who}: ${text}`);
       if (href) assert.ok(html.includes(`href="${href}"`), `${who}: ${href}`);
       assert.ok(!html.includes('—'), who);
+      assert.doesNotMatch(html, /\d+ (free )?songs? a month/, `${who}: never how many songs the free plan gives`);
+      const lime = [...html.matchAll(/class="primary"[^>]*data-testid="([^"]+)"/g)].map((m) => m[1]);
+      assert.deepEqual(lime, shown.filter((id) => ['join-cta', 'open-copy', 'full-play-own'].includes(id)), `${who}: at most one lime action`);
+      if (shown.includes('full-play-own')) assert.match(html, /<a class="primary" href="\/signup\?return_to=%2F%23tool"[^>]*>Play your own songs, free<\/a>/);
       assert.deepEqual(globalThis.__viewerAsked, viewer ? [['someone', TOKEN]] : [], `${who}: the viewer lookup is for signed-in people only`);
     }
   }
@@ -801,12 +810,15 @@ test('copy: no em-dash in the words a person reads, and every control is at leas
   return render(SetPage, { token: TOKEN }).then((html) => assert.ok(!html.includes('—')));
 });
 
-test('a link that opens nothing says so in its own 404, without saying why, and links home', async () => {
+test('a link that opens nothing says so in its own 404, without saying which reason, and offers their own songs and the demo', async () => {
   const NotFound = (await import(graph.url('app/s/[token]/not-found.tsx'))).default;
   const html = renderToStaticMarkup(React.createElement(NotFound));
-  assert.match(html, /<h1[^>]*>This link doesn’t open anything any more\.<\/h1>/);
-  assert.match(html, /The person who shared it may have turned it off or taken the song out\. Ask them for a new link\./);
-  assert.match(html, /<a [^>]*href="\/"[^>]*>Go to the home page<\/a>/);
+  assert.match(html, /<h1[^>]*>This link doesn’t open anything<\/h1>/);
+  assert.match(html, /It may have been turned off, it may not be complete, or the song was taken out of the set\. Ask the person who sent it for a new link\./);
+  // The same place as on a full set, and the one lime action; the demo is the quiet one, and the only one that needs no account.
+  assert.match(html, /<a class="primary" href="\/signup\?return_to=%2F%23tool"[^>]*>Play your own songs, free<\/a><a class="textLink quietLink" href="\/demo\/[a-z-]+"[^>]*>Or try a demo song<\/a><p[^>]*>Only the demo needs no account\.<\/p>/);
+  assert.equal((html.match(/class="primary"/g) ?? []).length, 1);
+  assert.ok(!html.includes('—'));
   assert.equal(NotFound.length, 0, 'it is given nothing, so a dead link and one that never existed read the same');
   assert.deepEqual(layout.metadata.robots, { index: false, follow: false });
 });

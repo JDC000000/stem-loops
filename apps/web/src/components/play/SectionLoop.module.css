@@ -1,9 +1,9 @@
 /* The section strip (design v1.4, P1.1 + P2.1; Jon-approved mockup Main.dc.html;
    D2 + D4, 2026-11-21). Tokens only (src/styles/design-tokens.css).
 
-   - Pill chips that WRAP (no chip off-screen at 360/390px); 1-3 rows tall by
-     screen height, then the strip scrolls vertically and a "+N more" cue
-     shows. 44px tall (A16 touch target).
+   - Pill chips, 44px tall (A16 touch target). Phones: ONE row that slides sideways and
+     follows the song (SectionLoop.tsx showChip); a cut chip at the edge says there is
+     more. A computer: rows, up to 2 (3 on tall screens), then it scrolls.
    - Section colour is back (Story 4.8, Jon: "I like the colour separations"):
      each chip's edge and dot take a SECTION token (--section-a/b/c), cycling by
      position. Not the stem hues: those mean a stem, and the "my part" pills sit
@@ -11,9 +11,9 @@
      and >= 6:1 on --bg-selected, so >= 3:1 for UI (1.4.11). Never lime or amber.
      A16 AMENDED, approved by Jon 2026-11-17: fully rounded pills (radius 22px)
      replace the 4px corners of the 2026-11-14 brand-book row.
-   - Selected is NEUTRAL, never lime (brand book A5): --bg-selected with a 2px white
-     edge. A run remembered while the loop is off keeps a dashed edge, so the two
-     states differ by more than colour.
+   - PLAYING is a fill in the section's own colour with dark text (>= 7:1). LOOPING is
+     neutral, never lime (brand book A5): a white edge and the loop sign. Both at once
+     show both.
    - iOS: no callout and no text selection on a long-press (P2.1). */
 
 .root {
@@ -39,10 +39,6 @@
 .listWrap { position: relative; display: flex; align-items: flex-start; gap: var(--space-2); }
 
 .list {
-  /* Rows of chips the strip shows before it scrolls (review B1 on #330):
-     2 by default, 3 on tall screens (>= 800px), 1 on short ones (< 600px).
-     Each row is 44px + the 8px gap; +8px so the 2px selected edge and the
-     focus ring are not cut by the scroll box. */
   flex: 1 1 auto;
   min-width: 0;
   --chip-h: var(--touch-min, 44px);
@@ -77,30 +73,11 @@
   -webkit-touch-callout: none;
   -webkit-user-select: none;
   user-select: none;
-  touch-action: pan-y;
+  touch-action: pan-x pan-y;
 }
 .chip[data-tone='0'] { --sec: var(--section-a); }
 .chip[data-tone='1'] { --sec: var(--section-b); }
 .chip[data-tone='2'] { --sec: var(--section-c); }
-
-/* Names the part under the playhead (one-tap fix). Beside the chips, on their first row, so it
-   takes no height from the chord stage. Neutral: no section colour, never lime. */
-.nameButton {
-  flex: none;
-  width: var(--touch-min, 44px);
-  height: var(--touch-min, 44px);
-  margin-top: 4px;   /* the list's own top padding */
-  padding: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border: 1px solid var(--border-control);
-  border-radius: 22px;
-  background: var(--bg-elevated);
-  color: var(--text-primary);
-  cursor: pointer;
-}
-.nameButton:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 /* The colour dot: keeps the section's colour visible in the selected state too. */
 .chip[data-tone]::before {
@@ -118,48 +95,47 @@
 .label { display: inline-flex; min-width: 0; overflow: hidden; white-space: nowrap; }
 .name { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; line-height: 1.3; }
 .time { flex: none; }
+/* The bold name's width is always kept, so no chip changes size (and no row re-wraps) when
+   the song moves on to the next section. */
+.name::after {
+  content: attr(data-name);
+  content: attr(data-name) / '';
+  display: block;
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+  font-weight: var(--weight-semibold);
+}
 /* QA-08 (#555): the separator's spaces are drawn. .label is a flex box, so .time is a
    flex item, and a flex item drops the whitespace at the start of its line: " · "
    rendered as "· " and the chip read "Part 1· 0:00". `pre` keeps both spaces. */
 .sep { white-space: pre; }
 
 .time { font-size: 13px; color: var(--text-label); font-variant-numeric: tabular-nums; }
-.chip[aria-pressed='true'] .time { color: var(--text-secondary); }
 
 @media (min-height: 800px) {
   .list { --rows: 3; }
 }
-/* Short screens (e.g. 360x520, 320x568, a 1024x500 window): ONE row, then
-   scroll, so the chord stage keeps its height. The "+N more" cue says so. */
-@media (max-height: 599px) {
-  .list { --rows: 1; }
+/* Phones: one row, edge to edge, that slides. */
+@media (max-width: 1023px), (max-height: 499px) {
+  .root { padding: 0; }
+  .list {
+    flex-wrap: nowrap;
+    max-height: none;
+    padding: 4px var(--space-4);
+    scroll-padding: 0 var(--space-4);
+    overflow-x: auto;
+    overflow-y: hidden;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+  }
+  .list::-webkit-scrollbar { display: none; }
+  .list > .chip { max-width: 75%; }
+  .listWrap > .first { left: var(--space-4); }
 }
 
-/* Phase A (orchestrator rule, PR #331): while the "my part" pills row is on the
-   play screen, the strip shows ONE row plus the "+N more" cue; 2 rows (3 at
-   >= 800px) only when the pills are not there. Phone priority: the Now chord and
-   the next line, then the pills, then extra section rows. (The pills are hidden
-   only below 600px tall, where the strip is one row anyway.) */
-:global([data-testid='player']:has([data-testid='part-pills'])) .list { --rows: 1; }
-
-/* "+N more ↓": chips out of view. It sits on the strip's top edge (over the
-   bottom of the chord stage, never over a chip) and lets taps through. */
-.more {
-  position: absolute;
-  right: 0;
-  top: -18px;
-  padding: 1px 8px;
-  border-radius: 10px;
-  font-size: 12px;
-  line-height: 14px;
-  color: var(--text-primary);
-  background: var(--bg-selected);
-  border: 1px solid var(--border-control);
-  pointer-events: none;
-}
-
-/* The first-run line, on the strip's top edge at the LEFT (the cue is right):
-   over the bottom of the chord stage, like the cue, so it takes no height. */
+/* The first-run line on the strip's top edge:
+   over the bottom of the chord stage, so it takes no height. */
 .first {
   position: absolute;
   left: 0;
@@ -204,18 +180,30 @@
   outline-offset: 2px;
 }
 
-/* Looping: neutral selected (A5) — #222 with a 2px white edge. */
-.chip[aria-pressed='true'] {
-  color: var(--text-primary);
-  background: var(--bg-selected);
-  border: 2px solid var(--text-primary);
+/* Playing now. */
+.chip[aria-current='true'] {
+  background: var(--sec);
+  border-color: var(--sec);
+  color: var(--bg-page);
   font-weight: var(--weight-semibold);
 }
+.chip[aria-current='true'] .time { color: var(--bg-page); }
+.chip[data-tone][aria-current='true']::before,
+.chip[data-tone][aria-current='true'] .time::before { background: var(--bg-page); }
 
-/* Remembered while the loop is off: a dashed edge, not a fill. */
-.chip[data-run='remembered'] {
-  color: var(--text-primary);
-  border: 2px dashed var(--text-secondary);
+/* Looping: a white edge, drawn outside the colour so it shows on both looks. */
+.chip[aria-pressed='true'] {
+  border-color: var(--bg-page);
+  box-shadow: 0 0 0 2px var(--text-primary);
+  font-weight: var(--weight-semibold);
+}
+.chip[aria-pressed='true']:not([aria-current='true']) { background: var(--bg-selected); color: var(--text-primary); }
+.chip svg { flex: none; }
+/* Name and time on one line: the loop sign takes the colour dot's place, so looping re-wraps nothing. */
+@media (min-width: 431px) {
+  .chip[data-tone]::before { margin: 0 4px 0 3px; }
+  .chip[data-tone][aria-pressed='true']::before { display: none; }
+  .chip svg { width: 14px; height: 14px; }
 }
 
 .hint {
@@ -227,6 +215,7 @@
 }
 
 @media (forced-colors: active) {
+  .chip[aria-current='true'] { border: 3px solid Highlight; }
   .chip[aria-pressed='true'] { border-color: Highlight; outline: 2px solid Highlight; }
 }
 
@@ -236,4 +225,6 @@
 :global([data-large-text]) .list { --chip-h: calc(var(--touch-min, 44px) * var(--text-scale)); align-self: stretch; }
 :global([data-large-text]) .chip { height: auto; min-height: var(--touch-min, 44px); padding: 4px 14px; }
 :global([data-large-text]) .first { position: static; order: -1; max-width: 100%; line-height: 1.3; white-space: normal; }
-:global([data-large-text]) .more { position: static; align-self: flex-end; line-height: 1.3; }
+
+/* The shortest landscape phones: the part buttons are where the first-run line would sit. */
+@media (max-height: 351px) and (min-width: 560px) { .first { display: none; } }

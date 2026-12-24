@@ -23,7 +23,7 @@ export interface NamePartProps {
   readonly onPick: (name: string) => void;
 }
 
-/** "Name this part": one tap on a common name, or a typed one. Opened from the section strip. */
+/** "Name this part": one tap on a common name, or a typed one. Opened from Song info. */
 export function NamePart({ open, onClose, returnFocus, current, time, chosen, typed, onAccount, onPick }: NamePartProps) {
   const [text, setText] = useState('');
   useEffect(() => {
@@ -41,7 +41,7 @@ export function NamePart({ open, onClose, returnFocus, current, time, chosen, ty
     <Sheet open={open} onClose={onClose} labelledBy="name-part-title" returnFocus={returnFocus} testId="name-part-sheet">
       <div className={styles.head}>
         <h2 id="name-part-title" className={styles.title}>
-          Name this part
+          Name this section
         </h2>
         <button type="button" className={styles.button} onClick={onClose} data-testid="name-part-close">
           Close
@@ -51,7 +51,7 @@ export function NamePart({ open, onClose, returnFocus, current, time, chosen, ty
         <p className={styles.note}>
           <strong className={styles.current}>{`${current} · ${time}`}</strong> {onAccount ? SAVED_TO_ACCOUNT : SAVED_ON_DEVICE}
         </p>
-        <div className={styles.choices} role="group" aria-label="Part names">
+        <div className={styles.choices} role="group" aria-label="Section names">
           {PART_CHOICES.map((c) => (
             <button key={c} type="button" className={styles.choice} aria-pressed={c === chosen} onClick={() => onPick(c)} data-testid={`name-part-${c.toLowerCase()}`}>
               {c}

@@ -26,7 +26,10 @@ export const COUNT_IN_BEATS = 4;
 /** The toggle is remembered per user (per browser) here: '1' = on. Off by default. */
 export const COUNT_IN_KEY = 'sl.play.countIn.v1';
 /** Shown under the disabled toggle when the song has no usable tempo. */
-export const COUNT_IN_NEEDS_BPM = 'Needs a detected tempo for this song.';
+export const COUNT_IN_NEEDS_BPM = 'We found no steady tempo in this song to count.';
+export const COUNT_IN_NAME = 'Count in every time';
+/** What happens whichever way the toggle is set. */
+export const COUNT_IN_NOTE = 'When your part is muted, the first play counts one bar.';
 /** Detected tempos outside this range are noise, not a pulse to count to. */
 export const MIN_COUNT_IN_BPM = 30;
 export const MAX_COUNT_IN_BPM = 300;

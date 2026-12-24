@@ -29,6 +29,8 @@ export interface PresetsProps {
   /** Visible legend; the stage's no-chords state and the Mix sheet both use "Practice presets". */
   readonly legend?: string;
   readonly idPrefix?: string;
+  /** false: the player already says and changes the part elsewhere (the line by Play). */
+  readonly showPart?: boolean;
 }
 
 /**
@@ -41,7 +43,7 @@ export interface PresetsProps {
  * play?" (Guitar pre-selected · Bass · Keys · Drums · Vocals), then applies it
  * and remembers the answer; after that it is one tap, with a "Change" link.
  */
-export function Presets({ stems, part, onPreset, onPart, legend = 'Practice presets', idPrefix = 'presets' }: PresetsProps) {
+export function Presets({ stems, part, onPreset, onPart, legend = 'Practice presets', idPrefix = 'presets', showPart = true }: PresetsProps) {
   // Which part preset the question is for; 'mine' when "Change" opened it.
   const [asking, setAsking] = useState<'mine' | 'solo' | null>(null);
   const [choice, setChoice] = useState<Part>(part ?? DEFAULT_PART);
@@ -150,7 +152,7 @@ export function Presets({ stems, part, onPreset, onPart, legend = 'Practice pres
             <p className={styles.note} id={`${idPrefix}-blocked`}>
               {blockedPart}
             </p>
-          ) : part ? (
+          ) : part && showPart ? (
             <p className={styles.note}>
               Your part: {partLabel(part)}.{' '}
               <button

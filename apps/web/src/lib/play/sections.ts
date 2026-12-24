@@ -520,15 +520,25 @@ export interface NamedRegion {
   readonly name: string;
   /** The section start, "1:50". */
   readonly time: string;
-  /** Colour slot, 0..SECTION_TONES-1, cycling so neighbours always differ. */
+  /** Colour slot, 0..SECTION_TONES-1 (sectionTone). */
   readonly tone: number;
 }
 
-/** Section colours cycle through this many tokens (SectionLoop.module.css, Transport ticks). */
+/** Section colours: this many tokens (SectionLoop.module.css, Transport ticks). */
 export const SECTION_TONES = 3;
 
-/** The display name for section `i` (0-based): "Part 1", "Part 2", ... */
-export const partName = (i: number) => `Part ${i + 1}`;
+/**
+ * Section `i`'s colour slot, from the name on screen: every verse has one colour, every chorus another,
+ * every other known kind the third. A name that says no kind ("Section 3", "Loud bit") cycles by position.
+ */
+export function sectionTone(name: string, i: number): number {
+  const kind = /^(verse|chorus|intro|bridge|outro|solo|breakdown|instrumental)\b/i.exec(name)?.[1].toLowerCase();
+  if (!kind) return i % SECTION_TONES;
+  return kind === 'verse' ? 1 : kind === 'chorus' ? 2 : 0;
+}
+
+/** The display name for section `i` (0-based): "Section 1", "Section 2", ... ("part" is an instrument.) */
+export const partName = (i: number) => `Section ${i + 1}`;
 
 // D16 phase B: when a detected section name is shown. The worker scores each
 // label 0..1 (section_labeler.py, loops.section_confidence). Verse, chorus and
@@ -613,7 +623,7 @@ export function sectionNames(regions: readonly NamedLabel[]): string[] {
  */
 export function nameRegions(regions: readonly LoopRegion[]): NamedRegion[] {
   const names = sectionNames(regions);
-  return regions.map((region, i) => ({ region, name: names[i], time: formatTime(region.startSec), tone: i % SECTION_TONES }));
+  return regions.map((region, i) => ({ region, name: names[i], time: formatTime(region.startSec), tone: sectionTone(names[i], i) }));
 }
 
 // ---------------------------------------------------------------------------

@@ -42,7 +42,7 @@ export const PRESET_ORDER: readonly PresetId[] = ['mine', 'solo', 'full'];
 export const PRESET_NAMES: Readonly<Record<PresetId, string>> = Object.freeze({
   mine: 'Mute my part',
   solo: 'Solo my part',
-  full: 'Full song',
+  full: 'Whole song',
 });
 
 /** The verb on the confirm button after "Which part do you play?" ("Mute guitar"). */
@@ -151,6 +151,19 @@ export function mixStateLabel(stems: readonly StemState[]): string {
   if (changed.length > 1) return 'Custom';
   const s = changed[0];
   return s.muted ? `${titleCase(s.name)} muted` : `${titleCase(s.name)} ${pct(s.gain)}%`;
+}
+
+/**
+ * The part line by Play: who is playing, in words. `coming`: the part the next
+ * Play will mute, said before it happens because that is what Play does.
+ */
+export function mixLine(stems: readonly StemState[], part: Part | null, coming: Part | null = null): string {
+  if (coming || activePreset(stems, part) === 'mine') return `Without ${partLabel((coming ?? part) as Part).toLowerCase()}`;
+  const label = mixStateLabel(stems);
+  if (label === 'Full song') return 'Whole song';
+  if (label === 'Custom') return 'Your own mix';
+  const only = /^(\w+) (muted|solo)$/.exec(label);
+  return only ? `${only[2] === 'solo' ? 'Only' : 'Without'} ${only[1].toLowerCase()}` : label;
 }
 
 // ── the remembered part (localStorage; DB-13 (a)) ────────────────────────────

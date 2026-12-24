@@ -95,7 +95,8 @@
   border: 0;
   background: transparent;
   color: var(--text-primary);
-  box-shadow: inset 0 0 0 1px var(--border-control);
+  /* round 3 (R2 M2c): a dimmer ring; the lime stays the only loud control in view */
+  box-shadow: inset 0 0 0 1px var(--border-subtle);
   cursor: pointer;
 }
 .play-btn:hover:not(:disabled) { box-shadow: inset 0 0 0 1px var(--text-primary); background: var(--bg-hover); }
@@ -104,13 +105,15 @@
   background: color-mix(in srgb, var(--stem, #fff) 14%, var(--bg-card));
 }
 .play-btn:disabled { color: var(--text-label); box-shadow: inset 0 0 0 1px var(--border-default); cursor: not-allowed; }
+/* round 3 (R2 M2): the per-loop WAV is a borderless 44px icon button, muted until hover or focus */
 .btn-download-wav {
-  border: 1px solid var(--border-control);
-  color: var(--text-secondary);
+  border: 0;
+  color: var(--text-muted);
   background: transparent;
 }
-.btn-download-wav:hover { border-color: var(--text-primary); color: var(--text-primary); }
-.btn-download-wav[aria-disabled="true"] { color: var(--text-label); border-color: var(--border-default); cursor: not-allowed; }
+.btn-download-wav:hover { color: var(--text-primary); background: var(--bg-hover); }
+.btn-download-wav:focus-visible { color: var(--text-primary); outline: 2px solid var(--accent); outline-offset: 2px; }
+.btn-download-wav[aria-disabled="true"] { color: var(--text-label); background: transparent; cursor: not-allowed; }
 
 @media (prefers-reduced-motion: reduce) {
   .play-btn, .btn-download-wav { transition: none; }
@@ -118,7 +121,14 @@
 
 .play-btn { width: 44px; padding: 0; border-radius: 50%; }
 .play-btn .lc-btn-text { display: none; }
-.btn-download-wav { padding: 0 12px; }
+.btn-download-wav { width: 44px; padding: 0; }
+.btn-download-wav .lc-icon { width: 16px; height: 16px; }
+
+/* round 3 (R2 minor 8): a tighter row pitch on wide screens with a fine pointer. The 44px play and
+   WAV targets still fit: 44 + 2 x 9px padding + the 1px rule = 63px. */
+@media (min-width: 1024px) and (pointer: fine) {
+  .loop-card { min-height: 0; padding: 9px 0; }
+}
 
 /* No horizontal overflow on any viewport. Not `overflow-x: hidden`: that would make the results a
    scroll container and break the sticky parts-and-action dock inside them. */

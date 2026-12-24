@@ -42,6 +42,15 @@ function DownGlyph() {
   );
 }
 
+const PART_NAME: Readonly<Record<string, string>> = {
+  drums: 'drums', bass: 'bass', guitar: 'guitar', keys: 'keys', vocals: 'vocals', other: 'other',
+};
+
+/** Round 3 (29C lane, R2 M2): the per-loop WAV icon button's name, "Download Verse 1 bass WAV". */
+export function wavName(loop: Pick<Loop, 'stem' | 'section_label'>): string {
+  return `Download ${sectionOf(loop)} ${PART_NAME[loop.stem] ?? loop.stem} WAV`;
+}
+
 export function LoopCard({ loop, n = 1 }: { loop: LoopWithUrl; n?: number }) {
   const waveRef = useRef<HTMLDivElement>(null);
   const wsRef = useRef<{ destroy: () => void } | null>(null);
@@ -109,15 +118,14 @@ export function LoopCard({ loop, n = 1 }: { loop: LoopWithUrl; n?: number }) {
       </div>
 
       {loop.signed_url ? (
-        <a className="btn-download-wav" href={loop.signed_url} download={loop.filename} aria-label={`Download ${name} (WAV)`}>
+        // Round 3 (R2 M2): a borderless 44px icon button; quiet until hover or focus.
+        <a className="btn-download-wav" href={loop.signed_url} download={loop.filename} aria-label={wavName(loop)}>
           <DownGlyph />
-          <span className="lc-btn-text">WAV</span>
         </a>
       ) : (
         // No file to give (demo song for a non-owner, or signing failed): not a link, not focusable.
-        <span className="btn-download-wav" role="link" aria-disabled="true" aria-label={`Download ${name} (WAV), not available`}>
+        <span className="btn-download-wav" role="link" aria-disabled="true" aria-label={`${wavName(loop)}, not available`}>
           <DownGlyph />
-          <span className="lc-btn-text">WAV</span>
         </span>
       )}
       {error && (

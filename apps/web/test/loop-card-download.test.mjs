@@ -91,7 +91,7 @@ function assertDeadWav(dom) {
   const el = wav(dom);
   assert.ok(el, 'the greyed WAV control must still be shown');
   assert.equal(el.getAttribute('aria-disabled'), 'true');
-  assert.match(el.textContent, /WAV/);
+  assert.match(el.getAttribute('aria-label'), /WAV, not available$/, 'round 3: an icon, named by aria-label');
   assert.equal(el.hasAttribute('href'), false);
   assert.equal(el.hasAttribute('download'), false);
   assert.equal(el.hasAttribute('tabindex'), false, 'must not be in the Tab order');
@@ -144,7 +144,8 @@ test('29C: the WAV link is named for its loop, with no glyph in the name (A-4)',
   const el = await render(loop());
   await withDom(async (dom) => {
     await dom.mount(el);
-    assert.equal(wav(dom).getAttribute('aria-label'), 'Download drums loop 3, verse (WAV)');
+    assert.equal(wav(dom).getAttribute('aria-label'), 'Download verse drums WAV', 'round 3: "Download <section> <part> WAV"');
+    assert.equal(wav(dom).textContent, '', 'round 3: an icon button, the name carries the words');
     assert.equal(dom.find('.play-btn').getAttribute('aria-label'), 'Play drums loop 3, verse');
     await dom.unmountAll();
   });

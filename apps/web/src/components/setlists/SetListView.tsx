@@ -177,7 +177,7 @@ export const UNDO_REPEAT_GUARD_MS = 500;
 
 const NO_ANSWER = 'We could not reach stem-loops. Check your connection and try again.';
 const STILL_SAVING = 'Still saving. Try again.';
-/** `unknown`: no answer came, so the server may have it. */
+/** `unknown`: no answer, or only part of one, so the server may have it. */
 type AddErrors = Readonly<Record<string, { title: string; message: string; unknown?: true }>>;
 /** The page's one line for adds that failed: refused ones, then unknown ones; which songs, or how many, and the latest reason. */
 const notInSet = (errors: AddErrors): string | null => {
@@ -411,7 +411,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
       return { kind: 'ok', list: next ? { ...next, ...(s.list.from_share ? { from_share: true as const } : {}) } : { ...s.list, ...gone } };
     });
     setSongOps((n) => n - 1);
-    setNotice((n) => (n === STILL_SAVING ? null : n));
+    setNotice((n) => (n === STILL_SAVING ? notInSet(errorsNow.current) : n)); // it may have stood over that line
   };
   /** A bandmate's copy after "Add songs": the offer goes, also when the read fails. */
   const rereadCopy = () => reread({ new_from_owner: undefined });
@@ -1009,6 +1009,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
             // Over the page, not under another sheet.
             setConfirm(false);
             setRename(false);
+            closeAdd();
             setSharing(true);
           }}
           returnFocus={() => shareButton.current ?? editButton.current ?? globalThis.document?.querySelector<HTMLElement>('main h1')}

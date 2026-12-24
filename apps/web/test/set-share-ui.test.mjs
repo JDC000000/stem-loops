@@ -350,7 +350,7 @@ test('a link found on after the sheet opened: focus goes from "Create link" to "
 });
 
 test('a turn-off that fails after the sheet was closed opens it again: the link may still be on (own set; a bandmate’s copy, also after opening a song or Edit)', async () => {
-  for (const [from_share, over] of [[false, 'delete'], [false, 'rename'], [true, 'list'], [true, 'song'], [true, 'edit']]) {
+  for (const [from_share, over] of [[false, 'delete'], [false, 'rename'], [false, 'add'], [true, 'list'], [true, 'song'], [true, 'edit']]) {
     await withDom(async (dom) => {
       const had = globalThis.fetch;
       let fail;
@@ -383,7 +383,7 @@ test('a turn-off that fails after the sheet was closed opens it again: the link 
           await click(dom, byId(dom, 'bandmate-edit'));
           assert.ok(byId(dom, 'set-view'));
         } else if (over !== 'list') {
-          await click(dom, byId(dom, 'set-edit'));
+          if (over !== 'add') await click(dom, byId(dom, 'set-edit'));
           await click(dom, byId(dom, `set-${over}`));
           assert.ok(byId(dom, `set-${over}-sheet`));
         }

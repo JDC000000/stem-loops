@@ -5,7 +5,9 @@
 //   * a song that is gone (expired past JOB_RETAINED_UNTIL_SQL, deleted) or not finished is
 //     skipped; the newest owned, done, kept id in the browser's order wins;
 //   * minutes_this_week counts only the caller's own play_minutes since the week start;
-//     other users' minutes, other events and last week's rows do not count.
+//     other users' minutes, other events and last week's rows do not count;
+//   * `making` (29B QA R2): the caller's NEWEST job still being made (queued or a working
+//     stage), whatever ids are sent; never done, failed, a demo, expired or someone else's.
 //
 // Everything runs in ONE transaction that is rolled back. Skips locally without a LOCAL
 // DATABASE_URL and FAILS under CI=true (a skipped gate is not a pass).
@@ -106,6 +108,7 @@ const minutes = (user, n, ago = "interval '1 hour'", name = 'play_minutes') =>
      SELECT $1::uuid, $2, 'no', now() - ${ago} FROM generate_series(1, $3::int)`,
     [user, name, n],
   );
+const RUNNING = { id: ids.running, label: 'Still making' };
 const weekAgo = () => String(Date.now() - 3 * 86_400_000);
 
 test('signed out: 401 and no query', { skip }, async () => {
@@ -129,10 +132,10 @@ test('a cross-site fetch is refused before any read', { skip }, async () => {
 test('owner only: someone else\'s song is answered as missing, for them and for me', { skip }, async () => {
   as(ME);
   let res = await get({ ids: ids.theirs });
-  assert.deepEqual(res.body, { song: null, minutes_this_week: 0 });
+  assert.deepEqual(res.body, { song: null, making: RUNNING, minutes_this_week: 0 });
   as(OTHER);
   res = await get({ ids: ids.mine });
-  assert.deepEqual(res.body, { song: null, minutes_this_week: 0 });
+  assert.deepEqual(res.body, { song: null, making: null, minutes_this_week: 0 }, 'my song being made is not theirs');
 });
 
 test('the first owned, done, kept id in the browser\'s order wins; gone and unfinished are skipped', { skip }, async () => {
@@ -172,7 +175,7 @@ test('minutes: only my play_minutes since the week start count', { skip }, async
   assert.equal(res.body.minutes_this_week, 9);
   as(OTHER);
   res = await get({ ids: ids.theirs, since: weekAgo() });
-  assert.deepEqual(res.body, { song: { id: ids.theirs, label: 'Someone else' }, minutes_this_week: 5 });
+  assert.deepEqual(res.body, { song: { id: ids.theirs, label: 'Someone else' }, making: null, minutes_this_week: 5 });
 });
 
 // ---- R1 (PR #1056 review, Fable + Sonnet): origin, caching and DB-error rules. ----
@@ -197,8 +200,8 @@ test('R1: no song to pick up -> no minutes read; practice_events missing (42P01)
   as(ME);
   await minutes(ME, 2);
   let res = await get({ ids: ids.theirs, since: weekAgo() });
-  assert.deepEqual(res.body, { song: null, minutes_this_week: 0 });
-  assert.equal(globalThis.__puQueries.length, 1, 'the minutes query is not run without a song');
+  assert.deepEqual(res.body, { song: null, making: RUNNING, minutes_this_week: 0 });
+  assert.equal(globalThis.__puQueries.filter((t) => t.includes('practice_events')).length, 0, 'the minutes query is not run without a song');
   await client.query('SAVEPOINT pu_gone');
   await client.query('ALTER TABLE public.practice_events RENAME TO practice_events_gone');
   await client.query('SAVEPOINT pu_q');
@@ -216,7 +219,7 @@ test('R1: no song to pick up -> no minutes read; practice_events missing (42P01)
   try {
     res = await get({ ids: ids.mine, since: weekAgo() });
     assert.equal(res.status, 200);
-    assert.deepEqual(res.body, { song: { id: ids.mine, label: 'Mine newest' }, minutes_this_week: 0 });
+    assert.deepEqual(res.body, { song: { id: ids.mine, label: 'Mine newest' }, making: RUNNING, minutes_this_week: 0 });
   } finally {
     globalThis.__puClient = client;
     await client.query('ROLLBACK TO SAVEPOINT pu_gone');
@@ -259,5 +262,51 @@ test('R2: the route clamps `since` — rows older than the window never count, a
     }
   } finally {
     await client.query('ROLLBACK TO SAVEPOINT pu_r2');
+  }
+});
+
+// ---- 29B QA R2: a song still being made is answered, so Back from its waiting page shows it. ----
+
+test('QA R2: making is my NEWEST queued/working song, ids or not; never done, failed, demo, expired or theirs', { skip }, async () => {
+  as(ME);
+  await client.query('SAVEPOINT pu_making');
+  try {
+    const add = (id, user, status, { title = null, ago = '1 minute', expires = "now() + interval '1 day'", demo = false, upload = null } = {}) =>
+      client.query(
+        `INSERT INTO jobs (id, loop_length_bars, client_ip_hash, status, input_kind, youtube_url, upload_r2_key, original_filename,
+                           title, user_id, created_at, expires_at, is_demo)
+         VALUES ($1::uuid, 4, 'pg-test', $2, $3, $4, $5, $6, $7, $8::uuid, now() - $9::interval, ${expires}, $10)`,
+        [id, status, upload ? 'upload' : 'youtube', upload ? null : 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+          upload ? `uploads/${id}` : null, upload, title, user, ago, demo],
+      );
+    // Each of these is NEWER than ids.running (2 hours old) and must still not be answered.
+    await add(randomUUID(), ME, 'done', { title: 'Done newer' });
+    await add(randomUUID(), ME, 'failed', { title: 'Failed newer' });
+    await add(randomUUID(), ME, 'queued', { title: 'Demo', demo: true });
+    await add(randomUUID(), ME, 'queued', { title: 'Expired', expires: "now() - interval '1 minute'" });
+    await add(randomUUID(), OTHER, 'queued', { title: 'Theirs' });
+    let res = await get({ ids: ids.mine });
+    assert.deepEqual(res.body.making, RUNNING, 'only the real one in progress');
+    assert.deepEqual(res.body.song, { id: ids.mine, label: 'Mine newest' }, 'the done song is answered as before');
+    res = await get({});
+    assert.deepEqual(res.body.making, RUNNING, 'no ids: still answered');
+    assert.equal(res.body.song, null);
+
+    // Every working stage counts; the newest wins; an upload is named by its file; no name -> null.
+    for (const [i, status] of ['queued', 'downloading', 'extracting', 'uploading'].entries()) {
+      const id = randomUUID();
+      await add(id, ME, status, { ago: `${50 - i} minutes` });
+      res = await get({ ids: ids.mine });
+      assert.deepEqual(res.body.making, { id, label: null }, status);
+    }
+    const up = randomUUID();
+    await add(up, ME, 'queued', { ago: '10 seconds', upload: 'my-song.mp3' });
+    res = await get({ ids: ids.mine });
+    assert.deepEqual(res.body.making, { id: up, label: 'my-song.mp3' });
+    as(OTHER);
+    res = await get({ ids: ids.theirs });
+    assert.equal(res.body.making.label, 'Theirs', 'theirs, for them');
+  } finally {
+    await client.query('ROLLBACK TO SAVEPOINT pu_making');
   }
 });

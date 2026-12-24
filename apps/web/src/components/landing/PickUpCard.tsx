@@ -3,11 +3,15 @@
 // "Pick up where you left off" on the home page (Jon 2026-12-22, idea 5; lib/pick-up.ts).
 // For a returning signed-in player: the last song they opened, the part they play and one Play
 // button.
+// A SONG STILL BEING MADE comes first (29B QA R2): after Back from the waiting page the card says
+// "Your song is being made", its title when known, and "Open it" back to /jobs/<id>, so the same
+// song is not sent again. Once it is done the card is the last song, as before.
 //
 // RENDERS NOTHING until it knows, and nothing at all for:
 //   * a signed-out visitor (no session cookie: no request is made, lib/session-hint.ts);
 //   * a first visit on this browser (no song ever opened here: no request is made);
-//   * a song that is gone, not theirs or not finished (the route answers song: null);
+//   * a song that is gone or not theirs, and nothing being made (the route answers song: null,
+//     making: null);
 //   * any error. The home page is then exactly as it was.
 // WHERE IT GOES (29C, 12-23; the home page mounts it twice, place="top" and place="below"):
 //   * a device that showed the card last time: ABOVE the paste box, in space the landing's boot
@@ -157,7 +161,13 @@ export function PickUpCard({ deps = browserDeps, place }: { deps?: PickUpDeps; p
 
   if (!view) return null;
   return (
-    <section ref={card} className="pick-up" aria-labelledby="pick-up-h" data-testid="pick-up">
+    <section
+      ref={card}
+      className="pick-up"
+      aria-labelledby="pick-up-h"
+      data-testid="pick-up"
+      data-state={view.making ? 'making' : 'last'}
+    >
       <p className="pick-up-kicker">{view.kicker}</p>
       <h2 id="pick-up-h" className="pick-up-title" data-testid="pick-up-title">
         {view.title}

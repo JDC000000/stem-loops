@@ -455,3 +455,44 @@ test('R3 CSS: the held-space rule, the one-line card and the shared form cell ar
   const home = readFileSync(new URL('../src/app/(landing)/page.tsx', import.meta.url), 'utf8');
   assert.match(home, /<div className="tool-cell">\s*<ToolForm \/>[\s\S]*?<PickUpCard place="below" \/>\s*<\/div>/, 'form and card in one cell');
 });
+
+// ---- 29B QA R2: after Back from the waiting page, home shows the song still being made. ----
+
+test('QA R2: a song being made: "Your song is being made", its title and "Open it" to its waiting page', async () => {
+  await withDom(async (dom) => {
+    const body = { song: { id: B, label: 'Older done song' }, making: { id: C, label: 'The Reds - Lucky Ticket' }, minutes_this_week: 3 };
+    await mount(dom, deps({ resume: { [B]: { at: 9, name: 'Verse 1', saved: 2 } }, body }).deps);
+    const card = q(dom, 'pick-up');
+    assert.ok(card, 'card shown');
+    assert.equal(card.getAttribute('data-state'), 'making');
+    assert.match(card.textContent, /^Your song is being made/);
+    assert.equal(q(dom, 'pick-up-title').textContent, 'Lucky Ticket');
+    assert.equal(q(dom, 'pick-up-artist').textContent, 'The Reds');
+    assert.equal(q(dom, 'pick-up-place'), null, 'nothing to continue yet');
+    assert.equal(q(dom, 'pick-up-part'), null);
+    assert.doesNotMatch(card.textContent, /Older done song|Continue|Verse 1/);
+    const open = q(dom, 'pick-up-play');
+    assert.equal(open.getAttribute('href'), `/jobs/${C}`);
+    assert.equal(open.textContent, 'Open it Lucky Ticket');
+    assert.equal(card.querySelectorAll('a').length, 1);
+  });
+});
+
+test('QA R2: a song being made with no name yet is "Your song"; a bad id falls back to the done song', async () => {
+  await withDom(async (dom) => {
+    await mount(dom, deps({ body: { song: null, making: { id: A, label: null }, minutes_this_week: 0 } }).deps);
+    assert.match(q(dom, 'pick-up').textContent, /^Your song is being made/);
+    assert.equal(q(dom, 'pick-up-title').textContent, 'Your song');
+    assert.equal(q(dom, 'pick-up-play').getAttribute('href'), `/jobs/${A}`);
+  });
+  await withDom(async (dom) => {
+    await mount(dom, deps({ body: { song: { id: B, label: 'Done song' }, making: { id: 'nope', label: 'x' }, minutes_this_week: 0 } }).deps);
+    assert.equal(q(dom, 'pick-up').getAttribute('data-state'), 'last');
+    assert.match(q(dom, 'pick-up').textContent, /^Your last song/);
+    assert.equal(q(dom, 'pick-up-play').getAttribute('href'), `/jobs/${B}`);
+  });
+  await withDom(async (dom) => {
+    await mount(dom, deps({ body: { song: { id: B, label: 'Done song' }, making: null, minutes_this_week: 0 } }).deps);
+    assert.match(q(dom, 'pick-up').textContent, /^Your last song/, 'nothing being made: the done song, as before');
+  });
+});

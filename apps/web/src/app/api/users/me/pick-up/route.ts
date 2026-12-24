@@ -7,13 +7,17 @@
 //          first, at most 20. The answer is the FIRST of them the signed-in user owns that is
 //          done and still kept (JOB_RETAINED_UNTIL_SQL). Gone, someone else's, or not finished:
 //          skipped. None left: `song: null` and the page shows no card.
+//   making the signed-in user's NEWEST song still being made (queued or any working stage),
+//          not a demo, still kept; ids or not. The home page then says "Your song is being made"
+//          with a link back to its waiting page, so Back from that page does not invite a second
+//          send (29B QA R2). None: `making: null`. Its label is the title or file name, else null.
 //   since  the start of the browser's week (local Monday), clamped (lib/pick-up.ts
 //          clampWeekStart). `minutes_this_week` counts the user's own play_minutes rows
 //          (practice_events, migration 046) since then. Table not there (42P01): 0.
 //
 // SECURITY
 //   * Owner-scoped SERVER-SIDE: the user id comes from getUser() (the verified session), never
-//     from the request; both queries filter `user_id = $1` on it. An id the caller does not
+//     from the request; every query filters `user_id = $1` on it. An id the caller does not
 //     own answers exactly as an id that does not exist.
 //   * Signed out: 401. Cross-site (Sec-Fetch-Site present and not same-origin): 403. No CORS
 //     headers are sent, so another origin cannot read the body either.
@@ -34,6 +38,11 @@ const UNDEFINED_TABLE = '42P01';
 
 const fail = (status: number, error_code: string, message: string) =>
   NextResponse.json({ error_code, message }, { status, headers: NO_STORE });
+
+/** Every jobs.status (001_jobs.sql CHECK) that means "still being made". Not done, not failed. */
+export const MAKING_STATUSES = ['queued', 'downloading', 'separating', 'extracting', 'uploading'] as const;
+
+const nonBlank = (s: string | null | undefined): string | null => (typeof s === 'string' && s.trim() ? s.trim() : null);
 
 type Row = { id: string; title: string | null; original_filename: string | null; youtube_url: string | null };
 
@@ -62,6 +71,18 @@ export async function GET(req: NextRequest) {
       if (r) song = { id: r.id, label: jobLabel(r) };
     }
 
+    const mk = await db.query<Row>(
+      `SELECT jobs.id::text AS id, jobs.title, jobs.original_filename, jobs.youtube_url
+         FROM jobs
+        WHERE jobs.user_id = $1::uuid AND jobs.status = ANY($2::text[]) AND NOT jobs.is_demo
+          AND ${JOB_RETAINED_UNTIL_SQL} > now()
+        ORDER BY jobs.created_at DESC
+        LIMIT 1`,
+      [user.user_id, MAKING_STATUSES],
+    );
+    const m0 = mk.rows[0];
+    const making: PickUpResponse['making'] = m0 ? { id: m0.id, label: nonBlank(m0.title) ?? nonBlank(m0.original_filename) } : null;
+
     let minutes = 0;
     if (song) {
       try {
@@ -76,7 +97,7 @@ export async function GET(req: NextRequest) {
       }
     }
 
-    const body: PickUpResponse = { song, minutes_this_week: minutes };
+    const body: PickUpResponse = { song, making, minutes_this_week: minutes };
     return NextResponse.json(body, { headers: NO_STORE });
   } catch (err) {
     Sentry.captureException(err);

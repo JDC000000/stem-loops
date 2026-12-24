@@ -1,6 +1,6 @@
-// GET /api/set-lists/demo — the code-defined "Demo set" (#322; brief D-c).
+// GET /api/set-lists/demo — the code-defined Demo set, on screen "Example set" (#322; brief D-c).
 //
-// Shape: { list: { id: 'demo', name: 'Demo set', is_demo: true, items: [...] } } — the three
+// Shape: { list: { id: 'demo', name: 'Example set', is_demo: true, items: [...] } } — the three
 // demo songs in #322's order (I'm Asking You, Offline, Lucky Ticket), each resolved ONLY
 // among is_demo rows (lib/demo-songs.ts). A song that is gone is an "unavailable" row; the set
 // never disappears (it has no database row a sweep or an account deletion could remove).
@@ -34,7 +34,7 @@ export async function GET(request: NextRequest) {
     Sentry.captureException(err);
     console.error('GET /api/set-lists/demo error:', err instanceof Error ? err.message : 'unknown');
     return NextResponse.json(
-      { error_code: 'INTERNAL_ERROR', message: 'The Demo set is temporarily unavailable.' },
+      { error_code: 'INTERNAL_ERROR', message: 'The example set is temporarily unavailable.' },
       { status: 500, headers: NO_STORE },
     );
   }

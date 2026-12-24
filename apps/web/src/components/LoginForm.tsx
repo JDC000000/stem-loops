@@ -405,6 +405,18 @@ export default function LoginForm({
         {emailOpen ? 'Hide email options' : 'Use email instead'}
       </button>
 
+      {/* 29B walk row 1: a new visitor sees the way to create an account on the first screen, without
+          opening the email options first. Shown only while they are folded (the "New here? Create
+          account" button inside takes over once they are open), so the view still has one emphasised
+          secondary. It opens the email options on the sign-up form. Google above is unchanged. */}
+      {mode === 'signin' && !emailOpen && (
+        <button type="button" data-testid="login-first-signup"
+          onClick={() => { setEmailOpen(true); switchMode('signup'); }}
+          style={{ ...btn, ...secondaryEmphasisButton }}>
+          New here? Create a free account
+        </button>
+      )}
+
       <div id="login-email" hidden={!emailOpen} style={{ display: emailOpen ? 'flex' : undefined, flexDirection: 'column', gap: 14 }}>
       <form onSubmit={onSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
         <label style={{ display: 'flex', flexDirection: 'column', gap: 4, color: 'var(--text-secondary)', fontSize: 14 }}>

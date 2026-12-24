@@ -194,6 +194,38 @@ async function ledger(id = me) {
 }
 const paidBy = async (jobId) => (await admin.query('SELECT 1 FROM credit_consumption WHERE job_id = $1', [jobId])).rowCount ? 'credit' : 'song';
 
+// 29B row 4: Account (GET /api/entitlements -> getEntitlementSnapshot) read "0 of 5" for up to 30 s
+// after the first song, because the snapshot it had just cached was never dropped.
+T('29B row 4: right after a song starts, the next read has the new count; another account\'s snapshot is kept', async () => {
+  const other = await user({ used: 2 });
+  const id = await user();
+  ent._resetEntitlementCacheForTests();
+  assert.equal((await ent.getEntitlementSnapshot(other)).jobs_used, 2);
+  assert.equal((await ent.getEntitlementSnapshot(id)).jobs_used, 0, 'Account was open before the song');
+  assert.equal((await upload({ fresh: false })).status, 201);
+  assert.equal((await ent.getEntitlementSnapshot(id)).jobs_used, 1, 'an upload: counted at once, not 30 s later');
+  assert.equal((await link({ fresh: false })).status, 201);
+  assert.equal((await ent.getEntitlementSnapshot(id)).jobs_used, 2, 'a link: counted at once');
+  // The other account's row moves behind its cached snapshot: that snapshot was not dropped.
+  await admin.query('UPDATE entitlements SET jobs_used = 4 WHERE user_id = $1', [other]);
+  assert.equal((await ent.getEntitlementSnapshot(other)).jobs_used, 2, "only the caller's snapshot is dropped");
+  assert.equal((await ledger(id)).used, 2);
+});
+
+T('29B row 4: an upload refused in the tx, or answered again for the same id (200), keeps the snapshot', async () => {
+  const id = await user(); const used = async () => (await ent.getEntitlementSnapshot(id)).jobs_used;
+  const setUsed = (n) => admin.query('UPDATE entitlements SET jobs_used = $2 WHERE user_id = $1', [id, n]);
+  ent._resetEntitlementCacheForTests(); assert.equal(await used(), 0);
+  await setUsed(await quotaOf('free')); // the row moves behind the snapshot: the gates pass on it, the tx refuses
+  const refused = await upload({ fresh: false });
+  assert.deepEqual([refused.status, refused.body], [402, { error_code: 'FREE_MONTHLY_QUOTA_EXHAUSTED', message: ent.FREE_QUOTA_EXHAUSTED_MESSAGE }]);
+  assert.equal(await used(), 0, 'a refusal spends nothing and drops nothing');
+  await setUsed(0); const jobId = randomUUID(); const body = { jobId, uploadKey: `${jobId}/_input.mp3` };
+  assert.equal((await post(jobs, body)).status, 201); assert.equal(await used(), 1); await setUsed(3);
+  assert.equal((await post(jobs, body)).status, 200);
+  assert.equal(await used(), 1, 'the same upload again spends nothing and drops nothing');
+});
+
 T('a new Free account with no credits uploads, and the song is counted (also before it has a row)', async () => {
   await user();
   assert.equal((await presign()).status, 200);
@@ -248,8 +280,13 @@ T('four uploads at once for the last credit: one starts, the others are told abo
   await user({ used: quota, credits: 1 });
   const rs = await atOnce(...Array(4).fill(upload));
   assert.deepEqual(statuses(rs), [201, 402, 402, 402]);
+  // A loser refused in the tx gets the short body. Since 29B row 4 the winner's commit drops the
+  // 30 s snapshot, so a loser still at the gates re-reads it and gets the body any later upload gets.
+  const later = (await upload()).body;
+  assert.equal(later.error_code, 'FREE_MONTHLY_QUOTA_EXHAUSTED');
   for (const r of rs.filter((x) => x.status === 402)) {
-    assert.deepEqual(r.body, { error_code: 'FREE_MONTHLY_QUOTA_EXHAUSTED', message: ent.FREE_QUOTA_EXHAUSTED_MESSAGE });
+    const inTx = { error_code: 'FREE_MONTHLY_QUOTA_EXHAUSTED', message: ent.FREE_QUOTA_EXHAUSTED_MESSAGE };
+    assert.ok([JSON.stringify(inTx), JSON.stringify(later)].includes(JSON.stringify(r.body)), JSON.stringify(r.body));
   }
   assert.deepEqual(await ledger(), { used: quota, credits: 0, onSong: 0, onCredit: 1 });
 });

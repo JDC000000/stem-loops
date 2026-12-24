@@ -576,6 +576,7 @@ test('P2.1 — the readout, the strip legend and the run name say the state in w
   assert.equal(stripLegend(names, NO_RUN), 'Sections. Tap to jump, hold or Shift+Enter to loop. No loop.');
   assert.equal(stripLegend(names, run(1, 2)), 'Sections. Tap to jump, hold or Shift+Enter to loop. Looping Part 2 to Part 3.');
   assert.equal(stripLegend(names, run(1, 2, false)), 'Sections. Tap to jump, hold or Shift+Enter to loop. Loop off, Part 2 to Part 3 remembered.');
+  assert.equal(stripLegend(names, NO_RUN, true), 'Sections. Click to jump, hold or Shift+Enter to loop. No loop.');
 });
 
 test('placeInSong: the no-chords stage knows the section, bar and beat (bars from the section start)', () => {

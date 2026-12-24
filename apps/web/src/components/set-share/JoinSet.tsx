@@ -38,6 +38,7 @@ import {
   OPEN_OWN_SET,
   SET_FULL,
   markJoin,
+  missingNames,
   missingSongs,
   signinWithJoin,
   signupWithJoin,
@@ -60,7 +61,9 @@ export interface JoinSetProps {
   /** false: not one song of this set shows chords (its page says so per song), so none are promised. */
   readonly chords?: boolean;
   /** The viewer's own set (own) or the copy they already have. Null: neither, or signed out. */
-  readonly mine?: SharedViewer['mine'];
+  readonly mine?: Pick<NonNullable<SharedViewer['mine']>, 'id' | 'own'> | null;
+  /** The names of the set's songs that copy does not have. */
+  readonly missing?: readonly string[];
   /** No one new can join. False for someone who already has a seat. */
   readonly full?: boolean;
   /** The page was opened with ?join=1 (back from sign-up or sign-in). Joins only with this browser's mark. */
@@ -73,7 +76,7 @@ export interface JoinSetProps {
 
 const navigate = (href: string) => window.location.assign(href);
 
-export function JoinSet({ token, setName, songCount: count, signedIn, chords = true, mine = null, full = false, autoJoin = false, sticky = true, go = navigate }: JoinSetProps) {
+export function JoinSet({ token, setName, songCount: count, signedIn, chords = true, mine = null, missing = [], full = false, autoJoin = false, sticky = true, go = navigate }: JoinSetProps) {
   const [phase, setPhase] = useState<Phase>({ kind: 'idle' });
   const busy = useRef(false);
   const live = useRef(true);
@@ -209,10 +212,11 @@ export function JoinSet({ token, setName, songCount: count, signedIn, chords = t
     return (
       <div className={bar} data-testid="have-copy">
         <p className={styles.lead}>{HAVE_COPY}</p>
-        {mine.missing ? (
-          <p className={`${styles.lead} ${styles.missing}`} data-testid="copy-missing">
-            {missingSongs(mine.missing)}
-          </p>
+        {missing.length > 0 ? (
+          <div className={`${styles.lead} ${styles.missing}`} data-testid="copy-missing">
+            <p>{missingSongs(missing.length)}</p>
+            <p className={styles.missingNames}>{missingNames(missing)}</p>
+          </div>
         ) : null}
         <a className={styles.primary} href={setHref(mine.id)} data-testid="open-copy">
           {OPEN_COPY}

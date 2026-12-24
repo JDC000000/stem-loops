@@ -28,11 +28,23 @@ export const LINK_SIGN_IN_AGAIN = [
   'Tap Try again to sign in. Your link stays in the box and starts when you’re back.',
 ] as const;
 
-/** The home form's prompt: [heading, body]. */
+/**
+ * The home form's prompt: [heading, body]. 29B walk row 1 (Jon 29B-WALK3): it leads a new visitor to
+ * account creation (UPLOAD_SIGN_UP_HREF), with a short "Already have an account? Sign in" beside it.
+ */
 export const UPLOAD_SIGN_IN_PROMPT = [
-  'Sign in to upload a file.',
-  'After you sign in you come back here. Choose the file again, then tap Play along.',
+  'Create a free account to upload a file.',
+  'After that you come back here. Choose the file again, then tap Play along.',
 ] as const;
+
+/** The prompt's sign-in path for someone who already has an account. */
+export const UPLOAD_SIGN_IN_LEAD = 'Already have an account?';
+
+/**
+ * /login?mode=signup, set to come back to the home form. Spelled out (this file stays import-free
+ * for its tests); test/upload-requires-signin.test.mjs pins it to signupHref('/#tool').
+ */
+export const UPLOAD_SIGN_UP_HREF = `/login?mode=signup&return_to=${encodeURIComponent('/#tool')}`;
 
 /** /login, set to come back to the home form (a picked file cannot survive the round trip). */
 export const UPLOAD_SIGN_IN_HREF = `/login?return_to=${encodeURIComponent('/#tool')}`;

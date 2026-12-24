@@ -69,4 +69,8 @@ test('signed out: unchanged sign-in prompt, no balance read', async () => {
   const { html, calls } = await render({ session_id: 'cs_test_1' }, { user: null });
   assert.match(html, /Sign in to see your purchase\./);
   assert.deepEqual(calls, []);
+  const pack = await render({ session_id: 'cs_test_1', credits: '60' }, { user: null });
+  assert.match(pack.html, /Sign in to see your purchase\./);
+  assert.doesNotMatch(pack.html, /New balance|credits/i);
+  assert.deepEqual(pack.calls, [], 'signed out with a pack param: still no balance read');
 });

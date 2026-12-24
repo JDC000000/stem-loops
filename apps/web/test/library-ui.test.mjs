@@ -97,6 +97,9 @@ test('AC 9: an expired link row shows title (16 px), BPM · key (13 px), "Audio 
       // A live row next to it keeps its job link and shows BPM · key too.
       const live = dom.find(`a[href="/jobs/${LIVE}"]`);
       assert.equal(live.querySelector('[data-testid="song-meta"]').textContent, '95 BPM · G major');
+      // 29C: its "›" is a span hidden from screen readers, so the link's name is the song, not "… ›".
+      assert.equal(live.lastElementChild.textContent, '›');
+      assert.equal(live.lastElementChild.getAttribute('aria-hidden'), 'true', 'the › is decorative');
     } finally {
       f.restore();
     }

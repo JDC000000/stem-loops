@@ -11,6 +11,7 @@ import { useEffect, useRef, useState, type RefObject } from 'react';
 import { PARTS, type Part, partLabel, presetBlocked } from '@/lib/play/presets';
 import type { StemProgress } from '@/lib/play/loading-notice';
 import type { StemState, TransportStatus } from '@/lib/play/types';
+import { COVER_PULL_PX } from '../ChordOverlay';
 import styles from './StartCard.module.css';
 
 export const START_TITLE = 'What do you play?';
@@ -94,35 +95,56 @@ export function StartCard({ part, pending, stems, canCount, progress, missing, m
   useEffect(readMore, [maxHeight, mode, largeText, missing, missed]);
   const cover = useRef(onCover);
   cover.current = onCover;
+  // A computer: the card is drawn once it is placed over the big chord, so it never shows first
+  // where it would not stay (the CSS `top`, then the block's).
+  const [placed, setPlaced] = useState(false);
 
   // A passive effect: the chord area comes later in the tree, so its ref is set only by then.
   useEffect(() => {
     const area = areaRef.current;
-    // On a computer: the card's top is the big-chord block's top, and its height is the block's.
+    // On a computer: the card's top is the big-chord block's top, and the block is as tall as the
+    // part of the card above the current bar line.
     let coverPx = -1;
-    const place = () => {
-      const card = cardRef.current;
-      const hero = desktop ? area?.querySelector<HTMLElement>('[data-testid="phone-hero"]') : null;
-      const anchor = card?.offsetParent;
-      if (!card || !hero || !anchor) return;
-      // Set here, not through React: the room below (maxHeight) is read from it straight after.
-      // React never writes `top` (it is not in the style prop), so it stays.
-      card.style.top = `${Math.round(hero.getBoundingClientRect().top - anchor.getBoundingClientRect().top)}px`;
-      const h = Math.ceil(card.getBoundingClientRect().height);
-      if (h !== coverPx) {
-        coverPx = h;
-        cover.current?.(h);
+    const place = (card: HTMLElement, a: HTMLElement) => {
+      const hero = a.querySelector<HTMLElement>('[data-testid="phone-hero"]');
+      const anchor = card.offsetParent;
+      if (!hero || !anchor) {
+        // No big chord (yet): the CSS place, which is where it was before 29C. While the chords
+        // are still on their way the card waits unseen, so it does not show there and then move.
+        card.style.removeProperty('top');
+        return !a.querySelector('[data-testid="completed-job-message"][data-state="loading"]');
       }
+      // Set here, not through React: the room below (maxHeight) is read from it straight after.
+      // React never writes `top` (it is not in the style prop), so it stays. A block not yet
+      // covered still has its own 6px above it: the card goes where it will be once covered.
+      const top = hero.getBoundingClientRect().top - (hero.dataset.covered ? 0 : COVER_PULL_PX);
+      card.style.top = `${Math.round(top - anchor.getBoundingClientRect().top)}px`;
+      return true;
     };
     const fit = () => {
       const card = cardRef.current;
-      place();
       if (!card || !area) return;
-      // On a computer the bars start below the card: it leaves room for the current bar line (the
-      // stage says how much: the line at its least, the gap above it and the stage's slack).
+      const shown = desktop ? place(card, area) : true;
+      const full = Math.floor(area.getBoundingClientRect().bottom - card.getBoundingClientRect().top);
+      // On a computer the bars start below the card when there is room for them: the card keeps
+      // the current bar line clear (the stage says how much: the line at its least and the gap
+      // above it), but only if all of the card still fits above it. If not (large text, a short
+      // window) it takes the whole room, as before 29C, and lies over the line: a choice is
+      // never hidden to keep a line of bars in view.
       const line = desktop ? Number(area.querySelector<HTMLElement>('[data-testid="phone-bar-lines"]')?.dataset.lineMin) || 0 : 0;
-      const room = Math.floor(area.getBoundingClientRect().bottom - card.getBoundingClientRect().top - line);
-      if (room > 0) setMaxHeight(room);
+      const b = bodyRef.current;
+      const natural = Math.ceil(card.getBoundingClientRect().height + (b ? b.scrollHeight - b.clientHeight : 0));
+      const keep = line > 0 && natural + line <= full;
+      if (full > 0) setMaxHeight(keep ? full - line : full);
+      if (desktop) {
+        // The block: the card's height, or (lying over the line) what is left above the line.
+        const h = Math.max(0, Math.min(natural, full - line));
+        if (h !== coverPx) {
+          coverPx = h;
+          cover.current?.(h);
+        }
+        if (shown) setPlaced(true);
+      }
       skipCovered();
       readMore();
     };
@@ -153,18 +175,16 @@ export function StartCard({ part, pending, stems, canCount, progress, missing, m
     // and the big-chord block moves up a little once it is covered (its style).
     const mo = area && typeof MutationObserver === 'function' ? new MutationObserver(desktop ? fit : skipCovered) : null;
     if (area) mo?.observe(area, desktop ? { childList: true, subtree: true, attributeFilter: ['data-line-min', 'style'] } : { childList: true, subtree: true });
-    // The block moves without the card resizing (the transport appears, the window changes).
-    if (desktop) globalThis.addEventListener?.('resize', fit);
     const off = () => {
       mo?.disconnect();
-      if (desktop) globalThis.removeEventListener?.('resize', fit);
       giveBack();
       if (desktop) {
         cardRef.current?.style.removeProperty('top');
-        cover.current?.(0);
+        setPlaced(false);
       }
     };
     if (!area || typeof ResizeObserver !== 'function') return off;
+    // The area resizes with the window, and when the transport arrives above it.
     const ro = new ResizeObserver(fit);
     ro.observe(area);
     if (cardRef.current) ro.observe(cardRef.current); // bigger text moves the card without resizing the area
@@ -244,6 +264,7 @@ export function StartCard({ part, pending, stems, canCount, progress, missing, m
         data-testid="start-card"
         data-mode={mode}
         data-more={more ? '' : undefined}
+        data-placed={desktop && placed ? '' : undefined}
       >
         {/* Drawn only: the notice bar under the card already tells assistive tech. */}
         {progress ? (

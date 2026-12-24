@@ -2174,12 +2174,16 @@ const PhoneChords: FC<PhoneChordsProps> = ({ runs, model, positionSec, activeIdx
         </p>
       ) : null}
       {/* The big-chord block. While the start card lies over it on a computer it is exactly the
-          card's height and hidden (a hidden block takes no tap and no Tab stop), so no line of it
-          shows past the card's edge and the bars start below the card (29C). */}
+          card's height and not drawn, so no line of it shows past the card's edge and the bars
+          start below the card (29C). Transparent, not `visibility: hidden`: it is still laid out
+          and "visible" to a script that waits for the Now name (journeys j1, j8). `inert` and
+          aria-hidden keep it out of the Tab order and the accessibility tree (the sr-only line
+          above still says Now and Next), and it takes no click: the card is over it anyway. */}
       <div
         data-testid="phone-hero"
         data-covered={cover > 0 ? 'true' : undefined}
-        style={cover > 0 ? { ...heroStyle, flex: 'none', height: cover, marginTop: -COVER_PULL_PX, overflow: 'hidden', visibility: 'hidden' } : heroStyle}
+        style={cover > 0 ? { ...heroStyle, flex: 'none', height: cover, marginTop: -COVER_PULL_PX, opacity: 0, pointerEvents: 'none' } : heroStyle}
+        {...(cover > 0 ? { inert: true, 'aria-hidden': true } : {})}
       >
       <div style={{ display: 'flex', flexWrap: fit.nextBelow ? 'wrap' : 'nowrap', alignItems: 'flex-end', justifyContent: 'space-between', columnGap: NOW_NEXT_GAP_PX, rowGap: NEXT_BELOW_GAP_PX }}>
         <span data-testid="playhead-now" data-run-index={activeIdx} style={{ display: 'flex', flexDirection: 'column', minWidth: 0, position: 'relative' }}>
@@ -2302,7 +2306,7 @@ function coverChromePx(cover: number, textScale: number): number {
  * The card sits 6px closer under the position row than Now does (4px, not the stage's 10): where
  * it hung before (29C), and 6px more for the bars on a short laptop screen.
  */
-const COVER_PULL_PX = 6;
+export const COVER_PULL_PX = 6;
 /** When Next sits below Now: room for the big name's glyphs, which overhang its 1.05 line box. */
 const NEXT_BELOW_GAP_PX = 12;
 const LINE_GAP_PX = 6;

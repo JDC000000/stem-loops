@@ -733,11 +733,41 @@
   .signUpAction { margin-left: auto; padding: 0 16px; font-size: 14px; }
   .signUpClose { position: static; flex: 0 0 auto; margin-left: 4px; }
   .main > fieldset,
-  .main > [data-testid='transport'] { padding-left: 40px; padding-right: 40px; }
+  .main > [data-testid='transport'],
+  .main > [data-testid='transport-hold'] { padding-left: 40px; padding-right: 40px; }
   /* UI audit 12-23 (29C): Play leads. The transport is the first row of the chords column,
      under the title bar, with a hairline under it (PlayerScreen renders it first there, so
      the Tab order is the order on screen; `order` only covers the first paint). */
-  .main > [data-testid='transport'] { order: -2; border-bottom: 1px solid var(--border-default); padding-top: 12px; padding-bottom: 12px; }
+  .main > [data-testid='transport'],
+  .main > [data-testid='transport-hold'] { order: -2; border-bottom: 1px solid var(--border-default); padding-top: 12px; padding-bottom: 12px; }
+  /* 29C: while the song loads under the start card, the transport's room is held (TransportHold),
+     so the card over the big chord does not move when the song is ready. The loading notice is
+     drawn in that room, where Play will be, not above the chords; it stays the same live region.
+     A missing part's notice is said on the card too (start-missing), so while the card is up it
+     is read, not drawn: drawn, it would push the big chord, and the card, down as the song
+     became ready. */
+  .main:has(> [data-testid='transport-hold']) { position: relative; }
+  .main > [data-testid='transport-hold'] ~ .stage { position: static; }
+  /* Centred on the row where Play will be (12px above it, 84px tall). */
+  .main > [data-testid='transport-hold'] ~ .stage > [data-testid='player-notice'] {
+    position: absolute;
+    top: 54px;
+    left: 40px;
+    right: 40px;
+    z-index: 1;
+    transform: translateY(-50%);
+  }
+  .root:has([data-testid='start-card']) .main > [data-testid='transport'] ~ .stage > [data-testid='player-notice']:has([data-testid='player-degraded']) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    border: 0;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+  }
 }
 
 /* Laptop windows (a 1366x768 laptop leaves about 620 to 660px): the same two columns with

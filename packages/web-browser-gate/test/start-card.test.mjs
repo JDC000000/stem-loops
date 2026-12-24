@@ -5,8 +5,8 @@
 // WHAT IT CHECKS, in each state (asking, a remembered part, a missing part, a waiting start):
 //   * the card is on screen, under the header, and nothing in it is cut or needs scrolling;
 //   * it covers no part pill, no transport control, nothing outside the chord stage;
-//   * it does not move when the song becomes ready and the transport appears (on a phone; on a
-//     computer it follows the big chord down, and keeps its sides);
+//   * it does not move when the song becomes ready and the transport appears (on a computer the
+//     transport's room is held while the song loads, 29C), nor when a part turns out missing;
 //   * on a computer (29C) it lies over exactly the big chord: its top is the big chord's top, the
 //     chord grid starts below its bottom edge, and no line of the big chord shows past that edge;
 //   * neither the page nor the player scrolls; every target is >= 44x44;
@@ -153,6 +153,10 @@ const measure = () => {
       if (!st) return out;
       for (const e of st.querySelectorAll('*')) {
         if (e.closest('[data-testid="phone-bar-lines"]') || e.children.length > 0 || !seen(e) || getComputedStyle(e).clip !== 'auto') continue;
+        // Not drawn: a transparent block (the covered big chord) shows nothing past the card.
+        let a = e;
+        while (a && a !== st && getComputedStyle(a).opacity !== '0') a = a.parentElement;
+        if (a && a !== st) continue;
         const r = e.getBoundingClientRect();
         if (r.left >= c.right || c.left >= r.right) continue;
         if (r.top < c.bottom - 0.5 && r.bottom > c.bottom + 0.5) out.push(name(e) || e.getAttribute('style')?.slice(0, 40));
@@ -213,15 +217,15 @@ for (const vp of SIZES) {
       assert.ok(bar > 10, 'the load is not shown on the card that covers its notice');
       await show({ kind: 'ready' }, ready());
       const b = await check(page, `${tag}-ready`, { transport: true });
-      // On a computer the card follows the big chord, which the transport row moves down (29C):
-      // there it keeps its sides, and check() holds its top to the big chord's.
-      if (vp[0] >= 1024) assert.deepEqual([b.box[0], b.box[2]], [a.box[0], a.box[2]], 'the card moved sideways when the transport appeared');
-      else assert.deepEqual(b.box, a.box, 'the card moved when the transport appeared');
+      assert.deepEqual(b.box, a.box, 'the card moved when the transport appeared');
       const rows = await page.$$eval('[data-testid^="start-part-"]', (els) => Object.values(els.reduce((n, e) => { const t = e.offsetTop; n[t] = (n[t] ?? 0) + 1; return n; }, {})));
       assert.deepEqual(rows, vp[0] < 560 ? [3, 2] : [5], 'the five parts: one row, or three then two');
       // Two parts missing: the longest card there is.
       await show({ kind: 'ready' }, ready(['keys', 'vocals']));
-      await check(page, `${tag}-missing`, { transport: true });
+      const c = await check(page, `${tag}-missing`, { transport: true });
+      // The card says which parts are missing, and stays where it was (on a computer the notice is
+      // read, not drawn, while the card is up, so it pushes nothing down; 29C).
+      assert.deepEqual([c.box[0], c.box[1], c.box[2]], [a.box[0], a.box[1], a.box[2]], 'the card moved when a part turned out missing');
       assert.deepEqual(errors, []);
     } finally {
       await ctx.close();

@@ -78,7 +78,7 @@ import { PART_CHOICES, applyPartNames, canRenameParts, collectPartNames, partNam
 import { openPartNames, parseAccountNames, type PartNameStore } from '@/lib/play/part-name-sync';
 import { Sheet } from './Sheet';
 import { useBackToClose } from '@/lib/ui/back-to-close';
-import { Transport } from './Transport';
+import { Transport, TransportHold } from './Transport';
 import styles from './Player.module.css';
 import { SetListMenuItem, SetListPicker } from '@/components/setlists/AddToSetList';
 import { PLAYBACK_RATES } from '@/lib/play/engine';
@@ -1489,7 +1489,18 @@ export function PlayerScreen(props: ScreenProps) {
 
       <div className={styles.body} {...(mixOpen && !desktop ? INERT : {})} data-testid="player-body">
         <div className={styles.main}>
-          {playable && desktop ? transport : null}
+          {/* While the song loads under the start card on a computer, its room is held (29C):
+              the card lies over the big chord, and must not move when the transport arrives.
+              A remembered part puts "Play mutes …" over the seek line once the song is ready,
+              so the held line has a word in it then (with large text a line of words is taller
+              than the empty line). */}
+          {desktop ? (
+            playable ? (
+              transport
+            ) : startShown ? (
+              <TransportHold loopText={readout || (part ? '\u00a0' : '')} speedLabel={trainer.label ?? speedLabel(snapshot.playbackRate)} buttonsFirst />
+            ) : null
+          ) : null}
           <div className={styles.stage}>
             {notice ? (
               <div className={notice.tone === 'error' ? styles.error : styles.notice} data-testid="player-notice">

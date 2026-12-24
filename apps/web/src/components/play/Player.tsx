@@ -904,6 +904,7 @@ export default function Player({
       onSolo={onSolo}
       onLoop={onLoop}
       onRetry={onRetry}
+      retryCount={attempt}
       {...(speedAvailable ? { onSpeed, onTrainerSpeed } : {})}
       title={title}
       bpm={bpm}
@@ -968,6 +969,8 @@ export interface PlayerViewProps {
   readonly onTrainerSpeed?: (rate: number) => void;
   /** Offered only on a `load-error` the loader marked retryable. */
   readonly onRetry?: () => void;
+  /** QA R10 (12-24): bumped by each "Try again", so chords that failed to load are fetched again too. */
+  readonly retryCount?: number;
   /** The song's name for the header's h1 (P1.1). */
   readonly title?: string | null;
   /** jobs.bpm and jobs.musical_key (GET /api/jobs/[id]); hidden when null. */

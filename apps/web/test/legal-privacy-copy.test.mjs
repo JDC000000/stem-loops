@@ -143,7 +143,10 @@ test('privacy: a fragment of each known 24-hour survivor is still present', asyn
   // 1. the shell, when a FK refuses the delete — credit_consumption ON DELETE RESTRICT
   //    (migration 013:246) or chord_edits (migration 025:39, no ON DELETE clause).
   assertSays(assert, page, 'charged a credit', 'privacy');
-  assertSays(assert, page, 'the stems and loop length you chose', 'privacy');
+  // Since #1133 nobody chooses stems or a loop length (the home form asks for all six and the
+  // API's default 4 bars; /loops offers no choice), but both columns are still kept on the shell
+  // (requested_stems, loop_length_bars: _anonymise_job blanks neither).
+  assertSays(assert, page, 'a link, which stems were asked for and the loop length, the progress trace', 'privacy');
   // _anonymise_job does NOT blank klangio_job_id (migration 030) — a pointer into a third
   // party that holds the audio. The copy named only the Replicate reference before.
   assertSays(assert, page, 'including the one held by Klangio', 'privacy');
@@ -210,7 +213,7 @@ test('privacy (D11): no "job" and no song/job IDs in the rendered text or metada
     // The disclosures the IDs carried, as they now read (meaning kept).
     for (const s of [
       'Your recent songs. Your browser keeps a list of reference numbers for your recent songs (local storage plus a small signed cookie; each one is dropped once its song is deleted, and the cookie expires 24 hours after the last song you started) so the Song library page works.',
-      'Song details. The link or file name, the song\u2019s title (the video\u2019s title on YouTube, or the file name without its extension), the stems and loop length you chose, and how far its processing has got.',
+      'Song details. The link or file name, the song\u2019s title (the video\u2019s title on YouTube, or the file name without its extension), which stems were asked for and the loop length (a new song asks for all six stems, with 4-bar loops), and how far its processing has got.',
       'A shell of a song that charged a credit, kept so purchases and credits stay accounted for. It holds its reference number, status, timestamps and expiry, which account it belonged to,',
       'On the Free plan we delete your audio, stems, loops and processing records after 7 days (24 hours for a song started before 24 December 2026);',
       'that a song was started,',
@@ -260,4 +263,20 @@ test('privacy (29B walk row 15): chord corrections say the player cannot save on
   const page = await renderPage(PRIVACY);
   assertSays(assert, page, 'they stay until you delete your account. The player has no way to save one yet; if that changes, this notice will be updated first.', 'privacy');
   assert.doesNotMatch(page.textSpaced, /Nothing in the player sends them today/);
+});
+
+// #1133: the home form no longer offers stems (every new song asks for all six) and no page
+// offers a loop length (the API's default 4 bars; /loops offers no choice), so "you chose" is no
+// longer true. What is kept is unchanged: requested_stems and loop_length_bars, on the song and
+// on a shell (worker/cleanup.py _anonymise_job blanks neither).
+test('privacy (#1133): stems and loop length are no longer described as chosen', async () => {
+  for (const env of [{}, { CHORDS_CLAIMS: 'off' }]) {
+    const page = await renderPage(PRIVACY, { env });
+    for (const t of [page.textSpaced, page.textTight]) {
+      assert.doesNotMatch(t, /stems and loop length you chose/i, `${JSON.stringify(env)}: the old "you chose" phrase is back`);
+      assert.doesNotMatch(t, /stems?[^.]{0,40}\byou (chose|picked|selected)\b/i, `${JSON.stringify(env)}: stems are described as chosen`);
+    }
+    assertSays(assert, page, 'which stems were asked for and the loop length (a new song asks for all six stems, with 4-bar loops)', `privacy #1133 ${JSON.stringify(env)}`);
+    assertSays(assert, page, 'a link, which stems were asked for and the loop length, the progress trace', `privacy #1133 ${JSON.stringify(env)}`);
+  }
 });

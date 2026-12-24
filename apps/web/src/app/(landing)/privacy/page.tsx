@@ -59,7 +59,7 @@ export default function PrivacyPage() {
                 {chords ? '; some of those stems are then sent on to have the chords estimated.' : '.'}
               </li>
               <li>
-                <strong>Song details.</strong> The link or file name, the song’s title (the video’s title on YouTube, or the file name without its extension), the stems and loop length you chose, and how far its processing has got.
+                <strong>Song details.</strong> The link or file name, the song’s title (the video’s title on YouTube, or the file name without its extension), which stems were asked for and the loop length (a new song asks for all six stems, with 4-bar loops), and how far its processing has got.
               </li>
               <li>
                 <strong>Your account.</strong> We store your email address. If you set a password, it is stored by Supabase as a
@@ -126,7 +126,7 @@ export default function PrivacyPage() {
               <li>
                 <strong>A shell of a song that charged a credit,</strong> kept so purchases and credits stay accounted for. It
                 holds its reference number, status, timestamps and expiry, which account it belonged to, whether it was an upload or
-                a link, the stems and loop length you chose, the progress trace, how many attempts it took and any error it
+                a link, which stems were asked for and the loop length, the progress trace, how many attempts it took and any error it
                 ended with, and the reference numbers for the separation and chord-recognition runs — including the one held
                 by Klangio. Your file names, song titles, links and audio are gone from it.
               </li>

@@ -6,6 +6,7 @@
 import type { SetListItem } from '@/lib/set-lists';
 import { SHARE_MEMBER_LIMIT } from '@/lib/set-share-join';
 import { partLabel, type Part } from '@/lib/play/presets';
+import { songName } from '@/lib/song-title';
 
 // ── S1 / S2: the shared pages ─────────────────────────────────────────────────
 // True for everyone who opens the link, the owner included (who is looking only changes the bottom of the page).
@@ -94,8 +95,9 @@ export const firstGettingReady = (songs: readonly SetSong[]): SetSong | null =>
   songs.find((s) => songStatus(s).kind === 'getting-ready') ?? null;
 
 export const gettingReadyLine = (song: SetSong): string => {
+  const name = songName(song.title).song;
   const m = song.eta_min;
-  return typeof m === 'number' && m > 0 ? `${song.title} is getting ready. About ${Math.ceil(m)} min.` : `${song.title} is getting ready.`;
+  return typeof m === 'number' && m > 0 ? `${name} is getting ready. About ${Math.ceil(m)} min.` : `${name} is getting ready.`;
 };
 
 export const PLAY_SET = 'Play the set';
@@ -134,7 +136,7 @@ export const CHART_GONE = 'This song isn’t in your set any more.';
 export const newSongsTitle = (n: number): string => `${songCount(n)} ${n === 1 ? 'was' : 'were'} added to the shared set`;
 /** The titles the route sends (3 at most), then how many more there are. */
 export const newSongsList = (titles: readonly string[], count: number): string =>
-  titles.join(', ') + (count > titles.length ? ` and ${count - titles.length} more` : '');
+  titles.map((t) => songName(t).song).join(', ') + (count > titles.length ? ` and ${count - titles.length} more` : '');
 export const addSongs = (n: number): string => `Add ${songCount(n)}`;
 export const ADDING = 'Adding…';
 export const NOT_NOW = 'Not now';

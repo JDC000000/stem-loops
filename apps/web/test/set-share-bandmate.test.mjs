@@ -135,6 +135,7 @@ test('S5 status: ready plays, getting ready says minutes, a copied chart says ch
   ]);
   assert.deepEqual(ui.songStatus({ ...FIXTURE.items[0], eta_min: undefined }), { kind: 'getting-ready', chip: 'Getting ready' });
   assert.equal(ui.gettingReadyLine(FIXTURE.items[0]), 'Lucky Ticket is getting ready. About 2 min.');
+  assert.equal(ui.gettingReadyLine({ ...FIXTURE.items[0], title: 'Radiohead - Creep (Official Video)', eta_min: undefined }), 'Creep is getting ready.', 'the song’s own name');
   assert.equal(ui.firstGettingReady(FIXTURE.items).item_id, ITEM(1));
   // Green means play: the first song that can play, and none before one can.
   assert.deepEqual(ui.primaryAction(FIXTURE.items), { song: FIXTURE.items[2], label: 'Play the set' });
@@ -997,6 +998,7 @@ test('catch-up words: one song, two songs, and more than the three titles shown'
   assert.deepEqual([ui.newSongsTitle(1), ui.addSongs(1), ui.addedSongs(1)], ['1 song was added to the shared set', 'Add 1 song', 'Added 1 song to the end of your set.']);
   assert.deepEqual([ui.newSongsTitle(2), ui.addSongs(2)], ['2 songs were added to the shared set', 'Add 2 songs']);
   assert.equal(ui.newSongsList(['A', 'B'], 2), 'A, B');
+  assert.equal(ui.newSongsList(['Radiohead - Creep', 'Lola'], 2), 'Creep, Lola', 'the songs’ own names');
   assert.equal(ui.newSongsList(['A', 'B', 'C'], 5), 'A, B, C and 2 more');
   assert.deepEqual([ui.addedUnseen(1), ui.addedUnseen(2)], ['Added 1 song. Reload the page to see it.', 'Added 2 songs. Reload the page to see them.']);
   assert.doesNotMatch(CATCH_UP_COPY.RATE_LIMITED, /you/i, 'the limit is shared: it blames nobody');

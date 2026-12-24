@@ -60,6 +60,7 @@ import { getStoredHistoryEntries } from '@/lib/history';
 import { jobLabel } from '@/lib/job-label';
 import { loadRetryInfo } from '@/lib/job-retry-info';
 import { spellKey } from '@/lib/play/notation';
+import { songName } from '@/lib/song-title';
 import {
   LOOPS_CLOSED_SHORT,
   expiredOnLabel,
@@ -324,11 +325,15 @@ const UNNAMED_SONG = 'Your song';
 
 /**
  * "Offline — The Royal Sundowners" → { title: 'Offline', artist: 'The Royal Sundowners' }.
- * Only the em-dash form the app writes is split; anything else is all title.
+ * That is the form the app itself writes. A video title, "Artist - Song (Official Video)", follows the
+ * rule every other list uses (lib/song-title.ts); anything else is all title.
  */
 export function splitSongName(label: string): { title: string; artist: string | null } {
   const i = label.indexOf(' — ');
-  if (i <= 0) return { title: label, artist: null };
+  if (i <= 0) {
+    const { song, artist } = songName(label);
+    return { title: song, artist };
+  }
   const artist = label.slice(i + 3).trim();
   return { title: label.slice(0, i).trim(), artist: artist || null };
 }

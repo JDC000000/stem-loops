@@ -14,6 +14,7 @@ import { kit } from '@/components/ui/PageKit';
 import { demoForJobId } from '@/lib/demo-catalog';
 import { filterSongs, listedSongs, type LibraryEntryRow, type LibraryRow, type ListedSong } from '@/lib/library';
 import { MAX_SET_LIST_SONGS, itemStateLabel, type SetListItem } from '@/lib/set-lists';
+import { songName } from '@/lib/song-title';
 import styles from './SetLists.module.css';
 
 /** What the set's own row needs once the song is in it (what GET /api/set-lists/:id will say). */
@@ -224,12 +225,13 @@ function AddSongsBody({ onClose, inSet, adding, errors, full, onAdd }: Omit<AddS
             {shown.map((r) => {
               const id = r.song.job_id;
               const mark = marks[id] ?? (adding.includes(id) ? 'adding' : undefined);
-              const detail = [itemStateLabel(r.song.state), r.listed.meta].filter(Boolean).join(' · ');
+              const name = songName(r.listed.label);
+              const detail = [name.artist, itemStateLabel(r.song.state), r.listed.meta].filter(Boolean).join(' · ');
               return (
                 <li key={id} className={`${styles.row} ${styles.wrapRow}`} data-testid="set-add-song" data-job={id}>
                   <span className={styles.rowLink}>
                     <span className={styles.rowText}>
-                      <span className={styles.rowTitle}>{r.listed.label}</span>
+                      <span className={styles.rowTitle}>{name.song}</span>
                       {detail ? <span className={styles.rowMeta}>{detail}</span> : null}
                     </span>
                   </span>

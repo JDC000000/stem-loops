@@ -120,6 +120,15 @@ const visibility = async (dom, state) => {
 };
 
 // ── + Add songs ───────────────────────────────────────────────────────────────
+test('add: a video title shows the song first and the artist under it, as in every other list', async () => {
+  await withSet({ songs: [song(3, 'Radiohead - Creep (Official Video)')] }, async (dom) => {
+    await openSheet(dom);
+    const [row] = picks(dom);
+    assert.equal(row.querySelector('.rowTitle').textContent, 'Creep');
+    assert.equal(row.querySelector('.rowMeta').textContent, 'Radiohead · 100 BPM · A minor');
+  });
+});
+
 test('add: the last row opens the library; Add puts songs at the end, the sheet stays, focus stays, and the list is what the server has', async () => {
   await withSet({}, async (dom, f) => {
     const row = id(dom, 'set-add');

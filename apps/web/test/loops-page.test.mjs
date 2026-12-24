@@ -75,6 +75,7 @@ async function loadLoopsModule() {
     // so an import creeping back is still resolved to the REAL switch.
     .replace(/from ['"]@\/lib\/chords-claim['"]/g, `from '${real('src/lib/chords-claim.ts')}'`)
     .replace(/from ['"]@\/lib\/job-label['"]/g, `from '${real('src/lib/job-label.ts')}'`)
+    .replace(/from ['"]@\/lib\/song-title['"]/g, `from '${real('src/lib/song-title.ts')}'`)
     .replace(/from ['"]@\/lib\/loops\/availability['"]/g, `from '${real('src/lib/loops/availability.ts')}'`);
   // Guard: an import this loader does not know about would fail to resolve and
   // the suite would die before saying why. Name it instead.
@@ -1493,4 +1494,11 @@ test('round 4 (M5): a ctrl, meta, shift or middle click on a row is left to the 
     assert.deepEqual(calls.setUrl, [], 'no pick');
     assert.equal(dom.find('main').getAttribute('data-mode'), 'list');
   });
+});
+
+test('a video title shows the song first, by the rule every other list uses; the app’s own dash still reads song first', async () => {
+  const { splitSongName } = await loadLoopsModule();
+  assert.deepEqual(splitSongName('Radiohead - Creep (Official Video)'), { title: 'Creep', artist: 'Radiohead' });
+  assert.deepEqual(splitSongName('Offline \u2014 The Royal Sundowners'), { title: 'Offline', artist: 'The Royal Sundowners' });
+  assert.deepEqual(splitSongName('my-take.wav'), { title: 'my-take.wav', artist: null });
 });

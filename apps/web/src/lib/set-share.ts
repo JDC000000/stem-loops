@@ -21,8 +21,11 @@ export type ShareResponse = { share: { path: string } | null; full?: true };
 export type SharedSong = { item_id: string; title: string; available: boolean };
 /** Does any song of a shared set show chords? If not, its pages promise none. */
 export const anyChords = (songs: readonly SharedSong[]): boolean => songs.some((s) => s.available);
-/** `full`: no one new can join (SHARE_MEMBER_LIMIT). Only yes or no: never how many, never who. */
-export type SharedSet = { name: string; songs: SharedSong[]; full: boolean };
+/**
+ * `full`: no one new can join (SHARE_MEMBER_LIMIT). Only yes or no: never how many, never who.
+ * `demo`: every song is a demo set's (link and name), so none uses a monthly song. Absent otherwise.
+ */
+export type SharedSet = { name: string; songs: SharedSong[]; full: boolean; demo?: true };
 /**
  * What the person looking may know about THEMSELVES in a shared set. `mine`: their own set (own)
  * or the copy they made earlier. `missing`: the items of the shared set that copy does not

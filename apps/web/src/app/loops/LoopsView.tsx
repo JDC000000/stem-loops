@@ -854,7 +854,7 @@ export default function LoopsView({
               this pane is hidden while the list shows). */}
           {nextSong ? (
             <>
-              <p className="lp-pick-line">Pick a song on the left, or start with your newest one.</p>
+              <p className="lp-pick-line">Pick a song on the left, or start here:</p>
               <a
                 href={`/loops?job=${nextSong.id}`}
                 className="jp-primary lp-primary lp-next"

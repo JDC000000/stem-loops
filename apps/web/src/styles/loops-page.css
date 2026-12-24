@@ -486,7 +486,7 @@
   cursor: not-allowed;
 }
 /* 29C: a part not made has no box to tick (an empty box read as "pressable, not chosen"). */
-.lp-chip:disabled .lp-chip-mark { visibility: hidden; }
+.lp-chip:disabled .lp-chip-mark { display: none; }
 
 .lp-action { display: flex; flex-direction: column; gap: 8px; }
 .lp-primary {

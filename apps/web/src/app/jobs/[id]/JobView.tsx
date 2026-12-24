@@ -24,7 +24,7 @@ import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import type { Job } from '@stem-loops/types';
 import { JobProgress } from '@/components/JobProgress';
-import { WaitDemo, type WaitState } from '@/components/play/WaitDemo';
+import { UNNAMED, WaitDemo, type WaitState } from '@/components/play/WaitDemo';
 import { progressPct } from '@/lib/job-progress';
 import Player from '@/components/play/Player';
 import { isDemoRow } from '@/lib/retention';
@@ -725,10 +725,19 @@ export default function JobView({
       )}
       {/* Always here, so an open demo survives whatever the job does meanwhile. */}
       {signedIn && !demo ? (
-        <WaitDemo offer={making} state={waitState} songName={job ? songName(jobLabel(job)).song : 'Your song'} onOpenChange={setDemoOpen} />
+        <WaitDemo offer={making} state={waitState} songName={job ? songName(jobLabel(job)).song : UNNAMED} onOpenChange={setDemoOpen} />
       ) : null}
-      {/* Last: leaving is not the first thing to offer. The failed box has its own way on. */}
-      {job?.status === 'failed' ? null : back}
+      {/* Last: leaving is not the first thing to offer. The failed box has its own way on; under it, a
+          quiet way back, unless the box itself already sends them to their songs. */}
+      {job?.status !== 'failed' ? (
+        back
+      ) : signedIn && !songsIsTheOnlyWay(retryInfo?.options) ? (
+        <div style={{ width: '100%', maxWidth: 560 }}>
+          <Link href="/history" className="jp-back" data-testid="job-back-to-songs" style={{ ...secondaryAction, marginTop: -12, fontSize: 'var(--text-md)' }}>
+            {BACK_TO_SONGS}
+          </Link>
+        </div>
+      ) : null}
     </main>
   );
 }
@@ -869,6 +878,12 @@ export function RetryActions({
 }
 
 const secondaryAction: React.CSSProperties = { marginTop: 16, display: 'inline-block', minHeight: 44, lineHeight: '44px' };
+
+const BACK_TO_SONGS = 'Back to your songs';
+/** OtherWays below has nothing to offer but "Go to your songs". */
+function songsIsTheOnlyWay(o: FailedSongOptions | null | undefined): boolean {
+  return !!o && !(o.upload_helps && o.upload !== 'none') && o.links !== 'ok';
+}
 
 /**
  * What this account can do about a failed link besides retrying it: upload the file, try another

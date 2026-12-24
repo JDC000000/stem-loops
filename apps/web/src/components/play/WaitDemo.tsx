@@ -20,6 +20,8 @@ export const WAIT_DEMO_TITLE = 'Play something while you wait';
 export const WAIT_DEMO_BUTTON = 'Play a demo song';
 export const WAIT_DEMO_BACK = 'Back to your song';
 export const SONG_READY = 'Your song is ready';
+/** What a song without a title is called (JobView). */
+export const UNNAMED = 'Your song';
 export const SONG_READY_ACTION = 'Play it';
 export const SONG_FAILED = 'Your song didn’t finish';
 export const SONG_FAILED_ACTION = 'See why';
@@ -33,8 +35,17 @@ export function WaitBar({ state, songName, onGo }: { state: WaitState; songName:
     <div className={styles.bar} data-testid="wait-bar" data-state={state.kind}>
       {/* Heard when the words change, never on every percent. */}
       <span className={styles.words} role="status">
-        {waiting ? 'Getting your song ready' : <strong>{state.kind === 'ready' ? SONG_READY : SONG_FAILED}</strong>}
-        {waiting ? null : <span className={styles.name}>{` · ${songName}`}</span>}
+        {waiting ? (
+          'Getting your song ready'
+        ) : songName === UNNAMED ? (
+          <strong>{state.kind === 'ready' ? SONG_READY : SONG_FAILED}</strong>
+        ) : (
+          // A long name gives way; "is ready" is always whole.
+          <strong className={styles.named}>
+            <span>“{songName}”</span>
+            <span>{state.kind === 'ready' ? ' is ready' : ' didn’t finish'}</span>
+          </strong>
+        )}
       </span>
       {waiting ? (
         <>

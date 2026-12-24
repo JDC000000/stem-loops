@@ -158,15 +158,18 @@ test('copy: no line about shared songs and free songs (Jon has not decided), no 
 });
 
 // ── S3: join ──────────────────────────────────────────────────────────────────
-test('S3 signed out: the lime action opens sign-up; both ways in come back and join', async () => {
+test('S3 signed out: the lime action IS the way to sign-up, with "I have an account" under it; both come back and join', async () => {
   await withDom(async (dom) => {
     const f = stubFetch({});
     try {
       await dom.mount(React.createElement(JoinSet, { token: TOKEN, setName: 'Friday at the Fox', songCount: 12, signedIn: false }));
       assert.equal(q(dom, 'join-cta').textContent, 'Get this set, free');
+      assert.equal(q(dom, 'join-cta').getAttribute('href'), ui.signupWithJoin(TOKEN), 'one tap, no second block');
+      assert.equal(q(dom, 'join-signin-link').textContent, 'I have an account');
+      assert.equal(q(dom, 'join-lead'), null, 'the button makes the offer, no line over it');
+      q(dom, 'join-cta').addEventListener('click', (e) => e.preventDefault());
       await tap(dom, q(dom, 'join-cta'));
-      assert.match(q(dom, 'join-signup').textContent, /^Get this set in your account/, 'the panel opens with its heading, no line in capitals over it');
-      assert.equal(q(dom, 'join-signup-link').getAttribute('href'), ui.signupWithJoin(TOKEN));
+      assert.equal(ui.takeJoinMark(TOKEN), true, 'the tap leaves the mark that joins on the way back');
       assert.equal(q(dom, 'join-signin-link').getAttribute('href'), ui.signinWithJoin(TOKEN));
       assert.deepEqual(f.calls, [], 'nothing is asked of the server while signed out');
     } finally { f.restore(); await dom.unmountAll(); }
@@ -226,7 +229,10 @@ test('S3 refusals: the route’s plain sentence shows; 401 opens sign-up; a doub
       assert.match(q(dom, 'join-error').textContent, /already has 6 bandmates/);
       answer = [401, { error_code: 'AUTH_REQUIRED', message: 'Sign in to save this set to your account.' }];
       await tap(dom, q(dom, 'join-cta'));
-      assert.ok(q(dom, 'join-signup'), 'an expired session goes to sign-up, not an error');
+      assert.equal(q(dom, 'join-cta').getAttribute('href'), ui.signupWithJoin(TOKEN), 'an expired session goes to sign-up, not an error');
+      assert.equal(q(dom, 'join-error'), null);
+      assert.ok(q(dom, 'join-signin-link'));
+      assert.equal(dom.window.document.activeElement, q(dom, 'join-cta'), 'focus is on the way in');
     } finally { f.restore(); await dom.unmountAll(); }
   });
 });
@@ -263,15 +269,17 @@ test('S5 no song can play: no green button; once one can, "Play the set" opens t
   const later = { item_id: ITEM(5), position: 5, source: 'link', title: 'Also ready', state: 'ready', job_id: JOB(5) };
   await withDom(async (dom) => {
     const went = [];
-    const view = (items) => React.createElement(BandmateSet, { list: { ...FIXTURE, items }, part: null, go: (h) => went.push(h), onEdit: () => {} });
+    const view = (items) => React.createElement(BandmateSet, { list: { ...FIXTURE, items }, part: null, go: () => assert.fail('it starts by itself, so it does not just open'), startSet: (id, h) => went.push([id, h]), onEdit: () => {} });
     const host = await dom.mount(view([making, chords, none]));
+    assert.equal(q(dom, 'bandmate-share'), null, 'nothing to play yet, nothing to share');
     assert.equal(q(dom, 'bandmate-primary'), null);
     assert.deepEqual(greens(dom), [], 'green means play, and nothing can play yet');
     await dom.rerender(host, view([making, chords, ready, none, later]));
     assert.equal(q(dom, 'bandmate-primary').textContent, 'Play the set');
     assert.deepEqual(greens(dom), [q(dom, 'bandmate-primary')]);
+    assert.ok(q(dom, 'bandmate-share'));
     await tap(dom, q(dom, 'bandmate-primary'));
-    assert.deepEqual(went, [`/jobs/${JOB(3)}?set=${MINE}`]);
+    assert.deepEqual(went, [[JOB(3), `/jobs/${JOB(3)}?set=${MINE}`]]);
     await dom.unmountAll();
   });
 });
@@ -539,8 +547,6 @@ test('S3 signed out with ?join=1 and a mark: no request; the link taps leave the
       });
       assert.deepEqual(f.calls, []);
       assert.equal(ui.takeJoinMark(TOKEN), false, 'the mark was spent by the visit');
-      await tap(dom, q(dom, 'join-cta'));
-      assert.equal(dom.window.document.activeElement, dom.find('#join-title'), 'focus moves to the sign-up heading');
       q(dom, 'join-signin-link').addEventListener('click', (e) => e.preventDefault());
       await tap(dom, q(dom, 'join-signin-link'));
       assert.equal(ui.takeJoinMark(TOKEN), true);
@@ -847,41 +853,6 @@ test('S5 /sets/<id>?song=<item> opens that song’s chords with no extra Back en
     assert.equal(dom.window.location.search, '');
     await dom.unmountAll();
   }, { url: `http://localhost:3000/sets/${MINE}?song=${ITEM(9)}` });
-});
-
-test('S3 the sign-up panel comes into view whole, and the phone’s Back returns to the songs, not to the page before', async () => {
-  await withDom(async (dom) => {
-    const w = dom.window;
-    w.history.replaceState({ __NA: true, tree: 'kept' }, '');
-    const shown = [];
-    const scrolled = [];
-    const real = w.Element.prototype.scrollIntoView;
-    w.Element.prototype.scrollIntoView = function (o) { shown.push([this.getAttribute('data-testid'), o?.block]); };
-    Object.defineProperty(w, 'scrollY', { configurable: true, value: 120 });
-    w.scrollTo = (x, y) => scrolled.push([x, y]);
-    try {
-      await dom.mount(React.createElement(React.StrictMode, null, React.createElement(JoinSet, { token: TOKEN, setName: 'x', songCount: 14, signedIn: false })));
-      await settled(dom);
-      assert.deepEqual([depthOf(dom), scrolled], [0, []], 'nothing moves before the tap');
-      for (let i = 1; i <= 2; i += 1) {
-        await tap(dom, q(dom, 'join-cta'));
-        await settled(dom);
-        assert.equal(depthOf(dom), 1);
-        assert.deepEqual(shown.at(-1), ['join-signup', 'nearest']);
-        assert.equal(w.document.activeElement.textContent, 'Get this set in your account');
-        await pressBack(dom);
-        assert.ok(q(dom, 'join-cta'), 'the songs and the button again');
-        assert.equal(q(dom, 'join-signup'), null);
-        assert.equal(depthOf(dom), 0);
-        assert.equal(w.document.activeElement, q(dom, 'join-cta'));
-        assert.deepEqual(scrolled.at(-1), [0, 120]);
-      }
-      assert.equal(w.history.state.tree, 'kept');
-    } finally {
-      w.Element.prototype.scrollIntoView = real;
-      await dom.unmountAll();
-    }
-  });
 });
 
 test('a full set that shows no chords promises none when the last seat goes during the tap', async () => {

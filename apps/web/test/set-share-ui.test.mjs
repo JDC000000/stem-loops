@@ -46,6 +46,7 @@ const { SharedChart: SharedChartProps } = await import(chartGraph.url('component
 const SetPage = (await import(graph.url('app/s/[token]/page.tsx'))).default;
 const SongPage = (await import(graph.url('app/s/[token]/[item]/page.tsx'))).default;
 const layout = await import(graph.url('app/s/layout.tsx'));
+const ui = await import(graph.url('components/set-share/set-share-ui.ts'));
 
 const LIST = '3f2b8c1e-5a4d-4e6f-8a9b-0c1d2e3f4a5b';
 const TOKEN = 'aB3_dE6-gH9jK2mN5pQ8rS1tU4vW7xYz';
@@ -354,7 +355,7 @@ test('a turn-off that fails after the sheet was closed opens it again: the link 
     await withDom(async (dom) => {
       const had = globalThis.fetch;
       let fail;
-      const items = [{ item_id: ITEM(1), position: 0, source: 'link', title: 'Creep', state: 'expired', job_id: null, chart: true }];
+      const items = [{ item_id: ITEM(1), position: 0, source: 'link', title: 'Creep', state: 'expired', job_id: null, chart: true }, { item_id: ITEM(2), position: 1, source: 'link', title: 'Offline', state: 'ready', job_id: 'j2' }];
       globalThis.fetch = (url, init = {}) => {
         if (init.method === 'DELETE') return new Promise((_r, reject) => { fail = () => reject(new TypeError('Failed to fetch')); });
         const body = String(url).endsWith('/share') ? { share: { path: `/s/${TOKEN}` } } : { list: { id: LIST, name: 'X', is_demo: false, from_share, items } };
@@ -597,7 +598,7 @@ test('turning the link on, then off, is what the delete confirm goes by; the tur
 test('a set joined from a share link (from_share) shows the bandmate view (29C S5), with no owner controls', async () => {
   const id = LIST;
   await withDom(async (dom) => {
-    const items = [{ item_id: ITEM(1), position: 0, source: 'link', title: 'Creep', state: 'processing', job_id: 'j1' }];
+    const items = [{ item_id: ITEM(1), position: 0, source: 'link', title: 'Creep', state: 'processing', job_id: 'j1' }, { item_id: ITEM(2), position: 1, source: 'link', title: 'Offline', state: 'ready', job_id: 'j2' }];
     const f = stubFetch((u) => (u.endsWith('/share') ? [200, { share: null }] : [200, { list: { id, name: 'Friday gig', is_demo: false, from_share: true, items } }]));
     try {
       await dom.mount(React.createElement(SetListView, { id }));
@@ -676,13 +677,13 @@ test('/s/<token>: songs in order, each opening its chart; a song without chords 
   reset(THREE);
   const html = await render(SetPage, { token: TOKEN });
   assert.match(html, /A shared set<\/p><h1[^>]*>Friday gig<\/h1><p[^>]*>3 songs<\/p>/);
-  // Before any tap: what they get, and that the account is free (30B play test #3).
-  assert.match(html, /data-testid="join-lead"[^>]*>Keep the set in a free account and play along\.</);
+  // The button says what they get and that it is free: no line over it says it again.
+  assert.ok(!html.includes('join-lead'));
   assert.match(html, /data-testid="shared-hint"[^>]*>Tap a song to see its chords\.(<!-- -->)? No account needed\.</);
-  assert.deepEqual([...html.matchAll(/href="([^"]+)"/g)].map((m) => m[1]), [`/s/${TOKEN}/${ITEM(1)}`, `/s/${TOKEN}/${ITEM(3)}`]);
+  assert.deepEqual([...html.matchAll(/href="([^"]+)"/g)].map((m) => m[1]), [`/s/${TOKEN}/${ITEM(1)}`, `/s/${TOKEN}/${ITEM(3)}`, ui.signupWithJoin(TOKEN), ui.signinWithJoin(TOKEN)]);
   assert.ok(html.indexOf('Wonderwall') < html.indexOf('Creep') && html.indexOf('Creep') < html.indexOf('Offline'));
   assert.ok(html.includes('Chords aren’t available for this song right now.'));
-  // Step 2 (29C S3): one lime action; signed out it opens sign-up in place (set-share-bandmate.test.mjs).
+  // Step 2 (29C S3): one lime action; signed out it goes to sign-up (set-share-bandmate.test.mjs).
   assert.match(html, /data-testid="join-cta"[^>]*>Get this set, free</);
   globalThis.__sharedViewer = { user_id: 'someone' };
   const signedIn = await render(SetPage, { token: TOKEN });
@@ -706,12 +707,11 @@ test('a set without one readable chart promises no chords, on either page, in an
         reset(bare(full));
         const html = await render(Page, params);
         assert.doesNotMatch(html, promise);
-        // One song's page, signed out, makes no second offer in words over its button (its panel says what a song uses).
-        if (Page === SongPage && !viewer && !full) {
-          assert.ok(html.includes('data-testid="join-cta"') && !html.includes('join-lead'));
-        } else assert.match(html, full
+        // Signed out, the line over the button makes no second offer: it says only what a song uses.
+        if (!viewer && !full) assert.match(html, /data-testid="join-lead"[^>]*>Each new song made from a link uses 1 of your monthly songs\.</);
+        else assert.match(html, full
           ? /This set is full: 6 people have joined, the most a set allows\. You can still see its song names here\.</
-          : />Get this set in (a free|your) account\. Each new song made from a link uses 1 of your monthly songs\.</);
+          : />Get this set in your account\. Each new song made from a link uses 1 of your monthly songs\.</);
         // Said once: over the list on the set page (not on every row), on the song itself on its page.
         assert.equal((html.match(/There are no chords for these songs right now\./g) ?? []).length, Page === SetPage ? 1 : 0);
         assert.equal((html.match(/Chords aren’t available for this song right now\./g) ?? []).length, Page === SetPage ? 0 : 1);
@@ -729,25 +729,6 @@ test('a set without one readable chart promises no chords, on either page, in an
   // No songs at all: nothing to say about their chords.
   reset({ ...THREE, songs: [] });
   assert.doesNotMatch(await render(SetPage, { token: TOKEN }), /shared-bare|There are no chords for/);
-  // Signed out, the sign-up panel says the same, and with chords it says they come along.
-  reset(THREE);
-  const withChords = await SongPage({ params: Promise.resolve({ token: TOKEN, item: ITEM(1) }) });
-  await withDom(async (dom) => {
-    await dom.mount(withChords);
-    await click(dom, byId(dom, 'join-cta'));
-    assert.match(byId(dom, 'join-signup').textContent, /with any chords we have for them\./);
-    await dom.unmountAll();
-  });
-  reset(bare(false));
-  const el = await SongPage({ params: Promise.resolve({ token: TOKEN, item: ITEM(1) }) });
-  await withDom(async (dom) => {
-    await dom.mount(el);
-    await dom.act(async () => { dom.find('[data-testid="join-cta"]').click(); });
-    const text = dom.find('[data-testid="join-signup"]').textContent;
-    assert.doesNotMatch(text, promise);
-    assert.match(text, /There are no chords for them right now\./);
-    await dom.unmountAll();
-  });
 });
 
 test('/s/<token>/<item>: previous and next song by name; unavailable song; ends of the set', async () => {
@@ -763,7 +744,7 @@ test('/s/<token>/<item>: previous and next song by name; unavailable song; ends 
   const at = (k) => mid.indexOf(k);
   assert.ok(at('</h1>') < at('Chords aren’t available') && at('Chords aren’t available') < at('Previous song') && at('Previous song') < at('join-bar'), 'title, chords, other songs, join bar');
   assert.match(mid, /<div class="bar" data-testid="join-bar">/);
-  assert.ok(!mid.includes('/signup'), 'the old footer is gone');
+  assert.equal((mid.match(/\/signup/g) ?? []).length, 1, 'one way to sign up: the button');
   const first = await render(SongPage, { token: TOKEN, item: ITEM(1) });
   assert.ok(!first.includes('Previous song') && first.includes('Next song'));
   const last = await render(SongPage, { token: TOKEN, item: ITEM(3) });
@@ -823,7 +804,7 @@ test('/s/<token>/<item>: the join action knows who is looking: signed in posts t
           assert.ok(f.calls.includes(`POST /api/s/${TOKEN}/join`), 'signed in: the tap joins');
         } else {
           assert.ok(!f.calls.some((c) => c.startsWith('POST')), 'signed out: nothing is posted');
-          assert.match(dom.find('[data-testid="join-signup"]').textContent, /^Get this set in your account/);
+          assert.equal(dom.find('[data-testid="join-cta"]').getAttribute('href'), ui.signupWithJoin(TOKEN));
         }
       } finally {
         f.restore();
@@ -837,7 +818,7 @@ test('both shared pages say what is true for the person looking: owner, earlier 
   const COPY = '9e8d7c6b-5a4d-4e6f-8a9b-0c1d2e3f4a5b';
   const FULL = { ...THREE, full: true };
   const me = { user_id: 'someone' };
-  const all = ['join-cta', 'join-lead', 'open-own-set', 'open-copy', 'set-full', 'full-signin', 'full-play-own', 'full-own-set'];
+  const all = ['join-cta', 'join-lead', 'join-signin-link', 'open-own-set', 'open-copy', 'set-full', 'full-signin', 'full-play-own', 'full-own-set'];
   const cases = [
     ['owner', me, THREE, { mine: { id: LIST, own: true }, seat: false }, ['open-own-set'], 'Open your set', `/sets/${LIST}`],
     ['owner, full', me, FULL, { mine: { id: LIST, own: true }, seat: false }, ['open-own-set'], 'Open your set', `/sets/${LIST}`],
@@ -846,7 +827,7 @@ test('both shared pages say what is true for the person looking: owner, earlier 
     ['joined, copy deleted, full', me, FULL, { mine: null, seat: true }, ['join-cta', 'join-lead'], 'Add to my set lists', null],
     ['neither', me, THREE, null, ['join-cta', 'join-lead'], 'Keep the set in your account and play along.', null],
     ['neither, full', me, FULL, null, ['set-full', 'full-own-set'], 'the most a set allows. You can still open its songs here.', '/sets'],
-    ['signed out', null, THREE, null, ['join-cta', 'join-lead'], 'Keep the set in a free account and play along.', null],
+    ['signed out', null, THREE, null, ['join-cta', 'join-signin-link'], 'Get this set, free', ui.signupWithJoin(TOKEN)],
     ['signed out, full', null, FULL, null, ['full-play-own', 'full-signin', 'set-full'], 'the most a set allows. You can still open its songs here.', `/login?return_to=${encodeURIComponent(`/s/${TOKEN}?join=1`)}`],
   ];
   for (const [who, viewer, set, mine, shown, text, href] of cases) {
@@ -855,18 +836,16 @@ test('both shared pages say what is true for the person looking: owner, earlier 
       globalThis.__sharedViewer = viewer;
       globalThis.__sharedMine = mine;
       const html = await render(Page, params).finally(() => { globalThis.__sharedViewer = null; });
-      // One song's page, signed out: the button alone makes the offer, with no line that makes it again.
-      const once = who === 'signed out' && Page === SongPage;
-      const want = once ? ['join-cta'] : shown;
-      assert.deepEqual(all.filter((id) => html.includes(`data-testid="${id}"`)).sort(), [...want].sort(), who);
-      if (once) assert.equal((html.match(/free/g) ?? []).length, 1, 'the offer is made once');
-      assert.ok(html.includes(once ? 'Get this set, free' : text), `${who}: ${text}`);
+      assert.deepEqual(all.filter((id) => html.includes(`data-testid="${id}"`)).sort(), [...shown].sort(), who);
+      // Signed out, on both pages: the button alone makes the offer, with no line that makes it again.
+      if (who === 'signed out') assert.equal((html.match(/free/g) ?? []).length, 1, 'the offer is made once');
+      assert.ok(html.includes(text), `${who}: ${text}`);
       if (href) assert.ok(html.includes(`href="${href}"`), `${who}: ${href}`);
       assert.ok(!html.includes('—'), who);
       assert.doesNotMatch(html, /\d+ (free )?songs? a month/, `${who}: never how many songs the free plan gives`);
       const lime = [...html.matchAll(/class="primary"[^>]*data-testid="([^"]+)"/g)].map((m) => m[1]);
       assert.deepEqual(lime, shown.filter((id) => ['join-cta', 'open-copy', 'full-play-own'].includes(id)), `${who}: at most one lime action`);
-      if (shown.includes('full-play-own')) assert.match(html, /<a class="primary" href="\/signup\?return_to=%2F%23tool"[^>]*>Play your own songs, free<\/a>/);
+      if (shown.includes('full-play-own')) assert.match(html, /<a class="primary" href="\/signup\?return_to=%2F%23tool"[^>]*>Start free<\/a>/);
       assert.deepEqual(globalThis.__viewerAsked, viewer ? [['someone', TOKEN]] : [], `${who}: the viewer lookup is for signed-in people only`);
     }
   }
@@ -1080,7 +1059,7 @@ test('a link that opens nothing says so in its own 404, without saying which rea
   assert.match(html, /<h1[^>]*>This link doesn’t open anything<\/h1>/);
   assert.match(html, /It may have been turned off, it may not be complete, or the song was taken out of the set\. Ask the person who sent it for a new link\./);
   // The same place as on a full set, and the one lime action; the demo is the quiet one, and the only one that needs no account.
-  assert.match(html, /<a class="primary" href="\/signup\?return_to=%2F%23tool"[^>]*>Play your own songs, free<\/a><a class="textLink quietLink" href="\/demo\/[a-z-]+"[^>]*>Or try a demo song, no account<\/a><\/div>/);
+  assert.match(html, /<a class="primary" href="\/signup\?return_to=%2F%23tool"[^>]*>Start free<\/a><a class="textLink quietLink" href="\/demo\/[a-z-]+"[^>]*>Or try a demo song, no account<\/a><\/div>/);
   assert.doesNotMatch(html, /Only the demo/);
   assert.equal((html.match(/class="primary"/g) ?? []).length, 1);
   assert.ok(!html.includes('—'));
@@ -1255,29 +1234,34 @@ test('a bandmate’s copy: when the songs can’t be added any more, the card go
   }
 });
 
-test('an empty bandmate copy whose link is on keeps Share; turned off, the button goes and focus is on the set’s name', async () => {
-  await withDom(async (dom) => {
-    let on = true;
-    const f = stubFetch((u, init) => {
-      if (!u.endsWith('/share')) return [200, { list: { id: LIST, name: 'X', is_demo: false, from_share: true, items: [] } }];
-      if (init.method === 'DELETE') on = false;
-      return [200, { share: on ? { path: `/s/${TOKEN}` } : null }];
+test('a bandmate copy with no song to play has no Share; a link that is on is turned off in Edit', async () => {
+  const chordsOnly = [{ item_id: ITEM(1), position: 0, source: 'link', title: 'Creep', state: 'expired', job_id: null, chart: true }];
+  for (const items of [[], chordsOnly]) {
+    await withDom(async (dom) => {
+      let on = true;
+      const f = stubFetch((u, init) => {
+        if (!u.endsWith('/share')) return [200, { list: { id: LIST, name: 'X', is_demo: false, from_share: true, items } }];
+        if (init.method === 'DELETE') on = false;
+        return [200, { share: on ? { path: `/s/${TOKEN}` } : null }];
+      });
+      try {
+        await dom.mount(React.createElement(SetListView, { id: LIST }));
+        await dom.act();
+        assert.equal(byId(dom, 'bandmate-share'), null);
+        await click(dom, byId(dom, 'bandmate-edit'));
+        await click(dom, byId(dom, 'set-share-top'));
+        await click(dom, byShare(dom, 'off'));
+        await click(dom, byShare(dom, 'confirm'));
+        await dom.act();
+        await closeShare(dom);
+        assert.equal(byId(dom, 'set-share-top'), null);
+        assert.equal(dom.window.document.activeElement, byId(dom, 'set-edit'));
+      } finally {
+        f.restore();
+        await dom.unmountAll();
+      }
     });
-    try {
-      await dom.mount(React.createElement(SetListView, { id: LIST }));
-      await dom.act();
-      await click(dom, byId(dom, 'bandmate-share'));
-      await click(dom, byShare(dom, 'off'));
-      await click(dom, byShare(dom, 'confirm'));
-      await dom.act();
-      await closeShare(dom);
-      assert.equal(byId(dom, 'bandmate-share'), null);
-      assert.equal(dom.window.document.activeElement, byId(dom, 'bandmate-title'));
-    } finally {
-      f.restore();
-      await dom.unmountAll();
-    }
-  });
+  }
 });
 
 test('SetLists.module.css keeps the under-360 px rule for the player’s "Next song" row', () => {

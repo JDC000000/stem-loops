@@ -1,7 +1,7 @@
 'use client';
 
 // S3 (and the join itself): the bottom of both shared pages, /s/<token> and /s/<token>/<item>. One lime action,
-// "Get this set, free" or, signed in, "Add to my set lists". Signed out, it opens the sign-up panel; the tap on either way in leaves a one-time mark for this set in this browser, and
+// "Get this set, free" or, signed in, "Add to my set lists". Signed out, it goes straight to sign-up, with "I have an account" under it; the tap on either way in leaves a one-time mark for this set in this browser, and
 // both come back to /s/<token>?join=1. The page joins by itself only when that mark is there, so
 // an address with ?join=1 that was passed on, typed or opened elsewhere joins nobody: it just
 // shows the button. Signed in, the button joins (POST /api/s/<token>/join, 30B's route), asks S4
@@ -15,7 +15,6 @@ import { JOIN_COPY, joinApi, type JoinErrorCode, type JoinResponse } from '@/lib
 import { readPart } from '@/lib/play/presets';
 import { setHref } from '@/lib/set-lists';
 import type { SharedViewer } from '@/lib/set-share';
-import { useBackToClose } from '@/lib/ui/back-to-close';
 import setStyles from '@/components/setlists/SetLists.module.css';
 import styles from './SetShare.module.css';
 import { PartForSet } from './PartForSet';
@@ -24,18 +23,12 @@ import {
   FULL_CAN_SEE,
   FULL_SIGNIN,
   HAVE_COPY,
-  JOIN_AUDIO_NOTE,
   JOIN_CTA,
   JOIN_CTA_SIGNED_IN,
-  JOIN_LEAD,
   JOIN_LEAD_NO_CHORDS,
   JOIN_LEAD_SIGNED_IN,
   JOIN_LEAD_SIGNED_IN_NO_CHORDS,
   JOIN_SIGNIN,
-  JOIN_SIGNUP,
-  JOIN_TEXT,
-  JOIN_TEXT_NO_CHORDS,
-  JOIN_TITLE,
   JOINING,
   MAKE_OWN_SET,
   OPEN_COPY,
@@ -63,9 +56,6 @@ export interface JoinSetProps {
   readonly signedIn: boolean;
   /** false: not one song of this set shows chords (its page says so per song), so none are promised. */
   readonly chords?: boolean;
-  /** On one song's page, signed out: the button and its panel make the offer, with no line over them that
-      makes it a second time. */
-  readonly oneOffer?: boolean;
   /** The viewer's own set (own) or the copy they already have. Null: neither, or signed out. */
   readonly mine?: Pick<NonNullable<SharedViewer['mine']>, 'id' | 'own'> | null;
   /** The names of the set's songs that copy does not have. */
@@ -80,7 +70,7 @@ export interface JoinSetProps {
 
 const navigate = (href: string) => window.location.assign(href);
 
-export function JoinSet({ token, signedIn, chords = true, oneOffer = false, mine = null, missing = [], full = false, autoJoin = false, go = navigate }: JoinSetProps) {
+export function JoinSet({ token, signedIn, chords = true, mine = null, missing = [], full = false, autoJoin = false, go = navigate }: JoinSetProps) {
   const [phase, setPhase] = useState<Phase>({ kind: 'idle' });
   const busy = useRef(false);
   const live = useRef(true);
@@ -146,56 +136,19 @@ export function JoinSet({ token, signedIn, chords = true, oneOffer = false, mine
     else if (!full) void join();
   }, [autoJoin, signedIn, mineId, full, go, join, token]);
 
-  // The sign-up panel replaces the tapped button at the end of the page: all of it comes into view
-  // (its buttons, not only its heading) and its heading takes focus. The phone's Back closes it:
-  // the songs are where they were at the tap, with focus on the button again.
-  const signupPanel = useRef<HTMLElement | null>(null);
-  const signupTitle = useRef<HTMLHeadingElement | null>(null);
-  const cta = useRef<HTMLButtonElement | null>(null);
-  const scrollAtTap = useRef(0);
-  const wasSignup = useRef(false);
+  // Signed in when the page came, but the session is over (401): the way in is sign-up, with focus on it.
   const signup = phase.kind === 'signup';
+  const out = !signedIn || signup;
+  const signupLink = useRef<HTMLAnchorElement | null>(null);
   useEffect(() => {
-    if (signup) {
-      signupTitle.current?.focus({ preventScroll: true });
-      signupPanel.current?.scrollIntoView?.({ block: 'nearest' });
-    } else if (wasSignup.current) {
-      window.scrollTo?.(0, scrollAtTap.current);
-      cta.current?.focus({ preventScroll: true });
-    }
-    wasSignup.current = signup;
+    if (signup) signupLink.current?.focus({ preventScroll: true });
   }, [signup]);
-  useBackToClose(signup, () => setPhase({ kind: 'idle' }));
 
   const joining = phase.kind === 'joining';
-  const tap = () => {
-    if (joining) return;
-    scrollAtTap.current = window.scrollY;
-    if (signedIn) void join();
-    else setPhase({ kind: 'signup' });
-  };
 
   if (phase.kind === 'part') {
     const set = phase.set;
     return <PartForSet setName={set.name} onDone={() => go(setHref(set.id))} />;
-  }
-
-  if (phase.kind === 'signup') {
-    return (
-      <section ref={signupPanel} className={styles.join} aria-labelledby="join-title" data-testid="join-signup">
-        <h2 className={`${styles.joinTitle} ${styles.focusHead}`} id="join-title" ref={signupTitle} tabIndex={-1}>
-          {JOIN_TITLE}
-        </h2>
-        <p className={setStyles.status}>{chords ? JOIN_TEXT : JOIN_TEXT_NO_CHORDS}</p>
-        <a className={styles.primary} href={signupWithJoin(token)} onClick={() => markJoin(token)} data-testid="join-signup-link">
-          {JOIN_SIGNUP}
-        </a>
-        <a className={setStyles.secondary} href={signinWithJoin(token)} onClick={() => markJoin(token)} data-testid="join-signin-link">
-          {JOIN_SIGNIN}
-        </a>
-        <p className={styles.note}>{JOIN_AUDIO_NOTE}</p>
-      </section>
-    );
   }
 
   if (mine?.own) {
@@ -250,14 +203,25 @@ export function JoinSet({ token, signedIn, chords = true, oneOffer = false, mine
 
   return (
     <div className={styles.bar} data-testid="join-bar">
-      {oneOffer && !signedIn ? null : (
+      {out && chords ? null : (
         <p className={styles.lead} data-testid="join-lead">
-          {signedIn ? (chords ? JOIN_LEAD_SIGNED_IN : JOIN_LEAD_SIGNED_IN_NO_CHORDS) : chords ? JOIN_LEAD : JOIN_LEAD_NO_CHORDS}
+          {out ? JOIN_LEAD_NO_CHORDS : chords ? JOIN_LEAD_SIGNED_IN : JOIN_LEAD_SIGNED_IN_NO_CHORDS}
         </p>
       )}
-      <button ref={cta} type="button" className={styles.primary} onClick={tap} aria-disabled={joining || undefined} data-testid="join-cta">
-        {signedIn ? JOIN_CTA_SIGNED_IN : JOIN_CTA}
-      </button>
+      {out ? (
+        <>
+          <a ref={signupLink} className={styles.primary} href={signupWithJoin(token)} onClick={() => markJoin(token)} data-testid="join-cta">
+            {JOIN_CTA}
+          </a>
+          <a className={`${setStyles.textLink} ${styles.quietLink}`} href={signinWithJoin(token)} onClick={() => markJoin(token)} data-testid="join-signin-link">
+            {JOIN_SIGNIN}
+          </a>
+        </>
+      ) : (
+        <button type="button" className={styles.primary} onClick={() => void join()} aria-disabled={joining || undefined} data-testid="join-cta">
+          {JOIN_CTA_SIGNED_IN}
+        </button>
+      )}
       <p className={styles.note} role="status" data-testid="join-status">
         {joining ? JOINING : ''}
       </p>

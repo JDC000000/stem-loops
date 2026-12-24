@@ -19,14 +19,14 @@ export const JOIN_CTA_SIGNED_IN = 'Add to my set lists';
 /** Over the songs of a shared set: what a tap does, and (signed out) that it asks for nothing. */
 export const TAP_FOR_CHORDS = 'Tap a song to see its chords.';
 export const NO_ACCOUNT_NEEDED = 'No account needed.';
-/** Above the button, before any tap: what they get and, signed out, that the account is free. */
-export const JOIN_LEAD = 'Keep the set in a free account and play along.';
+/** Above the button, signed in. Signed out, the button makes the offer alone. */
 export const JOIN_LEAD_SIGNED_IN = 'Keep the set in your account and play along.';
 /** Over the songs when not one of them shows chords: said once, instead of on every row. */
 export const SET_NO_CHORDS = 'There are no chords for these songs right now.';
 /** The join then: what it gives, and what a song costs. An uploaded song can't be made again, so it names links only. */
 const REMAKE_NOTE = 'Each new song made from a link uses 1 of your monthly songs.';
-export const JOIN_LEAD_NO_CHORDS = `Get this set in a free account. ${REMAKE_NOTE}`;
+/** Signed out: only the cost, which nothing else on the page says before the tap. */
+export const JOIN_LEAD_NO_CHORDS = REMAKE_NOTE;
 export const JOIN_LEAD_SIGNED_IN_NO_CHORDS = `Get this set in your account. ${REMAKE_NOTE}`;
 /** Instead of the join: the owner's link to their own set, and an earlier joiner's own copy. */
 export const OPEN_OWN_SET = 'Open your set';
@@ -42,19 +42,12 @@ export const SET_FULL = `This set is full: ${SHARE_MEMBER_LIMIT} people have joi
 export const FULL_CAN_OPEN = 'You can still open its songs here.';
 export const FULL_CAN_SEE = 'You can still see its song names here.';
 /** Someone who can't use this set (full, or a dead link) can still play their own songs: the sign-up, then the box for a link or a file. */
-export const PLAY_OWN = 'Play your own songs, free';
+export const PLAY_OWN = 'Start free';
 export const PLAY_OWN_HREF = `/signup?return_to=${encodeURIComponent('/#tool')}`;
 export const MAKE_OWN_SET = 'Make your own set';
 /** Signed out on a full set: someone who joined before still gets to their copy. */
 export const FULL_SIGNIN = 'Already joined? Sign in';
-export const JOIN_TITLE = 'Get this set in your account';
-/** Under the title. True of the join route: the copy keeps the order and every chart. */
-export const JOIN_TEXT = 'A free account. The same songs in the same order, with any chords we have for them.';
-export const JOIN_TEXT_NO_CHORDS = 'A free account. The same songs in the same order. There are no chords for them right now.';
-export const JOIN_SIGNUP = 'Create a free account';
 export const JOIN_SIGNIN = 'I have an account';
-/** Under the buttons: Option A, audio made only when they ask for it on a song. */
-export const JOIN_AUDIO_NOTE = 'A song’s audio is made when you ask for it, in a few minutes. A song you don’t already have uses one of your monthly songs.';
 export const JOINING = 'Adding this set to your account…';
 
 /** Where a signed-out visitor comes back to: the same shared page, which then joins by itself

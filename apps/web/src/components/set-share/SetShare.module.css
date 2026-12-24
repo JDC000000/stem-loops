@@ -66,16 +66,6 @@
 .crumbs > a { min-width: 0; overflow-wrap: anywhere; }
 .position { flex: 0 0 auto; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
 
-/* S3 */
-.join {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding: 16px 0 calc(16px + env(safe-area-inset-bottom));
-  border-top: 1px solid var(--border-default);
-}
-.joinTitle { margin: 0; font-size: 24px; line-height: 1.2; color: var(--text-primary); }
-
 /* S4: the start card's look (StartCard.module.css), with its own classes and in the page flow. */
 .partCard {
   display: flex;

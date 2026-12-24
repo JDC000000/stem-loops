@@ -168,3 +168,19 @@ test('a click with no preceding pointerdown (assistive tech, script) does not cl
     await dom.unmountAll();
   });
 });
+
+test('a sheet with no hold does not read the clock: set back while it is open, a tap beside it still closes it', async () => {
+  await withDom(async (dom) => {
+    const s = await mountSheet(dom);
+    const real = Date.now;
+    Date.now = () => real() - 60_000;
+    try {
+      await dom.pointer('pointerdown', s.backdrop, { pointerType: 'touch' });
+      await click(dom, s.backdrop);
+      assert.equal(s.closes(), 1);
+    } finally {
+      Date.now = real;
+    }
+    await dom.unmountAll();
+  });
+});

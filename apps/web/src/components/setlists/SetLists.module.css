@@ -448,7 +448,7 @@
   font-weight: 500;
 }
 .surface .rowTitle.dim { color: rgba(255, 255, 255, 0.6); }
-.surface .rowMeta { font-size: 14px; color: #8f8f8f; }
+.surface .rowMeta { overflow-wrap: anywhere; font-size: 14px; color: #8f8f8f; }
 .surface .pos {
   flex: none;
   width: 22px;

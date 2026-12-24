@@ -27,6 +27,8 @@ const FAILED = 'We could not reach stem-loops. Check your connection and try aga
 export interface ShareSetProps {
   readonly open: boolean;
   readonly onClose: () => void;
+  /** Opens it again: a turn-off that failed after it was closed must not look as if it worked. */
+  readonly onReopen: () => void;
   /** The button that opened it: focus goes back there. */
   readonly returnFocus?: () => HTMLElement | null;
   readonly listId: string;
@@ -38,7 +40,7 @@ export interface ShareSetProps {
   readonly onLink?: (on: boolean) => void;
 }
 
-export function ShareSet({ open, onClose, returnFocus, listId, name, hasSongs, copyNote, onLink }: ShareSetProps) {
+export function ShareSet({ open, onClose, onReopen, returnFocus, listId, name, hasSongs, copyNote, onLink }: ShareSetProps) {
   const api = `/api/set-lists/${encodeURIComponent(listId)}/share`;
   const [url, setUrl] = useState<string | null>(null);
   const [full, setFull] = useState(false);
@@ -49,6 +51,8 @@ export function ShareSet({ open, onClose, returnFocus, listId, name, hasSongs, c
   const root = useRef<HTMLElement | null>(null);
   /** What to focus after the next render (a button, or 'said': the message line), so focus never falls to <body>. */
   const focusNext = useRef<'copy' | 'keep' | 'off' | 'share' | 'said' | null>(null);
+  const openNow = useRef(open);
+  openNow.current = open;
   /** When what is under the finger last changed. */
   const changedAt = useRef(0);
   const isTail = (e: ReactMouseEvent): boolean => e.detail > 0 && Date.now() - changedAt.current < SHARE_REPEAT_GUARD_MS;
@@ -125,9 +129,13 @@ export function ShareSet({ open, onClose, returnFocus, listId, name, hasSongs, c
       focusNext.current = 'said'; // never "Create link": a second Enter would make a new link
       setConfirming(false);
       setMessage('Link turned off. It no longer opens this set.');
+    } else if (!openNow.current) {
+      setMessage('We could not turn off your link, so it is still on. Please try again.');
+      onReopen();
     }
   };
   const keep = () => {
+    if (busy) return; // it is being turned off
     focusNext.current = 'off';
     changedAt.current = Date.now();
     setConfirming(false);
@@ -202,7 +210,7 @@ export function ShareSet({ open, onClose, returnFocus, listId, name, hasSongs, c
                   <button type="button" className={kit.danger} aria-disabled={busy} onClick={turnOff} data-share="confirm">
                     Turn off link
                   </button>
-                  <button type="button" className={kit.secondary} data-share="keep" onClick={keep}>
+                  <button type="button" className={kit.secondary} data-share="keep" aria-disabled={busy} onClick={keep}>
                     Keep it on
                   </button>
                 </div>

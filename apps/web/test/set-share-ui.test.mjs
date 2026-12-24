@@ -112,6 +112,7 @@ test('share, copy, send, then turn off with a confirm in the page; focus is neve
       const url = `${dom.window.location.origin}/s/${TOKEN}`;
       assert.equal(dom.find('#set-share-link').value, url);
       assert.equal(active(), 'copy');
+      assert.equal(byShare(dom, 'copy').getAttribute('class'), 'secondary', 'lime is for playing and the way in');
       await dom.act(() => byShare(dom, 'copy').click());
       await dom.act();
       assert.deepEqual(copied, [url]);
@@ -255,6 +256,35 @@ test('a double tap never answers the next question: Share, "Turn off", "Turn off
   });
 });
 
+test('a link that turns out to be on just before a tap: that tap, meant for "Create link", shares nothing', async () => {
+  await withDom(async (dom) => {
+    let answer;
+    const had = globalThis.fetch;
+    globalThis.fetch = () => new Promise((r) => { answer = () => r({ ok: true, status: 200, json: async () => ({ share: { path: `/s/${TOKEN}` } }) }); });
+    const sent = [];
+    const undo = stubNavigator({ share: async (d) => sent.push(d) });
+    try {
+      await withClock(async (advance) => {
+        await dom.mount(openShare({ hasSongs: true }));
+        await dom.act();
+        advance(5000);
+        await dom.act(async () => { answer(); });
+        await dom.act();
+        advance(SHARE_REPEAT_GUARD_MS - 1);
+        await tap(dom, byShare(dom, 'send'));
+        assert.deepEqual(sent, []);
+        advance(1);
+        await tap(dom, byShare(dom, 'send'));
+        assert.equal(sent.length, 1);
+      });
+    } finally {
+      undo();
+      globalThis.fetch = had;
+      await dom.unmountAll();
+    }
+  });
+});
+
 test('a held Enter or Space does nothing in the sheet; one press works', async () => {
   await withDom(async (dom) => {
     const f = stubFetch(() => [200, { share: null }]);
@@ -317,6 +347,40 @@ test('a link found on after the sheet opened: focus goes from "Create link" to "
       await dom.unmountAll();
     }
   });
+});
+
+test('a turn-off that fails after the sheet was closed opens it again: the link is still on (own set and a bandmate’s copy)', async () => {
+  for (const from_share of [false, true]) {
+    await withDom(async (dom) => {
+      const had = globalThis.fetch;
+      let fail;
+      const items = [{ item_id: ITEM(1), position: 0, source: 'link', title: 'Creep', state: 'ready', job_id: 'j1' }];
+      globalThis.fetch = (url, init = {}) => {
+        if (init.method === 'DELETE') return new Promise((_r, reject) => { fail = () => reject(new TypeError('Failed to fetch')); });
+        const body = String(url).endsWith('/share') ? { share: { path: `/s/${TOKEN}` } } : { list: { id: LIST, name: 'X', is_demo: false, from_share, items } };
+        return Promise.resolve({ ok: true, status: 200, json: async () => body });
+      };
+      try {
+        await dom.mount(React.createElement(SetListView, { id: LIST }));
+        await dom.act();
+        await click(dom, byId(dom, from_share ? 'bandmate-share' : 'set-share-top'));
+        await click(dom, byShare(dom, 'off'));
+        await click(dom, byShare(dom, 'confirm'));
+        await click(dom, byShare(dom, 'keep'));
+        assert.ok(byShare(dom, 'confirm'), 'too late to keep it: the question stays until the answer');
+        await closeShare(dom);
+        assert.ok(!sheetOpen(dom));
+        await dom.act(async () => { fail(); });
+        await dom.act();
+        assert.ok(sheetOpen(dom));
+        assert.equal(byId(dom, 'set-share-message').textContent, 'We could not turn off your link, so it is still on. Please try again.');
+        assert.ok(byShare(dom, 'copy') && dom.find('#set-share-link').value.endsWith(TOKEN));
+      } finally {
+        globalThis.fetch = had;
+        await dom.unmountAll();
+      }
+    });
+  }
 });
 
 test('closed on the turn-off question, the sheet opens again on its first step', async () => {

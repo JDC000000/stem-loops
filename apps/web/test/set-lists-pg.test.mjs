@@ -309,6 +309,15 @@ test('DB: "failed" only when nothing plays and the owner\'s newest try failed, w
   const up = await job(a);
   assert.equal((await add(a, id, up)).status, 201);
   await fail(up);
+  // 5 and 6: failed, but past the time their pages open (a link; an upload): no link to a page that is gone.
+  await addLink(link('j'), 3, { failed: true, expired: true });
+  const gone = await job(a);
+  assert.equal((await add(a, id, gone)).status, 201);
+  await at(gone, 3, true);
+  await fail(gone);
+  // 7: the newest failed and is gone; an older failed try whose page still opens does not stand in for it.
+  await addLink(link('k'), 4, { failed: true });
+  await tryOf(link('k'), 2, { failed: true, expired: true });
 
   const got = (await items(a, id)).map((x) => [x.state, x.job_id, x.failed_job_id ?? null]);
   assert.deepEqual(got, [
@@ -317,6 +326,9 @@ test('DB: "failed" only when nothing plays and the owner\'s newest try failed, w
     ['ready', playable, null],
     ['expired', null, null],
     ['failed', null, up],
+    ['expired', null, null],
+    ['unavailable', null, null],
+    ['expired', null, null],
   ]);
 });
 

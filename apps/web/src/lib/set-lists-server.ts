@@ -172,7 +172,7 @@ type ItemRow = {
   live_title?: string | null;
   live_id: string | null;
   live_status: string | null;
-  /** The newest job of this song, only when that one failed. */
+  /** The newest job of this song, only when that one failed and its page still opens. */
   failed_id?: string | null;
   /** The chords of the shared song it was copied from can be read (CHART_JOB_SQL). */
   chart?: boolean | null;
@@ -215,10 +215,12 @@ export async function getSetList(ownerId: string, listId: string, q: Client = db
     [listId, ownerId],
   );
   if (list.rows.length === 0) return null;
+  // n.kept: the failed song's page still opens (GET /api/jobs/:id). It is not a filter on `n`, or an older
+  // failed try would stand in for the newest.
   const items = await q.query<ItemRow & { shared?: boolean }>(
     `SELECT s.item_id::text AS item_id, s.position, s.source, s.title,
             r.id AS live_id, r.status AS live_status, r.title AS live_title,
-            CASE WHEN r.id IS NULL AND n.status = 'failed' THEN n.id END AS failed_id,
+            CASE WHEN r.id IS NULL AND n.status = 'failed' AND n.kept THEN n.id END AS failed_id,
             (r.status IS DISTINCT FROM 'done' AND s.shared_job_id IS NOT NULL AND EXISTS (
               SELECT 1 FROM jobs WHERE jobs.id = s.shared_job_id AND ${CHART_JOB_SQL})) AS chart,
             s.shared_job_id IS NOT NULL AS shared
@@ -237,7 +239,7 @@ export async function getSetList(ownerId: string, listId: string, q: Client = db
           LIMIT 1
        ) r ON true
        LEFT JOIN LATERAL (
-         SELECT jobs.id::text AS id, jobs.status
+         SELECT jobs.id::text AS id, jobs.status, ${JOB_RETAINED_UNTIL_SQL} > now() AS kept
            FROM jobs
           WHERE r.id IS NULL AND jobs.user_id = $2::uuid
             AND CASE s.source

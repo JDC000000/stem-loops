@@ -360,10 +360,13 @@ for (const vp of [[1024, 625], [1280, 800]])
   });
 
 // Review R2 of #1131 (m3): with large text and a remembered part, the held row is the transport's
-// size, words and all ("Play mutes guitar" over the seek line), so the card does not move.
-for (const vp of [[1024, 768], [1280, 800]])
-  test(`${vp.join('x')}, text at 200 %, a remembered part: the held row is the transport's box, and the card does not move`, async () => {
-    const { ctx, page, errors, show } = await open(browser, built, vp, 'guitar', null, { percent: 200 });
+// size, words and all ("Play mutes guitar" over the seek line), so the card does not move. Nor
+// does it when two parts turn out missing: with large text that notice is drawn (R2 M1), and the
+// card, at its CSS place above the big chord, stays.
+for (const percent of [130, 200])
+  for (const vp of [[1024, 768], [1280, 800], [1366, 625]])
+  test(`${vp.join('x')}, text at ${percent} %, a remembered part: the held row is the transport's box, and the card does not move`, async () => {
+    const { ctx, page, errors, show } = await open(browser, built, vp, 'guitar', null, { percent });
     try {
       await frames(page);
       const box = (sel) => page.$eval(sel, (e) => { const r = e.getBoundingClientRect(); return [Math.round(r.top), Math.round(r.height)]; });
@@ -374,6 +377,10 @@ for (const vp of [[1024, 768], [1280, 800]])
       await show({ kind: 'ready' }, ready());
       assert.deepEqual(await box('[data-testid="transport"]'), hold, 'the transport is not where its room was held');
       assert.deepEqual(await card(), before, 'the card moved when the song became ready');
+      await show({ kind: 'ready' }, ready(['keys', 'vocals']));
+      if (SHOTS) await page.screenshot({ path: `${SHOTS}/start-${vp.join('x')}-${percent}-again-missing.png` });
+      assert.equal(await page.locator('[data-testid="player-degraded"]').first().evaluate((e) => getComputedStyle(e.closest('[data-testid="player-notice"]')).clip), 'auto', 'the missing-parts notice is not drawn');
+      assert.deepEqual(await card(), before, 'the card moved when two parts turned out missing');
       assert.deepEqual(errors, []);
     } finally {
       await ctx.close();

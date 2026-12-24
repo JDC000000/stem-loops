@@ -745,7 +745,9 @@
      drawn in that room, where Play will be, not above the chords; it stays the same live region.
      A missing part's notice is said on the card too (start-missing), so while the card is up it
      is read, not drawn: drawn, it would push the big chord, and the card, down as the song
-     became ready. */
+     became ready. Not with large text (review R2 of #1131, M1): there the card keeps its CSS place
+     above the big chord and the chord area is as tall as its content, so the drawn notice moves
+     only the chords and gives the card the room it had before 29C. */
   .main:has(> [data-testid='transport-hold']) { position: relative; }
   .main > [data-testid='transport-hold'] ~ .stage { position: static; }
   /* Centred on the row where Play will be (12px above it, 84px tall). */
@@ -757,7 +759,7 @@
     z-index: 1;
     transform: translateY(-50%);
   }
-  .root:has([data-testid='start-card']) .main > [data-testid='transport'] ~ .stage > [data-testid='player-notice']:has([data-testid='player-degraded']) {
+  .root:not([data-large-text]):has([data-testid='start-card']) .main > [data-testid='transport'] ~ .stage > [data-testid='player-notice']:has([data-testid='player-degraded']) {
     position: absolute;
     width: 1px;
     height: 1px;

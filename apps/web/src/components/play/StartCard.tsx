@@ -117,6 +117,11 @@ export function StartCard({ part, pending, stems, canCount, progress, missing, m
     // never moves; the block below it still takes the card's height.
     let waited = false;
     let atCss = false;
+    // The card's top in this window, from the anchor. It may go up (the block moves up once
+    // covered) but not down while the window keeps its size: with large text a missing part's
+    // notice is drawn above the chords once the song is ready (Player.module.css), which moves the
+    // block down, and the card then lies over the notice (it says the same) rather than move.
+    let held: { top: number; size: string } | null = null;
     const fit = () => {
       const card = cardRef.current;
       if (!card || !area) return;
@@ -145,8 +150,11 @@ export function StartCard({ part, pending, stems, canCount, progress, missing, m
           // position line rather than lose its own room. Neither place depends on the area's
           // height, which changes as the song becomes ready, so the card does not move then.
           if (!atCss) {
-            const top = Math.min(block, card.getBoundingClientRect().top);
-            card.style.top = `${Math.round(top - anchor.getBoundingClientRect().top)}px`;
+            const size = `${window.innerWidth}x${window.innerHeight}`;
+            let top = Math.round(Math.min(block, card.getBoundingClientRect().top) - anchor.getBoundingClientRect().top);
+            if (held && held.size === size) top = Math.min(top, held.top);
+            held = { top, size };
+            card.style.top = `${top}px`;
           }
         } else if (!waited && area.querySelector(CHORDS_ON_THE_WAY)) {
           // The chords are on their way (fetched, or fetched and the stage not drawn yet): the card

@@ -11,8 +11,9 @@
 //   * nothing sticks out sideways.
 // And with the "What do you play?" card up, at 320x568, 360x800 and 390x844: the card covers no part
 // button and no transport control, and every one of its own buttons can be reached. On a computer
-// (1024x768 at 200 %; 1024x600 and 1024x625 at 100 %, short, in a set, parts missing) no choice
-// the card showed on f88253b is out of view (29C).
+// (1024x768 at 200 %; 1024x600 and 1024x625 at 100 %, short, in a set, parts missing; 1280x800,
+// 1024x768 and 1366x625 at 130 % and 200 % with parts missing) no choice the card showed on
+// f88253b is out of view (29C).
 // The transport while slowed, looping and with a changed mix: every word whole and in its own box.
 // A phone on its side (844x390) keeps the normal layout: at 130 % every section chip can be tapped.
 // At 100 % the large-text layout is off. It FAILS (does not skip) when Chromium is missing.
@@ -359,6 +360,8 @@ const choicesOutOfView = () => {
 // keeps the current bar line clear only when all of it fits; it never hides a choice that it showed
 // before (f88253b). 200 %: all five parts and the X (asking), all three choices (a remembered part).
 // 100 %: two parts missing at 1024x600, and a set list at 1024x625 (with and without): every choice.
+// 130 % and 200 % with two parts missing (1280x800 and 1366x625 asking, 1024x768 a remembered part):
+// the missing-parts notice is drawn above the chords then, as on f88253b, so the card has its room.
 const ASK = [...STEMS.slice(0, 5).map((p) => `start-part-${p}`), 'start-close'];
 for (const [vp, percent, stored, inSet, missing, want] of [
   [[1024, 768], 200, {}, false, [], ASK],
@@ -368,6 +371,15 @@ for (const [vp, percent, stored, inSet, missing, want] of [
   [[1024, 600], 100, {}, false, ['keys', 'vocals'], [...ASK, 'start-whole']],
   [[1024, 625], 100, {}, true, [], [...ASK, 'start-whole']],
   [[1024, 625], 100, {}, true, ['keys', 'vocals'], [...ASK, 'start-whole']],
+  // Review R2 of #1131 (M1): large text and two parts missing. f88253b showed every choice here.
+  ...[200, 130].flatMap((pc) => [
+    [[1280, 800], pc, {}, false, ['keys', 'vocals'], [...ASK, 'start-whole']],
+    [[1280, 800], pc, {}, true, ['keys', 'vocals'], [...ASK, 'start-whole']],
+    [[1024, 768], pc, { 'sl.play.part.v1': 'guitar' }, false, ['keys', 'vocals'], ['start-part-guitar', 'start-close', 'start-whole', 'start-change']],
+    [[1024, 768], pc, { 'sl.play.part.v1': 'guitar' }, true, ['keys', 'vocals'], ['start-part-guitar', 'start-close', 'start-whole', 'start-change']],
+    // At 130 % f88253b too showed "Play the whole song" only once the card was scrolled.
+    [[1366, 625], pc, {}, false, ['keys', 'vocals'], pc === 200 ? [...ASK, 'start-whole'] : ASK],
+  ]),
 ]) {
   const what = `${vp.join('x')}, text at ${percent} %, ${stored['sl.play.part.v1'] ? 'a remembered part' : 'asking'}${inSet ? ', in a set' : ''}${missing.length ? ', two parts missing' : ''}`;
   test(`${what}, the start card up on a computer: every choice it showed before is in view`, async () => {

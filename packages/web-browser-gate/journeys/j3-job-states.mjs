@@ -102,7 +102,7 @@ export default async function run() {
     await page.goto(`/jobs/${jid}`);
     const dReady = await page.locator('[data-testid="player"][data-phase="ready"]').waitFor({ timeout: 60_000 }).then(() => true, () => false);
     const degraded = await page.locator('[data-testid="player-degraded"]').innerText().catch(() => '');
-    const chans = await page.locator('section[aria-label="Stem mixer"] input[type="range"]:not([disabled])').count();
+    const chans = await page.locator('section[aria-label="Mixer"] input[type="range"]:not([disabled])').count();
     j.check('degraded (one stem fails to load): player loads, says a stem is missing, 5 faders live', dReady && /not available for this song/.test(degraded) && chans === 5, `ready=${dReady} live faders=${chans} notice="${degraded}"`);
     await j.shot(page, 'degraded-stem-load-404');
     await page.unroute(otherOpus);
@@ -146,7 +146,7 @@ export default async function run() {
     // the decode, purge and one re-download finish before `ready`; the store follows the decode
     await page.waitForTimeout(500);
     page.off('request', onHealGet);
-    const hChans = await page.locator('section[aria-label="Stem mixer"] input[type="range"]:not([disabled])').count();
+    const hChans = await page.locator('section[aria-label="Mixer"] input[type="range"]:not([disabled])').count();
     const hNotice = await page.locator('[data-testid="player-degraded"]').count();
     const healedHead = await page.evaluate(async (job) => {
       const c = await caches.open('sl-stems-v1');

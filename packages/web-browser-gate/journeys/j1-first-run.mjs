@@ -53,8 +53,8 @@ export default async function run() {
     // Player loads 6 stems
     await page.waitForSelector('[data-testid="player"][data-phase="ready"], [data-testid="player"][data-phase="load-error"], [data-testid="player"][data-phase="no-stems"]', { timeout: 60_000 }).catch(() => {});
     const phase = await page.getAttribute('[data-testid="player"]', 'data-phase');
-    const channels = await page.locator('section[aria-label="Stem mixer"] [role="group"]').count();
-    const enabledFaders = await page.locator('section[aria-label="Stem mixer"] input[type="range"]:not([disabled])').count();
+    const channels = await page.locator('section[aria-label="Mixer"] [role="group"]').count();
+    const enabledFaders = await page.locator('section[aria-label="Mixer"] input[type="range"]:not([disabled])').count();
     j.check('player ready with 6 stems', phase === 'ready' && channels === 6 && enabledFaders === 6, `phase=${phase} channels=${channels} enabledFaders=${enabledFaders}`);
     await j.shot(page, 'player-ready');
 
@@ -75,7 +75,7 @@ export default async function run() {
     const gains = () => page.evaluate(() => (window.__w4gains ?? []).map((g) => Math.round(g.target * 100) / 100));
     const g0 = await gains();
     j.step('engine gain nodes (baseline)', g0.length >= 6 ? 'info' : 'fail', JSON.stringify(g0));
-    const names = await page.locator('section[aria-label="Stem mixer"] [role="group"]').evaluateAll((els) => els.map((e) => e.getAttribute('aria-label')));
+    const names = await page.locator('section[aria-label="Mixer"] [role="group"]').evaluateAll((els) => els.map((e) => e.getAttribute('aria-label')));
     const first = names[0];
     const second = names[1];
 

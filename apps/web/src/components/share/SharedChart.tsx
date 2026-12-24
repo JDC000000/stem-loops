@@ -13,13 +13,14 @@ import { DEFAULT_CHORD_MODE, readChordMode, writeChordMode, type ChordMode } fro
 import type { BeatGrid } from '@/lib/play/sections';
 import { type CapoAdvice, capoSuits } from '@/lib/play/easiest-capo';
 import { readPart } from '@/lib/play/presets';
-import { readTranspose, writeTranspose } from '@/lib/play/transpose';
+import { readTranspose, transposeBadge, writeTranspose } from '@/lib/play/transpose';
 import type { LoopRegion } from '@/lib/play/types';
 import { CHORDS_UNAVAILABLE, sharedChordsApi } from '@/lib/set-share';
 
 type Song = { chords: PlayChordsResult; musicalKey: string | null; beatGrid: BeatGrid | null; sections: LoopRegion[] };
 type State = { kind: 'loading' } | { kind: 'ready'; song: Song } | { kind: 'unavailable' } | { kind: 'gone' } | { kind: 'error'; message: string };
 
+export const CHORD_OPTIONS = 'Chord options';
 const LOAD_FAILED = 'We could not load these chords just now.';
 
 /**
@@ -91,45 +92,56 @@ export function SharedChart({ token, itemId, api, goneText }: { token: string; i
   const { song } = state;
   return (
     <div data-testid="shared-chart">
-      <TransposeMenuItem
-        value={transpose}
-        easiest={suits ? easiest : null}
-        onChange={(n) => {
-          setTranspose(n);
-          writeTranspose(itemId, n);
-        }}
-      />
-      <div className={playerStyles.menuGroup} role="group" aria-labelledby="shared-chord-mode">
-        <span id="shared-chord-mode" className={playerStyles.menuLabel}>
-          Chords
-        </span>
-        <div className={playerStyles.segmented}>
-          {(['simple', 'detailed'] as const).map((m) => (
-            <button
-              key={m}
-              type="button"
-              className={playerStyles.segment}
-              aria-pressed={mode === m}
-              onClick={() => {
-                setMode(m);
-                writeChordMode(m);
-              }}
-            >
-              {m === 'simple' ? 'Simple' : 'Detailed'}
-            </button>
-          ))}
+      {/* One line until someone wants it: the chords are what this page is for. */}
+      <details className={styles.chordOptions} data-testid="chord-options">
+        <summary>
+          <span className={styles.chordOptionsName}>{CHORD_OPTIONS}</span>
+          <span className={styles.chordOptionsNow}>{[mode === 'simple' ? 'Simple' : 'Detailed', transposeBadge(transpose)].filter(Boolean).join(' \u00b7 ')}</span>
+        </summary>
+        <div className={styles.chordOptionsBody}>
+          <TransposeMenuItem
+            value={transpose}
+            easiest={suits ? easiest : null}
+            onChange={(n) => {
+              setTranspose(n);
+              writeTranspose(itemId, n);
+            }}
+          />
+          <div className={playerStyles.menuGroup} role="group" aria-labelledby="shared-chord-mode">
+            <span id="shared-chord-mode" className={playerStyles.menuLabel}>
+              Chords
+            </span>
+            <div className={playerStyles.segmented}>
+              {(['simple', 'detailed'] as const).map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  className={playerStyles.segment}
+                  aria-pressed={mode === m}
+                  onClick={() => {
+                    setMode(m);
+                    writeChordMode(m);
+                  }}
+                >
+                  {m === 'simple' ? 'Simple' : 'Detailed'}
+                </button>
+              ))}
+            </div>
+          </div>
         </div>
+      </details>
+      <div className={styles.chartSheet}>
+        <ChordOverlay
+          chords={song.chords}
+          view="chart"
+          beatGrid={song.beatGrid}
+          sections={song.sections}
+          simplify={mode === 'simple'}
+          transpose={transpose}
+          musicalKey={song.musicalKey}
+          onEasiestCapo={setEasiest}
+        />
       </div>
-      <ChordOverlay
-        chords={song.chords}
-        view="chart"
-        beatGrid={song.beatGrid}
-        sections={song.sections}
-        simplify={mode === 'simple'}
-        transpose={transpose}
-        musicalKey={song.musicalKey}
-        onEasiestCapo={setEasiest}
-      />
     </div>
   );
 }

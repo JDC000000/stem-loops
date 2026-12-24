@@ -52,6 +52,7 @@ import {
   startTabCapture,
 } from '../chord/tab-capture.ts';
 import type { ChordPlayheadProps, LoopRegion } from '../lib/play/types.ts';
+import { ChordSheet, ChordSheetStatus } from './ChordSheet.tsx';
 import { SHAPE_TAP_ATTR, type ShapeChord } from '../lib/play/chord-shapes.ts';
 import { type CapoAdvice, easiestCapo } from '../lib/play/easiest-capo.ts';
 import {
@@ -217,7 +218,8 @@ export interface ChordOverlayProps extends Partial<ChordPlayheadProps> {
    *   'stage' the player's CHORD STAGE only: Now / Next, the beat row and two
    *           bar lines, at every width, filling its container. No chart, no
    *           zoom. When the song has no chords, `emptyStage` is rendered;
-   *   'chart' the full chord chart only ("See all chords").
+   *   'chart' the whole song as a chord sheet ("See all chords", a shared
+   *           chart): a heading per section, four bars to a line (ChordSheet).
    */
   view?: 'both' | 'stage' | 'chart';
   /**
@@ -264,6 +266,8 @@ export interface ChordOverlayProps extends Partial<ChordPlayheadProps> {
    * "No chord" and "?" are not tappable. Omitted: the chords are plain text.
    */
   onShape?: (chord: ShapeChord, from: HTMLElement, byPointer: boolean) => void;
+  /** Chart view: a tap on a bar goes to this second. Omitted: the bars are plain text. */
+  onJump?: (sec: number) => void;
   /** Stage view: show the "tap a chord" line, where it fits beside the position. */
   shapeHint?: 'tap' | 'click' | null;
   /** Stage: only the section's name on the top line, clear of "Start from the beginning" (PlayerScreen). */
@@ -325,6 +329,7 @@ export const ChordOverlay: FC<ChordOverlayProps> = ({
   onEasiestCapo,
   playing = false,
   onShape,
+  onJump,
   shapeHint = null,
   sectionOnly = false,
   textScale = 1,
@@ -725,12 +730,13 @@ export const ChordOverlay: FC<ChordOverlayProps> = ({
   // The stage view draws the phone model at every width (it IS the player's
   // chord stage); the default view keeps it to narrow widths, as before.
   const stage = view === 'stage';
-  const wantPhone = (narrow || stage) && view !== 'chart';
+  const chart = view === 'chart';
+  const wantPhone = narrow || stage || chart;
   const phoneModel = useMemo(
     () => (wantPhone ? buildPhoneModel(runs, beatGrid, sections, dur) : null),
     [wantPhone, runs, beatGrid, sections, dur],
   );
-  const showPhone = wantPhone && measured && !!phoneModel && phoneModel.cells.length > 0;
+  const showPhone = wantPhone && !chart && measured && !!phoneModel && phoneModel.cells.length > 0;
   // "Playing" for LAYOUT purposes: a usable position arrived. Deliberately
   // distinct from "a chord is sounding" — positionSec can legitimately sit in
   // a gap Klangio left, and the Now-row must not vanish when it does.
@@ -898,6 +904,13 @@ export const ChordOverlay: FC<ChordOverlayProps> = ({
       ) : null}
     </>
   );
+
+  // ---- the whole song as a chord sheet (view="chart") ----------------------
+  if (chart) {
+    const note = isCompletedJobMode ? completedStatus.message : null;
+    if (note || !phoneModel || phoneModel.cells.length === 0) return note ? <ChordSheetStatus text={note} /> : null;
+    return <ChordSheet model={phoneModel} runs={runs} positionSec={isPlayingPos(positionSec) ? positionSec : null} activeIdx={activeIdx} onJump={onJump} />;
+  }
 
   // ---- the player's chord stage (view="stage", design v1.4 P1.2) ----------
   if (stage) {

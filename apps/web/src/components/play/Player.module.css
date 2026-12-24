@@ -634,6 +634,10 @@
   overflow-y: auto;
   overscroll-behavior: contain;
 }
+/* Under the whole header, never across its last line. */
+@media (max-width: 1023px) and (min-height: 600px) {
+  .wideSheet > [role='dialog'] { max-height: calc(100% - 88px); }
+}
 /* D6: the Simple / Detailed chord view, one small row above the chart. */
 .chartMode {
   display: flex;
@@ -1068,3 +1072,7 @@
 .infoActions { display: flex; flex-wrap: wrap; gap: 8px; }
 .infoActions > .asideButton { flex: 1 1 140px; min-width: 0; padding: 0 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+/* All chords on a computer: wide enough for eight bars across. */
+@media (min-width: 1024px) and (min-height: 500px) {
+  .wideSheet > [role='dialog'] { width: min(1120px, calc(100% - 64px)); }
+}

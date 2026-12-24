@@ -418,16 +418,45 @@
 .shareNav {
   margin-top: var(--space-4);
 }
-.sharePage {
-  max-width: 580px;
-}
 /* The artist under a song's own heading (lib/song-title.ts). */
 .songArtist { margin: 0 0 var(--space-3); color: var(--text-label); font-size: var(--text-md); }
 .title:has(+ .songArtist) { margin-bottom: 0; }
 /* The chord sheet on a shared song. On a computer it is wider than the page's text: eight bars across. */
-.chartSheet { margin-top: var(--space-4); }
+.chartSheet { margin-top: var(--space-3); }
+/* Capo and Simple / Detailed, folded into one line that says what is on. */
+.chordOptions { border-block: 1px solid var(--border-subtle); }
+.chordOptions > summary {
+  min-height: var(--touch-min);
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  cursor: pointer;
+  list-style: none;
+  font-size: var(--text-md);
+}
+.chordOptions > summary::-webkit-details-marker { display: none; }
+.chordOptions > summary::after {
+  content: '';
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin: 0 6px 4px 4px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+}
+.chordOptions[open] > summary::after { margin: 4px 6px 0 4px; transform: rotate(225deg); }
+.chordOptions > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.chordOptionsName { font-weight: var(--weight-semibold); }
+.chordOptionsNow { margin-left: auto; color: var(--text-secondary); }
+.chordOptionsBody { max-width: 480px; padding-bottom: var(--space-2); }
+.chordOptionsBody > * { border: 0; }
+/* The row belongs to the page here, not to a bar under a header. */
+.songPage .nextRow { padding: 0; border: 0; margin-bottom: var(--space-2); }
+/* One song of a set, on a computer: as wide as eight bars, everything on one left edge. */
 @media (min-width: 1024px) {
-  .chartSheet { margin-inline: calc(50% - min(540px, 50vw - 32px)); }
+  .songPage { max-width: 1112px; }
+  .songPage > .songAction { max-width: 420px; }
 }
 
 /* A heading that takes focus by script ("Edit this set" on a bandmate's copy): a ring for keyboard

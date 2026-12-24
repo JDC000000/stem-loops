@@ -21,7 +21,7 @@ export default async function SharedSongPage(props: { params: Promise<{ token: s
   const prev = set.songs[i - 1];
   const next = set.songs[i + 1];
   return (
-    <main className={`${styles.page} ${styles.sharePage}`} data-testid="shared-song-page">
+    <main className={`${styles.page} ${styles.songPage}`} data-testid="shared-song-page">
       {/* 29C S2: the set on the left, where this song sits in it on the right. */}
       <p className={shareStyles.crumbs}>
         <a className={styles.textLink} href={sharePath(token)}>
@@ -37,7 +37,9 @@ export default async function SharedSongPage(props: { params: Promise<{ token: s
       {name.artist ? <p className={styles.songArtist}>{name.artist}</p> : null}
       {/* The same one action as the set page (S1): get the whole set, or open the one they have.
           Jon 2026-12-23: above the chart, not under it, so it is seen without scrolling a long chart. */}
-      <JoinSet token={token} setName={set.name} songCount={set.songs.length} chords={anyChords(set.songs)} {...await sharedViewer(token, set)} sticky={false} />
+      <div className={styles.songAction}>
+        <JoinSet token={token} setName={set.name} songCount={set.songs.length} chords={anyChords(set.songs)} {...await sharedViewer(token, set)} sticky={false} />
+      </div>
       {song.available ? <SharedChart token={token} itemId={song.item_id} /> : <p className={styles.status}>{CHORDS_UNAVAILABLE}</p>}
       <nav className={styles.shareNav} aria-label="Songs in this set">
         {prev ? (

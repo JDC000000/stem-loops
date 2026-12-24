@@ -1001,6 +1001,16 @@ export function PlayerScreen(props: ScreenProps) {
     };
   }, [menuOpen]);
 
+  // A tap on a bar of "All chords" goes there, playing or paused, and the sheet stays to read on from.
+  // A loop that does not hold that bar goes off, or it would pull the song straight back.
+  const jumpRef = useRef<(sec: number) => void>(() => {});
+  jumpRef.current = (sec) => {
+    const loop = snapshot.loop;
+    if (loop && (sec < loop.startSec - 0.05 || sec >= loop.endSec)) applyRun({ ...shown, on: false });
+    onSeek(sec);
+  };
+  const onSheetJump = useCallback((sec: number) => jumpRef.current(sec), []);
+
   // ── Simple / Detailed chords (Phase A, D6) ─────────────────────────────────
   // Simple until the stored choice is read (after mount, so the server render
   // and the first client render agree).
@@ -1809,6 +1819,7 @@ export function PlayerScreen(props: ScreenProps) {
         labelledBy="chart-title"
         returnFocus={() => (chartOpener.current?.isConnected ? chartOpener.current : menuButton.current)}
         testId="chart-sheet"
+        className={styles.wideSheet}
       >
         <div className={styles.sheetHead}>
           <h2 id="chart-title" className={styles.sheetTitle}>
@@ -1851,6 +1862,7 @@ export function PlayerScreen(props: ScreenProps) {
             transpose={transpose}
             musicalKey={musicalKey}
             playing={playing}
+            onJump={onSheetJump}
           />
         </div>
       </Sheet>

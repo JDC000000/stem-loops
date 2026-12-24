@@ -278,7 +278,7 @@ export function BandmateSet({ list, part, go = navigate, swap = replacePage, onE
     const playable = (st.kind === 'ready' || st.kind === 'getting-ready') && !!song.job_id;
     const blocked = cannotPlay(song);
     return (
-      <main className={setStyles.page} data-testid="bandmate-chart">
+      <main className={`${setStyles.page} ${setStyles.songPage}`} data-testid="bandmate-chart">
         <button type="button" className={`${setStyles.textLink} ${styles.linkBtn}`} onClick={back} data-testid="bandmate-back">
           {CHART_BACK}
         </button>
@@ -294,7 +294,7 @@ export function BandmateSet({ list, part, go = navigate, swap = replacePage, onE
             {blocked}
           </p>
         ) : (
-          <div className={`${kit.actions} ${kit.stack}`}>
+          <div className={`${kit.actions} ${kit.stack} ${setStyles.songAction}`}>
             <button
               type="button"
               className={kit.primary}

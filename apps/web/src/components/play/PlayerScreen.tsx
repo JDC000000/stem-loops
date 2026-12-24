@@ -18,6 +18,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { ChordOverlay, type NowNext } from '@/components/ChordOverlay';
+import { CHORDS_LOAD_FAILED } from '@/components/ChordOverlay.helpers';
 import { type ChordMode, DEFAULT_CHORD_MODE, readChordMode, writeChordMode } from '@/lib/play/chord-mode';
 import {
   COUNT_IN_NAME,
@@ -119,6 +120,8 @@ export function showSignUpCard(o: { href: string | null; dismissed: boolean; pla
 export const FROM_START = 'Start from the beginning';
 export const DETECTED_NOTE = 'Tempo and key are detected automatically and can be off.';
 export const NO_CHORDS_LINE = 'No chords for this song.';
+/** QA R10 (12-24): when the chords didn't load, "No chords for this song" is not true. */
+export const CHORDS_DIDNT_LOAD_LINE = 'The chords didn\u2019t load.';
 /** Says why there are no chords for as long as the stage without chords is there. Draws nothing. */
 function ReportNoChords({ why, onWhy }: { readonly why: string; readonly onWhy: (why: string | null) => void }) {
   useEffect(() => {
@@ -263,6 +266,7 @@ export function PlayerScreen(props: ScreenProps) {
     onSolo: setSolo,
     onLoop,
     onRetry,
+    retryCount = 0,
     onSpeed,
     onTrainerSpeed,
     title,
@@ -963,9 +967,13 @@ export function PlayerScreen(props: ScreenProps) {
     const doc = globalThis.document;
     doc?.addEventListener('pointerdown', onDoc);
     doc?.addEventListener('keydown', onKey, true);
+    // QA F2 (12-24): Tab past the last item (or focus moved anywhere else) closes the menu, as a
+    // disclosure menu does. Focus stays where it went; back on ⋯ the menu stays open.
+    doc?.addEventListener('focusin', onDoc);
     return () => {
       doc?.removeEventListener('pointerdown', onDoc);
       doc?.removeEventListener('keydown', onKey, true);
+      doc?.removeEventListener('focusin', onDoc);
     };
   }, [menuOpen]);
 
@@ -1299,7 +1307,7 @@ export function PlayerScreen(props: ScreenProps) {
           {`bar ${place.bar} / ${place.bars} · beat ${place.beat}`}
         </span>
       ) : null}
-      <p className={styles.noChordsLine}>{NO_CHORDS_LINE}</p>
+      <p className={styles.noChordsLine}>{reason === CHORDS_LOAD_FAILED ? CHORDS_DIDNT_LOAD_LINE : NO_CHORDS_LINE}</p>
       <ReportNoChords why={reason ?? NO_CHORDS_LINE} onWhy={setNoChordsWhy} />
       {reason && !startShown ? (
         // Why (the provider's own copy: never "failed for this track"; a load
@@ -1507,6 +1515,7 @@ export function PlayerScreen(props: ScreenProps) {
               id="player-menu"
               ref={menuRef}
               className={styles.menu}
+              tabIndex={-1} /* a press on its blank space focuses the menu, not <main> behind it (QA F2) */
             >
               {/* #496: the chord items, like Capo / transpose below, show only
                   when the song has chords (reported by the overlay). */}
@@ -1706,6 +1715,7 @@ export function PlayerScreen(props: ScreenProps) {
               {demoAfter && signUpHref ? <DemoEnd next={demoAfter} signUpHref={signUpHref} playSlot={desktop ? setPlaySlot : undefined} /> : null}
               <ChordOverlay
                 jobId={jobId}
+                retryKey={retryCount}
                 view="stage"
                 positionSec={chordPosition}
                 beatGrid={beatGrid}
@@ -1877,6 +1887,7 @@ export function PlayerScreen(props: ScreenProps) {
         <div className={styles.sheetBody}>
           <ChordOverlay
             jobId={jobId}
+            retryKey={retryCount}
             view="chart"
             positionSec={chordPosition}
             beatGrid={beatGrid}

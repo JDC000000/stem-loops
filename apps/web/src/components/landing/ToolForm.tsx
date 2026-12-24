@@ -32,7 +32,7 @@ import {
 } from '@/lib/pending-link';
 import { hasSessionCookie } from '@/components/chrome/SignedInNav';
 import { MAX_TRACK_SEC, PLAYABLE_STEMS } from '@/lib/play/types';
-import { isFinalStartRefusal, startRefusalMessage } from '@/lib/error-copy';
+import { isFinalStartRefusal, resetDaySentence, startRefusalMessage } from '@/lib/error-copy';
 import {
   LINK_SIGN_IN_AGAIN, UPLOAD_SIGN_IN_HREF, UPLOAD_SIGN_IN_LEAD, UPLOAD_SIGN_IN_PROMPT, UPLOAD_SIGN_UP_HREF, isUploadSignInRefusal,
 } from '@/lib/upload-auth';
@@ -150,16 +150,18 @@ type ErrCode = keyof typeof ERR;
 
 type Phase =
   | { kind: 'idle' }
-  | { kind: 'busy'; pct: number; label: string; msg: string }
+  // `sending`: the file itself is on its way to storage (R12: leaving now loses it, so ask first).
+  | { kind: 'busy'; pct: number; label: string; msg: string; sending?: boolean }
   | { kind: 'done'; jobId: string }
   // `final`: a refusal that trying again cannot get past (402: the month's songs are used up).
-  | { kind: 'failed'; head: string; body: string; final?: boolean }
+  // R9: `resetsAt` is the 402 answer's own `resets_at`, when it carries one.
+  | { kind: 'failed'; head: string; body: string; final?: boolean; resetsAt?: string }
   // #836: a signed-out upload. Nothing was sent; the prompt links to sign-in and back.
   | { kind: 'signin' };
 
 class ApiError extends Error {
   /** `status` 0: no usable answer came back. */
-  constructor(message: string, readonly final = false, readonly code?: string, readonly status = 0) {
+  constructor(message: string, readonly final = false, readonly code?: string, readonly status = 0, readonly resetsAt?: string) {
     super(message);
   }
   /** Passes with time, so an upload in progress asks again (lib/upload-client.ts). */
@@ -207,6 +209,7 @@ async function postJson<T>(url: string, body: unknown, f: typeof fetch = fetch):
       isFinalStartRefusal(res.status),
       typeof (json as { error_code?: unknown }).error_code === 'string' ? (json as { error_code: string }).error_code : undefined,
       res.status,
+      typeof (json as { resets_at?: unknown }).resets_at === 'string' ? (json as { resets_at: string }).resets_at : undefined,
     );
   }
   return json as T;
@@ -400,6 +403,34 @@ export function ToolForm({ deps = browserDeps }: { deps?: ToolFormDeps } = {}) {
     }
   }, []);
 
+  // 29B R1: on a slow phone the form shows seconds before it works. A file picked or a link pasted
+  // in that window is in the inputs but not in state, and the first re-render would clear it. Take
+  // it over once, on mount (a file wins, as a pick does over a link).
+  useEffect(() => {
+    const early = fileRef.current?.files?.[0];
+    if (early) {
+      void setFile(early);
+      return;
+    }
+    const typed = sourceRef.current?.value ?? '';
+    if (typed.trim()) setText(typed);
+    // Runs once on mount.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // 29B R12: Back (or closing the tab) while the file is being sent drops the upload. Ask first,
+  // only while the file itself is on its way (not on the waiting page, not while a job starts).
+  const sendingFile = phase.kind === 'busy' && phase.sending === true;
+  useEffect(() => {
+    if (!sendingFile) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = ''; // older Safari and Chrome ask only when this is set
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [sendingFile]);
+
   /** Start a job. Resolves true when it started (the browser is on its way to the job page). */
   async function runJob(canonicalUrl: string | null): Promise<boolean> {
     const isFile = !!file;
@@ -412,7 +443,7 @@ export function ToolForm({ deps = browserDeps }: { deps?: ToolFormDeps } = {}) {
       let existing = false;
       if (file) {
         const sending = (pct: number) =>
-          setPhase({ kind: 'busy', ...base, pct, label: `Sending file… ${pct}%`, msg: `Sending ${file.name}. Keep this tab open.` });
+          setPhase({ kind: 'busy', ...base, pct, label: `Sending file… ${pct}%`, msg: `Sending ${file.name}. Keep this tab open.`, sending: true });
         const now = deps.now ?? Date.now;
         const prev = sentRef.current;
         let sent: SentUpload;
@@ -433,7 +464,7 @@ export function ToolForm({ deps = browserDeps }: { deps?: ToolFormDeps } = {}) {
             used = await putToR2(first, askPermission, file, {
               onProgress: sending,
               onRetrying: () =>
-                setPhase({ kind: 'busy', ...base, label: 'Trying again…', msg: 'The upload was interrupted. We’re trying again. Keep this tab open.' }),
+                setPhase({ kind: 'busy', ...base, label: 'Trying again…', msg: 'The upload was interrupted. We’re trying again. Keep this tab open.', sending: true }),
             });
           } catch (e) {
             // A final answer to a retry (signed out, out of songs) is shown like one to the first try.
@@ -492,6 +523,7 @@ export function ToolForm({ deps = browserDeps }: { deps?: ToolFormDeps } = {}) {
         head: 'We couldn’t start that song.',
         body: e instanceof Error ? e.message : 'Something went wrong. Please try again.',
         final: e instanceof ApiError && e.final,
+        resetsAt: e instanceof ApiError && e.final ? e.resetsAt : undefined,
       });
       return false;
     }
@@ -699,6 +731,7 @@ export function ToolForm({ deps = browserDeps }: { deps?: ToolFormDeps } = {}) {
         ? (phase.final ? 'Play along' : 'Try again')
         : 'Play along';
   const errText = err ? ERR[err.code] : null;
+  const resetDay = phase.kind === 'failed' && phase.final ? resetDaySentence(phase.resetsAt ?? null) : '';
   const formCls = ['tool', err ? 'is-invalid' : '', dragging ? 'is-dragging' : ''].filter(Boolean).join(' ');
 
   return (
@@ -880,6 +913,17 @@ export function ToolForm({ deps = browserDeps }: { deps?: ToolFormDeps } = {}) {
               <Ic name="alert" />
               <span>
                 <strong>{phase.head}</strong> {phase.body}
+                {/* 29B R9: a refusal that trying again cannot get past (402) gets a next step: the day
+                    the songs come back, when the answer carries it, and the Account page, which shows the allowance. */}
+                {phase.final && (
+                  <>
+                    {resetDay ? ` ${resetDay}` : ''}{' '}
+                    <a href="/account" id="quota-account">
+                      See your songs on your Account page
+                    </a>
+                    .
+                  </>
+                )}
               </span>
             </>
           )}

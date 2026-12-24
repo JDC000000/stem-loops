@@ -35,5 +35,16 @@ export function switchLine(phase: SwitchPhase, vocals: Vocals): string {
   return phase === 'playing' && vocals === 'off' ? 'Vocals off: sing along with the band.' : SWITCH_FACTS;
 }
 
+/**
+ * 29B R11: on a slow phone the switch's Play shows seconds before the page's scripts run, and a tap in
+ * that window was lost. The landing's inline boot script (app/(landing)/layout.tsx) runs this: a tap
+ * on Play that is not ready yet (no data-ready, which HomeSwitch sets on mount) puts this class on
+ * <html>, and HomeSwitch, once mounted, takes it as the tap and starts. Plain ES5, no globals.
+ */
+export const SWITCH_EARLY_TAP_CLASS = 'switch-early-tap';
+export const SWITCH_EARLY_TAP_BOOT =
+  "document.addEventListener('click',function(e){try{var b=e.target&&e.target.closest&&e.target.closest('[data-testid=\"home-switch-play\"]');" +
+  `if(b&&!b.hasAttribute('data-ready'))document.documentElement.classList.add('${SWITCH_EARLY_TAP_CLASS}')}catch(x){}},true);`;
+
 /** HomeDemo fires this on window when it opens the full player, so the switch's loop never plays under it. */
 export const DEMO_OPEN_EVENT = 'stem-loops:demo-open';

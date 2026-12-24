@@ -452,6 +452,7 @@
    number's column gives way. Longhand: Next's CSS step drops the 0 from `flex: 1 1 0`. */
 .surface .rowText { flex-grow: 1; flex-basis: 0; min-width: min-content; }
 .surface .rowMeta { font-size: 14px; color: #8f8f8f; }
+.whole { white-space: nowrap; }
 .surface .pos {
   flex: 0 1 auto;
   min-width: min-content;

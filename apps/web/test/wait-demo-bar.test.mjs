@@ -130,3 +130,12 @@ test('1136 R1: a panel under the demo (stalled, signed out, not found) is not "G
   const css = read('src/components/play/WaitDemo.module.css');
   assert.match(css, /\.bar\[data-state='failed'\],\s*\.bar\[data-state='trouble'\]\s*\{/);
 });
+
+test('the player starts under the bar: the layer sets both variables and the player reads both', () => {
+  const layer = read('src/components/landing/DemoPlayerLayer.module.css');
+  const player = read('src/components/play/Player.module.css').match(/\.root\s*\{([^}]*)\}/)[1];
+  for (const name of ['--player-top', '--player-safe-top']) {
+    assert.match(layer, new RegExp(`${name}:`), `the layer sets ${name}`);
+    assert.ok(player.includes(`var(${name},`), `the player reads ${name}`);
+  }
+});

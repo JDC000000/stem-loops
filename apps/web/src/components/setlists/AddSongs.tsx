@@ -7,7 +7,7 @@
 //
 // Only songs with audio, or with audio on its way: the add route takes no others. A song that
 // failed and a library entry whose audio is gone are left out.
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import type { KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent } from 'react';
 import { Sheet } from '@/components/play/Sheet';
 import { kit } from '@/components/ui/PageKit';
@@ -226,13 +226,23 @@ function AddSongsBody({ onClose, inSet, adding, errors, full, onAdd }: Omit<AddS
               const id = r.song.job_id;
               const mark = marks[id] ?? (adding.includes(id) ? 'adding' : undefined);
               const name = songName(r.listed.label);
-              const detail = [name.artist, itemStateLabel(r.song.state), r.listed.meta].filter(Boolean).join(' · ');
+              const detail = [name.artist, itemStateLabel(r.song.state), ...(r.listed.meta ?? '').split(' · ')].filter(Boolean);
               return (
                 <li key={id} className={`${styles.row} ${styles.wrapRow}`} data-testid="set-add-song" data-job={id}>
                   <span className={styles.rowLink}>
                     <span className={styles.rowText}>
                       <span className={styles.rowTitle}>{name.song}</span>
-                      {detail ? <span className={styles.rowMeta}>{detail}</span> : null}
+                      {detail.length > 0 ? (
+                        // A key stays in one piece: "A minor" never breaks over two lines.
+                        <span className={styles.rowMeta}>
+                          {detail.map((d, i) => (
+                            <Fragment key={i}>
+                              {i > 0 ? ' · ' : ''}
+                              <span className={i > 0 ? styles.whole : undefined}>{d}</span>
+                            </Fragment>
+                          ))}
+                        </span>
+                      ) : null}
                     </span>
                   </span>
                   {!mark && inSet.includes(id) ? (

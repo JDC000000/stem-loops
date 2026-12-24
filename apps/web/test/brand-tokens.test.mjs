@@ -102,7 +102,7 @@ test('A4/M21: --status-failed is #ff5f5f and its tint is the same hue', () => {
 });
 
 // ── A9 / M5 / M20: small text and control edges meet their floors ───────────────
-const SURFACES = ['--bg-page', '--bg-nav', '--bg-surface', '--bg-card', '--bg-elevated', '--bg-selected'];
+const SURFACES = ['--bg-page', '--bg-nav', '--bg-surface', '--bg-card', '--bg-raised', '--bg-elevated', '--bg-selected'];
 
 test('A9: --text-label passes 4.5:1 on every surface; --text-subtle is never small text', () => {
   for (const bg of SURFACES) {
@@ -524,4 +524,25 @@ test('the chord countdown is neutral (review of #333, H-1): #e0e0e0 lit, #737373
   // Contrast: lit 15.4:1, unlit 4.10:1 on the page (>= 3:1 for UI, WCAG 1.4.11).
   assert.ok(ratio(tok('--text-secondary'), tok('--bg-page')) >= 3);
   assert.ok(ratio(tok('--border-control'), tok('--bg-page')) >= 3);
+});
+
+// ── 29C (Jon 12-24): the home page's two cards share ONE raised-card treatment ──
+test('the home cards (demo, pick up) are one raised card: neutral, a step above --bg-card, never lime or a stem hue', () => {
+  const css = uncomment(read('src/styles/landing.css'));
+  const rule = css.match(/^\.demo-card, \.pick-up \{([^}]*)\}/m);
+  assert.ok(rule, 'one shared rule for .demo-card and .pick-up');
+  assert.match(rule[1], /background: var\(--bg-raised\);/);
+  assert.match(rule[1], /border: 1px solid var\(--border-raised\);/);
+  assert.match(rule[1], /box-shadow: var\(--shadow-raised\);/);
+  for (const sel of ['demo-card', 'pick-up']) {
+    for (const m of css.matchAll(new RegExp(`(^|[},\\s])\\.${sel}(?![\\w-])[^{]*\\{([^}]*)\\}`, 'g'))) {
+      assert.doesNotMatch(m[2], /--accent|#a3e635|--stem-|--wf-idle-/i, `.${sel} takes lime or a stem hue`);
+    }
+  }
+  const raised = tok('--bg-raised');
+  assert.ok(lum(raised) > lum(tok('--bg-card')) && lum(raised) < lum(tok('--bg-elevated')), 'between --bg-card and --bg-elevated');
+  assert.ok(ratio(tok('--text-muted'), raised) >= 4.5 && ratio(tok('--text-secondary'), raised) >= 4.5);
+  const edge = TOKENS.match(/--border-raised:\s*rgba\(255,\s*255,\s*255,\s*([\d.]+)\)/);
+  assert.ok(edge && +edge[1] >= 0.1 && +edge[1] <= 0.14, 'the edge is 10-14% white');
+  assert.match(TOKENS, /--shadow-raised:\s*inset 0 1px 0 rgba\(255,\s*255,\s*255,\s*0\.0[4-6]\)/, 'a 4-6% white top highlight');
 });

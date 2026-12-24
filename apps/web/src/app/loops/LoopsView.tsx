@@ -60,6 +60,7 @@ import { getStoredHistoryEntries } from '@/lib/history';
 import { jobLabel } from '@/lib/job-label';
 import { loadRetryInfo } from '@/lib/job-retry-info';
 import { spellKey } from '@/lib/play/notation';
+import { DID_NOT_FINISH } from '@/lib/song-state';
 import { songName } from '@/lib/song-title';
 import {
   LOOPS_CLOSED_SHORT,
@@ -349,7 +350,7 @@ export const ROW_STATE_COPY: Readonly<Record<RowState, string>> = {
   make: '',
   making: 'Making loops…',
   splitting: 'Still splitting…',
-  failed: 'Didn’t finish',
+  failed: DID_NOT_FINISH,
   expired: 'Expired',
 };
 

@@ -5,6 +5,7 @@
 // Free, Pro and Studio alike (US AC 1.9, 5.6, 5.7): nothing here, and no set-list route,
 // looks at the plan (test/set-lists-routes.test.mjs greps for it).
 import { DEMO_SONGS } from './demo-catalog.ts';
+import { DID_NOT_FINISH } from './song-state.ts';
 
 /** At most this many lists per account (#322). */
 export const MAX_SET_LISTS = 50;
@@ -105,7 +106,7 @@ export function itemStateLabel(state: SetListItemState): string | null {
     case 'processing':
       return 'Processing';
     case 'failed':
-      return 'Did not finish';
+      return DID_NOT_FINISH;
     case 'expired':
       return 'Audio expired';
     case 'unavailable':

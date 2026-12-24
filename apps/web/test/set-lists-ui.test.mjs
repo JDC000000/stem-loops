@@ -386,13 +386,13 @@ test('30B: a song that did not finish says so and opens its own page; one being 
     try {
       await dom.mount(React.createElement(SetListView, { id: LIST }));
       await dom.act();
-      assert.deepEqual([state('f1'), state('p1')], ['Did not finish', 'Processing']);
+      assert.deepEqual([state('f1'), state('p1')], ['Didn’t finish', 'Processing']);
       assert.equal(row('f1').querySelector('a').getAttribute('href'), '/jobs/jf', 'its own page, not the set\'s player');
       assert.equal(row('p1').querySelector('a').getAttribute('href'), `/jobs/jp?set=${LIST}`);
       assert.equal(dom.find('[data-testid="set-play"]'), null, 'neither can play');
       await dom.act(() => dom.find('[data-testid="set-edit"]').click());
       assert.equal(dom.findAll('[data-testid="set-items"] a').length, 0);
-      assert.equal(state('f1'), 'Did not finish');
+      assert.equal(state('f1'), 'Didn’t finish');
     } finally {
       f.restore();
       await dom.unmountAll();

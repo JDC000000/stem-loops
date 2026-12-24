@@ -237,7 +237,19 @@
 .lp-song[data-state='make'] .lp-song-state { color: var(--text-muted); font-weight: 400; }
 .lp-song[data-state='splitting'] .lp-song-state,
 .lp-song[data-state='making'] .lp-song-state { color: var(--text-secondary); }
-.lp-song[data-state='failed'] .lp-song-state { color: var(--status-failed); }
+.lp-song[data-state='failed'] .lp-song-state { justify-content: flex-start; color: var(--status-failed); font-size: 14px; font-weight: 400; text-align: left; }
+/* under the artist, as in the library and set lists */
+.lp-song[data-state='failed'] {
+  grid-template-areas:
+    'title title chev'
+    'meta meta chev'
+    'state state chev';
+}
+.lp-song[data-state='failed'][data-lines='1'] {
+  grid-template-areas:
+    'title title chev'
+    'state state chev';
+}
 .lp-song[data-state='expired'] .lp-song-state { color: var(--text-label); }
 /* rows that cannot give loops are quieter */
 .lp-song[data-state='failed'] .lp-song-id,

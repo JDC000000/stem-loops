@@ -50,6 +50,7 @@ async function loadModule() {
     .replace(/from ['"]@\/lib\/chords-claim['"]/g, `from '${real('src/lib/chords-claim.ts')}'`)
     .replace(/from ['"]@\/lib\/job-label['"]/g, `from '${real('src/lib/job-label.ts')}'`)
     .replace(/from ['"]@\/lib\/song-title['"]/g, `from '${real('src/lib/song-title.ts')}'`)
+    .replace(/from ['"]@\/lib\/song-state['"]/g, `from '${real('src/lib/song-state.ts')}'`)
     .replace(/from ['"]@\/lib\/loops\/availability['"]/g, `from '${real('src/lib/loops/availability.ts')}'`);
   const unknown = [...js.matchAll(/from ['"](@\/[^'"]+)['"]/g)].map((m) => m[1]);
   assert.deepEqual(unknown, [], `LoopsView imports ${unknown.join(', ')}, which this loader does not map`);

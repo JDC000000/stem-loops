@@ -14,6 +14,7 @@
 // Pure and free of `@/` imports so src/lib/library.test.mjs can load it directly.
 import { jobLabel, shortSource } from './job-label.ts';
 import { RETENTION_MS } from './retention.ts';
+import { DID_NOT_FINISH } from './song-state.ts';
 import { songThumbnailUrl } from './song-thumb.ts';
 import { demoForJobId } from './demo-catalog.ts';
 import { spellKey } from './play/notation.ts';
@@ -94,7 +95,7 @@ export function songState(status: string | null | undefined): SongState {
 
 /** The chip a row carries, or null for a playable (or unknown) one. */
 export function stateChip(state: SongState): string | null {
-  if (state === 'failed') return 'Failed';
+  if (state === 'failed') return DID_NOT_FINISH;
   if (state === 'processing') return 'Processing';
   if (state === 'expired') return AUDIO_EXPIRED;
   return null;

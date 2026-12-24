@@ -57,7 +57,7 @@
 // that sent one, reloads the list once that DELETE has settled (a refusal says so). An ignored
 // early tap on Undo says "Tap Undo again …". While a DELETE is in flight, ↑ ↓, drag and × wait.
 //
-// A row whose song cannot play says why: "Did not finish" (opens the song's page), "Audio expired" (a link: "Make it again" makes its
+// A row whose song cannot play says why: "Didn’t finish" (opens the song's page), "Audio expired" (a link: "Make it again" makes its
 // audio, POST itemAudioApi, once per tap, and the row then opens the song's page), "Unavailable" (an upload, which has to be uploaded
 // again, or a demo song that is gone), "Processing".
 //

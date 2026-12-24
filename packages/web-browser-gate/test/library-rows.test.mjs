@@ -11,7 +11,7 @@
 // checks that:
 //   * a long title gets most of the row's width and up to two lines (it is
 //     never cut to one line while a second would fit);
-//   * a failed song shows a visible "Failed" chip (a 22 px pill) and no video
+//   * a failed song shows a visible "Didn’t finish" (plain words on their own line) and no video
 //     still; a processing song a "Processing" chip (UI audit 12-23: a quiet 18 px
 //     filled chip whose 11 px+ text fits it); a ready song no chip;
 //   * no <img> is left on the page in a broken state, and each broken one is
@@ -132,7 +132,7 @@ for (const [w, h] of [[390, 844], [360, 800]]) {
             rowW: ar.width,
             rowH: ar.height,
             chip: chip ? {
-              text: chip.textContent, h: cr.height, r: cs.borderTopLeftRadius, visible: cr.width > 0 && cs.visibility !== 'hidden',
+              text: chip.textContent, h: cr.height, w: cr.width, r: cs.borderTopLeftRadius, visible: cr.width > 0 && cs.visibility !== 'hidden',
               font: parseFloat(cs.fontSize), fits: chip.scrollWidth <= chip.clientWidth + 1 && chip.scrollHeight <= chip.clientHeight + 1,
               color: cs.color,
             } : null,
@@ -159,17 +159,17 @@ for (const [w, h] of [[390, 844], [360, 800]]) {
         if (r.rowH < 44) f.push(`${rt}: row is ${r.rowH.toFixed(1)}px tall`);
         for (const i of r.imgs) if (i.broken) f.push(`${rt}: a broken <img> is still on the page`);
         if (r.state === 'failed') {
-          if (!r.chip || r.chip.text !== 'Failed' || !r.chip.visible) f.push(`${rt}: no visible "Failed" chip (${JSON.stringify(r.chip)})`);
+          if (!r.chip || r.chip.text !== 'Didn’t finish' || !r.chip.visible) f.push(`${rt}: no visible "Didn’t finish" (${JSON.stringify(r.chip)})`);
           if (r.imgs.length) f.push(`${rt}: a failed song shows a video still`);
           if (/https?:/.test(r.title)) f.push(`${rt}: the title is the raw URL`);
         } else if (r.state === 'processing') {
           if (!r.chip || r.chip.text !== 'Processing') f.push(`${rt}: no "Processing" chip`);
         } else if (r.chip) f.push(`${rt}: a ${r.state} song carries a chip "${r.chip.text}"`);
-        // "Failed" keeps the 22px outlined pill; the neutral chip is the audit's 18px filled chip.
-        // Either way its text is >= 11px, fits inside it, and the row stays a >= 60px target.
-        if (r.chip && r.state === 'failed' && (Math.abs(r.chip.h - 22) > 0.5 || parseFloat(r.chip.r) < 11)) f.push(`${rt}: chip is ${r.chip.h}px tall, radius ${r.chip.r} (want a 22px pill)`);
+        // "Didn’t finish" is plain words, 14px, on a line of its own; the neutral chip is 18px, filled.
+        // Either way its text is >= 13px, fits inside it, and the row stays a >= 60px target.
+        if (r.chip && r.state === 'failed' && (r.chip.font !== 14 || parseFloat(r.chip.r) !== 0 || r.chip.w < r.titleW - 1)) f.push(`${rt}: ${JSON.stringify(r.chip)} (want 14px words on their own line, no pill)`);
         if (r.chip && r.state !== 'failed' && Math.abs(r.chip.h - 18) > 0.5) f.push(`${rt}: chip is ${r.chip.h}px tall (want the 18px chip)`);
-        if (r.chip && (r.chip.font < 11 || !r.chip.fits)) f.push(`${rt}: chip text is not readable (${r.chip.font}px, fits ${r.chip.fits})`);
+        if (r.chip && (r.chip.font < 13 || !r.chip.fits)) f.push(`${rt}: chip text is not readable (${r.chip.font}px, fits ${r.chip.fits})`);
         if (r.chip && r.chip.color === 'rgba(0, 0, 0, 0)') f.push(`${rt}: chip text is transparent`);
         if (r.rowH < 60 - 0.5) f.push(`${rt}: row is ${r.rowH.toFixed(1)}px tall, want the 60px row`);
       }

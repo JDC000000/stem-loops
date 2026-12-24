@@ -90,9 +90,11 @@ async function bundle() {
   return { js: js.text, css: nextCss(res) };
 }
 
-async function open(browser, built, [width, height], part = null, init = null) {
+// `percent`: text drawn at that size (as a phone's or a browser's text setting does; a mobile
+// context, as in player-large-text). `chordsMs`: the chords arrive that much later.
+async function open(browser, built, [width, height], part = null, init = null, { percent = 100, chordsMs = 0 } = {}) {
   const phone = width < 1000;
-  const ctx = await browser.newContext({ viewport: { width, height }, isMobile: phone, hasTouch: phone });
+  const ctx = await browser.newContext({ viewport: { width, height }, isMobile: phone || percent !== 100, hasTouch: phone || percent !== 100 });
   if (part) await ctx.addInitScript((p) => localStorage.setItem('sl.play.part.v1', p), part);
   if (init) await ctx.addInitScript(init);
   const page = await ctx.newPage();
@@ -105,13 +107,18 @@ async function open(browser, built, [width, height], part = null, init = null) {
         contentType: 'text/html',
         body:
           '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
-          '<link rel="stylesheet" href="/out.css"></head><body style="margin:0"><div id="root"></div>' +
+          '<link rel="stylesheet" href="/out.css">' +
+          (percent === 100 ? '' : `<style>html{-webkit-text-size-adjust:${percent}% !important;text-size-adjust:${percent}% !important}</style>`) +
+          '</head><body style="margin:0"><div id="root"></div>' +
           `<script>window.__sections=${JSON.stringify(SECTIONS)};</script><script src="/out.js"></script></body></html>`,
       });
     if (u.pathname === '/out.js') return route.fulfill({ contentType: 'text/javascript', body: built.js });
     if (u.pathname === '/out.css') return route.fulfill({ contentType: 'text/css', body: built.css });
     if (u.pathname.endsWith('/play-chords')) return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ signed_url: '/signed.json', expires_in_sec: 60 }) });
-    if (u.pathname === '/signed.json') return route.fulfill({ contentType: 'application/json', body: JSON.stringify(CHORDS) });
+    if (u.pathname === '/signed.json') {
+      if (chordsMs) await new Promise((r) => setTimeout(r, chordsMs));
+      return route.fulfill({ contentType: 'application/json', body: JSON.stringify(CHORDS) });
+    }
     return route.fulfill({ status: 404, body: 'not found' });
   });
   await page.goto('http://gate.test/');
@@ -124,6 +131,8 @@ async function open(browser, built, [width, height], part = null, init = null) {
   await page.waitForFunction(() => /[A-G]/.test(document.querySelector('[data-testid="player-harmony-track"]').textContent), null, { timeout: 30000 });
   return { ctx, page, errors, show };
 }
+
+const frames = (page) => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(r)))));
 
 const measure = () => {
   const card = document.querySelector('[data-testid="start-card"]');
@@ -208,7 +217,9 @@ async function check(page, tag, want = {}) {
     const h = m.hero;
     assert.ok(h, `${tag}: no big-chord block`);
     assert.deepEqual([h.covered, h.opacity, h.visibility, h.pointer, h.hidden], ['true', '0', 'visible', 'none', 'true'], `${tag}: the covered block is not hidden as it should be`);
-    assert.ok(Math.abs(t - h.top) <= 1, `${tag}: the card's top (${t}) is not the big chord's top (${h.top})`);
+    // At the CSS place (slow chords) the card may hang a little below the block's top.
+    if (want.cssPlace) assert.ok(t >= h.top - 1, `${tag}: the card (${t}) is above the big chord (${h.top})`);
+    else assert.ok(Math.abs(t - h.top) <= 1, `${tag}: the card's top (${t}) is not the big chord's top (${h.top})`);
     assert.ok(m.lineMin > 0 && m.grid !== null, `${tag}: no chord grid`);
     assert.ok(m.shownLine !== null && m.shownLine <= m.area + 0.5, `${tag}: the current bar line is not drawn inside the chord area (${m.shownLine} / ${m.area})`);
     if (m.natural + m.lineMin <= Math.floor(m.area - t)) {
@@ -268,6 +279,8 @@ for (const vp of SIZES) {
       await check(page, `${tag}-again`, { transport: false });
       await page.click('[data-testid="start-part-guitar"]');
       await page.waitForSelector('[data-testid="start-pending"]');
+      // The block takes the waiting card's height one render after the card has it: a frame later.
+      await frames(page);
       await check(page, `${tag}-waiting`, { transport: false });
       assert.equal(await page.evaluate(() => document.activeElement?.id), 'start-pending');
       await page.click('[data-testid="start-cancel"]');
@@ -310,6 +323,63 @@ for (const vp of [[1024, 500], [1024, 625], [1280, 800], [1366, 625]])
     }
   });
 
+// Review R2 of #1131 (m1): slow chords do not keep the card hidden. It waits unseen for the chord
+// stage only for a moment (StartCard CHORDS_WAIT_MS), then shows at its CSS place and stays there,
+// through the chords arriving and the song becoming ready; the block under it takes its height.
+for (const vp of [[1024, 625], [1280, 800]])
+  test(`${vp.join('x')}: chords 2 s late, the card shows at once and in one place only`, async () => {
+    const record = () => {
+      window.__frames = [];
+      window.__mounted = null;
+      const f = () => {
+        const c = document.querySelector('[data-testid="start-card"]');
+        if (c && window.__mounted === null) window.__mounted = performance.now();
+        if (c && getComputedStyle(c).visibility !== 'hidden') {
+          const r = c.getBoundingClientRect();
+          window.__frames.push([performance.now(), `${Math.round(r.left)},${Math.round(r.top)},${Math.round(r.width)}x${Math.round(r.height)}`]);
+        }
+        requestAnimationFrame(f);
+      };
+      requestAnimationFrame(f);
+    };
+    const { ctx, page, errors, show } = await open(browser, built, vp, null, record, { chordsMs: 2000 });
+    try {
+      await show({ kind: 'ready' }, ready());
+      await page.waitForTimeout(200);
+      const [mounted, frames] = await page.evaluate(() => [window.__mounted, window.__frames]);
+      assert.ok(frames.length > 0, 'the card never showed');
+      assert.ok(frames[0][0] - mounted < 1000, `the card showed ${Math.round(frames[0][0] - mounted)} ms after it was mounted`);
+      const boxes = frames.map(([, b]) => b);
+      assert.deepEqual([...new Set(boxes)], [boxes.at(-1)], 'the card showed in more than one place or size');
+      const m = await check(page, `${vp.join('x')}-late`, { transport: true, cssPlace: true });
+      assert.ok(m.hero.top <= m.box[1] + 0.5, 'the card is above the big chord');
+      assert.deepEqual(errors, []);
+    } finally {
+      await ctx.close();
+    }
+  });
+
+// Review R2 of #1131 (m3): with large text and a remembered part, the held row is the transport's
+// size, words and all ("Play mutes guitar" over the seek line), so the card does not move.
+for (const vp of [[1024, 768], [1280, 800]])
+  test(`${vp.join('x')}, text at 200 %, a remembered part: the held row is the transport's box, and the card does not move`, async () => {
+    const { ctx, page, errors, show } = await open(browser, built, vp, 'guitar', null, { percent: 200 });
+    try {
+      await frames(page);
+      const box = (sel) => page.$eval(sel, (e) => { const r = e.getBoundingClientRect(); return [Math.round(r.top), Math.round(r.height)]; });
+      const card = () => page.$eval('[data-testid="start-card"]', (e) => { const r = e.getBoundingClientRect(); return [Math.round(r.left), Math.round(r.top)]; });
+      assert.equal(await page.locator('[data-layout="desktop"][data-large-text]').count(), 1, 'not the large-text computer layout');
+      const hold = await box('[data-testid="transport-hold"]');
+      const before = await card();
+      await show({ kind: 'ready' }, ready());
+      assert.deepEqual(await box('[data-testid="transport"]'), hold, 'the transport is not where its room was held');
+      assert.deepEqual(await card(), before, 'the card moved when the song became ready');
+      assert.deepEqual(errors, []);
+    } finally {
+      await ctx.close();
+    }
+  });
+
 // Review R1 of #1131 (B1): with the card up on a computer the covered big chord is still
 // "visible" to Playwright, by the journeys' own locator and wait (j1-first-run, j8-a11y), while a
 // click there lands on the card (the Tab order is the Tab test's, below).
@@ -318,8 +388,8 @@ for (const vp of [[1280, 800], [1280, 900]])
     const { ctx, page, errors, show } = await open(browser, built, vp);
     try {
       await show({ kind: 'ready' }, ready());
-      // `inert` is not checked here: React 18 (a stale local install) drops `inert: true`; React 19 renders it.
-      assert.equal(await page.locator('[data-testid="phone-hero"][data-covered][aria-hidden="true"]').count(), 1);
+      // Out of the Tab order and the accessibility tree (React 19 renders `inert: true` as `inert=""`).
+      assert.equal(await page.locator('[data-testid="phone-hero"][data-covered][aria-hidden="true"][inert]').count(), 1, 'the covered block is not inert');
       const nowName = page.locator('[data-testid="phone-chords"] [data-testid="playhead-now-name"]').first();
       await nowName.waitFor({ state: 'visible', timeout: 5000 });
       assert.ok((await nowName.innerText()).trim().length > 0, 'the Now name is empty');
@@ -335,7 +405,6 @@ for (const vp of [[1280, 800], [1280, 900]])
 // Review R1 of #1131 (m1, m4, m5): a window resized with the card up places it as opening there
 // would (its old place is not kept), and below the computer query the card has no inline top left.
 test('1024x625 resized to 1280x800, then to 1000x800: the card goes where it opens there', async () => {
-  const frames = (page) => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(r)))));
   const fresh = await open(browser, built, [1280, 800]);
   let want;
   try {

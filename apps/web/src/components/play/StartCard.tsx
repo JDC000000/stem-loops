@@ -27,6 +27,14 @@ export const withoutLabel = (p: Part): string => `Play without ${partLabel(p).to
 export const pendingText = (p: Part | null): string =>
   p ? `Starting without ${partLabel(p).toLowerCase()} as soon as the song is ready.` : 'Starting as soon as the song is ready.';
 
+/**
+ * A computer: how long the card waits unseen for the chord stage to be drawn, so it can show over
+ * the big chord at once. Slower chords: it shows at its CSS place and stays there (29C, review R2).
+ */
+export const CHORDS_WAIT_MS = 300;
+/** The chord stage's message while its chords are still to come (ChordOverlay, play-chords-loader). */
+const CHORDS_ON_THE_WAY = '[data-testid="completed-job-message"]:is([data-state="loading"], [data-state="ready"])';
+
 export interface StartCardState {
   readonly phaseKind: string;
   /** Stems in hand while loading. 0 = the audio may have expired: show nothing yet. */
@@ -104,6 +112,11 @@ export function StartCard({ part, pending, stems, canCount, progress, missing, m
     // On a computer the card lies over the big-chord block, which is made as tall as the part of
     // the card above the current bar line (`onCover`), so the bars start below the card.
     let coverPx = -1;
+    // The chords are slow (CHORDS_WAIT_MS): the card stops waiting for the block and shows at its
+    // CSS place. Shown there, it stays there for as long as it is up (`atCss`), block or not, so it
+    // never moves; the block below it still takes the card's height.
+    let waited = false;
+    let atCss = false;
     const fit = () => {
       const card = cardRef.current;
       if (!card || !area) return;
@@ -131,11 +144,17 @@ export function StartCard({ part, pending, stems, canCount, progress, missing, m
           // transport grow): there the card keeps the CSS place, as before 29C, and lies over the
           // position line rather than lose its own room. Neither place depends on the area's
           // height, which changes as the song becomes ready, so the card does not move then.
-          const top = Math.min(block, card.getBoundingClientRect().top);
-          card.style.top = `${Math.round(top - anchor.getBoundingClientRect().top)}px`;
-        } else if (area.querySelector('[data-testid="completed-job-message"][data-state="loading"]')) {
-          // The chords are on their way: the card waits unseen, so it never shows here and then moves.
+          if (!atCss) {
+            const top = Math.min(block, card.getBoundingClientRect().top);
+            card.style.top = `${Math.round(top - anchor.getBoundingClientRect().top)}px`;
+          }
+        } else if (!waited && area.querySelector(CHORDS_ON_THE_WAY)) {
+          // The chords are on their way (fetched, or fetched and the stage not drawn yet): the card
+          // waits unseen, so it never shows here and then moves. Not for long (CHORDS_WAIT_MS).
           return;
+        } else {
+          // No block, and none coming soon (no chords, or slow ones): the CSS place, for good.
+          atCss = true;
         }
       }
       const top = card.getBoundingClientRect().top;
@@ -143,8 +162,7 @@ export function StartCard({ part, pending, stems, canCount, progress, missing, m
       // The bars start below the card when all of the card and the current bar line fit. If not
       // (large text, a short window) the card takes the whole room to the area's end, as before
       // 29C, and lies over the line: a choice is never hidden to keep a line of bars in view.
-      const keep = block !== null && line > 0 && natural + line <= full;
-      if (full > 0) setMaxHeight(keep ? full - line : full);
+      if (full > 0) setMaxHeight(full);
       if (block !== null) {
         // The block ends where the card does, or (the card lying over the bar line) above the line.
         const h = Math.max(0, Math.floor(Math.min(top + Math.min(natural, full), box.bottom - line) - block));
@@ -179,12 +197,19 @@ export function StartCard({ part, pending, stems, canCount, progress, missing, m
       }
     };
     fit();
+    const late = desktop
+      ? setTimeout(() => {
+          waited = true;
+          fit();
+        }, CHORDS_WAIT_MS)
+      : null;
     // The chords can arrive after the card.
     // On a computer the room below the card depends on the bar lines, which can change with them,
     // and the big-chord block moves up a little once it is covered (its style).
     const mo = area && typeof MutationObserver === 'function' ? new MutationObserver(desktop ? fit : skipCovered) : null;
     if (area) mo?.observe(area, desktop ? { childList: true, subtree: true, attributeFilter: ['data-line-min', 'style'] } : { childList: true, subtree: true });
     const off = () => {
+      if (late !== null) clearTimeout(late);
       mo?.disconnect();
       giveBack();
       if (desktop) {

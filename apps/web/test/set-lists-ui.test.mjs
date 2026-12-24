@@ -666,3 +666,49 @@ test('QA R7: turning a share link on or off after the session ended says so, wit
     } finally { f.restore(); await dom.unmountAll(); }
   });
 });
+
+// A read that fails offers "Try again" in place, and says our end only when our server answered.
+for (const [name, comp, api, ok, loaded] of [
+  ['/sets', () => React.createElement(SetListsIndex), '/api/set-lists', { lists: [] }, '[data-testid="sets-empty"]'],
+  [
+    '/sets/<id>',
+    () => React.createElement(SetListView, { id: LIST }),
+    `/api/set-lists/${LIST}`,
+    { list: { id: LIST, name: 'Friday', updated_at: 'x', items: [] } },
+    '[data-testid="set-name"]',
+  ],
+]) {
+  test(`${name}: a failed load has "Try again"; it loads the page and gives the title the focus`, async () => {
+    await withDom(async (dom) => {
+      let answer = () => [500, {}];
+      const f = stubFetch((url) => (url === api ? answer() : [200, {}]));
+      try {
+        dom.window.document.cookie = SESSION_COOKIE;
+        await dom.mount(comp());
+        await dom.act();
+        const btn = () => dom.find('[data-testid="sets-retry"]');
+        const said = () => btn().previousElementSibling.textContent;
+        assert.match(said(), /This is on our end\.$/);
+        const asked = () => f.calls.filter((c) => c.url === api).length;
+        assert.equal(asked(), 1);
+        btn().focus();
+        answer = () => { throw new TypeError('Failed to fetch'); };
+        await dom.act(() => btn().click());
+        await dom.act();
+        assert.equal(asked(), 2, 'it asks again');
+        assert.equal(said(), 'We could not reach stem-loops. Check your connection and try again.', 'no answer: not "our end"');
+        assert.equal(dom.window.document.activeElement, btn(), 'still failed: focus stays on the button');
+        assert.equal(btn().textContent, 'Try again');
+        answer = () => [200, ok];
+        await dom.act(() => btn().click());
+        await dom.act();
+        assert.ok(dom.find(loaded), 'loaded without leaving the page');
+        assert.equal(btn(), null);
+        assert.equal(dom.window.document.activeElement, dom.find('main h1'), 'the title has the focus');
+      } finally {
+        f.restore();
+        await dom.unmountAll();
+      }
+    });
+  });
+}

@@ -88,25 +88,20 @@ export const gettingReadyLine = (song: SetSong): string => {
 };
 
 export const PLAY_SET = 'Play the set';
-export const SEE_CHORDS = 'See the chords';
-export const OPEN_FIRST = 'Open song 1';
-/** The one primary action, always the first song. It says "Play" only when that song plays now. */
-export function primaryAction(songs: readonly SetSong[]): { song: SetSong; label: string; plays: boolean } | null {
-  const first = songs[0];
-  if (!first) return null;
-  const { kind } = songStatus(first);
-  if (kind === 'ready') return { song: first, label: PLAY_SET, plays: true };
-  return { song: first, label: kind === 'chords' || first.chart ? SEE_CHORDS : OPEN_FIRST, plays: false };
+/** The one primary action: there once a song can play. Green means play, so before that there is none. */
+export function primaryAction(songs: readonly SetSong[]): { song: SetSong; label: string } | null {
+  const song = songs.find((s) => songStatus(s).kind === 'ready');
+  return song ? { song, label: PLAY_SET } : null;
 }
-/** Under the set's name while any song has chords but no audio: what a tap on a song is for. */
-export const COPY_HINT = 'Tap a song to see its chords, or to get its audio and play along.';
+/** Under the set's name while any song has chords but no audio. */
+export const COPY_HINT = 'Chords now. Open a song to get its audio.';
 /** With some songs ready as well: the play mark on a row is what tells them apart. */
-export const COPY_HINT_MIXED = 'Songs marked ▶ play now. Tap another to see its chords or get its audio.';
+export const COPY_HINT_MIXED = 'Songs marked ▶ play now. Open another to get its audio.';
 export const OPENING = 'Getting this song ready…';
 /** Only on a song that opens the player now. */
 export const CHART_PLAY = 'Play along';
 /** Its audio is not made yet: the tap makes it. */
-export const GET_AUDIO = 'Get the audio to play along';
+export const GET_AUDIO = 'Get the audio';
 /** Its audio is being made: the tap goes to the page that shows how far it is. */
 export const SEE_PROGRESS = 'See how far it is';
 export const CHART_BACK = '‹ Back to the set';

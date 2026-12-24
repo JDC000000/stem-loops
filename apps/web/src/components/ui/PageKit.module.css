@@ -106,7 +106,8 @@
   color: var(--accent-text);
   max-width: 100%;
 }
-.primary:hover { background: var(--accent-hover); }
+/* Only where there is a mouse: on a phone the hover stays after the tap and the button looks washed out. */
+@media (hover: hover) { .primary:hover { background: var(--accent-hover); } }
 .primary > .label { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .actions > .primary { padding: 0 22px; }
 .secondary {

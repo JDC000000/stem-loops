@@ -88,6 +88,7 @@ import {
 import { deleteCopyNote, shareCopyNote } from '@/lib/demo-sets';
 import { SHARE_COPY_NOTE } from '@/lib/set-share';
 import { songName } from '@/lib/song-title';
+import { RowMeta } from './RowMeta';
 import { ShareSet } from './ShareSet';
 import { BandmateSet } from '@/components/set-share/BandmateSet';
 import { readPart } from '@/lib/play/presets';
@@ -780,7 +781,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
     <main className={styles.page} data-testid="set-view" data-state="ok" data-demo={list.is_demo ? 'true' : 'false'}>
       {/* UI audit 12-23 (Jon: "Play at the top"): the shared header pattern (components/ui/PageKit):
           back, title, meta, then ONE action row: Play the set, Share, Edit. In Edit mode it is
-          Done, Rename and, at the far end, a quiet red "Delete set" (it still asks first). */}
+          Done and Rename; "Delete set" is under the list (it still asks first). */}
       <a className={kit.back} href="/sets">‹ Set lists</a>
       <h1 className={`${kit.title} ${styles.focusTarget}`} data-testid="set-name" ref={setTitle} tabIndex={-1}>
         {list.name}
@@ -830,11 +831,6 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
               Rename
             </button>
           ) : null}
-          {editable && editing ? (
-            <button ref={deleteButton} type="button" className={kit.danger} data-testid="set-delete" onClick={() => setConfirm(true)}>
-              Delete set
-            </button>
-          ) : null}
         </div>
       ) : null}
       {editing && itemCount > 1 ? (
@@ -854,7 +850,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
       {list.items.length === 0 ? (
         <>
           <p className={styles.status} data-testid="set-empty">
-            No songs yet. Open a song from your <a href="/history" style={{ color: 'inherit' }}>song library</a> and choose ⋯ then “Add to set list…”.
+            No songs yet. Open a song from your song library and choose ⋯ then “Add to set list…”.
           </p>
           {/* UI audit 12-23: the empty set's next step is a button, not only a sentence. */}
           {editable ? (
@@ -902,7 +898,9 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
             const playable = it.state === 'ready' && !!it.job_id;
             const name = songName(it.title);
             // A song that did not finish opens its own page: why, and how to try again.
-            const href = playable ? playHref(it.job_id as string, list.id) : it.failed_job_id ? failedHref(it.failed_job_id) : null;
+            // One that is still being made opens the page that says how far it is.
+            const opens = playable || (it.state === 'processing' && !!it.job_id);
+            const href = opens ? playHref(it.job_id as string, list.id) : it.failed_job_id ? failedHref(it.failed_job_id) : null;
             const body = (
               <>
                 <span className={`${styles.pos} ${draggable ? styles.posInHandle : ''}`} aria-hidden="true">
@@ -910,12 +908,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
                 </span>
                 <span className={styles.rowText}>
                   <span className={`${styles.rowTitle} ${playable || chartReadable ? '' : styles.dim}`}>{name.song}</span>
-                  {name.artist ? <span className={styles.rowMeta}>{name.artist}</span> : null}
-                  {label ? (
-                    <span className={styles.chip} data-testid="set-item-state" data-state={it.state}>
-                      <span className={styles.chipText}>{label}</span>
-                    </span>
-                  ) : null}
+                  <RowMeta artist={name.artist} state={label} of={it.state} />
                 </span>
               </>
             );
@@ -1023,6 +1016,11 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
         </ol>
       )}
 
+      {editable && editing ? (
+        <button ref={deleteButton} type="button" className={`${kit.danger} ${styles.deleteSet}`} data-testid="set-delete" onClick={() => setConfirm(true)}>
+          Delete set
+        </button>
+      ) : null}
       {editable ? (
         <ShareSet
           open={sharing}

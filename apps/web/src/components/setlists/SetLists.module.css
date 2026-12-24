@@ -440,7 +440,7 @@
   transform: rotate(45deg);
 }
 .chordOptions[open] > summary::after { margin: 4px 6px 0 4px; transform: rotate(225deg); }
-.chordOptions > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.chordOptions > summary:focus-visible { outline: 2px solid var(--text-primary); outline-offset: 2px; }
 .chordOptionsName { font-weight: var(--weight-semibold); }
 .chordOptionsNow { margin-left: auto; color: var(--text-secondary); }
 .chordOptionsBody { max-width: 480px; padding-bottom: var(--space-2); }
@@ -526,7 +526,6 @@
   color: var(--text-muted);
   font-size: 13px;
 }
-.surface .rowTitle.dim + .chip { color: #8f8f8f; font-size: 12px; }
 .rowCount {
   margin-left: auto;
   padding: 0 0 0 12px;
@@ -561,3 +560,10 @@
 .moveRow { flex: 1 0 100%; display: flex; gap: var(--space-2); padding: 0 0 12px 38px; }
 .moveRow > .secondary { gap: 6px; padding: 0 18px; border-radius: var(--radius-full); }
 .moveRow > .secondary:disabled { color: var(--text-disabled); border-color: var(--border-default); cursor: default; }
+
+/* "Toto · Did not finish": one line. The artist gives way, the state never does. */
+.rowState { display: flex; min-width: 0; white-space: nowrap; }
+.rowState > :first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.rowState > .state { flex: none; white-space: pre; color: var(--text-secondary); }
+/* Under the list, on its left edge: far from Done, and it still asks first. */
+.deleteSet { margin: 0 0 var(--space-4) -8px; }

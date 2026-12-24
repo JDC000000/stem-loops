@@ -19,6 +19,7 @@ import { useEffect, useRef, useState } from 'react';
 import { DEMO_PLAY_NOTE, isDemoSetSongTitle, shareCopyNote } from '@/lib/demo-sets';
 import { SHARE_COPY_NOTE } from '@/lib/set-share';
 import { ShareSet } from '@/components/setlists/ShareSet';
+import { RowMeta } from '@/components/setlists/RowMeta';
 import { catchUpApi, itemAudioApi, itemChordsApi, NO_LINK, NO_LINK_MSG, type CatchUpResponse, type MakeAudioResponse } from '@/lib/set-share-join';
 import { playHref, readSongParam, type SetListDetail } from '@/lib/set-lists';
 import { songName } from '@/lib/song-title';
@@ -372,11 +373,11 @@ export function BandmateSet({ list, part, go = navigate, swap = replacePage, onE
           {hint}
         </p>
       ) : null}
-      {primary || onEdit ? (
+      {primary || onEdit || list.items.length > 0 || linkOn ? (
         <div className={`${kit.actions} ${kit.oneRow}`}>
           {primary ? (
             <button type="button" className={kit.primary} onClick={() => open(primary.song)} data-testid="bandmate-primary">
-              {primary.plays ? <PlayIcon /> : null}
+              <PlayIcon />
               <span className={kit.label}>{primary.label}</span>
             </button>
           ) : null}
@@ -450,7 +451,7 @@ export function BandmateSet({ list, part, go = navigate, swap = replacePage, onE
                     {name.song}
                     {added?.includes(s.item_id) ? <span className={styles.newLabel}> {NEW_LABEL}</span> : null}
                   </span>
-                  {name.artist ? <span className={setStyles.rowMeta}>{name.artist}</span> : null}
+                  <RowMeta artist={name.artist} state={st.kind === 'getting-ready' ? st.chip : null} testId="bandmate-chip" />
                   {st.kind === 'none' ? (
                     <span className={setStyles.rowMeta} data-testid="bandmate-gone">
                       {goneLine(s)}
@@ -461,10 +462,6 @@ export function BandmateSet({ list, part, go = navigate, swap = replacePage, onE
                   <span className={`${styles.chip} ${styles.chipReady}`} data-testid="bandmate-chip">
                     {mixed ? <PlayIcon /> : <span aria-hidden="true">›</span>}
                     <span className={styles.srOnly}>{st.chip}</span>
-                  </span>
-                ) : st.chip ? (
-                  <span className={styles.chip} data-testid="bandmate-chip">
-                    {st.chip}
                   </span>
                 ) : (
                   <span className={setStyles.rowCount} aria-hidden="true">

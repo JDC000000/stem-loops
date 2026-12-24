@@ -1003,10 +1003,10 @@ test('R03.2 P2-07 @ 390x664: "Chords ready" only while chord names are drawn on 
     try {
       await page.waitForSelector('[data-testid="player-loading"]', { timeout: 15000 });
       if (c.ready) await page.waitForFunction(() => document.querySelector('[data-testid="player-loading"]')?.textContent?.startsWith('Chords ready'), null, { timeout: 15000 });
+      else await page.waitForTimeout(1500); // the chords request has settled (routes answer at once)
       // Under the start card the line is only heard: close the card, so the line itself is on screen.
       if (await page.locator('[data-testid="start-close"]').count()) await page.click('[data-testid="start-close"]');
       assert.equal(await page.locator('[data-testid="player-notice"][data-heard]').count(), 0, 'the loading line is not drawn');
-      else await page.waitForTimeout(1500); // the chords request has settled (routes answer at once)
       await settle(page);
       const m = await page.evaluate(() => ({
         text: document.querySelector('[data-testid="player-loading"]')?.textContent ?? null,

@@ -67,10 +67,10 @@ def _mock_response(
 
 
 # ----------------------------- factory -----------------------------
-def test_factory_defaults_to_klangio(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_factory_default_is_never_the_paid_provider(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("CHORDS_PROVIDER", raising=False)
     src = get_chord_source()
-    assert isinstance(src, KlangioChordSource)
+    assert not isinstance(src, KlangioChordSource)
 
 
 def test_factory_env_override_to_klangio(monkeypatch: pytest.MonkeyPatch) -> None:

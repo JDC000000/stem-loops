@@ -33,6 +33,8 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
+from .chord_source import DEFAULT_CHORDS_PROVIDER
+
 # Manifest + reports live under apps/worker/tests/ (the shim's directory). The
 # computed path is stable whether the worker is installed in editable mode or
 # imported from the repo checkout.
@@ -292,7 +294,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument(
         "--provider",
-        default=os.environ.get("CHORDS_PROVIDER", "klangio"),
+        default=os.environ.get("CHORDS_PROVIDER", DEFAULT_CHORDS_PROVIDER),
         help="ChordSource provider name (klangio | btc | replicate | internal).",
     )
     parser.add_argument(

@@ -10,15 +10,18 @@
 //     at most two lines; the row number is visible; every row is a >= 44 px target;
 //   * "Edit" is on the first screen and >= 44 px tall;
 //   * after "Edit" (keyboard: focus + Enter), focus is still on the button, which now reads
-//     "Done"; every row has a >= 44x44 handle and ↑ ↓ × buttons inside the row; no title is a
-//     link; a status chip never runs under the ↑ button, and a clipped chip label ends in a real
-//     ellipsis (at 320 it must be clipped, so the check is not vacuous);
+//     "Done"; every row has a >= 44x44 handle, the song's name as a button and ×, all inside the
+//     row; no title is a link or cut off; the status line never runs under × and is never clipped;
+//     a tap on a name opens >= 44px Up and Down inside that row only;
 //   * × then a second tap on the same spot leaves exactly one "Removed …" row with a >= 44 px
 //     Undo inside it and no other song gone; Undo by keyboard puts the song back;
 //   * after "Done" the controls are gone and focus is still on the button;
 //   * the page never scrolls sideways;
-//   * (separate case, 320x568) Rename and Edit wrap at 200 % page zoom, and a long title with no
-//     spaces in the "Removed …" row breaks inside its column, never under Undo.
+//   * (separate case, 320x568) the action row stays on screen at 200 % page zoom, and a long title
+//     with no spaces in the "Removed …" row breaks inside its column, never under Undo.
+//   * (separate case, 390x844 and 320x568, with a phone share sheet) a double tap anywhere on the
+//     way through the Share sheet never answers the next question: a link is turned off only by a
+//     tap of its own on "Turn off link", and that tap never makes a new one. A held Enter neither.
 // It FAILS (never skips) when Chromium or the page is missing.
 
 import { test } from 'node:test';
@@ -98,19 +101,14 @@ const measure = () => {
       titleW: tr.width,
       row: box(li),
       posVisible: !!pos && getComputedStyle(pos).display !== 'none' && pos.getBoundingClientRect().width > 0,
-      buttons: [...li.querySelectorAll('button')].map((b) => ({ text: b.textContent, ...box(b) })),
+      buttons: [...li.querySelectorAll('button')].map((b) => ({
+        kind: b.dataset.moveToggle !== undefined ? 'name' : b.dataset.remove !== undefined ? 'x' : (b.dataset.move ?? b.textContent),
+        ...box(b),
+      })),
       handle: handle ? box(handle) : null,
+      titleCut: t.scrollHeight > t.clientHeight + 1 || t.scrollWidth > t.clientWidth + 1,
       chip: chip ? box(chip) : null,
-      chipClip: chip ? (() => {
-        const t = chip.firstElementChild;
-        const tcs = t ? getComputedStyle(t) : null;
-        return {
-          chipOverflows: chip.scrollWidth > chip.clientWidth + 1,
-          textClipped: !!t && t.scrollWidth > t.clientWidth + 1,
-          textOverflow: tcs?.textOverflow ?? null,
-          overflow: tcs?.overflowX ?? null,
-        };
-      })() : null,
+      chipCut: chip ? chip.scrollWidth > chip.clientWidth + 1 || chip.scrollHeight > chip.clientHeight + 1 : false,
       links: li.querySelectorAll('a').length,
     };
   });
@@ -182,27 +180,38 @@ for (const [w, h] of [[390, 844], [320, 568]]) {
       const e = await page.evaluate(measure);
       if (!e.edit || e.edit.text !== 'Done' || !e.edit.focused) f.push(`${tag}: after Edit, want focus on "Done" (${JSON.stringify(e.edit)})`);
       for (const x of e.rows) {
-        const texts = x.buttons.map((b) => b.text).join('');
-        if (texts !== '↑↓×') f.push(`${tag}: edit mode: "${x.title}" buttons are "${texts}", want ↑↓×`);
+        const kinds = x.buttons.map((b) => b.kind).join(' ');
+        if (kinds !== 'name x') f.push(`${tag}: edit mode: "${x.title}" buttons are "${kinds}", want "name x"`);
         for (const b of x.buttons) {
-          if (b.w < 44 || b.h < 44) f.push(`${tag}: edit mode: "${x.title}" ${b.text} is ${b.w.toFixed(1)}x${b.h.toFixed(1)}`);
-          if (b.x < x.row.x - 0.5 || b.r > x.row.r + 0.5) f.push(`${tag}: edit mode: "${x.title}" ${b.text} sticks out of its row`);
+          if (b.w < 44 || b.h < 44) f.push(`${tag}: edit mode: "${x.title}" ${b.kind} is ${b.w.toFixed(1)}x${b.h.toFixed(1)}`);
+          if (b.x < x.row.x - 0.5 || b.r > x.row.r + 0.5) f.push(`${tag}: edit mode: "${x.title}" ${b.kind} sticks out of its row`);
         }
-        if (x.chip && x.buttons.length && x.chip.r > x.buttons[0].x + 0.5) f.push(`${tag}: edit mode: "${x.title}" status chip runs under the ↑ button (${x.chip.r.toFixed(1)} > ${x.buttons[0].x.toFixed(1)})`);
+        const remove = x.buttons.find((b) => b.kind === 'x');
+        if (x.chip && remove && x.chip.r > remove.x + 0.5) f.push(`${tag}: edit mode: "${x.title}" status runs under × (${x.chip.r.toFixed(1)} > ${remove.x.toFixed(1)})`);
         if (x.links) f.push(`${tag}: edit mode: "${x.title}" is still a link`);
-        if (x.chipClip) {
-          // The label must shorten with a real ellipsis: the element that clips is the one with
-          // text-overflow: ellipsis (review R1 of #611: the inline-flex chip hard-clipped).
-          if (x.chipClip.chipOverflows) f.push(`${tag}: edit mode: "${x.title}" chip clips its label itself (no ellipsis possible)`);
-          if (x.chipClip.textClipped && (x.chipClip.textOverflow !== 'ellipsis' || x.chipClip.overflow !== 'hidden'))
-            f.push(`${tag}: edit mode: "${x.title}" chip label is clipped without an ellipsis (${JSON.stringify(x.chipClip)})`);
-          if (w === 320 && !x.chipClip.textClipped) f.push(`${tag}: edit mode: "${x.title}" chip label was expected to need the ellipsis at 320 (check is vacuous)`);
-        }
+        if (x.titleCut) f.push(`${tag}: edit mode: "${x.title}" the name is cut off`);
+        if (x.chipCut) f.push(`${tag}: edit mode: "${x.title}" the status line is clipped`);
         if (!x.handle || x.handle.w < 44 || x.handle.h < 44) f.push(`${tag}: edit mode: "${x.title}" handle ${JSON.stringify(x.handle)}`);
         if (x.row.r > w + 0.5) f.push(`${tag}: edit mode: "${x.title}" row ends at ${x.row.r.toFixed(1)}px`);
       }
       if (e.docOver > 0) f.push(`${tag}: edit mode: the page scrolls sideways by ${e.docOver}px`);
       const editLines = e.rows.find((x) => x.title === RICK_SONG)?.lines;
+      if (!e.rows.some((x) => x.title === 'Creep' && x.chip)) f.push(`${tag}: edit mode: no status line to check (check is vacuous)`);
+
+      // A tap on a name opens Up and Down under that song only.
+      await page.locator('[data-testid="set-item"]').nth(1).locator('[data-move-toggle]').tap();
+      await page.waitForSelector('[data-testid="set-move-row"]', { timeout: 5000 });
+      const open = await page.evaluate(measure);
+      const moves = open.rows.map((x) => x.buttons.filter((b) => b.kind === 'up' || b.kind === 'down'));
+      if (moves.map((m) => m.map((b) => b.kind).join(' ')).join('|') !== '|up down|') f.push(`${tag}: after a tap on Creep, Up and Down are ${JSON.stringify(moves)}`);
+      for (const b of moves[1] ?? []) {
+        const row = open.rows[1].row;
+        if (b.w < 44 || b.h < 44) f.push(`${tag}: ${b.kind} is ${b.w.toFixed(1)}x${b.h.toFixed(1)}`);
+        if (b.x < row.x - 0.5 || b.r > row.r + 0.5 || b.b > row.b + 0.5) f.push(`${tag}: ${b.kind} sticks out of its row`);
+      }
+      if (open.docOver > 0) f.push(`${tag}: with Up and Down open the page scrolls sideways by ${open.docOver}px`);
+      await page.locator('[data-testid="set-item"]').nth(1).locator('[data-move-toggle]').tap();
+      await page.waitForSelector('[data-testid="set-move-row"]', { state: 'detached', timeout: 5000 });
       await page.screenshot({ path: process.env.SET_LIST_SHOTS ? join(process.env.SET_LIST_SHOTS, `${tag}-edit.png`) : undefined });
 
       // × then a second tap on the same spot: Undo now sits where × was and the list does not
@@ -262,13 +271,13 @@ for (const [w, h] of [[390, 844], [320, 568]]) {
 //   * `.removedText { overflow-wrap: anywhere }`: a long title with no spaces or hyphens (a file name) in the
 //     "Removed …" row breaks inside its column; it never runs under Undo or off the row.
 const LONG_FILE = 'my_very_long_upload_file_name_with_no_spaces_or_hyphens_at_all_final_mix.wav';
-test('#7 @ 320x568: the header buttons wrap at 200 % page zoom; a long unbroken title in the Removed row stays in its row', async () => {
+test('#7 @ 320x568: the header buttons stay on screen at 200 % page zoom; a long unbroken title in the Removed row stays in its row', async () => {
   assert.ok(browser && built, 'setup test did not run or failed');
   const ctx = await browser.newContext({ viewport: { width: 320, height: 568 }, isMobile: true, hasTouch: true });
   const page = await ctx.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
-  const items = [ITEMS[0], { ...ITEMS[2], item_id: 'a0000000-0000-4000-8000-000000000004', title: LONG_FILE }];
+  const items = [ITEMS[0], { ...ITEMS[2], item_id: 'a0000000-0000-4000-8000-000000000004', title: LONG_FILE }, { ...ITEMS[2], item_id: 'a0000000-0000-4000-8000-000000000005', title: 'gone.wav', state: 'unavailable', job_id: null }];
   await page.route('**/*', async (route) => {
     const u = new URL(route.request().url());
     if (u.hostname !== 'gate.test') return route.abort();
@@ -331,23 +340,35 @@ test('#7 @ 320x568: the header buttons wrap at 200 % page zoom; a long unbroken 
     await page.waitForSelector('[data-testid="set-drag"]', { state: 'detached', timeout: 5000 });
     await page.evaluate(() => { document.documentElement.style.zoom = '2'; });
     await settle();
-    const hd = await page.evaluate(() => {
-      // UI audit 12-23: the header's one action row (components/ui/PageKit): lime Play, then the
-      // ghost pills Share, Edit, Rename, and the red "Delete list" at the far end.
+    const word = await page.evaluate(() => {
+      const t = document.querySelector('[data-testid="set-item-state"]');
+      const range = document.createRange();
+      range.selectNodeContents(t);
+      return { text: t.textContent, lines: new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size, right: range.getBoundingClientRect().right, row: t.closest('li').getBoundingClientRect().right };
+    });
+    if (word.text !== 'Unavailable' || word.lines !== 1 || word.right > word.row) f.push(`at 200 % zoom the state is cut or runs out of its row: ${JSON.stringify(word)}`);
+    const header = () => page.evaluate(() => {
+      // The header's one action row (components/ui/PageKit): Play the set, Share, Edit; in Edit
+      // mode Done and Rename.
       const box = document.querySelector('[data-testid="set-actions"]');
       return {
         play: box.querySelector('[data-testid="set-play"]')?.textContent ?? null,
-        buttons: [...box.querySelectorAll('button')].map((b) => { const r = b.getBoundingClientRect(); return { text: b.textContent, r: r.right, y: r.y }; }),
+        buttons: [...box.querySelectorAll('button')].map((b) => b.textContent),
+        outside: [...box.children].filter((el) => el.getBoundingClientRect().right > innerWidth + 0.5 || el.scrollWidth > el.clientWidth + 1).map((el) => el.textContent),
+        lines: new Set([...box.children].map((el) => Math.round(el.getBoundingClientRect().y))).size,
         boxOver: box.scrollWidth - box.clientWidth,
         docOver: document.scrollingElement.scrollWidth - document.scrollingElement.clientWidth,
       };
     });
-    if (hd.play !== `Play ${RICK}`) f.push(`the header Play reads ${JSON.stringify(hd.play)}`);
-    if (JSON.stringify(hd.buttons.map((b) => b.text)) !== JSON.stringify(['Share', 'Edit', 'Rename', 'Delete list'])) f.push(`head buttons are ${JSON.stringify(hd.buttons.map((b) => b.text))}`);
-    if (hd.boxOver > 1) f.push(`at 200 % zoom the header buttons overflow their box by ${hd.boxOver}px (they must wrap)`);
-    // The buttons themselves (not counting Play, which has a row of its own on a phone) wrap.
-    if (new Set(hd.buttons.map((b) => Math.round(b.y))).size < 2) f.push('at 200 % zoom the header buttons are still on one line (expected to wrap; check is vacuous otherwise)');
-    if (hd.docOver > 0) f.push(`at 200 % zoom the read-mode page scrolls sideways by ${hd.docOver}px`);
+    const checkHeader = (hd, mode, buttons) => {
+      if (JSON.stringify(hd.buttons) !== JSON.stringify(buttons)) f.push(`${mode}: head buttons are ${JSON.stringify(hd.buttons)}`);
+      if (hd.boxOver > 1 || hd.outside.length) f.push(`${mode}: at 200 % zoom the header overflows (${hd.boxOver}px, ${JSON.stringify(hd.outside)})`);
+      if (hd.lines < 2) f.push(`${mode}: at 200 % zoom the header is still on one line (expected to wrap; check is vacuous otherwise)`);
+      if (hd.docOver > 0) f.push(`${mode}: at 200 % zoom the page scrolls sideways by ${hd.docOver}px`);
+    };
+    const hd = await header();
+    if (hd.play !== 'Play the set') f.push(`the header Play reads ${JSON.stringify(hd.play)}`);
+    checkHeader(hd, 'read mode', ['Share', 'Edit']);
     if (errors.length) f.push(`page errors: ${errors.join(' | ')}`);
   } finally {
     await ctx.close();
@@ -388,7 +409,7 @@ test('#7 @ 390x844: a focused row shows its whole ring inside the list; the drag
       await page.evaluate((i) => {
         const links = [...document.querySelectorAll('[data-testid="set-item"] a')];
         const target = document.querySelectorAll('[data-testid="set-item"]')[i].querySelector('a');
-        const before = links[links.indexOf(target) - 1] ?? document.querySelector('[data-testid="set-delete-top"]');
+        const before = links[links.indexOf(target) - 1] ?? document.querySelector('[data-testid="set-edit"]');
         before.focus();
       }, idx);
       await page.keyboard.press('Tab');
@@ -449,6 +470,141 @@ test('#7 @ 390x844: a focused row shows its whole ring inside the list; the drag
     await ctx.close();
   }
   assert.deepEqual(f, []);
+});
+
+// The Share sheet stands at the bottom of the screen, so one step's button takes the place of the
+// last one's: the second tap of a double tap lands on it (review R1 of #1140: a double tap on "Turn
+// off link" made a new public link). Real taps at one spot, 120 and 300 ms apart.
+for (const [w, h] of [[390, 844], [320, 568]]) {
+  test(`Share sheet @ ${w}x${h}: a double tap or a held Enter never makes or kills a link by itself`, async () => {
+    assert.ok(browser && built, 'setup test did not run or failed');
+    const f = [];
+    for (const gap of [120, 300]) {
+      const ctx = await browser.newContext({ viewport: { width: w, height: h }, isMobile: true, hasTouch: true });
+      await ctx.addInitScript(() => {
+        window.shared = 0;
+        Object.defineProperty(navigator, 'share', { value: async () => { window.shared += 1; }, configurable: true });
+      });
+      const page = await ctx.newPage();
+      const errors = [];
+      page.on('pageerror', (e) => errors.push(String(e)));
+      let on = false;
+      let writes = [];
+      await page.route('**/*', async (route) => {
+        const u = new URL(route.request().url());
+        const method = route.request().method();
+        const json = (o) => route.fulfill({ contentType: 'application/json', body: JSON.stringify(o) });
+        if (u.hostname !== 'gate.test') return route.abort();
+        if (u.pathname === '/')
+          return route.fulfill({ contentType: 'text/html', body:
+            '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
+            '<link rel="stylesheet" href="/out.css"></head><body><div id="root"></div><script src="/out.js"></script></body></html>' });
+        if (u.pathname === '/out.js') return route.fulfill({ contentType: 'text/javascript', body: built.js });
+        if (u.pathname === '/out.css') return route.fulfill({ contentType: 'text/css', body: built.css });
+        if (u.pathname === `/api/set-lists/${LIST}/share`) {
+          if (method !== 'GET') { writes.push(method); on = method === 'POST'; }
+          return json({ share: on ? { path: '/s/abc' } : null, full: false });
+        }
+        if (u.pathname === `/api/set-lists/${LIST}`) return json({ list: { id: LIST, name: 'JAMS', is_demo: false, items: ITEMS } });
+        return route.fulfill({ status: 404, body: '' });
+      });
+      const tag = `${w}x${h} gap ${gap}`;
+      const later = () => page.waitForTimeout(650); // past the guard: the next tap is one of its own
+      const at = async (sel) => {
+        const b = await page.locator(sel).boundingBox();
+        return [b.x + b.width / 2, b.y + b.height / 2];
+      };
+      const twice = async (sel) => {
+        const [x, y] = await at(sel);
+        await page.touchscreen.tap(x, y);
+        await page.waitForTimeout(gap);
+        const under = await page.evaluate(([px, py]) => document.elementFromPoint(px, py)?.closest('[data-share]')?.dataset.share ?? null, [x, y]);
+        await page.touchscreen.tap(x, y);
+        await later();
+        return under;
+      };
+      const seen = () => page.evaluate(() => [...document.querySelectorAll('[data-testid="set-share"] button[data-share]')].map((b) => b.dataset.share).join(' '));
+      try {
+        await page.goto('http://gate.test/');
+        await page.waitForSelector('[data-testid="set-item"]', { timeout: 30000 });
+        await page.evaluate(() => document.fonts.ready);
+        await twice('[data-testid="set-share-top"]');
+        if (writes.length) f.push(`${tag}: a double tap on Share sent ${writes}`);
+        if (!(await page.locator('[data-testid="set-share"]').isVisible())) f.push(`${tag}: a double tap on Share left the sheet closed`);
+        await page.locator('[data-share="share"]').tap();
+        await page.waitForSelector('[data-share="off"]', { timeout: 5000 });
+        await later();
+        if (writes.join() !== 'POST') f.push(`${tag}: "Create link" sent ${writes}`);
+
+        writes = [];
+        await twice('[data-share="off"]');
+        if (writes.length || !on) f.push(`${tag}: a double tap on "Turn off" sent ${writes}`);
+        if ((await seen()) !== 'confirm keep') f.push(`${tag}: after a double tap on "Turn off" the sheet shows "${await seen()}"`);
+        await twice('[data-share="keep"]');
+        if (await page.evaluate(() => window.shared)) f.push(`${tag}: a double tap on "Keep it on" opened the phone's share sheet`);
+        await page.locator('[data-share="off"]').tap();
+        await later();
+        const under = await twice('[data-share="confirm"]');
+        // The check means something only while "Create link" does take that place.
+        if (under !== 'share') f.push(`${tag}: the second tap on "Turn off link" lands on ${under}, not "Create link" (this check is vacuous, update it)`);
+        if (writes.join() !== 'DELETE' || on) f.push(`${tag}: a double tap on "Turn off link" sent ${writes}, want one DELETE`);
+        const said = await page.locator('[data-testid="set-share-message"]').textContent();
+        if (!said.startsWith('Link turned off.')) f.push(`${tag}: after it the sheet says "${said}"`);
+
+        // The keyboard: Enter held down on Share, then on "Turn off".
+        const hold = async (sel) => {
+          await page.focus(sel);
+          for (let i = 0; i < 4; i += 1) await page.keyboard.down('Enter');
+          await page.keyboard.up('Enter');
+          await later();
+        };
+        writes = [];
+        await page.locator('[data-testid="set-share"] [aria-label="Close"]').tap();
+        await hold('[data-testid="set-share-top"]');
+        if (writes.length) f.push(`${tag}: Enter held on Share sent ${writes}`);
+        await page.locator('[data-share="share"]').tap();
+        await page.waitForSelector('[data-share="off"]', { timeout: 5000 });
+        await later();
+        writes = [];
+        await page.locator('[data-share="off"]').tap();
+        await later();
+        await hold('[data-share="confirm"]');
+        if (writes.join() !== 'DELETE') f.push(`${tag}: Enter held on "Turn off link" sent ${writes}, want one DELETE`);
+        if (errors.length) f.push(`${tag}: page errors: ${errors.join(' | ')}`);
+      } finally {
+        await ctx.close();
+      }
+    }
+    assert.deepEqual(f, []);
+  });
+}
+
+test('an empty set in Edit @ 390x844: "Delete set" stands under the page\'s next step, not beside it', async () => {
+  assert.ok(browser && built, 'setup test did not run or failed');
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  const page = await ctx.newPage();
+  await page.route('**/*', async (route) => {
+    const u = new URL(route.request().url());
+    if (u.hostname !== 'gate.test') return route.abort();
+    if (u.pathname === '/')
+      return route.fulfill({ contentType: 'text/html', body:
+        '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
+        '<link rel="stylesheet" href="/out.css"></head><body><div id="root"></div><script src="/out.js"></script></body></html>' });
+    if (u.pathname === '/out.js') return route.fulfill({ contentType: 'text/javascript', body: built.js });
+    if (u.pathname === '/out.css') return route.fulfill({ contentType: 'text/css', body: built.css });
+    if (u.pathname === `/api/set-lists/${LIST}`)
+      return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ list: { id: LIST, name: 'JAMS', is_demo: false, items: [] } }) });
+    return route.fulfill({ status: 404, body: '' });
+  });
+  try {
+    await page.goto('http://gate.test/');
+    await page.locator('[data-testid="set-edit"]').tap();
+    const del = await page.locator('[data-testid="set-delete"]').boundingBox();
+    const next = await page.locator('[data-testid="set-empty"] ~ :is(a, button)').first().boundingBox();
+    assert.ok(del.y >= next.y + next.height + 8, `Delete set starts at ${del.y}, the button above it ends at ${next.y + next.height}`);
+  } finally {
+    await ctx.close();
+  }
 });
 
 test('close Chromium', async () => {

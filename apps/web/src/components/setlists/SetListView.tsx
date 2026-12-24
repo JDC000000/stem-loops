@@ -33,11 +33,12 @@
 //
 // Edit mode (design audit #7, 2026-11-30): a set list is read on stage far more often than it is
 // edited, so by default a row shows only its number, title and status. "Edit" (an account's own
-// list with at least one song) switches every row to the drag handle and ↑ ↓ × buttons; "Done"
+// list) switches every row to its editing controls and shows Rename and Delete; "Done"
 // switches back. It is one button whose text changes, so focus stays on it both ways; a hidden
 // polite line says which mode the list is in, and the button's aria-controls names the list.
-// ↑/↓ stay the keyboard and assistive-tech path to reorder, inside Edit mode. In Edit mode a title
-// is plain text, not a link, so a stray tap cannot leave the page mid-edit. Leaving Edit mode
+// In Edit mode a row is the drag handle, the whole title and ×. The title is a button, never a link,
+// so a stray tap cannot leave the page mid-edit: a tap shows Up and Down under it (one song at a
+// time), and with the keyboard ↑ and ↓ on it move the song straight away. Leaving Edit mode
 // cancels a drag in progress. The Demo set has no Edit.
 //
 // Take out + Undo (review R1 of #611): × does not delete at once. The row turns in place into
@@ -56,7 +57,7 @@
 // that sent one, reloads the list once that DELETE has settled (a refusal says so). An ignored
 // early tap on Undo says "Tap Undo again …". While a DELETE is in flight, ↑ ↓, drag and × wait.
 //
-// A row whose song cannot play says why: "Audio expired" (a link: paste it again and the row
+// A row whose song cannot play says why: "Did not finish" (opens the song's page), "Audio expired" (a link: paste it again and the row
 // plays the new one), "Unavailable" (an upload or a demo song that is gone), "Processing".
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { PointerEvent as ReactPointerEvent } from 'react';
@@ -74,6 +75,7 @@ import {
   dropIndex,
   autoScrollArmed,
   edgeScrollSpeed,
+  failedHref,
   itemStateLabel,
   parsePx,
   splitWholePx,
@@ -89,7 +91,7 @@ import { songName } from '@/lib/song-title';
 import { ShareSet } from './ShareSet';
 import { BandmateSet } from '@/components/set-share/BandmateSet';
 import { readPart } from '@/lib/play/presets';
-import { CHART_NOW_CHIP } from '@/components/set-share/set-share-ui';
+import { PLAY_SET } from '@/components/set-share/set-share-ui';
 import styles from './SetLists.module.css';
 import { PlayIcon, kit } from '@/components/ui/PageKit';
 
@@ -181,7 +183,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
   const isDemo = id === DEMO_SET_ID;
   const api = isDemo ? '/api/set-lists/demo' : `/api/set-lists/${encodeURIComponent(id)}`;
   const [state, setState] = useState<State>({ kind: 'loading' });
-  // A bandmate's copy opens on its own view (29C S5); "Edit this set" shows the usual controls.
+  // A bandmate's copy opens on its own view (29C S5); "Edit" shows the usual controls.
   const [editCopy, setEditCopy] = useState(false);
   const [backFromEdit, setBackFromEdit] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -196,17 +198,18 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
   const [songOps, setSongOps] = useState(0);
   const [renaming, setRenaming] = useState(false);
   const [deleting, setDeleting] = useState(false);
-  const busy = songOps > 0; // a song write is in flight: ↑ ↓ × and drag wait
+  const busy = songOps > 0; // a song write is in flight: × and drag wait, ↑ ↓ say so
   const [formError, setFormError] = useState<string | null>(null);
-  // Jon 2026-12-23: Share and Delete are also at the top of a long set. The delete sheet gives
-  // focus back to whichever Delete opened it; the top Share works the panel at the bottom.
-  const topDelete = useRef<HTMLButtonElement | null>(null);
-  const deleteFrom = useRef<'top' | 'bottom'>('bottom');
-  const sharePanel = useRef<HTMLDivElement | null>(null);
+  // One row at the top (Jon 2026-12-23): Play the set, Share, Edit. Share opens its sheet over the page;
+  // Rename and, under the list, Delete show in Edit mode.
+  const [sharing, setSharing] = useState(false);
+  const shareButton = useRef<HTMLButtonElement | null>(null);
+  /** The song whose Up and Down show (Edit mode; one at a time). */
+  const [moveOpen, setMoveOpen] = useState<string | null>(null);
   const deleteButton = useRef<HTMLButtonElement | null>(null);
   const renameButton = useRef<HTMLButtonElement | null>(null);
   const editButton = useRef<HTMLButtonElement | null>(null);
-  // "Edit this set" on a bandmate's copy swaps the whole view: focus goes to the set's name,
+  // "Edit" on a bandmate's copy swaps the whole view: focus goes to the set's name,
   // so a keyboard or screen reader user lands at the top of the controls, not on <body>.
   const setTitle = useRef<HTMLHeadingElement | null>(null);
   useEffect(() => {
@@ -227,7 +230,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
   /** The list as last rendered or as a take-out just left it (async paths read this, not a closure). */
   const latest = useRef<SetListDetail | null>(null);
   /** After a move, focus stays on the same song's button in its new place. */
-  const refocus = useRef<{ item: string; dir: 'up' | 'down' } | null>(null);
+  const refocus = useRef<{ item: string; dir: 'up' | 'down'; on: 'button' | 'toggle' } | null>(null);
   const listRef = useRef<HTMLOListElement | null>(null);
   const [drag, setDrag] = useState<Drag | null>(null);
   /** Measured when a drag starts; the row centres stay fixed for the whole drag. */
@@ -244,6 +247,9 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
     mids: number[];
     handle: HTMLElement;
   } | null>(null);
+
+  /** Did the pointer move since it went down on a handle? Then its click is the end of a drag. */
+  const dragMoved = useRef(false);
 
   /** End a drag with no change: nothing is sent, the row goes back. Safe to call twice. */
   const cancelDrag = useCallback(() => {
@@ -392,9 +398,12 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
     const r = refocus.current;
     if (!r) return;
     refocus.current = null;
+    const row = `[data-item="${r.item}"]`;
     const el =
-      doc?.querySelector<HTMLButtonElement>(`[data-item="${r.item}"] [data-move="${r.dir}"]:not(:disabled)`) ??
-      doc?.querySelector<HTMLButtonElement>(`[data-item="${r.item}"] [data-move]:not(:disabled)`);
+      (r.on === 'button'
+        ? (doc?.querySelector<HTMLButtonElement>(`${row} [data-move="${r.dir}"]:not(:disabled)`) ??
+          doc?.querySelector<HTMLButtonElement>(`${row} [data-move]:not(:disabled)`))
+        : null) ?? doc?.querySelector<HTMLButtonElement>(`${row} [data-move-toggle]`);
     el?.focus();
   });
 
@@ -406,7 +415,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
   const toggleEditing = async () => {
     cancelDrag();
     const next = !editing;
-    // A bandmate's copy came here from its own view by "Edit this set": Done goes back there, with
+    // A bandmate's copy came here from its own view by "Edit": Done goes back there, with
     // focus on the set's name. A take-out that fails keeps this view, where its message shows.
     if (!next && latest.current?.from_share === true) {
       // One already on its way (a second tap on Done, or the Undo time ran out) is waited for too.
@@ -421,11 +430,8 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
     // so `latest` already holds the list without it.
     if (pendingRef.current) void commitRemoval();
     setEditing(next);
-    setModeLine(next ? 'Editing. Move songs or take them out, then choose Done.' : 'Done editing.');
-    // Leaving Edit mode on a list that is (now) empty hides the button: keep focus on the page's
-    // next control. Read the count after the commit, not the render's itemCount (review R2 of #611:
-    // Done on a one-song list with a take-out pending left focus on <body>).
-    if (!next && (latest.current?.items.length ?? 0) === 0) renameButton.current?.focus();
+    setMoveOpen(null);
+    setModeLine(next ? 'Editing. Move songs, take them out, rename the set or delete it, then choose Done.' : 'Done editing.');
   };
 
   const write = async (url: string, method: string, body?: unknown, keepalive = false): Promise<Response | null> => {
@@ -487,6 +493,9 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
     const cur = latest.current;
     const next = cur ? { ...cur, items: cur.items.filter((x) => x.item_id !== p.item.item_id).map((it, position) => ({ ...it, position })) } : null;
     if (next) {
+      // One song left cannot move: its name stops being a button, so focus on it (or on its Up or
+      // Down) goes to Done, not to the page.
+      if (next.items.length === 1 && globalThis.document?.activeElement?.closest('[data-move-toggle], [data-move]')) focusNext.current = { kind: 'edit' };
       latest.current = next;
       setState({ kind: 'ok', list: next });
     }
@@ -498,7 +507,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
       // Undo is going away: if it has focus, focus moves to Done, as when the timer sends it
       // (review R3 of #860: it fell to <body>).
       if (globalThis.document?.activeElement?.getAttribute('data-testid') === 'set-undo') focusNext.current = { kind: 'edit' };
-      setNotice(`Took ${p.item.title} out of this list. The song is still in your library.`);
+      setNotice(`Took ${p.item.title} out of this set. The song is still in your library.`);
       sentRef.current = write(`${api}/songs`, 'DELETE', body, true);
       return null;
     }
@@ -506,7 +515,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
     const res = await write(`${api}/songs`, 'DELETE', body);
     setSongOps((n) => n - 1);
     if (res?.ok) {
-      setNotice(`Took ${p.item.title} out of this list. The song is still in your library.`);
+      setNotice(`Took ${p.item.title} out of this set. The song is still in your library.`);
       return next;
     }
     if (res) setNotice('We could not take that song out. Please try again.');
@@ -576,8 +585,12 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
     };
   }, []);
 
-  const move = async (itemId: string, dir: 'up' | 'down') => {
-    if (!list || busy) return;
+  const move = async (itemId: string, dir: 'up' | 'down', on: 'button' | 'toggle' = 'button') => {
+    if (!list) return;
+    if (busy) {
+      setNotice('Still saving. Try again.');
+      return;
+    }
     // A pending take-out is sent first: the order PUT names every song the server has.
     const cur = pendingRef.current ? await commitRemoval() : latest.current;
     if (!cur) return;
@@ -586,11 +599,12 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
     if (i < 0 || j < 0 || j >= cur.items.length) return; // nowhere to go (after a take-out was sent)
     const order = moveItem(cur.items, i, dir === 'up' ? -1 : 1);
     const item = cur.items[i];
-    refocus.current = { item: item.item_id, dir };
+    refocus.current = { item: item.item_id, dir, on };
     await saveOrder(cur, order, `Moved ${item.title} ${dir}.`);
   };
 
   const onDragStart = (i: number, e: ReactPointerEvent<HTMLSpanElement>) => {
+    dragMoved.current = false;
     if (!list || busy || dragInfo.current) return;
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     if (pendingRef.current) {
@@ -627,7 +641,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
     const info = dragInfo.current;
     if (!info || e.pointerId !== info.pointerId) return;
     info.lastY = e.clientY;
-    if (!info.armed && autoScrollArmed(e.clientY, info.startY)) info.armed = true;
+    if (!info.armed && autoScrollArmed(e.clientY, info.startY)) info.armed = dragMoved.current = true;
     syncDrag();
   };
 
@@ -695,18 +709,6 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
     setNotice(`Put ${p.item.title} back.`);
     undoneRef.current = { item: p.item.item_id, at: Date.now() };
     focusNext.current = { kind: 'remove', item: p.item.item_id };
-  };
-
-  /** The top Share: brings the share panel into view and works it, turning the link on (whose
-   *  "Copy link" then takes focus) or, when it is already on, focusing "Copy link". */
-  const shareFromTop = () => {
-    const panel = sharePanel.current;
-    if (!panel) return;
-    const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    panel.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'center' });
-    const on = panel.querySelector<HTMLButtonElement>('[data-share="share"]');
-    if (on) on.click();
-    else panel.querySelector<HTMLButtonElement>('[data-share="copy"]')?.focus({ preventScroll: true });
   };
 
   const doDelete = async () => {
@@ -784,8 +786,8 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
   return (
     <main className={styles.page} data-testid="set-view" data-state="ok" data-demo={list.is_demo ? 'true' : 'false'}>
       {/* UI audit 12-23 (Jon: "Play at the top"): the shared header pattern (components/ui/PageKit):
-          back, title, meta, then ONE action row: the lime Play first, outlined Share / Edit / Rename,
-          and a quiet red "Delete list" at the far end (it still asks first). */}
+          back, title, meta, then ONE action row: Play the set, Share, Edit. In Edit mode it is
+          Done and Rename; "Delete set" is under the list (it still asks first). */}
       <a className={kit.back} href="/sets">‹ Set lists</a>
       <h1 className={`${kit.title} ${styles.focusTarget}`} data-testid="set-name" ref={setTitle} tabIndex={-1}>
         {list.name}
@@ -794,36 +796,38 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
         {itemCount === 1 ? '1 song' : `${itemCount} songs`}
         {list.is_demo ? ' · Three songs to try. This set can’t be changed.' : ''}
       </p>
-      {(firstPlayable && !editing) || editable ? (
-        <div className={kit.actions} data-testid="set-actions">
+      {firstPlayable || editable ? (
+        <div className={`${kit.actions} ${kit.oneRow}`} data-testid="set-actions">
           {firstPlayable && !editing ? (
             <a className={kit.primary} href={playHref(firstPlayable.job_id as string, list.id)} data-testid="set-play">
               <PlayIcon />
-              <span className={kit.label}>Play {firstPlayable.title}</span>
+              {PLAY_SET}
             </a>
           ) : null}
-          {editable && itemCount > 0 && !editing ? (
-            <button type="button" className={kit.secondary} data-testid="set-share-top" onClick={shareFromTop}>
+          {/* An empty set has nothing to share, but a link that is on can always be turned off. */}
+          {editable && !editing && (itemCount > 0 || linkOn) ? (
+            <button ref={shareButton} type="button" className={kit.secondary} data-testid="set-share-top" onClick={() => setSharing(true)}>
               Share
             </button>
           ) : null}
-          {editable && (itemCount > 0 || editing) ? (
+          {editable ? (
             <button
               ref={editButton}
               type="button"
               className={kit.secondary}
               data-testid="set-edit"
-              aria-controls="set-items-list"
+              aria-controls={itemCount > 0 ? 'set-items-list' : undefined}
               onClick={toggleEditing}
             >
               {editing ? 'Done' : 'Edit'}
             </button>
           ) : null}
-          {editable ? (
+          {editable && editing ? (
             <button
               ref={renameButton}
               type="button"
               className={kit.secondary}
+              data-testid="set-rename"
               onClick={() => {
                 setName(list.name);
                 setFormError(null);
@@ -833,21 +837,12 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
               Rename
             </button>
           ) : null}
-          {editable ? (
-            <button
-              ref={topDelete}
-              type="button"
-              className={kit.danger}
-              data-testid="set-delete-top"
-              onClick={() => {
-                deleteFrom.current = 'top';
-                setConfirm(true);
-              }}
-            >
-              Delete list
-            </button>
-          ) : null}
         </div>
+      ) : null}
+      {editing && itemCount > 1 ? (
+        <p className={styles.editHint} data-testid="set-edit-hint">
+          Drag the dots, or tap a name, to move a song.
+        </p>
       ) : null}
       {editable ? (
         <p className={styles.srOnly} aria-live="polite" data-testid="set-mode-line">
@@ -861,7 +856,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
       {list.items.length === 0 ? (
         <>
           <p className={styles.status} data-testid="set-empty">
-            No songs yet. Open a song from your <a href="/history" style={{ color: 'inherit' }}>song library</a> and choose ⋯ then “Add to set list…”.
+            No songs yet. Open a song from your song library and choose ⋯ then “Add to set list…”.
           </p>
           {/* UI audit 12-23: the empty set's next step is a button, not only a sentence. */}
           {editable ? (
@@ -905,9 +900,13 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
             }
             // On a bandmate's copy a song with a copied chart is readable now, not broken (29C S5).
             const chartReadable = list.from_share === true && it.chart === true && it.state !== 'ready' && it.state !== 'processing';
-            const label = chartReadable ? CHART_NOW_CHIP : itemStateLabel(it.state);
+            const label = chartReadable ? null : itemStateLabel(it.state);
             const playable = it.state === 'ready' && !!it.job_id;
             const name = songName(it.title);
+            // A song that did not finish opens its own page: why, and how to try again.
+            // One that is still being made opens the page that says how far it is.
+            const opens = playable || (it.state === 'processing' && !!it.job_id);
+            const href = opens ? playHref(it.job_id as string, list.id) : it.failed_job_id ? failedHref(it.failed_job_id) : null;
             const body = (
               <>
                 <span className={`${styles.pos} ${draggable ? styles.posInHandle : ''}`} aria-hidden="true">
@@ -917,8 +916,8 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
                   <span className={`${styles.rowTitle} ${playable || chartReadable ? '' : styles.dim}`}>{name.song}</span>
                   {name.artist ? <span className={styles.rowMeta}>{name.artist}</span> : null}
                   {label ? (
-                    <span className={styles.chip} data-testid="set-item-state" data-state={it.state}>
-                      <span className={styles.chipText}>{label}</span>
+                    <span className={styles.rowMeta} data-testid="set-item-state" data-state={it.state}>
+                      {label}
                     </span>
                   ) : null}
                 </span>
@@ -942,6 +941,11 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
                     data-pos={i + 1}
                     aria-hidden="true"
                     title="Drag to reorder"
+                    onClick={() => {
+                      // A drag ends with a click on its own handle: only a plain tap opens Up and Down.
+                      if (dragMoved.current) return;
+                      setMoveOpen((o) => (o === it.item_id ? null : it.item_id));
+                    }}
                     onPointerDown={(e) => onDragStart(i, e)}
                     onPointerMove={onDragMove}
                     onPointerUp={(e) => endDrag(e, true)}
@@ -951,8 +955,30 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
                     }}
                   />
                 ) : null}
-                {playable && !editing ? (
-                  <a className={styles.rowLink} href={playHref(it.job_id as string, list.id)}>
+                {draggable ? (
+                  // The song's name is the button: a tap shows Up and Down under it, and the arrow keys
+                  // move the song straight away.
+                  <button
+                    type="button"
+                    className={`${styles.rowLink} ${styles.moveBtn}`}
+                    data-move-toggle=""
+                    aria-expanded={moveOpen === it.item_id}
+                    aria-keyshortcuts="ArrowUp ArrowDown"
+                    onClick={() => setMoveOpen((o) => (o === it.item_id ? null : it.item_id))}
+                    onKeyDown={(e) => {
+                      if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+                      const dir = e.key === 'ArrowUp' ? 'up' : e.key === 'ArrowDown' ? 'down' : null;
+                      if (!dir) return;
+                      e.preventDefault(); // the page must not scroll
+                      if (e.repeat && busy) return; // a held key: the next repeat moves it on
+                      void move(it.item_id, dir, 'toggle');
+                    }}
+                  >
+                    <span className={styles.srOnly}>Move </span>
+                    {body}
+                  </button>
+                ) : href && !editing ? (
+                  <a className={styles.rowLink} href={href}>
                     {body}
                     {/* UI audit round 2: a playable row says so with a quiet play mark, not a chip. */}
                     <span className={styles.rowCount} aria-hidden="true">›</span>
@@ -961,38 +987,40 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
                   <span className={styles.rowLink}>{body}</span>
                 )}
                 {editing ? (
-                  <>
+                  <button
+                    type="button"
+                    className={`${styles.iconBtn} ${styles.removeBtn}`}
+                    data-remove=""
+                    aria-label={`Take ${it.title} out of this set`}
+                    disabled={busy}
+                    onClick={(e) => remove(it, e)}
+                  >
+                    ×
+                  </button>
+                ) : null}
+                {draggable && moveOpen === it.item_id ? (
+                  <div className={styles.moveRow} data-testid="set-move-row">
                     <button
                       type="button"
-                      className={styles.iconBtn}
+                      className={styles.secondary}
                       data-move="up"
                       aria-label={`Move ${it.title} up`}
                       disabled={i === 0}
                       onClick={() => move(it.item_id, 'up')}
                     >
-                      ↑
+                      <span aria-hidden="true">↑</span> Up
                     </button>
                     <button
                       type="button"
-                      className={styles.iconBtn}
+                      className={styles.secondary}
                       data-move="down"
                       aria-label={`Move ${it.title} down`}
                       disabled={i === list.items.length - 1}
                       onClick={() => move(it.item_id, 'down')}
                     >
-                      ↓
+                      <span aria-hidden="true">↓</span> Down
                     </button>
-                    <button
-                      type="button"
-                      className={styles.iconBtn}
-                      data-remove=""
-                      aria-label={`Take ${it.title} out of this list`}
-                      disabled={busy}
-                      onClick={(e) => remove(it, e)}
-                    >
-                      ×
-                    </button>
-                  </>
+                  </div>
                 ) : null}
               </li>
             );
@@ -1000,31 +1028,31 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
         </ol>
       )}
 
+      {editable && editing ? (
+        <button ref={deleteButton} type="button" className={`${kit.danger} ${styles.deleteSet}`} data-testid="set-delete" onClick={() => setConfirm(true)}>
+          Delete set
+        </button>
+      ) : null}
       {editable ? (
-        <div ref={sharePanel}>
-          <ShareSet listId={list.id} name={list.name} hasSongs={itemCount > 0} copyNote={list.from_share === true ? shareCopyNote(list.items, SHARE_COPY_NOTE) : undefined} onLink={setLinkOn} />
-        </div>
+        <ShareSet
+          open={sharing}
+          onClose={() => setSharing(false)}
+          onReopen={() => {
+            // Over the page, not under another sheet.
+            setConfirm(false);
+            setRename(false);
+            setSharing(true);
+          }}
+          returnFocus={() => shareButton.current ?? editButton.current}
+          listId={list.id}
+          name={list.name}
+          hasSongs={itemCount > 0}
+          copyNote={list.from_share === true ? shareCopyNote(list.items, SHARE_COPY_NOTE) : undefined}
+          onLink={setLinkOn}
+        />
       ) : null}
 
-      {editable ? (
-        <div className={styles.actions}>
-          <button
-            ref={deleteButton}
-            type="button"
-            className={styles.danger}
-            onClick={() => {
-              deleteFrom.current = 'bottom';
-              setConfirm(true);
-            }}
-            data-testid="set-delete"
-          >
-            Delete list
-          </button>
-        </div>
-      ) : null}
-      {editable ? <p className={styles.status}>{list.from_share === true ? deleteCopyNote(list.items, DELETE_COPY_NOTE) : DELETE_LIST_NOTE}</p> : null}
-
-      <Sheet open={confirm} onClose={() => setConfirm(false)} labelledBy="delete-set-title" returnFocus={() => (deleteFrom.current === 'top' ? topDelete.current : deleteButton.current)} testId="set-delete-sheet">
+      <Sheet open={confirm} onClose={() => setConfirm(false)} labelledBy="delete-set-title" returnFocus={() => deleteButton.current} testId="set-delete-sheet">
         <div className={styles.sheetBody}>
           <h2 id="delete-set-title" className={styles.sheetTitle}>
             Delete “{list.name}”?
@@ -1038,7 +1066,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
             </p>
           )}
           <button type="button" className={styles.danger} disabled={deleting} onClick={doDelete} data-testid="set-delete-confirm">
-            Delete list
+            Delete set
           </button>
           <button type="button" className={styles.secondary} data-autofocus onClick={() => setConfirm(false)}>
             Keep it
@@ -1050,7 +1078,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
         <form className={styles.sheetBody} onSubmit={doRename}>
           <div className={styles.sheetHead}>
             <h2 id="rename-set-title" className={styles.sheetTitle}>
-              Rename set list
+              Rename set
             </h2>
             <button type="button" className={styles.secondary} onClick={() => setRename(false)}>
               Cancel

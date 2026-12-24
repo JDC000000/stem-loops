@@ -4,7 +4,7 @@ import { ShareRateLimited, sharedViewer } from '@/components/share/ShareFooter';
 import { JoinSet } from '@/components/set-share/JoinSet';
 import styles from '@/components/setlists/SetLists.module.css';
 import shareStyles from '@/components/set-share/SetShare.module.css';
-import { SHARED_KICKER, songCount } from '@/components/set-share/set-share-ui';
+import { NO_ACCOUNT_NEEDED, SHARED_KICKER, songCount, TAP_FOR_CHORDS } from '@/components/set-share/set-share-ui';
 import { anyChords, CHORDS_UNAVAILABLE, sharedSongPath } from '@/lib/set-share';
 import { songName } from '@/lib/song-title';
 
@@ -24,10 +24,17 @@ export default async function SharedSetPage(props: {
       <p className={shareStyles.kicker}>{SHARED_KICKER}</p>
       <h1 className={styles.title}>{set.name}</h1>
       {set.songs.length > 0 ? <p className={shareStyles.meta}>{songCount(set.songs.length)}</p> : null}
+      {/* The chords are open to everyone with the link: said before the songs, not after a sign-up. */}
+      {anyChords(set.songs) ? (
+        <p className={shareStyles.hint} data-testid="shared-hint">
+          {TAP_FOR_CHORDS}
+          {viewer.signedIn ? null : ` ${NO_ACCOUNT_NEEDED}`}
+        </p>
+      ) : null}
       {set.songs.length === 0 ? (
         <p className={styles.status}>No songs in this set yet.</p>
       ) : (
-        <ol className={styles.list}>
+        <ol className={`${styles.list} ${styles.surface}`}>
           {set.songs.map((song, i) => {
             const name = songName(song.title);
             const body = (
@@ -47,6 +54,9 @@ export default async function SharedSetPage(props: {
                 {song.available ? (
                   <a className={styles.rowLink} href={sharedSongPath(token, song.item_id)}>
                     {body}
+                    <span className={styles.rowCount} aria-hidden="true">
+                      ›
+                    </span>
                   </a>
                 ) : (
                   <span className={styles.rowLink}>{body}</span>

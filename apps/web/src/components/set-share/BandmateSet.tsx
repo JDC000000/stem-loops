@@ -1,12 +1,12 @@
 'use client';
 
 // S5: a shared set in the bandmate's own account. Same order as the owner's. Every song says what
-// it has now: "Ready" (plays), "Getting ready" (its audio is being made) or "Chords now" (a copied
-// chart, readable at once). A progress line names the first song getting ready. One lime action
+// it has now: a play mark (plays; only in a set that also has chords-only songs) or "Getting ready"
+// (its audio is being made). One line under the name says what a tap on the others does. A progress line names the first song getting ready. One lime action
 // at the bottom: play or open the first song.
 //
-// A song that has no audio yet opens its own view first: the chart if there is one, then "Play
-// along", which makes the audio (POST itemAudioApi, 30B's route); a song they don't already have
+// A song that has no audio yet opens its own view first: the chart if there is one, and "Get the
+// audio", which makes the audio (POST itemAudioApi, 30B's route); a song they don't already have
 // uses one of their songs. An uploaded song (or a demo song with nothing to play) has no link, so
 // its view says so and offers no Play along.
 //
@@ -16,7 +16,9 @@
 // Songs the owner added since (list.new_from_owner) are offered in a card above the list: "Add 2 songs"
 // puts them at the end, "Not now" holds the card back until the owner adds another.
 import { useEffect, useRef, useState } from 'react';
-import { DEMO_PLAY_NOTE, isDemoSetSongTitle } from '@/lib/demo-sets';
+import { DEMO_PLAY_NOTE, isDemoSetSongTitle, shareCopyNote } from '@/lib/demo-sets';
+import { SHARE_COPY_NOTE } from '@/lib/set-share';
+import { ShareSet } from '@/components/setlists/ShareSet';
 import { catchUpApi, itemAudioApi, itemChordsApi, NO_LINK, NO_LINK_MSG, type CatchUpResponse, type MakeAudioResponse } from '@/lib/set-share-join';
 import { playHref, readSongParam, type SetListDetail } from '@/lib/set-lists';
 import { songName } from '@/lib/song-title';
@@ -37,9 +39,12 @@ import {
   CHART_GONE,
   CHART_PLAY,
   CHART_PLAY_NOTE,
+  COPY_HINT,
+  COPY_HINT_MIXED,
   DEMO_GONE,
   EDIT_SET,
   firstGettingReady,
+  GET_AUDIO,
   goneLine,
   gettingReadyLine,
   NEW_LABEL,
@@ -52,6 +57,7 @@ import {
   primaryAction,
   readNotNow,
   saveNotNow,
+  SEE_PROGRESS,
   songStatus,
   yourSetLine,
   type SetSong,
@@ -207,7 +213,7 @@ export function BandmateSet({ list, part, go = navigate, swap = replacePage, onE
     settle();
     setOpenId(null);
     if (!byAddress) return;
-    // The list shows now: a reload, or "Edit this set" and Done, must not open the song again.
+    // The list shows now: a reload, or "Edit" and Done, must not open the song again.
     setByAddress(false);
     const url = new URL(window.location.href);
     url.searchParams.delete('song');
@@ -220,6 +226,11 @@ export function BandmateSet({ list, part, go = navigate, swap = replacePage, onE
   // The phone's Back closes a song opened from the list. Mounted all the time, so an entry left
   // behind (Play along from an open song, a reload) is stepped over when this page shows again.
   useBackToClose(openId !== null && !byAddress, back);
+
+  // Share opens its sheet over the page (ShareSet).
+  const [sharing, setSharing] = useState(false);
+  const [linkOn, setLinkOn] = useState(false);
+  const shareButton = useRef<HTMLButtonElement | null>(null);
 
   // The songs the owner added since.
   const [adding, setAdding] = useState(false);
@@ -303,8 +314,8 @@ export function BandmateSet({ list, part, go = navigate, swap = replacePage, onE
               aria-disabled={opening || undefined}
               data-testid="bandmate-chart-play"
             >
-              <PlayIcon />
-              {CHART_PLAY}
+              {st.kind === 'ready' ? <PlayIcon /> : null}
+              {st.kind === 'ready' ? CHART_PLAY : playable ? SEE_PROGRESS : GET_AUDIO}
             </button>
             <p className={styles.note} role="status" data-testid="bandmate-status">
               {opening ? OPENING : ''}
@@ -333,6 +344,9 @@ export function BandmateSet({ list, part, go = navigate, swap = replacePage, onE
 
   const waiting = firstGettingReady(list.items);
   const primary = primaryAction(list.items);
+  const kinds = new Set(list.items.map((s) => songStatus(s).kind));
+  const mixed = kinds.has('ready') && kinds.has('chords');
+  const hint = mixed ? COPY_HINT_MIXED : kinds.has('chords') ? COPY_HINT : null;
   let addedLine = '';
   if (added) {
     if (added.length === 0) addedLine = NOTHING_TO_ADD;
@@ -349,12 +363,22 @@ export function BandmateSet({ list, part, go = navigate, swap = replacePage, onE
       <p className={kit.meta} data-testid="bandmate-meta">
         Your copy · {yourSetLine(part, list.items.length)}
       </p>
-      {primary || onEdit ? (
-        <div className={kit.actions}>
+      {hint ? (
+        <p className={styles.hint} data-testid="bandmate-hint">
+          {hint}
+        </p>
+      ) : null}
+      {primary || onEdit || list.items.length > 0 || linkOn ? (
+        <div className={`${kit.actions} ${kit.oneRow}`}>
           {primary ? (
             <button type="button" className={kit.primary} onClick={() => open(primary.song)} data-testid="bandmate-primary">
               <PlayIcon />
               <span className={kit.label}>{primary.label}</span>
+            </button>
+          ) : null}
+          {list.items.length > 0 || linkOn ? (
+            <button ref={shareButton} type="button" className={kit.secondary} onClick={() => setSharing(true)} data-testid="bandmate-share">
+              Share
             </button>
           ) : null}
           {onEdit ? (
@@ -423,29 +447,43 @@ export function BandmateSet({ list, part, go = navigate, swap = replacePage, onE
                     {added?.includes(s.item_id) ? <span className={styles.newLabel}> {NEW_LABEL}</span> : null}
                   </span>
                   {name.artist ? <span className={setStyles.rowMeta}>{name.artist}</span> : null}
+                  {st.kind === 'getting-ready' ? (
+                    <span className={setStyles.rowMeta} data-testid="bandmate-chip">
+                      {st.chip}
+                    </span>
+                  ) : null}
                   {st.kind === 'none' ? (
                     <span className={setStyles.rowMeta} data-testid="bandmate-gone">
                       {goneLine(s)}
                     </span>
                   ) : null}
                 </span>
-                {st.chip ? (
-                  <span className={`${styles.chip} ${st.kind === 'ready' ? styles.chipReady : ''}`} data-testid="bandmate-chip">
-                    {st.kind === 'ready' ? (
-                      <>
-                        <span aria-hidden="true">›</span>
-                        <span className={styles.srOnly}>{st.chip}</span>
-                      </>
-                    ) : (
-                      st.chip
-                    )}
+                {st.kind === 'ready' ? (
+                  <span className={`${styles.chip} ${styles.chipReady}`} data-testid="bandmate-chip">
+                    {mixed ? <PlayIcon /> : <span aria-hidden="true">›</span>}
+                    <span className={styles.srOnly}>{st.chip}</span>
                   </span>
-                ) : null}
+                ) : (
+                  <span className={setStyles.rowCount} aria-hidden="true">
+                    ›
+                  </span>
+                )}
               </button>
             </li>
           );
         })}
       </ol>
+      <ShareSet
+        open={sharing}
+        onClose={() => setSharing(false)}
+        onReopen={() => setSharing(true)}
+        returnFocus={() => shareButton.current ?? title.current}
+        listId={list.id}
+        name={list.name}
+        hasSongs={list.items.length > 0}
+        copyNote={shareCopyNote(list.items, SHARE_COPY_NOTE)}
+        onLink={setLinkOn}
+      />
     </main>
   );
 }

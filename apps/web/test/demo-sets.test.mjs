@@ -276,12 +276,12 @@ test('back from sign-up and the library cannot be read: Try again keeps the pick
   }, BACK);
 });
 
-test('one name each: the library has demo sets, Set lists has the read-only Example set', async () => {
+test('one name each: the library has demo sets, Set lists has the Example set, to try', async () => {
   await withDom(async (dom) => {
     await withFetch(() => [401, {}], async () => {
       await dom.mount(React.createElement(SetListsIndex));
       await dom.act();
-      assert.equal(dom.find('[data-testid="sets-demo"]').textContent, 'Example set3 songs · read-only›');
+      assert.equal(dom.find('[data-testid="sets-demo"]').textContent, 'Example set3 songs to try›');
       assert.doesNotMatch(dom.document.body.textContent, /demo set/i);
     });
   });

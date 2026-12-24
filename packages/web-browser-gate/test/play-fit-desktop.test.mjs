@@ -203,9 +203,7 @@ for (const vp of LOOK) test(`opened at ${vp.join('x')}: Play is on the first scr
       if (process.env.FIT_LOG) console.log(`# ${vp.join('x')} ${set ? 'set' : 'solo'} ${s.name}: ${JSON.stringify(await page.evaluate(() => { const b = (id) => { const r = document.querySelector(`[data-testid="${id}"]`)?.getBoundingClientRect(); return r ? [Math.round(r.top), Math.round(r.bottom)] : null; }; const p = document.querySelector('[data-testid="player"]'); return { play: b('transport-play'), scroll: p.scrollHeight - p.clientHeight, now: getComputedStyle(document.querySelector('[data-testid="playhead-now-name"]')).fontSize, lines: [b('phone-line-current'), b('phone-line-next')], area: b('player-harmony-track') }; }))}`);
       for (const f of await page.evaluate(faults, { full: true, card: !!s.card })) all.push(`${set ? 'set' : 'solo'}, ${s.name}: ${f}`);
       // The gaps give way first: the second line of chords is still there on a common laptop, in a set too.
-      // Not under the start card in a set (29C): the card now covers only the big chord and the bars
-      // start below it, so there the second line gives way until the card closes (start-card gate).
-      if (vp[0] === 1366 && !s.name.startsWith('one') && !(set && s.card) && await page.locator('[data-testid="phone-line-next"]').count() !== 1) all.push(`${set ? 'set' : 'solo'}, ${s.name}: the second line of chords is gone`);
+      if (vp[0] === 1366 && !s.name.startsWith('one') && await page.locator('[data-testid="phone-line-next"]').count() !== 1) all.push(`${set ? 'set' : 'solo'}, ${s.name}: the second line of chords is gone`);
       const now = await page.$eval('[data-testid="playhead-now-name"]', (e) => parseFloat(getComputedStyle(e).fontSize));
       if (vp[1] === 700 && now < 128) all.push(`${set ? 'set' : 'solo'}, ${s.name}: the current chord is ${now}px, not 128px`);
       assert.deepEqual(errors, []);

@@ -232,7 +232,7 @@ export function StartCard({ pending, stems, canCount, progress, missing, missed,
   const reasons = missing || mode === 'pending' ? [] : PARTS.filter((p) => blocked(p));
   const text = missed ? START_MISSED : canCount ? START_TEXT : START_TEXT_NO_COUNT;
 
-  const sentence = <p className={largeText ? `${styles.text} ${styles.after}` : styles.text}>{text}</p>;
+  const sentence = <p className={largeText ? `${styles.text} ${styles.after}` : styles.text} data-missed={missed ? '' : undefined}>{text}</p>;
 
   const whyNoChords = noChords ? (
     <p className={largeText && mode === 'pick' ? styles.why : `${styles.why} ${styles.noChords}`} role="status" data-testid="completed-job-message">

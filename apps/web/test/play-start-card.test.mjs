@@ -853,6 +853,13 @@ test('a song without chords: the card that covers the stage says why, once; clos
   }
 });
 
+test('on a short phone on its side the reason takes the sentence\u2019s place, but never the one that says why the first tap started nothing', () => {
+  const css = readFileSync(new URL('../src/components/play/StartCard.module.css', import.meta.url), 'utf8');
+  assert.match(css, /\.card:has\(\.noChords\) \.text:not\(\[data-missed\]\) \{ display: none; \}/);
+  const src = readFileSync(new URL('../src/components/play/StartCard.tsx', import.meta.url), 'utf8');
+  assert.match(src, /data-missed=\{missed \? '' : undefined\}>\{text\}<\/p>/);
+});
+
 test('the reason on the card: its first sentence, more while it is short, and always that uploading again will not help', () => {
   const say = (reason) => Card.shortWhy(unavailableMessage(reason));
   assert.equal(say('too_long'), 'Chords aren\u2019t available for this song: chord detection supports songs up to 5 minutes.');
@@ -1102,6 +1109,7 @@ test('a hidden tab when the song becomes ready: no start, Play waits for a tap',
     }
     assert.equal(t.status(), 'ready');
     assert.match(t.q('start-card').textContent, /The song is ready\. Tap to start\./);
+    assert.match(t.dom.find('[data-missed]').textContent, /Tap to start/, 'the styles keep this one on a short screen');
   });
 });
 

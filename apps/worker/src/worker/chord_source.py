@@ -13,8 +13,8 @@ Harte-syntax labels (``C:maj``, ``F#:7``, ``N`` for no-chord) are the on-wire
 contract — enforced by ``is_valid_harte_label`` and the matching test. All three
 providers in the ``provider`` field — ``klangio`` | ``replicate`` | ``internal`` |
 ``btc`` — are typed here so the eval harness and downstream readers can switch on a
-closed enum. ``klangio`` is wired (the default); ``btc`` (DR-D1 option A, self-hosted, free,
-D1a) is wired and selected only by ``CHORDS_PROVIDER=btc``; the rest raise
+closed enum. ``btc`` (DR-D1 option A, self-hosted, free, D1a) is wired and the default;
+``klangio`` (paid) is wired and selected only by ``CHORDS_PROVIDER=klangio``; the rest raise
 ``NotImplementedError`` until Y1.2+.
 """
 
@@ -28,6 +28,10 @@ from typing import Literal, Protocol
 
 StemKind = Literal["mix", "instrumental", "other"]
 ProviderName = Literal["klangio", "replicate", "internal", "btc"]
+
+# Used when CHORDS_PROVIDER is not set. Our own free model, so a lost setting can never
+# start calls to a paid service. The empty string still turns chords off.
+DEFAULT_CHORDS_PROVIDER: ProviderName = "btc"
 
 # Harte-subset regex for the provider contract. Root is a natural letter plus an
 # OPTIONAL sharp/flat; quality is one of the 24 chord qualities in
@@ -181,14 +185,14 @@ class ChordSource(Protocol):
 
 
 def get_chord_source(provider: str | None = None) -> ChordSource:
-    """Factory. Defaults to ``os.environ['CHORDS_PROVIDER']`` or ``'klangio'``.
+    """Factory. Defaults to ``os.environ['CHORDS_PROVIDER']`` or our own model, ``'btc'``.
 
     Returns the concrete implementation; the import is lazy so a missing provider
     dep never breaks the rest of the pipeline. The four provider literals are
     the SAME closed set as the ``ProviderName`` type above — any new provider
     must be added in BOTH places (M-4 type ↔ code drift rule).
     """
-    name = provider or os.environ.get("CHORDS_PROVIDER", "klangio")
+    name = provider or os.environ.get("CHORDS_PROVIDER", DEFAULT_CHORDS_PROVIDER)
     if name == "klangio":
         from .chord_providers.klangio import KlangioChordSource
 

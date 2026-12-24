@@ -104,6 +104,70 @@ test('limits are the ones in the PR body: 60 s minutes, 60 per page, 20 per even
   assert.equal(PE.CLOCK_SLACK_SEC, 0.25);
 });
 
+// ─── play_reach: how far into the song ──────────────────────────────────────
+
+const reached = (h) => h.sent.filter(([n]) => n === 'play_reach').map(([, p]) => p.reach);
+
+test('play_reach: each step once, at its second and not before; nothing after 60 s', () => {
+  assert.deepEqual(PE.REACH_STEPS_SEC, [1, 10, 20, 30, 45, 60]);
+  const h = harness();
+  const e = engine(h);
+  e.start();
+  let at = 0;
+  for (const step of PE.REACH_STEPS_SEC) {
+    e.play(step - at - 1);
+    const before = reached(h).length;
+    assert.ok(!reached(h).includes(`own${step}`), `${step - 1} s is not ${step} s`);
+    e.play(1);
+    assert.equal(reached(h).length, before + 1);
+    assert.equal(reached(h).at(-1), `own${step}`);
+    at = step;
+  }
+  e.play(200);
+  assert.equal(reached(h).length, 6);
+});
+
+test('play_reach adds up across a pause and a seek back in one song; paused time and a seek forward do not count', () => {
+  const h = harness();
+  const e = engine(h);
+  e.start(); e.play(6);
+  e.pause(); e.idle(30);
+  e.s.positionSec = 100; e.start(); // moved while paused
+  e.play(3);
+  assert.deepEqual(reached(h), ['own1'], '9 s played');
+  e.s.positionSec = 0; e.feed();
+  e.play(1);
+  assert.deepEqual(reached(h), ['own1', 'own10']);
+});
+
+test('play_reach: a short play stops at its last step; the next song starts over and a demo song says demo', () => {
+  const h = harness();
+  const a = engine(h);
+  a.start(); a.play(12); a.hb.stop();
+  const b = engine(h, 'yes');
+  b.start(); b.play(1);
+  assert.deepEqual(reached(h), ['own1', 'own10', 'demo1']);
+});
+
+test('play_reach: one late sample that passes several steps sends each of them', () => {
+  const h = harness();
+  const e = engine(h);
+  e.start(); e.play(35, 35);
+  assert.deepEqual(reached(h), ['own1', 'own10', 'own20', 'own30']);
+});
+
+test('play_reach: the first 20 songs a page, each with all its steps or none (short songs do not make room for a cut one)', () => {
+  assert.equal(PE.REACH_SONGS_CAP, 20);
+  const h = harness();
+  const open = (sec) => { const e = engine(h); e.start(); e.play(sec); e.hb.stop(); };
+  open(12); // 2 steps
+  for (let i = 0; i < 19; i += 1) open(61);
+  assert.equal(reached(h).length, 2 + 19 * 6);
+  assert.equal(reached(h).at(-1), 'own60', 'song 20 is whole');
+  open(61); open(61);
+  assert.equal(reached(h).length, 2 + 19 * 6, 'song 21 and later send nothing');
+});
+
 // ─── heartbeat: real playback minutes ───────────────────────────────────────
 
 test('play_minutes: one event per COMPLETED minute of playback, {demo} only, and not a second early', () => {
@@ -156,7 +220,7 @@ test('play_minutes carries demo: yes for a demo song (the job row is_demo, not a
   const e = engine(h, PE.demoFlag({ is_demo: true }));
   e.start();
   e.play(60);
-  assert.deepEqual(h.sent, [['play_start', { demo: 'yes' }], ['play_minutes', { demo: 'yes' }]]);
+  assert.deepEqual(h.sent.filter(([n]) => n !== 'play_reach'), [['play_start', { demo: 'yes' }], ['play_minutes', { demo: 'yes' }]]);
   assert.ok(!JSON.stringify(h.sent).includes('9c5ba587'));
 });
 
@@ -432,7 +496,7 @@ test('play_start fires when audio REALLY starts, not on the tap (a refused or pr
   e.idle(3); // iOS: "playing" but the context never ran
   assert.equal(count(h, 'play_start'), 0);
   e.play(1);
-  assert.deepEqual(h.sent, [['play_start', { demo: 'no' }]]);
+  assert.deepEqual(h.sent, [['play_start', { demo: 'no' }], ['play_reach', { reach: 'own1' }]]);
   e.play(10);
   assert.equal(count(h, 'play_start'), 1, 'once per start, not per frame');
 });
@@ -622,7 +686,7 @@ test('production defaults: the real page queue and sendBeacon, Date.now, setTime
       s.positionSec += 1;
       mock.timers.tick(1000); // the default tick (setInterval 1000) samples; Date.now moves with it
     }
-    assert.equal(total(), 4);
+    assert.equal(total(), 10);
     hb.stop();
     s.positionSec += 600;
     mock.timers.tick(600_000); // also every 30 s flush of the queue
@@ -632,6 +696,7 @@ test('production defaults: the real page queue and sendBeacon, Date.now, setTime
       { name: 'speed_change', prop: '90' },
       { name: 'speed_change', prop: '100' },
       { name: 'play_start', prop: 'no' },
+      ...[1, 10, 20, 30, 45, 60].map((n) => ({ name: 'play_reach', prop: `own${n}` })),
       { name: 'play_minutes', prop: 'no' },
     ], 'the default canceller really stops the tick (no more minutes after stop)');
   } finally {

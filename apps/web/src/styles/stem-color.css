@@ -110,3 +110,23 @@ a.jp-primary { display: inline-flex; align-items: center; min-height: var(--h-fi
      restate a visible 2px focus ring in the system highlight colour */
   .jp-filter:focus-visible, .play-btn:focus-visible, .jp-primary:focus-visible { outline: 2px solid Highlight; outline-offset: 2px; }
 }
+
+/* UI audit 2026-12-23: a list of .jp-row inside .jp-list is one divided surface, not a stack of
+   boxes (library, starter songs). Every navigation row is 60px and ends with the same chevron.
+   One rule per selector: change the rule, do not append an override. */
+.jp-list { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 0;
+  border: 1px solid var(--border-default); border-radius: 12px; overflow: hidden; background: var(--bg-card); }
+.jp-list > li + li { box-shadow: inset 0 1px 0 var(--border-default); }
+.jp-list .jp-row { border: 0; border-radius: 0; background: transparent; }
+.jp-list .jp-row:hover { background: var(--bg-hover); }
+.jp-list .jp-row-id { font-weight: 500; }
+.jp-list > li > a.jp-row { position: relative; box-sizing: border-box; min-height: 60px; padding: 8px 40px 8px 14px; }
+.jp-list > li > a.jp-row:hover { background: #1c1c1c; }
+.jp-list > li > a.jp-row::after { content: '›'; position: absolute; right: 16px; top: 50%; transform: translateY(-50%);
+  color: #8f8f8f; font-size: 18px; line-height: 1; }
+.jp-list > li > a.jp-row:hover::after { color: #e5e5e5; }
+/* The list clips its rows (rounded corners), so the focus ring goes inside the row. */
+.jp-list > li > a.jp-row:focus-visible { outline-offset: -2px; }
+/* One quiet filled chip; "Failed" keeps its outlined red pill. */
+.jp-chip:not([data-state="failed"]) { height: 18px; line-height: 16px; padding: 0 6px; font-size: 11px; font-weight: 500;
+  border: 1px solid transparent; background: rgba(255, 255, 255, 0.08); color: #a3a3a3; }

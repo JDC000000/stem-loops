@@ -53,7 +53,8 @@ const text = (dom) => dom.window.document.body.textContent;
 // Not the demo sets' own line for screen readers (demo-sets.test.mjs), which is always there.
 const status = (dom) => dom.find('[role="status"]:not([data-testid="demo-sets-status"])');
 const retry = (dom) => dom.find('[data-testid="history-retry"]');
-const startLink = (dom) => dom.findAll('a').find((a) => /Start a new song/.test(a.textContent)) ?? null;
+// UI audit 12-23: the start link is the header's "+ New song" (StarterSongs has no link of its own now).
+const startLink = (dom) => dom.findAll('a').find((a) => /\+ New song|Start a new song/.test(a.textContent)) ?? null;
 
 function assertErrorNoSongs(dom) {
   const s = status(dom);
@@ -61,7 +62,7 @@ function assertErrorNoSongs(dom) {
   assert.equal(s.textContent, SHORT, 'exact short sentence');
   assert.equal(text(dom).includes('Showing the songs on this browser'), false);
   assert.equal(text(dom).includes('No songs yet'), false);
-  assert.equal(startLink(dom) === null, true, 'no "Start a new song" link');
+  assert.equal(startLink(dom) === null, true, 'no "+ New song" start link');
   const a = retry(dom);
   assert.ok(a, 'the retry link is shown');
   assert.equal(a.tagName, 'A');
@@ -121,14 +122,17 @@ test('200 with zero songs: "No songs yet" and the start link; no error, no retry
     try {
       await mountPage(dom, EmptyPage);
       assert.match(text(dom), /No songs yet\./);
+      assert.match(dom.find('[data-testid="library-empty-panel"]').textContent, /^No songs yet\.Use \+ New song to paste a link, then play along with its parts\.$/);
       const a = startLink(dom);
-      assert.ok(a, 'the Start a new song link shows');
-      assert.equal(a.getAttribute('href'), '/');
+      assert.ok(a, 'the + New song start link shows');
+      assert.equal(a, dom.find('[data-testid="history-new-song"]'), 'one start link: the header action');
+      assert.equal(a.getAttribute('href'), '/#tool');
+      assert.equal(dom.findAll('[data-testid="starter-songs"] a:not([data-demo])').length, 0, 'no second start link in the empty panel');
       // 30B item 2: a new account lands here, so the empty library offers the three demo songs.
       assert.deepEqual(dom.findAll('a[data-demo]').map((x) => x.getAttribute('href')), ['/demo/lucky-ticket', '/demo/im-asking-you', '/demo/offline']);
       assert.match(text(dom), /Lucky Ticket/);
       assert.deepEqual(dom.findAll('a[data-demo]').map((x) => x.textContent), ['Lucky TicketThe Royal Sundowners · 102 BPM · A major', 'I’m Asking YouThe Royal Sundowners · 128 BPM · A minor', 'OfflineThe Royal Sundowners · 95 BPM · G major'], 'each demo row shows title, artist, BPM and key');
-      assert.equal(dom.find('[data-testid="starter-songs"] h2').textContent, 'Or play one of ours now', 'the demo list has a real heading');
+      assert.equal(dom.find('[data-testid="starter-songs"] h2').textContent, 'Play one of ours', 'the demo list has a real heading');
       assert.equal(dom.find('[data-testid="library-loading"]') === null, true, 'the placeholder is gone');
       assert.equal(status(dom) === null, true, 'no error paragraph');
       assert.equal(text(dom).includes('We could not load your library'), false);
@@ -172,7 +176,7 @@ test('unmount while the request is in flight aborts it and shows no error', asyn
       assert.equal(text(dom).includes('We could not load your library'), false, 'no error while loading');
       assert.equal(retry(dom) === null, true, 'no retry link while loading');
       assert.equal(text(dom).includes('No songs yet'), false, 'no "No songs yet" while loading');
-      assert.equal(startLink(dom) === null, true, 'no "Start a new song" link while loading');
+      assert.equal(startLink(dom) === null, true, 'no "+ New song" start link while loading');
       assert.match(dom.find('[data-testid="library-loading"] [role="status"]').textContent, /Loading your songs/, 'never a blank page');
       assert.equal(dom.findAll('a[data-demo]').length, 0, 'no demo songs until the library is known to be empty');
       assert.equal(signal.aborted, false);

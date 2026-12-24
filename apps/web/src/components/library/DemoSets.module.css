@@ -1,13 +1,13 @@
 /* The four demo sets on /history (29C design v0.1): one column on a phone, 2 x 2 where two fit.
    No lime: the page has no primary fill. The card's edge is .jp-row's. Each genre has one hue
    (Jon asked for colour, 2026-12-23; 29C's spec): its name, a line along the top and a light tint. */
-.head { margin: 20px 0 0; font-size: 16px; color: var(--text-primary); }
-.note { margin: 4px 0 0; font-size: 14px; line-height: 1.4; color: var(--text-muted); }
+.head { margin: 32px 0 0; font-size: 13px; line-height: 18px; font-weight: 600; letter-spacing: 0.02em; color: #d4d4d8; }
+.note { margin: 2px 0 0; font-size: 13px; line-height: 18px; color: #8b8b93; }
 .grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 16.5em), 1fr));
   gap: 8px;
-  margin: 8px 0 0;
+  margin: 10px 0 0;
   padding: 0;
   list-style: none;
 }

@@ -7,6 +7,8 @@
 //  #9 The home form's small print is ONE note under the button (the 5-minute rule, the account
 //     rule and the rights line: three short sentences), at most three text lines at 320 px, and the
 //     helper line under the input is gone. The form fits the screen sideways.
+//  No stem picker (2026-12-24): link box, "Or choose a file", the button and its note follow each
+//     other with even gaps and nothing between them, at 1440, 1024 and 390 px.
 //
 // Real components, real CSS (landing.css for the form, globals.css for the job page).
 // FAILS (never skips) when Chromium or the bundle is missing.
@@ -125,6 +127,35 @@ for (const [w, h] of VIEWPORTS) {
       assert.ok(Math.abs(m.fill - 0.61) < 0.02, `the fill is ${m.fill}, not the 61% shown`);
       assert.equal(m.docOver, 0, 'the page scrolls sideways');
       assert.deepEqual(errors, [], 'the page threw');
+    } finally {
+      await ctx.close();
+    }
+  });
+}
+
+for (const [w, h] of [[1440, 900], [1024, 768], [390, 844]]) {
+  test(`no stem picker @ ${w}x${h}: link box, "Or choose a file", button, note, evenly spaced, no hole`, async () => {
+    assert.ok(browser && home, 'setup did not run');
+    const phone = w < 760;
+    const ctx = await browser.newContext({ viewport: { width: w, height: h }, isMobile: phone, hasTouch: phone });
+    const page = await ctx.newPage();
+    try {
+      await serve(page, home, '<main style="max-width:560px;margin:0 auto;padding:24px 16px"><div id="root"></div></main>');
+      await page.waitForSelector('form#tool', { timeout: 30000 });
+      await page.evaluate(() => document.fonts.ready);
+      const m = await page.evaluate(() => {
+        const form = document.querySelector('form#tool');
+        const box = (s) => { const r = form.querySelector(s).getBoundingClientRect(); return { t: r.top, b: r.bottom }; };
+        // What is drawn in the form, top to bottom (screen-reader-only lines take no room).
+        const drawn = [...form.children].filter((e) => e.getClientRects().length && !e.classList.contains('sr-only')).map((e) => e.id || e.className);
+        return { drawn, choices: form.querySelectorAll('input[type="checkbox"], input[type="radio"], select, fieldset').length,
+          source: box('#source-wrap'), file: box('#file-btn'), cta: box('#cta'), note: box('.cta-note') };
+      });
+      assert.equal(m.choices, 0, 'the form offers a choice');
+      assert.deepEqual(m.drawn, ['field', 'file-btn', 'cta', 'hint cta-note']);
+      const gaps = [m.file.t - m.source.b, m.cta.t - m.file.b, m.note.t - m.cta.b];
+      assert.ok(m.file.b - m.file.t >= 44, 'the file button is under 44px tall');
+      for (const g of gaps) assert.ok(Math.abs(g - 8) <= 0.5, `uneven gaps: ${gaps.join(', ')}`);
     } finally {
       await ctx.close();
     }

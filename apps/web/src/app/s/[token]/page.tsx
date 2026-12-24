@@ -16,6 +16,7 @@ export default async function SharedSetPage(props: {
   const autoJoin = (await props.searchParams)?.join === '1';
   const set = await loadSharedSet(token);
   if (set === 'rate_limited') return <ShareRateLimited />;
+  const viewer = await sharedViewer(token, set);
   return (
     <main className={styles.page} data-testid="shared-set">
       {/* 29C S1: who it is from stays out (the page never names the sharer); what it is, and how big. */}
@@ -52,8 +53,9 @@ export default async function SharedSetPage(props: {
           })}
         </ol>
       )}
-      {set.songs.length > 0 ? (
-        <JoinSet token={token} setName={set.name} songCount={set.songs.length} chords={anyChords(set.songs)} {...await sharedViewer(token, set.full)} autoJoin={autoJoin} />
+      {/* With no songs there is nothing to join, but the owner and earlier joiners still get to their own set. */}
+      {set.songs.length > 0 || viewer.mine ? (
+        <JoinSet token={token} setName={set.name} songCount={set.songs.length} chords={anyChords(set.songs)} {...viewer} autoJoin={autoJoin} />
       ) : null}
     </main>
   );

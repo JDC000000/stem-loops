@@ -292,6 +292,11 @@ export interface PlayEngine {
 
   /** Releases AudioContext and buffers. Safe to call twice. */
   dispose(): void;
+  /**
+   * dispose(), but the AudioContext stays open and is handed back (null when there is none), for
+   * the next song's engine (lib/play/auto-next.ts). Optional for fakes.
+   */
+  disposeKeepingContext?(): AudioContext | null;
 }
 
 /**
@@ -307,6 +312,16 @@ export interface EngineLoadOptions {
   readonly onDecoded?: (name: StemName, bytes: ArrayBuffer) => Promise<unknown> | void;
   /** Remove each decoded stem from `input` (the caller's array), so its compressed bytes can go. */
   readonly release?: boolean;
+  /**
+   * Stems that arrive DURING the load (stem-feed.ts), in any order; null ends it. When given,
+   * `input` is not read: the engine decodes each stem as it comes, while the rest download.
+   */
+  readonly feed?: () => Promise<StemSource | null>;
+  /**
+   * How many stems may decode at once; default 1. 2 is for a desktop only, and the engine
+   * keeps to 1 for a long song: see "TWO AT ONCE" in engine.ts. Any other value is 1.
+   */
+  readonly lanes?: 1 | 2;
 }
 
 export interface StemDecodeReport {

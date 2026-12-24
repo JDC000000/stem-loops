@@ -27,8 +27,9 @@ export default async function run() {
     const after = Number(sql(`SELECT count(*) FROM jobs WHERE user_id IS NULL`));
     const jobRow = sql(`SELECT id||' '||status FROM jobs WHERE user_id IS NULL ORDER BY created_at DESC LIMIT 1`);
     const msg = await page.locator('#job-msg').innerText().catch(() => '');
-    j.check('signed out: the landing refuses the file with the sign-in prompt', outcome === 'refused' && /Sign in to upload a file\./.test(msg), `${outcome}: ${msg}`);
+    j.check('signed out: the landing refuses the file with the create-account prompt', outcome === 'refused' && /Create a free account to upload a file\./.test(msg) && /Already have an account\? Sign in/.test(msg), `${outcome}: ${msg}`);
     j.check('signed out: no jobs row was created', after === before, `anonymous jobs ${before} -> ${after}; latest: ${jobRow}`);
+    j.check('the prompt links to account creation and back to the form', (await page.locator('#upload-sign-up').getAttribute('href').catch(() => null)) === '/login?mode=signup&return_to=%2F%23tool');
     j.check('the prompt links to sign-in and back to the form', (await page.locator('#upload-sign-in').getAttribute('href').catch(() => null)) === '/login?return_to=%2F%23tool');
     j.check('the refusal is styled as a failure (#job-msg.is-failed)', (await page.locator('#job-msg.is-failed').count()) === 1);
 

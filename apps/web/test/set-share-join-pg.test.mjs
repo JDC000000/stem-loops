@@ -577,7 +577,7 @@ test('the shared pages, real SQL: owner, earlier joiner (any link), deleted copy
 
 // ── races ──────────────────────────────────────────────────────────────────
 
-test('an earlier joiner is told how many songs their copy does not have, of every kind, and nothing when it has them all', { skip }, async () => {
+test('an earlier joiner is told which songs their copy does not have, of every kind, and nothing when it has them all', { skip }, async () => {
   const a = await user();
   const b = await user();
   const gone = await job(a, { title: 'my take' });
@@ -589,13 +589,16 @@ test('an earlier joiner is told how many songs their copy does not have, of ever
   await pool.query('DELETE FROM jobs WHERE id = $1', [gone]);
   assert.deepEqual(await mine(), { id: copy, own: false }, 'an upload whose audio is gone is still in the copy, by its title');
   as(a);
+  const added = [];
   for (const j of [await job(a, { url: yt(), title: 'Wonderwall' }), await job(a, { title: 'Blackbird' }), await job(a, { title: 'Demo two', demo: true })]) {
-    assert.equal((await m.songs.POST(req({ job_id: j }), ctx({ id: s.id }))).status < 300, true);
+    const r = await m.songs.POST(req({ job_id: j }), ctx({ id: s.id }));
+    assert.equal(r.status < 300, true);
+    added.push(r.body.item_id);
   }
-  assert.deepEqual(await mine(), { id: copy, own: false, missing: 3 });
+  assert.deepEqual(await mine(), { id: copy, own: false, missing: added }, 'exactly those three, in the set’s order');
   as(b);
   const html = renderToStaticMarkup(await m.setPage.default({ params: Promise.resolve({ token }) }));
-  assert.ok(html.includes('This set has 3 songs we can’t find in your copy.'), 'and the page says it');
+  assert.match(html, /This set has 3 songs we can’t find in your copy:<\/p><p[^>]*>Wonderwall, Blackbird, Demo two<\/p>/, 'and the page names them');
   assert.deepEqual((await m.joinServer.getSharedViewer(a.user_id, token)).mine, { id: s.id, own: true }, 'never for the owner');
 });
 
@@ -603,7 +606,7 @@ test('a song the copy has in another form is never counted as missing', { skip }
   const a = await user();
   const b = await user();
   const mine = async (token) => (await m.joinServer.getSharedViewer(b.user_id, token)).mine;
-  const addTo = async (u, id, j) => { as(u); assert.ok((await m.songs.POST(req({ job_id: j }), ctx({ id }))).status < 300); };
+  const addTo = async (u, id, j) => { as(u); const r = await m.songs.POST(req({ job_id: j }), ctx({ id })); assert.ok(r.status < 300); return r.body.item_id; };
   const share = async (name, jobs) => {
     const s = await set(a, name, jobs);
     const token = await turnOn(a, s.id);
@@ -634,8 +637,8 @@ test('a song the copy has in another form is never counted as missing', { skip }
   await addTo(b, threeCopy, await job(b, { title: 'blackbird.mp3' }));
   await pool.query("DELETE FROM set_list_songs WHERE set_list_id = $1 AND title = 'Blackbird (band mix)'", [threeCopy]);
   assert.deepEqual(await mine(three.token), { id: threeCopy, own: false });
-  await addTo(a, three.s.id, await job(a, { url: yt(), title: 'New link song' }));
-  assert.deepEqual(await mine(three.token), { id: threeCopy, own: false, missing: 1 }, 'a new link song still counts');
+  const fresh = await addTo(a, three.s.id, await job(a, { url: yt(), title: 'New link song' }));
+  assert.deepEqual(await mine(three.token), { id: threeCopy, own: false, missing: [fresh] }, 'a new link song still counts');
 });
 
 test('RACE: two people join at once when 5 are in: one gets the last seat', { skip }, async () => {

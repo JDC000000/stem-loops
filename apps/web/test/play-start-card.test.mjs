@@ -36,6 +36,7 @@ const graph = buildModuleGraph({
     'lib/play/device-support.ts': `
       export const LIGHT_AUDIO_NOTE = 'Lower audio quality here.';
       export function readDeviceSignals() { return {}; }
+      export function demoDecodeLanes() { return 1; }
       export function playbackProfile() { return { backgroundOutput: true, decodeSampleRate: 24000, reason: 'mobile' }; }`,
     'lib/play/background-audio.ts': `
       export function createBackgroundOutput() {
@@ -123,7 +124,7 @@ async function scene(opts, body) {
     globalThis.sessionStorage?.clear();
     if (opts?.part) globalThis.localStorage.setItem(PART_STORAGE_KEY, opts.part);
     if (opts?.countIn) globalThis.localStorage.setItem(COUNT_IN_KEY, '1');
-    const el = (jobId) => React.createElement(Player, { jobId, loops: opts?.loops ?? [], title: 'Lucky Ticket', bpm: opts && 'bpm' in opts ? opts.bpm : BPM, musicalKey: null });
+    const el = (jobId, more) => React.createElement(Player, { ...more, jobId, loops: opts?.loops ?? [], title: 'Lucky Ticket', bpm: opts && 'bpm' in opts ? opts.bpm : BPM, musicalKey: null });
     let host = await dom.mount(el('job-a'));
     const q = (id) => dom.find(`[data-testid="${id}"]`);
     const t = {
@@ -133,6 +134,7 @@ async function scene(opts, body) {
       finish: async () => { await dom.act(async () => { rig.loads.at(-1).finish(); await new Promise((r) => setTimeout(r, 0)); }); for (let i = 0; i < 6; i += 1) await dom.advance(1); },
       fail: async () => { await dom.act(async () => { rig.loads.at(-1).reject(new Error('x')); }); for (let i = 0; i < 4; i += 1) await dom.advance(1); },
       song: (jobId) => dom.rerender(host, el(jobId)),
+      loadAgain: () => dom.rerender(host, el('job-a', { isDemo: true })), // the same song, its load started over
       reload: async (jobId) => { await dom.unmountAll(); host = await dom.mount(el(jobId)); },
       beat: () => q('count-in')?.getAttribute('data-beat') ?? null,
       status: () => rig.engine.getSnapshot().status,
@@ -931,6 +933,28 @@ test('a hidden tab when the song becomes ready: no start, the card waits for a t
     assert.match(t.q('start-card').textContent, /The song is ready\. Tap to start\./);
     await t.tap('start-part-guitar');
     assert.equal(t.beat(), '4');
+  });
+});
+
+test('a song that was ready while nobody looked, then loads again, is not called ready until it is', async () => {
+  const ready = /The song is ready\. Tap to start\./;
+  await scene({}, async (t) => {
+    await t.progress();
+    await t.tap('start-part-guitar');
+    try {
+      setHidden(true);
+      await t.finish();
+    } finally {
+      delete document.hidden;
+    }
+    assert.match(t.q('start-card').textContent, ready);
+    await t.loadAgain();
+    assert.equal(t.rig.loads.length, 2);
+    await t.progress();
+    assert.ok(t.q('start-card'), 'the card is back while the song loads');
+    assert.doesNotMatch(t.q('start-card').textContent, ready);
+    await t.finish();
+    assert.match(t.q('start-card').textContent, ready);
   });
 });
 

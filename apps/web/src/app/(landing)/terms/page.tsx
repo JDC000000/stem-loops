@@ -134,8 +134,8 @@ export default function TermsPage() {
               BPM and key stay in your library, as set out below.
             </p>
             <p>
-              That is the Free plan, for a song you start from 24 December 2026. A song started before that day is deleted
-              after 24 hours. On Pro and Studio, the songs in your account
+              That is the Free plan, for a song you start while signed in from 24 December 2026. A song started without an
+              account, or before that day, is deleted after 24 hours. On Pro and Studio, the songs in your account
               are kept as your library while your subscription is active, and for 30 days after it ends; then they are
               deleted the same way. A song you start after your plan has ended is deleted after 7 days.
             </p>

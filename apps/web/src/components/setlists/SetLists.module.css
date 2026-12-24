@@ -448,14 +448,13 @@
   font-weight: 500;
 }
 .surface .rowTitle.dim { color: rgba(255, 255, 255, 0.6); }
-/* The state's words stay whole and inside the row, also at 200 % zoom on the narrowest phone: there the
-   number's column gives way. Longhand: Next's CSS step drops the 0 from `flex: 1 1 0`. */
+/* While a set is read, the state's words stay whole and inside the row, also at 200 % zoom on the narrowest
+   phone: there the number's column gives way. Longhand: Next's CSS step drops the 0 from `flex: 1 1 0`. */
 .surface .rowText { flex-grow: 1; flex-basis: 0; min-width: min-content; }
 .surface .rowMeta { font-size: 14px; color: #8f8f8f; }
 .whole { white-space: nowrap; }
 .surface .pos {
   flex: 0 1 auto;
-  min-width: min-content;
   width: 22px;
   margin-right: 4px;
   text-align: right;
@@ -486,6 +485,8 @@
   flex-basis: 0;
 }
 .surface[data-editing] .rowTitle { display: block; }
+/* Beside × there is less room: at that zoom the words break rather than run under it. */
+.surface[data-editing] .rowMeta { overflow-wrap: anywhere; }
 .moveBtn {
   border: 0;
   background: none;

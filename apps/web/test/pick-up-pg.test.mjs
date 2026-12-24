@@ -303,6 +303,15 @@ test('QA R2: making is my NEWEST queued/working song, ids or not; never done, fa
     await add(up, ME, 'queued', { ago: '10 seconds', upload: 'my-song.mp3' });
     res = await get({ ids: ids.mine });
     assert.deepEqual(res.body.making, { id: up, label: 'my-song.mp3' });
+    // Review R1: the title beats the file name; a blank title falls back to the file name.
+    const both = randomUUID();
+    await add(both, ME, 'queued', { ago: '5 seconds', title: 'Named song', upload: 'file.mp3' });
+    res = await get({ ids: ids.mine });
+    assert.deepEqual(res.body.making, { id: both, label: 'Named song' }, 'title wins over the file name');
+    const blank = randomUUID();
+    await add(blank, ME, 'queued', { ago: '2 seconds', title: '   ', upload: 'blank-title.mp3' });
+    res = await get({ ids: ids.mine });
+    assert.deepEqual(res.body.making, { id: blank, label: 'blank-title.mp3' }, 'a blank title falls back to the file name');
     as(OTHER);
     res = await get({ ids: ids.theirs });
     assert.equal(res.body.making.label, 'Theirs', 'theirs, for them');

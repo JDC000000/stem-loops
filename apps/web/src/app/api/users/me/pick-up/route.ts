@@ -40,11 +40,13 @@ const fail = (status: number, error_code: string, message: string) =>
   NextResponse.json({ error_code, message }, { status, headers: NO_STORE });
 
 /** Every jobs.status (001_jobs.sql CHECK) that means "still being made". Not done, not failed. */
-export const MAKING_STATUSES = ['queued', 'downloading', 'separating', 'extracting', 'uploading'] as const;
+const MAKING_STATUSES = ['queued', 'downloading', 'separating', 'extracting', 'uploading'] as const;
 
 const nonBlank = (s: string | null | undefined): string | null => (typeof s === 'string' && s.trim() ? s.trim() : null);
 
 type Row = { id: string; title: string | null; original_filename: string | null; youtube_url: string | null };
+/** The making query's columns: no youtube_url, so the link can never reach the label. */
+type MakingRow = { id: string; title: string | null; original_filename: string | null };
 
 export async function GET(req: NextRequest) {
   const site = req.headers?.get?.('sec-fetch-site') ?? null;
@@ -71,8 +73,8 @@ export async function GET(req: NextRequest) {
       if (r) song = { id: r.id, label: jobLabel(r) };
     }
 
-    const mk = await db.query<Row>(
-      `SELECT jobs.id::text AS id, jobs.title, jobs.original_filename, jobs.youtube_url
+    const mk = await db.query<MakingRow>(
+      `SELECT jobs.id::text AS id, jobs.title, jobs.original_filename
          FROM jobs
         WHERE jobs.user_id = $1::uuid AND jobs.status = ANY($2::text[]) AND NOT jobs.is_demo
           AND ${JOB_RETAINED_UNTIL_SQL} > now()

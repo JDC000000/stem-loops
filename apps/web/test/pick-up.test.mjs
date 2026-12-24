@@ -496,3 +496,47 @@ test('QA R2: a song being made with no name yet is "Your song"; a bad id falls b
     assert.match(q(dom, 'pick-up').textContent, /^Your last song/, 'nothing being made: the done song, as before');
   });
 });
+
+test('QA R2 (review B2): Back restores home from the back/forward cache: the card asks again and shows the song being made', async () => {
+  await withDom(async (dom) => {
+    // First visit: nothing opened here yet, so no card and no request.
+    let opened = null;
+    let body = { song: null, making: null, minutes_this_week: 0 };
+    const calls = [];
+    const d = {
+      ...deps().deps,
+      storage: () => store(opened),
+      fetch: async (url) => {
+        calls.push(url);
+        return { ok: true, json: async () => body };
+      },
+    };
+    await mount(dom, d);
+    assert.equal(q(dom, 'pick-up'), null);
+    assert.equal(calls.length, 0);
+    // The song is sent; its waiting page records it; Back restores home with no new mount.
+    opened = { [C]: 500 };
+    body = { song: null, making: { id: C, label: 'New upload' }, minutes_this_week: 0 };
+    const show = (persisted) => dom.act(async () => {
+      dom.window.dispatchEvent(Object.assign(new dom.window.Event('pageshow'), { persisted }));
+    });
+    await show(false);
+    await settle(dom);
+    assert.equal(calls.length, 0, 'a normal (not restored) pageshow does not ask again');
+    await show(true);
+    await settle(dom);
+    assert.equal(calls.length, 1, 'restored: asks again');
+    assert.equal(q(dom, 'pick-up').getAttribute('data-state'), 'making');
+    assert.equal(q(dom, 'pick-up-play').getAttribute('href'), `/jobs/${C}`);
+    // Done by the next Back: the card becomes the last song in place.
+    body = { song: { id: C, label: 'New upload' }, making: null, minutes_this_week: 0 };
+    await show(true);
+    await settle(dom);
+    assert.equal(q(dom, 'pick-up').getAttribute('data-state'), 'last');
+    // Gone by the next Back (deleted or expired): the old card does not linger.
+    body = { song: null, making: null, minutes_this_week: 0 };
+    await show(true);
+    await settle(dom);
+    assert.equal(q(dom, 'pick-up'), null, 'nothing to pick up any more: no card');
+  });
+});

@@ -131,7 +131,12 @@ export function PickUpCard({ deps = browserDeps, place }: { deps?: PickUpDeps; p
           deps.release();
         })
       : () => {};
-    (async () => {
+    // restored: Back brought this page back from the back/forward cache (pageshow, persisted).
+    // React keeps its old state and runs no mount effect, so the card asks again: the song sent
+    // just before leaving may now be in the making (29B QA R2). The page is already laid out, so
+    // the answer replaces what the card shows, card or none, and the held-space timer is not used.
+    const load = async (restored: boolean) => {
+      const store = deps.storage();
       try {
         if (!mayBeSignedIn(deps.cookie)) return;
         const ids = pickUpCandidates(readLastOpened(store));
@@ -141,7 +146,10 @@ export function PickUpCard({ deps = browserDeps, place }: { deps?: PickUpDeps; p
         if (!res.ok) return remember(store, 0); // a refusal now is likely next time too
         const v = pickUpView(await res.json(), deps.part(), (id) => readResume(id, store));
         if (!v) remember(store, 0);
-        if (live && v && !late) {
+        if (live && restored) {
+          shown = shown || !!v;
+          setView(v);
+        } else if (live && v && !late) {
           shown = true;
           setView(v);
         }
@@ -149,13 +157,21 @@ export function PickUpCard({ deps = browserDeps, place }: { deps?: PickUpDeps; p
         // Nothing to show: the home page stays as it is, and no space is held next time.
         remember(store, 0);
       } finally {
-        cancel();
-        if (top && !shown && live) deps.release();
+        if (!restored) {
+          cancel();
+          if (top && !shown && live) deps.release();
+        }
       }
-    })();
+    };
+    void load(false);
+    const onShow = (e: PageTransitionEvent) => {
+      if (e.persisted) void load(true);
+    };
+    window.addEventListener('pageshow', onShow);
     return () => {
       live = false;
       cancel();
+      window.removeEventListener('pageshow', onShow);
     };
   }, [deps, place]);
 

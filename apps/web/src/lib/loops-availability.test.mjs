@@ -79,3 +79,29 @@ test('closed copy: plain, says 24 hours, uses "on our end", and every reason has
     assert.doesNotMatch(v, /up to 5 minutes|refused/);
   }
 });
+
+// ═══ 29C round 2: each song's own deadline, in place of the general three-plan rule ═══
+test('round 2: expiryLabel: hours under a day, minutes under an hour, a date later, nothing when past or far off', async () => {
+  const { expiryLabel, expiredOnLabel, EXPIRY_SHOWN_WITHIN_MS } = await import('./loops/availability.ts');
+  const NOW = Date.parse('2026-12-24T12:00:00.000Z');
+  const H = 3600e3;
+  assert.equal(expiryLabel(NOW + 9 * H + 59 * 60e3, NOW), 'Expires in 9 h');
+  assert.equal(expiryLabel(NOW + 23.9 * H, NOW), 'Expires in 23 h');
+  assert.equal(expiryLabel(NOW + 40 * 60e3, NOW), 'Expires in 40 min');
+  assert.equal(expiryLabel(NOW + 10e3, NOW), 'Expires in 1 min');
+  const prevTZ = process.env.TZ;
+  process.env.TZ = 'UTC';
+  try {
+    assert.equal(expiryLabel(Date.parse('2026-12-30T18:00:00.000Z'), NOW), 'Expires Dec 30');
+    assert.equal(expiredOnLabel(Date.parse('2026-12-23T08:00:00.000Z')), 'Dec 23');
+  } finally {
+    if (prevTZ === undefined) delete process.env.TZ;
+    else process.env.TZ = prevTZ;
+  }
+  assert.equal(expiryLabel(NOW, NOW), null, 'at the deadline the row says "Expired" instead');
+  assert.equal(expiryLabel(NOW - H, NOW), null);
+  assert.equal(expiryLabel(NOW + EXPIRY_SHOWN_WITHIN_MS + 1, NOW), null, 'a demo song (2099) shows nothing');
+  assert.equal(expiryLabel(null, NOW), null);
+  assert.equal(expiryLabel(Number.NaN, NOW), null);
+  assert.equal(expiredOnLabel(null), null);
+});

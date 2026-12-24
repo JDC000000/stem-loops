@@ -349,7 +349,7 @@ test('onZip failure shows the alert, re-enables the button, and clears on the ne
       const btn = dom.find('[data-testid="zip-loops"]');
       assert.equal(btn.getAttribute('aria-disabled'), null, 'button re-enabled');
       // 29C: the label counts the chosen loops.
-      assert.equal(btn.textContent, 'Download 1 loop (ZIP)');
+      assert.equal(btn.textContent, 'Download 1 drum loop');
 
       fail = false;
       await dom.act(() => btn.click());

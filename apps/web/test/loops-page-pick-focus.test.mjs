@@ -1,6 +1,6 @@
 /**
  * #709: on /loops, a USER pick brings the result section into view and moves
- * focus to its heading; first load from ?job=, Try again and invalid paste do not.
+ * focus to its heading; first load from ?job= and Try again do not.
  * Same loader as loops-page.test.mjs (real LoopsView, LoopResults stubbed).
  */
 
@@ -11,7 +11,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import ts from 'typescript';
 import React from 'react';
-import { withDom, setNativeValue } from './helpers/dom.mjs';
+import { withDom } from './helpers/dom.mjs';
 
 const WEB = join(dirname(fileURLToPath(import.meta.url)), '..');
 // The LoopResults recorder writes here. Created at module scope, OUTSIDE any
@@ -153,26 +153,15 @@ test('re-picking the already selected song still reveals the section', async () 
   });
 });
 
-test('a valid paste reveals; an invalid paste shows the error and does not', async () => {
+test('round 2: there is no paste form (every song is in the list; ?job= still opens one)', async () => {
   const LoopsView = await loadLoopsView();
-  const { calls, deps } = harness();
+  const { deps } = harness();
   await withDom(async (dom) => {
     await dom.mount(React.createElement(LoopsView, { deps }));
     await settle(dom);
-    const input = dom.find('#lp-paste-input');
-    const submit = () => dom.act(() => dom.find('form.lp-paste').dispatchEvent(new dom.window.Event('submit', { bubbles: true, cancelable: true })));
-    await dom.act(() => setNativeValue(input, 'not a link'));
-    await submit();
-    await settle(dom);
-    assert.ok(dom.find('#lp-paste-error'), 'no error for an invalid paste');
-    assert.equal(calls.reveal.length, 0, 'an invalid paste moved focus');
-    assert.ok(!dom.find('[data-testid="lp-job"]'));
-
-    await dom.act(() => setNativeValue(input, `https://stem-loops.com/jobs/${A}`));
-    await submit();
-    await settle(dom);
-    assert.equal(calls.reveal.length, 1);
-    assert.equal(dom.find('[data-testid="lp-job"]').getAttribute('data-view'), 'ready');
+    assert.equal(dom.find('form'), null);
+    assert.equal(dom.find('details'), null);
+    assert.doesNotMatch(dom.find('main').textContent, /Have a song link/);
   });
 });
 
@@ -275,56 +264,18 @@ test('revealJobHeading: a heading off screen (above or below) is scrolled to the
   }
 });
 
-test('an invalid paste while a song is already open does not reveal again', async () => {
-  const LoopsView = await loadLoopsView();
-  const { calls, deps } = harness();
-  await withDom(async (dom) => {
-    await dom.mount(React.createElement(LoopsView, { deps }));
-    await settle(dom);
-    await dom.act(() => dom.findAll('[data-testid="lp-song"]')[0].click());
-    await settle(dom);
-    assert.equal(calls.reveal.length, 1);
-    await dom.act(() => setNativeValue(dom.find('#lp-paste-input'), 'not a link'));
-    await dom.act(() => dom.find('form.lp-paste').dispatchEvent(new dom.window.Event('submit', { bubbles: true, cancelable: true })));
-    await settle(dom);
-    assert.ok(dom.find('#lp-paste-error'));
-    assert.equal(calls.reveal.length, 1, 'an invalid paste moved focus');
-  });
-});
-
-/** Submit a pasted job link through the real paste form. */
-async function paste(dom, text) {
-  await dom.act(() => setNativeValue(dom.find('#lp-paste-input'), text));
-  await dom.act(() => dom.find('form.lp-paste').dispatchEvent(new dom.window.Event('submit', { bubbles: true, cancelable: true })));
-  await settle(dom);
-}
-
-test('the library answering after a paste pick does not reveal again (26C fable F1/F2)', async () => {
+test('the library answering after a ?job= open does not reveal (26C fable F1/F2)', async () => {
   const LoopsView = await loadLoopsView();
   const { calls, deps } = harness();
   let answer;
   deps.listLibrary = () => new Promise((r) => { answer = r; });
   await withDom(async (dom) => {
-    await dom.mount(React.createElement(LoopsView, { deps }));
+    await dom.mount(React.createElement(LoopsView, { deps, initialJobId: A }));
     await settle(dom);
-    await paste(dom, `https://stem-loops.com/jobs/${A}`);
-    assert.equal(calls.reveal.length, 1);
     assert.equal(typeof answer, 'function', 'the library request is still pending');
     await dom.act(async () => answer({ kind: 'ok', songs: [] }));
     await settle(dom);
-    assert.equal(calls.reveal.length, 1, 'the library answer moved focus again');
-  });
-});
-
-test('pasting the link of the song already open reveals it again', async () => {
-  const LoopsView = await loadLoopsView();
-  const { calls, deps } = harness();
-  await withDom(async (dom) => {
-    await dom.mount(React.createElement(LoopsView, { deps }));
-    await settle(dom);
-    await paste(dom, `https://stem-loops.com/jobs/${A}`);
-    await paste(dom, `https://stem-loops.com/jobs/${A}`);
-    assert.equal(calls.reveal.length, 2);
+    assert.equal(calls.reveal.length, 0, 'the library answer moved focus');
   });
 });
 

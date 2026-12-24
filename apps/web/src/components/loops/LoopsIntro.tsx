@@ -35,7 +35,7 @@ export default function LoopsIntro() {
               Sign in to download loops
             </a>
             <a className="lp-link" href="/">
-              No song yet? Paste one on the home page
+              No song yet? Paste one in Play along
             </a>
           </div>
         </header>

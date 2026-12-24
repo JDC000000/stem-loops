@@ -3,7 +3,7 @@
 // 29C loops redesign (inventory ST-7, ST-8): the empty state, the signed-out page and the
 // desktop "nothing picked yet" pane all showed text only, so a new visitor never saw the
 // product. This shows three example rows (part, section, a waveform in the stem hue) under an
-// "Example" tag, with a one-line caption. Round 2 (reviews minor 6 / M7c): a picture, not a
+// "Example" caption. Round 2 (reviews minor 6 / M7c): a picture, not a
 // player: no play circles and no WAV tags, which looked pressable and did nothing. Decorative
 // rows are aria-hidden; the tag and caption carry the meaning.
 //
@@ -26,10 +26,11 @@ function bars(seed: number): number[] {
   return out;
 }
 
-export default function LoopPackPreview({ caption = 'What you get: one-bar 24-bit WAVs for each part, ready for your DAW.' }: { caption?: string }) {
+export default function LoopPackPreview({ caption = 'Example' }: { caption?: string }) {
   return (
     <figure className="lp-preview" data-testid="lp-preview">
-      <span className="lp-preview-tag">Example</span>
+      {/* The caption IS the "Example" tag: the lede beside it already says what a loop is. */}
+      <figcaption className="lp-preview-tag">{caption}</figcaption>
       <div className="lp-preview-rows" aria-hidden="true">
         {ROWS.map((r) => (
           <div key={r.stem} className="lp-preview-row" data-stem={r.stem}>
@@ -45,7 +46,6 @@ export default function LoopPackPreview({ caption = 'What you get: one-bar 24-bi
           </div>
         ))}
       </div>
-      <figcaption className="lp-preview-cap">{caption}</figcaption>
     </figure>
   );
 }

@@ -832,8 +832,8 @@ test('round 3: ONE press makes the loops, then the ZIP downloads by itself; the 
     assert.equal(dom.find('[data-testid="lp-downloaded"]').textContent.trim(), '2 drum loops downloading');
     assert.equal(dom.find('[data-testid="lp-results-announce"]').textContent, '2 drum loops downloading.');
     assert.equal(dom.find('[data-testid="lp-results-announce"]').getAttribute('aria-live'), 'polite');
-    const again = dom.find('[data-testid="download-again"]');
-    assert.equal(again, btn, 'one stable button through every state (R2 Opus M1)');
+    const again = dom.find('[data-testid="zip-loops"]');
+    assert.equal(again, btn, 'one stable button through every state (R2 Opus M1); zip-loops once made, as j1 presses it (round 4 B1)');
     assert.equal(again.ownerDocument.activeElement, again, 'keyboard focus stays on it at the moment of success');
     assert.equal(again.textContent, 'Download again');
     assert.ok(!again.classList.contains('jp-primary'), 'neutral, not lime');
@@ -841,7 +841,7 @@ test('round 3: ONE press makes the loops, then the ZIP downloads by itself; the 
     await dom.act(() => again.click());
     await dom.act(async () => {});
     assert.equal(zipped.length, 2);
-    assert.equal(dom.find('[data-testid="download-again"]'), btn, 'still the same button after downloading again');
+    assert.equal(dom.find('[data-testid="zip-loops"]'), btn, 'still the same button after downloading again');
     assert.equal(btn.ownerDocument.activeElement, btn);
     // a new choice is a new download: the lime primary returns
     const bass2 = dom.findAll('[data-testid="lp-chip"]').find((c) => c.getAttribute('data-stem') === 'bass');

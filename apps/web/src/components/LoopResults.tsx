@@ -478,17 +478,11 @@ export function LoopResults({
             ? 'lp-primary lp-again-primary'
             : 'lp-primary lp-busy'
       }
-      data-testid={
-        state.kind === 'none'
-          ? 'no-parts'
-          : downloaded
-            ? 'download-again'
-            : state.kind === 'making'
-              ? 'cut-loops'
-              : state.kind === 'get' && (state.ready || zippingNow)
-                ? 'zip-loops'
-                : 'cut-loops'
-      }
+      // Round 4 (code review B1): the SAME element through every state, named by what the next
+      // press does: "cut-loops" while the loops are not made (or being made), "zip-loops" once they
+      // are, including "Download again". Browser journey j1 waits for cut-loops, then for zip-loops
+      // after the cut, and presses zip-loops for a .zip (packages/web-browser-gate/journeys).
+      data-testid={state.kind === 'none' ? 'no-parts' : state.kind === 'get' && state.ready ? 'zip-loops' : 'cut-loops'}
     >
       {state.kind === 'making' && <span className="lp-busy-fill" style={{ width: `${pct}%` }} aria-hidden="true" />}
       <span className="lp-busy-text">

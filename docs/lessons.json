@@ -1,0 +1,29 @@
+{
+  "rules": "AGENTS.md, Lessons (JON 30O-RULES). status: open, done or dropped. due at most 14 days after the entry opens.",
+  "entries": [
+    {
+      "id": "L1",
+      "what": "Merge flow R6 (path-filtered CI), approved by Jon on 2026-12-06 (LEDGER-26B row 58), still reads Pending; 29A found it not safe as written on 2026-12-23 (AGENTS.md Merge flow table).",
+      "fix": "A .github/ PR (tier 3M, needs a Jon row) that path-filters only the jobs whose tests read no other tree, with every required check still reporting; or a docs PR that drops R6 with the reason.",
+      "owner": "29A",
+      "due": "2027-01-07",
+      "status": "open"
+    },
+    {
+      "id": "L2",
+      "what": "Reviewer test E1 (approved 2026-12-11) is scheduled for 12-22 to 12-28 and no ledger row shows a start (30O v0.3, section 2).",
+      "fix": "Run E1 within its approved budget and report the result; report only, no rule change from one run.",
+      "owner": "29A",
+      "due": "2026-12-28",
+      "status": "open"
+    },
+    {
+      "id": "L3",
+      "what": "Overdue lessons are shown only by a report that depends on a lane writing it (30O R3 effect finding 5).",
+      "fix": "Propose to Jon a daily, read-only, never-failing check modelled on .github/workflows/protocol-expiry.yml that prints overdue entries; it is a .github/ change, so it waits for a Jon row.",
+      "owner": "29A",
+      "due": "2027-01-07",
+      "status": "open"
+    }
+  ]
+}

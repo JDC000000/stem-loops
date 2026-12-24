@@ -998,7 +998,7 @@ test('round 3: the drag sentence shows only while a loop row is on screen (hidde
   await withDom(async (dom) => {
     await dom.mount(React.createElement(LoopResults, { job: job([loop('a', 'drums', false)]), deps }));
     assert.equal(dom.find('.lp-drag-hint'), null, 'unmade song: no loop rows, no drag sentence');
-    assert.equal(dom.find('[data-testid="cut-explainer"]').textContent, '24-bit WAV, one bar each. Takes about a minute the first time.');
+    assert.equal(dom.find('[data-testid="cut-explainer"]').textContent, '24-bit WAV, bar-length loops. Takes about a minute the first time.');
     assert.doesNotMatch(dom.find('[data-testid="loop-results"]').textContent, /will appear here/);
     await dom.unmountAll();
     await dom.mount(React.createElement(LoopResults, { job: job([loop('b', 'drums', true), loop('c', 'bass', true)]), deps }));
@@ -1132,6 +1132,84 @@ test('round 4 (Sonnet M5): Download is offered, and the pressed ZIP starts, once
     await dom.act(async () => {});
     assert.equal(told.at(-1), false, 'making ends when the whole song is cut');
     assert.deepEqual(zipped, [['a']], 'no second download by itself');
+  });
+});
+
+// ═══ Round 5 (code review R2: Fable M1, Sonnet M2): a chip tap while making never starts or redirects the ZIP ═══
+
+async function makeThree() {
+  const { LoopResults } = await loadLoopResults();
+  const zipped = [];
+  const before = [loop('d', 'drums', false), loop('b', 'bass', false), loop('k', 'keys', false)];
+  const cutRow = (l) => ({ ...l, cut_at: 'x', signed_url: `https://s/${l.id}` });
+  const state = { reply: before };
+  const deps = { ...counters().deps, refresh: async () => state.reply, zip: async (rows) => zipped.push(rows.map((r) => r.id).sort()) };
+  return { LoopResults, zipped, before, cutRow, state, deps };
+}
+const chip = (dom, stem) => dom.findAll('[data-testid="lp-chip"]').find((c) => c.getAttribute('data-stem') === stem);
+
+test('round 5 (M1a): untick a part while making: no ZIP starts by itself; the pressed set still downloads at the end', async () => {
+  const { LoopResults, zipped, before, cutRow, state, deps } = await makeThree();
+  await withDom(async (dom) => {
+    await dom.mount(React.createElement(LoopResults, { job: job(before), deps }));
+    const btn = dom.find('[data-testid="cut-loops"]');
+    assert.equal(btn.textContent, 'Download all 3 loops');
+    await dom.act(() => btn.click());
+    state.reply = [cutRow(before[0]), cutRow(before[1]), before[2]]; // drums and bass cut, keys still cutting
+    await dom.advance(2600);
+    await dom.act(async () => {});
+    assert.deepEqual(zipped, [], 'nothing yet: the pressed set (all 3) is not all cut');
+    await dom.act(() => chip(dom, 'keys').click()); // untick Keys
+    await dom.act(async () => {});
+    assert.deepEqual(zipped, [], 'a chip tap does not start a download');
+    assert.equal(btn.textContent, 'Download 2 loops', 'the label follows the current choice, for the next press');
+    state.reply = before.map(cutRow);
+    await dom.advance(2600);
+    await dom.act(async () => {});
+    assert.deepEqual(zipped, [['b', 'd', 'k']], 'when the cut ends the pressed set downloads, once');
+    assert.doesNotMatch(dom.find('[data-testid="lp-results-announce"]').textContent, /ready/);
+  });
+});
+
+test('round 5 (M1b): Clear, re-pick, then re-tick while making: when the cut ends the ZIP of the PRESSED set downloads', async () => {
+  const { LoopResults, zipped, before, cutRow, state, deps } = await makeThree();
+  await withDom(async (dom) => {
+    await dom.mount(React.createElement(LoopResults, { job: job(before), deps }));
+    await dom.act(() => dom.find('[data-testid="cut-loops"]').click());
+    state.reply = [cutRow(before[0]), before[1], before[2]]; // only drums cut
+    await dom.advance(2600);
+    await dom.act(async () => {});
+    await dom.act(() => dom.find('[data-testid="lp-allnone"]').click()); // Clear
+    await dom.act(() => chip(dom, 'drums').click()); // re-pick drums: all of THAT is cut
+    await dom.act(async () => {});
+    assert.deepEqual(zipped, [], 'picking an already-cut part does not start a download');
+    await dom.act(() => chip(dom, 'bass').click());
+    await dom.act(() => chip(dom, 'keys').click()); // re-tick: back to all 3
+    state.reply = before.map(cutRow);
+    await dom.advance(2600);
+    await dom.act(async () => {});
+    assert.deepEqual(zipped, [['b', 'd', 'k']], 'the 3 that were pressed for download by themselves');
+    const btn = dom.find('[data-testid="zip-loops"]');
+    assert.equal(btn.textContent, 'Download again');
+    assert.match(dom.find('[data-testid="lp-results-announce"]').textContent, /^3 loops downloading\.$/);
+  });
+});
+
+test('round 5 (M1): a choice narrowed to a set that is NOT all cut does not redirect the ZIP to it', async () => {
+  const { LoopResults, zipped, before, cutRow, state, deps } = await makeThree();
+  await withDom(async (dom) => {
+    await dom.mount(React.createElement(LoopResults, { job: job(before), deps: { ...deps, loadParts: () => ['drums'] } }));
+    await dom.act(() => dom.find('[data-testid="cut-loops"]').click()); // pressed: drums only
+    await dom.act(() => chip(dom, 'bass').click()); // now drums + bass
+    state.reply = [cutRow(before[0]), before[1], before[2]];
+    await dom.advance(2600);
+    await dom.act(async () => {});
+    assert.deepEqual(zipped, [['d']], 'the pressed drums download as soon as they are cut, whatever the chips say now');
+    state.reply = before.map(cutRow);
+    await dom.advance(2600);
+    await dom.act(async () => {});
+    assert.deepEqual(zipped, [['d']], 'and nothing else downloads by itself');
+    assert.match(dom.find('[data-testid="lp-results-announce"]').textContent, /^1 drum loop downloading\.$/, 'no "ready" after "downloading" (m1)');
   });
 });
 

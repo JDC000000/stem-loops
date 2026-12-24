@@ -17,7 +17,7 @@
  *      starts it turns neutral (never lime) and reads "Download again", beside "8 drum loops
  *      downloading" (not "downloaded": the page cannot know the file landed). The polite live
  *      region says the same.
- *   3. One quiet line: "24-bit WAV, one bar each." plus, for an unmade song, "Takes about a minute
+ *   3. One quiet line: "24-bit WAV, bar-length loops." plus, for an unmade song, "Takes about a minute
  *      the first time." The drag sentence shows only while a loop row is on screen, and never on
  *      touch screens (loops-page.css `.lp-drag-hint`).
  *   4. The loops, grouped by part under h3 headings that stick under the dock, chosen parts only.
@@ -32,7 +32,9 @@
  *
  * THE CUT IS WHOLE-SONG. POST /api/jobs/:id/loops takes no body and writes one loop_requests row
  * per job; worker/loop_cutter.py then cuts every uncut loop of that job. So the progress counts the
- * whole song, and the ZIP holds the chosen parts once the whole cut is done. Cutting only some parts
+ * whole song. The ZIP holds the parts chosen AT THE PRESS, and starts as soon as all of their loops
+ * are cut, even while the rest of the song is still being cut; changing the chips while making
+ * neither starts nor redirects it (round 5, code review M1). Cutting only some parts
  * needs a column on loop_requests (a database change): not done (CHANGES.md).
  */
 
@@ -275,8 +277,13 @@ export function LoopResults({
   const [zipError, setZipError] = useState<string | null>(null);
   const [making, setMaking] = useState(false);
   const [cutError, setCutError] = useState<string | null>(null);
-  // A press in THIS visit: download by itself when making finishes.
-  const wantZip = useRef(false);
+  // A press in THIS visit: the parts chosen AT THE PRESS (round 5, code review M1). Only this set
+  // downloads by itself, once all of its loops are cut; a chip tap while making neither starts nor
+  // redirects it. null = nothing to download by itself.
+  const wantZip = useRef<{ stems: readonly string[]; key: string } | null>(null);
+  // A ZIP started by itself during this make (early): the end of the make then announces nothing,
+  // so the live region never says "downloading" and then "ready" (round 5, m1).
+  const zippedEarly = useRef(false);
   // The choice that was last downloaded ("8 drum loops downloaded" until the choice changes).
   const [downloadedKey, setDownloadedKey] = useState<string | null>(null);
   const [announce, setAnnounce] = useState('');
@@ -376,7 +383,7 @@ export function LoopResults({
     if (!making || pending === 0) return;
     if (cutStarted.current !== null && Date.now() - cutStarted.current > CUT_POLL_MAX_MS) {
       setMaking(false);
-      wantZip.current = false;
+      wantZip.current = null;
       setCutError('This is taking longer than usual. Reload the page in a few minutes to check on your loops.');
       return;
     }
@@ -404,7 +411,9 @@ export function LoopResults({
         await deps.zip(rows, title);
         setDownloadedKey(key);
         setZipCount((n) => n + 1);
-        setAnnounce(`${downloadingLine(words)}.`);
+        // Round 5 (m7): a second identical line would not be announced again, so it says "again".
+        const line = `${downloadingLine(words)}.`;
+        setAnnounce((prev) => (prev === line ? `${downloadingLine(words)} again.` : line));
       } catch {
         setZipError('We could not build the ZIP. Try again.');
       } finally {
@@ -414,26 +423,42 @@ export function LoopResults({
     [deps, title],
   );
 
-  // The chosen loops are all cut while the rest is still being cut: a press in this visit downloads
-  // them now (round 4, Sonnet M5). Making goes on, and so does its poll.
-  useEffect(() => {
-    if (!making || pending === 0 || !wantZip.current) return;
-    if (chosenLoops.length === 0 || chosenCut.length !== chosenLoops.length) return;
-    wantZip.current = false;
-    void doZip(chosenCut, phrase, chosenKey);
-  }, [making, pending, chosenLoops, chosenCut, phrase, chosenKey, doZip]);
+  // The loops of the PRESSED set (wantZip, the choice at the press), and the words for them.
+  const pressedZip = useCallback(() => {
+    const want = wantZip.current;
+    if (!want) return null;
+    const rows = loops.filter((l) => want.stems.includes(l.stem));
+    const cut = rows.filter(isCut);
+    return { rows, cut, key: want.key, words: chosenLoopsPhrase(want.stems, made, rows.length) };
+  }, [loops, made]);
 
-  // Making finished: stop, and if the press was in this visit, download the chosen parts.
+  // The PRESSED loops are all cut while the rest is still being cut: download them now (round 4,
+  // Sonnet M5). Making goes on, and so does its poll. Round 5 (code review M1): this keys on the
+  // loop rows only, never on the current chips, so changing the choice cannot start a download.
+  useEffect(() => {
+    if (!making || pending === 0) return;
+    const p = pressedZip();
+    if (!p || p.rows.length === 0 || p.cut.length !== p.rows.length) return;
+    wantZip.current = null;
+    zippedEarly.current = true;
+    void doZip(p.cut, p.words, p.key);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [making, pending, loops]);
+
+  // Making finished: stop, and if the press was in this visit, download the pressed set.
   useEffect(() => {
     if (pending !== 0 || !making) return;
     setMaking(false);
-    if (wantZip.current) {
-      wantZip.current = false;
-      if (chosenCut.length > 0) void doZip(chosenCut, phrase, chosenKey);
-    } else if (chosenCut.length > 0) {
+    const p = pressedZip();
+    wantZip.current = null;
+    const early = zippedEarly.current;
+    zippedEarly.current = false;
+    if (p) {
+      if (p.cut.length > 0) void doZip(p.cut, p.words, p.key);
+    } else if (!early && chosenCut.length > 0) {
       setAnnounce(`${phrase.charAt(0).toUpperCase()}${phrase.slice(1)} ready.`);
     }
-  }, [pending, making, chosenCut, phrase, chosenKey, doZip]);
+  }, [pending, making, chosenCut, phrase, pressedZip, doZip]);
 
   const onPress = useCallback(async () => {
     if (zipping) return;
@@ -445,16 +470,17 @@ export function LoopResults({
     if (making || closedReason) return;
     setCutError(null);
     setMaking(true);
-    wantZip.current = true;
+    wantZip.current = { stems: [...chosenStems], key: chosenKey };
+    zippedEarly.current = false;
     cutStarted.current = Date.now();
     try {
       await deps.requestCut(job.id);
     } catch {
       setMaking(false);
-      wantZip.current = false;
+      wantZip.current = null;
       setCutError('We could not start making your loops. Try again.');
     }
-  }, [zipping, making, state, doZip, chosenCut, phrase, chosenKey, closedReason, deps, job.id]);
+  }, [zipping, making, state, doZip, chosenCut, chosenStems, phrase, chosenKey, closedReason, deps, job.id]);
 
   const choose = (next: readonly string[]) => {
     setChosen(next);
@@ -643,7 +669,7 @@ export function LoopResults({
             'This takes about a minute. You can leave and come back: your loops will be here.'
           ) : (
             <>
-              24-bit WAV, one bar each.
+              24-bit WAV, bar-length loops.
               {/* round 3 (R2 minor 5 / m5): an unmade song warns of the wait before the press */}
               {state.kind === 'get' && !state.ready && ' Takes about a minute the first time.'}
               {/* round 3 (R2 minor 3 / m3): only while a loop row is on screen (touch: CSS hides it) */}

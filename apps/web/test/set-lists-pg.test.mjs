@@ -264,6 +264,62 @@ test('DB AC 5: the sweep deleting a link job leaves the item ("Audio expired"); 
   assert.equal((await items(a, id))[1].state, 'unavailable');
 });
 
+// ── "Did not finish" (30B) ─────────────────────────────────────────────────
+
+test('DB: "failed" only when nothing plays and the owner\'s newest try failed, with that job\'s id', { skip }, async () => {
+  const a = await user();
+  const b = await user();
+  // Explicit times, so "newest" never rests on insert speed. A try is `hours` old; an expired one
+  // ran out an hour ago (a span that is not exactly 24 h, so no retention extension applies).
+  const at = (id, hours, expired = false) => pool.query(
+    `UPDATE jobs SET created_at = now() - make_interval(hours => $2),
+            expires_at = now() + CASE WHEN $3 THEN interval '-1 hour' ELSE interval '5 days' END WHERE id = $1`,
+    [id, hours, expired],
+  );
+  const fail = (id) => pool.query(`UPDATE jobs SET status = 'failed' WHERE id = $1`, [id]);
+  const link = (c) => `https://www.youtube.com/watch?v=${c.repeat(11)}`;
+  const id = await newList(a, 'Did not finish');
+  const tryOf = async (url, hours, { failed = false, expired = false, owner = a } = {}) => {
+    const j = await job(owner, { url });
+    await at(j, hours, expired);
+    if (failed) await fail(j);
+    return j;
+  };
+  // The route only takes a song that can play, so it is added first and aged or failed after.
+  const addLink = async (url, hours, opts = {}) => {
+    const j = await tryOf(url, hours);
+    assert.equal((await add(a, id, j)).status, 201);
+    await at(j, hours, opts.expired ?? false);
+    if (opts.failed) await fail(j);
+    return j;
+  };
+  // 0: an expired try, then a newer one that failed.
+  await addLink(link('f'), 3, { expired: true });
+  const newestFailed = await tryOf(link('f'), 2, { failed: true });
+  // 1: a failed try, then a newer one that has expired.
+  await addLink(link('g'), 3, { failed: true });
+  await tryOf(link('g'), 2, { expired: true });
+  // 2: an older try still plays; the newest failed.
+  const playable = await addLink(link('h'), 3);
+  await tryOf(link('h'), 2, { failed: true });
+  // 3: another user's newer failed try at the same link.
+  await addLink(link('i'), 3, { expired: true });
+  await tryOf(link('i'), 2, { failed: true, owner: b });
+  // 4: an upload whose job failed.
+  const up = await job(a);
+  assert.equal((await add(a, id, up)).status, 201);
+  await fail(up);
+
+  const got = (await items(a, id)).map((x) => [x.state, x.job_id, x.failed_job_id ?? null]);
+  assert.deepEqual(got, [
+    ['failed', null, newestFailed],
+    ['expired', null, null],
+    ['ready', playable, null],
+    ['expired', null, null],
+    ['failed', null, up],
+  ]);
+});
+
 // ── AC 6 ───────────────────────────────────────────────────────────────────
 
 test('DB AC 6: the Demo set never errors, with or without its songs, and is never a row', { skip }, async () => {

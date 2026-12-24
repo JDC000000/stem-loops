@@ -212,7 +212,7 @@ export function BandmateSet({ list, part, go = navigate, swap = replacePage, onE
     settle();
     setOpenId(null);
     if (!byAddress) return;
-    // The list shows now: a reload, or "Edit this set" and Done, must not open the song again.
+    // The list shows now: a reload, or "Edit" and Done, must not open the song again.
     setByAddress(false);
     const url = new URL(window.location.href);
     url.searchParams.delete('song');
@@ -472,7 +472,7 @@ export function BandmateSet({ list, part, go = navigate, swap = replacePage, onE
       <ShareSet
         open={sharing}
         onClose={() => setSharing(false)}
-        returnFocus={() => shareButton.current}
+        returnFocus={() => shareButton.current ?? title.current}
         listId={list.id}
         name={list.name}
         hasSongs={list.items.length > 0}

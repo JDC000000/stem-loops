@@ -293,7 +293,7 @@ test('getSetList: not the caller\'s list -> null after ONE statement (no items r
 
 test('getSetList: items query is owner-scoped, carries the live-job predicate, params [list, owner, in-flight]', async () => {
   expect('db', LIST_LOOKUP_RE, [LIST, OWNER], res([{ id: LIST, name: 'Gig' }]));
-  expect('db', /^SELECT s\.item_id::text AS item_id, s\.position, s\.source, s\.title, r\.id AS live_id, r\.status AS live_status, r\.title AS live_title, \(r\.status IS DISTINCT FROM 'done' AND s\.shared_job_id IS NOT NULL AND EXISTS \( SELECT 1 FROM jobs WHERE jobs\.id = s\.shared_job_id AND .+\)\) AS chart, s\.shared_job_id IS NOT NULL AS shared FROM public\.set_list_songs s LEFT JOIN LATERAL \(/, [LIST, OWNER, IN_FLIGHT_STATUSES], res([]));
+  expect('db', /^SELECT s\.item_id::text AS item_id, s\.position, s\.source, s\.title, r\.id AS live_id, r\.status AS live_status, r\.title AS live_title, CASE WHEN r\.id IS NULL AND n\.status = 'failed' THEN n\.id END AS failed_id, \(r\.status IS DISTINCT FROM 'done' AND s\.shared_job_id IS NOT NULL AND EXISTS \( SELECT 1 FROM jobs WHERE jobs\.id = s\.shared_job_id AND .+\)\) AS chart, s\.shared_job_id IS NOT NULL AS shared FROM public\.set_list_songs s LEFT JOIN LATERAL \(/, [LIST, OWNER, IN_FLIGHT_STATUSES], res([]));
   const out = await lib.getSetList(OWNER, LIST);
   assert.deepEqual(out, { id: LIST, name: 'Gig', is_demo: false, items: [] });
   const sql = log[1].sql;
@@ -305,7 +305,9 @@ test('getSetList: items query is owner-scoped, carries the live-job predicate, p
   assert.ok(sql.includes("WHEN 'upload' THEN jobs.id = s.job_id AND jobs.user_id = $2::uuid"));
   assert.ok(sql.includes('ELSE jobs.id = s.job_id AND jobs.is_demo END'));
   assert.ok(sql.includes(`AND ((jobs.status = 'done' AND ${norm(JOB_RETAINED_UNTIL_SQL)} > now()) OR jobs.status = ANY($3::text[]))`));
-  assert.ok(sql.includes('ORDER BY jobs.created_at DESC LIMIT 1 ) r ON true WHERE s.set_list_id = $1::uuid ORDER BY s.position'));
+  assert.ok(sql.includes('ORDER BY jobs.created_at DESC LIMIT 1 ) r ON true LEFT JOIN LATERAL ('));
+  // "did not finish" (30B): the newest try at the song, looked at only when nothing plays, and only the owner's own
+  assert.ok(sql.includes("LEFT JOIN LATERAL ( SELECT jobs.id::text AS id, jobs.status FROM jobs WHERE r.id IS NULL AND jobs.user_id = $2::uuid AND CASE s.source WHEN 'link' THEN jobs.youtube_url = s.youtube_url WHEN 'upload' THEN jobs.id = s.job_id ELSE false END ORDER BY jobs.created_at DESC LIMIT 1 ) n ON true WHERE s.set_list_id = $1::uuid ORDER BY s.position"));
   done();
 });
 
@@ -314,11 +316,13 @@ test('getSetList: rows are mapped through toItem, in the order the DB gave them'
   expect('db', /^SELECT s\.item_id/, [LIST, OWNER, IN_FLIGHT_STATUSES], res([
     { item_id: ITEM_A, position: 0, source: 'link', title: 'One', live_id: JOB, live_status: 'done' },
     { item_id: ITEM_B, position: 1, source: 'upload', title: null, live_id: null, live_status: null },
+    { item_id: 'item-c', position: 2, source: 'link', title: 'Three', live_id: null, live_status: null, failed_id: 'job-failed' },
   ]));
   const out = await lib.getSetList(OWNER, LIST);
   assert.deepEqual(out.items, [
     { item_id: ITEM_A, position: 0, source: 'link', title: 'One', state: 'ready', job_id: JOB },
     { item_id: ITEM_B, position: 1, source: 'upload', title: 'Untitled song', state: 'unavailable', job_id: null },
+    { item_id: 'item-c', position: 2, source: 'link', title: 'Three', state: 'failed', job_id: null, failed_job_id: 'job-failed' },
   ]);
   assert.equal(out.id, LIST);
   assert.equal(out.name, 'Gig');

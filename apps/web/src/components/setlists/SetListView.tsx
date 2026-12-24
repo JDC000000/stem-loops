@@ -182,7 +182,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
   const isDemo = id === DEMO_SET_ID;
   const api = isDemo ? '/api/set-lists/demo' : `/api/set-lists/${encodeURIComponent(id)}`;
   const [state, setState] = useState<State>({ kind: 'loading' });
-  // A bandmate's copy opens on its own view (29C S5); "Edit this set" shows the usual controls.
+  // A bandmate's copy opens on its own view (29C S5); "Edit" shows the usual controls.
   const [editCopy, setEditCopy] = useState(false);
   const [backFromEdit, setBackFromEdit] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -208,7 +208,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
   const deleteButton = useRef<HTMLButtonElement | null>(null);
   const renameButton = useRef<HTMLButtonElement | null>(null);
   const editButton = useRef<HTMLButtonElement | null>(null);
-  // "Edit this set" on a bandmate's copy swaps the whole view: focus goes to the set's name,
+  // "Edit" on a bandmate's copy swaps the whole view: focus goes to the set's name,
   // so a keyboard or screen reader user lands at the top of the controls, not on <body>.
   const setTitle = useRef<HTMLHeadingElement | null>(null);
   useEffect(() => {
@@ -414,7 +414,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
   const toggleEditing = async () => {
     cancelDrag();
     const next = !editing;
-    // A bandmate's copy came here from its own view by "Edit this set": Done goes back there, with
+    // A bandmate's copy came here from its own view by "Edit": Done goes back there, with
     // focus on the set's name. A take-out that fails keeps this view, where its message shows.
     if (!next && latest.current?.from_share === true) {
       // One already on its way (a second tap on Done, or the Undo time ran out) is waited for too.
@@ -492,6 +492,9 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
     const cur = latest.current;
     const next = cur ? { ...cur, items: cur.items.filter((x) => x.item_id !== p.item.item_id).map((it, position) => ({ ...it, position })) } : null;
     if (next) {
+      // One song left cannot move: its name stops being a button, so focus on it (or on its Up or
+      // Down) goes to Done, not to the page.
+      if (next.items.length === 1 && globalThis.document?.activeElement?.closest('[data-move-toggle], [data-move]')) focusNext.current = { kind: 'edit' };
       latest.current = next;
       setState({ kind: 'ok', list: next });
     }
@@ -1026,7 +1029,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
         <ShareSet
           open={sharing}
           onClose={() => setSharing(false)}
-          returnFocus={() => shareButton.current}
+          returnFocus={() => shareButton.current ?? editButton.current}
           listId={list.id}
           name={list.name}
           hasSongs={itemCount > 0}

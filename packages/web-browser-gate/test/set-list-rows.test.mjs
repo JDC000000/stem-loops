@@ -10,15 +10,15 @@
 //     at most two lines; the row number is visible; every row is a >= 44 px target;
 //   * "Edit" is on the first screen and >= 44 px tall;
 //   * after "Edit" (keyboard: focus + Enter), focus is still on the button, which now reads
-//     "Done"; every row has a >= 44x44 handle and ↑ ↓ × buttons inside the row; no title is a
-//     link; a status chip never runs under the ↑ button, and a clipped chip label ends in a real
-//     ellipsis (at 320 it must be clipped, so the check is not vacuous);
+//     "Done"; every row has a >= 44x44 handle, the song's name as a button and ×, all inside the
+//     row; no title is a link or cut off; the status line never runs under × and is never clipped;
+//     a tap on a name opens >= 44px Up and Down inside that row only;
 //   * × then a second tap on the same spot leaves exactly one "Removed …" row with a >= 44 px
 //     Undo inside it and no other song gone; Undo by keyboard puts the song back;
 //   * after "Done" the controls are gone and focus is still on the button;
 //   * the page never scrolls sideways;
-//   * (separate case, 320x568) Rename and Edit wrap at 200 % page zoom, and a long title with no
-//     spaces in the "Removed …" row breaks inside its column, never under Undo.
+//   * (separate case, 320x568) the action row stays on screen at 200 % page zoom, and a long title
+//     with no spaces in the "Removed …" row breaks inside its column, never under Undo.
 // It FAILS (never skips) when Chromium or the page is missing.
 
 import { test } from 'node:test';
@@ -94,19 +94,14 @@ const measure = () => {
       titleW: tr.width,
       row: box(li),
       posVisible: !!pos && getComputedStyle(pos).display !== 'none' && pos.getBoundingClientRect().width > 0,
-      buttons: [...li.querySelectorAll('button')].map((b) => ({ text: b.textContent, ...box(b) })),
+      buttons: [...li.querySelectorAll('button')].map((b) => ({
+        kind: b.dataset.moveToggle !== undefined ? 'name' : b.dataset.remove !== undefined ? 'x' : (b.dataset.move ?? b.textContent),
+        ...box(b),
+      })),
       handle: handle ? box(handle) : null,
+      titleCut: t.scrollHeight > t.clientHeight + 1 || t.scrollWidth > t.clientWidth + 1,
       chip: chip ? box(chip) : null,
-      chipClip: chip ? (() => {
-        const t = chip.firstElementChild;
-        const tcs = t ? getComputedStyle(t) : null;
-        return {
-          chipOverflows: chip.scrollWidth > chip.clientWidth + 1,
-          textClipped: !!t && t.scrollWidth > t.clientWidth + 1,
-          textOverflow: tcs?.textOverflow ?? null,
-          overflow: tcs?.overflowX ?? null,
-        };
-      })() : null,
+      chipCut: chip ? chip.scrollWidth > chip.clientWidth + 1 || chip.scrollHeight > chip.clientHeight + 1 : false,
       links: li.querySelectorAll('a').length,
     };
   });
@@ -177,27 +172,38 @@ for (const [w, h] of [[390, 844], [320, 568]]) {
       const e = await page.evaluate(measure);
       if (!e.edit || e.edit.text !== 'Done' || !e.edit.focused) f.push(`${tag}: after Edit, want focus on "Done" (${JSON.stringify(e.edit)})`);
       for (const x of e.rows) {
-        const texts = x.buttons.map((b) => b.text).join('');
-        if (texts !== '↑↓×') f.push(`${tag}: edit mode: "${x.title}" buttons are "${texts}", want ↑↓×`);
+        const kinds = x.buttons.map((b) => b.kind).join(' ');
+        if (kinds !== 'name x') f.push(`${tag}: edit mode: "${x.title}" buttons are "${kinds}", want "name x"`);
         for (const b of x.buttons) {
-          if (b.w < 44 || b.h < 44) f.push(`${tag}: edit mode: "${x.title}" ${b.text} is ${b.w.toFixed(1)}x${b.h.toFixed(1)}`);
-          if (b.x < x.row.x - 0.5 || b.r > x.row.r + 0.5) f.push(`${tag}: edit mode: "${x.title}" ${b.text} sticks out of its row`);
+          if (b.w < 44 || b.h < 44) f.push(`${tag}: edit mode: "${x.title}" ${b.kind} is ${b.w.toFixed(1)}x${b.h.toFixed(1)}`);
+          if (b.x < x.row.x - 0.5 || b.r > x.row.r + 0.5) f.push(`${tag}: edit mode: "${x.title}" ${b.kind} sticks out of its row`);
         }
-        if (x.chip && x.buttons.length && x.chip.r > x.buttons[0].x + 0.5) f.push(`${tag}: edit mode: "${x.title}" status chip runs under the ↑ button (${x.chip.r.toFixed(1)} > ${x.buttons[0].x.toFixed(1)})`);
+        const remove = x.buttons.find((b) => b.kind === 'x');
+        if (x.chip && remove && x.chip.r > remove.x + 0.5) f.push(`${tag}: edit mode: "${x.title}" status runs under × (${x.chip.r.toFixed(1)} > ${remove.x.toFixed(1)})`);
         if (x.links) f.push(`${tag}: edit mode: "${x.title}" is still a link`);
-        if (x.chipClip) {
-          // The label must shorten with a real ellipsis: the element that clips is the one with
-          // text-overflow: ellipsis (review R1 of #611: the inline-flex chip hard-clipped).
-          if (x.chipClip.chipOverflows) f.push(`${tag}: edit mode: "${x.title}" chip clips its label itself (no ellipsis possible)`);
-          if (x.chipClip.textClipped && (x.chipClip.textOverflow !== 'ellipsis' || x.chipClip.overflow !== 'hidden'))
-            f.push(`${tag}: edit mode: "${x.title}" chip label is clipped without an ellipsis (${JSON.stringify(x.chipClip)})`);
-          if (w === 320 && !x.chipClip.textClipped) f.push(`${tag}: edit mode: "${x.title}" chip label was expected to need the ellipsis at 320 (check is vacuous)`);
-        }
+        if (x.titleCut) f.push(`${tag}: edit mode: "${x.title}" the name is cut off`);
+        if (x.chipCut) f.push(`${tag}: edit mode: "${x.title}" the status line is clipped`);
         if (!x.handle || x.handle.w < 44 || x.handle.h < 44) f.push(`${tag}: edit mode: "${x.title}" handle ${JSON.stringify(x.handle)}`);
         if (x.row.r > w + 0.5) f.push(`${tag}: edit mode: "${x.title}" row ends at ${x.row.r.toFixed(1)}px`);
       }
       if (e.docOver > 0) f.push(`${tag}: edit mode: the page scrolls sideways by ${e.docOver}px`);
       const editLines = e.rows.find((x) => x.title === RICK)?.lines;
+      if (!e.rows.some((x) => x.title === 'Creep' && x.chip)) f.push(`${tag}: edit mode: no status line to check (check is vacuous)`);
+
+      // A tap on a name opens Up and Down under that song only.
+      await page.locator('[data-testid="set-item"]').nth(1).locator('[data-move-toggle]').tap();
+      await page.waitForSelector('[data-testid="set-move-row"]', { timeout: 5000 });
+      const open = await page.evaluate(measure);
+      const moves = open.rows.map((x) => x.buttons.filter((b) => b.kind === 'up' || b.kind === 'down'));
+      if (moves.map((m) => m.map((b) => b.kind).join(' ')).join('|') !== '|up down|') f.push(`${tag}: after a tap on Creep, Up and Down are ${JSON.stringify(moves)}`);
+      for (const b of moves[1] ?? []) {
+        const row = open.rows[1].row;
+        if (b.w < 44 || b.h < 44) f.push(`${tag}: ${b.kind} is ${b.w.toFixed(1)}x${b.h.toFixed(1)}`);
+        if (b.x < row.x - 0.5 || b.r > row.r + 0.5 || b.b > row.b + 0.5) f.push(`${tag}: ${b.kind} sticks out of its row`);
+      }
+      if (open.docOver > 0) f.push(`${tag}: with Up and Down open the page scrolls sideways by ${open.docOver}px`);
+      await page.locator('[data-testid="set-item"]').nth(1).locator('[data-move-toggle]').tap();
+      await page.waitForSelector('[data-testid="set-move-row"]', { state: 'detached', timeout: 5000 });
       await page.screenshot({ path: process.env.SET_LIST_SHOTS ? join(process.env.SET_LIST_SHOTS, `${tag}-edit.png`) : undefined });
 
       // × then a second tap on the same spot: Undo now sits where × was and the list does not
@@ -257,7 +263,7 @@ for (const [w, h] of [[390, 844], [320, 568]]) {
 //   * `.removedText { overflow-wrap: anywhere }`: a long title with no spaces or hyphens (a file name) in the
 //     "Removed …" row breaks inside its column; it never runs under Undo or off the row.
 const LONG_FILE = 'my_very_long_upload_file_name_with_no_spaces_or_hyphens_at_all_final_mix.wav';
-test('#7 @ 320x568: the header buttons wrap at 200 % page zoom; a long unbroken title in the Removed row stays in its row', async () => {
+test('#7 @ 320x568: the header buttons stay on screen at 200 % page zoom; a long unbroken title in the Removed row stays in its row', async () => {
   assert.ok(browser && built, 'setup test did not run or failed');
   const ctx = await browser.newContext({ viewport: { width: 320, height: 568 }, isMobile: true, hasTouch: true });
   const page = await ctx.newPage();
@@ -326,23 +332,28 @@ test('#7 @ 320x568: the header buttons wrap at 200 % page zoom; a long unbroken 
     await page.waitForSelector('[data-testid="set-drag"]', { state: 'detached', timeout: 5000 });
     await page.evaluate(() => { document.documentElement.style.zoom = '2'; });
     await settle();
-    const hd = await page.evaluate(() => {
-      // UI audit 12-23: the header's one action row (components/ui/PageKit): lime Play, then the
-      // ghost pills Share, Edit, Rename, and the red "Delete list" at the far end.
+    const header = () => page.evaluate(() => {
+      // The header's one action row (components/ui/PageKit): Play the set, Share, Edit; in Edit
+      // mode Done and Rename.
       const box = document.querySelector('[data-testid="set-actions"]');
       return {
         play: box.querySelector('[data-testid="set-play"]')?.textContent ?? null,
-        buttons: [...box.querySelectorAll('button')].map((b) => { const r = b.getBoundingClientRect(); return { text: b.textContent, r: r.right, y: r.y }; }),
+        buttons: [...box.querySelectorAll('button')].map((b) => b.textContent),
+        outside: [...box.children].filter((el) => el.getBoundingClientRect().right > innerWidth + 0.5 || el.scrollWidth > el.clientWidth + 1).map((el) => el.textContent),
+        lines: new Set([...box.children].map((el) => Math.round(el.getBoundingClientRect().y))).size,
         boxOver: box.scrollWidth - box.clientWidth,
         docOver: document.scrollingElement.scrollWidth - document.scrollingElement.clientWidth,
       };
     });
-    if (hd.play !== `Play ${RICK}`) f.push(`the header Play reads ${JSON.stringify(hd.play)}`);
-    if (JSON.stringify(hd.buttons.map((b) => b.text)) !== JSON.stringify(['Share', 'Edit', 'Rename', 'Delete list'])) f.push(`head buttons are ${JSON.stringify(hd.buttons.map((b) => b.text))}`);
-    if (hd.boxOver > 1) f.push(`at 200 % zoom the header buttons overflow their box by ${hd.boxOver}px (they must wrap)`);
-    // The buttons themselves (not counting Play, which has a row of its own on a phone) wrap.
-    if (new Set(hd.buttons.map((b) => Math.round(b.y))).size < 2) f.push('at 200 % zoom the header buttons are still on one line (expected to wrap; check is vacuous otherwise)');
-    if (hd.docOver > 0) f.push(`at 200 % zoom the read-mode page scrolls sideways by ${hd.docOver}px`);
+    const checkHeader = (hd, mode, buttons) => {
+      if (JSON.stringify(hd.buttons) !== JSON.stringify(buttons)) f.push(`${mode}: head buttons are ${JSON.stringify(hd.buttons)}`);
+      if (hd.boxOver > 1 || hd.outside.length) f.push(`${mode}: at 200 % zoom the header overflows (${hd.boxOver}px, ${JSON.stringify(hd.outside)})`);
+      if (hd.lines < 2) f.push(`${mode}: at 200 % zoom the header is still on one line (expected to wrap; check is vacuous otherwise)`);
+      if (hd.docOver > 0) f.push(`${mode}: at 200 % zoom the page scrolls sideways by ${hd.docOver}px`);
+    };
+    const hd = await header();
+    if (hd.play !== 'Play the set') f.push(`the header Play reads ${JSON.stringify(hd.play)}`);
+    checkHeader(hd, 'read mode', ['Share', 'Edit']);
     if (errors.length) f.push(`page errors: ${errors.join(' | ')}`);
   } finally {
     await ctx.close();
@@ -383,7 +394,7 @@ test('#7 @ 390x844: a focused row shows its whole ring inside the list; the drag
       await page.evaluate((i) => {
         const links = [...document.querySelectorAll('[data-testid="set-item"] a')];
         const target = document.querySelectorAll('[data-testid="set-item"]')[i].querySelector('a');
-        const before = links[links.indexOf(target) - 1] ?? document.querySelector('[data-testid="set-delete-top"]');
+        const before = links[links.indexOf(target) - 1] ?? document.querySelector('[data-testid="set-edit"]');
         before.focus();
       }, idx);
       await page.keyboard.press('Tab');

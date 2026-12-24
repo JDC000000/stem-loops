@@ -394,7 +394,7 @@
   max-width: 580px;
 }
 
-/* A heading that takes focus by script ("Edit this set" on a bandmate's copy): a ring for keyboard
+/* A heading that takes focus by script ("Edit" on a bandmate's copy): a ring for keyboard
    users, none after a tap or click. */
 .focusTarget:focus { outline: none; }
 .focusTarget:focus-visible { outline: 2px solid var(--text-primary); outline-offset: 2px; }
@@ -473,6 +473,8 @@
    which open on a line of their own under it, so no name is ever cut to make room for buttons. */
 .editHint { margin: -8px 0 var(--space-3); color: var(--text-secondary); font-size: var(--text-md); line-height: 1.4; }
 .surface[data-editing] > .row { flex-wrap: wrap; padding-right: 4px; row-gap: 0; }
+/* A song just taken out keeps one line, so Undo stands exactly where × was. */
+.surface[data-editing] > .row:has(> .removedText) { flex-wrap: nowrap; }
 .surface[data-editing] > .row > .rowLink {
   /* Longhand: Next's CSS step drops the 0 from `flex: 1 1 0`. */
   flex-grow: 1;

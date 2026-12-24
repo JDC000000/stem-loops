@@ -382,6 +382,26 @@ def test_chord_hook_logs_which_input_was_used(
 
 
 # ----------------------------- feature-flag guards -----------------------------
+def test_with_no_setting_the_hook_asks_for_our_own_model(
+    stem_paths: dict[str, str],
+    chord_result: ChordResult,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A lost CHORDS_PROVIDER must never start calls to the paid provider."""
+    monkeypatch.delenv("CHORDS_PROVIDER", raising=False)
+    provider = MagicMock()
+    provider.recognize.return_value = chord_result
+    with (
+        patch("worker.chord_source.get_chord_source", return_value=provider) as factory,
+        patch("worker.storage.r2_uploader._r2", return_value=MagicMock()),
+    ):
+        pipeline._maybe_run_chord_recognition("job-unset", stem_paths, ["keys"])
+    factory.assert_called_once_with("btc")
+    assert pipeline._chords_enabled() is True
+    monkeypatch.setenv("CHORDS_PROVIDER", "")
+    assert pipeline._chords_enabled() is False
+
+
 def test_chord_hook_skipped_when_provider_disabled(
     stem_paths: dict[str, str],
     monkeypatch: pytest.MonkeyPatch,

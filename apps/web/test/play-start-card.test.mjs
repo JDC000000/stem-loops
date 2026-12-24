@@ -1110,6 +1110,23 @@ test('a hidden tab when the song becomes ready: no start, Play waits for a tap',
     assert.equal(t.status(), 'ready');
     assert.match(t.q('start-card').textContent, /The song is ready\. Tap to start\./);
     assert.match(t.dom.find('[data-missed]').textContent, /Tap to start/, 'the styles keep this one on a short screen');
+    const said = (id) => (t.q(id).getAttribute('aria-describedby') ?? '').split(' ').filter(Boolean).map((x) => document.getElementById(x).textContent);
+    assert.ok(t.q('start-part-guitar').hasAttribute('data-start-focus'));
+    assert.deepEqual(['start-whole', 'start-part-guitar', 'start-part-bass'].map(said), [[Card.START_MISSED], [Card.START_MISSED], []]);
+  });
+  // The first part is missing too: its reason is still said, after the line.
+  await scene({ missing: ['guitar'] }, async (t) => {
+    await t.progress();
+    assert.equal(t.q('start-whole').getAttribute('aria-describedby'), null, 'nothing missed yet');
+    await t.tap('start-whole');
+    try {
+      setHidden(true);
+      await t.finish();
+    } finally {
+      delete document.hidden;
+    }
+    const ids = t.q('start-part-guitar').getAttribute('aria-describedby').split(' ');
+    assert.deepEqual(ids.map((x) => document.getElementById(x).textContent), [Card.START_MISSED, 'Guitar is not available for this song.']);
   });
 });
 

@@ -13,6 +13,7 @@
 import { randomBytes } from 'node:crypto';
 import { db } from '@/lib/db';
 import { readPlayChords } from '@/lib/r2';
+import { isDemoSetItem, isDemoSetSongTitle } from '@/lib/demo-sets';
 import { getSetList } from '@/lib/set-lists-server';
 import { isShareToken, type SharedSet } from '@/lib/set-share';
 import { SHARE_MEMBER_LIMIT } from '@/lib/set-share-join';
@@ -98,6 +99,17 @@ async function resolveToken(token: unknown, askFull = false) {
   return list ? { ownerId: hit.owner_id, list, full: hit.full } : null;
 }
 
+/** Is every song a demo set's, by the rule that makes its audio free? The links are read and stay here. */
+async function allDemoSongs(listId: string, items: readonly { item_id: string; title: string }[]): Promise<boolean> {
+  if (items.length === 0 || !items.every((it) => isDemoSetSongTitle(it.title))) return false;
+  const r = await db.query<{ item_id: string; url: string }>(
+    `SELECT item_id::text AS item_id, youtube_url AS url FROM public.set_list_songs WHERE set_list_id = $1::uuid AND source = 'link'`,
+    [listId],
+  );
+  const urls = new Map(r.rows.map((x) => [x.item_id, x.url]));
+  return items.every((it) => isDemoSetItem({ url: urls.get(it.item_id) ?? null, title: it.title }));
+}
+
 /** What /s/<token> shows, or null (-> 404) for an unknown, revoked or malformed token. */
 export async function getSharedSet(token: unknown): Promise<SharedSet | null> {
   const s = await resolveToken(token, true);
@@ -105,6 +117,7 @@ export async function getSharedSet(token: unknown): Promise<SharedSet | null> {
   return {
     name: s.list.name,
     full: s.full,
+    ...((await allDemoSongs(s.list.id, s.list.items)) ? { demo: true as const } : {}),
     songs: s.list.items.map((it) => ({ item_id: it.item_id, title: it.title, available: it.state === 'ready' && !!it.job_id })),
   };
 }

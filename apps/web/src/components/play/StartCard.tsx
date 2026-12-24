@@ -215,13 +215,14 @@ export function StartCard({ pending, stems, canCount, progress, missing, missed,
       if (blocked(p)) return;
       onStart(p);
     });
+  // Missed: focus comes back to the first part, and "Play the whole song" is what they had tapped. Both say it.
   const partButton = (p: Part, text: string, first: boolean) => (
     <button
       key={p}
       type="button"
       className={styles.part}
       aria-disabled={blocked(p) ? true : undefined}
-      aria-describedby={blocked(p) ? (missing ? 'start-missing' : `start-why-${p}`) : undefined}
+      aria-describedby={[first && missed ? 'start-text' : '', blocked(p) ? (missing ? 'start-missing' : `start-why-${p}`) : ''].filter(Boolean).join(' ') || undefined}
       onClick={start(p)}
       data-start-focus={first ? '' : undefined}
       data-testid={`start-part-${p}`}
@@ -232,7 +233,7 @@ export function StartCard({ pending, stems, canCount, progress, missing, missed,
   const reasons = missing || mode === 'pending' ? [] : PARTS.filter((p) => blocked(p));
   const text = missed ? START_MISSED : canCount ? START_TEXT : START_TEXT_NO_COUNT;
 
-  const sentence = <p className={largeText ? `${styles.text} ${styles.after}` : styles.text} data-missed={missed ? '' : undefined}>{text}</p>;
+  const sentence = <p className={largeText ? `${styles.text} ${styles.after}` : styles.text} id="start-text" data-missed={missed ? '' : undefined}>{text}</p>;
 
   const whyNoChords = noChords ? (
     <p className={largeText && mode === 'pick' ? styles.why : `${styles.why} ${styles.noChords}`} role="status" data-testid="completed-job-message">
@@ -292,7 +293,7 @@ export function StartCard({ pending, stems, canCount, progress, missing, missed,
                 </p>
               ) : null}
               <div className={styles.row}>
-                <button type="button" className={styles.quiet} onClick={act(() => onStart(null))} data-testid="start-whole">
+                <button type="button" className={styles.quiet} aria-describedby={missed ? 'start-text' : undefined} onClick={act(() => onStart(null))} data-testid="start-whole">
                   {START_WHOLE}
                 </button>
               </div>

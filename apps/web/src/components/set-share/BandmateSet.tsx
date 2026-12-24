@@ -287,8 +287,6 @@ export function BandmateSet({ list, part, go = navigate, swap = replacePage, onE
         <h1 className={`${setStyles.title} ${styles.focusHead}`} ref={heading} tabIndex={-1}>
           {song.title}
         </h1>
-        {/* After the heading, which takes focus: a screen reader going on from there reads this row too. */}
-        <SetNextRow list={list} at={list.items.indexOf(song)} />
         {/* One line above the chords, so they start on the first screen. Green means play: getting the
             audio is a quieter step. */}
         {blocked ? (
@@ -332,6 +330,8 @@ export function BandmateSet({ list, part, go = navigate, swap = replacePage, onE
             {goneLine(song)}
           </p>
         )}
+        {/* Under the chords, as on the shared song page: read this one first, then go on. */}
+        <SetNextRow list={list} at={list.items.indexOf(song)} chartPage />
       </main>
     );
   }

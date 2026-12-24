@@ -215,18 +215,21 @@ export function SetListNext({ setId, jobId, onSet, ended = false, hold = false, 
   );
 }
 
-/** The row itself, for the song at `at`: under the player's header, and above an open chart (BandmateSet). */
+/** The row itself, for the song at `at`: under the player's header, and below an open chart (BandmateSet). */
 export function SetNextRow({
   list,
   at,
   songEnded = false,
   countdown = null,
+  chartPage = false,
 }: {
   readonly list: SetListDetail;
   readonly at: number;
   readonly songEnded?: boolean;
   /** The next song is about to start by itself; `left` 0: its page is opening. */
   readonly countdown?: { readonly left: number; readonly onStop: () => void; readonly onNow: () => boolean } | null;
+  /** Under the chords of a copied song: every song there opens on its chords, so "(chords only)" says nothing. */
+  readonly chartPage?: boolean;
 }) {
   const { next, skipped } = nextAfter(list.items, at);
   const onlyChart = next !== null && chartOnly(next);
@@ -252,7 +255,7 @@ export function SetNextRow({
             {notice ? <span className={styles.nextNotice}>{notice} </span> : null}
             <span className={styles.nextChart}>
               <span className={styles.nextTitle}>Next: {next.title}</span>
-              <span> (chords only)</span>
+              {chartPage ? null : <span> (chords only)</span>}
             </span>
           </>
         ) : making ? (
@@ -281,7 +284,7 @@ export function SetNextRow({
           ref={link}
           className={styles.nextBtn}
           href={nextHref(next, list.id)}
-          aria-label={`Next song: ${next.title}${onlyChart ? ' (chords only)' : ''}`}
+          aria-label={`Next song: ${next.title}${onlyChart && !chartPage ? ' (chords only)' : ''}`}
           data-testid="set-next"
           onClick={
             countdown

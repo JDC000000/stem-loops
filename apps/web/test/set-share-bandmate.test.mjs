@@ -312,7 +312,7 @@ test('S5 a song being made whose chart reads: a tap shows the chords, and Play a
 });
 
 test('S5 a demo set’s song says it does not count; any other song says it does', async () => {
-  for (const [title, note] of [['So What · Miles Davis', /Demo songs don’t count toward your monthly songs\./], ['So What', /Uses 1 of your songs, unless you already have this one\./]]) {
+  for (const [title, note] of [['So What · Miles Davis', /Demo songs don’t count toward your monthly songs\./], ['So What', /Uses 1 of your songs, unless you already have it\./]]) {
     await withDom(async (dom) => {
       await dom.mount(React.createElement(BandmateSet, { list: { ...FIXTURE, items: [{ item_id: ITEM(5), position: 0, source: 'link', title, state: 'expired', job_id: null }] }, part: null, go: () => {} }));
       await tap(dom, q(dom, 'bandmate-song').querySelector('button'));
@@ -346,7 +346,7 @@ test('S5 a link song with no chart yet: a row tap only opens its view; Get the a
       await tap(dom, q(dom, 'bandmate-song').querySelector('button'));
       assert.deepEqual(f.calls, [], 'a plain row tap spends nothing');
       // UI audit 12-23: the button sits above the chart (or its "no chart yet" line), not under it.
-      assert.match(q(dom, 'bandmate-chart').textContent, /Get the audio.*Uses 1 of your songs, unless you already have this one\.Its chords come with its audio\./);
+      assert.match(q(dom, 'bandmate-chart').textContent, /Get the audio.*Uses 1 of your songs, unless you already have it\.Its chords come with its audio\./);
       assert.ok(q(dom, 'bandmate-chart-play').compareDocumentPosition(q(dom, 'bandmate-no-chart')) & dom.window.Node.DOCUMENT_POSITION_FOLLOWING, 'the button before the no-chart line');
       assert.equal(dom.window.document.activeElement.tagName, 'H1', 'focus moves to the song’s heading');
       await tap(dom, q(dom, 'bandmate-chart-play'));
@@ -446,7 +446,7 @@ test('every state of the join block is the one bar: the set page and the song pa
 test('a bandmate\u2019s song: green and "Play along" only when it plays now; getting or waiting for the audio is the quiet button', async () => {
   const at = (state, job_id, chart) => ({ item_id: ITEM(5), position: 0, source: 'link', title: 'Song 5', state, job_id, chart });
   for (const [song, label, green, note] of [
-    [at('expired', null, true), 'Get the audio', false, 'Takes a few minutes. Uses 1 of your songs, unless you already have this one.'],
+    [at('expired', null, true), 'Get the audio', false, 'Uses 1 of your songs, unless you already have it.'],
     [at('processing', 'job-5', true), 'See how far it is', false, null],
     [at('ready', 'job-5', true), 'Play along', true, null],
   ]) {
@@ -886,11 +886,30 @@ test('S5 /sets/<id>?song=<item> with audio opens the player in place of this add
     await settled(dom);
     assert.deepEqual(swapped, []);
     assert.ok(q(dom, 'bandmate-chart'));
-    // Reading order: the heading, then where they are in the set and Next (#1039 H36).
-    const order = [...q(dom, 'bandmate-chart').querySelectorAll('h1, [data-testid="set-next-row"]')].map((e) => e.tagName);
-    assert.deepEqual(order, ['H1', 'DIV']);
+    // Reading order: the heading, the audio button, the chords, then where they are in the set and Next,
+    // as on the shared song page (design jury, 2026-12-24; it was right after the heading, #1039 H36).
+    const page = q(dom, 'bandmate-chart');
+    const place = (sel) => [...page.children].findIndex((e) => e.matches(sel) || e.querySelector(sel));
+    const order = ['h1', '[data-testid="bandmate-chart-play"]', '[data-testid="set-next-row"]'].map(place);
+    assert.ok(order[0] >= 0 && order.every((n, i) => i === 0 || n > order[i - 1]), `order: ${order}`);
+    assert.equal(order.at(-1), page.children.length - 1, 'Next is the last thing on the page');
+    // (The chart is a stub that draws nothing here, so its place is read from the source.)
+    const src = readFileSync(new URL('../src/components/set-share/BandmateSet.tsx', import.meta.url), 'utf8');
+    assert.ok(src.indexOf('<SharedChart ') > 0 && src.indexOf('<SharedChart ') < src.indexOf('<SetNextRow '), 'the chords come before Next');
     await dom.unmountAll();
   }, { url: `http://localhost:3000/sets/${MINE}?song=${ITEM(2)}` });
+});
+
+test('a bandmate\u2019s song: the next song is named without "(chords only)", in the row and in the link name', async () => {
+  const at = (n, title) => ({ item_id: ITEM(n), position: n, source: 'link', title, state: 'expired', job_id: null, chart: true });
+  await withDom(async (dom) => {
+    await dom.mount(React.createElement(BandmateSet, { list: { ...FIXTURE, items: [at(1, 'Proud Mary'), at(2, 'Superstition')] }, part: null, go: () => {} }));
+    await settled(dom);
+    assert.equal(q(dom, 'set-next-text').textContent, 'Next: Superstition');
+    assert.equal(q(dom, 'set-next').getAttribute('aria-label'), 'Next song: Superstition');
+    assert.equal(q(dom, 'set-next').getAttribute('href'), `/sets/${MINE}?song=${ITEM(2)}`);
+    await dom.unmountAll();
+  }, { url: `http://localhost:3000/sets/${MINE}?song=${ITEM(1)}` });
 });
 
 // ── songs the owner added later (design set-catch-up v0.1, C1 to C4) ──────────

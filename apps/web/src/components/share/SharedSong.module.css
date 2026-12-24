@@ -6,8 +6,9 @@
 @media (min-width: 1024px) {
   .songPage.songPage { max-width: 1112px; }
 }
-/* "Next song" belongs to the page here, not to a bar under a header. */
-.songPage > [data-testid='set-next-row'] { padding: 0; border: 0; margin-bottom: var(--space-2); }
+/* "Next song" stands under the chords here, not in a bar under a header. */
+.songPage > [data-testid='set-next-row'] { padding: 0; border: 0; margin-top: var(--space-6); }
+.songPage > [data-testid='set-next-row'] > [data-testid='set-next-text'] { font-size: var(--text-md); }
 
 .sheet { margin-top: var(--space-3); }
 

@@ -100,8 +100,8 @@ export const GET_AUDIO = 'Get the audio';
 /** Its audio is being made: the tap goes to the page that shows how far it is. */
 export const SEE_PROGRESS = 'See how far it is';
 export const CHART_BACK = '‹ Back to the set';
-/** Beside "Get the audio": how long it takes and what it costs, before the tap. */
-export const GET_AUDIO_NOTE = 'Takes a few minutes. Uses 1 of your songs, unless you already have this one.';
+/** Beside "Get the audio": what it costs, before the tap. (A song they already have costs nothing.) */
+export const GET_AUDIO_NOTE = 'Uses 1 of your songs, unless you already have it.';
 /** A song with no chart to show yet (kind "none"). */
 export const NO_CHART_YET = 'Its chords come with its audio.';
 /** An uploaded song with nothing to show. It says no cause: we cannot tell which one it was. */

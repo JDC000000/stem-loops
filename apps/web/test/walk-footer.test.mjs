@@ -78,6 +78,7 @@ test('site-footer.css: every rule is scoped to the footer, and the moved layout 
       assert.match(sel.trim(), /^\.(site-footer|footer-row|footer-line|footer-links|back-top)\b/, `unscoped selector: ${sel.trim()}`);
     }
   }
+  assert.doesNotMatch(css, /@/, 'site-footer.css has no at-rules: a rule inside one is not checked above');
   const rule = (sel) => css.split('\n').find((l) => l.startsWith(`${sel} {`)) ?? '';
   assert.match(rule('.site-footer'), /margin-top: var\(--sl-section\);/);
   assert.match(rule('.site-footer p'), /margin: 0;/);
@@ -85,6 +86,10 @@ test('site-footer.css: every rule is scoped to the footer, and the moved layout 
   assert.match(rule('.footer-row'), /column-gap: var\(--space-8\);.*justify-content: flex-start;/);
   assert.match(rule('.back-top'), /margin-left: auto;/);
   assert.match(rule('.back-top .ic'), /width: 20px; height: 20px;/);
+  assert.match(rule('.site-footer .container'), /width: 100%; max-width: calc\(var\(--sl-container\) \+ 2 \* var\(--sl-gutter\)\); margin-inline: auto; padding-inline: var\(--sl-gutter\);/);
+  assert.match(rule('.footer-row'), /display: flex; flex-wrap: wrap;/);
+  assert.match(rule('.footer-links a'), /min-height: var\(--h-control\); display: inline-flex;/);
+  assert.match(rule('.back-top'), /min-height: var\(--h-control\);/);
 });
 
 const render = await loadLoginForm();

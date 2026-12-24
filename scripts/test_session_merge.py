@@ -58,7 +58,8 @@ if path == R + "issues/414" and method == "GET":
     out({"comments": len(st["comments"])})
 if path.startswith(R + "issues/414/comments") and method == "GET":
     page = int(path.split("&page=")[1])
-    out(st["comments"][100 * (page - 1):100 * page])
+    out([x if not isinstance(x, dict) or "user" in x else dict(x, user={"login": "JDC000000"})   # v2.7: the owner unless a test names an author
+         for x in st["comments"][100 * (page - 1):100 * page]])
 if path == R + "issues/414/comments" and method == "POST":
     cid = max([c["id"] for c in st["comments"]] + [1000]) + 1
     ts = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(int(open(os.environ["FAKE_CLOCK"]).read().strip())))
@@ -66,7 +67,7 @@ if path == R + "issues/414/comments" and method == "POST":
     st.setdefault("posts", []).append(fields["body"])
     inj = st.pop("inject_on_post", None)
     if inj:
-        st["comments"].append({"id": cid + 1, "created_at": ts, "body": inj})
+        st["comments"].append(dict({"id": cid + 1, "created_at": ts, "body": inj}, **({"user": st["inject_user"]} if "inject_user" in st else {})))
     if st.get("fail_release_post") and fields["body"].startswith("RELEASE"):
         st["comments"].pop(); st["posts"].pop(); st.setdefault("release_attempts", []).append(fields["body"])
         fail("HTTP 422: refused")
@@ -77,8 +78,10 @@ if path == R + "issues/414/comments" and method == "POST":
         st["comments"].pop(); st["posts"].pop(); st.setdefault("claim_attempts", []).append(fields["body"])
         fail("HTTP 422: refused")
     if st.get("post_5xx_once"):
-        st["post_5xx_once"] = False; fail("HTTP 502: Bad Gateway")
-    out({"id": cid})
+        st["post_5xx_once"] = False
+        if st.get("post_5xx_drop"): st["comments"].pop(); st["posts"].pop()   # the 502 lost the comment
+        fail("HTTP 502: Bad Gateway")
+    out({"id": cid, "user": {"login": st.get("post_login", "JDC000000")}})
 if path.startswith(R + "pulls?state=open") and method == "GET" and "open_prs" in st:
     out([{"number": n} for n in st["open_prs"]])
 if "/files" in path and "/pulls/" in path:
@@ -379,8 +382,8 @@ class Harness(unittest.TestCase):
             self.assertIn(text, p.stdout + p.stderr)
 
 
-def c(cid, when, body):
-    return {"id": cid, "created_at": iso(when) if isinstance(when, int) else when, "body": body}
+def c(cid, when, body, **kw):   # kw: user=... (v2.7; without it the stub serves the comment as the owner's)
+    return {"id": cid, "created_at": iso(when) if isinstance(when, int) else when, "body": body, **kw}
 
 
 class Usage(Harness):
@@ -603,6 +606,101 @@ class UnreadNotes(Harness):
         cm = [c(77, at("16:00"), "NOTE 23A merges paused")]
         self.assertRefused(self.run_sm("23B", at("17:10"), cm), rc=13)
         self.assertClaimed(self.run_sm("23B", at("17:10"), cm + [c(78, at("16:30"), "ACK 23B 77")]), tag="23B")
+
+
+OTHER = {"user": {"login": "someone-else"}}
+
+
+class Author414(Harness):
+    """v2.7: only #414 comments by AUTHORS_414 are protocol lines, on every path; a comment without an author makes #414 unreadable."""
+
+    def go(self, *cm, tag="23A", **kw):
+        return self.run_sm(tag, at("16:10"), list(cm), **kw)
+
+    def test_note_and_claim_by_another_login_are_ignored(self):
+        for body in ("NOTE 23B hold", "PROTOCOL new rules", "QUEUE Jon #9", "CLAIM 23B #9 until 2099-01-01T00:00Z", "CLAIM #9 until 16:40Z",
+                     "DEPLOY Jon abc1234 until 16:40Z"):
+            with self.subTest(body=body):
+                p = self.go(c(77, at("16:00"), body, **OTHER))
+                self.assertClaimed(p)
+                self.assertNotIn(body, p.stdout + p.stderr)
+                self.assertRefused(self.go(c(77, at("16:00"), body)), rc=3 if body[0] in "CD" else 13)   # the owner's line still counts
+
+    def test_release_by_another_login_does_not_end_a_claim(self):
+        for claim, rel in (("CLAIM 23B #9 until 16:40Z", "RELEASE 23B #9 merged abc1234"), ("DEPLOY Jon abc1234 until 16:40Z", "RELEASE DEPLOY Jon abc1234")):
+            with self.subTest(claim=claim):
+                self.assertRefused(self.go(c(77, at("16:00"), claim), c(78, at("16:05"), rel, **OTHER)), text="OTHER LIVE: " + claim)
+                self.assertClaimed(self.go(c(77, at("16:00"), claim), c(78, at("16:05"), rel)))
+
+    def test_ack_by_another_login_does_not_clear_a_note(self):
+        note = c(77, at("16:00"), "NOTE 23B please read")
+        self.assertRefused(self.go(note, c(78, at("16:05"), "ACK 23A 77", **OTHER)), rc=13, text="77 NOTE 23B please read")
+        self.assertClaimed(self.go(note, c(78, at("16:05"), "ACK 23A 77")))
+
+    def test_mainci_record_by_another_login_is_ignored(self):
+        red, green = (f"MAINCI 23B {'c' * 40} {x} 12" for x in ("RED", "green"))
+        self.assertClaimed(self.go(c(77, at("16:00"), red, **OTHER)))
+        self.assertRefused(self.go(c(77, at("16:00"), red), c(78, at("16:05"), green, **OTHER)), rc=15)
+        self.assertClaimed(self.go(c(77, at("16:00"), red), c(78, at("16:05"), green)))
+
+    def test_ack_subcommand_refuses_another_logins_note(self):
+        p = self.go(c(77, at("16:00"), "NOTE 23B one", **OTHER), args=["ack", "77"])
+        self.assertEqual((p.returncode, self.posts), (2, []), p.stdout + p.stderr)
+
+    def test_race_reads_after_the_claim_are_filtered(self):
+        # inject_on_post adds a comment right after our CLAIM: the owner's claim takes the window, another login's does not
+        late = "CLAIM 23B #9 until 16:40Z"
+        self.assertEqual(self.go(inject_on_post=late).returncode, 3)
+        self.assertClaimed(self.go(inject_on_post=late, inject_user=OTHER["user"]))
+
+    def test_post_read_back_ignores_another_login(self):
+        # the first ACK post answers 502 after it was stored; the read-back finds our line, never a copy by another login
+        note = c(77, at("16:00"), "NOTE 23B one")
+        self.assertEqual(self.go(note, args=["ack", "77"], post_5xx_once=True).returncode, 0)
+        self.assertEqual(self.posts, ["ACK 23A 77"])
+        self.go(note, c(78, at("16:05"), "ACK 23A 77", **OTHER), args=["ack", "77"], post_5xx_once=True, post_5xx_drop=True)
+        self.assertEqual(self.posts, ["ACK 23A 77"])   # posted again: the other login's copy is not ours
+
+    def test_missing_author_is_unreadable(self):
+        for user in (None, {}, {"login": None}, {"login": 7}, "JDC000000", []):
+            for n in (1, 150):   # on the last page, and on the page before it
+                with self.subTest(user=user, n=n):
+                    cm = [c(77, at("16:00"), "chatter", user=user)] + [c(2000 + i, at("16:01"), "chatter") for i in range(n - 1)]
+                    self.assertRefused(self.go(*cm), rc=11, text="cannot read #414")
+        cm = c(77, at("16:00"), "NOTE 23B one", user=None)
+        self.assertEqual(self.go(cm, args=["ack", "77"]).returncode, 11)
+        self.assertEqual(self.posts, [])
+
+    def test_login_match_is_exact(self):
+        for login in ("jdc000000", "JDC0000000", "JDC00000", "xJDC000000", "JDC000000 ", ""):
+            with self.subTest(login=login):
+                self.assertClaimed(self.go(c(77, at("16:00"), "NOTE 23B hold", user={"login": login})))
+
+    def test_other_logins_do_not_shorten_the_window(self):
+        chat = [c(5000 + i, at("16:01"), f"chatter {i}", **OTHER) for i in range(350)]
+        old = [c(2000 + i, at("10:00") + i, f"ours {i}") for i in range(149)]
+        for body, rc in (("NOTE 23B read this", 13), ("CLAIM 23B #9 until 16:40Z", 3)):
+            with self.subTest(body=body):
+                self.assertRefused(self.go(*old, c(77, at("16:00"), body), *chat), rc=rc)
+                self.assertRefused(self.go(*old[:49], c(77, at("16:00"), body), *chat), rc=rc)   # as far back as page 1
+        self.assertClaimed(self.go(*old, *chat))
+        many = [c(5000 + i, at("16:01"), "chatter", **OTHER) for i in range(1300)]
+        self.assertRefused(self.go(*old, *many), rc=11, text="too few comments")
+
+    def test_two_reads_when_every_comment_is_ours(self):
+        self.go(*[c(2000 + i, at("10:00") + i, f"ours {i}") for i in range(301)], c(77, at("16:00"), "NOTE 23B read this"))
+        reads = [p for m, p in self.st["calls"] if m == "GET" and "issues/414/comments" in p]
+        self.assertEqual([p.split("&page=")[1] for p in reads], ["3", "4"])
+
+    def test_post_under_another_login_is_a_failed_post(self):
+        p = self.go(post_login="someone-else")
+        self.assertEqual(p.returncode, 11, p.stdout + p.stderr)
+        self.assertIn("counts for no session", p.stderr)
+        self.assertEqual(len(self.posts), 1)   # no retry: one CLAIM line, no RELEASE
+
+    def test_author_list_is_the_owner_only(self):
+        src = open(SCRIPT).read()
+        self.assertEqual([x.split("#")[0].strip() for x in src.splitlines() if x.startswith("AUTHORS_414=")], ["AUTHORS_414='[\"JDC000000\"]'"])
 
 
 NOTES = [c(77, at("16:00"), "NOTE 23B one"), c(79, at("16:01"), "**QUEUE** Jon two"), c(80, at("16:02"), "CLAIM 23B #9 until 16:40Z"),
@@ -2173,7 +2271,8 @@ class QueueMode(QueueBase):
 
     def test_header_documents_v22(self):
         src = open(SCRIPT).read()
-        self.assertIn("session-merge.sh v2.6 ", src.splitlines()[1])   # v2.6 = review rules v2 (R-T v2); v2.5.1 right below it
+        self.assertIn("session-merge.sh v2.7 ", src.splitlines()[1])   # v2.7 = #414 author list
+        self.assertIn("# v2.6 (2026-12-13, 27A; review rules v2", src)   # v2.6 = review rules v2 (R-T v2); v2.5.1 right below it
         self.assertIn("# v2.5.1 (2026-12-13, 27A; MERGE of v2.5 #914", src)   # v2.5.1 = merge of v2.5 (#914) + v2.4.1 (#919)
         self.assertIn("# v2.5 (2026-12-11, 27A, AGENTIC-ADOPTION-PLAN v1.1 rank 3", src)   # v2.5 (review tiers)
         self.assertIn("# v2.4.1 (2026-12-12, 27C", src)   # v2.4.1 (27C tag)

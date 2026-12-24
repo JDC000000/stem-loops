@@ -1,5 +1,12 @@
 #!/usr/bin/env bash
-# session-merge.sh v2.6 (2026-12-13, 27A; review rules v2 = AGENTS.md "Review tiers (R-T v2)", Jon L10 LEDGER-27A row 147 + widget row 150).
+# session-merge.sh v2.7 (2026-12-24, 30Q): only #414 comments written by a login in AUTHORS_414
+#   (CONFIG; exact match) are protocol lines. pages() drops every other comment as it reads, so CLAIM, RELEASE, DEPLOY, NOTE, PROTOCOL,
+#   QUEUE, ACK, MAINCI, the `ack` id check and the post read-back all see the same filtered list. A comment without a string user.login =
+#   #414 unreadable (exit 11, fail closed). Dropped comments do not shorten the window: while it holds fewer than 100 of our comments,
+#   pages() reads further back, at most PAGES_414_MAX pages in all (then exit 11). A line this script posts under another login counts as
+#   a failed post (nobody would read it): exit 11, or 12 for a RELEASE after a merge. NAMED CHANGE: another login's CLAIM, DEPLOY or NOTE
+#   no longer stops a run (it did until v2.6). No new exit code; every other check is unchanged.
+# v2.6 (2026-12-13, 27A; review rules v2 = AGENTS.md "Review tiers (R-T v2)", Jon L10 LEDGER-27A row 147 + widget row 150).
 #   TIGHTENING ONLY relative to v2.5.1 (nothing loosened; T5 old-vs-new tables in the PR): tier 3 is split into 3M and 3P (tier3_class,
 #   fail closed = 3M). 3M = money (money_paths of or4-merge.sh, MONEY set and not 0, [billing] title) or a gate/CI/rules path (TIER3M_RE:
 #   the gate scripts and their tests, all of .github/, CODEOWNERS, .claude/settings*/hooks*, root AGENTS.md, CI/build definitions); 3P = the
@@ -204,6 +211,8 @@ CLAIM_SECS=2400                             # a claim lasts 40 min
 CI_WATCH_SECS=2400                          # wait up to 40 min for PR / main CI to complete (Chromium e2e takes 20–25 min)
 DEFAULT_MERGE_MODE=rest                     # v2.2: flip to queue by PR only AFTER Jon enables the merge queue in the v3/main ruleset
 WORKER_RE='^apps/worker/|^(package-lock\.json|pnpm-lock\.yaml|yarn\.lock|uv\.lock|poetry\.lock|requirements[^/]*\.txt)$'   # v2.3 R4: worker class
+AUTHORS_414='["JDC000000"]'                 # v2.7: JSON list of the GitHub logins whose #414 comments are protocol lines; all others are ignored
+PAGES_414_MAX=12                            # v2.7: most #414 pages one read may take (two unless other logins fill the window)
 GATE_RECEIPTS_FROM=2026-12-16T00:00:00Z     # v2.5: from this UTC time EVERY review file needs a MODELS receipt line (before it: see receipts_check)
 # ============================================================================================================
 
@@ -323,20 +332,33 @@ mq_rule(){ local mq; mq=$(g repos/$R/rules/branches/v3/main --jq 'any(.[]; .type
   [ -n "$mq" ] || { log "MERGE_MODE=queue refused: v3/main ruleset unreadable (fail closed)"; return 11; }
   [ "$mq" = true ] || { log "MERGE_MODE=queue refused: the v3/main ruleset has no merge_queue rule (R2 needs R1 in force); use MERGE_MODE=rest"; return 2; }
   log "v3/main ruleset has a merge_queue rule (MERGE_MODE=queue)"; return 0; }
-# the last two pages of #414 into $TMP/pa.json $TMP/pb.json; pages are ~300 KB: always files, never argv (E2BIG, handover R2)
+# the last two pages of #414 (v2.7: our logins' comments only) into $TMP/pa.json $TMP/pb.json; pages are ~300 KB: always files, never argv (E2BIG, handover R2)
 PAGES_OK=0   # v2.2.1: 1 only inside one queue poll (queue_check), so its NOTE and MAINCI reads share one read of #414
-pages(){ local n pg; [ "$PAGES_OK" = 1 ] && return 0; n=$(g repos/$R/issues/414 --jq .comments) || return 1; [[ "$n" =~ ^[0-9]+$ ]] || return 1
+# v2.7: only comments by AUTHORS_414; an entry without a string user.login is an error, never "someone else's" (it could be a live CLAIM)
+OWN_JQ='if type != "array" then error("not a list") else . end
+  | map(if (try .user.login catch null | type) != "string" then error("comment without an author") else . end | select(.user.login | IN($ok[])))'
+page414(){ g "repos/$R/issues/414/comments?per_page=100&page=$1" > "$TMP/raw414.json" && jq -e --argjson ok "$AUTHORS_414" "$OWN_JQ" "$TMP/raw414.json"; }
+pages(){ local n pg k=2; [ "$PAGES_OK" = 1 ] && return 0; n=$(g repos/$R/issues/414 --jq .comments) || return 1; [[ "$n" =~ ^[0-9]+$ ]] || return 1
   pg=$(( (n+99)/100 )); [ "$pg" -lt 1 ] && pg=1
-  echo '[]' > "$TMP/pa.json"; [ "$pg" -gt 1 ] && { g "repos/$R/issues/414/comments?per_page=100&page=$((pg-1))" > "$TMP/pa.json" || return 1; }
-  g "repos/$R/issues/414/comments?per_page=100&page=$pg" > "$TMP/pb.json" || return 1
-  jq -es 'all(type=="array")' "$TMP/pa.json" "$TMP/pb.json" >/dev/null || return 1; }
+  echo '[]' > "$TMP/pa.json"; [ "$pg" -gt 1 ] && { page414 $((pg-1)) > "$TMP/pa.json" || return 1; }
+  page414 "$pg" > "$TMP/pb.json" || return 1
+  pg=$((pg-2))   # v2.7: the next page back, read only while other logins' comments leave fewer than 100 of ours
+  while [ "$pg" -ge 1 ]; do n=$(jq -s 'add|length' "$TMP/pa.json" "$TMP/pb.json") && [[ "$n" =~ ^[0-9]+$ ]] || return 1
+    [ "$n" -ge 100 ] && break
+    k=$((k+1)); [ "$k" -gt "$PAGES_414_MAX" ] && { log "#414: too few comments by $AUTHORS_414 in the last $PAGES_414_MAX pages" >&2; return 1; }
+    page414 "$pg" > "$TMP/pc.json" && jq -s 'add' "$TMP/pc.json" "$TMP/pa.json" > "$TMP/pd.json" && mv "$TMP/pd.json" "$TMP/pa.json" || return 1
+    pg=$((pg-1)); done
+  return 0; }
 # every comment of the window, oldest first, as "created_at|first line" (CR stripped)
 firstlines(){ pages || return 1
   jq -rs '(.[0]+.[1])[]|"\(.created_at)|\((.body//"")|gsub("\r";"")|split("\n")[0])"' "$TMP/pa.json" "$TMP/pb.json"; }
 # protocol lines (CLAIM/RELEASE/DEPLOY) only
 recent(){ local f; f=$(firstlines) || return 1; grep -E '^[^|]*\|(CLAIM|RELEASE|DEPLOY) ' <<<"$f"; return 0; }
 # post a #414 line once; on an ambiguous error, read back before retrying (no double CLAIM/RELEASE/ACK)
-post414(){ local body=$1 i; for i in 1 2 3; do gh api -X POST repos/$R/issues/414/comments -f body="$body" --jq .id >/dev/null 2>"$TMP/p.err" && return 0
+# v2.7: the posting login must be in AUTHORS_414, else no session would read the line (no retry: it is already on #414)
+post414(){ local body=$1 i who; for i in 1 2 3; do who=$(gh api -X POST repos/$R/issues/414/comments -f body="$body" --jq '.user.login' 2>"$TMP/p.err") && {
+    jq -ne --arg l "$who" --argjson ok "$AUTHORS_414" '$l|IN($ok[])' >/dev/null && return 0
+    log "posted on #414 as '$who', not a login of $AUTHORS_414: the line counts for no session, delete it by hand" >&2; return 1; }
   sleep 10; firstlines 2>/dev/null | cut -d'|' -f2- | grep -qxF -- "$body" && return 0; done; cat "$TMP/p.err" >&2; return 1; }
 # v2.1 required checks: the contexts of the v3/main ruleset's required_status_checks (REST rules/branches/v3/main), plus "Browser journeys
 # (real Chromium)" always; if the ruleset is unreadable or lists none, this named fallback list (= the ruleset on 2026-11-30).

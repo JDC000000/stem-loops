@@ -128,6 +128,30 @@ jobs:
         # missing) fails the step too: not-checked is never success.
         run: python3 scripts/check_merge_gate.py
 
+      - name: Secret scan (gitleaks, all files + the PR's own commits)
+        # Before any install, so only tracked files are read. History is not scanned: only the files and, on a PR, the
+        # PR's commits. A PR checkout is a merge commit (HEAD^1 = base, HEAD^2 = PR head); v3/main commits are squashes
+        # with one parent, already read as files. gitleaks is pinned and its SHA-256 checked in the script.
+        # Known test values: .github/gitleaks.toml. Fails on any finding.
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          range=()
+          if [ "$(git cat-file commit HEAD | sed '/^$/q' | grep -c '^parent ')" = 2 ]; then
+            git fetch --quiet --no-tags --unshallow origin "$(git rev-parse HEAD)"
+            range=(--range "HEAD^1..HEAD^2")
+          fi
+          python3 scripts/check_known_holes.py secrets "${range[@]}"
+      - name: Known holes in the production Python packages (pip-audit)
+        # Fails only on a high or critical advisory with a fixed version; an advisory service outage is a warning.
+        # pip-audit gives no severity: the script reads it from osv.dev / the GitHub advisory database.
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/pip-audit"
+          "$RUNNER_TEMP/pip-audit/bin/pip" install -q --require-hashes -r .github/pip-audit-requirements.txt
+          python3 scripts/check_known_holes.py pip --pip-audit "$RUNNER_TEMP/pip-audit/bin/pip-audit" apps/worker/constraints-prod.txt
+
       - name: Install Python deps
         # Pinned via the prod constraints so a new ruff/black release can't turn main red.
         run: pip install ruff black -c apps/worker/constraints-prod.txt
@@ -150,6 +174,10 @@ jobs:
         with:
           node-version: '20'
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4 -- version from package.json packageManager
+      - name: Known holes in the production npm packages (pnpm audit)
+        # Same rule as the pip-audit step. Reads pnpm-lock.yaml only, so it needs no install.
+        timeout-minutes: 5
+        run: python3 scripts/check_known_holes.py npm
       - name: pnpm install
         run: pnpm install --frozen-lockfile
       - name: ESLint
@@ -554,6 +582,7 @@ jobs:
         # R-T v2 (s27a, session-merge v2.6): floor 617 = 622 tests on this branch at 2026-12-13 minus 5 (test_review_tiers 33).
         # s29a (CI speed): floor 646 = 651 tests on this branch at 2026-12-22 minus 5 (test_unittest_shard 20).
         # PR #1053 R2 (s29a): floor 653 = 658 tests on this branch at 2026-12-23 minus 5 (test_unittest_shard 27).
+        # 30Q: floor 702 = 707 tests on this branch at 2026-12-24 minus 5 (session_merge Author414 13, check_known_holes 21).
         # 5 -> 10 min (session-merge v2.1, Jon LEDGER-25A row 83 covers ci.yml): unittest discover also runs
         # scripts/test_session_merge.py (~124 offline tests incl. full 121-poll CI-watch timeouts), which hit 5 min.
         # 10 -> 20 min (s27a, F-G10 ~2-3x the slowest recent run): last 5 v3/main push runs at 2026-12-12 took
@@ -590,6 +619,7 @@ jobs:
                    scripts/test_settings_deny.py scripts/test_browser_journeys_shards.py \
                    scripts/test_ci_merge_group.py scripts/test_review_tiers.py \
                    scripts/test_ci_apt_bounded.py scripts/test_session_merge.py \
+                   scripts/test_check_known_holes.py \
                    scripts/test_unittest_shard.py; do
             [ -f "$f" ] || { echo "missing $f"; exit 1; }
           done
@@ -627,7 +657,7 @@ jobs:
           started=$(for i in $(seq 1 "$SHARDS"); do cat "$RUNNER_TEMP/ut-$i.ids"; done | LC_ALL=C sort | sha256sum)
           [ "${started%% *}" = "$want" ] || { echo "the tests the shards started (sorted ids sha256 ${started%% *}) are not each test --count saw exactly once"; exit 1; }
           [ "$n" = "$total" ] || { echo "the shards ran $n tests but one unittest discover collects $total"; exit 1; }
-          [ "${n:-0}" -ge 653 ] || { echo "only ${n:-0} tests ran (floor 653)"; exit 1; }
+          [ "${n:-0}" -ge 702 ] || { echo "only ${n:-0} tests ran (floor 702)"; exit 1; }
           echo "all $SHARDS shards OK: $n tests, each exactly once"
       - name: compileall packages/types
         # packages/types has python codegen; compileall its py files.

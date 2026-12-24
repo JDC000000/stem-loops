@@ -412,3 +412,35 @@ test('computer: what is put away keeps its room, so nothing moves', () => {
   assert.match(css('Player.module.css'), /\.aside\[data-away\] \{ visibility: hidden; \}/);
   assert.match(css('Transport.module.css'), /\.playGap \{ flex: none; width: 128px; height: 56px; \}/);
 });
+
+test('the bar of a finished song is put away on a phone and a computer, and the focus on it goes to the green button', async () => {
+  for (const desktop of [false, true])
+    await scene({ desktop }, async (t) => {
+      await t.set({ status: 'playing', positionSec: 119 });
+      assert.ok(!t.q('transport').hasAttribute('data-end-card'));
+      t.q('transport-seek').focus();
+      await t.set({ status: 'ended', positionSec: 120 });
+      await t.dom.advance(700);
+      assert.ok(t.q('transport').hasAttribute('data-end-card'), `computer: ${desktop}`);
+      assert.ok(t.q('transport-seek'), 'only hidden: it keeps its room');
+      assert.ok(t.q('player-harmony-track').hasAttribute('data-over'));
+      assert.equal(t.focus(), 'transport-play');
+      await t.tap('transport-play');
+      assert.ok(!t.q('transport').hasAttribute('data-end-card'));
+      assert.ok(!t.q('player-harmony-track').hasAttribute('data-over'));
+    });
+  const css = (f) => readFileSync(new URL(`../src/components/play/${f}`, import.meta.url), 'utf8');
+  assert.match(css('Transport.module.css'), /\.root\[data-end-card\] \.seek \{ visibility: hidden; \}/);
+});
+
+test('computer: the end cards are centred on the window, with a 40 px title and a green button of 320 px', () => {
+  const css = (f) => readFileSync(new URL(`../src/components/play/${f}`, import.meta.url), 'utf8');
+  const player = css('Player.module.css');
+  assert.match(player, /\.body:has\(\[data-over\]\) \{ position: relative; \}/);
+  assert.match(player, /\.chords\[data-over\] \{ position: static; \}/);
+  for (const f of ['EndCard.module.css', 'DemoEnd.module.css']) {
+    const wide = css(f).split('@media (min-width: 1024px) and (min-height: 500px) {')[1];
+    assert.match(wide, /\.title \{ font-size: 40px; \}/, f);
+    assert.match(wide, /320px/, f);
+  }
+});

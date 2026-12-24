@@ -1121,12 +1121,13 @@ export function PlayerScreen(props: ScreenProps) {
   const cardUp = endShown || nextShown;
   // The end of a demo, signed out, is a card in the same place: it puts the same controls away.
   const toolsAway = cardUp || demoAfter !== null;
-  // On a computer the green button stands in that card, and the mixer beside it is put away too: focus in
-  // there goes to the green button.
+  // On a computer the green button stands in that card, and the mixer beside it is put away too, as the
+  // song's bar is everywhere: focus in there goes to the green button.
   const [playSlot, setPlaySlot] = useState<HTMLElement | null>(null);
   const asideRef = useRef<HTMLElement | null>(null);
   useLayoutEffect(() => {
-    if (toolsAway && asideRef.current?.contains(document.activeElement)) playButtonRef.current?.focus({ preventScroll: true });
+    const at = document.activeElement;
+    if (toolsAway && (asideRef.current?.contains(at) || at?.closest('[data-testid="transport-seek"]'))) playButtonRef.current?.focus({ preventScroll: true });
   }, [toolsAway]);
   // Focus comes back from a sheet to its button, or to the green one where a card has put the others away.
   const backTo = (el: { readonly current: HTMLElement | null }) => (playable && songOver && (!signUpShown || demoAfter) ? playButtonRef.current : el.current);
@@ -1659,6 +1660,7 @@ export function PlayerScreen(props: ScreenProps) {
               ref={chordsRef}
               tabIndex={-1}
               data-ended={cardUp ? '' : undefined}
+              data-over={toolsAway ? '' : undefined}
               data-behind={startShown ? '' : undefined}
               data-testid="player-harmony-track"
               onWheel={onUserScroll}

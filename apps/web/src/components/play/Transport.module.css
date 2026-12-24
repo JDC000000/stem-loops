@@ -220,8 +220,11 @@
 .tool[data-state='on'] .toolState { color: var(--text-primary); }
 .tool[aria-busy='true'] .toolState { color: var(--text-muted); }
 
-/* An end card is up: the green button has the row. On a computer Loop and Speed only hide, so the
-   timeline beside them stays where it is. */
+/* An end card is up: the green button has the row. On a computer it stands in the card, and Loop and Speed
+   only hide, so everything is where it was when the song plays again. */
+/* The bar of a song that is over has nothing left to say or do. It keeps its room, so nothing moves when
+   the song plays again; on a computer the whole row does. */
+.root[data-end-card] .seek { visibility: hidden; }
 .buttons[data-end-card] { justify-content: center; }
 .buttons[data-end-card] .again { flex: 1 1 auto; max-width: 360px; }
 .buttons[data-end-card] .tool { display: none; }

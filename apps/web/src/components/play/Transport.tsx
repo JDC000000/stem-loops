@@ -649,6 +649,7 @@ export function Transport({
       ref={root}
       className={`${s.root} ${aff.tone === 'busy' ? s.busy : ''} ${aff.tone === 'error' ? s.error : ''}`}
       data-testid="transport"
+      data-end-card={endCard ? '' : undefined}
       aria-busy={aff.tone === 'busy' ? true : undefined}
     >
       {/* UI audit 12-23 (29C): on a computer the buttons come first, on screen AND in the Tab

@@ -82,7 +82,14 @@
 @media (prefers-reduced-motion: reduce) { .root { animation: none; } }
 /* Text drawn larger than asked (lib/play/text-scale.ts): the card grows and the screen scrolls. */
 :global([data-large-text]) .root { position: relative; inset: auto; overflow: visible; }
-@media (min-width: 1024px) and (min-height: 500px) { .title { font-size: 40px; } }
+/* On a computer the card stands in the middle of the whole window (Player.module.css: the chords' box lets it
+   out), its buttons as wide as one another. */
+@media (min-width: 1024px) and (min-height: 500px) {
+  .inner { max-width: 640px; }
+  .title { font-size: 40px; }
+  .play, .inner > .pill { width: 100%; max-width: 320px; }
+  .play > button { width: 100%; }
+}
 @media (max-height: 599px) {
   .title { font-size: 24px; }
   .inner > .pill, .pair, .play { margin-top: 12px; }

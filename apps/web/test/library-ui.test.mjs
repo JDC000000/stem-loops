@@ -160,6 +160,7 @@ async function withHeldRemakes(run) {
       await mountPage(dom);
       await run({
         dom, nav, held, button,
+        unmount: () => dom.unmountAll(),
         tap: (el, init = {}) => dom.act(() => el.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true, cancelable: true, ...init }))),
         pageshow: (persisted) => dom.act(() => {
           const e = new dom.window.Event('pageshow');
@@ -240,6 +241,15 @@ test('#1039 H33: Back with a Re-make still in flight: its late answer opens noth
       assert.equal(button(LINK2).getAttribute('aria-busy'), 'true', 'the second song is still being made');
     });
   }
+});
+
+test('H43: Re-make, then the browser’s Back takes the library away: the late answer does not jump to the song', async () => {
+  await withHeldRemakes(async ({ nav, button, tap, unmount, answer }) => {
+    await tap(button(LINK));
+    await unmount();
+    await answer(0, 201, { id: NEWJOB });
+    assert.deepEqual(nav.went, []);
+  });
 });
 
 test('Q3: an expired upload offers "Upload again" (home), never Re-make', async () => {

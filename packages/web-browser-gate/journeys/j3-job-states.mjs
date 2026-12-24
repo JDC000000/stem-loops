@@ -230,6 +230,7 @@ export default async function run() {
     j.check('at cap: job still finishes with a player', done, cid);
     j.step('at cap: chord-area copy', 'info', msg);
     j.check('at cap: chord copy does not blame the track ("failed for this track")', msg.length > 0 && !/Loading chords/.test(msg) && !/failed for this track/i.test(msg), msg || '(no message)');
+    j.check('at cap: the copy is the one for "not run", so the cap is what stopped it', /wasn\u2019t run for this song/.test(msg), msg || '(no message)');
     await j.shot(page, 'klangio-at-cap');
   } catch (e) {
     j.step('journey aborted', 'fail', String(e).slice(0, 400));

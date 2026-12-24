@@ -158,6 +158,7 @@ export function LibraryList({
     window.addEventListener('pageshow', onShow);
     document.addEventListener('click', onClick);
     return () => {
+      req.current += 1; // the browser's Back inside the app takes the list away without a tap
       window.removeEventListener('pageshow', onShow);
       document.removeEventListener('click', onClick);
     };

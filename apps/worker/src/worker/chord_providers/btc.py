@@ -2,8 +2,8 @@
 recognition (Park et al., ISMIR 2019, https://github.com/jayg996/BTC-ISMIR19, code MIT).
 
 Built after Jon's D1a (24B chat, 2026-11-27): "BTC — accepting the non-commercial-weights risk
-for the unpaid beta". Selected ONLY by ``CHORDS_PROVIDER=btc``; the default stays ``klangio``
-and the prod switch is Jon's.
+for the unpaid beta". The default when ``CHORDS_PROVIDER`` is not set (since 2026-12-24);
+the prod setting stays Jon's.
 
   * ``BtcChordSource`` implements the ``ChordSource`` contract around a ``model_runner``
     (``wav path -> [(start_sec, end_sec, raw_label[, confidence]), ...]``). The default
@@ -78,7 +78,7 @@ ModelRunner = Callable[[Path], Iterable[tuple]]
 
 class BtcWeightsMissing(RuntimeError):
     """BTC was selected but the vendored weights are absent, unpinned or do not match the
-    pinned SHA-256. Never downloaded at runtime: fix the image, or set CHORDS_PROVIDER back."""
+    pinned SHA-256. Never downloaded at runtime: rebuild the image."""
 
 
 def weights_path() -> Path:
@@ -108,8 +108,7 @@ def verify_weights(path: Path, expected_sha256: str | None = None) -> str:
     if not path.is_file():
         raise BtcWeightsMissing(
             f"BTC weights file not found at {path}; it is fetched at image build "
-            "(scripts/fetch_btc_weights.py), never at runtime. Set CHORDS_PROVIDER back to "
-            "klangio or rebuild the image."
+            "(scripts/fetch_btc_weights.py), never at runtime. Rebuild the image."
         )
     actual = sha256_file(path)
     if actual != expected:

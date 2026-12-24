@@ -241,3 +241,53 @@ test('JobView: SIGN_UP_HREF goes to the player only when signed out', () => {
   const player = read('src/components/play/Player.tsx');
   assert.match(player, /signUpHref=\{signUpHref \?\? null\}/);
 });
+
+// 30M audit 12-24: at the end of one of our demos the next step stands where the chords were (DemoEnd.tsx).
+const DEMO_1 = '9c5ba587-2222-4222-8222-222222222222';
+const DEMO_3 = '3d43d743-2222-4222-8222-222222222222';
+const ended = snap({ status: 'ended', positionSec: 120 });
+
+test('the end of a demo: own song first, then the next demo; no strip, and no number or chord promise', () => {
+  const h = decode(ssr({ jobId: DEMO_1, signUpHref: '/signup', snapshot: ended }));
+  assert.match(h, /<section[^>]*data-testid="player-signup" data-mode="end"/);
+  assert.doesNotMatch(h, /<aside[^>]*data-testid="player-signup"/, 'the strip shows as well');
+  assert.match(h, /<a[^>]*href="\/signup"[^>]*data-testid="player-signup-action"[^>]*>Start free<\/a>/);
+  assert.match(h, /<a[^>]*href="\/demo\/im-asking-you"[^>]*data-testid="player-next-demo"[^>]*>Next demo: I’m Asking You<\/a>/);
+  const words = h.match(/<section[^>]*data-mode="end"[\s\S]*?<\/section>/)[0].replace(/<[^>]*>/g, ' ');
+  assert.doesNotMatch(words, /\d|chord/i);
+  assert.ok(h.indexOf('data-mode="end"') > h.indexOf('data-testid="player-harmony-track"'), 'not in the chord area');
+});
+
+test('the end of a demo: the last demo goes back to the first', () => {
+  assert.match(decode(ssr({ jobId: DEMO_3, signUpHref: '/signup', snapshot: ended })), /href="\/demo\/lucky-ticket"[^>]*data-testid="player-next-demo"/);
+});
+
+test('the end of a demo: signed in, a song that is not one of ours, or a pause: not this', () => {
+  assert.doesNotMatch(ssr({ jobId: DEMO_1, snapshot: ended }), /player-signup/, 'signed in');
+  const other = ssr({ signUpHref: '/signup', snapshot: ended });
+  assert.match(other, /<aside[^>]*data-testid="player-signup"/);
+  assert.doesNotMatch(other, /data-mode="end"|player-next-demo/);
+});
+
+test('DOM: a pause in a demo keeps the strip; closing the end brings the chords back, and it stays closed', async () => {
+  await withDom(async (dom) => {
+    setMedia(false);
+    globalThis.sessionStorage?.removeItem(S.SIGN_UP_DISMISSED_KEY);
+    const view = (status, positionSec) => React.createElement(Player.PlayerView, viewProps({ jobId: DEMO_1, signUpHref: '/signup', snapshot: snap({ status, positionSec }) }));
+    const host = await dom.mount(view('ready', 0));
+    for (let t = 0; t <= 16; t++) await dom.rerender(host, view('playing', t));
+    await dom.rerender(host, view('ready', 16));
+    assert.equal(dom.find('[data-testid="player-signup"]').tagName, 'ASIDE');
+    await dom.rerender(host, view('ended', 120));
+    const card = dom.find('[data-testid="player-signup"]');
+    assert.equal(card.getAttribute('data-mode'), 'end');
+    const area = dom.find('[data-testid="player-harmony-track"]');
+    assert.ok(area.contains(card) && dom.find('[data-testid="chord-overlay"]'), 'the chords stay mounted under it');
+    const during = area.className;
+    await dom.act(() => dom.find('[data-testid="player-signup-close"]').click());
+    assert.equal(dom.find('[data-testid="player-signup"]'), null);
+    assert.notEqual(area.className, during, 'the chords stay hidden after closing');
+    assert.equal(globalThis.sessionStorage.getItem(S.SIGN_UP_DISMISSED_KEY), '1');
+    await dom.unmountAll();
+  });
+});

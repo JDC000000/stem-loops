@@ -1,0 +1,80 @@
+/* The end of a demo, signed out: fills the chord area it stands in (PlayerScreen .chords), whose
+   chords are hidden meanwhile. On a short screen it scrolls inside that area, never over a control. */
+.host { position: relative; }
+.host > :not(.root) { visibility: hidden; }
+.root {
+  position: absolute;
+  inset: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  animation: demoEndIn 160ms ease-out;
+}
+@keyframes demoEndIn { from { opacity: 0; } }
+/* margin auto centres it, and still lets a short screen scroll to its top. */
+.inner {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 520px;
+  margin: auto;
+  padding: 4px 4px 8px;
+  text-align: center;
+}
+.title { margin: 0 44px; font-size: 26px; line-height: 1.15; font-weight: var(--weight-bold); color: var(--text-primary); text-wrap: balance; }
+.text { margin: 8px 0 0; font-size: 16px; line-height: 1.4; color: var(--text-secondary); text-wrap: balance; }
+.actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 20px; }
+.primary,
+.second {
+  box-sizing: border-box;
+  flex: 1 1 220px;
+  min-height: 48px;
+  padding: 4px 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9999px;
+  font-size: 16px;
+  font-weight: var(--weight-bold);
+  text-decoration: none;
+}
+.primary { background: var(--accent); color: var(--accent-text); }
+.second { border: 1.5px solid var(--border-control); color: var(--text-primary); }
+.primary:focus-visible,
+.second:focus-visible,
+.close:focus-visible { outline: 2px solid var(--text-primary); outline-offset: -4px; }
+.primary:focus-visible { outline-color: var(--accent-text); }
+.close {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: var(--touch-min, 44px);
+  height: var(--touch-min, 44px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 22px;
+  background: none;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+@media (hover: hover) {
+  .primary:hover { background: var(--accent-hover); }
+  .second:hover { border-color: var(--text-secondary); }
+}
+@media (min-width: 1024px) and (min-height: 500px) { .title { font-size: 32px; } }
+@media (max-height: 640px) {
+  .title { font-size: 20px; }
+  .text { margin-top: 4px; font-size: 14px; }
+  .actions { margin-top: 10px; }
+  .primary,
+  .second { flex: 1 1 130px; min-height: 44px; padding: 2px 10px; font-size: 14px; }
+}
+@media (prefers-reduced-motion: reduce) { .root { animation: none; } }
+
+/* One lime action per screen: here it is "Start free", so replay is an outline until this closes. */
+:global([data-testid='player']):has(.root) :global([data-testid='transport-play']) {
+  background: transparent;
+  border: 1.5px solid var(--border-control);
+  color: var(--text-primary);
+}

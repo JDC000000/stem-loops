@@ -37,6 +37,8 @@ const SLUG = 'lucky-ticket';
 const FIX = JSON.parse(readFileSync(join(WEB, 'test/fixtures/demo-chords', `${SLUG}.json`), 'utf8'));
 const ARTIST = 'The Royal Sundowners';
 const TITLE = 'Lucky Ticket';
+/** A job id the demo catalog knows (lib/demo-catalog.ts): the end of one of our demos. */
+const DEMO_ID = '9c5ba587-2222-4222-8222-222222222222';
 const STEMS = ['drums', 'bass', 'guitar', 'keys', 'vocals', 'other'];
 const SIZES = ['320x568', '360x560', '390x844', '568x320', '640x360', '667x375', '740x360', '844x390', '932x430', '1024x768', '1100x450', '1100x800', '1280x480', '1280x800', '1440x900'];
 const SMALL = ['320x568', '360x560', '390x844', '568x320'];
@@ -59,7 +61,7 @@ async function bundle() {
         window.__mount = (o) => {
           const sections = deriveSections(o.rows, { durationSec: o.snap.durationSec });
           root.render(React.createElement(PlayerView, {
-            key: JSON.stringify(o.meta) + o.vp, jobId: 'gate-' + o.slug, phase: { kind: 'ready' }, snapshot: o.snap,
+            key: JSON.stringify(o.meta) + o.vp, jobId: o.jobId ?? 'gate-' + o.slug, phase: { kind: 'ready' }, snapshot: o.snap,
             sections, beatGrid: beatGridFromLoops(o.rows),
             lightAudio: true, onSpeed: noop, bpm: o.meta.bpm, musicalKey: o.meta.key, title: o.meta.title, artist: o.meta.artist,
             onPlay: noop, onPause: noop, onSeek: noop, onGain: noop, onMute: noop, onSolo: noop, onLoop: noop, signUpHref: o.signUpHref,
@@ -114,7 +116,7 @@ async function measure(browser, built, vp, c) {
       return route.fulfill({ contentType: 'text/html', body: '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/out.css"></head><body style="margin:0"><div id="root"></div><script src="/out.js"></script></body></html>' });
     if (u.pathname === '/out.js') return route.fulfill({ contentType: 'text/javascript', body: built.js });
     if (u.pathname === '/out.css') return route.fulfill({ contentType: 'text/css', body: built.css });
-    if (u.pathname === `/api/jobs/gate-${SLUG}/play-chords`) return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ signed_url: '/signed.json', expires_in_sec: 60 }) });
+    if (u.pathname === `/api/jobs/gate-${SLUG}/play-chords` || u.pathname === `/api/jobs/${DEMO_ID}/play-chords`) return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ signed_url: '/signed.json', expires_in_sec: 60 }) });
     if (u.pathname === '/api/set-lists/demo') {
       const item = (job_id, i) => ({ item_id: `i${i}`, position: i, source: 'demo', title: `Song ${i}`, state: 'ready', job_id });
       return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ list: { id: 'demo', name: 'Friday gig', is_demo: true, items: [item(`gate-${SLUG}`, 0), item('next-job', 1)] } }) });
@@ -126,13 +128,13 @@ async function measure(browser, built, vp, c) {
     await page.goto(`http://gate.test/${c.set ? '?set=demo' : ''}`);
     await page.waitForFunction(() => typeof window.__mount === 'function', null, { timeout: 30000 });
     const sn = c.missing ? { ...snap, degraded: { missing: ['keys'] }, stems: snap.stems.map((s) => (s.name === 'keys' ? { ...s, availability: 'unavailable' } : s)) } : snap;
-    await page.evaluate((o) => window.__mount(o), { slug: SLUG, vp, rows, snap: sn, signUpHref: '/login', meta: { title: c.title, artist: c.artist, bpm: 102, key: 'A major' } });
+    await page.evaluate((o) => window.__mount(o), { slug: SLUG, jobId: c.demo ? DEMO_ID : undefined, vp, rows, snap: sn, signUpHref: '/login', meta: { title: c.title, artist: c.artist, bpm: 102, key: 'A major' } });
     if (c.set) await page.click('[data-testid="set-next-stop"]', { timeout: 30000 }); // the card waits while the next song is about to start
     await page.waitForSelector('[data-testid="player-signup"]', { timeout: 30000 });
     if (c.set) await page.waitForSelector('[data-testid="set-next-row"]', { timeout: 30000 });
     if (c.missing) await page.waitForSelector('[data-testid="player-notice"]', { timeout: 30000 });
     await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
-    if (process.env.SIGNUP_SHOTS) await page.screenshot({ path: `${process.env.SIGNUP_SHOTS}/signup-${vp}${c.set ? '-set' : ''}${c.missing ? '-missing' : ''}.png` });
+    if (process.env.SIGNUP_SHOTS) await page.screenshot({ path: `${process.env.SIGNUP_SHOTS}/signup-${vp}${c.set ? '-set' : ''}${c.missing ? '-missing' : ''}${c.demo ? '-demo-end' : ''}.png` });
     const m = await page.evaluate(() => {
       const card = document.querySelector('[data-testid="player-signup"]');
       const c = card.getBoundingClientRect();
@@ -162,7 +164,18 @@ async function measure(browser, built, vp, c) {
         if (!(r.top >= 0 && r.bottom <= innerHeight && top && e.contains(top) && bottom && e.contains(bottom))) mix.push(`${e.getAttribute('aria-label')} [${[r.left, r.top, r.right, r.bottom].map(Math.round)}]`);
       }
       const mixCount = document.querySelectorAll('aside [aria-label^="Mute "], aside [aria-label^="Solo "]').length;
+      const next = card.querySelector('[data-testid="player-next-demo"]');
+      // Can the person see it whole, without scrolling the card?
+      const whole = (e) => {
+        const r = e.getBoundingClientRect();
+        return r.top >= c.top - 0.5 && r.bottom <= c.bottom + 0.5 && r.left >= c.left - 0.5 && r.right <= c.right + 0.5 && e.contains(document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2));
+      };
+      const parts = next ? Object.fromEntries([['title', '#demo-end-title'], ['action', '[data-testid="player-signup-action"]'], ['next', '[data-testid="player-next-demo"]'], ['close', '[data-testid="player-signup-close"]']].map(([k, q]) => [k, whole(card.querySelector(q))])) : null;
+      if (next) own.push(next.getBoundingClientRect());
+      const area = document.querySelector('[data-testid="player-harmony-track"]').getBoundingClientRect();
       return {
+        parts, area: { l: area.left, t: area.top, r: area.right, b: area.bottom },
+        fills: ['transport-play', 'player-signup-action'].map((id) => getComputedStyle(document.querySelector(`[data-testid="${id}"]`)).backgroundColor),
         mix, mixCount,
         card: { l: c.left, t: c.top, r: c.right, b: c.bottom }, headBottom: head.bottom, vw: innerWidth, vh: innerHeight, hits, own: own.map((r) => [r.width, r.height]),
         scroll: [document.scrollingElement.scrollHeight - innerHeight, player.scrollHeight - player.clientHeight],
@@ -185,6 +198,23 @@ for (const vp of SIZES) {
     assert.ok(m.card.t >= m.headBottom - 0.5, `${vp}: card top ${m.card.t} overlaps the header (bottom ${m.headBottom})`);
     assert.deepEqual(m.hits, [], `${vp}: the card covers ${m.hits.join(', ')}`);
     for (const [w, h] of m.own) assert.ok(w >= 43.99 && h >= 43.99, `${vp}: a card button is ${w}x${h}`);
+  });
+}
+
+// 30M: the end of one of our demos (DemoEnd.tsx). The next step stands inside the chord area, so it
+// covers no control, and its title and buttons are whole on every size.
+const DEMO_SIZES = [...SIZES.map((vp) => [vp, false]), ['360x640', true], ['375x667', false]];
+for (const [vp, missing] of DEMO_SIZES) {
+  test(`${vp}${missing ? ', a part missing' : ''}: the end of a demo shows its title and both buttons whole, inside the chord area`, async () => {
+    const m = await measure(browser, built, vp, { semis: 0, title: TITLE, artist: ARTIST, demo: true, missing });
+    if (LOG) console.log(JSON.stringify({ vp, missing, parts: m.parts, area: m.area, card: m.card, own: m.own }));
+    assert.deepEqual(m.parts, { title: true, action: true, next: true, close: true }, `${vp}: cut off or covered`);
+    for (const k of ['l', 't']) assert.ok(m.card[k] >= m.area[k] - 0.5, `${vp}: card ${k} ${m.card[k]} outside the chord area ${m.area[k]}`);
+    for (const k of ['r', 'b']) assert.ok(m.card[k] <= m.area[k] + 0.5, `${vp}: card ${k} ${m.card[k]} outside the chord area ${m.area[k]}`);
+    for (const [w, h] of m.own) assert.ok(w >= 43.99 && h >= 43.99, `${vp}: a card button is ${w}x${h}`);
+    assert.ok(m.scroll[0] <= 0, `${vp}: the page scrolls ${m.scroll[0]}px`);
+    assert.equal(m.fills[0], 'rgba(0, 0, 0, 0)', `${vp}: replay is still filled beside the lime Start free`);
+    assert.notEqual(m.fills[1], 'rgba(0, 0, 0, 0)', `${vp}: Start free has no fill`);
   });
 }
 

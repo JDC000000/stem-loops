@@ -453,7 +453,13 @@ test('A5: lime is ONE primary fill per player view: the Play button', () => {
     }
     if (/\.tsx?$/.test(f)) assert.doesNotMatch(css, /background\w*:\s*['`]var\(--accent/, `${relative(WEB, f)}: an inline lime fill`);
   }
+  // The end of a demo, signed out (30M audit 12-24): its "Start free" takes the lime, and the same
+  // file takes it off the Play button for as long as it shows, so there is still one.
+  const demoEnd = uncomment(readFileSync(join(WEB, 'src/components/play/DemoEnd.module.css'), 'utf8'));
+  assert.match(demoEnd, /:global\(\[data-testid='player'\]\):has\(\.root\) :global\(\[data-testid='transport-play'\]\)\s*\{\s*background:\s*transparent/);
   assert.deepEqual(fills, [
+    'src/components/play/DemoEnd.module.css .primary',
+    'src/components/play/DemoEnd.module.css .primary:hover',
     'src/components/play/Transport.module.css .play',
     'src/components/play/Transport.module.css .play:hover:not(:disabled)',
   ]);

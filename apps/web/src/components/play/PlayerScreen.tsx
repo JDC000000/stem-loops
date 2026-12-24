@@ -86,6 +86,8 @@ import { speedLabel } from '@/lib/play/stretch';
 import { LOOP_TRAINER_NAME, LOOP_TRAINER_NEEDS_LOOP, LOOP_TRAINER_NOTE } from '@/lib/play/loop-trainer';
 import { useLoopTrainer } from './useLoopTrainer';
 import { SetListNext } from '@/components/setlists/SetListNext';
+import { DemoEnd, nextDemo } from './DemoEnd';
+import demoEndStyles from './DemoEnd.module.css';
 import { FEEDBACK_URL } from '@/components/landing/legal';
 import setStyles from '@/components/setlists/SetLists.module.css';
 import { isSetId, setHref } from '@/lib/set-lists';
@@ -459,6 +461,8 @@ export function PlayerScreen(props: ScreenProps) {
   // The next song of the set is about to start: the card would only flash.
   const [nextComing, setNextComing] = useState(false);
   const signUpShown = !nextComing && showSignUpCard({ href: signUpHref, dismissed: signUpClosed, playedSec, status: snapshot.status });
+  // At the end of one of our demos the next step takes the chords' place instead (DemoEnd.tsx).
+  const demoAfter = signUpShown && snapshot.status === 'ended' ? nextDemo(jobId) : null;
 
   // ── count-in (Phase C C2; story 4.8) ───────────────────────────────────────
   // Optional, off by default, remembered per browser. One bar of clicks (4 beats
@@ -1440,7 +1444,7 @@ export function PlayerScreen(props: ScreenProps) {
           transport) and the stage above it are inert: visible, but not in the
           Tab order and not tappable, so focus never lands under the sheet and a
           tap on a chord cannot open the editor half behind it (review M3/M4). */}
-      {signUpShown && signUpHref ? (
+      {signUpShown && signUpHref && !demoAfter ? (
         <aside className={styles.signUp} aria-labelledby="player-signup-title" aria-live="polite" data-testid="player-signup">
           <div className={styles.signUpText}>
             <p className={styles.signUpTitle} id="player-signup-title">
@@ -1541,7 +1545,7 @@ export function PlayerScreen(props: ScreenProps) {
                 with no retained stems (6.4) or an unsupported browser (5.3)
                 still shows its chords. */}
             <div
-              className={styles.chords}
+              className={demoAfter ? `${styles.chords} ${demoEndStyles.host}` : styles.chords}
               ref={chordsRef}
               tabIndex={-1}
               data-testid="player-harmony-track"
@@ -1550,6 +1554,7 @@ export function PlayerScreen(props: ScreenProps) {
               onPointerDown={onUserScroll}
               onKeyDown={onUserScroll}
             >
+              {demoAfter && signUpHref ? <DemoEnd next={demoAfter} signUpHref={signUpHref} onClose={closeSignUp} /> : null}
               <ChordOverlay
                 jobId={jobId}
                 view="stage"

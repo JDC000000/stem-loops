@@ -12,10 +12,14 @@
  *   2. ONE primary, "Download 8 drum loops" / "Download all 48 loops" (round 2, review M1: one press
  *      for one intent). If the loops are not made yet, the press makes them: the button turns
  *      NEUTRAL and unpressable with the progress inside it, "Making loops… 14 of 48", and when making
- *      finishes the ZIP of the chosen parts downloads by itself. Then a polite live region says
- *      "8 drum loops downloaded" and a quiet "Download again" link stays.
- *   3. One quiet line: "24-bit WAV, one bar each. Drag any loop into your DAW." (the drag sentence is
- *      hidden on touch screens: loops-page.css `.lp-drag-hint`).
+ *      finishes the ZIP of the chosen parts downloads by itself. Round 3 (R2 Opus M1/m10): the SAME
+ *      button element stays through every state, so keyboard focus is never dropped; once the ZIP
+ *      starts it turns neutral (never lime) and reads "Download again", beside "8 drum loops
+ *      downloading" (not "downloaded": the page cannot know the file landed). The polite live
+ *      region says the same.
+ *   3. One quiet line: "24-bit WAV, one bar each." plus, for an unmade song, "Takes about a minute
+ *      the first time." The drag sentence shows only while a loop row is on screen, and never on
+ *      touch screens (loops-page.css `.lp-drag-hint`).
  *   4. The loops, grouped by part under h3 headings that stick under the dock, chosen parts only.
  * The parts and the primary stick to the top while the loops scroll (`.lp-dock`). When stuck it
  * collapses (phone: one line with the song name and a "Parts: Drums" summary, then the primary;
@@ -114,6 +118,12 @@ export function chosenLoopsPhrase(chosenStems: readonly string[], made: readonly
   if (chosenStems.length === 1) return onePartLoops(chosenStems[0], n);
   if (made.length > 1 && chosenStems.length === made.length) return `all ${n} loops`;
   return plural(n, 'loop', 'loops');
+}
+
+/** "48 loops downloading", "8 drum loops downloading": the finish line (round 3: not "downloaded"). */
+export function downloadingLine(phrase: string): string {
+  const p = phrase.replace(/^all /, '');
+  return `${p.charAt(0).toUpperCase()}${p.slice(1)} downloading`;
 }
 
 /** "drums and bass", "drums, bass and keys". */
@@ -360,7 +370,7 @@ export function LoopResults({
       try {
         await deps.zip(rows, title);
         setDownloadedKey(key);
-        setAnnounce(`${words.charAt(0).toUpperCase()}${words.slice(1)} downloaded.`);
+        setAnnounce(`${downloadingLine(words)}.`);
       } catch {
         setZipError('We could not build the ZIP. Try again.');
       } finally {
@@ -443,65 +453,57 @@ export function LoopResults({
   const blocked = closedReason !== null && ((state.kind === 'get' && !state.ready) || state.kind === 'making' || closedReason === 'expired');
   const downloaded = downloadedKey !== null && downloadedKey === chosenKey && state.kind === 'get' && state.ready && !zipping;
 
-  let primary: React.ReactNode;
-  if (blocked) {
-    primary = (
-      <a href="/" className="jp-primary lp-primary" data-testid="remake-song">
-        Add this song again
-      </a>
-    );
-  } else if (state.kind === 'making') {
-    const pct = Math.round((state.done / Math.max(1, state.total)) * 100);
-    primary = (
-      <button
-        type="button"
-        onClick={onPress}
-        aria-disabled="true"
-        aria-busy="true"
-        aria-describedby={quietId}
-        className="lp-primary lp-busy"
-        data-testid="cut-loops"
-      >
-        <span className="lp-busy-fill" style={{ width: `${pct}%` }} aria-hidden="true" />
-        <span className="lp-busy-text">
-          Making loops… {state.done} of {state.total}
-        </span>
-      </button>
-    );
-  } else if (state.kind === 'get' && zipping) {
-    primary = (
-      <button type="button" aria-disabled="true" aria-busy="true" className="lp-primary lp-busy" data-testid="zip-loops">
-        <span className="lp-busy-text">Preparing {phrase}…</span>
-      </button>
-    );
-  } else if (downloaded) {
-    primary = (
-      <p className="lp-done" data-testid="lp-downloaded">
-        <svg className="lp-state-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
-          <path d="M3.5 8.5 6.5 11.5 12.5 4.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-        </svg>
-        {phrase.charAt(0).toUpperCase() + phrase.slice(1)} downloaded
-      </p>
-    );
-  } else if (state.kind === 'get') {
-    primary = (
-      <button
-        type="button"
-        onClick={onPress}
-        aria-describedby={quietId}
-        className="jp-primary lp-primary"
-        data-testid={state.ready ? 'zip-loops' : 'cut-loops'}
-      >
-        Download {phrase}
-      </button>
-    );
-  } else {
-    primary = (
-      <button type="button" className="lp-primary lp-busy" disabled data-testid="no-parts">
-        <span className="lp-busy-text">Choose at least one part</span>
-      </button>
-    );
-  }
+  // Round 3 (R2 Opus M1): ONE stable <button> through making, preparing, downloaded and "choose a
+  // part", so a keyboard user who pressed it keeps focus at the moment of success. It is never
+  // `disabled` (a disabled button drops focus); an unpressable state is aria-disabled and onPress
+  // ignores it. Only the closed state swaps it for a link (there is nothing to press).
+  const zippingNow = state.kind === 'get' && zipping;
+  const inert = state.kind === 'making' || zippingNow || state.kind === 'none';
+  const pct = state.kind === 'making' ? Math.round((state.done / Math.max(1, state.total)) * 100) : 0;
+  const primary: React.ReactNode = blocked ? (
+    <a href="/" className="jp-primary lp-primary" data-testid="remake-song">
+      Add this song again
+    </a>
+  ) : (
+    <button
+      type="button"
+      onClick={downloaded ? () => void doZip(chosenCut, phrase, chosenKey) : onPress}
+      aria-disabled={inert ? 'true' : undefined}
+      aria-busy={state.kind === 'making' || zippingNow ? 'true' : undefined}
+      aria-describedby={state.kind === 'none' ? undefined : quietId}
+      className={
+        state.kind === 'get' && !zippingNow && !downloaded
+          ? 'jp-primary lp-primary'
+          : downloaded
+            ? 'lp-primary lp-again-primary'
+            : 'lp-primary lp-busy'
+      }
+      data-testid={
+        state.kind === 'none'
+          ? 'no-parts'
+          : downloaded
+            ? 'download-again'
+            : state.kind === 'making'
+              ? 'cut-loops'
+              : state.kind === 'get' && (state.ready || zippingNow)
+                ? 'zip-loops'
+                : 'cut-loops'
+      }
+    >
+      {state.kind === 'making' && <span className="lp-busy-fill" style={{ width: `${pct}%` }} aria-hidden="true" />}
+      <span className="lp-busy-text">
+        {state.kind === 'making'
+          ? `Making loops… ${state.done} of ${state.total}`
+          : zippingNow
+            ? `Preparing ${phrase}…`
+            : downloaded
+              ? 'Download again'
+              : state.kind === 'get'
+                ? `Download ${phrase}`
+                : 'Choose at least one part'}
+      </span>
+    </button>
+  );
 
   const shownStems = chosenStems;
   const dockStyle = { marginBottom: comp || undefined } as React.CSSProperties;
@@ -528,7 +530,6 @@ export function LoopResults({
               }}
             >
               {partsSummary(chosenStems, made)}
-              <span aria-hidden="true"> ▾</span>
             </button>
           </div>
         )}
@@ -576,16 +577,19 @@ export function LoopResults({
               <a href="/" className="lp-link lp-inline-link">
                 Add it again
               </a>{' '}
-              to get all six parts.
+              to get all six parts (counts as a new song).
             </p>
           )}
         </div>
         <div className="lp-action">
           {primary}
           {downloaded && (
-            <button type="button" className="lp-again" data-testid="download-again" onClick={() => void doZip(chosenCut, phrase, chosenKey)}>
-              Download again
-            </button>
+            <p className="lp-done" data-testid="lp-downloaded">
+              <svg className="lp-state-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+                <path d="M3.5 8.5 6.5 11.5 12.5 4.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+              {downloadingLine(phrase)}
+            </p>
           )}
         </div>
       </div>
@@ -600,7 +604,11 @@ export function LoopResults({
             'This takes about a minute. You can leave and come back: your loops will be here.'
           ) : (
             <>
-              24-bit WAV, one bar each.<span className="lp-drag-hint"> Drag any loop into your DAW.</span>
+              24-bit WAV, one bar each.
+              {/* round 3 (R2 minor 5 / m5): an unmade song warns of the wait before the press */}
+              {state.kind === 'get' && !state.ready && ' Takes about a minute the first time.'}
+              {/* round 3 (R2 minor 3 / m3): only while a loop row is on screen (touch: CSS hides it) */}
+              {chosenCut.length > 0 && <span className="lp-drag-hint"> Drag any loop into your DAW.</span>}
             </>
           )}
         </p>

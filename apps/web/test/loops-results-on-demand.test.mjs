@@ -742,9 +742,13 @@ test('29C: no part chosen: the primary says so and does nothing', async () => {
     const chip = dom.findAll('[data-testid="lp-chip"]').find((c) => c.getAttribute('data-stem') === 'drums');
     await dom.act(() => chip.click());
     const none = dom.find('[data-testid="no-parts"]');
-    assert.equal(none.disabled, true);
+    // round 3: aria-disabled, never `disabled` (a disabled button would drop focus: one stable button)
+    assert.equal(none.getAttribute('aria-disabled'), 'true');
+    assert.equal(none.disabled, false);
     assert.match(none.textContent, /Choose at least one part/);
+    await dom.act(() => none.click());
     assert.deepEqual(calls.requestCut, []);
+    assert.equal(calls.zip, 0);
   });
 });
 
@@ -758,7 +762,7 @@ test('round 2: an older song shows only the parts it was made with, no disabled 
     assert.deepEqual(chips.map((c) => c.getAttribute('data-stem')), ['drums', 'bass']);
     assert.equal(chips.filter((c) => c.disabled).length, 0, 'no dead chips');
     const note = dom.find('[data-testid="lp-not-made"]');
-    assert.equal(note.textContent.replace(/\s+/g, ' ').trim(), 'This song has drums and bass only. Add it again to get all six parts.');
+    assert.equal(note.textContent.replace(/\s+/g, ' ').trim(), 'This song has drums and bass only. Add it again to get all six parts (counts as a new song).');
     assert.equal(note.querySelector('a').getAttribute('href'), '/');
     assert.equal(note.querySelector('a').textContent, 'Add it again');
     assert.match(dom.find('[data-testid="zip-loops"]').textContent, /^Download all 2 loops$/);
@@ -792,7 +796,12 @@ test('round 2: the primary names what you get: one part by name, "all" for every
   assert.equal(partsSummary(['drums', 'bass', 'keys'], six), 'Parts: 3 of 6');
 });
 
-test('round 2: ONE press makes the loops, then the ZIP of the chosen parts downloads by itself, is announced, and can be downloaded again', async () => {
+test('round 3: the stuck dock summary has no caret (it scrolls, it opens no menu)', () => {
+  const src = readFileSync(join(WEB, 'src/components/LoopResults.tsx'), 'utf8');
+  assert.doesNotMatch(src, /▾/);
+});
+
+test('round 3: ONE press makes the loops, then the ZIP downloads by itself; the SAME button turns neutral "Download again" and keeps focus; "downloading", not "downloaded"', async () => {
   const { LoopResults } = await loadLoopResults();
   const zipped = [];
   const asked = [];
@@ -811,21 +820,29 @@ test('round 2: ONE press makes the loops, then the ZIP of the chosen parts downl
     assert.equal(btn.textContent, 'Download 2 drum loops');
     assert.ok(btn.classList.contains('jp-primary'), 'lime while it can be pressed');
     assert.equal(dom.findAll('button').filter((b) => /^Make/.test(b.textContent)).length, 0, 'no separate Make button');
+    btn.focus();
     await dom.act(() => btn.click());
     assert.deepEqual(asked, [ID], 'the press makes the loops (the existing POST)');
+    assert.equal(dom.find('[data-testid="cut-loops"]'), btn, 'making: the same button element');
     assert.match(dom.find('[data-testid="cut-loops"]').textContent, /^Making loops… 0 of 3$/, 'whole-song progress');
     assert.equal(zipped.length, 0, 'nothing downloads before making finishes');
     await dom.advance(2600);
     await dom.act(async () => {});
     assert.deepEqual(zipped, [['a', 'c']], 'the chosen parts (drums) download by themselves');
-    assert.equal(dom.find('[data-testid="lp-downloaded"]').textContent.trim(), '2 drum loops downloaded');
-    assert.equal(dom.find('[data-testid="lp-results-announce"]').textContent, '2 drum loops downloaded.');
+    assert.equal(dom.find('[data-testid="lp-downloaded"]').textContent.trim(), '2 drum loops downloading');
+    assert.equal(dom.find('[data-testid="lp-results-announce"]').textContent, '2 drum loops downloading.');
     assert.equal(dom.find('[data-testid="lp-results-announce"]').getAttribute('aria-live'), 'polite');
     const again = dom.find('[data-testid="download-again"]');
+    assert.equal(again, btn, 'one stable button through every state (R2 Opus M1)');
+    assert.equal(again.ownerDocument.activeElement, again, 'keyboard focus stays on it at the moment of success');
     assert.equal(again.textContent, 'Download again');
+    assert.ok(!again.classList.contains('jp-primary'), 'neutral, not lime');
+    assert.ok(again.classList.contains('lp-again-primary'));
     await dom.act(() => again.click());
     await dom.act(async () => {});
     assert.equal(zipped.length, 2);
+    assert.equal(dom.find('[data-testid="download-again"]'), btn, 'still the same button after downloading again');
+    assert.equal(btn.ownerDocument.activeElement, btn);
     // a new choice is a new download: the lime primary returns
     const bass2 = dom.findAll('[data-testid="lp-chip"]').find((c) => c.getAttribute('data-stem') === 'bass');
     await dom.act(() => bass2.click());
@@ -971,13 +988,22 @@ test('round 2: chip counts show only when they differ between parts', async () =
   });
 });
 
-test('round 2: the drag sentence is its own span (hidden on touch by CSS), and the old filler line is gone', async () => {
+test('round 3: the drag sentence shows only while a loop row is on screen (hidden on touch by CSS); an unmade song warns of the wait', async () => {
   const { LoopResults } = await loadLoopResults();
   const { deps } = counters();
   await withDom(async (dom) => {
     await dom.mount(React.createElement(LoopResults, { job: job([loop('a', 'drums', false)]), deps }));
-    assert.equal(dom.find('.lp-drag-hint').textContent.trim(), 'Drag any loop into your DAW.');
+    assert.equal(dom.find('.lp-drag-hint'), null, 'unmade song: no loop rows, no drag sentence');
+    assert.equal(dom.find('[data-testid="cut-explainer"]').textContent, '24-bit WAV, one bar each. Takes about a minute the first time.');
     assert.doesNotMatch(dom.find('[data-testid="loop-results"]').textContent, /will appear here/);
+    await dom.unmountAll();
+    await dom.mount(React.createElement(LoopResults, { job: job([loop('b', 'drums', true), loop('c', 'bass', true)]), deps }));
+    assert.equal(dom.find('.lp-drag-hint').textContent.trim(), 'Drag any loop into your DAW.');
+    assert.doesNotMatch(dom.find('[data-testid="cut-explainer"]').textContent, /about a minute/, 'a ready song has no wait');
+    await dom.act(() => dom.find('[data-testid="lp-allnone"]').click());
+    assert.equal(dom.findAll('[data-testid="loop-card"]').length, 0);
+    assert.equal(dom.find('.lp-drag-hint'), null, 'parts cleared: no loop on screen, no drag sentence');
+    await dom.unmountAll();
   });
   const css = readFileSync(join(WEB, 'src/styles/loops-page.css'), 'utf8');
   assert.match(css, /@media \(hover: none\), \(pointer: coarse\) \{\s*\.lp-drag-hint \{ display: none; \}/);

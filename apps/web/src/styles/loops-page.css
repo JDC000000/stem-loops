@@ -126,9 +126,22 @@
     overflow-y: auto;
     overscroll-behavior: contain;
     /* room for the focus ring of the rows, which the scroll box would clip */
-    padding: 4px 4px 24px;
+    padding: 4px 4px 0;
     margin: -4px;
     scrollbar-width: thin;
+  }
+  /* round 3 (R2 minor 11 / R1 minor 12): a long list never ends mid-row with no hint. A fade sticks
+     to the bottom of the column while there is more below; at the end it sits in its own empty
+     room under the footer, so nothing is covered. */
+  .lp-master::after {
+    content: '';
+    position: sticky;
+    bottom: 0;
+    flex: 0 0 auto;
+    height: 40px;
+    margin-top: -20px;
+    background: linear-gradient(to bottom, transparent, var(--bg-page) 85%);
+    pointer-events: none;
   }
   .lp-job {
     padding-left: 40px;
@@ -161,6 +174,11 @@
   text-decoration: none;
   border-radius: var(--radius-md);
   cursor: pointer;
+}
+/* round 3 (R2 minor 1 / m8): no artist, no second line: title and state share one line */
+.lp-song[data-lines='1'] {
+  grid-template-areas: 'title state chev';
+  min-height: 56px;
 }
 .lp-song:hover { background: var(--bg-hover); }
 .lp-song[aria-current='true'] {
@@ -542,31 +560,28 @@
   transition: width 400ms ease;
 }
 .lp-busy-text { position: relative; }
-/* the finish moment: a quiet confirmation in place of the button, and "Download again" */
+/* the finish moment (round 3, R2 Opus M1): the SAME button turns neutral, "Download again", and keeps
+   focus; a quiet "48 loops downloading" sits beside it. Lime is for the one press, not the retry. */
+.lp-again-primary {
+  border: 1px solid var(--border-control);
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 16px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.lp-again-primary:hover { background: var(--bg-hover); border-color: var(--text-secondary); }
 .lp-done {
   display: inline-flex;
   align-items: center;
   gap: 8px;
   min-height: 48px;
   margin: 0;
-  color: var(--text-primary);
-  font-size: 16px;
-  font-weight: 600;
-}
-.lp-again {
-  align-self: flex-start;
-  min-height: 44px;
-  padding: 0;
-  border: 0;
-  background: transparent;
   color: var(--text-secondary);
-  font: inherit;
-  font-size: 14px;
-  text-decoration: underline;
-  text-underline-offset: 4px;
-  cursor: pointer;
+  font-size: 15px;
+  font-weight: 500;
 }
-.lp-again:hover { color: var(--text-primary); }
 .lp-action:has(.lp-done) { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 0 20px; }
 /* "Drag any loop into your DAW" means nothing on a touch screen (reviews m5/minor 2) */
 @media (hover: none), (pointer: coarse) {
@@ -624,6 +639,18 @@
   color: var(--text-primary);
   font-size: 16px;
   font-weight: 600;
+}
+/* round 3 (R2 Opus m2): rows scrolling under the stuck heading fade out instead of showing a sliver
+   of clipped controls. 18px: at rest it covers only the gap and the first row's top padding. */
+.lp-group-h::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 100%;
+  height: 18px;
+  background: linear-gradient(to bottom, var(--bg-page) 45%, transparent);
+  pointer-events: none;
 }
 .lp-group-mark {
   width: 10px;

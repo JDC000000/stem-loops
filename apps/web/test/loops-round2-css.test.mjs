@@ -37,9 +37,12 @@ test('focus is visible on every new control', () => {
 
 test('the new text buttons are 44px targets', () => {
   const css = read('src/styles/loops-page.css');
-  for (const sel of ['.lp-allnone', '.lp-dock-summary', '.lp-again', '.lp-chip']) {
+  for (const sel of ['.lp-allnone', '.lp-dock-summary', '.lp-chip']) {
     assert.match(rule(css, sel) ?? '', /min-height: 44px/, `${sel} is under 44px`);
   }
+  // round 3: "Download again" is the primary itself (.lp-primary, 48px), no separate text button
+  assert.match(rule(css, '.lp-primary') ?? '', /min-height: 48px/);
+  assert.doesNotMatch(css, /\.lp-again \{/);
 });
 
 test('every loop is a compact ~72px row at every width, two columns from 640px; no 48px waveform', () => {

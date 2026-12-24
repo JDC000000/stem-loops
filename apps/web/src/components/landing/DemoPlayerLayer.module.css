@@ -1,0 +1,32 @@
+/* The layer a demo opens in: portalled to <body>, above the page. The player inside is its own fixed
+   100svh screen; this covers the page while the job is first fetched. Here, not in landing.css,
+   because the waiting page (/jobs/<id>) opens it too and does not load the landing styles. */
+.layer {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-modal, 200);
+  overflow-y: auto;
+  background: var(--bg-page);
+  padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+  box-sizing: border-box;
+}
+
+/* With a bar, the player starts under it (Player.module.css reads --player-top): it covers nothing
+   and nothing moves when its words change. The bar takes the notch's space, not the player. */
+.withBar {
+  --demo-bar-h: 52px;
+  --player-top: calc(var(--demo-bar-h) + env(safe-area-inset-top, 0px));
+  --player-safe-top: 0px;
+  padding-top: var(--player-top);
+}
+.bar {
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: calc(var(--z-modal, 200) + 1);
+  height: var(--player-top);
+  box-sizing: border-box;
+  padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) 0 env(safe-area-inset-left, 0px);
+}
+@media (max-height: 499px) {
+  .withBar { --demo-bar-h: 44px; }
+}

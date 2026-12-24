@@ -1,6 +1,7 @@
 'use client';
 
-// The full-screen layer the home page's demo opens (HomeDemo.tsx). Loaded only on the
+// The full-screen layer a demo song opens in: from the home page (HomeDemo.tsx) and from the page of a
+// song that is still being made (components/play/WaitDemo.tsx, with a bar above the player). Loaded only on the
 // Play tap (next/dynamic), so the home page carries none of the player's code until then.
 //
 // It is portalled to <body> so the player's own <main> is not nested inside the page's,
@@ -9,13 +10,16 @@
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import JobView from '@/app/jobs/[id]/JobView';
+import type { DemoLayerProps } from './demo-loader';
+import styles from './DemoPlayerLayer.module.css';
 
-export default function DemoPlayerLayer({ jobId, onClose }: { jobId: string; onClose: () => void }) {
+export default function DemoPlayerLayer({ jobId, onClose, signedIn = false, backLabel, bar }: DemoLayerProps) {
+  const hasBar = bar !== undefined;
   const [host, setHost] = useState<HTMLElement | null>(null);
 
   useEffect(() => {
     const el = document.createElement('div');
-    el.className = 'demo-layer';
+    el.className = hasBar ? `${styles.layer} ${styles.withBar}` : styles.layer;
     el.setAttribute('data-testid', 'home-demo-layer');
     document.body.appendChild(el);
     const others = Array.from(document.body.children).filter((c) => c !== el) as HTMLElement[];
@@ -37,8 +41,14 @@ export default function DemoPlayerLayer({ jobId, onClose }: { jobId: string; onC
       document.body.style.overflow = overflow;
       el.remove();
     };
-  }, []);
+  }, [hasBar]);
 
   if (!host) return null;
-  return createPortal(<JobView id={jobId} signedIn={false} onBack={onClose} demo />, host);
+  return createPortal(
+    <>
+      {hasBar ? <div className={styles.bar}>{bar}</div> : null}
+      <JobView id={jobId} signedIn={signedIn} onBack={onClose} backLabel={backLabel} demo />
+    </>,
+    host,
+  );
 }

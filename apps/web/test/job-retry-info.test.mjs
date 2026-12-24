@@ -352,6 +352,10 @@ const stubs = {
   '@/lib/job-label': put('job-label.mjs', toJs(read('src/lib/job-label.ts'))),
   '@/lib/demo-catalog': put('demo-catalog.mjs', toJs(read('src/lib/demo-catalog.ts'))),
   '@/lib/job-retry-info': stubLoader,
+  // 30B package E: the real song-name and progress helpers (pure), and a WaitDemo that renders nothing.
+  '@/lib/song-title': put('song-title.mjs', toJs(read('src/lib/song-title.ts'))),
+  '@/lib/job-progress': put('job-progress-lib.mjs', toJs(read('src/lib/job-progress.ts'))),
+  '@/components/play/WaitDemo': el('WaitDemo'),
   react: reactShim,
 };
 let jsx = toJs(read('src/app/jobs/[id]/JobView.tsx'));

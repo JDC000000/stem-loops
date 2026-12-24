@@ -12,6 +12,7 @@ import { landingPage } from './helpers/render-landing-page.mjs';
 
 const WEB = join(dirname(fileURLToPath(import.meta.url)), '..');
 const SRC = readFileSync(join(WEB, 'src/components/landing/HomeDemo.tsx'), 'utf8');
+const LOADER = readFileSync(join(WEB, 'src/components/landing/demo-loader.ts'), 'utf8');
 const page = await landingPage();
 const html = page.html;
 
@@ -43,13 +44,18 @@ test('P4.2: no player, no fetch and no audio in the server render; the player is
   const code = SRC.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
   assert.doesNotMatch(code, /^import[^;]*DemoPlayerLayer/m, 'the player layer is statically imported');
   assert.doesNotMatch(code, /^import[^;]*(components\/play|jobs\/\[id\])/m, 'the player is statically imported');
-  // The player's code and the demo ids are asked for in ONE place, and nothing asks for audio.
-  const warm = /function warmUp\([\s\S]*?\n\}/.exec(code)?.[0] ?? '';
+  // The player's code and the demo ids are asked for in ONE place, and nothing asks for audio. Since
+  // 30B's package E that place is demo-loader.ts (shared with the waiting page); this card only calls it.
+  const loader = LOADER.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+  assert.match(code, /from '\.\/demo-loader'/);
+  assert.equal((code.match(/fetch\(|import\(/g) ?? []).length, 0, 'the card asks for something itself again');
+  const warm = /function warmUp\([\s\S]*?\n\}/.exec(loader)?.[0] ?? '';
   assert.match(warm, /import\('\.\/DemoPlayerLayer'\)/);
   assert.match(warm, /fetch\('\/api\/demos'[,)]/);
-  assert.equal((code.match(/fetch\(/g) ?? []).length, 1, 'a second fetch crept in');
-  assert.equal((code.match(/import\(/g) ?? []).length, 1);
-  assert.doesNotMatch(code, /\/stems|loadStems|requestManifestEarly/, 'the home page asks for audio before the tap');
+  assert.equal((loader.match(/fetch\(/g) ?? []).length, 1, 'a second fetch crept in');
+  assert.equal((loader.match(/import\(/g) ?? []).length, 1);
+  assert.doesNotMatch(loader, /^import(?!\s+type)[^;]*from/m, 'the loader statically imports something');
+  for (const c of [code, loader]) assert.doesNotMatch(c, /\/stems|loadStems|requestManifestEarly/, 'the home page asks for audio before the tap');
 });
 
 test('one lime action per view (brand v2.3 A3): the demo Play is not btn-primary', () => {
@@ -66,7 +72,7 @@ test('pickDemoJob: the chosen song when the API has it; else the first playable 
   const { pickDemoJob } = await import(
     'data:text/javascript;base64,' +
       Buffer.from(
-        `export ${/export function pickDemoJob[\s\S]*?\n\}/.exec(toJs(SRC))[0].replace(/^export /, '')}`,
+        `export ${/export function pickDemoJob[\s\S]*?\n\}/.exec(toJs(LOADER))[0].replace(/^export /, '')}`,
       ).toString('base64')
   );
   const demos = [
@@ -83,9 +89,18 @@ test('the layer is portalled out of the page main and makes the rest of the page
   const layer = readFileSync(join(WEB, 'src/components/landing/DemoPlayerLayer.tsx'), 'utf8');
   assert.match(layer, /createPortal\(/);
   assert.match(layer, /setAttribute\('inert', ''\)/);
-  assert.match(layer, /signedIn=\{false\}/, 'the layer must say "Back to home"');
+  // Signed out unless the opener says otherwise: the home card does not (main's behaviour), so its
+  // back arrow says "Back to home"; only the waiting page (WaitDemo.tsx) opens it signed in.
+  assert.match(layer, /\{ jobId, onClose, signedIn = false, backLabel, bar \}: DemoLayerProps/, 'the layer must say "Back to home"');
+  assert.match(layer, /<JobView id=\{jobId\} signedIn=\{signedIn\}/);
+  assert.match(SRC, /<Layer jobId=\{state\.jobId\} onClose=\{close\} \/>/, 'the home card opens the demo signed in');
   // Both pages that open a demo tell JobView so: it asks for the stem list at once.
   assert.match(layer, /<JobView [^>]*\sdemo\s*\/>/);
   assert.match(readFileSync(join(WEB, 'src/app/demo/[slug]/page.tsx'), 'utf8'), /<JobView [^>]*\sdemo\s*\/>/);
   assert.match(layer, /onBack=\{onClose\}/, 'the back arrow must close the layer in place');
+});
+
+test('the demo layer renders the bar it is handed', () => {
+  const layer = readFileSync(join(WEB, 'src/components/landing/DemoPlayerLayer.tsx'), 'utf8');
+  assert.match(layer, /\{hasBar \? <div className=\{styles\.bar\}>\{bar\}<\/div> : null\}/);
 });

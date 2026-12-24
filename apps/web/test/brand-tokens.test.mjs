@@ -232,9 +232,10 @@ test('A3: every stem list, key and strip uses the mixer order (Story 2.1)', () =
   const playable = [...types.match(/export const PLAYABLE_STEMS = \[([\s\S]*?)\]/)[1].matchAll(/'(\w+)'/g)].map((m) => m[1]);
   assert.deepEqual(playable, ['drums', 'bass', 'guitar', 'keys', 'vocals', 'other']);
   const lists = {
-    'src/components/JobProgress.tsx': /const STEM_ORDER = \[([^\]]*)\]/,
     'src/components/LoopResults.tsx': /const STEM_ORDER = \[([^\]]*)\]/,
   };
+  // 30C R1: the waiting page's bar is one colour, so JobProgress lists no stems at all (and so none out of order).
+  assert.doesNotMatch(read('src/components/JobProgress.tsx'), /STEM_ORDER|--stem-/);
   for (const [file, re] of Object.entries(lists)) {
     const order = [...read(file).match(re)[1].matchAll(/'(\w+)'/g)].map((m) => m[1]);
     assert.deepEqual(order, playable, `${file} lists stems out of order`);
@@ -456,6 +457,11 @@ test('A5: lime is ONE primary fill per player view: the Play button', () => {
   assert.deepEqual(fills, [
     'src/components/play/Transport.module.css .play',
     'src/components/play/Transport.module.css .play:hover:not(:disabled)',
+    // 29B (design jury round 1 on 30B's waiting page): the one exception, the bar over a DEMO song once
+    // the person's own song is ready. "Play it" is then the thing to do, so it is the lime one. It is
+    // drawn only in that state (WaitDemo.tsx WaitBar, ready), never over the person's own song.
+    'src/components/play/WaitDemo.module.css .primary span',
+    'src/components/play/WaitDemo.module.css .primary:hover span',
   ]);
 });
 

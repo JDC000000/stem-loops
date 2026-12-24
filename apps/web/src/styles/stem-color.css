@@ -78,15 +78,9 @@ a.jp-primary { display: inline-flex; align-items: center; min-height: var(--h-fi
 .jp-filter[aria-pressed="true"] { background: #333333; border-color: var(--text-secondary); color: var(--text-primary); box-shadow: inset 0 0 0 1px var(--text-secondary); }
 .jp-filter[data-stem][aria-pressed="true"] { background: color-mix(in srgb, var(--stem) 28%, var(--bg-card)); border-color: var(--stem); box-shadow: inset 0 0 0 1px var(--stem); }
 
-/* processing: the track is the key of the stems you asked for from the first poll (one equal
-   segment per requested stem, 22% hue over #2a2a2a; --sl-req-track / --sl-req-strip are set
-   inline by JobProgress). The fill is neutral until the song is split; from "separating" on it
-   is the same key in full hue, sized to the TRACK (100cqw), so each segment stays registered
-   over its own stem and lights up as the fill passes it: nothing reads as per-stem progress.
-   The stage name is always written next to it, so status is never colour-only. */
-.jp-progress { background: var(--sl-req-track, var(--border-default)); container-type: inline-size; }
+/* processing: one neutral bar; the figure is always written next to it. */
+.jp-progress { background: var(--border-default); }
 .jp-progress-fill { background: var(--text-secondary); transition: width var(--sl-dur-2) var(--sl-ease); }
-.jp-progress-fill.is-stems { background: var(--sl-req-strip, var(--sl-stem-strip)); background-size: 100% 100%; background-size: 100cqw 100%; background-repeat: no-repeat; }
 
 /* failed: the heading carries the failed hue, the explanation stays readable body text, and a
    2px rule on the left gives the state a shape as well as a colour */
@@ -103,7 +97,7 @@ a.jp-primary { display: inline-flex; align-items: center; min-height: var(--h-fi
   .jp-filter[aria-pressed="true"] { outline: 3px solid Highlight; outline-offset: -3px; }
   .play-btn, .jp-primary { outline: 1px solid ButtonText; outline-offset: -1px; }
   .play-btn[aria-pressed="true"] { outline: 3px solid Highlight; outline-offset: -3px; }
-  .jp-progress-fill, .jp-progress-fill.is-stems { forced-color-adjust: none; background: CanvasText; }
+  .jp-progress-fill { forced-color-adjust: none; background: CanvasText; }
   .jp-progress { outline: 1px solid CanvasText; }
   .jp-failed { border: 1px solid CanvasText; }
   /* the edges above are outlines, so they would replace the focus ring on these controls:

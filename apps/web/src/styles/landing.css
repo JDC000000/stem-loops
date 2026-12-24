@@ -99,7 +99,7 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
    look and 44px height come from .more-link (white, underlined, never lime); the focus ring is the
    global :focus-visible one. Pulled up by half the hero gap so it reads with the form it follows. */
 .demo-jump { margin-top: calc(-1 * var(--space-3)); }
-.demo-layer { position: fixed; inset: 0; z-index: var(--z-modal, 200); overflow-y: auto; background: var(--bg-page); padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px); box-sizing: border-box; }
+/* The demo's full-screen layer is styled in components/landing/DemoPlayerLayer.module.css (the waiting page opens it too). */
 
 /* form */
 .tool { display: flex; flex-direction: column; gap: var(--space-4); }

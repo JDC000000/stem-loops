@@ -733,18 +733,21 @@ test('a set without one readable chart promises no chords, on either page, in an
 
 test('a shared set of only demo songs says no cost, on either page (#1039)', async () => {
   const bare = { ...THREE, demo: true, songs: THREE.songs.map((s) => ({ ...s, available: false })) };
-  for (const viewer of [null, { user_id: 'someone' }]) {
-    for (const [Page, params] of [[SetPage, { token: TOKEN }], [SongPage, { token: TOKEN, item: ITEM(1) }]]) {
-      globalThis.__sharedViewer = viewer;
-      reset(bare);
-      const html = await render(Page, params);
-      assert.match(html, /data-testid="join-cta"/);
-      assert.doesNotMatch(html, /monthly songs/);
-      if (viewer) assert.match(html, /data-testid="join-lead"[^>]*>Get this set in your account\.</);
-      else assert.doesNotMatch(html, /join-lead/);
+  try {
+    for (const viewer of [null, { user_id: 'someone' }]) {
+      for (const [Page, params] of [[SetPage, { token: TOKEN }], [SongPage, { token: TOKEN, item: ITEM(1) }]]) {
+        globalThis.__sharedViewer = viewer;
+        reset(bare);
+        const html = await render(Page, params);
+        assert.match(html, /data-testid="join-cta"/);
+        assert.doesNotMatch(html, /monthly songs/);
+        if (viewer) assert.match(html, /data-testid="join-lead"[^>]*>Get this set in your account\.</);
+        else assert.doesNotMatch(html, /join-lead/);
+      }
     }
+  } finally {
+    globalThis.__sharedViewer = null;
   }
-  globalThis.__sharedViewer = null;
 });
 
 test('/s/<token>/<item>: previous and next song by name; unavailable song; ends of the set', async () => {

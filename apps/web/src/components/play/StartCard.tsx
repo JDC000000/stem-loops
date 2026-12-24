@@ -215,7 +215,7 @@ export function StartCard({ pending, stems, canCount, progress, missing, missed,
       if (blocked(p)) return;
       onStart(p);
     });
-  // Missed: focus comes back to the first part, and "Play the whole song" is what they had tapped. Both say it.
+  // Missed: focus comes back to the first part, and "Play the whole song" is the main choice. Both say it.
   const partButton = (p: Part, text: string, first: boolean) => (
     <button
       key={p}

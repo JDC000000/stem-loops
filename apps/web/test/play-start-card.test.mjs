@@ -1114,6 +1114,17 @@ test('a hidden tab when the song becomes ready: no start, Play waits for a tap',
     assert.ok(t.q('start-part-guitar').hasAttribute('data-start-focus'));
     assert.deepEqual(['start-whole', 'start-part-guitar', 'start-part-bass'].map(said), [[Card.START_MISSED], [Card.START_MISSED], []]);
   });
+  // Large text puts the sentence after the parts: the buttons still name it.
+  await withDom(async (dom) => {
+    const none = () => {};
+    await dom.mount(React.createElement(Card.StartCard, {
+      pending: null, stems: null, canCount: true, progress: null, missing: null, missed: true, largeText: true,
+      areaRef: { current: null }, onStart: none, onCancel: none, onClose: none,
+    }));
+    for (const id of ['start-whole', 'start-part-guitar'])
+      assert.equal(document.getElementById(dom.find(`[data-testid="${id}"]`).getAttribute('aria-describedby'))?.textContent, Card.START_MISSED, id);
+    await dom.unmountAll();
+  });
   // The first part is missing too: its reason is still said, after the line.
   await scene({ missing: ['guitar'] }, async (t) => {
     await t.progress();

@@ -474,5 +474,22 @@ test('a shared set is "demo" only when every song has a demo song’s link AND n
   assert.equal(await ask({ ...real(one), title: 'So What' }), undefined, 'the link under another name counts');
   assert.equal(await ask({ ...real(one), url: demoSetSongUrl(two) }), undefined, 'the name of one, the link of another');
   assert.equal(await ask({ ...real(one), url: null }), undefined, 'an upload with the name');
+  assert.equal(await ask(real(one), { ...real(two), url: null }), undefined, 'one demo song and an upload with a demo name');
   assert.equal(await ask(), undefined, 'no songs');
+  // The links cannot be read: the set still opens, without the word "demo".
+  const query = pool.query;
+  let refused = 0;
+  pool.query = function (text, ...rest) {
+    if (/youtube_url AS url FROM public\.set_list_songs/.test(text)) {
+      refused += 1;
+      return Promise.reject(new Error('no answer'));
+    }
+    return query.call(this, text, ...rest);
+  };
+  try {
+    assert.equal(await ask(real(one), real(two)), undefined);
+    assert.equal(refused, 1);
+  } finally {
+    pool.query = query;
+  }
 });

@@ -11,6 +11,7 @@ import { hasPortalSubscription, showManageSubscription } from '@/lib/billing/por
 import LifecycleEmailsToggle from '@/components/LifecycleEmailsToggle';
 import { LIFECYCLE_EMAILS_SECTION_ID, readLifecycleEmailsSetting } from '@/lib/emails/lifecycle-optout';
 import { LIFECYCLE_EMAILS_LIVE } from '@/lib/emails/lifecycle';
+import styles from './account.module.css';
 
 export const metadata: Metadata = { title: 'Account', robots: { index: false, follow: false } };
 export const dynamic = 'force-dynamic';
@@ -30,12 +31,14 @@ export default async function AccountPage() {
     serverGet<Entitlements>('/api/entitlements'),
     serverGet<CreditsBalance>('/api/billing/credits/balance'),
     hasPortalSubscription(user.user_id),
-    readLifecycleEmailsSetting(user.user_id),
+    LIFECYCLE_EMAILS_LIVE ? readLifecycleEmailsSetting(user.user_id) : null,
   ]);
   const showPortal = showManageSubscription({
     hasPortalSubscription: billingCustomer,
     planCode: ent.ok ? ent.data.plan_code : null,
   });
+
+  const showCredits = !bal.ok || bal.data.credits_remaining > 0 || !!bal.data.purchases?.length;
 
   const usage = ent.ok ? usageParts(ent.data.jobs_used, ent.data.jobs_quota, ent.data.period_end, ent.data.plan_code) : null;
 
@@ -75,12 +78,15 @@ export default async function AccountPage() {
 
       {/* A4 (2026-11-21): the phone top bar is Play · Songs · Account, so the second product and
           Pricing (above) are reached from here on a phone. */}
-      <section style={section} aria-label="Download loops">
+      <section style={section} className={styles.phoneOnly} aria-label="Download loops">
         <h2 style={h2}>Download loops</h2>
-        <p style={muted}>Bar-length loops from the stems of your songs, as WAV files.</p>
+        <p style={muted}>Loops cut from your songs, as WAV files.</p>
         <p style={{ ...muted, marginTop: 8 }}><a href="/loops">Open Download loops</a></p>
       </section>
 
+      {/* Only for someone who holds or bought credits: packs are not on sale (lib/pricing-copy.ts
+          creditPacksShown). A failed read still says so, for the few who do. */}
+      {showCredits && (
       <section style={section} aria-label="Credits">
         <h2 style={h2}>Credits</h2>
         {bal.ok ? (
@@ -102,13 +108,20 @@ export default async function AccountPage() {
           <p style={muted}>Credit balance is temporarily unavailable.</p>
         )}
       </section>
+      )}
 
       {/* 29B (migration 052): every lifecycle email links here (/account#emails) to turn them off.
-          components/LifecycleEmailsToggle.tsx, lib/emails/lifecycle-optout.ts. */}
-      <section id={LIFECYCLE_EMAILS_SECTION_ID} style={section} aria-label="Emails">
-        <h2 style={h2}>Emails</h2>
-        <LifecycleEmailsToggle initial={emailsSetting} live={LIFECYCLE_EMAILS_LIVE} />
-      </section>
+          components/LifecycleEmailsToggle.tsx, lib/emails/lifecycle-optout.ts. While none are sent
+          there is nothing to switch, so only the link target stays; the card is back by itself with
+          LIFECYCLE_EMAILS_LIVE. */}
+      {emailsSetting !== null ? (
+        <section id={LIFECYCLE_EMAILS_SECTION_ID} style={section} aria-label="Emails">
+          <h2 style={h2}>Emails</h2>
+          <LifecycleEmailsToggle initial={emailsSetting} live={LIFECYCLE_EMAILS_LIVE} />
+        </section>
+      ) : (
+        <span id={LIFECYCLE_EMAILS_SECTION_ID} />
+      )}
 
       {/* Beta QA S4/S5: Send feedback (mailto) and Sign out. components/AccountActions.tsx. */}
       <AccountActions />

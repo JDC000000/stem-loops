@@ -1056,3 +1056,35 @@
   .signUpTitle { font-size: 14px; text-wrap: balance; }
   .signUpClose { position: static; flex: 0 0 auto; }
 }
+
+/* ── loop trainer (29C) ─────────────────────────────────────────────────────
+   Inside the Speed group, under the three speeds: the Count-in item's look
+   (neutral, #222 + 2px white when on) and one muted line. Its own row in the
+   short-phone menu, where the group lays out in a row; the line is then read
+   to screen readers only, like the count-in note. */
+.trainerNote {
+  padding: 0 6px;
+  font-size: 12px;
+  line-height: 1.3;
+  /* One line (the menu grows a little to fit it), but never wider than the
+     screen: at large text sizes it wraps instead of being cut off. */
+  width: max-content;
+  max-width: calc(100vw - 64px);
+  text-wrap: balance;
+  color: var(--text-secondary);
+}
+.menuGroup > [data-testid='loop-trainer-item'] { padding-bottom: 0; }
+@media (max-height: 759px) {
+  .menuGroup > [data-testid='loop-trainer-item'] { flex: 1 0 100%; }
+  .trainerNote {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+    border: 0;
+  }
+}

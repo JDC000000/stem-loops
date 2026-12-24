@@ -310,6 +310,28 @@ for (const vp of [[1024, 500], [1024, 625], [1280, 800], [1366, 625]])
     }
   });
 
+// Review R1 of #1131 (B1): with the card up on a computer the covered big chord is still
+// "visible" to Playwright, by the journeys' own locator and wait (j1-first-run, j8-a11y), while a
+// click there lands on the card (the Tab order is the Tab test's, below).
+for (const vp of [[1280, 800], [1280, 900]])
+  test(`${vp.join('x')}: the Now name the journeys wait for is visible under the card, and only the card takes the click`, async () => {
+    const { ctx, page, errors, show } = await open(browser, built, vp);
+    try {
+      await show({ kind: 'ready' }, ready());
+      // `inert` is not checked here: React 18 (a stale local install) drops `inert: true`; React 19 renders it.
+      assert.equal(await page.locator('[data-testid="phone-hero"][data-covered][aria-hidden="true"]').count(), 1);
+      const nowName = page.locator('[data-testid="phone-chords"] [data-testid="playhead-now-name"]').first();
+      await nowName.waitFor({ state: 'visible', timeout: 5000 });
+      assert.ok((await nowName.innerText()).trim().length > 0, 'the Now name is empty');
+      assert.ok((await page.locator('[data-testid^="phone-slot-"]').count()) > 0, 'no bar slots');
+      const onCard = await nowName.evaluate((e) => { const r = e.getBoundingClientRect(); return !!document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)?.closest('[data-testid="start-card"]'); });
+      assert.ok(onCard, 'a click on the covered Now name does not land on the card');
+      assert.deepEqual(errors, []);
+    } finally {
+      await ctx.close();
+    }
+  });
+
 // Review R1 of #1131 (m1, m4, m5): a window resized with the card up places it as opening there
 // would (its old place is not kept), and below the computer query the card has no inline top left.
 test('1024x625 resized to 1280x800, then to 1000x800: the card goes where it opens there', async () => {

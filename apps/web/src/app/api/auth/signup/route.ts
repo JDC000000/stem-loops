@@ -1,6 +1,7 @@
 // POST /api/auth/signup — hCaptcha-gated email+password signup (V3-C1).
 //
 // Body: { email, password, hcaptcha_token, return_to? }
+// Same-origin browser requests only (lib/same-origin.ts) -> 403 { code: 'BAD_ORIGIN' } otherwise.
 // The bot challenge is verified server-side BEFORE Supabase signUp is called.
 // Missing/invalid token -> 400 { code: 'BOT_CHALLENGE_FAILED' }.
 //
@@ -14,6 +15,8 @@ import { createServerClient } from '@/lib/auth/supabase';
 import { validateSignupEmail, validatePassword } from '@/lib/auth/password-rules';
 import { AFTER_SIGN_IN, sanitizeReturnTo } from '@/lib/auth/return-to';
 import { verifyHcaptchaToken } from '@/lib/hcaptcha';
+import { BAD_ORIGIN, crossOriginRefusal } from '@/lib/same-origin';
+import { clientIp } from '@/lib/client-ip';
 import { SIGNUP_GENERIC, safeAuthCode, signupErrorReply } from '@/lib/auth/signup-errors';
 
 export const dynamic = 'force-dynamic';
@@ -21,12 +24,15 @@ export const runtime = 'nodejs';
 
 const NO_STORE = { 'Cache-Control': 'no-store' };
 
-function clientIp(req: NextRequest): string | undefined {
-  const xff = req.headers?.get?.('x-forwarded-for');
-  return xff ? xff.split(',')[0].trim() || undefined : undefined;
-}
-
 export async function POST(request: NextRequest) {
+  const originRefusal = crossOriginRefusal(request);
+  if (originRefusal) {
+    return NextResponse.json(
+      { ok: false, code: BAD_ORIGIN, error: originRefusal },
+      { status: 403, headers: NO_STORE },
+    );
+  }
+
   const body = await request.json().catch(() => null);
 
   const token = typeof body?.hcaptcha_token === 'string' ? body.hcaptcha_token : '';
@@ -36,7 +42,8 @@ export async function POST(request: NextRequest) {
       { status: 400, headers: NO_STORE },
     );
   }
-  const verdict = await verifyHcaptchaToken(token, clientIp(request));
+  const ip = clientIp(request);
+  const verdict = await verifyHcaptchaToken(token, ip === '0.0.0.0' ? undefined : ip);
   if (!verdict.success) {
     return NextResponse.json(
       { ok: false, code: 'BOT_CHALLENGE_FAILED', error: 'Bot check failed. Please try again.' },

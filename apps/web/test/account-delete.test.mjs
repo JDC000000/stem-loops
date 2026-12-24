@@ -13,6 +13,7 @@ import ts from 'typescript';
 import { createHmac } from 'node:crypto';
 import { SAME_ORIGIN_URL, SAME_ORIGIN_IMPORT_RE } from './helpers/same-origin.mjs';
 import { wirePureLibs } from './helpers/pure-libs.mjs';
+import { signedInAgo, wirePasswordChange } from './helpers/password-change.mjs';
 
 const WEB = join(dirname(fileURLToPath(import.meta.url)), '..');
 const SRC = join(WEB, 'src/app/api/users/me/route.ts');
@@ -25,9 +26,13 @@ const dataUrl = (js) => 'data:text/javascript;base64,' + Buffer.from(js).toStrin
 
 const USER = { user_id: '33333333-3333-3333-3333-333333333333', email: 'Jon@Example.com' };
 
-function authStub(user, { deleteFails = false } = {}) {
+function authStub(user, { deleteFails = false, amr = signedInAgo(1), claims = 'ok' } = {}) {
   return dataUrl(`
     export const getUser = async () => (${JSON.stringify(user)});
+    export const getVerifiedAuthClaims = async () => {
+      if (${claims === 'throws'}) throw new Error('auth down');
+      return ${claims === 'none'} ? null : { amr: ${JSON.stringify(amr)} };
+    };
     export const deleteAuthUser = async (id) => {
       globalThis.__ad.calls.push(['deleteAuthUser', id]);
       if (${deleteFails}) throw new Error('admin down');
@@ -126,11 +131,12 @@ const nextStub = () =>
 
 async function loadRoute({
   user = USER, subIds = [], cancelError = null, deleteFails = false, dbErrors = {},
-  customerId = null, result = null, expireError = null, expired = [], demo = false,
+  customerId = null, result = null, expireError = null, expired = [], demo = false, amr, claims,
 } = {}) {
-  let js = toJs(readFileSync(SRC, 'utf8'));
+  const auth = authStub(user, { deleteFails, amr, claims });
+  let js = wirePasswordChange(toJs(readFileSync(SRC, 'utf8')), auth);
   js = js
-    .replace(/from ['"]@\/lib\/auth\/supabase['"]/g, `from '${authStub(user, { deleteFails })}'`)
+    .replace(/from ['"]@\/lib\/auth\/supabase['"]/g, `from '${auth}'`)
     .replace(/from ['"]@\/lib\/billing['"]/g, `from '${billingStub({ cancelError, result, expireError, expired })}'`)
     .replace(/from ['"]@\/lib\/db['"]/g, `from '${dbStub(subIds, dbErrors, customerId, demo)}'`)
     .replace(/from ['"]@sentry\/nextjs['"]/g, `from '${sentryStub()}'`)
@@ -175,6 +181,47 @@ test('DELETE /api/users/me — 400 EMAIL_MISMATCH when confirm_email missing', a
   const res = await mod.DELETE(makeReq({}));
   assert.equal(res.status, 400);
   assert.equal(res.body.code, 'EMAIL_MISMATCH');
+});
+
+// Deletion needs a sign-in from the last 15 minutes, by any method.
+const ALL = { subIds: ['sub_1'], customerId: 'cus_1' };
+const refusedBeforeAnything = async (opts, label) => {
+  globalThis.__ad.calls = [];
+  const mod = await loadRoute({ ...ALL, ...opts });
+  const res = await mod.DELETE(makeReq({ confirm_email: USER.email }));
+  assert.equal(res.status, 403, label);
+  assert.deepEqual(res.body, {
+    error: 'You signed in a while ago. For your security, sign in again before you delete your account.',
+    code: 'RECENT_SIGN_IN_REQUIRED',
+  }, label);
+  assert.deepEqual(names(), [], `${label}: a database, Stripe or auth call was made`);
+};
+
+test('DELETE /api/users/me — an old sign-in is refused: no database query, no Stripe call, no deletion', async () => {
+  for (const method of ['password', 'oauth', 'otp', 'magiclink']) {
+    await refusedBeforeAnything({ amr: signedInAgo(16, method) }, method);
+  }
+});
+
+test('DELETE /api/users/me — a session that began from a reset link has the same 15 minutes', async () => {
+  await refusedBeforeAnything({ amr: signedInAgo(24 * 60, 'recovery') }, 'recovery');
+});
+
+test('DELETE /api/users/me — claims that are missing, garbled or cannot be verified are refused', async () => {
+  await refusedBeforeAnything({ claims: 'none' }, 'unverified');
+  await refusedBeforeAnything({ claims: 'throws' }, 'auth server down');
+  await refusedBeforeAnything({ amr: [] }, 'empty');
+  await refusedBeforeAnything({ amr: ['password'] }, 'garbled');
+});
+
+test('DELETE /api/users/me — a recent sign-in deletes, whatever the method (Google is oauth)', async () => {
+  for (const method of ['password', 'oauth', 'otp', 'recovery']) {
+    globalThis.__ad.calls = [];
+    const mod = await loadRoute({ ...ALL, amr: [...signedInAgo(60 * 24 * 90, 'password'), ...signedInAgo(14, method)] });
+    const res = await mod.DELETE(makeReq({ confirm_email: USER.email }));
+    assert.equal(res.status, 204, method);
+    assert.ok(names().includes('deleteAuthUser'), method);
+  }
 });
 
 test('DELETE /api/users/me — 403 on cross-origin request', async () => {

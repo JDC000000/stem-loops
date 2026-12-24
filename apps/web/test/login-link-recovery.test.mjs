@@ -123,7 +123,7 @@ test('QW-6 a failed link prefills the address remembered in this browser', async
   });
 });
 
-for (const code of ['auth_confirm_incomplete', 'auth_confirm_retry']) {
+for (const code of ['auth_confirm_incomplete', 'auth_confirm_retry', 'auth_reset_link_failed', 'auth_onetime_link_failed', 'auth_link_retry']) {
   test(`?error=${code}: prefills the remembered address and says the waiting song is kept`, async () => {
     await withDom(async (dom) => {
       rememberEmail(dom.window.localStorage, 'jon@example.com');

@@ -335,6 +335,8 @@ export async function middleware(request: NextRequest) {
   let response = NextResponse.next({ request });
 
   const supabase = createServerClient(url, anonKey, {
+    // Same rule as lib/auth/supabase.ts: the session cookie is Secure in production.
+    cookieOptions: { secure: process.env.NODE_ENV === 'production' },
     cookies: {
       getAll() {
         return request.cookies.getAll();

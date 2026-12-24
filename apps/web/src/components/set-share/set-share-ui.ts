@@ -130,12 +130,14 @@ export function cannotPlay(song: SetSong): string | null {
   return null;
 }
 
-/** The line under the set's name (QA R3): it promises audio only when every song that can be read can get it. */
+/** The line under the set's name (QA R3): it promises audio only when every song still without audio can get it. */
 export function copyHint(songs: readonly SetSong[]): string | null {
   const readable = songs.filter((s) => songStatus(s).kind === 'chords');
   if (readable.length === 0) return null;
   const mixed = songs.some((s) => songStatus(s).kind === 'ready');
-  if (readable.some((s) => cannotPlay(s) !== null)) return mixed ? COPY_HINT_MIXED_SOME_NOT : COPY_HINT_SOME_NOT;
+  // Every song still without audio counts, chart or not: "Open a song" covers every row.
+  const waiting = songs.filter((s) => { const k = songStatus(s).kind; return k === 'chords' || k === 'none'; });
+  if (waiting.some((s) => cannotPlay(s) !== null)) return mixed ? COPY_HINT_MIXED_SOME_NOT : COPY_HINT_SOME_NOT;
   return mixed ? COPY_HINT_MIXED : COPY_HINT;
 }
 export const OPENING = 'Getting this song ready…';

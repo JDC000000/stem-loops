@@ -254,7 +254,7 @@ test('S5 renders the fixture: same order, a chip per song, the progress line, on
     assert.deepEqual(qa(dom, 'bandmate-song').map((li) => li.getAttribute('data-kind')), ['getting-ready', 'chords', 'ready', 'none']);
     // No "Chords now" on rows: one line under the name. Beside chords-only songs a ready row shows a
     // play mark (aria-hidden); "Ready" stays for screen readers (sr-only).
-    assert.equal(q(dom, 'bandmate-hint').textContent, 'Songs marked ▶ play now. Open another to get its audio.');
+    assert.equal(q(dom, 'bandmate-hint').textContent, 'Songs marked ▶ play now. Open another to see if you can get its audio.'); // Song 4 is an upload with no audio (QA R3)
     assert.deepEqual(qa(dom, 'bandmate-chip').map((c) => c.textContent), ['Ready in 2 min', 'Ready']);
     const ready = qa(dom, 'bandmate-chip')[1];
     assert.deepEqual([...ready.children].map((c) => [c.tagName.toLowerCase(), c.getAttribute('aria-hidden'), c.textContent]), [['svg', 'true', ''], ['span', null, 'Ready']]);
@@ -1202,6 +1202,11 @@ test('QA R3: copyHint promises audio only when every readable song can get it, b
   const demoChart = song(4, 'demo', { chart: true });
   assert.equal(ui.cannotPlay(demoChart), ui.DEMO_GONE);
   assert.equal(ui.copyHint([demoChart]), SOME_NOT, 'a demo song is not called an upload');
+  // Round 2: an uploaded song with no chart still has no audio to get, so it counts too.
+  const noChartUpload = song(6, 'upload', { chart: false });
+  assert.equal(ui.copyHint([chordsLink(0), noChartUpload]), SOME_NOT);
+  assert.equal(ui.copyHint([ready(0), chordsLink(1), noChartUpload]), MIXED_SOME_NOT);
+  assert.equal(ui.copyHint([ready(0), noChartUpload]), null, 'no song to read: no line');
   const uploadWithJob = song(5, 'upload', { state: 'expired', job_id: 'j5', chart: true });
   assert.equal(ui.cannotPlay(uploadWithJob), null, 'an upload that still has its song can get its audio');
   assert.equal(ui.copyHint([uploadWithJob]), 'You can read the chords now. Open a song to get its audio.');

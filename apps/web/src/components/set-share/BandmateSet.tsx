@@ -304,7 +304,7 @@ export function BandmateSet({ list, part, go = navigate, swap = replacePage, sta
             </p>
             {/* QA R3: the line says to upload their own copy, so give them the way there. */}
             {song.source === 'upload' ? (
-              <a className={kit.secondary} href={UPLOAD_OWN_HREF} data-testid="bandmate-upload-own">
+              <a className={kit.secondary} style={{ marginBottom: 'var(--space-3)' }} href={UPLOAD_OWN_HREF} data-testid="bandmate-upload-own">
                 {UPLOAD_OWN}
               </a>
             ) : null}

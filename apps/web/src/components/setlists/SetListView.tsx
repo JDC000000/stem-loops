@@ -809,6 +809,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
   const sendAdd = async ({ job_id, state: songState, source, title }: AddableSong): Promise<AddResult> => {
     try {
       const res = await fetch(`${api}/songs`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ job_id }), keepalive: true });
+      if (res.status !== 401) setSignedOut(false); // QA R7: signed in again
       const b = (await res.json().catch(() => null)) as { item_id?: string; message?: string } | null;
       if (!res.ok || !b?.item_id) {
         // The route's own refusals come with words. Without them (a gateway's 504, a body cut off) the song may be in.
@@ -922,6 +923,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
   const sendMakeAgain = async (it: SetListItem): Promise<string | null> => {
     try {
       const res = await fetch(itemAudioApi(id, it.item_id), { method: 'POST', cache: 'no-store' });
+      if (res.status !== 401) setSignedOut(false); // QA R7: signed in again
       const b = (await res.json().catch(() => null)) as (Partial<MakeAudioResponse> & { error_code?: string; message?: string }) | null;
       if (!res.ok || !b?.id) return b?.error_code === NO_LINK ? NO_LINK_MSG : b?.message || 'We could not make this song again. Please try again.';
       let now: Partial<SetListItem> = { state: 'processing', job_id: b.id };
@@ -1128,6 +1130,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
               onClick={() => {
                 setName(list.name);
                 setFormError(null);
+                setSignedOut(false); // a new try: the sheet starts clean
                 setRename(true);
               }}
             >

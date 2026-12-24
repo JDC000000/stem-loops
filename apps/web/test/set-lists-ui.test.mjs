@@ -579,6 +579,24 @@ test('QA R7: renaming after the session ended (401) shows the Sign in line in th
   });
 });
 
+test('QA R7: after a delete 401, the rename sheet opens clean (a new try, not "that change wasn’t saved")', async () => {
+  await withDom(async (dom) => {
+    const f = stubFetch((url, init) => (init.method === 'DELETE' ? [401, { error_code: 'AUTH_REQUIRED', message: 'Sign in to change your set lists.' }] : listGet()));
+    try {
+      await dom.mount(React.createElement(SetListView, { id: LIST }));
+      await dom.act();
+      await dom.act(() => dom.find('[data-testid="set-edit"]').click());
+      await dom.act(() => dom.find('[data-testid="set-delete"]').click());
+      await dom.act(() => dom.find('[data-testid="set-delete-confirm"]').click());
+      await dom.act();
+      assert.ok(dom.find('[data-testid="set-signed-out"]'));
+      await dom.act(() => dom.find('[data-testid="set-rename"]').click());
+      await dom.act();
+      assert.equal(dom.findAll('[data-testid="set-signed-out"]').length, 0);
+    } finally { f.restore(); await dom.unmountAll(); }
+  });
+});
+
 test('QA R7: once a change is saved again (signed in in another tab), "wasn’t saved" goes', async () => {
   await withDom(async (dom) => {
     let status = 401;

@@ -79,6 +79,7 @@ import { openPartNames, parseAccountNames, type PartNameStore } from '@/lib/play
 import { Sheet } from './Sheet';
 import { useBackToClose } from '@/lib/ui/back-to-close';
 import { Transport } from './Transport';
+import practice from './PracticeSheets.module.css';
 import styles from './Player.module.css';
 import { SetListMenuItem, SetListPicker } from '@/components/setlists/AddToSetList';
 import { trainerNote, trainerPass } from '@/lib/play/loop-trainer';
@@ -1529,14 +1530,15 @@ export function PlayerScreen(props: ScreenProps) {
                 <button
                   type="button"
                   className={styles.menuItem}
-                  aria-pressed={countInReady}
+                  role="switch"
+                  aria-checked={countInReady}
                   disabled={bpmNum === null}
                   aria-describedby="player-count-in-note"
                   onClick={toggleCountIn}
                   data-testid="count-in-toggle"
                 >
                   <span className={styles.countInName}>{COUNT_IN_NAME}</span>
-                  <span className={styles.countInState}>{countInReady ? 'On' : 'Off'}</span>
+                  <span className={practice.track} aria-hidden="true" />
                 </button>
                 <span id="player-count-in-note" className={styles.countInNote}>
                   {bpmNum === null ? COUNT_IN_NEEDS_BPM : COUNT_IN_NOTE}

@@ -474,15 +474,18 @@ test('menu: "Count in every time" is off by default and says what it adds to the
     const item = dom.find('[data-testid="count-in-item"]');
     assert.ok(item, 'in the ⋯ menu');
     const t = dom.find('[data-testid="count-in-toggle"]');
-    assert.equal(t.getAttribute('aria-pressed'), 'false', 'off by default');
+    assert.equal(t.getAttribute('aria-checked'), 'false', 'off by default');
     assert.equal(t.disabled, false);
-    assert.equal(t.textContent, 'Count in every timeOff');
+    assert.equal(t.getAttribute('role'), 'switch');
+    assert.equal(t.getAttribute('aria-pressed'), null, 'a switch, not a pressed button');
+    assert.equal(t.textContent, 'Count in every time', 'the switch in the row shows on and off');
+    assert.ok(t.lastElementChild.getAttribute('aria-hidden') === 'true');
     const note = dom.find('#player-count-in-note');
     assert.deepEqual([...item.children].map((c) => c === t || c === note), [true, true]);
     assert.equal(t.getAttribute('aria-describedby'), 'player-count-in-note');
     assert.equal(note.textContent, COUNT_IN_NOTE);
     await dom.act(() => t.click());
-    assert.equal(dom.find('[data-testid="count-in-toggle"]').getAttribute('aria-pressed'), 'true');
+    assert.equal(dom.find('[data-testid="count-in-toggle"]').getAttribute('aria-checked'), 'true');
     assert.equal(globalThis.localStorage.getItem(COUNT_IN_KEY), '1', 'remembered');
   });
   await withDom(async (dom) => {
@@ -490,11 +493,11 @@ test('menu: "Count in every time" is off by default and says what it adds to the
     globalThis.localStorage.setItem(COUNT_IN_KEY, '1');
     await dom.mount(React.createElement(Rig, { log: [] }));
     await dom.act(() => dom.find('button[aria-controls="player-menu"]').click());
-    assert.equal(dom.find('[data-testid="count-in-toggle"]').getAttribute('aria-pressed'), 'true', 'a later visit reads it back');
+    assert.equal(dom.find('[data-testid="count-in-toggle"]').getAttribute('aria-checked'), 'true', 'a later visit reads it back');
     fresh();
   });
-  const css = read('src/components/play/Player.module.css');
-  assert.match(css, /\.countInItem \.menuItem\[aria-pressed='true'\]\s*\{[^}]*--bg-selected[^}]*2px solid\b|\.countInItem \.menuItem\[aria-pressed='true'\]\s*\{[^}]*inset 0 0 0 2px var\(--text-primary\)/s, 'selected = #222 + 2px white');
+  const css = read('src/components/play/PracticeSheets.module.css');
+  assert.match(css, /\[aria-checked='true'\] > \.track \{ background: var\(--bg-selected\); border: 2px solid var\(--text-primary\); \}/, 'selected = #222 + 2px white, as "Speed up as I loop"');
 });
 
 test('menu: with NO BPM the toggle is disabled and gives a one-line reason; a stored "on" does nothing', async () => {
@@ -506,7 +509,7 @@ test('menu: with NO BPM the toggle is disabled and gives a one-line reason; a st
     await dom.act(() => dom.find('button[aria-controls="player-menu"]').click());
     const t = dom.find('[data-testid="count-in-toggle"]');
     assert.equal(t.disabled, true);
-    assert.equal(t.getAttribute('aria-pressed'), 'false');
+    assert.equal(t.getAttribute('aria-checked'), 'false');
     assert.equal(t.getAttribute('aria-describedby'), 'player-count-in-note');
     assert.equal(dom.find('#player-count-in-note').textContent, COUNT_IN_NEEDS_BPM, 'the reason, in plain sight');
     await dom.act(() => t.click());

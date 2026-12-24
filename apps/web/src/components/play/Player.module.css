@@ -624,6 +624,8 @@
   flex-shrink: 0;
 }
 .sheetTitle { margin: 0; font-size: 20px; }
+/* A computer's dialog has 20px on every side (Sheet.module.css): the title's row adds none. */
+@media (min-width: 1024px) and (min-height: 500px) { .sheetHead { min-height: 44px; } }
 .sheetClose {
   margin-left: auto;
   height: 44px;
@@ -861,11 +863,6 @@
   color: var(--text-muted);
   cursor: default;
 }
-.countInItem .menuItem[aria-pressed='true'] {
-  background: var(--bg-selected);
-  box-shadow: inset 0 0 0 2px var(--text-primary);
-}
-.countInState { font-size: 14px; color: var(--text-secondary); }
 .countIn {
   position: absolute;
   inset: 0;

@@ -444,3 +444,14 @@ test('computer: the end cards are centred on the window, with a 40 px title and 
     assert.match(wide, /320px/, f);
   }
 });
+
+test('computer: a dialog has the same 20 px on its four sides, in the player and in the set lists', () => {
+  const css = (f) => readFileSync(new URL(`../src/components/${f}`, import.meta.url), 'utf8');
+  const query = '@media (min-width: 1024px) and (min-height: 500px)';
+  assert.match(css('play/Sheet.module.css').split(`${query} {`)[1], /\.sheet \{[^}]*\bpadding: 20px;/);
+  // "Close" is 44 px high: the title's row is exactly that high, so the title and "Close" share one middle line.
+  assert.ok(css('play/Player.module.css').includes(`${query} { .sheetHead { min-height: 44px; } }`));
+  // No sheet brings its own padding back, and the room for the focus outline is not added to the 20 px.
+  assert.doesNotMatch(css('play/PracticeSheets.module.css'), /\.small > \[role='dialog'\] \{[^}]*padding/);
+  assert.ok(css('setlists/SetLists.module.css').includes('.sheetBody { margin: 0 -4px -4px; padding: 4px; }'));
+});

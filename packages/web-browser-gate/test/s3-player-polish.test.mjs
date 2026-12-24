@@ -462,7 +462,7 @@ for (const vp of [[318, 568], [320, 568], [375, 667], [360, 740]]) {
             downTop: down ? down.getBoundingClientRect().top : null,
             value: val ? { text: val.innerText.trim(), stepperOver: val.parentElement.scrollWidth - val.parentElement.clientWidth } : null,
             valText,
-            countIn: document.querySelector('[data-testid="count-in-toggle"]')?.getAttribute('aria-pressed') ?? null,
+            countIn: document.querySelector('[data-testid="count-in-toggle"]')?.getAttribute('aria-checked') ?? null,
           };
         });
         log.push(`${tag}: menu ${Math.round(m.top)}-${Math.round(m.bottom)} (${Math.round(m.bottom - m.top)}px), ${m.items.length} items`);

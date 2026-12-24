@@ -1,5 +1,5 @@
 {
-  "rules": "AGENTS.md, Lessons (JON 30O-RULES). status: open, done or dropped. due at most 14 days after the entry opens.",
+  "rules": "AGENTS.md, Lessons (JON 30O-RULES). status: open, done or dropped. due at most 14 days after the entry opens. jon_row: the Jon row that approved the work, or empty; an entry with a jon_row is dropped or re-dated only by a Jon row.",
   "entries": [
     {
       "id": "L1",
@@ -7,23 +7,26 @@
       "fix": "A .github/ PR (tier 3M, needs a Jon row) that path-filters only the jobs whose tests read no other tree, with every required check still reporting; or a docs PR that drops R6 with the reason.",
       "owner": "29A",
       "due": "2027-01-07",
-      "status": "open"
+      "status": "open",
+      "jon_row": "LEDGER-26B row 58"
     },
     {
       "id": "L2",
-      "what": "Reviewer test E1 (approved 2026-12-11) is scheduled for 12-22 to 12-28 and no ledger row shows a start (30O v0.3, section 2).",
-      "fix": "Run E1 within its approved budget and report the result; report only, no rule change from one run.",
+      "what": "Reviewer test E1 (approved 2026-12-11, scheduled 12-22 to 12-28): only the pilot has run (LEDGER-29A row 80); the full run and its report are owed.",
+      "fix": "Run the rest of E1 within its approved budget and report the result (a one-off check; no rule change from one run).",
       "owner": "29A",
       "due": "2026-12-28",
-      "status": "open"
+      "status": "open",
+      "jon_row": "no ledger row found; evals-plan/archive-27C/27C-evals-archive-2026-12-18/00-plans/AGENTIC-ROADMAP-v1.1-2026-12-11.md line 63 (\"US$150 reviewer-calibration eval approved\", Jon (widget), 12-11)"
     },
     {
       "id": "L3",
-      "what": "Overdue lessons are shown only by a report that depends on a lane writing it (30O R3 effect finding 5).",
+      "what": "Overdue lessons are shown only by a report that depends on a lane writing it (PR 1123; 30O R3 effect finding 5).",
       "fix": "Propose to Jon a daily, read-only, never-failing check modelled on .github/workflows/protocol-expiry.yml that prints overdue entries; it is a .github/ change, so it waits for a Jon row.",
       "owner": "29A",
       "due": "2027-01-07",
-      "status": "open"
+      "status": "open",
+      "jon_row": ""
     }
   ]
 }

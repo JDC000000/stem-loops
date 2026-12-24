@@ -13,6 +13,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
+import { SAME_ORIGIN_HEADERS, SAME_ORIGIN_IMPORT_RE, SAME_ORIGIN_URL } from './helpers/same-origin.mjs';
 import { withDom } from './helpers/dom.mjs';
 import { loadLoginFormComponent } from './helpers/render-login-form.mjs';
 
@@ -101,8 +102,12 @@ const sentryStub = dataUrl(`export function captureException() {}
   export function captureMessage(m, o) { (globalThis.__sentry ??= []).push([m, o]); }`);
 const supabaseStub = dataUrl(`export async function createServerClient() {
   return { auth: { signUp: async (a) => { globalThis.__signUpCalls.push(a); return globalThis.__signUpResult; } } }; }`);
+const CLIENT_IP = dataUrl(`export const clientIp = (r) => r.headers.get('x-forwarded-for') ?? '0.0.0.0';`);
 async function loadRoute() {
   const js = toJs(read('src/app/api/auth/signup/route.ts'))
+    .replace(/from ['"]@\/lib\/auth\/captcha['"]/g, `from '${dataUrl(toJs(read('src/lib/auth/captcha.ts')))}'`)
+    .replace(SAME_ORIGIN_IMPORT_RE, `from '${SAME_ORIGIN_URL}'`)
+    .replace(/from ['"]@\/lib\/client-ip['"]/g, `from '${CLIENT_IP}'`)
     .replace(/from ['"]next\/server['"]/g, `from '${nextStub}'`)
     .replace(/from ['"]@sentry\/nextjs['"]/g, `from '${sentryStub}'`)
     .replace(/from ['"]@\/lib\/auth\/supabase['"]/g, `from '${supabaseStub}'`)
@@ -112,7 +117,7 @@ async function loadRoute() {
     .replace(/from ['"]@\/lib\/auth\/signup-errors['"]/g, `from '${errorsUrl}'`);
   return import(dataUrl(js) + '#' + Math.random());
 }
-const req = (body) => ({ nextUrl: new URL('https://stem-loops.com/api/auth/signup'), headers: new Headers(), json: async () => body });
+const req = (body) => ({ nextUrl: new URL('https://stem-loops.com/api/auth/signup'), headers: new Headers(SAME_ORIGIN_HEADERS), json: async () => body });
 const body = (email) => ({ email, password: 'correcthorse1battery', hcaptcha_token: 'ok' });
 
 beforeEach(() => { globalThis.__signUpCalls = []; globalThis.__sentry = []; globalThis.__signUpResult = { data: { session: null }, error: null }; });

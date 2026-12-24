@@ -388,7 +388,7 @@ const ALLOW = {
   'src/components/now-fit.ts': [0, 'comments only (the phone stage\'s Now fit math, #993 PR-26)'],
   'src/components/tapTarget.ts': [0, 'comments only (the shared tap floor, QA-73)'],
   'src/components/play/DemoEnd.tsx': [0, 'the end of a demo: "chord" is only in its comments; play-signup-card.test.mjs checks that its words promise none'],
-  'src/components/play/PlayerScreen.tsx': [12, 'player: NO_CHORDS_LINE ("No chords for this song.") and no-chords testids; the ⋯ "Chords: Simple / Detailed" view toggle (Phase A, D6) over the job\'s own chords'],
+  'src/components/play/PlayerScreen.tsx': [13, 'player: NO_CHORDS_LINE ("No chords for this song.") and no-chords testids; the ⋯ "Chords: Simple / Detailed" view toggle (Phase A, D6) over the job\'s own chords; QA R10 (29C 12-24): CHORDS_DIDNT_LOAD_LINE ("The chords didn’t load."), said in place of NO_CHORDS_LINE only when the load failed'],
   'src/components/play/ChordShapeSheet.tsx': [0, 'the shape sheet: how to hold one of this job\'s own chords'],
   'src/components/play/ChordShape.tsx': [0, 'comments only (the chord diagrams)'],
   'src/lib/play/chord-shapes.ts': [0, 'comments only (the shapes behind the shape sheet)'],

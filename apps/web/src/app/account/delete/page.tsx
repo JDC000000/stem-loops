@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import { redirect } from 'next/navigation';
 import { getUser } from '@/lib/auth/supabase';
+import { hasRecentSignIn } from '@/lib/auth/password-change';
 import DeleteAccountForm from '@/components/DeleteAccountForm';
 
 export const metadata: Metadata = { title: 'Delete account' };
@@ -10,6 +11,8 @@ export default async function DeleteAccountPage() {
   // Auth is enforced per-route (middleware only refreshes cookies).
   const user = await getUser();
   if (!user) redirect('/login?return_to=/account/delete');
+  // The same check DELETE /api/users/me makes; here it only decides which control is shown.
+  const recent = await hasRecentSignIn();
 
   return (
     <main style={{ minHeight: 'var(--page-min-h)', padding: '24px 16px', maxWidth: 560, margin: '0 auto', boxSizing: 'border-box' }}>
@@ -44,7 +47,7 @@ export default async function DeleteAccountPage() {
       <p style={{ color: 'var(--text-secondary)' }}>
         The <a href="/privacy">privacy notice</a> sets out exactly what each of those keeps.
       </p>
-      <DeleteAccountForm email={user.email} />
+      <DeleteAccountForm email={user.email} signInFirst={!recent} />
       <p style={{ marginTop: 16, fontSize: 14 }}>
         <a href="/account" style={{ color: 'var(--text-muted)' }}>Cancel and go back</a>
       </p>

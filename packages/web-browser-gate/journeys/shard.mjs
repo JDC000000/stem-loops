@@ -34,6 +34,10 @@ export const JOURNEY_WEIGHTS_S = Object.freeze({
   // #603: measured on its own single-runner job 142192821382 (2026-11-30, "▶ j14-admin-404"
   // 21:34:23.4 -> summary 21:34:24.3): under 1 s, rounded up.
   'j14-admin-404': 1,
+  // 30R: measured on a local stack, not yet in CI. Replace with the job log's numbers.
+  'j15-sign-up': 17,
+  'j16-buy-and-cancel': 10,
+  'j17-share-set': 25,
 });
 export const DEFAULT_JOURNEY_WEIGHT_S = 30;
 

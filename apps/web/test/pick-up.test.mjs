@@ -455,3 +455,212 @@ test('R3 CSS: the held-space rule, the one-line card and the shared form cell ar
   const home = readFileSync(new URL('../src/app/(landing)/page.tsx', import.meta.url), 'utf8');
   assert.match(home, /<div className="tool-cell">\s*<ToolForm \/>[\s\S]*?<PickUpCard place="below" \/>\s*<\/div>/, 'form and card in one cell');
 });
+
+// ---- 29B QA R2: after Back from the waiting page, home shows the song still being made. ----
+
+test('QA R2: a song being made: "Your song is being made", its title and "Open it" to its waiting page', async () => {
+  await withDom(async (dom) => {
+    const body = { song: { id: B, label: 'Older done song' }, making: { id: C, label: 'The Reds - Lucky Ticket' }, minutes_this_week: 3 };
+    await mount(dom, deps({ resume: { [B]: { at: 9, name: 'Verse 1', saved: 2 } }, body }).deps);
+    const card = q(dom, 'pick-up');
+    assert.ok(card, 'card shown');
+    assert.equal(card.getAttribute('data-state'), 'making');
+    assert.match(card.textContent, /^Your song is being made/);
+    assert.equal(q(dom, 'pick-up-title').textContent, 'Lucky Ticket');
+    assert.equal(q(dom, 'pick-up-artist').textContent, 'The Reds');
+    assert.equal(q(dom, 'pick-up-place'), null, 'nothing to continue yet');
+    assert.equal(q(dom, 'pick-up-part'), null);
+    assert.doesNotMatch(card.textContent, /Older done song|Continue|Verse 1/);
+    const open = q(dom, 'pick-up-play');
+    assert.equal(open.getAttribute('href'), `/jobs/${C}`);
+    assert.equal(open.textContent, 'Open it Lucky Ticket');
+    assert.equal(card.querySelectorAll('a').length, 1);
+  });
+});
+
+test('QA R2: a song being made with no name yet is "Your song"; a bad id falls back to the done song', async () => {
+  await withDom(async (dom) => {
+    await mount(dom, deps({ body: { song: null, making: { id: A, label: null }, minutes_this_week: 0 } }).deps);
+    assert.match(q(dom, 'pick-up').textContent, /^Your song is being made/);
+    assert.equal(q(dom, 'pick-up-title').textContent, 'Your song');
+    assert.equal(q(dom, 'pick-up-play').getAttribute('href'), `/jobs/${A}`);
+  });
+  await withDom(async (dom) => {
+    await mount(dom, deps({ body: { song: { id: B, label: 'Done song' }, making: { id: 'nope', label: 'x' }, minutes_this_week: 0 } }).deps);
+    assert.equal(q(dom, 'pick-up').getAttribute('data-state'), 'last');
+    assert.match(q(dom, 'pick-up').textContent, /^Your last song/);
+    assert.equal(q(dom, 'pick-up-play').getAttribute('href'), `/jobs/${B}`);
+  });
+  await withDom(async (dom) => {
+    await mount(dom, deps({ body: { song: { id: B, label: 'Done song' }, making: null, minutes_this_week: 0 } }).deps);
+    assert.match(q(dom, 'pick-up').textContent, /^Your last song/, 'nothing being made: the done song, as before');
+  });
+});
+
+test('QA R2 (review B2): Back restores home from the back/forward cache: the card asks again and shows the song being made', async () => {
+  await withDom(async (dom) => {
+    // First visit: nothing opened here yet, so no card and no request.
+    let opened = null;
+    let body = { song: null, making: null, minutes_this_week: 0 };
+    const calls = [];
+    const d = {
+      ...deps().deps,
+      storage: () => store(opened),
+      fetch: async (url) => {
+        calls.push(url);
+        return { ok: true, json: async () => body };
+      },
+    };
+    await mount(dom, d);
+    assert.equal(q(dom, 'pick-up'), null);
+    assert.equal(calls.length, 0);
+    // The song is sent; its waiting page records it; Back restores home with no new mount.
+    opened = { [C]: 500 };
+    body = { song: null, making: { id: C, label: 'New upload' }, minutes_this_week: 0 };
+    const show = (persisted) => dom.act(async () => {
+      dom.window.dispatchEvent(Object.assign(new dom.window.Event('pageshow'), { persisted }));
+    });
+    await show(false);
+    await settle(dom);
+    assert.equal(calls.length, 0, 'a normal (not restored) pageshow does not ask again');
+    await show(true);
+    await settle(dom);
+    assert.equal(calls.length, 1, 'restored: asks again');
+    assert.equal(q(dom, 'pick-up').getAttribute('data-state'), 'making');
+    assert.equal(q(dom, 'pick-up-play').getAttribute('href'), `/jobs/${C}`);
+    // Done by the next Back: the card becomes the last song in place.
+    body = { song: { id: C, label: 'New upload' }, making: null, minutes_this_week: 0 };
+    await show(true);
+    await settle(dom);
+    assert.equal(q(dom, 'pick-up').getAttribute('data-state'), 'last');
+    // Gone by the next Back (deleted or expired): the old card does not linger.
+    body = { song: null, making: null, minutes_this_week: 0 };
+    await show(true);
+    await settle(dom);
+    assert.equal(q(dom, 'pick-up'), null, 'nothing to pick up any more: no card');
+  });
+});
+
+// Review R2 (#1158): the restore path and the held space above the paste box.
+const restore = (dom) => dom.act(async () => {
+  dom.window.dispatchEvent(Object.assign(new dom.window.Event('pageshow'), { persisted: true }));
+});
+const top = (dom, d) => dom.mount(React.createElement(PickUpCard, {
+  deps: { ...deps().deps, expected: () => true, after: () => () => {}, ...d },
+  place: 'top',
+}));
+
+test('review R2 B3: restored page, top place: a card holds the space again, no card releases it', async () => {
+  await withDom(async (dom) => {
+    const { t, deps: d } = heldDeps({ body: { song: null, making: null, minutes_this_week: 0 } });
+    let held = 0;
+    d.hold = () => { held += 1; };
+    await dom.mount(React.createElement(PickUpCard, { deps: d, place: 'top' }));
+    await settle(dom);
+    assert.equal(t.released, 1);
+    let body = { song: null, making: { id: A, label: 'New upload' }, minutes_this_week: 0 };
+    d.fetch = async () => ({ ok: true, json: async () => body });
+    await restore(dom);
+    await settle(dom);
+    assert.equal(q(dom, 'pick-up').getAttribute('data-state'), 'making');
+    assert.equal(held, 1, 'the slot is hidden without the class');
+    body = { song: null, making: null, minutes_this_week: 0 };
+    await restore(dom);
+    await settle(dom);
+    assert.equal(q(dom, 'pick-up'), null);
+    assert.equal(t.released, 2, 'no empty hole above the paste box');
+    await dom.unmountAll();
+  });
+});
+
+test('review R2 B3: with no deps, a restored card above the paste box puts html.pick-up-expected back', async () => {
+  await withDom(async (dom) => {
+    const html = document.documentElement;
+    document.cookie = `${SIGNED_IN}; path=/`;
+    window.localStorage.setItem(LAST_OPENED_KEY, JSON.stringify({ [A]: 1 }));
+    html.classList.add(P.PICK_UP_EXPECTED_CLASS);
+    const realFetch = globalThis.fetch;
+    let body = { song: null, making: null, minutes_this_week: 0 };
+    globalThis.fetch = async () => ({ ok: true, json: async () => body });
+    try {
+      await dom.mount(React.createElement(PickUpCard, { place: 'top' }));
+      await dom.act();
+      await settle(dom);
+      assert.equal(html.classList.contains(P.PICK_UP_EXPECTED_CLASS), false, 'nothing to show: the space closed');
+      body = { song: null, making: { id: A, label: 'New upload' }, minutes_this_week: 0 };
+      await restore(dom);
+      await settle(dom);
+      assert.equal(q(dom, 'pick-up').getAttribute('data-state'), 'making');
+      assert.equal(html.classList.contains(P.PICK_UP_EXPECTED_CLASS), true, 'the slot is shown again for the card');
+      await dom.unmountAll();
+    } finally {
+      globalThis.fetch = realFetch;
+      html.classList.remove(P.PICK_UP_EXPECTED_CLASS);
+      document.cookie = 'sb-abc-auth-token=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/';
+      window.localStorage.clear();
+    }
+  });
+});
+
+test('Review R2: an unmounted card stops listening for a restore', async () => {
+  await withDom(async (dom) => {
+    const { deps: d, calls } = deps({ body: { song: null, making: null, minutes_this_week: 0 } });
+    await mount(dom, d);
+    await dom.unmountAll();
+    await restore(dom);
+    await settle(dom);
+    assert.equal(calls.length, 1, 'no request from a card that is gone');
+  });
+});
+
+test('Review R2: a restore while the first answer is pending leaves the held space and its timer alone', async () => {
+  await withDom(async (dom) => {
+    let n = 0, cancelled = 0, released = 0;
+    await top(dom, {
+      release: () => { released += 1; },
+      after: () => () => { cancelled += 1; },
+      fetch: () => (n++ === 0 ? new Promise(() => {}) : Promise.resolve({ ok: false, json: async () => null })),
+    });
+    await settle(dom);
+    await restore(dom);
+    await settle(dom);
+    assert.deepEqual([cancelled, released], [0, 0]);
+  });
+});
+
+test('Review R2: a restore that finds nothing closes the held space', async () => {
+  await withDom(async (dom) => {
+    let body = { song: { id: A, label: 'Song' }, making: null, minutes_this_week: 0 };
+    let released = 0;
+    await top(dom, { release: () => { released += 1; }, fetch: async () => ({ ok: true, json: async () => body }) });
+    await settle(dom);
+    assert.ok(q(dom, 'pick-up'));
+    body = { song: null, making: null, minutes_this_week: 0 };
+    await restore(dom);
+    await settle(dom);
+    assert.equal(q(dom, 'pick-up'), null);
+    assert.equal(released, 1);
+  });
+});
+
+test('review R2 B3: a restored card UNDER the paste box does not open the space above it', async () => {
+  await withDom(async (dom) => {
+    let body = { song: null, making: null, minutes_this_week: 0 };
+    let held = 0;
+    const d = {
+      ...deps().deps,
+      expected: () => false,
+      release: () => {},
+      hold: () => { held += 1; },
+      fetch: async () => ({ ok: true, json: async () => body }),
+    };
+    await dom.mount(React.createElement(PickUpCard, { deps: d, place: 'below' }));
+    await settle(dom);
+    body = { song: null, making: { id: A, label: 'New upload' }, minutes_this_week: 0 };
+    await restore(dom);
+    await settle(dom);
+    assert.equal(q(dom, 'pick-up').getAttribute('data-state'), 'making', 'shown under the paste box');
+    assert.equal(held, 0, 'an empty slot above would push the paste box down');
+    await dom.unmountAll();
+  });
+});

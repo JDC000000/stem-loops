@@ -30,6 +30,9 @@ export const RECENT_SIGN_IN_MESSAGE =
 export const RECENT_SIGN_IN_PAGE_NOTE =
   'You signed in a while ago. For your security, we email a reset link before a password can be changed.';
 
+/** Account deletion's 403 (code RECENT_SIGN_IN_REQUIRED too) and the note on /account/delete. */
+export const DELETE_SIGN_IN_MESSAGE = 'You signed in a while ago. For your security, sign in again before you delete your account.';
+
 export type PasswordChangeDecision =
   | { allowed: true; via: 'recovery-link' | 'fresh-sign-in' }
   | { allowed: false };
@@ -44,19 +47,35 @@ function wellFormed(raw: unknown): Entry | null {
   return { method, timestamp };
 }
 
-export function evaluatePasswordChange(amr: unknown, nowMs: number): PasswordChangeDecision {
-  if (!Array.isArray(amr)) return { allowed: false };
+/** "Most recent sign-in" = the entries sharing the largest timestamp; null when there are none. */
+function latestSignIn(amr: unknown): { ts: number; entries: Entry[] } | null {
+  if (!Array.isArray(amr)) return null;
   const entries = amr.map(wellFormed).filter((e): e is Entry => e !== null);
-  if (entries.length === 0) return { allowed: false };
+  if (entries.length === 0) return null;
+  const ts = Math.max(...entries.map((e) => e.timestamp));
+  return { ts, entries: entries.filter((e) => e.timestamp === ts) };
+}
 
-  // "Most recent sign-in" = the entries sharing the largest timestamp.
-  const latestTs = Math.max(...entries.map((e) => e.timestamp));
-  const latest = entries.filter((e) => e.timestamp === latestTs);
+const isFresh = (ts: number, nowMs: number) => nowMs - ts * 1000 <= FRESH_SIGN_IN_WINDOW_MS;
 
-  if (latest.some((e) => RECOVERY_LINK_METHODS.includes(e.method))) {
+/**
+ * True when the most recent sign-in, by any method (Google included), is inside the same 15
+ * minutes. Account deletion uses this one: a session that began from a reset link keeps its
+ * `recovery` entry for as long as it lives, so rule (a) above has no time limit.
+ */
+export function isRecentSignIn(amr: unknown, nowMs: number): boolean {
+  const latest = latestSignIn(amr);
+  return latest !== null && isFresh(latest.ts, nowMs);
+}
+
+export function evaluatePasswordChange(amr: unknown, nowMs: number): PasswordChangeDecision {
+  const latest = latestSignIn(amr);
+  if (!latest) return { allowed: false };
+
+  if (latest.entries.some((e) => RECOVERY_LINK_METHODS.includes(e.method))) {
     return { allowed: true, via: 'recovery-link' };
   }
-  if (nowMs - latestTs * 1000 <= FRESH_SIGN_IN_WINDOW_MS) {
+  if (isFresh(latest.ts, nowMs)) {
     return { allowed: true, via: 'fresh-sign-in' };
   }
   return { allowed: false };

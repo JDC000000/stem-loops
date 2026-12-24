@@ -70,8 +70,8 @@ test('a journey with no measured weight is still placed (default weight), exactl
 
 test('PINNED: the shipped N=2 split (ties resolve in suite order)', () => {
   assert.deepEqual(partitionJourneys(ALL, 2), [
-    ['j2-anonymous', 'j3-job-states', 'j5-account', 'j6-pricing', 'j8-a11y', 'j10-link-signin-first'],
-    ['j1-first-run', 'j4-capacity', 'j7-mobile', 'j9-demo-signed-out', 'j11-library', 'j12-set-lists', 'j13-retry', 'j14-admin-404'],
+    ['j2-anonymous', 'j3-job-states', 'j6-pricing', 'j7-mobile', 'j11-library', 'j13-retry', 'j15-sign-up'],
+    ['j1-first-run', 'j4-capacity', 'j5-account', 'j8-a11y', 'j9-demo-signed-out', 'j10-link-signin-first', 'j12-set-lists', 'j14-admin-404', 'j16-buy-and-cancel', 'j17-share-set'],
   ]);
 });
 
@@ -360,9 +360,9 @@ test('PINNED: "PASS (partial: not-reached steps)" is accepted, exactly as runExi
   const out = cli(OK_ARGS(dir));
   assert.equal(out.status, 0);
   assert.match(out.stdout, /Accepted verdicts: `PASS` and `PASS \(partial: not-reached steps\)`/);
-  // Every main-suite journey (14 since #603 added j14-admin-404).
+  // Every main-suite journey (17 since 30R added j15 to j17).
   assert.match(out.stdout, new RegExp(`\\*\\*Accepted with not-reached steps \\(${ALL.length}\\):\\*\\*`));
-  assert.equal(ALL.length, 14);
+  assert.equal(ALL.length, 17);
 });
 
 test('aggregate.mjs: an EMPTY latest-attempt artifact (uploaded, no summary) fails -- never falls back to an older attempt', () => {

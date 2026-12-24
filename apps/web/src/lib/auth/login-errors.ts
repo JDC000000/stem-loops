@@ -33,6 +33,14 @@ export const LOGIN_ERROR_COPY: Record<string, string> = {
   // The same link when Supabase could not be reached: the token is most likely still good.
   auth_confirm_retry:
     'We could not confirm your email just now. Wait a minute, then open the link in your email again.',
+  // A reset or one-time link on /auth/confirm, refused: used, expired, or replaced by a newer email.
+  auth_reset_link_failed:
+    'That reset link has expired or was already used. Use Forgot password? to get a new one, and open the newest email.',
+  auth_onetime_link_failed:
+    'That sign-in link has expired or was already used. Ask for a new one-time link, and open the newest email.',
+  // Either of them when Supabase could not be reached: the token is most likely still good.
+  auth_link_retry:
+    'We could not open that link just now. Wait a minute, then open the link in your email again.',
 };
 
 /**
@@ -46,6 +54,9 @@ export const LINK_FAILED_CODES: ReadonlySet<string> = new Set([
   'auth_signin_link_failed',
   'auth_confirm_incomplete',
   'auth_confirm_retry',
+  'auth_reset_link_failed',
+  'auth_onetime_link_failed',
+  'auth_link_retry',
 ]);
 
 /** Shown under a link-failed message when a song link was waiting but this browser does not hold it. */

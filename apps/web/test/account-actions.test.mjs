@@ -676,13 +676,13 @@ const DEL_KEYS = [
 ];
 
 /** Mount the form, type the email, submit. Resolves with what the page did. */
-async function deleteViaForm({ status = 204, fetchThrows = false, removeItemThrows = false } = {}) {
+async function deleteViaForm({ status = 204, body = { error: 'Nope' }, fetchThrows = false, removeItemThrows = false, signInFirst = false, signOutThrows = false, again = false } = {}) {
   const [url] = compile(['components/DeleteAccountForm.tsx'], {
     '@/lib/auth/supabase':
-      'export const createBrowserClient = () => ({ auth: { signOut: async (o) => { globalThis.__del.signOut.push(o); } } });\n',
+      'export const createBrowserClient = () => ({ auth: { signOut: async (o) => { globalThis.__del.signOut.push(o); if (globalThis.__del.signOutThrows) throw new Error("down"); } } });\n',
   });
   const { default: Form } = await import(`${url}?${Math.random()}`);
-  const out = { fetches: [], signOut: [], assigned: [], alert: null };
+  const out = { fetches: [], signOut: [], assigned: [], alert: null, signOutThrows };
   globalThis.__del = out;
   await withDom(async (dom) => {
     const realFetch = globalThis.fetch;
@@ -694,13 +694,22 @@ async function deleteViaForm({ status = 204, fetchThrows = false, removeItemThro
       globalThis.fetch = async (u, init) => {
         out.fetches.push([u, init.method, init.body]);
         if (fetchThrows) throw new TypeError('offline');
-        return { status, json: async () => (status === 204 ? {} : { error: 'Nope' }) };
+        return { status, json: async () => (status === 204 ? {} : body) };
       };
-      await dom.mount(React.createElement(Form, { email: DEL_EMAIL }));
-      await dom.act(() => setNativeValue(dom.find('input[type="email"]'), DEL_EMAIL));
-      await dom.act(async () => {
-        dom.find('form').dispatchEvent(new dom.window.Event('submit', { bubbles: true, cancelable: true }));
-      });
+      await dom.mount(React.createElement(Form, { email: DEL_EMAIL, signInFirst }));
+      if (!signInFirst) {
+        await dom.act(() => setNativeValue(dom.find('input[type="email"]'), DEL_EMAIL));
+        await dom.act(async () => {
+          dom.find('form').dispatchEvent(new dom.window.Event('submit', { bubbles: true, cancelable: true }));
+        });
+      }
+      await dom.act(() => new Promise((r) => setTimeout(r, 0)));
+      const againBtn = dom.document.querySelector('[data-testid="delete-sign-in-again"] button');
+      out.form = !!dom.document.querySelector('form');
+      out.again = againBtn?.textContent ?? null;
+      out.againFocused = !!againBtn && dom.document.activeElement === againBtn;
+      out.note = dom.document.querySelector('#delete-sign-in-note')?.textContent ?? null;
+      if (again) await dom.act(async () => { againBtn.click(); });
       await dom.act(() => new Promise((r) => setTimeout(r, 0)));
       out.alert = dom.document.querySelector('[role="alert"]')?.textContent ?? null;
       out.remaining = [...Array(store.length).keys()].map((i) => store.key(i)).sort();
@@ -751,6 +760,29 @@ test('DeleteAccountForm (#659): it uses the shared forgetLocalUserState, the one
   assert.ok(form.includes(lib) && actions.includes(lib), 'both must import the same module');
   assert.match(form, /\bforgetLocalUserState\(\)/);
   assert.doesNotMatch(form, /clearBufferedEdits|clearPendingLink/, 'a partial clear crept back into the delete form');
+});
+
+const SIGN_IN_NOTE = 'You signed in a while ago. For your security, sign in again before you delete your account. You will come back to this page.';
+
+test('DeleteAccountForm: with an old sign-in the page offers "Sign in again" instead of the form, and nothing is sent', async () => {
+  const r = await deleteViaForm({ signInFirst: true });
+  assert.deepEqual([r.form, r.again, r.note, r.fetches], [false, 'Sign in again', SIGN_IN_NOTE, []]);
+  assert.equal(r.againFocused, false, 'no focus move on load');
+});
+
+test('DeleteAccountForm: refused as an old sign-in, the button takes the form\'s place and the focus; nothing is forgotten', async () => {
+  const r = await deleteViaForm({ status: 403, body: { code: 'RECENT_SIGN_IN_REQUIRED', error: 'x' } });
+  assert.deepEqual([r.form, r.again, r.alert, r.againFocused], [false, 'Sign in again', SIGN_IN_NOTE, true]);
+  assert.deepEqual(r.assigned, []);
+  assert.deepEqual(r.remaining, [...BYSTANDERS_801, ...DEL_KEYS].map(([k]) => k).sort());
+});
+
+test('DeleteAccountForm: "Sign in again" ends this browser\'s session first, then goes to sign-in and back here', async () => {
+  for (const signOutThrows of [false, true]) {
+    const r = await deleteViaForm({ signInFirst: true, again: true, signOutThrows });
+    assert.deepEqual(r.signOut, [{ scope: 'local' }]);
+    assert.deepEqual(r.assigned, ['/login?return_to=/account/delete']);
+  }
 });
 
 // #889: forget-local-state duplicates the per-song key prefixes (it must not import the audio

@@ -19,7 +19,7 @@ interface OtpClient {
   auth: {
     signInWithOtp(args: {
       email: string;
-      options: { emailRedirectTo: string; shouldCreateUser: boolean };
+      options: { emailRedirectTo: string; shouldCreateUser: boolean; captchaToken?: string };
     }): Promise<{ error: { message?: string; code?: string } | null }>;
   };
 }
@@ -28,10 +28,11 @@ export async function sendMagicLink(
   client: OtpClient,
   email: string,
   emailRedirectTo: string,
+  captchaToken?: string | null,
 ): Promise<string> {
   const { error } = await client.auth.signInWithOtp({
     email,
-    options: { emailRedirectTo, shouldCreateUser: false },
+    options: { emailRedirectTo, shouldCreateUser: false, ...(captchaToken ? { captchaToken } : {}) },
   });
   if (error) {
     if (error.code === 'otp_disabled' || error.code === 'over_email_send_rate_limit' || /signups? not allowed/i.test(error.message ?? '')) {

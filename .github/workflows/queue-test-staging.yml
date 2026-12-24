@@ -1,0 +1,119 @@
+# Does the song queue on the TEST SITE fill, refuse and admit as designed? scripts/queue_test_staging.mjs makes
+# 8 Free and 4 paid (Stripe test mode) accounts, starts 22 songs 15 s apart, and deletes everything again.
+# Started by hand only. STAGING ONLY: the script holds the two staging addresses as constants and refuses any
+# other, and any Stripe key that is not a test-mode key. There is no input that could change that.
+# Do not run it beside someone testing on staging: for a few minutes its queue is full.
+#
+# REPORTS ONLY. Every step has continue-on-error and its own timeout, the timeouts add up to less than the
+# job's, and the job has neither continue-on-error nor a service container: so a failed check shows in the
+# summary and in Sentry, and the run itself still ends "success". (With continue-on-error on the JOB the
+# check-run stays red, and a red check on v3/main holds every merge.) Pinned by scripts/test_scheduled_checks.py.
+# While a run is in progress on v3/main's newest commit, session-merge.sh waits for it.
+# Not covered: a run stopped by hand, or one that fails before its first step (GitHub cannot fetch an action),
+# leaves a red check. Start the workflow again and let it finish.
+
+name: Queue test (staging)
+
+on:
+  workflow_dispatch:
+    inputs:
+      force_fail:
+        description: 'Fail one step on purpose, to prove the run still ends "success" and the alert arrives'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: queue-test-staging
+  cancel-in-progress: false
+
+jobs:
+  queue:
+    name: Queue test on staging (reports only)
+    if: github.repository == 'JDC000000/stem-loops'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Check out
+        id: checkout
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Node
+        id: node
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+      - name: Queue test
+        id: queue
+        if: ${{ !inputs.force_fail }}
+        continue-on-error: true
+        timeout-minutes: 30
+        env:
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.STAGING_SUPABASE_SERVICE_ROLE_KEY }}
+          SUPABASE_ANON_KEY: ${{ secrets.STAGING_SUPABASE_ANON_KEY }}
+          STRIPE_SECRET_KEY: ${{ secrets.STAGING_STRIPE_SECRET_KEY }}
+          VERCEL_AUTOMATION_BYPASS_SECRET: ${{ secrets.STAGING_VERCEL_AUTOMATION_BYPASS_SECRET }}
+        run: node scripts/queue_test_staging.mjs run
+      - name: Delete anything left
+        # The test deletes what it made, also after a failure. This is for a run that was stopped half way.
+        id: sweep
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 10
+        env:
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.STAGING_SUPABASE_SERVICE_ROLE_KEY }}
+          SUPABASE_ANON_KEY: ${{ secrets.STAGING_SUPABASE_ANON_KEY }}
+          STRIPE_SECRET_KEY: ${{ secrets.STAGING_STRIPE_SECRET_KEY }}
+          VERCEL_AUTOMATION_BYPASS_SECRET: ${{ secrets.STAGING_VERCEL_AUTOMATION_BYPASS_SECRET }}
+        run: node scripts/queue_test_staging.mjs sweep
+      - name: Forced failure
+        id: forced
+        if: inputs.force_fail
+        continue-on-error: true
+        timeout-minutes: 1
+        run: exit 1
+      - name: Report
+        # Reads what every step above did, writes the summary, and sends ONE Sentry event when something failed.
+        # Needs nothing from the checkout, so it also works when that failed.
+        id: report
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          CHECK: Queue test (staging)
+          MAIN: queue
+          STEPS: ${{ toJSON(steps) }}
+          DSN: ${{ secrets.CI_SENTRY_DSN }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -uo pipefail
+          bad=$(jq -rn --argjson steps "$STEPS" --arg main "$MAIN" '$steps | [to_entries[] | select((.value.outcome | IN("failure", "cancelled")) or (.key == $main and .value.outcome != "success")) | "\(.key): \(.value.outcome)"]
+            + (if has($main) then [] else [$main + ": did not run"] end) | join(", ")') || bad="the step results could not be read"
+          {
+            if [ -n "$bad" ]; then echo "## $CHECK: FAILED ($bad)"; else echo "## $CHECK: passed"; fi
+            echo "| step | outcome |"
+            echo "|---|---|"
+            jq -r 'to_entries[] | "| \(.key) | \(.value.outcome) |"' <<<"$STEPS" || true
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          [ -n "$bad" ] || exit 0
+          if ! [[ "$DSN" =~ ^https://([0-9A-Za-z]+)@([0-9A-Za-z.-]+)/([0-9]+)$ ]]; then
+            echo "No Sentry event was sent: the CI_SENTRY_DSN secret is not set, or is not a DSN." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          key=${BASH_REMATCH[1]} host=${BASH_REMATCH[2]} project=${BASH_REMATCH[3]}
+          id=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+          event=$(jq -cn --arg id "$id" --arg check "$CHECK" --arg bad "$bad" --arg url "$RUN_URL" --arg sha "$GITHUB_SHA" \
+            '{event_id: $id, timestamp: now, platform: "other", level: "error", environment: "ci", message: "\($check) failed: \($bad)",
+              fingerprint: ["scheduled-check", $check], tags: {check: $check}, extra: {run: $url, commit: $sha}}')
+          printf '%s\n' "{\"event_id\":\"$id\"}" '{"type":"event"}' "$event" |
+            curl -sS --fail -o /dev/null --max-time 20 --retry 2 -X POST --data-binary @- \
+              -H 'Content-Type: application/x-sentry-envelope' \
+              -H "X-Sentry-Auth: Sentry sentry_version=7, sentry_client=stem-loops-ci/1, sentry_key=$key" \
+              "https://$host/api/$project/envelope/" && echo "Sentry event $id sent."

@@ -6,6 +6,8 @@
 // registered (anti-enumeration — matches the server policy).
 
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import HCaptcha from '@hcaptcha/react-hcaptcha';
+import { BOT_CHECK_HINT, RESET_BOT_CHECK_NEEDED, RESET_BOT_CHECK_REFUSED } from '@/lib/auth/captcha';
 import { authErrorMessage } from '@/lib/auth/login-errors';
 import { fieldStyle, buttonBase, primaryButton } from '@/lib/ui/form-styles';
 import { validateEmail } from '@/lib/auth/password-rules';
@@ -19,11 +21,19 @@ const linkStyle = {
   display: 'inline-flex', alignItems: 'center', minHeight: 44, padding: '0 8px', marginLeft: -8,
 };
 
-export default function ResetPasswordRequestForm() {
+export default function ResetPasswordRequestForm({ botCheck = false }: { botCheck?: boolean }) {
   const [email, setEmail] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [sent, setSent] = useState(false);
+  // The same bot check as LoginForm: Supabase decides if it is needed (lib/auth/captcha.ts), a
+  // refusal shows the widget, and only the first press without a token is held back.
+  const [botCheckAsked, setBotCheckAsked] = useState(false);
+  const [captchaToken, setCaptchaToken] = useState<string | null>(null);
+  const captchaRef = useRef<HCaptcha>(null);
+  const reminded = useRef(false);
+  const siteKey = process.env.NEXT_PUBLIC_HCAPTCHA_SITE_KEY;
+  const showCaptcha = !!siteKey && (botCheck || botCheckAsked);
 
   // Sending removes the form, so the focused button vanishes and focus would drop to <body> with
   // nothing announced. When the view changes to "sent" (never on first render), focus the new
@@ -40,19 +50,29 @@ export default function ResetPasswordRequestForm() {
       setError(err);
       return;
     }
+    if (showCaptcha && !captchaToken && !reminded.current) {
+      reminded.current = true;
+      setError(RESET_BOT_CHECK_NEEDED);
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
       const res = await fetch('/api/auth/reset-password-request', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: email.trim() }),
+        body: JSON.stringify({ email: email.trim(), ...(captchaToken ? { hcaptcha_token: captchaToken } : {}) }),
       });
       if (!res.ok) {
         // The server returns a generic validator error for shape-invalid
         // inputs — surface its message. Any other status gets a neutral
         // fallback (no raw server errors per error-copy.ts convention).
         const body = await res.json().catch(() => ({}));
+        if (body?.error_code === 'BOT_CHALLENGE_FAILED') {
+          setBotCheckAsked(true);
+          setError(RESET_BOT_CHECK_REFUSED);
+          return;
+        }
         setError(
           typeof body?.message === 'string'
             ? body.message
@@ -65,6 +85,10 @@ export default function ResetPasswordRequestForm() {
       // QA A-08: an offline submit says so (lib/auth/login-errors.ts), never "Failed to fetch".
       setError(authErrorMessage(e, "We couldn't send a reset link. Please try again."));
     } finally {
+      // Tokens are single-use: a fresh challenge after every attempt.
+      reminded.current = false;
+      setCaptchaToken(null);
+      captchaRef.current?.resetCaptcha();
       setBusy(false);
     }
   }
@@ -114,6 +138,18 @@ export default function ResetPasswordRequestForm() {
             style={input}
           />
         </label>
+        {showCaptcha && siteKey && (
+          <HCaptcha ref={captchaRef} sitekey={siteKey}
+            onVerify={(t) => {
+              setCaptchaToken(t);
+              setError((cur) => (cur === RESET_BOT_CHECK_NEEDED || cur === RESET_BOT_CHECK_REFUSED ? null : cur));
+            }}
+            onExpire={() => setCaptchaToken(null)}
+            onError={() => setCaptchaToken(null)} />
+        )}
+        {showCaptcha && !captchaToken && (
+          <p role="status" data-testid="bot-check-hint" style={{ color: 'var(--text-muted)', margin: 0, fontSize: 13 }}>{BOT_CHECK_HINT}</p>
+        )}
         <button type="submit" disabled={busy} style={btn}>
           {busy ? 'Sending…' : 'Send reset link'}
         </button>

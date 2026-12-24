@@ -18,6 +18,7 @@ import { randomUUID } from 'node:crypto';
 import ts from 'typescript';
 import { SAME_ORIGIN_URL, SAME_ORIGIN_IMPORT_RE } from './helpers/same-origin.mjs';
 import { wirePureLibs } from './helpers/pure-libs.mjs';
+import { wirePasswordChange } from './helpers/password-change.mjs';
 
 const WEB = join(dirname(fileURLToPath(import.meta.url)), '..');
 const SRC = join(WEB, 'src/app/api/users/me/route.ts');
@@ -30,6 +31,7 @@ const REFUSAL = "This account holds the demo songs and can't be deleted here.";
 const stubs = {
   auth: dataUrl(`
     export const getUser = async () => globalThis.__dg.user;
+    export const getVerifiedAuthClaims = async () => ({ amr: [{ method: 'password', timestamp: Math.floor(Date.now() / 1000) }] });
     export const deleteAuthUser = async (id) => { globalThis.__dg.calls.push(['deleteAuthUser', id]); };`),
   // The provider stub: every Stripe-touching method records itself. AC 10: zero of them.
   billing: dataUrl(`
@@ -67,7 +69,7 @@ const stubs = {
 };
 
 async function loadRoute() {
-  const js = toJs(readFileSync(SRC, 'utf8'))
+  const js = wirePasswordChange(toJs(readFileSync(SRC, 'utf8')), stubs.auth)
     .replace(/from ['"]@\/lib\/auth\/supabase['"]/g, `from '${stubs.auth}'`)
     .replace(/from ['"]@\/lib\/billing['"]/g, `from '${stubs.billing}'`)
     .replace(/from ['"]@\/lib\/db['"]/g, `from '${stubs.db}'`)

@@ -89,6 +89,7 @@ import { SetListNext } from '@/components/setlists/SetListNext';
 import { FEEDBACK_URL } from '@/components/landing/legal';
 import setStyles from '@/components/setlists/SetLists.module.css';
 import { isSetId, setHref } from '@/lib/set-lists';
+import { keepClicks, leavingForNext, takeClicks, takeStart } from '@/lib/play/auto-next';
 import { practiceEvents } from '@/lib/practice-events';
 import { useTextScale } from '@/lib/play/text-scale';
 
@@ -455,7 +456,9 @@ export function PlayerScreen(props: ScreenProps) {
       /* private mode: closed for this page only */
     }
   }, []);
-  const signUpShown = showSignUpCard({ href: signUpHref, dismissed: signUpClosed, playedSec, status: snapshot.status });
+  // The next song of the set is about to start: the card would only flash.
+  const [nextComing, setNextComing] = useState(false);
+  const signUpShown = !nextComing && showSignUpCard({ href: signUpHref, dismissed: signUpClosed, playedSec, status: snapshot.status });
 
   // ── count-in (Phase C C2; story 4.8) ───────────────────────────────────────
   // Optional, off by default, remembered per browser. One bar of clicks (4 beats
@@ -473,12 +476,15 @@ export function PlayerScreen(props: ScreenProps) {
   // click (inside the tap) and closes it here on unmount.
   const sinkRef = useRef<ClickSink | null>(null);
   useEffect(() => {
-    const sink = createClickSink();
+    const sink = takeClicks(jobId) ?? createClickSink();
     sinkRef.current = sink;
     return () => {
-      sink.close?.();
       sinkRef.current = null;
+      if (leavingForNext(jobId)) keepClicks(sink);
+      else sink.close?.();
     };
+    // One sink per player: a new song on the same page keeps it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const unprimeRef = useRef(onUnprime);
   unprimeRef.current = onUnprime;
@@ -745,7 +751,7 @@ export function PlayerScreen(props: ScreenProps) {
   const [startClosed, setStartClosed] = useState(false);
   // A tap that came before the song was ready. `armed`: the song is ready and this screen has
   // rendered once with it, so `snapshot.stems` is the mix the Mixer has already restored.
-  const [pendingStart, setPendingStart] = useState<{ jobId: string; part: Part | null; armed: boolean } | null>(null);
+  const [pendingStart, setPendingStart] = useState<{ jobId: string; part: Part | null; armed: boolean; auto?: true } | null>(null);
   // The song became ready while nobody was looking, so it did not start: the card says so.
   const [startMissed, setStartMissed] = useState(false);
   // `jobId` is not a dependency: on a song change the old song's "playing" must not count for the new one.
@@ -777,6 +783,13 @@ export function PlayerScreen(props: ScreenProps) {
     applyOps(p ? presetOps('mine', p, snapshot.stems) : resetOps(snapshot.stems));
     counted(null, onPlay, p !== null);
   };
+  // The next song of a set: as if Play was pressed. A set plays on behind another tab too.
+  const beginNext = () => {
+    firstStart();
+    counted(null, onPlay);
+    // The old page took the focus with it: Space and Enter work Play again.
+    if (!document.activeElement || document.activeElement === document.body) playButtonRef.current?.focus({ preventScroll: true });
+  };
   // The part the next Play mutes, or null: only the first Play of a song whose mix nobody touched.
   const firstPlayPart =
     (!started || resumed) && !playingNow && !snapshot.audioBlocked && !touched && presetBlocked('mine', part, snapshot.stems) === null
@@ -802,6 +815,11 @@ export function PlayerScreen(props: ScreenProps) {
     onPrime?.();
     setPendingStart({ jobId, part: p, armed: false });
   };
+  // The song before this one in a set asked for it (lib/play/auto-next.ts): it starts when it has loaded.
+  useEffect(() => {
+    if (!takeStart(jobId)) return;
+    setPendingStart({ jobId, part: null, armed: false, auto: true });
+  }, [jobId]);
   const dropStart = () => {
     setPendingStart(null);
     onUnprime?.();
@@ -815,6 +833,11 @@ export function PlayerScreen(props: ScreenProps) {
     if (!playable) return;
     if (!pendingStart.armed) {
       setPendingStart({ ...pendingStart, armed: true });
+      return;
+    }
+    if (pendingStart.auto) {
+      setPendingStart(null);
+      beginNext();
       return;
     }
     // Nobody is looking, or their part is not in this song: back to the card, ready to tap.
@@ -1401,7 +1424,17 @@ export function PlayerScreen(props: ScreenProps) {
         </div>
       </header>
 
-      {setId ? <SetListNext setId={setId} jobId={jobId} onSet={onSet} /> : null}
+      {setId ? (
+        <SetListNext
+          setId={setId}
+          jobId={jobId}
+          onSet={onSet}
+          ended={playable && snapshot.status === 'ended'}
+          // Not the chord shape sheet: it covers nothing and is left open to play from ("Follow the song").
+          hold={menuOpen || (mixOpen && !desktop) || chartOpen || infoOpen || renameOpen || pickerOpen || naming !== null}
+          onComing={setNextComing}
+        />
+      ) : null}
 
       {/* While the non-modal Mix sheet is open, what it covers (pills, chips,
           transport) and the stage above it are inert: visible, but not in the

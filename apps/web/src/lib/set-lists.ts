@@ -171,6 +171,15 @@ export function nextAfter(items: readonly SetListItem[], index: number): NextInS
 export const nextInSet = (items: readonly SetListItem[], currentJobId: string): NextInSet =>
   nextAfter(items, items.findIndex((it) => it.job_id === currentJobId));
 
+/**
+ * The first song after `index` that is still being made, when none after it can open yet
+ * (nextAfter found nothing): the one to wait for. Null otherwise.
+ */
+export function beingMadeNext(items: readonly SetListItem[], index: number): SetListItem | null {
+  if (index < 0 || nextAfter(items, index).next) return null;
+  return items.slice(index + 1).find((it) => it.state === 'processing') ?? null;
+}
+
 /** The one-line notice for skipped items ('' when none were skipped). */
 export function skippedNotice(skipped: number): string {
   if (skipped <= 0) return '';

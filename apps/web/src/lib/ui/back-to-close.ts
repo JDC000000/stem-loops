@@ -14,7 +14,8 @@
 //   Back; the browser's Forward) has no open layer, so sync() steps back over it.
 // - RULE: never navigate (router.push, router.replace, window.location) in the handler that
 //   closes a layer. The step back that follows a close takes a few ms and would undo or cancel
-//   the navigation. Navigate with the layer left open: its entry is stepped over later.
+//   the navigation. Navigate with the layer left open: its entry is stepped over later. Where a
+//   layer may close at the same time all the same, go through leaveInApp().
 import { useEffect, useRef } from 'react';
 
 const KEY = 'sheetDepth';
@@ -33,6 +34,9 @@ let users = 0;
 let stepUntil = 0;
 const STEP_MS = 500;
 const stepping = () => Date.now() < stepUntil;
+
+/** Navigations of leaveInApp() that are not over: no step and no new entry until then. */
+let leaving = 0;
 
 let listening = false;
 function listen(): void {
@@ -55,7 +59,7 @@ function depth(): number {
 
 function sync(): void {
   queued = false;
-  if (typeof window === 'undefined' || stepping()) return;
+  if (typeof window === 'undefined' || leaving > 0 || stepping()) return;
   const have = depth();
   if (have > layers.length) {
     stepUntil = Date.now() + STEP_MS;
@@ -94,6 +98,27 @@ function onPageShow(e: PageTransitionEvent): void {
   if (!e.persisted) return;
   stepUntil = 0;
   queueSync();
+}
+
+/** An in-app navigation from a page whose layers may open or close meanwhile: `go` runs once a
+ *  step under way is over, and no other step can undo it. An entry left behind is stepped over
+ *  later. Call the returned function when the page has changed, or to take the navigation back. */
+export function leaveInApp(go: () => void): () => void {
+  leaving++;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const run = () => {
+    if (stepping()) timer = setTimeout(run, 10);
+    else go();
+  };
+  run();
+  let over = false;
+  return () => {
+    if (over) return;
+    over = true;
+    clearTimeout(timer);
+    leaving--;
+    queueSync();
+  };
 }
 
 /** While `open`, the browser's Back calls `onClose` and the page stays. */

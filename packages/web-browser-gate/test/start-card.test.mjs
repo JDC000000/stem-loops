@@ -28,7 +28,8 @@ const WEB = resolve(process.env.CHORD_GATE_SRC ?? join(HERE, '../../../apps/web'
 const SHOTS = process.env.START_SHOTS;
 const CHORDS = JSON.parse(readFileSync(join(WEB, 'test/fixtures/play-chords-3m33s.json'), 'utf8'));
 const STEMS = ['drums', 'bass', 'guitar', 'keys', 'vocals', 'other'];
-const SIZES = [[320, 568], [375, 812], [844, 390], [1280, 800]];
+// 1024x625 and 1024x768: the narrowest computer card, where five natural-width parts are tightest.
+const SIZES = [[320, 568], [375, 812], [844, 390], [1024, 625], [1024, 768], [1280, 800], [1366, 625]];
 const SECTIONS = Array.from({ length: 6 }, (_, i) => ({ startSec: i * 35, endSec: (i + 1) * 35, label: 'x' }));
 const IDLE = { status: 'idle', positionSec: 0, durationSec: 0, stems: [], loop: null, degraded: null, error: null };
 const LOADING = { kind: 'loading', loaded: 3, total: 6 };
@@ -288,8 +289,15 @@ for (const vp of [[375, 812], [1280, 800]])
       assert.deepEqual(before.filter((s) => s.under), []);
       await page.keyboard.press('Escape');
       assert.equal(await page.locator('[data-testid="start-card"]').count(), 0);
-      const after = await tabStops(page, 'Shift+Tab'); // focus went to Play
+      // Focus went to Play. On a phone Play is under the chords; on a computer it leads the
+      // chords column (UI audit 12-23, 29C), first on screen and first in the Tab order (WCAG 2.4.3).
+      const desk = vp[0] >= 1024;
+      const after = await tabStops(page, desk ? 'Tab' : 'Shift+Tab');
       assert.ok(after.some((s) => s.name === 'now-shape'), JSON.stringify(after));
+      if (desk) {
+        const at = (n) => after.findIndex((s) => s.name === n);
+        assert.ok(at('transport-loop') >= 0 && at('transport-loop') < at('transport-seek') && at('transport-seek') < at('now-shape'), `Tab order: Play, Loop, the timeline, then the chords: ${JSON.stringify(after.map((s) => s.name))}`);
+      }
       assert.deepEqual(errors, []);
     } finally {
       await ctx.close();

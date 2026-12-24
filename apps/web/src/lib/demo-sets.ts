@@ -1,4 +1,4 @@
-// The four demo sets on the Song library page (Jon, 2026-12-23): jazz, rock, funk and pop, three
+// The four "demo sets" on the Song library page (Jon, 2026-12-23): jazz, rock, funk and pop, three
 // well-known songs each. CLIENT-SAFE: no I/O, no ids. The SQL is in lib/demo-sets-server.ts.
 //
 // These are not the demo songs (lib/demo-catalog.ts), which are Jon's own recordings and play for
@@ -99,6 +99,11 @@ export const SHARE_DEMO_COPY_NOTE =
 export const DEMO_SONG_LIMIT_MSG = 'You’ve already had this demo song made 3 times in the last 30 days. Please try again later.';
 /** Under "Play along" on a demo set's song. */
 export const DEMO_PLAY_NOTE = 'This makes the song’s audio in your account, in a few minutes. Demo songs don’t count toward your monthly songs.';
+
+/** On /history: the set they picked signed out, when sign-up or sign-in brings them back. */
+export const PICKED_SET_PARAM = 'open';
+export const demoSetSignup = (set: DemoSet): string =>
+  `/signup?return_to=${encodeURIComponent(`/history?${PICKED_SET_PARAM}=${set.slug}`)}`;
 
 export const demoSetApi = (slug: string): string => `/api/demo-sets/${encodeURIComponent(slug)}`;
 

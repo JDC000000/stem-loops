@@ -5,7 +5,7 @@
 //   - a 404 from /api/jobs/:id/play-chords (no artifact)      -> no chords
 //   - an artifact whose segments are all "N" (no chord)        -> no chords
 //   - the committed golden artifact (fixtures/contracts)       -> chords
-// Phone: the ⋯ menu's chord items and its accessible name. Desktop: the aside's "Show all chords".
+// Phone: the ⋯ menu's chord items and its accessible name. Desktop: the aside's "See all chords".
 import { test } from 'node:test';
 import assert from './helpers/dom-assert.mjs';
 import { readFileSync } from 'node:fs';
@@ -93,10 +93,10 @@ for (const source of [NO_ARTIFACT, ALL_N]) {
     });
   });
 
-  test(`#498 real overlay, ${source.label}: desktop aside has no "Show all chords"`, async () => {
+  test(`#498 real overlay, ${source.label}: desktop aside has no "See all chords"`, async () => {
     await withSong(source, true, async (dom) => {
       assert.equal(dom.find('[data-testid="player"]').dataset.layout, 'desktop');
-      assert.ok(!asideItems(dom).includes('Show all chords'), asideItems(dom).join(' | '));
+      assert.ok(!asideItems(dom).includes('See all chords'), asideItems(dom).join(' | '));
     });
   });
 }
@@ -114,8 +114,8 @@ test('#498 real overlay, the committed golden artifact: phone ⋯ offers the cho
   });
 });
 
-test('#498 real overlay, the committed golden artifact: desktop aside offers "Show all chords"', async () => {
+test('#498 real overlay, the committed golden artifact: desktop aside offers "See all chords"', async () => {
   await withSong(WITH_CHORDS, true, async (dom) => {
-    assert.ok(asideItems(dom).includes('Show all chords'), asideItems(dom).join(' | '));
+    assert.ok(asideItems(dom).includes('See all chords'), asideItems(dom).join(' | '));
   });
 });

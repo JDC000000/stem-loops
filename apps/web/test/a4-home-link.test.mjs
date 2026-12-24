@@ -2,7 +2,7 @@
 // quickly be able to listen and learn". Pins, on real modules, rendered markup and a MOUNTED form:
 //   1. lib/pending-link.ts: the link carried through sign-in is canonical, nonce-bound, one-shot,
 //      bounded in time, claimed atomically across tabs, and nothing in a URL is ever executed;
-//   2. the home form, rendered: link box and a 44px Paste button first, no stem picker on phones;
+//   2. the home form, rendered: link box and a 44px Paste button first, no stem picker on any screen;
 //   3. the home form, MOUNTED (happy-dom, real React effects; PR #332 round 2): the clipboard is
 //      read 0 times before the Paste tap; a signed-out link goes to sign-in with 0 job POSTs; the
 //      resume strips the marker, checks the session and starts exactly once; signed out, a wrong
@@ -196,12 +196,17 @@ test('home form: the link box and the Paste button share the first row; the file
   assert.match(css, /\.btn-field \{ height: var\(--h-field\)/);
 });
 
-test('home form: no stem picker on phones — no toggle, the chips hidden below 760px, all six sent', () => {
+test('home form: no stem picker on any screen: no toggle, no chips, no CSS that hides them, all six sent', () => {
   assert.ok(FORM.includes('id="source"'), 'sanity: the YouTube-enabled form rendered');
   assert.doesNotMatch(FORM, /options-toggle|Change/);
   const css = readFileSync(join(WEB, 'src/styles/landing.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
-  assert.match(css, /@media \(max-width: 759px\) \{\s*\.options \{ display: none; \}/);
-  assert.match(TOOL_SRC, /const sendStems = isPhone\(\) \? \[\.\.\.STEM_ORDER\] : orderedStems;/);
+  assert.doesNotMatch(FORM, /<fieldset|type="checkbox"|data-stem=|id="options"|id="readout"/, 'a stem choice is in the form');
+  assert.doesNotMatch(css, /\.options\b|\.chip(?:s|-face|-check)?\b|\.readout\b/, 'CSS of the removed picker is back');
+  // Both POST /api/jobs bodies (file, link) send the whole list, with no width branch.
+  // The mounted proof at 390 and 1440 px is toolform-no-stem-choice.test.mjs.
+  assert.equal((TOOL_SRC.match(/stems: STEM_ORDER\b/g) ?? []).length, 2);
+  assert.equal((TOOL_SRC.match(/\bstems:/g) ?? []).length, 2);
+  assert.doesNotMatch(TOOL_SRC, /isPhone|PHONE_QUERY/);
 });
 
 test('home form: one short note under the button: the 5-minute rule before the spend, the account rule, the rights line', () => {

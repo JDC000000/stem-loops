@@ -31,15 +31,15 @@ export function ShareSet({ listId, name, hasSongs, copyNote, onLink }: ShareSetP
   const [message, setMessage] = useState('');
   const field = useRef<HTMLInputElement | null>(null);
   const root = useRef<HTMLElement | null>(null);
-  /** The button to focus after the next render, so focus never falls to <body>. */
-  const focusNext = useRef<'copy' | 'keep' | 'off' | 'share' | null>(null);
+  /** What to focus after the next render (a button, or 'said': the message line), so focus never falls to <body>. */
+  const focusNext = useRef<'copy' | 'keep' | 'off' | 'share' | 'said' | null>(null);
   /** Bumped by every tap, so the first read can never overwrite what a tap did. */
   const taps = useRef(0);
 
   useEffect(() => {
     const want = focusNext.current;
     if (!want) return;
-    const el = root.current?.querySelector<HTMLButtonElement>(`[data-share="${want}"]`);
+    const el = root.current?.querySelector<HTMLElement>(`[data-share="${want}"]`);
     if (!el) return;
     focusNext.current = null;
     el.focus();
@@ -98,7 +98,7 @@ export function ShareSet({ listId, name, hasSongs, copyNote, onLink }: ShareSetP
   const turnOff = async () => {
     if (busy) return;
     if (await send('DELETE')) {
-      focusNext.current = 'share';
+      focusNext.current = hasSongs ? 'share' : 'said'; // an empty set has no Share button to go back to
       setConfirming(false);
       setMessage('Link turned off. It no longer opens this set.');
     }
@@ -188,7 +188,7 @@ export function ShareSet({ listId, name, hasSongs, copyNote, onLink }: ShareSetP
       <p className={styles.status} data-testid="set-share-limit">
         {full ? SHARE_FULL_NOTE : SHARE_LIMIT_NOTE}
       </p>
-      <p className={styles.status} role="status" data-testid="set-share-message">
+      <p className={`${styles.status} ${styles.focusTarget}`} role="status" tabIndex={-1} data-share="said" data-testid="set-share-message">
         {message}
       </p>
     </section>

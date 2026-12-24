@@ -11,6 +11,7 @@
 //   * a window made smaller while the song is open: the same as one opened at that size;
 //   * with a notice as well: Play stays whole and on top, and Tab never lands under the transport;
 //   * a phone with the chord sheet open: the player does not scroll;
+//   * loading and error: the transport's hint is its own line, the timeline keeps its width;
 //   * a very long song name, with and without an artist, alone and in a set with a long name: BPM and key are whole.
 //
 // It FAILS (does not skip) when Chromium is missing. FIT_SHOTS=<dir> saves screenshots.
@@ -240,6 +241,36 @@ test('with a notice too: Play stays whole, and Tab never lands under the transpo
       assert.deepEqual(errors, []);
     } finally {
       await ctx.close();
+    }
+  }
+  if (all.length) assert.fail(`GATE-FAIL ${all.length}:\n  ${all.join('\n  ')}`);
+});
+
+// UI audit 12-23 (29C, review R1 of #1109): the transport is one row on a computer. A loading or
+// error hint takes its own line under it, so the timeline keeps the row's width.
+test('loading and error: the hint is its own line, the timeline keeps its width', async () => {
+  const all = [];
+  for (const vp of [[1024, 768], [1366, 625], [1920, 1080]]) {
+    const widths = {};
+    for (const status of ['playing', 'loading', 'error']) {
+      const { ctx, page, errors } = await open(vp, { snap: { ...at(3), status } });
+      try {
+        await settle(page);
+        const m = await page.evaluate(() => {
+          const b = (id) => document.querySelector(`[data-testid="${id}"]`)?.getBoundingClientRect();
+          const hint = b('transport-hint');
+          return { seek: b('transport-seek').width, play: b('transport-play'), hint: hint && [hint.top, hint.bottom] };
+        });
+        widths[status] = m.seek;
+        if (status !== 'playing') {
+          if (!m.hint) all.push(`${vp.join('x')} ${status}: no hint`);
+          else if (m.hint[0] < m.play.bottom - 0.5) all.push(`${vp.join('x')} ${status}: the hint is beside the buttons, not under them`);
+          if (Math.abs(m.seek - widths.playing) > 0.5) all.push(`${vp.join('x')} ${status}: the timeline is ${Math.round(m.seek)}px, not ${Math.round(widths.playing)}px`);
+        }
+        assert.deepEqual(errors, []);
+      } finally {
+        await ctx.close();
+      }
     }
   }
   if (all.length) assert.fail(`GATE-FAIL ${all.length}:\n  ${all.join('\n  ')}`);

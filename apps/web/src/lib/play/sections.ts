@@ -490,6 +490,8 @@ export function runReadout(names: readonly string[], sections: readonly LoopRegi
 
 /** The one-time hint the first time the strip is shown (D4, Jon 2026-11-21). */
 export const STRIP_HINT = 'Tap to jump \u00b7 hold to loop';
+/** The same hint where the pointer is a mouse. */
+export const STRIP_HINT_MOUSE = 'Click to jump \u00b7 hold to loop';
 /** The one-time hint after the first extend (P2.1 "signposting the change"). */
 export const RUN_HINT = 'Looping these \u00b7 hold one to loop it alone';
 

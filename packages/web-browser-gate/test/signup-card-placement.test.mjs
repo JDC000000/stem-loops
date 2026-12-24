@@ -127,6 +127,7 @@ async function measure(browser, built, vp, c) {
     await page.waitForFunction(() => typeof window.__mount === 'function', null, { timeout: 30000 });
     const sn = c.missing ? { ...snap, degraded: { missing: ['keys'] }, stems: snap.stems.map((s) => (s.name === 'keys' ? { ...s, availability: 'unavailable' } : s)) } : snap;
     await page.evaluate((o) => window.__mount(o), { slug: SLUG, vp, rows, snap: sn, signUpHref: '/login', meta: { title: c.title, artist: c.artist, bpm: 102, key: 'A major' } });
+    if (c.set) await page.click('[data-testid="set-next-stop"]', { timeout: 30000 }); // the card waits while the next song is about to start
     await page.waitForSelector('[data-testid="player-signup"]', { timeout: 30000 });
     if (c.set) await page.waitForSelector('[data-testid="set-next-row"]', { timeout: 30000 });
     if (c.missing) await page.waitForSelector('[data-testid="player-notice"]', { timeout: 30000 });

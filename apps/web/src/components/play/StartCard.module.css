@@ -175,7 +175,7 @@
   .anchor { max-width: none; margin: 0; }
   /* Under the transport row at the top of the chords column, clear of the mixer (440px). */
   .card {
-    top: 148px;
+    top: 156px; /* clear of the "Part 1 · bar 1/4" line above it */
     left: 40px;
     right: auto;
     margin: 0;

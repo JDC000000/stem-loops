@@ -59,16 +59,16 @@ export default async function run() {
     await j.shot(page, 'player-ready');
 
     // Chords — Slice 1a: the chord STAGE is the screen (Now/Next + two bar
-    // lines); the full chart is one tap away ("Show all chords" on desktop).
+    // lines); the full chart is one tap away ("See all chords" on desktop).
     const nowName = page.locator('[data-testid="phone-chords"] [data-testid="playhead-now-name"]').first();
     const stageOk = await nowName.waitFor({ state: 'visible', timeout: 30_000 }).then(() => true, () => false);
     const slotLabels = stageOk ? await page.locator('[data-testid^="phone-slot-"]').evaluateAll((els) => els.slice(0, 6).map((e) => e.getAttribute('aria-label'))) : [];
     const chordMsg = await page.locator('[data-testid="completed-job-message"]').innerText().catch(() => '');
     j.check('chords visible on the stage (Now + bar lines)', stageOk && slotLabels.length > 0, stageOk ? `${await nowName.innerText()} | ${slotLabels.join(' | ')}` : `no stage; message="${chordMsg}"`);
-    await page.getByRole('button', { name: 'Show all chords' }).click().catch(() => {});
+    await page.getByRole('button', { name: 'See all chords' }).click().catch(() => {});
     const chip = page.locator('[data-testid="chart-sheet"] [data-testid^="chord-chip-"]').first();
     const chartOk = await chip.waitFor({ state: 'visible', timeout: 30_000 }).then(() => true, () => false);
-    j.check('the full chart opens ("Show all chords")', chartOk, chartOk ? 'chips rendered' : 'no chips in the chart sheet');
+    j.check('the full chart opens ("See all chords")', chartOk, chartOk ? 'chips rendered' : 'no chips in the chart sheet');
     await page.keyboard.press('Escape');
 
     // Mixer — mute, solo, volume, checked on the engine's gain targets.

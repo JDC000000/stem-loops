@@ -214,7 +214,7 @@ class SilentCtx {
 }
 
 /** The real Player on /jobs/job-1?set=demo over a fake engine; `sets` answers each read of the set in turn (the last one repeats). */
-async function scene({ sets, part, countIn, missing = [], signUpHref = null, jobId = 'job-1' }, body) {
+async function scene({ sets, part, countIn, missing = [], signUpHref = null, jobId = 'job-1', desktop = false }, body) {
   await withDom(async (dom) => {
     const now = Date.now;
     let ahead = 0;
@@ -255,7 +255,7 @@ async function scene({ sets, part, countIn, missing = [], signUpHref = null, job
       if (answer === 'hang') return new Promise(() => {});
       return { ok: true, status: 200, json: async () => answer };
     };
-    globalThis.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
+    globalThis.matchMedia = (query) => ({ matches: desktop && /min-width/.test(query), addEventListener() {}, removeEventListener() {} });
     globalThis.__nextRig = rig;
     globalThis.AudioContext = SilentCtx;
     globalThis.localStorage.clear();
@@ -438,7 +438,7 @@ test('the next song opens at 5 seconds, not before', async () => {
 
 test('a page that slept through the countdown counts again; a hidden one with slow timers just opens', async () => {
   const hide = (v) => Object.defineProperty(document, 'hidden', { configurable: true, get: () => v });
-  for (const [hidden, late, opens] of [[false, 1000, true], [false, 20 * 60_000, false], [true, 60_000, true], [true, 20 * 60_000, false]]) {
+  for (const [hidden, late, opens] of [[false, 1000, true], [false, 10_000, false], [false, 20 * 60_000, false], [true, 60_000, true], [true, 20 * 60_000, false]]) {
     await scene({ sets: [listOf(song(1), song(2))] }, async (t) => {
       await played(t);
       await t.end();
@@ -588,6 +588,15 @@ test('a song still being made is looked for 60 times at most', async () => {
     } finally {
       [globalThis.setInterval, globalThis.clearInterval] = real;
     }
+  });
+});
+
+test('on a computer the Mix is part of the page, so it does not hold the countdown', async () => {
+  await scene({ sets: [listOf(song(1), song(2))], desktop: true }, async (t) => {
+    await played(t);
+    assert.equal(t.q('player').getAttribute('data-layout'), 'desktop');
+    await t.end();
+    assert.equal(t.text(), 'Starts in 5');
   });
 });
 

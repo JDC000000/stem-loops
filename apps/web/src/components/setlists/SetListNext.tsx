@@ -25,6 +25,7 @@ import {
   type SetListDetail,
 } from '@/lib/set-lists';
 import { NEXT_COUNT_SEC, REQUEST_MS, dropNext, openNext } from '@/lib/play/auto-next';
+import { leaveInApp } from '@/lib/ui/back-to-close';
 import styles from './SetLists.module.css';
 
 /** The set is read again when the song ends; a slow answer does not hold the next song up. */
@@ -33,7 +34,7 @@ export const REREAD_MAX_MS = 3000;
 export const MADE_POLL_MS = 10_000;
 export const MADE_POLL_MAX = 60;
 /** A second tap on "Next song ›" this soon after the first is the same wish; later it is a plain link. */
-export const SAME_TAP_MS = 5000;
+export const SAME_WISH_MS = 5000;
 /** A tick this late means the page slept through the countdown. A hidden page's timers may run once a minute. */
 const SLEPT_MS = 2000;
 const SLEPT_HIDDEN_MS = 90_000;
@@ -69,6 +70,14 @@ export function SetListNext({ setId, jobId, onSet, ended = false, hold = false, 
   const [left, setLeft] = useState(NEXT_COUNT_SEC);
   // When the next page was asked for, until it opens or the wish is taken back.
   const askedAt = useRef<number | null>(null);
+  const leave = useRef<(() => void) | null>(null);
+  /** The page may be opening already and cannot be called back: then it opens without starting. */
+  const takeBack = useCallback(() => {
+    leave.current?.();
+    leave.current = null;
+    if (askedAt.current !== null) dropNext();
+    askedAt.current = null;
+  }, []);
 
   useEffect(() => {
     const ac = new AbortController();
@@ -89,9 +98,7 @@ export function SetListNext({ setId, jobId, onSet, ended = false, hold = false, 
   // The end of the song. A replay, a seek or a new song takes it back.
   useEffect(() => {
     if (!ended || !inSet) {
-      // While the next page is opening: it cannot be called back, but it opens without starting.
-      if (askedAt.current !== null) dropNext();
-      askedAt.current = null;
+      takeBack();
       setAfter(null);
       return undefined;
     }
@@ -112,7 +119,7 @@ export function SetListNext({ setId, jobId, onSet, ended = false, hold = false, 
       clearTimeout(slow);
       ac.abort();
     };
-  }, [ended, inSet, setId]);
+  }, [ended, inSet, setId, takeBack]);
 
   const nextJob = next && !chartOnly(next) ? next.job_id : null;
   const href = next && list ? nextHref(next, list.id) : null;
@@ -125,10 +132,11 @@ export function SetListNext({ setId, jobId, onSet, ended = false, hold = false, 
   /** False: too long ago to be the same tap, so the link may load the page itself. */
   const go = useCallback(() => {
     if (!nextJob || !href) return false;
-    if (askedAt.current !== null) return Date.now() - askedAt.current < SAME_TAP_MS;
+    if (askedAt.current !== null) return Date.now() - askedAt.current < SAME_WISH_MS;
     askedAt.current = Date.now();
     setAfter('open');
-    openNext(nextJob, href);
+    // A sheet or menu may close with this very tap: its step back must not undo the navigation.
+    leave.current = leaveInApp(() => openNext(nextJob, href));
     return true;
   }, [nextJob, href]);
   // It never opened: the request is over (lib/play/auto-next.ts), so the row stops saying "Starting…".
@@ -138,7 +146,11 @@ export function SetListNext({ setId, jobId, onSet, ended = false, hold = false, 
       askedAt.current = null;
       setAfter('stay');
     }, REQUEST_MS);
-    return () => clearTimeout(t);
+    return () => {
+      clearTimeout(t);
+      leave.current?.();
+      leave.current = null;
+    };
   }, [after]);
   useEffect(() => {
     if (!counting) return undefined;
@@ -164,8 +176,7 @@ export function SetListNext({ setId, jobId, onSet, ended = false, hold = false, 
   }, [counting, go]);
 
   const stop = () => {
-    dropNext(); // the page may be opening already: then it opens without starting
-    askedAt.current = null;
+    takeBack();
     setAfter('stay');
   };
 

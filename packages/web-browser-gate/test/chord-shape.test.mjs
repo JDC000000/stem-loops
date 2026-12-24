@@ -44,7 +44,14 @@ async function bundle() {
         import React from 'react';
         import { createRoot } from 'react-dom/client';
         import { PlayerView } from './src/components/play/Player.tsx';
+        import { setInAppGo } from './src/lib/play/auto-next.ts';
         import './src/app/globals.css';
+        // Where the app goes: the next song of a set, and the steps back of a closed sheet or menu.
+        window.__went = [];
+        setInAppGo((href) => window.__went.push(href));
+        const step = history.go.bind(history);
+        history.go = (n) => { window.__went.push(n); step(n); };
+        addEventListener('popstate', () => window.__went.push('stepped'));
         const noop = () => {};
         // A song whose every chord is this one: the job id carries the label to the route below.
         window.__relabel = (l) => { window.__job = 'song-' + encodeURIComponent(encodeURIComponent(l)); };
@@ -222,6 +229,37 @@ for (const vp of [[320, 568], [375, 812], [844, 390], [1024, 500], [1024, 768], 
       assert.ok(m.scroll <= 0, 'the page scrolls sideways');
       await page.click('[data-testid="set-next-stop"]');
       assert.equal(await page.$('[data-testid="set-next-stop"]'), null);
+      assert.deepEqual(errors, []);
+    } finally {
+      await ctx.close();
+    }
+  });
+
+for (const vp of [[375, 812], [1280, 800]])
+  test(`${vp.join('x')}, the next song of a set is opened with a chord shape open: no step back undoes it`, async () => {
+    const { ctx, page, errors, show } = await open(browser, built, vp, {}, vp[0] < 1000, '?set=demo');
+    const went = async () => { await page.waitForTimeout(100); return page.evaluate(() => window.__went); };
+    try {
+      await page.waitForSelector('[data-testid="set-next"]');
+      await page.click('[data-testid="now-shape"]');
+      await show({ kind: 'ready' }, { ...ready(), status: 'ended', positionSec: AT });
+      await page.waitForSelector('[data-testid="set-next-stop"]');
+      await page.click('[data-testid="set-next"]'); // this tap closes the sheet as well
+      const all = await went();
+      assert.deepEqual(all.slice(-3), [-1, 'stepped', '/jobs/next-job?set=demo'], 'the sheet steps back first, then the page is opened');
+      const n = all.length;
+      // The menu, opened and closed while the next page is on its way.
+      await page.click('[data-testid="player-more"]');
+      await page.waitForSelector('#player-menu');
+      await page.keyboard.press('Escape');
+      await page.waitForSelector('#player-menu', { state: 'detached' });
+      assert.equal((await went()).length, n, 'the menu stepped back over the page that is opening');
+      // After Stop, Back closes an open menu again instead of leaving the page.
+      await page.click('[data-testid="set-next-stop"]');
+      await page.click('[data-testid="player-more"]');
+      await page.waitForSelector('#player-menu');
+      await went();
+      assert.equal(await page.evaluate(() => history.state?.sheetDepth), 1);
       assert.deepEqual(errors, []);
     } finally {
       await ctx.close();

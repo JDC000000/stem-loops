@@ -98,8 +98,8 @@ for (const vp of [[375, 667], [390, 844], [430, 932]])
 // The demo songs' own charts, on short, narrow and sideways phones too: one place for the bars through the whole
 // song, the last line included. The song's last chord has no Next and is left out (issue #1039).
 const BPM = { 'lucky-ticket': 102, 'im-asking-you': 128, offline: 95 };
-/** A short name keeps its full size wherever two lines of that song's bars fit under it: Lucky Ticket, everywhere here. */
-const A_PX = 120;
+/** A short name keeps its full size wherever two lines of that song's bars fit under it: all but Offline here. */
+const FULL_PX = 120;
 for (const vp of [[320, 568], [360, 800], [375, 667], [390, 664], [667, 375], [844, 390]])
   test(`${vp.join('x')}: the bars stay where they are through each demo song`, async () => {
     for (const [slug, bpm] of Object.entries(BPM)) {
@@ -109,7 +109,7 @@ for (const vp of [[320, 568], [360, 800], [375, 667], [390, 664], [667, 375], [8
       const { ctx, page, errors } = await open(browser, built, vp, { pos: chords[0].start_sec + 0.1, grid, sections: [], payload, chordMode: 'simple' });
       try {
         const tops = new Map();
-        let largestA = 0;
+        let largest = 0;
         const at = chords.slice(0, -1).filter((_, i) => i % 4 === 0 || i > chords.length - 12);
         for (const c of at) {
           await moveTo(page, c.start_sec + 0.12);
@@ -117,13 +117,50 @@ for (const vp of [[320, 568], [360, 800], [375, 667], [390, 664], [667, 375], [8
           const s = await page.evaluate(read);
           tops.set(Math.round(s.grid), `${s.now} before ${c.start_sec}`);
           assert.ok(s.px >= 72, `${slug}: ${JSON.stringify(s)}`);
-          if (s.now === 'A') largestA = Math.max(largestA, s.px);
+          largest = Math.max(largest, s.px);
         }
         assert.deepEqual(errors, []);
         assert.equal(tops.size, 1, `${slug}: ${JSON.stringify([...tops])}`);
-        if (slug === 'lucky-ticket') assert.ok(largestA === A_PX, `${slug}: A is ${largestA}px`);
+if (slug !== 'offline') assert.equal(largest, FULL_PX, slug);
       } finally {
         await ctx.close();
       }
     }
   });
+
+// A loop whose last and first line are both tall (four chords in a bar): they stand together only at the end of
+// the loop, and the bars must not move there either.
+for (const vp of [[360, 640], [375, 667]])
+  test(`${vp.join('x')}: the bars stay where they are all through a loop`, async () => {
+    const plain = (i) => [[['A:maj', 'D:maj', 'E:maj', 'F#:min'][i % 4], 4]];
+    const dense = [['A:maj', 1], ['F#:min', 1], ['D:maj', 1], ['E:maj', 1]];
+    const { payload, grid, beat } = synth(Array.from({ length: 20 }, (_, i) => (i < 4 || (i >= 12 && i < 16) ? dense : plain(i))), 100);
+    const loop = { startSec: 0.5, endSec: 0.5 + 64 * beat };
+    const { ctx, page, errors } = await open(browser, built, vp, { pos: 0.6, grid, sections: [], payload, loop, chordMode: 'simple' });
+    try {
+      const tops = new Set();
+      for (let bar = 0; bar < 16; bar += 1) {
+        await moveTo(page, 0.5 + (bar * 4 + 0.3) * beat, loop);
+        tops.add(Math.round((await page.evaluate(read)).grid));
+      }
+      assert.deepEqual(errors, []);
+      assert.equal(tops.size, 1, `${[...tops]}`);
+    } finally {
+      await ctx.close();
+    }
+  });
+
+test('320x568, usual text: a few bars with four long names do not take the bars away from the whole song', async () => {
+  const dense = ['F#:min7', 'C#:min7', 'G#:min7', 'B:min7'].map((label) => [label, 1]);
+  const bars = Array.from({ length: 20 }, (_, i) => (i < 4 || (i >= 12 && i < 16) ? dense : [[['A:maj', 'D:maj', 'E:maj', 'F#:min'][i % 4], 4]]));
+  const { payload, grid, beat } = synth(bars, 100);
+  const { ctx, page } = await open(browser, built, [320, 568], { pos: 0.6, grid, sections: [], payload, chordMode: 'detailed' });
+  try {
+    for (let bar = 0; bar < bars.length - 1; bar += 1) {
+      await moveTo(page, 0.5 + (bar * 4 + 0.3) * beat);
+      assert.ok(await page.$('[data-testid="phone-line-current"]'), `no bars at bar ${bar + 1}`);
+    }
+  } finally {
+    await ctx.close();
+  }
+});

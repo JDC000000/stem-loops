@@ -1222,10 +1222,17 @@ const PhoneChords: FC<PhoneChordsProps> = ({ runs, model, positionSec, activeIdx
           ),
     [wide, model, runs, widthPx],
   );
-  // The song's tallest two lines on screen together, and its tallest line. In a loop its last and first line meet too.
+  // The song's tallest two lines on screen together, and its tallest line. In a loop its last and first line meet too,
+  // and that counts all through the loop.
   const tallest = Math.max(0, ...leastH);
   const tallestTwo = useMemo(() => Math.max(0, ...leastH.map((h, i) => (i + 1 < leastH.length ? h + leastH[i + 1] + LINE_GAP_PX : h))), [leastH]);
-  const twoH = loop && next >= 0 && next <= line ? Math.max(tallestTwo, leastH[line] + leastH[next] + LINE_GAP_PX) : tallestTwo;
+  const loopFrom = loop?.startSec ?? null;
+  const loopTo = loop?.endSec ?? null;
+  const twoH = useMemo(() => {
+    if (loopFrom === null || loopTo === null || !leastH.length) return tallestTwo;
+    const inLoop = model.lines.flatMap((l, i) => (l.cells.some((c) => model.cells[c].endSec > loopFrom + 0.01 && model.cells[c].startSec < loopTo - 0.01) ? [i] : []));
+    return inLoop.length ? Math.max(tallestTwo, leastH[inLoop[0]] + leastH[inLoop[inLoop.length - 1]] + LINE_GAP_PX) : tallestTwo;
+  }, [leastH, tallestTwo, loopFrom, loopTo, model]);
   const nextColPx = nextLabelH + Math.ceil(NEXT_PX * 1.1) + 6;
   /** The row's height with a name of this size in it: Next's column is taller than a small one. */
   const rowPx = (px: number) => Math.max(Math.ceil(px * 1.05), nextColPx);
@@ -1241,7 +1248,7 @@ const PhoneChords: FC<PhoneChordsProps> = ({ runs, model, positionSec, activeIdx
   }, [wide, heightPx, widthPx, names, fullLadder, wordsH, tallest, twoH, nextColPx]);
   // The smallest phones with large text: 72 and one line of bars do not both fit, and 72 wins (#993 option C).
   // Then it is so for the whole song, so the bars never come and go between two chords.
-  const noBars = shortPortrait && !wide && heightPx > 0 && !songPx && stageChromePx(NOW_FLOOR_PX, false) + wordsH <= heightPx;
+  const noBars = textScale > 1 && shortPortrait && !wide && heightPx > 0 && !songPx && stageChromePx(NOW_FLOOR_PX, false) + wordsH <= heightPx;
   const ladder = songPx ? fullLadder.filter((px) => px <= songPx) : fullLadder;
   // THE LADDER (review of #333, rounds 1 and 2). Now >= 72px comes first,
   // then the NEXT bar line, then Next's own size:

@@ -92,8 +92,8 @@ const FIX = Object.fromEntries(SLUGS.map((s) => [s, JSON.parse(readFileSync(join
 // 120 to 72 because a line of chords more fits now (68) or the line is drawn at its full height
 // (6), all at 320x568 and, with a notice, 375x667; 0 under 72 anywhere; the owner sees the
 // pictures before it merges), and by the fixed chord row (Jon's card 2026-12-24, asked with before and after pictures: a wide
-// chord is set smaller beside Next so the bars never jump; phones got the steps 112, 104, 88 and 80; 308 of 1,610 samples
-// down, 411 up, 0 under 72 anywhere); minimum over every sample of the name (both views,
+// chord is set smaller beside Next so the bars never jump; phones got the steps 112, 104, 88 and 80; 310 of 1,610 samples
+// down, 387 up, 0 under 72 anywhere); minimum over every sample of the name (both views,
 // every song that has it). [viewport][name] = [notice off, notice on].
 // ---------------------------------------------------------------------------
 export const NOW_BASELINE = {
@@ -112,15 +112,15 @@ export const NOW_SAMPLES = {
   /* SAMPLES-START */
   '320x568': {
     'lucky-ticket|simple|0': '72,72,72,72,72,72,72,72,72,72,72,72,72,72,72,72',
-    'lucky-ticket|simple|1': '120,120,120,80,80,88,120,80,96,120,120,80,80,80,96,120',
+    'lucky-ticket|simple|1': '120,120,104,72,72,80,88,72,96,96,96,72,72,72,88,120',
     'lucky-ticket|detailed|0': '96,96,96,96,96,96,96,96,96,96,80,72,72,72,72,72,96,80,96,72,96,72,72,72,72',
     'lucky-ticket|detailed|1': '72,72,72,72,72,72,72,72,72,72,72,72,72,72,72,72,72,72,72,72,72,72,72,72,72',
     'im-asking-you|simple|0': '72,72,72,72,72,72,72,72,72,72,72,72,72,72,72',
-    'im-asking-you|simple|1': '120,120,120,120,120,120,120,120,120,120,120,120,120,120,120',
+    'im-asking-you|simple|1': '120,120,120,120,120,88,112,120,112,112,112,96,96,96,96',
     'im-asking-you|detailed|0': '96,88,80,96,80,80,80,96,80,96,96,96,96,96,72,96',
     'im-asking-you|detailed|1': '72,72,72,72,72,72,72,72,72,72,72,72,72,72,72,72',
     'offline|simple|0': '72,72,72,72,72,72,72,72,72,72,72,72,72,72,72,72,72,72,72,72',
-    'offline|simple|1': '120,120,120,120,120,80,80,80,80,80,80,88,120,120,120,80,80,120,120,120',
+    'offline|simple|1': '120,120,96,112,96,72,72,72,72,72,72,80,120,120,96,72,72,120,96,80',
     'offline|detailed|0': '96,96,96,96,88,80,80,72,96,96,96,72,72,72,96,80,96,96,96,96,72,96,96',
     'offline|detailed|1': '72,72,72,72,72,72,72,72,72,72,72,72,72,72,72,72,72,72,72,72,72,72,72',
   },

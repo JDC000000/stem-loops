@@ -202,3 +202,29 @@ def test_the_share_of_the_song_that_is_sung_is_measured_over_the_whole_song():
     quiet = {**FULL, "vocals": 0}
     stems = _song(FULL, quiet, quiet, quiet, quiet)
     assert part_sound(window_power(stems, SR), 20, 30).song_vocals == pytest.approx(0.2)
+
+
+def test_a_song_nobody_sings_in_follows_the_same_rule():
+    for lead in ("guitar", None):
+        sound = stem_check.PartSound(0.0, False, 0, 0.5, lead, 0.0)
+        assert checked_name("solo", 0.59, sound) == ("instrumental", 0.5)
+        assert checked_name("solo", 0.3, sound) == ("instrumental", 0.3)
+        assert checked_name("solo", 0.6, sound) == ("solo", 0.6)
+        assert checked_name("verse", 0.5, sound) == ("verse", 0.5)
+        assert checked_name("verse", 0.9, sound) == ("verse", 0.9)
+        assert checked_name("breakdown", 0.4, sound) == ("breakdown", 0.4)
+
+
+def test_drums_and_bass_alone_is_a_breakdown_before_anything_else_in_a_song_with_little_singing():
+    sound = stem_check.PartSound(0.0, True, 0, 0.96, None, 0.1)
+    assert checked_name("solo", 0.4, sound) == ("breakdown", 0.4)
+
+
+def test_a_weak_solo_someone_sings_in_keeps_its_name_in_a_song_with_little_singing():
+    sound = stem_check.PartSound(0.5, True, 0, 0.5, "guitar", 0.2)
+    assert checked_name("solo", 0.4, sound) == ("solo", 0.4)
+
+
+def test_a_part_measured_without_the_song_share_is_treated_as_a_sung_song():
+    sound = stem_check.PartSound(0.0, True, 0, 0.5, "guitar")
+    assert checked_name("verse", 0.9, sound) == ("solo", 0.5)

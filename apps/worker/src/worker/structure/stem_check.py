@@ -2,7 +2,8 @@
 
 The model hears the whole mix; the stems say directly whether anyone sings. Two names follow
 Jon's definitions (2026-12-22): a solo is led by guitar or piano, and a breakdown is quiet,
-usually drums and bass only. A name given here is a guess ("Solo?" in the player) until it has
+usually drums and bass only. (In songs with little singing a lead is just the tune: see
+FEW_VOCALS_SHARE.) A name given here is a guess ("Solo?" in the player) until it has
 been checked against real songs, so it never scores above ``GUESS_CONFIDENCE``.
 
 Intros and outros are left alone: they are named for where they are, not for what plays.
@@ -40,8 +41,9 @@ SILENT_SHARE = 0.2
 LEAD_RISE_DB = 3.0
 
 # When people sing in less of the song than this, an instrument carries the tune, so a lead alone
-# does not make a solo: only the model's own name counts, and only from SURE_SOLO up.
-# (Ten songs, 2026-12-24: seven instrumental ones 0 to 0.21, three sung ones 0.32 to 0.52.)
+# does not make a solo, and in a part nobody sings in the model's own "solo" counts only from
+# SURE_SOLO up. (Ten songs, 2026-12-24, measured on the playback stems in a browser, not by
+# part_sound: seven instrumental ones 0 to 0.21, three sung ones 0.32 to 0.52.)
 FEW_VOCALS_SHARE = 0.25
 SURE_SOLO = 0.6
 

@@ -94,7 +94,7 @@ export function primaryAction(songs: readonly SetSong[]): { song: SetSong; label
   return song ? { song, label: PLAY_SET } : null;
 }
 /** Under the set's name while any song has chords but no audio. */
-export const COPY_HINT = 'Chords now. Open a song to get its audio.';
+export const COPY_HINT = 'You can read the chords now. Open a song to get its audio.';
 /** With some songs ready as well: the play mark on a row is what tells them apart. */
 export const COPY_HINT_MIXED = 'Songs marked ▶ play now. Open another to get its audio.';
 export const OPENING = 'Getting this song ready…';

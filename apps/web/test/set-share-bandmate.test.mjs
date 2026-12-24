@@ -283,7 +283,7 @@ test('S5 a song being made and one with chords only each have an arrow; the firs
     for (const row of rows) assert.deepEqual([row.lastElementChild.textContent, row.lastElementChild.getAttribute('aria-hidden')], ['›', 'true']);
     assert.equal(rows[0].querySelector('[data-testid="bandmate-chip"]').textContent, 'Getting ready');
     assert.equal(rows[1].querySelector('[data-testid="bandmate-chip"]'), null);
-    assert.equal(q(dom, 'bandmate-hint').textContent, 'Chords now. Open a song to get its audio.');
+    assert.equal(q(dom, 'bandmate-hint').textContent, 'You can read the chords now. Open a song to get its audio.');
     await dom.unmountAll();
   });
 });

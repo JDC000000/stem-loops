@@ -538,7 +538,7 @@ test('a set joined from a share link (from_share) shows the bandmate view (29C S
   });
 });
 
-test('a bandmate’s copy: "Edit" opens the controls in edit mode, copied charts are not dimmed under the "Chords now" line, and Done goes back (30B play test #6)', async () => {
+test('a bandmate’s copy: "Edit" opens the controls in edit mode, copied charts are not dimmed under the line about them, and Done goes back (30B play test #6)', async () => {
   const id = LIST;
   await withDom(async (dom) => {
     const items = [
@@ -551,7 +551,7 @@ test('a bandmate’s copy: "Edit" opens the controls in edit mode, copied charts
       await dom.mount(React.createElement(SetListView, { id }));
       await dom.act();
       // One line under the name, not a chip per row.
-      assert.equal(byId(dom, 'bandmate-hint').textContent, 'Chords now. Open a song to get its audio.');
+      assert.equal(byId(dom, 'bandmate-hint').textContent, 'You can read the chords now. Open a song to get its audio.');
       assert.equal(byId(dom, 'bandmate-chip'), null);
       await dom.act(async () => { dom.find('[data-testid="bandmate-edit"]').click(); });
       assert.ok(dom.find('[data-testid="set-view"]'));

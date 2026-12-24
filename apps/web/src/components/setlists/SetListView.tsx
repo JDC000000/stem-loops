@@ -813,7 +813,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
             <button
               ref={editButton}
               type="button"
-              className={editing ? kit.primary : kit.secondary}
+              className={kit.secondary}
               data-testid="set-edit"
               aria-controls={itemCount > 0 ? 'set-items-list' : undefined}
               onClick={toggleEditing}

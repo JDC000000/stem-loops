@@ -567,6 +567,34 @@ for (const [w, h] of [[390, 844], [320, 568]]) {
   });
 }
 
+test('an empty set in Edit @ 390x844: "Delete set" stands under the page\'s next step, not beside it', async () => {
+  assert.ok(browser && built, 'setup test did not run or failed');
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  const page = await ctx.newPage();
+  await page.route('**/*', async (route) => {
+    const u = new URL(route.request().url());
+    if (u.hostname !== 'gate.test') return route.abort();
+    if (u.pathname === '/')
+      return route.fulfill({ contentType: 'text/html', body:
+        '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
+        '<link rel="stylesheet" href="/out.css"></head><body><div id="root"></div><script src="/out.js"></script></body></html>' });
+    if (u.pathname === '/out.js') return route.fulfill({ contentType: 'text/javascript', body: built.js });
+    if (u.pathname === '/out.css') return route.fulfill({ contentType: 'text/css', body: built.css });
+    if (u.pathname === `/api/set-lists/${LIST}`)
+      return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ list: { id: LIST, name: 'JAMS', is_demo: false, items: [] } }) });
+    return route.fulfill({ status: 404, body: '' });
+  });
+  try {
+    await page.goto('http://gate.test/');
+    await page.locator('[data-testid="set-edit"]').tap();
+    const del = await page.locator('[data-testid="set-delete"]').boundingBox();
+    const next = await page.locator('[data-testid="set-empty"] ~ :is(a, button)').first().boundingBox();
+    assert.ok(del.y >= next.y + next.height + 8, `Delete set starts at ${del.y}, the button above it ends at ${next.y + next.height}`);
+  } finally {
+    await ctx.close();
+  }
+});
+
 test('close Chromium', async () => {
   await browser?.close();
 });

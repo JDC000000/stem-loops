@@ -209,7 +209,7 @@ export function ShareSet({ open, onClose, returnFocus, listId, name, hasSongs, c
               </div>
             ) : (
               <div className={styles.shareActions}>
-                <button type="button" className={kit.primary} data-share="copy" data-autofocus onClick={copy}>
+                <button type="button" className={kit.secondary} data-share="copy" data-autofocus onClick={copy}>
                   Copy link
                 </button>
                 {typeof globalThis.navigator?.share === 'function' ? (

@@ -231,3 +231,22 @@ test('a library with only a live (unremovable) row and a search with no match sa
     assert.equal(q(dom, 'library-empty') === null, true);
   });
 });
+
+// The demo sets under the list scroll a picked set's card into view in their own first effect
+// (DemoSets.tsx). A list that sorted itself again after that moved the card off screen.
+test('the list is in its final order when its neighbours run their first effect', async () => {
+  const live = (n) => ({ ...song(n, `Tune ${n}`), key: `job-${n}`, id: `job-${n}`, entryId: null, source: 'library', state: 'ready' });
+  await withDom(async (dom) => {
+    const order = () => [...dom.document.querySelectorAll('[data-testid="song-title"]')].map((e) => e.textContent);
+    let seen = null;
+    const Below = () => {
+      React.useEffect(() => { seen = order(); }, []);
+      return null;
+    };
+    const d = { ...deps(async () => true), lastOpened: () => ({ 'job-3': 5000 }) };
+    await dom.mount(React.createElement(React.Fragment, null, React.createElement(LibraryList, { songs: [live(1), live(2), live(3)], deps: d }), React.createElement(Below)));
+    await tick(dom);
+    assert.deepEqual(seen, ['Tune 3', 'Tune 1', 'Tune 2'], 'last opened first, from the first draw');
+    assert.deepEqual(order(), seen, 'and it does not move after that');
+  });
+});

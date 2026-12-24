@@ -1,7 +1,6 @@
 // WaitDemo driven in a DOM (1136 R1 step 3): the way out of the demo while the song is being made.
-// The bar covers the demo player's own back arrow, and an installed iOS app has no browser Back, so
-// the waiting bar has a quiet "Back" that closes the demo the way the player's back does and gives the
-// focus to "Play a demo song". Harness: the one in test/wait-demo-flow.test.mjs.
+// An installed iOS app has no browser Back, so the demo player's own arrow, "Back to your song", must
+// work: it closes the demo and gives the focus to "Play a demo song". The bar adds no second Back. Harness: the one in test/wait-demo-flow.test.mjs.
 import { test } from 'node:test';
 import assert from './helpers/dom-assert.mjs';
 import { readFileSync, writeFileSync, mkdirSync, mkdtempSync } from 'node:fs';
@@ -26,9 +25,12 @@ let js = toJs('src/components/play/WaitDemo.tsx');
 for (const [spec, to] of Object.entries(stubs)) js = js.split(`from '${spec}'`).join(`from '${to}'`);
 put('WaitDemo.mjs', js);
 const React = (await import('react')).default;
-const { WaitDemo, WAIT_BAR_BACK, WAIT_BAR_BACK_LABEL } = await import(pathToFileURL(join(dir, 'WaitDemo.mjs')).href);
+const { WaitDemo } = await import(pathToFileURL(join(dir, 'WaitDemo.mjs')).href);
 
-const Layer = ({ bar }) => React.createElement('div', { 'data-testid': 'layer' }, bar);
+// The layer's own back arrow, as PlayerHeader draws it from backLabel and onClose.
+const Layer = ({ bar, onClose, backLabel }) =>
+  React.createElement('div', { 'data-testid': 'layer' }, bar, React.createElement('button', { type: 'button', 'data-testid': 'player-back', 'aria-label': backLabel, onClick: onClose }));
+const BAR = '[data-testid="wait-bar"]';
 const PLAY = '[data-testid="wait-demo-play"]';
 const GO = '[data-testid="wait-bar-go"]';
 async function drive(warm, state, body) {
@@ -45,27 +47,18 @@ async function drive(warm, state, body) {
   });
 }
 const ok = () => ({ mod: Promise.resolve({ default: Layer }), demos: Promise.resolve([]) });
-const BACK = '[data-testid="wait-bar-back"]';
+const BACK = '[data-testid="player-back"]';
 
-test('the waiting bar has a quiet "Back" that says where it goes', async () => {
+test('while the song is being made the one way out is the player\'s arrow, "Back to your song"', async () => {
   await drive(ok, { kind: 'waiting', pct: 40 }, async ({ dom, click }) => {
     await click(PLAY);
-    const back = dom.find(BACK);
-    assert.ok(back, 'no Back in the waiting bar');
-    assert.equal(back.tagName, 'BUTTON');
-    assert.equal(back.getAttribute('type'), 'button');
-    assert.equal(back.getAttribute('aria-label'), WAIT_BAR_BACK_LABEL);
-    assert.equal(WAIT_BAR_BACK_LABEL, 'Back to the waiting page');
-    assert.equal(back.textContent, WAIT_BAR_BACK);
-    assert.equal(WAIT_BAR_BACK, 'Back');
-    assert.match(back.className, /\bquiet\b/, 'Back is not the quiet style');
-    assert.doesNotMatch(back.className, /\bprimary\b/, 'Back is a primary button');
-    assert.equal(dom.find(GO), null, 'a second button in the waiting bar');
+    assert.equal(dom.find(BACK).getAttribute('aria-label'), 'Back to your song');
+    assert.equal(dom.find(BAR).querySelectorAll('button, a').length, 0, 'a second way out in the waiting bar');
     await click(BACK); // closed again, so the browser Back is not left armed
   });
 });
 
-test('"Back" closes the demo the way the player back does and gives the focus to "Play a demo song"', async () => {
+test('"Back to your song" closes the demo and gives the focus to "Play a demo song"', async () => {
   await drive(ok, { kind: 'waiting', pct: 40 }, async ({ dom, changes, click }) => {
     await click(PLAY);
     assert.ok(dom.find('[data-testid="layer"]'), 'setup: the demo did not open');
@@ -78,11 +71,11 @@ test('"Back" closes the demo the way the player back does and gives the focus to
   });
 });
 
-test('the ready, failed and trouble bars have no "Back": their own button closes the demo', async () => {
+test('the ready, failed and trouble bars have one button, and it closes the demo', async () => {
   for (const state of [{ kind: 'ready' }, { kind: 'failed' }, { kind: 'trouble' }]) {
     await drive(ok, state, async ({ dom, changes, click }) => {
       await click(PLAY);
-      assert.equal(dom.find(BACK), null, `${state.kind}: a Back beside the bar's own button`);
+      assert.equal(dom.find(BAR).querySelectorAll('button, a').length, 1, `${state.kind}: a Back beside the bar's own button`);
       await click(GO);
       assert.equal(dom.find('[data-testid="layer"]'), null, `${state.kind}: the demo is still open`);
       assert.deepEqual(changes, [true, false]);
@@ -90,7 +83,7 @@ test('the ready, failed and trouble bars have no "Back": their own button closes
   }
 });
 
-test('a demo that fails to load leaves the focus on "Play a demo song", and "Back" stays in the tab order', async () => {
+test('a demo that fails to load leaves the focus on "Play a demo song", and the arrow stays in the tab order', async () => {
   await drive(() => ({ mod: Promise.reject(new Error('x')), demos: Promise.resolve([]) }), { kind: 'waiting', pct: 40 }, async ({ dom, changes, click }) => {
     await click(PLAY); assert.deepEqual(changes, [true, false]);
     assert.ok(dom.window.document.activeElement === dom.find(PLAY), 'the focus left the button that failed');

@@ -26,7 +26,7 @@ export const ERROR_COPY: Record<string, { headline: string; action: string }> = 
   // running out, a cancelled prediction. None of those is about the song, and "Try a
   // different song" sent people away from a track that would work on a retry.
   SEPARATION_FAILED: {
-    headline: 'Something broke on our end, so there is nothing wrong with your song.',
+    headline: 'Something broke on our end.',
     action: 'Add the same song again in a few minutes.',
   },
   EXTRACTION_FAILED: { headline: "We couldn't find a steady beat in this audio.", action: 'Try a longer song with a clear beat.' },
@@ -238,6 +238,9 @@ export const USAGE_RETURNED_SENTENCES: readonly string[] = [
   UPLOAD_ADDED_SENTENCE,
 ];
 
+/** After "Something broke on our end." on a failed song's page: the song is not the cause. */
+export const SONG_IS_FINE = 'Your song is fine.';
+
 /**
  * The sentence in a failed job's box on /jobs/[id]. For SEPARATION_FAILED (a provider
  * outage, not the song) the web map's sentence wins over the worker's "Try a different
@@ -253,7 +256,8 @@ export function failedJobMessage(job: { error_code?: string | null; error_messag
     const stored = job.error_message_user ?? '';
     const returned = USAGE_RETURNED_SENTENCES.filter((s) => stored.includes(s));
     // No `action`: the button under it is the next step, and the two must not disagree (30C R2).
-    return [copy.headline, ...returned].filter(Boolean).join(' ');
+    const fine = code === 'SEPARATION_FAILED' ? SONG_IS_FINE : '';
+    return [copy.headline, fine, ...returned].filter(Boolean).join(' ');
   }
   return job.error_message_user ?? FAILED_JOB_FALLBACK;
 }
@@ -291,7 +295,7 @@ export const UPLOAD_CONNECTION_LOST_MSG =
 // ── What else to do about a failed link song (30B items 3 and 4) ────────────────────────────
 // Shown under the reason, from the `options` GET /api/jobs/:id/retry computes for THIS account.
 export const UPLOAD_FILE_LABEL = 'Upload the file';
-export const LINKS_OFF_STEP = 'YouTube links are off right now, so upload the file to try it again.';
+export const LINKS_OFF_STEP = 'YouTube links are off right now, so upload the file to try again.';
 export const UPLOAD_FILE_INSTEAD_LABEL = 'Upload the file instead';
 export const TRY_ANOTHER_LINK_LABEL = 'Try another link';
 export const GO_TO_SONGS_LABEL = 'Go to your songs';

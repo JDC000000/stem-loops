@@ -166,6 +166,15 @@ export function failedHeading(job: Job): string {
   return name === null ? 'We couldn’t finish your song' : `We couldn’t finish “${name}”`;
 }
 
+/** The stalled page: the song by name when it has one. */
+export function stalledHeading(job: Job | null | undefined): string {
+  const name = job ? shownSongName(job) : null;
+  return name === null ? 'This is taking too long' : `“${name}” is taking too long`;
+}
+
+/** Every small line on this page: 14 px, never less. */
+const NOTE_SIZE = 'var(--text-md)';
+
 /** The failed page's quiet way back (29B, design jury round 1): beside its one next step, never instead. */
 export const BACK_TO_SONGS_LABEL = 'Back to your songs';
 
@@ -722,7 +731,7 @@ export default function JobView({
           data-testid="job-stalled"
           style={{ width: '100%', maxWidth: 560, padding: '20px 24px', borderRadius: 'var(--radius-lg)', background: 'var(--status-failed-bg)' }}
         >
-          <h1 style={{ margin: '0 0 8px', fontSize: 'var(--text-xl)' }}>This is taking too long</h1>
+          <h1 style={{ margin: '0 0 8px', fontSize: 'var(--text-xl)' }}>{stalledHeading(job)}</h1>
           <p style={{ margin: 0 }}>
             {trouble.stall === 'queued'
               ? `Your song has been waiting in line for more than ${minutes(QUEUED_STALL_MS)} minutes and nothing has picked it up.`
@@ -741,9 +750,6 @@ export default function JobView({
             >
               Check again
             </button>
-            <Link href="/" className="jp-back" style={{ fontSize: 'var(--text-md)' }}>
-              Start a new song →
-            </Link>
           </div>
         </div>
       ) : (
@@ -793,7 +799,7 @@ function TrimNote({ job }: { job: Job }) {
   const note = jobTrimNote(job);
   if (!note) return null;
   return (
-    <p data-testid="trim-note" style={{ margin: 0, color: 'var(--text-muted)', fontSize: 'var(--text-sm, 13px)' }}>
+    <p data-testid="trim-note" style={{ margin: 0, color: 'var(--text-muted)', fontSize: NOTE_SIZE }}>
       {note}
     </p>
   );
@@ -806,7 +812,7 @@ function WaitNote({ job }: { job: Job }) {
   const retrying = jobAutoRetryNote(job as AutoRetryJob) !== null;
   return (
     // Lined up with the bar, or centred under the retry line when there is no bar.
-    <p data-testid="wait-note" style={{ width: retrying ? 'auto' : '100%', maxWidth: 560, margin: 0, color: 'var(--text-muted)', fontSize: 'var(--text-sm, 13px)' }}>
+    <p data-testid="wait-note" style={{ width: retrying ? 'auto' : '100%', maxWidth: 560, margin: 0, color: 'var(--text-muted)', fontSize: NOTE_SIZE }}>
       {retrying ? WAIT_CLOSE_MSG : WAIT_MSG}
     </p>
   );
@@ -822,7 +828,7 @@ function AutoRetryNote({ job }: { job: Job }) {
   const note = jobAutoRetryNote(job as AutoRetryJob);
   if (!note) return null;
   return (
-    <p data-testid="auto-retry-note" style={{ margin: 0, color: 'var(--text-muted)', fontSize: 'var(--text-sm, 13px)' }}>
+    <p data-testid="auto-retry-note" style={{ margin: 0, color: 'var(--text-muted)', fontSize: NOTE_SIZE }}>
       {note}
     </p>
   );
@@ -832,7 +838,7 @@ function AutoRetryNote({ job }: { job: Job }) {
 function RetryOfLine({ retryOf }: { retryOf: string | null }) {
   if (!retryOf) return null;
   return (
-    <p data-testid="job-retry-of" style={{ margin: '8px 0 0', color: 'var(--text-muted)', fontSize: 'var(--text-sm, 13px)' }}>
+    <p data-testid="job-retry-of" style={{ margin: '8px 0 0', color: 'var(--text-muted)', fontSize: NOTE_SIZE }}>
       {RETRY_OF_LABEL}{' '}
       {/* ≥ 24 px tall tap target (brand: nothing under 24 px), though the text is 13 px. */}
       <Link
@@ -881,7 +887,7 @@ export function RetryActions({
           >
             {RETRY_BUTTON_LABEL}
           </button>
-          <p data-testid="job-retry-cost" style={{ margin: '8px 0 0', fontSize: 'var(--text-sm, 13px)' }}>
+          <p data-testid="job-retry-cost" style={{ margin: '8px 0 0', fontSize: NOTE_SIZE }}>
             {info?.charge === 'charged' ? RETRY_COST_CHARGED : RETRY_COST_FREE}
           </p>
         </>
@@ -978,7 +984,7 @@ export function OtherWays({ options: o, eligible, freeUploadAdded }: { options: 
         })}
       </div>
       {notes.length ? (
-        <p data-testid="job-options-note" style={{ margin: '12px 0 0', fontSize: 'var(--text-sm, 13px)' }}>
+        <p data-testid="job-options-note" style={{ margin: '12px 0 0', fontSize: NOTE_SIZE }}>
           {notes.join(' ')}
           {buy ? (
             <>

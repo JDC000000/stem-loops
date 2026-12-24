@@ -377,7 +377,8 @@ test('#561: JobView.tsx trouble and stall messages are whole sentences', () => {
     '? `Your song has been waiting in line for more than ${minutes(QUEUED_STALL_MS)} minutes and nothing has picked it up.`',
     ': `Your song stopped making progress more than ${minutes(ACTIVE_STALL_MS)} minutes ago.`}{\' \'}',
     'It may still finish, so you can check again, or start over with the song.',
-    "<h1 style={{ margin: '0 0 8px', fontSize: 'var(--text-xl)' }}>This is taking too long</h1>",
+    "<h1 style={{ margin: '0 0 8px', fontSize: 'var(--text-xl)' }}>{stalledHeading(job)}</h1>",
+    "return name === null ? 'This is taking too long' : `“${name}” is taking too long`;",
     "<h1 style={{ margin: '0 0 8px', fontSize: 'var(--text-xl)' }}>We can&apos;t get an update right now</h1>",
   ];
   for (const l of lines) assert.ok(src.includes(l), `JobView.tsx lost: ${l}`);

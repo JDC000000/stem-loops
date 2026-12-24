@@ -413,6 +413,6 @@ test('29B: no "Back to your songs" when the box\'s own step already is "Go to yo
 
 test('links off with an upload to offer: the box says why the button asks for a file', () => {
   const html = decode(render(LINK_FAILED, { action: 'none', options: { ...OPT, upload: 'plan', links: 'off' } }));
-  assert.match(html, /YouTube links are off right now, so upload the file to try it again\./);
+  assert.match(html, /YouTube links are off right now, so upload the file to try again\./);
   assert.doesNotMatch(decode(render(LINK_FAILED, { action: 'none', options: { ...OPT, upload: 'plan' } })), /YouTube links are off/);
 });

@@ -396,7 +396,7 @@ test('a failed job renders its own box and mounts no player', () => {
 // songs over our outage. For SEPARATION_FAILED only, the box speaks from ERROR_COPY.
 const WORKER_SEPARATION_SENTENCE = 'Stem separation failed for this song. Try a different song.';
 // 30B R2: no action sentence any more; the box's one button is the next step, so the two cannot disagree.
-const SEPARATION_BOX = 'Something broke on our end, so there is nothing wrong with your song.';
+const SEPARATION_BOX = 'Something broke on our end. Your song is fine.';
 
 /** The decoded text of the failed box's sentence (the <p> after its <h1>). */
 function failedBoxText(html) {
@@ -509,9 +509,17 @@ test('stalled QUEUED job: says so, offers Check again and a way out, and shows n
   assert.match(html, /role="alert"/);
   assert.match(html, /waiting in line for more than 90 minutes/);
   assert.match(html, />Check again</);
+  assert.equal((html.match(/Start a new song/g) ?? []).length, 1, 'the way out is offered once');
+  assert.match(html, /<h1[^>]*>“slow\.mp3” is taking too long<\/h1>/, 'the song is named');
   assert.match(html, /href="\/"[^>]*>Start a new song/);
   assert.doesNotMatch(html, /data-testid="job-progress"/, 'a progress bar over a stalled job is the lie');
   assert.doesNotMatch(html, /Processing…|Getting your song ready/);
+});
+
+test('stalled job with no name yet: the heading claims none, and no small line is under 14 px', () => {
+  const html = renderJob({ ...QUEUED_JOB, title: null, original_filename: null }, { kind: 'stalled', stall: 'queued' });
+  assert.match(html, /<h1[^>]*>This is taking too long<\/h1>/);
+  assert.doesNotMatch(read('src/app/jobs/[id]/JobView.tsx'), /--text-(xs|sm|label)|fontSize: '?1[0-3]\b/);
 });
 
 test('stalled ACTIVE job names the reaper-derived window, not the queue one', () => {

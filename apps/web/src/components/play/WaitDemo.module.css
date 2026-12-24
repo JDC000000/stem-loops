@@ -49,7 +49,7 @@
 .line,
 .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .words strong { color: var(--text-primary); font-weight: 600; }
-.name { color: var(--text-muted); font-size: 13px; }
+.name { color: var(--text-muted); font-size: 14px; }
 .pct { flex: none; padding-right: var(--space-2); color: var(--text-muted); font-variant-numeric: tabular-nums; }
 .fill {
   position: absolute;
@@ -76,15 +76,12 @@
   align-items: center;
   height: 36px;
   padding: 0 16px;
-  border-radius: var(--radius-full);
+  border-radius: var(--radius-md);
   background: var(--text-primary);
   color: var(--text-inverse);
   font-size: 14px;
   font-weight: 700;
 }
-/* "Back" while the song is being made: an outline, not a fill (the demo's own Play is the fill). */
-.quiet span { background: none; color: var(--text-primary); box-shadow: inset 0 0 0 1px var(--border-default); }
-.quiet:hover span { background: var(--bg-selected); }
 .primary span { background: var(--accent); color: var(--accent-text); }
 .primary:hover span { background: var(--accent-hover); }
 .go:focus-visible { outline: none; }

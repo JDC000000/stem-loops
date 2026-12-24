@@ -531,6 +531,31 @@ test('add: while the page that came back reads the set, a move and a take-out wa
   });
 });
 
+test('add: "Still saving" over the words of a failed add gives them back when the read is done', async () => {
+  const first = gate();
+  const read = gate();
+  let reads = 0;
+  await withSet({ on: { [POST]: (b) => (b.job_id === JOB(3) ? first.promise : [409, { message: 'No.' }]), [GET]: () => (reads++ === 0 ? undefined : read.promise) } }, async (dom) => {
+    const notice = () => id(dom, 'set-notice').textContent;
+    await tap(dom, id(dom, 'set-edit'));
+    await openSheet(dom);
+    await tap(dom, addBtn(dom, 3));
+    await tap(dom, addBtn(dom, 4));
+    await visibility(dom, 'hidden');
+    await visibility(dom, 'visible');
+    await escape(dom);
+    first.open(undefined);
+    await settle(dom);
+    assert.equal(notice(), 'my-take.wav is not in this set. No.');
+    await dom.keydown('ArrowDown', { target: rows(dom)[0].querySelector('[data-move-toggle]') });
+    await dom.act();
+    assert.equal(notice(), 'Still saving. Try again.');
+    read.open(undefined);
+    await settle(dom);
+    assert.equal(notice(), 'my-take.wav is not in this set. No.');
+  });
+});
+
 test('add: the page that came back reads the set once all its adds are answered', async () => {
   const first = gate();
   const last = gate();

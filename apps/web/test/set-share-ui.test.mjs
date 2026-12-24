@@ -349,12 +349,12 @@ test('a link found on after the sheet opened: focus goes from "Create link" to "
   });
 });
 
-test('a turn-off that fails after the sheet was closed opens it again: the link is still on (own set and a bandmate’s copy)', async () => {
-  for (const [from_share, over] of [[false, 'delete'], [false, 'rename'], [true]]) {
+test('a turn-off that fails after the sheet was closed opens it again: the link may still be on (own set; a bandmate’s copy, also after opening a song or Edit)', async () => {
+  for (const [from_share, over] of [[false, 'delete'], [false, 'rename'], [false, 'add'], [true, 'list'], [true, 'song'], [true, 'edit']]) {
     await withDom(async (dom) => {
       const had = globalThis.fetch;
       let fail;
-      const items = [{ item_id: ITEM(1), position: 0, source: 'link', title: 'Creep', state: 'ready', job_id: 'j1' }];
+      const items = [{ item_id: ITEM(1), position: 0, source: 'link', title: 'Creep', state: 'expired', job_id: null, chart: true }];
       globalThis.fetch = (url, init = {}) => {
         if (init.method === 'DELETE') return new Promise((_r, reject) => { fail = () => reject(new TypeError('Failed to fetch')); });
         const body = String(url).endsWith('/share') ? { share: { path: `/s/${TOKEN}` } } : { list: { id: LIST, name: 'X', is_demo: false, from_share, items } };
@@ -376,15 +376,21 @@ test('a turn-off that fails after the sheet was closed opens it again: the link 
         await click(dom, byShare(dom, 'confirm'));
         await closeShare(dom);
         assert.ok(!sheetOpen(dom));
-        if (over) {
-          await click(dom, byId(dom, 'set-edit'));
+        if (over === 'song') {
+          await click(dom, dom.find(`[data-item="${ITEM(1)}"] button`));
+          assert.ok(byId(dom, 'bandmate-chart'));
+        } else if (over === 'edit') {
+          await click(dom, byId(dom, 'bandmate-edit'));
+          assert.ok(byId(dom, 'set-view'));
+        } else if (over !== 'list') {
+          if (over !== 'add') await click(dom, byId(dom, 'set-edit'));
           await click(dom, byId(dom, `set-${over}`));
           assert.ok(byId(dom, `set-${over}-sheet`));
         }
         await dom.act(async () => { fail(); });
         await dom.act();
         assert.ok(sheetOpen(dom));
-        assert.equal(byId(dom, 'set-share-message').textContent, 'We could not turn off your link, so it is still on. Please try again.');
+        assert.equal(byId(dom, 'set-share-message').textContent, 'We could not turn off your link. It may still be on. Please try again.');
         assert.ok(byShare(dom, 'copy') && dom.find('#set-share-link').value.endsWith(TOKEN));
         assert.equal(dom.window.document.activeElement, byId(dom, 'set-share-message'), 'so it is read out');
         assert.ok(!byId(dom, `set-${over}-sheet`), 'not under another sheet');

@@ -347,10 +347,15 @@ export function trialLinksOnlyMessage(resetsAt: string | null, timeZone?: string
   return withResetDay("Your trial songs work for links, not uploads. You've used all your monthly songs.", resetsAt, timeZone);
 }
 function withResetDay(head: string, resetsAt: string | null, timeZone?: string): string {
+  const s = resetDaySentence(resetsAt, timeZone);
+  return s ? `${head} ${s}` : head;
+}
+/** "You get more on January 1.", or '' when there is no usable date (29B R9: the home form's out-of-songs answer). */
+export function resetDaySentence(resetsAt: string | null, timeZone?: string): string {
   const t = resetsAt ? new Date(resetsAt) : null;
-  if (!t || Number.isNaN(t.getTime())) return head;
+  if (!t || Number.isNaN(t.getTime())) return '';
   const day = new Intl.DateTimeFormat('en-CA', { timeZone, month: 'long', day: 'numeric' }).format(t);
-  return `${head} You get more on ${day}.`;
+  return `You get more on ${day}.`;
 }
 
 /** The wait, said honestly. The busy case covers a queue and slow YouTube tries. */

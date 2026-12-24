@@ -307,6 +307,38 @@ test('a link item never resolves to another account’s song of the same URL', {
   assert.deepEqual((await read(token, s.items[0])).body, { available: false });
 });
 
+test('chords are read only from a song that is the sharer’s own or a demo song, asked again right before the read', { skip }, async () => {
+  const a = await user();
+  const b = await user();
+  const id = await job(a, { title: 'Mine' });
+  const s = await set(a, 'Whose song', [id]);
+  const token = await turnOn(a, s.id);
+  // The song changes hands after the set was read and before its chords are.
+  const real = globalThis.__sharePool;
+  const change = async (owner, demo) => {
+    await pool.query('UPDATE jobs SET user_id = $2, is_demo = false WHERE id = $1', [id, a.user_id]);
+    globalThis.__shareReads = [];
+    let seen = 0;
+    globalThis.__sharePool = { query: async (t, p) => {
+      if (/SELECT musical_key FROM jobs/.test(t)) {
+        seen += 1;
+        await pool.query('UPDATE jobs SET user_id = $2, is_demo = $3 WHERE id = $1', [id, owner.user_id, demo]);
+      }
+      return real.query(t, p);
+    } };
+    try {
+      const r = await read(token, s.items[0]);
+      assert.deepEqual([r.status, seen], [200, 1]);
+      return [r.body.available, globalThis.__shareReads];
+    } finally {
+      globalThis.__sharePool = real;
+    }
+  };
+  assert.deepEqual(await change(a, false), [true, [id]], 'their own');
+  assert.deepEqual(await change(b, false), [false, []], 'another account’s: nothing is read');
+  assert.deepEqual(await change(b, true), [true, [id]], 'a demo song is everyone’s');
+});
+
 test('too many reads from one address: 429 with Retry-After, before any database work', { skip }, async () => {
   for (let i = 0; i < rate.DEFAULT_JOB_READ_RATE_LIMIT; i += 1) await read('bad', 'bad');
   globalThis.__shareQueries = 0;

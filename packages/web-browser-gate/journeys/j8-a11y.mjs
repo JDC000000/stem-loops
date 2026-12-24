@@ -100,12 +100,11 @@ export default async function run() {
     const lstops = await tabWalk(page, 24, 'cta');
     const order = lstops.map((s) => s.id || s.name);
     const iFile = order.indexOf('file-btn');
-    // Wide screens show the stem chips inline (A4, 2026-11-21: phones have no stem picker and no
-    // options toggle). The link field (#source) and its Paste button now come BEFORE "Choose a
-    // file", so the middle stop is the first stem chip, not the first input.
-    const iOpt = lstops.findIndex((s) => s.tag === 'input' && s.id !== 'source');
+    // No stem picker on any screen (2026-12-24): the link field and its Paste button come first, then
+    // "Choose a file", and the very next stop is the button.
+    const iSource = order.indexOf('source');
     const iCta = order.indexOf('cta');
-    j.check('upload form: tab reaches Choose a file → stem/length options → Play along, in that order', iFile >= 0 && iFile < iOpt && iOpt < iCta, order.join(' → '));
+    j.check('upload form: tab reaches the link box → Choose a file → Play along, in that order, with no stop between the last two', iSource >= 0 && iSource < iFile && iCta === iFile + 1, order.join(' → '));
     const noRing = lstops.filter((s) => s.name !== '(body)' && !s.ring);
     j.check('upload form: every tab stop shows a focus indicator', noRing.length === 0, noRing.map((s) => s.name).join(' | ') || 'all visible');
     // keyboard-only file pick: Enter on "Choose a file" opens the native chooser

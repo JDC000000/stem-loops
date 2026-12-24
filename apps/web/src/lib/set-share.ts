@@ -7,7 +7,7 @@ export const isShareToken = (v: unknown): v is string => typeof v === 'string' &
 
 export const SHARE_NOTE = 'Anyone with this link can see this set’s name, its song names as shown here, and their chords, keys and sections. They can’t change your set.';
 /** The same for a copy of someone else's set: a link passes on chords only of songs that are Ready in the sharer's own account. */
-export const SHARE_COPY_NOTE = 'This set came from someone else’s link. The chords that came with it are not passed on: people who open your link see chords, keys and sections only for songs that are Ready in this set. They also see this set’s name and its song names, and they can’t change your set.';
+export const SHARE_COPY_NOTE = 'People with your link can’t change this set. They see its name, song names, and chords, keys and sections only for songs that are Ready. Chords that came with it aren’t passed on.';
 export const CHORDS_UNAVAILABLE = 'Chords aren’t available for this song right now.';
 export const SHARE_RATE_LIMIT_MSG = 'You’re opening pages too fast. Wait a minute and try again.';
 
@@ -25,10 +25,10 @@ export const anyChords = (songs: readonly SharedSong[]): boolean => songs.some((
 export type SharedSet = { name: string; songs: SharedSong[]; full: boolean };
 /**
  * What the person looking may know about THEMSELVES in a shared set. `mine`: their own set (own)
- * or the copy they made earlier. `missing`: how many songs of the shared set that copy does not
- * have (absent when none). `seat`: they joined before, so a full set still lets them in.
+ * or the copy they made earlier. `missing`: the items of the shared set that copy does not
+ * have, in order (absent when none). `seat`: they joined before, so a full set still lets them in.
  */
-export type SharedViewer = { mine: { id: string; own: boolean; missing?: number } | null; seat: boolean };
+export type SharedViewer = { mine: { id: string; own: boolean; missing?: string[] } | null; seat: boolean };
 
 export const sharePath = (token: string): string => `/s/${token}`;
 export const sharedSongPath = (token: string, itemId: string): string => `/s/${token}/${itemId}`;

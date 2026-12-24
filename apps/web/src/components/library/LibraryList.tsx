@@ -128,7 +128,10 @@ export function LibraryList({
 }) {
   const [query, setQuery] = useState('');
   const [sort, setSort] = useState<SortMode>('recent');
-  const [opened, setOpened] = useState<Record<string, number>>({});
+  // Read before the first draw: sorted a moment later, a long list moved under the reader and
+  // pushed what the page had just scrolled to (a picked demo set, and its error) off screen.
+  // The list is only drawn after GET /api/library answers, never on the server.
+  const [opened] = useState<Record<string, number>>(() => deps.lastOpened());
   const [removed, setRemoved] = useState<ReadonlySet<string>>(new Set());
   const [busy, setBusy] = useState<string | null>(null);
   const [rowError, setRowError] = useState<{ entryId: string; message: string } | null>(null);
@@ -164,7 +167,6 @@ export function LibraryList({
     };
   }, []);
 
-  useEffect(() => setOpened(deps.lastOpened()), [deps]);
   // Q2: the server's deletion deadlines, so the on-device stem copy of a song is swept once its
   // audio is gone even if it is never opened again (lib/play/stem-cache.ts). Never rejects.
   useEffect(() => {

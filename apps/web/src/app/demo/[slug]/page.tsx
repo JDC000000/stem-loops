@@ -32,5 +32,5 @@ export default async function DemoPage(props: { params: Promise<{ slug: string }
   const demo = await resolveDemo(params.slug);
   if (!demo) notFound();
   const user = await getUser();
-  return <JobView id={demo.id} signedIn={user !== null} />;
+  return <JobView id={demo.id} signedIn={user !== null} demo />;
 }

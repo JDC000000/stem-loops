@@ -426,6 +426,20 @@ test('a next page that never comes: the row stops saying "Starting…" when the 
   });
 });
 
+test('Stop while the next page is opening, with the menu open: phone Back closes the menu again', async () => {
+  await scene({ sets: [listOf(song(1), song(2))] }, async (t) => {
+    await played(t);
+    await t.end();
+    await t.wait(5000);
+    await t.tap('player-more');
+    await t.settle();
+    assert.equal(history.state?.sheetDepth ?? 0, 0);
+    await t.tap('set-next-stop');
+    await t.settle();
+    assert.equal(history.state?.sheetDepth, 1);
+  });
+});
+
 test('the next song opens at 5 seconds, not before', async () => {
   await scene({ sets: [listOf(song(1), song(2))] }, async (t) => {
     await played(t);
@@ -646,6 +660,16 @@ test('the next song starts when it has loaded, with no tap, on the first song\'s
     await t.dom.unmountAll();
     assert.equal(a.ctx.closed, 1, 'closed with the last song');
     assert.equal(t.rig.outputs[0].disposed, true);
+  });
+});
+
+test('on the next song\'s page phone Back closes an open menu as usual', async () => {
+  await scene({ sets: [listOf(song(1), song(2))] }, async (t) => {
+    await toSecond(t);
+    await t.loaded();
+    await t.tap('player-more');
+    await t.settle();
+    assert.equal(history.state?.sheetDepth, 1);
   });
 });
 

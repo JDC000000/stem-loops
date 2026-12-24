@@ -136,6 +136,12 @@
   min-height: var(--touch-min);
   padding: 0 2px;
 }
+/* QA R7 (12-24): "Sign in" under a signed-out sentence sits on its own line, so its touch height
+   does not open a gap between the sentence's own lines. */
+.ownLine {
+  display: flex;
+  width: fit-content;
+}
 
 .status {
   color: var(--text-muted);

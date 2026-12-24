@@ -232,6 +232,7 @@ def test_a_stall_is_never_the_last_error_of_a_song(rig, monkeypatch):
 def test_a_run_we_shortened_while_bytes_flowed_is_ours(rig, monkeypatch, declared, cut_on):
     """The song's fetch time is our limit, so the song is given back."""
     monkeypatch.setenv(ytdlp_client.CUT_LONG_VIDEOS_ENV, cut_on)
+    monkeypatch.setenv(ytdlp_client.SONG_BUDGET_ENV, "180")
     rig.declared, rig.live_s = declared, 15.0
     rig.script = [(9999, "ok")] * 4
     out, _ = rig.fetch()
@@ -284,9 +285,24 @@ def test_an_exit_that_gives_no_media_does_not_cost_the_song_its_other_tries(rig,
     assert out[1] == "ytdlp"
 
 
-def test_the_last_attempt_the_time_allows_gets_all_the_time_left(rig):
+def test_two_more_tries_do_not_need_a_fast_length_check(rig):
+    rig.declared, rig.probe_s, rig.live_s = 1200.0, 10.0, 8.0
+    rig.script = [(0, "dead"), (0, "dead"), (40, "ok")]
+    out, _ = rig.fetch()
+    assert out[1] == "ytdlp"
+
+
+@pytest.mark.parametrize("declared", [2400.0, None])
+def test_a_longer_or_unknown_video_keeps_two_tries_after_an_exit_that_gives_no_media(rig, declared):
+    rig.declared, rig.script = declared, [(0, "dead"), (16, "blocked"), (20, "ok")]
+    out, _ = rig.fetch()
+    assert out[1] == "ytdlp"
+
+
+def test_the_last_attempt_the_time_allows_gets_all_the_time_left(rig, monkeypatch):
     """Second of four attempts, but there is no room for a third: nothing is kept for one.
     A video past ~36 min: its cut runs keep the ceiling."""
+    monkeypatch.setenv(ytdlp_client.SONG_BUDGET_ENV, "180")
     rig.declared = 2400.0
     rig.script = [(95, "blocked"), (30, "ok")]
     out, _ = rig.fetch()
@@ -294,7 +310,8 @@ def test_the_last_attempt_the_time_allows_gets_all_the_time_left(rig):
     assert rig.runs[1].cut and rig.runs[1].timeout_s == pytest.approx(180 - 5 - 4 - 95 - 2 - 4)
 
 
-def test_no_attempt_starts_without_time_for_one(rig):
+def test_no_attempt_starts_without_time_for_one(rig, monkeypatch):
+    monkeypatch.setenv(ytdlp_client.SONG_BUDGET_ENV, "180")
     rig.declared = 2400.0
     rig.script = [(100, "blocked"), (35, "blocked"), (1, "ok")]  # 30 s left after the second
     out, _ = rig.fetch()
@@ -304,6 +321,7 @@ def test_no_attempt_starts_without_time_for_one(rig):
 @pytest.mark.parametrize(("blocked_s", "tried"), [(10, True), (39, False)])
 def test_cobalt_is_tried_only_while_the_song_has_time_for_it(rig, monkeypatch, blocked_s, tried):
     calls: list[str] = []
+    monkeypatch.setenv(ytdlp_client.SONG_BUDGET_ENV, "180")
     monkeypatch.setattr(fetch_gates, "cobalt_allowed", lambda: True)
     monkeypatch.setattr(
         downloader.cobalt_client, "fetch_audio_url", lambda u: calls.append(u) or "https://c/a"
@@ -323,8 +341,8 @@ def test_a_short_song_cut_while_bytes_flowed_is_still_ours(rig):
 
 @pytest.mark.parametrize(
     ("raw", "expected"),
-    [("", 180), ("240", 240), ("5", 120), ("9999", 900), ("0", None), ("-1", 180), ("x", 180)]
-    + [("nan", 180)],
+    [("", 240), ("180", 180), ("5", 120), ("9999", 900), ("0", None), ("-1", 240), ("x", 240)]
+    + [("nan", 240)],
 )
 def test_the_song_time_setting(monkeypatch, raw, expected):
     monkeypatch.setenv(ytdlp_client.SONG_BUDGET_ENV, raw)

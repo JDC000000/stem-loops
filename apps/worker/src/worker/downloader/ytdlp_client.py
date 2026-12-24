@@ -76,9 +76,10 @@ DOWNLOAD_TIMEOUT_CAUSE = "download_timeout"
 # enough, no new code needed. FETCH_SONG_BUDGET_SEC is separate: set both to 0 for the fetch as it
 # was before them.
 CUT_LONG_VIDEOS_ENV = "FETCH_CUT_LONG_VIDEOS"
-# Bound for the cut run of a video whose full fetch fits under the ceiling. It shows no progress, so a dead exit cannot be told from a slow one and
-# costs this whole bound: 75 s leaves a 180 s song two more tries after one. Move it once the
-# ``ytdlp_media_run`` logs show how long a cut takes through the proxy.
+# Bound for the cut run of a video whose full fetch fits under the ceiling. It shows no progress,
+# so a dead exit cannot be told from a slow one and costs this whole bound: 75 s leaves a song two
+# more tries after one. Move it once the ``ytdlp_media_run`` logs show how long a cut takes through
+# the proxy.
 CUT_TIMEOUT_S = 75.0
 
 # ONE SONG'S FETCH TIME. Links are fetched one at a time (pipeline._DOWNLOAD_GATE), so everything
@@ -89,7 +90,7 @@ CUT_TIMEOUT_S = 75.0
 #     one (never stopped by the first-byte check), so a stall is never a song's last error.
 #   * A cut run shows no progress, so one with another attempt after it leaves the reserve free.
 SONG_BUDGET_ENV = "FETCH_SONG_BUDGET_SEC"
-SONG_BUDGET_DEFAULT_S = 180.0
+SONG_BUDGET_DEFAULT_S = 240.0
 SONG_BUDGET_MIN_S = 120.0
 SONG_BUDGET_MAX_S = 900.0
 FINAL_ATTEMPT_RESERVE_S = 50.0
@@ -263,7 +264,7 @@ def cut_long_videos() -> bool:
 
 
 def song_budget_s() -> float | None:
-    """``FETCH_SONG_BUDGET_SEC``: default 180; ``0`` -> None (no limit); else clamped to
+    """``FETCH_SONG_BUDGET_SEC``: default 240; ``0`` -> None (no limit); else clamped to
     [120, 900]; unparseable, negative or NaN -> 180 with a WARN."""
     raw = os.environ.get(SONG_BUDGET_ENV, "").strip()
     try:

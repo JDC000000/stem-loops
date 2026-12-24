@@ -525,6 +525,10 @@ export default function LoopsView({
   const songsLoaded = songs !== null;
 
   useEffect(() => {
+    // Read (and clear) the quiet flag first, before ANY early return, so it never leaks into the
+    // next pick (round 5, Fable m6: it used to be read after the two returns below).
+    const silent = silentRef.current;
+    silentRef.current = false;
     setRetryAction(null);
     if (!jobId) {
       setView({ kind: 'none' });
@@ -533,9 +537,6 @@ export default function LoopsView({
     // Wait for the list: it is what tells an old song from a mistyped link.
     const songs = songsRef.current;
     if (songs === null) return;
-    // Read (and clear) the quiet flag before any early return, so it never leaks into the next pick.
-    const silent = silentRef.current;
-    silentRef.current = false;
     // A song this browser KNOWS is past the window is closed without a request:
     // the API would answer 404 and say less than we already know. Not when the
     // library could not be read: a browser-only entry's 24 h clock is then not
@@ -545,7 +546,11 @@ export default function LoopsView({
       setView({ kind: 'closed', reason: 'expired' });
       return;
     }
-    if (!silent) setView({ kind: 'loading' });
+    if (!silent) {
+      setView({ kind: 'loading' });
+      // A new pick starts its poll at 10 s, not at the last song's backed-off delay (round 5, m5).
+      setQuietFails(0);
+    }
     const ac = new AbortController();
     let live = true;
     (async () => {
@@ -561,7 +566,8 @@ export default function LoopsView({
         else setView({ kind: 'error' });
         return;
       }
-      if (silent) setQuietFails(0);
+      // Any good read ends the backoff (round 5, Fable m5 / Sonnet minor 2).
+      setQuietFails(0);
       const job = r.job;
       if (job.status === 'failed') {
         setFailedIds((ids) => (ids.includes(jobId) ? ids : [...ids, jobId]));
@@ -717,7 +723,8 @@ export default function LoopsView({
     pushedRef.current = false;
     setJobId(nextId);
     deps.replaceUrl?.(nextId);
-  }, [jobId, nextId, deps]);
+    // `wide` (round 5, Fable m2): a narrow window made wide re-runs this, so the pane fills then too.
+  }, [jobId, nextId, deps, wide]);
 
   return (
     <main className="lp-wrap" data-mode={jobId ? 'song' : 'list'} data-empty={empty ? 'true' : undefined}>
@@ -729,7 +736,7 @@ export default function LoopsView({
           <h1 className="lp-h1">Download loops</h1>
           {/* 29C (CP-1): a promise with the verb, not a spec line. */}
           {/* Round 4 (design minor): no lede over the signed-in empty state; its one line says what to do. */}
-          {!(empty && libraryKind === 'ok') && <p className="lp-lede">Pick a song, choose the parts you want, and get one-bar WAV loops for your DAW.</p>}
+          {!(empty && libraryKind === 'ok') && <p className="lp-lede">Pick a song, choose the parts you want, and get bar-length WAV loops for your DAW.</p>}
           {/* Round 4 (B1b/M4): the one general retention line, while the list is the screen. With a
               song open it sits at the end of the song pane instead (one element, so a phone, where
               this column is hidden then, still shows it; design sign-off #15). */}

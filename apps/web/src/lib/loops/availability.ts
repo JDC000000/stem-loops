@@ -28,26 +28,14 @@ export const LOOPS_WINDOW_MS = RETENTION_MS;
 /** Why the Cut control is off. `null` means it is on. */
 export type LoopsClosedReason = 'expired' | 'not_found' | 'no_stems';
 
-/**
- * The plain explanations shown beside a disabled Cut control. One sentence of
- * what happened, one of what to do. Brand tone: "on our end".
- */
-export const LOOPS_CLOSED_COPY: Readonly<Record<LoopsClosedReason, string>> = {
-  expired:
-    'Loops can only be cut while a song is kept: within 24 hours of splitting it on Free, or while it is in your Pro or Studio library. ' +
-    'This song is past that, so its audio has been deleted on our end. To get its loops, start the song again. It counts as a new song.',
-  not_found:
-    // #357: since Phase B B1 only the audio and its files go at 24 h. No library promise here:
-    // a 404 can also be an unfinished, demo, someone else's or mistyped song (PR #358 review).
-    'We could not find that song. On Free, a song’s audio is deleted 24 hours after it is split, so it may be older than that, or the link may be wrong. ' +
-    'To get its loops, start the song again. It counts as a new song.',
-  no_stems:
-    'This song’s stems were not kept, so its loops cannot be cut. To get its loops, start the song again. It counts as a new song.',
-};
+// Round 5 (code review Fable m6): LOOPS_CLOSED_COPY, the long closed-state explanations, was
+// unused and still said "within 24 hours" (Free keeps songs 7 days now). Deleted; the page shows
+// LOOPS_CLOSED_SHORT and LOOPS_RETENTION_NOTE.
+
 
 /**
  * 29C loops redesign (inventory CP-3, PA-5): the one short sentence shown under "Add this song
- * again" (round 2: the label says what it does). The long copy above stays for the places that still explain the whole rule.
+ * again" (round 2: the label says what it does).
  */
 export const LOOPS_CLOSED_SHORT: Readonly<Record<LoopsClosedReason, string>> = {
   expired: 'This song’s audio has been deleted. Adding it again counts as a new song.',
@@ -127,13 +115,14 @@ export const LOOPS_RETENTION_NOTE =
  * Round 4 (code review Fable m1): the worker's failure line (apps/worker/src/worker/errors.py
  * user_message) says "video"; this page says "song". ONLY that word is swapped, case kept, so the
  * cause and the advice survive ("That song is too long. Pick a shorter one, …"). "video file" is
- * the file type an upload may be ("Upload an audio or video file"), so it is left as written.
+ * the file type an upload may be ("Upload an audio or video file"), so it is left as written, and so
+ * is "a regular (non-live) video", which is about the link (round 5, Fable m8).
  * The worker is not changed.
  */
 export function songFailureLine(msg: string | null | undefined): string | null {
   const t = (msg ?? '').trim();
   if (!t) return null;
-  return t.replace(/\b([Vv])ideo(s?)\b(?!\s+files?\b)/g, (_m, v: string, pl: string) => `${v === 'V' ? 'S' : 's'}ong${pl}`);
+  return t.replace(/(?<!\(non-live\) )\b([Vv])ideo(s?)\b(?!\s+files?\b)/g, (_m, v: string, pl: string) => `${v === 'V' ? 'S' : 's'}ong${pl}`);
 }
 
 /** "Dec 23": the day a song expired (the expired state's one line). Null when unknown. */

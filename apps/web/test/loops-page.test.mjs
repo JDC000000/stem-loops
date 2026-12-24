@@ -440,7 +440,7 @@ test('library: signed out behaves exactly as before (old browser song closed wit
 
 // Design audit 2026-11-30, #15: the intro is ~40 words and states the retention rule once, with
 // the "Download what you want to keep" data-safety line; the footer keeps only the rights line.
-const INTRO_LEDE = 'Pick a song, choose the parts you want, and get one-bar WAV loops for your DAW.';
+const INTRO_LEDE = 'Pick a song, choose the parts you want, and get bar-length WAV loops for your DAW.';
 // 29C (CP-1): the retention rule is one quiet line under the list, not bold, not in the header.
 // Round 2 (reviews M8/M3): the general three-plan rule is DELETED (it was also wrong: signed-in Free
 // songs keep 7 days now, lib/retention.ts). Each song shows its own expiry instead.
@@ -1234,21 +1234,122 @@ test('round 4 (M2): a failed quiet re-read of a splitting song keeps its view an
   });
 });
 
-test('round 4 (M2): a pick of a known-closed song does not leave the next pick "quiet"', async () => {
-  const LoopsView = await loadLoopsView();
-  const jobs = { [FRESH]: { kind: 'ok', job: doneJob(FRESH, [loopRow('a', false)]) } };
-  const { deps } = harness({ songs: SONGS, jobs });
-  let release;
-  const slow = { ...deps, fetchJob: (id) => new Promise((r) => { release = () => r(jobs[id]); }) };
+test('round 4 (M2) / round 5 (R2 m2, m6): a quiet poll, then a pick of a known-closed song in the same tick, does not leave the next pick "quiet"', async () => {
+  const { default: LoopsView, PROCESSING_POLL_MS } = await loadLoopsModule();
+  const songs = [
+    { id: FRESH, at: NOW - HOUR },
+    { id: SOON_ID, at: NOW - 3 * HOUR },
+    { id: OLD, at: NOW - 30 * HOUR }, // known-closed: no request
+  ];
+  const jobs = {
+    [FRESH]: { kind: 'ok', job: { ...doneJob(FRESH, []), status: 'processing' } },
+    [SOON_ID]: { kind: 'ok', job: doneJob(SOON_ID, [loopRow('a', false)]) },
+  };
+  const { calls, deps: base } = harness({ songs, jobs });
+  let hold = false;
+  let release = () => {};
+  const slow = {
+    ...base,
+    fetchJob: (id, sig) => (hold ? new Promise((r) => { release = () => r(jobs[id]); }) : base.fetchJob(id, sig)),
+  };
+  const { deps, live } = timerDeps(slow, { ms: NOW });
+  const row = (dom, id) => dom.find(`[data-song-id="${id}"]`);
   await withDom(async (dom) => {
-    await dom.mount(React.createElement(LoopsView, { deps: slow }));
+    await dom.mount(React.createElement(LoopsView, { deps, initialJobId: FRESH }));
     await settle(dom);
-    await dom.act(() => dom.findAll('[data-testid="lp-song"]')[1].click()); // OLD: closed, no request
+    assert.equal(dom.find('[data-testid="lp-job"]').getAttribute('data-view'), 'processing');
+    const poll = live().find((t) => t.ms === PROCESSING_POLL_MS);
+    assert.ok(poll, 'the quiet poll is armed');
+    // The poll sets the quiet flag, and a pick of the known-closed song lands in the same tick.
+    poll.live = false;
+    await dom.act(() => {
+      poll.fn();
+      row(dom, OLD).click();
+    });
     await settle(dom);
-    await dom.act(() => dom.findAll('[data-testid="lp-song"]')[0].click());
-    assert.ok(dom.find('[data-testid="lp-loading"]'), 'a user pick shows Loading while it reads');
+    assert.equal(dom.find('[data-testid="lp-job"]').getAttribute('data-view'), 'closed');
+    hold = true;
+    await dom.act(() => row(dom, SOON_ID).click());
+    assert.ok(dom.find('[data-testid="lp-loading"]'), 'a user pick shows Loading while it reads (the flag was cleared)');
     await dom.act(async () => release());
     await settle(dom);
+    assert.equal(dom.find('[data-testid="lp-job"]').getAttribute('data-view'), 'ready');
+    assert.equal(calls.fetchJob.filter((id) => id === FRESH).length, 1, 'the poll read was dropped for the pick, not run');
+  });
+});
+
+test('round 5 (R2 m2, N19): after one quiet poll, the next pick still shows Loading', async () => {
+  const { default: LoopsView, PROCESSING_POLL_MS } = await loadLoopsModule();
+  const songs = [{ id: FRESH, at: NOW - HOUR }, { id: SOON_ID, at: NOW - 3 * HOUR }];
+  const jobs = {
+    [FRESH]: { kind: 'ok', job: { ...doneJob(FRESH, []), status: 'processing' } },
+    [SOON_ID]: { kind: 'ok', job: doneJob(SOON_ID, [loopRow('a', false)]) },
+  };
+  const { calls, deps: base } = harness({ songs, jobs });
+  let hold = false;
+  let release = () => {};
+  const slow = { ...base, fetchJob: (id, sig) => (hold ? new Promise((r) => { release = () => r(jobs[id]); }) : base.fetchJob(id, sig)) };
+  const { deps, live } = timerDeps(slow, { ms: NOW });
+  await withDom(async (dom) => {
+    await dom.mount(React.createElement(LoopsView, { deps, initialJobId: FRESH }));
+    await settle(dom);
+    await fire(dom, live().find((t) => t.ms === PROCESSING_POLL_MS));
+    assert.equal(calls.fetchJob.filter((id) => id === FRESH).length, 2, 'the quiet re-read ran');
+    hold = true;
+    await dom.act(() => dom.find(`[data-song-id="${SOON_ID}"]`).click());
+    assert.ok(dom.find('[data-testid="lp-loading"]'), 'the pick is not quiet');
+    await dom.act(async () => release());
+    await settle(dom);
+  });
+});
+
+test('round 5 (R2 m5, N22): a good quiet re-read after a failed one puts the poll back to 10 s', async () => {
+  const { default: LoopsView, PROCESSING_POLL_MS } = await loadLoopsModule();
+  const splitting = { kind: 'ok', job: { ...doneJob(FRESH, []), status: 'processing' } };
+  const jobs = { [FRESH]: splitting };
+  const { deps: base } = harness({ songs: SONGS, jobs });
+  const { deps, live } = timerDeps(base, { ms: NOW });
+  await withDom(async (dom) => {
+    await dom.mount(React.createElement(LoopsView, { deps, initialJobId: FRESH }));
+    await settle(dom);
+    jobs[FRESH] = { kind: 'error' };
+    await fire(dom, live().find((t) => t.ms === PROCESSING_POLL_MS));
+    const backed = live().find((t) => t.ms === 2 * PROCESSING_POLL_MS);
+    assert.ok(backed, 'one failure backs off to 20 s');
+    jobs[FRESH] = splitting; // good read, still splitting
+    await fire(dom, backed);
+    assert.equal(dom.find('[data-testid="lp-job"]').getAttribute('data-view'), 'processing');
+    assert.ok(live().find((t) => t.ms === PROCESSING_POLL_MS), 'the good read resets the poll to 10 s');
+    assert.equal(live().find((t) => t.ms === 2 * PROCESSING_POLL_MS), undefined, 'no 20 s timer is left');
+  });
+});
+
+test('round 5 (R2 m4, S1): a 10 s list poll that brings a NEW list leaves the open song mounted, not re-read', async () => {
+  const { default: LoopsView, PROCESSING_POLL_MS } = await loadLoopsModule();
+  const jobs = { [OLD]: { kind: 'ok', job: doneJob(OLD, [loopRow('a', false)]) } };
+  const { calls, deps: base } = harness({ songs: [], jobs });
+  const list = () => [
+    { id: FRESH, at: NOW - HOUR, expiresAtMs: NOW + 20 * HOUR, label: 'Splitting', processing: true },
+    { id: OLD, at: NOW - 2 * HOUR, expiresAtMs: NOW + 20 * HOUR, label: 'Open one' },
+  ];
+  let reads = 0;
+  const { deps, live } = timerDeps({ ...base, listLibrary: async () => { reads += 1; return { kind: 'ok', songs: list() }; } }, { ms: NOW });
+  await withDom(async (dom) => {
+    await dom.mount(React.createElement(LoopsView, { deps, initialJobId: OLD }));
+    await settle(dom);
+    const pane = dom.find('[data-testid="loop-results"]');
+    assert.ok(pane);
+    for (let i = 0; i < 2; i += 1) {
+      const poll = live().find((t) => t.ms === PROCESSING_POLL_MS);
+      assert.ok(poll, 'the list poll is armed');
+      poll.live = false;
+      await dom.act(() => poll.fn());
+      assert.equal(dom.find('[data-testid="lp-loading"]'), null, 'never blanked to Loading');
+      await settle(dom);
+    }
+    assert.ok(reads >= 3, 'the list was re-read (a new array each time)');
+    assert.deepEqual(calls.fetchJob, [OLD], 'the open song is not re-fetched');
+    assert.equal(dom.find('[data-testid="loop-results"]'), pane, 'the same LoopResults element: not remounted');
   });
 });
 

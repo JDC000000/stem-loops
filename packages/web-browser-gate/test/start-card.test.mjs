@@ -239,7 +239,7 @@ for (const vp of SIZES) {
   });
 }
 
-for (const vp of SIZES)
+for (const vp of [...SIZES, [568, 320]])
   test(`${vp.join('x')}: no chords: the reason is on the card, whole, at first open`, async () => {
     const { ctx, page, errors, show } = await open(browser, built, vp, null, null);
     try {
@@ -255,8 +255,8 @@ for (const vp of SIZES)
       for (const [name, phase, snap] of [['loading', LOADING, IDLE], ['ready', { kind: 'ready' }, ready()], ['missing', { kind: 'ready' }, ready(['keys', 'vocals'])]]) {
         await show(phase, snap);
         assert.deepEqual(await reason(), want, name);
-        // The smallest phone with parts missing as well: the choices scroll a little, the reason does not.
-        await check(page, `${vp.join('x')}-why-${name}`, { bigText: vp[0] === 320 && name === 'missing' });
+        // The two smallest screens with parts missing as well: the choices scroll a little, the reason does not.
+        await check(page, `${vp.join('x')}-why-${name}`, { bigText: (vp[0] === 320 || vp[1] === 320) && name === 'missing' });
       }
       await page.click('[data-testid="start-close"]');
       assert.equal(await page.locator('[data-testid="no-chords"] [data-testid="completed-job-message"]').isVisible(), true, 'closed: the stage says it');

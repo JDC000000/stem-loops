@@ -95,6 +95,7 @@ async function open([width, height], percent, snap = SNAP, stored = {}, inSet = 
       });
     if (pathname === '/out.js') return route.fulfill({ contentType: 'text/javascript', body: built.js });
     if (pathname === '/out.css') return route.fulfill({ contentType: 'text/css', body: built.css });
+    if (pathname.endsWith('/play-chords') && !chords) return route.fulfill({ status: 500, body: 'no' });
     if (pathname.endsWith('/play-chords')) return route.fulfill(json({ signed_url: '/signed.json', expires_in_sec: 60 }));
     if (pathname === '/signed.json') return route.fulfill(json(chords));
     if (pathname === '/api/set-lists/demo') return route.fulfill(json({ list: LIST }));
@@ -332,6 +333,26 @@ for (const vp of [[320, 568], [360, 800], [390, 844]])
         await ctx.close();
       }
     });
+
+// The reason there are no chords stands after the choices here: under the card's end it left them no room.
+for (const vp of [[320, 568], [375, 667]])
+  test(`${vp.join('x')}, text at 200 %, no chords: every part is whole, and the reason can be reached`, async () => {
+    const { ctx, page, errors } = await open(vp, 200, { ...SNAP, status: 'ready', positionSec: 0 }, {}, false, null);
+    try {
+      const why = page.locator('[data-testid="start-card"] [data-testid="completed-job-message"]');
+      await why.waitFor({ state: 'attached' });
+      await settle(page);
+      if (SHOTS) await page.screenshot({ path: `${SHOTS}/large-${vp.join('x')}-nochords.png` });
+      assert.deepEqual(await page.evaluate(partsOutOfView), []);
+      assert.deepEqual(await page.evaluate(unreachable, '[data-testid="start-card"] button'), []);
+      await why.evaluate((e) => e.scrollIntoView({ block: 'end' }));
+      const seen = await why.evaluate((e) => { const r = e.getBoundingClientRect(); return e.contains(document.elementFromPoint(r.left + 4, r.bottom - 4)); });
+      assert.ok(seen, 'the reason cannot be reached');
+      assert.deepEqual(errors, []);
+    } finally {
+      await ctx.close();
+    }
+  });
 
 // A part already known gets no card: one line by Play says who is playing and opens the part sheet.
 for (const vp of [[320, 568], [360, 800], [390, 844]])

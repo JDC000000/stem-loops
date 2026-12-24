@@ -305,31 +305,35 @@ export function BandmateSet({ list, part, go = navigate, swap = replacePage, onE
             {blocked}
           </p>
         ) : (
-          <div className={`${kit.actions} ${kit.stack} ${setStyles.songAction}`}>
-            <button
-              type="button"
-              className={kit.primary}
-              // Became ready while this view was open: it plays, and spends nothing.
-              onClick={() => (playable ? go(playHref(song.job_id as string, list.id)) : void makeAndPlay(song))}
-              aria-disabled={opening || undefined}
-              data-testid="bandmate-chart-play"
-            >
-              {st.kind === 'ready' ? <PlayIcon /> : null}
-              {st.kind === 'ready' ? CHART_PLAY : playable ? SEE_PROGRESS : GET_AUDIO}
-            </button>
-            <p className={styles.note} role="status" data-testid="bandmate-status">
-              {opening ? OPENING : ''}
-            </p>
+          <>
+            <div className={styles.audioRow}>
+              <button
+                type="button"
+                // Green means play: getting the audio is a quieter step.
+                className={st.kind === 'ready' ? kit.primary : kit.secondary}
+                // Became ready while this view was open: it plays, and spends nothing.
+                onClick={() => (playable ? go(playHref(song.job_id as string, list.id)) : void makeAndPlay(song))}
+                aria-disabled={opening || undefined}
+                data-testid="bandmate-chart-play"
+              >
+                {st.kind === 'ready' ? <PlayIcon /> : null}
+                {st.kind === 'ready' ? CHART_PLAY : playable ? SEE_PROGRESS : GET_AUDIO}
+              </button>
+              {playable ? (
+                readsWhileMaking(song) && <p className={styles.note}>{gettingReadyLine(song)}</p>
+              ) : opening ? null : (
+                <p className={styles.note}>{isDemoSetSongTitle(song.title) ? DEMO_PLAY_NOTE : CHART_PLAY_NOTE}</p>
+              )}
+              <p className={styles.note} role="status" data-testid="bandmate-status">
+                {opening ? OPENING : ''}
+              </p>
+            </div>
             {error ? (
               <p className={setStyles.error} role="alert" data-testid="bandmate-error">
                 {error}
               </p>
-            ) : playable ? (
-              readsWhileMaking(song) && <p className={styles.note}>{gettingReadyLine(song)}</p>
-            ) : (
-              <p className={styles.note}>{isDemoSetSongTitle(song.title) ? DEMO_PLAY_NOTE : CHART_PLAY_NOTE}</p>
-            )}
-          </div>
+            ) : null}
+          </>
         )}
         {st.kind === 'chords' || readsWhileMaking(song) ? (
           <SharedChart token="" itemId={song.item_id} api={itemChordsApi(list.id, song.item_id)} goneText={CHART_GONE} />

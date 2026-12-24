@@ -478,6 +478,14 @@ export default function LoginForm({
               : busyAction === 'signin' ? 'Signing in…'
                 : mode === 'signup' ? 'Create account' : mode === 'reset' ? 'Send reset link' : 'Sign in'}
         </button>
+        {/* 29B walk (FINDINGS row 8): sign-up states what the visitor agrees to, with both links. */}
+        {mode === 'signup' && (
+          <p data-testid="signup-agree" style={{ margin: 0, fontSize: 13, color: 'var(--text-muted)' }}>
+            By creating an account you agree to the{' '}
+            <a href="/terms" style={{ color: 'var(--text-secondary)', textUnderlineOffset: 3 }}>Terms</a> and{' '}
+            <a href="/privacy" style={{ color: 'var(--text-secondary)', textUnderlineOffset: 3 }}>Privacy policy</a>.
+          </p>
+        )}
       </form>
 
       {emailOpen && messages}

@@ -1266,8 +1266,8 @@ const PhoneChords: FC<PhoneChordsProps> = ({ runs, model, positionSec, activeIdx
   const configs: readonly (readonly [number, number, boolean?])[] = wide
     ? [[WIDE_NEXT_PX, grownNextPx], [WIDE_NEXT_PX, WIDE_NEXT_PX]]
     : [[NEXT_PX, grownNextPx], [NEXT_PX, NEXT_PX], [NEXT_PX, NEXT_PX, true], [SHORT_NEXT_PX, SHORT_NEXT_PX], [SHORT_NEXT_PX, SHORT_NEXT_PX, true]];
-  const sizedFor = (nowName: string, nextName: string) => {
-    const all = configs.map(([basePx, belowPx, nextRaised = false]) => {
+  const sizedAll = (nowName: string, nextName: string) =>
+    configs.map(([basePx, belowPx, nextRaised = false]) => {
       const w = nx ? Math.max(nameWidthPx(whenText, 14 * textScale, 0.975), (nextRaised ? raisedWidthPx : nameWidthPx)(nextName, basePx, 1.12)) : 0;
       const colH = nextLabelH + Math.ceil(basePx * 1.1) + 6;
       const need = (f: NowFit, lines: number) =>
@@ -1279,6 +1279,8 @@ const PhoneChords: FC<PhoneChordsProps> = ({ runs, model, positionSec, activeIdx
         lines;
       return { basePx, belowPx, nextRaised, need, cands: nowFitCandidates(nowName, widthPx - 4, w, ladder) };
     });
+  const sizedFor = (nowName: string, nextName: string) => {
+    const all = sizedAll(nowName, nextName);
     if (wide || (!songPx && widthPx >= SMALL_STAGE_PX && textScale === 1)) return all;
     // On a phone Next stays beside Now, so the bars stay where they are. Only a name that cannot be
     // 72 there (C♯m7♭5 before B♭maj7), or 56 on the narrowest phones, sends Next under it, as before.
@@ -1374,7 +1376,8 @@ const PhoneChords: FC<PhoneChordsProps> = ({ runs, model, positionSec, activeIdx
       let best: Pick | null = null;
       let bestNeed = Infinity;
       const h = heights(false, kC < 1);
-      for (const z of sized)
+      // Of every layout, not only those beside Next: each name has a plain one, so there is always a pick.
+      for (const z of sizedAll(nowText, nextText))
         for (const c of z.cands) {
           if (c.raised) continue;
           const n = z.need(c, h);

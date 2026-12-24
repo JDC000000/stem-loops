@@ -121,20 +121,22 @@ for (const vp of [[320, 568], [360, 800], [375, 667], [390, 664], [667, 375], [8
         }
         assert.deepEqual(errors, []);
         assert.equal(tops.size, 1, `${slug}: ${JSON.stringify([...tops])}`);
-if (slug !== 'offline') assert.equal(largest, FULL_PX, slug);
+        if (slug !== 'offline') assert.equal(largest, FULL_PX, slug);
       } finally {
         await ctx.close();
       }
     }
   });
 
-// A loop whose last and first line are both tall (four chords in a bar): they stand together only at the end of
-// the loop, and the bars must not move there either.
+/** Twenty bars, four to a line: the first and the fourth line are tall (four one-beat chords in every bar). */
+const tallLines = (first, fourth) => Array.from({ length: 20 }, (_, i) =>
+  i < 4 ? first.map((l) => [l, 1]) : i >= 12 && i < 16 ? fourth.map((l) => [l, 1]) : [[['A:maj', 'D:maj', 'E:maj', 'F#:min'][i % 4], 4]]);
+
+// A loop whose last and first line are both tall: they stand together only at the end of the loop, and the
+// bars must not move there either. The two lines differ in height, so the loop's own pair is the tallest.
 for (const vp of [[360, 640], [375, 667]])
   test(`${vp.join('x')}: the bars stay where they are all through a loop`, async () => {
-    const plain = (i) => [[['A:maj', 'D:maj', 'E:maj', 'F#:min'][i % 4], 4]];
-    const dense = [['A:maj', 1], ['F#:min', 1], ['D:maj', 1], ['E:maj', 1]];
-    const { payload, grid, beat } = synth(Array.from({ length: 20 }, (_, i) => (i < 4 || (i >= 12 && i < 16) ? dense : plain(i))), 100);
+    const { payload, grid, beat } = synth(tallLines(['A:maj', 'F#:min', 'D:maj', 'E:maj'], ['C#:min7', 'Bb:maj7', 'D:maj', 'E:maj']), 100);
     const loop = { startSec: 0.5, endSec: 0.5 + 64 * beat };
     const { ctx, page, errors } = await open(browser, built, vp, { pos: 0.6, grid, sections: [], payload, loop, chordMode: 'simple' });
     try {
@@ -142,6 +144,8 @@ for (const vp of [[360, 640], [375, 667]])
       for (let bar = 0; bar < 16; bar += 1) {
         await moveTo(page, 0.5 + (bar * 4 + 0.3) * beat, loop);
         tops.add(Math.round((await page.evaluate(read)).grid));
+        // The row is sized for the two tall lines together: on this phone the second line never goes away.
+        if (vp[0] === 375) assert.ok(await page.$('[data-testid="phone-line-next"]'), `no second line at bar ${bar + 1}`);
       }
       assert.deepEqual(errors, []);
       assert.equal(tops.size, 1, `${[...tops]}`);
@@ -150,17 +154,28 @@ for (const vp of [[360, 640], [375, 667]])
     }
   });
 
-test('320x568, usual text: a few bars with four long names do not take the bars away from the whole song', async () => {
-  const dense = ['F#:min7', 'C#:min7', 'G#:min7', 'B:min7'].map((label) => [label, 1]);
-  const bars = Array.from({ length: 20 }, (_, i) => (i < 4 || (i >= 12 && i < 16) ? dense : [[['A:maj', 'D:maj', 'E:maj', 'F#:min'][i % 4], 4]]));
-  const { payload, grid, beat } = synth(bars, 100);
-  const { ctx, page } = await open(browser, built, [320, 568], { pos: 0.6, grid, sections: [], payload, chordMode: 'detailed' });
-  try {
-    for (let bar = 0; bar < bars.length - 1; bar += 1) {
-      await moveTo(page, 0.5 + (bar * 4 + 0.3) * beat);
-      assert.ok(await page.$('[data-testid="phone-line-current"]'), `no bars at bar ${bar + 1}`);
+const LONG = ['F#:min7', 'C#:min7', 'G#:min7', 'B:min7'];
+// Some chords of the tall lines leave no room for a bar line, as before this row was fixed. The name must still
+// be shown there (it threw once), and only the tall lines may ever be without bar lines.
+for (const [what, bars, onFirstBeat] of [
+  ['long names', tallLines(LONG, LONG), true],
+  ['a long and a wide name side by side', tallLines(['A:maj', 'F#:min', 'D:maj', 'E:maj'], ['C#:min7', 'Bb:maj7', 'D:maj', 'E:maj']), false],
+])
+  test(`320x568, usual text, four chords in a bar, ${what}: the name is always there, and the bars do not leave the whole song`, async () => {
+    const { payload, grid, beat } = synth(bars, 100);
+    const { ctx, page, errors } = await open(browser, built, [320, 568], { pos: 0.6, grid, sections: [], payload, chordMode: 'detailed' });
+    try {
+      const without = [];
+      for (let bar = 0; bar < bars.length - 1; bar += 1)
+        for (const at of bars[bar].length > 1 ? [0.3, 1.3, 2.3, 3.3] : [0.3]) {
+          await moveTo(page, 0.5 + (bar * 4 + at) * beat);
+          assert.ok(await page.$('[data-testid="playhead-now-name"]'), `no name at bar ${bar + 1}, beat ${at}`);
+          if (!(await page.$('[data-testid="phone-line-current"]'))) without.push({ bar, at });
+        }
+      assert.deepEqual(errors, []);
+      if (process.env.CHORD_GATE_LOG) console.log(what, 'no bar lines at', without.map((w) => `${w.bar + 1}+${w.at}`).join(' '));
+      assert.deepEqual(without.filter((w) => bars[w.bar].length === 1 || (onFirstBeat && w.at < 1)), []);
+    } finally {
+      await ctx.close();
     }
-  } finally {
-    await ctx.close();
-  }
-});
+  });

@@ -175,6 +175,7 @@ async function measure(browser, built, vp, c) {
       const area = document.querySelector('[data-testid="player-harmony-track"]').getBoundingClientRect();
       return {
         asideTop: document.querySelector('aside[aria-labelledby="mix-h"]')?.getBoundingClientRect().top ?? null,
+        titlePx: next ? parseFloat(getComputedStyle(card.querySelector('h2')).fontSize) : null,
         large: !!document.querySelector('[data-large-text]'),
         parts, area: { l: area.left, t: area.top, r: area.right, b: area.bottom },
         fills: ['transport-play', 'player-signup-action'].map((id) => getComputedStyle(document.querySelector(`[data-testid="${id}"]`)).backgroundColor),
@@ -182,6 +183,8 @@ async function measure(browser, built, vp, c) {
         card: { l: c.left, t: c.top, r: c.right, b: c.bottom }, headBottom: head.bottom, vw: innerWidth, vh: innerHeight, hits, own: own.map((r) => [r.width, r.height]),
         scroll: [document.scrollingElement.scrollHeight - innerHeight, player.scrollHeight - player.clientHeight],
         play: [p.left, p.top, p.right, p.bottom],
+        // Last, because it scrolls the card to its end: are "Next demo" and the close button whole then?
+        scrolled: next ? ([card, ...card.querySelectorAll('*')].forEach((e) => { if (/auto|scroll/.test(getComputedStyle(e).overflowY)) e.scrollTop = 1e6; }), [whole(next), whole(card.querySelector('[data-testid="player-signup-close"]'))]) : null,
       };
     });
     assert.deepEqual(errors, [], `page errors: ${errors.join('; ')}`);
@@ -232,10 +235,21 @@ for (const [vp] of LAPTOP) {
 }
 
 for (const [vp, percent] of [['320x568', 200], ['390x844', 200], ['360x640', 150], ['1280x800', 200]]) {
-  test(`${vp}, text at ${percent} %: the end of a demo still shows Start free and the close button whole`, async () => {
+  test(`${vp}, text at ${percent} %: the end of a demo still shows its title, Start free and the close button whole`, async () => {
     const m = await measure(browser, built, vp, { semis: 0, title: TITLE, artist: ARTIST, demo: true, percent });
     assert.equal(m.large, true, 'the enlarged-text layout is off');
-    assert.deepEqual([m.parts.action, m.parts.close], [true, true], `${vp}: ${JSON.stringify(m.parts)}`);
+    assert.deepEqual([m.parts.title, m.parts.action, m.parts.close], [true, true, true], `${vp}: ${JSON.stringify(m.parts)}`);
+    assert.ok(m.titlePx >= 26, `${vp}: the title is ${m.titlePx}px, smaller than at normal text size`);
+  });
+}
+
+// A phone on its side keeps its normal layout with enlarged text; the card must not slide under the header.
+for (const [vp, percent] of [['568x320', 150], ['568x320', 200], ['667x375', 200]]) {
+  test(`${vp}, text at ${percent} %: the end of a demo stays under the header, and everything in it can be reached`, async () => {
+    const m = await measure(browser, built, vp, { semis: 0, title: TITLE, artist: ARTIST, demo: true, percent });
+    assert.ok(m.card.t >= m.headBottom - 0.5, `${vp}: the card starts at ${m.card.t}, above the header's bottom edge ${m.headBottom}`);
+    assert.equal(m.parts.close, true, `${vp}: the close button is cut off or covered`);
+    assert.deepEqual(m.scrolled, [true, true], `${vp}: after scrolling the card to its end, [Next demo, close] whole`);
   });
 }
 

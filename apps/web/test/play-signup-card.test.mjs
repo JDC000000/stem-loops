@@ -279,7 +279,10 @@ test('DOM: a pause in a demo keeps the strip; closing the end brings the chords 
     for (let t = 0; t <= 16; t++) await dom.rerender(host, view('playing', t));
     await dom.rerender(host, view('ready', 16));
     assert.equal(dom.find('[data-testid="player-signup"]').tagName, 'ASIDE');
+    const replay = dom.find('[data-testid="transport-play"]');
+    replay.focus();
     await dom.rerender(host, view('ended', 120));
+    assert.equal(globalThis.document.activeElement, replay, 'focus outside the chords was moved');
     assert.equal(dom.find('[data-testid="player-signup"]'), null, 'the strip makes the player\'s CSS leave room for it');
     const card = dom.find('[data-testid="player-demo-end"]');
     const area = dom.find('[data-testid="player-harmony-track"]');
@@ -290,6 +293,26 @@ test('DOM: a pause in a demo keeps the strip; closing the end brings the chords 
     assert.equal(globalThis.document.activeElement, area, 'closing drops the focus');
     assert.notEqual(area.className, during, 'the chords stay hidden after closing');
     assert.equal(globalThis.sessionStorage.getItem(S.SIGN_UP_DISMISSED_KEY), '1');
+    await dom.unmountAll();
+  });
+});
+
+test('DOM: the end of a demo with focus on a chord: focus moves to the chord area, not to the page', async () => {
+  await withDom(async (dom) => {
+    setMedia(false);
+    globalThis.sessionStorage?.removeItem(S.SIGN_UP_DISMISSED_KEY);
+    const view = (status, positionSec) => React.createElement(Player.PlayerView, viewProps({ jobId: DEMO_1, signUpHref: '/signup', snapshot: snap({ status, positionSec }) }));
+    const host = await dom.mount(view('ready', 0));
+    for (let t = 0; t <= 16; t++) await dom.rerender(host, view('playing', t));
+    const area = dom.find('[data-testid="player-harmony-track"]');
+    const inside = globalThis.document.createElement('button');
+    area.appendChild(inside);
+    inside.focus();
+    assert.equal(globalThis.document.activeElement, inside);
+    await dom.rerender(host, view('ended', 120));
+    assert.ok(dom.find('[data-testid="player-demo-end"]'));
+    assert.equal(globalThis.document.activeElement, area, 'focus stayed on a hidden chord');
+    inside.remove();
     await dom.unmountAll();
   });
 });

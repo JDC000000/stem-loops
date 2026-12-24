@@ -1131,6 +1131,7 @@ export function PlayerScreen(props: ScreenProps) {
   // Opened by pointer on a big screen or with a mouse: back to the chord area, where Space still plays (on a chord it would reopen the sheet).
   // The tapped cell may have left the screen as the song moved on: then the Now chord, then Play.
   const shapeReturn = () => {
+    if (demoAfter && chordsRef.current) return chordsRef.current; // the end of a demo hides the chords
     if ((desktop || mouse) && shapeByPointer && chordsRef.current) return chordsRef.current;
     const from = shapeFrom.current?.isConnected ? shapeFrom.current : chordsRef.current?.querySelector<HTMLElement>(`[${SHAPE_TAP_ATTR}]`);
     return from ?? playButtonRef.current ?? menuButton.current;

@@ -11,6 +11,20 @@
 //
 // Server component, no client JS. Styled by styles/loops-page.css (`lp-` classes).
 
+import LoopPackPreview from "./LoopPackPreview";
+import { FREE_RETENTION_HOURS } from "@/lib/retention";
+import { retentionWords } from "@/lib/loops/availability";
+
+export { retentionWords };
+
+/** 29C round 3 (reviews R2 major 1 / M3): the retention line, built from lib/retention.ts so it
+ *  cannot drift. Only the signed-in Free rule is stated: a song added under a free account (on or
+ *  after FREE_7D_CUTOVER, i.e. from today) keeps FREE_RETENTION_HOURS. The 24 h rule
+ *  (RETENTION_HOURS) covers songs added WITHOUT an account, which this page cannot offer: uploads
+ *  need sign-in (#836) and links are paused, so naming it would describe a path that does not exist. */
+export const LOOPS_INTRO_RETENTION =
+  `With a free account, songs you add are kept ${retentionWords(FREE_RETENTION_HOURS)}. Download what you want to keep.`;
+
 export const LOOPS_SIGN_IN_HREF = `/login?return_to=${encodeURIComponent("/loops")}`;
 
 export default function LoopsIntro() {
@@ -20,12 +34,10 @@ export default function LoopsIntro() {
         <header className="lp-head">
           <h1 className="lp-h1">Download loops</h1>
           <p className="lp-lede">
-            Bar-length loops from each stem, as 24-bit WAV files.
+            Choose the parts of a song you want and get bar-length WAV loops for your DAW.
           </p>
-          <p className="lp-note" data-testid="loops-intro-retention">
-            On Free, songs are kept 24 hours after you split them. Download what
-            you want to keep.
-          </p>
+          {/* 29C (ST-8): the primary action is the first thing after the promise, then a picture
+              of the product, then the retention rule once, quietly. */}
           <div className="lp-cta-row">
             <a
               className="jp-primary lp-cta"
@@ -35,10 +47,14 @@ export default function LoopsIntro() {
               Sign in to download loops
             </a>
             <a className="lp-link" href="/">
-              No song yet? Split one in Play along →
+              No song yet? Paste one in Play along
             </a>
           </div>
         </header>
+        <LoopPackPreview />
+        <p className="lp-window" data-testid="loops-intro-retention">
+          {LOOPS_INTRO_RETENTION}
+        </p>
       </main>
       {/* The marketing footer's links, in this page's own styles (landing.css does not load here). */}
       <footer

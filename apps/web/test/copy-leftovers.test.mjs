@@ -286,10 +286,13 @@ for (const [rel, now, was] of SAYS_561) {
   });
 }
 
-test('#561: the loops-closed explanations say a restart "counts as a new song", all three', () => {
+// 29C round 5 (Fable m6): the long LOOPS_CLOSED_COPY was unused and deleted; the short lines the
+// page shows carry the restart rule now.
+test('#561: the loops-closed lines say adding the song again "counts as a new song"', () => {
   const src = read('lib/loops/availability.ts');
-  assert.equal(src.split('It counts as a new song.').length - 1, 3);
+  assert.equal(src.split('Adding it again counts as a new song.').length - 1, 2);
   assert.doesNotMatch(src, /new track/);
+  assert.doesNotMatch(src, /LOOPS_CLOSED_COPY\s*[:=]/);
 });
 
 test('#561: no tester-visible string in the player, job page, trim note or loops copy says "track" for the song', () => {
@@ -309,13 +312,6 @@ test('#561: the trim note and the player strings, rendered', async () => {
   const { trimNote } = await import(dataUrl(toJs(read('lib/input-trim.ts'))));
   assert.equal(trimNote(300, 372), 'Using the first 5:00 of a 6:12 song.');
   assert.equal(trimNote(300, null), 'Using the first 5:00 of this song.');
-  const js = toJs(read('lib/loops/availability.ts')).replace(/from ['"]\.\.\/retention\.ts['"]/, `from '${dataUrl('export const RETENTION_MS = {};')}'`);
-  const { LOOPS_CLOSED_COPY } = await import(dataUrl(js) + '#561');
-  assert.equal(Object.values(LOOPS_CLOSED_COPY).length, 3);
-  for (const v of Object.values(LOOPS_CLOSED_COPY)) {
-    assert.doesNotMatch(v, /\btrack\b/i);
-    assert.match(v, /It counts as a new song\./);
-  }
 });
 
 // ── #561 round 2: whole-sentence pins (R1 mutants hit the sentences NEXT to the changed noun) ──
@@ -385,23 +381,6 @@ test('#561: JobView.tsx trouble and stall messages are whole sentences', () => {
     "<h1 style={{ margin: '0 0 8px', fontSize: 'var(--text-xl)' }}>We can&apos;t get an update right now</h1>",
   ];
   for (const l of lines) assert.ok(src.includes(l), `JobView.tsx lost: ${l}`);
-});
-
-test('#561: the loops-closed explanations are whole sentences', async () => {
-  const js = toJs(read('lib/loops/availability.ts')).replace(/from ['"]\.\.\/retention\.ts['"]/, `from '${dataUrl('export const RETENTION_MS = {};')}'`);
-  const { LOOPS_CLOSED_COPY } = await import(dataUrl(js) + '#561-whole');
-  assert.equal(
-    LOOPS_CLOSED_COPY.expired,
-    'Loops can only be cut while a song is kept: within 24 hours of splitting it on Free, or while it is in your Pro or Studio library. This song is past that, so its audio has been deleted on our end. To get its loops, start the song again. It counts as a new song.',
-  );
-  assert.equal(
-    LOOPS_CLOSED_COPY.not_found,
-    'We could not find that song. On Free, a song’s audio is deleted 24 hours after it is split, so it may be older than that, or the link may be wrong. To get its loops, start the song again. It counts as a new song.',
-  );
-  assert.equal(
-    LOOPS_CLOSED_COPY.no_stems,
-    'This song’s stems were not kept, so its loops cannot be cut. To get its loops, start the song again. It counts as a new song.',
-  );
 });
 
 test('#561: the chord timeline hint says "Whole song", and the browser journey asserts the same noun', () => {

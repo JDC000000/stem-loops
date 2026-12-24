@@ -34,12 +34,18 @@ async function loadModule() {
   };
   const resultsUrl = stub('loop-results', `export function LoopResults() { return null; }`);
   const historyUrl = stub('history', `export const getStoredHistoryEntries = () => globalThis.__lsBrowserSongs;`);
+  // 29C loops redesign: the loop-pack picture is markup only; stubbed so the loader stays TS-only.
+  const previewUrl = stub('loop-pack-preview', `import { jsx } from 'react/jsx-runtime';
+    export default function LoopPackPreview() { return jsx('figure', { 'data-testid': 'lp-preview' }); }`);
   const js = ts
     .transpileModule(readFileSync(join(WEB, 'src/app/loops/LoopsView.tsx'), 'utf8'), {
       compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
     })
     .outputText.replace(/from ['"]@\/components\/LoopResults['"]/g, `from '${resultsUrl}'`)
     .replace(/from ['"]@\/lib\/history['"]/g, `from '${historyUrl}'`)
+    .replace(/from ['"]@\/components\/loops\/LoopPackPreview['"]/g, `from '${previewUrl}'`)
+    .replace(/from ['"]@\/lib\/job-retry-info['"]/g, `from '${real('src/lib/job-retry-info.ts')}'`)
+    .replace(/from ['"]@\/lib\/play\/notation['"]/g, `from '${real('src/lib/play/notation.ts')}'`)
     .replace(/from ['"]@\/lib\/retention['"]/g, `from '${real('src/lib/retention.ts')}'`)
     .replace(/from ['"]@\/lib\/chords-claim['"]/g, `from '${real('src/lib/chords-claim.ts')}'`)
     .replace(/from ['"]@\/lib\/job-label['"]/g, `from '${real('src/lib/job-label.ts')}'`)

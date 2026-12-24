@@ -3,16 +3,83 @@
 import { useEffect, useRef } from 'react';
 import type { Loop } from '@stem-loops/types';
 import { useAudition } from '@/hooks/useAudition';
-import { spellKey } from '@/lib/play/notation';
 import { onWaveTokensChange, resolveWaveColors } from '@/lib/wave-colors';
 import '@/styles/loop-card.css';
 
 type LoopWithUrl = Loop & { signed_url?: string | null };
 
-export function LoopCard({ loop }: { loop: LoopWithUrl }) {
+/** The waveform's height: every loop is a compact ~72px row at every width (loop-card.css, 29C round 2). */
+export const WAVE_PX = 24;
+
+/** "Intro", "Verse": the section name, capitalised. The DB allows only intro|verse|chorus|bridge|outro
+ *  (migration 003 CHECK), lowercase and without a number. */
+const sectionOf = (loop: Pick<Loop, 'section_label'>): string => {
+  const t = (loop.section_label || '').trim();
+  return t ? `${t.charAt(0).toUpperCase()}${t.slice(1)}` : 'Loop';
+};
+
+/**
+ * Round 4 (code review Sonnet M1): the visible titles of ONE part's loops, in order. A section that
+ * repeats is numbered by its place among its kind ("Verse 1", "Verse 2", "Verse 3"); a section that
+ * occurs once keeps its plain name ("Intro"). Built from `section_label` and the row order (start
+ * time) only, so repeated sections never read the same and every WAV name differs.
+ */
+export function sectionTitles(rows: readonly Pick<Loop, 'section_label'>[]): string[] {
+  const total = new Map<string, number>();
+  for (const r of rows) total.set(sectionOf(r), (total.get(sectionOf(r)) ?? 0) + 1);
+  const seen = new Map<string, number>();
+  return rows.map((r) => {
+    const s = sectionOf(r);
+    const k = (seen.get(s) ?? 0) + 1;
+    seen.set(s, k);
+    return (total.get(s) ?? 0) > 1 ? `${s} ${k}` : s;
+  });
+}
+
+/**
+ * The loop's accessible name stem: "bass loop 3, Intro". `n` is its 1-based place within its
+ * part, so 48 cards never share a name (inventory A-4). No glyphs: the icons are aria-hidden.
+ */
+export function loopName(loop: Pick<Loop, 'stem' | 'section_label'>, n: number, title: string = sectionOf(loop)): string {
+  return `${loop.stem} loop ${n}, ${title}`;
+}
+
+function PlayGlyph({ playing }: { playing: boolean }) {
+  return (
+    <svg className="lc-icon" viewBox="0 0 14 14" aria-hidden="true" focusable="false">
+      {playing ? (
+        <path d="M3.5 2h2.4v10H3.5zM8.1 2h2.4v10H8.1z" fill="currentColor" />
+      ) : (
+        <path d="M3 1.8v10.4a.6.6 0 0 0 .9.5l8.4-5.2a.6.6 0 0 0 0-1L3.9 1.3a.6.6 0 0 0-.9.5z" fill="currentColor" />
+      )}
+    </svg>
+  );
+}
+
+function DownGlyph() {
+  return (
+    <svg className="lc-icon" viewBox="0 0 14 14" aria-hidden="true" focusable="false">
+      <path d="M7 1.5v8M3.5 6.5 7 10l3.5-3.5M2 12.5h10" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+const PART_NAME: Readonly<Record<string, string>> = {
+  drums: 'drums', bass: 'bass', guitar: 'guitar', keys: 'keys', vocals: 'vocals', other: 'other',
+};
+
+/** Round 3 (29C lane, R2 M2): the per-loop WAV icon button's name, "Download Verse 2 bass WAV".
+ *  Round 4: `title` is the numbered section (sectionTitles), so no two WAV names are the same. */
+export function wavName(loop: Pick<Loop, 'stem' | 'section_label'>, title: string = sectionOf(loop)): string {
+  return `Download ${title} ${PART_NAME[loop.stem] ?? loop.stem} WAV`;
+}
+
+export function LoopCard({ loop, n = 1, title }: { loop: LoopWithUrl; n?: number; /** "Verse 2" (sectionTitles). */ title?: string }) {
+  const shown = title || sectionOf(loop);
   const waveRef = useRef<HTMLDivElement>(null);
   const wsRef = useRef<{ destroy: () => void } | null>(null);
   const { playing, loading, error, toggle } = useAudition(loop.signed_url);
+  const name = loopName(loop, n, shown);
 
   // Render the waveform from precomputed peaks — never fetch the full WAV just to draw.
   useEffect(() => {
@@ -26,7 +93,7 @@ export function LoopCard({ loop }: { loop: LoopWithUrl }) {
       // the canvas cannot read var(): resolve the card's stem colours to rgb() first
       const ws = WaveSurfer.create({
         container: el,
-        height: 48,
+        height: WAVE_PX,
         ...resolveWaveColors(el),
         cursorColor: 'transparent',
         interact: false,
@@ -52,51 +119,44 @@ export function LoopCard({ loop }: { loop: LoopWithUrl }) {
   }
 
   return (
-    <div className="loop-card" data-stem={loop.stem} draggable onDragStart={onDragStart}>
-      <div className="section-marker">
-        {loop.section_label} · {loop.energy_class}
+    <li className="loop-card" data-stem={loop.stem} draggable={Boolean(loop.signed_url)} onDragStart={onDragStart} data-testid="loop-card">
+      <button
+        type="button"
+        className="play-btn"
+        onClick={toggle}
+        disabled={loading || !loop.signed_url}
+        aria-pressed={playing}
+        aria-label={loading ? `Loading ${name}` : `Play ${name}`}
+      >
+        <PlayGlyph playing={playing} />
+        <span className="lc-btn-text">{loading ? 'Loading' : playing ? 'Stop' : 'Play'}</span>
+      </button>
+
+      <div className="lc-body">
+        <p className="lc-title">
+          {/* round 4 (Sonnet M1): the section, numbered when it repeats ("Verse 2"), tells loops apart;
+              the place in the part stays in the controls' names ("Play bass loop 4, Verse 2"). */}
+          <span className="lc-section">{shown}</span>
+        </p>
+        <div ref={waveRef} className="loop-card-waveform" aria-hidden="true" />
       </div>
 
-      <div ref={waveRef} className="loop-card-waveform" role="img" aria-label={`${loop.stem} loop waveform`} />
-
-      <div className="tags-row">
-        <span className="tag tag-stem">{loop.stem}</span>
-        <span className="tag tag-bpm">{loop.bpm} BPM</span>
-        <span className="tag tag-key">{spellKey(loop.musical_key)?.text ?? loop.musical_key}</span>
-        <span className="tag tag-section">{loop.section_label}</span>
-        <span className="tag tag-energy">{loop.energy_class}</span>
-      </div>
-
-      <div className="action-row">
-        <button
-          type="button"
-          className="play-btn"
-          onClick={toggle}
-          disabled={loading || !loop.signed_url}
-          aria-pressed={playing}
-          aria-label={loading ? 'Loading loop' : undefined}
-        >
-          {loading ? '…' : playing ? '⏸ Stop' : '▶ Play'}
-        </button>
-        {loop.signed_url ? (
-          <a className="btn-download-wav" href={loop.signed_url} download={loop.filename}>
-            ⬇ WAV
-          </a>
-        ) : (
-          // No file to give (demo song for a non-owner, or signing failed): not a link, not focusable.
-          <span className="btn-download-wav" role="link" aria-disabled="true">
-            ⬇ WAV
-          </span>
-        )}
-        <span className="drag-handle" title="Drag into your DAW" aria-hidden>
-          ⠿
+      {loop.signed_url ? (
+        // Round 3 (R2 M2): a borderless 44px icon button; quiet until hover or focus.
+        <a className="btn-download-wav" href={loop.signed_url} download={loop.filename} aria-label={wavName(loop, shown)}>
+          <DownGlyph />
+        </a>
+      ) : (
+        // No file to give (demo song for a non-owner, or signing failed): not a link, not focusable.
+        <span className="btn-download-wav" role="link" aria-disabled="true" aria-label={`${wavName(loop, shown)}, not available`}>
+          <DownGlyph />
         </span>
-      </div>
+      )}
       {error && (
-        <p style={{ color: 'var(--text-muted)' }} role="status">
+        <p className="lc-error" role="status">
           {error}
         </p>
       )}
-    </div>
+    </li>
   );
 }

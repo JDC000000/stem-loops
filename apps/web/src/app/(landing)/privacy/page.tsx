@@ -38,7 +38,7 @@ export default function PrivacyPage() {
               No ads, no tracking cookies, nothing sold. You need a free account to start a song, to open the
               player with your own songs and to reach your results. The demo songs open without signing in.{' '}
               {chords
-                ? 'Your audio goes to two outside services to be processed — one to split it into stems, one to estimate the chords — and both are named below.'
+                ? 'Your audio goes to an outside service that splits it into stems, named below. We estimate the chords on our own server.'
                 : 'Your audio goes to outside services to be processed, and every one of them is named below.'}{' '}
               {/* Source of truth: 7 days (Free) = FREE_RETENTION_HOURS / 24 from FREE_7D_CUTOVER, 24 hours =
                   RETENTION_HOURS, 30 days = PAID_RETENTION_GRACE_DAYS, 7 days while a renewal is retried =
@@ -56,7 +56,7 @@ export default function PrivacyPage() {
               <li>
                 <strong>Your audio.</strong> The file you upload, or the audio fetched from the YouTube link you paste. It is
                 sent to the processors named below to be separated into stems
-                {chords ? '; some of those stems are then sent on to have the chords estimated.' : '.'}
+                {chords ? '. We then estimate the chords from some of those stems on our own server.' : '.'}
               </li>
               <li>
                 <strong>Song details.</strong> The link or file name, the song’s title (the video’s title on YouTube, or the file name without its extension), which stems were asked for and the loop length (a new song asks for all six stems, with 4-bar loops), and how far its processing has got.
@@ -75,7 +75,8 @@ export default function PrivacyPage() {
                 address of that page, and no cookie is used.
               </li>
               <li>
-                <strong>A hashed IP address,</strong> used only to rate-limit. We store a keyed hash, not the IP itself.
+                <strong>A code made from your IP address,</strong> used to limit how often one visitor can do something, and to
+                count people who play without signing in. We store the code (a keyed hash), not the IP itself.
               </li>
               <li>
                 <strong>Error reports and server logs.</strong> When something breaks we record technical details. They are used
@@ -121,7 +122,7 @@ export default function PrivacyPage() {
               delete the account, which you can do yourself from your <a href="/account">account page</a> at any time, or by
               emailing us.
             </p>
-            <p>Three other things outlive those times:</p>
+            <p>Four other things outlive those times:</p>
             <ul>
               <li>
                 <strong>A shell of a song that charged a credit,</strong> kept so purchases and credits stay accounted for. It
@@ -144,6 +145,14 @@ export default function PrivacyPage() {
                 adds a free upload to your account, we keep a one-way hash of your account and that link, so that one
                 link earns one upload.
               </li>
+              {/* practice_events (migration 046): user_id ON DELETE SET NULL; anon_hash = practiceAnonHash (week + IP), new every Monday.
+                  Names and props: lib/practice-allowlist.ts. */}
+              <li>
+                <strong>Play activity,</strong> kept without a time limit: when a song was played and for how long, whether it
+                was one of our demo songs, and which practice tools were used. We use it to see what helps people practise. It
+                is linked to your account when you are signed in, until you delete the account, and otherwise to a code made
+                from your IP address that changes every week. Never the song’s name.
+              </li>
             </ul>
             <p>Deleting your account removes your account details and your chord corrections. It also removes your song library and your set lists.</p>
 
@@ -153,15 +162,16 @@ export default function PrivacyPage() {
               <li>
                 <strong>Replicate</strong> runs the stem separation. Your audio is sent to them.
               </li>
-              {/* B-8w. What Klangio receives (apps/worker/src/worker/pipeline.py, _maybe_run_chord_recognition ->
-                  _choose_chord_input; chord_providers/klangio.py _submit, multipart field `file`): ONE file built
-                  from the separated stems -- by default keys + guitar + other mixed with bass
-                  ("harmonic_mix", ffmpeg amix in a job tmpdir), or a single keys/guitar/other stem if
-                  the operator sets CHORDS_STEM. vocals and drums are never candidates. Never the
-                  uploaded or fetched original. A DISCLOSURE: DB-17 leaves it on whatever the switch says. */}
+              {/* B-8w. New songs: CHORDS_PROVIDER=btc on the worker (chord_providers/btc.py, our own server). The
+                  last Klangio request was on 2026-12-01 (jobs.klangio_job_id). What Klangio received (pipeline.py
+                  _choose_chord_input; klangio.py _submit): ONE file built from the separated stems, by default keys +
+                  guitar + other mixed with bass; vocals and drums are never candidates. Never the uploaded or fetched
+                  original. A DISCLOSURE: DB-17 leaves it on whatever the switch says. If CHORDS_PROVIDER ever goes
+                  back to klangio, this text changes FIRST. */}
               <li>
-                <strong>Klangio</strong> (Klangio GmbH, Germany) estimates the chords. We send them one audio file made
-                from the instrument stems of your song; the vocal and drum stems are never sent.
+                We estimate the chords on our own server. Until 1 December 2026 <strong>Klangio</strong> (Klangio GmbH,
+                Germany) did this: we sent them one audio file made from the instrument stems of a song, never the vocal or
+                drum stems.
               </li>
               <li>
                 <strong>Cloudflare R2</strong> stores your files until they are deleted.

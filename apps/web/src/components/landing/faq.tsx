@@ -126,7 +126,7 @@ export function faqEntries(chords: boolean = chordsLineShown()): Record<string, 
         {/* DB-17: with the chords switch off this stays a full disclosure (it names no feature, and
             the privacy notice lists every processor) rather than dropping a service silently. */}
         {chords
-          ? 'Your link or file goes to our storage, and the audio goes to two outside services: one splits it into stems, one estimates the chords.'
+          ? 'Your link or file goes to our storage, and the audio goes to an outside service that splits it into stems. We estimate the chords on our own server.'
           : 'Your link or file goes to our storage, and the audio goes to the outside services named in the privacy notice for processing.'}{' '}
         {/* Source of truth: 7 days = FREE_RETENTION_HOURS / 24, 30 days = PAID_RETENTION_GRACE_DAYS
             (lib/retention.ts; migration 007). Pinned by test/chords-switch-surfaces.test.mjs. */}

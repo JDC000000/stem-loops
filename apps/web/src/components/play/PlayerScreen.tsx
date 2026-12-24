@@ -933,7 +933,7 @@ export function PlayerScreen(props: ScreenProps) {
   // Design audit #4 (2026-11-30): the phone's lighter audio is no longer a
   // first-visit notice; it is one plain sentence in Song info.
   // 27C PR-2 (Jon 12-12): while the stems load, a song whose chords are already on the
-  // stage says so ("Chords ready · loading audio…"); without chords, "Loading the stems…".
+  // stage says so ("Chords ready · loading audio…"); without chords, "Loading the parts…".
   // Same slot, same role="status", same neutral tokens. Only the loading notice itself is
   // reworded: an engine error that arrives while the phase is still 'loading' keeps its own
   // sentence and role="alert" (the testId check).
@@ -946,7 +946,7 @@ export function PlayerScreen(props: ScreenProps) {
       ? { ...banner, text: loadingNoticeText({ hasChords }), progress: loadingProgress(phase) }
       : banner;
   // #951 (28C PR-18): the two-sentence notice ("Other is not available for this song.
-  // Every other stem still plays.") wraps its second sentence so short portrait phones
+  // Every other part still plays.") wraps its second sentence so short portrait phones
   // can hide it visually (Player.module.css .noticeMore). The text node's textContent is
   // unchanged, so the role="status" read-out and the pills' description keep it.
   const noticeMore = notice ? noticeParts(notice) : null;

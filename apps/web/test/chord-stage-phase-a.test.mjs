@@ -420,7 +420,7 @@ test('review #333: Simple (bars) hides the beat dots beside the countdown; Next 
 
 // 27C PR-2 (R01 I7): while the stems load there is no playable position (positionSec null), so
 // there is no current chord and the Now slot shows the "—" placeholder. It drew in --chord-now
-// amber, a big amber bar under "Loading the stems…". Amber is only the current chord: the
+// amber, a big amber bar under "Loading the parts…". Amber is only the current chord: the
 // placeholder is neutral; the current chord itself is unchanged (amber, same size ladder).
 test('27C PR-2: no current chord (loading, positionSec null) -> the Now placeholder is neutral, never amber; a real current chord stays --chord-now', async () => {
   await withDom(async (dom) => {

@@ -10,7 +10,7 @@
 // Real Chromium, the real PlayerView and the real CSS, bundled the way s3-player-polish does.
 //   #951       320x568, the repro, for four chord names: Play fully on screen, no scroll, Now
 //              never smaller than v3/main's (ddbb9e6) size, Next on screen, the notice one line,
-//              "Every other stem still plays." visually hidden but in the AX tree (a text node).
+//              "Every other part still plays." visually hidden but in the AX tree (a text node).
 //   360x600    inside the query with the pills shown (a notice hides them at 500-599 tall):
 //              the disabled Keys pill's accessible description still ends with that sentence.
 //   scope      320x568 with a notice and no cue (the plain values); 320x568 with no notice;
@@ -42,7 +42,7 @@ const LUCKY = JSON.parse(readFileSync(join(WEB, 'test/fixtures/demo-section-rows
 const STEMS = ['drums', 'bass', 'guitar', 'keys', 'vocals', 'other'];
 const LONG_ARTIST = 'The Royal Sundowners and the Midnight Ferry Orchestra';
 const SHORT_ARTIST = 'The Royal Sundowners';
-const SECOND = 'Every other stem still plays.';
+const SECOND = 'Every other part still plays.';
 // The playhead sits mid segment 10, relabelled per case. With "Capo 2" (transpose -2) the
 // stage shows the label two semitones lower, so the source label is two higher.
 const SEG = 10;

@@ -5,7 +5,7 @@
 // the right column left the pills and the strip too little height.
 // The fix, CSS only, landscape phones only, only while a notice shows:
 //   - Player.module.css (max-height: 499px) and (min-width: 560px): the notice keeps to one
-//     line: its second sentence ("Every other stem still plays.", PlayerScreen noticeParts)
+//     line: its second sentence ("Every other part still plays.", PlayerScreen noticeParts)
 //     is sr-only clipped (#951's pattern), still in the text and the accessibility tree.
 //   - PartPills.module.css (max-height: 351px) and (min-width: 560px): under 352px tall
 //     (568x320) the pills row steps aside, as in portrait under 600px tall (review M1);
@@ -48,7 +48,7 @@ const ARTIST = 'The Royal Sundowners';
 // Keys missing: its pill stays (disabled, "n/a"), so the row is all six pills (a missing
 // Other drops its pill, PILL_STEMS), the widest row there is.
 const FIRST = 'Keys is not available for this song.';
-const SECOND = 'Every other stem still plays.';
+const SECOND = 'Every other part still plays.';
 const SEG = 10;
 const POS = (CHORDS.segments[SEG].start_sec + CHORDS.segments[SEG].end_sec) / 2;
 const NAME_LABEL = { 'C': 'C:maj', 'Am': 'A:min', 'F♯m7': 'F#:min7', 'B♭maj7': 'Bb:maj7', 'C♯m7♭5': 'C#:hdim7', 'C♯m7♭5/G♯': 'C#:hdim7/5' };

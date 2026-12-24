@@ -840,7 +840,7 @@
    over the section strip's chips, its first-run hint and its "+N more" cue
    (640x360, 740x360, and 568x320 with PartPills.module.css's #961 rule). As on
    short portrait phones (#951), the notice keeps to one line: its second sentence
-   ("Every other stem still plays.", PlayerScreen noticeParts) is visually hidden
+   ("Every other part still plays.", PlayerScreen noticeParts) is visually hidden
    but stays in the text, so role="status" reads it and the pills'
    aria-describedby still includes it. The chord area (left column) does not
    change, so Now does not either. */
@@ -969,7 +969,7 @@
     padding-top: 0;
     padding-bottom: 20px;
   }
-  /* The notice keeps to one line here: its second sentence ("Every other stem still
+  /* The notice keeps to one line here: its second sentence ("Every other part still
      plays.", PlayerScreen noticeParts) is visually hidden but stays in the text, so
      role="status" reads it and the pills' aria-describedby still includes it. */
   .noticeMore {

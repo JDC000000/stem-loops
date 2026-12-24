@@ -1668,7 +1668,7 @@ const CHORD_NOW = 'var(--chord-now, #f59e0b)';
 // 27C PR-2 (R01 I7): with NO current chord (the stems still loading, a paused engine
 // before the first chord, no playable position) the Now slot shows the "—" placeholder.
 // That dash is not a chord, so it is not amber: it drew an amber bar on the stage
-// while "Loading the stems…" showed. Neutral --text-subtle (it is >= 28px, large text).
+// while "Loading the parts…" showed. Neutral --text-subtle (it is >= 28px, large text).
 const NOW_PLACEHOLDER = 'var(--text-subtle, #666666)';
 /** Next's size (review of #333, H-4: >= 44px); it grows to GROWN_NEXT_PX on a change's last beat when there is room. */
 const NEXT_PX = 44;

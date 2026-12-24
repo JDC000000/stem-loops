@@ -8,8 +8,8 @@ import { loadingNoticeText, loadingStemCount, LOADING_STEMS_TEXT, CHORDS_READY_T
 const words = (s) => s.replace(/[·…()]/g, ' ').trim().split(/\s+/).filter(Boolean).length;
 
 test('without chords: today\'s loading notice, unchanged', () => {
-  assert.equal(LOADING_STEMS_TEXT, 'Loading the stems…');
-  assert.equal(loadingNoticeText({ hasChords: false }), 'Loading the stems…');
+  assert.equal(LOADING_STEMS_TEXT, 'Loading the parts…');
+  assert.equal(loadingNoticeText({ hasChords: false }), 'Loading the parts…');
 });
 
 test('with chords: "Chords ready · loading audio…" (plain, <= 8 words, no hype)', () => {

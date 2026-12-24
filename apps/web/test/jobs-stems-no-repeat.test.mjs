@@ -75,7 +75,8 @@ const STUBS = {
     export const getEntitlementSnapshot = async () => { globalThis.__sr.log.push('getEntitlementSnapshot'); return { plan_code: 'pro', jobs_quota: 5, credits_remaining: 0 }; };
     export const enforceEntitlement = async () => { globalThis.__sr.log.push('enforceEntitlement'); return { snapshot: { plan_code: 'pro', jobs_quota: 5, credits_remaining: 0 } }; };
     export const billingEnforced = () => false;
-    export const FREE_QUOTA_EXHAUSTED_MESSAGE = 'FREE_MSG';`),
+    export const FREE_QUOTA_EXHAUSTED_MESSAGE = 'FREE_MSG';
+    export const invalidateEntitlement = () => {};`),
   '@/lib/trial': dataUrl(`export const consumeTrialInTx = async () => { globalThis.__sr.log.push('consumeTrialInTx'); return { ok: false }; };`),
   '@/lib/billing/credits': dataUrl(`export const consumeCreditInTx = async () => { globalThis.__sr.log.push('consumeCreditInTx'); };`),
   '@/lib/same-origin': SAME_ORIGIN_URL,

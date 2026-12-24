@@ -126,9 +126,9 @@ export function faqEntries(chords: boolean = chordsLineShown()): Record<string, 
         {chords
           ? 'Your link or file goes to our storage, and the audio goes to an outside service that splits it into stems. We estimate the chords on our own server.'
           : 'Your link or file goes to our storage, and the audio goes to the outside services named in the privacy notice for processing.'}{' '}
-        {/* Source of truth: 24 hours = RETENTION_HOURS, 30 days = PAID_RETENTION_GRACE_DAYS
+        {/* Source of truth: 7 days = FREE_RETENTION_HOURS / 24, 30 days = PAID_RETENTION_GRACE_DAYS
             (lib/retention.ts; migration 007). Pinned by test/chords-switch-surfaces.test.mjs. */}
-        Sources, stems and loops are deleted after 24 hours. With a subscription, the songs in your
+        Sources, stems and loops are deleted after 7 days. With a subscription, the songs in your
         account are kept as a library while you subscribe, and for 30 days after it ends. When a song’s audio is
         deleted, your library keeps its title, BPM and key (never the audio) so you can make it again. You start a song from your
         account, and it opens only for your account. More in the <a href="/privacy">privacy notice</a>.

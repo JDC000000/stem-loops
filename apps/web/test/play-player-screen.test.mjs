@@ -538,6 +538,17 @@ function assertNoticeMoreClip(inner, where) {
 // #961 (28C PR-23): the second sentence is also hidden on landscape phones (the short-landscape query, exact).
 const LANDSCAPE_961 = '@media (max-height: 499px) and (min-width: 560px) {\n  .noticeMore {';
 
+// The 29C UI audit's computer transport row (Transport.module.css), verbatim: the one other place a 72px .buttons row may be.
+const AUDIT_29C_TRANSPORT = [
+  '@media (min-width: 1024px) and (min-height: 500px) {',
+  '  .root { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 0 24px; }',
+  '  .buttons { order: -1; height: 72px; flex: 0 0 auto; gap: 16px; padding: 0; }',
+  '  .seek { flex: 1 1; flex-basis: 0; min-width: 0; padding-left: 12px; }',
+  '  .hint { flex: 0 0 100%; padding: 0 0 4px; }',
+  '  .times { font-family: inherit; font-weight: 500; color: var(--text-muted); }',
+  '}',
+].join('\n');
+
 test('#951 CSS: .noticeMore is hidden (sr-only clip, never display/visibility) ONLY inside (max-width: 559px) and (max-height: 600px) and the #961 landscape block; stage and buttons rows too, only while a notice shows', () => {
   const QUERY = '@media (max-width: 559px) and (max-height: 600px) {';
   const block = (css) => mediaBlock(css, QUERY, '#951');
@@ -553,7 +564,13 @@ test('#951 CSS: .noticeMore is hidden (sr-only clip, never display/visibility) O
   assert.doesNotMatch(p.inner, /^\s*\.stage \{/m, 'no unconditional .stage rule in the #951 block');
   const t = block(read('src/components/play/Transport.module.css'));
   assert.match(t.inner, /^\s*:global\(\[data-testid='player'\]:has\(\[data-testid='player-notice'\]\)\) \.buttons \{ height: 72px; \}\s*$/);
-  assert.doesNotMatch(t.outside, /\.buttons \{[^}]*height: 72px/, 'the 72px row is only in the #951 block');
+  // 29C UI audit: the computer's one-row transport (buttons, then the timeline) is 72px tall too.
+  // Exactly that one block is cut out (verbatim, once); the rest of the file is held to the
+  // original rule, so a 72px row anywhere else (unconditional, phone-wide, or the audit block
+  // split around one) fails here.
+  const parts = t.outside.split(AUDIT_29C_TRANSPORT);
+  assert.equal(parts.length, 2, 'the 29C computer transport block is in Transport.module.css once, verbatim');
+  assert.doesNotMatch(parts.join('\n'), /\.buttons \{[^}]*height: 72px/, 'the 72px row is only in the #951 block (and the 29C computer block)');
 });
 
 test('#961 CSS: on landscape phones .noticeMore is hidden (sr-only clip) and nothing else changes there; under 352px tall the pills row steps aside ONLY while a notice shows', () => {
@@ -769,6 +786,16 @@ test('P1.2 no chords: the section name large, bar/beat, "No chords for this song
 // the hold and is walked here.
 const keyHold = (dom, el) => dom.keydown('Enter', { target: el, shiftKey: true });
 const pointerTap = (dom, el) => dom.act(() => el.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 })));
+
+test('the one-time strip hint and the strip\'s spoken legend say click where the pointer is a mouse', async () => {
+  await withDom(async (dom) => {
+    globalThis.matchMedia = (q) => ({ matches: /pointer: fine/.test(q), addEventListener() {}, removeEventListener() {} });
+    try { globalThis.localStorage?.removeItem('sl.play.sectionHintSeen.v1'); } catch { /* none */ }
+    await dom.mount(React.createElement(EngineEcho, { calls: [] }));
+    assert.equal(dom.find('[data-testid="section-first-hint"]').textContent, 'Click to jump \u00b7 hold to loop');
+    assert.match(dom.find('[data-testid="section-strip"] legend').textContent, /^Sections\. Click to jump, hold or Shift\+Enter to loop\./);
+  });
+});
 
 test('D4 through the screen: tap jumps and plays, hold loops, hold another extends, tap the loop stops it, Loop button resumes, ⟲ restarts', async () => {
   await withDom(async (dom) => {
@@ -1852,7 +1879,7 @@ test('P1.4 desktop (DOM): two columns, the mixer always visible with vertical fa
     assert.ok(aside.querySelector('[data-testid="desk-presets"]'));
     assert.equal(dom.find('[data-testid="transport-mix"]'), null);
     assert.equal(dom.find('[data-testid="mix-sheet"]'), null);
-    assert.ok([...aside.querySelectorAll('button')].some((b) => b.textContent === 'Show all chords'));
+    assert.ok([...aside.querySelectorAll('button')].some((b) => b.textContent === 'See all chords'));
     await dom.unmountAll();
   });
 });
@@ -2062,7 +2089,7 @@ test('#496: a song with no chords has no "See all chords" and no Capo in the ⋯
   });
 });
 
-test('#498: the desktop aside "Show all chords" shows only when the song has chords (same gate as the ⋯ items, #496)', async () => {
+test('#498: the desktop aside "See all chords" shows only when the song has chords (same gate as the ⋯ items, #496)', async () => {
   const asideButtons = (dom) => [...dom.find('aside[aria-labelledby="mix-h"]').querySelectorAll('button')].map((b) => b.textContent);
   globalThis.__noChords = true;
   try {
@@ -2070,7 +2097,7 @@ test('#498: the desktop aside "Show all chords" shows only when the song has cho
       setMedia(true);
       await dom.mount(React.createElement(Player.PlayerView, viewProps()));
       assert.equal(dom.find('[data-testid="player"]').dataset.layout, 'desktop');
-      assert.ok(!asideButtons(dom).includes('Show all chords'), asideButtons(dom).join(' | '));
+      assert.ok(!asideButtons(dom).includes('See all chords'), asideButtons(dom).join(' | '));
       assert.ok(dom.find('aside[aria-labelledby="mix-h"] [data-testid="desk-presets"]'), 'the rest of the aside is still there');
       await dom.unmountAll();
     });
@@ -2081,7 +2108,7 @@ test('#498: the desktop aside "Show all chords" shows only when the song has cho
   await withDom(async (dom) => {
     setMedia(true);
     await dom.mount(React.createElement(Player.PlayerView, viewProps()));
-    const btn = [...dom.find('aside[aria-labelledby="mix-h"]').querySelectorAll('button')].find((b) => b.textContent === 'Show all chords');
+    const btn = [...dom.find('aside[aria-labelledby="mix-h"]').querySelectorAll('button')].find((b) => b.textContent === 'See all chords');
     assert.ok(btn, 'with chords the aside offers the chord sheet');
     await dom.act(() => btn.click());
     assert.ok(dom.find('[data-testid="chart-sheet"]'), 'the chord sheet opened');

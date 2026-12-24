@@ -490,15 +490,19 @@ export function runReadout(names: readonly string[], sections: readonly LoopRegi
 
 /** The one-time hint the first time the strip is shown (D4, Jon 2026-11-21). */
 export const STRIP_HINT = 'Tap to jump \u00b7 hold to loop';
+/** The same hint where the pointer is a mouse. */
+export const STRIP_HINT_MOUSE = 'Click to jump \u00b7 hold to loop';
 /** The one-time hint after the first extend (P2.1 "signposting the change"). */
 export const RUN_HINT = 'Looping these \u00b7 hold one to loop it alone';
 
 /** How the strip is used, in its group label (a screen reader hears it with the group). */
 export const STRIP_HOWTO = 'Tap to jump, hold or Shift+Enter to loop';
+/** The same where the pointer is a mouse. */
+export const STRIP_HOWTO_MOUSE = 'Click to jump, hold or Shift+Enter to loop';
 
 /** The strip's legend (sr-only): what a screen reader hears for the group. */
-export function stripLegend(names: readonly string[], state: RunState): string {
-  const head = `Sections. ${STRIP_HOWTO}.`;
+export function stripLegend(names: readonly string[], state: RunState, mouse = false): string {
+  const head = `Sections. ${mouse ? STRIP_HOWTO_MOUSE : STRIP_HOWTO}.`;
   if (!state.run) return `${head} No loop.`;
   const spoken = runName(names, state.run, true);
   return state.on ? `${head} Looping ${spoken}.` : `${head} Loop off, ${spoken} remembered.`;

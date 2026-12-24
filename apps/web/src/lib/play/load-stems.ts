@@ -149,6 +149,7 @@ import type { LoadedStems, StemName, StemSource } from './types.ts';
 import { STEM_SIGNED_URL_TTL_SEC } from '../stem-keys.ts';
 import { CACHE_OP_TIMEOUT_MS, CACHE_TAIL_TIMEOUT_MS, openStemCache, purgeStemCacheJob, withTimeout } from './stem-cache.ts';
 import type { StemCacheConfig, StemCacheHandle } from './stem-cache.ts';
+import { stemManifestUrl, type EarlyManifest } from './early-manifest.ts';
 
 export const MAX_MANIFEST_REFRESHES = 2;
 
@@ -395,9 +396,23 @@ export interface LoadStemsOptions {
    * one with `commitStem` once it has DECODED, then calls `finish`. So no Response copy of
    * a stem's bytes is alive while the six stems download or while the engine decodes, and a
    * stem that does not decode on this device is never cached. Default false (store during
-   * the load, as Q2 shipped). The Player passes true.
+   * the load, as Q2 shipped). The Player passes true. (With `onStem`, a decoded stem is stored
+   * while others still download: one compressed copy at a time per decode lane.)
    */
   readonly deferStore?: boolean;
+  /**
+   * Faster first sound: called with each stem as soon as its bytes are in hand, so the caller
+   * can decode it while the others still download. The bytes are then the caller's alone: the
+   * result's `sources` is empty, and `missing` still names only the stems that never arrived.
+   * `tools` are the result's own `healStem` and `commitStem`, usable from the first call. A throw
+   * is ignored.
+   */
+  readonly onStem?: (source: StemSource, tools: Pick<LoadStemsResult, 'healStem' | 'commitStem'>) => void;
+  /**
+   * An answer to the stem-list request that the page already asked for (early-manifest.ts). Used
+   * for the FIRST read only; if that request failed at the network, the loader asks itself.
+   */
+  readonly firstManifest?: EarlyManifest | null;
 }
 
 /** Macrotask yield before a network stem's one re-decode (healStem): lets the failed attempt's garbage go. */
@@ -564,7 +579,7 @@ export async function loadStems(jobId: string, opts: LoadStemsOptions = {}): Pro
   const onAbort = () => ctl.abort();
   outer?.addEventListener('abort', onAbort, { once: true });
 
-  const manifestUrl = `${opts.baseUrl ?? ''}/api/jobs/${encodeURIComponent(jobId)}/stems`;
+  const manifestUrl = stemManifestUrl(jobId, opts.baseUrl);
 
   // ON-DEVICE CACHE (Q2, lib/play/stem-cache.ts). The manifest is STILL fetched
   // first, every time: it is the access and retention check, and a stem is read
@@ -594,10 +609,16 @@ export async function loadStems(jobId: string, opts: LoadStemsOptions = {}): Pro
     }
   };
 
+  let early = opts.firstManifest ?? null;
+  /** Settles (null) when the load is cancelled: the early request has its own life. */
+  const aborted = new Promise<null>((resolve) => ctl.signal.addEventListener('abort', () => resolve(null), { once: true }));
   async function fetchManifest(): Promise<ParsedManifest> {
     let res: Response;
     try {
-      res = await doFetch(manifestUrl, { signal: ctl.signal, cache: 'no-store' });
+      const first = early && (await Promise.race([early.response.catch(() => null), aborted]));
+      early = null;
+      throwIfAborted();
+      res = first ?? (await doFetch(manifestUrl, { signal: ctl.signal, cache: 'no-store' }));
     } catch {
       throwIfAborted();
       throw new StemLoadError('MANIFEST_FAILED', 'Could not reach the stems service');
@@ -638,7 +659,7 @@ export async function loadStems(jobId: string, opts: LoadStemsOptions = {}): Pro
     let current = first.urls;
     // When the URLs in `current` were handed to us, and for how long the route
     // said they live. Only read on the transient-retry path (note 6).
-    let issuedAt = now();
+    let issuedAt = opts.firstManifest?.at ?? now();
     let expiresInSec = first.expiresInSec;
     let manifestState = first.state;
     let freeRepaste = first.freeRepaste;
@@ -885,86 +906,6 @@ export async function loadStems(jobId: string, opts: LoadStemsOptions = {}): Pro
       }
     };
 
-    // At most STEM_FETCH_CONCURRENCY at a time (note 6), and emitted in
-    // PLAYABLE_STEMS order whatever order they finish in. Workers stop taking
-    // new stems once the load is aborted.
-    const queue = PLAYABLE_STEMS.filter((name) => current.has(name));
-    const bytesByStem = new Map<StemName, ArrayBuffer | null>();
-    let nextIndex = 0;
-    let loadedCount = 0;
-    progress(0, queue.length);
-    const worker = async () => {
-      while (nextIndex < queue.length && !ctl.signal.aborted) {
-        const name = queue[nextIndex++];
-        const bytes = await download(name);
-        bytesByStem.set(name, bytes);
-        if (bytes) progress(++loadedCount, queue.length);
-      }
-    };
-    await Promise.all(Array.from({ length: Math.min(STEM_FETCH_CONCURRENCY, queue.length) }, worker));
-    const results = PLAYABLE_STEMS.map((name) => ({ name, bytes: bytesByStem.get(name) ?? null }));
-
-    throwIfAborted();
-
-    // Q2: the stores finish (their byte copies are released) before the caller
-    // decodes, then the open is recorded and the cache swept. A refresh that said
-    // the job is gone purges it instead. Never throws, never changes the result.
-    // The wait is capped (CACHE_TAIL_TIMEOUT_MS): past it the load resolves and this runs on.
-    // #partial-load: under `deferStore` nothing was stored yet; the caller runs this same
-    // step through `finish()` after its `commitStem` calls. A job a refresh said is GONE is
-    // purged here regardless (R1 B1): before the load returns or throws, exactly as Q2 did,
-    // and `commitStem` then refuses to write it back.
-    const tail = async () => {
-      if (!cache) return;
-      if (gone) {
-        await Promise.all(stores.map((p) => p.catch(() => false)));
-        await purgeCached();
-      } else {
-        // A route TTL below the presign cap means the job's retention ends then.
-        const retainedUntil =
-          expiresInSec !== null && expiresInSec < STEM_SIGNED_URL_TTL_SEC ? issuedAt + expiresInSec * 1000 : null;
-        await cache.finishOpen(jobId, { stores, hit: cacheHit, retainedUntil });
-      }
-    };
-    const tailMs = cacheCfg?.tailTimeoutMs ?? CACHE_TAIL_TIMEOUT_MS;
-    if (cache && (!deferStore || gone)) await withTimeout(tail(), tailMs, undefined);
-
-    const sources: StemSource[] = [];
-    const missing: StemName[] = [];
-    for (const r of results) {
-      if (r.bytes) sources.push({ name: r.name, bytes: r.bytes });
-      else missing.push(r.name);
-    }
-    // THE ZERO-SOURCE RULE, stated once so the code, this comment and the tests
-    // agree:
-    //   nothing loaded AND a nameable failure that made a stem missing (a
-    //     failed 403 refresh, a stem 429: `blamed`) -> throw it. Something broke that
-    //     we can put a code on, and the caller needs that code plus
-    //     `retryAfterSec` to decide when to come back.
-    //   nothing loaded AND no nameable failure -> RETURN `{ sources: [],
-    //     missing: all six, refreshFailure: null }`. The job legitimately has no
-    //     playable stems (an encode produced none, every object 404s, or the
-    //     bounded 403 retries ran out against a healthy manifest route). That is
-    //     a job state, not a load error, so it stays a successful result —
-    //     `engine.ts` maps it to PLAY_NO_STEMS.
-    //   nothing loaded AND only an UNBLAMED failure (a clock-guessed refresh
-    //     on the retry path failed, and every stem then failed on its own) ->
-    //     RETURN with `refreshFailure` set, so `zeroSourceReason` names the
-    //     stems' own failure (FETCH_NETWORK on an offline phone) and the
-    //     player reports it once, exactly as before #551.
-    const failed = refreshFail.current;
-    if (failed && blamed && sources.length === 0) throw failed;
-    const origins = new Set<string>();
-    current.forEach((u) => {
-      try {
-        origins.add(new URL(u).origin);
-      } catch {
-        /* parseManifest already required http(s); nothing to record */
-      }
-    });
-    const stemOutcome = {} as Record<StemName, StemFetchOutcome>;
-    for (const name of PLAYABLE_STEMS) stemOutcome[name] = outcome.get(name) ?? (current.has(name) ? 'aborted' : 'absent');
-
     // #partial-load: the decode-failure second chance (see `LoadStemsResult.healStem`).
     const healed = new Set<StemName>();
     const healRes = new Map<StemName, StemFetchOutcome | 'redecode'>();
@@ -981,7 +922,7 @@ export async function loadStems(jobId: string, opts: LoadStemsOptions = {}): Pro
         }
         // Cached bytes that do not decode: never serve them again, fetch a fresh copy once.
         if (cache) await cache.delete(jobId, stem);
-        // loadStems' own abort listener was removed when it returned: re-attach one (per
+        // loadStems' own abort listener is removed when it returns: attach one more (per
         // call, so a concurrent heal's cleanup cannot detach it) for this download, and
         // honour an abort that landed while the delete ran (R1 B3).
         const stop = () => ctl.abort();
@@ -1011,6 +952,97 @@ export async function loadStems(jobId: string, opts: LoadStemsOptions = {}): Pro
       stores.push(p);
       return withTimeout(p, cacheCfg?.opTimeoutMs ?? CACHE_OP_TIMEOUT_MS, false);
     };
+
+    // At most STEM_FETCH_CONCURRENCY at a time (note 6), and emitted in
+    // PLAYABLE_STEMS order whatever order they finish in. Workers stop taking
+    // new stems once the load is aborted.
+    const queue = PLAYABLE_STEMS.filter((name) => current.has(name));
+    const bytesByStem = new Map<StemName, ArrayBuffer>();
+    const arrived = new Set<StemName>();
+    let nextIndex = 0;
+    let loadedCount = 0;
+    progress(0, queue.length);
+    const worker = async () => {
+      while (nextIndex < queue.length && !ctl.signal.aborted) {
+        const name = queue[nextIndex++];
+        const bytes = await download(name);
+        if (!bytes) continue;
+        arrived.add(name);
+        progress(++loadedCount, queue.length);
+        if (!opts.onStem) {
+          bytesByStem.set(name, bytes);
+        } else if (!ctl.signal.aborted) {
+          try {
+            opts.onStem({ name, bytes }, { healStem, commitStem });
+          } catch {
+            /* a caller's bug must not break the load */
+          }
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(STEM_FETCH_CONCURRENCY, queue.length) }, worker));
+
+    throwIfAborted();
+
+    // Q2: the stores finish (their byte copies are released) before the caller
+    // decodes, then the open is recorded and the cache swept. A refresh that said
+    // the job is gone purges it instead. Never throws, never changes the result.
+    // The wait is capped (CACHE_TAIL_TIMEOUT_MS): past it the load resolves and this runs on.
+    // #partial-load: under `deferStore` nothing was stored yet; the caller runs this same
+    // step through `finish()` after its `commitStem` calls. A job a refresh said is GONE is
+    // purged here regardless (R1 B1): before the load returns or throws, exactly as Q2 did,
+    // and `commitStem` then refuses to write it back.
+    const tail = async () => {
+      if (!cache) return;
+      if (gone) {
+        await Promise.all(stores.map((p) => p.catch(() => false)));
+        await purgeCached();
+      } else {
+        // A route TTL below the presign cap means the job's retention ends then.
+        const retainedUntil =
+          expiresInSec !== null && expiresInSec < STEM_SIGNED_URL_TTL_SEC ? issuedAt + expiresInSec * 1000 : null;
+        await cache.finishOpen(jobId, { stores, hit: cacheHit, retainedUntil });
+      }
+    };
+    const tailMs = cacheCfg?.tailTimeoutMs ?? CACHE_TAIL_TIMEOUT_MS;
+    if (cache && (!deferStore || gone)) await withTimeout(tail(), tailMs, undefined);
+
+    const sources: StemSource[] = [];
+    for (const name of PLAYABLE_STEMS) {
+      const bytes = bytesByStem.get(name);
+      if (bytes) sources.push({ name, bytes });
+    }
+    const missing = PLAYABLE_STEMS.filter((name) => !arrived.has(name));
+    // THE ZERO-SOURCE RULE, stated once so the code, this comment and the tests
+    // agree:
+    //   nothing loaded AND a nameable failure that made a stem missing (a
+    //     failed 403 refresh, a stem 429: `blamed`) -> throw it. Something broke that
+    //     we can put a code on, and the caller needs that code plus
+    //     `retryAfterSec` to decide when to come back.
+    //   nothing loaded AND no nameable failure -> RETURN `{ sources: [],
+    //     missing: all six, refreshFailure: null }`. The job legitimately has no
+    //     playable stems (an encode produced none, every object 404s, or the
+    //     bounded 403 retries ran out against a healthy manifest route). That is
+    //     a job state, not a load error, so it stays a successful result —
+    //     `engine.ts` maps it to PLAY_NO_STEMS.
+    //   nothing loaded AND only an UNBLAMED failure (a clock-guessed refresh
+    //     on the retry path failed, and every stem then failed on its own) ->
+    //     RETURN with `refreshFailure` set, so `zeroSourceReason` names the
+    //     stems' own failure (FETCH_NETWORK on an offline phone) and the
+    //     player reports it once, exactly as before #551.
+    const failed = refreshFail.current;
+    if (failed && blamed && arrived.size === 0) throw failed;
+    const origins = new Set<string>();
+    current.forEach((u) => {
+      try {
+        origins.add(new URL(u).origin);
+      } catch {
+        /* parseManifest already required http(s); nothing to record */
+      }
+    });
+    const stemOutcome = {} as Record<StemName, StemFetchOutcome>;
+    for (const name of PLAYABLE_STEMS) stemOutcome[name] = outcome.get(name) ?? (current.has(name) ? 'aborted' : 'absent');
+
     let finished = false;
     const finish = async (): Promise<void> => {
       if (!deferStore || !cache || finished) return;

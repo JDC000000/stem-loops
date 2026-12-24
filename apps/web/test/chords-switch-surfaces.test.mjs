@@ -25,7 +25,7 @@ import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 import { renderPage } from './helpers/render-landing-page.mjs';
 import { buildModuleGraph } from './helpers/module-graph.mjs';
-import { RETENTION_HOURS, PAID_RETENTION_GRACE_DAYS, JOB_RETAINED_UNTIL_SQL } from '../src/lib/retention.ts';
+import { RETENTION_HOURS, FREE_RETENTION_HOURS, PAID_RETENTION_GRACE_DAYS, JOB_RETAINED_UNTIL_SQL } from '../src/lib/retention.ts';
 import { MAX_TRACK_SEC } from '../src/lib/play/types.ts';
 
 const WEB = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -330,18 +330,25 @@ test('numeric claims: every hour and day figure on /help, /terms, /privacy, llms
     '/help': ON.help.textSpaced, '/terms': ON.terms.textSpaced, '/privacy': ON.privacy.textSpaced,
     '/llms.txt': SURF_ON['/llms.txt'], welcome: SURF_ON['welcome email (subject + text)'].replace(/\u00a0/g, ' '),
   };
-  let hours = 0; let days = 0;
+  let hours = 0; let days = 0; let freeDays = 0;
   for (const [where, t] of Object.entries(texts)) {
     for (const m of t.matchAll(/(\d+)\s*hours?\b/g)) { hours++; assert.equal(Number(m[1]), RETENTION_HOURS, `${where}: "${m[0]}"`); }
     for (const m of t.matchAll(/(\d+)\s*days?\b/g)) {
       days++;
-      // "N days while a failed renewal …" is the past_due grace; every other day figure is the library grace.
+      // "N days while a failed renewal …" is the past_due grace; "… after N days" (deleted after,
+      // deletes files after, records after) is signed-in Free (FREE_RETENTION_HOURS, 2026-12-23);
+      // every other day figure is the library grace.
       const ctx = t.slice(m.index, m.index + m[0].length + 40);
-      const want = /^\d+\s*days? while a failed renewal/.test(ctx) ? pastDue : PAID_RETENTION_GRACE_DAYS;
+      const before = t.slice(Math.max(0, m.index - 20), m.index);
+      const free = /\bafter\s*$/.test(before);
+      if (free) freeDays++;
+      const want = /^\d+\s*days? while a failed renewal/.test(ctx) ? pastDue
+        : free ? FREE_RETENTION_HOURS / 24 : PAID_RETENTION_GRACE_DAYS;
       assert.equal(Number(m[1]), want, `${where}: "${ctx}"`);
     }
   }
-  assert.ok(hours >= 5 && days >= 4, `expected the retention figures to be present (hours ${hours}, days ${days})`);
+  assert.ok(hours >= 3 && days >= 4, `expected the retention figures to be present (hours ${hours}, days ${days})`);
+  assert.ok(freeDays >= 5, `expected the Free 7-day figure on /help, /terms, /privacy and llms.txt (${freeDays})`);
   // The welcome email's track cap is the player's cap.
   assert.match(texts.welcome, new RegExp(`Songs longer than ${Math.floor(MAX_TRACK_SEC / 60)} minutes use the first ${Math.floor(MAX_TRACK_SEC / 60)} minutes`));
 });
@@ -368,7 +375,7 @@ const ALLOW = {
   'src/app/admin/kpi/KpiView.tsx': [2, 'Jon-only /admin/kpi: "Chord edits" count labels, admin copy, no promise to a user'],
   'src/lib/admin/kpi.ts': [4, 'Jon-only /admin/kpi aggregates: the chord_edits table name in SQL and field names, no copy'],
   // the player and its chord track: render THE JOB'S OWN chord data, or "No chords for this song."
-  'src/components/ChordOverlay.tsx': [30, 'player chord track: testids, aria-labels, pickers and the "tap a chord" hint for the job\'s own chords'],
+  'src/components/ChordOverlay.tsx': [31, 'player chord track: testids, aria-labels, pickers and the "tap a chord" / "click a chord" hint for the job\'s own chords'],
   'src/components/ChordOverlay.helpers.ts': [26, 'player chord track helpers: labels for the job\'s own chord runs ("No chord", "Unknown chord", kind === \'chord\'); +1 QW-9 not_attempted copy, shown only on a job with no chords'],
   'src/components/ChordPhone.helpers.ts': [3, 'player chord track helpers (phone)'],
   'src/lib/home-switch.ts': [0, 'comments only (the home switch\'s chord timeline data; the card that shows it reads the switch as a prop)'],
@@ -642,7 +649,7 @@ test('CHORDS_CLAIMS_CHANGED_ON: the flip day moves "Last updated" (and lastModif
     assert.equal(lm, '2026-12-29', `${path}: lastModified follows the flip day`);
   }
   // Unset: the pages' own days.
-  assert.match(ON.terms.textSpaced, /Last updated 23 December 2026/);
-  assert.match(ON.privacy.textSpaced, /Last updated 23 December 2026/, 'privacy text changed with migration 053 (saved part names)');
+  assert.match(ON.terms.textSpaced, /Last updated 24 December 2026/);
+  assert.match(ON.privacy.textSpaced, /Last updated 24 December 2026/, 'privacy text changed with 29B Free 7 days');
   assert.doesNotMatch(ON.privacy.textSpaced, /Last updated 25 November 2026/);
 });

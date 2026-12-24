@@ -327,3 +327,29 @@ test('#922 part 2 (option A\'): under 640px in landscape the right column is the
   assert.match(pOut, /padding: 6px 16px;\n\s*overflow-x: hidden;/);
   assert.doesNotMatch(pills.replace(q[0], ''), /gap:\s*2px/);
 });
+
+// Review R2 of #1109: on touch a tapped pill (or start-card part) must not stay lit, so every
+// :hover rule in these files sits inside an @media block that requires (hover: hover).
+for (const file of ['PartPills.module.css', 'StartCard.module.css']) {
+  test(`${file}: every :hover rule is inside @media (hover: hover)`, () => {
+    const css = readFileSync(join(WEB, 'src/components/play', file), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+    let outside = '';
+    let depth = 0;
+    const stack = [];
+    for (let i = 0; i < css.length; i++) {
+      const ch = css[i];
+      if (ch === '{') {
+        const head = css.slice(Math.max(css.lastIndexOf('}', i - 1), css.lastIndexOf(';', i - 1), css.lastIndexOf('{', i - 1)) + 1, i);
+        stack.push(/@media[^{]*\(hover:\s*hover\)/.test(head));
+        depth++;
+      } else if (ch === '}') {
+        stack.pop();
+        depth--;
+      }
+      if (!stack.includes(true)) outside += ch;
+    }
+    assert.equal(depth, 0, `${file}: unbalanced braces`);
+    assert.ok(css.includes(':hover'), `${file}: no :hover rule at all`);
+    assert.doesNotMatch(outside, /:hover/, `${file}: a :hover rule outside @media (hover: hover)`);
+  });
+}

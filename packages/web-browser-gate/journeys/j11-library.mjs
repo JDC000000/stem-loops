@@ -65,7 +65,7 @@ async function walk(j, vp, user) {
     j.check(`${tag}: no amber on the row`, !m.amber);
     j.check(`${tag}: no sideways scroll`, m.hscroll <= 0, String(m.hscroll));
     // Jon, 2026-11-30: no per-song deletion countdown on any row ("deleted in 356 days"). The
-    // page's plan note ("… are deleted 24 hours after you start it") is not a countdown and stays.
+    // page's plan note ("… are deleted 7 days after you start it") is not a countdown and stays.
     // A regression guard only: the rows seeded here are expired and never showed a countdown; the
     // live-row claim is carried by test/history-demo-row.test.mjs (fable 26C note).
     const libText = await page.locator('main').innerText();
@@ -81,8 +81,10 @@ async function walk(j, vp, user) {
     j.check(`${tag}: no match says so`, (await page.locator('[data-testid="library-no-match"]').count()) === 1);
     await j.shot(page, `${tag}-03-search-none`, { fullPage: false });
     await page.locator('[data-testid="library-search"]').fill('');
-    await page.locator('[data-sort="az"]').tap();
-    j.check(`${tag}: A–Z is pressed`, (await page.locator('[data-sort="az"]').getAttribute('aria-pressed')) === 'true');
+    // UI audit 12-23: the sort is one menu (a <select> named "Sort songs"), not two pills.
+    const sortMenu = page.getByRole('combobox', { name: 'Sort songs', exact: true });
+    await sortMenu.selectOption('az');
+    j.check(`${tag}: A–Z is chosen`, (await sortMenu.inputValue()) === 'az' && (await sortMenu.locator('option:checked').textContent()) === 'A–Z');
     await j.shot(page, `${tag}-04-sort`, { fullPage: false });
 
     await up.locator('[data-testid="library-remove"]').tap();

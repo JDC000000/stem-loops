@@ -7,41 +7,83 @@
 // (expired, unavailable, still processing) are skipped and the row says so in one line. At the
 // last song there is no Next: it never runs past the end and never wraps.
 //
+// When the song ends, the next one starts by itself (JON THU-3): the row counts down 5 seconds with
+// a Stop button, then opens it (lib/play/auto-next.ts). The set is read again first, because a song
+// that was still being made when this one began is often ready by now. Nothing starts by itself at
+// the last song, when only a chart comes next, or when the next song is still being made: then the
+// row says so, and "Next song ›" appears once it is ready.
+//
 // The row also hands the set's name up, so the header's back link reads "Back to <set name>".
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type MouseEvent } from 'react';
 import {
   DEMO_SET_ID,
+  beingMadeNext,
   chartOnly,
   nextAfter,
   nextHref,
   skippedNotice,
   type SetListDetail,
 } from '@/lib/set-lists';
+import { NEXT_COUNT_SEC, REQUEST_MS, dropNext, openNext } from '@/lib/play/auto-next';
+import { leaveInApp } from '@/lib/ui/back-to-close';
 import styles from './SetLists.module.css';
+
+/** The set is read again when the song ends; a slow answer does not hold the next song up. */
+export const REREAD_MAX_MS = 3000;
+/** While the next song is still being made, ask this often, this many times. */
+export const MADE_POLL_MS = 10_000;
+export const MADE_POLL_MAX = 60;
+/** A second tap on "Next song ›" this soon after the first is the same wish; later it is a plain link. */
+export const SAME_WISH_MS = 5000;
+/** A tick this late means the page slept through the countdown. A hidden page's timers may run once a minute. */
+const SLEPT_MS = 2000;
+const SLEPT_HIDDEN_MS = 90_000;
 
 export interface SetListNextProps {
   readonly setId: string;
   readonly jobId: string;
   /** Called once the set is read, with its name (for "Back to <set name>"). */
   readonly onSet?: (set: { id: string; name: string }) => void;
+  /** The song has played to its end. */
+  readonly ended?: boolean;
+  /** A menu or dialog is open over the player: no countdown behind it. */
+  readonly hold?: boolean;
+  /** True from the song's end until it is clear that nothing starts by itself. */
+  readonly onComing?: (coming: boolean) => void;
 }
 
-export function SetListNext({ setId, jobId, onSet }: SetListNextProps) {
+async function readSet(setId: string, signal: AbortSignal): Promise<SetListDetail | null> {
+  const url = setId === DEMO_SET_ID ? '/api/set-lists/demo' : `/api/set-lists/${encodeURIComponent(setId)}`;
+  try {
+    const res = await fetch(url, { cache: 'no-store', signal });
+    if (!res.ok) return null;
+    return ((await res.json()) as { list?: SetListDetail }).list ?? null;
+  } catch {
+    return null; // no set, no row: the player works exactly as without ?set=
+  }
+}
+
+export function SetListNext({ setId, jobId, onSet, ended = false, hold = false, onComing }: SetListNextProps) {
   const [list, setList] = useState<SetListDetail | null>(null);
+  // What follows the song's end: 'read' the set again, then 'count', then 'open' until the next page is here; or 'stay'.
+  const [after, setAfter] = useState<'read' | 'count' | 'open' | 'stay' | null>(null);
+  const [left, setLeft] = useState(NEXT_COUNT_SEC);
+  // When the next page was asked for, until it opens or the wish is taken back.
+  const askedAt = useRef<number | null>(null);
+  const leave = useRef<(() => void) | null>(null);
+  /** The page may be opening already and cannot be called back: then it opens without starting. */
+  const takeBack = useCallback(() => {
+    leave.current?.();
+    leave.current = null;
+    if (askedAt.current !== null) dropNext();
+    askedAt.current = null;
+  }, []);
 
   useEffect(() => {
     const ac = new AbortController();
-    const url = setId === DEMO_SET_ID ? '/api/set-lists/demo' : `/api/set-lists/${encodeURIComponent(setId)}`;
-    (async () => {
-      try {
-        const res = await fetch(url, { cache: 'no-store', signal: ac.signal });
-        if (!res.ok) return;
-        const body = (await res.json()) as { list?: SetListDetail };
-        if (body.list) setList(body.list);
-      } catch {
-        /* no set, no row: the player works exactly as without ?set= */
-      }
-    })();
+    void readSet(setId, ac.signal).then((l) => {
+      if (l && !ac.signal.aborted) setList(l);
+    });
     return () => ac.abort();
   }, [setId]);
 
@@ -49,22 +91,163 @@ export function SetListNext({ setId, jobId, onSet }: SetListNextProps) {
     if (list) onSet?.({ id: list.id, name: list.name });
   }, [list, onSet]);
 
-  if (!list) return null;
-  const at = list.items.findIndex((it) => it.job_id === jobId);
-  return at < 0 ? null : <SetNextRow list={list} at={at} />; // not in that list: show nothing rather than guess
+  const at = list ? list.items.findIndex((it) => it.job_id === jobId) : -1;
+  const next = list && at >= 0 ? nextAfter(list.items, at).next : null;
+  const inSet = at >= 0;
+
+  // The end of the song. A replay, a seek or a new song takes it back.
+  useEffect(() => {
+    if (!ended || !inSet) {
+      takeBack();
+      setAfter(null);
+      return undefined;
+    }
+    setAfter('read');
+    const ac = new AbortController();
+    let done = false;
+    const settle = (l: SetListDetail | null) => {
+      if (done) return;
+      done = true;
+      clearTimeout(slow);
+      if (l) setList(l);
+      setAfter('count');
+    };
+    const slow = setTimeout(() => settle(null), REREAD_MAX_MS);
+    void readSet(setId, ac.signal).then(settle);
+    return () => {
+      done = true;
+      clearTimeout(slow);
+      ac.abort();
+    };
+  }, [ended, inSet, setId, takeBack]);
+
+  const nextJob = next && !chartOnly(next) ? next.job_id : null;
+  const href = next && list ? nextHref(next, list.id) : null;
+  // Nothing to count to: said once, so a song that gets ready later does not start by itself.
+  useEffect(() => {
+    if (after === 'count' && !nextJob) setAfter('stay');
+  }, [after, nextJob]);
+
+  const counting = after === 'count' && nextJob !== null && !hold;
+  /** False: too long ago to be the same tap, so the link may load the page itself. */
+  const go = useCallback(() => {
+    if (!nextJob || !href) return false;
+    if (askedAt.current !== null) return Date.now() - askedAt.current < SAME_WISH_MS;
+    askedAt.current = Date.now();
+    setAfter('open');
+    // A sheet or menu may close with this very tap: its step back must not undo the navigation.
+    leave.current = leaveInApp(() => openNext(nextJob, href));
+    return true;
+  }, [nextJob, href]);
+  // It never opened: the request is over (lib/play/auto-next.ts), so the row stops saying "Starting…".
+  useEffect(() => {
+    if (after !== 'open') return undefined;
+    const t = setTimeout(() => {
+      askedAt.current = null;
+      setAfter('stay');
+    }, REQUEST_MS);
+    return () => {
+      clearTimeout(t);
+      leave.current?.();
+      leave.current = null;
+    };
+  }, [after]);
+  useEffect(() => {
+    if (!counting) return undefined;
+    let end = Date.now() + NEXT_COUNT_SEC * 1000;
+    setLeft(NEXT_COUNT_SEC);
+    // By the clock: a page in the background gets its timers late.
+    const t = setInterval(() => {
+      const ms = end - Date.now();
+      if (ms > 0) {
+        setLeft(Math.ceil(ms / 1000));
+        return;
+      }
+      if (ms < -(globalThis.document?.hidden ? SLEPT_HIDDEN_MS : SLEPT_MS)) {
+        // A phone locked or a lid closed in between: count again where it can be seen and stopped.
+        end = Date.now() + NEXT_COUNT_SEC * 1000;
+        setLeft(NEXT_COUNT_SEC);
+        return;
+      }
+      clearInterval(t);
+      go();
+    }, 200);
+    return () => clearInterval(t);
+  }, [counting, go]);
+
+  const stop = () => {
+    takeBack();
+    setAfter('stay');
+  };
+
+  const coming = after === 'read' || after === 'open' || (after === 'count' && nextJob !== null);
+  useEffect(() => {
+    onComing?.(coming);
+  }, [coming, onComing]);
+
+  // The next song is still being made: look again until it can open.
+  const waiting = after === 'stay' && !!list && !!beingMadeNext(list.items, at);
+  useEffect(() => {
+    if (!waiting) return undefined;
+    const ac = new AbortController();
+    let n = 0;
+    const t = setInterval(() => {
+      n += 1;
+      if (n >= MADE_POLL_MAX) clearInterval(t);
+      void readSet(setId, ac.signal).then((l) => {
+        if (l && !ac.signal.aborted) setList(l);
+      });
+    }, MADE_POLL_MS);
+    return () => {
+      clearInterval(t);
+      ac.abort();
+    };
+  }, [waiting, setId]);
+
+  if (!list || !inSet) return null; // not in that list: show nothing rather than guess
+  return (
+    <SetNextRow
+      list={list}
+      at={at}
+      songEnded={ended}
+      countdown={counting || after === 'open' ? { left: after === 'open' ? 0 : left, onStop: stop, onNow: go } : null}
+    />
+  );
 }
 
 /** The row itself, for the song at `at`: under the player's header, and above an open chart (BandmateSet). */
-export function SetNextRow({ list, at }: { readonly list: SetListDetail; readonly at: number }) {
+export function SetNextRow({
+  list,
+  at,
+  songEnded = false,
+  countdown = null,
+}: {
+  readonly list: SetListDetail;
+  readonly at: number;
+  readonly songEnded?: boolean;
+  /** The next song is about to start by itself; `left` 0: its page is opening. */
+  readonly countdown?: { readonly left: number; readonly onStop: () => void; readonly onNow: () => boolean } | null;
+}) {
   const { next, skipped } = nextAfter(list.items, at);
   const onlyChart = next !== null && chartOnly(next);
+  const making = songEnded ? beingMadeNext(list.items, at) : null;
   const notice = skippedNotice(skipped);
   const where = `${at + 1} of ${list.items.length} · ${list.name}`;
+  const link = useRef<HTMLAnchorElement | null>(null);
 
   return (
     <div className={styles.nextRow} data-testid="set-next-row">
-      <p className={styles.nextText} role="status" data-testid="set-next-text">
-        {onlyChart ? (
+      <p className={countdown ? `${styles.nextText} ${styles.nextSoon}` : styles.nextText} role="status" data-testid="set-next-text">
+        {countdown && next ? (
+          <>
+            <span className={styles.nextNotice}>Next: {next.title}</span>
+            {/* Heard once, not every second. */}
+            <span className={styles.srOnly}>{` starts in ${NEXT_COUNT_SEC} seconds. ${notice}`}</span>
+            <span className={styles.nextCount} aria-hidden="true" data-testid="set-next-count">
+              {`${countdown.left > 0 ? `Starts in ${countdown.left}` : 'Starting…'}${skipped > 0 ? ` · skipped ${skipped}` : ''}`}
+            </span>
+          </>
+        ) : onlyChart ? (
           <>
             {notice ? <span className={styles.nextNotice}>{notice} </span> : null}
             <span className={styles.nextChart}>
@@ -72,16 +255,43 @@ export function SetNextRow({ list, at }: { readonly list: SetListDetail; readonl
               <span> (chords only)</span>
             </span>
           </>
+        ) : making ? (
+          `Still being made: ${making.title}`
         ) : (
           notice || (next ? where : `Last song in ${list.name}.`)
         )}
       </p>
+      {countdown ? (
+        <button
+          type="button"
+          className={styles.nextBtn}
+          onClick={() => {
+            // This button goes away: the focus stays in the row.
+            link.current?.focus({ preventScroll: true });
+            countdown.onStop();
+          }}
+          aria-label="Stop: do not start the next song"
+          data-testid="set-next-stop"
+        >
+          Stop
+        </button>
+      ) : null}
       {next ? (
         <a
+          ref={link}
           className={styles.nextBtn}
           href={nextHref(next, list.id)}
           aria-label={`Next song: ${next.title}${onlyChart ? ' (chords only)' : ''}`}
           data-testid="set-next"
+          onClick={
+            countdown
+              ? (e: MouseEvent) => {
+                  // The song was starting anyway: start it now. A new tab stays a new tab.
+                  if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+                  if (countdown.onNow()) e.preventDefault();
+                }
+              : undefined
+          }
         >
           Next song ›
         </a>

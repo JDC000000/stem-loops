@@ -117,6 +117,7 @@ const jobViewJs = toJs(read('src/app/jobs/[id]/JobView.tsx'))
   .replace(/from ['"]@\/components\/LoopResults['"]/g, `from '${loopResultsMod}'`)
   .replace(/from ['"]@\/components\/JobProgress['"]/g, `from '${jobProgressMod}'`)
   .replace(/from ['"]next\/link['"]/g, `from '${linkMod}'`)
+  .replace(/from ['"]@\/lib\/play\/early-manifest['"]/g, `from '${put('early-manifest.mjs', toJs(read('src/lib/play/early-manifest.ts')))}'`)
   .replace(/from ['"]@\/lib\/retention['"]/g, `from '${retentionMod}'`)
   .replace(/from ['"]@\/lib\/job-poll['"]/g, `from '${jobPollMod}'`)
   .replace(/from ['"]@\/lib\/error-copy['"]/g, `from '${errorCopyMod}'`)
@@ -635,6 +636,7 @@ test('a signed-OUT page (demo) stops at the first 404 and says the job is gone',
     () => ({ status: 404, body: { error_code: 'NOT_FOUND' } }),
     async (p) => {
       assert.match(p.text(), /We couldn't find that song\./);
+      assert.match(p.text(), /On Free, files are deleted after 7 days, so it may have expired\./, 'the missing-song line names Free\'s 7 days');
       assert.doesNotMatch(p.text(), /\bjob\b/i, 'a missing song still says job');
       assert.equal(p.has(UNREACHABLE), false, 'a 404 is "gone", not "unreachable"');
       assert.equal(p.has(LAPSED), false);
@@ -1728,4 +1730,18 @@ test('#896: the failed alert holds the heading and reason only, so the actions b
       assert.equal(alert.contains(panel.querySelector('[data-testid="job-upload-again"]')), false);
     },
   );
+});
+
+test('a demo page asks for the stem list while the job read is still out; any other page does not', async () => {
+  for (const demo of [true, false]) {
+    const list = [];
+    // The job read (and the early list) never answer: only the requests matter.
+    await drive(
+      () => { list.push(fetches.at(-1)); return new Promise(() => {}); },
+      async () => {
+        assert.deepEqual(list.slice().sort(), demo ? ['/api/jobs/demo-early', '/api/jobs/demo-early/stems'] : ['/api/jobs/demo-early']);
+      },
+      { id: 'demo-early', demo },
+    );
+  }
 });

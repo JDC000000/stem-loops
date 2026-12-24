@@ -12,14 +12,6 @@
   box-sizing: border-box;
 }
 
-.head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-  flex-wrap: wrap;
-}
-
 .title {
   color: var(--text-primary);
   font-size: var(--text-2xl);
@@ -247,6 +239,9 @@
 .nextChart { display: flex; white-space: pre; }
 .nextChart > * { flex: 0 0 auto; }
 .nextChart > .nextTitle { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* The next song is about to start: read from a music stand, so larger and brighter than the row's usual line. */
+.nextSoon { color: var(--text-primary); font-size: var(--text-md); line-height: 1.35; }
+.nextCount { display: block; font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; }
 .nextBtn {
   flex: 0 0 auto;
   min-height: var(--touch-min);
@@ -370,12 +365,6 @@
   }
 }
 
-/* Edit mode (design audit #7): Rename and Edit/Done sit together beside the list name. */
-.headActions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-}
 /* The mode line ("Editing…" / "Done editing.") is for screen readers only. */
 .srOnly {
   position: absolute;
@@ -439,3 +428,82 @@
    users, none after a tap or click. */
 .focusTarget:focus { outline: none; }
 .focusTarget:focus-visible { outline: 2px solid var(--text-primary); outline-offset: 2px; }
+/* UI audit 12-23: "Next song ›" keeps the right-hand side, also on the first song (no Previous). */
+.shareNav > a[aria-label^='Next song'] { margin-left: auto; }
+
+/* UI audit 2026-12-23: the owner's and the bandmate's lists are one divided surface, not a stack
+   of boxes: a 12px-radius card whose 60px rows are split by a hairline. Status shows only for
+   exceptions, as plain text; a playable or openable row ends with a chevron (.rowCount).
+   Scoped to .surface (added by SetListsIndex, SetListView and BandmateSet): the public shared
+   set at /s/<token> keeps the plain rows above. One rule per selector. */
+.list.surface {
+  gap: 0;
+  margin: var(--space-4) 0;
+  border: 1px solid var(--border-default);
+  border-radius: 12px;
+  background: var(--bg-card);
+  overflow: hidden;
+}
+/* The set-lists index: its list starts 24px under the tabs, like the library's search row. */
+.list.surface.afterTabs { margin-top: 24px; }
+.surface > .row {
+  min-height: 56px;
+  padding: 0 16px 0 14px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  transition: background-color 120ms ease;
+}
+.surface > .row + .row { box-shadow: inset 0 1px 0 var(--border-default); }
+.surface > .row:hover { background: var(--bg-selected); }
+/* The row being dragged keeps the brand selected state (#222 + a 2px white edge), drawn inside
+   the row because the list clips. After the hairline and hover rules, which it must beat. */
+.surface > .row.dragging { background: var(--bg-selected); box-shadow: inset 0 0 0 2px var(--text-primary); }
+/* The drop line sits on the row's own edge, so the list's clip never cuts it (first/last row). */
+.surface > .row[data-drop='before']::after { top: 0; }
+.surface > .row[data-drop='after']::after { bottom: 0; }
+.surface .rowLink { min-height: 60px; padding: 8px 0; box-sizing: border-box; }
+/* The list clips its rows, so the focus ring goes inside the row (the bandmate's rows are buttons
+   with the same class). */
+.surface .rowLink:focus-visible { outline-offset: -2px; }
+.surface .rowTitle {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: normal;
+  font-size: 16px;
+  font-weight: 500;
+}
+.surface .rowTitle.dim { color: rgba(255, 255, 255, 0.6); }
+.surface .rowMeta { font-size: 13px; color: #8f8f8f; }
+.surface .pos {
+  flex: none;
+  width: 22px;
+  margin-right: 4px;
+  text-align: right;
+  font-family: inherit;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  color: #8f8f8f;
+}
+.surface .chip {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+.surface .rowTitle.dim + .chip { color: #8f8f8f; font-size: 12px; }
+.rowCount {
+  margin-left: auto;
+  padding: 0 0 0 12px;
+  color: #8f8f8f;
+  font-size: 18px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}

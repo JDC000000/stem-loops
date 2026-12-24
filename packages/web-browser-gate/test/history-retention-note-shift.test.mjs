@@ -15,7 +15,8 @@
 //     from the frame it first appears in;
 //   * free with the plan answering first: notes seen = { Free note }, one row top;
 //   * free / entitlements 503 with the plan answering LAST: notes seen = { Free note } and the
-//     row moves exactly once (the note is inserted once; measured and printed, residue);
+//     first row never moves (UI audit 12-23: the note is a footnote under the song list, so
+//     inserting it late moves nothing above it; it used to push the rows down once);
 //   * no session cookie: notes seen = { signed-out note }.
 // It FAILS (never skips) when Chromium or the page is missing.
 
@@ -31,7 +32,7 @@ const esbuild = require('esbuild');
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const WEB = resolve(process.env.CHORD_GATE_SRC ?? join(HERE, '../../../apps/web'));
-const FREE_NOTE = 'On Free, audio is deleted after 24 hours. Download what you want to keep.';
+const FREE_NOTE = 'On Free, audio is deleted after 7 days. Download what you want to keep.';
 const SIGNED_OUT_NOTE = 'Files are deleted after 24 hours.';
 
 function library() {
@@ -188,14 +189,13 @@ for (const vp of VIEWPORTS) {
     assert.equal(m.tops.length, 1, `${tag} free: the first row moved: ${JSON.stringify(m.tops)}`);
   });
   for (const [plan, ent] of [['free', [200, { plan_code: 'free' }]], ['entitlements 503', [503, { error: 'Entitlements unavailable.' }]]]) {
-    test(`${tag} ${plan}, plan-last: the Free note only, inserted once (rows move down once)`, async () => {
+    test(`${tag} ${plan}, plan-last: the Free note only, inserted under the list (rows never move)`, async () => {
       assert.ok(browser && built, 'setup test did not run or failed');
       const m = await load(vp, { ent, order: 'plan-last' });
       measured.push({ tag, plan, order: 'plan-last', tops: m.tops, notes: m.notes });
       assert.deepEqual(m.errors, [], 'the page threw');
       assert.deepEqual(m.notes, [FREE_NOTE]);
-      assert.equal(m.tops.length, 2, `${tag} ${plan}: want one move (the note inserted once): ${JSON.stringify(m.tops)}`);
-      assert.ok(m.tops[1] > m.tops[0], `${tag} ${plan}: the rows moved up, not down: ${JSON.stringify(m.tops)}`);
+      assert.equal(m.tops.length, 1, `${tag} ${plan}: the first row moved when the note came in: ${JSON.stringify(m.tops)}`);
     });
   }
   test(`${tag} no session cookie: the signed-out note only, no request`, async () => {

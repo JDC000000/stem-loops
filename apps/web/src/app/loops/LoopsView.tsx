@@ -406,7 +406,7 @@ export default function LoopsView({
             on /help and /pricing. */}
         <p className="lp-lede">Bar-length loops from each stem, as 24-bit WAV files.</p>
         <p className="lp-note" data-testid="lp-window-note">
-          <strong>Loops are cut only when you ask, while the song is kept:</strong> on Free, 24 hours after you
+          <strong>Loops are cut only when you ask, while the song is kept:</strong> on Free, 7 days after you
           split it; on Pro and Studio, while you subscribe plus 30 days. Download what you want to keep.
         </p>
       </header>

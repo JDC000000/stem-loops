@@ -52,8 +52,10 @@ test('⋯ → Speed: 100% · 90% · 75% (Beta); no 50%; picking calls onSpeed; t
     assert.ok(group, 'Speed group in the menu');
     assert.equal(group.getAttribute('role'), 'group');
     assert.match(dom.find('#player-speed').textContent, /^Speed\s*Beta$/);
-    const buttons = [...group.querySelectorAll('button')];
+    const buttons = [...group.querySelectorAll('button[data-testid^="speed-"]')];
     assert.deepEqual(buttons.map((b) => b.textContent), ['100%', '90%', '75%']);
+    // 29C: the only other button in the group is the Loop trainer toggle, under the speeds.
+    assert.deepEqual([...group.querySelectorAll('button:not([data-testid^="speed-"])')].map((b) => b.dataset.testid), ['loop-trainer-toggle']);
     assert.equal(group.querySelector('[data-testid="speed-50"]'), null, '50% is not offered');
     assert.ok(!/50%/.test(group.textContent));
     assert.equal(dom.find('[data-testid="speed-100"]').getAttribute('aria-pressed'), 'true');

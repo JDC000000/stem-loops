@@ -7,6 +7,11 @@ import assert from './helpers/dom-assert.mjs';
 
 import { buildModuleGraph } from './helpers/module-graph.mjs';
 import { setNativeValue, withDom } from './helpers/dom.mjs';
+import { readFileSync } from 'node:fs';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const WEB = join(dirname(fileURLToPath(import.meta.url)), '..');
 
 const graph = buildModuleGraph({ name: 'library-empty-focus', entries: ['components/library/LibraryList.tsx'] });
 const React = (await import('react')).default;
@@ -23,8 +28,8 @@ const tick = (dom) => dom.act(() => new Promise((r) => setTimeout(r, 0)));
 const deps = (remove) => ({ remake: async () => ({ ok: false, message: 'x' }), remove, go: () => {}, lastOpened: () => ({}) });
 const q = (dom, id) => dom.find(`[data-testid="${id}"]`);
 const rowRemove = (dom, n) => dom.find(`[data-testid="library-entry"][data-entry="e${n}"] [data-testid="library-remove"]`);
-const mount = async (dom, songs, d) => {
-  await dom.mount(React.createElement(LibraryList, d ? { songs, deps: d } : { songs }));
+const mount = async (dom, songs, d, extra = {}) => {
+  await dom.mount(React.createElement(LibraryList, d ? { songs, deps: d, ...extra } : { songs, ...extra }));
   await dom.act();
 };
 const openAndConfirm = async (dom, n) => {
@@ -33,19 +38,46 @@ const openAndConfirm = async (dom, n) => {
   await tick(dom);
 };
 
-test('removing the only row shows the empty-library sentence and link, not the no-match text', async () => {
+test('removing the only row shows the empty-library sentence (pointing at + New song), not the no-match text', async () => {
   await withDom(async (dom) => {
     await mount(dom, ONE, deps(async () => true));
     await openAndConfirm(dom, 1);
     const empty = q(dom, 'library-empty');
     assert.ok(empty, 'empty-library sentence shown');
-    assert.match(empty.textContent, /^No songs left in your library\. Start a new song →Or play one of ours now/);
-    const a = empty.querySelector('a');
-    assert.equal(a.getAttribute('href'), '/');
-    assert.equal(a.textContent, 'Start a new song →');
+    // UI audit 12-23: the start link is the page header's "+ New song" (app/history/page.tsx,
+    // pinned in library-ui.test.mjs); the empty panel names it instead of linking a second time.
+    assert.match(empty.textContent, /^No songs left in your library\.Use \+ New song to paste a link, then play along with its parts\.Play one of ours/);
+    assert.equal(q(dom, 'library-empty-panel').textContent, 'No songs left in your library.Use + New song to paste a link, then play along with its parts.');
+    assert.equal(empty.querySelectorAll('a:not([data-demo])').length, 0, 'no second start link in the panel');
+    assert.equal(empty.querySelectorAll('a[data-demo]').length, 3, 'the demo songs follow');
     assert.equal(q(dom, 'library-no-match') === null, true, 'no no-match text');
     assert.doesNotMatch(dom.document.body.textContent, /No songs match/);
   });
+});
+
+// R1 review (PR 1111, finding 4): the panel says "Use + New song"; when the page header shows no
+// "+ New song" (app/history/page.tsx shows it only after a signed-in library read), the words are
+// a real link to the same paste box, so the sentence never points at a button that is not there.
+test('no "+ New song" in the header: the empty panel links to the paste box itself', async () => {
+  await withDom(async (dom) => {
+    await mount(dom, ONE, deps(async () => true), { newSongInHeader: false });
+    await openAndConfirm(dom, 1);
+    const panel = q(dom, 'library-empty-panel');
+    assert.equal(panel.textContent, 'No songs left in your library.Use + New song to paste a link, then play along with its parts.');
+    const link = q(dom, 'library-empty-new-song');
+    assert.ok(link && panel.contains(link), 'a start link in the panel');
+    assert.equal(link.tagName, 'A');
+    assert.equal(link.getAttribute('href'), '/#tool');
+    assert.equal(link.textContent, '+ New song');
+    assert.equal(link.style.minHeight, 'var(--touch-min)', 'a 44px tap target');
+  });
+});
+
+test('the history page tells the list whether its header has "+ New song" (signed in only)', () => {
+  const page = readFileSync(join(WEB, 'src/app/history/page.tsx'), 'utf8');
+  assert.match(page, /\{signedIn \? \(\s*<a href="\/#tool" className=\{kit\.primary\} data-testid="history-new-song">/);
+  assert.match(page, /<StarterSongs newSongInHeader=\{signedIn\} \/>/);
+  assert.match(page, /<LibraryList songs=\{songs\} newSongInHeader=\{signedIn\} \/>/);
 });
 
 test('a search that matches nothing while songs remain still says no match (not empty library)', async () => {
@@ -109,8 +141,8 @@ test('removing the last row while a search that matches it is typed: empty-libra
     await openAndConfirm(dom, 1);
     const empty = q(dom, 'library-empty');
     assert.ok(empty, 'empty-library sentence shown');
-    assert.match(empty.textContent, /^No songs left in your library\. Start a new song →Or play one of ours now/);
-    assert.equal(empty.querySelector('a').getAttribute('href'), '/');
+    assert.match(empty.textContent, /^No songs left in your library\.Use \+ New song to paste a link, then play along with its parts\.Play one of ours/);
+    assert.equal(empty.querySelectorAll('a:not([data-demo])').length, 0, 'no second start link in the panel');
     assert.equal(q(dom, 'library-no-match') === null, true, 'no no-match text');
     assert.doesNotMatch(dom.document.body.textContent, /No songs match/);
     const note = q(dom, 'library-removed-note');

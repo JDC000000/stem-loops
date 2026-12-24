@@ -92,7 +92,9 @@ test('index: two lists show with their counts; the next prefill skips a taken na
       dom.window.document.cookie = SESSION_COOKIE; // signed in: QA-04 (#555) reads only with a session cookie
       await dom.mount(React.createElement(SetListsIndex));
       await dom.act();
-      assert.deepEqual([...dom.findAll('[data-testid="sets-row"]')].map((r) => r.textContent), ['Set list 13 songs', 'JAMS1 song']);
+      // UI audit 12-23: each row ends in a quiet "›" mark, hidden from screen readers.
+      assert.deepEqual([...dom.findAll('[data-testid="sets-row"]')].map((r) => r.textContent), ['Set list 13 songs›', 'JAMS1 song›']);
+      assert.ok([...dom.findAll('[data-testid="sets-row"]')].every((r) => r.lastElementChild.getAttribute('aria-hidden') === 'true'), 'the › is decorative');
       await dom.act(() => dom.find('[data-testid="sets-new"]').click());
       assert.equal(dom.find('[data-testid="sets-new-name"]').value, 'Set list 2');
     } finally {
@@ -112,6 +114,8 @@ test('index signed out: the Demo set is still there, with a sign-in line, no "+ 
       assert.ok(dom.find('[data-testid="sets-demo"]'));
       assert.ok(dom.find('[data-testid="sets-sign-in"]'));
       assert.equal(dom.find('[data-testid="sets-new"]'), null);
+      assert.equal(dom.find('[data-testid="sets-back"]')?.getAttribute('href'), '/history', 'signed out, a link back to the songs (no tabs)');
+      assert.equal(dom.find('[data-testid="library-tabs"]'), null, 'signed out, no Songs | Set lists tabs');
     } finally {
       f.restore();
       await dom.unmountAll();
@@ -233,6 +237,81 @@ test('Jon 12-23: Share and Delete are also at the top; the top Delete gets focus
   });
 });
 
+test('UI audit 12-23: one Play for the set (first song that can play), gone while editing; empty set offers the library', async () => {
+  await withDom(async (dom) => {
+    let items = items3().map((it, i) => (i === 0 ? { ...it, state: 'expired', job_id: null } : it));
+    const f = stubFetch(() => [200, { list: { id: LIST, name: 'JAMS', is_demo: false, items } }]);
+    try {
+      await dom.mount(React.createElement(SetListView, { id: LIST }));
+      await dom.act();
+      const play = dom.find('[data-testid="set-play"]');
+      assert.ok(play, 'a Play action');
+      // The first song cannot play, so it is the first one that can (my-take.wav, job j3).
+      assert.equal(play.textContent, 'Play my-take.wav');
+      assert.match(play.getAttribute('href'), /j3/);
+      assert.equal(dom.findAll('[data-testid="set-play"]').length, 1);
+      // Delete sits apart and says the same as the bottom one.
+      const top = dom.find('[data-testid="set-delete-top"]');
+      assert.equal(top.textContent, dom.find('[data-testid="set-delete"]').textContent);
+      assert.equal(top.textContent, 'Delete list');
+      // Apart = the kit's quiet red Delete, pushed to the far end of the action row by PageKit.module.css.
+      assert.equal(top.className, 'danger');
+      assert.equal(top.parentElement, dom.find('[data-testid="set-actions"]'));
+      assert.match(read('src/components/ui/PageKit.module.css'), /\.actions > \.danger \{ margin-left: auto; \}/);
+      // The action row, in order: lime Play, then Share, Edit, Rename, and Delete at the far end.
+      const order = () => [...dom.find('[data-testid="set-actions"]').children].map((el) => el.textContent);
+      assert.deepEqual(order(), ['Play my-take.wav', 'Share', 'Edit', 'Rename', 'Delete list']);
+      await dom.act(() => dom.find('[data-testid="set-edit"]').click());
+      assert.equal(dom.find('[data-testid="set-play"]'), null, 'no Play while editing');
+      // Share is hidden while editing too (the row is for editing then); it is back after Done.
+      assert.equal(dom.find('[data-testid="set-share-top"]'), null, 'no Share while editing');
+      assert.deepEqual(order(), ['Done', 'Rename', 'Delete list']);
+      assert.equal(dom.find('[data-testid="set-empty-library"]'), null);
+      await dom.act(() => dom.find('[data-testid="set-edit"]').click());
+      assert.ok(dom.find('[data-testid="set-share-top"]'), 'Share is back after Done');
+    } finally {
+      f.restore();
+      await dom.unmountAll();
+    }
+  });
+  await withDom(async (dom) => {
+    const f = stubFetch(() => [200, { list: { id: LIST, name: 'Empty', is_demo: false, items: [] } }]);
+    try {
+      await dom.mount(React.createElement(SetListView, { id: LIST }));
+      await dom.act();
+      assert.equal(dom.find('[data-testid="set-play"]'), null, 'nothing to play');
+      assert.equal(dom.find('[data-testid="set-empty-library"]').getAttribute('href'), '/history');
+    } finally {
+      f.restore();
+      await dom.unmountAll();
+    }
+  });
+});
+
+test('UI audit 12-23: the index has "+ New set list" beside the title, the Songs tab as the way back, and the Demo set last', async () => {
+  await withDom(async (dom) => {
+    const f = stubFetch(() => [200, { lists: [{ id: LIST, name: 'JAMS', song_count: 1, updated_at: 'x' }] }]);
+    try {
+      dom.window.document.cookie = SESSION_COOKIE;
+      await dom.mount(React.createElement(SetListsIndex));
+      await dom.act();
+      const main = dom.find('[data-testid="sets-index"]');
+      const h1 = main.querySelector('h1');
+      assert.ok(h1.parentElement.contains(dom.find('[data-testid="sets-new"]')), '+ New set list in the title row');
+      const rows = [...dom.find('[data-testid="sets-list"]').children];
+      assert.ok(rows[rows.length - 1].querySelector('[data-testid="sets-demo"]'), 'Demo set last');
+      assert.ok(rows[0].querySelector('[data-testid="sets-row"]'), 'own list first');
+      // Signed in, the Songs | Set lists tabs right under the title are the way back to the songs.
+      assert.equal(main.children[1]?.getAttribute('aria-label'), 'Library', 'the tabs follow the title row');
+      assert.equal(dom.find('[data-testid="tab-songs"]').getAttribute('href'), '/history');
+      assert.equal(main.querySelector('[data-testid="sets-back"]'), null, 'no extra back link when the tabs show');
+    } finally {
+      f.restore();
+      await dom.unmountAll();
+    }
+  });
+});
+
 test('AC 6: the Demo set view is read-only (no move, remove, rename or delete) and shows "Unavailable" rows', async () => {
   await withDom(async (dom) => {
     const f = stubFetch((url) => (url === '/api/set-lists/demo' ? [200, { list: { id: 'demo', name: 'Demo set', is_demo: true, items: [
@@ -277,4 +356,37 @@ test("a list that is not the caller's reads as not found", async () => {
       await dom.unmountAll();
     }
   });
+});
+
+// R1 review (PR 1111): the owner's and the bandmate's lists are one card that clips its rows
+// (overflow: hidden, for the rounded corners). So the keyboard focus ring is drawn inside the row,
+// the dragged row keeps its selected look (#222 + a 2px white edge) over the hairline and hover
+// rules, and the drop line sits on the row's own edge. Scoped to .surface: the public /s/<token>
+// page keeps its plain rows. CSS contract (happy-dom applies no CSS); the real layout is measured
+// by packages/web-browser-gate/test/set-list-rows.test.mjs.
+test('R1 1111: the set list surface keeps the focus ring, the dragged row and the drop line visible', () => {
+  const css = read('src/components/setlists/SetLists.module.css').replace(/\/\*[\s\S]*?\*\//g, '');
+  const one = (sel) => {
+    const all = [...css.matchAll(new RegExp(`\\n${sel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} \\{([^}]*)\\}`, 'g'))];
+    assert.equal(all.length, 1, `one rule for ${sel}`);
+    return all[0][1];
+  };
+  assert.match(one('.list.surface'), /overflow: hidden;/);
+  assert.match(one('.surface .rowLink:focus-visible'), /outline-offset: -2px;/);
+  const dragged = one('.surface > .row.dragging');
+  assert.match(dragged, /background: var\(--bg-selected\);/);
+  assert.match(dragged, /box-shadow: inset 0 0 0 2px var\(--text-primary\);/);
+  // Later than the hairline and hover rules of the same specificity, so it wins over both.
+  assert.ok(css.indexOf('\n.surface > .row.dragging {') > css.indexOf('\n.surface > .row + .row {'));
+  assert.ok(css.indexOf('\n.surface > .row.dragging {') > css.indexOf('\n.surface > .row:hover {'));
+  assert.match(one(".surface > .row[data-drop='before']::after"), /top: 0;/);
+  assert.match(one(".surface > .row[data-drop='after']::after"), /bottom: 0;/);
+  // Every list that gets the surface says so; the public shared set does not.
+  for (const f of ['src/components/setlists/SetListsIndex.tsx', 'src/components/setlists/SetListView.tsx', 'src/components/set-share/BandmateSet.tsx']) {
+    assert.match(read(f), /\$\{(styles|setStyles)\.list\} \$\{(styles|setStyles)\.surface\}/, f);
+  }
+  assert.doesNotMatch(read('src/app/s/[token]/page.tsx'), /surface/);
+  // The library's list clips the same way (styles/stem-color.css).
+  const lib = read('src/styles/stem-color.css');
+  assert.match(lib, /\.jp-list > li > a\.jp-row:focus-visible \{ outline-offset: -2px; \}/);
 });

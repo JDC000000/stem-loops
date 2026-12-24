@@ -26,6 +26,7 @@ import type { Job } from '@stem-loops/types';
 import { JobProgress } from '@/components/JobProgress';
 import Player from '@/components/play/Player';
 import { isDemoRow } from '@/lib/retention';
+import { requestManifestEarly } from '@/lib/play/early-manifest';
 import { jobLabel } from '@/lib/job-label';
 import { loadRetryInfo } from '@/lib/job-retry-info';
 import { ProcessingHeading } from '@/components/ProcessingHeading';
@@ -203,8 +204,11 @@ export default function JobView({
   id,
   signedIn = true,
   onBack,
+  demo = false,
 }: {
   id: string;
+  /** The page already knows this is a demo song: ask for its stem list at once (early-manifest.ts). */
+  demo?: boolean;
   signedIn?: boolean;
   /** The home page's demo layer closes in place (see PlayerViewProps.onBack). */
   onBack?: () => void;
@@ -229,6 +233,10 @@ export default function JobView({
   // A signed-in 404 with a live session (#800): gone or not yours, never which.
   const [notAvailable, setNotAvailable] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    if (demo) requestManifestEarly(id);
+  }, [demo, id]);
 
   useEffect(() => {
     let stopped = false;
@@ -572,7 +580,7 @@ export default function JobView({
       ) : missing ? (
         <div style={{ width: '100%', maxWidth: 560, display: 'flex', flexDirection: 'column', gap: 8 }}>
           <h1 style={{ margin: 0, fontSize: 'var(--text-xl)', color: 'var(--text-primary)' }}>We couldn&apos;t find that song.</h1>
-          <p style={{ margin: 0, color: 'var(--text-muted)' }}>On Free, files are deleted after 24 hours, so it may have expired.</p>
+          <p style={{ margin: 0, color: 'var(--text-muted)' }}>On Free, files are deleted after 7 days, so it may have expired.</p>
         </div>
       ) : trouble?.kind === 'unreachable' && !(job && TERMINAL.has(job.status)) ? (
         <div

@@ -287,7 +287,7 @@ test('the landing states the account rule as it is now: a link and a file both s
   assert.doesNotMatch(faq, /on the sign-in page/i);
   // the tool's own note and the demo poster
   assert.match(ctaNote(), /Free account to play your own songs\./);
-  assert.match(RENDER.textSpaced, /Try it now · no account needed/);
+  assert.match(RENDER.textSpaced, /No account needed Play a full song/);
   // the old unscoped claims must not come back
   for (const [where, text] of [['tool note', ctaNote()], ['FAQ', faq]]) {
     assert.doesNotMatch(text, /Starting a job needs no account|Not to start one\./, `${where} still says starting needs no account`);
@@ -535,8 +535,8 @@ test('CANARY: the inversion ban list still matches the wording it exists to stop
   }
 });
 
-test('FAQ: files are deleted after 24 hours, and a subscription keeps a library for 30 days after (2026-11-15)', () => {
+test('FAQ: signed-in Free files are deleted after 7 days (24 hours without an account), and a subscription keeps a library for 30 days after (2026-11-15)', () => {
   const a = faqAnswer('What happens to my files?');
-  assert.match(a, /Sources, stems and loops are deleted after 24 hours\./);
+  assert.match(a, /Sources, stems and loops are deleted after 7 days\./);
   assert.match(a, /With a subscription, the songs in your account are kept as a library while you subscribe, and for 30 days after it ends\./);
 });

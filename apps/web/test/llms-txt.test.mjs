@@ -27,7 +27,7 @@ test('ENTITY_LIMITS states the five brand limits, with the player cap as its onl
   assert.deepEqual([...ENTITY_LIMITS.matchAll(/(\d+)\s*minutes?/g)].map((m) => Number(m[1])), [cap]);
   assert.match(ENTITY_LIMITS, /runs in the browser on a phone or a computer \(built and tested in Chrome\)/); // A4: phone first
   assert.match(ENTITY_LIMITS, /lighter audio on phones/);
-  assert.match(ENTITY_LIMITS, /after 24 hours/);
+  assert.match(ENTITY_LIMITS, /on the Free plan, deletes files after 7 days /);
   assert.match(ENTITY_LIMITS, /You need an account to open the player with your own songs/, 'D-SEO-7 wording');
   assert.match(ENTITY_LIMITS, /demo songs open without signing in/);
   assert.match(ENTITY_LIMITS, /rights to the audio/);

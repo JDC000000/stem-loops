@@ -84,7 +84,10 @@ import {
   type BackgroundOutput,
   type MediaSessionWiring,
 } from '@/lib/play/background-audio';
-import { playbackProfile, readDeviceSignals } from '@/lib/play/device-support';
+import { keepAudio, leavingForNext, takeAudio } from '@/lib/play/auto-next';
+import { demoDecodeLanes, playbackProfile, readDeviceSignals } from '@/lib/play/device-support';
+import { takeEarlyManifest } from '@/lib/play/early-manifest';
+import { createStemFeed } from '@/lib/play/stem-feed';
 import { createWakeLock } from '@/lib/play/wake-lock';
 import { createPlayEngine } from '@/lib/play/engine';
 import { createOpusFallback } from '@/lib/play/opus-fallback';
@@ -216,7 +219,7 @@ const LOAD_MESSAGES: Record<StemLoadErrorCode, string> = {
   RATE_LIMITED:
     // F72: the stems manifest is throttled per client only (checkStemListRate); capacity is a separate code.
     "You're sending requests too fast. Wait a minute and reload.",
-  NOT_FOUND: 'This song is no longer available. On Free, files are deleted after 24 hours.',
+  NOT_FOUND: 'This song is no longer available. On Free, files are deleted after 7 days.',
   MANIFEST_FAILED: MANIFEST_UNREACHABLE_MESSAGE,
   MANIFEST_INVALID: GENERIC_LOAD_MESSAGE,
   ABORTED: GENERIC_LOAD_MESSAGE,
@@ -531,9 +534,12 @@ export default function Player({
 
     // The engine is referenced by the output's external-pause callback before
     // it exists; the ref is read at call time, never at wiring time.
-    const output = profile.backgroundOutput
-      ? createBackgroundOutput(globalThis.document, { onExternalPause: () => engineRef.current?.pause() })
-      : null;
+    // The song before this one in a set may have left its sound on for it (lib/play/auto-next.ts).
+    const kept = takeAudio(jobId);
+    const onExternalPause = () => engineRef.current?.pause();
+    kept?.output?.onExternalPause(onExternalPause);
+    const output =
+      kept?.output ?? (profile.backgroundOutput ? createBackgroundOutput(globalThis.document, { onExternalPause }) : null);
     if (output) setPlaybackAudioSession(globalThis.navigator);
     outputRef.current = output;
 
@@ -543,6 +549,7 @@ export default function Player({
       // retried through a WASM Opus decoder, imported only on that failure.
       fallbackDecode: createOpusFallback(),
       ...(output ? { createOutput: output.createOutput } : {}),
+      ...(kept ? { audioContext: kept.ctx } : {}),
       // Phase C C1 (Beta): slow-down with pitch kept. Only browsers with
       // AudioWorklet get it; the module is fetched on the first slow speed.
       ...(typeof (globalThis as { AudioWorkletNode?: unknown }).AudioWorkletNode === 'function'
@@ -550,6 +557,7 @@ export default function Player({
         : {}),
     });
     engineRef.current = engine;
+    if (kept) engine.prime?.();
     setSpeedAvailable(!!engine.canChangeSpeed);
     // This song's remembered speed (localStorage, per job). Applied once loaded.
     const savedSpeed = readSpeed(jobId);
@@ -574,7 +582,10 @@ export default function Player({
           engineRef.current?.pause();
           outputRef.current?.pause();
         },
-        onSeek: (sec) => engineRef.current?.seek(sec),
+        onSeek: (sec) => {
+          lockScreenRef.current?.beforeSeek?.();
+          engineRef.current?.seek(sec);
+        },
         getPosition: () => engine.getSnapshot().positionSec,
         getDuration: () => engine.getSnapshot().durationSec,
       },
@@ -638,6 +649,10 @@ export default function Player({
     setPhase({ kind: 'loading', loaded: 0, total: PLAYABLE_STEMS.length });
 
     void (async () => {
+      // Faster first sound: a demo song's stems are decoded while the rest still download.
+      // Demo songs only for now; every other song loads as before.
+      const feed = isDemo ? createStemFeed() : null;
+      let decoding: Promise<void> | null = null;
       try {
         const loaded = await loadStems(jobId, {
           signal: controller.signal,
@@ -650,9 +665,26 @@ export default function Player({
           // no store's copy of the bytes is alive while the engine decodes, and a stem this
           // device cannot decode is never kept.
           deferStore: true,
+          firstManifest: takeEarlyManifest(jobId),
+          ...(feed
+            ? {
+                onStem: (source, tools) => {
+                  feed.push(source);
+                  decoding ??= engine.load([], {
+                    feed: feed.next,
+                    lanes: demoDecodeLanes(profile, globalThis.navigator),
+                    heal: tools.healStem,
+                    onDecoded: tools.commitStem,
+                  });
+                  // Awaited below; until then a failure must not count as unhandled.
+                  decoding.catch(() => {});
+                },
+              }
+            : {}),
         });
+        feed?.close();
         if (cancelled) return;
-        if (loaded.sources.length === 0) {
+        if (!decoding && loaded.sources.length === 0) {
           // No playable stem, and no thrown error. The reasons are NOT the same
           // and used to be collapsed into one sentence ("processed before
           // play-along audio was kept"), false for a fresh job: see
@@ -683,16 +715,18 @@ export default function Player({
         // (`readonly` is the contract's promise to callers that only read; loadStems
         // builds a fresh array per call and keeps no reference to it.)
         const input = loaded.sources as StemSource[];
-        await engine.load(input, {
-          heal: (name, bytes) => loaded.healStem(name, bytes),
-          onDecoded: (name, bytes) => loaded.commitStem(name, bytes),
-          release: true,
-        });
+        await (decoding ??
+          engine.load(input, {
+            heal: (name, bytes) => loaded.healStem(name, bytes),
+            onDecoded: (name, bytes) => loaded.commitStem(name, bytes),
+            release: true,
+          }));
         if (cancelled) return;
         void loaded.finish();
         reportIfDegraded(jobId, loaded, engine);
         setPhase({ kind: 'ready' });
       } catch (e) {
+        feed?.close();
         if (cancelled) return;
         if (e instanceof StemLoadError) {
           if (e.code === 'ABORTED') return;
@@ -716,8 +750,12 @@ export default function Player({
       unsubscribe();
       practice.stop();
       media?.dispose();
-      engine.dispose();
-      output?.dispose();
+      const ctx = leavingForNext(jobId) ? (engine.disposeKeepingContext?.() ?? null) : null;
+      if (ctx) keepAudio({ ctx, output });
+      else {
+        engine.dispose();
+        output?.dispose();
+      }
       engineRef.current = null;
       outputRef.current = null;
       setSnapshot(IDLE_SNAPSHOT);
@@ -814,6 +852,15 @@ export default function Player({
     },
     [jobId],
   );
+  // 29C: the loop trainer's own steps (and putting the earlier speed back). Not
+  // written as the song's remembered speed, and not logged as a speed_change:
+  // only a pick in the ⋯ menu is either.
+  const onTrainerSpeed = useCallback((rate: number) => {
+    const engine = engineRef.current;
+    if (!engine?.setPlaybackRate) return;
+    engine.setPlaybackRate(rate);
+    if (engine.canChangeSpeed === false) setSpeedAvailable(false);
+  }, []);
 
   // P1.2 — Screen Wake Lock for as long as the player page is visible, playing
   // or paused (Phase A: a guitarist pauses to work out a shape and the screen
@@ -857,7 +904,7 @@ export default function Player({
       onSolo={onSolo}
       onLoop={onLoop}
       onRetry={onRetry}
-      {...(speedAvailable ? { onSpeed } : {})}
+      {...(speedAvailable ? { onSpeed, onTrainerSpeed } : {})}
       title={title}
       bpm={bpm}
       musicalKey={musicalKey}
@@ -877,6 +924,8 @@ export interface LockScreenRules {
   beforePlay(): boolean;
   /** Cancels a running count-in, like the on-screen button. */
   beforePause(): void;
+  /** Before a lock-screen seek (29C: the loop trainer resets its pass count). */
+  beforeSeek?(): void;
 }
 
 export interface PlayerViewProps {
@@ -915,6 +964,8 @@ export interface PlayerViewProps {
    * the browser cannot slow down: the ⋯ menu then shows no Speed control.
    */
   readonly onSpeed?: (rate: number) => void;
+  /** 29C: the loop trainer's speed path: sets the rate like `onSpeed` but is not remembered for the song. Absent with `onSpeed`. */
+  readonly onTrainerSpeed?: (rate: number) => void;
   /** Offered only on a `load-error` the loader marked retryable. */
   readonly onRetry?: () => void;
   /** The song's name for the header's h1 (P1.1). */

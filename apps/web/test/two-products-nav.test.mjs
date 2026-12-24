@@ -98,7 +98,7 @@ test('S4/P6/A4: the landing carries exactly three /pricing links — the nav ite
   assert.equal((body.match(/href="\/pricing/g) ?? []).length, 1, 'in the page body, only the teaser line links /pricing');
 });
 
-test('the marketing footer lists the two products as peers', async () => {
+test('the marketing footer lists the two products as peers, with the Song library between them', async () => {
   const { html } = await landingPage();
   const nav = html.match(/<nav class="footer-links" aria-label="Products">[\s\S]*?<\/nav>/)?.[0];
   assert.ok(nav, 'no Products nav in the footer');
@@ -106,9 +106,13 @@ test('the marketing footer lists the two products as peers', async () => {
     links(nav).map((l) => [l.text, l.href]),
     [
       ['Play along', '/'],
+      ['Song library', '/history'],
       ['Download loops', '/loops'],
     ],
   );
+  // FINDINGS 29B row 3: signed out on a phone the header's Song library item is wide-only, so
+  // the footer is the phone way there. It must not be hidden at any width.
+  assert.doesNotMatch(nav, /wide-only/);
 });
 
 // ═══ 3. The landing sells Play along only ═════════════════════════════════════════════════
@@ -235,7 +239,7 @@ test('/loops intro: names the product, links sign-in with a return path to /loop
   assert.ok(words.length >= 30 && words.length <= 45, `intro is ${words.length} words: ${main}`);
   assert.match(html, /<p class="lp-lede">\s*Bar-length loops from each stem, as 24-bit WAV files\.\s*<\/p>/);
   const when = html.match(/data-testid="loops-intro-retention"[^>]*>([\s\S]*?)<\/p>/)[1].replace(/\s+/g, ' ').trim();
-  assert.equal(when, 'On Free, songs are kept 24 hours after you split them. Download what you want to keep.');
+  assert.equal(when, 'On Free, songs are kept 7 days after you split them. Download what you want to keep.');
   assert.equal((flat.match(/Download what you want to keep\./g) ?? []).length, 1);
   for (const gone of [/What you get/, /How it works/, /Hear one first/, /Can I use the loops commercially/, /press Cut/i, /\bjob\b/i, /separate tool from Play along/i])
     assert.doesNotMatch(flat, gone);
@@ -361,3 +365,10 @@ test('N3: on /loops the nav Sign in returns to /loops; elsewhere it is plain /lo
 });
 
 // "The landing example lanes draw no loop bracket" went with the lanes (A4).
+
+test('the footer links wrap as whole links: three of them do not fit every 320 px screen', async () => {
+  // 29B walk (FINDINGS row 8): the footer styles moved from landing.css to site-footer.css.
+  const { readFileSync } = await import('node:fs');
+  const css = readFileSync(new URL('../src/styles/site-footer.css', import.meta.url), 'utf8');
+  assert.match(css.match(/^\.footer-links \{[^}]*\}/m)?.[0] ?? '', /flex-wrap: wrap;/);
+});

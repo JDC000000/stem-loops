@@ -71,6 +71,18 @@ test('the sign-in link comes back to the home form', () => {
   assert.equal(auth.UPLOAD_SIGN_IN_HREF, '/login?return_to=%2F%23tool');
 });
 
+// 29B walk row 1 (Jon 29B-WALK3): a new visitor is led to account creation, not to Sign in.
+test('the create-account link opens sign-up and comes back to the home form, the same href signupHref builds', async () => {
+  assert.equal(auth.UPLOAD_SIGN_UP_HREF, '/login?mode=signup&return_to=%2F%23tool');
+  const loginMode = await import('../src/lib/auth/login-mode.ts');
+  assert.equal(auth.UPLOAD_SIGN_UP_HREF, loginMode.signupHref('/#tool'));
+  assert.deepEqual([...auth.UPLOAD_SIGN_IN_PROMPT], [
+    'Create a free account to upload a file.',
+    'After that you come back here. Choose the file again, then tap Play along.',
+  ]);
+  assert.equal(auth.UPLOAD_SIGN_IN_LEAD, 'Already have an account?');
+});
+
 // ── the home form, mounted ───────────────────────────────────────────────────────────────
 const GRAPH = buildModuleGraph({
   name: 'upload-requires-signin',
@@ -117,11 +129,15 @@ async function submitFile({ cookie, me = 200, uploads = 'hold' }) {
     await dom.act(async () => { dom.find('#tool').dispatchEvent(new w.Event('submit', { bubbles: true, cancelable: true })); });
     await settle();
     const link = dom.find('#upload-sign-in');
+    const up = dom.find('#upload-sign-up');
     return {
       seen,
       msg: dom.find('#job-msg').textContent,
       cta: dom.find('#cta').textContent,
       href: link ? link.getAttribute('href') : null,
+      signInText: link ? link.textContent.trim() : null,
+      upHref: up ? up.getAttribute('href') : null,
+      upText: up ? up.textContent.trim() : null,
       focused: w.document.activeElement?.id ?? null,
       stagesHidden: dom.find('#job-stages').hidden,
       picked: dom.find('#picked-name').textContent,
@@ -131,12 +147,16 @@ async function submitFile({ cookie, me = 200, uploads = 'hold' }) {
 
 const PROMPT = auth.UPLOAD_SIGN_IN_PROMPT;
 
-test('signed out (no session cookie): nothing is sent; the sign-in prompt shows, focused, linking back', async () => {
+test('signed out (no session cookie): nothing is sent; the create-account prompt shows, focused, linking back', async () => {
   const r = await submitFile({ cookie: false });
   assert.deepEqual(r.seen, [], 'no /api/auth/me, no /api/uploads, no /api/jobs, no navigation');
   assert.ok(r.msg.includes(PROMPT[0]) && r.msg.includes(PROMPT[1]), r.msg);
-  assert.equal(r.href, auth.UPLOAD_SIGN_IN_HREF);
-  assert.equal(r.focused, 'upload-sign-in', 'focus moves to the Sign in link (F19)');
+  assert.equal(r.upHref, '/login?mode=signup&return_to=%2F%23tool', 'the first link is account creation');
+  assert.equal(r.upText, 'Create a free account');
+  assert.ok(r.msg.includes('Already have an account? Sign in'), r.msg);
+  assert.equal(r.href, auth.UPLOAD_SIGN_IN_HREF, 'returning visitors keep a one-tap Sign in');
+  assert.equal(r.signInText, 'Sign in');
+  assert.equal(r.focused, 'upload-sign-up', 'focus moves to the Create a free account link (F19)');
   assert.equal(r.stagesHidden, true, 'no progress steps for an upload that never started');
   assert.equal(r.cta, 'Play along');
   assert.equal(r.picked, 'song.mp3', 'the pick stays on screen');
@@ -147,6 +167,7 @@ test('stale cookie (the server says 401 to /api/auth/me): the prompt, no upload'
   assert.deepEqual(r.seen, ['GET /api/auth/me']);
   assert.ok(r.msg.includes(PROMPT[0]), r.msg);
   assert.equal(r.href, auth.UPLOAD_SIGN_IN_HREF);
+  assert.equal(r.upHref, auth.UPLOAD_SIGN_UP_HREF);
 });
 
 test('unknown (network error checking the session): fail closed with a retry, no upload, no prompt', async () => {
@@ -154,6 +175,7 @@ test('unknown (network error checking the session): fail closed with a retry, no
   assert.deepEqual(r.seen, ['GET /api/auth/me']);
   assert.match(r.msg, /couldn’t check whether you’re signed in/);
   assert.equal(r.href, null);
+  assert.equal(r.upHref, null);
   assert.equal(r.cta, 'Try again');
 });
 

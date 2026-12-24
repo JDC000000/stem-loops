@@ -13,9 +13,13 @@ export const MAX_SET_LIST_SONGS = 200;
 /** Names are 1-60 characters after trimming (migration 044 set_lists_name_shape). */
 export const SET_LIST_NAME_MAX = 60;
 
-/** The id the code-defined Demo set answers to: /sets/demo, /api/set-lists/demo, ?set=demo. */
+/**
+ * The id the code-defined Demo set answers to: /sets/demo, /api/set-lists/demo, ?set=demo.
+ * On screen it is "Example set": there, "demo sets" are the four on the Song library page
+ * (lib/demo-sets.ts), which open as the visitor's own copy.
+ */
 export const DEMO_SET_ID = 'demo';
-export const DEMO_SET_NAME = 'Demo set';
+export const DEMO_SET_NAME = 'Example set';
 /**
  * The Demo set (brief D-c): defined in code, in #322's order. It resolves ONLY among
  * `is_demo` rows (lib/demo-songs.ts), has no database row, and no route can write it.
@@ -170,6 +174,15 @@ export function nextAfter(items: readonly SetListItem[], index: number): NextInS
 /** nextAfter, from the job playing now. */
 export const nextInSet = (items: readonly SetListItem[], currentJobId: string): NextInSet =>
   nextAfter(items, items.findIndex((it) => it.job_id === currentJobId));
+
+/**
+ * The first song after `index` that is still being made, when none after it can open yet
+ * (nextAfter found nothing): the one to wait for. Null otherwise.
+ */
+export function beingMadeNext(items: readonly SetListItem[], index: number): SetListItem | null {
+  if (index < 0 || nextAfter(items, index).next) return null;
+  return items.slice(index + 1).find((it) => it.state === 'processing') ?? null;
+}
 
 /** The one-line notice for skipped items ('' when none were skipped). */
 export function skippedNotice(skipped: number): string {

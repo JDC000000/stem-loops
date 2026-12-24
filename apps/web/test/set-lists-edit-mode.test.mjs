@@ -104,7 +104,9 @@ test('#7 default: each row is number, title and status only; no handle, no ↑ �
     try {
       await dom.mount(React.createElement(SetListView, { id: LIST }));
       await dom.act();
-      assert.deepEqual(rows(dom).map((r) => r.textContent), ['1Wonderwall', '2CreepAudio expired', '3my-take.wav']);
+      // UI audit 12-23: a playable row ends in a quiet "›" play mark (aria-hidden), not a chip.
+      assert.deepEqual(rows(dom).map((r) => r.textContent), ['1Wonderwall›', '2CreepAudio expired', '3my-take.wav›']);
+      assert.equal(rows(dom)[0].querySelector('a').lastElementChild.getAttribute('aria-hidden'), 'true', 'the › is decorative');
       for (const r of rows(dom)) {
         assert.equal(r.querySelectorAll('button').length, 0, 'no buttons in a row by default');
         assert.equal(r.querySelector('[data-testid="set-drag"]'), null, 'no drag handle by default');
@@ -819,12 +821,23 @@ test('#7 the mode line is visually hidden, and Edit/Done is a neutral 44px contr
   const css = read('src/components/setlists/SetLists.module.css');
   const sr = css.match(/\n\.srOnly \{([^}]*)\}/)[1];
   for (const rule of [/position: absolute;/, /width: 1px;/, /height: 1px;/, /overflow: hidden;/, /clip: rect\(0 0 0 0\);/]) assert.match(sr, rule);
-  const head = css.match(/\n\.headActions \{([^}]*)\}/)[1];
-  assert.match(head, /display: flex;/);
-  assert.match(head, /gap: var\(--space-2\);/, 'Rename and Edit do not touch');
-  const sec = css.match(/\n\.secondary \{([^}]*)\}/)[1];
-  assert.match(sec, /min-height: var\(--touch-min\);/);
   assert.doesNotMatch(css, /#a3e635|--accent/);
+  // UI audit 12-23: Edit/Done, Share and Rename are the kit's ghost pills in its action row
+  // (components/ui/PageKit.module.css): a wrapping flex row whose pills never touch, 44px tall,
+  // no lime (lime is only the row's one .primary).
+  const kit = read('src/components/ui/PageKit.module.css').replace(/\/\*[\s\S]*?\*\//g, '');
+  const rules = (sel) => [...kit.matchAll(new RegExp(`\\n${sel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} \\{([^}]*)\\}`, 'g'))].map((m) => m[1]);
+  const actions = rules('.actions');
+  assert.equal(actions.length, 1, 'one .actions rule');
+  assert.match(actions[0], /display: flex;/);
+  assert.match(actions[0], /flex-wrap: wrap;/);
+  assert.match(actions[0], /gap: 12px 8px;/, 'Rename and Edit do not touch');
+  const shared = rules('.primary,\n.secondary,\n.danger');
+  assert.equal(shared.length, 1);
+  assert.match(shared[0], /min-height: var\(--touch-min\);/);
+  const sec = rules('.secondary');
+  assert.equal(sec.length, 1, 'one .secondary rule');
+  assert.doesNotMatch(sec[0], /--accent|#a3e635/);
 });
 
 

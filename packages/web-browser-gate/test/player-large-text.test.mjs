@@ -362,6 +362,27 @@ for (const [vp, percent, stored, inSet, missing, want] of [
   });
 }
 
+// Review R1 of #1131 (m4 / m2): each half of the large-text speed rule is pinned. At 360x800 the
+// smaller padding keeps the three speeds on one row; at 320 and 280 (a folded phone) only the wrap
+// keeps them inside the menu.
+for (const [vp, oneRow] of [[[360, 800], true], [[320, 800], false], [[280, 653], false]])
+  test(`${vp.join('x')}, text at 200 %: the speeds in the menu ${oneRow ? 'share one row' : 'stay inside it'}`, async () => {
+    const { ctx, page, errors } = await open(vp, 200);
+    try {
+      await settle(page);
+      await page.tap('[data-testid="player-more"]');
+      await settle(page);
+      const pills = await page.$$eval('[data-testid="speed-group"] button[data-testid^="speed-"]', (els) => els.map((e) => { const r = e.getBoundingClientRect(); return [Math.round(r.top), r.right, e.scrollWidth > e.clientWidth]; }));
+      const menu = await page.$eval('#player-menu', (e) => e.getBoundingClientRect().right);
+      assert.equal(pills.length, 3);
+      assert.deepEqual(pills.filter(([, right, cut]) => cut || right > menu + 0.5 || right > vp[0]), [], 'a speed is cut or runs past the menu');
+      if (oneRow) assert.equal(new Set(pills.map(([top]) => top)).size, 1, 'the three speeds wrap at 360');
+      assert.deepEqual(errors, []);
+    } finally {
+      await ctx.close();
+    }
+  });
+
 /** The transport's words that leave their own box, lie over other words, or are cut. */
 const transportFaults = () => {
   const out = [];

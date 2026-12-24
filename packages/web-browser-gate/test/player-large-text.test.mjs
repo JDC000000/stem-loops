@@ -10,7 +10,10 @@
 //   * every control can be scrolled to and tapped; Play is on the first screen;
 //   * nothing sticks out sideways.
 // And with the "What do you play?" card up, at 320x568, 360x800 and 390x844: the card covers no part
-// button and no transport control, and every one of its own buttons can be reached.
+// button and no transport control, and every one of its own buttons can be reached. On a computer
+// (1024x768 at 200 %; 1024x600 and 1024x625 at 100 %, short, in a set, parts missing; 1280x800,
+// 1024x768 and 1366x625 at 130 % and 200 % with parts missing) no choice the card showed on
+// f88253b is out of view (29C).
 // The transport while slowed, looping and with a changed mix: every word whole and in its own box.
 // A phone on its side (844x390) keeps the normal layout: at 130 % every section chip can be tapped.
 // At 100 % the large-text layout is off. It FAILS (does not skip) when Chromium is missing.
@@ -170,7 +173,7 @@ for (const vp of [[320, 568], [390, 844], [1024, 768]])
     }
   });
 
-for (const vp of [[390, 844], [360, 800], [1024, 768]]) {
+for (const vp of [[390, 844], [360, 800], [320, 800], [1024, 768]]) {
   const tag = vp.join('x');
   const phone = vp[0] < 1024;
   test(`${tag}, text at 200 %: no word cut or covered, every control in reach`, async () => {
@@ -337,6 +340,82 @@ for (const vp of [[320, 568], [360, 800], [390, 844]])
         return [box('start-card').bottom - box('start-whole').bottom, box('start-card').bottom - box('start-change').top];
       });
       assert.ok(show[0] > 0 && show[1] >= 16, `whole song ${show[0]}px, "Change instrument" ${show[1]}px above the card's end`);
+      assert.deepEqual(errors, []);
+    } finally {
+      await ctx.close();
+    }
+  });
+
+/** The choices of the start card (the parts, the X, "Play the whole song", "Change instrument") not whole in view. */
+const choicesOutOfView = () => {
+  const card = document.querySelector('[data-testid="start-card"]').getBoundingClientRect();
+  return [...document.querySelectorAll('[data-testid^="start-part-"], [data-testid="start-close"], [data-testid="start-whole"], [data-testid="start-change"]')].filter((e) => {
+    const r = e.getBoundingClientRect();
+    const own = (y) => e.contains(document.elementFromPoint(r.left + r.width / 2, y));
+    return r.bottom > Math.min(card.bottom, innerHeight) || !own(r.top + 2) || !own(r.bottom - 2) || e.scrollWidth > e.clientWidth;
+  }).map((e) => e.dataset.testid);
+};
+
+// A computer with the start card up (29C, review R1 of #1131): the card lies over the big chord and
+// keeps the current bar line clear only when all of it fits; it never hides a choice that it showed
+// before (f88253b). 200 %: all five parts and the X (asking), all three choices (a remembered part).
+// 100 %: two parts missing at 1024x600, and a set list at 1024x625 (with and without): every choice.
+// 130 % and 200 % with two parts missing (1280x800 and 1366x625 asking, 1024x768 a remembered part):
+// the missing-parts notice is drawn above the chords then, as on f88253b, so the card has its room.
+const ASK = [...STEMS.slice(0, 5).map((p) => `start-part-${p}`), 'start-close'];
+for (const [vp, percent, stored, inSet, missing, want] of [
+  [[1024, 768], 200, {}, false, [], ASK],
+  [[1024, 768], 200, {}, true, [], ASK],
+  [[1024, 768], 200, { 'sl.play.part.v1': 'guitar' }, false, [], ['start-part-guitar', 'start-close', 'start-whole', 'start-change']],
+  [[1024, 768], 200, { 'sl.play.part.v1': 'guitar' }, true, [], ['start-part-guitar', 'start-close', 'start-whole', 'start-change']],
+  [[1024, 600], 100, {}, false, ['keys', 'vocals'], [...ASK, 'start-whole']],
+  [[1024, 625], 100, {}, true, [], [...ASK, 'start-whole']],
+  [[1024, 625], 100, {}, true, ['keys', 'vocals'], [...ASK, 'start-whole']],
+  // Review R2 of #1131 (M1): large text and two parts missing. f88253b showed every choice here.
+  ...[200, 130].flatMap((pc) => [
+    [[1280, 800], pc, {}, false, ['keys', 'vocals'], [...ASK, 'start-whole']],
+    [[1280, 800], pc, {}, true, ['keys', 'vocals'], [...ASK, 'start-whole']],
+    [[1024, 768], pc, { 'sl.play.part.v1': 'guitar' }, false, ['keys', 'vocals'], ['start-part-guitar', 'start-close', 'start-whole', 'start-change']],
+    [[1024, 768], pc, { 'sl.play.part.v1': 'guitar' }, true, ['keys', 'vocals'], ['start-part-guitar', 'start-close', 'start-whole', 'start-change']],
+    // At 130 % f88253b too showed "Play the whole song" only once the card was scrolled.
+    [[1366, 625], pc, {}, false, ['keys', 'vocals'], pc === 200 ? [...ASK, 'start-whole'] : ASK],
+  ]),
+]) {
+  const what = `${vp.join('x')}, text at ${percent} %, ${stored['sl.play.part.v1'] ? 'a remembered part' : 'asking'}${inSet ? ', in a set' : ''}${missing.length ? ', two parts missing' : ''}`;
+  test(`${what}, the start card up on a computer: every choice it showed before is in view`, async () => {
+    const snap = {
+      ...SNAP, status: 'ready', positionSec: 0, degraded: missing.length ? { missing } : null,
+      stems: SNAP.stems.map((st) => ({ ...st, muted: false, availability: missing.includes(st.name) ? 'unavailable' : 'ready' })),
+    };
+    const { ctx, page, errors } = await open(vp, percent, snap, stored, inSet);
+    try {
+      if (SHOTS) await page.screenshot({ path: `${SHOTS}/large-desk-${what.replace(/[^a-z0-9]+/gi, '-')}.png` });
+      assert.equal(await page.locator('[data-layout="desktop"]').count(), 1);
+      assert.equal(await page.locator('[data-testid="phone-hero"][data-covered]').count(), 1, 'the card does not lie over the big chord');
+      const out = await page.evaluate(choicesOutOfView);
+      assert.deepEqual(want.filter((id) => out.includes(id)), [], `out of view: ${out.join(', ')}`);
+      assert.deepEqual(errors, []);
+    } finally {
+      await ctx.close();
+    }
+  });
+}
+
+// Review R1 of #1131 (m4 / m2): each half of the large-text speed rule is pinned. At 360x800 the
+// smaller padding keeps the three speeds on one row; at 320 and 280 (a folded phone) only the wrap
+// keeps them inside the menu.
+for (const [vp, oneRow] of [[[360, 800], true], [[320, 800], false], [[280, 653], false]])
+  test(`${vp.join('x')}, text at 200 %: the speeds in the menu ${oneRow ? 'share one row' : 'stay inside it'}`, async () => {
+    const { ctx, page, errors } = await open(vp, 200);
+    try {
+      await settle(page);
+      await page.tap('[data-testid="player-more"]');
+      await settle(page);
+      const pills = await page.$$eval('[data-testid="speed-group"] button[data-testid^="speed-"]', (els) => els.map((e) => { const r = e.getBoundingClientRect(); return [Math.round(r.top), r.right, e.scrollWidth > e.clientWidth]; }));
+      const menu = await page.$eval('#player-menu', (e) => e.getBoundingClientRect().right);
+      assert.equal(pills.length, 3);
+      assert.deepEqual(pills.filter(([, right, cut]) => cut || right > menu + 0.5 || right > vp[0]), [], 'a speed is cut or runs past the menu');
+      if (oneRow) assert.equal(new Set(pills.map(([top]) => top)).size, 1, 'the three speeds wrap at 360');
       assert.deepEqual(errors, []);
     } finally {
       await ctx.close();

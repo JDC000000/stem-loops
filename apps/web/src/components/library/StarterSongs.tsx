@@ -43,6 +43,9 @@ export function StarterSongs({ lead = 'No songs yet.', newSongInHeader = true }:
               <span style={{ color: 'var(--text-muted)', fontSize: 13 }}>
                 {d.artist} · {d.bpm} BPM · {d.musicalKey}
               </span>
+              <span className="jp-row-chev" aria-hidden="true">
+                ›
+              </span>
             </a>
           </li>
         ))}

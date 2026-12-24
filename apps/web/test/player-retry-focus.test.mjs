@@ -58,7 +58,8 @@ const noPlayGraph = buildModuleGraph({
      (globalThis.__stemFetchReports ??= []).push({ reason, summary });
    }`,
     'components/play/Transport.tsx': `import { createElement } from 'react';
-   export const Transport = () => createElement('div', { 'data-testid': 'transport-stub' });`,
+   export const Transport = () => createElement('div', { 'data-testid': 'transport-stub' });
+   export const TransportHold = () => createElement('div', { 'data-testid': 'transport-hold' });`,
   },
 });
 const NoPlayPlayer = await import(noPlayGraph.url('components/play/Player.tsx'));

@@ -1,8 +1,8 @@
 /* The start card: over the top of the chord stage, so the stage keeps its height. It hangs
    from a zero-height line right under the header (and the set-list row, when there is one),
-   so it never moves when the transport appears. On a computer it sits lower, under the
-   transport row at the top of the chords column (UI audit 12-23, 29C), so Play and the
-   timeline stay in view. Not lime: lime stays on the transport's Play. Under every sheet
+   so it never moves when the transport appears. On a computer it lies over exactly the big
+   chord, under the transport row at the top of the chords column (UI audit 12-23, 29C), so Play,
+   the timeline and the chord grid stay in view. Not lime: lime stays on the transport's Play. Under every sheet
    (Sheet.module.css: 10). */
 .anchor {
   position: relative;
@@ -175,7 +175,10 @@
   .anchor { max-width: none; margin: 0; }
   /* Under the transport row at the top of the chords column, clear of the mixer (440px). */
   .card {
-    top: 156px; /* clear of the "Part 1 · bar 1/4" line above it */
+    /* Until it is measured. Then StartCard sets `top` to the big chord's top, and the chord stage
+       makes the big-chord block exactly the card's height and hides it, so the card covers just
+       that block: the "Part 1 · bar" line stays above it and the grid starts below it (29C). */
+    top: 156px;
     left: 40px;
     right: auto;
     margin: 0;
@@ -186,6 +189,9 @@
     border-radius: 14px;
     box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.06);
   }
+  /* Not drawn until it is placed over the big chord (StartCard `placed`): it never shows first
+     at the CSS place and then moves. Hidden, it takes no tap and no Tab stop. */
+  .card:not([data-placed]) { visibility: hidden; }
   .title { font-size: 20px; line-height: 26px; font-weight: var(--weight-semibold); letter-spacing: -0.01em; }
   .close { color: var(--text-muted); }
   .body > .row[role='group'] { margin-top: 8px; gap: 12px; }

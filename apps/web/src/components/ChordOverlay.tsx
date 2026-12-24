@@ -268,6 +268,12 @@ export interface ChordOverlayProps extends Partial<ChordPlayheadProps> {
   shapeHint?: 'tap' | 'click' | null;
   /** Stage view: how much larger than asked the browser draws text (lib/play/text-scale.ts). */
   textScale?: number;
+  /**
+   * Stage view: the start card's height while it lies over the big chord on a computer
+   * (StartCard.tsx, 29C). The big-chord block (Now / Next, the countdown, the beat row) is
+   * then exactly this tall and hidden under the card, and the bars fit below it. 0 = no card.
+   */
+  coverPx?: number;
 }
 
 /** The chord names the Mix sheet header shows (P1.3 "mixing by ear"). */
@@ -325,6 +331,7 @@ export const ChordOverlay: FC<ChordOverlayProps> = ({
   onShape,
   shapeHint = null,
   textScale = 1,
+  coverPx = 0,
 }) => {
   // The chord editor exists only when someone consumes its picks (see the
   // file header). Cells open it only while paused.
@@ -923,6 +930,7 @@ export const ChordOverlay: FC<ChordOverlayProps> = ({
             onShape={onShape}
             shapeHint={shapeHint}
             textScale={textScale}
+            coverPx={coverPx}
           />
         ) : (
           <p role="status" style={stageWaitStyle} data-testid="completed-job-message" data-state={completedJobChords.status}>
@@ -1653,6 +1661,8 @@ interface PhoneChordsProps {
   /** The stage's height (stage view); 0 = unknown, nothing grows. */
   heightPx?: number;
   textScale?: number;
+  /** The start card's height over the big-chord block (ChordOverlayProps.coverPx); 0 = none. */
+  coverPx?: number;
   /** The job's beat grid: the countdown counts its beats in every mode, sequence included. */
   beatGrid?: BeatGrid | null;
 }
@@ -1915,7 +1925,7 @@ const Countdown: FC<{ cd: CountdownState; reduceMotion: boolean; textScale: numb
   );
 };
 
-const PhoneChords: FC<PhoneChordsProps> = ({ runs, model, positionSec, activeIdx, widthPx, loop, onOpen, onNowNext, heightPx = 0, beatGrid = null, onShape, shapeHint = null, textScale = 1 }) => {
+const PhoneChords: FC<PhoneChordsProps> = ({ runs, model, positionSec, activeIdx, widthPx, loop, onOpen, onNowNext, heightPx = 0, beatGrid = null, onShape, shapeHint = null, textScale = 1, coverPx = 0 }) => {
   const reduceMotion = useReducedMotion();
   const shortPortrait = useShortPortrait();
   const bars = model.mode === 'bars';
@@ -1959,6 +1969,7 @@ const PhoneChords: FC<PhoneChordsProps> = ({ runs, model, positionSec, activeIdx
   // first that fits with the current line alone (the NEXT line is dropped, not
   // clipped). Unknown height: the plain ladders, both lines.
   const wide = widthPx >= WIDE_STAGE_PX;
+  const cover = Math.max(0, Math.ceil(coverPx));
   // Review of #333 (B-1, H-4, M-3): NOW IS SIZED FIRST. Next has a 44px
   // baseline (48 on a wide stage); Now takes the largest ladder step that fits
   // beside (or above) that baseline AND the stage height, keeping >= 72px
@@ -2002,6 +2013,7 @@ const PhoneChords: FC<PhoneChordsProps> = ({ runs, model, positionSec, activeIdx
     const w = nx ? Math.max(nameWidthPx(whenText, 13 * textScale, 1.05), nameWidthPx(nextName, basePx, 1.12)) : 0;
     const colH = nextLabelH + Math.ceil(basePx * 1.1) + 6;
     const need = (f: NowFit, lines: number) =>
+      cover > 0 ? coverChromePx(cover, textScale) + lines :
       stageChromePx(f.lines.length * f.px, !nx) +
       wordsH +
       (!nx ? 0 : f.nextBelow ? Math.ceil(belowPx * 1.1) + 6 + NEXT_BELOW_GAP_PX : Math.max(0, colH - Math.ceil(f.lines.length * f.px * 1.05))) +
@@ -2161,6 +2173,19 @@ const PhoneChords: FC<PhoneChordsProps> = ({ runs, model, positionSec, activeIdx
           {`Now ${nowSpoken}.${nextRun ? ` ${spokenWhen} ${nextSpoken}.` : ''}`}
         </p>
       ) : null}
+      {/* The big-chord block. While the start card lies over it on a computer it is exactly the
+          card's height and not drawn, so no line of it shows past the card's edge and the bars
+          start below the card (29C). Transparent, not `visibility: hidden`: it is still laid out
+          and "visible" to a script that waits for the Now name (journeys j1, j8). `inert` and
+          aria-hidden keep it out of the Tab order and the accessibility tree (the sr-only line
+          above still says Now and Next), and it takes no click: the card is over it anyway. */}
+      <div
+        data-testid="phone-hero"
+        data-covered={cover > 0 ? 'true' : undefined}
+        data-cover-pull={COVER_PULL_PX}
+        style={cover > 0 ? { ...heroStyle, flex: 'none', height: cover, marginTop: -COVER_PULL_PX, opacity: 0, pointerEvents: 'none' } : heroStyle}
+        {...(cover > 0 ? { inert: true, 'aria-hidden': true } : {})}
+      >
       <div style={{ display: 'flex', flexWrap: fit.nextBelow ? 'wrap' : 'nowrap', alignItems: 'flex-end', justifyContent: 'space-between', columnGap: NOW_NEXT_GAP_PX, rowGap: NEXT_BELOW_GAP_PX }}>
         <span data-testid="playhead-now" data-run-index={activeIdx} style={{ display: 'flex', flexDirection: 'column', minWidth: 0, position: 'relative' }}>
           <span
@@ -2252,7 +2277,8 @@ const PhoneChords: FC<PhoneChordsProps> = ({ runs, model, positionSec, activeIdx
           ))}
         </div>
       ) : null}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: LINE_GAP_PX, marginTop: 'auto' }} data-testid="phone-bar-lines" data-shown={showCur ? 'true' : 'false'}>
+      </div>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: LINE_GAP_PX, marginTop: 'auto' }} data-testid="phone-bar-lines" data-shown={showCur ? 'true' : 'false'} data-line-min={Math.ceil(curH * kC) + STAGE_GAP_PX}>
         {curBox && showCur ? (
           <PhoneLineView model={model} runs={runs} box={curBox} lineIndex={line} role="current" currentCell={cur} activeIdx={activeIdx} positionSec={positionSec} onOpen={onOpen} onShape={onShape} scale={sq ? sq[0] : lineScale} textScale={textScale} />
         ) : null}
@@ -2265,6 +2291,23 @@ const PhoneChords: FC<PhoneChordsProps> = ({ runs, model, positionSec, activeIdx
 };
 
 const PHONE_SLOT_PAD_PX = SLOT_PAD_PX;
+/** The big-chord block: its rows keep the stage's own gap, as before it was one block. */
+const heroStyle: CSSProperties = { display: 'flex', flexDirection: 'column', gap: STAGE_GAP_PX };
+/**
+ * The stage's height with the start card over the big-chord block (29C): the position row, the
+ * card's height in place of Now / Next and the countdown, and the gaps around it. No room for
+ * the big name's glyphs (stageChromePx's last 10px): it is hidden. Larger text grows the
+ * position row (as `wordsH` does). StartCard leaves the current line room below it
+ * (`data-line-min` on the bar lines: the line at its least and the gap above it).
+ */
+function coverChromePx(cover: number, textScale: number): number {
+  return 20 + 2 * STAGE_GAP_PX - COVER_PULL_PX + cover + Math.ceil((textScale - 1) * 20);
+}
+/**
+ * The card sits 6px closer under the position row than Now does (4px, not the stage's 10): where
+ * it hung before (29C), and 6px more for the bars on a short laptop screen.
+ */
+const COVER_PULL_PX = 6;
 /** When Next sits below Now: room for the big name's glyphs, which overhang its 1.05 line box. */
 const NEXT_BELOW_GAP_PX = 12;
 const LINE_GAP_PX = 6;

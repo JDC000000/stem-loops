@@ -216,7 +216,8 @@ const graph = buildModuleGraph({
     'components/ChordOverlay.tsx': `import { createElement } from 'react'; export const ChordOverlay = () => createElement('div', { 'data-testid': 'chord-overlay' });`,
     'lib/play/report-failure.ts': 'export function reportDegradedLoad() {} export function reportStemFetchFailure() {}',
     'components/play/Mixer.tsx': comp('Mixer'),
-    'components/play/Transport.tsx': comp('Transport'),
+    // TransportHold: the transport's room while the song loads under the desktop start card (29C).
+    'components/play/Transport.tsx': `${comp('Transport')} export const TransportHold = () => createElement('div', { 'data-testid': 'transport-hold' });`,
     'components/play/SectionLoop.tsx': comp('SectionLoop'),
   },
 });

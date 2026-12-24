@@ -345,6 +345,10 @@ function LiveRow({ s }: { s: ListedSong }) {
             </span>
           ) : null}
         </span>
+        {/* Drawn only: the row's name is the song, not "Song ›" (29C). */}
+        <span className="jp-row-chev" aria-hidden="true">
+          ›
+        </span>
       </a>
     </li>
   );

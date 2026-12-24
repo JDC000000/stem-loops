@@ -389,4 +389,7 @@ test('R1 1111: the set list surface keeps the focus ring, the dragged row and th
   // The library's list clips the same way (styles/stem-color.css).
   const lib = read('src/styles/stem-color.css');
   assert.match(lib, /\.jp-list > li > a\.jp-row:focus-visible \{ outline-offset: -2px; \}/);
+  // 29C: the row's chevron is an aria-hidden span, never generated content (which a screen reader reads in the link's name).
+  assert.doesNotMatch(lib, /a\.jp-row(:hover)?::after/);
+  assert.match(lib, /\.jp-list > li > a\.jp-row > \.jp-row-chev \{/);
 });

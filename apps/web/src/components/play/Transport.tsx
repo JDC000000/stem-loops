@@ -657,3 +657,35 @@ function ReplayIcon() {
     </svg>
   );
 }
+
+/**
+ * The transport's room while the song loads, on a computer under the start card (29C): the same
+ * rows in the same boxes (Transport.module.css), drawn empty, so the chords column, and the card
+ * over its big chord, are already where they will be once the song is ready and the transport
+ * takes this place. Nothing in it is a control or is read out: there is no transport yet.
+ * Keep its rows in step with Transport's (seekRow, buttonsRow); the start-card gate holds the card
+ * to one place from loading to ready.
+ */
+export function TransportHold({ loopText = '', speedLabel = null, buttonsFirst = false }: { readonly loopText?: string; readonly speedLabel?: string | null; readonly buttonsFirst?: boolean }) {
+  const seekRow = (
+    <div key="seek" className={s.seek}>
+      <div className={s.loopText}>{loopText}</div>
+      <div className={s.track} />
+      <div className={s.times}>
+        <span>{formatTime(0)}</span>
+        {speedLabel ? <span className={s.speed}>{speedLabel}</span> : null}
+        <span>{formatTime(0)}</span>
+      </div>
+    </div>
+  );
+  const buttonsRow = (
+    <div key="buttons" className={s.buttons}>
+      <span className={s.play} />
+    </div>
+  );
+  return (
+    <div className={s.root} data-testid="transport-hold" aria-hidden="true" inert style={{ visibility: 'hidden' }}>
+      {buttonsFirst ? [buttonsRow, seekRow] : [seekRow, buttonsRow]}
+    </div>
+  );
+}

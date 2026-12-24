@@ -112,7 +112,8 @@ a.jp-primary { display: inline-flex; align-items: center; min-height: var(--h-fi
 }
 
 /* UI audit 2026-12-23: a list of .jp-row inside .jp-list is one divided surface, not a stack of
-   boxes (library, starter songs). Every navigation row is 60px and ends with the same chevron.
+   boxes (library, starter songs). Every navigation row is 60px and ends with the same chevron, a
+   span with aria-hidden (.jp-row-chev), so it is not read as part of the row's name (29C).
    One rule per selector: change the rule, do not append an override. */
 .jp-list { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 0;
   border: 1px solid var(--border-default); border-radius: 12px; overflow: hidden; background: var(--bg-card); }
@@ -122,9 +123,9 @@ a.jp-primary { display: inline-flex; align-items: center; min-height: var(--h-fi
 .jp-list .jp-row-id { font-weight: 500; }
 .jp-list > li > a.jp-row { position: relative; box-sizing: border-box; min-height: 60px; padding: 8px 40px 8px 14px; }
 .jp-list > li > a.jp-row:hover { background: #1c1c1c; }
-.jp-list > li > a.jp-row::after { content: '›'; position: absolute; right: 16px; top: 50%; transform: translateY(-50%);
+.jp-list > li > a.jp-row > .jp-row-chev { position: absolute; right: 16px; top: 50%; transform: translateY(-50%);
   color: #8f8f8f; font-size: 18px; line-height: 1; }
-.jp-list > li > a.jp-row:hover::after { color: #e5e5e5; }
+.jp-list > li > a.jp-row:hover > .jp-row-chev { color: #e5e5e5; }
 /* The list clips its rows (rounded corners), so the focus ring goes inside the row. */
 .jp-list > li > a.jp-row:focus-visible { outline-offset: -2px; }
 /* One quiet filled chip; "Failed" keeps its outlined red pill. */

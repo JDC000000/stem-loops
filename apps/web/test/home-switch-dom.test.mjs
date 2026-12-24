@@ -430,3 +430,50 @@ test('hidden while the clips load: it comes up paused; and a browser with no mat
     } finally { f.restore(); await dom.unmountAll(); }
   });
 });
+
+test('home demo: the player code and the demo ids are fetched once the card is on screen and the page is idle; never with data saving on', async () => {
+  await withDom(async (dom) => {
+    const prev = { fetch: globalThis.fetch, IO: globalThis.IntersectionObserver };
+    const calls = [];
+    let see;
+    let idle;
+    globalThis.fetch = async (url) => {
+      calls.push(String(url));
+      return { ok: true, status: 200, json: async () => ({ demos: [{ id: 'demo-1', slug: 'lucky-ticket' }] }) };
+    };
+    globalThis.IntersectionObserver = class {
+      constructor(cb) { see = (isIntersecting) => cb([{ isIntersecting }]); }
+      observe() {}
+      disconnect() {}
+    };
+    dom.window.requestIdleCallback = (cb) => { idle = cb; return 1; };
+    dom.window.cancelIdleCallback = () => {};
+    const settle = () => dom.act(() => new Promise((r) => setTimeout(r, 50)));
+    try {
+      await dom.mount(React.createElement(HomeDemo));
+      see(false);
+      assert.equal(idle, undefined, 'off screen: nothing');
+      see(true);
+      assert.deepEqual(calls, [], 'on screen but busy: nothing yet');
+      idle();
+      await settle();
+      assert.deepEqual(calls, ['/api/demos'], 'the ids, and no audio');
+      await tap(dom, 'home-demo-play');
+      for (let i = 0; i < 40 && !q(dom, 'demo-layer'); i++) await settle();
+      assert.ok(q(dom, 'demo-layer'));
+      assert.deepEqual(calls, ['/api/demos'], 'the tap uses the answer it already has');
+      await dom.unmountAll();
+
+      see = undefined;
+      Object.defineProperty(dom.window.navigator, 'connection', { configurable: true, value: { saveData: true } });
+      await dom.mount(React.createElement(HomeDemo));
+      assert.equal(see, undefined, 'data saving: the card is not watched');
+      assert.equal(calls.length, 1);
+    } finally {
+      delete dom.window.navigator.connection;
+      globalThis.fetch = prev.fetch;
+      globalThis.IntersectionObserver = prev.IO;
+      await dom.unmountAll();
+    }
+  });
+});

@@ -38,6 +38,7 @@ const js = toJs(read('src/app/jobs/[id]/JobView.tsx'))
   .replace(/from ['"]@\/components\/JobProgress['"]/g, `from '${el('JobProgress', 'job-progress')}'`)
   .replace(/from ['"]next\/link['"]/g, `from '${put('next-link.mjs', `import { createElement } from 'react';
     export default function Link({ href, children, ...rest }) { return createElement('a', { href: String(href), ...rest }, children); }`)}'`)
+  .replace(/from ['"]@\/lib\/play\/early-manifest['"]/g, `from '${put('early-manifest.mjs', toJs(read('src/lib/play/early-manifest.ts')))}'`)
   .replace(/from ['"]@\/lib\/retention['"]/g, `from '${put('retention.mjs', `export const isDemoRow = () => false;`)}'`)
   .replace(/from ['"]@\/lib\/job-poll['"]/g, `from '${put('job-poll.mjs', pollJs)}'`)
   .replace(/from ['"]@\/lib\/error-copy['"]/g, `from '${put('error-copy.mjs', toJs(read('src/lib/error-copy.ts')))}'`)

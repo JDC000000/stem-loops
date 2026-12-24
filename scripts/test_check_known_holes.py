@@ -20,6 +20,7 @@ HERE = Path(__file__).resolve().parent
 spec = importlib.util.spec_from_file_location("check_known_holes", HERE / "check_known_holes.py")
 kh = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(kh)
+SHIPPED_BLOCK_EVERYWHERE = kh.BLOCK_EVERYWHERE
 
 GHSA = "GHSA-aaaa-bbbb-cccc"
 OSV, GH = "/api.osv.dev/v1/vulns", "/api.github.com/advisories"
@@ -32,6 +33,9 @@ class Base(unittest.TestCase):
         self.dir = Path(d.name)
         env = mock.patch.dict(os.environ)   # each test says which CI event it runs under; none = a serious advisory fails
         env.start()
+        switch = mock.patch.object(kh, "BLOCK_EVERYWHERE", False)   # the per-event rules; the shipped value has its own test
+        switch.start()
+        self.addCleanup(switch.stop)
         self.addCleanup(env.stop)
         os.environ.pop("GITHUB_EVENT_NAME", None)
 
@@ -333,7 +337,7 @@ class Blocks(NpmBase):
 
     def test_the_switch_blocks_everywhere(self):
         self.commit("AGENTS.md")
-        self.assertIs(kh.BLOCK_EVERYWHERE, False)
+        self.assertIs(SHIPPED_BLOCK_EVERYWHERE, True)   # JON 30Q-EXTRA (b), 2026-12-24
         with mock.patch.object(kh, "BLOCK_EVERYWHERE", True):
             for event in ("push", "pull_request", "merge_group"):
                 self.assertEqual(self.run_as(event)[0], 1, event)

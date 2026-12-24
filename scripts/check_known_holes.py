@@ -14,7 +14,7 @@
 pip and npm act on a high or critical advisory that has a fixed version and is not in ACCEPTED (a "serious" one). blocks() says what it does:
     * a pull request or merge-queue entry that changes a dependency file or this scan (SCOPE_RE): an error, exit 1;
     * any other pull request, and a push to v3/main: a warning, exit 0;
-    * BLOCK_EVERYWHERE = True: an error, exit 1, everywhere. Runbook: AGENTS.md "Known-hole scan".
+    * BLOCK_EVERYWHERE = True (the setting now): an error, exit 1, on all of them. Runbook: AGENTS.md "Known-hole scan".
 Everything else is printed:
     * medium / low, or no fixed version: a notice;
     * the advisory service cannot be reached: a warning, exit 0 (an outage must not stop every merge);
@@ -51,9 +51,10 @@ GITLEAKS_SHA256 = "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f247
 ACCEPTED = {
     "GHSA-cg8m-r9f2-5wm2": "black: only its bundled GitHub Action with use_pyproject; no workflow here uses that action (2026-12-24)",
 }
-# THE SWITCH: True = a serious advisory fails every run, pushes to v3/main too. Needs the owner's yes.
-BLOCK_EVERYWHERE = False
-# While it is False: the changed files that make a serious advisory fail a pull request. Dependency manifests and lockfiles, then the scan itself.
+# THE SWITCH: True = a serious advisory fails every run, pushes to v3/main too (JON 30Q-EXTRA (b), 2026-12-24, until Jan 9 2027: his yes
+# ends then unless renewed; False goes back to dependency pull requests only).
+BLOCK_EVERYWHERE = True
+# When it is False: the changed files that make a serious advisory fail a pull request. Dependency manifests and lockfiles, then the scan itself.
 SCOPE_RE = re.compile(
     r"(^|/)(package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|\.npmrc|\.?pnpmfile\.c?js|package-lock\.json|npm-shrinkwrap\.json|yarn\.lock"
     r"|pyproject\.toml|setup\.(py|cfg)|uv\.lock|poetry\.lock|Pipfile(\.lock)?|[^/]*(requirements|constraints)[^/]*\.(txt|in))$"

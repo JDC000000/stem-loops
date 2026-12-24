@@ -3,7 +3,7 @@
 // the waiting bar has a quiet "Back" that closes the demo the way the player's back does and gives the
 // focus to "Play a demo song". Harness: the one in test/wait-demo-flow.test.mjs.
 import { test } from 'node:test';
-import assert from 'node:assert/strict';
+import assert from './helpers/dom-assert.mjs';
 import { readFileSync, writeFileSync, mkdirSync, mkdtempSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -88,4 +88,16 @@ test('the ready, failed and trouble bars have no "Back": their own button closes
       assert.deepEqual(changes, [true, false]);
     });
   }
+});
+
+test('a demo that fails to load leaves the focus on "Play a demo song", and "Back" stays in the tab order', async () => {
+  await drive(() => ({ mod: Promise.reject(new Error('x')), demos: Promise.resolve([]) }), { kind: 'waiting', pct: 40 }, async ({ dom, changes, click }) => {
+    await click(PLAY); assert.deepEqual(changes, [true, false]);
+    assert.ok(dom.window.document.activeElement === dom.find(PLAY), 'the focus left the button that failed');
+  });
+  await drive(ok, { kind: 'waiting', pct: 40 }, async ({ dom, click }) => {
+    await click(PLAY);
+    assert.equal(dom.find(BACK).getAttribute('tabindex'), null); assert.equal(dom.find(BACK).disabled, false);
+    await click(BACK);
+  });
 });

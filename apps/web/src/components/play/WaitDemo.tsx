@@ -145,6 +145,7 @@ export function WaitDemo({
     } catch {
       if (mine !== attempt.current) return;
       setError(true);
+      playRef.current?.focus();
       onOpenChange(false);
     }
     setBusy(false);

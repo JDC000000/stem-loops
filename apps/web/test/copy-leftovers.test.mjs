@@ -286,10 +286,13 @@ for (const [rel, now, was] of SAYS_561) {
   });
 }
 
-test('#561: the loops-closed explanations say a restart "counts as a new song", all three', () => {
+// 29C round 5 (Fable m6): the long LOOPS_CLOSED_COPY was unused and deleted; the short lines the
+// page shows carry the restart rule now.
+test('#561: the loops-closed lines say adding the song again "counts as a new song"', () => {
   const src = read('lib/loops/availability.ts');
-  assert.equal(src.split('It counts as a new song.').length - 1, 3);
+  assert.equal(src.split('Adding it again counts as a new song.').length - 1, 2);
   assert.doesNotMatch(src, /new track/);
+  assert.doesNotMatch(src, /LOOPS_CLOSED_COPY\s*[:=]/);
 });
 
 test('#561: no tester-visible string in the player, job page, trim note or loops copy says "track" for the song', () => {

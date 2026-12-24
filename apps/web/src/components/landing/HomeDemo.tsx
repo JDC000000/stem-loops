@@ -1,7 +1,7 @@
 'use client';
 
 // The home page's LIVE play-along demo (Slice 2a; design v1.5 P4.1 item 2, P4.2; mockup
-// Home.dc.html "Try it now · no account needed"). Signed out works (DB-12a).
+// Home.dc.html; kicker "No account needed", heading "Play a full song"). Signed out works (DB-12a).
 //
 // LOADING (P4.2, changed 2026-12-23 for a faster first sound): the page itself is a static
 // poster rendered from lib/demo-catalog.ts, and NO AUDIO loads until Play is tapped. The player's
@@ -35,9 +35,15 @@ type State =
   | { readonly kind: 'open'; readonly jobId: string }
   | { readonly kind: 'error' };
 
-export const DEMO_KICKER = 'Try it now · no account needed';
+// 29B walk row 6 (Jon 12-24: "Lucky Ticket twice"): this card used to say "Try it now" with a big
+// "Lucky Ticket" title, the same offer and the same big title as the switch card above it, so the
+// two read as a duplicate. This one is the WHOLE song in the real player, so its big heading says
+// that, and the chosen song is shown by its pressed button below (the facts line under it gives the
+// artist, BPM and key, not the title), not by a second big "Lucky Ticket". The switch card's "Open the full song" link lands here.
+export const DEMO_KICKER = 'No account needed';
 /** The same line for someone who has an account (landing.css .signed-in-only, decided before first paint). */
 export const DEMO_KICKER_SIGNED_IN = 'Demo songs';
+export const DEMO_HEADING = 'Play a full song';
 export { DEMO_ERROR, pickDemoJob };
 
 export function factsLine(song: DemoSong): string {
@@ -144,7 +150,7 @@ export function HomeDemo({ chordsShown = true }: { chordsShown?: boolean } = {})
         <span className="signed-in-only">{DEMO_KICKER_SIGNED_IN}</span>
       </p>
       <h2 id="demo-h" className="demo-title" data-testid="home-demo-title">
-        {chosen.title}
+        {DEMO_HEADING}
       </h2>
       <p className="demo-facts mono" data-testid="home-demo-facts">
         {factsLine(chosen)}

@@ -181,6 +181,7 @@ function linkJobDeps(): LinkJobDeps {
     consumeTrialInTx,
     captureException: (err: unknown) => Sentry.captureException(err),
     noteAllowanceDebitRecorded,
+    invalidateEntitlement,
   };
 }
 

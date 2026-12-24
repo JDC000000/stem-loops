@@ -143,6 +143,35 @@ class ShapeTests(unittest.TestCase):
         self.assertEqual(key(steps["sweep"], "if"), "always()")
         self.assertEqual(key(steps["sweep"], "run"), "node scripts/queue_test_staging.mjs sweep")
 
+    def test_the_main_step_ends_with_its_command_s_exit_code(self):
+        for name, _, _, steps in self.each():
+            main_id = re.search(r"(?m)^          MAIN: (\w+)$", steps[-1])[1]
+            main = [s for s in steps if key(s, "id") == main_id][0]
+            if name == "webkit-journeys.yml":
+                self.assertIn("packages/web-browser-gate/stack/journeys.sh || code=$?\n", script(main))
+                self.assertTrue(script(main).rstrip().endswith('exit "$code"'))
+            elif name == "live-site-check.yml":
+                self.assertIn("if node scripts/smoke_prod_web.mjs; then exit 0; fi", script(main))
+                self.assertTrue(script(main).rstrip().endswith("exit 1"))
+            else:
+                self.assertEqual(key(main, "run"), "node scripts/queue_test_staging.mjs run")
+
+    def test_the_checkout_keeps_no_token_actions_are_pinned_and_forks_do_not_run_them(self):
+        for name, _, head, steps in self.each():
+            self.assertIn("\n    if: github.repository == 'JDC000000/stem-loops'\n", head)
+            uses = [key(s, "uses") for s in steps if key(s, "uses")]
+            for u in uses:
+                self.assertRegex(u, r"^[\w./-]+@[0-9a-f]{40}$")
+            self.assertEqual([u.split("@")[0] for u in uses].count("actions/checkout"), 1)
+            self.assertIn("persist-credentials: false", next(s for s in steps if (key(s, "uses") or "").startswith("actions/checkout@")))
+
+    def test_only_the_queue_test_and_its_sweep_see_staging_s_credentials(self):
+        steps = job(read("queue-test-staging.yml"))[1]
+        self.assertEqual([key(s, "id") for s in steps if "secrets.STAGING_" in s], ["queue", "sweep"])
+        for name, _, head, steps in self.each():
+            self.assertNotIn("secrets.", head)
+            self.assertEqual([key(s, "id") for s in steps if "secrets.CI_SENTRY_DSN" in s], ["report"])
+
 
 class ReportTests(unittest.TestCase):
     """The report script, run as Actions runs it (`bash -e`), with a curl that only writes down what it got."""

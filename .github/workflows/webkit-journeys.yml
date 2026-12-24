@@ -6,6 +6,8 @@
 # summary and in Sentry, and the run itself still ends "success". (With continue-on-error on the JOB the
 # check-run stays red, and a red check on v3/main holds every merge.) Pinned by scripts/test_scheduled_checks.py.
 # While a run is in progress on v3/main's newest commit, session-merge.sh waits for it.
+# Not covered: a run stopped by hand, or one that fails before its first step (GitHub cannot fetch an action),
+# leaves a red check. Start the workflow again and let it finish.
 
 name: WebKit journeys
 

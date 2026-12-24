@@ -21,12 +21,15 @@
 // PACE: one start every 15 s (4 a minute), under the site's 5 a minute for one address.
 //
 // CLEAN UP: always, also after a failure: song rows, Stripe test customers (which ends their
-// subscriptions), then the accounts, each checked to be gone. `sweep` finds accounts by their
-// address pattern AND their queue_test mark, so it cannot match a person's account.
+// subscriptions), then the accounts, each checked to be gone. A run deletes its own accounts only;
+// `sweep` takes every account with the address pattern AND the queue_test mark, whichever run made
+// it, so do not sweep while a test runs. A person's account has neither. One gap: a start that
+// timed out here and is written there during the clean-up can leave a waiting row with no account.
 //
 // Env: SUPABASE_SERVICE_ROLE_KEY, STRIPE_SECRET_KEY (sk_test_/rk_test_), optional SUPABASE_ANON_KEY,
 // VERCEL_AUTOMATION_BYPASS_SECRET, and QUEUE_CAP / QUEUE_FREE_SHARE (default 20 / 14: the site's
-// ADMISSION_MAX_IN_FLIGHT, and 70% of it, lib/admission.ts).
+// ADMISSION_MAX_IN_FLIGHT, and the Free plan's share of it). The share comes with its own pull request:
+// a site without it (lib/admission.ts has one limit for everyone) fails step 2, and should.
 // Exit: 0 passed and clean, 1 a check or the clean-up failed, 2 refused to run.
 import { realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -54,6 +57,9 @@ export function refusal(env) {
   return null;
 }
 export const limits = (env) => ({ cap: Number(env.QUEUE_CAP || 20), free: Number(env.QUEUE_FREE_SHARE || 14) });
+
+/** Every line printed goes through this: an error's text can carry a credential. */
+const cleaner = (env) => (t) => [env.SUPABASE_SERVICE_ROLE_KEY, env.STRIPE_SECRET_KEY, env.VERCEL_AUTOMATION_BYPASS_SECRET, env.SUPABASE_ANON_KEY].reduce((s, k) => redactSecret(s, k), String(t));
 
 /** Clients for the three services. Each credential goes to its own host only, and no redirect is followed. */
 function clients(env, fetchImpl) {
@@ -91,10 +97,15 @@ const must = (r, what, ok = (s) => s >= 200 && s < 300) => {
 /** Every account this test ever made that still exists, by address pattern and mark. */
 async function findAccounts({ sb }) {
   const found = [];
+  const seen = new Set();
   for (let page = 1; page <= 100; page += 1) {
-    const { users = [] } = must(await sb(`/auth/v1/admin/users?page=${page}&per_page=200`), 'list accounts') ?? {};
-    found.push(...users.filter((u) => EMAIL_RE.test(u.email || '') && u.user_metadata?.queue_test === true).map((u) => ({ id: u.id, email: u.email })));
-    if (users.length < 200) return found;
+    const users = must(await sb(`/auth/v1/admin/users?page=${page}&per_page=200`), 'list accounts')?.users;
+    if (!Array.isArray(users)) throw new Error('list accounts: no list');
+    // Until a page brings nobody new: a short page may only mean that the service gives fewer than 200 at a time.
+    const fresh = users.filter((u) => !seen.has(u.id));
+    if (!fresh.length) return found;
+    for (const u of fresh) seen.add(u.id);
+    found.push(...fresh.filter((u) => EMAIL_RE.test(u.email || '') && u.user_metadata?.queue_test === true).map((u) => ({ id: u.id, email: u.email })));
   }
   throw new Error('list accounts: more than 100 pages');
 }
@@ -160,7 +171,8 @@ export async function runQueueTest({ env, fetchImpl = fetch, sleep = (ms) => new
   if (why) { log(`Refusing to run: ${why}`); return 2; }
   const c = clients(env, fetchImpl);
   const { cap, free } = limits(env);
-  const clean = (t) => [env.SUPABASE_SERVICE_ROLE_KEY, env.STRIPE_SECRET_KEY, env.VERCEL_AUTOMATION_BYPASS_SECRET, env.SUPABASE_ANON_KEY].reduce((s, k) => redactSecret(s, k), String(t));
+  const clean = cleaner(env);
+  const stamp = String(Date.now());
   const accounts = [];
   let failed = 0;
   const check = (name, ok, detail = '') => {
@@ -179,7 +191,6 @@ export async function runQueueTest({ env, fetchImpl = fetch, sleep = (ms) => new
     // Proof, before anything is made, that song rows can be deleted again (this id matches none).
     must(await c.sb('/rest/v1/jobs?id=eq.00000000-0000-0000-0000-000000000000', { method: 'DELETE' }), 'the key may not delete songs');
     if (before >= free) throw new Error(`${before} songs are waiting on the test site already; it has to have fewer than ${free}`);
-    const stamp = String(Date.now());
     for (const [kind, n] of [['free', FREE_ACCOUNTS], ['paid', PAID_ACCOUNTS]]) {
       for (let i = 0; i < n; i += 1) {
         const email = `queue-test-${stamp}-${kind}-${i}@stemloops.test`;
@@ -222,9 +233,9 @@ export async function runQueueTest({ env, fetchImpl = fetch, sleep = (ms) => new
   } catch (e) {
     check('the test ran to its end', false, e.message);
   } finally {
-    // From the site as well as from memory: an account whose making was cut short is found too.
+    // From the site as well as from memory: an account whose making was cut short is found too. This run's only.
     const made = await findAccounts(c).catch((e) => { check('list the accounts to delete', false, e.message); return []; });
-    const all = [...accounts, ...made.filter((m) => !accounts.some((a) => a.id === m.id))];
+    const all = [...accounts, ...made.filter((m) => m.email.startsWith(`queue-test-${stamp}-`) && !accounts.some((a) => a.id === m.id))];
     const left = await cleanUp(c, all);
     check(`everything the test made is deleted (${all.length} accounts)`, left.length === 0, left.join('; '));
   }
@@ -235,14 +246,15 @@ export async function sweep({ env, fetchImpl = fetch, log = console.log }) {
   const why = refusal(env);
   if (why) { log(`Refusing to run: ${why}`); return 2; }
   const c = clients(env, fetchImpl);
+  const clean = cleaner(env);
   try {
     const found = await findAccounts(c);
     const left = await cleanUp(c, found);
     log(`sweep: ${found.length} account(s) found, ${left.length} could not be deleted`);
-    for (const l of left) log(`  ${l}`);
+    for (const l of left) log(clean(`  ${l}`));
     return left.length ? 1 : 0;
   } catch (e) {
-    log(`sweep failed: ${e.message}`);
+    log(clean(`sweep failed: ${e.message}`));
     return 1;
   }
 }

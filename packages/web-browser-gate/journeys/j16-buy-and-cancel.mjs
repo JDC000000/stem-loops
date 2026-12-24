@@ -78,6 +78,7 @@ export default async function run() {
     await page.getByRole('button', { name: 'Cancel plan' }).click();
     await page.waitForURL(/\/account$/, { timeout: 20_000 });
     j.check('cancelling keeps Pro for the month that was paid for', (await accountSays(page, 'Pro')).ok, planInDb(buyer));
+    j.check('and the cancellation is recorded', sql(`SELECT cancel_at_period_end FROM public.subscriptions WHERE user_id='${buyer.user_id}' AND status='active'`) === 't');
     stack('pay', JSON.stringify({ end_period: buyer.user_id }));
     const free = await accountSays(page, 'Free');
     await j.shot(page, 'account-free-again');

@@ -57,6 +57,7 @@ export default async function run() {
     await cards.first().waitFor({ timeout: 60_000 });
     await j.shot(page, 'loops');
     const total = Math.min(3, await cards.count());
+    j.check('there are three loops to hear', total === 3, total);
     for (let i = 0; i < total; i += 1) {
       const b = cards.nth(i).locator('.play-btn');
       const before = await audio(page);
@@ -68,7 +69,8 @@ export default async function run() {
       j.check(`loop ${i + 1} of ${total} sounds after one tap`, pressed && z.started > before.started && z.sounding > 0 && z.state === 'running' && z.time > a.time, { pressed, ...z });
       if (pressed) await b.tap();
       await page.waitForFunction((el) => el.getAttribute('aria-pressed') === 'false', await b.elementHandle(), { timeout: 5_000 }).catch(() => {});
-      j.check(`loop ${i + 1} stops on a second tap`, (await b.getAttribute('aria-pressed')) === 'false');
+      await page.waitForFunction(() => window.__jw.active === 0, null, { timeout: 5_000 }).catch(() => {});
+      j.check(`loop ${i + 1} stops on a second tap`, (await b.getAttribute('aria-pressed')) === 'false' && (await audio(page)).sounding === 0);
     }
     j.check('no loop reports a loading fault', (await page.locator('.loop-card p[role="status"]').count()) === 0);
   } catch (e) {

@@ -148,3 +148,122 @@ test('the address pattern and the busy answer are exact', () => {
   assert.ok(!busy({ status: 429, json: { error_code: 'AT_CAPACITY', message: 'We are busy right now, sorry.' }, retryAfter: '120' }));
   assert.ok(!busy({ status: 503, json: { error_code: 'AT_CAPACITY', message: 'We are busy right now, sorry.' }, retryAfter: null }));
 });
+
+const LEFT = { id: 'left', email: 'queue-test-1790000000000-paid-0@stemloops.test', user_metadata: { queue_test: true } };
+const path = (url) => new URL(url).pathname;
+
+test('sweep deletes the test customer named in the billing table, and is red when Stripe refuses', async () => {
+  const s = site(); s.st.users.push({ ...LEFT }); s.st.customers.set('left', 'cus_left');
+  assert.equal(await sweep({ env: ENV, fetchImpl: s.fetchImpl, log() {} }), 0);
+  assert.ok(s.st.calls.some((c) => c.host === 'https://api.stripe.com' && c.method === 'DELETE' && c.path === '/v1/customers/cus_left'));
+  assert.equal(s.st.customers.size, 0);
+  const t = site(); t.st.users.push({ ...LEFT }); t.st.customers.set('left', 'cus_left');
+  const lines = [];
+  const refuse = (url, init) => (String(url).startsWith('https://api.stripe.com') ? new Response('{}', { status: 500 }) : t.fetchImpl(url, init));
+  assert.equal(await sweep({ env: ENV, fetchImpl: refuse, log: (l) => lines.push(l) }), 1);
+  assert.match(lines.join('\n'), /delete test customer: HTTP 500/);
+  assert.deepEqual(t.st.users.map((u) => u.id), ['person', 'left']);
+});
+
+test('a list of accounts that cannot be read is red, in the run and in the sweep; the run still deletes what it remembers', async () => {
+  const s = site();
+  const noList = (url, init = {}) => (path(url) === '/auth/v1/admin/users' && (init.method ?? 'GET') === 'GET' ? new Response('{}', { status: 500 }) : s.fetchImpl(url, init));
+  assert.equal(await sweep({ env: ENV, fetchImpl: noList, log() {} }), 1);
+  const lines = [];
+  assert.equal(await runQueueTest({ env: ENV, fetchImpl: noList, sleep: s.sleep, log: (l) => lines.push(l) }), 1);
+  assert.match(lines.join('\n'), /FAIL {2}list the accounts to delete \(list accounts: HTTP 500\)/);
+  cleaned(s.st);
+});
+
+for (const cap of [200, 50]) test(`sweep reads every page of the account list, also when a page holds only ${cap}`, async () => {
+  const s = site();
+  for (let i = 0; i < 200; i += 1) s.st.users.push({ id: `p${i}`, email: `p${i}@example.com` });
+  s.st.users.push({ ...LEFT });
+  const paged = (url, init = {}) => {
+    const u = new URL(url);
+    if (u.pathname !== '/auth/v1/admin/users' || (init.method ?? 'GET') !== 'GET') return s.fetchImpl(url, init);
+    const page = Number(u.searchParams.get('page')); const per = Math.min(cap, Number(u.searchParams.get('per_page')));
+    return new Response(JSON.stringify({ users: s.st.users.slice((page - 1) * per, page * per) }), { status: 200 });
+  };
+  assert.equal(await sweep({ env: ENV, fetchImpl: paged, log() {} }), 0);
+  assert.equal(s.st.users.length, 201);
+  assert.ok(!s.st.users.some((u) => u.id === 'left'));
+});
+
+test('an account whose making was cut short is still deleted by the run', async () => {
+  const s = site(); let made = 0;
+  const cut = async (url, init = {}) => {
+    const r = await s.fetchImpl(url, init);
+    return path(url) === '/auth/v1/admin/users' && init.method === 'POST' && ++made === 3 ? new Response('{}', { status: 500 }) : r;
+  };
+  const lines = [];
+  assert.equal(await runQueueTest({ env: ENV, fetchImpl: cut, sleep: s.sleep, log: (l) => lines.push(l) }), 1);
+  assert.match(lines.join('\n'), /PASS {2}everything the test made is deleted \(3 accounts\)/);
+  cleaned(s.st);
+});
+
+test('songs or an account still there after a delete that answered yes: red, and nothing further is deleted', async () => {
+  const s = site(); s.st.users.push({ ...LEFT }); s.st.jobs.push({ id: 'x', user_id: 'left' });
+  const deafSongs = (url, init = {}) => (path(url) === '/rest/v1/jobs' && init.method === 'DELETE' ? new Response(null, { status: 204 }) : s.fetchImpl(url, init));
+  let lines = [];
+  assert.equal(await sweep({ env: ENV, fetchImpl: deafSongs, log: (l) => lines.push(l) }), 1);
+  assert.match(lines.join('\n'), /songs remain/);
+  assert.ok(s.st.users.some((u) => u.id === 'left'));
+  const t = site(); t.st.users.push({ ...LEFT });
+  const deafAccount = (url, init = {}) => (path(url) === '/auth/v1/admin/users/left' && init.method === 'DELETE' ? new Response('{}', { status: 200 }) : t.fetchImpl(url, init));
+  lines = [];
+  assert.equal(await sweep({ env: ENV, fetchImpl: deafAccount, log: (l) => lines.push(l) }), 1);
+  assert.match(lines.join('\n'), /account still there: HTTP 200/);
+});
+
+test('a customer id of another shape is never sent to Stripe', async () => {
+  const s = site(); s.st.users.push({ ...LEFT }); s.st.customers.set('left', '../subscriptions/sub_1');
+  await sweep({ env: ENV, fetchImpl: s.fetchImpl, log() {} });
+  assert.ok(!s.st.calls.some((c) => c.host === 'https://api.stripe.com'));
+});
+
+test('a secret that a service echoes back is not printed by the run', async () => {
+  const s = site(); const lines = [];
+  const echo = (url, init = {}) => (path(url) === '/api/jobs' ? new Response(JSON.stringify({ error_code: Object.values(ENV).join(' ') }), { status: 500 }) : s.fetchImpl(url, init));
+  assert.equal(await runQueueTest({ env: ENV, fetchImpl: echo, sleep: s.sleep, log: (l) => lines.push(l) }), 1);
+  const out = lines.join('\n');
+  assert.match(out, /HTTP 500 \[REDACTED\] \[REDACTED\] \[REDACTED\]/);
+  for (const k of Object.values(ENV)) assert.ok(!out.includes(k));
+});
+
+test('a key that may not delete songs stops the run before anything is made', async () => {
+  const s = site(); const lines = [];
+  const noProbe = (url, init = {}) => (new URL(url).search.includes('id=eq.00000000') ? new Response('{}', { status: 403 }) : s.fetchImpl(url, init));
+  assert.equal(await runQueueTest({ env: ENV, fetchImpl: noProbe, sleep: s.sleep, log: (l) => lines.push(l) }), 1);
+  assert.match(lines.join('\n'), /the key may not delete songs: HTTP 403/);
+  assert.ok(!s.st.calls.some((c) => c.method === 'POST'));
+});
+
+test('a queue size over 40 is refused', () => {
+  assert.match(refusal({ ...ENV, QUEUE_CAP: '41' }), /not usable numbers/);
+  assert.equal(refusal({ ...ENV, QUEUE_CAP: '40' }), null);
+});
+
+test('a run leaves another run\'s accounts alone; a sweep takes them', async () => {
+  const s = site(); s.st.users.push({ ...LEFT });
+  assert.equal(await runQueueTest({ env: ENV, fetchImpl: s.fetchImpl, sleep: s.sleep, log() {} }), 0);
+  assert.deepEqual(s.st.users.map((u) => u.id), ['person', 'left']);
+  assert.equal(await sweep({ env: ENV, fetchImpl: s.fetchImpl, log() {} }), 0);
+  assert.deepEqual(s.st.users.map((u) => u.id), ['person']);
+});
+
+test('an answer without a list of accounts is red, not "nothing to delete"', async () => {
+  const s = site(); const lines = [];
+  const odd = (url, init = {}) => (path(url) === '/auth/v1/admin/users' && (init.method ?? 'GET') === 'GET' ? new Response('{}', { status: 200 }) : s.fetchImpl(url, init));
+  assert.equal(await sweep({ env: ENV, fetchImpl: odd, log: (l) => lines.push(l) }), 1);
+  assert.match(lines.join('\n'), /list accounts: no list/);
+});
+
+test('sweep prints no secret, also when a request cannot be made with it', async () => {
+  const env = { ...ENV, SUPABASE_SERVICE_ROLE_KEY: 'service-key-01234\n56789abc' };
+  const lines = [];
+  const strict = async (url, init) => { new Request(url, { ...init, signal: undefined }); return new Response('{"users":[]}', { status: 200 }); };
+  assert.equal(await sweep({ env, fetchImpl: strict, log: (l) => lines.push(l) }), 1);
+  assert.match(lines.join('\n'), /sweep failed: .*\[REDACTED\]/s);
+  assert.ok(!lines.join('\n').includes('56789abc'));
+});

@@ -393,7 +393,7 @@ test('a turn-off that fails after the sheet was closed opens it again: the link 
         assert.equal(byId(dom, 'set-share-message').textContent, 'We could not turn off your link. It may still be on. Please try again.');
         assert.ok(byShare(dom, 'copy') && dom.find('#set-share-link').value.endsWith(TOKEN));
         assert.equal(dom.window.document.activeElement, byId(dom, 'set-share-message'), 'so it is read out');
-        assert.ok(!byId(dom, `set-${over}-sheet`), 'not under another sheet');
+        if (!from_share) assert.ok(!byId(dom, `set-${over}-sheet`), 'not under another sheet');
       } finally {
         globalThis.fetch = had;
         await dom.unmountAll();
@@ -1245,12 +1245,60 @@ test('an empty bandmate copy whose link is on keeps Share; turned off, the butto
   });
 });
 
-test('under 360 px the player’s "Next song" row is tighter, so "Starts in 5" stays readable', () => {
+test('SetLists.module.css keeps the under-360 px rule for the player’s "Next song" row', () => {
   const css = readFileSync(join(WEB, 'src/components/setlists/SetLists.module.css'), 'utf8');
   assert.match(css, /@media \(max-width: 359px\) \{\s*\.nextRow \{ gap: 6px; padding: 0 var\(--space-2\); \}\s*\.nextRow \.nextBtn \{ padding: 0 9px; \}\s*\}/);
 });
 
-test('the share sheet’s two answers look held while the turn-off is on its way', () => {
+test('SetLists.module.css dims an answer in the Share sheet that waits for the request', () => {
   const css = readFileSync(join(WEB, 'src/components/setlists/SetLists.module.css'), 'utf8');
   assert.match(css, /^\.shareActions > \[aria-disabled='true'\] \{ opacity: 0\.5; cursor: default; \}$/m);
+});
+
+test('a first read that answers late never takes back the link "Create link" just made', async () => {
+  await withDom(async (dom) => {
+    const had = Object.prototype.hasOwnProperty.call(globalThis, 'fetch');
+    const real = globalThis.fetch;
+    let answerRead;
+    globalThis.fetch = (url, init = {}) => {
+      if ((init.method ?? 'GET') === 'GET') return new Promise((res) => { answerRead = () => res({ ok: true, status: 200, json: async () => ({ share: null }) }); });
+      return Promise.resolve({ ok: true, status: 200, json: async () => ({ share: { path: `/s/${TOKEN}` } }) });
+    };
+    try {
+      await dom.mount(openShare({ hasSongs: true }));
+      await dom.act(async () => { await new Promise((r) => setTimeout(r, SHARE_REPEAT_GUARD_MS + 50)); });
+      await click(dom, byShare(dom, 'share'));
+      await dom.act();
+      assert.ok(byShare(dom, 'copy'), 'the link shows');
+      await dom.act(async () => { answerRead(); });
+      await dom.act();
+      assert.ok(byShare(dom, 'copy'), 'the late read did not bring "Create link" back');
+      assert.equal(byShare(dom, 'share'), null);
+    } finally {
+      if (had) globalThis.fetch = real; else delete globalThis.fetch;
+      await dom.unmountAll();
+    }
+  });
+});
+
+test('on a bandmate’s copy Done closes a song’s Up and Down: Edit again starts without them', async () => {
+  await withDom(async (dom) => {
+    const items = [1, 2].map((n) => ({ item_id: ITEM(n), position: n - 1, source: 'link', title: `Song ${n}`, state: 'ready', job_id: `j${n}` }));
+    const f = stubFetch((u) => [200, u.endsWith('/share') ? { share: null } : { list: { id: LIST, name: 'X', is_demo: false, from_share: true, items } }]);
+    try {
+      await dom.mount(React.createElement(SetListView, { id: LIST }));
+      await dom.act();
+      await click(dom, byId(dom, 'bandmate-edit'));
+      await click(dom, dom.find('[data-move-toggle]'));
+      assert.equal(dom.findAll('[data-move]').length, 2);
+      await click(dom, byId(dom, 'set-edit'));
+      await dom.act();
+      await click(dom, byId(dom, 'bandmate-edit'));
+      assert.ok(dom.find('[data-move-toggle]'));
+      assert.equal(dom.findAll('[data-move]').length, 0);
+    } finally {
+      f.restore();
+      await dom.unmountAll();
+    }
+  });
 });

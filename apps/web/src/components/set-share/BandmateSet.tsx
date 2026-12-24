@@ -3,7 +3,7 @@
 // S5: a shared set in the bandmate's own account. Same order as the owner's. Every song says what
 // it has now: a play mark (plays; only in a set that also has chords-only songs) or "Getting ready"
 // (its audio is being made). One line under the name says what a tap on the others does. A progress line names the first song getting ready. One lime action
-// at the bottom: play or open the first song.
+// in the top row, once a song can play: Play the set.
 //
 // A song that has no audio yet opens its own view first: the chart if there is one, and "Get the
 // audio", which makes the audio (POST itemAudioApi, 30B's route); a song they don't already have

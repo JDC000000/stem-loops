@@ -1226,7 +1226,7 @@ test('#7 review R3 P2: Delete set in the confirm sheet waits for its own DELETE,
       assert.equal(confirm.disabled, true, 'disabled while the list DELETE is in flight');
       await dom.act(() => g.open());
       await dom.act();
-      assert.equal(dom.find('[data-testid="set-notice"]').textContent, 'We could not delete that set list. Please try again.');
+      assert.equal(dom.find('[data-testid="set-notice"]').textContent, 'We could not delete that set. Please try again.');
       await dom.act(() => dom.find('[data-testid="set-delete"]').click());
       assert.equal(dom.find('[data-testid="set-delete-confirm"]').disabled, false, 'usable again after a refusal');
     } finally {

@@ -421,6 +421,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
       const sent = pendingRef.current ? commitRemoval() : sendingRef.current;
       if (sent && !(await sent)) return;
       setEditing(false);
+      setMoveOpen(null);
       setBackFromEdit(true);
       setEditCopy(false);
       return;
@@ -719,7 +720,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
       return;
     }
     setConfirm(false);
-    if (res) setNotice('We could not delete that set list. Please try again.');
+    if (res) setNotice('We could not delete that set. Please try again.');
   };
 
   const doRename = async (e: React.FormEvent) => {
@@ -737,7 +738,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
       return;
     }
     const b = (await res?.json().catch(() => ({}))) as { message?: string } | undefined;
-    setFormError(b?.message ?? 'We could not rename that set list. Please try again.');
+    setFormError(b?.message ?? 'We could not rename that set. Please try again.');
   };
 
   if (state.kind !== 'ok' || !list) {

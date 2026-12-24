@@ -17,7 +17,7 @@ export const JOIN_CTA_SIGNED_IN = 'Add to my set lists';
 /** Over the songs of a shared set: what a tap does, and (signed out) that it asks for nothing. */
 export const TAP_FOR_CHORDS = 'Tap a song to see its chords.';
 export const NO_ACCOUNT_NEEDED = 'No account needed.';
-/** Above the button, before any tap: what they get and, signed out, that the account is free. "Any": a Ready song can lack a chord file. */
+/** Above the button, before any tap: what they get and, signed out, that the account is free. */
 export const JOIN_LEAD = 'Keep the set in a free account and play along.';
 export const JOIN_LEAD_SIGNED_IN = 'Keep the set in your account and play along.';
 /** The same when not one song in the set shows chords: no chords are promised. */

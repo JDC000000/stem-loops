@@ -82,6 +82,8 @@ import styles from './Player.module.css';
 import { SetListMenuItem, SetListPicker } from '@/components/setlists/AddToSetList';
 import { PLAYBACK_RATES } from '@/lib/play/engine';
 import { speedLabel } from '@/lib/play/stretch';
+import { LOOP_TRAINER_NAME, LOOP_TRAINER_NEEDS_LOOP, LOOP_TRAINER_NOTE } from '@/lib/play/loop-trainer';
+import { useLoopTrainer } from './useLoopTrainer';
 import { SetListNext } from '@/components/setlists/SetListNext';
 import { FEEDBACK_URL } from '@/components/landing/legal';
 import setStyles from '@/components/setlists/SetLists.module.css';
@@ -246,13 +248,14 @@ export function PlayerScreen(props: ScreenProps) {
     onPrime,
     onUnprime,
     getEngineLatencySec,
-    onSeek,
+    onSeek: seekEngine,
     onGain: setGain,
     onMute: setMute,
     onSolo: setSolo,
     onLoop,
     onRetry,
     onSpeed,
+    onTrainerSpeed,
     title,
     bpm,
     musicalKey,
@@ -267,6 +270,18 @@ export function PlayerScreen(props: ScreenProps) {
     chordPosition,
     banner,
   } = props;
+
+  // ── loop trainer (29C): 75% -> 90% -> 100% on the looped part ─────────────
+  // A user seek resets this step's passes (the jump back is not a loop wrap).
+  const trainer = useLoopTrainer(snapshot, onSpeed, onTrainerSpeed);
+  const trainerSeek = trainer.seek;
+  const onSeek = useCallback(
+    (positionSec: number) => {
+      trainerSeek();
+      seekEngine(positionSec);
+    },
+    [trainerSeek, seekEngine],
+  );
 
   // ── sections and the run (P2.1) ────────────────────────────────────────────
   const sections = useMemo(() => sanitizeRegions(rawSections, snapshot.durationSec || undefined), [rawSections, snapshot.durationSec]);
@@ -596,6 +611,8 @@ export function PlayerScreen(props: ScreenProps) {
       },
       // Not `cancel(true)`: no click follows this press, so the next Play must not be swallowed.
       beforePause: () => countRef.current?.cancel(),
+      // A lock-screen or headphone seek resets the loop trainer's pass count, like an on-screen one.
+      beforeSeek: trainerSeek,
     };
   }
 
@@ -1172,7 +1189,7 @@ export function PlayerScreen(props: ScreenProps) {
       tickTones={tones.slice(1)}
       onRestart={onRestart}
       loopBand={band}
-      speedLabel={speedLabel(snapshot.playbackRate)}
+      speedLabel={trainer.label ?? speedLabel(snapshot.playbackRate)}
       loopText={readout}
       loopState={sections.length === 0 ? 'disabled' : shown.on ? 'on' : 'off'}
       onToggleLoop={onToggleLoop}
@@ -1205,6 +1222,13 @@ export function PlayerScreen(props: ScreenProps) {
       style={textScale > 1 ? ({ '--text-scale': textScale } as CSSProperties) : undefined}
     >
       <span className={styles.textProbe} ref={textProbe} aria-hidden="true" />
+      {/* 29C: the loop trainer's step-ups ("Up to 90%"). Rendered only once the trainer is
+          started, so the screen still has no live region by default (P1.2). */}
+      {trainer.state.on || trainer.announcement ? (
+        <span className={styles.sr} aria-live="polite" data-testid="loop-trainer-live">
+          {trainer.announcement}
+        </span>
+      ) : null}
       <header className={styles.head}>
         <a
           className={styles.back}
@@ -1307,12 +1331,39 @@ export function PlayerScreen(props: ScreenProps) {
                         className={styles.segment}
                         aria-pressed={(snapshot.playbackRate ?? 1) === r}
                         aria-busy={snapshot.speedPending && (snapshot.playbackRate ?? 1) !== r ? true : undefined}
-                        onClick={() => onSpeed(r)}
+                        onClick={() => {
+                          // A manual pick turns the loop trainer off (the user wins).
+                          trainer.manualSpeed();
+                          onSpeed(r);
+                        }}
                         data-testid={`speed-${Math.round(r * 100)}`}
                       >
                         {`${Math.round(r * 100)}%`}
                       </button>
                     ))}
+                  </div>
+                  {/* 29C: the loop trainer. Needs a loop (hold a part); its reason is for screen readers. */}
+                  <div className={styles.countInItem} data-testid="loop-trainer-item">
+                    <button
+                      type="button"
+                      className={styles.menuItem}
+                      aria-pressed={trainer.state.on}
+                      disabled={!snapshot.loop}
+                      aria-describedby={snapshot.loop ? 'player-loop-trainer-note' : 'player-loop-trainer-why'}
+                      onClick={trainer.toggle}
+                      data-testid="loop-trainer-toggle"
+                    >
+                      <span className={styles.countInName}>{LOOP_TRAINER_NAME}</span>
+                      <span className={styles.countInState}>{trainer.state.on ? 'On' : 'Off'}</span>
+                    </button>
+                    <span id="player-loop-trainer-note" className={styles.trainerNote}>
+                      {LOOP_TRAINER_NOTE}
+                    </span>
+                    {snapshot.loop ? null : (
+                      <span id="player-loop-trainer-why" className={styles.sr}>
+                        {LOOP_TRAINER_NEEDS_LOOP}
+                      </span>
+                    )}
                   </div>
                 </div>
               ) : null}

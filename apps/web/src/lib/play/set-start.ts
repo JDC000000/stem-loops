@@ -35,12 +35,12 @@ function openSound(): void {
 }
 
 /** A second tap this soon is a double tap: it would put the player in the history twice. */
-export const DOUBLE_TAP_MS = 1000;
+export const DOUBLE_CLICK_MS = 1000;
 let tappedAt = -Infinity;
 
 export function playSetFrom(jobId: string, href: string): void {
   const now = performance.now();
-  if (willStart(jobId) && now - tappedAt < DOUBLE_TAP_MS) return;
+  if (willStart(jobId) && now - tappedAt < DOUBLE_CLICK_MS) return;
   tappedAt = now;
   openNext(jobId, href);
   openSound();

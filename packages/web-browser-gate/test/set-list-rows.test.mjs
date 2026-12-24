@@ -339,9 +339,9 @@ test('#7 @ 320x568: the header buttons stay on screen at 200 % page zoom; a long
       const t = document.querySelector('[data-testid="set-item-state"]');
       const range = document.createRange();
       range.selectNodeContents(t);
-      return { text: t.textContent, right: range.getBoundingClientRect().right, row: t.closest('li').getBoundingClientRect().right };
+      return { text: t.textContent, lines: new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size, right: range.getBoundingClientRect().right, row: t.closest('li').getBoundingClientRect().right };
     });
-    if (word.text !== 'Unavailable' || word.right > word.row) f.push(`at 200 % zoom the state runs out of its row: ${JSON.stringify(word)}`);
+    if (word.text !== 'Unavailable' || word.lines !== 1 || word.right > word.row) f.push(`at 200 % zoom the state is cut or runs out of its row: ${JSON.stringify(word)}`);
     const header = () => page.evaluate(() => {
       // The header's one action row (components/ui/PageKit): Play the set, Share, Edit; in Edit
       // mode Done and Rename.

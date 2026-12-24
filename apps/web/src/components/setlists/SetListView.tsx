@@ -1034,7 +1034,12 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
         <ShareSet
           open={sharing}
           onClose={() => setSharing(false)}
-          onReopen={() => setSharing(true)}
+          onReopen={() => {
+            // Over the page, not under another sheet.
+            setConfirm(false);
+            setRename(false);
+            setSharing(true);
+          }}
           returnFocus={() => shareButton.current ?? editButton.current}
           listId={list.id}
           name={list.name}

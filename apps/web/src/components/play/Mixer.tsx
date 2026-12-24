@@ -31,6 +31,7 @@
  * are different states to a user and must not look alike.
  */
 
+import { PILL_STEMS } from '@/lib/play/part-pills';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
@@ -159,8 +160,8 @@ export function stemEnvelope(
  * Why a stem is silent, as a user would describe it. Derived from the state we
  * were GIVEN — this does not recompute solo.
  *
- *  'muted'          the user pressed M on this stem
- *  'solo-elsewhere' quiet because another stem is soloed, not because of M
+ *  'muted'          the user pressed Mute on this stem
+ *  'solo-elsewhere' quiet because another stem is soloed, not because of Mute
  *  'silent'         `effectivelySilent` with no reason we can honestly name
  *                   (e.g. the engine reports a soloed stem as silent too)
  */
@@ -177,7 +178,7 @@ export function silenceText(reason: SilenceReason | null): string {
     case 'muted':
       return 'Muted';
     case 'solo-elsewhere':
-      return 'Silent — another stem is soloed';
+      return 'Silent: another part is on solo';
     case 'silent':
       return 'Silent';
     default:
@@ -191,15 +192,15 @@ export function silenceText(reason: SilenceReason | null): string {
  */
 export function unavailableText(availability: StemAvailability, present: boolean): string | null {
   if (availability === 'ready') return null;
-  if (availability === 'encode_failed') return 'Unavailable — this stem failed to encode.';
+  if (availability === 'encode_failed') return 'Unavailable: this part could not be prepared.';
   if (availability === 'unavailable') {
     return present
-      ? 'Unavailable — this stem was not produced for this song.'
-      : 'Unavailable — no audio was loaded for this stem.';
+      ? 'Unavailable: this song has no such part.'
+      : 'Unavailable: no audio was loaded for this part.';
   }
   // Defensive: an availability value this build does not know about is still
   // not playable, so it is disabled rather than silently treated as ready.
-  return 'Unavailable — this stem is not playable.';
+  return 'Unavailable: this part can’t be played.';
 }
 
 export interface MixerRow {
@@ -233,7 +234,7 @@ function absentStem(name: StemName): StemState {
 }
 
 /**
- * Story 2.1: always these six, always in this order, whatever order (or
+ * Story 2.1: always these six, always in the part buttons' order (PILL_STEMS), whatever order (or
  * absence, or duplication) the snapshot arrived in. A stem the snapshot does
  * not mention is rendered as an explicitly unavailable channel rather than
  * dropped — six channels is the product, and a silently missing one would be
@@ -246,7 +247,7 @@ export function mixerRows(stems: readonly StemState[] | null | undefined): Mixer
     if (!(PLAYABLE_STEMS as readonly string[]).includes(stem.name)) continue;
     if (!byName.has(stem.name)) byName.set(stem.name, stem); // first entry wins
   }
-  return PLAYABLE_STEMS.map((name) => {
+  return PILL_STEMS.map((name) => {
     const found = byName.get(name);
     const stem = found ?? absentStem(name);
     const present = found !== undefined;
@@ -587,7 +588,7 @@ const Channel = memo(function Channel({
     .join(' ');
 
   if (layout === 'rows') {
-    // P1.3 + design audit #6: name · M · S · horizontal slider. One 52px row
+    // P1.3 + design audit #6: name · Mute · Solo · horizontal slider. One 52px row
     // per stem, so six rows fit a phone sheet with every target at 44px.
     return (
       <div className={styles.row} data-stem={stem} role="group" aria-label={name} data-layout="rows">
@@ -602,7 +603,7 @@ const Channel = memo(function Channel({
           aria-label={`Mute ${name}`}
           onClick={() => onMuteToggle(stem, !muted)}
         >
-          M
+          Mute
         </button>
         <button
           type="button"
@@ -613,7 +614,7 @@ const Channel = memo(function Channel({
           aria-label={`Solo ${name}`}
           onClick={() => onSoloToggle(stem, !soloed)}
         >
-          S
+          Solo
         </button>
         <input
           id={faderId}
@@ -704,7 +705,7 @@ const Channel = memo(function Channel({
           aria-label={`Mute ${name}`}
           onClick={() => onMuteToggle(stem, !muted)}
         >
-          M
+          Mute
         </button>
         <button
           type="button"
@@ -715,7 +716,7 @@ const Channel = memo(function Channel({
           aria-label={`Solo ${name}`}
           onClick={() => onSoloToggle(stem, !soloed)}
         >
-          S
+          Solo
         </button>
       </div>
 
@@ -853,12 +854,11 @@ export default function Mixer({ stems, onGain, onMute, onSolo, onTouch, jobId, l
     }
   }, [jobId, rows]);
 
-  const anySoloed = rows.some((row) => row.stem.soloed);
 
   return (
     <section
       className={layout === 'rows' ? styles.mixerRows : styles.mixer}
-      aria-label="Stem mixer"
+      aria-label="Mixer"
       data-layout={layout === 'rows' ? 'rows' : undefined}
     >
       {/* A six-channel control surface was an unlabelled region in the document
@@ -866,7 +866,7 @@ export default function Mixer({ stems, onGain, onMute, onSolo, onTouch, jobId, l
           landed on it, but nothing put it in the heading list a keyboard user
           navigates by. The `aria-label` stays as the region's name (it is the
           more specific of the two) and this is the outline entry. */}
-      <h2 className={layout === 'rows' ? styles.rowsSr : styles.heading}>Mixer</h2>
+      <h2 className={styles.rowsSr}>Mixer</h2>
       <div className={layout === 'rows' ? styles.rowsRail : styles.rail}>
         {rows.map((row) => {
           const held = draft[row.stem.name];
@@ -890,12 +890,8 @@ export default function Mixer({ stems, onGain, onMute, onSolo, onTouch, jobId, l
           );
         })}
       </div>
-      <p className={layout === 'rows' ? styles.rowsSr : styles.legend}>
-        <span className={styles.srOnly}>
-          Each fader sets one stem&rsquo;s level from 0 to 100 percent. M mutes a stem; S solos it,
-          and several stems can be soloed at once.
-        </span>
-        <span aria-hidden="true">M mute · S solo{anySoloed ? ' · solo active' : ''}</span>
+      <p className={styles.rowsSr}>
+        Each fader sets one part&rsquo;s level from 0 to 100 percent. Several parts can be on solo at once.
       </p>
     </section>
   );

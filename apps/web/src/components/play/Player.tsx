@@ -153,7 +153,7 @@ export const UNDECODABLE_MESSAGE =
  * and false of a fresh one, and the route cannot tell the two apart.
  */
 export const NO_STEMS_MESSAGE =
-  'Play along is not available for this song — no play-along audio was kept for it.';
+  'Play along is not available for this song: its audio was not kept.';
 
 /**
  * `state: 'encode_failed'` — the stems were separated and uploaded for download,
@@ -162,7 +162,7 @@ export const NO_STEMS_MESSAGE =
  * This is the copy when a re-paste WILL be charged (or that is not known): no promise.
  */
 export const ENCODE_FAILED_MESSAGE =
-  'We separated this song but could not prepare its audio for play along. ' +
+  'We could not get this song\u2019s audio ready to play. ' +
   'To retry, add the song again on the home page. It counts as a new song.';
 
 /**
@@ -171,8 +171,8 @@ export const ENCODE_FAILED_MESSAGE =
  * the re-paste of the same selection). Shown ONLY then.
  */
 export const ENCODE_FAILED_FREE_RETRY_MESSAGE =
-  'We separated this song but could not prepare its audio for play along. ' +
-  'To retry, add the song again on the home page with the same stems and loop length. ' +
+  'We could not get this song\u2019s audio ready to play. ' +
+  'To retry, add the song again on the home page. ' +
   'That retry is on us: it does not use up another song.';
 
 /** Stems were offered and the browser never got a response (CORS / CSP / offline). */
@@ -288,7 +288,7 @@ export function degradedMessage(missing: readonly StemName[] | null | undefined)
       ? pretty[0]
       : `${pretty.slice(0, -1).join(', ')} and ${pretty[pretty.length - 1]}`;
   const verb = pretty.length === 1 ? 'is' : 'are';
-  return `${list} ${verb} not available for this song. Every other stem still plays.`;
+  return `${list} ${verb} not available for this song. Every other part still plays.`;
 }
 
 /**
@@ -1044,7 +1044,7 @@ export function PlayerView(props: PlayerViewProps) {
     }
     const degraded = playable ? degradedMessage(snapshot.degraded?.missing) : null;
     if (degraded) return { tone: 'notice', text: degraded, testId: 'player-degraded' };
-    if (phase.kind === 'loading') return { tone: 'notice', text: 'Loading the stems…', testId: 'player-loading' };
+    if (phase.kind === 'loading') return { tone: 'notice', text: 'Loading the parts…', testId: 'player-loading' };
     return null;
   })();
 

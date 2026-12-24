@@ -29,12 +29,11 @@
 import { ToolForm } from '@/components/landing/ToolForm';
 import { HomeDemo } from '@/components/landing/HomeDemo';
 import { HomeSwitch } from '@/components/landing/HomeSwitch';
-import { DemoLink } from '@/components/landing/DemoLink';
 import { PickUpCard } from '@/components/landing/PickUpCard';
 import { SiteFooter, SiteHeader } from '@/components/landing/SiteChrome';
 import type { Metadata } from 'next';
 import { FaqItem, homeFaq } from '@/components/landing/faq';
-import { IN_THE_PLAYER_LEAD, inThePlayer, whatYouGet } from '@/components/landing/what-you-get';
+import { whatYouGet } from '@/components/landing/what-you-get';
 import { chordsLineShown } from '@/lib/chords-claim';
 import { JsonLd } from '@/components/seo/JsonLd';
 import { homeGraph } from '@/lib/seo/jsonld';
@@ -51,8 +50,8 @@ const OG_TITLE = 'Paste a song. Play along.';
 export function generateMetadata(): Metadata {
   // Every chord claim on this page depends on the switch (DB-17, lib/chords-claim.ts).
   const OG_DESC = chordsLineShown()
-    ? 'Six stems with faders, mute and solo, and a chord track that moves with the song. Loop a detected section until you have it.'
-    : 'Six stems with faders, mute and solo. Loop a detected section until you have it.';
+    ? 'Every part on its own fader, and chords that move with the song. Loop a section until you have it.'
+    : 'Every part on its own fader. Loop a section until you have it.';
   // The image and its alt text are switched together in lib/seo/site.ts (DB-17).
   const OG_IMAGE = ogImage();
   const OG_ALT = ogAlt();
@@ -115,14 +114,12 @@ export default function HomePage() {
                   after load moves nothing a visitor already sees. Only one of the two ever renders. */}
               <PickUpCard place="below" />
             </div>
-            {/* 28C PR-19: "Try the demo", a text link (never lime) under the form, to the demo card. */}
-            <DemoLink />
             <HomeDemo chordsShown={chords} />
           </div>
         </section>
 
         {/* 2. WHAT YOU GET: three one-line proof points (components/landing/what-you-get.ts),
-            the "In the player's ⋯ menu" line (QW-4), and the one line linking the plans. */}
+            and the one line linking the plans. */}
         <section className="section" id="scope" aria-labelledby="scope-h">
           <div className="container">
             <div className="reading">
@@ -135,11 +132,8 @@ export default function HomePage() {
                   </li>
                 ))}
               </ul>
-              <p className="wyg-more" data-testid="in-the-player">
-                <strong>{IN_THE_PLAYER_LEAD}</strong> {inThePlayer(chords)}
-              </p>
               <p className="body-lg more-link">
-                <a href="/pricing">See the monthly song limits →</a>
+                <a href="/pricing">See plans →</a>
               </p>
             </div>
           </div>

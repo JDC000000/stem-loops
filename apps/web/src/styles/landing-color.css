@@ -11,5 +11,4 @@
 
 /* ── job stages on the form (it only reaches "sending" before handing off to /jobs/[id]):
    monochrome status; the stage name and the pulse carry it, not a hue ── */
-.job-stages li.is-now::before { border-color: var(--text-primary); background: var(--text-primary); }
 .job-msg.is-done .ic, .job-h .ic { color: var(--text-primary); }

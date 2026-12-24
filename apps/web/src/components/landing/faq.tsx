@@ -23,8 +23,8 @@ export function faqEntries(chords: boolean = chordsLineShown()): Record<string, 
     a: (
       <p>
         {chords
-          ? 'A player, in your browser, with the song’s six stems on their own faders and a chord track running above them.'
-          : 'A player, in your browser, with the song’s six stems on their own faders.'}{' '}
+          ? 'A player, in your browser, with every part of the song on its own fader and the chords moving above them.'
+          : 'A player, in your browser, with every part of the song on its own fader.'}{' '}
         Mute the guitar and play the guitar part; solo the bass to work it out; loop the chorus until it sticks.
       </p>
     ),
@@ -36,7 +36,7 @@ export function faqEntries(chords: boolean = chordsLineShown()): Record<string, 
       <p>
         To play your own songs, yes: a free one. When you paste a link or choose a file signed out, you sign in first.
         A link starts as soon as you are in; a file you choose again. The demo songs open without signing in. To open your own songs you sign in, which is where{' '}
-        {chords ? 'the stems and the chord track are shown' : 'the stems are shown'}. If you are new, you <a href="/signup">create a free account</a>. A
+        {chords ? 'the parts and the chords are shown' : 'the parts are shown'}. If you are new, you <a href="/signup">create a free account</a>. A
         one-time link sent to your email only signs you back in to an account that already exists; it does not create
         one.
       </p>
@@ -48,7 +48,7 @@ export function faqEntries(chords: boolean = chordsLineShown()): Record<string, 
     a: (
       <p>
         Your phone or your computer: the player is built for both, and tested in Chrome. On a phone it loads lighter
-        audio so all six stems fit in memory. Other browsers are not tested yet.
+        audio so every part fits in memory. Other browsers are not tested yet.
       </p>
     ),
   },
@@ -56,15 +56,15 @@ export function faqEntries(chords: boolean = chordsLineShown()): Record<string, 
     id: 'faq-tempo',
     q: 'Can I slow a song down, or change its key?',
     a: (
-      // QW-4: both are in the player's ⋯ (More) menu today. Speed: components/play/PlayerScreen.tsx
+      // QW-4: both are in the player today. Speed: a button in the transport (components/play/SpeedSheet.tsx)
       // (1, 0.9, 0.75, pitch kept; absent where the browser cannot stretch audio). Capo / transpose:
       // components/play/TransposeMenuItem.tsx, chord names only, shown when the song has chords
       // (so it leaves this answer with the DB-17 switch off).
       <p>
-        Slow it down, yes: in the player’s ⋯ menu, Speed (Beta) plays the song at 90% or 75% without
+        Slow it down, yes: the Speed button (Beta), beside Play and Loop, plays the song at 90% or 75% without
         changing its pitch, in browsers that can do it.
         {chords
-          ? ' The same menu has Capo / transpose, which moves the chord names to a capo or another key; the audio itself stays in its own key.'
+          ? ' The player’s ⋯ menu has Capo / transpose, which moves the chord names to a capo or another key; the audio itself stays in its own key.'
           : ' Changing the key is not offered: the song plays in its own key.'}
       </p>
     ),
@@ -101,17 +101,17 @@ export function faqEntries(chords: boolean = chordsLineShown()): Record<string, 
             measurement of the current pipeline is in the repo. So no figure is promised here. The
             only later timings on record are three YouTube jobs on 2026-11-17 (2m19s, 2m42s, 2m26s;
             Project doc LEDGER-17, 17:37Z), which supports "a few minutes" and nothing tighter. */}
-        Usually a few minutes. It depends on how long the song is and how busy the queue is. The job page shows each
-        stage as it runs, with a timer.
+        Usually a few minutes. It depends on how long the song is and how busy the queue is. The page shows how far along it
+        is, and you can play a demo song there while you wait.
       </p>
     ),
   },
   split: {
     id: 'faq-split',
-    q: 'How clean is the split?',
+    q: 'How clean are the parts?',
     a: (
       <p>
-        Not perfect. Dense passages can leave a little bleed from other instruments in a stem. The demo songs on the
+        Not perfect. Dense passages can leave a little bleed from other instruments in a part. The demo songs on the
         home page are the tool’s real output: solo a part and judge for yourself.
       </p>
     ),
@@ -124,7 +124,7 @@ export function faqEntries(chords: boolean = chordsLineShown()): Record<string, 
         {/* DB-17: with the chords switch off this stays a full disclosure (it names no feature, and
             the privacy notice lists every processor) rather than dropping a service silently. */}
         {chords
-          ? 'Your link or file goes to our storage, and the audio goes to two outside services: one splits it into stems, one estimates the chords.'
+          ? 'Your link or file goes to our storage, and the audio goes to two outside services: one pulls the parts apart, one estimates the chords.'
           : 'Your link or file goes to our storage, and the audio goes to the outside services named in the privacy notice for processing.'}{' '}
         {/* Source of truth: 24 hours = RETENTION_HOURS, 30 days = PAID_RETENTION_GRACE_DAYS
             (lib/retention.ts; migration 007). Pinned by test/chords-switch-surfaces.test.mjs. */}

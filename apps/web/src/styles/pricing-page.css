@@ -110,7 +110,8 @@
   flex-direction: column;
   gap: 6px;
   margin: 0;
-  padding-left: 18px;
+  padding: 0;
+  list-style: none;
   color: var(--text-secondary);
   font-size: 14px;
 }

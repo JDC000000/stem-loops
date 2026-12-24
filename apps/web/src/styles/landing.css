@@ -51,7 +51,6 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
   .hero-demo { grid-column: 2; grid-row: 1 / span 2; align-self: start; }
   /* 28C PR-19: no "Try the demo" link here: the demo card already sits beside the form, so the link
      would only repeat it. display:none also takes it out of the tab order and the a11y tree. */
-  .demo-jump { display: none; }
 }
 
 /* live play-along demo (Slice 2a, design P4.1 item 2; mockup Home.dc.html). A static poster
@@ -93,13 +92,6 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
 .demo-note { font-size: var(--text-md); line-height: 1.5; color: var(--text-muted); }
 .demo-note a { color: var(--text-secondary); text-underline-offset: 3px; }
 .demo-error { font-size: var(--text-md); color: var(--status-failed); }
-/* The layer the demo opens: portalled to <body>, above the page. The player inside is its
-   own fixed 100svh screen; this only covers the page while the job is first fetched. */
-/* "Try the demo" (28C PR-19, components/landing/DemoLink.tsx): a plain text link under the form. Its
-   look and 44px height come from .more-link (white, underlined, never lime); the focus ring is the
-   global :focus-visible one. Pulled up by half the hero gap so it reads with the form it follows. */
-.demo-jump { margin-top: calc(-1 * var(--space-3)); }
-.demo-layer { position: fixed; inset: 0; z-index: var(--z-modal, 200); overflow-y: auto; background: var(--bg-page); padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px); box-sizing: border-box; }
 
 /* form */
 .tool { display: flex; flex-direction: column; gap: var(--space-4); }
@@ -159,14 +151,6 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
 
 /* job states (real backend stage names) */
 .job { display: flex; flex-direction: column; gap: var(--space-2); }
-.job-stages { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); color: var(--text-label); }
-.job-stages li { display: inline-flex; align-items: center; gap: var(--space-1); }
-.job-stages li::before { content: ''; width: 8px; height: 8px; border-radius: var(--radius-full); border: 1.5px solid currentColor; }
-.job-stages li.is-done { color: var(--text-muted); }
-.job-stages li.is-done::before { background: currentColor; }
-.job-stages li.is-now { color: var(--text-primary); }
-.job-stages li.is-now::before { border-color: var(--status-processing); background: var(--status-processing); animation: sl-pulse 1.2s var(--sl-ease) infinite alternate; }
-@keyframes sl-pulse { from { opacity: 1; } to { opacity: .35; } }
 .job-msg { font-size: var(--text-md); color: var(--text-secondary); display: flex; gap: var(--space-2); align-items: flex-start; }
 .job-msg .ic { width: 20px; height: 20px; }
 .job-msg.is-done .ic { color: var(--status-done); }
@@ -291,8 +275,6 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
 .wyg { margin: var(--space-6) 0 0; padding: 0; list-style: none; max-width: var(--sl-reading); border-top: 1px solid var(--border-default); }
 .wyg li { padding-block: var(--space-3); border-bottom: 1px solid var(--border-default); color: var(--text-muted); line-height: 1.5; }
 .wyg strong { color: var(--text-primary); font-weight: 600; }
-.wyg-more { margin: var(--space-4) 0 0; color: var(--text-muted); }
-.wyg-more strong { color: var(--text-secondary); font-weight: 600; }
 .faq-more { margin-top: var(--space-6); }
 /* A standalone link on its own line: a 44px tap target (j7-mobile measures every control). */
 .more-link a { display: inline-flex; align-items: center; min-height: 44px; color: var(--text-primary); text-underline-offset: 4px; }
@@ -327,6 +309,9 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
    script) is a returning player: the home switch card would push the paste box below
    the first screen, so it is left out there. A wide screen keeps it beside the H1. */
 @media (max-width: 1039px) { .signed-in-hint .home-switch { display: none; } }
+/* Words that are only true for one of the two (the page is static; the hint is set before paint). */
+.signed-in-only, .signed-in-hint .signed-out-only { display: none; }
+.signed-in-hint .signed-in-only { display: inline; }
 .home-switch { display: flex; flex-direction: column; gap: 10px; padding: var(--space-4); border: 1px solid var(--border-subtle); border-radius: var(--radius-lg); background: var(--bg-card); }
 .switch-kicker { font-size: var(--text-12); color: var(--text-label); text-transform: uppercase; letter-spacing: 0.04em; }
 .switch-title { font-size: var(--text-xl); line-height: 1.2; }

@@ -71,41 +71,28 @@ export function benefitLine(p: PlanCopyInput): string {
   return `${n} ${n === 1 ? 'song' : 'songs'} a ${QUOTA_PERIOD}`;
 }
 
-/** The feature bullets for one plan.
+/** What every plan has, said once above the cards (30C R3): the same three bullets on all three
+ *  cards did not help anyone choose. Read off the rows: links are named only while EVERY plan
+ *  carries an implemented link service (SERVICE_LABEL). 24-bit WAV is every plan's
+ *  (worker/encoder/wav_encoder.py writes PCM_24 for all loops). Links and uploads both count
+ *  toward the monthly songs on every plan (Jon 2026-12-23; test/jobs-upload-single-debit.test.mjs). */
+export function everyPlanLine(plans: readonly PlanCopyInput[]): string {
+  const links = plans.length > 0 && plans.every((p) => linkLabels(p).length > 0) ? `${linkLabels(plans[0]).join(', ')} links, ` : '';
+  return `Every plan has the full player, ${links}your own files and loop downloads (24-bit WAV).${links ? ' Links and files both count toward your monthly songs.' : ' Files count toward your monthly songs.'}`;
+}
+
+const linkLabels = (p: PlanCopyInput): string[] => p.services.map((s) => SERVICE_LABEL[s]).filter((l): l is string => !!l);
+
+/** What is different about ONE plan, besides its songs (benefitLine) and price: how long songs are
+ *  kept, and, should a row ever lose link import, that it works on uploaded files.
  *
- *  Every bullet must be something the app can deliver for THAT plan today:
- *
- *   - the quota is NOT a bullet: benefitLine() above states it once;
- *   - link import is named only for implemented services the row actually
- *     carries. Its ABSENCE is rendered only as the neutral 'Works with audio
- *     files you upload' (audit F14), never as a loss. The old code
- *     pushed "File uploads only (no link import)" on the paid tiers, which
- *     turned $4.99 into an advertised loss of a free-tier feature;
- *   - 24-bit WAV loop download is listed for every plan because that is the
- *     truth: worker/encoder/wav_encoder.py writes PCM_24 for all loops and the
- *     landing page has always offered it with no account. It is a real feature
- *     and NOT a paid differentiator, so it is not gated on export_wav24.
- *
- *  Deliberately absent, for now: "Stem export". Migration 037 sets
- *  export_stems true on Studio and GET /api/jobs/[id]/download enforces it,
- *  but nothing in the UI calls that route yet, so a Studio buyer would have
- *  no way to find the feature the bullet promised. The bullet ships with the
- *  download button: when that lands, gate a "Stem export" bullet on
- *  p.export_stems here AND change "turning export flags on cannot add a
- *  bullet" in pricing-features-table.test.mjs in the same change. */
-export function features(p: PlanCopyInput, _billingEnforced: boolean = false): string[] {
+ *  Deliberately absent, for now: "Stem export". Migration 037 sets export_stems true on Studio and
+ *  GET /api/jobs/[id]/download enforces it, but nothing in the UI calls that route yet, so a Studio
+ *  buyer would have no way to find it. The bullet ships with the download button. */
+export function features(p: PlanCopyInput): string[] {
   const out: string[] = [];
-  const named = p.services.map((s) => SERVICE_LABEL[s]).filter((l): l is string => !!l);
-  if (named.length) out.push(`Link import: ${named.join(', ')}`);
-  // No implemented link service (no plan since 039 gave Pro and Studio YouTube): say what
-  // the plan works on, neutrally.
   // Never a negative bullet: pricing-features-table.test.mjs bans "uploads only".
-  else out.push('Works with audio files you upload');
-  // Jon 2026-12-23 (decision card): uploads count toward the monthly songs on every plan, Free
-  // included; credits are off /pricing. So all three cards carry the same line.
-  // (Before: D1, 2026-12-07, a Free upload needed 1 credit while BILLING_ENFORCED was on.)
-  if (p.code === 'free' || p.code === 'pro' || p.code === 'studio') out.push(PAID_UPLOADS_BULLET);
-  out.push('Loop download — 24-bit WAV');
+  if (!linkLabels(p).length) out.push('Works with audio files you upload');
   const keep = p.code ? RETENTION_BULLET[p.code] : undefined;
   if (keep) out.push(keep);
   return out;
@@ -178,9 +165,6 @@ export function planCta(code: string, signedIn: boolean, current: string | null,
 export function billingEnforcedNow(env: Record<string, string | undefined> = process.env): boolean {
   return env.BILLING_ENFORCED === 'true';
 }
-
-/** The upload line on the Free, Pro and Studio cards (Jon 2026-12-23). test/jobs-upload-single-debit.test.mjs proves it on the real route. */
-export const PAID_UPLOADS_BULLET = 'Uploads count toward your monthly songs.';
 
 /** D3: live prices are tax-inclusive (set per Stripe Price, Part A step 2). The checkout code
  *  never sets automatic_tax (lib/billing/providers/stripe.ts, both sessions.create calls), so

@@ -49,12 +49,7 @@ export function SiteFooter({ onLanding = false }: { onLanding?: boolean }) {
             <Ic name="up" />
             Paste a song
           </ToInputLink>
-        ) : (
-          <a className="back-top" href="/">
-            <Ic name="up" />
-            Go to the home page
-          </a>
-        )}
+        ) : null}
       </div>
     </footer>
   );

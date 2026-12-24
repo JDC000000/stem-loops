@@ -3,6 +3,37 @@
    (Jon asked for colour, 2026-12-23; 29C's spec): its name, a line along the top and a light tint. */
 .head { margin: 32px 0 0; font-size: 13px; line-height: 18px; font-weight: 600; letter-spacing: 0.02em; color: #d4d4d8; }
 .note { margin: 2px 0 0; font-size: 13px; line-height: 18px; color: #8b8b93; }
+/* Folded (DEMO_SETS_FOLD_FROM): the heading is the button, one 44px line. */
+.foldHead { margin: 24px 0 0; font-size: 14px; line-height: 20px; font-weight: 600; }
+.fold {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: var(--touch-min);
+  padding: 0 14px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.fold:hover { background: var(--bg-hover); }
+.fold::after {
+  content: '';
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin-left: auto;
+  border-right: 1.5px solid var(--text-secondary);
+  border-bottom: 1.5px solid var(--text-secondary);
+  transform: translateY(-2px) rotate(45deg);
+}
+.fold[aria-expanded='true']::after { transform: translateY(2px) rotate(225deg); }
+.foldName { flex: none; }
+.foldGenres { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted); font-weight: 400; }
 .grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 16.5em), 1fr));

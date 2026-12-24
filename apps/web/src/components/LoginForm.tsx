@@ -61,6 +61,12 @@ export default function LoginForm({
   // reset, one-time link) is folded under "Use email instead". It starts OPEN when the visitor is
   // already on an email path: sign-up or reset mode, or an error that is about email/password.
   const [emailOpen, setEmailOpen] = useState<boolean>(initialMode !== 'signin' || !!initialError);
+  const focusEmailNext = useRef(false);
+  useEffect(() => {
+    if (!emailOpen || !focusEmailNext.current) return;
+    focusEmailNext.current = false;
+    emailRef.current?.focus();
+  }, [emailOpen]);
   // Sent here by the home form with a link waiting to start (lib/pending-link.ts). "Not your
   // song?" drops it (and the marker), so whoever signs in here does not start someone else's song.
   const [dropped, setDropped] = useState(false);
@@ -399,11 +405,14 @@ export default function LoginForm({
       </button>
       {!emailOpen && messages}
 
-      <button type="button" style={{ ...linkBtn, alignSelf: 'flex-start' }} data-testid="login-email-toggle"
-        aria-expanded={emailOpen} aria-controls="login-email"
-        onClick={() => setEmailOpen((o) => !o)}>
-        {emailOpen ? 'Hide email options' : 'Use email instead'}
-      </button>
+      {/* Gone once pressed: nobody who chose email needs to hide it again. Focus goes to the field. */}
+      {!emailOpen && (
+        <button type="button" style={{ ...linkBtn, alignSelf: 'flex-start' }} data-testid="login-email-toggle"
+          aria-expanded={false} aria-controls="login-email"
+          onClick={() => { focusEmailNext.current = true; setEmailOpen(true); }}>
+          Use email instead
+        </button>
+      )}
 
       <div id="login-email" hidden={!emailOpen} style={{ display: emailOpen ? 'flex' : undefined, flexDirection: 'column', gap: 14 }}>
       <form onSubmit={onSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
@@ -491,6 +500,9 @@ export default function LoginForm({
         </button>
       )}
 
+      {/* Sign in only: the link cannot create an account, and it does not reset a password. */}
+      {mode === 'signin' && (
+      <>
       <hr style={{ border: 0, borderTop: '1px solid var(--border-subtle, #333)', width: '100%', margin: '4px 0' }} />
 
       <button type="button" onClick={magicLink} disabled={busy}
@@ -498,9 +510,10 @@ export default function LoginForm({
         {busyAction === 'magic' ? 'Sending link…' : 'Email me a one-time link'}
       </button>
       <p style={{ margin: 0, fontSize: 13, color: 'var(--text-muted)' }}>
-        The one-time link signs you in to an account you already have. It does not create one.
-        {mode === 'signin' && ' New here? Use Create account.'}
+        The one-time link signs you in to an account you already have. It does not create one. New here? Use Create account.
       </p>
+      </>
+      )}
       </div>
     </div>
   );

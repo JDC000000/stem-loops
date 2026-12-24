@@ -36,7 +36,9 @@ export const SWITCH_CHORDS: readonly (readonly [number, string])[] = [
   [17.63, 'F#:min7'],
 ];
 
-export const SWITCH_KICKER = 'Try it · no account';
+export const SWITCH_KICKER = 'Try it';
+/** Added for a visitor only: someone signed in has an account. */
+export const SWITCH_KICKER_SIGNED_OUT = ' · no account';
 export const SWITCH_FACTS = 'The Royal Sundowners · the chorus, on repeat';
 export const SWITCH_ERROR = 'The sound didn’t load. Check your connection and try again.';
 

@@ -28,6 +28,7 @@ import {
   SWITCH_ERROR,
   SWITCH_FACTS,
   SWITCH_KICKER,
+  SWITCH_KICKER_SIGNED_OUT,
   SWITCH_LOOP_SEC,
   SWITCH_PAD_SEC,
   DEMO_OPEN_EVENT,
@@ -247,7 +248,7 @@ export function HomeSwitch({ chordsShown = true }: { chordsShown?: boolean } = {
 
   return (
     <section ref={card} className="home-switch" aria-labelledby="switch-h" data-testid="home-switch">
-      <p className="switch-kicker mono">{SWITCH_KICKER}</p>
+      <p className="switch-kicker mono">{SWITCH_KICKER}<span className="signed-out-only">{SWITCH_KICKER_SIGNED_OUT}</span></p>
       <h2 id="switch-h" className="switch-title">
         Lucky Ticket
       </h2>

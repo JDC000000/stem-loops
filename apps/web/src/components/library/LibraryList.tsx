@@ -70,6 +70,9 @@ export const browserLibraryDeps: LibraryListDeps = {
   },
 };
 
+/** Fewer songs than this fit on one screen: a search box and a sort menu would only push them down. */
+export const TOOLS_FROM_SONGS = 8;
+
 const SORTS: readonly SortMode[] = ['recent', 'az'];
 
 /** Library rows' server deadlines (never the browser-only guess) for the stem cache sweep. */
@@ -207,8 +210,12 @@ export function LibraryList({
     }
   }
 
+  // Removing a song does not shorten `songs`, so a typed search never disappears mid-visit.
+  const showTools = songs.length >= TOOLS_FROM_SONGS;
+
   return (
     <>
+      {showTools ? (
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, margin: '24px 0 16px' }} data-testid="library-tools">
         {/* Design audit 2026-11-30, #11: no visible label; the placeholder says it, and
             aria-label keeps the box's accessible name for screen readers. */}
@@ -235,13 +242,14 @@ export function LibraryList({
           </select>
         </label>
       </div>
+      ) : null}
 
       <p
         ref={note}
         role="status"
         tabIndex={-1}
         data-testid="library-removed-note"
-        style={{ color: 'var(--text-muted)', fontSize: 14, margin: '0 0 8px', outline: 'none' }}
+        style={{ color: 'var(--text-muted)', fontSize: 14, margin: showTools ? '0 0 8px' : '16px 0 8px', outline: 'none' }}
       >
         {removedNote}
       </p>
@@ -316,7 +324,7 @@ export function LibraryList({
 function LiveRow({ s }: { s: ListedSong }) {
   const chip = stateChip(s.state);
   const name = songName(s.label);
-  const facts = [name.artist, s.meta].filter(Boolean).join(' \u00b7 ');
+  const facts = [name.artist, s.meta?.replace(/ (?=(major|minor)$)/, '\u00a0')].filter(Boolean).join(' \u00b7 ');
   return (
     <li>
       <a
@@ -369,7 +377,7 @@ function ExpiredRow({
   onRemove: (el: HTMLElement) => void;
 }) {
   const name = songName(s.label);
-  const facts = [name.artist, s.meta].filter(Boolean).join(' \u00b7 ');
+  const facts = [name.artist, s.meta?.replace(/ (?=(major|minor)$)/, '\u00a0')].filter(Boolean).join(' \u00b7 ');
   return (
     <li data-testid="library-entry" data-entry={s.entryId ?? undefined}>
       <div

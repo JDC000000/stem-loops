@@ -26,11 +26,11 @@ export const ERROR_COPY: Record<string, { headline: string; action: string }> = 
   // running out, a cancelled prediction. None of those is about the song, and "Try a
   // different song" sent people away from a track that would work on a retry.
   SEPARATION_FAILED: {
-    headline: "Splitting the song didn't finish, because of a problem on our end, not your song.",
+    headline: 'Something broke on our end, so there is nothing wrong with your song.',
     action: 'Add the same song again in a few minutes.',
   },
   EXTRACTION_FAILED: { headline: "We couldn't find a steady beat in this audio.", action: 'Try a longer song with a clear beat.' },
-  UPLOAD_FAILED: { headline: "We split your song but couldn't save the stems.", action: 'Add the same song again.' },
+  UPLOAD_FAILED: { headline: "We got your song ready but couldn't save it.", action: 'Add the same song again.' },
   RATE_LIMITED: { headline: "We're busy or you've hit the limit.", action: 'Wait a moment and try again.' },
   INTERNAL_ERROR: { headline: 'Something went wrong on our end, and we have logged it.', action: 'Try again in a moment.' },
   // B8: the GLOBAL in-flight cap (admission.ts checkGlobalCapacity). Distinct from
@@ -210,14 +210,14 @@ export function entitlementMessage(code: string, detail?: string): string {
 
 /**
  * Codes whose failed-job sentence comes from ERROR_COPY instead of the worker's stored
- * `error_message_user`. Deliberately an allow-list of one. The worker has subclasses that
+ * `error_message_user`. Deliberately a short allow-list. The worker has subclasses that
  * share a parent's code but carry a more accurate sentence of their own (FetchPausedError,
  * LiveStreamNotSupportedError, VideoBlocklistedError, LinkUnmeasurableError, the reaper's
  * poison message), and copy-audit v1.3 (#262) edited the worker strings, not this map.
  * Letting the map win for every code it knows would replace all of those with older text.
  * Add a code here only after its ERROR_COPY entry is audited and no subclass shares it.
  */
-const FAILED_JOB_COPY_OVERRIDES: ReadonlySet<string> = new Set(['SEPARATION_FAILED']);
+const FAILED_JOB_COPY_OVERRIDES: ReadonlySet<string> = new Set(['SEPARATION_FAILED', 'UPLOAD_FAILED']);
 
 export const FAILED_JOB_FALLBACK = "We couldn't finish this song. Try another file.";
 
@@ -252,7 +252,8 @@ export function failedJobMessage(job: { error_code?: string | null; error_messag
     const copy = ERROR_COPY[code];
     const stored = job.error_message_user ?? '';
     const returned = USAGE_RETURNED_SENTENCES.filter((s) => stored.includes(s));
-    return [copy.headline, copy.action, ...returned].filter(Boolean).join(' ');
+    // No `action`: the button under it is the next step, and the two must not disagree (30C R2).
+    return [copy.headline, ...returned].filter(Boolean).join(' ');
   }
   return job.error_message_user ?? FAILED_JOB_FALLBACK;
 }
@@ -290,6 +291,7 @@ export const UPLOAD_CONNECTION_LOST_MSG =
 // ── What else to do about a failed link song (30B items 3 and 4) ────────────────────────────
 // Shown under the reason, from the `options` GET /api/jobs/:id/retry computes for THIS account.
 export const UPLOAD_FILE_LABEL = 'Upload the file';
+export const LINKS_OFF_STEP = 'YouTube links are off right now, so upload the file to try it again.';
 export const UPLOAD_FILE_INSTEAD_LABEL = 'Upload the file instead';
 export const TRY_ANOTHER_LINK_LABEL = 'Try another link';
 export const GO_TO_SONGS_LABEL = 'Go to your songs';

@@ -24,16 +24,20 @@ import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import type { Job } from '@stem-loops/types';
 import { JobProgress } from '@/components/JobProgress';
+import { WaitDemo, type WaitState } from '@/components/play/WaitDemo';
+import { progressPct } from '@/lib/job-progress';
 import Player from '@/components/play/Player';
 import { isDemoRow } from '@/lib/retention';
 import { requestManifestEarly } from '@/lib/play/early-manifest';
-import { jobLabel } from '@/lib/job-label';
+import { jobLabel, processingHeading } from '@/lib/job-label';
+import { songName } from '@/lib/song-title';
 import { loadRetryInfo } from '@/lib/job-retry-info';
 import { ProcessingHeading } from '@/components/ProcessingHeading';
 import {
   failedJobMessage,
   GO_TO_SONGS_LABEL,
   isFinalStartRefusal,
+  LINKS_OFF_STEP,
   RETRY_ALREADY_MSG,
   RETRY_BUTTON_LABEL,
   RETRY_COOLDOWN_MSG,
@@ -146,6 +150,18 @@ export const RETRY_INFO_PENDING_CAP_MS = 15_000;
  */
 export const RETRY_PENDING_HINT = 'Checking whether this song can be retried…';
 
+/** Which song it was: someone with a full library cannot tell from "Something went wrong". */
+export function failedHeading(job: Job): string {
+  const h = processingHeading(job as Parameters<typeof processingHeading>[0]);
+  return h.isSource || h.text === 'Your song' ? 'We couldn’t finish your song' : `We couldn’t finish “${songName(h.text).song}”`;
+}
+
+/** Why the button below says "Upload the file" for a song that came from a link. */
+function linksOffStep(job: Job, options: FailedSongOptions | undefined): string {
+  if (options?.links !== 'off' || !options.upload_helps || options.upload === 'none') return '';
+  return failedJobMessage(job).includes('YouTube link') ? '' : ` ${LINKS_OFF_STEP}`;
+}
+
 /** A failed UPLOAD gets "Upload again", never a retry (Q-F: link songs only). */
 export const isUploadJob = (job: Job): boolean =>
   (job as { input_kind?: string | null }).input_kind === 'upload' || (!job.youtube_url && !!job.original_filename);
@@ -204,6 +220,7 @@ export default function JobView({
   id,
   signedIn = true,
   onBack,
+  backLabel,
   demo = false,
 }: {
   id: string;
@@ -212,6 +229,8 @@ export default function JobView({
   signedIn?: boolean;
   /** The home page's demo layer closes in place (see PlayerViewProps.onBack). */
   onBack?: () => void;
+  /** What the player's back arrow is called, when it does not go to the library or home. */
+  backLabel?: string;
 }) {
   const [job, setJob] = useState<Job | null>(null);
   const [missing, setMissing] = useState(false);
@@ -232,6 +251,8 @@ export default function JobView({
   const [sessionLapsed, setSessionLapsed] = useState(false);
   // A signed-in 404 with a live session (#800): gone or not yours, never which.
   const [notAvailable, setNotAvailable] = useState(false);
+  // 30C R1: a demo song is open over this page. The song's own player waits until it is closed.
+  const [demoOpen, setDemoOpen] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
@@ -508,7 +529,7 @@ export default function JobView({
   };
 
   const back = (
-    <div style={{ width: '100%', maxWidth: 960 }}>
+    <div style={{ width: '100%', maxWidth: 560 }}>
       <Link href="/" className="jp-back" style={{ fontSize: 'var(--text-md)', textDecoration: 'none' }}>
         Start a new song →
       </Link>
@@ -521,7 +542,7 @@ export default function JobView({
   // the tab order: the "Start a new song" link, the trim note, the deletion
   // time and "Download loops" (Story 6.1: loops live on /loops) moved to its
   // back arrow, ⋯ menu and Song info.
-  if (job && job.status === 'done' && !missing && !notAvailable && !(trouble?.kind === 'unreachable' && !TERMINAL.has(job.status))) {
+  if (job && job.status === 'done' && !demoOpen && !missing && !notAvailable && !(trouble?.kind === 'unreachable' && !TERMINAL.has(job.status))) {
     const labels = playerLabels(job);
     return (
       <main>
@@ -537,7 +558,7 @@ export default function JobView({
           bpm={job.bpm ?? null}
           musicalKey={job.musical_key ?? null}
           {...(labels.artist ? { artist: labels.artist } : {})}
-          back={backLink(signedIn)}
+          back={backLabel ? { ...backLink(signedIn), label: backLabel } : backLink(signedIn)}
           songInfo={songInfoLines(job)}
           // Design P3.1: no "Download loops" for a demo song — loop cutting is denied
           // to everyone but the demo system account, so the link would only 404.
@@ -549,10 +570,18 @@ export default function JobView({
     );
   }
 
+  // Being made, as far as we know: the page below is the waiting page, with the demo on offer.
+  const making = !!job && !TERMINAL.has(job.status) && !sessionLapsed && !notAvailable && !missing && !trouble;
+  const waitState: WaitState =
+    job?.status === 'done'
+      ? { kind: 'ready' }
+      : job?.status === 'failed'
+        ? { kind: 'failed' }
+        : { kind: 'waiting', pct: job ? progressPct(job.status, job.events) : 0 };
+
   return (
     <main style={wrap}>
       {readyAnnouncer}
-      {back}
       {sessionLapsed ? (
         <div
           role="alert"
@@ -627,9 +656,10 @@ export default function JobView({
           {/* #896: the alert is the heading and reason only, so the retry facts arriving
               below (and a cooldown re-check) do not make a screen reader re-read it. */}
           <div role="alert" data-testid="job-failed-alert">
-            <h1 style={{ margin: '0 0 8px', fontSize: 'var(--text-xl)' }}>Something went wrong</h1>
+            <h1 style={{ margin: '0 0 8px', fontSize: 'var(--text-xl)' }}>{failedHeading(job)}</h1>
             <p style={{ margin: 0 }}>
               {failedJobMessage(job)}
+              {linksOffStep(job, retryInfo?.options)}
             </p>
           </div>
           <RetryOfLine retryOf={retryInfo?.retry_of ?? null} />
@@ -693,6 +723,12 @@ export default function JobView({
           {signedIn ? <WaitNote job={job} /> : null}
         </>
       )}
+      {/* Always here, so an open demo survives whatever the job does meanwhile. */}
+      {signedIn && !demo ? (
+        <WaitDemo offer={making} state={waitState} songName={job ? songName(jobLabel(job)).song : 'Your song'} onOpenChange={setDemoOpen} />
+      ) : null}
+      {/* Last: leaving is not the first thing to offer. The failed box has its own way on. */}
+      {job?.status === 'failed' ? null : back}
     </main>
   );
 }
@@ -845,7 +881,8 @@ export function OtherWays({ options: o, eligible, freeUploadAdded }: { options: 
   if (canUpload) {
     actions.push({ href: '/#tool', label: eligible ? UPLOAD_FILE_INSTEAD_LABEL : UPLOAD_FILE_LABEL, testid: 'job-upload-file' });
   }
-  if (o.links === 'ok') actions.push({ href: '/#tool', label: TRY_ANOTHER_LINK_LABEL, testid: 'job-another-link' });
+  // One step: with "Try this song again" on screen, another link is not the way to this song.
+  if (o.links === 'ok' && !eligible) actions.push({ href: '/#tool', label: TRY_ANOTHER_LINK_LABEL, testid: 'job-another-link' });
   if (!actions.length) actions.push({ href: '/history', label: GO_TO_SONGS_LABEL, testid: 'job-go-to-songs' });
 
   const notes: string[] = [];

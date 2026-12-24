@@ -1,0 +1,84 @@
+/* "Play something while you wait" on /jobs/<id> (WaitDemo.tsx), and the bar over the demo. */
+.card {
+  width: 100%;
+  max-width: 560px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: 20px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-lg);
+  background: var(--bg-card);
+}
+.title { margin: 0; color: var(--text-primary); font-size: var(--text-xl); line-height: 1.25; }
+.text { margin: 0; color: var(--text-muted); font-size: 14px; line-height: 1.45; }
+.play {
+  width: 100%;
+  min-height: 48px;
+  margin-top: var(--space-2);
+  padding: 0 18px;
+  border: 0;
+  border-radius: var(--radius-md);
+  font: inherit;
+  font-size: 16px;
+  font-weight: 700;
+}
+.error { margin: 0; color: var(--status-failed); font-size: 14px; }
+
+/* The bar: one height in every state, so the player under it never moves. */
+.bar {
+  position: relative;
+  height: 100%;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: 0 var(--space-2) 0 var(--space-4);
+  background: var(--bg-card);
+  border-bottom: 1px solid var(--border-default);
+  color: var(--text-secondary);
+  font-family: var(--font-sans);
+  font-size: 14px;
+}
+.bar[data-state='ready'],
+.bar[data-state='failed'] { background: var(--bg-selected); color: var(--text-primary); }
+.words { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.words strong { color: var(--text-primary); font-weight: 600; }
+.name { color: var(--text-muted); }
+.pct { flex: none; padding-right: var(--space-2); color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.fill {
+  position: absolute;
+  left: 0;
+  bottom: -1px;
+  height: 2px;
+  background: var(--text-secondary);
+  transition: width var(--sl-dur-2) var(--sl-ease);
+}
+/* White, not lime: the green button on this screen is the demo's own Play. */
+.go {
+  flex: none;
+  height: 44px;
+  min-width: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  cursor: pointer;
+}
+.go span {
+  display: inline-flex;
+  align-items: center;
+  height: 36px;
+  padding: 0 16px;
+  border-radius: var(--radius-full);
+  background: var(--text-primary);
+  color: var(--text-inverse);
+  font-size: 14px;
+  font-weight: 700;
+}
+.go:focus-visible { outline: none; }
+.go:focus-visible span { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (max-width: 480px) { .name { display: none; } }
+@media (prefers-reduced-motion: reduce) { .fill { transition: none; } }

@@ -212,6 +212,20 @@ T('29B row 4: right after a song starts, the next read has the new count; anothe
   assert.equal((await ledger(id)).used, 2);
 });
 
+T('29B row 4: an upload refused in the tx, or answered again for the same id (200), keeps the snapshot', async () => {
+  const id = await user(); const used = async () => (await ent.getEntitlementSnapshot(id)).jobs_used;
+  const setUsed = (n) => admin.query('UPDATE entitlements SET jobs_used = $2 WHERE user_id = $1', [id, n]);
+  ent._resetEntitlementCacheForTests(); assert.equal(await used(), 0);
+  await setUsed(await quotaOf('free')); // the row moves behind the snapshot: the gates pass on it, the tx refuses
+  const refused = await upload({ fresh: false });
+  assert.deepEqual([refused.status, refused.body], [402, { error_code: 'FREE_MONTHLY_QUOTA_EXHAUSTED', message: ent.FREE_QUOTA_EXHAUSTED_MESSAGE }]);
+  assert.equal(await used(), 0, 'a refusal spends nothing and drops nothing');
+  await setUsed(0); const jobId = randomUUID(); const body = { jobId, uploadKey: `${jobId}/_input.mp3` };
+  assert.equal((await post(jobs, body)).status, 201); assert.equal(await used(), 1); await setUsed(3);
+  assert.equal((await post(jobs, body)).status, 200);
+  assert.equal(await used(), 1, 'the same upload again spends nothing and drops nothing');
+});
+
 T('a new Free account with no credits uploads, and the song is counted (also before it has a row)', async () => {
   await user();
   assert.equal((await presign()).status, 200);

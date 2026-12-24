@@ -84,7 +84,7 @@ const OVERRIDES = {
     'lib/billing/entitlements.ts': `
       export class EntitlementError extends Error { constructor(code, message) { super(message ?? code); this.code = code; this.status = 402; } }
       export const FREE_QUOTA_EXHAUSTED_MESSAGE = 'free quota exhausted';
-      export const invalidateEntitlement = () => {};
+      export const invalidateEntitlement = (u) => { globalThis.__rm.calls.push('invalidate:' + u); };
       export async function getEntitlementSnapshot() { return { plan_code: 'free', jobs_quota: 5, jobs_used: 0, credits_remaining: 0, services: ['youtube'] }; }
       export async function enforceEntitlement() { return { allowed: true }; }`,
     'lib/trial.ts': 'export async function consumeTrialInTx() { globalThis.__rm.calls.push("consumeTrialInTx"); return { ok: false, reason: "no_grant" }; }',
@@ -117,6 +117,7 @@ test('happy path: the entry\'s link goes through B0\'s gates and ONE song is spe
   const r = await remake.POST(req({ entry_id: ENTRY }));
   assert.equal(r.status, 201, JSON.stringify(r.body));
   assert.equal(r.body.status, 'queued');
+  assert.deepEqual(S().calls.slice(-2), ['COMMIT', `invalidate:${ME}`], '29B row 4: the 30 s snapshot is dropped after COMMIT');
   assert.deepEqual(spent(), ['checkAdmission', 'consumeTrialInTx', 'checkBurstLimit', 'checkMonthlyQuota', 'INSERT jobs', 'bumpJobsUsedWithinQuota', 'recordAllowanceDebit']);
   const ins = S().queries.find((q) => /^INSERT INTO jobs/.test(q.text.trim()));
   assert.equal(ins.params[1], URL_, 'the job is made from the ENTRY\'s link');
@@ -144,6 +145,7 @@ test('AC 4: a Re-make while the song is queued (findExisting hit) -> 200 with th
   assert.equal(r.status, 200);
   assert.deepEqual(r.body, { id: LIVE_JOB });
   assert.deepEqual(spent(), []);
+  assert.ok(!S().calls.some((c) => c.startsWith('invalidate:')), '29B row 4: a reused job drops nothing');
   const q = S().queries.find((x) => /SELECT jobs\.id::text AS id FROM jobs/.test(x.text));
   assert.deepEqual(q.params, [ME, URL_, ['queued', 'downloading', 'separating', 'extracting', 'uploading']]);
   assert.match(q.text, /jobs\.status = 'done' AND/, 'done-and-retained counts as live');

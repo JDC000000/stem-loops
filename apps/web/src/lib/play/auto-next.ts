@@ -5,7 +5,8 @@
  * module's state outlives the old page. It carries two things:
  *
  *  1. THE REQUEST. The next player starts by itself only for the job that was asked for, once,
- *     and only within REQUEST_MS: a reload, a Back or any other way in shows the start card.
+ *     and only within REQUEST_MS: a reload, a Back or another song shows the start card. (Leave
+ *     while it is opening, tap that same song within the minute, and it starts: it was asked for.)
  *  2. THE SOUND. Nobody taps between two songs, and a browser may refuse sound without a tap
  *     (iPhone always does). What a tap has already started may go on: the engine's AudioContext,
  *     the phone's <audio> route and the count-in's click context are kept and used again.

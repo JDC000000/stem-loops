@@ -349,7 +349,8 @@ test('"Next song ›" during the countdown starts it now; with a modifier key, o
     const click = (init) => { const e = new window.MouseEvent('click', { bubbles: true, cancelable: true, button: 0, ...init }); t.q('set-next').dispatchEvent(e); return e.defaultPrevented; };
     await t.dom.act(() => assert.equal(click({}), false, 'while the song plays'));
     await t.end();
-    await t.dom.act(() => assert.equal(click({ metaKey: true }), false, 'a new tab'));
+    for (const other of [{ metaKey: true }, { ctrlKey: true }, { shiftKey: true }, { altKey: true }, { button: 1 }])
+      await t.dom.act(() => assert.equal(click(other), false, `a new tab: ${JSON.stringify(other)}`));
     assert.deepEqual(t.rig.went, []);
     await t.dom.act(() => assert.equal(click({}), true));
     assert.deepEqual(t.rig.went, ['/jobs/job-2?set=demo']);
@@ -365,6 +366,115 @@ test('Replay or a seek takes the countdown back', async () => {
       assert.equal(t.q('set-next-stop'), null);
       await t.wait(9000);
       assert.deepEqual(t.rig.went, []);
+    });
+  }
+});
+
+test('a replay or a seek while the next page is opening: it opens without starting', async () => {
+  for (const act of [(e) => e.play(), (e) => e.seek(3)]) {
+    await scene({ sets: [listOf(song(1), song(2))] }, async (t) => {
+      await played(t);
+      await t.end();
+      await t.wait(5000);
+      assert.deepEqual(t.rig.went, ['/jobs/job-2?set=demo']);
+      assert.equal(t.text(), 'Starting…');
+      assert.ok(t.q('set-next-stop'), 'it can still be stopped');
+      await t.dom.act(() => act(t.engine()));
+      assert.equal(auto.takeStart('job-2'), false);
+      assert.equal(t.q('set-next-stop'), null);
+      // The song ends again before that page came: it is asked for again.
+      await t.end();
+      await t.wait(5000);
+      assert.equal(t.rig.went.length, 2);
+      assert.equal(auto.takeStart('job-2'), true);
+    });
+  }
+});
+
+test('the next page is asked for once: a second tap, or a menu closed meanwhile, asks for nothing', async () => {
+  await scene({ sets: [listOf(song(1), song(2))], signUpHref: '/signup' }, async (t) => {
+    await played(t);
+    await t.end();
+    const click = () => { const e = new window.MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }); t.q('set-next').dispatchEvent(e); return e.defaultPrevented; };
+    await t.dom.act(() => assert.equal(click(), true));
+    await t.dom.act(() => assert.equal(click(), true, 'a double tap must not load the page itself'));
+    await t.tap('player-more');
+    await t.tap('player-more');
+    await t.wait(5100);
+    assert.equal(t.text(), 'Starting…');
+    assert.equal(t.q('player-signup'), null, 'the sign-up card does not flash');
+    assert.equal(t.rig.went.length, 1);
+    await t.dom.act(() => assert.equal(click(), false, 'still not here: now the link loads it'));
+  });
+});
+
+test('a next page that never comes: the row stops saying "Starting…" when the request is over', async () => {
+  await scene({ sets: [listOf(song(1), song(2))] }, async (t) => {
+    await played(t);
+    await t.end();
+    const real = globalThis.setTimeout;
+    let over = null;
+    globalThis.setTimeout = (f, ms, ...a) => { if (ms === auto.REQUEST_MS) over = f; return real(f, ms, ...a); };
+    try {
+      await t.wait(5000);
+    } finally {
+      globalThis.setTimeout = real;
+    }
+    await t.dom.act(() => over());
+    assert.equal(t.text(), '1 of 2 · Friday gig');
+    assert.equal(t.q('set-next-stop'), null);
+  });
+});
+
+test('the next song opens at 5 seconds, not before', async () => {
+  await scene({ sets: [listOf(song(1), song(2))] }, async (t) => {
+    await played(t);
+    await t.end();
+    await t.wait(4000);
+    assert.equal(t.text(), 'Starts in 1');
+    assert.deepEqual(t.rig.went, []);
+  });
+});
+
+test('a page that slept through the countdown counts again; a hidden one with slow timers just opens', async () => {
+  const hide = (v) => Object.defineProperty(document, 'hidden', { configurable: true, get: () => v });
+  for (const [hidden, late, opens] of [[false, 1000, true], [false, 20 * 60_000, false], [true, 60_000, true], [true, 20 * 60_000, false]]) {
+    await scene({ sets: [listOf(song(1), song(2))] }, async (t) => {
+      await played(t);
+      await t.end();
+      hide(hidden);
+      try {
+        await t.wait(5000 + late);
+        assert.equal(t.rig.went.length, opens ? 1 : 0, `hidden ${hidden}, ${late} ms late`);
+        if (opens) return;
+        assert.equal(t.text(), 'Starts in 5');
+        await t.wait(5000);
+        assert.equal(t.rig.went.length, 1);
+      } finally {
+        delete document.hidden;
+      }
+    });
+  }
+});
+
+test('the open Mix sheet and Song info hold it too', async () => {
+  const open = {
+    mix: (t) => t.tap('transport-mix'),
+    info: async (t) => {
+      await t.tap('player-more');
+      const item = [...document.querySelectorAll('#player-menu button')].find((b) => /song info/i.test(b.textContent));
+      await t.dom.act(() => item.click());
+    },
+  };
+  for (const [name, go] of Object.entries(open)) {
+    await scene({ sets: [listOf(song(1), song(2))] }, async (t) => {
+      await played(t);
+      await go(t);
+      assert.equal(t.q('player-menu'), null);
+      await t.end();
+      assert.equal(t.q('set-next-stop'), null, name);
+      await t.wait(9000);
+      assert.deepEqual(t.rig.went, [], name);
     });
   }
 });
@@ -460,6 +570,27 @@ test('the next song is still being made: the row names it, then offers it, and n
   });
 });
 
+test('a song still being made is looked for 60 times at most', async () => {
+  await scene({ sets: [listOf(song(1), song(2, 'processing'))] }, async (t) => {
+    const real = [globalThis.setInterval, globalThis.clearInterval];
+    let poll = null;
+    let id = null;
+    let cleared = false;
+    globalThis.setInterval = (f, ms, ...a) => { const h = real[0](f, ms, ...a); if (ms === 10_000) { poll = f; id = h; } return h; };
+    globalThis.clearInterval = (h) => { if (h === id) cleared = true; return real[1](h); };
+    try {
+      await played(t);
+      await t.end();
+      for (let i = 0; i < 59; i += 1) await t.dom.act(() => poll());
+      assert.equal(cleared, false);
+      await t.dom.act(() => poll());
+      assert.equal(cleared, true);
+    } finally {
+      [globalThis.setInterval, globalThis.clearInterval] = real;
+    }
+  });
+});
+
 test('signed out: the sign-up card waits for the countdown, and shows after Stop and after the last song', async () => {
   await scene({ sets: [listOf(song(1), song(2))], signUpHref: '/signup' }, async (t) => {
     await played(t);
@@ -506,6 +637,19 @@ test('the next song starts when it has loaded, with no tap, on the first song\'s
     await t.dom.unmountAll();
     assert.equal(a.ctx.closed, 1, 'closed with the last song');
     assert.equal(t.rig.outputs[0].disposed, true);
+  });
+});
+
+test('it starts behind another tab too: a set plays on while the musician looks elsewhere', async () => {
+  await scene({ sets: [listOf(song(1), song(2))] }, async (t) => {
+    await toSecond(t);
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
+    try {
+      await t.loaded();
+      assert.equal(t.status(), 'playing');
+    } finally {
+      delete document.hidden;
+    }
   });
 });
 

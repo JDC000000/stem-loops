@@ -808,7 +808,6 @@ export function PlayerScreen(props: ScreenProps) {
   };
   useEffect(() => {
     if (!pendingStart) return;
-    if (pendingStart.auto && pendingStart.jobId === jobId && phaseKind === 'idle') return; // not begun to load yet
     if (pendingStart.jobId !== jobId || (phaseKind !== 'loading' && !playable)) {
       dropStart(); // a new song, a load error, no audio
       return;
@@ -1379,7 +1378,8 @@ export function PlayerScreen(props: ScreenProps) {
           jobId={jobId}
           onSet={onSet}
           ended={playable && snapshot.status === 'ended'}
-          hold={menuOpen || chartOpen || infoOpen || renameOpen || pickerOpen || naming !== null}
+          // Not the chord shape sheet: it covers nothing and is left open to play from ("Follow the song").
+          hold={menuOpen || (mixOpen && !desktop) || chartOpen || infoOpen || renameOpen || pickerOpen || naming !== null}
           onComing={setNextComing}
         />
       ) : null}

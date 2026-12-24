@@ -352,7 +352,7 @@ test('All chords while a part loops: a bar inside the loop keeps it, a bar outsi
 test('All chords while a part loops, bar lines half a second before the sections: the section\u2019s own first bar keeps the loop', async () => {
   // Every chord changes one beat before the worker's section line, so bar 1 of the chorus starts at 11.5 s, the chorus at 12.
   const early = NAMES.map((n, i) => obs(Math.max(0, i * BAR - 0.5), i === 11 ? 24 : (i + 1) * BAR - 0.5, n));
-  const first = (dom) => bars(dom).findIndex((b) => /^Bar 1 of \d+, Part 2/.test(b.getAttribute('aria-label')));
+  const first = (dom) => bars(dom).findIndex((b) => /^Bar 1 of \d+, Section 2/.test(b.getAttribute('aria-label')));
   await withPlayer({ status: 'playing', positionSec: 13, loop: { startSec: 12, endSec: 24, label: 'chorus' } }, async (dom, log) => {
     const i = first(dom);
     assert.ok(i > 0, bars(dom).map((b) => b.getAttribute('aria-label')).join(' | '));

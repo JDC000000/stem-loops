@@ -34,7 +34,7 @@ const toJs = (src) =>
 const dataUrl = (js) => 'data:text/javascript;base64,' + Buffer.from(js).toString('base64');
 
 const errorCopy = await import(dataUrl(toJs(read('src/lib/error-copy.ts'))));
-const { USAGE_RETURNED_SENTENCES, failedJobMessage, ERROR_COPY } = errorCopy;
+const { USAGE_RETURNED_SENTENCES, failedJobMessage, ERROR_COPY, SONG_IS_FINE } = errorCopy;
 
 const dbStub = dataUrl(`
   export const db = {
@@ -97,8 +97,9 @@ test('failedJobMessage: the stored sentence is shown as stored (FETCH_PROXY_FAIL
 });
 
 test('failedJobMessage: an overriding code keeps the returned sentence only when the worker stored it', () => {
-  // 30C R2: the headline only. The `action` is left out: the box's button is the next step.
-  const base = ERROR_COPY.SEPARATION_FAILED.headline;
+  // 30C R2: the headline, and that the song is fine. The `action` is left out: the box's button is the next step.
+  const base = 'Something broke on our end. Your song is fine.';
+  assert.equal(base, `${ERROR_COPY.SEPARATION_FAILED.headline} ${SONG_IS_FINE}`);
   assert.ok(!failedJobMessage({ error_code: 'SEPARATION_FAILED', error_message_user: null }).includes(ERROR_COPY.SEPARATION_FAILED.action));
   for (const s of USAGE_RETURNED_SENTENCES) {
     assert.equal(
@@ -118,7 +119,7 @@ test('failedJobMessage: the song and the free upload are both still said, in ord
     // A code whose message the web map replaces keeps both sentences too.
     assert.equal(
       failedJobMessage({ error_code: 'SEPARATION_FAILED', error_message_user: `Stem separation failed. ${first} ${upload}` }),
-      `${ERROR_COPY.SEPARATION_FAILED.headline} ${first} ${upload}`,
+      `${ERROR_COPY.SEPARATION_FAILED.headline} ${SONG_IS_FINE} ${first} ${upload}`,
     );
   }
 });

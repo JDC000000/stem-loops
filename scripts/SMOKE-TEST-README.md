@@ -346,5 +346,10 @@ at the Vercel login redirect. `EXPECT_DPL` is required either way.
 When checkout is re-enabled in January, the "checkout hidden" and terms checks
 are expected to FAIL. Update them in the same change.
 
-Tests use a stub server and no network. They are not run by CI yet, so run
-them by hand: `node --test scripts/smoke_prod_web.test.mjs`.
+Tests use a stub server and no network. CI runs them with the other
+`scripts/*.test.mjs` files; by hand: `node --test scripts/smoke_prod_web.test.mjs`.
+
+`.github/workflows/live-site-check.yml` runs this script on a timer (off until
+after go-live) and by hand. It reads the build id from the home page, so there
+the build check proves that all pages come from one build, not which one. The
+repository variable `LIVE_CHECKOUT` (`on` or `off`) is its `SMOKE_CHECKOUT`.

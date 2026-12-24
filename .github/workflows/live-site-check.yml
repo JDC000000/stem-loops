@@ -1,0 +1,116 @@
+# Is https://stem-loops.com up and showing what it should? scripts/smoke_prod_web.mjs: read-only GETs, no
+# sign-in, no cookie, no secret, nothing started or bought.
+#
+# REPORTS ONLY. Every step has continue-on-error and its own timeout, the timeouts add up to less than the
+# job's, and the job has neither continue-on-error nor a service container: so a failed check shows in the
+# summary and in Sentry, and the run itself still ends "success". (With continue-on-error on the JOB the
+# check-run stays red, and a red check on v3/main holds every merge.) Pinned by scripts/test_scheduled_checks.py.
+# While a run is in progress on v3/main's newest commit, session-merge.sh waits for it.
+#
+# Repository variable LIVE_CHECKOUT ('on' or 'off') says whether buying is open, and has no default: change it
+# together with the site's own switch. LIVE_CREDIT_PACKS ('on'/'off', unset = off) is the same for credit packs.
+
+name: Live site check
+
+on:
+  workflow_dispatch:
+    inputs:
+      force_fail:
+        description: 'Fail one step on purpose, to prove the run still ends "success" and the alert arrives'
+        type: boolean
+        default: false
+  # OFF until after go-live. To turn it on: one run with force_fail must show conclusion "success" in
+  # commits/<sha>/check-runs and its event in Sentry; then remove the # from the next two lines.
+  # schedule:
+  #   - cron: '7,37 * * * *'  # twice an hour, off the busy minutes
+
+permissions:
+  contents: read
+
+concurrency:
+  group: live-site-check
+  cancel-in-progress: false
+
+jobs:
+  live:
+    name: Live site (read-only, reports only)
+    if: github.repository == 'JDC000000/stem-loops'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out
+        id: checkout
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Node
+        id: node
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+      - name: Check the site
+        # The expected build is read from the home page, so here it proves that all pages come from ONE build,
+        # not which one. A second try after 90 s: during a deploy the pages can differ for a moment.
+        id: site
+        continue-on-error: true
+        timeout-minutes: 8
+        env:
+          SMOKE_CHECKOUT: ${{ vars.LIVE_CHECKOUT }}
+          SMOKE_CREDIT_PACKS: ${{ vars.LIVE_CREDIT_PACKS }}
+        run: |
+          for attempt in 1 2; do
+            home=$(curl -sS --max-time 20 https://stem-loops.com/) || home=
+            EXPECT_DPL=$(grep -oE 'dpl_[A-Za-z0-9]+' <<<"$home" | sort -u | head -n 1)
+            export EXPECT_DPL
+            if node scripts/smoke_prod_web.mjs; then exit 0; fi
+            [ "$attempt" = 2 ] || sleep 90
+          done
+          exit 1
+      - name: Forced failure
+        id: forced
+        if: inputs.force_fail
+        continue-on-error: true
+        timeout-minutes: 1
+        run: exit 1
+      - name: Report
+        # Reads what every step above did, writes the summary, and sends ONE Sentry event when something failed.
+        # Needs nothing from the checkout, so it also works when that failed.
+        id: report
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          CHECK: Live site check
+          MAIN: site
+          STEPS: ${{ toJSON(steps) }}
+          DSN: ${{ secrets.CI_SENTRY_DSN }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -uo pipefail
+          bad=$(jq -rn --argjson steps "$STEPS" --arg main "$MAIN" '$steps | [to_entries[] | select((.value.outcome | IN("failure", "cancelled")) or (.key == $main and .value.outcome != "success")) | "\(.key): \(.value.outcome)"]
+            + (if has($main) then [] else [$main + ": did not run"] end) | join(", ")') || bad="the step results could not be read"
+          {
+            if [ -n "$bad" ]; then echo "## $CHECK: FAILED ($bad)"; else echo "## $CHECK: passed"; fi
+            echo "| step | outcome |"
+            echo "|---|---|"
+            jq -r 'to_entries[] | "| \(.key) | \(.value.outcome) |"' <<<"$STEPS" || true
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          [ -n "$bad" ] || exit 0
+          if ! [[ "$DSN" =~ ^https://([0-9A-Za-z]+)@([0-9A-Za-z.-]+)/([0-9]+)$ ]]; then
+            echo "No Sentry event was sent: the CI_SENTRY_DSN secret is not set, or is not a DSN." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          key=${BASH_REMATCH[1]} host=${BASH_REMATCH[2]} project=${BASH_REMATCH[3]}
+          id=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+          event=$(jq -cn --arg id "$id" --arg check "$CHECK" --arg bad "$bad" --arg url "$RUN_URL" --arg sha "$GITHUB_SHA" \
+            '{event_id: $id, timestamp: now, platform: "other", level: "error", environment: "ci", message: "\($check) failed: \($bad)",
+              fingerprint: ["scheduled-check", $check], tags: {check: $check}, extra: {run: $url, commit: $sha}}')
+          printf '%s\n' "{\"event_id\":\"$id\"}" '{"type":"event"}' "$event" |
+            curl -sS --fail -o /dev/null --max-time 20 --retry 2 -X POST --data-binary @- \
+              -H 'Content-Type: application/x-sentry-envelope' \
+              -H "X-Sentry-Auth: Sentry sentry_version=7, sentry_client=stem-loops-ci/1, sentry_key=$key" \
+              "https://$host/api/$project/envelope/" && echo "Sentry event $id sent."

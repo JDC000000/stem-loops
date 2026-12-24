@@ -215,10 +215,13 @@ export type BillingEvent =
   | {
       type: 'unhandled';
       eventType: string;
-      /** Set when money may have been taken but nothing was granted (review
-       *  L-5). The route answers 200 and raises this to Sentry. */
+      /** Set when a human must look: money may have been taken but nothing was
+       *  granted (review L-5), or the bank reported fraud. The route answers
+       *  200 and raises this to Sentry. */
       alert?: string;
       alertDetail?: Record<string, unknown>;
+      /** Sentry fingerprint: one issue per value. */
+      alertIssue?: string[];
     };
 
 // The 9-method contract from TSD §1.1.

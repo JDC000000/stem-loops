@@ -226,7 +226,7 @@ function _invoiceUserId(invoice: Stripe.Invoice): string {
 // route matches it by `name`, not instanceof (it only sees the provider
 // through the BillingProvider interface).
 export class BillingProviderUnavailableError extends Error {
-  constructor(what: string, cause: unknown) {
+  constructor(readonly what: string, cause: unknown) {
     super(`${what}: ${cause instanceof Error ? cause.message : String(cause)}`);
     this.name = 'BillingProviderUnavailableError';
   }
@@ -907,6 +907,25 @@ export class StripeProvider implements BillingProvider {
           providerPaymentIntentId: typeof pi === 'string' ? pi : (pi?.id ?? null),
           fullyRefunded: charge.refunded === true,
           amountRefunded: charge.amount_refunded ?? 0,
+        };
+      }
+      // The card's bank reported the payment as fraud. A dispute often follows;
+      // a refund made before it avoids that. A human decides (runbook
+      // subscription-refunds.md, R4), so nothing changes here.
+      case 'radar.early_fraud_warning.created': {
+        const w = event.data.object as Stripe.Radar.EarlyFraudWarning;
+        const charge = typeof w.charge === 'string' ? w.charge : w.charge.id;
+        return {
+          type: 'unhandled',
+          eventType: event.type,
+          alert: 'Early fraud warning on a payment; decide on a refund before it becomes a dispute',
+          alertDetail: {
+            charge,
+            payment_intent: typeof w.payment_intent === 'string' ? w.payment_intent : (w.payment_intent?.id ?? null),
+            fraud_type: w.fraud_type,
+            actionable: w.actionable,
+          },
+          alertIssue: ['fraud-warning', charge],
         };
       }
       default:

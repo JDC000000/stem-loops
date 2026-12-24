@@ -8,8 +8,8 @@
 // or an error envelope { error, code } where `code` is an error_copy key.
 //
 // Auth: required via @/lib/auth/supabase getUser(). Unauthenticated -> 401.
-// Rate limit: 3/min and 20 per rolling 24 h per authenticated user, plans and
-// packs together, counted from the attempts recorded in usage_events.
+// Rate limit per authenticated user, plans and packs together: 3 attempts a
+// minute, and 20 OPENED checkouts per rolling 24 h. Both are rows in usage_events.
 //
 // One subscription at a time (decision 1A, 2026-11-19): a plan_code checkout is
 // refused with 409 PLAN_ALREADY_ACTIVE while the user has a live subscription
@@ -40,6 +40,9 @@ import { CHECKOUT_DISABLED, isCheckoutEnabled } from '@/lib/billing/checkout-swi
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
+// Above EXPIRE_BUDGET_MS plus the live-subscription read (10 s at most), so the
+// platform's own default (it depends on the project's settings) never cuts them.
+export const maxDuration = 60;
 
 const PACKS: ReadonlyArray<PackCode> = ['credits_20', 'credits_60', 'credits_180'];
 // Valid plan codes accepted on checkout. 'free' is excluded — the free
@@ -112,7 +115,11 @@ function planAlreadyActive(userId: string, finding: LiveSubscriptionFinding) {
 }
 
 /** Atomic rate check + record in usage_events. Null = under both limits, and
- * this attempt is recorded; a refused one is not.
+ * this attempt is recorded; a refused one is not. Every attempt counts for the
+ * minute, whatever comes of it: that bounds the calls to the provider. Only an
+ * opened checkout (recordCheckoutOpened) counts for the day. It is recorded
+ * after the provider answered, so attempts already under way can pass the
+ * day's limit, by at most RATE_LIMIT_PER_USER - 1.
  *
  * Round-1 MEDIUM finding fix: the original single-statement INSERT ... SELECT
  * is READ COMMITTED, so two concurrent requests could both observe COUNT=2
@@ -132,17 +139,20 @@ async function checkoutRateRefusal(
       `SELECT pg_advisory_xact_lock(hashtext($1 || ':' || $2::text))`,
       [RATE_LIMIT_LOCK_TAG, userId],
     );
-    // The day's limit is reached with exactly DAILY_LIMIT_PER_USER rows in the
-    // window, so there is room again when the oldest of them is 24 h old.
+    // There is room again when the DAILY_LIMIT_PER_USER-th newest opened
+    // checkout is 24 h old.
     const countRes = await client.query<{ n: string; today: string; day_wait_s: number | null }>(
-      `SELECT COUNT(*) FILTER (WHERE created_at >= NOW() - ($2::int * INTERVAL '1 millisecond'))::text AS n,
-              COUNT(*)::text AS today,
-              CEIL(EXTRACT(EPOCH FROM MIN(created_at) + INTERVAL '24 hours' - NOW()))::int AS day_wait_s
+      `SELECT COUNT(*) FILTER (WHERE kind = 'billing_checkout_attempt'
+                                 AND created_at >= NOW() - ($2::int * INTERVAL '1 millisecond'))::text AS n,
+              COUNT(*) FILTER (WHERE kind = 'billing_checkout_opened')::text AS today,
+              CEIL(EXTRACT(EPOCH FROM (ARRAY_AGG(created_at ORDER BY created_at DESC)
+                                         FILTER (WHERE kind = 'billing_checkout_opened'))[$3::int]
+                                      + INTERVAL '24 hours' - NOW()))::int AS day_wait_s
          FROM usage_events
         WHERE user_id = $1::uuid
-          AND kind = 'billing_checkout_attempt'
+          AND kind IN ('billing_checkout_attempt', 'billing_checkout_opened')
           AND created_at >= NOW() - INTERVAL '24 hours'`,
-      [userId, RATE_LIMIT_WINDOW_MS],
+      [userId, RATE_LIMIT_WINDOW_MS, DAILY_LIMIT_PER_USER],
     );
     const row = countRes.rows[0];
     if (Number.parseInt(row?.today ?? '0', 10) >= DAILY_LIMIT_PER_USER) {
@@ -161,6 +171,20 @@ async function checkoutRateRefusal(
     );
     return null;
   });
+}
+
+/** Counts one opened checkout for the day's limit. Best effort: the checkout
+ *  exists, so a failed write must not keep it from the customer. */
+async function recordCheckoutOpened(userId: string): Promise<void> {
+  try {
+    await db.query(
+      `INSERT INTO usage_events (user_id, kind, detail)
+       VALUES ($1::uuid, 'billing_checkout_opened', '{}'::jsonb)`,
+      [userId],
+    );
+  } catch (err) {
+    console.error('[billing/checkout] opened checkout not recorded:', err instanceof Error ? err.message : 'unknown error');
+  }
 }
 
 export async function POST(req: NextRequest) {
@@ -373,6 +397,7 @@ export async function POST(req: NextRequest) {
         providerCustomerId,
       );
     }
+    await recordCheckoutOpened(user.user_id);
 
     if (promoCode) {
       // Best-effort: Stripe applies promotion codes on the hosted page via

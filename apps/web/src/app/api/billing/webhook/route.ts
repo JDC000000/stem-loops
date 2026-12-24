@@ -65,7 +65,8 @@ export const dynamic = 'force-dynamic';
 //   Stripe reads inside the lock (subscription + invoice), 12 s each   24 s
 //                                                              total  49 s
 // leaving 11 s for the (millisecond) statements, each capped by
-// STATEMENT_TIMEOUT, and the best-effort emails after commit.
+// STATEMENT_TIMEOUT, and what runs after commit, all best effort: the
+// second-subscription check (one read, up to 5 s for a connection) and the emails.
 export const maxDuration = 60;
 const LOCK_TIMEOUT = '8s';
 const STATEMENT_TIMEOUT = '10s';
@@ -107,6 +108,13 @@ function alertBilling(message: string, extra: Record<string, unknown>, issue?: s
   }
 }
 
+/** An error's message for a log line or an alert. A database or Stripe message
+ *  can quote a value: no email address leaves with it. */
+function safeReason(err: unknown): string {
+  const reason = err instanceof Error ? err.message : 'unknown error';
+  return reason.replace(/[^\s"'=(<,;:]+@[^\s"')>,;]+/g, '[email]').slice(0, 300);
+}
+
 /** The provider object an event is about, for an alert. Never the customer's email. */
 function eventRef(evt: BillingEvent): string {
   switch (evt.type) {
@@ -127,12 +135,11 @@ function eventRef(evt: BillingEvent): string {
   }
 }
 
-/** Every event we answer 500. Stripe retries for about 3 days and then stops,
+/** An event whose handling failed (500). Stripe retries for about 3 days and then stops,
  *  so a human must know. The answer to Stripe does not change. */
 function alertNotHandled(evt: BillingEvent, err: unknown): void {
   const paid = evt.type === 'credit_purchase_completed' || evt.type === 'invoice_paid';
   const ref = eventRef(evt);
-  const reason = err instanceof Error ? err.message : 'unknown error';
   alertBilling(
     paid
       ? `Customer paid but nothing was granted yet (${evt.type}); Stripe is retrying`
@@ -141,8 +148,7 @@ function alertNotHandled(evt: BillingEvent, err: unknown): void {
       event: evt.type,
       ref,
       error: err instanceof Error ? err.name : 'unknown',
-      // A database or Stripe message can quote a value: no address leaves with it.
-      reason: reason.replace(/[^\s"'=(<,;:]+@[^\s"')>,;]+/g, '[email]').slice(0, 300),
+      reason: safeReason(err),
       ...(evt.type === 'credit_purchase_completed' ? { pack: evt.packCode, amount_cents: evt.amountCents, currency: evt.currency } : {}),
       ...(evt.type === 'invoice_paid'
         ? { subscription: evt.providerSubscriptionId, amount_cents: evt.invoice.amountCents, currency: evt.invoice.currency }
@@ -152,51 +158,48 @@ function alertNotHandled(evt: BillingEvent, err: unknown): void {
   );
 }
 
-/** One alert when a user has two subscriptions that both bill. The checkout
+/** The signature was valid, but a read back from the provider failed before the
+ *  event could be mapped (500, Stripe retries). For a credit pack the customer
+ *  has paid. `what` names the read, so each payment is its own issue. */
+function alertProviderUnavailable(err: Error): void {
+  const { what: raw } = err as Error & { what?: unknown };
+  const what = typeof raw === 'string' ? raw : 'unknown';
+  alertBilling(
+    what.startsWith('checkout.sessions.')
+      ? 'Customer paid but nothing was granted yet (their checkout could not be read); Stripe is retrying'
+      : 'Billing event could not be handled (a read from Stripe failed); Stripe is retrying',
+    { read: what, reason: safeReason(err) },
+    ['provider-unavailable', what],
+  );
+}
+
+/** Alerts when a user has two subscriptions that both bill. The checkout
  *  refuses a second one, so this is for the cases it cannot see (two checkouts
- *  opened in the same second, one made in the Stripe Dashboard).
+ *  opened within a second or two of each other, one made in the Stripe Dashboard).
  *  Runs AFTER the subscription's transaction commits: of two written at the
- *  same moment, the later one sees both. "Already sent" is a usage_events row
- *  per set of subscriptions, under a per-user lock. Comped plans (`comp_`) do
- *  not bill. Best effort: it never changes the answer to Stripe. */
+ *  same moment, the later one sees both. Every later event for the user raises
+ *  it again, so one lost alert is not the only one; the fingerprint keeps them
+ *  one Sentry issue per set of subscriptions. Comped plans (`comp_`) do not
+ *  bill. Best effort: it never changes the answer to Stripe. */
 async function alertOnSecondSubscription(userId: string, providerName: string): Promise<void> {
-  const billing = async (q: Queryable): Promise<string[]> =>
-    (
-      await q.query<{ id: string }>(
-        `SELECT provider_subscription_id AS id FROM subscriptions
-          WHERE user_id = $1::uuid AND provider = $2
-            AND status IN ('active','trialing','past_due','paused')
-            AND NOT starts_with(provider_subscription_id, 'comp_')
-          ORDER BY provider_subscription_id`,
-        [userId, providerName],
-      )
-    ).rows.map((r) => r.id);
   try {
-    if ((await billing(db)).length < 2) return;
-    const ids = await db.tx(async (q) => {
-      await q.query(`SELECT set_config('lock_timeout', '3s', true), set_config('statement_timeout', '3s', true)`);
-      await q.query(`SELECT pg_advisory_xact_lock(hashtextextended('second-sub:' || $1::text, 0))`, [userId]);
-      const now = await billing(q);
-      if (now.length < 2) return null;
-      const first = await q.query(
-        `INSERT INTO usage_events (user_id, kind, detail)
-         SELECT $1::uuid, 'second_subscription_alerted', $2::jsonb
-          WHERE NOT EXISTS (SELECT 1 FROM usage_events
-                             WHERE user_id = $1::uuid AND kind = 'second_subscription_alerted' AND detail = $2::jsonb)
-         RETURNING id`,
-        [userId, JSON.stringify({ subscriptions: now })],
-      );
-      return first.rows.length ? now : null;
-    });
-    if (ids) {
-      alertBilling(
-        'A user has more than one live subscription and is billed for each; cancel and refund the extra one by hand',
-        { user: userId, subscriptions: ids },
-        ['second-subscription', ...ids],
-      );
-    }
+    const live = await db.query<{ id: string }>(
+      `SELECT provider_subscription_id AS id FROM subscriptions
+        WHERE user_id = $1::uuid AND provider = $2
+          AND status IN ('active','trialing','past_due','paused')
+          AND NOT starts_with(provider_subscription_id, 'comp_')
+        ORDER BY provider_subscription_id`,
+      [userId, providerName],
+    );
+    const ids = live.rows.map((r) => r.id);
+    if (ids.length < 2) return;
+    alertBilling(
+      'A user has more than one live subscription and is billed for each; cancel and refund the extra one by hand',
+      { user: userId, subscriptions: ids },
+      ['second-subscription', ...ids],
+    );
   } catch (err) {
-    console.error('[webhook] second-subscription check failed:', err instanceof Error ? err.message : err);
+    console.error('[webhook] second-subscription check failed:', safeReason(err));
   }
 }
 
@@ -1473,7 +1476,7 @@ async function handleBillingEvent(
       // Review L-5: a paid session (or subscription) the provider could not
       // map carries an alert. Stripe still gets 200 (a retry cannot fix a
       // price we do not know), but a human is paged through Sentry.
-      if (evt.alert) alertBilling(evt.alert, { eventType: evt.eventType, ...(evt.alertDetail ?? {}) });
+      if (evt.alert) alertBilling(evt.alert, { eventType: evt.eventType, ...(evt.alertDetail ?? {}) }, evt.alertIssue);
       return;
     default:
       return;
@@ -1512,7 +1515,8 @@ export async function POST(req: NextRequest) {
     // a credit session's line items): 500 so Stripe retries. A 400 would
     // drop a paid purchase for good.
     if (err instanceof Error && err.name === 'BillingProviderUnavailableError') {
-      console.error('[webhook] provider read failed, asking for a retry:', err.message);
+      console.error('[webhook] provider read failed, asking for a retry:', safeReason(err));
+      alertProviderUnavailable(err);
       return NextResponse.json({ error: 'provider_unavailable' }, { status: 500 });
     }
     // Review I-1: a live event against a test key (or the reverse). Fail
@@ -1532,7 +1536,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ received: true, type: event.type }, { status: 200 });
   } catch (err) {
     // 500 so the provider retries — our DB write was the thing that broke.
-    console.error('[webhook] handler error:', err instanceof Error ? err.message : err);
+    console.error('[webhook] handler error:', safeReason(err));
     alertNotHandled(event, err);
     return NextResponse.json({ error: 'handler_error' }, { status: 500 });
   }

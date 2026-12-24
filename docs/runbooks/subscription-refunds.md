@@ -11,6 +11,7 @@ All paths below are relative to `apps/web/src/` and cite the code at the base th
 | Refund of a **subscription** charge | **The plan stays.** The handler finds no `credit_purchases` row, raises one Sentry alert ("Refund on a payment that is not a recorded credit pack") and returns. | `clawBackCreditPurchase` in `route.ts` |
 | Dispute (`charge.dispute.created`) on a credit pack | Credits clawed back in full. A later won dispute does **not** re-grant (manual). | `stripe.ts:853-862`; `route.ts:1310-1322` |
 | Dispute on a **subscription** charge | **The plan stays.** `clawBackCreditPurchase` finds no purchase and raises one Sentry alert ("Dispute on a payment that is not a recorded credit pack"). | `clawBackCreditPurchase` in `route.ts` |
+| Early fraud warning (`radar.early_fraud_warning.created`) | **Nothing changes.** One Sentry alert per charge ("Early fraud warning on a payment"). See R4. Needs that event switched on for the webhook endpoint in Stripe. | `_dispatch` in `stripe.ts` |
 | Subscription cancelled in Stripe (immediate, or period ended) -> `customer.subscription.deleted` | Row set to `status='canceled'`, entitlement downgraded, cache invalidated, plan-ended email sent. | `route.ts:1023-1032`, `:1080` (downgrade), `:1084` (cache), `:1104-1110` |
 
 Entitlement rule: a paid plan only counts while the subscription is `active`/`trialing` **and** `now < period_end`. Status `canceled` (or no row) means `free`. `past_due` keeps the plan for 7 days from the start of the failed period. (`lib/billing/entitlements.ts:227-243`, `:189`)
@@ -52,6 +53,15 @@ A subscription dispute raises one Sentry alert and changes nothing else, so the 
 1. Dashboard -> Payments -> open the pack charge -> **Refund payment** -> full or partial.
 2. The webhook claws back credits automatically: full refund = all credits granted; partial = pro-rata, only the delta since earlier refunds, never more than granted (`route.ts:538-545`). Repeated deliveries do not double-claw (`ON CONFLICT DO NOTHING`, `route.ts:550-553`).
 3. Run C2. If the balance is already lower than the claw-back (credits spent), the displayed balance is clamped at 0 (`lib/billing/entitlements.ts:298-306`).
+
+## R4. A Sentry alert "Early fraud warning on a payment"
+
+The card's bank reported the payment as fraud. A dispute often follows; a refund made first avoids it. The alert names the charge (`ch_...`). `actionable: false` means it is already refunded or disputed: go to R2 if there is a dispute, otherwise nothing to do.
+
+1. Paste the `ch_...` id into the Dashboard search bar and look at the payment and the customer.
+2. If it looks like fraud, refund it: R1 for a subscription (cancel first), R3 for a credit pack. If you are sure it is genuine, leave it and watch for a dispute (R2).
+
+The alert only arrives if the webhook endpoint in Stripe sends `radar.early_fraud_warning.created` (Developers -> Webhooks -> your endpoint -> events). Without it, Stripe's own emails are the only notice.
 
 ## Checks (read-only)
 
